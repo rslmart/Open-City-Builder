@@ -36,6 +36,7 @@ static inline int RenderRefBacktrace(void**, int) { return 0; }
 
 #include "sc4/CameraControl.h"
 #include "sc4/GeometryUtilities.h"
+#include "sc4/ModernCamera.h"
 #include "sc4/Occupant.h"
 #include "sc4/OccupantManager.h"
 #include "sc4/DBSegment.h"
@@ -1844,6 +1845,23 @@ void cSC43DRender::RebuildQuadGrid(int oldZoom, int oldRotation, int newZoom, in
     // 0x100765592: only a zoom or rotation change matters; every element is re-created and re-inserted into a fresh
     // grid (the old grid's cell metrics are still used for the cell rectangle, see the header quirk).
     if (newZoom == oldZoom && newRotation == oldRotation) return;
+    if (viewUtilities_) {
+        gridPitch_ = viewUtilities_->PitchAngle();   // port: what Draw compares the camera's pitch with
+        if (moderncamera::PitchGeneration() != 0) {
+            // Port (built-in mod "moderncamera"; never while the mod is off): the grid's Y offsets (+0x3b8) place the
+            // city's depth for the table's pitches, 45 degrees at most. A steeper view spreads that depth further down the
+            // grid, past its end in a large city, where the cell rectangles are clamped together; the offsets move up by the
+            // excess. Every element is put into the new grid with them below. At a table pitch they are Init's values.
+            const float scale = static_cast<float>(mapScaleFactor_ * cityContainerScale_);   // as SetFixedViewToContainerOffsets
+            const float excess = std::max(0.0f, std::sin(gridPitch_) - std::sin(kSC4PitchViewAngle[4]));
+            for (int i = 0; i < 4; ++i) {
+                const float yaw = kSC4YViewAngle[0] + static_cast<float>(i) * 1.5707964f;
+                // the largest view depth of a city corner (ProjectPointToFixedViewCoordinates: z * cos(yaw) + x * sin(-yaw))
+                const float depth = citySizeZ_ * std::max(std::cos(yaw), 0.0f) + citySizeX_ * std::max(std::sin(-yaw), 0.0f);
+                fixedViewToContainerY_[i] = scale * kFVToCYBase[i] - excess * depth;
+            }
+        }
+    }
     ReplaceQuadGrid(newRotation);
 }
 
@@ -1916,6 +1934,22 @@ void cSC43DRender::DoViewZoomChange3(int oldZoom, int oldRotation, int newZoom, 
     drawContainerRectValid_ = false;
     ++changeCounter_;
     ClearDirtyRectangleQueue();
+}
+
+void cSC43DRender::DoViewPitchChange() {
+    // Port (built-in mod "moderncamera", after SC4CameraController::FlushPendingViewUpdates): the pitch changed while the
+    // zoom and the rotation stayed. A model's grid cells are its box projected with the pitch (WorldToContainerRect), and
+    // the visible cells are found with the camera's pitch of the frame, so a grid of another pitch hides models that are on
+    // screen. As the mod does, the rotation handler runs with a previous rotation that differs: every model goes into a
+    // fresh grid (RebuildQuadGrid, which also fits the grid's offsets to the pitch), the backing store goes stale and the
+    // whole view is drawn again. Draw calls this, so a frame rebuilds once.
+    if (!cameraControl_ || !drawContext_) return;
+    viewOffsetX_ = 0;   // a pending translated update would slide a picture of the old pitch
+    viewOffsetY_ = 0;
+    viewPixelOffsetX_ = 0;
+    viewPixelOffsetY_ = 0;
+    const int zoom = viewUtilities_->Zoom(), rotation = viewUtilities_->Rotation();
+    DoViewRotationChange2(zoom, (rotation + 1) & 3, zoom, rotation);
 }
 
 void cSC43DRender::ReevaluateBackingStoreObjectFlags() {
@@ -2934,6 +2968,10 @@ void cSC43DRender::Draw() {
     // 0x1007659f6: one frame. A pending translated update is tried first; the static view is restored from (or saved
     // into) the backing store, the dynamic view and the two view-object lists follow, then the UI camera is restored.
     IRender3DSettings& settings = RendererSettings();
+    // Port (built-in mod "moderncamera"): once the mod has tilted the view (never while it is off), a camera pitch other than
+    // the grid's is taken up here, before the frame's translated update and its queries of the grid.
+    if (!inDraw_ && moderncamera::PitchGeneration() != 0 && viewUtilities_ && viewUtilities_->PitchAngle() != gridPitch_)
+        DoViewPitchChange();
     // Port: at a UI scale other than 1 the frame is finer than the logical viewport; the store then moves by the exact frame pixels
     // and the logical offset (for the uncovered strips and the dirty rectangles) is the pixel movement rounded away from zero.
     const float pixelScale = cSC4CameraControl::DevicePixelScale();
@@ -3465,7 +3503,16 @@ void cSC43DRender::UpdateVisibleTerrainMetrics() {
         for (int i = 0; i < 3; ++i) centre[i] = sum[i] / static_cast<float>(hits);
         float corner[3] = {0.0f, 0.0f, 0.0f};
         PickTerrain(viewportWidth_, viewportHeight_, corner, true, false);
-        const float dz = std::fabs(corner[2] - centre[2]), dx = std::fabs(corner[0] - centre[0]);
+        float dz = std::fabs(corner[2] - centre[2]), dx = std::fabs(corner[0] - centre[0]);
+        if (moderncamera::Tilted()) {
+            // Port (built-in mod "moderncamera"): at the table's pitches the two diagonals of the view reach about as far
+            // along the city's axes; at a low pitch the other one reaches further, so its corner counts as well.
+            float other[3] = {0.0f, 0.0f, 0.0f};
+            if (PickTerrain(viewportWidth_, 0, other, true, false)) {
+                dz = std::max(dz, std::fabs(other[2] - centre[2]));
+                dx = std::max(dx, std::fabs(other[0] - centre[0]));
+            }
+        }
         view->SetTerrainReach(dz <= dx ? dx : dz);
     }
     const float reach = view->TerrainReach();

@@ -162,6 +162,8 @@ public:
     void UpdateScrollBounds();                                       // 0x10076c7a4
     void SendPostViewChangeMessage(std::uint32_t kind);              // 0x10076cb0c
     void ClampTargetToScrollBounds();                                // 0x10076ccca
+    // Port (built-in mod "moderncamera"): moves a view target outside the city onto its edge; true when it moved.
+    bool ClampTargetToCity();
     void SendViewChangeMessage() { SendPostViewChangeMessage(kCameraUpdateGeneral); }   // 0x10076ce08
 
     // state the other view classes read

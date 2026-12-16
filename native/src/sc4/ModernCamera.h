@@ -1,0 +1,165 @@
+// Modern Camera: the built-in mod "moderncamera" (off by default). The player tilts the city view (one pitch for every
+// zoom, in place of the per-zoom table angle) and zooms smoothly with the wheel (a custom magnification inside each zoom
+// stage). This file holds the mod's state and arithmetic; cSC4CameraControl and SC4ViewUtilities ask EffectivePitch for
+// their pitch, cSC4View3DWin feeds the input, cSC43DRender rebuilds its grid when PitchGeneration moves.
+//
+// Adapted from SC4-ModernCamera (c) UncleUncleRj, GPL-3.0, https://github.com/UncleUncleRj/SC4-ModernCamera @f672440739bf; modified 2026-12 for Open City Builder
+// (Dev/src/SC4CameraController.cpp and Dev/src/Main.cpp: the mod writes the pitch into the game's tables in memory and
+// calls the camera routines by address; here the same logic is asked by the port's own classes. Not ported: free
+// rotation, the Alt classic hold, bookmarks, settings.)
+//
+// Header only, so the camera control keeps linking without sc4/ViewUtilities.cpp and both read one pitch.
+// With the mod off nothing here changes a value: EffectivePitch answers the table angle it is given.
+#pragma once
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+
+namespace sc4::moderncamera {
+
+constexpr float kMinPitch = 0.261f;                         // SC4CameraController::kMinPitch
+constexpr float kDefaultPitch = 0.52359879f;                // kDefaultPitch: the table's angle at zoom 0
+constexpr float kMaxPitch = 1.483f;                         // kMaxPitch
+constexpr float kMouseRotationSensitivity = 0.005f;         // radians per pixel of a middle-button drag (Main.cpp)
+constexpr float kMagnificationScalePerWheelNotch = 1.04f;   // the magnification's factor per wheel notch
+constexpr float kZoomRangeMagnificationMin = 0.5f;          // the magnification kept inside one zoom stage
+constexpr float kZoomRangeMagnificationMax = 2.0f;
+constexpr float kMinimumMagnification = 0.001f;             // safety bounds of any magnification
+constexpr float kMaximumMagnification = 10.0f;
+constexpr float kKeyboardPanNativeSpeed = 0.25f;            // the keyboard pan's scroll speed before the zoom scale (Main.cpp)
+constexpr float kPanSpeedReferenceZoomLevel = 2.0f;         // on-screen zoom below which the pan keeps its base speed
+constexpr float kPanSpeedGainPerZoomLevel = 0.5f;           // pan speed added per doubling of size closer than that
+
+struct State {
+    bool on = false;            // the mod is on (the city view asks its host every frame)
+    bool synced = false;        // `pitch` is the player's (the mod's anglesInitialized); until then the table angle shows
+    bool classicHold = false;   // the region thumbnail is being drawn: the table angle shows
+    float pitch = kDefaultPitch;
+    std::uint32_t generation = 0;   // counts the changes of what EffectivePitch answers
+};
+inline State g_state;
+
+inline bool On() { return g_state.on; }
+inline bool Tilted() { return g_state.on && g_state.synced && !g_state.classicHold; }
+// The camera's pitch at a zoom: `classic` (the table's angle) unless the player's pitch applies.
+inline float EffectivePitch(float classic) { return Tilted() ? g_state.pitch : classic; }
+// Moves whenever EffectivePitch may answer differently; the renderer's grid is laid out for one pitch.
+inline std::uint32_t PitchGeneration() { return g_state.generation; }
+
+inline float SanitizePitch(float pitch) { return std::clamp(pitch, kMinPitch, kMaxPitch); }   // SanitizePitch
+inline void PitchChanged(bool wasTilted) {
+    if (wasTilted || Tilted()) ++g_state.generation;
+}
+
+// SC4CameraController::Reset (the mod turns on, a city opens): the next camera action starts from the pitch the view
+// has then. SC4_CAMPITCH (radians) starts tilted instead: scripted runs have no middle-button drag.
+inline void Reset() {
+    const bool was = Tilted();
+    const char* forced = std::getenv("SC4_CAMPITCH");
+    g_state.synced = forced != nullptr;
+    g_state.pitch = SanitizePitch(forced ? static_cast<float>(std::atof(forced)) : kDefaultPitch);
+    PitchChanged(was);
+}
+inline void SetOn(bool on) {
+    if (on == g_state.on) return;
+    const bool was = Tilted();
+    g_state.on = on;
+    PitchChanged(was);
+    if (on) Reset();
+}
+inline void SetClassicHold(bool hold) {
+    const bool was = Tilted();
+    g_state.classicHold = hold;
+    PitchChanged(was);
+}
+// SC4CameraController::ApplyDelta's pitch half, with SyncAngles: the first action takes the pitch the camera has
+// (`cameraPitch`), every one adds `delta` inside the limits. A zoom passes 0: zooming never changes the pitch.
+inline void AddPitch(float cameraPitch, float delta) {
+    const bool was = Tilted();
+    const float before = g_state.pitch;
+    if (!g_state.synced) {
+        g_state.pitch = SanitizePitch(cameraPitch);
+        g_state.synced = true;
+    }
+    g_state.pitch = SanitizePitch(g_state.pitch + delta);
+    if (was != Tilted() || before != g_state.pitch) PitchChanged(was);
+}
+
+// SC4CameraController::ZoomByNotches: `wheelNotches` (positive zooms in) scale the magnification; past the stage's range
+// the zoom stage steps and the magnification wraps, so the stage stays the nearest one (the models' level of detail and
+// the backing store follow it) and the magnification stays in [0.5, 2].
+struct ZoomTarget {
+    int zoom;
+    float magnification;
+};
+inline ZoomTarget ZoomByNotches(int zoom, float magnification, float wheelNotches, int minZoom, int maxZoom) {
+    float targetMagnification = magnification * std::pow(kMagnificationScalePerWheelNotch, wheelNotches);
+    int targetZoom = zoom;
+    const float minContinuousZoom = static_cast<float>(minZoom) + std::log2(kZoomRangeMagnificationMin);
+    const float maxContinuousZoom = static_cast<float>(maxZoom) + std::log2(kZoomRangeMagnificationMax);
+    targetMagnification = std::clamp(targetMagnification, kMinimumMagnification, kMaximumMagnification);
+    while (targetMagnification > kZoomRangeMagnificationMax && targetZoom < maxZoom) {
+        targetMagnification *= kZoomRangeMagnificationMin;
+        ++targetZoom;
+    }
+    while (targetMagnification < kZoomRangeMagnificationMin && targetZoom > minZoom) {
+        targetMagnification *= kZoomRangeMagnificationMax;
+        --targetZoom;
+    }
+    float targetContinuousZoom = static_cast<float>(targetZoom) + std::log2(std::max(targetMagnification, kMinimumMagnification));
+    targetContinuousZoom = std::clamp(targetContinuousZoom, minContinuousZoom, maxContinuousZoom);
+    targetZoom = std::clamp(static_cast<int>(std::lround(targetContinuousZoom)), minZoom, maxZoom);
+    targetMagnification = std::pow(2.0f, targetContinuousZoom - static_cast<float>(targetZoom));
+    return {targetZoom, targetMagnification};
+}
+
+// GetOnScreenZoomLevel: the doublings of on-screen size from stage 0 at magnification 1. `stagePixels` is
+// kViewportCellPixelWidth (the mod's kZoomStageLevels are the same ratios, measured). The mod also subtracts its ortho
+// fit factor, cos|yaw| + sin|yaw| (CityWidthFromOrthoView here); the yaw is the table's in every view until free
+// rotation is ported, so the term is the same on both sides of every comparison and is left out.
+inline float OnScreenZoomLevel(int zoom, float magnification, const int stagePixels[5]) {
+    return std::log2(static_cast<float>(stagePixels[std::clamp(zoom, 0, 4)]) / static_cast<float>(stagePixels[0])) +
+           std::log2(std::max(magnification, kMinimumMagnification));
+}
+// GetNearestClassicZoomLevel: the shipped zoom level 0..5 whose on-screen size is closest (5 is stage 4 at
+// magnification 2, the camera control's virtual zoom).
+inline int NearestClassicZoomLevel(float onScreenZoomLevel, const int stagePixels[5]) {
+    int nearest = 0;
+    float nearestDistance = FLT_MAX;
+    for (int level = 0; level < 6; ++level) {
+        const float distance = std::abs(OnScreenZoomLevel(level < 5 ? level : 4, level < 5 ? 1.0f : 2.0f, stagePixels) - onScreenZoomLevel);
+        if (distance < nearestDistance) {
+            nearest = level;
+            nearestDistance = distance;
+        }
+    }
+    return nearest;
+}
+// GetPanSpeedZoomScale: the keyboard pan's speed factor. The scroll's own speed follows the zoom stage alone; dividing by
+// the magnification keeps the on-screen speed even across a stage, and views closer than stage 2 gain speed linearly.
+inline float PanSpeedZoomScale(int zoom, float magnification, const int stagePixels[5]) {
+    if (magnification < kMinimumMagnification) return 1.0f;
+    const float closeViewGain =
+        1.0f + kPanSpeedGainPerZoomLevel * std::max(OnScreenZoomLevel(zoom, magnification, stagePixels) - kPanSpeedReferenceZoomLevel, 0.0f);
+    return closeViewGain / magnification;
+}
+
+// SC4_CAMLOG=1: one line on stderr whenever the camera's zoom stage, magnification, pitch or rotation changed.
+inline void LogCameraState(int zoom, float magnification, float pitch, int rotation) {
+    static const bool enabled = std::getenv("SC4_CAMLOG") != nullptr;
+    if (!enabled) return;
+    static int lastZoom = -1, lastRotation = -1;
+    static float lastMagnification = 0.0f, lastPitch = 0.0f;
+    if (zoom == lastZoom && rotation == lastRotation && magnification == lastMagnification && pitch == lastPitch) return;
+    lastZoom = zoom;
+    lastRotation = rotation;
+    lastMagnification = magnification;
+    lastPitch = pitch;
+    std::fprintf(stderr, "camera: zoom %d magnification %.6f pitch %.6f rotation %d\n", zoom, static_cast<double>(magnification),
+                 static_cast<double>(pitch), rotation);
+}
+
+}  // namespace sc4::moderncamera

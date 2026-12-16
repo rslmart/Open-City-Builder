@@ -270,6 +270,11 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "for it: holding a scroll or flying the U-Drive-It helicopter stops time. With this on the city keeps running while "
          "the view moves; zooming and rotating still wait for the buildings.",
          kCity, {}, {}, nullptr, true},
+        {"moderncamera", "Modern Camera",
+         "The mouse wheel zooms the city view smoothly instead of in six steps, and dragging with the middle mouse button "
+         "tilts it between a low and a nearly top-down view (after UncleUncleRj's SC4 Modern Camera). Buildings are drawn "
+         "for the shipped angles, so their faces look stretched at other tilts.",
+         kCity, {}, {}, nullptr, true},
         {"hugecities", "512x512 Cities",
          "Lets the region screen combine four undeveloped large tiles into one city of 512 by 512 cells, four times a "
          "large city's land, and open such cities. Their saves use a format only Open City Builder reads; cities up to "
@@ -375,7 +380,7 @@ int ModSlot(const std::string& key) {
                                         "nodemolitionanim", "noplopsmoke", "quietcrews", "gamblingincome",
                                         "nopower", "nowater", "unlimitedmoney", "mayorterraform", "allrewards",
                                         "camdemand", "cambudget", "campolice", "camresidential", "camutilities", "camplaystyle",
-                                        "fastcheetah", "giantcities", "smoothframes"};
+                                        "fastcheetah", "giantcities", "smoothframes", "moderncamera"};
     for (int i = 0; i < static_cast<int>(std::size(slots)); ++i)
         if (key == slots[i]) return i;
     return -1;

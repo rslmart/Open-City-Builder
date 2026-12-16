@@ -36,6 +36,7 @@
 #include "rz/cRZCmdLine.h"
 #include "rz/cRZIniFile.h"
 #include "rz/RZStringUtils.h"
+#include "sc4/ModernCamera.h"
 #include "sc4/SCPropertyHelp.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/SCResParser.h"
@@ -406,6 +407,97 @@ bool cSC4View3DWin::SetZoomAndRotation(int zoom, int rotation) {
     const bool changed = renderer_->SetZoomAndRotation(clamped, rotation);   // only the zoom is clamped
     if (changed) DoTemporarySimHiddenPause();
     return changed;
+}
+
+// ---------------------------------------------------------------------------------------------------- Modern Camera
+// Port: the built-in mod "moderncamera" (sc4/ModernCamera.h has the arithmetic and the credit). None of this runs while
+// the mod is off.
+
+// The mod's RunCameraFrame: follows the mod's switch, applies the tilt the frame's mouse moves added up, and settles a
+// changed view once (the mod's Refresh and FlushPendingViewUpdates), so a frame costs one camera update and one redraw.
+void cSC4View3DWin::UpdateModernCamera() {
+    const bool on = host_ && host_->ModernCameraOn();
+    if (!on && !moderncamera::On()) return;   // the shipped camera
+    if (!cameraControl_) return;
+    if (on != moderncamera::On()) {
+        moderncamera::SetOn(on);
+        modernCameraRefresh_ = true;
+        if (!on) {   // back to the shipped view: the table's pitch (EffectivePitch) and the nearest shipped zoom level
+            modernCameraTilt_ = 0.0f;
+            modernCameraDragging_ = false;
+            modernCameraPanKeys_ = 0;
+            SetZoom(moderncamera::NearestClassicZoomLevel(
+                moderncamera::OnScreenZoomLevel(cameraControl_->Zoom(), cameraControl_->GetCustomMagnification(), kViewportCellPixelWidth),
+                kViewportCellPixelWidth));
+        }
+    }
+    if (modernCameraTilt_ != 0.0f) {
+        moderncamera::AddPitch(cameraControl_->PitchAngle(), modernCameraTilt_);
+        modernCameraTilt_ = 0.0f;
+        modernCameraRefresh_ = true;
+    }
+    if (modernCameraPanKeys_ != 0) {   // the held pan keys, every frame: the speed follows the zoom, and only with the focus
+        if (GetFocus() != static_cast<cIGZWin*>(this)) modernCameraPanKeys_ = 0;
+        const int right = ((modernCameraPanKeys_ >> 3) & 1) - ((modernCameraPanKeys_ >> 1) & 1);
+        const int forward = (modernCameraPanKeys_ & 1) - ((modernCameraPanKeys_ >> 2) & 1);
+        if (right == 0 && forward == 0) ScrollStop();
+        else   // ApplyKeyboardPan: the angle is the scroll table's (0 = east, up = 270 degrees)
+            SetScrolling(true, std::atan2(static_cast<float>(-forward), static_cast<float>(right)),
+                         moderncamera::kKeyboardPanNativeSpeed *
+                             moderncamera::PanSpeedZoomScale(cameraControl_->Zoom(), cameraControl_->GetCustomMagnification(), kViewportCellPixelWidth));
+    }
+    if (!modernCameraRefresh_) return;
+    modernCameraRefresh_ = false;
+    // Refresh: the camera is worked out again without messages (the pitch is only read there) and the target is kept
+    // over the city. Then one target update tells the terrain view, the model maker and the renderer (its visible
+    // terrain) that the visible area changed, as a scroll does; the mod sends the camera-updated message for this.
+    cameraControl_->UpdateCameraPosition(kCameraUpdateCitySize);
+    cameraControl_->ClampTargetToScrollBounds();
+    cameraControl_->UpdateCameraPosition(kCameraUpdateTarget);
+}
+
+// SC4CameraController::ZoomByNotches, the half that acts: the zoom stage first (the camera control's SetZoom puts the
+// magnification back to 1), then the magnification inside it.
+void cSC4View3DWin::ModernCameraZoom(float wheelNotches) {
+    if (!cameraControl_ || !renderer_) return;
+    moderncamera::AddPitch(cameraControl_->PitchAngle(), 0.0f);   // SyncAngles: zooming keeps the pitch the view has
+    const int zoom = cameraControl_->Zoom();
+    const float magnification = cameraControl_->GetCustomMagnification();
+    const int minZoom = zoomMin_ > 0 ? zoomMin_ : 0, maxZoom = zoomMax_ < 4 ? zoomMax_ : 4;   // the real stages inside the view's limits
+    moderncamera::ZoomTarget target = moderncamera::ZoomByNotches(zoom, magnification, wheelNotches, minZoom, maxZoom);
+    // the view's upper limit is a virtual zoom (4 at the lowest texture quality): above 1.5 the top stage counts as the next
+    if (target.zoom >= zoomMax_ && target.magnification > 1.5f) target.magnification = 1.5f;
+    if (target.zoom == zoom && target.magnification == magnification) return;
+    if (target.zoom != zoom) SetZoom(target.zoom);
+    if (cameraControl_->Zoom() != target.zoom) return;
+    cameraControl_->SetCustomMagnification(target.magnification);
+    UpdateZoomButtons();   // the virtual zoom may have changed without a zoom message
+    modernCameraRefresh_ = true;
+}
+
+// The mod's HandleKeyboardPanKeyState for W, A, S and D; the frame applies the held keys (UpdateModernCamera). Off unless
+// SC4_CAM_WASD is set: the shipped city view key table binds the four keys alone to zone tools (W medium residential,
+// A / S / D low / medium / high commercial), and the pan takes them. The arrow keys pan as shipped.
+bool cSC4View3DWin::ModernCameraPanKey(std::uint32_t key, std::uint32_t modifiers, bool down) {
+    static const bool enabled = std::getenv("SC4_CAM_WASD") != nullptr;
+    if (!enabled || !moderncamera::On()) return false;
+    std::uint8_t bit = 0;
+    switch (key) {
+        case 'W': bit = 1; break;
+        case 'A': bit = 2; break;
+        case 'S': bit = 4; break;
+        case 'D': bit = 8; break;
+        default: return false;
+    }
+    if (!down) {
+        const bool held = (modernCameraPanKeys_ & bit) != 0;
+        modernCameraPanKeys_ = static_cast<std::uint8_t>(modernCameraPanKeys_ & ~bit);
+        if (held && modernCameraPanKeys_ == 0) ScrollStop();
+        return held;
+    }
+    if ((modifiers & 7) != 0) return false;   // Shift, Control or Alt: the key is a shortcut (Control S saves)
+    modernCameraPanKeys_ = static_cast<std::uint8_t>(modernCameraPanKeys_ | bit);
+    return true;
 }
 
 bool cSC4View3DWin::ProcessCommand(std::uint32_t command, cIGZCommandParameterSet&, cIGZCommandParameterSet& out) {   // 0x10078e2e0
@@ -1041,6 +1133,10 @@ bool cSC4View3DWin::GZOnMouseWheel(int x, int y, std::uint32_t modifiers, int de
         if (control) control->Release();
         if (i == 0) break;
     }
+    if (moderncamera::On()) {   // port: the built-in mod "moderncamera" zooms by a step of magnification per notch
+        ModernCameraZoom(static_cast<float>(delta) / 120.0f);
+        return true;
+    }
     if (delta < 1) ZoomOut();
     else ZoomIn();
     return true;
@@ -1202,6 +1298,19 @@ bool cSC4View3DWin::GZOnMouseUpR(int x, int y, std::uint32_t modifiers) {   // 0
 
 bool cSC4View3DWin::GZOnMouseMove(int x, int y, std::uint32_t modifiers) {   // 0x100783786
     lastMessageModifiers_ = modifiers;
+    if (moderncamera::On()) {
+        // Port (built-in mod "moderncamera", Main.cpp's canvas filter): a drag with the middle button (0x40 of the modifier
+        // word, Windows 0x0098b750) tilts the view. The frame applies the sum (UpdateModernCamera) and the move goes no
+        // further, as in the mod.
+        if ((modifiers & 0x40) != 0) {
+            if (modernCameraDragging_)
+                modernCameraTilt_ += static_cast<float>(y - modernCameraDragY_) * moderncamera::kMouseRotationSensitivity;
+            modernCameraDragging_ = true;
+            modernCameraDragY_ = y;
+            return true;
+        }
+        modernCameraDragging_ = false;
+    }
     bool allowEdgeScroll = true;
     if (host_) {
         if (ICityMouseRouter* router = host_->CityMouseRouter()) {
@@ -3470,6 +3579,7 @@ bool cSC4View3DWin::GZPaint() {                                             // 0
             float dt = static_cast<float>(static_cast<double>(static_cast<float>(elapsed)) * 1e-6);
             if (dt >= 0.5f) dt = 0.5f;
             UpdateCostIndicator(dt);
+            UpdateModernCamera();   // port: the built-in mod "moderncamera" (nothing while it is off)
             if (scrolling_ && cameraControl_) {
                 const bool scrolled = cameraControl_->ScrollByViewportAngle(scrollAngle_,
                                                                             dt * scrollSpeed_ * kScrollSpeedPerFrame);
@@ -3525,6 +3635,7 @@ bool cSC4View3DWin::DoMessage(cGZMessage& message) {                         // 
         if (type > 0x0c) {
             switch (type) {
                 case 0x10:                                   // cGZMsgSetFocus
+                    modernCameraPanKeys_ = 0;                // port: the mod "moderncamera" pans only with the focus
                     if (host_ && host_->CityExists()) {
                         edgeScrollX_ = 0;
                         edgeScrollY_ = 0;
@@ -3581,6 +3692,7 @@ bool cSC4View3DWin::DoMessage(cGZMessage& message) {                         // 
                 if (ProcessKeyUp(key, modifiers)) return true;
                 handled = false;
             }
+            if (ModernCameraPanKey(key, modifiers, sub == 5)) return true;   // port: the mod "moderncamera" (off: false)
             cGZMessage accelerator;   // the command id and its three parameters (Windows: the message overload, vslot 0x24)
             if (!keyAccelerator_ || !keyAccelerator_->TestForAccelerator(key, modifiers, handled, accelerator)) return false;
             if (host_) host_->ExecuteAcceleratorCommand(accelerator.type, static_cast<std::uint32_t>(accelerator.param1),
@@ -3864,6 +3976,11 @@ void cSC4View3DWin::DoPreCityInit() {
 // deleted at its end.
 void cSC4View3DWin::DoPostCityInit() {
     UpdateProgressMessage();
+    if (moderncamera::On()) {   // port: the mod "moderncamera" starts every city from the view the city opens with
+        moderncamera::Reset();
+        modernCameraTilt_ = 0.0f;
+        modernCameraRefresh_ = true;
+    }
     if (!simulatorToPause_ && host_) {
         simulatorToPause_ = host_->Simulator();
         if (simulatorToPause_) simulatorToPause_->AddRef();

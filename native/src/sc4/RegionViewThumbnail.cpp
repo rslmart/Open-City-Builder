@@ -20,6 +20,7 @@
 #include "sc4/DrawContext.h"
 #include "sc4/ISC4App.h"
 #include "sc4/LightingManager.h"
+#include "sc4/ModernCamera.h"
 #include "sc4/OccupantFilters2.h"
 #include "sc4/PackedRenderState.h"
 #include "sc4/Render3D.h"
@@ -301,6 +302,9 @@ bool SC4WriteCityRegionViewThumbnail(cIGZPersistDBSegment* segment, IRegionViewT
         SendThumbnailMessage(host, begin, kMsgRegionViewThumbnailBegin);
         std::optional<platform::SimProfileScope> lap;
         lap.emplace("save thumbnail: the whole city at the farthest zoom");
+        // Port: with the built-in mod "moderncamera" on, the thumbnail is still drawn at the table's pitch (the camera is
+        // worked out again by the magnification below at the latest).
+        moderncamera::SetClassicHold(true);
         view->SetZoomAndRotation(0, 0);
         Pump(host);
         view->SetCurrentViewLevelInfo(level);
@@ -401,6 +405,7 @@ bool SC4WriteCityRegionViewThumbnail(cIGZPersistDBSegment* segment, IRegionViewT
     lighting->SetTimeOfDay(savedTimeOfDay);
     terrainView->SetWaterGlareStatus(savedWaterGlare);
     renderer->SetBackgroundPicture(savedBackground, savedBackgroundVisible);
+    moderncamera::SetClassicHold(false);
     camera->SetViewTargetPosition(savedTarget);
     camera->SetCustomMagnification(savedMagnification);
     view->SetCurrentViewLevelInfo(savedLevel);
@@ -408,6 +413,8 @@ bool SC4WriteCityRegionViewThumbnail(cIGZPersistDBSegment* segment, IRegionViewT
     if (savedFilter.filter) savedFilter.filter->Release();
     host.EndWholeCityModelLoads();   // port: the player's zoom loads the view first, the rest of the city in slices
     view->SetZoomAndRotation(savedZoom, savedRotation);
+    // Port (mod "moderncamera"): SetZoomAndRotation put the magnification back to 1; the player's comes back.
+    if (moderncamera::On()) camera->SetCustomMagnification(savedMagnification);
     PopView(host, kViewManagerBaseView);
     Pump(host);
     host.CoverViewWithModels();

@@ -600,6 +600,8 @@ public:
     // (oldZoom, oldRotation, newZoom, newRotation), each ignoring the axis that did not change.
     void DoViewRotationChange2(int oldZoom, int oldRotation, int newZoom, int newRotation);   // @ 0x10076385e
     void DoViewZoomChange3(int oldZoom, int oldRotation, int newZoom, int newRotation);       // @ 0x100763936
+    // Port (built-in mod "moderncamera"): the camera's pitch differs from the one the grid's cells were projected with.
+    void DoViewPitchChange();
 
     // ---- inspection for the tests / the host ----------------------------------------------------
     bool IsInitialized() const { return initialized_; }
@@ -763,6 +765,7 @@ private:
     // +0x3a8..+0x425 fixed-view offsets and performance counters
     float fixedViewToContainerX_[4] = {};         // +0x3a8
     float fixedViewToContainerY_[4] = {};         // +0x3b8
+    float gridPitch_ = 0.0f;                      // port: the pitch of the last grid rebuild (the mod "moderncamera")
     std::int32_t statsSps_ = 0;                   // +0x3c4 (the original reads the engine global 0x100b73800)
     std::int32_t stats_[16] = {};                 // +0x3c8..+0x404 (only the two stats strings read them)
     std::int32_t stats2_[6] = {};                 // +0x408..+0x41c
