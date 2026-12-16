@@ -989,7 +989,6 @@ public:
     // Port: the built-in mod "moderncamera" (sc4/ModernCamera.h). UpdateModernCamera runs once per frame before the draw.
     void UpdateModernCamera();
     void ModernCameraZoom(float wheelNotches);
-    bool ModernCameraPanKey(std::uint32_t key, std::uint32_t modifiers, bool down);
     void DoTemporarySimHiddenPause();                              // @ 0x1007819e0
     // the frame log's view state (SC4_PERFLOG)
     bool IsScrolling() const { return scrolling_; }
@@ -1146,7 +1145,6 @@ protected:
     int modernCameraDragY_ = 0;                         // the drag's last y
     bool modernCameraDragging_ = false;
     bool modernCameraRefresh_ = false;                  // the camera changed: settle the view before the next draw
-    std::uint8_t modernCameraPanKeys_ = 0;              // W, A, S, D held (bits 0..3)
     int zoomMin_ = 0;                                   // +0x520
     int zoomMax_ = 5;                                   // +0x524
     std::uint32_t mayorSubPanel_ = 0x15200003;          // +0x52c

@@ -2970,6 +2970,7 @@ void cSC43DRender::Draw() {
     IRender3DSettings& settings = RendererSettings();
     // Port (built-in mod "moderncamera"): once the mod has tilted the view (never while it is off), a camera pitch other than
     // the grid's is taken up here, before the frame's translated update and its queries of the grid.
+    // Known limit: PitchGeneration stays non-zero after the mod is turned off, so one classic zoom step may rebuild the grid twice.
     if (!inDraw_ && moderncamera::PitchGeneration() != 0 && viewUtilities_ && viewUtilities_->PitchAngle() != gridPitch_)
         DoViewPitchChange();
     // Port: at a UI scale other than 1 the frame is finer than the logical viewport; the store then moves by the exact frame pixels

@@ -29,9 +29,6 @@ constexpr float kZoomRangeMagnificationMin = 0.5f;          // the magnification
 constexpr float kZoomRangeMagnificationMax = 2.0f;
 constexpr float kMinimumMagnification = 0.001f;             // safety bounds of any magnification
 constexpr float kMaximumMagnification = 10.0f;
-constexpr float kKeyboardPanNativeSpeed = 0.25f;            // the keyboard pan's scroll speed before the zoom scale (Main.cpp)
-constexpr float kPanSpeedReferenceZoomLevel = 2.0f;         // on-screen zoom below which the pan keeps its base speed
-constexpr float kPanSpeedGainPerZoomLevel = 0.5f;           // pan speed added per doubling of size closer than that
 
 struct State {
     bool on = false;            // the mod is on (the city view asks its host every frame)
@@ -55,7 +52,7 @@ inline void PitchChanged(bool wasTilted) {
 }
 
 // SC4CameraController::Reset (the mod turns on, a city opens): the next camera action starts from the pitch the view
-// has then. SC4_CAMPITCH (radians) starts tilted instead: scripted runs have no middle-button drag.
+// has then. SC4_CAMPITCH (radians) starts tilted instead (scripted runs).
 inline void Reset() {
     const bool was = Tilted();
     const char* forced = std::getenv("SC4_CAMPITCH");
@@ -138,15 +135,6 @@ inline int NearestClassicZoomLevel(float onScreenZoomLevel, const int stagePixel
     }
     return nearest;
 }
-// GetPanSpeedZoomScale: the keyboard pan's speed factor. The scroll's own speed follows the zoom stage alone; dividing by
-// the magnification keeps the on-screen speed even across a stage, and views closer than stage 2 gain speed linearly.
-inline float PanSpeedZoomScale(int zoom, float magnification, const int stagePixels[5]) {
-    if (magnification < kMinimumMagnification) return 1.0f;
-    const float closeViewGain =
-        1.0f + kPanSpeedGainPerZoomLevel * std::max(OnScreenZoomLevel(zoom, magnification, stagePixels) - kPanSpeedReferenceZoomLevel, 0.0f);
-    return closeViewGain / magnification;
-}
-
 // SC4_CAMLOG=1: one line on stderr whenever the camera's zoom stage, magnification, pitch or rotation changed.
 inline void LogCameraState(int zoom, float magnification, float pitch, int rotation) {
     static const bool enabled = std::getenv("SC4_CAMLOG") != nullptr;

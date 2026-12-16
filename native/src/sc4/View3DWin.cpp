@@ -425,7 +425,6 @@ void cSC4View3DWin::UpdateModernCamera() {
         if (!on) {   // back to the shipped view: the table's pitch (EffectivePitch) and the nearest shipped zoom level
             modernCameraTilt_ = 0.0f;
             modernCameraDragging_ = false;
-            modernCameraPanKeys_ = 0;
             SetZoom(moderncamera::NearestClassicZoomLevel(
                 moderncamera::OnScreenZoomLevel(cameraControl_->Zoom(), cameraControl_->GetCustomMagnification(), kViewportCellPixelWidth),
                 kViewportCellPixelWidth));
@@ -435,16 +434,6 @@ void cSC4View3DWin::UpdateModernCamera() {
         moderncamera::AddPitch(cameraControl_->PitchAngle(), modernCameraTilt_);
         modernCameraTilt_ = 0.0f;
         modernCameraRefresh_ = true;
-    }
-    if (modernCameraPanKeys_ != 0) {   // the held pan keys, every frame: the speed follows the zoom, and only with the focus
-        if (GetFocus() != static_cast<cIGZWin*>(this)) modernCameraPanKeys_ = 0;
-        const int right = ((modernCameraPanKeys_ >> 3) & 1) - ((modernCameraPanKeys_ >> 1) & 1);
-        const int forward = (modernCameraPanKeys_ & 1) - ((modernCameraPanKeys_ >> 2) & 1);
-        if (right == 0 && forward == 0) ScrollStop();
-        else   // ApplyKeyboardPan: the angle is the scroll table's (0 = east, up = 270 degrees)
-            SetScrolling(true, std::atan2(static_cast<float>(-forward), static_cast<float>(right)),
-                         moderncamera::kKeyboardPanNativeSpeed *
-                             moderncamera::PanSpeedZoomScale(cameraControl_->Zoom(), cameraControl_->GetCustomMagnification(), kViewportCellPixelWidth));
     }
     if (!modernCameraRefresh_) return;
     modernCameraRefresh_ = false;
@@ -473,31 +462,6 @@ void cSC4View3DWin::ModernCameraZoom(float wheelNotches) {
     cameraControl_->SetCustomMagnification(target.magnification);
     UpdateZoomButtons();   // the virtual zoom may have changed without a zoom message
     modernCameraRefresh_ = true;
-}
-
-// The mod's HandleKeyboardPanKeyState for W, A, S and D; the frame applies the held keys (UpdateModernCamera). Off unless
-// SC4_CAM_WASD is set: the shipped city view key table binds the four keys alone to zone tools (W medium residential,
-// A / S / D low / medium / high commercial), and the pan takes them. The arrow keys pan as shipped.
-bool cSC4View3DWin::ModernCameraPanKey(std::uint32_t key, std::uint32_t modifiers, bool down) {
-    static const bool enabled = std::getenv("SC4_CAM_WASD") != nullptr;
-    if (!enabled || !moderncamera::On()) return false;
-    std::uint8_t bit = 0;
-    switch (key) {
-        case 'W': bit = 1; break;
-        case 'A': bit = 2; break;
-        case 'S': bit = 4; break;
-        case 'D': bit = 8; break;
-        default: return false;
-    }
-    if (!down) {
-        const bool held = (modernCameraPanKeys_ & bit) != 0;
-        modernCameraPanKeys_ = static_cast<std::uint8_t>(modernCameraPanKeys_ & ~bit);
-        if (held && modernCameraPanKeys_ == 0) ScrollStop();
-        return held;
-    }
-    if ((modifiers & 7) != 0) return false;   // Shift, Control or Alt: the key is a shortcut (Control S saves)
-    modernCameraPanKeys_ = static_cast<std::uint8_t>(modernCameraPanKeys_ | bit);
-    return true;
 }
 
 bool cSC4View3DWin::ProcessCommand(std::uint32_t command, cIGZCommandParameterSet&, cIGZCommandParameterSet& out) {   // 0x10078e2e0
@@ -3635,7 +3599,6 @@ bool cSC4View3DWin::DoMessage(cGZMessage& message) {                         // 
         if (type > 0x0c) {
             switch (type) {
                 case 0x10:                                   // cGZMsgSetFocus
-                    modernCameraPanKeys_ = 0;                // port: the mod "moderncamera" pans only with the focus
                     if (host_ && host_->CityExists()) {
                         edgeScrollX_ = 0;
                         edgeScrollY_ = 0;
@@ -3692,7 +3655,6 @@ bool cSC4View3DWin::DoMessage(cGZMessage& message) {                         // 
                 if (ProcessKeyUp(key, modifiers)) return true;
                 handled = false;
             }
-            if (ModernCameraPanKey(key, modifiers, sub == 5)) return true;   // port: the mod "moderncamera" (off: false)
             cGZMessage accelerator;   // the command id and its three parameters (Windows: the message overload, vslot 0x24)
             if (!keyAccelerator_ || !keyAccelerator_->TestForAccelerator(key, modifiers, handled, accelerator)) return false;
             if (host_) host_->ExecuteAcceleratorCommand(accelerator.type, static_cast<std::uint32_t>(accelerator.param1),
