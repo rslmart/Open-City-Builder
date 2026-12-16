@@ -129,7 +129,7 @@ struct WeatherHost final : sc4::IWeatherHost {
         const float sea = terrain->GetSeaLevel();
         static std::vector<std::uint8_t> taken;
         // the original's table is 256 x 256 indexed by the cell bytes; a 512-cell city's is 512 a side
-        const std::uint32_t side = sc4::WideCells() ? std::uint32_t(sc4::kMaxCityCells) : 256u, mask = side - 1;
+        const std::uint32_t side = std::uint32_t(sc4::CityTableSide()), mask = side - 1;
         taken.assign(std::size_t(side) * side, 0);   // (the original clears [x0..W) x [x0..D): z starts at x0 there too)
         const auto at = [&](std::uint32_t x, std::uint32_t z) -> std::uint8_t& { return taken[(x & mask) * side + (z & mask)]; };
         const auto dry = [&](std::uint32_t x, std::uint32_t z) {

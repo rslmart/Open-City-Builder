@@ -234,7 +234,7 @@ void NetworkLayoutView::RebuildMap() {
     // Four sides per cell (x * 256 + z): the colour code (1 + map index) | source x << 8 | source z << 16 of the network on that side.
     // Port (phase 14): a 512-cell city's table is 512 a side and its codes hold x in bits 8-19 and z from bit 20.
     const bool wide = sc4::WideCells();
-    const std::uint32_t tableSide = wide ? std::uint32_t(sc4::kMaxCityCells) : 0x100u;
+    const std::uint32_t tableSide = std::uint32_t(sc4::CityTableSide());
     std::vector<std::uint32_t> sides(std::size_t(tableSide) * tableSide * 4);
     auto cellSides = [&](std::uint32_t x, std::uint32_t z) { return &sides[(x * tableSide + z) * 4]; };
     auto sourceCode = [wide](std::uint32_t x, std::uint32_t z) { return wide ? (x << 8) | (z << 20) : z * 0x10000 + x * 0x100; };

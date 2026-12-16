@@ -40,7 +40,26 @@ constexpr std::uint32_t CellKeyFromNarrow(std::uint16_t narrow) { return CellKey
 // cSC4City when its size is known (Init of a new city, its own record on a load) and cleared when it shuts down.
 inline bool gWideCells = false;
 inline bool WideCells() { return gWideCells; }
-inline void SetWideCells(bool wide) { gWideCells = wide; }
+
+// The largest city side the port opens (512 with the 512x512 Cities mod, 1024 with 1024x1024 Cities; the original's is 256).
+constexpr int kMaxCityCells = 1024;
+
+// The side of a table with one entry per city cell, x * side + z: the original's 256 for a city up to 256 cells (its tables
+// are fixed at 0x10000 cells), 512 or 1024 for a larger one.
+constexpr int CellTableSideFor(int cells) { return cells <= 256 ? 256 : (cells <= 512 ? 512 : kMaxCityCells); }
+// That side for the city being loaded, played or saved; set with WideCells.
+inline int gCityTableSide = 256;
+inline int CityTableSide() { return gCityTableSide; }
+// A save's version says only wide or not (a wide save is a 512-cell city's); the city's own size follows (SetCityCells).
+inline void SetWideCells(bool wide) {
+    gWideCells = wide;
+    gCityTableSide = wide ? 512 : 256;
+}
+inline void SetCityCells(int cellsX, int cellsZ) {
+    const int cells = cellsX > cellsZ ? cellsX : cellsZ;
+    gWideCells = cells > 256;
+    gCityTableSide = CellTableSideFor(cells);
+}
 
 // A cell coordinate the original stores in one byte: one byte for a city up to 256 cells, two for a larger one.
 template <class Stream> void PutCellByte(Stream& stream, int value) {
@@ -92,8 +111,5 @@ inline int GetRouteCellValue(const std::vector<std::uint8_t>& data, std::size_t&
     }
     return value;
 }
-
-// The largest city side the port opens (512 with the mod; the original's is 256).
-constexpr int kMaxCityCells = 512;
 
 }  // namespace sc4

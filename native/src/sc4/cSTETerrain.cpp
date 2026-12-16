@@ -19,6 +19,7 @@
 #include "gz/cIGZIStream.h"
 #include "gz/cIGZOStream.h"
 #include "rz/cRZVariant.h"
+#include "sc4/CellKey.h"
 #include "sc4/DBSegment.h"
 #include "sc4/ISC4RegionalCity.h"
 #include "sc4/Region.h"
@@ -2662,8 +2663,8 @@ void cSTETerrain::ComputeRectAroundPt(TerrainPoint out[4], float x, float z, flo
 
 // The brush span tables, one entry per vertex row (ComputeSpansForRectangle clamps the rows to the cell count): the original's
 // 260 is a 256-cell city's 257 rows and a margin. Port (phase 14): 512-cell cities have 513 rows, so the tables have 516 (a tree
-// brush past row 260 of a 512 city wrote over the stack).
-constexpr int kSpanRows = 0x200 + 4;
+// brush past row 260 of a 512 city wrote over the stack); a 1024-cell city's have 1028.
+constexpr int kSpanRows = kMaxCityCells + 4;
 
 void cSTETerrain::ComputeSpansForRectangle(const TerrainPoint* quad, int* spanMin, int* spanMax,
                                            int& firstRow, int& lastRow) const {

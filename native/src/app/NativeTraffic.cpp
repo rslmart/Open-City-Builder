@@ -640,7 +640,7 @@ void NativeTrafficTunnelReport() {
         return;
     }
     std::printf("traffic tunnels: %zu records\n", traffic->TunnelCount());
-    const int side = sc4::WideCells() ? sc4::kMaxCityCells : 256;
+    const int side = sc4::CityTableSide();
     for (int x = 0; x < side; ++x)
         for (int z = 0; z < side; ++z) {
             const sc4::cSC4TrafficSimulator::TunnelInfo* tunnel = traffic->TunnelAt(x, z);

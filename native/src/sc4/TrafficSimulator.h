@@ -515,7 +515,7 @@ public:
     // +0x98: per-cell connection masks (fixed 0x10000-cell table). Only HasMapExit reads them back so far.
     // The original's tables are fixed at 0x10000 cells, (x << 8) | z; the port's hold CellTableSide() squared, x * side + z (the
     // same index for a city up to 256 cells, x-major either way).
-    int CellTableSide() const { return cellsX_ > 256 || cellsZ_ > 256 ? kMaxCityCells : 256; }
+    int CellTableSide() const { return CellTableSideFor(cellsX_ > cellsZ_ ? cellsX_ : cellsZ_); }
     std::size_t CellIndex(int x, int z) const { return std::size_t(x) * std::size_t(CellTableSide()) + (std::size_t(z) & std::size_t(CellTableSide() - 1)); }
     TrafficCellConnections& CellConnections(int x, int z) { return cellConnections_[CellIndex(x, z)]; }
     const TrafficCellConnections& CellConnections(int x, int z) const { return cellConnections_[CellIndex(x, z)]; }

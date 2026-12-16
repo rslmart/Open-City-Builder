@@ -154,8 +154,8 @@ void cSTETerrainView3D::InitializeCityEdgeLayerHeights() {                      
         float mean = layer < static_cast<int>(s.meanCityEdgeLayerHeights.size()) ? s.meanCityEdgeLayerHeights[layer] : 0.0f;
         for (int i = 0; i < 0x101; ++i)
             s.cityEdgeLayerHeights[layer][i] = (static_cast<float>(buf->Pixel(i, 0) & 0xff) - 127.0f) * 0.5f + mean;
-        // Port (phase 14): a 512-cell city's edge repeats the 256-cell pattern (the picture is 257 wide).
-        for (int i = 0x101; i < 0x201; ++i) s.cityEdgeLayerHeights[layer][i] = s.cityEdgeLayerHeights[layer][i - 0x100];
+        // Port (phase 14): a larger city's edge repeats the 256-cell pattern (the picture is 257 wide).
+        for (int i = 0x101; i < 0x401; ++i) s.cityEdgeLayerHeights[layer][i] = s.cityEdgeLayerHeights[layer][i - 0x100];
     }
 }
 

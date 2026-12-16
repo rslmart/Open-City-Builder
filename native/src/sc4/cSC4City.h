@@ -183,9 +183,10 @@ public:
     int GetWorldHemisphere() const { return 2 - (worldLatitude_ > 0.0f ? 1 : 0); }   // 1 north, 2 south
 
     // geometry (cells are 16 m; only SetSize before Init)
-    // Port (phase 14): 512 cells = kSizeHuge; the original answers large for anything but 64 and 128.
+    // Port (phase 14): 512 cells and more = kSizeHuge (a 1024-cell city uses the size tables' fourth entry too); the original
+    // answers large for anything but 64 and 128.
     int GetCitySizeType() const {
-        return cellCountX_ == 0x40 ? kSizeSmall : (cellCountX_ == 0x80 ? kSizeMedium : (cellCountX_ == 0x200 ? kSizeHuge : kSizeLarge));
+        return cellCountX_ == 0x40 ? kSizeSmall : (cellCountX_ == 0x80 ? kSizeMedium : (cellCountX_ >= 0x200 ? kSizeHuge : kSizeLarge));
     }
     bool SetSize(float sizeX, float sizeZ);
     float SizeX() const { return sizeX_; }

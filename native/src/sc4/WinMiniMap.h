@@ -336,7 +336,7 @@ private:
     int zoomShift_ = 0;                        // +0x18c
     std::vector<std::uint32_t> zoneColors_;    // +0x190 (16)
     cTZMap map_;                               // +0x1a8
-    std::uint32_t dirtyBlocks_[32] = {};       // +0x1b8: 16 rows of 16-cell blocks in the original; port: 32 for 512-cell cities
+    std::uint64_t dirtyBlocks_[64] = {};       // +0x1b8: 16 rows of 16 16-cell blocks (32 bits a row) in the original; port: 64 x 64 for 1024-cell cities
     std::uint32_t terrainRamp_[256] = {};      // +0x1f8
     std::uint32_t waterRamp_[256] = {};        // +0x5f8
     std::vector<std::uint32_t> cellFlags_;     // +0x9f8

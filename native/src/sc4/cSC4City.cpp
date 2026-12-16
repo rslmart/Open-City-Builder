@@ -280,7 +280,8 @@ bool cSC4City::SetSize(float sizeX, float sizeZ) {
     sizeZ_ = sizeZ;
     cellCountX_ = static_cast<int>(sizeX * kInverseCellWidth);
     cellCountZ_ = static_cast<int>(sizeZ * kInverseCellWidth);
-    SetWideCells(cellCountX_ > 256 || cellCountZ_ > 256);   // port (phase 14): a 512-cell city's records carry 16-bit cells
+    SetCityCells(cellCountX_, cellCountZ_);   // port (phase 14): a city over 256 cells: 16-bit cells in its records, wider tables
+    if (std::getenv("SC4_DEBUG")) std::fprintf(stderr, "city: size %d x %d cells, cell tables %d a side\n", cellCountX_, cellCountZ_, CityTableSide());
     return true;
 }
 
