@@ -143,6 +143,10 @@ public:
     void GetDistancesToClipPlanes(float& nearPlane, float& farPlane) const { nearPlane = near_; farPlane = far_; }   // 0x10076c0ba
     void SetCameraPositionTweakAdd(float x, float y);                // 0x10076c0d6
     void SetCitySize(float x, float z);                              // 0x10076c114
+    // Port (the 1024x1024 Cities mod): the camera's horizontal distance from the city's base corner, the original's fixed 8192
+    // (+0x128). The camera stays on the plane at that distance, so a target further than about a 512-cell city's far corner
+    // put the camera under the ground, looking up: a larger city's view sets its side here before SetCitySize.
+    void SetDistance(float distance) { distance_ = distance; }
     void GetBaseTargetPositionForRotation(float* out, int rotation) const;   // 0x10076c148
     void SendPreViewChangeMessage(std::uint32_t kind);               // 0x10076c1b0
     void UpdateCameraZoomAndRotationParams();                        // 0x10076c2a6

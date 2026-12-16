@@ -509,6 +509,26 @@ int main() {
         host.viewUtils = true;
     }
 
+    // ---- port: a 1024-cell city's far corner ----
+    // At the original's distance (8192) the camera plane ends near a 512-cell city's far corner: a target past it puts the
+    // camera under the ground, looking up. With the city's side as the distance the view is as a 512-cell city's.
+    {
+        const cS3DVector3 corner{16000.0f, 270.0f, 16000.0f};
+        c.SetCitySize(16384.0f, 16384.0f);
+        CHECK(c.SetViewTargetPosition(corner));
+        CHECK(c.CameraPosition().y < 0.0f && c.ViewDirection().y > 0.0f);
+        c.SetDistance(16384.0f);
+        c.SetCitySize(16384.0f, 16384.0f);
+        CHECK(c.SetViewTargetPosition(corner));
+        CHECK(c.CameraPosition().y > corner.y && c.ViewDirection().y < 0.0f);
+        float nearPlane = 0, farPlane = 0;
+        c.GetDistancesToClipPlanes(nearPlane, farPlane);
+        const cS3DVector3 d = c.ViewDirection(), p = c.CameraPosition();
+        const float depth = (corner.x - p.x) * d.x + (corner.y - p.y) * d.y + (corner.z - p.z) * d.z;
+        CHECK(nearPlane < depth && depth < farPlane);
+        c.SetDistance(8192.0f);
+    }
+
     // ---- shutdown releases the camera ----
     c.Shutdown();
     CHECK(c.Camera() == nullptr);
