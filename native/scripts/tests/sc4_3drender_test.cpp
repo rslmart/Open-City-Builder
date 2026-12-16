@@ -171,6 +171,8 @@ struct FakeSettings final : IRender3DSettings {
 };
 
 struct FakeHost final : IRender3DHost {
+    float citySide = 0.0f;   // 0: no city (the renderer keeps its default size)
+    bool CitySize(float& x, float& z) override { x = z = citySide; return citySide > 0.0f; }
     sc4::cSCPropertyHolder properties;
     FakeSettings settings;
     FakeLighting* lighting = nullptr;   // created on demand, owned by the renderer
@@ -1313,6 +1315,28 @@ int main() {
         CHECK(extension.calls == 1 && extension.x == 0 && extension.y == 0 && extension.w == 320 && extension.h == 200);
         CHECK(picture != nullptr && picture->GetBufferArea()->right == 320 && picture->GetBufferArea()->bottom == 200);
         if (picture) picture->Release();
+        cSC43DRender::StaticSetGDriver(nullptr);
+        CHECK(render->Release() == 0);
+    }
+
+    // ---- port: the model grid of a city over 512 cells ----
+    // The grid is 8192 container units a side at map scale 1, which a 256-cell city fits; a 1024-cell city's models past
+    // about cell 600 were refused. Such a city gets map scale 4 on its "init done" message; cities up to 512 cells keep 1.
+    for (const float side : {8192.0f, 16384.0f}) {
+        FakeHost host;
+        host.citySide = side;
+        SetRender3DHost(&host);
+        auto* render = new cSC43DRender();
+        render->AddRef();
+        render->SetViewportSize(800, 600);
+        CHECK(render->Init());
+        cRZMessage2Standard initDone;
+        initDone.SetType(0x26d31ec1);
+        render->DoMessage(&initDone);
+        const bool giant = side > 8192.0f;
+        CHECK(render->MapScaleFactor() == (giant ? 4 : 1));
+        CHECK(render->QuadGrid() && render->QuadGrid()->Dimension() == 256 && render->QuadGrid()->CellSize() == (giant ? 128.0f : 32.0f));
+        CHECK(render->Shutdown());
         cSC43DRender::StaticSetGDriver(nullptr);
         CHECK(render->Release() == 0);
     }
