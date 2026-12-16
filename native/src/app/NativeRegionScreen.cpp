@@ -917,6 +917,7 @@ public:
         return scaled;
     }
     bool HugeCitiesOn() override { return native::BuiltinModOn("hugecities"); }
+    bool GiantCitiesOn() override { return native::BuiltinModOn("giantcities"); }
     // Combine / Split (phase 14, app/NativeHugeTiles.h): the region shut down around the file changes and read again, as MoveCity.
     bool TileUndeveloped(int x, int z) override {
         cISC4Region* region = ActiveRegion();

@@ -2,6 +2,7 @@
 #include "rz/LanguageManager.h"
 #include "gz/RZServices.h"
 #include "app/NativeHeightField.h"
+#include "app/NativeMods.h"
 #include "app/NativeSnapshot.h"
 #include "app/NativeRegionScreen.h"
 #include "app/NativeUi.h"
@@ -361,6 +362,7 @@ class RegionHost final : public IRegionHost {
 public:
     void GetRegionDirectory(cRZString& out) override { out = cSC4Nation::msRegionDirectory; }
     void GetRegionDownloadDirectory(cRZString& out) override { out = cSC4Nation::msRegionDownloadDirectory; }
+    bool GiantCitiesOn() override { return native::BuiltinModOn("giantcities"); }
     bool ReadRegionalCity(const cIGZString& path, cISC4RegionalCity** out) override { return ReadRegionalCityFile(path, *out); }
     // SC4WriteRegionalCity(path, city): MoveCity writes the moved city's new serial and position into its file (i386 cSC4Region::MoveCity)
     bool WriteRegionalCity(const cIGZString& path, cISC4RegionalCity* city) override {

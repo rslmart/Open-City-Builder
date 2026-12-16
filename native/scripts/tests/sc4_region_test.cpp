@@ -52,6 +52,8 @@ struct FakeCity : cISC4RegionalCity {
 };
 
 struct FakeHost final : IRegionHost {
+    bool giantCities = false;
+    bool GiantCitiesOn() override { return giantCities; }
     cRZString regionDirectory;
     cRZString downloadDirectory;
     std::map<std::string, FakeCity*> byPath;
@@ -262,6 +264,22 @@ int main() {
         // Port: each city's whole square (the GOG build's rectangle spans the top-left cells only: 0,0..4,4); the 4x4 at 4,4
         // reaches cell 7, the 2x2 at 0,0 cell 1.
         CHECK(rect.x0 == 0 && rect.z0 == 0 && rect.x1 == 7 && rect.z1 == 7);
+
+        // Port (the 1024x1024 Cities mod): magenta is a 16x16 square (size code 4) with the mod on, and skipped without it.
+        cGZBuffer* giant = MakeBitmap(18, 16);
+        PaintSquare(giant, 0, 0, 16, 0x00ff00ff);
+        PaintSquare(giant, 16, 0, 2, 0x0000ff00);
+        region->ParseCityLocations(giant);
+        region->GetCityLocations(locations);
+        CHECK(locations.size() == 1 && locations[0].x == 16 && locations[0].size == 1);
+        host.giantCities = true;
+        region->ParseCityLocations(giant);
+        region->GetCityLocations(locations);
+        CHECK(locations.size() == 2 && locations[0].x == 0 && locations[0].z == 0 && locations[0].size == 4);
+        region->GetBoundingRect(rect);
+        CHECK(rect.x0 == 0 && rect.z0 == 0 && rect.x1 == 17 && rect.z1 == 15);
+        host.giantCities = false;
+        giant->Release();
 
         // A single location is a degenerate rectangle: all zero.
         cGZBuffer* one = MakeBitmap(1, 1);
