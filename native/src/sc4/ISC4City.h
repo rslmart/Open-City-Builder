@@ -23,6 +23,7 @@ public:
     // +0xb8: DoCityObliteration marks the city (the old one before it closes, the empty one it saves) as not established.
     virtual void SetEstablished(bool /*established*/) {}
     virtual bool IsSaveDisabled() const = 0;                                    // +0x348
+    virtual int MaxCellCount() const { return 0; }                              // port: the longer side, in cells
     // +0x368: write the empty ("obliterated") city over the segment DoCityObliteration opened.
     virtual bool SaveObliterated(cIGZPersistDBSegment* /*segment*/) const { return false; }
 };

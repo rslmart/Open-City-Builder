@@ -6,7 +6,6 @@
 
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/App.h"
-#include "sc4/CellKey.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -47,6 +46,8 @@ struct City final : cISC4City {
     void SetCitySaveFilePath(const cIGZString& p) override { path = p.ToChar(); }
     void SetCityNameChanged(bool) override {}
     bool IsSaveDisabled() const override { return saveDisabled; }
+    int MaxCellCount() const override { return cells; }
+    int cells = 256;
     [[maybe_unused]] static inline bool destroyed = false;
 };
 
@@ -116,12 +117,21 @@ int main() {
         hooks.notify = [&](const std::string& title, const std::string&) { told.push_back(title); };
         const char* target = "sc4_appcity_test_giant.sc4";
         std::remove(target);
-        sc4::SetCityCellCounts(1024, 1024);
+        second->cells = 1024;
         CHECK(app->CitySaveUnavailable());
         CHECK(!app->SaveCity(cRZString(target), false) && told.size() == 1 && told[0] == cSC4App::kCitySaveUnavailableTitle);
         CHECK(!app->SaveCityForObliteration(cRZString(target)) && told.size() == 2);
         CHECK(!std::ifstream(target).good());
-        sc4::SetCityCellCounts(256, 256);
+        // "yes" at the exit prompts: the save is refused and the city stays open
+        modalAnswer = static_cast<int>(0x8a921f5b);
+        second->saveDisabled = false;
+        second->path = target;
+        CHECK(!app->RequestGoToRegionView(true) && app->GetCity() == second && told.size() == 3);
+        CHECK(!app->RequestQuit(true, false) && app->GetCity() == second && told.size() == 4);
+        modalAnswer = 0;
+        second->path.clear();
+        second->saveDisabled = true;
+        second->cells = 256;
         CHECK(!app->CitySaveUnavailable());
         hooks.notify = nullptr;
     }

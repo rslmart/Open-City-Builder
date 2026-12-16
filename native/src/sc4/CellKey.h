@@ -37,7 +37,8 @@ constexpr std::uint16_t NarrowCellKey(std::uint32_t key) { return std::uint16_t(
 constexpr std::uint32_t CellKeyFromNarrow(std::uint16_t narrow) { return CellKey(narrow >> 8, narrow & 0xff); }
 
 // Whether the city being loaded, played or saved is larger than 256 cells a side: its records carry 16-bit cells. Set by
-// cSC4City when its size is known (Init of a new city, its own record on a load) and cleared when it shuts down.
+// cSC4City::SetSize for a new city and from the save's version on a load (AppCity LoadCity); it keeps the last city's value
+// after that city closes.
 inline bool gWideCells = false;
 inline bool WideCells() { return gWideCells; }
 

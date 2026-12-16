@@ -245,7 +245,7 @@ bool cSC4App::RequestQuit(bool askPlayer, bool saveFirst) {
             if (answer != kDialogYes) return false;
             RunMessageServerPump(100, 500, 5000);
             RunMessageServer2Pump(100, 500, 5000);
-            RequestSaveCity(false, cRZKeyboard::IsKeyDownNowStatic(kKeyMenu));
+            if (!RequestSaveCity(false, cRZKeyboard::IsKeyDownNowStatic(kKeyMenu)) && CitySaveUnavailable()) return false;   // port: as below
         }
     } else if (askPlayer) {
         if (static_cast<std::uint32_t>(scripted(0x4a89b3f2, 0x2a96ed21)) != kDialogOk) return false;
@@ -287,7 +287,8 @@ bool cSC4App::RequestGoToRegionView(bool askPlayer) {
                 if (answer != kDialogYes) return false;
                 RunMessageServerPump(100, 500, 5000);
                 RunMessageServer2Pump(100, 500, 5000);
-                RequestSaveCity(false, cRZKeyboard::IsKeyDownNowStatic(kKeyMenu));
+                // port: a city that cannot be saved yet (CitySaveUnavailable) stays open after "yes": the player was told why
+                if (!RequestSaveCity(false, cRZKeyboard::IsKeyDownNowStatic(kKeyMenu)) && CitySaveUnavailable()) return false;
             }
         } else if (scripted(0x4a89b3f2, 0x2a96ed21) != kDialogOk) {
             return false;
@@ -613,7 +614,7 @@ bool cSC4App::SaveCityCopy(const cRZString& destination) {
     return SaveCityTo(path, false, &destination);
 }
 
-bool cSC4App::CitySaveUnavailable() const { return city_ && sc4::CityTableSide() > 512; }
+bool cSC4App::CitySaveUnavailable() const { return city_ && city_->MaxCellCount() > 512; }
 
 bool cSC4App::RefuseUnavailableCitySave(bool tell) {
     if (!CitySaveUnavailable()) return false;

@@ -161,14 +161,9 @@ bool gFailureShown = false;   // a failed autosave was reported; reset by the ne
 
 // A failed autosave tells the player once, in the game's own save-failure message ("Save" / "Error saving city.") with the
 // autosave's name, as the original reports a failed save; later failures stay quiet until an autosave works again.
-void ReportFailedAutoSave(cSC4App* app, const std::string& target) {
+void ReportFailedAutoSave(const std::string& target) {
     if (gFailureShown) return;
     gFailureShown = true;
-    if (app->CitySaveUnavailable()) {   // a 1024-cell city: the reason instead of "Error saving city."
-        std::printf("autosave: failure shown: %s\n", cSC4App::kCitySaveUnavailableText);
-        nSC4UI::GenericNotificationDialog(cRZString(cSC4App::kCitySaveUnavailableTitle), cRZString(cSC4App::kCitySaveUnavailableText));
-        return;
-    }
     constexpr std::uint32_t kUITextGroup = 0x6a231eaa;
     sc4::cSLString title(kUITextGroup, 0x2a56cda8, true), text(kUITextGroup, 0x4a56ce71, true);
     const std::string name = " (" + std::filesystem::path(target).filename().string() + ")";
@@ -179,8 +174,12 @@ void ReportFailedAutoSave(cSC4App* app, const std::string& target) {
 
 // The save: the folder made, the city written into its new file, the oldest beyond kAutoSaveKeep removed.
 bool SaveAutoSave(cSC4App* app, cISC4City* city) {
-    if (app->CitySaveUnavailable()) {   // before the autosave folder is made: nothing is written for such a city
-        ReportFailedAutoSave(app, std::string());
+    if (app->CitySaveUnavailable()) {   // a 1024-cell city: refused before the autosave folder is made, the reason told once
+        if (!gFailureShown) {
+            gFailureShown = true;
+            std::printf("autosave: failure shown: %s\n", cSC4App::kCitySaveUnavailableText);
+            nSC4UI::GenericNotificationDialog(cRZString(cSC4App::kCitySaveUnavailableTitle), cRZString(cSC4App::kCitySaveUnavailableText));
+        }
         return false;
     }
     cRZString path;
@@ -208,7 +207,7 @@ bool SaveAutoSave(cSC4App* app, cISC4City* city) {
         for (const std::string& old : AutoSavesBeyond(folder, cityFile, kAutoSaveKeep)) std::filesystem::remove(old, error);
     if (std::getenv("SC4_DEBUG")) std::printf("autosave: %s %s\n", saved ? "saved" : "not saved", target.c_str());
     if (saved) gFailureShown = false;
-    else ReportFailedAutoSave(app, target);
+    else ReportFailedAutoSave(target);
     return saved;
 }
 }  // namespace

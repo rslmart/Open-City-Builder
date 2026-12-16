@@ -206,6 +206,7 @@ public:
     void EnableSave() { if (saveDisableCount_ != 0) --saveDisableCount_; }
     void DisableSave() { ++saveDisableCount_; }
     bool IsSaveDisabled() const override { return saveDisableCount_ != 0; }
+    int MaxCellCount() const override { return cellCountX_ > cellCountZ_ ? cellCountX_ : cellCountZ_; }
     void UIIncreaseLockCount() { ++uiLockCount_; }
     void UIDecreaseLockCount() { if (uiLockCount_ != 0) --uiLockCount_; }
     std::uint32_t UIGetLockCount() const { return uiLockCount_; }
