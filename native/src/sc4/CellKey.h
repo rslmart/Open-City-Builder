@@ -50,12 +50,12 @@ constexpr int CellTableSideFor(int cells) { return cells <= 256 ? 256 : (cells <
 // That side for the city being loaded, played or saved; set with WideCells.
 inline int gCityTableSide = 256;
 inline int CityTableSide() { return gCityTableSide; }
-// A save's version says only wide or not (a wide save is a 512-cell city's); the city's own size follows (SetCityCells).
+// A save's version says only wide or not (a wide save is a 512-cell city's); the city's own size follows (SetCityCellCounts).
 inline void SetWideCells(bool wide) {
     gWideCells = wide;
     gCityTableSide = wide ? 512 : 256;
 }
-inline void SetCityCells(int cellsX, int cellsZ) {
+inline void SetCityCellCounts(int cellsX, int cellsZ) {
     const int cells = cellsX > cellsZ ? cellsX : cellsZ;
     gWideCells = cells > 256;
     gCityTableSide = CellTableSideFor(cells);

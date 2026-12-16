@@ -116,12 +116,12 @@ int main() {
         hooks.notify = [&](const std::string& title, const std::string&) { told.push_back(title); };
         const char* target = "sc4_appcity_test_giant.sc4";
         std::remove(target);
-        sc4::SetCityCells(1024, 1024);
+        sc4::SetCityCellCounts(1024, 1024);
         CHECK(app->CitySaveUnavailable());
         CHECK(!app->SaveCity(cRZString(target), false) && told.size() == 1 && told[0] == cSC4App::kCitySaveUnavailableTitle);
         CHECK(!app->SaveCityForObliteration(cRZString(target)) && told.size() == 2);
         CHECK(!std::ifstream(target).good());
-        sc4::SetCityCells(256, 256);
+        sc4::SetCityCellCounts(256, 256);
         CHECK(!app->CitySaveUnavailable());
         hooks.notify = nullptr;
     }
