@@ -220,8 +220,8 @@ bool cSC4App::RequestSaveCity(bool announce, bool alternate) {
     cRZString name;
     cRZFile::GetPathName(path, name, true);
     const std::string suffix = std::string(" (") + name.ToChar() + ")";
-    if (!saved) Notify(cityHooks_, 0x2a56cda8, 0x4a56ce71, suffix);
-    else if (announce) Notify(cityHooks_, 0x2a56cda8, 0x2a56ce36, suffix);
+    if (!saved && !CitySaveUnavailable()) Notify(cityHooks_, 0x2a56cda8, 0x4a56ce71, suffix);   // (SaveCityTo told the player why)
+    else if (saved && announce) Notify(cityHooks_, 0x2a56cda8, 0x2a56ce36, suffix);
     return saved;
 }
 
@@ -613,7 +613,17 @@ bool cSC4App::SaveCityCopy(const cRZString& destination) {
     return SaveCityTo(path, false, &destination);
 }
 
+bool cSC4App::CitySaveUnavailable() const { return city_ && sc4::CityTableSide() > 512; }
+
+bool cSC4App::RefuseUnavailableCitySave(bool tell) {
+    if (!CitySaveUnavailable()) return false;
+    std::fprintf(stderr, "city: not saved: saving a 1024x1024 city is not available yet\n");
+    if (tell && cityHooks_.notify) cityHooks_.notify(kCitySaveUnavailableTitle, kCitySaveUnavailableText);
+    return true;
+}
+
 bool cSC4App::SaveCityTo(const cRZString& path, bool alternate, const cRZString* copyTo) {
+    if (RefuseUnavailableCitySave(copyTo == nullptr)) return false;   // (an autosave reports its own failure, once)
     struct Lap {   // SC4_PERFLOG: the whole save, start to end
         double start = platform::PerfNowMs();
         ~Lap() { platform::PerfNote("city: SaveCity took %.1f ms", platform::PerfNowMs() - start); }
@@ -780,6 +790,8 @@ void cSC4App::RegisterCityDBSegment(const cRZString& path) {
 // partially closed, the old file is removed, a new empty city is created with a temporary segment parked in +0x670,
 // saved to the old path and the segment is dropped. Returns false only when no temporary path could be made.
 bool cSC4App::DoCityObliteration() {
+    // Port: a city that cannot be saved is not obliterated either (the obliterated city is written and read back).
+    if (RefuseUnavailableCitySave(true)) return false;
     BusyScope busy(cityHooks_);
     bool result = false;
     cRZString tempPath;
@@ -826,6 +838,7 @@ bool cSC4App::DoCityObliteration() {
 // The city object writes its empty state into <path> (opened for writing); the game is paused and the input queue
 // flushed around it. Always answers true.
 bool cSC4App::SaveCityForObliteration(const cRZString& path) {
+    if (RefuseUnavailableCitySave(true)) return false;
     sc4::cSC4AutoFlushInputMessageQueue flush(1000);
     sc4::cSC4AutoGamePause pause(false, true, true, true);
     auto* rawSegment = new sc4::cSC4DBSegment();

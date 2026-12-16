@@ -6,6 +6,7 @@
 
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/App.h"
+#include "sc4/CellKey.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -107,6 +108,23 @@ int main() {
     CHECK(app->GetCity() == second && second->shutdowns == 0);
     second->saveDisabled = true;
     CHECK(!app->RequestSaveCity(true, false));
+
+    // port (the 1024x1024 Cities mod): a city over 512 cells a side is not saved yet: SaveCityTo and SaveCityForObliteration
+    // refuse it before any file is touched and tell the player
+    {
+        std::vector<std::string> told;
+        hooks.notify = [&](const std::string& title, const std::string&) { told.push_back(title); };
+        const char* target = "sc4_appcity_test_giant.sc4";
+        std::remove(target);
+        sc4::SetCityCells(1024, 1024);
+        CHECK(app->CitySaveUnavailable());
+        CHECK(!app->SaveCity(cRZString(target), false) && told.size() == 1 && told[0] == cSC4App::kCitySaveUnavailableTitle);
+        CHECK(!app->SaveCityForObliteration(cRZString(target)) && told.size() == 2);
+        CHECK(!std::ifstream(target).good());
+        sc4::SetCityCells(256, 256);
+        CHECK(!app->CitySaveUnavailable());
+        hooks.notify = nullptr;
+    }
 
     // quit requests post the quit message to the application, which quits once
     g_events.clear();
