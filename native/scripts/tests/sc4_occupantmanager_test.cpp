@@ -146,6 +146,33 @@ int main() {
     }
     a->Release(); b->Release();
     m->Release();
+    {   // port: the grid is the original's 192 cells up to a 512-cell city and ends with the city beyond that; the far corner
+        // of a 1024-cell city is world cell 319, past what the original's byte boxes hold
+        int wx = 0, wz = 0;
+        auto* huge = new cSC4OccupantManager();
+        huge->AddRef();
+        CHECK(huge->SetCitySize(8192, 8192) && huge->Init());
+        huge->GetWorldCellCount(wx, wz);
+        CHECK(wx == 192 && wz == 192);
+        huge->Release();
+        auto* giant = new cSC4OccupantManager();
+        giant->AddRef();
+        CHECK(giant->SetCitySize(16384, 16384) && giant->Init());
+        giant->GetWorldCellCount(wx, wz);
+        CHECK(wx == 320 && wz == 320);
+        auto* corner = new Box(16370, 16370, 16380, 16380, 5);
+        corner->AddRef();
+        CHECK(giant->InsertOccupant(corner, 0));
+        std::uint16_t box[4] = {};
+        CHECK(corner->GetOccupantManagerBBox(box) && box[0] == 319 && box[1] == 319 && box[2] == 319 && box[3] == 319);
+        cISC4Occupant* found = nullptr;
+        CHECK(giant->GetFirstOccupantByPosition(found, 16375.0f, 16375.0f, static_cast<cISC4OccupantFilter*>(nullptr)) && found == corner);
+        if (found) found->Release();
+        CHECK(giant->GetOccupantListNoClip(191, 191, false) == nullptr && giant->GetOccupantListNoClip(319, 319, false) != nullptr);
+        CHECK(giant->RemoveOccupant(corner, true, 0) && giant->IsCellEmpty(319, 319));
+        corner->Release();
+        giant->Release();
+    }
     std::puts(failures ? "sc4_occupantmanager: FAILED" : "sc4_occupantmanager: ok");
     return failures != 0;
 }

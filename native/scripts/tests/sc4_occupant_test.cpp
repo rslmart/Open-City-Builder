@@ -44,10 +44,20 @@ int main() {
     std::set<std::uint32_t> groups;
     CHECK(o->GetOccupantGroups(groups) && groups.size() == 2);
 
-    // bounding cells and manager box
-    std::uint8_t cells[4] = {};
+    // bounding cells and manager box (port: 16 bits each in memory, the original's bytes in the save at offset 10; "not set"
+    // is 0xffff in memory and the original's 0xff in the save)
+    std::uint16_t cells[4] = {};
     CHECK(!o->GetOccupantManagerBBox(cells));
-    const std::uint8_t box[4] = {1, 2, 3, 4};
+    {
+        PortMemoryOStream unset;
+        CHECK(o->Write(unset) && unset.bytes().size() > 13 && unset.bytes()[10] == 0xff && unset.bytes()[11] == 0);
+        PortMemoryIStream back(unset.bytes().data(), unset.bytes().size());
+        auto* u = new cSC4Occupant();
+        u->AddRef();
+        CHECK(u->Read(back) && !u->GetOccupantManagerBBox(cells));
+        u->Release();
+    }
+    const std::uint16_t box[4] = {1, 2, 3, 4};
     o->SetOccupantManagerBBox(box);
     CHECK(o->GetOccupantManagerBBox(cells) && cells[3] == 4);
     o->SetHighlight(3, false);
@@ -57,6 +67,7 @@ int main() {
     PortMemoryOStream os;
     CHECK(o->Write(os));
     const auto& bytes = os.bytes();
+    CHECK(bytes.size() > 13 && bytes[10] == 1 && bytes[11] == 2 && bytes[12] == 3 && bytes[13] == 4);
     PortMemoryIStream is(bytes.data(), bytes.size());
     auto* r = new cSC4Occupant();
     r->AddRef();
