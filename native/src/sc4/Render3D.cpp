@@ -825,6 +825,12 @@ void cSC43DRender::DoFullViewUpdate(ViewUpdateReason reason) {
     // 0x1007625c0. The original also stores the reason in draw-context +0x20, a field nothing in the port reads yet.
     if (platform::HeliTraceOpen() || platform::HeliTraceEveryTick()) std::fprintf(stderr, "render: full view update, reason %d%s\n", int(reason), captureDirtyRectangles_ ? " (already full)" : "");
     if (captureDirtyRectangles_) return;
+    if (moderncamera::LogOn()) {   // SC4_CAMLOG: why the whole view is drawn again, and the light it will be drawn with
+        cS3DVector3 light{0.0f, 0.0f, 0.0f};
+        if (lightingManager_) lightingManager_->GetGlobalLight(light);
+        std::fprintf(stderr, "render: full view update, reason %d, frame %d, light %.4f %.4f %.4f\n", int(reason), changeCounter_,
+                     static_cast<double>(light.x), static_cast<double>(light.y), static_cast<double>(light.z));
+    }
     captureDirtyRectangles_ = true;
     backingStoreValid_ = false;
     if (viewUtilities_) viewUtilities_->BuildDrawFrustumDataFromViewportRect(drawFrustumRect_, drawFrustumRect_ + 2);
@@ -1944,6 +1950,9 @@ void cSC43DRender::DoViewPitchChange() {
     // fresh grid (RebuildQuadGrid, which also fits the grid's offsets to the pitch), the backing store goes stale and the
     // whole view is drawn again. Draw calls this, so a frame rebuilds once.
     if (!cameraControl_ || !drawContext_) return;
+    if (moderncamera::LogOn())   // SC4_CAMLOG
+        std::fprintf(stderr, "render: pitch change, grid %.6f -> %.6f, frame %d\n", static_cast<double>(gridPitch_),
+                     static_cast<double>(viewUtilities_->PitchAngle()), changeCounter_);
     viewOffsetX_ = 0;   // a pending translated update would slide a picture of the old pitch
     viewOffsetY_ = 0;
     viewPixelOffsetX_ = 0;

@@ -20,8 +20,17 @@
 
 namespace sc4::moderncamera {
 
-constexpr float kMinPitch = 0.261f;                         // SC4CameraController::kMinPitch
-constexpr float kDefaultPitch = 0.52359879f;                // kDefaultPitch: the table's angle at zoom 0
+// The lowest pitch. The mod's kMinPitch is 0.261 (15 degrees); here it is 0.48 (27.5 degrees), because the camera
+// control's far plane is 1.5 * reach (reach = 8192 m / cos pitch, UpdateCameraZoomAndRotationParams) for every pitch, and
+// the renderer's ground-plane background (ClearViewport) ends where that plane meets the ground: above it the view is
+// the clear colour, a black band. With the view target on the city's far corner (the furthest the mod lets it go) at
+// terrain height y, the ground is drawn up to 4096 * tan(pitch) / cos(pitch) - y * cos(pitch) metres above the view's
+// centre; half a view is (height in pixels / 2) * 2.613 m / magnification at zoom stage 0. At 0.261 that is 854 m
+// against 1003 m for a 768 pixel view at magnification 1 (the 57 pixel band of the 512 x 512 city, y = 288). 0.48 gives
+// 2149 m: enough at the mod's lowest magnification (0.5 at stage 0, 2007 m) for a view 820 pixels high, and at
+// magnification 1 for one 1640 pixels high. Known limit: a higher window zoomed out that far shows the band again.
+constexpr float kMinPitch = 0.48f;
+constexpr float kDefaultPitch = 0.52359879f;                // kDefaultPitch: the table's angle at zoom 0 (above kMinPitch)
 constexpr float kMaxPitch = 1.483f;                         // kMaxPitch
 constexpr float kMouseRotationSensitivity = 0.005f;         // radians per pixel of a middle-button drag (Main.cpp)
 constexpr float kMagnificationScalePerWheelNotch = 1.04f;   // the magnification's factor per wheel notch
@@ -135,10 +144,14 @@ inline int NearestClassicZoomLevel(float onScreenZoomLevel, const int stagePixel
     }
     return nearest;
 }
-// SC4_CAMLOG=1: one line on stderr whenever the camera's zoom stage, magnification, pitch or rotation changed.
-inline void LogCameraState(int zoom, float magnification, float pitch, int rotation) {
+// SC4_CAMLOG=1: one line on stderr whenever the camera's zoom stage, magnification, pitch or rotation changed, and the
+// renderer's lines about its full view updates (cSC43DRender::DoFullViewUpdate, DoViewPitchChange).
+inline bool LogOn() {
     static const bool enabled = std::getenv("SC4_CAMLOG") != nullptr;
-    if (!enabled) return;
+    return enabled;
+}
+inline void LogCameraState(int zoom, float magnification, float pitch, int rotation) {
+    if (!LogOn()) return;
     static int lastZoom = -1, lastRotation = -1;
     static float lastMagnification = 0.0f, lastPitch = 0.0f;
     if (zoom == lastZoom && rotation == lastRotation && magnification == lastMagnification && pitch == lastPitch) return;
