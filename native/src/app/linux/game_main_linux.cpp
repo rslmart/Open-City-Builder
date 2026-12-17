@@ -79,6 +79,7 @@
 #include "app/NativeConstruction.h"
 #include "app/NativeExemplarPatches.h"
 #include "app/NativeAutoSave.h"
+#include "app/NativeCheetahSpeed.h"
 #include "app/NativeMods.h"
 #include "app/NativeNam.h"
 #include "app/NativeDllMods.h"
@@ -1515,6 +1516,7 @@ bool Boot() {
     native::InstallLuaExtensions();   // _SC4LuaExtensions.dll's Lua functions, when the DLL is in a Plugins folder
     native::InstallCustomBudgetDepartments();   // CustomBudgetDepartments.dll's departments, when the DLL is in a Plugins folder
     native::InstallNam();   // NAM.dll's behaviors, when the player put the DLL in a Plugins folder (city-init message)
+    native::InstallCheetahSpeed();   // the Faster Cheetah mod's speed selector: its keys, arrows and readout (city-init message)
     // The framework's HookPostAppInit: the audio director reads the sound configuration and starts the game's sound services.
     if (native::BootFramework()) native::AudioPostAppInit(*native::BootFramework());
     if (cSC4App* app = native::BootApplication()) {

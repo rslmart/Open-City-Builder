@@ -252,6 +252,12 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "abandoned later (Less Abandonment by Bones1: 90 for middle wealth, 120 for high wealth). The slider sets the "
          "middle-wealth figure; high wealth follows.",
          kCity, MakeAmount("Desirability needed", "%.0f", 60, 120, 5, 90, 50, 90), LessAbandonment()},
+        {"fastcheetah", "Faster Cheetah",
+         "The four speed buttons become one selector, < x40 (x35.2) >: the arrows, or Control with - and =, step through "
+         "paused (x0), turtle (x1), llama (x2), cheetah (x40) and three faster cheetah paces (x80, x120, x160). The figure "
+         "in brackets is the speed the city really runs at; a large city is held back by its simulation and gains little. "
+         "Tutorial cities keep the buttons. Takes effect when a city is opened.",
+         kCity, {}, {}, nullptr, true},
         {"viewmovesim", "City Keeps Running While the View Moves",
          "The shipped game stops the city's clock while the view keeps moving, until the buildings in view have been drawn "
          "for it: holding a scroll or flying the U-Drive-It helicopter stops time. With this on the city keeps running while "
@@ -356,7 +362,8 @@ int ModSlot(const std::string& key) {
                                         "lowbridges", "privateschoolfunding", "viewmovesim", "hugecities",
                                         "nodemolitionanim", "noplopsmoke", "quietcrews", "gamblingincome",
                                         "nopower", "nowater", "unlimitedmoney", "mayorterraform", "allrewards",
-                                        "camdemand", "cambudget", "campolice", "camresidential", "camutilities", "camplaystyle"};
+                                        "camdemand", "cambudget", "campolice", "camresidential", "camutilities", "camplaystyle",
+                                        "fastcheetah"};
     for (int i = 0; i < static_cast<int>(std::size(slots)); ++i)
         if (key == slots[i]) return i;
     return -1;

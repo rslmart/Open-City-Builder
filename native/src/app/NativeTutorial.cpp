@@ -391,6 +391,13 @@ bool NativeTutorialCheat(const char* text) {
     return true;
 }
 
+bool NativeTutorialStartsWithCity() {
+    cSC4TutorialSystem* tutorial = System();
+    sc4::cSC4TutorialRegistry* registry = tutorial && tutorial->IsTutorial() ? TutorialRegistry() : nullptr;
+    sc4::cSC4TutorialRegistry::Item* item = registry ? registry->GetItem(tutorial->GetTutorialGUID()) : nullptr;
+    return item && item->active;
+}
+
 bool NativeTutorialFinish() {
     cSC4TutorialSystem* tutorial = System();
     if (!tutorial || !tutorial->IsTutorial() || !SL::spMS2) return false;

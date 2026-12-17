@@ -116,6 +116,7 @@ bool cSC4Simulator::Init() {
     }
     if (host) host->RegisterCommand(kCommandGetSimulationDate, "GetSimulationDate");
     for (AgentSet& set : sets_) set.cursor = set.agents.begin();
+    cheetahFactor_ = 1;
     if (speed_ == 3) SetSimSpeed(0);
     else DoSetSimSpeed(speed_);
     paceStart_ = tickStart_ = Now();
@@ -181,9 +182,27 @@ void cSC4Simulator::DoSetSimSpeed(int speed) {
     if (static_cast<unsigned>(speed) >= 3) return;
     targetFrameRate_ = static_cast<int>(kFramesPerSpeed[speed]);
     speed_ = speed;
-    msPerInterval_ = paceTable_[speed];
+    if (speed != 2) cheetahFactor_ = 1;                 // ours: leaving cheetah drops the live factor
+    msPerInterval_ = PaceFor(speed);
     paceStart_ = Now();
     PostMessageServerMessage(kMessageSimSpeedChanged, static_cast<std::uint32_t>(speed_), 0, 0);
+}
+
+// The pace of one speed: the table's entry, at cheetah divided by the live factor (to the nearest millisecond, a half
+// rounds down: 50 ms gives 50 / 25 / 17 / 12).
+std::uint32_t cSC4Simulator::PaceFor(int speed) const {
+    const std::uint64_t pace = paceTable_[speed], factor = static_cast<std::uint64_t>(cheetahFactor_);   // 64 bits: 2 * pace may pass 32
+    return static_cast<std::uint32_t>(speed == 2 ? (2 * pace + factor - 1) / (2 * factor) : pace);
+}
+
+void cSC4Simulator::SetCheetahFactor(int factor) {
+    cheetahFactor_ = factor < 1 ? 1 : factor > 4 ? 4 : factor;
+    if (speed_ == 2) {
+        msPerInterval_ = PaceFor(2);
+        paceStart_ = Now();
+    }
+    if (std::getenv("SC4_SIMDEBUG"))
+        std::fprintf(stderr, "simulator: cheetah x%d, %u ms per day (speed %d)\n", cheetahFactor_, PaceFor(2), speed_);
 }
 
 bool cSC4Simulator::SetSimSpeed(int speed) {
