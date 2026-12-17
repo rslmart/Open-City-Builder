@@ -509,6 +509,15 @@ std::vector<void*> CityGrowthDeveloperHandles() {
         if (auto* ref = dynamic_cast<GrowthDeveloperRef*>(developer)) out.push_back(ref->Handle());   // every developer this host made
     return out;
 }
+// The first of those developers (same order) whose subtype is the type, or null: GrowthDeveloperOfType without the list.
+void* CityGrowthDeveloperHandleOfType(std::uint32_t type) {
+    cSC4BuildingDevelopmentSimulator* simulator = CityBuildingDevelopment();
+    if (!simulator) return nullptr;
+    for (const auto& [key, developer] : simulator->GetDevelopers())
+        if (auto* ref = dynamic_cast<GrowthDeveloperRef*>(developer))
+            if (ref->SubType() == type) return ref->Handle();
+    return nullptr;
+}
 
 // BDS vslot 0x1c AddNewBuildingOccupant(type, position, rotation): the inserted building (borrowed: the occupant manager holds it).
 sc4::cISC4BuildingOccupant* NativeAddNewBuildingOccupant(std::uint32_t type, float position[3], int rotation) {

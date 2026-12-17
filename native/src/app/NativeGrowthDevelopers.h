@@ -18,6 +18,7 @@ void* AdoptGrowthDeveloper(cIGZUnknown* object);                     // a loaded
 void ReleaseGrowthDeveloper(void* developer);                        // Shutdown (vslot 0x10), then one Release
 // The current city's developers (the building development simulator's map, NativeBuildingDevelopment.cpp)
 std::vector<void*> CityGrowthDeveloperHandles();
+void* CityGrowthDeveloperHandleOfType(std::uint32_t type);           // the first of them with that subtype (or null)
 bool GrowthDeveloperInit(void* developer, sc4::cISCPropertyHolder* exemplar);   // vslot 0x18
 void GrowthDeveloperStartMapUpdate(void* developer);                 // vslot 0xd8
 bool GrowthDeveloperMapUpdateFinished(void* developer);              // vslot 0xe0

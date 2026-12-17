@@ -71,8 +71,7 @@ cIGZUnknown* GrowthDeveloperObject(void* developer) {
     return developer ? static_cast<sc4::cISC4GrowthDeveloper*>(static_cast<sc4::cSC4GrowthDeveloper*>(developer)) : nullptr;
 }
 sc4::cSC4GrowthDeveloper* GrowthDeveloperOfType(std::uint32_t type) {
-    for (sc4::cSC4GrowthDeveloper* d : Developers()) if (static_cast<std::uint32_t>(d->GetSubType()) == type) return d;
-    return nullptr;
+    return static_cast<sc4::cSC4GrowthDeveloper*>(CityGrowthDeveloperHandleOfType(type));   // no list: the traffic rescan asks per cell
 }
 // The same developer through its interface (for code that cannot include the class header next to its own).
 const sc4::cISC4GrowthDeveloper* GrowthDeveloperInterfaceOfType(std::uint32_t type) { return GrowthDeveloperOfType(type); }
