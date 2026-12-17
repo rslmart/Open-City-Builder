@@ -37,6 +37,7 @@
 #include "sc4/Lot.h"
 #include "sc4/ZoneDeveloper.h"
 #include "sc4/BudgetSimulator.h"
+#include "sc4/InitBudgetDepartments.h"
 #include "sc4/Occupant.h"
 #include "sc4/Ordinance.h"
 #include "sc4/PollutionSimulator.h"
@@ -338,15 +339,7 @@ public:
         if (cSC4LineItem* line = department ? department->GetLineItem(static_cast<std::uint32_t>(item)) : nullptr) line->SetFullExpenses(cost);
     }
     void EnsureSanitationDepartment() override {
-        auto* budget = Component<cSC4BudgetSimulator>(CityComponent::BudgetSimulator, kGZCLSID_cSC4BudgetSimulator);
-        if (!budget || budget->GetDepartmentBudget(0x6a42a8f5)) return;
-        cSC4DepartmentBudget* department = budget->CreateDepartmentBudget(0x6a42a8f5, 0x4a357eaf);
-        if (!department) return;
-        department->SetDepartmentName(0x6a3ff01c, 0xca4938f8);
-        department->SetMaxAllowedFundingPercentage(1.2f);
-        static constexpr std::pair<std::uint32_t, std::uint32_t> kLines[] = {{10, 0xca57fe96}, {20, 0x4a57fff0}, {30, 0x0a580005}};
-        for (const auto& line : kLines)
-            if (cSC4LineItem* item = department->CreateLineItem(line.first, false)) item->SetName(0x6a3ff01c, line.second);
+        EnsureSanitationBudgetDepartment(Component<cSC4BudgetSimulator>(CityComponent::BudgetSimulator, kGZCLSID_cSC4BudgetSimulator));
     }
     void BookSanitationBuilding(cISCPropertyHolder* holder, bool added) override {
         auto* budget = Component<cSC4BudgetSimulator>(CityComponent::BudgetSimulator, kGZCLSID_cSC4BudgetSimulator);
@@ -425,16 +418,10 @@ void RegisterProtectionFunding(cISCPropertyHolder* holder, std::uint32_t purpose
     else department->RemoveLocallyFundedObject(holder, purpose);
 }
 
-// The protection simulators' Init: a department the city has no record of (a new city) is created in budget group 0x4a357b40,
-// named from table 0x6a3ff01c, capped at the tuned funding, with its line item 1 (locally funded, display flag 1 off).
+// The protection simulators' Init: the department (created in budget group 0x4a357b40 when the city has none), named from table
+// 0x6a3ff01c and capped at the tuned funding, with its line item 1 (locally funded, display flag 1 off) created again on a load.
 void EnsureProtectionDepartment(std::uint32_t id, std::uint32_t nameInstance, float maxFunding) {
-    auto* budget = Component<cSC4BudgetSimulator>(CityComponent::BudgetSimulator, kGZCLSID_cSC4BudgetSimulator);
-    if (!budget || budget->GetDepartmentBudget(id)) return;
-    cSC4DepartmentBudget* department = budget->CreateDepartmentBudget(id, 0x4a357b40);
-    if (!department) return;
-    department->SetDepartmentName(0x6a3ff01c, nameInstance);
-    department->SetMaxAllowedFundingPercentage(maxFunding);
-    if (cSC4LineItem* item = department->CreateLineItem(1, true)) item->SetDisplayFlag(1, false);
+    EnsureProtectionBudgetDepartment(Component<cSC4BudgetSimulator>(CityComponent::BudgetSimulator, kGZCLSID_cSC4BudgetSimulator), id, nameInstance, maxFunding);
 }
 // GetStationFunding's record (fire/police i386 0x00237880 / 0x00077324): budget simulator vslot 0xcc GetBudgetItemForPurpose; the
 // item's cost (+0x10) and local funding (+0x1c).
