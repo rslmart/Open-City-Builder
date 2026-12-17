@@ -1306,7 +1306,8 @@ bool cSC4DemandSimulator::DoMessage(cIGZMessage2* message) {
         const std::uint64_t oldState = payload->GetData1();
         const std::uint64_t newState = payload->GetData2();
         std::uint32_t buildingType = static_cast<std::uint32_t>(payload->GetData3());
-        (void)payload->GetData4();
+        // Data4 is the lot's wealth type (0x100226278 passes it to UpdateCapacity: mov edx, r12d at 0x100226496).
+        const std::uint32_t wealth = static_cast<std::uint32_t>(payload->GetData4());
         const bool oldOccupied = (oldState & 0xfeu) == 2u;
         const bool newOccupied = (newState & 0xfeu) == 2u;
         if (oldOccupied == newOccupied) break;
@@ -1320,7 +1321,7 @@ bool cSC4DemandSimulator::DoMessage(cIGZMessage2* message) {
             if (ignore) break;
         }
         AddAgentEffect(buildingType, newOccupied, SC4Percentage(1.0f));
-        UpdateCapacity(buildingType, static_cast<std::uint32_t>(oldState & 0xfeu), newOccupied);
+        UpdateCapacity(buildingType, wealth, newOccupied);
         break;
     }
     default:

@@ -304,7 +304,7 @@ int main() {
                                       std::vector<std::uint32_t>(12, 100u));
 
     // ---- the demand exemplars ----------------------------------------------------------------------
-    for (std::uint32_t id : {0x1001u, 0x1010u, 0x1011u, 0x1020u, 0x1021u, 0x1030u, 0x1031u, 0x2000u, 0x3001u, 0x4001u,
+    for (std::uint32_t id : {0x1001u, 0x1010u, 0x1011u, 0x1020u, 0x1021u, 0x1030u, 0x1031u, 0x3320u, 0x3330u, 0x2000u, 0x3001u, 0x4001u,
                              0x2111u, 0x2112u, 0x2113u, 0x2114u, 0x2121u, 0x2122u, 0x2123u, 0x2124u,
                              0x2131u, 0x2132u, 0x2133u, 0x2134u,
                              0x3111u, 0x3121u, 0x3131u, 0x3321u, 0x3331u,
@@ -380,6 +380,11 @@ int main() {
     residentialProfile.wealth = 1;
     residentialProfile.capacities.push_back({{0x1010, 100}, {0x1020, 40}});
     host.profiles[0x42] = &residentialProfile;
+    DemandBuildingProfile officeProfile;           // purpose 3: the developer type depends on the wealth
+    officeProfile.purpose = 3;
+    officeProfile.wealth = 3;
+    officeProfile.capacities.push_back({{0x3320, 25}, {0x3330, 60}});
+    host.profiles[0x44] = &officeProfile;
 
     FakeLot lot;
     host.lots[0] = &lot;                          // (x=0, z=0)
@@ -534,13 +539,30 @@ int main() {
     lotMessage->AddRef();
     lotMessage->SetType(kDemandMessageLotStateChanged);
     lotMessage->SetIGZUnknown(&lotState);
+    // The wealth is Data4 (original DoMessage 0x100226278 -> UpdateCapacity(type, Data4, add)), not the old state.
+    lotMessage->SetData1(0);                       // empty before
+    lotMessage->SetData2(2);                       // occupied now
+    lotMessage->SetData3(0x44);                    // an office building
+    lotMessage->SetData4(3);                       // wealth $$$
+    const float office3Before = sim->GetDemand(0x3330, 0)->QueryNewSupply();
+    const float office2Before = sim->GetDemand(0x3320, 0)->QueryNewSupply();
+    CHECK(sim->DoMessage(lotMessage));
+    CHECK_NEAR(sim->GetDemand(0x3330, 0)->QueryNewSupply(), office3Before + 60.0);
+    CHECK_NEAR(sim->GetDemand(0x3320, 0)->QueryNewSupply(), office2Before);
     lotMessage->SetData1(2);                       // occupied before
     lotMessage->SetData2(0);                       // empty now
-    lotMessage->SetData3(0);                       // building type from the lot
-    const float capSupplyBefore = sim->GetDemand(0x1020, 0)->QueryNewSupply();
+    CHECK(sim->DoMessage(lotMessage));
+    CHECK_NEAR(sim->GetDemand(0x3330, 0)->QueryNewSupply(), office3Before);
+    CHECK_NEAR(sim->GetDemand(0x3320, 0)->QueryNewSupply(), office2Before);
+    // the occupant effect still follows the add/remove direction (building 0x42, wealth $)
+    lotMessage->SetData3(0);                       // building type from the lot (0x42)
+    lotMessage->SetData4(1);
+    lotMessage->SetData1(2);
+    lotMessage->SetData2(0);
+    const float res1Before = sim->GetDemand(0x1010, 0)->QueryNewSupply();
     const float agentDemandBefore = effectDemand->QueryNewDemand();
     CHECK(sim->DoMessage(lotMessage));
-    CHECK_NEAR(sim->GetDemand(0x1020, 0)->QueryNewSupply(), capSupplyBefore - 40.0);   // capacity 0x1020
+    CHECK_NEAR(sim->GetDemand(0x1010, 0)->QueryNewSupply(), res1Before - 100.0);
     CHECK_NEAR(effectDemand->QueryNewDemand(), agentDemandBefore - 0.5);               // effect, add=false
     lotMessage->SetData1(2);
     lotMessage->SetData2(2);                       // both occupied -> no change
