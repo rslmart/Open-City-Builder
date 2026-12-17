@@ -28,7 +28,7 @@ constexpr std::uint32_t kGZCLSID_cSC4OccupantTypeFilter = 0xe9c75ed1;
 constexpr std::uint32_t kGZCLSID_cSC4DefaultOccupantFilter = 0xc9c75eae;
 
 
-constexpr int kWorldCells = 192;
+constexpr int kWorldCells = 192;   // the original's grid; port: exactly full at 512 city cells, a larger city's is wider (worldCells_)
 constexpr float kWorldCellSize = 64.0f;
 
 class cISC4OccupantFilter : public cIGZUnknown {
@@ -147,7 +147,7 @@ public:
     bool Shutdown() override;
     bool SetCitySize(float x, float z) override;
     void GetOccupantManagerCellSizes(float& x, float& z) const override { x = z = 64.0f; }
-    void GetWorldCellCount(int& x, int& z) const override { x = z = kWorldCells; }
+    void GetWorldCellCount(int& x, int& z) const override { x = z = worldCells_; }
     void GetOccupantManagerCellCount(int& x, int& z) const override { x = cellsX_; z = cellsZ_; }
     void GetOccupantManagerCellBounds(int& x0, int& z0, int& x1, int& z1) const override;
     void WorldCellToOccupantManagerCell(int x, int z, int& ox, int& oz) const override { ox = x - 0x40; oz = z - 0x40; }
@@ -227,7 +227,9 @@ private:
     Cell* CellAtClamped(int x, int z, bool create);
     Cell* CellAt(int x, int z) const;           // null outside the grid
     void EraseFromCell(int x, int z, cISC4Occupant* occupant);
-    void ComputeCells(cISC4Occupant* occupant, std::uint8_t cells[4]) const;
+    void ComputeCells(cISC4Occupant* occupant, std::uint16_t cells[4]) const;
+    void StoreCells(cISC4Occupant* occupant, const std::uint16_t cells[4]) const;
+    int ClampCell(int v) const { return v < 0 ? 0 : (v > worldCells_ - 1 ? worldCells_ - 1 : v); }
     bool PassesFilter(cISC4OccupantFilter* f, cISC4Occupant* o) const { return !f || f->IsOccupantIncluded(o); }
     cSC4OccupantTypeFilter* TypeFilter(std::uint32_t type);
     bool CollectByBBox(OccupantList& out, const float* min, const float* max, cISC4OccupantFilter* f, std::uint32_t maxCount);
@@ -239,6 +241,7 @@ private:
     std::uint32_t refCount_ = 0;                                // +0x1c
     mutable std::recursive_mutex mutex_;                        // +0x20
     float sizeX_ = 0, sizeZ_ = 0;                               // +0x30
+    int worldCells_ = kWorldCells;                              // port: the grid's side, 192 up to 512 city cells (SetCitySize)
     int cellsX_ = 0, cellsZ_ = 0;                               // +0x38 occupant-manager cells (size / 64)
     int standardX_ = 0, standardZ_ = 0;                         // +0x40 standard city cells (size / 16)
     cSC4OccupantTypeFilter* filter_ = nullptr;                  // +0x48

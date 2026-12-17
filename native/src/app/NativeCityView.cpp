@@ -22,6 +22,8 @@
 #include "sc4/cSC424HourClock.h"
 #include "sc4/Simulator.h"
 #include "app/NativeCityView.h"
+
+#include <algorithm>
 #include "app/NativeBoot.h"
 #include "sc4/App.h"
 
@@ -506,6 +508,10 @@ bool PrepareCityRenderStack(cISC4City* cityInterface) {
     g_cityRender = render;
     g_target.renderOk = render->Init();
     std::printf("city view: renderer %s\n", g_target.renderOk ? "up" : "FAILED");
+    // port: a loaded city knows its size here (a new one does not yet): a city over 256 cells gets its model container before
+    // the city's Init and the model maker insert the save's models (one past the default grid would be refused and never drawn;
+    // the renderer's own fit on the city's "init done" message only places again the models already in the grid)
+    if (auto* c = dynamic_cast<sc4::cSC4City*>(cityInterface); c && g_target.renderOk) render->FitContainerToCity(c->SizeX(), c->SizeZ());
     native::InstallModelMakerHosts(*render);   // the view makes its model maker next (DoPreCityInit)
     return g_target.renderOk;
 }
@@ -573,6 +579,7 @@ bool FinishCityRenderStack(cISC4City* cityInterface) {
         // The camera's scroll bounds are made from the view utilities' city corners, which hold the renderer's default 4096
         // until the city's start message: give them the size first, or a 512 city's camera keeps a 256 city's bounds.
         if (render->GetViewUtilities()) render->GetViewUtilities()->SetCitySize(sizeX, sizeZ);
+        control->SetDistance(std::max(8192.0f, std::max(sizeX, sizeZ)));   // the original's 8192 up to 512 cells (CameraControl.h)
         control->SetCitySize(sizeX, sizeZ);
         control->SetZoomAndRotation(std::getenv("SC4_ZOOM") ? std::atoi(std::getenv("SC4_ZOOM")) : 0, 0);
         float focusX = sizeX * 0.5f, focusZ = sizeZ * 0.5f;

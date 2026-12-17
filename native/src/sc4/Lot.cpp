@@ -860,16 +860,16 @@ bool cSC4Lot::Read(cIGZIStream& s) {
         else s.GetUint8(out);
     };
     auto readCellField = [&](std::uint16_t& out) {   // a byte in the original; 16 bits in a 512-cell city's save
-        if (version < 6) { std::int32_t v = 0; s.GetSint32(v); out = CellCoord(v); }
+        if (version < 6) { std::int32_t v = 0; s.GetSint32(v); out = LoadedCellCoord(v); }
         else GetCellByte(s, out);
     };
     if (version < 6) {
         std::int32_t a = 0, b = 0, c = 0, d = 0;
         s.GetSint32(a); s.GetSint32(b); s.GetSint32(c); s.GetSint32(d);
-        rect_[0] = CellCoord(a);
-        rect_[2] = CellCoord(c);
-        rect_[1] = CellCoord(b);
-        rect_[3] = CellCoord(d);
+        rect_[0] = LoadedCellCoord(a);
+        rect_[2] = LoadedCellCoord(c);
+        rect_[1] = LoadedCellCoord(b);
+        rect_[3] = LoadedCellCoord(d);
     } else {
         for (int i = 0; i < 4; ++i) GetCellByte(s, rect_[i]);
     }

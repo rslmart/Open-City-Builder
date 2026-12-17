@@ -272,7 +272,7 @@ public:
         float waterNightColorAdjustment[3] = {1, 1, 1};
         std::vector<float> meanCityEdgeLayerHeights = {0, 0};
         float cityEdgeTexTilingFactors[2] = {1, 1};
-        float cityEdgeLayerHeights[2][0x201] = {};   // 0x101 in the original; port (phase 14): 513 for a 512-cell city
+        float cityEdgeLayerHeights[2][0x401] = {};   // 0x101 in the original; port (phase 14): up to a 1024-cell city's 1025
         float cityEdgeV = 0.015625f;                // DAT_100b729e0
         ITerrainViewHost* host = nullptr;
     };

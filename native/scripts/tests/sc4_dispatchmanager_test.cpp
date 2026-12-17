@@ -156,8 +156,8 @@ struct FakeOccupant final : cISC4Occupant {
     }
     void AddOccupantGroup(std::uint32_t) override {}
     bool GetOccupantGroups(std::set<std::uint32_t>&) const override { return false; }
-    bool GetOccupantManagerBBox(std::uint8_t*) const override { return false; }
-    void SetOccupantManagerBBox(const std::uint8_t*) override {}
+    bool GetOccupantManagerBBox(std::uint16_t*) const override { return false; }
+    void SetOccupantManagerBBox(const std::uint16_t*) override {}
     bool GetLotTag(std::uint32_t&) const override { return false; }
     void SetLotTag(std::uint32_t) override {}
     void SetFlag(std::uint32_t) override {}

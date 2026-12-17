@@ -296,8 +296,8 @@ struct FakeOccupant final : sc4::cISC4Occupant {
     bool IsOccupantGroup(std::uint32_t g) const override { return group != 0 && g == group; }
     void AddOccupantGroup(std::uint32_t) override {}
     bool GetOccupantGroups(std::set<std::uint32_t>&) const override { return false; }
-    bool GetOccupantManagerBBox(std::uint8_t*) const override { return false; }
-    void SetOccupantManagerBBox(const std::uint8_t*) override {}
+    bool GetOccupantManagerBBox(std::uint16_t*) const override { return false; }
+    void SetOccupantManagerBBox(const std::uint16_t*) override {}
     bool GetLotTag(std::uint32_t&) const override { return false; }
     void SetLotTag(std::uint32_t) override {}
     void SetFlag(std::uint32_t) override {}
@@ -377,8 +377,8 @@ struct FakeBuilding final : cISC4BuildingOccupant, sc4::cISC4Occupant {
     bool IsOccupantGroup(std::uint32_t g) const override { return group != 0 && g == group; }
     void AddOccupantGroup(std::uint32_t) override {}
     bool GetOccupantGroups(std::set<std::uint32_t>&) const override { return false; }
-    bool GetOccupantManagerBBox(std::uint8_t*) const override { return false; }
-    void SetOccupantManagerBBox(const std::uint8_t*) override {}
+    bool GetOccupantManagerBBox(std::uint16_t*) const override { return false; }
+    void SetOccupantManagerBBox(const std::uint16_t*) override {}
     bool GetLotTag(std::uint32_t&) const override { return false; }
     void SetLotTag(std::uint32_t) override {}
     void SetFlag(std::uint32_t) override {}

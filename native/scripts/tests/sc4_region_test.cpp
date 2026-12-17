@@ -263,6 +263,18 @@ int main() {
         // reaches cell 7, the 2x2 at 0,0 cell 1.
         CHECK(rect.x0 == 0 && rect.z0 == 0 && rect.x1 == 7 && rect.z1 == 7);
 
+        // Port (the 1024x1024 Cities mod): magenta is a 16x16 square (size code 4), read with the mod on or off as yellow is
+        // (a 1024-cell city's save is never moved to the overflow list).
+        cGZBuffer* giant = MakeBitmap(18, 16);
+        PaintSquare(giant, 0, 0, 16, 0x00ff00ff);
+        PaintSquare(giant, 16, 0, 2, 0x0000ff00);
+        region->ParseCityLocations(giant);
+        region->GetCityLocations(locations);
+        CHECK(locations.size() == 2 && locations[0].x == 0 && locations[0].z == 0 && locations[0].size == 4);
+        region->GetBoundingRect(rect);
+        CHECK(rect.x0 == 0 && rect.z0 == 0 && rect.x1 == 17 && rect.z1 == 15);
+        giant->Release();
+
         // A single location is a degenerate rectangle: all zero.
         cGZBuffer* one = MakeBitmap(1, 1);
         PaintSquare(one, 0, 0, 1, 0x00ff0000);

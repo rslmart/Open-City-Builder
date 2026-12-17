@@ -280,7 +280,8 @@ bool cSC4City::SetSize(float sizeX, float sizeZ) {
     sizeZ_ = sizeZ;
     cellCountX_ = static_cast<int>(sizeX * kInverseCellWidth);
     cellCountZ_ = static_cast<int>(sizeZ * kInverseCellWidth);
-    SetWideCells(cellCountX_ > 256 || cellCountZ_ > 256);   // port (phase 14): a 512-cell city's records carry 16-bit cells
+    SetCityCellCounts(cellCountX_, cellCountZ_);   // port (phase 14): a city over 256 cells: 16-bit cells in its records, wider tables
+    if (std::getenv("SC4_DEBUG")) std::fprintf(stderr, "city: size %d x %d cells, cell tables %d a side\n", cellCountX_, cellCountZ_, CityTableSide());
     return true;
 }
 
@@ -485,10 +486,14 @@ bool cSC4City::Read(cIGZIStream& stream) {
     stream.GetFloat32(invCellWidthZ_);
     stream.GetSint32(cellCountX_);
     stream.GetSint32(cellCountZ_);
-    // port (phase 14): the file's save version set the cell width before the first record was read (AppCity LoadCity); a size
-    // that disagrees with it means every record so far was read with the wrong width, so the city is refused
-    if ((cellCountX_ > 256 || cellCountZ_ > 256) != WideCells()) {
-        std::fprintf(stderr, "city: %d x %d cells in a save whose version holds %s cells: refused\n", cellCountX_, cellCountZ_, WideCells() ? "16-bit" : "8-bit");
+    // port (phase 14): the file's save version set the cell width and the table side before the first record was read (AppCity
+    // LoadCity, CellKey.h); a size that disagrees with it means every record so far was read with the wrong width or indexes
+    // tables of the wrong side, so the city is refused (LoadClassObjects ignores what a Read answers, so the refusal is the flag
+    // LoadCity asks: CellKey.h CityLoadRefused)
+    if (!CellCountsFitTableSide(cellCountX_, cellCountZ_, CityTableSide())) {
+        std::fprintf(stderr, "city: %d x %d cells in a save whose version holds a city %s: refused\n", cellCountX_, cellCountZ_,
+                     CityTableSide() == 256 ? "up to 256 cells a side" : (CityTableSide() == 512 ? "of 257 to 512 cells a side" : "of 1024 x 1024 cells"));
+        SetCityLoadRefused(true);
         return false;
     }
     if (std::getenv("SC4_DEBUG")) std::fprintf(stderr, "city: read version %u established %d difficulty %u save-disable count %u cells %d x %d\n", version, int(established_), difficulty_, saveDisableCount_, cellCountX_, cellCountZ_);

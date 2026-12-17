@@ -8,6 +8,7 @@
 #include "sc4/AutoRecord.h"
 #include "sc4/DBSegment.h"
 #include "sc4/cSC4City.h"
+#include "sc4/CellKey.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -205,6 +206,23 @@ int main() {
         CHECK(host.loaded == "cheat");              // the cheat-code sub-record round trip
         seg->CloseIStream(is);
         is->Release();
+        // port (load validation): the same record in a save whose version names another size is refused (the version set the
+        // cell width and the table side of every record read before the city's own)
+        for (const std::uint32_t version : {0x43u, 0x44u}) {
+            SetCellsForSaveVersion(version);
+            cISC4DBSegmentIStream* again = nullptr;
+            CHECK(seg->OpenIStream(key, &again));
+            SetCityLoadRefused(false);
+            CHECK(!MakeCity(&host)->Read(*again) && CityLoadRefused());   // (the flag is what refuses the load: AppCity LoadCity)
+            seg->CloseIStream(again);
+            again->Release();
+        }
+        SetCellsForSaveVersion(0x41);
+        SetCityLoadRefused(false);
+        static_assert(CellCountsFitTableSide(64, 64, 256) && CellCountsFitTableSide(256, 256, 256) && !CellCountsFitTableSide(257, 256, 256));
+        static_assert(CellCountsFitTableSide(512, 512, 512) && !CellCountsFitTableSide(256, 256, 512) && !CellCountsFitTableSide(513, 512, 512));
+        static_assert(CellCountsFitTableSide(1024, 1024, 1024) && !CellCountsFitTableSide(512, 512, 1024) && !CellCountsFitTableSide(1024, 512, 1024));
+        static_assert(!CellCountsFitTableSide(0, 64, 256) && !CellCountsFitTableSide(-1, 1024, 1024));
         seg->Close();
         seg->Release();
     }

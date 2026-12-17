@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "sc4/CellKey.h"
 #include "sc4/SCPropertyHelp.h"
 
 // The coordinate conversions reproduce the original's float arithmetic step by step.
@@ -21,7 +22,6 @@ int RoundMagic(float v) {
     std::memcpy(&bits, &biased, sizeof bits);
     return bits - 0x4b400000;
 }
-int ClampCell(int v) { return v < 0 ? 0 : (v > kWorldCells - 1 ? kWorldCells - 1 : v); }
 }  // namespace
 
 // ---- filters ---------------------------------------------------------------------------------------
@@ -126,7 +126,7 @@ bool cSC4OccupantManager::Init() {
             filter_->AddRef();
         }
         if (grid_.empty()) {
-            grid_.assign(kWorldCells, std::vector<Cell*>(kWorldCells, nullptr));
+            grid_.assign(std::size_t(worldCells_), std::vector<Cell*>(std::size_t(worldCells_), nullptr));
         } else {   // grid came from a save: let every occupant (re)initialise
             IterateOccupants(&InitOccupantCallback, this, nullptr, nullptr, std::uint32_t{0});
         }
@@ -156,6 +156,9 @@ bool cSC4OccupantManager::SetCitySize(float x, float z) {
     cellsZ_ = static_cast<int>(z * 0.015625f);
     standardX_ = static_cast<int>(x * 0.0625f);
     standardZ_ = static_cast<int>(z * 0.0625f);
+    // Port: the original's 192 cells of 64 m (64 of margin before the city) end where a 512-cell city does; a larger city's
+    // grid ends where it does.
+    worldCells_ = std::max(kWorldCells, std::max(cellsX_, cellsZ_) + 0x40);
     return true;
 }
 
@@ -223,7 +226,7 @@ void cSC4OccupantManager::PositionToStandardCityCell(float px, float pz, int& x,
 
 // ---- grid access ----------------------------------------------------------------------------------------
 cSC4OccupantManager::Cell* cSC4OccupantManager::CellAt(int x, int z) const {
-    if (x < 0 || z < 0 || x >= static_cast<int>(grid_.size()) || z >= kWorldCells) return nullptr;
+    if (x < 0 || z < 0 || x >= static_cast<int>(grid_.size()) || z >= worldCells_) return nullptr;
     return grid_[x][z];
 }
 
@@ -237,7 +240,7 @@ cSC4OccupantManager::Cell* cSC4OccupantManager::CellAtClamped(int x, int z, bool
 }
 
 bool cSC4OccupantManager::IsCellEmpty(int x, int z) const {
-    if (static_cast<unsigned>(x) >= kWorldCells || static_cast<unsigned>(z) >= kWorldCells) return true;
+    if (static_cast<unsigned>(x) >= unsigned(worldCells_) || static_cast<unsigned>(z) >= unsigned(worldCells_)) return true;
     const Cell* cell = CellAt(x, z);
     return !cell || cell->empty();
 }
@@ -259,21 +262,33 @@ void cSC4OccupantManager::EraseFromCell(int x, int z, cISC4Occupant* occupant) {
 
 // Occupant bounding cells: the box is inset by 0.1 when wider than one metre so edge-touching boxes
 // do not spill into the neighbouring cell.
-void cSC4OccupantManager::ComputeCells(cISC4Occupant* occupant, std::uint8_t cells[4]) const {
+void cSC4OccupantManager::ComputeCells(cISC4Occupant* occupant, std::uint16_t cells[4]) const {
     float lo[3], hi[3];
     occupant->GetBoundingBox(lo, hi);
     if (1.0f < hi[0] - lo[0]) { lo[0] = lo[0] + 0.1f; hi[0] = hi[0] + -0.1f; }
     if (1.0f < hi[2] - lo[2]) { lo[2] = lo[2] + 0.1f; hi[2] = hi[2] + -0.1f; }
     int x, z;
     PositionToWorldCell(lo[0], lo[2], x, z);
-    cells[0] = static_cast<std::uint8_t>(x);
-    cells[1] = static_cast<std::uint8_t>(z);
+    // Port: the original keeps each cell in a byte. A grid up to 256 cells keeps exactly those values (a cell outside 0..255
+    // wraps, as there); a wider grid (a 1024-cell city) keeps 16 bits, clamped to the grid as the cell lists are.
+    const bool bytes = worldCells_ <= 0x100;
+    const auto cell = [&](int v) { return bytes ? std::uint16_t(std::uint8_t(v)) : std::uint16_t(ClampCell(v)); };
+    cells[0] = cell(x);
+    cells[1] = cell(z);
     PositionToWorldCell(hi[0], hi[2], x, z);
-    cells[2] = static_cast<std::uint8_t>(x);
-    cells[3] = static_cast<std::uint8_t>(z);
+    cells[2] = cell(x);
+    cells[3] = cell(z);
 }
 
-static std::uintptr_t Tagged(cISC4Occupant* o, const std::uint8_t c[4]) {
+// The occupant's copy of its cells. The original's byte 0xff in the first means "not set" (GetOccupantManagerBBox answers
+// false); the occupant keeps 16 bits and 0xffff for that, so a byte grid's 0xff is stored as it.
+void cSC4OccupantManager::StoreCells(cISC4Occupant* occupant, const std::uint16_t cells[4]) const {
+    std::uint16_t stored[4] = {cells[0], cells[1], cells[2], cells[3]};
+    if (worldCells_ <= 0x100 && stored[0] == 0xff) stored[0] = 0xffff;
+    occupant->SetOccupantManagerBBox(stored);
+}
+
+static std::uintptr_t Tagged(cISC4Occupant* o, const std::uint16_t c[4]) {
     const bool single = c[0] >= c[2] && c[3] <= c[1];
     return reinterpret_cast<std::uintptr_t>(o) + (single ? 1 : 0);
 }
@@ -290,9 +305,9 @@ bool cSC4OccupantManager::InsertOccupant(cISC4Occupant* occupant, std::uint32_t 
         occupant->Release();
         return false;
     }
-    std::uint8_t cells[4];
+    std::uint16_t cells[4];
     ComputeCells(occupant, cells);
-    occupant->SetOccupantManagerBBox(cells);
+    StoreCells(occupant, cells);
     const std::uintptr_t tagged = Tagged(occupant, cells);
     bool checkDuplicate = true;
     for (int x = cells[0]; x <= cells[2]; ++x) {
@@ -325,7 +340,7 @@ bool cSC4OccupantManager::RemoveOccupant(cISC4Occupant* occupant, bool shutdown,
     bool removed = false;
     if (occupant->IsFlagSet(1)) {
         std::unique_lock<std::recursive_mutex> lock(mutex_);
-        std::uint8_t cells[4];
+        std::uint16_t cells[4];
         if (occupant->AsPropertyHolder() && occupant->GetOccupantManagerBBox(cells)) {
             for (int x = cells[0]; x <= cells[2]; ++x)
                 for (int z = cells[1]; z <= cells[3]; ++z) EraseFromCell(x, z, occupant);
@@ -358,7 +373,7 @@ bool cSC4OccupantManager::RemoveOccupants(cISC4OccupantFilter* filter, bool shut
     {
         std::lock_guard<std::recursive_mutex> lock(mutex_);
         for (int x = 0; x < static_cast<int>(grid_.size()); ++x) {
-            for (int z = 0; z < kWorldCells; ++z) {
+            for (int z = 0; z < worldCells_; ++z) {
                 Cell* cell = grid_[x][z];
                 if (!cell) continue;
                 std::vector<cISC4Occupant*> matches;
@@ -367,7 +382,7 @@ bool cSC4OccupantManager::RemoveOccupants(cISC4OccupantFilter* filter, bool shut
                     if (PassesFilter(filter, o)) matches.push_back(o);
                 }
                 for (cISC4Occupant* o : matches) {
-                    std::uint8_t cells[4];
+                    std::uint16_t cells[4];
                     if (o->AsPropertyHolder() && o->GetOccupantManagerBBox(cells)) {
                         for (int cx = cells[0]; cx <= cells[2]; ++cx)
                             for (int cz = cells[1]; cz <= cells[3]; ++cz) EraseFromCell(cx, cz, o);
@@ -390,16 +405,16 @@ bool cSC4OccupantManager::MoveOccupant(cISC4Occupant* occupant, bool post) {
     platform::AssertMainThread("cSC4OccupantManager::MoveOccupant");
     if (!occupant || !occupant->IsFlagSet(1)) return false;
     std::unique_lock<std::recursive_mutex> lock(mutex_);
-    std::uint8_t old[4];
+    std::uint16_t old[4];
     bool ok = false;
     if (occupant->AsPropertyHolder() && occupant->GetOccupantManagerBBox(old)) {
-        std::uint8_t now[4];
+        std::uint16_t now[4];
         ComputeCells(occupant, now);
-        occupant->SetOccupantManagerBBox(now);
+        StoreCells(occupant, now);
         ok = true;
-        if (std::memcmp(old, now, 4) != 0) {
+        if (std::memcmp(old, now, sizeof old) != 0) {
             const std::uintptr_t tagged = Tagged(occupant, now);
-            auto inside = [](int x, int z, const std::uint8_t b[4]) { return x >= b[0] && x <= b[2] && z >= b[1] && z <= b[3]; };
+            auto inside = [](int x, int z, const std::uint16_t b[4]) { return x >= b[0] && x <= b[2] && z >= b[1] && z <= b[3]; };
             for (int x = old[0]; x <= old[2]; ++x)
                 for (int z = old[1]; z <= old[3]; ++z)
                     if (!inside(x, z, now)) EraseFromCell(x, z, occupant);
@@ -422,7 +437,7 @@ bool cSC4OccupantManager::MoveOccupant(cISC4Occupant* occupant, bool post) {
 
 int cSC4OccupantManager::GetBoundingCells(int x, int z, int (*cells)[2], int& count) {
     count = 0;
-    if (static_cast<unsigned>(x - 1) < 0xbe && static_cast<unsigned>(z - 1) < 0xbe) {
+    if (static_cast<unsigned>(x - 1) < unsigned(worldCells_ - 2) && static_cast<unsigned>(z - 1) < unsigned(worldCells_ - 2)) {
         static const int kOffsets[8][2] = {{-1, -1}, {-1, 0}, {-1, 1}, {0, -1}, {0, 1}, {1, -1}, {1, 0}, {1, 1}};
         for (const auto& o : kOffsets) {
             cells[count][0] = x + o[0];
@@ -433,7 +448,7 @@ int cSC4OccupantManager::GetBoundingCells(int x, int z, int (*cells)[2], int& co
     }
     for (int cx = x - 1; cx <= x + 1; ++cx) {
         for (int cz = z - 1; cz <= z + 1; ++cz) {
-            if (static_cast<unsigned>(cz) < 0xc0 && static_cast<unsigned>(cx) < 0xc0 && !(cx == x && cz == z)) {
+            if (static_cast<unsigned>(cz) < unsigned(worldCells_) && static_cast<unsigned>(cx) < unsigned(worldCells_) && !(cx == x && cz == z)) {
                 cells[count][0] = cx;
                 cells[count][1] = cz;
                 ++count;
@@ -447,7 +462,7 @@ bool cSC4OccupantManager::FindOccupant(cISC4Occupant* occupant, bool searchAll, 
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     int x = 0, z = 0;
     if (occupant->AsPropertyHolder()) {
-        std::uint8_t cells[4];
+        std::uint16_t cells[4];
         if (occupant->GetOccupantManagerBBox(cells)) {
             x = cells[0];
             z = cells[1];
@@ -464,7 +479,7 @@ bool cSC4OccupantManager::FindOccupant(cISC4Occupant* occupant, bool searchAll, 
     }
     if (!searchAll) return false;
     for (int cx = 0; cx < static_cast<int>(grid_.size()); ++cx) {
-        for (int cz = 0; cz < kWorldCells; ++cz) {
+        for (int cz = 0; cz < worldCells_; ++cz) {
             const Cell* cell = grid_[cx][cz];
             if (!cell) continue;
             for (std::uintptr_t node : *cell) {
@@ -513,7 +528,7 @@ bool cSC4OccupantManager::GetFirstOccupant(cISC4Occupant*& out, int x, int z, st
 
 bool cSC4OccupantManager::GetFirstOccupant(cISC4Occupant*& out, int x, int z, cISC4OccupantFilter* f) {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
-    if (!initialized_ || static_cast<unsigned>(x) >= kWorldCells || static_cast<unsigned>(z) >= kWorldCells) return false;
+    if (!initialized_ || static_cast<unsigned>(x) >= unsigned(worldCells_) || static_cast<unsigned>(z) >= unsigned(worldCells_)) return false;
     const Cell* cell = CellAt(x, z);
     if (!cell) return false;
     for (std::uintptr_t node : *cell) {
@@ -841,11 +856,28 @@ bool cSC4OccupantManager::Read(cIGZIStream& stream) {
     for (auto& column : grid_)
         for (Cell* cell : column) delete cell;
     grid_.clear();
+    // Port: the grid must be the one SetCitySize makes for the cell counts this same record holds (the cell lists index it by
+    // worldCells_); the check is the record against itself, not against the city's record. A save whose grid is any other is
+    // refused (the reader cannot fail the load itself: CellKey.h CityLoadRefused); the grid stays empty.
+    const auto refuse = [&](const char* why, std::uint32_t rows) {
+        std::fprintf(stderr, "city: occupant grid: %s (%u x %u cells for a city of %d x %d): refused\n", why, columns, rows, cellsX_, cellsZ_);
+        for (auto& column : grid_)
+            for (Cell* cell : column) delete cell;
+        grid_.clear();
+        SetCityLoadRefused(true);
+        return false;
+    };
+    const std::uint32_t side = std::uint32_t(std::max(kWorldCells, std::max(cellsX_, cellsZ_) + 0x40));
+    if (stream.GetError()) return refuse("the record ends early", columns);
+    if (cellsX_ < 1 || cellsZ_ < 1 || cellsX_ > 256 || cellsZ_ > 256 || columns != side) return refuse("not this city's grid", columns);
+    worldCells_ = int(side);
     grid_.resize(columns);
     std::unordered_set<cISC4Occupant*> seen;
     for (std::uint32_t x = 0; x < columns; ++x) {
         std::uint32_t rows = 0;
         stream.GetUint32(rows);
+        if (stream.GetError()) return refuse("the record ends early", rows);
+        if (rows != side) return refuse("not this city's grid", rows);
         grid_[x].assign(rows, nullptr);
         for (std::uint32_t z = 0; z < rows; ++z) {
             std::uint32_t count = 0;
@@ -855,9 +887,12 @@ bool cSC4OccupantManager::Read(cIGZIStream& stream) {
             grid_[x][z] = cell;
             for (std::uint32_t i = 0; i < count; ++i) {
                 void* raw = nullptr;
-                if (!SC4ReadGZSerializable(stream, kGZIID_cISC4Occupant, &raw, false)) continue;
+                if (!SC4ReadGZSerializable(stream, kGZIID_cISC4Occupant, &raw, false)) {
+                    if (stream.GetError()) return refuse("the record ends early", rows);
+                    continue;
+                }
                 auto* o = static_cast<cISC4Occupant*>(raw);
-                std::uint8_t c[4];
+                std::uint16_t c[4];
                 const bool single = o->GetOccupantManagerBBox(c) && c[0] >= c[2] && c[3] <= c[1];
                 cell->push_back(reinterpret_cast<std::uintptr_t>(o) + (single ? 1 : 0));
                 if (!single && !seen.insert(o).second) o->Release();   // already loaded from another cell
@@ -882,7 +917,7 @@ cSC4OccupantManager::Cell* cSC4OccupantManager::GetOccupantList(int x, int z, bo
 
 cSC4OccupantManager::Cell* cSC4OccupantManager::GetOccupantList(cISC4Occupant* occupant, int& x, int& z) {
     if (occupant->AsPropertyHolder()) {
-        std::uint8_t cells[4];
+        std::uint16_t cells[4];
         if (!occupant->GetOccupantManagerBBox(cells)) {
             float lo[3], hi[3];
             occupant->GetBoundingBox(lo, hi);

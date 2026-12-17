@@ -3,7 +3,8 @@
 //
 // Object layout (0x60 bytes): +0x00 cISC4Occupant vptr, +0x08 cIGZSerializable vptr, +0x10
 // cSCExemplarPropertyHolder (refcount at +0x18), +0x38 cISCExemplarPropertyHolder vptr, +0x48 type id,
-// +0x4c occupant-manager bounding box cells (4 bytes, 0xff = not set), +0x50 removal counters
+// +0x4c occupant-manager bounding box cells (4 bytes, 0xff = not set; port: 16 bits each in memory, 0xffff = not set, so the
+// grid of a 1024-cell city fits; saved as the same bytes), +0x50 removal counters
 // (low byte = flag 2 count, high byte = flag 1 count), +0x52 state (bit0 initialized, bit1 loaded
 // from a save, high nibble highlight), +0x53 flags (bit 2 visible; saved & 0xdd), +0x58 3D placeable.
 #pragma once
@@ -100,8 +101,8 @@ public:
     virtual bool IsOccupantGroup(std::uint32_t group) const = 0;                               // [22]
     virtual void AddOccupantGroup(std::uint32_t group) = 0;                                    // [23]
     virtual bool GetOccupantGroups(std::set<std::uint32_t>& groups) const = 0;                 // [24]
-    virtual bool GetOccupantManagerBBox(std::uint8_t* cells) const = 0;                        // [25]
-    virtual void SetOccupantManagerBBox(const std::uint8_t* cells) = 0;                        // [26]
+    virtual bool GetOccupantManagerBBox(std::uint16_t* cells) const = 0;                        // [25]
+    virtual void SetOccupantManagerBBox(const std::uint16_t* cells) = 0;                        // [26]
     virtual bool GetLotTag(std::uint32_t& tag) const = 0;                                      // [27]
     virtual void SetLotTag(std::uint32_t tag) = 0;                                             // [28]
     virtual void SetFlag(std::uint32_t flag) = 0;                                              // [29]
@@ -143,8 +144,8 @@ public:
     bool IsOccupantGroup(std::uint32_t group) const override;
     void AddOccupantGroup(std::uint32_t group) override;
     bool GetOccupantGroups(std::set<std::uint32_t>& groups) const override;
-    bool GetOccupantManagerBBox(std::uint8_t* cells) const override;
-    void SetOccupantManagerBBox(const std::uint8_t* cells) override;
+    bool GetOccupantManagerBBox(std::uint16_t* cells) const override;
+    void SetOccupantManagerBBox(const std::uint16_t* cells) override;
     bool GetLotTag(std::uint32_t&) const override { return false; }
     void SetLotTag(std::uint32_t) override {}
     void SetFlag(std::uint32_t flag) override;
@@ -163,7 +164,7 @@ public:
 
 protected:
     std::uint32_t type_ = kOccupantDefaultType;                 // +0x48
-    std::uint8_t bbox_[4] = {0xff, 0, 0, 0};                    // +0x4c
+    std::uint16_t bbox_[4] = {0xffff, 0, 0, 0};                  // +0x4c
     std::uint16_t removal_ = 0;                    // +0x50 (see layout above)
     std::uint8_t state_ = 0;                                    // +0x52
     std::uint8_t flags_ = kOccupantFlagVisible;                                    // +0x53

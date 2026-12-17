@@ -1364,6 +1364,39 @@ int main() {
         CHECK(render->Release() == 0);
     }
 
+    // ---- port: a 1024-cell city (the 1024x1024 Cities mod): the container fitted before any model goes in ----
+    // A loaded city's container is fitted before the city's Init inserts its save's models (app/NativeCityView.cpp); a model
+    // past the original's 8192-unit container would be refused and never drawn. 16384 m needs four times the container,
+    // with the same 32-unit cells; the "init done" message after it changes nothing.
+    {
+        FakeHost host;
+        host.citySize = 16384.0f;
+        SetRender3DHost(&host);
+        auto* render = new cSC43DRender();
+        render->AddRef();
+        render->SetViewportSize(800, 600);
+        CHECK(render->Init());
+        render->FitContainerToCity(16384.0f, 16384.0f);
+        SC4QuadGrid* const grid = render->QuadGrid();
+        CHECK(grid && grid->Dimension() == 1024 && grid->CellSize() == 32.0f && render->MapScaleFactor() == 1);
+        FakeModel far;   // the city's far corner
+        far.properties = 2;
+        far.worldBox.min[0] = far.worldBox.min[2] = 16384.0f - 16.0f;
+        far.worldBox.min[1] = 0.0f;
+        far.worldBox.max[0] = far.worldBox.max[2] = 16384.0f;
+        far.worldBox.max[1] = 10.0f;
+        CHECK(render->InsertModel(&far));
+        const auto* element = static_cast<SC43DGridElement*>(far.customData);
+        CHECK(element && element->x0 > 0 && element->z0 > 0 && element->x1 < 1023 && element->z1 < 1023);
+        cRZMessage2Standard initDone;
+        initDone.SetType(0x26d31ec1);
+        render->DoMessage(&initDone);
+        CHECK(render->QuadGrid() == grid && grid->Dimension() == 1024 && grid->ElementCount() == 1);
+        CHECK(render->Shutdown());
+        cSC43DRender::StaticSetGDriver(nullptr);
+        CHECK(render->Release() == 0);
+    }
+
     (void)driver;
     if (failures == 0) std::printf("sc4_3drender: all checks passed\n");
     return failures == 0 ? 0 : 1;

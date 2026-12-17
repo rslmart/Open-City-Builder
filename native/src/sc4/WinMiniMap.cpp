@@ -94,30 +94,38 @@ void Downsample16(std::uint32_t* dst, long dstStride, const std::uint32_t* src, 
     } while (height != 0);
 }
 
-// Port (phase 14): each output pixel is the rounded average of an 8x8 source block, for a 512-cell city on a 64-pixel map
-// (the original's cities need at most the 4x4 average). The sums of 64 pixels stay inside each channel's 16 bits.
-void Downsample64(std::uint32_t* dst, long dstStride, const std::uint32_t* src, long srcStride, unsigned width,
-                  unsigned height) {
+// Port (phase 14): each output pixel is the rounded average of a source block of 8x8 (shift 3: a 512-cell city on a 64-pixel
+// map) or 16x16 pixels (shift 4: a 1024-cell city on one); the original's cities need at most the 4x4 average. The sums of
+// 256 pixels stay inside each channel's 16 bits.
+void DownsampleSquare(std::uint32_t* dst, long dstStride, const std::uint32_t* src, long srcStride, unsigned width,
+                      unsigned height, unsigned shift) {
     const long rowStep = srcStride & ~3L;
+    const unsigned side = 1u << shift, bits = shift * 2;
     do {
         for (unsigned i = 0; i < width; ++i) {
             std::uint32_t rb = 0, g = 0;
-            for (unsigned row = 0; row < 8; ++row) {
+            for (unsigned row = 0; row < side; ++row) {
                 const std::uint32_t* rowPtr =
                     reinterpret_cast<const std::uint32_t*>(reinterpret_cast<const std::uint8_t*>(src) +
                                                            static_cast<std::ptrdiff_t>(row) * rowStep);
-                for (unsigned col = 0; col < 8; ++col) {
-                    const std::uint32_t p = rowPtr[8 * i + col];
+                for (unsigned col = 0; col < side; ++col) {
+                    const std::uint32_t p = rowPtr[side * i + col];
                     rb += p & 0xff00ff;
                     g += p & 0xff00;
                 }
             }
-            dst[i] = (((rb + 0x200020) >> 6) & 0xff00ff) | (((g + 0x2000) >> 6) & 0xff00);
+            dst[i] = (((rb + (0x10001u << (bits - 1))) >> bits) & 0xff00ff) | (((g + (0x100u << (bits - 1))) >> bits) & 0xff00);
         }
-        src = reinterpret_cast<const std::uint32_t*>(Advance(reinterpret_cast<const std::uint8_t*>(src), srcStride * 8));
+        src = reinterpret_cast<const std::uint32_t*>(Advance(reinterpret_cast<const std::uint8_t*>(src), srcStride * long(side)));
         dst = reinterpret_cast<std::uint32_t*>(Advance(reinterpret_cast<std::uint8_t*>(dst), dstStride));
         --height;
     } while (height != 0);
+}
+void Downsample64(std::uint32_t* dst, long dstStride, const std::uint32_t* src, long srcStride, unsigned width, unsigned height) {
+    DownsampleSquare(dst, dstStride, src, srcStride, width, height, 3);
+}
+void Downsample256(std::uint32_t* dst, long dstStride, const std::uint32_t* src, long srcStride, unsigned width, unsigned height) {
+    DownsampleSquare(dst, dstStride, src, srcStride, width, height, 4);
 }
 
 // 0x1005c761a: every source pixel becomes a 2x2 block (the map is coarser than the city cells).
@@ -204,6 +212,7 @@ ImageOp ImageOpForShift(int shift) {
         case 1: return &Downsample4;
         case 2: return &Downsample16;
         case 3: return &Downsample64;   // port: 512-cell cities on a 64-pixel map
+        case 4: return &Downsample256;  // port: 1024-cell cities on one
         default: return nullptr;
     }
 }
@@ -513,7 +522,7 @@ bool cSC4WinMiniMap::GZOnMouseExit(cIGZWin*) {   // 0x1005c5248
 bool cSC4WinMiniMap::GZOnMouseDownR(int, int, std::uint32_t) { return true; }   // 0x1005c5258
 
 void cSC4WinMiniMap::InvalidateTZMap() {
-    std::fill(std::begin(dirtyBlocks_), std::end(dirtyBlocks_), 0xffffffffu);
+    std::fill(std::begin(dirtyBlocks_), std::end(dirtyBlocks_), ~std::uint64_t{0});
     terrainDirty_ = true;
     needsUpdate_ = true;
 }
@@ -521,7 +530,7 @@ void cSC4WinMiniMap::InvalidateTZMap() {
 void cSC4WinMiniMap::InvalidateTZMapRect(const cRZRect& rect) {   // 0x1005c56ea
     int x0 = rect.left >> 4, x1 = rect.right >> 4;
     int y0 = rect.top >> 4, y1 = rect.bottom >> 4;
-    const int lastBlock = WideCells() ? 31 : 15;   // the original's 15 (256 cells); 31 in a 512-cell city
+    const int lastBlock = CityTableSide() / 16 - 1;   // the original's 15 (256 cells); 31 in a 512-cell city, 63 in a 1024-cell one
     if (x1 > lastBlock) x1 = lastBlock;
     if (y1 > lastBlock) y1 = lastBlock;
     // The original clamps only the far edges and indexes with the near ones as they are (0x1005c56ea); a
@@ -529,7 +538,7 @@ void cSC4WinMiniMap::InvalidateTZMapRect(const cRZRect& rect) {   // 0x1005c56ea
     if (x0 < 0) x0 = 0;
     if (y0 < 0) y0 = 0;
     for (int y = y0; y <= y1; ++y)
-        for (int x = x0; x <= x1; ++x) dirtyBlocks_[y] |= 1u << (x & 31);
+        for (int x = x0; x <= x1; ++x) dirtyBlocks_[y] |= std::uint64_t{1} << (x & 63);
     terrainDirty_ = true;
     needsUpdate_ = true;
 }
@@ -850,7 +859,7 @@ void cSC4WinMiniMap::UpdateTerrainAndZoneMap() {   // 0x1005c637a
     const int blocksZ = cellsZ >> 4;
     for (int blockZ = 0; blockZ < blocksZ; ++blockZ) {
         for (int blockX = 0; blockX < blocksX; ++blockX) {
-            if ((dirtyBlocks_[blockZ] & (1u << blockX)) == 0) continue;
+            if ((dirtyBlocks_[blockZ] & (std::uint64_t{1} << blockX)) == 0) continue;
             const cRZRect rect{blockX << 4, blockZ << 4, (blockX << 4) | 15, (blockZ << 4) | 15};
             float altitudes[256];
             float depths[256];

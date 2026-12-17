@@ -361,7 +361,8 @@ bool cSC4App::LoadCity(const cRZString& path, cRZAutoRefCount<cISC4RegionalCity>
             if (version >= sc4::kLoadSaveVersionOldest && version <= sc4::kLoadSaveVersionNewest) {   // SaveGame.h
                 // port (phase 14): every record of the file is read with the cell width its version names, from the first
                 // class object on (the city's own record, which holds the size, comes later)
-                sc4::SetWideCells(version == sc4::kLoadSaveVersionWideCells);
+                sc4::SetCellsForSaveVersion(version);
+                sc4::SetCityLoadRefused(false);   // (set by a record that cannot belong to a city of that size: CellKey.h, OccupantManager, cSC4City)
                 cRZAutoRefCount<cRZString> pathCopy(new cRZString(path.ToChar()));
                 {
                     cRZAutoRefCount<cRZMessage2Standard> loading(new cRZMessage2Standard());
@@ -405,10 +406,10 @@ bool cSC4App::LoadCity(const cRZString& path, cRZAutoRefCount<cISC4RegionalCity>
                 bool appRecordRead;
                 {
                     platform::PerfScope lapApp("city: load: app record");
-                    appRecordRead = classesLoaded && readAppRecord();
+                    appRecordRead = classesLoaded && !sc4::CityLoadRefused() && readAppRecord();
                 }
-                if (std::getenv("SC4_DEBUG") && classesLoaded) std::fprintf(stderr, "LoadCity: app record %s\n", appRecordRead ? "read" : "FAILED");
-                if (classesLoaded && appRecordRead) {
+                if (std::getenv("SC4_DEBUG") && classesLoaded) std::fprintf(stderr, "LoadCity: app record %s\n", appRecordRead ? "read" : (sc4::CityLoadRefused() ? "not read: load refused" : "FAILED"));
+                if (classesLoaded && appRecordRead && !sc4::CityLoadRefused()) {
                     // The original dereferences the caller's regional city unconditionally; tools that load a bare city file (the
                     // probe) pass none, so the serial number stays 0 then.
                     city_->SetCitySerialNumber(regionalCity_ && regionalCity_->get() ? regionalCity_->get()->GetCitySerialNumber() : 0);

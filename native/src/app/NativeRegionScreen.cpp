@@ -708,6 +708,7 @@ public:
         cISC4Region* region = ActiveRegion();
         auto& services = sc4::GetSaveGameServices();
         if (!create || !region || !services.createRegionalCity) return nullptr;
+        if (city.size >= 4 && !GiantCitiesOn()) return nullptr;   // a 1024-cell tile (read with the mod on or off) is made a city only with the mod on
         cISC4RegionalCity* made = services.createRegionalCity();   // one reference
         if (!made) return nullptr;
         made->Init();
@@ -917,6 +918,7 @@ public:
         return scaled;
     }
     bool HugeCitiesOn() override { return native::BuiltinModOn("hugecities"); }
+    bool GiantCitiesOn() override { return native::BuiltinModOn("giantcities"); }
     // Combine / Split (phase 14, app/NativeHugeTiles.h): the region shut down around the file changes and read again, as MoveCity.
     bool TileUndeveloped(int x, int z) override {
         cISC4Region* region = ActiveRegion();

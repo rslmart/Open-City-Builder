@@ -454,6 +454,8 @@ public:
     virtual IWinBuffer* ScaleRegionScreenBuffer(IWinBuffer* source, int factor) { (void)source; (void)factor; return nullptr; }
     // Port (phase 14): whether the player turned the 512x512 Cities mod on; a 512-cell city opens only then.
     virtual bool HugeCitiesOn() { return false; }
+    // Port: whether the 1024x1024 Cities mod is on (it needs 512x512 Cities): size code 4 tiles, 1024 cells a side.
+    virtual bool GiantCitiesOn() { return false; }
     // Port (phase 14, Combine / Split, app/NativeHugeTiles.h): whether the tile at (x, z) has no established city (no save, or a
     // save never established); the 2x2 block of large tiles at (x, z) combined into one 512x512 tile; the 512x512 tile at (x, z)
     // split back (its own save deleted). Both rebuild the region; false when nothing changed.
@@ -611,7 +613,8 @@ private:
     INotificationHelper* notifications_ = nullptr;         // +0x1b8 (the original object is 0x18 bytes inline)
     std::vector<RegionViewCity> cities_;                   // +0x1d0
     std::array<IWinBuffer*, 12> snapshots_{};              // +0x1e8: large [0..5], small [6..11]
-    std::array<IWinBuffer*, 4> hugeSnapshots_{};           // port (phase 14): size code 3's pair per set, the large pair x2
+    // port (phase 14): the pair per set of size code 3 (the large pair x2), then of size code 4 (x4; with 1024x1024 Cities on)
+    std::array<IWinBuffer*, 8> hugeSnapshots_{};
     cIGZUnknown* graphicSystem_ = nullptr;                 // +0x248
     IRegionFrameService* frameService_ = nullptr;          // +0x250
     IEffectsManager* effects_ = nullptr;                   // +0x258

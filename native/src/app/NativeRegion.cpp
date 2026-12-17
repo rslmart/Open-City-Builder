@@ -2,6 +2,7 @@
 #include "rz/LanguageManager.h"
 #include "gz/RZServices.h"
 #include "app/NativeHeightField.h"
+#include "app/NativeMods.h"
 #include "app/NativeSnapshot.h"
 #include "app/NativeRegionScreen.h"
 #include "app/NativeUi.h"

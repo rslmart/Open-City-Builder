@@ -282,10 +282,10 @@ void cSC4Region::GetBoundingRect(sc4::SC4RectT<int>& out) {
     if (!locations_.empty()) {
         // The GOG build's rectangle (0x004a45a0) spans the cities' top-left cells only, and the region view's 150-pixel margin
         // covers about a cell and a half past it: in a big region the far corner of the last large or 512 city could not be
-        // scrolled into view. Port: the rectangle covers each city's whole square (1, 2, 4 or 8 cells by size code), so the
+        // scrolled into view. Port: the rectangle covers each city's whole square (1, 2, 4, 8 or 16 cells by size code), so the
         // view's scroll range and the region terrain map span every city.
         for (const cLocation& location : locations_) {
-            const int extra = (1 << (location.size & 3)) - 1;
+            const int extra = (1 << (location.size & 7)) - 1;
             out.x0 = std::min(out.x0, location.x);
             out.z0 = std::min(out.z0, location.z);
             out.x1 = std::max(out.x1, location.x + extra);
@@ -330,6 +330,9 @@ void cSC4Region::ParseCityLocations(cIGZBuffer* buffer) {
             // Port (phase 14, the 512x512 Cities mod): yellow (red + green, which the original skips) = an 8x8 square,
             // a 512-cell city. Read with the mod on or off, so such a city's save is never moved to the overflow list.
             if (size == 3u && b == 0) size = 8u;
+            // Port (the 1024x1024 Cities mod): magenta (red + blue, skipped otherwise) = a 16x16 square, a 1024-cell city; read
+            // with the mod on or off as yellow is (the mod gates opening the city and making one on an empty tile).
+            if (size == 5u && g == 0) size = 16u;
             if (size == 0 || (size & (size - 1)) != 0) continue;
             if (col + static_cast<int>(size) > width) continue;
             if (row + static_cast<int>(size) > height) continue;
@@ -340,7 +343,7 @@ void cSC4Region::ParseCityLocations(cIGZBuffer* buffer) {
             cLocation location;
             location.x = col;
             location.z = row;
-            location.size = static_cast<std::int32_t>(size == 8u ? 3u : size >> 1);   // 1, 2, 4 -> 0, 1, 2 as the original; 8 -> 3
+            location.size = static_cast<std::int32_t>(size == 16u ? 4u : (size == 8u ? 3u : size >> 1));   // 1, 2, 4 -> 0, 1, 2 as the original; 8 -> 3, 16 -> 4
             locations_.push_back(location);
         }
     }

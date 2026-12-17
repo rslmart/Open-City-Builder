@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "rz/cRZMessage2Standard.h"
+#include "sc4/CellKey.h"
 #include "sc4/DBSegment.h"
 #include "sc4/SCPropertyHelp.h"
 
@@ -64,7 +65,9 @@ bool cSC4Occupant::Write(cIGZOStream& stream) const {
     stream.SetUint8(static_cast<std::uint8_t>(GetHighlight()));
     stream.SetUint8(flags_ & 0xdd);
     stream.SetUint32(type_);
-    for (std::uint8_t cell : bbox_) stream.SetUint8(cell);
+    // port: a 1024-cell city's occupant grid is 320 cells a side, so its save (version 0x44) holds the box as 16-bit values
+    if (CityTableSide() > 512) for (std::uint16_t cell : bbox_) stream.SetUint16(cell);
+    else for (std::uint16_t cell : bbox_) stream.SetUint8(static_cast<std::uint8_t>(cell));   // 0xffff (not set) writes the original's 0xff
     cSCExemplarPropertyHolder::Write(stream);
     return !stream.GetError();
 }
@@ -79,7 +82,16 @@ bool cSC4Occupant::Read(cIGZIStream& stream) {
     state_ = static_cast<std::uint8_t>(highlight << 4 | 2);
     stream.GetUint8(flags_);
     stream.GetUint32(type_);
-    for (std::uint8_t& cell : bbox_) stream.GetUint8(cell);
+    if (CityTableSide() > 512) {   // (version 0x44; the cell lists bound a box when they use it)
+        for (std::uint16_t& cell : bbox_) stream.GetUint16(cell);
+    } else {
+        for (std::uint16_t& cell : bbox_) {
+            std::uint8_t byte = 0;
+            stream.GetUint8(byte);
+            cell = byte;
+        }
+        if (bbox_[0] == 0xff) bbox_[0] = 0xffff;   // not set
+    }
     cSCExemplarPropertyHolder::Read(stream);
     return !stream.GetError();
 }
@@ -194,13 +206,13 @@ void cSC4Occupant::ClearFlag(std::uint32_t flag) {
     SetAllFlags(~flag & flags_);
 }
 
-bool cSC4Occupant::GetOccupantManagerBBox(std::uint8_t* cells) const {
-    if (bbox_[0] == 0xff) return false;
+bool cSC4Occupant::GetOccupantManagerBBox(std::uint16_t* cells) const {
+    if (bbox_[0] == 0xffff) return false;
     std::copy(bbox_, bbox_ + 4, cells);
     return true;
 }
 
-void cSC4Occupant::SetOccupantManagerBBox(const std::uint8_t* cells) { std::copy(cells, cells + 4, bbox_); }
+void cSC4Occupant::SetOccupantManagerBBox(const std::uint16_t* cells) { std::copy(cells, cells + 4, bbox_); }
 
 namespace {
 bool GroupsContain(cISCProperty* property, std::uint32_t group) {
