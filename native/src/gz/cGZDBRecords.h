@@ -57,6 +57,17 @@ public:
 private:
     cGZDBSegmentPackedFile* packed_;
     std::uint32_t fileOffset_, position_ = 0, size_;
+    // Read window (not in the original): record bytes [windowStart_, windowStart_ + windowCount_), so that a run of small
+    // field reads takes the segment's lock and seeks once per window, not once per field. It applies to every raw record
+    // over the lazy threshold (0x200 bytes), not only large save records: a whole-record read of 512 B to 64 KB costs one
+    // more allocation and copy. Known limits (theoretical): the window is not refreshed if those file bytes are rewritten
+    // while this record is open, no such path is known (a record open for reading cannot be opened for writing); it can
+    // be kept across a close and reopen of the file, so a record held across a reopen of a changed file can return the
+    // old bytes (no game path holds a record across a reopen); a failed fill falls back to one direct read; the unlocked
+    // IsOpen() check is a data race only if another thread closes the segment during a read (no such path is known);
+    // scattered or backward small reads cost one 64 KB fill per seek out of the window (no such caller was found).
+    std::vector<std::uint8_t> window_;
+    std::uint32_t windowStart_ = 0, windowCount_ = 0;
 };
 
 class cGZDBWriteRecordPackedFile final : public cGZPersistDBSerialRecord {

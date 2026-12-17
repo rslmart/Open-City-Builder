@@ -8,6 +8,7 @@
 
 #include "jobs/ParallelRunner.h"
 #include "dbpf/DBPFReader.h"
+#include "gz/cGZDBRecords.h"
 #include "gz/cGZDBSegmentPackedFile.h"
 #include "gz/cGZPersistDBSegmentMultiPackedFiles.h"
 #include "gz/cGZPersistResourceKeyList.h"
@@ -388,6 +389,59 @@ int main(int argc, char** argv) {
             seg->Shutdown();
             seg->Release();
         }
+    }
+    {   // a lazy (file-backed) record reads through a 64 KB window: same results and bytes as a RAM record
+        const std::string lazyPath = (dir / "lazy.dat").string();
+        const cGZPersistResourceKey key{0x13, 0x20, 7};
+        std::vector<std::uint8_t> data = Payload(200000, 1, 7);   // incompressible: stored raw
+        const std::uint32_t size = static_cast<std::uint32_t>(data.size()), window = 0x10000;
+        auto* seg = NewSegment(lazyPath);
+        CHECK(seg->Open(true, true));
+        CHECK(seg->WriteRecord(key, data.data(), size));
+        CHECK(seg->Close());
+        CHECK(seg->Open(true, false) && !seg->GetRecordCompressed(key));
+        cIGZPersistDBRecord* rec = nullptr;
+        CHECK(seg->OpenRecord(key, &rec, 1));
+        auto* lazy = dynamic_cast<cGZDBReadRecordPackedFile*>(rec);   // checked: a RAM record here would end the test
+        CHECK(lazy != nullptr && lazy->Kind() == cGZPersistDBSerialRecord::kKindPackedRead);
+        if (lazy != nullptr) {
+            auto* ram = new cGZDBReadRecordRAM(std::make_shared<std::vector<std::uint8_t>>(data), size, key, nullptr, true);
+            ram->AddRef();
+            const auto same = [&](std::uint32_t seek, std::uint32_t count, bool expect) {   // seek, then read, on both
+                std::vector<std::uint8_t> a(count, 0xaa), b(count, 0xaa);
+                const bool seekA = lazy->SeekAbsolute(seek), seekB = ram->SeekAbsolute(seek);
+                const bool readA = lazy->GetFieldVoid(a.data(), count), readB = ram->GetFieldVoid(b.data(), count);
+                return seekA && seekB && readA == expect && readB == expect && lazy->GetPosition() == ram->GetPosition() &&
+                       (!expect || (a == b && std::memcmp(a.data(), data.data() + seek, count) == 0));
+            };
+            CHECK(same(0, 10, true));                      // fills the window [0, 64 KB)
+            CHECK(same(window - 3, 8, true));              // crosses the window's end
+            CHECK(same(5, window + 100, true));            // larger than the window
+            CHECK(same(window + 50, 4, true) && same(window - 1, 4, true) && same(2, 6, true));   // back inside, then before it
+            CHECK(same(size - 6, 6, true));                // ends exactly at the record's end
+            CHECK(same(size - 3, 8, false) && same(size - 3, 3, true));   // past the end: fails, position kept
+            {   // an index entry that extends 200 bytes past the end of the file: the bytes present read, the rest fail
+                const std::uint32_t fileSize = static_cast<std::uint32_t>(std::filesystem::file_size(lazyPath));
+                std::vector<std::uint8_t> tail(100), got(60), part(60, 0xaa);
+                std::ifstream in(lazyPath, std::ios::binary);
+                in.seekg(fileSize - 100).read(reinterpret_cast<char*>(tail.data()), 100);
+                auto* past = new cGZDBReadRecordPackedFile(fileSize - 100, 300, key, seg, true);
+                past->AddRef();
+                CHECK(past->GetFieldVoid(got.data(), 60) && std::memcmp(got.data(), tail.data(), 60) == 0);
+                CHECK(!past->GetFieldVoid(part.data(), 41) && past->GetPosition() == 60);   // 40 of the 41 exist
+                CHECK(std::memcmp(part.data(), tail.data() + 60, 40) == 0 && part[40] == 0xaa);   // the part read is delivered
+                CHECK(past->GetFieldVoid(got.data(), 40) && std::memcmp(got.data(), tail.data() + 60, 40) == 0);
+                past->Release();
+            }
+            // a closed segment: a read the window holds fails all the same, and reads again once the segment is open
+            CHECK(same(size - 6, 3, true) && seg->Close() && !lazy->GetFieldVoid(data.data(), 3) && lazy->GetPosition() == size - 3);
+            CHECK(seg->Open(true, false) && lazy->GetFieldVoid(data.data(), 3) && lazy->GetPosition() == size);
+            ram->Release();
+        }
+        CHECK(seg->CloseRecord(&rec));
+        seg->Close();
+        seg->Shutdown();
+        seg->Release();
     }
     std::filesystem::remove_all(dir);
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }

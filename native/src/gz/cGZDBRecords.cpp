@@ -10,6 +10,7 @@
 namespace {
 constexpr std::uint32_t kInitialSpillSize = 2000001;   // constructor: records of at least this size
 constexpr std::uint32_t kWriteSpillSize = 2000000;     // SetFieldVoid: position+length reaching this
+constexpr std::uint32_t kReadWindowSize = 0x10000;     // lazy read record: bytes read ahead per fill
 }
 
 // ------------------------------------------------------------------------------------------ RAM
@@ -90,6 +91,24 @@ bool cGZDBReadRecordPackedFile::SeekRelative(std::int32_t delta) {
 
 bool cGZDBReadRecordPackedFile::GetFieldVoid(void* destination, std::uint32_t byteCount) {
     if (accessFlags_ == 0 || !packed_ || position_ + byteCount > size_) return false;
+    if (byteCount != 0 && byteCount <= kReadWindowSize) {
+        std::uint32_t at = position_ - windowStart_;   // wraps to a large value for a position before the window
+        if (at > windowCount_ || byteCount > windowCount_ - at || !packed_->IsOpen()) {
+            // Refill from the read position. A short read (the file ends inside the record) is kept: only the bytes
+            // asked for have to be there.
+            window_.resize(std::min(kReadWindowSize, size_));
+            windowStart_ = position_;
+            windowCount_ = std::min(kReadWindowSize, size_ - position_);
+            if (!packed_->ReadFileSpanWithCount(window_.data(), position_ + fileOffset_, windowCount_)) windowCount_ = 0;
+            at = 0;
+        }
+        if (byteCount <= windowCount_ - at) {
+            std::memcpy(destination, window_.data() + at, byteCount);
+            position_ += byteCount;
+            return true;
+        }
+        windowCount_ = 0;   // the bytes are not all there: the direct read below fails (or not) as it always did
+    }
     if (!packed_->ReadFileSpan(destination, position_ + fileOffset_, byteCount)) return false;
     position_ += byteCount;
     return true;
@@ -103,6 +122,8 @@ void cGZDBReadRecordPackedFile::DoPostClose() {
     }
     packed_ = nullptr;
     position_ = 0;
+    window_ = {};
+    windowStart_ = windowCount_ = 0;
 }
 
 // ------------------------------------------------------------------------------------- writer
