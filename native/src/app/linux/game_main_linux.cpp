@@ -111,6 +111,7 @@
 #include "app/NativeBoot.h"
 #include "app/NativeCity.h"
 #include "sc4/cSC4City.h"
+#include "sc4/DemandSimulator.h"
 #include "app/NativeBuildingDevelopment.h"
 #include "app/NativeGrowthDevelopers.h"
 #include "app/NativeLotConstruction.h"
@@ -2188,6 +2189,28 @@ int RunScenario(const std::string& path) {
             native::NativeConstructionReport();
         } else if (command == "decline") {   // decline: the lots by state and what the tract developer abandoned / reoccupied
             native::NativeDeclineReport();
+        } else if (command == "demandcaps") {   // demandcaps: every demand's supply, demand, active demand and cap ratio (read only; bench)
+            // The cap ratio (cSC4Demand::GetDemandCap, 0..1) is set on a demand from its cap demand: that one's demand over its
+            // supply (DemandSimulator.cpp, link type 0x47bb3f41); cap relief buildings add to the cap demand's supply.
+            sc4::cSC4City* city = native::HostCity();
+            cIGZUnknown* object = city ? city->GetComponent(sc4::CityComponent::DemandSimulator) : nullptr;
+            void* raw = nullptr;
+            sc4::cSC4DemandSimulator* simulator = nullptr;
+            if (object && object->QueryInterface(sc4::kGZIID_cISC4DemandSimulator, &raw) && raw) {
+                auto* demandSim = static_cast<sc4::cISC4DemandSimulator*>(raw);
+                simulator = dynamic_cast<sc4::cSC4DemandSimulator*>(demandSim);
+                demandSim->Release();   // the city holds it
+            }
+            int count = 0;
+            if (simulator)
+                for (const auto& [key, demand] : simulator->DemandsForTest()) {
+                    if (!demand) continue;
+                    ++count;
+                    std::printf("demandcaps: demand %x id %x supply %.1f demand %.1f active %.1f cap %.4f\n", key, demand->GetId(),
+                                static_cast<double>(demand->QuerySupplyValue()), static_cast<double>(demand->QueryDemandValue()),
+                                static_cast<double>(demand->QueryActiveDemandValue()), static_cast<double>(demand->GetDemandCap()));
+                }
+            std::printf("demandcaps: %d demands%s\n", count, simulator ? "" : " (no demand simulator)");
         } else if (command == "growtract") {   // growtract TYPE X Z: the tract developer's Grow on the tract of a city cell for one developer type (hex)
             std::string type;
             int x = 0, z = 0;
