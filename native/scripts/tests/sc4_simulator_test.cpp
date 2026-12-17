@@ -8,6 +8,7 @@
 #include "sc4/SCProperty.h"
 #include "sc4/SCPropertyHelp.h"
 #include "sc4/Simulator.h"
+#include "app/NativeCheetahSpeed.h"
 
 namespace SL { cIGZMessageServer2* spMS2 = nullptr; }
 using namespace sc4;
@@ -137,7 +138,138 @@ int main() {
         std::printf("cheetah, %u ms frames: %u days in 10 s, %d frames\n", renderMs, days, frames);
         if (renderMs == 5) CHECK(days >= 130 && days <= 210);
         else CHECK(days + 1 >= static_cast<std::uint32_t>(frames) && days <= static_cast<std::uint32_t>(frames));
+        if (renderMs == 5) {
+            // The live cheetah factor (ours): the cheetah entry divided, to the nearest millisecond; another speed puts
+            // it back to 1; nothing is saved and Init starts again at x1.
+            const std::uint32_t expected[5] = {50, 50, 25, 17, 12};                       // factor 0 clamps to 1
+            for (int factor = 0; factor <= 4; ++factor) {
+                paced.SetCheetahFactor(factor);
+                CHECK(paced.GetPaceMilliseconds() == expected[factor]);
+            }
+            paced.SetCheetahFactor(9);
+            CHECK(paced.GetCheetahFactor() == 4);
+            CHECK(paced.SetSimSpeed(2) && paced.GetCheetahFactor() == 4);                 // cheetah again while on cheetah keeps it
+            CHECK(paced.SetSimSpeed(1) && paced.GetPaceMilliseconds() == 1000 && paced.GetCheetahFactor() == 1);   // leaving drops it
+            CHECK(paced.SetSimSpeed(2) && paced.GetPaceMilliseconds() == 50);
+            // The mod's speed selector: positions 0 paused, 1 turtle, 2 llama, 3..6 cheetah x1..x4, one step at a time, clamped
+            // at both ends; nothing without a simulator.
+            using native::SelectorPosition, native::StepSelector;
+            CHECK(SelectorPosition(true, 2, 4) == 0 && SelectorPosition(false, 0, 3) == 1 && SelectorPosition(false, 1, 1) == 2);
+            CHECK(SelectorPosition(false, 2, 1) == 3 && SelectorPosition(false, 2, 4) == 6);
+            CHECK(SelectorPosition(paced) == 3 && !StepSelector(nullptr, 1));
+            const std::uint32_t upPace[4] = {25, 17, 12, 12};
+            for (int i = 0; i < 4; ++i) {
+                CHECK(StepSelector(&paced, 1) == (i < 3));                          // the fourth is the clamp at x160
+                CHECK(SelectorPosition(paced) == (i < 3 ? 4 + i : 6) && paced.GetPaceMilliseconds() == upPace[i]);
+            }
+            const std::uint32_t downPace[5] = {17, 25, 50, 1000, 2000};
+            for (int i = 0; i < 5; ++i) {
+                CHECK(StepSelector(&paced, -1) && SelectorPosition(paced) == 5 - i && paced.GetPaceMilliseconds() == downPace[i]);
+                CHECK(!paced.IsPaused() && paced.GetSimSpeed() == (i < 3 ? 2 : i == 3 ? 1 : 0));
+            }
+            CHECK(StepSelector(&paced, -1) && paced.IsPaused() && SelectorPosition(paced) == 0);   // down from turtle pauses
+            CHECK(!StepSelector(&paced, -1) && paced.IsPaused());
+            paced.Resume();                                                               // the pause key, at llama: back to llama
+            CHECK(paced.SetSimSpeed(1));
+            paced.Pause();
+            paced.Resume();
+            CHECK(SelectorPosition(paced) == 2);
+            paced.Pause();
+            CHECK(StepSelector(&paced, 1) && !paced.IsPaused() && SelectorPosition(paced) == 1);   // up from paused: turtle
+            CHECK(StepSelector(&paced, 1) && StepSelector(&paced, 1) && SelectorPosition(paced) == 3);
+            CHECK(paced.GetPaceMilliseconds() == 50 && StepSelector(&paced, 1) && StepSelector(&paced, 1));
+            CHECK(StepSelector(&paced, 1) && paced.GetCheetahFactor() == 4 && paced.GetPaceMilliseconds() == 12);
+            // the readout: the set multiplier, then the measured speed with one decimal; an ellipsis until it is measured
+            CHECK(native::SelectorCaption(0, 0) == "x0 (x0.0)" && native::SelectorCaption(3, 35.24) == "x40 (x35.2)");
+            CHECK(native::SelectorCaption(6, 166.66) == "x160 (x166.7)" && native::SelectorCaption(1, 1) == "x1 (x1.0)");
+            CHECK(native::SelectorCaption(3, native::kSelectorNotMeasured) == "x40 (\xe2\x80\xa6)");
+            CHECK(native::SelectorCaption(0, native::kSelectorNotMeasured) == "x0 (x0.0)");   // paused needs no measurement
+            CHECK(native::SelectorSetCaption(6) == "x160" && native::SelectorMeasuredCaption(6, 150.04) == "(x150.0)");
+            // the measured speed: a multiple of turtle over windows of at least 1.5 s between day messages
+            native::SelectorRate turtle, cheetah;
+            double measured = -1;
+            CHECK(!turtle.OnDay(10, 5000, measured) && turtle.OnDay(11, 7000, measured) && measured == 1.0);
+            CHECK(turtle.OnDay(12, 9000, measured) && measured == 1.0);
+            int results = 0;
+            for (std::uint32_t day = 0; day <= 60; ++day)
+                if (cheetah.OnDay(100 + day, 40000 + 50 * day, measured)) { ++results; CHECK(measured == 40.0); }
+            CHECK(results == 2);                                                          // at 1.5 s and 3 s
+            cheetah.Reset();
+            CHECK(!cheetah.OnDay(200, 50000, measured) && !cheetah.OnDay(201, 50050, measured));
+            // the toolbar script: the four speed buttons give way to '<' and '>' (the game's navy arrow pictures) around the
+            // readout, an inset like the date's built from crops of the panel's image over the old buttons, with the two texts
+            // (meeting at a fixed column) inside; a script without one of the lines, or already patched, stays as it is
+            const std::string line = "   <LEGACY clsid=GZWinBtn iid=IGZWinBtn id=%s area=(%s) fillcolor=(204,204,204) caption=\" \" image={46a006b0,13d14c50} "
+                                     "toggle=off style=toggle tiptext=\"Speed|Depress this (now)\" tipres={6a231eaa,4a4963c5} align=center >\r\n";
+            auto button = [&](const char* id, const char* area) {
+                std::string out = line;
+                out.replace(out.find("%s"), 2, id);
+                return out.replace(out.find("%s"), 2, area);
+            };
+            const std::string date = "      <LEGACY clsid=GZWinText iid=IGZWinText id=0x00000001 area=(0,0,72,15) fillcolor=(0,128,0) caption=\"129038565\" font=PUckDate align=lefttop opaque=no forecolor=(51,68,102) >\r\n";
+            const std::string head = "<LEGACY clsid=0x89e1567c iid=IGZWinGen id=0x0987b48f area=(30,-5,265,218) >\r\n<CHILDREN>\r\n", tail = "</CHILDREN>\r\n";
+            const std::string cheetahLine = button("0x8998bbdf", "159,163,188,179"), llamaLine = button("0x4a4fbb60", "134,163,158,179");
+            const std::string turtleLine = button("0x6a4fbb31", "114,163,133,179"), pauseLine = button("0xc998bb81", "95,163,113,179");
+            const std::string other = button("0x8988bc94", "195,174,229,200");
+            std::string script = head + date + cheetahLine + llamaLine + turtleLine + pauseLine + other + tail;
+            CHECK(native::PatchSpeedSelectorScript(script));
+            const std::string arrow = "   <LEGACY clsid=GZWinBtn iid=IGZWinBtn id=%s area=(%s) fillcolor=(204,204,204) image={46a006b0,%s} "
+                                      "toggle=off style=standard tiptext=\"%s\" align=center showcaption=no winflag_alphablend=yes >\r\n";
+            auto made = [&](const char* id, const char* area, const char* image, const char* tip) {
+                std::string out = arrow;
+                for (const char* value : {id, area, image, tip}) out.replace(out.find("%s"), 2, value);
+                return out;
+            };
+            auto crop = [&](const char* indent, const char* id, const char* area, const char* rect, const char* buffered) {
+                return std::string(indent) + "<LEGACY clsid=GZWinBMP iid=IGZWinBMP " + id + "area=(" + area
+                       + ") fillcolor=(0,0,0) winflag_visible=yes winflag_enabled=yes winflag_moveable=no winflag_sizeable=no"
+                         " winflag_sortable=no winflag_pbuff=" + buffered + " winflag_pbufftrans=no winflag_pbufferase=no winflag_pbuffvid=no"
+                         " winflag_alphablend=no winflag_acceptfocus=yes winflag_mousetrans=no winflag_ignoremouse=no"
+                         " image={46a006b0,13d14ca0} imagerect=(" + rect + ") notify=no transparentbkg=yes edgeimage=no >\r\n";
+            };
+            const std::string wanted = head + date
+                + made("0x0cbc4f11", "83,164,93,177", "13f15259", "Slower|One speed slower; from the slowest speed, pause (Control and -)")
+                + crop("   ", "id=0x0cbc4f15 ", "94,159,184,179", "94,158,184,178", "yes") + "   <CHILDREN>\r\n"
+                + crop("      ", "", "0,0,70,6", "90,134,160,140", "no") + crop("      ", "", "70,0,84,6", "156,134,170,140", "no")
+                + crop("      ", "", "0,6,70,20", "90,143,160,157", "no") + crop("      ", "", "70,6,90,20", "156,143,176,157", "no")
+                + "      <LEGACY clsid=GZWinText iid=IGZWinText id=0x0cbc4f12 area=(6,0,36,20) fillcolor=(0,128,0) caption=\"x1\" font=PUckDate align=rightcenter opaque=no forecolor=(51,68,102) >\r\n"
+                + "      <LEGACY clsid=GZWinText iid=IGZWinText id=0x0cbc4f14 area=(36,0,82,20) fillcolor=(0,128,0) caption=\"(\xe2\x80\xa6)\" font=PUckDate align=leftcenter opaque=no forecolor=(51,68,102) gutters=(2,0) >\r\n"
+                + "   </CHILDREN>\r\n"
+                + made("0x0cbc4f13", "185,164,195,177", "13f15258", "Faster|One speed faster; from paused, the slowest speed (Control and =)")
+                + other + tail;
+            CHECK(script == wanted);
+            if (script != wanted) std::printf("%s\n", script.c_str());
+            std::string again = script;
+            CHECK(!native::PatchSpeedSelectorScript(again) && again == wanted);         // our ids are there already
+            std::string noLlama = head + date + cheetahLine + turtleLine + pauseLine + tail, kept = noLlama;
+            CHECK(!native::PatchSpeedSelectorScript(noLlama) && noLlama == kept);         // a line is missing: untouched
+            std::string unclosed = head + date + cheetahLine + llamaLine + turtleLine + pauseLine + tail, unclosedKept;
+            unclosed.erase(unclosed.find(cheetahLine) + cheetahLine.rfind('>'), 1);        // a line copied from has no closing '>'
+            unclosedKept = unclosed;
+            CHECK(!native::PatchSpeedSelectorScript(unclosed) && unclosed == unclosedKept);
+            std::string oneId = head + date + cheetahLine + llamaLine + turtleLine + pauseLine + button("0x0cbc4f13", "195,174,229,200") + tail, oneIdKept = oneId;
+            CHECK(!native::PatchSpeedSelectorScript(oneId) && oneId == oneIdKept);       // one of our ids alone is enough to refuse
+            PortMemoryOStream fast, plain;
+            CHECK(paced.Write(fast));
+            paced.SetCheetahFactor(1);
+            CHECK(paced.Write(plain) && fast.bytes() == plain.bytes());                   // the save does not carry it
+            paced.SetCheetahFactor(4);
+            paced.Shutdown();
+            CHECK(paced.Init());                                                          // the next city
+            CHECK(paced.GetCheetahFactor() == 1 && paced.GetSimSpeed() == 0 && paced.GetPaceMilliseconds() == 2000);
+            CHECK(paced.SetSimSpeed(2) && paced.GetPaceMilliseconds() == 50);
+        }
         paced.Shutdown();
+        if (renderMs == 5) {   // a plugin's cheetah interval of 2^31 ms: doubling it must not wrap to 0 at x1
+            cSCPropertyHolder extreme;
+            cSCPropertyHelp::SetPropertyValue(&extreme, 0x89590e6d, std::vector<std::uint32_t>{2000, 1000, 0x80000000u});
+            host.tuning = &extreme;
+            cSC4Simulator slow;
+            CHECK(slow.Init() && slow.SetSimSpeed(2) && slow.GetPaceMilliseconds() == 0x80000000u);
+            slow.SetCheetahFactor(2);
+            CHECK(slow.GetPaceMilliseconds() == 0x40000000u);
+            slow.Shutdown();
+        }
         host.tuning = nullptr;
     }
     if (!failures) std::printf("sc4_simulator OK\n");

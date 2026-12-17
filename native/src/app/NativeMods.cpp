@@ -17,6 +17,8 @@
 #include "app/BuiltinModList.h"
 #include "app/NativeAutoSave.h"
 #include "app/NativeBoot.h"
+#include "app/NativeCheetahSpeed.h"
+#include "app/NativeTutorial.h"
 #include "app/NativeUi.h"
 #include "app/NativeWinMgr.h"
 #include "gz/ScriptTerp.h"
@@ -448,6 +450,7 @@ std::string ScriptLine(std::uint32_t group, std::uint32_t script, std::uint32_t 
 // Options dialog's Credits button line as the Combine / Split button (sc4::kSignpostHugeTileButtonId), hidden; the region screen
 // shows it with its caption when the selected tile can be combined or split. With the mod off the signposts stay as shipped.
 constexpr std::uint32_t kSignpostEmptyScript = 0x0a8cd184, kSignpostCityScript = 0xca539340;
+constexpr std::uint32_t kToolbarScript = 0xc973b411;   // the city toolbar (sc4::kPanelWindowInstance)
 constexpr int kHugeTileRow = 30;
 bool PatchSignpostScript(std::uint32_t group, std::string& text) {
     std::vector<std::string> lines = Lines(text);
@@ -589,6 +592,13 @@ bool ScriptSource(std::uint32_t type, std::uint32_t group, std::uint32_t instanc
     if (instance == kNewRegionScript && found && BuiltinModOn("hugecities")) return PatchNewRegionScript(text);
     if ((instance == kSignpostEmptyScript || instance == kSignpostCityScript) && found && BuiltinModOn("hugecities"))
         return PatchSignpostScript(group, text);
+    if (instance == kToolbarScript && found && BuiltinModOn("fastcheetah")) {   // the city toolbar: the speed selector
+        const bool tutorial = NativeTutorialStartsWithCity();   // a tutorial asks for clicks on the shipped speed buttons
+        const bool patched = !tutorial && PatchSpeedSelectorScript(text);
+        if (std::getenv("SC4_SIMDEBUG"))
+            std::fprintf(stderr, "speed selector: toolbar %s\n", patched ? "patched" : tutorial ? "as shipped (tutorial)" : "as shipped (script not as expected)");
+        return patched;
+    }
     if (instance == kOptionsScript && found) return PatchOptionsScript(group, text);
     if (instance == kModsScript && !found) {
         std::vector<std::uint8_t> bytes;

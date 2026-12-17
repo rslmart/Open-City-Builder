@@ -17,6 +17,9 @@ bool NativeTutorialCatalogOpened(sc4::cISC4WinCatalogView* catalog);   // true w
 void NativeTutorialAfterButton();
 // cISC4TutorialSystem::IsTutorial of the open city (NativeDisasters.cpp).
 bool NativeTutorialRunning();
+// Whether the city being opened starts its tutorial: the tutorial system's own test when the city view starts (the save
+// says a tutorial is on and the registry still lists it as not done). Known once the save is read, before the view's windows.
+bool NativeTutorialStartsWithCity();
 // cSC4ViewInputControlZone::PlaceZone's tutorial gate (i386 0x002db59c): while a running tutorial's current task has a
 // region (x0 >= 0), only exactly that rectangle may be zoned, and not by a flood fill; anything else tells the tutorial
 // (OnTutorialEvent(1): the zone task's hints and try-again text) and places nothing.

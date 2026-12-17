@@ -113,6 +113,11 @@ public:
     bool IsAnyPaused() const { return pauseCount_ > 0 || hiddenPauseCount_ > 0 || emergencyPauseCount_ > 0; }
     bool SetSimSpeed(int speed);
     int GetSimSpeed() const { return speed_; }
+    // Open City Builder's live cheetah multiplier (not in the original): at cheetah the day lasts the pace table's cheetah
+    // entry divided by the factor (1..4, clamped). Not saved; Init and a change to another speed put it back to 1.
+    void SetCheetahFactor(int factor);
+    int GetCheetahFactor() const { return cheetahFactor_; }
+    std::uint32_t GetPaceMilliseconds() const { return msPerInterval_; }
     void SetSimTime(int time) { simTime_ = time; }
     int GetSimTime() const { return simTime_; }
     void SetMaxMillisecondsPerTick(std::uint32_t ms) { budgetMs_ = ms; }
@@ -184,6 +189,8 @@ private:
     cGZDate date_{1, 1, 2000};                     // +0x100
     cIGZMessageServer2* messages_ = nullptr;       // +0x120
     std::uint32_t paceTable_[3] = {5000, 1000, 100};          // +0x128
+    int cheetahFactor_ = 1;                        // ours: see SetCheetahFactor
+    std::uint32_t PaceFor(int speed) const;
     std::vector<float> dilation_ = {0, 1.0f, 1.5f, 2.0f, 1.0f};   // +0x138
     AgentSet sets_[kSimIntervalCount];             // +0x150
     std::function<std::uint32_t()> clock_;

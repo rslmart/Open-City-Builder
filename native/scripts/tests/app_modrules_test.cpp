@@ -322,6 +322,12 @@ int main() {
         CHECK(Values(sized, school, 0x27812841) == (std::vector<double>{8208, 40, 6160, 40}));   // staff x4
         funded.on = {"privateschoolfunding"};
         CHECK(BuildRecords(funded, schools.Source()).empty());           // nothing without the fix
+        // Faster Cheetah changes no exemplar: the simulator's pace table stays as shipped (the speed selector is code)
+        FakeData pace;
+        pace.records[Key{kExemplarType, 0xe7e2c2db, 0xe9590e52}] = MakeRecord("EQZB1###", {{0x89590e6d, kUint32, true, {2000, 1000, 50}}});
+        Choices fast;
+        fast.on = {"fastcheetah"};
+        CHECK(BuildRecords(fast, pace.Source()).empty());
     }
 
     if (failures) std::printf("%d failure(s)\n", failures);

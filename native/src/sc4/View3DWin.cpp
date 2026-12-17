@@ -3179,6 +3179,7 @@ constexpr ButtonCommand kButtonCommands[] = {   // SL::spCommandServer vslot 0x9
     {0xeb9541ebu, 0x6b98058au}, {0x2a4fbb08u, 0x6a935cc9u}, {0x4992046au, 0x6a935cb7u}, {0x6a4fbb31u, 0x6a935cb0u},
     {0x4a4fbb60u, 0x6a935cb2u}, {0x098f4f6cu, 0x6a935e2du}, {0x0b954123u, 0x0b980581u}, {0xc998bb81u, 0x6a935cadu},
     {0x00000044u, 0x6a935e3fu},
+    {0x0cbc4f11u, 0x0cbc4f02u}, {0x0cbc4f13u, 0x0cbc4f01u},   // ours: the speed selector's arrows (app/NativeCheetahSpeed.h)
 };
 struct SecondaryMenu { std::uint32_t button, script, window; };   // InvokeSecondaryMenu(script, window, sender, button)
 constexpr SecondaryMenu kSecondaryMenus[] = {

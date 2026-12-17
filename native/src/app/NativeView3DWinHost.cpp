@@ -22,6 +22,7 @@
 #include "app/NativeTips.h"
 #include "app/NativeCredits.h"
 #include "app/NativeAutoSave.h"
+#include "app/NativeCheetahSpeed.h"
 #include "app/NativeMods.h"
 #include "app/NativeSnapshot.h"
 #include "app/NativeTutorial.h"
@@ -628,6 +629,8 @@ struct StubView3DWin final : IView3DWinHost {
     // SL::spCommandServer vslot 0x98(command, 0, 0). The command server is not set up natively: a command goes to the city view, the
     // handler of every command its buttons send (ProcessCommand via its DoMessage in the original). COMMAND-1.
     void ExecuteCommand(std::uint32_t command) override {
+        // the speed selector's arrows send our own commands, which the mod hears on the message server
+        if (command == native::kCommandCheetahFaster || command == native::kCommandCheetahSlower) { native::ExecuteGameCommand(command); return; }
         if (sc4::cSC4View3DWin* view = CityView3DWin()) view->ProcessViewCommand(command);
     }
     void SetDayNightMode(int mode) override { native::SetCityDayNightMode(mode); }
