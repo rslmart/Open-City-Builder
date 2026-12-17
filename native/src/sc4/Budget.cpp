@@ -544,6 +544,37 @@ void cSC4DepartmentBudget::GetLocallyFundedItemsByPurpose(std::uint32_t purpose,
     }
 }
 
+int cSC4DepartmentBudget::FundAtMaximum() {
+    if (fixedFunding_) return 0;
+    const float maximum = maxAllowedFundingPercentage_;
+    SetFundingPercentage(maximum, 0, true);
+    if (!g_host) return 0;
+    int raised = 0;
+    const std::vector<LocallyFundedSet::Entry> funded = locallyFunded_.entries;   // SetLocalFundingPercent leaves the set as it is
+    for (const auto& entry : funded) {
+        BudgetItem item;
+        if (!g_host->GetBudgetItemForPurpose(entry.first, entry.second, item) || item.cost <= 0) continue;
+        if (item.localFunding >= maximum - 0.005f) continue;   // the spread rounds each share to whole money
+        SetLocalFundingPercent(entry.first, maximum, entry.second);
+        ++raised;
+    }
+    return raised;
+}
+
+int cSC4DepartmentBudget::LocalFundingRange(float& lowest, float& highest) const {
+    lowest = highest = 0.0f;
+    int count = 0;
+    if (!g_host) return 0;
+    for (const auto& entry : locallyFunded_) {
+        BudgetItem item;
+        if (!g_host->GetBudgetItemForPurpose(entry.first, entry.second, item)) continue;
+        if (count == 0 || item.localFunding < lowest) lowest = item.localFunding;
+        if (count == 0 || item.localFunding > highest) highest = item.localFunding;
+        ++count;
+    }
+    return count;
+}
+
 bool cSC4DepartmentBudget::HasLocallyFundedItemsByPurpose(std::uint32_t purpose) const {
     for (const auto& funded : locallyFunded_)
         if (funded.second == purpose) return true;

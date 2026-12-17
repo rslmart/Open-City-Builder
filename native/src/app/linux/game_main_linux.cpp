@@ -2626,6 +2626,10 @@ int RunScenario(const std::string& path) {
             native::NativeWallReport();
         } else if (command == "ports") {   // ports: the airport and seaport developers' ports
             native::NativePortReport();
+        } else if (command == "funding") {   // funding max|report: every budget department's funding (max: each at its maximum allowed, its buildings too; bench)
+            std::string option;
+            words >> option;
+            native::FundingReport(option == "max");
         } else if (command == "landfill") {   // landfill: the landfill zones, their garbage and tiles, and the city's garbage figures
             native::NativeLandfillReport();
         } else if (command == "pipebursts") {   // pipebursts: every burst's leaking and waiting pipes

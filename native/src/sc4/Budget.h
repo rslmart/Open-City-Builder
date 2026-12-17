@@ -199,6 +199,14 @@ public:
     std::int64_t GetLocalFullFunding(cISCPropertyHolder* object, std::uint32_t purpose) const;
     void GetLocallyFundedItemsByPurpose(std::uint32_t purpose, std::vector<cISCPropertyHolder*>& out);
     bool HasLocallyFundedItemsByPurpose(std::uint32_t purpose) const;
+    // Bench (the `funding max` script verb): the department's funding at its maximum allowed percentage through the budget
+    // slider's own call (SetFundingPercentage, which spreads it over the locally funded buildings), then every locally funded
+    // building still below the maximum (one whose own slider was moved) raised to it. Buildings added later take the
+    // department's percentage (AddLocallyFundedObject). A fixed-funding department is left alone. Returns the buildings
+    // raised one by one.
+    int FundAtMaximum();
+    // the locally funded buildings' count and their lowest / highest local funding (0 / 0 when there are none; read only)
+    int LocalFundingRange(float& lowest, float& highest) const;
 
     void RecalculateLineItemCurrentExpenses(std::uint32_t lineItemId);
     void RecalculateAllLineItemCurrentExpenses();

@@ -647,4 +647,43 @@ void CityStateReport(const std::string& tag) {
                 residential ? residential->GetPopulation() : -1);
 }
 
+// The bench verb funding: every department of the budget simulator with its funding percentage, its maximum and its locally
+// funded buildings' range; with setMaximum each department goes to its maximum through cSC4DepartmentBudget::FundAtMaximum
+// (the slider's SetFundingPercentage, then any building below it raised; buildings placed later take the department's).
+void FundingReport(bool setMaximum) {
+    const char* verb = setMaximum ? "funding max" : "funding report";
+    sc4::cSC4City* city = HostCity();
+    cIGZUnknown* object = city ? city->GetComponent(sc4::CityComponent::BudgetSimulator) : nullptr;
+    void* raw = nullptr;
+    sc4::cSC4BudgetSimulator* budget = nullptr;
+    if (object && object->QueryInterface(0xe4fda3d4, &raw) && raw) {
+        auto* serializable = static_cast<cIGZSerializable*>(raw);
+        if (serializable->GetGZCLSID() == sc4::kGZCLSID_cSC4BudgetSimulator) budget = static_cast<sc4::cSC4BudgetSimulator*>(serializable);
+        serializable->Release();   // the city holds it
+    }
+    if (!budget) { std::printf("%s: no budget simulator\n", verb); return; }
+    int count = 0, changed = 0, belowMax = 0;
+    for (const auto& [id, department] : budget->DepartmentsForTest()) {
+        if (!department) continue;
+        ++count;
+        cRZString name;
+        department->GetDepartmentName(name);
+        const float before = department->GetFundingPercentage();
+        const float maximum = department->GetMaxAllowedFundingPercentage();
+        float lowBefore = 0, highBefore = 0;
+        department->LocalFundingRange(lowBefore, highBefore);
+        const int raised = setMaximum ? department->FundAtMaximum() : 0;
+        const float after = department->GetFundingPercentage();
+        float low = 0, high = 0;
+        const int buildings = department->LocalFundingRange(low, high);
+        if (after != before || (buildings && low != lowBefore)) ++changed;
+        if (after < maximum - 0.005f || (buildings && low < maximum - 0.005f)) ++belowMax;
+        std::printf("%s: department %08x \"%s\" group %x funding %.1f%% -> %.1f%% max %.1f%% buildings %d local %.1f-%.1f%% -> %.1f-%.1f%%"
+                    " raised %d%s\n", verb, id, name.ToChar(), department->GetBudgetGroup(), before * 100.0, after * 100.0, maximum * 100.0,
+                    buildings, lowBefore * 100.0, highBefore * 100.0, low * 100.0, high * 100.0, raised,
+                    department->GetIsFixedFunding() ? " fixed" : "");
+    }
+    std::printf("%s: %d departments, %d changed, %d below their maximum\n", verb, count, changed, belowMax);
+}
+
 }  // namespace native

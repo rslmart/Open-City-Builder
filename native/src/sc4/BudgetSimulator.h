@@ -238,6 +238,7 @@ public:
     void GetAllGroups(std::vector<BudgetGroupInfo>& out);
     void SetGroupName(std::uint32_t id, const std::string& name) { GetBudgetGroup(id).name = name; }
     void GetDepartmentBudgetsInGroup(std::uint32_t group, std::vector<cSC4DepartmentBudget*>& out);
+    const std::map<std::uint32_t, cSC4DepartmentBudget*>& DepartmentsForTest() const { return departments_; }   // the bench's funding verb
     void DoBudgetGroupChanged(std::uint32_t group);
     float GetFunding(std::uint32_t) const { return 0.0f; }
 

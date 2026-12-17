@@ -183,6 +183,48 @@ int main() {
         p2->Release();
     }
 
+    // FundAtMaximum (the bench's `funding max`): the department and every locally funded building at the maximum, a building
+    // added afterwards takes it too; a fixed-funding department is left alone
+    {
+        auto* d4 = new cSC4DepartmentBudget();
+        d4->AddRef();
+        d4->SetDepartmentID(11);
+        CHECK(d4->Init());
+        d4->CreateLineItem(50, true);
+        d4->SetMaxAllowedFundingPercentage(1.2f);
+        d4->SetFundingPercentage(0.25f, 0);
+        cSCPropertyHolder* p[4];
+        for (auto*& h : p) { h = new cSCPropertyHolder(); h->AddRef(); }
+        const std::int64_t costs[4] = {300, 700, 1000, 450};
+        for (int k = 0; k < 4; ++k) {
+            BudgetItem it; it.departmentId = 11; it.lineItemId = 50; it.cost = costs[k]; it.purpose = 3; it.localFunding = 0.25f;
+            host.items[std::make_pair<cISCPropertyHolder*, std::uint32_t>(p[k], 3)] = it;
+        }
+        for (int k = 0; k < 3; ++k) d4->AddLocallyFundedObject(p[k], 3);
+        d4->SetLocalFundingPercent(p[1], 0.1f, 3);    // one building's own slider moved down
+        float lo = 0, hi = 0;
+        CHECK(d4->LocalFundingRange(lo, hi) == 3 && std::fabs(lo - 0.1f) < 1e-6f && hi > 0.2f);
+        d4->FundAtMaximum();
+        CHECK(std::fabs(d4->GetFundingPercentage() - 1.2f) < 1e-3f);
+        CHECK(d4->LocalFundingRange(lo, hi) == 3 && lo >= 1.195f && hi <= 1.2f + 1e-6f);
+        d4->AddLocallyFundedObject(p[3], 3);          // placed later
+        CHECK(std::fabs(LF(p[3]) - 1.2f) < 1e-6f);
+        auto* d5 = new cSC4DepartmentBudget();
+        d5->AddRef();
+        d5->SetDepartmentID(12);
+        CHECK(d5->Init());
+        d5->SetMaxAllowedFundingPercentage(1.2f);
+        d5->SetFundingPercentage(0.5f, 0);
+        d5->SetFixedFunding(true);
+        CHECK(d5->FundAtMaximum() == 0 && std::fabs(d5->GetFundingPercentage() - 0.5f) < 1e-6f);
+        d5->Shutdown();
+        d5->Release();
+        for (int k = 0; k < 4; ++k) d4->RemoveLocallyFundedObject(p[k], 3);
+        for (int k = 0; k < 4; ++k) { host.items.erase(std::make_pair<cISCPropertyHolder*, std::uint32_t>(p[k], 3)); p[k]->Release(); }
+        d4->Shutdown();
+        d4->Release();
+    }
+
     PortMemoryOStream out2;
     CHECK(dept->Write(out2));
     CHECK(dept->GetLineItem(10) == fixed && dept->GetLineItem(99) == nullptr);
