@@ -670,6 +670,8 @@ public:
     std::vector<RainCall> rainCalls, rainAdds;
     std::vector<std::int32_t> springs;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> brushScrubEnds;
+    std::vector<TerrainRect> waterResets;
+    void SurfaceWaterResetToSeaLevel(const TerrainRect& rect) override { waterResets.push_back(rect); }
     std::vector<SoundPost> soundPosts;
     std::vector<std::uint32_t> floraIDs;
     std::set<std::uint32_t> brushableFlora;
@@ -1251,6 +1253,7 @@ int main() {
         host.commands.registered.clear();
         host.commands.unregistered.clear();
         host.surfaceWaterInits = 0;
+        host.waterResets.clear();
         host.simulatorRegistrations = host.simulatorUnregistrations = 0;
         host.automataAdds = host.automataRemoves = 0;
         host.cellCountX = 8;
@@ -1270,7 +1273,9 @@ int main() {
         CHECK(city.SurfaceCoverGrid().size() == 7 && city.SurfaceCoverGrid()[0].size() == 9);
         CHECK(host.city.refs == 1 && host.simulator.refs == 1 && host.surfaceWater.refs == 1);
         CHECK(host.landSim.refs == 1 && host.floraSim.refs == 1 && host.effects.refs == 1);
-        CHECK(host.surfaceWaterInits == 1);                      // Create() itself is not recovered
+        CHECK(host.surfaceWaterInits == 1);
+        CHECK(!host.waterResets.empty() && host.waterResets.back().left == 0 && host.waterResets.back().top == 0 &&
+              host.waterResets.back().right == 8 && host.waterResets.back().bottom == 6);   // the reset after the heights reaches the surface water
         CHECK(host.simulatorRegistrations == 1 && host.automataAdds == 1);
         CHECK(host.notifications.size() == 10);
         CHECK(host.notifications[0] == 0x26d31ec1 && host.notifications[9] == 0xc4a6af6);
@@ -1392,9 +1397,15 @@ int main() {
         params.SetParameter(0, cRZVariant(30.0f));
         message.SetVoid1(&params);
         message.SetType(0xc4a6af5);
+        host.waterResets.clear();
         CHECK(city.DoMessage(&message));
         CHECK(result.status == 0);
         CHECK(city.GetSeaLevel() == 30.0f);
+        // the reset to the new sea level reaches the surface water too (cSTESurfaceWater::ResetWaterToSeaLevel in the
+        // original): its depths are the ones the network tool's flooding altitude reads
+        CHECK(host.waterResets.size() == 1 && host.waterResets[0].left == 0 && host.waterResets[0].top == 0 &&
+              host.waterResets[0].right == static_cast<std::int32_t>(city.CellCountX()) &&
+              host.waterResets[0].bottom == static_cast<std::int32_t>(city.CellCountZ()));
         message.SetType(0xc4a6af4);
         CHECK(city.DoMessage(&message));
         CHECK(Near(result[0].GetValFloat32(), 30.0f));

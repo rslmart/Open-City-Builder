@@ -457,6 +457,9 @@ struct NativeTerrainHost final : ITerrainHost {
     void SurfaceWaterAddRain(std::int32_t vertexIndex, float amount) override { if (cSTESurfaceWater* water = WaterOf(Component(CityComponent::SurfaceWater))) water->AddRain(vertexIndex, amount); }
     void SurfaceWaterCreateSpring(std::int32_t vertexIndex) override { if (cSTESurfaceWater* water = WaterOf(Component(CityComponent::SurfaceWater))) water->CreateSpring(vertexIndex); }
     void SurfaceWaterEndBrushScrub(std::uint32_t brushType, std::uint32_t arg) override { if (cSTESurfaceWater* water = WaterOf(Component(CityComponent::SurfaceWater))) water->EndBrushScrub(brushType, arg); }
+    void SurfaceWaterResetToSeaLevel(const sc4::TerrainRect& rect) override {
+        if (cSTESurfaceWater* water = WaterOf(Component(CityComponent::SurfaceWater)); water && water->Initialized()) water->ResetWaterToSeaLevel(rect);
+    }
     void PostBrushSound(std::uint32_t type, std::uint32_t data1, std::uint32_t data2) override { PostSoundSystemEvent(type, data1, data2); }
     std::uint32_t FloraBrushCount() override {
         cSC4FloraSimulator* flora = native::CityFloraSimulator();

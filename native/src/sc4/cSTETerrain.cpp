@@ -1730,6 +1730,9 @@ void cSTETerrain::ResetWaterToSeaLevel(const TerrainRect& r) {
             vertices_[i].normal[0] = vertices_[i].normal[1] = vertices_[i].normal[2] = 0.0f;
             sediment_[i] = 0.0f;
         }
+    // The surface water keeps the depths the game reads (the network tool's flooding altitude among them): without this they
+    // stay as its Init computed them, on the terrain before a new city's heights were set.
+    if (ITerrainHost* host = TerrainHost()) host->SurfaceWaterResetToSeaLevel(r);
 }
 
 void cSTETerrain::DoErosion(std::uint32_t style, bool fromImage) {
