@@ -563,10 +563,10 @@ void NativeLotsRectReport(int x0, int z0, int x1, int z1) {
             lot->GetBoundingRect(r);
             if (r[2] < x0 || r[0] > x1 || r[3] < z0 || r[1] > z1) continue;
             ++count;
-            std::printf("lotsrect: lot %d,%d..%d,%d state %d building %08x wealth %u landvalue %lld slope %.3f needspower %d power %d facing %u\n", r[0], r[1],
+            std::printf("lotsrect: lot %d,%d..%d,%d state %d building %08x wealth %u landvalue %lld slope %.3f needspower %d power %d facing %u water %d\n", r[0], r[1],
                         r[2], r[3], lot->GetState(), lot->GetBuildingType(false), unsigned(lot->GetOccupantWealth()),
                         static_cast<long long>(lot->GetLandValue()), static_cast<double>(lot->GetSlope()), lot->GetNeedsPower() ? 1 : 0,
-                        lot->GetHasPower() ? 1 : 0, unsigned(lot->GetFacing()));
+                        lot->GetHasPower() ? 1 : 0, unsigned(lot->GetFacing()), NativeCellWatered(r[0], r[1]) ? 1 : 0);   // bench: the watered bit of the lot's first cell
         }
     std::printf("lotsrect %d,%d..%d,%d: %d lots\n", x0, z0, x1, z1, count);
 }
