@@ -1811,6 +1811,40 @@ void cSC43DRender::RebuildQuadGrid(int oldZoom, int oldRotation, int newZoom, in
     // 0x100765592: only a zoom or rotation change matters; every element is re-created and re-inserted into a fresh
     // grid (the old grid's cell metrics are still used for the cell rectangle, see the header quirk).
     if (newZoom == oldZoom && newRotation == oldRotation) return;
+    ReplaceQuadGrid(newRotation, false);
+}
+
+// Port. The grid holds the models by their place in the view's container: the city turned by the view's yaw and pitch
+// plus a fixed offset per rotation. It is 8192 units a side at map scale 1, which a city of 256 cells (4096 m) fits. A
+// larger city reaches past it: a model past the low side is refused (AddElement) and never drawn, one past the high side
+// is squeezed into the last cell. A city over 4096 m therefore gets the map scale that gives it a 256-cell city's
+// proportions (2 for 512 cells), with the offsets and the grid remade. Cities up to 4096 m change nothing.
+void cSC43DRender::FitQuadGridToCity() {
+    const float side = citySizeX_ > citySizeZ_ ? citySizeX_ : citySizeZ_;
+    if (side <= 4096.0f || !quadGrid_) return;
+    const int scale = static_cast<int>(std::ceil(side / 4096.0f));
+    if (scale <= mapScaleFactor_) return;
+    mapScaleFactor_ = scale;
+    for (int i = 0; i < 4; ++i) {
+        fixedViewToContainerX_[i] = static_cast<float>(scale) * kFVToCXBase[i];
+        fixedViewToContainerY_[i] = static_cast<float>(scale) * kFVToCYBase[i];
+    }
+    viewContainerRectValid_ = false;
+    drawContainerRectValid_ = false;
+    const int count = quadGrid_->ElementCount();
+    if (count > 0) {
+        ReplaceQuadGrid(viewUtilities_ ? viewUtilities_->Rotation() : 0, true);
+    } else {
+        delete quadGrid_;
+        quadGrid_ = CreateQuadGrid();
+    }
+    if (std::getenv("SC4_DEBUG"))
+        std::fprintf(stderr, "render: model grid at map scale %d for a city of %.0f m (%d models placed again)\n", scale,
+                     side, count);
+}
+
+// newMetrics: the cell rectangles in the new grid's cells (a changed map scale); the rebuild's own quirk otherwise.
+void cSC43DRender::ReplaceQuadGrid(int newRotation, bool newMetrics) {
     if (!quadGrid_) return;
     int count = quadGrid_->ElementCount();
     if (count <= 0) return;
@@ -1830,7 +1864,7 @@ void cSC43DRender::RebuildQuadGrid(int oldZoom, int oldRotation, int newZoom, in
         model->GetWorldBounds(worldBox);
         SC4RectFloat cellRect;
         WorldToContainerRect(worldBox.min, worldBox.max, cellRect, newRotation);
-        quadGrid_->SetGridRectForElement(cellRect, element);   // quirk: the old grid's cell size
+        (newMetrics ? newGrid : quadGrid_)->SetGridRectForElement(cellRect, element);   // the zoom / rotation rebuild keeps the original quirk (old grid cell size)
         model->SetCustomData(element);
         const std::uint32_t gridFlags = ((element->flags >> 7) | ~(element->flags >> 3)) & 1u;
         if (!newGrid->AddElement(element, gridFlags)) {
@@ -3493,6 +3527,7 @@ bool cSC43DRender::DoMessage(cIGZMessage2* message) {
             citySizeX_ = sizeX;
             citySizeZ_ = sizeZ;
             if (viewUtilities_) viewUtilities_->SetCitySize(sizeX, sizeZ);
+            FitQuadGridToCity();   // port: a city over 256 cells
         }
         UpdateVisibleTerrainMetrics();
     } else if (type == 0x4a9f2ffe) {   // the camera changed (zoom or target), once there is a terrain

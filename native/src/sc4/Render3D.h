@@ -544,6 +544,8 @@ public:
     void DoFullViewUpdate(ViewUpdateReason reason);                 // @ 0x1007625c0
     void ReadProperties();                                          // @ 0x100760546
     SC4QuadGrid* CreateQuadGrid();                                  // @ 0x1007604c2
+    void FitQuadGridToCity();                                       // port: the map scale of a city over 256 cells
+    void ReplaceQuadGrid(int newRotation, bool newMetrics);         // RebuildQuadGrid's body
     void UpdateViewportRect(const cRZRect& rect);                   // @ 0x100764096
     void TurnOnLighting(bool enable);                               // @ 0x100764062
     void AddDirtyRectangle(int kind, const cRZRect& rect, s3d::cIS3DModelInstance* model, int extra);   // @ 0x100769c44

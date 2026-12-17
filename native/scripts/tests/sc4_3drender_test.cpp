@@ -10,6 +10,7 @@
 #include "fake_gdriver.h"
 #include "gz/Buffer.h"
 #include "rz/cRZMessage2Standard.h"
+#include "sc4/CameraControl.h"
 #include "sc4/WinAnimationRecorder.h"
 #include "sc4/OccupantManager.h"
 #include "sc4/Render3D.h"
@@ -171,6 +172,8 @@ struct FakeSettings final : IRender3DSettings {
 };
 
 struct FakeHost final : IRender3DHost {
+    float citySide = 0.0f;   // 0: no city (the renderer keeps its default size)
+    bool CitySize(float& x, float& z) override { x = z = citySide; return citySide > 0.0f; }
     sc4::cSCPropertyHolder properties;
     FakeSettings settings;
     FakeLighting* lighting = nullptr;   // created on demand, owned by the renderer
@@ -1314,6 +1317,89 @@ int main() {
         CHECK(picture != nullptr && picture->GetBufferArea()->right == 320 && picture->GetBufferArea()->bottom == 200);
         if (picture) picture->Release();
         cSC43DRender::StaticSetGDriver(nullptr);
+        CHECK(render->Release() == 0);
+    }
+
+    // ---- port: the model grid of a city over 256 cells ----
+    // The grid is 8192 container units a side at map scale 1, which a 256-cell city (4096 m) fits. A 512-cell city
+    // reaches past it at two or three corners in every rotation: those models were refused, or squeezed into the last
+    // cell. Its "init done" message gives it map scale 2; a city up to 4096 m keeps scale 1 and its grid.
+    for (int rotation = 0; rotation < 4; ++rotation) {
+        FakeHost host;
+        host.citySide = 8192.0f;
+        SetRender3DHost(&host);
+        auto* render = new cSC43DRender();
+        render->AddRef();
+        render->SetViewportSize(800, 600);
+        CHECK(render->Init());
+        render->SetCamera(new s3d::cS3DCamera());   // the view utilities take their yaw and pitch only with a camera
+        cSC4CameraControl control;
+        control.SetRotation(rotation);
+        render->GetViewUtilities()->UpdateCameraPosition(&control);
+        CHECK(render->GetViewUtilities()->Rotation() == rotation);
+
+        const auto place = [](FakeModel& model, float x, float z) {
+            model.properties = 2;
+            model.worldBox.min[0] = x;
+            model.worldBox.min[1] = 0.0f;
+            model.worldBox.min[2] = z;
+            model.worldBox.max[0] = x + 16.0f;
+            model.worldBox.max[1] = 10.0f;
+            model.worldBox.max[2] = z + 16.0f;
+        };
+        FakeModel early;   // in the grid before the city's size is known: placed again in the new cells
+        place(early, 4096.0f, 4096.0f);
+        CHECK(render->InsertModel(&early));
+
+        cRZMessage2Standard initDone;
+        initDone.SetType(0x26d31ec1);
+        render->DoMessage(&initDone);
+        CHECK(render->MapScaleFactor() == 2);
+        CHECK(render->QuadGrid() && render->QuadGrid()->Dimension() == 256 && render->QuadGrid()->CellSize() == 64.0f);
+
+        // The four corner cells of the city: each is placed, clear of the grid's edge cells (a model past the grid is
+        // clamped into cell 255, so "inserted" alone does not show it is in its own place), and no two share a cell.
+        FakeModel corners[4];
+        int cells[4][2] = {};
+        for (int i = 0; i < 4; ++i) {
+            place(corners[i], (i & 1) ? 8192.0f - 16.0f : 0.0f, (i & 2) ? 8192.0f - 16.0f : 0.0f);
+            CHECK(render->InsertModel(&corners[i]));
+            const auto* element = static_cast<SC43DGridElement*>(corners[i].customData);
+            CHECK(element != nullptr);
+            if (!element) continue;
+            CHECK(element->x0 > 0 && element->z0 > 0 && element->x1 < 255 && element->z1 < 255);
+            CHECK(element->x0 <= element->x1 && element->z0 <= element->z1);
+            cells[i][0] = element->x0;
+            cells[i][1] = element->z0;
+            for (int j = 0; j < i; ++j) CHECK(cells[i][0] != cells[j][0] || cells[i][1] != cells[j][1]);
+        }
+        // The model inserted before the message sits where the same model inserted now does.
+        FakeModel late;
+        place(late, 4096.0f, 4096.0f);
+        CHECK(render->InsertModel(&late));
+        const auto* first = static_cast<SC43DGridElement*>(early.customData);
+        const auto* second = static_cast<SC43DGridElement*>(late.customData);
+        CHECK(first && second && first->x0 == second->x0 && first->z0 == second->z0 && first->x1 == second->x1 &&
+              first->z1 == second->z1);
+        CHECK(render->QuadGrid()->ElementCount() == 6);
+        CHECK(render->Shutdown());
+        CHECK(render->Release() == 0);
+    }
+    {
+        FakeHost host;
+        host.citySide = 4096.0f;
+        SetRender3DHost(&host);
+        auto* render = new cSC43DRender();
+        render->AddRef();
+        render->SetViewportSize(800, 600);
+        CHECK(render->Init());
+        SC4QuadGrid* const grid = render->QuadGrid();
+        cRZMessage2Standard initDone;
+        initDone.SetType(0x26d31ec1);
+        render->DoMessage(&initDone);
+        CHECK(render->MapScaleFactor() == 1);
+        CHECK(render->QuadGrid() == grid && grid->Dimension() == 256 && grid->CellSize() == 32.0f);
+        CHECK(render->Shutdown());
         CHECK(render->Release() == 0);
     }
 
