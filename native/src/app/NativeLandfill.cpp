@@ -538,6 +538,14 @@ void NativeLandfillReport() {
                 developer->ZoneCount(), used, capacity, developer->GetLandfillTileCount(), static_cast<long long>(developer->GetMaintenanceCosts()),
                 developer->GetEfficiency(), p ? p->GetGarbageCapacity() : -1, p ? p->GetGarbageSupply() : -1, p ? p->GetTotalGarbageUncollected() : 0u,
                 p ? static_cast<long long>(p->GetGarbageLandfilledPrevMonth()) : -1LL);
+    if (p)   // last month's garbage disposal (read only; the bench compares production with the plants' capacity)
+        std::printf("landfill: garbage last month produced %lld recycled %lld converted %lld incinerated %lld landfilled %lld exported %lld "
+                    "imported %lld abducted %d; waste-to-energy capacity %u incinerator capacity %u recycling effect %.3f sanitation efficiency %.3f\n",
+                    static_cast<long long>(p->GetGarbageProducedPrevMonth()), static_cast<long long>(p->GetGarbageRecycledPrevMonth()),
+                    static_cast<long long>(p->GetGarbageConvertedToEnergyPrevMonth()), static_cast<long long>(p->GetGarbageIncineratedPrevMonth()),
+                    static_cast<long long>(p->GetGarbageLandfilledPrevMonth()), static_cast<long long>(p->GetGarbageExportedPrevMonth()),
+                    static_cast<long long>(p->GetGarbageImportedPrevMonth()), p->GetGarbageAbductedPrevMonth(), p->GetMonthlyWasteToEnergyCapacity(),
+                    p->GetMonthlyIncineratorCapacity(), static_cast<double>(p->GetRecyclingCenterEffect()), static_cast<double>(p->GetEfficiency()));
     cISC4OccupantManager* o = Occupants();
     for (cSC4LandfillZone* zone : developer->Zones()) {
         const LandfillCellRegion* r = zone->Region();
