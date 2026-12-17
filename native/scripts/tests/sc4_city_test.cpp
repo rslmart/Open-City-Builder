@@ -212,11 +212,13 @@ int main() {
             SetCellsForSaveVersion(version);
             cISC4DBSegmentIStream* again = nullptr;
             CHECK(seg->OpenIStream(key, &again));
-            CHECK(!MakeCity(&host)->Read(*again));
+            SetCityLoadRefused(false);
+            CHECK(!MakeCity(&host)->Read(*again) && CityLoadRefused());   // (the flag is what refuses the load: AppCity LoadCity)
             seg->CloseIStream(again);
             again->Release();
         }
         SetCellsForSaveVersion(0x41);
+        SetCityLoadRefused(false);
         static_assert(CellCountsFitTableSide(64, 64, 256) && CellCountsFitTableSide(256, 256, 256) && !CellCountsFitTableSide(257, 256, 256));
         static_assert(CellCountsFitTableSide(512, 512, 512) && !CellCountsFitTableSide(256, 256, 512) && !CellCountsFitTableSide(513, 512, 512));
         static_assert(CellCountsFitTableSide(1024, 1024, 1024) && !CellCountsFitTableSide(512, 512, 1024) && !CellCountsFitTableSide(1024, 512, 1024));

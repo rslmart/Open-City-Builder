@@ -856,8 +856,9 @@ bool cSC4OccupantManager::Read(cIGZIStream& stream) {
     for (auto& column : grid_)
         for (Cell* cell : column) delete cell;
     grid_.clear();
-    // Port: the grid is the one SetCitySize makes for the city's size (the cell lists index it by worldCells_), so a save whose
-    // grid is any other is refused (the reader cannot fail the load itself: CellKey.h CityLoadRefused); the grid stays empty.
+    // Port: the grid must be the one SetCitySize makes for the cell counts this same record holds (the cell lists index it by
+    // worldCells_); the check is the record against itself, not against the city's record. A save whose grid is any other is
+    // refused (the reader cannot fail the load itself: CellKey.h CityLoadRefused); the grid stays empty.
     const auto refuse = [&](const char* why, std::uint32_t rows) {
         std::fprintf(stderr, "city: occupant grid: %s (%u x %u cells for a city of %d x %d): refused\n", why, columns, rows, cellsX_, cellsZ_);
         for (auto& column : grid_)

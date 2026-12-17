@@ -2,6 +2,7 @@
 #include <cstdlib>
 
 #include "sc4/DBSegment.h"
+#include "sc4/CellKey.h"
 #include "platform/LiveCount.h"
 
 #include "platform/DetTrace.h"
@@ -579,7 +580,10 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
                                     for (std::uint32_t k = at; k < position + size; ++k) { std::uint8_t b = 0; stream->GetUint8(b); whole.push_back(char(b)); }
                                     record->SeekAbsolute(at);
                                 }
+                                const bool refusedBefore = CityLoadRefused();
                                 const bool readOk = object->Read(*stream);
+                                // port (load validation): the record whose read first refused the load (CellKey.h), by class
+                                if (!refusedBefore && CityLoadRefused()) std::fprintf(stderr, "city: load refused by a record of class %08x (object %u)\n", classId, info.expected - n);
                                 if (std::getenv("SC4_DEBUG") && (!readOk || stream->GetError() || record->GetPosition() != position + size))
                                     std::fprintf(stderr, "LoadClassObjects: class %08x object %u read %s, error %d, consumed %d of %u\n", classId, info.expected - n, readOk ? "ok" : "FAILED", int(stream->GetError()), int(record->GetPosition()) - int(position), size);
                                 if (!whole.empty() && (!readOk || record->GetPosition() != position + size)) {

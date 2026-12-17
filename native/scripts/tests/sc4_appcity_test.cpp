@@ -8,6 +8,7 @@
 #include "sc4/App.h"
 #include "sc4/CellKey.h"
 #include "sc4/DBSegment.h"
+#include "sc4/cSC4City.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -61,6 +62,14 @@ struct Regional final : cISC4RegionalCity {
     void SetupCity(cISC4City*) override { ++setups; }
     std::uint32_t GetCitySerialNumber() const override { return 7; }
     void GetCitySaveFilePath(cIGZString& out) const override { out.AssignFromCString("/r/c.sc4"); }
+};
+// The host of a real cSC4City (the load-validation case reads one from a city file).
+struct CityHost final : sc4::ICityHost {
+    std::uint32_t CreateCitySerialNumber() override { return 1; }
+    void GetCurrentLanguageAndCountry(int& l, int& c) override { l = 1; c = 1; }
+    cIGZUnknown* CreateComponent(std::uint32_t, std::uint32_t) override { return nullptr; }
+    void PostMessage(cIGZMessage2*) override {}
+    void SendMessage(cIGZMessage2*) override {}
 };
 }  // namespace
 
@@ -135,27 +144,58 @@ int main() {
 
     // port (load validation): a record that cannot belong to a city of the save's size sets CityLoadRefused while the class
     // objects load (CellKey.h); the load is refused before the application record is read and the city brought up. The next load
-    // starts clear. Save version 0x44 names a 1024-cell city's tables.
+    // starts clear. The record here is a real cSC4City's, 512 x 512 cells, read by the real cSC4City::Read as
+    // cSC4COMSerializer::LoadClassObjects reads it (what Read answers is ignored there): in a save of version 0x44, which names a
+    // 1024-cell city's tables, it leaves no city; in one of version 0x43 the load goes on to
+    // the application record.
     {
         const char* file = "sc4_appcity_test_load.sc4";
-        {   // an empty city file
-            auto* empty = new sc4::cSC4DBSegment();
-            empty->AddRef();
-            CHECK(empty->Init() && empty->SetPath(cRZString(file)) && empty->Open(false, true) && empty->Close());
-            empty->Shutdown();
-            empty->Release();
+        const cGZPersistResourceKey cityKey{sc4::kCityClassId, 0x1234, 0};
+        CityHost cityHost;
+        {   // a city file holding the city's record
+            auto* written = new sc4::cSC4DBSegment();
+            written->AddRef();
+            CHECK(written->Init() && written->SetPath(cRZString(file)) && written->Open(false, true));
+            auto* record = new sc4::cSC4City(&cityHost);
+            record->AddRef();
+            CHECK(record->SetSize(8192.0f, 8192.0f) && record->CellCountX() == 512);
+            sc4::cISC4DBSegmentOStream* out = nullptr;
+            CHECK(written->OpenOStream(cityKey, &out, true) && record->Write(*out) && written->CloseOStream(out));
+            if (out) out->Release();
+            record->Release();
+            CHECK(written->Close());
+            written->Shutdown();
+            written->Release();
         }
         int appRecords = 0;
-        bool bad = true;
+        std::uint32_t version = 0x44;
+        bool cityRead = true;
         hooks.createCitySegment = []() -> cIGZPersistDBSegment* { auto* s = new sc4::cSC4DBSegment(); s->AddRef(); return s->AsIGZPersistDBSegment(); };
-        hooks.readLoadSaveVersion = [](cIGZPersistDBSegment*) { return 0x44u; };
-        hooks.loadClassObjects = [&](cIGZPersistDBSegment*, std::uint32_t) { if (bad) sc4::SetCityLoadRefused(true); return true; };
+        hooks.readLoadSaveVersion = [&](cIGZPersistDBSegment*) { return version; };
+        hooks.loadClassObjects = [&](cIGZPersistDBSegment* segment, std::uint32_t) {
+            sc4::cISC4DBSegment* isc4 = nullptr;
+            sc4::cISC4DBSegmentIStream* in = nullptr;
+            if (!segment->QueryInterface(sc4::kGZIID_cISC4DBSegment, reinterpret_cast<void**>(&isc4)) || !isc4) return false;
+            const bool opened = isc4->OpenIStream(cityKey, &in);
+            if (opened) {
+                auto* record = new sc4::cSC4City(&cityHost);
+                record->AddRef();
+                cityRead = record->Read(*in);
+                record->Release();
+                isc4->CloseIStream(in);
+                in->Release();
+            }
+            isc4->Release();
+            return opened;
+        };
         hooks.readAppRecord = [&](cIGZPersistDBSegment*, std::uint32_t, const std::function<bool(cIGZIStream&)>&) { ++appRecords; return false; };
         sc4::SetCellsForSaveVersion(0x41);
-        CHECK(!app->LoadCity(cRZString(file), &holder) && appRecords == 0 && sc4::CityLoadRefused() && app->GetCity() == nullptr);
+        const std::size_t screensBefore = screens.size();
+        CHECK(!app->LoadCity(cRZString(file), &holder) && !cityRead && appRecords == 0 && sc4::CityLoadRefused() && app->GetCity() == nullptr);
         CHECK(sc4::WideCells() && sc4::CityTableSide() == 1024);
-        bad = false;
-        CHECK(!app->LoadCity(cRZString(file), &holder) && appRecords == 1 && !sc4::CityLoadRefused());
+        CHECK(screens.size() == screensBefore);   // the region screen stays
+        version = 0x43;   // (the application record's stand-in makes no city, so this load ends there: it was reached)
+        CHECK(!app->LoadCity(cRZString(file), &holder) && cityRead && appRecords == 1 && !sc4::CityLoadRefused() && sc4::CityTableSide() == 512);
         sc4::SetCellsForSaveVersion(0x41);
         CHECK(!sc4::WideCells() && sc4::CityTableSide() == 256);
         std::remove(file);

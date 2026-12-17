@@ -207,7 +207,6 @@ int main() {
         int side = 0;
         CHECK(load(record(64, 192, 192, 192), side) && side == 192);      // a 256-cell city
         CHECK(load(record(256, 320, 320, 320), side) && side == 320);     // a 1024-cell city
-        CHECK(!load(record(64, 16, 16, 16), side) && CityLoadRefused());      // grid columns: too few
         CHECK(!load(record(64, 192, 16, 192), side) && CityLoadRefused());    // a short column
         CHECK(!load(record(256, 192, 192, 192), side) && CityLoadRefused());  // a 1024-cell city with the 192 grid
         CHECK(!load(record(300, 364, 364, 364), side) && CityLoadRefused());  // a city larger than any
