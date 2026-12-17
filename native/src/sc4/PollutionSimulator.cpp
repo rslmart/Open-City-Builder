@@ -623,8 +623,9 @@ void cSC4PollutionSimulator::ComputeWasteToEnergyListCurrentCapacity() {
     }
 }
 
-// Recycling centres sorted by efficiency (best first); the best centres worth `slots` units of capacity decide
-// the city-wide effect: sum(factor * efficiency) / max(slots, sum(factor)).
+// Recycling centres sorted by current capacity (max% x funding x age; best first); the best centres worth `slots` units
+// of capacity decide the city-wide effect: sum(factor * capacity) / max(slots, sum(factor)). An unpowered centre has
+// capacity 0 and stays in the list.
 void cSC4PollutionSimulator::CalculateRecyclingCenterEffect() {
     const int slots = static_cast<int>(host_->RecyclingCapacitySlots());
     std::list<IPollutionOccupant*> sorted;
@@ -633,12 +634,12 @@ void cSC4PollutionSimulator::CalculateRecyclingCenterEffect() {
         return;
     }
     for (IPollutionOccupant* occupant : recyclingCenters_) {
-        float efficiency = 0.0f;
-        if (!GetCurrentOccupantEfficiency(occupant, efficiency)) continue;
+        float capacity = 0.0f;
+        if (!GetRecyclingCenterCurrentCapacity(occupant, capacity)) continue;
         auto position = sorted.begin();
         for (; position != sorted.end(); ++position) {
             float other = 0.0f;
-            if (GetCurrentOccupantEfficiency(*position, other) && other <= efficiency) break;
+            if (GetRecyclingCenterCurrentCapacity(*position, other) && other <= capacity) break;
         }
         sorted.insert(position, occupant);
     }
@@ -650,8 +651,8 @@ void cSC4PollutionSimulator::CalculateRecyclingCenterEffect() {
             float factor = 0.0f;
             if (cSCPropertyHelp::GetPropertyValue(occupant->PropertyHolder(), kPollutionOccRecyclingFactor, factor)) {
                 factorSum += factor;
-                float efficiency = 0.0f;
-                if (GetCurrentOccupantEfficiency(occupant, efficiency)) weighted += factor * efficiency;
+                float capacity = 0.0f;
+                if (GetRecyclingCenterCurrentCapacity(occupant, capacity)) weighted += factor * capacity;
             }
             if (!(factorSum < limit)) break;
         }

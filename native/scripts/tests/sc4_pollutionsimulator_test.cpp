@@ -232,13 +232,44 @@ int main() {
     cSCPropertyHelp::SetPropertyValue(&r1.holder, kPollutionOccRecyclingFactor, 1.0f);
     cSCPropertyHelp::SetPropertyValue(&r2.holder, kPollutionOccRecyclingFactor, 1.0f);
     cSCPropertyHelp::SetPropertyValue(&r2.holder, kPollutionOccAgeCurve, std::vector<float>{0, 0.5f, 10, 0.5f});
+    cSCPropertyHelp::SetPropertyValue(&r2.holder, kPollutionOccRecyclingMax, std::uint32_t{20});
     sim.RecyclingList().push_back(&r2);
     sim.RecyclingList().push_back(&r1);
     sim.recyclingCenterCountSnapshot = 2;
     sim.SetEfficiency(1.0f);
     sim.CalculateRecyclingCenterEffect();
-    CHECK(sim.RecyclingList().size() == 1 && sim.RecyclingList().front() == &r2);  // r1 has no efficiency, dropped
-    // r1 has no age curve -> condition fails -> efficiency 0; r2 0.5: r2 sorts first
+    CHECK(sim.RecyclingList().size() == 1 && sim.RecyclingList().front() == &r2);  // r1 has no max-capacity property: dropped
+    sim.RecyclingList().clear();
+
+    // the weight of a centre is its current capacity (max % x funding x age), not its occupant efficiency: one stock centre
+    // (factor 25000, max 20 %) at 100000 residents recycles 20 % of its share, 25000 * 0.2 / 100000 = 0.05 (the efficiency
+    // as weight gave 0.25); an unpowered centre stays in the list with weight 0 and counts again once power returns
+    Occupant stock;
+    cSCPropertyHelp::SetPropertyValue(&stock.holder, kPollutionOccRecyclingFactor, 25000.0f);
+    cSCPropertyHelp::SetPropertyValue(&stock.holder, kPollutionOccRecyclingMax, std::uint32_t{20});
+    cSCPropertyHelp::SetPropertyValue(&stock.holder, kPollutionOccAgeCurve, std::vector<float>{0, 1.0f, 10, 1.0f});
+    // ordering: with a single slot only the best centre counts; stock (capacity 0.20) must sort ahead of r2 (0.10)
+    sim.RecyclingList().push_back(&r2);
+    sim.RecyclingList().push_back(&stock);
+    sim.recyclingCenterCountSnapshot = 2;
+    sim.SetEfficiency(1.0f);
+    host.slots = 1.0f;
+    sim.CalculateRecyclingCenterEffect();
+    CHECK(sim.RecyclingList().front() == &stock && std::fabs(sim.GetRecyclingCenterEffect() - 0.20f) < 1e-6f);
+    sim.RecyclingList().remove(&r2);
+    sim.recyclingCenterCountSnapshot = 1;
+    host.slots = 100000.0f;
+    sim.CalculateRecyclingCenterEffect();
+    CHECK(std::fabs(sim.GetRecyclingCenterEffect() - 0.05f) < 1e-6f && sim.RecyclingList().size() == 1);
+    host.poweredOccupants = false;
+    sim.CalculateRecyclingCenterEffect();
+    CHECK(sim.GetRecyclingCenterEffect() == 0.0f && sim.RecyclingList().size() == 1 && sim.RecyclingList().front() == &stock);
+    host.poweredOccupants = true;
+    sim.CalculateRecyclingCenterEffect();
+    CHECK(std::fabs(sim.GetRecyclingCenterEffect() - 0.05f) < 1e-6f && sim.RecyclingList().size() == 1);
+    sim.RecyclingList().clear();
+    sim.recyclingCenterCountSnapshot = 0;
+    host.slots = 2.0f;
     // end of cycle
     sim.airSum = 400; sim.waterSum = 200; sim.cellCount = 4; sim.radiationCount = 1;
     sim.SetTotalGarbageUncollected(40);
