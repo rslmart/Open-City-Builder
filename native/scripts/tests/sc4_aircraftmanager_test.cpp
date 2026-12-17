@@ -17,6 +17,7 @@
 
 #include "rz/PortMemoryStreams.h"
 #include "rz/cRZMessage2Standard.h"
+#include "platform/SimClock.h"
 #include "sc4/AircraftManager.h"
 #include "sc4/AutomataManager.h"
 #include "sc4/Occupant.h"
@@ -770,6 +771,36 @@ int main() {
         manager.Shutdown();
         CHECK(manager.AirportCount() == 0 && airport.refs == 1);
         host.classCreated = nullptr;
+    }
+
+    // ---------------------------------------------------------------- fixed-step: the airport map follows the order of addition
+    {
+        platform::FixedStepState().on = true;
+        cSC4AircraftManager manager;
+        manager.AddRef();
+        CHECK(manager.Init());
+        AddExemplar(manager, 0x4311);
+        FakeAutomaton planes[3];
+        FakeCityOccupant airports[3];   // added in the order 2, 0, 1 (not the address order)
+        for (int i : {2, 0, 1}) {
+            AddByte(airports[i].holder, kAircraftPropertyAirport, 3);
+            host.classCreated = &planes[i];
+            CHECK(Post(manager, kMessageOccupantInserted, &airports[i]));
+        }
+        auto order = [&]() {
+            std::vector<const void*> seen;
+            for (const auto& entry : manager.Airports()) seen.push_back(entry.first);
+            return seen;
+        };
+        CHECK((order() == std::vector<const void*>{&airports[2], &airports[0], &airports[1]}));
+        CHECK(manager.Airports().at(&airports[0]) == &planes[0]);
+        Post(manager, kMessageOccupantRemovedFromManager, &airports[2]);   // removed and added again: now last
+        host.classCreated = &planes[2];
+        CHECK(Post(manager, kMessageOccupantInserted, &airports[2]));
+        CHECK((order() == std::vector<const void*>{&airports[0], &airports[1], &airports[2]}));
+        manager.Shutdown();
+        host.classCreated = nullptr;
+        platform::FixedStepState().on = false;
     }
 
     // ---------------------------------------------------------------- runway markers and GetRunwayList

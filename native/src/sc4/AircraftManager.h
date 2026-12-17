@@ -42,10 +42,12 @@
 // aircraft classes themselves go through IAircraftManagerHost below (each method names the original call).
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <list>
 #include <map>
 #include <vector>
 
+#include "platform/StableOrder.h"
 #include "sc4/AutomataManager.h"
 
 class cRZRandomSuper;
@@ -153,15 +155,29 @@ public:
     static std::uint32_t RandomWeightedChoice(std::uint32_t count, const double* weights);
     static double RandomDoubleRange(double lo, double hi);
 
+private:
+    // The airport map is ordered by the occupant's address, as the original's; a fixed-step run orders it by the order of
+    // addition (platform/StableOrder.h), so Write gives the airport props their save ids alike in two runs of one save.
+    struct AirportOrder {
+        const platform::StableRanks* ranks = nullptr;
+        bool operator()(const cISC4Occupant* a, const cISC4Occupant* b) const {
+            return ranks ? ranks->Less(a, b) : std::less<const cISC4Occupant*>()(a, b);
+        }
+    };
+
+public:
+    using AirportMap = std::map<cISC4Occupant*, IAutomataAutomaton*, AirportOrder>;
     std::size_t AirportCount() const { return airports_.size(); }
-    const std::map<cISC4Occupant*, IAutomataAutomaton*>& Airports() const { return airports_; }
+    const AirportMap& Airports() const { return airports_; }
     const std::list<AircraftRunwayMarker>& RunwayMarkers() const { return runways_; }
     cSC4BuildingPropFilter* BuildingPropFilter() const { return buildingFilter_; }
 
 private:
     void ReleaseAirports();
+    void AddAirport(cISC4Occupant* occupant, IAutomataAutomaton* automaton);   // map operator[] assignment
 
-    std::map<cISC4Occupant*, IAutomataAutomaton*> airports_;   // +0xb08 occupant -> automaton (both held)
+    platform::StableRanks airportRanks_;
+    AirportMap airports_{AirportOrder{&airportRanks_}};       // +0xb08 occupant -> automaton (both held)
     std::list<AircraftRunwayMarker> runways_;                 // +0xb20
     cSC4BuildingPropFilter* buildingFilter_ = nullptr;        // +0xb38 (counted)
 };
