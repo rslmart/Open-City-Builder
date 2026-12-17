@@ -1,0 +1,107 @@
+#!/bin/zsh
+# OCB-B2 runner (the Conductor runs it; it starts the game). Everything stays under LAB, a sandbox documents folder
+# per tile size; the real user folder and the Steam bundle are never touched (SC4_DOCUMENTS, SC4_GAME_CONTENTS = the lab copy).
+#   b2run.sh LAB [--size medium|large|large-n] gen [b2gen options]   exemplars.json, gen/{build.txt,grow.txt,layout.json,roadtest.txt}
+#                                               medium: b2gen district (no options: revision 8); large: b2gen tile (2x2 districts)
+#   b2run.sh LAB [--size S] roadtest            fresh sandbox (docsroad), roadtest.txt -> runs/roadtest.log
+#   b2run.sh LAB [--size S] build               fresh sandbox, build.txt -> runs/build.log, saves/built.sc4
+#   b2run.sh LAB [--size S] grow NAME FROM [VAR=VALUE...]  restore saves/FROM.sc4, one growth chunk (grow.txt) -> runs/NAME.log, saves/NAME.sc4
+#   b2run.sh LAB [--size S] caps CITY.sc4 [DAYS]  a copy of CITY.sc4 (a city of size S) in a fresh sandbox (docscaps), every demand's
+#                                               cap ratio as loaded and after DAYS (31) days -> runs/caps.log; nothing is saved or
+#                                               copied back; needs the demandcaps verb (local/b2-bench-f2-caps)
+# The size is --size or SIZE (default medium). Slice 1's frozen lab ~/Games/OpenSC4Lab/ocb-bench/b2 takes no game run and no
+# gen any more (the runner refuses it); the 256 tile's lab is ~/Games/OpenSC4Lab/ocb-bench/b2-256 with --size large, its layout
+# revision 2 (neighbour connections: a region with empty neighbour tiles) ~/Games/OpenSC4Lab/ocb-bench/b2-256-r2 with --size large-n,
+# its layout revision 3 (b2gen --funding max --utility-centre 3,4 --more-civic 1) ~/Games/OpenSC4Lab/ocb-bench/b2-256-r3, same size; its
+# scripts call the funding verb and the landfill report's garbage line: GAME must be a local/b2-bench-f2-caps2 build.
+# The hold test is `FAST=0 b2run.sh LAB grow hold c06`; b2check.py takes the logs (the hold last) and runs/provenance.txt.
+# The accepted slice-2 run (~/Games/OpenSC4Lab/ocb-bench/b2-256-r3f, --size large-n, region "OCB B2 256 N"): gen with
+#   --connect S,E --relief Zoo_@D00,MnrLgStadium@D11,ConventionCtr@D10,StockExchange@D10,AdvResearchCenter@D01
+#   --relief-blocks AreaControlTower+RadioStation@D01 --funding max --utility-centre 3,4 --more-civic 1
+# with GAME the binary branch local/b2-bench-f2-caps3 (d135a06b); then build, nine 5-year growth chunks c01..c09 (`grow c01 built`,
+# `grow c02 c01`, ... `grow c09 c08`, FAST=1) and the hold from c09 (`FAST=0 grow hold c09`). "45 years" is the requested simulated
+# days (9 x 5 x 365): the calendar dates run January 2000 to December 2048 before the hold. Check:
+#   b2check.py gen/layout.json runs/build.log runs/c01.log ... runs/c09.log runs/hold.log --mods docs/mods.conf --save saves/hold.sc4
+# b2check.py judges fire damage in every log (a missing fires line fails) and, with --funding max in the layout, every
+# department at its maximum in the build and at every checkpoint; b2check_test.py is its self-test (python3 b2check_test.py).
+# Environment: GAME (default: this worktree's native/build/sc4_game_macos_arm64; a run stops if it is not an executable),
+# FAST=1|0 (fastcheetah amount 10 in mods.conf; 0 for the hold test), TIMEOUT seconds (roadtest 600, build 1800, grow 3600),
+# MEM_MB (16000). SC4_NETDEBUG=1 in the environment makes the network tool name the failed step of a drag in runs/NAME.time.
+# Every game run has SC4_NORANDOMFIRE=1 (no random fire starts: a fire pauses the simulator and spoils days per second;
+# DECISIONS 2026-12-17), first passes the mods / cheat check (b2gen.py check), and appends binary, script and save hashes,
+# the mods and the environment to runs/provenance.txt; gen appends the generator's commit, its options and exemplars.json's
+# hash. A game run that fails (exit code, timeout, memory cap) stops the runner with that code: no city file is copied.
+set -eu
+LAB=${1:?lab dir}; shift
+SIZE=${SIZE:-medium}; [[ ${1:-} == --size ]] && { SIZE=${2:?size}; shift 2; }
+CMD=${1:?gen|roadtest|build|grow|caps}; shift
+case $SIZE in medium) REGION="OCB B2" ;; large) REGION="OCB B2 256" ;; large-n) REGION="OCB B2 256 N" ;;
+  *) echo "unknown size $SIZE (medium, large, large-n)" >&2; exit 2 ;; esac   # b2gen.py REGIONS
+HERE=${0:A:h}
+GAME=${GAME:-${HERE:h:h}/build/sc4_game_macos_arm64}
+CONTENTS="$HOME/Games/OpenSC4Lab/Sim City 4 Deluxe Edition.app/Contents"
+CAP=~/Personal/OpenSC4/authentic/tools/run_capped.py
+FAST=${FAST:-1}; MEM_MB=${MEM_MB:-16000}
+[[ $LAB == $HOME/Games/OpenSC4Lab/* ]] || { echo "LAB must be under ~/Games/OpenSC4Lab" >&2; exit 2; }
+[[ ${LAB:A} != ${HOME:A}/Games/OpenSC4Lab/ocb-bench/b2 ]] || { echo "ocb-bench/b2 is slice 1's frozen lab: use another LAB (ocb-bench/b2-256)" >&2; exit 2; }
+case $CMD in gen) ;; roadtest|build|grow|caps)
+  [[ -f $GAME && -x $GAME ]] || { echo "no game binary at $GAME: set GAME=/path/to/sc4_game_macos_arm64" >&2; exit 2; } ;;
+*) echo "unknown command $CMD" >&2; exit 2 ;;
+esac
+mkdir -p "$LAB/gen" "$LAB/runs" "$LAB/saves" "$LAB/work"
+sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
+note() { echo "$(date -u +%FT%TZ) $*" >> "$LAB/runs/provenance.txt"; }
+city() { print -l "$1/SimCity 4/Regions/$2"/City*.sc4(N) | head -1; }
+play() {   # play NAME DOCS REGION SCRIPT TIMEOUT [VAR=VALUE...]
+  local name=$1 docs=$2 region=$3 script=$4 timeout=$5 rc=0; shift 5
+  note "$name: game $(sha "$GAME") script $(sha "$script") mods [$(tr '\n' ' ' < "$docs/mods.conf")] env [SC4_NORANDOMFIRE=1 $*]"
+  ( cd "$LAB" && env SC4_DOCUMENTS="$docs" SC4_REGION="$region" SC4_GAME_CONTENTS="$CONTENTS" SC4_SIMPROFILE=1 SC4_NORANDOMFIRE=1 "$@" \
+      /usr/bin/time -l python3 "$CAP" --timeout "$timeout" --mem-mb "$MEM_MB" -- "$GAME" -intro:off --script "$script" ) \
+      > "$LAB/runs/$name.log" 2> "$LAB/runs/$name.time" || rc=$?
+  if (( rc )); then
+    note "$name: exit $rc"
+    echo "$name: the game run failed (exit $rc); see runs/$name.log and runs/$name.time. Nothing was copied." >&2
+    exit $rc
+  fi
+}
+case $CMD in
+gen)
+  python3 "$HERE/b2exemplars.py" "$CONTENTS/GameData" "$LAB/exemplars.json"
+  python3 "$HERE/b2gen.py" $([[ $SIZE == medium ]] && echo district || echo tile --size $SIZE) "$LAB/gen" "$LAB/exemplars.json" "$@"
+  COMMIT=$(git -C "$HERE" rev-parse HEAD)$(git -C "$HERE" diff-index --quiet HEAD -- || echo -dirty)      # dirty: a tracked file differs
+  note "gen: generator $COMMIT size $SIZE flags [$*] exemplars $(sha "$LAB/exemplars.json") build $(sha "$LAB/gen/build.txt") grow $(sha "$LAB/gen/grow.txt") layout $(sha "$LAB/gen/layout.json")" ;;
+roadtest)
+  D="$LAB/docsroad"; [[ -z $(city "$D" "$REGION") ]] || { echo "a city exists in $D: move the folder away first" >&2; exit 3; }
+  python3 "$HERE/b2gen.py" sandbox "$D" --size $SIZE
+  python3 "$HERE/b2gen.py" check "$LAB/exemplars.json" "$D/mods.conf" "$LAB/gen/roadtest.txt" --size $SIZE
+  play roadtest "$D" "$REGION" "$LAB/gen/roadtest.txt" "${TIMEOUT:-600}"
+  python3 "$HERE/b2check.py" roads "$LAB/runs/roadtest.log" ;;
+build)
+  D="$LAB/docs"; [[ -z $(city "$D" "$REGION") ]] || { echo "a city exists in $D: move the folder away first" >&2; exit 3; }
+  python3 "$HERE/b2gen.py" sandbox "$D" --size $SIZE
+  python3 "$HERE/b2gen.py" check "$LAB/exemplars.json" "$D/mods.conf" "$LAB/gen/build.txt" "$LAB/gen/grow.txt" --size $SIZE
+  play build "$D" "$REGION" "$LAB/gen/build.txt" "${TIMEOUT:-1800}"
+  C=$(city "$D" "$REGION"); [[ -n $C ]] || { echo "no city file was saved; see runs/build.log" >&2; exit 4; }
+  cp "$C" "$LAB/saves/built.sc4"; note "build: $C sha256 $(sha "$C")"
+  python3 "$HERE/b2check.py" "$LAB/gen/layout.json" "$LAB/runs/build.log" ;;
+grow)
+  NAME=${1:?name}; FROM=${2:?from}; shift 2; D="$LAB/docs"
+  C=$(city "$D" "$REGION"); [[ -n $C ]] || { echo "no city in $D: run build first" >&2; exit 3; }
+  python3 "$HERE/b2gen.py" sandbox "$D" --size $SIZE $([[ $FAST == 1 ]] && echo --fast)
+  python3 "$HERE/b2gen.py" check "$LAB/exemplars.json" "$D/mods.conf" "$LAB/gen/grow.txt" --size $SIZE $([[ $FAST == 1 ]] && echo --growth)
+  cp "$LAB/saves/$FROM.sc4" "$C"
+  play "$NAME" "$D" "$REGION" "$LAB/gen/grow.txt" "${TIMEOUT:-3600}" "$@"
+  cp "$C" "$LAB/saves/$NAME.sc4"; note "$NAME: from $FROM $(sha "$LAB/saves/$FROM.sc4") -> $(sha "$C")"
+  echo "$NAME: save sha256 $(sha "$C")"; grep -E "^(citystate|simdays:|simprofile: [0-9]|decline: lots)" "$LAB/runs/$NAME.log" || true ;;
+caps)
+  FROM=${1:?city file}; DAYS=${2:-31}; D="$LAB/docscaps"
+  [[ -f $FROM ]] || { echo "no city file $FROM" >&2; exit 3; }
+  [[ -z $(city "$D" "$REGION") ]] || { echo "a city exists in $D: move the folder away first" >&2; exit 3; }
+  [[ -f $LAB/exemplars.json ]] || python3 "$HERE/b2exemplars.py" "$CONTENTS/GameData" "$LAB/exemplars.json" > /dev/null
+  python3 "$HERE/b2gen.py" sandbox "$D" --size $SIZE
+  python3 "$HERE/b2gen.py" caps "$LAB/gen/caps.txt" --size $SIZE --days "$DAYS"
+  python3 "$HERE/b2gen.py" check "$LAB/exemplars.json" "$D/mods.conf" "$LAB/gen/caps.txt" --size $SIZE
+  cp "$FROM" "$D/SimCity 4/Regions/$REGION/City - caps.sc4"; note "caps: a copy of $FROM $(sha "$FROM")"
+  play caps "$D" "$REGION" "$LAB/gen/caps.txt" "${TIMEOUT:-900}"
+  grep -E "^(citystate|demandcaps|simdays:)" "$LAB/runs/caps.log" || true ;;
+esac
