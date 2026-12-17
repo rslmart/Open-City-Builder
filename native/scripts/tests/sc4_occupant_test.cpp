@@ -2,6 +2,7 @@
 #include <set>
 
 #include "rz/PortMemoryStreams.h"
+#include "sc4/CellKey.h"
 #include "sc4/DummyAutoOccupant.h"
 #include "sc4/Occupant.h"
 
@@ -56,6 +57,26 @@ int main() {
         u->AddRef();
         CHECK(u->Read(back) && !u->GetOccupantManagerBBox(cells));
         u->Release();
+    }
+    // a 1024-cell city's save (version 0x44): the box is four 16-bit values (its grid is 320 cells a side), "not set" 0xffff
+    {
+        sc4::SetCellsForSaveVersion(0x44);
+        const std::uint16_t far[4] = {300, 319, 301, 319};
+        for (int set = 0; set < 2; ++set) {
+            auto* w = new cSC4Occupant();
+            w->AddRef();
+            if (set) w->SetOccupantManagerBBox(far);
+            PortMemoryOStream wide;
+            CHECK(w->Write(wide) && wide.bytes().size() > 17 && wide.bytes()[10] == (set ? 0x2c : 0xff) && wide.bytes()[11] == (set ? 0x01 : 0xff));
+            PortMemoryIStream back(wide.bytes().data(), wide.bytes().size());
+            auto* u = new cSC4Occupant();
+            u->AddRef();
+            CHECK(u->Read(back) && u->GetOccupantManagerBBox(cells) == (set == 1));
+            CHECK(!set || (cells[0] == 300 && cells[1] == 319 && cells[2] == 301 && cells[3] == 319));
+            u->Release();
+            w->Release();
+        }
+        sc4::SetCellsForSaveVersion(0x41);
     }
     const std::uint16_t box[4] = {1, 2, 3, 4};
     o->SetOccupantManagerBBox(box);

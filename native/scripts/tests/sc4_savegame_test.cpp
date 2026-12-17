@@ -44,9 +44,9 @@ int main() {
             sc4::SC4CloseSaveGame(segment);
         }
     }
-    // The versions a load accepts: 0x3e..0x43 (0x42 = the Mac 64-bit build's saves and earlier port saves, 0x43 = the port's
-    // 512-cell cities); 0x3d and 0x44 are refused when a known version is required.
-    for (const std::uint32_t version : {0x3du, 0x3eu, 0x41u, 0x42u, 0x43u, 0x44u}) {
+    // The versions a load accepts: 0x3e..0x44 (0x42 = the Mac 64-bit build's saves and earlier port saves, 0x43 = the port's
+    // 512-cell cities, 0x44 = its 1024-cell cities); 0x3d and 0x45 are refused when a known version is required.
+    for (const std::uint32_t version : {0x3du, 0x3eu, 0x41u, 0x42u, 0x43u, 0x44u, 0x45u}) {
         cIGZPersistDBSegment* writer = sc4::SC4OpenSaveGame(cRZString(path.c_str()), true, false);
         CHECK(writer != nullptr);
         if (!writer) continue;
@@ -54,7 +54,7 @@ int main() {
         CHECK(writer->WriteRecord(cGZPersistResourceKey{0xea3ff4f5, 0xea3ff506, 0xea3ff4f5}, &value, 4));
         sc4::SC4CloseSaveGame(writer);
         cIGZPersistDBSegment* reader = sc4::SC4OpenSaveGame(cRZString(path.c_str()), false, true);
-        const bool loadable = version >= 0x3e && version <= 0x43;
+        const bool loadable = version >= 0x3e && version <= 0x44;
         CHECK((reader != nullptr) == loadable);
         if (reader) {
             CHECK(sc4::SC4ReadAppLoadSaveVersion(reader) == version);

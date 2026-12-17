@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "sc4/CellKey.h"
 #include "sc4/SCPropertyHelp.h"
 
 // The coordinate conversions reproduce the original's float arithmetic step by step.
@@ -855,11 +856,27 @@ bool cSC4OccupantManager::Read(cIGZIStream& stream) {
     for (auto& column : grid_)
         for (Cell* cell : column) delete cell;
     grid_.clear();
+    // Port: the grid is the one SetCitySize makes for the city's size (the cell lists index it by worldCells_), so a save whose
+    // grid is any other is refused (the reader cannot fail the load itself: CellKey.h CityLoadRefused); the grid stays empty.
+    const auto refuse = [&](const char* why, std::uint32_t rows) {
+        std::fprintf(stderr, "city: occupant grid: %s (%u x %u cells for a city of %d x %d): refused\n", why, columns, rows, cellsX_, cellsZ_);
+        for (auto& column : grid_)
+            for (Cell* cell : column) delete cell;
+        grid_.clear();
+        SetCityLoadRefused(true);
+        return false;
+    };
+    const std::uint32_t side = std::uint32_t(std::max(kWorldCells, std::max(cellsX_, cellsZ_) + 0x40));
+    if (stream.GetError()) return refuse("the record ends early", columns);
+    if (cellsX_ < 1 || cellsZ_ < 1 || cellsX_ > 256 || cellsZ_ > 256 || columns != side) return refuse("not this city's grid", columns);
+    worldCells_ = int(side);
     grid_.resize(columns);
     std::unordered_set<cISC4Occupant*> seen;
     for (std::uint32_t x = 0; x < columns; ++x) {
         std::uint32_t rows = 0;
         stream.GetUint32(rows);
+        if (stream.GetError()) return refuse("the record ends early", rows);
+        if (rows != side) return refuse("not this city's grid", rows);
         grid_[x].assign(rows, nullptr);
         for (std::uint32_t z = 0; z < rows; ++z) {
             std::uint32_t count = 0;
@@ -869,7 +886,10 @@ bool cSC4OccupantManager::Read(cIGZIStream& stream) {
             grid_[x][z] = cell;
             for (std::uint32_t i = 0; i < count; ++i) {
                 void* raw = nullptr;
-                if (!SC4ReadGZSerializable(stream, kGZIID_cISC4Occupant, &raw, false)) continue;
+                if (!SC4ReadGZSerializable(stream, kGZIID_cISC4Occupant, &raw, false)) {
+                    if (stream.GetError()) return refuse("the record ends early", rows);
+                    continue;
+                }
                 auto* o = static_cast<cISC4Occupant*>(raw);
                 std::uint16_t c[4];
                 const bool single = o->GetOccupantManagerBBox(c) && c[0] >= c[2] && c[3] <= c[1];

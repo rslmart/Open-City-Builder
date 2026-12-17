@@ -330,9 +330,9 @@ void cSC4Region::ParseCityLocations(cIGZBuffer* buffer) {
             // Port (phase 14, the 512x512 Cities mod): yellow (red + green, which the original skips) = an 8x8 square,
             // a 512-cell city. Read with the mod on or off, so such a city's save is never moved to the overflow list.
             if (size == 3u && b == 0) size = 8u;
-            // Port (the 1024x1024 Cities mod): magenta (red + blue, skipped otherwise) = a 16x16 square, a 1024-cell city;
-            // read only with the mod on.
-            if (size == 5u && g == 0 && RegionHost() && RegionHost()->GiantCitiesOn()) size = 16u;
+            // Port (the 1024x1024 Cities mod): magenta (red + blue, skipped otherwise) = a 16x16 square, a 1024-cell city; read
+            // with the mod on or off as yellow is (the mod gates opening the city and making one on an empty tile).
+            if (size == 5u && g == 0) size = 16u;
             if (size == 0 || (size & (size - 1)) != 0) continue;
             if (col + static_cast<int>(size) > width) continue;
             if (row + static_cast<int>(size) > height) continue;

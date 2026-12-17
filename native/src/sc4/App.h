@@ -361,13 +361,6 @@ public:
     // Port (autosave, phase 10): the city written as SaveCity writes it, but to `destination`: the city's own file, its save path,
     // its name-changed flag and the neighbor cities' records are left alone, and the city's own file stays mounted.
     bool SaveCityCopy(const cRZString& destination);
-    // Port (the 1024x1024 Cities mod): a city over 512 cells a side cannot be saved yet. Every save goes through SaveCityTo
-    // or SaveCityForObliteration, which refuse it before any file is touched; `tell` shows the player kCitySaveUnavailableText.
-    bool CitySaveUnavailable() const;
-    bool RefuseUnavailableCitySave(bool tell);
-    static constexpr const char* kCitySaveUnavailableTitle = "1024x1024 City";
-    static constexpr const char* kCitySaveUnavailableText =   // two spaces per word break, as the other port dialogs
-        "Saving  a  1024  by  1024  city  is  not  available  yet.  Nothing  was  saved.";
     bool SaveCityTo(const cRZString& path, bool alternate, const cRZString* copyTo);   // SaveCity's body; copyTo: SaveCityCopy
     void SavePreferences() override;                               // @ 0x10000f670
     void ReadPreferences();                                        // @ 0x10000f35c

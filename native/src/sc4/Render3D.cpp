@@ -1819,8 +1819,9 @@ void cSC43DRender::RebuildQuadGrid(int oldZoom, int oldRotation, int newZoom, in
 // cell is past the grid is refused (AddElement) and never drawn: the roads past about cell 600 of a 1024-cell city. Such a
 // city gets the map scale that gives it a 256-cell city's proportions (4), with the offsets and the grid remade. Cities up
 // to 512 cells keep scale 1 (a 512-cell city's east corner is past the grid too, as before this change).
-void cSC43DRender::FitQuadGridToCity() {
-    const float side = citySizeX_ > citySizeZ_ ? citySizeX_ : citySizeZ_;
+// A loaded city's grid is fitted before the city's Init (app/NativeCityView.cpp), so the models of its save all go in.
+void cSC43DRender::FitQuadGridToCity(float sizeX, float sizeZ) {
+    const float side = sizeX > sizeZ ? sizeX : sizeZ;
     const int scale = static_cast<int>(std::ceil(side / 4096.0f));
     if (side <= 8192.0f || scale <= mapScaleFactor_ || !quadGrid_) return;
     mapScaleFactor_ = scale;
@@ -3522,7 +3523,7 @@ bool cSC43DRender::DoMessage(cIGZMessage2* message) {
             citySizeX_ = sizeX;
             citySizeZ_ = sizeZ;
             if (viewUtilities_) viewUtilities_->SetCitySize(sizeX, sizeZ);
-            FitQuadGridToCity();   // port: a city over 512 cells
+            FitQuadGridToCity(sizeX, sizeZ);   // port: a new city over 512 cells (a loaded one's was fitted before its Init)
         }
         UpdateVisibleTerrainMetrics();
     } else if (type == 0x4a9f2ffe) {   // the camera changed (zoom or target), once there is a terrain

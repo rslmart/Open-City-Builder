@@ -6,6 +6,8 @@
 
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/App.h"
+#include "sc4/CellKey.h"
+#include "sc4/DBSegment.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -46,8 +48,6 @@ struct City final : cISC4City {
     void SetCitySaveFilePath(const cIGZString& p) override { path = p.ToChar(); }
     void SetCityNameChanged(bool) override {}
     bool IsSaveDisabled() const override { return saveDisabled; }
-    int MaxCellCount() const override { return cells; }
-    int cells = 256;
     [[maybe_unused]] static inline bool destroyed = false;
 };
 
@@ -110,31 +110,13 @@ int main() {
     second->saveDisabled = true;
     CHECK(!app->RequestSaveCity(true, false));
 
-    // port (the 1024x1024 Cities mod): a city over 512 cells a side is not saved yet: SaveCityTo and SaveCityForObliteration
-    // refuse it before any file is touched and tell the player
-    {
-        std::vector<std::string> told;
-        hooks.notify = [&](const std::string& title, const std::string&) { told.push_back(title); };
-        const char* target = "sc4_appcity_test_giant.sc4";
-        std::remove(target);
-        second->cells = 1024;
-        CHECK(app->CitySaveUnavailable());
-        CHECK(!app->SaveCity(cRZString(target), false) && told.size() == 1 && told[0] == cSC4App::kCitySaveUnavailableTitle);
-        CHECK(!app->SaveCityForObliteration(cRZString(target)) && told.size() == 2);
-        CHECK(!std::ifstream(target).good());
-        // "yes" at the exit prompts: the save is refused and the city stays open
-        modalAnswer = static_cast<int>(0x8a921f5b);
-        second->saveDisabled = false;
-        second->path = target;
-        CHECK(!app->RequestGoToRegionView(true) && app->GetCity() == second && told.size() == 3);
-        CHECK(!app->RequestQuit(true, false) && app->GetCity() == second && told.size() == 4);
-        modalAnswer = 0;
-        second->path.clear();
-        second->saveDisabled = true;
-        second->cells = 256;
-        CHECK(!app->CitySaveUnavailable());
-        hooks.notify = nullptr;
-    }
+    // "yes" at the quit prompt: the save is tried (this city has no save path, so it fails) and the quit goes on, as in the
+    // original (a 1024-cell city is saved like any other; nothing is refused for its size)
+    g_events.clear();
+    modalAnswer = static_cast<int>(0x8a921f5b);
+    second->saveDisabled = false;
+    CHECK(app->RequestQuit(true, false) && app->GetCity() == second);
+    CHECK(!g_events.empty() && g_events.back().type == 0x29a89b05);
 
     // quit requests post the quit message to the application, which quits once
     g_events.clear();
@@ -150,6 +132,34 @@ int main() {
     CHECK(app->DoMessage(&quit));
     CHECK(quits == 1 && app->GetCity() == nullptr);
     CHECK(!app->Quit());
+
+    // port (load validation): a record that cannot belong to a city of the save's size sets CityLoadRefused while the class
+    // objects load (CellKey.h); the load is refused before the application record is read and the city brought up. The next load
+    // starts clear. Save version 0x44 names a 1024-cell city's tables.
+    {
+        const char* file = "sc4_appcity_test_load.sc4";
+        {   // an empty city file
+            auto* empty = new sc4::cSC4DBSegment();
+            empty->AddRef();
+            CHECK(empty->Init() && empty->SetPath(cRZString(file)) && empty->Open(false, true) && empty->Close());
+            empty->Shutdown();
+            empty->Release();
+        }
+        int appRecords = 0;
+        bool bad = true;
+        hooks.createCitySegment = []() -> cIGZPersistDBSegment* { auto* s = new sc4::cSC4DBSegment(); s->AddRef(); return s->AsIGZPersistDBSegment(); };
+        hooks.readLoadSaveVersion = [](cIGZPersistDBSegment*) { return 0x44u; };
+        hooks.loadClassObjects = [&](cIGZPersistDBSegment*, std::uint32_t) { if (bad) sc4::SetCityLoadRefused(true); return true; };
+        hooks.readAppRecord = [&](cIGZPersistDBSegment*, std::uint32_t, const std::function<bool(cIGZIStream&)>&) { ++appRecords; return false; };
+        sc4::SetCellsForSaveVersion(0x41);
+        CHECK(!app->LoadCity(cRZString(file), &holder) && appRecords == 0 && sc4::CityLoadRefused() && app->GetCity() == nullptr);
+        CHECK(sc4::WideCells() && sc4::CityTableSide() == 1024);
+        bad = false;
+        CHECK(!app->LoadCity(cRZString(file), &holder) && appRecords == 1 && !sc4::CityLoadRefused());
+        sc4::SetCellsForSaveVersion(0x41);
+        CHECK(!sc4::WideCells() && sc4::CityTableSide() == 256);
+        std::remove(file);
+    }
 
     // application state messages
     cRZMessage2Standard state;

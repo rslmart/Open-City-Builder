@@ -1,6 +1,7 @@
 // The city's region view thumbnail (see RegionViewThumbnail.h).
 #include "platform/SimProfile.h"
 #include "sc4/RegionViewThumbnail.h"
+#include "sc4/CellKey.h"
 
 #include <optional>
 #include <algorithm>
@@ -201,30 +202,37 @@ bool SC4WriteCityRegionViewThumbnails(cIGZPersistDBSegment* segment, cIGZBuffer*
     return ok;
 }
 
+// Port: `from` at twice the size (nearest pixel), one reference; `times` doublings. nullptr when a buffer cannot be made.
+cIGZBuffer* Twice(cIGZBuffer* from, int times = 1) {
+    const cRZRect* area = from->GetBufferArea();
+    const std::uint32_t width = std::uint32_t(area->right - area->left), height = std::uint32_t(area->bottom - area->top);
+    auto* out = new cGZBuffer();
+    out->AddRef();
+    if (!out->Init(width * 2, height * 2, from->GetColorType())) {
+        out->Release();
+        return nullptr;
+    }
+    for (std::uint32_t y = 0; y < height * 2; ++y)
+        for (std::uint32_t x = 0; x < width * 2; ++x) out->SetPixel(x, y, from->GetPixel(x / 2, y / 2));
+    if (times <= 1) return out;
+    cIGZBuffer* more = Twice(out, times - 1);
+    out->Release();
+    return more;
+}
+
 // i386 0x001578a4
 bool SC4WriteDefaultCityRegionViewThumbnail(cIGZPersistDBSegment* segment, int citySizeType) {
-    // Port (phase 14): size code 3 (the 512-cell city) has no stock picture: the large one at twice the size.
+    // Port (phase 14): size code 3 (the 512-cell city) has no stock picture: the large one at twice the size; four times for a
+    // 1024-cell city (the city being saved: CityTableSide).
     const bool huge = citySizeType == cSC4City::kSizeHuge;
     const int stock = huge ? cSC4City::kSizeLarge : std::clamp(citySizeType, 0, 2);
     cSLBuffer image(cGZPersistResourceKey{kStockPictureType, kStockPictureGroup, kARGBInstanceIds[stock]}, kBufferColorARGB8888, false);
     cSLBuffer mask(cGZPersistResourceKey{kStockPictureType, kStockPictureGroup, kMaskInstanceIds[stock]}, kBufferColorARGB8888, false);
     if (!image.GetBuffer() || !mask.GetBuffer()) return false;
     if (!huge) return SC4WriteCityRegionViewThumbnails(segment, image.GetBuffer(), mask.GetBuffer(), nullptr, nullptr);
-    auto twice = [](cIGZBuffer* from) -> cIGZBuffer* {
-        const cRZRect* area = from->GetBufferArea();
-        const std::uint32_t width = std::uint32_t(area->right - area->left), height = std::uint32_t(area->bottom - area->top);
-        auto* out = new cGZBuffer();
-        out->AddRef();
-        if (!out->Init(width * 2, height * 2, from->GetColorType())) {
-            out->Release();
-            return nullptr;
-        }
-        for (std::uint32_t y = 0; y < height * 2; ++y)
-            for (std::uint32_t x = 0; x < width * 2; ++x) out->SetPixel(x, y, from->GetPixel(x / 2, y / 2));
-        return out;
-    };
-    cIGZBuffer* bigImage = twice(image.GetBuffer());
-    cIGZBuffer* bigMask = twice(mask.GetBuffer());
+    const int times = CityTableSide() > 512 ? 2 : 1;
+    cIGZBuffer* bigImage = Twice(image.GetBuffer(), times);
+    cIGZBuffer* bigMask = Twice(mask.GetBuffer(), times);
     const bool written = bigImage && bigMask && SC4WriteCityRegionViewThumbnails(segment, bigImage, bigMask, nullptr, nullptr);
     if (bigImage) bigImage->Release();
     if (bigMask) bigMask->Release();
@@ -305,7 +313,10 @@ bool SC4WriteCityRegionViewThumbnail(cIGZPersistDBSegment* segment, IRegionViewT
         filter->Release();
 
         const cS3DVector3 center{city->SizeX() * 0.5f, 0.0f, city->SizeZ() * 0.5f};
-        camera->SetCustomMagnification(0.25f);
+        // Port: a 1024-cell city is twice the 512-cell city's picture (2048 pixels, wider than most windows): photographed at
+        // half the magnification with the 512-cell city's rectangle and written at twice the size.
+        const bool giant = city->CellCountX() > 512;
+        camera->SetCustomMagnification(giant ? 0.125f : 0.25f);
         camera->SetViewTargetPosition(center);
         Pump(host);
         lap.emplace("save thumbnail: the pictures");
@@ -363,6 +374,12 @@ bool SC4WriteCityRegionViewThumbnail(cIGZPersistDBSegment* segment, IRegionViewT
                         replace(layerMask);
                     }
                 }
+                if (giant)
+                    for (cIGZBuffer** buffer : {&image, &mask, &layerImage, &layerMask})
+                        if (cIGZBuffer* big = *buffer ? Twice(*buffer) : nullptr) {
+                            (*buffer)->Release();
+                            *buffer = big;
+                        }
                 written = SC4WriteCityRegionViewThumbnails(segment, image, mask, layerImage, layerMask);
                 if (std::getenv("SC4_DEBUG"))
                     std::printf("thumbnail: %ux%u written %d\n", static_cast<unsigned>(image->Width()), static_cast<unsigned>(image->Height()), written ? 1 : 0);

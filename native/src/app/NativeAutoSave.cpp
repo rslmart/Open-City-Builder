@@ -174,14 +174,6 @@ void ReportFailedAutoSave(const std::string& target) {
 
 // The save: the folder made, the city written into its new file, the oldest beyond kAutoSaveKeep removed.
 bool SaveAutoSave(cSC4App* app, cISC4City* city) {
-    if (app->CitySaveUnavailable()) {   // a 1024-cell city: refused before the autosave folder is made, the reason told once
-        if (!gFailureShown) {
-            gFailureShown = true;
-            std::printf("autosave: failure shown: %s\n", cSC4App::kCitySaveUnavailableText);
-            nSC4UI::GenericNotificationDialog(cRZString(cSC4App::kCitySaveUnavailableTitle), cRZString(cSC4App::kCitySaveUnavailableText));
-        }
-        return false;
-    }
     cRZString path;
     city->GetCitySaveFilePath(path);
     const std::string cityFile = path.ToChar();

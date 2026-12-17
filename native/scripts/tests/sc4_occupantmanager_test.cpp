@@ -2,7 +2,10 @@
 #include <cstdio>
 #include <cstring>
 
+#include <vector>
+
 #include "rz/PortMemoryStreams.h"
+#include "sc4/CellKey.h"
 #include "sc4/OccupantManager.h"
 
 static int failures = 0;
@@ -172,6 +175,73 @@ int main() {
         CHECK(giant->RemoveOccupant(corner, true, 0) && giant->IsCellEmpty(319, 319));
         corner->Release();
         giant->Release();
+    }
+    // port (load validation): crafted records. The grid must be the one SetCitySize makes for the record's city (192 cells a
+    // side up to 512 city cells, 320 for 1024): a shorter grid would be indexed past its end by the cell lists.
+    {
+        const auto record = [](std::int32_t cells, std::uint32_t columns, std::uint32_t rows, std::uint32_t fullColumns) {
+            PortMemoryOStream out;
+            out.SetUint16(1);
+            out.SetFloat32(float(cells) * 64.0f); out.SetFloat32(float(cells) * 64.0f);
+            out.SetSint32(cells); out.SetSint32(cells);
+            out.SetSint32(cells * 4); out.SetSint32(cells * 4);
+            out.SetUint32(columns);
+            for (std::uint32_t x = 0; x < fullColumns; ++x) {
+                out.SetUint32(rows);
+                for (std::uint32_t z = 0; z < rows; ++z) out.SetUint32(0);
+            }
+            return out.bytes();
+        };
+        const auto load = [](const std::vector<std::uint8_t>& bytes, int& side) {
+            PortMemoryIStream in(bytes.data(), bytes.size());
+            auto* manager = new cSC4OccupantManager();
+            manager->AddRef();
+            SetCityLoadRefused(false);
+            const bool read = manager->Read(in);
+            int z = 0;
+            manager->GetWorldCellCount(side, z);
+            const bool empty = manager->GetOccupantListNoClip(0, 0, true) == nullptr;   // a refused grid stays empty
+            manager->Release();
+            return read && !empty && !CityLoadRefused();
+        };
+        int side = 0;
+        CHECK(load(record(64, 192, 192, 192), side) && side == 192);      // a 256-cell city
+        CHECK(load(record(256, 320, 320, 320), side) && side == 320);     // a 1024-cell city
+        CHECK(!load(record(64, 16, 16, 16), side) && CityLoadRefused());      // grid columns: too few
+        CHECK(!load(record(64, 192, 16, 192), side) && CityLoadRefused());    // a short column
+        CHECK(!load(record(256, 192, 192, 192), side) && CityLoadRefused());  // a 1024-cell city with the 192 grid
+        CHECK(!load(record(300, 364, 364, 364), side) && CityLoadRefused());  // a city larger than any
+        CHECK(!load(record(64, 192, 192, 100), side) && CityLoadRefused());   // the record ends early
+        SetCityLoadRefused(false);
+    }
+    // a 16-bit cell read from a wide save names a cell of the city's tables: one at or past the table side reads as 0 and
+    // refuses the load (a byte cell of a city up to 256 cells cannot be out of range)
+    {
+        PortMemoryOStream out;
+        for (std::uint16_t v : {std::uint16_t(511), std::uint16_t(512)}) out.SetUint16(v);
+        out.SetUint32(CellKey(511, 7)); out.SetUint32(CellKey(3, 512));
+        SetCellsForSaveVersion(0x43);
+        std::uint16_t cell = 9;
+        std::uint32_t key = 9;
+        SetCityLoadRefused(false);
+        PortMemoryIStream again(out.bytes().data(), out.bytes().size());
+        GetCellByte(again, cell);
+        CHECK(cell == 511 && !CityLoadRefused());
+        GetCellByte(again, cell);
+        CHECK(cell == 0 && CityLoadRefused());
+        SetCityLoadRefused(false);
+        GetCellKey16(again, key);
+        CHECK(key == CellKey(511, 7) && !CityLoadRefused());
+        GetCellKey16(again, key);
+        CHECK(key == CellKey(3, 0) && CityLoadRefused());
+        SetCityLoadRefused(false);
+        SetCellsForSaveVersion(0x44);   // the same cell fits a 1024-cell city's tables
+        PortMemoryIStream giant(out.bytes().data(), out.bytes().size());
+        GetCellByte(giant, cell);
+        GetCellByte(giant, cell);
+        CHECK(cell == 512 && !CityLoadRefused());
+        SetCellsForSaveVersion(0x41);
+        CHECK(LoadedCellCoord(300) == 44 && !CityLoadRefused());   // a byte, as the original truncates
     }
     std::puts(failures ? "sc4_occupantmanager: FAILED" : "sc4_occupantmanager: ok");
     return failures != 0;

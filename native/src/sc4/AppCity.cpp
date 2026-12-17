@@ -220,8 +220,8 @@ bool cSC4App::RequestSaveCity(bool announce, bool alternate) {
     cRZString name;
     cRZFile::GetPathName(path, name, true);
     const std::string suffix = std::string(" (") + name.ToChar() + ")";
-    if (!saved && !CitySaveUnavailable()) Notify(cityHooks_, 0x2a56cda8, 0x4a56ce71, suffix);   // (SaveCityTo told the player why)
-    else if (saved && announce) Notify(cityHooks_, 0x2a56cda8, 0x2a56ce36, suffix);
+    if (!saved) Notify(cityHooks_, 0x2a56cda8, 0x4a56ce71, suffix);
+    else if (announce) Notify(cityHooks_, 0x2a56cda8, 0x2a56ce36, suffix);
     return saved;
 }
 
@@ -245,7 +245,7 @@ bool cSC4App::RequestQuit(bool askPlayer, bool saveFirst) {
             if (answer != kDialogYes) return false;
             RunMessageServerPump(100, 500, 5000);
             RunMessageServer2Pump(100, 500, 5000);
-            if (!RequestSaveCity(false, cRZKeyboard::IsKeyDownNowStatic(kKeyMenu)) && CitySaveUnavailable()) return false;   // port: as below
+            RequestSaveCity(false, cRZKeyboard::IsKeyDownNowStatic(kKeyMenu));
         }
     } else if (askPlayer) {
         if (static_cast<std::uint32_t>(scripted(0x4a89b3f2, 0x2a96ed21)) != kDialogOk) return false;
@@ -287,8 +287,7 @@ bool cSC4App::RequestGoToRegionView(bool askPlayer) {
                 if (answer != kDialogYes) return false;
                 RunMessageServerPump(100, 500, 5000);
                 RunMessageServer2Pump(100, 500, 5000);
-                // port: a city that cannot be saved yet (CitySaveUnavailable) stays open after "yes": the player was told why
-                if (!RequestSaveCity(false, cRZKeyboard::IsKeyDownNowStatic(kKeyMenu)) && CitySaveUnavailable()) return false;
+                RequestSaveCity(false, cRZKeyboard::IsKeyDownNowStatic(kKeyMenu));
             }
         } else if (scripted(0x4a89b3f2, 0x2a96ed21) != kDialogOk) {
             return false;
@@ -362,7 +361,8 @@ bool cSC4App::LoadCity(const cRZString& path, cRZAutoRefCount<cISC4RegionalCity>
             if (version >= sc4::kLoadSaveVersionOldest && version <= sc4::kLoadSaveVersionNewest) {   // SaveGame.h
                 // port (phase 14): every record of the file is read with the cell width its version names, from the first
                 // class object on (the city's own record, which holds the size, comes later)
-                sc4::SetWideCells(version == sc4::kLoadSaveVersionWideCells);
+                sc4::SetCellsForSaveVersion(version);
+                sc4::SetCityLoadRefused(false);   // (set by a record that cannot belong to a city of that size: CellKey.h, OccupantManager)
                 cRZAutoRefCount<cRZString> pathCopy(new cRZString(path.ToChar()));
                 {
                     cRZAutoRefCount<cRZMessage2Standard> loading(new cRZMessage2Standard());
@@ -406,10 +406,10 @@ bool cSC4App::LoadCity(const cRZString& path, cRZAutoRefCount<cISC4RegionalCity>
                 bool appRecordRead;
                 {
                     platform::PerfScope lapApp("city: load: app record");
-                    appRecordRead = classesLoaded && readAppRecord();
+                    appRecordRead = classesLoaded && !sc4::CityLoadRefused() && readAppRecord();
                 }
                 if (std::getenv("SC4_DEBUG") && classesLoaded) std::fprintf(stderr, "LoadCity: app record %s\n", appRecordRead ? "read" : "FAILED");
-                if (classesLoaded && appRecordRead) {
+                if (classesLoaded && appRecordRead && !sc4::CityLoadRefused()) {
                     // The original dereferences the caller's regional city unconditionally; tools that load a bare city file (the
                     // probe) pass none, so the serial number stays 0 then.
                     city_->SetCitySerialNumber(regionalCity_ && regionalCity_->get() ? regionalCity_->get()->GetCitySerialNumber() : 0);
@@ -614,17 +614,7 @@ bool cSC4App::SaveCityCopy(const cRZString& destination) {
     return SaveCityTo(path, false, &destination);
 }
 
-bool cSC4App::CitySaveUnavailable() const { return city_ && city_->MaxCellCount() > 512; }
-
-bool cSC4App::RefuseUnavailableCitySave(bool tell) {
-    if (!CitySaveUnavailable()) return false;
-    std::fprintf(stderr, "city: not saved: saving a 1024x1024 city is not available yet\n");
-    if (tell && cityHooks_.notify) cityHooks_.notify(kCitySaveUnavailableTitle, kCitySaveUnavailableText);
-    return true;
-}
-
 bool cSC4App::SaveCityTo(const cRZString& path, bool alternate, const cRZString* copyTo) {
-    if (RefuseUnavailableCitySave(copyTo == nullptr)) return false;   // (an autosave reports its own failure, once)
     struct Lap {   // SC4_PERFLOG: the whole save, start to end
         double start = platform::PerfNowMs();
         ~Lap() { platform::PerfNote("city: SaveCity took %.1f ms", platform::PerfNowMs() - start); }
@@ -791,8 +781,6 @@ void cSC4App::RegisterCityDBSegment(const cRZString& path) {
 // partially closed, the old file is removed, a new empty city is created with a temporary segment parked in +0x670,
 // saved to the old path and the segment is dropped. Returns false only when no temporary path could be made.
 bool cSC4App::DoCityObliteration() {
-    // Port: a city that cannot be saved is not obliterated either (the obliterated city is written and read back).
-    if (RefuseUnavailableCitySave(true)) return false;
     BusyScope busy(cityHooks_);
     bool result = false;
     cRZString tempPath;
@@ -839,7 +827,6 @@ bool cSC4App::DoCityObliteration() {
 // The city object writes its empty state into <path> (opened for writing); the game is paused and the input queue
 // flushed around it. Always answers true.
 bool cSC4App::SaveCityForObliteration(const cRZString& path) {
-    if (RefuseUnavailableCitySave(true)) return false;
     sc4::cSC4AutoFlushInputMessageQueue flush(1000);
     sc4::cSC4AutoGamePause pause(false, true, true, true);
     auto* rawSegment = new sc4::cSC4DBSegment();

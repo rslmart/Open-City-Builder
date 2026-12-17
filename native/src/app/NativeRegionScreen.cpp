@@ -708,6 +708,7 @@ public:
         cISC4Region* region = ActiveRegion();
         auto& services = sc4::GetSaveGameServices();
         if (!create || !region || !services.createRegionalCity) return nullptr;
+        if (city.size >= 4 && !GiantCitiesOn()) return nullptr;   // a 1024-cell tile (read with the mod on or off) is made a city only with the mod on
         cISC4RegionalCity* made = services.createRegionalCity();   // one reference
         if (!made) return nullptr;
         made->Init();

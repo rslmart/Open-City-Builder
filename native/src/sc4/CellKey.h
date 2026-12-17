@@ -6,11 +6,12 @@
 // container keyed by it iterates x-major exactly as the original's 16-bit key does for every city up to 256.
 //
 // Saves: a city up to 256 cells writes the original's bytes (the GOG build opens it); a larger city writes 16-bit cells in
-// the same places (WideCells) and a save version the GOG build refuses.
+// the same places (WideCells) and a save version the GOG build refuses (0x43 up to 512 cells, 0x44 for 1024).
 #pragma once
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <vector>
 
 namespace sc4 {
@@ -51,10 +52,18 @@ constexpr int CellTableSideFor(int cells) { return cells <= 256 ? 256 : (cells <
 // That side for the city being loaded, played or saved; set with WideCells.
 inline int gCityTableSide = 256;
 inline int CityTableSide() { return gCityTableSide; }
-// A save's version says only wide or not (a wide save is a 512-cell city's); the city's own size follows (SetCityCellCounts).
-inline void SetWideCells(bool wide) {
-    gWideCells = wide;
-    gCityTableSide = wide ? 512 : 256;
+// A save's version names the cell width and the table side before any record is read (SaveGame.h): 0x43 is a city of 257 to
+// 512 cells, 0x44 one of 1024; every other version is a city up to 256. The city's own record is checked against it.
+inline void SetCellsForSaveVersion(std::uint32_t version) {
+    gWideCells = version == 0x43 || version == 0x44;
+    gCityTableSide = version == 0x44 ? kMaxCityCells : (version == 0x43 ? 512 : 256);
+}
+// Whether a city record's cell counts are ones a save of that table side holds: 1 to 256; 257 to 512 on the longer side; exactly
+// 1024 x 1024.
+constexpr bool CellCountsFitTableSide(int cellsX, int cellsZ, int side) {
+    const int longer = cellsX > cellsZ ? cellsX : cellsZ;
+    if (cellsX < 1 || cellsZ < 1) return false;
+    return side == 256 ? longer <= 256 : (side == 512 ? longer > 256 && longer <= 512 : cellsX == kMaxCityCells && cellsZ == kMaxCityCells);
 }
 inline void SetCityCellCounts(int cellsX, int cellsZ) {
     const int cells = cellsX > cellsZ ? cellsX : cellsZ;
@@ -67,8 +76,20 @@ template <class Stream> void PutCellByte(Stream& stream, int value) {
     if (WideCells()) stream.SetUint16(std::uint16_t(value));
     else stream.SetUint8(std::uint8_t(value));
 }
+// A 16-bit cell read from a save names a cell of the city's tables (x * side + z): one at or past the side would index outside
+// them. It reads as 0 and the load is refused (AppCity LoadCity asks CityLoadRefused before the city is brought up; the readers
+// themselves cannot fail a load). The first refusal is reported.
+inline bool gCityLoadRefused = false;
+inline bool CityLoadRefused() { return gCityLoadRefused; }
+inline void SetCityLoadRefused(bool refused) { gCityLoadRefused = refused; }
+inline std::uint16_t LoadedWideCell(std::uint32_t value, const char* record) {
+    if (value < std::uint32_t(gCityTableSide)) return std::uint16_t(value);
+    if (!gCityLoadRefused) std::fprintf(stderr, "city: %s %u in a save of a city %d cells a side: refused\n", record, value, gCityTableSide);
+    gCityLoadRefused = true;
+    return 0;
+}
 template <class Stream, class T> void GetCellByte(Stream& stream, T& value) {
-    if (WideCells()) { std::uint16_t v = 0; stream.GetUint16(v); value = T(v); }
+    if (WideCells()) { std::uint16_t v = 0; stream.GetUint16(v); value = T(LoadedWideCell(v, "cell")); }
     else { std::uint8_t v = 0; stream.GetUint8(v); value = T(v); }
 }
 // A cell key the original stores as (x << 8) | z in 16 bits: that for a city up to 256 cells, the 32-bit CellKey for a larger one.
@@ -77,7 +98,11 @@ template <class Stream> void PutCellKey16(Stream& stream, std::uint32_t key) {
     else stream.SetUint16(NarrowCellKey(key));
 }
 template <class Stream> void GetCellKey16(Stream& stream, std::uint32_t& key) {
-    if (WideCells()) { stream.GetUint32(key); return; }
+    if (WideCells()) {
+        stream.GetUint32(key);
+        key = CellKey(LoadedWideCell(key >> 16, "cell key x"), LoadedWideCell(key & 0xffffu, "cell key z"));
+        return;
+    }
     std::uint16_t narrow = 0;
     stream.GetUint16(narrow);
     key = CellKeyFromNarrow(narrow);
@@ -89,6 +114,8 @@ inline std::uint32_t OriginalCellKey(int x, int z) {
 
 // A cell coordinate the original keeps in a byte: truncated to 8 bits as there for a city up to 256 cells, whole for a larger one.
 inline std::uint16_t CellCoord(int value) { return WideCells() ? std::uint16_t(value) : std::uint16_t(std::uint8_t(value)); }
+// The same for a value read from a save wider than a cell (old lot records): checked as the cells GetCellByte reads.
+inline std::uint16_t LoadedCellCoord(int value) { return WideCells() ? LoadedWideCell(std::uint32_t(value), "cell") : std::uint16_t(std::uint8_t(value)); }
 
 // A compressed route's absolute cell (its header and its jumps): x, z as one byte each in the original; in a 512-cell city two
 // bytes each, low byte first. Read with the cursor; past the end reads 0, as the original's readers do.

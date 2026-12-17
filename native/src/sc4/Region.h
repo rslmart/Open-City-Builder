@@ -110,9 +110,6 @@ public:
     // cSC4TutorialRegistry::SetActive @ 0x1006433ee, reached through cISC4App vslot 0x178.
     virtual void SetTutorialActive(int guid, bool active) = 0;
 
-    // Port (the 1024x1024 Cities mod): whether config.bmp's magenta squares (16x16, a 1024-cell city) are read.
-    virtual bool GiantCitiesOn() { return false; }
-
     // cISC4RegionalCity virtuals the partial interface does not declare (original vslot).
     virtual void GetCityPosition(const cISC4RegionalCity* city, int& x, int& z) = 0;        // 0x28
     virtual void GetCitySize(const cISC4RegionalCity* city, int& width, int& height) = 0;   // 0x38

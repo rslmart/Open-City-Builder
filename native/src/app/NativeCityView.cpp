@@ -508,6 +508,9 @@ bool PrepareCityRenderStack(cISC4City* cityInterface) {
     g_cityRender = render;
     g_target.renderOk = render->Init();
     std::printf("city view: renderer %s\n", g_target.renderOk ? "up" : "FAILED");
+    // port: a loaded city knows its size here (a new one does not yet): a city over 512 cells gets its model grid before the
+    // city's Init and the model maker insert the save's models (one past the default grid would be refused and never drawn)
+    if (auto* c = dynamic_cast<sc4::cSC4City*>(cityInterface); c && g_target.renderOk) render->FitQuadGridToCity(c->SizeX(), c->SizeZ());
     native::InstallModelMakerHosts(*render);   // the view makes its model maker next (DoPreCityInit)
     return g_target.renderOk;
 }

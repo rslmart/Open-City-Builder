@@ -544,7 +544,7 @@ public:
     void DoFullViewUpdate(ViewUpdateReason reason);                 // @ 0x1007625c0
     void ReadProperties();                                          // @ 0x100760546
     SC4QuadGrid* CreateQuadGrid();                                  // @ 0x1007604c2
-    void FitQuadGridToCity();                                       // port: the map scale of a city over 512 cells
+    void FitQuadGridToCity(float sizeX, float sizeZ);                                     // port: the map scale of a city over 512 cells
     void ReplaceQuadGrid(int newRotation, bool newMetrics);         // RebuildQuadGrid's body
     void UpdateViewportRect(const cRZRect& rect);                   // @ 0x100764096
     void TurnOnLighting(bool enable);                               // @ 0x100764062
