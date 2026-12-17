@@ -360,13 +360,13 @@ public:
     void CalculateRecyclingCenterEffect();
 
     // garbage disposal chain: returns the amount actually consumed
-    float eatGarbage(float amount, std::uint32_t& wasteToEnergyBudget, std::uint32_t& incineratorBudget);
+    float eatGarbage(float amount, std::uint32_t& incineratorBudget, std::uint32_t& wasteToEnergyBudget);
     void EndOfCycle();
 
     // monthly counters
     std::int64_t recycledThisMonth_ = 0;      // +0x260
-    std::int64_t wasteToEnergyThisMonth_ = 0; // +0x270
-    std::int64_t incineratedThisMonth_ = 0;   // +0x278
+    std::int64_t incineratedThisMonth_ = 0;   // +0x270
+    std::int64_t wasteToEnergyThisMonth_ = 0; // +0x278
     std::int64_t landfilledThisMonth_ = 0;    // +0x280
     std::int32_t recyclingAllowance_ = 0;     // +0x2c0 garbage the recycling centres can take this month
     std::uint32_t abductedThisMonth_ = 0;     // +0x2c4

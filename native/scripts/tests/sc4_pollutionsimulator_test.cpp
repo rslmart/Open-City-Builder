@@ -214,18 +214,18 @@ int main() {
     // eatGarbage priority chain
     sim.SetEfficiency(1.0f);
     sim.recyclingAllowance_ = 10;
-    std::uint32_t wte = 30, incin = 20;
-    float eaten = sim.eatGarbage(8.0f, wte, incin);
-    CHECK(eaten == 8.0f && sim.recycledThisMonth_ == 8 && wte == 30 && incin == 20);
-    eaten = sim.eatGarbage(10.0f, wte, incin);                    // 2 recycled, 8 incinerated
-    CHECK(eaten == 10.0f && sim.recycledThisMonth_ == 10 && incin == 12 && sim.incineratedThisMonth_ == 8);
-    eaten = sim.eatGarbage(100.0f, wte, incin);                   // 12>=? budget 12 <= 100: emptied, quirk
-    CHECK(incin == 0 && sim.incineratedThisMonth_ == 8);
-    CHECK(wte == 0);                                               // 30 <= 100: emptied by the same quirk
+    std::uint32_t incin = 30, wte = 20;
+    float eaten = sim.eatGarbage(8.0f, incin, wte);
+    CHECK(eaten == 8.0f && sim.recycledThisMonth_ == 8 && wte == 20 && incin == 30);
+    eaten = sim.eatGarbage(10.0f, incin, wte);                    // 2 recycled, 8 waste-to-energy (it burns before the incinerators)
+    CHECK(eaten == 10.0f && sim.recycledThisMonth_ == 10 && wte == 12 && sim.wasteToEnergyThisMonth_ == 8 && sim.incineratedThisMonth_ == 0);
+    eaten = sim.eatGarbage(100.0f, incin, wte);                   // 12>=? budget 12 <= 100: emptied, quirk
+    CHECK(wte == 0 && sim.wasteToEnergyThisMonth_ == 8);
+    CHECK(incin == 0);                                             // 30 <= 100: emptied by the same quirk
     // remaining goes to landfill transport (curve empty -> 0), then abduction
     CHECK(eaten == 100.0f);                                        // whole request goes to abduction (allowance 5000)
     CHECK(sim.abductedThisMonth_ == 100);
-    CHECK(sim.eatGarbage(0.0f, wte, incin) == 0.0f);
+    CHECK(sim.eatGarbage(0.0f, incin, wte) == 0.0f);
 
     // recycling effect
     Occupant r1, r2;
@@ -273,6 +273,22 @@ int main() {
         host.dealRefreshes = 0;
         sim.DoMonthlySimulation();
         CHECK(host.dealRefreshes == 1);
+    }
+    {   // waste-to-energy burns first, and its amount (not the incinerators') is the month's "converted to energy"
+        sim.recyclingAllowance_ = 0;
+        std::uint32_t incinBudget = 50, wteBudget = 50;
+        const float eatenNow = sim.eatGarbage(10.0f, incinBudget, wteBudget);
+        CHECK(eatenNow == 10.0f && wteBudget == 40 && incinBudget == 50);
+        CHECK(sim.wasteToEnergyThisMonth_ == 10 && sim.incineratedThisMonth_ == 0);
+        host.history.clear();
+        sim.DoMonthlySimulation();
+        CHECK(sim.GetGarbageConvertedToEnergyPrevMonth() == 10 && sim.GetGarbageIncineratedPrevMonth() == 0);
+        bool sawIncinerated = false, sawConverted = false;
+        for (const auto& h : host.history) {
+            if (h.first == 0xea110197) { sawIncinerated = true; CHECK(h.second == 0); }
+            if (h.first == 0xea1101a1) { sawConverted = true; CHECK(h.second == 10); }
+        }
+        CHECK(sawIncinerated && sawConverted);
     }
     {   // occupant passes
         struct Lot final : IPollutionLot { std::uint32_t state = 0; void SetState(std::uint32_t v) override { state = v; } };
