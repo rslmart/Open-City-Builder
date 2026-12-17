@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 import b2check
+import b2gen
 
 FIRES = "fires: {b} burning, phase {p}, severity 0, cause {c}, damaged {d}, toast {t}, ongoing {o}\n"
 ROW = 'funding report: department 09188f42 "{n}" group 6a357b7f funding 120.0% -> {f}% max 120.0% buildings 40 local {f}-{f}% -> {f}-{f}% raised 0\n'
@@ -62,6 +63,30 @@ class Funding(unittest.TestCase):
 
     def test_incomplete_rows_fail(self):
         self.assertFalse(self.gap(ROW.format(n="Health", f="120.0") + SUMMARY.format(below=0))[0])
+
+
+CONNECTED = "netline 6 63,1 -> 63,127: neighbor connection possible (type 8 at {x},{z} side 0), failure 0, city connections {a} -> {b}\n"
+
+
+class MediumNeighbours(unittest.TestCase):
+    """The 128x128 district with neighbours (--size medium-n): the checker judges it as it judges large-n (nothing in it depends on the
+    size but the mods list); the generator's region gives both lanes of each avenue one neighbour city."""
+    def test_mods_as_medium_and_large_n(self):
+        self.assertEqual(b2gen.allowed_mods("medium-n", True), b2gen.allowed_mods("large-n", True))
+        self.assertEqual(b2gen.allowed_mods("medium-n"), {"unlimitedmoney"})
+
+    def test_connections_per_side_of_a_128_city(self):
+        text = "".join(CONNECTED.format(x=x, z=z, a=n, b=n + 1) for n, (x, z) in enumerate([(1, 128), (2, 128), (63, 128), (64, 128)]))
+        text += "".join(CONNECTED.format(x=x, z=z, a=n, b=n + 1) for n, (x, z) in enumerate([(128, 1), (128, 2), (128, 63), (128, 64)], 4))
+        made = b2check.connections(text)
+        self.assertEqual((made["S"], made["E"], made["missing"]), ([4, 4], [4, 4], 0))
+
+    def test_each_side_faces_one_empty_city(self):
+        south = {b2gen.region_city_at("medium-n", 3 + x // 64, 3 + 128 // 64) for x in (1, 2, 63, 64)}
+        east = {b2gen.region_city_at("medium-n", 3 + 128 // 64, 3 + z // 64) for z in (1, 2, 63, 64)}
+        self.assertEqual((south, east), ({(3, 5, 2)}, {(5, 3, 2)}))
+        self.assertEqual(b2gen.region_city_at("medium-n", 3, 3), (3, 3, 2))    # our own tile
+        self.assertIsNone(b2gen.region_city_at("medium-n", 5, 5))              # the corners stay black
 
 
 if __name__ == "__main__":

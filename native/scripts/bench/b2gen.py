@@ -48,6 +48,10 @@ district nearest the tile's centre, every power line and subway tube and their j
 Layout revision 2 of the tile (all off by default, so revision 1's files come out unchanged):
   --size large-n   a region with neighbours: the large tile at region cell (2,2) between eight empty medium tiles, two along
                    each side (NEIGHBOURS), so each side's avenues face two distinct cities.
+  --size medium-n  the same for one district (`district --size medium-n`): the medium tile at region cell (3,3) between four empty medium
+                   tiles, one on each side (NEIGHBOURS), so S and E face two distinct cities. `district` takes --connect, --relief and
+                   --relief-blocks as `tile` does, with one district: D00 (NAME or NAME@D00; with either relief option no Farmer's Market
+                   unless --market-in says so), and --demandcaps 1 (a tile's default). With none of them its files are revision 8's.
   --connect S,E    the avenues run on to the tile's south / east edge (cell 255) and end there: each makes a neighbour connection
                    per lane (16 on a 2x2 tile, 4 distinct cities). In DemandSimulator.cpp EvaluateConnectionUtilization the
                    distinct cities across avenue connections feed Commercial Connections 0x3800 (CO$$, CO$$$ caps) with 20,000 x
@@ -98,13 +102,19 @@ CCOLS, IROWS, IROWS_IN = 2, 2, ("NE",)     # commercial block columns beside an 
 REGIONS = {"medium": ("OCB B2", 8, (0x00, 0xFF, 0x00), (2, 2)),      # config.bmp side, tile colour (r, g, b), city cell to open
            "large": ("OCB B2 256", 8, (0x00, 0x00, 0xFF), (4, 4)),   # blue = a 4x4-pixel tile (Region.cpp ParseCityLocations): four large tiles
            "large-n": ("OCB B2 256 N", 8, None, (2, 2)),             # NEIGHBOURS: our large tile at (2,2) between eight empty medium ones
+           "medium-n": ("OCB B2 N", 8, None, (3, 3)),                # NEIGHBOURS: our medium tile at (3,3) between four empty medium ones
            "512": ("OCB B2 512", 32, (0xFF, 0xFF, 0x00), (8, 8))}
 # Painted squares of a region whose colour is None (x, z, side in region cells; config.bmp pixel = region cell, black = no city).
 # "large-n" (slice 2 layout revision 2): two medium (128) tiles along each side of the large tile, so each side's arterials
 # reach two distinct empty neighbour cities (an avenue's two lanes must face one city: NetworkToolSolve.cpp
 # AttemptNeighborConnections' sameCity, and the lanes at 63-64 and 191-192 lie inside one medium tile). Symmetric, so the
 # bitmap's row order cannot put the south and east neighbours elsewhere; the corners stay black (no city).
-NEIGHBOURS = [(2, 2, 4)] + [(x, z, 2) for x, z in ((2, 0), (4, 0), (2, 6), (4, 6), (0, 2), (0, 4), (6, 2), (6, 4))]
+# "medium-n" (the 128x128 district with --connect): the medium tile at (3,3) between four empty medium tiles, one on each side; both
+# lanes of each avenue (x or z 1-2 and 63-64, inside one 64-cell region cell pair) face that one city, so S and E make two distinct
+# neighbour cities (the 2x2 tile's four are the most a 128 tile can have: a side's lanes at 63-64 straddle two region cells).
+NEIGHBOURS = {"large-n": [(2, 2, 4)] + [(x, z, 2) for x, z in ((2, 0), (4, 0), (2, 6), (4, 6), (0, 2), (0, 4), (6, 2), (6, 4))],
+              "medium-n": [(3, 3, 2)] + [(x, z, 2) for x, z in ((3, 1), (3, 5), (1, 3), (5, 3))]}
+DISTRICT_OFF = {"connect": "", "relief": "", "relief_blocks": "", "demandcaps": 0, "size": "medium"}   # `district` options left out of layout.json at their defaults (the no-option file is unchanged)
 REV3 = ("funding", "utility_centre", "more_civic")   # layout revision 3's options: left out of layout.json while off (revision 2's file unchanged)
 GARBAGE = {"wte": 50000, "recycling": 25000}   # monthly waste-to-energy capacity 0x48ebd0b1, recycling residents 0x68ed1736 (b2exemplars garbage)
 SQUARE = {1: (0xFF, 0x00, 0x00), 2: (0x00, 0xFF, 0x00), 4: (0x00, 0x00, 0xFF)}   # red small, green medium, blue large
@@ -112,7 +122,7 @@ SQUARE = {1: (0xFF, 0x00, 0x00), 2: (0x00, 0xFF, 0x00), 4: (0x00, 0x00, 0xFF)}  
 
 def region_city_at(size, x, z):
     """The painted square (x, z, side) holding region cell (x, z) of a NEIGHBOURS region, or None."""
-    return next((s for s in (NEIGHBOURS if REGIONS[size][2] is None else []) if s[0] <= x < s[0] + s[2] and s[1] <= z < s[1] + s[2]), None)
+    return next((s for s in (NEIGHBOURS[size] if REGIONS[size][2] is None else []) if s[0] <= x < s[0] + s[2] and s[1] <= z < s[1] + s[2]), None)
 OPEN = ["wait-region 6000", "move 512 384", "wait 500", "open-city @{0},{1}", "wait-city 60000", "expect-city", "advisorpopups 0"]
 
 
@@ -172,6 +182,12 @@ def pick(rows, fragment):
     if not found:
         sys.exit(f"no exemplar named *{fragment}* among {[r['name'] for r in rows]}")
     return found[0]
+
+
+def district_named(ds, where, tile):
+    """The district an option's @DISTRICT suffix names. A tile's districts are D00, D10, ...; the single district of `district` is
+    D00 (a suffix of D00 or none; any other is an error)."""
+    return next((d for d in ds if d.name == ("" if not tile and where == "D00" else where)), None)
 
 
 def window_fit(size, q):
@@ -474,7 +490,7 @@ def city(outdir, ex, a, origins=None):
     # tool makes a neighbour connection (NetworkToolSolve.cpp AttemptNeighborConnections: only a drag's last cell on the
     # edge connects). The edge margin is lifted for these drags only. North and west cannot connect: the avenues at 1-2 run
     # along those edges, and a crossing avenue would leave a one-cell stub on the edge row (refused: b2/avprobe av3.txt).
-    sides = set(a.connect.upper().split(",")) - {""} if tile else set()
+    sides = set(a.connect.upper().split(",")) - {""}
     assert sides <= {"S", "E"}, "--connect takes S and E only"
     def arterials(own, across, edge):
         return [(t, o + c, across[0] + 1, edge if t == AVENUE and edge else across[-1] + 125)
@@ -483,12 +499,12 @@ def city(outdir, ex, a, origins=None):
     # --relief-blocks NAME[+NAME...]@DISTRICT[:I,K],...: reward lots in a window of industrial blocks (Quarter.window) at block
     # (I, K) (default 1,1) of the district's industrial quarter, opened before the streets are drawn
     windowed = {}
-    for item in (i for i in (a.relief_blocks.split(",") if tile else []) if i):
+    for item in (i for i in a.relief_blocks.split(",") if i):
         names, _, where = item.partition("@")
         where, _, at = where.partition(":")
-        d = next((d for d in ds if d.name == where), None)
+        d = district_named(ds, where or ("" if tile else "D00"), tile)
         if not d:
-            sys.exit(f"--relief-blocks {item}: no district {where} among {[d.name for d in ds]}")
+            sys.exit(f"--relief-blocks {item}: no district {where} among {[d.name or 'D00' for d in ds]}")
         q = next(q for q in d.quarters if q.kind == "I")
         keys = names.split("+")
         for key in keys:
@@ -514,13 +530,13 @@ def city(outdir, ex, a, origins=None):
         lots["recycling"] = pick(ex["garbage"], "Recycling")
     lots.update(windowed)
     relief = {d.name: [] for d in ds}                         # --relief NAME[@DISTRICT]: without a district, the n-th item takes the n-th
-    for n, item in enumerate(i for i in (a.relief.split(",") if tile else []) if i):
+    for n, item in enumerate(i for i in a.relief.split(",") if i):
         fragment, _, where = item.partition("@")
-        where = where or ds[n % len(ds)].name
-        if where not in relief or fragment in lots:
-            sys.exit(f"--relief {item}: no district {where} among {sorted(relief)}, or {fragment} is named twice")
+        d = district_named(ds, where, tile) if where else ds[n % len(ds)]
+        if not d or fragment in lots:
+            sys.exit(f"--relief {item}: no district {where} among {[d.name or 'D00' for d in ds]}, or {fragment} is named twice")
         lots[fragment] = pick(ex["rewards"], fragment)
-        relief[where].append(fragment)
+        relief[d.name].append(fragment)
     body_from = len(L)
     for d in ds:
         d.stamp(L, lots, a, relief[d.name])
@@ -562,7 +578,7 @@ def city(outdir, ex, a, origins=None):
     # south of a seam, else in the first residential column east of one) and every demand's cap ratio (bench-f2-caps binary)
     seam = next((d for d in ds if d.oz > zs[0]), None)
     seam_block = list(seam.quarters[0].block(CCOLS, 0)) if seam else next((list(d.quarters[0].block(CCOLS, 1)) for d in ds if d.ox > xs[0]), None)
-    extra = (["triprect {} {} {} {}".format(*seam_block)] if seam_block else []) + (["demandcaps"] if tile and a.demandcaps else [])
+    extra = (["triprect {} {} {} {}".format(*seam_block)] if seam_block else []) + (["demandcaps"] if a.demandcaps else [])
     G = [o.format(*a.city) for o in OPEN] + ["citystate begin", "simspeed 2", "frames 60", "simprofile reset", f"simdays {days} {days * 2000}",
          "simprofile", "citystate end", "decline", "fires", "pipebursts", "modesplit end", f"lotsrect {x0} {z0} {x1} {z1}", "zonecapacity", "powerplants",
          "budget"] + (["funding report"] if funding else []) + garbage + ["triprect {} {} {} {}".format(*q0.block(1, 1)), "freightprobe {} {} {} {}".format(*ds[0].quarters[-1].block(1, 1))] + extra + (
@@ -574,7 +590,8 @@ def city(outdir, ex, a, origins=None):
     radius = {what: lots[what].get("radius_cells") for what in ("elementary", "high", "health", "police", "fire")}
     count_of = lambda what: sum(p[0] == what for p in planned)
     quarters = [q for d in ds for q in d.quarters]
-    layout = {"origin": [x0, z0] if tile else a.origin, "city": a.city, "options": {k: v for k, v in vars(a).items() if k not in ("cmd", "outdir", "exemplars") and not (k in REV3 and v in ("", 0, "none"))},
+    layout = {"origin": [x0, z0] if tile else a.origin, "city": a.city, "options": {k: v for k, v in vars(a).items() if k not in ("cmd", "outdir", "exemplars") and not (k in REV3 and v in ("", 0, "none"))
+                                                                             and not (not tile and DISTRICT_OFF.get(k) == v)},
               "quarters": [{"name": q.name, "kind": q.kind, "block": [q.width, q.depth], "rect": [q.ix, q.iz, q.ix + 59, q.iz + 59]} for q in quarters],
               "zonerects": zoned, "zoned_cells": {k: sum((r[4] - r[2] + 1) * (r[5] - r[3] + 1) for r in zoned if r[0] == k) for k in "RCI"},
               "lots": {what: lots[what] for what in lots}, "radius_cells": radius, "planned": planned,
@@ -595,11 +612,15 @@ def city(outdir, ex, a, origins=None):
                 cx, cz = (lane, z1 + 1) if south else (x1 + 1, lane)
                 across = region_city_at(a.size, a.city[0] + (cx - x0) // 64, a.city[1] + (cz - z0) // 64)
                 connections.append({"side": "S" if south else "E", "type": 8, "cell": [cx, cz], "city": list(across) if across else None})
+    shown = {k or "D00": v for k, v in relief.items() if v}      # the single district is D00 here too
+    in_windows = [{"quarter": q.name, "blocks": w[:4], "rect": list(q.block(w[0], w[1])[:2] + q.block(w[0] + w[2] - 1, w[1] + w[3] - 1)[2:]),
+                   "lots": w[4], "planned": [p for p in planned if p[1] == q.name and p[0] in w[4]]} for q in quarters for w in q.windows]
     if tile:
         layout.update(size=a.size, districts=[{"name": d.name, "origin": [d.ox, d.oz], "rect": [d.ox, d.oz, d.ox + 127, d.oz + 127]} for d in ds],
-                      relief={k: v for k, v in relief.items() if v}, triprect=seam_block, connections=connections,
-                      relief_blocks=[{"quarter": q.name, "blocks": w[:4], "rect": list(q.block(w[0], w[1])[:2] + q.block(w[0] + w[2] - 1, w[1] + w[3] - 1)[2:]),
-                                      "lots": w[4], "planned": [p for p in planned if p[1] == q.name and p[0] in w[4]]} for q in quarters for w in q.windows])
+                      relief=shown, triprect=seam_block, connections=connections, relief_blocks=in_windows)
+    else:       # a district: only what its new options add, so with none of them revision 8's file is unchanged
+        layout.update(({"size": a.size} if a.size != "medium" else {}) | ({"connections": connections} if sides else {}) |
+                      ({"relief": shown} if shown else {}) | ({"relief_blocks": in_windows} if in_windows else {}))
     with open(os.path.join(outdir, "layout.json"), "w") as f:
         json.dump(layout, f, indent=1)
     cells = layout["zoned_cells"]
@@ -622,7 +643,7 @@ def city(outdir, ex, a, origins=None):
              f"and {count('high')} high schools" if "garbage" in layout["capacity"] else "")
           + ("; funding max after establish and before the save" if funding else "")
           + (f"; {lots['market']['name']} lot {lots['market']['lot']} in {a.market_in}: cap relief {lots['market']['cap_relief']}" if a.market_in else "")
-          + "".join(f"; relief {lots[r]['name']} lot {lots[r]['lot']} {lots[r]['size']} in {where}-SE at "
+          + "".join(f"; relief {lots[r]['name']} lot {lots[r]['lot']} {lots[r]['size']} in {where + '-' if where else ''}SE at "
                     f"{next(p[3:] for p in planned if p[0] == r)}: cap relief {lots[r]['cap_relief']}" for where, rs in relief.items() for r in rs)
           + "".join(f"; window {w['blocks'][2]}x{w['blocks'][3]} blocks at {w['blocks'][0]},{w['blocks'][1]} of {w['quarter']} {w['rect']}: "
                     + ", ".join(f"{lots[p[0]]['name']} {lots[p[0]]['size']} at {p[3:]} cap relief {lots[p[0]]['cap_relief']}" for p in w["planned"])
@@ -632,7 +653,7 @@ def city(outdir, ex, a, origins=None):
         print(f"connections: {len(connections)} avenue connection cells (S {per['S']}, E {per['E']}), "
               f"{len(cities)} distinct neighbour cities {sorted(cities)}; Commercial Connections 0x3800 (CO$$ and CO$$$ caps) "
               f"+= 20000 x log2({max(1, len(cities))}) = {20000 * math.log2(max(1, len(cities))):.0f}; freight arriving there feeds Industrial Connections 0x4800 "
-              f"(I-D, I-M, I-HT caps) at 20 per trip" + ("" if all(c["city"] for c in connections) else "; SOME CELLS FACE NO REGION SQUARE (--size large-n)"))
+              f"(I-D, I-M, I-HT caps) at 20 per trip" + ("" if all(c["city"] for c in connections) else "; SOME CELLS FACE NO REGION SQUARE (--size large-n, medium-n)"))
 
 
 def caps(out, size, days):
@@ -664,7 +685,12 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("sandbox"); s.add_argument("dir"); s.add_argument("--size", choices=list(REGIONS), default="medium"); s.add_argument("--fast", action="store_true")
     d = sub.add_parser("district"); d.add_argument("outdir"); d.add_argument("exemplars")
-    d.add_argument("--origin", type=int, default=0); d.add_argument("--city", default="2,2", help="region cell of the tile to open")
+    d.add_argument("--origin", type=int, default=0); d.add_argument("--city", default=None, help="region cell of the tile to open (default: the --size region's)")
+    d.add_argument("--size", choices=["medium", "medium-n"], default="medium", help="medium-n: a region with four empty neighbour tiles (for --connect)")
+    d.add_argument("--relief", default="", help="the same as in `tile`; the district is D00, so NAME or NAME@D00 (no other @DISTRICT)")
+    d.add_argument("--connect", default="", help="the same as in `tile`: S,E; the neighbour cities are there only with --size medium-n")
+    d.add_argument("--relief-blocks", default="", help="the same as in `tile`; NAME[+NAME...] or NAME[+NAME...]@D00[:I,K]")
+    d.add_argument("--demandcaps", type=int, default=0, help="1: a demandcaps line in grow.txt (a tile's default; the bench-f2-caps binary)")
     t = sub.add_parser("tile"); t.add_argument("outdir"); t.add_argument("exemplars")
     t.add_argument("--districts", default="2x2", help="columns x rows of 128x128 districts"); t.add_argument("--size", choices=list(REGIONS), default="large")
     t.add_argument("--city", default=None, help="region cell of the tile to open (default: the --size region's)")
@@ -690,8 +716,8 @@ def main() -> int:
                        "funding report and landfill in the end reports (layout revision 3; the bench-f2-caps2 binary)")
         d.add_argument("--more-civic", type=int, default=0, help="1: more medical centres and elementary schools in the civic blocks' free rows "
                        "(layout revision 3)")
-        d.add_argument("--market-in", default="NW" if d is not t else "", help="the residential quarter whose hospital block takes the market "
-                       "(a tile: of every district; default none, the relief is city-wide)")
+        d.add_argument("--market-in", default=None, help="the residential quarter whose hospital block takes the market (a tile: of every "
+                       "district; default none, the relief is city-wide; a district: NW, unless --relief or --relief-blocks is given)")
     k = sub.add_parser("caps"); k.add_argument("out"); k.add_argument("--size", choices=list(REGIONS), default="medium"); k.add_argument("--days", type=int, default=31)
     c = sub.add_parser("check"); c.add_argument("exemplars"); c.add_argument("mods"); c.add_argument("scripts", nargs="+")
     c.add_argument("--size", choices=list(REGIONS), default="medium"); c.add_argument("--growth", action="store_true")
@@ -699,10 +725,13 @@ def main() -> int:
     if a.cmd == "sandbox":
         sandbox(a.dir, a.size, a.fast)
     elif a.cmd == "district":
-        a.city, a.utility_centre = [int(v) for v in a.city.split(",")], ""
+        a.city, a.utility_centre = [int(v) for v in a.city.split(",")] if a.city else list(REGIONS[a.size][3]), ""
+        if a.market_in is None:
+            a.market_in = "" if a.relief or a.relief_blocks else "NW"
         city(a.outdir, json.load(open(a.exemplars)), a)
     elif a.cmd == "tile":
         a.city = [int(v) for v in a.city.split(",")] if a.city else list(REGIONS[a.size][3])
+        a.market_in = a.market_in or ""
         nx, nz = (int(v) for v in a.districts.split("x"))
         city(a.outdir, json.load(open(a.exemplars)), a, [(128 * i, 128 * k) for k in range(nz) for i in range(nx)])
     elif a.cmd == "caps":
