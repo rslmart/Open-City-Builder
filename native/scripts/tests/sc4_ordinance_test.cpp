@@ -1,5 +1,6 @@
 #include <cstdio>
 #include <vector>
+#include "sc4/BudgetSimulator.h"
 #include "sc4/Exemplar.h"
 #include "sc4/Ordinance.h"
 #include "sc4/SCPropertyHelp.h"
@@ -62,7 +63,7 @@ int main() {
     a->Simulate();
     CHECK(a->GetMonthlyAdjustedIncome() == 1000 * 0.5f + 50);
     sim->DoMonthlySimulation();
-    CHECK(sim->GetOrdinanceMonthlyIncome() == 100);                // pending enactment settled; not an income ordinance
+    CHECK(sim->GetOrdinanceMonthlyIncome() == 100 + 550);          // pending enactment settled, plus the month's income
     a->ForceIncomeOrdinance(true);
     sim->DoMonthlySimulation();
     CHECK(sim->GetOrdinanceMonthlyIncome() == a->GetMonthlyAdjustedIncome());
@@ -98,6 +99,45 @@ int main() {
         CHECK(fresh->Shutdown() && host.agents == 0);
         fresh->Release();
         host.ordinanceExemplar = nullptr;
+    }
+    // 0x100799302: every ordinance that is on is simulated (vslot 0xb8, Simulate) and charged, not only income ordinances;
+    // the budget's monthly expense reads the simulator's ordinance expense. Community CPR Training: 50 + 0.005 x base.
+    {
+        class BudgetEnv final : public IBudgetSimEnvironment {
+        public:
+            cSC4OrdinanceSimulator* ordinances = nullptr;
+            void SimulatorDate(int& y, int& m) override { y = 1; m = 1; }
+            std::int64_t OrdinanceMonthlyIncome() override { return ordinances->GetOrdinanceMonthlyIncome(); }
+            std::int64_t OrdinanceMonthlyExpense() override { return ordinances->GetOrdinanceMonthlyExpense(); }
+            std::int64_t NeighborsIncome() override { return 0; }
+            std::int64_t NeighborsExpense() override { return 0; }
+            int DifficultyLevel() override { return 1; }
+            void ForEachTaxableLot(const std::function<void(const LotTaxInfo&)>&) override {}
+            void PostMessage(std::uint32_t, std::uint32_t, std::int64_t, std::int64_t) override {}
+            void AddHistory(std::uint32_t, std::int64_t) override {}
+            void PostBudgetMessage(std::uint32_t, cSC4DepartmentBudget*, std::uint32_t, std::uint32_t) override {}
+            void NotifyLocalFundingChanged(cISCPropertyHolder*) override {}
+            std::string LoadLocalizedString(std::uint32_t, std::uint32_t) override { return ""; }
+            std::string BuildingName(std::uint32_t) override { return ""; }
+        };
+        host.base = 2000;
+        auto* ordinances = new cSC4OrdinanceSimulator();
+        ordinances->AddRef();
+        auto* cpr = Make(3, "Community CPR Training", 0, 0, -50, -0.005f, 1990);
+        ordinances->AddOrdinance(cpr);
+        CHECK(ordinances->SetOrdinanceOn(3, true) && !cpr->IsIncomeOrdinance());
+        ordinances->DoMonthlySimulation();
+        CHECK(cpr->GetMonthlyAdjustedIncome() == -60);
+        CHECK(ordinances->GetOrdinanceMonthlyExpense() == 60 && ordinances->GetOrdinanceMonthlyIncome() == 0);
+        BudgetEnv env;
+        env.ordinances = ordinances;
+        cSC4BudgetSimulator::SetEnvironment(&env);
+        auto* budget = new cSC4BudgetSimulator();
+        budget->AddRef();
+        CHECK(budget->GetTotalMonthlyExpense() == 60);
+        budget->Release();
+        cSC4BudgetSimulator::SetEnvironment(nullptr);
+        cpr->Release(); ordinances->Release();
     }
     std::printf(failures ? "FAILED\n" : "OK\n");
     return failures != 0;
