@@ -493,8 +493,8 @@ bool cSC4BuildingDevelopmentSimulator::Init() {
             resources_->SetTotal(100.0f);
             resources_->SetUsed(0.0f);
         }
-    } else if (resources_ && !AdoptLoadedConstructionNode()) {
-        resources_->Init();
+    } else if (resources_) {
+        resources_->Init();               // an existing counter only re-inits (the original's Init with +0xe0 set)
     }
     // the building map (i386 0x000fafaa): a byte grid of tract size 1, instance 0x49d5b678, unless the city record brought one
     if (!buildingMap_ && g_host) {
@@ -965,14 +965,11 @@ bool cSC4BuildingDevelopmentSimulator::AdoptLoadedConstructionNode() {
     cIGZUnknown* object = loadedNode_.get();
     if (!object || !object->QueryInterface(kGZIID_PlainObject, &plain) || !plain) return false;
     const cSC4Demand& saved = *static_cast<const cSC4Demand*>(plain);
-    if (cSC4Demand* node = resources_->Demand()) {
-        node->CopyStateFrom(saved);
-        resources_->Init();               // a read node keeps its values through Init
-    } else {
-        resources_->Init();
-        resources_->SetTotal(saved.QuerySupplyValue());
-        resources_->SetUsed(saved.QueryDemandValue());
-    }
+    cSC4Demand* node = resources_->Demand();
+    if (!node) return false;              // every real host's counter is a cSC4Demand
+    node->CopyStateFrom(saved);
+    resources_->Init();                   // a read node keeps its values through Init
+    loadedNode_.reset(nullptr);           // adopted once; a later Init does not copy the file's node again
     return true;
 }
 
