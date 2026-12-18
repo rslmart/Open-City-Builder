@@ -32,7 +32,6 @@ first (`placelot ... -2` lists every cell and facing the tool accepts).
 """
 import argparse
 import json
-import math
 import os
 import sys
 
@@ -45,7 +44,9 @@ REGION = "medium-n"                    # region "OCB B2 N": the medium tile at r
 LOOP = dict(x0=68, x1=96, z0=10, z1=40)    # the passenger rail loop (NE)
 EDGE_Z, SPUR_X, SPUR_Z1 = 25, 90, 54       # the edge connection leaves the loop's east leg at z 25; the freight spur runs south from its south leg
 GAP = (20, 30)                             # the closing road along x 125 is cut for z 20..30: the rail leaves through it
-FREIGHT_AT, STATIONS_AT = (86, 46, 94, 52), [(66, 16, 70, 20), (66, 32, 70, 36)]   # placelot rectangles (the lines pass through them)
+FREIGHT_AT, STATIONS_AT = (86, 46, 94, 52), [(65, 16, 70, 20), (65, 32, 70, 36)]   # placelot rectangles (the lines pass through them;
+# the passenger rectangles start at x 65, beside the avenue at 63-64, so a station there touches the avenue and the west leg)
+FREIGHT_STREET = (92, 53, 62)                                  # a street from the freight station south to the avenue at z 63
 
 
 def pick_rail(ex, kind, fragment=""):
@@ -84,7 +85,7 @@ def city_a(outdir, ex, a):
     lp = LOOP
     ew += [(RAIL, lp["z0"], lp["x0"], lp["x1"]), (RAIL, lp["z1"], lp["x0"], lp["x1"]), (RAIL, EDGE_Z, lp["x1"], 127)]
     ns += [(RAIL, lp["x0"], lp["z0"], lp["z1"]), (RAIL, lp["x1"], lp["z0"], lp["z1"]), (RAIL, SPUR_X, lp["z1"], SPUR_Z1),
-           (LIGHT, lx, corridor[1] + 1, corridor[3] - 1)]
+           (LIGHT, lx, corridor[1] + 1, corridor[3] - 1), (B.STREET, *FREIGHT_STREET)]   # the freight station's road access
     L += B.drags(ew, ns)
     roads = list(L)       # roadtest.txt: the same drags on an empty tile
 
@@ -149,8 +150,9 @@ def city_a(outdir, ex, a):
     spare, wpole, epole = 126, nw.ix + 58, se.ix + 58
     L += [f"powerline {wpole} {spare} {wpole} 7   # NW pole line", f"powerline {epole} {spare} {epole} 58   # SE pole line on into NE, south of the rail",
           f"powerline {wpole} {spare} {epole} {spare}   # the two joined along the south",
-          f"powerline {epole} 58 66 58   # NE: east-west south of the freight spur", f"powerline 66 58 66 {STATIONS_AT[0][1]}   # NE: beside the loop's west leg, past both stations",
-          f"powerline {corridor[0]} {corridor[1]} {corridor[0]} {corridor[3]}   # the light-rail corridor's west column"]
+          f"powerline {epole} 58 65 58   # NE: east-west south of the freight spur", f"powerline 65 58 65 {STATIONS_AT[1][3] + 1}   # NE: x 65 up to the second passenger station (not through its rectangle)",
+          f"powerline 65 {STATIONS_AT[1][1] - 1} 65 {STATIONS_AT[0][3] + 1}   # NE: x 65 between the two passenger stations",
+          f"powerline {corridor[2]} {corridor[1]} {corridor[2]} {corridor[3]}   # the light-rail corridor's east column (x 40-42 stay free for the stations)"]
 
     # ---- reports and the first save ----------------------------------------------------------------------------------------
     L += ["frames 60", "lotsrect 0 0 127 127", "decline", "powerplants", f"pipecells {pumps[-1][0]} {pumps[-1][1]}",

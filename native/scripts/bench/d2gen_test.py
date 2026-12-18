@@ -77,6 +77,21 @@ class City(unittest.TestCase):
         self.assertFalse([c for c, t in net.items() if {d2gen.RAIL, d2gen.LIGHT} & t and len(t) > 1], "rail or light rail on another network")
         self.assertEqual({1, 8} & {t for ts in net.values() for t in ts}, {1, 8})
 
+    def test_stations_reach_a_road_and_no_power_line_crosses_them(self):
+        roads, poles = set(), set()
+        for line in self.build:
+            w = line.split("#")[0].split()
+            if w and w[0] == "netline" and int(w[1]) in (b2gen.ROAD, b2gen.STREET, b2gen.AVENUE):
+                roads |= set(cells(line)[1])
+            if w and w[0] == "powerline":
+                x0, z0, x1, z1 = map(int, w[1:5])
+                poles |= {(x, z) for x in range(min(x0, x1), max(x0, x1) + 1) for z in range(min(z0, z1), max(z0, z1) + 1)}
+        for x0, z0, x1, z1 in d2gen.STATIONS_AT + [d2gen.FREIGHT_AT]:
+            rect = {(x, z) for x in range(x0, x1 + 1) for z in range(z0, z1 + 1)}
+            self.assertFalse(rect & poles, f"a power line crosses station rectangle {(x0, z0, x1, z1)}")
+            ring = {(x + dx, z + dz) for x, z in rect for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))} - rect
+            self.assertTrue(ring & roads, f"station rectangle {(x0, z0, x1, z1)} touches no road, street or avenue")
+
     def test_east_west_drags_come_first(self):
         drags = [l.split("#")[0].split() for l in self.build if l.startswith("netline") and int(l.split()[1]) != b2gen.PIPE]
         axes = ["ew" if w[3] == w[5] else "ns" for w in drags]
