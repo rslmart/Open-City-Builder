@@ -231,6 +231,10 @@ def city_a(outdir, ex, a):
         pumps.append((x, zz))
     for x, zz, end in BUS_STOPS[:a.buses]:
         plop("bus", nw, x, zz, x, zz, f" ({end} end)")
+    # A network's insert messages are only delivered on the next frame, and the zone developer then deletes any lot it finds
+    # under an inserted piece (ZoneDeveloper.cpp ~383-410, as the original): a station placed in the same frame as its line
+    # would be deleted at once. Let the queue drain first (a player always has frames between a drag and a plop).
+    L.append("frames 2   # deliver the networks' insert messages before stations go on or beside them")
     for n, (kind, x, z, facing, rail, end) in enumerate(STATIONS):   # each station at its exact cell and facing (the module docstring)
         if kind == "freight" and not a.freight_station:
             continue
@@ -509,6 +513,8 @@ def probe(out, ex, city):
     L += ["netcells 49 18 55 23", "netcells 13 5 17 11", "netcells 12 69 18 74", "netcells 77 9 83 12", "netcells 77 49 83 52", "netconn 77 8 83 12", "netconn 77 48 83 52", "netconn 48 17 52 24", "trains 8", "citystate probe0",
           "# --- a year simulated, then the reports ---", "simspeed 2", "frames 60", "simdays 365 730000", "citystate probe1", "decline", "fires", "modesplit probe",
           "trains 8", "freightprobe 12 69 18 74", "freightprobe 49 18 55 23", "netconn 77 8 83 12", "netconn 77 48 83 52", "netends 20", "quit"]
+    first = next(i for i, l in enumerate(L) if l.startswith("placelot"))
+    L.insert(first, "frames 2   # deliver the probe lines' insert messages before any station is placed (see city_a)")
     with open(out, "w") as f:
         f.write("\n".join(L) + "\n")
     print(f"probe: {out} ({sum(l.startswith('netline') for l in L)} netline, {sum(l.startswith('placelot') for l in L)} placelot)")
