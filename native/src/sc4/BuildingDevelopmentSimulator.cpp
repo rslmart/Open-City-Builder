@@ -963,7 +963,14 @@ void cSC4BuildingDevelopmentSimulator::WriteConstructionNode(cIGZOStream& stream
 bool cSC4BuildingDevelopmentSimulator::AdoptLoadedConstructionNode() {
     void* plain = nullptr;
     cIGZUnknown* object = loadedNode_.get();
-    if (!object || !object->QueryInterface(kGZIID_PlainObject, &plain) || !plain) return false;
+    // only a cSC4Demand is borrowed (the original reads the reference as a cISC4Demand, 0x797a4e8): a reference to another
+    // class in a malformed file counts as no node
+    void* serializableRaw = nullptr;
+    if (!object || !object->QueryInterface(kGZIID_cIGZSerializable, &serializableRaw) || !serializableRaw) return false;
+    auto* serializable = static_cast<cIGZSerializable*>(serializableRaw);
+    const bool isDemand = serializable->GetGZCLSID() == kDemandClassId;
+    serializable->Release();
+    if (!isDemand || !object->QueryInterface(kGZIID_PlainObject, &plain) || !plain) return false;
     const cSC4Demand& saved = *static_cast<const cSC4Demand*>(plain);
     cSC4Demand* node = resources_->Demand();
     if (!node) return false;              // every real host's counter is a cSC4Demand

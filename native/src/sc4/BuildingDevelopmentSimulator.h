@@ -461,10 +461,11 @@ public:
     bool Read(cIGZIStream& stream);
     bool ReadCityRecord(cIGZIStream& stream);   // @ 0x10014e064
     bool WriteFreshCityRecord(cIGZOStream& stream) const;   // i386 0x000f7e0c for a city that did not come from a file
+
+private:
     void WriteConstructionNode(cIGZOStream& stream) const;  // the record's +0xe0 reference (0x10014dd6a)
     bool AdoptLoadedConstructionNode();                     // Init: the read node becomes the counter's state
 
-private:
     std::uint32_t refCount_ = 0;
     bool initialized_ = false;
     IConstructionResources* resources_ = nullptr;                              // +0xe0
