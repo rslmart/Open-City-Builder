@@ -9,6 +9,7 @@
 // BuildFarm and UpdatePopulation are recovered (Mac i386 0x000e713c..0x000eac52; OpenSC4 tract-developer.md 4.9.2-4.18).
 
 #include "platform/SimClock.h"
+#include "platform/SimProfile.h"
 #include "sc4/ClassicSort.h"
 #include "sc4/TractDeveloper.h"
 #include "platform/Unwired.h"
@@ -1120,6 +1121,7 @@ int cSC4TractDeveloper::Build(CandidateLot* candidate) {   // @ 0x1001388c4
     const std::uint16_t capacity = buildingDevelopment_->GetBuildingProfile(buildingType_).capacity;   // vslot 0x138, +8
     if (!buildingDevelopment_->ClaimConstructionResources(capacity)) {                                 // vslot 0x190
         ++currentAttempt_.histograms[kHistogramBuild][kTractOutcomeBuildFailed];
+        if (platform::SimProfileOn()) platform::SimProfileAdd("grow failed claim", 0.0);   // native: SC4_SIMPROFILE count
         return kTractOutcomeBuildFailed;
     }
     if (candidate->kind == 4) {

@@ -1,4 +1,5 @@
 #include "sc4/BuildingDevelopmentSimulator.h"
+#include "platform/SimProfile.h"
 #include "platform/Unwired.h"
 #include "sc4/BuildingZoneFit.h"
 #include "sc4/DBSegment.h"
@@ -776,6 +777,7 @@ void cSC4BuildingDevelopmentSimulator::DoIdle() {
 // slice of 3 ms x k; with k = 1 it is the original pass, clock reads and random draws included.
 void cSC4BuildingDevelopmentSimulator::Grow() {
     if (!g_host) return;
+    platform::SimProfileScope profile("grow");   // SC4_SIMPROFILE: the counters below are its "grow ..." rows' calls
     const std::uint64_t slice = g_host->BeginGrowSlice(growthScale_);
     for (std::uint32_t pass = 0; pass < growthScale_; ++pass) {
         if (!GrowPass(slice)) return;
@@ -784,6 +786,7 @@ void cSC4BuildingDevelopmentSimulator::Grow() {
 
 // One pass of Grow (0x10014fb24 from its candidate map on); false = the slice expired.
 bool cSC4BuildingDevelopmentSimulator::GrowPass(std::uint64_t slice) {
+    const bool profile = platform::SimProfileOn();
     std::map<std::uint32_t, IGrowthDeveloperRef*> candidates;
     for (const auto& entry : developers_) if (entry.second) candidates.emplace(entry.first, entry.second);
     while (!candidates.empty()) {
@@ -804,6 +807,7 @@ bool cSC4BuildingDevelopmentSimulator::GrowPass(std::uint64_t slice) {
             pick -= weight;
             if (!chosen) continue;
             const std::uint32_t type = developer->SubType();                               // vslot 0x30
+            if (profile) platform::SimProfileAdd(developer->ListsValid() ? "grow draw" : "grow draw, list invalid", 0.0);
             if (developer->ListsValid()) {                                                  // vslot 0x50
                 const std::vector<GrowthTract> list = developer->GrowthList();              // vslot 0x58
                 auto tract = std::find_if(list.begin(), list.end(), [&](const GrowthTract& t) { return IsTractUnmarked(type, t.x, t.z); });
@@ -813,8 +817,11 @@ bool cSC4BuildingDevelopmentSimulator::GrowPass(std::uint64_t slice) {
                 }
                 if (tract != list.end()) {
                     MarkTract(type, tract->x, tract->z);
-                    if (tractDeveloper_ && tractDeveloper_->Grow(developer, tract->x, tract->z, static_cast<std::uint8_t>(tract->style)) > 0)
+                    if (profile && tractDeveloper_) platform::SimProfileAdd("grow attempt", 0.0);
+                    if (tractDeveloper_ && tractDeveloper_->Grow(developer, tract->x, tract->z, static_cast<std::uint8_t>(tract->style)) > 0) {
                         lastBuildDay_[static_cast<std::int32_t>(type)] = g_host->SimulatorDay();
+                        if (profile) platform::SimProfileAdd("grow build", 0.0);
+                    }
                 }
             }
             candidates.erase(it);
