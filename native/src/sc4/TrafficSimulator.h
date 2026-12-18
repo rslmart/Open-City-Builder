@@ -641,6 +641,8 @@ public:
     std::uint32_t CycleState() const { return cycleState_; }
     std::uint32_t Processed() const { return processed_; }   // the current search or confirm phase's count (tests)
     std::uint64_t SearchNodes() const;                        // the path finders' expanded nodes, summed (SearchPhase's work)
+    // port (pace): a search slice ends only when both its searches (the old 64-search floor) and its work are spent
+    static bool SearchSliceSpent(int units, std::int64_t work) { return units <= 0 && work <= 0; }
     void SetUnitsPerSlice(int units) { unitsPerSlice_ = units < 1 ? 1 : units; }
 
     cSC4SimGrid<std::uint8_t>* GetCongestionMap() const { return congestionMap_; }          // slot 10

@@ -1631,8 +1631,8 @@ bool cSC4TrafficSimulator::SplitSearchSlices() const {
 // so that a day's searches stay the same on every machine and under SC4_FIXEDSTEP: a search costs the nodes its path finders
 // expand plus kSearchOverhead (its setup, start nodes, routes and the source's totals), and a slice ends at the first search
 // boundary once it has done units searches (the old slice, so a city of costly searches is unchanged) and units x
-// kSearchWorkPerUnit work (about the 4 ms of the original's deadline at OCB's own node cost, on the M-series Mac it was measured
-// on). A split slice (SplitSearchSlices) carries both of what is left to the next call.
+// kSearchWorkPerUnit work (an estimate of the original's 4 ms deadline: the cost per node is assumed at 50-100 ns, not
+// measured; a search that fails at once measured 1.1 us). A split slice (SplitSearchSlices) carries both of what is left to the next call.
 std::uint64_t cSC4TrafficSimulator::SearchNodes() const {
     return (pf_ ? pf_->NodesExpandedTotal() : 0) + (pf2_ ? pf2_->NodesExpandedTotal() : 0);
 }
@@ -1648,7 +1648,7 @@ bool cSC4TrafficSimulator::SearchPhase(bool reRoute, int& units, std::int64_t& w
                 cSC4TripData& trip = *it;
                 if (trip.kind != (reRoute ? 1 : 0)) continue;
                 if (timed && searched && timer->Expired()) return false;
-                if (units <= 0 && work <= 0) return false;
+                if (SearchSliceSpent(units, work)) return false;
                 --units;
                 work -= kSearchOverhead;
                 searched = true;

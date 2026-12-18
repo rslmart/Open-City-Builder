@@ -1753,6 +1753,11 @@ int main() {
             CHECK(failed == 1500);
             CHECK(most == 640);   // the slice still ends at its work budget (old: 64)
             CHECK(days == 3);     // old: 24
+            // the 64-search floor: a slice with searches left goes on after its work is spent (costly searches keep the old pace),
+            // and one with work left goes on after its searches; it ends only when both are spent
+            CHECK(!cSC4TrafficSimulator::SearchSliceSpent(1, -5000));
+            CHECK(!cSC4TrafficSimulator::SearchSliceSpent(0, 1));
+            CHECK(cSC4TrafficSimulator::SearchSliceSpent(0, 0));
         }
         sc4::SetSimGridCity(nullptr);
         clock.on = wasOn;
