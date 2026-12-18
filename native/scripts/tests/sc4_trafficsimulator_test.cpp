@@ -1648,6 +1648,63 @@ int main() {
         sc4::SetSimGridCity(nullptr);
     }
 
+
+    {   // the search phases' pace (WorkOnFullTrips 0x100086c64 is timer-bound): a slice is max(64 searches, the work of about the
+        // original's 4 ms deadline), in expanded path-finder nodes plus kSearchOverhead a search. On the counted clock (so the day
+        // timer is deterministic) only calls that finish a day count as days.
+        platform::FixedStepClock& clock = platform::FixedStepState();
+        const bool wasOn = clock.on;
+        clock.on = true;
+        clock.owner = std::this_thread::get_id();
+        struct GridCity final : sc4::ISimGridCity {
+            std::int32_t cells = 8;
+            std::int32_t CitySizeXInCells() const override { return cells; }
+            std::int32_t CitySizeZInCells() const override { return cells; }
+            float CellSizeXMeters() const override { return 16.0f; }
+            float CellSizeZMeters() const override { return 16.0f; }
+        } gridCity;
+        sc4::SetSimGridCity(&gridCity);
+        // Runs one city's first cycle to the end of state 18; the days state 18 took and the most searches one call did.
+        const auto searchDays = [](cSC4TrafficSimulator& sim, int& mostPerCall) {
+            int days = 0;
+            mostPerCall = 0;
+            for (int calls = 0; calls < 20000; ++calls) {
+                const std::uint32_t was = sim.CycleState();
+                if (was != 18 && days > 0) break;
+                const std::uint64_t before = sim.Processed();
+                const bool dayDone = sim.DoDailySimulation();
+                if (was == 18 || sim.CycleState() == 18) mostPerCall = std::max(mostPerCall, int(sim.Processed() - before));
+                if (was == 18 && (dayDone || sim.CycleState() != 18)) ++days;   // the last day goes on to the next states
+            }
+            return days;
+        };
+        {   // a fresh city: 1,500 sources whose searches fail at once (no network), so each costs kSearchOverhead (100): a slice
+            // (one a day, the quota is 18) ends at its 64,000 work after 640 searches, and state 18 takes 3 days (64 a day: 24)
+            Host fh;
+            fh.cellsX = fh.cellsZ = 8;
+            cSC4TrafficSimulator fresh(&fh, &random);
+            CHECK(fresh.Init());
+            std::vector<FakeLot> lots(1500);
+            for (FakeLot& lot : lots) {
+                cSC4TripData trip;
+                trip.kind = 0;
+                trip.count = 1;
+                lot.rect = {2, 2, 2, 2};
+                lot.trips.push_back(trip);
+                fh.listed.push_back(&lot);
+            }
+            int most = 0;
+            const int days = searchDays(fresh, most);
+            int failed = 0;
+            for (FakeLot& lot : lots) failed += lot.trips.front().kind == 5;
+            CHECK(failed == 1500);
+            CHECK(most == 640);   // the slice still ends at its work budget (old: 64)
+            CHECK(days == 3);     // old: 24
+        }
+        sc4::SetSimGridCity(nullptr);
+        clock.on = wasOn;
+    }
+
     if (failures) return 1;
     std::printf("sc4_trafficsimulator: all passed\n");
     return 0;

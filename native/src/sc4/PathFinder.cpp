@@ -678,6 +678,7 @@ int cSC4PathFinder::FindPath() {
         }
         if (here && t < 9) {
             ++expanded_;
+            ++expandedTotal_;
             // §4.8.2 moves along the network
             TripNode* p = c->parent;
             std::uint8_t exits = std::uint8_t((host_->Connections(t, x, z) >> (4 * s)) & 0xf);

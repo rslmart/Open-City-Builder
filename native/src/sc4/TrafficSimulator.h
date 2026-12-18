@@ -637,6 +637,8 @@ public:
     void ApplyRoute(const std::vector<std::uint8_t>& route, std::uint32_t count, const SC4RectInt32& sourceRect, int destX, int destZ,
                     int mode, std::uint8_t type);
     std::uint32_t CycleState() const { return cycleState_; }
+    std::uint32_t Processed() const { return processed_; }   // the current search or confirm phase's count (tests)
+    std::uint64_t SearchNodes() const;                        // the path finders' expanded nodes, summed (SearchPhase's work)
     void SetUnitsPerSlice(int units) { unitsPerSlice_ = units < 1 ? 1 : units; }
 
     cSC4SimGrid<std::uint8_t>* GetCongestionMap() const { return congestionMap_; }          // slot 10
@@ -797,7 +799,12 @@ private:
     bool initialized_ = false;
     std::uint32_t cycleState_ = 0;
     int unitsPerSlice_ = 64;
+    // port (pace, SearchPhase): a search slice's work, in expanded path-finder nodes, per unit of the slice, and what one search
+    // costs besides its nodes
+    static constexpr std::int64_t kSearchWorkPerUnit = 1000;
+    static constexpr std::int64_t kSearchOverhead = 100;
     int sliceUnitsLeft_ = 0;   // port (phase 14): the searches left of a slice a timer stopped (SplitSearchSlices)
+    std::int64_t sliceWorkLeft_ = 0;   // port: the search work left of a slice a timer stopped (SearchPhase)
     int cellsX_ = 0, cellsZ_ = 0;
     cSC4SimGrid<std::uint8_t>* airMap_ = nullptr;           // 0x89d5c3a2
     cSC4SimGrid<float>* peakVolume_ = nullptr;              // 0x69d5c3ac
@@ -846,7 +853,7 @@ private:
     void ResetSources();
     bool ConfirmTripsPhase(int& units);              // state 16
     // states 17 / 18; port (phase 14): `timer` also ends a slice in a city larger than 256 cells (see the definition)
-    bool SearchPhase(bool reRoute, int& units, const cSC4LimitTimer* timer = nullptr);
+    bool SearchPhase(bool reRoute, int& units, std::int64_t& work, const cSC4LimitTimer* timer = nullptr);
     bool SplitSearchSlices() const;
     void ConfirmSourceTrips(ITrafficLot& source);    // 0x0071D920
     int PerformPathSearch(ITrafficLot& source, cSC4TripData& trip);   // 0x0071C6C0: 1 found, 0 not found
