@@ -412,7 +412,7 @@ int main() {
         CHECK(cSCPropertyHelp::GetPropertyValue(&lot->Properties(), kLotPropZot, zot) && zot == 0);
         CHECK(Deliver(*dev, 0x8a07ae00, 20, 20, 30, 30) && dev->PowerChangedLots() == 2);   // no lot there
     }
-    {   // the lot-state message (i386 0x10014072f): a lot's network connection nodes (type 7 objects) come on 2 -> 3 only, with
+    {   // the lot-state message (Mac x64 DoMessage 0x10014053c, nodes call at 0x10014072f): a lot's network connection nodes (type 7 objects) come on 2 -> 3 only, with
         // its props and flora; a later 3 -> 4 or 4 -> 3 change re-picks the base texture and adds no second set of nodes
         NetworkFake network;
         city.network = &network;

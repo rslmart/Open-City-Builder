@@ -1392,7 +1392,7 @@ bool cSC4LotDeveloper::StartConstruction(cSC4Lot* lot, cSC4LotConfiguration* con
     return result;
 }
 
-// i386 DoMessage 0xe8bda2e7 (x64 0x10014e...): the lot is looked up at the snapshot's location and must still have its size.
+// DoMessage 0xe8bda2e7 (Mac x64 0x10014053c; state branch 0x1001405d6, nodes call 0x10014072f): the lot is looked up at the snapshot's location and must still have its size.
 void cSC4LotDeveloper::DoLotStateChanged(const cSC4Lot& snapshot, std::uint32_t oldState, std::uint32_t newState) {
     const bool built = newState - 3 < 2;
     const bool finished = oldState == 2 && newState == 3;
