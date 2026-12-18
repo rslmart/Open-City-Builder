@@ -16,6 +16,10 @@ Extends lots.py (same folder, or $OCB_BENCH): its DBPF / QFS / exemplar parsing,
   rewards    reward buildings (group 0x150B) with demand-cap relief (0x27812840: pairs of demand id, amount; ids 0x1810 R$,
              0x1820 R$$, 0x1830 R$$$, DemandSimulator.cpp), their park effect, plopped lot and exclusion id (0xea2e078b: the
              original allows one such building per city; the `placelot` verb does not enforce it, so a list may repeat one)
+  rail       rail stations by kind (passenger 0x1305, freight 0x1306, light rail 0x1303, monorail 0x1307, grand 0x1300 only), each with its
+             building, lot, lot size and occupant groups; light-rail stations are told from the subway-style one by its name (OCB-D2)
+  jail       jails (occupant group 0x1501): building, lot, size, capacity (0x48d71ee0); treatment: buildings that clean water (water
+             pollution below zero, property 0x27812851[1]): building, lot, size, pollution and radii, wear rate (OCB-D2; cities B, C)
   plop       every lot id with no growable zone type (1-9): plopped, reward and military lots alike (the mods/cheat
              check's whitelist; Russell 2026-12-17: every building allowed, everything unlocked; R/C/I still only grow)
   histogram  growable lot sizes [frontage, depth] per zone kind and growth stage, with the share of the top stage that
@@ -41,6 +45,8 @@ P_POWER, P_WATER, P_PARK, P_CAP_RELIEF = 0x27812852, 0x88ED3303, 0x27812850, 0x2
 P_EXCLUSION = 0xEA2E078B      # civic exclusion id (NativePlaceLot.cpp kCivicPropertyExclusionId): a building that already stands greys out the menu entry (one per city)
 P_USES_POWER, P_USES_WATER, P_POLLUTION, P_POLLUTION_RADII, P_WEAR_RATE, P_WEAR_FAIL = 0x27812854, 0xC8ED2D84, 0x27812851, 0x68EE9764, 0xEA1CF220, 0xEA1CF222
 P_SCHOOL_CAPACITY, P_HOSPITAL_CAPACITY, P_WTE, P_RECYCLING, P_RECYCLING_MAX, P_AGE_CURVE = 0x8922041B, 0x69220415, 0x48EBD0B1, 0x68ED1736, 0x88ED1059, 0x8A1E07EE
+P_JAIL_CAPACITY = 0x48D71EE0
+G_RAIL, G_LIGHT, G_PASSENGER, G_FREIGHT, G_MONORAIL, G_JAIL = 0x1300, 0x1303, 0x1305, 0x1306, 0x1307, 0x1501
 G_REWARD, G_POLICE, G_FIRE, G_ELEMENTARY, G_HIGH, G_HEALTH, G_BUS, G_SUBWAY, G_PARK = (
     0x150B, 0x1500, 0x1502, 0x150F, 0x1510, 0x1507, 0x1301, 0x1302, 0x1006)
 
@@ -122,6 +128,19 @@ def main() -> int:
             rows["bus"].append(base)
         if G_SUBWAY in groups:
             rows["subway"].append(base)
+        for kind, group in (("passenger", G_PASSENGER), ("freight", G_FREIGHT), ("light", G_LIGHT), ("monorail", G_MONORAIL)):
+            if group in groups:
+                rows["rail"].append({**base, "kind": kind, "groups": [f"{g:04x}" for g in groups]})
+                break
+        else:
+            if G_RAIL in groups:      # a rail station of none of those: the grand station
+                rows["rail"].append({**base, "kind": "grand", "groups": [f"{g:04x}" for g in groups]})
+        if G_JAIL in groups:
+            rows["jail"].append({**base, "capacity": (get(key, P_JAIL_CAPACITY) or [0])[0]})
+        pollution = get(key, P_POLLUTION)
+        if pollution and len(pollution) > 1 and pollution[1] < 0:
+            rows["treatment"].append({**base, "pollution": pollution, "pollution_radii": get(key, P_POLLUTION_RADII),
+                                      "wear_rate": (get(key, P_WEAR_RATE) or [None])[0]})
         park = get(key, P_PARK)
         if park and park[0] > 0 and G_PARK in groups and G_REWARD not in groups:
             rows["park"].append({**base, "effect": park[0], "effect_radius": park[1]})
@@ -147,7 +166,9 @@ def main() -> int:
               "transit": {"bus": rows["bus"], "subway": rows["subway"]},
               "parks": sorted(rows["park"], key=lambda r: (r["size"], r["lot"])),
               "rewards": sorted(rows["reward"], key=lambda r: r["name"]),
-              "consumption": consumption, "plop": sorted(plop), "histogram": histogram, "histogram_summary": summary}
+              "consumption": consumption, "plop": sorted(plop), "histogram": histogram, "histogram_summary": summary,
+              "rail": sorted(rows["rail"], key=lambda r: (r["kind"], r["name"])), "jail": sorted(rows["jail"], key=lambda r: r["name"]),
+              "treatment": sorted(rows["treatment"], key=lambda r: r["name"])}
     with open(out, "w") as f:
         json.dump(result, f, indent=1)
     for kind, items in result["services"].items():
@@ -157,6 +178,9 @@ def main() -> int:
     print("garbage: " + ", ".join(f"{r['name']} lot {r['lot']} {r['size']} waste-to-energy {r['wte_capacity']} recycling {r['recycling_factor']} "
                                   f"pollution {r['pollution']} over {r['pollution_radii']}" for r in result["garbage"]))
     print("transit: " + ", ".join(f"{k} {r['name']} lot {r['lot']}" for k, v in result["transit"].items() for r in v))
+    print("rail: " + ", ".join(f"{r['kind']} {r['name']} lot {r['lot']} {r['size']}" for r in result["rail"]))
+    print("jail: " + ", ".join(f"{r['name']} lot {r['lot']} {r['size']} capacity {r['capacity']}" for r in result["jail"]))
+    print("treatment: " + ", ".join(f"{r['name']} lot {r['lot']} {r['size']} pollution {r['pollution']}" for r in result["treatment"]))
     print("rewards: " + ", ".join(f"{r['name']} lot {r['lot']} {r['size']} {r['cap_relief']}" for r in result["rewards"]))
     print("one per city (exclusion id): " + ", ".join(f"{r['name']} {r['exclusion']}" for r in result["rewards"] if r["exclusion"]))
     print(f"parks: {len(result['parks'])}; plop lots: {len(plop)}; top-stage fit: {json.dumps(summary)}")

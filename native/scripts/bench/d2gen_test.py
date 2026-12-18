@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""Self-test of d2gen.py and d2fireplugin.py: a synthetic catalogue (no game data), the generated scripts' geometry, the plugin DAT's
+bytes. python3 d2gen_test.py (the catalogue's rail key is checked too when SC4_GAME_CONTENTS or the lab copy is there)."""
+import atexit
+import collections
+import json
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import b2gen
+import d2fireplugin
+import d2gen
+from lots import entries
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def row(name, lot, size, **more):
+    return {"name": name, "building": lot, "lot": lot, "size": size, **more}
+
+
+def catalogue():
+    plain = lambda n, lot, size, **m: row(n, lot, size, **m)
+    return {"services": {"elementary": [plain("larger_elementary", "00000001", [3, 4])], "high": [plain("large-high-school", "00000002", [4, 6])],
+                         "health": [plain("LargeMedicalCenter", "00000003", [4, 3])], "police": [plain("DeluxePrecinct", "00000004", [3, 4])],
+                         "fire": [plain("4engineStationHouse", "00000005", [3, 2])]},
+            "power": [plain("HydrogenPowerPlant", "00000006", [5, 5], output=50000), plain("WastetoEnergy", "00000007", [4, 4], output=5000)],
+            "water": [plain("WaterPumpingStation_1F49", "00000008", [1, 1], output=20000)], "transit": {"bus": [plain("BusStation", "00000009", [1, 1])], "subway": []},
+            "parks": [plain("Plaza3", "0000000a", [1, 1])],
+            "rail": [plain("PassengerRailStation", "0000000b", [2, 3], kind="passenger"), plain("FreightRailStation", "0000000c", [3, 2], kind="freight"),
+                     plain("LightRailStation", "0000000d", [3, 1], kind="light"), plain("LightRailSubway", "0000000e", [3, 1], kind="light"),
+                     plain("MonorailStation", "0000000f", [3, 1], kind="monorail")],
+            "plop": [f"{i:08x}" for i in range(1, 16)]}
+
+
+def generate(*options):
+    d = tempfile.mkdtemp()
+    atexit.register(shutil.rmtree, d, ignore_errors=True)
+    ex = os.path.join(d, "ex.json")
+    json.dump(catalogue(), open(ex, "w"))
+    sys.argv = ["d2gen.py", "city", d, ex, *options]
+    assert d2gen.main() == 0
+    return d, ex
+
+
+def cells(line):
+    w = line.split("#")[0].split()
+    t, x1, z1, x2, z2 = (int(v) for v in w[1:6])
+    c = {(x, z) for x in range(min(x1, x2), max(x1, x2) + 1) for z in range(min(z1, z2), max(z1, z2) + 1)}
+    return t, c | ({(x - 1, z) if z1 == z2 else (x, z - 1) for x, z in c} if t == b2gen.AVENUE else set())
+
+
+class City(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dir, cls.ex = generate()
+        cls.build = open(os.path.join(cls.dir, "build.txt")).read().splitlines()
+
+    def test_no_zone_on_a_network_and_rail_shares_no_cell(self):
+        zone, net = {}, collections.defaultdict(set)
+        for line in self.build:
+            w = line.split("#")[0].split()
+            if w and w[0] == "netline" and int(w[1]) != b2gen.PIPE:
+                for c in cells(line)[1]:
+                    net[c].add(int(w[1]))
+            if w and w[0] == "zonerect":
+                for x in range(int(w[2]), int(w[4]) + 1):
+                    for z in range(int(w[3]), int(w[5]) + 1):
+                        self.assertNotIn((x, z), zone, "two zones overlap")
+                        zone[(x, z)] = 1
+        self.assertFalse(set(zone) & set(net))
+        self.assertFalse([c for c, t in net.items() if {d2gen.RAIL, d2gen.LIGHT} & t and len(t) > 1], "rail or light rail on another network")
+        self.assertEqual({1, 8} & {t for ts in net.values() for t in ts}, {1, 8})
+
+    def test_east_west_drags_come_first(self):
+        drags = [l.split("#")[0].split() for l in self.build if l.startswith("netline") and int(l.split()[1]) != b2gen.PIPE]
+        axes = ["ew" if w[3] == w[5] else "ns" for w in drags]
+        self.assertNotIn("ew", axes[axes.index("ns"):], "an east-west drag after a north-south one")
+
+    def test_rail_edge_connection_leaves_through_the_road_gap(self):
+        edge = [l for l in self.build if l.startswith(f"netline {d2gen.RAIL} ") and l.split()[4] == "127"]
+        self.assertEqual(len(edge), 1)
+        rail = cells(edge[0])[1]
+        road = set().union(*[cells(l)[1] for l in self.build if l.startswith(f"netline {b2gen.ROAD} 125 125 ") or
+                              (l.startswith(f"netline {b2gen.ROAD} 125 ") and l.split()[4] == "125" and l.split()[2] == "125")])
+        self.assertTrue(any(c[0] == 125 for c in rail) and not rail & road, "the rail crosses the closing road or never reaches x 125")
+
+    def test_control_differs_by_the_freight_placelot_only(self):
+        d, _ = generate("--no-freight-station")
+        control = open(os.path.join(d, "build_control.txt")).read().splitlines()
+        self.assertEqual([l for l in self.build if l not in control], [l for l in self.build if l.startswith("placelot 0000000c")])
+        self.assertEqual(len(self.build) - len(control), 1)
+        self.assertEqual([l for l in control if l not in self.build], [])
+
+    def test_stations_in_the_script(self):
+        lots = [l.split()[1] for l in self.build if l.startswith("placelot")]
+        for lot, n in (("0000000b", 2), ("0000000c", 1), ("0000000d", 2)):
+            self.assertEqual(lots.count(lot), n)
+        self.assertNotIn("0000000e", lots)          # the subway-style light-rail station is not the tram station
+        self.assertNotIn("0000000f", lots)          # no monorail in city A
+
+    def test_the_check_accepts_every_script(self):
+        mods = os.path.join(self.dir, "mods.conf")
+        open(mods, "w").write("unlimitedmoney=1\n")
+        probe = os.path.join(self.dir, "rprobe.txt")
+        sys.argv = ["d2gen.py", "probe", probe, self.ex]
+        self.assertEqual(d2gen.main(), 0)
+        files = [os.path.join(self.dir, f) for f in ("build.txt", "grow.txt", "roadtest.txt")] + [probe]
+        self.assertEqual(b2gen.check(json.load(open(self.ex)), mods, files, "medium-n", False), 0)
+        self.assertIn("simdays 365 730000", open(probe).read())
+        for kind in ("netline 1 ", "netline 8 ", "netline 9 "):
+            self.assertIn(kind, open(probe).read())
+
+    def test_variants_b_and_c_are_hooks_only(self):
+        sys.argv = ["d2gen.py", "city", self.dir, self.ex, "--variant", "B"]
+        with self.assertRaises(SystemExit):
+            d2gen.main()
+
+
+def exemplar_bytes():
+    """A binary exemplar shaped like the shipped Flammability Simulator one: a uint8, a string, uint32 x3, a float curve, floats."""
+    def prop(pid, vtype, key, body):
+        return struct.pack("<IHH", pid, vtype, key) + body
+    rep = lambda fmt, vals: b"\0" + struct.pack("<I", len(vals)) + struct.pack("<" + fmt * len(vals), *vals)
+    one = lambda fmt, v: b"\0" + struct.pack("<" + fmt, v)
+    name = b"Flammability Simulator"
+    props = [prop(0x10, 0x300, 0, one("I", 5)), prop(0x20, 0xC00, 0x80, b"\0" + struct.pack("<I", len(name)) + name),
+             prop(0x29B40134, 0x900, 0, one("f", 1.5)), prop(0x29B4013C, 0x300, 0x80, rep("I", [54, 8, 40])),
+             prop(0x29B4013D, 0x900, 0x80, rep("f", [0.0, 0.0, 39.0, 0.0, 40.0, 7.0, 100.0, 25.0])), prop(0x29B4013E, 0x900, 0, one("f", 5.0))]
+    return b"EQZB1###" + struct.pack("<III", 0, 0, 0) + struct.pack("<I", len(props)) + b"".join(props)
+
+
+class FirePlugin(unittest.TestCase):
+    def test_patch_zeroes_the_chance_and_the_curve_only(self):
+        data = exemplar_bytes()
+        new = d2fireplugin.patch(data, 0.0)
+        self.assertEqual(len(new), len(data))
+        before, after = d2fireplugin.walk(data), d2fireplugin.walk(new)
+        changed = {p[0] for p, q in zip(before, after) if d2fireplugin.values(data, p) != d2fireplugin.values(new, q)}
+        self.assertEqual(changed, {d2fireplugin.P_CHANCE, d2fireplugin.P_CURVE})
+        curve = next(d2fireplugin.values(new, q) for q in after if q[0] == d2fireplugin.P_CURVE)
+        self.assertEqual(curve[::2], [0.0, 39.0, 40.0, 100.0])          # the weights stay
+        self.assertEqual(curve[1::2], [0.0] * 4)                        # every chance is 0
+        self.assertEqual(next(d2fireplugin.values(new, q) for q in after if q[0] == d2fireplugin.P_CHANCE), [0.0])
+
+    def test_dat_reads_back_as_one_resource(self):
+        data = d2fireplugin.patch(exemplar_bytes(), 0.0)
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "x.dat")
+            open(path, "wb").write(d2fireplugin.dbpf(d2fireplugin.KEY, data))
+            self.assertEqual(list(entries(path)), [(*d2fireplugin.KEY, data)])
+
+    def test_refuses_gamedata_and_real_folders(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(SystemExit):
+                d2fireplugin.refuse_path(os.path.join(d, "Plugins", "x.dat"), d)
+            d2fireplugin.refuse_path(os.path.join(tempfile.gettempdir(), "elsewhere", "x.dat"), d)
+        with self.assertRaises(SystemExit):
+            d2fireplugin.refuse_path(os.path.expanduser("~/Library/Application Support/Open City Builder/x.dat"), "/nonexistent")
+
+
+class Catalogue(unittest.TestCase):
+    def test_rail_key_on_the_real_game_data(self):
+        contents = os.environ.get("SC4_GAME_CONTENTS") or os.path.expanduser("~/Games/OpenSC4Lab/Sim City 4 Deluxe Edition.app/Contents")
+        gamedata = os.path.join(contents, "GameData")
+        if not os.path.isdir(gamedata):
+            self.skipTest("no game data")
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "ex.json")
+            subprocess.run([sys.executable, "-I", os.path.join(HERE, "b2exemplars.py"), gamedata, out], check=True, capture_output=True)
+            ex = json.load(open(out))
+        self.assertEqual({r["kind"] for r in ex["rail"]}, {"passenger", "freight", "light", "monorail", "grand"})
+        self.assertEqual([r["kind"] for r in ex["rail"] if r["name"].startswith("Ut32x20_Passenger")], ["passenger"])
+        self.assertTrue(ex["jail"] and ex["treatment"])
+        for r in ex["rail"]:
+            self.assertIn(r["lot"], ex["plop"])
+
+
+if __name__ == "__main__":
+    unittest.main()
