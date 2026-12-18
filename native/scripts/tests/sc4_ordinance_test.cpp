@@ -129,12 +129,15 @@ int main() {
         ordinances->DoMonthlySimulation();
         CHECK(cpr->GetMonthlyAdjustedIncome() == -60);
         CHECK(ordinances->GetOrdinanceMonthlyExpense() == 60 && ordinances->GetOrdinanceMonthlyIncome() == 0);
+        host.base = 4000;   // the city grows: the next month re-prices the ordinance (50 + 0.005 x 4000)
+        ordinances->DoMonthlySimulation();
+        CHECK(cpr->GetMonthlyAdjustedIncome() == -70 && ordinances->GetOrdinanceMonthlyExpense() == 70);
         BudgetEnv env;
         env.ordinances = ordinances;
         cSC4BudgetSimulator::SetEnvironment(&env);
         auto* budget = new cSC4BudgetSimulator();
         budget->AddRef();
-        CHECK(budget->GetTotalMonthlyExpense() == 60);
+        CHECK(budget->GetTotalMonthlyExpense() == 70);
         budget->Release();
         cSC4BudgetSimulator::SetEnvironment(nullptr);
         cpr->Release(); ordinances->Release();
