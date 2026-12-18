@@ -129,6 +129,38 @@ int main() {
     CHECK(m->GetBoundingCells(100, 100, cells, count) == 8 && count == 8);
     CHECK(m->GetBoundingCells(0, 0, cells, count) == 3);
 
+    {   // a 512 city reaches world cell 192, one past the 192-cell grid: such a box is filed in cell 191 once, erased
+        // from the cell it was filed under, and released once by RemoveOccupants (it used to be stored twice in cell
+        // 191, left a stale entry behind on removal and over-released the occupant at shutdown)
+        auto refs = [](cISC4Occupant* o) { o->AddRef(); return o->Release(); };
+        auto entries = [&](cISC4Occupant* o) {
+            int n = 0;
+            if (auto* list = m->GetOccupantListNoClip(191, 79, false))
+                for (std::uintptr_t node : *list) n += (node & ~std::uintptr_t{1}) == reinterpret_cast<std::uintptr_t>(o);
+            return n;
+        };
+        auto* c = new Box(8185, 1000, 8200, 1010, 9);        // cells 191..192
+        auto* d = new Box(8193, 1000, 8200, 1010, 10);       // cell 192 only
+        c->AddRef(); d->AddRef();
+        const auto cBase = refs(c), dBase = refs(d);
+        CHECK(m->InsertOccupant(c, 0) && m->InsertOccupant(d, 0));
+        CHECK(entries(c) == 1 && entries(d) == 1);
+        CHECK(refs(c) == cBase + 1 && refs(d) == dBase + 1);
+        CHECK(m->RemoveOccupant(c, false, 0) && entries(c) == 0 && entries(d) == 1);
+        CHECK(refs(c) == cBase);
+        CHECK(m->InsertOccupant(c, 0));
+        auto* list = m->GetOccupantListNoClip(191, 79, false);
+        for (std::uintptr_t node : std::list<std::uintptr_t>(*list))
+            if ((node & ~std::uintptr_t{1}) == reinterpret_cast<std::uintptr_t>(c)) list->push_back(node);     // the duplicate an old 512 save carries
+        const std::uint16_t savedBox[4] = {191, 79, 192, 79};   // and the box it was saved with
+        c->SetOccupantManagerBBox(savedBox);
+        CHECK(entries(c) == 2);
+        CHECK(m->RemoveOccupants(static_cast<cISC4OccupantFilter*>(nullptr), true, 0));
+        CHECK(!c->IsFlagSet(1) && !d->IsFlagSet(1) && m->IsCellEmpty(191, 79));
+        CHECK(refs(c) == cBase && refs(d) == dBase);          // the grid's reference was released once each
+        c->Release(); d->Release();
+    }
+
     {   // the duplicate-removing set
         cSC4OccupantManager::InternalOccupantHashSet set;
         set.bucketCount = 17;
