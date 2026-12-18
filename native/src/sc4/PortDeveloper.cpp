@@ -111,7 +111,7 @@ cSC4Lot* cPortLot::GetLot() {
 }
 
 // @ 0x1000ccf24. The stage's capacity is read before the cached lot is refreshed; the lot state (2 =
-// occupied) suppresses growth. The capacity is compared as float: capacity * 0.96 <= trips.
+// under construction) suppresses growth. The capacity is compared as float: capacity * 0.96 <= trips.
 bool cPortLot::IsGrowthTriggered(cSC4PortDeveloper* owner) {
     if (!owner || !config_) return false;
     if (static_cast<std::uint32_t>(stage_) + 1u >= config_->StageCount()) return false;
@@ -123,8 +123,7 @@ bool cPortLot::IsGrowthTriggered(cSC4PortDeveloper* owner) {
         stage < config_->Stages().size() ? config_->Stages()[stage].capacity : 0u;
     cSC4Lot* lot = GetLot();
     if (!lot) return false;
-    const bool occupied = lot->GetState() == static_cast<std::uint8_t>(kLotStateOccupied);
-    if (occupied) return false;
+    if (lot->GetState() == static_cast<std::uint8_t>(kLotStateUnderConstruction)) return false;
     return static_cast<float>(capacity) * 0.96f <= static_cast<float>(trips);
 }
 
@@ -816,7 +815,7 @@ void cSC4PortDeveloper::doMonthlySimulation() {
         } else {
             lot->SetCondition(0);
         }
-        // states 1 (under construction), 3 (livable) and 4 (abandoned) may ask for an upgrade; only one
+        // states 1 (waiting), 3 (livable) and 4 (abandoned) may ask for an upgrade; only one
         // message per pass.
         if (stateBefore < 5 && ((0x1a >> stateBefore) & 1u) != 0 && !upgradeMessageSent &&
             port->IsGrowthTriggered(this)) {
