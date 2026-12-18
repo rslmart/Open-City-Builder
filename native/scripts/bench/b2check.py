@@ -91,6 +91,8 @@ GARBAGE = re.compile(r"landfill: garbage last month produced (-?\d+) recycled (-
 FUNDING = re.compile(r'funding (max|report): department (\w+) "([^"]*)" group \w+ funding ([0-9.]+)% -> ([0-9.]+)% max ([0-9.]+)% buildings (\d+) '
                      r"local ([0-9.]+)-([0-9.]+)% -> ([0-9.]+)-([0-9.]+)% raised (\d+)( fixed)?")
 FUNDED = re.compile(r"funding (max|report): (\d+) departments, (\d+) changed, (\d+) below their maximum")
+# bench verb taxes (NativeCity.cpp TaxesCommand): "taxes report: type 0 R$ 9.0%", or "taxes R: type 0 R$ 9.0% -> 8.0%" when it sets
+TAXES = re.compile(r"taxes (report|R|C|I|all): type (\d+) (\S+) ([0-9.]+)%(?: -> ([0-9.]+)%)?")
 DEVELOPER = {"1010": "R$", "1020": "R$$", "1030": "R$$$", "3110": "CS$", "3120": "CS$$", "3130": "CS$$$", "3320": "CO$$", "3330": "CO$$$",
              "4100": "I-agriculture", "4200": "I-dirty", "4300": "I-manufacturing", "4400": "I-high-tech"}
 
@@ -119,7 +121,7 @@ def chunk(path):
             "power": POWER.search(text), "plants": [(int(r), float(w), float(c)) for r, w, c in PLANT.findall(text)], "days": DAYS.search(text), "split": SPLIT.search(text),
             "reasons": REASONS.search(text), "developers": DEVELOPERS.search(text),
             "gave_up": "simdays gave up" in text, "garbage": (GARBAGE.findall(text) or [None])[-1], "uncollected": (UNCOLLECTED.findall(text) or [None])[-1],
-            "funding": FUNDING.findall(text), "funded": FUNDED.findall(text)}
+            "funding": FUNDING.findall(text), "funded": FUNDED.findall(text), "taxes": TAXES.findall(text)}
 
 
 def garbage_line(c):
@@ -452,6 +454,10 @@ def main() -> int:
         c = with_funding[-1]
         rows = [r for r in c["funding"] if r[0] == "report"] or c["funding"]
         print("\n".join(funding_lines(rows[-len({r[1] for r in rows}):], [f for f in c["funded"] if f[0] == rows[0][0]], c["path"])))
+    with_taxes = [c for c in chunks if any(r[0] == "report" for r in c["taxes"])]
+    if with_taxes:      # information (layout option --taxes): the tax rates, in percent, at the end of the last log that reports them
+        rows = [r for r in with_taxes[-1]["taxes"] if r[0] == "report"][-12:]
+        print("INFO  taxes (" + with_taxes[-1]["path"] + "): " + ", ".join(f"{name} {rate}%" for _, _, name, rate, _ in rows))
     caps = CAP.findall(text)
     if caps:      # information: a demand whose cap ratio is high is held down by its cap (relief: property 0x27812840 buildings)
         print(f"INFO  demandcaps: {len(caps)} demands; cap ratio > 0: " + (", ".join(f"{k} {c} (supply {float(sp):.0f}, demand {float(dm):.0f})"

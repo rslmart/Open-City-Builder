@@ -115,9 +115,20 @@ REGIONS = {"medium": ("OCB B2", 8, (0x00, 0xFF, 0x00), (2, 2)),      # config.bm
 NEIGHBOURS = {"large-n": [(2, 2, 4)] + [(x, z, 2) for x, z in ((2, 0), (4, 0), (2, 6), (4, 6), (0, 2), (0, 4), (6, 2), (6, 4))],
               "medium-n": [(3, 3, 2)] + [(x, z, 2) for x, z in ((3, 1), (3, 5), (1, 3), (5, 3))]}
 DISTRICT_OFF = {"connect": "", "relief": "", "relief_blocks": "", "demandcaps": 0, "size": "medium"}   # `district` options left out of layout.json at their defaults (the no-option file is unchanged)
-REV3 = ("funding", "utility_centre", "more_civic")   # layout revision 3's options: left out of layout.json while off (revision 2's file unchanged)
+REV3 = ("funding", "utility_centre", "more_civic", "taxes")   # layout revision 3's options: left out of layout.json while off (revision 2's file unchanged)
 GARBAGE = {"wte": 50000, "recycling": 25000}   # monthly waste-to-energy capacity 0x48ebd0b1, recycling residents 0x68ed1736 (b2exemplars garbage)
 SQUARE = {1: (0xFF, 0x00, 0x00), 2: (0x00, 0xFF, 0x00), 4: (0x00, 0x00, 0xFF)}   # red small, green medium, blue large
+
+
+def tax_lines(spec):
+    """--taxes R=8.0[,C=...,I=...] (or all=RATE): the `taxes FAMILY RATE` script lines (percent, tenths as the budget window's spinner)."""
+    lines = []
+    for part in (spec.split(",") if spec else []):
+        family, _, rate = part.partition("=")
+        if family not in ("R", "C", "I", "all") or not 0.0 <= float(rate) <= 100.0:
+            raise SystemExit(f"--taxes {spec!r}: expected R=RATE,C=RATE,I=RATE (or all=RATE), percent 0-100")
+        lines.append(f"taxes {family} {float(rate):.1f}")
+    return lines
 
 
 def region_city_at(size, x, z):
@@ -478,7 +489,8 @@ def city(outdir, ex, a, origins=None):
     for q in (q for d in ds for q in d.quarters if q.kind == "R" and q.depth == 6 and a.more_civic):
         q.civic2 = {(q.nx // 2 - 1, q.nz // 2 + 1)}     # the block south of the hospital block
     funding = a.funding == "max"
-    L += [o.format(*a.city) for o in OPEN] + ["establish"] + (["funding max"] if funding else []) + ["citystate open"]
+    taxes = tax_lines(getattr(a, "taxes", ""))      # layout revision 3: the tax rates, set after the first funding max
+    L += [o.format(*a.city) for o in OPEN] + ["establish"] + (["funding max"] if funding else []) + taxes + ["citystate open"]
 
     # ---- networks (order: drags()) -------------------------------------------------------------------------------------------
     # an avenue drag (and the closing roads) must span both lanes of every avenue it meets: one that starts or ends on
@@ -565,7 +577,7 @@ def city(outdir, ex, a, origins=None):
         L += [f"cellconn {x - 1} {z - 1} {x + 1} {z + 1}" for kind, _, x, z in stops if kind == what][:1]
     # layout revision 3: the departments again (one the first building of its kind created after establish), their funding, garbage
     garbage = ["landfill"] if funding or a.utility_centre else []
-    L += (["funding max", "funding report"] if funding else []) + garbage + [
+    L += (["funding max", "funding report"] if funding else []) + (["taxes report"] if taxes else []) + garbage + [
           "zonecapacity", "citystate built", "savecity", "wait 3000", "citystate saved", "quit"]
     os.makedirs(outdir, exist_ok=True)
     with open(os.path.join(outdir, "build.txt"), "w") as f:
@@ -579,9 +591,9 @@ def city(outdir, ex, a, origins=None):
     seam = next((d for d in ds if d.oz > zs[0]), None)
     seam_block = list(seam.quarters[0].block(CCOLS, 0)) if seam else next((list(d.quarters[0].block(CCOLS, 1)) for d in ds if d.ox > xs[0]), None)
     extra = (["triprect {} {} {} {}".format(*seam_block)] if seam_block else []) + (["demandcaps"] if a.demandcaps else [])
-    G = [o.format(*a.city) for o in OPEN] + ["citystate begin", "simspeed 2", "frames 60", "simprofile reset", f"simdays {days} {days * 2000}",
+    G = [o.format(*a.city) for o in OPEN] + taxes + ["citystate begin", "simspeed 2", "frames 60", "simprofile reset", f"simdays {days} {days * 2000}",
          "simprofile", "citystate end", "decline", "fires", "pipebursts", "modesplit end", f"lotsrect {x0} {z0} {x1} {z1}", "zonecapacity", "powerplants",
-         "budget"] + (["funding report"] if funding else []) + garbage + ["triprect {} {} {} {}".format(*q0.block(1, 1)), "freightprobe {} {} {} {}".format(*ds[0].quarters[-1].block(1, 1))] + extra + (
+         "budget"] + (["funding report"] if funding else []) + (["taxes report"] if taxes else []) + garbage + ["triprect {} {} {} {}".format(*q0.block(1, 1)), "freightprobe {} {} {} {}".format(*ds[0].quarters[-1].block(1, 1))] + extra + (
          ["triprect {} {} {} {}".format(*ds[0].quarters[-1].block(1, 1))] if sides else []) + [
          "savecity", "wait 3000", "citystate saved", "quit"]
     with open(os.path.join(outdir, "grow.txt"), "w") as f:
@@ -702,6 +714,8 @@ def main() -> int:
                    "e.g. AreaControlTower+RadioStation@D01")
     t.add_argument("--utility-centre", default="", help="W,R: W waste-to-energy plants (<= 3, instead of --wte in the band) and R recycling "
                    "centres (<= 5) in industrial blocks (2,3) and (2,4) beside the quarter's centre (layout revision 3), e.g. 3,4")
+    t.add_argument("--taxes", default="", help="R=8.0[,C=...,I=...] (or all=RATE): `taxes` lines right after the first funding max in build.txt "
+                   "and after the open in grow.txt, `taxes report` in the end reports (percent; layout revision 3; REPORT_B2 512 demand investigation)")
     t.add_argument("--demandcaps", type=int, default=1, help="0: no demandcaps line in grow.txt (a binary without the verb stops on it)")
     for d in (d, t):
         d.add_argument("--years", type=int, default=5)
