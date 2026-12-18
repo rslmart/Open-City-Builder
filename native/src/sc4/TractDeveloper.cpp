@@ -800,6 +800,51 @@ const cISC4LotConfigurationFilter* cSC4TractDeveloper::CachedFilter(int wealth, 
 // Grow / Decline / UpdatePopulation
 //==================================================================================================
 
+namespace {
+bool g_networkCellCacheEnabled = true;
+}
+
+void cSC4TractDeveloper::SetNetworkCellCacheEnabled(bool enabled) { g_networkCellCacheEnabled = enabled; }
+
+// One cell's network types as FindNetworks counts them: the network manager's cell for the mask 0xc4b (vslot 0x50) and its
+// type tests (cell vslot 0xb0). Answered from networkCells_ when this pass has asked the cell already (see NetworkCellScope).
+std::uint8_t cSC4TractDeveloper::NetworkCellAt(ITractNetworkManagerApi* network, int x, int z) {
+    const bool cached = networkCellsX_ > 0 && x >= 0 && z >= 0 && x < networkCellsX_ && z < networkCellsZ_;
+    const std::size_t index = cached ? static_cast<std::size_t>(z) * static_cast<std::size_t>(networkCellsX_) + static_cast<std::size_t>(x) : 0;
+    if (cached && networkCells_[index]) return networkCells_[index];
+    std::uint8_t bits = kNetworkCellKnown;
+    if (ITractNetworkCellApi* cell = network->GetNetworkAt(x, z, 0xc4b, 1)) {      // vslot 0x50
+        if (cell->HasNetworkType(3) || cell->HasNetworkType(0xb)) bits |= kNetworkCellStreet;   // cell vslot 0xb0
+        if (cell->HasNetworkType(0) || cell->HasNetworkType(10)) bits |= kNetworkCellRoad;
+        if (cell->HasNetworkType(6)) bits |= kNetworkCellAvenue;
+        if (cell->HasNetworkType(1)) bits |= kNetworkCellRail;
+    }
+    if (cached) networkCells_[index] = bits;
+    return bits;
+}
+
+// The span of one pass's candidate search: the cache starts empty and is dropped when the search ends, before any Build.
+class cSC4TractDeveloper::NetworkCellScope {
+public:
+    explicit NetworkCellScope(cSC4TractDeveloper& developer) : developer_(developer) {
+        if (!g_networkCellCacheEnabled || !developer.city_) return;
+        const int x = developer.city_->CellCountX();
+        const int z = developer.city_->CellCountZ();
+        if (x <= 0 || z <= 0) return;
+        developer.networkCells_.assign(static_cast<std::size_t>(x) * static_cast<std::size_t>(z), 0);
+        developer.networkCellsX_ = x;
+        developer.networkCellsZ_ = z;
+    }
+    ~NetworkCellScope() {
+        developer_.networkCellsX_ = 0;
+        developer_.networkCellsZ_ = 0;
+    }
+    NetworkCellScope(const NetworkCellScope&) = delete;
+    NetworkCellScope& operator=(const NetworkCellScope&) = delete;
+private:
+    cSC4TractDeveloper& developer_;
+};
+
 int cSC4TractDeveloper::Grow(const GrowthProfile& profile, std::list<int>& outcomes, bool& declined) {
     IGrowthDeveloperApi* developer = profile.developer;
     if (!developer || !g_host || !buildingDevelopment_) {
@@ -876,9 +921,12 @@ int cSC4TractDeveloper::Grow(const GrowthProfile& profile, std::list<int>& outco
             break;
         }
         if (ListPossibleLotConfigurations() == kTractOutcomeSuccess) {
-            outcome = std::max(outcome, ListCandidateLots_Existing());
-            outcome = std::max(outcome, ListCandidateLots_Aggregation());
-            if (purpose != 5) outcome = std::max(outcome, ListCandidateLots_Subdivision());
+            {
+                NetworkCellScope networkCells(*this);                  // port speed-up: see NetworkCellAt
+                outcome = std::max(outcome, ListCandidateLots_Existing());
+                outcome = std::max(outcome, ListCandidateLots_Aggregation());
+                if (purpose != 5) outcome = std::max(outcome, ListCandidateLots_Subdivision());
+            }
             if (candidates_.empty()) {
                 if (outcome == kTractOutcomeSuccess) outcome = kTractOutcomeNoCandidates;
                 outcomes.push_back(outcome);
@@ -1304,25 +1352,25 @@ void cSC4TractDeveloper::FindNetworks(CandidateLot* candidate) {   // @ 0x10013a
         rect[2] = candidate->rectX1;
         rect[3] = candidate->rectZ1;
     }
-    auto count = [candidate](ITractNetworkCellApi* cell, std::size_t edge) {
-        if (!cell) return;
-        if (cell->HasNetworkType(3) || cell->HasNetworkType(0xb)) ++candidate->streets[edge];   // cell vslot 0xb0
-        if (cell->HasNetworkType(0) || cell->HasNetworkType(10)) ++candidate->roads[edge];
-        if (cell->HasNetworkType(6)) ++candidate->avenues[edge];
-        if (cell->HasNetworkType(1)) ++candidate->rails[edge];
+    auto count = [this, network, candidate](int x, int z, std::size_t edge) {
+        const std::uint8_t cell = NetworkCellAt(network, x, z);
+        if (cell & kNetworkCellStreet) ++candidate->streets[edge];
+        if (cell & kNetworkCellRoad) ++candidate->roads[edge];
+        if (cell & kNetworkCellAvenue) ++candidate->avenues[edge];
+        if (cell & kNetworkCellRail) ++candidate->rails[edge];
     };
     if (!network) return;
     if (rect[1] > 0) {
-        for (int x = rect[0]; x <= rect[2]; ++x) count(network->GetNetworkAt(x, rect[1] - 1, 0xc4b, 1), 0);   // vslot 0x50
+        for (int x = rect[0]; x <= rect[2]; ++x) count(x, rect[1] - 1, 0);
     }
     if (rect[2] < city_->CellCountX() - 1) {                                       // city vslot 0x2e8
-        for (int z = rect[1]; z <= rect[3]; ++z) count(network->GetNetworkAt(rect[2] + 1, z, 0xc4b, 1), 1);
+        for (int z = rect[1]; z <= rect[3]; ++z) count(rect[2] + 1, z, 1);
     }
     if (rect[3] < city_->CellCountZ() - 1) {                                       // city vslot 0x2f0
-        for (int x = rect[0]; x <= rect[2]; ++x) count(network->GetNetworkAt(x, rect[3] + 1, 0xc4b, 1), 2);
+        for (int x = rect[0]; x <= rect[2]; ++x) count(x, rect[3] + 1, 2);
     }
     if (rect[0] > 0) {
-        for (int z = rect[1]; z <= rect[3]; ++z) count(network->GetNetworkAt(rect[0] - 1, z, 0xc4b, 1), 3);
+        for (int z = rect[1]; z <= rect[3]; ++z) count(rect[0] - 1, z, 3);
     }
 }
 
