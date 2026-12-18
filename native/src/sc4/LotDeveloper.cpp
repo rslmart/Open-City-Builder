@@ -1409,10 +1409,10 @@ void cSC4LotDeveloper::DoLotStateChanged(const cSC4Lot& snapshot, std::uint32_t 
     snapshot.GetSize(snapshotX, snapshotZ);
     if (sizeX != snapshotX || sizeZ != snapshotZ) return;
     if (built) SetNormalLotBaseTexture(lot, configuration);                         // vslot 0xb0 (lot, configuration, 1)
-    if (built) AddNetworkConnectionNodes(lot, configuration);
-    if (finished) {
+    if (finished) {                                                                 // 2 -> 3 only: a 3 <-> 4 change adds no second set
         AddLotProps(lot, configuration);
         AddLotFlora(lot, configuration);
+        AddNetworkConnectionNodes(lot, configuration);
     }
 }
 
