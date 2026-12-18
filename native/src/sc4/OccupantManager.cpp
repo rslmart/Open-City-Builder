@@ -243,6 +243,10 @@ bool cSC4OccupantManager::IsCellEmpty(int x, int z) const {
 }
 
 void cSC4OccupantManager::EraseFromCell(int x, int z, cISC4Occupant* occupant) {
+    // InsertOccupant files through CellAtClamped, so erase from the same clamped cell (boxes saved with cell 192
+    // by a 512 city sit in cell 191)
+    x = ClampCell(x);
+    z = ClampCell(z);
     Cell* cell = CellAt(x, z);
     if (!cell) return;
     for (auto it = cell->begin(); it != cell->end(); ++it) {
@@ -264,13 +268,16 @@ void cSC4OccupantManager::ComputeCells(cISC4Occupant* occupant, std::uint8_t cel
     occupant->GetBoundingBox(lo, hi);
     if (1.0f < hi[0] - lo[0]) { lo[0] = lo[0] + 0.1f; hi[0] = hi[0] + -0.1f; }
     if (1.0f < hi[2] - lo[2]) { lo[2] = lo[2] + 0.1f; hi[2] = hi[2] + -0.1f; }
+    // The cells are clamped to the grid here. The original never needs it (its largest city leaves a 64-cell margin),
+    // but a 512 city reaches cell 192 on its east and south edges, one past the 192-cell grid; the port's insert
+    // clamps while the box would still span 191..192, which filed the occupant twice in cell 191.
     int x, z;
     PositionToWorldCell(lo[0], lo[2], x, z);
-    cells[0] = static_cast<std::uint8_t>(x);
-    cells[1] = static_cast<std::uint8_t>(z);
+    cells[0] = static_cast<std::uint8_t>(ClampCell(x));
+    cells[1] = static_cast<std::uint8_t>(ClampCell(z));
     PositionToWorldCell(hi[0], hi[2], x, z);
-    cells[2] = static_cast<std::uint8_t>(x);
-    cells[3] = static_cast<std::uint8_t>(z);
+    cells[2] = static_cast<std::uint8_t>(ClampCell(x));
+    cells[3] = static_cast<std::uint8_t>(ClampCell(z));
 }
 
 static std::uintptr_t Tagged(cISC4Occupant* o, const std::uint8_t c[4]) {
@@ -357,6 +364,7 @@ bool cSC4OccupantManager::RemoveOccupants(cISC4OccupantFilter* filter, bool shut
     std::vector<cISC4Occupant*> removed;
     {
         std::lock_guard<std::recursive_mutex> lock(mutex_);
+        std::unordered_set<cISC4Occupant*> taken;     // a duplicated entry (an old save) must release the grid's reference once
         for (int x = 0; x < static_cast<int>(grid_.size()); ++x) {
             for (int z = 0; z < kWorldCells; ++z) {
                 Cell* cell = grid_[x][z];
@@ -368,6 +376,7 @@ bool cSC4OccupantManager::RemoveOccupants(cISC4OccupantFilter* filter, bool shut
                 }
                 for (cISC4Occupant* o : matches) {
                     std::uint8_t cells[4];
+                    if (!taken.insert(o).second) continue;
                     if (o->AsPropertyHolder() && o->GetOccupantManagerBBox(cells)) {
                         for (int cx = cells[0]; cx <= cells[2]; ++cx)
                             for (int cz = cells[1]; cz <= cells[3]; ++cz) EraseFromCell(cx, cz, o);
