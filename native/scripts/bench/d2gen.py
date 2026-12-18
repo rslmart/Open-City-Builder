@@ -209,7 +209,7 @@ def probe(out, ex, city):
          f"netline {B.AVENUE} 70 100 110 100", f"netline {RAIL} 90 90 90 110   # rail across an avenue",
          f"netline {B.STREET} 70 80 110 80", f"netline {LIGHT} 80 74 80 86   # light rail across a street",
          "netcells 28 98 32 102", "netcells 88 98 92 102", "netcells 78 78 82 82",
-         "# --- the edge connection: rail to the east edge, one cell short of the margin ---", f"netline {RAIL} 104 44 127 44", "netcells 124 42 127 46", "neighbors",
+         "# --- the edge connection: rail from open land to the east edge cell (the neighbour connection) ---", f"netline {RAIL} 104 44 127 44", "netcells 124 42 127 46", "neighbors",
          "# --- stations: the fits the tool accepts (-2 lists every cell and facing), then one of each placed ---"]
     for kind, rect in (("passenger", (45, 14, 55, 26)), ("passenger", (12, 4, 20, 14)), ("freight", (8, 66, 20, 74)), ("light", (74, 6, 86, 14)),
                        ("monorail", (74, 46, 86, 54))):
