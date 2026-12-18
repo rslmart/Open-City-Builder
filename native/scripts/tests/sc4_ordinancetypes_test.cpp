@@ -32,10 +32,10 @@ public:
         if (it == totals.end()) return false;
         v = it->second; return true;
     }
-    bool LandfillCapacity(std::uint32_t& t, std::uint32_t& u) override { t = 100; u = used; return true; }
+    bool LandfillUsage(std::uint32_t& g, std::uint32_t& c) override { g = 100; c = used; return true; }
     int PowerPlantsOfType(int type) override { return type == 3 ? plants : 0; }
     int PoliceStationCount() override { return police; }
-    float PollutionAtLevel() override { return pollution; }
+    float RecyclingCenterEffect() override { return pollution; }
     bool gamblingMod = false;
     std::map<std::uint32_t, float> residents;
     bool GamblingIncomeFromPopulation() override { return gamblingMod; }

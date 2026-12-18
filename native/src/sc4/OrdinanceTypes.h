@@ -18,10 +18,10 @@ public:
     virtual bool BudgetLineItem(std::uint32_t dept, std::uint32_t item, std::int64_t& value) = 0;
     // Budget department `dept` total (dept vslot 0x78). Returns false when the department does not exist.
     virtual bool BudgetDepartmentTotal(std::uint32_t dept, std::int64_t& value) = 0;
-    virtual bool LandfillCapacity(std::uint32_t& total, std::uint32_t& used) = 0;  // landfill developer vslot 0x50
+    virtual bool LandfillUsage(std::uint32_t& garbage, std::uint32_t& capacity) = 0;  // landfill developer vslot 0x50 (GetLandfillUsage: garbage held, total capacity)
     virtual int PowerPlantsOfType(int type) = 0;                                    // power sim vslot 0xc0
     virtual int PoliceStationCount() = 0;                                           // police sim vslot 0xc0
-    virtual float PollutionAtLevel() = 0;                                           // pollution sim vslot 0x108 (fraction)
+    virtual float RecyclingCenterEffect() = 0;                                      // pollution sim vslot 0x108 GetRecyclingCenterEffect (fraction)
     // native: the "Gambling Income Grows with the City" built-in mod, and the residents it counts (the demand simulator's city
     // supply of a node: 0x1011 R$, 0x1021 R$$, 0x1031 R$$$)
     virtual bool GamblingIncomeFromPopulation() { return false; }
