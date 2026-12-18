@@ -1298,7 +1298,11 @@ bool cSC4TrafficSimulator::NextScanCell(int& x, int& z) { return scan_.Next(x, z
 
 bool cSC4TrafficSimulator::WorkOnSimCycle(const cSC4LimitTimer& timer) {
     UpdateIntersectionData();
-    int units = unitsPerSlice_;
+    // native (hugegrowth mod): a slice is k x unitsPerSlice_, as the city has k times a large city's sources, so a cycle takes
+    // as many days. The confirm and search work budgets are units x kConfirmWorkPerUnit and units x kSearchWorkPerUnit (below), so
+    // they scale with k too: the cycle runs k times the searches a day (cheap ones: k x 663). A wide city's search slice still
+    // yields to the 4 ms timer (SplitSearchSlices); a confirm slice does not. k = 1 is the original.
+    int units = unitsPerSlice_ * int(host_->GrowthScale());
     bool finished = true;
     platform::SimProfileScope profile("traffic state ");
     if (profile.On()) profile.Suffix(std::to_string(cycleState_));

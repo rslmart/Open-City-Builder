@@ -259,6 +259,9 @@ public:
     // object); null = the host does not hand it out, and the switch is left out of the record.
     virtual cIGZUnknown* BuildingObject(void* building) { (void)building; return nullptr; }
     virtual int DayOfMonth() { return 0; }                                                         // simulator GetSimDate
+    // native: the "Huge Cities Run at Large-City Pace" mod's scale k (the building development simulator's, latched when the
+    // city opened); 1 = the original
+    virtual std::uint32_t GrowthScale() { return 1; }
     virtual std::uint32_t SimDateNumber() { return 0; }
     // Every lot in the lot manager's list order (slot 15), as views the simulator owns.
     virtual void AllLots(std::vector<std::unique_ptr<ITrafficLot>>& out) { (void)out; }

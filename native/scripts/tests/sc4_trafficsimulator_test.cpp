@@ -131,6 +131,8 @@ struct Host : ITrafficHost {
     void RecordHistory(std::uint32_t id, std::uint32_t value) override { history[id] = value; }
     int cellsX = 0, cellsZ = 0;
     void CityCellCount(int& x, int& z) override { x = cellsX; z = cellsZ; }
+    std::uint32_t growthScale = 1;   // the hugegrowth mod's k
+    std::uint32_t GrowthScale() override { return growthScale; }
     std::uint32_t simDate = 0;
     std::uint32_t SimDateNumber() override { return simDate; }
     std::map<std::uint32_t, int> messages;
@@ -1918,6 +1920,31 @@ int main() {
             const std::vector<std::uint32_t> perDay = floodDays(0, 2031, 6, 3, nodes);
             CHECK(nodes > 150 && nodes < 210);
             CHECK(perDay.size() >= 10 && perDay.size() <= 13);
+        }
+        {   // native (hugegrowth mod): with k = 4 the search slice's work budget is x 4 (there is no 64-search floor now), so the
+            // same cheap searches run 2,654 a call (k = 1: 664, above) and 3,000 sources take 2 days
+            gridCity.cells = 8;
+            Host kh;
+            kh.cellsX = kh.cellsZ = 8;
+            kh.growthScale = 4;
+            cSC4TrafficSimulator scaled(&kh, &random);
+            CHECK(scaled.Init());
+            std::vector<FakeLot> lots(3000);
+            for (FakeLot& lot : lots) {
+                cSC4TripData trip;
+                trip.kind = 0;
+                trip.count = 1;
+                lot.rect = {2, 2, 2, 2};
+                lot.trips.push_back(trip);
+                kh.listed.push_back(&lot);
+            }
+            int most = 0;
+            const int days = searchDays(scaled, most);
+            int failed = 0;
+            for (FakeLot& lot : lots) failed += lot.trips.front().kind == 5;
+            CHECK(failed == 3000);
+            CHECK(most == 2654);
+            CHECK(days == 2);
         }
         sc4::SetSimGridCity(nullptr);
         clock.on = wasOn;
