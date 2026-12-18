@@ -60,7 +60,9 @@ public:
     IConstructionResources* constructionResources = nullptr;   // what Init gets as its new construction node
     IConstructionResources* CreateConstructionResources() override { return constructionResources; }
     std::uint32_t RandomBelow(std::uint32_t) override { return 0; }
-    std::uint64_t BeginGrowSlice() override { return 0; }
+    std::uint32_t scale = 1, sliceScale = 0;   // the hugegrowth scale GrowthScale hands Init; what Grow asked BeginGrowSlice for
+    std::uint32_t GrowthScale() override { return scale; }
+    std::uint64_t BeginGrowSlice(std::uint32_t k) override { sliceScale = k; return 0; }
     bool GrowSliceExpired(std::uint64_t) override { return false; }
     cSC4SimGrid<std::uint8_t>* CreateByteGrid() override {
         auto* grid = new cSC4SimGrid<std::uint8_t>();
@@ -721,6 +723,71 @@ int main() {
         growth->Shutdown();
         growth->SetPlacementServices(nullptr);
         host.tract = nullptr;
+        growth->Release();
+    }
+    // ---- native: the hugegrowth mod's scale (HugeGrowthScale)
+    CHECK(HugeGrowthScale(true, 256, 256) == 1 && HugeGrowthScale(true, 128, 128) == 1 && HugeGrowthScale(true, 512, 512) == 4 &&
+          HugeGrowthScale(true, 1024, 1024) == 16 && HugeGrowthScale(true, 512, 256) == 2 && HugeGrowthScale(false, 1024, 1024) == 1);
+    // ---- native: Grow runs k passes in one slice of 3 ms x k: 12 developers, each drawn at most k times a day
+    for (const std::uint32_t k : {1u, 4u}) {
+        struct CountingTract final : ITractDeveloperRef {
+            std::map<IGrowthDeveloperRef*, int> drawn;
+            int ExecuteOutcome(const TractOutcome&) override { return 0; }
+            int Grow(IGrowthDeveloperRef* developer, int, int, std::uint8_t) override { ++drawn[developer]; return 0; }
+        } counting;
+        auto* growth = new cSC4BuildingDevelopmentSimulator();
+        growth->AddRef();
+        FakeServices services;
+        growth->SetPlacementServices(&services);
+        host.tract = &counting;
+        host.scale = k;
+        CHECK(growth->Init() && growth->GrowthScale() == k);
+        GrowingDeveloper developers[12];
+        for (int i = 0; i < 12; ++i) {
+            developers[i].type = 0x1010 + static_cast<std::uint32_t>(i);
+            growth->SetDeveloperForTest(developers[i].type, &developers[i]);
+        }
+        growth->Grow();
+        int attempts = 0;
+        bool atMostK = counting.drawn.size() == 12;
+        for (const auto& entry : counting.drawn) {
+            attempts += entry.second;
+            atMostK = atMostK && entry.second <= static_cast<int>(k);
+        }
+        CHECK(attempts == static_cast<int>(12 * k) && atMostK && host.sliceScale == k);
+        for (auto& developer : developers) growth->SetDeveloperForTest(developer.type, nullptr);
+        growth->Shutdown();
+        growth->SetPlacementServices(nullptr);
+        host.tract = nullptr;
+        host.scale = 1;
+        growth->Release();
+    }
+    // ---- native: the construction-resource bounds x k (8,192 / 20,480 shipped), and the 16-bit getters hold at 65,535
+    {
+        auto* growth = new cSC4BuildingDevelopmentSimulator();
+        growth->AddRef();
+        Resources resources;
+        growth->SetConstructionResources(&resources);
+        auto* tunables = new cSCPropertyHolder();
+        tunables->AddRef();
+        cSCPropertyHelp::SetPropertyValue(tunables, 0x47e2c380, std::vector<std::uint32_t>{8192, 20480});
+        host.exemplars[0xe8da7677] = tunables;
+        host.scale = 4;
+        CHECK(growth->Init());
+        host.channels = {{0x1001, 1e7f}};
+        cRZMessage2Standard month;
+        month.SetType(0x66956816);
+        growth->DoMessage(&month);
+        CHECK(resources.total == 81920.0f && growth->GetTotalConstructionResources() == 0xffff &&
+              growth->GetFreeConstructionResources() == 0xffff);
+        resources.used = 20000;                                           // 61,920 free: below 16 bits again
+        CHECK(growth->GetFreeConstructionResources() == 61920);
+        growth->Shutdown();
+        growth->SetConstructionResources(nullptr);
+        host.exemplars.erase(0xe8da7677);
+        host.channels.clear();
+        host.scale = 1;
+        tunables->Release();
         growth->Release();
     }
     // ---- DoTerrainChanged (i386 0x000f77e8): lots whose ground left them are demolished, the others refitted

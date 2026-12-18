@@ -443,7 +443,12 @@ public:
     IBuildingPlacementServices* PlacementServices() override { return &g_placement; }
     ITractDeveloperRef* TractDeveloper() override { return &g_tract; }
     std::uint32_t RandomBelow(std::uint32_t range) override { static cRZRandom random(platform::LaunchSeed(0x0c09c0b8u, 0x5eedu)); return range ? random.RandomUint32Uniform(range) : 0; }   // 0x100155fee
-    std::uint64_t BeginGrowSlice() override { return NowMicros() + 3000; }      // cSC4DynamicLimitTimer: 3 ms
+    std::uint64_t BeginGrowSlice(std::uint32_t scale) override { return NowMicros() + 3000ull * scale; }   // cSC4DynamicLimitTimer: 3 ms (x k)
+    // the hugegrowth mod's k, from this city's size; the simulator takes it at Init, as the city opens
+    std::uint32_t GrowthScale() override {
+        int x = 0, z = 0;
+        return CityCellCounts(x, z) ? HugeGrowthScale(BuiltinModOn("hugegrowth"), x, z) : 1;
+    }
     bool GrowSliceExpired(std::uint64_t slice) override { return NowMicros() >= slice; }
     cSC4SimGrid<std::uint8_t>* CreateByteGrid() override {
         auto* grid = new cSC4SimGrid<std::uint8_t>();

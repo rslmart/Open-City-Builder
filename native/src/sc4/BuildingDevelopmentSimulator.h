@@ -63,6 +63,15 @@ enum DeveloperTypeValue : std::uint32_t {
     kDevIndustrialHighTech = 0x4400,
 };
 
+// native ("Huge Cities Run at Large-City Pace", built-in mod hugegrowth): how many times a large city's daily development a
+// city gets, so that it develops per unit of area like a 256 city: its cells / 65,536 with the mod on (512: 4, 1024: 16,
+// 512x256: 2), else 1; never below 1, so cities of 256 cells and less keep the original.
+inline std::uint32_t HugeGrowthScale(bool modOn, int cellsX, int cellsZ) {
+    if (!modOn || cellsX <= 0 || cellsZ <= 0) return 1;
+    const std::uint64_t scale = std::uint64_t(cellsX) * std::uint64_t(cellsZ) / 65536u;
+    return scale < 1 ? 1u : static_cast<std::uint32_t>(scale);
+}
+
 class IConstructionResources {
 public:
     virtual ~IConstructionResources() = default;
@@ -121,8 +130,11 @@ public:
     virtual float DemandChannelSupply(std::uint32_t type) { (void)type; return 0.0f; }
     virtual ITractDeveloperRef* TractDeveloper() { return nullptr; }       // SL::spTractDeveloper (+0xd0)
     virtual std::uint32_t RandomBelow(std::uint32_t range) { (void)range; return 0; }   // sRandom.RandomUint32UniformBelow
-    virtual std::uint64_t BeginGrowSlice() { return 0; }                  // cSC4DynamicLimitTimer(3 ms)
+    // cSC4DynamicLimitTimer(3 ms); native: 3 ms x `scale` (HugeGrowthScale), one deadline for the day's passes
+    virtual std::uint64_t BeginGrowSlice(std::uint32_t scale) { (void)scale; return 0; }
     virtual bool GrowSliceExpired(std::uint64_t slice) { (void)slice; return true; }
+    // native: the "Huge Cities Run at Large-City Pace" mod's growth scale for this city (HugeGrowthScale); 1 = the original
+    virtual std::uint32_t GrowthScale() { return 1; }
     // ---- DoBuildingChanged (i386 0x000f99ca) and the building map (+0x48 on i386)
     // new cSC4SimGrid<uint8_t> (one reference) + Init; null = no grid
     virtual cSC4SimGrid<std::uint8_t>* CreateByteGrid() { return nullptr; }
@@ -343,6 +355,7 @@ public:
     void ReadSimulatorTunableValues();                                      // @ 0x10014d71e
     static void InitDynamicDataFromExemplar(const cGZPersistResourceKey& key, void* context);   // @ 0x10014d666
     void Grow();                                                            // @ 0x10014fb24
+    bool GrowPass(std::uint64_t slice);                                     // native: one of Grow's k passes
     void PlanDecline();                                                     // @ 0x10015060c (Mac i386 0x000f8f2a)
     int GrowthStage() const { return stage_; }
 
@@ -409,6 +422,7 @@ public:
     IGrowthDeveloperRef* GetDeveloper(std::uint32_t developerType) const;                       // @ 0x10015359a (vslot 0x108)
     IGrowthDeveloperRef* GetDeveloper(std::uint32_t purpose, std::int32_t wealth) const;        // @ 0x100153572 (vslot 0x100)
     const std::map<std::uint32_t, IGrowthDeveloperRef*>& GetDevelopers() const { return developers_; }   // +0xb8
+    std::uint32_t GrowthScale() const { return growthScale_; }
     void SetDeveloperForTest(std::uint32_t type, IGrowthDeveloperRef* developer) {
         if (developer) developers_[type] = developer; else developers_.erase(type);
     }
@@ -496,6 +510,7 @@ private:
     std::uint32_t minResources_ = 100, maxResources_ = 2000;                    // +0x19c, +0x1a0
     float resourcesPerDemand_ = 0.5f;                                           // +0x1a4
     std::uint32_t developerWeightBonus_ = 10;                                   // +0x1a8
+    std::uint32_t growthScale_ = 1;     // native: the host's GrowthScale, taken by Init and kept until the next city
     std::list<cIGZUnknown*> civicOccupants_;                                    // +0x88 (families 0x150a / 0x150b; one reference each)
     bool messageTargetRegistered_ = false;
 };

@@ -406,11 +406,14 @@ std::uint16_t cSC4BuildingDevelopmentSimulator::GetFreeConstructionResources() c
     if (!resources_) return 0;
     const float free = resources_->Total() - resources_->Used();
     const std::int32_t value = static_cast<std::int32_t>(free);
-    return static_cast<std::uint16_t>(value < 0 ? 0 : value);
+    // native: held at 65,535 (the original's movzx wraps; only the hugegrowth mod's scaled bounds reach past 16 bits)
+    return static_cast<std::uint16_t>(value < 0 ? 0 : value > 0xffff ? 0xffff : value);
 }
 
 std::uint16_t cSC4BuildingDevelopmentSimulator::GetTotalConstructionResources() const {
-    return resources_ ? static_cast<std::uint16_t>(static_cast<std::int32_t>(resources_->Total())) : 0;
+    if (!resources_) return 0;
+    const std::int32_t value = static_cast<std::int32_t>(resources_->Total());
+    return static_cast<std::uint16_t>(value > 0xffff ? 0xffff : value);   // native: held at 65,535, as the free resources
 }
 
 bool cSC4BuildingDevelopmentSimulator::ClaimConstructionResources(std::uint16_t amount) {
@@ -480,6 +483,7 @@ bool cSC4BuildingDevelopmentSimulator::Init() {
     // every exemplar of type 0x6534284a whose ExemplarType (0x10) is 4 (a simulator) that names a developer type makes a developer
     if (g_host) g_host->ForEachExemplarKey([this](const cGZPersistResourceKey& key) { InitDynamicDataFromExemplar(key, this); });
     ReadSimulatorTunableValues();
+    growthScale_ = g_host ? g_host->GrowthScale() : 1;   // native: the hugegrowth mod's scale, kept until the next city
     // a new city starts every developer's highest stage at 0 (0x0069D240 step 4); a loaded one keeps its record's map
     if (!loadedFromSave_)
         for (const auto& entry : developers_) stagesReached_[entry.first] = 0;
@@ -768,12 +772,22 @@ void cSC4BuildingDevelopmentSimulator::DoIdle() {
 // developer (vslot 0x28); a build records the day. When every tract of the list is marked, the marks of that developer are
 // cleared and the list starts over. The drawn developer leaves the candidates whatever happens. Kept: a pass where no developer
 // has demand above 5 only ends when the slice expires (the original spins on its candidate map); the port stops at once.
+// native (hugegrowth mod): the day runs growthScale_ (k) such passes one after another, each as the original's, within one
+// slice of 3 ms x k; with k = 1 it is the original pass, clock reads and random draws included.
 void cSC4BuildingDevelopmentSimulator::Grow() {
     if (!g_host) return;
+    const std::uint64_t slice = g_host->BeginGrowSlice(growthScale_);
+    for (std::uint32_t pass = 0; pass < growthScale_; ++pass) {
+        if (!GrowPass(slice)) return;
+    }
+}
+
+// One pass of Grow (0x10014fb24 from its candidate map on); false = the slice expired.
+bool cSC4BuildingDevelopmentSimulator::GrowPass(std::uint64_t slice) {
     std::map<std::uint32_t, IGrowthDeveloperRef*> candidates;
     for (const auto& entry : developers_) if (entry.second) candidates.emplace(entry.first, entry.second);
-    const std::uint64_t slice = g_host->BeginGrowSlice();
-    while (!candidates.empty() && !g_host->GrowSliceExpired(slice)) {
+    while (!candidates.empty()) {
+        if (g_host->GrowSliceExpired(slice)) return false;
         std::uint32_t total = 0;
         for (const auto& entry : candidates) {
             const int demand = static_cast<int>(entry.second->ActiveDemand());              // vslot 0x90 -> 0x60
@@ -807,6 +821,7 @@ void cSC4BuildingDevelopmentSimulator::Grow() {
             break;
         }
     }
+    return true;
 }
 
 // 0x10014edcc: grow (the planned mode would execute its plan instead), then the decline plan.
@@ -821,8 +836,10 @@ void cSC4BuildingDevelopmentSimulator::DoMonthlySimulation() {
     if (stage_ != 0) return;
     const float demand = g_host ? g_host->DemandChannelSupply(0x1001) + g_host->DemandChannelSupply(0x3001) + g_host->DemandChannelSupply(0x4001) : 0.0f;
     std::uint32_t total = static_cast<std::uint32_t>(demand * resourcesPerDemand_);
-    if (total < minResources_) total = minResources_;
-    if (maxResources_ < total) total = maxResources_;
+    // native (hugegrowth mod): both bounds x k, as the city's area; k = 1 is the original
+    const std::uint32_t minimum = minResources_ * growthScale_, maximum = maxResources_ * growthScale_;
+    if (total < minimum) total = minimum;
+    if (maximum < total) total = maximum;
     if (resources_) resources_->SetTotal(static_cast<float>(static_cast<int>(total)));   // vslot 0x90
     for (auto& entry : developers_) if (entry.second) entry.second->StartMapUpdate();   // vslot 0xd8
     stage_ = 1;

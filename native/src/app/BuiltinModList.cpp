@@ -285,6 +285,11 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "of 16 by 16 pixels in a region's config.bmp. Experimental: saving such a city is not available yet, so it "
          "is lost when it is closed, and nothing in the game makes one yet.",
          kCity, {}, {}, "hugecities", true},
+        {"hugegrowth", "Huge Cities Run at Large-City Pace",
+         "With 512x512 Cities on, 512 and 1024 cities develop as fast for their land as a large city does: each day "
+         "their developers try four (512) or sixteen (1024) times as many lots, with as much more time and construction "
+         "for it. Cities up to 256 cells grow as before. Takes effect when a city is opened.",
+         kCity, {}, {}, "hugecities", true},
         {"industryjobs", "Industry Jobs Multiplier",
          "Industrial buildings offer more jobs, and use power and water and pay taxes in proportion, so an industrial city "
          "balances as before (Jobs Doubler by Bones1, x2). Bulldoze and rebuild existing industry to use it.",
@@ -380,7 +385,7 @@ int ModSlot(const std::string& key) {
                                         "nodemolitionanim", "noplopsmoke", "quietcrews", "gamblingincome",
                                         "nopower", "nowater", "unlimitedmoney", "mayorterraform", "allrewards",
                                         "camdemand", "cambudget", "campolice", "camresidential", "camutilities", "camplaystyle",
-                                        "fastcheetah", "giantcities", "smoothframes", "moderncamera"};
+                                        "fastcheetah", "giantcities", "smoothframes", "moderncamera", "hugegrowth"};
     for (int i = 0; i < static_cast<int>(std::size(slots)); ++i)
         if (key == slots[i]) return i;
     return -1;
