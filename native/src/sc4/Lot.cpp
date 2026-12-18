@@ -299,7 +299,7 @@ void cSC4Lot::SetState(std::uint32_t state, std::uint32_t wealthArg, std::uint8_
     ILotHost* host = g_lotHost;
     if (host) lastStateChange_ = static_cast<std::uint32_t>(host->SimulatorDay());
 
-    if (old == kLotStateOccupied && buildingType_ != 0 && host) {
+    if (old == kLotStateUnderConstruction && buildingType_ != 0 && host) {
         const LotBuildingProfile* profile = host->BuildingProfile(buildingType_);
         if (profile && profile->purpose != 0) {
             host->OnDeveloperLotAbandoned(static_cast<std::uint16_t>(profile->capacity));
@@ -311,7 +311,7 @@ void cSC4Lot::SetState(std::uint32_t state, std::uint32_t wealthArg, std::uint8_
     }
     if (state_ == kLotStateAbandoned) {
         vacateReason_ = vacateReason;
-    } else if (state_ == kLotStateOccupied) {
+    } else if (state_ == kLotStateUnderConstruction) {
         const std::uint32_t type = GetBuildingType(true);
         const LotBuildingProfile* profile = type && host ? host->BuildingProfile(type) : nullptr;
         if (profile) {
