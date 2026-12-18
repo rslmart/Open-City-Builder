@@ -17,7 +17,8 @@ public:
     sc4::cSC4SimGrid<std::uint8_t>* Get() const { return grid_; }
 
     // Init's grid: the city's cells (tract size 1), instance 0x49d5bc86 (Windows 0x006f03b0 / Mac 0x00184be4: grid slot 0x18),
-    // zeroed. Kept when there is one already (the file brought it).
+    // zeroed. Kept when there is one already (the file brought it). A file that carries a null reference gets one too: an OCB
+    // tolerance, since the original would keep the null and crash at its first powered-state change.
     void Ensure(int cityCellsX) {
         if (grid_ || cityCellsX <= 0) return;
         grid_ = new sc4::cSC4SimGrid<std::uint8_t>();
