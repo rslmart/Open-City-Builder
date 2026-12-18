@@ -14,7 +14,8 @@ Extends lots.py (same folder, or $OCB_BENCH): its DBPF / QFS / exemplar parsing,
   consumption  every building that consumes: building -> [power 0x27812854, water 0xc8ed2d84] (the demand of a lot list)
   transit    bus stop and subway station lots (occupant groups 0x1301 / 0x1302); parks: park-effect buildings (0x27812850)
   rewards    reward buildings (group 0x150B) with demand-cap relief (0x27812840: pairs of demand id, amount; ids 0x1810 R$,
-             0x1820 R$$, 0x1830 R$$$, DemandSimulator.cpp), their park effect and plopped lot
+             0x1820 R$$, 0x1830 R$$$, DemandSimulator.cpp), their park effect, plopped lot and exclusion id (0xea2e078b: the
+             original allows one such building per city; the `placelot` verb does not enforce it, so a list may repeat one)
   plop       every lot id with no growable zone type (1-9): plopped, reward and military lots alike (the mods/cheat
              check's whitelist; Russell 2026-12-17: every building allowed, everything unlocked; R/C/I still only grow)
   histogram  growable lot sizes [frontage, depth] per zone kind and growth stage, with the share of the top stage that
@@ -37,6 +38,7 @@ P_LOT_SIZE, P_ZONES, P_STAGE = 0x88EDC790, 0x88EDC793, 0x27812837
 P_OBJ0, P_OBJ1 = 0x88EDC900, 0x88EDCDFF
 RADIUS = {"police": 0x48D71ED2, "fire": 0x08F55DC2, "school": 0x691B42B3, "health": 0x091B42A2}
 P_POWER, P_WATER, P_PARK, P_CAP_RELIEF = 0x27812852, 0x88ED3303, 0x27812850, 0x27812840
+P_EXCLUSION = 0xEA2E078B      # civic exclusion id (NativePlaceLot.cpp kCivicPropertyExclusionId): a building that already stands greys out the menu entry (one per city)
 P_USES_POWER, P_USES_WATER, P_POLLUTION, P_POLLUTION_RADII, P_WEAR_RATE, P_WEAR_FAIL = 0x27812854, 0xC8ED2D84, 0x27812851, 0x68EE9764, 0xEA1CF220, 0xEA1CF222
 P_SCHOOL_CAPACITY, P_HOSPITAL_CAPACITY, P_WTE, P_RECYCLING, P_RECYCLING_MAX, P_AGE_CURVE = 0x8922041B, 0x69220415, 0x48EBD0B1, 0x68ED1736, 0x88ED1059, 0x8A1E07EE
 G_REWARD, G_POLICE, G_FIRE, G_ELEMENTARY, G_HIGH, G_HEALTH, G_BUS, G_SUBWAY, G_PARK = (
@@ -125,7 +127,8 @@ def main() -> int:
             rows["park"].append({**base, "effect": park[0], "effect_radius": park[1]})
         relief = get(key, P_CAP_RELIEF)
         if relief and G_REWARD in groups:
-            rows["reward"].append({**base, "cap_relief": {f"{i:04x}": n for i, n in zip(relief[::2], relief[1::2])}, "park": park})
+            rows["reward"].append({**base, "cap_relief": {f"{i:04x}": n for i, n in zip(relief[::2], relief[1::2])}, "park": park,
+                                 "exclusion": [f"{v:08x}" for v in get(key, P_EXCLUSION) or []]})
 
     histogram, summary = {}, {}
     for (kind, stage), sizes in sorted(hist.items()):
@@ -155,6 +158,7 @@ def main() -> int:
                                   f"pollution {r['pollution']} over {r['pollution_radii']}" for r in result["garbage"]))
     print("transit: " + ", ".join(f"{k} {r['name']} lot {r['lot']}" for k, v in result["transit"].items() for r in v))
     print("rewards: " + ", ".join(f"{r['name']} lot {r['lot']} {r['size']} {r['cap_relief']}" for r in result["rewards"]))
+    print("one per city (exclusion id): " + ", ".join(f"{r['name']} {r['exclusion']}" for r in result["rewards"] if r["exclusion"]))
     print(f"parks: {len(result['parks'])}; plop lots: {len(plop)}; top-stage fit: {json.dumps(summary)}")
     return 0
 

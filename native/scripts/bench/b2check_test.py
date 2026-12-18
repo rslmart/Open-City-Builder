@@ -111,5 +111,43 @@ class MediumNeighbours(unittest.TestCase):
         self.assertIsNone(b2gen.region_city_at("medium-n", 5, 5))              # the corners stay black
 
 
+class HugeNeighbours(unittest.TestCase):
+    """The 512 tile with neighbours (--size huge-n, slice 3): hugecities allowed, four empty medium tiles along each side, both lanes of
+    every edge avenue facing one of them (8 distinct cities on S and E), and the connections a criterion."""
+    def conns(self):
+        out = []
+        for side in "SE":
+            for d in range(4):
+                for lane in (1, 2, 63, 64):
+                    c = 128 * d + lane
+                    cx, cz = (c, 512) if side == "S" else (512, c)
+                    out.append({"side": side, "cell": [cx, cz], "city": list(b2gen.region_city_at("huge-n", 4 + cx // 64, 4 + cz // 64) or []) or None})
+        return out
+
+    def test_mods_add_hugecities_only(self):
+        for size in ("512", "huge-n"):
+            self.assertEqual(b2gen.allowed_mods(size), {"unlimitedmoney", "hugecities"})
+        self.assertEqual(b2gen.allowed_mods("huge-n", True), {"unlimitedmoney", "hugecities", "fastcheetah", "fastcheetah.amount"})
+        self.assertEqual(b2gen.allowed_mods("large-n", True), {"unlimitedmoney", "fastcheetah", "fastcheetah.amount"})
+
+    def test_region_is_symmetric_with_four_neighbours_a_side(self):
+        side, ours = b2gen.REGIONS["huge-n"][1], b2gen.region_city_at("huge-n", 4, 4)
+        self.assertEqual(ours, (4, 4, 8))
+        mirror = {(side - x - s, z, s) for x, z, s in b2gen.NEIGHBOURS["huge-n"]}
+        self.assertEqual(mirror, set(b2gen.NEIGHBOURS["huge-n"]))                      # flipped in x: the same region
+        self.assertEqual(len(b2gen.NEIGHBOURS["huge-n"]), 1 + 16)
+        self.assertIsNone(b2gen.region_city_at("huge-n", 2, 2))                          # the corners stay black
+
+    def test_connections_face_eight_distinct_cities(self):
+        conns = self.conns()
+        self.assertEqual(len({tuple(c["city"]) for c in conns}), 8)
+        self.assertEqual(len(conns), 32)      # 8 avenue drags a side, two lanes each: the log shows [8, 16] per side
+        self.assertTrue(b2check.connections_gap({"S": [8, 16], "E": [8, 16], "missing": 0}, conns)[0])
+        self.assertFalse(b2check.connections_gap({"S": [8, 16], "E": [7, 14], "missing": 0}, conns)[0])     # a drag made no connection
+        self.assertFalse(b2check.connections_gap({"S": [8, 16], "E": [8, 16], "missing": 1}, conns)[0])     # one reported missing
+        self.assertFalse(b2check.connections_gap({"S": [8, 16], "E": [8, 16], "missing": 0}, conns[:-1] + [{**conns[-1], "city": None}])[0])   # a cell faces no city
+        self.assertFalse(b2check.connections_gap({"S": [8, 16], "E": [8, 16], "missing": 0}, [c for c in conns if c["city"] != conns[0]["city"]])[0])   # 7 cities
+
+
 if __name__ == "__main__":
     unittest.main()
