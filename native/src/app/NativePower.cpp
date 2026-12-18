@@ -1,6 +1,7 @@
 // The power simulator's city services (sc4::IPowerHost): the occupant manager, the zones, the budget's power department, the lots,
 // the neighbour deals and connections, history, messages, the simulator agents and the city file's nested references.
 #include "app/NativePower.h"
+#include "app/NativePowerSupplyGrid.h"
 #include "platform/Unwired.h"
 
 #include <list>
@@ -164,8 +165,9 @@ public:
     }
     bool IsZoned(int x, int z) override { cSC4ZoneManager* m = Zones(); return m && m->GetZoneType(x, z) != 0; }
     void SetSupplyValue(int x, int z, std::uint8_t value) override {
-        if (!supply_) EnsureSupplyGrid();
-        if (supply_ && supply_->TractIsInBounds(x, z)) supply_->SetTractValue(x, z, value);
+        EnsureSupplyGrid();
+        cSC4SimGrid<std::uint8_t>* grid = supply_.Get();
+        if (grid && grid->TractIsInBounds(x, z)) grid->SetTractValue(x, z, value);
     }
     float OrdinancePowerFactor() override {
         auto* ordinances = Component<cSC4OrdinanceSimulator>(CityComponent::OrdinanceSimulator, kGZCLSID_cSC4OrdinanceSimulator);
@@ -369,18 +371,8 @@ public:
         if (raw) static_cast<cIGZUnknown*>(raw)->Release();   // the budget simulator owns the department
         return ok;
     }
-    void WriteSupplyGrid(cIGZOStream& stream) override {
-        SC4WriteGZSerializable(stream, supply_ ? static_cast<const cIGZUnknown*>(static_cast<cIGZSerializable*>(supply_)) : nullptr);
-    }
-    bool ReadSupplyGrid(cIGZIStream& stream) override {
-        if (supply_) { supply_->Release(); supply_ = nullptr; }
-        void* raw = nullptr;
-        const bool ok = SC4ReadGZSerializable(stream, kGZIID_cIGZSerializableSimGrid, &raw, false);   // the serializable view
-        auto* serializable = static_cast<cIGZSerializable*>(raw);
-        supply_ = serializable ? dynamic_cast<cSC4SimGrid<std::uint8_t>*>(serializable) : nullptr;
-        if (serializable && !supply_) serializable->Release();
-        return ok;
-    }
+    void WriteSupplyGrid(cIGZOStream& stream) override { supply_.Write(stream, CityCellsX()); }
+    bool ReadSupplyGrid(cIGZIStream& stream) override { return supply_.Read(stream); }
     void WriteOccupant(cIGZOStream& stream, cISC4Occupant* occupant) override { SC4WriteGZSerializable(stream, occupant); }
     bool ReadOccupant(cIGZIStream& stream, std::uint32_t iid, cISC4Occupant** out) override {
         *out = nullptr;
@@ -410,22 +402,17 @@ public:
     }
     void CityClosed() {
         Drop(held_);
-        if (supply_) { supply_->Release(); supply_ = nullptr; }
+        supply_.Release();
     }
-    // A new city: its supply grid (0x49b9e602, cells, 0x49d5bc86), when the file brought none.
-    void EnsureSupplyGrid() {
-        if (supply_ || CityCellsX() <= 0) return;
-        supply_ = new cSC4SimGrid<std::uint8_t>();
-        supply_->AddRef();
-        supply_->Init();
-        supply_->SetTractSize(1);
-        supply_->SetInstanceID(0x49d5bc86);   // Windows 0x006f03b0 / Mac 0x00184be4: grid slot 0x18 (0x49b9e602 is the grid's type)
-        supply_->SetTractValues(0);
-    }
+    // cSC4PowerSimulator::Init (Mac 0x10020ebb1): the city's supply grid (0x49b9e602, cells, 0x49d5bc86), when the file brought none.
+    void EnsureSupplyGrid() { supply_.Ensure(CityCellsX()); }
 
     // The supply grid's value at a cell (GetPoweredGrid, grid vslot 0x38): 0 not wired, 1 wired, 2 powered.
-    cSC4SimGrid<std::uint8_t>* Supply() const { return supply_; }
-    std::uint8_t SupplyAt(int x, int z) const { return supply_ && supply_->TractIsInBounds(x, z) ? supply_->GetTractValue(x, z) : 0; }
+    cSC4SimGrid<std::uint8_t>* Supply() const { return supply_.Get(); }
+    std::uint8_t SupplyAt(int x, int z) const {
+        const cSC4SimGrid<std::uint8_t>* grid = supply_.Get();
+        return grid && grid->TractIsInBounds(x, z) ? grid->GetTractValue(x, z) : 0;
+    }
 
 private:
     static void Drop(OccupantList& list) {
@@ -435,7 +422,7 @@ private:
         list.clear();
     }
     OccupantList held_;
-    cSC4SimGrid<std::uint8_t>* supply_ = nullptr;
+    native::PowerSupplyGrid supply_;
 };
 
 PowerHost g_power;

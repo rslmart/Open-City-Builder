@@ -6,6 +6,7 @@
 namespace native {
 bool CityComponentInit_cSC4PowerSimulator(cIGZUnknown* object, bool init) {
     const bool done = TryCityComponentInit<sc4::cSC4PowerSimulator>(object, init);
+    if (done && init) NativePowerCityOpened();    // Init's supply grid, for a city whose file brought none (or a new city)
     if (done && !init) NativePowerCityClosed();   // the host's references into the city go with it
     return done;
 }
