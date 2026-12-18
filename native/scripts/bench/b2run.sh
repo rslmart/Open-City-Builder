@@ -81,6 +81,12 @@ play() {   # play NAME DOCS REGION SCRIPT TIMEOUT [VAR=VALUE...]
   ( cd "$LAB" && env SC4_DOCUMENTS="$docs" SC4_REGION="$region" SC4_GAME_CONTENTS="$CONTENTS" SC4_SIMPROFILE=1 SC4_NORANDOMFIRE=1 "$@" \
       /usr/bin/time -l python3 "$CAP" --timeout "$timeout" --mem-mb "$MEM_MB" -- "$GAME" -intro:off --script "$script" ) \
       > "$LAB/runs/$name.log" 2> "$LAB/runs/$name.time" || rc=$?
+  # Known limit (OCB-B2 slice 3): closing a 512 city crashes OCB at quit (SIGSEGV in cSC4City::Shutdown's message pump,
+  # REPORT_B2 "512 close crash"). A crash after the script saved the city (savecity: saved, then citystate saved as the
+  # last report before quit) still counts: the city file was complete before the crash.
+  if (( rc == 139 )) && grep -q '^savecity: saved' "$LAB/runs/$name.log" && tail -3 "$LAB/runs/$name.log" | grep -q '^citystate saved'; then
+    note "$name: exit 139 at quit after the city was saved (known 512 close crash); accepted"; rc=0
+  fi
   if (( rc )); then
     note "$name: exit $rc"
     echo "$name: the game run failed (exit $rc); see runs/$name.log and runs/$name.time. Nothing was copied." >&2
