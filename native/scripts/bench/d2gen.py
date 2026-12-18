@@ -27,7 +27,8 @@ homes, the freight station beaten by a nearby road exit). Every line now links a
       a gap in the closing road. Police and fire station in the civic block; the power plant and the waste-to-energy plant in the band.
   Road exits: the avenues z 64 and x 64 stop at the closing road, so road freight leaves by the avenues z 2 and x 2, across the city.
   SW  empty. Pipes: rows under every NW and SE street row, a trunk; pole lines in NW's and SE's east strips (SE's on through NE) and
-      along the south. Every station touches a road and network pieces wire power to their neighbourhood, so no line runs to one.
+      along the south. Buildings and zoned cells wire a radius-2 neighbourhood (PowerSimulator.cpp UpdateWireBits ~505-522), so
+      every station is powered through the lots and zones beside it and no line runs to one.
 The control variant (--no-freight-station) is the same file without the freight station's placelot line.
 
 Rail stations (researched 2026-12-18 from the lot and building exemplars and native/src; see station_rect()): each is placed at an exact
@@ -240,8 +241,9 @@ def city_a(outdir, ex, a):
     frect = station_rect(lots["freight"]["size"], *STATIONS[4][1:4])
 
     # ---- pipes, power lines -------------------------------------------------------------------------------------------------
-    # Every station touches a road, street or avenue, and a network piece wires power to its neighbourhood (PowerSimulator.cpp
-    # DoOccupantInserted), so no line runs to a station; the SE pole line runs on north through NE (split around the freight line).
+    # Every station touches a road, street or avenue; buildings and zoned cells wire a radius-2 neighbourhood (PowerSimulator.cpp
+    # UpdateWireBits ~505-522), so stations are powered through their neighbours and no line runs to one; the SE pole line runs on
+    # north through NE (split around the freight line).
     pipe_rows = sorted({zz + 1 for zz in rows} | {zz + 1 for zz in se_rows} | {66})   # 66: a row across the empty SW (a pass waters 6 cells either side)
     trunk = nw.ix + 56
     assert all(b - c >= 2 for c, b in zip(pipe_rows, pipe_rows[1:])) and max(b - c for c, b in zip([1] + pipe_rows, pipe_rows + [126])) <= 13
@@ -336,7 +338,6 @@ def catchment_findings(layout, net_lines=None, stats=None):
             for z in range(z0, z1 + 1):
                 nets[(x, z)].add(t)
     walk = {c for c, t in nets.items() if t & {B.ROAD, B.STREET, B.AVENUE}}
-    rail = {c for c, t in nets.items() if RAIL in t}
     zone = {}
     for kind, _, x0, z0, x1, z1 in layout["zonerects"]:
         for x in range(x0, x1 + 1):
@@ -521,7 +522,7 @@ def main() -> int:
     c.add_argument("--variant", choices=["A", "B", "C"], default="A", help="the city (B and C are written in slice 3)")
     c.add_argument("--no-freight-station", dest="freight_station", action="store_false", help="the control: the same city without the freight station (build_control.txt only)")
     c.add_argument("--city", default=None, help="region cell of the tile to open (default 3,3)")
-    c.add_argument("--connect", default="S,E", help="S,E: the avenues run on to the south / east edge (neighbour connections; the same as D1's city)")
+    c.add_argument("--connect", default="S,E", help="S,E: the outer avenues (x 2, z 2) run on to the south / east edge (neighbour connections); unlike D1's city, the avenues at x 64 and z 64 stop at the closing road so road freight must cross the city (OCB-D2 redesign 1)")
     c.add_argument("--years", type=int, default=5, help="game years of one growth chunk (grow.txt)")
     c.add_argument("--plants", type=int, default=1); c.add_argument("--wte", type=int, default=1)
     c.add_argument("--pumps", type=int, default=16); c.add_argument("--buses", type=int, default=4, help="bus stops in the east strip (few)")

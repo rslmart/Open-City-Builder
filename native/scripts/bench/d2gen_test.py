@@ -108,7 +108,7 @@ class City(unittest.TestCase):
         return out
 
     def test_stations_reach_a_road_and_no_power_line_crosses_them(self):
-        # power: a network piece wires its neighbourhood (PowerSimulator.cpp DoOccupantInserted), so the road beside a station powers it
+        # power: buildings and zoned cells wire a radius-2 neighbourhood (PowerSimulator.cpp UpdateWireBits ~505-522); no line may cross a station
         roads = {c for c, t in self.networks().items() if t & {b2gen.ROAD, b2gen.STREET, b2gen.AVENUE}}
         poles = set()
         for line in self.build:

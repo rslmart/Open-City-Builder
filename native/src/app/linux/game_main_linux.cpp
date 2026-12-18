@@ -2920,8 +2920,7 @@ int RunScenario(const std::string& path) {
             bool slowed = false;
             while (native::NativeSimDayNumber() - start < static_cast<std::uint32_t>(days) && frames < limit) {
                 if (!slowed && simulator && speed0 != 0 && static_cast<std::uint32_t>(days) - (native::NativeSimDayNumber() - start) <= 3) {
-                    simulator->SetSimSpeed(0);
-                    slowed = true;
+                    slowed = simulator->SetSimSpeed(0);   // false while an emergency blocks the change: try again next frame
                 }
                 Frame(); ++frames;
             }
