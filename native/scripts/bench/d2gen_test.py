@@ -77,20 +77,65 @@ class City(unittest.TestCase):
         self.assertFalse([c for c, t in net.items() if {d2gen.RAIL, d2gen.LIGHT} & t and len(t) > 1], "rail or light rail on another network")
         self.assertEqual({1, 8} & {t for ts in net.values() for t in ts}, {1, 8})
 
-    def test_stations_reach_a_road_and_no_power_line_crosses_them(self):
-        roads, poles = set(), set()
+    def networks(self):
+        net = collections.defaultdict(set)
         for line in self.build:
             w = line.split("#")[0].split()
-            if w and w[0] == "netline" and int(w[1]) in (b2gen.ROAD, b2gen.STREET, b2gen.AVENUE):
-                roads |= set(cells(line)[1])
+            if w and w[0] == "netline" and int(w[1]) != b2gen.PIPE:
+                for c in cells(line)[1]:
+                    net[c].add(int(w[1]))
+        return net
+
+    def stations(self):
+        """(kind, lot, x, z, facing, rect, rail side) for every station placelot of build.txt, the rect from d2gen.station_rect."""
+        size = {r["lot"]: (r["kind"], r["size"]) for r in catalogue()["rail"]}
+        out = []
+        for line in self.build:
+            w = line.split("#")[0].split()
+            if w and w[0] == "placelot" and w[1] in size:
+                self.assertEqual(len(w), 5, f"a station without an exact cell and facing: {line}")
+                kind, x, z, f = size[w[1]][0], int(w[2]), int(w[3]), int(w[4])
+                rail = next(s[4] for s in d2gen.STATIONS if s[:4] == (kind, x, z, f))
+                out.append((kind, w[1], x, z, f, d2gen.station_rect(size[w[1]][1], x, z, f), rail))
+        self.assertEqual(sorted(s[0] for s in out), ["freight", "light", "light", "passenger", "passenger"])
+        return out
+
+    def test_stations_reach_a_road_and_no_power_line_crosses_them(self):
+        roads = {c for c, t in self.networks().items() if t & {b2gen.ROAD, b2gen.STREET, b2gen.AVENUE}}
+        poles = set()
+        for line in self.build:
+            w = line.split("#")[0].split()
             if w and w[0] == "powerline":
                 x0, z0, x1, z1 = map(int, w[1:5])
                 poles |= {(x, z) for x in range(min(x0, x1), max(x0, x1) + 1) for z in range(min(z0, z1), max(z0, z1) + 1)}
-        for x0, z0, x1, z1 in d2gen.STATIONS_AT + [d2gen.FREIGHT_AT]:
+        for kind, _, _, _, _, (x0, z0, x1, z1), _ in self.stations():
             rect = {(x, z) for x in range(x0, x1 + 1) for z in range(z0, z1 + 1)}
-            self.assertFalse(rect & poles, f"a power line crosses station rectangle {(x0, z0, x1, z1)}")
+            self.assertFalse(rect & poles, f"a power line crosses the {kind} station {(x0, z0, x1, z1)}")
             ring = {(x + dx, z + dz) for x, z in rect for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))} - rect
-            self.assertTrue(ring & roads, f"station rectangle {(x0, z0, x1, z1)} touches no road, street or avenue")
+            self.assertTrue(ring & roads, f"the {kind} station {(x0, z0, x1, z1)} touches no road, street or avenue")
+            self.assertTrue(ring & poles, f"the {kind} station {(x0, z0, x1, z1)} has no power line beside it")
+
+    def test_station_edges_hold_their_networks(self):
+        """A passenger / freight station has rail along its whole rail side and none on its cells; a light-rail station has the line on
+        every cell and beyond both short ends (the facing's sides), and only there; every front (the facing's side) touches a road."""
+        net = self.networks()
+        road = lambda c: bool(net.get(c, set()) & {b2gen.ROAD, b2gen.STREET, b2gen.AVENUE})
+        for kind, lot, x, z, f, rect, rail in self.stations():
+            x0, z0, x1, z1 = rect
+            own = [(cx, cz) for cx in range(x0, x1 + 1) for cz in range(z0, z1 + 1)]
+            front = d2gen.side_cells(rect, d2gen.FACE[f])
+            self.assertTrue(any(road(c) for c in front), f"{kind} at {x},{z} facing {f}: no road on its front")
+            if kind == "light":
+                ends = "NS" if f in (1, 3) else "WE"
+                self.assertEqual(rail, "on")
+                self.assertTrue(all(net.get(c) == {d2gen.LIGHT} for c in own), f"light at {x},{z}: the line does not run through every cell")
+                for side in ends:
+                    self.assertTrue(all(net.get(c) == {d2gen.LIGHT} for c in d2gen.side_cells(rect, side)), f"light at {x},{z}: no line beyond its {side} end")
+                for side in set("NESW") - set(ends):
+                    self.assertFalse([c for c in d2gen.side_cells(rect, side) if d2gen.LIGHT in net.get(c, set())], f"light at {x},{z}: line on its long side")
+            else:
+                self.assertFalse([c for c in own if c in net], f"{kind} at {x},{z}: a network on its cells (the lot carries no network piece)")
+                self.assertTrue(all(net.get(c) == {d2gen.RAIL} for c in d2gen.side_cells(rect, rail)), f"{kind} at {x},{z}: no rail along its {rail} side")
 
     def test_east_west_drags_come_first(self):
         drags = [l.split("#")[0].split() for l in self.build if l.startswith("netline") and int(l.split()[1]) != b2gen.PIPE]

@@ -16,7 +16,7 @@ closing road | 126 power line | 127 margin; avenues run on to the S and E edges 
       street across it: the quarter's east-west streets stop at its two north-south streets), columns 6-7 the commercial strip (C
       high density) beside the avenue. Civic blocks: school and police, high school, hospital and fire station, four plazas. Four bus
       stops (the only buses). Pumps on the pipe rows; no subway.
-  corridor  one light-rail line (netline 8) down its middle with two light-rail stations (the line between R and C), a power line beside it
+  corridor  one light-rail line (netline 8) along its west column, beside the street at x 39, with two light-rail stations on it (the line between R and C), a power line beside it
   NE  the rail quarter, no zones: a passenger rail loop (netline 1: x 68..96, z 10..40, corners are curves) with two passenger stations
       on its west leg beside the avenue (the R and C blocks lie 6-25 cells west of them); a spur south from the loop to the freight
       station; one rail edge connection, east from the loop to cell x 127 through a gap in the closing road
@@ -25,10 +25,16 @@ closing road | 126 power line | 127 margin; avenues run on to the S and E edges 
   SW  empty. Pumps and pipes: pipe rows under every street row of NW and SE, a trunk, a power line along the south.
 The control variant (--no-freight-station) is the same file without the freight station's placelot line.
 
-Rail stations are lot configurations (zone type 15, "plop" in the catalogue); how a station meets the rail (on it, beside it, with its
-own pieces) is not known from the sources, so every station is a `placelot LOT x0 z0 -1 x1 z1` over a rectangle that covers the line and
-the cells either side (facing -1: any), and the build log's "placed 0/1" says whether it took. rprobe.txt finds out on an empty tile
-first (`placelot ... -2` lists every cell and facing the tool accepts).
+Rail stations (researched 2026-12-18 from the lot and building exemplars and native/src; see station_rect()): each is placed at an exact
+centre cell and facing, `placelot LOT X Z FACING` (X Z is the lot's centre cell as the place-lot tool takes it). A passenger or freight
+station carries no network piece (no type-7 lot object), so it cannot stand on track (CanCreatePloppedLot refuses a network cell no lot
+piece takes, code 3): it stands BESIDE the line and its transit switch (building property 0xe90e25a1) joins any neighbour cell on any
+side: passenger walk/car from a road, street or avenue and trains from rail; freight trucks from a road and freight trains out to rail.
+A light-rail (or monorail) station carries three in-line pieces of its own network along its long axis (edge masks 0 / 0x00020002,
+straight only), so it stands ON a straight stretch of the line, its switch letting trains in and out only through its two short ends
+and pedestrians in from any side. Every station's front (facing 0 N, 1 E, 2 S, 3 W) is the side with the road, as the tool's own
+facing choice (GetLotFacingStreetCount) has it. Lines are laid before the stations. rprobe.txt places one of each the same way and
+lists every fit (`-2`) around it first.
 """
 import argparse
 import json
@@ -44,10 +50,32 @@ REGION = "medium-n"                    # region "OCB B2 N": the medium tile at r
 LOOP = dict(x0=68, x1=96, z0=10, z1=40)    # the passenger rail loop (NE)
 EDGE_Z, SPUR_X, SPUR_Z1 = 25, 90, 54       # the edge connection leaves the loop's east leg at z 25; the freight spur runs south from its south leg
 GAP = (20, 30)                             # the closing road along x 125 is cut for z 20..30: the rail leaves through it
-FREIGHT_AT, STATIONS_AT = (86, 46, 94, 52), [(65, 16, 70, 20), (65, 32, 70, 36)]   # placelot rectangles (the lines pass through them;
-# the passenger rectangles start at x 65, beside the avenue at 63-64, so a station there touches the avenue and the west leg)
+FACE = "NESW"                              # placelot facing 0..3: the lot's front (road) side
+# Stations: (kind, centre x, centre z, facing, rail): rail = the side the station's track lies on ("on": the lot carries it in line)
+STATIONS = [("passenger", 66, 17, 3, "E"), ("passenger", 66, 33, 3, "E"),   # x 65..67 between the avenue (63-64, W, the front) and the west leg (68)
+            ("light", 40, 24, 3, "on"), ("light", 40, 44, 3, "on"),           # on the light-rail line (column 40), the street at x 39 in front
+            ("freight", 92, 51, 2, "W")]                                     # x 91..93 z 51..52: the spur (90) west, the street x 92 south
 FREIGHT_STREET = (92, 53, 62)                                  # a street from the freight station south to the avenue at z 63
+# rprobe.txt's stations: (kind, centre x, z, facing, -2 search rectangle, rail side or "on"), each beside / on a probe line with a road in front
+PROBE_STATIONS = [("passenger", 52, 20, 1, (48, 16, 56, 25), "W"), ("passenger", 15, 8, 0, (11, 5, 20, 12), "S"),
+                  ("freight", 15, 71, 2, (11, 68, 20, 75), "N"), ("light", 80, 10, 2, (76, 7, 84, 13), "on"), ("monorail", 80, 50, 2, (76, 47, 84, 53), "on")]
 
+
+def station_rect(size, x, z, facing):
+    """The cells a lot of catalogue size [sizeX, sizeZ] covers when placed at centre cell (x, z) with `facing`
+    (cSC4ViewInputControlPlaceLot::GetLotCenterAndCellCoverage: facing 1 / 3 swap the sizes; an odd size n covers c - n/2 .. c + n/2,
+    an even one c + 1 - n/2 .. c + n/2, since the tool rounds the cell centre to the cell's far corner)."""
+    sx, sz = (size[1], size[0]) if facing in (1, 3) else (size[0], size[1])
+    span = lambda c, n: (c - n // 2, c + n // 2) if n % 2 else (c + 1 - n // 2, c + n // 2)
+    (x0, x1), (z0, z1) = span(x, sx), span(z, sz)
+    return x0, z0, x1, z1
+
+
+def side_cells(rect, side):
+    """The cells just outside one side (N, E, S, W) of a rectangle."""
+    x0, z0, x1, z1 = rect
+    return {"N": [(x, z0 - 1) for x in range(x0, x1 + 1)], "S": [(x, z1 + 1) for x in range(x0, x1 + 1)],
+            "W": [(x0 - 1, z) for z in range(z0, z1 + 1)], "E": [(x1 + 1, z) for z in range(z0, z1 + 1)]}[side]
 
 def pick_rail(ex, kind, fragment=""):
     rows = [r for r in ex["rail"] if r["kind"] == kind and fragment.lower() in r["name"].lower() and "subway" not in r["name"].lower()]
@@ -71,7 +99,7 @@ def city_a(outdir, ex, a):
     nw, sw, ne, se = d.quarters
     assert (nw.name, sw.name, ne.name, se.name) == ("NW", "SW", "NE", "SE")
     corridor = nw.window(5, 1, 1, 6)                     # x 40..45, z 15..55: no zones, no street across it
-    lx = corridor[0] + 3                                  # the light-rail line's column
+    lx = corridor[0]                                      # the light-rail line's column, beside the street at x 39 (the stations' pedestrians)
     L = [o.format(*a.city) for o in B.OPEN] + ["establish"] + ["funding max"] + ["citystate open"]
 
     # ---- networks: every east-west drag whole on empty land, then every north-south one (b2gen drags()) -----------------------------
@@ -133,12 +161,17 @@ def city_a(outdir, ex, a):
         pumps.append((x, zz))
     for n, zz in enumerate(rows[:a.buses]):                 # few bus stops: the east strip's cells beside the avenue
         plop("bus", nw, nw.ix + 59, zz + 1, nw.ix + 59, zz + 1)
-    for n, (zl, zh) in enumerate(((20, 30), (40, 50))):     # light-rail stations on the corridor's line, a rectangle over the line and both flanks
-        plop("light", nw, corridor[0], zl, corridor[2], zh, comment=f"   # {n + 1}: the line is column {lx}, z {corridor[1] + 1}..{corridor[3] - 1}")
-    for n, r in enumerate(STATIONS_AT):
-        plop("passenger", None, *r, comment=f" {n + 1}: the west leg is column {lp['x0']}")
-    if a.freight_station:
-        plop("freight", None, *FREIGHT_AT, comment=f": the spur is column {SPUR_X}, z {lp['z1']}..{SPUR_Z1}")
+    rects = {}
+    for n, (kind, x, z, facing, rail) in enumerate(STATIONS):   # each station at its exact cell and facing (the module docstring)
+        if kind == "freight" and not a.freight_station:
+            continue
+        r = rects[n] = station_rect(lots[kind]["size"], x, z, facing)
+        planned.append([kind, "", lots[kind]["lot"], *r])
+        L.append(f"placelot {lots[kind]['lot']} {x} {z} {facing}   # {kind} {n + 1}: cells {r[0]},{r[1]}..{r[2]},{r[3]}, front {FACE[facing]} (road), "
+                 + ("the line through it" if rail == "on" else f"rail {rail}"))
+    prect = [station_rect(lots["passenger"]["size"], *s_[1:4]) for s_ in STATIONS if s_[0] == "passenger"]
+    lrect = [station_rect(lots["light"]["size"], *s_[1:4]) for s_ in STATIONS if s_[0] == "light"]
+    frect = station_rect(lots["freight"]["size"], *next(s_ for s_ in STATIONS if s_[0] == "freight")[1:4])
 
     # ---- pipes, power lines -------------------------------------------------------------------------------------------------
     pipe_rows = sorted({zz + 1 for zz in rows} | {zz + 1 for zz in se_rows} | {66})   # 66: a row across the empty SW (a pass waters 6 cells either side)
@@ -150,13 +183,15 @@ def city_a(outdir, ex, a):
     spare, wpole, epole = 126, nw.ix + 58, se.ix + 58
     L += [f"powerline {wpole} {spare} {wpole} 7   # NW pole line", f"powerline {epole} {spare} {epole} 58   # SE pole line on into NE, south of the rail",
           f"powerline {wpole} {spare} {epole} {spare}   # the two joined along the south",
-          f"powerline {epole} 58 65 58   # NE: east-west south of the freight spur", f"powerline 65 58 65 {STATIONS_AT[1][3] + 1}   # NE: x 65 up to the second passenger station (not through its rectangle)",
-          f"powerline 65 {STATIONS_AT[1][1] - 1} 65 {STATIONS_AT[0][3] + 1}   # NE: x 65 between the two passenger stations",
-          f"powerline {corridor[2]} {corridor[1]} {corridor[2]} {corridor[3]}   # the light-rail corridor's east column (x 40-42 stay free for the stations)"]
+          f"powerline {epole} 58 65 58   # NE: east-west south of the freight spur",
+          f"powerline 65 58 65 {prect[1][3] + 1}   # NE: x 65 up to the second passenger station (beside it, not through it)",
+          f"powerline 65 {prect[1][1] - 1} 65 {prect[0][3] + 1}   # NE: x 65 between the two passenger stations",
+          f"powerline {frect[2] + 1} 58 {frect[2] + 1} {frect[3]}   # NE: up to the freight station's east side",
+          f"powerline {corridor[0] + 1} {corridor[1]} {corridor[0] + 1} {corridor[3]}   # the light-rail corridor: beside the line and its stations"]
 
     # ---- reports and the first save ----------------------------------------------------------------------------------------
     L += ["frames 60", "lotsrect 0 0 127 127", "decline", "powerplants", f"pipecells {pumps[-1][0]} {pumps[-1][1]}",
-          f"netcells {lp['x0'] - 2} {lp['z0'] - 2} {lp['x0'] + 3} {lp['z0'] + 3}", f"netcells {lp['x0'] - 2} {STATIONS_AT[0][1] - 2} {lp['x0'] + 3} {STATIONS_AT[1][3] + 2}",
+          f"netcells {lp['x0'] - 2} {lp['z0'] - 2} {lp['x0'] + 3} {lp['z0'] + 3}", f"netcells {lp['x0'] - 5} {prect[0][1] - 2} {lp['x0'] + 1} {prect[1][3] + 2}",
           f"netcells {lx - 1} {corridor[1]} {lx + 1} {corridor[3]}", f"netcells {SPUR_X - 3} {SPUR_Z1 - 12} {SPUR_X + 3} {SPUR_Z1 + 2}",
           f"netcells {lp['x1']} {EDGE_Z - 2} 127 {EDGE_Z + 2}", "trains 8", "modesplit built", "funding max", "funding report", "landfill", "zonecapacity",
           "citystate built", "savecity", "wait 3000", "citystate saved", "quit"]
@@ -172,7 +207,7 @@ def city_a(outdir, ex, a):
               "quarters": [{"name": q.name, "kind": q.kind, "block": [q.width, q.depth], "rect": [q.ix, q.iz, q.ix + 59, q.iz + 59]} for q in d.quarters],
               "corridor": corridor, "zoned_cells": cells, "zonerects": zoned,
               "rail": {"loop": lp, "edge_connection": [127, EDGE_Z], "road_gap": list(GAP), "spur": [SPUR_X, lp["z1"], SPUR_Z1], "light_rail": [lx, corridor[1] + 1, corridor[3] - 1],
-                       "station_rects": {"passenger": STATIONS_AT, "freight": FREIGHT_AT, "light": [[corridor[0], 20, corridor[2], 30], [corridor[0], 40, corridor[2], 50]]}},
+                       "stations": [{"kind": k, "at": [x, z], "facing": f, "rail": r, "cells": list(station_rect(lots[k]["size"], x, z, f))} for k, x, z, f, r in STATIONS]},
               "lots": {k: {c: v for c, v in r.items() if c != "exclusion"} for k, r in lots.items()}, "planned": planned,
               "capacity": {"power": a.plants * lots["plant"]["output"] + a.wte * lots["wte"]["output"], "water": len(pumps) * lots["pump"]["output"]},
               "years_per_chunk": a.years}
@@ -212,13 +247,17 @@ def probe(out, ex, city):
          f"netline {B.STREET} 70 80 110 80", f"netline {LIGHT} 80 74 80 86   # light rail across a street",
          "netcells 28 98 32 102", "netcells 88 98 92 102", "netcells 78 78 82 82",
          "# --- the edge connection: rail from open land to the east edge cell (the neighbour connection) ---", f"netline {RAIL} 104 44 127 44", "netcells 124 42 127 46", "neighbors",
-         "# --- stations: the fits the tool accepts (-2 lists every cell and facing), then one of each placed ---"]
-    for kind, rect in (("passenger", (45, 14, 55, 26)), ("passenger", (12, 4, 20, 14)), ("freight", (8, 66, 20, 74)), ("light", (74, 6, 86, 14)),
-                       ("monorail", (74, 46, 86, 54))):
-        L += [f"placelot {p(kind)} {rect[0]} {rect[1]} -2 {rect[2]} {rect[3]}   # {kind}: every fit near the line", f"placelot {p(kind)} {rect[0]} {rect[1]} -1 {rect[2]} {rect[3]}   # {kind}"]
-    L += ["netcells 48 18 52 24", "netcells 74 6 86 14", "netcells 74 46 86 54", "trains 8", "citystate probe0",
+         "# --- stations: each beside (passenger, freight) or on (light rail, monorail) its line with a road in front; first every fit (-2) around it ---",
+         f"netline {B.ROAD} 54 16 54 26   # the passenger station's road (east of the rail at x 50)", f"netline {B.ROAD} 12 6 20 6   # the second's (north of the rail at z 10)",
+         f"netline {B.ROAD} 12 73 20 73   # the freight station's (south of the loop)", f"netline {B.ROAD} 76 11 84 11   # the light-rail station's (south of its line)",
+         f"netline {B.ROAD} 76 51 84 51   # the monorail station's (south of its line)"]
+    for kind, x, z, facing, area, what in PROBE_STATIONS:
+        r = station_rect(pick_rail(ex, kind)["size"], x, z, facing)
+        L += [f"placelot {p(kind)} {area[0]} {area[1]} -2 {area[2]} {area[3]}   # {kind}: every fit around it (none whose cells cover the line{' except along it' if what == 'on' else ''})",
+              f"placelot {p(kind)} {x} {z} {facing}   # {kind}: expect placed 1 rect {r[0]},{r[1]}..{r[2]},{r[3]} ({'on the line' if what == 'on' else 'rail ' + what}, road {FACE[facing]})"]
+    L += ["netcells 49 18 55 23", "netcells 13 5 17 11", "netcells 12 69 18 74", "netcells 77 9 83 12", "netcells 77 49 83 52", "trains 8", "citystate probe0",
           "# --- a year simulated, then the reports ---", "simspeed 2", "frames 60", "simdays 365 730000", "citystate probe1", "decline", "fires", "modesplit probe",
-          "trains 8", "freightprobe 8 66 20 74", "freightprobe 45 14 55 26", "netends 20", "quit"]
+          "trains 8", "freightprobe 12 69 18 74", "freightprobe 49 18 55 23", "netends 20", "quit"]
     with open(out, "w") as f:
         f.write("\n".join(L) + "\n")
     print(f"probe: {out} ({sum(l.startswith('netline') for l in L)} netline, {sum(l.startswith('placelot') for l in L)} placelot)")
