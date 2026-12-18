@@ -133,8 +133,9 @@ int main() {
     // the host keeps the grid it wrote; a second Ensure keeps it
     cSC4SimGrid<std::uint8_t>* written = host.supply.Get();
     CHECK(written && written->GetInstanceID() == kSupplyGridInstance && written->GetTractCountX() == kCells);
+    written->SetTractValue(3, 4, 2);   // a powered cell must survive a second Ensure (no in-place reset)
     host.supply.Ensure(kCells);
-    CHECK(host.supply.Get() == written);
+    CHECK(host.supply.Get() == written && written->GetTractValue(3, 4) == 2);
 
     power->Shutdown();
     power->Release();

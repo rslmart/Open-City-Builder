@@ -165,7 +165,7 @@ public:
     }
     bool IsZoned(int x, int z) override { cSC4ZoneManager* m = Zones(); return m && m->GetZoneType(x, z) != 0; }
     void SetSupplyValue(int x, int z, std::uint8_t value) override {
-        EnsureSupplyGrid();
+        if (!supply_.Get()) EnsureSupplyGrid();   // the fast path: no city lookup per cell once the grid exists
         cSC4SimGrid<std::uint8_t>* grid = supply_.Get();
         if (grid && grid->TractIsInBounds(x, z)) grid->SetTractValue(x, z, value);
     }
