@@ -35,10 +35,12 @@ plopped (zone type 15; the build log's placelot rectangles). Criteria 1b, 3, 4 a
 A tile (layout "districts", b2gen.py tile): every criterion above is judged over the whole tile with the same definitions, and
   3b decay per district  abandoned grown lots <= --district-limit (8%) of the developed grown lots of every district (a lot
            belongs to the district its first cell lies in); printed with each district's fill of its planned zoned cells
+  3c connections  size huge-n (the 512 tile) only: every avenue connection of the layout made (per side two lane connections per drag),
+           none missing, 8 distinct neighbour cities (the south and east sides' four medium tiles each)
 Information on a tile, not judged: the trips of the seam-side block (layout "triprect", the hold log's triprect section):
 lots, trips, commuters and the share whose "dest" cell lies in another district; the demandcaps lines (bench-f2-caps binary);
-the neighbour connections the build's drags made per side against the layout's (layout "connections", b2gen --connect), and
-the freight trips with their destination cells (modesplit, freightprobe). `roads` prints the connections per side too.
+the neighbour connections the build's drags made per side against the layout's (layout "connections", b2gen --connect; judged at
+512, 3c), and the freight trips with their destination cells (modesplit, freightprobe). `roads` prints the connections per side too.
 Information (layout revision 3, not judged): each chunk's garbage from the landfill report (bench-f2-caps2 binary): last month's
 production, recycled share, garbage converted to energy against the waste-to-energy capacity (and capacity / production), what
 was landfilled or abducted, the garbage left on cells; the departments' funding against their maximum (funding report), from
@@ -108,6 +110,21 @@ def connections(text):
         row[1] += int(m.group(7)) - int(m.group(6))
     sides["missing"] = len(re.findall(r"netline: connection at \S+ MISSING", text))
     return sides
+
+
+def connections_gap(made, conns, cities=8):
+    """The 512 tile's criterion (slice 3): every edge avenue connection the layout lists was made (per side: two lane connections per
+    drag, each of them recorded), none reported missing, and the connection cells face `cities` distinct neighbour cities.
+    Returns (ok, detail)."""
+    want = {}
+    for c in conns:
+        want[c["side"]] = want.get(c["side"], 0) + 1
+    seen = {tuple(c["city"]) for c in conns if c["city"]}
+    short = [f"{s} {made.get(s, [0, 0])[0]} drags, {made.get(s, [0, 0])[1]} of {n}" for s, n in sorted(want.items())
+             if made.get(s, [0, 0]) != [n // 2, n]]
+    ok = bool(conns) and not short and not made.get("missing") and len(seen) == cities and all(c["city"] for c in conns)
+    return ok, (f"{sum(min(made.get(s, [0, 0])[1], n) for s, n in want.items())} of {len(conns)} connections, {made.get('missing', 0)} reported missing, "
+                f"{len(seen)} distinct neighbour cities (need {cities})" + ("; short: " + ", ".join(short) if short else ""))
 
 
 def chunk(path):
@@ -249,6 +266,8 @@ def main() -> int:
         print("INFO  neighbour connections: " + (", ".join(f"{s} {made.get(s, [0, 0])[0]} drags, {made.get(s, [0, 0])[1]} of {want.get(s, 0)} connections"
               for s in sorted(set(want) | set(made) - {"missing"})) or "none expected") + f"; {made['missing']} reported missing; "
               f"{len(cities)} distinct neighbour cities expected {cities}")
+        if layout.get("size") == "huge-n":      # slice 3 (plan revision 2 item 6): a criterion at 512; information at 256 and 128
+            judge("neighbour connections", *connections_gap(made, layout["connections"]))
     built_funding = [r for r in FUNDING.findall(build) if r[0] == "max"]
     if layout.get("options", {}).get("funding") == "max":      # judged: every department at its maximum after the build (layout option --funding max)
         ok, detail = funding_gap(FUNDING.findall(build), FUNDED.findall(build))

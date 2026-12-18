@@ -1,8 +1,8 @@
 #!/bin/zsh
 # OCB-B2 runner (the Conductor runs it; it starts the game). Everything stays under LAB, a sandbox documents folder
 # per tile size; the real user folder and the Steam bundle are never touched (SC4_DOCUMENTS, SC4_GAME_CONTENTS = the lab copy).
-#   b2run.sh LAB [--size medium|medium-n|large|large-n] gen [b2gen options]   exemplars.json, gen/{build.txt,grow.txt,layout.json,roadtest.txt}
-#                                               medium, medium-n: b2gen district (no options: revision 8); large, large-n: b2gen tile (2x2 districts)
+#   b2run.sh LAB [--size medium|medium-n|large|large-n|huge-n] gen [b2gen options]   exemplars.json, gen/{build.txt,grow.txt,layout.json,roadtest.txt}
+#                                               medium, medium-n: b2gen district (no options: revision 8); large, large-n: b2gen tile (2x2 districts); huge-n: b2gen tile (add --districts 4x4)
 #   b2run.sh LAB [--size S] roadtest            fresh sandbox (docsroad), roadtest.txt -> runs/roadtest.log
 #   b2run.sh LAB [--size S] build               fresh sandbox, build.txt -> runs/build.log, saves/built.sc4
 #   b2run.sh LAB [--size S] grow NAME FROM [VAR=VALUE...]  restore saves/FROM.sc4, one growth chunk (grow.txt) -> runs/NAME.log, saves/NAME.sc4
@@ -25,6 +25,17 @@
 # lot: Zoo_ or MnrLgStadium), and --utility-centre (not offered on a district:
 # one waste-to-energy plant stands in the band, no recycling). Both lanes of each edge avenue face one neighbour city: 2 distinct cities
 # (S, E), so Commercial Connections get 20,000 x log2(2) (the 256 tile has 4). A medium-n city is judged by b2check.py as large-n is.
+# The 512x512 tile (slice 3; --size huge-n, region "OCB B2 512 N": the 512 tile at region cell 4,4 of a 16-pixel config.bmp between sixteen
+# empty medium tiles, four along each side, one per 128 of edge, so each district's two edge avenues face one neighbour city: 8 distinct
+# cities on the S and E sides; mods unlimitedmoney + hugecities, fastcheetah in growth chunks): the 256 recipe on each 2x2 block of
+# districts (--relief-modulo 2: a district name Dxy applies to every district whose x and y are congruent to its, modulo 2) plus CO$$
+# relief per block, Court House (CO$$ 20,000, 3x3) in D00 and TV Station (CO$$ 10,000, 3x3) in D11, in the industrial quarters' bands;
+# gen with
+#   --districts 4x4 --connect S,E --relief-modulo 2 --relief Zoo_@D00,MnrLgStadium@D11,ConventionCtr@D10,StockExchange@D10,AdvResearchCenter@D01,CourtHouse@D00,TVStation@D11
+#   --relief-blocks AreaControlTower+RadioStation@D01 --funding max --utility-centre 3,4 --more-civic 1
+# Every reward carries a one-per-city exclusion id (0xea2e078b, b2exemplars.py; the `placelot` verb does not enforce it), so the 4 copies
+# of each relief building are duplicates of the original's one-per-city rewards (Russell 2026-12-18: allowed). b2check.py judges the 16
+# districts' abandonment and, for huge-n, that all 32 neighbour connections were made (16 per side) and face 8 distinct cities.
 # The hold test is `FAST=0 b2run.sh LAB grow hold c06`; b2check.py takes the logs (the hold last) and runs/provenance.txt.
 # The accepted slice-2 run (~/Games/OpenSC4Lab/ocb-bench/b2-256-r3f, --size large-n, region "OCB B2 256 N"): gen with
 #   --connect S,E --relief Zoo_@D00,MnrLgStadium@D11,ConventionCtr@D10,StockExchange@D10,AdvResearchCenter@D01
@@ -47,7 +58,8 @@ LAB=${1:?lab dir}; shift
 SIZE=${SIZE:-medium}; [[ ${1:-} == --size ]] && { SIZE=${2:?size}; shift 2; }
 CMD=${1:?gen|roadtest|build|grow|caps}; shift
 case $SIZE in medium) REGION="OCB B2" ;; medium-n) REGION="OCB B2 N" ;; large) REGION="OCB B2 256" ;; large-n) REGION="OCB B2 256 N" ;;
-  *) echo "unknown size $SIZE (medium, medium-n, large, large-n)" >&2; exit 2 ;; esac   # b2gen.py REGIONS
+  huge-n) REGION="OCB B2 512 N" ;;
+  *) echo "unknown size $SIZE (medium, medium-n, large, large-n, huge-n)" >&2; exit 2 ;; esac   # b2gen.py REGIONS
 HERE=${0:A:h}
 GAME=${GAME:-${HERE:h:h}/build/sc4_game_macos_arm64}
 CONTENTS="$HOME/Games/OpenSC4Lab/Sim City 4 Deluxe Edition.app/Contents"
