@@ -1,8 +1,8 @@
 #!/bin/zsh
 # OCB-B2 runner (the Conductor runs it; it starts the game). Everything stays under LAB, a sandbox documents folder
 # per tile size; the real user folder and the Steam bundle are never touched (SC4_DOCUMENTS, SC4_GAME_CONTENTS = the lab copy).
-#   b2run.sh LAB [--size medium|large|large-n] gen [b2gen options]   exemplars.json, gen/{build.txt,grow.txt,layout.json,roadtest.txt}
-#                                               medium: b2gen district (no options: revision 8); large: b2gen tile (2x2 districts)
+#   b2run.sh LAB [--size medium|medium-n|large|large-n] gen [b2gen options]   exemplars.json, gen/{build.txt,grow.txt,layout.json,roadtest.txt}
+#                                               medium, medium-n: b2gen district (no options: revision 8); large, large-n: b2gen tile (2x2 districts)
 #   b2run.sh LAB [--size S] roadtest            fresh sandbox (docsroad), roadtest.txt -> runs/roadtest.log
 #   b2run.sh LAB [--size S] build               fresh sandbox, build.txt -> runs/build.log, saves/built.sc4
 #   b2run.sh LAB [--size S] grow NAME FROM [VAR=VALUE...]  restore saves/FROM.sc4, one growth chunk (grow.txt) -> runs/NAME.log, saves/NAME.sc4
@@ -14,6 +14,17 @@
 # revision 2 (neighbour connections: a region with empty neighbour tiles) ~/Games/OpenSC4Lab/ocb-bench/b2-256-r2 with --size large-n,
 # its layout revision 3 (b2gen --funding max --utility-centre 3,4 --more-civic 1) ~/Games/OpenSC4Lab/ocb-bench/b2-256-r3, same size; its
 # scripts call the funding verb and the landfill report's garbage line: GAME must be a local/b2-bench-f2-caps2 build.
+# The 128x128 district with the 256 recipe's features (--size medium-n, region "OCB B2 N": the medium tile at region cell 3,3 between four
+# empty medium tiles; the district takes the same options as the tile, and its one district is D00, so @D00 or no @DISTRICT; the
+# --size is passed to b2gen district and sets its region): gen with
+#   --connect S,E --relief Zoo_,ConventionCtr,StockExchange --relief-blocks AreaControlTower+RadioStation --funding max --more-civic 1 --demandcaps 1
+# Zoo_ (8x8; R$ R$$ R$$$ caps) takes the industrial quarter's civic block, ConventionCtr (6x9; CO$$ CO$$$) and StockExchange (3x4; CO$$$)
+# stand in its band beside the plants, and the Radio Station + Control Tower window (R$$, I-M) opens 3x2 industrial blocks, as in the 256's
+# D01. Left out: AdvResearchCenter (7x6, I-HT cap; the band beside 5 reactors, the waste-to-energy plant, the Convention Center and the
+# Stock Exchange has no room for it: it fits only in place of one of those two), the 256's second stadium (the civic block takes one big
+# lot: Zoo_ or MnrLgStadium), and --utility-centre (not offered on a district:
+# one waste-to-energy plant stands in the band, no recycling). Both lanes of each edge avenue face one neighbour city: 2 distinct cities
+# (S, E), so Commercial Connections get 20,000 x log2(2) (the 256 tile has 4). A medium-n city is judged by b2check.py as large-n is.
 # The hold test is `FAST=0 b2run.sh LAB grow hold c06`; b2check.py takes the logs (the hold last) and runs/provenance.txt.
 # The accepted slice-2 run (~/Games/OpenSC4Lab/ocb-bench/b2-256-r3f, --size large-n, region "OCB B2 256 N"): gen with
 #   --connect S,E --relief Zoo_@D00,MnrLgStadium@D11,ConventionCtr@D10,StockExchange@D10,AdvResearchCenter@D01
@@ -35,8 +46,8 @@ set -eu
 LAB=${1:?lab dir}; shift
 SIZE=${SIZE:-medium}; [[ ${1:-} == --size ]] && { SIZE=${2:?size}; shift 2; }
 CMD=${1:?gen|roadtest|build|grow|caps}; shift
-case $SIZE in medium) REGION="OCB B2" ;; large) REGION="OCB B2 256" ;; large-n) REGION="OCB B2 256 N" ;;
-  *) echo "unknown size $SIZE (medium, large, large-n)" >&2; exit 2 ;; esac   # b2gen.py REGIONS
+case $SIZE in medium) REGION="OCB B2" ;; medium-n) REGION="OCB B2 N" ;; large) REGION="OCB B2 256" ;; large-n) REGION="OCB B2 256 N" ;;
+  *) echo "unknown size $SIZE (medium, medium-n, large, large-n)" >&2; exit 2 ;; esac   # b2gen.py REGIONS
 HERE=${0:A:h}
 GAME=${GAME:-${HERE:h:h}/build/sc4_game_macos_arm64}
 CONTENTS="$HOME/Games/OpenSC4Lab/Sim City 4 Deluxe Edition.app/Contents"
@@ -67,7 +78,7 @@ play() {   # play NAME DOCS REGION SCRIPT TIMEOUT [VAR=VALUE...]
 case $CMD in
 gen)
   python3 "$HERE/b2exemplars.py" "$CONTENTS/GameData" "$LAB/exemplars.json"
-  python3 "$HERE/b2gen.py" $([[ $SIZE == medium ]] && echo district || echo tile --size $SIZE) "$LAB/gen" "$LAB/exemplars.json" "$@"
+  python3 "$HERE/b2gen.py" $([[ $SIZE == medium* ]] && echo district || echo tile) --size $SIZE "$LAB/gen" "$LAB/exemplars.json" "$@"
   COMMIT=$(git -C "$HERE" rev-parse HEAD)$(git -C "$HERE" diff-index --quiet HEAD -- || echo -dirty)      # dirty: a tracked file differs
   note "gen: generator $COMMIT size $SIZE flags [$*] exemplars $(sha "$LAB/exemplars.json") build $(sha "$LAB/gen/build.txt") grow $(sha "$LAB/gen/grow.txt") layout $(sha "$LAB/gen/layout.json")" ;;
 roadtest)
