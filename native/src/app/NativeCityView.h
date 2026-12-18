@@ -90,6 +90,7 @@ void NativePlayerDriveCommand(const std::string& line);   // kit command `udi` (
 void NativeWatercraftReport();       // the watercraft manager's terminals, routes, marinas and boats (app/NativeWatercraft.cpp)
 void NativeAircraftReport();          // the aircraft manager's airports, runway markers and aircraft (app/NativeAircraft.cpp)
 void NativeTrainReport(int limit);    // track cells, trains and buses, the first engines with their cars (app/NativeTrafficAutomata.cpp)
+void NativeNetworkConnectionReport(int x0, int z0, int x1, int z1);   // kit verb netconn: the traffic simulator's networks, connection masks and transit switches per cell (app/NativeTrafficAutomata.cpp)
 // The city view's render stack, built as the original's view does: SetCityRenderTarget when the city screen is made,
 // PrepareCityRenderStack on DoPreCityInit (before cSC4City::Init: camera, control, 3D render), FinishCityRenderStack on
 // DoPostCityInit (after it: the city's size, terrain view, lighting, models, automata, effects, tools, city UI).

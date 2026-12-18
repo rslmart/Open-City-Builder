@@ -6,6 +6,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <string>
 
 #include "app/NativeAudio.h"
 #include "app/NativeLighting.h"
@@ -639,6 +640,25 @@ void NativeTrainReport(int limit) {
             else std::printf("trains: no %s cells\n", names[k]);
         }
     }
+    // The track as the traffic simulator holds it (its own network records, what trips are searched over): the cells with a
+    // network record of the track's network (2 rail, 4 elevated, 5 monorail, 3 subway), and of those the cells whose connection
+    // masks let the track's traveller (3 passenger train, 7 el train, 8 monorail, 6 subway) through at all.
+    if (auto* simulator = Component<cSC4TrafficSimulator>(CityComponent::TrafficSimulator); simulator && city) {
+        const int networks[4] = {2, 4, 5, 3}, travellers[4] = {3, 7, 8, 6};
+        const char* names[4] = {"rail", "elevated", "monorail", "subway"};
+        for (int k = 0; k < 4; ++k) {
+            int count = 0, linked = 0, x0 = 1 << 30, z0 = 1 << 30, x1 = -1, z1 = -1;
+            for (int z = 0; z < city->CellCountZ(); ++z)
+                for (int x = 0; x < city->CellCountX(); ++x) {
+                    if (!simulator->GetNetworkInfo(networks[k], x, z)) continue;
+                    ++count;
+                    if (simulator->CellConnections(x, z).masks[std::size_t(travellers[k])]) ++linked;
+                    x0 = std::min(x0, x); z0 = std::min(z0, z); x1 = std::max(x1, x); z1 = std::max(z1, z);
+                }
+            if (count) std::printf("trains: traffic network: %d %s cells, %d,%d..%d,%d, %d with type-%d connections\n", count, names[k], x0, z0, x1, z1, linked, travellers[k]);
+            else std::printf("trains: traffic network: no %s cells\n", names[k]);
+        }
+    }
     // the traffic simulator's edge volumes per travel type (both directions), summed over the city: what the layers spawn from
     if (auto* simulator = Component<cSC4TrafficSimulator>(CityComponent::TrafficSimulator); simulator && city) {
         std::printf("trains: edge volume by travel type:");
@@ -691,6 +711,60 @@ void NativeTrainReport(int limit) {
         std::printf("\n");
     }
     std::printf("trains: %d engines (%d mass transit), %d cars in trains, %d cars in the manager, %d buses\n", engines, transit, cars, loose, buses);
+}
+
+// Kit command `netconn X0 Z0 X1 Z1` (read-only): what the traffic simulator holds for each cell, after `netcells` printed the
+// network pieces: its network records (network n: 0 walk, 1 road, 2 rail, 3 subway, 4 elevated, 5 monorail), the connection
+// masks for travel types 0 walk, 1 car, 2 bus, 3 passenger train, 5 freight train, 7 el train, 8 monorail as entry>exits
+// (sides W N E S; "S>N" = a traveller that came in from the south side may leave through the north side, "N>N" a
+// turn-around), the type switches on the way out ("sw 0@E>3": a walker leaving through the east side becomes a passenger
+// train), and the transit switch over the cell (its id), with every switch met listed once at the end with its rules.
+void NativeNetworkConnectionReport(int x0, int z0, int x1, int z1) {
+    auto* simulator = Component<cSC4TrafficSimulator>(CityComponent::TrafficSimulator);
+    cSC4City* city = HostCity();
+    if (!simulator || !city) { std::printf("netconn: no traffic simulator\n"); return; }
+    static const char kSide[4] = {'W', 'N', 'E', 'S'};
+    static const int kTypes[7] = {0, 1, 2, 3, 5, 7, 8};
+    std::map<std::uint32_t, int> switches;
+    for (int z = std::max(0, z0); z <= std::min(z1, city->CellCountZ() - 1); ++z)
+        for (int x = std::max(0, x0); x <= std::min(x1, city->CellCountX() - 1); ++x) {
+            std::string line, nets;
+            for (int n = 0; n < 6; ++n)
+                if (const NetworkInfo* info = simulator->GetNetworkInfo(n, x, z))
+                    nets += " " + std::to_string(n) + "(piece " + std::to_string(info->pieceType) + " links " + std::to_string(info->connectionCount) + ")";
+            const TrafficCellConnections& c = simulator->CellConnections(x, z);
+            for (int t : kTypes) {
+                std::string part;
+                for (int entry = 0; entry < 4; ++entry) {
+                    const unsigned exits = (c.masks[std::size_t(t)] >> (4 * entry)) & 0xf;
+                    if (!exits) continue;
+                    part += std::string(" ") + kSide[entry] + ">";
+                    for (int exit = 0; exit < 4; ++exit)
+                        if (exits & (1u << exit)) part += kSide[exit];
+                }
+                for (int exit = 0; exit < 4; ++exit) {
+                    const unsigned to = (c.switches[std::size_t(t)] >> (4 * exit)) & 0xf;
+                    if (to != 0xf) part += " sw " + std::to_string(t) + "@" + kSide[exit] + ">" + std::to_string(to);
+                }
+                if (!part.empty()) line += " | t" + std::to_string(t) + part;
+            }
+            const std::uint32_t id = simulator->SwitchIdAt(x, z);
+            if (id) { line += " | switch " + std::to_string(id); ++switches[id]; }
+            if (nets.empty() && line.empty()) continue;
+            std::printf("netconn %d,%d: nets%s%s\n", x, z, nets.empty() ? " none" : nets.c_str(), line.c_str());
+        }
+    for (const auto& [id, cells] : switches) {
+        auto it = simulator->TransitSwitches().find(id);
+        if (it == simulator->TransitSwitches().end()) { std::printf("netconn: switch %u on %d cells: no entry\n", id, cells); continue; }
+        const auto& sw = it->second;
+        std::printf("netconn: switch %u on %d cells: flags %02x capacity %.0f cost %.3f traffic %.0f rules", id, cells, sw.flags, sw.capacity, sw.cost, sw.traffic);
+        for (const auto& rule : sw.rules) {
+            std::string sides;
+            for (int k = 0; k < 4; ++k) if (rule.side[k]) sides += kSide[k];
+            std::printf(" %s %u>%u on %s;", rule.kind ? "out" : "in", rule.from, rule.to, sides.c_str());
+        }
+        std::printf("\n");
+    }
 }
 
 // A new path finder over the city's traffic simulator (the caller owns the reference); null without a simulator.

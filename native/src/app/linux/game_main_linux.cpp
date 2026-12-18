@@ -2499,6 +2499,11 @@ int RunScenario(const std::string& path) {
             int x0 = 0, z0 = 0, x1 = 0, z1 = 0;
             words >> x0 >> z0 >> x1 >> z1;
             native::NativeNetworkCellReport(x0, z0, x1, z1);
+        } else if (command == "netconn") {   // netconn X0 Z0 X1 Z1: netcells, then the traffic simulator's networks, connections and transit switches per cell (read-only)
+            int x0 = 0, z0 = 0, x1 = 0, z1 = 0;
+            words >> x0 >> z0 >> x1 >> z1;
+            native::NativeNetworkCellReport(x0, z0, x1, z1);
+            native::NativeNetworkConnectionReport(x0, z0, x1, z1);
         } else if (command == "netends") {   // netends [N]: up to N line ends (a piece with one neighbor of its type) and their edges (read-only)
             int limit = 40;
             words >> limit;
@@ -2907,11 +2912,29 @@ int RunScenario(const std::string& path) {
             const std::uint32_t start = native::NativeSimDayNumber();
             const double began = NowMs();
             int frames = 0;
-            while (native::NativeSimDayNumber() - start < static_cast<std::uint32_t>(days) && frames < limit) { Frame(); ++frames; }
+            // A cheetah tick can pass two days (OnTick simulates until its frame budget is spent), so with 3 or fewer days
+            // left the run goes on at turtle (5 s a day: one day a tick at most) and stops on the exact day; the speed and
+            // cheetah factor it had are put back afterwards. Only the speed setting changes, never which days pass.
+            sc4::cSC4Simulator* simulator = native::CitySimulatorObject();
+            const int speed0 = simulator ? simulator->GetSimSpeed() : 0, factor0 = simulator ? simulator->GetCheetahFactor() : 1;
+            bool slowed = false;
+            while (native::NativeSimDayNumber() - start < static_cast<std::uint32_t>(days) && frames < limit) {
+                if (!slowed && simulator && speed0 != 0 && static_cast<std::uint32_t>(days) - (native::NativeSimDayNumber() - start) <= 3) {
+                    simulator->SetSimSpeed(0);
+                    slowed = true;
+                }
+                Frame(); ++frames;
+            }
+            if (slowed) {
+                simulator->SetSimSpeed(speed0);
+                if (speed0 == 2) simulator->SetCheetahFactor(factor0);
+            }
             const std::uint32_t passed = native::NativeSimDayNumber() - start;
             const double ms = NowMs() - began;
-            std::printf("simdays: %u days in %d frames, %.0f ms (%.2f days per second)\n", passed, frames, ms, ms > 0 ? 1000.0 * passed / ms : 0.0);
+            std::printf("simdays: %u days in %d frames, %.0f ms (%.2f days per second)%s\n", passed, frames, ms, ms > 0 ? 1000.0 * passed / ms : 0.0,
+                        slowed ? ", the last days at turtle" : "");
             if (passed < static_cast<std::uint32_t>(days)) { std::printf("scenario %d: simdays gave up after %d frames\n", number, frames); return 5; }
+            if (passed > static_cast<std::uint32_t>(days)) { std::printf("scenario %d: simdays passed %u days, %d asked\n", number, passed, days); return 6; }
         } else if (command == "modelloader") {   // modelloader [wait [FRAMES]]: the background model loader's state; wait: frames until nothing is left to load
             std::string what; int limit = 6000; words >> what >> limit;
             native::NativeModelLoaderResume();   // a control's held loader (SC4_SAVECOVER=off) goes on
