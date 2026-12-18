@@ -74,7 +74,9 @@ class City(unittest.TestCase):
                         self.assertNotIn((x, z), zone, "two zones overlap")
                         zone[(x, z)] = 1
         self.assertFalse(set(zone) & set(net))
-        self.assertFalse([c for c, t in net.items() if {d2gen.RAIL, d2gen.LIGHT} & t and len(t) > 1], "rail or light rail on another network")
+        # the only crossings are the verified kinds (S1 probe): rail x road, rail x avenue, light rail x street
+        verified = ({d2gen.RAIL, b2gen.ROAD}, {d2gen.RAIL, b2gen.AVENUE}, {d2gen.LIGHT, b2gen.STREET})
+        self.assertFalse([c for c, t in net.items() if {d2gen.RAIL, d2gen.LIGHT} & t and len(t) > 1 and t not in verified], "rail or light rail crossing another network unverified")
         self.assertEqual({1, 8} & {t for ts in net.values() for t in ts}, {1, 8})
 
     def networks(self):
@@ -106,6 +108,7 @@ class City(unittest.TestCase):
         return out
 
     def test_stations_reach_a_road_and_no_power_line_crosses_them(self):
+        # power: a network piece wires its neighbourhood (PowerSimulator.cpp DoOccupantInserted), so the road beside a station powers it
         roads = {c for c, t in self.networks().items() if t & {b2gen.ROAD, b2gen.STREET, b2gen.AVENUE}}
         poles = set()
         for line in self.build:
@@ -118,7 +121,6 @@ class City(unittest.TestCase):
             self.assertFalse(rect & poles, f"a power line crosses the {kind} station {(x0, z0, x1, z1)}")
             ring = {(x + dx, z + dz) for x, z in rect for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))} - rect
             self.assertTrue(ring & roads, f"the {kind} station {(x0, z0, x1, z1)} touches no road, street or avenue")
-            self.assertTrue(ring & poles, f"the {kind} station {(x0, z0, x1, z1)} has no power line beside it")
 
     def test_station_edges_hold_their_networks(self):
         """A passenger / freight station has rail along its whole rail side and none on its cells; a light-rail station has the line on
@@ -180,6 +182,39 @@ class City(unittest.TestCase):
         self.assertIn("simdays 365 730000", open(probe).read())
         for kind in ("netline 1 ", "netline 8 ", "netline 9 "):
             self.assertIn(kind, open(probe).read())
+
+    def test_catchments_and_freight_pass(self):
+        """Every station reaches its end (walking catchment), each mode's pairs lie > 22 street cells apart, no industry touches rail,
+        and the freight station beats the road exits for every industrial zone (d2gen.catchment_findings)."""
+        layout = json.load(open(os.path.join(self.dir, "layout.json")))
+        stats = []
+        self.assertEqual(d2gen.catchment_findings(layout, None, stats), [])
+        self.assertEqual(sorted(s.split()[0] for s in stats if "catchment" in s), ["bus"] * 4 + ["light"] * 2 + ["passenger"] * 2)
+        self.assertEqual(layout["networks"], d2gen.network_lines(self.build))
+
+    def test_bus_stops_sit_on_unzoned_corners_beside_two_streets(self):
+        layout = json.load(open(os.path.join(self.dir, "layout.json")))
+        zone = {(x, z) for _, _, x0, z0, x1, z1 in layout["zonerects"] for x in range(x0, x1 + 1) for z in range(z0, z1 + 1)}
+        streets = {c for c, t in self.networks().items() if b2gen.STREET in t}
+        for x, z, _ in d2gen.BUS_STOPS:
+            self.assertNotIn((x, z), zone)
+            self.assertEqual(len({(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)} & streets), 2, f"bus stop {x},{z}")
+
+    def test_the_old_layout_fails_the_catchment_checks(self):
+        """The layout that ran with zero transit (b76e65ab) fails: no station serves either end, road freight wins."""
+        old = subprocess.run(["git", "-C", HERE, "show", "b76e65ab:native/scripts/bench/d2gen.py"], capture_output=True, text=True)
+        if old.returncode:
+            self.skipTest("no git history")
+        with tempfile.TemporaryDirectory() as d:
+            open(os.path.join(d, "d2gen_old.py"), "w").write(old.stdout)
+            shutil.copy(os.path.join(HERE, "b2gen.py"), d)
+            json.dump(catalogue(), open(os.path.join(d, "ex.json"), "w"))
+            subprocess.run([sys.executable, os.path.join(d, "d2gen_old.py"), "city", os.path.join(d, "gen"), os.path.join(d, "ex.json")], check=True, capture_output=True)
+            build = open(os.path.join(d, "gen", "build.txt")).read().splitlines()
+            found = d2gen.catchment_findings(json.load(open(os.path.join(d, "gen", "layout.json"))), d2gen.network_lines(build))
+        self.assertTrue([f for f in found if "serves neither end" in f and f.startswith("light")])
+        self.assertTrue([f for f in found if "serves neither end" in f and f.startswith("passenger")])
+        self.assertTrue([f for f in found if f.startswith("industry") and "road exit" in f])
 
     def test_variants_b_and_c_are_hooks_only(self):
         sys.argv = ["d2gen.py", "city", self.dir, self.ex, "--variant", "B"]
