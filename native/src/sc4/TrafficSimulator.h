@@ -655,6 +655,7 @@ public:
     const std::array<TransitSwitchStatsRow, 12>& PublishedSwitchStats() const { return switchStatsPublished_; }
     float AverageCarCommute() const { return avgCarCommute_; }
     std::uint32_t PassTotal() const { return passTotal_; }
+    void SetPassTotal(std::uint32_t trips) { passTotal_ = trips; }   // inspection for the tests (the last cycle's trip count)
     const std::array<std::uint32_t, 3>& CommutersAttempted() const { return attempted_; }
     const std::array<std::uint32_t, 3>& CommutersRouted() const { return routed_; }
     const std::array<std::uint32_t, 9>& TravelTypeCounts() const { return typeCountsPublished_; }

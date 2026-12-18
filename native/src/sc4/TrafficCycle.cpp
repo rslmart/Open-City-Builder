@@ -1417,9 +1417,19 @@ void cSC4TrafficSimulator::StartRecalc() {
     RecalculateNeighborConnectionCapacities();
 }
 
+// Port: the original's WorkOnConfirmTrips (Mac 0x1000866ba; WorkOnReRouteTrips 0x100086846 and WorkOnFullTrips 0x100086c64 the
+// same) walks the sources under the daily call's 4 ms cSC4DynamicLimitTimer only (deadline check at 0x1000867c5), with no unit
+// count, so its rate depends on the machine. Confirming does no path search, so 4 ms covers many sources. The round-3 saves
+// show the rate only at four mid-confirm snapshots (252, 1,142, 52 and 911 records a day); OCB's one slice of 64 sources gave
+// 24.6-25.7 records a day in the year-one snapshots. 256 trips (1,024 sources) a day is a conservative deterministic
+// approximation of the original's timer-bound rate on modern hardware, not a measured constant. A confirm cycle took ~100-140
+// days at 64 sources; that is the cycle's length, not every new lot's wait. A slice ends at the first source boundary after
+// 4 x units trips or 16 x units sources, at the default 64 units.
 bool cSC4TrafficSimulator::ConfirmTripsPhase(int& units) {
+    std::int64_t sources = std::int64_t(units) * 16;
+    const std::uint64_t tripEnd = std::uint64_t(processed_) + std::uint64_t(units) * 4;
     while (sourceIndex_ < sources_.size()) {
-        if (units-- <= 0) return false;
+        if (sources-- <= 0 || processed_ >= tripEnd) return false;
         ITrafficLot& source = *sources_[sourceIndex_++];
         source.RefreshTrafficSource(source.TrafficSource());   // UpdateTrafficVolume
         ConfirmSourceTrips(source);
