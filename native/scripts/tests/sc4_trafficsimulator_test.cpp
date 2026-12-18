@@ -1648,6 +1648,40 @@ int main() {
         sc4::SetSimGridCity(nullptr);
     }
 
+    {   // the confirm phase (state 16) has its own slice (256 trips / 1,024 sources, WorkOnConfirmTrips 0x1000866ba is timer-bound):
+        // 1,000 sources of two trips are confirmed in 8 days (one slice a day, the 20-trip quota met), not 16 slices of 64 sources.
+        // The counted clock makes the 4 ms day timer deterministic; only calls that finish a day (return true) count as days.
+        platform::FixedStepClock& clock = platform::FixedStepState();
+        const bool wasOn = clock.on;
+        clock.on = true;
+        clock.owner = std::this_thread::get_id();
+        Host ch;
+        ch.cellsX = ch.cellsZ = 8;
+        cSC4TrafficSimulator confirm(&ch, &random);
+        confirm.InitGrid(8, 8);
+        std::vector<FakeLot> many(1000);
+        for (FakeLot& lot : many) {
+            cSC4TripData trip;
+            trip.kind = 0;
+            trip.count = 1;
+            lot.trips.push_back(trip);
+            lot.trips.push_back(trip);
+            ch.listed.push_back(&lot);
+        }
+        confirm.SetPassTotal(2000);   // the last cycle's trips: 100 quota days of 20
+        int days = 0, firstDay = 0;
+        for (int calls = 0; confirm.CycleState() != 17 && calls < 2000; ++calls) {
+            if (!confirm.DoDailySimulation()) continue;
+            if (++days == 1) for (FakeLot& lot : many) firstDay += lot.refreshes;   // day 1: state 0, then the first confirm slice
+        }
+        int refreshed = 0;
+        for (FakeLot& lot : many) refreshed += lot.refreshes;
+        CHECK(confirm.CycleState() == 17 && refreshed == 1000);
+        CHECK(firstDay == 128);   // 256 trips = 128 two-trip sources (a fixed 256-source budget would give 256)
+        CHECK(days == 8);         // 64-source slices: 16 days
+        clock.on = wasOn;
+    }
+
     if (failures) return 1;
     std::printf("sc4_trafficsimulator: all passed\n");
     return 0;
