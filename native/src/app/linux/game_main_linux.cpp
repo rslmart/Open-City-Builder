@@ -2630,6 +2630,12 @@ int RunScenario(const std::string& path) {
             std::string option;
             words >> option;
             native::FundingReport(option == "max");
+        } else if (command == "taxes") {   // taxes report | R|C|I|all RATE: the tax types' rates in percent (RATE sets every wealth level of the family; bench)
+            std::string family;
+            float rate = 0.0f;
+            words >> family;
+            if (family != "report" && !(words >> rate)) family = "usage";
+            native::TaxesCommand(family, rate);
         } else if (command == "landfill") {   // landfill: the landfill zones, their garbage and tiles, and the city's garbage figures
             native::NativeLandfillReport();
         } else if (command == "pipebursts") {   // pipebursts: every burst's leaking and waiting pipes

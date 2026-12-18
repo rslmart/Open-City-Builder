@@ -65,6 +65,7 @@ sc4::cSC4Simulator* CitySimulatorObject();   // SL::spSimulator: the city's cSC4
 // cSC4City::Init / Shutdown for one component: its recovered class's Init / Shutdown (NativeCityComponents.cpp).
 sc4::cSC4City* HostCity();   // the city being loaded or played (NativeCity.cpp)
 void FundingReport(bool setMaximum);   // the bench verb funding max|report: every department's funding (max: set to its maximum)
+void TaxesCommand(const std::string& family, float rate);   // the bench verb taxes report | R|C|I|all RATE: the twelve tax types' rates (percent)
 void CityStateReport(const std::string& tag);   // the scenario verb citystate: the date, funds and population
 // SL::spCity vslot 0x188 (GetCitySituationManager): the city component is a COM wrapper whose plain-object view is the
 // manager; null outside a city.

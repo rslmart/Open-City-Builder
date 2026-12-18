@@ -35,6 +35,7 @@
 #include "app/NativeGrowthDevelopers.h"
 #include "app/NativeRegionThumbnail.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <set>
@@ -650,8 +651,7 @@ void CityStateReport(const std::string& tag) {
 // The bench verb funding: every department of the budget simulator with its funding percentage, its maximum and its locally
 // funded buildings' range; with setMaximum each department goes to its maximum through cSC4DepartmentBudget::FundAtMaximum
 // (the slider's SetFundingPercentage, then any building below it raised; buildings placed later take the department's).
-void FundingReport(bool setMaximum) {
-    const char* verb = setMaximum ? "funding max" : "funding report";
+static sc4::cSC4BudgetSimulator* HostBudget() {
     sc4::cSC4City* city = HostCity();
     cIGZUnknown* object = city ? city->GetComponent(sc4::CityComponent::BudgetSimulator) : nullptr;
     void* raw = nullptr;
@@ -661,6 +661,12 @@ void FundingReport(bool setMaximum) {
         if (serializable->GetGZCLSID() == sc4::kGZCLSID_cSC4BudgetSimulator) budget = static_cast<sc4::cSC4BudgetSimulator*>(serializable);
         serializable->Release();   // the city holds it
     }
+    return budget;
+}
+
+void FundingReport(bool setMaximum) {
+    const char* verb = setMaximum ? "funding max" : "funding report";
+    sc4::cSC4BudgetSimulator* budget = HostBudget();
     if (!budget) { std::printf("%s: no budget simulator\n", verb); return; }
     int count = 0, changed = 0, belowMax = 0;
     for (const auto& [id, department] : budget->DepartmentsForTest()) {
@@ -684,6 +690,31 @@ void FundingReport(bool setMaximum) {
                     department->GetIsFixedFunding() ? " fixed" : "");
     }
     std::printf("%s: %d departments, %d changed, %d below their maximum\n", verb, count, changed, belowMax);
+}
+
+// The bench verb taxes: the budget simulator's twelve tax types (index = the budget window's slot and the tax history series
+// 0xaabaaa9f + index), each with the rate it stores in percent (9.0 = 9%, as the window's spinner value / 10). family "report"
+// only prints; "R" (types 0-2), "C" (3-7), "I" (8-11) or "all" sets the rates, as the budget window's spinner does: SetTaxRate
+// and nothing else (no message; the budget simulator's idle tick records the rates into the tax history, whose 90-day maximum
+// the demand simulator's monthly modifier reads).
+void TaxesCommand(const std::string& family, float rate) {
+    static const char* const kNames[12] = {"R$", "R$$", "R$$$", "CS$", "CS$$", "CS$$$", "CO$$", "CO$$$", "I-ag", "I-dirty", "I-mfg", "I-HT"};
+    const bool report = family == "report";
+    const int first = family == "R" ? 0 : family == "C" ? 3 : family == "I" ? 8 : 0;
+    const int last = family == "R" ? 2 : family == "C" ? 7 : family == "I" ? 11 : 11;
+    sc4::cSC4BudgetSimulator* budget = HostBudget();
+    if (!budget) { std::printf("taxes %s: no budget simulator\n", family.c_str()); return; }
+    if (!report && family != "all" && family != "R" && family != "C" && family != "I") {
+        std::printf("taxes: usage taxes report | taxes R|C|I|all RATE (percent)\n");
+        return;
+    }
+    for (int type = 0; type < 12; ++type) {
+        const float before = budget->GetTaxRate(type);
+        const bool set = !report && type >= first && type <= last;
+        if (set) budget->SetTaxRate(type, std::nearbyint(rate * 10.0f) / 10.0f);   // tenths, as the window's spinner (value / 10)
+        if (set) std::printf("taxes %s: type %d %s %.1f%% -> %.1f%%\n", family.c_str(), type, kNames[type], before, budget->GetTaxRate(type));
+        else if (report) std::printf("taxes report: type %d %s %.1f%%\n", type, kNames[type], before);
+    }
 }
 
 }  // namespace native

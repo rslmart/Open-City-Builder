@@ -65,6 +65,28 @@ class Funding(unittest.TestCase):
         self.assertFalse(self.gap(ROW.format(n="Health", f="120.0") + SUMMARY.format(below=0))[0])
 
 
+TAXROWS = "".join(f"taxes report: type {i} {n} 8.0%\n" for i, n in enumerate(("R$", "R$$", "R$$$", "CS$", "CS$$", "CS$$$", "CO$$", "CO$$$", "I-ag", "I-dirty", "I-mfg", "I-HT")))
+
+
+class Taxes(unittest.TestCase):
+    """The taxes verb's lines (bench --taxes): the checker reads them as information and they leave the funding judgement alone."""
+    def test_report_rows_and_set_rows_parse(self):
+        c = parsed("taxes R: type 0 R$ 9.0% -> 8.0%\n" + TAXROWS)
+        self.assertEqual(len(c["taxes"]), 13)
+        self.assertEqual(c["taxes"][0], ("R", "0", "R$", "9.0", "8.0"))
+        self.assertEqual(c["taxes"][-1], ("report", "11", "I-HT", "8.0", ""))
+
+    def test_funding_unaffected(self):
+        c = parsed(funding("120.0", "120.0", 0) + TAXROWS + "taxes: usage taxes report | taxes R|C|I|all RATE (percent)\n")
+        self.assertTrue(b2check.funding_gap(c["funding"], c["funded"])[0])
+
+    def test_generator_lines(self):
+        self.assertEqual(b2gen.tax_lines(""), [])
+        self.assertEqual(b2gen.tax_lines("R=8.0,I=9"), ["taxes R 8.0", "taxes I 9.0"])
+        with self.assertRaises(SystemExit):
+            b2gen.tax_lines("X=8")
+
+
 CONNECTED = "netline 6 63,1 -> 63,127: neighbor connection possible (type 8 at {x},{z} side 0), failure 0, city connections {a} -> {b}\n"
 
 
