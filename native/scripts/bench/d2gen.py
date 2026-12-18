@@ -161,16 +161,14 @@ def city_a(outdir, ex, a):
         pumps.append((x, zz))
     for n, zz in enumerate(rows[:a.buses]):                 # few bus stops: the east strip's cells beside the avenue
         plop("bus", nw, nw.ix + 59, zz + 1, nw.ix + 59, zz + 1)
-    rects = {}
     for n, (kind, x, z, facing, rail) in enumerate(STATIONS):   # each station at its exact cell and facing (the module docstring)
         if kind == "freight" and not a.freight_station:
             continue
-        r = rects[n] = station_rect(lots[kind]["size"], x, z, facing)
+        r = station_rect(lots[kind]["size"], x, z, facing)
         planned.append([kind, "", lots[kind]["lot"], *r])
         L.append(f"placelot {lots[kind]['lot']} {x} {z} {facing}   # {kind} {n + 1}: cells {r[0]},{r[1]}..{r[2]},{r[3]}, front {FACE[facing]} (road), "
                  + ("the line through it" if rail == "on" else f"rail {rail}"))
     prect = [station_rect(lots["passenger"]["size"], *s_[1:4]) for s_ in STATIONS if s_[0] == "passenger"]
-    lrect = [station_rect(lots["light"]["size"], *s_[1:4]) for s_ in STATIONS if s_[0] == "light"]
     frect = station_rect(lots["freight"]["size"], *next(s_ for s_ in STATIONS if s_[0] == "freight")[1:4])
 
     # ---- pipes, power lines -------------------------------------------------------------------------------------------------

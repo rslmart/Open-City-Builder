@@ -52,7 +52,7 @@ def cells(line):
     w = line.split("#")[0].split()
     t, x1, z1, x2, z2 = (int(v) for v in w[1:6])
     c = {(x, z) for x in range(min(x1, x2), max(x1, x2) + 1) for z in range(min(z1, z2), max(z1, z2) + 1)}
-    return t, c | ({(x - 1, z) if z1 == z2 else (x, z - 1) for x, z in c} if t == b2gen.AVENUE else set())
+    return t, c | ({(x, z - 1) if z1 == z2 else (x - 1, z) for x, z in c} if t == b2gen.AVENUE else set())   # an avenue's second lane: z-1 east-west, x-1 north-south
 
 
 class City(unittest.TestCase):
@@ -85,6 +85,11 @@ class City(unittest.TestCase):
                 for c in cells(line)[1]:
                     net[c].add(int(w[1]))
         return net
+
+    def test_station_rect_matches_the_games_centre_rule(self):
+        # literal values from GetLotCenterAndCellCoverage (ViewInputControlPlaceLot.cpp:770): odd size c-n/2..c+n/2, even c+1-n/2..c+n/2
+        self.assertEqual(d2gen.station_rect([2, 3], 66, 17, 3), (65, 17, 67, 18))
+        self.assertEqual(d2gen.station_rect([3, 1], 40, 24, 3), (40, 23, 40, 25))
 
     def stations(self):
         """(kind, lot, x, z, facing, rect, rail side) for every station placelot of build.txt, the rect from d2gen.station_rect."""
