@@ -483,16 +483,17 @@ bool cSC4BuildingDevelopmentSimulator::Init() {
     // a new city starts every developer's highest stage at 0 (0x0069D240 step 4); a loaded one keeps its record's map
     if (!loadedFromSave_)
         for (const auto& entry : developers_) stagesReached_[entry.first] = 0;
-    // the construction resources (+0xe0): a cSC4Demand with supply 100 and demand 0
+    // the construction resources (+0xe0): the node a loaded city's record brought (Read keeps it there), else a new cSC4Demand
+    // with supply 100 and demand 0
     if (!resources_ && g_host) {
         resources_ = g_host->CreateConstructionResources();
         resourcesFromHost_ = resources_ != nullptr;
-        if (resources_) {
+        if (resources_ && !AdoptLoadedConstructionNode()) {
             resources_->Init();
             resources_->SetTotal(100.0f);
             resources_->SetUsed(0.0f);
         }
-    } else if (resources_) {
+    } else if (resources_ && !AdoptLoadedConstructionNode()) {
         resources_->Init();
     }
     // the building map (i386 0x000fafaa): a byte grid of tract size 1, instance 0x49d5b678, unless the city record brought one
@@ -912,13 +913,7 @@ private:
 bool cSC4BuildingDevelopmentSimulator::WriteFreshCityRecord(cIGZOStream& stream) const {
     stream.SetUint16(4);
     SC4WriteGZSerializable(stream, buildingMap_ ? static_cast<const cISC4SimGridBase*>(buildingMap_) : nullptr);
-    cSC4Demand* node = resources_ ? resources_->Demand() : nullptr;
-    if (node) {
-        cRZAutoRefCount<cIGZSerializable> view(new ConstructionNodeView(node));
-        SC4WriteGZSerializable(stream, view.get());
-    } else {
-        SC4WriteGZSerializable(stream, nullptr);
-    }
+    WriteConstructionNode(stream);
     // A developer whose object the host does not hand out is left out rather than written as a null reference (the original keeps a
     // null entry and crashes on it); a reader's Init then makes a fresh developer of that type, as for a new city.
     std::vector<std::pair<std::uint32_t, cIGZUnknown*>> developers;
@@ -950,6 +945,35 @@ bool cSC4BuildingDevelopmentSimulator::WriteFreshCityRecord(cIGZOStream& stream)
     stream.SetUint8(cheatPower_);
     stream.SetUint8(cheatCaps_);
     return !stream.GetError();
+}
+
+// 0x10014dd6a: the construction node as it is now. Before Init (or with a counter that does not hand out its cSC4Demand) that is
+// the node the city record brought, if any.
+void cSC4BuildingDevelopmentSimulator::WriteConstructionNode(cIGZOStream& stream) const {
+    if (cSC4Demand* node = resources_ ? resources_->Demand() : nullptr) {
+        cRZAutoRefCount<cIGZSerializable> view(new ConstructionNodeView(node));
+        SC4WriteGZSerializable(stream, view.get());
+    } else {
+        loadedNode_.Write(stream);
+    }
+}
+
+// The original's Read stores the record's node in +0xe0 itself (0x10014e0cf) and its Init only re-inits a node that is there
+// (0x10014d10e), so a loaded city keeps its total and the capacity its lots under construction hold. False: no node was read.
+bool cSC4BuildingDevelopmentSimulator::AdoptLoadedConstructionNode() {
+    void* plain = nullptr;
+    cIGZUnknown* object = loadedNode_.get();
+    if (!object || !object->QueryInterface(kGZIID_PlainObject, &plain) || !plain) return false;
+    const cSC4Demand& saved = *static_cast<const cSC4Demand*>(plain);
+    if (cSC4Demand* node = resources_->Demand()) {
+        node->CopyStateFrom(saved);
+        resources_->Init();               // a read node keeps its values through Init
+    } else {
+        resources_->Init();
+        resources_->SetTotal(saved.QuerySupplyValue());
+        resources_->SetUsed(saved.QueryDemandValue());
+    }
+    return true;
 }
 
 // 0x10014e064: the record of a city file (version 4): the growth grid and two objects as references, the per-zone developers, the lists
@@ -990,7 +1014,8 @@ bool cSC4BuildingDevelopmentSimulator::ReadCityRecord(cIGZIStream& stream) {
             }
         }
     }
-    head.Ref(stream);
+    loadedNode_.Read(stream);                                  // the construction node (+0xe0, as a cISC4Demand): Init adopts it
+    head.Live([this](cIGZOStream& out) { WriteConstructionNode(out); });   // and a save writes the live node in its place
     count = head.U32(stream);                                  // the developers by key
     if (count > kMaxCount) return false;
     loadedDevelopers_.clear();

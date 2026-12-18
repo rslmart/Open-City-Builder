@@ -461,6 +461,8 @@ public:
     bool Read(cIGZIStream& stream);
     bool ReadCityRecord(cIGZIStream& stream);   // @ 0x10014e064
     bool WriteFreshCityRecord(cIGZOStream& stream) const;   // i386 0x000f7e0c for a city that did not come from a file
+    void WriteConstructionNode(cIGZOStream& stream) const;  // the record's +0xe0 reference (0x10014dd6a)
+    bool AdoptLoadedConstructionNode();                     // Init: the read node becomes the counter's state
 
 private:
     std::uint32_t refCount_ = 0;
@@ -483,6 +485,7 @@ private:
     bool fromCityFile_ = false;
     bool loadedFromSave_ = false;       // a Read took place: Init keeps the highest-stage map (spec 1.3 step 4)
     cRecordTape fileHead_, fileTail_;   // around the live civic list and growth marks
+    cRetainedReference loadedNode_;     // the city record's construction node (+0xe0), adopted by Init; null = none
     bool cheatPlumbing_ = false, cheatPower_ = false, cheatCaps_ = false;       // +0x1c9..0x1cb
     bool cheatDebug_ = false, cheatCoffee_ = false;                             // +0x1cc, +0x1cd
     bool plannedGrowth_ = false;                                                // +0x1c8 (never set: Grow, not PlanGrowth)

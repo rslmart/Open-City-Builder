@@ -206,6 +206,7 @@ struct RecordObject final : cIGZSerializable {
     cSC4Demand demand;
     bool QueryInterface(std::uint32_t iid, void** out) override {
         if (iid == kGZIID_cIGZUnknown || iid == kGZIID_cIGZSerializable) { *out = static_cast<cIGZSerializable*>(this); AddRef(); return true; }
+        if (iid == kGZIID_PlainObject && classId == kDemandClassId) { *out = &demand; return true; }   // as the game's adapter: borrowed
         *out = nullptr;
         return false;
     }
@@ -970,6 +971,73 @@ int main() {
         loaded->Release();
         unlink(pathIn.c_str());
         unlink(pathOut.c_str());
+
+        // The construction node a city file carries is the simulator's after Init (0x10014e0cf reads it into +0xe0), and a save
+        // of that city writes the live node (0x10014dd6a): a total of 8192 with 300 claimed loads as 7892 free and 300 used, so
+        // releasing the 300 leaves 0, not -300.
+        {
+            const auto save = [&key](cSC4BuildingDevelopmentSimulator* sim, const std::string& path) {
+                if (cSC4DBSegment* seg = OpenSegment(path, true)) {
+                    cISC4DBSegmentOStream* os = nullptr;
+                    CHECK(seg->OpenOStream(key, &os, true));
+                    CHECK(sim->Write(*os));
+                    CHECK(seg->CloseOStream(os));
+                    os->Release();
+                    CloseSegment(seg);
+                } else {
+                    CHECK(!"segment open (write)");
+                }
+            };
+            const auto load = [&key, &host](const std::string& path, NodeResources& node, IBuildingPlacementServices& services) {
+                auto* sim = new cSC4BuildingDevelopmentSimulator();
+                sim->AddRef();
+                if (cSC4DBSegment* seg = OpenSegment(path, false)) {
+                    CHECK(seg->LoadClassObjects(0x41));
+                    cISC4DBSegmentIStream* is = nullptr;
+                    CHECK(seg->OpenIStream(key, &is));
+                    CHECK(sim->Read(*is));
+                    seg->CloseIStream(is);
+                    is->Release();
+                    CloseSegment(seg);
+                } else {
+                    CHECK(!"segment open (read)");
+                }
+                host.constructionResources = &node;
+                sim->SetPlacementServices(&services);
+                CHECK(sim->Init());
+                host.constructionResources = nullptr;
+                return sim;
+            };
+            const std::string pathA = "/tmp/sc4_bds_node_a_" + std::to_string(getpid()) + ".sc4";
+            const std::string pathB = "/tmp/sc4_bds_node_b_" + std::to_string(getpid()) + ".sc4";
+            NodeResources node0, node1, node2;
+            SerialServices services0, services1, services2;
+            auto* city = new cSC4BuildingDevelopmentSimulator();
+            city->AddRef();
+            city->SetPlacementServices(&services0);
+            host.constructionResources = &node0;
+            CHECK(city->Init());
+            host.constructionResources = nullptr;
+            node0.demand.SetSupplyValue(8192.0f);
+            CHECK(city->ClaimConstructionResources(300));
+            save(city, pathA);
+            auto* loadedCity = load(pathA, node1, services1);
+            CHECK(loadedCity->GetTotalConstructionResources() == 8192);
+            CHECK(loadedCity->GetFreeConstructionResources() == 7892);
+            CHECK(node1.demand.QueryDemandValue() == 300.0f);
+            loadedCity->ReleaseConstructionResources(300);
+            CHECK(node1.demand.QueryDemandValue() == 0.0f);
+            // the loaded city's own save carries its node as it is now, not the one its file had
+            CHECK(loadedCity->ClaimConstructionResources(120));
+            save(loadedCity, pathB);
+            auto* reloaded = load(pathB, node2, services2);
+            CHECK(node2.demand.QuerySupplyValue() == 8192.0f && node2.demand.QueryDemandValue() == 120.0f);
+            reloaded->Release();
+            loadedCity->Release();
+            city->Release();
+            unlink(pathA.c_str());
+            unlink(pathB.c_str());
+        }
         SetSerializableFactory(nullptr);
         for (std::uint32_t id : {0x9001u, 0x9002u}) {
             host.exemplars[id]->Release();
