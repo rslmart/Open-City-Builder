@@ -8,6 +8,7 @@
 // property holders (LotConfiguration.cpp), so the growth developer, the lot configuration manager and
 // the occupant path are the only neighbours that are faked.
 
+#include <array>
 #include "sc4/TractDeveloper.h"
 
 #include <algorithm>
@@ -408,9 +409,21 @@ struct FakeHost : ITractDeveloperHost {
     struct RoadCell : ITractNetworkCellApi {
         bool HasNetworkType(int type) const override { return type == 0; }
     } roadCell;
+    struct TypedCell : ITractNetworkCellApi {
+        std::uint32_t types = 0;
+        bool HasNetworkType(int type) const override { return (types >> type) & 1; }
+    };
     struct Network : ITractNetworkManagerApi {
         ITractNetworkCellApi* cell = nullptr;
-        ITractNetworkCellApi* GetNetworkAt(int, int, std::uint32_t, int) override { return cell; }
+        std::function<std::uint32_t(int, int)> typesAt;   // set: each cell's network types (like the native host's lookup)
+        TypedCell typed;
+        int calls = 0;
+        ITractNetworkCellApi* GetNetworkAt(int x, int z, std::uint32_t mask, int) override {
+            ++calls;
+            if (!typesAt) return cell;
+            typed.types = typesAt(x, z);
+            return (typed.types & mask) ? &typed : nullptr;
+        }
     } network;
     bool roads = false;   // every cell next to a lot has a road
     ITractNetworkManagerApi* NetworkManager() override {
@@ -1544,6 +1557,119 @@ void TestUpdatePopulation() {
     SetTractDeveloperHost(nullptr);
 }
 
+// FindNetworks' per-pass cell cache (port speed-up) changes nothing: a tract of mixed 1x1 / 2x1 lots, configurations of
+// several sizes and a network of every counted type by position grows the same with the cache on and off (outcomes, built
+// capacity, histograms, lots made and deleted, every candidate's per-edge network counts, in order) while asking the network
+// manager far fewer times.
+struct GrowRecord {
+    std::list<int> outcomes;
+    std::int32_t built = 0;
+    std::vector<std::vector<std::uint32_t>> histograms;
+    std::vector<std::vector<std::int32_t>> candidateNetworks;
+    std::vector<std::array<std::int32_t, 4>> created;
+    std::size_t deleted = 0;
+    int constructions = 0;
+    int networkCalls = 0;
+    bool operator==(const GrowRecord& o) const {
+        return outcomes == o.outcomes && built == o.built && histograms == o.histograms &&
+               candidateNetworks == o.candidateNetworks && created == o.created && deleted == o.deleted &&
+               constructions == o.constructions;
+    }
+};
+
+std::uint32_t MixedNetworkAt(int x, int z) {
+    switch ((x * 7 + z * 3) % 7) {
+    case 0: return 0;                       // nothing
+    case 1: return 1u << 0;                 // road
+    case 2: return 1u << 3;                 // street
+    case 3: return (1u << 6) | (1u << 0);   // avenue beside a road
+    case 4: return 1u << 1;                 // rail
+    case 5: return (1u << 11) | (1u << 10); // dirt road and one-way road
+    default: return 1u << 4;                // a pipe only: outside the mask, no cell
+    }
+}
+
+GrowRecord GrowMixedTract(bool cache) {
+    cSC4TractDeveloper::SetNetworkCellCacheEnabled(cache);
+    FakeHost host;
+    FakeLotHost lotHost;
+    SetTractDeveloperHost(&host);
+    SetLotHost(&lotHost);
+    SetUpGrowth(host, 1, 1);
+    host.growthDeveloper.desirability.shift = 3;            // tract (1,1) covers cells 8..15
+    host.roads = false;
+    host.network.typesAt = MixedNetworkAt;
+    cSC4TractDeveloper developer;
+    CHECK(developer.Init());
+    for (int z = 8; z < 16; z += 2)
+        for (int x = 8; x < 16; ++x) AddLot(host, x, z, 1, 1, (x + z) % 4);
+    AddLot(host, 8, 9, 2, 1, 0);
+    AddLot(host, 11, 9, 2, 1, 2);
+    std::vector<cSC4LotConfiguration*> configurations = {
+        MakeConfiguration(41, 1, {1}, {1}, 0, 10, {}, true, {2, 1}),
+        MakeConfiguration(42, 1, {1}, {1}, 0, 10, {}, true, {3, 1}),
+        MakeConfiguration(43, 1, {1}, {1}, 0, 10, {}, true, {2, 2}),
+        MakeConfiguration(44, 1, {1}, {1}, 0, 10, {}, true, {1, 1}),
+    };
+    host.configurations = configurations;
+    GrowthProfile grow = TractOneOne(host);
+    GrowRecord record;
+    bool declined = false;
+    record.built = developer.Grow(grow, record.outcomes, declined);
+    record.histograms = developer.Histograms();
+    for (const CandidateLot* candidate : developer.Candidates())
+        for (const auto* counts : {&candidate->streets, &candidate->roads, &candidate->avenues, &candidate->rails})
+            record.candidateNetworks.push_back(*counts);
+    for (cSC4Lot* lot : host.lotManager.created) {
+        std::array<std::int32_t, 4> r{};
+        lot->GetBoundingRect(r.data());
+        record.created.push_back(r);
+    }
+    record.deleted = host.lotManager.deleted.size();
+    record.constructions = host.lotDeveloper.constructions;
+    record.networkCalls = host.network.calls;
+    for (cSC4LotConfiguration* configuration : configurations) configuration->Release();
+    developer.Shutdown();
+    SetLotHost(nullptr);
+    SetTractDeveloperHost(nullptr);
+    cSC4TractDeveloper::SetNetworkCellCacheEnabled(true);
+    return record;
+}
+
+void TestNetworkCellCache() {
+    const GrowRecord uncached = GrowMixedTract(false);
+    const GrowRecord cached = GrowMixedTract(true);
+    CHECK(cached == uncached);
+    CHECK(!uncached.candidateNetworks.empty());
+    CHECK(uncached.constructions > 0);
+    CHECK(cached.networkCalls * 4 < uncached.networkCalls);   // each cell asked once per pass, not once per candidate
+
+    // A network change between two Grow calls (or two passes) is seen at once, as in the original's direct lookup: no road
+    // next to the lot, nothing grows; a road appears, the next call builds.
+    FakeHost host;
+    FakeLotHost lotHost;
+    SetTractDeveloperHost(&host);
+    SetLotHost(&lotHost);
+    SetUpGrowth(host, 1, 1);
+    host.roads = false;
+    cSC4TractDeveloper developer;
+    CHECK(developer.Init());
+    AddLot(host, 4, 4, 1, 1, 0);
+    cSC4LotConfiguration* configuration = MakeConfiguration(45, 1, {1}, {1}, 0, 10, {}, true, {1, 1});
+    host.configurations = {configuration};
+    GrowthProfile grow = TractOneOne(host);
+    std::list<int> outcomes;
+    bool declined = false;
+    CHECK(developer.Grow(grow, outcomes, declined) == 0);
+    host.roads = true;
+    outcomes.clear();
+    CHECK(developer.Grow(grow, outcomes, declined) == 1);
+    configuration->Release();
+    developer.Shutdown();
+    SetLotHost(nullptr);
+    SetTractDeveloperHost(nullptr);
+}
+
 int main() {
     TestLayoutAndCom();
     TestStyles();
@@ -1565,6 +1691,7 @@ int main() {
     TestSubdivision();
     TestBuildFarm();
     TestUpdatePopulation();
+    TestNetworkCellCache();
     if (g_failures == 0) std::puts("sc4_tractdeveloper ok");
     return g_failures == 0 ? 0 : 1;
 }

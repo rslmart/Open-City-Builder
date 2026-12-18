@@ -590,6 +590,7 @@ public:
     std::vector<std::vector<std::uint32_t>>& Histograms() { return currentAttempt_.histograms; }
     std::size_t CandidatePoolSize() const;
     static void ClearCandidatePool();          // test hook: frees the class-wide pool
+    static void SetNetworkCellCacheEnabled(bool enabled);   // test hook: off runs FindNetworks' uncached lookups
     const cISC4LotConfigurationFilter* CachedFilter(int wealth, int purpose) const;
     std::size_t CachedFilterCount() const { return filterCache_.size(); }
 
@@ -687,6 +688,20 @@ private:
     // on to the next candidate, whose borrowed lot pointers may be the deleted lots (tract-developer.md 4.15.3, ZG34); the
     // port ends the pass there instead.
     bool aggregationLostLots_ = false;
+
+    // Not in the original (port speed-up): FindNetworks' answer per cell, kept only while one Grow pass lists its candidates
+    // (ListCandidateLots_Existing, _Aggregation, _Subdivision). Nothing builds or changes a network in that span, so a cell
+    // asked again gives what the network manager would give; the next pass starts empty. The original asks its traffic network
+    // map's per-cell tile list (cSC4TrafficNetworkMap::FindNetworkOccupant 0x10029dad6 -> SafeGetTileInfoAtCell 0x10029d7a6);
+    // the port's lookup is an occupant-manager box query per cell, which the aggregation search repeats many times per cell.
+    enum : std::uint8_t {
+        kNetworkCellStreet = 1, kNetworkCellRoad = 2, kNetworkCellAvenue = 4, kNetworkCellRail = 8, kNetworkCellKnown = 0x80
+    };
+    class NetworkCellScope;
+    std::uint8_t NetworkCellAt(ITractNetworkManagerApi* network, int x, int z);
+    std::vector<std::uint8_t> networkCells_;           // per city cell: kNetworkCell* bits, 0 = not asked this pass
+    int networkCellsX_ = 0;                            // the city's size while a pass lists; 0 = no cache
+    int networkCellsZ_ = 0;
 };
 
 }  // namespace sc4
