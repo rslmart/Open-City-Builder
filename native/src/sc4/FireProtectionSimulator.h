@@ -61,7 +61,7 @@ public:
     virtual bool FundingInfo(IFireOccupant* occupant, std::uint32_t propertyId, int& cost, float& fraction) = 0;
     virtual bool SetFundingFraction(IFireOccupant* occupant, std::uint32_t propertyId, const SC4Percentage& fraction) = 0;
     virtual float DepartmentBudgetFraction() = 0;          // fire department +0x50
-    // Init (i386 0x00237e72): the fire department is created when missing, and its line 1 is created again on a load (as IPoliceHost::EnsureDepartment).
+    // Init (i386 0x00237e72): a city without the fire department gets it (as IPoliceHost::EnsureDepartment).
     virtual void EnsureDepartment(std::uint32_t id, std::uint32_t nameInstance, float maxFunding) { (void)id; (void)nameInstance; (void)maxFunding; }
     virtual void* DepartmentBudget() = 0;
     virtual void SetStrikerGroup(IFireOccupant* occupant, bool add) = 0;

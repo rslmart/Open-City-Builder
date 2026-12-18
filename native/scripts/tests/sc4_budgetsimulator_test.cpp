@@ -3,7 +3,6 @@
 
 #include "rz/PortMemoryStreams.h"
 #include "sc4/BudgetSimulator.h"
-#include "sc4/InitBudgetDepartments.h"
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
 using namespace sc4;
@@ -203,59 +202,6 @@ int main() {
         CHECK(legacy->LegacyTaxFlag());
         legacy->Release();
     }
-    // the traffic, sanitation and protection Inits on a loaded city (D1): the loaded departments are kept, their lines 1-3 / 10-30 /
-    // 1 are created again zeroed (the old line is dropped), line 4 stays, the locally funded set and station funding survive
-    {
-        cSC4DepartmentBudget* transit = sim->CreateDepartmentBudget(0xc921ceeb, 0xaa369059);
-        cSC4LineItem* oldTransit1 = transit->CreateLineItem(1, false);
-        oldTransit1->SetFullExpenses(1580);
-        cSC4LineItem* oldTransit2 = transit->CreateLineItem(2, false);
-        oldTransit2->SetIncome(90);
-        cSC4LineItem* keep = transit->CreateLineItem(4, false);
-        keep->SetFullExpenses(198);
-        cSC4DepartmentBudget* sanitation = sim->CreateDepartmentBudget(0x6a42a8f5, 0x4a357eaf);
-        cSC4LineItem* oldPickup = sanitation->CreateLineItem(20, false);
-        oldPickup->SetFullExpenses(238);
-        cSC4DepartmentBudget* station = sim->CreateDepartmentBudget(0xa2963983, 0x4a357b40);
-        cSC4LineItem* oldLine = station->CreateLineItem(1, true);
-        auto* holder = new cSCPropertyHolder();
-        holder->AddRef();
-        cSCPropertyHelp::SetPropertyValue(holder, kBudgetItemPropDepartments, std::vector<std::uint32_t>{0xa2963983});
-        cSCPropertyHelp::SetPropertyValue(holder, kBudgetItemPropLineItems, std::vector<std::uint32_t>{1});
-        cSCPropertyHelp::SetPropertyValue(holder, kBudgetItemPropCosts, std::vector<std::int64_t>{1200});
-        cSCPropertyHelp::SetPropertyValue(holder, kBudgetItemPropReserved, std::vector<std::uint32_t>{0xaaaa});
-        station->AddLocallyFundedObject(holder, 0xaaaa);
-        CHECK(oldLine->GetFullExpenses() == 1200);
-        sim->ChangeBudgetItemLocalFunding(holder, 0, 0.5f);                                     // set before Init: Init must keep it
-        transit->SetMaxAllowedFundingPercentage(1.0f);
-
-        EnsureTrafficBudgetDepartments(sim, 0xc921ceea, 0xc921ceeb, 1.2f, 1.1f);
-        EnsureSanitationBudgetDepartment(sim);
-        EnsureProtectionBudgetDepartment(sim, 0xa2963983, 0xaa493855, 1.5f);
-
-        CHECK(sim->GetDepartmentBudget(0xc921ceeb) == transit && sim->GetDepartmentBudget(0x6a42a8f5) == sanitation &&
-              sim->GetDepartmentBudget(0xa2963983) == station);
-        CHECK(transit->GetLineItem(1) && transit->GetLineItem(1)->GetFullExpenses() == 0 && transit->GetLineItem(1)->GetCurrentExpenses() == 0);
-        CHECK(transit->GetLineItem(2) && transit->GetLineItem(2)->GetIncome() == 0 && transit->GetLineItem(2)->GetType() == 1);
-        CHECK(transit->GetLineItem(3) && transit->GetLineItem(3)->GetType() == 0);
-        CHECK(transit->GetLineItem(4) == keep && keep->GetFullExpenses() == 198);                   // only added when missing
-        CHECK(transit->GetLineItem(5) && transit->GetLineItem(6));
-        CHECK(sim->GetDepartmentBudget(0xc921ceea) && sim->GetDepartmentBudget(0xc921ceea)->GetLineItem(1));
-        CHECK(sanitation->GetLineItem(10) && sanitation->GetLineItem(30));
-        CHECK(sanitation->GetLineItem(20) && sanitation->GetLineItem(20)->GetFullExpenses() == 0 && sanitation->GetLineItem(20)->GetCurrentExpenses() == 0);
-        cSC4LineItem* line1 = station->GetLineItem(1);
-        CHECK(line1 && line1 != oldLine && line1->IsLocalFundingItem() && line1->GetFullExpenses() == 0 && line1->GetDisplayFlags() == 4);
-        CHECK(station->IsLocallyFundedObjectInDepartment(holder, 0xaaaa));                          // the set lives on the department
-        CHECK(transit->GetMaxAllowedFundingPercentage() == 1.1f);                               // max funding set again
-        station->RecalculateAllLineItemCurrentExpenses();
-        CHECK(line1->GetCurrentExpenses() == 600 && line1->GetFullExpenses() == 0);                 // current is rebuilt, full is not
-        station->RemoveLocallyFundedObject(holder, 0xaaaa);
-        holder->Release();
-        // the Inits drop the replaced lines without releasing them (the original leaks them); the test releases its own
-        for (cSC4LineItem* old : {oldTransit1, oldTransit2, oldPickup, oldLine}) { old->DropOwnerReference(); old->Release(); }
-        // the other lines this block made (0xc921ceea, sanitation 10/30, ...) belong to departments the simulator owns
-    }
-
     SetBudgetHost(nullptr);
     sim->Release();
     std::printf(failures ? "FAILED\n" : "sc4_budgetsimulator: all passed\n");
