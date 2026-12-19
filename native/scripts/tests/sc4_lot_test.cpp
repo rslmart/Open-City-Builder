@@ -91,8 +91,8 @@ int main() {
 
     // building + state machine
     lot.SetBuildingType(0x1234);
-    lot.SetState(kLotStateUnderConstruction, 2, 0);
-    CHECK(lot.GetState() == kLotStateUnderConstruction && lot.GetOccupantWealth() == 2 && host.messages == 1 &&
+    lot.SetState(kLotStateOccupied, 2, 0);
+    CHECK(lot.GetState() == kLotStateOccupied && lot.GetOccupantWealth() == 2 && host.messages == 1 &&
           host.lastMessage == kMessageLotStateChanged && lot.GetPopulations().size() == 2);
     CHECK(lot.GetCapacity(0x201, false) == 10 && lot.GetCapacity(0x202, true) == 20);
     lot.SetState(kLotStateLivable, 0, 0);

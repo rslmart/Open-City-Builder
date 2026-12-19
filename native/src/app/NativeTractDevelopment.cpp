@@ -571,8 +571,6 @@ void NativeLotsRectReport(int x0, int z0, int x1, int z1) {
     std::printf("lotsrect %d,%d..%d,%d: %d lots\n", x0, z0, x1, z1, count);
 }
 
-// Lot states (Lot.h): "waiting" is state 1, an empty zoned lot; "constructing" is state 2, a building going up (CreateLot / ClearLot /
-// StartConstruction in the original). These two labels used to read "construction" and "occupied", the wrong way round.
 void NativeDeclineReport() {
     cSC4ZoneDeveloper* zones = ZoneDeveloper();
     int states[8] = {};
@@ -592,7 +590,7 @@ void NativeDeclineReport() {
                 }
             }
         }
-    std::printf("decline: lots unbuilt %d, waiting %d, constructing %d, livable %d, abandoned %d (reasons", states[0], states[1], states[2],
+    std::printf("decline: lots unbuilt %d, construction %d, occupied %d, livable %d, abandoned %d (reasons", states[0], states[1], states[2],
                 states[3], states[4]);
     for (int reason = 0; reason < 8; ++reason)
         if (abandonedByReason[reason]) std::printf(" %d:%d", reason, abandonedByReason[reason]);

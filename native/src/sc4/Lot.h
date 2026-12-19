@@ -30,12 +30,9 @@ constexpr std::uint32_t kGZIID_cISC4TrafficSource = 0xe4fda3d4;
 constexpr std::uint32_t kMessageLotStateChanged = 0xe8bda2e7;
 constexpr std::uint32_t kMessageLotConditionChanged = 0xe99b3d4d;
 
-// cISC4Lot::HabitationState. 1 and 2 were once named the other way round (1 "under construction", 2 "occupied"); the
-// original's code says otherwise: CreateLot (Mac 0x100132cde) and ClearLot (i386 0x000f385c) put a new or cleared lot in 1,
-// an empty zoned lot waiting for development; StartConstruction (i386 0x000f48d0) sets 2 while the building goes up; the
-// construction occupant sets 3 when it is done (DoDailySim, Mac 0x10017909a) and lot developer demolition passes through 6.
+// cISC4Lot::HabitationState
 enum LotState : std::uint8_t {
-    kLotStateUnbuilt = 0, kLotStateWaiting = 1, kLotStateUnderConstruction = 2, kLotStateLivable = 3,
+    kLotStateUnbuilt = 0, kLotStateUnderConstruction = 1, kLotStateOccupied = 2, kLotStateLivable = 3,
     kLotStateAbandoned = 4, kLotStateReserved = 5, kLotStateDemolishable = 6,
 };
 // cISC4Lot flag bits (+0xcd)

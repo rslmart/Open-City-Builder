@@ -1278,7 +1278,7 @@ void TestTakeOverAbandoned() {
     lot->AddRef();
     lot->UpdateZoneType();
     lot->SetBuildingType(0x1234);
-    lot->SetState(kLotStateUnderConstruction, 1, 0);
+    lot->SetState(kLotStateOccupied, 1, 0);
     lot->SetState(kLotStateLivable, 1, 0);
     lot->SetState(kLotStateAbandoned, 0, 6);
     for (int x = 4; x < 6; ++x)
@@ -1540,7 +1540,7 @@ void TestUpdatePopulation() {
     CHECK(developer.Init());
     cSC4Lot* lot = AddLot(host, 4, 4, 1, 1, 0);
     lot->SetBuildingType(0x1234);
-    lot->SetState(kLotStateUnderConstruction, 1, 0);
+    lot->SetState(kLotStateOccupied, 1, 0);
     lot->SetState(kLotStateLivable, 1, 0);
     GrowthProfile grow = TractOneOne(host);
     developer.UpdatePopulation(grow);
