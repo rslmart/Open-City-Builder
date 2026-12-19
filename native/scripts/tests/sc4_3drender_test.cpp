@@ -2,9 +2,11 @@
 // Shutdown, render properties, clip / camera wiring, view-object lists, dirty rectangles, backing-store flags, screen
 // shake and the stream round trip, against a recording driver and host.
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "fake_gdriver.h"
@@ -290,6 +292,48 @@ void AddColour(sc4::cSCPropertyHolder& holder, std::uint32_t id, float r, float 
     const float data[4] = {r, g, b, a};
     value.RefFloat32(data, 4);
     holder.AddProperty(id, &value, false);
+}
+
+// The model sort's oracle, transcribed register by register from cModelSort<cSortModelsFrontToBack>::sort @ 0x100765366
+// (`jbe` skips the swap) and cModelSort<cSortModelsBackToFront>::sort @ 0x10076547c (`jae` skips it).
+void ReferenceModelSort(cSC4ModelSortElement* rdi, int esi, bool backToFront) {
+    for (;;) {
+        if (esi < 2) return;                                      // cmp esi, 2; jl ret
+        const int r14d = esi - 1;                                 // lea r14d, [rsi - 1]
+        std::swap(rdi[0], rdi[(esi - 1) / 2]);                    // shr/lea/sar: signed (n - 1) / 2; 16-byte swap
+        const std::uint32_t r8d = rdi[0].key;                     // mov r8d, [rdi + 8]
+        cSC4ModelSortElement* rdx = rdi + 1;                      // lea rdx, [rdi + 0x10]
+        int r9d = 0;                                              // xor r9d, r9d
+        for (std::uint64_t rcx = static_cast<std::uint32_t>(esi) - 1; rcx != 0; --rcx, ++rdx) {   // add rdx; dec rcx; jne
+            if (backToFront ? rdx->key >= r8d : rdx->key <= r8d) continue;   // cmp [rdx + 8], r8d; jae / jbe
+            const int rbx = r9d++;                                // movsxd rbx, r9d; inc r9d
+            std::swap(rdi[rbx + 1], *rdx);                        // [rdi + rbx*16 + 0x10] <-> [rdx]
+        }
+        const int r15 = r9d;                                      // movsxd r15, r9d
+        cSC4ModelSortElement* rbx = rdi + r15 + 1;                // lea rbx, [rdi + r15*16 + 0x10]
+        std::swap(rdi[0], rbx[-1]);
+        ReferenceModelSort(rdi, r15, backToFront);                // call sort(rdi, r15d)
+        esi = r14d - r15;                                         // sub r14d, r15d
+        rdi = rbx;                                                // jmp sort(rbx, r14d)
+    }
+}
+
+// SortModelList against the oracle: the same permutation (each element's model pointer is its input index, so equal keys
+// are told apart) and the order the pass needs (front-to-back = `ascending` = keys high to low).
+bool SortsLikeOriginal(const std::vector<std::uint32_t>& keys, bool ascending) {
+    std::vector<cSC4ModelSortElement> actual(keys.size());
+    for (std::size_t i = 0; i < keys.size(); ++i) {
+        actual[i].model = reinterpret_cast<s3d::cIS3DModelInstance*>(i + 1);
+        actual[i].key = keys[i];
+    }
+    std::vector<cSC4ModelSortElement> expected = actual;
+    SortModelList(actual.data(), static_cast<int>(actual.size()), ascending);
+    ReferenceModelSort(expected.data(), static_cast<int>(expected.size()), !ascending);
+    for (std::size_t i = 0; i < keys.size(); ++i) {
+        if (actual[i].model != expected[i].model || actual[i].key != expected[i].key) return false;
+        if (i > 0 && (ascending ? actual[i - 1].key < actual[i].key : actual[i - 1].key > actual[i].key)) return false;
+    }
+    return true;
 }
 
 }  // namespace
@@ -1395,6 +1439,33 @@ int main() {
         CHECK(render->Shutdown());
         cSC43DRender::StaticSetGDriver(nullptr);
         CHECK(render->Release() == 0);
+    }
+
+    // SortModelList (cModelSort<FrontToBack / BackToFront>::sort): every list of up to 3 keys over a 3-value alphabet (with
+    // an unsigned-only value), one random and one few-distinct list of 5,000, both directions.
+    {
+        const std::uint32_t alphabet[3] = {1, 2, 0x80000000u};
+        for (int size = 0; size <= 3; ++size) {
+            int combos = 1;
+            for (int i = 0; i < size; ++i) combos *= 3;
+            for (int code = 0; code < combos; ++code) {
+                std::vector<std::uint32_t> keys;
+                for (int i = 0, c = code; i < size; ++i, c /= 3) keys.push_back(alphabet[c % 3]);
+                CHECK(SortsLikeOriginal(keys, true));
+                CHECK(SortsLikeOriginal(keys, false));
+            }
+        }
+        std::uint32_t seed = 12345;
+        auto next = [&seed] { seed = seed * 1664525u + 1013904223u; return seed; };
+        std::vector<std::uint32_t> random, fewDistinct;
+        for (int i = 0; i < 5000; ++i) {
+            random.push_back(next());
+            fewDistinct.push_back(alphabet[(next() >> 16) % 3] + ((next() >> 16) % 3));
+        }
+        CHECK(SortsLikeOriginal(random, true));
+        CHECK(SortsLikeOriginal(random, false));
+        CHECK(SortsLikeOriginal(fewDistinct, true));
+        CHECK(SortsLikeOriginal(fewDistinct, false));
     }
 
     (void)driver;

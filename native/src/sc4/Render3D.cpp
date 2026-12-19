@@ -2007,20 +2007,23 @@ void ComputeViewportZProjection(float* out, const SC4ViewUtilities& utilities) {
     out[3] = z0 + 1.0f;
 }
 
+}  // namespace
+
 // cModelSort<cSortModelsFrontToBack>::sort @ 0x100765366 and cModelSort<cSortModelsBackToFront>::sort @ 0x10076547c.
-// The original's own loop: move the middle element to the front, bubble it into place against its successor, put it at
-// the position it reached, recurse on the left part and continue with the rest. The two copies differ only in the key
-// comparison. Hand-written from the disassembly so the permutation (including the order of equal keys) is the same.
+// The original's own quicksort (Lomuto partition, middle pivot): move the middle element to the front, move every
+// element whose key sorts before the pivot's (front-to-back: greater, unsigned `jbe` skips; back-to-front: smaller,
+// `jae` skips) to the next slot after the last such element, put the pivot after them, recurse on the left part and
+// continue with the rest. Front-to-back (`ascending`) therefore yields descending keys. Hand-written from the
+// disassembly so the permutation (including the order of equal keys) is the same.
 void SortModelList(cSC4ModelSortElement* list, int count, bool ascending) {
     while (count > 1) {
         std::swap(list[0], list[(count - 1) / 2]);
         const std::uint32_t key = list[0].key;
         int position = 0;
-        for (int left = count - 1; left != 0; --left) {
-            const bool movesForward = ascending ? key < list[position + 1].key : list[position + 1].key < key;
-            if (movesForward) {
-                std::swap(list[position], list[position + 1]);
+        for (int j = 1; j < count; ++j) {
+            if (ascending ? list[j].key > key : list[j].key < key) {
                 ++position;
+                std::swap(list[position], list[j]);
             }
         }
         std::swap(list[0], list[position]);
@@ -2029,6 +2032,8 @@ void SortModelList(cSC4ModelSortElement* list, int count, bool ascending) {
         count = (count - 1) - position;
     }
 }
+
+namespace {
 
 // The depth key the two view draws build for one element (0x100764240 / 0x100764c54): the element's projected half
 // extent plus its projected centre, rounded to 1/65535, mixed with the model's own sort value (vslot 0x88):
