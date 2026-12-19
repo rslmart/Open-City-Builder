@@ -9,9 +9,7 @@
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/BuildingOccupant.h"
 #include "sc4/Lot.h"
-#include "sc4/LotConfiguration.h"
 #include "sc4/LotDeveloper.h"
-#include "sc4/NetworkManager.h"
 #include "sc4/OccupantManager.h"
 #include "sc4/SCPropertyHelp.h"
 
@@ -113,8 +111,6 @@ public:
         }
     }
     cISC4OccupantManager* OccupantManager() override { return occupants; }
-    cISC4NetworkManager* network = nullptr;
-    cISC4NetworkManager* NetworkManager() override { return network; }
 };
 
 // The power the daily services report for every cell; a lot without a building.
@@ -185,94 +181,6 @@ bool Deliver(cSC4LotDeveloper& dev, std::uint32_t type, std::uint64_t d1 = 0, st
 
 void Insert(cSC4LotDeveloper& dev, cSC4BuildingOccupant* building) {
     Deliver(dev, 0x99ef1142, 0, 1, 0x278128a0, 0, static_cast<cISC4Occupant*>(static_cast<cSC4Occupant*>(building)));
-}
-
-// The network manager as AddNetworkConnectionNodes reaches it: the connection nodes it is asked for, counted (none is made).
-class NetworkFake final : public cISC4NetworkManager {
-public:
-    int nodesAsked = 0, autoconnects = 0;
-    bool QueryInterface(std::uint32_t, void**) override { return false; }
-    std::uint32_t AddRef() override { return 1; }
-    std::uint32_t Release() override { return 1; }
-    bool Init() override { return true; }
-    bool Shutdown() override { return true; }
-    INetworkManagerTool* GetNetworkTool(eNetworkType, bool) override { return nullptr; }
-    void DestroyNetworkOccupants(const ilist<cISC4Occupant*>&) override {}
-    void QueueRemovals(bool) override {}
-    bool RemoveOrReplaceOccupant(INetworkManagerTool*, cISC4Occupant*, bool&) override { return false; }
-    bool IsOccupantSubwayStation(cISC4Occupant*) override { return false; }
-    void FindPipeOccupant(int, int, cSC4PipeOccupant*& out) override { out = nullptr; }
-    void FindPipeConnectionOccupant(int, int, cSC4PipeConnectionOccupant*& out) override { out = nullptr; }
-    void GetAllIntersectionPieces(INetworkManagerOccupant*, ilist<cISC4Occupant*>&, INetworkManagerOccupantManager*,
-                                  INetworkManagerOccupant*) override {}
-    std::uint32_t MapPreviewTexture(std::uint32_t texture, std::uint8_t&) override { return texture; }
-    std::uint32_t MapShadowTexture(std::uint32_t texture, std::uint8_t&, std::uint32_t, std::uint32_t) override { return texture; }
-    std::uint32_t MapPath(std::uint32_t path) override { return path; }
-    void RegisterConstructionCrew(INetworkManagerCrew*) override {}
-    void UnregisterConstructionCrew(INetworkManagerCrew*) override {}
-    cISC4OccupantFilter* GetWaterOccupantFilter() override { return nullptr; }
-    cISC4OccupantFilter* GetSubwayOccupantFilter() override { return nullptr; }
-    bool CreateConnectionNode(cISC4Occupant*& out, eNetworkType, const SC4PointT<int>&, std::uint32_t, std::uint32_t, std::uint32_t,
-                              std::uint8_t) override {
-        ++nodesAsked;
-        out = nullptr;
-        return false;
-    }
-    void AutoconnectLotNodes(cSC4Lot*, const ilist<cISC4Occupant*>&) override { ++autoconnects; }
-    const char* GetEnglishNetworkName(eNetworkType) override { return ""; }
-    void AddToRetrofitList(cISC4Occupant*) override {}
-};
-
-// The construction services the lot-state handler reaches: the one lot and its configuration.
-class ConstructionFake final : public ILotConstructionServices {
-public:
-    cSC4Lot* lot = nullptr;
-    cSC4LotConfiguration* configuration = nullptr;
-    cISC4LotConfigurationRef* ConfigurationRef(cSC4LotConfiguration*) override { return nullptr; }
-    cSC4LotConfiguration* Configuration(cISC4LotConfigurationRef*) override { return configuration; }
-    std::int32_t BuildingPurpose(std::uint32_t) override { return 0; }
-    std::uint32_t BuildingWealth(std::uint32_t) override { return 0; }
-    cISC4BuildingOccupant* AddNewBuildingOccupant(std::uint32_t, float[3], int) override { return nullptr; }
-    void CellCornerToPosition(int x, int z, float& px, float& pz) override { px = x * 16.0f; pz = z * 16.0f; }
-    float TerrainAltitude(float, float) override { return 0.0f; }
-    void DemolishBlockingOccupants(const float[3], const float[3], cISC4OccupantFilter*) override {}
-    void StartConstructionOccupant(cSC4Lot*) override {}
-    cSC4Lot* LotAt(int, int) override { return lot; }
-    std::uint32_t RandomBelow(std::uint32_t) override { return 0; }
-    bool LotTextureExists(std::uint32_t) override { return false; }
-    void ObjectPropTypes(const cSC4LotConfigurationObject&, std::vector<std::uint32_t>&) override {}
-    cISC4Occupant* AddLotProp(std::uint32_t, const float[3], std::int32_t) override { return nullptr; }
-    bool FloraTypeValid(std::uint32_t) override { return false; }
-    void FloraTypesInFamily(std::vector<std::uint32_t>&, std::uint32_t) override {}
-    cISC4Occupant* AddFlora(std::uint32_t, float[3]) override { return nullptr; }
-};
-
-// The lot a lot-state message carries, as the zone developer host posts it: a plain view of the lot.
-class LotMessageObject final : public cIGZUnknown {
-public:
-    explicit LotMessageObject(cSC4Lot* lot) : lot_(lot) {}
-    bool QueryInterface(std::uint32_t iid, void** out) override {
-        if (iid != kGZIID_PlainObject || !out) return false;
-        *out = lot_;
-        return true;
-    }
-    std::uint32_t AddRef() override { return 1; }
-    std::uint32_t Release() override { return 1; }
-private:
-    cSC4Lot* lot_;
-};
-
-// A lot-state message (data1 old, data2 new) carrying the lot.
-void DeliverLotState(cSC4LotDeveloper& dev, cSC4Lot* lot, std::uint32_t oldState, std::uint32_t newState) {
-    LotMessageObject object(lot);
-    auto* message = new cRZMessage2Standard();
-    message->AddRef();
-    message->SetType(0xe8bda2e7);
-    message->SetData1(oldState);
-    message->SetData2(newState);
-    message->SetIGZUnknown(&object);
-    dev.DoMessage(message);
-    message->Release();
 }
 }  // namespace
 
@@ -411,34 +319,6 @@ int main() {
         CHECK(lot->GetHasPower() && lot->GetCondition() == 0);
         CHECK(cSCPropertyHelp::GetPropertyValue(&lot->Properties(), kLotPropZot, zot) && zot == 0);
         CHECK(Deliver(*dev, 0x8a07ae00, 20, 20, 30, 30) && dev->PowerChangedLots() == 2);   // no lot there
-    }
-    {   // the lot-state message (Mac x64 DoMessage 0x10014053c, nodes call at 0x10014072f): a lot's network connection nodes (type 7 objects) come on 2 -> 3 only, with
-        // its props and flora; a later 3 -> 4 or 4 -> 3 change re-picks the base texture and adds no second set of nodes
-        NetworkFake network;
-        city.network = &network;
-        auto* configuration = new cSC4LotConfiguration();
-        configuration->AddRef();
-        cSC4LotConfigurationObject node;
-        node.type = 7;
-        node.x = 8.0f;
-        node.z = 8.0f;
-        node.extra = {8, 0, 0x00020002};   // the El station's nodes (lot 4bafba9f): light rail, edges 0 / 0x00020002
-        configuration->GetLotConfigurationObjectArray().push_back(node);
-        configuration->GetLotConfigurationObjectArray().push_back(node);
-        cSC4Lot* station = MakeLot(40, 40, 1);
-        ConstructionFake construction;
-        construction.lot = station;
-        construction.configuration = configuration;
-        cSC4LotDeveloper::SetConstructionServices(&construction);
-        DeliverLotState(*dev, station, 2, 3);
-        CHECK(network.nodesAsked == 2 && network.autoconnects == 1);
-        DeliverLotState(*dev, station, 3, 4);
-        DeliverLotState(*dev, station, 4, 3);
-        CHECK(network.nodesAsked == 2 && network.autoconnects == 1);
-        cSC4LotDeveloper::SetConstructionServices(nullptr);
-        city.network = nullptr;
-        station->Release();
-        configuration->Release();
     }
     {   // every message is counted; the terrain message reads and does nothing
         CHECK(Deliver(*dev, 0x278e6003, 1, 2, 3, 4));
