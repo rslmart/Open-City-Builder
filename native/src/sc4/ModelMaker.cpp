@@ -2056,7 +2056,7 @@ void cSC4ModelMaker::UnloadUnnecessaryModels() {
     std::uint32_t total = 0;
     std::uint32_t available = 0;
     if (version.GetSystemMemory(total, available)) {
-        if (available < 0x20) unloadPending_ = false;   // plenty of memory: keep the models
+        if (available > 0x20) unloadPending_ = false;   // plenty of memory: keep the models (0x100310c73: cmp 0x20; seta)
     }
     if (!unloadPending_) return;
     unloadPending_ = false;
