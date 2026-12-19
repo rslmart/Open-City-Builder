@@ -1643,25 +1643,6 @@ int main() {
         ferries.DoLotActivated(&lotA);
         CHECK(ferries.FerryTerminals().size() == 2 && ferries.GetFerryTerminalCount(1) == 1);
         if (const auto* car = ferries.FerryTerminalByDeparture(1, 0)) CHECK(car->travelTypes == 3 && car->links.empty());   // other type: no link
-        {   // the stop cost scale follows the Mass Transit funding (curve 0xca5f7821, percent in; this tuning has (0, 2.0) (100, 1.0)),
-            // delivered as the budget's funding-changed message: only Mass Transit (0xc921ceeb in data 2) moves it
-            cSCPropertyHolder tuning;
-            cSCPropertyHelp::SetPropertyValue(&tuning, 0xca5f7821, std::vector<float>{0.0f, 2.0f, 100.0f, 1.0f});
-            CHECK(ferries.ReadSimulatorTunableValues(&tuning) && ferries.transitSwitchCostScale == 1.0f);
-            const auto fundingChanged = [&](float funding, std::uint32_t department) {
-                fh.funding = funding;
-                cRZMessage2Standard msg;
-                msg.SetType(0x08dac3e7);
-                msg.SetData2(department);
-                ferries.DoMessage(&msg);
-            };
-            fundingChanged(0.5f, 0xc921ceea);   // Roads
-            CHECK(ferries.transitSwitchCostScale == 1.0f);
-            fundingChanged(0.5f, 0xc921ceeb);
-            CHECK(ferries.transitSwitchCostScale == 1.5f);
-            fundingChanged(1.0f, 0xc921ceeb);
-            CHECK(ferries.transitSwitchCostScale == 1.0f);
-        }
         ferries.Shutdown();
         CHECK(ferries.WaterPathFinder() == nullptr);
         sc4::SetSimGridCity(nullptr);

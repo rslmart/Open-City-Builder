@@ -371,9 +371,6 @@ bool cSC4TrafficSimulator::DoMessage(cIGZMessage2* raw) {
         case 0x66956814: return DoDailySimulation();
         case 0x66956816: DoMonthlySimulation(); return true;
         case 0x26d31ec1: DoPostCityInit(); return true;
-        case 0x08dac3e7:   // a department's funding changed: only Mass Transit (0xc921ceeb, in data 2) moves the stop cost (Mac 0x10007e2fe)
-            if (message->GetData2() == 0xc921ceeb) UpdateTransitSwitchCostScale();
-            return true;
         case 0xc2c09554: UpdateTravelStrategies(host_->SimulatorExemplar()); return true;
         case 0xc53d10aa:
             if (message->GetData1() == 0xe7e2c2db && message->GetData2() == 0xc9133286) ReadSimulatorTunableValues(host_->SimulatorExemplar());
@@ -1119,7 +1116,6 @@ void cSC4TrafficSimulator::DoPostCityInit() {
         }
     UpdateSubnetworks();       // §1 step 7: the labels, then the info at once
     UpdateSubnetworkInfo();
-    UpdateTransitSwitchCostScale();   // Mac 0x100081adb
     // The destination map and its free counts come from the record; a city without one builds them from the lots (as states 5
     // and 10 do). Then the interrupted phase resumes (§3.5 steps 8 and 11).
     if (loaded_.valid) {

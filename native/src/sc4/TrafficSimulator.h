@@ -446,8 +446,6 @@ public:
     void SetRailPotholeCapacity(std::uint32_t total) { railPotholeTotal_ = total; }
     void ApplyRoadFunding(const SC4Percentage& funding);
     void ApplyMassTransitFunding(const SC4Percentage& funding);
-    // +0x8c8 = curve 0xca5f7821 (+0xf78) at the Mass Transit funding in percent: DoPostCityInit 0x100081adb, DoMessage 0x10007e323 (Mac)
-    void UpdateTransitSwitchCostScale() { transitSwitchCostScale = curveF78_.GetOutputValue(host_->MassTransitFundingFraction() * 100.0f); }
     void ApplyPotholeChanges(CellSet& healthy, CellSet& damaged, int delta, int networkType);
     bool IsRoadDamaged(int x, int z) const { return damagedRoads_.Contains(OriginalCellKey(x, z)); }
     bool CheckRailAccident(int x, int z) const;
