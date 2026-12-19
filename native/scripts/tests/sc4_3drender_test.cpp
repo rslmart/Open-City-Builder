@@ -564,6 +564,15 @@ int main() {
         CHECK(render->DirtyRectangles().front().rect.top == 0);
         CHECK(render->DirtyRectangles().front().rect.right == 60);
         CHECK(render->DirtyRectangles().front().rect.bottom == 40);
+        // Queue order (0x100769eb5): new rectangles go to the back and the merge scan walks oldest first, so of two
+        // equally cheap merges the older rectangle wins. a and b stay apart (cost -7200); c costs 0 against either.
+        render->ClearDirtyRectangleQueue();
+        render->AddDirtyRectangle(2, cRZRect{0, 60, 60, 120}, nullptr, 0);    // a
+        render->AddDirtyRectangle(2, cRZRect{60, 0, 120, 60}, nullptr, 0);    // b
+        render->AddDirtyRectangle(2, cRZRect{60, 60, 120, 120}, nullptr, 0);  // c: merges into a, the union requeued last
+        CHECK(render->DirtyRectangleCount() == 2);
+        CHECK(render->DirtyRectangles().front().rect.left == 60 && render->DirtyRectangles().front().rect.bottom == 60);
+        CHECK(render->DirtyRectangles().back().rect.left == 0 && render->DirtyRectangles().back().rect.right == 120);
         // A lighting change forces a full update, which clears the queue.
         CHECK(render->SetLightingEnabled(false));
         CHECK(render->DirtyRectangleCount() == 0);
