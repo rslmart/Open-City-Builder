@@ -7,6 +7,7 @@
 #include "rz/cRZString.h"
 #include "sc4/CommonIIDs.h"
 #include "sc4/DBSegment.h"
+#include "sc4/Exemplar.h"
 #include "sc4/PollutionSimulator.h"
 #include "sc4/cSC4SimGrid.h"
 static int failures = 0;
@@ -552,6 +553,72 @@ int main() {
         back.Shutdown();
         adopted.Shutdown();
         plantObject->Release();
+    }
+    {   // a waste-to-energy plant's rated output (0x27812852) is the plant's own property: placing the plant starts it at 0 on the
+        // plant (Mac x86_64 DoOccupantChanged 0x1000985bb), so the month-end rating is saved with the plant, not written into the
+        // shared exemplar, and survives a save and reload
+        struct WtePlant final : IPollutionOccupant {
+            cSCExemplarPropertyHolder holder;
+            cISCPropertyHolder* PropertyHolder() override { return &holder; }
+            void Position(float p[3]) override { p[0] = p[1] = p[2] = 0; }
+            cIGZUnknown* Object() override { return nullptr; }
+        };
+        const auto makeExemplar = [] {   // the plant's exemplar as a load reads it: capacity 50,000, nominal output 5,000
+            auto* e = new cSCResExemplar();
+            e->AddRef();
+            cSCPropertyHelp::SetPropertyValue(e->AsISCPropertyHolder(), kPollutionOccWasteToEnergy, std::uint32_t{50000});
+            cSCPropertyHelp::SetPropertyValue(e->AsISCPropertyHolder(), kPollutionOccWasteToEnergyProduced, std::uint32_t{5000});
+            return e;
+        };
+        cSCResExemplar* exemplar = makeExemplar();
+        WtePlant plant;
+        plant.holder.SetDefaultExemplar(exemplar);
+        cSCPropertyHolder simExemplar;
+        Host h5;
+        h5.exemplar = &simExemplar;
+        h5.footprintOk = true;
+        h5.footprint.occupant = &plant;
+        h5.footprint.holder = &plant.holder;
+        cSC4PollutionSimulator wteSim(&h5);
+        int token = 0;
+        wteSim.DoOccupantChanged(&token, true);
+        cSCPropertyHelp::SetPropertyValue(&plant.holder, kPollutionOccWasteToEnergyUsed, std::uint32_t{20140});
+        wteSim.ComputeWasteToEnergyListCurrentCapacity();
+        std::uint32_t produced = 0, nominal = 0;
+        CHECK(cSCPropertyHelp::GetPropertyValue(&plant.holder, kPollutionOccWasteToEnergyProduced, produced) && produced == 2014);
+        CHECK(cSCPropertyHelp::GetPropertyValue(exemplar->AsISCPropertyHolder(), kPollutionOccWasteToEnergyProduced, nominal) &&
+              nominal == 5000);
+        const cGZPersistResourceKey plantKey{0x7e570002, 0x40404040, 1};
+        const std::string plantPath = "/tmp/sc4_pollution_wte_" + std::to_string(getpid()) + ".sc4";
+        unlink(plantPath.c_str());
+        if (cSC4DBSegment* seg = OpenSegment(plantPath, true)) {
+            cISC4DBSegmentOStream* os = nullptr;
+            CHECK(seg->OpenOStream(plantKey, &os, true));
+            CHECK(plant.holder.Write(*os));
+            CHECK(seg->CloseOStream(os));
+            os->Release();
+            seg->Close();
+            seg->Release();
+        }
+        cSCExemplarPropertyHolder reloaded;
+        if (cSC4DBSegment* seg = OpenSegment(plantPath, false)) {
+            cISC4DBSegmentIStream* is = nullptr;
+            CHECK(seg->OpenIStream(plantKey, &is));
+            CHECK(reloaded.Read(*is));
+            seg->CloseIStream(is);
+            is->Release();
+            seg->Close();
+            seg->Release();
+        }
+        unlink(plantPath.c_str());
+        cSCResExemplar* loadedExemplar = makeExemplar();
+        reloaded.SetDefaultExemplar(loadedExemplar);
+        produced = 0;
+        CHECK(cSCPropertyHelp::GetPropertyValue(&reloaded, kPollutionOccWasteToEnergyProduced, produced) && produced == 2014);
+        plant.holder.SetDefaultExemplar(nullptr);
+        reloaded.SetDefaultExemplar(nullptr);
+        exemplar->Release();
+        loadedExemplar->Release();
     }
     std::printf(failures ? "FAILED\n" : "sc4_pollutionsimulator: all passed\n");
     return failures ? 1 : 0;
