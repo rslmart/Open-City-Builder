@@ -1371,7 +1371,6 @@ void TestPlainParticlesGetDescription() {
     haze.flag10 = 0x10;                  // bit 0 clear: not model based
     haze.values278[0] = 0.3f;
     haze.rateCurve.assign(1, 1.0f);
-    haze.curveC8.assign(1, 1.0f);
     manager.Collection().AddParticleDescription("haze", haze);
     cSC4EffectDescription smog;
     smog.version = 3;
