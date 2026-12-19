@@ -336,7 +336,7 @@ void TickLighting() {
 }
 
 // The clock's visual hour (vslot 0x30) plus its visual minute (vslot 0x3c) over 60 to the renderer's lighting manager (vslot 0x18
-// SetTimeOfDay); when the light moved, the renderer redraws everything (vslot 0x50) and the terrain is relit (TickLighting).
+// SetTimeOfDay); when the light moved, the terrain is relit and the renderer redraws everything (vslot 0xa0), once.
 void UpdateAmbientLightLevel() {
     if (!g_render || !g_inited || !g_manager || !g_clock) return;
     float hour = static_cast<float>(g_clock->GetVisualHour()) + static_cast<float>(g_clock->GetVisualMinute()) / 60.0f;
@@ -345,8 +345,8 @@ void UpdateAmbientLightLevel() {
     const bool changed = g_manager->SetTimeOfDay(hour);
     static const bool debug = std::getenv("SC4_DEBUG") != nullptr;
     if (debug) std::printf("ambient light: time of day %.2f%s\n", hour, changed ? ", relit" : "");
-    if (changed) {
-        g_relight = true;
+    if (changed) {   // as the original (0x100788c9d): one forced full redraw per light change, not a second one next tick
+        if (g_terrain) g_terrain->RedisplayTerrain(false, false, TerrainRect{0, 0, static_cast<std::int32_t>(g_terrain->CellCountX()), static_cast<std::int32_t>(g_terrain->CellCountZ())}, 0);
         g_render->ForceFullRedraw();
     }
 }
