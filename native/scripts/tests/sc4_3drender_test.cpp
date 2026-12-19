@@ -10,6 +10,8 @@
 #include "fake_gdriver.h"
 #include "gz/Buffer.h"
 #include "rz/cRZMessage2Standard.h"
+#include "s3d/Camera.h"
+#include "sc4/CameraControl.h"
 #include "sc4/WinAnimationRecorder.h"
 #include "sc4/OccupantManager.h"
 #include "sc4/Render3D.h"
@@ -872,6 +874,61 @@ int main() {
         CHECK(!render->BackingStoreValid());
         CHECK(render->Shutdown());
         CHECK(render->Release() == 0);
+    }
+
+    // ---- the dirty-rectangle age (0x100765e7d): Draw holds the queue until its first rectangle is max-age frames old ----
+    {
+        FakeHost host;
+        host.settings.dirtyMaxAge = 4;   // kDirtyRectMergeFrames' default
+        SetRender3DHost(&host);
+        auto* render = new cSC43DRender();
+        render->AddRef();
+        render->SetViewportSize(640, 480);
+        CHECK(render->Init());
+        render->SetBackingStoreEnabled(true);
+        // A camera over the city centre, so that a model's box projects into the viewport.
+        auto* camera = new s3d::cS3DCamera();
+        auto* control = new cSC4CameraControl();
+        control->AddRef();
+        CHECK(control->Init(cS3DVector3{2048.0f, 0.0f, 2048.0f}, camera));
+        control->SetViewportSize(640, 480);
+        control->SetCitySize(4096.0f, 4096.0f);
+        control->SetZoomAndRotation(2, 0);
+        render->SetCamera(camera);
+        render->SetCameraControl(control);
+        render->Draw();                                   // saves the store; later frames restore it
+        CHECK(render->BackingStoreValid());
+        // Queued between two Draws: it survives four Draws and drains on the fifth.
+        FakeModel queued;
+        render->AddDirtyRectangle(0, cRZRect{10, 10, 60, 40}, &queued, 0);
+        for (int frame = 0; frame < 4; ++frame) {
+            render->Draw();
+            CHECK(render->DirtyRectangleCount() == 1);
+        }
+        render->Draw();
+        CHECK(render->DirtyRectangleCount() == 0);
+        CHECK(queued.draws == 1);
+        // Queued by Draw's own model-change drain (after the frame counter moved): it drains one Draw later, on the sixth.
+        FakeModel model;
+        model.properties = 2;
+        model.worldBox.min[0] = model.worldBox.min[2] = 2040.0f;
+        model.worldBox.max[0] = model.worldBox.max[2] = 2056.0f;
+        model.worldBox.max[1] = 16.0f;
+        CHECK(render->InsertModel(&model));
+        for (int frame = 0; frame < 5; ++frame) {
+            render->Draw();
+            CHECK(render->DirtyRectangleCount() == 1);
+        }
+        render->Draw();
+        CHECK(render->DirtyRectangleCount() == 0);
+        // extra 8 (the terrain's redisplay) pulls the stamp back past the max age: the next Draw drains it.
+        render->AddDirtyRectangle(2, cRZRect{10, 10, 60, 40}, nullptr, 8);
+        render->Draw();
+        CHECK(render->DirtyRectangleCount() == 0);
+        CHECK(render->Shutdown());
+        CHECK(render->Release() == 0);
+        control->Shutdown();
+        control->Release();
     }
 
     // ---- the draw pass: the two quad-grid views ---------------------------------------------------------------

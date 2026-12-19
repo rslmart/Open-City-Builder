@@ -714,8 +714,8 @@ private:
     std::vector<cSC4ModelSortElement> modelSortFront_;    // +0x1b0 (sorted front-to-back, drawn first)
     std::vector<cSC4ModelSortElement> modelSortBack_;     // +0x1c8 (sorted back-to-front, drawn second)
     std::vector<cSC4ModelSortElement> modelSortUnused_;   // +0x1e0 (filled by DrawDynamicView, never drawn — quirk)
-    int unknown1f8_ = 0;                          // +0x1f8 (the per-Draw serial the dirty-rect ages compare against)
-    int changeCounter_ = 0;                       // +0x1fc
+    int drawCounter_ = 0;                         // +0x1f8: Draw counts its frames here (0x100765a8b); the dirty-rect age reads it
+    int changeCounter_ = 0;                       // +0x1fc: bumped by view translations, rotations and zooms; the dirty-rect stamp
     bool viewContainerRectValid_ = false;         // +0x200 (the cached view-frustum container rect is valid)
     float viewContainerRect_[4] = {};             // +0x204..+0x213
     bool drawContainerRectValid_ = false;         // +0x214 (the cached draw-frustum container rect is valid)
