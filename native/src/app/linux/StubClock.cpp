@@ -22,22 +22,27 @@ static double GameNowMs() {
     return std::chrono::duration<double, std::milli>(platform::ClockNow().time_since_epoch()).count();
 }
 
-// SDL_GetTicks / SDL_GetTicksNS for the stub SDL clock: time since start-up, never 0 (a cRZTimer started at tick 0 counts as
-// stopped). The nanoseconds give the city view's per-frame scroll step its real frame time instead of whole milliseconds.
-void UpdateStubTicks() {
-    static const double start = GameNowMs();
-    const double ms = GameNowMs() - start;
-    g_ticks = 1u + static_cast<std::uint32_t>(static_cast<std::uint64_t>(ms));
-    g_ticksNS = 1'000'000ull + static_cast<std::uint64_t>(ms * 1'000'000.0);
+// SDL_GetTicks / SDL_GetTicksNS for the stub SDL clock: the game's clock as time since start-up in nanoseconds, never 0 (a
+// cRZTimer started at tick 0 counts as stopped), read live on every call as SDL's is, so a limit timer sees the time spent
+// inside the call that measures it (the crime layer's 5 ms, the ambience sweep's 1 ms, the message pump's 4 ms).
+static std::uint64_t GameNowNs() {
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(platform::ClockNow().time_since_epoch()).count());
+}
+static std::uint64_t StubTicksNS() {
+    static const std::uint64_t start = GameNowNs();
+    return 1'000'000ull + (GameNowNs() - start);
+}
+void InstallStubClock() {
+    StubTicksNS();   // start-up is now
+    g_ticksSource = StubTicksNS;
 }
 
-std::uint32_t GameTicks() { return g_ticks; }
+std::uint32_t GameTicks() { return SDL_GetTicks(); }
 
 // Fires every armed timer whose interval has passed (a timer is armed from the first pump after it was added). The callback
 // answers the next interval; 0 ends the timer. Callbacks may add or remove timers, so each one is looked up again by id.
 void PumpTimers() {
     const double now = GameNowMs();
-    UpdateStubTicks();
     std::vector<SDL_TimerID> due;
     for (StubSDLTimer& t : g_timers) {
         if (t.armedAt < 0) t.armedAt = now;

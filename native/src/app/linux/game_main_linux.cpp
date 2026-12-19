@@ -201,8 +201,8 @@ namespace native { sc4::cSC4ViewInputControl* NativeViewCurrentControl(); }   //
 
 namespace linuxapp {   // StubClock.cpp: the game's stub SDL clock and timer
 double NowMs();
-std::uint32_t GameTicks();   // SDL_GetTicks as the recovered code reads it (sampled once per frame)
-void UpdateStubTicks();
+std::uint32_t GameTicks();   // SDL_GetTicks as the recovered code reads it
+void InstallStubClock();
 void PumpTimers();
 }  // namespace linuxapp
 
@@ -2784,7 +2784,7 @@ int RunScenario(const std::string& path) {
                 std::printf("\n");
             }
             else std::printf("camscroll: no city camera\n");
-        } else if (command == "gamedelay") {   // gamedelay MS [paints]: SC4GameDelay (the modal delay window) for MS milliseconds or MS paints, then the time it took on the game's clock (the ticks the delay's timer reads, sampled once per frame) and on the wall clock
+        } else if (command == "gamedelay") {   // gamedelay MS [paints]: SC4GameDelay (the modal delay window) for MS milliseconds or MS paints, then the time it took on the game's clock (the ticks the delay's timer reads) and on the wall clock
             int amount = 0;
             std::string kind;
             words >> amount >> kind;
@@ -3957,9 +3957,9 @@ int main(int argc, char** argv) {
     native::StartParallelPasses();    // the worker pool behind jobs::ParallelFor (SC4_THREADS=0: none)
     platform::InstallCrashHandler();   // a crash leaves ~/.local/state/open-city-builder/crash-*.log
     std::setvbuf(stdout, nullptr, _IONBF, 0);
-    // The stub SDL clock (PumpTimers refreshes it every frame) must be valid before the boot: a cRZTimer restarted while it reads 0
-    // counts as stopped and never advances (the animation tick manager's timer did).
-    linuxapp::UpdateStubTicks();
+    // The stub SDL clock must be live before the boot: a cRZTimer restarted while it reads 0 counts as stopped and never advances
+    // (the animation tick manager's timer did).
+    linuxapp::InstallStubClock();
     std::string shot;
     std::string scenario;   // --script FILE
     int frames = -1;
