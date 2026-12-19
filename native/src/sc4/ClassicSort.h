@@ -9,7 +9,7 @@
 // 0x10015bf1d with its helpers __sort3 0x10015c394, __sort4 0x10015c507, __sort5 0x10015c604,
 // __insertion_sort_3 0x10015c754 and __insertion_sort_incomplete 0x10015c817. The candidate-lot sort
 // (0x10013d9ed) and the export-neighbour sort (0x10022b2e5) are instances of the same template. This is the
-// classic libc++ quicksort (LLVM's libc++, Apache-2.0 WITH LLVM-exception): median of 3 (of 5 from 1000
+// classic libc++ quicksort of that era (LLVM libc++, then dual-licensed MIT / University of Illinois NCSA; Copyright (c) 2009-2014 by the libc++ contributors): median of 3 (of 5 from 1000
 // elements), straight insertion at 30 elements or fewer, and an early-out insertion pass after a partition that
 // made no swaps. Like the original it has no recursion depth limit; it recurses into the smaller side only, so
 // the stack stays O(log n), and a depth limit would change the permutation.

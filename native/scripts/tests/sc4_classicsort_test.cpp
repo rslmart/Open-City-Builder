@@ -4,7 +4,6 @@
 
 #include "sc4/ClassicSort.h"
 
-#include <algorithm>
 #include <cstdio>
 #include <vector>
 
@@ -53,12 +52,6 @@ int main() {
             ++failures;
         }
     }
-    // The toolchain's std::sort may order the tied tracts differently (libc++ 14 and later, libstdc++ and MSVC do).
-    std::vector<Item> plain = items;
-    std::sort(plain.begin(), plain.end(), Higher);
-    int differing = 0;
-    for (std::size_t i = 0; i < plain.size(); ++i) differing += plain[i].index != classic[i].index;
-    std::printf("std::sort places %d of 190 tracts differently\n", differing);
     if (failures) return 1;
     std::printf("sc4_classicsort: all checks passed\n");
     return 0;
