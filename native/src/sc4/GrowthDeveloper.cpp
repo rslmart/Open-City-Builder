@@ -17,6 +17,7 @@
 #include <utility>
 
 #include "rz/cRZRandom.h"
+#include "sc4/ClassicSort.h"
 #include "sc4/ProtectionSimulator.h"   // AddRadiusEffect
 #include "sc4/SimGridOps.h"            // ProcessTwoGridsWithCallback / AddCurveToShort
 
@@ -1096,7 +1097,7 @@ void cSC4GrowthDeveloper::DoIdle(std::uint32_t budgetMilliseconds) {
         }
         const auto& desirability = desirabilityWorkMap_->GetGridData();
         g_desirabilityMap = &desirability;
-        std::sort(growthList_.begin(), growthList_.end(), CompareByDesirability);
+        sc4::ClassicSort(growthList_.begin(), growthList_.end(), CompareByDesirability);
         declineList_.clear();
         for (auto it = growthList_.end(); it != growthList_.begin();) {
             --it;
@@ -1106,7 +1107,7 @@ void cSC4GrowthDeveloper::DoIdle(std::uint32_t budgetMilliseconds) {
         }
         if (static_cast<std::uint32_t>(purpose_ - 5) < 4) {
             g_compareSeedMask = g_host->RandomUint32Raw();
-            std::sort(declineList_.begin(), declineList_.end(), CompareByRandom);
+            sc4::ClassicSort(declineList_.begin(), declineList_.end(), CompareByRandom);
         }
         PruneGrowthList();
 

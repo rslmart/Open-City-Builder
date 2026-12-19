@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "sc4/ClassicSort.h"
 #include "sc4/DBSegment.h"
 
 #include <algorithm>
@@ -1132,7 +1133,7 @@ void cSC4DemandSimulator::ExportDemand() {
             taxRates[city] = tax * 3.0f;
         }
         std::vector<IDemandRegionCity*> sorted = cities;
-        std::sort(sorted.begin(), sorted.end(), [&taxRates](IDemandRegionCity* a, IDemandRegionCity* b) {
+        sc4::ClassicSort(sorted.begin(), sorted.end(), [&taxRates](IDemandRegionCity* a, IDemandRegionCity* b) {
             return taxRates[a] < taxRates[b];
         });
 
