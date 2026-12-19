@@ -10,6 +10,7 @@ namespace sc4 {
 class ICityHost;
 class ITrafficHost;
 class IPollutionHost;
+class IPollutionServices;
 class IPoliceHost;
 class IPlumbingHost;
 class IFlammabilityHost;
@@ -31,6 +32,7 @@ struct SimHosts {
     sc4::ICityHost* city = nullptr;
     sc4::ITrafficHost* traffic = nullptr;
     sc4::IPollutionHost* pollution = nullptr;
+    sc4::IPollutionServices* pollutionServices = nullptr;   // SL::spCity / spLotManager / spBudgetSim as the pollution simulator reaches them
     sc4::IPoliceHost* police = nullptr;
     sc4::IPlumbingHost* plumbing = nullptr;
     sc4::IFlammabilityHost* flammability = nullptr;

@@ -12,6 +12,8 @@
 #include "sc4/PoliceSimulator.h"
 #include "sc4/PollutionSimulator.h"
 #include "sc4/PowerSimulator.h"
+#include "sc4/SCProperty.h"
+#include "sc4/SCPropertyHelp.h"
 #include "sc4/ResidentialSimulator.h"
 #include "sc4/TrafficSimulator.h"
 #include "sc4/WealthRequester.h"
@@ -35,6 +37,40 @@ template <class T>
 void Destroy(T* object) {
     if constexpr (requires { delete object; }) delete object;
     else object->Release();
+}
+
+// The pollution simulator gets the city services (lot lookup, budget items) the original reaches through SL::spCity,
+// SL::spLotManager and SL::spBudgetSim from the registry: a plant whose maintenance cost changed is charged on its line item.
+int CheckPollutionServices() {
+    int failures = 0;
+    struct Department final : sc4::IPollutionDepartment {
+        std::int64_t added = 0;
+        void AddCost(std::int64_t delta) override { added += delta; }
+    };
+    struct Services final : sc4::IPollutionServices {
+        Department line;
+        std::int64_t setCost = -1;
+        sc4::IPollutionLot* LotAtPosition(const float*) override { return nullptr; }
+        bool FindBudgetLineItem(sc4::cISCPropertyHolder*, std::uint32_t, sc4::PollutionBudgetRecord& r) override { r.cost = 100; r.id = 3; return true; }
+        sc4::IPollutionDepartment* DepartmentFor(const sc4::PollutionBudgetRecord&) override { return &line; }
+        void SetBudgetLineItem(sc4::cISCPropertyHolder*, std::int32_t, std::int64_t cost) override { setCost = cost; }
+    } services;
+    struct Plant final : sc4::IPollutionOccupant {
+        sc4::cSCPropertyHolder holder;
+        sc4::cISCPropertyHolder* PropertyHolder() override { return &holder; }
+        void Position(float p[3]) override { p[0] = p[1] = p[2] = 0; }
+    } plant;
+    sc4::cSCPropertyHelp::SetPropertyValue(&plant.holder, sc4::kPollutionOccMaintenanceBase, std::int64_t{250});
+    sc4::cSCPropertyHelp::SetPropertyValue(&plant.holder, sc4::kPollutionOccAge, 0.0f);
+    sc4::cSCPropertyHelp::SetPropertyValue(&plant.holder, sc4::kPollutionOccMaintenanceCurve, std::vector<float>{0, 1, 100, 1});
+    gzcom::GetSimHosts().pollutionServices = &services;
+    auto* sim = static_cast<sc4::cSC4PollutionSimulator*>(gzcom::GZCOM_CreatecSC4PollutionSimulator());
+    std::list<sc4::IPollutionOccupant*> plants{&plant};
+    sim->CalcMaintenanceCosts(plants);
+    if (services.line.added != 150 || services.setCost != 250) { std::printf("FAIL pollution services not installed\n"); ++failures; }
+    Destroy(sim);
+    gzcom::GetSimHosts().pollutionServices = nullptr;
+    return failures;
 }
 }  // namespace
 
@@ -66,5 +102,6 @@ int CheckSimulatorCreators(int& created) {
     CREATE(sc4::cSC4WinAlertBorder, cSC4WinAlertBorder);
     CREATE(sc4::cSC4WinAuraBar, cSC4WinAuraBar);
 #undef CREATE
+    failures += CheckPollutionServices();
     return failures;
 }

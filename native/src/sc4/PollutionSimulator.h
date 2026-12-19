@@ -99,7 +99,7 @@ public:
 class IPollutionLot {
 public:
     virtual ~IPollutionLot() = default;
-    virtual void SetState(std::uint32_t state) = 0;                    // lot vslot 0x120 (2 = warning, 4 = abandon)
+    virtual void SetState(std::uint32_t state) = 0;                    // lot vslot 0x120 SetCondition (2 = warning, 4 = abandon)
 };
 struct PollutionBudgetRecord {                                         // the 32-byte record budget sim vslot 0x198 fills
     std::uint8_t opaque[16] = {};
@@ -110,14 +110,14 @@ struct PollutionBudgetRecord {                                         // the 32
 class IPollutionDepartment {
 public:
     virtual ~IPollutionDepartment() = default;
-    virtual void AddCost(std::int64_t delta) = 0;                      // department vslot 0x68
+    virtual void AddCost(std::int64_t delta) = 0;                      // line item vslot 0x68 AddToFullExpenses
 };
 class IPollutionServices {
 public:
     virtual ~IPollutionServices() = default;
     virtual IPollutionLot* LotAtPosition(const float xyz[3]) = 0;      // spCity vslot 0x2f8 -> spLotManager vslot 0x28(x, z, 0)
     virtual bool FindBudgetLineItem(cISCPropertyHolder* holder, std::uint32_t id, PollutionBudgetRecord& record) = 0;   // spBudgetSim vslot 0x198
-    virtual IPollutionDepartment* DepartmentFor(const PollutionBudgetRecord& record) = 0;                              // spBudgetSim vslot 0x1c8
+    virtual IPollutionDepartment* DepartmentFor(const PollutionBudgetRecord& record) = 0;                              // spBudgetSim vslot 0x1c8 (the line item)
     virtual void SetBudgetLineItem(cISCPropertyHolder* holder, std::int32_t id, std::int64_t cost) = 0;               // spBudgetSim vslot 0x1a8
 };
 
