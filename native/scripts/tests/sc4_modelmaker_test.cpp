@@ -1573,9 +1573,16 @@ int main() {
         host.lighting[2] = 1.0f;
         maker->DoLightingChanged();
         CHECK(host.dynamicTint == 0xffc000ffu);
-        // the unload path (plenty of memory in the fake platform) keeps the models
+        // the unload path keeps the models while more than 32 MB is free (0x100310c73) and unloads below that
+        platform.memoryMB = 0x400;   // 512 MB available
+        const int cancelsBefore = loader->cancelCalls;
         maker->DoViewTranslationChange();
         maker->UnloadUnnecessaryModels();
+        CHECK(loader->cancelCalls == cancelsBefore);
+        platform.memoryMB = 16;      // 8 MB available
+        maker->DoViewTranslationChange();
+        maker->UnloadUnnecessaryModels();
+        CHECK(loader->cancelCalls == cancelsBefore + 1);
         maker->Shutdown();
         maker->Release();
         occupant->Release();
