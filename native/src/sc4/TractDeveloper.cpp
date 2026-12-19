@@ -19,6 +19,7 @@
 #include <unordered_set>
 
 #include "sc4/BuildingZoneFit.h"
+#include "sc4/ClassicSort.h"
 #include "sc4/GrowthDeveloper.h"
 #include "sc4/LotConfiguration.h"
 #include "sc4/LotConfigurationManager.h"
@@ -886,7 +887,7 @@ int cSC4TractDeveloper::Grow(const GrowthProfile& profile, std::list<int>& outco
                 RecordBuildAttempt();
             } else {
                 ScoreCandidateLots();
-                std::sort(candidates_.begin(), candidates_.end(), CompareCandidateLots);
+                sc4::ClassicSort(candidates_.begin(), candidates_.end(), CompareCandidateLots);
                 for (CandidateLot* candidate : candidates_) {
                     const int result = developer->GetPurpose() == 5 ? BuildFarm(candidate) : Build(candidate);
                     outcome = result;
@@ -1568,7 +1569,7 @@ int cSC4TractDeveloper::TakeOverAbandoned() {
     if (!candidates_.empty()) {
         if (static_cast<int>(static_cast<float>(maximumBuilds - built) * declineFactor_) < total) {
             ScoreCandidateLots();
-            std::sort(candidates_.begin(), candidates_.end(), CompareCandidateLots);   // SortCandidateLots
+            sc4::ClassicSort(candidates_.begin(), candidates_.end(), CompareCandidateLots);   // SortCandidateLots
             int reoccupied = 0;
             for (CandidateLot* candidate : candidates_) {
                 cSC4Lot* lot = candidate->lot;
