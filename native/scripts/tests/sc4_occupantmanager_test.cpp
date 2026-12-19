@@ -255,6 +255,49 @@ int main() {
         saved->Release();
         saved->Release();
         loaded->Release();
+
+        // as in a real load: the occupant manager is one of the file's objects, and an occupant of a class read after it has no
+        // box yet when the grid is read (its own record sets the box and the flag later, before Init). A 2 x 2 cell occupant
+        // listed in its four cells of the old grid is filed in all four of the new one, held once; a move into one of its cells
+        // and the shutdown leave it nowhere and release that one reference.
+        auto* wide = new Box(5000, 5000, 5100, 5100, 7);           // cells 142..143 (x and z) of the grid
+        wide->AddRef();                                            // ours
+        PortMemoryOStream out2;
+        out2.SetUint16(1);
+        out2.SetFloat32(8192); out2.SetFloat32(8192);
+        out2.SetSint32(128); out2.SetSint32(128); out2.SetSint32(512); out2.SetSint32(512);
+        out2.SetUint32(192);
+        for (int x = 0; x < 192; ++x) {
+            out2.SetUint32(192);
+            for (int z = 0; z < 192; ++z) out2.SetUint32((x == 142 || x == 143) && (z == 142 || z == 143) ? 1u : 0u);
+        }
+        SaveStream stream2(out2.bytes());
+        stream2.objects = {wide, wide, wide, wide};
+        auto* later = new cSC4OccupantManager();
+        later->AddRef();
+        CHECK(later->Read(stream2) && stream2.next == 4);
+        const std::uint16_t box2[4] = {142, 142, 143, 143};
+        wide->SetOccupantManagerBBox(box2);                        // the occupant's own record, read after the manager's
+        wide->SetFlag(1);
+        CHECK(later->Init());
+        const auto at = [&](int x, int z) {
+            int k = 0;
+            if (auto* list = later->GetOccupantListNoClip(x, z, false))
+                for (std::uintptr_t node : *list) k += (node & ~std::uintptr_t{1}) == reinterpret_cast<std::uintptr_t>(wide);
+            return k;
+        };
+        CHECK(at(142, 142) == 1 && at(142, 143) == 1 && at(143, 142) == 1 && at(143, 143) == 1);
+        CHECK(wide->AddRef() == 3);                                // ours, the manager's one, this check's
+        wide->Release();
+        wide->x0_ = 5070; wide->z0_ = 5070;                        // shrinks to cell 143,143
+        wide->x1_ = 5080; wide->z1_ = 5080;
+        CHECK(later->MoveOccupant(wide, false));
+        CHECK(at(142, 142) == 0 && at(143, 143) == 1);
+        CHECK(later->RemoveOccupants(static_cast<cISC4OccupantFilter*>(nullptr), true, 0));
+        CHECK(at(143, 143) == 0 && wide->AddRef() == 2);           // the manager's reference went: ours and this check's
+        wide->Release();
+        wide->Release();
+        later->Release();
     }
     a->Release(); b->Release();
     m->Release();
@@ -311,7 +354,7 @@ int main() {
         int side = 0;
         CHECK(load(record(64, 192, 192, 192), side) && side == 192);      // a 256-cell city
         CHECK(load(record(256, 384, 384, 384), side) && side == 384);     // a 1024-cell city
-        CHECK(load(record(256, 320, 320, 320), side) && side == 384);     // a 1024-cell city saved by 0.1.0 - 0.1.4, filed again
+        CHECK(load(record(256, 320, 320, 320), side) && side == 320);     // a 1024-cell city saved by 0.1.0 - 0.1.4 (Init files it again)
         CHECK(!load(record(64, 192, 16, 192), side) && CityLoadRefused());    // a short column
         CHECK(!load(record(256, 192, 192, 192), side) && CityLoadRefused());  // a 1024-cell city with the 192 grid
         CHECK(!load(record(300, 364, 364, 364), side) && CityLoadRefused());  // a city larger than any
