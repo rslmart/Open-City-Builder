@@ -886,7 +886,7 @@ void cSC43DRender::AddDirtyRectangleInternal(int kind, const cRZRect& rect, s3d:
     const int maxArea = dirtyMaxArea_;
 
     if (dirtyRectangles_.empty()) {
-        unknown324_ = unknown1f8_ - extra;   // +0x324: the stamp of the first rectangle after the last full update
+        unknown324_ = drawCounter_ - extra;   // +0x324: the frame of the first rectangle after the last drain
     } else {
         int best = -maxArea;
         DirtyRectangleQueueItem* mergeItem = nullptr;
@@ -2959,7 +2959,7 @@ void cSC43DRender::Draw() {
         cameraControl_->SetCameraPositionTweakAdd(static_cast<float>(-shakeX_) + subpixelImageBiasX_,
                                                   static_cast<float>(shakeY_) + subpixelImageBiasY_);
     }
-    ++changeCounter_;
+    ++drawCounter_;   // 0x100765a8b
     // 0x100765a93: the model changes queued since the last frame are applied before the static view pass.
     if (!modelChanges_.empty()) ProcessModelChangeQueue();
     drawContext_->SetDefaultRenderStateUnilaterally();
@@ -2988,12 +2988,12 @@ void cSC43DRender::Draw() {
     static const bool bsDebug = std::getenv("SC4_BSDEBUG") != nullptr;   // the backing store state per frame, when it changes
     if (platform::HeliTraceOpen() || platform::HeliTraceEveryTick())   // every frame of the helicopter trace window
         std::fprintf(stderr, "render: frame %u backing store enabled %d valid %d restored %d, %zu model changes, %zu dirty rectangles\n",
-                     changeCounter_, int(mbBackingStoreEnabled), int(backingStoreValid_), int(restored), modelChanges_.size(),
+                     drawCounter_, int(mbBackingStoreEnabled), int(backingStoreValid_), int(restored), modelChanges_.size(),
                      dirtyRectangles_.size());
     if (bsDebug) {
         static int lastState = -1;
         const int state = int(mbBackingStoreEnabled) | int(backingStoreValid_) << 1 | int(restored) << 2;
-        if (state != lastState) std::fprintf(stderr, "bs: frame %u enabled %d valid %d restored %d changes %zu dirty %zu\n", changeCounter_, int(mbBackingStoreEnabled), int(backingStoreValid_), int(restored), modelChanges_.size(), dirtyRectangles_.size());
+        if (state != lastState) std::fprintf(stderr, "bs: frame %u enabled %d valid %d restored %d changes %zu dirty %zu\n", drawCounter_, int(mbBackingStoreEnabled), int(backingStoreValid_), int(restored), modelChanges_.size(), dirtyRectangles_.size());
         lastState = state;
     }
     Set3DCameraView();
@@ -3044,7 +3044,8 @@ void cSC43DRender::Draw() {
     if (!staticViewDrawn) {
         if (viewCleanupPending_ && settings.ViewCleanupEnabled()) DoViewCleanup();
         if (!dirtyRectangles_.empty()) {
-            if (changeCounter_ < unknown324_ || unknown324_ + settings.DirtyRectangleMaxAgeFrames() < changeCounter_) {
+            // 0x100765e7d: the queue is held until its first rectangle is more than the max age (in frames) old.
+            if (drawCounter_ < unknown324_ || unknown324_ + settings.DirtyRectangleMaxAgeFrames() < drawCounter_) {
                 ProcessDirtyRectangleQueue();
             }
         }
@@ -3505,6 +3506,7 @@ bool cSC43DRender::DoMessage(cIGZMessage2* message) {
         if (oldView[1] != newView[1] && !modelChanges_.empty()) ProcessModelChangeQueue();
     } else if (type == 0xa6b79612) {   // the camera target moved: the view slides by whole pixels
         DoViewTranslationChange3();
+        ++changeCounter_;   // 0x100762c45
     } else if (type == 0xa6b79621 || type == 0x6acb92a9) {   // full redraw requests (vslot 0x50 in the i386 build)
         ForceFullRedraw();
     } else if (type == 0x870bc918) {
