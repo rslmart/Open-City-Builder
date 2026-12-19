@@ -40,7 +40,11 @@ void* GZCOM_CreatecSC4City() {
 void* GZCOM_CreatecSC4TrafficSimulator() {
     return static_cast<void*>(new sc4::cSC4TrafficSimulator(GetSimHosts().traffic, &SharedRandom()));
 }
-void* GZCOM_CreatecSC4PollutionSimulator() { return static_cast<void*>(new sc4::cSC4PollutionSimulator(GetSimHosts().pollution)); }
+void* GZCOM_CreatecSC4PollutionSimulator() {
+    auto* simulator = new sc4::cSC4PollutionSimulator(GetSimHosts().pollution);
+    simulator->SetServices(GetSimHosts().pollutionServices);   // the lots and budget items its monthly plant passes reach
+    return static_cast<void*>(simulator);
+}
 void* GZCOM_CreatecSC4PoliceSimulator() { return static_cast<void*>(new sc4::cSC4PoliceSimulator(GetSimHosts().police)); }
 void* GZCOM_CreatecSC4FlammabilitySimulator() {
     return static_cast<void*>(new sc4::cSC4FlammabilitySimulator(GetSimHosts().flammability));
