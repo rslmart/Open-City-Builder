@@ -118,10 +118,12 @@ void cSCPropertyHolder::InsertSorted(std::uint32_t id, cISCProperty* property) {
     items_.insert(it, Entry{id, cRZAutoRefCount<cISCProperty>(property)});
 }
 
+// The holder's own property `id` (never a derived holder's inherited one, as the original's AddProperty overloads search
+// only their own list, Mac x86_64 0x10004a2ea), created when missing.
 cISCProperty* cSCPropertyHolder::FindOrCreate(std::uint32_t id, bool& created) {
-    if (cISCProperty* existing = GetProperty(id)) {
+    if (auto it = Find(id); it != items_.end()) {
         created = false;
-        return existing;
+        return it->property.get();
     }
     auto* property = new cSCProperty(id);
     InsertSorted(id, property);

@@ -616,9 +616,10 @@ void cSC4PollutionSimulator::ComputeWasteToEnergyListCurrentCapacity() {
         if (cSCPropertyHelp::GetPropertyValue(holder, kPollutionOccWasteToEnergyRate, rate) &&
             cSCPropertyHelp::GetPropertyValue(holder, kPollutionOccWasteToEnergy, capacity) &&
             cSCPropertyHelp::GetPropertyValue(holder, kPollutionOccWasteToEnergyUsed, used) && capacity != 0) {
-            cSCPropertyHelp::SetPropertyValue(
-                holder, kPollutionOccWasteToEnergyProduced,
-                static_cast<std::uint32_t>(static_cast<std::uint64_t>(used) * rate / capacity));
+            // AddProperty, not SetPropertyValue (Mac x86_64 0x100099f89: vtable +0x60): the value goes on the plant's own list,
+            // never into the shared exemplar, also for a plant placed before its own property existed (older OCB saves)
+            holder->AddProperty(kPollutionOccWasteToEnergyProduced,
+                                static_cast<std::uint32_t>(static_cast<std::uint64_t>(used) * rate / capacity), false);
         }
     }
 }
@@ -1415,8 +1416,12 @@ void cSC4PollutionSimulator::DoOccupantChanged(void* occupant, bool added) {
         if (added) {
             startEmpty(kPollutionOccWasteToEnergyUsed, 0x28fcdbb0);
             std::uint32_t produced = 0;
-            if (cSCPropertyHelp::GetPropertyValue(holder, kPollutionOccWasteToEnergyProduced, produced))
+            if (cSCPropertyHelp::GetPropertyValue(holder, kPollutionOccWasteToEnergyProduced, produced)) {
                 cSCPropertyHelp::SetPropertyValue(holder, kPollutionOccWasteToEnergyRate, produced);
+                // the output starts at 0 as the plant's own property (Mac x86_64 0x1000985bb): the month end's rating then
+                // lands on the plant and is saved with it, not in the exemplar the plants share
+                holder->AddProperty(kPollutionOccWasteToEnergyProduced, std::uint32_t{0}, false);
+            }
             monthlyWasteToEnergyCapacity_ += capacity;
         } else {
             monthlyWasteToEnergyCapacity_ -= capacity;
