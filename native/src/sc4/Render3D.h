@@ -269,12 +269,15 @@ public:
 
 // cSC4ModelSortElement: the 16-byte record the static / dynamic passes sort (0x10076a60c is its vector's slow path).
 // The key is a 32-bit fixed-point depth built by the viewport Z projection plus the model's own sort value; the passes
-// sort it with their own heapsort (front-to-back for the first list, back-to-front for the other two).
+// sort it with their own quicksort (front-to-back for the first list, back-to-front for the other two).
 struct cSC4ModelSortElement {
     s3d::cIS3DModelInstance* model = nullptr;   // +0
     std::uint32_t key = 0;                      // +8
 };
 static_assert(sizeof(cSC4ModelSortElement) == 16, "the original record is 16 bytes");
+
+// The static / dynamic passes' sort (Render3D.cpp); `ascending` is the front-to-back copy, which orders keys high to low.
+namespace sc4 { void SortModelList(cSC4ModelSortElement* list, int count, bool ascending); }
 
 // ---------------------------------------------------------------------------------------------
 // cISC43DRender: the base interface, vtable slots 3..74 of the binary (slots 0..2 are cIGZUnknown).
