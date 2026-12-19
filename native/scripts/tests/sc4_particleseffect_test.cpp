@@ -500,11 +500,12 @@ void TestEmissionModes() {
         CHECK_EQ(effect.LiveParticleCount(), 3);   // stays at the target
         effect.Shutdown();
     }
-    // The target count rounds (0x1005f4f7d adds 0.5 before the conversion): a rate of 0.5 keeps one particle alive.
+    // The target count rounds up (0x1005f4f7d adds 0.5, then folds an exact integer back): a rate of 0.25 keeps one particle
+    // alive, where truncation or half-up rounding gives none.
     {
         cSC4ParticlesDescription description = MakeDescription();
         description.flags = 4;   // maintain
-        description.rateCurve.assign(1, 0.5f);
+        description.rateCurve.assign(1, 0.25f);
         sc4::cSC4ParticlesEffect effect;
         effect.SetDescription(&description);
         effect.Init();
