@@ -246,10 +246,6 @@ bool cSC4OccupantManager::IsCellEmpty(int x, int z) const {
 }
 
 void cSC4OccupantManager::EraseFromCell(int x, int z, cISC4Occupant* occupant) {
-    // InsertOccupant files through CellAtClamped, so erase from the same clamped cell (boxes saved with cell 192
-    // by a 512 city sit in cell 191)
-    x = ClampCell(x);
-    z = ClampCell(z);
     Cell* cell = CellAt(x, z);
     if (!cell) return;
     for (auto it = cell->begin(); it != cell->end(); ++it) {
@@ -271,24 +267,25 @@ void cSC4OccupantManager::ComputeCells(cISC4Occupant* occupant, std::uint16_t ce
     occupant->GetBoundingBox(lo, hi);
     if (1.0f < hi[0] - lo[0]) { lo[0] = lo[0] + 0.1f; hi[0] = hi[0] + -0.1f; }
     if (1.0f < hi[2] - lo[2]) { lo[2] = lo[2] + 0.1f; hi[2] = hi[2] + -0.1f; }
-    // Port: the original keeps each cell in a byte, unclamped; the port keeps 16 bits (a 1024-cell city's grid is 320 cells)
-    // and clamps every cell to the grid (worldCells_), the clamp the cell lists use (CellAtClamped, EraseFromCell). The
-    // original never needs it (its largest city leaves a 64-cell margin), but a 512 city reaches cell 192 on its east and
-    // south edges, one past its 192-cell grid; an unclamped box spanning 191..192 filed the occupant twice in cell 191.
     int x, z;
     PositionToWorldCell(lo[0], lo[2], x, z);
-    cells[0] = std::uint16_t(ClampCell(x));
-    cells[1] = std::uint16_t(ClampCell(z));
+    // Port: the original keeps each cell in a byte. A grid up to 256 cells keeps exactly those values (a cell outside 0..255
+    // wraps, as there); a wider grid (a 1024-cell city) keeps 16 bits, clamped to the grid as the cell lists are.
+    const bool bytes = worldCells_ <= 0x100;
+    const auto cell = [&](int v) { return bytes ? std::uint16_t(std::uint8_t(v)) : std::uint16_t(ClampCell(v)); };
+    cells[0] = cell(x);
+    cells[1] = cell(z);
     PositionToWorldCell(hi[0], hi[2], x, z);
-    cells[2] = std::uint16_t(ClampCell(x));
-    cells[3] = std::uint16_t(ClampCell(z));
+    cells[2] = cell(x);
+    cells[3] = cell(z);
 }
 
 // The occupant's copy of its cells. The original's byte 0xff in the first means "not set" (GetOccupantManagerBBox answers
-// false); the occupant keeps 16 bits and 0xffff for that. ComputeCells clamps to the grid, so a box never carries either
-// (a 0xff wrapped from a cell west of the grid used to; mapping a real cell 255 to "not set" would strand it in the grid).
+// false); the occupant keeps 16 bits and 0xffff for that, so a byte grid's 0xff is stored as it.
 void cSC4OccupantManager::StoreCells(cISC4Occupant* occupant, const std::uint16_t cells[4]) const {
-    occupant->SetOccupantManagerBBox(cells);
+    std::uint16_t stored[4] = {cells[0], cells[1], cells[2], cells[3]};
+    if (worldCells_ <= 0x100 && stored[0] == 0xff) stored[0] = 0xffff;
+    occupant->SetOccupantManagerBBox(stored);
 }
 
 static std::uintptr_t Tagged(cISC4Occupant* o, const std::uint16_t c[4]) {
@@ -375,7 +372,6 @@ bool cSC4OccupantManager::RemoveOccupants(cISC4OccupantFilter* filter, bool shut
     std::vector<cISC4Occupant*> removed;
     {
         std::lock_guard<std::recursive_mutex> lock(mutex_);
-        std::unordered_set<cISC4Occupant*> taken;     // a duplicated entry (an old save) must release the grid's reference once
         for (int x = 0; x < static_cast<int>(grid_.size()); ++x) {
             for (int z = 0; z < worldCells_; ++z) {
                 Cell* cell = grid_[x][z];
@@ -387,7 +383,6 @@ bool cSC4OccupantManager::RemoveOccupants(cISC4OccupantFilter* filter, bool shut
                 }
                 for (cISC4Occupant* o : matches) {
                     std::uint16_t cells[4];
-                    if (!taken.insert(o).second) continue;
                     if (o->AsPropertyHolder() && o->GetOccupantManagerBBox(cells)) {
                         for (int cx = cells[0]; cx <= cells[2]; ++cx)
                             for (int cz = cells[1]; cz <= cells[3]; ++cz) EraseFromCell(cx, cz, o);
