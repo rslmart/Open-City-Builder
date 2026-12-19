@@ -15,6 +15,8 @@
 #include <unordered_set>
 #include <vector>
 
+#include <SDL.h>   // the stub clock (g_ticksNS) cRZTimer reads
+
 #include "rz/PortMemoryStreams.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/AutomataManager.h"
@@ -574,7 +576,12 @@ struct FakeTrafficNetwork final : ITrafficNetworkManagerApi {
         return it == tiles.end() ? nullptr : it->second;
     }
     std::vector<std::pair<int, int>> swept;   // the cells the population pass asked for
-    TrafficTileInfo* GetFirstTileInfoAtCell(int x, int z) override { swept.push_back({x, z}); return GetTileInfoAtCell(x, z); }
+    std::uint64_t nsPerCell = 0;              // the clock moves on this much per cell asked for (the pass's time limit)
+    TrafficTileInfo* GetFirstTileInfoAtCell(int x, int z) override {
+        swept.push_back({x, z});
+        g_ticksNS += nsPerCell;
+        return GetTileInfoAtCell(x, z);
+    }
     void GetVisibleCellRect(int out[4]) override { std::memcpy(out, rect, sizeof rect); }
     int responseMaxCells = -1, responseMinCells = -1;
     std::uint32_t responseMask = 0;
@@ -1405,6 +1412,27 @@ int main() {
             for (const auto& cell : network.swept) outside = outside || cell.first < 6 || cell.second < 6;
             CHECK(!network.swept.empty());
             CHECK(!outside);
+
+            // A pass out of time (5 ms) resumes after its last cell on the next call: 2 ms a cell is 3 cells a call, so the
+            // timeouts fall mid-row and at a row's end, and the successive calls sweep all 64 cells once, in order.
+            host.view.rect[0] = 0.0f; host.view.rect[1] = 0.0f; host.view.rect[2] = 128.0f; host.view.rect[3] = 128.0f;
+            manager->HandleViewChanged();
+            const auto savedTiles = network.tiles;
+            network.tiles.clear();                 // empty cells: only the sweep reads the map
+            manager->PopulateVisibleArea(16.0f);   // no time passes: whatever pass is under way finishes
+            const std::uint64_t savedTicks = g_ticksNS;
+            g_ticksNS = 1'000'000'000ull;
+            network.nsPerCell = 2'000'000;
+            network.swept.clear();
+            for (int i = 0; i < 64 && network.swept.size() < 64; ++i) manager->PopulateVisibleArea(16.0f);
+            CHECK(network.swept.size() == 64);
+            bool inOrder = network.swept.size() >= 64;
+            for (std::size_t i = 0; inOrder && i < 64; ++i)
+                inOrder = network.swept[i] == std::make_pair(static_cast<int>(i % 8), static_cast<int>(i / 8));
+            CHECK(inOrder);
+            network.nsPerCell = 0;
+            g_ticksNS = savedTicks;
+            network.tiles = savedTiles;
         }
 
         for (FakeTrafficAutomaton* candidate : {matching, inRect, special, outside, follower}) {
