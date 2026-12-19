@@ -85,7 +85,6 @@ public:
     virtual std::int64_t GetMonthlyAdjustedIncome() const = 0;
     virtual bool CheckConditions() = 0;
     virtual bool IsIncomeOrdinance() const = 0;
-    virtual bool Simulate() = 0;                       // vslot 0xb8: refreshes the month's adjusted income
     virtual cISCPropertyHolder* GetMiscProperties() = 0;
     virtual bool SetAvailable(bool available) = 0;
     virtual bool SetOn(bool on) = 0;
@@ -106,7 +105,7 @@ public:
     bool SetKey(const cGZPersistResourceKey& key) { key_ = key; return true; }
     bool FromData(const cGZPersistResourceKey& key);
     virtual std::int64_t GetCurrentMonthlyIncome();
-    bool Simulate() override;
+    virtual bool Simulate();
 
     std::uint32_t GetID() const override { return id_; }
     const cRZString& GetName() const override { return name_; }

@@ -280,9 +280,8 @@ void cSC4OrdinanceSimulator::SimulationBegin() {
     }
 }
 
-// Monthly (0x100799302): pending enactment / retraction money is settled first, then every ordinance that is on is
-// simulated (vslot 0xb8, which refreshes its adjusted income) and contributes that income, and availability follows the
-// ordinances' conditions.
+// Monthly: pending enactment / retraction money is settled first, then every ordinance that is on contributes its
+// adjusted income, and availability follows the ordinances' conditions.
 void cSC4OrdinanceSimulator::DoMonthlySimulation() {
     monthlyIncome_ = monthlyExpense_ = 0;
     if (netAdjustment_ < 1) monthlyExpense_ = -netAdjustment_;
@@ -290,7 +289,7 @@ void cSC4OrdinanceSimulator::DoMonthlySimulation() {
     netAdjustment_ = 0;
     for (auto& entry : ordinances_) {
         cISC4Ordinance* o = entry.second;
-        if (o->IsOn() && o->Simulate()) {
+        if (o->IsOn() && o->IsIncomeOrdinance()) {
             const std::int64_t income = o->GetMonthlyAdjustedIncome();
             if (income > 0) monthlyIncome_ += income;
             else monthlyExpense_ += -income;
