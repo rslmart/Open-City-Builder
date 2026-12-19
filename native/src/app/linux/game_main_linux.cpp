@@ -1197,6 +1197,13 @@ void Frame() {
         if (gMessages2) gMessages2->OnTick(16);   // posted and general messages (the splash timer, screen swaps)
         gLaps.Lap("posted");
         app->OnTick(16);
+        {   // the app's idle service: cGZFramework::OnIdle runs its idle list on every 4th pass of the run loop (its idle interval),
+            // so cSC4App::OnIdle (the once-a-second housekeeping and the sleep while the game is fully paused) runs every 4th frame
+            static std::uint32_t pass = 0, idlePass = 0;
+            cGZFramework* framework = cGZFramework::FrameWork();
+            const std::uint32_t interval = framework ? static_cast<std::uint32_t>(framework->GetOnIdleInterval()) : 4u;
+            if (++pass % interval == 0) app->OnIdle(++idlePass);
+        }
         gLaps.Lap("app");
         native::TickAutoSave(ScriptNowMs(), (gButtons & SDL_BUTTON_LMASK) != 0);   // Play Options' Auto Save (native)
     }
