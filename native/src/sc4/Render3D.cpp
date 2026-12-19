@@ -947,7 +947,7 @@ void cSC43DRender::AddDirtyRectangleInternal(int kind, const cRZRect& rect, s3d:
         item.rect = rect;
         item.model = model;
         item.stamp = static_cast<std::uint32_t>(changeCounter_);
-        dirtyRectangles_.push_front(item);
+        dirtyRectangles_.push_back(item);   // appended at the tail (0x100769eb5-0x100769ec7); scans and drains run oldest first
         ++dirtyCount_;
         return;
     }
