@@ -1019,7 +1019,7 @@ void cSC4ParticlesEffect::GenerateNewParticles() {
 void cSC4ParticlesEffect::MaintainParticles(float elapsed) {
     spawnAccumulator_ += static_cast<double>(elapsed) * inverseRate_;
     if (static_cast<double>(spawnCounter_) < spawnAccumulator_) {
-        const int target = TruncateToInt(CurveFirst(description_->rateCurve));
+        const int target = RoundUpToInt(CurveFirst(description_->rateCurve));   // +0.5 at 0x1005f4f7d
         if (target != liveCount_) {
             int count = liveCount_ - target;
             do {
