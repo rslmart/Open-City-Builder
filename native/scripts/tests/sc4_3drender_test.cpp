@@ -923,6 +923,7 @@ int main() {
         CHECK(render->DirtyRectangleCount() == 0);
         // extra 8 (the terrain's redisplay) pulls the stamp back past the max age: the next Draw drains it.
         render->AddDirtyRectangle(2, cRZRect{10, 10, 60, 40}, nullptr, 8);
+        CHECK(render->DirtyRectangleCount() == 1);
         render->Draw();
         CHECK(render->DirtyRectangleCount() == 0);
         CHECK(render->Shutdown());
