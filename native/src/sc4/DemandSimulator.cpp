@@ -1132,12 +1132,13 @@ void cSC4DemandSimulator::ExportDemand() {
             const float tax = city->GetTaxRate(developerType);
             taxRates[city] = tax * 3.0f;
         }
-        std::vector<IDemandRegionCity*> sorted = cities;
-        sc4::ClassicSort(sorted.begin(), sorted.end(), [&taxRates](IDemandRegionCity* a, IDemandRegionCity* b) {
+        // The original sorts this one vector in place for every developer (0x100229112-0x100229122), so each sort
+        // starts from the order the previous developer's sort left; a fresh copy would break ties differently.
+        sc4::ClassicSort(cities.begin(), cities.end(), [&taxRates](IDemandRegionCity* a, IDemandRegionCity* b) {
             return taxRates[a] < taxRates[b];
         });
 
-        for (IDemandRegionCity* city : sorted) {
+        for (IDemandRegionCity* city : cities) {
             if (!city) continue;
             int allowed = city->GetAllowableExtrapolation(developerType);
             if (allowed > 1000) allowed = 1000;

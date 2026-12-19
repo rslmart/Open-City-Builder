@@ -1,5 +1,6 @@
 #include "sc4/RegionalCity.h"
 #include "platform/RefTrace.h"
+#include "sc4/ClassicSort.h"
 
 #include <algorithm>
 #include "platform/Unwired.h"
@@ -705,7 +706,7 @@ void cSC4RegionalCity::CreateSymmetricConnections() {
         else ++i;
     }
     // 4.2: by side, then x, then z (OrderAlongEdge)
-    std::sort(queue.begin(), queue.end(), [cellsX](const ConnectionChange& a, const ConnectionChange& b) {
+    sc4::ClassicSort(queue.begin(), queue.end(), [cellsX](const ConnectionChange& a, const ConnectionChange& b) {   // 0x1003b34e5: the same classic sort; type is not in the key
         const int sa = EdgeSide(a, cellsX), sb = EdgeSide(b, cellsX);
         if (sa != sb) return sa < sb;
         if (a.x != b.x) return a.x < b.x;

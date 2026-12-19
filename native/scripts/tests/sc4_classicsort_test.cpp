@@ -4,7 +4,6 @@
 
 #include "sc4/ClassicSort.h"
 
-#include <algorithm>
 #include <cstdio>
 #include <vector>
 
@@ -41,9 +40,8 @@ bool Higher(const Item& a, const Item& b) { return a.desirability > b.desirabili
 }  // namespace
 
 int main() {
-    std::vector<Item> items;
-    for (int i = 0; i < 190; ++i) items.push_back(Item{kDesirability[i], i});
-    std::vector<Item> classic = items;
+    std::vector<Item> classic;
+    for (int i = 0; i < 190; ++i) classic.push_back(Item{kDesirability[i], i});
     sc4::ClassicSort(classic.begin(), classic.end(), Higher);
     int failures = 0;
     for (int i = 0; i < 190; ++i) {
@@ -53,12 +51,6 @@ int main() {
             ++failures;
         }
     }
-    // The toolchain's std::sort may order the tied tracts differently (libc++ 14 and later, libstdc++ and MSVC do).
-    std::vector<Item> plain = items;
-    std::sort(plain.begin(), plain.end(), Higher);
-    int differing = 0;
-    for (std::size_t i = 0; i < plain.size(); ++i) differing += plain[i].index != classic[i].index;
-    std::printf("std::sort places %d of 190 tracts differently\n", differing);
     if (failures) return 1;
     std::printf("sc4_classicsort: all checks passed\n");
     return 0;
