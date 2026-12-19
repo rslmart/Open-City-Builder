@@ -211,6 +211,7 @@ struct FakeHost final : IDemandSimulatorHost {
         for (FakeConnection& connection : connections) out.push_back(&connection);
     }
     void ConnectionsOfType(std::uint32_t type, std::vector<IDemandConnection*>& out) override {
+        out.clear();   // as the real host does
         for (FakeConnection& connection : connections)
             if (connection.type == type) out.push_back(&connection);
     }
@@ -591,12 +592,35 @@ int main() {
     const float old130 = sim->Value130();
     const float old134 = sim->Value134();
     sim->EvaluateConnectionUtilization();
-    // A = {A,B} -> log 2 * 1 * 1.442695 = 1; + 1 * 3 (airport) + 20 * 1 (seaport)
-    CHECK_NEAR(sim->Value130(), 24.0);
+    // A = 1 type-3 connection + {A,B} = 3 -> log2(3) * 1; + 1 * 3 (airport) + 20 * 1 (seaport)
+    const double expected130 = std::log2(3.0) + 23.0;
+    CHECK(std::fabs(sim->Value130() - expected130) < 1e-4);
     // seven connections match the 0x150e type mask (1, 2, 3, 8, 10, 12), each 1000 arrived * 20
     CHECK_NEAR(sim->Value134(), 140002.3f);
-    CHECK_NEAR(sim->GetDemand(0x3800, 0)->QueryNewSupply(), util3800Before + (24.0 - old130));
+    CHECK_NEAR(sim->GetDemand(0x3800, 0)->QueryNewSupply(), util3800Before + (expected130 - old130));
     CHECK_NEAR(sim->GetDemand(0x4800, 0)->QueryNewSupply(), util4800Before + (140002.3f - old134));
+
+    // Each group counts its connections plus its distinct cities (@ 0x1002282ef, 0x100228789): four type-8
+    // connections and one type-1 connection to one city give B = 4 + 1 and E = 1 + 1.
+    cSCPropertyHelp::SetPropertyValue(&tuning.holder, kDemandTunePropUtilization,
+        std::vector<float>{10000, 10000, 100000, 0, 0, 0, 20000, 20000, 20000, 20000, 0, 1000, 100000});
+    sim->ReadSimulatorTunableValues();
+    host.connections.clear();
+    for (int i = 0; i < 4; ++i) addCityConnection(8, cityA);
+    addCityConnection(1, cityA);
+    host.airportTrips = 0;
+    host.seaportTrips = 0;
+    const float smallBefore3800 = sim->GetDemand(0x3800, 0)->QueryNewSupply();
+    const float smallOld130 = sim->Value130();
+    sim->EvaluateConnectionUtilization();
+    const double smallExpected130 = 20000.0 * std::log2(5.0) + 10000.0 * std::log2(2.0);   // ~56438.56
+    CHECK(std::fabs(sim->Value130() - smallExpected130) < 0.05);
+    CHECK(std::fabs(sim->GetDemand(0x3800, 0)->QueryNewSupply() - (smallBefore3800 + (smallExpected130 - smallOld130))) < 0.05);
+    utilization.assign(13, 0.0f);
+    utilization[2] = 1.0f;
+    cSCPropertyHelp::SetPropertyValue(&tuning.holder, kDemandTunePropUtilization, utilization);
+    sim->ReadSimulatorTunableValues();
+    host.connections.clear();
 
     // ---- ResetRegionalDemands ----------------------------------------------------------------------
     cityA.extrapolated[0x21010] = 100;
