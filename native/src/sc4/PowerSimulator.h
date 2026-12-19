@@ -152,6 +152,8 @@ public:
     virtual void WriteDepartment(cIGZOStream&) {}
     virtual bool ReadDepartment(cIGZIStream&) { return false; }
     virtual void WriteSupplyGrid(cIGZOStream&) {}
+    // Windows 0x006f0745 (Init): the supply grid (+0x80) is made, zeroed, when there is none.
+    virtual void EnsureSupplyGrid() {}
     virtual bool ReadSupplyGrid(cIGZIStream&) { return false; }
     virtual void WriteOccupant(cIGZOStream&, cISC4Occupant*) {}
     // one reference to the occupant (null when the reference is empty)

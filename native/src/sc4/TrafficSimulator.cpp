@@ -1023,6 +1023,10 @@ bool cSC4TrafficSimulator::GetTransitSwitchQueryData(int x, int z, TransitSwitch
     return true;
 }
 
+void cSC4TrafficSimulator::UpdateTransitSwitchCostScale() {
+    transitSwitchCostScale = curveF78_.GetOutputValue(host_->MassTransitFundingFraction() * 100.0f);
+}
+
 float cSC4TrafficSimulator::TransitSwitchEntryCost(std::uint32_t id) {
     TransitSwitch& entry = transitSwitches_[id];
     const float ratio = entry.traffic / entry.capacity;

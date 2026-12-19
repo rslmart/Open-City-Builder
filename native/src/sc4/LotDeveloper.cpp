@@ -1409,10 +1409,10 @@ void cSC4LotDeveloper::DoLotStateChanged(const cSC4Lot& snapshot, std::uint32_t 
     snapshot.GetSize(snapshotX, snapshotZ);
     if (sizeX != snapshotX || sizeZ != snapshotZ) return;
     if (built) SetNormalLotBaseTexture(lot, configuration);                         // vslot 0xb0 (lot, configuration, 1)
-    if (built) AddNetworkConnectionNodes(lot, configuration);
-    if (finished) {
+    if (finished) {   // Windows 0x006cdeb0: props, flora, then the connection nodes, only when the building is finished
         AddLotProps(lot, configuration);
         AddLotFlora(lot, configuration);
+        AddNetworkConnectionNodes(lot, configuration);                              // Windows 0x006c9c80
     }
 }
 

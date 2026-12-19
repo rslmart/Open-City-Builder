@@ -435,7 +435,10 @@ public:
     bool GetTransitSwitchQueryData(int x, int z, TransitSwitchQueryData& out);
     TransitSwitch& TransitSwitchEntry(std::uint32_t id) { return transitSwitches_[id]; }
     float TransitSwitchEntryCost(std::uint32_t id);   // FLT_MAX-like 1.7014117e38 when saturated
-    float transitSwitchCostScale = 1.0f;               // +0x8c8
+    float transitSwitchCostScale = 1.0f;               // +0x8c8 (Windows +0x720)
+    // Windows 0x00720873 (DoPostCityInit) and 0x0072420e (DoMessage 0x08dac3e7 for department 0xc921ceeb): the scale is curve
+    // 0xca5f7821 at the Mass Transit department's funding fraction x 100.
+    void UpdateTransitSwitchCostScale();
 
     // ---- roads / rail damage and funding ----
     CellSet& HealthyRoadCells() { return healthyRoads_; }        // +0x980

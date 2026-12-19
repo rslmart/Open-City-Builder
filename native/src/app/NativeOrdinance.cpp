@@ -167,12 +167,12 @@ public:
         value = department->GetTotalExpenses();
         return true;
     }
-    // cISC4LandfillDeveloper::GetLandfillUsage's two outputs in their order; the gas recovery ordinance reads the second (the
-    // summed heap capacity of the connected landfill zones, landfill.md 4.6.5).
-    bool LandfillCapacity(std::uint32_t& first, std::uint32_t& second) override {
+    // cISC4LandfillDeveloper::GetLandfillUsage; the gas recovery ordinance reads the capacity (the summed heap capacity of the
+    // connected landfill zones, landfill.md 4.6.5).
+    bool LandfillUsage(std::uint32_t& used, std::uint32_t& capacity) override {
         auto* landfill = CityAs<cSC4LandfillDeveloper>(CityComponent::LandfillDeveloper);
         if (!landfill) return false;
-        landfill->GetLandfillUsage(first, second);
+        landfill->GetLandfillUsage(used, capacity);
         return true;
     }
     int PowerPlantsOfType(int type) override {
@@ -184,7 +184,7 @@ public:
         return police ? static_cast<int>(police->GetPoliceStationCount()) : 0;
     }
     // pollution compiled slot 33: the recycling centers' effect as a fraction (pollution.md 4.6.3)
-    float PollutionAtLevel() override {
+    float RecyclingCenterEffect() override {
         auto* pollution = CityAs<cSC4PollutionSimulator>(CityComponent::PollutionSimulator);
         return pollution ? pollution->GetRecyclingCenterEffect() : 0.0f;
     }

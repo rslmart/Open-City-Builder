@@ -37,15 +37,15 @@ bool cSC4OrdinanceLandfillGasRecovery::Simulate() {
 }
 
 std::int64_t cSC4OrdinanceLandfillGasRecovery::GetCurrentMonthlyIncome() {
-    std::uint32_t total = 0, used = 0;
-    g_host->LandfillCapacity(total, used);
-    return Income(incomeFactor_, constantIncome_, used);
+    std::uint32_t used = 0, capacity = 0;
+    g_host->LandfillUsage(used, capacity);
+    return Income(incomeFactor_, constantIncome_, capacity);
 }
 
 bool cSC4OrdinanceLandfillGasRecovery::CheckConditions() {
-    std::uint32_t total = 0, used = 0;
-    g_host->LandfillCapacity(total, used);
-    if (used == 0) return false;
+    std::uint32_t used = 0, capacity = 0;
+    g_host->LandfillUsage(used, capacity);
+    if (capacity == 0) return false;
     if (g_host->PowerPlantsOfType(3) < 1) return false;
     return cSC4OrdinanceSimple::CheckConditions();
 }
@@ -94,7 +94,7 @@ std::int64_t cSC4OrdinanceTrashPresort::GetCurrentMonthlyIncome() {
 }
 
 bool cSC4OrdinanceTrashPresort::CheckConditions() {
-    return cSC4OrdinanceSimple::CheckConditions() && 0.0f < g_host->PollutionAtLevel() * 100.0f;
+    return cSC4OrdinanceSimple::CheckConditions() && 0.0f < g_host->RecyclingCenterEffect() * 100.0f;
 }
 
 }  // namespace sc4

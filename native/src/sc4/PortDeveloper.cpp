@@ -123,8 +123,7 @@ bool cPortLot::IsGrowthTriggered(cSC4PortDeveloper* owner) {
         stage < config_->Stages().size() ? config_->Stages()[stage].capacity : 0u;
     cSC4Lot* lot = GetLot();
     if (!lot) return false;
-    const bool occupied = lot->GetState() == static_cast<std::uint8_t>(kLotStateOccupied);
-    if (occupied) return false;
+    if (lot->GetState() == static_cast<std::uint8_t>(kLotStateUnderConstruction)) return false;
     return static_cast<float>(capacity) * 0.96f <= static_cast<float>(trips);
 }
 

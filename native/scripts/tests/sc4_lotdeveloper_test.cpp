@@ -217,7 +217,7 @@ int main() {
         dev.SetGateServices(&gates);
         cSC4Lot lot(3, 2, 2, 2, 0);
         lot.SetBuildingType(0x4567);
-        lot.SetState(kLotStateOccupied, 2, 0);                         // a finished building: its populations exist
+        lot.SetState(kLotStateUnderConstruction, 2, 0);                         // the building goes up: its populations exist
         lot.SetState(kLotStateLivable, 2, 0);
         CHECK(lot.GetPopulation(0x1020) == 8);
         lotHost.messages.clear();

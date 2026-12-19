@@ -413,7 +413,7 @@ public:
         if (supply_) { supply_->Release(); supply_ = nullptr; }
     }
     // A new city: its supply grid (0x49b9e602, cells, 0x49d5bc86), when the file brought none.
-    void EnsureSupplyGrid() {
+    void EnsureSupplyGrid() override {
         if (supply_ || CityCellsX() <= 0) return;
         supply_ = new cSC4SimGrid<std::uint8_t>();
         supply_->AddRef();
@@ -500,7 +500,6 @@ bool NativeCellPowered(int x, int z) {
 std::uint8_t NativePowerSupplyAt(int x, int z) { return NativePowerSimulator() ? g_power.SupplyAt(x, z) : 2; }
 
 void NativePowerCityClosed() { g_power.CityClosed(); }
-void NativePowerCityOpened() { g_power.EnsureSupplyGrid(); }
 
 }  // namespace native
 

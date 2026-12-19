@@ -62,7 +62,22 @@ int main() {
     a->Simulate();
     CHECK(a->GetMonthlyAdjustedIncome() == 1000 * 0.5f + 50);
     sim->DoMonthlySimulation();
-    CHECK(sim->GetOrdinanceMonthlyIncome() == 100);                // pending enactment settled; not an income ordinance
+    // Windows 0x0080d9a3: the pending enactment is settled and every ordinance that is on is re-priced and charged, income flag
+    // or not (issue #26)
+    CHECK(sim->GetOrdinanceMonthlyIncome() == 100 + 550);
+    host.base = 3000;                                              // the next month follows the city
+    sim->DoMonthlySimulation();
+    CHECK(a->GetMonthlyAdjustedIncome() == 1550 && sim->GetOrdinanceMonthlyIncome() == 1550 && sim->GetOrdinanceMonthlyExpense() == 0);
+    auto* cost = Make(3, "Cost", 0, 0, -50, -0.25f, 1990);         // a running cost: 50 + 0.25 x the base a month
+    sim->AddOrdinance(cost);
+    CHECK(sim->SetOrdinanceOn(3, true));
+    sim->DoMonthlySimulation();
+    CHECK(cost->GetMonthlyAdjustedIncome() == -800 && sim->GetOrdinanceMonthlyExpense() == 800 && sim->GetOrdinanceMonthlyIncome() == 1550);
+    sim->SetOrdinanceOn(3, false);
+    sim->DoMonthlySimulation();
+    CHECK(sim->GetOrdinanceMonthlyExpense() == 0);                 // an ordinance that is off costs nothing
+    sim->RemoveOrdinance(cost);
+    cost->Release();
     a->ForceIncomeOrdinance(true);
     sim->DoMonthlySimulation();
     CHECK(sim->GetOrdinanceMonthlyIncome() == a->GetMonthlyAdjustedIncome());

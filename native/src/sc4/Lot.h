@@ -32,7 +32,7 @@ constexpr std::uint32_t kMessageLotConditionChanged = 0xe99b3d4d;
 
 // cISC4Lot::HabitationState
 enum LotState : std::uint8_t {
-    kLotStateUnbuilt = 0, kLotStateUnderConstruction = 1, kLotStateOccupied = 2, kLotStateLivable = 3,
+    kLotStateUnbuilt = 0, kLotStateEmpty = 1, kLotStateUnderConstruction = 2, kLotStateLivable = 3,   // 1 = CreateLot / ClearLot, 2 = StartConstruction
     kLotStateAbandoned = 4, kLotStateReserved = 5, kLotStateDemolishable = 6,
 };
 // cISC4Lot flag bits (+0xcd)

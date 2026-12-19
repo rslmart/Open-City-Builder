@@ -21,7 +21,7 @@ class SimHost final : public IOrdinanceSimHost {
 public:
     std::map<std::uint64_t, std::int64_t> items;
     std::map<std::uint32_t, std::int64_t> totals;
-    std::uint32_t used = 0; int plants = 0, police = 0; float pollution = 0;
+    std::uint32_t capacity = 0; int plants = 0, police = 0; float pollution = 0;
     bool BudgetLineItem(std::uint32_t d, std::uint32_t i, std::int64_t& v) override {
         auto it = items.find((std::uint64_t(d) << 32) | i);
         if (it == items.end()) return false;
@@ -32,10 +32,10 @@ public:
         if (it == totals.end()) return false;
         v = it->second; return true;
     }
-    bool LandfillCapacity(std::uint32_t& t, std::uint32_t& u) override { t = 100; u = used; return true; }
+    bool LandfillUsage(std::uint32_t& u, std::uint32_t& c) override { u = 100; c = capacity; return true; }
     int PowerPlantsOfType(int type) override { return type == 3 ? plants : 0; }
     int PoliceStationCount() override { return police; }
-    float PollutionAtLevel() override { return pollution; }
+    float RecyclingCenterEffect() override { return pollution; }
     bool gamblingMod = false;
     std::map<std::uint32_t, float> residents;
     bool GamblingIncomeFromPopulation() override { return gamblingMod; }
@@ -71,7 +71,7 @@ int main() {
 
     auto* gas = Make<cSC4OrdinanceLandfillGasRecovery>(3.0f, 5);
     CHECK(!gas->CheckConditions());                        // nothing in the landfill
-    sim.used = 10; sim.plants = 1;
+    sim.capacity = 10; sim.plants = 1;
     CHECK(gas->CheckConditions());
     gas->Simulate();
     CHECK(gas->GetMonthlyAdjustedIncome() == 35);

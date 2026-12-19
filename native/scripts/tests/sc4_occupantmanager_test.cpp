@@ -6,6 +6,7 @@
 
 #include "rz/PortMemoryStreams.h"
 #include "sc4/CellKey.h"
+#include "sc4/DBSegment.h"
 #include "sc4/OccupantManager.h"
 
 static int failures = 0;
@@ -147,22 +148,124 @@ int main() {
             }
         CHECK(total == 3 && set.table[5] != nullptr && set.table[22] != nullptr && set.table[4] != nullptr);   // 5%35, 22%35, 39%35
     }
+    {   // issue #24: the original's grid is its largest city (64 cells) between 64-cell margins (0xc0, Windows 0x004a18e0); a 512
+        // city (128 cells) keeps the layout: 256. A box reaching 8192 m on the south edge is filed once in cells 191 and 192.
+        auto* big = new cSC4OccupantManager();
+        big->AddRef();
+        CHECK(big->SetCitySize(8192, 8192) && big->Init());
+        int side = 0, sideZ = 0;
+        big->GetWorldCellCount(side, sideZ);
+        CHECK(side == 256 && sideZ == 256);
+        const auto entries = [&](int x, int z, cISC4Occupant* o) {
+            int k = 0;
+            if (auto* list = big->GetOccupantListNoClip(x, z, false))
+                for (std::uintptr_t node : *list) k += (node & ~std::uintptr_t{1}) == reinterpret_cast<std::uintptr_t>(o);
+            return k;
+        };
+        auto* edge = new Box(100, 8150, 110, 8200, 7);
+        edge->AddRef();
+        CHECK(big->InsertOccupant(edge, 0));
+        std::uint16_t box[4] = {};
+        CHECK(edge->GetOccupantManagerBBox(box) && box[1] == 191 && box[3] == 192);
+        CHECK(entries(65, 191, edge) == 1 && entries(65, 192, edge) == 1);
+        CHECK(big->RemoveOccupant(edge, false, 0) && entries(65, 191, edge) == 0 && entries(65, 192, edge) == 0);
+        edge->Release();
+        big->Release();
+        int retail = 0;
+        m->GetWorldCellCount(retail, sideZ);
+        CHECK(retail == 192);                                  // every retail size keeps the original's grid
+    }
+    {   // a 512 city saved by 0.1.0 - 0.1.4: a 192-cell grid that lists the edge occupant twice in cell 191 (its box says 191..192);
+        // loading files it again by its box, so it is released once
+        struct SaveStream final : cISC4DBSegmentIStream {
+            explicit SaveStream(const std::vector<unsigned char>& bytes) : in(bytes.data(), bytes.size()) {}
+            PortMemoryIStream in;
+            std::vector<cIGZSerializable*> objects;
+            std::size_t next = 0;
+            bool QueryInterface(std::uint32_t iid, void** out) override {
+                if (iid != kGZIID_cISC4DBSegmentIStream) return false;
+                *out = this;
+                return true;
+            }
+            std::uint32_t AddRef() override { return 1; }
+            std::uint32_t Release() override { return 1; }
+            bool Skip(std::uint32_t n) override { return in.Skip(n); }
+            bool GetSint8(std::int8_t& v) override { return in.GetSint8(v); }
+            bool GetUint8(std::uint8_t& v) override { return in.GetUint8(v); }
+            bool GetSint16(std::int16_t& v) override { return in.GetSint16(v); }
+            bool GetUint16(std::uint16_t& v) override { return in.GetUint16(v); }
+            bool GetSint32(std::int32_t& v) override { return in.GetSint32(v); }
+            bool GetUint32(std::uint32_t& v) override { return in.GetUint32(v); }
+            bool GetSint64(std::int64_t& v) override { return in.GetSint64(v); }
+            bool GetUint64(std::uint64_t& v) override { return in.GetUint64(v); }
+            bool GetFloat32(float& v) override { return in.GetFloat32(v); }
+            bool GetFloat64(double& v) override { return in.GetFloat64(v); }
+            bool GetRZCharStr(char* b, std::uint32_t n) override { return in.GetRZCharStr(b, n); }
+            bool GetGZStr(cIGZString& v) override { return in.GetGZStr(v); }
+            bool GetGZSerializable(cIGZSerializable& o) override { return in.GetGZSerializable(o); }
+            bool GetVoid(void* d, std::uint32_t n) override { return in.GetVoid(d, n); }
+            bool GetError() const override { return in.GetError(); }
+            void SetUserData(cIGZVariant*) override {}
+            cIGZVariant* GetUserData() override { return nullptr; }
+            bool Open(cISC4DBSegment*, const cGZPersistResourceKey&) override { return true; }
+            bool Close() override { return true; }
+            bool IsOpen() override { return true; }
+            cIGZPersistDBSerialRecord* GetRecord() override { return nullptr; }
+            cISC4DBSegment* GetSegment() override { return nullptr; }
+            bool ReadGZSerializable(cIGZSerializable** out, bool) override {   // the next reference, with the reader's reference
+                *out = next < objects.size() ? objects[next++] : nullptr;
+                if (*out) (*out)->AddRef();
+                return *out != nullptr;
+            }
+            bool ReadResKey(cGZPersistResourceKey&) override { return false; }
+            bool ReadVariant(cIGZVariant&) override { return false; }
+        };
+        auto* saved = new Box(100, 8150, 110, 8200, 7);
+        saved->AddRef();                                           // ours
+        const std::uint16_t old[4] = {65, 191, 65, 192};
+        saved->SetOccupantManagerBBox(old);
+        PortMemoryOStream out;
+        out.SetUint16(1);
+        out.SetFloat32(8192); out.SetFloat32(8192);
+        out.SetSint32(128); out.SetSint32(128); out.SetSint32(512); out.SetSint32(512);
+        out.SetUint32(192);
+        for (int x = 0; x < 192; ++x) {
+            out.SetUint32(192);
+            for (int z = 0; z < 192; ++z) out.SetUint32(x == 65 && z == 191 ? 2u : 0u);
+        }
+        SaveStream stream(out.bytes());
+        stream.objects = {saved, saved};
+        auto* loaded = new cSC4OccupantManager();
+        loaded->AddRef();
+        CHECK(loaded->Read(stream) && stream.next == 2);
+        CHECK(loaded->Init());
+        int side = 0, sideZ = 0;
+        loaded->GetWorldCellCount(side, sideZ);
+        const auto entries = [&](int x, int z) {
+            int k = 0;
+            if (auto* list = loaded->GetOccupantListNoClip(x, z, false))
+                for (std::uintptr_t node : *list) k += (node & ~std::uintptr_t{1}) == reinterpret_cast<std::uintptr_t>(saved);
+            return k;
+        };
+        CHECK(side == 256 && entries(65, 191) == 1 && entries(65, 192) == 1);
+        saved->SetFlag(1);                                         // in the manager (what the occupant's own record restores)
+        CHECK(loaded->RemoveOccupants(static_cast<cISC4OccupantFilter*>(nullptr), true, 0));
+        CHECK(entries(65, 191) == 0 && entries(65, 192) == 0);
+        CHECK(saved->AddRef() == 2);                               // the manager's one reference went once: ours is left
+        saved->Release();
+        saved->Release();
+        loaded->Release();
+    }
     a->Release(); b->Release();
     m->Release();
-    {   // port: the grid is the original's 192 cells up to a 512-cell city and ends with the city beyond that; the far corner
-        // of a 1024-cell city is world cell 319, past what the original's byte boxes hold
+    {   // port: a 1024-cell city (256 cells) keeps the layout too, 384; its far corner is world cell 319, past what the
+        // original's byte boxes hold
         int wx = 0, wz = 0;
-        auto* huge = new cSC4OccupantManager();
-        huge->AddRef();
-        CHECK(huge->SetCitySize(8192, 8192) && huge->Init());
-        huge->GetWorldCellCount(wx, wz);
-        CHECK(wx == 192 && wz == 192);
-        huge->Release();
         auto* giant = new cSC4OccupantManager();
         giant->AddRef();
         CHECK(giant->SetCitySize(16384, 16384) && giant->Init());
         giant->GetWorldCellCount(wx, wz);
-        CHECK(wx == 320 && wz == 320);
+        CHECK(wx == 384 && wz == 384);
         auto* corner = new Box(16370, 16370, 16380, 16380, 5);
         corner->AddRef();
         CHECK(giant->InsertOccupant(corner, 0));
@@ -176,8 +279,9 @@ int main() {
         corner->Release();
         giant->Release();
     }
-    // port (load validation): crafted records. The grid must be the one SetCitySize makes for the record's city (192 cells a
-    // side up to 512 city cells, 320 for 1024): a shorter grid would be indexed past its end by the cell lists.
+    // port (load validation): crafted records. The grid must be the one Init makes for the record's city (192 cells a side for
+    // the retail sizes, 256 for 512, 384 for 1024) or the one 0.1.0 - 0.1.4 made (192 up to 512, 320 for 1024), filed again
+    // in the city's grid; any other would be indexed past its end by the cell lists.
     {
         const auto record = [](std::int32_t cells, std::uint32_t columns, std::uint32_t rows, std::uint32_t fullColumns) {
             PortMemoryOStream out;
@@ -206,7 +310,8 @@ int main() {
         };
         int side = 0;
         CHECK(load(record(64, 192, 192, 192), side) && side == 192);      // a 256-cell city
-        CHECK(load(record(256, 320, 320, 320), side) && side == 320);     // a 1024-cell city
+        CHECK(load(record(256, 384, 384, 384), side) && side == 384);     // a 1024-cell city
+        CHECK(load(record(256, 320, 320, 320), side) && side == 384);     // a 1024-cell city saved by 0.1.0 - 0.1.4, filed again
         CHECK(!load(record(64, 192, 16, 192), side) && CityLoadRefused());    // a short column
         CHECK(!load(record(256, 192, 192, 192), side) && CityLoadRefused());  // a 1024-cell city with the 192 grid
         CHECK(!load(record(300, 364, 364, 364), side) && CityLoadRefused());  // a city larger than any

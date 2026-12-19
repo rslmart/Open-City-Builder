@@ -89,6 +89,7 @@ bool cSC4PowerSimulator::Init() {
         annualPower_.fill(0);
         state_ = 4;
     }
+    host_->EnsureSupplyGrid();   // Windows 0x006f0745
     return true;
 }
 

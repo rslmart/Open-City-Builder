@@ -590,7 +590,7 @@ void NativeDeclineReport() {
                 }
             }
         }
-    std::printf("decline: lots unbuilt %d, construction %d, occupied %d, livable %d, abandoned %d (reasons", states[0], states[1], states[2],
+    std::printf("decline: lots unbuilt %d, empty %d, construction %d, livable %d, abandoned %d (reasons", states[0], states[1], states[2],
                 states[3], states[4]);
     for (int reason = 0; reason < 8; ++reason)
         if (abandonedByReason[reason]) std::printf(" %d:%d", reason, abandonedByReason[reason]);
