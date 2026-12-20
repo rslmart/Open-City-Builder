@@ -3,6 +3,8 @@
 // automaton-facing traffic slots, the effect manager, the persistence record and the per-tick populate path. The fake
 // neighbours implement the seams declared in TrafficAutomataManager.h; the assertions mark the original behaviour kept
 // from the binary (addresses in the comments).
+#include <SDL.h>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>

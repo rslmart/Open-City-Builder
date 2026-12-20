@@ -616,8 +616,7 @@ void cSC4PollutionSimulator::ComputeWasteToEnergyListCurrentCapacity() {
         if (cSCPropertyHelp::GetPropertyValue(holder, kPollutionOccWasteToEnergyRate, rate) &&
             cSCPropertyHelp::GetPropertyValue(holder, kPollutionOccWasteToEnergy, capacity) &&
             cSCPropertyHelp::GetPropertyValue(holder, kPollutionOccWasteToEnergyUsed, used) && capacity != 0) {
-            // AddProperty, not SetPropertyValue (Mac x86_64 0x100099f89: vtable +0x60): the value goes on the plant's own list,
-            // never into the shared exemplar, also for a plant placed before its own property existed (older OCB saves)
+            // GOG 0x006e3f50: AddProperty (vslot 0x34), so the plant holds its own rating and not the shared exemplar
             holder->AddProperty(kPollutionOccWasteToEnergyProduced,
                                 static_cast<std::uint32_t>(static_cast<std::uint64_t>(used) * rate / capacity), false);
         }
@@ -1397,9 +1396,11 @@ void cSC4PollutionSimulator::DoOccupantChanged(void* occupant, bool added) {
         released.assign(first, adopted_.end());
         adopted_.erase(first, adopted_.end());
     }
+    // GOG 0x006e4680 adds each of these to the plant itself (vslot 0x28) before it sets the value, so a value the building
+    // exemplar carries is never written through
     const auto startEmpty = [&](std::uint32_t usedProperty, std::uint32_t savedProperty) {
-        cSCPropertyHelp::SetPropertyValue(holder, usedProperty, std::uint32_t{0});
-        cSCPropertyHelp::SetPropertyValue(holder, savedProperty, std::uint32_t{0});
+        holder->AddProperty(usedProperty, std::uint32_t{0}, false);
+        holder->AddProperty(savedProperty, std::uint32_t{0}, false);
     };
     if (holder->HasProperty(kPollutionOccWaterTreatment)) {
         AddOrRemoveOccupant(waterTreatment_, plant, added);
@@ -1417,10 +1418,8 @@ void cSC4PollutionSimulator::DoOccupantChanged(void* occupant, bool added) {
             startEmpty(kPollutionOccWasteToEnergyUsed, 0x28fcdbb0);
             std::uint32_t produced = 0;
             if (cSCPropertyHelp::GetPropertyValue(holder, kPollutionOccWasteToEnergyProduced, produced)) {
-                cSCPropertyHelp::SetPropertyValue(holder, kPollutionOccWasteToEnergyRate, produced);
-                // the output starts at 0 as the plant's own property (Mac x86_64 0x1000985bb): the month end's rating then
-                // lands on the plant and is saved with it, not in the exemplar the plants share
-                holder->AddProperty(kPollutionOccWasteToEnergyProduced, std::uint32_t{0}, false);
+                holder->AddProperty(kPollutionOccWasteToEnergyRate, produced, false);
+                holder->AddProperty(kPollutionOccWasteToEnergyProduced, std::uint32_t{0}, false);   // its own output, 0 until month end
             }
             monthlyWasteToEnergyCapacity_ += capacity;
         } else {

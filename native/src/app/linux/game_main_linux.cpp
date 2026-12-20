@@ -1199,12 +1199,15 @@ void Frame() {
         if (gMessages2) gMessages2->OnTick(16);   // posted and general messages (the splash timer, screen swaps)
         gLaps.Lap("posted");
         app->OnTick(16);
-        {   // the app's idle service: cGZFramework::OnIdle runs its idle list on every 4th pass of the run loop (its idle interval),
-            // so cSC4App::OnIdle (the once-a-second housekeeping and the sleep while the game is fully paused) runs every 4th frame
-            static std::uint32_t pass = 0, idlePass = 0;
-            cGZFramework* framework = cGZFramework::FrameWork();
+        // GOG's framework loop (cGZFramework::Run 0x008795bd) calls the framework's OnIdle (0x0087a812) on every pass, and that
+        // runs the idle list every GetOnIdleInterval() passes. The app's housekeeping (cSC4App::OnIdle 0x00449c70: the unload
+        // announcement, the preferences save, the resource collection, the full-pause sleep) is on the list; the other idle
+        // service, the radio, gets its idle with the audio services' tick.
+        {
+            static std::uint32_t idlePasses = 0, idleRuns = 0;
+            const cGZFramework* framework = cGZFramework::FrameWork();
             const std::uint32_t interval = framework ? static_cast<std::uint32_t>(framework->GetOnIdleInterval()) : 4u;
-            if (++pass % interval == 0) app->OnIdle(++idlePass);
+            if (++idlePasses % (interval ? interval : 1u) == 0) app->OnIdle(++idleRuns);
         }
         gLaps.Lap("app");
         native::TickAutoSave(ScriptNowMs(), (gButtons & SDL_BUTTON_LMASK) != 0);   // Play Options' Auto Save (native)
@@ -4021,8 +4024,8 @@ int main(int argc, char** argv) {
     native::StartParallelPasses();    // the worker pool behind jobs::ParallelFor (SC4_THREADS=0: none)
     platform::InstallCrashHandler();   // a crash leaves ~/.local/state/open-city-builder/crash-*.log
     std::setvbuf(stdout, nullptr, _IONBF, 0);
-    // The stub SDL clock must be live before the boot: a cRZTimer restarted while it reads 0 counts as stopped and never advances
-    // (the animation tick manager's timer did).
+    // The stub SDL clock must run before the boot: a cRZTimer restarted while it reads 0 counts as stopped and never advances (the
+    // animation tick manager's timer did).
     linuxapp::InstallStubClock();
     std::string shot;
     std::string scenario;   // --script FILE

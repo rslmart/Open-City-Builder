@@ -340,6 +340,7 @@ declare -a TESTS=(
  "date:$T/cRZDate_test.cpp $S/rz/cRZDate.cpp"
  "timer:$T/cRZTimer_test.cpp $S/rz/cRZTimer.cpp $S/platform/MacTools.cpp"
  "app_stubclock:$T/app_stubclock_test.cpp $S/app/linux/StubClock.cpp $S/rz/cRZTimer.cpp $S/platform/MacTools.cpp"
+ "sc4_stlportsort:$T/sc4_stlportsort_test.cpp"
  "hit_foundation:$T/audio_hit_test.cpp $S/audio/HitRegisters.cpp $S/audio/HitSem.cpp $S/audio/HitTrackDataBlock.cpp $S/rz/cRZString.cpp"
  "hitlist:$T/audio_hitlist_test.cpp $S/audio/HitList.cpp $S/rz/RZConvert.cpp $S/rz/cRZString.cpp"
  "hitresource:$T/audio_hitresource_test.cpp $S/audio/HitList.cpp $S/rz/RZConvert.cpp $S/rz/cRZString.cpp"

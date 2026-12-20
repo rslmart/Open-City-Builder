@@ -25,6 +25,12 @@ public:
     static cSC4LimitTimer Unlimited() { return cSC4LimitTimer(); }
 
     bool Expired() const { return !unlimited_ && platform::ClockNow() > deadline_; }
+    // The whole milliseconds left, at least 1 (GOG 0x0070e2b0: what a sliced path search may still take).
+    std::uint32_t RemainingMilliseconds() const {
+        if (unlimited_) return 0;
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline_ - platform::ClockNow()).count();
+        return left < 2 ? 1u : static_cast<std::uint32_t>(left);
+    }
 
 private:
     cSC4LimitTimer() : unlimited_(true) {}

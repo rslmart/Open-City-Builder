@@ -25,5 +25,15 @@ int main() {
     // a clock that steps back reads as no time, not as a huge interval
     cRZTimer b(cRZTimer::kMilliseconds); b.Start(); g_ticksNS -= 1'000'000ull; assert(b.GetElapsedTimeU32() == 0);
     g_ticksNS = 0;
+    // the game's installed clock is read on every query (GOG 0x00890377 reads the counter each time): a budget measured inside
+    // one call runs out without anyone refreshing the ticks
+    static std::uint64_t clockNs = 7'000'000'000ull;
+    g_clockNS = [] { return clockNs += 1'000'000ull; };   // every read is one millisecond later
+    cRZTimer live(cRZTimer::kMilliseconds);
+    live.Start();
+    std::uint32_t reads = 0;
+    while (live.GetElapsedTimeU32() < 5) ++reads;
+    assert(reads == 4 && SDL_GetTicks() == 7'007);
+    g_clockNS = nullptr;
     std::puts("cRZTimer ok");
 }

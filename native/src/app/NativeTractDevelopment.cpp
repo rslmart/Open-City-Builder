@@ -40,6 +40,7 @@
 #include "sc4/cSC4City.h"
 #include "sc4/cSTETerrain.h"
 #include "sc4/cSC4ZoneManager.h"
+#include "sc4/TrafficNetworkMap.h"
 
 namespace native {
 namespace {
@@ -246,15 +247,20 @@ struct ZoneManagerApi final : ITractZoneManagerApi {
     }
 } g_zoneManager;
 
-// City vslot 0x140 GetTrafficNetwork -> vslot 0x50: the cell's network types come from its network occupant.
+// FindNetworks (GOG 0x00705040): spCity vslot 0xa0, the traffic network map, then its vslot 0x20 FindNetworkOccupant(x, z, mask,
+// true) (0x004b0b20): the cell's first network piece of a type in the mask, then the unusable roads kept for the cell; its
+// types are that piece's (occupant vslot 0x58 IsOfType).
 struct NetworkCell final : ITractNetworkCellApi {
-    std::uint32_t types = 0;
-    bool HasNetworkType(int type) const override { return (types >> type) & 1; }
+    sc4::ITrafficNetworkMapOccupant* occupant = nullptr;
+    bool HasNetworkType(int type) const override { return occupant->IsOfType(static_cast<std::uint32_t>(type)); }
 } g_networkCell;
 struct NetworkManagerApi final : ITractNetworkManagerApi {
-    ITractNetworkCellApi* GetNetworkAt(int x, int z, std::uint32_t typeMask, int) override {
-        g_networkCell.types = NativeNetworkTypesAt(x, z);
-        return (g_networkCell.types & typeMask) ? &g_networkCell : nullptr;
+    ITractNetworkCellApi* GetNetworkAt(int x, int z, std::uint32_t typeMask, int unusable) override {
+        cSC4City* city = HostCity();
+        cIGZUnknown* object = city ? city->GetComponent(sc4::CityComponent::TrafficNetwork) : nullptr;
+        auto* map = object ? dynamic_cast<sc4::cSC4TrafficNetworkMap*>(object) : nullptr;
+        g_networkCell.occupant = map ? map->FindNetworkOccupant(x, z, typeMask, unusable != 0) : nullptr;
+        return g_networkCell.occupant ? &g_networkCell : nullptr;
     }
 } g_networkManager;
 

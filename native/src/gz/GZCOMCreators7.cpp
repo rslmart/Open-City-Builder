@@ -42,7 +42,7 @@ void* GZCOM_CreatecSC4TrafficSimulator() {
 }
 void* GZCOM_CreatecSC4PollutionSimulator() {
     auto* simulator = new sc4::cSC4PollutionSimulator(GetSimHosts().pollution);
-    simulator->SetServices(GetSimHosts().pollutionServices);   // the lots and budget items its monthly plant passes reach
+    simulator->SetServices(GetSimHosts().pollutionServices);   // GOG reaches spLotManager / spBudgetSim directly (0x006e3d00, 0x006e4100)
     return static_cast<void*>(simulator);
 }
 void* GZCOM_CreatecSC4PoliceSimulator() { return static_cast<void*>(new sc4::cSC4PoliceSimulator(GetSimHosts().police)); }

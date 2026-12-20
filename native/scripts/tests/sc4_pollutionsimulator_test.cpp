@@ -429,6 +429,48 @@ int main() {
             h2.footprint.occupant = &building;
             h2.footprint.holder = &buildingProps;
         }
+        // a waste-to-energy plant gets its own output (0 until month end) and its own month-end rating; the building exemplar
+        // it inherits from keeps the nominal value (GOG 0x006e4680, 0x006e3f50: AddProperty looks only at the plant's own list)
+        {
+            struct Inheriting final : cSCPropertyHolder {
+                const cSCPropertyHolder* parent = nullptr;
+                bool HasProperty(std::uint32_t id) const override { return cSCPropertyHolder::HasProperty(id) || parent->HasProperty(id); }
+                cISCProperty* GetProperty(std::uint32_t id) const override {
+                    cISCProperty* own = cSCPropertyHolder::GetProperty(id);
+                    return own ? own : parent->GetProperty(id);
+                }
+                using cSCPropertyHolder::GetProperty;
+            };
+            cSCPropertyHolder exemplarProps;
+            cSCPropertyHelp::SetPropertyValue(&exemplarProps, kPollutionOccWasteToEnergy, std::uint32_t{50000});
+            cSCPropertyHelp::SetPropertyValue(&exemplarProps, kPollutionOccWasteToEnergyProduced, std::uint32_t{5000});
+            Inheriting plantProps;
+            plantProps.parent = &exemplarProps;
+            struct Plant final : IPollutionOccupant {
+                cISCPropertyHolder* props = nullptr;
+                cISCPropertyHolder* PropertyHolder() override { return props; }
+                void Position(float p[3]) override { p[0] = p[1] = p[2] = 0; }
+                cIGZUnknown* Object() override { return nullptr; }
+            } plant;
+            plant.props = &plantProps;
+            h2.footprint.occupant = &plant;
+            h2.footprint.holder = &plantProps;
+            fresh->DoOccupantChanged(&token, true);
+            std::uint32_t value = 99;
+            CHECK(plantProps.cSCPropertyHolder::HasProperty(kPollutionOccWasteToEnergyProduced));
+            CHECK(cSCPropertyHelp::GetPropertyValue(&plantProps, kPollutionOccWasteToEnergyProduced, value) && value == 0);
+            CHECK(cSCPropertyHelp::GetPropertyValue(&plantProps, kPollutionOccWasteToEnergyRate, value) && value == 5000);
+            CHECK(cSCPropertyHelp::GetPropertyValue(&exemplarProps, kPollutionOccWasteToEnergyProduced, value) && value == 5000);
+            CHECK(!exemplarProps.HasProperty(kPollutionOccWasteToEnergyRate));
+            // 20,140 units converted: 20140 * 5000 / 50000 = 2014 on the plant, the exemplar still says 5000
+            plantProps.AddProperty(kPollutionOccWasteToEnergyUsed, std::uint32_t{20140}, false);
+            fresh->ComputeWasteToEnergyListCurrentCapacity();
+            CHECK(cSCPropertyHelp::GetPropertyValue(&plantProps, kPollutionOccWasteToEnergyProduced, value) && value == 2014);
+            CHECK(cSCPropertyHelp::GetPropertyValue(&exemplarProps, kPollutionOccWasteToEnergyProduced, value) && value == 5000);
+            fresh->DoOccupantChanged(&token, false);
+            h2.footprint.occupant = &building;
+            h2.footprint.holder = &buildingProps;
+        }
         h2.footprintOk = false;
         void* raw = nullptr;
         CHECK(fresh->QueryInterface(kGZIID_cISC4PropRequester, &raw) && raw == static_cast<cISC4PropRequester*>(fresh));

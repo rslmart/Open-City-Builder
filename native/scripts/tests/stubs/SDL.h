@@ -3,17 +3,16 @@
 #pragma once
 #include <cstdint>
 
-// The clock: the native game installs its live clock as g_ticksSource (nanoseconds, never 0), read on every call as SDL's is;
-// tests leave it unset and set g_ticks (milliseconds) or g_ticksNS (nanoseconds, for the timers that need finer steps than a
-// millisecond: cRZTimer). A test that only sets g_ticks gets its milliseconds.
-inline std::uint64_t (*g_ticksSource)() = nullptr;
+// The clock: the game installs g_clockNS (StubClock.cpp, read on every call, as the original's timers read the counter on every
+// query); tests leave it unset and set g_ticks / g_ticksNS by hand. A test that only sets g_ticks gets its milliseconds.
+inline std::uint64_t (*g_clockNS)() = nullptr;
 inline std::uint32_t g_ticks = 0;
 inline std::uint64_t g_ticksNS = 0;
-inline std::uint32_t SDL_GetTicks() { return g_ticksSource ? std::uint32_t(g_ticksSource() / 1'000'000ull) : g_ticks; }
 inline std::uint64_t SDL_GetTicksNS() {
-    if (g_ticksSource) return g_ticksSource();
+    if (g_clockNS) return g_clockNS();
     return g_ticksNS ? g_ticksNS : std::uint64_t(g_ticks) * 1'000'000ull;
 }
+inline std::uint32_t SDL_GetTicks() { return g_clockNS ? static_cast<std::uint32_t>(g_clockNS() / 1'000'000ull) : g_ticks; }
 inline std::uint64_t SDL_GetPerformanceCounter() { return 12345; }
 inline std::uint64_t SDL_GetPerformanceFrequency() { return 1'000'000'000ull; }
 

@@ -1,9 +1,9 @@
 #include "sc4/DemandSimulator.h"
+#include "sc4/StlportSort.h"
 
 #include <cstdio>
 #include <cstdlib>
 
-#include "sc4/ClassicSort.h"
 #include "sc4/DBSegment.h"
 
 #include <algorithm>
@@ -1141,9 +1141,9 @@ void cSC4DemandSimulator::ExportDemand() {
             const float tax = city->GetTaxRate(developerType);
             taxRates[city] = tax * 3.0f;
         }
-        // The original sorts this one vector in place for every developer (0x100229112-0x100229122), so each sort
-        // starts from the order the previous developer's sort left; a fresh copy would break ties differently.
-        sc4::ClassicSort(cities.begin(), cities.end(), [&taxRates](IDemandRegionCity* a, IDemandRegionCity* b) {
+        // GOG 0x006a8ff0 sorts the one list in place for each developer (STLport's sort, 0x006a8f40), so each sort starts
+        // from the order the one before left
+        StlportSort(cities.begin(), cities.end(), [&taxRates](IDemandRegionCity* a, IDemandRegionCity* b) {
             return taxRates[a] < taxRates[b];
         });
 

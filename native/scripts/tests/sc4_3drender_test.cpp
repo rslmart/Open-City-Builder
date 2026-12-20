@@ -1583,6 +1583,37 @@ int main() {
         CHECK(SortsLikeOriginal(fewDistinct, false));
     }
 
+    // ---- the draw lists' sort (GOG 0x007c3950 / 0x007c3a10): the order, and the order of equal keys --------------
+    {
+        auto model = [](std::uintptr_t id) { return reinterpret_cast<s3d::cIS3DModelInstance*>(id); };
+        // worked by hand from the original's loop: the middle element is the pivot, later elements that sort before it
+        // are swapped down; equal keys end up C, B, A here where a stable sort would give C, A, B
+        cSC4ModelSortElement front[3] = {{model(1), 5}, {model(2), 5}, {model(3), 7}};
+        SortModelList(front, 3, true);
+        CHECK(front[0].model == model(3) && front[1].model == model(2) && front[2].model == model(1));
+        cSC4ModelSortElement back[3] = {{model(1), 5}, {model(2), 5}, {model(3), 3}};
+        SortModelList(back, 3, false);
+        CHECK(back[0].model == model(3) && back[1].model == model(2) && back[2].model == model(1));
+        // longer lists come out in order both ways, with every element kept
+        std::vector<cSC4ModelSortElement> list;
+        std::uint32_t seed = 12345;
+        for (int i = 0; i < 5000; ++i) {
+            seed = seed * 1103515245u + 12345u;
+            list.push_back({model(static_cast<std::uintptr_t>(i + 1)), (seed >> 16) % 64});
+        }
+        for (const bool frontToBack : {true, false}) {
+            std::vector<cSC4ModelSortElement> sorted = list;
+            SortModelList(sorted.data(), static_cast<int>(sorted.size()), frontToBack);
+            bool ordered = true;
+            for (std::size_t i = 1; i < sorted.size(); ++i)
+                if (frontToBack ? sorted[i - 1].key < sorted[i].key : sorted[i].key < sorted[i - 1].key) ordered = false;
+            CHECK(ordered);
+            std::uintptr_t sum = 0;
+            for (const cSC4ModelSortElement& e : sorted) sum += reinterpret_cast<std::uintptr_t>(e.model);
+            CHECK(sum == 5000u * 5001u / 2u);
+        }
+    }
+
     (void)driver;
     if (failures == 0) std::printf("sc4_3drender: all checks passed\n");
     return failures == 0 ? 0 : 1;

@@ -5,6 +5,7 @@
 // slot). The grids (cSC4SimGrid<T>), the response curves, the property bag and the lot are used directly:
 // all of them are recovered. The comments name the original vtable slot of every external call.
 
+#include "sc4/StlportSort.h"
 #include "sc4/GrowthDeveloper.h"
 #include "platform/LiveCount.h"
 
@@ -17,7 +18,6 @@
 #include <utility>
 
 #include "rz/cRZRandom.h"
-#include "sc4/ClassicSort.h"
 #include "sc4/ProtectionSimulator.h"   // AddRadiusEffect
 #include "sc4/SimGridOps.h"            // ProcessTwoGridsWithCallback / AddCurveToShort
 
@@ -1097,7 +1097,7 @@ void cSC4GrowthDeveloper::DoIdle(std::uint32_t budgetMilliseconds) {
         }
         const auto& desirability = desirabilityWorkMap_->GetGridData();
         g_desirabilityMap = &desirability;
-        sc4::ClassicSort(growthList_.begin(), growthList_.end(), CompareByDesirability);
+        StlportSort(growthList_.begin(), growthList_.end(), CompareByDesirability);   // GOG 0x006b5ec0: STLport's order of ties
         declineList_.clear();
         for (auto it = growthList_.end(); it != growthList_.begin();) {
             --it;
@@ -1107,7 +1107,7 @@ void cSC4GrowthDeveloper::DoIdle(std::uint32_t budgetMilliseconds) {
         }
         if (static_cast<std::uint32_t>(purpose_ - 5) < 4) {
             g_compareSeedMask = g_host->RandomUint32Raw();
-            sc4::ClassicSort(declineList_.begin(), declineList_.end(), CompareByRandom);
+            StlportSort(declineList_.begin(), declineList_.end(), CompareByRandom);
         }
         PruneGrowthList();
 

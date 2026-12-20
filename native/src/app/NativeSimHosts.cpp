@@ -353,11 +353,11 @@ public:
         auto* budget = Component<cSC4BudgetSimulator>(CityComponent::BudgetSimulator, kGZCLSID_cSC4BudgetSimulator);
         BudgetItem item;
         if (!budget || !holder || !budget->GetBudgetItemForPurpose(holder, 0xca58edc7, item)) return;
-        if (item.lineItemId == 10) {
+        if (item.lineItemId == 10) {   // GOG 0x006e4680: the booking and the cost property only for line 10
             if (added) budget->AddBudgetItemToBudget(holder, static_cast<int>(item.purpose));
             else budget->RemoveBudgetItemFromBudget(holder, static_cast<int>(item.purpose));
+            cSCPropertyHelp::SetPropertyValue(holder, 0x2a58d350, item.cost);
         }
-        cSCPropertyHelp::SetPropertyValue(holder, 0x2a58d350, item.cost);
     }
     bool OccupantFootprint(void* raw, PollutionOccupantFootprint& out) override {
         auto* occupant = static_cast<cISC4Occupant*>(raw);
@@ -398,55 +398,51 @@ private:
 
 PollutionHost g_pollution;
 
-// The city services cSC4PollutionSimulator's monthly plant passes reach through globals (AgeOccupantList @ 0x100099c88,
-// CalcMaintenanceCosts @ 0x10009a1fe).
+// The city objects the plant passes reach, as GOG reaches them through its globals. AgeOccupantList (0x006e3d00): the plant's
+// position to a cell (spCity vslot 0x17c), the lot there (spLotManager vslot 0x18, GetLot(x, z, false)), its SetCondition
+// (lot vslot 0x90). CalcMaintenanceCosts (0x006e4100): the budget simulator's GetBudgetItemForPurpose (vslot 0xcc),
+// GetLineItemFromBudgetItem (0xe4) and its AddToFullExpenses (line vslot 0x34), then ChangeBudgetItemCost (0xd4).
 class PollutionServices final : public IPollutionServices {
 public:
-    // SL::spCity vslot 0x2f8 PositionToCell(x, z) -> SL::spLotManager vslot 0x28 GetLot(cellX, cellZ, false) (0x100099e7a, 0x100099e95)
     IPollutionLot* LotAtPosition(const float xyz[3]) override {
         cSC4City* city = HostCity();
-        auto* lots = Component<cSC4ZoneDeveloper>(CityComponent::ZoneDeveloper, cSC4ZoneDeveloper::kZoneDeveloperClassId);
-        if (!city || !lots) return nullptr;
-        int x = 0, z = 0;
+        if (!city) return nullptr;
+        std::int32_t x = 0, z = 0;
         city->PositionToCell(xyz[0], xyz[2], x, z);
-        lot_.lot = lots->GetLot(x, z, false);
+        lot_.lot = native::NativeLotAtCell(x, z, false);
         return lot_.lot ? &lot_ : nullptr;
     }
-    // SL::spBudgetSim vslot 0x198 GetBudgetItemForPurpose (0x10009a27c)
     bool FindBudgetLineItem(cISCPropertyHolder* holder, std::uint32_t id, PollutionBudgetRecord& record) override {
         cSC4BudgetSimulator* budget = Budget();
         BudgetItem item;
         if (!budget || !holder || !budget->GetBudgetItemForPurpose(holder, id, item)) return false;
-        std::memcpy(record.opaque, &item, sizeof record.opaque);   // the item's +0x00..+0x10 (department and line item ids)
+        item_ = item;
         record.cost = item.cost;
         record.id = static_cast<std::int32_t>(item.purpose);
         return true;
     }
-    // SL::spBudgetSim vslot 0x1c8 GetLineItemFromBudgetItem (0x10009a29b)
-    IPollutionDepartment* DepartmentFor(const PollutionBudgetRecord& record) override {
+    IPollutionDepartment* DepartmentFor(const PollutionBudgetRecord&) override {
         cSC4BudgetSimulator* budget = Budget();
-        BudgetItem item;
-        std::memcpy(&item, record.opaque, sizeof record.opaque);
-        line_.line = budget ? budget->GetLineItemFromBudgetItem(item) : nullptr;
+        line_.line = budget ? budget->GetLineItemFromBudgetItem(item_) : nullptr;
         return line_.line ? &line_ : nullptr;
     }
-    // SL::spBudgetSim vslot 0x1a8 ChangeBudgetItemCost (0x10009a2c8)
     void SetBudgetLineItem(cISCPropertyHolder* holder, std::int32_t id, std::int64_t cost) override {
         if (cSC4BudgetSimulator* budget = Budget()) budget->ChangeBudgetItemCost(holder, static_cast<std::uint32_t>(id), cost);
     }
 
 private:
-    struct Lot final : IPollutionLot {
+    static cSC4BudgetSimulator* Budget() {
+        return Component<cSC4BudgetSimulator>(CityComponent::BudgetSimulator, kGZCLSID_cSC4BudgetSimulator);
+    }
+    struct LotView final : IPollutionLot {
         cSC4Lot* lot = nullptr;
-        void SetState(std::uint32_t condition) override { lot->SetCondition(condition); }   // lot vslot 0x120 SetCondition (0x100099ec3)
-    };
-    struct Line final : IPollutionDepartment {
+        void SetState(std::uint32_t state) override { lot->SetCondition(state); }
+    } lot_;
+    struct LineView final : IPollutionDepartment {
         cSC4LineItem* line = nullptr;
-        void AddCost(std::int64_t delta) override { line->AddToFullExpenses(delta); }      // line item vslot 0x68 AddToFullExpenses (0x10009a2b4)
-    };
-    static cSC4BudgetSimulator* Budget() { return Component<cSC4BudgetSimulator>(CityComponent::BudgetSimulator, kGZCLSID_cSC4BudgetSimulator); }
-    Lot lot_;
-    Line line_;
+        void AddCost(std::int64_t delta) override { line->AddToFullExpenses(delta); }
+    } line_;
+    BudgetItem item_;   // the item FindBudgetLineItem found: DepartmentFor's line item is that item's
 };
 
 PollutionServices g_pollutionServices;

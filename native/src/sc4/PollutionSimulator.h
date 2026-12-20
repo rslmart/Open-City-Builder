@@ -172,8 +172,8 @@ public:
     // Init (spec pollution.md 3.6): a city without the sanitation department gets it (0x6a42a8f5 in group 0x4a357eaf, named
     // 0xca4938f8, funding cap 1.2) with its line items 10 / 20 / 30 (not locally funded).
     virtual void EnsureSanitationDepartment() {}
-    // DoOccupantChanged's budget step (i386 0x0006ad02 tail, spec 4.2.4): the building's budget item for purpose 0xca58edc7; on
-    // line 10 it is added to (removed from) the budget; any line stores its cost in the int64 property 0x2a58d350.
+    // DoOccupantChanged's budget step (GOG 0x006e4680 tail, spec 4.2.4): the building's budget item for purpose 0xca58edc7; on
+    // line 10 it is added to (removed from) the budget and its cost stored in the int64 property 0x2a58d350 (other lines: neither).
     virtual void BookSanitationBuilding(cISCPropertyHolder* holder, bool added) { (void)holder; (void)added; }
     virtual bool OccupantFootprint(void* occupant, PollutionOccupantFootprint& out) = 0;    // false: not a city occupant
     // A city record's plant reference as the lists keep it (Windows 0x005db3c0 reads each list's cISC4Occupant references

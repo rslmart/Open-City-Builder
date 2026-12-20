@@ -9,6 +9,7 @@
 // BuildFarm and UpdatePopulation are recovered (Mac i386 0x000e713c..0x000eac52; OpenSC4 tract-developer.md 4.9.2-4.18).
 
 #include "platform/SimClock.h"
+#include "sc4/StlportSort.h"
 #include "sc4/TractDeveloper.h"
 #include "platform/Unwired.h"
 
@@ -19,7 +20,6 @@
 #include <unordered_set>
 
 #include "sc4/BuildingZoneFit.h"
-#include "sc4/ClassicSort.h"
 #include "sc4/GrowthDeveloper.h"
 #include "sc4/LotConfiguration.h"
 #include "sc4/LotConfigurationManager.h"
@@ -935,7 +935,7 @@ int cSC4TractDeveloper::Grow(const GrowthProfile& profile, std::list<int>& outco
                 RecordBuildAttempt();
             } else {
                 ScoreCandidateLots();
-                sc4::ClassicSort(candidates_.begin(), candidates_.end(), CompareCandidateLots);
+                StlportSort(candidates_.begin(), candidates_.end(), CompareCandidateLots);   // GOG 0x0070d130: STLport's order of ties
                 for (CandidateLot* candidate : candidates_) {
                     const int result = developer->GetPurpose() == 5 ? BuildFarm(candidate) : Build(candidate);
                     outcome = result;
@@ -1617,7 +1617,7 @@ int cSC4TractDeveloper::TakeOverAbandoned() {
     if (!candidates_.empty()) {
         if (static_cast<int>(static_cast<float>(maximumBuilds - built) * declineFactor_) < total) {
             ScoreCandidateLots();
-            sc4::ClassicSort(candidates_.begin(), candidates_.end(), CompareCandidateLots);   // SortCandidateLots
+            StlportSort(candidates_.begin(), candidates_.end(), CompareCandidateLots);   // SortCandidateLots
             int reoccupied = 0;
             for (CandidateLot* candidate : candidates_) {
                 cSC4Lot* lot = candidate->lot;

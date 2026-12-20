@@ -22,20 +22,16 @@ static double GameNowMs() {
     return std::chrono::duration<double, std::milli>(platform::ClockNow().time_since_epoch()).count();
 }
 
-// SDL_GetTicks / SDL_GetTicksNS for the stub SDL clock: the game's clock as time since start-up in nanoseconds, never 0 (a
-// cRZTimer started at tick 0 counts as stopped), read live on every call as SDL's is, so a limit timer sees the time spent
-// inside the call that measures it (the crime layer's 5 ms, the ambience sweep's 1 ms, the message pump's 4 ms).
-static std::uint64_t GameNowNs() {
-    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(platform::ClockNow().time_since_epoch()).count());
+// SDL_GetTicks / SDL_GetTicksNS for the stub SDL clock: the game's clock since start-up, read on every call (GOG's cRZTimer,
+// 0x00890377, reads the performance counter on every query, so a budget measured inside one call runs out), never 0 (a
+// cRZTimer started at tick 0 counts as stopped). Under SC4_FIXEDSTEP every read on the main thread moves the counted clock on.
+static std::uint64_t GameClockNs() {
+    static const auto start = platform::ClockNow();
+    const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(platform::ClockNow() - start).count();
+    return 1'000'000ull + static_cast<std::uint64_t>(ns < 0 ? 0 : ns);
 }
-static std::uint64_t StubTicksNS() {
-    static const std::uint64_t start = GameNowNs();
-    return 1'000'000ull + (GameNowNs() - start);
-}
-void InstallStubClock() {
-    StubTicksNS();   // start-up is now
-    g_ticksSource = StubTicksNS;
-}
+
+void InstallStubClock() { g_clockNS = &GameClockNs; }
 
 std::uint32_t GameTicks() { return SDL_GetTicks(); }
 
