@@ -450,6 +450,37 @@ int main() {
         source.Shutdown();
     }
 
+    // ---- a city load: the live camera takes the saved camera's state before its Init (as the original Inits the camera it
+    // read), so only general view changes (0xa6b79620) go out, none of the zoom / rotation / target messages ----
+    {
+        cSC4CameraControl source;
+        CHECK(source.Init({10, 0, 20}, new s3d::cS3DCamera()));
+        CHECK(source.SetZoomAndRotation(2, 1));
+        CHECK(source.SetViewTargetPosition({700, 0, 900}));
+        PortMemoryOStream out;
+        CHECK(source.Write(out));
+        PortMemoryIStream in(out.bytes().data(), out.bytes().size());
+        cSC4CameraControl saved;
+        CHECK(saved.Read(in));
+        host.server.sent.clear();
+        cSC4CameraControl live;
+        live.AdoptLoadedState(saved);
+        CHECK(live.LoadedFromStream() && host.server.sent.empty());
+        CHECK(live.Init({512, 0, 512}, new s3d::cS3DCamera()));   // the saved target stays
+        live.SetCitySize(4096.0f, 4096.0f);
+        live.SendViewChangeMessage();                             // FinishCityRenderStack's one message
+        CHECK(live.Zoom() == 2 && live.Rotation() == 1 && live.ViewTarget().x == 700 && live.ViewTarget().z == 900);
+        CHECK(host.server.sent.size() == 2);
+        for (const Sent& s : host.server.sent) CHECK(s.type == kMsgCameraViewChanged && s.zoom == 2 && s.rot == 1);
+        live.AdoptLoadedState(source);                            // once initialised: ignored
+        CHECK(live.Zoom() == 2 && live.ViewTarget().x == 700);
+        cSC4CameraControl fresh;                                  // a camera that was not read: nothing to adopt
+        fresh.AdoptLoadedState(fresh);
+        CHECK(!fresh.LoadedFromStream());
+        live.Shutdown();
+        source.Shutdown();
+    }
+
     // ---- attaching a camera: releases the old one, sets the viewport and repositions ----
     {
         const int before = host.updates;

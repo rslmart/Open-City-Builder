@@ -362,39 +362,24 @@ bool CityRendererChangeModel(s3d::cIS3DModelInstance* model, int change) { retur
 
 // The saved camera. cSC4View3DWin::DoLoad (i386 0x0052272c) reads the view record when the city was read (0x26c63341): the camera
 // control, the 3D render, the model maker and the simulator references, and the global effect triggers. The original reads the
-// references into its view's pointers; the native view built its renderer, camera and model maker for the window before the
-// load, so the saved camera's target, zoom and rotation go to the live camera (the city opens where it was saved; a camera
-// that does not exist yet gets them when it is set up), and the saved renderer / model maker objects (viewport, frustum and
-// zoom state the view's set-up rewrites anyway) are dropped. The simulator reference is the city's own simulator.
+// references into its view's pointers and Inits that camera in DoPreCityInit. Here the city's camera is made then
+// (PrepareCityRenderStack, after this load: the screen made before it has no renderer yet) and takes the saved camera's state
+// before its Init, so the city opens where it was saved without any zoom / rotation / target message. The saved renderer /
+// model maker objects (viewport, frustum and zoom state the view's set-up rewrites anyway) are dropped. The simulator
+// reference is the city's own simulator.
 namespace {
-struct SavedView {
-    bool pending = false;
-    cS3DVector3 target{};
-    int zoom = 0, rotation = 0;
-} g_savedView;
-
-void ApplySavedView() {
-    if (!g_savedView.pending) return;
-    sc4::cSC4CameraControl* camera = g_cityRender ? g_cityRender->GetCameraControl() : nullptr;
-    if (!camera) return;
-    g_savedView.pending = false;
-    if (std::getenv("SC4_ZOOM") || std::getenv("SC4_FOCUS")) return;   // the dev switches win
-    camera->SetZoomAndRotation(g_savedView.zoom, g_savedView.rotation);
-    camera->SetViewTargetPosition(g_savedView.target);
-    camera->SendViewChangeMessage();
-    if (std::getenv("SC4_DEBUG"))
-        std::fprintf(stderr, "view state: camera target %.0f,%.0f zoom %d rotation %d\n", g_savedView.target.x, g_savedView.target.z,
-                     g_savedView.zoom, g_savedView.rotation);
+// The camera of the save (Read by the view's DoLoad, one reference), until the city's camera is made (PrepareCityRenderStack).
+sc4::cSC4CameraControl* g_savedCamera = nullptr;
+void DropSavedCamera() {
+    if (g_savedCamera) static_cast<cIGZSerializable*>(g_savedCamera)->Release();
+    g_savedCamera = nullptr;
 }
-
 }  // namespace
 
 void ViewObjectsLoaded(void* camera, void* render, void* modelMaker, void* simulator) {
     if (camera) {
-        auto* saved = static_cast<sc4::cSC4CameraControl*>(static_cast<cIGZSerializable*>(camera));
-        g_savedView = SavedView{true, saved->ViewTarget(), saved->Zoom(), saved->Rotation()};
-        static_cast<cIGZSerializable*>(camera)->Release();
-        ApplySavedView();
+        DropSavedCamera();
+        g_savedCamera = static_cast<sc4::cSC4CameraControl*>(static_cast<cIGZSerializable*>(camera));   // keeps the reference
     }
     if (render) static_cast<cISC43DRender*>(render)->Release();
     if (modelMaker) static_cast<cIGZSerializable*>(modelMaker)->Release();
@@ -459,6 +444,7 @@ sc4::cSTETerrain* CityTerrainOf(cISC4City* cityInterface) {
 void SetCityRenderTarget(sc4::cSC4View3DWin& view, gd::cIGZGDriver* driver, gz::cIGZDrawContext* screen, int width, int height) {
     g_target = CityRenderTarget{&view, driver, screen, width, height, nullptr, false};
     g_cityRender = nullptr;
+    DropSavedCamera();             // a camera read for a city that never started; this screen's load reads its own next
     native::DetachTerrainView();   // the previous city's, if its screen did not shut its renderer down
     native::SetCityView3DWin(&view);
     // AddGUI (DoPreCityInit, before the city starts) builds the budget panel inside this view: the previous city's view is gone
@@ -486,6 +472,11 @@ bool PrepareCityRenderStack(cISC4City* cityInterface) {
     auto* control = new sc4::cSC4CameraControl();
     control->AddRef();
     control->SetViewportSize(g_target.width, g_target.height);
+    // The original's view Inits the camera it read from the save (its target, zoom and rotation; Init copies them to the sent
+    // pair) and sends nothing else for it: the city opens where it was saved, and the renderer's Init below takes that zoom and
+    // rotation from the view utilities. The dev switches SC4_ZOOM / SC4_FOCUS win over the save (FinishCityRenderStack).
+    if (g_savedCamera && !std::getenv("SC4_ZOOM") && !std::getenv("SC4_FOCUS")) control->AdoptLoadedState(*g_savedCamera);
+    DropSavedCamera();
     control->Init(cS3DVector3{512.0f, 0.0f, 512.0f}, camera);
     g_target.control = control;
     // The renderer host is one for every renderer and the region screen installs its own while it is up: the city's goes back in
@@ -581,14 +572,17 @@ bool FinishCityRenderStack(cISC4City* cityInterface) {
         if (render->GetViewUtilities()) render->GetViewUtilities()->SetCitySize(sizeX, sizeZ);
         control->SetDistance(std::max(8192.0f, std::max(sizeX, sizeZ)));   // the original's 8192 up to 512 cells (CameraControl.h)
         control->SetCitySize(sizeX, sizeZ);
-        control->SetZoomAndRotation(std::getenv("SC4_ZOOM") ? std::atoi(std::getenv("SC4_ZOOM")) : 0, 0);
-        float focusX = sizeX * 0.5f, focusZ = sizeZ * 0.5f;
-        if (const char* focus = std::getenv("SC4_FOCUS")) std::sscanf(focus, "%f,%f", &focusX, &focusZ);   // dev: look at a world x,z
-        control->SetViewTargetPosition(cS3DVector3{focusX, terrain->GetAltitude(focusX, focusZ), focusZ});
-        control->SendViewChangeMessage();
-        native::AttachTerrainView(*render, *terrain, driver);
+        if (!control->LoadedFromStream()) {   // a new city (or a dev switch) looks at the middle; a loaded one kept its saved view
+            control->SetZoomAndRotation(std::getenv("SC4_ZOOM") ? std::atoi(std::getenv("SC4_ZOOM")) : 0, 0);
+            float focusX = sizeX * 0.5f, focusZ = sizeZ * 0.5f;
+            if (const char* focus = std::getenv("SC4_FOCUS")) std::sscanf(focus, "%f,%f", &focusX, &focusZ);   // dev: look at a world x,z
+            control->SetViewTargetPosition(cS3DVector3{focusX, terrain->GetAltitude(focusX, focusZ), focusZ});
+        }
     }
-    ApplySavedView();   // a saved camera read before the view existed
+    // ONE view-change message (0xa6b79620), as the original's DoPostCityInit sends (Mac 0x10078683e). A second zoom notification
+    // before "effects active" made the effects manager see the level of detail unchanged, so the weather clouds were never built.
+    control->SendViewChangeMessage();
+    if (terrain) native::AttachTerrainView(*render, *terrain, driver);
     // The static view (terrain, buildings) is kept in the driver's backing store while the zoom is under render property
     // kBackingStoreMaxZoomAll and only the moving things are drawn each frame, as the renderer decides on every zoom
     // change; this sets it for the zoom the city opened at.

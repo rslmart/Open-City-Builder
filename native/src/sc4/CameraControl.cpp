@@ -88,6 +88,16 @@ bool cSC4CameraControl::Init(const cS3DVector3& target, s3d::cS3DCamera* camera)
     return true;
 }
 
+void cSC4CameraControl::AdoptLoadedState(const cSC4CameraControl& saved) {
+    if (initialised_ || !saved.loadedFromStream_) return;
+    loadedFromStream_ = true;
+    target_ = saved.target_;
+    prev_ = saved.prev_;
+    zoom_ = saved.zoom_;
+    rotation_ = saved.rotation_;
+    sent_ = saved.sent_;
+}
+
 void cSC4CameraControl::AttachToCamera(s3d::cS3DCamera* camera) {
     if (camera_ == camera) return;
     if (camera) camera->AddRef();

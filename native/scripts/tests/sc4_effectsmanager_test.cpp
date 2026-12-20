@@ -1524,7 +1524,91 @@ void TestRenderPropertiesChanged() {
     SetEffectsManagerHost(nullptr);
 }
 
+// The weather clouds at a city load: Init makes and starts "atmospheric_effects" while the level of detail is still -1 (no
+// components), the camera's first view change sets level 1, then "effects active" (0xab96b05f) builds the LOD 1-3 records under
+// the started parent (the original ends up started with its components). An effects Update in between finds the empty effect
+// finished (CheckIfStopped) and stops it; the records built later are not started, as their parent is not. A second zoom
+// notification before "effects active" (the port's load once set the saved camera with SetZoomAndRotation, 0xa6b79602, before
+// the view change 0xa6b79620) leaves the previous level equal to the current one, so nothing is built and the first frame stops
+// the empty effect: the load sends the one view change, as the original's DoPostCityInit.
+void TestAtmosphericEffectAtCityLoad() {
+    for (const int mode : {0, 1, 2}) {   // 0: the load's order; 1: an Update before "effects active"; 2: two zoom notifications
+        const bool earlyUpdate = mode == 1;
+        FakeHost host;
+        SetEffectsManagerHost(&host);
+        FakeParticlesTerrain terrain;
+        SetParticlesTerrain(&terrain);
+        cSC4EffectsManager manager;
+        manager.AddRef();   // the owner's reference (a stack manager must never be released to zero)
+        manager.SetHost(&host);
+        CHECK(manager.Init());
+        manager.BeginCollection();
+        cSC4ParticlesDescription cloud;
+        cloud.flag10 = 0x10;
+        cloud.rateCurve.assign(1, 1.0f);
+        cloud.curveC8.assign(1, 1.0f);
+        manager.Collection().AddParticleDescription("cloud", cloud);
+        cSC4EffectDescription atmosphere;
+        atmosphere.version = 3;
+        cSC4EffectDescription::cDescriptionRec record;
+        record.kind = 0;
+        record.intValue = 0;
+        record.shortA = 1;
+        record.flagA = 1;   // LOD 1-3
+        record.flagB = 4;
+        record.name = "cloud";
+        atmosphere.records.push_back(record);
+        manager.Collection().AddEffectDescription("atmospheric_effects", atmosphere);
+        manager.EndCollection();
+        cSC4RenderProperties properties;
+        properties.SetBoolValue(4, true);   // kRenderCloudsAndFog
+        host.renderProperties = &properties;
+        host.simulator = true;
+        manager.DoRenderPropertiesChanged();   // the end of Init's LoadAllEffects, at level -1
+        cSC4VisualEffect* atm = manager.AtmosphericEffect();
+        CHECK(atm && atm->IsStarted() && atm->Components().empty() && manager.LodLevel() == -1);
+        if (earlyUpdate) manager.Update(nullptr);   // a frame before "effects active"
+        if (mode != 2) {
+            manager.DoZoomChanged(0);               // the one view change: level 1
+        } else {   // the saved camera set with SetZoomAndRotation: 0xa6b79602 (zoom 0 -> 2), then the view change 0xa6b79620
+            int before[2] = {0, 0}, after[2] = {2, 1};
+            cRZMessage2Standard view;
+            view.SetVoid1(before);
+            view.SetVoid2(after);
+            view.SetType(0xa6b79602u);
+            CHECK(manager.DoMessage(&view));
+            view.SetType(0xa6b79620u);
+            CHECK(manager.DoMessage(&view));
+            CHECK(manager.LodLevel() == 3 && manager.PreviousLodLevel() == 3);
+        }
+        cRZMessage2Standard active;
+        active.SetType(0xab96b05fu);
+        CHECK(manager.DoMessage(&active));
+        CHECK(manager.LodLevel() == (mode == 2 ? 3 : 1) && manager.AtmosphericEffect() == atm);
+        if (atm) {
+            bool componentStarted = false;
+            for (const auto& rec : atm->Components()) componentStarted = componentStarted || (rec.component && rec.component->IsStarted());
+            if (mode == 0) {
+                CHECK(atm->IsStarted() && atm->Components().size() >= 1 && componentStarted);   // (a)
+            } else if (mode == 1) {
+                CHECK(!atm->IsStarted() && !componentStarted);   // (b): stopped; the records built after are never started
+            } else {
+                CHECK(atm->IsStarted() && atm->Components().empty());   // (c): nothing built ...
+                manager.Update(nullptr);
+                CHECK(!atm->IsStarted());                               // ... and the first frame stops it
+            }
+            static const char* const kModes[] = {"one view change", "update before active", "0xa6b79602 then 0xa6b79620"};
+            std::printf("atmospheric at load (%s): started %d, components %zu, a component started %d\n", kModes[mode],
+                        atm->IsStarted() ? 1 : 0, atm->Components().size(), componentStarted ? 1 : 0);
+        }
+        manager.Shutdown();
+        SetParticlesTerrain(nullptr);
+        SetEffectsManagerHost(nullptr);
+    }
+}
+
 int main() {
+    TestAtmosphericEffectAtCityLoad();
     TestRenderPropertiesChanged();
     TestCom();
     TestRegistry();

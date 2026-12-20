@@ -112,6 +112,10 @@ public:
     std::uint32_t GetGZCLSID() const override { return kGZCLSID_cSC4CameraControl; }   // 0x10076ce2c
 
     bool Init(const cS3DVector3& target, s3d::cS3DCamera* camera);   // 0x10076b24e
+    // Port: the live camera takes what Read gave a camera of the save (target, the zoom / rotation pairs, the loaded flag)
+    // before its Init, as the original's view Inits the camera it read: no messages. Ignored once initialised.
+    void AdoptLoadedState(const cSC4CameraControl& saved);
+    bool LoadedFromStream() const { return loadedFromStream_; }
     void AttachToCamera(s3d::cS3DCamera* camera);                    // 0x10076b2a6
     bool UpdateCameraPosition(std::uint32_t kind);                   // 0x10076b30e
     void Shutdown();                                                 // 0x10076b3be
