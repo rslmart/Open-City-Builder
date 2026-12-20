@@ -53,10 +53,14 @@ constexpr int CellTableSideFor(int cells) { return cells <= 256 ? 256 : (cells <
 inline int gCityTableSide = 256;
 inline int CityTableSide() { return gCityTableSide; }
 // A save's version names the cell width and the table side before any record is read (SaveGame.h): 0x43 is a city of 257 to
-// 512 cells, 0x44 one of 1024; every other version is a city up to 256. The city's own record is checked against it.
+// 512 cells, 0x44 and 0x45 one of 1024; every other version is a city up to 256. The city's own record is checked against it.
+// 0x45 also stores random-walk list entries in 32 bits (SimStreamOps.cpp); 0x44 stored them in 16.
+inline bool gSaveListEntries32 = false;
+inline bool SaveListEntries32() { return gSaveListEntries32; }
 inline void SetCellsForSaveVersion(std::uint32_t version) {
-    gWideCells = version == 0x43 || version == 0x44;
-    gCityTableSide = version == 0x44 ? kMaxCityCells : (version == 0x43 ? 512 : 256);
+    gWideCells = version == 0x43 || version == 0x44 || version == 0x45;
+    gCityTableSide = version >= 0x44 && version <= 0x45 ? kMaxCityCells : (version == 0x43 ? 512 : 256);
+    gSaveListEntries32 = version == 0x45;
 }
 // Whether a city record's cell counts are ones a save of that table side holds: 1 to 256; 257 to 512 on the longer side; exactly
 // 1024 x 1024.

@@ -1,9 +1,11 @@
 #include <vector>
 #include <utility>
 #include <cstdio>
+#include <set>
 
 #include "rz/PortMemoryStreams.h"
 #include "sc4/SimStreamOps.h"
+#include "sc4/CellKey.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -53,7 +55,68 @@ int main() {
         more = true;
         while (more) { more = ri2.Next(c, d); if (more) rest2.push_back({c, d}); }
         CHECK(rest1 == rest2 && !rest1.empty());
+        PortMemoryOStream one; one << ri;
+        CHECK(one.bytes().size() == 3 + 16 + 4 + 4 + 16 * 2 + 12);   // T4: a narrow list keeps 2 bytes per entry under 0x41
         (void)a2; (void)b2;
+    }
+    // A position as one int, for coverage sets.
+    auto key = [](int a, int b) { return a * 4096 + b; };
+    auto drain = [&](RandomIterator& r, std::set<int>& out, bool& wide) {
+        int a = 0, b = 0;
+        while (r.Next(a, b)) { out.insert(key(a, b)); wide = wide || a > 255 || b > 255; }
+    };
+    {   // T1: a 1024-cell city's list walk (0x45) keeps every position: 4 bytes per entry, round trip, full coverage
+        sc4::SetCellsForSaveVersion(0x45);
+        RandomIterator ri; ri.SetRect(0, 0, 511, 511); ri.SetModular(false); ri.Reset(true);
+        std::set<int> seen; int a = 0, b = 0;
+        for (int i = 0; i < 5; ++i) { ri.Next(a, b); seen.insert(key(a, b)); }
+        PortMemoryOStream os; os << ri;
+        CHECK(os.bytes().size() == 3 + 16 + 4 + 4 + 262144u * 4 + 12);
+        PortMemoryIStream is(os.bytes().data(), os.bytes().size());
+        RandomIterator back; is >> back;
+        std::vector<std::pair<int, int>> rest1, rest2;
+        while (ri.Next(a, b)) rest1.push_back({a, b});
+        while (back.Next(a, b)) rest2.push_back({a, b});
+        bool wide = false;
+        for (auto& p : rest1) { seen.insert(key(p.first, p.second)); wide = wide || p.first > 255 || p.second > 255; }
+        CHECK(!is.GetError() && rest1 == rest2 && wide && seen.size() == 262144u);
+        sc4::SetCellsForSaveVersion(0x41);
+    }
+    {   // T2: a 0x44 save's 16-bit list over 512 x 512 reads, keeps its index and is rebuilt to cover the rest of the pass
+        PortMemoryOStream os;
+        os.SetSint8(1); os.SetSint8(0); os.SetUint8(0);
+        for (std::int32_t v : {0, 0, 511, 511, 262144}) os.SetSint32(v);
+        os.SetUint32(262144);
+        for (int a = 0; a < 512; ++a) for (int b = 0; b < 512; ++b) os.SetUint16(std::uint16_t((b & 0xff) | (a << 8)));
+        os.SetSint32(1000); os.SetSint32(0); os.SetSint32(1);
+        os.SetUint32(0xc0ffee);   // the next field of the record
+        sc4::SetCellsForSaveVersion(0x44);
+        PortMemoryIStream is(os.bytes().data(), os.bytes().size());
+        RandomIterator ri; is >> ri;
+        std::uint32_t next = 0; is.GetUint32(next);
+        CHECK(!is.GetError() && next == 0xc0ffee);
+        std::set<int> rest; bool wide = false;
+        drain(ri, rest, wide);
+        CHECK(wide && rest.size() == 262144u - 1000);
+        sc4::SetCellsForSaveVersion(0x41);
+    }
+    {   // T3: a wide modular walk (a 512 city's weather) is written as before, and read under 0x44 is not rebuilt
+        RandomIterator ri; ri.SetRect(0, 0, 511, 511); ri.Reset(true);
+        int a0 = 0, b0 = 0, a = 0, b = 0;
+        for (int i = 0; i < 3; ++i) { a0 = a; b0 = b; ri.Next(a, b); }
+        const int count = 0x1fd8c, current = b * 512 + a, stride = ((current - (b0 * 512 + a0)) % count + count) % count;
+        PortMemoryOStream want;
+        want.SetSint8(1); want.SetSint8(1); want.SetUint8(1);
+        for (std::int32_t v : {0, 0, 511, 511, count, 0, 3, current, stride}) want.SetSint32(v);
+        sc4::SetCellsForSaveVersion(0x43);
+        PortMemoryOStream os; os << ri;
+        CHECK(want.bytes().size() == 39 && os.bytes() == want.bytes());
+        sc4::SetCellsForSaveVersion(0x44);
+        PortMemoryIStream is(want.bytes().data(), want.bytes().size());
+        RandomIterator back; is >> back;
+        PortMemoryOStream again; again << back;
+        CHECK(!is.GetError() && back.IsModular() && again.bytes() == want.bytes());
+        sc4::SetCellsForSaveVersion(0x41);
     }
     {   // response curve
         cSC4ResponseCurve curve;

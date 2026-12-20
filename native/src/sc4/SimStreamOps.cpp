@@ -1,6 +1,10 @@
 #include "sc4/SimStreamOps.h"
 
+#include "sc4/CellKey.h"
 #include "sc4/DBSegment.h"
+
+#include <cstdio>
+#include <cstdlib>
 
 cIGZIStream& operator>>(cIGZIStream& s, cRZRandom& v) {
     v.Read(s);
@@ -49,11 +53,27 @@ cIGZIStream& operator>>(cIGZIStream& s, RandomIterator& v) {
     s.GetSint32(v.count_);
     std::uint32_t listSize = 0;
     s.GetUint32(listSize);
+    // port: list entries are 32 bits in a 0x45 save (a 1024-cell city), the original's 16 otherwise ((a << 8) | b)
     v.list_.resize(listSize);
-    for (std::uint32_t i = 0; i < listSize; ++i) s.GetUint16(v.list_[i]);
+    for (std::uint32_t i = 0; i < listSize; ++i) {
+        if (sc4::SaveListEntries32()) { s.GetUint32(v.list_[i]); continue; }
+        std::uint16_t e = 0;
+        s.GetUint16(e);
+        v.list_[i] = (std::uint32_t(e >> 8) << 16) | (e & 0xffu);
+    }
     s.GetSint32(v.index_);
     s.GetSint32(v.current_);
     s.GetSint32(v.stride_);
+    // A 16-bit list over a rect wider than a byte (a 0x44 save's flora and pollution walks) lost its high bits: refilled and
+    // reshuffled once, the pass goes on from the saved index. Modular walks keep what was read.
+    if (!sc4::SaveListEntries32() && !v.modular_ && (v.maxA_ > 255 || v.maxB_ > 255)) {
+        const auto state = v.state_;
+        const int index = v.index_;
+        v.Reset(true);
+        v.state_ = state;
+        v.index_ = index;
+        if (std::getenv("SC4_DEBUG")) std::fprintf(stderr, "RandomIterator: 16-bit list over %dx%d rebuilt at index %d\n", v.maxA_ + 1, v.maxB_ + 1, index);
+    }
     return s;
 }
 cIGZOStream& operator<<(cIGZOStream& s, const RandomIterator& v) {
@@ -63,7 +83,11 @@ cIGZOStream& operator<<(cIGZOStream& s, const RandomIterator& v) {
     s << cRZRect{v.minA_, v.minB_, v.maxA_, v.maxB_};
     s.SetSint32(v.count_);
     s.SetUint32(static_cast<std::uint32_t>(v.list_.size()));
-    for (std::uint16_t e : v.list_) s.SetUint16(e);
+    const bool wide = sc4::CityTableSide() > 512;   // the test SC4WriteAppLoadSaveVersion uses for 0x45
+    for (std::uint32_t e : v.list_) {
+        if (wide) s.SetUint32(e);
+        else s.SetUint16(std::uint16_t((e & 0xffu) | ((e >> 16) << 8)));
+    }
     s.SetSint32(v.index_);
     s.SetSint32(v.current_);
     s.SetSint32(v.stride_);

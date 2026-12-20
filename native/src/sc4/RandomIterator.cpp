@@ -70,7 +70,7 @@ void RandomIterator::Reset(bool randomize) {
     std::size_t i = 0;
     for (int a = minA_; a <= maxA_; ++a)
         for (int b = minB_; b <= maxB_ && i < list_.size(); ++b)
-            list_[i++] = static_cast<std::uint16_t>((b & 0xff) | (a << 8));
+            list_[i++] = (static_cast<std::uint32_t>(a) << 16) | (static_cast<std::uint32_t>(b) & 0xffff);
     if (randomize) Shuffle(list_);
 }
 
@@ -81,9 +81,9 @@ bool RandomIterator::Next(int& a, int& b) {
             state_ = kDone;
             return false;
         }
-        const std::uint16_t packed = list_[static_cast<std::size_t>(index_++)];
-        b = packed & 0xff;
-        a = packed >> 8;
+        const std::uint32_t packed = list_[static_cast<std::size_t>(index_++)];
+        b = static_cast<int>(packed & 0xffff);
+        a = static_cast<int>(packed >> 16);
         if (index_ == static_cast<int>(list_.size())) state_ = kDone;
         return true;
     }

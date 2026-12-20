@@ -30,9 +30,10 @@ struct SaveGameServices {
 };
 SaveGameServices& GetSaveGameServices();
 
-constexpr std::uint32_t kLoadSaveVersionDefault = 0x41, kLoadSaveVersionOldest = 0x3e, kLoadSaveVersionNewest = 0x44;
+constexpr std::uint32_t kLoadSaveVersionDefault = 0x41, kLoadSaveVersionOldest = 0x3e, kLoadSaveVersionNewest = 0x45;
 constexpr std::uint32_t kLoadSaveVersionWideCells = 0x43;   // port: a city of 257 to 512 cells (WideCells)
 constexpr std::uint32_t kLoadSaveVersionGiantCells = 0x44;   // port: a 1024-cell city (the same, and occupant boxes of 16 bits)
+constexpr std::uint32_t kLoadSaveVersionGiantLists = 0x45;   // port: the same, and random-walk list entries of 32 bits (written since)
 std::uint32_t SC4ReadAppLoadSaveVersion(cIGZPersistDBSegment* segment);       // @ 0x1001e9148
 bool SC4WriteAppLoadSaveVersion(cIGZPersistDBSegment* segment);               // @ 0x1001e9585
 cIGZPersistDBSegment* SC4OpenSaveGame(const cIGZString& path, bool write, bool requireKnownVersion);   // @ 0x1001e9090

@@ -9,7 +9,8 @@
 // rewinds the walk; callers rewind when a pass completes.
 //
 // Rectangle form (RandomIterator): cells (a, b) with a in [minA, maxA], b in [minB, maxB]; list mode
-// packs a position as (a << 8) | b so each coordinate must fit a byte. Quirk kept: when the element
+// packs a position as (a << 8) | b so each coordinate must fit a byte (port: (a << 16) | b in memory, so
+// a 1024-cell city's walks keep every cell; the save width follows the version, SimStreamOps.cpp). Quirk kept: when the element
 // count exceeds 0x1fd8b the count is clamped to 0x1fd8c, so larger rectangles are only partly
 // visited. Randomness comes from the C library's rand() like the original.
 #pragma once
@@ -45,7 +46,7 @@ private:
     bool dirty_ = true;            // +2
     int minA_ = 0, minB_ = 0, maxA_ = 0, maxB_ = 0;   // +4,+8,+0xc,+0x10
     int count_ = 0;                // +0x14
-    std::vector<std::uint16_t> list_;   // +0x18
+    std::vector<std::uint32_t> list_;   // +0x18 (port: 32-bit entries; the original's are 16)
     int index_ = 0;                // +0x30
     int current_ = 0;              // +0x34
     int stride_ = 1;               // +0x38

@@ -33,7 +33,7 @@ std::uint32_t SC4ReadAppLoadSaveVersion(cIGZPersistDBSegment* segment) {
 }
 
 bool SC4WriteAppLoadSaveVersion(cIGZPersistDBSegment* segment) {
-    std::uint32_t version = CityTableSide() > 512 ? kLoadSaveVersionGiantCells : (WideCells() ? kLoadSaveVersionWideCells : kLoadSaveVersionDefault);
+    std::uint32_t version = CityTableSide() > 512 ? kLoadSaveVersionGiantLists : (WideCells() ? kLoadSaveVersionWideCells : kLoadSaveVersionDefault);
     return segment->WriteRecord(kVersionKey, &version, 4);
 }
 
