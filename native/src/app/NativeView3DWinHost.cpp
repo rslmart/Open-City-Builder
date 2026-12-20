@@ -862,6 +862,7 @@ struct StubView3DWin final : IView3DWinHost {
     void GetCityName(cIGZString& out) override { if (cSC4City* city = LoadedCity()) city->GetCityName(out); }
     bool CityEstablished() override { cSC4City* city = LoadedCity(); return city && city->GetEstablished(); }
     int VisualTimeMode() override { return native::NativeVisualTimeMode(); }   // SL::sp24HourClock vslot 0x30
+    bool ClockTime(std::uint32_t& hour, std::uint32_t& minute) override { return native::NativeClockTime(hour, minute); }
     // cSC4View3DWin::Update24HourClock (i386 0x00524274): the HUD clock. The text window 0x29ee06d8 gets the language utility's
     // time string; the clock picture 0x6a64e353 shows the hour's 37x37 frame of the sheet {0x856ddbac, 0x46a006b0, 0x13d14ca3}
     // (column 2 x hour + 1, one less before half past), copied into the picture's image area of a second copy of the sheet.

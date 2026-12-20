@@ -369,6 +369,17 @@ void NativeSetClockHour(int hour) {
     std::printf("hour: clock set to %d\n", hour);
 }
 
+bool NativeClockTime(std::uint32_t& hour, std::uint32_t& minute) {
+    sc4::cSC4City* city = HostCity();
+    cIGZUnknown* object = city ? city->GetComponent(sc4::CityComponent::Clock24Hour) : nullptr;
+    void* raw = nullptr;
+    if (!object || !object->QueryInterface(kGZIID_PlainObject, &raw) || !raw) return false;
+    const auto* clock = static_cast<sc4::cSC424HourClock*>(raw);
+    hour = clock->GetHour();
+    minute = clock->GetMinute();
+    return true;
+}
+
 int NativeClockHour() {
     sc4::cSC4City* city = HostCity();
     cIGZUnknown* object = city ? city->GetComponent(sc4::CityComponent::Clock24Hour) : nullptr;

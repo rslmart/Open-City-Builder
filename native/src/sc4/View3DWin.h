@@ -726,6 +726,9 @@ public:
         (void)minute;
         SC4_UNWIRED("IView3DWinHost::ClockChanged: the view's 24-hour clock update is not wired (Update24HourClock 0x100788912)");
     }   // Update24HourClock
+    // DoPostCityInit's Update24HourClock arguments: SL::sp24HourClock vslot 0x50 GetHour and vslot 0x68 GetMinute (0x1007868f5..0x10078690c);
+    // false when there is no clock.
+    virtual bool ClockTime(std::uint32_t& hour, std::uint32_t& minute) { (void)hour; (void)minute; return false; }
     virtual void AmbientLightChanged() { SC4_UNWIRED("IView3DWinHost::AmbientLightChanged: ambient light level update not wired (UpdateAmbientLightLevel 0x100788bfc)"); }                               // UpdateAmbientLightLevel
     virtual void MayorRatingChanged() {}                                // UpdateMayorRatingBar
     // The mission status panel's reads (Show/UpdateMissionStatusPanel, UpdateMissionProgress): SL::spCity vslot 0x188

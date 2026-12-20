@@ -3873,6 +3873,12 @@ void cSC4View3DWin::DoPostCityInit() {
     // (VirtualZoomLimit) and clamps the zoom the city opened at. The original calls it first, with its camera already set up
     // by DoPreCityInit; here the host attaches the camera in PostCityInit, so the call follows it.
     SetZoomLimits(0, 5);
+    // 0x10078690c / 0x10078691c: the gauges the original refreshes once the city is up, in its order (the clock after the host took
+    // the visual time mode, then the zoom buttons for the zoom the city opened at); without these the readout and the buttons
+    // stay as the script left them until the first hour or zoom message.
+    std::uint32_t hour = 0, minute = 0;
+    if (host_ && host_->ClockTime(hour, minute)) Update24HourClock(hour, minute);
+    UpdateZoomButtons();
     UpdateDayNightButtons();   // i386 0x0052bac8, after the clock took the preferred visual time mode
     // Windows 0x007ed325: the panel buttons follow the loaded city, as on establishing and obliterating it.
     if (host_ && host_->CityEstablished()) DoCityEstablished();

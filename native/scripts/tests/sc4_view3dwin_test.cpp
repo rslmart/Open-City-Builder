@@ -887,6 +887,11 @@ struct FakeHost final : IView3DWinHost {
     int buildingShutdowns = 0;
     void GetCityName(cIGZString& out) override { out.AssignFromCString(cityName.c_str()); }
     int VisualTimeMode() override { return visualTimeMode; }
+    int clockChanges = 0, postCityInits = 0;
+    std::uint32_t clockHour = 13, clockMinute = 25, shownHour = 99, shownMinute = 99;
+    bool ClockTime(std::uint32_t& hour, std::uint32_t& minute) override { hour = clockHour; minute = clockMinute; return true; }
+    void ClockChanged(std::uint32_t hour, std::uint32_t minute) override { ++clockChanges; shownHour = hour; shownMinute = minute; }
+    void PostCityInit() override { ++postCityInits; }
     int CityPopulation() override { return population; }
     std::int64_t CityFunds() override { return funds; }
     void FormatNumber(std::int64_t value, cIGZString& out) override {
@@ -2567,6 +2572,27 @@ int main() {
         CHECK(!realTime->IsOn() && noon->IsOn() && !midnight->IsOn());
         View3DWinTestAccess::SecondaryMenu(*view) = nullptr;   // RemoveGUI does not own the menus
         delete menu;
+
+        // The city-init message (0x26d31ec1 -> DoPostCityInit, 0x1007867d8) refreshes the clock readout (0x10078690c) and the zoom
+        // buttons (0x10078691c) itself: a city that opens at zoom 1 gets no zoom or hour message, so the buttons kept the script's
+        // state (here both disabled) and the clock its first caption until then.
+        {
+            zoomIn->SetFlag(kWinEnabled, false);
+            zoomOut->SetFlag(kWinEnabled, false);
+            camera->SetZoom(1.0f);
+            const int clockBefore = host.clockChanges;
+            cIGZUnknown* progressScreen = View3DWinTestAccess::ProgressScreen(*view);   // DoPostCityInit ends by deleting it: put it back
+            if (progressScreen) progressScreen->AddRef();
+            auto* init = new cRZMessage2Standard();
+            init->AddRef();
+            init->SetType(0x26d31ec1);
+            CHECK(view->DoMessage(static_cast<cIGZMessage2*>(init)));
+            init->Release();
+            View3DWinTestAccess::ProgressScreen(*view) = progressScreen;
+            CHECK(host.postCityInits == 1);
+            CHECK(zoomIn->GetFlag(kWinEnabled) && zoomOut->GetFlag(kWinEnabled));
+            CHECK(host.clockChanges == clockBefore + 1 && host.shownHour == 13 && host.shownMinute == 25);
+        }
 
         // SetRenderProperties: bool toggle / parse, int, float, an unknown name, and the notification each
         // accepted property posts. The ini callback applies the same setter.
