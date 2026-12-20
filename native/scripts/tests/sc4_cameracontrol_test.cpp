@@ -551,13 +551,14 @@ int main() {
     }
 
     // ---- port: a 1024-cell city's far corner ----
-    // At the original's distance (8192) the camera plane ends near a 512-cell city's far corner: a target past it puts the
-    // camera under the ground, looking up. With the city's side as the distance the view is as a 512-cell city's.
+    // At the original's distance (8192) the camera plane ends near a 512-cell city's far corner: a target past it would
+    // put the camera under the ground, looking up; the eye clamp (the 8192 m near-corner fix below) keeps it above the
+    // ground, looking down. With the city's side as the distance the view is as a 512-cell city's.
     {
         const cS3DVector3 corner{16000.0f, 270.0f, 16000.0f};
         c.SetCitySize(16384.0f, 16384.0f);
         CHECK(c.SetViewTargetPosition(corner));
-        CHECK(c.CameraPosition().y < 0.0f && c.ViewDirection().y > 0.0f);
+        CHECK(c.CameraPosition().y > corner.y && c.ViewDirection().y < 0.0f);
         c.SetDistance(16384.0f);
         c.SetCitySize(16384.0f, 16384.0f);
         CHECK(c.SetViewTargetPosition(corner));
@@ -568,6 +569,38 @@ int main() {
         const float depth = (corner.x - p.x) * d.x + (corner.y - p.y) * d.y + (corner.z - p.z) * d.z;
         CHECK(nearPlane < depth && depth < farPlane);
         c.SetDistance(8192.0f);
+    }
+
+    // ---- an 8192 m city's near corner on high ground: the view never turns round (port fix) ----
+    {
+        host.viewUtils = false;
+        cSC4CameraControl k;
+        auto* camK = new s3d::cS3DCamera();
+        CHECK(k.Init({2048, 0, 2048}, camK));
+        CHECK(k.SetZoomAndRotation(0, 2));            // zoom 0 (pitch 30 degrees), base target at the far corner
+        k.SetCitySize(4096, 4096);
+        // a 4096 m city (the original's largest) is unchanged: the bits captured before the fix
+        k.SetViewTargetPosition({0, 1500, 0});
+        float n, f, l, r, t, b;
+        camK->GetViewVolume(l, r, t, b, n, f);
+        const cS3DVector3 p = k.CameraPosition(), v = k.ViewDirection();
+        const float* pl = k.GroundPlane();
+        CHECK(p.x == -0x1.519882p+10f && p.y == 0x1.ba29d4p+11f && p.z == -0x1.97839p+11f);
+        CHECK(v.x == 0x1.535e1cp-2f && v.y == -0x1p-1f && v.z == 0x1.99a71cp-1f);
+        CHECK(pl[0] == v.x && pl[1] == v.y && pl[2] == v.z && pl[3] == 0x1.2d89d4p+12f);
+        CHECK(n == 0x1.490138p+11f && f == 0x1.bb67aep+13f);
+        // 8192 m: the near corner (0, 0) on a 540 m peak lies past the eye's plane; the view still looks down and the
+        // target stays between the clip planes
+        k.SetCitySize(8192, 8192);
+        k.SetViewTargetPosition({0, 540, 0});
+        const cS3DVector3 w = k.ViewDirection(), q = k.CameraPosition();
+        CHECK(w.y < 0 && Near(w.x, 0.331414f) && Near(w.z, 0.800103f));
+        camK->GetViewVolume(l, r, t, b, n, f);
+        const float depth = (0 - q.x) * w.x + (540 - q.y) * w.y + (0 - q.z) * w.z;
+        const float farDepth = (8192 - q.x) * w.x + (0 - q.y) * w.y + (8192 - q.z) * w.z;   // the base target corner
+        CHECK(n < depth && depth < farDepth && farDepth < f);
+        k.Shutdown();
+        host.viewUtils = true;
     }
 
     // ---- shutdown releases the camera ----

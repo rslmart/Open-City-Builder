@@ -2,6 +2,7 @@
 #pragma STDC FP_CONTRACT OFF
 #include "sc4/CameraControl.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -482,6 +483,14 @@ void cSC4CameraControl::UpdateCameraPositionParams() {
         factor = 1.0f - ((target_.y - baseTarget_.y) * oy + (target_.x - baseTarget_.x) * ox +
                          (target_.z - baseTarget_.z) * oz) / lenSq;
     }
+    // Port: the eye sits on the plane `distance_` (8192) past the base target. The original's cities (4096 m at most)
+    // stay well behind that plane, but near the near corner of an 8192 m city on high ground (zoom 0 from about 380 m)
+    // the target passes it, the factor turns negative and LookAt turns the view round: a mirrored image with the clip
+    // planes behind it. The eye stays at least 1% of the offset on the camera's side. It only moves along the view, so
+    // the orthographic image is the same; the base target corner, the farthest point, stays inside the far plane (1.5x
+    // the reach) for targets up to about 9.6 km high. A factor below 0.01 the original never reaches (a 4096 m city would
+    // need a target about 9.6 km high), so its cities are unchanged.
+    factor = std::max(factor, 0.01f);
     cameraPos_ = cS3DVector3{target_.x + ox * factor, target_.y + oy * factor, target_.z + factor * oz};
     camera_->SetPosition(cameraPos_);
     camera_->LookAt(target_, cS3DVector3{0.0f, 1.0f, 0.0f});
