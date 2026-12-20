@@ -1780,7 +1780,7 @@ int main() {
             std::printf("\n");
             CHECK(nodes > 4000 && nodes < 7000);   // about city A's ~5,500
             CHECK(perDay.size() >= 30 && perDay[0] == 361);
-            for (std::size_t d = 1; d < 15; ++d) CHECK(perDay[d] == 2 || perDay[d] == 3);   // old: 64
+            for (std::size_t d = 1; d < 15 && d < perDay.size(); ++d) CHECK(perDay[d] == 2 || perDay[d] == 3);   // old: 64
         }
         sc4::SetSimGridCity(nullptr);
         clock.on = wasOn;

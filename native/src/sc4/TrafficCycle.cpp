@@ -1626,8 +1626,9 @@ bool cSC4TrafficSimulator::SplitSearchSlices() const {
 // source's totals), and a slice ends at the first search boundary once units x kSearchWorkPerUnit work is spent (always at least
 // one search; no search floor, as in the original). Calibration (OCB-D2, city A's first cycle on the M4 Pro under Rosetta): the
 // original searched 362 cheap sources in its first call and then about 2-3 failing freight trips a call (OpenSC4 S11), ~2 ms
-// each; OCB's first cycle did 364 in its first slice and then ~5,500 nodes a search (8.29M nodes over 1,867), so ~330 ns a
-// node and 4 ms = ~12,000 nodes (64 x 190). A fresh city's cheap searches (D1: ~44 nodes) give ~175 a slice. A split slice
+// each; OCB's first cycle did 364 in its first slice; its 8.29M nodes over 1,867 searches are 4,439 a search, or ~5,500 per
+// costly search if the 362 cheap ones cost little (an inference). 2-3 such searches per 4 ms gives ~240-360 ns a node; 190 x 64 =
+// 12,160 nodes (~330 ns) is a calibration within that range, not a measured constant (the original's cost varies with the machine). A fresh city's cheap searches (D1: ~44 nodes) give ~175 a slice. A split slice
 // (SplitSearchSlices) carries the work left to the next call. The quota floor is DoDailySimulation's.
 std::uint64_t cSC4TrafficSimulator::SearchNodes() const {
     return (pf_ ? pf_->NodesExpandedTotal() : 0) + (pf2_ ? pf2_->NodesExpandedTotal() : 0);
