@@ -642,48 +642,59 @@ int main() {
     SetCameraControlHost(nullptr);
 
     // ---- Modern Camera: tilted, the clip planes reach the view's far and near corners ----
-    // The 512 x 512 city in a 2560 x 1440 view at magnification 0.5 and pitch 0.48: the top row meets the ground
-    // halfH * cot(pitch) beyond the target, and the terrain adds its range / sin(pitch). Off, or at a table pitch, the
-    // planes are the original's.
+    // The 8192 m city in a 2560 x 1440 view at magnification 0.5 and pitch 0.48: with the target at the far corner (and
+    // at the near one), lowest and highest, the view's top and bottom rows on the ground, the terrain's lowest and highest
+    // heights and the y = 0 background all lie between the planes, whose depth range stays within 1.5x the original's.
+    // Off, or at a table pitch in a view the original's planes cover, the planes are the original's.
     {
         namespace mc = sc4::moderncamera;
-        const auto planes = [](bool on, const char* pitch, int height, float magnification, float* nearPlane, float* farPlane,
-                               float* halfH) {
+        const auto planes = [](bool on, const char* pitch, int height, float magnification, float low, float high,
+                               float* nearPlane, float* farPlane, bool* inside) {
             setenv("SC4_CAMPITCH", pitch, 1);
             mc::SetOn(on);
-            mc::SetTerrainHeights(250.0f, 538.0f);
-            cSC4CameraControl t;
-            auto* tc = new s3d::cS3DCamera();
-            t.Init({0, 288, 0}, tc);   // the far corner of rotation 0
-            t.SetViewportSize(height * 16 / 9, height);
-            t.SetCitySize(8192.0f, 8192.0f);
-            t.SetCustomMagnification(magnification);
-            t.UpdateCameraPosition(kCameraUpdateCitySize);
-            t.GetDistancesToClipPlanes(*nearPlane, *farPlane);
-            *halfH = 0.5f * float(height) * t.WorldPerPixel();
-            t.Shutdown();
+            mc::SetTerrainHeights(low, high);
+            *inside = true;
+            for (const float corner : {0.0f, 8192.0f})
+                for (const float targetY : {low, high}) {
+                    cSC4CameraControl t;
+                    auto* tc = new s3d::cS3DCamera();
+                    t.Init({corner, targetY, corner}, tc);   // the far corner of rotation 0, then the near one
+                    t.SetViewportSize(height * 16 / 9, height);
+                    t.SetCitySize(8192.0f, 8192.0f);
+                    t.SetCustomMagnification(magnification);
+                    t.UpdateCameraPosition(kCameraUpdateCitySize);
+                    t.GetDistancesToClipPlanes(*nearPlane, *farPlane);
+                    const cS3DVector3 e = t.CameraPosition(), d = t.ViewDirection();
+                    const float upY = std::sqrt(1.0f - d.y * d.y);   // the camera up: world up less its part along d
+                    const float halfH = 0.5f * float(height) * t.WorldPerPixel();
+                    for (const float row : {-halfH, halfH})
+                        for (const float y : {0.0f, low, high}) {
+                            // the row's ray, e + row * up + k * d, meets the plane at height y at depth k
+                            const float k = (y - e.y - row * upY) / d.y;
+                            *inside = *inside && k >= *nearPlane - 1.0f && k <= *farPlane + 1.0f;
+                        }
+                    t.Shutdown();
+                }
             mc::SetOn(false);
             unsetenv("SC4_CAMPITCH");
         };
-        float n = 0, f = 0, halfH = 0;
-        planes(true, "0.48", 1440, 0.5f, &n, &f, &halfH);
-        const float p = 0.48f, reach = 8192.0f / std::cos(p), margin = 538.0f / std::sin(p);
-        const float rows = halfH / std::tan(p);
-        const float a = 0.3926991f * 3.0f, span = 8192.0f * (std::fabs(std::cos(a)) + std::fabs(std::sin(a)));
-        CHECK(Near(f, reach + rows + margin));                               // the view's far corner
-        CHECK(Near(n, reach - span * std::cos(p) - rows - margin));          // and its near corner
         const float diagonal = std::sqrt(2.0f) * 8192.0f;
-        const auto classic = [&](float pitch, float& cn, float& cf) {
+        const auto classicRange = [&](float pitch) {   // R: the original's planes at the pitch, far - near
             const float r = 8192.0f / std::cos(pitch);
-            cn = float(double(r - diagonal / std::cos(pitch)) * 0.95);
-            cf = 1.5f * r;
+            return 1.5f * r - float(double(r - diagonal / std::cos(pitch)) * 0.95);
         };
-        float cn = 0, cf = 0;
-        planes(false, "0.48", 1440, 0.5f, &n, &f, &halfH);                   // mod off: the table pitch and its planes
-        classic(0.5235988f, cn, cf);
-        CHECK(n == cn && f == cf);
-        planes(true, "0.5235988", 768, 1.0f, &n, &f, &halfH);                // tilted to a table pitch in a view the
-        CHECK(n == cn && f == cf);                                           // original's planes cover: unchanged
+        float n = 0, f = 0, cn = 0, cf = 0;
+        bool inside = false;
+        for (const float low : {250.0f, 0.0f}) {
+            planes(true, "0.48", 1440, 0.5f, low, low == 0.0f ? 540.0f : 538.0f, &n, &f, &inside);
+            CHECK(inside);
+            CHECK(f - n <= 1.5f * classicRange(0.48f));
+        }
+        const float r = 8192.0f / std::cos(0.5235988f);
+        planes(false, "0.48", 1440, 0.5f, 250.0f, 538.0f, &n, &f, &inside);      // mod off: the table pitch and its planes
+        CHECK(n == float(double(r - diagonal / std::cos(0.5235988f)) * 0.95) && f == 1.5f * r);
+        planes(true, "0.5235988", 768, 1.0f, 250.0f, 538.0f, &cn, &cf, &inside);  // tilted to a table pitch in a view the
+        CHECK(n == cn && f == cf);                                               // original's planes cover: unchanged
         mc::SetTerrainHeights(0.0f, 0.0f);
     }
 

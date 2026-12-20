@@ -499,18 +499,20 @@ void cSC4CameraControl::UpdateCameraZoomAndRotationParams() {
     const float angle = float(rotation) * kHalfPi + (yaw + kHalfPi);
     const float s = std::sin(angle), c = std::cos(angle);
     if (moderncamera::Tilted()) {
-        // Port (built-in mod "moderncamera"; the table's pitches keep the original's planes): a ground point's depth is
-        // reach less its offset from the base target (the city corner farthest from the camera) along the view, so the
-        // city's ground lies between reach - span * cos(pitch) and reach. The view's top and bottom rows meet the ground
-        // halfH * cot(pitch) beyond and before the target, and terrain (or the y = 0 ground the background is laid on)
-        // up to `margin` further. At a low pitch, a tall view or a low magnification that passes the original's planes,
-        // which then cut the view's top or bottom off into the clear colour.
-        const float lift = std::max(moderncamera::g_state.terrainHigh, 0.0f) - std::min(moderncamera::g_state.terrainLow, 0.0f);
-        const float margin = lift / sinPitch;
-        const float rows = halfH * cosPitch / sinPitch;
+        // Port (built-in mod "moderncamera"; the original planes remain where they suffice): a ground point's depth is
+        // reach less its offset from the base target (the city corner farthest from the camera) along the view. With the
+        // target at height t, a point at height y on the view row `row` above the centre lies at depth
+        //   reach - w * cos(pitch) + row * cot(pitch) + t * cos^2(pitch) / sin(pitch) - y / sin(pitch),
+        // w (0 to span) the target's offset from the base target. Terrain, targets and the y = 0 ground the background is
+        // laid on lie between low and high, so the farthest is the top row past a high target at the base corner seeing
+        // low ground, the nearest the mirror. At a low pitch, a tall view or a low magnification that passes the
+        // original's planes, which then cut the view's top or bottom off into the clear colour.
+        const float high = std::max(moderncamera::g_state.terrainHigh, 0.0f);
+        const float low = std::min(moderncamera::g_state.terrainLow, 0.0f);
+        const float rows = halfH * cosPitch / sinPitch, cos2 = cosPitch * cosPitch;
         const float span = citySizeX_ * std::fabs(c) + citySizeZ_ * std::fabs(s);
-        far_ = std::max(far_, reach + rows + margin);
-        near_ = std::min(near_, reach - span * cosPitch - rows - margin);
+        far_ = std::max(far_, reach + rows + (high * cos2 - low) / sinPitch);
+        near_ = std::min(near_, reach - span * cosPitch - rows - (high - low * cos2) / sinPitch);
     }
     camera_->SetOrtho(-halfW, halfW, -halfH, halfH, near_, far_);
     offset_.x = c * distance_;
