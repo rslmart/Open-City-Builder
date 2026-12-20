@@ -1380,7 +1380,15 @@ void cSC43DRender::QueueModelChange(SC43DGridElement* element, s3d::cIS3DModelIn
     }
     modelChanges_.push_back(item);
     // The original compares the vector's byte size against 0x2bc0 (200 items).
-    if (modelChanges_.size() == kMaxQueuedModelChanges) DoFullViewUpdate(kViewUpdateDirtyRectOverflow);
+    if (modelChanges_.size() != kMaxQueuedModelChanges) return;
+    // OCB-only departure, for cities the original cannot load (over 4096 m on a side): drain the queue into dirty
+    // rectangles instead of redrawing the whole view. Never while a queue walk or a Draw is running.
+    if ((citySizeX_ > 4096.0f || citySizeZ_ > 4096.0f) && !walkingModelChanges_ && !inDraw_) {
+        if (platform::HeliTraceOpen() || platform::HeliTraceEveryTick()) std::fprintf(stderr, "render: model-change queue drained at cap\n");
+        ProcessModelChangeQueue();
+        return;
+    }
+    DoFullViewUpdate(kViewUpdateDirtyRectOverflow);
 }
 
 void cSC43DRender::ClearModelChangeQueue() {

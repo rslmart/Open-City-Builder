@@ -984,6 +984,55 @@ int main() {
         control->Release();
     }
 
+    // ---- the 200-item model-change cap: a full update on a retail city, a drain on a city over 4096 m (OCB-only) ----
+    for (const float size : {4096.0f, 8192.0f}) {
+        FakeHost host;
+        host.citySize = size;
+        SetRender3DHost(&host);
+        auto* render = new cSC43DRender();
+        render->AddRef();
+        render->SetViewportSize(640, 480);
+        CHECK(render->Init());
+        render->SetBackingStoreEnabled(true);
+        cRZMessage2Standard ready;
+        ready.SetType(0x26d31ec1);
+        CHECK(render->DoMessage(&ready));
+        auto* camera = new s3d::cS3DCamera();
+        auto* control = new cSC4CameraControl();
+        control->AddRef();
+        CHECK(control->Init(cS3DVector3{2048.0f, 0.0f, 2048.0f}, camera));
+        control->SetViewportSize(640, 480);
+        control->SetCitySize(size, size);
+        control->SetZoomAndRotation(2, 0);
+        render->SetCamera(camera);
+        render->SetCameraControl(control);
+        render->Draw();
+        CHECK(render->BackingStoreValid());
+        std::vector<FakeModel> models(200);
+        for (std::size_t i = 0; i < models.size(); ++i) {
+            FakeModel& model = models[i];
+            model.properties = 2;   // static: each insert queues change 0
+            model.worldBox.min[0] = model.worldBox.min[2] = 2040.0f + static_cast<float>(i % 10);
+            model.worldBox.max[0] = model.worldBox.max[2] = 2056.0f + static_cast<float>(i % 10);
+            model.worldBox.max[1] = 16.0f;
+            CHECK(render->InsertModel(&model));
+            if (i < 199) CHECK(render->ModelChanges().size() == i + 1);
+        }
+        if (size == 4096.0f) {   // the original: the 200th change forces a full update (reason 4)
+            CHECK(render->ModelChanges().size() == 200);
+            CHECK(!render->BackingStoreValid());
+        } else {                 // drained into dirty rectangles, the store kept
+            CHECK(render->ModelChanges().empty());
+            CHECK(render->BackingStoreValid());
+            CHECK(render->DirtyRectangleCount() >= 1);
+            CHECK((static_cast<SC43DGridElement*>(models[0].customData)->flags & 0x18) == 0x8);
+        }
+        CHECK(render->Shutdown());
+        CHECK(render->Release() == 0);
+        control->Shutdown();
+        control->Release();
+    }
+
     // ---- the draw pass: the two quad-grid views ---------------------------------------------------------------
     {
         FakeHost host;
