@@ -867,7 +867,9 @@ void cSC43DRender::AddDirtyRectangle(int kind, const cRZRect& rect, s3d::cIS3DMo
                      static_cast<void*>(model), captureDirtyRectangles_ ? " (full update pending: dropped)" : "");
     if (captureDirtyRectangles_) return;
     if (rect.right <= rect.left || rect.bottom <= rect.top) return;
-    if (rect.left >= viewportWidth_ || rect.top >= viewportHeight_) return;
+    // 0x100769c69-0x100769c81: the original also rejects right <= 0 and bottom <= 0 (signed jle, so zero too) before the
+    // viewport tests; without them off-screen rectangles clip to inverted ones and fill the queue.
+    if (rect.right <= 0 || rect.left >= viewportWidth_ || rect.bottom <= 0 || rect.top >= viewportHeight_) return;
     cRZRect clipped = rect;
     if (clipped.left < 0) clipped.left = 0;
     if (clipped.top < 0) clipped.top = 0;

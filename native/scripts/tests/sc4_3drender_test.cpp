@@ -633,6 +633,32 @@ int main() {
         CHECK(render->Release() == 0);
     }
 
+    // ---- dirty rectangles entirely off the left or top (0x100769c69, 0x100769c7a: right <= 0, bottom <= 0) ----
+    {
+        FakeHost host;
+        SetRender3DHost(&host);
+        auto* render = new cSC43DRender();
+        render->AddRef();
+        render->SetViewportSize(400, 300);
+        CHECK(render->Init());
+        render->AddDirtyRectangle(0, cRZRect{-50, 10, -20, 40}, nullptr, 0);   // right < 0
+        render->AddDirtyRectangle(0, cRZRect{-50, 10, 0, 40}, nullptr, 0);     // right == 0
+        render->AddDirtyRectangle(0, cRZRect{10, -50, 60, -20}, nullptr, 0);   // bottom < 0
+        render->AddDirtyRectangle(0, cRZRect{10, -50, 60, 0}, nullptr, 0);     // bottom == 0
+        CHECK(render->DirtyRectangleCount() == 0);
+        CHECK(render->DirtyRectangleAccumulatedArea() == 0);
+        // Straddling the left edge or the top edge is still queued and clipped to the viewport.
+        render->AddDirtyRectangle(0, cRZRect{-20, 10, 30, 40}, nullptr, 0);
+        CHECK(render->DirtyRectangleCount() == 1);
+        CHECK(render->DirtyRectangles().front().rect.left == 0 && render->DirtyRectangles().front().rect.right == 30);
+        render->ClearDirtyRectangleQueue();
+        render->AddDirtyRectangle(0, cRZRect{10, -20, 60, 30}, nullptr, 0);
+        CHECK(render->DirtyRectangleCount() == 1);
+        CHECK(render->DirtyRectangles().front().rect.top == 0 && render->DirtyRectangles().front().rect.bottom == 30);
+        CHECK(render->Shutdown());
+        CHECK(render->Release() == 0);
+    }
+
     // ---- screen shake (render3d.md 6.3 and 10) ------------------------------------------------------
     {
         FakeHost host;
