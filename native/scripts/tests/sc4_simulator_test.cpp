@@ -8,6 +8,7 @@
 #include "sc4/SCProperty.h"
 #include "sc4/SCPropertyHelp.h"
 #include "sc4/Simulator.h"
+#include "platform/SimClock.h"
 #include "app/NativeCheetahSpeed.h"
 
 namespace SL { cIGZMessageServer2* spMS2 = nullptr; }
@@ -285,7 +286,8 @@ int main() {
                 CHECK(frames.SetSimSpeed(speed));
                 frames.OnTick(0);                         // the first one starts the tick clock
                 frames.OnTick(0);
-                CHECK(frames.GetMaxMillisecondsPerTick() == (smooth ? 1000 / 60 : original[speed]));
+                // fixed step keeps the original targets (its tick budget runs on the counted clock)
+                CHECK(frames.GetMaxMillisecondsPerTick() == (smooth && !platform::FixedStep() ? 1000 / 60 : original[speed]));
             }
             cRZString text("FPS 10");
             cRZMessage2Standard cheat;

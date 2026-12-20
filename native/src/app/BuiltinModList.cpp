@@ -259,10 +259,10 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "Tutorial cities keep the buttons. Takes effect when a city is opened.",
          kCity, {}, {}, nullptr, true},
         {"smoothframes", "Smoother Frames",
-         "The city is drawn up to 60 times a second at every speed, where the shipped game draws 15 to 30 and spends the rest "
-         "of each frame simulating. Frames come smoother and days run a little faster in cities up to 256 by 256; in 512 by "
-         "512 cities it slows the simulation, because drawing is paid more often per day. The FPS cheat still overrides it. "
-         "Takes effect when the speed changes or a city is opened.",
+         "The simulator aims for 60 frames a second at all three speeds, where the shipped game aims for 15 to 30 and spends the "
+         "rest of each frame simulating; paused behaviour is unchanged. Frames come smoother and days run a little faster in "
+         "cities up to 256 by 256; in 512 by 512 cities it slows the simulation, because drawing is paid more often per day. "
+         "The FPS cheat still overrides it. Takes effect when the speed changes or a city is opened.",
          kCity, {}, {}, nullptr, true},
         {"viewmovesim", "City Keeps Running While the View Moves",
          "The shipped game stops the city's clock while the view keeps moving, until the buildings in view have been drawn "
