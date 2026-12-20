@@ -1,5 +1,5 @@
 #include "sc4/RegionalCity.h"
-#include "sc4/StlportSort.h"
+#include "sc4/ClassicSort.h"
 #include "platform/RefTrace.h"
 
 #include <algorithm>
@@ -706,8 +706,8 @@ void cSC4RegionalCity::CreateSymmetricConnections() {
         else ++i;
     }
     // 4.2: by side, then x, then z (OrderAlongEdge)
-    // GOG 0x004aa6d0: STLport's sort (its order of ties) with comparator 0x004a78e0
-    sc4::StlportSort(queue.begin(), queue.end(), [cellsX](const ConnectionChange& a, const ConnectionChange& b) {
+    // Mac 0x1003b34e5: the same classic sort (its order of ties); type is not in the key
+    sc4::ClassicSort(queue.begin(), queue.end(), [cellsX](const ConnectionChange& a, const ConnectionChange& b) {
         const int sa = EdgeSide(a, cellsX), sb = EdgeSide(b, cellsX);
         if (sa != sb) return sa < sb;
         if (a.x != b.x) return a.x < b.x;
