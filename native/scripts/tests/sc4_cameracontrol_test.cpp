@@ -472,6 +472,16 @@ int main() {
         CHECK(live.Zoom() == 2 && live.Rotation() == 1 && live.ViewTarget().x == 700 && live.ViewTarget().z == 900);
         CHECK(host.server.sent.size() == 2);
         for (const Sent& s : host.server.sent) CHECK(s.type == kMsgCameraViewChanged && s.zoom == 2 && s.rot == 1);
+        // the automata managers' announcement: the zoom / rotation messages with no change (the save's previous pair is 0, 0)
+        host.server.sent.clear();
+        live.SendCurrentZoomRotationMessage();
+        CHECK(host.server.sent.size() == 3 && host.server.sent[0].type == kMsgCameraChangedBy);
+        for (std::size_t i = 1; i < host.server.sent.size(); ++i)
+            CHECK(host.server.sent[i].prevZoom == 2 && host.server.sent[i].prevRot == 1 && host.server.sent[i].zoom == 2 && host.server.sent[i].rot == 1);
+        CHECK(host.server.sent.size() == 3 && host.server.sent[1].type == kMsgCameraZoomRotationChanged && host.server.sent[2].type == kMsgCameraZoomRotationDone);
+        host.server.sent.clear();
+        live.SendViewChangeMessage();                             // the previous pair is kept
+        CHECK(host.server.sent.size() == 1 && host.server.sent[0].prevZoom == 0 && host.server.sent[0].prevRot == 0);
         live.AdoptLoadedState(source);                            // once initialised: ignored
         CHECK(live.Zoom() == 2 && live.ViewTarget().x == 700);
         cSC4CameraControl fresh;                                  // a camera that was not read: nothing to adopt

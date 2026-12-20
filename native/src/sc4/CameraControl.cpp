@@ -98,6 +98,13 @@ void cSC4CameraControl::AdoptLoadedState(const cSC4CameraControl& saved) {
     sent_ = saved.sent_;
 }
 
+void cSC4CameraControl::SendCurrentZoomRotationMessage() {
+    const ZoomRotation previous = prev_;
+    prev_ = sent_;
+    SendPostViewChangeMessage(kCameraUpdateZoomRotation);
+    prev_ = previous;
+}
+
 void cSC4CameraControl::AttachToCamera(s3d::cS3DCamera* camera) {
     if (camera_ == camera) return;
     if (camera) camera->AddRef();

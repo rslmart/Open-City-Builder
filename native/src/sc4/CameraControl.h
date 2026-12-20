@@ -116,6 +116,10 @@ public:
     // before its Init, as the original's view Inits the camera it read: no messages. Ignored once initialised.
     void AdoptLoadedState(const cSC4CameraControl& saved);
     bool LoadedFromStream() const { return loadedFromStream_; }
+    // Port: the zoom / rotation messages (0x4a9f2ffe, 0xa6b79601, 0xa6b79602) carrying the current pair as both the old and the
+    // new one, so listeners re-read the view without seeing a change (the effects manager's level of detail, the renderer's
+    // zoom); the previous pair the general view change carries is kept.
+    void SendCurrentZoomRotationMessage();
     void AttachToCamera(s3d::cS3DCamera* camera);                    // 0x10076b2a6
     bool UpdateCameraPosition(std::uint32_t kind);                   // 0x10076b30e
     void Shutdown();                                                 // 0x10076b3be

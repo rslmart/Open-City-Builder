@@ -356,7 +356,9 @@ void PickOccupantAt(int x, int y, int kind) {
     model->Release();
 }
 void AnnounceCameraZoomRotation() {
-    if (sc4::cSC4CameraControl* camera = g_cityRender ? g_cityRender->GetCameraControl() : nullptr) camera->SendPostViewChangeMessage(sc4::kCameraUpdateZoomRotation);
+    // With the camera's own previous pair a loaded city's camera (whose previous pair is the save's) announced a zoom change: the
+    // effects manager then took a second level-of-detail change before "effects active" and built no weather clouds.
+    if (sc4::cSC4CameraControl* camera = g_cityRender ? g_cityRender->GetCameraControl() : nullptr) camera->SendCurrentZoomRotationMessage();
 }
 bool CityRendererChangeModel(s3d::cIS3DModelInstance* model, int change) { return g_cityRender && g_cityRender->ChangeModel(model, change); }
 

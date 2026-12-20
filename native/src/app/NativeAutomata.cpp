@@ -448,7 +448,7 @@ void PostCityInitToAutomataManagers(sc4::cSC4City* city) {
     std::fprintf(stderr, "automata: %zu started, %d skipped\n", started, skipped);
     // The managers keep their view rectangle from the camera's messages; none has come since they subscribed, so the camera
     // announces its zoom and rotation now (their HandleViewChanged reads the current view; without it every automaton counts as
-    // offscreen). The camera's own message carries the previous and current zoom / rotation every other listener reads.
+    // offscreen). It carries the current zoom / rotation as both the old and the new pair: every other listener hears no change.
     AnnounceCameraZoomRotation();
 }
 
