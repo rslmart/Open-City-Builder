@@ -1431,6 +1431,8 @@ void cSC4TrafficSimulator::StartRecalc() {
 // first source boundary once the work is spent (always at least one source). Estimates, not measured: a fresh city's unrouted
 // one-trip sources give ~2,000 a slice (the original: the ~1,650 left in one call); a routed trip (~50 cells, ~13 bytes, read by
 // two ConfirmRoutes and two ApplyRoutes) costs ~28, so ~430 a day, inside the four round-3 mid-confirm rates (52-1,142 a day).
+// Calibration: the weights are estimates. Unrouted confirmation matches the original's single-call first phase (S11); the timing
+// of ordinary routed cities is unmeasured, and the route-length cost is a provisional proxy for the original's route walk.
 bool cSC4TrafficSimulator::ConfirmTripsPhase(std::int64_t work) {
     while (sourceIndex_ < sources_.size()) {
         if (work <= 0) return false;

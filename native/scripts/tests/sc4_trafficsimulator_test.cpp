@@ -1683,6 +1683,39 @@ int main() {
         clock.on = wasOn;
     }
 
+    {   // the same slice with real route bytes: a routed freight source also pays one per two route bytes each walk reads. Its 13-byte
+        // route is read twice (ConfirmRoute, then ApplyRoute): 4 + 2 + 7 + 7 = 20 a source, and every fourth source (the first, here) is a
+        // reroute pass that walks nothing (6), so 66 a group of 4: 184 groups spend 12,144 of 12,160, and sources 737 (6) and 738 (20) end
+        // the slice at 738. Without the route charge a source costs 6, and the slice would confirm 2,027.
+        platform::FixedStepClock& clock = platform::FixedStepState();
+        const bool wasOn = clock.on;
+        clock.on = true;
+        clock.owner = std::this_thread::get_id();
+        Host rh;
+        rh.cellsX = rh.cellsZ = 8;
+        cSC4TrafficSimulator routed(&rh, &random);
+        routed.InitGrid(8, 8);
+        std::vector<FakeLot> many(3000);
+        for (FakeLot& lot : many) {
+            cSC4TripData trip;
+            trip.kind = 3;
+            trip.type = 3;
+            trip.count = 0;   // no lot at the source cell and no trip count: capacity is still available
+            trip.route = {0, 1, 1, 0x40, 32, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55};
+            lot.trips.push_back(trip);
+            rh.listed.push_back(&lot);
+        }
+        routed.SetPassTotal(2000);
+        int days = 0, firstDay = 0;
+        for (int calls = 0; routed.CycleState() != 17 && calls < 2000 && days < 1; ++calls) {
+            if (!routed.DoDailySimulation()) continue;
+            ++days;
+            for (FakeLot& lot : many) firstDay += lot.refreshes;
+        }
+        CHECK(days == 1 && firstDay == 738);
+        clock.on = wasOn;
+    }
+
 
     {   // the search phases' pace (WorkOnFullTrips 0x100086c64 is timer-bound): a slice is the work of about the original's 4 ms
         // deadline (64 x 190), in expanded path-finder nodes plus kSearchOverhead (25) a search, with no search floor. On the counted
