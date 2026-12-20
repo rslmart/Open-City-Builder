@@ -260,8 +260,9 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          kCity, {}, {}, nullptr, true},
         {"smoothframes", "Smoother Frames",
          "The simulator aims for 60 frames a second at all three speeds, where the shipped game aims for 15 to 30 and spends the "
-         "rest of each frame simulating; paused behaviour is unchanged. Frames come smoother and days run a little faster in "
-         "cities up to 256 by 256; in 512 by 512 cities it slows the simulation, because drawing is paid more often per day. "
+         "rest of each frame simulating; paused behaviour is unchanged. Frames come about twice as often; at cheetah speed days "
+         "run about as fast in cities up to 256 by 256, but with the faster cheetah settings and in 512 by 512 cities the "
+         "simulation runs slower, because drawing is paid more often per day. "
          "The FPS cheat still overrides it. Takes effect when the speed changes or a city is opened.",
          kCity, {}, {}, nullptr, true},
         {"viewmovesim", "City Keeps Running While the View Moves",
