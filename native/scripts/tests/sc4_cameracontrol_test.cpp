@@ -672,7 +672,7 @@ int main() {
                         for (const float y : {0.0f, low, high}) {
                             // the row's ray, e + row * up + k * d, meets the plane at height y at depth k
                             const float k = (y - e.y - row * upY) / d.y;
-                            *inside = *inside && k >= *nearPlane - 1.0f && k <= *farPlane + 1.0f;
+                            *inside = *inside && k > *nearPlane && k < *farPlane;   // strictly between the planes
                         }
                     t.Shutdown();
                 }
@@ -691,6 +691,8 @@ int main() {
             CHECK(inside);
             CHECK(f - n <= 1.5f * classicRange(0.48f));
         }
+        planes(true, "0.55", 1440, 0.5f, 0.0f, 0.0f, &n, &f, &inside);     // flat, 0.55: the pixel snap moved the bottom row
+        CHECK(inside);                                                   // 4.6 m past the near plane at the near corner
         // At the table pitch with the target on a 540 m peak at the near corner, the target passes the eye's plane: the
         // camera must not turn round (the y = 0 background on the top row then lay 105 m nearer than the near plane).
         planes(true, "0.5235988", 1440, 0.5f, 0.0f, 540.0f, &n, &f, &inside);

@@ -509,10 +509,11 @@ void cSC4CameraControl::UpdateCameraZoomAndRotationParams() {
         // original's planes, which then cut the view's top or bottom off into the clear colour.
         const float high = std::max(moderncamera::g_state.terrainHigh, 0.0f);
         const float low = std::min(moderncamera::g_state.terrainLow, 0.0f);
-        const float rows = halfH * cosPitch / sinPitch, cos2 = cosPitch * cosPitch;
+        // the pixel snap below moves the drawn rows by up to a pixel, and a metre of margin stays for the float error
+        const float rows = (halfH + worldPerPixel_ / g_devicePixelScale) * cosPitch / sinPitch, cos2 = cosPitch * cosPitch;
         const float span = citySizeX_ * std::fabs(c) + citySizeZ_ * std::fabs(s);
-        far_ = std::max(far_, reach + rows + (high * cos2 - low) / sinPitch);
-        near_ = std::min(near_, reach - span * cosPitch - rows - (high - low * cos2) / sinPitch);
+        far_ = std::max(far_, reach + rows + (high * cos2 - low) / sinPitch + 1.0f);
+        near_ = std::min(near_, reach - span * cosPitch - rows - (high - low * cos2) / sinPitch - 1.0f);
     }
     camera_->SetOrtho(-halfW, halfW, -halfH, halfH, near_, far_);
     offset_.x = c * distance_;
@@ -541,6 +542,7 @@ void cSC4CameraControl::UpdateCameraPositionParams() {
     // snapping boundaries is not guaranteed); the base target corner, the farthest point, stays inside the far plane (1.5x
     // the reach) for targets up to about 9.6 km high. A factor below 0.01 the original never reaches (a 4096 m city would
     // need a target about 9.6 km high), so its cities are unchanged.
+    // (0.01 is an engineering floor: it keeps the eye some 92 to 934 m from the target, away from a near-zero LookAt vector.)
     factor = std::max(factor, 0.01f);
     cameraPos_ = cS3DVector3{target_.x + ox * factor, target_.y + oy * factor, target_.z + factor * oz};
     camera_->SetPosition(cameraPos_);
