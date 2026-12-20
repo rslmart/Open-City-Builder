@@ -437,6 +437,10 @@ void cSC43DRender::FitContainerToCity(float sizeX, float sizeZ) {
     if (scale == cityContainerScale_) return;
     cityContainerScale_ = scale;
     SetFixedViewToContainerOffsets();
+    // Port (built-in mod "moderncamera"; never while the mod has not been on): the classic offsets just set undo the ones a
+    // tilted rebuild fitted to the pitch (RebuildQuadGrid), which Draw would find current. 0 is the "no grid pitch yet" of
+    // the initial value, so Draw's pitch check takes the tilt up again on the next frame.
+    if (moderncamera::PitchGeneration() != 0) gridPitch_ = 0.0f;
     if (!quadGrid_) return;
     if (quadGrid_->ElementCount() > 0) {
         ReplaceQuadGrid(viewUtilities_ ? viewUtilities_->Rotation() : 0);

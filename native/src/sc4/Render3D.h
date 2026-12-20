@@ -626,6 +626,7 @@ public:
     int DirtyRectangleMaxArea() const { return dirtyMaxArea_; }
     std::size_t ShakeCount() const { return shakes_.size(); }
     SC4QuadGrid* QuadGrid() const { return quadGrid_; }
+    float FixedViewToContainerY(int rotation) const { return fixedViewToContainerY_[rotation]; }   // port: for the tests
     std::size_t ModelSortCount(int list) const {
         const std::vector<cSC4ModelSortElement>& v =
             list == 0 ? modelSortFront_ : (list == 1 ? modelSortBack_ : modelSortUnused_);

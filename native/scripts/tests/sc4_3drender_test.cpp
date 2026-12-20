@@ -15,6 +15,9 @@
 #include "s3d/Camera.h"
 #include "sc4/CameraControl.h"
 #include "sc4/WinAnimationRecorder.h"
+#include "sc4/CameraControl.h"
+#include "sc4/ModernCamera.h"
+#include "s3d/Camera.h"
 #include "sc4/OccupantManager.h"
 #include "sc4/Render3D.h"
 #include "sc4/SCProperty.h"
@@ -1655,6 +1658,48 @@ int main() {
             for (const cSC4ModelSortElement& e : sorted) sum += reinterpret_cast<std::uintptr_t>(e.model);
             CHECK(sum == 5000u * 5001u / 2u);
         }
+    }
+
+    // ---- Modern Camera: the city fit does not undo the tilt's grid offsets --------------------------------------------------
+    // City setup tilts the view (a rebuild that moves the grid's Y offsets up by the pitch's excess) and then calls
+    // FitContainerToCity, which resets them to the classic ones; the next frame must fit them to the pitch again.
+    {
+        cSC43DRender::StaticSetGDriver(&driver);   // the block before leaves none
+        setenv("SC4_CAMPITCH", "1.483", 1);
+        sc4::moderncamera::SetOn(true);   // Reset: the pitch is forced, so the view is tilted
+        const auto frame = [&](bool fitAfterTilt, float offsets[4]) {
+            FakeHost host;
+            host.citySize = 8192.0f;
+            SetRender3DHost(&host);
+            auto* render = new cSC43DRender();
+            render->AddRef();
+            render->SetViewportSize(640, 480);
+            CHECK(render->Init());
+            auto* camera = new s3d::cS3DCamera();
+            auto* control = new sc4::cSC4CameraControl();
+            control->AddRef();
+            control->Init(cS3DVector3{4096.0f, 0.0f, 4096.0f}, camera);
+            control->SetViewportSize(640, 480);
+            control->SetCitySize(8192.0f, 8192.0f);
+            render->SetCamera(camera);
+            render->SetCameraControl(control);
+            if (!fitAfterTilt) render->FitContainerToCity(8192.0f, 8192.0f);
+            render->Draw();   // the tilted rebuild
+            if (fitAfterTilt) {
+                render->FitContainerToCity(8192.0f, 8192.0f);   // as the city-ready handler does, after the view's rebuild
+                render->Draw();
+            }
+            for (int i = 0; i < 4; ++i) offsets[i] = render->FixedViewToContainerY(i);
+            CHECK(render->Release() == 0);
+            control->Shutdown();
+            control->Release();
+        };
+        float fitFirst[4], fitAfter[4];
+        frame(false, fitFirst);   // the order that always worked
+        frame(true, fitAfter);
+        for (int i = 0; i < 4; ++i) CHECK(Near(fitAfter[i], fitFirst[i]));
+        sc4::moderncamera::SetOn(false);
+        unsetenv("SC4_CAMPITCH");
     }
 
     (void)driver;
