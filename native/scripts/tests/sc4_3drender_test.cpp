@@ -578,7 +578,7 @@ int main() {
         CHECK(render->Release() == 0);
     }
 
-    // ---- dirty rectangles entirely off the left or top (0x100769c69, 0x100769c7a: right <= 0, bottom <= 0) ----
+    // ---- dirty rectangles entirely off the left or top (0x100769c69, 0x100769c7e: right <= 0, bottom <= 0) ----
     {
         FakeHost host;
         SetRender3DHost(&host);
