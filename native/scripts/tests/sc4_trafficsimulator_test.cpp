@@ -1648,8 +1648,9 @@ int main() {
         sc4::SetSimGridCity(nullptr);
     }
 
-    {   // the confirm phase (state 16) has its own slice (256 trips / 1,024 sources, WorkOnConfirmTrips 0x1000866ba is timer-bound):
-        // 1,000 sources of two trips are confirmed in 8 days (one slice a day, the 20-trip quota met), not 16 slices of 64 sources.
+    {   // the confirm phase's pace (WorkOnConfirmTrips 0x1000866ba is timer-bound, no count): a slice is the search slice's work
+        // (64 x 190 = 12,160), 4 a source and 2 a trip, so 3,000 unrouted two-trip sources (8 each) take 1,520 on day 1 and the rest
+        // on day 2 (the 20-trip quota is met), where the old 256-trip slice took 128 a day for 24 days.
         // The counted clock makes the 4 ms day timer deterministic; only calls that finish a day (return true) count as days.
         platform::FixedStepClock& clock = platform::FixedStepState();
         const bool wasOn = clock.on;
@@ -1659,7 +1660,7 @@ int main() {
         ch.cellsX = ch.cellsZ = 8;
         cSC4TrafficSimulator confirm(&ch, &random);
         confirm.InitGrid(8, 8);
-        std::vector<FakeLot> many(1000);
+        std::vector<FakeLot> many(3000);
         for (FakeLot& lot : many) {
             cSC4TripData trip;
             trip.kind = 0;
@@ -1676,9 +1677,9 @@ int main() {
         }
         int refreshed = 0;
         for (FakeLot& lot : many) refreshed += lot.refreshes;
-        CHECK(confirm.CycleState() == 17 && refreshed == 1000);
-        CHECK(firstDay == 128);   // 256 trips = 128 two-trip sources (a fixed 256-source budget would give 256)
-        CHECK(days == 8);         // 64-source slices: 16 days
+        CHECK(confirm.CycleState() == 17 && refreshed == 3000);
+        CHECK(firstDay == 1520);   // 12,160 / 8
+        CHECK(days == 2);
         clock.on = wasOn;
     }
 

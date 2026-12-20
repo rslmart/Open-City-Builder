@@ -809,6 +809,10 @@ private:
     // the original's 4 ms at ~330 ns a node), and what one search costs besides its nodes (~8 us)
     static constexpr std::int64_t kSearchWorkPerUnit = 190;
     static constexpr std::int64_t kSearchOverhead = 25;
+    // port (pace, ConfirmTripsPhase): the confirm slice spends the same units x kSearchWorkPerUnit work: per source (its traffic
+    // refresh), per trip, and per two route bytes each route walk (ConfirmRoute, ApplyRoute) reads
+    static constexpr std::int64_t kConfirmSourceWork = 4;
+    static constexpr std::int64_t kConfirmTripWork = 2;
     std::int64_t sliceWorkLeft_ = 0;   // port: the search work left of a slice a timer stopped (SearchPhase)
     int cellsX_ = 0, cellsZ_ = 0;
     cSC4SimGrid<std::uint8_t>* airMap_ = nullptr;           // 0x89d5c3a2
@@ -856,11 +860,11 @@ private:
 
     void EnterState(std::uint32_t state);
     void ResetSources();
-    bool ConfirmTripsPhase(int& units);              // state 16
+    bool ConfirmTripsPhase(std::int64_t work);       // state 16
     // states 17 / 18; port (phase 14): `timer` also ends a slice in a city larger than 256 cells (see the definition)
     bool SearchPhase(bool reRoute, std::int64_t& work, const cSC4LimitTimer* timer = nullptr);
     bool SplitSearchSlices() const;
-    void ConfirmSourceTrips(ITrafficLot& source);    // 0x0071D920
+    std::int64_t ConfirmSourceTrips(ITrafficLot& source);   // 0x0071D920 (port: returns the work spent, ConfirmTripsPhase)
     int PerformPathSearch(ITrafficLot& source, cSC4TripData& trip);   // 0x0071C6C0: 1 found, 0 not found
     void SetupTripFor(ITrafficLot& source, cSC4TripData& trip);       // 0x0070EC40
     void CompleteTripSourceCalculations(ITrafficLot& source);         // 0x0070F0A0

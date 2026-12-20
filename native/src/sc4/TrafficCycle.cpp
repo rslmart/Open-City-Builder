@@ -1297,7 +1297,7 @@ bool cSC4TrafficSimulator::WorkOnSimCycle(const cSC4LimitTimer& timer) {
     if (profile.On()) profile.Suffix(std::to_string(cycleState_));
     switch (cycleState_) {
         case 0: StartRecalc(); break;
-        case 16: finished = ConfirmTripsPhase(units); break;
+        case 16: finished = ConfirmTripsPhase(std::int64_t(units) * kSearchWorkPerUnit); break;
         case 17:
         case 18:
         {
@@ -1420,29 +1420,32 @@ void cSC4TrafficSimulator::StartRecalc() {
     RecalculateNeighborConnectionCapacities();
 }
 
-// Port: the original's WorkOnConfirmTrips (Mac 0x1000866ba; WorkOnReRouteTrips 0x100086846 and WorkOnFullTrips 0x100086c64 the
-// same) walks the sources under the daily call's 4 ms cSC4DynamicLimitTimer only (deadline check at 0x1000867c5), with no unit
-// count, so its rate depends on the machine. Confirming does no path search, so 4 ms covers many sources. The round-3 saves
-// show the rate only at four mid-confirm snapshots (252, 1,142, 52 and 911 records a day); OCB's one slice of 64 sources gave
-// 24.6-25.7 records a day in the year-one snapshots. 256 trips (1,024 sources) a day is a conservative deterministic
-// approximation of the original's timer-bound rate on modern hardware, not a measured constant. A confirm cycle took ~100-140
-// days at 64 sources; that is the cycle's length, not every new lot's wait. A slice ends at the first source boundary after
-// 4 x units trips or 16 x units sources, at the default 64 units.
-bool cSC4TrafficSimulator::ConfirmTripsPhase(int& units) {
-    std::int64_t sources = std::int64_t(units) * 16;
-    const std::uint64_t tripEnd = std::uint64_t(processed_) + std::uint64_t(units) * 4;
+// Port (pace): the original's WorkOnConfirmTrips (Mac 0x1000866ba) has no source or trip count. It walks the sources under the
+// daily call's 4 ms cSC4DynamicLimitTimer only (deadline check at 0x1000867be-0x1000867ce, every source while the timer's step is
+// 0x400) and returns false only when the timer runs out (0x1000867e5) or true when the sources are done (0x1000867dc), like
+// WorkOnFullTrips. DoDailySimulation (0x10007ea57-0x10007ea8e) then ends the day if the quota is met: max(quota, 4 ms) a day.
+// Confirming does no path search, so 4 ms covers many trips: in OCB-D2 city A (OpenSC4 S11) the original confirmed the whole
+// first cycle (~1,900 trips, 256 done at the save) in its first daily call and entered state 18 on day 2. OCB counts the work
+// instead of the time, in the search slice's unit and budget (units x kSearchWorkPerUnit, ~330 ns a unit, so C6's k scales it
+// too): kConfirmSourceWork a source, kConfirmTripWork a trip, and one per two route bytes a route walk reads. A slice ends at the
+// first source boundary once the work is spent (always at least one source). Estimates, not measured: a fresh city's unrouted
+// one-trip sources give ~2,000 a slice (the original: the ~1,650 left in one call); a routed trip (~50 cells, ~13 bytes, read by
+// two ConfirmRoutes and two ApplyRoutes) costs ~28, so ~430 a day, inside the four round-3 mid-confirm rates (52-1,142 a day).
+bool cSC4TrafficSimulator::ConfirmTripsPhase(std::int64_t work) {
     while (sourceIndex_ < sources_.size()) {
-        if (sources-- <= 0 || processed_ >= tripEnd) return false;
+        if (work <= 0) return false;
         ITrafficLot& source = *sources_[sourceIndex_++];
         source.RefreshTrafficSource(source.TrafficSource());   // UpdateTrafficVolume
-        ConfirmSourceTrips(source);
+        work -= kConfirmSourceWork + ConfirmSourceTrips(source);
     }
     return true;
 }
 
-void cSC4TrafficSimulator::ConfirmSourceTrips(ITrafficLot& source) {
+std::int64_t cSC4TrafficSimulator::ConfirmSourceTrips(ITrafficLot& source) {
     std::list<cSC4TripData>* trips = source.TripList(source.TrafficSource());
-    if (!trips) return;
+    if (!trips) return 0;
+    std::int64_t work = 0;
+    auto walked = [&work](const std::vector<std::uint8_t>& route) { work += std::int64_t(route.size() + 1) / 2; };
     const bool reroute = ((++passCounters_[3]) & 3) == rerouteBucket_;
     for (const cSC4TripData& trip : *trips) passCounters_[7] += trip.kind == 0 ? 1 : 0;
     if (reroute) {
@@ -1466,19 +1469,22 @@ void cSC4TrafficSimulator::ConfirmSourceTrips(ITrafficLot& source) {
     source.OccupiedRect(rect);
     for (cSC4TripData& trip : *trips) {
         ++processed_;
+        work += kConfirmTripWork;
         if (trip.kind == 3) {
             if (CapacityStillAvailable(trip)) {
                 trip.kind = trip.type == 3 ? 0 : 1;
-                if (!reroute && ConfirmRoute(trip.route)) {
+                if (!reroute && (walked(trip.route), ConfirmRoute(trip.route))) {
                     const bool probe = (trip.flags & 2) != 0;
                     if (trip.type == 3) {
-                        if (!probe) ApplyRoute(trip.route, trip.count, rect, trip.sourceX, trip.sourceZ, 0, trip.type);
+                        if (!probe) { walked(trip.route); ApplyRoute(trip.route, trip.count, rect, trip.sourceX, trip.sourceZ, 0, trip.type); }
                         trip.kind = 3;
                     } else if (trip.flags & 1) {
-                        if (!probe) ApplyRoute(trip.route, trip.count, rect, trip.sourceX, trip.sourceZ, 2, trip.type);
+                        if (!probe) { walked(trip.route); ApplyRoute(trip.route, trip.count, rect, trip.sourceX, trip.sourceZ, 2, trip.type); }
                         trip.kind = 3;
-                    } else if (ConfirmRoute(trip.routeReversed)) {
+                    } else if ((walked(trip.routeReversed), ConfirmRoute(trip.routeReversed))) {
                         if (!probe) {
+                            walked(trip.route);
+                            walked(trip.routeReversed);
                             ApplyRoute(trip.route, trip.count, rect, trip.sourceX, trip.sourceZ, 0, trip.type);
                             ApplyRoute(trip.routeReversed, trip.count, rect, trip.sourceX, trip.sourceZ, 1, trip.type);
                         }
@@ -1499,6 +1505,7 @@ void cSC4TrafficSimulator::ConfirmSourceTrips(ITrafficLot& source) {
         if (trip.kind == 1) ++toReRoute_;
         else if (trip.kind == 0) ++toSearch_;
     }
+    return work;
 }
 
 // SetupTrip 0x0070EC40 for pf (the outbound leg).
