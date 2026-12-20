@@ -2,6 +2,9 @@
 // quirks). Every function below carries its original address; functions whose body could not be completed are marked
 // PARTIAL / SKIPPED in the same comment and in notes/ledger_pending/cSC4EffectsManager.txt.
 #include "sc4/EffectsManager.h"
+#if defined(__APPLE__) || defined(__linux__)
+#include <execinfo.h>   // the SC4_FXDEBUG sender backtrace
+#endif
 #include "platform/LiveCount.h"
 #include "sc4/RenderProperties.h"
 #include "sc4/OccupantManager.h"
@@ -505,6 +508,13 @@ void cSC4EffectsManager::UpdateActiveVisualEffects() {
     ActivateNewVisualEffects();
 }
 
+namespace {
+bool FxTrace() {   // SC4_FXDEBUG: the load-time trace of the atmospheric effect (port diagnostics)
+    static const bool on = std::getenv("SC4_FXDEBUG") != nullptr;
+    return on;
+}
+}  // namespace
+
 // @ 0x1005e0102: count the running effects (not the kept ones — quirk), recycle the stopped effects nobody else holds,
 // then retire the finished particle systems and activate the new effects.
 void cSC4EffectsManager::DeactivateUnusedVisualEffects() {
@@ -515,11 +525,14 @@ void cSC4EffectsManager::DeactivateUnusedVisualEffects() {
     kept.reserve(activeVisualEffectSlots_.size());
     for (int index : activeVisualEffectSlots_) {
         auto* effect = visualEffects_[static_cast<std::size_t>(index)].get();
+        const bool wasStarted = effect->IsStarted();
         if (!effect->CheckIfStopped()) {
             ++activeVisualEffectCount_;
             kept.push_back(index);
             continue;
         }
+        if (effect == atmosphericEffect_ && wasStarted && FxTrace())
+            std::fprintf(stderr, "fx: atm stopped frame %d lod %d active %d components %zu\n", fxFrame_, lodLevel_, effectsActive_ ? 1 : 0, effect->Components().size());
         if (effect->RefCount() != 1) {
             kept.push_back(index);
             continue;
@@ -615,6 +628,7 @@ void cSC4EffectsManager::DoZoomChanged(int zoom) {
     globalParams_.cameraDistance = lodScale_;
     worldUnitsPerViewportUnit_ = host_ ? host_->WorldUnitsPerViewportUnit() * host_->RenderHeightScale() : 0.0f;
     globalParams_.maxAlpha = worldUnitsPerViewportUnit_;   // the original reads +0xf24 as the particle max alpha
+    if (FxTrace()) std::fprintf(stderr, "fx: zoom %d lod %d prev %d active %d frame %d\n", zoom, lodLevel_, previousLodLevel_, effectsActive_ ? 1 : 0, fxFrame_);
     UpdateActiveVisualEffects();
 }
 
@@ -789,6 +803,7 @@ bool cSC4EffectsManager::Update(SC4DrawContext* context) {
     // decals or flashes, and the elapsed time carries over to the next frame.
     constexpr std::uint32_t kRenderSnapshot = 28;
     if (context && context->RenderBool(kRenderSnapshot)) return true;
+    ++fxFrame_;
     const float elapsed = elapsedSeconds_;
     IParticlesDrawContext* draw = host_ ? host_->ParticlesDrawContext(context) : nullptr;
     // The depth key: the view rotation picks the world axis along which the camera looks and its sign
@@ -1487,6 +1502,14 @@ bool cSC4EffectsManager::DoMessage(cIGZMessage2* message) {
         auto* standard = static_cast<cIGZMessage2Standard*>(message);
         const auto* oldZoom = static_cast<const int*>(standard->GetVoid1());
         const auto* newZoom = static_cast<const int*>(standard->GetVoid2());
+        if (oldZoom && newZoom && FxTrace()) {
+            std::fprintf(stderr, "fx: view message %08x old %d/%d new %d/%d lod %d active %d frame %d\n", type, oldZoom[0], oldZoom[1], newZoom[0],
+                         newZoom[1], lodLevel_, effectsActive_ ? 1 : 0, fxFrame_);
+#if defined(__APPLE__) || defined(__linux__)
+            void* frames[12];
+            backtrace_symbols_fd(frames, backtrace(frames, 12), 2);   // the sender (port diagnostics)
+#endif
+        }
         if (oldZoom && newZoom) {
             if (type == 0xa6b79620 || oldZoom[0] != newZoom[0]) DoZoomChanged(newZoom[0]);
             if (oldZoom[1] != newZoom[1]) DoRotationChanged();
@@ -1513,7 +1536,19 @@ bool cSC4EffectsManager::DoMessage(cIGZMessage2* message) {
     switch (type) {
         case 0x66956814: UpdateSnowline(); break;
         case 0x697d01ed: DoEffectsTick(); break;
-        case 0xab96b05f: effectsActive_ = true; UpdateActiveVisualEffects(); break;
+        case 0xab96b05f: {
+            auto traceAtm = [&](const char* when) {
+                if (FxTrace())
+                    std::fprintf(stderr, "fx: effects active %s: active %d lod %d atm %p started %d components %zu frame %d\n", when, effectsActive_ ? 1 : 0, lodLevel_,
+                                 static_cast<void*>(atmosphericEffect_), atmosphericEffect_ && atmosphericEffect_->IsStarted() ? 1 : 0,
+                                 atmosphericEffect_ ? atmosphericEffect_->Components().size() : 0, fxFrame_);
+            };
+            traceAtm("before");
+            effectsActive_ = true;
+            UpdateActiveVisualEffects();
+            traceAtm("after");
+            break;
+        }
         case 0x26d31ec2: suppressOccupantEffects_ = true; break;
         case 0xc9f775bb: DoRenderPropertiesChanged(); break;   // render properties changed
         case 0x26d31ec1:   // PostCityInit (i386 0x0040a90a): the 1000 ms effects tick starts, holding the manager while it runs,
@@ -1590,6 +1625,9 @@ void cSC4EffectsManager::DoRenderPropertiesChanged() {
         };
         follow(atmosphericEffect_, cloudsAndFog, "atmospheric_effects");
         follow(waterEffect_, waterEffects, "water_effects");
+        if (FxTrace())
+            std::fprintf(stderr, "fx: atm created %p lod %d components %zu frame %d\n", static_cast<void*>(atmosphericEffect_), lodLevel_,
+                         atmosphericEffect_ ? atmosphericEffect_->Components().size() : 0, fxFrame_);
     }
     host_->ForceFullRedraw();
     if (buffers) buffers->Release();

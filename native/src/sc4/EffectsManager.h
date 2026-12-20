@@ -532,6 +532,7 @@ private:
     int zoom_ = -1;                                     // +0xec0
     int lodLevel_ = -1;                                 // +0xec4 (-1 until the first zoom message: i386 ctor 0x00407e30)
     int previousLodLevel_ = -1;                         // +0xec8
+    int fxFrame_ = 0;                                   // port: Update calls, for the SC4_FXDEBUG trace
     int lodOffset_ = 0;                                 // +0xecc
     std::uint32_t particlesDrawn_ = 0;                  // +0xed0
     std::uint32_t activeVisualEffectCount_ = 0;         // +0xed4
