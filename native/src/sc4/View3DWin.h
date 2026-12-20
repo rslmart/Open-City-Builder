@@ -795,6 +795,8 @@ public:
     // Port: the built-in mod "moderncamera" is on: the wheel zooms smoothly and a middle-button drag tilts the view
     // (sc4/ModernCamera.h).
     virtual bool ModernCameraOn() { return false; }
+    // The city terrain's lowest and highest altitude (cSTETerrain +0x90 / +0x94); false without a terrain.
+    virtual bool TerrainHeightRange(float& low, float& high) { (void)low; (void)high; return false; }
     virtual bool PopupModalDialogsEnabled() = 0;                      // SC4GetPopupModalDialogsEnabled
     virtual std::uint32_t SimulationFrameCounter() = 0;               // (+0x170) vslot 0x48
     virtual bool FilterUiCommandMessage(cGZMessage& message) = 0;     // nsSC4TutorialSystem @ 0x10006008e (true = keep it)

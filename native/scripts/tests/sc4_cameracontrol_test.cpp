@@ -9,6 +9,7 @@
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/BackingStore.h"
 #include "sc4/CameraControl.h"
+#include "sc4/ModernCamera.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -639,6 +640,52 @@ int main() {
     CHECK(c.Camera() == nullptr);
     CHECK(!c.UpdateCameraPosition(0));               // no camera: nothing to update
     SetCameraControlHost(nullptr);
+
+    // ---- Modern Camera: tilted, the clip planes reach the view's far and near corners ----
+    // The 512 x 512 city in a 2560 x 1440 view at magnification 0.5 and pitch 0.48: the top row meets the ground
+    // halfH * cot(pitch) beyond the target, and the terrain adds its range / sin(pitch). Off, or at a table pitch, the
+    // planes are the original's.
+    {
+        namespace mc = sc4::moderncamera;
+        const auto planes = [](bool on, const char* pitch, int height, float magnification, float* nearPlane, float* farPlane,
+                               float* halfH) {
+            setenv("SC4_CAMPITCH", pitch, 1);
+            mc::SetOn(on);
+            mc::SetTerrainHeights(250.0f, 538.0f);
+            cSC4CameraControl t;
+            auto* tc = new s3d::cS3DCamera();
+            t.Init({0, 288, 0}, tc);   // the far corner of rotation 0
+            t.SetViewportSize(height * 16 / 9, height);
+            t.SetCitySize(8192.0f, 8192.0f);
+            t.SetCustomMagnification(magnification);
+            t.UpdateCameraPosition(kCameraUpdateCitySize);
+            t.GetDistancesToClipPlanes(*nearPlane, *farPlane);
+            *halfH = 0.5f * float(height) * t.WorldPerPixel();
+            t.Shutdown();
+            mc::SetOn(false);
+            unsetenv("SC4_CAMPITCH");
+        };
+        float n = 0, f = 0, halfH = 0;
+        planes(true, "0.48", 1440, 0.5f, &n, &f, &halfH);
+        const float p = 0.48f, reach = 8192.0f / std::cos(p), margin = 538.0f / std::sin(p);
+        const float rows = halfH / std::tan(p);
+        const float a = 0.3926991f * 3.0f, span = 8192.0f * (std::fabs(std::cos(a)) + std::fabs(std::sin(a)));
+        CHECK(Near(f, reach + rows + margin));                               // the view's far corner
+        CHECK(Near(n, reach - span * std::cos(p) - rows - margin));          // and its near corner
+        const float diagonal = std::sqrt(2.0f) * 8192.0f;
+        const auto classic = [&](float pitch, float& cn, float& cf) {
+            const float r = 8192.0f / std::cos(pitch);
+            cn = float(double(r - diagonal / std::cos(pitch)) * 0.95);
+            cf = 1.5f * r;
+        };
+        float cn = 0, cf = 0;
+        planes(false, "0.48", 1440, 0.5f, &n, &f, &halfH);                   // mod off: the table pitch and its planes
+        classic(0.5235988f, cn, cf);
+        CHECK(n == cn && f == cf);
+        planes(true, "0.5235988", 768, 1.0f, &n, &f, &halfH);                // tilted to a table pitch in a view the
+        CHECK(n == cn && f == cf);                                           // original's planes cover: unchanged
+        mc::SetTerrainHeights(0.0f, 0.0f);
+    }
 
     if (failures == 0) std::printf("sc4_cameracontrol OK\n");
     return failures == 0 ? 0 : 1;

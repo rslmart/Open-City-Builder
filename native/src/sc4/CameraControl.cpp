@@ -496,13 +496,26 @@ void cSC4CameraControl::UpdateCameraZoomAndRotationParams() {
     far_ = 1.5f * reach;
     const float halfW = float(double(viewportW_) * 0.5 * double(worldPerPixel_));
     const float halfH = float(double(viewportH_) * 0.5 * double(worldPerPixel_));
-    camera_->SetOrtho(-halfW, halfW, -halfH, halfH, near_, far_);
     const float angle = float(rotation) * kHalfPi + (yaw + kHalfPi);
     const float s = std::sin(angle), c = std::cos(angle);
+    if (moderncamera::Tilted()) {
+        // Port (built-in mod "moderncamera"; the table's pitches keep the original's planes): a ground point's depth is
+        // reach less its offset from the base target (the city corner farthest from the camera) along the view, so the
+        // city's ground lies between reach - span * cos(pitch) and reach. The view's top and bottom rows meet the ground
+        // halfH * cot(pitch) beyond and before the target, and terrain (or the y = 0 ground the background is laid on)
+        // up to `margin` further. At a low pitch, a tall view or a low magnification that passes the original's planes,
+        // which then cut the view's top or bottom off into the clear colour.
+        const float lift = std::max(moderncamera::g_state.terrainHigh, 0.0f) - std::min(moderncamera::g_state.terrainLow, 0.0f);
+        const float margin = lift / sinPitch;
+        const float rows = halfH * cosPitch / sinPitch;
+        const float span = citySizeX_ * std::fabs(c) + citySizeZ_ * std::fabs(s);
+        far_ = std::max(far_, reach + rows + margin);
+        near_ = std::min(near_, reach - span * cosPitch - rows - margin);
+    }
+    camera_->SetOrtho(-halfW, halfW, -halfH, halfH, near_, far_);
     offset_.x = c * distance_;
     offset_.y = reach * sinPitch;
     offset_.z = distance_ * s;
-    moderncamera::LogCameraState(zoom, mag, pitch, rotation);   // SC4_CAMLOG
 }
 
 void cSC4CameraControl::UpdateCameraPositionParams() {
@@ -560,6 +573,7 @@ void cSC4CameraControl::UpdateCameraPositionParams() {
     ConvertWorldPointToCameraPlanePoint(cameraPos_, planePoint_);
     screenOffset_.x = planePoint_.x * pixelPerWorld_ + offset.x;
     screenOffset_.y = pixelPerWorld_ * planePoint_.y + offset.y;
+    moderncamera::LogCameraState(zoom_, magnification_, pitch_, rotation_, near_, far_, target_.x, target_.z);   // SC4_CAMLOG
 }
 
 void cSC4CameraControl::UpdateScrollBounds() {

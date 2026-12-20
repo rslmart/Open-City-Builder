@@ -20,16 +20,11 @@
 
 namespace sc4::moderncamera {
 
-// The lowest pitch. The mod's kMinPitch is 0.261 (15 degrees); here it is 0.48 (27.5 degrees), because the camera
-// control's far plane is 1.5 * reach (reach = 8192 m / cos pitch, UpdateCameraZoomAndRotationParams) for every pitch, and
-// the renderer's ground-plane background (ClearViewport) ends where that plane meets the ground: above it the view is
-// the clear colour, a black band. With the view target on the city's far corner (the furthest the mod lets it go) at
-// terrain height y, the ground is drawn up to 4096 * tan(pitch) / cos(pitch) - y / cos(pitch) metres above the view's
-// centre; half a view is (height in pixels / 2) * 2.613 m / magnification at zoom stage 0. At 0.261 that predicts the
-// 63-65 pixel band seen on the 512 x 512 city (768 pixel view, magnification 1, y = 288). At 0.48 the view is clean up to
-// about 796 pixels high at the mod's lowest magnification (0.5) and twice that at magnification 1; the classic 0.5236
-// is clean up to about 918 pixels at 0.5. Known limit: a taller window zoomed out that far, or higher corner terrain,
-// shows the band again (the far plane is not scaled while the mod is on).
+// The lowest pitch. The mod's kMinPitch is 0.261 (15 degrees); here it is 0.48 (27.5 degrees), chosen when the camera
+// control's far plane was 1.5 * reach for every pitch and cut the view's top into a band of the clear colour. While tilted
+// the planes now reach the view's far and near corners (UpdateCameraZoomAndRotationParams), so the band no longer limits
+// the pitch; 0.48 stays because lower pitches cost much more per pan frame (slice 1: about 28 ms median, 37 ms p95 at
+// 0.261) and the buildings are drawn for the shipped angles.
 constexpr float kMinPitch = 0.48f;
 constexpr float kDefaultPitch = 0.52359879f;                // kDefaultPitch: the table's angle at zoom 0 (above kMinPitch)
 constexpr float kMaxPitch = 1.483f;                         // kMaxPitch
@@ -46,6 +41,7 @@ struct State {
     bool classicHold = false;   // the region thumbnail is being drawn: the table angle shows
     float pitch = kDefaultPitch;
     std::uint32_t generation = 0;   // counts the changes of what EffectivePitch answers
+    float terrainLow = 0.0f, terrainHigh = 0.0f;   // the city's lowest and highest terrain (the tilted clip planes)
 };
 inline State g_state;
 
@@ -59,6 +55,14 @@ inline std::uint32_t PitchGeneration() { return g_state.generation; }
 inline float SanitizePitch(float pitch) { return std::clamp(pitch, kMinPitch, kMaxPitch); }   // SanitizePitch
 inline void PitchChanged(bool wasTilted) {
     if (wasTilted || Tilted()) ++g_state.generation;
+}
+
+// The terrain's height range, for the tilted clip planes; true when it changed (the planes are then worked out again).
+inline bool SetTerrainHeights(float low, float high) {
+    if (low == g_state.terrainLow && high == g_state.terrainHigh) return false;
+    g_state.terrainLow = low;
+    g_state.terrainHigh = high;
+    return true;
 }
 
 // SC4CameraController::Reset (the mod turns on, a city opens): the next camera action starts from the pitch the view
@@ -145,23 +149,32 @@ inline int NearestClassicZoomLevel(float onScreenZoomLevel, const int stagePixel
     }
     return nearest;
 }
-// SC4_CAMLOG=1: one line on stderr whenever the camera's zoom stage, magnification, pitch or rotation changed, and the
-// renderer's lines about its full view updates (cSC43DRender::DoFullViewUpdate, DoViewPitchChange).
+// SC4_CAMLOG=1: one line on stderr whenever the camera's zoom stage, magnification, pitch, rotation or clip planes changed,
+// one line with the view target (x, z) at every camera update, changed or not (a scroll held against the city's edge
+// shows as repeated targets), and the renderer's lines about its full view updates (cSC43DRender::DoFullViewUpdate,
+// DoViewPitchChange).
 inline bool LogOn() {
     static const bool enabled = std::getenv("SC4_CAMLOG") != nullptr;
     return enabled;
 }
-inline void LogCameraState(int zoom, float magnification, float pitch, int rotation) {
+inline void LogCameraState(int zoom, float magnification, float pitch, int rotation, float nearPlane, float farPlane,
+                           float targetX, float targetZ) {
     if (!LogOn()) return;
     static int lastZoom = -1, lastRotation = -1;
-    static float lastMagnification = 0.0f, lastPitch = 0.0f;
-    if (zoom == lastZoom && rotation == lastRotation && magnification == lastMagnification && pitch == lastPitch) return;
-    lastZoom = zoom;
-    lastRotation = rotation;
-    lastMagnification = magnification;
-    lastPitch = pitch;
-    std::fprintf(stderr, "camera: zoom %d magnification %.6f pitch %.6f rotation %d\n", zoom, static_cast<double>(magnification),
-                 static_cast<double>(pitch), rotation);
+    static float lastMagnification = 0.0f, lastPitch = 0.0f, lastNear = 0.0f, lastFar = 0.0f;
+    if (zoom != lastZoom || rotation != lastRotation || magnification != lastMagnification || pitch != lastPitch ||
+        nearPlane != lastNear || farPlane != lastFar) {
+        lastZoom = zoom;
+        lastRotation = rotation;
+        lastMagnification = magnification;
+        lastPitch = pitch;
+        lastNear = nearPlane;
+        lastFar = farPlane;
+        std::fprintf(stderr, "camera: zoom %d magnification %.6f pitch %.6f rotation %d near %.1f far %.1f\n", zoom,
+                     static_cast<double>(magnification), static_cast<double>(pitch), rotation, static_cast<double>(nearPlane),
+                     static_cast<double>(farPlane));
+    }
+    std::fprintf(stderr, "camera: target %.2f %.2f\n", static_cast<double>(targetX), static_cast<double>(targetZ));
 }
 
 }  // namespace sc4::moderncamera

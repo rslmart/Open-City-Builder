@@ -796,6 +796,15 @@ struct StubView3DWin final : IView3DWinHost {
     bool KeepSimulatorRunningWhileViewMoves() override { return native::BuiltinModOn("viewmovesim"); }
     bool MayorModeTerraforming() override { return native::BuiltinModOn("mayorterraform"); }
     bool ModernCameraOn() override { return native::BuiltinModOn("moderncamera"); }
+    bool TerrainHeightRange(float& low, float& high) override {
+        sc4::cSC4City* city = native::HostCity();
+        cIGZUnknown* object = city ? city->GetComponent(sc4::CityComponent::Terrain) : nullptr;
+        auto* terrain = object ? dynamic_cast<sc4::cSTETerrain*>(object) : nullptr;
+        if (!terrain) return false;
+        low = terrain->MinHeight();
+        high = terrain->MaxHeight();
+        return true;
+    }
     std::uint32_t SimulationFrameCounter() override { return {}; }
     bool FilterUiCommandMessage(cGZMessage& message) override { return native::NativeTutorialFilterUiCommand(message); }
     bool TutorialCatalogOpened(cISC4WinCatalogView* catalog) override { return native::NativeTutorialCatalogOpened(catalog); }

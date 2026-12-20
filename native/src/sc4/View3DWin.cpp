@@ -430,6 +430,8 @@ void cSC4View3DWin::UpdateModernCamera() {
                 kViewportCellPixelWidth));
         }
     }
+    float low = 0.0f, high = 0.0f;   // the tilted clip planes cover the terrain (terraforming changes it)
+    if (on && host_->TerrainHeightRange(low, high) && moderncamera::SetTerrainHeights(low, high)) modernCameraRefresh_ = true;
     if (modernCameraTilt_ != 0.0f) {
         moderncamera::AddPitch(cameraControl_->PitchAngle(), modernCameraTilt_);
         modernCameraTilt_ = 0.0f;
