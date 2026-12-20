@@ -487,7 +487,8 @@ void cSC4CameraControl::UpdateCameraPositionParams() {
     // stay well behind that plane, but near the near corner of an 8192 m city on high ground (zoom 0 from about 380 m)
     // the target passes it, the factor turns negative and LookAt turns the view round: a mirrored image with the clip
     // planes behind it. The eye stays at least 1% of the offset on the camera's side. It only moves along the view, so
-    // the orthographic image is the same; the base target corner, the farthest point, stays inside the far plane (1.5x
+    // the orthographic x/y are the same mathematically (LookAt recomputes its basis in float, so pixel identity at
+    // snapping boundaries is not guaranteed); the base target corner, the farthest point, stays inside the far plane (1.5x
     // the reach) for targets up to about 9.6 km high. A factor below 0.01 the original never reaches (a 4096 m city would
     // need a target about 9.6 km high), so its cities are unchanged.
     factor = std::max(factor, 0.01f);
