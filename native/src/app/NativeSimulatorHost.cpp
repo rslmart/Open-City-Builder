@@ -9,6 +9,7 @@
 #include "app/NativeCheats.h"
 #include "app/NativeBoot.h"
 #include "app/NativeKeyboard.h"
+#include "app/NativeMods.h"
 #include "gz/CommandServer.h"
 #include "gz/GZFramework.h"
 #include "gz/cGZPersistResourceManager.h"
@@ -58,6 +59,7 @@ struct NativeSimulatorHost final : ISimulatorHost {
     }
     bool DebugFunctionalityEnabled() override { return native::GameDebugMode(); }   // SL::spSC4 vslot 0xa8 (GetDebugFunctionalityEnabled)
     bool IsDrivingMode() override { return NativeVehicleManagerIsDrivingMode(); }   // SL::spVehicleManager vslot 0x68
+    bool SmootherFrames() override { return native::BuiltinModOn("smoothframes"); }
     cISCPropertyHolder* TuningExemplar() override {
         if (!tuning_ && SL::spRM) {
             void* resource = nullptr;

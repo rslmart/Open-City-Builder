@@ -258,6 +258,12 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "in brackets is the speed the city really runs at; a large city is held back by its simulation and gains little. "
          "Tutorial cities keep the buttons. Takes effect when a city is opened.",
          kCity, {}, {}, nullptr, true},
+        {"smoothframes", "Smoother Frames",
+         "The city is drawn up to 60 times a second at every speed, where the shipped game draws 15 to 30 and spends the rest "
+         "of each frame simulating. Frames come smoother and days run a little faster in cities up to 256 by 256; in 512 by "
+         "512 cities it slows the simulation, because drawing is paid more often per day. The FPS cheat still overrides it. "
+         "Takes effect when the speed changes or a city is opened.",
+         kCity, {}, {}, nullptr, true},
         {"viewmovesim", "City Keeps Running While the View Moves",
          "The shipped game stops the city's clock while the view keeps moving, until the buildings in view have been drawn "
          "for it: holding a scroll or flying the U-Drive-It helicopter stops time. With this on the city keeps running while "
@@ -368,7 +374,7 @@ int ModSlot(const std::string& key) {
                                         "nodemolitionanim", "noplopsmoke", "quietcrews", "gamblingincome",
                                         "nopower", "nowater", "unlimitedmoney", "mayorterraform", "allrewards",
                                         "camdemand", "cambudget", "campolice", "camresidential", "camutilities", "camplaystyle",
-                                        "fastcheetah", "giantcities"};
+                                        "fastcheetah", "giantcities", "smoothframes"};
     for (int i = 0; i < static_cast<int>(std::size(slots)); ++i)
         if (key == slots[i]) return i;
     return -1;

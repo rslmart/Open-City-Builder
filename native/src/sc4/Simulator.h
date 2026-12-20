@@ -69,6 +69,7 @@ public:
     virtual bool DebugFunctionalityEnabled() = 0;                              // SL::spSC4 vslot 0xa8
     virtual bool IsDrivingMode() = 0;                                          // SL::spVehicleManager vslot 0x68
     virtual cISCPropertyHolder* TuningExemplar() = 0;                          // exemplar 0x6534284a / 0xe7e2c2db / 0xe9590e52
+    virtual bool SmootherFrames() { return false; }                            // ours: the built-in mod "smoothframes" is on
 };
 ISimulatorHost* SimulatorHost();
 void SetSimulatorHost(ISimulatorHost* host);
@@ -121,6 +122,7 @@ public:
     void SetSimTime(int time) { simTime_ = time; }
     int GetSimTime() const { return simTime_; }
     void SetMaxMillisecondsPerTick(std::uint32_t ms) { budgetMs_ = ms; }
+    std::uint32_t GetMaxMillisecondsPerTick() const { return budgetMs_; }
     float GetAnimationTimeDilation();
 
     // calendar

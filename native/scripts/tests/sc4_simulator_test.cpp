@@ -33,6 +33,8 @@ struct Host final : ISimulatorHost {
     bool IsDrivingMode() override { return false; }
     cISCPropertyHolder* tuning = nullptr;
     cISCPropertyHolder* TuningExemplar() override { return tuning; }
+    bool smooth = false;
+    bool SmootherFrames() override { return smooth; }
 };
 
 struct Agent final : cIGZMessageTarget2 {
@@ -271,6 +273,30 @@ int main() {
             slow.Shutdown();
         }
         host.tuning = nullptr;
+    }
+    {   // the built-in mod "smoothframes": the tick's budget is the original's 1000 / 30, 20, 15 ms by speed, and with the mod on
+        // 1000 / 60 ms at every speed; the FPS cheat (0x0ac07e24) still sets its own value afterwards
+        static constexpr std::uint32_t original[3] = {1000 / 30, 1000 / 20, 1000 / 15};
+        for (const bool smooth : {false, true}) {
+            host.smooth = smooth;
+            cSC4Simulator frames;                         // not started: OnTick only works out the budget (the clock stands still)
+            frames.SetClockForTest([] { return g_now; });
+            for (const int speed : {2, 1, 0}) {
+                CHECK(frames.SetSimSpeed(speed));
+                frames.OnTick(0);                         // the first one starts the tick clock
+                frames.OnTick(0);
+                CHECK(frames.GetMaxMillisecondsPerTick() == (smooth ? 1000 / 60 : original[speed]));
+            }
+            cRZString text("FPS 10");
+            cRZMessage2Standard cheat;
+            cheat.SetType(0x230e27ac);
+            cheat.SetData1(0x0ac07e24);
+            cheat.SetVoid2(&text);
+            frames.DoMessage(&cheat);
+            frames.OnTick(0);
+            CHECK(frames.GetMaxMillisecondsPerTick() == 100);
+        }
+        host.smooth = false;
     }
     if (!failures) std::printf("sc4_simulator OK\n");
     return failures != 0;

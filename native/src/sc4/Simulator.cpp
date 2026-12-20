@@ -24,6 +24,7 @@ namespace sc4 {
 namespace {
 ISimulatorHost* g_host = nullptr;
 constexpr std::uint32_t kFramesPerSpeed[3] = {30, 20, 15};            // DAT_100a1ac68
+constexpr int kSmootherFrameRate = 60;                                  // ours: the built-in mod "smoothframes"
 }  // namespace
 
 // Fixed-step runs: the rank of every agent in a set (the order of its first AddAgent), see AgentOrder.
@@ -181,6 +182,10 @@ void cSC4Simulator::ReadSimulatorTunableValues() {
 void cSC4Simulator::DoSetSimSpeed(int speed) {
     if (static_cast<unsigned>(speed) >= 3) return;
     targetFrameRate_ = static_cast<int>(kFramesPerSpeed[speed]);
+    // Port (built-in mod "smoothframes"): the tick fills 1000 / 60 ms of a frame at every speed, so frames come more often;
+    // the FPS cheat still sets its own value afterwards. A fixed-step run (SC4_FIXEDSTEP) counts this budget in clock reads,
+    // so the mod stays out of it.
+    if (g_host && g_host->SmootherFrames() && !platform::FixedStep()) targetFrameRate_ = kSmootherFrameRate;
     speed_ = speed;
     if (speed != 2) cheetahFactor_ = 1;                 // ours: leaving cheetah drops the live factor
     msPerInterval_ = PaceFor(speed);
