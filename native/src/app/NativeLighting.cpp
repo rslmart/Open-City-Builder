@@ -28,6 +28,7 @@
 #include "sc4/ServiceLocator.h"
 #include "sc4/Simulator.h"
 #include "sc4/ViewUtilities.h"
+#include "sc4/WeatherSimulator.h"
 #include "sc4/cSTETerrain.h"
 #include "app/NativeCityClasses.h"
 
@@ -118,7 +119,9 @@ public:
         if (pixels_.empty()) return cS3DVector3{1, 1, 1};
         const float fx = u * static_cast<float>(w_);
         int x0 = static_cast<int>(std::floor(fx)), x1 = static_cast<int>(std::ceil(fx));
-        int y = static_cast<int>(std::floor(v * static_cast<float>(h_)));
+        // clamped as a float first, so an out-of-range season never reaches an undefined float-to-int conversion
+        const float fy = std::floor(v * static_cast<float>(h_));
+        int y = fy < 0.0f ? 0 : (fy >= static_cast<float>(h_) ? static_cast<int>(h_) - 1 : static_cast<int>(fy));
         const float frac = fx - std::floor(fx);
         const int maxX = static_cast<int>(w_) - 1, maxY = static_cast<int>(h_) - 1;
         x0 = x0 < 0 ? 0 : (x0 > maxX ? maxX : x0);
@@ -180,11 +183,8 @@ public:
     SC4ViewUtilities* ViewUtilities() override { return g_render ? g_render->GetViewUtilities() : nullptr; }
     // SL::spRenderProperties: the application's render property set (published by SL::OnAppInit1), so the graphic options reach lighting
     cSC4RenderProperties* RenderProperties() override { return dynamic_cast<cSC4RenderProperties*>(SL::spRenderProperties); }
-    int CurrentSeasonMonth() override {
-        int year = 0, month = 1, day = 0, dayOfYear = 0, weekDay = 0;
-        if (g_simulator) g_simulator->GetSimDate(&year, &month, &day, &dayOfYear, &weekDay);
-        return month < 1 ? 0 : (month > 12 ? 11 : month - 1);
-    }
+    // SL::spWeatherSim vslot 0x78 (0x100777738): the season month 1..12, hemisphere shift included; the manager subtracts 1
+    int CurrentSeasonMonth() override { return sc4::WeatherSeasonMonth(SL::spWeatherSim); }
     void ForceFullRedraw() override { g_relight = true; }
     ILightingColorMap* CreateColorMap(std::uint32_t resourceKey) override {
         PngDecoder decode = DecodeFunction();

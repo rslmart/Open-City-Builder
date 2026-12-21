@@ -406,6 +406,15 @@ int cSC4WeatherSimulator::GetCurrentSeasonMonth() {
     return month;
 }
 
+int WeatherSeasonMonth(cIGZUnknown* weatherSim) {
+    void* raw = nullptr;
+    if (!weatherSim || !weatherSim->QueryInterface(kGZIID_cISC4WeatherSimulator, &raw) || !raw) return 1;
+    auto* weather = static_cast<cSC4WeatherSimulator*>(static_cast<cISC4WeatherSimulator*>(static_cast<cIGZUnknown*>(raw)));
+    const int month = weather->GetCurrentSeasonMonth();
+    weather->Release();
+    return month;
+}
+
 // @ 0x1000e4b5a. Quirk kept: the position is ignored and the *base* humidity is used, so the result is
 // (1 + baseHumidity) / 2 regardless of the current humidity.
 float cSC4WeatherSimulator::GetHumidity(float /*x*/, float /*z*/) {
