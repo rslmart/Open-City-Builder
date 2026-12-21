@@ -5,6 +5,8 @@
 //  - every frame moves it on by a fixed frame time;
 //  - the calendar time starts at a fixed second and follows the counted clock.
 // SC4_FIXEDSTEP=1 uses 20 microseconds per read and 16 ms per frame; SC4_FIXEDSTEP=READ_US,FRAME_MS sets both.
+// cRZVersion::GetSystemMemory reports 16384 MB in all and 8192 MB free, so what follows the free memory (the model loader's
+// reach at close zoom) is the same on every machine.
 // Timing that only goes to a log (PerfLog.h, the debug traces) keeps reading the machine's clock.
 #pragma once
 #include <atomic>

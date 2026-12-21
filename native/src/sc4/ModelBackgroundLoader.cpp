@@ -146,7 +146,7 @@ void cSC4ModelBackgroundLoader::ExpandLoadRect(SC4RectT<int>& rect, int zoom) {
     std::uint32_t radius = 0;
     std::uint32_t total = 0, available = 0;
     if (g_host && g_host->PhysicalMemoryMegabytes(total, available))
-        radius = static_cast<std::uint32_t>(std::lround(static_cast<float>(available) * memoryFractionPerZoom_[static_cast<std::size_t>(index)]));
+        radius = static_cast<std::uint32_t>(static_cast<float>(available) * memoryFractionPerZoom_[static_cast<std::size_t>(index)]);   // truncated (cvttss2si, Mac 0x100363dff)
     const std::uint32_t minimum = radiusPerZoom_[static_cast<std::size_t>(index)];
     if (radius < minimum) radius = minimum;
     rect.x0 -= static_cast<int>(radius);
