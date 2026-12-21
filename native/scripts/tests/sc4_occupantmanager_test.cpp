@@ -126,6 +126,30 @@ int main() {
     CHECK(m->IsCellEmpty(64, 64));
     CHECK(m->RemoveOccupants(8, true, 0));
     CHECK(!b->IsFlagSet(1) && !b->IsInitialized());
+    {   // close crash (2026-12-21): a save flagged vehicles as in the manager (flag 1) that its grid did not list. The grid
+        // holds no reference for such an occupant, so removing it must not give one back (the original's RemoveOccupant
+        // releases unconditionally; here that freed the object the serializer still held, exit 139 at close).
+        auto* unlisted = new Box(10, 10, 14, 14, 7);
+        unlisted->AddRef();                                   // the test's
+        unlisted->AddRef();                                   // the serializer's, in the game
+        const std::uint16_t box[4] = {64, 64, 64, 64};
+        unlisted->SetOccupantManagerBBox(box);                // as Read leaves a loaded occupant
+        unlisted->SetFlag(1);
+        CHECK(!m->RemoveOccupant(unlisted, false, 0) && !unlisted->IsFlagSet(1));
+        CHECK(unlisted->AddRef() == 3);                       // both references still held
+        unlisted->Release();
+        unlisted->Release();
+        unlisted->Release();
+        // an occupant no cell takes (a box off the grid) is not inserted, so it is never flagged without a cell listing it
+        auto* off = new Box(8710, 8710, 8720, 8720, 7);       // cell 200 of a 192-cell grid
+        off->AddRef();
+        const bool inserted = m->InsertOccupant(off, 0);
+        CHECK(!inserted && !off->IsFlagSet(1));
+        if (inserted) m->RemoveOccupant(off, false, 0);
+        CHECK(off->AddRef() == 2);
+        off->Release();
+        off->Release();
+    }
     int cells[16][2], count = 0;
     CHECK(m->GetBoundingCells(100, 100, cells, count) == 8 && count == 8);
     CHECK(m->GetBoundingCells(0, 0, cells, count) == 3);

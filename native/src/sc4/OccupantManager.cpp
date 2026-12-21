@@ -244,9 +244,9 @@ bool cSC4OccupantManager::IsCellEmpty(int x, int z) const {
     return !cell || cell->empty();
 }
 
-void cSC4OccupantManager::EraseFromCell(int x, int z, cISC4Occupant* occupant) {
+bool cSC4OccupantManager::EraseFromCell(int x, int z, cISC4Occupant* occupant) {
     Cell* cell = CellAt(x, z);
-    if (!cell) return;
+    if (!cell) return false;
     for (auto it = cell->begin(); it != cell->end(); ++it) {
         if ((*it & ~std::uintptr_t{1}) == reinterpret_cast<std::uintptr_t>(occupant)) {
             cell->erase(it);
@@ -254,9 +254,10 @@ void cSC4OccupantManager::EraseFromCell(int x, int z, cISC4Occupant* occupant) {
                 delete cell;
                 grid_[x][z] = nullptr;
             }
-            return;
+            return true;
         }
     }
+    return false;
 }
 
 // Occupant bounding cells: the box is inset by 0.1 when wider than one metre so edge-touching boxes
@@ -326,6 +327,13 @@ bool cSC4OccupantManager::InsertOccupant(cISC4Occupant* occupant, std::uint32_t 
             cell->push_back(tagged);
         }
     }
+    // Port: an occupant no cell took (a box off the grid) is not inserted. Flag 1 must mean "listed in the grid": RemoveOccupant
+    // gives back the grid's reference only for an occupant it finds there.
+    if (checkDuplicate) {
+        lock.unlock();
+        occupant->Release();
+        return false;
+    }
     lock.unlock();
     occupant->SetFlag(1);
     occupant->PostOccupantMessage(kMessageOccupantInserted, data);
@@ -340,16 +348,24 @@ bool cSC4OccupantManager::RemoveOccupant(cISC4Occupant* occupant, bool shutdown,
     if (occupant->IsFlagSet(1)) {
         std::unique_lock<std::recursive_mutex> lock(mutex_);
         std::uint16_t cells[4];
+        bool boxed = false;
         if (occupant->AsPropertyHolder() && occupant->GetOccupantManagerBBox(cells)) {
+            boxed = true;
             for (int x = cells[0]; x <= cells[2]; ++x)
-                for (int z = cells[1]; z <= cells[3]; ++z) EraseFromCell(x, z, occupant);
-            removed = true;
+                for (int z = cells[1]; z <= cells[3]; ++z)
+                    if (EraseFromCell(x, z, occupant)) removed = true;
         }
         lock.unlock();
         if (removed) {
             occupant->PostOccupantMessage(kMessageOccupantRemovedFromManager, data);
             occupant->ClearFlag(1);
             occupant->Release();     // the grid's reference
+        } else if (boxed) {
+            // Port (deviation): the original (0x100247be0) releases the grid's reference whether or not a cell listed the
+            // occupant. A save can flag an occupant as in the manager that its grid does not list (Open City Builder saved
+            // vehicles so); the grid took no reference for it on load, and releasing one freed the object while the
+            // serializer still held it (exit 139 in cSC4COMSerializer::Close). Such an occupant only loses its flag.
+            occupant->ClearFlag(1);
         }
     }
     if (shutdown) occupant->Shutdown();

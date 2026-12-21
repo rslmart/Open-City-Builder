@@ -227,7 +227,7 @@ private:
 
     Cell* CellAtClamped(int x, int z, bool create);
     Cell* CellAt(int x, int z) const;           // null outside the grid
-    void EraseFromCell(int x, int z, cISC4Occupant* occupant);
+    bool EraseFromCell(int x, int z, cISC4Occupant* occupant);   // whether the cell listed it
     void ComputeCells(cISC4Occupant* occupant, std::uint16_t cells[4]) const;
     void StoreCells(cISC4Occupant* occupant, const std::uint16_t cells[4]) const;
     bool PassesFilter(cISC4OccupantFilter* f, cISC4Occupant* o) const { return !f || f->IsOccupantIncluded(o); }
