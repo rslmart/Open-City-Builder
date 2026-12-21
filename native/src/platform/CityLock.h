@@ -258,6 +258,10 @@ public:
                 std::this_thread::get_id() == s.mainId;
         if (!open_) return;
         released_ = PerfNowMs();
+        {   // the day wait's baseline, before the worker can run: a day it passes right after the release counts
+            std::lock_guard<std::mutex> lock(s.wakeMutex);
+            days_ = s.days;
+        }
         citylock::Give(s);
         citylock::Wake(s);
     }
@@ -268,13 +272,12 @@ public:
         citylock::AcquireMain(s);
     }
     bool Open() const { return open_; }
-    // simdays' day wait (R3): released until the simulation thread has passed a day, or `ms` passed
+    // simdays' day wait (R3): released until the simulation thread has passed a day since the window opened, or `ms` passed
     void WaitForDay(double ms) {
         if (!open_) return;
         CityLockState& s = CityLockData();
         std::unique_lock<std::mutex> lock(s.wakeMutex);
-        const std::uint64_t days = s.days;
-        s.progress.wait_for(lock, std::chrono::duration<double, std::milli>(ms), [&] { return s.days != days; });
+        s.progress.wait_for(lock, std::chrono::duration<double, std::milli>(ms), [&] { return s.days != days_; });
     }
     CityReleaseWindow(const CityReleaseWindow&) = delete;
     CityReleaseWindow& operator=(const CityReleaseWindow&) = delete;
@@ -282,6 +285,7 @@ public:
 private:
     bool open_ = false;
     double released_ = 0;
+    std::uint64_t days_ = 0;   // the days passed when the window opened (under wakeMutex)
 };
 
 // Quit (R4): once, from the main thread while it owns the lock. Quit and a permanent park are set, the lock is let go for good,

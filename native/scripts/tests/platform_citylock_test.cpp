@@ -18,7 +18,7 @@ double Now() { return PerfNowMs(); }
 void Sleep(double ms) { std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(ms)); }
 
 struct Fake final : CityWorkerHooks {
-    std::atomic<bool> can{true};
+    std::atomic<bool> can{true}, once{false};   // once: the next tick closes the gate behind it
     std::atomic<double> untilMs{0.0};
     std::atomic<double> tickMs{0.0};
     std::atomic<std::uint32_t> days{0};
@@ -29,6 +29,7 @@ struct Fake final : CityWorkerHooks {
     double MsUntilTick() override { return untilMs; }
     std::uint32_t Tick(std::uint32_t number) override {
         ++ticks;
+        if (once) can = false;
         lastNumber = number;
         if (OwnsCityLock()) ++ownedInTick;
         if (FixedStepState().owner.load() == std::this_thread::get_id()) ++clockInTick;
@@ -126,6 +127,21 @@ int main() {
         window.WaitForDay(5000);
         CHECK(Now() - began < 2500);
     }
+    // a day the worker passes right after the release, before the wait starts, still ends the wait at once
+    {
+        const std::uint64_t daysBefore = s.days;   // the main thread holds the lock: the worker is not ticking
+        fake.once = true;                           // one tick, one day, then no more
+        CityReleaseWindow window;
+        for (bool passed = false; !passed; Sleep(0.5)) {   // that tick published its day
+            std::lock_guard<std::mutex> lock(s.wakeMutex);
+            passed = s.days > daysBefore;
+        }
+        const double began = Now();
+        window.WaitForDay(3000);
+        CHECK(Now() - began < 1500);
+    }
+    fake.once = false;
+    fake.can = true;
     fake.days = 0;
     // the cadence: a positive wait makes the worker sleep (a wake re-reads the gates)
     fake.untilMs = 1e6;
