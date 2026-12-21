@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "render/gd/TextureTable.h"
+#include "s3d/FSH.h"
 
 using namespace gd;
 static int failures = 0;
@@ -25,6 +26,18 @@ struct Recorder final : ITextureBackend {
         const std::size_t n = compressed ? ((w + 3) / 4) * ((h + 3) / 4) * (s.format == kFmtDXT1 ? 8 : 16) : std::size_t(w) * h * 4;
         s.levels[level].assign(d, d + n);
         return true;
+    }
+};
+// The two driver calls s3d::UploadRgba8Levels makes, onto the table (as the drivers route them).
+struct TableDriver {
+    cTextureTable& table;
+    std::uint32_t CreateTexture(std::uint32_t format, std::uint32_t w, std::uint32_t h, std::uint32_t mips, std::uint32_t hint) {
+        const std::uint32_t id = table.NewTexture();
+        return table.CreateTexture(id, hint, format, w, h, mips) ? id : 0;
+    }
+    void LoadTextureLevel(std::uint32_t id, std::uint32_t level, std::uint32_t x, std::uint32_t y, std::uint32_t w, std::uint32_t h,
+                          std::uint32_t format, std::uint32_t type, std::uint32_t row, const void* pixels) {
+        table.LoadTextureLevel(id, level, x, y, w, h, format, type, row, pixels);
     }
 };
 }  // namespace
@@ -107,6 +120,30 @@ int main() {
     const int d = rec.destroyed;
     t.FreeTexture(5);
     CHECK(rec.destroyed == d + 1 && !t.IsValid(5));
+    // an FSH frame with 2 more mip levels uploads as one 3-level texture, every level (SetBindingImageData @ 0x10030724e)
+    {
+        std::vector<std::uint8_t> fsh(16 + 8 + 16, 0);
+        std::memcpy(fsh.data(), "SHPI", 4);
+        fsh[8] = 1;                                                  // one entry
+        fsh[20] = 24;                                                // at offset 24
+        fsh[24] = 0x7d;                                              // ARGB8888
+        fsh[28] = 8; fsh[30] = 8;                                    // 8 x 8
+        fsh[39] = 2u << 4;                                           // misc top nibble: 2 more levels
+        for (int l = 0, side = 8; l < 3; ++l, side /= 2)
+            for (int i = 0; i < side * side; ++i) fsh.insert(fsh.end(), {std::uint8_t(10 * l + 1), 0, 0, 255});   // B = 1, 11, 21
+        const std::uint32_t total = static_cast<std::uint32_t>(fsh.size());
+        std::memcpy(&fsh[4], &total, 4);
+        s3d::FshFile file;
+        std::vector<s3d::FshLevel> levels;
+        CHECK(file.Open(fsh.data(), fsh.size()) && file.DecodeRgba8Levels(0, levels));
+        TableDriver driver{t};
+        const int before = rec.uploads;
+        const std::uint32_t id = s3d::UploadRgba8Levels(driver, levels);
+        CHECK(id != 0 && rec.surfaces[id].mips == 3 && rec.surfaces[id].w == 8 && rec.surfaces[id].h == 8);
+        CHECK(rec.uploads == before + 3 && rec.surfaces[id].levels.size() == 3);
+        CHECK(rec.surfaces[id].levels[0].size() == 256 && rec.surfaces[id].levels[1].size() == 64 && rec.surfaces[id].levels[2].size() == 16);
+        CHECK(rec.surfaces[id].levels[0][0] == 1 && rec.surfaces[id].levels[1][0] == 11 && rec.surfaces[id].levels[2][0] == 21);   // BGRA
+    }
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::puts("OK");
     return 0;

@@ -96,6 +96,47 @@ int main() {
     for (int i = 0; i < 16; ++i) allWhite = allWhite && rgba[i * 4] == 255 && rgba[i * 4 + 1] == 255 && rgba[i * 4 + 3] == 255;
     CHECK(allWhite);
 
+    {   // mip levels, found as cS3DFSHTextureFactory::SerialRead walks them: 8x8 ARGB8888 with 2 more levels, one colour each
+        std::vector<std::uint8_t> px;
+        const std::uint8_t colours[3][4] = {{1, 2, 3, 255}, {40, 50, 60, 255}, {70, 80, 90, 128}};   // stored B, G, R, A
+        for (int l = 0, side = 8; l < 3; ++l, side /= 2)
+            for (int i = 0; i < side * side; ++i) px.insert(px.end(), colours[l], colours[l] + 4);   // 256, 64, 16 bytes
+        auto c = Container({{0x7d, px}}, 8, 8, 2u << 28);
+        FshFile mf;
+        CHECK(mf.Open(c.data(), c.size()));
+        CHECK(mf.DecodeRgba8Level(0, 1, rgba, w, h) && w == 4 && h == 4 && rgba.size() == 64);
+        CHECK(rgba[0] == 60 && rgba[1] == 50 && rgba[2] == 40 && rgba[63] == 255);
+        CHECK(mf.DecodeRgba8Level(0, 2, rgba, w, h) && w == 2 && h == 2 && rgba.size() == 16);
+        CHECK(rgba[0] == 90 && rgba[1] == 80 && rgba[2] == 70 && rgba[15] == 128);
+        CHECK(!mf.DecodeRgba8Level(0, 3, rgba, w, h));                 // past the mip count
+        std::vector<FshLevel> levels;
+        CHECK(mf.DecodeRgba8Levels(0, levels) && levels.size() == 3 && levels[2].width == 2 && levels[0].rgba[0] == 3);
+        // the same container cut inside level 2: levels 0 and 1 only
+        auto cut = Container({{0x7d, std::vector<std::uint8_t>(px.begin(), px.end() - 8)}}, 8, 8, 2u << 28);
+        FshFile cf;
+        CHECK(cf.Open(cut.data(), cut.size()) && cf.DecodeRgba8Levels(0, levels) && levels.size() == 2);
+
+        // 16x16 DXT1 with 3 more levels: 128 bytes, then 32 at 128, 8 at 160, and the 4x4 minimum again at 176 (16-aligned)
+        auto block = [](std::uint16_t c0) {
+            std::vector<std::uint8_t> b(8, 0);                            // colour0 everywhere
+            std::memcpy(b.data(), &c0, 2);
+            return b;
+        };
+        std::vector<std::uint8_t> dx;
+        for (int i = 0; i < 16; ++i) { auto b = block(0xffff); dx.insert(dx.end(), b.begin(), b.end()); }   // white
+        for (int i = 0; i < 4; ++i) { auto b = block(0xf800); dx.insert(dx.end(), b.begin(), b.end()); }    // red
+        { auto b = block(0x07e0); dx.insert(dx.end(), b.begin(), b.end()); }                                 // green
+        dx.resize(176, 0xee);                                                                               // alignment pad
+        { auto b = block(0x001f); dx.insert(dx.end(), b.begin(), b.end()); }                                 // blue
+        auto cd = Container({{0x60, dx}}, 16, 16, 3u << 28);
+        FshFile df;
+        CHECK(df.Open(cd.data(), cd.size()));
+        CHECK(df.DecodeRgba8Level(0, 1, rgba, w, h) && w == 8 && h == 8 && rgba[0] == 255 && rgba[1] == 0 && rgba[2] == 0);
+        CHECK(df.DecodeRgba8Level(0, 2, rgba, w, h) && w == 4 && h == 4 && rgba[0] == 0 && rgba[1] == 255 && rgba[2] == 0);
+        CHECK(df.DecodeRgba8Level(0, 3, rgba, w, h) && w == 2 && h == 2 && rgba.size() == 16);   // the block's top-left 2x2
+        CHECK(rgba[0] == 0 && rgba[2] == 255 && rgba[12] == 0 && rgba[14] == 255 && rgba[15] == 255);
+    }
+
     {   // current frame and its palette attachment
         std::vector<std::uint8_t> v(72, 0);
         std::memcpy(v.data(), "SHPI", 4);
