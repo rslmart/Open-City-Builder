@@ -15,6 +15,9 @@ namespace {
 // The render-property bool kNoAddSigned (29; i386 Draw reads properties +0xc [0x1d]): lot textures in combine mode 3 (add
 // signed) draw in mode 1 at half alpha while it is set.
 constexpr std::uint32_t kRenderBoolNoAddSigned = 29;
+// cISC43DRender's view update reason 8 (a dirty-rectangle model draw): the unlocked cell is drawn even outside the terrain's draw
+// region (Draw passes reason == 8 as DrawTexturedTerrainQuad's force flag, 0x1000b573f).
+constexpr std::int32_t kViewUpdateDirtyRectModel = 8;
 ICellTextureModelHost* g_host = nullptr;
 
 // SetupPackedRenderState (0x1000b583a): the three states, packed once.
@@ -112,8 +115,8 @@ void cSC4CellTextureModel::UpdateTextureRotation() {
 
 // 0x00083458: the vertices (a locked lot's quad flat at the lot's altitude, else on the terrain's corners) and bounds; then,
 // asked to and on a locked lot, each corner lit by the lighting manager (straight up) with the spec's alpha. The unlocked
-// cell is drawn through the terrain's own lit quad, so it takes no colours here (the port draws it itself: the terrain's
-// shades).
+// cell is drawn through the terrain's own lit quad, so it takes no colours here (the port draws it itself, with the terrain's
+// live vertex colours read at each draw).
 void cSC4CellTextureModel::SetupVertices(bool updateVertices, bool updateLighting, void*, void*) {
     if (updateVertices) SetupVertexPositions();
     if (updateLighting && onLockedLot_) {
@@ -151,15 +154,12 @@ void cSC4CellTextureModel::SetupVertexPositions() {
     const float x0 = static_cast<float>(cellX * 16), z0 = static_cast<float>(cellZ * 16);
     const float x1 = static_cast<float>(cellX * 16 + 16), z1 = static_cast<float>(cellZ * 16 + 16);
     const float xs[4] = {x0, x1, x0, x1}, zs[4] = {z0, z0, z1, z1};
-    std::uint8_t shades[4] = {0xff, 0xff, 0xff, 0xff};
-    if (g_host) g_host->CellCornerShades(cellX, cellZ, shades);
     for (int i = 0; i < 4; ++i) {
         vertices_[i].x = xs[i];
         vertices_[i].y = corners[i];
         vertices_[i].z = zs[i];
-        if (onLockedLot_) continue;   // lit in SetupVertices' second half
-        vertices_[i].rgba[0] = vertices_[i].rgba[1] = vertices_[i].rgba[2] = shades[i];   // the terrain's light
-        vertices_[i].rgba[3] = spec_.alpha;
+        if (!onLockedLot_) vertices_[i].rgba[3] = spec_.alpha;   // a locked lot is lit in SetupVertices' second half; an
+                                                                  // unlocked cell takes the terrain's colours in Draw
     }
     UpdateTextureRotation();
     boundsMin_[1] = FLT_MAX;
@@ -233,10 +233,18 @@ int cSC4CellTextureModel::Draw(SC4DrawContext* context, bool highlight) {
     if (onLockedLot_) {
         context->DrawPrims(1 /* triangle strip */, 10 /* V3F_C4UB_T2F */, 4, vertices_);   // a flat quad: either diagonal
     } else {
-        // The terrain cell draw (cSTETerrainView3D::DrawTexturedTerrainQuad 0x10074e5a6): the four vertices split along the
+        // The terrain cell draw (cSTETerrainView3D::DrawTexturedTerrainQuad 0x10074e5a6): skipped outside the terrain's draw
+        // region unless the view update is a model draw; the terrain's current lit colours at the four corners
+        // (0x10074e66a..0x10074e713), so the cell follows every light change as the ground under it does; the four vertices split along the
         // ground's own diagonal for this cell, so the texture lies exactly on the terrain. Split along the other diagonal,
         // a cell that is not flat let the ground show through around its centre.
         static const std::uint16_t kNormal[6] = {0, 2, 3, 0, 3, 1}, kFlipped[6] = {0, 2, 1, 1, 2, 3};
+        if (context->ViewUpdateReason() != kViewUpdateDirtyRectModel && g_host && !g_host->CellInDrawRegion(spec_.cellX, spec_.cellZ))
+            return 1;
+        std::uint8_t colours[4][3] = {{0xff, 0xff, 0xff}, {0xff, 0xff, 0xff}, {0xff, 0xff, 0xff}, {0xff, 0xff, 0xff}};
+        if (g_host) g_host->CellCornerColours(spec_.cellX, spec_.cellZ, colours);
+        for (int i = 0; i < 4; ++i)
+            for (int k = 0; k < 3; ++k) vertices_[i].rgba[k] = colours[i][k];
         const bool flipped = g_host && g_host->CellTriangulationFlipped(spec_.cellX, spec_.cellZ);
         context->SetVertexBuffer(10 /* V3F_C4UB_T2F */, 4, vertices_);
         context->DrawPrimsIndexed(0 /* triangles */, 6, flipped ? kFlipped : kNormal);

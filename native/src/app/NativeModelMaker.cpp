@@ -64,6 +64,7 @@
 #include "sc4/ViewUtilities.h"
 #include "sc4/cSC4City.h"
 #include "sc4/cSTETerrain.h"
+#include "sc4/cSTETerrainView3D.h"
 #include "sc4/UndergroundConnectionOccupant.h"
 #include "app/NativeNetworkManager.h"
 #include "app/NativeZoneDeveloperHost.h"
@@ -83,6 +84,7 @@ int TerrainHidingFoundationUsage(sc4::cISC4Occupant* occupant);
 bool TerrainHidingLotFlagsAt(int x, int z, std::uint32_t& flags);
 void TerrainHidingDescribeCell(int x, int z);
 void TerrainHidingDescribeDefaultFilter();
+extern sc4::cSTETerrainView3D* g_terrainView;   // app/NativeTerrainView.cpp
 
 namespace {
 
@@ -784,9 +786,21 @@ public:
         out[2] = terrain->GetAltitudeAtVertex(x, z + 1);
         out[3] = terrain->GetAltitudeAtVertex(x + 1, z + 1);
     }
-    void CellCornerShades(int x, int z, std::uint8_t out[4]) override {
+    // The terrain's lit colour at each corner (cSTETerrain::DoLighting writes it to the vertex's surface bytes 0..2, the colour
+    // the terrain view's textured pass draws with)
+    void CellCornerColours(int x, int z, std::uint8_t out[4][3]) override {
+        sc4::cSTETerrain* terrain = native::Terrain();
+        if (!terrain) return;
+        const int countX = static_cast<int>(terrain->CellCountX()) + 1, countZ = static_cast<int>(terrain->CellCountZ()) + 1;
         const int xs[4] = {x, x + 1, x, x + 1}, zs[4] = {z, z, z + 1, z + 1};
-        for (int i = 0; i < 4; ++i) out[i] = TerrainShade(xs[i], zs[i]);
+        for (int i = 0; i < 4; ++i) {
+            if (xs[i] < 0 || zs[i] < 0 || xs[i] >= countX || zs[i] >= countZ) continue;
+            const std::uint8_t* lit = terrain->Vertices()[static_cast<std::size_t>(zs[i]) * countX + xs[i]].surface;
+            for (int k = 0; k < 3; ++k) out[i][k] = lit[k];
+        }
+    }
+    bool CellInDrawRegion(int x, int z) override {
+        return !g_terrainView || x < 0 || z < 0 || g_terrainView->CellInDrawRegion(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z));
     }
     const sc4::CellTextureBinding* TextureBinding(std::uint32_t instance) override { return LotTextureBinding(instance); }
     bool LightColor(const cS3DVector3& position, const cS3DVector3& normal, std::uint8_t rgb[3]) override {

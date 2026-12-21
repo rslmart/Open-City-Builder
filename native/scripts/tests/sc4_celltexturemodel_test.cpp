@@ -28,7 +28,9 @@ struct Host final : sc4::ICellTextureModelHost {
     int flipQueries = 0;
     bool LockedLotAltitude(int, int, float& altitude) override { altitude = 20.0f; return locked; }
     void CellCornerAltitudes(int, int, float out[4]) override { for (int i = 0; i < 4; ++i) out[i] = corners[i]; }
-    void CellCornerShades(int, int, std::uint8_t out[4]) override { for (int i = 0; i < 4; ++i) out[i] = 0xff; }
+    void CellCornerColours(int, int, std::uint8_t out[4][3]) override { for (int i = 0; i < 4; ++i) out[i][0] = out[i][1] = out[i][2] = 0xff; }
+    bool inDrawRegion = true;
+    bool CellInDrawRegion(int, int) override { return inDrawRegion; }
     const sc4::CellTextureBinding* TextureBinding(std::uint32_t) override { return &binding; }
     bool CellTriangulationFlipped(int, int) override { ++flipQueries; return flipped; }
     int lightQueries = 0;
@@ -83,7 +85,7 @@ sc4::LotBaseTextureSpecification Spec() {
     return spec;
 }
 
-int DrawOnce(Host& host, Driver& driver) {
+int DrawOnce(Host& host, Driver& driver, std::int32_t reason = 0) {
     sc4::SetCellTextureModelHost(&host);
     sc4::cSC4CellTextureModel model;
     model.Init(Spec());
@@ -91,6 +93,7 @@ int DrawOnce(Host& host, Driver& driver) {
     context.SetDriver(&driver);
     context.Init();
     context.SetZoomAndRotation(4, 0);
+    context.SetViewUpdateReason(reason);
     const int result = model.Draw(&context, false);
     sc4::SetCellTextureModelHost(nullptr);
     return result;
@@ -115,6 +118,13 @@ int main() {
         CHECK(DrawOnce(host, driver) == 1);
         CHECK(driver.elements == 1);
         CHECK((driver.lastIndices == std::vector<std::uint16_t>{0, 2, 1, 1, 2, 3}));
+    }
+    {   // outside the terrain's draw region the unlocked cell is skipped, unless the view update is a model draw (reason 8)
+        Host host;
+        host.inDrawRegion = false;
+        Driver driver;
+        CHECK(DrawOnce(host, driver) == 1 && driver.elements == 0);
+        CHECK(DrawOnce(host, driver, 8) == 1 && driver.elements == 1);
     }
     {   // a locked lot: flat at the lot's altitude, the strip as before
         Host host;

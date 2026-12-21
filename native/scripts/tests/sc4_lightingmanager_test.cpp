@@ -21,6 +21,10 @@
 #include "sc4/RenderProperties.h"
 #include "sc4/SCPropertyHelp.h"
 #include "s3d/ModelInstance.h"
+#include "render/gd/GDriverBase.h"
+#include "sc4/CellTextureModel.h"
+#include "sc4/DrawContext.h"
+#include "sc4/cSTETerrain.h"
 
 namespace {
 
@@ -651,6 +655,80 @@ void TestTerrainColours() {
     CHECK(manager.Shutdown());
 }
 
+// A lot base texture on an unlocked cell takes the terrain's lit vertex colours at each draw (the original's terrain cell draw
+// copies the terrain view's vertices, 0x10074e66a..0x10074e713), so it changes with the ground whenever the terrain is relit
+// (here the flat cell becomes a slope). The terrain vertices are lit by the real manager the way cSTETerrain::DoLighting lights
+// them (rows of 0x24-byte vertices, colour B in bytes 0..2).
+struct CellTerrainHost final : sc4::ICellTextureModelHost {
+    std::vector<cSTETerrain::Vertex> vertices = std::vector<cSTETerrain::Vertex>(4);   // the 2 x 2 corners of cell (0, 0)
+    std::uint32_t frame = 0x5150;
+    sc4::CellTextureBinding binding{&frame, 1, false};
+    bool LockedLotAltitude(int, int, float&) override { return false; }
+    void CellCornerAltitudes(int, int, float out[4]) override { for (int i = 0; i < 4; ++i) out[i] = 0.0f; }
+    void CellCornerColours(int, int, std::uint8_t out[4][3]) override {   // as the game's host: the vertex's surface bytes 0..2
+        for (int i = 0; i < 4; ++i)
+            for (int k = 0; k < 3; ++k) out[i][k] = vertices[static_cast<std::size_t>(i)].surface[k];
+    }
+    const sc4::CellTextureBinding* TextureBinding(std::uint32_t) override { return &binding; }
+    void Relight(cSC4LightingManager& manager, float slope) {
+        for (cSTETerrain::Vertex& vertex : vertices) {
+            vertex.normal[0] = slope;
+            vertex.normal[1] = std::sqrt(1.0f - slope * slope);
+        }
+        for (int z = 0; z < 2; ++z)
+            manager.GetTerrainVertexColors(z, 0, 2, reinterpret_cast<const cS3DVector3*>(vertices[static_cast<std::size_t>(z) * 2].normal),
+                                           0x24, vertices[static_cast<std::size_t>(z) * 2].surface, 0x24);
+    }
+};
+struct CellDriver final : gd::cGDriverBase {
+    int draws = 0;
+    void DrawArrays(gd::eGDPrimType, int, int) override { ++draws; }
+    void DrawElements(gd::eGDPrimType, int, gd::eGDType, const void*) override { ++draws; }
+    void InterleavedArrays(gd::eGDVertexFormat, int, const void*) override {}
+    void SetTexture(std::uint32_t, std::uint32_t) override {}
+};
+
+void TestCellTextureFollowsTerrainLight() {
+    ResetLightingManagerTunables();
+    FakeHost host;
+    host.holder = MakeExemplar();
+    host.properties.SetIntValue(12, 1);   // hill shadows off
+    auto* terrain = new FakeTerrain(2, 2, 8.0f);
+    host.terrainMap = terrain;
+    host.terrain = terrain;
+    cSC4LightingManager manager(&host);
+    CHECK(manager.Init());
+    Send(manager, kLightingMessageTerrainChanged);
+    manager.DoZoomAndRotationChange(4, 0);
+    CellTerrainHost cells;
+    sc4::SetCellTextureModelHost(&cells);
+    sc4::LotBaseTextureSpecification spec;
+    spec.textureId = 0x2500;
+    spec.alpha = 0xff;
+    spec.combineMode = 0xff;
+    sc4::cSC4CellTextureModel model;
+    model.Init(spec);
+    CellDriver driver;
+    SC4DrawContext context;
+    context.SetDriver(&driver);
+    context.Init();
+    context.SetZoomAndRotation(4, 0);
+    std::uint8_t before[3] = {}, after[3] = {};
+    for (int step = 0; step < 2; ++step) {
+        cells.Relight(manager, step == 0 ? 0.0f : 0.6f);   // flat, then a slope facing +x: the terrain relit
+        CHECK(model.Draw(&context, false) == 1);
+        std::uint8_t* out = step == 0 ? before : after;
+        for (int k = 0; k < 3; ++k) out[k] = model.VertexColor(3)[k];
+        for (int i = 0; i < 4; ++i)
+            for (int k = 0; k < 3; ++k) CHECK(model.VertexColor(i)[k] == cells.vertices[static_cast<std::size_t>(i)].surface[k]);
+        CHECK(model.VertexColor(0)[3] == 0xff);
+    }
+    CHECK(driver.draws == 2);
+    CHECK(before[0] != after[0] || before[1] != after[1] || before[2] != after[2]);
+    sc4::SetCellTextureModelHost(nullptr);
+    CHECK(manager.Shutdown());
+}
+
 void TestShadowRectMarch() {
     ResetLightingManagerTunables();
     FakeHost host;
@@ -794,6 +872,7 @@ int main() {
     TestEnvironmentMapQuirk();
     TestTerrainPath();
     TestTerrainColours();
+    TestCellTextureFollowsTerrainLight();
     TestShadowRectMarch();
     TestShadowsAndModelLight();
     TestMessagesAndShutdown();
