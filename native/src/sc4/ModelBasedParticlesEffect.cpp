@@ -414,7 +414,7 @@ void cSC4ModelBasedParticlesEffect::UpdateActiveParticles() {
         cS3DTransform transform;
         ProcessModelParticle(particle, fraction, size, position, transform);
         if (Flag11(4)) {
-            float alpha = particle->alphaBias * Curve(description_->curveC8, fraction) * attractorScale_;
+            float alpha = particle->alphaBias * Curve(description_->opacityCurve, fraction) * attractorScale_;
             float* values = &alpha;
             particle->slave->SetFloatParams(3, values, 1);
         }
@@ -575,13 +575,13 @@ void cSC4ModelBasedParticlesEffect::DrawParticle(cSC4MBParticle* particle, SC4Dr
     const float red = particle->colourR * colour.x;
     const float green = particle->colourG * colour.y;
     const float blue = particle->colourB * colour.z;
-    float alpha = particle->alphaBias * Curve(description_->curveC8, fraction) * attractorScale_;
+    float alpha = particle->alphaBias * Curve(description_->opacityCurve, fraction) * attractorScale_;
     if (model_) {
         model_->SetTransform(transform);
         s3d::SC4DrawAttributes attributes = model_->GetDrawAttributes();
         if ((description_->flags & 1) != 0) attributes.flags |= 4;
         attributes.shade[3] = alpha;
-        if (alpha != 1.0f || description_->curveC8.size() > 1) attributes.flags |= 2;
+        if (alpha != 1.0f || description_->opacityCurve.size() > 1) attributes.flags |= 2;
         else attributes.flags &= ~2u;
         const int frames = modelResource_ ? modelResource_->FrameCount() : 1;
         if (frames >= 2) {   // the animation: the model's rate, or the particle's speed (11-bit flag 6)

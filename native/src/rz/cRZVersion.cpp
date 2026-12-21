@@ -1,4 +1,5 @@
 #include "rz/cRZVersion.h"
+#include "platform/SimClock.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -190,9 +191,10 @@ std::uint32_t cRZVersion::GetCPUSpeed() {   // 0x10004214e
 }
 
 bool cRZVersion::GetSystemMemory(std::uint32_t& totalMB, std::uint32_t& availableMB) {   // 0x1000421ac
-    if (platform::FixedStep()) {   // port: a counted run must not depend on the machine's free memory (the loader's reach follows it)
-        totalMB = 16384;
-        availableMB = 8192;
+    if (platform::FixedStep()) {
+        // A counted run must not depend on the memory the machine has free. 2 GB is the most the 32-bit call at Windows
+        // 0x0089157c (GlobalMemoryStatus) reports to the original.
+        totalMB = availableMB = 2048;
         return true;
     }
     std::uint64_t physical = 0;

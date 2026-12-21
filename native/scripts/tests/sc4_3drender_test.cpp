@@ -602,6 +602,9 @@ int main() {
         // Fully off-screen rectangles are dropped, partially visible ones are clipped.
         render->AddDirtyRectangle(0, cRZRect{500, 500, 600, 600}, nullptr, 0);
         CHECK(render->DirtyRectangleCount() == 1);
+        for (const cRZRect& off : {cRZRect{-50, 10, -5, 40}, cRZRect{-50, 10, 0, 40}, cRZRect{10, -50, 60, -5}, cRZRect{10, -50, 60, 0}})
+            render->AddDirtyRectangle(0, off, nullptr, 0);
+        CHECK(render->DirtyRectangleCount() == 1 && render->DirtyRectangleAccumulatedArea() == 50 * 30);
         render->AddDirtyRectangle(0, cRZRect{-10, -10, 10, 10}, nullptr, -100);
         // The merge heuristic (0x100769cca) absorbs the clipped rectangle into the queued one instead of
         // appending a second item while the cost stays above -2501.
@@ -909,6 +912,20 @@ int main() {
         CHECK(driver.setViewportCalls == viewportBefore + 1);   // SetClipRect
         CHECK(store.saves == savesBefore2 + 1);
         CHECK(store.lastSaveWidth == 20 && store.lastSaveHeight == 20);
+
+        // Rectangles wait until they are more than the maximum age old, counted in frames from the first (Windows 0x007cb7d1),
+        // `extra` frames less when their sender asks for it; the queue keeps them in the order they came.
+        host.settings.dirtyMaxAge = 4;
+        render->AddDirtyRectangle(2, cRZRect{0, 0, 20, 20}, nullptr, 0);
+        render->AddDirtyRectangle(2, cRZRect{300, 200, 390, 290}, nullptr, 0);
+        CHECK(render->DirtyRectangleCount() == 2 && render->DirtyRectangles().front().rect.right == 20);
+        for (int frame = 1; frame <= 4; ++frame) { render->Draw(); CHECK(render->DirtyRectangleCount() == 2); }
+        render->Draw();
+        CHECK(render->DirtyRectangleCount() == 0);
+        render->AddDirtyRectangle(2, cRZRect{0, 0, 20, 20}, nullptr, 8);
+        render->Draw();
+        CHECK(render->DirtyRectangleCount() == 0);
+        host.settings.dirtyMaxAge = 10000;
 
         // DoPartialViewUpdate on its own.
         const int savesBefore3 = store.saves;

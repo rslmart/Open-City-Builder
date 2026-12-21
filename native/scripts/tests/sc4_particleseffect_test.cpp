@@ -500,11 +500,11 @@ void TestEmissionModes() {
         CHECK_EQ(effect.LiveParticleCount(), 3);   // stays at the target
         effect.Shutdown();
     }
-    // The target count rounds (0x1005f4f7d adds 0.5 before the conversion): a rate of 0.5 keeps one particle alive.
+    // A fraction of a particle is rounded up (Windows 0x005b3d33).
     {
         cSC4ParticlesDescription description = MakeDescription();
-        description.flags = 4;   // maintain
-        description.rateCurve.assign(1, 0.5f);
+        description.flags = 4;
+        description.rateCurve.assign(1, 0.25f);
         sc4::cSC4ParticlesEffect effect;
         effect.SetDescription(&description);
         effect.Init();
@@ -603,7 +603,8 @@ void TestFlatBillboard() {
 void TestProcessParticle() {
     Hosts hosts;
     cSC4ParticlesDescription description = MakeDescription();
-    description.curveC8.assign(1, 1.0f);   // the opacity curve
+    description.rateCurve.assign(1, 0.08f);   // how many particles, not how opaque they are
+    description.opacityCurve.assign(1, 1.0f);
     description.colorCurve.assign(1, cS3DVector3{1.0f, 0.5f, 0.25f});
     sc4::cSC4ParticlesEffect effect;
     effect.SetDescription(&description);
@@ -653,32 +654,13 @@ void TestProcessParticle() {
     particle->age = 5.0f;
     effect.ProcessParticle(particle, 1, corner, right, up, colour8);
     CHECK_EQ(colour8.r, 128);
-    effect.DestroyParticle(reinterpret_cast<cSCParticle*>(particle));
-    effect.Shutdown();
-}
-
-// ProcessParticle (0x1005f5976 / 0x1005f6ab2) takes the vertex alpha from the description's +0xc8 curve (0x1005f5ab6 /
-// 0x1005f6bf2), sampled over the particle's life; the +0x98 rate curve plays no part in it.
-void TestProcessParticleOpacityCurve() {
-    Hosts hosts;
-    cSC4ParticlesDescription description = MakeDescription();
-    description.rateCurve.assign(1, 0.08f);
-    description.curveC8 = {0.0f, 1.0f, 0.0f};
-    sc4::cSC4ParticlesEffect effect;
-    effect.SetDescription(&description);
-    effect.Init();
-    FakeDrawContext context;
-    effect.PrepareForRendering(&context);
-    cSC4EffectsParticle* particle = AsParticle(effect.CreateParticle());
-    particle->age = 5.0f;
-    particle->lifetime = 10.0f;   // half way: the curve's middle sample, 1
-    cS3DVector3 corner{}, right{}, up{};
-    cS3DColorARGB8 colour8{};
-    effect.ProcessParticle(particle, 0, corner, right, up, colour8);
-    CHECK_EQ(colour8.a, 255);
-    cS3DColorARGB32 colour32{};
-    effect.ProcessParticle(particle, 0, corner, right, up, colour32);
+    // The opacity follows its own curve over the particle's life (Windows 0x005b3da0).
+    description.opacityCurve = {0.0f, 1.0f, 0.0f};
+    effect.ProcessParticle(particle, 1, corner, right, up, colour32);
     CHECK_NEAR(colour32.a, 1.0, 1e-6);
+    particle->age = 2.5f;
+    effect.ProcessParticle(particle, 1, corner, right, up, colour32);
+    CHECK_NEAR(colour32.a, 0.5, 1e-6);
     effect.DestroyParticle(reinterpret_cast<cSCParticle*>(particle));
     effect.Shutdown();
 }
@@ -1036,7 +1018,7 @@ void TestUpdateDraws() {
     description.drawMode = 0;
     description.textureId = 7;
     description.sizeCurve.assign(1, 1.0f);
-    description.curveC8.assign(1, 1.0f);     // the opacity curve: a zero here skips every vertex
+    description.opacityCurve.assign(1, 1.0f);   // a zero here skips every vertex
     sc4::cSC4ParticlesEffect effect;
     effect.SetDescription(&description);
     effect.Init();
@@ -1255,7 +1237,6 @@ int main() {
     TestEmissionModes();
     TestFlatBillboard();
     TestProcessParticle();
-    TestProcessParticleOpacityCurve();
     TestFloatAndVoidParams();
     TestTransforms();
     TestTimedEffectsAndTrigger();

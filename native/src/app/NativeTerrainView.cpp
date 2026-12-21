@@ -1,3 +1,5 @@
+#include "app/FshTexture.h"
+#include <algorithm>
 #include "app/NativeCity.h"
 #include "app/NativeWaterRipple.h"
 #include "app/NativeVolcanoLava.h"
@@ -70,7 +72,7 @@ public:
 
 gd::cIGZGDriver* g_driver = nullptr;
 
-// FSH frames -> driver textures (RGBA8, every mip level the frame carries), one binding per resource.
+// FSH frames -> driver textures (RGBA8, every level), one binding per resource.
 std::shared_ptr<sc4::TerrainTextureBinding> LoadFsh(std::uint32_t instance, std::uint32_t group = kFshGroup) {
     std::vector<std::uint8_t> bytes;
     if (!LoadResourceBytes(kFshType, group, instance, bytes)) return nullptr;
@@ -80,31 +82,41 @@ std::shared_ptr<sc4::TerrainTextureBinding> LoadFsh(std::uint32_t instance, std:
     for (std::uint32_t i = 0; i < file.FrameCount(); ++i) {
         std::vector<s3d::FshLevel> levels;
         if (std::getenv("SC4_DUMPFSH")) { s3d::FshFrameInfo info; if (file.GetFrame(i, info)) std::fprintf(stderr, "fsh %08x frame %u code %#x %dx%d mips %u tag %08x\n", instance, i, info.code, info.width, info.height, info.mipCount, info.tag); }
-        if (!file.DecodeRgba8Levels(i, levels)) { binding->ids.push_back(0); continue; }
+        if (!file.DecodeLevels(i, levels)) { binding->ids.push_back(0); continue; }
         if (std::getenv("SC4_DUMPFSH")) {
             const std::vector<std::uint8_t>& rgba = levels[0].rgba;
-            const int w = levels[0].width, h = levels[0].height;
-            std::fprintf(stderr, "fsh %08x frame %u uploaded %zu levels\n", instance, i, levels.size());
             char name[96];
             std::snprintf(name, sizeof name, "/tmp/fsh_%08x_%u.ppm", instance, i);
             if (FILE* f = std::fopen(name, "wb")) {
-                std::fprintf(f, "P6 %d %d 255\n", w, h);
+                std::fprintf(f, "P6 %d %d 255\n", levels[0].width, levels[0].height);
                 for (std::size_t q = 0; q + 3 < rgba.size(); q += 4) std::fwrite(&rgba[q], 1, 3, f);
                 std::fclose(f);
             }
         }
-        const std::uint32_t id = s3d::UploadRgba8Levels(*g_driver, levels);
-        binding->ids.push_back(static_cast<int>(id));
+        binding->ids.push_back(static_cast<int>(CreateFshTexture(*g_driver, levels)));
     }
     return binding;
 }
 
-// A gradient strip (the water colour ramps): frame 0 of an FSH, read pixel by pixel as 0x00RRGGBB.
+// A strip of values (the water color ramps, the rock layer heights): frame 0 of an FSH, read pixel by pixel as 0x00RRGGBB.
 class FshPixels final : public sc4::IPixelBuffer {
 public:
     explicit FshPixels(const std::vector<std::uint8_t>& bytes) {
         s3d::FshFile file;
-        if (file.Open(bytes.data(), bytes.size())) file.DecodeRgba8(0, rgba_, w_, h_);
+        s3d::FshFrameInfo frame;
+        if (!file.Open(bytes.data(), bytes.size()) || !file.GetFrame(0, frame)) return;
+        if (frame.code != 0x7b) {
+            file.DecodeRgba8(0, rgba_, w_, h_);
+            return;
+        }
+        // The 8-bit strips (the heights of the city edge's rock layers, Windows 0x00757300) have a plain gray palette: the
+        // byte is the color.
+        const std::size_t count = static_cast<std::size_t>(std::max(frame.width, 0)) * static_cast<std::size_t>(std::max(frame.height, 0));
+        if (count == 0 || !file.HoldsPixels(frame, count)) return;
+        rgba_.assign(count * 4, 255);
+        for (std::size_t i = 0; i < count; ++i) rgba_[i * 4] = rgba_[i * 4 + 1] = rgba_[i * 4 + 2] = frame.pixels[i];
+        w_ = frame.width;
+        h_ = frame.height;
     }
     bool Valid() const { return w_ > 0 && h_ > 0; }
     int Width() const override { return w_; }

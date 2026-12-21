@@ -1,6 +1,7 @@
 #include "platform/LiveCount.h"
 #include "platform/SimClock.h"
 #include "platform/SimProfile.h"
+#include "app/FshTexture.h"
 #include "app/NativeWinMgr.h"
 #include "gz/Cursor.h"
 #include "app/NativeMods.h"
@@ -128,17 +129,16 @@ const TextureBinding* TextureRecord(std::uint32_t group, std::uint32_t instance)
     std::vector<s3d::FshLevel> levels;
     {
         platform::SimProfileScope lap("model texture: decode");
-        if (!file.Open(bytes.data(), bytes.size()) || file.FrameCount() == 0 || !file.DecodeRgba8Levels(0, levels)) return slot.get();
+        if (!file.Open(bytes.data(), bytes.size()) || file.FrameCount() == 0 || !file.DecodeLevels(0, levels)) return slot.get();
     }
-    const int w = levels[0].width, h = levels[0].height;
     platform::SimProfileScope lap("model texture: upload");
-    const std::uint32_t id = s3d::UploadRgba8Levels(*g_driver, levels);
+    const std::uint32_t id = CreateFshTexture(*g_driver, levels);
     OCB_LIVE_INC("gltex_cached");   // a keyed cache's texture: the leak kits judge gltex less these
     static const char* only = std::getenv("SC4_GDONLYTEX");   // debug: draw only the meshes of this FSH instance
     if (only && std::strtoul(only, nullptr, 16) == instance) gd::cGLGDriver::SetDebugOnlyTexture(id);
     slot->id = id;
-    slot->width = w;
-    slot->height = h;
+    slot->width = levels[0].width;
+    slot->height = levels[0].height;
     return slot.get();
 }
 
@@ -150,7 +150,7 @@ const TextureBinding* TextureRecord(std::uint32_t group, std::uint32_t instance)
 const TextureBinding* TintedTextureRecord(std::uint32_t instance, std::uint32_t argb) {
     struct Tinted {
         TextureBinding binding;
-        std::vector<s3d::FshLevel> base;   // the decoded texels of every mip level, RGBA
+        std::vector<s3d::FshLevel> base;   // the decoded levels, RGBA
         std::uint32_t argb = 0;
         bool tried = false;
     };
@@ -165,7 +165,7 @@ const TextureBinding* TintedTextureRecord(std::uint32_t instance, std::uint32_t 
         std::vector<std::uint8_t> bytes;
         s3d::FshFile file;
         if (!g_driver || !LoadResourceBytes(kFshType, kModelTextureGroup, instance, bytes) || !file.Open(bytes.data(), bytes.size()) ||
-            file.FrameCount() == 0 || !file.DecodeRgba8Levels(0, t.base))
+            file.FrameCount() == 0 || !file.DecodeLevels(0, t.base))
             t.base.clear();
     }
     if (t.base.empty() || !g_driver) return &t.binding;
@@ -175,10 +175,14 @@ const TextureBinding* TintedTextureRecord(std::uint32_t instance, std::uint32_t 
     for (s3d::FshLevel& level : levels)
         for (std::size_t p = 0; p + 3 < level.rgba.size(); p += 4)
             for (int c = 0; c < 3; ++c) level.rgba[p + c] = static_cast<std::uint8_t>((level.rgba[p + c] * tint[c] + 128) >> 8);
-    if (t.binding.id == 0) OCB_LIVE_INC("gltex_cached");
-    t.binding.id = s3d::UploadRgba8Levels(*g_driver, levels, t.binding.id);   // created once, re-tinted in place
-    t.binding.width = t.base[0].width;
-    t.binding.height = t.base[0].height;
+    if (t.binding.id == 0) {
+        t.binding.id = CreateFshTexture(*g_driver, levels);
+        OCB_LIVE_INC("gltex_cached");
+    } else {
+        LoadFshLevels(*g_driver, t.binding.id, levels);
+    }
+    t.binding.width = levels[0].width;
+    t.binding.height = levels[0].height;
     t.argb = argb;
     return &t.binding;
 }
@@ -200,10 +204,11 @@ const sc4::CellTextureBinding* LotTextureBinding(std::uint32_t instance) {
         if (g_driver && LoadResourceBytes(kFshType, kLotTextureGroup, instance, bytes) && file.Open(bytes.data(), bytes.size())) {
             for (std::uint32_t i = 0; i < file.FrameCount(); ++i) {
                 std::vector<s3d::FshLevel> levels;
-                if (!file.DecodeRgba8Levels(i, levels)) continue;
-                for (std::size_t p = 0; p + 3 < levels[0].rgba.size(); p += 4)   // the top level's alpha decides
-                    if (levels[0].rgba[p + 3] != 0xff) slot->binding.hasAlpha = true;
-                const std::uint32_t id = s3d::UploadRgba8Levels(*g_driver, levels);
+                if (!file.DecodeLevels(i, levels)) continue;
+                const std::vector<std::uint8_t>& rgba = levels[0].rgba;
+                for (std::size_t p = 0; p + 3 < rgba.size(); p += 4)
+                    if (rgba[p + 3] != 0xff) slot->binding.hasAlpha = true;
+                const std::uint32_t id = CreateFshTexture(*g_driver, levels);
                 OCB_LIVE_INC("gltex_cached");   // a keyed cache's texture: the leak kits judge gltex less these
                 slot->ids.push_back(id);
             }
@@ -226,8 +231,8 @@ const std::vector<std::uint32_t>& FrameTextureIds(std::uint32_t group, std::uint
     if (!g_driver || !LoadResourceBytes(kFshType, group, instance, bytes) || !file.Open(bytes.data(), bytes.size())) return ids;
     for (std::uint32_t i = 0; i < file.FrameCount(); ++i) {
         std::vector<s3d::FshLevel> levels;
-        if (!file.DecodeRgba8Levels(i, levels)) continue;
-        const std::uint32_t id = s3d::UploadRgba8Levels(*g_driver, levels);
+        if (!file.DecodeLevels(i, levels)) continue;
+        const std::uint32_t id = CreateFshTexture(*g_driver, levels);
         OCB_LIVE_INC("gltex_cached");   // a keyed cache's texture: the leak kits judge gltex less these
         ids.push_back(id);
     }
@@ -1097,8 +1102,8 @@ const std::vector<std::uint32_t>* NativeFshFrameTextures(std::uint32_t group, st
         if (g_driver && LoadResourceBytes(kFshType, group, instance, bytes) && file.Open(bytes.data(), bytes.size())) {
             for (std::uint32_t i = 0; i < file.FrameCount(); ++i) {
                 std::vector<s3d::FshLevel> levels;
-                if (!file.DecodeRgba8Levels(i, levels)) { slot->clear(); break; }   // a page index must stay its frame index
-                const std::uint32_t id = s3d::UploadRgba8Levels(*g_driver, levels);
+                if (!file.DecodeLevels(i, levels)) { slot->clear(); break; }   // a page index must stay its frame index
+                const std::uint32_t id = CreateFshTexture(*g_driver, levels);
                 OCB_LIVE_INC("gltex_cached");   // a keyed cache's texture: the leak kits judge gltex less these
                 slot->push_back(id);
             }

@@ -49,7 +49,7 @@ cIGZIStream& operator>>(cIGZIStream& s, cSC4ParticlesDescription& v) {
     s.GetFloat32(v.jitter90);
     s >> v.rateCurve;
     ReadCounted(s, v.colorCurve, [&](cS3DVector3& e) { s >> e; });
-    s >> v.curveC8;
+    s >> v.opacityCurve;
     s >> v.sizeCurve;
     s >> v.alphaCurve;
     s >> v.spinCurve;

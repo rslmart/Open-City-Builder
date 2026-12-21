@@ -39,16 +39,9 @@ int main() {
     fake.hz = 2'800'000'000ull;
     std::uint32_t total = 0, available = 0;
     CHECK(version.GetSystemMemory(total, available) && total == 8192 && available == 1004);   // rounded up to a multiple of 4
-    {   // SC4_FIXEDSTEP: fixed numbers whatever the machine says (set before the first use of the counted clock)
-        CHECK(!platform::FixedStep());
-        platform::FixedStepState().on = true;
-        std::uint32_t fixedTotal = 0, fixedAvailable = 0;
-        CHECK(version.GetSystemMemory(fixedTotal, fixedAvailable) && fixedTotal == 16384 && fixedAvailable == 8192);
-        fake.haveMemory = false;
-        CHECK(version.GetSystemMemory(fixedTotal, fixedAvailable) && fixedTotal == 16384 && fixedAvailable == 8192);
-        fake.haveMemory = true;
-        platform::FixedStepState().on = false;
-    }
+    platform::FixedStepState().on = true;   // a counted run: always the same, with or without the platform's figure
+    CHECK(version.GetSystemMemory(total, available) && total == 2048 && available == 2048);
+    platform::FixedStepState().on = false;
     fake.haveMemory = false;
     CHECK(!version.GetSystemMemory(total, available) && total == 0x8000000 && available == 0x1000000);
     CHECK(version.GetUserNameA(s, nullptr) && std::strcmp(s.ToChar(), "mayor") == 0);

@@ -1001,7 +1001,7 @@ cSC4ParticlesDescription DrawnDescription(std::uint32_t texture, float x, float 
     description.maxParticles = 4;
     description.delayMinA = description.delayMinB = -1.0f;
     description.rateCurve.assign(1, 1.0f);
-    description.curveC8.assign(1, 1.0f);   // opacity over life (+0xc8)
+    description.opacityCurve.assign(1, 1.0f);
     description.sizeCurve.assign(1, 1.0f);
     description.alphaCurve.assign(1, 1.0f);
     description.spinCurve.assign(1, 0.0f);
@@ -1371,7 +1371,7 @@ void TestPlainParticlesGetDescription() {
     haze.flag10 = 0x10;                  // bit 0 clear: not model based
     haze.values278[0] = 0.3f;
     haze.rateCurve.assign(1, 1.0f);
-    haze.curveC8.assign(1, 1.0f);
+    haze.opacityCurve.assign(1, 1.0f);
     manager.Collection().AddParticleDescription("haze", haze);
     cSC4EffectDescription smog;
     smog.version = 3;
@@ -1546,7 +1546,7 @@ void TestAtmosphericEffectAtCityLoad() {
         cSC4ParticlesDescription cloud;
         cloud.flag10 = 0x10;
         cloud.rateCurve.assign(1, 1.0f);
-        cloud.curveC8.assign(1, 1.0f);
+        cloud.opacityCurve.assign(1, 1.0f);
         manager.Collection().AddParticleDescription("cloud", cloud);
         cSC4EffectDescription atmosphere;
         atmosphere.version = 3;

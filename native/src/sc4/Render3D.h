@@ -716,8 +716,8 @@ private:
     std::vector<cSC4ModelSortElement> modelSortFront_;    // +0x1b0 (sorted front-to-back, drawn first)
     std::vector<cSC4ModelSortElement> modelSortBack_;     // +0x1c8 (sorted back-to-front, drawn second)
     std::vector<cSC4ModelSortElement> modelSortUnused_;   // +0x1e0 (filled by DrawDynamicView, never drawn — quirk)
-    int drawCounter_ = 0;                         // +0x1f8: Draw counts its frames here (0x100765a8b); the dirty-rect age reads it
-    int changeCounter_ = 0;                       // +0x1fc: bumped by view translations, rotations and zooms; the dirty-rect stamp
+    int drawCounter_ = 0;                         // +0x1f8 (frames drawn; the age of the dirty rectangles is counted in these)
+    int changeCounter_ = 0;                       // +0x1fc (camera moves, turns and zooms; stamped on every dirty rectangle)
     bool viewContainerRectValid_ = false;         // +0x200 (the cached view-frustum container rect is valid)
     float viewContainerRect_[4] = {};             // +0x204..+0x213
     bool drawContainerRectValid_ = false;         // +0x214 (the cached draw-frustum container rect is valid)
@@ -744,7 +744,7 @@ private:
     bool viewCleanupPending_ = false;             // +0x329 (a translated update left a band to re-render)
     [[maybe_unused]] std::uint8_t pad32a_[2] = {};
     int unknown320_ = 0;                          // +0x320 (40,000 after Init)
-    int unknown324_ = 0;                          // +0x324 (dirty-rectangle stamp base)
+    int dirtyAgeBase_ = 0;                        // +0x324 (the frame the queued rectangles' age counts from)
     std::int32_t cleanupRect_[4] = {};            // +0x32c left, +0x330 top, +0x334 right, +0x338 bottom
     std::int32_t cleanupStep_ = 0x40;             // +0x33c (the band width DoViewCleanup re-renders per call)
     cRZTimer frameTimer_{cRZTimer::kMilliseconds};   // +0x340 (units 4)

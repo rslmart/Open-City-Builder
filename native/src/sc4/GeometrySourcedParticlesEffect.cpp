@@ -378,7 +378,7 @@ void cSC4GeometrySourcedParticlesEffect::RenderActiveParticles(IParticlesDrawCon
         const float spin = particle->rotation * Curve(d->spinCurve, t);
         const float scale = Curve(d->sizeCurve, t) / kSizeDivisor;
         const cS3DVector3 colourCurve = Curve(d->colorCurve, t);
-        const float colour[4] = {colourCurve.x * colour_.x, colourCurve.y * colour_.y, colourCurve.z * colour_.z, Curve(d->curveC8, t)};
+        const float colour[4] = {colourCurve.x * colour_.x, colourCurve.y * colour_.y, colourCurve.z * colour_.z, Curve(d->opacityCurve, t)};
         std::uint8_t argb[4];   // ColorToColorARGB8 (cS3DColorARGB8: r, g, b, a in memory, as the base particles write it)
         for (int k = 0; k < 4; ++k) argb[k] = static_cast<std::uint8_t>(std::clamp(colour[k], 0.0f, 1.0f) * 255.0f + 0.5f);
         const cQuadTri& piece = pieces_[particle->quadTri];

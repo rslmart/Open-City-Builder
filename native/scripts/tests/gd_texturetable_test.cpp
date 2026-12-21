@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "render/gd/TextureTable.h"
+#include "app/FshTexture.h"
 #include "s3d/FSH.h"
 
 using namespace gd;
@@ -28,7 +29,7 @@ struct Recorder final : ITextureBackend {
         return true;
     }
 };
-// The two driver calls s3d::UploadRgba8Levels makes, onto the table (as the drivers route them).
+// The two driver calls native::CreateFshTexture makes, onto the table (as the drivers route them).
 struct TableDriver {
     cTextureTable& table;
     std::uint32_t CreateTexture(std::uint32_t format, std::uint32_t w, std::uint32_t h, std::uint32_t mips, std::uint32_t hint) {
@@ -135,10 +136,10 @@ int main() {
         std::memcpy(&fsh[4], &total, 4);
         s3d::FshFile file;
         std::vector<s3d::FshLevel> levels;
-        CHECK(file.Open(fsh.data(), fsh.size()) && file.DecodeRgba8Levels(0, levels));
+        CHECK(file.Open(fsh.data(), fsh.size()) && file.DecodeLevels(0, levels));
         TableDriver driver{t};
         const int before = rec.uploads;
-        const std::uint32_t id = s3d::UploadRgba8Levels(driver, levels);
+        const std::uint32_t id = native::CreateFshTexture(driver, levels);
         CHECK(id != 0 && rec.surfaces[id].mips == 3 && rec.surfaces[id].w == 8 && rec.surfaces[id].h == 8);
         CHECK(rec.uploads == before + 3 && rec.surfaces[id].levels.size() == 3);
         CHECK(rec.surfaces[id].levels[0].size() == 256 && rec.surfaces[id].levels[1].size() == 64 && rec.surfaces[id].levels[2].size() == 16);

@@ -1019,7 +1019,7 @@ void cSC4ParticlesEffect::GenerateNewParticles() {
 void cSC4ParticlesEffect::MaintainParticles(float elapsed) {
     spawnAccumulator_ += static_cast<double>(elapsed) * inverseRate_;
     if (static_cast<double>(spawnCounter_) < spawnAccumulator_) {
-        const int target = RoundUpToInt(CurveFirst(description_->rateCurve));   // +0.5 at 0x1005f4f7d
+        const int target = RoundUpToInt(CurveFirst(description_->rateCurve));   // Windows 0x005b3d33
         if (target != liveCount_) {
             int count = liveCount_ - target;
             do {
@@ -1876,7 +1876,7 @@ void cSC4ParticlesEffect::ProcessParticleGeometry(cSC4EffectsParticle* particle,
     outGreen = colour.y * particle->colourG;
     outBlue = colour.z * particle->colourB;
     const float alpha = particle->alphaBias;
-    const float opacityCurve = CurveValue(desc->curveC8, fraction);   // +0xc8 (0x1005f5ab6), not the +0x98 rate curve
+    const float opacityCurve = CurveValue(desc->opacityCurve, fraction);   // Windows 0x005b3da0: the curve at +0xa0
     const float alphaCurve = CurveValue(desc->alphaCurve, fraction);
     const float sizeCurve2 = CurveValue(desc->sizeCurve, fraction);
     const float spinCurve = CurveValue(desc->spinCurve, fraction);

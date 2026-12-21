@@ -161,7 +161,7 @@ struct cSC4ParticlesDescription {
     std::uint32_t reserved94 = 0;              // +0x94
     std::vector<float> rateCurve;              // +0x98
     std::vector<cS3DVector3> colorCurve;       // +0xb0
-    std::vector<float> curveC8;                // +0xc8 the opacity curve over a particle's life
+    std::vector<float> opacityCurve;           // +0xc8 the opacity over the life of a particle
     std::vector<float> sizeCurve;              // +0xe0
     std::vector<float> alphaCurve;             // +0xf8
     std::vector<float> spinCurve;              // +0x110

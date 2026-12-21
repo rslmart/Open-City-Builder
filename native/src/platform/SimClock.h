@@ -3,10 +3,9 @@
 //  - every read of the clock on the main thread moves it on by a fixed step, so work that runs "until N ms have passed" (the
 //    simulator's tick budget, the traffic cycle's deadline, the developers' limit timers) does a fixed number of steps;
 //  - every frame moves it on by a fixed frame time;
-//  - the calendar time starts at a fixed second and follows the counted clock.
+//  - the calendar time starts at a fixed second and follows the counted clock;
+//  - cRZVersion::GetSystemMemory reports a fixed amount (the model loader's reach follows the free memory).
 // SC4_FIXEDSTEP=1 uses 20 microseconds per read and 16 ms per frame; SC4_FIXEDSTEP=READ_US,FRAME_MS sets both.
-// cRZVersion::GetSystemMemory reports 16384 MB in all and 8192 MB free, so what follows the free memory (the model loader's
-// reach at close zoom) is the same on every machine.
 // Timing that only goes to a log (PerfLog.h, the debug traces) keeps reading the machine's clock.
 #pragma once
 #include <atomic>

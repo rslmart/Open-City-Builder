@@ -96,53 +96,44 @@ int main() {
     for (int i = 0; i < 16; ++i) allWhite = allWhite && rgba[i * 4] == 255 && rgba[i * 4 + 1] == 255 && rgba[i * 4 + 3] == 255;
     CHECK(allWhite);
 
-    {   // mip levels, found as cS3DFSHTextureFactory::SerialRead walks them: 8x8 ARGB8888 with 2 more levels, one colour each
-        std::vector<std::uint8_t> px;
-        const std::uint8_t colours[3][4] = {{1, 2, 3, 255}, {40, 50, 60, 255}, {70, 80, 90, 128}};   // stored B, G, R, A
-        for (int l = 0, side = 8; l < 3; ++l, side /= 2)
-            for (int i = 0; i < side * side; ++i) px.insert(px.end(), colours[l], colours[l] + 4);   // 256, 64, 16 bytes
-        auto c = Container({{0x7d, px}}, 8, 8, 2u << 28);
-        FshFile mf;
-        CHECK(mf.Open(c.data(), c.size()));
-        CHECK(mf.DecodeRgba8Level(0, 1, rgba, w, h) && w == 4 && h == 4 && rgba.size() == 64);
-        CHECK(rgba[0] == 60 && rgba[1] == 50 && rgba[2] == 40 && rgba[63] == 255);
-        CHECK(mf.DecodeRgba8Level(0, 2, rgba, w, h) && w == 2 && h == 2 && rgba.size() == 16);
-        CHECK(rgba[0] == 90 && rgba[1] == 80 && rgba[2] == 70 && rgba[15] == 128);
-        CHECK(!mf.DecodeRgba8Level(0, 3, rgba, w, h));                 // past the mip count
-        std::vector<FshLevel> levels;
-        CHECK(mf.DecodeRgba8Levels(0, levels) && levels.size() == 3 && levels[2].width == 2 && levels[0].rgba[0] == 3);
-        // the same container cut inside level 2: levels 0 and 1 only
-        auto cut = Container({{0x7d, std::vector<std::uint8_t>(px.begin(), px.end() - 8)}}, 8, 8, 2u << 28);
-        FshFile cf;
-        CHECK(cf.Open(cut.data(), cut.size()) && cf.DecodeRgba8Levels(0, levels) && levels.size() == 2);
-
-        // 16x16 DXT1 with 3 more levels: 128 bytes, then 32 at 128, 8 at 160, and the 4x4 minimum again at 176 (16-aligned)
-        auto block = [](std::uint16_t c0) {
-            std::vector<std::uint8_t> b(8, 0);                            // colour0 everywhere
-            std::memcpy(b.data(), &c0, 2);
-            return b;
-        };
-        std::vector<std::uint8_t> dx;
-        for (int i = 0; i < 16; ++i) { auto b = block(0xffff); dx.insert(dx.end(), b.begin(), b.end()); }   // white
-        for (int i = 0; i < 4; ++i) { auto b = block(0xf800); dx.insert(dx.end(), b.begin(), b.end()); }    // red
-        { auto b = block(0x07e0); dx.insert(dx.end(), b.begin(), b.end()); }                                 // green
-        dx.resize(176, 0xee);                                                                               // alignment pad
-        {   // the 4x4 minimum block: colour0 red, colour1 blue; row 0 all index 0 (red), row 1 all index 1 (blue)
-            auto b = block(0xf800);
-            const std::uint16_t c1 = 0x001f;
-            std::memcpy(b.data() + 2, &c1, 2);
-            b[5] = 0x55;
-            dx.insert(dx.end(), b.begin(), b.end());
+    {   // the levels: 8x8 ARGB8888 with three levels, each starting on a multiple of 16 bytes; then the same file cut short
+        std::vector<std::uint8_t> chain;
+        const int sides[4] = {8, 4, 2, 1};
+        for (int l = 0; l < 4; ++l) {
+            for (int i = 0; i < sides[l] * sides[l]; ++i) chain.insert(chain.end(), {std::uint8_t(l + 1), std::uint8_t(10 + l), std::uint8_t(20 + l), 255});
+            chain.resize((chain.size() + 15) & ~std::size_t(15), 0xee);
         }
-        auto cd = Container({{0x60, dx}}, 16, 16, 3u << 28);
-        FshFile df;
-        CHECK(df.Open(cd.data(), cd.size()));
-        CHECK(df.DecodeRgba8Level(0, 1, rgba, w, h) && w == 8 && h == 8 && rgba[0] == 255 && rgba[1] == 0 && rgba[2] == 0);
-        CHECK(df.DecodeRgba8Level(0, 2, rgba, w, h) && w == 4 && h == 4 && rgba[0] == 0 && rgba[1] == 255 && rgba[2] == 0);
-        CHECK(df.DecodeRgba8Level(0, 3, rgba, w, h) && w == 2 && h == 2 && rgba.size() == 16);   // the block's top-left 2x2
-        // the crop keeps the block's rows apart: output row 0 is red, row 1 (bytes 8..15) blue, as a 2-wide strided copy
-        // gives; a contiguous copy of the block's first 16 bytes would make row 1 red
-        CHECK(rgba[0] == 255 && rgba[2] == 0 && rgba[8] == 0 && rgba[10] == 255 && rgba[12] == 0 && rgba[14] == 255 && rgba[15] == 255);
+        auto file = Container({{0x7d, chain}}, 8, 8, 3u << 28);
+        FshFile lf;
+        std::vector<FshLevel> levels;
+        CHECK(lf.Open(file.data(), file.size()) && lf.DecodeLevels(0, levels) && levels.size() == 4);
+        for (std::size_t l = 0; l < levels.size(); ++l) {
+            CHECK(levels[l].width == sides[l] && levels[l].height == sides[l] && levels[l].rgba.size() == std::size_t(sides[l] * sides[l] * 4));
+            CHECK(levels[l].rgba[0] == 20 + l && levels[l].rgba[2] == l + 1 && levels[l].rgba[levels[l].rgba.size() - 4] == 20 + l);
+        }
+        CHECK(lf.DecodeLevels(0, levels, 2) && levels.size() == 2);
+        chain.resize(8 * 8 * 4 + 20);                                // the second level is cut off
+        file = Container({{0x7d, chain}}, 8, 8, 3u << 28);
+        CHECK(lf.Open(file.data(), file.size()) && lf.DecodeLevels(0, levels) && levels.size() == 1);
+    }
+
+    {   // DXT1 8x8 with four levels: 32 bytes, then a block of 8 bytes on each multiple of 16; the 2x2 and 1x1 levels are the
+        // top left corner of their block
+        const std::uint8_t white[8] = {0xff, 0xff, 0, 0, 0, 0, 0, 0}, rows[8] = {0xff, 0xff, 0, 0, 0x50, 0x05, 0, 0};
+        std::vector<std::uint8_t> chain;
+        for (int b = 0; b < 4; ++b) chain.insert(chain.end(), white, white + 8);
+        for (int l = 1; l < 4; ++l) { chain.insert(chain.end(), l == 1 ? white : rows, (l == 1 ? white : rows) + 8); chain.resize(32 + l * 16, 0); }
+        auto file = Container({{0x60, chain}}, 8, 8, 3u << 28);
+        FshFile lf;
+        std::vector<FshLevel> levels;
+        CHECK(lf.Open(file.data(), file.size()) && lf.DecodeLevels(0, levels) && levels.size() == 4);
+        if (levels.size() == 4) {
+            CHECK(levels[1].width == 4 && levels[1].rgba[0] == 255 && levels[1].rgba[60] == 255);
+            // indices of the first row are 0, 0, 1, 1 (white, white, black, black), of the second 1, 1, 0, 0
+            CHECK(levels[2].width == 2 && levels[2].height == 2 && levels[2].rgba[0] == 255 && levels[2].rgba[4] == 255);
+            CHECK(levels[2].rgba[8] == 0 && levels[2].rgba[12] == 0);
+            CHECK(levels[3].width == 1 && levels[3].rgba.size() == 4 && levels[3].rgba[0] == 255);
+        }
     }
 
     {   // current frame and its palette attachment
