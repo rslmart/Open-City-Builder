@@ -145,6 +145,8 @@ void cSC4ModelBackgroundLoader::ExpandLoadRect(SC4RectT<int>& rect, int zoom) {
     const int index = ClampZoom(zoom);
     std::uint32_t radius = 0;
     std::uint32_t total = 0, available = 0;
+    // Known limit: the conversion assumes the shipped tunables (non-negative fractions, radius within uint32); a
+    // negative, non-finite or huge product is undefined here (the original converts signed, then clamps unsigned).
     if (g_host && g_host->PhysicalMemoryMegabytes(total, available))
         radius = static_cast<std::uint32_t>(static_cast<float>(available) * memoryFractionPerZoom_[static_cast<std::size_t>(index)]);   // truncated (cvttss2si, Mac 0x100363dff)
     const std::uint32_t minimum = radiusPerZoom_[static_cast<std::size_t>(index)];
