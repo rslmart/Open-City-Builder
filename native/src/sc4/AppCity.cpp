@@ -8,6 +8,7 @@
 //    (0xea57da59) of that dialog goes on.
 //  * Quit and the "go to region" request flush the graphics system twice before the city is closed.
 //  * PartialCloseCity pauses the game (all but graphics) and never resumes it itself.
+#include "platform/CityLock.h"
 #include "platform/PerfLog.h"
 #include <cstdio>
 #include <cstdlib>
@@ -164,7 +165,10 @@ bool cSC4App::Read(cIGZIStream& stream, cIGZPersistDBSegment* segment) {
 
 // ---- life cycle -----------------------------------------------------------------------------------------------
 
+// The city's lifecycle sites park the simulation thread (built-in mod "simthread", platform/CityLock.h): it does not tick until
+// they end.
 bool cSC4App::RequestNewCity(cRZAutoRefCount<cISC4RegionalCity>* holder) {
+    platform::ParkScope park;
     if (city_) {
         RequestCloseCity(true);
         if (city_) return false;
@@ -315,6 +319,7 @@ bool cSC4App::Quit() {
 }
 
 bool cSC4App::NewCity() {
+    platform::ParkScope park;
     if (city_) return false;
     BusyScope busy(cityHooks_);
     sc4::cSC4AutoFlushInputMessageQueue flush(1000);
@@ -342,6 +347,7 @@ bool cSC4App::NewCity() {
 // Opens the city file as a database segment, registers it with the resource manager, reads the application record (which
 // creates the city) and brings the city up; the "city loading" / "city loaded" messages carry the segment and the path.
 bool cSC4App::LoadCity(const cRZString& path, cRZAutoRefCount<cISC4RegionalCity>* holder) {
+    platform::ParkScope park;
     struct Lap {   // SC4_PERFLOG: the whole load, start to end
         double start = platform::PerfNowMs();
         ~Lap() { platform::PerfNote("city: LoadCity took %.1f ms", platform::PerfNowMs() - start); }
@@ -480,6 +486,7 @@ void cSC4App::UnregisterCityDBSegment() {
 }
 
 bool cSC4App::PartialCloseCity() {
+    platform::ParkScope park;
     bool result = false;
     if (city_) {
         sc4::SC4GamePause(true, false, true, true, true);
@@ -791,6 +798,7 @@ void cSC4App::RegisterCityDBSegment(const cRZString& path) {
 // partially closed, the old file is removed, a new empty city is created with a temporary segment parked in +0x670,
 // saved to the old path and the segment is dropped. Returns false only when no temporary path could be made.
 bool cSC4App::DoCityObliteration() {
+    platform::ParkScope park;
     BusyScope busy(cityHooks_);
     bool result = false;
     cRZString tempPath;

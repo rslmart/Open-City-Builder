@@ -100,6 +100,7 @@ bool cSC4Simulator::QueryInterface(std::uint32_t iid, void** out) {
 // ---- start up / shut down -------------------------------------------------------------------------------
 
 bool cSC4Simulator::Init() {
+    platform::AssertCityParked("cSC4Simulator::Init");
     if (started_) return true;
     started_ = true;
     hiddenPauseCount_ = 1;
@@ -133,6 +134,7 @@ bool cSC4Simulator::Init() {
 }
 
 bool cSC4Simulator::Shutdown() {
+    platform::AssertCityParked("cSC4Simulator::Shutdown");
     if (!started_) return true;
     started_ = false;
     ISimulatorHost* host = g_host;

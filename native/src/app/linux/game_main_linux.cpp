@@ -7,6 +7,7 @@
 //   sc4_game --script scenarios/first_city.txt   run a scenario in a hidden window (see RunScenario); exit code 0 = it held
 //
 // The game data: $SC4_GAME_CONTENTS (a folder with GameData/ inside), else game/ in the repository (platform/GameDataPath).
+#include "platform/CityLock.h"
 #include "platform/CrashLog.h"
 #include "platform/SystemInfo.h"
 #if defined(_WIN32)
@@ -247,10 +248,15 @@ constexpr Sint32 kScriptedFocus = 0x0cb5;   // SDL_Event window.data1 of the foc
 void Present();
 float GameToWindowX(float x);   // a game point in window points (where FramePlacement puts the frame)
 float GameToWindowY(float y);
+double FrameCapLeftMs();   // the simulation thread's frame cap: what is left of this frame's interval
 void Nap() {
     if (gScriptPresent) { Present(); return; }
     if (platform::FixedStep()) return;   // a counted clock: nothing waits on the machine's
-    std::this_thread::sleep_for(std::chrono::milliseconds(4));
+    // Release window R2 (simulation thread, platform/CityLock.h): the nap runs with the city lock released, as long as the frame
+    // cap's interval has left (at least the 4 ms). Without the thread, or nested (a modal dialog's pump), the plain nap.
+    platform::CityReleaseWindow window;
+    if (window.Open()) std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(std::max(4.0, FrameCapLeftMs())));
+    else std::this_thread::sleep_for(std::chrono::milliseconds(4));
 }
 // A test script's own waits: the game's clock in a fixed-step run (so a wait is a fixed number of frames), else the machine's.
 double ScriptNowMs();
@@ -1158,8 +1164,13 @@ struct FrameLaps {
             std::snprintf(state, sizeof state, " scroll %d stop %d hidden %d", int(view->IsScrolling()), int(view->IsScrollStopping()),
                           int(view->IsSimHiddenPaused()));
         if (toStderr) std::fprintf(stderr, "frame:%s draws %u\n", line.c_str(), total - draws);
-        platform::PerfNote("frame %6.1f ms%s |%s draws %u%s rbutton %d", interval, interval > 25 ? " SLOW" : "", line.c_str(),
-                           total - draws, state, int(rightButton));
+        char lock[96] = "";   // the simulation thread: the main thread's wait for the city lock, its hold, the worker's ticks, the time released
+        if (platform::CityWorkerExists()) {
+            const platform::CityFrameStats city = platform::TakeCityFrameStats();
+            std::snprintf(lock, sizeof lock, " lockwait=%.2f lockhold=%.1f ticks=%u rel=%.1f", city.waitMs, city.holdMs, city.ticks, city.releasedMs);
+        }
+        platform::PerfNote("frame %6.1f ms%s |%s draws %u%s rbutton %d%s", interval, interval > 25 ? " SLOW" : "", line.c_str(),
+                           total - draws, state, int(rightButton), lock);
         draws = total;
     }
 } gLaps;
@@ -1176,7 +1187,21 @@ void WaitForViewModels() {
     if (frames) std::printf("models: the view was covered after %d frames\n", frames);
 }
 
+// The simulation thread's frame cap (built-in mod "simthread", decision 4: 30 frames a second, SC4_SIMTHREAD_CAP=FPS): frames
+// start at most that often while a city simulates, its wait spent with the city lock released (Present, Nap).
+double gFrameStartMs = 0;
+double FrameCapLeftMs() {
+    static const double interval = [] {
+        const char* text = std::getenv("SC4_SIMTHREAD_CAP");
+        const double fps = text && *text ? std::atof(text) : 30.0;
+        return fps > 0 ? 1000.0 / fps : 0.0;
+    }();
+    return gFrameStartMs + interval - NowMs();
+}
+
 void Frame() {
+    platform::NestScope nest;   // nothing inside a frame opens a release window of the city lock
+    if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal) gFrameStartMs = NowMs();
     platform::FixedStepFrame();
     if (platform::DetTraceOn()) { static std::uint64_t frame = 0; platform::DetTrace("frame", ++frame); }
     gLaps.Start();
@@ -1241,6 +1266,7 @@ void Frame() {
     }
     gMgr->Pump();
     gLaps.Lap("pump");
+    if (platform::CityWorkerExists() && gDriver) gDriver->RunUploads(true);   // a check: the reacquire already ran the queue
     if (!native::GraphicsDrawPaused()) gMgr->Plot();   // cGZGraphicSystem::Draw returns at once while the draw is paused
     gLaps.Lap("plot");
     // SC4_FLASHPROBE (kits): the top-left 120x80 of the drawn frame, its mean luminance, with the lit flash alpha of the frame
@@ -1367,6 +1393,12 @@ void WaitForRefresh() {
 
 void Present() {
     if (!gWindow) return;
+    // Release window R1 (simulation thread, platform/CityLock.h): the swap, the refresh pacing and the frame cap run with the city
+    // lock released; nothing here reads the city. The cap holds while a city simulates (paused included), not while its view
+    // moves (hidden pause) and not on the region screen.
+    sc4::cSC4Simulator* simulator = platform::CitySimThreadMode() == platform::SimThreadMode::Normal ? native::CitySimulatorObject() : nullptr;
+    const bool capped = simulator && !simulator->IsHiddenPaused();
+    platform::CityReleaseWindow window;
     int pw = gW, ph = gH, ww = gW, wh = gH;
     SDL_GetWindowSizeInPixels(gWindow, &pw, &ph);
     SDL_GetWindowSize(gWindow, &ww, &wh);
@@ -1383,6 +1415,10 @@ void Present() {
     }
     native::NoteFramePresented();
     PaceFrame();
+    if (window.Open() && capped) {
+        const double left = FrameCapLeftMs();
+        if (left > 0) std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(left));
+    }
 }
 
 void DestroyCurrentScreen();   // below: the app's current screen goes (the city view stops being the city's)
@@ -1722,6 +1758,7 @@ std::uint32_t Flags() {
 // the city's view at once, as SL::spView3DWin does when the original's view is destroyed (a city's managers can still tick from the
 // region screen's frame, and read the view through it).
 void DestroyCurrentScreen() {
+    platform::ParkScope park;   // a lifecycle site: the simulation thread does not tick until it ends
     if (!gAppWindow) return;
     if (sc4::cSC4View3DWin* view = gAppWindow->View3D(); view && view == native::CityView3DWin()) native::SetCityView3DWin(nullptr);
     gAppWindow->DestroyCurrentScreen();
@@ -1811,6 +1848,7 @@ std::uint32_t KeyModifierWord(SDL_Keymod mod, bool keyWasDown) {
 double gWheel = 0;
 
 void HandleEvent(const SDL_Event& e) {
+    platform::NestScope nest;   // an event handler opens no release window of the city lock
     switch (e.type) {
     case SDL_EVENT_QUIT: case SDL_EVENT_WINDOW_CLOSE_REQUESTED: gQuit = true; break;
     case SDL_EVENT_WINDOW_FOCUS_GAINED: case SDL_EVENT_WINDOW_FOCUS_LOST:
@@ -2990,6 +3028,7 @@ int RunScenario(const std::string& path) {
             const std::uint32_t start = native::NativeSimDayNumber();
             const double began = NowMs();
             int frames = 0;
+            native::NativeSimCounters(nullptr);
             // A cheetah tick can pass two days (OnTick simulates until its frame budget is spent), so with 3 or fewer days
             // left the run goes on at turtle (5 s a day: one day a tick at most) and stops on the exact day; the speed and
             // cheetah factor it had are put back afterwards. Only the speed setting changes, never which days pass.
@@ -3010,6 +3049,7 @@ int RunScenario(const std::string& path) {
             const double ms = NowMs() - began;
             std::printf("simdays: %u days in %d frames, %.0f ms (%.2f days per second)%s\n", passed, frames, ms, ms > 0 ? 1000.0 * passed / ms : 0.0,
                         slowed ? ", the last days at turtle" : "");
+            native::NativeSimCounters("simdays");
             if (passed < static_cast<std::uint32_t>(days)) { std::printf("scenario %d: simdays gave up after %d frames\n", number, frames); return 5; }
             if (passed > static_cast<std::uint32_t>(days)) { std::printf("scenario %d: simdays passed %u days, %d asked\n", number, passed, days); return 6; }
         } else if (command == "modelloader") {   // modelloader [wait [FRAMES]]: the background model loader's state; wait: frames until nothing is left to load
@@ -3026,12 +3066,15 @@ int RunScenario(const std::string& path) {
             std::string what; words >> what;
             if (what == "reset") platform::SimProfileReset(native::NativeSimDayNumber());
             else platform::SimProfilePrint(stdout, native::NativeSimDayNumber());
+            native::NativeSimCounters(what == "reset" ? nullptr : "simprofile");
             std::fflush(stdout);
         } else if (command == "wait-days") {   // run frames until the simulator is DAYS days further (or LIMIT ms passed): a wait in game time
             int days = 0, limit = 120000; words >> days >> limit;
             const std::uint32_t start = native::NativeSimDayNumber();
             const double began = ScriptNowMs(), end = began + limit;
+            native::NativeSimCounters(nullptr);
             while (native::NativeSimDayNumber() - start < static_cast<std::uint32_t>(days) && ScriptNowMs() < end) { Frame(); Nap(); }
+            native::NativeSimCounters("wait-days");
             const std::uint32_t passed = native::NativeSimDayNumber() - start;
             std::printf("scenario %d: %u days in %.0f ms\n", number, passed, ScriptNowMs() - began);
             if (passed < static_cast<std::uint32_t>(days)) {
@@ -4411,6 +4454,7 @@ int main(int argc, char** argv) {
         // heads keep talking and the props keep moving under it.
         if (gAppWindow && gAppWindow->View3D() && native::StartAnimationTicks()) native::TickAnimation();
         gMgr->Pump();
+        if (platform::CityWorkerExists() && gDriver) gDriver->RunUploads(true);
         gMgr->Plot();
         Present();
         // debug: SC4_MODALINPUT="FRAME:X:Y,..." clicks inside the dialog at those frames of it (FRAME:type:TEXT, FRAME:key:VK type,
