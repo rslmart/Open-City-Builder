@@ -70,7 +70,7 @@ public:
 
 gd::cIGZGDriver* g_driver = nullptr;
 
-// FSH frames -> driver textures (RGBA8, base level), one binding per resource.
+// FSH frames -> driver textures (RGBA8, every mip level the frame carries), one binding per resource.
 std::shared_ptr<sc4::TerrainTextureBinding> LoadFsh(std::uint32_t instance, std::uint32_t group = kFshGroup) {
     std::vector<std::uint8_t> bytes;
     if (!LoadResourceBytes(kFshType, group, instance, bytes)) return nullptr;
@@ -78,11 +78,13 @@ std::shared_ptr<sc4::TerrainTextureBinding> LoadFsh(std::uint32_t instance, std:
     if (!file.Open(bytes.data(), bytes.size())) return nullptr;
     auto binding = std::make_shared<sc4::TerrainTextureBinding>();
     for (std::uint32_t i = 0; i < file.FrameCount(); ++i) {
-        std::vector<std::uint8_t> rgba;
-        int w = 0, h = 0;
+        std::vector<s3d::FshLevel> levels;
         if (std::getenv("SC4_DUMPFSH")) { s3d::FshFrameInfo info; if (file.GetFrame(i, info)) std::fprintf(stderr, "fsh %08x frame %u code %#x %dx%d mips %u tag %08x\n", instance, i, info.code, info.width, info.height, info.mipCount, info.tag); }
-        if (!file.DecodeRgba8(i, rgba, w, h)) { binding->ids.push_back(0); continue; }
+        if (!file.DecodeRgba8Levels(i, levels)) { binding->ids.push_back(0); continue; }
         if (std::getenv("SC4_DUMPFSH")) {
+            const std::vector<std::uint8_t>& rgba = levels[0].rgba;
+            const int w = levels[0].width, h = levels[0].height;
+            std::fprintf(stderr, "fsh %08x frame %u uploaded %zu levels\n", instance, i, levels.size());
             char name[96];
             std::snprintf(name, sizeof name, "/tmp/fsh_%08x_%u.ppm", instance, i);
             if (FILE* f = std::fopen(name, "wb")) {
@@ -91,10 +93,7 @@ std::shared_ptr<sc4::TerrainTextureBinding> LoadFsh(std::uint32_t instance, std:
                 std::fclose(f);
             }
         }
-        for (std::size_t p = 0; p + 3 < rgba.size(); p += 4) std::swap(rgba[p], rgba[p + 2]);   // RGBA -> BGRA (ARGB8888, little endian)
-        // the buffer cache's calling convention (gz/BufferSimGLCache.cpp): internal format 4 = 32-bit, upload format 3, pixel type 1
-        const std::uint32_t id = g_driver->CreateTexture(4, static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h), 1, 1);
-        g_driver->LoadTextureLevel(id, 0, 0, 0, static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h), 3, 1, static_cast<std::uint32_t>(w), rgba.data());
+        const std::uint32_t id = s3d::UploadRgba8Levels(*g_driver, levels);
         binding->ids.push_back(static_cast<int>(id));
     }
     return binding;

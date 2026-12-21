@@ -172,19 +172,61 @@ void DecodeDxt5(const std::uint8_t* src, int w, int h, std::uint8_t* rgba) {
     });
 }
 
-bool FshFile::DecodeRgba8(std::uint32_t index, std::vector<std::uint8_t>& rgba, int& width, int& height) const {
+bool FshFile::DecodeRgba8Level(std::uint32_t index, std::uint32_t level, std::vector<std::uint8_t>& rgba, int& width, int& height) const {
     FshFrameInfo f;
-    if (!GetFrame(index, f) || f.width <= 0 || f.height <= 0) return false;
-    width = f.width;
-    height = f.height;
-    const std::size_t n = std::size_t(width) * height;
-    // the pixel data must lie inside the file
+    if (!GetFrame(index, f) || f.width <= 0 || f.height <= 0 || level > f.mipCount) return false;
+    const std::uint32_t mul2 = PixelWidthMul2(f.code);
+    if (mul2 == 0) return false;
+    const bool dxt = f.code >= 0x60 && f.code <= 0x62;
+    const int minDim = dxt ? 4 : 1;
+    // SerialRead's walk (0x100466671..0x1004666a1): offset = align16(offset + bytes); bytes halve with each dimension
+    int sw = f.width, sh = f.height;
+    std::size_t offset = 0;
+    for (std::uint32_t i = 0; i < level; ++i) {
+        offset = (offset + std::size_t(mul2) * sw * sh / 2 + 15) & ~std::size_t(15);
+        if (sw > minDim) sw >>= 1;
+        if (sh > minDim) sh >>= 1;
+    }
+    width = std::max(1, f.width >> level);
+    height = std::max(1, f.height >> level);
+    const std::size_t n = std::size_t(sw) * sh;
+    // the pixel data must lie inside the file: the top level keeps its old rule (DXT1 unchecked), deeper levels count
+    // whole DXT blocks
     const std::size_t avail = data_.size() - static_cast<std::size_t>(f.pixels - data_.data());
-    const std::size_t need = n * PixelWidthMul2(f.code) / 2;
-    if (PixelWidthMul2(f.code) == 0 || (f.code != 0x60 && need > avail)) return false;
+    if (level == 0) {
+        if (f.code != 0x60 && n * mul2 / 2 > avail) return false;
+    } else {
+        const std::size_t need = dxt ? std::size_t((sw + 3) / 4) * ((sh + 3) / 4) * (f.code == 0x60 ? 8 : 16) : n * mul2 / 2;
+        if (offset > avail || need > avail - offset) return false;
+    }
+    if (sw != width || sh != height) {   // a DXT level below 4x4: decode the block, keep its top-left corner
+        std::vector<std::uint8_t> block;
+        if (!DecodeStored(f.code, f.pixels + offset, sw, sh, block)) return false;
+        rgba.assign(std::size_t(width) * height * 4, 255);
+        for (int y = 0; y < height; ++y)
+            std::memcpy(&rgba[std::size_t(y) * width * 4], &block[std::size_t(y) * sw * 4], std::size_t(width) * 4);
+        return true;
+    }
+    return DecodeStored(f.code, f.pixels + offset, sw, sh, rgba);
+}
+
+bool FshFile::DecodeRgba8Levels(std::uint32_t index, std::vector<FshLevel>& levels) const {
+    levels.clear();
+    FshFrameInfo f;
+    if (!GetFrame(index, f)) return false;
+    for (std::uint32_t level = 0; level <= f.mipCount; ++level) {
+        FshLevel l;
+        if (!DecodeRgba8Level(index, level, l.rgba, l.width, l.height)) break;
+        levels.push_back(std::move(l));
+    }
+    return !levels.empty();
+}
+
+// One stored level of `code` at `p`, `width` x `height` texels, to RGBA8.
+bool FshFile::DecodeStored(std::uint32_t code, const std::uint8_t* p, int width, int height, std::vector<std::uint8_t>& rgba) {
+    const std::size_t n = std::size_t(width) * height;
     rgba.assign(n * 4, 255);
-    const std::uint8_t* p = f.pixels;
-    switch (f.code) {
+    switch (code) {
         case 0x60: DecodeDxt1(p, width, height, rgba.data()); return true;
         case 0x61: DecodeDxt3(p, width, height, rgba.data()); return true;
         case 0x62: DecodeDxt5(p, width, height, rgba.data()); return true;
