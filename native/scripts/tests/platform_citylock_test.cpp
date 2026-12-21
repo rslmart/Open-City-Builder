@@ -129,7 +129,11 @@ int main() {
     }
     // a day the worker passes right after the release, before the wait starts, still ends the wait at once
     {
-        const std::uint64_t daysBefore = s.days;   // the main thread holds the lock: the worker is not ticking
+        std::uint64_t daysBefore;                   // the main thread holds the lock: the worker is not ticking, but a day it passed
+        {                                           // earlier is published under wakeMutex after it released the lock, so read it there
+            std::lock_guard<std::mutex> lock(s.wakeMutex);
+            daysBefore = s.days;
+        }
         fake.once = true;                           // one tick, one day, then no more
         CityReleaseWindow window;
         for (bool passed = false; !passed; Sleep(0.5)) {   // that tick published its day
