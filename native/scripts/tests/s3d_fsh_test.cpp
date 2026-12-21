@@ -127,14 +127,22 @@ int main() {
         for (int i = 0; i < 4; ++i) { auto b = block(0xf800); dx.insert(dx.end(), b.begin(), b.end()); }    // red
         { auto b = block(0x07e0); dx.insert(dx.end(), b.begin(), b.end()); }                                 // green
         dx.resize(176, 0xee);                                                                               // alignment pad
-        { auto b = block(0x001f); dx.insert(dx.end(), b.begin(), b.end()); }                                 // blue
+        {   // the 4x4 minimum block: colour0 red, colour1 blue; row 0 all index 0 (red), row 1 all index 1 (blue)
+            auto b = block(0xf800);
+            const std::uint16_t c1 = 0x001f;
+            std::memcpy(b.data() + 2, &c1, 2);
+            b[5] = 0x55;
+            dx.insert(dx.end(), b.begin(), b.end());
+        }
         auto cd = Container({{0x60, dx}}, 16, 16, 3u << 28);
         FshFile df;
         CHECK(df.Open(cd.data(), cd.size()));
         CHECK(df.DecodeRgba8Level(0, 1, rgba, w, h) && w == 8 && h == 8 && rgba[0] == 255 && rgba[1] == 0 && rgba[2] == 0);
         CHECK(df.DecodeRgba8Level(0, 2, rgba, w, h) && w == 4 && h == 4 && rgba[0] == 0 && rgba[1] == 255 && rgba[2] == 0);
         CHECK(df.DecodeRgba8Level(0, 3, rgba, w, h) && w == 2 && h == 2 && rgba.size() == 16);   // the block's top-left 2x2
-        CHECK(rgba[0] == 0 && rgba[2] == 255 && rgba[12] == 0 && rgba[14] == 255 && rgba[15] == 255);
+        // the crop keeps the block's rows apart: output row 0 is red, row 1 (bytes 8..15) blue, as a 2-wide strided copy
+        // gives; a contiguous copy of the block's first 16 bytes would make row 1 red
+        CHECK(rgba[0] == 255 && rgba[2] == 0 && rgba[8] == 0 && rgba[10] == 255 && rgba[12] == 0 && rgba[14] == 255 && rgba[15] == 255);
     }
 
     {   // current frame and its palette attachment
