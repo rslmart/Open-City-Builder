@@ -770,7 +770,7 @@ private:
     float fixedViewToContainerX_[4] = {};         // +0x3a8
     float fixedViewToContainerY_[4] = {};         // +0x3b8
     float gridPitch_ = 0.0f;                      // port: the pitch of the last grid rebuild (the mod "moderncamera")
-    bool gridTilted_ = false;                     // port: the grid was built at the mod's pitch (ReplaceQuadGrid)
+    bool gridTilted_ = false;                     // port: the grid lists its elements in a tilted grid's order (ReplaceQuadGrid)
     std::uint32_t nextGridOrder_ = 0;             // port: the next SC43DGridElement::order
     std::int32_t statsSps_ = 0;                   // +0x3c4 (the original reads the engine global 0x100b73800)
     std::int32_t stats_[16] = {};                 // +0x3c8..+0x404 (only the two stats strings read them)

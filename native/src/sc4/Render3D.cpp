@@ -1915,9 +1915,11 @@ void cSC43DRender::ReplaceQuadGrid(int newRotation) {
     quadGrid_->GetAllElements(elements.data(), count);
     // Port (built-in mod "moderncamera"): a grid lists its elements by their first quadrant, and elements that share it in
     // the order this function put them in; equal draw keys keep that order (SortModelList). A tilted grid's quadrants
-    // differ, so a grid built from it takes the order of the last grid at a table pitch back up, and the view drawn after
-    // the mod is turned off matches one where it never was on.
-    if (gridTilted_)
+    // differ, so once the mod is off the grid built from one takes the order of the last grid at a table pitch back up, and
+    // the view drawn then matches one where the mod never was on. While the mod is on, the old grid's order is kept, as the
+    // original does: a tilted -> tilted rebuild sorted here broke ties unlike the reference build (far-corner shots).
+    const bool restoreOrder = gridTilted_ && !moderncamera::On();
+    if (restoreOrder)
         std::stable_sort(elements.begin(), elements.begin() + count, [](SC4GridElement* a, SC4GridElement* b) {
             return static_cast<SC43DGridElement*>(a)->order < static_cast<SC43DGridElement*>(b)->order;
         });
@@ -1950,7 +1952,7 @@ void cSC43DRender::ReplaceQuadGrid(int newRotation) {
         if (--element->refCount == 0) delete element;
     }
     if (!gridTilted_) nextGridOrder_ = static_cast<std::uint32_t>(count);
-    gridTilted_ = moderncamera::Tilted();
+    gridTilted_ = moderncamera::Tilted() || (gridTilted_ && !restoreOrder);   // a grid in a tilted one's order
     delete quadGrid_;
     quadGrid_ = newGrid;
 }

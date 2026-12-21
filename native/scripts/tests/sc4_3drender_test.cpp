@@ -1778,6 +1778,68 @@ int main() {
         CHECK(generation == 0);                 // the renderer is back on the classic path
     }
 
+    // ---- Modern Camera: on, a grid rebuilt from a tilted one lists its elements as the reference build does ------------
+    // The order of the last table-pitch grid is taken up again only once the mod is off; a tilted -> tilted rebuild
+    // re-inserts the old grid's elements in that grid's order (far first, as the steep grid lists it), so models with
+    // equal draw keys keep the reference build's draw order (the far-corner shots at pitch 0.48 and 1.483).
+    {
+        cSC43DRender::StaticSetGDriver(&driver);
+        FakeHost host;
+        host.citySize = 4096.0f;
+        SetRender3DHost(&host);
+        auto* render = new cSC43DRender();
+        render->AddRef();
+        render->SetViewportSize(640, 480);
+        CHECK(render->Init());
+        auto* camera = new s3d::cS3DCamera();
+        auto* control = new sc4::cSC4CameraControl();
+        control->AddRef();
+        control->Init(cS3DVector3{2048.0f, 0.0f, 2048.0f}, camera);
+        control->SetViewportSize(640, 480);
+        control->SetCitySize(4096.0f, 4096.0f);
+        render->SetCamera(camera);
+        render->SetCameraControl(control);
+        FakeModel near, far;   // as above: one quadrant at the table's pitch, far's first at 1.483
+        near.worldBox.min[0] = 2000.0f; near.worldBox.min[1] = 0.0f; near.worldBox.min[2] = 2016.0f;
+        far.worldBox = near.worldBox;
+        far.worldBox.min[0] -= 10.0f;
+        far.worldBox.min[2] -= 10.0f;
+        for (FakeModel* m : {&near, &far})
+            for (int i = 0; i < 3; ++i) m->worldBox.max[i] = m->worldBox.min[i] + 4.0f;
+        CHECK(render->InsertModel(&near));
+        CHECK(render->InsertModel(&far));
+        render->Draw();
+        const auto reread = [&] {
+            control->UpdateCameraPosition(sc4::kCameraUpdateCitySize);
+            render->SetCameraControl(nullptr);
+            render->SetCameraControl(control);
+        };
+        const auto cell = [](FakeModel& m) {
+            const auto* e = static_cast<SC43DGridElement*>(m.customData);
+            return e->x0 * 1000 + e->z0;
+        };
+        setenv("SC4_CAMPITCH", "1.483", 1);
+        sc4::moderncamera::SetOn(true);
+        reread();
+        render->Draw();   // table -> tilted
+        const int steep[2] = {cell(near), cell(far)};
+        sc4::moderncamera::AddPitch(0.0f, 1.40f - 1.483f);
+        reread();
+        render->Draw();   // tilted -> tilted: one quadrant again
+        SC4GridElement* all[2] = {nullptr, nullptr};
+        int count = 2;
+        render->QuadGrid()->GetAllElements(all, count);
+        std::printf("modern camera tilted rebuild: steep cells %d %d, at 1.40 %d %d\n", steep[0], steep[1], cell(near), cell(far));
+        CHECK(steep[1] < steep[0]);           // 1.483: far's quadrant first
+        CHECK(cell(near) == cell(far));       // 1.40: one quadrant, the order the elements went in decides
+        CHECK(count == 2 && all[0] == far.customData);   // the steep grid's order (far, near), not the table grid's
+        sc4::moderncamera::SetOn(false);
+        unsetenv("SC4_CAMPITCH");
+        CHECK(render->Release() == 0);
+        control->Shutdown();
+        control->Release();
+    }
+
     (void)driver;
     if (failures == 0) std::printf("sc4_3drender: all checks passed\n");
     return failures == 0 ? 0 : 1;
