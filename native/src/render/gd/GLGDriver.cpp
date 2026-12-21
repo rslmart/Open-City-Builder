@@ -17,7 +17,7 @@
 #include "render/TextureStageData.h"
 #include "render/gd/TextureTable.h"
 #include "platform/LiveCount.h"
-#include "platform/MainThread.h"
+#include "platform/CityLock.h"
 #include "render/dx7/dx7_to_metal_bridge.h"
 
 // The thread check (OCB_THREADCHECK): every driver entry point runs on the main thread, except the texture table's, which the
@@ -399,6 +399,7 @@ struct cGLGDriver::Impl {
         }
     } backend{this};
     cTextureTable table{&backend};
+    cTextureQueue texQueue{table};   // the table's mutations: at once on the main thread, queued from the simulation thread
     std::unique_ptr<cVideoModeList> modeList;
 
     // ---- backing store: persistent colour + depth copies of the frame (IBackingStore: top-left origin) ----
@@ -958,14 +959,29 @@ void cGLGDriver::TexStage(std::uint32_t stage) { GL_ON_MAIN();
     else impl_->error = 2;
 }
 
+// The texture table's entry points: off the main thread (the simulation thread's tick) the handle is taken at once and the GL
+// work queued for the main thread (RunUploads, each time it takes the city lock back). On the main thread they run at once,
+// and only while it owns the city (thread-check builds).
+namespace {
+bool QueueTextureWork(const char* what) {
+    if (!platform::OnMainThread()) return true;
+    platform::AssertCityOwner(what);
+    return false;
+}
+}  // namespace
 void cGLGDriver::GenTextures(int count, std::uint32_t* ids) {
-    for (int i = 0; i < count; ++i) ids[i] = impl_->table.NewTexture();
+    for (int i = 0; i < count; ++i) ids[i] = impl_->texQueue.NewTexture();
 }
 void cGLGDriver::DeleteTextures(int count, const std::uint32_t* ids) {
+    const bool queue = QueueTextureWork("cGLGDriver::DeleteTextures");
     for (int i = 0; i < count; ++i)
-        if (ids[i] != 0) impl_->table.FreeTexture(ids[i]);
+        if (ids[i] != 0) impl_->texQueue.FreeTexture(ids[i], queue);
 }
-bool cGLGDriver::IsTexture(std::uint32_t id) { return impl_->table.IsValid(id); }
+bool cGLGDriver::IsTexture(std::uint32_t id) { return impl_->texQueue.IsValid(id); }
+void cGLGDriver::RunUploads(bool expectEmpty) { GL_ON_MAIN();
+    if (expectEmpty && !impl_->texQueue.Empty()) platform::ThreadCheckFail("texture work queued at the draw");
+    if (impl_->texQueue.Run()) impl_->error = 3;
+}
 
 void cGLGDriver::BindTexture(eGDTextureTarget target, std::uint32_t id) { GL_ON_MAIN();
     Impl& m = *impl_;
@@ -1066,15 +1082,17 @@ void cGLGDriver::SetCombiner(const cGDCombiner& combiner, std::uint32_t stageInd
 
 std::uint32_t cGLGDriver::CreateTexture(eGDInternalTextureFormat format, std::uint32_t width, std::uint32_t height, std::uint32_t mips, eGDTextureHintFlags hint) {
     Impl& m = *impl_;
-    const std::uint32_t id = m.table.NewTexture();
-    if (!m.table.CreateTexture(id, hint, format, width, height, mips)) m.error = 3;
+    const bool queue = QueueTextureWork("cGLGDriver::CreateTexture");
+    const std::uint32_t id = m.texQueue.NewTexture();
+    if (!m.texQueue.CreateTexture(id, hint, format, width, height, mips, queue)) m.error = 3;
     return id;
 }
 
 void cGLGDriver::LoadTextureLevel(std::uint32_t id, std::uint32_t level, std::uint32_t x, std::uint32_t y, std::uint32_t w, std::uint32_t h,
                                   eGDTextureFormat format, eGDType type, std::uint32_t rowLength, const void* pixels) {
     Impl& m = *impl_;
-    if (!m.table.LoadTextureLevel(id, level, x, y, w, h, format, type, rowLength, pixels)) m.error = 3;
+    if (!m.texQueue.LoadTextureLevel(id, level, x, y, w, h, format, type, rowLength, pixels, QueueTextureWork("cGLGDriver::LoadTextureLevel")))
+        m.error = 3;
 }
 void cGLGDriver::ClearColor(float r, float g, float b, float a) { GL_ON_MAIN(); cGDriverBase::ClearColor(r, g, b, a); }
 void cGLGDriver::Flush() { GL_ON_MAIN();}   // draws are issued immediately; nothing is queued
