@@ -180,6 +180,9 @@ bool FshFile::DecodeRgba8Level(std::uint32_t index, std::uint32_t level, std::ve
     const bool dxt = f.code >= 0x60 && f.code <= 0x62;
     const int minDim = dxt ? 4 : 1;
     // SerialRead's walk (0x100466671..0x1004666a1): offset = align16(offset + bytes); bytes halve with each dimension
+    // Known limit: this recomputes each level's bytes from the halved dimensions; the original halves its previous byte
+    // count and clamps DXT dimensions to at least 4. The two agree for power-of-two dimensions of 4 or more; a
+    // non-power-of-two frame (65x64 ARGB, say) can place its deeper levels at different offsets.
     int sw = f.width, sh = f.height;
     std::size_t offset = 0;
     for (std::uint32_t i = 0; i < level; ++i) {
