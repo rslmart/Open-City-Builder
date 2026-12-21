@@ -1574,8 +1574,8 @@ void cSC4LotDeveloper::SetNormalLotBaseTexture(cSC4Lot* lot, cSC4LotConfiguratio
         }
         LotBaseTextureSpecification spec;
         spec.textureId = texture;
-        spec.cellX = static_cast<std::uint8_t>(static_cast<int>(position[0] * 0.0625f));
-        spec.cellZ = static_cast<std::uint8_t>(static_cast<int>(position[2] * 0.0625f));
+        spec.cellX = CellCoord(static_cast<int>(position[0] * 0.0625f));   // a byte in the original; whole in a 512-cell city
+        spec.cellZ = CellCoord(static_cast<int>(position[2] * 0.0625f));
         spec.rotation = static_cast<std::uint8_t>(rotation);
         spec.flip = object.mirrored;
         spec.red = spec.green = spec.blue = spec.alpha = 0xff;
