@@ -666,8 +666,9 @@ int main() {
                     t.GetDistancesToClipPlanes(*nearPlane, *farPlane);
                     const cS3DVector3 e = t.CameraPosition(), d = t.ViewDirection();
                     const float upY = std::sqrt(1.0f - d.y * d.y);   // the camera up: world up less its part along d
-                    const float halfH = 0.5f * float(height) * t.WorldPerPixel();
-                    for (const float row : {-halfH, halfH})
+                    float l, r, top, bottom, n, f;   // the rows as drawn: the view volume moved by the pixel snap
+                    tc->GetViewVolume(l, r, top, bottom, n, f);
+                    for (const float row : {bottom, top})
                         for (const float y : {0.0f, low, high}) {
                             // the row's ray, e + row * up + k * d, meets the plane at height y at depth k
                             const float k = (y - e.y - row * upY) / d.y;
@@ -690,6 +691,10 @@ int main() {
             CHECK(inside);
             CHECK(f - n <= 1.5f * classicRange(0.48f));
         }
+        // At the table pitch with the target on a 540 m peak at the near corner, the target passes the eye's plane: the
+        // camera must not turn round (the y = 0 background on the top row then lay 105 m nearer than the near plane).
+        planes(true, "0.5235988", 1440, 0.5f, 0.0f, 540.0f, &n, &f, &inside);
+        CHECK(inside);
         const float r = 8192.0f / std::cos(0.5235988f);
         planes(false, "0.48", 1440, 0.5f, 250.0f, 538.0f, &n, &f, &inside);      // mod off: the table pitch and its planes
         CHECK(n == float(double(r - diagonal / std::cos(0.5235988f)) * 0.95) && f == 1.5f * r);
