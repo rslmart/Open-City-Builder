@@ -1,7 +1,7 @@
 #include "sc4/Simulator.h"
 #include "platform/PerfLog.h"
 #include "platform/DetTrace.h"
-#include "platform/MainThread.h"
+#include "platform/CityLock.h"
 #include "platform/SimClock.h"
 #include "platform/SimProfile.h"
 
@@ -279,7 +279,7 @@ void cSC4Simulator::PostMessageServerMessage(std::uint32_t type, std::uint32_t d
 }
 
 bool cSC4Simulator::SendAgentMessage(const AgentInfo& agent, std::uint32_t type, std::uint32_t data1, std::uint32_t data2, std::uint32_t data3) {
-    platform::AssertMainThread("cSC4Simulator::SendAgentMessage");
+    platform::AssertCityOwner("cSC4Simulator::SendAgentMessage");
     auto* message = new cRZMessage2Standard;
     message->AddRef();
     message->SetType(type);

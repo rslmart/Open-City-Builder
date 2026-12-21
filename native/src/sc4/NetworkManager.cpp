@@ -1,4 +1,4 @@
-#include "platform/MainThread.h"
+#include "platform/CityLock.h"
 #include "sc4/NetworkManager.h"
 
 #include "sc4/Lot.h"
@@ -377,7 +377,7 @@ INetworkManagerTool* cSC4NetworkManager::GetNetworkTool(eNetworkType type, bool 
 //    (resolver types 0, 4, 7 = road, pipe, subway) destroy them through vslot 0x190.
 //  * queue (queue active): AddRef every occupant and push it into +0xb8 (QueueRemovals drains it later).
 void cSC4NetworkManager::DestroyNetworkOccupants(const ilist<cISC4Occupant*>& occupants) {
-    platform::AssertMainThread("cSC4NetworkManager::DestroyNetworkOccupants");
+    platform::AssertCityOwner("cSC4NetworkManager::DestroyNetworkOccupants");
     if (!removalQueueActive_) {
         for (int group = 0; group < 3; ++group) {
             std::vector<INetworkManagerOccupant*> filtered;
@@ -443,7 +443,7 @@ void cSC4NetworkManager::QueueRemovals(bool queue) {
 // intersection's corner in the origin's frame (x * 0x100 + z * 0x10), the pre-built model of that id when one exists, no path
 // override, the new quad, and the retrofit flag cleared; each piece posts 0x99ef1145.
 void cSC4NetworkManager::Retrofit() {
-    platform::AssertMainThread("cSC4NetworkManager::Retrofit");
+    platform::AssertCityOwner("cSC4NetworkManager::Retrofit");
     struct Pair { std::uint32_t oldPiece, newPiece; };
     static constexpr Pair kOldIntxPieceToNewIntxPiece[11] = {   // i386 0x008448a0 (the 11th pair is the zero terminator)
         {0x02010000, 0x0c000000}, {0x02010100, 0x0c001000}, {0x02010200, 0x0c002000}, {0x02010300, 0x0c003000},
@@ -964,7 +964,7 @@ void INetworkManagerTool::UpdateUndergroundOccupantTerrainHeights(const std::vec
 // the first test — the occupant answers cISC4Occupant::CanRemove(1) — is understood.
 bool cSC4NetworkManager::RemoveOrReplaceOccupant(INetworkManagerTool* tool, cISC4Occupant* occupant,
                                                  bool& replaced) {
-    platform::AssertMainThread("cSC4NetworkManager::RemoveOrReplaceOccupant");
+    platform::AssertCityOwner("cSC4NetworkManager::RemoveOrReplaceOccupant");
     // i386 0x00111c2e: a city network piece (occupant flag 1) leaves through the occupant manager; one flagged 0x100000 (a
     // piece of an intersection) gets a plain piece back from the tool's record of its cell. The tool does the work.
     return tool && occupant && tool->RemoveOrReplaceOccupant(occupant, replaced);

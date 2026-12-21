@@ -1,4 +1,4 @@
-#include "platform/MainThread.h"
+#include "platform/CityLock.h"
 // cSC4ZoneDeveloper — see ZoneDeveloper.h for the layout, the four COM views and the list of quirks.
 //
 // Every call outside the object goes through IZoneDeveloperHost (one method per original call, with
@@ -1266,7 +1266,7 @@ bool cSC4ZoneDeveloper::CreateLotIfPossible(int x, int z, int sizeX, int sizeZ, 
 // cISC4Lot::Init (vslot 0x28) and SetState(UnderConstruction, 0, 0) (vslot 0x110), fills every cell of
 // the footprint and notifies the safe list / building development simulator.
 bool cSC4ZoneDeveloper::CreateLot(int x, int z, int sizeX, int sizeZ, int facing, cSC4Lot*& out) {
-    platform::AssertMainThread("cSC4ZoneDeveloper::CreateLot");
+    platform::AssertCityOwner("cSC4ZoneDeveloper::CreateLot");
     auto* lot = new cSC4Lot(x, z, sizeX, sizeZ, facing);
     if (std::getenv("SC4_SIMDEBUG")) std::fprintf(stderr, "zone developer: CreateLot (%d,%d) %dx%d facing %d\n", x, z, sizeX, sizeZ, facing);
     out = lot;
@@ -1310,7 +1310,7 @@ bool cSC4ZoneDeveloper::CreateLot(int x, int z, int sizeX, int sizeZ, int facing
 // developer release the lot's unit (when it has one), shut it down and release the caller's reference. While the changes are deferred the
 // footprint is only recorded in the pending-deletion map (+0x190, cell -> {origin, zone type}).
 void cSC4ZoneDeveloper::DeleteLot(cSC4Lot* lot) {
-    platform::AssertMainThread("cSC4ZoneDeveloper::DeleteLot");
+    platform::AssertCityOwner("cSC4ZoneDeveloper::DeleteLot");
     if (!lot) return;
     std::int32_t rawRect[4] = {0, 0, 0, 0};
     lot->GetBoundingRect(rawRect);

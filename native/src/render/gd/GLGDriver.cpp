@@ -17,7 +17,12 @@
 #include "render/TextureStageData.h"
 #include "render/gd/TextureTable.h"
 #include "platform/LiveCount.h"
+#include "platform/MainThread.h"
 #include "render/dx7/dx7_to_metal_bridge.h"
+
+// The thread check (OCB_THREADCHECK): every driver entry point runs on the main thread, except the texture table's, which the
+// simulation thread reaches from its tick and which queue their GL work for the main thread (platform/CityLock.h).
+#define GL_ON_MAIN() platform::AssertMainThread(__func__)
 
 namespace gd {
 
@@ -848,11 +853,11 @@ struct cGLGDriver::Impl {
 cGLGDriver::cGLGDriver() : impl_(new Impl) { impl_->currentMode.id = -1; }
 cGLGDriver::~cGLGDriver() = default;   // GL objects go with the context
 
-std::uint32_t cGLGDriver::PixelWidth() const { return impl_->pixelWidth; }
-std::uint32_t cGLGDriver::PixelHeight() const { return impl_->pixelHeight; }
+std::uint32_t cGLGDriver::PixelWidth() const { GL_ON_MAIN(); return impl_->pixelWidth; }
+std::uint32_t cGLGDriver::PixelHeight() const { GL_ON_MAIN(); return impl_->pixelHeight; }
 
 std::unique_ptr<cGLGDriver> cGLGDriver::Create(std::uint32_t width, std::uint32_t height, std::uint32_t pixelWidth,
-                                               std::uint32_t pixelHeight, IModeSource* modes) {
+                                               std::uint32_t pixelHeight, IModeSource* modes) { GL_ON_MAIN();
     if (epoxy_gl_version() < 33) {
         std::fprintf(stderr, "cGLGDriver: OpenGL 3.3 is required (the context offers %d.%d)\n", epoxy_gl_version() / 10, epoxy_gl_version() % 10);
         return nullptr;
@@ -902,30 +907,30 @@ std::unique_ptr<cGLGDriver> cGLGDriver::Create(std::uint32_t width, std::uint32_
     return d;
 }
 
-IBackingStore* cGLGDriver::BackingStore() { return &impl_->store; }
-IViewEffects* cGLGDriver::ViewEffects() { return &impl_->effects; }
+IBackingStore* cGLGDriver::BackingStore() { GL_ON_MAIN(); return &impl_->store; }
+IViewEffects* cGLGDriver::ViewEffects() { GL_ON_MAIN(); return &impl_->effects; }
 
-std::uint32_t cGLGDriver::DrawCalls() const { return impl_->draws; }
-void cGLGDriver::DetachContext() { impl_->contextGone = true; }
-std::uint32_t cGLGDriver::PipelineCount() const { return static_cast<std::uint32_t>(impl_->programs.size()); }
+std::uint32_t cGLGDriver::DrawCalls() const { GL_ON_MAIN(); return impl_->draws; }
+void cGLGDriver::DetachContext() { GL_ON_MAIN(); impl_->contextGone = true; }
+std::uint32_t cGLGDriver::PipelineCount() const { GL_ON_MAIN(); return static_cast<std::uint32_t>(impl_->programs.size()); }
 
 // ---- state ----
-void cGLGDriver::ColorMask(bool enable) { cGDriverBase::ColorMask(enable); }   // the shipped driver only flushes here
-void cGLGDriver::DepthFunc(eGDTestFunc f) { cGDriverBase::DepthFunc(f); }
-void cGLGDriver::DepthMask(bool e) { cGDriverBase::DepthMask(e); }
-void cGLGDriver::BlendFunc(eGDBlend s, eGDBlend d) { cGDriverBase::BlendFunc(s, d); }
-void cGLGDriver::AlphaFunc(eGDTestFunc f, float ref) { cGDriverBase::AlphaFunc(f, ref); }
-void cGLGDriver::Enable(eGDDriverState s) {
+void cGLGDriver::ColorMask(bool enable) { GL_ON_MAIN(); cGDriverBase::ColorMask(enable); }   // the shipped driver only flushes here
+void cGLGDriver::DepthFunc(eGDTestFunc f) { GL_ON_MAIN(); cGDriverBase::DepthFunc(f); }
+void cGLGDriver::DepthMask(bool e) { GL_ON_MAIN(); cGDriverBase::DepthMask(e); }
+void cGLGDriver::BlendFunc(eGDBlend s, eGDBlend d) { GL_ON_MAIN(); cGDriverBase::BlendFunc(s, d); }
+void cGLGDriver::AlphaFunc(eGDTestFunc f, float ref) { GL_ON_MAIN(); cGDriverBase::AlphaFunc(f, ref); }
+void cGLGDriver::Enable(eGDDriverState s) { GL_ON_MAIN();
     cGDriverBase::Enable(s);
     if (s == state::Texturing) MarkStage(true);
 }
-void cGLGDriver::Disable(eGDDriverState s) {
+void cGLGDriver::Disable(eGDDriverState s) { GL_ON_MAIN();
     cGDriverBase::Disable(s);
     if (s == state::Texturing) MarkStage(false);
 }
 
 // ---- textures (nSGLDX7::cGDriver slots; the stage records are the shipped cTextureStageData) ----
-void cGLGDriver::MarkStage(bool enabled) {
+void cGLGDriver::MarkStage(bool enabled) { GL_ON_MAIN();
     Impl& m = *impl_;
     auto& r = m.records[mirror_.currentStage & 1];
     r.textureEnabled = enabled ? 1 : 0;
@@ -933,22 +938,22 @@ void cGLGDriver::MarkStage(bool enabled) {
     m.anyStageDirty = true;
 }
 
-void cGLGDriver::TexStageCoord(eGDTexCoordSource source) {
+void cGLGDriver::TexStageCoord(eGDTexCoordSource source) { GL_ON_MAIN();
     // SGLDX7Driver: the table index is ((source & 8) << 28) | (source >> 4): 0 = the vertex's own coordinate set, 1 = camera-space position
     const std::uint32_t index = ((source & 8) << 28) | (source >> 4);
     if (impl_->stageCount > mirror_.currentStage && mirror_.currentStage < 2) impl_->recorder.SetStageCameraSpaceCoords(mirror_.currentStage, index == 1);
 }
 
-void cGLGDriver::TexStageMatrix(const float* m, std::uint32_t, std::uint32_t, eGDTexMatFlags) {
+void cGLGDriver::TexStageMatrix(const float* m, std::uint32_t, std::uint32_t, eGDTexMatFlags) { GL_ON_MAIN();
     const std::uint32_t stage = mirror_.currentStage;
     if (stage >= 2) return;
     impl_->recorder.SetStageTransform(stage, m);
 }
 
-void cGLGDriver::ColorMultiplier(float r, float g, float b) { impl_->colorMulRgba[0] = r; impl_->colorMulRgba[1] = g; impl_->colorMulRgba[2] = b; impl_->recorder.SetColorMultiplier(impl_->colorMulRgba); }
-void cGLGDriver::AlphaMultiplier(float a) { impl_->colorMulRgba[3] = a; impl_->recorder.SetColorMultiplier(impl_->colorMulRgba); }
+void cGLGDriver::ColorMultiplier(float r, float g, float b) { GL_ON_MAIN(); impl_->colorMulRgba[0] = r; impl_->colorMulRgba[1] = g; impl_->colorMulRgba[2] = b; impl_->recorder.SetColorMultiplier(impl_->colorMulRgba); }
+void cGLGDriver::AlphaMultiplier(float a) { GL_ON_MAIN(); impl_->colorMulRgba[3] = a; impl_->recorder.SetColorMultiplier(impl_->colorMulRgba); }
 
-void cGLGDriver::TexStage(std::uint32_t stage) {
+void cGLGDriver::TexStage(std::uint32_t stage) { GL_ON_MAIN();
     if (stage < impl_->stageCount) cGDriverBase::TexStage(stage);
     else impl_->error = 2;
 }
@@ -962,7 +967,7 @@ void cGLGDriver::DeleteTextures(int count, const std::uint32_t* ids) {
 }
 bool cGLGDriver::IsTexture(std::uint32_t id) { return impl_->table.IsValid(id); }
 
-void cGLGDriver::BindTexture(eGDTextureTarget target, std::uint32_t id) {
+void cGLGDriver::BindTexture(eGDTextureTarget target, std::uint32_t id) { GL_ON_MAIN();
     Impl& m = *impl_;
     if (target != 0) {
         m.error = 1;
@@ -983,7 +988,7 @@ void cGLGDriver::BindTexture(eGDTextureTarget target, std::uint32_t id) {
     r.textureHasAlpha = m.table.HasAlpha(id) ? 1 : 0;
 }
 
-void cGLGDriver::SetTexture(std::uint32_t id, std::uint32_t stage) {
+void cGLGDriver::SetTexture(std::uint32_t id, std::uint32_t stage) { GL_ON_MAIN();
     Impl& m = *impl_;
     auto& r = m.records[stage & 1];
     if (r.textureId == id) return;
@@ -994,9 +999,9 @@ void cGLGDriver::SetTexture(std::uint32_t id, std::uint32_t stage) {
     r.textureId = id;
     r.textureHasAlpha = m.table.HasAlpha(id) ? 1 : 0;
 }
-std::uint32_t cGLGDriver::GetTexture(std::uint32_t stage) const { return impl_->records[stage & 1].textureId; }
+std::uint32_t cGLGDriver::GetTexture(std::uint32_t stage) const { GL_ON_MAIN(); return impl_->records[stage & 1].textureId; }
 
-void cGLGDriver::TexParameter(eGDTextureTarget, eGDTextureParamType param, eGDTextureParam value) {
+void cGLGDriver::TexParameter(eGDTextureTarget, eGDTextureParamType param, eGDTextureParam value) { GL_ON_MAIN();
     Impl& m = *impl_;
     auto& r = m.records[mirror_.currentStage & 1];
     if (m.bindMode && !m.table.SetTextureParam(r.textureId, param, value)) {
@@ -1019,7 +1024,7 @@ void cGLGDriver::TexParameter(eGDTextureTarget, eGDTextureParamType param, eGDTe
     r.dirty = 1;
 }
 
-void cGLGDriver::TexEnv(eGDTextureEnvTarget target, eGDTextureEnvParamType param, eGDTextureEnvModeParam mode) {
+void cGLGDriver::TexEnv(eGDTextureEnvTarget target, eGDTextureEnvParamType param, eGDTextureEnvModeParam mode) { GL_ON_MAIN();
     cGDriverBase::TexEnv(target, param, mode);   // keeps the mirror the render-state assertion checks
     Impl& m = *impl_;
     auto& r = m.records[mirror_.currentStage & 1];
@@ -1030,13 +1035,13 @@ void cGLGDriver::TexEnv(eGDTextureEnvTarget target, eGDTextureEnvParamType param
 
 // The texture environment colour: the texture factor the stage operations read as their TFACTOR argument
 // (cGDriver::TexEnv(float*) sets D3DRS_TEXTUREFACTOR from it).
-void cGLGDriver::TexEnv(eGDTextureEnvTarget, eGDTextureEnvParamType, const float* values) {
+void cGLGDriver::TexEnv(eGDTextureEnvTarget, eGDTextureEnvParamType, const float* values) { GL_ON_MAIN();
     impl_->recorder.SetTextureFactor(values);
 }
 
 // cGDriver::SetCombiner (the DX7 driver's decoding): the stage switches to the combiner environment (mode 4) and takes
 // the record's colour / alpha operations, sources, operands and scales.
-void cGLGDriver::SetCombiner(const cGDCombiner& combiner, std::uint32_t stageIndex) {
+void cGLGDriver::SetCombiner(const cGDCombiner& combiner, std::uint32_t stageIndex) { GL_ON_MAIN();
     Impl& m = *impl_;
     auto& stage = m.records[stageIndex & 1];
     stage.envMode = 4;
@@ -1071,36 +1076,36 @@ void cGLGDriver::LoadTextureLevel(std::uint32_t id, std::uint32_t level, std::ui
     Impl& m = *impl_;
     if (!m.table.LoadTextureLevel(id, level, x, y, w, h, format, type, rowLength, pixels)) m.error = 3;
 }
-void cGLGDriver::ClearColor(float r, float g, float b, float a) { cGDriverBase::ClearColor(r, g, b, a); }
-void cGLGDriver::Flush() {}   // draws are issued immediately; nothing is queued
-int cGLGDriver::GetError() { int e = impl_->error; impl_->error = 0; return e; }
+void cGLGDriver::ClearColor(float r, float g, float b, float a) { GL_ON_MAIN(); cGDriverBase::ClearColor(r, g, b, a); }
+void cGLGDriver::Flush() { GL_ON_MAIN();}   // draws are issued immediately; nothing is queued
+int cGLGDriver::GetError() { GL_ON_MAIN(); int e = impl_->error; impl_->error = 0; return e; }
 
-int cGLGDriver::VertexFormatStride(eGDVertexFormat f) const { return nRZSimGL::StandardVFStride(f); }
+int cGLGDriver::VertexFormatStride(eGDVertexFormat f) const { GL_ON_MAIN(); return nRZSimGL::StandardVFStride(f); }
 
-void cGLGDriver::MatrixMode(eGDMatrixTarget t) { impl_->matrixTarget = t; }
-void cGLGDriver::LoadMatrix(const float* m) {
+void cGLGDriver::MatrixMode(eGDMatrixTarget t) { GL_ON_MAIN(); impl_->matrixTarget = t; }
+void cGLGDriver::LoadMatrix(const float* m) { GL_ON_MAIN();
     Impl& s = *impl_;
     if (s.matrixTarget == 0) s.recorder.SetTransform(dx7::kTransformView, m);
     else if (s.matrixTarget == 1) s.recorder.SetTransform(dx7::kTransformProjection, m);   // other targets are ignored by the shipped driver
 }
-void cGLGDriver::LoadIdentity() {
+void cGLGDriver::LoadIdentity() { GL_ON_MAIN();
     static const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     LoadMatrix(identity);
 }
 
-void cGLGDriver::SetViewport() {
+void cGLGDriver::SetViewport() { GL_ON_MAIN();
     Impl& s = *impl_;
     s.vx = s.vy = 0;
     s.vw = s.width;
     s.vh = s.height;
     s.scissor = false;
 }
-void cGLGDriver::SetViewport(std::uint32_t x, std::uint32_t y, std::uint32_t w, std::uint32_t h) {
+void cGLGDriver::SetViewport(std::uint32_t x, std::uint32_t y, std::uint32_t w, std::uint32_t h) { GL_ON_MAIN();
     Impl& s = *impl_;
     s.vx = x; s.vy = y; s.vw = w; s.vh = h;
     s.scissor = true;
 }
-void cGLGDriver::GetViewport(std::uint32_t out[4]) {
+void cGLGDriver::GetViewport(std::uint32_t out[4]) { GL_ON_MAIN();
     const Impl& s = *impl_;
     out[0] = s.vx; out[1] = s.vy; out[2] = s.vx + s.vw; out[3] = s.vy + s.vh;   // (x, y, x+w, y+h)
 }
@@ -1109,7 +1114,7 @@ void cGLGDriver::GetViewport(std::uint32_t out[4]) {
 // The shipped driver clears with D3D Clear(): colour from ClearColor (quantised to 8 bits), depth from ClearDepth. The
 // shim implements it with glClear, so an active scissor (SetViewport(x,y,w,h)) limits it; colour/depth write masks and the
 // depth test do not matter.
-void cGLGDriver::Clear(std::uint32_t mask) {
+void cGLGDriver::Clear(std::uint32_t mask) { GL_ON_MAIN();
     Impl& s = *impl_;
     const bool doColor = (mask & kClearColor) != 0, doDepth = (mask & kClearDepth) != 0;
     if ((!doColor && !doDepth) || s.contextGone) return;
@@ -1132,7 +1137,7 @@ void cGLGDriver::Clear(std::uint32_t mask) {
 }
 
 // ---- drawing ----
-void cGLGDriver::InterleavedArrays(eGDVertexFormat format, int stride, const void* data) {
+void cGLGDriver::InterleavedArrays(eGDVertexFormat format, int stride, const void* data) { GL_ON_MAIN();
     Impl& s = *impl_;
     s.format = format;
     const int natural = nRZSimGL::StandardVFStride(format);
@@ -1140,7 +1145,7 @@ void cGLGDriver::InterleavedArrays(eGDVertexFormat format, int stride, const voi
     s.base = static_cast<const std::uint8_t*>(data);
 }
 
-void cGLGDriver::DrawArrays(eGDPrimType mode, int first, int count) {
+void cGLGDriver::DrawArrays(eGDPrimType mode, int first, int count) { GL_ON_MAIN();
     Impl& s = *impl_;
     if (count < 1 || mode > 7 || !s.base) return;
     if ((s.format != vf::V3F_C4UB && s.format != vf::V3F_T2F && s.format != vf::V3F_C4UB_T2F && s.format != vf::V3F_C4UB_2T2F)) {
@@ -1172,7 +1177,7 @@ void cGLGDriver::DrawArrays(eGDPrimType mode, int first, int count) {
     Encode(type, s.base + std::size_t(first) * s.stride, count, indices.empty() ? nullptr : indices.data(), static_cast<int>(indices.size()));
 }
 
-void cGLGDriver::DrawElements(eGDPrimType mode, int count, eGDType indexType, const void* indices) {
+void cGLGDriver::DrawElements(eGDPrimType mode, int count, eGDType indexType, const void* indices) { GL_ON_MAIN();
     Impl& s = *impl_;
     if (count < 1 || mode > 7 || !s.base) return;
     if ((s.format != vf::V3F_C4UB && s.format != vf::V3F_T2F && s.format != vf::V3F_C4UB_T2F && s.format != vf::V3F_C4UB_2T2F)) {
@@ -1203,7 +1208,7 @@ void cGLGDriver::DrawElements(eGDPrimType mode, int count, eGDType indexType, co
 
 // Issues one draw of `vertexCount` vertices (and indices into them) with the mirrored state: the vertices, indices and shader
 // state are appended to the stream rings, and only the GL state that changed since the last draw is sent.
-void cGLGDriver::Encode(unsigned primitive, const std::uint8_t* vertices, int vertexCount, const std::uint16_t* indices, int indexCount) {
+void cGLGDriver::Encode(unsigned primitive, const std::uint8_t* vertices, int vertexCount, const std::uint16_t* indices, int indexCount) { GL_ON_MAIN();
     Impl& s = *impl_;
     if (s.contextGone) return;
     s.ApplyDirtyStages();
@@ -1303,7 +1308,7 @@ void cGLGDriver::Encode(unsigned primitive, const std::uint8_t* vertices, int ve
 }
 
 // ---- presentation ----
-void cGLGDriver::PresentFrame(int x, int y, int width, int height, int, int windowHeight) {
+void cGLGDriver::PresentFrame(int x, int y, int width, int height, int, int windowHeight) { GL_ON_MAIN();
     Impl& s = *impl_;
     s.Dirty();
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
@@ -1325,12 +1330,12 @@ void cGLGDriver::PresentFrame(int x, int y, int width, int height, int, int wind
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
-void cGLGDriver::FrameSwapped() {
+void cGLGDriver::FrameSwapped() { GL_ON_MAIN();
     impl_->Dirty();
     glBindFramebuffer(GL_FRAMEBUFFER, impl_->frameFbo);
 }
 
-RendererFacts cGLGDriver::ContextFacts() {
+RendererFacts cGLGDriver::ContextFacts() { GL_ON_MAIN();
     const auto text = [](GLenum name) { const GLubyte* t = glGetString(name); return std::string(t ? reinterpret_cast<const char*>(t) : ""); };
     RendererFacts f;
     f.api = "OpenGL";
@@ -1354,7 +1359,7 @@ RendererFacts cGLGDriver::ContextFacts() {
     return f;
 }
 
-bool cGLGDriver::ReadBack(std::vector<std::uint8_t>& bgra, std::uint32_t& width, std::uint32_t& height) {
+bool cGLGDriver::ReadBack(std::vector<std::uint8_t>& bgra, std::uint32_t& width, std::uint32_t& height) { GL_ON_MAIN();
     Impl& s = *impl_;
     s.Dirty();
     glBindFramebuffer(GL_READ_FRAMEBUFFER, s.frameFbo);
@@ -1372,9 +1377,9 @@ bool cGLGDriver::ReadBack(std::vector<std::uint8_t>& bgra, std::uint32_t& width,
 }
 
 // ---- video modes (list contents and order: VideoModes.h) ----
-int cGLGDriver::CountVideoModes() { return impl_->modeList ? impl_->modeList->CountVideoModes() : 0; }
+int cGLGDriver::CountVideoModes() { GL_ON_MAIN(); return impl_->modeList ? impl_->modeList->CountVideoModes() : 0; }
 
-bool cGLGDriver::GetVideoModeInfo(std::uint32_t index, sGDMode& mode) {
+bool cGLGDriver::GetVideoModeInfo(std::uint32_t index, sGDMode& mode) { GL_ON_MAIN();
     if (!impl_->modeList || !impl_->modeList->GetVideoModeInfo(index, mode)) {
         impl_->error = 2;
         return false;
@@ -1382,13 +1387,13 @@ bool cGLGDriver::GetVideoModeInfo(std::uint32_t index, sGDMode& mode) {
     return true;
 }
 
-bool cGLGDriver::GetVideoModeInfo(sGDMode& mode) {
+bool cGLGDriver::GetVideoModeInfo(sGDMode& mode) { GL_ON_MAIN();
     mode = impl_->currentMode;
     return true;
 }
 
 // Selects a mode: the frame target takes the mode's size. -1 releases the current mode.
-bool cGLGDriver::SetVideoMode(int mode, void*, bool, bool) {
+bool cGLGDriver::SetVideoMode(int mode, void*, bool, bool) { GL_ON_MAIN();
     Impl& m = *impl_;
     if (mode == -1) {
         m.currentMode.id = -1;

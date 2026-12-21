@@ -7,6 +7,7 @@
 #include <thread>
 
 #include "platform/CityLock.h"
+#include "platform/CrtRand.h"
 
 using namespace platform;
 static int failures = 0;
@@ -23,6 +24,7 @@ struct Fake final : CityWorkerHooks {
     std::atomic<std::uint32_t> days{0};
     std::atomic<int> ticks{0}, cutByWanted{0}, startedWanted{0}, ownedInTick{0}, clockInTick{0};
     std::atomic<std::uint32_t> lastNumber{0};
+    std::atomic<int> drawn{-1};   // a random draw made in the tick (the shared rand state)
     bool CanTick() override { return can; }
     double MsUntilTick() override { return untilMs; }
     std::uint32_t Tick(std::uint32_t number) override {
@@ -31,6 +33,7 @@ struct Fake final : CityWorkerHooks {
         if (OwnsCityLock()) ++ownedInTick;
         if (FixedStepState().owner.load() == std::this_thread::get_id()) ++clockInTick;
         if (CityLockWanted()) ++startedWanted;
+        drawn = CrtRand();
         const double end = Now() + tickMs;
         while (Now() < end) {   // the budget checks: the tick ends at the first one that sees the main thread waiting
             if (CityLockWanted()) { ++cutByWanted; break; }
@@ -170,13 +173,20 @@ int main() {
         CHECK(step.clockInTick == 3 && step.ownedInTick == 3 && OwnsCityLock());
         CHECK(FixedStepState().owner.load() == std::this_thread::get_id());   // handed back
         CHECK(CityLockstepTick(10, false) && step.ticks == 3);              // no simulator: nothing ticks
+        // the rand state: the lock's owner draws one sequence, the main thread before and after the tick, the worker in it
+        std::uint32_t state = CrtRandState();
+        const auto next = [&state] { state = state * 0x343fdu + 0x269ec3u; return static_cast<int>((state >> 16) & 0x7fffu); };
+        const int a = next(), b = next(), c = next();
+        CHECK(CrtRand() == a);
+        CHECK(CityLockstepTick(10, true) && step.drawn == b);
+        CHECK(CrtRand() == c);
         {
             ParkScope park;
-            CHECK(!CityLockstepTick(11, true) && step.ticks == 3);          // refused while parked
+            CHECK(!CityLockstepTick(11, true) && step.ticks == 4);          // refused while parked
         }
     }
     Sleep(20);
-    CHECK(step.ticks == 3);   // never a tick without a request
+    CHECK(step.ticks == 4);   // never a tick without a request
     CityShutdownRelease();
     CHECK(!CityWorkerExists() && !CityLockstepTick(12, true));
 
