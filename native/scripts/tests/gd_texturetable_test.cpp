@@ -1,11 +1,15 @@
 // Observable behaviour of the driver's texture table: handle allocation / reuse, creation limits, parameters, alpha queries and
 // the pixel conversions of LoadTextureLevel; and the upload queue the simulation thread uses (built-in mod "simthread"): the
 // backend sees the operations in the order the city lock changed hands.
+#include <csignal>
 #include <cstdio>
 #include <cstring>
 #include <map>
 #include <string>
 #include <vector>
+
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include "platform/CityLock.h"
 #include "render/gd/TextureTable.h"
@@ -51,7 +55,7 @@ struct UploadTick final : platform::CityWorkerHooks {
     cTextureTable* table = nullptr;
     cTextureQueue* queue = nullptr;
     std::uint32_t x = 0, y = 0, other = 0;
-    bool done = false, nothingReached = false, yStillValid = false, xNotYetThere = false;
+    bool done = false, yStillValid = false, xNotYetThere = false;
     bool CanTick() override { return !done; }
     double MsUntilTick() override { return 0.0; }
     std::uint32_t Tick(std::uint32_t) override {
@@ -106,7 +110,39 @@ void TestUploadOrder() {
     g_queue = nullptr;
 }
 
+// The thread check (OCB_THREADCHECK, as the tests build): with a simulation thread running and the city lock released, a
+// main-thread call that changes the table aborts. Run in a forked child, its stderr read back through a pipe.
+void TestUnlockedMutationAborts() {
+    int fds[2];
+    CHECK(pipe(fds) == 0);
+    const pid_t child = fork();
+    if (child == 0) {
+        dup2(fds[1], 2);
+        platform::MarkMainThread();
+        Recorder rec;
+        cTextureTable table(&rec);
+        cTextureQueue queue(table);
+        UploadTick idle;
+        idle.done = true;   // CanTick false: the worker only sleeps
+        platform::CityStartWorker(platform::SimThreadMode::Normal, &idle);
+        platform::CityReleaseWindow window;
+        queue.NewTexture();   // cGLGDriver::GenTextures' call, without the lock
+        _exit(0);
+    }
+    close(fds[1]);
+    char buf[256] = {};
+    std::string err;
+    for (ssize_t n; (n = read(fds[0], buf, sizeof buf)) > 0;) err.append(buf, std::size_t(n));
+    close(fds[0]);
+    int status = 0;
+    CHECK(waitpid(child, &status, 0) == child);
+    CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT);
+    CHECK(err.find("thread check: cTextureQueue::NewTexture reached without the city lock") != std::string::npos);
+    std::printf("unlocked mutation: %s", err.c_str());
+}
+
 int main() {
+    TestUnlockedMutationAborts();
     TestUploadOrder();
     Recorder rec;
     cTextureTable t(&rec);

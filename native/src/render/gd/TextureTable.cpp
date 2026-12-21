@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstring>
 
+#include "platform/CityLock.h"
 #include "render/GDIndexOps.h"
 #include "render/TexelOps.h"
 
@@ -185,7 +186,16 @@ bool cTextureTable::GetTextureParams(std::uint32_t id, TextureParams& out) const
 
 // ---- cTextureQueue ----
 
+namespace {
+// The thread check: on the main thread a call that changes the table owns the city lock (the simulation thread's calls, made
+// while it holds the lock, are queued).
+void CheckOwner(const char* what) {
+    if (platform::OnMainThread()) platform::AssertCityOwner(what);
+}
+}  // namespace
+
 std::uint32_t cTextureQueue::NewTexture() {
+    CheckOwner("cTextureQueue::NewTexture");
     std::lock_guard<std::mutex> lock(mutex_);
     return table_.NewTexture();
 }
@@ -201,6 +211,7 @@ bool cTextureQueue::Empty() const {
 }
 
 void cTextureQueue::FreeTexture(std::uint32_t id, bool queue) {
+    CheckOwner("cTextureQueue::FreeTexture");
     std::lock_guard<std::mutex> lock(mutex_);
     if (!queue) { table_.FreeTexture(id); return; }
     Command c;
@@ -211,6 +222,7 @@ void cTextureQueue::FreeTexture(std::uint32_t id, bool queue) {
 
 bool cTextureQueue::CreateTexture(std::uint32_t id, std::uint32_t hint, std::uint32_t format, std::uint32_t width, std::uint32_t height,
                                   std::uint32_t mipLevels, bool queue) {
+    CheckOwner("cTextureQueue::CreateTexture");
     std::lock_guard<std::mutex> lock(mutex_);
     if (!queue) return table_.CreateTexture(id, hint, format, width, height, mipLevels);
     Command c;
@@ -228,6 +240,7 @@ bool cTextureQueue::CreateTexture(std::uint32_t id, std::uint32_t hint, std::uin
 bool cTextureQueue::LoadTextureLevel(std::uint32_t id, std::uint32_t level, std::uint32_t x, std::uint32_t y, std::uint32_t width,
                                      std::uint32_t height, std::uint32_t gdFormat, std::uint32_t gdType, std::uint32_t rowLengthPixels,
                                      const void* pixels, bool queue) {
+    CheckOwner("cTextureQueue::LoadTextureLevel");
     if (!queue) {
         std::lock_guard<std::mutex> lock(mutex_);
         return table_.LoadTextureLevel(id, level, x, y, width, height, gdFormat, gdType, rowLengthPixels, pixels);
@@ -263,6 +276,7 @@ bool cTextureQueue::LoadTextureLevel(std::uint32_t id, std::uint32_t level, std:
 }
 
 std::uint32_t cTextureQueue::Run() {
+    CheckOwner("cTextureQueue::Run");
     std::lock_guard<std::mutex> lock(mutex_);
     std::uint32_t failed = 0;
     for (Command& c : queue_) {
