@@ -8,6 +8,7 @@
 #include "sc4/SCProperty.h"
 #include "sc4/SCPropertyHelp.h"
 #include "sc4/Simulator.h"
+#include "platform/CityLock.h"
 #include "platform/SimClock.h"
 #include "app/NativeCheetahSpeed.h"
 
@@ -300,6 +301,45 @@ int main() {
             CHECK(frames.GetMaxMillisecondsPerTick() == 100);
         }
         host.smooth = false;
+    }
+    {   // rule H (built-in mod "simthread"): with the main thread waiting for the city lock, a tick ends at its next budget check.
+        // The clock stands still here, so without the early end this tick would never end.
+        Agent idle;   // outlives the simulator that holds it
+        cSC4Simulator held;
+        held.SetClockForTest([] { return g_now; });
+        CHECK(held.Init());
+        cRZMessage2Standard started;
+        started.SetType(0x26d31ec1);
+        held.DoMessage(&started);
+        CHECK(held.AddAgent(&idle, kIntervalIdle, cRZString("idle"), 3));
+        platform::CityLockData().wanted.store(true);
+        held.OnTick(0);
+        platform::CityLockData().wanted.store(false);
+        CHECK(idle.got.empty() && held.IdleMessagesSent() == 0 && !held.InTick());
+    }
+    if (!platform::FixedStep()) {   // the cadence: work due, the pace's next day, and the sleep deadline (paused: the filler deadline)
+        cSC4Simulator cadence;
+        g_now = 1000;
+        cadence.SetClockForTest([] { return g_now; });
+        CHECK(cadence.Init());
+        cRZMessage2Standard started;
+        started.SetType(0x26d31ec1);
+        cadence.DoMessage(&started);
+        CHECK(cadence.SetSimSpeed(2));                    // the pace starts now
+        const std::uint32_t pace = cadence.GetPaceMilliseconds();
+        std::uint32_t due = 0;
+        CHECK(!cadence.WorkDue() && cadence.NextPaceDueMs(due) && due == 1000 + pace && cadence.TickPeriodMs() == 1000 / 15);
+        g_now += pace;
+        CHECK(cadence.WorkDue());                         // a day due by the pace
+        const std::uint32_t last = g_now - 5;
+        CHECK(SimThreadWaitDeadline(last, 66, true, last + 10) == last + 10);    // the pace's day before the filler deadline
+        CHECK(SimThreadWaitDeadline(last, 66, true, last + 100) == last + 66);
+        cadence.Pause();
+        g_now += 100000;                                  // the pace deadline long past while paused
+        const bool paceDue = cadence.NextPaceDueMs(due);
+        CHECK(!cadence.WorkDue() && !paceDue && cadence.TickPeriodMs() == 33);
+        CHECK(SimThreadWaitDeadline(last, cadence.TickPeriodMs(), paceDue, due) == last + 33);   // never an expired deadline
+        cadence.Resume();
     }
     if (!failures) std::printf("sc4_simulator OK\n");
     return failures != 0;

@@ -159,6 +159,29 @@ public:
     std::size_t AgentCount(int interval) const { return sets_[interval].agents.size(); }
     void SetClockForTest(std::function<std::uint32_t()> clock) { clock_ = std::move(clock); }
 
+    // Open City Builder's simulation thread (built-in mod "simthread", platform/CityLock.h; none of this is in the original).
+    // The worker's cadence rule: a tick has work now (the calendar may move, a round is unfinished or a day is due by the pace);
+    // never called under fixed step.
+    bool WorkDue() const;
+    // When the next day falls due by the pace, in the clock of ClockMs; false while paused or hidden-paused (the pace timer
+    // stands still then, and an unpause wakes the worker).
+    bool NextPaceDueMs(std::uint32_t& due) const;
+    // OnTick's period: 1000 / its frame rate (33, 50 or 67 ms by speed; 33 while paused).
+    std::uint32_t TickPeriodMs() const;
+    std::uint32_t ClockMs() const { return Now(); }
+    bool InTick() const { return inTick_; }
+    // What the last tick did (kept while a simulation thread runs, for its perflog line): why it ended, its idle rounds, and the
+    // gaps between its budget checks (bins < 0.1, 0.5, 1, 2, 5, 10, 25 ms and over; with the perflog on).
+    struct TickReport {
+        char end = 'b';   // 'b' budget, 'w' the main thread wanted the city lock, 'h' hidden pause
+        std::uint32_t idleRounds = 0;
+        std::uint32_t gaps[8] = {};
+        double gapMax = 0;
+    };
+    const TickReport& LastTick() const { return report_; }
+    // idle-time messages sent (SimulateIdleTime) since the simulator was made
+    std::uint64_t IdleMessagesSent() const { return idleMessages_; }
+
 private:
     // Port: ordered by when an agent was first added (again after it left every interval). The original's map orders them by pointer, so
     // what runs first each day depends on where the memory lands. That matters: in five-year runs of one city the port's address order
@@ -198,6 +221,20 @@ private:
     std::vector<float> dilation_ = {0, 1.0f, 1.5f, 2.0f, 1.0f};   // +0x138
     AgentSet sets_[kSimIntervalCount];             // +0x150
     std::function<std::uint32_t()> clock_;
+    // the simulation thread's instruments (see LastTick)
+    TickReport report_;
+    std::uint64_t idleMessages_ = 0;
+    bool gapsOn_ = false;
+    double gapLast_ = 0;
+    void GapMark();
 };
+
+// The simulation thread's sleep when no work is due: until one tick period after the previous tick started, or the pace's next
+// day when that comes first (only while it can come without a wake: NextPaceDueMs gave one).
+inline std::uint32_t SimThreadWaitDeadline(std::uint32_t lastTickStart, std::uint32_t period, bool paceDue, std::uint32_t nextPaceDue) {
+    const std::uint32_t filler = lastTickStart + period;
+    if (paceDue && static_cast<std::int32_t>(nextPaceDue - filler) < 0) return nextPaceDue;
+    return filler;
+}
 
 }  // namespace sc4

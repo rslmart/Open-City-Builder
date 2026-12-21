@@ -979,6 +979,7 @@ void TestDayTickAndAnimation() {
     day.SetType(kPropMessageDay);
     CHECK(developer->DoMessage(&day));
     CHECK(dated->prop.dateTicks == 1);
+    CHECK(developer->Stats().dayCalls == 1 && developer->Stats().idleCalls == 0);
 
     // Eight props -> a batch of one; the tick needs 200 seconds and then moves one prop per call.
     for (int i = 0; i < 8; ++i) {
@@ -1003,6 +1004,7 @@ void TestDayTickAndAnimation() {
     idle.SetType(kPropMessageIdleTime);
     idle.SetData3(5);
     CHECK(developer->DoMessage(&idle));
+    CHECK(developer->Stats().idleCalls == 1 && developer->Stats().dayCalls == 1);
     fixture.Drop(developer);
 }
 
@@ -1245,12 +1247,16 @@ void TestUpdateTract() {
     CHECK(fixture.host.propManager.removed.empty());
     CHECK(created->refs == refsBefore);   // all the temporary references were released
 
-    // An optional prop whose requester no longer selects it is removed from the lot.
+    // An optional prop whose requester no longer selects it is removed from the lot: counted as a rejected removal, not in
+    // `removed` (the simulation thread's paired runs judge the two together)
     fixture.requester.customSelector = true;
     fixture.requester.selectResult = 0x9999;
+    const std::int64_t removedBefore = developer->Stats().removed;
+    CHECK(developer->Stats().rejectRemoved == 0);
     developer->UpdateTract(0, 0);
     CHECK(fixture.host.propManager.removed.size() == 1);
     CHECK(fixture.host.propManager.removed[0] == created);
+    CHECK(developer->Stats().rejectRemoved == 1 && developer->Stats().removed == removedBefore);
     // ... and the removed prop is only removed once per tract (the bit is set again, a PropSlot is queued).
     // A non-optional object keeps its prop.
     fixture.requester.customSelector = false;
@@ -1258,6 +1264,7 @@ void TestUpdateTract() {
     objects[0].flags = 0;
     developer->UpdateTract(0, 0);
     CHECK(fixture.host.propManager.removed.empty());
+    CHECK(developer->Stats().rejectRemoved == 1 && developer->Stats().tracts == 4);
     fixture.Drop(developer);
 }
 
