@@ -123,10 +123,9 @@ public:
         const float fy = std::floor(v * static_cast<float>(h_));
         int y = fy < 0.0f ? 0 : (fy >= static_cast<float>(h_) ? static_cast<int>(h_) - 1 : static_cast<int>(fy));
         const float frac = fx - std::floor(fx);
-        const int maxX = static_cast<int>(w_) - 1, maxY = static_cast<int>(h_) - 1;
+        const int maxX = static_cast<int>(w_) - 1;
         x0 = x0 < 0 ? 0 : (x0 > maxX ? maxX : x0);
         x1 = x1 < 0 ? 0 : (x1 > maxX ? maxX : x1);
-        y = y < 0 ? 0 : (y > maxY ? maxY : y);
         const std::uint32_t* row = pixels_.data() + static_cast<std::size_t>(y) * w_;
         auto channel = [&](int shift) {
             const float a = static_cast<float>((row[x0] >> shift) & 0xffu) * 0.003921569f;
