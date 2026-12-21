@@ -1,0 +1,341 @@
+// The city lock (built-in mod "simthread", OCB-P5 slice 1): the simulator ticks on its own thread, and one lock guards the
+// city's live state.
+//  - Rule M: the main thread owns the lock by default. It gives it up only inside a release window (CityReleaseWindow: the
+//    swap and its pacing, the nap, the frame-cap wait, simdays' day wait), and only at nesting depth 0: not inside Frame(),
+//    an event handler, a modal loop or a park scope.
+//  - Rule H: the simulation thread holds the lock for one whole tick (cSC4Simulator::OnTick). While the main thread waits for
+//    the lock, CityLockWanted() is true and the tick ends at its next budget check, through its ordinary exit.
+//  - Fairness: a turnstile, so the waiting main thread gets the lock at the very next tick end.
+//  - Park (city load, close, region switch, quit): a park scope raises the park depth while the main thread owns the lock; the
+//    worker reads it each time it gets the lock and does not tick.
+//  - Quit: CityShutdownRelease (once, never reacquires) and the test-only lockstep hand-off CityLockstepTick are the only other
+//    ways the main thread lets go of the lock.
+// With the thread off (the mod off, the Vulkan renderer, SC4_FIXEDSTEP without SC4_SIMTHREAD_LOCKSTEP) no worker exists, the lock
+// is never touched, the release windows do nothing and the owner checks are the main-thread checks of platform/MainThread.h.
+// Lock order: the city lock, then any other (texture table, sndsys, job pool, message queue, perflog). Timing reads the
+// machine's clock (PerfNowMs), never the counted one.
+#pragma once
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <mutex>
+#include <thread>
+
+#include "platform/DetTrace.h"
+#include "platform/MainThread.h"
+#include "platform/PerfLog.h"
+#include "platform/SimClock.h"
+
+namespace platform {
+
+enum class SimThreadMode { Off, Normal, Lockstep };
+
+// The eligibility predicate, the one place it is decided: the mod on and the OpenGL driver (the Vulkan driver's textures are
+// outside the GL driver's upload queue); normal mode without fixed step, lockstep (tests) with fixed step and
+// SC4_SIMTHREAD_LOCKSTEP=1; otherwise off.
+inline SimThreadMode SimThreadModeFor(bool modOn, bool fixedStep, bool lockstepEnv, bool rendererIsGL) {
+    if (!modOn || !rendererIsGL) return SimThreadMode::Off;
+    if (!fixedStep) return SimThreadMode::Normal;
+    return lockstepEnv ? SimThreadMode::Lockstep : SimThreadMode::Off;
+}
+
+// What the simulation thread does with the lock, supplied by the host (app/NativeSimThread.cpp; a fake in the unit test). Every
+// call is made with the lock held.
+struct CityWorkerHooks {
+    virtual ~CityWorkerHooks() = default;
+    virtual bool CanTick() = 0;                            // a simulator is registered and not hidden-paused
+    virtual double MsUntilTick() = 0;                      // normal mode, the cadence rule: 0 = tick now, else how long to sleep
+    virtual std::uint32_t Tick(std::uint32_t number) = 0;  // one framework tick of the simulator services; the days it passed
+};
+
+struct CityLockState {
+    std::mutex city, turn;                     // the lock and its turnstile
+    std::atomic<bool> wanted{false};           // the main thread is waiting for the lock
+    std::atomic<bool> worker{false};           // a simulation thread exists (from its start to the join at quit)
+    std::atomic<std::thread::id> owner{};      // who holds the city lock (empty while nobody does)
+    SimThreadMode mode = SimThreadMode::Off;   // fixed before the worker starts
+    int nest = 0;                              // the main thread's nesting depth (main thread only)
+    int parkDepth = 0;                         // park scopes; read and written with the lock held
+    bool quit = false;                         // persistent once set; with the lock held
+    std::uint64_t lockstepAsked = 0;           // lockstep requests (with the lock held) ...
+    std::uint32_t lockstepTick = 0;            // ... and the tick number each carries
+    // the worker's sleep, and what the main thread waits for while it is released (under wakeMutex)
+    std::mutex wakeMutex;
+    std::condition_variable wake, progress;
+    bool woken = false;
+    std::uint64_t days = 0, lockstepDone = 0;
+    std::thread thread;
+    std::thread::id mainId, workerId;
+    CityWorkerHooks* hooks = nullptr;
+    void (*reacquireHook)() = nullptr;         // run each time the main thread gets the lock back (the texture upload queue)
+    // perflog: the main thread's wait, release time and the start of its current hold; the worker's last wait and acquisition
+    double mainWaitMs = 0, mainReleasedMs = 0, mainHoldSince = 0, workerWaitMs = 0, workerAcquiredAt = 0;
+    std::uint64_t acquisitions = 0;            // a sequence number per acquisition (the turnstile's order)
+    std::atomic<std::uint32_t> ticksDone{0};   // worker ticks since the last frame line
+};
+
+inline CityLockState& CityLockData() {
+    static CityLockState state;
+    return state;
+}
+
+inline bool CityWorkerExists() { return CityLockData().worker.load(std::memory_order_acquire); }
+inline SimThreadMode CitySimThreadMode() { return CityLockData().mode; }
+inline bool SimThreadActive() { return CityLockData().mode != SimThreadMode::Off; }
+// The tick's early end (rule H): an inline relaxed load of a flag that is only ever set while a worker exists.
+inline bool CityLockWanted() { return CityLockData().wanted.load(std::memory_order_relaxed); }
+// The caller owns the city's live state: it holds the lock, or no worker exists and it is the main thread.
+inline bool OwnsCityLock() {
+    CityLockState& s = CityLockData();
+    if (!s.worker.load(std::memory_order_acquire)) return OnMainThread();
+    return s.owner.load(std::memory_order_relaxed) == std::this_thread::get_id();
+}
+inline void SetCityReacquireHook(void (*hook)()) { CityLockData().reacquireHook = hook; }
+
+#if defined(OCB_THREADCHECK)
+inline void ThreadCheckFail(const char* what) {
+    std::fprintf(stderr, "thread check: %s\n", what);
+    std::abort();
+}
+// An entry point of live city state (the agents' messages, the occupant and network managers): the caller owns the city lock.
+inline void AssertCityOwner(const char* what) {
+    if (OwnsCityLock()) return;
+    std::fprintf(stderr, "thread check: %s reached without the city lock\n", what);
+    std::abort();
+}
+// A lifecycle site (city load and close, simulator Init and Shutdown): the lock is owned and the worker is parked.
+inline void AssertCityParked(const char* what) {
+    CityLockState& s = CityLockData();
+    if (!s.worker.load(std::memory_order_acquire)) return;
+    if (OwnsCityLock() && s.parkDepth >= 1) return;
+    std::fprintf(stderr, "thread check: %s reached with the simulation thread not parked\n", what);
+    std::abort();
+}
+#else
+inline void ThreadCheckFail(const char*) {}
+inline void AssertCityOwner(const char*) {}
+inline void AssertCityParked(const char*) {}
+#endif
+
+namespace citylock {
+inline void Take(CityLockState& s) {   // the turnstile: turn, then the lock, then turn goes
+    s.turn.lock();
+    s.city.lock();
+    s.turn.unlock();
+    s.owner.store(std::this_thread::get_id(), std::memory_order_relaxed);
+    ++s.acquisitions;
+}
+inline void Give(CityLockState& s) {
+    s.owner.store(std::thread::id(), std::memory_order_relaxed);
+    s.city.unlock();
+}
+inline void AcquireMain(CityLockState& s) {
+    const double asked = PerfNowMs();
+    s.wanted.store(true, std::memory_order_relaxed);
+    Take(s);
+    s.wanted.store(false, std::memory_order_relaxed);
+    s.mainHoldSince = PerfNowMs();
+    s.mainWaitMs += s.mainHoldSince - asked;
+    if (s.reacquireHook) s.reacquireHook();
+}
+inline void Wake(CityLockState& s) {
+    {
+        std::lock_guard<std::mutex> lock(s.wakeMutex);
+        s.woken = true;
+    }
+    s.wake.notify_all();
+}
+inline void HandClock(std::thread::id to) {   // lockstep: the counted clock and the trace follow the tick
+    SetClockOwner(to);
+    SetDetTraceOwner(to);
+}
+
+// The simulation thread's loop. Normal mode: it ticks when the gates are open and the cadence rule says so, else sleeps until a
+// deadline or a wake. Lockstep: exactly one tick per request. Quit ends it.
+inline void RunWorker() {
+    CityLockState& s = CityLockData();
+    std::uint32_t number = 0;
+    std::uint64_t lockstepSeen = 0;
+    for (;;) {
+        {
+            std::lock_guard<std::mutex> lock(s.wakeMutex);
+            s.woken = false;   // a wake from here on is seen by the sleep below
+        }
+        const double asked = PerfNowMs();
+        Take(s);
+        s.workerAcquiredAt = PerfNowMs();
+        s.workerWaitMs = s.workerAcquiredAt - asked;
+        if (s.quit) {
+            Give(s);
+            return;
+        }
+        double sleepMs = -1.0;   // no deadline: until woken
+        if (s.mode == SimThreadMode::Lockstep) {
+            if (s.lockstepAsked > lockstepSeen) {
+                lockstepSeen = s.lockstepAsked;
+                s.hooks->Tick(s.lockstepTick);
+                HandClock(s.mainId);
+                Give(s);
+                {
+                    std::lock_guard<std::mutex> lock(s.wakeMutex);
+                    s.lockstepDone = lockstepSeen;
+                }
+                s.progress.notify_all();
+                continue;
+            }
+        } else if (s.parkDepth == 0 && s.hooks->CanTick()) {
+            const double wait = s.hooks->MsUntilTick();
+            if (wait <= 0.0) {
+                const std::uint32_t days = s.hooks->Tick(++number);
+                s.ticksDone.fetch_add(1, std::memory_order_relaxed);
+                Give(s);
+                if (days) {
+                    {
+                        std::lock_guard<std::mutex> lock(s.wakeMutex);
+                        s.days += days;
+                    }
+                    s.progress.notify_all();
+                }
+                continue;
+            }
+            sleepMs = wait;
+        }
+        Give(s);
+        std::unique_lock<std::mutex> lock(s.wakeMutex);
+        if (sleepMs < 0.0) s.wake.wait(lock, [&] { return s.woken; });
+        else s.wake.wait_for(lock, std::chrono::duration<double, std::milli>(sleepMs), [&] { return s.woken; });
+    }
+}
+}  // namespace citylock
+
+// The main thread starts the simulation thread once, after the renderer is chosen; it takes the city lock first and keeps it.
+inline void CityStartWorker(SimThreadMode mode, CityWorkerHooks* hooks) {
+    CityLockState& s = CityLockData();
+    if (mode == SimThreadMode::Off || s.worker.load() || !hooks) return;
+    s.mode = mode;
+    s.hooks = hooks;
+    s.mainId = std::this_thread::get_id();
+    citylock::Take(s);
+    s.mainHoldSince = PerfNowMs();
+    s.worker.store(true, std::memory_order_release);
+    s.thread = std::thread(citylock::RunWorker);
+    s.workerId = s.thread.get_id();
+}
+
+// The main thread's nesting depth: Frame(), an event handler, a modal loop. A release window opens only at depth 0.
+struct NestScope {
+    NestScope() { ++CityLockData().nest; }
+    ~NestScope() { --CityLockData().nest; }
+    NestScope(const NestScope&) = delete;
+    NestScope& operator=(const NestScope&) = delete;
+};
+
+// A lifecycle site (city load, close, obliteration, the screen going): the worker does not tick until it ends. It raises the
+// nesting depth too, so nothing inside it (the loading screen's presents) opens a release window.
+struct ParkScope {
+    ParkScope() {
+        ++CityLockData().nest;
+        ++CityLockData().parkDepth;
+    }
+    ~ParkScope() {
+        --CityLockData().parkDepth;
+        --CityLockData().nest;
+    }
+    ParkScope(const ParkScope&) = delete;
+    ParkScope& operator=(const ParkScope&) = delete;
+};
+
+// A release window (R1 to R3): the main thread gives up the city lock for the scope, in normal mode, at depth 0, before quit;
+// otherwise it does nothing. Leaving it the main thread takes the lock back (the turnstile) and runs the reacquire hook.
+class CityReleaseWindow {
+public:
+    CityReleaseWindow() {
+        CityLockState& s = CityLockData();
+        open_ = s.worker.load(std::memory_order_acquire) && s.mode == SimThreadMode::Normal && s.nest == 0 && !s.quit &&
+                std::this_thread::get_id() == s.mainId;
+        if (!open_) return;
+        released_ = PerfNowMs();
+        citylock::Give(s);
+        citylock::Wake(s);
+    }
+    ~CityReleaseWindow() {
+        if (!open_) return;
+        CityLockState& s = CityLockData();
+        s.mainReleasedMs += PerfNowMs() - released_;
+        citylock::AcquireMain(s);
+    }
+    bool Open() const { return open_; }
+    // simdays' day wait (R3): released until the simulation thread has passed a day, or `ms` passed
+    void WaitForDay(double ms) {
+        if (!open_) return;
+        CityLockState& s = CityLockData();
+        std::unique_lock<std::mutex> lock(s.wakeMutex);
+        const std::uint64_t days = s.days;
+        s.progress.wait_for(lock, std::chrono::duration<double, std::milli>(ms), [&] { return s.days != days; });
+    }
+    CityReleaseWindow(const CityReleaseWindow&) = delete;
+    CityReleaseWindow& operator=(const CityReleaseWindow&) = delete;
+
+private:
+    bool open_ = false;
+    double released_ = 0;
+};
+
+// Quit (R4): once, from the main thread while it owns the lock. Quit and a permanent park are set, the lock is let go for good,
+// the worker is woken and joined; afterwards no worker exists (the owner checks take the main-thread path) and the reacquire
+// hook runs once on the main thread (the GL context is still alive). A second call does nothing.
+inline void CityShutdownRelease() {
+    CityLockState& s = CityLockData();
+    if (!s.worker.load(std::memory_order_acquire)) return;
+    s.quit = true;
+    s.parkDepth += 1 << 20;
+    citylock::Give(s);
+    citylock::Wake(s);
+    s.thread.join();
+    s.worker.store(false, std::memory_order_release);
+    if (s.reacquireHook) s.reacquireHook();
+}
+
+// The lockstep hand-off (tests: SC4_SIMTHREAD_LOCKSTEP=1 under SC4_FIXEDSTEP), in place of the frame's tick: one request, the
+// counted clock handed to the worker, the lock let go; the frame waits for that tick, then takes the lock back. Refused (false)
+// outside lockstep mode, off the main thread, parked or after quit; with no simulator registered it does nothing (true), as the
+// serial tick would tick nothing.
+inline bool CityLockstepTick(std::uint32_t number, bool simulatorRegistered) {
+    CityLockState& s = CityLockData();
+    if (!s.worker.load(std::memory_order_acquire) || s.mode != SimThreadMode::Lockstep || std::this_thread::get_id() != s.mainId ||
+        s.parkDepth != 0 || s.quit)
+        return false;
+    if (!simulatorRegistered) return true;
+    s.lockstepTick = number;
+    const std::uint64_t request = ++s.lockstepAsked;
+    citylock::HandClock(s.workerId);
+    citylock::Give(s);
+    citylock::Wake(s);
+    {
+        std::unique_lock<std::mutex> lock(s.wakeMutex);
+        s.progress.wait(lock, [&] { return s.lockstepDone >= request; });
+    }
+    citylock::AcquireMain(s);
+    return true;
+}
+
+// The frame line's fields (main thread): the wait for the lock, the time released, the current hold, the worker's ticks.
+struct CityFrameStats {
+    double waitMs = 0, holdMs = 0, releasedMs = 0;
+    std::uint32_t ticks = 0;
+};
+inline CityFrameStats TakeCityFrameStats() {
+    CityLockState& s = CityLockData();
+    CityFrameStats stats;
+    stats.waitMs = s.mainWaitMs;
+    stats.releasedMs = s.mainReleasedMs;
+    stats.holdMs = PerfNowMs() - s.mainHoldSince;
+    stats.ticks = s.ticksDone.exchange(0, std::memory_order_relaxed);
+    s.mainWaitMs = s.mainReleasedMs = 0;
+    return stats;
+}
+
+}  // namespace platform

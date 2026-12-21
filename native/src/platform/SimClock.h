@@ -23,7 +23,7 @@ struct FixedStepClock {
     std::uint64_t readStepNs = 20'000;
     std::uint64_t frameStepNs = 16'000'000;
     std::atomic<std::uint64_t> ns{3'600'000'000'000ull};   // the counted clock starts at one hour
-    std::thread::id owner;                                 // the thread whose reads count (the first reader: the main thread)
+    std::atomic<std::thread::id> owner{};                  // the thread whose reads count (the main thread; the lockstep tick hands it over)
     FixedStepClock() {
         const char* text = std::getenv("SC4_FIXEDSTEP");
         if (!text || !*text || (text[0] == '0' && !text[1])) return;
@@ -33,7 +33,7 @@ struct FixedStepClock {
             readStepNs = std::uint64_t(readUs) * 1000;
             frameStepNs = std::uint64_t(frameMs) * 1'000'000;
         }
-        owner = std::this_thread::get_id();
+        owner.store(std::this_thread::get_id(), std::memory_order_relaxed);
     }
 };
 
@@ -43,13 +43,15 @@ inline FixedStepClock& FixedStepState() {
 }
 
 inline bool FixedStep() { return FixedStepState().on; }
+// The lockstep hand-off (platform/CityLock.h): the simulation thread's reads count while it ticks for the waiting frame.
+inline void SetClockOwner(std::thread::id owner) { FixedStepState().owner.store(owner, std::memory_order_relaxed); }
 
 // The clock. Fixed-step: a read on the owning thread moves it on by the read step; other threads see it without moving it.
 inline std::chrono::steady_clock::time_point ClockNow() {
     FixedStepClock& clock = FixedStepState();
     if (!clock.on) return std::chrono::steady_clock::now();
     std::uint64_t ns = clock.ns.load(std::memory_order_relaxed);
-    if (std::this_thread::get_id() == clock.owner) {
+    if (std::this_thread::get_id() == clock.owner.load(std::memory_order_relaxed)) {
         ns += clock.readStepNs;
         clock.ns.store(ns, std::memory_order_relaxed);
     }

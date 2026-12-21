@@ -1,0 +1,185 @@
+// The city lock (platform/CityLock.h) with a fake simulator: release windows only at depth 0, rule H (a tick ends when the main
+// thread asks), the turnstile, park, the day wait, quit (worker asleep, after a cut tick, parked), lockstep (one tick per
+// request, the counted clock handed over, refused when parked) and the owner checks.
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <thread>
+
+#include "platform/CityLock.h"
+
+using namespace platform;
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
+
+namespace {
+double Now() { return PerfNowMs(); }
+void Sleep(double ms) { std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(ms)); }
+
+struct Fake final : CityWorkerHooks {
+    std::atomic<bool> can{true};
+    std::atomic<double> untilMs{0.0};
+    std::atomic<double> tickMs{0.0};
+    std::atomic<std::uint32_t> days{0};
+    std::atomic<int> ticks{0}, cutByWanted{0}, startedWanted{0}, ownedInTick{0}, clockInTick{0};
+    std::atomic<std::uint32_t> lastNumber{0};
+    bool CanTick() override { return can; }
+    double MsUntilTick() override { return untilMs; }
+    std::uint32_t Tick(std::uint32_t number) override {
+        ++ticks;
+        lastNumber = number;
+        if (OwnsCityLock()) ++ownedInTick;
+        if (FixedStepState().owner.load() == std::this_thread::get_id()) ++clockInTick;
+        if (CityLockWanted()) ++startedWanted;
+        const double end = Now() + tickMs;
+        while (Now() < end) {   // the budget checks: the tick ends at the first one that sees the main thread waiting
+            if (CityLockWanted()) { ++cutByWanted; break; }
+            Sleep(0.2);
+        }
+        return days;
+    }
+};
+
+void Reset() {   // after CityShutdownRelease: a fresh lock for the next mode
+    CityLockState& s = CityLockData();
+    s.quit = false;
+    s.parkDepth = 0;
+    s.lockstepAsked = s.lockstepDone = s.days = 0;
+    s.mode = SimThreadMode::Off;
+    s.hooks = nullptr;
+}
+}  // namespace
+
+int main() {
+    MarkMainThread();
+    CityLockState& s = CityLockData();
+
+    // eligibility: the Vulkan row keeps the serial path, the GL row gets normal mode; fixed step only with the lockstep switch
+    CHECK(SimThreadModeFor(true, false, false, false) == SimThreadMode::Off);
+    CHECK(SimThreadModeFor(true, false, false, true) == SimThreadMode::Normal);
+    CHECK(SimThreadModeFor(false, false, false, true) == SimThreadMode::Off);
+    CHECK(SimThreadModeFor(true, true, false, true) == SimThreadMode::Off);
+    CHECK(SimThreadModeFor(true, true, true, true) == SimThreadMode::Lockstep);
+    CHECK(SimThreadModeFor(true, true, true, false) == SimThreadMode::Off);
+
+    // no worker: windows do nothing, the main thread owns the city, nothing is wanted
+    {
+        CityReleaseWindow window;
+        CHECK(!window.Open() && OwnsCityLock() && !CityLockWanted());
+    }
+    CityShutdownRelease();   // no worker: nothing
+    CHECK(!CityLockstepTick(1, true));
+
+    // ---- normal mode ----
+    Fake fake;
+    fake.can = false;
+    CityStartWorker(SimThreadMode::Normal, &fake);
+    CHECK(CityWorkerExists() && OwnsCityLock());
+    // a gate closed: released, the worker only looks and sleeps
+    { CityReleaseWindow window; CHECK(window.Open() && !OwnsCityLock()); Sleep(20); }
+    CHECK(fake.ticks == 0 && OwnsCityLock());
+    fake.can = true;
+    // nesting: no window inside Frame()/a handler/a modal loop, so no tick
+    {
+        NestScope nest;
+        CityReleaseWindow window;
+        CHECK(!window.Open());
+        Sleep(20);
+    }
+    CHECK(fake.ticks == 0);
+    // park: no window inside a park scope; and a worker that gets the lock while parked does not tick
+    {
+        ParkScope park;
+        CityReleaseWindow window;
+        CHECK(!window.Open());
+    }
+    ++s.parkDepth;
+    { CityReleaseWindow window; CHECK(window.Open()); Sleep(20); }
+    --s.parkDepth;
+    CHECK(fake.ticks == 0);
+    // released at depth 0: the worker ticks, owning the lock; back-to-back while work is due
+    fake.tickMs = 2.0;
+    { CityReleaseWindow window; Sleep(30); }
+    CHECK(fake.ticks >= 2 && fake.ownedInTick == fake.ticks);
+    // rule H: closing the window cuts a long tick at its next check; the main thread waits for that, not for the tick's budget
+    fake.tickMs = 400.0;
+    fake.cutByWanted = 0;
+    s.mainWaitMs = 0;
+    { CityReleaseWindow window; Sleep(20); }
+    CHECK(fake.cutByWanted >= 1 && s.mainWaitMs < 300.0);
+    // the turnstile: over many windows, at most one tick starts while the main thread is already waiting (one that took the
+    // lock in the gap before the main thread reached the turnstile); a tick never runs to its budget against a waiting main thread
+    fake.tickMs = 3.0;
+    fake.startedWanted = 0;
+    const int windows = 50;
+    for (int i = 0; i < windows; ++i) { CityReleaseWindow window; Sleep(1); }
+    CHECK(fake.startedWanted <= windows);
+    // the day wait (R3): returns once the worker passed a day, well before its limit
+    fake.tickMs = 1.0;
+    fake.days = 1;
+    {
+        CityReleaseWindow window;
+        const double began = Now();
+        window.WaitForDay(5000);
+        CHECK(Now() - began < 2500);
+    }
+    fake.days = 0;
+    // the cadence: a positive wait makes the worker sleep (a wake re-reads the gates)
+    fake.untilMs = 1e6;
+    const int before = fake.ticks;
+    { CityReleaseWindow window; Sleep(20); }
+    CHECK(fake.ticks == before);
+    fake.untilMs = 0.0;
+    CHECK(TakeCityFrameStats().ticks > 0 && TakeCityFrameStats().ticks == 0);
+    // quit after a cut tick: the main thread got the lock back mid-tick, then quits; the worker exits and is joined
+    fake.tickMs = 400.0;
+    { CityReleaseWindow window; Sleep(10); }
+    CityShutdownRelease();
+    CHECK(!CityWorkerExists() && OwnsCityLock());
+    { CityReleaseWindow window; CHECK(!window.Open()); }   // quit is final: no window after it
+    CityShutdownRelease();                                   // a second call does nothing
+
+    // quit with the worker asleep (no deadline)
+    Reset();
+    Fake sleeper;
+    sleeper.can = false;
+    CityStartWorker(SimThreadMode::Normal, &sleeper);
+    { CityReleaseWindow window; Sleep(10); }
+    CityShutdownRelease();
+    CHECK(!CityWorkerExists() && sleeper.ticks == 0);
+
+    // quit while parked
+    Reset();
+    Fake parked;
+    CityStartWorker(SimThreadMode::Normal, &parked);
+    {
+        ParkScope park;
+        CityShutdownRelease();
+    }
+    CHECK(!CityWorkerExists() && parked.ticks == 0);
+
+    // ---- lockstep ----
+    Reset();
+    Fake step;
+    CityStartWorker(SimThreadMode::Lockstep, &step);
+    { CityReleaseWindow window; CHECK(!window.Open()); }   // lockstep has no release windows
+    {
+        NestScope frame;   // the hand-off runs inside Frame()
+        CHECK(CityLockstepTick(7, true) && step.ticks == 1 && step.lastNumber == 7);
+        CHECK(CityLockstepTick(8, true) && CityLockstepTick(9, true) && step.ticks == 3 && step.lastNumber == 9);
+        CHECK(step.clockInTick == 3 && step.ownedInTick == 3 && OwnsCityLock());
+        CHECK(FixedStepState().owner.load() == std::this_thread::get_id());   // handed back
+        CHECK(CityLockstepTick(10, false) && step.ticks == 3);              // no simulator: nothing ticks
+        {
+            ParkScope park;
+            CHECK(!CityLockstepTick(11, true) && step.ticks == 3);          // refused while parked
+        }
+    }
+    Sleep(20);
+    CHECK(step.ticks == 3);   // never a tick without a request
+    CityShutdownRelease();
+    CHECK(!CityWorkerExists() && !CityLockstepTick(12, true));
+
+    std::printf("%s\n", failures ? "FAILED" : "city lock: all checks passed");
+    return failures ? 1 : 0;
+}

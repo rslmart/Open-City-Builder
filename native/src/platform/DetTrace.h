@@ -9,6 +9,7 @@
 #if defined(__GLIBC__)
 #include "platform/Backtrace.h"
 #endif
+#include <atomic>
 #include <thread>
 
 namespace platform {
@@ -16,14 +17,14 @@ namespace platform {
 struct DetTraceState {
     std::FILE* file = nullptr;
     std::uint64_t count = 0, stopAt = 0;
-    std::thread::id owner;
+    std::atomic<std::thread::id> owner{};   // the main thread; the lockstep tick hands it over (platform/CityLock.h)
     DetTraceState() {
         const char* path = std::getenv("SC4_DETTRACE");
         if (!path || !*path) return;
         file = std::fopen(path, "w");
         if (file) std::setvbuf(file, nullptr, _IOFBF, 1 << 20);
         if (const char* at = std::getenv("SC4_DETTRACE_AT")) stopAt = std::strtoull(at, nullptr, 10);
-        owner = std::this_thread::get_id();
+        owner.store(std::this_thread::get_id(), std::memory_order_relaxed);
     }
 };
 
@@ -33,11 +34,12 @@ inline DetTraceState& DetTraceData() {
 }
 
 inline bool DetTraceOn() { return DetTraceData().file != nullptr; }
+inline void SetDetTraceOwner(std::thread::id owner) { DetTraceData().owner.store(owner, std::memory_order_relaxed); }
 
 inline void DetTrace(const char* tag, std::uint64_t value) {
     DetTraceState& state = DetTraceData();
     if (!state.file) return;
-    if (std::this_thread::get_id() != state.owner) {   // a note from another thread has no place in the order: it is named instead
+    if (std::this_thread::get_id() != state.owner.load(std::memory_order_relaxed)) {   // a note from another thread has no place in the order: it is named instead
         std::fprintf(state.file, "- %s (other thread)\n", tag);
         return;
     }
