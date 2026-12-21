@@ -1327,6 +1327,37 @@ int main() {
         CHECK(render->Release() == 0);
     }
 
+    // ---- a move the grid rejects: the element is freed inside MoveElement, so MoveGridElement must not touch it ---
+    {
+        FakeHost host;
+        SetRender3DHost(&host);
+        auto* render = new cSC43DRender();
+        render->AddRef();
+        render->SetViewportSize(640, 480);
+        CHECK(render->Init());
+        FakeModel model;
+        model.properties = 2;
+        model.worldBox.min[0] = model.worldBox.min[1] = model.worldBox.min[2] = 0.0f;
+        model.worldBox.max[0] = model.worldBox.max[1] = model.worldBox.max[2] = 10.0f;
+        CHECK(render->InsertModel(&model));
+        render->ProcessModelChangeQueue();
+        auto* element = static_cast<SC43DGridElement*>(model.customData);
+        CHECK(element != nullptr);
+        SC4QuadGrid* grid = render->QuadGrid();
+        // park the element in cell (0, 0), then shrink the grid to 64 cells: the box's cell (93, 140) is now outside it
+        ++element->refCount;
+        CHECK(grid->RemoveElement(element));
+        element->x0 = element->z0 = element->x1 = element->z1 = 0;
+        CHECK(grid->AddElement(element, 1));
+        --element->refCount;
+        CHECK(grid->SetSize(2048.0f, 32.0f));
+        // the removal succeeds, the insert at the new cells fails, and the temporary reference released last frees the element
+        CHECK(!render->MoveGridElement(element, &model));   // (ASan: a use after free here without the guard)
+        CHECK(model.customData == nullptr);
+        CHECK(grid->ElementCount() == 0);
+        CHECK(render->Release() == 0);
+    }
+
     // ---- a city over 4096 m (512x512 tiles): the container grows, the cells stay 32 units, models move along -----
     {
         FakeHost host;

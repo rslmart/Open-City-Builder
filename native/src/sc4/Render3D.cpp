@@ -1847,8 +1847,11 @@ bool cSC43DRender::MoveGridElement(SC43DGridElement* element, s3d::cIS3DModelIns
     const std::int32_t cells[4] = {element->x0, element->z0, element->x1, element->z1};
     const bool moved = quadGrid_->MoveElement(element, cellRect, gridFlags);
     if (!moved) model->SetCustomData(nullptr);
-    // port: other cells append the element to its new quadrants (ReplaceQuadGrid)
-    if (cells[0] != element->x0 || cells[1] != element->z0 || cells[2] != element->x1 || cells[3] != element->z1)
+    // port: other cells append the element to its new quadrants (ReplaceQuadGrid). A failed move may have freed the element.
+    // Known limit: the quad grid's removal swaps the last entry into the removed slot, so one saved rank per element cannot
+    // reproduce every classic-grid order after removals or moves while tilted (demolition, simulation updates with the mod
+    // on). Turning the mod off restores the order of the last table-pitch grid, later elements appended.
+    if (moved && (cells[0] != element->x0 || cells[1] != element->z0 || cells[2] != element->x1 || cells[3] != element->z1))
         element->order = nextGridOrder_++;
     return moved;
 }
