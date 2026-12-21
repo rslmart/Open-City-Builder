@@ -45,6 +45,19 @@ bool IntersectWithGroundPlane(const cS3DVector3& origin, const cS3DVector3& dire
     return false;
 }
 
+// Port: a scroll puts the target on the camera plane and casts along the view onto the terrain (or the y = 0 ground). The
+// original's cities lie wholly in front of that plane, so the plane point is always above the ground. Near the near corner
+// of an 8192 m city the plane passes under the ground: the casts miss, or the terrain march meets the line where it enters
+// the city's side below the surface, and the target stays underground. Each further scroll starts lower; the built-in mod
+// "moderncamera" also clamps that point's x and z into the city, which moves the view line off it, until the view looks
+// under the city at the void beyond its near corner. A target below the ground is moved back along its view line to y = 0:
+// the same line, so the picture is unchanged, and the next scroll starts from the ground. The original never sees it.
+static void KeepAboveGroundPlane(cS3DVector3& target, const cS3DVector3& direction) {
+    if (!(target.y < 0.0f) || !(direction.y < 0.0f)) return;
+    const float t = -target.y / direction.y;   // negative: back towards the camera
+    target = cS3DVector3{direction.x * t + target.x, 0.0f, t * direction.z + target.z};
+}
+
 // Mirrors SC4ViewUtilities::GetCityWidthFromOrthoView (0x100177278) so this class links without ViewUtilities.cpp.
 float CityWidthFromOrthoView(float width, int zoom) {
     (void)zoom;   // every table entry is the same angle
@@ -188,6 +201,7 @@ bool cSC4CameraControl::ScrollByViewportAngle(float angle, float distance) {
     if (host) found = host->PickTerrain(target_, viewDir_, hit);   // SL::TerrainView() vslot 0x18
     if (!found) found = IntersectWithGroundPlane(target_, viewDir_, hit);
     if (found) target_ = hit;
+    KeepAboveGroundPlane(target_, viewDir_);   // port: near an 8192 m city's near corner the plane point is underground
     return UpdateCameraPosition(kCameraUpdateTarget);
 }
 
@@ -597,6 +611,7 @@ void cSC4CameraControl::ClampTargetToScrollBounds() {
             target_ = hit;
             velocity_ = cS3DVector3{0, 0, 0};
         }
+        KeepAboveGroundPlane(target_, viewDir_);   // port: as ScrollByViewportAngle
         UpdateCameraPosition(kCameraUpdateTarget);
     }
 }

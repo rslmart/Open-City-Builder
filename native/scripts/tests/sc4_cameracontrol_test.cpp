@@ -603,6 +603,37 @@ int main() {
         host.viewUtils = true;
     }
 
+    // ---- a scroll at an 8192 m city's near corner keeps the target above the ground (port fix) ----
+    // The camera plane passes under the ground there: a target left on it, or on the terrain march's hit where the line
+    // enters the city's side underground, sank further with every scroll until the view looked under the city.
+    {
+        host.viewUtils = false;
+        cSC4CameraControl k;
+        auto* camK = new s3d::cS3DCamera();
+        CHECK(k.Init({4096, 0, 4096}, camK));
+        k.SetZoomAndRotation(0, 0);                   // zoom 0 (pitch 30 degrees), near corner (8192, 8192)
+        k.SetCitySize(8192, 8192);
+        k.SetBoundsEnabled(false);
+        k.SetViewTargetPosition({8192, 0, 8192});
+        cS3DVector2 here, after;
+        k.ConvertWorldPointToCameraPlanePoint(k.ViewTarget(), here);
+        // past the city's edge: no terrain; the plane point, 385 m up at the corner, is below y = 0 from the fifth step on
+        host.terrainHit = false;
+        for (int i = 0; i < 8; ++i) k.ScrollByViewportAngle(1.5707964f, 1.0f);   // steps of 100 down the screen
+        k.ConvertWorldPointToCameraPlanePoint(k.ViewTarget(), after);
+        CHECK(k.ViewTarget().y == 0.0f);
+        CHECK(Near(after.x, here.x, 1e-3f) && Near(after.y, here.y - 800.0f, 1e-3f));   // on the requested view line
+        host.terrainHit = true;                       // the march's hit underground, where the line enters the city's side
+        host.terrainPoint = cS3DVector3{8100, -900, 8192};
+        k.ScrollByViewportAngle(1.5707964f, 1.0f);
+        const cS3DVector3 lifted = k.ViewTarget(), w = k.ViewDirection();
+        CHECK(lifted.y == 0.0f && Near(lifted.x, 8100.0f + 900.0f * w.x / w.y) && Near(lifted.z, 8192.0f + 900.0f * w.z / w.y));
+        host.terrainHit = false;
+        host.terrainPoint = cS3DVector3{1, 2, 3};
+        k.Shutdown();
+        host.viewUtils = true;
+    }
+
     // ---- shutdown releases the camera ----
     c.Shutdown();
     CHECK(c.Camera() == nullptr);
