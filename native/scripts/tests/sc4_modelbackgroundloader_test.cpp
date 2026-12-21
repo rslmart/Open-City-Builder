@@ -3,8 +3,10 @@
 // exemplar is missing (0x0048cf10) and a city without occupants: every cell is an empty cell.
 #include <cstdint>
 #include <cstdio>
+#include <vector>
 
 #include "sc4/ModelBackgroundLoader.h"
+#include "sc4/SCPropertyHelp.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -22,8 +24,9 @@ struct Host final : sc4::IModelBackgroundLoaderHost {
     std::uint64_t clock = 0, step = 10;   // every read of the clock is `step` microseconds later
     std::uint32_t available = 0;
     bool view = true;
+    sc4::cISCPropertyHolder* exemplar = nullptr;
     int HardwareLevel() override { return level; }
-    sc4::cISCPropertyHolder* TunablesExemplar(int) override { return nullptr; }
+    sc4::cISCPropertyHolder* TunablesExemplar(int) override { if (exemplar) exemplar->AddRef(); return exemplar; }   // one reference, as the game host
     bool PhysicalMemoryMegabytes(std::uint32_t& total, std::uint32_t& free) override { total = 4096; free = available; return true; }
     std::uint32_t ViewWidth() override { return 1024; }
     bool HasViewUtilities() override { return view; }
@@ -58,6 +61,24 @@ int main() {
         CHECK(rect.x0 == 0 && rect.z1 == 50);
         CHECK(loader->Idle());
         loader->Release();
+    }
+
+    {   // the free-memory radius is truncated, as the original's cvttss2si does: 1000 MB x 0.0155 = 15.5 cells gives 15, not 16
+        auto* tunables = new sc4::cSCPropertyHolder();
+        tunables->AddRef();
+        sc4::cSCPropertyHelp::SetPropertyValue(tunables, 0x0b579c29, std::vector<float>{0.0f, 0.0f, 0.0f, 0.0f, 0.0155f});
+        host = Host();
+        host.exemplar = tunables;
+        host.available = 1000;
+        auto* loader = new cSC4ModelBackgroundLoader();
+        loader->AddRef();
+        CHECK(loader->Init(nullptr));
+        SC4RectT<int> rect{20, 20, 30, 30};
+        loader->ExpandLoadRect(rect, 4);
+        CHECK(rect.x0 == 5 && rect.z0 == 5 && rect.x1 == 45 && rect.z1 == 45);   // radius 15
+        loader->Release();
+        tunables->Release();
+        host = Host();
     }
 
     {   // a small load: 10 x 10 cells from the middle, done within one pass of the thread (80 empty cells per refill of work)
