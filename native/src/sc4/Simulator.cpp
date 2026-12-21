@@ -186,7 +186,8 @@ void cSC4Simulator::DoSetSimSpeed(int speed) {
     // Port (built-in mod "smoothframes"): the tick fills 1000 / 60 ms of a frame at every speed, so frames come more often;
     // the FPS cheat still sets its own value afterwards. A fixed-step run (SC4_FIXEDSTEP) counts this budget in clock reads,
     // so the mod stays out of it.
-    if (g_host && g_host->SmootherFrames() && !platform::FixedStep()) targetFrameRate_ = kSmootherFrameRate;
+    // The simulation thread (built-in mod "simthread") sets its own pace, so the mod stays out while it runs.
+    if (g_host && g_host->SmootherFrames() && !platform::FixedStep() && !platform::SimThreadActive()) targetFrameRate_ = kSmootherFrameRate;
     speed_ = speed;
     if (speed != 2) cheetahFactor_ = 1;                 // ours: leaving cheetah drops the live factor
     msPerInterval_ = PaceFor(speed);

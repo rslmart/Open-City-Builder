@@ -8,6 +8,7 @@
 //
 // The game data: $SC4_GAME_CONTENTS (a folder with GameData/ inside), else game/ in the repository (platform/GameDataPath).
 #include "platform/CityLock.h"
+#include "app/NativeSimThread.h"
 #include "platform/CrashLog.h"
 #include "platform/SystemInfo.h"
 #if defined(_WIN32)
@@ -1215,7 +1216,13 @@ void Frame() {
     gLaps.Lap("tools+light+automata");
     {   // the framework tick of the simulator host's services (cSC4Simulator::OnTick: the date and every simulator agent)
         static std::uint32_t tickNumber = 0;
-        native::TickSimulatorServices(++tickNumber);
+        switch (platform::CitySimThreadMode()) {
+        case platform::SimThreadMode::Off: native::TickSimulatorServices(++tickNumber); break;
+        case platform::SimThreadMode::Normal: break;   // the simulation thread ticks (platform/CityLock.h)
+        case platform::SimThreadMode::Lockstep:        // tests: that thread runs exactly this tick while the frame waits
+            if (!platform::CityLockstepTick(++tickNumber, native::SimulatorServicesRegistered())) platform::ThreadCheckFail("lockstep tick refused");
+            break;
+        }
     }
     gLaps.Lap("sim");
     // In a city the animation tick manager is ticked here (the region screen ticks it from its GZPaint; the city view's per-frame call is
@@ -1288,6 +1295,15 @@ void Frame() {
     }
     gLaps.Lap("gfx");
     gLaps.End(gDriver ? gDriver->DrawCalls() : 0, gAppWindow ? gAppWindow->View3D() : nullptr, (gButtons & SDL_BUTTON_RMASK) != 0);
+}
+
+// The city lock's reacquire (simulation thread, platform/CityLock.h): the main thread has the city back. A tick never runs now
+// (rule H; thread-check builds stop otherwise), and the texture work the thread queued reaches GL before anything the main thread
+// does, in the order the lock changed hands.
+void CityLockReacquired() {
+    if (sc4::cSC4Simulator* simulator = native::CitySimulatorObject(); simulator && simulator->InTick())
+        platform::ThreadCheckFail("the main thread took the city lock inside a tick");
+    if (gDriver) gDriver->RunUploads(false);
 }
 
 // The scenario verb uicheck: walks the window tree, counts the visible windows and reports each one whose area leaves the screen.
@@ -3040,6 +3056,12 @@ int RunScenario(const std::string& path) {
                     slowed = simulator->SetSimSpeed(0);   // false while an emergency blocks the change: try again next frame
                 }
                 Frame(); ++frames;
+                if (simulator && platform::CitySimThreadMode() == platform::SimThreadMode::Normal) {
+                    // release window R3: the simulation thread runs until it passes a day, or one tick period
+                    const double period = simulator->TickPeriodMs();
+                    platform::CityReleaseWindow window;
+                    window.WaitForDay(period);
+                }
             }
             if (slowed) {
                 simulator->SetSimSpeed(speed0);
@@ -4636,10 +4658,17 @@ int main(int argc, char** argv) {
             std::printf("dump: %08x %08x %08x not found\n", type, group, instance);
         }
     }
+    // The simulation thread (built-in mod "simthread"): decided now the renderer is known, after the boot (its frames tick in the
+    // frame). Each time the main thread takes the city lock back the GL driver runs the texture work the thread queued. However
+    // main returns, the worker is joined first (quit, platform::CityShutdownRelease; a second call does nothing).
+    platform::SetCityReacquireHook(&CityLockReacquired);
+    native::StartSimThread(gUsingGL);
+    struct StopSimThreadAtReturn { ~StopSimThreadAtReturn() { platform::CityShutdownRelease(); } } stopSimThreadAtReturn;
     if (!native::VerifyRuntimeWiring(gDriver.get(), native::AudioRunning())) { std::fprintf(stderr, "boot halted: a required dependency is not wired\n"); return 3; }
     if (!scenario.empty()) {
         const int result = RunScenario(scenario);
         ReportUnsupportedDriverCalls();
+        platform::CityShutdownRelease();   // R4: quit, the simulation thread joined, the lock never taken back
         if (!native::ShutdownApplication()) CloseWindows();
         native::AudioPreAppShutdown();   // as the interactive exit: no audio thread may outlive main
         LeakCheckAtExit();
@@ -4662,6 +4691,7 @@ int main(int argc, char** argv) {
             for (auto& kv : gDriver->UnsupportedCalls()) std::printf("debug: unsupported %s x%d\n", kv.first.c_str(), kv.second);
         }
         WritePng(shot);
+        platform::CityShutdownRelease();
         if (!native::ShutdownApplication()) CloseWindows();
         native::AudioPreAppShutdown();
         LeakCheckAtExit();
@@ -4675,6 +4705,7 @@ int main(int argc, char** argv) {
         if (frames > 0 && ++n >= frames) break;
     }
     ReportUnsupportedDriverCalls();
+    platform::CityShutdownRelease();
     // the framework's orderly shutdown (the city closed, the preferences saved, every service shut down) while the
     // windows, the GL context and the audio output still exist; the windows are only cleared here without it
     if (!native::ShutdownApplication()) CloseWindows();

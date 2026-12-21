@@ -56,6 +56,7 @@ bool NewRegionCityFromHeightField(cSC4App& app, cRZAutoRefCount<cISC4RegionalCit
 bool NewRegionCity(cSC4App& app, cRZAutoRefCount<cISC4RegionalCity>* holder);
 // One framework tick for the services the simulator host registered (NativeSimulatorHost.cpp): cSC4Simulator::OnTick.
 void TickSimulatorServices(std::uint32_t tickNumber);
+bool SimulatorServicesRegistered();   // the simulator host has a service to tick (a city's simulator)
 // SL::spSimulator vslot 0x98 / 0xa8 (AddAgent / RemoveAgent) on the city's cSC4Simulator: what every simulator's Init / Shutdown
 // reaches through its own host seam. False when the city has no simulator yet.
 bool AddCitySimulatorAgent(cIGZMessageTarget2* agent, int interval, const char* name, std::uint32_t flags);

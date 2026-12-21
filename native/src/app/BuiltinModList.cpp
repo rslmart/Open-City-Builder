@@ -265,6 +265,12 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "simulation runs slower, because drawing is paid more often per day. "
          "The FPS cheat still overrides it. Takes effect when the speed changes or a city is opened.",
          kCity, {}, {}, nullptr, true},
+        {"simthread", "Simulation Thread",
+         "Experimental. The city's simulation runs on its own processor core, beside the drawing, instead of taking turns with "
+         "it in every frame; frames are held to 30 a second while a city runs. The simulation does the same work in the same "
+         "order, but its idle-time work per day can be less than the shipped game's. Smoother Frames has no effect while this "
+         "is on. OpenGL only (with the Vulkan renderer it stays off); tested on macOS only. Takes effect when the game starts.",
+         kCity, {}, {}, nullptr, true},
         {"viewmovesim", "City Keeps Running While the View Moves",
          "The shipped game stops the city's clock while the view keeps moving, until the buildings in view have been drawn "
          "for it: holding a scroll or flying the U-Drive-It helicopter stops time. With this on the city keeps running while "
@@ -392,7 +398,7 @@ int ModSlot(const std::string& key) {
                                         "nopower", "nowater", "unlimitedmoney", "mayorterraform", "allrewards",
                                         "camdemand", "cambudget", "campolice", "camresidential", "camutilities", "camplaystyle",
                                         "fastcheetah", "giantcities", "smoothframes", "moderncamera", "hugegrowth",
-                                        "keptshadows"};
+                                        "keptshadows", "simthread"};
     for (int i = 0; i < static_cast<int>(std::size(slots)); ++i)
         if (key == slots[i]) return i;
     return -1;
