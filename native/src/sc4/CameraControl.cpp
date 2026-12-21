@@ -47,14 +47,12 @@ bool IntersectWithGroundPlane(const cS3DVector3& origin, const cS3DVector3& dire
 }
 
 // Port: a scroll puts the target on the camera plane and casts along the view onto the terrain (or the y = 0 ground). The
-// original's cities lie wholly in front of that plane, so in ordinary scrolling the plane point is above the ground. Near the near corner
+// original's cities lie wholly in front of that plane, so the plane point is always above the ground. Near the near corner
 // of an 8192 m city the plane passes under the ground: the casts miss, or the terrain march meets the line where it enters
 // the city's side below the surface, and the target stays underground. Each further scroll starts lower; the built-in mod
 // "moderncamera" also clamps that point's x and z into the city, which moves the view line off it, until the view looks
 // under the city at the void beyond its near corner. A target below the ground is moved back along its view line to y = 0:
-// the same line, so the picture is unchanged, and the next scroll starts from the ground. Not a bit-identity claim for
-// smaller cities: a ground hit that rounds slightly below 0, unbounded scrolling or an assigned underground target also
-// pass through here (lifted to y = 0, same view line).
+// the same line, so the picture is unchanged, and the next scroll starts from the ground. The original never sees it.
 static void KeepAboveGroundPlane(cS3DVector3& target, const cS3DVector3& direction) {
     if (!(target.y < 0.0f) || !(direction.y < 0.0f)) return;
     const float t = -target.y / direction.y;   // negative: back towards the camera
@@ -637,10 +635,11 @@ void cSC4CameraControl::SendPostViewChangeMessage(std::uint32_t kind) {
 
 void cSC4CameraControl::ClampTargetToScrollBounds() {
     if (moderncamera::On()) {   // port: the built-in mod keeps the target over the city (ClampTargetToCity)
-        if (ClampTargetToCity()) {
-            velocity_ = cS3DVector3{0, 0, 0};
-            UpdateCameraPosition(kCameraUpdateTarget);
-        }
+        const cS3DVector3 before = target_;
+        KeepAboveGroundPlane(target_, viewDir_);   // port: before the clamp, whose missed downward cast keeps the height
+        const bool clamped = ClampTargetToCity();
+        if (clamped) velocity_ = cS3DVector3{0, 0, 0};
+        if (clamped || target_.y != before.y) UpdateCameraPosition(kCameraUpdateTarget);
         return;
     }
     cS3DVector2 anchorPlane{0, 0};
