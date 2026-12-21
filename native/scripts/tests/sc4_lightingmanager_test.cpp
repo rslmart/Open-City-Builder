@@ -671,9 +671,10 @@ struct CellTerrainHost final : sc4::ICellTextureModelHost {
     }
     const sc4::CellTextureBinding* TextureBinding(std::uint32_t) override { return &binding; }
     void Relight(cSC4LightingManager& manager, float slope) {
-        for (cSTETerrain::Vertex& vertex : vertices) {
-            vertex.normal[0] = slope;
-            vertex.normal[1] = std::sqrt(1.0f - slope * slope);
+        for (std::size_t i = 0; i < vertices.size(); ++i) {   // each corner its own normal, so a corner permutation changes a colour
+            const float s = slope + 0.1f * static_cast<float>(i);
+            vertices[i].normal[0] = s;
+            vertices[i].normal[1] = std::sqrt(1.0f - s * s);
         }
         for (int z = 0; z < 2; ++z)
             manager.GetTerrainVertexColors(z, 0, 2, reinterpret_cast<const cS3DVector3*>(vertices[static_cast<std::size_t>(z) * 2].normal),
@@ -722,6 +723,10 @@ void TestCellTextureFollowsTerrainLight() {
         for (int i = 0; i < 4; ++i)
             for (int k = 0; k < 3; ++k) CHECK(model.VertexColor(i)[k] == cells.vertices[static_cast<std::size_t>(i)].surface[k]);
         CHECK(model.VertexColor(0)[3] == 0xff);
+        bool cornersDiffer = false;   // the four corners are lit differently, so the per-corner check above can tell them apart
+        for (int i = 1; i < 4; ++i)
+            for (int k = 0; k < 3; ++k) cornersDiffer = cornersDiffer || model.VertexColor(i)[k] != model.VertexColor(0)[k];
+        CHECK(cornersDiffer);
     }
     CHECK(driver.draws == 2);
     CHECK(before[0] != after[0] || before[1] != after[1] || before[2] != after[2]);

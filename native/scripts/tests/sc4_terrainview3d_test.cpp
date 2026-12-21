@@ -196,6 +196,15 @@ int main() {
     CHECK(c.rowBegin == 1 && c.rowEnd == 6);                             // floor(30/16)=1, ceil(70/16)+1=6
     CHECK(c.colStart[3] == 1 && c.colEnd[3] == 5);
     CHECK(c.colMin == 1 && c.colMax == 5);
+    // CellInDrawRegion: the column span of the cell's row, and the row's own visibility or the next row's
+    CHECK(view.CellInDrawRegion(1, 3) && view.CellInDrawRegion(4, 3));
+    CHECK(!view.CellInDrawRegion(0, 3) && !view.CellInDrawRegion(5, 3));
+    cSTETerrainView3D::S().draw.terrainVisible[3] = 0;
+    cSTETerrainView3D::S().draw.terrainVisible[4] = 1;
+    CHECK(view.CellInDrawRegion(1, 3));                                  // row z + 1 alone is enough
+    cSTETerrainView3D::S().draw.terrainVisible[4] = 0;
+    CHECK(!view.CellInDrawRegion(1, 3));
+    CHECK(!view.CellInDrawRegion(1, static_cast<std::uint32_t>(c.terrainRowEnd)));   // one past the last drawn row
     // height culling: a plane that requires altitudes >= 1e9 hides everything
     FakeDC high; high.draw.minZ = -50; high.draw.planeD = -1e9f; high.draw.planeB = 1.0f;
     view.ComputeDrawRectsForDrawFrustum(high);
