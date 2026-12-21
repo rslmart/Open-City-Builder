@@ -46,15 +46,7 @@ public:
 #ifdef __APPLE__
         std::uint64_t hz = 0;
         std::size_t size = sizeof(hz);
-        sysctlbyname("hw.cpufrequency_max", &hz, &size, nullptr, 0);
-        // Apple Silicon has no clock sysctl (hw.cpufrequency_max exists only on Intel Macs): the M1's performance-core clock,
-        // 3.2 GHz, the lowest of every Apple Silicon chip. Without it cpuSpeed read 0 and the Graphics Rules chose "low
-        // computer power" (no cars or pedestrians).
-        if (hz == 0) {
-            int arm64 = 0;
-            std::size_t armSize = sizeof(arm64);
-            if (sysctlbyname("hw.optional.arm64", &arm64, &armSize, nullptr, 0) == 0 && arm64 == 1) hz = 3200000000ull;
-        }
+        sysctlbyname("hw.cpufrequency_max", &hz, &size, nullptr, 0);   // Intel Macs only: Apple Silicon has no clock sysctl (0)
         return hz;
 #elif defined(__linux__)
         // the fastest core's rated maximum (cpufreq, kHz), else the highest current clock /proc/cpuinfo lists (MHz)
@@ -83,6 +75,13 @@ public:
             }
         }
         return best;
+#elif defined(_WIN32)
+        // the rated clock Windows records for the first processor (MHz)
+        DWORD mhz = 0, size = sizeof mhz;
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", L"~MHz", RRF_RT_REG_DWORD,
+                         nullptr, &mhz, &size) != ERROR_SUCCESS)
+            return 0;
+        return std::uint64_t(mhz) * 1000000ull;
 #else
         return 0;
 #endif
@@ -107,6 +106,13 @@ public:
         if (::sysinfo(&info) != 0) return false;
         physical = (std::uint64_t(info.totalram) * info.mem_unit) >> 20;
         available = static_cast<std::uint32_t>(((std::uint64_t(info.freeram) + info.bufferram) * info.mem_unit) >> 20);
+        return true;
+#elif defined(_WIN32)
+        MEMORYSTATUSEX status{};
+        status.dwLength = sizeof status;
+        if (!GlobalMemoryStatusEx(&status)) return false;
+        physical = status.ullTotalPhys >> 20;
+        available = static_cast<std::uint32_t>(status.ullAvailPhys >> 20);
         return true;
 #else
         (void)physical; (void)available;
@@ -176,7 +182,11 @@ bool cRZVersion::GetSystemVersion(cRZString& out) {   // 0x100042122
 std::uint32_t cRZVersion::GetModuleVersion(std::uint32_t) { return 0xffffffffu; }   // 0x100042142
 
 std::uint32_t cRZVersion::GetCPUSpeed() {   // 0x10004214e
-    return static_cast<std::uint32_t>(GetRZVersionPlatform()->CPUFrequencyMax() / 1000000);
+    const std::uint32_t mhz = static_cast<std::uint32_t>(GetRZVersionPlatform()->CPUFrequencyMax() / 1000000);
+    // Port: a machine whose clock cannot be read (Apple Silicon, a query that fails) counts as 3.2 GHz, the M1's performance-core
+    // clock and well below any machine the port runs on. Read as 0, Graphics Rules.sgr took it for "low computer power": no cars or
+    // pedestrians, and City Detail Low, whose city detail manager removes most lot props and flora from every city loaded.
+    return mhz != 0 ? mhz : 3200;
 }
 
 bool cRZVersion::GetSystemMemory(std::uint32_t& totalMB, std::uint32_t& availableMB) {   // 0x1000421ac

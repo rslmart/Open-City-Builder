@@ -10,10 +10,11 @@ static int g_failed = 0;
 
 struct FakePlatform : IRZVersionPlatform {
     bool haveBundle = true, haveMemory = true, haveUser = true;
+    std::uint64_t hz = 2'800'000'000ull;
     bool BundleName(std::string& out) override { if (!haveBundle) return false; out = "SimCity 4"; return true; }
     bool BundleShortVersion(std::string& out) override { if (!haveBundle) return false; out = "1.2.1"; return true; }
     bool AppPath(std::string& out) override { out = "/Applications/SimCity 4.app"; return true; }
-    std::uint64_t CPUFrequencyMax() override { return 2'800'000'000ull; }
+    std::uint64_t CPUFrequencyMax() override { return hz; }
     bool MemoryMB(std::uint64_t& physical, std::uint32_t& available) override { if (!haveMemory) return false; physical = 8191; available = 1001; return true; }
     bool UserName(std::string& out) override { if (!haveUser) return false; out = "mayor"; return true; }
     bool ComputerName(std::string& out) override { if (!haveUser) return false; out = "sim-mac"; return true; }
@@ -30,6 +31,12 @@ int main() {
     CHECK(version.GetSystemVersion(s) && std::strcmp(s.ToChar(), "Windows NT 5.1") == 0);
     CHECK(version.GetModuleVersion(std::uint32_t(3)) == 0xffffffffu);
     CHECK(version.GetCPUSpeed() == 2800 && version.GetCPUFlags() == 0 && !version.GetCPUName(s));
+    // A platform that cannot tell its clock (Windows had no query: 0 Hz) is not a 0 MHz machine: Graphics Rules.sgr reads
+    // cpuSpeed 0 as "low computer power" and drops City Detail to Low, and the city detail manager then removes most lot props
+    // and flora from every city loaded.
+    fake.hz = 0;
+    CHECK(version.GetCPUSpeed() >= 2400);   // Graphics Rules' threshold for City Detail High
+    fake.hz = 2'800'000'000ull;
     std::uint32_t total = 0, available = 0;
     CHECK(version.GetSystemMemory(total, available) && total == 8192 && available == 1004);   // rounded up to a multiple of 4
     {   // SC4_FIXEDSTEP: fixed numbers whatever the machine says (set before the first use of the counted clock)
