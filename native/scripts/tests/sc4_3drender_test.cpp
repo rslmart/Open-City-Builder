@@ -1702,6 +1702,82 @@ int main() {
         unsetenv("SC4_CAMPITCH");
     }
 
+    // ---- Modern Camera: turned off, the grid lists its elements as in a run where it never was on ------------------------
+    // Two models share their first quadrant at the table's pitch; at a steep pitch the later one's comes first. A grid
+    // rebuilt from the tilted one kept that order, and equal draw keys follow it (I4: 25 pixels after the toggle).
+    {
+        cSC43DRender::StaticSetGDriver(&driver);
+        const auto run = [&](bool toggle, int cells[2][2], std::uint32_t& generation) {
+            FakeHost host;
+            host.citySize = 4096.0f;
+            SetRender3DHost(&host);
+            auto* render = new cSC43DRender();
+            render->AddRef();
+            render->SetViewportSize(640, 480);
+            CHECK(render->Init());
+            auto* camera = new s3d::cS3DCamera();
+            auto* control = new sc4::cSC4CameraControl();
+            control->AddRef();
+            control->Init(cS3DVector3{2048.0f, 0.0f, 2048.0f}, camera);
+            control->SetViewportSize(640, 480);
+            control->SetCitySize(4096.0f, 4096.0f);
+            render->SetCamera(camera);
+            render->SetCameraControl(control);
+            FakeModel near, far;   // one quadrant apart in depth when tilted, the same quadrant at the table's pitch
+            near.worldBox.min[0] = 2000.0f; near.worldBox.min[1] = 0.0f; near.worldBox.min[2] = 2016.0f;
+            far.worldBox = near.worldBox;
+            far.worldBox.min[0] -= 10.0f;
+            far.worldBox.min[2] -= 10.0f;
+            for (FakeModel* m : {&near, &far})
+                for (int i = 0; i < 3; ++i) m->worldBox.max[i] = m->worldBox.min[i] + 4.0f;
+            CHECK(render->InsertModel(&near));
+            CHECK(render->InsertModel(&far));
+            render->Draw();
+            const auto reread = [&] {   // the renderer's view utilities take the camera's pitch up again
+                control->UpdateCameraPosition(sc4::kCameraUpdateCitySize);
+                render->SetCameraControl(nullptr);
+                render->SetCameraControl(control);
+            };
+            if (toggle) {
+                setenv("SC4_CAMPITCH", "1.483", 1);
+                sc4::moderncamera::SetOn(true);
+                reread();
+                render->Draw();   // the tilted rebuild
+                const auto* n = static_cast<SC43DGridElement*>(near.customData);
+                const auto* f = static_cast<SC43DGridElement*>(far.customData);
+                cells[0][0] = n->x0 * 1000 + n->z0;
+                cells[0][1] = f->x0 * 1000 + f->z0;
+                sc4::moderncamera::SetOn(false);
+                unsetenv("SC4_CAMPITCH");
+                reread();
+                render->Draw();   // the classic rebuild
+            }
+            const auto* n = static_cast<SC43DGridElement*>(near.customData);
+            const auto* f = static_cast<SC43DGridElement*>(far.customData);
+            cells[1][0] = n->x0 * 1000 + n->z0;
+            cells[1][1] = f->x0 * 1000 + f->z0;
+            generation = sc4::moderncamera::PitchGeneration();
+            SC4GridElement* all[2] = {nullptr, nullptr};
+            int count = 2;
+            render->QuadGrid()->GetAllElements(all, count);
+            const bool nearFirst = count == 2 && all[0] == n;
+            CHECK(render->Release() == 0);
+            control->Shutdown();
+            control->Release();
+            return nearFirst;
+        };
+        int never[2][2] = {}, toggled[2][2] = {};
+        std::uint32_t generation = 1;
+        CHECK(run(false, never, generation));
+        const bool nearFirst = run(true, toggled, generation);
+        std::printf("modern camera toggle: tilted cells %d %d, classic %d %d (never on %d %d)\n", toggled[0][0], toggled[0][1],
+                    toggled[1][0], toggled[1][1], never[1][0], never[1][1]);
+        CHECK(toggled[0][1] < toggled[0][0]);                                           // tilted: far's quadrant first
+        CHECK(toggled[1][0] == toggled[1][1] && never[1][0] == toggled[1][0]);         // classic: one quadrant
+        CHECK(nearFirst);                       // the order of a never-on run: near, put in first
+        CHECK(generation == 0);                 // the renderer is back on the classic path
+    }
+
     (void)driver;
     if (failures == 0) std::printf("sc4_3drender: all checks passed\n");
     return failures == 0 ? 0 : 1;

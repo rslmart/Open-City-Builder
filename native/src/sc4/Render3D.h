@@ -265,6 +265,9 @@ public:
     float boundsMaxX = 0.0f;                    // +0x34
     float boundsMaxY = 0.0f;                    // +0x38
     float boundsMaxZ = 0.0f;                    // +0x3c
+    // Port (built-in mod "moderncamera"): the element's place in the order of the last grid built at a table pitch
+    // (ReplaceQuadGrid), where elements put in or moved since come after; a grid rebuilt from a tilted one takes it up again.
+    std::uint32_t order = 0;
 };
 
 // cSC4ModelSortElement: the 16-byte record the static / dynamic passes sort (0x10076a60c is its vector's slow path).
@@ -767,6 +770,8 @@ private:
     float fixedViewToContainerX_[4] = {};         // +0x3a8
     float fixedViewToContainerY_[4] = {};         // +0x3b8
     float gridPitch_ = 0.0f;                      // port: the pitch of the last grid rebuild (the mod "moderncamera")
+    bool gridTilted_ = false;                     // port: the grid was built at the mod's pitch (ReplaceQuadGrid)
+    std::uint32_t nextGridOrder_ = 0;             // port: the next SC43DGridElement::order
     std::int32_t statsSps_ = 0;                   // +0x3c4 (the original reads the engine global 0x100b73800)
     std::int32_t stats_[16] = {};                 // +0x3c8..+0x404 (only the two stats strings read them)
     std::int32_t stats2_[6] = {};                 // +0x408..+0x41c

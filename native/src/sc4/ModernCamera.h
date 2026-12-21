@@ -51,6 +51,8 @@ inline bool Tilted() { return g_state.on && g_state.synced && !g_state.classicHo
 inline float EffectivePitch(float classic) { return Tilted() ? g_state.pitch : classic; }
 // Moves whenever EffectivePitch may answer differently; the renderer's grid is laid out for one pitch.
 inline std::uint32_t PitchGeneration() { return g_state.generation; }
+// The renderer, once the mod is off and its grid is back at the table's pitch (cSC43DRender::RebuildQuadGrid).
+inline void ResetPitchGeneration() { g_state.generation = 0; }
 
 inline float SanitizePitch(float pitch) { return std::clamp(pitch, kMinPitch, kMaxPitch); }   // SanitizePitch
 inline void PitchChanged(bool wasTilted) {

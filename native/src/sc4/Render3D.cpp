@@ -1471,6 +1471,7 @@ bool cSC43DRender::InsertModel(s3d::cIS3DModelInstance* model) {
         WorldToContainerRect(&element->boundsMinX, &element->boundsMaxX, cellRect, viewUtilities_->Rotation());
         quadGrid_->SetGridRectForElement(cellRect, element);
         element->model = model;
+        element->order = nextGridOrder_++;   // port: appended to its quadrants (ReplaceQuadGrid)
         element->flags = 0;
         UpdateGridElementObjectFlags(model, element);
         result = quadGrid_->AddElement(element, 1);
@@ -1843,8 +1844,12 @@ bool cSC43DRender::MoveGridElement(SC43DGridElement* element, s3d::cIS3DModelIns
     // ((flags >> 7) | ~(flags >> 3)) & 1.
     const std::uint16_t flags = element->flags;
     const std::uint32_t gridFlags = ((flags >> 7) | ~(flags >> 3)) & 1u;
+    const std::int32_t cells[4] = {element->x0, element->z0, element->x1, element->z1};
     const bool moved = quadGrid_->MoveElement(element, cellRect, gridFlags);
     if (!moved) model->SetCustomData(nullptr);
+    // port: other cells append the element to its new quadrants (ReplaceQuadGrid)
+    if (cells[0] != element->x0 || cells[1] != element->z0 || cells[2] != element->x1 || cells[3] != element->z1)
+        element->order = nextGridOrder_++;
     return moved;
 }
 
@@ -1870,9 +1875,36 @@ void cSC43DRender::RebuildQuadGrid(int oldZoom, int oldRotation, int newZoom, in
                 const float depth = citySizeZ_ * std::max(std::cos(yaw), 0.0f) + citySizeX_ * std::max(std::sin(-yaw), 0.0f);
                 fixedViewToContainerY_[i] = scale * kFVToCYBase[i] - excess * depth;
             }
+            // The mod is off and this grid is at the table's pitch, with the Init offsets just set: from here the renderer
+            // runs as if the mod had never been on (no pitch check in Draw, no offsets above).
+            if (!moderncamera::On() && gridPitch_ == kSC4PitchViewAngle[viewUtilities_->Zoom()]) moderncamera::ResetPitchGeneration();
         }
     }
     ReplaceQuadGrid(newRotation);
+    if (moderncamera::LogOn() && quadGrid_) {
+        // SC4_CAMLOG: one line per rebuild; the hashes cover the elements' world boxes, in the grid's order and as a set,
+        // so two runs can compare the grids the same view was given
+        const int count = quadGrid_->ElementCount();
+        std::vector<SC4GridElement*> all(static_cast<std::size_t>(count > 0 ? count : 0));
+        int found = count;
+        if (count > 0) quadGrid_->GetAllElements(all.data(), found);
+        std::uint32_t ordered = 2166136261u, set = 0;
+        for (int i = 0; i < found; ++i) {
+            const auto* element = static_cast<const SC43DGridElement*>(all[static_cast<std::size_t>(i)]);
+            const float box[6] = {element->boundsMinX, element->boundsMinY, element->boundsMinZ,
+                                  element->boundsMaxX, element->boundsMaxY, element->boundsMaxZ};
+            std::uint32_t h = 2166136261u;
+            for (const float v : box) {
+                std::uint32_t bits = 0;
+                std::memcpy(&bits, &v, sizeof(bits));
+                h = (h ^ bits) * 16777619u;
+            }
+            ordered = (ordered ^ h) * 16777619u;
+            set += h;
+        }
+        std::fprintf(stderr, "render: grid rebuild, zoom %d -> %d, rotation %d -> %d, pitch %.6f, elements %d, order %08x, set %08x, frame %d\n",
+                     oldZoom, newZoom, oldRotation, newRotation, static_cast<double>(gridPitch_), found, ordered, set, changeCounter_);
+    }
 }
 
 void cSC43DRender::ReplaceQuadGrid(int newRotation) {
@@ -1881,6 +1913,14 @@ void cSC43DRender::ReplaceQuadGrid(int newRotation) {
     if (count <= 0) return;
     std::vector<SC4GridElement*> elements(static_cast<std::size_t>(count));
     quadGrid_->GetAllElements(elements.data(), count);
+    // Port (built-in mod "moderncamera"): a grid lists its elements by their first quadrant, and elements that share it in
+    // the order this function put them in; equal draw keys keep that order (SortModelList). A tilted grid's quadrants
+    // differ, so a grid built from it takes the order of the last grid at a table pitch back up, and the view drawn after
+    // the mod is turned off matches one where it never was on.
+    if (gridTilted_)
+        std::stable_sort(elements.begin(), elements.begin() + count, [](SC4GridElement* a, SC4GridElement* b) {
+            return static_cast<SC43DGridElement*>(a)->order < static_cast<SC43DGridElement*>(b)->order;
+        });
     SC4QuadGrid* newGrid = CreateQuadGrid();
     for (int i = 0; i < count; ++i) {
         auto* old = static_cast<SC43DGridElement*>(elements[static_cast<std::size_t>(i)]);
@@ -1889,6 +1929,7 @@ void cSC43DRender::ReplaceQuadGrid(int newRotation) {
         auto* element = CreateGridElement();
         element->flags = old->flags;
         element->model = model;
+        element->order = gridTilted_ ? old->order : static_cast<std::uint32_t>(i);
         const cS3DBoundingBox box = ElementBox(old);
         SetElementBox(element, box);
         cS3DBoundingBox worldBox;
@@ -1908,6 +1949,8 @@ void cSC43DRender::ReplaceQuadGrid(int newRotation) {
         }
         if (--element->refCount == 0) delete element;
     }
+    if (!gridTilted_) nextGridOrder_ = static_cast<std::uint32_t>(count);
+    gridTilted_ = moderncamera::Tilted();
     delete quadGrid_;
     quadGrid_ = newGrid;
 }
@@ -2983,7 +3026,6 @@ void cSC43DRender::Draw() {
     IRender3DSettings& settings = RendererSettings();
     // Port (built-in mod "moderncamera"): once the mod has tilted the view (never while it is off), a camera pitch other than
     // the grid's is taken up here, before the frame's translated update and its queries of the grid.
-    // Known limit: PitchGeneration stays non-zero after the mod is turned off, so one classic zoom step may rebuild the grid twice.
     if (!inDraw_ && moderncamera::PitchGeneration() != 0 && viewUtilities_ && viewUtilities_->PitchAngle() != gridPitch_)
         DoViewPitchChange();
     // Port: at a UI scale other than 1 the frame is finer than the logical viewport; the store then moves by the exact frame pixels
