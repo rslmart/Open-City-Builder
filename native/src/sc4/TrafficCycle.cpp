@@ -1169,7 +1169,11 @@ void cSC4TrafficSimulator::DoPostCityInit() {
         lot->Location(lx, lz);
         if (lot->Properties() && cSCPropertyHelp::GetPropertyValue(lot->Properties(), kLotStrategyBucket, b)) strategyBuckets_.emplace(b, std::make_pair(lx, lz));
     }
-    days_ = std::uint32_t(lots.size()) / 18;   // step 13: total, dayIndex and processed keep their loaded values
+    // Step 13: total, dayIndex and processed keep their loaded values. The original also recomputes days = lots/18 here (Mac
+    // 0x100081f7f) and ignores the saved one. Port (reload routing loss, DECISIONS 2026-12-21): in a city wider than 256 cells that
+    // makes days ~6x too large, so every day ends after one slice and state 18 never finishes; there a valid, non-zero saved days
+    // is kept. A city up to 256 cells recomputes it as the original does.
+    days_ = WideCells() && loaded_.valid && loaded_.days != 0 ? loaded_.days : std::uint32_t(lots.size()) / 18;
     UpdateMassTransitBudget();
     UpdateRoadsBudget();
     UpdateIntersectionData();

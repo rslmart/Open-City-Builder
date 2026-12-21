@@ -1648,6 +1648,34 @@ int main() {
         sc4::SetSimGridCity(nullptr);
     }
 
+    {   // reload routing loss (DECISIONS 2026-12-21): DoPostCityInit recomputes days = lots/18 as the original does (Mac 0x100081f7f), which
+        // in a city wider than 256 cells is ~6x the saved count, so each day ended after one slice and state 18 never finished. There a
+        // saved state-18 cycle keeps its days and its place; a city of 256 cells or fewer still recomputes lots/18.
+        struct GridCity final : sc4::ISimGridCity {
+            std::int32_t CitySizeXInCells() const override { return 8; }
+            std::int32_t CitySizeZInCells() const override { return 8; }
+            float CellSizeXMeters() const override { return 16.0f; }
+            float CellSizeZMeters() const override { return 16.0f; }
+        } gridCity;
+        sc4::SetSimGridCity(&gridCity);
+        for (const bool wide : {true, false}) {
+            Host lh;
+            lh.cellsX = lh.cellsZ = 8;
+            std::vector<FakeLot> lots(54);   // lots/18 = 3
+            for (FakeLot& lot : lots) lh.listed.push_back(&lot);
+            sc4::SetCityCellCounts(wide ? 512 : 256, wide ? 512 : 256);
+            cSC4TrafficSimulator sim(&lh, &random);
+            CHECK(sim.Init());
+            sim.SetLoadedCycleForTest(18, 9, 500, 4, 230);   // state 18, saved days 9 (lots/18 = 3), day 4, 230 of 500 searched
+            sim.DoPostCityInit();
+            CHECK(sim.CycleState() == 18);
+            CHECK(sim.Processed() == 230);
+            CHECK(sim.Days() == (wide ? 9u : 3u));
+            sc4::SetCityCellCounts(256, 256);
+        }
+        sc4::SetSimGridCity(nullptr);
+    }
+
     {   // the confirm phase's pace (WorkOnConfirmTrips 0x1000866ba is timer-bound, no count): a slice is the search slice's work
         // (64 x 190 = 12,160), 4 a source and 2 a trip, so 3,000 unrouted two-trip sources (8 each) take 1,520 on day 1 and the rest
         // on day 2 (the 20-trip quota is met), where the old 256-trip slice took 128 a day for 24 days.

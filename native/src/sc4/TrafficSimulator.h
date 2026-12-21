@@ -661,6 +661,11 @@ public:
     float AverageCarCommute() const { return avgCarCommute_; }
     std::uint32_t PassTotal() const { return passTotal_; }
     void SetPassTotal(std::uint32_t trips) { passTotal_ = trips; }   // inspection for the tests (the last cycle's trip count)
+    std::uint32_t Days() const { return days_; }                      // the search phase's day count (tests)
+    // tests: a loaded record holding this cycle position, as Read would keep it for DoPostCityInit
+    void SetLoadedCycleForTest(std::uint32_t state, std::uint32_t days, std::uint32_t total, std::uint32_t dayIndex, std::uint32_t processed) {
+        loaded_.valid = true; loaded_.state = state; loaded_.days = days; loaded_.total = total; loaded_.dayIndex = dayIndex; loaded_.processed = processed;
+    }
     const std::array<std::uint32_t, 3>& CommutersAttempted() const { return attempted_; }
     const std::array<std::uint32_t, 3>& CommutersRouted() const { return routed_; }
     const std::array<std::uint32_t, 9>& TravelTypeCounts() const { return typeCountsPublished_; }
