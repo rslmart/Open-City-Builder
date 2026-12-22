@@ -228,8 +228,8 @@ void cSC4PropOccupantTerrainDecal::SetPosition(const float* xyz) {
     manager_->UpdateDecalInfo(overlayId_, info);
 }
 
-// @ 0x00102e78: when the view's flag 2 changes, the decal joins the overlay manager (land when it fades at 0.1 a second or
-// faster, else dynamic land) the first time it is shown with a texture and a size, or is enabled / disabled afterwards.
+// @ 0x00102e78: when the view's flag 2 changes, the decal joins the overlay manager (dynamic land when it fades at 0.1 a second or
+// faster, else static land) the first time it is shown with a texture and a size, or is enabled / disabled afterwards.
 void cSC4PropOccupantTerrainDecal::SetAllFlags(std::uint32_t flags) {
     if (((cSC4Occupant::flags_ ^ flags) & kFlagShown) != 0) {
         if (!manager_) {
