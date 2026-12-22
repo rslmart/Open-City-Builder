@@ -81,7 +81,8 @@ int main() {
     CHECK(sim.SetSimSpeed(1));
 
     // agents: add, enumerate, enable by name, remove
-    Agent a, b;
+    Agent agents[2];
+    Agent &a = agents[1], &b = agents[0];             // the first one added lies higher in memory
     cRZString nameA("alpha"), nameB("beta");
     sim.AddAgent(&a, 4, nameA, 3);
     sim.AddAgent(&b, 4, nameB, 1);                    // only before the city is established
@@ -91,7 +92,7 @@ int main() {
     CHECK(!sim.GetAgentEnabled(nameB));
     std::vector<std::string> names;
     sim.EnumerateAgentsByName(names);
-    CHECK(names.size() == 2);
+    CHECK((names == std::vector<std::string>{"alpha", "beta"}));   // in the order they were added, not by address
     CHECK(sim.RemoveAgent(&b, 4));
     CHECK(sim.AgentCount(4) == 1);
 

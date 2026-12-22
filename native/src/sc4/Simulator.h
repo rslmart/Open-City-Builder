@@ -160,14 +160,15 @@ public:
     void SetClockForTest(std::function<std::uint32_t()> clock) { clock_ = std::move(clock); }
 
 private:
-    // Ordered by agent pointer, as the original's map is. A fixed-step run (platform/SimClock.h) orders the agents by the
-    // order they were first added in, so two runs of one save visit them alike wherever their memory landed.
+    // Port: ordered by when the agents were first added. The original's map orders them by pointer, so what runs first each day depends
+    // on where the memory lands, and so does the city's growth: with the building simulator before the demand simulator (as the port's
+    // pointers fell in every launch looked at) builders act on yesterday's demand and overshoot it; the original's cities do not.
     struct AgentOrder {
         bool operator()(cIGZMessageTarget2* a, cIGZMessageTarget2* b) const;
     };
     using AgentMap = std::map<cIGZMessageTarget2*, AgentInfo, AgentOrder>;
     struct AgentSet {
-        AgentMap agents;                           // ordered by agent pointer
+        AgentMap agents;                           // ordered by when the agents were first added
         AgentMap::iterator cursor;                 // the next agent of this round
     };
     AgentMap::iterator Next(AgentSet& set, AgentMap::iterator it) { return ++it; }

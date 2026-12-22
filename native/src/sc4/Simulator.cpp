@@ -27,7 +27,7 @@ constexpr std::uint32_t kFramesPerSpeed[3] = {30, 20, 15};            // DAT_100
 constexpr int kSmootherFrameRate = 60;                                  // ours: the built-in mod "smoothframes"
 }  // namespace
 
-// Fixed-step runs: the rank of every agent in a set (the order of its first AddAgent), see AgentOrder.
+// The rank of every agent in a set (the order of its first AddAgent), see AgentOrder.
 namespace {
 std::unordered_map<cIGZMessageTarget2*, std::uint64_t>& AgentRanks() {
     static std::unordered_map<cIGZMessageTarget2*, std::uint64_t> ranks;
@@ -37,7 +37,6 @@ std::uint64_t g_nextAgentRank = 1;
 }  // namespace
 
 bool cSC4Simulator::AgentOrder::operator()(cIGZMessageTarget2* a, cIGZMessageTarget2* b) const {
-    if (!platform::FixedStep()) return std::less<cIGZMessageTarget2*>()(a, b);
     const auto& ranks = AgentRanks();
     const auto ra = ranks.find(a), rb = ranks.find(b);
     const std::uint64_t ka = ra == ranks.end() ? ~std::uint64_t(0) : ra->second, kb = rb == ranks.end() ? ~std::uint64_t(0) : rb->second;
@@ -542,11 +541,10 @@ bool cSC4Simulator::AddAgent(cIGZMessageTarget2* agent, int interval, const cIGZ
     info.flags = flags;
     info.enabled = ((2u - (cityEstablished_ ? 0u : 1u)) & flags) != 0;
     if (std::getenv("SC4_SIMDEBUG")) std::fprintf(stderr, "simulator: agent %s interval %d flags %u\n", info.name.c_str(), interval, flags);
-    if (platform::FixedStep()) {   // a rank on the agent's first set (an address that is in no set may be a new agent's)
-        bool inSet = false;
-        for (const AgentSet& other : sets_) inSet = inSet || other.agents.find(agent) != other.agents.end();
-        if (!inSet) AgentRanks()[agent] = g_nextAgentRank++;
-    }
+    // a rank on the agent's first set (an address that is in no set may be a new agent's)
+    bool inSet = false;
+    for (const AgentSet& other : sets_) inSet = inSet || other.agents.find(agent) != other.agents.end();
+    if (!inSet) AgentRanks()[agent] = g_nextAgentRank++;
     AgentSet& set = sets_[interval];
     const bool wasAtEnd = set.cursor == set.agents.end();
     const auto result = set.agents.emplace(agent, info);
