@@ -860,8 +860,8 @@ void cSC4ConstructionOccupant::AddToRenderer() {
 }
 
 // ==== 0x10017a342 ==============================================================================================
-// The original draws one Gaussian coordinate for the face's two free axes from the roof box, plus the Y coordinate
-// (0x10017a342); the four cases pick the face (minX / maxX / minZ / maxZ) with a shuffled 0..3 iterator.
+// Two Gaussian draws a spark, from the roof box: first the face's free horizontal axis (X on the minZ / maxZ faces, Z on
+// maxX / minX), then Y. The faces come from a shuffled 0..3 iterator.
 void cSC4ConstructionOccupant::RepositionSparks() {
     if (sparks_.empty() || !g_host) return;
     cRZRandom* random = g_host->Random();
@@ -874,35 +874,15 @@ void cSC4ConstructionOccupant::RepositionSparks() {
             sideIterator.Reset(true);
             if (!sideIterator.Next(side)) side = 0;
         }
-        const float gaussianX = static_cast<float>(random->RandomDoubleRangeGaussianFast(roofBounds_.min[0],
-                                                                                         roofBounds_.max[0]));
-        const float gaussianZ = static_cast<float>(random->RandomDoubleRangeGaussianFast(roofBounds_.min[2],
-                                                                                         roofBounds_.max[2]));
-        const float gaussianY = static_cast<float>(random->RandomDoubleRangeGaussianFast(roofBounds_.min[1],
-                                                                                         roofBounds_.max[1]));
-        float position[3] = {0, 0, 0};
-        switch (side) {
-            case 0:
-                position[0] = gaussianX;
-                position[1] = gaussianY;
-                position[2] = roofBounds_.min[2];
-                break;
-            case 1:
-                position[0] = roofBounds_.max[0];
-                position[1] = gaussianY;
-                position[2] = gaussianZ;
-                break;
-            case 2:
-                position[0] = gaussianX;
-                position[1] = gaussianY;
-                position[2] = roofBounds_.max[2];
-                break;
-            default:
-                position[0] = roofBounds_.min[0];
-                position[1] = gaussianY;
-                position[2] = gaussianZ;
-                break;
-        }
+        const int fixedAxis = (side == 0 || side == 2) ? 2 : 0;
+        const int freeAxis = 2 - fixedAxis;
+        const auto gaussian = [&](int axis) {
+            return static_cast<float>(random->RandomDoubleRangeGaussianFast(roofBounds_.min[axis], roofBounds_.max[axis]));
+        };
+        float position[3];
+        position[fixedAxis] = (side == 1 || side == 2) ? roofBounds_.max[fixedAxis] : roofBounds_.min[fixedAxis];
+        position[freeAxis] = gaussian(freeAxis);
+        position[1] = gaussian(1);
         spark->SetPosition(position);
         spark->StartEffect(true);
     }

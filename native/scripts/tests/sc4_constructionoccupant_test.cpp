@@ -853,6 +853,23 @@ int main() {
         CHECK(driver.drawArrayCalls == before + 8);
     }
 
+    // ---- RepositionSparks (0x10017a342): two draws a spark, the face's free horizontal axis and then Y -----------------
+    {
+        cRZRandom expected = host.random;
+        occupant->RepositionSparks();
+        const cS3DBoundingBox& roof = occupant->RoofBounds();
+        CHECK(!occupant->Sparks().empty());
+        for (IConstructionEffect* effect : occupant->Sparks()) {
+            const float* at = static_cast<FakeEffect*>(effect)->position;
+            const bool faceX = at[0] == roof.min[0] || at[0] == roof.max[0];
+            CHECK(faceX || at[2] == roof.min[2] || at[2] == roof.max[2]);
+            const int axis = faceX ? 2 : 0;
+            CHECK(at[axis] == static_cast<float>(expected.RandomDoubleRangeGaussianFast(roof.min[axis], roof.max[axis])));
+            CHECK(at[1] == static_cast<float>(expected.RandomDoubleRangeGaussianFast(roof.min[1], roof.max[1])));
+        }
+        CHECK(host.random.RandomDoubleUniform() == expected.RandomDoubleUniform());   // no draw more, none less
+    }
+
     // ---- AddToRenderer with a view filter -------------------------------------------------------------------
     {
         auto* filter = new FakeFilter();
