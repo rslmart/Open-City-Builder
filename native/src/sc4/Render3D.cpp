@@ -3030,8 +3030,10 @@ void cSC43DRender::Draw() {
     // into) the backing store, the dynamic view and the two view-object lists follow, then the UI camera is restored.
     IRender3DSettings& settings = RendererSettings();
     // Port (built-in mod "moderncamera"): once the mod has tilted the view (never while it is off), a camera pitch other than
-    // the grid's is taken up here, before the frame's translated update and its queries of the grid.
-    if (!inDraw_ && moderncamera::PitchGeneration() != 0 && viewUtilities_ && viewUtilities_->PitchAngle() != gridPitch_)
+    // the grid's is taken up here, before the frame's translated update and its queries of the grid. So is the mod turned off
+    // over a grid still in a tilted one's order, whatever its pitch: the rebuild restores the classic order (ReplaceQuadGrid).
+    if (!inDraw_ && moderncamera::PitchGeneration() != 0 && viewUtilities_ &&
+        (viewUtilities_->PitchAngle() != gridPitch_ || (gridTilted_ && !moderncamera::On())))
         DoViewPitchChange();
     // Port: at a UI scale other than 1 the frame is finer than the logical viewport; the store then moves by the exact frame pixels
     // and the logical offset (for the uncovered strips and the dirty rectangles) is the pixel movement rounded away from zero.

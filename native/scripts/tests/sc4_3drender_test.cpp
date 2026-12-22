@@ -1738,7 +1738,7 @@ int main() {
     // rebuilt from the tilted one kept that order, and equal draw keys follow it (I4: 25 pixels after the toggle).
     {
         cSC43DRender::StaticSetGDriver(&driver);
-        const auto run = [&](bool toggle, int cells[2][2], std::uint32_t& generation) {
+        const auto run = [&](bool toggle, int cells[2][2], std::uint32_t& generation, bool dragBack = false) {
             FakeHost host;
             host.citySize = 4096.0f;
             SetRender3DHost(&host);
@@ -1764,6 +1764,7 @@ int main() {
             CHECK(render->InsertModel(&near));
             CHECK(render->InsertModel(&far));
             render->Draw();
+            const float tablePitch = control->PitchAngle();
             const auto reread = [&] {   // the renderer's view utilities take the camera's pitch up again
                 control->UpdateCameraPosition(sc4::kCameraUpdateCitySize);
                 render->SetCameraControl(nullptr);
@@ -1778,10 +1779,24 @@ int main() {
                 const auto* f = static_cast<SC43DGridElement*>(far.customData);
                 cells[0][0] = n->x0 * 1000 + n->z0;
                 cells[0][1] = f->x0 * 1000 + f->z0;
+                if (dragBack) {   // the tilt dragged back to the table's pitch: that rebuild keeps the tilted grid's order
+                    sc4::moderncamera::AddPitch(0.0f, tablePitch - control->PitchAngle());
+                    reread();
+                    CHECK(control->PitchAngle() == tablePitch);
+                    render->Draw();
+                    const auto* grid = render->QuadGrid();
+                    render->Draw();
+                    CHECK(render->QuadGrid() == grid);   // the mod on: no rebuild without a pitch change
+                }
                 sc4::moderncamera::SetOn(false);
                 unsetenv("SC4_CAMPITCH");
                 reread();
+                const auto* before = render->QuadGrid();
                 render->Draw();   // the classic rebuild
+                const auto* classic = render->QuadGrid();
+                CHECK(classic != before);
+                render->Draw();
+                CHECK(render->QuadGrid() == classic);   // once
             }
             const auto* n = static_cast<SC43DGridElement*>(near.customData);
             const auto* f = static_cast<SC43DGridElement*>(far.customData);
@@ -1807,6 +1822,8 @@ int main() {
         CHECK(toggled[1][0] == toggled[1][1] && never[1][0] == toggled[1][0]);         // classic: one quadrant
         CHECK(nearFirst);                       // the order of a never-on run: near, put in first
         CHECK(generation == 0);                 // the renderer is back on the classic path
+        CHECK(run(true, toggled, generation, true));   // the same when the pitch was dragged back before the mod went off
+        CHECK(generation == 0);
     }
 
     // ---- Modern Camera: on, a grid rebuilt from a tilted one lists its elements as the reference build does ------------
