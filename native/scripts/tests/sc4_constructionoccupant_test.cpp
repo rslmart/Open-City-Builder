@@ -294,7 +294,6 @@ struct FakeTileOccupant final : cISC4LotBaseTextureOccupant {
     void UpdateVertexAltitudes(bool, bool, bool*) override {}
     void LoadModels(bool) override {}
     void UnloadModels() override {}
-    const std::vector<LotBaseTextureSpecification>& Specifications() const override { return specs; }
 };
 
 struct FakeModel final : s3d::cS3DModelInstanceBasic {

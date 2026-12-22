@@ -121,7 +121,6 @@ public:
     virtual void UpdateVertexAltitudes(bool allowUpdate, bool force, bool* changed) = 0;          // [9]  0x48
     virtual void LoadModels(bool setVisibility) = 0;                                             // [10] 0x50
     virtual void UnloadModels() = 0;                                                             // [11] 0x58
-    virtual const std::vector<LotBaseTextureSpecification>& Specifications() const = 0;          // port-only: the read-back
 };
 
 // cSC4CellTextureModel is not recovered yet. This is cISC4CellTextureModel (iid 0xa9e2831d, the interface the
@@ -194,7 +193,7 @@ public:
 
     // cISC4LotBaseTextureOccupant
     cISC4Occupant* AsOccupant() override;   // @ 0x1000b5ec6
-    const std::vector<LotBaseTextureSpecification>& Specifications() const override { return specs_; }   // the port's read-back
+    const std::vector<LotBaseTextureSpecification>& Specifications() const { return specs_; }   // the port's read-back
     int GetUsage() const override;          // @ 0x1000b5ed0
     void SetUsage(int usage) override;      // @ 0x1000b5ede
     std::size_t GetCellCoverage(std::vector<SC4PointInt>& cells, std::vector<bool>* covered) const override;  // 0x1000b401a
