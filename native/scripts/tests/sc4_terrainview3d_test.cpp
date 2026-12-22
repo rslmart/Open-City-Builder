@@ -264,6 +264,21 @@ int main() {
     CHECK(view.DoMessage(heightMsg));
     view.ObtainHeightFieldInfo({2, 2, 2, 2});
     CHECK(S.points[2 * 9 + 2].y == 123.0f);
+    // the view's row tables follow the "SizeOf" magnification (0xa6b79621), which moves neither the target nor the zoom
+    {
+        FakeDC dc;
+        int rowBegin, rowEnd; const std::int32_t *colStart, *colEnd;
+        dc.view.rightOrigin[0] = 40.0f;
+        view.ComputeViewFrustumOptimizationInfo(dc);
+        view.GetViewCullingInfo(&rowBegin, &rowEnd, &colStart, &colEnd);
+        const int narrow = colEnd[4];
+        dc.view.rightOrigin[0] = 1000.0f;
+        TerrainViewMessage magnified; magnified.type = 0xa6b79621;
+        CHECK(view.DoMessage(magnified));
+        view.ComputeViewFrustumOptimizationInfo(dc);
+        view.GetViewCullingInfo(&rowBegin, &rowEnd, &colStart, &colEnd);
+        CHECK(narrow == 4 && colEnd[4] == 9);
+    }
     CHECK(view.HandleCheatCommand({"level", "6", "6", "42"}) && S.levelCellInfos[6].size() == 1);
     CHECK(view.HandleCheatCommand({"unlevel", "6", "6"}) && S.levelCellInfos[6].empty());
     CHECK(!view.HandleCheatCommand({"level", "1"}) && !view.HandleCheatCommand({}));

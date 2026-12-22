@@ -333,7 +333,7 @@ bool cSTETerrainView3D::Init(cSTETerrain* terrain) {                            
     for (auto& q : s.levelCellQuads) q.clear();
     for (auto& i : s.levelCellInfos) i.clear();
     if (host_) {
-        static const std::uint32_t msgs[6] = {0x277a9364, 0x278e6003, 0x678e6e3a, 0xa6b79601, 0xa6b79611, 0xc9da96ea};
+        static const std::uint32_t msgs[7] = {0x277a9364, 0x278e6003, 0x678e6e3a, 0xa6b79601, 0xa6b79611, 0xc9da96ea, 0xa6b79621};
         for (std::uint32_t m : msgs) host_->RegisterMessage(m);
         host_->AddRenderLayer(this, 0, 0);
         host_->AddRenderLayer(selection_.get(), 5, 1000);
@@ -349,7 +349,7 @@ void cSTETerrainView3D::Shutdown() {                                            
     if (host_) {
         host_->RemoveRenderLayer(this);
         host_->RemoveRenderLayer(selection_.get());
-        static const std::uint32_t msgs[6] = {0x678e6e3a, 0x278e6003, 0x277a9364, 0xa6b79601, 0xa6b79611, 0xc9da96ea};
+        static const std::uint32_t msgs[7] = {0x678e6e3a, 0x278e6003, 0x277a9364, 0xa6b79601, 0xa6b79611, 0xc9da96ea, 0xa6b79621};
         for (std::uint32_t m : msgs) host_->UnregisterMessage(m);
     }
     if (selection_) selection_->Shutdown();
@@ -909,6 +909,7 @@ bool cSTETerrainView3D::DoMessage(const TerrainViewMessage& msg) {              
         }
         case static_cast<std::int32_t>(0xa6b79601):
         case static_cast<std::int32_t>(0xa6b79611):
+        case static_cast<std::int32_t>(0xa6b79621):   // port: the "SizeOf" magnification changes the view's tables too (decals and shadows are drawn by them)
             break;
         case 0x277a9364: SetDisplayGridFlag(!S().displayGrid); return true;
         case 0x678e6e3a: ObtainWaterSurfaceInfo(rectOf()); break;
