@@ -1973,9 +1973,9 @@ int main() {
             sc4::moderncamera::SetOn(true);
             view(zoom, rotation);   // the tilted rebuild
             CHECK(render->InsertModel(&hidden));   // and an icon that appears while tilted
-            const float rebuilt = worst(icon, classic), inserted = worst(hidden, classic), unmarked = worst(plain, classic);
-            std::printf("modern camera icon: zoom %d rotation %d pitch %.7f: off by %.6f, inserted %.6f, unmarked %.3f\n", zoom, rotation,
-                        static_cast<double>(pitch), static_cast<double>(rebuilt), static_cast<double>(inserted), static_cast<double>(unmarked));
+            const float rebuilt = worst(icon, classic), inserted = worst(hidden, classic);
+            std::printf("modern camera icon: zoom %d rotation %d pitch %.7f: off by %.6f, inserted %.6f\n", zoom, rotation,
+                        static_cast<double>(pitch), static_cast<double>(rebuilt), static_cast<double>(inserted));
             CHECK(rebuilt < 0.01f && inserted < 0.01f);
             CHECK(plain.transformWrites == 0);
             CHECK(icon.transformWrites > 0);
@@ -1992,8 +1992,11 @@ int main() {
             view(zoom, rotation);
             CHECK(sc4::moderncamera::PitchGeneration() == 0);
             CHECK(render->InsertModel(&hidden));
-            for (const FakeModel* m : {&icon, &hidden})
+            for (const FakeModel* m : {&icon, &hidden}) {   // the whole placement is the classic one again
                 for (int i = 0; i < 9; ++i) CHECK(m->transform.rotation[i / 3][i % 3] == original.rotation[i / 3][i % 3]);
+                for (int i = 0; i < 3; ++i) CHECK(m->transform.translation[i] == original.translation[i]);
+                CHECK(m->transform.scale == original.scale && m->transform.flags == original.flags);
+            }
             CHECK(render->Release() == 0);
             control->Shutdown();
             control->Release();
