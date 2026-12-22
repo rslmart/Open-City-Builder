@@ -68,6 +68,7 @@ sc4::IPedestrianHost* NativePedestrianHost();
 // app/NativeDispatch.cpp: the dispatch manager as the protection simulators see it, and its host.
 int NativeDispatchCount(std::uint32_t type);
 std::vector<std::uint32_t> NativeDispatchIds(std::uint32_t type);
+void NativeEndStationDispatches(cIGZUnknown* station);
 bool NativeDispatchRecord(std::uint32_t id, sc4::ProtectionDispatchInfo& info);
 bool NativeIsOccupantPowered(sc4::cISC4Occupant* occupant);   // app/NativeAnimationCoordinator.cpp
 void NativeRegisterDispatchSource(std::uint32_t type, bool add);
@@ -708,15 +709,22 @@ void ProtectionPostCityInit() {
     manager->Release();       // the city keeps it
     OccupantList buildings;   // each entry holds a reference
     manager->GetOccupantsByBBox(buildings, nullptr, nullptr, kProtectionBuildingOccupantType, 0xffffffffu);
+    // a station that is gone may have answered calls since it was demolished: they end, or they would still count as coverage
+    const auto endCalls = [](const std::list<IProtectionStation*>& stations, const auto& views) {
+        for (IProtectionStation* station : stations)
+            if (std::find(views.begin(), views.end(), station) == views.end()) NativeEndStationDispatches(station->Object());
+    };
     int fireCounts[2] = {0, 0}, policeCounts[4] = {0, 0, 0, 0};
     if (auto* fire = Component<cSC4FireProtectionSimulator>(CityComponent::FireProtectionSimulator, kGZCLSID_cSC4FireProtectionSimulator)) {
         std::vector<IProtectionStation*> views;
         for (cISC4Occupant* occupant : buildings) views.push_back(g_fire.FireOccupant(occupant));
+        endCalls(fire->Protection().Stations(), views);
         fire->Protection().ReconcileStations(views, &fireCounts[0], &fireCounts[1]);
     }
     if (auto* police = Component<cSC4PoliceSimulator>(CityComponent::PoliceSimulator, kGZCLSID_cSC4PoliceSimulator)) {
         std::vector<IPoliceOccupant*> views;
         for (cISC4Occupant* occupant : buildings) views.push_back(g_police.PoliceOccupant(occupant));
+        endCalls(police->Protection().Stations(), views);
         police->ReconcileWithCity(views, policeCounts);
     }
     if (std::getenv("SC4_DEBUG"))

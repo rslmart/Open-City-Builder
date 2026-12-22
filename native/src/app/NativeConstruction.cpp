@@ -472,12 +472,4 @@ bool NativeConstructionOccupantStage(sc4::cISC4Occupant* occupant, std::uint32_t
     return concrete != nullptr;
 }
 
-// After a load, in a city wider than 256 cells: the lot base texture occupants that earlier versions filed at the wrong cell are
-// removed (cSC4LotDeveloper::RemoveStrayLotBaseTextures).
-void NativeRemoveStrayLotBaseTextures() {
-    cSC4LotDeveloper* developer = LotDeveloper();
-    const int removed = developer ? developer->RemoveStrayLotBaseTextures() : 0;
-    if (std::getenv("SC4_DEBUG")) std::fprintf(stderr, "lot base textures: %d misfiled occupants removed\n", removed);
-}
-
 }  // namespace native
