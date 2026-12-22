@@ -696,6 +696,34 @@ int main() {
     CHECK(summary.count(0x1011) == 1 && summary[0x1011] == 200);
     CHECK(summary.count(0x21010) == 1);
 
+    // ---- jobs and the monthly histories count the supply, not the active demand (vslot 0x40) --------
+    auto setChannel = [&](std::uint32_t id, float supply, float demandValue) {
+        cSC4Demand* demand = sim->GetDemand(id, 0);
+        demand->SetSupplyValue(supply);
+        demand->SetDemandValue(demandValue);
+        demand->CalculateActiveDemand(false);
+    };
+    setChannel(0x3111, 100.0f, 0.0f);
+    CHECK(sim->GetJobsBySensus(0x3111) == 175);                              // 100 * (1.0 + 0.5 + 0.25)
+    setChannel(0x1011, 400.0f, 0.0f);
+    setChannel(0x2000, 0.0f, 1000.0f);
+    // the salary average takes all 12 groups, and a product above 32 bits: 20,000 residents each at 17,000 and 300,000
+    std::vector<std::uint32_t> salaries(12, 0u);
+    salaries[0] = 17000u;
+    salaries[11] = 300000u;
+    cSCPropertyHelp::SetPropertyValue(&tuning.holder, kDemandTunePropSalaryWeights, salaries);
+    sim->ReadSimulatorTunableValues();
+    for (std::uint32_t id : kDemandSalaryKeys) setChannel(id, id == 0x2111 || id == 0x2134 ? 20000.0f : 0.0f, 0.0f);
+    sim->DoMonthlySimulation();
+    host.records.clear();
+    for (int i = 0; i < 5 && sim->State() != 3; ++i) sim->DoIdle(5);
+    CHECK(sim->State() == 3);
+    std::map<std::uint32_t, std::int32_t> history(host.records.begin(), host.records.end());
+    CHECK(history[0x4a5e9485] == 400);                                       // R$ residents
+    CHECK(history[0x8a5e950e] == 175 && history[0x0a4e2056] == 175);         // CS$ jobs, all commercial jobs
+    CHECK(history[kDemandHistoryEmployment] == 825);                         // workforce 1000 - 175 jobs
+    CHECK(history[kDemandHistorySalary] == 158500);
+
     // ---- persistence -------------------------------------------------------------------------------
     PortMemoryOStream out;
     CHECK(sim->Write(out));
