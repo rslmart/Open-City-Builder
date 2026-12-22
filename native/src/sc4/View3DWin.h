@@ -792,6 +792,11 @@ public:
     // native: the "Terraforming in Mayor Mode" Cheats row: the God Mode button opens the whole god panel in an established
     // city, as the shipped Shift + Ctrl + Alt click does
     virtual bool MayorModeTerraforming() { return false; }
+    // Port: the built-in mod "moderncamera" is on: the wheel zooms smoothly and a middle-button drag tilts the view
+    // (sc4/ModernCamera.h).
+    virtual bool ModernCameraOn() { return false; }
+    // The city terrain's lowest and highest altitude (cSTETerrain +0x90 / +0x94); false without a terrain.
+    virtual bool TerrainHeightRange(float& low, float& high) { (void)low; (void)high; return false; }
     virtual bool PopupModalDialogsEnabled() = 0;                      // SC4GetPopupModalDialogsEnabled
     virtual std::uint32_t SimulationFrameCounter() = 0;               // (+0x170) vslot 0x48
     virtual bool FilterUiCommandMessage(cGZMessage& message) = 0;     // nsSC4TutorialSystem @ 0x10006008e (true = keep it)
@@ -983,6 +988,9 @@ public:
     void DoScrollBegin();                                          // @ 0x100781b86
     void DoScrollEnd();                                            // @ 0x100781908
     void RecalcScrollVelocity();                                   // @ 0x100781d04
+    // Port: the built-in mod "moderncamera" (sc4/ModernCamera.h). UpdateModernCamera runs once per frame before the draw.
+    void UpdateModernCamera();
+    void ModernCameraZoom(float wheelNotches);
     void DoTemporarySimHiddenPause();                              // @ 0x1007819e0
     // the frame log's view state (SC4_PERFLOG)
     bool IsScrolling() const { return scrolling_; }
@@ -1134,6 +1142,11 @@ protected:
     int mouseDownX_ = 0;                                // +0x514
     int mouseDownY_ = 0;                                // +0x518
     bool draggedPastDeadZone_ = false;                  // +0x51c
+    // Port: the built-in mod "moderncamera"
+    float modernCameraTilt_ = 0.0f;                     // the pitch the frame's middle-button drag added up
+    int modernCameraDragY_ = 0;                         // the drag's last y
+    bool modernCameraDragging_ = false;
+    bool modernCameraRefresh_ = false;                  // the camera changed: settle the view before the next draw
     int zoomMin_ = 0;                                   // +0x520
     int zoomMax_ = 5;                                   // +0x524
     std::uint32_t mayorSubPanel_ = 0x15200003;          // +0x52c

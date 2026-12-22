@@ -1860,6 +1860,17 @@ void RunInputScript(const std::string& all) {
                 Frame();
             }
             gMgr->GZWinMsgPost_Mouse(kGZMsgMouseUpL, c, d, 0);
+        } else if (name.rfind("mdrag@", 0) == 0) {   // mdrag@X1xY1xX2xY2: a middle drag (the built-in mod "moderncamera" tilts)
+            // The middle button has no down / up message: its state is 0x40 of each move's flags (Flags), so the first move
+            // presses and the last one, without it, releases.
+            int a = 0, b = 0, c = 0, d = 0;
+            std::sscanf(name.c_str() + 6, "%dx%dx%dx%d", &a, &b, &c, &d);
+            gMgr->GZWinMsgPost_Mouse(kGZMsgMouseMove, a, b, 0x40);
+            for (int step = 1; step <= 8; ++step) {
+                gMgr->GZWinMsgPost_Mouse(kGZMsgMouseMove, a + (c - a) * step / 8, b + (d - b) * step / 8, 0x40);
+                Frame();
+            }
+            gMgr->GZWinMsgPost_Mouse(kGZMsgMouseMove, c, d, 0);
         } else if (name.rfind("press@", 0) == 0 || name.rfind("hold@", 0) == 0 || name.rfind("release@", 0) == 0) {
             // press@XxY (move there, left button down), hold@XxY (move with the button held), release@XxY (button up):
             // a drag that can be photographed half way.

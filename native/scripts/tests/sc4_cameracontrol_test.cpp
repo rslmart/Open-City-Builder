@@ -9,6 +9,7 @@
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/BackingStore.h"
 #include "sc4/CameraControl.h"
+#include "sc4/ModernCamera.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -639,6 +640,70 @@ int main() {
     CHECK(c.Camera() == nullptr);
     CHECK(!c.UpdateCameraPosition(0));               // no camera: nothing to update
     SetCameraControlHost(nullptr);
+
+    // ---- Modern Camera: tilted, the clip planes reach the view's far and near corners ----
+    // The 8192 m city in a 2560 x 1440 view at magnification 0.5 and pitch 0.48: with the target at the far corner (and
+    // at the near one), lowest and highest, the view's top and bottom rows on the ground, the terrain's lowest and highest
+    // heights and the y = 0 background all lie between the planes, whose depth range stays within 1.5x the original's.
+    // Off, or at a table pitch in a view the original's planes cover, the planes are the original's.
+    {
+        namespace mc = sc4::moderncamera;
+        const auto planes = [](bool on, const char* pitch, int height, float magnification, float low, float high,
+                               float* nearPlane, float* farPlane, bool* inside) {
+            setenv("SC4_CAMPITCH", pitch, 1);
+            mc::SetOn(on);
+            mc::SetTerrainHeights(low, high);
+            *inside = true;
+            for (const float corner : {0.0f, 8192.0f})
+                for (const float targetY : {low, high}) {
+                    cSC4CameraControl t;
+                    auto* tc = new s3d::cS3DCamera();
+                    t.Init({corner, targetY, corner}, tc);   // the far corner of rotation 0, then the near one
+                    t.SetViewportSize(height * 16 / 9, height);
+                    t.SetCitySize(8192.0f, 8192.0f);
+                    t.SetCustomMagnification(magnification);
+                    t.UpdateCameraPosition(kCameraUpdateCitySize);
+                    t.GetDistancesToClipPlanes(*nearPlane, *farPlane);
+                    const cS3DVector3 e = t.CameraPosition(), d = t.ViewDirection();
+                    const float upY = std::sqrt(1.0f - d.y * d.y);   // the camera up: world up less its part along d
+                    float l, r, top, bottom, n, f;   // the rows as drawn: the view volume moved by the pixel snap
+                    tc->GetViewVolume(l, r, top, bottom, n, f);
+                    for (const float row : {bottom, top})
+                        for (const float y : {0.0f, low, high}) {
+                            // the row's ray, e + row * up + k * d, meets the plane at height y at depth k
+                            const float k = (y - e.y - row * upY) / d.y;
+                            *inside = *inside && k > *nearPlane && k < *farPlane;   // strictly between the planes
+                        }
+                    t.Shutdown();
+                }
+            mc::SetOn(false);
+            unsetenv("SC4_CAMPITCH");
+        };
+        const float diagonal = std::sqrt(2.0f) * 8192.0f;
+        const auto classicRange = [&](float pitch) {   // R: the original's planes at the pitch, far - near
+            const float r = 8192.0f / std::cos(pitch);
+            return 1.5f * r - float(double(r - diagonal / std::cos(pitch)) * 0.95);
+        };
+        float n = 0, f = 0, cn = 0, cf = 0;
+        bool inside = false;
+        for (const float low : {250.0f, 0.0f}) {
+            planes(true, "0.48", 1440, 0.5f, low, low == 0.0f ? 540.0f : 538.0f, &n, &f, &inside);
+            CHECK(inside);
+            CHECK(f - n <= 1.5f * classicRange(0.48f));
+        }
+        planes(true, "0.55", 1440, 0.5f, 0.0f, 0.0f, &n, &f, &inside);     // flat, 0.55: the pixel snap moved the bottom row
+        CHECK(inside);                                                   // 4.6 m past the near plane at the near corner
+        // At the table pitch with the target on a 540 m peak at the near corner, the target passes the eye's plane: the
+        // camera must not turn round (the y = 0 background on the top row then lay 105 m nearer than the near plane).
+        planes(true, "0.5235988", 1440, 0.5f, 0.0f, 540.0f, &n, &f, &inside);
+        CHECK(inside);
+        const float r = 8192.0f / std::cos(0.5235988f);
+        planes(false, "0.48", 1440, 0.5f, 250.0f, 538.0f, &n, &f, &inside);      // mod off: the table pitch and its planes
+        CHECK(n == float(double(r - diagonal / std::cos(0.5235988f)) * 0.95) && f == 1.5f * r);
+        planes(true, "0.5235988", 768, 1.0f, 250.0f, 538.0f, &cn, &cf, &inside);  // tilted to a table pitch in a view the
+        CHECK(n == cn && f == cf);                                               // original's planes cover: unchanged
+        mc::SetTerrainHeights(0.0f, 0.0f);
+    }
 
     if (failures == 0) std::printf("sc4_cameracontrol OK\n");
     return failures == 0 ? 0 : 1;

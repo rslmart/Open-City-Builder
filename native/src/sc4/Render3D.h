@@ -265,6 +265,9 @@ public:
     float boundsMaxX = 0.0f;                    // +0x34
     float boundsMaxY = 0.0f;                    // +0x38
     float boundsMaxZ = 0.0f;                    // +0x3c
+    // Port (built-in mod "moderncamera"): the element's place in the order of the last grid built at a table pitch
+    // (ReplaceQuadGrid), where elements put in or moved since come after; a grid rebuilt from a tilted one takes it up again.
+    std::uint32_t order = 0;
 };
 
 // cSC4ModelSortElement: the 16-byte record the static / dynamic passes sort (0x10076a60c is its vector's slow path).
@@ -600,6 +603,8 @@ public:
     // (oldZoom, oldRotation, newZoom, newRotation), each ignoring the axis that did not change.
     void DoViewRotationChange2(int oldZoom, int oldRotation, int newZoom, int newRotation);   // @ 0x10076385e
     void DoViewZoomChange3(int oldZoom, int oldRotation, int newZoom, int newRotation);       // @ 0x100763936
+    // Port (built-in mod "moderncamera"): the camera's pitch differs from the one the grid's cells were projected with.
+    void DoViewPitchChange();
 
     // ---- inspection for the tests / the host ----------------------------------------------------
     bool IsInitialized() const { return initialized_; }
@@ -624,6 +629,7 @@ public:
     int DirtyRectangleMaxArea() const { return dirtyMaxArea_; }
     std::size_t ShakeCount() const { return shakes_.size(); }
     SC4QuadGrid* QuadGrid() const { return quadGrid_; }
+    float FixedViewToContainerY(int rotation) const { return fixedViewToContainerY_[rotation]; }   // port: for the tests
     std::size_t ModelSortCount(int list) const {
         const std::vector<cSC4ModelSortElement>& v =
             list == 0 ? modelSortFront_ : (list == 1 ? modelSortBack_ : modelSortUnused_);
@@ -763,6 +769,9 @@ private:
     // +0x3a8..+0x425 fixed-view offsets and performance counters
     float fixedViewToContainerX_[4] = {};         // +0x3a8
     float fixedViewToContainerY_[4] = {};         // +0x3b8
+    float gridPitch_ = 0.0f;                      // port: the pitch of the last grid rebuild (the mod "moderncamera")
+    bool gridTilted_ = false;                     // port: the grid lists its elements in a tilted grid's order (ReplaceQuadGrid)
+    std::uint32_t nextGridOrder_ = 0;             // port: the next SC43DGridElement::order
     std::int32_t statsSps_ = 0;                   // +0x3c4 (the original reads the engine global 0x100b73800)
     std::int32_t stats_[16] = {};                 // +0x3c8..+0x404 (only the two stats strings read them)
     std::int32_t stats2_[6] = {};                 // +0x408..+0x41c

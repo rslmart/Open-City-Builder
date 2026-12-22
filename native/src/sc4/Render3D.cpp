@@ -36,6 +36,7 @@ static inline int RenderRefBacktrace(void**, int) { return 0; }
 
 #include "sc4/CameraControl.h"
 #include "sc4/GeometryUtilities.h"
+#include "sc4/ModernCamera.h"
 #include "sc4/Occupant.h"
 #include "sc4/OccupantManager.h"
 #include "sc4/DBSegment.h"
@@ -436,6 +437,10 @@ void cSC43DRender::FitContainerToCity(float sizeX, float sizeZ) {
     if (scale == cityContainerScale_) return;
     cityContainerScale_ = scale;
     SetFixedViewToContainerOffsets();
+    // Port (built-in mod "moderncamera"; never while the mod has not been on): the classic offsets just set undo the ones a
+    // tilted rebuild fitted to the pitch (RebuildQuadGrid), which Draw would find current. 0 is the "no grid pitch yet" of
+    // the initial value, so Draw's pitch check takes the tilt up again on the next frame.
+    if (moderncamera::PitchGeneration() != 0) gridPitch_ = 0.0f;
     if (!quadGrid_) return;
     if (quadGrid_->ElementCount() > 0) {
         ReplaceQuadGrid(viewUtilities_ ? viewUtilities_->Rotation() : 0);
@@ -824,6 +829,12 @@ void cSC43DRender::DoFullViewUpdate(ViewUpdateReason reason) {
     // 0x1007625c0. The original also stores the reason in draw-context +0x20, a field nothing in the port reads yet.
     if (platform::HeliTraceOpen() || platform::HeliTraceEveryTick()) std::fprintf(stderr, "render: full view update, reason %d%s\n", int(reason), captureDirtyRectangles_ ? " (already full)" : "");
     if (captureDirtyRectangles_) return;
+    if (moderncamera::LogOn()) {   // SC4_CAMLOG: why the whole view is drawn again, and the light it will be drawn with
+        cS3DVector3 light{0.0f, 0.0f, 0.0f};
+        if (lightingManager_) lightingManager_->GetGlobalLight(light);
+        std::fprintf(stderr, "render: full view update, reason %d, frame %d, light %.4f %.4f %.4f\n", int(reason), changeCounter_,
+                     static_cast<double>(light.x), static_cast<double>(light.y), static_cast<double>(light.z));
+    }
     captureDirtyRectangles_ = true;
     backingStoreValid_ = false;
     if (viewUtilities_) viewUtilities_->BuildDrawFrustumDataFromViewportRect(drawFrustumRect_, drawFrustumRect_ + 2);
@@ -1460,6 +1471,7 @@ bool cSC43DRender::InsertModel(s3d::cIS3DModelInstance* model) {
         WorldToContainerRect(&element->boundsMinX, &element->boundsMaxX, cellRect, viewUtilities_->Rotation());
         quadGrid_->SetGridRectForElement(cellRect, element);
         element->model = model;
+        element->order = nextGridOrder_++;   // port: appended to its quadrants (ReplaceQuadGrid)
         element->flags = 0;
         UpdateGridElementObjectFlags(model, element);
         result = quadGrid_->AddElement(element, 1);
@@ -1832,8 +1844,15 @@ bool cSC43DRender::MoveGridElement(SC43DGridElement* element, s3d::cIS3DModelIns
     // ((flags >> 7) | ~(flags >> 3)) & 1.
     const std::uint16_t flags = element->flags;
     const std::uint32_t gridFlags = ((flags >> 7) | ~(flags >> 3)) & 1u;
+    const std::int32_t cells[4] = {element->x0, element->z0, element->x1, element->z1};
     const bool moved = quadGrid_->MoveElement(element, cellRect, gridFlags);
     if (!moved) model->SetCustomData(nullptr);
+    // port: other cells append the element to its new quadrants (ReplaceQuadGrid). A failed move may have freed the element.
+    // Known limit: the quad grid's removal swaps the last entry into the removed slot, so one saved rank per element cannot
+    // reproduce every classic-grid order after removals or moves while tilted (demolition, simulation updates with the mod
+    // on). Turning the mod off restores the order of the last table-pitch grid, later elements appended.
+    if (moved && (cells[0] != element->x0 || cells[1] != element->z0 || cells[2] != element->x1 || cells[3] != element->z1))
+        element->order = nextGridOrder_++;
     return moved;
 }
 
@@ -1844,7 +1863,51 @@ void cSC43DRender::RebuildQuadGrid(int oldZoom, int oldRotation, int newZoom, in
     // 0x100765592: only a zoom or rotation change matters; every element is re-created and re-inserted into a fresh
     // grid (the old grid's cell metrics are still used for the cell rectangle, see the header quirk).
     if (newZoom == oldZoom && newRotation == oldRotation) return;
+    if (viewUtilities_) {
+        gridPitch_ = viewUtilities_->PitchAngle();   // port: what Draw compares the camera's pitch with
+        if (moderncamera::PitchGeneration() != 0) {
+            // Port (built-in mod "moderncamera"; never while the mod is off): the grid's Y offsets (+0x3b8) place the
+            // city's depth for the table's pitches, 45 degrees at most. A steeper view spreads that depth further down the
+            // grid, past its end in a large city, where the cell rectangles are clamped together; the offsets move up by the
+            // excess. Every element is put into the new grid with them below. At a table pitch they are Init's values.
+            const float scale = static_cast<float>(mapScaleFactor_ * cityContainerScale_);   // as SetFixedViewToContainerOffsets
+            const float excess = std::max(0.0f, std::sin(gridPitch_) - std::sin(kSC4PitchViewAngle[4]));
+            for (int i = 0; i < 4; ++i) {
+                const float yaw = kSC4YViewAngle[0] + static_cast<float>(i) * 1.5707964f;
+                // the largest view depth of a city corner (ProjectPointToFixedViewCoordinates: z * cos(yaw) + x * sin(-yaw))
+                const float depth = citySizeZ_ * std::max(std::cos(yaw), 0.0f) + citySizeX_ * std::max(std::sin(-yaw), 0.0f);
+                fixedViewToContainerY_[i] = scale * kFVToCYBase[i] - excess * depth;
+            }
+            // The mod is off and this grid is at the table's pitch, with the Init offsets just set: from here the renderer
+            // runs as if the mod had never been on (no pitch check in Draw, no offsets above).
+            if (!moderncamera::On() && gridPitch_ == kSC4PitchViewAngle[viewUtilities_->Zoom()]) moderncamera::ResetPitchGeneration();
+        }
+    }
     ReplaceQuadGrid(newRotation);
+    if (moderncamera::LogOn() && quadGrid_) {
+        // SC4_CAMLOG: one line per rebuild; the hashes cover the elements' world boxes, in the grid's order and as a set,
+        // so two runs can compare the grids the same view was given
+        const int count = quadGrid_->ElementCount();
+        std::vector<SC4GridElement*> all(static_cast<std::size_t>(count > 0 ? count : 0));
+        int found = count;
+        if (count > 0) quadGrid_->GetAllElements(all.data(), found);
+        std::uint32_t ordered = 2166136261u, set = 0;
+        for (int i = 0; i < found; ++i) {
+            const auto* element = static_cast<const SC43DGridElement*>(all[static_cast<std::size_t>(i)]);
+            const float box[6] = {element->boundsMinX, element->boundsMinY, element->boundsMinZ,
+                                  element->boundsMaxX, element->boundsMaxY, element->boundsMaxZ};
+            std::uint32_t h = 2166136261u;
+            for (const float v : box) {
+                std::uint32_t bits = 0;
+                std::memcpy(&bits, &v, sizeof(bits));
+                h = (h ^ bits) * 16777619u;
+            }
+            ordered = (ordered ^ h) * 16777619u;
+            set += h;
+        }
+        std::fprintf(stderr, "render: grid rebuild, zoom %d -> %d, rotation %d -> %d, pitch %.6f, elements %d, order %08x, set %08x, frame %d\n",
+                     oldZoom, newZoom, oldRotation, newRotation, static_cast<double>(gridPitch_), found, ordered, set, changeCounter_);
+    }
 }
 
 void cSC43DRender::ReplaceQuadGrid(int newRotation) {
@@ -1853,6 +1916,16 @@ void cSC43DRender::ReplaceQuadGrid(int newRotation) {
     if (count <= 0) return;
     std::vector<SC4GridElement*> elements(static_cast<std::size_t>(count));
     quadGrid_->GetAllElements(elements.data(), count);
+    // Port (built-in mod "moderncamera"): a grid lists its elements by their first quadrant, and elements that share it in
+    // the order this function put them in; equal draw keys keep that order (SortModelList). A tilted grid's quadrants
+    // differ, so once the mod is off the grid built from one takes the order of the last grid at a table pitch back up, and
+    // the view drawn then matches one where the mod never was on. While the mod is on, the old grid's order is kept, as the
+    // original does: a tilted -> tilted rebuild sorted here broke ties unlike the reference build (far-corner shots).
+    const bool restoreOrder = gridTilted_ && !moderncamera::On();
+    if (restoreOrder)
+        std::stable_sort(elements.begin(), elements.begin() + count, [](SC4GridElement* a, SC4GridElement* b) {
+            return static_cast<SC43DGridElement*>(a)->order < static_cast<SC43DGridElement*>(b)->order;
+        });
     SC4QuadGrid* newGrid = CreateQuadGrid();
     for (int i = 0; i < count; ++i) {
         auto* old = static_cast<SC43DGridElement*>(elements[static_cast<std::size_t>(i)]);
@@ -1861,6 +1934,7 @@ void cSC43DRender::ReplaceQuadGrid(int newRotation) {
         auto* element = CreateGridElement();
         element->flags = old->flags;
         element->model = model;
+        element->order = gridTilted_ ? old->order : static_cast<std::uint32_t>(i);
         const cS3DBoundingBox box = ElementBox(old);
         SetElementBox(element, box);
         cS3DBoundingBox worldBox;
@@ -1880,6 +1954,8 @@ void cSC43DRender::ReplaceQuadGrid(int newRotation) {
         }
         if (--element->refCount == 0) delete element;
     }
+    if (!gridTilted_) nextGridOrder_ = static_cast<std::uint32_t>(count);
+    gridTilted_ = moderncamera::Tilted() || (gridTilted_ && !restoreOrder);   // a grid in a tilted one's order
     delete quadGrid_;
     quadGrid_ = newGrid;
 }
@@ -1916,6 +1992,25 @@ void cSC43DRender::DoViewZoomChange3(int oldZoom, int oldRotation, int newZoom, 
     drawContainerRectValid_ = false;
     ++changeCounter_;
     ClearDirtyRectangleQueue();
+}
+
+void cSC43DRender::DoViewPitchChange() {
+    // Port (built-in mod "moderncamera", after SC4CameraController::FlushPendingViewUpdates): the pitch changed while the
+    // zoom and the rotation stayed. A model's grid cells are its box projected with the pitch (WorldToContainerRect), and
+    // the visible cells are found with the camera's pitch of the frame, so a grid of another pitch hides models that are on
+    // screen. As the mod does, the rotation handler runs with a previous rotation that differs: every model goes into a
+    // fresh grid (RebuildQuadGrid, which also fits the grid's offsets to the pitch), the backing store goes stale and the
+    // whole view is drawn again. Draw calls this, so a frame rebuilds once.
+    if (!cameraControl_ || !drawContext_) return;
+    if (moderncamera::LogOn())   // SC4_CAMLOG
+        std::fprintf(stderr, "render: pitch change, grid %.6f -> %.6f, frame %d\n", static_cast<double>(gridPitch_),
+                     static_cast<double>(viewUtilities_->PitchAngle()), changeCounter_);
+    viewOffsetX_ = 0;   // a pending translated update would slide a picture of the old pitch
+    viewOffsetY_ = 0;
+    viewPixelOffsetX_ = 0;
+    viewPixelOffsetY_ = 0;
+    const int zoom = viewUtilities_->Zoom(), rotation = viewUtilities_->Rotation();
+    DoViewRotationChange2(zoom, (rotation + 1) & 3, zoom, rotation);
 }
 
 void cSC43DRender::ReevaluateBackingStoreObjectFlags() {
@@ -2934,6 +3029,10 @@ void cSC43DRender::Draw() {
     // 0x1007659f6: one frame. A pending translated update is tried first; the static view is restored from (or saved
     // into) the backing store, the dynamic view and the two view-object lists follow, then the UI camera is restored.
     IRender3DSettings& settings = RendererSettings();
+    // Port (built-in mod "moderncamera"): once the mod has tilted the view (never while it is off), a camera pitch other than
+    // the grid's is taken up here, before the frame's translated update and its queries of the grid.
+    if (!inDraw_ && moderncamera::PitchGeneration() != 0 && viewUtilities_ && viewUtilities_->PitchAngle() != gridPitch_)
+        DoViewPitchChange();
     // Port: at a UI scale other than 1 the frame is finer than the logical viewport; the store then moves by the exact frame pixels
     // and the logical offset (for the uncovered strips and the dirty rectangles) is the pixel movement rounded away from zero.
     const float pixelScale = cSC4CameraControl::DevicePixelScale();
@@ -3465,7 +3564,16 @@ void cSC43DRender::UpdateVisibleTerrainMetrics() {
         for (int i = 0; i < 3; ++i) centre[i] = sum[i] / static_cast<float>(hits);
         float corner[3] = {0.0f, 0.0f, 0.0f};
         PickTerrain(viewportWidth_, viewportHeight_, corner, true, false);
-        const float dz = std::fabs(corner[2] - centre[2]), dx = std::fabs(corner[0] - centre[0]);
+        float dz = std::fabs(corner[2] - centre[2]), dx = std::fabs(corner[0] - centre[0]);
+        if (moderncamera::Tilted()) {
+            // Port (built-in mod "moderncamera"): at the table's pitches the two diagonals of the view reach about as far
+            // along the city's axes; at a low pitch the other one reaches further, so its corner counts as well.
+            float other[3] = {0.0f, 0.0f, 0.0f};
+            if (PickTerrain(viewportWidth_, 0, other, true, false)) {
+                dz = std::max(dz, std::fabs(other[2] - centre[2]));
+                dx = std::max(dx, std::fabs(other[0] - centre[0]));
+            }
+        }
         view->SetTerrainReach(dz <= dx ? dx : dz);
     }
     const float reach = view->TerrainReach();

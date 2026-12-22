@@ -10,6 +10,7 @@
 #include "gz/cIGZOStream.h"
 #include "sc4/BackingStore.h"
 #include "sc4/GeometryUtilities.h"
+#include "sc4/ModernCamera.h"
 
 namespace sc4 {
 
@@ -204,7 +205,24 @@ bool cSC4CameraControl::ScrollByViewportAngle(float angle, float distance) {
     if (!found) found = IntersectWithGroundPlane(target_, viewDir_, hit);
     if (found) target_ = hit;
     KeepAboveGroundPlane(target_, viewDir_);   // port: near an 8192 m city's near corner the plane point is underground
+    if (moderncamera::On()) ClampTargetToCity();   // after the lift: its missed downward cast keeps the target's height
     return UpdateCameraPosition(kCameraUpdateTarget);
+}
+
+// Port (built-in mod "moderncamera", the mod's ClampPanDeltaToCityBounds): the bounds polygon is laid out for the table's
+// pitches and the shipped zoom levels. Tilted or zoomed out further, its allowance beyond the far edges (UpdateScrollBounds'
+// lift) turns negative, which moves every target and sticks the scroll, or grows without limit. With the mod on, the
+// polygon is not used and the target stays over the city: x and z are clamped to the city's size, so a scroll slides along
+// an edge, and the height is the terrain's there (the old height when the cast misses).
+bool cSC4CameraControl::ClampTargetToCity() {
+    const float x = target_.x < 0.0f ? 0.0f : target_.x > citySizeX_ ? citySizeX_ : target_.x;
+    const float z = target_.z < 0.0f ? 0.0f : target_.z > citySizeZ_ ? citySizeZ_ : target_.z;
+    if (x == target_.x && z == target_.z) return false;
+    cS3DVector3 hit{x, target_.y, z};
+    ICameraControlHost* host = CameraControlHost();
+    const bool found = host && host->PickTerrain(cS3DVector3{x, target_.y, z}, cS3DVector3{0.0f, -1.0f, 0.0f}, hit);   // straight down
+    target_ = cS3DVector3{x, found ? hit.y : target_.y, z};
+    return true;
 }
 
 void cSC4CameraControl::ConvertWorldPointToCameraPlanePoint(const cS3DVector3& world, cS3DVector2& out) {
@@ -218,7 +236,7 @@ void cSC4CameraControl::ConvertWorldPointToCameraPlanePoint(const cS3DVector3& w
 }
 
 void cSC4CameraControl::ClampScrollToBounds(const cS3DVector2& from, const cS3DVector2& to, cS3DVector2& out) {
-    if (!boundsEnabled_ || bounds_.empty()) {
+    if (!boundsEnabled_ || bounds_.empty() || moderncamera::On()) {   // the mod "moderncamera": ClampTargetToCity instead
         out = to;
         return;
     }
@@ -467,7 +485,7 @@ void cSC4CameraControl::UpdateCameraZoomAndRotationParams() {
     pixelPerWorld_ = pixelMag / cityWidth;
     const float yaw = yaw_;
     const int rotation = rotation_;
-    const float pitch = kPitchViewAngle[zoom];
+    const float pitch = moderncamera::EffectivePitch(kPitchViewAngle[zoom]);   // the table's angle; the player's with the mod "moderncamera"
     const float a = citySizeX_ > 4096.0f ? citySizeX_ : 4096.0f;
     const float b = citySizeZ_ > 4096.0f ? citySizeZ_ : 4096.0f;
     const float diagonal = std::sqrt(b * b + a * a);
@@ -478,9 +496,26 @@ void cSC4CameraControl::UpdateCameraZoomAndRotationParams() {
     far_ = 1.5f * reach;
     const float halfW = float(double(viewportW_) * 0.5 * double(worldPerPixel_));
     const float halfH = float(double(viewportH_) * 0.5 * double(worldPerPixel_));
-    camera_->SetOrtho(-halfW, halfW, -halfH, halfH, near_, far_);
     const float angle = float(rotation) * kHalfPi + (yaw + kHalfPi);
     const float s = std::sin(angle), c = std::cos(angle);
+    if (moderncamera::Tilted()) {
+        // Port (built-in mod "moderncamera"; the original planes remain where they suffice): a ground point's depth is
+        // reach less its offset from the base target (the city corner farthest from the camera) along the view. With the
+        // target at height t, a point at height y on the view row `row` above the centre lies at depth
+        //   reach - w * cos(pitch) + row * cot(pitch) + t * cos^2(pitch) / sin(pitch) - y / sin(pitch),
+        // w (0 to span) the target's offset from the base target. Terrain, targets and the y = 0 ground the background is
+        // laid on lie between low and high, so the farthest is the top row past a high target at the base corner seeing
+        // low ground, the nearest the mirror. At a low pitch, a tall view or a low magnification that passes the
+        // original's planes, which then cut the view's top or bottom off into the clear colour.
+        const float high = std::max(moderncamera::g_state.terrainHigh, 0.0f);
+        const float low = std::min(moderncamera::g_state.terrainLow, 0.0f);
+        // the pixel snap below moves the drawn rows by up to a pixel, and a metre of margin stays for the float error
+        const float rows = (halfH + worldPerPixel_ / g_devicePixelScale) * cosPitch / sinPitch, cos2 = cosPitch * cosPitch;
+        const float span = citySizeX_ * std::fabs(c) + citySizeZ_ * std::fabs(s);
+        far_ = std::max(far_, reach + rows + (high * cos2 - low) / sinPitch + 1.0f);
+        near_ = std::min(near_, reach - span * cosPitch - rows - (high - low * cos2) / sinPitch - 1.0f);
+    }
+    camera_->SetOrtho(-halfW, halfW, -halfH, halfH, near_, far_);
     offset_.x = c * distance_;
     offset_.y = reach * sinPitch;
     offset_.z = distance_ * s;
@@ -507,6 +542,7 @@ void cSC4CameraControl::UpdateCameraPositionParams() {
     // snapping boundaries is not guaranteed); the base target corner, the farthest point, stays inside the far plane (1.5x
     // the reach) for targets up to about 9.6 km high. A factor below 0.01 the original never reaches (a 4096 m city would
     // need a target about 9.6 km high), so its cities are unchanged.
+    // (0.01 is an engineering floor: it keeps the eye some 92 to 934 m from the target, away from a near-zero LookAt vector.)
     factor = std::max(factor, 0.01f);
     cameraPos_ = cS3DVector3{target_.x + ox * factor, target_.y + oy * factor, target_.z + factor * oz};
     camera_->SetPosition(cameraPos_);
@@ -541,6 +577,7 @@ void cSC4CameraControl::UpdateCameraPositionParams() {
     ConvertWorldPointToCameraPlanePoint(cameraPos_, planePoint_);
     screenOffset_.x = planePoint_.x * pixelPerWorld_ + offset.x;
     screenOffset_.y = pixelPerWorld_ * planePoint_.y + offset.y;
+    moderncamera::LogCameraState(zoom_, magnification_, pitch_, rotation_, near_, far_, target_.x, target_.z);   // SC4_CAMLOG
 }
 
 void cSC4CameraControl::UpdateScrollBounds() {
@@ -599,6 +636,14 @@ void cSC4CameraControl::SendPostViewChangeMessage(std::uint32_t kind) {
 }
 
 void cSC4CameraControl::ClampTargetToScrollBounds() {
+    if (moderncamera::On()) {   // port: the built-in mod keeps the target over the city (ClampTargetToCity)
+        const cS3DVector3 before = target_;
+        KeepAboveGroundPlane(target_, viewDir_);   // port: before the clamp, whose missed downward cast keeps the height
+        const bool clamped = ClampTargetToCity();
+        if (clamped) velocity_ = cS3DVector3{0, 0, 0};
+        if (clamped || target_.y != before.y) UpdateCameraPosition(kCameraUpdateTarget);
+        return;
+    }
     cS3DVector2 anchorPlane{0, 0};
     ConvertWorldPointToCameraPlanePoint(baseTarget_, anchorPlane);
     cS3DVector2 targetPlane{0, 0};
