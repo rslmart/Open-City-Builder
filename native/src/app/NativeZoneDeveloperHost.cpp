@@ -70,7 +70,7 @@ namespace {
 using namespace sc4;
 
 // The current city: SL::spCity, as the original asks (a pointer kept from an earlier city outlives it).
-sc4::cSC4City* CurrentCity() { return dynamic_cast<sc4::cSC4City*>(SL::spCity); }
+sc4::cSC4City* CurrentCity() { return static_cast<sc4::cSC4City*>(SL::spCity); }   // the game's only cISC4City class
 
 // SL::spLotConfigurationManager: the city's lot configuration manager (a plain object), or null.
 cSC4LotConfigurationManager* ZoneLotConfigurations() {

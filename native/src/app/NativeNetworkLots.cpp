@@ -10,7 +10,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <map>
 #include <set>
 #include <string>
 #include <memory>
@@ -69,15 +68,17 @@ template <class T> T* Plain(CityComponent c) {
 }
 cSC4PropManager* Props() { return Plain<cSC4PropManager>(CityComponent::PropManager); }
 cSC4LotConfigurationManager* LotConfigurations() { return Plain<cSC4LotConfigurationManager>(CityComponent::LotConfigurationManager); }
-cSC4ZoneManager* Zones() {
-    cIGZUnknown* object = Component(CityComponent::ZoneManager);
+// A component known by its class id (asked for every cell of a network run: a dynamic_cast is slow here).
+template <class T> T* Serializable(CityComponent c, std::uint32_t clsid) {
+    cIGZUnknown* object = Component(c);
     void* raw = nullptr;
     if (!object || !object->QueryInterface(0xe4fda3d4, &raw) || !raw) return nullptr;
     auto* serializable = static_cast<cIGZSerializable*>(raw);
-    cSC4ZoneManager* zones = serializable->GetGZCLSID() == kZoneManagerClassId ? dynamic_cast<cSC4ZoneManager*>(serializable) : nullptr;
+    T* out = serializable->GetGZCLSID() == clsid ? static_cast<T*>(serializable) : nullptr;
     serializable->Release();
-    return zones;
+    return out;
 }
+cSC4ZoneManager* Zones() { return Serializable<cSC4ZoneManager>(CityComponent::ZoneManager, kZoneManagerClassId); }
 cISC4OccupantManager* Occupants() {
     cIGZUnknown* object = Component(CityComponent::OccupantManager);
     void* raw = nullptr;
@@ -94,10 +95,7 @@ cSTETerrain* Terrain() {
     serializable->Release();
     return static_cast<cSTETerrain*>(serializable);
 }
-cSC4TrafficNetworkMap* NetworkMap() {
-    cIGZUnknown* object = Component(CityComponent::TrafficNetwork);
-    return object ? dynamic_cast<cSC4TrafficNetworkMap*>(object) : nullptr;
-}
+cSC4TrafficNetworkMap* NetworkMap() { return Serializable<cSC4TrafficNetworkMap>(CityComponent::TrafficNetwork, kGZCLSID_cSC4TrafficNetworkMap); }
 
 // ---- views -----------------------------------------------------------------------------------------------------------
 
@@ -147,16 +145,21 @@ private:
     cSC4NetworkOccupant* piece_;
     OccupantView occupant_;
 };
-std::map<cSC4NetworkOccupant*, std::unique_ptr<PieceView>> g_pieces;
+std::unordered_map<cSC4NetworkOccupant*, std::unique_ptr<PieceView>> g_pieces;   // looked up only, never iterated
+
+PieceView* ViewOf(cSC4NetworkOccupant* piece) {   // borrowed
+    auto& slot = g_pieces[piece];
+    if (!slot) slot = std::make_unique<PieceView>(piece);
+    return slot.get();
+}
 
 // The piece view with one reference, or null for an object that is not a network piece.
 PieceView* PieceOf(cISC4Occupant* occupant) {
     auto* piece = occupant ? dynamic_cast<cSC4NetworkOccupant*>(occupant) : nullptr;
     if (!piece) return nullptr;
-    auto& slot = g_pieces[piece];
-    if (!slot) slot = std::make_unique<PieceView>(piece);
-    slot->AddRef();
-    return slot.get();
+    PieceView* view = ViewOf(piece);
+    view->AddRef();
+    return view;
 }
 PieceView* PieceOf(cIGZUnknown* object) {
     void* raw = nullptr;
@@ -297,10 +300,9 @@ public:
     INetworkLotNetworkOccupant* FindNetworkOccupant(int x, int z, std::uint32_t flags, bool includeUnusable) override {
         cSC4TrafficNetworkMap* map = NetworkMap();
         ITrafficNetworkMapOccupant* found = map ? map->FindNetworkOccupant(x, z, flags, includeUnusable) : nullptr;
-        if (!found) return nullptr;
-        PieceView* view = PieceOf(found->AsOccupant());
-        if (view) view->Release();   // borrowed, like the map's own answer (the map's tile holds the piece)
-        return view;
+        // Borrowed, like the map's own answer (the map's tile holds the piece). The map's occupants are the network pieces its
+        // host made views of (NativeTrafficNetworkMap.cpp AsMapOccupant).
+        return found ? ViewOf(static_cast<cSC4NetworkOccupant*>(found->AsOccupant())) : nullptr;
     }
     void UpdateIntersection(INetworkLotNetworkOccupant* occupant) override {
         cSC4TrafficNetworkMap* map = NetworkMap();

@@ -611,7 +611,7 @@ bool NewRegionCity(cSC4App& app, cRZAutoRefCount<cISC4RegionalCity>* holder) {
     return made;
 }
 
-sc4::cSC4City* HostCity() { return dynamic_cast<sc4::cSC4City*>(g_hostCity); }
+sc4::cSC4City* HostCity() { return static_cast<sc4::cSC4City*>(g_hostCity); }   // the game's only cISC4City class; asked very often
 sc4::cSC4CitySituationManager* HostCitySituations() {
     sc4::cSC4City* city = HostCity();
     cIGZUnknown* object = city ? city->GetComponent(sc4::CityComponent::CitySituationManager) : nullptr;
