@@ -810,12 +810,13 @@ private:
     bool initialized_ = false;
     std::uint32_t cycleState_ = 0;
     int unitsPerSlice_ = 64;
-    // port (pace, SearchPhase): a search slice's work, in expanded path-finder nodes, per unit of the slice (64 units: 12,160,
-    // the original's 4 ms at ~330 ns a node), and what one search costs besides its nodes (~8 us)
-    static constexpr std::int64_t kSearchWorkPerUnit = 190;
-    static constexpr std::int64_t kSearchOverhead = 25;
-    // port (pace, ConfirmTripsPhase): the confirm slice spends the same units x kSearchWorkPerUnit work: per source (its traffic
-    // refresh), per trip, and per two route bytes each route walk (ConfirmRoute, ApplyRoute) reads
+    // port (pace, SearchPhase): a search slice's work, in expanded path-finder nodes, per unit of the slice (64 units: 36,480,
+    // the original's 4 ms at ~110 ns a node), and what one search costs besides its nodes (~6 us)
+    static constexpr std::int64_t kSearchWorkPerUnit = 570;
+    static constexpr std::int64_t kSearchOverhead = 55;
+    // port (pace, ConfirmTripsPhase): the confirm slice's work per unit of the slice (64 units: 12,160), and what it is spent on: per
+    // source (its traffic refresh), per trip, and per two route bytes each route walk (ConfirmRoute, ApplyRoute) reads
+    static constexpr std::int64_t kConfirmWorkPerUnit = 190;
     static constexpr std::int64_t kConfirmSourceWork = 4;
     static constexpr std::int64_t kConfirmTripWork = 2;
     std::int64_t sliceWorkLeft_ = 0;   // port: the search work left of a slice a timer stopped (SearchPhase)
