@@ -193,7 +193,7 @@ public:
         // one draw per (texture, faded strength): DrawShadows sets the alpha reference per overlay to strength * falloff * threshold
         std::map<std::pair<int, std::uint8_t>, std::vector<Vertex>> byTexture;
         std::size_t live = 0;
-        // The model shadows (this manager), then the shadow decals of the terrain view's dynamic land and water managers (0 and 1,
+        // The model shadows (this manager), then the shadow decals of the terrain view's static land and water managers (0 and 1,
         // where the pre-built network pieces' UpdateShadow puts them). Those take DrawRect's inclusive cell rectangle, and the water
         // one lies on the water surface without the land pass's falloff (DrawShadows with drawWaterPass_).
         const float sea = g_terrain->GetSeaLevel();

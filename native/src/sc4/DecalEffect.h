@@ -11,7 +11,7 @@
 // size / rotation factors, +0x100 mapping factor, +0x104 aspect, +0x108 external opacity, +0x10c external size,
 // +0x110 explicit placement, +0x114 elapsed, +0x118 1/life, +0x11c texture override, +0x120 overlay manager.
 //
-// The overlay manager comes from SL::TerrainView() vslot 0x48 (index 0 dynamic land, 1 dynamic water, 2 land, 3 water)
+// The overlay manager comes from SL::TerrainView() vslot 0x48 (index 0 land, 1 water, 2 dynamic land, 3 dynamic water)
 // and the whole-city size from SL::spCity vslots 0x164 / 0x168; both go through IDecalEffectHost.
 #pragma once
 #include <cstdint>

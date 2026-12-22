@@ -767,7 +767,7 @@ struct StubView3DWin final : IView3DWinHost {
         if (zoom < 0 || zoom > 4) return;   // the original indexes the table with the zoom unchecked
         DoSoundSystemEvent(1, kSoundPerZoom[zoom], NewSoundInstanceId());
     }
-    // SL::TerrainView()->vslot 0x48(0) (the dynamic land overlay manager) -> AddHeightMap(0x7f94205): the contour lines as a
+    // SL::TerrainView()->vslot 0x48(0) (the static land overlay manager) -> AddHeightMap(0x7f94205): the contour lines as a
     // height-map overlay; RemoveOverlay takes it off again. -1 without a city view.
     int AddContourCallback() override {
         sc4::cSTEOverlayManager* overlays = native::DecalOverlayManager(0);

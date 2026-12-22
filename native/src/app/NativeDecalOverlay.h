@@ -1,6 +1,6 @@
 // The terrain view's overlay managers for effect decals (the place-lot footprint, direction arrow and coverage rings, the
 // terrain brushes' rings, craters and the rest): the original's cSTETerrainView3D owns four cSTEOverlayManagers that
-// SL::TerrainView() vslot 0x48 hands out by index (0 dynamic land, 1 dynamic water, 2 land, 3 water). The recovered
+// SL::TerrainView() vslot 0x48 hands out by index (0 land, 1 water, 2 dynamic land, 3 dynamic water). The recovered
 // cSC4DecalEffect adds its decal to one of them; a view object after the models draws every enabled decal overlay as
 // terrain-conforming triangles whose texture coordinates are the overlay's texture matrix applied to the world position,
 // with the render state of its draw mode (DrawDecals 0x10072aa56).
