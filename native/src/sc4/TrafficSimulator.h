@@ -900,7 +900,7 @@ private:
         float carLenSum = 0, freightLenSum = 0;
         std::uint32_t carLenCount = 0, freightCount = 0;
         std::array<std::uint32_t, 9> typeCountsPublished{}, typeCountsBuilding{};
-        std::vector<std::pair<std::uint32_t, TrafficEdgeDensity>> edgeDensities;
+        std::vector<std::pair<std::uint64_t, TrafficEdgeDensity>> edgeDensities;   // EdgeDensityKey: 41 bits in a wide city
         std::vector<std::pair<std::uint16_t, cSCPropertyHolder>> pools;   // capacities and arrivals per neighbouring city
         std::vector<std::vector<std::uint8_t>> destinations;                // the destination map, [x + 1][z + 1]
         std::array<std::uint32_t, 4> freeDestinations{};
