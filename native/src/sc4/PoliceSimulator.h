@@ -269,7 +269,7 @@ private:
     cSC4ProtectionSimulator protection_;
     cSC4ResponseCurve stationEfficiency_, jailEfficiency_, strikeChance_, jailbreakChance_;
     std::list<IPoliceOccupant*> jails_, fundedJails_, jailbreakBuildings_;
-    // a city file's references (power grid +0x128, the jails): not resolved yet, kept as read
+    // a city file's references: the power grid (+0x128), kept as read, and the jails', which keep the live lists' buildings alive
     cRetainedReference filePowerGrid_;
     cRZAutoRefCount<cSC4PoliceHelicopterDispatchSource> helicopterSource_;   // +0x118 (i386 +0xc0): made by Init, or the one a file named
     cRetainedReferences fileFundedJails_, fileJails_;

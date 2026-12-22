@@ -1,8 +1,14 @@
 #include <cmath>
 #include <cstdio>
 #include <map>
+#include <memory>
+#include <string>
+#include <unistd.h>
 
+#include "gz/cIGZIStream.h"
+#include "gz/cIGZOStream.h"
 #include "sc4/AircraftDispatchSource.h"
+#include "sc4/DBSegment.h"
 #include "sc4/PoliceSimulator.h"
 #include "sc4/SCProperty.h"
 
@@ -30,6 +36,34 @@ struct Building : IPoliceOccupant {
     void Position(float p[3]) override { p[0] = x; p[1] = 0; p[2] = z; }
     cISCPropertyHolder* PropertyHolder() override { return &props; }
     bool IsPropOccupant() override { return budget; }
+    cIGZUnknown* object = nullptr;
+    cIGZUnknown* Object() override { return object; }
+};
+
+// A jail as the city record references it (a test class that answers for cISC4Occupant): one marker word.
+struct JailObject final : cIGZSerializable {
+    static inline int live = 0;
+    std::uint32_t refs = 0, marker = 0;
+    JailObject() { ++live; }
+    ~JailObject() { --live; }
+    bool QueryInterface(std::uint32_t iid, void** out) override {
+        if (iid != kGZIID_cIGZUnknown && iid != kGZIID_cIGZSerializable && iid != 0x26bb767e) { *out = nullptr; return false; }
+        *out = static_cast<cIGZSerializable*>(this);
+        AddRef();
+        return true;
+    }
+    std::uint32_t AddRef() override { return ++refs; }
+    std::uint32_t Release() override { if (--refs == 0) { delete this; return 0; } return refs; }
+    bool Write(cIGZOStream& s) const override { s.SetUint32(marker); return !s.GetError(); }
+    bool Read(cIGZIStream& s) override { s.GetUint32(marker); return !s.GetError(); }
+    std::uint32_t GetGZCLSID() const override { return 0x7e570003; }
+};
+struct JailFactory final : ISerializableFactory {
+    cIGZSerializable* CreateSerializable(std::uint32_t classId) override {
+        cIGZSerializable* out = classId == 0x7e570003 ? new JailObject() : nullptr;
+        if (out) out->AddRef();
+        return out;
+    }
 };
 
 struct Host : IPoliceHost {
@@ -60,7 +94,53 @@ struct Host : IPoliceHost {
     bool LotAllowsDispatch(IProtectionStation*) override { return true; }
     bool IsAboveWater(float, float) override { return true; }
     bool IsZonedAt(int, int) override { return true; }
+    std::map<void*, std::unique_ptr<Building>> jails;   // the station views by occupant, as the game's host keeps them
+    IPoliceOccupant* PoliceOccupant(void* occupant) override {
+        std::unique_ptr<Building>& jail = jails[occupant];
+        if (!jail) {
+            jail = std::make_unique<Building>(100.0f, 100.0f);
+            jail->object = static_cast<cIGZSerializable*>(occupant);
+            cSCPropertyHelp::SetPropertyValue(&jail->props, kPoliceJailCapacity, std::uint32_t(100));
+        }
+        return jail.get();
+    }
 };
+
+const cGZPersistResourceKey kPoliceKey{0x6990c04f, 0x50505050, 1};
+cSC4DBSegment* OpenSegment(const std::string& path, bool write) {
+    cSC4DBSegment* seg = new cSC4DBSegment();
+    seg->AddRef();
+    seg->Init();
+    cRZString p(path.c_str());
+    seg->SetPath(p);
+    if (!(write ? seg->Open(false, true) : seg->Open(true, false))) { seg->Release(); return nullptr; }
+    return seg;
+}
+void Save(const cSC4PoliceSimulator& sim, const std::string& path) {
+    unlink(path.c_str());   // a new file: a shorter record in an old one keeps the old size
+    cSC4DBSegment* seg = OpenSegment(path, true);
+    cISC4DBSegmentOStream* os = nullptr;
+    CHECK(seg && seg->OpenOStream(kPoliceKey, &os, true));
+    if (!os) return;
+    CHECK(sim.Write(*os));
+    CHECK(seg->CloseOStream(os));
+    os->Release();
+    seg->Close();
+    seg->Release();
+}
+void Load(cSC4PoliceSimulator& sim, const std::string& path) {
+    cSC4DBSegment* seg = OpenSegment(path, false);
+    cISC4DBSegmentIStream* is = nullptr;
+    CHECK(seg && seg->LoadClassObjects(0x41) && seg->OpenIStream(kPoliceKey, &is));
+    if (!is) return;
+    CHECK(sim.Read(*is));
+    CHECK(is->GetRecord()->GetPosition() == is->GetRecord()->GetSize());
+    seg->CloseIStream(is);
+    is->Release();
+    seg->Close();
+    seg->Release();
+}
+std::uint32_t Marker(IPoliceOccupant* jail) { return static_cast<JailObject*>(jail->Object())->marker; }
 
 }  // namespace
 
@@ -174,6 +254,60 @@ int main() {
         CHECK(sim.GetJails(jails) == int(sim.Jails().size()) && jails.size() == sim.Jails().size());
         sim.SetPoliceRawValues(0x1122334455667788ull, 0x99);
         CHECK(sim.GetJailDepartmentBudget() == 0x1122334455667788ull && sim.GetPolicePowerGrid() == 0x99);
+    }
+    // Jails across saves: the original reads both lists as live buildings (0x1000a325e) and writes them back (0x1000a311c).
+    {
+        JailFactory factory;
+        SetSerializableFactory(&factory);
+        const std::string path = "/tmp/sc4_police_jails_" + std::to_string(getpid()) + ".sc4";
+        const auto newJail = [](Host& h, std::uint32_t marker) {   // held by the test, as the occupant manager would
+            auto* object = new JailObject();
+            object->AddRef();
+            object->marker = marker;
+            return h.PoliceOccupant(static_cast<cIGZSerializable*>(object));
+        };
+        Host h1, h2, h3, h4;
+        cSC4PoliceSimulator first(&h1), second(&h2), third(&h3), fourth(&h4);
+        IPoliceOccupant* one = newJail(h1, 1);
+        first.DoOccupantInserted(one);
+        CHECK(first.GetJailCapacity() == 100);
+        Save(first, path);
+
+        Load(second, path);
+        second.SetCriminalCount(50);
+        second.RecalculateCriminalStatistics();
+        CHECK(second.GetJailCount() == 1 && second.GetJailCapacity() == 100 && second.GetJailPopulation() == 50);
+        Save(second, path);                                      // no change: the list stays
+        Load(third, path);
+        IPoliceOccupant* two = newJail(h3, 2);
+        third.DoOccupantInserted(two);                           // built after the load
+        CHECK(third.GetJailCount() == 2 && third.GetJailCapacity() == 200);
+        Save(third, path);
+
+        Load(fourth, path);
+        fourth.RecalculateCriminalStatistics();
+        CHECK(fourth.GetJailCount() == 2 && fourth.GetJailCapacity() == 200);
+        if (fourth.GetJailCount() == 2) {
+            IPoliceOccupant* loaded = fourth.Jails().front();
+            CHECK(Marker(loaded) == 1);
+            const int live = JailObject::live;
+            fourth.BeginJailbreak(loaded);
+            loaded->Object()->AddRef();                          // the demolition's own reference
+            fourth.DoOccupantRemoved(loaded);
+            loaded->Object()->Release();
+            CHECK(fourth.GetJailCount() == 1 && fourth.GetJailCapacity() == 100 && fourth.IsInJailbreak(loaded));
+            fourth.EndJailbreak(loaded);                         // the list held the demolished jail until here
+            CHECK(JailObject::live == live - 1);
+        }
+        Save(fourth, path);
+        Host h5;
+        cSC4PoliceSimulator fifth(&h5);
+        Load(fifth, path);
+        CHECK(fifth.GetJailCount() == 1 && Marker(fifth.Jails().front()) == 2);
+        unlink(path.c_str());
+        SetSerializableFactory(nullptr);
+        one->Object()->Release();
+        two->Object()->Release();
     }
     // Init makes the helicopter dispatch source (class 0x0c0b06e8) and initializes it; Shutdown shuts it down and lets it go.
     CHECK(sim.HelicopterDispatchSource() == nullptr);
