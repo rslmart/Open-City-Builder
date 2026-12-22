@@ -1165,10 +1165,12 @@ struct FrameLaps {
             std::snprintf(state, sizeof state, " scroll %d stop %d hidden %d", int(view->IsScrolling()), int(view->IsScrollStopping()),
                           int(view->IsSimHiddenPaused()));
         if (toStderr) std::fprintf(stderr, "frame:%s draws %u\n", line.c_str(), total - draws);
-        char lock[96] = "";   // the simulation thread: the main thread's wait for the city lock, its hold, the worker's ticks, the time released
+        char lock[160] = "";   // the simulation thread: the main thread's wait for the city lock, its last hold, the worker's ticks, the time
+                               // released, all its holds since the last line and their number
         if (platform::CityWorkerExists()) {
             const platform::CityFrameStats city = platform::TakeCityFrameStats();
-            std::snprintf(lock, sizeof lock, " lockwait=%.2f lockhold=%.1f ticks=%u rel=%.1f", city.waitMs, city.holdMs, city.ticks, city.releasedMs);
+            std::snprintf(lock, sizeof lock, " lockwait=%.2f lockhold=%.1f ticks=%u rel=%.1f lockheld=%.1f lockparts=%u", city.waitMs, city.holdMs, city.ticks,
+                          city.releasedMs, city.heldMs, city.heldParts);
         }
         platform::PerfNote("frame %6.1f ms%s |%s draws %u%s rbutton %d%s", interval, interval > 25 ? " SLOW" : "", line.c_str(),
                            total - draws, state, int(rightButton), lock);

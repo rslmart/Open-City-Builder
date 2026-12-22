@@ -160,6 +160,17 @@ int main() {
     CHECK(fake.ticks == before);
     fake.untilMs = 0.0;
     CHECK(TakeCityFrameStats().ticks > 0 && TakeCityFrameStats().ticks == 0);
+    // the frame line's holds: a release in the middle of a frame restarts the hold, the held time adds up both parts
+    {
+        TakeCityFrameStats();
+        const double began = Now();
+        Sleep(20);
+        { CityReleaseWindow window; Sleep(5); }
+        Sleep(5);
+        const CityFrameStats frame = TakeCityFrameStats();
+        CHECK(frame.heldParts == 2 && frame.holdMs >= 5.0 && frame.heldMs >= frame.holdMs + 20.0);
+        CHECK(frame.heldMs + frame.releasedMs + frame.waitMs <= Now() - began + 0.01);
+    }
     // quit after a cut tick: the main thread got the lock back mid-tick, then quits; the worker exits and is joined
     fake.tickMs = 400.0;
     { CityReleaseWindow window; Sleep(10); }

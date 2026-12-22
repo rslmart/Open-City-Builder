@@ -73,6 +73,9 @@ struct CityLockState {
     void (*reacquireHook)() = nullptr;         // run each time the main thread gets the lock back (the texture upload queue)
     // perflog: the main thread's wait, release time and the start of its current hold; the worker's last wait and acquisition
     double mainWaitMs = 0, mainReleasedMs = 0, mainHoldSince = 0, workerWaitMs = 0, workerAcquiredAt = 0;
+    // ... and all its holds since the last frame line: the finished parts' sum and count, the start of the part that runs now
+    double mainHeldMs = 0, mainPartSince = 0;
+    std::uint32_t mainHeldParts = 0;
     std::uint64_t acquisitions = 0;            // a sequence number per acquisition (the turnstile's order)
     std::atomic<std::uint32_t> ticksDone{0};   // worker ticks since the last frame line
 };
@@ -137,9 +140,15 @@ inline void AcquireMain(CityLockState& s) {
     s.wanted.store(true, std::memory_order_relaxed);
     Take(s);
     s.wanted.store(false, std::memory_order_relaxed);
-    s.mainHoldSince = PerfNowMs();
+    s.mainHoldSince = s.mainPartSince = PerfNowMs();
     s.mainWaitMs += s.mainHoldSince - asked;
     if (s.reacquireHook) s.reacquireHook();
+}
+inline double EndMainPart(CityLockState& s) {   // the main thread is about to let the lock go: the time now
+    const double now = PerfNowMs();
+    s.mainHeldMs += now - s.mainPartSince;
+    ++s.mainHeldParts;
+    return now;
 }
 inline void Wake(CityLockState& s) {
     {
@@ -217,7 +226,7 @@ inline void CityStartWorker(SimThreadMode mode, CityWorkerHooks* hooks) {
     s.hooks = hooks;
     s.mainId = std::this_thread::get_id();
     citylock::Take(s);
-    s.mainHoldSince = PerfNowMs();
+    s.mainHoldSince = s.mainPartSince = PerfNowMs();
     s.worker.store(true, std::memory_order_release);
     s.thread = std::thread(citylock::RunWorker);
     s.workerId = s.thread.get_id();
@@ -255,7 +264,7 @@ public:
         open_ = s.worker.load(std::memory_order_acquire) && s.mode == SimThreadMode::Normal && s.nest == 0 && !s.quit &&
                 std::this_thread::get_id() == s.mainId;
         if (!open_) return;
-        released_ = PerfNowMs();
+        released_ = citylock::EndMainPart(s);
         {   // the day wait's baseline, before the worker can run: a day it passes right after the release counts
             std::lock_guard<std::mutex> lock(s.wakeMutex);
             days_ = s.days;
@@ -314,6 +323,7 @@ inline bool CityLockstepTick(std::uint32_t number, bool simulatorRegistered) {
     s.lockstepTick = number;
     const std::uint64_t request = ++s.lockstepAsked;
     citylock::HandClock(s.workerId);
+    citylock::EndMainPart(s);
     citylock::Give(s);
     citylock::Wake(s);
     {
@@ -324,17 +334,24 @@ inline bool CityLockstepTick(std::uint32_t number, bool simulatorRegistered) {
     return true;
 }
 
-// The frame line's fields (main thread): the wait for the lock, the time released, the current hold, the worker's ticks.
+// The frame line's fields (main thread): the wait for the lock, the time released, the current hold, the worker's ticks. heldMs is
+// every hold since the last line, heldParts how many (two in an ordinary frame: up to the release at its swap, and after it).
 struct CityFrameStats {
-    double waitMs = 0, holdMs = 0, releasedMs = 0;
-    std::uint32_t ticks = 0;
+    double waitMs = 0, holdMs = 0, releasedMs = 0, heldMs = 0;
+    std::uint32_t ticks = 0, heldParts = 0;
 };
 inline CityFrameStats TakeCityFrameStats() {
     CityLockState& s = CityLockData();
     CityFrameStats stats;
     stats.waitMs = s.mainWaitMs;
     stats.releasedMs = s.mainReleasedMs;
-    stats.holdMs = PerfNowMs() - s.mainHoldSince;
+    const double now = citylock::EndMainPart(s);   // the lock stays held: its next part starts here
+    stats.holdMs = now - s.mainHoldSince;
+    stats.heldMs = s.mainHeldMs;
+    stats.heldParts = s.mainHeldParts;
+    s.mainPartSince = now;
+    s.mainHeldMs = 0;
+    s.mainHeldParts = 0;
     stats.ticks = s.ticksDone.exchange(0, std::memory_order_relaxed);
     s.mainWaitMs = s.mainReleasedMs = 0;
     return stats;
