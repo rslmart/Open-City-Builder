@@ -1640,8 +1640,8 @@ bool cSC4TrafficSimulator::SplitSearchSlices() const {
 // one search; no search floor, as in the original). Calibration (OCB-D2; the original on the M4 Pro under Rosetta, its searches a
 // day set against the nodes OCB expands for the same stretch of trips): ~6 us a search + ~110 ns a node fits searches of 44 nodes
 // (D1: 290-408 a day), ~180 (city B: 1,711 of 2,031 after 10 days) and ~14,300 (city A's failing freight trips: 2 a day). A fit, not
-// a measured constant: the original's cost varies with the machine. The likely source of the fixed part is TripNodeHashMap::Clear
-// (0x1000d169c), which zeroes every 192 KB node block it ever allocated before each search.
+// a measured constant: the original's cost varies with the machine. Part of the fixed cost may be TripNodeHashMap::Clear (0x1000d169c),
+// which zeroes every 192 KB node block kept from earlier searches (so it can grow after a large one; not measured).
 // A term growing with the search (its hash chains: a fixed 3,079 buckets) hardly improved the fit. A split slice
 // (SplitSearchSlices) carries the work left to the next call. The quota floor is DoDailySimulation's.
 std::uint64_t cSC4TrafficSimulator::SearchNodes() const {
