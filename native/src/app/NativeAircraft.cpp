@@ -279,7 +279,7 @@ public:
     }
     const float* FindPlayerDriveParameters(IAutomatonGroupTemplate* group) override {
         cSC4OccupantGroupTemplate* t = OccupantGroupTemplateOf(group);
-        return t && t->playerDriveParams ? reinterpret_cast<const float*>(t->playerDriveParams->w.data()) : nullptr;
+        return t && t->playerDriveParams ? t->playerDriveParams->w.data() : nullptr;
     }
     IAirplaneEffect* CreateEffect(const cRZString& name) override {
         cSC4VisualEffect* effect = CreateNamedEffect(name.ToChar());

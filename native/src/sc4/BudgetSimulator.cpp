@@ -254,9 +254,7 @@ void cSC4BudgetSimulator::KeepMinimumFunds() {
 bool cSC4BudgetSimulator::DepositFunds(std::int64_t value) {
     if (value <= 0) return value < 0 ? WithdrawFunds(-value) : true;
     const std::int64_t current = funds_;
-    std::int64_t result = INT64_MAX;
-    if (value < INT64_MAX - current) result = current + value;          // saturates for positive balances
-    if (current < 0) result = current + value;
+    const std::int64_t result = current < 0 || value < INT64_MAX - current ? current + value : INT64_MAX;   // saturates
     funds_ = monthStartFunds_ = result;
     PostFundsChangedMessage();
     return true;

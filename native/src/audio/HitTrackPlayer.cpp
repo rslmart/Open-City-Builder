@@ -865,7 +865,7 @@ bool cHitTrackPlayer::DoCommand() {
             pc_ = hm ? hm->TrackDataEntryPoint(static_cast<std::uint32_t>(key)) : nullptr;
             break;
         }
-        case 0x0d: jump(*reinterpret_cast<const std::int32_t*>(pc_)); break;  // jump
+        case 0x0d: jump(imm32()); break;  // jump
         case 0x08:  // return; with an empty stack it behaves like "end"
             if (!callStack_.empty()) {
                 pc_ = callStack_.back();

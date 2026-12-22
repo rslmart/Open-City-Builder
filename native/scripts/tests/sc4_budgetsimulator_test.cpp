@@ -48,6 +48,8 @@ int main() {
     CHECK(sim->WithdrawFunds(-50) && sim->GetTotalFunds() == 1050);        // negative withdrawal deposits
     sim->SetTotalFunds(INT64_MAX - 10);
     CHECK(sim->DepositFunds(100) && sim->GetTotalFunds() == INT64_MAX);    // saturates
+    sim->SetTotalFunds(-500);
+    CHECK(sim->DepositFunds(200) && sim->GetTotalFunds() == -300);         // a deposit while in debt
     sim->SetTotalFunds(1000);
 
     // taxes through the land value curve (0..255 -> 0..10)
