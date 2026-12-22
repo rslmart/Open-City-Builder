@@ -1933,7 +1933,10 @@ void cSC43DRender::RebuildQuadGrid(int oldZoom, int oldRotation, int newZoom, in
 void cSC43DRender::ReplaceQuadGrid(int newRotation) {
     if (!quadGrid_) return;
     int count = quadGrid_->ElementCount();
-    if (count <= 0) return;
+    if (count <= 0) {
+        gridTilted_ = moderncamera::Tilted();   // port: nothing in it to keep an order for; what comes in next is placed at this pitch
+        return;
+    }
     std::vector<SC4GridElement*> elements(static_cast<std::size_t>(count));
     quadGrid_->GetAllElements(elements.data(), count);
     // Port (built-in mod "moderncamera"): a grid lists its elements by their first quadrant, and elements that share it in

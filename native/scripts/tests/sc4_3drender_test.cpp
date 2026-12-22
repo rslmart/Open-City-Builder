@@ -1947,6 +1947,87 @@ int main() {
         control->Release();
     }
 
+    // ---- Modern Camera: a grid that was empty when the tilt began or ended still gives the never-on order --------------
+    // An empty grid's rebuild returned before it noted the pitch: models put in after a tilt of an empty city kept the
+    // tilted order once the mod was off, and models put in after a tilted grid was emptied were sorted at the next turn.
+    {
+        cSC43DRender::StaticSetGDriver(&driver);
+        enum Mode { kNever, kEmptyAtTiltStart, kEmptyAtTiltEnd };
+        const auto run = [&](Mode mode) {   // the models' order in the grid, before and after a turn of the view
+            FakeHost host;
+            host.citySize = 4096.0f;
+            SetRender3DHost(&host);
+            auto* render = new cSC43DRender();
+            render->AddRef();
+            render->SetViewportSize(640, 480);
+            CHECK(render->Init());
+            auto* camera = new s3d::cS3DCamera();
+            auto* control = new sc4::cSC4CameraControl();
+            control->AddRef();
+            control->Init(cS3DVector3{2048.0f, 0.0f, 2048.0f}, camera);
+            control->SetViewportSize(640, 480);
+            control->SetCitySize(4096.0f, 4096.0f);
+            render->SetCamera(camera);
+            render->SetCameraControl(control);
+            const auto redraw = [&] {
+                control->UpdateCameraPosition(sc4::kCameraUpdateCitySize);
+                render->SetCameraControl(nullptr);
+                render->SetCameraControl(control);
+                render->Draw();
+            };
+            std::vector<FakeModel> models(64);
+            for (std::size_t i = 0; i < models.size(); ++i) {
+                const std::size_t place = i * 37 % 64;   // an 8 x 8 block, 10 m apart, put in out of order
+                models[i].worldBox.min[0] = 2000.0f + 10.0f * static_cast<float>(place % 8);
+                models[i].worldBox.min[1] = 0.0f;
+                models[i].worldBox.min[2] = 2000.0f + 10.0f * static_cast<float>(place / 8);
+                for (int a = 0; a < 3; ++a) models[i].worldBox.max[a] = models[i].worldBox.min[a] + 4.0f;
+            }
+            const auto insertAll = [&] { for (FakeModel& m : models) CHECK(render->InsertModel(&m)); };
+            render->Draw();
+            if (mode != kNever) {
+                FakeModel first;
+                first.worldBox = models[0].worldBox;
+                if (mode == kEmptyAtTiltEnd) CHECK(render->InsertModel(&first));
+                setenv("SC4_CAMPITCH", "1.483", 1);
+                sc4::moderncamera::SetOn(true);
+                redraw();
+                if (mode == kEmptyAtTiltEnd) CHECK(render->RemoveModel(&first));
+                else insertAll();
+                CHECK(render->QuadGrid()->ElementCount() == (mode == kEmptyAtTiltEnd ? 0 : 64));
+                sc4::moderncamera::SetOn(false);
+                unsetenv("SC4_CAMPITCH");
+                redraw();
+                CHECK(sc4::moderncamera::PitchGeneration() == 0);
+            }
+            if (mode != kEmptyAtTiltStart) insertAll();
+            std::vector<int> order;
+            const auto note = [&] {
+                SC4GridElement* all[64] = {};
+                int count = 64;
+                render->QuadGrid()->GetAllElements(all, count);
+                CHECK(count == 64);
+                for (int i = 0; i < count; ++i)
+                    order.push_back(static_cast<int>(static_cast<FakeModel*>(static_cast<SC43DGridElement*>(all[i])->model) - models.data()));
+            };
+            note();
+            const int zoom = render->GetViewUtilities()->Zoom(), rotation = render->GetViewUtilities()->Rotation();
+            control->SetZoomAndRotation(zoom, (rotation + 1) & 3);
+            control->UpdateCameraPosition(sc4::kCameraUpdateCitySize);
+            render->SetCameraControl(nullptr);
+            render->SetCameraControl(control);
+            render->DoViewRotationChange2(zoom, rotation, zoom, (rotation + 1) & 3);
+            note();
+            CHECK(render->Release() == 0);
+            control->Shutdown();
+            control->Release();
+            return order;
+        };
+        const std::vector<int> never = run(kNever);
+        CHECK(run(kEmptyAtTiltStart) == never);
+        CHECK(run(kEmptyAtTiltEnd) == never);
+    }
+
     // ---- Modern Camera: a status icon keeps its classic shape when tilted, and its classic rotation when the mod goes off ----
     {
         cSC43DRender::StaticSetGDriver(&driver);
