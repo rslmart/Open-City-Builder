@@ -28,6 +28,7 @@
 #include "app/NativeLotConstruction.h"
 #include "app/NativeLotSerial.h"
 #include "app/NativeZoneOverlay.h"
+#include "platform/SimClock.h"
 #include "platform/Unwired.h"
 #include "rz/cRZMessage2Standard.h"
 #include "rz/cRZRandom.h"
@@ -378,7 +379,7 @@ struct ZoneDeveloperHost final : IZoneDeveloperHost {
     }
     void UnregisterCheatCode(std::uint32_t id) override { native::UnregisterGameCheat(id); }
     std::uint32_t RandomBelow(std::uint32_t range) override {
-        static cRZRandom random(0x5c4u);
+        static cRZRandom random(platform::LaunchSeed(0x8c09c68au));   // 0x100134b62
         return range ? random.RandomUint32Uniform(range) : 0;
     }
     void GameDelay(int milliseconds, bool timed) override { SC4GameDelay(milliseconds, timed); }
@@ -430,7 +431,7 @@ struct LotHost final : ILotHost {
     std::uint8_t LandValueAt(int x, int z) override {
         return NativeLandValueAt(x, z);
     }
-    std::uint32_t RandomPercent() override { static cRZRandom random(0x107u); return random.RandomUint32Uniform(100); }
+    std::uint32_t RandomPercent() override { static cRZRandom random(platform::LaunchSeed(0x0c09c461u)); return random.RandomUint32Uniform(100); }   // 0x100184bed
     cISC4LotConfigurationRef* LotConfigurationById(std::uint32_t id) override { return NativeLotConfigurationRef(id); }
     // The state change (0xe8bda2e7) and the condition change (0xe99b3d4d) go to SL::spMS2's subscribers (the lot developer turns a
     // built lot's base texture, the growth developers add the lot's capacity to their maps; data1/2 old/new value, data3 building

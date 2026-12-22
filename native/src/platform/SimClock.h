@@ -91,4 +91,7 @@ inline std::time_t CalendarNow() {
     return static_cast<std::time_t>(1'000'000'000ull + clock.ns.load(std::memory_order_relaxed) / 1'000'000'000ull);
 }
 
+// The seed of a generator the original seeds once at launch: the calendar time XOR a constant of its own. Fixed-step: always the same.
+inline std::uint32_t LaunchSeed(std::uint32_t constant) { return static_cast<std::uint32_t>(CalendarNow()) ^ constant; }
+
 }  // namespace platform

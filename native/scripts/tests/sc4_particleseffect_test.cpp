@@ -1226,7 +1226,14 @@ void TestGlobalParamsAndTarget() {
 
 }  // namespace
 
+// The shared generator starts from the clock, not from the bare constant the original XORs it with (runs first: later tests seed it).
+void TestLaunchSeed() {
+    cRZRandom constantSeed(0xec09c261u);
+    CHECK(sc4::cSC4ParticlesEffect::Random().RandomUint32Uniform() != constantSeed.RandomUint32Uniform());
+}
+
 int main() {
+    TestLaunchSeed();
     TestLayoutAndConstruction();
     TestDescriptionLifecycle();
     TestInitAndShutdown();

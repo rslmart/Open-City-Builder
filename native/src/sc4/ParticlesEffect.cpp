@@ -3,6 +3,7 @@
 #pragma STDC FP_CONTRACT OFF
 
 #include "sc4/ParticlesEffect.h"
+#include "platform/SimClock.h"
 #include "platform/Unwired.h"
 
 #include <algorithm>
@@ -27,7 +28,7 @@ void (*g_descriptionRelease)(cSC4ParticlesDescription*) = nullptr;
 
 // The effect's shared generator (the original's static cSC4ParticlesEffect::mRandom, seeded from the clock at start-up:
 // 0x1005fa31a..0x1005fa423). Kept in one place so a test can seed it.
-cRZRandom g_random(0xec09c261u);
+cRZRandom g_random(platform::LaunchSeed(0xec09c261u));
 
 // The Hermite basis matrix the original builds at start-up (kHermite, 0x100b8dac8, from kHermiteArray44 at 0x100b10500,
 // transposed into place). Rows: h00, h01, h10, h11; columns: t^3, t^2, t, 1.

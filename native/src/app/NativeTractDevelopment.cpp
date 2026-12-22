@@ -21,6 +21,7 @@
 #include "app/NativePlumbing.h"
 #include "app/NativePower.h"
 #include "app/NativeTraffic.h"
+#include "platform/SimClock.h"
 #include "platform/Unwired.h"
 #include "app/NativeZoneDeveloperHost.h"
 #include "gz/cGZPersistResourceManager.h"
@@ -361,7 +362,7 @@ struct TractHost final : ITractDeveloperHost {
         auto* simulator = Com<cSC4Simulator>(sc4::CityComponent::Simulator, kGZCLSID_cSC4Simulator);
         return simulator ? static_cast<std::int32_t>(simulator->GetSimDateNumber()) : 0;
     }
-    std::uint32_t RandomBelow(std::uint32_t range) override { static cRZRandom random(0x7a3cu); return range ? random.RandomUint32Uniform(range) : 0; }
+    std::uint32_t RandomBelow(std::uint32_t range) override { static cRZRandom random(platform::LaunchSeed(0x4c09c113u)); return range ? random.RandomUint32Uniform(range) : 0; }   // 0x10013eaa8
     void ForEachCellInTract(int tractX, int tractZ, int shift, const std::function<void(int, int)>& fn) override {
         for (int x = tractX << shift; x < ((tractX + 1) << shift); ++x)
             for (int z = tractZ << shift; z < ((tractZ + 1) << shift); ++z) fn(x, z);

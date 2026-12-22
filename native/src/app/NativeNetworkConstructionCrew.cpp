@@ -13,6 +13,7 @@
 #include "app/NativeEffects.h"
 #include "app/NativeMods.h"
 #include "gz/StreamOps.h"
+#include "platform/SimClock.h"
 #include "rz/cRZMessage2Standard.h"
 #include "rz/cRZRandomSuper.h"
 #include "sc4/AnimationTickManager.h"
@@ -221,7 +222,7 @@ public:
     }
     cRZRandomSuper* Random() override { return &random_; }   // the original draws from ::_sRandom
 private:
-    cRZRandomSuper random_{0x3c1du};
+    cRZRandomSuper random_{platform::LaunchSeed(0x6c09c07bu)};   // 0x1001ef21f
 } g_crewHost;
 
 }  // namespace

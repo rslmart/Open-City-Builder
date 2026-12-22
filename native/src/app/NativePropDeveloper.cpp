@@ -17,6 +17,7 @@
 #include "app/NativePower.h"
 #include "app/NativeZoneDeveloperHost.h"
 #include "rz/cRZMessage2Standard.h"
+#include "platform/SimClock.h"
 #include "rz/cRZRandom.h"
 #include "sc4/CommonIIDs.h"
 #include "sc4/DBSegment.h"
@@ -285,7 +286,7 @@ public:
     }
     IWealthHost* WealthRequesterHost() override { return &g_wealth; }
     std::uint32_t TimeReferenceJulianDay() override { return kPropTimeReferenceJulianDay; }
-    cRZRandom* RequesterRandom() override { static cRZRandom random(0x89c4u); return &random; }
+    cRZRandom* RequesterRandom() override { static cRZRandom random(platform::LaunchSeed(0x4c09c51fu)); return &random; }   // 0x10012787d
 
 private:
     static cIGZUnknown* ComponentOf(IPropDeveloperService* service) {
