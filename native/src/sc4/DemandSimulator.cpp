@@ -1125,6 +1125,7 @@ void cSC4DemandSimulator::ExportDemand() {
         if (!developer) continue;
         const std::uint32_t developerType = developer->GetDeveloperType();
         const std::int32_t lastBuild = h->DayOfLastSuccessfulBuild(developerType);
+        if (today <= static_cast<std::uint32_t>(lastBuild)) continue;   // a last build after today (@ 0x1002292bc)
         const std::uint32_t elapsed = today - static_cast<std::uint32_t>(lastBuild);
         if (elapsed < 0x42u) continue;
         cSC4Demand* source = developer->GetSourceDemand();
