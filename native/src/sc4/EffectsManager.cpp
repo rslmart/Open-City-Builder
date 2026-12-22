@@ -1404,7 +1404,8 @@ void cSC4EffectsManager::UpdateSnowline() {
 
 // @ 0x1005de054: when the effect resource changed, re-open the collection (the parse goes through the host), force a
 // description update on every active effect, then take the weather wind into the global parameters and, on December
-// 19th, turn the snowline on.
+// 25th by the computer's calendar (0x1005de120: cmp eax, 0x19), turn the snowline on. Nothing turns it off when the day has
+// passed (SetSnowlineState's other caller is the snow cheat).
 void cSC4EffectsManager::DoEffectsTick() {
     static int traced = 0;
     if (traced < 3 && std::getenv("SC4_FXDEBUG")) std::fprintf(stderr, "effects: tick %d\n", ++traced);
@@ -1425,7 +1426,7 @@ void cSC4EffectsManager::DoEffectsTick() {
         globalParams_.velocity.y = 0.0f;
         globalParams_.velocity.z = windZ;
         cRZDate today;
-        if (today.Month() == 12 && today.DayOfMonth() == 19) SetSnowlineState(true);
+        if (today.Month() == 12 && today.DayOfMonth() == 25) SetSnowlineState(true);
     }
 }
 
