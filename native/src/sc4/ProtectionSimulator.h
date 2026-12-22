@@ -18,6 +18,8 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <list>
 #include <memory>
 #include <vector>
@@ -146,6 +148,26 @@ public:
     static void DropFileReference(cRetainedReferences& references, IProtectionStation* building) {
         cIGZUnknown* object = building->Object();
         if (object) std::erase_if(references, [object](const cRetainedReference& reference) { return reference.get() == object; });
+    }
+    // Port repair, once after a load: earlier builds saved lists that still named a demolished building or missed one built after
+    // the load before. `placed` is every building of the occupant manager (`view`: as the subclass's station); what is listed and
+    // placed stays as it is, in order.
+    template <class T, class View, class Insert, class Remove>
+    static void RepairFileList(const char* name, const std::list<T*>& live, const std::vector<void*>& placed, View view, Insert insert, Remove remove) {
+        using Station = decltype(view(nullptr));
+        std::vector<Station> buildings;
+        for (void* occupant : placed) buildings.push_back(view(occupant));
+        const std::list<T*> saved = live;
+        for (T* building : saved) {
+            if (std::find(buildings.begin(), buildings.end(), building) != buildings.end()) continue;
+            const cRZAutoRefCount<cIGZUnknown> held(building->Object());   // the file's reference may be the last one
+            remove(static_cast<Station>(building));
+        }
+        const std::size_t kept = live.size();
+        for (Station building : buildings)   // a building with 0x029244db is not listed when it is built either (DoMessage)
+            if (std::find(live.begin(), live.end(), building) == live.end() && !building->PropertyHolder()->HasProperty(0x029244db)) insert(building);
+        if (std::getenv("SC4_DEBUG"))
+            std::fprintf(stderr, "%s after the load: %zu kept, %zu dropped, %zu added\n", name, kept, saved.size() - kept, live.size() - kept);
     }
     // @ 0x1000aadce: replaces `out` with a copy of `source` (the original also takes a reference on each entry; the
     // port's occupants are borrowed) and returns the number copied.

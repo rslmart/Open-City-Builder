@@ -103,6 +103,8 @@ public:
     virtual void RegisterDispatchSource(bool add) { (void)add; }
     virtual const cISCPropertyHolder* SimulatorExemplar() { return nullptr; }   // {0x6534284a, 0xe7e2c2db, 0x28dfcf89}
     virtual IPoliceOccupant* PoliceOccupant(void*) { return nullptr; }
+    // Every building in the city's occupant manager (as PoliceOccupant / FireOccupant take them); false without a manager.
+    virtual bool PlacedBuildings(std::vector<void*>& occupants) { (void)occupants; return false; }
     // The crime message's lot (its IGZUnknown, QI 0xe818fced) and the lot's cell (lot vslot 0x54): false without a lot.
     virtual bool MessageLotCell(cIGZUnknown* lot, int& x, int& z) { (void)lot; x = 0; z = 0; return false; }
     // SL::spCity vslot 0x184 (i386): the centre of a cell in metres.
@@ -261,6 +263,8 @@ private:
     bool IsZonedAt(int x, int z) override { return host_->IsZonedAt(x, z); }
     void RegisterStationProperty(IProtectionStation* station, bool add) override;
     void GetDispatchEffect(const ProtectionDispatchInfo& info, ProtectionEffect& effect) override;
+
+    void RepairFileLists();
 
     IPoliceHost* host_;
     cRZRandom random_{0xffffffff};

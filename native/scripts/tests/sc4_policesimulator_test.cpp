@@ -2,11 +2,13 @@
 #include <cstdio>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <unistd.h>
 
 #include "gz/cIGZIStream.h"
 #include "gz/cIGZOStream.h"
+#include "rz/cRZMessage2Standard.h"
 #include "sc4/AircraftDispatchSource.h"
 #include "sc4/DBSegment.h"
 #include "sc4/PoliceSimulator.h"
@@ -61,6 +63,8 @@ struct JailObject final : cIGZSerializable {
 struct JailFactory final : ISerializableFactory {
     cIGZSerializable* CreateSerializable(std::uint32_t classId) override {
         cIGZSerializable* out = classId == 0x7e570003 ? new JailObject() : nullptr;
+        if (classId == 0x49b9e602) out = static_cast<cIGZSerializable*>(new cSC4SimGrid<std::uint8_t>());
+        if (classId == 0x49b9e605) out = static_cast<cIGZSerializable*>(new cSC4SimGrid<std::int16_t>());
         if (out) out->AddRef();
         return out;
     }
@@ -87,7 +91,12 @@ struct Host : IPoliceHost {
     void EnsureDepartment(std::uint32_t id, std::uint32_t name, float maxFunding) override { departments.push_back({id, name, maxFunding}); }
     void SetStrikerGroup(IPoliceOccupant*, bool add) override { (add ? strikerAdds : strikerRemoves)++; }
     void SetJailbreakGroup(IPoliceOccupant*, bool add) override { (add ? jailbreakAdds : jailbreakRemoves)++; }
-    void RegisterFundedStation(IPoliceOccupant*, std::uint32_t, bool) override {}
+    std::multiset<std::pair<IPoliceOccupant*, std::uint32_t>> budget;   // each registration, as the department counts its cost
+    void RegisterFundedStation(IPoliceOccupant* o, std::uint32_t purpose, bool add) override {
+        if (add) budget.insert({o, purpose}); else budget.erase({o, purpose});
+    }
+    std::vector<void*> placed;                          // the occupant manager's buildings
+    bool PlacedBuildings(std::vector<void*>& out) override { out = placed; return true; }
     int AvailableDispatchCount(std::uint32_t) override { return 5; }
     std::vector<std::uint32_t> ActiveDispatches(std::uint32_t) override { return {}; }
     bool GetDispatch(std::uint32_t, ProtectionDispatchInfo&) override { return false; }
@@ -304,6 +313,48 @@ int main() {
         cSC4PoliceSimulator fifth(&h5);
         Load(fifth, path);
         CHECK(fifth.GetJailCount() == 1 && Marker(fifth.Jails().front()) == 2);
+        // A save of an earlier build: the demolished jail and station 1 is still listed, the standing 3 is not. When the city is
+        // initialized the lists follow the occupant manager, 2 keeps its place and its budget entry is not made again.
+        Host h6, h7;
+        cSC4PoliceSimulator sixth(&h6), seventh(&h7);
+        const auto alsoStation = [](IPoliceOccupant* o) {
+            cSCPropertyHelp::SetPropertyValue(o->PropertyHolder(), kPoliceStationEffectPeak, std::int32_t(100));
+            cSCPropertyHelp::SetPropertyValue(o->PropertyHolder(), kPoliceStationRadius, 64.0f);
+        };
+        IPoliceOccupant* ghost = newJail(h6, 1);
+        IPoliceOccupant* standing = newJail(h6, 2);
+        sixth.Protection().CreateGrids(16, 16);
+        for (IPoliceOccupant* o : {ghost, standing}) { alsoStation(o); sixth.DoOccupantInserted(o); }
+        CHECK(h6.budget.size() == 4);
+        Save(sixth, path);
+        Load(seventh, path);
+        seventh.Protection().CreateGrids(16, 16);
+        IPoliceOccupant* missing = newJail(h7, 3);
+        alsoStation(missing);
+        CHECK(seventh.GetJailCount() == 2 && seventh.GetPoliceStationCount() == 2);
+        if (seventh.GetJailCount() == 2) {
+            IPoliceOccupant* kept = seventh.Jails().back();
+            alsoStation(kept);
+            h7.budget.insert({seventh.Jails().front(), kPoliceJailFundingProperty});   // the budget's own record still has the ghost
+            h7.placed = {missing->Object(), kept->Object()};
+            cRZMessage2Standard initialized;
+            initialized.AddRef();
+            initialized.SetType(0x26d31ec1);
+            const int live = JailObject::live;
+            for (int pass = 0; pass < 2; ++pass) {      // the second one finds nothing to do
+                seventh.DoMessage(&initialized);
+                CHECK((seventh.Jails() == std::list<IPoliceOccupant*>{kept, missing}));
+                CHECK((seventh.Protection().Stations() == std::list<IProtectionStation*>{kept, missing}));
+                CHECK(seventh.GetJailCapacity() == 200 && JailObject::live == live - 1);
+                CHECK((h7.budget == decltype(h7.budget){{missing, kPoliceStationFundingProperty}, {missing, kPoliceJailFundingProperty}}));
+            }
+            Save(seventh, path);
+            Host h8;
+            cSC4PoliceSimulator eighth(&h8);
+            Load(eighth, path);
+            CHECK(eighth.GetJailCount() == 2 && eighth.GetPoliceStationCount() == 2 && Marker(eighth.Jails().front()) == 2 && Marker(eighth.Jails().back()) == 3);
+        }
+        for (IPoliceOccupant* o : {ghost, standing, missing}) o->Object()->Release();
         unlink(path.c_str());
         SetSerializableFactory(nullptr);
         one->Object()->Release();

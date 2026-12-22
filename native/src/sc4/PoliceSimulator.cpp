@@ -52,9 +52,10 @@ std::uint32_t cSC4PoliceSimulator::Release() {
 }
 
 namespace {
-// cSC4ProtectionSimulator::ProtectionInit's notifications, plus the police simulator's own 0x0a159d95.
+// cSC4ProtectionSimulator::ProtectionInit's notifications, plus the police simulator's own 0x0a159d95 and
+// the port's 0x26d31ec1 (RepairFileLists).
 constexpr std::uint32_t kPoliceNotifications[] = {0x99ef1142, 0x99ef1143, 0xc8dac052, 0x08dac3e7, 0xe94671eb,
-                                                  0x894671f6, 0xe94671ec, 0xe94671ed, 0xc53d10aa, 0x0a159d95};
+                                                  0x894671f6, 0xe94671ec, 0xe94671ed, 0xc53d10aa, 0x0a159d95, 0x26d31ec1};
 constexpr std::uint32_t kPoliceTuningInstance = 0x28dfcf89;
 }  // namespace
 
@@ -128,6 +129,7 @@ bool cSC4PoliceSimulator::DoMessage(cIGZMessage2* message) {
     case 0x0a159d95:   // a crime happened (the crime simulator's event; the message's object is the lot)
         DoCrimeEvent(standard->GetIGZUnknown());
         break;
+    case 0x26d31ec1: RepairFileLists(); break;   // the city is initialized
     default: break;
     }
     return true;
@@ -664,6 +666,29 @@ void cSC4PoliceSimulator::DoOccupantRemoved(IPoliceOccupant* occupant) {
     }
     protection_.DoOccupantRemoved(occupant);
     if (IsPoliceStation(occupant)) host_->PostMessage(kPoliceMessageStationsChanged, nullptr);
+}
+
+// The loaded city is initialized: its lists against the occupant manager's buildings (cSC4ProtectionSimulator::RepairFileList).
+void cSC4PoliceSimulator::RepairFileLists() {
+    std::vector<void*> placed;
+    if (!host_->PlacedBuildings(placed)) return;
+    const auto view = [this](void* occupant) { return host_->PoliceOccupant(occupant); };
+    cSC4ProtectionSimulator::RepairFileList("police stations", protection_.Stations(), placed, view,
+        [this](IPoliceOccupant* o) { protection_.DoOccupantInserted(o); }, [this](IPoliceOccupant* o) { protection_.DoOccupantRemoved(o); });
+    cSC4ProtectionSimulator::RepairFileList("funded jails", fundedJails_, placed, view, [this](IPoliceOccupant* o) {
+        float fraction = 0.0f;
+        if (!IsJail(o) || !host_->FundingFraction(o, kPoliceJailFundingProperty, fraction)) return;
+        fundedJails_.push_back(o);
+        host_->RegisterFundedStation(o, kPoliceJailFundingProperty, true);
+    }, [this](IPoliceOccupant* o) {
+        fundedJails_.remove(o);
+        cSC4ProtectionSimulator::DropFileReference(fileFundedJails_, o);
+        host_->RegisterFundedStation(o, kPoliceJailFundingProperty, false);
+    });
+    cSC4ProtectionSimulator::RepairFileList("jails", jails_, placed, view, [this](IPoliceOccupant* o) {
+        if (IsJail(o)) jails_.push_back(o); else return;
+        RecalculateCriminalStatistics();
+    }, [this](IPoliceOccupant* o) { DoOccupantRemoved(o); });
 }
 
 void cSC4PoliceSimulator::DoOccupantChanged(IPoliceOccupant* occupant) {

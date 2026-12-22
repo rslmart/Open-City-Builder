@@ -39,6 +39,7 @@
 #include "sc4/ZoneDeveloper.h"
 #include "sc4/BudgetSimulator.h"
 #include "sc4/Occupant.h"
+#include "sc4/OccupantManager.h"
 #include "sc4/Ordinance.h"
 #include "sc4/PollutionSimulator.h"
 #include "sc4/TrafficSimulator.h"
@@ -471,8 +472,16 @@ void RegisterProtectionFunding(cISCPropertyHolder* holder, std::uint32_t purpose
     if (!budget || !holder || !budget->GetBudgetItemForPurpose(holder, purpose, item)) return;
     cSC4DepartmentBudget* department = budget->GetDepartmentBudget(static_cast<std::uint32_t>(item.departmentId));
     if (!department) return;
+    if (add && department->IsLocallyFundedObjectInDepartment(holder, purpose)) return;   // a loaded budget has it: adding counts the cost again
     if (add) department->AddLocallyFundedObject(holder, purpose);
     else department->RemoveLocallyFundedObject(holder, purpose);
+}
+
+// The buildings the occupant manager holds, for the repair of a loaded city's station and jail lists.
+bool PlacedBuildings(std::vector<void*>& occupants) {
+    auto* manager = Component<cSC4OccupantManager>(CityComponent::OccupantManager, kGZCLSID_cSC4OccupantManager);
+    const auto collect = [](cISC4Occupant* occupant, void* out) { static_cast<std::vector<void*>*>(out)->push_back(occupant); return true; };
+    return manager && manager->IterateOccupants(collect, &occupants, nullptr, nullptr, kProtectionBuildingOccupantType);
 }
 
 // The protection simulators' Init: a department the city has no record of (a new city) is created in budget group 0x4a357b40,
@@ -585,6 +594,7 @@ public:
     void AddNotification(cIGZMessageTarget2* target, std::uint32_t message) override { if (SL::spMS2) SL::spMS2->AddNotification(target, message); }
     void RemoveNotification(cIGZMessageTarget2* target, std::uint32_t message) override { if (SL::spMS2) SL::spMS2->RemoveNotification(target, message); }
     const cISCPropertyHolder* SimulatorExemplar() override { return native::SimulatorExemplar(0x68f5524a); }
+    bool PlacedBuildings(std::vector<void*>& occupants) override { return native::PlacedBuildings(occupants); }
     IFireOccupant* FireOccupant(void* raw) override {
         auto* occupant = static_cast<cISC4Occupant*>(raw);
         if (!occupant) return nullptr;
@@ -672,6 +682,7 @@ public:
     void AddNotification(cIGZMessageTarget2* target, std::uint32_t message) override { if (SL::spMS2) SL::spMS2->AddNotification(target, message); }
     void RemoveNotification(cIGZMessageTarget2* target, std::uint32_t message) override { if (SL::spMS2) SL::spMS2->RemoveNotification(target, message); }
     const cISCPropertyHolder* SimulatorExemplar() override { return native::SimulatorExemplar(0x28dfcf89); }
+    bool PlacedBuildings(std::vector<void*>& occupants) override { return native::PlacedBuildings(occupants); }
     IPoliceOccupant* PoliceOccupant(void* raw) override {
         auto* occupant = static_cast<cISC4Occupant*>(raw);
         if (!occupant) return nullptr;
