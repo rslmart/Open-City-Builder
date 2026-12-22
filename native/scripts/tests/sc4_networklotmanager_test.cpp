@@ -1626,6 +1626,22 @@ int main() {
             {299, 399}, {300, 399}, {301, 399}, {302, 399}, {299, 400}, {302, 400},
             {299, 401}, {302, 401}, {299, 402}, {300, 402}, {301, 402}, {302, 402}}));
         CHECK((changedCells(510, 0) == std::set<std::pair<int, int>>{{509, 0}, {509, 1}, {509, 2}, {510, 2}, {511, 2}}));
+        {   // ClearLot: SetState(1) posts a copy of the lot with its old wealth, SetBuildingType(0) then empties the lot, and
+            // the message is delivered after that. The street next to the lot must take the lot's wealth now, not the copy's.
+            FakeOccupantObject place;
+            FakeNetworkOccupant* street = local.AddOccupant(99, 100, &place);
+            street->underTexture = kNetworkLotUnderTextureId[3];
+            FakeLot* copy = local.AddLot(100, 100);
+            FakeLot* cleared = local.AddLot(100, 100);   // the city's lot on that cell from here on
+            for (FakeLot* lot : {copy, cleared}) std::fill(lot->rect, lot->rect + 4, 100);
+            copy->wealth = 3;
+            cleared->wealth = 0;
+            auto* posted = NewMessage(0xe8bda2e7);
+            posted->SetIGZUnknown(copy);
+            CHECK(fifteen->DoMessage(posted));
+            posted->Release();
+            CHECK(street->underTexture == kNetworkLotUnderTextureId[0]);
+        }
         local.cellsX = oldCellsX;
         local.cellsZ = oldCellsZ;
         gWideCells = oldWide;
