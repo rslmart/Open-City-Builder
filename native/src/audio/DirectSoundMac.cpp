@@ -501,7 +501,9 @@ void AudioBufferCallback(IDirectSoundBuffer_Mac* b, void* queue, AudioQueueBuffe
         }
         audioBuffer->size = static_cast<std::uint32_t>(count);
         if (!b->stopped_) {
-            std::memcpy(audioBuffer->data, b->data_ + b->playPosition_.load(std::memory_order_relaxed), count);
+            // No lock against the mixer's writes, like the original (0x100477c9c). The mixer writes behind the published
+            // position (SNDDX_serve, latency 0); it can meet this copy only if it falls far enough behind the queue.
+            std::memcpy(audioBuffer->data, b->data_ + position, count);
             if (g_queueApi) g_queueApi->Enqueue(queue, audioBuffer);
             return;
         }
