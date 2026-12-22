@@ -20,6 +20,7 @@
 #include <map>
 #include <utility>
 
+#include "platform/RandomSeed.h"
 #include "rz/cRZRandom.h"
 
 #include "app/NativeCity.h"
@@ -441,7 +442,7 @@ public:
     }
     IBuildingPlacementServices* PlacementServices() override { return &g_placement; }
     ITractDeveloperRef* TractDeveloper() override { return &g_tract; }
-    std::uint32_t RandomBelow(std::uint32_t range) override { static cRZRandom random(0x5eedu); return range ? random.RandomUint32Uniform(range) : 0; }
+    std::uint32_t RandomBelow(std::uint32_t range) override { static cRZRandom random(platform::LaunchSeed(0x0c09c0b8u, 0x5eedu)); return range ? random.RandomUint32Uniform(range) : 0; }   // 0x100155fee
     std::uint64_t BeginGrowSlice() override { return NowMicros() + 3000; }      // cSC4DynamicLimitTimer: 3 ms
     bool GrowSliceExpired(std::uint64_t slice) override { return NowMicros() >= slice; }
     cSC4SimGrid<std::uint8_t>* CreateByteGrid() override {

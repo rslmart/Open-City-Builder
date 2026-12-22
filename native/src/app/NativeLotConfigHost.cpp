@@ -16,6 +16,7 @@
 #include "app/NativeCity.h"
 #include "app/NativeFlora.h"
 #include "gz/cGZPersistResourceManager.h"
+#include "platform/RandomSeed.h"
 #include "sc4/App.h"
 #include "gz/cIGZPersistResourceKeyList.h"
 #include "sc4/BuildingOccupant.h"
@@ -76,7 +77,7 @@ cSC4PropManager* Props() {
 }
 
 std::uint32_t NewId() {
-    static std::mt19937 random(0x10c0);
+    static std::mt19937 random(platform::LaunchSeed(0, 0x10c0));   // cGZCOM::CreateGuid (0x10003c23c) makes ids from the clock
     return random() | 1u;
 }
 

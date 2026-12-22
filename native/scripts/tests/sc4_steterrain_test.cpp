@@ -29,6 +29,7 @@
 #include "gz/cIGZMessage2.h"
 #include "gz/cIGZPersistDBSegment.h"
 #include "rz/cRZMessage2Standard.h"
+#include "rz/cRZRandom.h"
 #include "rz/cRZVariant.h"
 #include "rz/cRZString.h"
 #include "sc4/DBSegment.h"
@@ -482,15 +483,8 @@ public:
         const double unit = static_cast<double>(randomState >> 8) / 16777216.0;
         return lo + (hi - lo) * unit;
     }
-    double RandomDoubleRangeGaussian(double mean, double sigma) override {
-        // Box-Muller over the same generator, so a fixed seed gives a fixed cliff height
-        randomState = randomState * 1664525u + 1013904223u;
-        const double first = (static_cast<double>(randomState >> 8) + 0.5) / 16777216.0;
-        randomState = randomState * 1664525u + 1013904223u;
-        const double second = static_cast<double>(randomState >> 8) / 16777216.0;
-        const double normal = std::sqrt(-2.0 * std::log(first)) * std::cos(6.283185307179586 * second);
-        return mean + sigma * normal;
-    }
+    cRZRandom& Random() override { return random; }
+    cRZRandom random{12345};
     void ApplyTerrainLightingRow(std::int32_t z, std::int32_t x, std::int32_t endX, float* normals,
                                  std::int32_t normalStride, void* colours, std::int32_t colourStride) override {
         rows.push_back({z, x, endX, normalStride, colourStride, normals, colours});
@@ -1715,6 +1709,25 @@ int main() {
                 CHECK(shore.Vertices()[vertexAt(x, z)].altitude < 80.0f);   // the five candidates moved
             CHECK(Near(shore.Vertices()[vertexAt(x, 0)].altitude, 100.0f));  // the sixth step inland did not
         }
+
+        // The shore vertex sits 0..2 m under the cliff height, 1 m on average (RandomDoubleRangeGaussian(0, 2) @ 0x100731b8f
+        // takes a range, not a mean and a deviation).
+        tuningStatics.minShoreCliffHeight = tuningStatics.maxShoreCliffHeight = 30.0f;   // sea + 30 = 50 m, every time
+        std::vector<cSTETerrain::tCliffVertInfo> oneVertex(1);
+        oneVertex[0].seaVertex = shore.GetVertIndex(6, 7);
+        oneVertex[0].shoreVertex = shore.GetVertIndex(6, 6);
+        for (int k = 0; k < 5; ++k) oneVertex[0].candidate[k] = shore.GetVertIndex(6, 5 - k);
+        double dropSum = 0.0;
+        bool inRange = true;
+        for (int i = 0; i < 4000; ++i) {
+            shore.Vertices()[vertexAt(6, 6)].altitude = 30.0f;
+            shore.CreateShoreCliff(oneVertex);
+            const float drop = 50.0f - shore.Vertices()[vertexAt(6, 6)].altitude;
+            inRange = inRange && drop >= 0.0f && drop <= 2.0f;
+            dropSum += drop;
+        }
+        CHECK(inRange);
+        CHECK(std::fabs(dropSum / 4000.0 - 1.0) < 0.05);
 
         // A run of exactly kMinShoreCliffSize is dropped (the original flushes only when count > minimum).
         cSTETerrain shortRun;

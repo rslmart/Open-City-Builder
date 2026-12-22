@@ -240,6 +240,7 @@ bool GrowthDeveloperMapUpdateFinished(void* developer) {
 #include "app/NativeDemolition.h"
 #include "app/NativeTraffic.h"
 #include "sc4/NeighborsSimulator.h"
+#include "platform/RandomSeed.h"
 #include "rz/cRZRandom.h"
 #include "sc4/AuraSimulator.h"
 #include "sc4/CommercialSimulator.h"
@@ -420,7 +421,7 @@ struct GrowthHost final : IGrowthDeveloperHost {
     bool BuildingFitsInZone(std::uint32_t purpose, std::uint32_t zoneType) override { return NativeBuildingFitsInZone(purpose, zoneType); }
     std::uint64_t BeginSlice(std::uint32_t milliseconds) override { return NowMicros() + static_cast<std::uint64_t>(milliseconds) * 1000; }
     bool SliceExpired(std::uint64_t slice) override { return NowMicros() >= slice; }
-    std::uint32_t RandomUint32Raw() override { static cRZRandom random(0x6a0du); return random.RandomUint32Uniform(); }
+    std::uint32_t RandomUint32Raw() override { static cRZRandom random(platform::LaunchSeed(0xac09c0e8u, 0x6a0du)); return random.RandomUint32Uniform(); }   // 0x10015ca72
     cSC4Lot* MessageLot(cIGZMessage2* message) override {
         auto* standard = static_cast<cIGZMessage2Standard*>(message);
         cIGZUnknown* unknown = standard ? standard->GetIGZUnknown() : nullptr;

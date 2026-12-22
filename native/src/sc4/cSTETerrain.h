@@ -71,6 +71,7 @@ class cIGZOStream;
 class cIGZIStream;
 class cISC4RegionalCity;   // src/sc4/ISC4RegionalCity.h (global scope)
 class cISC4Region;         // src/sc4/Region.h (global scope)
+class cRZRandom;
 
 namespace sc4 {
 
@@ -406,9 +407,8 @@ public:
     virtual bool ReadGZSerializable(cIGZIStream& stream, std::uint32_t iid, void** out) = 0;
     // cRZRandom::RandomDoubleRangeUniform (the class's seeded sRand, call at 0x10003d3e4).
     virtual double RandomDoubleRangeUniform(double lo, double hi) = 0;
-    // cRZRandom::RandomDoubleRangeGaussian (call at 0x10003d69e; CreateShoreCliff jitters the cliff height
-    // by gaussian(0, 2) and the vertex heights by uniform(-8, 8)).
-    virtual double RandomDoubleRangeGaussian(double mean, double sigma) = 0;
+    // cSTETerrain::sRand itself (CreateShoreCliff's bell-shaped draw).
+    virtual cRZRandom& Random() = 0;
     // SL::spLightingManager vslot 0xe0 (DoLighting 0x100737cba): light one row of terrain vertices.
     virtual void ApplyTerrainLightingRow(std::int32_t z, std::int32_t x, std::int32_t endX, float* normals,
                                          std::int32_t normalStride, void* colours, std::int32_t colourStride) = 0;

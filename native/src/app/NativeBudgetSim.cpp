@@ -16,6 +16,7 @@
 #include "gz/cGZPersistResourceManager.h"
 #include "platform/Unwired.h"
 #include "rz/cRZMessage2Standard.h"
+#include "platform/RandomSeed.h"
 #include "rz/cRZRandom.h"
 #include "rz/cRZString.h"
 #include "sc4/BudgetSimulator.h"
@@ -226,7 +227,7 @@ struct BudgetServices final : sc4::IBudgetSimServices {
         sc4::cSC4City* city = HostCity();
         return city && city->GetEstablished();
     }
-    double RandomDouble() override { static cRZRandom random(0x5eedu); return random.RandomDoubleUniform(); }
+    double RandomDouble() override { static cRZRandom random(platform::LaunchSeed(0x6c09c3d7u, 0x5eedu)); return random.RandomDoubleUniform(); }   // 0x100223ed4
     void CityCellSize(float& x, float& z) override {
         sc4::cSC4City* city = HostCity();
         x = city ? city->SizeX() : 0.0f;   // city vslots 0x164 / 0x168 (i386): the city's size in metres
