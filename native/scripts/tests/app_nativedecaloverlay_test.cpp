@@ -1,7 +1,9 @@
 // The terrain view's four overlay managers (app/NativeDecalOverlay): which of them are dynamic, as cSTETerrainView3D::Init
-// 0x10074d0df..0x10074d132 marks them (land, water, dynamic land, dynamic water), and what a region thumbnail frame draws of them.
+// 0x10074d0df..0x10074d132 marks them (land, water, dynamic land, dynamic water), what a region thumbnail frame draws of them, and
+// that a frame builds the cells of a decal that are in view and not the ones far from it.
 #include <cstddef>
 #include <cstdio>
+#include <cstring>
 #include <vector>
 
 #include "app/NativeDecalOverlay.h"
@@ -24,8 +26,135 @@ unsigned int FshTextureId(unsigned int, unsigned int instance) { return instance
 bool FshTextureSize(unsigned int, unsigned int, int& width, int& height) { width = height = 64; return true; }
 unsigned int CreateBgraTexture(int, int, const void*) { return 0; }
 void DeleteDriverTexture(unsigned int) {}
-bool TerrainViewCullingInfo(int&, int&, const std::int32_t*&, const std::int32_t*&) { return false; }   // draw everything
+// The view's row tables: none (draw everything) until a test sets them. Rows outside rowBegin..rowEnd are never to be read.
+bool viewKnown = false;
+int viewRowBegin = 0, viewRowEnd = 0;
+std::vector<std::int32_t> viewColStart, viewColEnd;
+bool TerrainViewCullingInfo(int& rowBegin, int& rowEnd, const std::int32_t*& colStart, const std::int32_t*& colEnd) {
+    rowBegin = viewRowBegin;
+    rowEnd = viewRowEnd;
+    colStart = viewColStart.data();
+    colEnd = viewColEnd.data();
+    return viewKnown;
+}
 }  // namespace native
+
+namespace {
+// One drawn cell: the texture bound for it and the cell of its first vertex (a cell is two triangles, 6 vertices of 32 bytes).
+struct Cell {
+    std::uint32_t texture;
+    int x, z;
+    bool operator==(const Cell&) const = default;
+};
+class CellDriver final : public sc4test::FakeGDriver {
+public:
+    std::vector<Cell> cells;
+    void InterleavedArrays(gd::eGDVertexFormat format, int stride, const void* data) override {
+        FakeGDriver::InterleavedArrays(format, stride, data);
+        data_ = static_cast<const std::byte*>(data);
+    }
+    void DrawArrays(gd::eGDPrimType primitive, int first, int count) override {
+        FakeGDriver::DrawArrays(primitive, first, count);
+        for (int n = 0; n < count; n += 6) {
+            float position[3];
+            std::memcpy(position, data_ + 32 * (first + n), sizeof position);
+            cells.push_back({lastTexture, static_cast<int>(position[0] / 16.0f), static_cast<int>(position[2] / 16.0f)});
+        }
+    }
+private:
+    const std::byte* data_ = nullptr;
+};
+bool InView(const Cell& c) {
+    return c.z >= native::viewRowBegin && c.z < native::viewRowEnd && c.x >= native::viewColStart[static_cast<std::size_t>(c.z)] &&
+           c.x < native::viewColEnd[static_cast<std::size_t>(c.z)];
+}
+
+// The frame with the view's tables draws, in the same order, every cell in view of the frame without them, and at most two
+// cells of margin at either end of a row more. Returns the cells it built.
+std::size_t CheckView(cISC4ViewObject3D& object, SC4DrawContext& context, CellDriver& driver) {
+    native::viewKnown = false;
+    driver.cells.clear();
+    object.DrawViewObject(context);
+    std::vector<Cell> expected;
+    for (const Cell& c : driver.cells)
+        if (InView(c)) expected.push_back(c);
+    native::viewKnown = true;
+    driver.cells.clear();
+    object.DrawViewObject(context);
+    std::vector<Cell> inView;
+    for (const Cell& c : driver.cells) {
+        if (InView(c)) inView.push_back(c);
+        else CHECK(InView({0, c.x + 2, c.z}) || InView({0, c.x - 2, c.z}));
+    }
+    CHECK(!expected.empty());
+    CHECK(inView == expected);
+    return driver.cells.size();
+}
+
+// A 64-cell city under water, so that a water decal builds every cell it visits: a decal over the whole city in each of the water
+// managers and small ones that come into view by being added, moved, resized and left by a removal, in a slanted view.
+void TestCellsInView() {
+    using namespace sc4;
+    cSTETerrain terrain;
+    CHECK(terrain.Init(64, 64));
+    for (int z = 0; z <= 64; ++z)
+        for (int x = 0; x <= 64; ++x) terrain.SetAltitudeAtVertex(x, z, terrain.GetSeaLevel() - 10.0f);
+    alignas(cSC4City) static std::byte city[sizeof(cSC4City)] = {};
+    auto* render = new cSC43DRender();
+    render->AddRef();
+    native::AttachDecalOverlays(*render, reinterpret_cast<cSC4City&>(city), terrain);
+    cISC4ViewObject3D* object = nullptr;
+    for (int list = 0; list < 4; ++list)
+        for (const auto& info : render->ViewObjects(list)) object = info.object;
+    CHECK(object != nullptr);
+    if (!object) return;
+    CellDriver driver;
+    SC4DrawContext context;
+    context.SetDriver(&driver);
+    context.Init();
+
+    native::viewRowBegin = 20;
+    native::viewRowEnd = 30;
+    native::viewColStart.assign(64, -1000000);   // a read outside the rows shows as cells far outside the view
+    native::viewColEnd.assign(64, 1000000);
+    for (int z = 20; z < 30; ++z) {
+        native::viewColStart[static_cast<std::size_t>(z)] = z;
+        native::viewColEnd[static_cast<std::size_t>(z)] = z + 8;
+    }
+    for (int index : {1, 3}) {   // static and dynamic
+        cSTEOverlayManager& manager = *native::DecalOverlayManager(index);
+        const std::uint32_t whole = manager.AddDecal(100u, cS3DVector2{512.0f, 512.0f}, 1024.0f, 0.0f);
+        CHECK(CheckView(*object, context, driver) <= 10u * (8u + 3u));   // of 4,096: the view's cells and the margin
+        const std::uint32_t added = manager.AddDecal(101u, cS3DVector2{26.0f * 16.0f, 22.0f * 16.0f}, 48.0f, 0.0f);
+        const std::uint32_t moved = manager.AddDecal(102u, cS3DVector2{960.0f, 960.0f}, 32.0f, 0.0f);
+        const std::uint32_t resized = manager.AddDecal(103u, cS3DVector2{26.0f * 16.0f, 40.0f * 16.0f}, 32.0f, 0.0f);
+        const auto drawn = [&](std::uint32_t texture) {
+            for (const Cell& c : driver.cells)
+                if (c.texture == texture && InView(c)) return true;
+            return false;
+        };
+        CheckView(*object, context, driver);
+        CHECK(drawn(101u) && !drawn(102u) && !drawn(103u));
+        manager.MoveDecal(moved, cS3DVector2{30.0f * 16.0f, 26.0f * 16.0f});
+        cDecalInfo info;
+        manager.DecalInfo(resized, &info);
+        info.width = 40.0f * 16.0f;   // now reaches the rows in view
+        manager.UpdateDecalInfo(resized, info);
+        CheckView(*object, context, driver);
+        CHECK(drawn(101u) && drawn(102u) && drawn(103u));
+        manager.RemoveOverlay(added);
+        CheckView(*object, context, driver);
+        CHECK(!drawn(101u) && drawn(102u) && drawn(103u));
+        const std::uint32_t reused = manager.AddDecal(104u, cS3DVector2{26.0f * 16.0f, 22.0f * 16.0f}, 48.0f, 0.0f);   // in the slot the removed one left
+        CheckView(*object, context, driver);
+        CHECK(drawn(104u));
+        for (std::uint32_t id : {whole, moved, resized, reused}) manager.RemoveOverlay(id);
+    }
+    native::viewKnown = false;
+    native::DetachDecalOverlays();
+    render->Release();
+}
+}  // namespace
 
 int main() {
     using namespace sc4;
@@ -67,6 +196,9 @@ int main() {
 
     native::DetachDecalOverlays();
     render->Release();
+    properties.SetBoolValue(native::kRenderSnapshot, false);
+    properties.SetBoolValue(native::kRenderUseOverlayCulling, true);
+    TestCellsInView();
     SL::spRenderProperties = nullptr;
     if (failures == 0) std::printf("all native decal overlay tests passed\n");
     return failures == 0 ? 0 : 1;

@@ -163,6 +163,10 @@ public:
                 const int x0 = std::max(0, overlay.rect.left), z0 = std::max(0, overlay.rect.top);
                 // DrawRect (0x10072b342) hands the terrain view the rect with right / bottom + 1: the stored edges are inclusive cells
                 const int x1 = std::min(maxX, overlay.rect.right + 1), z1 = std::min(maxZ, overlay.rect.bottom + 1);
+                // Of those cells only the ones in view, as the original's subset draws clip each row to the view's columns
+                // (DrawWaterSurfaceSubsetInViewFrustum 0x10074c446): a decal over the whole city costs what the view holds.
+                // The same margin as inView, so every decal it lets through keeps at least one cell.
+                const int zBegin = cull ? std::max(z0, rowBegin) : z0, zEnd = cull ? std::min(z1, rowEnd) : z1;
                 static int listed = 0;
                 if (Debug() && std::getenv("SC4_DECALDEBUG")[0] == '2' && listed++ < 400)
                     std::fprintf(stderr, "decal overlay m%d #%u rect %d,%d..%d,%d alpha %.2f rgb %.2f %.2f %.2f mode %u flags %llx tex %d\n", index, i,
@@ -195,8 +199,9 @@ public:
                     return out;
                 };
                 triangles.clear();
-                for (int z = z0; z < z1; ++z)
-                    for (int x = x0; x < x1; ++x) {
+                for (int z = zBegin; z < zEnd; ++z) {
+                    const int xBegin = cull ? std::max(x0, colStart[z] - 1) : x0, xEnd = cull ? std::min(x1, colEnd[z] + 2) : x1;
+                    for (int x = xBegin; x < xEnd; ++x) {
                         // a water manager's decal lies on the water surface: on a cell that is land at all four corners the
                         // original's water pass is under the terrain (a label goes to a land and a water manager both)
                         if (water && g_terrain->GetAltitudeAtVertex(x, z) >= sea && g_terrain->GetAltitudeAtVertex(x + 1, z) >= sea &&
@@ -205,6 +210,7 @@ public:
                         const Vertex a = vertex(x, z), b = vertex(x + 1, z), c = vertex(x, z + 1), d = vertex(x + 1, z + 1);
                         triangles.insert(triangles.end(), {a, b, c, b, d, c});
                     }
+                }
                 if (triangles.empty()) continue;
                 if (!begun) {
                     context.ResetModelViewTransform();
