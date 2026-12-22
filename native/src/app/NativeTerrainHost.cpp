@@ -58,6 +58,7 @@
 #include "sc4/AdvisorSystem.h"
 #include "gz/GZCOM.h"
 #include "platform/Unwired.h"
+#include "platform/RandomSeed.h"
 #include "rz/cRZRandom.h"
 #include "s3d/FSH.h"
 #include <map>
@@ -407,7 +408,7 @@ struct NativeTerrainHost final : ITerrainHost {
         sc4::cSC4WeatherSimulator* weather = Weather(CityLandSimulator());
         return weather ? static_cast<std::int32_t>(weather->GetMoistureType(worldX, worldZ)) : 0;
     }
-    std::uint32_t RandomUint32UniformBelow(std::uint32_t bound) override { static cRZRandom random(0x7e11u); return bound ? random.RandomUint32Uniform(bound) : 0; }
+    std::uint32_t RandomUint32UniformBelow(std::uint32_t bound) override { static cRZRandom random(platform::LaunchSeed(0x4c09c543u, 0x7e11u)); return bound ? random.RandomUint32Uniform(bound) : 0; }   // 0x1007439a2
     // The brush shapes: FSH {0x7ab50e44, 0x891b0e1a, instance}, one byte per texel: an 8-bit frame (0x7b paletted, 0x64 grey)
     // is sampled as its raw bytes like the original's texture buffer; any other format is decoded and its red channel kept. Loaded once per instance and kept: the brush descriptions hold them for good.
     void* LoadBrushComponentResource(std::uint32_t instance) override {

@@ -13,6 +13,7 @@
 #include "gz/cGZPersistResourceManager.h"
 #include "gz/cIGZPersistResourceKeyList.h"
 #include "rz/cRZMessage2Standard.h"
+#include "platform/RandomSeed.h"
 #include "rz/cRZRandom.h"
 #include "sc4/CommonIIDs.h"
 #include "sc4/Exemplar.h"
@@ -213,7 +214,7 @@ public:
         serializable->Release();
         return dilation;
     }
-    std::uint32_t RandomPercent() override { static cRZRandom random(0x9a0u); return random.RandomUint32Uniform(100); }
+    std::uint32_t RandomPercent() override { static cRZRandom random(platform::LaunchSeed(0xac09c2ecu, 0x9a0u)); return random.RandomUint32Uniform(100); }   // 0x100163a7f
     cISC4OccupantManager* OccupantManager() override {
         cIGZUnknown* object = Component(CityComponent::OccupantManager);
         void* raw = nullptr;

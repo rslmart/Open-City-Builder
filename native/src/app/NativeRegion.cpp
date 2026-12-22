@@ -15,6 +15,7 @@
 
 #include "gz/cIGZMessage2.h"
 #include "rz/cRZMessage2Standard.h"
+#include "platform/RandomSeed.h"
 #include "rz/cRZRandom.h"
 #include "sc4/App.h"
 #include "sc4/DBSegment.h"
@@ -380,7 +381,7 @@ public:
     int ReadBinaryRecordToFile(const cGZPersistResourceKey& key, const cIGZString& path) override { return static_cast<int>(sc4::SC4ReadBinaryRecord(key, path)); }
     bool HasResource(const cGZPersistResourceKey& key) override { cGZPersistResourceKey copy = key; return SL::spRM && SL::spRM->TestForKey(copy); }
     std::uint32_t RandomUint32UniformBelow(std::uint32_t range) override {
-        static cRZRandom random(0x5c4);
+        static cRZRandom random(platform::LaunchSeed(0xac357af9u, 0x5c4));   // 0x1002a6478
         return random.RandomUint32Uniform(range);
     }
     void SetTutorialActive(int guid, bool active) override { native::SetTutorialActive(guid, active); }
