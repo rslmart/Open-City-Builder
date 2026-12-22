@@ -16,6 +16,7 @@
 // unrecovered; the dispatch-manager calls are reached through the host. DispatchFromStation / ReturnDispatchToStation follow
 // the i386 build's bit-scan loops (their PC decompilation constant-folds away), as cSC4AircraftDispatchSource's do.
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <list>
 #include <memory>
@@ -133,14 +134,18 @@ public:
     // port reads them as references): `convert` gives the subclass's station view of an occupant object, null to skip it.
     std::size_t FileStationCount() const { return fileStations_.size(); }
     template <class F>
-    void AdoptFileStations(F convert) {
-        for (const cRetainedReference& reference : fileStations_) {
-            IProtectionStation* station = convert(reference.get());
-            if (!station) continue;
-            bool known = false;
-            for (IProtectionStation* other : stations_) known = known || other == station;
-            if (!known) stations_.push_back(station);
+    void AdoptFileStations(F convert) { AdoptFileList(fileStations_, stations_, convert); }
+    template <class T, class F>
+    static void AdoptFileList(const cRetainedReferences& references, std::list<T*>& live, F convert) {
+        for (const cRetainedReference& reference : references) {
+            T* building = convert(reference.get());
+            if (building && std::find(live.begin(), live.end(), building) == live.end()) live.push_back(building);
         }
+    }
+    // The file's references only keep the listed buildings alive (the original's lists hold one each): a building that goes is let go.
+    static void DropFileReference(cRetainedReferences& references, IProtectionStation* building) {
+        cIGZUnknown* object = building->Object();
+        if (object) std::erase_if(references, [object](const cRetainedReference& reference) { return reference.get() == object; });
     }
     // @ 0x1000aadce: replaces `out` with a copy of `source` (the original also takes a reference on each entry; the
     // port's occupants are borrowed) and returns the number copied.
@@ -174,7 +179,7 @@ private:
     SimGridPtr<std::uint8_t> adjusted_;
     SimGridPtr<std::int16_t> unadjusted_;
     std::list<IProtectionStation*> stations_;
-    // a city file's department, grid and station references (the coverage model and the stations are not resolved yet): kept as read
+    // a city file's department and grid references, kept as read, and its stations' (AdoptFileStations makes them live)
     cRetainedReference fileDepartment_, fileAdjusted_, fileUnadjusted_;
     cRetainedReferences fileStations_;
     bool fromCityFile_ = false;
