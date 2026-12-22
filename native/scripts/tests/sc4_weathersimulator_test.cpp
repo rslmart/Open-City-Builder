@@ -362,6 +362,17 @@ int main() {
     host.hemisphere = 2;                        // southern: (m + 5) % 12 + 1
     host.month = 1;
     CHECK(sim->GetCurrentSeasonMonth() == 7 && sim->GetCurrentSeason() == 2);
+    // The lighting manager's season month (its host's CurrentSeasonMonth) is this same 1..12 answer, reached through
+    // SL::spWeatherSim; the manager subtracts 1 itself. January and July, south then north.
+    cIGZUnknown* weatherSim = static_cast<cISC4WeatherSimulator*>(sim);
+    CHECK(WeatherSeasonMonth(weatherSim) == 7);
+    host.month = 7;
+    CHECK(WeatherSeasonMonth(weatherSim) == 1);
+    host.hemisphere = 1;
+    CHECK(WeatherSeasonMonth(weatherSim) == 7);
+    host.month = 1;
+    CHECK(WeatherSeasonMonth(weatherSim) == 1);
+    CHECK(WeatherSeasonMonth(nullptr) == 1);
     host.hemisphere = 1;
     host.month = 1;
 

@@ -362,4 +362,8 @@ private:
     float windAngleSpread_ = 0.25f;                           // +0x1dc
 };
 
+// SL::spWeatherSim vslot 0x78 as the lighting manager's SetTimeOfDay calls it (0x100777738): GetCurrentSeasonMonth,
+// 1..12 with the southern hemisphere's six-month shift; 1 when there is no weather simulator.
+int WeatherSeasonMonth(cIGZUnknown* weatherSim);
+
 }  // namespace sc4
