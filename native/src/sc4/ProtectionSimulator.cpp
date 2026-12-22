@@ -385,6 +385,7 @@ bool cSC4ProtectionSimulator::ReadCityRecord(cIGZIStream& stream) {
     std::uint32_t stationCount = 0;
     stream.GetUint32(stationCount);                                       // +0xb8: the occupants of the stations
     fileStations_.clear();
+    stations_.clear();                                                    // they pointed at the references just dropped
     if (stationCount < 10000000u)
         for (std::uint32_t i = 0; i < stationCount && !stream.GetError(); ++i) { fileStations_.emplace_back(); fileStations_.back().Read(stream); }
     stream.GetSint32(zonedCount_);                                        // +0xd0
