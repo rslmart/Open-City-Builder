@@ -417,6 +417,7 @@ public:
     const cSC4LotConfigurationObject* LotConfigurationObjectOf(cSC4Lot* lot, cSC4LotConfiguration* configuration, cISC4Occupant* occupant);
     void SetEmptyLotBaseTexture(cSC4Lot* lot);                                                    // @ 0x100146066
     void RemoveLotBaseTexture(cSC4Lot* lot);                                                      // @ 0x10014652e
+    int RemoveMisfiledLotBaseTextures();   // port: Init's repair of a wide city saved with textures 256 cells away from their lots
     // Demolition (lot-developer.md §7; i386 0x000f1b84 / 0x000f392c / 0x000ec5f6 / 0x000f12cc / 0x000f385c).
     bool StartDemolishLot(cSC4Lot* lot);                                                          // slot 12
     void EndDemolishLot(cSC4Lot* lot);                                                            // slot 13

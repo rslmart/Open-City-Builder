@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <cmath>
 #include <map>
+#include <set>
+#include <utility>
 #include <vector>
 
 #include "gz/StreamOps.h"
@@ -129,6 +131,7 @@ bool cSC4LotDeveloper::Init() {
     }
     city->AddTickable(target, kAnimationTickPriority);                                // SL::ATM() vslot 0x14
     InitBoundaryRules();
+    RemoveMisfiledLotBaseTextures();   // port: before the refit below, which gives the lots left without a texture their own again
     // Flip the force-empty flag and set it back: the changed value walks every lot and refits its base texture.
     const bool force = forceEmptyLotBaseTextures_;
     forceEmptyLotBaseTextures_ = !force;
@@ -1032,6 +1035,84 @@ void cSC4LotDeveloper::RemoveLotBaseTexture(cSC4Lot* lot) {
         occupant->Shutdown();                                                 // vslot 0x20
         occupant->Release();
     }
+}
+
+// Port: repairs a city wider than 256 cells saved by a version that cut a base texture's cells to a byte (SetNormalLotBaseTexture):
+// every lot past cell 255 left its texture a multiple of 256 cells away, one more at each load or change. Returns the number removed.
+// Only an opaque lot texture (usage 2, combine mode 0xff; an empty lot's or a landfill's never was cut) inside the first 256 x 256
+// cells can be one, and it goes when it
+//   - is the cut cells of a lot that reaches past cell 255, and is not the only texture of the lot it lies on, or
+//   - covers exactly the cells of another one (the lot it was made for is gone).
+// Init's refit then sets the texture of every lot with a configuration at its own cells, so what stays on a lot is overwritten there.
+int cSC4LotDeveloper::RemoveMisfiledLotBaseTextures() {
+    ILotBaseTextureServices* services = g_textureServices;
+    cISC4OccupantManager* occupants = WideCells() && services ? services->OccupantManager() : nullptr;
+    if (!occupants) return 0;
+    const int first[2] = {0, 0}, last[2] = {255, 255};
+    OccupantList list;
+    if (!occupants->GetOccupantsByStandardCityCells(list, first, last, kLotBaseTextureOccupantType, 0xffffffffu)) return 0;
+
+    // Whether the specifications are cells of a lot past cell 255, each coordinate cut to a byte.
+    const auto isCut = [&](const std::vector<LotBaseTextureSpecification>& specs) {
+        for (int x = specs[0].cellX; x < services->CityCellsX(); x += 256) {
+            for (int z = specs[0].cellZ; z < services->CityCellsZ(); z += 256) {
+                cSC4Lot* lot = services->LotAtCell(x, z);
+                if (!lot) continue;
+                const LotCellRect rect = RectOfLot(*lot);
+                if (rect.x1 < 256 && rect.z1 < 256) continue;
+                const auto inside = [&](const LotBaseTextureSpecification& spec) {
+                    return rect.x0 + std::uint8_t(spec.cellX - rect.x0) <= rect.x1 && rect.z0 + std::uint8_t(spec.cellZ - rect.z0) <= rect.z1;
+                };
+                if (std::all_of(specs.begin(), specs.end(), inside)) return true;
+            }
+        }
+        return false;
+    };
+    // The lot whose texture this occupant can be: it lies on that lot alone and over its anchor, where the lot looks for it.
+    const auto lotUnder = [&](cISC4Occupant* occupant) -> cSC4Lot* {
+        SC4CellRect box;
+        occupant->GetBoundingCityCells(box);
+        cSC4Lot* lot = services->LotAtCell(box.x0, box.z0);
+        if (!lot) return nullptr;
+        const LotCellRect rect = RectOfLot(*lot);
+        int x = 0, z = 0;
+        lot->GetLocation(x, z);
+        return box.x1 <= rect.x1 && box.z1 <= rect.z1 && x >= box.x0 && x <= box.x1 && z >= box.z0 && z <= box.z1 ? lot : nullptr;
+    };
+
+    std::set<cSC4Lot*> textured;                                 // the lots that have a texture that stays
+    std::set<std::vector<std::pair<int, int>>> covered;          // the cells of each opaque texture that is no cut one
+    std::vector<cISC4Occupant*> cut, removed;
+    for (cISC4Occupant* occupant : list) {
+        void* raw = nullptr;
+        if (!occupant->QueryInterface(kGZIID_cISC4LotBaseTextureOccupant, &raw) || !raw) continue;
+        auto* texture = static_cast<cISC4LotBaseTextureOccupant*>(raw);
+        texture->Release();                                      // the list holds it
+        const std::vector<LotBaseTextureSpecification>& specs = texture->Specifications();
+        const auto cutLike = [](const LotBaseTextureSpecification& spec) { return spec.combineMode == 0xff && spec.cellX < 256 && spec.cellZ < 256; };
+        if (texture->GetUsage() == 2 && !specs.empty() && std::all_of(specs.begin(), specs.end(), cutLike)) {
+            if (isCut(specs)) {
+                cut.push_back(occupant);
+                continue;
+            }
+            std::vector<std::pair<int, int>> cells;
+            for (const LotBaseTextureSpecification& spec : specs) cells.emplace_back(spec.cellX, spec.cellZ);
+            std::sort(cells.begin(), cells.end());
+            if (!covered.insert(std::move(cells)).second) {
+                removed.push_back(occupant);
+                continue;
+            }
+        }
+        if (cSC4Lot* lot = lotUnder(occupant)) textured.insert(lot);
+    }
+    for (cISC4Occupant* occupant : cut) {
+        cSC4Lot* lot = lotUnder(occupant);
+        if (!lot || !textured.insert(lot).second) removed.push_back(occupant);
+    }
+    for (cISC4Occupant* occupant : removed) occupants->RemoveOccupant(occupant, true, 0);
+    occupants->ReleaseOccupantList(list);
+    if (!removed.empty()) std::fprintf(stderr, "city: %zu misfiled lot base textures of an older version removed\n", removed.size());
+    return static_cast<int>(removed.size());
 }
 
 // ------------------------------------------------------------------------------------------------ construction

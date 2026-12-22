@@ -370,6 +370,44 @@ int main() {
             CHECK(specs.size() == 1 && specs[0].cellX == 300 && specs[0].cellZ == 20);
             dev.SetNormalLotBaseTexture(&lot, &configuration);   // as a reload does
             CHECK(textures.made.size() == before + 1);
+            // RemoveMisfiledLotBaseTextures (Init's repair): a clean city is left alone; the copies an older version filed 256 cells
+            // away go, one texture stays on a lot under them, and the zone texture of an empty lot is the one that stays there
+            occupants->RemoveOccupants(static_cast<int>(0x497f6d9d), true, 0);
+            cSC4Lot farLot(300, 20, 2, 1, 2), nearLot(44, 20, 1, 1, 2), emptyLot(45, 20, 1, 1, 2), farAlone(350, 90, 1, 1, 2);
+            lotHost.zone = 1;
+            emptyLot.UpdateZoneType();
+            textures.lots = {&farLot, &nearLot, &emptyLot, &farAlone};
+            auto put = [&](std::vector<int> xs, int z, int usage) {   // an opaque texture on the cells (x, z)
+                std::vector<LotBaseTextureSpecification> specs(xs.size());
+                for (std::size_t i = 0; i < xs.size(); ++i) {
+                    specs[i].cellX = static_cast<std::uint16_t>(xs[i]);
+                    specs[i].cellZ = static_cast<std::uint16_t>(z);
+                    specs[i].alpha = specs[i].combineMode = 0xff;
+                }
+                auto* occupant = static_cast<cSC4LotBaseTextureOccupant*>(textures.CreateBaseTextureOccupant());
+                occupant->SetUsage(usage);
+                occupant->SetTextureSpecification(specs.data(), static_cast<std::uint32_t>(specs.size()), nullptr);
+                CHECK(occupants->InsertOccupant(occupant, 0));
+                occupant->Release();
+                return occupant;
+            };
+            auto* farOwn = put({300, 301}, 20, 2);
+            auto* nearOwn = put({44}, 20, 2);
+            dev.SetEmptyLotBaseTexture(&emptyLot);
+            auto* emptyOwn = textures.made.back();
+            auto* landfill = put({94}, 90, 1);   // under farAlone's cut cell
+            auto* stray = put({10}, 200, 2);     // no lot explains it
+            CHECK(dev.RemoveMisfiledLotBaseTextures() == 0);
+            std::vector<cSC4LotBaseTextureOccupant*> bad = {put({44, 45}, 20, 2), put({44, 45}, 20, 2), put({44}, 20, 2), put({45}, 20, 2),
+                                                            put({94}, 90, 2), put({10}, 200, 2)};
+            SetCityCellCounts(256, 256);         // a city up to 256 cells is never touched
+            CHECK(dev.RemoveMisfiledLotBaseTextures() == 0);
+            SetCityCellCounts(512, 512);
+            CHECK(dev.RemoveMisfiledLotBaseTextures() == 6);
+            for (cSC4LotBaseTextureOccupant* occupant : {farOwn, nearOwn, emptyOwn, landfill, stray}) CHECK(occupant->IsFlagSet(1));
+            for (cSC4LotBaseTextureOccupant* occupant : bad) CHECK(!occupant->IsFlagSet(1));
+            CHECK(dev.RemoveMisfiledLotBaseTextures() == 0);
+            textures.lots.clear();
             cSC4LotDeveloper::SetConstructionServices(nullptr);
             SetLotBaseTextureHost(nullptr);
             textures.cells = 64;
