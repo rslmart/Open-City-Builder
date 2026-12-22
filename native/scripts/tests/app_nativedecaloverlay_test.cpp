@@ -1,6 +1,8 @@
 // The terrain view's four overlay managers (app/NativeDecalOverlay): which of them are dynamic, as cSTETerrainView3D::Init
 // 0x10074d0df..0x10074d132 marks them (land, water, dynamic land, dynamic water), what a region thumbnail frame draws of them, and
-// that a frame builds the cells of a decal that are in view and not the ones far from it.
+// that a frame builds the cells of a decal that are in view and not the ones far from it, a water decal only those with water.
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
@@ -49,12 +51,14 @@ struct Cell {
 class CellDriver final : public sc4test::FakeGDriver {
 public:
     std::vector<Cell> cells;
+    std::vector<std::array<float, 3>> positions;   // every vertex
     void InterleavedArrays(gd::eGDVertexFormat format, int stride, const void* data) override {
         FakeGDriver::InterleavedArrays(format, stride, data);
         data_ = static_cast<const std::byte*>(data);
     }
     void DrawArrays(gd::eGDPrimType primitive, int first, int count) override {
         FakeGDriver::DrawArrays(primitive, first, count);
+        for (int n = 0; n < count; ++n) std::memcpy(positions.emplace_back().data(), data_ + 32 * (first + n), 12);
         for (int n = 0; n < count; n += 6) {
             float position[3];
             std::memcpy(position, data_ + 32 * (first + n), sizeof position);
@@ -154,6 +158,87 @@ void TestCellsInView() {
     native::DetachDecalOverlays();
     render->Release();
 }
+
+// Water decals over land, shore and water, some overlapping: each draws exactly the cells of its rect in view that are not at or
+// above the sea at all four corners, row by row, on the water surface; again after the view and the terrain change.
+void TestWaterCells() {
+    using namespace sc4;
+    cSTETerrain::Statics().maxTerrainHeight = 1000.0f;   // the default is under the sea level: no land
+    cSTETerrain terrain;
+    CHECK(terrain.Init(16, 16));
+    const float sea = terrain.GetSeaLevel();
+    for (int z = 0; z <= 16; ++z)   // land to the left, a slanted shore, water to the right; rows 12.. are land, but for a pond of one vertex
+        for (int x = 0; x <= 16; ++x) terrain.SetAltitudeAtVertex(x, z, z >= 12 ? sea : sea + 4.0f * static_cast<float>(4 + z / 2 - x));
+    terrain.SetAltitudeAtVertex(3, 14, sea - 1.0f);
+    alignas(cSC4City) static std::byte city[sizeof(cSC4City)] = {};
+    auto* render = new cSC43DRender();
+    render->AddRef();
+    native::AttachDecalOverlays(*render, reinterpret_cast<cSC4City&>(city), terrain);
+    cISC4ViewObject3D* object = nullptr;
+    for (int list = 0; list < 4; ++list)
+        for (const auto& info : render->ViewObjects(list)) object = info.object;
+    CHECK(object != nullptr);
+    if (!object) return;
+    CellDriver driver;
+    SC4DrawContext context;
+    context.SetDriver(&driver);
+    context.Init();
+    // the lower ones first, so that the rows are not reached in order; the last one lies on land
+    for (int index : {1, 3}) {
+        cSTEOverlayManager& manager = *native::DecalOverlayManager(index);
+        manager.AddDecal(100u, cS3DVector2{100.0f, 190.0f}, 120.0f, 0.0f);
+        manager.AddDecal(101u, cS3DVector2{128.0f, 128.0f}, 256.0f, 0.0f);
+        manager.AddDecal(102u, cS3DVector2{90.0f, 60.0f}, 70.0f, 0.0f);
+        manager.AddDecal(103u, cS3DVector2{24.0f, 24.0f}, 16.0f, 0.0f);
+    }
+    const auto check = [&] {
+        std::vector<std::array<float, 3>> expected;
+        const auto height = [&](int x, int z) { return terrain.GetAltitudeAtVertex(x, z); };
+        const auto add = [&](int x, int z) { expected.push_back({static_cast<float>(x) * 16.0f, std::max(height(x, z), sea), static_cast<float>(z) * 16.0f}); };
+        for (int index : {1, 3}) {
+            auto& slots = native::DecalOverlayManager(index)->Overlays();
+            for (std::uint32_t i = 0; i < slots.size(); ++i) {
+                const cOverlay& overlay = slots[i];
+                if (overlay.freeLink != -1) continue;
+                for (int z = std::max(0, overlay.rect.top); z < std::min(16, overlay.rect.bottom + 1); ++z)
+                    for (int x = std::max(0, overlay.rect.left); x < std::min(16, overlay.rect.right + 1); ++x) {
+                        const auto row = static_cast<std::size_t>(z);
+                        if (native::viewKnown && (z < native::viewRowBegin || z >= native::viewRowEnd || x < native::viewColStart[row] - 1 ||
+                                                  x >= native::viewColEnd[row] + 2)) continue;
+                        if (height(x, z) >= sea && height(x + 1, z) >= sea && height(x, z + 1) >= sea && height(x + 1, z + 1) >= sea) continue;
+                        add(x, z), add(x + 1, z), add(x, z + 1), add(x + 1, z), add(x + 1, z + 1), add(x, z + 1);
+                    }
+            }
+        }
+        driver.cells.clear();
+        driver.positions.clear();
+        object->DrawViewObject(context);
+        CHECK(!expected.empty());
+        CHECK(driver.positions == expected);
+        for (const Cell& c : driver.cells) CHECK(c.texture != 103u);
+    };
+    native::viewKnown = false;
+    check();
+    native::viewKnown = true;
+    native::viewRowBegin = 3;
+    native::viewRowEnd = 15;
+    native::viewColStart.assign(16, 0);
+    native::viewColEnd.assign(16, 0);
+    for (int z = 3; z < 15; ++z) {
+        native::viewColStart[static_cast<std::size_t>(z)] = z / 2;
+        native::viewColEnd[static_cast<std::size_t>(z)] = z / 2 + 6;
+    }
+    check();
+    terrain.SetAltitudeAtVertex(9, 6, sea + 8.0f);   // the next frame sees an island and a lake
+    terrain.SetAltitudeAtVertex(10, 6, sea + 8.0f);
+    terrain.SetAltitudeAtVertex(9, 7, sea + 8.0f);
+    terrain.SetAltitudeAtVertex(10, 7, sea + 8.0f);
+    terrain.SetAltitudeAtVertex(6, 13, sea - 3.0f);
+    check();
+    native::viewKnown = false;
+    native::DetachDecalOverlays();
+    render->Release();
+}
 }  // namespace
 
 int main() {
@@ -199,6 +284,7 @@ int main() {
     properties.SetBoolValue(native::kRenderSnapshot, false);
     properties.SetBoolValue(native::kRenderUseOverlayCulling, true);
     TestCellsInView();
+    TestWaterCells();
     SL::spRenderProperties = nullptr;
     if (failures == 0) std::printf("all native decal overlay tests passed\n");
     return failures == 0 ? 0 : 1;

@@ -135,6 +135,29 @@ public:
                 if (colStart[z] - 1 <= r.right && r.left <= colEnd[z] + 1) return true;   // a cell of margin: either end may be inclusive
             return false;
         };
+        // The cells of a row a water manager's decal covers, left to right: those in view that are not land at all four corners,
+        // where the original's water pass is under the terrain. Found once a frame for all decals, a row when the first of them
+        // reaches it.
+        struct WaterRow { std::size_t begin = 0, end = 0; bool found = false; };
+        std::vector<WaterRow> waterRows;
+        std::vector<int> waterCells;
+        const auto waterRow = [&](int z) {
+            if (waterRows.empty()) waterRows.resize(static_cast<std::size_t>(maxZ));
+            WaterRow& row = waterRows[static_cast<std::size_t>(z)];
+            if (row.found) return row;
+            row.found = true;
+            row.begin = waterCells.size();
+            const auto dry = [&](int x) { return g_terrain->GetAltitudeAtVertex(x, z) >= sea && g_terrain->GetAltitudeAtVertex(x, z + 1) >= sea; };
+            const int xBegin = cull ? std::max(0, colStart[z] - 1) : 0, xEnd = cull ? std::min(maxX, colEnd[z] + 2) : maxX;
+            bool left = xBegin < xEnd && dry(xBegin);
+            for (int x = xBegin; x < xEnd; ++x) {
+                const bool right = dry(x + 1);
+                if (!left || !right) waterCells.push_back(x);
+                left = right;
+            }
+            row.end = waterCells.size();
+            return row;
+        };
         // kRenderSnapshot (the region view thumbnail's frames): Windows DrawOverlays 0x00738a50 draws nothing for a dynamic
         // manager (2 and 3), and DrawDecals 0x00736790 takes only the smooth decals (mask 0x91 instead of 0x11).
         const bool snapshot = native::RenderBool(native::kRenderSnapshot);
@@ -198,18 +221,22 @@ public:
                     out.v = wx * m.m[0][1] + wy * m.m[1][1] + wz * m.m[2][1] + m.m[3][1];
                     return out;
                 };
+                const auto addCell = [&](int x, int z) {
+                    const Vertex a = vertex(x, z), b = vertex(x + 1, z), c = vertex(x, z + 1), d = vertex(x + 1, z + 1);
+                    triangles.insert(triangles.end(), {a, b, c, b, d, c});
+                };
                 triangles.clear();
                 for (int z = zBegin; z < zEnd; ++z) {
                     const int xBegin = cull ? std::max(x0, colStart[z] - 1) : x0, xEnd = cull ? std::min(x1, colEnd[z] + 2) : x1;
-                    for (int x = xBegin; x < xEnd; ++x) {
-                        // a water manager's decal lies on the water surface: on a cell that is land at all four corners the
-                        // original's water pass is under the terrain (a label goes to a land and a water manager both)
-                        if (water && g_terrain->GetAltitudeAtVertex(x, z) >= sea && g_terrain->GetAltitudeAtVertex(x + 1, z) >= sea &&
-                            g_terrain->GetAltitudeAtVertex(x, z + 1) >= sea && g_terrain->GetAltitudeAtVertex(x + 1, z + 1) >= sea)
-                            continue;
-                        const Vertex a = vertex(x, z), b = vertex(x + 1, z), c = vertex(x, z + 1), d = vertex(x + 1, z + 1);
-                        triangles.insert(triangles.end(), {a, b, c, b, d, c});
+                    if (!water) {
+                        for (int x = xBegin; x < xEnd; ++x) addCell(x, z);
+                        continue;
                     }
+                    // a water manager's decal lies on the water surface (a label goes to a land and a water manager both)
+                    const WaterRow row = waterRow(z);
+                    const auto end = waterCells.begin() + static_cast<std::ptrdiff_t>(row.end);
+                    for (auto x = std::lower_bound(waterCells.begin() + static_cast<std::ptrdiff_t>(row.begin), end, xBegin); x != end && *x < xEnd; ++x)
+                        addCell(*x, z);
                 }
                 if (triangles.empty()) continue;
                 if (!begun) {
