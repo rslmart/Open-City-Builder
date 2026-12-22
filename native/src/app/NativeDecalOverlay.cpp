@@ -135,9 +135,9 @@ public:
                 if (colStart[z] - 1 <= r.right && r.left <= colEnd[z] + 1) return true;   // a cell of margin: either end may be inclusive
             return false;
         };
-        // The cells of a row a water manager's decal covers, left to right: those in view that are not land at all four corners,
-        // where the original's water pass is under the terrain. Found once a frame for all decals, a row when the first of them
-        // reaches it.
+        // The cells of a row a water manager's decal covers, left to right: those in view that are not land at all four corners.
+        // (The original draws its water mesh there, clipped to the decal and the view's columns, 0x10074c446; over land that mesh
+        // is under the terrain.) Found once a frame for all decals, a row when the first of them reaches it.
         struct WaterRow { std::size_t begin = 0, end = 0; bool found = false; };
         std::vector<WaterRow> waterRows;
         std::vector<int> waterCells;
@@ -228,6 +228,7 @@ public:
                 triangles.clear();
                 for (int z = zBegin; z < zEnd; ++z) {
                     const int xBegin = cull ? std::max(x0, colStart[z] - 1) : x0, xEnd = cull ? std::min(x1, colEnd[z] + 2) : x1;
+                    if (xBegin >= xEnd) continue;
                     if (!water) {
                         for (int x = xBegin; x < xEnd; ++x) addCell(x, z);
                         continue;

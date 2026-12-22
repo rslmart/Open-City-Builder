@@ -864,7 +864,7 @@ bool cSC4EffectsManager::Update(SC4DrawContext* context) {
                                          properties->BoolValue(kRenderBoolParticleEffects));
     static int traced = 0;
     static const bool traceAll = std::getenv("SC4_PDRAWDEBUG") != nullptr;
-    auto trace = [&](cSC4ParticlesEffect* effect, int before) {   // runs for every effect every frame: no getenv here
+    auto trace = [&](cSC4ParticlesEffect* effect, int before) {   // runs for every effect each time they advance: no getenv here
         if (FxTrace() && (traceAll || dynamic_cast<cSC4ModelBasedParticlesEffect*>(effect)) && traced++ < 60)
             std::fprintf(stderr, "fx: update %p dt %.3f live %d -> %d started %d delayed %d box %.0f,%.0f,%.0f\n", static_cast<void*>(effect), elapsed, before,
                          effect->LiveParticleCount(), effect->IsStarted() ? 1 : 0, effect->IsInDelayedStop() ? 1 : 0,
