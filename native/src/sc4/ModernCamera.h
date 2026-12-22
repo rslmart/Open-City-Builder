@@ -101,6 +101,27 @@ inline void AddPitch(float cameraPitch, float delta) {
     if (was != Tilted() || before != g_state.pitch) PitchChanged(was);
 }
 
+// The city's status icons (props of occupant group 0x5001: no power, no water, no road access, no work) are models whose
+// picture is made for the table's pitch. The mod gives each the rotation "current camera axes x baked camera axes"; without
+// free rotation that is the view's quarter turn times a tilt by (table pitch - current pitch) about the camera's right axis.
+constexpr int kStatusIconModel = 0x100;   // port: the bit of a model's properties that marks them (cSC4ModelMaker::AddModel)
+// `turn` is the angle about Y (minus the view's quarter turn), `yaw` the camera's at rotation 0. With tilt 0 the values are
+// cSC4ModelMaker::FindModelTransform's.
+inline void IconRotation(float turn, float tilt, float yaw, float out[3][3]) {
+    const float sine = std::sin(turn), cosine = std::cos(turn);
+    const float s = std::sin(tilt), c = std::cos(tilt), rightX = std::cos(yaw), rightZ = std::sin(yaw);
+    const float x[3] = {1.0f - (1.0f - c) * rightZ * rightZ, -s * rightZ, (1.0f - c) * rightX * rightZ};   // the tilt's rows
+    const float y[3] = {s * rightZ, c, -s * rightX};
+    const float z[3] = {(1.0f - c) * rightX * rightZ, s * rightX, 1.0f - (1.0f - c) * rightX * rightX};
+    for (int i = 0; i < 3; ++i) {
+        out[0][i] = cosine * x[i] + sine * z[i];
+        out[1][i] = y[i];
+        out[2][i] = cosine * z[i] - sine * x[i];
+    }
+}
+// Turned about Y only. The four terms, not rotation[1][1]: a tiny tilt's cosine rounds to 1.
+inline bool Upright(const float r[3][3]) { return r[0][1] == 0.0f && r[1][0] == 0.0f && r[1][2] == 0.0f && r[2][1] == 0.0f; }
+
 // SC4CameraController::ZoomByNotches: `wheelNotches` (positive zooms in) scale the magnification; past the stage's range
 // the zoom stage steps and the magnification wraps, so the stage stays the nearest one (the models' level of detail and
 // the backing store follow it) and the magnification stays in [0.5, 2].

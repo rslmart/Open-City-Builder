@@ -25,6 +25,7 @@
 #include "sc4/DBSegment.h"
 #include "sc4/GeometryUtilities.h"
 #include "sc4/Lot.h"
+#include "sc4/ModernCamera.h"
 #include "sc4/ZoneDeveloper.h"
 #include "s3d/MeshAndMaterial.h"
 #include "s3d/MaterialManager.h"
@@ -2199,6 +2200,9 @@ s3d::cIS3DModelInstance* cSC4ModelMaker::AddModel(cISC4Occupant* occupant, const
     if (occupant->IsFlagSet(0x10)) {
         instance->SetProperties(static_cast<int>(static_cast<std::uint32_t>(instance->GetProperties()) & 1u));
     }
+    // Port (built-in mod "moderncamera"): a status icon that faces the camera; the renderer tilts it with the view (OrientIcon).
+    if (!objectRotation && occupant->IsOccupantGroup(0x5001) && moderncamera::Upright(transform.rotation))
+        instance->SetProperties(instance->GetProperties() | moderncamera::kStatusIconModel);
     instance->SetOwner(occupant);
     if (cISC43DPlaceableObject* placeable = occupant->GetOrCreatePlaceableObject()) {
         placeable->AddRef();

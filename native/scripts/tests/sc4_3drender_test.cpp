@@ -21,6 +21,7 @@
 #include "sc4/OccupantManager.h"
 #include "sc4/Render3D.h"
 #include "sc4/SCProperty.h"
+#include "sc4/ViewUtilities.h"
 #include "rz/cRZString.h"
 #include "rz/cRZVariant.h"
 
@@ -94,6 +95,9 @@ struct FakeModel final : s3d::cIS3DModelInstance {
     std::uint32_t refs = 1;
     std::int32_t properties = 0;
     cS3DBoundingBox worldBox;
+    cS3DTransform transform;
+    int transformWrites = 0;
+    bool transformBox = false;   // worldBox is the model's own box; its world box is worked out from the transform
     void* customData = nullptr;
     s3d::SC4DrawAttributes attributes;
     int draws = 0;
@@ -107,9 +111,12 @@ struct FakeModel final : s3d::cIS3DModelInstance {
     void* GetCustomData() override { return customData; }
     void SetCustomData(void* data) override { customData = data; }
     void GetBounds(cS3DBoundingBox& out) override { out = worldBox; }
-    void GetWorldBounds(cS3DBoundingBox& out) override { out = worldBox; }
-    void GetTransform(cS3DTransform&) override {}
-    void SetTransform(const cS3DTransform&) override {}
+    void GetWorldBounds(cS3DBoundingBox& out) override {
+        out = worldBox;
+        if (transformBox) SC4ViewUtilities::TransformBoundingBox(transform, out);
+    }
+    void GetTransform(cS3DTransform& out) override { out = transform; }
+    void SetTransform(const cS3DTransform& value) override { transform = value; ++transformWrites; }
     bool pickHit = false;
     int picks = 0;
     float pickDistance = 0.0f;   // the context's distance when the renderer asked
@@ -1886,6 +1893,117 @@ int main() {
         CHECK(render->Release() == 0);
         control->Shutdown();
         control->Release();
+    }
+
+    // ---- Modern Camera: a status icon keeps its classic shape when tilted, and its classic rotation when the mod goes off ----
+    {
+        cSC43DRender::StaticSetGDriver(&driver);
+        const float kPoints[4][3] = {{-6.0f, 0.0f, 2.0f}, {6.0f, 0.0f, 2.0f}, {-5.0f, 11.0f, -3.0f}, {4.0f, 12.0f, 1.0f}};
+        const auto check = [&](int zoom, int rotation, float pitch) {
+            FakeHost host;
+            host.citySize = 4096.0f;
+            SetRender3DHost(&host);
+            auto* render = new cSC43DRender();
+            render->AddRef();
+            render->SetViewportSize(640, 480);
+            CHECK(render->Init());
+            auto* camera = new s3d::cS3DCamera();
+            auto* control = new sc4::cSC4CameraControl();
+            control->AddRef();
+            control->Init(cS3DVector3{2048.0f, 0.0f, 2048.0f}, camera);
+            control->SetViewportSize(640, 480);
+            control->SetCitySize(4096.0f, 4096.0f);
+            const auto view = [&](int z, int r) {   // the camera moves, the renderer reads it again and draws
+                control->SetZoomAndRotation(z, r);
+                control->UpdateCameraPosition(sc4::kCameraUpdateCitySize);
+                const int oldZoom = render->GetViewUtilities()->Zoom(), oldRotation = render->GetViewUtilities()->Rotation();
+                render->SetCameraControl(nullptr);
+                render->SetCameraControl(control);
+                render->DoViewRotationChange2(oldZoom, oldRotation, z, r);
+                render->DoViewZoomChange3(oldZoom, r, z, r);
+                render->Draw();
+            };
+            render->SetCamera(camera);
+            render->SetCameraControl(control);
+            view(zoom, 0);
+            FakeModel icon, plain, hidden;
+            for (FakeModel* m : {&icon, &plain, &hidden}) {
+                m->properties = m == &plain ? 2 : 0x102;
+                m->transformBox = true;
+                m->worldBox.min[0] = -6.0f; m->worldBox.min[1] = 0.0f; m->worldBox.min[2] = -3.0f;
+                m->worldBox.max[0] = 6.0f; m->worldBox.max[1] = 12.0f; m->worldBox.max[2] = 2.0f;
+                for (int i = 0; i < 3; ++i) m->transform.translation[i] = i == 1 ? 20.0f : 2048.0f;
+            }
+            const auto faceCamera = [&](FakeModel& m, int r) {   // as cSC4ModelMaker::FindModelTransform
+                const float angle = -(static_cast<float>(r) * 1.5707964f);
+                const float rows[3][3] = {{std::cos(angle), 0, std::sin(angle)}, {0, 1, 0}, {-std::sin(angle), 0, std::cos(angle)}};
+                std::memcpy(m.transform.rotation, rows, sizeof(rows));
+            };
+            const auto shape = [&](const FakeModel& m, float out[4][2]) {   // the points in the view, from the model's anchor
+                const cS3DTransform& t = m.transform;
+                float anchor[3] = {t.translation[0], t.translation[1], t.translation[2]};
+                render->GetViewUtilities()->ProjectPointToViewCoordinates(anchor);
+                for (int p = 0; p < 4; ++p) {
+                    float v[3];
+                    for (int i = 0; i < 3; ++i)
+                        v[i] = t.translation[i] + t.rotation[i][0] * kPoints[p][0] + t.rotation[i][1] * kPoints[p][1] + t.rotation[i][2] * kPoints[p][2];
+                    render->GetViewUtilities()->ProjectPointToViewCoordinates(v);
+                    out[p][0] = v[0] - anchor[0];
+                    out[p][1] = v[1] - anchor[1];
+                }
+            };
+            const auto worst = [&](const FakeModel& m, const float classic[4][2]) {
+                float now[4][2], most = 0.0f;
+                shape(m, now);
+                for (int p = 0; p < 4; ++p)
+                    for (int i = 0; i < 2; ++i) most = std::fmax(most, std::fabs(now[p][i] - classic[p][i]));
+                return most;
+            };
+            CHECK(render->InsertModel(&icon));
+            CHECK(render->InsertModel(&plain));
+            render->Draw();
+            for (FakeModel* m : {&icon, &plain, &hidden}) faceCamera(*m, rotation);
+            view(zoom, rotation);
+            float classic[4][2];
+            shape(icon, classic);
+            CHECK(icon.transformWrites == 0 && plain.transformWrites == 0);   // the mod never on: nothing is written
+            const cS3DTransform original = icon.transform;
+
+            setenv("SC4_CAMPITCH", std::to_string(pitch).c_str(), 1);
+            sc4::moderncamera::SetOn(true);
+            view(zoom, rotation);   // the tilted rebuild
+            CHECK(render->InsertModel(&hidden));   // and an icon that appears while tilted
+            const float rebuilt = worst(icon, classic), inserted = worst(hidden, classic);
+            std::printf("modern camera icon: zoom %d rotation %d pitch %.7f: off by %.6f, inserted %.6f\n", zoom, rotation,
+                        static_cast<double>(pitch), static_cast<double>(rebuilt), static_cast<double>(inserted));
+            CHECK(rebuilt < 0.01f && inserted < 0.01f);
+            CHECK(plain.transformWrites == 0);
+            CHECK(icon.transformWrites > 0);
+            for (FakeModel* m : {&icon, &hidden}) {   // the element's box is the turned model's
+                cS3DBoundingBox box;
+                m->GetWorldBounds(box);
+                CHECK(m->customData && std::memcmp(&static_cast<SC43DGridElement*>(m->customData)->boundsMinX, box.min, sizeof(box.min)) == 0);
+                CHECK(m->customData && std::memcmp(&static_cast<SC43DGridElement*>(m->customData)->boundsMaxX, box.max, sizeof(box.max)) == 0);
+            }
+            CHECK(render->RemoveModel(&hidden));   // hidden while the mod goes off, shown again after
+            render->Draw();
+            sc4::moderncamera::SetOn(false);
+            unsetenv("SC4_CAMPITCH");
+            view(zoom, rotation);
+            CHECK(sc4::moderncamera::PitchGeneration() == 0);
+            CHECK(render->InsertModel(&hidden));
+            for (const FakeModel* m : {&icon, &hidden}) {   // the whole placement is the classic one again
+                for (int i = 0; i < 9; ++i) CHECK(m->transform.rotation[i / 3][i % 3] == original.rotation[i / 3][i % 3]);
+                for (int i = 0; i < 3; ++i) CHECK(m->transform.translation[i] == original.translation[i]);
+                CHECK(m->transform.scale == original.scale && m->transform.flags == original.flags);
+            }
+            CHECK(render->Release() == 0);
+            control->Shutdown();
+            control->Release();
+        };
+        check(0, 0, 1.483f);
+        check(4, 1, 1.483f);
+        check(0, 0, 0.5236f);   // 1.2e-6 from the table's angle: the tilt's cosine rounds to 1
     }
 
     (void)driver;
