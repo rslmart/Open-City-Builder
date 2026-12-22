@@ -1265,6 +1265,58 @@ int main() {
         CHECK(render->Release() == 0);
     }
 
+    // ---- the dynamic pass walks a quadrant only while it holds a dynamic or highlighted element (0x100764240) --
+    {
+        FakeHost host;
+        SetRender3DHost(&host);
+        auto* render = new cSC43DRender();
+        render->AddRef();
+        render->SetViewportSize(640, 480);
+        CHECK(render->Init());
+        render->SetBackingStoreEnabled(true);
+        FakeModel model;
+        model.properties = 2;
+        model.worldBox.max[0] = model.worldBox.max[1] = model.worldBox.max[2] = 6.0f;
+        CHECK(render->InsertModel(&model));
+        const auto walked = [&] { return (render->QuadGrid()->Quadrant(93, 140).flags & 1) != 0; };
+        CHECK(walked());
+        render->Draw();                              // the model is static now: the walk finds nothing to draw
+        CHECK(!walked());                            // so the second frame skips the quadrant
+        render->Draw();
+        CHECK(!walked() && model.draws == 1);
+
+        model.attributes.flags = 0x0100;             // highlighted: drawn over the store in every frame
+        CHECK(render->ChangeModel(&model, 1));
+        render->Draw();
+        render->Draw();
+        CHECK(walked() && model.highlightDraws == 2 && model.draws == 3);
+        model.attributes.flags = 0;
+        CHECK(render->ChangeModel(&model, 1));
+        render->Draw();
+        CHECK(!walked() && model.draws == 3);
+
+        model.attributes.flags = 2;                  // it turns dynamic in a quadrant that is skipped
+        CHECK(render->ChangeModel(&model, 5));
+        render->Draw();
+        render->Draw();
+        CHECK(walked() && model.draws == 5);
+        model.attributes.flags = 0;                  // static again: one draw into the store
+        CHECK(render->ChangeModel(&model, 5));
+        render->ForceFullRedraw();
+        render->Draw();
+        CHECK(!walked() && model.draws == 6);
+        model.attributes.flags = 2;                  // the same with a full redraw pending
+        render->ForceFullRedraw();
+        CHECK(render->ChangeModel(&model, 5));
+        render->Draw();
+        render->Draw();
+        CHECK(walked() && model.draws == 8);
+
+        CHECK(render->RemoveModel(&model));
+        CHECK(render->Shutdown());
+        CHECK(render->Release() == 0);
+    }
+
     // ---- the camera notifications that rebuild the grid -------------------------------------------------------
     {
         FakeHost host;
