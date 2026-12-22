@@ -594,6 +594,8 @@ public:
     // WorldToContainerRect).
     void RebuildQuadGrid(int oldZoom, int oldRotation, int newZoom, int newRotation);   // @ 0x100765592
     void ReplaceQuadGrid(int rotation);   // RebuildQuadGrid's body: every element placed again in a fresh grid
+    // Port (built-in mod "moderncamera"): fits a status icon's rotation to the pitch; true when it was written.
+    bool OrientIcon(s3d::cIS3DModelInstance* model, int rotation);
     // port (512x512 tiles): a city larger than 4096 m gets a container (grid and fixed-view offsets) that many times
     // larger, with the same 32-unit cells; retail cities keep the original's 8192-unit container
     void FitContainerToCity(float sizeX, float sizeZ);

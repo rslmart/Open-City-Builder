@@ -1439,6 +1439,21 @@ bool cSC43DRender::IsModelInserted(s3d::cIS3DModelInstance* model) {
     return true;
 }
 
+bool cSC43DRender::OrientIcon(s3d::cIS3DModelInstance* model, int rotation) {
+    // Port (built-in mod "moderncamera"): a status icon shows its classic shape at every pitch (moderncamera::IconRotation).
+    // Nothing is written while the view has the table's pitch and the icon is upright, so never while the mod has not been on;
+    // an icon that is still tilted then (the mod was turned off, also while the icon was hidden) is put upright again.
+    if ((model->GetProperties() & moderncamera::kStatusIconModel) == 0) return false;
+    const int zoom = viewUtilities_->Zoom();
+    const float tilt = moderncamera::PitchGeneration() != 0 ? kSC4PitchViewAngle[zoom] - viewUtilities_->PitchAngle() : 0.0f;
+    cS3DTransform transform;
+    model->GetTransform(transform);
+    if (tilt == 0.0f && moderncamera::Upright(transform.rotation)) return false;
+    moderncamera::IconRotation(-(static_cast<float>(rotation) * 1.5707964f), tilt, kSC4YViewAngle[zoom], transform.rotation);
+    model->SetTransform(transform);
+    return true;
+}
+
 bool cSC43DRender::InsertModel(s3d::cIS3DModelInstance* model) {
     // 0x100761e58
     if (!model) return false;
@@ -1464,6 +1479,7 @@ bool cSC43DRender::InsertModel(s3d::cIS3DModelInstance* model) {
     if (create) {
         element = CreateGridElement();
         model->SetCustomData(element);
+        OrientIcon(model, viewUtilities_->Rotation());   // port
         cS3DBoundingBox box;
         model->GetWorldBounds(box);
         SetElementBox(element, box);
@@ -1935,10 +1951,10 @@ void cSC43DRender::ReplaceQuadGrid(int newRotation) {
         element->flags = old->flags;
         element->model = model;
         element->order = gridTilted_ ? old->order : static_cast<std::uint32_t>(i);
-        const cS3DBoundingBox box = ElementBox(old);
-        SetElementBox(element, box);
+        const bool turned = OrientIcon(model, newRotation);   // port
         cS3DBoundingBox worldBox;
         model->GetWorldBounds(worldBox);
+        SetElementBox(element, turned ? worldBox : ElementBox(old));   // a turned icon's old box has its old shape
         SC4RectFloat cellRect;
         WorldToContainerRect(worldBox.min, worldBox.max, cellRect, newRotation);
         quadGrid_->SetGridRectForElement(cellRect, element);   // quirk: the old grid's cell size
