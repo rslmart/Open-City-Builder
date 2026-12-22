@@ -129,7 +129,9 @@ bool cSC4PoliceSimulator::DoMessage(cIGZMessage2* message) {
     case 0x0a159d95:   // a crime happened (the crime simulator's event; the message's object is the lot)
         DoCrimeEvent(standard->GetIGZUnknown());
         break;
-    case 0x26d31ec1: RepairFileLists(); break;   // the city is initialized
+    case 0x26d31ec1:   // the city is initialized (data 2: 1 for a new city, 0 for a loaded one)
+        if (standard->GetData2() == 0) RepairFileLists();
+        break;
     default: break;
     }
     return true;
@@ -665,7 +667,7 @@ void cSC4PoliceSimulator::DoOccupantRemoved(IPoliceOccupant* occupant) {
     if (IsPoliceStation(occupant)) host_->PostMessage(kPoliceMessageStationsChanged, nullptr);
 }
 
-// The loaded city is initialized: its lists against the occupant manager's buildings (cSC4ProtectionSimulator::RepairFileList).
+// Once after a load (cSC4ProtectionSimulator::RepairFileList).
 void cSC4PoliceSimulator::RepairFileLists() {
     PlacedBuildings placed;
     if (!host_->FindPlacedBuildings(placed)) return;

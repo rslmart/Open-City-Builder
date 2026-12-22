@@ -91,7 +91,7 @@ struct Host : IPoliceHost {
     void EnsureDepartment(std::uint32_t id, std::uint32_t name, float maxFunding) override { departments.push_back({id, name, maxFunding}); }
     void SetStrikerGroup(IPoliceOccupant*, bool add) override { (add ? strikerAdds : strikerRemoves)++; }
     void SetJailbreakGroup(IPoliceOccupant*, bool add) override { (add ? jailbreakAdds : jailbreakRemoves)++; }
-    std::multiset<std::pair<IPoliceOccupant*, std::uint32_t>> budget;   // each registration, as the department counts its cost
+    std::set<std::pair<IPoliceOccupant*, std::uint32_t>> budget;   // the department's locally funded objects
     bool hasDepartment = true;
     bool RegisterFundedStation(IPoliceOccupant* o, std::uint32_t purpose, bool add) override {
         if (!hasDepartment) return false;
@@ -99,9 +99,9 @@ struct Host : IPoliceHost {
         return true;
     }
     std::vector<IPoliceOccupant*> placed;               // the occupant manager's buildings
-    static inline int endedDispatches = 0;
+    static inline std::vector<cIGZUnknown*> endedDispatches;   // the stations whose calls were ended
     bool FindPlacedBuildings(PlacedBuildings& out) override {
-        out.endDispatches = [](cIGZUnknown*) { ++endedDispatches; };
+        out.endDispatches = [](cIGZUnknown* station) { endedDispatches.push_back(station); };
         for (IPoliceOccupant* o : placed) { out.all.insert(o->Object()); out.eligible.push_back(o->Object()); }
         return true;
     }
@@ -111,7 +111,7 @@ struct Host : IPoliceHost {
     bool LotAllowsDispatch(IProtectionStation*) override { return true; }
     bool IsAboveWater(float, float) override { return true; }
     bool IsZonedAt(int, int) override { return true; }
-    std::map<void*, std::unique_ptr<Building>> jails;   // the station views by occupant, as the game's host keeps them
+    std::map<void*, std::unique_ptr<Building>> jails;   // the station views by occupant
     IPoliceOccupant* PoliceOccupant(void* occupant) override {
         std::unique_ptr<Building>& jail = jails[occupant];
         if (!jail) {
@@ -321,7 +321,7 @@ int main() {
         cSC4PoliceSimulator fifth(&h5);
         Load(fifth, path);
         CHECK(fifth.GetJailCount() == 1 && Marker(fifth.Jails().front()) == 2);
-        // A save of an earlier build: the demolished jail and station 1 is still listed, the standing 3 is not. When the city is
+        // A save of version 0.1.7: the demolished jail and station 1 is still listed, the standing 3 is not. When the city is
         // initialized the lists follow the occupant manager, 2 keeps its place and its budget entry is not made again.
         Host h6, h7;
         cSC4PoliceSimulator sixth(&h6), seventh(&h7);
@@ -343,12 +343,18 @@ int main() {
         if (seventh.GetJailCount() == 2) {
             IPoliceOccupant* kept = seventh.Jails().back();
             alsoStation(kept);
-            h7.budget.insert({seventh.Jails().front(), kPoliceJailFundingProperty});   // the budget's own record still has the ghost
+            cIGZUnknown* const dropped = seventh.Jails().front()->Object();
+            // the budget's own record: it still has the ghost's jail, and has the missing station but not its jail
+            h7.budget = {{seventh.Jails().front(), kPoliceJailFundingProperty}, {missing, kPoliceStationFundingProperty}};
             h7.placed = {missing, kept};
             cRZMessage2Standard initialized;
             initialized.AddRef();
             initialized.SetType(0x26d31ec1);
             const int live = JailObject::live;
+            initialized.SetData2(1);                    // a new city: no repair
+            seventh.DoMessage(&initialized);
+            CHECK(seventh.Jails().size() == 2 && seventh.Jails().back() == kept && Host::endedDispatches.empty());
+            initialized.SetData2(0);
             for (int pass = 0; pass < 2; ++pass) {      // the second one finds nothing to do
                 seventh.DoMessage(&initialized);
                 CHECK((seventh.Jails() == std::list<IPoliceOccupant*>{kept, missing}));
@@ -356,7 +362,7 @@ int main() {
                 CHECK(seventh.GetJailCapacity() == 200 && JailObject::live == live - 1);
                 CHECK((h7.budget == decltype(h7.budget){{missing, kPoliceStationFundingProperty}, {missing, kPoliceJailFundingProperty}}));
             }
-            CHECK(Host::endedDispatches == 3);           // for the ghost in each of the three lists
+            CHECK((Host::endedDispatches == std::vector<cIGZUnknown*>(3, dropped)));   // once for each list it was in
             Save(seventh, path);
             Host h8;
             cSC4PoliceSimulator eighth(&h8);

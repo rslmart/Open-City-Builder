@@ -116,7 +116,8 @@ bool cSC4FireProtectionSimulator::DoMessage(cIGZMessage2* message) {
         if (static_cast<std::uint32_t>(standard->GetData1()) == 0xe7e2c2db && static_cast<std::uint32_t>(standard->GetData3()) == kFireTuningInstance)
             ReadSimulatorTunableValues(host_->SimulatorExemplar());
         break;
-    case 0x26d31ec1: {   // as the police simulator's RepairFileLists
+    case 0x26d31ec1: {   // the city is initialized (data 2: 1 for a new city, 0 for a loaded one)
+        if (standard->GetData2() != 0) break;
         PlacedBuildings placed;
         if (host_->FindPlacedBuildings(placed))
             cSC4ProtectionSimulator::RepairFileList("fire stations", protection_.Stations(), placed,

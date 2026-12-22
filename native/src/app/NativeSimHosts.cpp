@@ -473,7 +473,7 @@ bool RegisterProtectionFunding(cISCPropertyHolder* holder, std::uint32_t purpose
     if (!budget || !holder || !budget->GetBudgetItemForPurpose(holder, purpose, item)) return false;
     cSC4DepartmentBudget* department = budget->GetDepartmentBudget(static_cast<std::uint32_t>(item.departmentId));
     if (!department) return false;
-    if (add && department->IsLocallyFundedObjectInDepartment(holder, purpose)) return true;   // a loaded budget has it: adding counts the cost again
+    if (add && department->IsLocallyFundedObjectInDepartment(holder, purpose)) return true;   // adding it twice would count its cost twice
     if (add) department->AddLocallyFundedObject(holder, purpose);
     else department->RemoveLocallyFundedObject(holder, purpose);
     return true;
@@ -487,7 +487,7 @@ bool CollectBuildings(PlacedBuildings& out) {
         auto& placed = *static_cast<PlacedBuildings*>(context);
         placed.all.insert(occupant);
         const cISCPropertyHolder* holder = occupant->AsPropertyHolder();
-        if ((holder->HasProperty(kPoliceStationEffectPeak) || holder->HasProperty(kPoliceJailCapacity) || holder->HasProperty(kFireStationEffectPeak)) &&
+        if (holder && (holder->HasProperty(kPoliceStationEffectPeak) || holder->HasProperty(kPoliceJailCapacity) || holder->HasProperty(kFireStationEffectPeak)) &&
             !holder->HasProperty(0x029244db)) placed.eligible.push_back(occupant);
         return true;
     };

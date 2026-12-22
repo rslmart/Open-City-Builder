@@ -158,8 +158,8 @@ public:
         cIGZUnknown* object = building->Object();
         if (object) std::erase_if(references, [object](const cRetainedReference& reference) { return reference.get() == object; });
     }
-    // Port repair, once after a load: earlier builds saved lists that still named a demolished building or missed one built after
-    // the load before. What is listed and placed stays as it is, in order. `view`: an occupant as the subclass's station.
+    // Not in the original: once after a load, repairs a list saved by version 0.1.7 or earlier, which could name a demolished building
+    // or miss a new one. What is listed and placed stays as it is, in order. `view`: an occupant as the subclass's station.
     template <class T, class View, class Insert, class Remove>
     static void RepairFileList(const char* name, const std::list<T*>& live, const PlacedBuildings& placed, View view, Insert insert, Remove remove) {
         const std::list<T*> saved = live;
