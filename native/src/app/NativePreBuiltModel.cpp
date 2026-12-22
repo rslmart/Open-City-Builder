@@ -335,7 +335,7 @@ private:
     bool prelit_ = false;
 };
 
-// The terrain view's overlay manager `index` (SL::TerrainView vslot 0x48: 0 the dynamic land one, 1 the dynamic water one) as the
+// The terrain view's overlay manager `index` (SL::TerrainView vslot 0x48: 0 the static land one, 1 the static water one) as the
 // pieces' UpdateShadow uses it: AddShadowDecal and RemoveOverlay.
 class ShadowDecalLayer final : public IShadowDecalOverlay {
 public:

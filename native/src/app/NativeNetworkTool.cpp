@@ -1520,7 +1520,7 @@ void NativePreBuiltPieceReport(int x0, int z0, int x1, int z1) {
         occupants->ReleaseOccupantList(list);
     }
     std::printf("prebuiltpieces: %d pre-built pieces, %d with a support model, %d with a shadow texture (zoom %d)\n", count, supported, shadowed, zoom);
-    // the shadow overlays of the terrain view's dynamic land and water managers (the pieces' shadow decals)
+    // the shadow overlays of the terrain view's static land and water managers (the pieces' shadow decals)
     for (int index = 0; index < 2; ++index) {
         sc4::cSTEOverlayManager* manager = DecalOverlayManager(index);
         int live = 0;

@@ -8,7 +8,7 @@
 // (action 2), +0x9a registered with the animation tick manager, +0x9c the overlay manager (one reference).
 //
 // The decal reaches the terrain only while the view flags the occupant (flag 2): SetAllFlags then adds it to overlay manager
-// 2 (land) when its fade rate is at least 0.1 per second, else to 0 (dynamic land), and enables or disables it afterwards.
+// 2 (dynamic land) when its fade rate is at least 0.1 per second, else to 0 (static land), and enables or disables it afterwards.
 // The fade runs on the animation tick (priority 0xc0); at its end action 1 removes the overlay, action 2 takes the prop out
 // of the occupant manager and drops its own reference.
 #pragma once
