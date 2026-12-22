@@ -34,8 +34,9 @@ public:
     std::uint32_t AddRef() override { return 1; }
     std::uint32_t Release() override { return 1; }
     bool IsOccupantIncluded(cISC4Occupant* occupant) override {
-        cISC4PropOccupant* prop = nullptr;   // every prop class answers it, no other occupant does; a failed dynamic_cast is slow
-        if (!occupant->QueryInterface(kGZIID_cISC4PropOccupant, reinterpret_cast<void**>(&prop))) return false;
+        void* raw = nullptr;   // every prop class answers it, no other occupant does; a failed dynamic_cast is slow
+        if (!occupant->QueryInterface(kGZIID_cISC4PropOccupant, &raw) || !raw) return false;
+        auto* prop = static_cast<cISC4PropOccupant*>(raw);
         const bool included = prop->GetPropUsage() == usage_;
         prop->Release();
         return included;
