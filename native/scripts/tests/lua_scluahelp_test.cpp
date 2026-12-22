@@ -1,5 +1,6 @@
 // Tests SCLuaHelp (table readers) and SCLuaTableRef against a small fake Lua stack that follows the cISCLua contract
 // (pop-key/push-pair Next, relative indices, nil-for-missing GetTable).
+#include <cmath>
 #include <cstdio>
 #include <map>
 #include <memory>
@@ -219,6 +220,11 @@ int main() {
     L.stack.push_back(Value::N(double(0xa2bf1e43u)));
     CHECK(static_cast<std::uint32_t>(SCLuaHelp::ToInt(&L, -1)) == 0xa2bf1e43u); L.Pop(1);
     L.stack.push_back(Value::N(-2.5)); CHECK(SCLuaHelp::ToInt(&L, -1) == -2); L.Pop(1);
+    // NaN, the infinities and what a signed 64-bit integer cannot hold give 0 (cvttsd2si's 0x8000000000000000, low half)
+    for (double x : {double(NAN), double(INFINITY), -double(INFINITY), 0x1p63, -0x1p63, -0x1.0000000000001p63, 1e300}) {
+        L.stack.push_back(Value::N(x)); CHECK(SCLuaHelp::ToInt(&L, -1) == 0); L.Pop(1);
+    }
+    L.stack.push_back(Value::N(0x1.fffffffffffffp62)); CHECK(SCLuaHelp::ToInt(&L, -1) == -1024); L.Pop(1);   // the last double below 2^63
     int ri[2] = {0, 0}; CHECK(SCLuaHelp::ReadTableRange(&L, "pair", ri, 1) && ri[0] == 3 && ri[1] == 9);
     CHECK(SCLuaHelp::ReadTableRange(&L, "cost", ri, 1) && ri[0] == 1235 && ri[1] == 1235);
     CHECK(!SCLuaHelp::ReadTableRange(&L, "nope", ri, 1));
