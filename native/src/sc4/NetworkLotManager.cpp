@@ -4,6 +4,7 @@
 // (0x100aacd70) unless stated otherwise.
 #include "sc4/NetworkLotManager.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <utility>
@@ -512,37 +513,14 @@ bool cSC4NetworkLotManager::DoMessage(cIGZMessage2* message) {
             if (!lot) break;
             std::int32_t rect[4] = {0, 0, 0, 0};
             lot->GetBoundingRect(rect);
-            rect[0] -= 1;
-            rect[1] -= 1;
-            rect[2] += 1;
-            rect[3] += 1;
-            const std::int32_t minX = rect[0];
-            const std::int32_t maxX = rect[2] >= rect[0] ? rect[2] : rect[0];
-            const std::int32_t maxZ = rect[3] >= rect[1] ? rect[3] : rect[1];
+            const std::int32_t x0 = rect[0] - 1, z0 = rect[1] - 1, x1 = rect[2] + 1, z1 = rect[3] + 1;
             const int cellsX = Host().CityCellCountX();
             const int cellsZ = Host().CityCellCountZ();
-            const std::int32_t width = maxX - minX;
-            // Quirk kept: the original's loop starts at (0,0) and only reaches the rectangle on its
-            // second pass, then steps x by `width` on the middle rows (the border ring) and by 1 on the
-            // last row. The first row therefore begins at x = 1 and cell (0,0) is always marked.
-            std::int32_t x = 0, z = 0;
-            std::int32_t step = 1;
-            bool started = false;
-            for (;;) {
-                if (!started) {
-                    started = true;
-                } else {
-                    x += step;
-                    if (x > maxX) {
-                        if (maxZ <= z) break;
-                        ++z;
-                        step = width > 0 ? width : 1;
-                        if (maxZ <= z) step = 1;
-                        x = minX;
-                    }
-                }
-                if (z < cellsZ && x < cellsX && (x | z) >= 0) InsertUpdateCell(NetworkLotCellKey(x, z));
-            }
+            // Ours on purpose: the original (Mac 0x100406428, Windows 0x0060fede) starts its border walk at (0,0) instead of
+            // the rectangle's corner, so it marks row 0 and both side columns from there down.
+            for (std::int32_t z = std::max(z0, 0); z <= std::min(z1, cellsZ - 1); ++z)
+                for (std::int32_t x = std::max(x0, 0); x <= std::min(x1, cellsX - 1); ++x)
+                    if (x == x0 || x == x1 || z == z0 || z == z1) InsertUpdateCell(NetworkLotCellKey(x, z));
             ProcessUpdateList();
             lot->Release();
             break;

@@ -8,6 +8,7 @@
 // GZCOM visual-effect factory, the resource manager (enumerator / exemplar holder / DB segment / store)
 // and the two SC4Write/ReadGZSerializable helpers. Configuration exemplars are real cSCPropertyHolder
 // objects driven through cSCPropertyHelp, exactly like the game's resources.
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -1604,26 +1605,30 @@ int main() {
         }
         rectangle->Release();
 
-        // 0xe8bda2e7 marks the one-cell border around the lot. Quirk: cell (0,0) is always marked and
-        // the first row starts at x = 1 (the ring's middle rows only mark the two side cells).
-        FakeLot* changedLot = local.AddLot(2, 2);
-        changedLot->rect[0] = 2;
-        changedLot->rect[1] = 2;
-        changedLot->rect[2] = 3;
-        changedLot->rect[3] = 3;
-        local.findCalls.clear();
-        auto* lotChanged = NewMessage(0xe8bda2e7);
-        lotChanged->SetIGZUnknown(changedLot);
-        CHECK(fifteen->DoMessage(lotChanged));
-        {
-            std::set<std::pair<int, int>> expected;
-            expected.insert({0, 0});
-            for (int x = 1; x <= 4; ++x) expected.insert({x, 0});
-            for (int z = 1; z <= 3; ++z) { expected.insert({1, z}); expected.insert({4, z}); }
-            for (int x = 1; x <= 4; ++x) expected.insert({x, 4});
-            CHECK(RefreshCells(local, kNetworkLotOccupantFlagMask) == expected);
-        }
-        lotChanged->Release();
+        // 0xe8bda2e7 marks the one-cell border around the lot, cells off the city left out: a 2x2 lot in the middle of a
+        // wide city, then one in the corner x = 511, z = 0. (The original's walk starts at (0,0); ours does not.)
+        const int oldCellsX = local.cellsX, oldCellsZ = local.cellsZ;
+        const bool oldWide = gWideCells;
+        local.cellsX = local.cellsZ = 512;
+        gWideCells = true;
+        const auto changedCells = [&](int x, int z) {
+            FakeLot* lot = local.AddLot(x, z);
+            const int rect[4] = {x, z, x + 1, z + 1};
+            std::copy(rect, rect + 4, lot->rect);
+            local.findCalls.clear();
+            auto* lotChanged = NewMessage(0xe8bda2e7);
+            lotChanged->SetIGZUnknown(lot);
+            CHECK(fifteen->DoMessage(lotChanged));
+            lotChanged->Release();
+            return RefreshCells(local, kNetworkLotOccupantFlagMask);
+        };
+        CHECK((changedCells(300, 400) == std::set<std::pair<int, int>>{
+            {299, 399}, {300, 399}, {301, 399}, {302, 399}, {299, 400}, {302, 400},
+            {299, 401}, {302, 401}, {299, 402}, {300, 402}, {301, 402}, {302, 402}}));
+        CHECK((changedCells(510, 0) == std::set<std::pair<int, int>>{{509, 0}, {509, 1}, {509, 2}, {510, 2}, {511, 2}}));
+        local.cellsX = oldCellsX;
+        local.cellsZ = oldCellsZ;
+        gWideCells = oldWide;
 
         // 0x69247dc8 creates and removes a pothole.
         local.createVisualEffectCalls = 0;

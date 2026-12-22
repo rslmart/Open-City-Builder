@@ -56,9 +56,6 @@
 //    configuration pointer; Init reattaches the configuration by id.
 //  * Write dereferences the lot's configuration pointer unconditionally in the binary; the port falls
 //    back to the id Read stored (see the comment at the call site) so Write-after-Read does not crash.
-//  * The lot-state message (0xe8bda2e7) walks the one-cell border around the lot with a loop that
-//    starts at cell (0,0) and begins its first row at x = 1, so it always marks cell 0 and never marks
-//    the lot's westmost border cell on the first row. Both are kept.
 //  * ReadLotConfiguration takes a *second* reference on the configuration it fills (it is handed a
 //    fresh object that already owns one) and releases it before returning; the caller's AddRef +
 //    AddLotConfiguration reference keep the object alive.
