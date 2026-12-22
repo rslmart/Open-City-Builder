@@ -117,8 +117,8 @@ bool cSC4FireProtectionSimulator::DoMessage(cIGZMessage2* message) {
             ReadSimulatorTunableValues(host_->SimulatorExemplar());
         break;
     case 0x26d31ec1: {   // as the police simulator's RepairFileLists
-        std::vector<void*> placed;
-        if (host_->PlacedBuildings(placed))
+        PlacedBuildings placed;
+        if (host_->FindPlacedBuildings(placed))
             cSC4ProtectionSimulator::RepairFileList("fire stations", protection_.Stations(), placed,
                 [this](void* occupant) { return host_->FireOccupant(occupant); }, [this](IFireOccupant* o) { protection_.DoOccupantInserted(o); },
                 [this](IFireOccupant* o) { protection_.DoOccupantRemoved(o); });

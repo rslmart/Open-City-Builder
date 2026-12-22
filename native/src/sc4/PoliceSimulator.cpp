@@ -640,11 +640,8 @@ void cSC4PoliceSimulator::DoOccupantInserted(IPoliceOccupant* occupant) {
     if (IsPoliceStation(occupant)) host_->PostMessage(kPoliceMessageStationsChanged, nullptr);
     if (!IsJail(occupant)) return;
     jails_.push_back(occupant);
-    float fraction = 0.0f;
-    if (host_->FundingFraction(occupant, kPoliceJailFundingProperty, fraction)) {
-        if (FindIn(fundedJails_, occupant) == fundedJails_.end()) fundedJails_.push_back(occupant);
-        host_->RegisterFundedStation(occupant, kPoliceJailFundingProperty, true);
-    }
+    if (host_->RegisterFundedStation(occupant, kPoliceJailFundingProperty, true) &&   // 0x1000a51ca: only with a department
+        FindIn(fundedJails_, occupant) == fundedJails_.end()) fundedJails_.push_back(occupant);
     RecalculateCriminalStatistics();
 }
 
@@ -670,16 +667,13 @@ void cSC4PoliceSimulator::DoOccupantRemoved(IPoliceOccupant* occupant) {
 
 // The loaded city is initialized: its lists against the occupant manager's buildings (cSC4ProtectionSimulator::RepairFileList).
 void cSC4PoliceSimulator::RepairFileLists() {
-    std::vector<void*> placed;
-    if (!host_->PlacedBuildings(placed)) return;
+    PlacedBuildings placed;
+    if (!host_->FindPlacedBuildings(placed)) return;
     const auto view = [this](void* occupant) { return host_->PoliceOccupant(occupant); };
     cSC4ProtectionSimulator::RepairFileList("police stations", protection_.Stations(), placed, view,
         [this](IPoliceOccupant* o) { protection_.DoOccupantInserted(o); }, [this](IPoliceOccupant* o) { protection_.DoOccupantRemoved(o); });
     cSC4ProtectionSimulator::RepairFileList("funded jails", fundedJails_, placed, view, [this](IPoliceOccupant* o) {
-        float fraction = 0.0f;
-        if (!IsJail(o) || !host_->FundingFraction(o, kPoliceJailFundingProperty, fraction)) return;
-        fundedJails_.push_back(o);
-        host_->RegisterFundedStation(o, kPoliceJailFundingProperty, true);
+        if (IsJail(o) && host_->RegisterFundedStation(o, kPoliceJailFundingProperty, true)) fundedJails_.push_back(o);
     }, [this](IPoliceOccupant* o) {
         fundedJails_.remove(o);
         cSC4ProtectionSimulator::DropFileReference(fileFundedJails_, o);

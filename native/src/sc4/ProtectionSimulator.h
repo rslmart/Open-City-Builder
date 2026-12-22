@@ -22,6 +22,7 @@
 #include <cstdlib>
 #include <list>
 #include <memory>
+#include <unordered_set>
 #include <vector>
 
 #include "gz/cIGZUnknown.h"
@@ -71,6 +72,14 @@ public:
 // The 0xc9c00435 "dispatch" view (GetDispatchesAtStation etc.). Answered at +0x10 by the fire/police
 // simulators; kept as a distinct (empty) base so cIGZSerializable lands at +0x18, as in the binary.
 class cISC4ProtectionDispatchSimulator : public cIGZUnknown {};
+
+// The buildings of the city's occupant manager, for RepairFileList. `eligible`: the occupants that may be a station or a jail, in
+// the manager's order, without those with 0x029244db (DoMessage lists none). `endDispatches` ends the calls of a building.
+struct PlacedBuildings {
+    std::unordered_set<cIGZUnknown*> all;
+    std::vector<void*> eligible;
+    void (*endDispatches)(cIGZUnknown* building) = nullptr;
+};
 
 class IProtectionHost {
 public:
@@ -150,22 +159,19 @@ public:
         if (object) std::erase_if(references, [object](const cRetainedReference& reference) { return reference.get() == object; });
     }
     // Port repair, once after a load: earlier builds saved lists that still named a demolished building or missed one built after
-    // the load before. `placed` is every building of the occupant manager (`view`: as the subclass's station); what is listed and
-    // placed stays as it is, in order.
+    // the load before. What is listed and placed stays as it is, in order. `view`: an occupant as the subclass's station.
     template <class T, class View, class Insert, class Remove>
-    static void RepairFileList(const char* name, const std::list<T*>& live, const std::vector<void*>& placed, View view, Insert insert, Remove remove) {
-        using Station = decltype(view(nullptr));
-        std::vector<Station> buildings;
-        for (void* occupant : placed) buildings.push_back(view(occupant));
+    static void RepairFileList(const char* name, const std::list<T*>& live, const PlacedBuildings& placed, View view, Insert insert, Remove remove) {
         const std::list<T*> saved = live;
         for (T* building : saved) {
-            if (std::find(buildings.begin(), buildings.end(), building) != buildings.end()) continue;
+            if (placed.all.count(building->Object())) continue;
             const cRZAutoRefCount<cIGZUnknown> held(building->Object());   // the file's reference may be the last one
-            remove(static_cast<Station>(building));
+            if (placed.endDispatches) placed.endDispatches(building->Object());
+            remove(static_cast<decltype(view(nullptr))>(building));
         }
         const std::size_t kept = live.size();
-        for (Station building : buildings)   // a building with 0x029244db is not listed when it is built either (DoMessage)
-            if (std::find(live.begin(), live.end(), building) == live.end() && !building->PropertyHolder()->HasProperty(0x029244db)) insert(building);
+        for (void* occupant : placed.eligible)   // known limit: a station added here has all its units at home, also one out at the save
+            if (auto* building = view(occupant); std::find(live.begin(), live.end(), building) == live.end()) insert(building);
         if (std::getenv("SC4_DEBUG"))
             std::fprintf(stderr, "%s after the load: %zu kept, %zu dropped, %zu added\n", name, kept, saved.size() - kept, live.size() - kept);
     }

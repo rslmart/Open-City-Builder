@@ -304,7 +304,7 @@ public:
     float DepartmentBudgetFraction() override { Seam("IPoliceHost::DepartmentBudgetFraction"); return 0; }
     void SetStrikerGroup(IPoliceOccupant* occupant, bool add) override { Seam("IPoliceHost::SetStrikerGroup");}
     void SetJailbreakGroup(IPoliceOccupant* occupant, bool add) override { Seam("IPoliceHost::SetJailbreakGroup");}
-    void RegisterFundedStation(IPoliceOccupant* occupant, std::uint32_t propertyId, bool add) override { Seam("IPoliceHost::RegisterFundedStation");}
+    bool RegisterFundedStation(IPoliceOccupant* occupant, std::uint32_t propertyId, bool add) override { Seam("IPoliceHost::RegisterFundedStation"); return false; }
     int AvailableDispatchCount(std::uint32_t purpose) override { Seam("IPoliceHost::AvailableDispatchCount"); return {}; }
     std::vector<std::uint32_t> ActiveDispatches(std::uint32_t purpose) override { Seam("IPoliceHost::ActiveDispatches"); return {}; }
     bool GetDispatch(std::uint32_t id, ProtectionDispatchInfo& info) override { Seam("IPoliceHost::GetDispatch"); return false; }
