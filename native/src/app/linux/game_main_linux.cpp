@@ -2675,6 +2675,8 @@ int RunScenario(const std::string& path) {
             native::NativeNetworkLotPothole(x, z, damaged != 0);
         } else if (command == "netlotsverify") {   // netlotsverify: restyle every piece and compare with the saved style
             native::NativeNetworkLotVerify();
+        } else if (command == "streetstale") {   // streetstale: how many street and avenue cells have an out-of-date style (changes nothing)
+            native::NativeStreetStaleReport();
         } else if (command == "netlots") {   // netlots X Z [R]: the network lot manager and the pieces around a cell
             int x = 0, z = 0, r = 1;
             words >> x >> z >> r;

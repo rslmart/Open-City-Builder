@@ -9,6 +9,8 @@ void InstallNetworkLotHosts();   // replaces the neutral INetworkLotManagerHost 
 void NativeNetworkLotReport(int x, int z, int radius);
 // Kit check: every piece restyled and compared with the style the original saved; every lot checked for compatibility.
 void NativeNetworkLotVerify();
+// Bench: the street and avenue cells whose style is not what the manager would give them now. Changes nothing.
+void NativeStreetStaleReport();
 void NativeNetworkLotPothole(int x, int z, bool damaged);   // kit: the pothole message on a cell
 
 }  // namespace native

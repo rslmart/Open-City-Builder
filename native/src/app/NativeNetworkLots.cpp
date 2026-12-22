@@ -585,6 +585,64 @@ void NativeNetworkLotVerify() {
                 styleSame, styleDiff, lots, lotsCompatible, lotsIncompatible);
 }
 
+// Bench: UpdateRoadStyle / UpdateAvenueStyle's answer for every piece they would style, compared with the piece's style; nothing
+// is set. An avenue piece is judged with its whole run (the connected avenue pieces of the same IsIntersection): the run's
+// commonest zone and wealth style all of it. The first cell of a run in the scan starts the walk.
+void NativeStreetStaleReport() {
+    auto* manager = dynamic_cast<cSC4NetworkLotManager*>(Component(CityComponent::NetworkLotManager));
+    if (!manager) {
+        std::printf("streetstale: no manager\n");
+        return;
+    }
+    int cells = 0, stale = 0;
+    const int cellsX = g_host.CityCellCountX(), cellsZ = g_host.CityCellCountZ();
+    const auto compare = [&](INetworkLotNetworkOccupant* piece, std::uint32_t under, std::uint8_t variation) {
+        const cSC4NetworkOccupant* now = static_cast<PieceView*>(piece)->Piece();
+        ++cells;
+        if (now->UnderTexture() != under || now->GetVariation() != variation) ++stale;
+    };
+    const auto variationOf = [](std::uint32_t zone, std::uint32_t wealth) { return kNetworkLotVariation[zone * 3 + (wealth ? wealth - 1 : 0)]; };
+    const auto commonest = [](const int* tally, int n) {   // the first of the highest counts; the 0 entry never competes
+        int best = 0, most = 0;
+        for (int i = 1; i < n; ++i) if (tally[i] > most) most = tally[best = i];
+        return static_cast<std::uint32_t>(best);
+    };
+    std::set<std::pair<int, int>> walked;   // avenue cells already judged
+    for (int z = 0; z < cellsZ; ++z) {
+        for (int x = 0; x < cellsX; ++x) {
+            INetworkLotNetworkOccupant* piece = g_host.FindNetworkOccupant(x, z, kNetworkLotOccupantFlagMask, true);
+            if (!piece || piece->HasAnyNetworkFlag(kNetworkLotBusyFlagMask | kNetworkLotNoStyleFlagMask) || !piece->IsUsable()) continue;
+            if (!piece->HasNetworkFlag(kNetworkLotAvenueFlag)) {
+                const std::uint32_t zone = manager->GetZoneTypeForNetwork(x, z) & 0xf, wealth = manager->GetWealthForNetwork(x, z) & 3;
+                const bool twoLane = piece->HasAnyNetworkFlag(kNetworkLotStyleTwoFlag) && !piece->HasAnyNetworkFlag(kNetworkLotStyleDRoadFlag);
+                compare(piece, twoLane ? (zone ? 0x8400000u : 0u) : kNetworkLotUnderTextureId[zone * 4 + wealth], variationOf(zone, wealth));
+                continue;
+            }
+            if (!walked.insert({x, z}).second) continue;
+            const bool intersection = piece->IsIntersection();
+            int zones[16] = {}, wealths[4] = {};
+            std::vector<std::pair<int, int>> run{{x, z}};
+            for (std::size_t at = 0; at < run.size(); ++at) {
+                const auto [cx, cz] = run[at];
+                ++zones[manager->GetZoneTypeForNetwork(cx, cz) & 0xf];
+                ++wealths[manager->GetWealthForNetwork(cx, cz) & 3];
+                const std::uint32_t edges = g_host.FindNetworkOccupant(cx, cz, kNetworkLotAvenueFlag, true)->GetEdgeTypesFlag(kNetworkAvenueNetworkType);
+                for (int i = 0; i < 4; ++i) {
+                    const int nx = cx + kNetworkLotDeltaX[i], nz = cz + kNetworkLotDeltaZ[i];
+                    if (((edges >> (8 * i)) & 7u) == 0 || nx < 0 || nz < 0 || nx >= cellsX || nz >= cellsZ) continue;
+                    INetworkLotNetworkOccupant* next = g_host.FindNetworkOccupant(nx, nz, kNetworkLotAvenueFlag, true);
+                    if (next && next->IsIntersection() == intersection && walked.insert({nx, nz}).second) run.push_back({nx, nz});
+                }
+            }
+            const std::uint32_t zone = commonest(zones, 16), wealth = commonest(wealths, 4);
+            for (const auto& [cx, cz] : run) {
+                INetworkLotNetworkOccupant* member = g_host.FindNetworkOccupant(cx, cz, kNetworkLotAvenueFlag, true);
+                if (member->IsUsable()) compare(member, kNetworkLotUnderTextureId[zone * 4 + wealth], variationOf(zone, wealth));
+            }
+        }
+    }
+    std::printf("streetstale: %d of %d cells\n", stale, cells);
+}
 
 // Kit: the pothole message's handler on a cell (damaged 1 = the effect starts, 0 = it stops).
 void NativeNetworkLotPothole(int x, int z, bool damaged) {
