@@ -191,14 +191,12 @@ inline void RunWorker() {
             if (wait <= 0.0) {
                 const std::uint32_t days = s.hooks->Tick(++number);
                 s.ticksDone.fetch_add(1, std::memory_order_relaxed);
-                Give(s);
-                if (days) {
-                    {
-                        std::lock_guard<std::mutex> lock(s.wakeMutex);
-                        s.days += days;
-                    }
-                    s.progress.notify_all();
+                if (days) {   // counted before the lock goes: a later window's day wait must not see this day as its own
+                    std::lock_guard<std::mutex> lock(s.wakeMutex);
+                    s.days += days;
                 }
+                Give(s);
+                if (days) s.progress.notify_all();
                 continue;
             }
             sleepMs = wait;
