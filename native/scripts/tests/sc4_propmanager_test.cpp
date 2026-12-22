@@ -156,6 +156,23 @@ int main() {
 
     OccupantList list;
     const int cells[4] = {0, 0, 10, 10};
+    {   // the usage filter takes the props of the asked usage, subclasses included, and passes over an occupant that is no prop
+        auto* tree = new cSC4Occupant();
+        auto* sign = new cSC4TextDecalOccupant();
+        host.manager.InsertOccupant(tree, 0);
+        host.manager.InsertOccupant(sign, 0);
+        sign->SetPropUsage(4);
+        CHECK(mgr->GetStreetProps(list, cells));
+        OccupantList expected;
+        for (cISC4Occupant* o : host.manager.items) {
+            auto* p = dynamic_cast<cSC4PropOccupant*>(o);
+            if (p && p->GetPropUsage() == 4) expected.push_back(o);
+        }
+        CHECK(expected.size() == 2 && list == expected);
+        host.manager.ReleaseOccupantList(list);
+        host.manager.RemoveOccupant(sign, false, 0);
+        host.manager.RemoveOccupant(tree, false, 0);
+    }
     CHECK(mgr->GetCityProps(list, cells) && list.size() == 1);
     host.manager.ReleaseOccupantList(list);
     CHECK(mgr->GetStreetProps(list, 2, 3) == false && list.size() == 1);   // position 40,56 -> cell (2,3)
