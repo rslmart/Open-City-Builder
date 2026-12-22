@@ -32,6 +32,8 @@ void ReadArrayPart(cISCLua* lua, int index, int n, Store store) {
 
 }  // namespace
 
+int ToInt(cISCLua* lua, int index) { return static_cast<int>(TruncateToUnsigned(lua->ToNumber(index))); }
+
 // 0x1001e741c
 bool GetGlobal(cISCLua* lua, const char* name) {
     lua->GetGlobal(name);

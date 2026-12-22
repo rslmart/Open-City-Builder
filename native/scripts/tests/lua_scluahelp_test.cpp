@@ -215,6 +215,10 @@ int main() {
     float rf[2] = {0, 0}; CHECK(SCLuaHelp::ReadTableRange(&L, "pair", rf, 1) && rf[0] == 3 && rf[1] == 9);
     CHECK(SCLuaHelp::ReadTableRange(&L, "one", rf, 1) && rf[0] == 5 && rf[1] == 5);
     CHECK(SCLuaHelp::ReadTableRange(&L, "single", rf, 1) && rf[0] == 7 && rf[1] == 7);
+    // a script function's id argument above 0x7fffffff keeps its bits (0x1003fd43d converts through 64 bits); a negative one too
+    L.stack.push_back(Value::N(double(0xa2bf1e43u)));
+    CHECK(static_cast<std::uint32_t>(SCLuaHelp::ToInt(&L, -1)) == 0xa2bf1e43u); L.Pop(1);
+    L.stack.push_back(Value::N(-2.5)); CHECK(SCLuaHelp::ToInt(&L, -1) == -2); L.Pop(1);
     int ri[2] = {0, 0}; CHECK(SCLuaHelp::ReadTableRange(&L, "pair", ri, 1) && ri[0] == 3 && ri[1] == 9);
     CHECK(SCLuaHelp::ReadTableRange(&L, "cost", ri, 1) && ri[0] == 1235 && ri[1] == 1235);
     CHECK(!SCLuaHelp::ReadTableRange(&L, "nope", ri, 1));
