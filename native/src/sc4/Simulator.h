@@ -160,9 +160,10 @@ public:
     void SetClockForTest(std::function<std::uint32_t()> clock) { clock_ = std::move(clock); }
 
 private:
-    // Port: ordered by when the agents were first added. The original's map orders them by pointer, so what runs first each day depends
-    // on where the memory lands, and so does the city's growth: with the building simulator before the demand simulator (as the port's
-    // pointers fell in every launch looked at) builders act on yesterday's demand and overshoot it; the original's cities do not.
+    // Port: ordered by when an agent was first added (again after it left every interval). The original's map orders them by pointer, so
+    // what runs first each day depends on where the memory lands. That matters: in five-year runs of one city the port's address order
+    // (the building simulator before the demand simulator in each of six launches) overshot the demand for middle-wealth homes, -211
+    // against the original's -17; this order gives -5. The original's own order is not known.
     struct AgentOrder {
         bool operator()(cIGZMessageTarget2* a, cIGZMessageTarget2* b) const;
     };
