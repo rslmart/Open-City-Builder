@@ -417,6 +417,9 @@ public:
     const cSC4LotConfigurationObject* LotConfigurationObjectOf(cSC4Lot* lot, cSC4LotConfiguration* configuration, cISC4Occupant* occupant);
     void SetEmptyLotBaseTexture(cSC4Lot* lot);                                                    // @ 0x100146066
     void RemoveLotBaseTexture(cSC4Lot* lot);                                                      // @ 0x10014652e
+    // port: Init's repair of a wide city saved with textures 256 cells away from their lots; `refitted` is each texture a refit just
+    // set, with its lot
+    int RemoveMisfiledLotBaseTextures(const std::map<cISC4LotBaseTextureOccupant*, cSC4Lot*>& refitted);
     // Demolition (lot-developer.md §7; i386 0x000f1b84 / 0x000f392c / 0x000ec5f6 / 0x000f12cc / 0x000f385c).
     bool StartDemolishLot(cSC4Lot* lot);                                                          // slot 12
     void EndDemolishLot(cSC4Lot* lot);                                                            // slot 13
@@ -440,7 +443,8 @@ public:
     // The lot-state-changed message (0xe8bda2e7) for the lot whose snapshot it carries: a lot reaching state 3 or 4 gets its
     // configuration's base textures, one finishing construction (2 -> 3) its props, flora and network nodes (DoMessage branch).
     void DoLotStateChanged(const cSC4Lot& snapshot, std::uint32_t oldState, std::uint32_t newState);
-    void SetNormalLotBaseTexture(cSC4Lot* lot, cSC4LotConfiguration* configuration);                                 // vslot 0xb0
+    // vslot 0xb0. Port: returns the texture it set (the occupant manager holds it), null when it set none.
+    cISC4LotBaseTextureOccupant* SetNormalLotBaseTexture(cSC4Lot* lot, cSC4LotConfiguration* configuration);
     void AddLotProps(cSC4Lot* lot, cSC4LotConfiguration* configuration);                                             // i386 0x000ef4c0
     cISC4Occupant* SelectAndCreateLotProp(cSC4Lot* lot, std::uint32_t objectIndex);                                 // i386 0x000ef38a
     cISC4Occupant* CreateLotProp(cSC4Lot* lot, std::uint32_t objectIndex, std::uint32_t propType);                 // i386 0x000ee79c (slot 63)
