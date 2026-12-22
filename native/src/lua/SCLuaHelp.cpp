@@ -3,6 +3,8 @@
 #include <cmath>
 #include <cstdint>
 
+#include "lua/Lua5Thread.h"   // CvtTrunc64
+
 namespace SCLuaHelp {
 
 namespace {
@@ -10,8 +12,9 @@ namespace {
 // Signed values: the original adds 1.5*2^23 to the float and subtracts its bit pattern, i.e. round-to-nearest-even
 // of (float)value (exact only for |value| < 2^22, same as here for the values the game scripts use).
 int RoundToInt(double value) { return static_cast<int>(std::nearbyintf(static_cast<float>(value))); }
-// Unsigned values: the double is truncated through a 64-bit integer and stored as 32 bits.
-unsigned TruncateToUnsigned(double value) { return static_cast<unsigned>(static_cast<std::int32_t>(static_cast<std::int64_t>(value))); }
+// Unsigned values: the double is truncated through a 64-bit integer and stored as 32 bits (0 for NaN and what 64 bits cannot
+// hold: cvttsd2si gives 0x8000000000000000).
+unsigned TruncateToUnsigned(double value) { return static_cast<unsigned>(lua5::CvtTrunc64(value)); }
 
 const char* SafeString(cISCLua* lua, int index) {
     const char* s = lua->ToString(index);
@@ -31,6 +34,8 @@ void ReadArrayPart(cISCLua* lua, int index, int n, Store store) {
 }
 
 }  // namespace
+
+int ToInt(cISCLua* lua, int index) { return static_cast<int>(TruncateToUnsigned(lua->ToNumber(index))); }
 
 // 0x1001e741c
 bool GetGlobal(cISCLua* lua, const char* name) {

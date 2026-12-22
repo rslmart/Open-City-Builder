@@ -23,6 +23,7 @@
 #include "app/NativeCityView.h"
 #include "gz/CheatCodeManager.h"
 #include "gz/GZCOMDirector.h"
+#include "lua/SCLuaHelp.h"
 #include "lua/SCLuaInstance.h"
 #include "lua/SCLuaScripts.h"
 #include "rz/cRZMessage2Standard.h"
@@ -137,7 +138,7 @@ void AdviceMessageBox(const char* caption, const char* text) { std::printf("advi
 // ---- the advice API (lua-game-extensions.md 2: every function finds its host through the state, does all Lua access
 // through cISCLua and acts on the system's context advice)
 cISCLua* HostOf(lua_State* L) { return lua5::SCLuaFromState(reinterpret_cast<::lua_State*>(L)); }
-int Trunc(cISCLua* lua, int index) { return static_cast<int>(lua->ToNumber(index)); }
+int Trunc(cISCLua* lua, int index) { return SCLuaHelp::ToInt(lua, index); }
 bool HasNumberArg(cISCLua* lua) { return lua->GetTop() > 0 && lua->IsNumber(-1); }
 cISC4Advice* Context() { cSC4AdvisorSystem* s = System(); return s ? s->GetContextAdvice() : nullptr; }
 cISC4AdviceSubject* SubjectArg(cISCLua* lua, cSC4AdvisorSystem* system) {
