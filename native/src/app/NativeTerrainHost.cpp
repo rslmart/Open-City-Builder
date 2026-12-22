@@ -534,7 +534,7 @@ struct NativeTerrainHost final : ITerrainHost {
         buffer->Release();
         return image;
     }
-    std::mt19937 rng_{12345};
+    std::mt19937 rng_{platform::LaunchSeed(0x4c09c543u, 12345)};   // cSTETerrain::sRand, 0x1007439a2
     // The edge reconcile's region side (cSTETerrain::ReconcileEdgesWithNeighboringCities, i386 0x004e7b8a; a new city runs it without
     // dialogs): the app's regional city (vslot 0x1c0) and region (vslot 0x118), the region cities' place and size, and each
     // neighbour's save game opened for its edge altitudes (SC4OpenSaveGame / SC4CloseSaveGame).
