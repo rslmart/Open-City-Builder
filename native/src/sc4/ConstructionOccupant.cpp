@@ -553,7 +553,8 @@ bool cSC4ConstructionOccupant::DoMessage(cIGZMessage2* message) {
 void cSC4ConstructionOccupant::DoDailySim() {
     if (!building_ || stage_ == 4 || !g_host) return;
     const std::uint32_t today = g_host->SimulatorDay();
-    if (std::getenv("SC4_CONSTRUCTIONDEBUG"))
+    static const bool trace = std::getenv("SC4_CONSTRUCTIONDEBUG") != nullptr;   // read once: this runs per site and day
+    if (trace)
         std::fprintf(stderr, "construction: day %u stage %u next %u segment %u of %u\n", today, stage_, nextStageDay_,
                      currentSegment_, segmentCount_);
     if (nextStageDay_ > today) return;

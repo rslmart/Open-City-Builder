@@ -595,7 +595,8 @@ public:
     void RenderModelInstance(SC4DrawContext* context, s3d::cIS3DModelInstance* instance, s3d::cS3DMeshAndMaterial* meshes,
                              const s3d::SC4DrawAttributes* attributes, bool flag) override {
         static int drawn = 0;
-        if (std::getenv("SC4_DEBUG") && (++drawn == 1 || drawn % 20000 == 0)) std::fprintf(stderr, "s3d: model draw #%d\n", drawn);
+        static const bool debug = std::getenv("SC4_DEBUG") != nullptr;   // read once: this runs per model and frame
+        if (debug && (++drawn == 1 || drawn % 20000 == 0)) std::fprintf(stderr, "s3d: model draw #%d\n", drawn);
         if (context) context->RenderModelInstance(instance, meshes, attributes, flag);
     }
     void TransformBoundingBox(const cS3DTransform& transform, cS3DBoundingBox& box) override {

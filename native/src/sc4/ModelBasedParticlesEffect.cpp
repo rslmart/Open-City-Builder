@@ -620,7 +620,8 @@ void cSC4ModelBasedParticlesEffect::DrawParticle(cSC4MBParticle* particle, SC4Dr
         model_->SetDrawAttributes(attributes);
         if (draw) model_->Draw(draw, false);
         static int traced = 0;
-        if (std::getenv("SC4_FXDEBUG") && traced++ % 40 == 0)
+        static const bool trace = std::getenv("SC4_FXDEBUG") != nullptr;   // read once: this runs per particle and frame
+        if (trace && traced++ % 40 == 0)
             std::fprintf(stderr, "fx: draw %p at %.1f %.1f %.1f scale %.3f frame %.1f/%d vel %.2f %.2f %.2f rot z-axis %.2f %.2f %.2f y-axis %.2f %.2f %.2f\n", static_cast<void*>(this),
                          transform.translation[0], transform.translation[1], transform.translation[2], transform.scale, particle->frame, frames, particle->velocity.x,
                          particle->velocity.y, particle->velocity.z, transform.rotation[0][2], transform.rotation[1][2], transform.rotation[2][2], transform.rotation[0][1],
