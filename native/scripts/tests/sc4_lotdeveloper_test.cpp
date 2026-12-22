@@ -1,9 +1,12 @@
 #include <cmath>
 #include <cstdio>
+#include <list>
 #include <vector>
 
+#include "sc4/CellKey.h"
 #include "sc4/Lot.h"
 #include "sc4/LotBaseTextureOccupant.h"
+#include "sc4/LotConfiguration.h"
 #include "sc4/LotDeveloper.h"
 #include "sc4/OccupantManager.h"
 #include "sc4/SCPropertyHelp.h"
@@ -75,6 +78,46 @@ struct FakeLotHost final : ILotHost {
     cIGZUnknown* FindBuildingOccupant(const cSC4Lot&) override { return nullptr; }
     void WriteSerializable(cIGZOStream&, cIGZUnknown*) override {}
     cIGZUnknown* ReadSerializable(cIGZIStream&, std::uint32_t) override { return nullptr; }
+};
+// The construction services SetNormalLotBaseTexture reaches: the lots' configurations, cells 16 m wide; nothing else is used.
+struct FakeConfigurationRef final : cISC4LotConfigurationRef {
+    cSC4LotConfiguration* configuration = nullptr;
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 1; }
+    std::uint32_t Release() override { return 1; }
+    std::uint32_t GetID() const override { return 1; }
+};
+struct FakeConstruction final : ILotConstructionServices {
+    cISC4LotConfigurationRef* ConfigurationRef(cSC4LotConfiguration*) override { return nullptr; }
+    cSC4LotConfiguration* Configuration(cISC4LotConfigurationRef* ref) override { return ref ? static_cast<FakeConfigurationRef*>(ref)->configuration : nullptr; }
+    std::int32_t BuildingPurpose(std::uint32_t) override { return 1; }
+    std::uint32_t BuildingWealth(std::uint32_t) override { return 1; }
+    cISC4BuildingOccupant* AddNewBuildingOccupant(std::uint32_t, float[3], int) override { return nullptr; }
+    void CellCornerToPosition(int cx, int cz, float& x, float& z) override { x = cx * 16.0f; z = cz * 16.0f; }
+    float TerrainAltitude(float, float) override { return 0.0f; }
+    void DemolishBlockingOccupants(const float[3], const float[3], cISC4OccupantFilter*) override {}
+    void StartConstructionOccupant(cSC4Lot*) override {}
+    cSC4Lot* LotAt(int, int) override { return nullptr; }
+    std::uint32_t RandomBelow(std::uint32_t) override { return 0; }
+    bool LotTextureExists(std::uint32_t) override { return false; }
+    void ObjectPropTypes(const cSC4LotConfigurationObject&, std::vector<std::uint32_t>&) override {}
+    cISC4Occupant* AddLotProp(std::uint32_t, const float[3], std::int32_t) override { return nullptr; }
+    bool FloraTypeValid(std::uint32_t) override { return false; }
+    void FloraTypesInFamily(std::vector<std::uint32_t>&, std::uint32_t) override {}
+    cISC4Occupant* AddFlora(std::uint32_t, float[3]) override { return nullptr; }
+};
+// The texture occupant's host: it sets the occupant's bounding box from the terrain; nothing is drawn.
+struct FakeTextureHost final : ILotBaseTextureHost {
+    cSC4Lot* LotAtCell(int, int) override { return nullptr; }
+    float TerrainAltitudeAtVertex(int, int) override { return 0.0f; }
+    ILotBaseTextureBinding* CreateTextureBinding(std::uint32_t) override { return nullptr; }
+    int ViewZoom() override { return 0; }
+    void RendererRemoveModel(cIS3DModelInstance*) override {}
+    void RendererMoveModel(cIS3DModelInstance*) override {}
+    void RendererChangeModel(cIS3DModelInstance*, int) override {}
+    ILotBaseTextureViewSet* AcquireViewSet() override { return nullptr; }
+    void MoveOccupant(cISC4Occupant*) override {}
+    ILotCellTextureModel* CreateCellTextureModel(const LotBaseTextureSpecification&) override { return nullptr; }
 };
 }  // namespace
 
@@ -252,7 +295,7 @@ int main() {
         SetLotHost(&lotHost);
         auto* occupants = new cSC4OccupantManager();
         occupants->AddRef();
-        occupants->SetCitySize(1024.0f, 1024.0f);
+        occupants->SetCitySize(8192.0f, 8192.0f);   // 512 cells; the first lots below sit in the first 64
         occupants->Init();
         struct Textures final : ILotBaseTextureServices {
             cSC4OccupantManager* occupants = nullptr;
@@ -268,8 +311,9 @@ int main() {
             cISC4OccupantManager* OccupantManager() override { return occupants; }
             std::uint32_t ZoneDragColor(int) override { return 0xd0c00080; }
             std::uint8_t ZoneDisplayAlpha() override { return 0x80; }
-            int CityCellsX() override { return 64; }
-            int CityCellsZ() override { return 64; }
+            int cells = 64;
+            int CityCellsX() override { return cells; }
+            int CityCellsZ() override { return cells; }
             std::vector<cSC4LotBaseTextureOccupant*> made;   // the test's own references
             cISC4LotBaseTextureOccupant* CreateBaseTextureOccupant() override {
                 auto* occupant = new cSC4LotBaseTextureOccupant();
@@ -310,6 +354,104 @@ int main() {
             cSC4Lot lot(50, 10, 1, 1, 0);
             const auto specs = zoned(lot, 1);
             CHECK(specs.size() == 1 && specs[0].textureId == 0x2300 && specs[0].rotation == 0);
+        }
+        {   // RemoveStrayLotBaseTextures in a 512-cell city, after the walk over the lots a load makes (the lot developer's Init): what an
+            // older version filed 256 cells off goes, each lot keeps its own. The configurations' texture is 0.
+            SetWideCells(true);
+            textures.cells = 512;
+            occupants->RemoveOccupants(static_cast<int>(0x497f6d9d), true, 0);
+            FakeConstruction construction;
+            FakeTextureHost textureHost;
+            SetLotBaseTextureHost(&textureHost);
+            cSC4LotDeveloper::SetConstructionServices(&construction);
+            cSC4LotConfigurationObject base;
+            base.type = 2;
+            base.extra = {0};   // texture 0: the object's own, no pick
+            cSC4LotConfiguration one, two, part;   // one and two cells in a row, each with a texture; part: only the second cell
+            FakeConfigurationRef oneRef, twoRef, partRef;
+            one.GetLotConfigurationObjectArray().push_back(base);
+            two.GetLotConfigurationObjectArray().push_back(base);
+            base.x = 16.0f;
+            two.GetLotConfigurationObjectArray().push_back(base);
+            part.GetLotConfigurationObjectArray().push_back(base);
+            oneRef.configuration = &one;
+            twoRef.configuration = &two;
+            partRef.configuration = &part;
+            static std::list<cSC4Lot*> lots;
+            cSC4LotDeveloper::SetLotListProvider([]() -> const std::list<cSC4Lot*>* { return &lots; });
+            lotHost.zone = 1;
+            // facing 2: a lot's own cell is its first
+            cSC4Lot farLot(300, 20, 2, 1, 2), nearLot(44, 20, 1, 1, 2), emptyLot(45, 20, 1, 1, 2);
+            cSC4Lot partLot(94, 90, 2, 1, 2);                                // its own cell has no texture, like the marina (0xcc096cc8)
+            cSC4Lot bareLot(60, 30, 1, 1, 2);                                // built, its configuration is missing
+            cSC4Lot shoreSite(70, 40, 2, 1, 2), site(80, 40, 1, 1, 2);       // under construction; shoreSite's own cell is water
+            textures.lots = {&farLot, &nearLot, &emptyLot, &partLot, &bareLot, &shoreSite, &site};
+            for (cSC4Lot* each : textures.lots) each->AddRef();              // on the stack: the walk's Release must not be the last
+            farLot.SetLotConfiguration(&twoRef);
+            partLot.SetLotConfiguration(&partRef);
+            for (cSC4Lot* single : {&nearLot, &shoreSite, &site}) single->SetLotConfiguration(&oneRef);
+            for (cSC4Lot* built : {&farLot, &nearLot, &partLot, &bareLot}) built->SetState(kLotStateLivable, 0, 0);
+            for (cSC4Lot* begun : {&shoreSite, &site}) begun->SetState(kLotStateUnderConstruction, 0, 0);
+            emptyLot.SetState(kLotStateEmpty, 0, 0);
+            const auto load = [&] {
+                lots.clear();
+                dev.SetForceEmptyLotBaseTextures(true);                      // only turns the flag: the next call walks
+                lots.assign(textures.lots.begin(), textures.lots.end());
+                dev.SetForceEmptyLotBaseTextures(false);
+                return dev.RemoveStrayLotBaseTextures();
+            };
+            const auto put = [&](std::vector<int> xs, int z, int usage, std::uint32_t id) {   // an opaque texture on the cells (x, z)
+                std::vector<LotBaseTextureSpecification> specs(xs.size());
+                for (std::size_t i = 0; i < xs.size(); ++i) {
+                    specs[i].textureId = id;
+                    specs[i].cellX = static_cast<std::uint16_t>(xs[i]);
+                    specs[i].cellZ = static_cast<std::uint16_t>(z);
+                    specs[i].alpha = specs[i].combineMode = 0xff;
+                }
+                cISC4LotBaseTextureOccupant* texture = textures.CreateBaseTextureOccupant();
+                texture->SetUsage(usage);
+                texture->SetTextureSpecification(specs.data(), static_cast<std::uint32_t>(specs.size()), nullptr);
+                CHECK(occupants->InsertOccupant(texture->AsOccupant(), 0));
+                texture->Release();
+            };
+            using Ids = std::vector<std::uint32_t>;
+            const auto at = [&](int x, int z) {   // the ids of the textures in the city that show on the cell, in the order they were made
+                Ids ids;
+                for (cSC4LotBaseTextureOccupant* occupant : textures.made)
+                    if (occupant->IsFlagSet(1))
+                        for (const LotBaseTextureSpecification& spec : occupant->Specifications())
+                            if (spec.cellX == x && spec.cellZ == z) ids.push_back(spec.textureId);
+                return ids;
+            };
+            dev.SetEmptyLotBaseTexture(&emptyLot);
+            const Ids zone = at(45, 20);
+            CHECK(zone.size() == 1 && zone[0] != 0);
+            put({44, 45}, 20, 2, 0x101);          // farLot's, misfiled, before nearLot's own: nearLot's lookup meets it first
+            put({44, 45}, 20, 2, 0x102);
+            put({44}, 20, 2, 0x201);
+            put({95}, 90, 2, 0x202);              // partLot's own
+            put({60}, 30, 2, 0x103);              // misfiled, before bareLot's own
+            put({60}, 30, 2, 0x203);
+            put({71}, 40, 2, 0xa990c100);         // the construction textures; the second behind a misfiled one
+            put({80}, 40, 2, 0x104);
+            put({80}, 40, 2, 0xa990c200);
+            put({150}, 90, 1, 0x1005);            // a landfill's
+            put({10}, 200, 2, 0x105);             // misfiled, on no lot
+            for (int pass = 0; pass < 2; ++pass) {   // the second load only replaces partLot's, which its lookup does not find
+                CHECK(load() > 0);
+                CHECK(at(300, 20) == Ids{0} && at(301, 20) == Ids{0} && at(44, 20) == Ids{0} && at(45, 20) == zone);
+                CHECK(at(150, 90) == Ids{0x1005} && at(10, 200).empty());
+                CHECK(at(71, 40) == Ids{0xa990c100});
+                CHECK((at(80, 40) == Ids{0, 0xa990c200}));
+                CHECK(at(94, 90).empty() && at(95, 90) == Ids{0});
+                CHECK((at(60, 30) == Ids{0x103, 0x203}));   // which one is the lot's own is not known: both stay
+            }
+            cSC4LotDeveloper::SetLotListProvider(nullptr);
+            for (cSC4Lot* each : textures.lots) each->SetLotConfiguration(nullptr);
+            textures.lots.clear();
+            cSC4LotDeveloper::SetConstructionServices(nullptr);
+            SetLotBaseTextureHost(nullptr);
+            SetWideCells(false);
         }
         cSC4LotDeveloper::SetBaseTextureServices(nullptr);
         occupants->RemoveOccupants(static_cast<int>(0x497f6d9d), true, 0);

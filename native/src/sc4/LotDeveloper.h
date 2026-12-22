@@ -420,7 +420,8 @@ public:
     // Port only, a city wider than 256 cells, after a load. Versions up to 0.1.7 cut the cell of a built lot's base textures to
     // a byte: past cell 255 the lot's texture occupant was filed 256 cells away, where no lot looks for it, and the lot got
     // another at every load. When an occupant in lot use (usage 2) is not the one any lot finds at its own cell, every lot's
-    // texture is set again (the occupant a lot finds takes that lot's textures) and the occupants no lot finds are removed.
+    // texture is set again (the occupant a lot finds takes that lot's textures) and the occupants no lot finds are removed, but not
+    // a texture just set, a construction texture on its lot, or one on a lot whose configuration is missing.
     // Returns how many were removed; a city without such occupants is left as it is.
     int RemoveStrayLotBaseTextures();
     // Demolition (lot-developer.md §7; i386 0x000f1b84 / 0x000f392c / 0x000ec5f6 / 0x000f12cc / 0x000f385c).
@@ -446,7 +447,8 @@ public:
     // The lot-state-changed message (0xe8bda2e7) for the lot whose snapshot it carries: a lot reaching state 3 or 4 gets its
     // configuration's base textures, one finishing construction (2 -> 3) its props, flora and network nodes (DoMessage branch).
     void DoLotStateChanged(const cSC4Lot& snapshot, std::uint32_t oldState, std::uint32_t newState);
-    void SetNormalLotBaseTexture(cSC4Lot* lot, cSC4LotConfiguration* configuration);                                 // vslot 0xb0
+    // vslot 0xb0. Port: returns the texture occupant it set (the occupant manager holds it), null when it set none.
+    cISC4Occupant* SetNormalLotBaseTexture(cSC4Lot* lot, cSC4LotConfiguration* configuration);
     void AddLotProps(cSC4Lot* lot, cSC4LotConfiguration* configuration);                                             // i386 0x000ef4c0
     cISC4Occupant* SelectAndCreateLotProp(cSC4Lot* lot, std::uint32_t objectIndex);                                 // i386 0x000ef38a
     cISC4Occupant* CreateLotProp(cSC4Lot* lot, std::uint32_t objectIndex, std::uint32_t propType);                 // i386 0x000ee79c (slot 63)

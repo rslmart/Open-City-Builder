@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cmath>
 #include <map>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -1040,10 +1041,27 @@ int cSC4LotDeveloper::RemoveStrayLotBaseTextures() {
     cISC4OccupantManager* occupants = services ? services->OccupantManager() : nullptr;
     const std::list<cSC4Lot*>* list = g_lotList ? g_lotList() : nullptr;
     if (!WideCells() || !occupants || !list) return 0;
-    // the occupants in lot use that no lot finds at its own cell; each entry holds a reference
+    // the texture each lot was given below: a lot whose textures leave out its own cell (the marina) does not find it there
+    std::unordered_map<cSC4Lot*, cISC4Occupant*> given;
+    // what stays although no lot finds it: the construction texture of a lot under construction (it leaves out water cells), and
+    // everything on a lot whose configuration is missing, which is given no other
+    const auto stays = [&](cISC4Occupant* occupant) {
+        for (const LotBaseTextureSpecification& spec : static_cast<cSC4LotBaseTextureOccupant*>(occupant)->Specifications()) {
+            cSC4Lot* lot = services->LotAtCell(spec.cellX, spec.cellZ);
+            if (!lot || lot->GetState() == kLotStateEmpty) continue;
+            if (!g_construction || !g_construction->Configuration(lot->GetLotConfiguration())) return true;
+            if (lot->GetState() == kLotStateUnderConstruction && spec.textureId >> 16 == 0xa990) return true;   // CreateLotTexture's
+        }
+        return false;
+    };
+    // the occupants in lot use that are no lot's; each entry holds a reference
     const auto strays = [&](std::vector<cISC4Occupant*>& out) {
         std::unordered_set<cISC4Occupant*> found;
         for (cSC4Lot* lot : *list) {
+            if (const auto it = given.find(lot); it != given.end()) {
+                found.insert(it->second);
+                continue;
+            }
             int x = 0, z = 0;
             lot->GetLocation(x, z);
             cISC4Occupant* occupant = nullptr;
@@ -1062,7 +1080,7 @@ int cSC4LotDeveloper::RemoveStrayLotBaseTextures() {
                 lotUse = texture->GetUsage() == 2;
                 texture->Release();
             }
-            if (lotUse && found.count(occupant) == 0) out.push_back(occupant);
+            if (lotUse && found.count(occupant) == 0 && !stays(occupant)) out.push_back(occupant);
             else occupant->Release();
         }
     };
@@ -1076,8 +1094,11 @@ int cSC4LotDeveloper::RemoveStrayLotBaseTextures() {
     for (cSC4Lot* lot : lots) lot->AddRef();
     for (cSC4Lot* lot : lots) {
         cSC4LotConfiguration* configuration = g_construction ? g_construction->Configuration(lot->GetLotConfiguration()) : nullptr;
-        if (static_cast<std::uint32_t>(lot->GetState()) - 3 < 2 && configuration) SetNormalLotBaseTexture(lot, configuration);
-        else if (lot->GetState() == kLotStateEmpty) SetEmptyLotBaseTexture(lot);
+        if (static_cast<std::uint32_t>(lot->GetState()) - 3 < 2 && configuration) {
+            if (cISC4Occupant* occupant = SetNormalLotBaseTexture(lot, configuration)) given[lot] = occupant;
+        } else if (lot->GetState() == kLotStateEmpty) {
+            SetEmptyLotBaseTexture(lot);
+        }
     }
     for (cSC4Lot* lot : lots) lot->Release();
     strays(gone);
@@ -1604,17 +1625,17 @@ cISC4Occupant* cSC4LotDeveloper::CreateLotProp(cSC4Lot* lot, std::uint32_t objec
 // @ i386 0x000f2172. One texture per base-texture object (type 2) of the configuration, at the cell the object lands on, turned
 // with the lot, picked for the lot's wealth and condition; the lot's texture occupant takes them (inserted, or moved and
 // announced when it is already in). With forced empty textures a lot outside zones 0, 11, 12 and 15 shows its zone instead.
-void cSC4LotDeveloper::SetNormalLotBaseTexture(cSC4Lot* lot, cSC4LotConfiguration* configuration) {
-    if (!lot || !configuration) return;
+cISC4Occupant* cSC4LotDeveloper::SetNormalLotBaseTexture(cSC4Lot* lot, cSC4LotConfiguration* configuration) {
+    if (!lot || !configuration) return nullptr;
     if (forceEmptyLotBaseTextures_) {                                               // +0x5c
         const std::uint32_t zoneType = lot->GetZoneType();                          // lot vslot 0x7c
         if (zoneType > 0xf || ((1u << zoneType) & 0x9801u) == 0) {
             SetEmptyLotBaseTexture(lot);                                            // vslot 0xac
-            return;
+            return nullptr;
         }
     }
     ILotBaseTextureServices* services = g_textureServices;
-    if (!services) return;
+    if (!services) return nullptr;
     std::vector<LotBaseTextureSpecification> specs;
     for (const cSC4LotConfigurationObject& object : configuration->GetLotConfigurationObjectArray()) {   // configuration vslot 0x5c
         if (object.type != 2) continue;
@@ -1645,7 +1666,7 @@ void cSC4LotDeveloper::SetNormalLotBaseTexture(cSC4Lot* lot, cSC4LotConfiguratio
         std::fprintf(stderr, "\n");
     }
     cISC4LotBaseTextureOccupant* texture = nullptr;
-    if (specs.empty() || !GetLotBaseTextureOccupant(lot, texture, true)) return;   // vslot 0xa4
+    if (specs.empty() || !GetLotBaseTextureOccupant(lot, texture, true)) return nullptr;   // vslot 0xa4
     texture->SetTextureSpecification(specs.data(), static_cast<std::uint32_t>(specs.size()), nullptr);   // vslot 0x20
     cISC4Occupant* occupant = texture->AsOccupant();
     if (cISC4OccupantManager* occupants = services->OccupantManager()) {
@@ -1656,7 +1677,9 @@ void cSC4LotDeveloper::SetNormalLotBaseTexture(cSC4Lot* lot, cSC4LotConfiguratio
             occupant->PostOccupantMessage(kMsgLotBaseTextureChanged, 0);            // vslot 0x3c
         }
     }
+    const bool inserted = occupant->IsFlagSet(kOccupantInsertedFlag);
     texture->Release();
+    return inserted ? occupant : nullptr;
 }
 
 // @ i386 0x000ef182. One of the object's textures at random, refined by the lot's wealth (bits 12..15: the occupant wealth, else the
