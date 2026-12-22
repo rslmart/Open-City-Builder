@@ -1712,7 +1712,7 @@ int main() {
         sc4::SetSimGridCity(nullptr);
     }
 
-    {   // the confirm phase's pace (WorkOnConfirmTrips 0x1000866ba is timer-bound, no count): a slice is the search slice's work
+    {   // the confirm phase's pace (WorkOnConfirmTrips 0x1000866ba is timer-bound, no count): a slice is a fixed amount of work
         // (64 x 190 = 12,160), 4 a source and 2 a trip, so 3,000 unrouted two-trip sources (8 each) take 1,520 on day 1 and the rest
         // on day 2 (the 20-trip quota is met), where the old 256-trip slice took 128 a day for 24 days.
         // The counted clock makes the 4 ms day timer deterministic; only calls that finish a day (return true) count as days.
@@ -1782,7 +1782,7 @@ int main() {
 
 
     {   // the search phases' pace (WorkOnFullTrips 0x100086c64 is timer-bound): a slice is the work of about the original's 4 ms
-        // deadline (64 x 190), in expanded path-finder nodes plus kSearchOverhead (25) a search, with no search floor. On the counted
+        // deadline (64 x 570), in expanded path-finder nodes plus kSearchOverhead (55) a search, with no search floor. On the counted
         // clock (so the day timer is deterministic) only calls that finish a day count as days.
         platform::FixedStepClock& clock = platform::FixedStepState();
         const bool wasOn = clock.on;
@@ -1810,8 +1810,8 @@ int main() {
             }
             return days;
         };
-        {   // a fresh city: 1,500 sources whose searches fail at once (no network), so each costs kSearchOverhead (25): a slice
-            // (one a day, the quota is 18) ends at its 12,160 work after 487 searches, and state 18 takes 4 days (64 a day: 24)
+        {   // a fresh city: 1,500 sources whose searches fail at once (no network), so each costs kSearchOverhead (55): a slice
+            // (one a day, the quota is 18) ends at its 36,480 work after 664 searches, and state 18 takes 3 days (64 a day: 24)
             Host fh;
             fh.cellsX = fh.cellsZ = 8;
             cSC4TrafficSimulator fresh(&fh, &random);
@@ -1830,21 +1830,20 @@ int main() {
             int failed = 0;
             for (FakeLot& lot : lots) failed += lot.trips.front().kind == 5;
             CHECK(failed == 1500);
-            CHECK(most == 487);
-            CHECK(days == 4);
+            CHECK(most == 664);
+            CHECK(days == 3);
         }
-        {   // OCB-D2 city A's first cycle: 360 sources that fail at once, then 200 whose searches flood a 19 x 19 road grid with no
-            // destination and fail (the original's failing freight trips, ~2 ms each: 2-3 a 4 ms call). Day 1 searches the 360 and
-            // one costly search; after that a day does only the 2-3 costly searches its 12,160 work buys while it is ahead of the
-            // 18-a-day quota (the 64-search floor made it 64), then the quota holds it at 18.
+        // Runs `free` sources whose searches fail at once, then `costly` ones whose searches flood a width x depth road grid with no
+        // destination and fail; the searches of each day of state 18 (at most 40), and the nodes a costly search expands.
+        const auto floodDays = [&](int free, int costly, int width, int depth, std::uint64_t& nodes) {
             gridCity.cells = 40;
             Host rh;
             rh.cellsX = rh.cellsZ = 40;
             cSC4TrafficSimulator roads(&rh, &random);
             CHECK(roads.Init());
             roads.MutableTunables().inverseMaximumSpeed[1][0] = 0.0001f;   // cars on roads, slow enough to stay inside the trip cap
-            for (int x = 2; x < 21; ++x)   // a 19 x 19 grid of roads beside the costly sources at (1, 20)
-                for (int z = 11; z < 30; ++z) {
+            for (int x = 2; x < 2 + width; ++x)   // the roads, beside the costly sources at (1, 20)
+                for (int z = 20 - depth / 2; z < 20 - depth / 2 + depth; ++z) {
                     roads.CellConnections(x, z).masks[1] = 0xffff;
                     roads.AddNetworkInfo(1, x, z)->inverseCapacity = 0.001f;
                 }
@@ -1853,13 +1852,13 @@ int main() {
             rh.lots[0][{0, 39}] = &sink;
             roads.CellTripFlags()[1][40] = 1;
             roads.ConnectionCounts()[0] = 1;
-            std::vector<FakeLot> lots(560);
+            std::vector<FakeLot> lots(std::size_t(free + costly));
             for (std::size_t i = 0; i < lots.size(); ++i) {
                 cSC4TripData trip;
                 trip.kind = 0;
                 trip.count = 1;
                 trip.index = 1;
-                lots[i].rect = i < 360 ? SC4RectInt32{0, 0, 0, 0} : SC4RectInt32{1, 20, 1, 20};   // no road within reach / beside it
+                lots[i].rect = int(i) < free ? SC4RectInt32{0, 0, 0, 0} : SC4RectInt32{1, 20, 1, 20};   // no road within reach / beside it
                 lots[i].trips.push_back(trip);
                 rh.listed.push_back(&lots[i]);
             }
@@ -1872,13 +1871,26 @@ int main() {
                 perDay.back() += roads.Processed() - before;
                 if (roads.CycleState() != 18) break;
             }
-            const std::uint64_t nodes = roads.SearchNodes() / std::max<std::uint32_t>(1, roads.Processed() - 360);
+            nodes = roads.SearchNodes() / std::max<std::uint32_t>(1, roads.Processed() - std::uint32_t(free));
             std::printf("costly searches: %llu nodes each; per day:", (unsigned long long)nodes);
             for (std::uint32_t n : perDay) std::printf(" %u", n);
             std::printf("\n");
-            CHECK(nodes > 4000 && nodes < 7000);   // about city A's ~5,500
-            CHECK(perDay.size() >= 30 && perDay[0] == 361);
-            for (std::size_t d = 1; d < 15 && d < perDay.size(); ++d) CHECK(perDay[d] == 2 || perDay[d] == 3);   // old: 64
+            return perDay;
+        };
+        std::uint64_t nodes = 0;
+        {   // OCB-D2 city A's first cycle: 360 free searches, then failing freight trips of ~14,300 nodes (the original: 362 searches on
+            // the first day, then 2 a day). While the count is ahead of the 18-a-day quota a day does only the 2-3 its work buys
+            // (the 64-search floor made it 64), then the quota holds it at 18.
+            const std::vector<std::uint32_t> perDay = floodDays(360, 200, 31, 31, nodes);
+            CHECK(nodes > 13000 && nodes < 16000);
+            CHECK(perDay.size() >= 30 && perDay[0] == 362);
+            for (std::size_t d = 1; d < 15 && d < perDay.size(); ++d) CHECK(perDay[d] == 2 || perDay[d] == 3);
+        }
+        {   // OCB-D2 city B's first cycle: 2,031 searches of ~180 nodes. The original's search phase was over by its 13th day (1,711
+            // done after 10); 12,160 work a day took 34.
+            const std::vector<std::uint32_t> perDay = floodDays(0, 2031, 6, 3, nodes);
+            CHECK(nodes > 150 && nodes < 210);
+            CHECK(perDay.size() >= 10 && perDay.size() <= 13);
         }
         sc4::SetSimGridCity(nullptr);
         clock.on = wasOn;

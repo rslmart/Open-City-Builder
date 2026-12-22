@@ -1301,7 +1301,7 @@ bool cSC4TrafficSimulator::WorkOnSimCycle(const cSC4LimitTimer& timer) {
     if (profile.On()) profile.Suffix(std::to_string(cycleState_));
     switch (cycleState_) {
         case 0: StartRecalc(); break;
-        case 16: finished = ConfirmTripsPhase(std::int64_t(units) * kSearchWorkPerUnit); break;
+        case 16: finished = ConfirmTripsPhase(std::int64_t(units) * kConfirmWorkPerUnit); break;
         case 17:
         case 18:
         {
@@ -1430,8 +1430,8 @@ void cSC4TrafficSimulator::StartRecalc() {
 // WorkOnFullTrips. DoDailySimulation (0x10007ea57-0x10007ea8e) then ends the day if the quota is met: max(quota, 4 ms) a day.
 // Confirming does no path search, so 4 ms covers many trips: in OCB-D2 city A (OpenSC4 S11) the original confirmed the whole
 // first cycle (~1,900 trips, 256 done at the save) in its first daily call and entered state 18 on day 2. OCB counts the work
-// instead of the time, in the search slice's unit and budget (units x kSearchWorkPerUnit, ~330 ns a unit, so C6's k scales it
-// too): kConfirmSourceWork a source, kConfirmTripWork a trip, and one per two route bytes a route walk reads. A slice ends at the
+// instead of the time, by the same slice units (units x kConfirmWorkPerUnit, so C6's k scales it too):
+// kConfirmSourceWork a source, kConfirmTripWork a trip, and one per two route bytes a route walk reads. A slice ends at the
 // first source boundary once the work is spent (always at least one source). Estimates, not measured: a fresh city's unrouted
 // one-trip sources give ~2,000 a slice (the original: the ~1,650 left in one call); a routed trip (~50 cells, ~13 bytes, read by
 // two ConfirmRoutes and two ApplyRoutes) costs ~28, so ~430 a day, inside the four round-3 mid-confirm rates (52-1,142 a day).
@@ -1637,11 +1637,12 @@ bool cSC4TrafficSimulator::SplitSearchSlices() const {
 // day. OCB measures the work instead of the time, so that a day's searches stay the same on every machine and under
 // SC4_FIXEDSTEP: a search costs the nodes its path finders expand plus kSearchOverhead (its setup, start nodes, routes and the
 // source's totals), and a slice ends at the first search boundary once units x kSearchWorkPerUnit work is spent (always at least
-// one search; no search floor, as in the original). Calibration (OCB-D2, city A's first cycle on the M4 Pro under Rosetta): the
-// original searched 362 cheap sources in its first call and then about 2-3 failing freight trips a call (OpenSC4 S11), ~2 ms
-// each; OCB's first cycle did 364 in its first slice; its 8.29M nodes over 1,867 searches are 4,439 a search, or ~5,500 per
-// costly search if the 362 cheap ones cost little (an inference). 2-3 such searches per 4 ms gives ~240-360 ns a node; 190 x 64 =
-// 12,160 nodes (~330 ns) is a calibration within that range, not a measured constant (the original's cost varies with the machine). A fresh city's cheap searches (D1: ~44 nodes) give ~175 a slice. A split slice
+// one search; no search floor, as in the original). Calibration (OCB-D2; the original on the M4 Pro under Rosetta, its searches a
+// day set against the nodes OCB expands for the same stretch of trips): ~6 us a search + ~110 ns a node fits searches of 44 nodes
+// (D1: 290-408 a day), ~180 (city B: 1,711 of 2,031 after 10 days) and ~14,300 (city A's failing freight trips: 2 a day). A fit, not
+// a measured constant: the original's cost varies with the machine. Part of the fixed cost may be TripNodeHashMap::Clear (0x1000d169c),
+// which zeroes every 192 KB node block kept from earlier searches (so it can grow after a large one; not measured).
+// A term growing with the search (its hash chains: a fixed 3,079 buckets) hardly improved the fit. A split slice
 // (SplitSearchSlices) carries the work left to the next call. The quota floor is DoDailySimulation's.
 std::uint64_t cSC4TrafficSimulator::SearchNodes() const {
     return (pf_ ? pf_->NodesExpandedTotal() : 0) + (pf2_ ? pf2_->NodesExpandedTotal() : 0);
