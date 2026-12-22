@@ -135,7 +135,7 @@ public:
                 if (colStart[z] - 1 <= r.right && r.left <= colEnd[z] + 1) return true;   // a cell of margin: either end may be inclusive
             return false;
         };
-        // kRenderSnapshot (the region view thumbnail's frames): DrawOverlays 0x100727ef8 draws nothing for a dynamic
+        // kRenderSnapshot (the region view thumbnail's frames): Windows DrawOverlays 0x00738a50 draws nothing for a dynamic
         // manager (2 and 3), and DrawDecals 0x00736790 takes only the smooth decals (mask 0x91 instead of 0x11).
         const bool snapshot = native::RenderBool(native::kRenderSnapshot);
         const std::uint32_t mask = snapshot ? 0x91u : 0x11u;
@@ -241,7 +241,8 @@ void AttachDecalOverlays(cSC43DRender& render, cSC4City& city, cSTETerrain& terr
     g_city = &city;
     for (int index = 0; index < 4; ++index) {
         g_managers[index] = new cSTEOverlayManager(&g_host);   // one reference (the constructor's)
-        g_managers[index]->Init(nullptr, index >= 2, (index & 1) != 0);   // cSTETerrainView3D::Init 0x10074d0df..0x10074d132
+        // the terrain view's Init, Windows 0x0075c6bc..0x0075c6e7: (dynamic, water) = (0,0) (0,1) (1,0) (1,1)
+        g_managers[index]->Init(nullptr, index >= 2, (index & 1) != 0);
     }
     SetDecalEffectHost(&g_effectHost);
     if (!g_draw) g_draw = new DrawObject();

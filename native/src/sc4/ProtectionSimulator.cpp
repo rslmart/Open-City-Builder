@@ -211,7 +211,7 @@ void cSC4ProtectionSimulator::DoOccupantRemoved(IProtectionStation* station) {
     auto it = std::find(stations_.begin(), stations_.end(), station);
     if (it == stations_.end()) return;
     stations_.erase(it);
-    DropFileReference(fileStations_, station);
+    DropFileReference(fileStations_, station->Object());
     host_->RegisterStationProperty(station, false);
     ProtectionEffect effect;
     host_->GetStationEffect(station, effect);
@@ -224,6 +224,35 @@ void cSC4ProtectionSimulator::DoOccupantChanged(IProtectionStation* station) {
     ProtectionEffect effect;
     host_->GetStationEffect(station, effect);
     UpdateBothGridsByPosition(effect.x, effect.z, effect.radius);
+}
+
+void cSC4ProtectionSimulator::DropFileReference(cRetainedReferences& references, cIGZUnknown* object) {
+    if (!object) return;
+    references.erase(std::remove_if(references.begin(), references.end(), [object](const cRetainedReference& r) { return r.get() == object; }),
+                     references.end());
+}
+
+bool cSC4ProtectionSimulator::ReconcileStations(const std::vector<IProtectionStation*>& buildings, int* dropped, int* added) {
+    int gone = 0, joined = 0;
+    for (auto it = stations_.begin(); it != stations_.end();) {
+        if (std::find(buildings.begin(), buildings.end(), *it) != buildings.end()) { ++it; continue; }
+        DropFileReference(fileStations_, (*it)->Object());
+        it = stations_.erase(it);
+        ++gone;
+    }
+    for (IProtectionStation* building : buildings) {
+        if (!building || building->OccupantType() != kProtectionBuildingOccupantType) continue;
+        if (std::find(stations_.begin(), stations_.end(), building) != stations_.end()) continue;
+        ProtectionEffect effect;
+        if (!host_->GetStationEffect(building, effect)) continue;
+        stations_.push_back(building);
+        ++joined;
+    }
+    // the saved coverage was made from the list as it was
+    if ((gone != 0 || joined != 0) && unadjusted_) UpdateUnadjustedProtectionGrid();
+    if (dropped) *dropped = gone;
+    if (added) *added = joined;
+    return gone != 0 || joined != 0;
 }
 
 bool cSC4ProtectionSimulator::GetStations(std::list<IProtectionStation*>& out) const {
@@ -313,9 +342,10 @@ void cSC4ProtectionSimulator::DoDispatchEnd(std::uint32_t dispatchId) {
 
 // The record of a city file (i386 0x0007d392, spec 11; the layout ReadCityRecord reads): version 3, the department, the walk iterator,
 // the adjusted (uint8) and unadjusted (int16) grids, the stations, the cycle counters, the strike flag and day and the next call number.
-// A city that came from a file writes its department and grid references back as they were read. A city that did not writes its own
-// grids and a null department: the port keeps the budget department outside this class, and the original's Init answers a null one
-// with a new department. Both write the live stations (0x1000aa2ae: +0xb8), those the host hands out as objects.
+// A city that came from a file writes its department and grid references back as they were read. A city that did not writes its
+// own grids and a null department: the port keeps the budget department outside this class, and the original's Init answers a
+// null one with a new department. The stations are always the live list (Windows 0x006f5850 writes +0x78 through 0x005daff0):
+// those the host hands out as objects, the others left out so that the count matches the references that follow.
 bool cSC4ProtectionSimulator::WriteCityRecord(cIGZOStream& stream) const {
     stream.SetUint16(3);
     if (fromCityFile_) {
@@ -348,8 +378,8 @@ bool cSC4ProtectionSimulator::WriteCityRecord(cIGZOStream& stream) const {
 // Windows 0x006f5850 writes the one record (version 3) whatever the stream is.
 bool cSC4ProtectionSimulator::Write(cIGZOStream& stream) const { return WriteCityRecord(stream); }
 
-// 0x1000aa362: the record of a city file. The grids and the station occupants are references (the grids become live here,
-// the stations in the subclass's Read, AdoptFileStations); the walk iterator and the counters are kept. A stream that is
+// 0x1000aa362: the record of a city file. The grids and the station occupants are references (consumed here: the grids belong to the
+// unrecovered coverage model, the stations are resolved by the host elsewhere); the walk iterator and the counters are kept. A stream that is
 // not a city-file segment stream (the unit tests) carries the port's own reduced format, read below.
 // The original's Read stores the saved adjusted (+0x70) and unadjusted (+0x74) grids as the live ones, so a loaded city keeps
 // its coverage until a station, its funding or a strike changes it. The port reads them as references (kept for writing the

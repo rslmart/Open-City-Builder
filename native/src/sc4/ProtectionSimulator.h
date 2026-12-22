@@ -16,13 +16,9 @@
 // unrecovered; the dispatch-manager calls are reached through the host. DispatchFromStation / ReturnDispatchToStation follow
 // the i386 build's bit-scan loops (their PC decompilation constant-folds away), as cSC4AircraftDispatchSource's do.
 #pragma once
-#include <algorithm>
 #include <cstdint>
-#include <cstdio>
-#include <cstdlib>
 #include <list>
 #include <memory>
-#include <unordered_set>
 #include <vector>
 
 #include "gz/cIGZUnknown.h"
@@ -72,14 +68,6 @@ public:
 // The 0xc9c00435 "dispatch" view (GetDispatchesAtStation etc.). Answered at +0x10 by the fire/police
 // simulators; kept as a distinct (empty) base so cIGZSerializable lands at +0x18, as in the binary.
 class cISC4ProtectionDispatchSimulator : public cIGZUnknown {};
-
-// The buildings of the city's occupant manager, for RepairFileList. `eligible`: the occupants that may be a station or a jail, in
-// the manager's order, without those with 0x029244db (DoMessage lists none). `endDispatches` ends the calls of a building.
-struct PlacedBuildings {
-    std::unordered_set<cIGZUnknown*> all;
-    std::vector<void*> eligible;
-    void (*endDispatches)(cIGZUnknown* building) = nullptr;
-};
 
 class IProtectionHost {
 public:
@@ -142,39 +130,27 @@ public:
     void DoDispatchEnd(std::uint32_t dispatchId);
     const std::list<IProtectionStation*>& Stations() const { return stations_; }
     // The stations a city file listed become the live list (the original's Read fills +0xb8 with the occupants themselves; the
-    // port reads them as references): `convert` gives the subclass's station view of an occupant object, null to skip it.
+    // port reads them as references, which from then on only keep those occupants alive until they leave the list): `convert`
+    // gives the subclass's station view of an occupant object, null to skip it.
     std::size_t FileStationCount() const { return fileStations_.size(); }
     template <class F>
-    void AdoptFileStations(F convert) { AdoptFileList(fileStations_, stations_, convert); }
-    template <class T, class F>
-    static void AdoptFileList(const cRetainedReferences& references, std::list<T*>& live, F convert) {
-        for (const cRetainedReference& reference : references) {
-            T* building = convert(reference.get());
-            if (building && std::find(live.begin(), live.end(), building) == live.end()) live.push_back(building);
+    void AdoptFileStations(F convert) {
+        for (const cRetainedReference& reference : fileStations_) {
+            IProtectionStation* station = convert(reference.get());
+            if (!station) continue;
+            bool known = false;
+            for (IProtectionStation* other : stations_) known = known || other == station;
+            if (!known) stations_.push_back(station);
         }
     }
-    // The file's references only keep the listed buildings alive (the original's lists hold one each): a building that goes is let go.
-    static void DropFileReference(cRetainedReferences& references, IProtectionStation* building) {
-        cIGZUnknown* object = building->Object();
-        if (object) std::erase_if(references, [object](const cRetainedReference& reference) { return reference.get() == object; });
-    }
-    // Not in the original: once after a load, repairs a list saved by version 0.1.7 or earlier, which could name a demolished building
-    // or miss a new one. What is listed and placed stays as it is, in order. `view`: an occupant as the subclass's station.
-    template <class T, class View, class Insert, class Remove>
-    static void RepairFileList(const char* name, const std::list<T*>& live, const PlacedBuildings& placed, View view, Insert insert, Remove remove) {
-        const std::list<T*> saved = live;
-        for (T* building : saved) {
-            if (placed.all.count(building->Object())) continue;
-            const cRZAutoRefCount<cIGZUnknown> held(building->Object());   // the file's reference may be the last one
-            if (placed.endDispatches) placed.endDispatches(building->Object());
-            remove(static_cast<decltype(view(nullptr))>(building));
-        }
-        const std::size_t kept = live.size();
-        for (void* occupant : placed.eligible)   // known limit: a station added here has all its units at home, also one out at the save
-            if (auto* building = view(occupant); std::find(live.begin(), live.end(), building) == live.end()) insert(building);
-        if (std::getenv("SC4_DEBUG"))
-            std::fprintf(stderr, "%s after the load: %zu kept, %zu dropped, %zu added\n", name, kept, saved.size() - kept, live.size() - kept);
-    }
+    // A reference the city file gave on `object` is let go (the building left the list it was in).
+    static void DropFileReference(cRetainedReferences& references, cIGZUnknown* object);
+    // Port only: versions up to 0.1.7 wrote a loaded city's station list back as its file had it, so a city saved after a load
+    // could list a demolished station or miss one built since. `buildings` = the city's protection buildings now: a station
+    // that is not among them leaves the list, and a building the list lacks that has this simulator's effect joins it. Entries
+    // that are right keep their place. The unadjusted coverage is made again when the list changed; each building's
+    // dispatch units and funding were kept up when it was built or demolished. Returns whether the list changed.
+    bool ReconcileStations(const std::vector<IProtectionStation*>& buildings, int* dropped = nullptr, int* added = nullptr);
     // @ 0x1000aadce: replaces `out` with a copy of `source` (the original also takes a reference on each entry; the
     // port's occupants are borrowed) and returns the number copied.
     template <class T>
@@ -207,7 +183,7 @@ private:
     SimGridPtr<std::uint8_t> adjusted_;
     SimGridPtr<std::int16_t> unadjusted_;
     std::list<IProtectionStation*> stations_;
-    // a city file's department and grid references, kept as read, and its stations' (AdoptFileStations makes them live)
+    // a city file's department and grid references, kept as read, and the references it gave on its stations (see AdoptFileStations)
     cRetainedReference fileDepartment_, fileAdjusted_, fileUnadjusted_;
     cRetainedReferences fileStations_;
     bool fromCityFile_ = false;

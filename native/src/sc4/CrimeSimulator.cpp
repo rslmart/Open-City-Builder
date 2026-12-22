@@ -725,7 +725,7 @@ bool cSC4CrimeSimulator::Read(cIGZIStream& stream) {
     stream.GetSint32(count);
     for (std::int32_t i = 0; i < count; ++i) {
         auto* event = new CrimeEvent();
-        event->lot = host_->ReadLot(stream);   // @ 0x1001fdf51..0x1001fdf5e: the event keeps the reference the read returns
+        event->lot = host_->ReadLot(stream);   // 0x006a05e0: read straight into the event, which keeps the reference
         stream.GetUint32(event->typeId);
         cRZString description;
         stream.GetGZStr(description);

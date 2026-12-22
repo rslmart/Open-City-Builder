@@ -41,14 +41,12 @@ public:
     virtual bool LockedLotAltitude(int cellX, int cellZ, float& altitude) = 0;
     // SL::spTerrain vslot 0x88: the four corner altitudes of a cell, (x, z), (x + 1, z), (x, z + 1), (x + 1, z + 1).
     virtual void CellCornerAltitudes(int cellX, int cellZ, float out[4]) = 0;
-    // The terrain's live lit vertex colour (r, g, b) at the same four corners: what the terrain's lighting last wrote and its
-    // textured pass draws with, which the original's terrain cell draw copies from the terrain view's vertices each draw.
-    virtual void CellCornerColours(int cellX, int cellZ, std::uint8_t out[4][3]) = 0;
-    // cSTETerrainView3D::DrawTexturedTerrainQuad's skip test: false when the cell is outside the terrain's draw region.
-    virtual bool CellInDrawRegion(int cellX, int cellZ) { (void)cellX; (void)cellZ; return true; }
-    // The terrain's triangulation of the cell (vertex flags & 0x3000): the terrain cell draw splits the quad along the
-    // same diagonal as the ground (cSTETerrainView3D::DrawTexturedTerrainQuad). False: the (x, z)-(x + 1, z + 1) diagonal.
-    virtual bool CellTriangulationFlipped(int cellX, int cellZ) { (void)cellX; (void)cellZ; return false; }
+    // The draw context's terrain view (context +0x4c) vslot 0x3c, cSTETerrainView3D::DrawTexturedTerrainQuad (Windows
+    // 0x00752940): the cell of the terrain drawn with the texture and state the context has now. The view uses its own
+    // vertices for the four corners, so the cell has the ground's lit colours as they are at this draw and is split along the
+    // ground's diagonal; `uvs` = u, v per corner, (x, z), (x + 1, z), (x, z + 1), (x + 1, z + 1). Unless `force`, a cell outside
+    // the terrain's draw region is not drawn.
+    virtual void DrawTerrainQuad(SC4DrawContext& context, int cellX, int cellZ, const float uvs[8], float alpha, bool force) = 0;
     // SL::spLightingManager vslot 0xc0 GetColor(position, normal, r, g, b): the lit colour of a locked lot's corner.
     // False without a lighting manager.
     virtual bool LightColor(const cS3DVector3& position, const cS3DVector3& normal, std::uint8_t rgb[3]) {

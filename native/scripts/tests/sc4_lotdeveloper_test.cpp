@@ -376,47 +376,35 @@ int main() {
             CHECK(specs.size() == 1 && specs[0].cellX == 300 && specs[0].cellZ == 20);
             dev.SetNormalLotBaseTexture(&lot, &configuration);   // as a reload does
             CHECK(textures.made.size() == before + 1);
-            // Init's walk over the lots (here through SetForceEmptyLotBaseTextures): each lot with a configuration gets its texture,
-            // then RemoveMisfiledLotBaseTextures takes away what an older version filed 256 cells off. The configurations' texture is 0.
+            // RemoveStrayLotBaseTextures: what an older version filed 256 cells off goes, each lot keeps its own texture. The
+            // configurations' texture is 0.
             occupants->RemoveOccupants(static_cast<int>(0x497f6d9d), true, 0);
-            cSC4LotConfiguration full[5], part;   // full[n]: n cells in a row, each with a texture; part: only the second cell
-            FakeConfigurationRef fullRef[5], partRef;
-            for (int n = 1; n < 5; ++n) {
-                for (int i = 0; i < n; ++i) {
-                    base.x = i * 16.0f;
-                    full[n].GetLotConfigurationObjectArray().push_back(base);
-                }
-                fullRef[n].configuration = &full[n];
-            }
+            cSC4LotConfiguration one, two, part;   // one and two cells in a row, each with a texture; part: only the second cell
+            FakeConfigurationRef oneRef, twoRef, partRef;
+            one.GetLotConfigurationObjectArray().push_back(base);
+            two.GetLotConfigurationObjectArray().push_back(base);
             base.x = 16.0f;
+            two.GetLotConfigurationObjectArray().push_back(base);
             part.GetLotConfigurationObjectArray().push_back(base);
+            oneRef.configuration = &one;
+            twoRef.configuration = &two;
             partRef.configuration = &part;
             static std::list<cSC4Lot*> lots;
             cSC4LotDeveloper::SetLotListProvider([]() -> const std::list<cSC4Lot*>* { return &lots; });
-            const auto walk = [&](int cells) {   // a city of that many cells a side is loaded
-                std::list<cSC4Lot*> none;
-                none.swap(lots);
-                SetCityCellCounts(256, 256);
-                dev.SetForceEmptyLotBaseTextures(true);   // only turns the flag: the next call then walks
-                SetCityCellCounts(cells, cells);
-                none.swap(lots);
-                dev.SetForceEmptyLotBaseTextures(false);
-            };
             lotHost.zone = 1;
             cSC4Lot farLot(300, 20, 2, 1, 2), nearLot(44, 20, 1, 1, 2), emptyLot(45, 20, 1, 1, 2);
-            cSC4Lot farPart(350, 90, 2, 1, 2), partLot(94, 90, 2, 1, 2);      // partLot's anchor cell has no texture
-            cSC4Lot farBare(316, 30, 1, 1, 2), bareLot(60, 30, 1, 1, 2);      // bareLot: built, its configuration is missing
-            cSC4Lot farSite(326, 40, 1, 1, 2), siteLot(70, 40, 1, 1, 2);      // siteLot: under construction
-            cSC4Lot farAlone(406, 90, 1, 1, 2), acrossLot(254, 60, 4, 1, 2);
-            textures.lots = {&farLot, &nearLot, &emptyLot, &farPart, &partLot, &farBare, &bareLot, &farSite, &siteLot, &farAlone, &acrossLot};
+            cSC4Lot partLot(94, 90, 2, 1, 2);      // its own cell has no texture
+            cSC4Lot bareLot(60, 30, 1, 1, 2);      // built, its configuration is missing
+            cSC4Lot siteLot(70, 40, 1, 1, 2);      // under construction
+            textures.lots = {&farLot, &nearLot, &emptyLot, &partLot, &bareLot, &siteLot};
             lots.assign(textures.lots.begin(), textures.lots.end());
-            for (cSC4Lot* each : lots) each->AddRef();   // on the stack: the walk's Release must not be the last
-            for (cSC4Lot* one : {&nearLot, &farBare, &farSite, &siteLot, &farAlone}) one->SetLotConfiguration(&fullRef[1]);
-            for (cSC4Lot* two : {&farLot, &farPart}) two->SetLotConfiguration(&fullRef[2]);
+            for (cSC4Lot* each : lots) each->AddRef();   // on the stack: the repair's Release must not be the last
+            farLot.SetLotConfiguration(&twoRef);
+            nearLot.SetLotConfiguration(&oneRef);
             partLot.SetLotConfiguration(&partRef);
-            acrossLot.SetLotConfiguration(&fullRef[4]);
+            siteLot.SetLotConfiguration(&oneRef);
+            for (cSC4Lot* built : {&farLot, &nearLot, &partLot, &bareLot}) built->SetState(kLotStateLivable, 0, 0);
             emptyLot.SetState(kLotStateEmpty, 0, 0);
-            bareLot.SetState(kLotStateLivable, 0, 0);
             siteLot.SetState(kLotStateUnderConstruction, 0, 0);
             auto put = [&](std::vector<int> xs, int z, int usage, std::uint32_t id) {   // an opaque texture on the cells (x, z)
                 std::vector<LotBaseTextureSpecification> specs(xs.size());
@@ -431,7 +419,6 @@ int main() {
                 occupant->SetTextureSpecification(specs.data(), static_cast<std::uint32_t>(specs.size()), nullptr);
                 CHECK(occupants->InsertOccupant(occupant, 0));
                 occupant->Release();
-                return occupant;
             };
             const auto at = [&](int x, int z) {   // the ids of the textures in the city that show on the cell, in the order they were made
                 std::vector<std::uint32_t> ids;
@@ -445,43 +432,26 @@ int main() {
             dev.SetEmptyLotBaseTexture(&emptyLot);
             const Ids zone = at(45, 20);
             CHECK(zone.size() == 1 && zone[0] != 0);
-            // each misfiled texture comes before the lot's own, so a lot's lookup meets the wrong one first
-            for (std::uint32_t id : {0x101u, 0x102u}) {
-                put({44, 45}, 20, 2, id);
-                put({94, 95}, 90, 2, id);
-                put({60}, 30, 2, id);
-                put({70}, 40, 2, id);
-                put({150}, 90, 2, id);
-                put({254, 255, 0, 1}, 60, 2, id);
-            }
-            put({44}, 20, 2, 0x201);
-            put({95}, 90, 2, 0x202);
-            put({60}, 30, 2, 0x203);
-            put({70}, 40, 2, 0xa990c100);
+            put({60}, 30, 2, 0x203);              // bareLot's own
+            put({70}, 40, 2, 0xa990c100);         // siteLot's construction texture
             put({150}, 90, 1, 0x1005);            // a landfill's
-            put({10}, 200, 2, 0x204);             // no lot explains it: it stays, its exact copy does not
-            put({10}, 200, 2, 0x204);
-            const auto inCity = [&] {
-                int count = 0;
-                for (cSC4LotBaseTextureOccupant* occupant : textures.made) count += occupant->IsFlagSet(1);
-                return count;
-            };
-            CHECK(inCity() == 20);
-            lots.clear();
-            walk(256);                            // a city up to 256 cells is never touched
-            CHECK(inCity() == 20);
-            lots.assign(textures.lots.begin(), textures.lots.end());
-            for (int load = 0; load < 2; ++load) {   // the second takes only the copy partLot gains at each load (no texture at its anchor)
-                walk(512);
-                CHECK(at(300, 20) == Ids{0} && at(301, 20) == Ids{0} && at(350, 90) == Ids{0} && at(351, 90) == Ids{0});
-                CHECK(at(316, 30) == Ids{0} && at(326, 40) == Ids{0} && at(406, 90) == Ids{0});
-                CHECK(at(44, 20) == Ids{0} && at(45, 20) == zone);
+            CHECK(dev.RemoveStrayLotBaseTextures() == 0);
+            put({44, 45}, 20, 2, 0x101);          // farLot's, misfiled, before nearLot's own: nearLot's lookup meets it first
+            put({44, 45}, 20, 2, 0x102);
+            put({44}, 20, 2, 0x201);
+            put({95}, 90, 2, 0x202);              // partLot's own
+            put({60}, 30, 2, 0x101);              // misfiled on bareLot
+            put({10}, 200, 2, 0x204);             // on no lot
+            SetCityCellCounts(256, 256);
+            CHECK(dev.RemoveStrayLotBaseTextures() == 0 && at(44, 20).size() == 3);   // a city up to 256 cells is never touched
+            SetCityCellCounts(512, 512);
+            for (int load = 0; load < 2; ++load) {   // the second only replaces partLot's, which no lookup at its own cell finds
+                const int removed = dev.RemoveStrayLotBaseTextures();
+                CHECK(load == 0 ? removed == 4 : removed == 1);
+                CHECK(at(300, 20) == Ids{0} && at(301, 20) == Ids{0} && at(44, 20) == Ids{0} && at(45, 20) == zone);
                 CHECK(at(94, 90).empty() && at(95, 90) == Ids{0});
-                CHECK((at(60, 30) == Ids{0x101, 0x102, 0x203}));   // which one is the lot's own is not known: all stay
-                CHECK((at(70, 40) == Ids{0, 0xa990c100}));
-                CHECK(at(150, 90) == Ids{0x1005} && at(10, 200) == Ids{0x204});
-                for (int x : {254, 255, 256, 257}) CHECK(at(x, 60) == Ids{0});
-                CHECK(at(0, 60).empty() && at(1, 60).empty());
+                CHECK((at(60, 30) == Ids{0x203, 0x101}));   // which one is the lot's own is not known: both stay
+                CHECK(at(70, 40) == Ids{0xa990c100} && at(150, 90) == Ids{0x1005} && at(10, 200).empty());
             }
             cSC4LotDeveloper::SetLotListProvider(nullptr);
             for (cSC4Lot* each : textures.lots) each->SetLotConfiguration(nullptr);

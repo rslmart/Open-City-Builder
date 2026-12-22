@@ -690,14 +690,6 @@ std::vector<std::uint32_t> NativeDispatchIds(std::uint32_t type) {
     return ids;
 }
 
-// A station that is not in the city: the dispatch manager lets go of it and its calls, as on the message of a demolition.
-void NativeEndStationDispatches(cIGZUnknown* station) {
-    cRZAutoRefCount<cRZMessage2Standard> removed(new cRZMessage2Standard());
-    removed->SetType(0x99ef1143);
-    removed->SetVoid1(static_cast<cISC4Occupant*>(station));
-    if (cSC4DispatchManager* manager = Manager()) manager->DoMessage(removed.get());
-}
-
 bool NativeDispatchRecord(std::uint32_t id, ProtectionDispatchInfo& out) {
     cSC4DispatchManager* manager = Manager();
     DispatchInfo info;

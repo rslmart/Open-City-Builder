@@ -126,6 +126,7 @@
 #include "sc4/FloraSimulator.h"
 #include "sc4/Render3D.h"
 #include "app/NativeCityView.h"
+#include "app/NativeSimHosts.h"
 #include "app/NativeDisasterTools.h"
 #include "app/NativeModelMaker.h"
 #include "app/NativeFonts.h"
@@ -2175,6 +2176,8 @@ int RunScenario(const std::string& path) {
             } else {
                 std::printf("probe %d,%d: no ground\n", px, py);
             }
+        } else if (command == "protection") {   // protection: the fire and police simulators' station and jail lists, and the month's crimes
+            native::NativeProtectionReport();
         } else if (command == "dispatches") {   // dispatches: the records, their vehicles and states
             native::NativeDispatchReport();
         } else if (command == "generators") {   // generators: the automata the generators made, where they are on screen

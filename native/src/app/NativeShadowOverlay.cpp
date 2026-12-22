@@ -295,9 +295,7 @@ void AttachShadowOverlay(cSC43DRender& render, cSTETerrain& terrain) {
     g_terrain = &terrain;
     g_render = &render;
     g_manager = new cSTEOverlayManager(&g_host);
-    // static, as the land manager 0 the original keeps the model shadows in (CreateOccupantShadow 0x100313fdb): a region
-    // thumbnail's frame draws them
-    g_manager->Init(nullptr, false, false);
+    g_manager->Init(nullptr, false, false);   // stands in for the terrain view's manager 0, the static land one, where the original puts the model shadows (0x004918d9)
     static DrawObject draw;
     render.AddViewObject(&draw, 5, 150);   // after the dynamic view: the lot base textures and roads are drawn there and would cover shadows drawn earlier
 }

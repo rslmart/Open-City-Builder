@@ -635,20 +635,45 @@ void cSTETerrainView3D::DrawTerrainQuad(ITerrainDrawContext& dc, std::uint32_t x
     dc.DrawPrimsIndexed(0, static_cast<int>(x) * 6, 6);
 }
 
-bool cSTETerrainView3D::CellInDrawRegion(std::uint32_t x, std::uint32_t z) const {
-    const TerrainFrustumCull& c = S().draw;
-    if (static_cast<std::int32_t>(z) < c.terrainRowBegin || static_cast<std::int32_t>(z) >= c.terrainRowEnd) return false;
-    if (static_cast<std::int32_t>(x) < c.colStart[z] || static_cast<std::int32_t>(x) >= c.colEnd[z]) return false;
-    return c.terrainVisible[z] || c.terrainVisible[z + 1];
+// Windows 0x00752940 (terrain view vslot 0x3c): a cell of the terrain drawn with the caller's texture. Unless forced, a cell
+// outside the terrain's draw region is left out. The four vertices are the terrain view's own as they are now, lit colour
+// included; the caller's texture coordinates (`uvs`: u, v for (x, z), (x + 1, z), (x, z + 1), (x + 1, z + 1)) and alpha go over them.
+void cSTETerrainView3D::DrawTexturedTerrainQuad(ITerrainDrawContext& dc, std::uint32_t x, std::uint32_t z, const float* uvs, float alpha, bool force) {
+    TerrainSurfacePoint quad[4];
+    const std::uint16_t* indices = TexturedTerrainQuad(x, z, uvs, alpha, force, quad);
+    if (!indices) return;
+    dc.SetIndexBuffer(6, indices);
+    dc.SetVertexBuffer(0xb, 4, quad);
+    dc.DrawPrimsIndexed(0, 0, 6);
 }
 
-void cSTETerrainView3D::DrawTexturedTerrainQuad(ITerrainDrawContext& dc, std::uint32_t x, std::uint32_t z, const void* quadVertices, bool force) {   // 0x10074e5a6
-    Shared& s = S();
-    if (!force && !CellInDrawRegion(x, z)) return;
-    const bool flipped = (TV(static_cast<int>(z * s.vertexCountX + x)).flags & 0x3000) != 0;
-    dc.SetIndexBuffer(6, flipped ? s.flippedTriQuadIndices : s.triQuadIndices);
-    dc.SetVertexBuffer(0xb, 4, quadVertices);
-    dc.DrawPrimsIndexed(0, 0, 6);
+const std::uint16_t* cSTETerrainView3D::TexturedTerrainQuad(std::uint32_t x, std::uint32_t z, const float* uvs, float alpha, bool force, TerrainSurfacePoint quad[4]) const {
+    const Shared& s = S();
+    const TerrainFrustumCull& c = s.draw;
+    if (!force) {
+        if (static_cast<std::int32_t>(z) < c.terrainRowBegin || static_cast<std::int32_t>(z) >= c.terrainRowEnd) return nullptr;
+        if (static_cast<std::int32_t>(x) < c.colStart[z] || static_cast<std::int32_t>(x) >= c.colEnd[z]) return nullptr;
+        if (!c.terrainVisible[z] && !c.terrainVisible[z + 1]) return nullptr;
+    }
+    const std::size_t index = static_cast<std::size_t>(z) * s.vertexCountX + x;
+    if (x + 1 >= s.vertexCountX || index + s.vertexCountX + 1 >= s.points.size()) return nullptr;   // port guard: not a cell of the terrain
+    const bool flipped = (TV(static_cast<int>(index)).flags & 0x3000) != 0;
+    quad[0] = s.points[index];
+    quad[1] = s.points[index + 1];
+    quad[2] = s.points[index + s.vertexCountX];
+    quad[3] = s.points[index + s.vertexCountX + 1];
+    // the alpha byte as 0x00752a71 makes it: the float's bits above 49152.0 count 256ths (rounded to nearest), and 256 gives 255
+    const float biased = alpha + 49152.0f;
+    std::int32_t bits = 0;
+    std::memcpy(&bits, &biased, sizeof bits);
+    const std::int32_t steps = bits - 0x47400000;
+    const auto alphaByte = static_cast<std::uint8_t>(steps - (steps >> 8));
+    for (int i = 0; i < 4; ++i) {
+        quad[i].u = uvs[i * 2];
+        quad[i].v = uvs[i * 2 + 1];
+        quad[i].diffuse[3] = alphaByte;
+    }
+    return flipped ? s.flippedTriQuadIndices : s.triQuadIndices;
 }
 
 // ===============================================================================================================

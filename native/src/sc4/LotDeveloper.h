@@ -417,9 +417,13 @@ public:
     const cSC4LotConfigurationObject* LotConfigurationObjectOf(cSC4Lot* lot, cSC4LotConfiguration* configuration, cISC4Occupant* occupant);
     void SetEmptyLotBaseTexture(cSC4Lot* lot);                                                    // @ 0x100146066
     void RemoveLotBaseTexture(cSC4Lot* lot);                                                      // @ 0x10014652e
-    // port: Init's repair of a wide city saved with textures 256 cells away from their lots; `refitted` is each texture a refit just
-    // set, with its lot
-    int RemoveMisfiledLotBaseTextures(const std::map<cISC4LotBaseTextureOccupant*, cSC4Lot*>& refitted);
+    // Port only, a city wider than 256 cells, after a load. Versions up to 0.1.7 cut the cell of a built lot's base textures to
+    // a byte: past cell 255 the lot's texture occupant was filed 256 cells away, where no lot looks for it, and the lot got
+    // another at every load. When an occupant in lot use (usage 2) is not the one any lot finds at its own cell, every lot's
+    // texture is set again (the occupant a lot finds takes that lot's textures) and the occupants no lot finds are removed.
+    // Kept: the texture of a lot that has none at its own cell, and every texture on a built lot whose configuration is missing.
+    // Returns how many were removed; a city without such occupants is left as it is.
+    int RemoveStrayLotBaseTextures();
     // Demolition (lot-developer.md §7; i386 0x000f1b84 / 0x000f392c / 0x000ec5f6 / 0x000f12cc / 0x000f385c).
     bool StartDemolishLot(cSC4Lot* lot);                                                          // slot 12
     void EndDemolishLot(cSC4Lot* lot);                                                            // slot 13

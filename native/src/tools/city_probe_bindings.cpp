@@ -304,7 +304,7 @@ public:
     float DepartmentBudgetFraction() override { Seam("IPoliceHost::DepartmentBudgetFraction"); return 0; }
     void SetStrikerGroup(IPoliceOccupant* occupant, bool add) override { Seam("IPoliceHost::SetStrikerGroup");}
     void SetJailbreakGroup(IPoliceOccupant* occupant, bool add) override { Seam("IPoliceHost::SetJailbreakGroup");}
-    bool RegisterFundedStation(IPoliceOccupant* occupant, std::uint32_t propertyId, bool add) override { Seam("IPoliceHost::RegisterFundedStation"); return false; }
+    void RegisterFundedStation(IPoliceOccupant* occupant, std::uint32_t propertyId, bool add) override { Seam("IPoliceHost::RegisterFundedStation");}
     int AvailableDispatchCount(std::uint32_t purpose) override { Seam("IPoliceHost::AvailableDispatchCount"); return {}; }
     std::vector<std::uint32_t> ActiveDispatches(std::uint32_t purpose) override { Seam("IPoliceHost::ActiveDispatches"); return {}; }
     bool GetDispatch(std::uint32_t id, ProtectionDispatchInfo& info) override { Seam("IPoliceHost::GetDispatch"); return false; }
@@ -432,12 +432,13 @@ public:
     void PostCrimeEvent(std::uint32_t typeId, ICrimeLot* lot, const std::string& description) override { Seam("ICrimeHost::PostCrimeEvent");}
     void PostCrimesUpdated() override { Seam("ICrimeHost::PostCrimesUpdated");}
     void StartArson(ICrimeLot* lot, ICrimeBuilding* building) override { Seam("ICrimeHost::StartArson");}
-    // SC4WriteGZSerializable(lot): the record holds a reference either way. No crime lot exists without the crime host: a loaded
-    // event's reference is consumed and dropped, and written back as the null reference the reader expects.
+    // SC4WriteGZSerializable(lot): the record holds a reference either way. No crime lot exists without the crime host (a loaded
+    // event's lot is consumed by Read), so it is written as the null reference the reader expects.
     bool WriteLot(cIGZOStream& stream, ICrimeLot* lot) override { if (lot) Seam("ICrimeHost::WriteLot"); return SC4WriteGZSerializable(stream, nullptr); }
-    ICrimeLot* ReadLot(cIGZIStream& stream) override {
+    ICrimeLot* ReadLot(cIGZIStream& stream) override {   // the reference is read so that the record stays in step, and dropped
+        Seam("ICrimeHost::ReadLot");
         void* lot = nullptr;
-        SC4ReadGZSerializable(stream, 1, &lot, false);
+        SC4ReadGZSerializable(stream, 0xe818fced, &lot, false);
         if (lot) static_cast<cIGZUnknown*>(lot)->Release();
         return nullptr;
     }

@@ -554,7 +554,18 @@ bool TerrainViewCullingInfo(int& rowBegin, int& rowEnd, const std::int32_t*& col
 
 namespace {
 ViewHost g_viewHost;
+
 }  // namespace
+
+void DrawTerrainViewTexturedQuad(SC4DrawContext& dc, std::uint32_t x, std::uint32_t z, const float* uvs, float alpha, bool force) {
+    if (!g_terrainView) return;
+    sc4::TerrainSurfacePoint quad[4];
+    const std::uint16_t* indices = g_terrainView->TexturedTerrainQuad(x, z, uvs, alpha, force, quad);
+    if (!indices) return;
+    dc.SetIndexBuffer(6, indices);
+    dc.SetVertexBuffer(0xb, 4, quad);
+    dc.DrawPrimsIndexed(0, 0, 6);
+}
 
 sc4::ITerrainViewHost* NativeTerrainViewHost() { return &g_viewHost; }
 

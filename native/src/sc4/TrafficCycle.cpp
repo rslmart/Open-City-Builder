@@ -1047,6 +1047,7 @@ void cSC4TrafficSimulator::DoPostCityInit() {
     // the saved edge densities; DoConnectionsChanged below adds the missing network cells and drops cells that lost their network
     if (loaded_.valid) {
         for (const auto& [key, record] : loaded_.edgeDensities) edgeDensities_[key] = record;
+        if (Debug()) std::fprintf(stderr, "traffic: densities: %zu read, %zu kept\n", loaded_.edgeDensities.size(), edgeDensities_.size());
         for (const auto& [id, holder] : loaded_.pools) neighborPools_[id] = holder;   // a repeated id: the last one wins
         if (loaded_.destinations.size() == cellTripFlags_.size())
             for (std::size_t row = 0; row < cellTripFlags_.size(); ++row)

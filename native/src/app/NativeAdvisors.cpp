@@ -23,7 +23,6 @@
 #include "app/NativeCityView.h"
 #include "gz/CheatCodeManager.h"
 #include "gz/GZCOMDirector.h"
-#include "lua/SCLuaHelp.h"
 #include "lua/SCLuaInstance.h"
 #include "lua/SCLuaScripts.h"
 #include "rz/cRZMessage2Standard.h"
@@ -138,7 +137,13 @@ void AdviceMessageBox(const char* caption, const char* text) { std::printf("advi
 // ---- the advice API (lua-game-extensions.md 2: every function finds its host through the state, does all Lua access
 // through cISCLua and acts on the system's context advice)
 cISCLua* HostOf(lua_State* L) { return lua5::SCLuaFromState(reinterpret_cast<::lua_State*>(L)); }
-int Trunc(cISCLua* lua, int index) { return SCLuaHelp::ToInt(lua, index); }
+// The original converts through _ftol2 (0x009eef04: a 64-bit integer of which the caller takes the low half, e.g. 0x00409aad),
+// so an id above 0x7fffffff keeps its bits. A number no 64-bit integer holds gives 0 there, the low half of 0x8000000000000000.
+int Trunc(cISCLua* lua, int index) {
+    const double value = lua->ToNumber(index);
+    if (!(value >= -9223372036854775808.0 && value < 9223372036854775808.0)) return 0;
+    return static_cast<int>(static_cast<std::uint32_t>(static_cast<std::int64_t>(value)));
+}
 bool HasNumberArg(cISCLua* lua) { return lua->GetTop() > 0 && lua->IsNumber(-1); }
 cISC4Advice* Context() { cSC4AdvisorSystem* s = System(); return s ? s->GetContextAdvice() : nullptr; }
 cISC4AdviceSubject* SubjectArg(cISCLua* lua, cSC4AdvisorSystem* system) {

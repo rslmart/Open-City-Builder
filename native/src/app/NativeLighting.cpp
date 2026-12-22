@@ -28,12 +28,12 @@
 #include "sc4/ServiceLocator.h"
 #include "sc4/Simulator.h"
 #include "sc4/ViewUtilities.h"
-#include "sc4/WeatherSimulator.h"
 #include "sc4/cSTETerrain.h"
 #include "app/NativeCityClasses.h"
 
 
 namespace native {
+int NativeCurrentSeasonMonth();   // app/NativeDisasters.cpp
 namespace {
 using namespace sc4;
 
@@ -119,13 +119,12 @@ public:
         if (pixels_.empty()) return cS3DVector3{1, 1, 1};
         const float fx = u * static_cast<float>(w_);
         int x0 = static_cast<int>(std::floor(fx)), x1 = static_cast<int>(std::ceil(fx));
-        // clamped as a float first, so an out-of-range season never reaches an undefined float-to-int conversion
-        const float fy = std::floor(v * static_cast<float>(h_));
-        int y = fy < 0.0f ? 0 : (fy >= static_cast<float>(h_) ? static_cast<int>(h_) - 1 : static_cast<int>(fy));
+        int y = static_cast<int>(std::floor(v * static_cast<float>(h_)));
         const float frac = fx - std::floor(fx);
-        const int maxX = static_cast<int>(w_) - 1;
+        const int maxX = static_cast<int>(w_) - 1, maxY = static_cast<int>(h_) - 1;
         x0 = x0 < 0 ? 0 : (x0 > maxX ? maxX : x0);
         x1 = x1 < 0 ? 0 : (x1 > maxX ? maxX : x1);
+        y = y < 0 ? 0 : (y > maxY ? maxY : y);
         const std::uint32_t* row = pixels_.data() + static_cast<std::size_t>(y) * w_;
         auto channel = [&](int shift) {
             const float a = static_cast<float>((row[x0] >> shift) & 0xffu) * 0.003921569f;
@@ -182,8 +181,8 @@ public:
     SC4ViewUtilities* ViewUtilities() override { return g_render ? g_render->GetViewUtilities() : nullptr; }
     // SL::spRenderProperties: the application's render property set (published by SL::OnAppInit1), so the graphic options reach lighting
     cSC4RenderProperties* RenderProperties() override { return dynamic_cast<cSC4RenderProperties*>(SL::spRenderProperties); }
-    // SL::spWeatherSim vslot 0x78 (0x100777738): the season month 1..12, hemisphere shift included; the manager subtracts 1
-    int CurrentSeasonMonth() override { return sc4::WeatherSeasonMonth(SL::spWeatherSim); }
+    // SetTimeOfDay 0x007d9df0 asks SL::spWeatherSim (GetCurrentSeasonMonth 0x00725680) and takes one off itself.
+    int CurrentSeasonMonth() override { return NativeCurrentSeasonMonth(); }
     void ForceFullRedraw() override { g_relight = true; }
     ILightingColorMap* CreateColorMap(std::uint32_t resourceKey) override {
         PngDecoder decode = DecodeFunction();

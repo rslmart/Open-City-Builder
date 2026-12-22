@@ -196,15 +196,6 @@ int main() {
     CHECK(c.rowBegin == 1 && c.rowEnd == 6);                             // floor(30/16)=1, ceil(70/16)+1=6
     CHECK(c.colStart[3] == 1 && c.colEnd[3] == 5);
     CHECK(c.colMin == 1 && c.colMax == 5);
-    // CellInDrawRegion: the column span of the cell's row, and the row's own visibility or the next row's
-    CHECK(view.CellInDrawRegion(1, 3) && view.CellInDrawRegion(4, 3));
-    CHECK(!view.CellInDrawRegion(0, 3) && !view.CellInDrawRegion(5, 3));
-    cSTETerrainView3D::S().draw.terrainVisible[3] = 0;
-    cSTETerrainView3D::S().draw.terrainVisible[4] = 1;
-    CHECK(view.CellInDrawRegion(1, 3));                                  // row z + 1 alone is enough
-    cSTETerrainView3D::S().draw.terrainVisible[4] = 0;
-    CHECK(!view.CellInDrawRegion(1, 3));
-    CHECK(!view.CellInDrawRegion(1, static_cast<std::uint32_t>(c.terrainRowEnd)));   // one past the last drawn row
     // height culling: a plane that requires altitudes >= 1e9 hides everything
     FakeDC high; high.draw.minZ = -50; high.draw.planeD = -1e9f; high.draw.planeB = 1.0f;
     view.ComputeDrawRectsForDrawFrustum(high);
@@ -343,6 +334,68 @@ int main() {
     // the draw context disabled: nothing happens
     struct Off : FakeDC { bool DrawEnabled() const override { return false; } } off;
     CHECK(view.Update(off) && off.primsIndexed == 0);
+
+    // ---- a cell drawn with a caller's texture (DrawTexturedTerrainQuad): the view's own four vertices as they are now, colour
+    // included, under the caller's texture coordinates and alpha; split along the ground's diagonal; outside the draw region
+    // only when forced
+    {
+        struct QuadDC : FakeDC {
+            TerrainSurfacePoint quad[4];
+            std::uint16_t indices[6] = {};
+            int format = 0, count = 0, drawn = 0;
+            void SetVertexBuffer(int f, int n, const void* v) override { format = f; count = n; if (n == 4) std::memcpy(quad, v, sizeof quad); }
+            void SetIndexBuffer(int n, const std::uint16_t* i) override { if (n == 6) std::memcpy(indices, i, sizeof indices); }
+            void DrawPrimsIndexed(int, int, int n) override { if (n == 6) ++drawn; }
+        } quadDC;
+        const std::uint32_t qx = 3, qz = 2, corner[4] = {qz * 9 + qx, qz * 9 + qx + 1, (qz + 1) * 9 + qx, (qz + 1) * 9 + qx + 1};
+        for (int i = 0; i < 4; ++i) {
+            S.points[corner[i]].diffuse[0] = static_cast<std::uint8_t>(40 + i);
+            S.points[corner[i]].diffuse[1] = static_cast<std::uint8_t>(80 + i);
+            S.points[corner[i]].diffuse[2] = static_cast<std::uint8_t>(120 + i);
+        }
+        const float uvs[8] = {0, 1, 1, 1, 0, 0, 1, 0};
+        view.DrawTexturedTerrainQuad(quadDC, qx, qz, uvs, 1.0f, true);
+        CHECK(quadDC.drawn == 1 && quadDC.format == 0xb && quadDC.count == 4);
+        for (int i = 0; i < 4; ++i) {
+            CHECK(quadDC.quad[i].x == S.points[corner[i]].x && quadDC.quad[i].y == S.points[corner[i]].y && quadDC.quad[i].z == S.points[corner[i]].z);
+            CHECK(quadDC.quad[i].diffuse[0] == 40 + i && quadDC.quad[i].diffuse[1] == 80 + i && quadDC.quad[i].diffuse[2] == 120 + i);
+            CHECK(quadDC.quad[i].diffuse[3] == 0xff);                                 // 1.0 is 256 256ths: 255
+            CHECK(quadDC.quad[i].u == uvs[i * 2] && quadDC.quad[i].v == uvs[i * 2 + 1]);
+        }
+        CHECK(quadDC.indices[1] == 2 && quadDC.indices[2] == 3 && quadDC.indices[5] == 1);   // {0,2,3, 0,3,1}
+        // relit: the next draw has the new colour
+        S.points[corner[0]].diffuse[0] = 7;
+        view.DrawTexturedTerrainQuad(quadDC, qx, qz, uvs, 192.0f / 255.0f, true);
+        CHECK(quadDC.drawn == 2 && quadDC.quad[0].diffuse[0] == 7);
+        CHECK(quadDC.quad[0].diffuse[3] == 193);                                      // 192 / 255 in 256ths, to nearest: 192.75 -> 193
+        // the ground's other diagonal
+        const auto savedFlags = terrain.Vertices()[corner[0]].flags;
+        terrain.Vertices()[corner[0]].flags = static_cast<decltype(savedFlags)>(savedFlags | 0x1000);
+        view.DrawTexturedTerrainQuad(quadDC, qx, qz, uvs, 1.0f, true);
+        CHECK(quadDC.drawn == 3 && quadDC.indices[2] == 1 && quadDC.indices[3] == 1 && quadDC.indices[5] == 3);   // {0,2,1, 1,2,3}
+        terrain.Vertices()[corner[0]].flags = savedFlags;
+        // the draw region: rows and the row's columns
+        const TerrainFrustumCull saved = S.draw;
+        S.draw.terrainRowBegin = 0; S.draw.terrainRowEnd = 8;
+        S.draw.colStart.assign(9, 0); S.draw.colEnd.assign(9, 8);
+        S.draw.terrainVisible.assign(10, 1);
+        view.DrawTexturedTerrainQuad(quadDC, qx, qz, uvs, 1.0f, false);
+        CHECK(quadDC.drawn == 4);
+        S.draw.terrainRowBegin = qz + 1;                                              // the row is above the region
+        view.DrawTexturedTerrainQuad(quadDC, qx, qz, uvs, 1.0f, false);
+        CHECK(quadDC.drawn == 4);
+        S.draw.terrainRowBegin = 0;
+        S.draw.colEnd[qz] = qx;                                                       // the column is past the row's span
+        view.DrawTexturedTerrainQuad(quadDC, qx, qz, uvs, 1.0f, false);
+        CHECK(quadDC.drawn == 4);
+        S.draw.colEnd[qz] = 8;
+        S.draw.terrainVisible[qz] = S.draw.terrainVisible[qz + 1] = 0;                // neither row visible
+        view.DrawTexturedTerrainQuad(quadDC, qx, qz, uvs, 1.0f, false);
+        CHECK(quadDC.drawn == 4);
+        view.DrawTexturedTerrainQuad(quadDC, qx, qz, uvs, 1.0f, true);                // forced: drawn all the same
+        CHECK(quadDC.drawn == 5);
+        S.draw = saved;
+    }
 
     // ---- shutdown --------------------------------------------------------------------------------------------------------
     view.Shutdown();

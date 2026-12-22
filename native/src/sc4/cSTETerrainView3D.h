@@ -406,15 +406,15 @@ public:
     bool DrawWaterSurfaceSubsetInViewFrustum(TerrainRect r, ITerrainDrawContext& dc);
     void DrawPlumbingInfo(ITerrainDrawContext& dc);
     void DrawTerrainQuad(ITerrainDrawContext& dc, std::uint32_t x, std::uint32_t z);
-    void DrawTexturedTerrainQuad(ITerrainDrawContext& dc, std::uint32_t x, std::uint32_t z, const void* quadVertices, bool force);
+    void DrawTexturedTerrainQuad(ITerrainDrawContext& dc, std::uint32_t x, std::uint32_t z, const float* uvs, float alpha, bool force);
+    // What DrawTexturedTerrainQuad draws: the cell's four vertices in `quad` and the six indices that split it along the
+    // ground's diagonal; null when the cell is not to be drawn (outside the draw region and not forced, or not a cell).
+    const std::uint16_t* TexturedTerrainQuad(std::uint32_t x, std::uint32_t z, const float* uvs, float alpha, bool force, TerrainSurfacePoint quad[4]) const;
     void SetColorOfWaterSurface();
 
     // state accessors for tests / the render integration
     cSTETerrain* Terrain() const { return terrain_; }
     const TerrainFrustumCull& DrawCull() const { return S().draw; }
-    // DrawTexturedTerrainQuad's skip test (0x10074e601..0x10074e651): the cell is inside the draw rows and columns and one of its
-    // two vertex rows is in the draw frustum
-    bool CellInDrawRegion(std::uint32_t x, std::uint32_t z) const;
     const TerrainFrustumCull& ViewCull() const { return S().view; }
     TerrainRect LightRect() const { return lightRect_; }
     bool LightingDone() const { return lightingDone_; }

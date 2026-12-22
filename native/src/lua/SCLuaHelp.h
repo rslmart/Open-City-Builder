@@ -17,10 +17,6 @@
 
 namespace SCLuaHelp {
 
-// The number at `index` as the script functions take an id: truncated through a 64-bit integer (0x1003fd43d), so an id above
-// 0x7fffffff keeps its bits (a direct cast to int saturates on arm64).
-int ToInt(cISCLua* lua, int index);
-
 // Push `name` from the globals table; true (leaving the value on the stack) unless it is nil.
 bool GetGlobal(cISCLua* lua, const char* name);
 // Push table[name]; true (leaving the value on the stack) unless it is nil.

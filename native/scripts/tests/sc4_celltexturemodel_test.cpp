@@ -1,7 +1,7 @@
-// cSC4CellTextureModel: a lot base texture cell drawn on the terrain. Covered: the unlocked cell's quad over the four
-// terrain corners is split along the terrain's own diagonal for that cell (cSTETerrainView3D::DrawTexturedTerrainQuad's
-// index tables {0,2,3, 0,3,1} and, flipped, {0,2,1, 1,2,3}), so a cell that is not flat shows no ground through its
-// centre; a locked lot's flat quad keeps the strip, its corners lit by the lighting manager (straight up) with the spec's
+// cSC4CellTextureModel: a lot base texture cell drawn on the terrain. Covered: the unlocked cell is handed to the terrain
+// view's cell draw (cSTETerrainView3D::DrawTexturedTerrainQuad) with its cell, texture coordinates and alpha, forced only
+// in a view update of reason 8, and draws nothing itself; a locked lot's flat quad keeps the strip, its corners lit by
+// the lighting manager (straight up) with the spec's
 // alpha; the combine colour is the spec colour times the global light's red, and combine mode 3 under kNoAddSigned (29)
 // draws as mode 1 at half alpha.
 #include <cmath>
@@ -21,18 +21,23 @@ namespace {
 
 struct Host final : sc4::ICellTextureModelHost {
     bool locked = false;
-    bool flipped = false;
     float corners[4] = {10.0f, 12.0f, 11.0f, 15.0f};   // not planar: the diagonals disagree at the centre
     std::uint32_t frame = 0x5150;
     sc4::CellTextureBinding binding{&frame, 1, false};
-    int flipQueries = 0;
+    int quads = 0, quadX = -1, quadZ = -1;
+    float quadUVs[8] = {}, quadAlpha = -1.0f;
+    bool quadForced = false;
     bool LockedLotAltitude(int, int, float& altitude) override { altitude = 20.0f; return locked; }
     void CellCornerAltitudes(int, int, float out[4]) override { for (int i = 0; i < 4; ++i) out[i] = corners[i]; }
-    void CellCornerColours(int, int, std::uint8_t out[4][3]) override { for (int i = 0; i < 4; ++i) out[i][0] = out[i][1] = out[i][2] = 0xff; }
-    bool inDrawRegion = true;
-    bool CellInDrawRegion(int, int) override { return inDrawRegion; }
+    void DrawTerrainQuad(SC4DrawContext&, int x, int z, const float uvs[8], float alpha, bool force) override {
+        ++quads;
+        quadX = x;
+        quadZ = z;
+        for (int i = 0; i < 8; ++i) quadUVs[i] = uvs[i];
+        quadAlpha = alpha;
+        quadForced = force;
+    }
     const sc4::CellTextureBinding* TextureBinding(std::uint32_t) override { return &binding; }
-    bool CellTriangulationFlipped(int, int) override { ++flipQueries; return flipped; }
     int lightQueries = 0;
     float normalY = 0.0f;
     bool LightColor(const cS3DVector3& position, const cS3DVector3& normal, std::uint8_t rgb[3]) override {
@@ -85,15 +90,18 @@ sc4::LotBaseTextureSpecification Spec() {
     return spec;
 }
 
-int DrawOnce(Host& host, Driver& driver, std::int32_t reason = 0) {
+int DrawOnce(Host& host, Driver& driver, int reason = 0, std::uint8_t alpha = 0xff) {
     sc4::SetCellTextureModelHost(&host);
     sc4::cSC4CellTextureModel model;
-    model.Init(Spec());
+    sc4::LotBaseTextureSpecification spec = Spec();
+    spec.alpha = alpha;
+    model.Init(spec);
     SC4DrawContext context;
     context.SetDriver(&driver);
     context.Init();
     context.SetZoomAndRotation(4, 0);
     context.SetViewUpdateReason(reason);
+    if (alpha != 0xff) context.SetRenderPass(1);   // a translucent cell waits for the second pass
     const int result = model.Draw(&context, false);
     sc4::SetCellTextureModelHost(nullptr);
     return result;
@@ -102,36 +110,31 @@ int DrawOnce(Host& host, Driver& driver, std::int32_t reason = 0) {
 }  // namespace
 
 int main() {
-    {   // a normal cell: the terrain's diagonal (vertex 0 to 3)
+    {   // a cell on the ground: the terrain view's cell draw, with the cell, the rotation's texture coordinates and the alpha
         Host host;
         Driver driver;
         CHECK(DrawOnce(host, driver) == 1);
-        CHECK(host.flipQueries >= 1);
-        CHECK(driver.elements == 1 && driver.arrays == 0);
-        CHECK(driver.lastPrimitive == 0 && driver.lastCount == 6);
-        CHECK((driver.lastIndices == std::vector<std::uint16_t>{0, 2, 3, 0, 3, 1}));
+        CHECK(host.quads == 1 && host.quadX == 37 && host.quadZ == 99 && !host.quadForced);
+        CHECK(host.quadAlpha == 1.0f);
+        const float uvs[8] = {0, 0, 1, 0, 0, 1, 1, 1};   // rotation 0: (a, b), (c, a), (b, d), (d, c) of the four tables
+        for (int i = 0; i < 8; ++i) CHECK(host.quadUVs[i] == uvs[i]);
+        CHECK(driver.elements == 0 && driver.arrays == 0);   // the model draws nothing itself
     }
-    {   // a flipped cell: the other diagonal (vertex 1 to 2)
+    {   // a view update of reason 8: the cell is drawn outside the terrain's draw region too; a translucent cell's alpha
         Host host;
-        host.flipped = true;
         Driver driver;
-        CHECK(DrawOnce(host, driver) == 1);
-        CHECK(driver.elements == 1);
-        CHECK((driver.lastIndices == std::vector<std::uint16_t>{0, 2, 1, 1, 2, 3}));
-    }
-    {   // outside the terrain's draw region the unlocked cell is skipped, unless the view update is a model draw (reason 8)
-        Host host;
-        host.inDrawRegion = false;
-        Driver driver;
-        CHECK(DrawOnce(host, driver) == 1 && driver.elements == 0);
-        CHECK(DrawOnce(host, driver, 8) == 1 && driver.elements == 1);
+        CHECK(DrawOnce(host, driver, 8, 0x80) == 1);
+        CHECK(host.quads == 1 && host.quadForced);
+        CHECK(std::fabs(host.quadAlpha - 128.0f / 255.0f) < 1e-6f);
+        Host other;
+        CHECK(DrawOnce(other, driver, 7) == 1 && other.quads == 1 && !other.quadForced);
     }
     {   // a locked lot: flat at the lot's altitude, the strip as before
         Host host;
         host.locked = true;
         Driver driver;
         CHECK(DrawOnce(host, driver) == 1);
-        CHECK(driver.elements == 0 && driver.arrays == 1);
+        CHECK(driver.elements == 0 && driver.arrays == 1 && host.quads == 0);
         CHECK(driver.lastPrimitive == 1 && driver.lastCount == 4);
     }
     {   // the locked lot's corners: the lighting manager's colour at each corner, straight up, with the spec's alpha

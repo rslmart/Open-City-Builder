@@ -47,9 +47,9 @@ std::uint32_t cSC4FireProtectionSimulator::Release() {
 
 namespace {
 // cSC4ProtectionSimulator::ProtectionInit's notifications: occupants inserted / removed / changed, funding changed, the dispatch
-// messages and the tunables reload; the port's own 0x26d31ec1 (the city is initialized) repairs a loaded list.
+// messages and the tunables reload.
 constexpr std::uint32_t kProtectionNotifications[] = {0x99ef1142, 0x99ef1143, 0xc8dac052, 0x08dac3e7, 0xe94671eb,
-                                                      0x894671f6, 0xe94671ec, 0xe94671ed, 0xc53d10aa, 0x26d31ec1};
+                                                      0x894671f6, 0xe94671ec, 0xe94671ed, 0xc53d10aa};
 constexpr std::uint32_t kFireTuningInstance = 0x68f5524a;
 }  // namespace
 
@@ -116,15 +116,6 @@ bool cSC4FireProtectionSimulator::DoMessage(cIGZMessage2* message) {
         if (static_cast<std::uint32_t>(standard->GetData1()) == 0xe7e2c2db && static_cast<std::uint32_t>(standard->GetData3()) == kFireTuningInstance)
             ReadSimulatorTunableValues(host_->SimulatorExemplar());
         break;
-    case 0x26d31ec1: {   // the city is initialized (data 2: 1 for a new city, 0 for a loaded one)
-        if (standard->GetData2() != 0) break;
-        PlacedBuildings placed;
-        if (host_->FindPlacedBuildings(placed))
-            cSC4ProtectionSimulator::RepairFileList("fire stations", protection_.Stations(), placed,
-                [this](void* occupant) { return host_->FireOccupant(occupant); }, [this](IFireOccupant* o) { protection_.DoOccupantInserted(o); },
-                [this](IFireOccupant* o) { protection_.DoOccupantRemoved(o); });
-        break;
-    }
     default: break;
     }
     return true;

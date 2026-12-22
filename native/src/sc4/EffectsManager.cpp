@@ -1426,7 +1426,7 @@ void cSC4EffectsManager::DoEffectsTick() {
         globalParams_.velocity.y = 0.0f;
         globalParams_.velocity.z = windZ;
         cRZDate today;
-        if (today.Month() == 12 && today.DayOfMonth() == 25) SetSnowlineState(true);
+        if (today.Month() == 12 && today.DayOfMonth() == 25) SetSnowlineState(true);   // 0x00593db4 / 0x00593dc2: 0xc and 0x19
     }
 }
 

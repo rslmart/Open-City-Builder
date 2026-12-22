@@ -629,6 +629,11 @@ int NativeCurrentSeason() {
     auto* weather = CityAs<sc4::cSC4WeatherSimulator>(sc4::CityComponent::WeatherSimulator);
     return weather ? static_cast<int>(weather->GetCurrentSeason()) : 0;
 }
+// The weather simulator's season month: 1..12, six months on in the southern hemisphere. Without a weather simulator, January.
+int NativeCurrentSeasonMonth() {
+    auto* weather = CityAs<sc4::cSC4WeatherSimulator>(sc4::CityComponent::WeatherSimulator);
+    return weather ? weather->GetCurrentSeasonMonth() : 1;
+}
 // The toxic spill manager (disaster manager 0xebfb0404, interface 0x4c1e8345): the spills in the city / in a cell rectangle.
 namespace {
 cISC4DisasterManagerToxic* ToxicManager() {

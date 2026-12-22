@@ -4,6 +4,7 @@
 
 #include <cstdint>
 
+class SC4DrawContext;
 namespace gd { class cIGZGDriver; }
 namespace sc4 { class cSC43DRender; class cSTETerrain; class cSTETerrainView3D; class ITerrainViewHost; }
 
@@ -26,6 +27,9 @@ void NativeLevelCellsCommand(bool one, int x, int z);
 // The terrain view's draw-frustum culling of the last frame (cSTETerrainView3D::GetCullingInfo: rows are z cells, colStart[z]..colEnd[z]
 // the x cells drawn in that row); false before the view exists.
 bool TerrainCullingInfo(int& rowBegin, int& rowEnd, const std::int32_t*& colStart, const std::int32_t*& colEnd);
+// A cell of the terrain drawn with the texture and state `dc` has now (cSTETerrainView3D::DrawTexturedTerrainQuad): the lot base
+// textures that lie on the ground. Nothing without a terrain view.
+void DrawTerrainViewTexturedQuad(SC4DrawContext& dc, std::uint32_t x, std::uint32_t z, const float* uvs, float alpha, bool force);
 // The same for the whole viewport (the view frustum): for passes drawn every frame outside the terrain draw.
 bool TerrainViewCullingInfo(int& rowBegin, int& rowEnd, const std::int32_t*& colStart, const std::int32_t*& colEnd);
 

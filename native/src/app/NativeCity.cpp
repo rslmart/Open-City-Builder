@@ -532,6 +532,8 @@ bool LoadCityFile(cSC4App& app, const std::string& path, cRZAutoRefCount<cISC4Re
     const bool loaded = app.LoadCity(cRZString(path.c_str()), holder);
     // the weather simulator's catch-up ran on the city's "init done" message (0x26d31ec1) during the load: report it
     if (loaded) WeatherPostCityInit();
+    if (loaded) ProtectionPostCityInit();
+    if (loaded) NativeRemoveStrayLotBaseTextures();
     // memo.submenus.dll's PostCityInit: the submenu buttons, items and buildings of the Plugins
     if (loaded && sc4::submenus::On()) {
         sc4::submenus::BeginCityInit(NativeTutorialRunning());
