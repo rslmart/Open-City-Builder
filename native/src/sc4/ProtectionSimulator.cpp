@@ -248,6 +248,8 @@ bool cSC4ProtectionSimulator::ReconcileStations(const std::vector<IProtectionSta
         stations_.push_back(building);
         ++joined;
     }
+    // the saved coverage may have been made from the list as it was
+    if ((gone != 0 || joined != 0) && unadjusted_) UpdateUnadjustedProtectionGrid();
     if (dropped) *dropped = gone;
     if (added) *added = joined;
     return gone != 0 || joined != 0;

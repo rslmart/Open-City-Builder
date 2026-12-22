@@ -668,6 +668,8 @@ bool cSC4PoliceSimulator::ReconcileWithCity(const std::vector<IPoliceOccupant*>&
     }
     for (auto it = jails_.begin(); it != jails_.end();) {
         if (inCity(*it)) { ++it; continue; }
+        // versions up to 0.1.7 left a loaded city's demolished jail in the budget too, and the city went on paying for it
+        host_->RegisterFundedStation(*it, kPoliceJailFundingProperty, false);
         cSC4ProtectionSimulator::DropFileReference(fileJails_, (*it)->Object());
         it = jails_.erase(it);
         ++jailsDropped;

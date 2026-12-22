@@ -298,7 +298,15 @@ int main() {
         Station missing(32.0f, 200.0f), other(200.0f, 32.0f);
         other.type = 0;                                                     // not a protection building
         int dropped = -1, added = -1;
+        const auto cover = [&](float x, float z) {                          // the unadjusted coverage at a position
+            int tx = 0, tz = 0;
+            back.UnadjustedGrid()->PositionToTract(x, z, tx, tz);
+            return back.UnadjustedGrid()->GetGridData()[static_cast<std::size_t>(tx)][static_cast<std::size_t>(tz)];
+        };
+        CHECK(cover(160.0f, 160.0f) > 0 && cover(32.0f, 200.0f) == 0);
         CHECK(back.ReconcileStations({&missing, &other}, &dropped, &added));
+        CHECK(cover(160.0f, 160.0f) == 0);                                  // the coverage of the one that left goes
+        CHECK(cover(32.0f, 200.0f) > 0);                                    // and that of the one that joined comes
         CHECK(dropped == 1 && added == 1 && back.Stations().size() == 1 && back.Stations().front() == &missing);
         CHECK(!back.ReconcileStations({&missing, &other}, &dropped, &added) && dropped == 0 && added == 0);
         builtObject->Release();

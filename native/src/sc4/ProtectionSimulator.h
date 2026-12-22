@@ -148,8 +148,8 @@ public:
     // Port only: versions up to 0.1.7 wrote a loaded city's station list back as its file had it, so a city saved after a load
     // could list a demolished station or miss one built since. `buildings` = the city's protection buildings now: a station
     // that is not among them leaves the list, and a building the list lacks that has this simulator's effect joins it. Entries
-    // that are right keep their place. Nothing else changes: each building's dispatch units, funding and coverage were kept
-    // up when it was built or demolished. Returns whether the list changed.
+    // that are right keep their place. When the list changed the unadjusted coverage is made again from it; each building's
+    // dispatch units and funding were kept up when it was built or demolished. Returns whether the list changed.
     bool ReconcileStations(const std::vector<IProtectionStation*>& buildings, int* dropped = nullptr, int* added = nullptr);
     // @ 0x1000aadce: replaces `out` with a copy of `source` (the original also takes a reference on each entry; the
     // port's occupants are borrowed) and returns the number copied.

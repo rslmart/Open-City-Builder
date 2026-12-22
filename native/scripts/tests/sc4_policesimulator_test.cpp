@@ -97,7 +97,8 @@ struct Host : IPoliceHost {
     void EnsureDepartment(std::uint32_t id, std::uint32_t name, float maxFunding) override { departments.push_back({id, name, maxFunding}); }
     void SetStrikerGroup(IPoliceOccupant*, bool add) override { (add ? strikerAdds : strikerRemoves)++; }
     void SetJailbreakGroup(IPoliceOccupant*, bool add) override { (add ? jailbreakAdds : jailbreakRemoves)++; }
-    void RegisterFundedStation(IPoliceOccupant*, std::uint32_t, bool) override {}
+    std::vector<IPoliceOccupant*> unfunded;   // taken out of their department
+    void RegisterFundedStation(IPoliceOccupant* occupant, std::uint32_t, bool add) override { if (!add) unfunded.push_back(occupant); }
     int AvailableDispatchCount(std::uint32_t) override { return 5; }
     std::vector<std::uint32_t> ActiveDispatches(std::uint32_t) override { return {}; }
     bool GetDispatch(std::uint32_t, ProtectionDispatchInfo&) override { return false; }
@@ -355,6 +356,7 @@ int main() {
         Building shop(5, 5);                                 // a protection building that is not a jail
         int counts[4] = {-1, -1, -1, -1};
         CHECK(last.ReconcileWithCity({&missing.view, &shop}, counts));
+        CHECK(fourth.unfunded.size() == 1 && fourth.unfunded[0] == kept);   // the city no longer pays for the one that left
         CHECK(counts[2] == 1 && counts[3] == 1 && last.Jails().size() == 1 && last.Jails().front() == &missing.view);
         CHECK(last.FundedJails().size() == 1 && last.FundedJails().front() == &missing.view && last.GetJailCapacity() == 30);
         CHECK(!last.ReconcileWithCity({&missing.view, &shop}, counts) && counts[2] == 0 && counts[3] == 0);

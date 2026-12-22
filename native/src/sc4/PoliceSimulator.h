@@ -162,9 +162,9 @@ public:
     const std::list<IPoliceOccupant*>& FundedJails() const { return fundedJails_; }
     // Port only: versions up to 0.1.7 wrote a loaded city's jail lists back as its file had them, or only the jails built since
     // the load, and its station list as the file had it. `buildings` = the city's protection buildings now. A jail or station
-    // that is not among them leaves its list; a jail the lists lack joins them (the funded list when its department exists, as
-    // DoOccupantInserted decides); a station as cSC4ProtectionSimulator::ReconcileStations. Entries that are right keep their
-    // place. Returns whether anything changed; `counts` = stations dropped, stations added, jails dropped, jails added.
+    // that is not among them leaves its list, and a jail its department too; a jail the lists lack joins them (the funded list
+    // when its department exists, as DoOccupantInserted decides); a station as cSC4ProtectionSimulator::ReconcileStations.
+    // Entries that are right keep their place. Returns whether anything changed; `counts` = stations dropped, stations added, jails dropped, jails added.
     bool ReconcileWithCity(const std::vector<IPoliceOccupant*>& buildings, int counts[4] = nullptr);
 
     // efficiency
