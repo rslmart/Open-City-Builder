@@ -237,7 +237,7 @@ struct NativeTerrainHost final : ITerrainHost {
     bool WriteGZSerializable(cIGZOStream& stream, const cIGZUnknown* object) override { return SC4WriteGZSerializable(stream, object); }
     bool ReadGZSerializable(cIGZIStream& stream, std::uint32_t iid, void** out) override { return SC4ReadGZSerializable(stream, iid, out, false); }
     double RandomDoubleRangeUniform(double lo, double hi) override { return std::uniform_real_distribution<double>(lo, hi)(rng_); }
-    double RandomDoubleRangeGaussian(double mean, double sigma) override { return std::normal_distribution<double>(mean, sigma)(rng_); }
+    cRZRandom& Random() override { static cRZRandom random(platform::LaunchSeed(0x4c09c543u, 0x7e11u)); return random; }   // 0x1007439a2
     void ApplyTerrainLightingRow(std::int32_t z, std::int32_t x, std::int32_t endX, float* normals, std::int32_t normalStride, void* colours, std::int32_t colourStride) override {
         // The lighting manager (SL::spLightingManager vslot 0xe0, GetVertexColors) gives the time-of-day colours of the vertex;
         // before it exists, one fixed sun and an ambient term stand in.
@@ -408,7 +408,7 @@ struct NativeTerrainHost final : ITerrainHost {
         sc4::cSC4WeatherSimulator* weather = Weather(CityLandSimulator());
         return weather ? static_cast<std::int32_t>(weather->GetMoistureType(worldX, worldZ)) : 0;
     }
-    std::uint32_t RandomUint32UniformBelow(std::uint32_t bound) override { static cRZRandom random(platform::LaunchSeed(0x4c09c543u, 0x7e11u)); return bound ? random.RandomUint32Uniform(bound) : 0; }   // 0x1007439a2
+    std::uint32_t RandomUint32UniformBelow(std::uint32_t bound) override { return bound ? Random().RandomUint32Uniform(bound) : 0; }
     // The brush shapes: FSH {0x7ab50e44, 0x891b0e1a, instance}, one byte per texel: an 8-bit frame (0x7b paletted, 0x64 grey)
     // is sampled as its raw bytes like the original's texture buffer; any other format is decoded and its red channel kept. Loaded once per instance and kept: the brush descriptions hold them for good.
     void* LoadBrushComponentResource(std::uint32_t instance) override {

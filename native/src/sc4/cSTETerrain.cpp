@@ -18,6 +18,7 @@
 #include "gz/cIGZPersistDBSerialRecord.h"
 #include "gz/cIGZIStream.h"
 #include "gz/cIGZOStream.h"
+#include "rz/cRZRandom.h"
 #include "rz/cRZVariant.h"
 #include "sc4/CellKey.h"
 #include "sc4/DBSegment.h"
@@ -2952,7 +2953,7 @@ void cSTETerrain::CreateShoreCliff(std::vector<tCliffVertInfo>& cliffs) {
         }
         Flags(info.seaVertex) |= kVertexMark3;
         Flags(info.shoreVertex) |= kVertexMark3;
-        const double gaussian = host->RandomDoubleRangeGaussian(0.0, 2.0);
+        const double gaussian = host->Random().RandomDoubleRangeGaussian(0.0, 2.0);   // a range: 0..2 m, 1 on average
         float height;
         if (vertices_[static_cast<std::size_t>(info.shoreVertex)].altitude <= target) {
             height = target - static_cast<float>(gaussian);
