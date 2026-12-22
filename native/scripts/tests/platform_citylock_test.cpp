@@ -162,8 +162,8 @@ int main() {
     CHECK(TakeCityFrameStats().ticks > 0 && TakeCityFrameStats().ticks == 0);
     // the frame line's holds: a release in the middle of a frame restarts the hold, the held time adds up both parts
     {
-        TakeCityFrameStats();
         const double began = Now();
+        TakeCityFrameStats();
         Sleep(20);
         { CityReleaseWindow window; Sleep(5); }
         Sleep(5);

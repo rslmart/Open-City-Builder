@@ -264,11 +264,11 @@ public:
         open_ = s.worker.load(std::memory_order_acquire) && s.mode == SimThreadMode::Normal && s.nest == 0 && !s.quit &&
                 std::this_thread::get_id() == s.mainId;
         if (!open_) return;
-        released_ = citylock::EndMainPart(s);
         {   // the day wait's baseline, before the worker can run: a day it passes right after the release counts
             std::lock_guard<std::mutex> lock(s.wakeMutex);
             days_ = s.days;
         }
+        released_ = citylock::EndMainPart(s);
         citylock::Give(s);
         citylock::Wake(s);
     }

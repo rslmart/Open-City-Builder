@@ -1193,7 +1193,8 @@ void WaitForViewModels() {
 // The simulation thread's frame cap (built-in mod "simthread", decision 4: 30 frames a second, SC4_SIMTHREAD_CAP=FPS): frames
 // start at most that often while a city simulates, its wait spent with the city lock released (Present, Nap). The next frame is
 // counted from this one's planned start, so the sleep's overshoot and the wait for the lock do not add up; a frame more than a
-// quarter of the interval late (or early: an uncapped one) is counted from its real start, so a long frame is not caught up.
+// quarter of the interval late (or early: an uncapped one) is counted from its real start, so a long frame is not caught up
+// (a slightly late one makes the next frame that much shorter, once).
 double gFrameStartMs = 0;   // the planned start
 double FrameCapMs() {
     static const double interval = [] {
