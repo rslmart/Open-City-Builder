@@ -248,6 +248,16 @@ int main() {
         CHECK(first.size() == grids + 16 + 4 + 8 + 3 * 4 + 2 * 4 + 1 + 4 + 4);
         CHECK(back.AverageProtection() == sim.AverageProtection() && back.CoverageShare() == sim.CoverageShare() &&
               back.dispatchBitsInUse == sim.dispatchBitsInUse && back.FileStationCount() == 1);
+        // the file's station becomes a live one, as the fire and police simulators do after the read
+        StationObject* fileObject = nullptr;
+        Station loaded(160.0f, 160.0f);
+        const auto adopt = [&](cIGZUnknown* object) -> IProtectionStation* {
+            fileObject = static_cast<StationObject*>(object);
+            loaded.object = object;
+            return &loaded;
+        };
+        back.AdoptFileStations(adopt);
+        CHECK(back.Stations().size() == 1 && fileObject && fileObject->marker == 0xb0b);
         if (cSC4DBSegment* seg = OpenSegment(again, true)) {
             cISC4DBSegmentOStream* os = nullptr;
             CHECK(seg->OpenOStream(key, &os, true));
@@ -261,6 +271,31 @@ int main() {
             CloseSegment(seg);
         }
         CHECK(!first.empty() && WithoutObjectIds(second) == WithoutObjectIds(first));
+        // Stations built and demolished after the load are in the next save (0x1000aa2ae writes the live list).
+        const auto savedStations = [&] {
+            std::vector<std::uint8_t> bytes;
+            if (cSC4DBSegment* seg = OpenSegment(again, true)) {
+                cISC4DBSegmentOStream* os = nullptr;
+                CHECK(seg->OpenOStream(key, &os, true));
+                CHECK(back.Write(*os));
+                CHECK(seg->CloseOStream(os));
+                os->Release();
+                CloseSegment(seg);
+            }
+            if (cSC4DBSegment* seg = OpenSegment(again, false)) {
+                bytes = RecordBytes(seg, key);
+                CloseSegment(seg);
+            }
+            return U32At(bytes, GridRefsAt(bytes) + 16);
+        };
+        back.DoOccupantInserted(&b);
+        CHECK(savedStations() == 2);
+        if (fileObject) fileObject->AddRef();
+        back.DoOccupantRemoved(&loaded);
+        CHECK(savedStations() == 1 && back.FileStationCount() == 0);
+        CHECK(fileObject && fileObject->Release() == 0);   // nothing holds the demolished station any more
+        back.DoOccupantRemoved(&b);
+        CHECK(savedStations() == 0);
         unlink(path.c_str());
         unlink(again.c_str());
         SetSerializableFactory(nullptr);

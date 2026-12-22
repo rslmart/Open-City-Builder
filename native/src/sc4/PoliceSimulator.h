@@ -84,7 +84,8 @@ public:
     virtual void EnsureDepartment(std::uint32_t id, std::uint32_t nameInstance, float maxFunding) { (void)id; (void)nameInstance; (void)maxFunding; }
     virtual void SetStrikerGroup(IPoliceOccupant* occupant, bool add) = 0;
     virtual void SetJailbreakGroup(IPoliceOccupant* occupant, bool add) = 0;
-    virtual void RegisterFundedStation(IPoliceOccupant* occupant, std::uint32_t propertyId, bool add) = 0;
+    // into / out of its budget item's department; false when there is none
+    virtual bool RegisterFundedStation(IPoliceOccupant* occupant, std::uint32_t propertyId, bool add) = 0;
     // services forwarded to the protection base
     virtual int AvailableDispatchCount(std::uint32_t purpose) = 0;
     virtual std::vector<std::uint32_t> ActiveDispatches(std::uint32_t purpose) = 0;
@@ -103,6 +104,7 @@ public:
     virtual void RegisterDispatchSource(bool add) { (void)add; }
     virtual const cISCPropertyHolder* SimulatorExemplar() { return nullptr; }   // {0x6534284a, 0xe7e2c2db, 0x28dfcf89}
     virtual IPoliceOccupant* PoliceOccupant(void*) { return nullptr; }
+    virtual bool FindPlacedBuildings(PlacedBuildings&) { return false; }   // false without an occupant manager
     // The crime message's lot (its IGZUnknown, QI 0xe818fced) and the lot's cell (lot vslot 0x54): false without a lot.
     virtual bool MessageLotCell(cIGZUnknown* lot, int& x, int& z) { (void)lot; x = 0; z = 0; return false; }
     // SL::spCity vslot 0x184 (i386): the centre of a cell in metres.
@@ -222,6 +224,7 @@ public:
     static bool CanHandleDispatchType(std::uint32_t type) { return type == 0; }
     std::size_t GetPoliceStationCount() const { return protection_.Stations().size(); }
     std::size_t GetJailCount() const { return jails_.size(); }
+    std::size_t GetFundedJailCount() const { return fundedJails_.size(); }
     const std::list<IPoliceOccupant*>& Jails() const { return jails_; }
     void ProtectionProcessCell(int, int, int) {}                      // @ 0x1000a3c04 (the original returns at once)
     int GetPoliceStations(std::list<IProtectionStation*>& out) { return cSC4ProtectionSimulator::CopyOccupantList(out, protection_.Stations()); }   // @ 0x1000a46a2
@@ -262,6 +265,8 @@ private:
     void RegisterStationProperty(IProtectionStation* station, bool add) override;
     void GetDispatchEffect(const ProtectionDispatchInfo& info, ProtectionEffect& effect) override;
 
+    void RepairFileLists();
+
     IPoliceHost* host_;
     cRZRandom random_{0xffffffff};
     std::uint32_t refCount_ = 0;   // +0x110 (COM identity)
@@ -269,7 +274,7 @@ private:
     cSC4ProtectionSimulator protection_;
     cSC4ResponseCurve stationEfficiency_, jailEfficiency_, strikeChance_, jailbreakChance_;
     std::list<IPoliceOccupant*> jails_, fundedJails_, jailbreakBuildings_;
-    // a city file's references (power grid +0x128, the jails): not resolved yet, kept as read
+    // a city file's references: the power grid (+0x128), kept as read, and the jails', which keep the live lists' buildings alive
     cRetainedReference filePowerGrid_;
     cRZAutoRefCount<cSC4PoliceHelicopterDispatchSource> helicopterSource_;   // +0x118 (i386 +0xc0): made by Init, or the one a file named
     cRetainedReferences fileFundedJails_, fileJails_;
