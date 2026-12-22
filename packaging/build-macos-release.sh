@@ -31,7 +31,7 @@ for A in arm64 x86_64; do
   ( cd "$R/native" && OCB_ARCH=$A OCB_VERSION="$V" WERROR=1 bash scripts/build_linux_game.sh macos )
 done
 lipo -create "$R/native/build/sc4_game_macos_arm64" "$R/native/build/sc4_game_macos_x86_64" -output "$C/MacOS/sc4_game"
-dsymutil "$C/MacOS/sc4_game" -o "$OUT/sc4_game-$V.dSYM" 2>/dev/null || true
+dsymutil "$C/MacOS/sc4_game" -o "$OUT/sc4_game-$V.dSYM" || true
 strip -S "$C/MacOS/sc4_game"
 
 echo "== launcher"
