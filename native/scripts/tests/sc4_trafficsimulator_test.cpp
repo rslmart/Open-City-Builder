@@ -1376,6 +1376,47 @@ int main() {
             seg->Release();
         }
         CHECK(!first.empty() && withoutIds(second) == withoutIds(first));
+        {   // a city wider than 256 cells: the densities come back per travel type and direction (the keys need 41 bits)
+            sc4::SetWideCells(true);
+            Host wideHost;   // an 8 x 8 host with a cell key past 255: enough for save and load, the only things tested here
+            wideHost.cellsX = wideHost.cellsZ = 8;
+            cSC4TrafficSimulator wideCity(&wideHost, &random), reloaded(&wideHost, &random);
+            CHECK(wideCity.Init());
+            wideCity.EdgeDensityEntry(300, 310, 0, false).density = 1;
+            wideCity.EdgeDensityEntry(300, 310, 1, false).density = 2;
+            wideCity.EdgeDensityEntry(300, 310, 0, true).density = 3;
+            const std::string wide = "/tmp/sc4_traffic_wide_" + std::to_string(getpid()) + ".sc4";
+            if (sc4::cSC4DBSegment* seg = open(wide, true)) {
+                sc4::cISC4DBSegmentOStream* os = nullptr;
+                CHECK(seg->OpenOStream(key, &os, true));
+                if (os) {
+                    CHECK(wideCity.Write(*os));
+                    CHECK(seg->CloseOStream(os));
+                    os->Release();
+                }
+                seg->Close();
+                seg->Release();
+            }
+            if (sc4::cSC4DBSegment* seg = open(wide, false)) {
+                CHECK(seg->LoadClassObjects(0x41));
+                sc4::cISC4DBSegmentIStream* is = nullptr;
+                CHECK(seg->OpenIStream(key, &is));
+                if (is) {
+                    CHECK(reloaded.Read(*is));
+                    seg->CloseIStream(is);
+                    is->Release();
+                }
+                seg->Close();
+                seg->Release();
+            }
+            std::remove(wide.c_str());
+            CHECK(reloaded.Init());
+            reloaded.DoPostCityInit();
+            CHECK(reloaded.GetTrafficEdgeDensity(300, 310, 0, false).density == 1);
+            CHECK(reloaded.GetTrafficEdgeDensity(300, 310, 1, false).density == 2);
+            CHECK(reloaded.GetTrafficEdgeDensity(300, 310, 0, true).density == 3);
+            sc4::SetWideCells(false);
+        }
         // The statistics a record holds are read back (the advisor's congestion values exist before the first cycle after a load):
         // the record's published row 0, its pothole count and freight byte, patched in, are what the simulator publishes. The patched
         // copy holds null references (no class records needed in its file).
