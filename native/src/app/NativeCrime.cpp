@@ -315,12 +315,13 @@ public:
     // SC4ReadGZSerializable(stream, 0xe818fced): the plain lot's adapter answers its serializable view (0xe4fda3d4) and the plain
     // object, not the cISC4Lot id, so the read asks for the former (with 0xe818fced every saved incident lost its lot).
     ICrimeLot* ReadLot(cIGZIStream& stream) override {
-        cIGZUnknown* adapter = nullptr;
+        cIGZSerializable* adapter = nullptr;
         SC4ReadGZSerializable(stream, 0xe4fda3d4, reinterpret_cast<void**>(&adapter), false);
-        void* plain = nullptr;
-        if (!adapter || !adapter->QueryInterface(kGZIID_PlainObject, &plain) || !plain) return nullptr;
+        if (!adapter) return nullptr;
+        void* plain = nullptr;   // an object of another class is no lot: null, as the original's interface query answers
+        if (adapter->GetGZCLSID() == kGZCLSID_cSC4Lot) adapter->QueryInterface(kGZIID_PlainObject, &plain);
         auto* lot = static_cast<cSC4Lot*>(plain);
-        lot->AddRef();          // the event's reference
+        if (lot) lot->AddRef();   // the event's reference
         adapter->Release();
         return LotView(lot);
     }
