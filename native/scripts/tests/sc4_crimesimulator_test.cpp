@@ -521,6 +521,34 @@ int main() {
     CHECK(other.Events()[0]->typeId == 0xA1 && other.Events()[0]->description == "Pickpocket");
     CHECKF(other.CrimeMultiplier(), sim.CrimeMultiplier());
     CHECK(other.Init(nullptr) && host.requesterRegistrations == 1);   // a loaded city keeps the saved requester list
+    // a save of an earlier version: a crime without a lot keeps its place in the list, off the map, and gives the lotless cells
+    // (streets) no crime props; the next save still holds it
+    {
+        PortMemoryOStream saved;
+        struct LostLots final : Host {
+            int written = 0;
+            bool WriteLot(cIGZOStream& s, ICrimeLot* l) override { return Host::WriteLot(s, written++ == 0 ? nullptr : l); }
+        } writer;
+        writer.lot = &lot;
+        cSC4CrimeSimulator old(&writer, &registry);
+        writer.zones[{4, 4}] = 1;
+        CHECK(old.AddCrimeEvent(&lot) != 0 && old.AddCrimeEvent(&lot) != 0 && old.Write(saved));
+        PortMemoryIStream in(saved.bytes().data(), saved.bytes().size());
+        cSC4CrimeSimulator loaded(&host, &registry);
+        CHECK(loaded.Read(in) && loaded.Events().size() == 2 && !loaded.Events()[0]->lot && loaded.Events()[1]->lot);
+        std::vector<CrimeIncident> places;
+        CHECK(loaded.GetCrimeIncidentArray(places) && places.size() == 2);
+        CHECKF(places[0].x, -1.0f);
+        CHECKF(places[0].z, -1.0f);
+        CHECKF(places[1].x, 4 * 16.0f + 1.0f);
+        host.randomUint.clear();
+        CHECK(loaded.SelectProp({101}, 4, 4) == 101);   // 101: a prop of these events' type
+        host.lot = nullptr;                             // a street's cell: no lot
+        CHECK(loaded.SelectProp({101}, 4, 4) == 0);
+        host.lot = &lot;
+        PortMemoryOStream again;
+        CHECK(loaded.Write(again) && again.bytes() == saved.bytes());
+    }
     std::uint8_t bad[] = {5, 0};
     PortMemoryIStream badStream(bad, sizeof bad);
     cSC4CrimeSimulator third(&host, &registry);

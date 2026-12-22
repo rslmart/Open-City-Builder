@@ -553,7 +553,8 @@ std::uint32_t cSC4CrimeSimulator::SelectProp(const std::vector<std::uint32_t>& c
             continue;
         }
         for (const CrimeEvent* event : events_) {
-            if (static_cast<int>(event->typeId) == crimeId && event->lot == lot) {
+            // Port: an event without a lot matches no cell (the original compares only: null is every street's lot, 0x1001fe64e).
+            if (static_cast<int>(event->typeId) == crimeId && event->lot && event->lot == lot) {
                 matching.push_back(prop);
                 break;
             }
@@ -576,7 +577,12 @@ bool cSC4CrimeSimulator::GetCrimeIncidentArray(std::vector<CrimeIncident>& out) 
     out.resize(events_.size());
     for (std::size_t i = 0; i < events_.size(); ++i) {
         const CrimeEvent* event = events_[i];
-        if (!event || !event->lot) continue;
+        if (!event || !event->lot) {
+            // Port: saves of earlier versions hold crimes without a lot; the slot stays (it is the event's index) but off the map.
+            // The original leaves it at cell 0,0 (0x1001ff7ad), where the crime layer starts a figure for it.
+            out[i].x = out[i].z = -1.0f;
+            continue;
+        }
         float position[2] = {0, 0};
         event->lot->GetPosition(position[0], position[1]);
         CrimeIncident& incident = out[i];
