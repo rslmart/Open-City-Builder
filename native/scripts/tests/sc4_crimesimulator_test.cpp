@@ -4,11 +4,15 @@
 #include <climits>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
+#include <string>
+#include <unistd.h>
 
 #include "rz/PortMemoryStreams.h"
 #include "rz/cRZString.h"
 #include "sc4/CrimeSimulator.h"
+#include "sc4/DBSegment.h"
 #include "sc4/PlainSerializableAdapter.h"
 
 static int failures = 0;
@@ -77,6 +81,37 @@ struct PlainNoRequester {
     std::uint32_t GetGZCLSID() const { return 0x12345678; }
 };
 
+// A lot as a city file references it: one marker word (the lot's x). The lot's view counts on the object.
+struct FileLot final : cIGZSerializable {
+    static inline int live = 0;
+    struct View final : FakeLot {
+        FileLot* owner = nullptr;
+        void AddRef() override { owner->AddRef(); }
+        void Release() override { owner->Release(); }
+    } view;
+    std::uint32_t refs = 0;
+    FileLot() { ++live; view.owner = this; }
+    ~FileLot() { --live; }
+    bool QueryInterface(std::uint32_t iid, void** out) override {
+        if (iid != kGZIID_cIGZUnknown && iid != kGZIID_cIGZSerializable) { *out = nullptr; return false; }
+        *out = static_cast<cIGZSerializable*>(this);
+        AddRef();
+        return true;
+    }
+    std::uint32_t AddRef() override { return ++refs; }
+    std::uint32_t Release() override { if (--refs == 0) { delete this; return 0; } return refs; }
+    bool Write(cIGZOStream& s) const override { s.SetSint32(view.x0); return !s.GetError(); }
+    bool Read(cIGZIStream& s) override { s.GetSint32(view.x0); return !s.GetError(); }
+    std::uint32_t GetGZCLSID() const override { return 0x7e570004; }
+};
+struct FileLotFactory final : ISerializableFactory {
+    cIGZSerializable* CreateSerializable(std::uint32_t classId) override {
+        cIGZSerializable* out = classId == 0x7e570004 ? new FileLot() : nullptr;
+        if (out) out->AddRef();
+        return out;
+    }
+};
+
 struct Host : ICrimeHost {
     int requesterRegistrations = 0;
     void RegisterPropRequester() override { ++requesterRegistrations; }
@@ -136,6 +171,43 @@ struct Host : ICrimeHost {
         return v % bound;
     }
 };
+
+struct FileHost final : Host {   // the lot references of a city file, as the game's host reads and writes them
+    bool WriteLot(cIGZOStream& s, ICrimeLot* l) override {
+        return SC4WriteGZSerializable(s, l ? static_cast<FileLot::View*>(l)->owner : nullptr);
+    }
+    ICrimeLot* ReadLot(cIGZIStream& s) override {
+        void* raw = nullptr;
+        SC4ReadGZSerializable(s, kGZIID_cIGZSerializable, &raw, false);
+        return raw ? &static_cast<FileLot*>(static_cast<cIGZSerializable*>(raw))->view : nullptr;   // the read's reference is the event's
+    }
+};
+
+const cGZPersistResourceKey kCrimeKey{0x8990c09a, 0x50505050, 1};
+void SaveCity(const cSC4CrimeSimulator& sim, const std::string& path) {
+    unlink(path.c_str());
+    cRZAutoRefCount<cSC4DBSegment> seg(new cSC4DBSegment());
+    seg->Init();
+    seg->SetPath(cRZString(path.c_str()));
+    cISC4DBSegmentOStream* os = nullptr;
+    CHECK(seg->Open(false, true) && seg->OpenOStream(kCrimeKey, &os, true));
+    if (!os) return;
+    CHECK(sim.Write(*os) && seg->CloseOStream(os));
+    os->Release();
+    CHECK(seg->Close());
+}
+void LoadCity(cSC4CrimeSimulator& sim, const std::string& path) {
+    cRZAutoRefCount<cSC4DBSegment> seg(new cSC4DBSegment());
+    seg->Init();
+    seg->SetPath(cRZString(path.c_str()));
+    cISC4DBSegmentIStream* is = nullptr;
+    CHECK(seg->Open(true, false) && seg->LoadClassObjects(0x41) && seg->OpenIStream(kCrimeKey, &is));
+    if (!is) return;
+    CHECK(sim.Read(*is) && is->GetRecord()->GetPosition() == is->GetRecord()->GetSize());
+    seg->CloseIStream(is);
+    is->Release();
+    seg->Close();
+}
 
 cSCPropertyHolder* MakeCrimeType(std::vector<std::uint8_t> zone, std::uint8_t severity, bool arson, float weight) {
     auto* p = new cSCPropertyHolder();
@@ -453,6 +525,39 @@ int main() {
     PortMemoryIStream badStream(bad, sizeof bad);
     cSC4CrimeSimulator third(&host, &registry);
     CHECK(!third.Read(badStream));
+
+    // a city file: an event keeps its lot through a load, the next save and another load (0x1001fdf5e, 0x1001fdd8f); the event's
+    // reference is the only one left once the file is closed (a demolished lot), and the month's end lets it go
+    {
+        FileLotFactory factory;
+        SetSerializableFactory(&factory);
+        FileHost files;
+        files.zones[{4, 4}] = 1;
+        const char* tmp = std::getenv("TMPDIR");
+        const std::string path = std::string(tmp ? tmp : "/tmp") + "/sc4_crimesimulator_" + std::to_string(getpid()) + ".sc4";
+        {
+            cSC4CrimeSimulator made(&files, &registry);
+            auto* lot = new FileLot();
+            lot->AddRef();
+            lot->view.x0 = 7;
+            CHECK(made.AddCrimeEvent(&lot->view) != 0);
+            lot->Release();
+            SaveCity(made, path);
+        }
+        CHECK(FileLot::live == 0);
+        for (int pass = 0; pass < 2; ++pass) {
+            cSC4CrimeSimulator loaded(&files, &registry);
+            LoadCity(loaded, path);
+            std::vector<CrimeIncident> incidents;
+            CHECK(loaded.GetCrimeIncidentArray(incidents) && incidents.size() == 1 && FileLot::live == 1);
+            if (incidents.size() == 1) CHECKF(incidents[0].x, 7 * 16 + 1);
+            SaveCity(loaded, path);
+            loaded.ClearCrimeEvents();
+            CHECK(FileLot::live == 0);
+        }
+        unlink(path.c_str());
+        SetSerializableFactory(nullptr);
+    }
 
     // the plain simulator's adapter answers the prop requester interface (+8, 0x89c498be) with a view that shares its
     // count and passes the rectangle through (the original averages x0..x1-1, z0..z1-1: width x1 - x0)
