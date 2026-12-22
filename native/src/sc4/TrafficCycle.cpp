@@ -1432,10 +1432,11 @@ void cSC4TrafficSimulator::StartRecalc() {
 // first cycle (~1,900 trips, 256 done at the save) in its first daily call and entered state 18 on day 2. OCB counts the work
 // instead of the time, by the same slice units (units x kConfirmWorkPerUnit, so C6's k scales it too):
 // kConfirmSourceWork a source, kConfirmTripWork a trip, and one per two route bytes a route walk reads. A slice ends at the
-// first source boundary once the work is spent (always at least one source). The weights are estimates; the budget is
-// fitted to the original's daily calls. Unrouted: a city A pass is ~3,560 sources, ~1,900 of them with a trip, at least ~18,000 of
+// first source boundary once the work is spent (always at least one source). The original has no work count here, only
+// its 4 ms timer; the weights are estimates and the budget is fitted to what its timed calls got through (a quota not yet met can
+// bring another call the same day). Unrouted: a city A pass is ~3,560 sources, ~1,900 of them with a trip, at least ~18,000 of
 // work. Routed: the mature OCB-D1 city's trips cost 15-21 each, and the original does 1,290-1,670 of them in one call (S12), up to
-// ~35,600. Those calls finished the pass, so they are lower bounds on its rate. 570 a unit is also the search slice's 4 ms.
+// ~35,600. Those calls finished the pass, so they are lower bounds on its rate.
 bool cSC4TrafficSimulator::ConfirmTripsPhase(std::int64_t work) {
     while (sourceIndex_ < sources_.size()) {
         if (work <= 0) return false;

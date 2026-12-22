@@ -1739,15 +1739,15 @@ int main() {
             if (!confirm.DoDailySimulation()) continue;
             if (++days == 1) for (FakeLot& lot : many) firstDay += lot.refreshes;   // day 1: state 0, then the first confirm slice
         }
-        int refreshed = 0;
-        for (FakeLot& lot : many) refreshed += lot.refreshes;
-        CHECK(confirm.CycleState() == 17 && refreshed == 6000);
+        bool once = true;   // no source skipped or done twice where a slice ends
+        for (FakeLot& lot : many) once = once && lot.refreshes == 1;
+        CHECK(confirm.CycleState() == 17 && once);
         CHECK(firstDay == 4560);   // 36,480 / 8
         CHECK(days == 2);
         clock.on = wasOn;
     }
 
-    {   // a fresh small city's confirm pass leaves state 16 in one daily call, as the original's does (OCB-D2 city A: ~3,560 sources, ~1,900
+    {   // a fresh small city's confirm pass leaves state 16 within one simulated day, as the original's does (OCB-D2 city A: ~3,560 sources, ~1,900
         // of them with one unrouted trip): 3,560 x 4 + 1,900 x 2 = 18,040 of a slice's 36,480.
         platform::FixedStepClock& clock = platform::FixedStepState();
         const bool wasOn = clock.on;
