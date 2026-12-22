@@ -291,10 +291,11 @@ cSC4AutomataController* cSC4AutomataControllerManager::AddControllerFromTemplate
         const void* lot = nullptr;
         if (occupant && (tmpl->flags & 0x40) == 0 && (lot = host->LotOf(occupant)) != nullptr) {
             for (auto& node : controllers_) {
-                const void* other = node.second.occupant ? host->LotOf(node.second.occupant) : nullptr;
-                if (other != lot) continue;
-                for (cSC4AutomataController* controller : node.second.controllers) {
-                    if (controller->GetTemplate() == tmpl) return nullptr;
+                if (!node.second.occupant) continue;
+                for (cSC4AutomataController* controller : node.second.controllers) {   // the template first: the lot is the dear question
+                    if (!controller || controller->GetTemplate() != tmpl) continue;
+                    if (host->LotOf(node.second.occupant) == lot) return nullptr;
+                    break;
                 }
             }
         }

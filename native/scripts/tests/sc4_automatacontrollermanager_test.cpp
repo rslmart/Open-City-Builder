@@ -172,7 +172,8 @@ struct MgrHost final : IControllerManagerHost {
         made.push_back(c);
         return c;
     }
-    const void* LotOf(cISC4Occupant* o) override { auto it = lots.find(o); return it == lots.end() ? nullptr : it->second; }
+    int lotAsks = 0;
+    const void* LotOf(cISC4Occupant* o) override { ++lotAsks; auto it = lots.find(o); return it == lots.end() ? nullptr : it->second; }
     double RandomDouble() override { return random; }
     void Report(const std::string& m) override { reports.push_back(m); }
 };
@@ -316,8 +317,9 @@ int main() {
     b1->Release();
     CHECK(mgr->GetController(b1, shop) == s1 && mgr->GetController(b1, park) == nullptr && mgr->GetController(b1, cRZString("Shop")) == s1);
     CHECK(mgr->AddControllerFromTemplate(b2, shop, nullptr) == nullptr);   // same lot already has this template
+    host.lotAsks = 0;
     cSC4AutomataController* p2 = mgr->AddControllerFromTemplate(b2, park, nullptr);
-    CHECK(p2 && mgr->OccupantEntryCount() == 2);
+    CHECK(p2 && mgr->OccupantEntryCount() == 2 && host.lotAsks == 1);   // b1 has no Park: its lot is not asked for
     host.lots[b2] = &lotB;
     cSC4AutomataController* s2 = mgr->AddControllerFromTemplate(b2, shop, nullptr);
     CHECK(s2 && s2 != s1);
