@@ -629,8 +629,11 @@ int main() {
     exporter.developerType = 0x1010;
     exporter.source = sourceDemand;
     host.developerList = {&exporter};
-    host.lastBuildDay[0x1010] = static_cast<std::int32_t>(host.day) - 100;
     const float exportSupplyBefore = sim->GetDemand(0x11010, 0)->QueryNewSupply();
+    host.lastBuildDay[0x1010] = static_cast<std::int32_t>(host.day) + 1;   // a last build after today: skipped
+    sim->ExportDemand();
+    CHECK_NEAR(sim->GetDemand(0x11010, 0)->QueryNewSupply(), exportSupplyBefore);
+    host.lastBuildDay[0x1010] = static_cast<std::int32_t>(host.day) - 100;
     sim->ExportDemand();
     CHECK_NEAR(sim->GetDemand(0x11010, 0)->QueryNewSupply(), exportSupplyBefore + 300.0);
     CHECK_NEAR(sim->GetDemand(0x12111, 0)->QueryNewSupply(), 30.0);    // 40 * (0.5*0.5*300) / 100
