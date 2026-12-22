@@ -19,6 +19,7 @@
 // created with no free slot (index -1) gets private memory instead of writing before the slot tables, and a format with fewer
 // than 8 bits per sample no longer divides by zero.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 
@@ -223,8 +224,9 @@ private:
     std::int32_t size_ = 0;                     // +0x50
     AudioStreamBasicDescription asbd_;          // +0x58
     tWAVEFORMATEX format_{};                    // +0x80
-    std::uint64_t playPosition_ = 0;            // +0x98
-    std::uint64_t nextFill_ = 0;                // +0xa0
+    // Atomic: the queue's callback writes them while the sound service thread reads them.
+    std::atomic<std::uint64_t> playPosition_{0};   // +0x98
+    std::atomic<std::uint64_t> nextFill_{0};       // +0xa0
     std::uint32_t chunkBytes_ = 0;              // +0xa8
     std::uint32_t pendingChunk_ = 0;            // +0xac
     bool wrapped_ = false;                      // +0xb0

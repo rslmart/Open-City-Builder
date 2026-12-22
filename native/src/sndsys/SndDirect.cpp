@@ -706,9 +706,19 @@ void SNDDRV_directserver() {
     SNDI_mutexunlock();
 }
 
+// The timer's two flags, _snddrv+0 (the thread is running) and +1 (keep running): bytes of the arena that the service thread
+// and the game's thread both use, so they are read and written atomically in place.
+static bool TimerFlag(Addr a) {
+    const std::uint8_t* p = Host(a);
+    return p && __atomic_load_n(p, __ATOMIC_ACQUIRE) != 0;
+}
+static void SetTimerFlag(Addr a, std::uint8_t v) {
+    if (std::uint8_t* p = Host(a)) __atomic_store_n(p, v, __ATOMIC_RELEASE);
+}
+
 // SNDDRV_wintimer(void*) @ 0x005906b6: the service thread: the two user hooks, a serve, then sleep 2 * _sndgs+0x34 ms.
 void SNDDRV_wintimer() {
-    while (rd8(g_snddrv + 1) != 0) {
+    while (TimerFlag(g_snddrv + 1)) {
         if (rd32(g_sndgs + 0x228) != 0 || rd32(g_sndgs + 0x22c) != 0) {
             static platform::UnwiredSite site{"sndsys: SNDDRV_wintimer user hooks", __FILE__, __LINE__};
             platform::ReportUnwired(site);
@@ -717,28 +727,28 @@ void SNDDRV_wintimer() {
         const std::uint32_t ms = static_cast<std::uint32_t>(static_cast<float>(rd8(g_sndgs + 0x34)) + static_cast<float>(rd8(g_sndgs + 0x34)));
         std::this_thread::sleep_for(std::chrono::milliseconds(ms));
     }
-    wr8(g_snddrv, 0);
+    SetTimerFlag(g_snddrv, 0);
 }
 
 // SNDDRV_createwintimer() @ 0x0058ec96 / SNDDRV_destroywintimer() @ 0x0058ece0. With SetManualServe(true) (the tests) no
 // thread starts and the caller serves.
 void SNDDRV_createwintimer() {
-    wr8(g_snddrv, 1);
-    wr8(g_snddrv + 1, 1);
+    SetTimerFlag(g_snddrv, 1);
+    SetTimerFlag(g_snddrv + 1, 1);
     if (gManualServe) {
-        wr8(g_snddrv, 0);
+        SetTimerFlag(g_snddrv, 0);
         return;
     }
     // A process that quits without restoring SNDSYS would leave the thread serving while the arena and its locks are destroyed
     // (static destructors): it is stopped first. A handler registered now runs before the destructors of the statics that
     // already exist.
-    static const bool stopAtExit = (std::atexit([] { if (rd8(g_snddrv + 1) != 0) SNDDRV_destroywintimer(); }), true);
+    static const bool stopAtExit = (std::atexit([] { if (TimerFlag(g_snddrv + 1)) SNDDRV_destroywintimer(); }), true);
     (void)stopAtExit;
     std::thread(SNDDRV_wintimer).detach();   // pthread_create, never joined (the stop flag ends it)
 }
 void SNDDRV_destroywintimer() {
-    wr8(g_snddrv + 1, 0);
-    while (rd8(g_snddrv) != 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    SetTimerFlag(g_snddrv + 1, 0);
+    while (TimerFlag(g_snddrv)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
 }
 
 }  // namespace sndsys

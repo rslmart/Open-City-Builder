@@ -196,8 +196,8 @@ IDirectSoundBuffer_Mac::IDirectSoundBuffer_Mac(int slot, std::int32_t bufferByte
     AllocateBytes(slot, static_cast<std::uint32_t>(bufferBytes));
     format_ = *format;
     MacInitSoundInfo();
-    playPosition_ = 0;
-    nextFill_ = chunkBytes_;
+    playPosition_.store(0, std::memory_order_relaxed);
+    nextFill_.store(chunkBytes_, std::memory_order_relaxed);
     kind_ = static_cast<Kind>(((flags >> 1) & 1) ^ 3);
 }
 
@@ -206,8 +206,8 @@ IDirectSoundBuffer_Mac::IDirectSoundBuffer_Mac(int slot, const IDirectSoundBuffe
     std::memcpy(data_, source.data_, static_cast<std::size_t>(source.size_));
     size_ = source.size_;
     kind_ = source.kind_;
-    playPosition_ = source.playPosition_;
-    nextFill_ = source.nextFill_;
+    playPosition_.store(source.playPosition_.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    nextFill_.store(source.nextFill_.load(std::memory_order_relaxed), std::memory_order_relaxed);
     chunkBytes_ = source.chunkBytes_;
     pendingChunk_ = source.pendingChunk_;
     wrapped_ = source.wrapped_;
@@ -332,7 +332,7 @@ std::int32_t IDirectSoundBuffer_Mac::Lock(std::uint32_t offset, std::uint32_t by
     if (ptr2) *ptr2 = nullptr;
     if (size2) *size2 = 0;
     if ((flags & 2) == 0) {
-        if (flags & 1) offset = static_cast<std::uint32_t>(nextFill_);
+        if (flags & 1) offset = static_cast<std::uint32_t>(nextFill_.load(std::memory_order_relaxed));
         *ptr1 = base + offset;
         const std::uint32_t available = total - offset;
         if (available < bytes) {
@@ -357,12 +357,12 @@ std::int32_t IDirectSoundBuffer_Mac::Unlock(void*, std::uint32_t, void*, std::ui
 std::int32_t IDirectSoundBuffer_Mac::SetCurrentPosition(std::uint32_t position) {
     MacAdjustSampleRate();
     if (!stopped_ && queue_) {
-        playPosition_ = position;
-        nextFill_ = static_cast<std::uint64_t>(chunkBytes_) + position;
+        playPosition_.store(position, std::memory_order_relaxed);
+        nextFill_.store(static_cast<std::uint64_t>(chunkBytes_) + position, std::memory_order_relaxed);
         if (playing_) MacPlaySndBuffer(loop_);
     } else {
-        playPosition_ = position;
-        nextFill_ = static_cast<std::uint64_t>(chunkBytes_) + position;
+        playPosition_.store(position, std::memory_order_relaxed);
+        nextFill_.store(static_cast<std::uint64_t>(chunkBytes_) + position, std::memory_order_relaxed);
     }
     return 0;
 }
@@ -375,15 +375,15 @@ void IDirectSoundBuffer_Mac::MacPlaySndBuffer(bool loop) {
     AudioQueueBuffer* audioBuffer = nullptr;
     if (!g_queueApi->AllocateBuffer(queue_, chunkBytes_, &audioBuffer)) return;
     loop_ = loop;
-    std::memcpy(audioBuffer->data, data_ + playPosition_, chunkBytes_);
+    std::memcpy(audioBuffer->data, data_ + playPosition_.load(std::memory_order_relaxed), chunkBytes_);
     audioBuffer->size = chunkBytes_;
     if (g_queueApi->Enqueue(queue_, audioBuffer)) playing_ = true;
 }
 
 std::int32_t IDirectSoundBuffer_Mac::GetCurrentPosition(std::uint32_t* play, std::uint32_t* write) {
     MacAdjustSampleRate();
-    if (play) *play = static_cast<std::uint32_t>(playPosition_);
-    if (write) *write = static_cast<std::uint32_t>(nextFill_) + chunkBytes_;
+    if (play) *play = static_cast<std::uint32_t>(playPosition_.load(std::memory_order_relaxed));
+    if (write) *write = static_cast<std::uint32_t>(nextFill_.load(std::memory_order_relaxed)) + chunkBytes_;
     return 0;
 }
 
@@ -474,7 +474,7 @@ void IDirectSoundBuffer_Mac::MacSetPanVolumeMultipliers(float left, float right,
 
 void AudioBufferCallback(IDirectSoundBuffer_Mac* b, void* queue, AudioQueueBuffer* audioBuffer) {
     if (!b) return;
-    std::int64_t position = static_cast<std::int64_t>(b->nextFill_);
+    std::int64_t position = static_cast<std::int64_t>(b->nextFill_.load(std::memory_order_relaxed));
     if (position != 0 || b->loop_) {
         std::uint32_t chunk = b->pendingChunk_;
         if (chunk == 0) {
@@ -491,17 +491,17 @@ void AudioBufferCallback(IDirectSoundBuffer_Mac* b, void* queue, AudioQueueBuffe
                 position = 0;
                 next = count;
             }
-            b->playPosition_ = static_cast<std::uint64_t>(position);
-            b->nextFill_ = next;
+            b->playPosition_.store(static_cast<std::uint64_t>(position), std::memory_order_relaxed);
+            b->nextFill_.store(next, std::memory_order_relaxed);
         } else {
-            b->playPosition_ = static_cast<std::uint64_t>(position);
-            b->nextFill_ = 0;
+            b->playPosition_.store(static_cast<std::uint64_t>(position), std::memory_order_relaxed);
+            b->nextFill_.store(0, std::memory_order_relaxed);
             if (b->loop_) b->wrapped_ = true;
             count = static_cast<std::uint32_t>(b->size_ - static_cast<std::int32_t>(position));
         }
         audioBuffer->size = static_cast<std::uint32_t>(count);
         if (!b->stopped_) {
-            std::memcpy(audioBuffer->data, b->data_ + b->playPosition_, count);
+            std::memcpy(audioBuffer->data, b->data_ + b->playPosition_.load(std::memory_order_relaxed), count);
             if (g_queueApi) g_queueApi->Enqueue(queue, audioBuffer);
             return;
         }
