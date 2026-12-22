@@ -16,6 +16,10 @@ namespace sc4 {
 namespace {
 IBudgetHost* g_host = nullptr;
 std::int64_t NonNegative(std::int64_t v) { return v < 0 ? 0 : v; }
+// The funded share of a cost: a double product, truncated (@ 0x100244a83, 0x100245a8a).
+std::int64_t FundedShare(float funding, std::int64_t cost) {
+    return static_cast<std::int64_t>(static_cast<double>(funding) * static_cast<double>(cost));
+}
 // cvtss2si after "+ 0.5" in the original: floor(x + 0.5) of a float expression.
 std::int32_t RoundHalfUp(float x) { return static_cast<std::int32_t>(std::floor(x + 0.5f)); }
 }  // namespace
@@ -63,7 +67,7 @@ void cSC4LineItem::DropOwnerReference() {
 void cSC4LineItem::SetFullExpenses(std::int64_t value) {
     fullExpenses_ = value;
     if (!isLocalFunding_)
-        currentExpenses_ = static_cast<std::int64_t>(department_->GetFundingPercentage() * static_cast<float>(value));
+        currentExpenses_ = FundedShare(department_->GetFundingPercentage(), value);
     department_->SendBudgetChangeMessage(kBudgetMessageNeededFundingChanged, 0);
 }
 
@@ -358,8 +362,7 @@ void cSC4DepartmentBudget::AddLocallyFundedObject(cISCPropertyHolder* object, st
     cSC4LineItem* line = GetLineItem(static_cast<std::uint32_t>(item.lineItemId));
     if (line) {
         line->AddToFullExpenses(item.cost);
-        const std::int64_t current = line->GetCurrentExpenses() +
-                                     static_cast<std::int64_t>(fundingPercentage_ * static_cast<float>(item.cost));
+        const std::int64_t current = line->GetCurrentExpenses() + FundedShare(fundingPercentage_, item.cost);
         line->SetCurrentExpenses(NonNegative(current));
     }
     if (g_host) {

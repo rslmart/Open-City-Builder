@@ -183,6 +183,30 @@ int main() {
         p2->Release();
     }
 
+    // The funded share is a double product, truncated: 0.7f is just under 0.7, so 70% of 10 is 6 (a float product rounds to 7)
+    {
+        auto* d4 = new cSC4DepartmentBudget();
+        d4->AddRef();
+        d4->SetDepartmentID(11);
+        CHECK(d4->Init());
+        d4->SetFundingPercentage(0.7f, 0);
+        d4->CreateLineItem(60, false);
+        d4->GetLineItem(60)->SetFullExpenses(10);
+        CHECK(d4->GetLineItem(60)->GetCurrentExpenses() == 6);
+        d4->CreateLineItem(61, true);
+        auto* p = new cSCPropertyHolder();
+        p->AddRef();
+        BudgetItem it; it.departmentId = 11; it.lineItemId = 61; it.cost = 10; it.purpose = 3; it.localFunding = 0.7f;
+        host.items[std::make_pair<cISCPropertyHolder*, std::uint32_t>(p, 3)] = it;
+        d4->AddLocallyFundedObject(p, 3);
+        CHECK(d4->GetLineItem(61)->GetCurrentExpenses() == 6);
+        d4->RemoveLocallyFundedObject(p, 3);
+        host.items.erase(std::make_pair<cISCPropertyHolder*, std::uint32_t>(p, 3));
+        p->Release();
+        d4->Shutdown();
+        d4->Release();
+    }
+
     PortMemoryOStream out2;
     CHECK(dept->Write(out2));
     CHECK(dept->GetLineItem(10) == fixed && dept->GetLineItem(99) == nullptr);
