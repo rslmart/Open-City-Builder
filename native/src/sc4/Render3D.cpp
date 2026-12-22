@@ -1657,6 +1657,11 @@ void cSC43DRender::ProcessModelChangeQueue() {
                     const std::uint16_t after = static_cast<std::uint16_t>(staticNow ? (updated | 0x8)
                                                                                     : (updated & ~0x8u));
                     element->flags = after;
+                    // It stopped being static: the dynamic pass has to walk its quadrants. The original flags them only
+                    // when it also repaints (0x100761d38), so a model that changed while a full redraw was pending could
+                    // stay invisible until something else marked its quadrant.
+                    if ((after & 0x8) == 0 && (updated & 0x8) != 0 && quadGrid_)
+                        quadGrid_->SetQuadrantFlagsForElement(element, 1);
                     if (!addDirty) break;
                     if ((updated & 0x8) == 0 && (after & 0x8) != 0) {
                         // It became static: draw it into the backing store (the 8 marks the model draw).
@@ -1665,8 +1670,7 @@ void cSC43DRender::ProcessModelChangeQueue() {
                         model->GetWorldBounds(box);
                         QueueDirtyRectangleForBox(kind, box.min, box.max, model, 8);
                     } else if ((after & 0x8) == 0 && (updated & 0x8) != 0) {
-                        // It stopped being static: flag the quadrants and repaint the area.
-                        if (quadGrid_) quadGrid_->SetQuadrantFlagsForElement(element, 1);
+                        // It stopped being static: repaint the area.
                         cS3DBoundingBox box;
                         model->GetWorldBounds(box);
                         QueueDirtyRectangleForBox(2, box.min, box.max, model, 0);
@@ -2693,11 +2697,13 @@ void cSC43DRender::DrawDynamicView() {
         for (int x = x0; x <= x1; ++x) {
             for (int z = z0; z <= z1; ++z) {
                 SC4QuadGridQuadrant& quadrant = quadGrid_->Quadrant(x, z);
-                if ((quadrant.flags & 1) == 0) continue;   // the "not yet walked" bit of the quadrant
+                if ((quadrant.flags & 1) == 0) continue;   // nothing dynamic or highlighted in it
+                quadrant.flags &= ~1u;                     // set again below when such an element is still there
                 for (SC4GridElement* base : quadrant.elements) {
                     auto* element = static_cast<SC43DGridElement*>(base);
                     const std::uint16_t flags = element->flags;
                     if ((flags & 0x8) != 0 && static_cast<std::int8_t>(flags & 0xff) >= 0) continue;
+                    quadrant.flags |= 1u;   // 0x10076482e: also for one that is drawn from another quadrant
                     const bool overlaps =
                         ((x - 1 - element->x0) | (x - x0 - 1)) < 0 && ((z - 1 - element->z0) | (z - z0 - 1)) < 0;
                     if (!overlaps) continue;
