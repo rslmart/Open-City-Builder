@@ -139,8 +139,8 @@ constexpr std::uint32_t kDemandHistoryWorkforce = 0x6a931184;
 
 // the 24 census keys ZeroCensusInfo clears
 extern const std::uint32_t kDemandCensusKeys[24];
-// the 11 demand keys whose active values feed the salary average
-extern const std::uint32_t kDemandSalaryKeys[11];
+// the 12 demand keys (three wealths, four education levels) whose supply feeds the salary average
+extern const std::uint32_t kDemandSalaryKeys[12];
 // the 12 RCI channels DoIdle/DoDailySimulation/UpdateTaxAndEconomyModifiers walk
 struct DemandChannel {
     std::uint32_t demandId;       // key in the demand map
