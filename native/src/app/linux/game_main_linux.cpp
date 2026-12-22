@@ -1189,20 +1189,27 @@ void WaitForViewModels() {
 }
 
 // The simulation thread's frame cap (built-in mod "simthread", decision 4: 30 frames a second, SC4_SIMTHREAD_CAP=FPS): frames
-// start at most that often while a city simulates, its wait spent with the city lock released (Present, Nap).
-double gFrameStartMs = 0;
-double FrameCapLeftMs() {
+// start at most that often while a city simulates, its wait spent with the city lock released (Present, Nap). The next frame is
+// counted from this one's planned start, so the sleep's overshoot and the wait for the lock do not add up; a frame more than a
+// quarter of the interval late (or early: an uncapped one) is counted from its real start, so a long frame is not caught up.
+double gFrameStartMs = 0;   // the planned start
+double FrameCapMs() {
     static const double interval = [] {
         const char* text = std::getenv("SC4_SIMTHREAD_CAP");
         const double fps = text && *text ? std::atof(text) : 30.0;
         return fps > 0 ? 1000.0 / fps : 0.0;
     }();
-    return gFrameStartMs + interval - NowMs();
+    return interval;
+}
+double FrameCapLeftMs() { return gFrameStartMs + FrameCapMs() - NowMs(); }
+void PlanFrameStart() {
+    const double now = NowMs(), late = -FrameCapLeftMs();
+    gFrameStartMs = late >= 0 && late < FrameCapMs() / 4 ? gFrameStartMs + FrameCapMs() : now;
 }
 
 void Frame() {
     platform::NestScope nest;   // nothing inside a frame opens a release window of the city lock
-    if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal) gFrameStartMs = NowMs();
+    if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal) PlanFrameStart();
     platform::FixedStepFrame();
     if (platform::DetTraceOn()) { static std::uint64_t frame = 0; platform::DetTrace("frame", ++frame); }
     gLaps.Start();
