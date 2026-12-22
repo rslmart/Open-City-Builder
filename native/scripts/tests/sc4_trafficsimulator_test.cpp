@@ -1713,8 +1713,8 @@ int main() {
     }
 
     {   // the confirm phase's pace (WorkOnConfirmTrips 0x1000866ba is timer-bound, no count): a slice is a fixed amount of work
-        // (64 x 190 = 12,160), 4 a source and 2 a trip, so 3,000 unrouted two-trip sources (8 each) take 1,520 on day 1 and the rest
-        // on day 2 (the 20-trip quota is met), where the old 256-trip slice took 128 a day for 24 days.
+        // (64 x 570 = 36,480), 4 a source and 2 a trip, so 6,000 unrouted two-trip sources (8 each) take 4,560 on day 1 and the rest
+        // on day 2 (the 20-trip quota is met), where the old 256-trip slice took 128 a day for 47 days.
         // The counted clock makes the 4 ms day timer deterministic; only calls that finish a day (return true) count as days.
         platform::FixedStepClock& clock = platform::FixedStepState();
         const bool wasOn = clock.on;
@@ -1724,7 +1724,7 @@ int main() {
         ch.cellsX = ch.cellsZ = 8;
         cSC4TrafficSimulator confirm(&ch, &random);
         confirm.InitGrid(8, 8);
-        std::vector<FakeLot> many(3000);
+        std::vector<FakeLot> many(6000);
         for (FakeLot& lot : many) {
             cSC4TripData trip;
             trip.kind = 0;
@@ -1741,16 +1741,43 @@ int main() {
         }
         int refreshed = 0;
         for (FakeLot& lot : many) refreshed += lot.refreshes;
-        CHECK(confirm.CycleState() == 17 && refreshed == 3000);
-        CHECK(firstDay == 1520);   // 12,160 / 8
+        CHECK(confirm.CycleState() == 17 && refreshed == 6000);
+        CHECK(firstDay == 4560);   // 36,480 / 8
         CHECK(days == 2);
+        clock.on = wasOn;
+    }
+
+    {   // a fresh small city's confirm pass leaves state 16 in one daily call, as the original's does (OCB-D2 city A: ~3,560 sources, ~1,900
+        // of them with one unrouted trip): 3,560 x 4 + 1,900 x 2 = 18,040 of a slice's 36,480.
+        platform::FixedStepClock& clock = platform::FixedStepState();
+        const bool wasOn = clock.on;
+        clock.on = true;
+        clock.owner = std::this_thread::get_id();
+        Host sh;
+        sh.cellsX = sh.cellsZ = 8;
+        cSC4TrafficSimulator small(&sh, &random);
+        small.InitGrid(8, 8);
+        std::vector<FakeLot> many(3560);
+        for (std::size_t i = 0; i < many.size(); ++i) {
+            if (i < 1900) {
+                cSC4TripData trip;
+                trip.kind = 0;
+                trip.count = 1;
+                many[i].trips.push_back(trip);
+            }
+            sh.listed.push_back(&many[i]);
+        }
+        small.SetPassTotal(1900);
+        int days = 0;
+        for (int calls = 0; small.CycleState() != 17 && calls < 2000; ++calls) days += small.DoDailySimulation() ? 1 : 0;
+        CHECK(small.CycleState() == 17 && days == 1);
         clock.on = wasOn;
     }
 
     {   // the same slice with real route bytes: a routed freight source also pays one per two route bytes each walk reads. Its 13-byte
         // route is read twice (ConfirmRoute, then ApplyRoute): 4 + 2 + 7 + 7 = 20 a source, and every fourth source (the first, here) is a
-        // reroute pass that walks nothing (6), so 66 a group of 4: 184 groups spend 12,144 of 12,160, and sources 737 (6) and 738 (20) end
-        // the slice at 738. Without the route charge a source costs 6, and the slice would confirm 2,027.
+        // reroute pass that walks nothing (6), so 66 a group of 4: 552 groups spend 36,432 of 36,480, and the next four (6, 20, 20, 20) end
+        // the slice at 2,212. Without the route charge a source costs 6, and the slice would confirm all 3,000.
         platform::FixedStepClock& clock = platform::FixedStepState();
         const bool wasOn = clock.on;
         clock.on = true;
@@ -1776,7 +1803,7 @@ int main() {
             ++days;
             for (FakeLot& lot : many) firstDay += lot.refreshes;
         }
-        CHECK(days == 1 && firstDay == 738);
+        CHECK(days == 1 && firstDay == 2212);
         clock.on = wasOn;
     }
 

@@ -814,9 +814,10 @@ private:
     // the original's 4 ms at ~110 ns a node), and what one search costs besides its nodes (~6 us)
     static constexpr std::int64_t kSearchWorkPerUnit = 570;
     static constexpr std::int64_t kSearchOverhead = 55;
-    // port (pace, ConfirmTripsPhase): the confirm slice's work per unit of the slice (64 units: 12,160), and what it is spent on: per
-    // source (its traffic refresh), per trip, and per two route bytes each route walk (ConfirmRoute, ApplyRoute) reads
-    static constexpr std::int64_t kConfirmWorkPerUnit = 190;
+    // port (pace, ConfirmTripsPhase): the confirm slice's work per unit of the slice (64 units: 36,480), and what it is spent on: per
+    // source (its traffic refresh), per trip, and per two route bytes each route walk (ConfirmRoute, ApplyRoute) reads. At 190 a slice did
+    // 570-830 routed trips in OCB-D1 (the original: up to 1,670 in one call) and a fresh city's pass (~3,560 sources) took 2-3 slices, not 1
+    static constexpr std::int64_t kConfirmWorkPerUnit = 570;
     static constexpr std::int64_t kConfirmSourceWork = 4;
     static constexpr std::int64_t kConfirmTripWork = 2;
     std::int64_t sliceWorkLeft_ = 0;   // port: the search work left of a slice a timer stopped (SearchPhase)

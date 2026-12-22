@@ -1432,11 +1432,10 @@ void cSC4TrafficSimulator::StartRecalc() {
 // first cycle (~1,900 trips, 256 done at the save) in its first daily call and entered state 18 on day 2. OCB counts the work
 // instead of the time, by the same slice units (units x kConfirmWorkPerUnit, so C6's k scales it too):
 // kConfirmSourceWork a source, kConfirmTripWork a trip, and one per two route bytes a route walk reads. A slice ends at the
-// first source boundary once the work is spent (always at least one source). Estimates, not measured: a fresh city's unrouted
-// one-trip sources give ~2,000 a slice (the original: the ~1,650 left in one call); a routed trip (~50 cells, ~13 bytes, read by
-// two ConfirmRoutes and two ApplyRoutes) costs ~28, so ~430 a day, inside the four round-3 mid-confirm rates (52-1,142 a day).
-// Calibration: the weights are estimates. Unrouted confirmation matches the original's single-call first phase (S11); the timing
-// of ordinary routed cities is unmeasured, and the route-length cost is a provisional proxy for the original's route walk.
+// first source boundary once the work is spent (always at least one source). The weights are estimates; the budget is
+// fitted to the original's daily calls. Unrouted: a city A pass is ~3,560 sources, ~1,900 of them with a trip, at least ~18,000 of
+// work. Routed: the mature OCB-D1 city's trips cost 15-21 each, and the original does 1,290-1,670 of them in one call (S12), up to
+// ~35,600. Those calls finished the pass, so they are lower bounds on its rate. 570 a unit is also the search slice's 4 ms.
 bool cSC4TrafficSimulator::ConfirmTripsPhase(std::int64_t work) {
     while (sourceIndex_ < sources_.size()) {
         if (work <= 0) return false;
