@@ -14,6 +14,7 @@
 
 #include "rz/cRZMessage2Standard.h"
 #include "gz/CommandParameterSet.h"
+#include "platform/SimClock.h"
 #include "sc4/EffectsManager.h"
 #include "sc4/RenderProperties.h"
 #include "sc4/DrawContext.h"
@@ -777,6 +778,51 @@ void TestSnowline() {
     CHECK(manager.SnowlineEffectId() == -1);
 }
 
+// DoEffectsTick turns the snowline on on December 25th of the computer's calendar (0x1005de120 compares with 0x19, hex), and
+// leaves it on when the day has passed.
+void TestSnowOnChristmasDay() {
+    platform::FixedStepClock& clock = platform::FixedStepState();   // CalendarNow: 1'000'000'000 s plus the counted clock
+    const bool wasOn = clock.on;
+    const std::uint64_t before = clock.ns.load();
+    clock.on = true;
+    const auto setDate = [&clock](int month, int day) {
+        std::tm noon{};
+        noon.tm_year = 2026 - 1900;
+        noon.tm_mon = month - 1;
+        noon.tm_mday = day;
+        noon.tm_hour = 12;
+        noon.tm_isdst = -1;
+        clock.ns = (static_cast<std::uint64_t>(std::mktime(&noon)) - 1'000'000'000ull) * 1'000'000'000ull;
+    };
+    FakeHost host;
+    host.makeRenderer = true;
+    host.makeVertexBuffer = true;
+    host.makeWeather = true;
+    SetEffectsManagerHost(&host);
+    cSC4EffectsManager manager;
+    manager.AddRef();   // the owner's reference (a stack manager must never be released to zero)
+    manager.SetHost(&host);
+    CHECK(manager.Init());
+
+    for (const auto& [month, day] : {std::pair{12, 19}, std::pair{12, 24}, std::pair{11, 25}}) {
+        setDate(month, day);
+        manager.DoEffectsTick();
+        CHECK(host.snowlineAdds == 0);
+    }
+    setDate(12, 25);
+    manager.DoEffectsTick();
+    CHECK(host.snowlineAdds == 1);
+    CHECK(manager.SnowlineEffectId() == host.snowlineHandle);
+    setDate(12, 26);
+    manager.DoEffectsTick();
+    CHECK(host.snowlineRemoves == 0);
+    CHECK(manager.SnowlineEffectId() == host.snowlineHandle);
+
+    CHECK(manager.Shutdown());
+    clock.ns = before;
+    clock.on = wasOn;
+}
+
 void TestInitShutdownAndTick() {
     FakeHost host;
     host.makeRenderer = true;
@@ -1532,6 +1578,7 @@ int main() {
     TestAncilliaryAndLights();
     TestScreenFlashDraw();
     TestSnowline();
+    TestSnowOnChristmasDay();
     TestInitShutdownAndTick();
     TestParticlePool();
     TestUpdateDrawOrder();
