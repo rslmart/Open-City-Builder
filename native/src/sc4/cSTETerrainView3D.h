@@ -412,6 +412,9 @@ public:
     // state accessors for tests / the render integration
     cSTETerrain* Terrain() const { return terrain_; }
     const TerrainFrustumCull& DrawCull() const { return S().draw; }
+    // DrawTexturedTerrainQuad's skip test (0x10074e601..0x10074e651): the cell is inside the draw rows and columns and one of its
+    // two vertex rows is in the draw frustum
+    bool CellInDrawRegion(std::uint32_t x, std::uint32_t z) const;
     const TerrainFrustumCull& ViewCull() const { return S().view; }
     TerrainRect LightRect() const { return lightRect_; }
     bool LightingDone() const { return lightingDone_; }

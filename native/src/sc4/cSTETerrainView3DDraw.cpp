@@ -635,14 +635,16 @@ void cSTETerrainView3D::DrawTerrainQuad(ITerrainDrawContext& dc, std::uint32_t x
     dc.DrawPrimsIndexed(0, static_cast<int>(x) * 6, 6);
 }
 
+bool cSTETerrainView3D::CellInDrawRegion(std::uint32_t x, std::uint32_t z) const {
+    const TerrainFrustumCull& c = S().draw;
+    if (static_cast<std::int32_t>(z) < c.terrainRowBegin || static_cast<std::int32_t>(z) >= c.terrainRowEnd) return false;
+    if (static_cast<std::int32_t>(x) < c.colStart[z] || static_cast<std::int32_t>(x) >= c.colEnd[z]) return false;
+    return c.terrainVisible[z] || c.terrainVisible[z + 1];
+}
+
 void cSTETerrainView3D::DrawTexturedTerrainQuad(ITerrainDrawContext& dc, std::uint32_t x, std::uint32_t z, const void* quadVertices, bool force) {   // 0x10074e5a6
     Shared& s = S();
-    const TerrainFrustumCull& c = s.draw;
-    if (!force) {
-        if (static_cast<std::int32_t>(z) < c.terrainRowBegin || static_cast<std::int32_t>(z) >= c.terrainRowEnd) return;
-        if (static_cast<std::int32_t>(x) < c.colStart[z] || static_cast<std::int32_t>(x) >= c.colEnd[z]) return;
-        if (!c.terrainVisible[z] && !c.terrainVisible[z + 1]) return;
-    }
+    if (!force && !CellInDrawRegion(x, z)) return;
     const bool flipped = (TV(static_cast<int>(z * s.vertexCountX + x)).flags & 0x3000) != 0;
     dc.SetIndexBuffer(6, flipped ? s.flippedTriQuadIndices : s.triQuadIndices);
     dc.SetVertexBuffer(0xb, 4, quadVertices);
