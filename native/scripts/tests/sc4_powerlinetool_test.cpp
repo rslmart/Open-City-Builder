@@ -14,6 +14,7 @@
 #include "sc4/PowerLineOccupant.h"
 #include "sc4/PowerLineTool.h"
 #include "sc4/DllMods.h"
+#include "rz/cRZKeyboard.h"
 
 static int failures = 0;
 #define CHECK(c)                                                       \
@@ -1122,6 +1123,11 @@ int main() {
                 // an axis or 45-degree heading is the regular drag
                 end = Point(15, 15);
                 CHECK(f.tool->DrawNetworkLine(start, end, true, 5) && !cSC4PowerLineTool::FarDragActive());
+                // Shift held: the regular drag on a FAR heading too (the game's key state, as the network tools ask it)
+                cRZKeyboard::SetKeyStateFunctions([](std::uint32_t key) { return std::int16_t(key == 0x10 ? -0x8000 : 0); }, nullptr);
+                end = Point(15, 10);
+                CHECK(f.tool->DrawNetworkLine(start, end, true, 5) && !cSC4PowerLineTool::FarDragActive() && cells.size() > 6);
+                cRZKeyboard::SetKeyStateFunctions(nullptr, nullptr);
             } else {
                 CHECK(!cSC4PowerLineTool::FarDragActive());   // retail: the regular drag
                 CHECK(cells.size() > 6);

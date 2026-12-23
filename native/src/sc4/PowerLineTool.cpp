@@ -4,7 +4,7 @@
 #include "sc4/DllMods.h"
 #include "sc4/PowerLineTool.h"
 #include "platform/Unwired.h"
-#include "platform/WinCompat.h"
+#include "rz/cRZKeyboard.h"
 
 #include <cstdio>
 #include <algorithm>
@@ -149,7 +149,7 @@ std::uint32_t cSC4PowerLineTool::PoleInstanceForMask(std::uint32_t mask) {
 bool cSC4PowerLineTool::DrawNetworkLine(SC4PointU& start, SC4PointU& end, bool allowDiagonals, std::uint32_t networkType) {
     g_farDragActive = false;
     const native::DllMods& mods = native::DllModsOn();
-    if (!mods.sim || !mods.simSettings.powerPoles || (wincompat::GetAsyncKeyState(0x10) & 0x8000) != 0) {
+    if (!mods.sim || !mods.simSettings.powerPoles || cRZKeyboard::IsKeyDownNowStatic(0x10)) {
         g_farSnapAnchorValid = false;
         return cSC4NetworkTool::DrawNetworkLine(start, end, allowDiagonals, networkType);
     }
