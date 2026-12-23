@@ -345,7 +345,7 @@ void SC4ViewUtilities::FillEdgeBlock(ViewEdgeBlock& edges, const FrustumBounds& 
 }
 
 void SC4ViewUtilities::UpdateCameraPosition(sc4::cSC4CameraControl* control) {   // 0x1001745da
-    platform::AssertCityOwner("SC4ViewUtilities::UpdateCameraPosition");   // the camera moves in turns only: the simulation reads it here
+    platform::AssertCityOwner("SC4ViewUtilities::UpdateCameraPosition");   // the simulation reads what changes here
     visibleAreaValid_ = false;      // +0x44c
     viewportLimitsValid_ = false;   // +0x44d
     ready_ = false;

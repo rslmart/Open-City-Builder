@@ -76,6 +76,7 @@
 #include "sc4/Exemplar.h"
 #include "sc4/MySim.h"
 #include "sc4/SLBuffer.h"
+#include "sc4/WinAdviceList.h"
 
 namespace sc4 {
 
@@ -133,9 +134,6 @@ constexpr std::uint32_t kMySimPropertyNameAlt2 = 0x20;         // generic name p
 constexpr std::uint32_t kMySimPropertyBitmap = 0xebfc5e5e;     // int, the model's bitmap id
 constexpr std::uint32_t kMySimTransportExemplarIid = 0xa52160f5;   // cISCResExemplar iid
 constexpr std::uint32_t kMySimAdviceIid = 0x8a09f5f5;          // iid of a cISC4Advice in a message payload
-
-// id of the cIGZWinAdviceList view of cSC4WinAdviceList (QueryInterface @ 0x1005c79e2).
-constexpr std::uint32_t kGZIID_cIGZWinAdviceList = 0xca1492a2;
 
 // Messages the panel subscribes to (Init) and handles (DoMessage).
 constexpr std::uint32_t kMySimMsgAdviceAdded = 0x8a09fa64;

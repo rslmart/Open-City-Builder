@@ -11,6 +11,7 @@
 #include "rz/cRZString.h"
 #include "platform/CityLock.h"
 #include "platform/Unwired.h"
+#include "app/InTurn.h"
 #include "app/NativeEffects.h"
 #include "app/NativeWinMgr.h"
 #include "app/NativeEffectComponents.h"
@@ -29,8 +30,6 @@
 #include <cctype>
 #include <atomic>
 #include <functional>
-#include <utility>
-#include <vector>
 
 #include "sc4/DrawContext.h"
 #include "sc4/PackedRenderState.h"
@@ -188,15 +187,7 @@ private:
 };
 ParticleTextures g_textures;
 
-// With the simulation thread the effects move in the city's step (sc4/EffectsRecord.h). With the city lock: what they do to the main
-// thread's camera, made at its next turn. The shakes need no such thing: the renderer's list is only read in a turn.
-sc4::cSC4EffectsRecords g_records;
-std::vector<std::function<void()>> g_forMain;
-
-void EndRecords() {   // the renderer goes: nothing of the city is drawn or moved later
-    g_records.Clear();
-    std::vector<std::function<void()>>().swap(g_forMain);
-}
+sc4::cSC4EffectsRecords g_records;   // with the simulation thread the effects move in the city's step (sc4/EffectsRecord.h)
 
 sc4::cSC4EffectsRecords::View EffectsView(const SC4DrawContext& context) {
     sc4::cSC4EffectsRecords::View view;
@@ -474,7 +465,7 @@ void ManagerHost::AttachRenderable(cIGZUnknown*) {
 void ManagerHost::DetachRenderable(cIGZUnknown*) {
     if (g_render) g_render->RemoveViewObject(&g_pass);
     g_render = nullptr;
-    EndRecords();
+    g_records.Clear();
 }
 
 // The renderer's camera control (SL::spRenderer GetCameraControl) as the camera effects use it.
@@ -511,11 +502,7 @@ public:
         PostSoundSystemEvent(event, a, static_cast<std::uint32_t>(b), static_cast<std::uint32_t>(c), static_cast<std::uint32_t>(d));
     }
     bool HasSoundSystem() override { return SoundSystemAvailable(); }
-    void OnMainThread(std::function<void()> call) override {
-        if (platform::CitySimThreadMode() != platform::SimThreadMode::Normal || platform::OnMainThread()) return call();
-        platform::AssertCityOwner("effects: a call for the main thread");
-        g_forMain.push_back(std::move(call));
-    }
+    void OnMainThread(std::function<void()> call) override { InTurn(call); }   // the shakes need none: the renderer reads its list in a turn
 } g_componentsHost;
 
 // ---- the particle systems' terrain (SL::spTerrainMap) ----
@@ -910,7 +897,8 @@ bool CityComponentInit_cSC4EffectsManager(cIGZUnknown* object, bool init) {
 void DetachEffects() {
     if (g_render) g_render->RemoveViewObject(&g_pass);
     g_render = nullptr;
-    EndRecords();
+    if (SL::spMS2) static_cast<cGZMessageServer2*>(SL::spMS2)->DropHeld();   // the effects that wait for a turn go before their pools
+    g_records.Clear();
 }
 
 // The end of the city's step (built-in mod "simthread"), also while the simulation is paused. While a screen flash runs the turn moves them:
@@ -921,9 +909,6 @@ void RecordEffects() {
     g_records.Record(EffectsView(g_records.Context()), MoveEffects);
 }
 bool TakeEffectsRecord() { return g_records.Take(); }
-void RunEffectsForMain() {
-    for (const std::function<void()>& call : std::exchange(g_forMain, {})) call();
-}
 
 sc4::ITerrainEffect* CreateTerrainEffect(std::uint32_t group, std::uint32_t type) {
     if (!g_manager) {

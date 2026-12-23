@@ -747,7 +747,9 @@ public:
         cRZString condition;
         cRZString progress;               // GetProgressText(GetCurrentTargetIndex())
     };
+    // Port: the first three as the shown city has them; the two texts (one runs a script) are read from the city, in a turn.
     virtual bool MissionPanelStateNow(MissionPanelState& out) { (void)out; return false; }
+    virtual void MissionPanelTexts(MissionPanelState& out) { (void)out; }
     // AddBackgroundImageToRenderer's services: the app's plug-in folder (cISC4App vslot 0xd4 GetPluginDirectory) and a picture
     // loaded as color type 8 (the view's image factory, i386 +0x168 vslot 0x10); a counted reference, null when it fails.
     virtual void PluginDirectory(cRZString& out) { out = cRZString(""); }

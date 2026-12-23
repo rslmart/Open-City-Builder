@@ -8,6 +8,7 @@
 
 #include "gz/cIGZIStream.h"
 #include "gz/cIGZOStream.h"
+#include "platform/CityLock.h"
 #include "sc4/BackingStore.h"
 #include "sc4/GeometryUtilities.h"
 #include "sc4/ModernCamera.h"
@@ -135,6 +136,7 @@ void cSC4CameraControl::AttachToCamera(s3d::cS3DCamera* camera) {
 
 bool cSC4CameraControl::UpdateCameraPosition(std::uint32_t kind) {
     if (!camera_) return false;
+    platform::AssertMainSide("the camera's move");   // the city's work asks through app/InTurn.h
     SendPreViewChangeMessage(kind);
     if (kind != kCameraUpdateTarget) UpdateCameraZoomAndRotationParams();
     UpdateCameraPositionParams();

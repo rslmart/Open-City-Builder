@@ -1421,7 +1421,6 @@ void Frame() {
         if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal) {
             PlanFrameStart();
             if (gMessages2) gMessages2->SendHeld();   // what the simulation thread's ticks sent to the windows
-            native::RunEffectsForMain();
         }
         native::g_cityInbox.Run();   // the turn begins: what the last paint asked for
     }

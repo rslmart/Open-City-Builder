@@ -258,11 +258,13 @@ void cSC4CitySituationManager::PostMessageToSelf(std::uint32_t type, cISC4CitySi
                                                  ISituationAutomaton* automaton) {
     cIGZMessageServer2* server = g_host ? g_host->MessageServer() : nullptr;
     if (!server) return;
-    cRZMessage2Standard* message = new cRZMessage2Standard();
+    struct Message final : cRZMessage2Standard { cRZAutoRefCount<ISituationAutomaton> automaton; };   // port: void1 has no reference of its own
+    auto* message = new Message();
     message->AddRef();
     message->SetType(type);
     if (situation) message->SetIGZUnknown(situation);
     if (automaton) message->SetVoid1(automaton);
+    message->automaton = automaton;
     server->MessagePost(message, false);
     message->Release();
 }

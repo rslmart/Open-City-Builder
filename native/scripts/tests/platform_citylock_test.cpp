@@ -353,25 +353,24 @@ int main() {
         CHECK(ask(true));
         window(20);
         CHECK(fake.steps == 4 && fake.ticks == stopped);
-        fake.steps = 2;
         fake.pauses = false;
         fake.can = true;
         CHECK(ask(true) && !ask(false) && !s.stepsHere);   // the view goes: what it asked for is not made
         window(10);
-        CHECK(fake.steps == 2);
+        CHECK(fake.steps == 4);
         // behind: after the step the simulation has its share, in which a turn asks for no other; and gives it up once it has caught up
         fake.behind = true;
         CHECK(ask(true));
         Sleep(60);
         CHECK(CityShareLeftMs() < 5);
         window(20);
-        CHECK(fake.steps == 3 && CityShareLeftMs() > 5 && CityShareLeftMs() < kShareMaxMs);
+        CHECK(fake.steps == 5 && CityShareLeftMs() > 5 && CityShareLeftMs() < kShareMaxMs);
         CHECK(ask(true) && !s.stepAsked);
         fake.behind = false;
         window(10);
-        CHECK(fake.steps == 3 && ask(true) && s.stepAsked);
+        CHECK(fake.steps == 5 && ask(true) && s.stepAsked);
         window(10);
-        CHECK(fake.steps == 4 && unended() == unendedBefore);   // each tick and each step ended once
+        CHECK(fake.steps == 6 && unended() == unendedBefore);   // each tick and each step ended once
     }
     // quit after a cut tick: the main thread got the lock back mid-tick, then quits; the worker exits and is joined
     fake.tickMs = 400.0;

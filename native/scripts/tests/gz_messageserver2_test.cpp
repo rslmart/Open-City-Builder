@@ -189,6 +189,18 @@ int main() {
             server->CancelGeneralMessagePostsToTarget(&window);
         }).join();
         CHECK(server->HeldCount() == 0 && subject.refs == 0);
+        // a call that is no message: in order with them, with what it holds, and gone with the view
+        std::vector<std::size_t> heardBefore;
+        const auto call = [&](cIGZUnknown* holds) { return [&, held = cRZAutoRefCount<cIGZUnknown>(holds)] { heardBefore.push_back(window.got.size()); }; };
+        window.got.clear();
+        std::thread([&] { CHECK(server->HoldCall(call(&subject))); server->MessageSend(ten); CHECK(server->HoldCall(call(&subject))); }).join();
+        CHECK(heardBefore.empty() && server->HeldCount() == 3 && subject.refs == 2);
+        server->SendHeld();
+        CHECK((heardBefore == std::vector<std::size_t>{0, 1}) && subject.refs == 0 && !server->HoldCall(call(nullptr)));
+        std::thread([&] { server->HoldCall(call(&subject)); }).join();
+        server->DropHeld();
+        server->SendHeld();
+        CHECK(heardBefore.size() == 2 && subject.refs == 0);
         server->HoldForWindows(nullptr);
         late.onMessage = nullptr;
         CHECK(server->RemoveNotification(&window, 10));

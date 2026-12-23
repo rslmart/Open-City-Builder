@@ -60,6 +60,7 @@ public:
     // `always`. False: the caller makes it. CancelHeld: the target no longer listens to the message's subject (void 1).
     bool Hold(cIGZMessageTarget2* target, cIGZMessage2* message, bool always = false);
     void CancelHeld(cIGZMessageTarget2* target, const void* subject);
+    bool HoldCall(const std::function<void()>& call);   // the same for a call that is no message (app/InTurn.h)
     bool MessagePost(cIGZMessage2* message, bool toFront) override;
     bool AddNotification(cIGZMessageTarget2* target, std::uint32_t messageType) override;
     bool RemoveNotification(cIGZMessageTarget2* target, std::uint32_t messageType) override;
@@ -92,6 +93,7 @@ private:
     struct GeneralMessageTargetInfo {
         cRZAutoRefCount<cIGZMessageTarget2> target;
         cRZAutoRefCount<cIGZMessage2> message;
+        std::function<void()> call = {};   // held_ only: this, and no message
     };
     using TargetList = std::list<cRZAutoRefCount<cIGZMessageTarget2>>;
     enum class To { All, OthersThanWindows, Windows };

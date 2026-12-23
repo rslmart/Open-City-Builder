@@ -15,6 +15,7 @@
 
 #include "gz/cGZMessageServer2.h"
 #include "platform/MainThread.h"
+#include "app/InTurn.h"
 #include "app/NativeAnimationTicks.h"
 #include "app/NativeBoot.h"
 #include "gz/WinGen.h"
@@ -1005,7 +1006,13 @@ struct FakeHost final : IView3DWinHost {
     bool MissionPanelStateNow(MissionPanelState& out) override {
         if (!missionManager) return false;
         out = missionState;
+        out.hasCondition = false;
         return true;
+    }
+    int missionTexts = 0;
+    void MissionPanelTexts(MissionPanelState& out) override {
+        ++missionTexts;
+        out = missionState;
     }
     void LocalisedString(std::uint32_t, std::uint32_t instance, cRZString& out) override {
         localisedStrings.push_back(instance);
@@ -1992,6 +1999,15 @@ int main() {
                 server->SendHeld();
                 CHECK(host.regionRequests == requests + 2 && server->HeldCount() == 0);
                 host.popupSafe = false;
+                SL::spMS2 = server;   // the real camera, moved by the city's work: it stays until the turn
+                auto* moved = View3DWinTestAccess::Camera(*view);
+                const cS3DVector3 from = moved->ViewTarget();
+                std::thread([&] { native::InTurn([&] { moved->SetViewTargetPosition(cS3DVector3{from.x + 32.0f, from.y, from.z}); }); }).join();
+                CHECK(moved->ViewTarget().x == from.x && server->HeldCount() == 1);
+                server->SendHeld();
+                CHECK(moved->ViewTarget().x != from.x);
+                moved->SetViewTargetPosition(from);
+                SL::spMS2 = nullptr;
                 server->RemoveNotification(static_cast<cIGZMessageTarget2*>(view), 0xaa5cf1e3);
                 server->Release();
             }
@@ -2332,6 +2348,7 @@ int main() {
             host.missionState.timeLimitSeconds = 0.0f;                         // no limit: empty, default colour
             view->UpdateMissionStatusPanel();
             CHECK(timer->caption == "" && timer->colors[0] == 0xffffffffu);
+            CHECK(host.missionTexts == 0);                                     // port: none of that asks the city for its texts
             // The progress: condition + the current target's line; the summary ends 8 below the shown line.
             host.missionState.hasCondition = true;
             host.missionState.condition.AssignFromCString("Reach Target");

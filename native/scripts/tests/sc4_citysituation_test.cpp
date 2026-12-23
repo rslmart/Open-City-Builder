@@ -1685,6 +1685,14 @@ int main() {
         }
         CHECK(manager->GetActiveSituation() == nullptr && automaton.listeners.empty());
 
+        // a posted automaton stays until its message is done, wherever that waits
+        const std::uint32_t refs = automaton.refs;
+        manager->PostMessageToSelf(kSituationMsgShowPopup, nullptr, &automaton);
+        step(16.0f);
+        CHECK(server->HeldCount() == 1 && automaton.refs == refs + 1);
+        server->SendHeld();
+        CHECK(automaton.refs == refs);
+
         // what still waits when the city goes is not delivered
         manager->PostMessageToSelf(kSituationMsgPopupWithoutSituation, nullptr, nullptr);
         std::thread([&] {

@@ -15,6 +15,7 @@
 #include "app/CalloutView.h"
 #include "app/NativeSimThread.h"
 #include "sc4/AdvisorPopupTracker.h"
+#include "sc4/PickSimWinProc.h"
 #include "sc4/AdvisorUIAdvisorWinProc.h"
 #include "sc4/AdvisorUIImageWinProc.h"
 #include "sc4/BudgetUIWinProc.h"
@@ -915,7 +916,7 @@ constexpr bool kMainSide = ((std::is_convertible_v<T*, cIGZMessageTarget2*> && (
                              std::is_convertible_v<T*, gz::cIGZWinProc*> || std::is_convertible_v<T*, cSC4ViewInputControl*>)) && ...);
 static_assert(kMainSide<cSC4NewsTickerWinProc, cSC4AdvisorPopupTracker, cSC4ViewInputControlQuery, cSC4WinMapView, cSC4WinMiniMap,
                         cSC4BudgetUIWinProc, cSC4AdvisorUIImageWinProc, cSC4AdvisorUIAdvisorWinProc, cSC4ViewInputControlDispatch,
-                        cSC4ViewInputControlPlayerDrive, cSC4MySimBalloonWinProc, cSC4TutorialUIWinProc>);
+                        cSC4ViewInputControlPlayerDrive, cSC4MySimBalloonWinProc, cSC4TutorialUIWinProc, cSC4PickSimWinProc>);
 
 int main() {
     Formatter formatter;

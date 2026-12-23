@@ -4088,7 +4088,7 @@ void cSC4View3DWin::UpdateMissionProgress(cIGZUnknown* mission, std::uint32_t st
         cRZString none;
         host_->LocalisedString(0x6a231ea4u, 0xac2bd618u, none);
         nsGZWinUtils::SetWindowCaption(missionPanel_, kMissionConditionId, none);
-    } else if (state != 0 && now.active && now.hasCondition) {
+    } else if (state != 0 && now.active && (host_->MissionPanelTexts(now), now.hasCondition)) {
         nsGZWinUtils::SetWindowCaption(missionPanel_, kMissionConditionId, now.condition);
         progress = now.progress;
         nsGZWinUtils::SetWindowCaption(missionPanel_, kMissionProgressId, progress);

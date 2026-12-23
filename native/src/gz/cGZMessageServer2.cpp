@@ -139,15 +139,17 @@ void cGZMessageServer2::SendHeld() {
         const GeneralMessageTargetInfo held = std::move(held_.front());
         held_.pop_front();
         lock.unlock();
-        if (held.target) held.target->DoMessage(held.message.get());
+        if (held.call) held.call();
+        else if (held.target) held.target->DoMessage(held.message.get());
         else Deliver(held.message.get(), nullptr, To::Windows);
         lock.lock();
     }
 }
 
 void cGZMessageServer2::DropHeld() {
-    std::lock_guard<std::recursive_mutex> guard(notificationLock_);
-    held_.clear();
+    std::unique_lock<std::recursive_mutex> lock(notificationLock_);
+    const std::deque<GeneralMessageTargetInfo> gone = std::exchange(held_, {});
+    lock.unlock();   // what they held may cancel its own messages as it goes
 }
 
 bool cGZMessageServer2::Waits(cIGZMessageTarget2* target) const { return isWindow_ && !platform::OnMainThread() && isWindow_(target); }
@@ -156,6 +158,13 @@ bool cGZMessageServer2::Hold(cIGZMessageTarget2* target, cIGZMessage2* message, 
     if (!Waits(target) && !(always && isWindow_ && !platform::OnMainThread())) return false;
     std::lock_guard<std::recursive_mutex> guard(notificationLock_);
     held_.push_back({cRZAutoRefCount<cIGZMessageTarget2>(target), cRZAutoRefCount<cIGZMessage2>(message)});
+    return true;
+}
+
+bool cGZMessageServer2::HoldCall(const std::function<void()>& call) {
+    if (!isWindow_ || platform::OnMainThread()) return false;
+    std::lock_guard<std::recursive_mutex> guard(notificationLock_);
+    held_.push_back({{}, {}, call});
     return true;
 }
 

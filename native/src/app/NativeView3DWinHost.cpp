@@ -286,7 +286,11 @@ void CopyCityFigures(native::CityFigures& out) {
     }
     out.disaster = native::NativeDisasterOngoing();
     const cSC4CitySituationManager* situations = native::HostCitySituations();
-    out.situation = situations && situations->GetActiveSituation() != nullptr;
+    out.missions = situations != nullptr;
+    if (!situations) return;
+    out.situation = situations->GetActiveSituation() != nullptr;
+    out.missionLimit = situations->GetCurrentTimeLimitSeconds();
+    out.missionRemaining = situations->GetCurrentTimeRemainingSeconds();
 }
 // SL::spSimulator as the view sees it (+0x238): the city's cSC4Simulator. The view's hidden pause is the simulator's HiddenPause
 // (vslots 0x50 / 0x68), the speed buttons its Pause / Resume / SetSimSpeed.
@@ -673,16 +677,19 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
     }
     static cSC4CitySituationManager* SituationManager() { return native::HostCitySituations(); }
     bool MissionPanelStateNow(MissionPanelState& out) override {   // spCity GetCitySituationManager -> the panel's reads
-        const platform::ShowScope city(false);   // the panel's own copy, only when a message asks for it (the progress text runs a script)
+        const auto now = native::g_shownCity.Now();
+        out.active = now.situation;
+        out.timeLimitSeconds = now.missionLimit;
+        out.timeRemainingSeconds = now.missionRemaining;
+        return now.missions;
+    }
+    void MissionPanelTexts(MissionPanelState& out) override {   // a message of the manager's asks, in the turn
+        const platform::ShowScope city(false);
+        platform::AssertCityOwner("the mission panel's texts");
         auto* m = SituationManager();
-        if (!m) return false;
-        const cISC4CitySituationAdvice* situation = m->GetActiveSituation();
-        out.active = situation != nullptr;
-        out.timeLimitSeconds = m->GetCurrentTimeLimitSeconds();
-        out.timeRemainingSeconds = m->GetCurrentTimeRemainingSeconds();
+        const cISC4CitySituationAdvice* situation = m ? m->GetActiveSituation() : nullptr;
         out.hasCondition = situation && situation->GetSuccessConditionText(out.condition);
         if (out.hasCondition) out.progress = situation->GetProgressText(static_cast<std::uint16_t>(m->GetCurrentTargetIndex()));
-        return true;
     }
     bool CitySituationIndicatorVisible() override {
         auto* m = SituationManager();
