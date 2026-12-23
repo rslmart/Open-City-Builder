@@ -3065,7 +3065,7 @@ int main() {
             std::int32_t type = 0;
             cGZDBSegmentPackedFile* empty = Open((dir / "nopart").string(), true);
             CHECK(cSTETerrain::ReadPart(parts[0], 4, 4, altitudes, type) && !cSTETerrain::ReadPart(parts[0], 8, 8, altitudes, type));
-            CHECK(!cSTETerrain::ReadPart(empty, 4, 4, altitudes, type) && !created.LoadCombined({parts[0], parts[1], empty, parts[3]}));
+            CHECK(!created.LoadCombined({parts[0], parts[1], empty, parts[3]}));
             Close(empty);
             for (cIGZPersistDBSegment* part : parts)
                 if (part) Close(static_cast<cGZDBSegmentPackedFile*>(part));

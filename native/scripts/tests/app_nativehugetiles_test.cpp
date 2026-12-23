@@ -209,7 +209,18 @@ int main() {
     CHECK(native::SplitHugeTile(dir, 0, 8, 8, ""));
     CHECK(Text(root / "other.sc4") == "other" && Text(region / "own.sc4") == "own");
 
-    // the tile's folder a link to another place: nothing in it is a part
+    // the list itself a link, or longer than one Combine writes: not read
+    fs::create_directories(kept);
+    Write(kept / "own.sc4", "own");
+    Write(root / "list.txt", "0 own.sc4\n1 -\n2 -\n3 -\n");
+    fs::create_symlink(root / "list.txt", kept / "parts.txt");
+    CHECK(native::ReadHugeTileParts(dir, 0, 8, 8, read) && read.damaged && read.saves[0].empty());
+    fs::remove(kept / "parts.txt");
+    Write(kept / "parts.txt", std::string(0x4000, '\n') + Text(root / "list.txt"));
+    CHECK(native::ReadHugeTileParts(dir, 0, 8, 8, read) && read.damaged && read.saves[0].empty());
+    fs::remove_all(region / "Combined Tiles");
+
+    // the tile's folder a link to another place: nothing in it is a part, and Split does nothing
     fs::create_directories(root / "elsewhere");
     fs::create_directories(region / "Combined Tiles");
     Write(root / "elsewhere" / "own.sc4", "elsewhere");
@@ -222,7 +233,11 @@ int main() {
         native::SettleHugeTiles(dir, {{0, 0, 2}});   // nor does the recovery follow it
         CHECK(fs::exists(root / "elsewhere" / "pending") && Text(root / "elsewhere" / "own.sc4") == "elsewhere");
         fs::create_symlink(root / "other.sc4", region / "config.bmp.new", error);
-        CHECK(!native::ReadHugeTileParts(dir, 0, 8, 8, read) && native::SplitHugeTile(dir, 0, 8, 8, ""));
+        CHECK(native::ReadHugeTileParts(dir, 0, 8, 8, read) && read.damaged && read.saves[0].empty());
+        Write(city, "the 512 city");
+        CHECK(!native::SplitHugeTile(dir, 0, 8, 8, city.string()) && Text(city) == "the 512 city");
+        fs::remove(kept);
+        CHECK(native::SplitHugeTile(dir, 0, 8, 8, ""));
         CHECK(fs::exists(root / "elsewhere" / "parts.txt") && Text(root / "elsewhere" / "own.sc4") == "elsewhere");
         CHECK(Text(root / "other.sc4") == "other" && !fs::is_symlink(region / "config.bmp"));
     }

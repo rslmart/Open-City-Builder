@@ -933,13 +933,16 @@ public:
         std::vector<float> altitudes;
         std::int32_t type = 0;
         for (const std::string& save : saves.saves) {
+            if (!ok) break;
             parts.push_back(save.empty() ? nullptr : sc4::SC4OpenSaveGame(cRZString(save.c_str()), false, true));
-            ok = ok && (save.empty() || (parts.back() && sc4::cSTETerrain::ReadPart(parts.back(), cells, cells, altitudes, type)));
+            ok = save.empty() || (parts.back() && sc4::cSTETerrain::ReadPart(parts.back(), cells, cells, altitudes, type));
         }
         if (ok) return true;
         CloseParts(parts);
-        nSC4UI::GenericNotificationDialog(cRZString(side == 8 ? "512x512 City" : "1024x1024 City"),
-                                          cRZString("One  of  the  four  saves  this  tile  is  made  from  cannot  be  read.  Nothing  was  changed."));
+        return Refuse(side, "One  of  the  four  saves  this  tile  is  made  from  cannot  be  read.  Nothing  was  changed.");
+    }
+    static bool Refuse(int side, const std::string& text) {
+        nSC4UI::GenericNotificationDialog(cRZString(side == 8 ? "512x512 City" : "1024x1024 City"), cRZString(text.c_str()));
         return false;
     }
     static void CloseParts(std::vector<cIGZPersistDBSegment*>& parts) {
@@ -951,13 +954,19 @@ public:
         cISC4Region* region = ActiveRegion();
         const std::string directory = ActiveRegionDirectory();
         if (!region || directory.empty()) return false;
-        native::HugeTileParts parts;
+        const std::string unreadable = region->UnreadableSave().ToChar();
+        if (!unreadable.empty())   // it would be left behind, its tile taken for an empty one
+            return Refuse(side, "A  save  in  this  region's  folder  cannot  be  read  and  may  be  one  of  these  tiles.  Move  it  out  of  the  folder  first:  " +
+                                    unreadable.substr(unreadable.find_last_of("/\\") + 1));
+        native::HugeTileParts parts, inner;
         for (int i = 0; i < 4; ++i) {
-            cRZAutoRefCount<cISC4RegionalCity>* holder = region->GetCity(x + (i & 1) * side / 2, z + (i >> 1) * side / 2);
-            if (!holder || !holder->get()) continue;
+            const int partX = x + (i & 1) * side / 2, partZ = z + (i >> 1) * side / 2;
+            cRZAutoRefCount<cISC4RegionalCity>* holder = region->GetCity(partX, partZ);
             cRZString path;
-            Concrete(holder->get())->GetCitySaveFilePath(path);
+            if (holder && holder->get()) Concrete(holder->get())->GetCitySaveFilePath(path);
             if (path.Strlen() != 0 && cRZFile::FileExists(path)) parts.saves[std::size_t(i)] = path.ToChar();
+            else if (side == 16 && native::ReadHugeTileParts(directory, partX, partZ, 8, inner))   // its land is in those saves only
+                return Refuse(side, "One  of  these  tiles  is  itself  combined  and  has  no  save  of  its  own  yet.  Open  it  once  and  save  it  first.");
         }
         std::vector<cIGZPersistDBSegment*> opened;
         if (!OpenParts(parts, side, opened)) return false;

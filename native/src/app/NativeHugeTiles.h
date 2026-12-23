@@ -20,7 +20,7 @@ namespace native {
 // The four tiles of a combined tile, in the order north-west, north-east, south-west, south-east.
 struct HugeTileParts {
     std::array<std::string, 4> saves;   // full paths; empty for a tile that had no save
-    bool damaged = false;               // the list is missing or incomplete, or a save it names is not there
+    bool damaged = false;               // the folder is a link, the list is missing or incomplete, or a save it names is not there
 };
 
 // The parts kept for the combined tile at (x, z) of the region directory `regionDir` (ending in '/'); false when the tile was
@@ -33,7 +33,8 @@ bool CombineHugeTile(const std::string& regionDir, int x, int z, int side, const
 
 // Paints the four squares of the combined tile at (x, z) and moves its parts' saves back into the region directory (a name
 // already taken gets " (2)", " (3)" ...). The big city's own save (`citySave`, empty = none) is deleted only once the bitmap is
-// written. The region must be shut down around it. False (and nothing changed) when the marker or bitmap cannot be written.
+// written. The region must be shut down around it. False (and nothing changed) when the marker or bitmap cannot be written, or the tile's
+// folder is a link. Both flush to the disk what a later step relies on before it.
 bool SplitHugeTile(const std::string& regionDir, int x, int z, int side, const std::string& citySave);
 
 // Ends an interrupted Combine or Split in each tile folder that holds `pending`: with the tile in `locations` (just read from the

@@ -1473,6 +1473,7 @@ bool cSC4WinRegionScreen::GZOnCommand(std::uint32_t command, std::uint64_t param
         if (!selected || !host) return true;
         const bool splitting = param == kSignpostHugeTileButtonId && selected->size >= 3;
         const int size = int(selected->size) + (splitting ? 0 : 1);   // the combined tile's
+        if (!splitting && size != (param == kSignpostHugeTileButtonId ? 3 : 4)) return true;
         int blockX = selected->x, blockZ = selected->z;
         if (splitting ? !CombinedSizeOn(host, size) : !HugeTileBlock(*selected, blockX, blockZ)) return true;
         std::string text = splitting ? "Split  this  tile  into  four  " : "Combine  these  four  ";
