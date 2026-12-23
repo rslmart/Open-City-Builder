@@ -158,6 +158,7 @@ std::uint8_t cSTETerrain::GetNeighbors(std::int32_t x, std::int32_t z) const {
 // ------------------------------------------------------------------------------- altitude
 
 float cSTETerrain::GetAltitude(float x, float z) const {
+    platform::AssertNotPreparing("cSTETerrain::GetAltitude");
     if (!initialized_) return 0.0f;
     std::uint32_t cx = ClampCell(x, lastCellX_), cz = ClampCell(z, lastCellZ_);
     const std::uint32_t vx = vertsX_;
@@ -175,10 +176,12 @@ float cSTETerrain::GetAltitude(float x, float z) const {
 }
 
 float cSTETerrain::GetAltitude(std::int32_t index) const {
+    platform::AssertNotPreparing("cSTETerrain::GetAltitude");
     return static_cast<std::uint32_t>(index) < totalVerts_ ? vertices_[static_cast<std::size_t>(index)].altitude : 0.0f;
 }
 
 float cSTETerrain::GetAltitudeAtVertex(std::int32_t x, std::int32_t z) const {
+    platform::AssertNotPreparing("cSTETerrain::GetAltitudeAtVertex");
     if (static_cast<std::uint32_t>(x) < vertsX_ && static_cast<std::uint32_t>(z) < vertsZ_)
         return vertices_[vertsX_ * static_cast<std::uint32_t>(z) + static_cast<std::uint32_t>(x)].altitude;
     return 0.0f;
@@ -186,6 +189,7 @@ float cSTETerrain::GetAltitudeAtVertex(std::int32_t x, std::int32_t z) const {
 
 // Windows 0x00741420: 0 outside the city (LocationIsInBounds, vslot 0x2c).
 float cSTETerrain::GetAltitudeAtNearestGrid(float x, float z) const {
+    platform::AssertNotPreparing("cSTETerrain::GetAltitudeAtNearestGrid");
     if (!initialized_ || !LocationIsInBounds(x, z)) return 0.0f;
     const auto gx = static_cast<std::int32_t>(std::nearbyintf(x * 0.0625f));
     const auto gz = static_cast<std::int32_t>(std::nearbyintf(z * 0.0625f));
@@ -193,6 +197,7 @@ float cSTETerrain::GetAltitudeAtNearestGrid(float x, float z) const {
 }
 
 void cSTETerrain::GetCellCornerAltitudes(std::uint32_t cx, std::uint32_t cz, float out[4]) const {
+    platform::AssertNotPreparing("cSTETerrain::GetCellCornerAltitudes");
     if (cx >= cellsX_ || cz >= cellsZ_) return;
     const std::uint32_t i = cz * vertsX_ + cx;
     out[0] = vertices_[i].altitude;
@@ -202,6 +207,7 @@ void cSTETerrain::GetCellCornerAltitudes(std::uint32_t cx, std::uint32_t cz, flo
 }
 
 void cSTETerrain::GetAltitudes(const TerrainRect& r, float* out, std::ptrdiff_t rowStride, std::ptrdiff_t colStride) const {
+    platform::AssertNotPreparing("cSTETerrain::GetAltitudes");
     for (std::int32_t z = r.top; z <= r.bottom; ++z) {
         float* p = out + (z - r.top) * rowStride;
         for (std::int32_t x = r.left; x <= r.right; ++x, p += colStride)
@@ -220,6 +226,7 @@ void cSTETerrain::FindMinAndMaxHeights() {
 }
 
 void cSTETerrain::FindMinAndMaxHeights(const TerrainRect& r, float& lo, float& hi) const {
+    platform::AssertNotPreparing("cSTETerrain::FindMinAndMaxHeights");
     lo = 3.4028235e+38f;
     hi = -3.4028235e+38f;
     for (std::int32_t z = r.top; z <= r.bottom; ++z)
@@ -231,6 +238,7 @@ void cSTETerrain::FindMinAndMaxHeights(const TerrainRect& r, float& lo, float& h
 }
 
 void cSTETerrain::SetAltitude(std::int32_t index, float altitude) {
+    platform::AssertNotPreparing("cSTETerrain::SetAltitude");
     Vertex& v = vertices_[static_cast<std::size_t>(index)];
     if (v.flags & kVertexLocked) return;
     float& depth = waterDepth_[static_cast<std::size_t>(index)];
@@ -267,6 +275,7 @@ void cSTETerrain::LockAltitude(const TerrainRect& r, bool lock) {
 // --------------------------------------------------------------------------------- normals
 
 void cSTETerrain::GetFaceNormal(float x, float z, TerrainVector3& out) const {
+    platform::AssertNotPreparing("cSTETerrain::GetFaceNormal");
     if (!(0.0f <= x && 0.0f <= z && x < widthMeters_ && z < depthMeters_)) return;
     const std::uint32_t cx = FloorCell(x), cz = FloorCell(z);
     const std::uint32_t vx = vertsX_;
@@ -290,6 +299,7 @@ void cSTETerrain::GetFaceNormal(float x, float z, TerrainVector3& out) const {
 }
 
 void cSTETerrain::GetLerpedNormal(float x, float z, TerrainVector3& out) const {
+    platform::AssertNotPreparing("cSTETerrain::GetLerpedNormal");
     if (!LocationIsInBounds(x, z)) return;   // i386 0x004e2974: vslot 0x2c first; a point off the map leaves `out` alone
     const float gx = x * 0.0625f, gz = z * 0.0625f;
     const std::uint32_t cx = FloorCell(x), cz = FloorCell(z);
@@ -310,6 +320,7 @@ void cSTETerrain::GetLerpedNormal(float x, float z, TerrainVector3& out) const {
 }
 
 void cSTETerrain::GetVertexNormal(std::uint32_t x, std::uint32_t z, TerrainVector3& out) const {
+    platform::AssertNotPreparing("cSTETerrain::GetVertexNormal");
     if (x < vertsX_ && z < vertsZ_) {
         const Vertex& v = vertices_[vertsX_ * z + x];
         out = {v.normal[0], v.normal[1], v.normal[2]};
@@ -340,28 +351,33 @@ void cSTETerrain::RecomputeWaterLevel(const TerrainRect& r) {
 }
 
 float cSTETerrain::GetWaterDepthAtVertex(std::int32_t index) const {
+    platform::AssertNotPreparing("cSTETerrain::GetWaterDepthAtVertex");
     return static_cast<std::uint32_t>(index) < totalVerts_ ? waterDepth_[static_cast<std::size_t>(index)] : 0.0f;
 }
 
 float cSTETerrain::GetWaterDepthAtVertex(std::int32_t x, std::int32_t z) const {
+    platform::AssertNotPreparing("cSTETerrain::GetWaterDepthAtVertex");
     if (static_cast<std::uint32_t>(x) < vertsX_ && static_cast<std::uint32_t>(z) < vertsZ_)
         return waterDepth_[vertsX_ * static_cast<std::uint32_t>(z) + static_cast<std::uint32_t>(x)];
     return 0.0f;
 }
 
 float cSTETerrain::GetWaterLevel(std::int32_t index) const {
+    platform::AssertNotPreparing("cSTETerrain::GetWaterLevel");
     if (static_cast<std::uint32_t>(index) < totalVerts_)
         return vertices_[static_cast<std::size_t>(index)].altitude + waterDepth_[static_cast<std::size_t>(index)];
     return 0.0f;
 }
 
 float cSTETerrain::GetWaterLevel(float x, float z) const {
+    platform::AssertNotPreparing("cSTETerrain::GetWaterLevel");
     if (!initialized_) return 0.0f;
     const std::size_t i = FloorCell(z) * vertsX_ + FloorCell(x);
     return vertices_[i].altitude + waterDepth_[i];
 }
 
 float cSTETerrain::GetLerpedWaterLevel(float x, float z) const {
+    platform::AssertNotPreparing("cSTETerrain::GetLerpedWaterLevel");
     if (!initialized_) return 0.0f;
     const float gx = x * 0.0625f, gz = z * 0.0625f;
     const std::uint32_t cx = FloorCell(x), cz = FloorCell(z), vx = vertsX_;
@@ -375,6 +391,7 @@ float cSTETerrain::GetLerpedWaterLevel(float x, float z) const {
 }
 
 float cSTETerrain::GetMaxSurfaceLevel(std::uint32_t cx, std::uint32_t cz) const {
+    platform::AssertNotPreparing("cSTETerrain::GetMaxSurfaceLevel");
     if (cx >= cellsX_ || cz >= cellsZ_) return 0.0f;
     const std::uint32_t vx = vertsX_, i = cz * vx + cx;
     auto surface = [&](std::uint32_t k) {
@@ -387,6 +404,7 @@ float cSTETerrain::GetMaxSurfaceLevel(std::uint32_t cx, std::uint32_t cz) const 
 }
 
 void cSTETerrain::GetWaterDepths(const TerrainRect& r, float* out, std::ptrdiff_t rowStride, std::ptrdiff_t colStride) const {
+    platform::AssertNotPreparing("cSTETerrain::GetWaterDepths");
     for (std::int32_t z = r.top; z <= r.bottom; ++z) {
         float* p = out + (z - r.top) * rowStride;
         for (std::int32_t x = r.left; x <= r.right; ++x, p += colStride)
@@ -395,21 +413,26 @@ void cSTETerrain::GetWaterDepths(const TerrainRect& r, float* out, std::ptrdiff_
 }
 
 bool cSTETerrain::IsSeaVertex(std::int32_t index) const {
+    platform::AssertNotPreparing("cSTETerrain::IsSeaVertex");
     return vertices_[static_cast<std::size_t>(index)].altitude < tuning_.seaLevel;
 }
 bool cSTETerrain::IsSeaVertex(std::uint32_t x, std::uint32_t z) const {
+    platform::AssertNotPreparing("cSTETerrain::IsSeaVertex");
     return x < vertsX_ && z < vertsZ_ && vertices_[vertsX_ * z + x].altitude < tuning_.seaLevel;
 }
-bool cSTETerrain::IsWaterVertex(std::int32_t index) const { return 0.0f < waterDepth_[static_cast<std::size_t>(index)]; }
+bool cSTETerrain::IsWaterVertex(std::int32_t index) const { platform::AssertNotPreparing("cSTETerrain::IsWaterVertex"); return 0.0f < waterDepth_[static_cast<std::size_t>(index)]; }
 bool cSTETerrain::IsWaterVertex(std::uint32_t x, std::uint32_t z) const {
+    platform::AssertNotPreparing("cSTETerrain::IsWaterVertex");
     return x < vertsX_ && z < vertsZ_ && 0.0f < waterDepth_[vertsX_ * z + x];
 }
-bool cSTETerrain::IsLandVertex(std::int32_t index) const { return waterDepth_[static_cast<std::size_t>(index)] <= 0.0f; }
+bool cSTETerrain::IsLandVertex(std::int32_t index) const { platform::AssertNotPreparing("cSTETerrain::IsLandVertex"); return waterDepth_[static_cast<std::size_t>(index)] <= 0.0f; }
 bool cSTETerrain::IsLandVertex(std::uint32_t x, std::uint32_t z) const {
+    platform::AssertNotPreparing("cSTETerrain::IsLandVertex");
     return x < vertsX_ && z < vertsZ_ && waterDepth_[vertsX_ * z + x] <= 0.0f;
 }
 
 bool cSTETerrain::IsShoreVertex(std::int32_t index) const {
+    platform::AssertNotPreparing("cSTETerrain::IsShoreVertex");
     // 0x10073751a: a land vertex (strictly above the sea) with a sea neighbour. The original walks the four
     // even entries of the neighbour mask -- west, north, east and south (the loop counter is compared before
     // it is advanced, so 6 is still tested).
@@ -441,6 +464,7 @@ std::int32_t cSTETerrain::GetNeighboringSeaVertex(std::int32_t index) const {
 }
 
 bool cSTETerrain::CellHasWater(std::uint32_t cx, std::uint32_t cz) const {
+    platform::AssertNotPreparing("cSTETerrain::CellHasWater");
     if (cx >= cellsX_ || cz >= cellsZ_) return false;
     const std::uint32_t i = cz * vertsX_ + cx;
     // true unless all four corners are dry-or-... exactly as the original: any corner with depth <= 0
@@ -451,6 +475,7 @@ bool cSTETerrain::CellHasWater(std::uint32_t cx, std::uint32_t cz) const {
 }
 
 bool cSTETerrain::CellHasLand(std::uint32_t cx, std::uint32_t cz) const {
+    platform::AssertNotPreparing("cSTETerrain::CellHasLand");
     if (cx >= cellsX_ || cz >= cellsZ_) return false;
     const std::uint32_t i = cz * vertsX_ + cx;
     if (0.0f < waterDepth_[i] && 0.0f < waterDepth_[i + 1] && 0.0f < waterDepth_[i + vertsX_])
@@ -461,12 +486,14 @@ bool cSTETerrain::CellHasLand(std::uint32_t cx, std::uint32_t cz) const {
 // ------------------------------------------------------------------------- cell flags
 
 std::uint16_t cSTETerrain::GetTerrainCellFlags(std::uint32_t cx, std::uint32_t cz) const {
+    platform::AssertNotPreparing("cSTETerrain::GetTerrainCellFlags");
     if (cx >= cellsX_ || cz >= cellsZ_) return 0;
     std::uint16_t f = vertices_[cz * vertsX_ + cx].flags;
     return static_cast<std::uint16_t>(((f >> 10) & 8) | ((f >> 7) & 4) | ((f >> 5) & 3));
 }
 
 bool cSTETerrain::SetTerrainCellFlags(std::uint32_t cx, std::uint32_t cz, std::uint32_t flags) {
+    platform::AssertNotPreparing("cSTETerrain::SetTerrainCellFlags");
     if (cx >= cellsX_ || cz >= cellsZ_) return false;
     std::uint16_t& f = vertices_[cz * vertsX_ + cx].flags;
     const std::uint16_t old = f;
@@ -498,19 +525,24 @@ void cSTETerrain::HideOddTriangle(std::uint32_t cx, std::uint32_t cz, bool hide)
 }
 
 bool cSTETerrain::IsEvenTriangleHidden(std::uint32_t cx, std::uint32_t cz) const {
+    platform::AssertNotPreparing("cSTETerrain::IsEvenTriangleHidden");
     return cx < cellsX_ && cz < cellsZ_ && (vertices_[cz * vertsX_ + cx].flags & 0x20) != 0;
 }
 bool cSTETerrain::IsOddTriangleHidden(std::uint32_t cx, std::uint32_t cz) const {
+    platform::AssertNotPreparing("cSTETerrain::IsOddTriangleHidden");
     return cx < cellsX_ && cz < cellsZ_ && (vertices_[cz * vertsX_ + cx].flags & 0x40) != 0;
 }
 bool cSTETerrain::IsWholeCellHidden(std::uint32_t cx, std::uint32_t cz) const {
+    platform::AssertNotPreparing("cSTETerrain::IsWholeCellHidden");
     return cx < cellsX_ && cz < cellsZ_ && (vertices_[cz * vertsX_ + cx].flags & 0x60) == 0x60;
 }
 bool cSTETerrain::IsTriangulationFlipped(std::uint32_t cx, std::uint32_t cz) const {
+    platform::AssertNotPreparing("cSTETerrain::IsTriangulationFlipped");
     return cx < cellsX_ && cz < cellsZ_ && (vertices_[cz * vertsX_ + cx].flags & 0x3000) != 0;
 }
 
 bool cSTETerrain::IsPointHidden(float x, float z) const {
+    platform::AssertNotPreparing("cSTETerrain::IsPointHidden");
     const std::uint32_t cx = ClampCell(x, lastCellX_), cz = ClampCell(z, lastCellZ_);
     const float fx = x - static_cast<float>(cx) * 16.0f, fz = z - static_cast<float>(cz) * 16.0f;
     const std::uint16_t f = vertices_[cz * vertsX_ + cx].flags;

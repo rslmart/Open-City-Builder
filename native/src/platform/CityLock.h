@@ -114,6 +114,12 @@ inline void AssertCityOwner(const char* what) {
     else std::fprintf(stderr, "thread check: %s reached without the city lock\n", what);
     std::abort();
 }
+// A read or change of the city that needs no lock of its own (a job's thread may make it for the lock's owner): the terrain, the
+// overlays, the lighting, the effects, the city's components. Only the preparation of a picture may not. The mark is the thread's
+// own, so jobs that a preparation starts are not covered.
+inline void AssertNotPreparing(const char* what) {
+    if (tPreparingPicture) AssertCityOwner(what);
+}
 // A lifecycle site (city load and close, simulator Init and Shutdown): the lock is owned and the worker is parked.
 inline void AssertCityParked(const char* what) {
     CityLockState& s = CityLockData();
@@ -125,6 +131,7 @@ inline void AssertCityParked(const char* what) {
 #else
 inline void ThreadCheckFail(const char*) {}
 inline void AssertCityOwner(const char*) {}
+inline void AssertNotPreparing(const char*) {}
 inline void AssertCityParked(const char*) {}
 #endif
 

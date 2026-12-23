@@ -359,6 +359,7 @@ void cSC4NetworkManager::GetDiagnostics(std::size_t remapSizes[4], bool& ukPathM
 // 0x10016e6c8. create == false hands out the borrowed tool Init made (the caller AddRefs it);
 // create == true allocates a fresh one and does *not* store it. Out-of-range types answer null.
 INetworkManagerTool* cSC4NetworkManager::GetNetworkTool(eNetworkType type, bool create) {
+    platform::AssertNotPreparing("cSC4NetworkManager::GetNetworkTool");
     if (static_cast<std::uint32_t>(type) >= static_cast<std::uint32_t>(kNetworkTypeCount)) return nullptr;
     if (!create) return networkTools_[static_cast<std::size_t>(type)];
     if (g_host == nullptr) return nullptr;
@@ -580,6 +581,7 @@ bool cSC4NetworkManager::IsOccupantSubwayStation(cISC4Occupant* occupant) {
 
 // 0x10016f2b6: cSC4PipeTool::FindPipeOccupant @ 0x1001932f0.
 void cSC4NetworkManager::FindPipeOccupant(int x, int z, cSC4PipeOccupant*& out) {
+    platform::AssertNotPreparing("cSC4NetworkManager::FindPipeOccupant");
     out = nullptr;
     if (g_host != nullptr) g_host->FindPipeOccupant(x, z, out);
 }

@@ -419,6 +419,7 @@ int cSC4EffectsManager::ResolveDescriptionByKey(std::uint32_t group, std::uint32
 // @ 0x1005e06ce: unknown / empty names are false; the lookup lowercases into the shared scratch and counts the
 // multimap entries.
 bool cSC4EffectsManager::HasVisualEffect(const char* name) const {
+    platform::AssertNotPreparing("cSC4EffectsManager::HasVisualEffect");
     if (!name || !*name) return false;
     const std::string lower = LowercaseName(name);
     return collection_.EffectNames().count(lower) != 0;
@@ -426,6 +427,7 @@ bool cSC4EffectsManager::HasVisualEffect(const char* name) const {
 
 // @ 0x1005e075c (vslot 0x30). One reference is returned to the caller.
 bool cSC4EffectsManager::CreateVisualEffect(const char* name, cSC4VisualEffect** out) {
+    platform::AssertNotPreparing("cSC4EffectsManager::CreateVisualEffect");
     if (!name) return false;
     if (!out) return false;
     if (!*name) return false;
@@ -448,6 +450,7 @@ bool cSC4EffectsManager::CreateVisualEffect(const char* name, cSC4VisualEffect**
 // @ 0x1005e0c08 (vslot 0x38). A known binding always produces an effect, even when its description version is out of
 // range (the slot then stays -1); an unknown binding fails.
 bool cSC4EffectsManager::CreateVisualEffect(std::uint32_t group, std::uint32_t type, cSC4VisualEffect** out) {
+    platform::AssertNotPreparing("cSC4EffectsManager::CreateVisualEffect");
     if (!out) return false;
     const cSC4EffectsCollection::cEffectKey key{group, type};
     if (effectBindingsByKey_.find(key) == effectBindingsByKey_.end()) return false;
@@ -798,6 +801,7 @@ void cSC4EffectsManager::GetStatsString(cRZString& out) {
 // slot lists, and a system started during this frame first advances on the next one. Then the decals, the screen
 // flash / lighting tint, the recycling of finished effects, and the tick time restarts.
 bool cSC4EffectsManager::Update(SC4DrawContext* context) {
+    platform::AssertNotPreparing("cSC4EffectsManager::Update");
     // Windows 0x00593120: nothing advances or draws while the draw context's render property kRenderSnapshot (28) is set,
     // which the region view thumbnail sets for its frames (Windows 0x005ddec0): the saved thumbnail has no smoke, clouds,
     // decals or flashes, and the elapsed time carries over to the next frame.
@@ -916,6 +920,7 @@ bool cSC4EffectsManager::Pick(const cS3DVector3& origin, const cS3DVector3& dire
 // 1 = shake, 2 = "the event carries a screen position", 4 = screen flash, 8 = lighting tint; the description index is
 // the event's flags word (+0x24). The shake handle is remembered on the effect (+0x188) for StopAncilliary.
 void cSC4EffectsManager::StartAncilliary(cSC4VisualEffect* effect) {
+    platform::AssertNotPreparing("cSC4EffectsManager::StartAncilliary");
     if (!effect || !host_) return;
     cS3DTransform t;
     cS3DTransform s;
@@ -983,6 +988,7 @@ void cSC4EffectsManager::StartLightingTint(const cSC4LightDescription& light) {
 // @ 0x1005e174a: drop the shake, then start the description's label as a new effect at the same transforms
 // (transition 0). The label is the description's +0x50 string, not an event.
 void cSC4EffectsManager::StopAncilliary(cSC4VisualEffect* effect) {
+    platform::AssertNotPreparing("cSC4EffectsManager::StopAncilliary");
     if (!effect) return;
     if (effect->AncilliaryHandle() != 0) {
         if (host_) host_->RemoveShake(effect->AncilliaryHandle());
@@ -1408,6 +1414,7 @@ void cSC4EffectsManager::UpdateSnowline() {
 // 25th by the computer's calendar (0x1005de120: cmp eax, 0x19), turn the snowline on. Nothing turns it off when the day has
 // passed (SetSnowlineState's other caller is the snow cheat).
 void cSC4EffectsManager::DoEffectsTick() {
+    platform::AssertNotPreparing("cSC4EffectsManager::DoEffectsTick");
     static int traced = 0;
     if (traced < 3 && std::getenv("SC4_FXDEBUG")) std::fprintf(stderr, "effects: tick %d\n", ++traced);
     if (effectsResource_ && host_ && host_->EffectsResourceChanged()) {
@@ -1434,6 +1441,7 @@ void cSC4EffectsManager::DoEffectsTick() {
 // @ 0x1005ddd1c (i386 0x0040448c): the scaled tick accumulates, the pointer's ray reaches the flag-5 effects, every started
 // effect applies the tick.
 void cSC4EffectsManager::DoAnimationTick(std::uint32_t elapsedMs) {
+    platform::AssertNotPreparing("cSC4EffectsManager::DoAnimationTick");
     std::uint32_t scaled = elapsedMs;
     if (host_) scaled = static_cast<std::uint32_t>(std::max(0.0f, static_cast<float>(elapsedMs) * host_->SimulatorSpeed()));
     tickCount_ += scaled;
@@ -1459,6 +1467,7 @@ void cSC4EffectsManager::DoAnimationTick(std::uint32_t elapsedMs) {
 // broadcast. The cheat console, the occupant insertion/removal, the animation tick and the render-properties refresh
 // need the payload/transform reconstruction Ghidra dropped or the unrecovered neighbours; they are left out.
 cS3DVector3 cSC4EffectsManager::SurfacePointTo3D(float x, float z) const {
+    platform::AssertNotPreparing("cSC4EffectsManager::SurfacePointTo3D");
     cS3DVector3 point;
     point.x = x;
     point.y = host_ ? host_->TerrainAltitude(x, z) : 0.0f;
@@ -1471,6 +1480,7 @@ cS3DVector3 cSC4EffectsManager::SurfacePointTo3D(float x, float z) const {
 // name, at the city's centre (+0xdd8, half the terrain map's extent, set in Init) on the ground and 4 m above it, with a
 // transform that carries only the translation.
 bool cSC4EffectsManager::StartMessageTriggerEffect(std::uint32_t type) {
+    platform::AssertNotPreparing("cSC4EffectsManager::StartMessageTriggerEffect");
     if (messageTriggers_.empty()) return false;
     const auto found = messageTriggers_.find(type);
     if (found == messageTriggers_.end()) return false;
@@ -1497,6 +1507,7 @@ bool cSC4EffectsManager::StartMessageTriggerEffect(std::uint32_t type) {
 }
 
 bool cSC4EffectsManager::DoMessage(cIGZMessage2* message) {
+    platform::AssertNotPreparing("cSC4EffectsManager::DoMessage");
     if (!message) return false;
     const std::uint32_t type = message->GetType();
     StartMessageTriggerEffect(type);

@@ -55,6 +55,7 @@
 #include <vector>
 
 #include "gz/cIGZPersistDBSegment.h"
+#include "platform/CityLock.h"
 #include "platform/LiveCount.h"
 #include "gz/cIGZSerializable.h"
 #include "rz/cRZString.h"
@@ -689,7 +690,7 @@ public:
     void StartAccumulatingTextureUpdates();                            // 0x10073e90e
     void StopAccumulatingTextureUpdates();                             // 0x10073ea34
     bool IsAccumulatingTextureUpdates() const { return accumulating_; }  // 0x100740f24 (+0xe0)
-    ITerrainView* GetView() const { return view_; }                     // 0x100739a1e (+0x110 -> +0x18)
+    ITerrainView* GetView() const { platform::AssertNotPreparing("cSTETerrain::GetView"); return view_; }                     // 0x100739a1e (+0x110 -> +0x18)
     void SetView(ITerrainView* view) { view_ = view; }                  // hook-up aid for +0x110
     bool DisplayEnabled() const { return displayEnabled_; }             // +0x118 (DoPostCityInit sets it)
     void SetDisplayEnabled(bool on) { displayEnabled_ = on; }
@@ -1005,11 +1006,11 @@ public:
     bool IsShoreVertex(std::int32_t index) const;
     bool CellHasWater(std::uint32_t cx, std::uint32_t cz) const;
     bool CellHasLand(std::uint32_t cx, std::uint32_t cz) const;
-    std::vector<float>& WaterDepth() { return waterDepth_; }
-    const std::vector<float>& WaterDepth() const { return waterDepth_; }
+    std::vector<float>& WaterDepth() { platform::AssertNotPreparing("cSTETerrain::WaterDepth"); return waterDepth_; }
+    const std::vector<float>& WaterDepth() const { platform::AssertNotPreparing("cSTETerrain::WaterDepth"); return waterDepth_; }
     // cSTESurfaceWater's sediment channel (vertex +0x1c); the water simulation fills it.
-    std::vector<float>& Sediment() { return sediment_; }
-    const std::vector<float>& Sediment() const { return sediment_; }
+    std::vector<float>& Sediment() { platform::AssertNotPreparing("cSTETerrain::Sediment"); return sediment_; }
+    const std::vector<float>& Sediment() const { platform::AssertNotPreparing("cSTETerrain::Sediment"); return sediment_; }
 
     // ---- cell flags / triangulation ---------------------------------------------------------
     std::uint16_t GetTerrainCellFlags(std::uint32_t cx, std::uint32_t cz) const;
@@ -1036,8 +1037,8 @@ public:
     bool SaveVertexProperties(cIGZPersistDBSegment* segment) const;
     bool LastLoadSucceeded() const { return loadOk_; }
 
-    const std::vector<Vertex>& Vertices() const { return vertices_; }
-    std::vector<Vertex>& Vertices() { return vertices_; }
+    const std::vector<Vertex>& Vertices() const { platform::AssertNotPreparing("cSTETerrain::Vertices"); return vertices_; }
+    std::vector<Vertex>& Vertices() { platform::AssertNotPreparing("cSTETerrain::Vertices"); return vertices_; }
 
 private:
     std::uint32_t ClampCell(float coordinate, std::uint32_t limit) const;

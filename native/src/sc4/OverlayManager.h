@@ -61,6 +61,7 @@
 #include "gz/StreamOps.h"
 #include "gz/cGZPersistResourceKey.h"
 #include "gz/cIGZMessage2.h"
+#include "platform/CityLock.h"
 #include "rz/cRZString.h"
 #include "sc4/DrawContext.h"
 #include "sc4/PackedRenderState.h"
@@ -363,14 +364,14 @@ public:
     const gd::cGDCombiner& ShadowCombiner0() const { return shadowCombiner0_; }
     const gd::cGDCombiner& ShadowCombiner1() const { return shadowCombiner1_; }
     IOverlayTexture* ShadowTexture() const { return shadowTexture_; }
-    cSC4SlotArray<cOverlay>& Overlays() { return overlays_; }
-    cSC4SlotArray<cDecal>& Decals() { return decals_; }
-    cSC4SlotArray<cRingDecal>& RingDecals() { return ringDecals_; }
-    std::vector<std::forward_list<std::uint32_t>>& SpatialIndex() { return spatialIndex_; }
+    cSC4SlotArray<cOverlay>& Overlays() { platform::AssertNotPreparing("cSTEOverlayManager::Overlays"); return overlays_; }
+    cSC4SlotArray<cDecal>& Decals() { platform::AssertNotPreparing("cSTEOverlayManager::Decals"); return decals_; }
+    cSC4SlotArray<cRingDecal>& RingDecals() { platform::AssertNotPreparing("cSTEOverlayManager::RingDecals"); return ringDecals_; }
+    std::vector<std::forward_list<std::uint32_t>>& SpatialIndex() { platform::AssertNotPreparing("cSTEOverlayManager::SpatialIndex"); return spatialIndex_; }
     IOverlayHost* Host() const { return host_; }
     // Port: moves whenever what a shadow draws may have changed (its rectangle, matrices, texture, enabled bit or its slot).
     // Decals without the shadow flag, which move in every picture, leave it alone.
-    std::uint64_t ShadowRevision() const { return shadowRevision_; }
+    std::uint64_t ShadowRevision() const { platform::AssertNotPreparing("cSTEOverlayManager::ShadowRevision"); return shadowRevision_; }
 
     // The overlay a decal id / ring index resolves to (the original inlines this at every setter / getter). An
     // unresolvable id gives 0xffffffff; the original indexes the slot array unchecked, which the port does not.
