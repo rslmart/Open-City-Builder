@@ -47,7 +47,7 @@ public:
     void FreeTexture(std::uint32_t id, Lock* lock = nullptr);           // @ 0x10060b452
     bool IsValid(std::uint32_t id) const;                               // @ 0x10060b756
     bool HasTexture(std::uint32_t id) const;                            // @ 0x10060ba5a (valid and has a surface)
-    bool HasAlpha(std::uint32_t id) const;                              // @ 0x10060bd20 (more than 1 alpha bit)
+    bool HasAlpha(std::uint32_t id) const;                              // @ 0x10060bd20 (a format past RGB565 and RGB888)
     bool CreateTexture(std::uint32_t id, std::uint32_t hint, std::uint32_t format, std::uint32_t width, std::uint32_t height,
                        std::uint32_t mipLevels, Lock* lock = nullptr);  // @ 0x10060b5bc
     bool LoadTextureLevel(std::uint32_t id, std::uint32_t level, std::uint32_t x, std::uint32_t y, std::uint32_t width,
