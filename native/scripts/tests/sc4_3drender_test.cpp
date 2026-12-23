@@ -64,7 +64,13 @@ struct FakeStore final : gd::IBackingStore {
         ++destroys;
     }
     bool Exists() const override { return exists; }
+    std::vector<int> frame, stored;   // the pixels, where a test looks at them
+    void Copy(const std::vector<int>& from, std::vector<int>& to, int srcX, int srcY, int w, int h, int dstX, int dstY) {
+        for (int y = 0; y < h && !frame.empty(); ++y)
+            for (int x = 0; x < w; ++x) to[(dstY + y) * int(width) + dstX + x] = from[(srcY + y) * int(width) + srcX + x];
+    }
     void SaveFromFrame(int srcX, int srcY, int w, int h, int dstX, int dstY) override {
+        Copy(frame, stored, srcX, srcY, w, h, dstX, dstY);
         ++saves;
         lastSaveSrcX = srcX;
         lastSaveSrcY = srcY;
@@ -74,6 +80,7 @@ struct FakeStore final : gd::IBackingStore {
         lastSaveDstY = dstY;
     }
     void RestoreToFrame(int srcX, int srcY, int w, int h, int dstX, int dstY) override {
+        Copy(stored, frame, srcX, srcY, w, h, dstX, dstY);
         ++restores;
         lastRestoreSrcX = srcX;
         lastRestoreSrcY = srcY;
@@ -1112,6 +1119,49 @@ int main() {
         render->DoPartialViewUpdate(cRZRect{5, 5, 25, 35}, cSC43DRender::kViewUpdateDirtyRectPartial);
         CHECK(store.saves == savesBefore3 + 1);
         CHECK(store.lastSaveWidth == 20 && store.lastSaveHeight == 30);
+
+        // During a shake the stored view is shown where the shaken camera draws, and no pixel of the frame is left out.
+        const std::uint32_t storeWidth = std::exchange(store.width, 400u);
+        for (const auto& [shakeX, shakeY] : {std::pair{-4, 37}, std::pair{4, -37}, std::pair{0, 1}, std::pair{-1, 0}}) {
+            s3d::cS3DCamera camera;
+            camera.SetViewport(400.0f, 300.0f);
+            cS3DVector3 still, moved;
+            camera.Project({0.0f, 0.0f, -10.0f}, still);
+            camera.SetViewportOffset({static_cast<float>(-shakeX), static_cast<float>(shakeY)});   // SetCameraPositionTweakAdd's
+            camera.Project({0.0f, 0.0f, -10.0f}, moved);
+            CHECK(std::lround(moved.x - still.x) == shakeX && std::lround(moved.y - still.y) == shakeY);
+            const auto drawn = [&](int x, int y) { return (y - shakeY + 100) * 1000 + x - shakeX + 100; };   // the city's pixel there
+            constexpr int width = 400, height = 300;
+            store.frame.assign(static_cast<std::size_t>(width) * height, 0);
+            for (int y = 0; y < height; ++y)
+                for (int x = 0; x < width; ++x) store.frame[y * width + x] = (y + 100) * 1000 + x + 100;
+            store.stored = store.frame;
+            host.settings.shakeOffsetX = shakeX;
+            host.settings.shakeOffsetY = shakeY;
+            render->SettleShake();
+            for (const bool saved : {false, true}) {   // the view from before the shake, then one that was drawn during it
+                if (saved) {
+                    for (int y = 0; y < height; ++y)
+                        for (int x = 0; x < width; ++x) store.frame[y * width + x] = drawn(x, y);
+                    render->SaveBackingStore();
+                }
+                store.frame.assign(store.frame.size(), 0);   // the clear before every picture
+                render->RestoreBackingStore();
+                int wrong = 0, bare = 0;
+                for (int y = 0; y < height; ++y)
+                    for (int x = 0; x < width; ++x) {
+                        const int pixel = store.frame[y * width + x];
+                        if (pixel == 0) ++bare;
+                        const bool inside = x - shakeX >= 0 && x - shakeX < width && y - shakeY >= 0 && y - shakeY < height;
+                        if (inside && pixel != drawn(x, y)) ++wrong;
+                    }
+                CHECK(bare == 0 && wrong == 0);
+            }
+        }
+        host.settings.shakeOffsetX = host.settings.shakeOffsetY = 0;
+        render->SettleShake();
+        store.frame.clear();
+        store.width = storeWidth;
 
         // DoTranslatedViewUpdate: the store is restored shifted, the two uncovered strips redrawn and the shifted
         // region saved again; the cleanup band is queued for the following frames.
