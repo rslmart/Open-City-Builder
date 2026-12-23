@@ -65,7 +65,11 @@ void cSC4ControllerGrid::GetGridBounds(const float position[3], float radius, Tr
 
 void cSC4ControllerGrid::GetGridBounds(const cSC4AutomataController* controller, TractRect& out) const {
     float lo[3], hi[3];
-    controller->GetBoundingBox(lo, hi);
+    controller->GetGroundBox(lo, hi);
+    GetGridBounds(lo, hi, out);
+}
+
+void cSC4ControllerGrid::GetGridBounds(const float lo[3], const float hi[3], TractRect& out) const {
     out.x0 = TractOf(lo[0]);
     out.z0 = TractOf(lo[2]);
     out.x1 = std::min<std::uint8_t>(TractOf(hi[0]), static_cast<std::uint8_t>(width_ - 1));
@@ -114,9 +118,15 @@ void cSC4ControllerGrid::RemoveController(cSC4AutomataController* controller) {
 }
 
 void cSC4ControllerGrid::MoveController(cSC4AutomataController* controller) {
+    float lo[3], hi[3];
+    controller->GetGroundBox(lo, hi);
+    MoveController(controller, lo, hi);
+}
+
+void cSC4ControllerGrid::MoveController(cSC4AutomataController* controller, const float lo[3], const float hi[3]) {
     std::uint8_t* stored = controller->TractRect();
     TractRect fresh;
-    GetGridBounds(controller, fresh);
+    GetGridBounds(lo, hi, fresh);
     TractRect old;
     std::memcpy(&old, stored, 4);
     if (fresh.x0 == old.x0 && fresh.z0 == old.z0 && fresh.x1 == old.x1 && fresh.z1 == old.z1) return;

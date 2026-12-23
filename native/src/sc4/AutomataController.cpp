@@ -300,38 +300,31 @@ bool cSC4AutomataController::HandleRemoveAutomaton(IControllerAutomaton* automat
 }
 
 bool cSC4AutomataController::HandleViewChanged() {
+    float lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0};
+    if (g_host->ViewAvailable() && !CheckFlag(kCtrlFlagAlwaysVisible)) GetGroundBox(lo, hi);
+    UpdateInView(lo, hi);
+    return true;
+}
+
+// Windows 0x00515870: the box (vslot 0x54), then the position (vslot 0x2c); a corner over the city (cSC4City::LocationIsInBounds)
+// takes the terrain's height there, one outside it the automaton's own height. The box's own heights are not used, and the corners'
+// are looked up only when the position is out of view (the original always reads them; reading changes nothing).
+void cSC4AutomataController::UpdateInView(const float* lo, const float* hi) {
     IAutomataControllerHost* host = g_host;
-    if (!host->ViewAvailable()) return true;
+    if (!host->ViewAvailable()) return;
     bool visible = true;
     if (!CheckFlag(kCtrlFlagAlwaysVisible)) {
-        // Windows 0x00515870: the box (vslot 0x54), then the position (vslot 0x2c); a corner over the city
-        // (cSC4City::LocationIsInBounds) takes the terrain's height there, one outside it the automaton's own height.
-        float lo[3], hi[3];
-        GetBoundingBox(lo, hi);
         float p[3] = {0, 0, 0};
         GetPosition(p);
-        lo[1] = host->PointInCity(lo[0], lo[2]) ? host->TerrainHeight(lo[0], lo[2]) : p[1];
-        hi[1] = host->PointInCity(hi[0], hi[2]) ? host->TerrainHeight(hi[0], hi[2]) : p[1];
         visible = host->IsPointInViewFrustum(p);
         if (!visible) {
-            const float c1[3] = {lo[0], lo[1], lo[2]};
-            visible = host->IsPointInViewFrustum(c1);
-        }
-        if (!visible) {
-            const float c2[3] = {hi[0], lo[1], lo[2]};
-            visible = host->IsPointInViewFrustum(c2);
-        }
-        if (!visible) {
-            const float c3[3] = {hi[0], hi[1], hi[2]};
-            visible = host->IsPointInViewFrustum(c3);
-        }
-        if (!visible) {
-            const float c4[3] = {lo[0], hi[1], hi[2]};
-            visible = host->IsPointInViewFrustum(c4);
+            const float loY = host->PointInCity(lo[0], lo[2]) ? host->TerrainHeight(lo[0], lo[2]) : p[1];
+            const float hiY = host->PointInCity(hi[0], hi[2]) ? host->TerrainHeight(hi[0], hi[2]) : p[1];
+            const float corners[4][3] = {{lo[0], loY, lo[2]}, {hi[0], loY, lo[2]}, {hi[0], hiY, hi[2]}, {lo[0], hiY, hi[2]}};
+            for (int i = 0; i < 4 && !visible; ++i) visible = host->IsPointInViewFrustum(corners[i]);
         }
     }
     SetFlag(kCtrlFlagInView, visible);
-    return true;
 }
 
 void cSC4AutomataController::GetPosition(float* xyz) const {
@@ -425,6 +418,12 @@ void cSC4AutomataController::GetOccupantBoundingBox(float* minXyz, float* maxXyz
 }
 
 void cSC4AutomataController::GetBoundingBox(float* minXyz, float* maxXyz) const {
+    GetGroundBox(minXyz, maxXyz);
+    minXyz[1] = g_host->CityTerrainHeight(minXyz[0], minXyz[2]);
+    maxXyz[1] = g_host->CityTerrainHeight(maxXyz[0], maxXyz[2]);
+}
+
+void cSC4AutomataController::GetGroundBox(float* minXyz, float* maxXyz) const {
     IAutomataControllerHost* host = g_host;
     GetOccupantBoundingBox(minXyz, maxXyz);
     const float radius = GetRadius();
@@ -438,8 +437,6 @@ void cSC4AutomataController::GetBoundingBox(float* minXyz, float* maxXyz) const 
     minXyz[2] = clamp(minXyz[2], depth);
     maxXyz[0] = clamp(maxXyz[0], width);
     maxXyz[2] = clamp(maxXyz[2], depth);
-    minXyz[1] = host->CityTerrainHeight(minXyz[0], minXyz[2]);
-    maxXyz[1] = host->CityTerrainHeight(maxXyz[0], maxXyz[2]);
 }
 
 const cIGZString& cSC4AutomataController::GetTemplateName() const { return template_ ? template_->name : name_; }

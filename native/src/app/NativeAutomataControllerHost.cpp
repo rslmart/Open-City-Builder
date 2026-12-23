@@ -63,8 +63,10 @@ struct NativeAutomataControllerHost final : IAutomataControllerHost {
     cIGZUnknown* CityContext() override {
         return static_cast<IControllerScriptSystem*>(CityComponentAs<cSC4AutomataScriptSystem>(CityComponent::AutomataScriptSystem));
     }
+    void BeginWalk() override { walk_ = Walk{true, Terrain(), Lots(), CityWidth(), CityDepth()}; }
+    void EndWalk() override { walk_ = Walk{}; }
     bool GetOccupantLot(cISC4Occupant* occupant, SC4CellRect& rect, std::uint32_t& facing) override {
-        auto* lots = SerializableComponent<cSC4ZoneDeveloper>(CityComponent::ZoneDeveloper, cSC4ZoneDeveloper::kZoneDeveloperClassId);
+        cSC4ZoneDeveloper* lots = walk_.on ? walk_.lots : Lots();
         cSC4Lot* lot = lots && occupant ? lots->GetOccupantLot(occupant) : nullptr;
         if (!lot) return false;
         std::int32_t bounds[4] = {};
@@ -77,11 +79,14 @@ struct NativeAutomataControllerHost final : IAutomataControllerHost {
         return true;
     }
     bool PointInCity(float x, float z) override { return x >= 0.0f && z >= 0.0f && x < CityWidth() && z < CityDepth(); }
-    float TerrainHeight(float x, float z) override { cSTETerrain* t = Terrain(); return t ? t->GetAltitude(x, z) : 0.0f; }
+    float TerrainHeight(float x, float z) override {
+        cSTETerrain* t = walk_.on ? walk_.terrain : Terrain();
+        return t ? t->GetAltitude(x, z) : 0.0f;
+    }
     float CityTerrainHeight(float x, float z) override { return TerrainHeight(x, z); }
     float GroundHeight(float x, float z) override { return TerrainHeight(x, z); }   // the network manager's height: the terrain's here
-    float CityWidth() override { return float(Cells(false)) * 16.0f; }
-    float CityDepth() override { return float(Cells(true)) * 16.0f; }
+    float CityWidth() override { return walk_.on ? walk_.width : float(Cells(false)) * 16.0f; }
+    float CityDepth() override { return walk_.on ? walk_.depth : float(Cells(true)) * 16.0f; }
     IControllerQueue* GetQueue(cISC4Occupant* occupant, bool create) override {
         auto* manager = CityComponentAs<cSC4AutomataControllerManager>(CityComponent::AutomataControllerManager);
         return manager ? manager->GetControllerQInfo(occupant, create) : nullptr;
@@ -114,6 +119,17 @@ struct NativeAutomataControllerHost final : IAutomataControllerHost {
     const cIGZSerializable* AutomatonObject(IControllerAutomaton* link) override {
         return static_cast<const cIGZSerializable*>(cSC4Automaton::OfControllerLink(link));
     }
+
+private:
+    static cSC4ZoneDeveloper* Lots() {
+        return SerializableComponent<cSC4ZoneDeveloper>(CityComponent::ZoneDeveloper, cSC4ZoneDeveloper::kZoneDeveloperClassId);
+    }
+    struct Walk {
+        bool on = false;
+        cSTETerrain* terrain = nullptr;
+        cSC4ZoneDeveloper* lots = nullptr;
+        float width = 0.0f, depth = 0.0f;
+    } walk_;
 };
 
 }  // namespace
