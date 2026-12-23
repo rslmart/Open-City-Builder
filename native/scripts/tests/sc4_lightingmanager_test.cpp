@@ -6,8 +6,11 @@
 // (GetColor / GetColor(dir) / GetModelColor's colour-map quirk / GetVertexColors), the terrain path (the
 // terrain-changed / region-begin / region-updated / region-end messages, the altitude strides per rotation,
 // FindHillShadows, DoLighting and RedisplayTerrain), the shadow getters, CalcShadowTerrainRect on a flat map and
-// Shutdown. GetModelLight is driven with a fake model instance and a fake occupant (flora / automata / network).
+// Shutdown. GetModelLight is driven with a fake model instance and a fake occupant (flora / automata / network). Last, the drawing's
+// copy of the light (sc4/GroundScene.h, render/scene/GroundDrawing.h) over a real terrain: the manager's results to the bit.
 
+#include "render/scene/MoverDrawing.h"
+#include "sc4/GroundScene.h"
 #include "sc4/LightingManager.h"
 
 #include <cmath>
@@ -52,6 +55,7 @@ struct FakeTerrain final : ILightingTerrain {
     int redisplayCalls = 0;
     SC4RectInt lastRedisplayRect{};
     int altitudeCalls = 0;
+    cSTETerrain* real = nullptr;   // answers instead
 
     FakeTerrain(int x, int z, float size) : cellsX(x), cellsZ(z), cellSize(size) {
         heights.assign(static_cast<std::size_t>(cellsX + 1) * static_cast<std::size_t>(cellsZ + 1), 0.0f);
@@ -65,6 +69,7 @@ struct FakeTerrain final : ILightingTerrain {
     void GetAltitudes(const SC4RectInt& rect, float* out, std::ptrdiff_t rowStride,
                       std::ptrdiff_t colStride) override {
         ++altitudeCalls;
+        if (real) return real->GetAltitudes(TerrainRect{rect.left, rect.top, rect.right, rect.bottom}, out, rowStride, colStride);
         for (int z = rect.top; z <= rect.bottom; ++z) {
             float* row = out + (z - rect.top) * rowStride;
             for (int x = rect.left; x <= rect.right; ++x, row += colStride)
@@ -72,10 +77,13 @@ struct FakeTerrain final : ILightingTerrain {
         }
     }
     void TerrainNormal(float x, float z, cS3DVector3& out) override {
-        (void)x;
-        (void)z;
         out = normal;
+        if (!real) return;
+        TerrainVector3 n{};
+        real->GetLerpedNormal(x, z, n);
+        out = {n.x, n.y, n.z};
     }
+    std::uint64_t NormalRevision() const override { return real ? real->NormalRevision() : 0; }
     void DoLighting(const SC4RectInt& rect) override {
         ++lightingCalls;
         lastLightingRect = rect;
@@ -784,6 +792,122 @@ void TestExemplarRelease() {
     host.holder = nullptr;              // already released here
 }
 
+// The drawing's light: 11,200 directions, normals at a place and model boxes, by day, at dusk and at night, tinted, in all four
+// rotations, with and without the colour maps and the hill shadows.
+void TestDrawingLight() {
+    ResetLightingManagerTunables();
+    platform::MarkMainThread();
+    constexpr int kCells = 48;
+    constexpr float kSide = 16.0f * kCells;
+    std::uint32_t seed = 11;
+    const auto random = [&](std::uint32_t n) { seed = seed * 1664525u + 1013904223u; return (seed >> 8) % n; };
+    const auto real = [&](float low, float high) { return low + (high - low) * static_cast<float>(random(1u << 20)) / 1048576.0f; };
+    cSTETerrain terrain;
+    CHECK(terrain.Init(kCells, kCells));
+    const TerrainRect all{0, 0, kCells, kCells};
+    const auto raise = [&](int hills) {
+        for (int i = 0; i < hills; ++i) terrain.SetAltitude(static_cast<std::int32_t>(random((kCells + 1) * (kCells + 1))), real(260.0f, 700.0f));
+        terrain.CalculateNormalsAndAssignCliffTextures(all);
+    };
+    raise(500);
+    int cases = 0, bent = 0;
+    for (const bool maps : {false, true}) {
+        FakeHost host;
+        host.holder = MakeExemplar();
+        cSCPropertyHelp::SetPropertyValue(host.holder, kLightingPropUseEnvironmentMap, true);
+        cSCPropertyHelp::SetPropertyValue(host.holder, kLightingPropSunDirection, 90.0f);
+        cSCPropertyHelp::SetPropertyValue(host.holder, kLightingPropSunPitch, 30.0f);
+        cSCPropertyHelp::SetPropertyValue(host.holder, kLightingPropFloraShadowAmount, 0.3f);
+        cSCPropertyHelp::SetPropertyValue(host.holder, kLightingPropAutomataShadowAmount, 0.8f);
+        if (maps) {
+            host.maps = {new FakeColorMap(32, 32), new FakeColorMap(32, 32)};
+            for (FakeColorMap* map : host.maps)
+                for (std::uint32_t& pixel : map->pixels) pixel = random(1u << 24);
+        }
+        host.terrainMap = host.terrain = new FakeTerrain(kCells, kCells, 16.0f);
+        host.terrain->real = &terrain;
+        cSC4LightingManager manager(&host);
+        CHECK(manager.Init());
+        Send(manager, kLightingMessageTerrainChanged);
+        cGroundScene scene(terrain, {nullptr, nullptr, nullptr, nullptr, nullptr});
+        const scene::GroundDrawing& drawing = scene.drawing;
+        const auto next = [&] {   // the next picture's light; true: something was sent for it
+            scene.Extract({}, {}, &manager);
+            const bool sent = scene.drawing.link.WaitingBytes() != 0;
+            {
+                platform::CityFreePart part(false);   // any read of the city aborts, as in the game
+                scene.drawing.Prepare();
+            }
+            CHECK(drawing.LightRevision() == manager.ModelLightRevision());
+            return sent;
+        };
+        const auto compare = [&](int count) {
+            const auto same = [](const cS3DVector3& a, const cS3DVector3& b) { return std::memcmp(&a, &b, sizeof a) == 0; };
+            cS3DVector3 light;
+            manager.GetGlobalLight(&light);
+            int bad = !same(light, drawing.GlobalLight());
+            FakeModel model;
+            FakeOccupant owner;
+            for (int i = 0; i < count; ++i, ++cases) {
+                cS3DVector3 n{real(-1.0f, 1.0f), real(-0.2f, 1.0f), real(-1.0f, 1.0f)};
+                const float inverse = 1.0f / std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
+                n = {n.x * inverse, n.y * inverse, n.z * inverse};
+                bad += !same(manager.GetColor(n), drawing.LightColor(n));
+                const cS3DVector3 position{real(-40.0f, kSide + 40.0f), real(200.0f, 600.0f), real(-40.0f, kSide + 40.0f)};   // off the map too
+                const cS3DVector3 colour = manager.GetColor(n, position);
+                bad += !same(colour, drawing.LightColorAt(n, position));
+                bent += !same(colour, manager.GetColor(n));
+                const float size = real(1.0f, 90.0f), x = real(-60.0f, kSide), z = real(-60.0f, kSide), y = real(200.0f, 600.0f);
+                model.bounds = {{x, y, z}, {x + size, y + 10.0f, z + real(1.0f, 60.0f)}};
+                const std::uint32_t kind = random(5);
+                owner.type = kind == 1 ? 0x74758926u : kind == 2 ? 0x496e5783u : 5u;
+                host.networkFlag = kind == 3;
+                model.owner = kind ? static_cast<cIGZUnknown*>(static_cast<cISC4Occupant*>(&owner)) : nullptr;
+                CHECK(manager.GetModelLight(&model, &light));
+                bad += !same(light, drawing.ModelLight(model.bounds, manager.ShadowOf(model.owner)));
+            }
+            if (bad) std::fprintf(stderr, "maps %d hills %d: %d of %d differ\n", maps, manager.HillShadowsEnabled(), bad, count);
+            return bad == 0;
+        };
+        for (const int quality : {2, 1}) {   // hill shadows on, off
+            host.properties.SetIntValue(12, quality);
+            Send(manager, kLightingMessageRenderPropertiesChanged);
+            for (int rotation = 0; rotation < 4; ++rotation) {
+                manager.DoZoomAndRotationChange(2, rotation);
+                manager.SetTimeOfDay(rotation == 0 ? 12.0f : rotation == 1 ? 19.5f : rotation == 2 ? 20.5f : 0.0f);
+                if (rotation == 2) manager.SetLightingTint(cS3DVector3{1.0f, 1.0f, 0.0f}, 0.1f);
+                CHECK(next() && compare(700));
+                if (rotation == 2) manager.ResetLightingTint();
+            }
+            // Nothing new: nothing is sent, also when the zoom, the clock or the exemplar's message come by without a new value.
+            next();   // (the tint went after the last one)
+            CHECK(!next());
+            const std::uint64_t light = manager.LightRevision();
+            manager.DoZoomAndRotationChange(4, 3);
+            manager.SetTimeOfDay(0.0f);
+            Send(manager, kLightingMessageRenderPropertiesChanged);
+            CHECK(manager.LightRevision() == light && !next());
+            // After the packet: the drawing's light is known to be the old one until the next.
+            const auto after = [&](auto&& change) {
+                change();
+                CHECK(drawing.LightRevision() != manager.ModelLightRevision());
+                CHECK(next() && compare(10));
+            };
+            after([&] { manager.SetTimeOfDay(5.5f); });
+            after([&] { manager.DoZoomAndRotationChange(4, 1); });
+            after([&] {
+                raise(20);
+                if (quality == 2) manager.DoZoomAndRotationChange(4, 1);   // the heights are read again, as for a terrain message
+            });
+        }
+        CHECK(manager.Shutdown());
+        CHECK(drawing.LightRevision() != manager.ModelLightRevision());
+    }
+    CHECK(cases >= 10000 && bent > 1000);
+    std::printf("drawing light: %d cases of each kind, %d bent by a hill; bytes: packet %zu, light %zu, tile %zu, mover %zu\n", cases, bent,
+                sizeof(scene::GroundPicture), sizeof(scene::LightResource), sizeof(scene::TileResource), sizeof(scene::Mover));
+}
+
 }  // namespace
 
 int main() {
@@ -798,6 +922,7 @@ int main() {
     TestShadowsAndModelLight();
     TestMessagesAndShutdown();
     TestExemplarRelease();
+    TestDrawingLight();
     if (g_failures == 0) {
         std::printf("sc4_lightingmanager ok\n");
         return 0;

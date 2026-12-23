@@ -1,5 +1,5 @@
 // The city's side of the ground's scene (built-in mod "simthread", port; the drawing's side is render/scene/GroundDrawing.h): the
-// overlays of the five managers, the terrain's heights and the hills' shade, sent when they change. Made with the city view while
+// overlays of the five managers, the terrain's heights, the hills' shade and the light, sent when they change. Made with the city view while
 // the mod is on (app/NativeModelMaker.cpp); every call is made with the city lock held.
 //
 // What changed: the overlay managers name the slots (OverlayChanges), the terrain the range of altitudes written, the lighting
@@ -69,7 +69,21 @@ public:
         }
         if (lighting && (everything || lighting->ShadowRevision() != crestsAt_)) {
             SendTiles(crests_, scene::GroundResource::Kind::Crests, 0, vertsZ - 1, [&](int x, int z) { return lighting->CrestAbove(x, z); });
+            if (lighting->HillShadowsEnabled())
+                SendTiles(crestLevels_, scene::GroundResource::Kind::CrestLevels, 0, vertsZ - 1, [&](int x, int z) { return lighting->Crest(x, z); });
             crestsAt_ = lighting->ShadowRevision();
+        }
+        if (lighting && (everything || lighting->LightRevision() != lightAt_)) {
+            SendLight(*lighting);
+            lightAt_ = lighting->LightRevision();
+        }
+        // Only the light without hill shadows (shadow quality off or low) reads the normals.
+        if (lighting && !lighting->HillShadowsEnabled() && (everything || terrain_.NormalRevision() != normalsAt_)) {
+            const std::vector<cSTETerrain::Vertex>& vertices = terrain_.Vertices();
+            for (int axis = 0; axis < 3; ++axis)
+                SendTiles(normals_[axis], static_cast<scene::GroundResource::Kind>(static_cast<int>(scene::GroundResource::Kind::NormalsX) + axis), 0, vertsZ - 1,
+                          [&](int x, int z) { return vertices[static_cast<std::size_t>(z) * static_cast<std::size_t>(vertsX) + static_cast<std::size_t>(x)].normal[axis]; });
+            normalsAt_ = terrain_.NormalRevision();
         }
         for (int index = 0; index < scene::kGroundLayers; ++index) {
             Layer& layer = layers_[index];
@@ -89,6 +103,7 @@ public:
         scene::GroundPicture& picture = drawing.link.PacketBody();
         picture.vertsX = vertsX;
         picture.vertsZ = vertsZ;
+        picture.light = lighting ? lighting->ModelLightRevision() : 0;
         picture.hill = lighting ? lighting->HillShade() : scene::HillShade{};
         picture.shadows.Set(shadowView);
         picture.decals.Set(decalView);
@@ -124,7 +139,7 @@ public:
     scene::GroundDrawing drawing;
 
 private:
-    static constexpr std::size_t kByteLimit = 8u << 20;   // of changes that nobody has read; the first copy of a city is not counted
+    static constexpr std::size_t kByteLimit = 16u << 20;   // of changes that nobody has read; the first copy of a city is not counted
     struct Sent {
         scene::Handle handle;
         const scene::OverlayResource* copy = nullptr;   // what the drawing has or will read; alive until it is replaced or removed
@@ -132,6 +147,10 @@ private:
     struct SentTile {
         scene::Handle handle;
         const scene::TileResource* copy = nullptr;
+    };
+    struct SentLight {
+        scene::Handle handle;
+        const scene::LightResource* copy = nullptr;
     };
     struct Layer {
         cSTEOverlayManager* manager = nullptr;
@@ -156,7 +175,8 @@ private:
         tilesX_ = (vertsX + scene::kTileSide - 1) >> scene::kTileShift;
         tilesZ_ = (vertsZ + scene::kTileSide - 1) >> scene::kTileShift;
         heights_.assign(static_cast<std::size_t>(tilesX_) * static_cast<std::size_t>(tilesZ_), {});
-        crests_ = heights_;
+        crests_ = crestLevels_ = normals_[0] = normals_[1] = normals_[2] = heights_;
+        light_ = {};
         for (Layer& layer : layers_) {
             layer.sent.clear();
             layer.labels.clear();
@@ -180,6 +200,29 @@ private:
                 std::memcpy(copy->values, values, sizeof values);
                 Send(last, copy, sizeof *copy);
             }
+    }
+    void SendLight(const cSC4LightingManager& lighting) {
+        auto* copy = new scene::LightResource;
+        copy->light = lighting.SceneLight();
+        copy->tuning = LightingManagerTunables();
+        const auto same = [&](int i) {
+            const scene::LightMap& live = copy->light.maps[i];
+            const std::vector<std::uint32_t>& kept = pixels_->of[i];
+            return kept.size() == live.count && std::equal(kept.begin(), kept.end(), live.pixels);
+        };
+        std::size_t bytes = sizeof *copy;
+        if (!pixels_ || !same(0) || !same(1)) {
+            auto pixels = std::make_shared<scene::LightResource::Pixels>();
+            for (int i = 0; i < 2; ++i) {
+                const scene::LightMap& live = copy->light.maps[i];
+                pixels->of[i].assign(live.pixels, live.pixels + live.count);
+                bytes += live.count * sizeof(std::uint32_t);
+            }
+            pixels_ = std::move(pixels);
+        }
+        copy->pixels = pixels_;
+        for (int i = 0; i < 2; ++i) copy->light.maps[i].pixels = pixels_->of[i].data();
+        Send(light_, copy, bytes);
     }
     template <class Last, class Copy>
     void Send(Last& last, Copy* copy, std::size_t bytes) {
@@ -237,6 +280,10 @@ private:
     }
     void FreeReturned() {
         drawing.link.FreeReturned([](scene::GroundResource* resource) {
+            if (resource->kind == scene::GroundResource::Kind::Light) {
+                delete static_cast<scene::LightResource*>(resource);
+                return;
+            }
             if (resource->kind != scene::GroundResource::Kind::Overlay) {
                 delete static_cast<scene::TileResource*>(resource);
                 return;
@@ -279,8 +326,10 @@ private:
 
     cSTETerrain& terrain_;
     Layer layers_[scene::kGroundLayers];
-    std::vector<SentTile> heights_, crests_;
-    std::uint64_t heightsAt_ = 0, crestsAt_ = 0, serial_ = 0;
+    std::vector<SentTile> heights_, crests_, crestLevels_, normals_[3];
+    SentLight light_;
+    std::shared_ptr<const scene::LightResource::Pixels> pixels_;   // of the light sent last
+    std::uint64_t heightsAt_ = 0, crestsAt_ = 0, lightAt_ = 0, normalsAt_ = 0, serial_ = 0;
     int vertsX_ = 0, vertsZ_ = 0, tilesX_ = 0, tilesZ_ = 0;
     bool begun_ = false;
 };
