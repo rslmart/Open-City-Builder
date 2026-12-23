@@ -202,6 +202,12 @@ public:
     virtual void GetNormal(float x, float z, float out[3]) const;
     void GetOccupiedCell(std::uint32_t& x, std::uint32_t& z) const;
     virtual void SetTranslucency(bool on, std::uint8_t alpha);
+    // Port: flag 0x4000 with an alpha of the caller's, and one changed message. SetNetworkFlag(0x4000) then SetTranslucency end the
+    // same way with two messages, and the first is for an alpha (0x80) nobody sees.
+    void SetTranslucentFlag(std::uint8_t alpha) {
+        networkFlags_ |= kNetworkFlagTranslucent;
+        SetTranslucency(true, alpha);
+    }
     void MarkLightingUpdateNeeded() { SetNetworkFlag(kNetworkFlagLightingDirty); }
     void UpdateLighting(INetworkOccupantLighting& lighting);   // i386 0x001344b2 (vslot 0x188)
     bool IsLit() const { return HasNetworkFlag(kNetworkFlagLit); }
