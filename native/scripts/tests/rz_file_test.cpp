@@ -215,8 +215,7 @@ int main() {
             const bool copied = cRZFile::Copy(p, cRZString((std::string(dir) + "/short.bin").c_str()), true);
             setrlimit(RLIMIT_FSIZE, &old);
             std::signal(SIGXFSZ, handler);
-            CHECK(!copied);
-            cRZFile::Remove(cRZString((std::string(dir) + "/short.bin").c_str()));
+            CHECK(!copied && !cRZFile::FileExists(cRZString((std::string(dir) + "/short.bin").c_str())));
         }
         CHECK(!cRZFile::Copy(p, cp, false));                       // the destination exists -> fails (Windows 0x0091a2f9)
         cRZString fresh((std::string(dir) + "/c.bin").c_str());

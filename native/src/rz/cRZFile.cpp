@@ -564,6 +564,7 @@ bool cRZFile::Copy(const cIGZString& source, const cIGZString& dest, bool overwr
             if (::write(out, chunk.data(), static_cast<std::size_t>(n)) != n) break;
         }
         if (::close(out) != 0) ok = false;
+        if (!ok) Remove(dest);   // as CopyFileA: no cut-off file is left behind
     }
     ::close(in);
     return ok;

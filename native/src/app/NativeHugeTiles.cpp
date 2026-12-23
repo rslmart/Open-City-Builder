@@ -94,7 +94,7 @@ bool PaintConfigBitmap(const std::string& regionDir, const std::function<std::ve
     }
     const std::string temp = path + ".new";
     std::error_code error;
-    fs::remove(temp, error);   // a leftover, or a link in a downloaded region: never written through
+    if (!fs::remove(temp, error) && error) return false;   // a leftover, or a link in a downloaded region: never written through
     std::ofstream stream(temp, std::ios::binary | std::ios::trunc);
     stream.write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
     stream.close();   // a full disk may show only here
