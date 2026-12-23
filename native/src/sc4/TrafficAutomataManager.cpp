@@ -663,6 +663,8 @@ void cSC4TrafficAutomataManager::PopulateVisibleArea(float deltaMilliseconds) {
         return true;
     };
     if ((layer - 1 < 3) || layer == 7) {
+        for (tTrafficLayerUpdate& update : layerUpdates_)   // the city's clock stands still during the pass
+            if (update.layer != 8) update.clockMultiplier = GetClockMultiplier(static_cast<PopulateLayer>(update.layer));
         for (int z = currentCellZ_; z <= rect[3]; ++z) {
             for (int x = currentCellX_; x <= rect[2]; ++x) {
                 for (TrafficTileInfo* tile = network->GetFirstTileInfoAtCell(x, z); tile; tile = tile->next)
@@ -731,7 +733,8 @@ void TrainTraceReason(PopulateLayer layer, int reason) {
 void cSC4TrafficAutomataManager::PopulateNetworkOccupant(ITrafficNetworkMapOccupant* occupant, TrafficTileInfo* tile,
                                                          PopulateLayer layer, int cellX, int cellZ,
                                                          float clockMultiplier, double densityMultiplier) {
-    // 0x100113eae: the edge-density refresh and the maybe-spawn sweep; MaybeSpawnAutomaton spawns through SpawnOnEdge.
+    // 0x100113eae: the maybe-spawn sweep; MaybeSpawnAutomaton spawns through SpawnOnEdge. The original also ages a density (network
+    // vslot 0xa0) by the automata count (0xb0) for each of the 16 edges; nothing in the port reads a train layer's density.
     if (!occupant || !tile) return;
     ITrafficAutomataManagerHost* host = TrafficHostOrGlobal();
     ITrafficNetworkManagerApi* network = host ? host->TrafficNetworkManager() : nullptr;
@@ -756,15 +759,10 @@ void cSC4TrafficAutomataManager::PopulateNetworkOccupant(ITrafficNetworkMapOccup
         TrainTraceFlush();
     }
     for (std::uint8_t entry = 0; entry < 4; ++entry) {
-        const bool offscreen = IsOffscreenEntryEdge(tile, cellX, cellZ, entry);
         for (std::uint8_t exit = 0; exit < 4; ++exit) {
-            float& density = network->OccupantPathDensity(occupant, static_cast<std::uint32_t>(layer),
-                                                          static_cast<std::uint32_t>(pathType));
-            std::uint16_t& count = network->OccupantPathEdgeCount(
-                occupant, static_cast<std::uint32_t>(layer), static_cast<std::uint32_t>(pathType), entry, exit);
-            density = (static_cast<float>(count) * elapsed + density) / (elapsed + 1.0f);
             if (weights[entry][exit] <= 0.0f) continue;
-            if (occupant->PathConnectionExists(static_cast<std::uint32_t>(pathType), entry, exit) && !offscreen)
+            if (occupant->PathConnectionExists(static_cast<std::uint32_t>(pathType), entry, exit) &&
+                !IsOffscreenEntryEdge(tile, cellX, cellZ, entry))
                 continue;
             double spawn = static_cast<double>(maxAutos);
             const double scaled = static_cast<double>(weights[entry][exit]) * densityMultiplier;
@@ -829,13 +827,14 @@ void cSC4TrafficAutomataManager::PopulateNetworkOccupant(ITrafficNetworkMapOccup
         smoothed = (static_cast<float>(network->OccupantAutomataCount(occupant, pathType)) * w + smoothed) / (w + 1.0f);
         struct LayerWeights { PopulateLayer layer; float weights[4][4]; float sum; };
         std::vector<LayerWeights> layers;
+        layers.reserve(layerUpdates_.size());
         float total = 0.0f;
         for (const tTrafficLayerUpdate& update : layerUpdates_) {
             if (update.layer == 8) continue;
             const auto layer = static_cast<PopulateLayer>(update.layer);
             if (static_cast<std::uint32_t>(GetPathTypeForLayer(layer)) != pathType) continue;
             LayerWeights entry{layer, {}, 0.0f};
-            float multiplier = GetClockMultiplier(layer);
+            float multiplier = update.clockMultiplier;
             if (static_cast<int>(layer) == 2) multiplier *= AutomataTuning().f21a7c;   // i386 sTuningParams +0x178
             GetEdgeDensity(occupant, tile, layer, multiplier, entry.weights);
             for (auto& row : entry.weights)
