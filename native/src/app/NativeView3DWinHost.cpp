@@ -423,7 +423,7 @@ private:
     cSC4BuildingSelectWinProc* proc_;
 };
 
-struct StubView3DWin final : ViewTextHost<IView3DWinHost> {   // FormatDate
+struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   // FormatDate, PopupModalDialogsSafe / Enabled
     void PluginDirectory(cRZString& out) override {   // cISC4App vslot 0xd4
         cSC4App* app = BootApplication();
         if (app) app->GetPluginDirectory(out); else out = cRZString("");
@@ -792,8 +792,6 @@ struct StubView3DWin final : ViewTextHost<IView3DWinHost> {   // FormatDate
         point.z = xyz[2];
         return true;
     }
-    bool PopupModalDialogsSafe() override { return ActiveWinMgr() && ActiveWinMgr()->modalDialogs; }
-    bool PopupModalDialogsEnabled() override { return ActiveWinMgr() && ActiveWinMgr()->modalDialogs; }
     bool KeepSimulatorRunningWhileViewMoves() override { return native::BuiltinModOn("viewmovesim"); }
     bool MayorModeTerraforming() override { return native::BuiltinModOn("mayorterraform"); }
     bool ModernCameraOn() override { return native::BuiltinModOn("moderncamera"); }
@@ -1167,12 +1165,10 @@ public:
 
 // The advisor popups (cSC4AdvisorPopupTracker): an activated advice of high enough priority opens the advisor's modal
 // page while the game pauses, with the advisor's animated head.
-class AdvisorPopupHost final : public sc4::IAdvisorPopupTrackerHost {
+class AdvisorPopupHost final : public PopupDialogsHost<sc4::IAdvisorPopupTrackerHost> {
     static bool Debug() { static const bool on = std::getenv("SC4_POPUPDEBUG") != nullptr; return on; }
 public:
     cIGZMessageServer2* Messages() override { return SL::spMS2; }
-    bool PopupModalDialogsSafe() override { return ActiveWinMgr() && ActiveWinMgr()->modalDialogs; }
-    bool PopupModalDialogsEnabled() override { return ActiveWinMgr() && ActiveWinMgr()->modalDialogs; }
     bool AdvisorPopupsPreferenceEnabled() override {
         cSC4App* app = BootApplication();
         const std::uint8_t* prefs = app ? app->GetPreferences() : nullptr;

@@ -3,8 +3,11 @@
 #pragma once
 #include <cstdint>
 
+#include "app/NativeWinMgr.h"
 #include "gz/RZServices.h"
 #include "gz/cIGZString.h"
+#include "sc4/CommandSystemSupport.h"
+#include "sc4/MissingPluginDataReporter.h"
 
 namespace native {
 
@@ -13,6 +16,17 @@ inline cIGZLanguageUtility* GameLanguageUtility() {
     cIGZLanguageManager* languages = RZ::LM();
     return languages ? languages->GetLanguageUtility(0) : nullptr;
 }
+
+// The view (0x100785f64, 0x100781701, 0x100781732, 0x10078f1a2) and the advisor popups (0x10032f6dc, 0x10032f726) ask the same two
+// functions. A scripted run (modalDialogs false) has nobody to answer a dialog: it is never safe there.
+template <class Host> class PopupDialogsHost : public Host {
+public:
+    bool PopupModalDialogsSafe() override { return DialogsCanRun() && sc4::SC4GetPopupModalDialogsSafe(); }
+    bool PopupModalDialogsEnabled() override { return DialogsCanRun() && sc4::SC4GetPopupModalDialogsEnabled(); }
+
+private:
+    static bool DialogsCanRun() { return ActiveWinMgr() && ActiveWinMgr()->modalDialogs; }
+};
 
 // The toolbar's texts, in the game's language.
 template <class Host> class ViewTextHost : public Host {
