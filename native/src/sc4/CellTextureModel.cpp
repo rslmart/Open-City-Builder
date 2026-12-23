@@ -109,7 +109,7 @@ bool cSC4CellTextureModel::LoadTextures(int zoom) {
         }
         found = binding != nullptr;
     }
-    binding_ = binding;
+    SetBinding(binding);
     texturesLoaded_ = true;
     textureHasAlpha_ = binding_ && binding_->hasAlpha;
     sortValue_ = binding_ && binding_->frames ? binding_->frames[0] : spec_.textureId;
@@ -279,7 +279,10 @@ bool cSC4CellTextureModel::ReadRecord(bool again, std::uint32_t& told, bool draw
     out.hasAlpha = textureHasAlpha_;
     out.texture = binding_ ? FrameOf(*binding_, spec_) : 0;
     out.sortValue = sortValue_;
-    if (!drawnLiveToo) loadedZoom_ = viewRotation_ = scene::GroundCell::kNoView;   // from here on it is drawn elsewhere
+    if (!drawnLiveToo) {   // from here on it is drawn elsewhere
+        loadedZoom_ = viewRotation_ = scene::GroundCell::kNoView;
+        SetBinding(nullptr);
+    }
     told = changes_;
     return true;
 }

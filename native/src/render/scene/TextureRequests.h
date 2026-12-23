@@ -32,8 +32,7 @@ struct Texture {
 class TextureRequests {
 public:
     // ---- the city's side (the caller holds the city lock) ----
-    // A texture came or took another's place (nothing in the game does the second today; the old one may be deleted once the drawing
-    // has acquired the news).
+    // A texture came or took another's place (nothing in the game does the second today).
     void Set(const TextureKey& key, Texture texture) {
         std::lock_guard lock(mutex_);
         news_.emplace_back(key, std::move(texture));
@@ -41,6 +40,12 @@ public:
     std::vector<TextureKey> TakeWanted() {
         std::lock_guard lock(mutex_);
         return std::exchange(wanted_, {});
+    }
+
+    // Both sides (a turn, the main thread): the texture is about to be deleted. Who wants it again asks for it.
+    void Forget(const TextureKey& key) {
+        Exchange(Lock(mutex_));   // no news of it is on the way
+        table_.erase(key);
     }
 
     // ---- the drawing side ----

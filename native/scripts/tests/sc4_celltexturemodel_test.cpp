@@ -187,6 +187,9 @@ void RecordDraws(bool locked, std::uint8_t alpha, std::uint8_t combineMode, bool
             const scene::GroundCell last = std::exchange(cell, now);
             cell.KeepOf(last);
             CHECK(!told.ReadRecord(true, changes, false, now));   // nothing more to tell
+        } else if (step == 2) {   // only the ground changed: the model has no texture any more, so the drawing looks it up again
+            for (sc4::cSC4CellTextureModel* model : {&live, &told}) model->SetupVertices(true, true, nullptr, nullptr);
+            CHECK(told.ReadRecord(true, changes, false, cell) && !cell.keeps && cell.zoom == scene::GroundCell::kNoView);
         }
         if (step == 5) {   // its lot was locked (LotCellLocked): the texture stays that of the zoom it was drawn in, not the one of step 3
             for (sc4::cSC4CellTextureModel* model : {&live, &told}) model->SetupVertices(true, true, nullptr, nullptr);
@@ -195,6 +198,7 @@ void RecordDraws(bool locked, std::uint8_t alpha, std::uint8_t combineMode, bool
             const scene::GroundCell last = std::exchange(cell, now);
             cell.KeepOf(last);
         }
+        CHECK(host.bindings[0].uses + host.bindings[1].uses == (step == 0 ? 0 : 1));   // the live one's: a cell that is drawn elsewhere holds none
         std::uint32_t sort = 0;
         live.GetSortValue(sort);
         CHECK(sort == cell.sortValue);
@@ -223,12 +227,14 @@ void RecordDraws(bool locked, std::uint8_t alpha, std::uint8_t combineMode, bool
                 results[i] = i == 0 ? live.Draw(&context, false) : sc4::cSC4CellTextureModel::DrawRecord(context, cell);
                 context.RecordOn(nullptr);
                 sums[i] = tape.sum;
+                if (pass == 1 && cell.texture != 0) CHECK(scene::TextureUses::Named(cell.texture));   // by the tape
             }
             CHECK(sums[0] == sums[1] && results[0] == results[1]);
             if (pass == 1 && step == 0) first = sums[0];
             if (pass == 1 && step == 1) CHECK(first != 0 && sums[0] != first);
         }
     }
+    CHECK(!scene::TextureUses::Named(cell.texture));
     sc4::SetCellTextureModelHost(nullptr);
     ground.Drop();
     ground.link.FreeReturned([](scene::GroundResource* r) { delete static_cast<scene::LightResource*>(r); });

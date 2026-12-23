@@ -1,6 +1,7 @@
 #include "render/gd/TextureTable.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <utility>
 
@@ -109,7 +110,7 @@ void cTextureTable::Init() {
 
 std::uint32_t cTextureTable::NewTexture() {
     std::uint32_t id;
-    if (!freeList_.empty()) {
+    if (!freeList_.empty() && !checkFreed) {
         id = freeList_.back();
         freeList_.pop_back();
     } else {
@@ -136,7 +137,11 @@ void cTextureTable::FreeTexture(std::uint32_t id, Lock* lock) {
 bool cTextureTable::IsValid(std::uint32_t id) const { return id < entries_.size() && entries_[id].valid; }
 bool cTextureTable::HasTexture(std::uint32_t id) const { return IsValid(id) && entries_[id].hasSurface; }
 // The original compares the format's number (+0x14, stored by CreateTexture), not its alpha bits: DXT1 and ARGB1555 have alpha.
-bool cTextureTable::HasAlpha(std::uint32_t id) const { return IsValid(id) && entries_[id].format > kFmtRGB888; }
+bool cTextureTable::HasAlpha(std::uint32_t id) const {
+    if (checkFreed && id < entries_.size() && !entries_[id].valid && ++freedBinds <= 20)
+        std::fprintf(stderr, "texture check: texture %u is drawn with after it was deleted\n", id);
+    return IsValid(id) && entries_[id].format > kFmtRGB888;
+}
 
 bool cTextureTable::CreateTexture(std::uint32_t id, std::uint32_t hint, std::uint32_t format, std::uint32_t width,
                                   std::uint32_t height, std::uint32_t mipLevels, Lock* lock) {
@@ -349,6 +354,7 @@ void cTextureQueue::Delete(std::uint32_t id, std::uint64_t picture, cTextureTabl
     const std::uint64_t taken = platform::Pictures().taken;
     if (taken == platform::PictureCounts::kNone ? !platform::OwnsCityLock() : picture >= taken) return freeLater_.push_back({id, picture});
     table_.FreeTexture(id, &lock);
+    ++freed_;
 }
 
 std::uint32_t cTextureQueue::RunQueued() {

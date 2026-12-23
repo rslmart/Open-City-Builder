@@ -342,6 +342,18 @@ void TestUnlockedMutationAborts(bool freePartWithLock) {
 }
 
 int main() {
+    {   // the check for freed numbers (on in this build): none is given out again, and a bind of one is told
+        Recorder rec;
+        cTextureTable t(&rec);
+        t.Init();
+        CHECK(cTextureTable::checkFreed && t.NewTexture() == 1 && !t.HasAlpha(1));
+        t.FreeTexture(1);
+        CHECK(t.NewTexture() == 2 && cTextureTable::freedBinds == 0);
+        t.HasAlpha(1);
+        t.HasAlpha(2);
+        CHECK(cTextureTable::freedBinds == 1);
+    }
+    cTextureTable::checkFreed = false;   // from here on the game's own rule
     TestUnlockedMutationAborts(false);
     TestUnlockedMutationAborts(true);
     TestUploadOrder();

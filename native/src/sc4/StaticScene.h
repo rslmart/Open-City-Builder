@@ -171,6 +171,12 @@ public:
         if (things_[thing].keeps) Changed(*things_[thing].element);
     }
 
+    void FreeFinished() {   // in a turn, before its picture: what an Extract would free, however long the next one takes
+        platform::AssertCityOwner("cStaticScene::FreeFinished");
+        drawing.Finish();
+        FreeReturned();
+    }
+
     std::size_t Count() const {
         platform::AssertCityOwner("cStaticScene::Count");
         return things_.size() - free_.size() - left_.size();
@@ -349,6 +355,7 @@ private:
                 cells->cells.reserve(work_.size());   // nearly all of a city that is just loaded
             }
             cells->cells.emplace_back(at, cell);
+            cells->uses.Add(cell.texture);
         };
         work_.swap(changed_);   // a draw may report changes, also of its own model: that one is still marked
         for (const std::uint32_t at : work_) {

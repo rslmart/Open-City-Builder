@@ -13,8 +13,8 @@ namespace native {
 
 // The dynamic view's scene (built-in mod "simthread", sc4/MoverScene.h). The records point into the model resource (index
 // groups, draw lists) and at counted vertex arrays, which a frame change swaps: a copy counts both, so neither a removed model
-// nor the resource manager's collection (it drops what only its cache still counts) frees what a picture draws. The texture
-// bindings the records also point at live as long as the process.
+// nor the resource manager's collection (it drops what only its cache still counts) frees what a picture draws. The model
+// resource also holds the texture bindings that the records point at.
 class MoverModels final : public IMoverModels {
 public:
     const s3d::cS3DMeshAndMaterial* PlainRecords(s3d::cIS3DModelInstance* model) override {

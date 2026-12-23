@@ -292,7 +292,10 @@ public:   // the static view's scene has such records too
     static scene::MoverResource* Take(IMoverModels& models, s3d::cIS3DModelInstance* model, const s3d::cS3DMeshAndMaterial& records) {
         scene::MoverResource* resource = models.Take(model, records);
         resource->textures.clear();
-        for (unsigned i = 0; i < resource->materials.size(); ++i) resource->textures.push_back(Textures(records, i));
+        for (unsigned i = 0; i < resource->materials.size(); ++i) {
+            const scene::MaterialTextures& textures = resource->textures.emplace_back(Textures(records, i));
+            for (const std::uint32_t id : textures.id) resource->uses.Add(id);
+        }
         return resource;
     }
 

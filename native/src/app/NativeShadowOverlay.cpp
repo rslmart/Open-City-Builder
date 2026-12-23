@@ -37,10 +37,11 @@ cSTETerrain* g_terrain = nullptr;
 cSTEOverlayManager* g_manager = nullptr;
 [[maybe_unused]] cSC43DRender* g_render = nullptr;
 
-// The model material's texture binding (frame ids) as the overlay manager holds it.
+// The model material's texture binding (frame ids) as the overlay manager holds it: a shadow may outlive its model.
 class Texture final : public IOverlayTexture {
 public:
-    explicit Texture(const CellTextureBinding* binding) : binding_(binding) {}
+    explicit Texture(const CellTextureBinding* binding) : binding_(binding) { HoldModelTexture(reinterpret_cast<std::uint64_t>(binding_), 1); }
+    ~Texture() { HoldModelTexture(reinterpret_cast<std::uint64_t>(binding_), -1); }
     void AddRef() override { ++refs_; }
     void Release() override { if (--refs_ == 0) delete this; }
     int GlTextureId() const override { return binding_ && binding_->frameCount ? static_cast<int>(binding_->frames[0]) : 0; }

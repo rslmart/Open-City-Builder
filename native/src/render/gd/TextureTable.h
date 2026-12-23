@@ -12,6 +12,7 @@
 //  * Sampler parameters (types 0..3: mag, min, wrap S, wrap T) default to (0, 0, 3, 3).
 #pragma once
 #include <cstdint>
+#include <cstdlib>
 #include <mutex>
 #include <vector>
 
@@ -59,6 +60,15 @@ public:
     bool SetTextureParam(std::uint32_t id, std::uint32_t type, std::uint32_t value);   // @ 0x10060be44
     bool GetTextureParams(std::uint32_t id, TextureParams& out) const;  // @ 0x10060bedc
     std::uint32_t Size() const { return static_cast<std::uint32_t>(entries_.size()); }
+    // The check that nothing draws with a freed handle (thread-check builds, SC4_SCENECHECK=1): a freed one is not given out again, and
+    // drivers that ask for its alpha, as they do at each bind, are reported.
+    static inline bool checkFreed =
+#if defined(OCB_THREADCHECK)
+        true;
+#else
+        std::getenv("SC4_SCENECHECK") != nullptr;
+#endif
+    static inline unsigned freedBinds = 0;
     std::uint32_t FormatOf(std::uint32_t id) const { return id < entries_.size() ? entries_[id].format : 0; }
     // the size of a level of a created texture (0 x 0 when there is none)
     void LevelSize(std::uint32_t id, std::uint32_t level, std::uint32_t& width, std::uint32_t& height) const;
@@ -104,6 +114,7 @@ public:
     bool HasAlpha(std::uint32_t id) const;
     bool SetParam(std::uint32_t id, std::uint32_t param, std::uint32_t value);
     bool Empty() const;   // nothing waits for the next run
+    std::uint64_t Freed() const { return freed_; }   // main thread: the textures that are gone, so far
 
 private:
     struct Command {
@@ -123,6 +134,7 @@ private:
     std::vector<Command> running_;   // the run under way (main thread only); empty between runs, keeps its storage
     struct Waiting { std::uint32_t id; std::uint64_t picture; };
     std::vector<Waiting> freeLater_;   // main thread only: deletes that a run after this one makes (Delete)
+    std::uint64_t freed_ = 0;          // main thread only
 };
 
 // Decodes `pixels` (a source format of nSGLDX7::eSupportedSourceFormat) into BGRA8 at the precision of `internalFormat`

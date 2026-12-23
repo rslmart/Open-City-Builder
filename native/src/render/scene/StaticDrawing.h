@@ -12,6 +12,7 @@
 #include "render/scene/MoverDrawing.h"
 #include "render/scene/PagedTable.h"
 #include "render/scene/SceneLink.h"
+#include "render/scene/TextureUses.h"
 #include "s3d/S3DMath.h"
 
 namespace scene {
@@ -59,7 +60,7 @@ struct StaticCalls : StaticResource {
     std::uint64_t state = 0;                  // the city's: what they were written down with
 };
 // A ground texture (sc4::cSC4CellTextureModel). Its draw brings the last part up to date, as the original's does, so the drawing's copy
-// goes its own way; the ids are those of the lot textures, which are never deleted.
+// goes its own way; the ids are those of the lot textures, which go once no cell of this zoom has them (KeepZoom).
 struct GroundCell {
     static constexpr std::uint8_t kNoView = 0xfe;   // no zoom or rotation: the next draw looks the texture up and lights the corners
     std::uint32_t specification[4] = {};            // sc4::LotBaseTextureSpecification
@@ -95,6 +96,7 @@ struct GroundCell {
 struct StaticCells : StaticResource {   // read once: it is taken out again by the same packet
     StaticCells() : StaticResource(Kind::Cells, 0) {}
     std::vector<std::pair<std::uint32_t, GroundCell>> cells;   // by thing
+    TextureUses uses;
 };
 // What a step's picture is to draw anew of the static view, its packet's changes being there: read once, as StaticCells.
 struct StaticRedraw {
@@ -155,6 +157,20 @@ public:
     std::size_t TableBytes() const {
         return pages_.capacity() * sizeof pages_[0] + quadrants_.capacity() * sizeof quadrants_[0] + models_.capacity() * sizeof models_[0] +
                calls_.capacity() * sizeof calls_[0] + cells_.Bytes();
+    }
+    // named(texture) for each ground texture drawn at this zoom. The others forget theirs: their next draw looks it up anyway.
+    template <class Fn>
+    void KeepZoom(int zoom, Fn&& named) {
+        for (std::size_t at = 0; at < cells_.size(); ++at) {
+            GroundCell& cell = cells_[at];
+            if (cell.texture == 0) continue;
+            if (static_cast<int>(cell.zoom) == zoom) {
+                named(cell.texture);
+            } else {
+                cell.zoom = GroundCell::kNoView;
+                cell.texture = 0;
+            }
+        }
     }
     // Nothing is kept: everything goes to the return list (the caller holds the city).
     void Drop() {
