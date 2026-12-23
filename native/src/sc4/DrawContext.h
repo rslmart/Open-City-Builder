@@ -58,6 +58,7 @@
 #include "gz/StreamOps.h"
 #include "render/gd/IGZGDriver.h"
 #include "render/gd/VideoModes.h"
+#include "render/scene/DrawTape.h"
 #include "render/scene/ModelDraw.h"
 #include "sc4/PackedRenderState.h"
 #include "sc4/RenderProperties.h"
@@ -258,8 +259,21 @@ public:
     bool ShowsBoundingBoxes() const;   // the debug view: every model draws its boxes instead
     void SubmitModel(const scene::PreparedModel& prepared, const cS3DTransform& transform, s3d::cIS3DModelInstance* instance,
                      const s3d::MeshRecord* meshes, const s3d::MaterialRecord* materials, int count,
-                     const s3d::SC4DrawAttributes& attributes, bool highlight);
+                     const s3d::SC4DrawAttributes& attributes, bool highlight, const scene::ModelLight* light = nullptr,
+                     const scene::MaterialTextures* textures = nullptr);   // null: asked for here
+    void SubmitSprite(const scene::Sprite& sprite);   // s3d::cS3DModelInstanceAnimatedSprite::Draw after its refresh
+    scene::ModelLight LightOf(s3d::cIS3DModelInstance* instance) const;
+    void SetModelShade(const scene::ModelLight& light, const cS3DVector3& shade);
     void DrawBoundingBox(const cS3DBoundingBox& box, const cS3DVector4& color);   // @ 0x100774e5c
+
+    // ---- port: recording (render/scene/DrawTape.h) --------------------------------------------------
+    // With a tape every call above that changes a state or draws is written down instead of made; Play makes them on another
+    // context, which needs no city then. Its camera is the tape's own copy afterwards (AdoptCamera). null ends the recording.
+    using Tape = scene::DrawTape<SC4DrawContext>;
+    void RecordOn(Tape* tape);
+    void AdoptCamera(s3d::cS3DCamera* camera) { camera_ = camera; }   // the pointer only
+    // This vertex memory stays as it is until the picture is drawn: it is not copied.
+    void LendVertices(const void* begin, std::size_t bytes);
 
     // ---- port wiring / inspection -----------------------------------------------------------------
     // The original sets these fields directly from cSC43DRender::Init (0x100760354..0x1007603f0).
@@ -311,6 +325,20 @@ public:
 private:
     bool DeviceSecondStage() const;       // cSC4RenderProperties::kUseSecondStage (bools[11], +0x2f8)
     float ViewportUnitsPerWorld() const;  // +0x28 -> SC4ViewUtilities +0x15c
+    const cS3DTransform& ViewForModel() const;
+    void ApplyLighting(bool enable, const cS3DVector3& ambient);
+    void ApplyMaterial(const s3d::cS3DMaterial& material, const s3d::SC4DrawAttributes& attributes, bool highlight,
+                       const scene::MaterialTextures& textures);
+    void ApplyHighlight(const s3d::cS3DMaterial& material, const s3d::SC4DrawAttributes& attributes, const scene::MaterialTextures& textures);
+    struct Kept;
+    struct TapeMesh;
+    Kept Keep(const void* memory, std::size_t bytes);
+    Kept KeepVertices(std::uint32_t first, std::uint32_t count);
+    TapeMesh KeepMesh(const SC4Mesh& mesh);
+    void RecordCamera();
+    void RecordIndexed(int primitive, int count, const std::uint16_t* indices);
+    void RecordModel(const cS3DTransform& transform, s3d::cIS3DModelInstance* instance, const s3d::MeshRecord* meshes,
+                     const s3d::MaterialRecord* materials, int count, const s3d::SC4DrawAttributes& attributes, bool highlight);
     void UpdateViewTransformFromCamera(); // copy cS3DCamera::ViewXform into viewTransform_ (+0x1e4)
 
     bool initialized_ = false;             // +0x00
@@ -332,7 +360,7 @@ private:
     s3d::cS3DCamera* camera_ = nullptr;    // +0x58
     sc4::cSC4CameraControl* cameraControl_ = nullptr;   // +0x60 (unused here)
     IS4LightingManager* lightingManager_ = nullptr;     // +0x68
-    [[maybe_unused]] void* reserved70_ = nullptr;           // +0x70
+    Tape* tape_ = nullptr;                 // +0x70 (cleared by the original and unused; port: set while this context records)
     [[maybe_unused]] void* reserved78_ = nullptr;           // +0x78
     [[maybe_unused]] std::int32_t pass_ = 0;                // +0x80 (terrain 0 / water 1)
     [[maybe_unused]] std::int32_t reserved84_ = 0;          // +0x84

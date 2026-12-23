@@ -1,11 +1,13 @@
 // The part of a plain model's draw that needs neither the driver nor the city (port): from the view and the model's own values
 // to the matrix the driver loads. SC4DrawContext::RenderModelInstance does it right before it draws; with the built-in mod
-// "simthread" it is done ahead, without the city lock, from copies (render/scene/MoverScene.h).
+// "simthread" it is done ahead, without the city lock, from copies (render/scene/MoverDrawing.h).
 #pragma once
 
+#include <cstdint>
 #include <cstring>
 
 #include "gz/StreamOps.h"
+#include "s3d/MeshAndMaterial.h"
 #include "s3d/S3DMath.h"
 
 namespace scene {
@@ -21,6 +23,26 @@ struct PreparedModel {
     bool drawn = false;           // false: too small on the screen
     cS3DTransform transform;      // model to camera
     float matrix[16] = {};        // the same as the driver takes it
+};
+
+// A model's light as the city worked it out (cSC4LightingManager::GetModelLight); own false: the picture's global light.
+struct ModelLight {
+    bool own = false;
+    cS3DVector3 color{0.0f, 0.0f, 0.0f};
+};
+// The textures of a material's two layers, read through its bindings.
+struct MaterialTextures {
+    std::uint32_t id[2] = {0, 0};
+};
+
+// s3d::cS3DModelInstanceAnimatedSprite, refreshed for a view.
+struct Sprite {
+    struct Vertex { float x, y, z; std::uint32_t color; float u, v; };
+    Vertex vertices[4];
+    std::uint32_t texture = 0;
+    std::uint32_t stateValue = 0, stateMask = 0;   // cSC4PackedRenderState
+    s3d::SC4DrawAttributes attributes;
+    ModelLight light;
 };
 
 // The change counter is no part of the value.

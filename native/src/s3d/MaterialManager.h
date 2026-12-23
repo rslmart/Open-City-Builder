@@ -8,6 +8,7 @@
 #include <cstdint>
 
 #include "gz/cGZPersistResourceManager.h"
+#include "render/scene/ModelDraw.h"
 #include "rz/cRZSystemService.h"
 #include "s3d/FSH.h"
 
@@ -52,6 +53,21 @@ struct cS3DMaterial {
     S3DMaterialLayer layers[2];           // +0x10
     cS3DMaterial() = default;             // 0x1000d979e
 };
+
+// The texture ids behind a material's layers (port: apart from the draw, so that they can be read ahead). +8 of a layer points at the
+// texture binding, whose first word points at the texture record that starts with the texture id (**(+0x18), as
+// cS3DModelInstance::GetSortValue reads it; the original checks neither pointer). They are read where the draw uses them: the
+// highlight's first layer always, the others with the material's flag 0x20.
+inline scene::MaterialTextures BoundTextures(const cS3DMaterial& material, bool highlight) {
+    scene::MaterialTextures out;
+    const int count = highlight ? (material.layerCount != 0 ? 1 : 0) : (material.flags & 0x20u) == 0 ? 0 : material.layerCount > 2 ? 2 : material.layerCount;
+    for (int i = 0; i < count; ++i) {
+        const auto* binding = reinterpret_cast<const void* const*>(material.layers[i].texture);
+        const auto* record = binding ? *binding : nullptr;
+        out.id[i] = record ? *static_cast<const std::uint32_t*>(record) : 0;
+    }
+    return out;
+}
 
 class cS3DMaterialManager : public cRZSystemService {
 public:

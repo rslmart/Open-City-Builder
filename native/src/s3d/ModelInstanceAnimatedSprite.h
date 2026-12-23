@@ -30,6 +30,7 @@
 #include "s3d/AnimatedInstance.h"
 #include "s3d/Camera.h"
 #include "s3d/ModelInstance.h"
+#include "render/scene/ModelDraw.h"
 #include "sc4/MiscTypes.h"
 #include "sc4/PackedRenderState.h"
 
@@ -192,6 +193,9 @@ public:
     void GetWorldBounds(cS3DBoundingBox& out) override;                          // 0x1001a675a
     void UpdateView(SC4DrawContext* context);                                    // 0x1001a67f8
     int Draw(SC4DrawContext* context, bool flag) override;                       // 0x1001a6ba0
+    // Port (built-in mod "simthread", sc4/MoverScene.h): what Draw would submit now, light aside; false: nothing at this zoom. With
+    // `keep` the sprite is refreshed for the view as Draw does it, else it is left as it was.
+    bool Look(SC4DrawContext* context, bool keep, scene::Sprite& out);
     bool Pick(cSC4PickContext* context) override;                                // 0x1001a6e24
     void GetBounds(cS3DBoundingBox& out) override;                               // 0x1001a701c
     void GetTransform(cS3DTransform& out) override;                              // 0x1001a7058
@@ -216,6 +220,7 @@ public:
 
 private:
     SC4DrawAttributes Attributes() const { return GetDrawAttributes(); }
+    void Refresh(SC4DrawContext* context);   // Draw's first part
 
     FramesetInfo* framesets_ = nullptr;                      // +0x40
     cS3DTransform transform_;                                // +0x48
