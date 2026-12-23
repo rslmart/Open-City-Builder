@@ -74,6 +74,44 @@ struct NorthWestHost : IPathFinderHost {
     }
     cISCPropertyHolder* NeighborPool(int, int x, int z) override { return x == 0 && z == -1 ? reinterpret_cast<cISCPropertyHolder*>(this) : nullptr; }
 };
+// The heap as it was before the scores moved into its slots: every comparison reads the nodes.
+struct OldHeap {
+    std::vector<TripNode*> heap{nullptr};
+    void SiftUp(std::uint32_t index, TripNode* node) {
+        for (std::uint32_t parent; (parent = index >> 1) != 0; index = parent) {
+            TripNode* above = heap[parent];
+            if (above->score <= node->score) break;
+            heap[index] = above;
+            above->heapIndex = index;
+        }
+        heap[index] = node;
+        node->heapIndex = index;
+    }
+    void Push(TripNode* node) { heap.push_back(nullptr); SiftUp(std::uint32_t(heap.size()) - 1, node); }
+    void UpdateNode(TripNode* node) { SiftUp(node->heapIndex, node); }
+    TripNode* Pop() {
+        TripNode* top = heap[1];
+        heap[1] = heap.back();
+        heap.pop_back();
+        const std::uint32_t n = std::uint32_t(heap.size()) - 1;
+        if (n == 0) return top;
+        heap[1]->heapIndex = 1;
+        for (std::uint32_t i = 1; i < n;) {
+            const std::uint32_t left = i * 2, right = left | 1;
+            if (n < left) return top;
+            TripNode* current = heap[i];
+            std::uint32_t best = current->score <= heap[left]->score ? i : left;
+            if (right <= n && heap[right]->score < heap[best]->score) best = right;
+            if (best == i) return top;
+            heap[i] = heap[best];
+            heap[i]->heapIndex = i;
+            heap[best] = current;
+            current->heapIndex = best;
+            i = best;
+        }
+        return top;
+    }
+};
 native::NamSettings g_nam;
 const native::NamSettings* NamTest() { return &g_nam; }
 }  // namespace
@@ -142,6 +180,63 @@ int main() {
         single.score = 1.0f;
         q.Push(&single);
         CHECK(q.Pop() == &single && q.Empty());
+    }
+    // --- the heap against the old one: the same searches pop the same nodes in the same order. Few distinct scores (ties), start
+    // nodes queued twice and rescored in between, scores lowered while queued, closed nodes queued again, and now and then every
+    // node rescored up or down (a continued search).
+    {
+        std::uint32_t seed = 12345;
+        auto rnd = [&](std::uint32_t n) { seed = seed * 1664525u + 1013904223u; return (seed >> 8) % n; };
+        int pops = 0, wrong = 0, wrongSlot = 0;
+        for (int round = 0; round < 400; ++round) {
+            const std::uint32_t starts = 1 + rnd(12), count = starts + 1 + rnd(400), scores = 1 + rnd(40);
+            std::vector<TripNode> a(count), b(count);
+            OldHeap old;
+            TripNodePriorityQueue q;
+            auto score = [&](std::uint32_t i, float v) { a[i].score = b[i].score = v; };
+            for (std::uint32_t k = 0; k < starts * 2; ++k) {
+                const std::uint32_t i = rnd(starts);
+                score(i, float(rnd(scores)));
+                a[i].inQueue = b[i].inQueue = 1;
+                old.Push(&a[i]);
+                q.PushLive(&b[i]);
+            }
+            q.SyncScores();
+            for (int step = 0; step < 1500 && !q.Empty(); ++step) {
+                const std::uint32_t what = rnd(300);
+                if (what == 0) {
+                    for (std::uint32_t i = 0; i < count; ++i) {
+                        score(i, float(rnd(scores)));
+                        if (!a[i].inQueue) continue;
+                        old.UpdateNode(&a[i]);
+                        q.UpdateNodeLive(&b[i]);
+                    }
+                    q.SyncScores();
+                } else if (what < 180) {
+                    const std::uint32_t i = starts + rnd(count - starts);
+                    if (a[i].inQueue) {
+                        score(i, a[i].score - float(rnd(3)));
+                        old.UpdateNode(&a[i]);
+                        q.UpdateNode(&b[i]);
+                    } else {
+                        score(i, float(rnd(scores)));
+                        a[i].inQueue = b[i].inQueue = 1;
+                        old.Push(&a[i]);
+                        q.Push(&b[i]);
+                    }
+                } else {
+                    TripNode *x = old.Pop(), *y = q.Pop();
+                    x->inQueue = y->inQueue = 0;
+                    ++pops;
+                    if (x - a.data() != y - b.data()) ++wrong;
+                }
+                if (old.heap.size() - 1 != q.Size()) ++wrong;
+            }
+            for (std::uint32_t i = 0; i < count; ++i) wrongSlot += a[i].heapIndex != b[i].heapIndex;
+            while (!q.Empty()) wrong += old.Pop() - a.data() != q.Pop() - b.data();
+            CHECK(old.heap.size() == 1);
+        }
+        CHECK(pops > 50000 && wrong == 0 && wrongSlot == 0);
     }
     // --- finder basics ---
     Host host;

@@ -92,17 +92,27 @@ private:
 };
 
 // 0x1000d4d44 / 0x1000d25bc / 0x1000d375c / 0x1000d3c72: 1-based binary min-heap on TripNode::score (ties keep the older node
-// above), nodes remember their heap slot.
+// above), nodes remember their heap slot. Port: each slot holds a copy of its node's score, so the comparisons stay inside the array.
+// The original compares the nodes' own scores, which differs only when a score changes behind a slot's back: start nodes can be
+// queued twice and rescored (CreateStartNodes), and RecalculateNodeScores rescores a queue piecemeal. Those two use the Live calls,
+// which compare the nodes' own scores, and end with SyncScores.
 class TripNodePriorityQueue {
 public:
     TripNodePriorityQueue();
     void Push(TripNode* node);
     TripNode* Pop();               // the lowest score; the queue must not be empty
     void UpdateNode(TripNode* node);   // only sifts up (scores only ever decrease)
+    void PushLive(TripNode* node);
+    void UpdateNodeLive(TripNode* node);
+    void SyncScores();                 // after Live calls, before any other
+    void Clear() { count_ = 0; }
     std::uint32_t Size() const { return count_; }
     bool Empty() const { return count_ == 0; }
 private:
-    std::vector<TripNode*> heap_;
+    struct Slot { float score = 0.0f; TripNode* node = nullptr; };
+    template <bool Live> void SiftUp(std::uint32_t index, TripNode* node);
+    std::uint32_t Grow();              // one more slot in use; its index
+    std::vector<Slot> heap_;
     std::uint32_t count_ = 0;      // +0x18
     std::uint32_t capacity_ = 0;   // +0x1c
 };
