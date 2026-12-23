@@ -65,6 +65,7 @@ private:
     };
     // Grows, and keeps its size from picture to picture; but what one far larger picture needed (a save's region thumbnail records the
     // whole city's shadows) goes back once a picture used less than an eighth of it.
+    // Known limit: a large picture every few pictures frees and grows it each time, and a packet that is not filled again keeps it.
     struct Buffer {
         static constexpr std::size_t kAlwaysKept = (4u << 20) / sizeof(Block);
         std::vector<Block> blocks;

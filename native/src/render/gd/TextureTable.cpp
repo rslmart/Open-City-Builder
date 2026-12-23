@@ -159,7 +159,9 @@ bool cTextureTable::LoadTextureLevel(std::uint32_t id, std::uint32_t level, std:
                                      std::uint32_t height, std::uint32_t gdFormat, std::uint32_t gdType,
                                      std::uint32_t rowLengthPixels, const void* pixels, Lock* lock) {
     if (!HasTexture(id)) return false;
-    const Entry e = entries_[id];   // a copy: a handle taken meanwhile may move the entries
+    const bool shared = lock && lock->owns_lock();
+    const Entry copy = shared ? entries_[id] : Entry{};   // a handle taken while the lock is let go may move the entries
+    const Entry& e = shared ? copy : entries_[id];
     const Unlocked unlocked(lock);
     if (level != 0 && e.mipLevels <= level) return false;
     std::uint32_t src;
@@ -338,6 +340,7 @@ std::uint32_t cTextureQueue::Run() {
 }
 
 std::uint32_t cTextureQueue::RunQueued() {
+    if (!running_.empty()) return 0;   // called from inside a run (by the backend): the rest is that run's, or the next one's
     std::uint32_t failed = 0;
     auto lock = Lock();
     running_.swap(queue_);

@@ -9,6 +9,7 @@
 #include <future>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <sys/wait.h>
@@ -130,6 +131,23 @@ void TestCallsDuringRun(Recorder& rec, cTextureQueue& queue) {
     queue.CreateTexture(taken[0], 0, kFmtARGB8888, 0, 1, 1, true);
     load(taken[0], 1, true);
     CHECK(queue.Run() == 2 && queue.Empty());   // failures are counted
+    // a run or an operation at once from inside a run leaves the outer run alone: each of its operations runs once, in order
+    rec.events.clear();
+    load(taken[1], 1, true);   // (no surface: fails)
+    queue.CreateTexture(taken[1], 0, kFmtARGB8888, 1, 1, 1, true);
+    load(taken[1], 2, true);
+    load(taken[1], 3, true);
+    bool nested = false;
+    rec.working = [&] {   // once, inside the create
+        if (std::exchange(nested, true)) return;
+        load(0, 4, true);
+        CHECK(queue.Run() == 0 && load(0, 5, false) && !queue.Empty());
+    };
+    CHECK(queue.Run() == 1);
+    rec.working = nullptr;
+    CHECK(queue.Run() == 0 && queue.Empty());
+    const std::string ts = std::to_string(taken[1]);
+    CHECK((rec.events == std::vector<std::string>{"create " + ts, "load 0 5", "load " + ts + " 2", "load " + ts + " 3", "load 0 4"}));
 }
 
 // The order test: the worker's queued create X / load X with A / delete Y reach the backend when the main thread takes the lock
