@@ -93,13 +93,15 @@ bool PaintConfigBitmap(const std::string& regionDir, const std::function<std::ve
         }
     }
     const std::string temp = path + ".new";
-    {
-        std::ofstream stream(temp, std::ios::binary | std::ios::trunc);
-        if (!stream.write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()))) return false;
-    }
     std::error_code error;
-    fs::rename(temp, path, error);
-    return !error;
+    if (!fs::remove(temp, error) && error) return false;   // a leftover, or a link in a downloaded region: never written through
+    std::ofstream stream(temp, std::ios::binary | std::ios::trunc);
+    stream.write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
+    stream.close();   // a full disk may show only here
+    if (stream) fs::rename(temp, path, error);
+    if (stream && !error) return true;
+    fs::remove(temp, error);
+    return false;
 }
 
 // A name in `directory` that no file has yet: `name`, then "stem (2).ext", "stem (3).ext" ...
@@ -110,16 +112,25 @@ fs::path FreeName(const fs::path& directory, const fs::path& name) {
     return candidate;
 }
 
+// The tile's folder may come with a downloaded region: one that is a link to another place is not read, emptied or removed.
+bool LinkedElsewhere(const fs::path& dir) {
+    std::error_code error;
+    return fs::is_symlink(fs::symlink_status(dir, error)) || fs::is_symlink(fs::symlink_status(dir.parent_path(), error));
+}
+
 }  // namespace
 
 bool ReadHugeTileParts(const std::string& regionDir, int x, int z, HugeTileParts& out) {
     const fs::path dir = CombinedDir(regionDir, x, z);
+    if (LinkedElsewhere(dir)) return false;
     std::ifstream stream(dir / kPartsFile);
     if (!stream) return false;
     out = HugeTileParts{};
     bool any = false;
+    std::error_code error;
     std::string line;
     while (std::getline(stream, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();   // a list written on Windows
         std::istringstream fields(line);
         int index = -1;
         std::string name;
@@ -127,7 +138,8 @@ bool ReadHugeTileParts(const std::string& regionDir, int x, int z, HugeTileParts
         std::getline(fields >> std::ws, name);
         if (name.empty() || name == "-") continue;
         const fs::path save = dir / name;
-        if (!fs::exists(save)) continue;
+        // files of this folder only: the list may come with a downloaded region, and Split moves what it names
+        if (save.filename() != fs::path(name) || !fs::is_regular_file(fs::symlink_status(save, error))) continue;
         out.saves[static_cast<std::size_t>(index)] = save.string();
         any = true;
     }
@@ -148,7 +160,8 @@ bool CombineHugeTile(const std::string& regionDir, int x, int z, const HugeTileP
     auto undo = [&] {
         for (auto it = moved.rbegin(); it != moved.rend(); ++it) fs::rename(it->second, it->first, error);
         list.close();
-        fs::remove_all(dir, error);
+        fs::remove(dir / kPartsFile, error);
+        fs::remove(dir, error);   // only when empty: a save that could not move back stays with it
     };
     for (std::size_t i = 0; i < parts.saves.size(); ++i) {
         const std::string& save = parts.saves[i];
@@ -174,21 +187,26 @@ bool CombineHugeTile(const std::string& regionDir, int x, int z, const HugeTileP
     return true;
 }
 
-bool SplitHugeTile(const std::string& regionDir, int x, int z) {
+bool SplitHugeTile(const std::string& regionDir, int x, int z, const std::string& citySave) {
     std::vector<Square> squares;
     for (int i = 0; i < 4; ++i) squares.push_back({x + (i & 1) * 4, z + (i >> 1) * 4, 4, 0x00, 0x00, 0xff});
     if (!PaintConfigBitmap(regionDir, [&](int, int) { return squares; })) return false;
     const fs::path dir = CombinedDir(regionDir, x, z);
     std::error_code error;
+    if (!citySave.empty() && !fs::remove(citySave, error)) std::fprintf(stderr, "huge tiles: could not delete %s\n", citySave.c_str());
+    if (LinkedElsewhere(dir)) return true;
     HugeTileParts parts;
+    bool allBack = true;
     if (ReadHugeTileParts(regionDir, x, z, parts))
         for (const std::string& save : parts.saves) {
             if (save.empty()) continue;
             fs::rename(save, FreeName(regionDir, fs::path(save).filename()), error);
-            if (error && Debug()) std::fprintf(stderr, "huge tiles: could not move %s back\n", save.c_str());
+            if (!error) continue;
+            allBack = false;
+            std::fprintf(stderr, "huge tiles: could not move %s back\n", save.c_str());
         }
-    fs::remove(dir / kPartsFile, error);
-    fs::remove(dir, error);   // only when empty: a save that could not move back stays with it
+    if (allBack) fs::remove(dir / kPartsFile, error);
+    fs::remove(dir, error);   // only when empty: a save that could not move back stays with it and its list
     fs::remove(dir.parent_path(), error);   // the Combined Tiles folder too, when no other tile is combined
     if (Debug()) std::fprintf(stderr, "huge tiles: split %d,%d\n", x, z);
     return true;

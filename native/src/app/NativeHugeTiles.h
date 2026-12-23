@@ -26,8 +26,9 @@ bool ReadHugeTileParts(const std::string& regionDir, int x, int z, HugeTileParts
 bool CombineHugeTile(const std::string& regionDir, int x, int z, const HugeTileParts& parts);
 
 // Paints the four 4x4 squares of the 512x512 tile at (x, z) blue and moves its parts' saves back into the region directory
-// (a name already taken gets " (2)", " (3)" ...). The 512 city's own save must be gone first; the region shut down around it.
-bool SplitHugeTile(const std::string& regionDir, int x, int z);
+// (a name already taken gets " (2)", " (3)" ...). The 512 city's own save (`citySave`, empty = none) is deleted only once the
+// bitmap is written. The region must be shut down around it. False (and nothing changed) when the bitmap cannot be written.
+bool SplitHugeTile(const std::string& regionDir, int x, int z, const std::string& citySave);
 
 // A new region whose every tile is 512x512 (the new-region dialog's "512x512 tiles" box): config.bmp cleared and covered with
 // 8x8 yellow squares (a bitmap side that is not a multiple of 8 leaves its last rows / columns empty).

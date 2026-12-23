@@ -279,6 +279,7 @@ declare -a TESTS=(
  "app_nativemovie:$T/app_nativemovie_test.cpp $S/app/NativeMovie.cpp"
  "app_modrules:$T/app_modrules_test.cpp $S/app/ModRules.cpp $S/app/BuiltinModList.cpp $S/app/CamRules.cpp"
  "app_nativegimex:$T/app_nativegimex_test.cpp $S/app/NativeGimex.cpp $S/gz/GimexReaderWriter.cpp $S/gz/GimexFactory.cpp $S/gz/Buffer.cpp $S/gz/cGZPersistResourceManager.cpp $S/gz/cGZPersistResourceKeyList.cpp $S/gz/GZCOMDirector.cpp $S/gz/RZServices.cpp $S/rz/cRZFile.cpp $S/rz/cRZString.cpp $S/rz/cRZCOMDllDirector.cpp $S/rz/cRZPath.cpp -lpng -ljpeg"
+ "app_nativehugetiles:$T/app_nativehugetiles_test.cpp $S/app/NativeHugeTiles.cpp $S/sc4/SLBuffer.cpp $S/gz/Buffer.cpp $S/rz/cRZString.cpp"
  "gz_gimexreaderwriter:$T/gz_gimexreaderwriter_test.cpp $S/gz/GimexReaderWriter.cpp $S/gz/GimexFactory.cpp $S/gz/cGZPersistResourceManager.cpp $S/gz/cGZPersistResourceKeyList.cpp $S/gz/GZCOMDirector.cpp $S/gz/RZServices.cpp $S/rz/cRZFile.cpp $S/rz/cRZString.cpp $S/rz/cRZCOMDllDirector.cpp $S/rz/cRZPath.cpp"
  "sc4_dialogwinprocs:$T/sc4_dialogwinprocs_test.cpp $S/sc4/DialogWinProcs.cpp $S/gz/GZCOMDirector.cpp $S/gz/RZServices.cpp $S/rz/cRZString.cpp $S/rz/cRZCOMDllDirector.cpp $S/gz/cGZPersistResourceManager.cpp $S/gz/cGZPersistResourceKeyList.cpp $S/rz/cRZFile.cpp $S/sc4/WinLocationSaver.cpp"
  "sc4_buildingselectwinproc:$T/sc4_buildingselectwinproc_test.cpp $S/sc4/BuildingSelectWinProc.cpp $S/gz/WinUtils.cpp $S/rz/cRZString.cpp"
