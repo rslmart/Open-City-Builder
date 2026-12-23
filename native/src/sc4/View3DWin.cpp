@@ -9,8 +9,10 @@
 #include "sc4/CoverageRadiusEffectHelper.h"
 #include "sc4/OccupantFilters2.h"
 #include "platform/Unwired.h"
+#include "platform/Painting.h"
 #include "platform/PerfLog.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -3814,6 +3816,10 @@ bool cSC4View3DWin::DoMessage(cIGZMessage2* message) {
         if (cIGZWin* button = GetChildWindowFromIDRecursive(0x8991ee08u)) button->SetFlag(2, type == 0xaa1b2002u);
         UpdateAlertBorder();
     };
+    static constexpr std::uint32_t kShows[] = {   // captions, buttons and bars of the toolbar: they show copies (OCB-P5)
+        0x0772fad4u, 0x08dac3e7u, 0x08dac3e8u, 0x0ab99380u, 0xca1b1e64u, 0xaa1b2002u, 0xaa7fb7e0u, 0xabbbca64u, 0xac083d7du,
+        0x4a7fb7e2u, 0x4a7fb7e9u, 0x66956814u, 0x66956816u};
+    const platform::ShowScope shown(std::find(std::begin(kShows), std::end(kShows), type) != std::end(kShows));
     switch (type) {
         case 0xca1b1e64u:                                               // a disaster began: the disaster menu closes
             if (secondaryMenuState_ == 0x49923239u) CloseSecondaryMenu();

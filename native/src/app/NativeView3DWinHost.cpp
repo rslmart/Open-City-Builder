@@ -23,6 +23,7 @@
 #include "app/NativeCredits.h"
 #include "app/NativeAutoSave.h"
 #include "app/NativeCheetahSpeed.h"
+#include "app/ShownCity.h"
 #include "app/NativeMods.h"
 #include "app/NativeSnapshot.h"
 #include "app/NativeTutorial.h"
@@ -51,6 +52,7 @@
 #include "platform/Unwired.h"
 #include "app/NativeLighting.h"
 #include "app/NativeCitySystems.h"
+#include "sc4/AuraSimulator.h"
 #include "sc4/CitySituationManager.h"
 #include "sc4/Ordinance.h"
 #include "sc4/cSTETerrain.h"
@@ -253,6 +255,37 @@ template <class T> T* CityComponentAs(CityComponent c, std::uint32_t clsid) {
     serializable->Release();
     return out;
 }
+void CopyCityFigures(native::CityFigures& out) {
+    cSC4City* city = LoadedCity();
+    if (!city) return;
+    out.city = true;
+    cRZString name;
+    city->GetCityName(name);
+    out.name = name.ToChar();
+    if (auto* s = CityComponentAs<cSC4Simulator>(CityComponent::Simulator, kGZCLSID_cSC4Simulator)) {
+        out.simulator = true;
+        s->GetSimDate(&out.year, &out.month, &out.day, nullptr, nullptr);
+        cGZDate start;
+        s->GetSimStartDate(start);
+        out.startYear = static_cast<int>(start.Year());
+        out.speed = s->GetSimSpeed();
+        out.cheetahFactor = s->GetCheetahFactor();
+        out.paceMs = s->GetPaceMilliseconds();
+        out.paused = s->IsPaused();
+    }
+    if (auto* r = CityComponentAs<cSC4ResidentialSimulator>(CityComponent::ResidentialSimulator, kGZCLSID_cSC4ResidentialSimulator)) out.population = r->GetPopulation();
+    if (auto* b = CityComponentAs<cSC4BudgetSimulator>(CityComponent::BudgetSimulator, kGZCLSID_cSC4BudgetSimulator)) out.funds = b->GetTotalFunds();
+    void* raw = nullptr;
+    cIGZUnknown* aura = city->GetComponent(CityComponent::AuraSimulator);
+    if (aura && aura->QueryInterface(kGZIID_cISC4AuraSimulator, &raw) && raw) {
+        auto* ratings = static_cast<cISC4AuraSimulator*>(raw);
+        out.mayorRating = static_cast<std::int8_t>(ratings->GetMayorRating());   // the original reads a signed char
+        ratings->Release();
+    }
+    out.disaster = native::NativeDisasterOngoing();
+    const cSC4CitySituationManager* situations = native::HostCitySituations();
+    out.situation = situations && situations->GetActiveSituation() != nullptr;
+}
 // "1,234,567": the thousands separator of the English locale (RZ::LM() string 0, vslot 0x90).
 std::string GroupDigits(std::int64_t value) {
     const bool negative = value < 0;
@@ -272,8 +305,8 @@ public:
     std::uint32_t Release() override { return 1; }
     void Pause() override { native::AskHiddenPause(Sim, true); }
     void Resume() override { native::AskHiddenPause(Sim, false); }
-    int Speed() override { auto* s = Sim(); return s ? s->GetSimSpeed() : 0; }
-    bool IsPaused() override { auto* s = Sim(); return !s || s->IsPaused(); }
+    int Speed() override { return native::g_shownCity.Now().speed; }
+    bool IsPaused() override { const auto now = native::g_shownCity.Now(); return !now.simulator || now.paused; }
     void UserPause() override { if (auto* s = Sim()) s->Pause(); }
     void UserResume() override { if (auto* s = Sim()) s->Resume(); }
     void SetSpeed(int speed) override { if (auto* s = Sim()) s->SetSimSpeed(speed); }
@@ -454,7 +487,7 @@ struct StubView3DWin final : IView3DWinHost {
         static std::uint8_t blob[0x1734] = {};
         return blob;
     }
-    bool CityExists() override { return LoadedCity() != nullptr; }
+    bool CityExists() override { return native::g_shownCity.Now().city; }
     // RZ::MS2 post of a bare message: scroll begin / end (the model maker pauses its per-step loading while the view
     // scrolls) and render properties changed.
     void PostGameMessage(std::uint32_t type) override {
@@ -646,6 +679,7 @@ struct StubView3DWin final : IView3DWinHost {
     }
     static cSC4CitySituationManager* SituationManager() { return native::HostCitySituations(); }
     bool MissionPanelStateNow(MissionPanelState& out) override {   // spCity GetCitySituationManager -> the panel's reads
+        const platform::ShowScope city(false);   // the panel's own copy, only when a message asks for it (the progress text runs a script)
         auto* m = SituationManager();
         if (!m) return false;
         const cISC4CitySituationAdvice* situation = m->GetActiveSituation();
@@ -750,12 +784,9 @@ struct StubView3DWin final : IView3DWinHost {
         sc4::cSC4View3DWin* view = CityView3DWin();
         return view && native::RunEstablishCityDialog(static_cast<cIGZWin*>(static_cast<cGZWin*>(view)));
     }
-    bool DisasterAlertActive() override { return native::NativeDisasterOngoing(); }   // the disaster layer's IsADisasterOngoing
-    bool SituationAlertActive() override {   // the situation manager's GetActiveSituation is set
-        auto* m = SituationManager();
-        return m && m->GetActiveSituation() != nullptr;
-    }
-    bool SimulatorPaused() override { auto* s = CityComponentAs<cSC4Simulator>(CityComponent::Simulator, kGZCLSID_cSC4Simulator); return s && s->IsPaused(); }
+    bool DisasterAlertActive() override { return native::g_shownCity.Now().disaster; }
+    bool SituationAlertActive() override { return native::g_shownCity.Now().situation; }
+    bool SimulatorPaused() override { return native::g_shownCity.Now().paused; }
     cIGZBuffer* CreateImageBuffer() override { auto* buffer = new cGZBuffer(); buffer->AddRef(); return buffer; }   // SL::spGS vslot 0x20: an uninitialised buffer
     IAdvisorWindow* AdvisorWindow() override { return native::NativeAdvisorWindow(); }
     cSC4ViewInputControl* CreateZoningTool(std::uint32_t type) override { return native::CreateZoneTool(static_cast<int>(type)); }
@@ -881,7 +912,7 @@ struct StubView3DWin final : IView3DWinHost {
         SL::OnView3DShutdown();
     }
     void OnView3DInit() override { native::CityViewInit(); }   // SL::OnView3DInit with the view's objects
-    void GetCityName(cIGZString& out) override { if (cSC4City* city = LoadedCity()) city->GetCityName(out); }
+    void GetCityName(cIGZString& out) override { if (const auto now = native::g_shownCity.Now(); now.city) out.AssignFromCString(now.name.c_str()); }
     bool CityEstablished() override { cSC4City* city = LoadedCity(); return city && city->GetEstablished(); }
     int VisualTimeMode() override { return native::NativeVisualTimeMode(); }   // SL::sp24HourClock vslot 0x30
     bool ClockTime(std::uint32_t& hour, std::uint32_t& minute) override { return native::NativeClockTime(hour, minute); }
@@ -924,8 +955,8 @@ struct StubView3DWin final : IView3DWinHost {
     // cSC4View3DWin::UpdateAmbientLightLevel (i386 0x0051e134): the lighting manager's time of day from the 24-hour clock's visual
     // time, then a full redraw when it changed.
     void AmbientLightChanged() override { native::UpdateAmbientLightLevel(); }
-    int CityPopulation() override { auto* r = CityComponentAs<cSC4ResidentialSimulator>(CityComponent::ResidentialSimulator, kGZCLSID_cSC4ResidentialSimulator); return r ? r->GetPopulation() : 0; }
-    std::int64_t CityFunds() override { auto* b = CityComponentAs<cSC4BudgetSimulator>(CityComponent::BudgetSimulator, kGZCLSID_cSC4BudgetSimulator); return b ? b->GetTotalFunds() : 0; }
+    int CityPopulation() override { return native::g_shownCity.Now().population; }
+    std::int64_t CityFunds() override { return native::g_shownCity.Now().funds; }
     void FormatNumber(std::int64_t value, cIGZString& out) override { out.AssignFromCString(GroupDigits(value).c_str()); }
     // SC4MakeMoneyString: the simoleon sign and the grouped amount ("§1,290,385", "-§500")
     void MakeMoneyString(std::int64_t value, cIGZString& out) override {
@@ -933,12 +964,9 @@ struct StubView3DWin final : IView3DWinHost {
         out.AssignFromCString(((value < 0 ? "-\xc2\xa7" : "\xc2\xa7") + grouped).c_str());   // UTF-8, as the fonts decode
     }
     bool SimulationDate(int& day, int& month, int& year, int& startYear) override {
-        auto* simulator = CityComponentAs<cSC4Simulator>(CityComponent::Simulator, kGZCLSID_cSC4Simulator);
-        if (!simulator) return false;
-        simulator->GetSimDate(&year, &month, &day, nullptr, nullptr);
-        cGZDate start;
-        simulator->GetSimStartDate(start);
-        startYear = static_cast<int>(start.Year());
+        const auto now = native::g_shownCity.Now();
+        if (!now.simulator) return false;
+        day = now.day, month = now.month, year = now.year, startYear = now.startYear;
         return true;
     }
     // RZ::LM() vslot 0x50 (the English short date): "Jan 1, 00"
@@ -1397,6 +1425,7 @@ void NativeCityViewReport() {
 }  // namespace native
 
 namespace native {
+ShownCity g_shownCity(CopyCityFigures);
 void DropViewToolOfClass(std::uint32_t clsid) {
     sc4::cSC4View3DWin* view = CityView3DWin();
     sc4::cSC4ViewInputControl* tool = view ? view->GetCurrentViewInputControl() : nullptr;

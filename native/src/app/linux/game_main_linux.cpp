@@ -215,6 +215,7 @@ namespace native { sc4::cSC4ViewInputControl* NativeViewCurrentControl(); }   //
 #include "sc4/AudioPreferencesWinProc.h"
 #include "app/NativeDemolition.h"
 #include "app/NativePower.h"
+#include "app/ShownCity.h"
 #include "sc4/Demolition.h"
 
 namespace linuxapp {   // StubClock.cpp: the game's stub SDL clock and timer
@@ -1229,6 +1230,7 @@ bool SceneFree() {
 // (cSC43DRender::DrawMovingView).
 void PrepareScene(bool mayRelease) {
     if (!platform::CityWorkerExists()) return;
+    native::g_shownCity.Publish();   // what the main thread's turn changed
     sc4::cSC43DRender* render = native::CityRenderer();
     sc4::cGroundScene* ground = render && render->Movers() ? native::g_groundScene : nullptr;
     if (!ground) {

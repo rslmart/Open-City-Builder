@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <set>
 #include <string>
 
@@ -32,8 +33,21 @@ private:
     bool outer_;
 };
 
+// A window's message handler shows what it was given: no reads of the city either, but inside the step that copies what is shown.
+inline thread_local bool tShowing = false;
+class ShowScope {
+public:
+    explicit ShowScope(bool showing) : outer_(std::exchange(tShowing, showing)) {}
+    ~ShowScope() { tShowing = outer_; }
+    ShowScope(const ShowScope&) = delete;
+    ShowScope& operator=(const ShowScope&) = delete;
+
+private:
+    bool outer_;
+};
+
 #if defined(OCB_THREADCHECK)
-// SC4_PAINTCHECK=1: one line on stderr for each place that reaches the city from a paint, the first time it does: what is reached and
+// SC4_PAINTCHECK=1: one line on stderr for each place that reaches the city from a paint or a window's handler, the first time it does: what is reached and
 // the functions on the way there, nearest first. A place is what is reached and the first caller. True: this call printed one.
 inline bool NotePaintRead(const char* what) {
     static const bool on = [] {
@@ -43,7 +57,9 @@ inline bool NotePaintRead(const char* what) {
     if (!on) return false;
     void* frames[14];
     const int count = backtrace(frames, 14);
-    static std::set<std::string> seen;   // main thread only
+    static std::mutex mutex;   // a handler of a message sent inside a tick is on the simulation thread
+    const std::lock_guard<std::mutex> lock(mutex);
+    static std::set<std::string> seen;
     static std::set<std::array<void*, 6>> known;
     std::array<void*, 6> near{};
     std::copy(frames + 1, frames + std::max(1, std::min(count, 7)), near.begin());
@@ -72,6 +88,20 @@ inline bool NotePaintRead(const char* what) {
     std::fprintf(stderr, "paint check %zu: %s%s\n", seen.size(), what, line.c_str());
     return true;
 }
+inline bool NoteShownRead(const char* what) { return tShowing && NotePaintRead(what); }
+#else
+inline bool NoteShownRead(const char*) { return false; }
 #endif
+
+// What a window shows, in two steps: copy takes plain values from the city, show builds the window from them.
+template <class Copy, class Show>
+void CopyFromCity(Copy&& copy, Show&& show) {
+    {
+        const ShowScope city(false);
+        copy();
+    }
+    const ShowScope window(true);
+    show();
+}
 
 }  // namespace platform

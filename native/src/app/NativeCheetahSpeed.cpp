@@ -6,6 +6,7 @@
 
 #include "app/NativeCity.h"
 #include "app/NativeMods.h"
+#include "app/ShownCity.h"
 #include "gz/WinHTML.h"
 #include "rz/cRZString.h"
 #include "sc4/ServiceLocator.h"
@@ -34,8 +35,7 @@ public:
             const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch());
             double measured = 0;
             if (!rate_.OnDay(static_cast<cIGZMessage2Standard*>(message)->GetData1(), static_cast<std::uint32_t>(now.count()), measured)) return true;
-            sc4::cSC4Simulator* simulator = CitySimulatorObject();   // never above what the set pace allows (delivery jitter)
-            const std::uint32_t pace = simulator ? simulator->GetPaceMilliseconds() : 0;
+            const std::uint32_t pace = g_shownCity.Now().paceMs;   // never above what the set pace allows (delivery jitter)
             measured_ = pace ? std::min(measured, 2000.0 / pace) : measured;
         } else {
             if (type == kMsgCityInitDone) {
@@ -58,9 +58,10 @@ public:
 
 private:
     void ShowReadout() {
-        sc4::cSC4Simulator* simulator = CitySimulatorObject();
-        if (!simulator) return;
-        const int position = SelectorPosition(*simulator);
+        const platform::ShowScope shown(true);
+        const CityFigures city = g_shownCity.Now();
+        if (!city.simulator) return;
+        const int position = SelectorPosition(city.paused, city.speed, city.cheetahFactor);
         if (position != position_) {   // another position (or a city just opened): no figure until it has been measured
             position_ = position;
             measured_ = kSelectorNotMeasured;
@@ -78,7 +79,7 @@ private:
         if (bracket) bracket->SetCaption(cRZString(SelectorMeasuredCaption(position, measured_).c_str()));
         if (std::getenv("SC4_SIMDEBUG"))
             std::fprintf(stderr, "speed selector: position %d \"%s\" (speed %d, cheetah x%d, %u ms per day, readout %s)\n", position,
-                         caption.c_str(), simulator->GetSimSpeed(), simulator->GetCheetahFactor(), simulator->GetPaceMilliseconds(),
+                         caption.c_str(), city.speed, city.cheetahFactor, city.paceMs,
                          readout ? "shown" : "absent");
     }
 

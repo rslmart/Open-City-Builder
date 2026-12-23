@@ -7,6 +7,7 @@
 
 #include "app/NativeCity.h"
 #include "app/NativeMods.h"
+#include "app/ShownCity.h"
 #include "platform/CityLock.h"
 #include "platform/PerfLog.h"
 #include "platform/SimClock.h"
@@ -47,6 +48,7 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         }
         const double start = platform::PerfNowMs();
         TickSimulatorServices(number);
+        g_shownCity.Publish();
         simulator = CitySimulatorObject();
         const std::uint32_t days = simulator ? simulator->GetSimDateNumber() - day : 0;
         if (platform::PerfLogOn() && simulator) {
