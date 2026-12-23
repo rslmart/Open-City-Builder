@@ -581,7 +581,7 @@ public:
     bool SaveBackingStore();                                        // @ 0x1007641b4
     bool SaveBackingStore(int x, int y, int width, int height);     // @ 0x100764aec
     bool RestoreBackingStore() { return RestoreShaken(shakeX_, shakeY_); }   // @ 0x10076605c
-    bool RestoreShaken(int shakeX, int shakeY);
+    bool RestoreShaken(int shakeX, int shakeY);   // port: also for a picture that is drawn again
     bool RestoreBackingStore(int dstX, int dstY, int width, int height, int srcX, int srcY);   // @ 0x100769b1c
     void SetShakeOffsets();                                         // @ 0x1007663a8
     // SetShakeOffsets' work at the shake clock reading `now` (the tests drive it with fixed readings).
