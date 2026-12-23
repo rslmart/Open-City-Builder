@@ -811,6 +811,7 @@ private:
     void ForgetMover(std::uint32_t mover);        // the model at that place leaves the scene
     void ForgetThing(std::uint32_t thing);        // the element with that number leaves the grid
     void SyncStatics();                           // the drawing's copy of the static view is brought up to date
+    SC4DrawContext* StaticRecorder();
     void DrawStaticThings(int x0, int z0, int x1, int z1, const float* projection);
     bool DrawStaticThing(std::uint32_t thing);    // true: again in the next pass
     void CheckStaticCell(std::uint32_t thing, scene::GroundCell cell);   // SC4_SCENECHECK

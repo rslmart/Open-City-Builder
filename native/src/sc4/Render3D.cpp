@@ -2723,7 +2723,14 @@ void cSC43DRender::SceneModelChanged(s3d::cIS3DModelInstance* model) {
 }
 
 void cSC43DRender::SyncStatics() {
-    if (quadGrid_ && statics_->Extract(*quadGrid_, drawContext_->LightingManager(), sceneCheck)) statics_->drawing.Acquire();
+    if (quadGrid_ && statics_->Extract(*quadGrid_, drawContext_->LightingManager(), sceneCheck, StaticRecorder())) statics_->drawing.Acquire();
+}
+
+// Stands in for the renderer's context while calls are written down that are kept; null: they cannot be now.
+SC4DrawContext* cSC43DRender::StaticRecorder() {
+    if (!drawContext_->SceneLight() || drawContext_->ShowsBoundingBoxes()) return nullptr;
+    *recordContext_ = *drawContext_;
+    return recordContext_.get();
 }
 
 // DrawStaticView from the drawing's own lists and boxes, still with the city lock held.
@@ -2737,6 +2744,7 @@ void cSC43DRender::DrawStaticThings(int x0, int z0, int x1, int z1, const float*
         std::uint32_t sortValue = 0;
         if (const scene::StaticModel* model = statics_->drawing.Model(thing)) sortValue = model->sortValue;
         else if (const scene::GroundCell* cell = statics_->drawing.Cell(thing)) sortValue = cell->sortValue;
+        else if (const scene::StaticCalls* calls = statics_->drawing.Calls(thing)) sortValue = calls->sortValue;
         else statics_->Model(thing)->GetSortValue(sortValue);
         order.push_back({thing, scene::DepthKey(box, projection, sortValue)});
     });
@@ -2762,8 +2770,17 @@ bool cSC43DRender::DrawStaticThing(std::uint32_t thing) {
     }
     const scene::StaticModel* model = statics_->drawing.Model(thing);
     const scene::GroundDrawing* light = drawContext_->SceneLight();
+    if (const scene::StaticCalls* calls = statics_->drawing.Calls(thing); calls && light && !drawContext_->ShowsBoundingBoxes()) {
+        const auto pass = static_cast<std::size_t>(drawContext_->RenderPass());
+        if (sceneCheck && pass == 0) NoteStaticCheck(thing, statics_->SameCalls(thing, *StaticRecorder()));
+        ++statics_->drawn;
+        drawContext_->SetViewProjection(viewUtilities_->Projection());
+        calls->calls.Play(*drawContext_, calls->passes[pass]);
+        return pass + 1 < calls->passes.size();
+    }
     if (!model || (model->light.from == scene::TakenLight::From::Scene && !light) || drawContext_->ShowsBoundingBoxes()) {
         ++statics_->live;
+        statics_->DrewItself(thing);
         return statics_->Model(thing)->Draw(drawContext_, false) == 2;
     }
     if (sceneCheck) {

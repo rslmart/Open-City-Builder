@@ -2563,6 +2563,8 @@ int main() {
             host.lighting->scene = &ground;
             host.lighting->revision = 1;
             render->SetSceneLight(&ground);
+            FakeModel::lightAt = [&](const cS3DVector3& normal, const cS3DVector3& at) { return ground.LightColorAt(normal, at); };
+            FakeModel::project = [render](float* point) { render->GetViewUtilities()->ProjectPointToViewCoordinates(point); };
 
             std::vector<FakeModel> models(400);
             std::vector<sc4::cSC4CellTextureModel*> cells(120);
@@ -2596,7 +2598,7 @@ int main() {
                 FakeModel& m = models[i];
                 m.id = static_cast<int>(i) + 1;
                 m.properties = i % 10 == 9 ? 0 : 2;   // every tenth outside the static view
-                m.SetLook(i % 10 != 9 && i % 3 == 0 ? FakeModel::kPlain : FakeModel::kCalls);
+                m.SetLook(i % 10 == 9 ? FakeModel::kCalls : i % 3 == 0 ? FakeModel::kPlain : i % 3 == 1 ? FakeModel::kKept : FakeModel::kCalls);
                 m.passes = i % 11 == 2 ? 3 : 1;
                 m.sortValue = static_cast<std::uint32_t>(i % 4);
                 place(m);
@@ -2664,6 +2666,10 @@ int main() {
                     if (m.customData) CHECK(render->ChangeModel(&m, step % 2 == 0 ? 2 : 5));
                     m.attributes.flags ^= 0x100;
                     if (m.customData) CHECK(render->ChangeModel(&m, 1));
+                    FakeModel& kept = models[random(100) * 3 + 1];
+                    kept.texture += 1000;
+                    kept.sortValue = kept.texture % 5;
+                    if (kept.customData) CHECK(render->ChangeModel(&kept, 2));
                 }
                 if (step % 17 == 9) {
                     sc4::cSC4CellTextureModel* cell = cells[random(120)];
@@ -2692,10 +2698,25 @@ int main() {
                             statics.drawsChecked, statics.sent.models, statics.sent.shapes, statics.sent.cells);
             }
             if (check) {
-                const cStaticScene& statics = *render->Statics();
+                cStaticScene& statics = *render->Statics();
                 CHECK(statics.redrawsChecked > 60 && statics.differences == 0);
                 CHECK(statics.drawsChecked > 1000 && statics.drawDifferences == 0);
                 std::printf("static view: %u redraws checked, %u pages and %u lists sent for %zu things\n", statics.redrawsChecked, statics.sent.pages, statics.sent.quadrants, statics.Count());
+                CHECK(statics.sent.calls > 100 && statics.sent.calls < 200);   // not at every zoom: these draws do not depend on it
+                // a change that nobody reports shows as a difference; a reported one does not
+                auto shown = std::find_if(models.begin(), models.end(), [&](const FakeModel& m) {
+                    const auto* element = static_cast<const SC43DGridElement*>(m.customData);
+                    return m.look == FakeModel::kKept && element && (element->flags & 0x8) != 0 && element->thing != 0;
+                });
+                CHECK(shown != models.end());
+                shown->texture += 1000;
+                render->ForceFullRedraw();
+                render->Draw();
+                CHECK(statics.drawDifferences == 1);
+                render->SceneModelChanged(&*shown);
+                render->ForceFullRedraw();
+                render->Draw();
+                CHECK(statics.drawDifferences == 1);
                 cRZMessage2Standard shutdown;
                 shutdown.SetType(0x26d31ec2);
                 render->DoMessage(&shutdown);
