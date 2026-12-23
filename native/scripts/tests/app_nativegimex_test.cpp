@@ -169,6 +169,12 @@ int main() {
         const auto* bits = static_cast<std::uint8_t*>(gray->GetColorSurfaceBits());
         const std::uint32_t stride = gray->GetColorSurfaceStride();
         CHECK(gray->Width() == 2 && bits[0] == 100 && bits[1] == 101 && bits[stride] == 200 && bits[stride + 1] == 201);
+        // a header size that wraps the palette's place in 32 bits (14 + 0xfffffff6 = 4): refused, nothing read outside the file
+        for (int i = 0; i < 4; ++i) file[14 + i] = static_cast<std::uint8_t>(0xfffffff6u >> (8 * i));
+        f = std::fopen((base + "_r.bmp").c_str(), "wb");
+        std::fwrite(file.data(), 1, file.size(), f);
+        std::fclose(f);
+        CHECK(!factory.LoadFromFile(cRZString((base + "_r.bmp").c_str()), gray, 2));
     }
 
     // JPEG (6d). A smooth 16 x 16 picture saved as .jpg at quality 100 comes back within a few steps a channel, opaque; the
@@ -246,6 +252,19 @@ int main() {
         std::fclose(f);
         CHECK(!factory.LoadFromFile(cRZString((base + "_k.jpg").c_str()), back, 9));
     }
+    // A tiny file claiming a huge picture fails before anything is allocated: the gray JPEG above made 60000 x 60000.
+    {
+        std::FILE* jf = std::fopen((base + "_j.jpg").c_str(), "rb");
+        std::vector<std::uint8_t> jpeg(4096);
+        jpeg.resize(std::fread(jpeg.data(), 1, jpeg.size(), jf));
+        std::fclose(jf);
+        for (std::size_t i = 0; i + 9 < jpeg.size(); ++i)
+            if (jpeg[i] == 0xff && jpeg[i + 1] == 0xc0) { jpeg[i + 5] = jpeg[i + 7] = 0xea; jpeg[i + 6] = jpeg[i + 8] = 0x60; break; }
+        std::FILE* f = std::fopen((base + "_q.jpg").c_str(), "wb");
+        std::fwrite(jpeg.data(), 1, jpeg.size(), f);
+        std::fclose(f);
+        CHECK(!factory.LoadFromFile(cRZString((base + "_q.jpg").c_str()), back, 9));
+    }
 
     // Not an image: the load fails.
     {
@@ -256,7 +275,7 @@ int main() {
     }
 
     for (cGZBuffer* b : {source, back, opaque, rgb565, load565, load1555, load555, gray, smooth}) b->Release();
-    for (const char* s : {"_a.png", "_b.png", "_c.bmp", "_d.png", "_e.png", "_f.png", "_g.bmp", "_h.jpg", "_i.jpeg", "_j.jpg", "_k.jpg"}) std::remove((base + s).c_str());
+    for (const char* s : {"_a.png", "_b.png", "_c.bmp", "_d.png", "_e.png", "_f.png", "_g.bmp", "_h.jpg", "_i.jpeg", "_j.jpg", "_k.jpg", "_q.jpg", "_r.bmp"}) std::remove((base + s).c_str());
     if (failures) std::printf("%d failure(s)\n", failures);
     else std::printf("app_nativegimex: all checks passed\n");
     return failures ? 1 : 0;

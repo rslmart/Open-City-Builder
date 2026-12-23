@@ -35,10 +35,16 @@ namespace {
 
 enum Module : int { kNone = 0, kPng = kGimexModulePng, kBmp = kGimexModuleBmp, kJpg = kGimexModuleJpg };
 
+// Every decoder checks a picture's sides against one limit before it allocates (files are plug-ins: untrusted). 8192 a side
+// keeps the factory's 32-bit byte count (bits / 8 * height * width, GimexFactory.cpp LoadWithReader) at most 2^28; a file is
+// at most 5 bytes a pixel of that.
+constexpr std::size_t kMaxSide = 8192;
+bool SideOk(std::size_t width, std::size_t height) { return width && height && width <= kMaxSide && height <= kMaxSide; }
+
 bool ReadAll(cIGZFile* file, std::vector<std::uint8_t>& out) {
     if (!file || !file->IsOpen()) return false;
     const std::uint32_t length = file->Length();
-    if (length == 0xffffffffu || length == 0) return false;
+    if (length == 0xffffffffu || length == 0 || length > kMaxSide * kMaxSide * 5) return false;
     out.resize(length);
     file->SeekToBegin();
     return file->Read(out.data(), length);
@@ -63,6 +69,10 @@ bool DecodePng(const std::vector<std::uint8_t>& data, Stream& s) {
     std::memset(&image, 0, sizeof image);
     image.version = PNG_IMAGE_VERSION;
     if (!png_image_begin_read_from_memory(&image, data.data(), data.size())) return false;
+    if (!SideOk(image.width, image.height)) {
+        png_image_free(&image);
+        return false;
+    }
     s.width = static_cast<int>(image.width);
     s.height = static_cast<int>(image.height);
     const png_uint_32 source = image.format;
@@ -113,20 +123,21 @@ bool DecodeBmp(const std::vector<std::uint8_t>& data, Stream& s) {
     std::int32_t height = static_cast<std::int32_t>(Le32(&data[22]));
     const std::uint16_t bits = Le16(&data[28]);
     const std::uint32_t compression = Le32(&data[30]);
-    if (width <= 0 || height == 0 || (compression != 0 && compression != 3) || (bits != 8 && bits != 24 && bits != 32)) return false;
+    if (width <= 0 || height == 0 || !SideOk(static_cast<std::size_t>(width), static_cast<std::size_t>(height < 0 ? -static_cast<std::int64_t>(height) : height)) || (compression != 0 && compression != 3) || (bits != 8 && bits != 24 && bits != 32)) return false;
     const bool topDown = height < 0;
     if (topDown) height = -height;
     const std::size_t pitch = (static_cast<std::size_t>(width) * bits / 8 + 3) & ~std::size_t{3};
     if (offset + pitch * static_cast<std::size_t>(height) > data.size()) return false;
-    const std::uint8_t* palette = data.data() + 14 + headerSize;
     std::uint32_t colors = Le32(&data[46]);
     if (bits == 8 && colors == 0) colors = 256;
-    if (bits == 8 && 14 + headerSize + colors * 4 > data.size()) return false;
+    // the palette's place and the entries read, in 64 bits and checked before any pointer is formed (the header is the file's)
+    const std::uint64_t paletteAt = 14 + std::uint64_t{headerSize}, entries = std::min<std::uint32_t>(colors, 256);
+    if (bits == 8 && paletteAt + entries * 4 > data.size()) return false;
     s.width = width;
     s.height = height;
     if (bits == 8) {   // an indexed frame with the file's palette
         s.bits = 8;
-        for (std::uint32_t i = 0; i < colors && i < 256; ++i) std::memcpy(&s.palette[i * 4], palette + i * 4, 3);
+        for (std::uint64_t i = 0; i < entries; ++i) std::memcpy(&s.palette[i * 4], data.data() + paletteAt + i * 4, 3);
         s.bgra.assign(static_cast<std::size_t>(width) * height, 0);
         for (int y = 0; y < height; ++y) {
             const std::uint8_t* row = data.data() + offset + pitch * static_cast<std::size_t>(topDown ? y : height - 1 - y);
@@ -181,7 +192,8 @@ bool DecodeJpeg(const std::vector<std::uint8_t>& data, Stream& s) {
         jpeg_destroy_decompress(&info);
         return false;
     }
-    if (info.jpeg_color_space != JCS_GRAYSCALE && info.jpeg_color_space != JCS_YCbCr && info.jpeg_color_space != JCS_RGB) {
+    if (!SideOk(info.image_width, info.image_height) ||
+        (info.jpeg_color_space != JCS_GRAYSCALE && info.jpeg_color_space != JCS_YCbCr && info.jpeg_color_space != JCS_RGB)) {
         jpeg_destroy_decompress(&info);   // CMYK / YCCK: not a picture the game writes
         return false;
     }
