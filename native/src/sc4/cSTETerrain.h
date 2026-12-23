@@ -333,6 +333,7 @@ static_assert(sizeof(TerrainBrushContext) == 0x38);
 
 class cSTETerrain;
 class ITerrainView;
+struct TerrainFeed;
 
 // cRZIniFile as cSTETerrain uses it (ReadEntry / EnumEntries). The real class is recovered in
 // src/rz/cRZIniFile.cpp; the seam exists so a test (and a host adapter) can supply the terrain ini without
@@ -994,6 +995,10 @@ public:
         if (index > changedAltitudes_.last) changedAltitudes_.last = index;
         altitudeRevision_ = NextRevision();
     }
+    // Port: who is told of every write to the vertices' water, flags, texture layers and colours (sc4/TerrainFeed.h; null: nobody).
+    // parts: scene::TerrainPart. Whoever writes one through WaterDepth() or Vertices() notes it.
+    void SetFeed(TerrainFeed* feed) { feed_ = feed; }
+    void Note(int parts, const TerrainRect& r);
     // The vertex indices between which every altitude written since the last call lies (first > last: none).
     struct AltitudeRange { std::uint32_t first = 0, last = 0xffffffffu; };
     AltitudeRange TakeChangedAltitudes() { return std::exchange(changedAltitudes_, AltitudeRange{0xffffffffu, 0}); }
@@ -1055,7 +1060,7 @@ private:
     static std::uint32_t FloorCell(float coordinate);
     // cSTESurfaceWater::ResetWaterToSeaLevel @ 0x10072e648: depth = sea - altitude, normals and sediment zero.
     void ResetWaterToSeaLevel(const TerrainRect& r);
-    void CellChanged(std::uint32_t cx, std::uint32_t cz) { if (onCellChanged_) onCellChanged_(cz, cx); }
+    void CellChanged(std::uint32_t cx, std::uint32_t cz);
     std::uint16_t& Flags(std::int32_t index) { return vertices_[static_cast<std::size_t>(index)].flags; }
     std::uint16_t Flags(std::int32_t index) const { return vertices_[static_cast<std::size_t>(index)].flags; }
     // SC4Rect<int>::UnionRect @ 0x100212e68, as the port needs it (the original is a method of SC4Rect).
@@ -1093,6 +1098,7 @@ private:
     std::uint64_t altitudeRevision_ = NextRevision();   // PORT-ONLY
     std::uint64_t normalRevision_ = NextRevision();     // PORT-ONLY
     AltitudeRange changedAltitudes_;                    // PORT-ONLY
+    TerrainFeed* feed_ = nullptr;                       // PORT-ONLY
     std::vector<float> waterDepth_;               // cSTESurfaceWater vertex +0x0 (elided class)
     std::vector<float> sediment_;                 // cSTESurfaceWater vertex +0x1c
     std::vector<float> tempWaterLevels_;          // +0x100 (SaveWaterLevelsInTempArray)

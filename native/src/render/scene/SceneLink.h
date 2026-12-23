@@ -215,6 +215,11 @@ public:
         stream_.ReadTo(slots_.Front().mark, [&](const Message& message) { Apply(message, picture, changed); });
         return true;
     }
+    // Everything sent so far, packet or not (the caller holds the city lock and is the drawing side).
+    template <class Fn>
+    void ReadOn(std::uint64_t picture, Fn&& changed) {
+        stream_.ReadTo(stream_.Written(), [&](const Message& message) { Apply(message, picture, changed); });
+    }
     bool Acquire(std::uint64_t picture) { return Acquire(picture, Unheard); }
     const Packet& Current() { return slots_.Front(); }
     Resource* Find(const Handle& handle) const {

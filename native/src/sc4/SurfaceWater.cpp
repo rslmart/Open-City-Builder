@@ -9,6 +9,7 @@
 #include <set>
 
 #include "platform/Unwired.h"
+#include "render/scene/GroundDrawing.h"
 #include "sc4/AutoHelpers.h"
 #include "sc4/CommonIIDs.h"
 #include "sc4/DBSegment.h"
@@ -57,6 +58,7 @@ void cSTESurfaceWater::SyncTerrain() {
         depth[i] = info_[i].depth > 0.0f ? info_[i].depth : 0.0f;     // the terrain model keeps land at zero
         sediment[i] = info_[i].sediment;
     }
+    terrain_->Note(scene::kPartWater, {0, 0, static_cast<std::int32_t>(terrain_->CellCountX()), static_cast<std::int32_t>(terrain_->CellCountZ())});
 }
 
 // 0x10072e312.

@@ -1,0 +1,41 @@
+// What the drawing's copy of the terrain has still to hear of (built-in mod "simthread", port): the terrain notes every write to its
+// water, flags, texture layers and colours by tile (the altitudes have their own range, cSTETerrain::TakeChangedAltitudes), the
+// terrain view the cells it levels. sc4/GroundScene.h owns it and sends what differs. Whoever writes holds the city lock.
+#pragma once
+
+#include <algorithm>
+#include <cstdint>
+#include <map>
+#include <vector>
+
+#include "render/scene/GroundDrawing.h"
+
+namespace sc4 {
+
+struct TerrainFeed {
+    int vertsX = 0, vertsZ = 0, tilesX = 0;
+    std::vector<std::uint8_t> tiles;   // scene::TerrainPart, by tile
+    bool any = false;
+    std::map<std::pair<int, int>, scene::LevelCell> levelled;   // by z, x
+    std::vector<std::pair<int, int>> levelChanged;
+
+    void Resize(int x, int z) {
+        vertsX = x;
+        vertsZ = z;
+        tilesX = (x + scene::kTileSide - 1) >> scene::kTileShift;
+        tiles.assign(static_cast<std::size_t>(tilesX) * static_cast<std::size_t>((z + scene::kTileSide - 1) >> scene::kTileShift), 0);
+        any = false;
+    }
+    void Note(int parts, int left, int top, int right, int bottom) {   // vertices, inclusive
+        left = std::max(left, 0) >> scene::kTileShift;
+        right = std::min(right, vertsX - 1);
+        bottom = std::min(bottom, vertsZ - 1);
+        for (int z = std::max(top, 0) >> scene::kTileShift; bottom >= 0 && z <= bottom >> scene::kTileShift; ++z)
+            for (int x = left; right >= 0 && x <= right >> scene::kTileShift; ++x) {
+                tiles[static_cast<std::size_t>(z * tilesX + x)] |= static_cast<std::uint8_t>(parts);
+                any = true;
+            }
+    }
+};
+
+}  // namespace sc4

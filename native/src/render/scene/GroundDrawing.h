@@ -4,8 +4,12 @@
 //
 // Also the city's light (Light.h), sent when it changes, with what it needs of the ground: the crests' own height with hill shadows,
 // the vertices' normals without. LightColor, LightColorAt and ModelLight give the lighting manager's results to the bit.
+//
+// And what the terrain view draws with (sc4/cSTETerrainView3D, which keeps its arrays and fills them from here): the vertices' colours,
+// texture layers, flags and water, the terrain's own values and the cells levelled under lots. `news` says what changed.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -21,7 +25,8 @@ namespace scene {
 constexpr int kTileShift = 5, kTileSide = 1 << kTileShift;   // vertices
 
 struct GroundResource : Returnable {
-    enum class Kind : std::uint8_t { Overlay, Heights, Crests, CrestLevels, NormalsX, NormalsY, NormalsZ, Light };   // the tiles from Heights to NormalsZ
+    // The tiles of one number a vertex are those from Heights to Water.
+    enum class Kind : std::uint8_t { Overlay, Heights, Crests, CrestLevels, NormalsX, NormalsY, NormalsZ, Water, Flags, Layers, Colours, Light, Terrain, Level };
     explicit GroundResource(Kind k) : kind(k) {}
     const Kind kind;
 };
@@ -37,13 +42,45 @@ struct OverlayResource : GroundResource {   // a copy of a cOverlay
     void* texture = nullptr;   // the city's references (only its side looks at what they are): a texture, or a label's text
     void* text = nullptr;
 };
-// Of a grid with one value per terrain vertex: the altitude, how far the hills' shadow stands above it, the height of that shadow, or
-// a component of the normal.
-struct TileResource : GroundResource {
-    explicit TileResource(Kind k) : GroundResource(k) {}
+template <class Value>
+struct TileOf : GroundResource {
+    explicit TileOf(Kind k) : GroundResource(k) {}
     int tilesX = 0, tilesZ = 0, tile = 0;   // the grid, and the place in it (row by row)
-    float values[kTileSide * kTileSide] = {};
+    Value values[kTileSide * kTileSide] = {};
 };
+// Of a grid with one value per terrain vertex: the altitude, how far the hills' shadow stands above it, the height of that shadow, a
+// component of the normal, or the water's depth.
+using TileResource = TileOf<float>;
+using FlagTile = TileOf<std::uint16_t>;          // kDrawnFlags of the vertex's flags
+using SurfaceLayers = std::array<std::uint8_t, 12>;   // cSTETerrain::Vertex::surface from 6 on: three texture keys with their alphas
+using LayerTile = TileOf<SurfaceLayers>;
+using SurfaceColours = std::array<std::uint8_t, 6>;   // the surface's first six bytes: the two light colours
+using ColourTile = TileOf<SurfaceColours>;
+constexpr std::uint16_t kDrawnFlags = 0x3260;    // the hidden triangles, their winding and the cell's diagonal
+
+// What the terrain view draws with besides the vertices.
+struct TerrainState {
+    std::int32_t type = 0;
+    float sea = 0.0f, lowest = 0.0f, highest = 0.0f, night = 0.0f;
+    float side[4][3] = {};                          // the light of the city's four edges
+    bool grid = false, plumbing = false, water = true;   // what is shown
+    std::uint32_t lightings = 0, waterColours = 0;   // move when the surface was lit / the water is to be coloured anew
+    friend bool operator==(const TerrainState&, const TerrainState&) = default;
+};
+struct TerrainResource : GroundResource {
+    TerrainResource() : GroundResource(Kind::Terrain) {}
+    TerrainState state;
+};
+struct LevelCell {   // a cell drawn level under a lot
+    int x = 0, z = 0;
+    float height = 0.0f;
+    std::uint8_t light[3] = {};
+};
+struct LevelResource : GroundResource {
+    LevelResource() : GroundResource(Kind::Level) {}
+    LevelCell cell;
+};
+enum TerrainPart : std::uint8_t { kPartHeights = 1, kPartWater = 2, kPartFlags = 4, kPartLayers = 8, kPartColours = 16, kPartAll = 31 };   // of a tile
 
 struct LightResource : GroundResource {
     LightResource() : GroundResource(Kind::Light) {}
@@ -126,6 +163,30 @@ public:
     // The arrays are those of the packet with this number.
     bool Ready(std::uint64_t serial) { return ready_ && link.Current().body.serial == serial; }
 
+    // ---- the terrain view's part ----
+    // What came since the view last looked. It takes them out; the cells only while it follows this copy.
+    struct News {
+        std::vector<std::uint8_t> tiles;   // TerrainPart, by tile
+        std::vector<std::pair<LevelCell, bool>> levels;   // true: drawn level, false: no longer
+        bool any = false, wantLevels = false;
+        void All() {
+            tiles.assign(tiles.size(), kPartAll);
+            any = true;
+        }
+    } news;
+    bool HasTerrain() const { return terrain_ != nullptr; }   // a baseline has it whole
+    const TerrainState& Terrain() const { return terrain_->state; }
+    int TilesX() const { return flags_.tilesX; }
+    float Altitude(int x, int z) const { return grids_[kHeights].At(x, z); }
+    float WaterDepth(int x, int z) const { return grids_[kWater].At(x, z); }
+    std::uint16_t Flags(int x, int z) const { return flags_.At(x, z); }
+    const SurfaceLayers& Layers(int x, int z) const { return layers_.At(x, z); }
+    const SurfaceColours& Colours(int x, int z) const { return colours_.At(x, z); }
+    // Changes sent after the packet, read on while the caller holds the city lock. What Prepare built stays as it is.
+    void ReadOn() {
+        link.ReadOn(picture_, [this](const GroundResource* before, const GroundResource* now) { Apply(before, now); });
+    }
+
     // The light of the last packet, as the manager with this revision gives it; 0: there is none, and nothing below may be asked.
     std::uint64_t LightRevision() const { return lightRevision_; }
     cS3DVector3 GlobalLight() const { return light_->light.global; }
@@ -146,7 +207,12 @@ public:
         shadowsUsed.clear();
         decalsUsed.clear();
         for (auto& layer : overlays_) layer.clear();
-        for (Grid& grid : grids_) grid = {};
+        for (auto& grid : grids_) grid = {};
+        flags_ = {};
+        layers_ = {};
+        colours_ = {};
+        terrain_ = nullptr;
+        news = {};
         light_ = nullptr;
         lightRevision_ = 0;
         link.Drop();
@@ -159,14 +225,16 @@ public:
     unsigned shadowBuilds = 0, decalBuilds = 0;
 
 private:
-    struct Grid {
+    template <class Value>
+    struct GridOf {
+        using Tile = TileOf<Value>;
         int tilesX = 0, tilesZ = 0;
-        std::vector<const TileResource*> tiles;
-        float At(int x, int z) const {
-            const TileResource* tile = tiles[static_cast<std::size_t>((z >> kTileShift) * tilesX + (x >> kTileShift))];
+        std::vector<const Tile*> tiles;
+        const Value& At(int x, int z) const {
+            const Tile* tile = tiles[static_cast<std::size_t>((z >> kTileShift) * tilesX + (x >> kTileShift))];
             return tile->values[(z & (kTileSide - 1)) * kTileSide + (x & (kTileSide - 1))];
         }
-        void Set(const TileResource& tile) {
+        void Set(const Tile& tile) {
             if (tile.tilesX != tilesX || tile.tilesZ != tilesZ) {
                 tilesX = tile.tilesX;
                 tilesZ = tile.tilesZ;
@@ -174,7 +242,7 @@ private:
             }
             tiles[static_cast<std::size_t>(tile.tile)] = &tile;
         }
-        void Forget(const TileResource& tile) {
+        void Forget(const Tile& tile) {
             if (static_cast<std::size_t>(tile.tile) < tiles.size() && tiles[static_cast<std::size_t>(tile.tile)] == &tile) tiles[static_cast<std::size_t>(tile.tile)] = nullptr;
         }
     };
@@ -226,15 +294,35 @@ private:
                 if (overlay.flags & kDecal) decalsStale_ = true;
             } else if (r->kind == GroundResource::Kind::Light) {
                 light_ = static_cast<const LightResource*>(now);
+            } else if (r->kind == GroundResource::Kind::Terrain) {
+                terrain_ = static_cast<const TerrainResource*>(now);
+                news.any = true;
+            } else if (r->kind == GroundResource::Kind::Level) {
+                if (news.wantLevels && (r == now || !now)) news.levels.emplace_back(static_cast<const LevelResource*>(r)->cell, r == now);
+                news.any = true;
+            } else if (r->kind == GroundResource::Kind::Flags) {
+                Apply(flags_, *static_cast<const FlagTile*>(r), r == now, kPartFlags);
+            } else if (r->kind == GroundResource::Kind::Layers) {
+                Apply(layers_, *static_cast<const LayerTile*>(r), r == now, kPartLayers);
+            } else if (r->kind == GroundResource::Kind::Colours) {
+                Apply(colours_, *static_cast<const ColourTile*>(r), r == now, kPartColours);
             } else {
-                const auto& tile = *static_cast<const TileResource*>(r);
-                Grid& grid = grids_[static_cast<int>(r->kind) - static_cast<int>(GroundResource::Kind::Heights)];
-                if (r == now) grid.Set(tile);
-                else grid.Forget(tile);
+                const int grid = static_cast<int>(r->kind) - static_cast<int>(GroundResource::Kind::Heights);
+                Apply(grids_[grid], *static_cast<const TileResource*>(r), r == now, grid == kHeights ? kPartHeights : grid == kWater ? kPartWater : 0);
                 if (r->kind <= GroundResource::Kind::Crests) shadowsStale_ = true;
                 if (r->kind == GroundResource::Kind::Heights) decalsStale_ = true;
             }
         }
+    }
+
+    template <class Value>
+    void Apply(GridOf<Value>& grid, const TileOf<Value>& tile, bool comes, int part) {
+        if (!comes) return grid.Forget(tile);
+        grid.Set(tile);
+        if (!part) return;
+        news.tiles.resize(grid.tiles.size());
+        news.tiles[static_cast<std::size_t>(tile.tile)] |= static_cast<std::uint8_t>(part);
+        news.any = true;
     }
 
     std::uint64_t picture_ = 0;
@@ -243,8 +331,12 @@ private:
     KeptView<DecalView> decalView_;
     HillShade hill_;
     std::vector<const OverlayResource*> overlays_[kGroundLayers];   // by slot: the draw order
-    enum { kHeights, kCrests, kCrestLevels, kNormals, kGrids = kNormals + 3 };   // the tiles' kinds, in their order
-    Grid grids_[kGrids];
+    enum { kHeights, kCrests, kCrestLevels, kNormals, kWater = kNormals + 3, kGrids };   // the tiles' kinds, in their order
+    GridOf<float> grids_[kGrids];
+    GridOf<std::uint16_t> flags_;
+    GridOf<SurfaceLayers> layers_;
+    GridOf<SurfaceColours> colours_;
+    const TerrainResource* terrain_ = nullptr;
     const LightResource* light_ = nullptr;
     std::uint64_t lightRevision_ = 0;
     int vertsX_ = 0, vertsZ_ = 0;

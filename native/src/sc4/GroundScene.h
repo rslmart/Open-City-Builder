@@ -5,17 +5,23 @@
 // What changed: the overlay managers name the slots (OverlayChanges), the terrain the range of altitudes written, the lighting
 // manager has a revision. Only what differs from the copy sent last is sent, so the whole-map redisplay at a light change costs
 // nothing unless the hills' shade moved with it.
+//
+// The terrain view's part (scene::TerrainState, the vertices' colours, layers, flags and water, the levelled cells) goes with it when
+// the caller has the state. Its redraws still hold the city lock: CatchUp sends what the city wrote after the packet.
 #pragma once
 
 #include <cstdint>
 #include <cstring>
+#include <map>
 #include <set>
+#include <utility>
 #include <vector>
 
 #include "platform/CityLock.h"
 #include "render/scene/GroundDrawing.h"
 #include "sc4/LightingManager.h"
 #include "sc4/OverlayManager.h"
+#include "sc4/TerrainFeed.h"
 #include "sc4/cSTETerrain.h"
 
 namespace sc4 {
@@ -26,7 +32,9 @@ static_assert(scene::kEnabled == kOverlayFlagEnabled && scene::kTransformed == k
 class cGroundScene {
 public:
     // managers: by scene::GroundLayer; any may be null. They and the terrain outlive the scene.
-    cGroundScene(cSTETerrain& terrain, cSTEOverlayManager* const (&managers)[scene::kGroundLayers]) : drawing(kByteLimit), terrain_(terrain) {
+    cGroundScene(cSTETerrain& terrain, cSTEOverlayManager* const (&managers)[scene::kGroundLayers]) : drawing(ByteLimit(terrain)), terrain_(terrain) {
+        feed.Resize(static_cast<int>(terrain.CellCountX()) + 1, static_cast<int>(terrain.CellCountZ()) + 1);
+        terrain_.SetFeed(&feed);
         for (int layer = 0; layer < scene::kGroundLayers; ++layer) {
             layers_[layer].manager = managers[layer];
             if (managers[layer]) managers[layer]->SetChanges(&layers_[layer].changes);
@@ -34,6 +42,7 @@ public:
     }
     ~cGroundScene() {
         platform::AssertCityOwner("cGroundScene");
+        terrain_.SetFeed(nullptr);
         for (Layer& layer : layers_)
             if (layer.manager) layer.manager->SetChanges(nullptr);
         drawing.Drop();
@@ -43,7 +52,8 @@ public:
     cGroundScene& operator=(const cGroundScene&) = delete;
 
     // The next picture's packet, with the changes that belong before it. The views' row tables are copied.
-    void Extract(const scene::ShadowView& shadowView, const scene::DecalView& decalView, const cSC4LightingManager* lighting) {
+    void Extract(const scene::ShadowView& shadowView, const scene::DecalView& decalView, const cSC4LightingManager* lighting,
+                 const scene::TerrainState* terrain = nullptr) {
         platform::AssertCityOwner("cGroundScene::Extract");
         FreeReturned();
         const int vertsX = static_cast<int>(terrain_.CellCountX()) + 1, vertsZ = static_cast<int>(terrain_.CellCountZ()) + 1;
@@ -56,15 +66,8 @@ public:
         everything |= drawing.link.Lost();
         if (everything && !drawing.link.MayResend()) return Publish();   // empty, but it lets the drawing read on
         if (everything) Begin(vertsX, vertsZ);
-        if (everything || terrain_.AltitudeRevision() != heightsAt_) {
-            const cSTETerrain::AltitudeRange range = terrain_.TakeChangedAltitudes();
-            const std::uint32_t last = everything ? 0xffffffffu : range.last, first = everything ? 0u : range.first;
-            const std::vector<cSTETerrain::Vertex>& vertices = terrain_.Vertices();
-            SendTiles(heights_, scene::GroundResource::Kind::Heights, static_cast<int>(first / static_cast<std::uint32_t>(vertsX)),
-                      static_cast<int>(std::min<std::uint32_t>(last / static_cast<std::uint32_t>(vertsX), static_cast<std::uint32_t>(vertsZ - 1))),
-                      [&](int x, int z) { return vertices[static_cast<std::size_t>(z) * static_cast<std::size_t>(vertsX) + static_cast<std::size_t>(x)].altitude; });
-            heightsAt_ = terrain_.AltitudeRevision();
-        }
+        SendHeights(everything);
+        if (terrain) SendTerrain(*terrain, everything);
         if (lighting && (everything || lighting->ShadowRevision() != crestsAt_)) {
             SendTiles(crests_, scene::GroundResource::Kind::Crests, 0, vertsZ - 1, [&](int x, int z) { return lighting->CrestAbove(x, z); });
             if (lighting->HillShadowsEnabled())
@@ -80,7 +83,7 @@ public:
             const std::vector<cSTETerrain::Vertex>& vertices = terrain_.Vertices();
             for (int axis = 0; axis < 3; ++axis)
                 SendTiles(normals_[axis], static_cast<scene::GroundResource::Kind>(static_cast<int>(scene::GroundResource::Kind::NormalsX) + axis), 0, vertsZ - 1,
-                          [&](int x, int z) { return vertices[static_cast<std::size_t>(z) * static_cast<std::size_t>(vertsX) + static_cast<std::size_t>(x)].normal[axis]; });
+                          [&](int x, int z) { return vertices[Index(x, z)].normal[axis]; });
             normalsAt_ = terrain_.NormalRevision();
         }
         for (int index = 0; index < scene::kGroundLayers; ++index) {
@@ -126,6 +129,23 @@ public:
         return Counted(decalCount, cause) ? &drawing.decals : nullptr;
     }
 
+    // Before the terrain is drawn with the city lock held: the drawing's copy is brought to this moment. False: there is no whole copy,
+    // the terrain view draws the live terrain. What was prepared from the heights before is not used when they moved.
+    bool CatchUp(const scene::TerrainState& state) {
+        platform::AssertCityOwner("cGroundScene::CatchUp");
+        const bool whole = begun_ && drawing.HasTerrain() && !drawing.link.Lost() &&
+                           terrain_.Vertices().size() == static_cast<std::size_t>(vertsX_) * static_cast<std::size_t>(vertsZ_);
+        if (!whole) return Counted(terrainCount, "no copy");
+        const bool heights = terrain_.AltitudeRevision() != heightsAt_;
+        if (!heights && !feed.any && feed.levelChanged.empty() && state == state_) return Counted(terrainCount, nullptr);
+        if (heights) ++serial_;
+        SendHeights(false);
+        SendTerrain(state, false);
+        Counted(terrainCount, "late");
+        drawing.ReadOn();
+        return !drawing.link.Lost();
+    }
+
     const cSTETerrain& Terrain() const { return terrain_; }
 
     struct Count {
@@ -134,18 +154,24 @@ public:
         const char* cause = "";            // of the last live one
     };
     Count shadowCount, decalCount;
+    Count terrainCount;   // draws of the terrain; live: "late", after CatchUp had something to send, or "no copy"
     scene::GroundDrawing drawing;
+    TerrainFeed feed;     // the terrain's and its view's notes
 
 private:
-    static constexpr std::size_t kByteLimit = 16u << 20;   // of changes that nobody has read; the first copy of a city is not counted
+    // Of changes that nobody has read; the first copy of a city is not counted. One picture's always fit, also when a rotation lights
+    // the whole surface and a zoom textures it anew.
+    static std::size_t ByteLimit(const cSTETerrain& terrain) { return (16u << 20) + terrain.VertexCount() * std::size_t{32}; }
     struct Sent {
         scene::Handle handle;
         const scene::OverlayResource* copy = nullptr;   // what the drawing has or will read; alive until it is replaced or removed
     };
-    struct SentTile {
+    template <class Value>
+    struct SentOf {
         scene::Handle handle;
-        const scene::TileResource* copy = nullptr;
+        const scene::TileOf<Value>* copy = nullptr;
     };
+    using SentTile = SentOf<float>;
     struct SentLight {
         scene::Handle handle;
         const scene::LightResource* copy = nullptr;
@@ -173,7 +199,13 @@ private:
         tilesX_ = (vertsX + scene::kTileSide - 1) >> scene::kTileShift;
         tilesZ_ = (vertsZ + scene::kTileSide - 1) >> scene::kTileShift;
         heights_.assign(static_cast<std::size_t>(tilesX_) * static_cast<std::size_t>(tilesZ_), {});
-        crests_ = crestLevels_ = normals_[0] = normals_[1] = normals_[2] = heights_;
+        crests_ = crestLevels_ = normals_[0] = normals_[1] = normals_[2] = water_ = heights_;
+        flags_.assign(heights_.size(), {});
+        surfaceLayers_.assign(heights_.size(), {});
+        colours_.assign(heights_.size(), {});
+        stateHandle_ = {};
+        levels_.clear();
+        feed.Resize(vertsX, vertsZ);
         light_ = {};
         for (Layer& layer : layers_) {
             layer.sent.clear();
@@ -183,21 +215,79 @@ private:
     template <class Value>
     void SendTiles(std::vector<SentTile>& sent, scene::GroundResource::Kind kind, int firstRow, int lastRow, Value&& value) {
         for (int tileZ = firstRow >> scene::kTileShift; firstRow <= lastRow && tileZ <= lastRow >> scene::kTileShift; ++tileZ)
-            for (int tileX = 0; tileX < tilesX_; ++tileX) {
-                float values[scene::kTileSide * scene::kTileSide] = {};
-                const int left = tileX << scene::kTileShift, top = tileZ << scene::kTileShift;
-                for (int z = top; z < std::min(top + scene::kTileSide, vertsZ_); ++z)
-                    for (int x = left; x < std::min(left + scene::kTileSide, vertsX_); ++x) values[(z - top) * scene::kTileSide + x - left] = value(x, z);
-                const int tile = tileZ * tilesX_ + tileX;
-                SentTile& last = sent[static_cast<std::size_t>(tile)];
-                if (last.copy && std::memcmp(last.copy->values, values, sizeof values) == 0) continue;
-                auto* copy = new scene::TileResource(kind);
-                copy->tilesX = tilesX_;
-                copy->tilesZ = tilesZ_;
-                copy->tile = tile;
-                std::memcpy(copy->values, values, sizeof values);
-                Send(last, copy, sizeof *copy);
+            for (int tileX = 0; tileX < tilesX_; ++tileX) SendTile(sent, kind, tileZ * tilesX_ + tileX, value);
+    }
+    template <class Value, class Fn>
+    void SendTile(std::vector<SentOf<Value>>& sent, scene::GroundResource::Kind kind, int tile, Fn&& value) {
+        Value values[scene::kTileSide * scene::kTileSide] = {};
+        const int left = tile % tilesX_ << scene::kTileShift, top = tile / tilesX_ << scene::kTileShift;
+        for (int z = top; z < std::min(top + scene::kTileSide, vertsZ_); ++z)
+            for (int x = left; x < std::min(left + scene::kTileSide, vertsX_); ++x) values[(z - top) * scene::kTileSide + x - left] = value(x, z);
+        SentOf<Value>& last = sent[static_cast<std::size_t>(tile)];
+        if (last.copy && std::memcmp(last.copy->values, values, sizeof values) == 0) return;
+        auto* copy = new scene::TileOf<Value>(kind);
+        copy->tilesX = tilesX_;
+        copy->tilesZ = tilesZ_;
+        copy->tile = tile;
+        std::memcpy(copy->values, values, sizeof values);
+        Send(last, copy, sizeof *copy);
+    }
+    std::size_t Index(int x, int z) const { return static_cast<std::size_t>(z) * static_cast<std::size_t>(vertsX_) + static_cast<std::size_t>(x); }
+    void SendHeights(bool everything) {
+        if (!everything && terrain_.AltitudeRevision() == heightsAt_) return;
+        const cSTETerrain::AltitudeRange range = terrain_.TakeChangedAltitudes();
+        const std::uint32_t last = everything ? 0xffffffffu : range.last, first = everything ? 0u : range.first;
+        const auto row = static_cast<std::uint32_t>(vertsX_);
+        const int firstRow = static_cast<int>(first / row), lastRow = static_cast<int>(std::min<std::uint32_t>(last / row, static_cast<std::uint32_t>(vertsZ_ - 1)));
+        const std::vector<cSTETerrain::Vertex>& vertices = terrain_.Vertices();
+        SendTiles(heights_, scene::GroundResource::Kind::Heights, firstRow, lastRow, [&](int x, int z) { return vertices[Index(x, z)].altitude; });
+        if (firstRow <= lastRow) feed.Note(scene::kPartWater, 0, firstRow, vertsX_ - 1, lastRow);   // whoever writes an altitude writes its water
+        heightsAt_ = terrain_.AltitudeRevision();
+    }
+    // The terrain view's part: the noted tiles that differ, the state, the levelled cells.
+    void SendTerrain(const scene::TerrainState& state, bool everything) {
+        using Kind = scene::GroundResource::Kind;
+        everything |= !stateHandle_;   // the first the drawing hears of it is whole
+        if (everything) {
+            feed.Note(scene::kPartAll, 0, 0, vertsX_ - 1, vertsZ_ - 1);
+            feed.levelChanged.clear();
+            for (const auto& [at, cell] : feed.levelled) feed.levelChanged.push_back(at);
+        }
+        if (everything || !(state == state_)) {
+            auto* copy = new scene::TerrainResource;
+            copy->state = state_ = state;
+            SendTo(stateHandle_, copy, sizeof *copy);
+        }
+        const std::vector<cSTETerrain::Vertex>& vertices = terrain_.Vertices();
+        const std::vector<float>& depths = terrain_.WaterDepth();
+        for (std::size_t n = 0; feed.any && n < feed.tiles.size(); ++n) {
+            const std::uint8_t parts = std::exchange(feed.tiles[n], std::uint8_t{0});
+            const int tile = static_cast<int>(n);
+            if (parts & scene::kPartWater) SendTile(water_, Kind::Water, tile, [&](int x, int z) { return depths[Index(x, z)]; });
+            if (parts & scene::kPartFlags)
+                SendTile(flags_, Kind::Flags, tile, [&](int x, int z) { return static_cast<std::uint16_t>(vertices[Index(x, z)].flags & scene::kDrawnFlags); });
+            if (parts & scene::kPartLayers) SendTile(surfaceLayers_, Kind::Layers, tile, [&](int x, int z) { return Bytes<scene::SurfaceLayers>(vertices[Index(x, z)].surface + 6); });
+            if (parts & scene::kPartColours) SendTile(colours_, Kind::Colours, tile, [&](int x, int z) { return Bytes<scene::SurfaceColours>(vertices[Index(x, z)].surface); });
+        }
+        feed.any = false;
+        for (const auto& at : std::exchange(feed.levelChanged, {})) {
+            const auto found = feed.levelled.find(at);
+            scene::Handle& handle = levels_[at];
+            if (found == feed.levelled.end()) {
+                if (handle) drawing.link.Remove(handle);
+                levels_.erase(at);
+                continue;
             }
+            auto* copy = new scene::LevelResource;
+            copy->cell = found->second;
+            SendTo(handle, copy, sizeof *copy);
+        }
+    }
+    template <class Array>
+    static Array Bytes(const std::uint8_t* from) {
+        Array bytes;
+        std::memcpy(bytes.data(), from, bytes.size());
+        return bytes;
     }
     void SendLight(const cSC4LightingManager& lighting) {
         auto* copy = new scene::LightResource;
@@ -222,10 +312,13 @@ private:
         for (int i = 0; i < 2; ++i) copy->light.maps[i].pixels = pixels_->of[i].data();
         Send(light_, copy, bytes);
     }
+    void SendTo(scene::Handle& handle, scene::GroundResource* copy, std::size_t bytes) {
+        if (handle) drawing.link.Change(handle, copy, bytes);
+        else handle = drawing.link.Insert(copy, bytes);
+    }
     template <class Last, class Copy>
     void Send(Last& last, Copy* copy, std::size_t bytes) {
-        if (last.handle) drawing.link.Change(last.handle, copy, bytes);
-        else last.handle = drawing.link.Insert(copy, bytes);
+        SendTo(last.handle, copy, bytes);
         if (!drawing.link.Lost()) last.copy = copy;   // else it came straight back, and everything will be sent again
     }
 
@@ -278,13 +371,16 @@ private:
     }
     void FreeReturned() {
         drawing.link.FreeReturned([](scene::GroundResource* resource) {
-            if (resource->kind == scene::GroundResource::Kind::Light) {
-                delete static_cast<scene::LightResource*>(resource);
-                return;
-            }
-            if (resource->kind != scene::GroundResource::Kind::Overlay) {
-                delete static_cast<scene::TileResource*>(resource);
-                return;
+            using Kind = scene::GroundResource::Kind;
+            switch (resource->kind) {
+            case Kind::Overlay: break;
+            case Kind::Light: delete static_cast<scene::LightResource*>(resource); return;
+            case Kind::Terrain: delete static_cast<scene::TerrainResource*>(resource); return;
+            case Kind::Level: delete static_cast<scene::LevelResource*>(resource); return;
+            case Kind::Flags: delete static_cast<scene::FlagTile*>(resource); return;
+            case Kind::Layers: delete static_cast<scene::LayerTile*>(resource); return;
+            case Kind::Colours: delete static_cast<scene::ColourTile*>(resource); return;
+            default: delete static_cast<scene::TileResource*>(resource); return;
             }
             auto* overlay = static_cast<scene::OverlayResource*>(resource);
             if (overlay->texture) static_cast<IOverlayTexture*>(overlay->texture)->Release();
@@ -324,7 +420,13 @@ private:
 
     cSTETerrain& terrain_;
     Layer layers_[scene::kGroundLayers];
-    std::vector<SentTile> heights_, crests_, crestLevels_, normals_[3];
+    std::vector<SentTile> heights_, crests_, crestLevels_, normals_[3], water_;
+    std::vector<SentOf<std::uint16_t>> flags_;
+    std::vector<SentOf<scene::SurfaceLayers>> surfaceLayers_;
+    std::vector<SentOf<scene::SurfaceColours>> colours_;
+    scene::TerrainState state_;   // sent last
+    scene::Handle stateHandle_;
+    std::map<std::pair<int, int>, scene::Handle> levels_;
     SentLight light_;
     std::shared_ptr<const scene::LightResource::Pixels> pixels_;   // of the light sent last
     std::uint64_t heightsAt_ = 0, crestsAt_ = 0, lightAt_ = 0, normalsAt_ = 0, serial_ = 0;

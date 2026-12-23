@@ -26,6 +26,7 @@
 #include "sc4/ISC4RegionalCity.h"
 #include "sc4/Region.h"
 #include "sc4/SCProperty.h"
+#include "sc4/TerrainFeed.h"
 
 namespace {
 // SC4_DEBUG: what the flora brush did with the cells of one stroke (printed after the stroke).
@@ -330,7 +331,18 @@ bool cSTETerrain::SetSeaLevel(float level) {
     return true;
 }
 
+void cSTETerrain::Note(int parts, const TerrainRect& r) {
+    if (feed_) feed_->Note(parts, r.left, r.top, r.right, r.bottom);
+}
+
+void cSTETerrain::CellChanged(std::uint32_t cx, std::uint32_t cz) {
+    const auto x = static_cast<std::int32_t>(cx), z = static_cast<std::int32_t>(cz);
+    Note(scene::kPartFlags, {x, z, x, z});
+    if (onCellChanged_) onCellChanged_(cz, cx);
+}
+
 void cSTETerrain::RecomputeWaterLevel(const TerrainRect& r) {
+    Note(scene::kPartWater, r);
     for (std::int32_t z = r.top; z <= r.bottom; ++z)
         for (std::int32_t x = r.left; x <= r.right; ++x) {
             const std::size_t i = static_cast<std::size_t>(z) * vertsX_ + static_cast<std::size_t>(x);
@@ -598,6 +610,7 @@ bool cSTETerrain::LoadVertexProperties(cIGZPersistDBSegment* segment) {
     AutoLoad in(segment, kTypeVertexProps, kGroupTerrain, kInstanceVertexProps);
     if (!in.IsOpen() || in.Version() != 1 || vertices_.empty()) return false;
     for (std::uint32_t i = 0; i < totalVerts_; ++i) in.Stream().GetFieldUint16(vertices_[i].flags);
+    Note(scene::kPartFlags, gridRect_);
     return true;
 }
 
@@ -1762,6 +1775,7 @@ void cSTETerrain::ResetWaterToSeaLevel(const TerrainRect& r) {
     // the surface water object keeps its own depths (Init computed them before a new city's heights existed): the
     // original resets that object at these same call sites (Windows 0x0073d180 from Create, SetSeaLevel, DoWaterErosion)
     normalRevision_ = NextRevision();
+    Note(scene::kPartWater, r);
     if (ITerrainHost* host = TerrainHost()) host->SurfaceWaterResetToSeaLevel(r);
 }
 
@@ -1928,6 +1942,7 @@ void cSTETerrain::DoFloodFlowStep() {
     const std::int32_t cellsZ = static_cast<std::int32_t>(cellsZ_);
     const float sea = tuning_.seaLevel;
     if (static_cast<std::int32_t>(floodStep_) < 0x1f5) {
+        Note(scene::kPartWater, {floodRect_.left - 1, floodRect_.top - 1, floodRect_.right, floodRect_.bottom});   // a cell and its neighbours
         for (std::int32_t z = floodRect_.top; z < floodRect_.bottom; ++z) {
             for (std::int32_t x = floodRect_.left; x < floodRect_.right; ++x) {
                 const std::size_t i = static_cast<std::size_t>(z) * vertsX_ + static_cast<std::size_t>(x);
@@ -2127,6 +2142,7 @@ void cSTETerrain::AssignSurfaceTexturesAndColors(TerrainRect& r) {
     DecideSurfaceCover(r);
     SprayVolcanicAsh(r);   // Windows 0x00748950
     AdjustLandTypeRatios(r);
+    Note(scene::kPartLayers, r);
 }
 
 void cSTETerrain::DecideSurfaceCover(const TerrainRect& r) {
@@ -2599,6 +2615,7 @@ void cSTETerrain::SaveWaterLevelsInTempArray(TerrainRect& r) {
 }
 
 void cSTETerrain::RestoreWaterLevelsFromTempArray(TerrainRect& r) {
+    Note(scene::kPartWater, r);
     for (std::int32_t z = r.top; z <= r.bottom; ++z) {
         const std::size_t row = static_cast<std::size_t>(vertsX_) * static_cast<std::uint32_t>(z);
         for (std::int32_t x = r.left; x <= r.right; ++x) {
@@ -4580,6 +4597,7 @@ void cSTETerrain::ComputeMaxHeightsForEdgeVertices(const TerrainRect& a, const T
 void cSTETerrain::DoLighting(const TerrainRect& r) {
     ITerrainHost* host = TerrainHost();
     if (!host) return;
+    Note(scene::kPartColours, r);
     for (std::int32_t z = r.top; z <= r.bottom; ++z) {
         const std::size_t i = static_cast<std::size_t>(vertsX_) * static_cast<std::uint32_t>(z) +
                               static_cast<std::uint32_t>(r.left);
