@@ -251,16 +251,6 @@ template <class T> T* CityComponentAs(CityComponent c, std::uint32_t clsid) {
     serializable->Release();
     return out;
 }
-// "1,234,567": the thousands separator of the English locale (RZ::LM() string 0, vslot 0x90).
-std::string GroupDigits(std::int64_t value) {
-    const bool negative = value < 0;
-    std::string digits = std::to_string(negative ? -value : value), out;
-    for (std::size_t i = 0; i < digits.size(); ++i) {
-        if (i && (digits.size() - i) % 3 == 0) out += ',';
-        out += digits[i];
-    }
-    return negative ? "-" + out : out;
-}
 // SL::spSimulator as the view sees it (+0x238): the city's cSC4Simulator. The view's hidden pause is the simulator's HiddenPause
 // (vslots 0x50 / 0x68), the speed buttons its Pause / Resume / SetSimSpeed.
 class SimulatorView final : public ISimulatorPauseSink {
@@ -423,7 +413,7 @@ private:
     cSC4BuildingSelectWinProc* proc_;
 };
 
-struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   // FormatDate, PopupModalDialogsSafe / Enabled
+struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   // FormatDate / Number, MakeMoneyString, PopupModalDialogsSafe / Enabled
     void PluginDirectory(cRZString& out) override {   // cISC4App vslot 0xd4
         cSC4App* app = BootApplication();
         if (app) app->GetPluginDirectory(out); else out = cRZString("");
@@ -913,12 +903,6 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
     void AmbientLightChanged() override { native::UpdateAmbientLightLevel(); }
     int CityPopulation() override { auto* r = CityComponentAs<cSC4ResidentialSimulator>(CityComponent::ResidentialSimulator, kGZCLSID_cSC4ResidentialSimulator); return r ? r->GetPopulation() : 0; }
     std::int64_t CityFunds() override { auto* b = CityComponentAs<cSC4BudgetSimulator>(CityComponent::BudgetSimulator, kGZCLSID_cSC4BudgetSimulator); return b ? b->GetTotalFunds() : 0; }
-    void FormatNumber(std::int64_t value, cIGZString& out) override { out.AssignFromCString(GroupDigits(value).c_str()); }
-    // SC4MakeMoneyString: the simoleon sign and the grouped amount ("§1,290,385", "-§500")
-    void MakeMoneyString(std::int64_t value, cIGZString& out) override {
-        const std::string grouped = GroupDigits(value < 0 ? -value : value);
-        out.AssignFromCString(((value < 0 ? "-\xc2\xa7" : "\xc2\xa7") + grouped).c_str());   // UTF-8, as the fonts decode
-    }
     bool SimulationDate(int& day, int& month, int& year, int& startYear) override {
         auto* simulator = CityComponentAs<cSC4Simulator>(CityComponent::Simulator, kGZCLSID_cSC4Simulator);
         if (!simulator) return false;
@@ -1124,7 +1108,7 @@ void RunGraphicOptionsDialog(std::function<std::uint8_t*()> preferences) {
 }
 
 // #City# #Mayor# #Year# #Population# #Region# for the string detokenizer (cSCStringDetokenizerDefault): the loaded city, its
-// simulator date, its residential population (numbers grouped as the English locale does) and the app's region name.
+// simulator date, its residential population (numbers grouped as the game's language does) and the app's region name.
 class DetokenizerHost final : public sc4::IDetokenizerHost {
 public:
     bool CityName(cIGZString& out) override {
@@ -1152,7 +1136,7 @@ public:
         population = static_cast<int>(residential->GetPopulation());
         return true;
     }
-    void FormatNumber(long value, cIGZString& out) override { out.AssignFromCString(GroupDigits(value).c_str()); }
+    void FormatNumber(long value, cIGZString& out) override { FormatLanguageNumber(value, out); }   // 0x10005e8f1, 0x10005e959
     // #Region# (i386 0x0003ea72): SL::spSC4 vslot 0x88 GetRegion -> its name.
     bool GetRegionName(cIGZString& out) override {
         cISC4Region* region = SL::spSC4 ? SL::spSC4->GetRegion() : nullptr;

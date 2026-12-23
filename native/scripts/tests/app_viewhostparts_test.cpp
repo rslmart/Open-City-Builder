@@ -17,6 +17,14 @@ bool g_safe = true, g_enabled = true;   // the game's own answers
 struct Seam {
     virtual ~Seam() = default;
     virtual void FormatDate(int day, int month, int year, cIGZString& out) = 0;
+    virtual void FormatNumber(std::int64_t value, cIGZString& out) = 0;
+    virtual void MakeMoneyString(std::int64_t value, cIGZString& out) = 0;
+};
+// what the game installs at boot (NativeBudgetUi.cpp): the utility of the game's language
+struct Formatter final : sc4::ILanguageFormatter {
+    void FormatMoney(std::int64_t value, cIGZString& out, const cRZString& symbol) override { g_languages->GetLanguageUtility(0)->MakeMoneyString(value, out, &symbol); }
+    void FormatMoney(double, cIGZString&, const cIGZString&, const cRZString&) override {}
+    void FormatNumber(std::int64_t, cRZString&) override {}
 };
 struct PopupSeam {   // IView3DWinHost and IAdvisorPopupTrackerHost
     virtual ~PopupSeam() = default;
@@ -46,6 +54,20 @@ int main() {
     CHECK(g_languages->SetCurrentLanguage(4));
     host.FormatDate(1, 1, 0, text);
     CHECK(shows("1.1.00"));
+    CHECK(g_languages->SetCurrentLanguage(1));
+
+    // the population, the treasury and the cost at the cursor: English, then German
+    Formatter formatter;
+    sc4::SetLanguageFormatter(&formatter);
+    host.FormatNumber(1234567, text);
+    CHECK(shows("1,234,567"));
+    host.MakeMoneyString(-1290385, text);
+    CHECK(shows("-\xc2\xa7" "1,290,385"));
+    CHECK(g_languages->SetCurrentLanguage(4));
+    host.FormatNumber(1234567, text);
+    CHECK(shows("1.234.567"));
+    host.MakeMoneyString(1290385, text);
+    CHECK(std::strstr(text.ToChar(), "1.290.385") && std::strstr(text.ToChar(), "\xc2\xa7"));
     CHECK(g_languages->SetCurrentLanguage(1));
 
     // Dialogs: a held mouse button, a dialog that is already up or a locked city makes it unsafe, the game's switch turns them
