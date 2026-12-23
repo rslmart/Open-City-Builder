@@ -30,7 +30,8 @@ public:
 
     std::vector<SC4GridElement*> elements;          // +0
     std::uint32_t flags = 0;                        // +0x18 (only the low 16 bits are ever written)
-    bool changed = true;                            // port: an element came, went or may have become dynamic; the reader clears it
+    // port: an element came, went or changed its flags. Bit 0: for the dynamic view, which clears it; bit 1: listed in SC4QuadGrid::changes.
+    std::uint8_t changed = 1;
 };
 
 class SC4QuadGrid {
@@ -53,8 +54,11 @@ public:
     int Dimension() const { return dimension_; }
     float CellSize() const { return cellSize_; }
     SC4QuadGridQuadrant& Quadrant(int x, int z) { return grid_[x][z]; }
+    // port: when set, the number (x * Dimension() + z) of every quadrant that changes, once until bit 1 of its `changed` is cleared.
+    std::vector<std::uint32_t>* changes = nullptr;
 
 private:
+    void Note(int x, int z);         // port: `changes`
     int Cell(float value) const;
     bool ClampedRange(const SC4GridElement* element, int& xMin, int& zMin, int& xMax, int& zMax) const;
 

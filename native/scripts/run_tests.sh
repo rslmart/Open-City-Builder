@@ -96,6 +96,7 @@ declare -a TESTS=(
  "gz_filefind:$T/gz_filefind_test.cpp $S/gz/FileFind.cpp $S/rz/cRZString.cpp"
  "gz_winimeserver:$T/gz_winimeserver_test.cpp $S/gz/WinIMEServer.cpp $S/rz/cRZSysServPtr.cpp"
  "sc4_quadgrid:$T/sc4_quadgrid_test.cpp $S/sc4/QuadGrid.cpp"
+ "sc4_staticscene:$T/sc4_staticscene_test.cpp $S/sc4/QuadGrid.cpp -lpthread"
  "render_primitivepool:$T/render_primitivepool_test.cpp $S/render/PrimitivePool.cpp $S/render/SimGL.cpp"
  "sc4_texutil:$T/sc4_texutil_test.cpp $S/sc4/TexUtil.cpp $S/gz/Buffer.cpp $S/render/gd/GDriverBase.cpp $S/rz/cRZString.cpp -I$T"
  "sc4_slbuffer:$T/sc4_slbuffer_test.cpp $S/sc4/SLBuffer.cpp $S/gz/Buffer.cpp $S/rz/cRZString.cpp"

@@ -46,6 +46,7 @@ static inline int RenderRefBacktrace(void**, int) { return 0; }
 #include "sc4/RenderProperties.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4/SimStreamOps.h"
+#include "sc4/StaticScene.h"
 
 namespace sc4 {
 
@@ -448,6 +449,7 @@ void cSC43DRender::FitContainerToCity(float sizeX, float sizeZ) {
     if (quadGrid_->ElementCount() > 0) {
         ReplaceQuadGrid(viewUtilities_ ? viewUtilities_->Rotation() : 0);
     } else {
+        if (statics_) statics_->AllLists();
         delete quadGrid_;
         quadGrid_ = CreateQuadGrid();
     }
@@ -458,6 +460,7 @@ bool cSC43DRender::Shutdown() {
     if (!initialized_) return true;
     if (movers_) {     // port: the references it holds go before the models do
         movers_.reset();
+        statics_.reset();
         if (cIGZMessageServer2* server = host_ ? host_->MessageServer() : nullptr) server->RemoveNotification(this, kCityShutdownMessage);
     }
     ClearModelChangeQueue();
@@ -850,7 +853,7 @@ void cSC43DRender::DoFullViewUpdate(ViewUpdateReason reason) {
     ClearDirtyRectangleQueue();
 }
 
-void cSC43DRender::ForceFullRedraw() { DoFullViewUpdate(kViewUpdateForceFullRedraw); }   // 0x1007658ae
+void cSC43DRender::ForceFullRedraw() { RedrawAll(kViewUpdateForceFullRedraw); }   // 0x1007658ae
 
 // i386 0x00504c0c: the camera control's screen offset moved since its last update; Draw blits the backing store by that many
 // pixels (AttemptTranslatedViewUpdate) and redraws only the uncovered strips. The original rounds with the 1.5 * 2^23 trick
@@ -1378,6 +1381,17 @@ void cSC43DRender::QueueDirtyRectangleForBox(int kind, const float* boxMin, cons
                                              s3d::cIS3DModelInstance* model, int extra) {
     // 0x100761a4e: ProjectBoundingBoxToViewportRectangle writes the rectangle's top-left and bottom-right corners into
     // two adjacent pairs, which is exactly a cRZRect.
+    if (statics_) {   // port: in the world until the next Draw
+        scene::Redraw redraw;
+        std::memcpy(redraw.box.min, boxMin, sizeof redraw.box.min);
+        std::memcpy(redraw.box.max, boxMax, sizeof redraw.box.max);
+        redraw.kind = kind;
+        redraw.extra = extra;
+        redraw.frame = drawCounter_;
+        auto* element = kind == 0 && model ? static_cast<SC43DGridElement*>(model->GetCustomData()) : nullptr;
+        if (element) redraw.thing = statics_->Number(*element);
+        return statics_->Redraw(redraw);
+    }
     int rectMin[2] = {0, 0};
     int rectMax[2] = {0, 0};
     viewUtilities_->ProjectBoundingBoxToViewportRectangle(boxMin, boxMax, rectMin, rectMax);
@@ -1407,7 +1421,7 @@ void cSC43DRender::QueueModelChange(SC43DGridElement* element, s3d::cIS3DModelIn
         ProcessModelChangeQueue();
         return;
     }
-    DoFullViewUpdate(kViewUpdateDirtyRectOverflow);
+    RedrawAll(kViewUpdateDirtyRectOverflow);
 }
 
 void cSC43DRender::ClearModelChangeQueue() {
@@ -1529,6 +1543,7 @@ bool cSC43DRender::RemoveModel(s3d::cIS3DModelInstance* model) {
         // A dynamic element leaves the grid immediately; RemoveElement deletes it when the last quadrant lets go.
         if ((element->flags & 0x10) != 0) ProcessModelChangeQueue();
         ForgetMover(std::exchange(element->mover, 0));   // port
+        ForgetThing(std::exchange(element->thing, 0));
         if (quadGrid_ && quadGrid_->RemoveElement(element)) {
             model->Release();   // the reference InsertModel took for the grid
             result = true;
@@ -1630,6 +1645,7 @@ void cSC43DRender::ProcessModelChangeQueue() {
             switch (item.change) {
                 case 0: {   // insert: from here on the element belongs in the static view
                     element->flags = static_cast<std::uint16_t>((flags & ~0x10) | 0x8);
+                    if (statics_) quadGrid_->SetQuadrantFlagsForElement(element, 0);   // port: its quadrants' lists changed
                     if (addDirty) {
                         const int kind = (flags >> 9) & 1;   // the 0x200 property picks a partial update
                         cS3DBoundingBox box;
@@ -1688,6 +1704,7 @@ void cSC43DRender::ProcessModelChangeQueue() {
                     // stay invisible until something else marked its quadrant.
                     if ((after & 0x8) == 0 && (updated & 0x8) != 0 && quadGrid_)
                         quadGrid_->SetQuadrantFlagsForElement(element, 1);
+                    if (statics_ && (after & 0x8) != 0 && (updated & 0x8) == 0) quadGrid_->SetQuadrantFlagsForElement(element, 0);   // port
                     if (!addDirty) break;
                     if ((updated & 0x8) == 0 && (after & 0x8) != 0) {
                         // It became static: draw it into the backing store (the 8 marks the model draw).
@@ -1875,11 +1892,13 @@ bool cSC43DRender::MoveGridElement(SC43DGridElement* element, s3d::cIS3DModelIns
     const std::uint16_t flags = element->flags;
     const std::uint32_t gridFlags = ((flags >> 7) | ~(flags >> 3)) & 1u;
     const std::int32_t cells[4] = {element->x0, element->z0, element->x1, element->z1};
-    const std::uint32_t mover = element->mover;   // port
+    const std::uint32_t mover = element->mover, thing = element->thing;   // port
+    if (statics_) statics_->Moved(*element);
     const bool moved = quadGrid_->MoveElement(element, cellRect, gridFlags);
     if (!moved) {
         model->SetCustomData(nullptr);
         ForgetMover(mover);
+        ForgetThing(thing);
     }
     // port: other cells append the element to its new quadrants (ReplaceQuadGrid). A failed move may have freed the element.
     // Known limit: the quad grid's removal swaps the last entry into the removed slot, so one saved rank per element cannot
@@ -1973,10 +1992,15 @@ void cSC43DRender::ReplaceQuadGrid(int newRotation) {
         element->model = model;
         element->order = gridTilted_ ? old->order : static_cast<std::uint32_t>(i);
         element->mover = old->mover;
+        element->thing = old->thing;
         const bool turned = OrientIcon(model, newRotation);   // port
         cS3DBoundingBox worldBox;
         model->GetWorldBounds(worldBox);
         SetElementBox(element, turned ? worldBox : ElementBox(old));   // a turned icon's old box has its old shape
+        if (statics_) {
+            statics_->Replaced(*element);
+            if (turned) statics_->Moved(*element);
+        }
         SC4RectFloat cellRect;
         WorldToContainerRect(worldBox.min, worldBox.max, cellRect, newRotation);
         quadGrid_->SetGridRectForElement(cellRect, element);   // quirk: the old grid's cell size
@@ -1991,12 +2015,14 @@ void cSC43DRender::ReplaceQuadGrid(int newRotation) {
             if (!newGrid->AddElement(element, gridFlags)) {
                 model->SetCustomData(nullptr);
                 ForgetMover(std::exchange(element->mover, 0));
+                ForgetThing(std::exchange(element->thing, 0));
             }
         }
         if (--element->refCount == 0) delete element;
     }
     if (!gridTilted_) nextGridOrder_ = static_cast<std::uint32_t>(count);
     gridTilted_ = moderncamera::Tilted() || (gridTilted_ && !restoreOrder);   // a grid in a tilted one's order
+    if (statics_) statics_->AllLists();
     delete quadGrid_;
     quadGrid_ = newGrid;
 }
@@ -2070,13 +2096,14 @@ void cSC43DRender::ReevaluateBackingStoreObjectFlags() {
                 element->flags = static_cast<std::uint16_t>(flags & ~0x8u);
         }
     }
+    if (statics_) statics_->AllLists();   // port
     // The original walks the grid's own quadrant vectors; the port walks the axes.
     const int dimension = quadGrid_->Dimension();
     for (int x = 0; x < dimension; ++x)
         for (int z = 0; z < dimension; ++z) {
             SC4QuadGridQuadrant& quadrant = quadGrid_->Quadrant(x, z);
             quadrant.flags = (quadrant.flags & 0xffff0000u) | 1u;
-            quadrant.changed = true;
+            quadrant.changed |= 1;
         }
 }
 
@@ -2155,8 +2182,26 @@ namespace {
 std::uint32_t ModelSortKey(const SC43DGridElement& element, const float* projection) {
     std::uint32_t sortValue = 0;
     if (element.model) element.model->GetSortValue(sortValue);
-    const cS3DBoundingBox box{{element.boundsMinX, element.boundsMinY, element.boundsMinZ}, {element.boundsMaxX, element.boundsMaxY, element.boundsMaxZ}};
-    return scene::DepthKey(box, projection, sortValue);
+    return scene::DepthKey(element.Box(), projection, sortValue);
+}
+
+// The static view's passes (0x100764c54): the models that ask for a further one (draw: true) are collected in the other list.
+template <class Entry, class Draw>
+void DrawInPasses(SC4DrawContext& context, std::vector<Entry>& first, std::vector<Entry>& second, Draw&& draw) {
+    context.SetRenderPass(0);
+    int source = 0;
+    std::vector<Entry>* lists[2] = {&first, &second};
+    while (true) {
+        std::vector<Entry>& current = *lists[source];
+        std::vector<Entry>& next = *lists[1 - source];
+        for (const Entry& entry : current)
+            if (draw(entry)) next.push_back(entry);
+        const std::size_t remaining = next.size();
+        current.clear();
+        source = 1 - source;
+        context.SetRenderPass(context.RenderPass() + 1);
+        if (remaining == 0 || context.RenderPass() >= 12) break;
+    }
 }
 
 // The two shake tables the original keeps at 0x100b73820 / 0x100b73840 (built once, seed 0x58) and its generator.
@@ -2639,11 +2684,18 @@ void cSC43DRender::DrawStaticView() {
     GetVisibleContainerRect(visible, static_cast<FrustumType>(1) /* the original passes 1: < 2 selects the draw frustum */);
     float projection[4] = {};
     ComputeViewportZProjection(projection, *viewUtilities_);
+    int x0 = 0, z0 = 0, x1 = -1, z1 = -1;
+    if (quadGrid_) quadGrid_->GetQuadrantsOfScreenRect(visible, x0, z0, x1, z1);
+    if (statics_ && quadGrid_) return DrawStaticThings(x0, z0, x1, z1, projection);   // port
+    CollectStaticView(x0, z0, x1, z1, projection);
+    DrawInPasses(*drawContext_, modelSortFront_, modelSortBack_,
+                 [this](const cSC4ModelSortElement& entry) { return entry.model && entry.model->Draw(drawContext_, false) == 2; });
+}
+
+void cSC43DRender::CollectStaticView(int x0, int z0, int x1, int z1, const float* projection) {
     modelSortFront_.clear();
     modelSortBack_.clear();
     if (quadGrid_) {
-        int x0 = 0, z0 = 0, x1 = 0, z1 = 0;
-        quadGrid_->GetQuadrantsOfScreenRect(visible, x0, z0, x1, z1);
         for (int x = x0; x <= x1; ++x) {
             for (int z = z0; z <= z1; ++z) {
                 SC4QuadGridQuadrant& quadrant = quadGrid_->Quadrant(x, z);
@@ -2662,28 +2714,75 @@ void cSC43DRender::DrawStaticView() {
         if (!modelSortFront_.empty())
             SortModelList(modelSortFront_.data(), static_cast<int>(modelSortFront_.size()), true);
     }
-    drawContext_->SetRenderPass(0);
-    int source = 0;
-    std::vector<cSC4ModelSortElement>* lists[2] = {&modelSortFront_, &modelSortBack_};
-    while (true) {
-        std::vector<cSC4ModelSortElement>& current = *lists[source];
-        std::vector<cSC4ModelSortElement>& next = *lists[1 - source];
-        for (const cSC4ModelSortElement& entry : current) {
-            if (!entry.model) continue;
-            if (entry.model->Draw(drawContext_, false) == 2) next.push_back(entry);
-        }
-        const std::size_t remaining = next.size();
-        current.clear();
-        source = 1 - source;
-        drawContext_->SetRenderPass(drawContext_->RenderPass() + 1);
-        if (remaining == 0 || drawContext_->RenderPass() >= 12) break;
-    }
 }
+
+// ---- the static view's scene (port, built-in mod "simthread": sc4/StaticScene.h) ----
+void cSC43DRender::ForgetThing(std::uint32_t thing) {
+    if (statics_) statics_->Gone(thing);
+}
+
+void cSC43DRender::RedrawAll(ViewUpdateReason reason) {
+    if (statics_) statics_->RedrawEverything();
+    else DoFullViewUpdate(reason);
+}
+
+void cSC43DRender::SyncStatics() {
+    if (quadGrid_ && statics_->Extract(*quadGrid_)) statics_->drawing.Acquire();
+}
+
+// In Draw only: everything before the view's own movement is seen to (it would keep the stored picture), the boxes after it (they are
+// projected with the camera as it is now, and the waiting rectangles move along).
+void cSC43DRender::TakeRedraws(bool boxes) {
+    SyncStatics();
+    scene::StaticDrawing& drawing = statics_->drawing;
+    if (std::exchange(drawing.redrawEverything, false)) {
+        drawing.redraws.clear();
+        DoFullViewUpdate(kViewUpdateForceFullRedraw);
+    }
+    if (!boxes) return;
+    for (const scene::Redraw& redraw : drawing.redraws) {
+        cRZRect rect{0, 0, 0, 0};
+        viewUtilities_->ProjectBoundingBoxToViewportRectangle(redraw.box.min, redraw.box.max, &rect.left, &rect.right);
+        const int now = std::exchange(drawCounter_, redraw.frame);   // the rectangles' age counts from the report
+        AddDirtyRectangle(redraw.kind, rect, redraw.thing != 0 ? statics_->Model(redraw.thing - 1) : nullptr, redraw.extra);
+        drawCounter_ = now;
+    }
+    drawing.redraws.clear();
+}
+
+// DrawStaticView from the drawing's own lists and boxes, still with the city lock held.
+void cSC43DRender::DrawStaticThings(int x0, int z0, int x1, int z1, const float* projection) {
+    SyncStatics();
+    std::vector<scene::StaticDrawing::Entry>& order = statics_->order;
+    order.clear();
+    statics_->again.clear();
+    statics_->drawing.Walk(x0, z0, x1, z1, [&](std::uint32_t thing, const cS3DBoundingBox& box) {
+        // A texture's number, which most classes change in their draw: asked for here until the thing has a record that knows it.
+        std::uint32_t sortValue = 0;
+        statics_->Model(thing)->GetSortValue(sortValue);
+        order.push_back({thing, scene::DepthKey(box, projection, sortValue)});
+    });
+    scene::SortByKey(order.data(), static_cast<int>(order.size()), true);
+    if (sceneCheck) {
+        CollectStaticView(x0, z0, x1, z1, projection);
+        const bool same = std::equal(order.begin(), order.end(), modelSortFront_.begin(), modelSortFront_.end(),
+                                     [this](const auto& a, const cSC4ModelSortElement& b) { return statics_->Model(a.thing) == b.model && a.key == b.key; });
+        ++statics_->redrawsChecked;
+        if (!same && ++statics_->differences <= 20)
+            std::fprintf(stderr, "scenecheck: static view: %zu things, the original walk has %zu, or another order\n", order.size(), modelSortFront_.size());
+        modelSortFront_.clear();
+    }
+    DrawInPasses(*drawContext_, order, statics_->again, [this](const scene::StaticDrawing::Entry& entry) { return DrawStaticThing(entry.thing); });
+}
+
+// Where the classes' records come in: a thing that has one is drawn from it, the others draw themselves.
+bool cSC43DRender::DrawStaticThing(std::uint32_t thing) { return statics_->Model(thing)->Draw(drawContext_, false) == 2; }
 
 // ---- the dynamic view's scene (port, built-in mod "simthread": sc4/MoverScene.h) ----
 void cSC43DRender::EnableMovers(IMoverModels& models) {
     if (!initialized_ || movers_) return;
     movers_ = std::make_unique<cMoverScene>(models);
+    statics_ = std::make_unique<cStaticScene>();
     recordContext_ = std::make_unique<SC4DrawContext>();
     if (cIGZMessageServer2* server = host_ ? host_->MessageServer() : nullptr) server->AddNotification(this, kCityShutdownMessage);
 }
@@ -2692,11 +2791,15 @@ void cSC43DRender::EnableMovers(IMoverModels& models) {
 // drawn again and no reference stays. The models that are still there join again.
 void cSC43DRender::EndMoverEpoch() {
     const SC4DrawContext::LightCount light = SC4DrawContext::lightCount;
-    if (SceneCheck())
+    if (sceneCheck)
         std::fprintf(stderr, "scenecheck: model light: %u worked out ahead, %u by the manager, %u differences\n", light.ahead, light.asked, light.differences);
-    if (SceneCheck()) std::fprintf(stderr, "scenecheck: kept draws: %u written down, %u differences\n", movers_->keptWritten, movers_->keptDifferences);
+    if (sceneCheck) std::fprintf(stderr, "scenecheck: kept draws: %u written down, %u differences\n", movers_->keptWritten, movers_->keptDifferences);
+    if (sceneCheck)
+        std::fprintf(stderr, "scenecheck: static view: %u redraws, %u differences; sent %llu bytes, %u pages, %u lists\n", std::exchange(statics_->redrawsChecked, 0),
+                     std::exchange(statics_->differences, 0), static_cast<unsigned long long>(statics_->sent.bytes), statics_->sent.pages, statics_->sent.quadrants);
     SC4DrawContext::lightCount = {};
     SetSceneLight(nullptr);
+    statics_->BeginEpoch();
     for (std::size_t i = 0; i < movers_->Count(); ++i)
         if (auto* element = static_cast<SC43DGridElement*>(movers_->Model(i)->GetCustomData())) element->mover = 0;
     movers_->BeginEpoch();
@@ -2730,7 +2833,7 @@ void cSC43DRender::DrawMovingView() {
     drawContext_->SetViewPass(5);
     inDraw_ = false;   // the simulation thread's model changes are those between two pictures
     {
-        platform::CityFreePart part(freeDraw_ && !SceneCheck());
+        platform::CityFreePart part(freeDraw_ && !sceneCheck);
         movingStats.open = part.Open();
         scene::MoverDrawing& drawing = movers_->drawing;
         // The tape plays from the ground's prepared arrays, not from copies: once publishing is separate (slice 6) the packet must own
@@ -2743,7 +2846,7 @@ void cSC43DRender::DrawMovingView() {
     }
     inDraw_ = true;
     drawContext_->AdoptCamera(recordContext_->Camera());   // it drew with the packet's copies
-    if (SceneCheck()) CheckMovingView(serial);
+    if (sceneCheck) CheckMovingView(serial);
 }
 
 void cSC43DRender::DrawViewObjects(int list, int pass) {
@@ -2751,11 +2854,6 @@ void cSC43DRender::DrawViewObjects(int list, int pass) {
     for (const ViewObjectInfo& info : viewObjectLists_[list]) {
         if (info.object) info.object->DrawViewObject(*drawContext_);
     }
-}
-
-bool cSC43DRender::SceneCheck() {   // SC4_SCENECHECK=1: the lists drawn from the packet against the original walk's
-    static const bool on = std::getenv("SC4_SCENECHECK") != nullptr;
-    return on;
 }
 
 // The picture's packet. The calls of the view objects and of every model without a record of its own kind are written down by a
@@ -2768,7 +2866,7 @@ void cSC43DRender::ExtractMovingView(std::vector<cSC4ModelSortElement> (&serial)
     SC4DrawContext* const own = std::exchange(drawContext_, recordContext_.get());
     DrawViewObjects(0, 3);
     picture.before = {0, picture.tape.End()};
-    if (SceneCheck()) {   // before a sprite's refresh changes its sort value
+    if (sceneCheck) {   // before a sprite's refresh changes its sort value
         CollectDynamicView();
         serial[0] = modelSortFront_;
         serial[1] = modelSortBack_;
@@ -2803,8 +2901,8 @@ void cSC43DRender::ExtractMovingView(std::vector<cSC4ModelSortElement> (&serial)
                 const bool inView = x >= x0 && x <= x1 && z >= z0 && z <= z1;
                 std::vector<SC43DGridElement*>& elements = dynamicElements_[static_cast<std::size_t>(x) * static_cast<std::size_t>(dimension) + static_cast<std::size_t>(z)];
                 const auto dynamic = [](const SC43DGridElement* element) { return (element->flags & 0x88) != 0x8; };   // DrawDynamicView's test
-                if (quadrant.changed) {
-                    quadrant.changed = false;
+                if ((quadrant.changed & 1) != 0) {
+                    quadrant.changed &= 2;
                     elements.clear();
                     for (SC4GridElement* base : quadrant.elements)
                         if (auto* element = static_cast<SC43DGridElement*>(base); dynamic(element)) elements.push_back(element);
@@ -2851,7 +2949,7 @@ void cSC43DRender::ExtractMovingView(std::vector<cSC4ModelSortElement> (&serial)
         std::size_t left = 0;
         for (const RecordedModel entry : models) {
             const auto* element = static_cast<const SC43DGridElement*>(entry.model->GetCustomData());
-            const int kept = element && element->mover != 0 ? movers_->Keep(element->mover, *drawContext_, pass, SceneCheck(), picture) : 0;
+            const int kept = element && element->mover != 0 ? movers_->Keep(element->mover, *drawContext_, pass, sceneCheck, picture) : 0;
             passes = std::max(passes, kept);
             if (kept == 0) models[left++] = entry;
         }
@@ -3323,6 +3421,7 @@ void cSC43DRender::Draw() {
     // 0x1007659f6: one frame. A pending translated update is tried first; the static view is restored from (or saved
     // into) the backing store, the dynamic view and the two view-object lists follow, then the UI camera is restored.
     IRender3DSettings& settings = RendererSettings();
+    if (statics_ && !inDraw_) TakeRedraws(false);   // port
     // Port (built-in mod "moderncamera"): once the mod has tilted the view (never while it is off), a camera pitch other than
     // the grid's is taken up here, before the frame's translated update and its queries of the grid. So is the mod turned off
     // over a grid still in a tilted one's order, whatever its pitch: the rebuild restores the classic order (ReplaceQuadGrid).
@@ -3350,6 +3449,7 @@ void cSC43DRender::Draw() {
         viewOffsetX_ = 0;
         viewOffsetY_ = 0;
         if (translated) {
+            if (statics_) TakeRedraws(true);   // port
             ApplyViewEffects();
             return;
         }
@@ -3363,6 +3463,7 @@ void cSC43DRender::Draw() {
     ++drawCounter_;   // Windows 0x007cb5b6
     // 0x100765a93: the model changes queued since the last frame are applied before the static view pass.
     if (!modelChanges_.empty()) ProcessModelChangeQueue();
+    if (statics_) TakeRedraws(true);   // port
     drawContext_->SetDefaultRenderStateUnilaterally();
     drawContext_->SetLighting(false);
     bool restored = false;
