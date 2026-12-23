@@ -8,6 +8,8 @@
 #include <SDL.h>
 #include "app/NativeAnimationTicks.h"
 #include "app/NativeBoot.h"
+#include "app/NativeZoneTool.h"
+#include "platform/MainSide.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/AnimationTickManager.h"
 
@@ -17,7 +19,7 @@ static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
 
 namespace {
-struct Target final : cIGZMessageTarget2 {
+struct Target : cIGZMessageTarget2 {
     bool QueryInterface(std::uint32_t, void**) override { return false; }
     std::uint32_t AddRef() override { return ++refs; }
     std::uint32_t Release() override { return --refs; }
@@ -36,6 +38,10 @@ struct Target final : cIGZMessageTarget2 {
     std::uint32_t type = 0, delta = 0;
     float milliseconds = 0;
     std::function<void()> onTick;
+};
+struct Window final : Target, platform::TicksWithoutCity {   // its tick needs the city when so much time has gathered
+    bool TickNeedsCity(float ms) const override { return ms >= needsAt; }
+    float needsAt = 1000;
 };
 }  // namespace
 cGZFramework* native::BootFramework() { return nullptr; }
@@ -159,6 +165,48 @@ int main() {
     native::TickAnimationOnly(isWindow);
     CHECK(window.calls == 2);
     native::StopAnimationTicks();
+
+    // A window that is marked asks for no turn while it is on the list; one that is not does. The marked one is ticked without the city, but
+    // for a tick that needs it: that one waits for a turn and gets the whole time.
+    {
+        CHECK(native::StartAnimationTicks());
+        Window marked;
+        Target other;
+        const auto inTurns = [](cIGZMessageTarget2* target) { return !dynamic_cast<platform::TicksWithoutCity*>(target); };
+        cSC4AnimationTickManager& ticks = *native::AnimationTickManager();
+        ticks.AddTickableObject(&marked, 0xc0);
+        CHECK(!native::AnimatesAny(inTurns));
+        ticks.AddTickableObject(&other, 0xc0);
+        CHECK(native::AnimatesAny(inTurns));
+        CHECK(!ticks.TickFree(100, false) && marked.calls == 1);
+        CHECK(!ticks.TickFree(116, false) && marked.calls == 2 && marked.milliseconds == 16.0f && marked.type == kAnimationTickMessage);
+        marked.needsAt = 20;
+        CHECK(ticks.TickFree(146, false) && marked.calls == 2);
+        CHECK(!ticks.TickFree(156, true) && marked.calls == 3 && marked.milliseconds == 40.0f);
+        ticks.RemoveTickableObject(&marked, 0xffffffffu);
+        CHECK(!ticks.TickFree(200, true) && marked.calls == 3 && marked.refs == 1 && other.calls == 0);
+        native::StopAnimationTicks();
+        CHECK(other.refs == 1);
+    }
+
+    // The tools' ticks: a turn is asked for while a target has something to do; the pump reaches all of them
+    {
+        static bool wants = false;
+        Target tool, panel;
+        CHECK(!native::ToolTicks());
+        native::StartToolTick(&panel, 0xff, [](cIGZMessageTarget2*) { return wants; });
+        CHECK(!native::ToolTicks());
+        wants = true;
+        CHECK(native::ToolTicks());
+        wants = false;
+        native::StartToolTick(&tool, 0xff);
+        CHECK(native::ToolTicks());
+        native::PumpToolTicks(16);
+        CHECK(tool.calls == 1 && panel.calls == 1);
+        native::StopToolTick(&tool);
+        native::StopToolTick(&panel);
+        CHECK(!native::ToolTicks());
+    }
 
     if (failures == 0) std::printf("sc4_animationtickmanager: all ok\n");
     return failures ? 1 : 0;

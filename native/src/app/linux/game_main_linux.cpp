@@ -1254,7 +1254,7 @@ std::uint32_t MainCauses(double at) {
     const auto bit = [](bool on, platform::TurnCause cause) { return on ? platform::Bit(cause) : 0u; };
     return bit(native::HeldInput().Any([](const SDL_Event&) { return true; }), Input) | bit(native::ToolTicks(), Tool) |
            bit(view && (view->IsScrolling() || view->IsSimHiddenPaused()), Scroll) | bit(native::g_cityInbox.Waiting() != 0, Asked) |
-           bit(linuxapp::TimerDue(), Timer) | bit(at - gFrameStartMs >= platform::kServicesMs, Services);
+           bit(linuxapp::TimerDue(), Timer) | bit(native::WindowTickWaits(), Ticks) | bit(at - gFrameStartMs >= platform::kServicesMs, Services);
 }
 // patient: only messages for windows or the services want it (CityBeginFrame).
 bool TurnDue(double at, bool* patient = nullptr) {
@@ -1400,8 +1400,10 @@ void FrameTurn() {
     // With the simulation thread the city's objects and the messages below are its work, after this turn (platform/CityLock.h); the
     // windows' and tools' objects stay here.
     const bool animates = gAppWindow && gAppWindow->View3D() && native::StartAnimationTicks(), handed = platform::CityHandStep(animates);
-    if (handed) native::TickAnimationOnly(&native::IsMainSide);
-    else if (animates) native::TickAnimation();
+    if (handed) {
+        native::TickWindows(true);
+        native::TickAnimationOnly(&native::TicksInTurns);
+    } else if (animates) native::TickAnimation();
     gLaps.Lap("anim");
     native::EndFrameJobs();
     native::TickAudio(!handed);   // the framework's tick of the radio and the soundscape and ambience managers
@@ -1483,7 +1485,10 @@ void Frame() {
         if (byTurns) DrainInput();   // else PumpEvents did
         FrameTurn();
     }
-    if (!turn) InvalidateTree(gMgr->GetMainWindow());   // the city view's picture and the windows over it, without the city
+    if (!turn) {   // the city view's picture and the windows over it, without the city
+        native::TickWindows(false);
+        InvalidateTree(gMgr->GetMainWindow());
+    }
     if (!native::GraphicsDrawPaused()) PlotFrame();   // cGZGraphicSystem::Draw returns at once while the draw is paused
     platform::CityEndFrame();   // a turn that the draw did not end
     gLaps.Lap("plot");

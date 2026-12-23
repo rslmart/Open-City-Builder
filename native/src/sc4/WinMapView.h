@@ -64,6 +64,7 @@
 #include "gz/Win.h"
 #include "gz/WinFont.h"
 #include "gz/WinGen.h"
+#include "platform/MainSide.h"
 #include "rz/cRZString.h"
 #include "sc4/Occupant.h"
 #include "sc4/cSC4SimGrid.h"
@@ -400,7 +401,8 @@ struct WinMapHighlightInfoLess {
 
 class cSC4WinMapView final : public gz::cGZWinGen,
                             public cIGZMessageTarget2,
-                            public cISC4ViewManager {
+                            public cISC4ViewManager,
+                            public platform::TicksWithoutCity {
 public:
     explicit cSC4WinMapView(cIGZWinMgr* mgr);          // 0x1003494a6 (the 0x10034971c redirect)
     ~cSC4WinMapView() override;                        // 0x100349726 (0x100349874 / 0x10034988c)
@@ -413,6 +415,7 @@ public:
     // ---- cGZWin / cIGZWinGen
     bool DoMessage(cGZMessage& message) override;                  // 0x10034d7ee
     bool DoMessage(cIGZMessage2* message) override;                // 0x100349df6
+    bool TickNeedsCity(float milliseconds) const override;         // port: it would mark the city's occupants or draw a grid
     bool Init() override;                                          // 0x1003499a4
     bool Shutdown() override;                                      // 0x100349b3a
     bool IsVisible() const override;                               // 0x10035261c
@@ -449,6 +452,8 @@ public:
     void DisplayStandardUint16GridScaled(const std::vector<std::vector<std::uint16_t>>& grid, cIGZBuffer* buffer,
                                          float cellSizeX, float cellSizeZ);   // 0x10034ff26
     void UpdateOccupancyMap(const cISC4GrowthDeveloper* developer);   // 0x1003503fa
+    bool Highlights() const { return highlightView_ != 0 || !activeHighlights_.empty(); }   // port
+    bool UpdateDue() const;                                        // port: the tick's Update interval is over
     void AddNewHighlight(cISC4Occupant* occupant, float scale);    // 0x1003507c4
     bool MergeNewHighlights();                                     // 0x100350a1c
     void ActivateHighlight(WinMapHighlightInfo& info);             // 0x100350fa4
