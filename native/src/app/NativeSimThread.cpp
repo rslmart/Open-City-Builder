@@ -49,6 +49,8 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         return left > 0 ? static_cast<double>(left) : 0.0;
     }
 
+    bool Behind() override { return CanTick() && CitySimulatorObject()->WorkDue(); }
+
     // Today's pump of a frame, here: at once to the city, what is for the windows waits.
     void Pump() {
         if (cSC4App* app = BootApplication()) app->RunMessageServer2Pump(0, 64, 4);

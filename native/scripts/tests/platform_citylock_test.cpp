@@ -29,6 +29,8 @@ struct Fake final : CityWorkerHooks {
     bool CanTick() override { return can; }
     double MsUntilTick() override { return untilMs; }
     std::atomic<int> steps{0}, ticksBeforeStep{-1};
+    std::atomic<bool> behind{false};
+    bool Behind() override { return behind; }
     void Step() override {
         if (OwnsCityLock()) ++steps;
         ticksBeforeStep = ticks.load();
@@ -71,6 +73,42 @@ int main() {
     CHECK(SimThreadModeFor(true, true, false, true) == SimThreadMode::Off);
     CHECK(SimThreadModeFor(true, true, true, true) == SimThreadMode::Lockstep);
     CHECK(SimThreadModeFor(true, true, true, false) == SimThreadMode::Off);
+
+    // the pace, on a counted clock: turns of 9 ms, steps of 27 ms, a simulation that is always behind. Its ticks get about half of the time
+    // and what moves is renewed 10 times a second or more; where every frame takes a turn (the scrolling) too, with the ticks at a third
+    for (const double refresh : {1000.0 / 60, 1000.0 / 120})
+        for (const bool scrolls : {false, true}) {
+            CityPace pace;
+            double last = -100, busy = 0, stepEnd = -1, used = 0, at = 0;
+            int steps = 0;
+            for (; at < 60000; at += refresh) {
+                if (stepEnd >= 0 && stepEnd <= at) {
+                    pace.StepOver(stepEnd, 27, true);
+                    stepEnd = -1;
+                }
+                if (at < busy || (!scrolls && std::max(last + 1000.0 / 30, at + pace.Left(at)) > at + 1)) continue;
+                last = at;
+                busy = at + 9;
+                if (pace.StepDue(at)) {
+                    pace.TurnOver(9);
+                    stepEnd = busy += 27;
+                    ++steps;
+                }
+                used += busy - at;
+            }
+            const double ticks = 1 - used / at, rate = steps / at * 1000;
+            CHECK(rate >= 10 && rate <= 15);
+            CHECK(scrolls ? ticks > 0.2 : ticks > 0.45 && ticks < 0.6);
+        }
+    {
+        CityPace pace;
+        pace.TurnOver(80);
+        CHECK(!pace.StepDue(1e9));   // the step is still to come
+        pace.StepOver(0, 80, true);
+        CHECK(pace.Left(0) == kShareMaxMs);
+        pace.StepOver(0, 80, false);
+        CHECK(pace.StepDue(0));
+    }
 
     // no worker: windows do nothing, the main thread owns the city, nothing is wanted
     {
@@ -258,13 +296,6 @@ int main() {
                 Sleep(10);
             }
             CHECK(took);
-            // a turn leaves the simulation its own length, at most kShareMaxMs
-            for (const double ms : {30.0, 2 * kShareMaxMs}) {
-                double held = 0;
-                while (!frame(true, [&] { Sleep(ms); held = PerfNowMs() - s.mainHoldSince; })) Sleep(1);
-                const double share = s.shareUntil - s.mainHoldSince - held;   // from just before the turn's end
-                CHECK(share >= std::min(held, kShareMaxMs) && share < std::min(held, kShareMaxMs) + 10.0);
-            }
             // a picture that needs the city waits, and is counted; so is a frame that cannot go by turns
             {
                 const NestScope nest;
@@ -309,6 +340,18 @@ int main() {
         CHECK(ask(true) && !ask(false) && !s.stepsHere);   // the view goes: what it asked for is not made
         window(10);
         CHECK(fake.steps == 2);
+        // behind: after the step the simulation has its share, in which a turn asks for no other; and gives it up once it has caught up
+        fake.behind = true;
+        CHECK(ask(true));
+        Sleep(60);
+        CHECK(CityShareLeftMs() < 5);
+        window(20);
+        CHECK(fake.steps == 3 && CityShareLeftMs() > 5 && CityShareLeftMs() < kShareMaxMs);
+        CHECK(ask(true) && !s.stepAsked);
+        fake.behind = false;
+        window(10);
+        CHECK(fake.steps == 3 && ask(true) && s.stepAsked);
+        window(10);
     }
     // quit after a cut tick: the main thread got the lock back mid-tick, then quits; the worker exits and is joined
     fake.tickMs = 400.0;
