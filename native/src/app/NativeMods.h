@@ -19,6 +19,8 @@ void RunModsDialog();
 // Whether the player turned a built-in mod on (and the mod it needs, if any), for the mods that change the game's code
 // rather than its exemplars. Read from mods.conf once, again after the Mods window saves.
 bool BuiltinModOn(const char* key);
+bool NoWaterCheatOn();   // BuiltinModOn("nowater") and BuiltinModOn("nopower") without the search: asked for every lot
+bool NoPowerCheatOn();
 
 // Kit verb exemplarprop GROUP INSTANCE PROPERTY: the values the game reads (prints "absent" or "no record").
 void NativeExemplarPropertyReport(std::uint32_t group, std::uint32_t instance, std::uint32_t property);
