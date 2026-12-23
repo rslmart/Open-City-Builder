@@ -1,0 +1,45 @@
+#pragma once
+
+#include <typeinfo>
+
+#include "s3d/ModelInstance.h"
+#include "s3d/ModelInstanceAnimatedMesh.h"
+#include "s3d/ModelProcessor.h"
+#include "sc4/MoverScene.h"
+
+namespace native {
+
+// The moving models' scene (built-in mod "simthread", sc4/MoverScene.h). The records point into the model resource (index
+// groups, draw lists) and at counted vertex arrays, which a frame change swaps: a copy counts both, so neither a removed model
+// nor the resource manager's collection (it drops what only its cache still counts) frees what a picture draws. The texture
+// bindings the records also point at live as long as the process.
+class MoverModels final : public IMoverModels {
+public:
+    const s3d::cS3DMeshAndMaterial* PlainRecords(s3d::cIS3DModelInstance* model) override {
+        const std::type_info& type = typeid(*model);
+        if (type != typeid(s3d::cS3DModelInstance) && type != typeid(s3d::cS3DModelInstanceAnimated)) return nullptr;
+        const auto* plain = dynamic_cast<const s3d::cS3DModelInstance*>(model);
+        return plain->CountedVertexArrays() && plain->GetResModel() ? plain : nullptr;
+    }
+    scene::MoverResource* Take(s3d::cIS3DModelInstance* model, const s3d::cS3DMeshAndMaterial& records) override {
+        auto* copy = new scene::MoverResource;
+        const int count = records.MeshCount();
+        for (int i = 0; i < count; ++i) {
+            copy->meshes.push_back(records.Mesh(i));
+            copy->materials.push_back(records.Material(i));
+            if (s3d::cS3DVertexArray* vertices = s3d::MeshRecordAt(records, i).vertexArray) vertices->AddRef();
+        }
+        s3d::cIS3DResModel* resource = model->GetResModel();
+        resource->AddRef();
+        copy->cityReference = resource;
+        return copy;
+    }
+    void Free(scene::MoverResource* copy) override {
+        for (s3d::MeshRecord& record : copy->meshes)
+            s3d::AssignMeshVertexArray(reinterpret_cast<s3d::ModelProcessorMesh*>(record.data())->vertexArray, nullptr);
+        static_cast<s3d::cIS3DResModel*>(copy->cityReference)->Release();
+        delete copy;
+    }
+};
+
+}  // namespace native
