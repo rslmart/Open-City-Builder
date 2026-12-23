@@ -258,6 +258,13 @@ int main() {
                 Sleep(10);
             }
             CHECK(took);
+            // a turn leaves the simulation its own length, at most kShareMaxMs
+            for (const double ms : {30.0, 2 * kShareMaxMs}) {
+                double held = 0;
+                while (!frame(true, [&] { Sleep(ms); held = PerfNowMs() - s.mainHoldSince; })) Sleep(1);
+                const double share = s.shareUntil - s.mainHoldSince - held;   // from just before the turn's end
+                CHECK(share >= std::min(held, kShareMaxMs) && share < std::min(held, kShareMaxMs) + 10.0);
+            }
             // a picture that needs the city waits, and is counted; so is a frame that cannot go by turns
             {
                 const NestScope nest;

@@ -68,6 +68,7 @@ struct CityWorkerHooks {
 // cannot go by turns any more (CityBeginFrame).
 enum class CityNeedReason { Store, Frame, Count };
 constexpr double kTurnHoldMs = 50.0;   // the longest the simulation waits for the main thread to come for its turn
+constexpr double kShareMaxMs = 100.0;  // the longest that turns stay away for the simulation's share (CityShareLeftMs)
 
 struct CityLockState {
     std::mutex city, turn;                     // the lock and its turnstile
@@ -100,6 +101,7 @@ struct CityLockState {
     // ... and all its holds since the last frame line: the finished parts' sum and count, the start of the part that runs now
     double mainHeldMs = 0, mainPartSince = 0;
     std::uint32_t mainHeldParts = 0;
+    double shareUntil = 0;                     // main thread only: CityShareLeftMs
     std::uint64_t acquisitions = 0;            // a sequence number per acquisition (the turnstile's order)
     std::atomic<std::uint32_t> ticksDone{0};   // worker ticks since the last frame line
 };
@@ -213,6 +215,7 @@ inline bool TryMain(CityLockState& s) {
 inline double EndMainPart(CityLockState& s) {   // the main thread is about to let the lock go: the time now
     const double now = PerfNowMs();
     s.mainHeldMs += now - s.mainPartSince;
+    s.shareUntil = now + (now - s.mainHoldSince < kShareMaxMs ? now - s.mainHoldSince : kShareMaxMs);
     ++s.mainHeldParts;
     return now;
 }
@@ -418,6 +421,9 @@ public:
 private:
     bool open_ = false;
 };
+// The simulation's share: after a hold of the main thread it has the city for as long again. How much of that is left; for the turns
+// that nothing but their interval asks for, while the simulation is behind.
+inline double CityShareLeftMs() { return CityLockData().shareUntil - PerfNowMs(); }
 inline void CityAskTurn() {
     CityLockState& s = CityLockData();
     s.asked.store(++s.asks, std::memory_order_relaxed);
