@@ -10,9 +10,50 @@ public:
     int ClockHour() override { return 12; }
     int ClockMinute() override { return 30; }
     void SimulatorDate(cGZDate& out) override { out.Set(6, 10, 2005); }
-    std::uint32_t RandomPercent() override { return 0; }
+    std::uint32_t RandomPercent() override { ++draws; return percent; }
     cISC4OccupantManager* OccupantManager() override { return nullptr; }
+    std::uint32_t percent = 0;
+    int draws = 0;
 };
+
+// Windows 0x005eca50: state 0 when the last of the four timers allows the prop, 1 when any stops allowing it, one random draw
+// each time all four come to allow it. The prop developer puts a new timed prop in state 1 first.
+void TestTimerState(Host& host) {
+    auto* p = new cSC4PropOccupant();
+    p->AddRef();
+    p->SetState(1);
+    host.draws = 0;
+    p->SetPropTimerState(kPropTimerTimeOfDay | kPropTimerDate | 4, true);
+    CHECK(p->GetState() == 1 && host.draws == 0);
+    p->SetPropTimerState(8, true);
+    CHECK(p->GetState() == 0 && host.draws == 1);
+    int draws = 1;
+    for (std::uint32_t timer : {8u, 1u, 2u}) {
+        p->SetPropTimerState(timer, false);
+        CHECK(p->GetState() == 1 && host.draws == draws);
+        p->SetPropTimerState(timer, true);
+        CHECK(p->GetState() == 0 && host.draws == ++draws);
+        p->SetPropTimerState(timer, true);   // no change: no draw
+        CHECK(p->GetState() == 0 && host.draws == draws);
+    }
+    PortMemoryOStream os;
+    CHECK(p->Write(os));
+    PortMemoryIStream is(os.bytes().data(), os.bytes().size());
+    auto* r = new cSC4PropOccupant();
+    r->AddRef();
+    r->SetState(1);
+    CHECK(r->Read(is) && r->GetState() == 0);
+    r->Release();
+    p->SetRandomChance(10);
+    for (std::uint32_t percent : {10u, 9u}) {   // under the chance only
+        p->SetPropTimerState(8, false);
+        host.percent = percent;
+        p->SetPropTimerState(8, true);
+        CHECK(p->GetState() == (percent < 10 ? 0u : 1u));
+    }
+    host.percent = 0;
+    p->Release();
+}
 }
 int main() {
     Host host;
@@ -53,6 +94,7 @@ int main() {
     CHECK(mn[2] == 2 && mx[0] == 4);
     r->Release();
     p->Release();
+    TestTimerState(host);
     std::puts(failures ? "sc4_propoccupant: FAILED" : "sc4_propoccupant ok");
     return failures != 0;
 }
