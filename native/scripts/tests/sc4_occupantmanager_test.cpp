@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include <utility>
 #include <vector>
 
 #include "rz/PortMemoryStreams.h"
@@ -151,6 +152,18 @@ int main() {
         CHECK(off->AddRef() == 2);
         off->Release();
         off->Release();
+        // a grid of the original's size moves an occupant over its edge as the original does: the entry made in the last cell stays
+        // behind (its box says 193), and the way back takes no reference
+        auto* edge = new Box(10, 10, 14, 14, 7);
+        edge->AddRef();                                       // the one the entry left behind gives back at shutdown
+        CHECK(m->InsertOccupant(edge, 0));
+        edge->Move(8250);                                     // cell 193
+        CHECK(m->MoveOccupant(edge, false) && !m->IsCellEmpty(191, 64));
+        edge->Move(-8250);
+        CHECK(m->MoveOccupant(edge, false) && !m->IsCellEmpty(64, 64) && !m->IsCellEmpty(191, 64));
+        CHECK(edge->AddRef() == 3);
+        edge->Release();
+        CHECK(m->RemoveOccupant(edge, false, 0));
     }
     int cells[16][2], count = 0;
     CHECK(m->GetBoundingCells(100, 100, cells, count) == 8 && count == 8);
@@ -324,6 +337,99 @@ int main() {
         wide->Release();
         wide->Release();
         later->Release();
+
+        // a large city that 0.1.5 - 0.1.8 saved again: a grid of the right side, but the lists may not agree with the boxes. `lists`
+        // is in the order of the file; every occupant's own record (box, flag) comes after the manager's.
+        struct Listed { int x, z; std::vector<Box*> occupants; };
+        using Records = std::vector<std::pair<Box*, std::vector<std::uint16_t>>>;
+        const auto load = [](int cells, const std::vector<Listed>& lists, const Records& records) {
+            PortMemoryOStream file;
+            file.SetUint16(1);
+            file.SetFloat32(float(cells) * 64.0f); file.SetFloat32(float(cells) * 64.0f);
+            file.SetSint32(cells); file.SetSint32(cells); file.SetSint32(cells * 4); file.SetSint32(cells * 4);
+            file.SetUint32(static_cast<std::uint32_t>(cells + 128));
+            for (int x = 0; x < cells + 128; ++x) {
+                file.SetUint32(static_cast<std::uint32_t>(cells + 128));
+                for (int z = 0; z < cells + 128; ++z) {
+                    std::uint32_t count = 0;
+                    for (const Listed& l : lists) if (l.x == x && l.z == z) count = static_cast<std::uint32_t>(l.occupants.size());
+                    file.SetUint32(count);
+                }
+            }
+            SaveStream in(file.bytes());
+            for (const Listed& l : lists) in.objects.insert(in.objects.end(), l.occupants.begin(), l.occupants.end());
+            auto* manager = new cSC4OccupantManager();
+            manager->AddRef();
+            CHECK(manager->Read(in) && in.next == in.objects.size());
+            for (const auto& [o, box] : records) { o->SetOccupantManagerBBox(box.data()); o->SetFlag(1); }
+            CHECK(manager->Init());
+            return manager;
+        };
+        const auto refs = [](Box* o) { const std::uint32_t n = o->AddRef() - 1; o->Release(); return n; };
+        const auto to143 = [](Box* o) { o->x0_ = o->z0_ = 5070; o->x1_ = o->z1_ = 5080; };   // cell 143,143
+        for (const int cells : {128, 256}) {   // 512 and 1024: a helicopter waiting off the map (cell 207 or 335), listed in the
+            // city's last cell and the one before it, flies in and is removed. Its own record was read before the manager's. A
+            // building listed there with it is found where its box is, and follows a move.
+            const int last = cells + 63;
+            const std::uint16_t off = static_cast<std::uint16_t>(cells + 79);
+            constexpr std::uint32_t kBuilding = 0x278128a0;
+            auto* heli = new Box(9200, 9200, 9210, 9210, 7);
+            auto* house = new Box(5000, 5000, 5080, 5010, kBuilding);
+            heli->AddRef(); heli->AddRef();                        // ours, the serializer's
+            house->AddRef(); house->AddRef();
+            const std::uint16_t waiting[4] = {off, off, off, off};
+            heli->SetOccupantManagerBBox(waiting);
+            auto* city = load(cells, {{last - 1, last, {heli}}, {last, last, {heli, house}}},
+                              {{heli, {off, off, off, off}}, {house, {142, 142, 143, 142}}});
+            CHECK(city->IsCellEmpty(last - 1, last) && city->IsCellEmpty(last, last) && !city->IsCellEmpty(off, off));
+            CHECK(refs(heli) == 3 && refs(house) == 3);
+            const auto houseAt = [&](int x, int z) {
+                cISC4Occupant* found = nullptr;
+                city->GetFirstOccupantByStandardCityCell(found, x, z, kBuilding);
+                if (found) found->Release();
+                return found == house;
+            };
+            CHECK(houseAt(312, 312) && houseAt(316, 312));         // the building lists of cells 142 and 143
+            to143(house);
+            CHECK(city->MoveOccupant(house, false) && !houseAt(312, 312) && !houseAt(316, 312) && houseAt(317, 317));
+            to143(heli);
+            CHECK(city->MoveOccupant(heli, false) && city->RemoveOccupant(heli, false, 0));
+            CHECK(refs(heli) == 2 && refs(house) == 3);
+            CHECK(city->RemoveOccupants(static_cast<cISC4OccupantFilter*>(nullptr), true, 0));
+            CHECK(refs(heli) == 2 && refs(house) == 2);            // not released again through the cells of the save
+            city->Release();
+            for (Box* o : {heli, house}) {
+                while (refs(o) > 1) o->Release();
+                o->Release();
+            }
+        }
+        {   // a vehicle flagged as in the manager that no cell lists: a move that keeps its cell files it in both cells of the new box
+            // and takes the grid's reference once
+            auto* car = new Box(5000, 5000, 5010, 5010, 7);
+            car->AddRef(); car->AddRef();                          // ours, the serializer's
+            auto* city = load(128, {}, {{car, {142, 142, 142, 142}}});
+            CHECK(refs(car) == 2);
+            car->x1_ = 5080;                                       // cells 142..143
+            CHECK(city->MoveOccupant(car, false) && !city->IsCellEmpty(142, 142) && !city->IsCellEmpty(143, 142) && refs(car) == 3);
+            car->x1_ = 5010;
+            CHECK(city->MoveOccupant(car, false) && !city->IsCellEmpty(142, 142) && city->IsCellEmpty(143, 142) && refs(car) == 3);
+            CHECK(city->RemoveOccupant(car, false, 0) && refs(car) == 2);
+            city->Release();
+            while (refs(car) > 1) car->Release();
+            car->Release();
+        }
+        {   // lists that agree with the boxes stay as saved: filing them again would put `two` before `one` in cell 143,142
+            auto* one = new Box(5070, 5000, 5080, 5010, 7);
+            auto* two = new Box(5000, 5000, 5080, 5010, 7);
+            one->AddRef(); two->AddRef();
+            auto* city = load(128, {{142, 142, {two}}, {143, 142, {one, two}}}, {{one, {143, 142, 143, 142}}, {two, {142, 142, 143, 142}}});
+            const auto* list = city->GetOccupantListNoClip(143, 142, false);
+            CHECK(list && list->size() == 2 && (list->front() & ~std::uintptr_t{1}) == reinterpret_cast<std::uintptr_t>(one));
+            CHECK(refs(one) == 2 && refs(two) == 2);
+            city->Release();
+            CHECK(refs(one) == 1 && refs(two) == 1);
+            one->Release(); two->Release();
+        }
 
         // "Which building is here?" against the plain search (a filter that is not the manager's own walks the whole cell), after a
         // random mix of inserts, moves and removals in a grid that came from a save: this size's, then one filed again (192).

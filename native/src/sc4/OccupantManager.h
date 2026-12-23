@@ -243,7 +243,8 @@ private:
     bool CollectByBBox(OccupantList& out, const float* min, const float* max, cISC4OccupantFilter* f, std::uint32_t maxCount);
     bool IterateCells(int x0, int z0, int x1, int z1, OccupantCallback cb, void* ctx, cISC4OccupantFilter* f);
     static bool InitOccupantCallback(cISC4Occupant* occupant, void*) { occupant->Init(); return true; }
-    void RefileLegacyGrid();                    // Init: a save's grid narrower than the city's, filed again by box
+    bool ListsMatchBoxes() const;               // Init: whether a loaded grid lists every occupant by its saved box
+    void RefileGrid();                          // Init: a loaded grid whose lists do not, filed again by box
 
     bool initialized_ = false;                                  // +0x18
     bool loaded_ = false;                                       // +0x19

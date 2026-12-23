@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 #include <iterator>
+#include <unordered_map>
 
 #include "sc4/BuildingOccupant.h"   // kOccupantTypeBuilding
 #include "sc4/CellKey.h"
@@ -131,7 +132,7 @@ bool cSC4OccupantManager::Init() {
             const int side = SideFor(cellsX_, cellsZ_);   // Windows 0x004a18e0: 0xc0 x 0xc0
             grid_.assign(std::size_t(side), std::vector<Cell*>(std::size_t(side), nullptr));
         } else {   // grid came from a save: let every occupant (re)initialise
-            if (static_cast<int>(grid_.size()) < SideFor(cellsX_, cellsZ_)) RefileLegacyGrid();
+            if (SideFor(cellsX_, cellsZ_) > kWorldCells && !ListsMatchBoxes()) RefileGrid();
             IterateOccupants(&InitOccupantCallback, this, nullptr, nullptr, std::uint32_t{0});
         }
     }
@@ -456,20 +457,24 @@ bool cSC4OccupantManager::MoveOccupant(cISC4Occupant* occupant, bool post) {
         if (std::memcmp(old, now, sizeof old) != 0) {
             const std::uintptr_t tagged = Tagged(occupant, now);
             auto inside = [](int x, int z, const std::uint16_t b[4]) { return x >= b[0] && x <= b[2] && z >= b[1] && z <= b[3]; };
+            // Port: a save of a city larger than the original's largest can flag an occupant that no cell lists (see RemoveOccupant).
+            // It is filed in every cell of its new box, and the grid takes its reference. Other cities move as in the original.
+            bool listed = SideFor(cellsX_, cellsZ_) <= kWorldCells;
             for (int x = old[0]; x <= old[2]; ++x)
                 for (int z = old[1]; z <= old[3]; ++z)
-                    if (!inside(x, z, now)) EraseFromCell(x, z, occupant);
-            for (int x = now[0]; x <= now[2]; ++x)
-                for (int z = now[1]; z <= now[3]; ++z)
-                    if (!inside(x, z, old))
-                        if (Cell* cell = CellAtClamped(x, z, true)) AddToCell(*cell, tagged);
+                    if (!inside(x, z, now) && EraseFromCell(x, z, occupant)) listed = true;
             // cells kept by both boxes get the (possibly changed) single-cell tag
             for (int x = std::max(old[0], now[0]); x <= std::min(old[2], now[2]); ++x)
                 for (int z = std::max(old[1], now[1]); z <= std::min(old[3], now[3]); ++z)
                     if (Cell* cell = CellAt(x, z))
                         for (Nodes* nodes : {static_cast<Nodes*>(cell), &cell->buildings})
                             for (std::uintptr_t& node : *nodes)
-                                if ((node & ~std::uintptr_t{1}) == reinterpret_cast<std::uintptr_t>(occupant)) { node = tagged; break; }
+                                if ((node & ~std::uintptr_t{1}) == reinterpret_cast<std::uintptr_t>(occupant)) { node = tagged; listed = true; break; }
+            for (int x = now[0]; x <= now[2]; ++x)
+                for (int z = now[1]; z <= now[3]; ++z)
+                    if (!listed || !inside(x, z, old))
+                        if (Cell* cell = CellAtClamped(x, z, true)) AddToCell(*cell, tagged);
+            if (!listed) occupant->AddRef();
         }
     }
     lock.unlock();
@@ -882,13 +887,41 @@ bool cSC4OccupantManager::Write(cIGZOStream& stream) const {
     return !stream.GetError();
 }
 
+// Whether the grid has the city's side and lists every occupant once in each cell of its saved box and nowhere else. An occupant
+// without a box may be anywhere. Most occupants have a single cell, so only the others are counted.
+bool cSC4OccupantManager::ListsMatchBoxes() const {
+    if (static_cast<int>(grid_.size()) < SideFor(cellsX_, cellsZ_)) return false;
+    std::unordered_map<cISC4Occupant*, int> missing;   // cells of a wider box not seen yet
+    std::vector<std::uintptr_t> sorted;
+    for (int x = 0; x < static_cast<int>(grid_.size()); ++x)
+        for (int z = 0; z < static_cast<int>(grid_[x].size()); ++z) {
+            if (!grid_[x][z]) continue;
+            sorted.clear();
+            for (std::uintptr_t node : *grid_[x][z]) {
+                auto* o = reinterpret_cast<cISC4Occupant*>(node & ~std::uintptr_t{1});
+                std::uint16_t c[4];
+                if (!o->GetOccupantManagerBBox(c)) continue;
+                if (x < c[0] || x > c[2] || z < c[1] || z > c[3]) return false;
+                sorted.push_back(reinterpret_cast<std::uintptr_t>(o));
+                const int cells = (c[2] - c[0] + 1) * (c[3] - c[1] + 1);
+                if (cells > 1) --missing.try_emplace(o, cells).first->second;
+            }
+            std::sort(sorted.begin(), sorted.end());
+            if (std::adjacent_find(sorted.begin(), sorted.end()) != sorted.end()) return false;   // twice in one cell
+        }
+    return std::all_of(missing.begin(), missing.end(), [](const auto& entry) { return entry.second == 0; });
+}
+
 // A city larger than the original's largest saved by Open City Builder 0.1.0 - 0.1.4 has a 192-cell grid (a 1024-cell city's,
 // 320): occupants past it were filed in the last row or column once per cell past the edge, and released that many times at
-// shutdown (issue #24).
+// shutdown (issue #24). 0.1.5 - 0.1.8 filed them again too early, and a city they saved has a grid of the right side whose lists
+// do not match the boxes.
 // Each one is filed again by its own saved box in a grid of the city's side. This runs in Init, not Read: the occupant
 // manager is one of the file's serialized objects, and the occupants of classes loaded after it are still unread when its Read
 // runs (no box yet); by Init every object of the file has been read.
-void cSC4OccupantManager::RefileLegacyGrid() {
+// Known limit: 4 km or more outside the city (aircraft stop at 1 km) a box can cover no cell or read as "no box", and its
+// occupant can keep a reference that nothing gives back.
+void cSC4OccupantManager::RefileGrid() {
     const int side = SideFor(cellsX_, cellsZ_);
     struct Found { cISC4Occupant* o; int x, z; };   // in the order of the save, with the first cell that listed it
     std::vector<Found> order;
@@ -951,9 +984,9 @@ bool cSC4OccupantManager::Read(cIGZIStream& stream) {
     const std::uint32_t legacySide = std::uint32_t(std::max(kWorldCells, std::max(cellsX_, cellsZ_) + 0x40));
     if (columns != std::uint32_t(SideFor(cellsX_, cellsZ_)) && columns != legacySide) return refuse("not this city's grid", columns);
     grid_.resize(columns);
-    // A grid narrower than the city's (see RefileLegacyGrid) holds one reference per occupant, however many cells list it: its
-    // cells are filed again by box in Init, and a box the read cannot see yet tells nothing about how many cells it spans.
-    const bool legacy = static_cast<int>(columns) < SideFor(cellsX_, cellsZ_);
+    // The grid of a city larger than the original's largest holds one reference per occupant, however many cells list it: Init
+    // may file it again by box (see RefileGrid), and a box the read cannot see yet tells nothing about how many cells it spans.
+    const bool holdOnce = SideFor(cellsX_, cellsZ_) > kWorldCells;
     std::unordered_set<cISC4Occupant*> seen;
     for (std::uint32_t x = 0; x < columns; ++x) {
         std::uint32_t rows = 0;
@@ -977,7 +1010,7 @@ bool cSC4OccupantManager::Read(cIGZIStream& stream) {
                 std::uint16_t c[4];
                 const bool single = o->GetOccupantManagerBBox(c) && c[0] >= c[2] && c[3] <= c[1];
                 cell->push_back(reinterpret_cast<std::uintptr_t>(o) + (single ? 1 : 0));
-                if ((legacy || !single) && !seen.insert(o).second) o->Release();   // already loaded from another cell
+                if ((holdOnce || !single) && !seen.insert(o).second) o->Release();   // already loaded from another cell
             }
         }
     }
