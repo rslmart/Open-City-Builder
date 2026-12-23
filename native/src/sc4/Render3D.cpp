@@ -69,6 +69,7 @@ constexpr std::uint32_t kRender3DMessages[] = {
     0xa6b79601, 0xa6b79602, 0xa6b79612, 0x870bc918, 0xa6b79621, 0x26d31ec1,
     0xc9f775bb, 0xc53d10aa, 0x4a9f2ffe, 0x8acaa95f, 0x6acb92a9,
 };
+constexpr std::uint32_t kCityShutdownMessage = 0x26d31ec2;   // port: heard only while the moving models' scene is on
 // The highlight-colour properties ReadProperties reads: 0xea639fb1..0xea639fbb -> draw-context slots 0..10.
 constexpr std::uint32_t kHighlightPropertyBase = 0xea639fb1;
 constexpr int kHighlightPropertyCount = 11;
@@ -454,7 +455,10 @@ void cSC43DRender::FitContainerToCity(float sizeX, float sizeZ) {
 bool cSC43DRender::Shutdown() {
     // 0x100760dbc
     if (!initialized_) return true;
-    movers_.reset();   // port: the references it holds go before the models do
+    if (movers_) {     // port: the references it holds go before the models do
+        movers_.reset();
+        if (cIGZMessageServer2* server = host_ ? host_->MessageServer() : nullptr) server->RemoveNotification(this, kCityShutdownMessage);
+    }
     ClearModelChangeQueue();
     if (quadGrid_) {
         // Every element gives up its model (the reference InsertModel took for the grid) before the grid lets go of the
@@ -2712,7 +2716,17 @@ void cSC43DRender::DrawStaticView() {
 
 // ---- the moving models' scene (port, built-in mod "simthread": sc4/MoverScene.h) ----
 void cSC43DRender::EnableMovers(IMoverModels& models) {
-    if (initialized_) movers_ = std::make_unique<cMoverScene>(models);
+    if (!initialized_ || movers_) return;
+    movers_ = std::make_unique<cMoverScene>(models);
+    if (cIGZMessageServer2* server = host_ ? host_->MessageServer() : nullptr) server->AddNotification(this, kCityShutdownMessage);
+}
+
+// The city goes (every way it can: a close, another city loaded, an obliteration), before its components do: nothing of it is
+// drawn again and no reference stays. The models that still move join again.
+void cSC43DRender::EndMoverEpoch() {
+    for (std::size_t i = 0; i < movers_->Count(); ++i)
+        if (auto* element = static_cast<SC43DGridElement*>(movers_->Model(i)->GetCustomData())) element->mover = 0;
+    movers_->BeginEpoch();
 }
 
 void cSC43DRender::ForgetMover(std::uint32_t mover) {
@@ -3686,7 +3700,9 @@ bool cSC43DRender::DoMessage(cIGZMessage2* message) {
     if (!message) return true;
     auto* standard = static_cast<cIGZMessage2Standard*>(message);
     const std::uint32_t type = standard->GetType();
-    if (type == 0xa6b79601 || type == 0xa6b79602) {
+    if (type == kCityShutdownMessage && movers_) {
+        EndMoverEpoch();
+    } else if (type == 0xa6b79601 || type == 0xa6b79602) {
         const auto* oldView = static_cast<const int*>(standard->GetVoid1());   // {zoom, rotation}
         const auto* newView = static_cast<const int*>(standard->GetVoid2());
         if (!oldView || !newView) return true;

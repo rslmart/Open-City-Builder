@@ -788,6 +788,7 @@ private:
 
     std::unique_ptr<cMoverScene> movers_;         // port: null while the mod "simthread" is off
     void ForgetMover(std::uint32_t mover);        // the model at that place leaves the scene
+    void EndMoverEpoch();
     bool DrawPreparedMover(s3d::cIS3DModelInstance* model);
 
     // ---- port-only helpers (the original inlines these at every call site) -----------------------

@@ -2225,6 +2225,15 @@ int main() {
             render->GetDrawContext()->SetModelViewTransformChanged();
             render->DrawDynamicView();
             CHECK(render->moversPrepared == 0 && same.draws == 1);
+            // the city goes with a packet still waiting: its copies are freed at once and nothing of it is drawn as prepared
+            render->ExtractMovers();
+            cRZMessage2Standard shutdown;
+            shutdown.SetType(0x26d31ec2);
+            render->DoMessage(&shutdown);
+            CHECK(movers.out == 0 && render->Movers()->Count() == 0);
+            render->Movers()->drawing.Prepare();
+            CHECK(render->Movers()->drawing.PreparedCount() == 0);
+            CHECK(render->MoveModel(&same) && render->Movers()->Count() == 1);
         }
         platform::CityShutdownRelease();
         CHECK(render->Shutdown());
