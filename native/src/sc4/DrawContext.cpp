@@ -915,8 +915,12 @@ void SC4DrawContext::SubmitModel(const scene::PreparedModel& prepared, const cS3
     if (!prepared.drawn) return;
     const s3d::SC4DrawAttributes* attributes = &drawAttributes;
     const std::uint32_t attributeFlags = attributes->flags;
-    modelTransform_ = transform;
+    nS3D::AssignTransform(modelTransform_, transform);
+    // the context's own change counter goes on as in SetModelTransform: once for the camera's view, once for the product
+    const int changes = (!modelViewValid_ && camera_ ? 1 : 0) + (transform.flags != 0 ? 1 : 0);
+    const auto counter = static_cast<std::uint8_t>(viewTransform_.changeCounter + changes);
     viewTransform_ = prepared.transform;
+    viewTransform_.changeCounter = counter;
     std::memcpy(modelViewMatrix_, prepared.matrix, sizeof modelViewMatrix_);
     driver_->LoadMatrix(modelViewMatrix_);
     modelViewValid_ = false;

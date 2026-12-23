@@ -92,6 +92,7 @@ public:
     std::uint32_t Run();
     // The table's values the drawing reads and sets.
     bool Params(std::uint32_t id, TextureParams& out);   // of texture 0 where there is no such one
+    bool HasTexture(std::uint32_t id) const;
     bool HasAlpha(std::uint32_t id) const;
     bool SetParam(std::uint32_t id, std::uint32_t param, std::uint32_t value);
     bool Empty() const;

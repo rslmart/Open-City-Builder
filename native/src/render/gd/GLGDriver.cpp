@@ -657,7 +657,7 @@ struct cGLGDriver::Impl {
     struct StageHost final : nSGLDX7::ITextureStageHost {
         Impl* m;
         explicit StageHost(Impl* impl) : m(impl) {}
-        bool IsTextureUsable(std::uint32_t id) override { return m->table.HasTexture(id); }
+        bool IsTextureUsable(std::uint32_t id) override { return m->texQueue.HasTexture(id); }
         void BindTexture(int stage, std::uint32_t id) override { m->cfg[stage & 1].texture = id; }
         void SetTextureStageState(int stage, int state, int value) override {
             StageCfg& c = m->cfg[stage & 1];
@@ -1234,7 +1234,7 @@ void cGLGDriver::Encode(unsigned primitive, const std::uint8_t* vertices, int ve
     GLuint stageTexture[2] = {s.whiteTexture, s.whiteTexture};
     for (int st = 0; st < 2; ++st) {
         const StageCfg& c = s.cfg[st];
-        if (!c.Active() || !s.table.HasTexture(c.texture)) continue;
+        if (!c.Active() || !s.texQueue.HasTexture(c.texture)) continue;
         auto it = s.textures.find(c.texture);
         if (it == s.textures.end()) continue;
         key.on[st] = true;

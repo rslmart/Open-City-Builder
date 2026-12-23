@@ -972,6 +972,13 @@ int main() {
             dc.SubmitModel(prepared, instance.transform, &instance, meshes.Meshes().data(), meshes.Materials().data(), 2,
                            instance.attributes, false);
             CHECK(!calls.empty() && local.calls == calls && local.matrices == matrices);
+            // and the context's change counters go on as from SetModelTransform
+            const int model = dc.ModelTransform().changeCounter, viewCount = dc.ViewTransform().changeCounter;
+            dc.SetModelTransform(instance.transform);
+            CHECK(std::uint8_t(model + 1) == dc.ModelTransform().changeCounter && std::uint8_t(viewCount + 2) == dc.ViewTransform().changeCounter);
+            dc.SubmitModel(prepared, instance.transform, &instance, meshes.Meshes().data(), meshes.Materials().data(), 2,
+                           instance.attributes, false);
+            CHECK(std::uint8_t(model + 2) == dc.ModelTransform().changeCounter && std::uint8_t(viewCount + 4) == dc.ViewTransform().changeCounter);
             instance.transform = cS3DTransform{};
         }
 

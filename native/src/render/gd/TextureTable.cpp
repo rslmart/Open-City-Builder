@@ -288,6 +288,11 @@ bool cTextureQueue::Params(std::uint32_t id, TextureParams& out) {
     return table_.GetTextureParams(id, out) || table_.GetTextureParams(0, out);
 }
 
+bool cTextureQueue::HasTexture(std::uint32_t id) const {
+    const auto lock = Lock();
+    return table_.HasTexture(id);
+}
+
 bool cTextureQueue::HasAlpha(std::uint32_t id) const {
     const auto lock = Lock();
     return table_.HasAlpha(id);
