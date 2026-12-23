@@ -208,6 +208,12 @@ public:
     virtual cSC4Lot* GetLot(int x, int z, bool exactCell) = 0;              // vslot 0x28
     virtual int GetLotsInCellRect(std::list<cRZAutoRefCount<cSC4Lot>>& out, int x0, int z0, int x1,
                                   int z1, bool unique) = 0;                 // vslot 0x38
+    // Port: the same with unique = true, into an array the caller keeps.
+    virtual void GetLotsInCellRect(std::vector<cRZAutoRefCount<cSC4Lot>>& out, int x0, int z0, int x1, int z1) {
+        std::list<cRZAutoRefCount<cSC4Lot>> lots;
+        GetLotsInCellRect(lots, x0, z0, x1, z1, true);
+        out.assign(lots.begin(), lots.end());
+    }
     virtual int CanCreateLot(int x, int z, int sizeX, int sizeZ, bool param5, bool param6,
                              cSC4LotConfiguration* configuration) = 0;      // vslot 0xa0
     // i386 vslot 0x20 GetLotsSurroundingLot(lot, list, edge) / 0x28 GetLotsSurroundingRect(rect, list, edge): append (edge 1, 2, 4, 8).
@@ -639,6 +645,7 @@ private:
     float abandonedCapacityWeight_ = 0.2f;             // +0x8c
     float aggregationPenalty_ = 10.0f;                 // +0x90
     float subdivisionPenalty_ = 5.0f;                  // +0x94
+    std::vector<cRZAutoRefCount<cSC4Lot>> spareLots_;  // port: UpdatePopulation's array between calls, always empty (its memory is reused)
     float populationJitter_ = 0.2f;                    // +0x98
     float declineJitterLow_ = 0.01f;                   // +0x9c
     float declineJitterHigh_ = 0.1f;                   // +0xa0

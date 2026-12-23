@@ -961,10 +961,13 @@ void cSC4TractDeveloper::UpdatePopulation(const GrowthProfile& profile) {   // @
     ITractValueMap* map = developer->GetDesirabilityMap();                         // vslot 0x68
     if (!map) return;
     const int shift = map->GetTractShift();                                        // map vslot 0x58
-    std::list<cRZAutoRefCount<cSC4Lot>> lots;
+    std::vector<cRZAutoRefCount<cSC4Lot>> lots = std::move(spareLots_);
     lotManager_->GetLotsInCellRect(lots, profile.tractX << shift, profile.tractZ << shift,
-                                   ((profile.tractX + 1) << shift) - 1, ((profile.tractZ + 1) << shift) - 1, true);   // vslot 0x38
-    if (lots.empty()) return;
+                                   ((profile.tractX + 1) << shift) - 1, ((profile.tractZ + 1) << shift) - 1);   // vslot 0x38
+    if (lots.empty()) {
+        spareLots_ = std::move(lots);
+        return;
+    }
     const auto desirability = static_cast<std::int16_t>(map->GetCellValue(profile.tractX, profile.tractZ));   // map vslot 0xb0
     const float scale = static_cast<float>(desirability) * 0.01f;
     const auto developerType = static_cast<std::uint32_t>(developer->GetDeveloperType());   // vslot 0x30
@@ -990,6 +993,8 @@ void cSC4TractDeveloper::UpdatePopulation(const GrowthProfile& profile) {   // @
                                                    : static_cast<std::uint16_t>(static_cast<std::int32_t>(std::nearbyint(people)));
         lot->SetPopulation(developerType, population);                             // lot vslot 0x1b8
     }
+    lots.clear();
+    spareLots_ = std::move(lots);
 }
 
 //==================================================================================================

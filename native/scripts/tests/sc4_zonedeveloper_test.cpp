@@ -7,6 +7,8 @@
 
 #include "sc4/ZoneDeveloper.h"
 
+#include <algorithm>
+#include <array>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
@@ -847,6 +849,14 @@ void TestLotCreationAndQueries() {
     ClearLotList(lots);
     CHECK(developer->GetLotsInCellRect(lots, 4, 4, 5, 5, false) == 0);
     CHECK(developer->GetLotsInCellRect(lots, -5, -5, 30, 30, false) == 2);
+    {   // the array form: the lots of unique = true, in its order, one reference each
+        std::vector<cRZAutoRefCount<cSC4Lot>> array;
+        for (const auto& r : {std::array<int, 4>{-5, -5, 30, 30}, {2, 2, 6, 3}, {3, 3, 6, 6}, {4, 4, 5, 5}, {40, 40, 50, 50}}) {
+            const int count = developer->GetLotsInCellRect(lots, r[0], r[1], r[2], r[3], true);
+            CHECK(developer->GetLotsInCellRect(array, r[0], r[1], r[2], r[3]) == count);
+            CHECK(std::equal(array.begin(), array.end(), lots.begin(), lots.end(), [](const auto& a, const auto& b) { return a.get() == b.get(); }));
+        }
+    }
     ClearLotList(lots);
 
     // --- surrounding ring ----------------------------------------------------------------------
