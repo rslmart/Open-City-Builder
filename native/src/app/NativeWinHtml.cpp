@@ -34,6 +34,7 @@
 #include "gz/GZFont.h"
 #include "gz/WinHTML.h"
 #include "gz/cIGZMessage2.h"
+#include "platform/MainSide.h"
 #include "rz/COMDirectors.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/NewsTickerWinProc.h"
@@ -289,7 +290,7 @@ public:
 
 // ---- the web system ----------------------------------------------------------------------------------------------------------
 
-class WebSystem final : public html::IHtmlWebSystem, public cIGZMessageTarget2 {
+class WebSystem final : public html::IHtmlWebSystem, public cIGZMessageTarget2, public platform::MainSide {
 public:
     std::uint32_t StartJob(const std::string&) override { return 0; }   // nothing to report to
     std::uint32_t StartJob(const std::string& url, html::IHtmlDownloadTarget* target) override {

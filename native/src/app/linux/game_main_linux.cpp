@@ -1340,7 +1340,11 @@ void FrameTurn() {
     gLaps.Lap("sim");
     // In a city the animation tick manager is ticked here (the region screen ticks it from its GZPaint; the city view's per-frame call is
     // not recovered). Init is idempotent: the view's DoPreCityInit did it.
-    if (gAppWindow && gAppWindow->View3D() && native::StartAnimationTicks()) native::TickAnimation();
+    // With the simulation thread the city's objects and the messages below are its work, after this turn (platform/CityLock.h); the
+    // windows' and tools' objects stay here.
+    const bool animates = gAppWindow && gAppWindow->View3D() && native::StartAnimationTicks(), handed = platform::CityHandStep(animates);
+    if (handed) native::TickAnimationOnly(&native::IsMainSide);
+    else if (animates) native::TickAnimation();
     gLaps.Lap("anim");
     native::EndFrameJobs();
     native::TickAudio();   // the framework's tick of the radio and the soundscape and ambience managers
@@ -1351,9 +1355,9 @@ void FrameTurn() {
     if (app) {
         app->RunMessageServerPump(0, 64, 4);
         gLaps.Lap("ms");
-        app->RunMessageServer2Pump(0, 64, 4);
+        if (!handed) app->RunMessageServer2Pump(0, 64, 4);
         gLaps.Lap("ms2");
-        if (gMessages2) gMessages2->OnTick(16);   // posted and general messages (the splash timer, screen swaps)
+        if (gMessages2 && !handed) gMessages2->OnTick(16);   // posted and general messages (the splash timer, screen swaps)
         gLaps.Lap("posted");
         app->OnTick(16);
         // GOG's framework loop (cGZFramework::Run 0x008795bd) calls the framework's OnIdle (0x0087a812) on every pass, and that
@@ -4636,6 +4640,7 @@ int main(int argc, char** argv) {
     gMgr->modalDialogs = shot.empty();
     gMgr->modalPump = [interactive] {
         const native::InputQueue<SDL_Event>::Handling live(native::HeldInput());   // the dialog's frames are not part of the event that opened it
+        if (gMessages2) gMessages2->SendHeld();
         native::g_cityInbox.Run();
         static int frame = 0, dialog = 0;
         // SC4_MODALCLOSE: a scripted run dispatches events under a dialog too, so its close click reaches the dialog

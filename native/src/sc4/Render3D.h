@@ -126,6 +126,7 @@
 
 #include "gz/StreamOps.h"
 #include "gz/cIGZMessage2.h"
+#include "platform/MainSide.h"
 #include "gz/cIGZSerializable.h"
 #include "gz/cIGZString.h"
 #include "render/gd/IBackingStore.h"
@@ -388,7 +389,8 @@ namespace sc4 {
 
 class cSC43DRender final : public cISC43DRender,
                            public cIGZMessageTarget2,
-                           public cIGZSerializable {
+                           public cIGZSerializable,
+                           public platform::MainSide {
 public:
     // The view utilities reach the camera through their host pointer (+8); the original stores the renderer itself
     // and calls its vslot 0x70. The port keeps the renderer's three base vtables (primary / message target /

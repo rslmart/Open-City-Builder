@@ -2026,6 +2026,7 @@ bool cSC4MySim::DoMessage(cIGZMessage2* message) {
     auto* standard = static_cast<cIGZMessage2Standard*>(message);
     IMySimHost* host = Host();
     const std::uint32_t type = message->GetType();
+    if ((type == kMessageMySimInput || type == kMessageMySimInput2 || type == kMessageMySimToolMessage) && host && host->HoldForView(static_cast<cIGZMessageTarget2*>(this), message)) return true;
     if (type == kMessageMySimSimulate) {                                 // 0x86ad10ee (balloon tick)
         if (state_ == 0) return true;
         if (!host || !host->SimulatorTickEnabled()) return true;         // spSimulator 0x78/0x80/0x88

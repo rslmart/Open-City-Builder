@@ -15,6 +15,8 @@
 //    was asked for, the simulation thread leaves the lock alone until the turn is over, at most kTurnHoldMs. An ask that nobody came
 //    for in that time has expired: the ticks run at their full length again until the next one. Nothing promises a tick between two
 //    turns (the main thread's try may come before the simulation thread wakes); in practice the display's pace leaves room for one.
+//  - Steps: the city's animation and its message pump go with the simulation. Each turn asks for one (CityHandStep); the order stays tick,
+//    animation, messages. What they send to windows waits for the next turn (gz/cGZMessageServer2.h).
 //  - Park (city load, close, region switch, quit): a park scope raises the park depth while the main thread owns the lock; the
 //    worker reads it each time it gets the lock and does not tick.
 //  - Quit: CityShutdownRelease (once, never reacquires) and the test-only lockstep hand-off CityLockstepTick are the only other
@@ -59,6 +61,7 @@ struct CityWorkerHooks {
     virtual bool CanTick() = 0;                            // a simulator is registered and not hidden-paused
     virtual double MsUntilTick() = 0;                      // normal mode, the cadence rule: 0 = tick now, else how long to sleep
     virtual std::uint32_t Tick(std::uint32_t number) = 0;  // one framework tick of the simulator services; the days it passed
+    virtual void Step() {}                                 // the city's animation pass and its messages (CityHandStep)
 };
 
 // Why a frame of the ordinary loop waited for the city. Store: the city view has no picture that it can draw again. Frame: the frame
@@ -80,6 +83,7 @@ struct CityLockState {
     int nest = 0;                              // the main thread's nesting depth (main thread only)
     int parkDepth = 0;                         // park scopes; read and written with the lock held
     bool quit = false;                         // persistent once set; with the lock held
+    bool stepsHere = false, stepAsked = false; // with the lock held: the steps are the simulation thread's; one is due (CityHandStep)
     std::uint64_t lockstepAsked = 0;           // lockstep requests (with the lock held) ...
     std::uint32_t lockstepTick = 0;            // ... and the tick number each carries
     // the worker's sleep, and what the main thread waits for while it is released (under wakeMutex)
@@ -150,6 +154,13 @@ inline void AssertCityOwner(const char* what) {
 inline void AssertNotPreparing(const char* what) {
     if (tPreparingPicture || (tPainting && CitySimThreadMode() == SimThreadMode::Normal)) AssertCityOwner(what);
 }
+// The windows, their procedures and the view's tools: the main thread's. (Lockstep: a tick's messages reach them on its thread, as with
+// the mod off.)
+inline void AssertMainSide(const char* what) {
+    if (CitySimThreadMode() != SimThreadMode::Normal || !CityWorkerExists() || OnMainThread()) return;
+    std::fprintf(stderr, "thread check: %s reached from the simulation thread\n", what);
+    std::abort();
+}
 // A lifecycle site (city load and close, simulator Init and Shutdown): the lock is owned and the worker is parked.
 inline void AssertCityParked(const char* what) {
     CityLockState& s = CityLockData();
@@ -162,6 +173,7 @@ inline void AssertCityParked(const char* what) {
 inline void ThreadCheckFail(const char*) {}
 inline void AssertCityOwner(const char*) {}
 inline void AssertNotPreparing(const char*) {}
+inline void AssertMainSide(const char*) {}
 inline void AssertCityParked(const char*) {}
 #endif
 
@@ -263,6 +275,11 @@ inline void RunWorker() {
                 s.progress.notify_all();
                 continue;
             }
+        } else if (s.parkDepth == 0 && s.stepAsked) {   // also while the simulation is paused. Then a tick, not a turn: no HoldForTurn
+            s.stepAsked = false;
+            s.hooks->Step();
+            Give(s);
+            continue;
         } else if (s.parkDepth == 0 && s.hooks->CanTick()) {
             const double wait = s.hooks->MsUntilTick();
             if (wait <= 0.0) {
@@ -431,6 +448,13 @@ inline bool CityBeginFrame(bool byTurns, bool wantsTurn) {
         CityAskTurn();
     }
     return false;
+}
+// The step of the city that a frame's turn owes (its animation pass, then its messages): the simulation thread makes it once the turn is
+// over, before it ticks again. False (no city view, a frame inside something else, the mod off, lockstep): this thread makes it now.
+inline bool CityHandStep(bool cityView) {
+    CityLockState& s = CityLockData();
+    s.stepsHere = s.stepAsked = cityView && CityWorkerExists() && s.mode == SimThreadMode::Normal && s.nest == 1 && s.parkDepth == 0;
+    return s.stepAsked;
 }
 // The city view went in this turn (a close, another city): the main thread keeps the city, as outside the loop.
 inline void CityKeepTurn() { CityLockData().turns = false; }

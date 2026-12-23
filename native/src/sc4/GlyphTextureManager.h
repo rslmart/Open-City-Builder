@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "gz/cIGZMessage2.h"
+#include "platform/MainSide.h"
 #include "rz/cRZAutoRefCount.h"
 #include "rz/cRZString.h"
 #include "sc4/OverlayManager.h"
@@ -62,7 +63,7 @@ private:
     std::uint32_t texture_;
 };
 
-class cSC4GlyphTextureManager : public cIGZMessageTarget2 {   // the original: cIGZUnknown + system service + message target at +0x20
+class cSC4GlyphTextureManager : public cIGZMessageTarget2, public platform::MainSide {   // the original: cIGZUnknown + system service + message target at +0x20
 public:
     // cSC4GlyphTextureInfo (0x34 bytes on the Mac): one character's texture.
     class GlyphInfo final : public ISignpostGlyphTextureInfo {

@@ -82,7 +82,12 @@ public:
     bool RemoveTickableObject(cIGZMessageTarget2* object, std::uint32_t priority) override;   // 0x100365b5e
     bool FindTickableObject(cIGZMessageTarget2* object, std::uint32_t priority) override;     // 0x100365eb6
     void SetNewPriority(cIGZMessageTarget2* object, std::uint32_t priority) override;         // 0x100366388
-    std::uint32_t DoAnimationTick() override;                             // 0x100365f4e
+    std::uint32_t DoAnimationTick() override { return TickExcept(nullptr); }   // 0x100365f4e
+    // Port (built-in mod "simthread"): the tick in two passes. TickExcept: the original's, without the objects the test names (null: with
+    // all). TickOnly: those alone, at their own rate, with the time since their own last pass; the clock, the pause and a step stay the
+    // other pass's.
+    std::uint32_t TickExcept(bool (*skip)(cIGZMessageTarget2*));
+    void TickOnly(bool (*pick)(cIGZMessageTarget2*));
     std::uint32_t GetCurrentTickTime() const override { return currentTickTime_; }            // 0x1003662dc
     void SetMinAndMaxTickTimeDeltas(std::uint32_t minimum, std::uint32_t maximum) override;   // 0x1003662e6
     void PauseAnimationSystem(bool pause) override;                       // 0x100366280
@@ -122,6 +127,7 @@ private:
         std::uint32_t priority = 0;
     };
     static int BucketFor(std::uint32_t priority) { return priority >= 0xc0 ? 0 : priority >= 0x80 ? 1 : priority >= 0x40 ? 2 : 3; }
+    template <class Wants> void SendTick(int bucket, std::uint32_t delta, Wants wants);
     void DoDelayedAdditionsAndRemovals();                                 // 0x1003661ea
     void QueueDelayed(cIGZMessageTarget2* object, bool add, std::uint32_t priority);
 
@@ -148,6 +154,7 @@ private:
     Bucket buckets_[4] = {Bucket(0, TickEntryHash{&bucketRanks_}), Bucket(0, TickEntryHash{&bucketRanks_}), Bucket(0, TickEntryHash{&bucketRanks_}),
                           Bucket(0, TickEntryHash{&bucketRanks_})};              // +0x108
     std::uint32_t lastBucketTime_[4] = {0, 0, 0, 0};                                 // +0x1a8
+    std::uint32_t onlyCount_ = 0, onlyBucketTime_[4] = {0, 0, 0, 0};                 // TickOnly's
 };
 
 }  // namespace sc4

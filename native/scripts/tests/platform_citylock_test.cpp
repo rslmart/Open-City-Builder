@@ -28,6 +28,11 @@ struct Fake final : CityWorkerHooks {
     std::atomic<int> drawn{-1};   // a random draw made in the tick (the shared rand state)
     bool CanTick() override { return can; }
     double MsUntilTick() override { return untilMs; }
+    std::atomic<int> steps{0}, ticksBeforeStep{-1};
+    void Step() override {
+        if (OwnsCityLock()) ++steps;
+        ticksBeforeStep = ticks.load();
+    }
     std::uint32_t Tick(std::uint32_t number) override {
         ++ticks;
         if (once) can = false;
@@ -270,6 +275,33 @@ int main() {
             frame(true, nothing);
         }
         CHECK(OwnsCityLock() && !s.turns && !s.loop);
+    }
+    // the city's step: once for each turn that asks, before the next tick, also while the simulation is paused; not in a park, nor when
+    // the frame runs inside something else or has no city view (the main thread makes it then)
+    {
+        fake.tickMs = 1.0;
+        const auto window = [](double ms) { CityReleaseWindow open; Sleep(ms); };
+        CHECK(!CityHandStep(true) && !s.stepsHere);   // not from a frame
+        const auto ask = [](bool view) { const NestScope frame; return CityHandStep(view); };
+        CHECK(!ask(false));
+        window(10);
+        CHECK(fake.steps == 0);
+        const int before = fake.ticks;
+        CHECK(ask(true) && s.stepsHere);
+        { const ParkScope park; Sleep(5); }
+        CHECK(fake.steps == 0);
+        window(20);
+        CHECK(fake.steps == 1 && fake.ticksBeforeStep == before && fake.ticks > before && !s.stepAsked);
+        fake.can = false;
+        window(10);
+        const int paused = fake.ticks;
+        CHECK(ask(true));
+        window(20);
+        CHECK(fake.steps == 2 && fake.ticks == paused);
+        fake.can = true;
+        CHECK(ask(true) && !ask(false) && !s.stepsHere);   // the view goes: what it asked for is not made
+        window(10);
+        CHECK(fake.steps == 2);
     }
     // quit after a cut tick: the main thread got the lock back mid-tick, then quits; the worker exits and is joined
     fake.tickMs = 400.0;

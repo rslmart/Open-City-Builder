@@ -49,9 +49,11 @@ void StopAnimationTicks() {
 namespace { std::uint64_t g_presented = 0; }
 void NoteFramePresented() { ++g_presented; }
 
-std::uint32_t TickAnimation() {
+void TickAnimationOnly(bool (*pick)(cIGZMessageTarget2*)) { if (g_atm) g_atm->TickOnly(pick); }
+
+std::uint32_t TickAnimation(bool (*skip)(cIGZMessageTarget2*)) {
     if (!g_atm) return 0;
-    const std::uint32_t result = g_atm->DoAnimationTick();
+    const std::uint32_t result = g_atm->TickExcept(skip);
     static const bool trace = std::getenv("SC4_SIMDEBUG") != nullptr;
     if (trace) {   // the tick pace, once per 5 s: a tick that follows the last one by less than the manager's 2 ms floor is handed 2 ms
         static std::uint64_t ticks = 0, short_ = 0, presentedBefore = 0;
