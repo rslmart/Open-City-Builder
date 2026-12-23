@@ -45,6 +45,8 @@ public:
     KeptView() = default;
     KeptView(const KeptView&) = delete;
     KeptView& operator=(const KeptView&) = delete;
+    KeptView(KeptView&&) = default;   // the rows move with their memory: the view's pointers hold
+    KeptView& operator=(KeptView&&) = default;
     void Set(const View& from) {
         view = from;
         const int begin = from.rows.rowBegin, end = from.rows.rowEnd;

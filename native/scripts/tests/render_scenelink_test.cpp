@@ -1,5 +1,5 @@
 // The link between the city and the drawing (render/scene/SceneLink.h) with a writer thread and a reader: things removed and
-// changed while they are drawn, a stream over its limit and the reset after it, a new epoch, and a reader that stands still for
+// changed while they are drawn, a stream over its limit, the picture kept through it and the reset after it, a new epoch, and a reader that stands still for
 // 10,000 packets. Run it with SAN=thread too.
 #include <algorithm>
 #include <atomic>
@@ -140,12 +140,28 @@ int main() {
         }
         CHECK(most <= kLimit + 1024 && out < 1000 && link.Lost() && link.Resets() == 0);
         CHECK(link.Find(drawnNow) == held && held);   // still whole: the reader has not let it go
-        CHECK(link.Acquire(2) && !link.Current().complete && link.Current().body.empty());   // catches up with what was sent
+        // it catches up with what was sent, but the last whole picture stays, resources and all
+        CHECK(!link.Acquire(2) && link.Current().complete && !link.Current().body.empty() && Draw(link) && link.Find(drawnNow) == held);
+        CHECK(link.HeldBack() > 0);
         link.FinishPicture(2);
         city.Publish();                                 // the reset, everything there is ...
         for (int n = 0; n < 20; ++n) city.Step();       // ... and changes after it
         city.Publish();
         CHECK(link.Resets() == 1 && link.Acquire(3) && link.Current().complete && !link.Current().body.empty() && Draw(link));
+        CHECK(link.HeldBack() == 0);
+        // both sides on one thread: a baseline can follow at once, and no picture is incomplete
+        while (!link.Lost()) city.Step();
+        link.HoldBack();
+        city.Publish();
+        CHECK(link.Acquire(4) && link.Current().complete && Draw(link));
+        // the last whole picture of a city that has ended is not kept
+        while (!link.Lost()) city.Step();
+        city.Publish();
+        CHECK(!link.Acquire(5) && link.Current().complete && Draw(link));
+        link.BeginEpoch(2);
+        city.alive.clear();
+        city.Publish();
+        CHECK(link.Acquire(6) && link.Current().epoch == 2 && link.Current().body.empty() && !link.Find(drawnNow));
         link.Drop();
         city.Free();
         CHECK(city.made == city.freed);
