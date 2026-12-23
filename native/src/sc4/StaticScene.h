@@ -130,6 +130,17 @@ public:
     std::vector<scene::StaticDrawing::Entry> order, again;   // the redraw's things as they are drawn, and those with a further pass
     scene::StaticDrawing drawing;
 
+    // The draws of the things that have no record, written down for one picture that is drawn without the city.
+    struct Written {
+        std::uint32_t first = 0, passes = 0, sortValue = 0;   // in `passes`
+    };
+    scene::DrawTape<SC4DrawContext> tape;
+    std::vector<scene::DrawTape<SC4DrawContext>::Range> passes;
+    std::unordered_map<std::uint32_t, Written> written;   // by thing
+    enum Hold { kTerrain, kLight, kShake, kHolds };
+    unsigned free = 0, held[kHolds] = {}, missing = 0;    // pictures whose static redraws were made without the city, and with it: why.
+                                                          // missing: things that were met there and not foreseen (none)
+
 private:
     static constexpr std::size_t kWaitingLimit = 8u << 20;
     struct Page {
@@ -160,6 +171,7 @@ private:
         quadrants_.clear();
         order.clear();
         again.clear();
+        written.clear();
         drawing.Drop();
         FreeReturned();
         sent = {};

@@ -1331,6 +1331,10 @@ void PlotFrame() {
     std::snprintf(text, sizeof text, " statics=%zu sentbytes=%llu sentpages=%u sentlists=%u staticdiff=%u", statics.Count(), static_cast<unsigned long long>(statics.sent.bytes),
                   statics.sent.pages, statics.sent.quadrants, statics.differences);
     gLaps.scene += text;
+    // Pictures whose static view was drawn without the city, and those that held it: for the terrain, the light or a shaking view.
+    std::snprintf(text, sizeof text, " staticfree=%u staticheld=%u/%u/%u staticmissing=%u", statics.free, statics.held[cStaticScene::kTerrain],
+                  statics.held[cStaticScene::kLight], statics.held[cStaticScene::kShake], statics.missing);
+    gLaps.scene += text;
 }
 
 void DrainInput();

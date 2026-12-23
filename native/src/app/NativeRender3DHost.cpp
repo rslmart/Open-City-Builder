@@ -7,6 +7,7 @@
 #include "app/NativeCity.h"
 #include "app/NativeGroundScene.h"
 #include "app/NativeLighting.h"
+#include "app/NativeTerrainView.h"
 #include "sc4/Exemplar.h"
 #include "sc4/Render3D.h"
 #include "sc4/RenderProperties.h"
@@ -50,6 +51,7 @@ struct StubRender3D final : IRender3DHost {
         CheckPick(hit, out, live);
         return hit;
     }
+    bool ReadyTerrainForPicture(sc4::cSC43DRender& render) override { return ReadyTerrainView(render); }
     bool CityCellCounts(int& x, int& z) override {
         if (const auto painted = PaintedGround()) {
             x = painted->CellsX();

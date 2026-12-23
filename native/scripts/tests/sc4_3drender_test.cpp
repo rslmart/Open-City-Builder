@@ -273,6 +273,7 @@ struct LogDriver final : sc4test::FakeGDriver {
     const float* vertices = nullptr;
     int waitTexture = -1;
     std::function<bool()> done;
+    std::function<void()> meanwhile;   // once, in the middle of the part of the picture that is drawn without the city
     void Add(const char* name, const float* values, int count) {
         log += name;
         char text[32];
@@ -290,6 +291,10 @@ struct LogDriver final : sc4test::FakeGDriver {
             for (int i = 0; i < 5000 && !done(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         const float value = static_cast<float>(texture);
         Add("texture", &value, 1);
+        if (!platform::tPreparingPicture || !meanwhile) return;
+        platform::tPreparingPicture = false;   // as the simulation thread
+        std::exchange(meanwhile, nullptr)();
+        platform::tPreparingPicture = true;
     }
     void ColorMultiplier(float r, float g, float b) override { const float v[3] = {r, g, b}; Add("colour", v, 3); }
     void AlphaMultiplier(float a) override { Add("alpha", &a, 1); }
@@ -2501,7 +2506,7 @@ int main() {
                         return at == std::string::npos ? std::string() : log.log.substr(at);
                     };
                     render->SetBackingStoreEnabled(true);
-                    render->StartScreenShake(20.0f, 1000.0f);
+                    const auto shake = render->StartScreenShake(20.0f, 1000.0f);
                     CHECK(frame(true));
                     const std::string picture = shown();
                     tick.work = [&] {
@@ -2514,9 +2519,52 @@ int main() {
                     CHECK(tick.done && !frame(false) && shown() == picture && render->movingStats.again == 2);
                     std::this_thread::sleep_for(std::chrono::milliseconds(20));
                     CHECK(frame(true) && shown() != picture && platform::CityLockData().waits == 0);
+                    // the static view is drawn anew while its things are changed: the picture is that of the things as they were
+                    std::vector<FakeModel> fixed(20);
+                    tick.work = [] {};
+                    render->StopScreenShake(shake);
+                    render->SetSceneLight(&ground);   // it went with the city
+                    host.lighting->revision = 7;
+                    CHECK(platform::CityBeginFrame(false, true));
+                    for (std::size_t i = 0; i < fixed.size(); ++i) {
+                        fixed[i].id = 500 + static_cast<int>(i);
+                        fixed[i].properties = 2;
+                        fixed[i].SetLook(i % 2 == 0 ? FakeModel::kPlain : FakeModel::kCalls);
+                        place(fixed[i], 2280.0f + 2.0f * static_cast<float>(i), 2200.0f);
+                        CHECK(render->InsertModel(&fixed[i]));
+                    }
+                    const auto redraw = [&] {
+                        platform::CityNeed(platform::CityNeedReason::Frame);
+                        render->ForceFullRedraw();
+                        CHECK(frame(true));
+                        return log.log;
+                    };
+                    redraw();
+                    const std::string whole = redraw();
+                    const unsigned before = render->Statics()->free;
+                    log.waitTexture = 10000 + fixed[1].id * 20;
+                    log.done = [&] { return tick.done.load(); };
+                    tick.work = [&] {
+                        for (std::size_t i = 0; i < 10; ++i) CHECK(render->RemoveModel(&fixed[i]));
+                        for (std::size_t i = 10; i < 20; ++i) {
+                            place(fixed[i], 2290.0f, 2210.0f);
+                            CHECK(render->MoveModel(&fixed[i]));
+                        }
+                        render->ProcessModelChangeQueue();
+                    };
+                    tick.done = false;
+                    CHECK(whole.find("texture " + std::to_string(log.waitTexture)) != std::string::npos);
+                    CHECK(redraw() == whole);
+                    CHECK(tick.done && render->Statics()->free == before + 1 && render->Statics()->missing == 0);
+                    log.done = nullptr;
+                    CHECK(redraw() != whole);
+                    platform::CityNeed(platform::CityNeedReason::Frame);
+                    for (std::size_t i = 10; i < 20; ++i) CHECK(render->RemoveModel(&fixed[i]));
+                    CHECK(frame(true));
                     // without a kept static view the picture waits for the city, and is counted
+                    const std::uint64_t waits = platform::CityLockData().waits;
                     cSC43DRender::CreateBackingStore();
-                    CHECK(!frame(false) && platform::CityLockData().waits == 1 &&
+                    CHECK(!frame(false) && platform::CityLockData().waits == waits + 1 &&
                           platform::CityLockData().needs[static_cast<int>(platform::CityNeedReason::Store)] == 1);
                 }
                 platform::CityShutdownRelease();
@@ -2572,7 +2620,10 @@ int main() {
         FakeCells cellHost;
         cellHost.light = &ground;
         sc4::SetCellTextureModelHost(&cellHost);
-        const auto run = [&](bool on, bool check) {
+        // free: the static view is drawn without the city, and what the city does before the next picture it does in the middle of this one
+        const auto run = [&](bool on, bool check, bool free = false) {
+            if (free) platform::CityLockData().mode = platform::SimThreadMode::Normal;   // no simulation thread
+            platform::CityLockData().turns = free;
             LogDriver log;
             log.store = &store;
             store.exists = false;
@@ -2598,6 +2649,7 @@ int main() {
             render->SetBackingStoreEnabled(true);
             FakeMovers movers;
             if (on) render->EnableMovers(movers);
+            render->SetFreeDraw(free);
             shine(1);
             host.lighting->scene = &ground;
             host.lighting->revision = 1;
@@ -2663,15 +2715,20 @@ int main() {
             draw();
             if (check) CHECK(render->Statics()->redrawsChecked > 0);
             if (on) CHECK(render->Statics()->sent.pages == (render->Statics()->Count() + 63) / 64);   // each thing once
-            for (int step = 0; step < 120; ++step) {
+            int early = 0;
+            std::vector<int> touched(400, -10);
+            const auto change = [&](int step) {
                 for (std::uint32_t n = random(6); n > 0; --n) {
-                    FakeModel& m = models[random(400)];
+                    const std::uint32_t which = random(400);
+                    FakeModel& m = models[which];
+                    // One that was to be drawn alone and leaves first is not drawn with the mod's thread: that case has its own check.
+                    const bool waits = step < std::exchange(touched[which], step) + 7;
                     if (!m.customData) {
                         place(m);
                         CHECK(render->InsertModel(&m));
                         continue;
                     }
-                    switch (random(4)) {
+                    switch (random(waits ? 2 : 4) + (waits ? 2 : 0)) {
                     case 0: CHECK(render->RemoveModel(&m)); break;
                     case 1: m.properties ^= 2; CHECK(render->ChangeModel(&m, 5)); break;   // into the static view or out of it
                     case 2:
@@ -2696,7 +2753,9 @@ int main() {
                     cell.UpdateTextures(render->GetViewUtilities()->Zoom(), specification());
                     cell.SetupVertices(true, true, nullptr, nullptr);
                     CHECK(render->MoveModel(&cell));
-                    FakeModel& m = models[random(100) * 3];
+                    const std::uint32_t which = random(100) * 3;
+                    FakeModel& m = models[which];
+                    touched[which] = step;
                     m.texture += 1000;
                     m.attributes.shade[1] *= 0.5f;
                     m.transform.translation[0] += 1.0f;
@@ -2709,15 +2768,27 @@ int main() {
                     if (cell->GetCustomData()) CHECK(render->RemoveModel(cell));
                     else CHECK(render->InsertModel(cell));
                 }
+            };
+            change(0);
+            for (int step = 0; step < 120; ++step) {
                 if (step % 10 == 5) shine(host.lighting->revision = static_cast<std::uint64_t>(step));
                 if (step % 13 == 6) render->ForceFullRedraw();
                 if (step % 7 == 3) {   // the view slides
                     control->SetViewTargetPosition(cS3DVector3{2048.0f + static_cast<float>(random(60)), 0.0f, 2048.0f + static_cast<float>(random(60))});
-                    control->UpdateCameraPosition(sc4::kCameraUpdateCitySize);
+                    render->GetViewUtilities()->UpdateCameraPosition(control);
                     render->DoViewTranslationChange3();
                 }
                 if (step % 20 == 11) view(step / 20 % 3, step / 40 % 4);
+                if (free && step < 119) log.meanwhile = [&change, step] { change(step + 1); };
                 draw();
+                if (step < 119 && (!free || log.meanwhile)) change(step + 1);
+                early += free && !log.meanwhile;
+                log.meanwhile = nullptr;
+            }
+            if (free) {
+                const cStaticScene& statics = *render->Statics();
+                std::printf("static view without the city: %u pictures, %u / %u / %u with it, %d changes meanwhile\n", statics.free, statics.held[0], statics.held[1], statics.held[2], early);
+                CHECK(statics.free > 30 && statics.held[0] + statics.held[1] + statics.held[2] == 0 && statics.missing == 0 && early > 100);
             }
             view(3, 1);   // nothing is static so near
             draw();
@@ -2743,6 +2814,78 @@ int main() {
                 render->Draw();   // the things that are still there come again
                 CHECK(render->Statics()->Count() > 100 && render->Statics()->redrawsChecked > 0 && render->Statics()->differences == 0);
             }
+            if (free) {   // two notices that wait for the next picture while other things happen
+                std::vector<FakeModel> fixed(4);   // the first, one in the same place, and two that come later
+                const auto settle = [&] {
+                    std::string all;
+                    for (int i = 0; i < 6; ++i) {
+                        log.log.clear();
+                        render->Draw();
+                        all += log.log;
+                    }
+                    CHECK(render->DirtyRectangleCount() == 0);
+                    return all;
+                };
+                const auto stand = [&](std::size_t i, float x) {
+                    FakeModel& m = fixed[i];
+                    m.id = 900 + static_cast<int>(i);
+                    m.properties = 2;
+                    m.SetLook(FakeModel::kCalls);
+                    m.worldBox.min[0] = x - 8.0f; m.worldBox.min[1] = 0.0f; m.worldBox.min[2] = 2040.0f;
+                    m.worldBox.max[0] = x + 8.0f; m.worldBox.max[1] = 8.0f; m.worldBox.max[2] = 2056.0f;
+                    CHECK(render->InsertModel(&m));
+                };
+                const auto drawn = [](const std::string& text, int id) {
+                    const std::string call = "texture " + std::to_string(10000 + id * 20) + "\n";
+                    int times = 0;
+                    for (std::size_t at = text.find(call); at != std::string::npos; at = text.find(call, at + 1)) ++times;
+                    return times;
+                };
+                const auto slide = [&](float x, float z) {
+                    control->SetViewTargetPosition(cS3DVector3{x, 0.0f, z});
+                    render->GetViewUtilities()->UpdateCameraPosition(control);
+                    render->DoViewTranslationChange3();
+                    render->Draw();
+                };
+                slide(2048.0f, 2048.0f);
+                stand(0, 2048.0f);
+                stand(1, 2048.0f);
+                settle();
+                // the view moves between the notice and its redraw: before the renderer had the notice, and after
+                for (const bool taken : {false, true}) {
+                    int before[4], after[4];
+                    const auto where = [&](int* rect) { render->GetViewUtilities()->ProjectBoundingBoxToViewportRectangle(fixed[0].worldBox.min, fixed[0].worldBox.max, rect, rect + 2); };
+                    where(before);
+                    CHECK(render->ChangeModel(&fixed[0], 3));
+                    render->ProcessModelChangeQueue();
+                    CHECK(render->DirtyRectangleCount() == 0);
+                    if (taken) render->Draw();
+                    CHECK(render->DirtyRectangleCount() == (taken ? 1u : 0u));
+                    taken ? slide(2048.0f, 2048.0f) : slide(2150.0f, 2090.0f);
+                    where(after);
+                    const std::string text = settle();
+                    CHECK(drawn(text, 900) > 0 && drawn(text, 901) > 0);
+                    CHECK(std::abs(after[0] - before[0]) > 3 && after[0] > 0 && after[1] > 0);
+                    CHECK(std::abs(store.lastSaveSrcX - after[0]) <= 1 && std::abs(store.lastSaveSrcY - after[1]) <= 1);
+                    CHECK(std::abs(store.lastSaveWidth - (after[2] - after[0])) <= 1 && std::abs(store.lastSaveHeight - (after[3] - after[1])) <= 1);
+                }
+                // a thing that was to be drawn alone goes, and its number is another's by then
+                CHECK(render->ChangeModel(&fixed[0], 2));
+                render->ProcessModelChangeQueue();
+                const std::uint32_t number = static_cast<SC43DGridElement*>(fixed[0].customData)->thing;
+                CHECK(render->RemoveModel(&fixed[0]));
+                render->ProcessModelChangeQueue();
+                slide(2060.0f, 2050.0f);   // a moved picture does not come to the notice
+                for (const std::size_t i : {2u, 3u}) stand(i, 2100.0f + 30.0f * static_cast<float>(i));
+                render->ProcessModelChangeQueue();
+                slide(2070.0f, 2050.0f);
+                CHECK(number != 0 && (static_cast<SC43DGridElement*>(fixed[2].customData)->thing == number || static_cast<SC43DGridElement*>(fixed[3].customData)->thing == number));
+                const std::string text = settle();
+                CHECK(drawn(text, 900) == 0 && drawn(text, 901) > 0 && drawn(text, 902) == 1 && drawn(text, 903) == 1);
+                CHECK(render->Statics()->missing == 0);
+                for (const std::size_t i : {1u, 2u, 3u}) CHECK(render->RemoveModel(&fixed[i]));
+                render->Draw();   // they are not in its lists any more
+            }
             CHECK(render->Shutdown());
             CHECK(render->Release() == 0);
             CHECK(movers.out == 0);
@@ -2751,18 +2894,20 @@ int main() {
             control->Release();
             cSC43DRender::StaticSetGDriver(&driver);
             cSC43DRender::sceneCheck = false;
+            platform::CityLockData().mode = platform::SimThreadMode::Off;
+            platform::CityLockData().turns = false;
             return pictures;
         };
         const std::vector<std::string> off = run(false, false);
-        for (const bool check : {false, true}) {
-            const std::vector<std::string> on = run(true, check);
+        for (const int kind : {0, 1, 2}) {
+            const std::vector<std::string> on = run(true, kind == 1, kind == 2);
             CHECK(off.size() == 124 && off[0].size() > 5000 && on.size() == off.size());
             for (std::size_t i = 0; i < off.size(); ++i) {
                 if (on[i] == off[i]) continue;
                 ++failures;
                 const auto at = static_cast<std::size_t>(std::mismatch(on[i].begin(), on[i].end(), off[i].begin(), off[i].end()).first - on[i].begin());
                 const std::size_t from = at > 200 ? at - 200 : 0;
-                std::printf("FAIL static view: picture %zu differs at %zu (%zu / %zu bytes)\n--- drawn\n%s\n--- original\n%s\n", i, at, on[i].size(), off[i].size(),
+                std::printf("FAIL static view %d: picture %zu differs at %zu (%zu / %zu bytes)\n--- drawn\n%s\n--- original\n%s\n", kind, i, at, on[i].size(), off[i].size(),
                             on[i].substr(from, 400).c_str(), off[i].substr(from, 400).c_str());
                 break;   // the later ones follow from it
             }

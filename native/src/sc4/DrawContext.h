@@ -286,6 +286,10 @@ public:
     // SetTexTransform4 with scene::ProjectedTexture from the point in the world on.
     bool ProjectAhead(const float* point, float scale);
     void SetViewProjection(const scene::ViewProjection& projection) { viewProjection_ = projection; }
+    // The light stays as it is now, and the manager is not asked, until this is taken back: the city is let go. Only with a SceneLight.
+    void KeepLight(bool keep) {
+        if ((lightKept_ = keep)) lightingManager_->GetGlobalLight(keptLight_);
+    }
     void SetSceneLight(const scene::GroundDrawing* ground) { sceneLight_ = ground; }   // the drawing's own light; null: there is none
     const scene::GroundDrawing* SceneLight() const;   // that light while it is the manager's as it is now; else null
     bool LightAhead() const { return tape_ && SceneLight(); }   // and this context records
@@ -412,9 +416,10 @@ private:
     gd::cGDCombiner highlightCombiner_ = kSC4CtorTexCombiner;       // +0x12c
     std::vector<cStageInfo> stages_;       // +0x138
     std::int32_t maxStages_ = 1;           // +0x150
-    [[maybe_unused]] bool reserved154_ = true;              // +0x154
+    bool lightKept_ = false;               // +0x154 (true and unused in the original; port: KeepLight)
     scene::ViewProjection viewProjection_; // +0x158 (a transform the original zeroes and does not use; port)
-    [[maybe_unused]] float reserved174_[7] = {};            // +0x174
+    cS3DVector3 keptLight_{0.0f, 0.0f, 0.0f};               // +0x174 (unused by the original; port)
+    [[maybe_unused]] float reserved180_[4] = {};            // +0x180
     [[maybe_unused]] std::vector<std::uint8_t> rendererScratch190_;   // +0x190
     bool modelViewValid_ = false;          // +0x1a8
     cS3DTransform modelTransform_;         // +0x1ac
