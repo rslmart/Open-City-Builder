@@ -1236,7 +1236,7 @@ void PlanFrameStart() {
 double gPacedMs = 0, gRefreshMs = 1000.0 / 60.0;   // when the last frame was presented; the display's period
 bool TurnDue(double at) {
     const sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
-    return gFrameStartMs + FrameCapMs() <= at + 1.0 || platform::CityLockData().asked ||
+    return gFrameStartMs + FrameCapMs() <= at + 1.0 || platform::CityLockData().asked != 0 ||
            native::HeldInput().Any([](const SDL_Event& e) { return e.type != SDL_EVENT_MOUSE_MOTION; }) || (view && (view->IsScrolling() || view->IsSimHiddenPaused()));
 }
 // The wait for the display is most of a frame. The turn that the next frame wants is asked for shortly before it starts: the tick that

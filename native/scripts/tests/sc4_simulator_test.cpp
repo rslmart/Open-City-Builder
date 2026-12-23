@@ -1,5 +1,8 @@
 // cSC4Simulator: speed/pause bookkeeping, calendar stepping, agent rounds, enabling and persistence.
+#include <atomic>
+#include <chrono>
 #include <cstdio>
+#include <thread>
 #include <vector>
 
 #include "rz/PortMemoryStreams.h"
@@ -383,6 +386,42 @@ int main() {
         paused.DoMessage(&started);   // the next city runs
         CHECK(!paused.IsHiddenPaused());
         paused.Shutdown();
+    }
+    {   // the main thread asks for a turn and does not come (a window dragged): the ask expires, the idle agents go on
+        platform::CityLockState& lock = platform::CityLockData();
+        lock.quit = false;
+        lock.parkDepth = 0;
+        Agent idle;   // outlives the simulator that holds it
+        cSC4Simulator away;
+        CHECK(away.Init());
+        cRZMessage2Standard started;
+        started.SetType(0x26d31ec1);
+        away.DoMessage(&started);
+        away.Pause();   // idle work only
+        CHECK(away.AddAgent(&idle, kIntervalIdle, cRZString("idle"), 3));
+        struct Ticks final : platform::CityWorkerHooks {
+            cSC4Simulator& simulator;
+            std::atomic<int> shortened{0}, idleTicks{0};   // ended for the main thread; ticks in which the agent was served
+            explicit Ticks(cSC4Simulator& s) : simulator(s) {}
+            bool CanTick() override { return true; }
+            double MsUntilTick() override { return 0.0; }
+            std::uint32_t Tick(std::uint32_t) override {
+                const std::uint32_t before = simulator.IdleMessagesSent();
+                simulator.OnTick(0);
+                if (simulator.LastTick().end == 'w') ++shortened;
+                if (simulator.IdleMessagesSent() != before) ++idleTicks;
+                return 0;
+            }
+        } ticks(away);
+        platform::CityStartWorker(platform::SimThreadMode::Normal, &ticks);
+        platform::CityAskTurn();
+        {
+            platform::CityReleaseWindow window;
+            for (int i = 0; i < 5000 && ticks.idleTicks < 5; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        platform::CityShutdownRelease();
+        CHECK(ticks.idleTicks >= 5 && ticks.shortened >= 1 && ticks.shortened <= 2);   // the ask's, and the closing window's
+        away.Shutdown();
     }
     if (!failures) std::printf("sc4_simulator OK\n");
     return failures != 0;

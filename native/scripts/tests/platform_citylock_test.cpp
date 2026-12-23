@@ -234,18 +234,25 @@ int main() {
             }
             CHECK(refused == 10 && turns == 10 && fake.cutByWanted >= 10 && longest < 100.0);
             CHECK(s.waits == 0 && s.pictures == 22 && s.turnsTaken == 11 && s.turnsRefused == 10);
-            // the main thread asks and does not come: ticks go on, one slice at a time
+            // the main thread asks and does not come: one tick ends early, then the ask has expired and the others run their length
             fake.tickMs = 5.0;
+            CHECK(ticking(1));
+            fake.cutByWanted = 0;
             CityAskTurn();
-            CHECK(ticking(4));
+            CHECK(ticking(6) && fake.cutByWanted == 1 && !CityLockWanted());
             // a turn: the free part ends it, a park scope and a window in it do not
-            Sleep(10);
-            CHECK(frame(true, [&] {
+            const auto freePart = [&] {
                 { const ParkScope park; const CityReleaseWindow window; CHECK(!window.Open()); }
                 CHECK(OwnsCityLock());
                 { const CityFreePart part(true); CHECK(part.Open()); }
                 CHECK(!OwnsCityLock());
-            }));
+            };
+            bool took = false;
+            for (int i = 0; i < 50 && !took; ++i) {   // the first try may meet a tick, and asks
+                took = frame(true, freePart);
+                Sleep(10);
+            }
+            CHECK(took);
             // a picture that needs the city waits, and is counted; so is a frame that cannot go by turns
             {
                 const NestScope nest;
