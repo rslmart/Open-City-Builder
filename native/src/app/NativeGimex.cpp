@@ -129,15 +129,16 @@ bool DecodeBmp(const std::vector<std::uint8_t>& data, Stream& s) {
     if (topDown) height = -height;
     const std::size_t pitch = (static_cast<std::size_t>(width) * bits / 8 + 3) & ~std::size_t{3};
     if (offset + pitch * static_cast<std::size_t>(height) > data.size()) return false;
-    const std::uint8_t* palette = data.data() + 14 + headerSize;
     std::uint32_t colors = Le32(&data[46]);
     if (bits == 8 && colors == 0) colors = 256;
-    if (bits == 8 && 14 + headerSize + colors * 4 > data.size()) return false;
+    // the palette's place and the entries read, in 64 bits and checked before any pointer is formed (a plug-in's header)
+    const std::uint64_t paletteAt = 14 + std::uint64_t{headerSize}, entries = std::min<std::uint32_t>(colors, 256);
+    if (bits == 8 && paletteAt + entries * 4 > data.size()) return false;
     s.width = width;
     s.height = height;
     if (bits == 8) {   // an indexed frame with the file's palette
         s.bits = 8;
-        for (std::uint32_t i = 0; i < colors && i < 256; ++i) std::memcpy(&s.palette[i * 4], palette + i * 4, 3);
+        for (std::uint64_t i = 0; i < entries; ++i) std::memcpy(&s.palette[i * 4], data.data() + paletteAt + i * 4, 3);
         s.bgra.assign(static_cast<std::size_t>(width) * height, 0);
         for (int y = 0; y < height; ++y) {
             const std::uint8_t* row = data.data() + offset + pitch * static_cast<std::size_t>(topDown ? y : height - 1 - y);
@@ -222,7 +223,7 @@ bool DecodeGif(const std::vector<std::uint8_t>& data, Stream& s) {
     if (data.size() < 13 || (std::memcmp(data.data(), "GIF87a", 6) && std::memcmp(data.data(), "GIF89a", 6))) return false;
     std::size_t at = 13;
     auto table = [&](std::uint8_t flags) {   // a color table follows when bit 7 is set: 2^(n+1) RGB entries
-        if (!(flags & 0x80)) return true;
+        if (!(flags & 0x80)) return true;   // a local table replaces the global one (the original keeps the global: not copied)
         const std::size_t n = std::size_t{2} << (flags & 7);
         if (data.size() - at < n * 3) return false;
         for (std::size_t i = 0; i < n; ++i) s.palette[i * 4] = data[at + i * 3 + 2], s.palette[i * 4 + 1] = data[at + i * 3 + 1], s.palette[i * 4 + 2] = data[at + i * 3];
