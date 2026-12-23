@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstring>
 #include <string>
+#include <utility>
 
 #include "gz/cGZMessageServer.h"
 #include "rz/cRZVersion.h"
@@ -26,6 +27,7 @@
 #include "sc4/GeometryUtilities.h"
 #include "sc4/Lot.h"
 #include "sc4/ModernCamera.h"
+#include "sc4/NetworkOccupant.h"
 #include "sc4/ZoneDeveloper.h"
 #include "s3d/MeshAndMaterial.h"
 #include "s3d/MaterialManager.h"
@@ -493,6 +495,15 @@ bool cSC4ModelMaker::DoMessage(cIGZMessage2* message) {
     } else if (type == kMessageBackgroundLoaderCommunication) {
         msg->GetData2();
         if (backgroundLoader_) backgroundLoader_->ProcessBackgroundThreadToMainThreadCommunications();
+        // Port: in the original the next draw of a pre-built network piece makes its shadow anew (0x1001ba316). By this tick the
+        // overlay managers, which make no shadow at quality 0, have had the message too, whoever got it first.
+        if (std::exchange(shadowsStale_, false) && occupantManager_) {
+            OccupantList list;
+            occupantManager_->GetOccupantsByOccupantManagerCells(list, nullptr, nullptr, nullptr, 0xffffffff);
+            for (cISC4Occupant* listed : list)
+                if (cSC4NetworkOccupant* piece = listed->AsNetworkOccupant()) piece->RefreshShadow();
+            occupantManager_->ReleaseOccupantList(list);
+        }
     } else if (type == kMessageViewZoomRotation) {
         const int* oldPoint = static_cast<const int*>(msg->GetVoid1());
         const int* newPoint = static_cast<const int*>(msg->GetVoid2());
@@ -525,6 +536,7 @@ bool cSC4ModelMaker::DoMessage(cIGZMessage2* message) {
         const int level = g_host ? g_host->RenderDetailLevel() : 0;
         nModelLODOffset = level < 3 ? level : 2;
         if (level < 1) nModelLODOffset = 0;
+        shadowsStale_ = true;
     } else if (type == kMessageSuspendLoading) {
         loadingSuspended_ = true;
         if (backgroundLoading_ && backgroundLoader_) backgroundLoader_->SuspendLoading();
@@ -1459,7 +1471,6 @@ bool cSC4ModelMaker::ApplyStateEffectToModels(cISC4Occupant* occupant, std::uint
 // Every material record of every model instance of `models` (cS3DMeshAndMaterial, iid 0x26a68448), copied out, changed
 // by `edit` and written back when it reports a change. The draw reads the records every frame, so the change shows at once.
 namespace {
-constexpr std::uint32_t kNetworkFlagLit = 0x20000000;   // sc4/NetworkOccupant.h
 template <class Edit> bool EditMaterials(cISC43DPlaceableObject* models, Edit edit) {
     PlaceableModels list(models);
     if (!list.Fill()) return false;
