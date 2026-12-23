@@ -21,6 +21,7 @@
 #include "app/NativeSignLabel.h"
 #include "app/NativeTips.h"
 #include "app/NativeCredits.h"
+#include "app/NativePopupDialogs.h"
 #include "app/NativeAutoSave.h"
 #include "app/NativeMods.h"
 #include "app/NativeSnapshot.h"
@@ -788,8 +789,8 @@ struct StubView3DWin final : IView3DWinHost {
         point.z = xyz[2];
         return true;
     }
-    bool PopupModalDialogsSafe() override { return ActiveWinMgr() && ActiveWinMgr()->modalDialogs; }
-    bool PopupModalDialogsEnabled() override { return ActiveWinMgr() && ActiveWinMgr()->modalDialogs; }
+    bool PopupModalDialogsSafe() override { return GamePopupDialogsSafe(); }
+    bool PopupModalDialogsEnabled() override { return GamePopupDialogsEnabled(); }
     bool KeepSimulatorRunningWhileViewMoves() override { return native::BuiltinModOn("viewmovesim"); }
     bool MayorModeTerraforming() override { return native::BuiltinModOn("mayorterraform"); }
     std::uint32_t SimulationFrameCounter() override { return {}; }
@@ -1163,8 +1164,8 @@ class AdvisorPopupHost final : public sc4::IAdvisorPopupTrackerHost {
     static bool Debug() { static const bool on = std::getenv("SC4_POPUPDEBUG") != nullptr; return on; }
 public:
     cIGZMessageServer2* Messages() override { return SL::spMS2; }
-    bool PopupModalDialogsSafe() override { return ActiveWinMgr() && ActiveWinMgr()->modalDialogs; }
-    bool PopupModalDialogsEnabled() override { return ActiveWinMgr() && ActiveWinMgr()->modalDialogs; }
+    bool PopupModalDialogsSafe() override { return GamePopupDialogsSafe(); }
+    bool PopupModalDialogsEnabled() override { return GamePopupDialogsEnabled(); }
     bool AdvisorPopupsPreferenceEnabled() override {
         cSC4App* app = BootApplication();
         const std::uint8_t* prefs = app ? app->GetPreferences() : nullptr;

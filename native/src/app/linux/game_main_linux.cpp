@@ -132,6 +132,7 @@
 #include "app/NativeRegion.h"
 #include "app/NativeRegionScreen.h"
 #include "app/NativeFlora.h"
+#include "app/NativePopupDialogs.h"
 #include "app/NativeUi.h"
 #include "app/NativeWinMgr.h"
 #include "app/NativeWinSC4App.h"
@@ -609,7 +610,7 @@ public:
 // nSC4UI's services: the script window builder and the window manager (the default host reaches for engine globals the app lacks)
 class UiHost final : public nSC4UI::INSC4UIHost {
 public:
-    bool PopupModalDialogsEnabled() override { return gMgr && gMgr->modalDialogs; }
+    bool PopupModalDialogsEnabled() override { return native::GamePopupDialogsEnabled(); }   // DoScriptedModalDialog 0x10030ba8f
     bool LoadExemplarString(cIGZString& out, sc4::cISCPropertyHolder* holder, std::uint32_t property, sc4::cSCStringDetokenizer* detokenizer) override {
         return native::LoadExemplarString(out, holder, property, detokenizer);
     }
