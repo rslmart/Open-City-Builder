@@ -659,6 +659,7 @@ bool cSC4App::SaveCityTo(const cRZString& path, bool alternate, const cRZString*
 
         const bool debug = std::getenv("SC4_DEBUG") != nullptr;
         if (debug) std::printf("save: %s -> temp %s\n", savePath.ToChar(), tempPath.ToChar());
+        rawSegment->SetFileBuffering(0x200, 0x10000);   // port: records arrive whole or in 16 KB pieces (the original keeps 512 bytes)
         if (segment->Init() && segment->SetPath(*tempCopy) && segment->Open(false, true)) {
             sendProgress(kSaveStartedMessage);
             sendProgress(kSaveDataWrittenMessage);
