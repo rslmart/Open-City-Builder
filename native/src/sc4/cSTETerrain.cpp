@@ -25,6 +25,7 @@
 #include "sc4/ISC4RegionalCity.h"
 #include "sc4/Region.h"
 #include "sc4/SCProperty.h"
+#include <unordered_map>
 
 namespace {
 // SC4_DEBUG: what the flora brush did with the cells of one stroke (printed after the stroke).
@@ -2154,7 +2155,9 @@ void cSTETerrain::DecideSurfaceCover(const TerrainRect& r) {
     host->ChangeTerrainType(terrainType_);                                  // view 0x1007467ca
     host->SetUpTexturesForCurrentTerrainTypeAndZoom(static_cast<std::int32_t>(zoom_));   // 0x10074688c
 
-    if (std::getenv("SC4_DEBUG")) {
+    // The debug switches are read once per pass: not for every vertex (a million in a 1024 city).
+    const bool debug = std::getenv("SC4_DEBUG") != nullptr, beachDebug = std::getenv("SC4_BEACHDEBUG") != nullptr;
+    if (debug) {
         std::fprintf(stderr, "DecideSurfaceCover: zoom %u terrainType %d covers %zu spread %d type0-map[%d]=%u rect %d,%d,%d,%d gridSize %zu familyCols %d\n", unsigned(zoom_), int(terrainType_), SurfaceCoverTexturesSlot().size(),
                      int(statics.maxSurfaceTextureSpread[zoom_ & 7]), 0x1f * 16, unsigned(SurfaceCoverMapSlot()[0][0x1f * 16]), r.left, r.top, r.right, r.bottom, statics.textureRandomizationGridSize.size(), int(TextureGridCellCountX()[0]));
         std::size_t nonzeroMap = 0;
@@ -2200,6 +2203,18 @@ void cSTETerrain::DecideSurfaceCover(const TerrainRect& r) {
         return static_cast<std::uint16_t>((family % count) * 0x1000u + textureId);
     };
 
+    // Port: a texture's curve is evaluated once per squared distance in cells (a whole number), not once per vertex pair.
+    std::unordered_map<std::uint32_t, std::vector<float>> weightTables;
+    auto weightsFor = [&](std::uint32_t textureId, const TerrainSurfaceCoverInfo& cover) -> const std::vector<float>& {
+        std::vector<float>& weights = weightTables[textureId];
+        if (weights.empty()) {
+            const std::int32_t radius = std::min(static_cast<std::int32_t>(cover.maxSpread[zoom]), static_cast<std::int32_t>(std::max(vertsX_, vertsZ_)));   // no pair is farther apart
+            for (std::int32_t squared = 0; squared <= 2 * radius * radius; ++squared)
+                weights.push_back(EvaluateCurve(cover.curves[zoom], std::sqrt(static_cast<float>(squared)) * 16.0f) * cover.weight);
+        }
+        return weights;
+    };
+
     for (std::int32_t z = rowStart; z <= rowEnd; ++z) {
         for (std::int32_t x = colStart; x <= colEnd; ++x) {
             const auto index = static_cast<std::uint32_t>(z) * vertsX_ + static_cast<std::uint32_t>(x);
@@ -2231,7 +2246,7 @@ void cSTETerrain::DecideSurfaceCover(const TerrainRect& r) {
                         textureId = SurfaceCoverMapSlot()[0 <= terrainType && terrainType < 4 ? terrainType : 0][column];
                 } else {
                     textureId = beachTexture;
-                    if (std::getenv("SC4_BEACHDEBUG")) {
+                    if (beachDebug) {
                         static int beachCount = 0;
                         ++beachCount;
                         if ((beachCount & (beachCount - 1)) == 0)
@@ -2249,7 +2264,7 @@ void cSTETerrain::DecideSurfaceCover(const TerrainRect& r) {
             const std::uint16_t textureKey = textureKeyFor(textureId, index);
 
             auto info = SurfaceCoverTexturesSlot().find(textureId);
-            if (std::getenv("SC4_DEBUG")) {
+            if (debug) {
                 static int zero = 0, missing = 0, ok = 0, shown = 0;
                 if (textureId == 0) ++zero; else if (info == SurfaceCoverTexturesSlot().end()) ++missing; else ++ok;
                 if ((++shown & 4095) == 0) std::fprintf(stderr, "DecideSurfaceCover: ids zero %d missing-info %d ok %d (last temperature %d moisture %d id %u)\n", zero, missing, ok, int(temperature), int(moisture), unsigned(textureId));
@@ -2264,6 +2279,7 @@ void cSTETerrain::DecideSurfaceCover(const TerrainRect& r) {
                                 std::min(area.right, r.right), std::min(area.bottom, r.bottom)};
             if (clipped.right < clipped.left || clipped.bottom < clipped.top) continue;
 
+            const std::vector<float>& weights = weightsFor(textureId, cover);
             const float maxInput = cover.curveMaxInput[zoom];
             const float maxDistanceSquared = maxInput * maxInput * 0.00390625f;   // / 256
             const std::int32_t dx = clipped.left - x;
@@ -2288,8 +2304,7 @@ void cSTETerrain::DecideSurfaceCover(const TerrainRect& r) {
                                                    0.0f < water))
                                                : nearOk;
                     if (kindOk && shallowOk) {
-                        const float distance = rowDistance <= 0.0f ? 0.0f : std::sqrt(rowDistance);
-                        float weight = EvaluateCurve(cover.curves[zoom], distance * 16.0f) * cover.weight;
+                        const float weight = weights[static_cast<std::size_t>(rowDistance)];
                         if (0.0f < weight) AddLandTypeAtVertex(target, textureKey, weight);
                     }
                     rowDistance += stepX;

@@ -789,7 +789,21 @@ void TestReadWhilePreparingAborts(const char* name, const std::function<void()>&
     CHECK(n > 0 && std::strstr(buf, (std::string(name) + " reached while a picture is prepared").c_str()) != nullptr);
 }
 
+int g_environmentLookups = 0;
 }  // namespace
+
+// The terrain's look-ups of its debug switches, counted (this definition is the one the linked sources call).
+#ifndef __THROW
+#define __THROW
+#endif
+extern char** environ;
+extern "C" char* getenv(const char* name) __THROW {
+    ++g_environmentLookups;
+    const std::size_t length = std::strlen(name);
+    for (char** entry = environ; entry && *entry; ++entry)
+        if (std::strncmp(*entry, name, length) == 0 && (*entry)[length] == '=') return *entry + length + 1;
+    return nullptr;
+}
 
 int main() {
     // ---- the surface cover table (Windows 0x0074d5a0): a temperature row takes 16 moisture columns ------------------------
@@ -2344,6 +2358,29 @@ int main() {
         surface.DecideSurfaceCover(TerrainRect{3, 3, 3, 3});
         CHECK(!hasKey(surface.Vertices()[static_cast<std::size_t>(surface.GetVertIndex(3, 3))], 0x14));
         CHECK(hasKey(surface.Vertices()[static_cast<std::size_t>(surface.GetVertIndex(3, 3))], 17));
+
+        // One source spreads by its curve at each distance; the debug switches are looked up per pass, not per vertex.
+        cover.curves[0] = {{0.0f, 1.0f}, {32.0f, 0.0f}};
+        cover.curveMaxInput[0] = 32.0f;
+        cover.maxSpread[0] = 2;
+        cSTETerrain::SurfaceCoverTextures()[17] = cover;
+        for (cSTETerrain::Vertex& vertex : surface.Vertices()) vertex = {};
+        for (cSTETerrain::Vertex& vertex : surface.Vertices()) vertex.altitude = 300.0f;   // temperature row 0: no texture
+        surface.Vertices()[static_cast<std::size_t>(surface.GetVertIndex(2, 2))].altitude = 40.0f;
+        for (float& depth : surface.WaterDepth()) depth = 0.0f;
+        g_environmentLookups = 0;
+        surface.DecideSurfaceCover(TerrainRect{0, 0, 4, 4});
+        CHECK(g_environmentLookups == 2);
+        auto weightAt = [&](int x, int z) {
+            const cSTETerrain::Vertex& vertex = surface.Vertices()[static_cast<std::size_t>(surface.GetVertIndex(x, z))];
+            std::uint16_t weight = 0;
+            std::memcpy(&weight, &vertex.surface[8], sizeof weight);
+            return hasKey(vertex, 17) ? int(weight) : 0;
+        };
+        CHECK(weightAt(2, 2) == 256 && weightAt(3, 2) == 128 && weightAt(2, 1) == 128);
+        CHECK(weightAt(1, 1) == 75 && weightAt(3, 3) == 75);       // 1 - sqrt(2) / 2
+        CHECK(weightAt(4, 2) == 0 && weightAt(4, 3) == 0);         // the curve ends at two cells
+        cSTETerrain::SurfaceCoverTextures().erase(17);
     }
     {
         // ---- CalculateNormalsAndAssignCliffTextures: flat normals, then a step becomes a cliff
