@@ -853,7 +853,7 @@ void TestLotCreationAndQueries() {
         std::vector<cRZAutoRefCount<cSC4Lot>> array;
         for (const auto& r : {std::array<int, 4>{-5, -5, 30, 30}, {2, 2, 6, 3}, {3, 3, 6, 6}, {4, 4, 5, 5}, {40, 40, 50, 50}}) {
             const int count = developer->GetLotsInCellRect(lots, r[0], r[1], r[2], r[3], true);
-            CHECK(developer->GetLotsInCellRect(array, r[0], r[1], r[2], r[3]) == count);
+            CHECK(developer->GetLotsAtOwnCells(array, r[0], r[1], r[2], r[3]) == count);
             CHECK(std::equal(array.begin(), array.end(), lots.begin(), lots.end(), [](const auto& a, const auto& b) { return a.get() == b.get(); }));
         }
     }

@@ -45,9 +45,13 @@ sc4::cSC4Simulator* Simulator() {
     return out;
 }
 
-// SL::spTerrain as the weather simulator calls it (the city's terrain, looked up on each call, as the weather
-// initialises first; once for a pass over all cells).
+// SL::spTerrain as the weather simulator calls it (the city's terrain, looked up on each call: the weather initialises
+// first), and once for a whole pass over the cells.
 struct WeatherTerrain final : sc4::IWeatherTerrain {
+    sc4::cSTETerrain* pass = nullptr;
+    sc4::cSTETerrain* Current() const { return pass ? pass : Terrain(); }
+    void BeginPass() override { pass = Terrain(); }
+    void EndPass() override { pass = nullptr; }
     int CellCountX() override { sc4::cSTETerrain* t = Current(); return t ? static_cast<int>(t->CellCountX()) : 0; }
     int CellCountZ() override { sc4::cSTETerrain* t = Current(); return t ? static_cast<int>(t->CellCountZ()) : 0; }
     void GetAltitudes(int x0, int z0, int x1, int z1, float* out, int stepX, int stepZ) override {
@@ -74,12 +78,6 @@ struct WeatherTerrain final : sc4::IWeatherTerrain {
         out[2] = normal.z;
     }
     float SeaLevel() override { sc4::cSTETerrain* t = Current(); return t ? t->GetSeaLevel() : 0.0f; }
-    void BeginPass() override { pass_ = Terrain(); }
-    void EndPass() override { pass_ = nullptr; }
-
-private:
-    sc4::cSTETerrain* Current() const { return pass_ ? pass_ : Terrain(); }
-    sc4::cSTETerrain* pass_ = nullptr;   // the terrain between BeginPass and EndPass
 };
 
 WeatherTerrain g_weatherTerrain;

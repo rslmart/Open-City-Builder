@@ -23,7 +23,7 @@ const std::uint32_t kDemandCensusKeys[24] = {
     0x1011, 0x1021, 0x1031, 0x3111, 0x3121, 0x3131, 0x3321, 0x3331, 0x4101, 0x4201, 0x4301, 0x4401,
 };
 
-const std::uint32_t kDemandSalaryKeys[12] = {
+const std::uint32_t kDemandSalaryKeys[12] = {   // Windows 0x00b0d248..0x00b0d278
     0x2111, 0x2112, 0x2113, 0x2114, 0x2121, 0x2122, 0x2123, 0x2124, 0x2131, 0x2132, 0x2133, 0x2134,
 };
 
@@ -707,6 +707,8 @@ void cSC4DemandSimulator::ApplyCensusDeltas() {
     }
 }
 
+// Windows 0x006a7020: residents, jobs and the salary average all read the supply (demand vslot 0x20 QuerySupplyValue), the
+// workforce the demand (vslot 0x24).
 void cSC4DemandSimulator::RecordChannelHistory() {
     IDemandSimulatorHost* h = host();
     if (!h) return;
@@ -722,7 +724,7 @@ void cSC4DemandSimulator::RecordChannelHistory() {
     };
     for (const JobHistory& entry : kResidentialJobs) {
         cSC4Demand* demand = DemandAt(entry.demandKey);
-        if (demand) h->HistoryRecord(entry.series, static_cast<std::int32_t>(demand->QuerySupplyValue()));   // vslot 0x40
+        if (demand) h->HistoryRecord(entry.series, static_cast<std::int32_t>(demand->QuerySupplyValue()));
     }
     std::int32_t job0 = static_cast<std::int32_t>(GetJobsBySensus(kCommercialJobs[0].demandKey));
     h->HistoryRecord(kCommercialJobs[0].series, job0);
@@ -758,15 +760,15 @@ void cSC4DemandSimulator::RecordChannelHistory() {
     if (employment < 0.0f) employment = 0.0f;
     h->HistoryRecord(kDemandHistoryEmployment, static_cast<std::int32_t>(employment));
 
-    // salary average: the residents of the 12 wealth/education groups (their supply, @ 0x1002267e4), weighted by salary.
-    // The original multiplies in 32 bits, which wraps from 14,317 residents at the top salary (300,000); 64 bits here.
+    // salary average: weighted integer sum divided by the unsigned value sum (the original divides unsigned; each product
+    // is a 32-bit one there, Windows 0x006a732b)
     std::uint64_t valueSum = 0;
     std::uint64_t weightedSum = 0;
     for (int i = 0; i < 12; ++i) {
         cSC4Demand* demand = DemandAt(kDemandSalaryKeys[i]);
         const std::int32_t value = demand ? static_cast<std::int32_t>(demand->QuerySupplyValue()) : 0;
         valueSum += static_cast<std::uint64_t>(static_cast<std::int64_t>(value));
-        weightedSum += static_cast<std::uint64_t>(static_cast<std::int64_t>(value) * salaryWeights_[i]);
+        weightedSum += static_cast<std::uint32_t>(value) * static_cast<std::uint32_t>(salaryWeights_[i]);   // wraps, as the original's
     }
     const std::uint64_t average = valueSum == 0 ? 0 : weightedSum / valueSum;
     h->HistoryRecord(kDemandHistorySalary, static_cast<std::int32_t>(average & 0xffffffffu));
@@ -1206,7 +1208,7 @@ std::int64_t cSC4DemandSimulator::GetJobsBySensus(std::uint32_t demandKey) {
     const float perUnit = jobs[1] + jobs[2] + jobs[3];
     cSC4Demand* demand = DemandAt(demandKey);
     if (!demand) return 0;
-    return static_cast<std::int64_t>(demand->QuerySupplyValue() * perUnit);   // vslot 0x40 @ 0x10022715e
+    return static_cast<std::int64_t>(demand->QuerySupplyValue() * perUnit);   // Windows 0x006a3ead: demand vslot 0x20
 }
 
 void cSC4DemandSimulator::AddAgentEffect(std::uint32_t type, bool add, const SC4Percentage& scale) {

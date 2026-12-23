@@ -3002,13 +3002,15 @@ void cSC43DRender::CollectDynamicView() {
         for (int x = x0; x <= x1; ++x) {
             for (int z = z0; z <= z1; ++z) {
                 SC4QuadGridQuadrant& quadrant = quadGrid_->Quadrant(x, z);
-                if ((quadrant.flags & 1) == 0) continue;   // nothing dynamic or highlighted in it
-                quadrant.flags &= ~1u;                     // set again below when such an element is still there
+                if (quadrant.elements.empty() || (quadrant.flags & 1) == 0) continue;
+                // The bit says that the quadrant may hold a dynamic or highlighted element. The walk takes it away and gives it
+                // back at the first such element (Windows 0x007c79fa / 0x007c7b80), so a quadrant of static models is walked once.
+                std::uint32_t walked = quadrant.flags & ~1u;
                 for (SC4GridElement* base : quadrant.elements) {
                     auto* element = static_cast<SC43DGridElement*>(base);
                     const std::uint16_t flags = element->flags;
                     if ((flags & 0x8) != 0 && static_cast<std::int8_t>(flags & 0xff) >= 0) continue;
-                    quadrant.flags |= 1u;   // 0x10076482e: also for one that is drawn from another quadrant
+                    walked |= 1u;
                     const bool overlaps =
                         ((x - 1 - element->x0) | (x - x0 - 1)) < 0 && ((z - 1 - element->z0) | (z - z0 - 1)) < 0;
                     if (!overlaps) continue;
@@ -3025,6 +3027,7 @@ void cSC43DRender::CollectDynamicView() {
                     }
                     if ((flags & 0x80) != 0) highlightElements_.push_back(element);
                 }
+                quadrant.flags = walked;
             }
         }
         if (!modelSortUnused_.empty())

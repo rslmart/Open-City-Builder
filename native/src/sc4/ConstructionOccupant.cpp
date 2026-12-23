@@ -8,11 +8,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <ctime>
 
 #include "gz/cGZMessageServer.h"
 #include "gz/cIGZMessage2.h"
-#include "rz/cRZDate.h"
 #include "sc4/DBSegment.h"
 #include "sc4/DrawContext.h"
 #include "sc4/SCPropertyHelp.h"
@@ -49,8 +47,6 @@ namespace {
 
 IConstructionOccupantHost* g_host = nullptr;
 
-// 0x100b73888: cRZTime::mRefDate.julianDay, the epoch StaticInit's seed counts days from.
-constexpr std::uint32_t kJulianReferenceDay = 249522;
 constexpr float kPi = 3.14159265358979f;
 constexpr float kTwoPi = 6.28318530717959f;
 
@@ -198,22 +194,8 @@ void cSC4ConstructionOccupant::StaticInit() {
     if (sbStaticInitialized) return;
     sbStaticInitialized = true;
 
-    // Seeds the process-wide generator from the wall clock (0x100177a46: time / localtime / cRZDate).
-    std::time_t now = platform::CalendarNow();
-    std::tm* local = std::localtime(&now);
-    std::uint32_t seed = 0;
-    if (local) {
-        const cRZDate today(static_cast<std::uint32_t>(local->tm_mon + 1),
-                            static_cast<std::uint32_t>(local->tm_mday),
-                            static_cast<std::uint32_t>(local->tm_year + 1900));
-        const std::uint32_t julian = today.JulianDay();
-        if (julian != 0) {
-            seed = static_cast<std::uint32_t>(local->tm_min * 60 + local->tm_sec + local->tm_hour * 3600) +
-                   (julian - kJulianReferenceDay) * 86400u;
-        }
-    }
     if (g_host) {
-        if (cRZRandom* random = g_host->Random()) random->Seed(seed);
+        if (cRZRandom* random = g_host->Random()) random->Seed(platform::CalendarSeconds());   // Windows 0x005ced80
     }
 
     // The tuning exemplar ({0x6534284a, 0x2989fd57, 0x8989dbe3}, seek id 0xa52160f5).

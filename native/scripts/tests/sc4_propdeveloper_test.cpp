@@ -555,7 +555,6 @@ struct FakeHost final : IPropDeveloperHost {
         agentIntervals.push_back(interval);
     }
     IWealthHost* WealthRequesterHost() override { return &wealthHost; }
-    std::uint32_t TimeReferenceJulianDay() override { return kPropTimeReferenceJulianDay; }
     cRZRandom* RequesterRandom() override { return &requesterRandom; }
     const std::vector<cSC4LotConfigurationObject>* LotConfigurationObjects(cSC4Lot* lot) override {
         const auto it = lotObjects.find(lot);

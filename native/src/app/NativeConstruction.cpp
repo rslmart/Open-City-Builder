@@ -7,6 +7,7 @@
 // (CreateAutomaton); a crew loaded from a city file is driven through app/NativeConstructionCrew.cpp.
 #include <cstdio>
 #include "app/NativeCitySystems.h"
+#include "platform/SimClock.h"
 #include "platform/Unwired.h"
 #include <cstdlib>
 
@@ -244,7 +245,7 @@ public:
     cIGZMessageServer2* MessageServer() override { return SL::spMS2; }
     void AddTickNotification(cIGZMessageTarget2* target, int channel) override { AnimationTickServerView()->AddNotification(target, static_cast<std::uint32_t>(channel)); }
     void RemoveTickNotification(cIGZMessageTarget2* target, int channel) override { AnimationTickServerView()->RemoveNotification(target, static_cast<std::uint32_t>(channel)); }
-    cRZRandom* Random() override { static cRZRandom random(0xc0u); return &random; }
+    cRZRandom* Random() override { static cRZRandom random(platform::LaunchSeed(0xec09c32au)); return &random; }   // Windows 0x00a733ab
     cISCPropertyHolder* ConstructionSettings() override {
         if (settings_ || !SL::spRM) return settings_ ? settings_->AsISCPropertyHolder() : nullptr;
         const cGZPersistResourceKey key{kConstructionPropertyType, kConstructionPropertyGroup, kConstructionPropertyInstance};

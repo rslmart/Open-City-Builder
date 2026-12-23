@@ -2,7 +2,7 @@
 
 #include <cmath>
 
-#include "platform/RandomSeed.h"
+#include "platform/SimClock.h"
 #include "rz/cRZRandom.h"
 #include "s3d/S3DMath.h"
 #include "sc4/OverlayManager.h"
@@ -10,9 +10,9 @@
 namespace sc4 {
 namespace {
 IDecalEffectHost* g_host = nullptr;
-// cSC4DecalEffect::mRandom (Windows 0x00B22C10, static-init seed 0xAC09C20E: foundations.md).
+// cSC4DecalEffect::mRandom (Windows 0x00b22c10, seeded at 0x00a72b3b).
 cRZRandom& DecalRandom() {
-    static cRZRandom random(platform::LaunchSeed(0xac09c20eu, 0xac09c20eu));   // 0x1005f27bf
+    static cRZRandom random(platform::LaunchSeed(0xac09c20eu));
     return random;
 }
 bool Flag(const cSC4DecalDescription& description, int bit) { return (description.flags >> bit & 1u) != 0; }

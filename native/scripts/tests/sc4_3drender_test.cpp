@@ -1245,6 +1245,22 @@ int main() {
         CHECK(render->HighlightElements().size() == 1);
         CHECK(render->HighlightElements().front() == dynamicElement);
         CHECK(render->GetDrawContext()->ViewPass() == 4);   // the dynamic view's own pass
+        // The walk keeps the bit of a quadrant with a dynamic element and takes it from one with static elements only.
+        SC4QuadGridQuadrant* filled = nullptr;
+        const int dimension = render->QuadGrid()->Dimension();
+        for (int x = 0; x < dimension && !filled; ++x)
+            for (int z = 0; z < dimension && !filled; ++z)
+                if (!render->QuadGrid()->Quadrant(x, z).elements.empty()) filled = &render->QuadGrid()->Quadrant(x, z);
+        CHECK(filled && filled->elements.size() == 2 && (filled->flags & 1) != 0);
+        dynamicElement->flags = 8;                          // static, not highlighted
+        render->DrawDynamicView();
+        CHECK(filled && (filled->flags & 1) == 0);
+        dynamicElement->flags = 0x80;                       // dynamic again, but nobody marks the quadrant: not walked
+        render->DrawDynamicView();
+        CHECK(dynamicModel.draws == 2 && render->HighlightElements().empty());
+        render->QuadGrid()->SetQuadrantFlagsForElement(dynamicElement, 1);
+        render->DrawDynamicView();
+        CHECK(dynamicModel.draws == 4 && filled && (filled->flags & 1) != 0);
         CHECK(render->Shutdown());
         CHECK(render->Release() == 0);
     }
