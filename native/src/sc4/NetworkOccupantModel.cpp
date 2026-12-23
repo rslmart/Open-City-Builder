@@ -1,4 +1,7 @@
 #include "sc4/NetworkOccupantModel.h"
+
+#include <cstring>
+
 #include "sc4/ViewUtilities.h"
 #include "sc4/GeometryUtilities.h"
 
@@ -56,6 +59,38 @@ bool EdgeConfigBlends(std::uint32_t config) {
             return false;
     }
 }
+
+// Pieces with a support pylon and an opaque first corner, and every piece with flag 0x80000, choose their state
+// from the edge configuration; the rest draw blended.
+bool DrawsBlended(const cSC4NetworkOccupant& piece) {
+    const bool byEdges = piece.HasNetworkFlag(0x80000) || (piece.HasNetworkFlag(kNetworkFlagSupportPylon) && piece.Corner(0).color[3] == 0xff);
+    return !byEdges || EdgeConfigBlends(piece.GetEdgeStore().CombinedConfig());
+}
+
+struct QuadTextures {
+    std::uint32_t under = 0, piece = 0;
+};
+// The under texture, which has no fallback, and the piece texture at the variation, falling back to the plain piece when the
+// variation has no texture (i386 0x00133da8 -> GetTexture 0x00135342).
+QuadTextures TexturesOf(const cSC4NetworkOccupant& piece, int zoom) {
+    QuadTextures out;
+    if (const std::uint32_t under = piece.UnderTexture()) out.under = cSC4NetworkOccupantModel::GetTexture(under, 0, zoom);
+    out.piece = cSC4NetworkOccupantModel::GetTexture(piece.GetVariation() * 0x10u + piece.PieceId(), piece.PieceId(), zoom);
+    return out;
+}
+
+// An add-on part's texture; 0: it is not drawn. While the water is shown, a part whose first corner is under the water level is
+// not (i386 0x00134150).
+std::uint32_t PartTexture(const SC4AddOnPart& part, bool water, int zoom) {
+    if (water && !(g_host->WaterLevel(part.corner[0].x, part.corner[0].z) <= part.corner[0].y)) return 0;
+    return cSC4NetworkOccupantModel::GetTexture(part.id, 0, zoom);
+}
+
+struct OneWayArrow {
+    std::uint32_t texture = 0;   // 0: none
+    std::uint8_t orientation = 0;
+};
+OneWayArrow ArrowOf(cSC4NetworkOccupant& piece, int zoom);
 }  // namespace
 
 INetworkModelHost* NetworkModelHost() { return g_host; }
@@ -89,12 +124,7 @@ std::uint32_t cSC4NetworkOccupantModel::GetTexture(std::uint32_t id, std::uint32
 int cSC4NetworkOccupantModel::Draw(SC4DrawContext* context, bool highlight) {
     if (!context) return 1;
     const int zoom = context->Zoom();
-    // Pieces with a support pylon and an opaque first corner, and every piece with flag 0x80000, choose their state
-    // from the edge configuration; the rest draw blended.
-    const cSC4PackedRenderState* state = &PackedStates().blend;
-    const bool byEdges = occupant_.HasNetworkFlag(0x80000) ||
-                         (occupant_.HasNetworkFlag(kNetworkFlagSupportPylon) && occupant_.Corner(0).color[3] == 0xff);
-    if (byEdges && !EdgeConfigBlends(occupant_.GetEdgeStore().CombinedConfig())) state = &PackedStates().noBlend;
+    const cSC4PackedRenderState* state = DrawsBlended(occupant_) ? &PackedStates().blend : &PackedStates().noBlend;
     context->SetRenderState(*state);
     context->ResetModelViewTransform();
     // The highlight pass (i386 0x00133f02) draws only a highlighted piece, self-lit in the highlight colour, and draws
@@ -106,38 +136,30 @@ int cSC4NetworkOccupantModel::Draw(SC4DrawContext* context, bool highlight) {
         context->ResetShade();
     }
     if (occupant_.HasAnyNetworkFlag(kNetworkFlagQuadDrawA | kNetworkFlagQuadDrawB)) {
-        std::uint32_t textures[2] = {0, 0};
-        // ([0] the under texture, [1] the piece texture at the variation, falling back to the plain piece when the
-        // variation has no texture; i386 0x00133da8 -> GetTexture 0x00135342. The under texture has no fallback.)
-        if (const std::uint32_t under = occupant_.UnderTexture()) textures[0] = GetTexture(under, 0, zoom);
-        textures[1] = GetTexture(occupant_.GetVariation() * 0x10u + occupant_.PieceId(), occupant_.PieceId(), zoom);
-        if (textures[1]) {
+        const QuadTextures textures = TexturesOf(occupant_, zoom);
+        if (textures.piece) {
             context->SetTexWrapModes(2, 2, 0);
             context->SetTexFiltering(1, 1, 0);
             context->SetVertexBuffer(10, 4, &occupant_.Corner(0));
             const std::uint16_t* indices =
                 occupant_.HasNetworkFlag(0x1000000) ? kFlippedTriangleIndices : kTriangleIndices;
-            for (std::uint32_t texture : textures) {
+            for (std::uint32_t texture : {textures.under, textures.piece}) {
                 if (!texture) continue;
                 context->SetTexture(static_cast<int>(texture), 0);
                 const auto quads = [&] { DrawQuad(context, occupant_, indices); };
                 quads();
                 if (highlight) DrawHighlighted(context, *state, 2, quads);
             }
-            // The one-way arrow over the piece (vslot 0x114 GetOneWayDirections, vslot 0x170 DrawOneWayArrow).
-            if (const std::uint8_t directions = occupant_.GetOneWayDirections())
-                DrawOneWayArrow(context, highlight, *state, directions, zoom);
+            DrawOneWayArrow(context, highlight, *state, zoom);   // over the piece (vslot 0x170)
         }
     }
     const std::vector<SC4AddOnPart>& parts = occupant_.AddOnParts();
     if (!parts.empty()) {
         context->SetTexWrapModes(3, 3, 0);
         context->SetTexFiltering(1, 1, 0);
-        // While the water is shown, a part whose first corner is under the water level is not drawn (i386 0x00134150).
         const bool water = g_host && g_host->WaterShown();
         for (const SC4AddOnPart& part : parts) {
-            if (water && !(g_host->WaterLevel(part.corner[0].x, part.corner[0].z) <= part.corner[0].y)) continue;
-            const std::uint32_t texture = GetTexture(part.id, 0, zoom);
+            const std::uint32_t texture = PartTexture(part, water, zoom);
             if (!texture) continue;
             context->SetTexture(static_cast<int>(texture), 0);
             context->DrawPrims(0, 10, 3, part.corner);
@@ -148,28 +170,54 @@ int cSC4NetworkOccupantModel::Draw(SC4DrawContext* context, bool highlight) {
     return 1;
 }
 
+// The light is in the corners' colours, which the city changes.
+bool cSC4NetworkOccupantModel::AddDrawState(const SC4DrawContext& context, DrawState& state) {
+    const int zoom = context.Zoom();
+    state.Add(DrawsBlended(occupant_));
+    for (const std::uint32_t flag : {kNetworkFlagQuadDrawA, kNetworkFlagQuadDrawB, 0x1000000u}) state.Add(occupant_.HasNetworkFlag(flag));
+    if (occupant_.HasAnyNetworkFlag(kNetworkFlagQuadDrawA | kNetworkFlagQuadDrawB)) {
+        const QuadTextures textures = TexturesOf(occupant_, zoom);
+        const OneWayArrow arrow = textures.piece ? ArrowOf(occupant_, zoom) : OneWayArrow{};
+        SC4TileCorner corners[4];
+        std::memcpy(corners, &occupant_.Corner(0), sizeof corners);
+        state.Add(textures.under);
+        state.Add(textures.piece);
+        state.Add(arrow.texture);
+        state.Add(arrow.orientation);
+        state.Add(corners);
+        if (arrow.texture) {   // the arrow's draw leaves the piece the coordinates of its rotation: only then is the next draw the same
+            cSC4NetworkOccupant::TextureCoordinates(corners, occupant_.GetRotationAndFlip());
+            if (std::memcmp(corners, &occupant_.Corner(0), sizeof corners) != 0) return false;
+        }
+    }
+    const std::vector<SC4AddOnPart>& parts = occupant_.AddOnParts();
+    const bool water = !parts.empty() && g_host && g_host->WaterShown();
+    state.Add(parts);
+    for (const SC4AddOnPart& part : parts) state.Add(PartTexture(part, water, zoom));
+    return true;
+}
+
 namespace {
 // DrawOneWayArrow(...)::kArrowOrientation (i386 0x00844fe0, read from the binary): per set of edges (bit i = edge i of
 // the one-way type), the texture rotation/flip of the arrow for a positive and a negative direction sum; 0xff = no arrow.
 constexpr std::uint8_t kArrowOrientation[16][2] = {
     {0xff, 0xff}, {0xff, 0xff}, {0xff, 0xff}, {0x83, 0x02}, {0xff, 0xff}, {0x01, 0x03}, {0x03, 0x82}, {0xff, 0xff},
     {0xff, 0xff}, {0x01, 0x80}, {0x02, 0x00}, {0xff, 0xff}, {0x81, 0x00}, {0xff, 0xff}, {0xff, 0xff}, {0xff, 0xff}};
-}  // namespace
 
 // Only a plain straight or curved one-way piece (two edges, each of connection kind 1..3, in one of the six simple
 // configurations) gets an arrow: texture 0xbe35eb0 on a straight, 0xbe35ec0 on a curve (whose edges 1 and 2 read their
-// direction pair swapped). The direction bits vote (1 = +1, 2 = -1) for the arrow's orientation. The arrow borrows the
-// quad's corners with other texture coordinates and puts the piece's own coordinates back afterwards.
-void cSC4NetworkOccupantModel::DrawOneWayArrow(SC4DrawContext* context, bool highlight, const cSC4PackedRenderState& state,
-                                               std::uint8_t directions, int zoom) {
-    const std::uint32_t edges = occupant_.GetEdgeTypesFlag(10);   // vslot 0x98
-    if ((edges & 0xfcfcfcfcu) != 0) return;
+// direction pair swapped). The direction bits vote (1 = +1, 2 = -1) for the arrow's orientation.
+OneWayArrow ArrowOf(cSC4NetworkOccupant& piece, int zoom) {
+    const std::uint8_t directions = piece.GetOneWayDirections();   // vslot 0x114
+    if (!directions) return {};
+    const std::uint32_t edges = piece.GetEdgeTypesFlag(10);   // vslot 0x98
+    if ((edges & 0xfcfcfcfcu) != 0) return {};
     const std::uint32_t edgeSet = ((((edges & 0x03030303u) + 0x03030303u) & 0x04040404u) * 0x01020408u) >> 26;
     std::uint8_t orientation = kArrowOrientation[edgeSet][0];
-    if (orientation == 0xff) return;
+    if (orientation == 0xff) return {};
     switch (edges) {
         case 0x301: case 0x20002: case 0x30100: case 0x1000003: case 0x2000200: case 0x3010000: break;
-        default: return;
+        default: return {};
     }
     std::uint32_t bits = directions;
     std::uint32_t textureId = 0xbe35eb0;
@@ -184,11 +232,17 @@ void cSC4NetworkOccupantModel::DrawOneWayArrow(SC4DrawContext* context, bool hig
         else if (d == 2) --sum;
     }
     if (sum < 0) orientation = kArrowOrientation[edgeSet][1];
-    const std::uint32_t texture = GetTexture(textureId, 0, zoom);   // vslot 0x180
-    if (!texture) return;
+    return {cSC4NetworkOccupantModel::GetTexture(textureId, 0, zoom), orientation};   // vslot 0x180
+}
+}  // namespace
+
+// The arrow borrows the quad's corners with other texture coordinates and puts the piece's own coordinates back afterwards.
+void cSC4NetworkOccupantModel::DrawOneWayArrow(SC4DrawContext* context, bool highlight, const cSC4PackedRenderState& state, int zoom) {
+    const OneWayArrow arrow = ArrowOf(occupant_, zoom);
+    if (!arrow.texture) return;
     context->SetRenderState(PackedStates().blend);                 // sPackedRenderState
-    context->SetTexture(static_cast<int>(texture), 0);
-    occupant_.SetTextureCoordinates(orientation);
+    context->SetTexture(static_cast<int>(arrow.texture), 0);
+    occupant_.SetTextureCoordinates(arrow.orientation);
     const std::uint16_t* indices = occupant_.HasNetworkFlag(0x1000000) ? kFlippedTriangleIndices : kTriangleIndices;
     const auto quads = [&] { DrawQuad(context, occupant_, indices); };
     quads();

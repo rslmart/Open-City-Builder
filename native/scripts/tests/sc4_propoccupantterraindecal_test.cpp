@@ -9,6 +9,7 @@
 #include "rz/PortMemoryStreams.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/OverlayManager.h"
+#include "kept_draw.h"
 #include "sc4/PropOccupantBurntBuilding.h"
 #include "sc4/PropOccupantTerrainDecal.h"
 
@@ -53,7 +54,7 @@ struct BurntHost final : IBurntBuildingHost {
     int inserted = 0, removed = 0;
     bool in = false;
     std::int32_t TextureId(std::uint32_t, std::uint32_t, std::uint32_t instance) override { return instance == kBurntBuildingTextureInstance ? 42 : 0; }
-    void ProjectToViewCoordinates(float*) override {}
+    void ProjectToViewCoordinates(float* point) override { scene::ProjectToView({}, point); }
     bool IsModelInserted(s3d::cIS3DModelInstance*) override { return in; }
     bool InsertModel(s3d::cIS3DModelInstance*) override { ++inserted; in = true; return true; }
     bool RemoveModel(s3d::cIS3DModelInstance*) override { ++removed; in = false; return true; }
@@ -158,6 +159,24 @@ int main() {
         const auto& quad = floor->Floor();
         CHECK(quad[0].x == 100.0f && quad[0].z == 200.0f && quad[1].x == 116.0f && quad[1].z == 200.0f && quad[2].x == 116.0f && quad[2].z == 230.0f &&
               quad[3].x == 100.0f && quad[3].z == 230.0f && std::fabs(quad[0].y - 20.1f) < 1e-4f);
+        // the kept draw: the live one's calls, and every input moves its state
+        SC4DrawContext context;
+        context.SetZoomAndRotation(2, 0);
+        const auto moves = [&](auto&& change) {
+            const bool moved = sc4test::Moves(*floor, context, change);
+            const std::string live = sc4test::Calls(*floor, 2, false);
+            return moved && !live.empty() && live == sc4test::Calls(*floor, 2, true);
+        };
+        CHECK(!moves([] {}));
+        CHECK(moves([&] {
+            s3d::SC4DrawAttributes attributes = floor->GetDrawAttributes();
+            attributes.shade[0] = 0.5f;
+            floor->SetDrawAttributes(attributes);
+        }));
+        const float moved[3] = {101.0f, 20.0f, 200.0f};
+        CHECK(moves([&] { floor->SetBoundingBox(moved, bmax); }));   // the light's box
+        CHECK(moves([&] { floor->Rebuild(); }));
+        floor->SetBoundsFromOccupant(building);
         occupant->SetAllFlags(occupant->GetFlags() | 2);
         CHECK(burntHost.inserted == 1);
         occupant->SetAllFlags(occupant->GetFlags() & ~2u);

@@ -132,21 +132,30 @@ int cSC4PropOccupantBurntBuilding::Draw(SC4DrawContext* context, bool highlight)
     context->EnableBlendStateFlag(false);
     context->SetDepthOffset(5);
     float point[3] = {texOrigin_[0], texOrigin_[1], texOrigin_[2]};
-    if (g_host) g_host->ProjectToViewCoordinates(point);
-    cS3DMatrix4 matrix;   // identity
-    matrix.m[0][0] = kTextureScale;
-    matrix.m[1][1] = -kTextureScale;
-    matrix.m[2][2] = kTextureScale;
-    matrix.m[3][0] = -point[0] * kTextureScale;
-    matrix.m[3][1] = point[1] * kTextureScale;
-    matrix.m[3][2] = -point[2] * kTextureScale;
-    context->SetTexTransform4(matrix, 0);
+    if (!context->ProjectAhead(point, kTextureScale)) {
+        if (g_host) g_host->ProjectToViewCoordinates(point);
+        context->SetTexTransform4(scene::ProjectedTexture(point, kTextureScale), 0);
+    }
     context->DrawPrims(6, 2, 4, floor_.data());
     context->ClearTexTransform(0);
     context->ResetShade();
     context->SetDefaultRenderState();
     context->SetDepthOffset(0);
     return 1;
+}
+
+bool cSC4PropOccupantBurntBuilding::AddDrawState(const SC4DrawContext& context, DrawState& state) {
+    const int zoom = context.Zoom();
+    state.Add(hasFloor_);
+    state.Add(hasTextures_ && zoom >= 0 && zoom < 5 ? textures_[std::size_t(zoom)] : 0);
+    state.Add(renderState_);
+    state.Add(GetDrawAttributes());
+    cS3DBoundingBox box;   // the light's
+    GetWorldBounds(box);
+    state.Add(box);
+    state.Add(texOrigin_);
+    state.Add(floor_);
+    return true;
 }
 
 }  // namespace sc4

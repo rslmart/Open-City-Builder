@@ -14,6 +14,7 @@
 #include <cstdint>
 
 #include "s3d/ModelInstance.h"
+#include "sc4/KeptDraw.h"
 #include "sc4/PackedRenderState.h"
 #include "sc4/PropOccupant.h"
 
@@ -36,7 +37,7 @@ public:
 };
 void SetBurntBuildingHost(IBurntBuildingHost* host);
 
-class cSC4PropOccupantBurntBuilding final : public cSC4PropOccupant, public s3d::cS3DModelInstanceBasic {
+class cSC4PropOccupantBurntBuilding final : public cSC4PropOccupant, public s3d::cS3DModelInstanceBasic, public IKeptDraw {
 public:
     struct FloorVertex { float x = 0, y = 0, z = 0, u = 0, v = 0; };   // format 2 (0x14 bytes)
 
@@ -65,6 +66,7 @@ public:
     void GetWorldBounds(cS3DBoundingBox& out) override;                // @ 0x0010321c
     void GetSortValue(std::uint32_t& out) const override;              // @ 0x00103dfe
     int Draw(SC4DrawContext* context, bool highlight) override;        // @ 0x00103258
+    bool AddDrawState(const SC4DrawContext& context, DrawState& state) override;   // port: what Draw reads
 
     // test / report access
     bool HasFloor() const { return hasFloor_; }

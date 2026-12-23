@@ -61,12 +61,17 @@ public:
         if (!model) return true;
         const s3d::cS3DMeshAndMaterial* records = models_.PlainRecords(model);
         if (!records) return false;
+        AddRecords(*model, records, context);
+        return true;
+    }
+    // What cS3DModelInstance's own draw takes from a model with these records.
+    void AddRecords(s3d::cIS3DModelInstance& model, const s3d::cS3DMeshAndMaterial* records, const SC4DrawContext& context) {
         cS3DTransform transform;
-        model->GetTransform(transform);
+        model.GetTransform(transform);
         Add(transform);
-        Add(model->GetDrawAttributes());
+        Add(model.GetDrawAttributes());
         cS3DBoundingBox box;   // for its light and whether it is too small to be drawn
-        model->GetWorldBounds(box);
+        model.GetWorldBounds(box);
         Add(box);
         const scene::ModelView view = context.ModelDrawView();
         Add(view.cullSmall);
@@ -81,7 +86,6 @@ public:
             std::memcpy(&material, records->Material(i).data(), sizeof material);
             Add(s3d::BoundTextures(material, false));
         }
-        return true;
     }
 
 private:

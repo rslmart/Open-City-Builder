@@ -9,6 +9,7 @@
 #include <cstdint>
 
 #include "s3d/ModelInstance.h"
+#include "sc4/KeptDraw.h"
 #include "sc4/NetworkOccupant.h"
 
 struct cSC4PackedRenderState;
@@ -28,13 +29,14 @@ public:
 INetworkModelHost* NetworkModelHost();
 void SetNetworkModelHost(INetworkModelHost* host);
 
-class cSC4NetworkOccupantModel final : public s3d::cS3DModelInstanceBasic {
+class cSC4NetworkOccupantModel final : public s3d::cS3DModelInstanceBasic, public IKeptDraw {
 public:
     explicit cSC4NetworkOccupantModel(cSC4NetworkOccupant& occupant);
 
     void GetWorldBounds(cS3DBoundingBox& out) override;          // 0x10019ef44
     void GetTransform(cS3DTransform& out) override;
     int Draw(SC4DrawContext* context, bool highlight) override;  // 0x10019e09a
+    bool AddDrawState(const SC4DrawContext& context, DrawState& state) override;   // port: what Draw reads
     bool Pick(cSC4PickContext* context) override;                // the piece's own pick (cSC4NetworkOccupant::Pick, i386 0x00133abc)
     void GetSortValue(std::uint32_t& out) const override;        // 0x10019ed38
     // The occupant's translucency (flag 2 and the alpha) over this model's own attributes: in the original they are one
@@ -52,7 +54,7 @@ public:
 
 private:
     // DrawOneWayArrow (i386 0x0013270a): the arrow decal over a one-way piece.
-    void DrawOneWayArrow(SC4DrawContext* context, bool highlight, const cSC4PackedRenderState& state, std::uint8_t directions, int zoom);
+    void DrawOneWayArrow(SC4DrawContext* context, bool highlight, const cSC4PackedRenderState& state, int zoom);
 
     cSC4NetworkOccupant& occupant_;   // not referenced: the occupant's placeable object owns this model
 };

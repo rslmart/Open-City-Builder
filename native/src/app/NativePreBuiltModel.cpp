@@ -23,6 +23,7 @@
 #include "gz/cGZPersistResourceManager.h"
 #include "gz/cGZPersistResourceKey.h"
 #include "sc4/DrawContext.h"
+#include "sc4/KeptDraw.h"
 #include "sc4/LightingManager.h"
 #include "sc4/OverlayManager.h"
 #include "sc4/PolygonClipper.h"
@@ -65,9 +66,15 @@ SC4ViewUtilities* ViewUtilities() {
 }
 
 // cSC4NetworkOccupantModelInstance.
-class OccupantModelInstance final : public s3d::cS3DModelInstance, public INetworkOccupantModelInstance {
+class OccupantModelInstance final : public s3d::cS3DModelInstance, public INetworkOccupantModelInstance, public IKeptDraw {
 public:
     s3d::cIS3DModelInstance* ModelInstance() override { return this; }
+    // The arrays are its own, not counted, so the drawing keeps the calls with copies of them. They are finished when the piece hands
+    // the model out (GetModelInstances); what changes one later is its transform, attributes or materials.
+    bool AddDrawState(const SC4DrawContext& context, DrawState& state) override {
+        state.AddRecords(*this, this, context);
+        return true;
+    }
 
     // i386 0x004c9d7a: the meshes and materials of the resource's instance `param` go into this instance, then the bounds.
     bool Init(s3d::cIS3DResModel* model, std::uint32_t param) override {

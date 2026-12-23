@@ -188,7 +188,8 @@ public:
     void SetUnderTexture(std::uint32_t texture);
     std::uint32_t UnderTexture() const { return underTexture_; }
     void SetQuadDraw(std::uint32_t pieceId, std::uint8_t rotationFlip);
-    void SetTextureCoordinates(std::uint8_t rotationFlip);
+    void SetTextureCoordinates(std::uint8_t rotationFlip) { TextureCoordinates(corners_, rotationFlip); }
+    static void TextureCoordinates(SC4TileCorner (&corners)[4], std::uint8_t rotationFlip);
     void AddPart(const float (*positions)[3], const float (*uvs)[2], const std::uint32_t* indices,
                  std::uint32_t id);
     void ComputeBoundingBox(float* min, float* max);

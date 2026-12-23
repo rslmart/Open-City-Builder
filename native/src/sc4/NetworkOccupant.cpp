@@ -443,19 +443,19 @@ void cSC4NetworkOccupant::SetTranslucency(bool on, std::uint8_t alpha) {
     PostOccupantMessage(kMessageOccupantChanged, 0);
 }
 
-void cSC4NetworkOccupant::SetTextureCoordinates(std::uint8_t rf) {
+void cSC4NetworkOccupant::TextureCoordinates(SC4TileCorner (&corners)[4], std::uint8_t rf) {
     for (int i = 0; i < 4; ++i) {
-        corners_[i].u = kTextureU[(rf + i) & 3];
-        corners_[i].v = kTextureV[(rf + i) & 3];
+        corners[i].u = kTextureU[(rf + i) & 3];
+        corners[i].v = kTextureV[(rf + i) & 3];
     }
     if (rf & 0x80) {
         // flipped: mirror one texture axis (u for even rotations, v for odd ones)
         if (rf & 1) {
-            std::swap(corners_[0].v, corners_[3].v);
-            std::swap(corners_[1].v, corners_[2].v);
+            std::swap(corners[0].v, corners[3].v);
+            std::swap(corners[1].v, corners[2].v);
         } else {
-            std::swap(corners_[0].u, corners_[3].u);
-            std::swap(corners_[1].u, corners_[2].u);
+            std::swap(corners[0].u, corners[3].u);
+            std::swap(corners[1].u, corners[2].u);
         }
     }
 }
