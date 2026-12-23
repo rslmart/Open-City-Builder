@@ -204,6 +204,20 @@ int main() {
         CHECK(cRZFile::FileExists(p));
         CHECK(cRZFile::Copy(p, cp, true));
         CHECK(cRZFile::GetLength(cp) == cRZFile::GetLength(p));
+        {   // a disk that takes only part of the last write (the file size limit stands in for it): the copy fails
+            CHECK(cRZFile::GetLength(p) > 1);
+            struct rlimit old{};
+            getrlimit(RLIMIT_FSIZE, &old);
+            struct rlimit low = old;
+            low.rlim_cur = static_cast<rlim_t>(cRZFile::GetLength(p)) - 1;
+            auto* handler = std::signal(SIGXFSZ, SIG_IGN);
+            setrlimit(RLIMIT_FSIZE, &low);
+            const bool copied = cRZFile::Copy(p, cRZString((std::string(dir) + "/short.bin").c_str()), true);
+            setrlimit(RLIMIT_FSIZE, &old);
+            std::signal(SIGXFSZ, handler);
+            CHECK(!copied);
+            cRZFile::Remove(cRZString((std::string(dir) + "/short.bin").c_str()));
+        }
         CHECK(!cRZFile::Copy(p, cp, false));                       // the destination exists -> fails (Windows 0x0091a2f9)
         cRZString fresh((std::string(dir) + "/c.bin").c_str());
         CHECK(cRZFile::Copy(p, fresh, false) && cRZFile::GetLength(fresh) == cRZFile::GetLength(p));   // a new destination copies

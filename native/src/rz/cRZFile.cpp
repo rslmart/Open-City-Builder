@@ -560,9 +560,10 @@ bool cRZFile::Copy(const cIGZString& source, const cIGZString& dest, bool overwr
             ssize_t n = ::read(in, chunk.data(), chunk.size());
             if (n == -1) break;
             if (n == 0) { ok = true; break; }
-            if (::write(out, chunk.data(), static_cast<std::size_t>(n)) == -1) break;
+            // port: a short write (full disk) or a failed close is a failed copy; callers remove the source after a good one
+            if (::write(out, chunk.data(), static_cast<std::size_t>(n)) != n) break;
         }
-        ::close(out);
+        if (::close(out) != 0) ok = false;
     }
     ::close(in);
     return ok;
