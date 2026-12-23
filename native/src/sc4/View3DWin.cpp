@@ -3863,6 +3863,9 @@ void cSC4View3DWin::DoPreCityInit() {
 // deleted at its end.
 void cSC4View3DWin::DoPostCityInit() {
     UpdateProgressMessage();
+    // 0x10078680d / 0x100786821: behind the application window's other children, and a click on the city no longer raises it.
+    SendToBack();
+    SetFlag(kWinFlag800, false);
     if (!simulatorToPause_ && host_) {
         simulatorToPause_ = host_->Simulator();
         if (simulatorToPause_) simulatorToPause_->AddRef();

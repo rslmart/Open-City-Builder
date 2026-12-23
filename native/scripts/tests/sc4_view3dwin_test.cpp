@@ -2568,6 +2568,38 @@ int main() {
         View3DWinTestAccess::SecondaryMenu(*view) = nullptr;   // RemoveGUI does not own the menus
         delete menu;
 
+        // The city-init message (0x26d31ec1 -> DoPostCityInit) sends the view behind a sibling (the wall-clock window,
+        // 0x10078680d), and a click's PullToFront leaves it there (flag 0x800 cleared, 0x100786821).
+        {
+            auto* viewWin = static_cast<cGZWin*>(view);
+            cIGZWin* const notifiedBefore = viewWin->GetNotificationTarget();
+            cGZWin appWindow(&mgr);
+            auto* wallClock = new cGZWin(&mgr);
+            CHECK(appWindow.ChildAdd(wallClock) && appWindow.ChildAdd(viewWin));
+            auto front = [&] {
+                cIGZWin* first = nullptr;
+                appWindow.EnumChildren(kGZIID_cIGZWin, [](cIGZWin*, std::uint32_t, void* child, void* out) {
+                    if (!*static_cast<cIGZWin**>(out)) *static_cast<cIGZWin**>(out) = static_cast<cIGZWin*>(child);
+                    return true;
+                }, &first);
+                return first;
+            };
+            CHECK(front() == viewWin);
+            cIGZUnknown* progressScreen = View3DWinTestAccess::ProgressScreen(*view);   // DoPostCityInit ends by deleting it: put it back
+            if (progressScreen) progressScreen->AddRef();
+            auto* init = new cRZMessage2Standard();
+            init->AddRef();
+            init->SetType(0x26d31ec1);
+            CHECK(view->DoMessage(static_cast<cIGZMessage2*>(init)));
+            init->Release();
+            View3DWinTestAccess::ProgressScreen(*view) = progressScreen;
+            CHECK(front() == wallClock);
+            CHECK(!viewWin->PullToFront() && front() == wallClock);
+            appWindow.ChildRemove(viewWin);
+            appWindow.ChildRemove(wallClock);
+            viewWin->SetNotificationTarget(notifiedBefore);
+        }
+
         // SetRenderProperties: bool toggle / parse, int, float, an unknown name, and the notification each
         // accepted property posts. The ini callback applies the same setter.
         host.gameMessages.clear();
