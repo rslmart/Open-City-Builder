@@ -247,6 +247,52 @@ int main() {
         CHECK(!factory.LoadFromFile(cRZString((base + "_k.jpg").c_str()), back, 9));
     }
 
+    // TGA and GIF (a player's Background3D picture may be either; the original's Gimex reads both): a 3 x 2 RLE 24-bit
+    // bottom-up TGA (one run packet, one raw packet a row) and a 4 x 2 GIF whose LZW codes use a table entry and grow from
+    // 3 to 4 bits; each cut short fails.
+    {
+        auto save = [&](const std::string& name, const std::vector<std::uint8_t>& bytes) {
+            std::FILE* f = std::fopen((base + name).c_str(), "wb");
+            std::fwrite(bytes.data(), 1, bytes.size(), f);
+            std::fclose(f);
+            return cRZString((base + name).c_str());
+        };
+        std::vector<std::uint8_t> tga = {0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 2, 0, 24, 0};
+        for (std::uint8_t v : {0x81, 0x10, 0x20, 0x30, 0x00, 0x40, 0x50, 0x60,         // bottom row: 2 x (B 10 G 20 R 30), then B 40 G 50 R 60
+                               0x02, 1, 2, 3, 4, 5, 6, 7, 8, 9}) tga.push_back(v);   // top row: three raw pixels
+        CHECK(factory.LoadFromFile(save("_l.tga", tga), back, 9));
+        CHECK(back->Width() == 3 && back->Height() == 2);
+        CHECK((Pixel32(back, 0, 0) & 0xffffffu) == 0x030201u && (Pixel32(back, 2, 0) & 0xffffffu) == 0x090807u);
+        CHECK((Pixel32(back, 1, 1) & 0xffffffu) == 0x302010u && (Pixel32(back, 2, 1) & 0xffffffu) == 0x605040u);
+        tga.resize(tga.size() - 2);
+        CHECK(!factory.LoadFromFile(save("_m.tga", tga), back, 9));
+
+        std::vector<std::uint8_t> gif = {'G', 'I', 'F', '8', '9', 'a', 4, 0, 2, 0, 0x81, 0, 0,
+                                         0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255,                     // black, red, green, blue
+                                         0x2c, 0, 0, 0, 0, 4, 0, 2, 0, 0, 2};                         // the image; LZW minimum 2
+        // clear(4) 1 2 6 (= "1 2") at 3 bits, then 7 (= "2 1") 2 2 end(5) at 4 bits: 1 2 1 2 / 2 1 2 2
+        std::uint32_t packed = 0;
+        int used = 0;
+        std::vector<std::uint8_t> lzw;
+        for (auto [code, bits] : {std::pair{4, 3}, {1, 3}, {2, 3}, {6, 3}, {7, 4}, {2, 4}, {2, 4}, {5, 4}}) {
+            packed |= static_cast<std::uint32_t>(code) << used;
+            for (used += bits; used >= 8; used -= 8, packed >>= 8) lzw.push_back(static_cast<std::uint8_t>(packed));
+        }
+        if (used) lzw.push_back(static_cast<std::uint8_t>(packed));
+        gif.push_back(static_cast<std::uint8_t>(lzw.size()));
+        gif.insert(gif.end(), lzw.begin(), lzw.end());
+        for (std::uint8_t v : {0, 0x3b}) gif.push_back(v);
+        CHECK(factory.LoadFromFile(save("_n.gif", gif), back, 9));
+        CHECK(back->Width() == 4 && back->Height() == 2);
+        const std::uint32_t red = 0xff0000u, green = 0x00ff00u;
+        bool colors = true;
+        const std::uint32_t expect[8] = {red, green, red, green, green, red, green, green};
+        for (int i = 0; i < 8; ++i) colors = colors && (Pixel32(back, i % 4, i / 4) & 0xffffffu) == expect[i];
+        CHECK(colors);
+        gif.resize(gif.size() - 4);
+        CHECK(!factory.LoadFromFile(save("_o.gif", gif), back, 9));
+    }
+
     // Not an image: the load fails.
     {
         std::FILE* f = std::fopen((base + "_e.png").c_str(), "wb");
@@ -256,7 +302,7 @@ int main() {
     }
 
     for (cGZBuffer* b : {source, back, opaque, rgb565, load565, load1555, load555, gray, smooth}) b->Release();
-    for (const char* s : {"_a.png", "_b.png", "_c.bmp", "_d.png", "_e.png", "_f.png", "_g.bmp", "_h.jpg", "_i.jpeg", "_j.jpg", "_k.jpg"}) std::remove((base + s).c_str());
+    for (const char* s : {"_a.png", "_b.png", "_c.bmp", "_d.png", "_e.png", "_f.png", "_g.bmp", "_h.jpg", "_i.jpeg", "_j.jpg", "_k.jpg", "_l.tga", "_m.tga", "_n.gif", "_o.gif"}) std::remove((base + s).c_str());
     if (failures) std::printf("%d failure(s)\n", failures);
     else std::printf("app_nativegimex: all checks passed\n");
     return failures ? 1 : 0;
