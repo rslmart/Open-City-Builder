@@ -1,8 +1,13 @@
+#include <algorithm>
 #include <cassert>
+#include <cerrno>
+#include <csignal>
 #include <cstdio>
 #include <cstring>
+#include <random>
 #include <string>
 #include <unistd.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 
 #include "rz/cRZFile.h"
@@ -78,6 +83,80 @@ int main() {
         CHECK(f.Close() && !f.IsOpen());
         CHECK(!f.GetOpenModes(a, c, s));
         CHECK(cRZFile::GetLength(cRZString(base.c_str())) == 10u);
+    }
+
+    // Random writes, seeks (into the waiting bytes and out of them), reads and lengths against a plain memory model
+    const std::string seekPath = std::string(dir) + "/seek.bin";
+    std::mt19937 random(20261223);
+    auto below = [&](std::size_t n) { return static_cast<std::uint32_t>(random() % n); };
+    for (int round = 0; round < 300 && failures == 0; ++round) {
+        cRZFile f(seekPath.c_str());
+        CHECK(f.Open(3, 1, 1) && f.SetBuffering(4 + below(60), round % 10 ? 4 + below(120) : 0));
+        std::string model;
+        std::size_t at = 0;
+        for (int step = 0; step < 300 && failures == 0; ++step) {
+            const std::uint32_t op = below(20), n = below(op == 0 ? 200 : 24);
+            if (op < 8) {
+                std::string bytes(n, '\0');
+                for (char& c : bytes) c = static_cast<char>(random());
+                CHECK(f.Write(bytes.data(), n));
+                if (n && model.size() < at + n) model.resize(at + n);
+                if (n) model.replace(at, n, bytes);
+                at += n;
+            } else if (op < 14) {   // mostly a little way back, as the serializer goes; now and then anywhere, past the end too
+                const std::size_t target = op < 12 ? at - std::min<std::size_t>(at, n) : below(model.size() + 20);
+                const int origin = static_cast<int>(below(3));
+                const std::size_t from = origin == 0 ? 0 : origin == 1 ? at : model.size();
+                CHECK(f.Seek(static_cast<int>(target) - static_cast<int>(from), origin) == target);
+                at = target;
+            } else if (op < 18) {
+                std::string got(n, '\0');
+                std::uint32_t count = n;
+                CHECK(f.ReadWithCount(got.data(), count));
+                const std::string want = at < model.size() ? model.substr(at, n) : std::string();
+                CHECK(count == want.size() && got.compare(0, count, want) == 0);
+                at += want.size();
+            } else if (op == 18) {
+                if (below(4) == 0) { at = below(model.size() + 20); model.resize(at); CHECK(f.SetLength(static_cast<std::uint32_t>(at))); }
+            } else {
+                CHECK(f.Flush());
+            }
+            CHECK(f.Position() == static_cast<int>(at));
+            CHECK(f.Length() == model.size());
+        }
+        CHECK(f.Close() && !f.WriteFailed());
+        std::string onDisk(model.size() + 1, '\0');
+        cRZFile again(seekPath.c_str());
+        std::uint32_t count = static_cast<std::uint32_t>(onDisk.size());
+        CHECK(again.Open(1, 2, 1) && again.ReadWithCount(onDisk.data(), count) && count == model.size());
+        CHECK(onDisk.compare(0, count, model) == 0);
+    }
+
+    // The serializer's way of saving an object (go back, fill in size and checksum, go on) writes nothing while it all fits
+    // the buffer; and a disk that then takes only a part of the buffer is still reported
+    {
+        cRZFile f(seekPath.c_str());
+        CHECK(f.Open(3, 1, 1) && f.SetBuffering(512, 512));
+        for (std::uint32_t object = 0; object < 20; ++object) {
+            const std::uint32_t start = object * 24;
+            char body[24] = {}, back[16];
+            CHECK(f.Write(body, 24) && f.Seek(static_cast<int>(start), 0) == start && f.Write("size", 4));
+            f.SeekToPosition(start + 8);
+            CHECK(f.Read(back, 16) && f.Seek(static_cast<int>(start + 4), 0) == start + 4 && f.Write("crc!", 4));
+            CHECK(f.Seek(static_cast<int>(start + 24), 0) == start + 24);
+        }
+        CHECK(cRZFile::GetLength(cRZString(seekPath.c_str())) == 0u && f.Length() == 480u);   // nothing has reached the file
+        f.SeekToPosition(100);
+        rlimit saved{};
+        getrlimit(RLIMIT_FSIZE, &saved);
+        rlimit small = saved;
+        small.rlim_cur = 200;
+        auto* handler = std::signal(SIGXFSZ, SIG_IGN);
+        setrlimit(RLIMIT_FSIZE, &small);
+        CHECK(!f.WriteFailed() && f.Close() && f.WriteFailed() && f.LastError() == EFBIG);
+        setrlimit(RLIMIT_FSIZE, &saved);
+        std::signal(SIGXFSZ, handler);
+        CHECK(f.Remove());
     }
 
     // Unbuffered mode
