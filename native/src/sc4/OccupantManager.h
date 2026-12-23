@@ -227,13 +227,15 @@ private:
 
     Cell* CellAtClamped(int x, int z, bool create);
     Cell* CellAt(int x, int z) const;           // null outside the grid
-    void EraseFromCell(int x, int z, cISC4Occupant* occupant);
+    bool EraseFromCell(int x, int z, cISC4Occupant* occupant);   // whether the cell listed it
     void ComputeCells(cISC4Occupant* occupant, std::uint8_t cells[4]) const;
     bool PassesFilter(cISC4OccupantFilter* f, cISC4Occupant* o) const { return !f || f->IsOccupantIncluded(o); }
     cSC4OccupantTypeFilter* TypeFilter(std::uint32_t type);
     bool CollectByBBox(OccupantList& out, const float* min, const float* max, cISC4OccupantFilter* f, std::uint32_t maxCount);
     bool IterateCells(int x0, int z0, int x1, int z1, OccupantCallback cb, void* ctx, cISC4OccupantFilter* f);
     static bool InitOccupantCallback(cISC4Occupant* occupant, void*) { occupant->Init(); return true; }
+    bool ListsMatchBoxes() const;               // Init: whether a loaded grid lists every occupant by its saved box
+    void RefileGrid();                          // Init: a loaded grid whose lists do not, filed again by box
 
     bool initialized_ = false;                                  // +0x18
     bool loaded_ = false;                                       // +0x19
