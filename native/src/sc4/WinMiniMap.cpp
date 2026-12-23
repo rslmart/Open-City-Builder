@@ -394,6 +394,8 @@ void cSC4WinMiniMap::OnCityInit() {   // 0x1005c4dbc
     InitTZMap();
     cityCellsX_ = host->CityCellCountX();
     cityCellsZ_ = host->CityCellCountZ();
+    citySizeX_ = host->CitySizeX();
+    citySizeZ_ = host->CitySizeZ();
     const long bits = static_cast<long>(cityCellsX_) * static_cast<long>(cityCellsZ_) * 2;
     cellFlags_.resize(static_cast<std::size_t>((bits + 0x1f) >> 5));
     host->AddTickNotification(static_cast<cIGZMessageTarget2*>(this));
@@ -403,12 +405,16 @@ void cSC4WinMiniMap::OnCityInit() {   // 0x1005c4dbc
 void cSC4WinMiniMap::OnCityShutdown() {   // 0x1005c568a
     if (!cityInitialised_) return;
     UnhookOccupantMessages();
-    if (IMiniMapHost* host = MiniMapHost()) host->RemoveTickNotification(static_cast<cIGZMessageTarget2*>(this));
+    if (IMiniMapHost* host = MiniMapHost()) {
+        host->RemoveTickNotification(static_cast<cIGZMessageTarget2*>(this));
+        host->CityGone();
+    }
     delete[] map_.pixels;
     map_.pixels = nullptr;
     cityInitialised_ = false;
     cityCellsX_ = 0;   // the original clears the qword at +0x168 (the two cell counts)
     cityCellsZ_ = 0;
+    citySizeX_ = citySizeZ_ = 0;
 }
 
 void cSC4WinMiniMap::HookOccupantMessages() {   // 0x1005c5acc
@@ -937,8 +943,13 @@ void cSC4WinMiniMap::UpdateTerrainAndZoneMap() {   // 0x1005c637a
 
 bool cSC4WinMiniMap::GZPaint() {   // 0x1005c6a38
     if (cityInitialised_ && map_.pixels == nullptr) {
-        InitTZMap();
-        Update();
+        const auto refresh = [this] {
+            if (map_.pixels != nullptr) return;
+            InitTZMap();
+            Update();
+        };
+        if (IMiniMapHost* host = MiniMapHost()) host->AskCity(refresh);
+        else refresh();
     }
     auto* context = static_cast<gz::cIGZDrawContext*>(GetDrawContext());
     if (!context) return true;
@@ -1012,8 +1023,8 @@ bool cSC4WinMiniMap::GZPaint() {   // 0x1005c6a38
             for (int i = 0; i < 4; ++i) camera->GetEyeRay(screen[i], origins[i], directions[i]);
             for (int i = 0; i < 4; ++i)
                 renderer->PickTerrainAlways(&origins[i].x, &directions[i].x, &corners[i].x, true);
-            const float sizeX = host->CitySizeX() - 1.0f;   // the original normalises by size - 1 (0x100a251e0)
-            const float sizeZ = host->CitySizeZ() - 1.0f;
+            const float sizeX = citySizeX_ - 1.0f;   // the original normalises by size - 1 (0x100a251e0)
+            const float sizeZ = citySizeZ_ - 1.0f;
             const float last = static_cast<float>(mapSize_ - 1);
             float px[4], py[4];
             for (int i = 0; i < 4; ++i) {
@@ -1053,8 +1064,8 @@ bool cSC4WinMiniMap::GZPaint() {   // 0x1005c6a38
         IMiniMapSituation* situation = host ? host->CitySituationManager() : nullptr;
         float position[3] = {0.0f, 0.0f, 0.0f};
         if (situation && situation->CurrentTargetPosition(position)) {
-            const float sizeX = host->CitySizeX();
-            const float sizeZ = host->CitySizeZ();
+            const float sizeX = citySizeX_;
+            const float sizeZ = citySizeZ_;
             float x = position[0], z = position[2];
             if ((rotation & 1) != 0) {
                 const float oldX = x;

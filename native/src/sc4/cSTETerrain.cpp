@@ -26,7 +26,9 @@
 #include "sc4/ISC4RegionalCity.h"
 #include "sc4/Region.h"
 #include "sc4/SCProperty.h"
+#include <unordered_map>
 #include "sc4/TerrainFeed.h"
+#include "sc4/TerrainWalks.h"
 
 namespace {
 // SC4_DEBUG: what the flora brush did with the cells of one stroke (printed after the stroke).
@@ -162,19 +164,7 @@ std::uint8_t cSTETerrain::GetNeighbors(std::int32_t x, std::int32_t z) const {
 float cSTETerrain::GetAltitude(float x, float z) const {
     platform::AssertNotPreparing("cSTETerrain::GetAltitude");
     if (!initialized_) return 0.0f;
-    std::uint32_t cx = ClampCell(x, lastCellX_), cz = ClampCell(z, lastCellZ_);
-    const std::uint32_t vx = vertsX_;
-    const float h00 = vertices_[cz * vx + cx].altitude;
-    const float fx = x - static_cast<float>(cx) * 16.0f;
-    const float fz = z - static_cast<float>(cz) * 16.0f;
-    const std::uint32_t rowNext = (cz + 1) * vx;
-    std::uint32_t mid = cz * vx + 1;
-    if (fx <= fz) mid = rowNext;
-    const float lo = fx <= fz ? fx : fz;
-    const float hi = fz < fx ? fx : fz;
-    const float hMid = vertices_[mid + cx].altitude;
-    const float h11 = vertices_[rowNext + 1 + cx].altitude;
-    return ((hMid - h00) * hi + (h11 - hMid) * lo) * 0.0625f + h00;
+    return AltitudeBetween(LiveSurface(*this), x, z);
 }
 
 float cSTETerrain::GetAltitude(std::int32_t index) const {
@@ -558,6 +548,7 @@ void cSTETerrain::FlipInternalTriangulation(std::uint32_t cx, std::uint32_t cz, 
     const std::uint16_t n = flip ? static_cast<std::uint16_t>(f | 0x1000) : static_cast<std::uint16_t>(f & 0xefff);
     if (n != f) {
         f = n;
+        splitRevision_ = NextRevision();
         CellChanged(cx, cz);
     }
 }
@@ -568,6 +559,7 @@ void cSTETerrain::FlipExternalTriangulation(std::uint32_t cx, std::uint32_t cz, 
     const std::uint16_t n = flip ? static_cast<std::uint16_t>(f | 0x2000) : static_cast<std::uint16_t>(f & 0xdfff);
     if (n != f) {
         f = n;
+        splitRevision_ = NextRevision();
         CellChanged(cx, cz);
     }
 }
@@ -611,6 +603,7 @@ bool cSTETerrain::LoadVertexProperties(cIGZPersistDBSegment* segment) {
     if (!in.IsOpen() || in.Version() != 1 || vertices_.empty()) return false;
     for (std::uint32_t i = 0; i < totalVerts_; ++i) in.Stream().GetFieldUint16(vertices_[i].flags);
     Note(scene::kPartFlags, gridRect_);
+    splitRevision_ = NextRevision();
     return true;
 }
 
@@ -2161,7 +2154,9 @@ void cSTETerrain::DecideSurfaceCover(const TerrainRect& r) {
     host->ChangeTerrainType(terrainType_);                                  // view 0x1007467ca
     host->SetUpTexturesForCurrentTerrainTypeAndZoom(static_cast<std::int32_t>(zoom_));   // 0x10074688c
 
-    if (std::getenv("SC4_DEBUG")) {
+    // The debug switches are read once per pass: not for every vertex (a million in a 1024 city).
+    const bool debug = std::getenv("SC4_DEBUG") != nullptr, beachDebug = std::getenv("SC4_BEACHDEBUG") != nullptr;
+    if (debug) {
         std::fprintf(stderr, "DecideSurfaceCover: zoom %u terrainType %d covers %zu spread %d type0-map[%d]=%u rect %d,%d,%d,%d gridSize %zu familyCols %d\n", unsigned(zoom_), int(terrainType_), SurfaceCoverTexturesSlot().size(),
                      int(statics.maxSurfaceTextureSpread[zoom_ & 7]), 0x1f * 16, unsigned(SurfaceCoverMapSlot()[0][0x1f * 16]), r.left, r.top, r.right, r.bottom, statics.textureRandomizationGridSize.size(), int(TextureGridCellCountX()[0]));
         std::size_t nonzeroMap = 0;
@@ -2207,6 +2202,18 @@ void cSTETerrain::DecideSurfaceCover(const TerrainRect& r) {
         return static_cast<std::uint16_t>((family % count) * 0x1000u + textureId);
     };
 
+    // Port: a texture's curve is evaluated once per squared distance in cells (a whole number), not once per vertex pair.
+    std::unordered_map<std::uint32_t, std::vector<float>> weightTables;
+    auto weightsFor = [&](std::uint32_t textureId, const TerrainSurfaceCoverInfo& cover) -> const std::vector<float>& {
+        std::vector<float>& weights = weightTables[textureId];
+        if (weights.empty()) {
+            const std::int32_t radius = std::min(static_cast<std::int32_t>(cover.maxSpread[zoom]), static_cast<std::int32_t>(std::max(vertsX_, vertsZ_)));   // no pair is farther apart
+            for (std::int32_t squared = 0; squared <= 2 * radius * radius; ++squared)
+                weights.push_back(EvaluateCurve(cover.curves[zoom], std::sqrt(static_cast<float>(squared)) * 16.0f) * cover.weight);
+        }
+        return weights;
+    };
+
     for (std::int32_t z = rowStart; z <= rowEnd; ++z) {
         for (std::int32_t x = colStart; x <= colEnd; ++x) {
             const auto index = static_cast<std::uint32_t>(z) * vertsX_ + static_cast<std::uint32_t>(x);
@@ -2238,7 +2245,7 @@ void cSTETerrain::DecideSurfaceCover(const TerrainRect& r) {
                         textureId = SurfaceCoverMapSlot()[0 <= terrainType && terrainType < 4 ? terrainType : 0][column];
                 } else {
                     textureId = beachTexture;
-                    if (std::getenv("SC4_BEACHDEBUG")) {
+                    if (beachDebug) {
                         static int beachCount = 0;
                         ++beachCount;
                         if ((beachCount & (beachCount - 1)) == 0)
@@ -2256,7 +2263,7 @@ void cSTETerrain::DecideSurfaceCover(const TerrainRect& r) {
             const std::uint16_t textureKey = textureKeyFor(textureId, index);
 
             auto info = SurfaceCoverTexturesSlot().find(textureId);
-            if (std::getenv("SC4_DEBUG")) {
+            if (debug) {
                 static int zero = 0, missing = 0, ok = 0, shown = 0;
                 if (textureId == 0) ++zero; else if (info == SurfaceCoverTexturesSlot().end()) ++missing; else ++ok;
                 if ((++shown & 4095) == 0) std::fprintf(stderr, "DecideSurfaceCover: ids zero %d missing-info %d ok %d (last temperature %d moisture %d id %u)\n", zero, missing, ok, int(temperature), int(moisture), unsigned(textureId));
@@ -2271,6 +2278,7 @@ void cSTETerrain::DecideSurfaceCover(const TerrainRect& r) {
                                 std::min(area.right, r.right), std::min(area.bottom, r.bottom)};
             if (clipped.right < clipped.left || clipped.bottom < clipped.top) continue;
 
+            const std::vector<float>& weights = weightsFor(textureId, cover);
             const float maxInput = cover.curveMaxInput[zoom];
             const float maxDistanceSquared = maxInput * maxInput * 0.00390625f;   // / 256
             const std::int32_t dx = clipped.left - x;
@@ -2295,8 +2303,7 @@ void cSTETerrain::DecideSurfaceCover(const TerrainRect& r) {
                                                    0.0f < water))
                                                : nearOk;
                     if (kindOk && shallowOk) {
-                        const float distance = rowDistance <= 0.0f ? 0.0f : std::sqrt(rowDistance);
-                        float weight = EvaluateCurve(cover.curves[zoom], distance * 16.0f) * cover.weight;
+                        const float weight = weights[static_cast<std::size_t>(rowDistance)];
                         if (0.0f < weight) AddLandTypeAtVertex(target, textureKey, weight);
                     }
                     rowDistance += stepX;
@@ -2538,10 +2545,12 @@ void cSTETerrain::SetAltitudeAtVertex(std::int32_t x, std::int32_t z, float alti
 }
 
 void cSTETerrain::ClearVertexPropertyFlags(std::uint16_t mask) {
+    if (mask & (kVertexFlipInternal | kVertexFlipExternal)) splitRevision_ = NextRevision();
     for (std::uint32_t i = 0; i < totalVerts_; ++i) vertices_[i].flags &= static_cast<std::uint16_t>(~mask);
 }
 
 void cSTETerrain::ClearVertexPropertyFlags(const TerrainRect& r, std::uint16_t mask) {
+    if (mask & (kVertexFlipInternal | kVertexFlipExternal)) splitRevision_ = NextRevision();
     for (std::int32_t z = r.top; z <= r.bottom; ++z) {
         std::size_t i = static_cast<std::size_t>(z) * vertsX_ + static_cast<std::size_t>(r.left);
         for (std::int32_t x = r.left; x <= r.right; ++x, ++i)
@@ -4172,6 +4181,13 @@ bool cSTETerrain::CreateFromGrayScaleImage(const cRZString& path) {
     return CreateFromGrayScaleImage(image);
 }
 
+// The height of a new city's flat ground.
+static float NewCityHeight() {
+    float base = 0.0f;
+    return TerrainHost()->NewCityBaseAltitude(base) ? base * cSTETerrain::Statics().imageImportScaleFactor   // i386 0x004e9690
+                                                    : cSTETerrain::Statics().defaultTerrainHeight;
+}
+
 bool cSTETerrain::Create() {
     // 0x100735cfc: the first-boot terrain. The new-city specification either carries an obliterated
     // segment (loaded as-is), a height image (imported), a name (loaded from file) or nothing (a flat city
@@ -4189,7 +4205,7 @@ bool cSTETerrain::Create() {
         }
         ResetWaterToSeaLevel(gridRect_);
     } else if (const auto parts = host->NewCityCombinedTerrainSegments(); !parts.empty() && LoadCombined(parts)) {
-        // port (phase 14): a 512x512 tile's first city: the four large tiles' terrain as it was, no erosion (as an obliterated
+        // port (phase 14): a combined tile's first city: the four tiles' terrain as it was, no erosion (as an obliterated
         // city's template)
         EnsureMinAllowedHeight();
         ResetWaterToSeaLevel(gridRect_);
@@ -4200,9 +4216,7 @@ bool cSTETerrain::Create() {
         bool fromImage = false;
         if (name.Strlen() == 0) {
             if (!image) {
-                float height = Statics().defaultTerrainHeight;
-                float base = 0.0f;
-                if (host->NewCityBaseAltitude(base)) height = base * Statics().imageImportScaleFactor;   // i386 0x004e9690
+                const float height = NewCityHeight();
                 for (Vertex& vertex : vertices_) vertex.altitude = height;
                 AltitudesChanged();
                 minHeight_ = height;                          // +0x90 / +0x94
@@ -4697,28 +4711,34 @@ void cSTETerrain::SaveObliterated(cIGZPersistDBSegment* segment) {
 
 void cSTETerrain::LoadObliterated(cIGZPersistDBSegment* segment) { Load(segment); }
 
+bool cSTETerrain::ReadPart(cIGZPersistDBSegment* part, std::uint32_t cellsX, std::uint32_t cellsZ, std::vector<float>& altitudes, std::int32_t& type) {
+    {
+        AutoLoad in(part, kTypeMisc, kGroupTerrain, kInstanceMisc);
+        std::uint32_t partX = 0, partZ = 0;
+        if (!in.IsOpen() || !in.Stream().GetFieldUint32(partX) || !in.Stream().GetFieldUint32(partZ) || !in.Stream().GetFieldSint32(type)) return false;
+        if (in.Version() < 2 && type > 0) type = 0;
+        if (partX != cellsX + 1 || partZ != cellsZ + 1) return false;
+    }
+    AutoLoad in(part, kTypeAltitudes, kGroupTerrain, kInstanceAltitudes);
+    if (!in.IsOpen() || in.Version() != 2) return false;
+    altitudes.resize(std::size_t(cellsX + 1) * (cellsZ + 1));
+    return std::all_of(altitudes.begin(), altitudes.end(), [&](float& altitude) { return in.Stream().GetFieldFloat32(altitude); });
+}
+
 bool cSTETerrain::LoadCombined(const std::vector<cIGZPersistDBSegment*>& parts) {
     if (parts.size() != 4 || vertsX_ < 3 || vertsZ_ < 3 || (vertsX_ - 1) % 2 != 0 || (vertsZ_ - 1) % 2 != 0) return false;
     const std::uint32_t halfX = (vertsX_ - 1) / 2, halfZ = (vertsZ_ - 1) / 2;
-    std::vector<float> altitudes(totalVerts_, 0.0f);
+    std::vector<float> altitudes(totalVerts_, 0.0f), part;
     std::int32_t type = 0;
+    bool typed = false;   // the first save's terrain type
     for (std::size_t p = 0; p < parts.size(); ++p) {
-        std::uint32_t partX = 0, partZ = 0;
-        {
-            AutoLoad in(parts[p], kTypeMisc, kGroupTerrain, kInstanceMisc);
-            if (!in.IsOpen()) return false;
-            in.Stream().GetFieldUint32(partX);
-            in.Stream().GetFieldUint32(partZ);
-            std::int32_t partType = 0;
-            in.Stream().GetFieldSint32(partType);
-            if (p == 0) type = in.Version() < 2 && partType > 0 ? 0 : partType;
-        }
-        if (partX != halfX + 1 || partZ != halfZ + 1) return false;
-        AutoLoad in(parts[p], kTypeAltitudes, kGroupTerrain, kInstanceAltitudes);
-        if (!in.IsOpen() || in.Version() != 2) return false;
+        std::int32_t partType = 0;
+        if (!parts[p]) part.assign(std::size_t(halfX + 1) * (halfZ + 1), NewCityHeight());
+        else if (!ReadPart(parts[p], halfX, halfZ, part, partType)) return false;
+        else if (!typed) type = partType, typed = true;
         const std::uint32_t left = (p & 1) ? halfX : 0, top = (p & 2) ? halfZ : 0;
-        for (std::uint32_t z = 0; z < partZ; ++z)
-            for (std::uint32_t x = 0; x < partX; ++x) in.Stream().GetFieldFloat32(altitudes[(top + z) * vertsX_ + left + x]);
+        for (std::uint32_t z = 0; z <= halfZ; ++z)
+            std::copy_n(part.begin() + std::ptrdiff_t(z) * (halfX + 1), halfX + 1, altitudes.begin() + std::ptrdiff_t(top + z) * vertsX_ + left);
     }
     if (vertices_.size() != totalVerts_) vertices_.assign(totalVerts_, Vertex{});
     for (std::uint32_t i = 0; i < totalVerts_; ++i) vertices_[i].altitude = altitudes[i];

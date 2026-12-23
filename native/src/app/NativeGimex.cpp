@@ -1,7 +1,8 @@
 // The image codecs behind cGZGimexReader / cGZGimexWriter. The original links EA's Gimex library; that library is
 // third-party code outside the specs (gimex.md: "FreeCity4 uses its own decoders and encoders for the formats it
-// needs"), so the port answers the IGimexLibrary calls with libpng for PNG, the system's libjpeg(-turbo) for JPEG and a
-// small reader / writer for BMP.
+// needs"), so the port answers the IGimexLibrary calls with libpng for PNG, the system's libjpeg(-turbo) for JPEG, a
+// small reader / writer for BMP and small readers for TGA and GIF (the original's table also has TGA_* and GIF_* modules,
+// 0x1007e1a72 / 0x1007f7954 in _gfunctions 0x100b11ad0; a player's Background2D / Background3D picture may be either).
 //
 // Pixels cross the seam as Gimex frames, rows top down, the row pitch given by the caller: 32-bit little-endian A8R8G8B8
 // dwords (bytes B, G, R, A), or, for an 8-bit picture (a gray or palette PNG, a gray JPEG, an 8-bit BMP), one palette index a pixel with
@@ -33,12 +34,18 @@
 namespace native {
 namespace {
 
-enum Module : int { kNone = 0, kPng = kGimexModulePng, kBmp = kGimexModuleBmp, kJpg = kGimexModuleJpg };
+enum Module : int { kNone = 0, kPng = kGimexModulePng, kBmp = kGimexModuleBmp, kJpg = kGimexModuleJpg, kTga = kGimexModuleTga, kGif = kGimexModuleGif };
+
+// Every decoder checks a picture's sides against one limit before it allocates (files are plug-ins: untrusted). 8192 a side
+// keeps the factory's 32-bit int byte count (bits / 8 * height * width, GimexFactory.cpp LoadWithReader) at most 2^28;
+// a file is at most 5 bytes a pixel of that (a raw-packet 32-bit RLE TGA's worst case).
+constexpr std::size_t kMaxSide = 8192;
+bool SideOk(std::size_t width, std::size_t height) { return width && height && width <= kMaxSide && height <= kMaxSide; }
 
 bool ReadAll(cIGZFile* file, std::vector<std::uint8_t>& out) {
     if (!file || !file->IsOpen()) return false;
     const std::uint32_t length = file->Length();
-    if (length == 0xffffffffu || length == 0) return false;
+    if (length == 0xffffffffu || length == 0 || length > kMaxSide * kMaxSide * 5) return false;
     out.resize(length);
     file->SeekToBegin();
     return file->Read(out.data(), length);
@@ -63,6 +70,10 @@ bool DecodePng(const std::vector<std::uint8_t>& data, Stream& s) {
     std::memset(&image, 0, sizeof image);
     image.version = PNG_IMAGE_VERSION;
     if (!png_image_begin_read_from_memory(&image, data.data(), data.size())) return false;
+    if (!SideOk(image.width, image.height)) {
+        png_image_free(&image);
+        return false;
+    }
     s.width = static_cast<int>(image.width);
     s.height = static_cast<int>(image.height);
     const png_uint_32 source = image.format;
@@ -113,20 +124,21 @@ bool DecodeBmp(const std::vector<std::uint8_t>& data, Stream& s) {
     std::int32_t height = static_cast<std::int32_t>(Le32(&data[22]));
     const std::uint16_t bits = Le16(&data[28]);
     const std::uint32_t compression = Le32(&data[30]);
-    if (width <= 0 || height == 0 || (compression != 0 && compression != 3) || (bits != 8 && bits != 24 && bits != 32)) return false;
+    if (width <= 0 || height == 0 || !SideOk(static_cast<std::size_t>(width), static_cast<std::size_t>(height < 0 ? -static_cast<std::int64_t>(height) : height)) || (compression != 0 && compression != 3) || (bits != 8 && bits != 24 && bits != 32)) return false;
     const bool topDown = height < 0;
     if (topDown) height = -height;
     const std::size_t pitch = (static_cast<std::size_t>(width) * bits / 8 + 3) & ~std::size_t{3};
     if (offset + pitch * static_cast<std::size_t>(height) > data.size()) return false;
-    const std::uint8_t* palette = data.data() + 14 + headerSize;
     std::uint32_t colors = Le32(&data[46]);
     if (bits == 8 && colors == 0) colors = 256;
-    if (bits == 8 && 14 + headerSize + colors * 4 > data.size()) return false;
+    // the palette's place and the entries read, in 64 bits and checked before any pointer is formed (a plug-in's header)
+    const std::uint64_t paletteAt = 14 + std::uint64_t{headerSize}, entries = std::min<std::uint32_t>(colors, 256);
+    if (bits == 8 && paletteAt + entries * 4 > data.size()) return false;
     s.width = width;
     s.height = height;
     if (bits == 8) {   // an indexed frame with the file's palette
         s.bits = 8;
-        for (std::uint32_t i = 0; i < colors && i < 256; ++i) std::memcpy(&s.palette[i * 4], palette + i * 4, 3);
+        for (std::uint64_t i = 0; i < entries; ++i) std::memcpy(&s.palette[i * 4], data.data() + paletteAt + i * 4, 3);
         s.bgra.assign(static_cast<std::size_t>(width) * height, 0);
         for (int y = 0; y < height; ++y) {
             const std::uint8_t* row = data.data() + offset + pitch * static_cast<std::size_t>(topDown ? y : height - 1 - y);
@@ -148,6 +160,144 @@ bool DecodeBmp(const std::vector<std::uint8_t>& data, Stream& s) {
                 out[3] = 0xff;   // BI_RGB 32-bit: the fourth byte is unused
             }
         }
+    }
+    return true;
+}
+
+// TGA (read only): true color 24 / 32 bit (types 2, 10) and gray 8 bit (3, 11), raw or RLE, either row order. Every size
+// comes from the file (a plug-in), so the pixel count is bounded by what the data can hold before anything is allocated.
+bool TgaHeaderOk(const std::uint8_t* h) {
+    const int type = h[2] & ~8;
+    return h[1] <= 1 && ((type == 2 && (h[16] == 24 || h[16] == 32)) || (type == 3 && h[16] == 8)) && SideOk(Le16(h + 12), Le16(h + 14));
+}
+bool DecodeTga(const std::vector<std::uint8_t>& data, Stream& s) {
+    if (data.size() < 18 || !TgaHeaderOk(data.data())) return false;
+    const std::size_t bpp = data[16] / 8, width = Le16(&data[12]), height = Le16(&data[14]), count = width * height;
+    const std::size_t start = 18 + data[0] + (data[1] ? Le16(&data[5]) * ((data[7] + 7u) / 8) : 0);
+    if (start > data.size()) return false;
+    const std::uint8_t* in = data.data() + start;
+    const std::size_t avail = data.size() - start;
+    std::vector<std::uint8_t> pixels;
+    if (!(data[2] & 8)) {
+        if (count * bpp > avail) return false;
+        pixels.assign(in, in + count * bpp);
+    } else {
+        if (count > avail / (1 + bpp) * 128) return false;   // a packet is at least 1 + bpp bytes and gives at most 128 pixels
+        pixels.reserve(count * bpp);
+        std::size_t at = 0;
+        while (pixels.size() < count * bpp) {
+            if (at >= avail) return false;
+            const std::uint8_t packet = in[at++];
+            const std::size_t n = (packet & 0x7f) + 1u;
+            if (n > count - pixels.size() / bpp) return false;   // a packet past the picture's end
+            const std::size_t need = packet & 0x80 ? bpp : n * bpp;
+            if (avail - at < need) return false;
+            for (std::size_t k = 0; k < n; ++k) pixels.insert(pixels.end(), in + at + (packet & 0x80 ? 0 : k * bpp), in + at + (packet & 0x80 ? 0 : k * bpp) + bpp);
+            at += need;
+        }
+    }
+    s.width = static_cast<int>(width);
+    s.height = static_cast<int>(height);
+    s.bits = bpp == 1 ? 8 : 32;
+    if (bpp == 1)
+        for (int i = 0; i < 256; ++i) std::memset(&s.palette[i * 4], i, 3);
+    const bool topDown = data[17] & 0x20, rightToLeft = data[17] & 0x10, alpha = bpp == 4 && (data[17] & 0xf);
+    s.bgra.resize(count * (bpp == 1 ? 1 : 4));
+    for (std::size_t y = 0; y < height; ++y) {
+        const std::uint8_t* row = pixels.data() + (topDown ? y : height - 1 - y) * width * bpp;
+        std::uint8_t* out = s.bgra.data() + y * width * (bpp == 1 ? 1 : 4);
+        for (std::size_t x = 0; x < width; ++x, out += bpp == 1 ? 1 : 4) {
+            const std::uint8_t* pixel = row + (rightToLeft ? width - 1 - x : x) * bpp;
+            std::memcpy(out, pixel, bpp == 1 ? 1 : 3);
+            if (bpp != 1) out[3] = alpha ? pixel[3] : 0xff;
+        }
+    }
+    return true;
+}
+
+// GIF (read only): the first image as an indexed frame, done as the original's GIFgetinfo / GIF_info (0x1007f7b1b /
+// 0x1007f8265): the frame is the logical screen, filled with the transparent index (graphic control extension) or else the
+// background index, with the image drawn at its offset (clipped to the screen); the palette's fourth byte is 0 for the
+// transparent index and 0xff for the rest. Interlaced rows are put back in order; truncated data and bad codes fail.
+bool DecodeGif(const std::vector<std::uint8_t>& data, Stream& s) {
+    if (data.size() < 13 || (std::memcmp(data.data(), "GIF87a", 6) && std::memcmp(data.data(), "GIF89a", 6))) return false;
+    std::size_t at = 13;
+    auto table = [&](std::uint8_t flags) {   // a color table follows when bit 7 is set: 2^(n+1) RGB entries
+        if (!(flags & 0x80)) return true;   // a local table replaces the global one (the original keeps the global: not copied)
+        const std::size_t n = std::size_t{2} << (flags & 7);
+        if (data.size() - at < n * 3) return false;
+        for (std::size_t i = 0; i < n; ++i) s.palette[i * 4] = data[at + i * 3 + 2], s.palette[i * 4 + 1] = data[at + i * 3 + 1], s.palette[i * 4 + 2] = data[at + i * 3];
+        at += n * 3;
+        return true;
+    };
+    auto blocks = [&](std::vector<std::uint8_t>* out) {   // data sub-blocks up to the empty one
+        for (;;) {
+            if (at >= data.size()) return false;
+            const std::size_t n = data[at++];
+            if (n == 0) return true;
+            if (data.size() - at < n) return false;
+            if (out) out->insert(out->end(), data.begin() + at, data.begin() + at + n);
+            at += n;
+        }
+    };
+    const std::size_t screenWidth = Le16(&data[6]), screenHeight = Le16(&data[8]);
+    int transparent = -1;
+    if (!SideOk(screenWidth, screenHeight) || !table(data[10])) return false;
+    while (at < data.size() && data[at] == 0x21) {   // extensions before the image
+        if (data.size() - at >= 7 && data[at + 1] == 0xf9 && data[at + 2] >= 4 && (data[at + 3] & 1)) transparent = data[at + 6];
+        at += 2;
+        if (!blocks(nullptr)) return false;
+    }
+    if (data.size() - at < 11 || data[at] != 0x2c) return false;
+    const std::size_t left = Le16(&data[at + 1]), top = Le16(&data[at + 3]), width = Le16(&data[at + 5]), height = Le16(&data[at + 7]);
+    const std::size_t count = width * height;
+    const std::uint8_t flags = data[at + 9];
+    at += 10;
+    if (!table(flags) || at >= data.size()) return false;
+    const int minimum = data[at++];
+    std::vector<std::uint8_t> lzw;
+    if (minimum < 2 || minimum > 8 || !blocks(&lzw) || !SideOk(width, height) || count > lzw.size() * 8 / (minimum + 1) * 4096) return false;
+    std::vector<std::uint8_t> indices(count);
+    std::vector<std::uint16_t> prefix(4096);
+    std::vector<std::uint8_t> suffix(4096), stack(4097);
+    const int clear = 1 << minimum;
+    int size = minimum + 1, next = clear + 2, old = -1, first = 0, bits = 0;
+    std::uint32_t buffer = 0;
+    std::size_t in = 0, out = 0;
+    while (out < count) {
+        while (bits < size) {
+            if (in >= lzw.size()) return false;
+            buffer |= static_cast<std::uint32_t>(lzw[in++]) << bits;
+            bits += 8;
+        }
+        const int code = static_cast<int>(buffer & ((1u << size) - 1));
+        buffer >>= size;
+        bits -= size;
+        if (code == clear) { size = minimum + 1; next = clear + 2; old = -1; continue; }
+        if (code == clear + 1 || (old < 0 && code > clear) || code > next) return false;
+        if (old < 0) { indices[out++] = static_cast<std::uint8_t>(first = old = code); continue; }
+        int sp = 0, c = code;
+        if (code == next) stack[sp++] = static_cast<std::uint8_t>(first), c = old;
+        while (c > clear) stack[sp++] = suffix[c], c = prefix[c];
+        stack[sp++] = static_cast<std::uint8_t>(first = c);
+        if (next < 4096) {
+            prefix[next] = static_cast<std::uint16_t>(old), suffix[next] = static_cast<std::uint8_t>(first);
+            if (++next == 1 << size && size < 12) ++size;
+        }
+        while (sp && out < count) indices[out++] = stack[--sp];
+        old = code;
+    }
+    s.width = static_cast<int>(screenWidth);
+    s.height = static_cast<int>(screenHeight);
+    s.bits = 8;
+    for (int i = 0; i < 256; ++i) s.palette[i * 4 + 3] = i == transparent ? 0 : 0xff;
+    s.bgra.assign(screenWidth * screenHeight, static_cast<std::uint8_t>(transparent >= 0 ? transparent : data[11]));
+    const std::size_t columns = left < screenWidth ? std::min(width, screenWidth - left) : 0;
+    std::size_t row = 0;
+    for (const auto [begin, step] : {std::pair<std::size_t, std::size_t>{0, 8}, {4, 8}, {2, 4}, {1, 2}}) {   // interlace passes
+        for (std::size_t y = flags & 0x40 ? begin : row; y < height; y += flags & 0x40 ? step : 1, ++row)
+            if (top + y < screenHeight && columns) std::memcpy(&s.bgra[(top + y) * screenWidth + left], &indices[row * width], columns);
+        if (!(flags & 0x40)) break;
     }
     return true;
 }
@@ -181,7 +331,8 @@ bool DecodeJpeg(const std::vector<std::uint8_t>& data, Stream& s) {
         jpeg_destroy_decompress(&info);
         return false;
     }
-    if (info.jpeg_color_space != JCS_GRAYSCALE && info.jpeg_color_space != JCS_YCbCr && info.jpeg_color_space != JCS_RGB) {
+    if (!SideOk(info.image_width, info.image_height) ||
+        (info.jpeg_color_space != JCS_GRAYSCALE && info.jpeg_color_space != JCS_YCbCr && info.jpeg_color_space != JCS_RGB)) {
         jpeg_destroy_decompress(&info);   // CMYK / YCCK: not a picture the game writes
         return false;
     }
@@ -313,7 +464,7 @@ public:
         std::string e = extension ? extension : "";
         if (!e.empty() && e[0] == '.') e.erase(0, 1);
         std::transform(e.begin(), e.end(), e.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        const int module = e == "png" ? kPng : e == "bmp" ? kBmp : e == "jpg" || e == "jpeg" ? kJpg : kNone;
+        const int module = e == "png" ? kPng : e == "bmp" ? kBmp : e == "jpg" || e == "jpeg" ? kJpg : e == "tga" ? kTga : e == "gif" ? kGif : kNone;
         if (module != kNone) current_ = module;
         return module;
     }
@@ -322,7 +473,7 @@ public:
     int Is(cIGZFile* file) override {
         if (!file || !file->IsOpen()) return 0;
         const int position = file->Position();
-        std::uint8_t head[8] = {};
+        std::uint8_t head[18] = {};
         file->SeekToBegin();
         const bool read = file->Read(head, sizeof head);
         file->SeekToPosition(position < 0 ? 0u : static_cast<std::uint32_t>(position));
@@ -330,6 +481,8 @@ public:
         if (current_ == kPng && png_sig_cmp(head, 0, 8) == 0) return 100;
         if (current_ == kBmp && head[0] == 'B' && head[1] == 'M') return 100;
         if (current_ == kJpg && head[0] == 0xff && head[1] == 0xd8 && head[2] == 0xff) return 100;
+        if (current_ == kGif && std::memcmp(head, "GIF8", 4) == 0) return 100;
+        if (current_ == kTga && TgaHeaderOk(head)) return 50;   // no signature: a plausible header only
         return 0;
     }
     std::uint32_t Open(void** stream, cIGZFile* file) override {
@@ -338,7 +491,8 @@ public:
         if (!ReadAll(file, data)) return 0;
         auto s = std::make_unique<Stream>();
         s->module = current_;
-        const bool ok = current_ == kPng ? DecodePng(data, *s) : current_ == kBmp ? DecodeBmp(data, *s) : current_ == kJpg ? DecodeJpeg(data, *s) : false;
+        const bool ok = current_ == kPng ? DecodePng(data, *s) : current_ == kBmp ? DecodeBmp(data, *s) : current_ == kJpg ? DecodeJpeg(data, *s)
+                      : current_ == kTga ? DecodeTga(data, *s) : current_ == kGif ? DecodeGif(data, *s) : false;
         if (!ok) return 0;
         *stream = s.release();
         return 1;

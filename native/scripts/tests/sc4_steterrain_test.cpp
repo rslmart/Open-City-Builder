@@ -620,6 +620,8 @@ public:
     cRZString NewCityName() override { return cRZString(newCityName.c_str()); }
     ITerrainHeightImage* NewCityHeightImage() override { return newCityImage; }
     cIGZPersistDBSegment* NewCityObliteratedTerrainSegment() override { return newCityObliteratedSegment; }
+    std::vector<cIGZPersistDBSegment*> NewCityCombinedTerrainSegments() override { return newCityCombined; }
+    std::vector<cIGZPersistDBSegment*> newCityCombined;
     bool NewCityBaseAltitude(float& out) override {
         if (!hasRegion) return false;
         out = static_cast<float>(region.GetBaseTerrainHeight());   // the terrain applies kImageImportScaleFactor
@@ -788,7 +790,21 @@ void TestReadWhilePreparingAborts(const char* name, const std::function<void()>&
     CHECK(n > 0 && std::strstr(buf, (std::string(name) + " reached while a picture is prepared").c_str()) != nullptr);
 }
 
+int g_environmentLookups = 0;
 }  // namespace
+
+// The terrain's look-ups of its debug switches, counted (this definition is the one the linked sources call).
+#ifndef __THROW
+#define __THROW
+#endif
+extern char** environ;
+extern "C" char* getenv(const char* name) __THROW {
+    ++g_environmentLookups;
+    const std::size_t length = std::strlen(name);
+    for (char** entry = environ; entry && *entry; ++entry)
+        if (std::strncmp(*entry, name, length) == 0 && (*entry)[length] == '=') return *entry + length + 1;
+    return nullptr;
+}
 
 int main() {
     // ---- the surface cover table (Windows 0x0074d5a0): a temperature row takes 16 moisture columns ------------------------
@@ -2343,6 +2359,29 @@ int main() {
         surface.DecideSurfaceCover(TerrainRect{3, 3, 3, 3});
         CHECK(!hasKey(surface.Vertices()[static_cast<std::size_t>(surface.GetVertIndex(3, 3))], 0x14));
         CHECK(hasKey(surface.Vertices()[static_cast<std::size_t>(surface.GetVertIndex(3, 3))], 17));
+
+        // One source spreads by its curve at each distance; the debug switches are looked up per pass, not per vertex.
+        cover.curves[0] = {{0.0f, 1.0f}, {32.0f, 0.0f}};
+        cover.curveMaxInput[0] = 32.0f;
+        cover.maxSpread[0] = 2;
+        cSTETerrain::SurfaceCoverTextures()[17] = cover;
+        for (cSTETerrain::Vertex& vertex : surface.Vertices()) vertex = {};
+        for (cSTETerrain::Vertex& vertex : surface.Vertices()) vertex.altitude = 300.0f;   // temperature row 0: no texture
+        surface.Vertices()[static_cast<std::size_t>(surface.GetVertIndex(2, 2))].altitude = 40.0f;
+        for (float& depth : surface.WaterDepth()) depth = 0.0f;
+        g_environmentLookups = 0;
+        surface.DecideSurfaceCover(TerrainRect{0, 0, 4, 4});
+        CHECK(g_environmentLookups == 2);
+        auto weightAt = [&](int x, int z) {
+            const cSTETerrain::Vertex& vertex = surface.Vertices()[static_cast<std::size_t>(surface.GetVertIndex(x, z))];
+            std::uint16_t weight = 0;
+            std::memcpy(&weight, &vertex.surface[8], sizeof weight);
+            return hasKey(vertex, 17) ? int(weight) : 0;
+        };
+        CHECK(weightAt(2, 2) == 256 && weightAt(3, 2) == 128 && weightAt(2, 1) == 128);
+        CHECK(weightAt(1, 1) == 75 && weightAt(3, 3) == 75);       // 1 - sqrt(2) / 2
+        CHECK(weightAt(4, 2) == 0 && weightAt(4, 3) == 0);         // the curve ends at two cells
+        cSTETerrain::SurfaceCoverTextures().erase(17);
     }
     {
         // ---- port, built-in mod "simthread": a cliff outside the padded rectangle, across a tile's border, gets its texture anew, and
@@ -3082,6 +3121,43 @@ int main() {
             CHECK(created.CreateDone());
             host.newCityObliteratedSegment = nullptr;
             Close(segment);
+        }
+        // port: a tile combined from four; the south-west one never had a save, so it is flat ground at a new city's height, and
+        // each shared line comes from the later part
+        {
+            std::vector<cIGZPersistDBSegment*> parts;
+            for (int p = 0; p < 4; ++p) {
+                cSTETerrain part;
+                part.Init(4, 4, createTuning);
+                for (std::size_t i = 0; i < part.Vertices().size(); ++i) part.Vertices()[i].altitude = 300.0f + 100.0f * float(p) + float(i);
+                parts.push_back(p == 2 ? nullptr : Open((dir / ("part" + std::to_string(p))).string(), true));
+                if (parts.back()) CHECK(part.Save(parts.back()));
+            }
+            cSTETerrain created, flat;
+            flat.Init(8, 8, createTuning);
+            CHECK(flat.Create());
+            const float ground = flat.Vertices()[0].altitude;
+            created.Init(8, 8, createTuning);
+            host.newCityCombined = parts;
+            CHECK(created.Create());
+            host.newCityCombined.clear();
+            bool same = true;
+            for (int z = 0; z <= 8; ++z)
+                for (int x = 0; x <= 8; ++x) {
+                    const int p = (x >= 4 ? 1 : 0) + (z >= 4 ? 2 : 0);
+                    const float want = p == 2 ? ground : 300.0f + 100.0f * float(p) + float((z % 4 + (z == 8 ? 4 : 0)) * 5 + x % 4 + (x == 8 ? 4 : 0));
+                    same = same && Near(created.Vertices()[static_cast<std::size_t>(created.GetVertIndex(x, z))].altitude, want);
+                }
+            CHECK(same);
+            // a save that is there without this terrain is no part
+            std::vector<float> altitudes;
+            std::int32_t type = 0;
+            cGZDBSegmentPackedFile* empty = Open((dir / "nopart").string(), true);
+            CHECK(cSTETerrain::ReadPart(parts[0], 4, 4, altitudes, type) && !cSTETerrain::ReadPart(parts[0], 8, 8, altitudes, type));
+            CHECK(!created.LoadCombined({parts[0], parts[1], empty, parts[3]}));
+            Close(empty);
+            for (cIGZPersistDBSegment* part : parts)
+                if (part) Close(static_cast<cGZDBSegmentPackedFile*>(part));
         }
         host.hasRegion = false;
     }

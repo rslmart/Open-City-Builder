@@ -11,7 +11,11 @@
 #include <system_error>
 #include <vector>
 
+#if defined(_WIN32)
+#include "ocb_windows.h"
+#endif
 #include "gz/Buffer.h"
+#include "rz/cRZFile.h"
 #include "rz/cRZString.h"
 #include "sc4/Region.h"
 #include "sc4/SLBuffer.h"
@@ -23,11 +27,35 @@ namespace fs = std::filesystem;
 
 constexpr const char* kPartsFile = "parts.txt";
 
-fs::path CombinedDir(const std::string& regionDir, int x, int z) {
-    return fs::path(regionDir) / "Combined Tiles" / (std::to_string(x) + "_" + std::to_string(z));
+constexpr const char* kPendingFile = "pending";   // there while a Combine or Split of the tile is under way
+
+// The folder of the tile of `side` region cells; a 1024x1024 tile's own name keeps it apart from its north-west 512x512 tile's.
+fs::path CombinedDir(const std::string& regionDir, int x, int z, int side) {
+    return fs::path(regionDir) / "Combined Tiles" / (std::to_string(x) + "_" + std::to_string(z) + (side == 8 ? "" : "_" + std::to_string(side)));
 }
 
 bool Debug() { return std::getenv("SC4_DEBUG") != nullptr; }
+
+// A file renamed; on Windows the new name is on the disk when this returns, elsewhere after the folder's FlushToDisk.
+bool Rename(const fs::path& from, const fs::path& to) {
+#if defined(_WIN32)
+    return MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+    std::error_code error;
+    fs::rename(from, to, error);
+    return !error;
+#endif
+}
+
+// A new file, on the disk; what has its name goes first (a leftover, or a link in a downloaded region: never written through).
+bool WriteNew(const fs::path& path, const std::string& bytes) {
+    std::error_code error;
+    if (!fs::remove(path, error) && error) return false;
+    std::ofstream stream(path, std::ios::binary | std::ios::trunc);
+    stream << bytes;
+    stream.close();   // a full disk may show only here
+    return stream && cRZFile::FlushToDisk(path);
+}
 
 struct Square {
     int x, z, side;
@@ -94,12 +122,7 @@ bool PaintConfigBitmap(const std::string& regionDir, const std::function<std::ve
     }
     const std::string temp = path + ".new";
     std::error_code error;
-    if (!fs::remove(temp, error) && error) return false;   // a leftover, or a link in a downloaded region: never written through
-    std::ofstream stream(temp, std::ios::binary | std::ios::trunc);
-    stream.write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
-    stream.close();   // a full disk may show only here
-    if (stream) fs::rename(temp, path, error);
-    if (stream && !error) return true;
+    if (WriteNew(temp, std::string(file.begin(), file.end())) && Rename(temp, path)) return true;
     fs::remove(temp, error);
     return false;
 }
@@ -107,27 +130,86 @@ bool PaintConfigBitmap(const std::string& regionDir, const std::function<std::ve
 // A name in `directory` that no file has yet: `name`, then "stem (2).ext", "stem (3).ext" ...
 fs::path FreeName(const fs::path& directory, const fs::path& name) {
     fs::path candidate = directory / name;
-    for (int n = 2; fs::exists(candidate); ++n)
-        candidate = directory / (name.stem().string() + " (" + std::to_string(n) + ")" + name.extension().string());
+    std::error_code error;
+    for (int n = 2; fs::exists(fs::symlink_status(candidate, error)); ++n) {
+        candidate = directory / name.stem();
+        candidate += " (" + std::to_string(n) + ")";
+        candidate += name.extension();
+    }
     return candidate;
 }
 
-// The tile's folder may come with a downloaded region: one that is a link to another place is not read, emptied or removed.
-bool LinkedElsewhere(const fs::path& dir) {
+// What is at `path` itself: Link is also, on Windows, a junction (the reparse points that stand for another place; OneDrive marks
+// ordinary files as reparse points too) and anything else that is no file or folder; Unknown what cannot be told just now.
+enum class Kind { None, File, Folder, Link, Unknown };
+Kind KindOf(const fs::path& path) {
     std::error_code error;
-    return fs::is_symlink(fs::symlink_status(dir, error)) || fs::is_symlink(fs::symlink_status(dir.parent_path(), error));
+    const fs::file_type type = fs::symlink_status(path, error).type();
+    if (type == fs::file_type::not_found) return Kind::None;
+    if (type == fs::file_type::none || type == fs::file_type::unknown) return Kind::Unknown;
+#if defined(_WIN32)
+    WIN32_FIND_DATAW found;
+    const HANDLE search = FindFirstFileW(path.c_str(), &found);
+    if (search == INVALID_HANDLE_VALUE) return Kind::Unknown;
+    FindClose(search);
+    if ((found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && IsReparseTagNameSurrogate(found.dwReserved0)) return Kind::Link;
+#endif
+    return type == fs::file_type::regular ? Kind::File : type == fs::file_type::directory ? Kind::Folder : Kind::Link;
+}
+bool IsLink(const fs::path& path) { return KindOf(path) >= Kind::Link; }   // (or what cannot be told)
+bool IsFile(const fs::path& path) { return KindOf(path) == Kind::File; }
+
+// A city save itself, not a link to one: what Combine moves and a tile's folder gives back.
+bool IsSave(const fs::path& path) { return path.extension() == ".sc4" && IsFile(path); }
+
+// The tile's folder may come with a downloaded region: one that is a link to another place is not read, emptied or removed.
+bool LinkedElsewhere(const fs::path& dir) { return IsLink(dir) || IsLink(dir.parent_path()); }
+
+// Every save in the tile's folder back into the region directory, whatever its list says. The list, then the marker, then the
+// folder go only when no save is left, so an interrupted or failed run can be done again.
+void MovePartsBack(const std::string& regionDir, const fs::path& dir) {
+    std::error_code error;
+    std::vector<fs::path> saves;
+    bool allBack = true;
+    for (fs::directory_iterator it(dir, error), end; !error && it != end; it.increment(error)) {
+        const Kind kind = it->path().extension() == ".sc4" ? KindOf(it->path()) : Kind::None;
+        if (kind == Kind::File) saves.push_back(it->path());
+        if (kind == Kind::Unknown) allBack = false;   // perhaps a save: the marker stays
+    }
+    if (error) return;
+    for (const fs::path& save : saves) {
+        const auto shown = save.u8string();   // (string() can throw on Windows)
+        if (!Rename(save, FreeName(regionDir, save.filename()))) {
+            allBack = false;
+            std::fprintf(stderr, "huge tiles: could not move %s back\n", reinterpret_cast<const char*>(shown.c_str()));
+        } else if (std::getenv("SC4_HUGETILESTOP")) {   // dev: a crash in the middle, one save back, for the recovery test
+            std::fprintf(stderr, "huge tiles: stopped after %s\n", reinterpret_cast<const char*>(shown.c_str()));
+            std::_Exit(86);
+        }
+    }
+    if (!allBack || !cRZFile::FlushToDisk(regionDir) || !cRZFile::FlushToDisk(dir)) return;
+    fs::remove(dir / kPartsFile, error);
+    if (!error) fs::remove(dir / kPendingFile, error);
+    fs::remove(dir, error);                 // only when empty, as
+    fs::remove(dir.parent_path(), error);   // the Combined Tiles folder: another tile may be combined
 }
 
 }  // namespace
 
-bool ReadHugeTileParts(const std::string& regionDir, int x, int z, HugeTileParts& out) {
-    const fs::path dir = CombinedDir(regionDir, x, z);
-    if (LinkedElsewhere(dir)) return false;
-    std::ifstream stream(dir / kPartsFile);
-    if (!stream) return false;
-    out = HugeTileParts{};
-    bool any = false;
+bool ReadHugeTileParts(const std::string& regionDir, int x, int z, int side, HugeTileParts& out) {
+    const fs::path dir = CombinedDir(regionDir, x, z, side);
     std::error_code error;
+    const bool linked = LinkedElsewhere(dir);
+    if (!linked && !fs::exists(dir, error) && !error) return false;
+    out = HugeTileParts{};
+    std::string text(0x4000, '\0');   // (four file names: a longer list is not Combine's, and cut off)
+    std::ifstream file;
+    if (!linked && IsFile(dir / kPartsFile)) file.open(dir / kPartsFile, std::ios::binary);
+    file.read(text.data(), std::streamsize(text.size()));
+    text.resize(std::size_t(file.gcount()));
+    std::istringstream stream(text);
+    std::array<bool, 4> known{};
+    bool any = false;
     std::string line;
     while (std::getline(stream, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();   // a list written on Windows
@@ -135,81 +217,100 @@ bool ReadHugeTileParts(const std::string& regionDir, int x, int z, HugeTileParts
         int index = -1;
         std::string name;
         if (!(fields >> index) || index < 0 || index > 3) continue;
-        std::getline(fields >> std::ws, name);
-        if (name.empty() || name == "-") continue;
-        const fs::path save = dir / name;
-        // files of this folder only: the list may come with a downloaded region, and Split moves what it names
-        if (save.filename() != fs::path(name) || !fs::is_regular_file(fs::symlink_status(save, error))) continue;
-        out.saves[static_cast<std::size_t>(index)] = save.string();
-        any = true;
+        fields.get();   // the one space: a name may begin with another
+        std::getline(fields, name);
+        std::string& save = out.saves[static_cast<std::size_t>(index)];
+        try {   // files of this folder only: the list may come with a downloaded region
+            if (fs::path(name).filename() == fs::path(name) && IsSave(dir / name)) save = (dir / name).string();
+        } catch (const std::exception&) {   // Windows: a name with no wide form
+        }
+        any = any || !save.empty();
+        if (!save.empty() || name == "-") known[static_cast<std::size_t>(index)] = true;
     }
-    return any;
+    out.damaged = !(known[0] && known[1] && known[2] && known[3]);
+    return any || out.damaged;
 }
 
-bool CombineHugeTile(const std::string& regionDir, int x, int z, const HugeTileParts& parts) {
-    const fs::path dir = CombinedDir(regionDir, x, z);
+bool CombineHugeTile(const std::string& regionDir, int x, int z, int side, const HugeTileParts& parts) {
+    const fs::path dir = CombinedDir(regionDir, x, z, side);
     std::error_code error;
-    if (fs::exists(dir)) {
+    // (an empty folder is a Combine that stopped before it moved anything)
+    if (LinkedElsewhere(dir) || (fs::exists(dir, error) && !fs::is_empty(dir, error)) || error) {
         if (Debug()) std::fprintf(stderr, "huge tiles: %s already exists\n", dir.string().c_str());
         return false;
     }
     fs::create_directories(dir, error);
     if (error) return false;
-    std::ofstream list(dir / kPartsFile, std::ios::trunc);
-    std::vector<std::pair<fs::path, fs::path>> moved;
-    auto undo = [&] {
-        for (auto it = moved.rbegin(); it != moved.rend(); ++it) fs::rename(it->second, it->first, error);
-        list.close();
-        fs::remove(dir / kPartsFile, error);
-        fs::remove(dir, error);   // only when empty: a save that could not move back stays with it
-    };
-    for (std::size_t i = 0; i < parts.saves.size(); ++i) {
-        const std::string& save = parts.saves[i];
-        if (save.empty() || !fs::exists(save)) {
-            list << i << " -\n";
-            continue;
-        }
-        const fs::path from(save), to = dir / from.filename();
-        fs::rename(from, to, error);
-        if (error) {
-            undo();
-            return false;
-        }
-        moved.emplace_back(from, to);
-        list << i << ' ' << from.filename().string() << '\n';
+    std::string list;
+    for (std::size_t i = 0; i < parts.saves.size(); ++i)
+        list += std::to_string(i) + ' ' + (parts.saves[i].empty() ? "-" : fs::path(parts.saves[i]).filename().string()) + '\n';
+    bool ok = WriteNew(dir / kPendingFile, "") && WriteNew(dir / kPartsFile, list) && cRZFile::FlushToDisk(dir) &&
+              cRZFile::FlushToDisk(dir.parent_path()) && cRZFile::FlushToDisk(regionDir);
+    for (const std::string& save : parts.saves) {
+        if (!ok || save.empty()) continue;
+        const fs::path to = dir / fs::path(save).filename();
+        ok = IsSave(save) && !fs::exists(fs::symlink_status(to, error)) && Rename(save, to);
     }
-    list.close();
-    if (!list || !PaintConfigBitmap(regionDir, [&](int, int) { return std::vector<Square>{{x, z, 8, 0xff, 0xff, 0x00}}; })) {
-        undo();
+    const Square square = side == 8 ? Square{x, z, 8, 0xff, 0xff, 0x00} : Square{x, z, 16, 0xff, 0x00, 0xff};
+    ok = ok && cRZFile::FlushToDisk(dir) && cRZFile::FlushToDisk(regionDir);
+    if (!ok || !PaintConfigBitmap(regionDir, [&](int, int) { return std::vector<Square>{square}; })) {
+        MovePartsBack(regionDir, dir);
         return false;
     }
-    if (Debug()) std::fprintf(stderr, "huge tiles: combined %d,%d (%zu saves)\n", x, z, moved.size());
+    if (cRZFile::FlushToDisk(regionDir)) fs::remove(dir / kPendingFile, error);   // (one that stays is settled when the region opens)
+    if (Debug()) std::fprintf(stderr, "huge tiles: combined %d,%d side %d\n", x, z, side);
     return true;
 }
 
-bool SplitHugeTile(const std::string& regionDir, int x, int z, const std::string& citySave) {
-    std::vector<Square> squares;
-    for (int i = 0; i < 4; ++i) squares.push_back({x + (i & 1) * 4, z + (i >> 1) * 4, 4, 0x00, 0x00, 0xff});
-    if (!PaintConfigBitmap(regionDir, [&](int, int) { return squares; })) return false;
-    const fs::path dir = CombinedDir(regionDir, x, z);
+bool SplitHugeTile(const std::string& regionDir, int x, int z, int side, const std::string& citySave) {
+    const fs::path dir = CombinedDir(regionDir, x, z, side);
     std::error_code error;
+    if (LinkedElsewhere(dir)) return false;   // its saves could not be moved back
+    const bool kept = fs::exists(dir, error);
+    if (error || (kept && (!WriteNew(dir / kPendingFile, "") || !cRZFile::FlushToDisk(dir)))) return false;
+    const int half = side / 2;
+    const std::uint8_t yellow = half == 8 ? 0xff : 0x00;   // four 512x512 tiles, else four large ones (blue)
+    std::vector<Square> squares;
+    for (int i = 0; i < 4; ++i)
+        squares.push_back({x + (i & 1) * half, z + (i >> 1) * half, half, yellow, yellow, std::uint8_t(~yellow)});
+    if (!PaintConfigBitmap(regionDir, [&](int, int) { return squares; })) {
+        if (kept) fs::remove(dir / kPendingFile, error);
+        return false;
+    }
+    if (!cRZFile::FlushToDisk(regionDir)) return true;   // painted, perhaps not on the disk: nothing is deleted, the region's opening ends it
     if (!citySave.empty() && !fs::remove(citySave, error)) std::fprintf(stderr, "huge tiles: could not delete %s\n", citySave.c_str());
-    if (LinkedElsewhere(dir)) return true;
-    HugeTileParts parts;
-    bool allBack = true;
-    if (ReadHugeTileParts(regionDir, x, z, parts))
-        for (const std::string& save : parts.saves) {
-            if (save.empty()) continue;
-            fs::rename(save, FreeName(regionDir, fs::path(save).filename()), error);
-            if (!error) continue;
-            allBack = false;
-            std::fprintf(stderr, "huge tiles: could not move %s back\n", save.c_str());
-        }
-    if (allBack) fs::remove(dir / kPartsFile, error);
-    fs::remove(dir, error);   // only when empty: a save that could not move back stays with it and its list
-    fs::remove(dir.parent_path(), error);   // the Combined Tiles folder too, when no other tile is combined
-    if (Debug()) std::fprintf(stderr, "huge tiles: split %d,%d\n", x, z);
+    if (kept) MovePartsBack(regionDir, dir);
+    if (Debug()) std::fprintf(stderr, "huge tiles: split %d,%d side %d\n", x, z, side);
     return true;
+}
+
+void SettleHugeTiles(const std::string& regionDir, const std::vector<cISC4Region::cLocation>& locations) {
+    const fs::path all = fs::path(regionDir) / "Combined Tiles";
+    std::error_code error;
+    if (locations.empty() || LinkedElsewhere(all / kPendingFile)) return;   // (no tile at all: not a bitmap to act on)
+    std::vector<fs::path> dirs;
+    for (fs::directory_iterator it(all, error), end; !error && it != end; it.increment(error)) dirs.push_back(it->path());
+    for (const fs::path& dir : dirs) {
+        if (LinkedElsewhere(dir) || !IsFile(dir / kPendingFile)) continue;
+        std::basic_istringstream<fs::path::value_type> name(dir.filename().native());
+        fs::path::value_type separator{};
+        int x = -1, z = -1, side = 8;
+        name >> x >> separator >> z;
+        if (name >> separator) name >> side;
+        if ((side != 8 && side != 16) || CombinedDir(regionDir, x, z, side).filename() != dir.filename()) continue;
+        // the tile there: Combine had finished, or Split had not begun. Within another tile as big or bigger (config.bmp
+        // changed by hand): its saves would fit no square, so they stay.
+        bool there = false, inside = false;
+        for (const cISC4Region::cLocation& tile : locations) {
+            const int size = 1 << tile.size;
+            there = there || (tile.x == x && tile.z == z && size == side);
+            inside = inside || (size >= side && x >= tile.x && x < tile.x + size && z >= tile.z && z < tile.z + size);
+        }
+        if (!cRZFile::FlushToDisk(regionDir)) continue;   // config.bmp as read may not be on the disk yet
+        if (there) fs::remove(dir / kPendingFile, error);
+        else if (!inside) MovePartsBack(regionDir, dir);
+        if (Debug()) std::fprintf(stderr, "huge tiles: settled %d,%d side %d%s\n", x, z, side, there ? ", nothing to move" : inside ? ", left alone" : "");
+    }
 }
 
 // A new region of 512 tiles: 32 x 32 cells (the most the region view's terrain map holds, 0x20 a side), 4 x 4 tiles of 512, so

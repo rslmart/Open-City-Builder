@@ -100,11 +100,11 @@ int main() {
         CHECK(wide && rest.size() == 262144u - 1000);
         sc4::SetCellsForSaveVersion(0x41);
     }
-    {   // T3: a wide modular walk (a 512 city's weather) is written as before, and read under 0x44 is not rebuilt
+    {   // T3: a wide modular walk (a 512 city's weather) keeps the record's layout, and read under 0x44 is not rebuilt
         RandomIterator ri; ri.SetRect(0, 0, 511, 511); ri.Reset(true);
         int a0 = 0, b0 = 0, a = 0, b = 0;
         for (int i = 0; i < 3; ++i) { a0 = a; b0 = b; ri.Next(a, b); }
-        const int count = 0x1fd8c, current = b * 512 + a, stride = ((current - (b0 * 512 + a0)) % count + count) % count;
+        const int count = 512 * 512, current = b * 512 + a, stride = ((current - (b0 * 512 + a0)) % count + count) % count;
         PortMemoryOStream want;
         want.SetSint8(1); want.SetSint8(1); want.SetUint8(1);
         for (std::int32_t v : {0, 0, 511, 511, count, 0, 3, current, stride}) want.SetSint32(v);
@@ -116,6 +116,17 @@ int main() {
         RandomIterator back; is >> back;
         PortMemoryOStream again; again << back;
         CHECK(!is.GetError() && back.IsModular() && again.bytes() == want.bytes());
+        // a pass saved with the original's clamped count: it ends at that count, the next one covers the city
+        PortMemoryOStream old;
+        old.SetSint8(1); old.SetSint8(1); old.SetUint8(1);
+        for (std::int32_t v : {0, 0, 511, 511, 0x1fd8c, 0, 0x1fd8c - 2, 100, 65024}) old.SetSint32(v);
+        PortMemoryIStream oldIn(old.bytes().data(), old.bytes().size());
+        RandomIterator clamped; oldIn >> clamped;
+        std::set<int> rest, pass; bool wide = false;
+        drain(clamped, rest, wide);
+        clamped.Reset(true);
+        drain(clamped, pass, wide);
+        CHECK(!oldIn.GetError() && rest.size() == 2 && pass.size() == 262144u);
         sc4::SetCellsForSaveVersion(0x41);
     }
     {   // response curve

@@ -116,7 +116,7 @@ void cSC4CameraControl::AdoptLoadedState(const cSC4CameraControl& saved) {
 }
 
 void cSC4CameraControl::SendCurrentZoomRotationMessage() {
-    const ZoomRotation previous = prev_;
+    const CameraZoomRotation previous = prev_;
     prev_ = sent_;
     SendPostViewChangeMessage(kCameraUpdateZoomRotation);
     prev_ = previous;
@@ -453,17 +453,20 @@ void cSC4CameraControl::GetBaseTargetPositionForRotation(float* out, int rotatio
     }
 }
 
+void ICameraControlHost::Send(cIGZMessage2Standard* message) {
+    if (cIGZMessageServer2* server = MessageServer()) server->MessageSend(message);
+}
+
 void cSC4CameraControl::SendPreViewChangeMessage(std::uint32_t kind) {
     if (kind != kCameraUpdateZoomRotation) return;
     ICameraControlHost* host = CameraControlHost();
     if (!host) return;
-    cIGZMessageServer2* server = host->MessageServer();
     cIGZMessage2Standard* message = host->CreateMessage();
     if (!message) return;
     message->SetType(kMsgCameraViewAboutToChange);                           // vslot 0x28
     message->SetVoid1(&prev_);                                           // vslot 0x60: +0x108
     message->SetVoid2(&sent_);                                           // vslot 0x88: +0x118
-    if (server) server->MessageSend(message);                                // server vslot 0x18
+    host->Send(message);                                // server vslot 0x18
     message->Release();
 }
 
@@ -612,14 +615,13 @@ void cSC4CameraControl::SendPostViewChangeMessage(std::uint32_t kind) {
     if (!(kind < 5 && kind != kCameraUpdateCitySize)) return;
     ICameraControlHost* host = CameraControlHost();
     if (!host) return;
-    cIGZMessageServer2* server = host->MessageServer();
     cIGZMessage2Standard* message = host->CreateMessage();
     if (!message) return;
     const bool zoomOrTarget = (kind | 1) == 3;
     if (zoomOrTarget) {
         message->SetType(kMsgCameraChangedBy);
         message->SetVoid1(this);
-        if (server) server->MessageSend(message);
+        host->Send(message);
     }
     if (kind == kCameraUpdateGeneral) message->SetType(kMsgCameraViewChanged);
     else if (kind == kCameraUpdateZoomRotation) message->SetType(kMsgCameraZoomRotationChanged);
@@ -627,10 +629,10 @@ void cSC4CameraControl::SendPostViewChangeMessage(std::uint32_t kind) {
     else if (kind == kCameraUpdateTarget) message->SetType(kMsgCameraTargetChanged);
     message->SetVoid1(&prev_);
     message->SetVoid2(&sent_);
-    if (server) server->MessageSend(message);
+    host->Send(message);
     if (zoomOrTarget) {
         message->SetType(kind == kCameraUpdateZoomRotation ? kMsgCameraZoomRotationDone : kMsgCameraTargetDone);
-        if (server) server->MessageSend(message);
+        host->Send(message);
     }
     message->Release();
 }

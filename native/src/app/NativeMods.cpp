@@ -447,7 +447,8 @@ std::string ScriptLine(std::uint32_t group, std::uint32_t script, std::uint32_t 
 
 // The region signposts with the 512x512 Cities mod on (phase 14): the root one button row taller and, under the sign, the Play
 // Options dialog's Credits button line as the Combine / Split button (sc4::kSignpostHugeTileButtonId), hidden; the region screen
-// shows it with its caption when the selected tile can be combined or split. With the mod off the signposts stay as shipped.
+// shows it with its caption when the selected tile can be combined or split. With the 1024x1024 Cities mod on, a second row holds
+// that size's Combine button (sc4::kSignpostGiantTileButtonId). With the mods off the signposts stay as shipped.
 constexpr std::uint32_t kSignpostEmptyScript = 0x0a8cd184, kSignpostCityScript = 0xca539340;
 constexpr std::uint32_t kToolbarScript = 0xc973b411;   // the city toolbar (sc4::kPanelWindowInstance)
 constexpr int kHugeTileRow = 30;
@@ -465,14 +466,17 @@ bool PatchSignpostScript(std::uint32_t group, std::string& text) {
     const std::string& rootLine = lines[std::size_t(root)];
     const auto areaAt = rootLine.find(" area=(");
     if (areaAt == std::string::npos || std::sscanf(rootLine.c_str() + areaAt, " area=(%d,%d,%d,%d)", &l, &t, &r, &b) != 4) return false;
-    lines[std::size_t(root)] = SetKey(rootLine, "area", Area(l, t, r, b + kHugeTileRow));
+    const int rows = BuiltinModOn("giantcities") ? 2 : 1;
+    lines[std::size_t(root)] = SetKey(rootLine, "area", Area(l, t, r, b + rows * kHugeTileRow));
     const int width = r - l, height = b - t;
-    button = SetKey(button, "id", Hex(sc4::kSignpostHugeTileButtonId));
     button = SetKey(button, "caption", "\"Combine\"");
     button = DropKey(button, "captionres");
-    button = SetKey(button, "area", Area(12, height + 2, width - 12, height + kHugeTileRow - 2));
     button = SetKey(button, "winflag_visible", "no");
-    lines.insert(lines.begin() + close, button);
+    const std::uint32_t ids[] = {sc4::kSignpostHugeTileButtonId, sc4::kSignpostGiantTileButtonId};
+    for (int row = 0; row < rows; ++row) {
+        button = SetKey(SetKey(button, "id", Hex(ids[row])), "area", Area(12, height + row * kHugeTileRow + 2, width - 12, height + (row + 1) * kHugeTileRow - 2));
+        lines.insert(lines.begin() + close + row, button);
+    }
     text = Join(lines);
     return true;
 }

@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <array>
 #include <cstring>
 #include <list>
 #include <map>
@@ -1136,7 +1137,7 @@ void BuildFullCity(cSC4RegionalCity& city, FakeHost& host, FakeCity& fakeCity) {
     host.stringRecordMayorName = "Serial Mayor";
     host.currentCity = &fakeCity;
     city.UpdateCityCache(&fakeCity);
-    city.SetCitySize(2, 4);
+    city.SetCitySize(4, 4);
     city.SetPosition(6, 7, false);
     city.SetBirthDate(0x55667788);
     city.SetBudget(999.5);
@@ -1201,7 +1202,7 @@ void testSerializationRoundTrip() {
     };
     CHECK(readSint32(2) == 6);         // +0x20 x
     CHECK(readSint32(6) == 7);         // +0x24 z
-    CHECK(readSint32(10) == 2);        // +0x28 width
+    CHECK(readSint32(10) == 4);        // +0x28 width
     CHECK(readSint32(14) == 4);        // +0x2c height
     CHECK(readSint32(18) == 1234);     // +0x30 population
     CHECK(readSint32(22) == 2100);     // +0x34 commercial jobs
@@ -1228,7 +1229,7 @@ void testSerializationRoundTrip() {
     CHECK(x == 6 && z == 7);
     int width = 0, height = 0;
     loaded.GetCitySize(width, height);
-    CHECK(width == 2 && height == 4);
+    CHECK(width == 4 && height == 4);
     CHECK(loaded.GetPopulation() == 1234);
     CHECK(loaded.GetWorkforcePercentage() == 0.6f);
     CHECK(loaded.GetMayorRating() == 8);
@@ -1273,6 +1274,13 @@ void testSerializationRoundTrip() {
     PortMemoryIStream empty(nullptr, 0);
     cSC4RegionalCity failed(&host);
     CHECK(!failed.Read(empty));
+    // port: a tile that is not a square of 1, 2, 4, 8 or 16 is refused
+    for (const auto& size : {std::array<int, 2>{4, 2}, {3, 3}, {32, 32}, {-4, -4}}) {
+        std::vector<unsigned char> odd = bytes;
+        std::memcpy(odd.data() + 10, size.data(), 8);
+        PortMemoryIStream stream(odd.data(), odd.size());
+        CHECK(!cSC4RegionalCity(&host).Read(stream));
+    }
 }
 
 // Splits a version-13 record into the layout of an older version: `< 11` has no workforce float (version 10

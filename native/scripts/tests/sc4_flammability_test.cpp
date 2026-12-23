@@ -2,6 +2,7 @@
 #include <unistd.h>
 #include <string>
 
+#include "platform/CrtRand.h"
 #include "rz/cRZString.h"
 #include "sc4/DBSegment.h"
 #include "sc4/RandomIterator.h"
@@ -17,10 +18,11 @@ namespace {
 
 class FakeCity : public ISimGridCity {
 public:
-    std::int32_t CitySizeXInCells() const override { return 16; }
-    std::int32_t CitySizeZInCells() const override { return 16; }
+    std::int32_t CitySizeXInCells() const override { return side; }
+    std::int32_t CitySizeZInCells() const override { return side; }
     float CellSizeXMeters() const override { return 16.0f; }
     float CellSizeZMeters() const override { return 16.0f; }
+    int side = 16;
 };
 
 class FakeOccupant : public ISimOccupant {
@@ -39,9 +41,9 @@ public:
 
 class FakeHost : public IFlammabilityHost, public ISerializableFactory {
 public:
-    int CitySizeXInCells() override { return 16; }
-    int CitySizeZInCells() override { return 16; }
-    bool RandomDisastersBlocked() override { return blocked; }
+    int CitySizeXInCells() override { return side; }
+    int CitySizeZInCells() override { return side; }
+    bool RandomDisastersBlocked() override { ++rolls; return blocked; }
     std::uint32_t GrowthScale() override { return scale; }
     bool PickRandomLotCell(int&, int&) override { return false; }
     void StartFire(int x, int z, bool lot, int intensity) override { fires.push_back({x, z, lot, intensity}); }
@@ -89,6 +91,8 @@ public:
     int messages = 0;
     bool registered = false;
     bool blocked = false;
+    int side = 16;
+    int rolls = 0;             // random-fire rolls: each asks RandomDisastersBlocked first
     std::uint32_t scale = 1;   // the hugegrowth mod's k
 };
 
@@ -115,6 +119,24 @@ int main() {
         int a, b, n = 0;
         while (walk.Next(a, b)) { CHECK(!seen[a][b]); seen[a][b] = true; ++n; }
         CHECK(n == 256 && walk.IsDone());
+        // a 256 city's walk is the original's sequence (FNV-1a over its positions); a 512 and a 1024 city's visit every cell once
+        for (const int side : {256, 512, 1024}) {
+            platform::CrtSrand(1);
+            RandomIterator city;
+            city.SetRect(0, 0, side - 1, side - 1);
+            city.Reset(true);
+            std::vector<bool> visited(static_cast<std::size_t>(side * side));
+            std::uint64_t hash = 1469598103934665603ull;
+            bool once = true;
+            for (n = 0; city.Next(a, b); ++n) {
+                hash = (hash ^ static_cast<std::uint64_t>(a * 4096 + b)) * 1099511628211ull;
+                once = once && a >= 0 && a < side && b >= 0 && b < side && !visited[static_cast<std::size_t>(b * side + a)];
+                visited[static_cast<std::size_t>(b * side + a)] = true;
+            }
+            CHECK(once && n == side * side);
+            if (side == 256) CHECK(hash == 0x9d9458f40d7be983ull);
+            CHECK(platform::CrtRand() == 18467);   // the second draw of seed 1: Reset takes one
+        }
         RandomIterator list;
         list.SetModular(false);
         list.SetRect(2, 3, 9, 12);
@@ -302,27 +324,54 @@ int main() {
     }
     unlink(rtPath.c_str());
 
-    // native (hugegrowth mod): one roll a pass at k = 1 (256 cells at 6 a day: days 43, 86), one every 10 days at k = 4, never
-    // when random disasters are blocked. Every roll starts a fire here once the first pass has found the hotspot.
-    for (const bool blocked : {false, true}) {
-        for (const std::uint32_t k : {1u, 4u}) {
-            host.scale = k;
-            host.blocked = blocked;
-            cSC4FlammabilitySimulator rolls(&host);
-            CHECK(rolls.Init());
-            rolls.OnMessage(kFlammabilityMsgOccupantAdded, &building);
-            host.fires.clear();
-            std::vector<int> days;
-            for (int day = 1; day <= 88; ++day) {
-                rolls.OnMessage(kMessageDailyTick, nullptr);
-                for (; days.size() < host.fires.size();) days.push_back(day);
-            }
-            CHECK(days == (blocked ? std::vector<int>{} : k == 1 ? std::vector<int>{43, 86} : std::vector<int>{50, 60, 70, 80}));
-            rolls.Shutdown();
+    // The random-fire rolls, counted at the gate each one asks first: the original's one at the end of a pass (256 cells at 6 a
+    // day: days 43, 86), and with the hugegrowth mod 16 in a 1024 city's pass of 40 days, 2 or 3 days apart. Day 1 also rolls:
+    // the walk of a simulator just made is empty.
+    auto rollDays = [&host](int side, std::uint32_t k, int lastDay) {
+        FakeCity big;
+        big.side = host.side = side;
+        SetSimGridCity(&big);
+        host.scale = k;
+        cSC4FlammabilitySimulator rolls(&host);
+        CHECK(rolls.Init());
+        std::vector<int> days;
+        for (int day = 1; day <= lastDay; ++day) {
+            host.rolls = 0;
+            rolls.OnMessage(kMessageDailyTick, nullptr);
+            days.insert(days.end(), static_cast<std::size_t>(host.rolls), day);
         }
+        rolls.Shutdown();
+        host.scale = 1;
+        host.side = 16;
+        return days;
+    };
+    CHECK((rollDays(16, 1, 88) == std::vector<int>{1, 43, 86}));
+    CHECK((rollDays(1024, 16, 42) == std::vector<int>{1, 3, 6, 8, 11, 13, 16, 18, 21, 23, 26, 28, 31, 33, 36, 38, 41}));
+    SetSimGridCity(&city);
+
+    {   // The merge: from seed 1 the walk meets (11, 1), then (7, 6), then (8, 5). The last is nearer than 8 to both hotspots, which
+        // lie in different merge squares, and joins the one made first, not the nearest. The curve then always starts a fire,
+        // unless random disasters are blocked.
+        cSC4FlammabilitySimulator merge(&host);
+        CHECK(merge.Init());
+        for (const SC4Rect cell : {SC4Rect{11, 1, 11, 1}, SC4Rect{7, 6, 7, 6}, SC4Rect{8, 5, 8, 5}}) {
+            FakeOccupant one(kOccupantTypeBuilding, cell, 100);
+            merge.OnMessage(kFlammabilityMsgOccupantAdded, &one);
+        }
+        platform::CrtSrand(1);
+        host.fires.clear();
+        for (int day = 1; day <= 43; ++day) merge.OnMessage(kMessageDailyTick, nullptr);
+        std::vector<int> spots;
+        for (const auto& h : merge.GetHotspots()) spots.insert(spots.end(), {h.x, h.z, h.weight});
+        CHECK((spots == std::vector<int>{9, 3, 2, 7, 6, 1}));
+        CHECK(host.fires.size() == 1);
+        host.blocked = true;
+        host.rolls = 0;
+        for (int day = 44; day <= 86; ++day) merge.OnMessage(kMessageDailyTick, nullptr);
+        CHECK(host.rolls == 1 && host.fires.size() == 1);
+        host.blocked = false;
+        merge.Shutdown();
     }
-    host.scale = 1;
-    host.blocked = false;
 
     CHECK(sim.Shutdown() && !host.registered);
     std::printf(failures ? "FAILED (%d)\n" : "PASS sc4_flammability\n", failures);

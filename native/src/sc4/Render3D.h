@@ -570,7 +570,9 @@ public:
     // ---- the per-frame draw pass (the 13 functions of RENDER3D-1) --------------------------------
     void DrawStaticView();                                          // @ 0x100764c54
     void DrawDynamicView();                                         // @ 0x100764240
-    void DrawMovingView();                                          // port: it and the view objects before and after it
+    bool DrawMovingView(bool settlesShake = false);                 // port: it and the view objects before and after it; true: the city is let go
+    bool DrawKept();                                                // port: the last picture again, without the city
+    void SettleShake();                                             // port: Draw's tail, the next picture's shake
     void DoSingleModelStaticDrawAddition(s3d::cIS3DModelInstance* model, const cRZRect& rect);   // @ 0x1007650d0
     void DoTranslatedViewUpdate(int dx, int dy);                    // @ 0x100763ac6
     void DoPartialViewUpdate(const cRZRect& rect, ViewUpdateReason reason);   // @ 0x100764a6c
@@ -583,7 +585,8 @@ public:
     void GetViewportRayContainerRect(int x, int y, SC4RectFloat& out);   // @ 0x1007679b4
     bool SaveBackingStore();                                        // @ 0x1007641b4
     bool SaveBackingStore(int x, int y, int width, int height);     // @ 0x100764aec
-    bool RestoreBackingStore();                                     // @ 0x10076605c
+    bool RestoreBackingStore() { return RestoreShaken(shakeX_, shakeY_); }   // @ 0x10076605c
+    bool RestoreShaken(int shakeX, int shakeY);
     bool RestoreBackingStore(int dstX, int dstY, int width, int height, int srcX, int srcY);   // @ 0x100769b1c
     void SetShakeOffsets();                                         // @ 0x1007663a8
     // SetShakeOffsets' work at the shake clock reading `now` (the tests drive it with fixed readings).
@@ -655,7 +658,9 @@ public:
         std::uint32_t lit = 0;                    // models whose light the drawing worked out, the manager not asked
         std::uint32_t differences = 0;            // SC4_SCENECHECK's, over all pictures
         double extractMs = 0, drawMs = 0;
-        std::size_t tapeBytes = 0;
+        std::size_t tapeBytes = 0, count = 0;     // count: all moving models
+        std::uint64_t resets = 0, skipped = 0;    // of the link to the drawing, so far
+        std::uint64_t again = 0;                  // pictures drawn again (DrawKept), so far
         bool open = false;                        // drawn with the city lock released
     } movingStats;
     float FixedViewToContainerY(int rotation) const { return fixedViewToContainerY_[rotation]; }   // port: for the tests
@@ -831,6 +836,8 @@ private:
     std::vector<std::vector<SC43DGridElement*>> dynamicElements_;   // by quadrant: at least those of the dynamic view, in its order
     std::vector<RecordedModel> recordedModels_[2];    // scratch
     bool freeDraw_ = false;
+    bool storeKept_ = false;   // the last picture can be drawn again: the backing store holds its static view ...
+    int keptShakeX_ = 0, keptShakeY_ = 0;   // ... shown with this shake
 
     // ---- port-only helpers (the original inlines these at every call site) -----------------------
     void DrawViewObjects(int list, int pass);

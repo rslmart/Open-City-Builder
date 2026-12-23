@@ -40,6 +40,10 @@
 #include "app/NativeCity.h"
 #include "app/NativeZoneDeveloperHost.h"
 #include "app/NativeModelMaker.h"
+#include "app/NativeGroundScene.h"
+#include "app/CameraMail.h"
+#include "app/CityInbox.h"
+#include "gz/cGZMessageServer2.h"
 #include "app/NativeZoneTool.h"
 #include "app/NativePlaceLot.h"
 #include "app/NativeAudio.h"
@@ -48,6 +52,7 @@
 #include "sc4/View3DWin.h"
 #include "sc4/cSC4City.h"
 #include "sc4/cSTETerrain.h"
+#include "sc4/TerrainWalks.h"
 #include "sc4/ISC4City.h"
 #include "sc4/OccupantManager.h"
 #include "sc4/SCPropertyHelp.h"
@@ -68,35 +73,6 @@
 namespace native {
 void InstallRender3DStub();   // NativeRender3DHost.cpp: the city's renderer host
 namespace {
-
-// Where the line through `origin` along `direction` meets the terrain (the heights come from the terrain's altitude).
-bool MarchTerrain(sc4::cSTETerrain* terrain, const cS3DVector3& origin, const cS3DVector3& direction, cS3DVector3& hit, float from = -6000.0f, float to = 6000.0f) {
-    if (!terrain) return false;
-    const float length = std::sqrt(direction.x * direction.x + direction.y * direction.y + direction.z * direction.z);
-    if (length <= 0.0f || direction.y >= 0.0f) return false;
-    const cS3DVector3 d{direction.x / length, direction.y / length, direction.z / length};
-    auto above = [&](float t) {
-        const float x = origin.x + d.x * t, y = origin.y + d.y * t, z = origin.z + d.z * t;
-        // outside the city there is no ground: the line is above it
-        if (x < 0.0f || z < 0.0f || x >= terrain->CellCountX() * 16.0f || z >= terrain->CellCountZ() * 16.0f) return 1.0f;
-        return y - terrain->GetAltitude(x, z);
-    };
-    // walk down the line from well above the terrain until it goes under, then halve the step. The camera asks from its own
-    // plane, thousands of metres up: the walk goes on until the line is below the lowest possible ground (altitude 0).
-    to = std::max(to, (origin.y + 16.0f) / -d.y);
-    float t = from, step = 8.0f;
-    if (above(t) <= 0.0f) return false;
-    while (above(t + step) > 0.0f) {
-        t += step;
-        if (t > to) return false;
-    }
-    for (int i = 0; i < 20; ++i) {
-        step *= 0.5f;
-        if (above(t + step) > 0.0f) t += step;
-    }
-    hit = cS3DVector3{origin.x + d.x * t, origin.y + d.y * t, origin.z + d.z * t};
-    return true;
-}
 
 void ForgetCityRender(sc4::cSC43DRender* render);   // below: the borrowed pointers to a renderer that is going away
 
@@ -145,7 +121,8 @@ public:
         driver_->ClearDepth(1.0);
         driver_->Clear(0x5000);
         // PARTIAL: the renderer's camera / city notifications (DoMessage) are not recovered; the view utilities follow the camera here.
-        if (SC4ViewUtilities* utilities = render_->GetViewUtilities()) utilities->UpdateCameraPosition(control_);
+        // A picture without the city (built-in mod "simthread") leaves them alone: the camera moves in turns only, and a tick reads them.
+        if (SC4ViewUtilities* utilities = platform::OwnsCityLock() ? render_->GetViewUtilities() : nullptr) utilities->UpdateCameraPosition(control_);
         if (std::getenv("SC4_DEBUG")) {
             static int printed = 0, lastRotation = -1, lastZoom = -1;
             if (printed++ < 2 || control_->Rotation() != lastRotation || control_->Zoom() != lastZoom) {
@@ -274,6 +251,15 @@ public:
         message->AddRef();
         return message;
     }
+    void Send(cIGZMessage2Standard* message) override {
+        if (!SL::spMS2) return;
+        if (PaintsWithoutCity()) {
+            MailCameraMessage(message, static_cast<cGZMessageServer2*>(SL::spMS2), {TerrainViewListener(), render});
+            return;
+        }
+        g_cityInbox.First();
+        SL::spMS2->MessageSend(message);
+    }
     bool HasViewUtilities() override { return render && render->GetViewUtilities(); }
     void UpdateViewUtilities(sc4::cSC4CameraControl* control) override { render->GetViewUtilities()->UpdateCameraPosition(control); }
     void GetCityCornerPosition(int corner, cS3DVector3& out) override {
@@ -282,7 +268,23 @@ public:
     // SL::TerrainView() vslot 0x18: where the line through `origin` along `direction` meets the terrain. The camera
     // keeps its target on the ground with it, so it rotates and zooms about the point the view is centred on.
     sc4::cSTETerrain* terrain = nullptr;
-    bool PickTerrain(const cS3DVector3& origin, const cS3DVector3& direction, cS3DVector3& hit) override { return MarchTerrain(terrain, origin, direction, hit); }
+    bool PickTerrain(const cS3DVector3& origin, const cS3DVector3& direction, cS3DVector3& hit) override {
+        const auto live = [&](cS3DVector3& at) {
+            return terrain && sc4::MarchDown(static_cast<int>(terrain->CellCountX()), static_cast<int>(terrain->CellCountZ()),
+                                             [&](float x, float z) { return terrain->GetAltitude(x, z); }, origin, direction, at);
+        };
+        const auto painted = PaintedGround();
+        if (!painted) return live(hit);
+        const bool found = sc4::MarchDown(painted->CellsX(), painted->CellsZ(), [&](float x, float z) { return sc4::AltitudeBetween(*painted, x, z); },
+                                          origin, direction, hit);
+        CheckPick(found, &hit.x, [&](float* at) {
+            cS3DVector3 other;
+            const bool answer = live(other);
+            std::copy(&other.x, &other.x + 3, at);
+            return answer;
+        });
+        return found;
+    }
 };
 
 }  // namespace

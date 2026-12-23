@@ -512,7 +512,7 @@ struct NativeTerrainHost final : ITerrainHost {
         cSC4App* app = BootApplication();
         return app ? app->ObliterationSegment() : nullptr;
     }
-    std::vector<cIGZPersistDBSegment*> NewCityCombinedTerrainSegments() override {   // port (phase 14): a combined 512x512 tile
+    std::vector<cIGZPersistDBSegment*> NewCityCombinedTerrainSegments() override {   // port (phase 14): a combined tile
         cSC4App* app = BootApplication();
         return app ? app->NewCityCombinedParts() : std::vector<cIGZPersistDBSegment*>{};
     }
