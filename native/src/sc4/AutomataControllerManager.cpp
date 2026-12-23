@@ -22,6 +22,10 @@ constexpr std::uint16_t kManagerStreamVersion = 1;
 constexpr std::uint32_t kClockIid = 0x681bd53a, kOccupantIid = 0x26bb767e;
 // kScrollGranularitySquared: camera movement (squared metres) that forces a view update, per zoom level
 constexpr float kScrollGranularitySquared[8] = {283875.8125f, 77506.5546875f, 24087.0390625f, 7744.0f, 2787.83984375f, 0.0f, 0.0f, 0.0f};
+struct ControllerWalk {   // the controllers' host looks the city up once for the walk
+    ControllerWalk() { AutomataControllerHost()->BeginWalk(); }
+    ~ControllerWalk() { AutomataControllerHost()->EndWalk(); }
+};
 const std::uint32_t kRegisteredMessages[] = {kCtrlMsgOccupantInserted, kCtrlMsgOccupantRemoved, kCtrlMsgPostCityInit, kCtrlMsgQueueReset,
                                              kCtrlMsgHourPassed, kCtrlMsgSourceDataChanged, kCtrlMsgCameraMoved, kCtrlMsgCameraChanged,
                                              kCtrlMsgEffectTriggers, kCtrlMsgScrollStart, kCtrlMsgScrollEnd, kCtrlMsgOccupantGroupAdded};
@@ -169,18 +173,24 @@ void cSC4AutomataControllerManager::SendControllerMessage(std::uint32_t type, cS
     message->Release();
 }
 
+// The original (0x1000f5e78) calls MoveController and HandleViewChanged, which each work out the controller's box; the port works it
+// out once for both. The controllers, their order and what is written stay the same.
 void cSC4AutomataControllerManager::UpdateControllers() {
+    const ControllerWalk walk;
     for (auto& node : controllers_) {
         for (cSC4AutomataController* controller : node.second.controllers) {
             if (controller->CheckFlag(kCtrlFlagActive)) {
-                grid_.MoveController(controller);
-                controller->HandleViewChanged();
+                float lo[3], hi[3];
+                controller->GetGroundBox(lo, hi);
+                grid_.MoveController(controller, lo, hi);
+                controller->UpdateInView(lo, hi);
             }
         }
     }
 }
 
 void cSC4AutomataControllerManager::HandleViewChanged() {
+    const ControllerWalk walk;
     for (auto& node : controllers_) {
         for (cSC4AutomataController* controller : node.second.controllers) controller->HandleViewChanged();
     }

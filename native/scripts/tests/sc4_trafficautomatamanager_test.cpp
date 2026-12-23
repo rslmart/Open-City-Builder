@@ -537,11 +537,15 @@ struct FakeTrafficSimulator final : ITrafficSimulatorApi {
     bool mirrored = false;
     unsigned lastCellX = 0, lastCellZ = 0, lastNetworkType = 0;
     int calls = 0;
+    bool perCell = false;   // the table changes from cell to cell
+    float capacity = 0.0f;
+    float GetCapacity(int, int, int) override { return capacity; }
     std::uint32_t AddRef() override { return static_cast<std::uint32_t>(++refs); }
     std::uint32_t Release() override { return static_cast<std::uint32_t>(--refs); }
     const std::uint16_t* GetEdgeCountTable(ITrafficNetworkMapOccupant*, unsigned cellX, unsigned cellZ,
                                            unsigned networkType, bool mirror) override {
         ++calls;
+        if (perCell) table[(cellX + 3 * cellZ) % 16] = static_cast<std::uint16_t>(40 * (cellX % 4) + (mirror ? 9 : 5) * networkType);
         lastCellX = cellX;
         lastCellZ = cellZ;
         lastNetworkType = networkType;
@@ -557,11 +561,15 @@ struct FakeTrafficNetwork final : ITrafficNetworkManagerApi {
     bool responseFound = true;
     int responseCalls = 0;
     std::map<std::pair<std::uint32_t, std::uint32_t>, float> pathDensity;
-    std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, std::uint16_t> edgeCounts;
     std::uint32_t randomKey = 0, randomKeyType = 0;
     bool anyPath = false;   // every key has a path starting at pathStart
     int lanes = 0;
-    int LaneCount(ITrafficNetworkMapOccupant*, std::uint32_t, std::uint8_t, std::uint8_t) override { return lanes; }
+    std::uint32_t spawns = 0, spawnDigest = 0;   // every attempt to spawn asks for its edge's lanes: how many, and which in what order
+    int LaneCount(ITrafficNetworkMapOccupant*, std::uint32_t type, std::uint8_t entry, std::uint8_t exit) override {
+        ++spawns;
+        spawnDigest = spawnDigest * 16777619u + (type << 8 | static_cast<std::uint32_t>(entry) << 4 | exit);
+        return lanes;
+    }
     cS3DVector3 pathStart{0, 0, 0};
     bool RandomPathKey(ITrafficNetworkMapOccupant*, std::uint32_t type, cRZRandomSuper*, std::uint32_t& key) override {
         randomKeyType = type;
@@ -599,10 +607,6 @@ struct FakeTrafficNetwork final : ITrafficNetworkManagerApi {
     }
     float& OccupantPathDensity(ITrafficNetworkMapOccupant*, std::uint32_t layer, std::uint32_t pathType) override {
         return pathDensity[{layer, pathType}];
-    }
-    std::uint16_t& OccupantPathEdgeCount(ITrafficNetworkMapOccupant*, std::uint32_t layer, std::uint32_t pathType,
-                                         std::uint8_t entry, std::uint8_t exit) override {
-        return edgeCounts[{(layer << 8) | pathType, static_cast<std::uint32_t>(entry), static_cast<std::uint32_t>(exit)}];
     }
 };
 
@@ -1382,7 +1386,6 @@ int main() {
         tickOccupant.city.rect = SC4CellRect{0, 0, 1, 1};
         tickTile.occupant = &tickOccupant;
         host.trafficNetwork.tiles[{0, 0}] = &tickTile;
-        host.trafficNetwork.edgeCounts[{static_cast<std::uint32_t>((5u << 8) | 3u), 0, 0}] = 1;
         tuning.f21aac = 0xffffffffu;
         manager->DoAnimationTick(0, 16.0f);
         manager->DoAnimationTick(0, 16.0f);
@@ -1434,6 +1437,49 @@ int main() {
             CHECK(inOrder);
             network.nsPerCell = 0;
             g_ticksNS = savedTicks;
+
+            // The passes over a street with traffic, the clock an hour on after each: the attempts to spawn, their order and the
+            // random numbers drawn. The numbers were taken before the passes left out what nobody reads.
+            const AutomataTuningGlobals savedTuning = tuning;
+            FakeTrafficOccupant streets[64];
+            TrafficTileInfo streetTiles[64];
+            network.tiles.clear();
+            for (int i = 0; i < 64; ++i) {
+                streets[i].networkFlags = 0xffffffffu;
+                streets[i].pathConnection = i % 3 != 0;
+                streets[i].city.rect = SC4CellRect{i % 8, i / 8, i % 8, i / 8};
+                streetTiles[i].occupant = &streets[i];
+                network.tiles[{i % 8, i / 8}] = &streetTiles[i];
+            }
+            network.anyPath = true;
+            network.lanes = 2;
+            host.trafficSimulator.perCell = true;
+            host.trafficSimulator.capacity = 50.0f;
+            tuning.f21aa8 = true;
+            for (std::uint32_t layer = 1; layer < 11; ++layer)
+                tuning.clockCurves[layer].SetResponseCurveData(std::vector<SC4Point>{{0.0f, -1.0f}, {12.0f, 0.5f * static_cast<float>(layer)}, {24.0f, 0.1f}});
+            for (int type : {0, 1, 2, 3, 6, 7}) {
+                auto& params = tuning.spawnRecall[type];
+                params.f0 = 0.6f;
+                params.curve.SetResponseCurveData(std::vector<SC4Point>{{0.0f, 0.0f}, {1.0f, 2.0f}});
+            }
+            manager->Random().Seed(99);
+            network.spawns = network.spawnDigest = 0;
+            for (int i = 0; i < 240; ++i) {
+                host.clock.hour = i / 10;
+                manager->PopulateVisibleArea(500.0f);
+            }
+            const std::uint32_t next = manager->Random().RandomUint32Uniform(1000000);
+            if (network.spawns != 45110 || network.spawnDigest != 0xae1bdcafu || next != 377635)
+                std::printf("streets: %u spawns, digest %08x, next random %u\n", network.spawns, network.spawnDigest, next);
+            CHECK(network.spawns == 45110 && network.spawnDigest == 0xae1bdcafu && next == 377635);
+            host.clock.hour = 6;
+            host.trafficSimulator.perCell = false;
+            host.trafficSimulator.capacity = 0.0f;
+            std::fill(std::begin(host.trafficSimulator.table), std::end(host.trafficSimulator.table), std::uint16_t{0});
+            network.anyPath = false;
+            network.lanes = 0;
+            tuning = savedTuning;
             network.tiles = savedTiles;
         }
 

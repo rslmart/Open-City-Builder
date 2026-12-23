@@ -33,8 +33,10 @@ public:
     void AddController(cSC4AutomataController* controller);              // @ 0x1000f47ca
     void RemoveController(cSC4AutomataController* controller);           // @ 0x1000f5f7c
     void MoveController(cSC4AutomataController* controller);             // @ 0x1000f64f6
+    void MoveController(cSC4AutomataController* controller, const float lo[3], const float hi[3]);   // port: for a ground box already known
     void GetGridBounds(const float position[3], float radius, TractRect& out) const;   // @ 0x1000f6e10
     void GetGridBounds(const cSC4AutomataController* controller, TractRect& out) const;   // @ 0x1000f8452
+    void GetGridBounds(const float lo[3], const float hi[3], TractRect& out) const;
     std::list<cSC4AutomataController*>& GetTractByWorldPos(float x, float z);   // @ 0x1000f74a2
     std::list<cSC4AutomataController*>& Tract(int x, int z) { return cells_[(static_cast<std::size_t>(z) << shift_) + static_cast<std::size_t>(x)]; }
     void Clear() { cells_.clear(); }                                     // vector::clear in cSC4AutomataControllerManager::ClearControllers (the grid has no tracts until Init)

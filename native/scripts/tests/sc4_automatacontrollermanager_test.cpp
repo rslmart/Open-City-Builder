@@ -1,6 +1,8 @@
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <list>
 #include <map>
@@ -37,7 +39,7 @@ struct Ctl : cSC4AutomataController {
     void CheckTimeOfDay(const ControllerTime&, const ControllerTime&) override { ++timeChecks; }
     void NotifySourceDataChanged() override { ++sourceChanges; }
     void CheckEffectTriggers() override { ++effectChecks; }
-    bool HandleViewChanged() override { ++viewChanges; return true; }
+    void UpdateInView(const float*, const float*) override { ++viewChanges; }
 };
 struct Att : cSC4AutomataAttractor {
     std::uint32_t GetControllerType() const override { return kControllerTypeAttractor; }
@@ -197,9 +199,181 @@ cRZMessage2Standard* Msg(std::uint32_t type) {
     m->SetType(type);
     return m;
 }
+
+// ---- the walk over every active controller (UpdateControllers), on a hilly city with lots and a view of a part of it. The city's
+// parts are looked up by a cast, as the application's host does.
+struct Hills final : Unk {
+    float At(float x, float z) const { return 40.0f * std::sin(x * 0.01f) + 25.0f * std::cos(z * 0.013f); }
+};
+struct Lots final : Unk {
+    bool At(float x, float z, SC4CellRect& r) const {
+        const int cx = static_cast<int>(x) / 16, cz = static_cast<int>(z) / 16;
+        if ((cx / 3 + cz / 2) % 3 == 0) return false;
+        r = {cx / 3 * 3, cz / 2 * 2, cx / 3 * 3 + 2, cz / 2 * 2 + 1};
+        return true;
+    }
+};
+struct WalkHost final : IAutomataControllerHost {
+    Unk city;
+    Hills hills;
+    Lots lots;
+    cIGZUnknown* parts[2] = {&hills, &lots};
+    Hills* ground = nullptr;
+    Lots* plots = nullptr;
+    float side = 1024.0f, view[6] = {300, 700, -20, 30, 200, 500};   // the view: x, height and z from .. to
+    int walks = 0;
+    Hills* Ground() { return ground ? ground : dynamic_cast<Hills*>(parts[0]); }
+    void BeginWalk() override { ++walks; ground = dynamic_cast<Hills*>(parts[0]); plots = dynamic_cast<Lots*>(parts[1]); }
+    void EndWalk() override { ground = nullptr; plots = nullptr; }
+    cIGZUnknown* CityContext() override { return &city; }
+    bool GetOccupantLot(cISC4Occupant* o, SC4CellRect& r, std::uint32_t& facing) override {
+        float p[3];
+        o->GetPosition(p);
+        facing = 0;
+        return (plots ? plots : dynamic_cast<Lots*>(parts[1]))->At(p[0], p[2], r);
+    }
+    bool PointInCity(float x, float z) override { return x >= 0 && z >= 0 && x < side && z < side; }
+    float TerrainHeight(float x, float z) override { return Ground()->At(x, z); }
+    float CityTerrainHeight(float x, float z) override { return Ground()->At(x, z); }
+    float GroundHeight(float x, float z) override { return Ground()->At(x, z); }
+    float CityWidth() override { return side; }
+    float CityDepth() override { return side; }
+    IControllerQueue* GetQueue(cISC4Occupant*, bool) override { return nullptr; }
+    void RegisterActiveController(void*) override {}
+    bool BeginEffectQuery() override { return false; }
+    bool IsEffectActive(std::uint32_t) override { return false; }
+    void EndEffectQuery() override {}
+    bool SoundAvailable() override { return false; }
+    void PostSound(std::uint32_t, std::uint32_t, std::int64_t, std::int64_t, std::int64_t) override {}
+    std::uint32_t RandomBelow(std::uint32_t) override { return 0; }
+    bool ViewAvailable() override { return true; }
+    bool IsPointInViewFrustum(const float* p) override {
+        return p[0] >= view[0] && p[0] <= view[1] && p[1] >= view[2] && p[1] <= view[3] && p[2] >= view[4] && p[2] <= view[5];
+    }
+    int CityCellsX() override { return static_cast<int>(side) / 16; }
+    int CityCellsZ() override { return static_cast<int>(side) / 16; }
+};
+// What the original's two calls answer for a controller: its box with the terrain's heights, then the view test of its position and
+// of the box's four corners.
+bool InViewAsOriginal(cSC4AutomataController& c, WalkHost& host) {
+    if (c.CheckFlag(kCtrlFlagAlwaysVisible)) return true;
+    float lo[3], hi[3], p[3] = {0, 0, 0};
+    c.GetBoundingBox(lo, hi);
+    c.GetPosition(p);
+    lo[1] = host.PointInCity(lo[0], lo[2]) ? host.TerrainHeight(lo[0], lo[2]) : p[1];
+    hi[1] = host.PointInCity(hi[0], hi[2]) ? host.TerrainHeight(hi[0], hi[2]) : p[1];
+    const float points[5][3] = {{p[0], p[1], p[2]}, {lo[0], lo[1], lo[2]}, {hi[0], lo[1], lo[2]}, {hi[0], hi[1], hi[2]}, {lo[0], hi[1], hi[2]}};
+    bool in = false;
+    for (const auto& point : points) in = in || host.IsPointInViewFrustum(point);
+    return in;
+}
+void TestWalk(MgrHost& managerHost, int count, float side, int rounds, bool timing) {
+    WalkHost host;
+    host.side = side;
+    SetAutomataControllerHost(&host);
+    auto* mgr = new cSC4AutomataControllerManager();
+    mgr->AddRef();
+    mgr->Init();
+    tAttractorTemplate tmpl;
+    tmpl.name.AssignFromCString("Walk");
+    tmpl.classKey = tmpl.controllerType = kControllerTypeAttractor;
+    std::uint32_t seed = 4711;
+    const auto below = [&seed](float n) { seed = seed * 1103515245u + 12345u; return static_cast<float>((seed >> 8) & 0xffff) * n / 65536.0f; };
+    std::vector<Occ*> occupants;
+    std::vector<cSC4AutomataController*> controllers;
+    const std::uint32_t kinds[6] = {0, 0, 0, kCtrlFlagAlwaysVisible, kCtrlFlagFixedPosition, kCtrlFlagBoxFromPosition};
+    for (int i = 0; i < count; ++i) {
+        const float x = below(side), z = below(side);
+        occupants.push_back(NewOcc(x, z));
+        occupants.back()->pos[1] = host.hills.At(x, z);
+        tmpl.flags = kCtrlFlagReady | kinds[timing ? 0 : i % 6];
+        tmpl.radius = below(90.0f);
+        auto* c = mgr->AddControllerFromTemplate(occupants.back(), &tmpl, nullptr);
+        c->SetFlag(kCtrlFlagActive, i % 7 != 0);
+        controllers.push_back(c);
+    }
+    auto* tick = Msg(kCtrlMsgTick);
+    std::uint32_t milliseconds = 0;
+    const float dt = 40.0f;
+    std::memcpy(&milliseconds, &dt, 4);
+    tick->SetData3(milliseconds);
+    if (timing) {
+        const auto start = std::chrono::steady_clock::now();
+        for (int i = 0; i < rounds; ++i) mgr->DoMessage(static_cast<cIGZMessage2*>(tick));
+        const std::chrono::duration<double, std::milli> took = std::chrono::steady_clock::now() - start;
+        std::printf("timing: %d controllers, %.3f ms a tick\n", count, took.count() / rounds);
+    }
+    int wrong = 0, seen = 0, hidden = 0, removed = 0;
+    for (int round = 0; !timing && round < rounds; ++round) {
+        for (Occ* o : occupants) {   // some move a little, some far
+            if (below(3.0f) >= 1.0f) continue;
+            const float reach = below(8.0f) < 1.0f ? side : 60.0f;
+            for (int axis : {0, 2}) {
+                o->pos[axis] = std::clamp(o->pos[axis] + below(reach) - reach / 2, 0.0f, side - 1.0f);
+                o->lo[axis] = o->pos[axis] - 8;
+                o->hi[axis] = o->pos[axis] + 8;
+            }
+        }
+        host.view[0] = below(side); host.view[1] = host.view[0] + 400.0f;
+        struct Expected { bool active, inView; TractRect rect; };
+        std::vector<Expected> expected;
+        const std::size_t goes = static_cast<std::size_t>(round) * 6 + 1;   // an active one whose life ends in this very tick
+        controllers[goes]->SetFlag(kCtrlFlagActive, true);
+        controllers[goes]->SetLifetime(0.01f);
+        for (cSC4AutomataController* c : controllers) {
+            Expected e{};
+            if (c) {
+                e.active = c->CheckFlag(kCtrlFlagActive);
+                e.inView = e.active ? InViewAsOriginal(*c, host) : c->CheckFlag(kCtrlFlagInView);
+                std::memcpy(&e.rect, c->TractRect(), 4);
+                float lo[3], hi[3];
+                c->GetBoundingBox(lo, hi);
+                if (e.active) mgr->Grid().GetGridBounds(lo, hi, e.rect);
+            }
+            expected.push_back(e);
+        }
+        cSC4AutomataController* const gone = controllers[goes];
+        controllers[goes] = nullptr;
+        host.walks = 0;
+        managerHost.server.sentVoid.clear();
+        mgr->DoMessage(static_cast<cIGZMessage2*>(tick));
+        CHECK(host.walks == 1 && !host.ground && managerHost.server.sentVoid == std::vector<void*>{gone});
+        ++removed;
+        std::size_t listed = 0;
+        for (int z = 0; z < mgr->Grid().Height(); ++z)
+            for (int x = 0; x < mgr->Grid().Width(); ++x) {
+                for (cSC4AutomataController* c : mgr->Grid().Tract(x, z)) wrong += c == gone;
+                listed += mgr->Grid().Tract(x, z).size();
+            }
+        for (std::size_t i = 0; i < controllers.size(); ++i) {
+            cSC4AutomataController* c = controllers[i];
+            if (!c) continue;
+            wrong += c->CheckFlag(kCtrlFlagInView) != expected[i].inView || std::memcmp(c->TractRect(), &expected[i].rect, 4) != 0;
+            (expected[i].inView ? seen : hidden) += 1;
+            const TractRect& r = expected[i].rect;
+            for (unsigned z = r.z0; z <= r.z1; ++z)
+                for (unsigned x = r.x0; x <= r.x1; ++x, --listed) {
+                    const auto& tract = mgr->Grid().Tract(static_cast<int>(x), static_cast<int>(z));
+                    wrong += std::find(tract.begin(), tract.end(), c) == tract.end();
+                }
+        }
+        CHECK(listed == 0);   // every controller in its own tracts and in no other
+    }
+    CHECK(timing || (wrong == 0 && removed == rounds && seen > 100 && hidden > 100));
+    tick->Release();
+    mgr->Shutdown();
+    mgr->Release();
+    for (Occ* o : occupants) o->Release();
+}
 }  // namespace
 
 int main() {
+    if (std::getenv("SC4_TIMING")) {   // no checks: the walk's cost in a big city
+        MgrHost host;
+        SetControllerManagerHost(&host);
+        TestWalk(host, 20000, 8192.0f, 200, true);
+        return 0;
+    }
     CtrlHost ctrl;
     SetAutomataControllerHost(&ctrl);
 
@@ -591,6 +765,7 @@ int main() {
     CHECK(!mgr->QueryInterface(0x1234, &iface));
     CHECK(mgr->Release() == 3 && mgr->Release() == 2 && mgr->Release() == 1);
     mgr->Release();   // final release
+    TestWalk(host, 300, 1024.0f, 30, false);
     for (Occ* o : {b1, b2, b3, shopper, shopOcc, occ1}) o->Release();
     for (tControllerTemplate* t : {templateA, shop, park, lure, static_cast<tControllerTemplate*>(att)}) delete t;   // the controllers only point at them
     std::printf(failures ? "FAILED\n" : "sc4_automatacontrollermanager OK\n");

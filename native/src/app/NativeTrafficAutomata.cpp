@@ -279,10 +279,6 @@ public:
     float& OccupantPathDensity(ITrafficNetworkMapOccupant* o, std::uint32_t layer, std::uint32_t type) override {
         return densities_[{o, (layer << 8) | type}];
     }
-    std::uint16_t& OccupantPathEdgeCount(ITrafficNetworkMapOccupant* o, std::uint32_t layer, std::uint32_t type, std::uint8_t entry,
-                                         std::uint8_t exit) override {
-        return counts_[{o, (layer << 24) | (type << 16) | (std::uint32_t(entry) << 8) | exit}];
-    }
     float& SpawnAccumulator(ITrafficNetworkMapOccupant* o, std::uint32_t layer, std::uint32_t type, std::uint8_t entry, std::uint8_t exit) override {
         return accumulators_[{o, (layer << 24) | (type << 16) | (std::uint32_t(entry) << 8) | exit}];
     }
@@ -322,7 +318,7 @@ public:
     bool CrimeIncidents(std::vector<CrimeIncidentCell>& out) override { return NativeCrimeIncidents(out); }
     void SetCrimeVisualsCreated(std::uint32_t index, bool created) override { NativeSetCrimeVisualsCreated(index, created); }
     void SetVisibleCells(int x0, int z0, int x1, int z1) { visible_[0] = x0; visible_[1] = z0; visible_[2] = x1; visible_[3] = z1; }
-    void Clear() { densities_.clear(); counts_.clear(); accumulators_.clear(); }
+    void Clear() { densities_.clear(); accumulators_.clear(); }
 private:
     static cSC4TrafficNetworkMap* Map() { return Component<cSC4TrafficNetworkMap>(CityComponent::TrafficNetwork); }
     static cISC4PathInfo* Info(ITrafficNetworkMapOccupant* o) {
@@ -331,7 +327,6 @@ private:
     }
     using Key = std::pair<ITrafficNetworkMapOccupant*, std::uint32_t>;
     std::map<Key, float> densities_, accumulators_;
-    std::map<Key, std::uint16_t> counts_;
     int visible_[4] = {0, 0, -1, -1};
 } g_networkApi;
 
