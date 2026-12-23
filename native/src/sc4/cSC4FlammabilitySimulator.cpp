@@ -148,9 +148,11 @@ void cSC4FlammabilitySimulator::OnMessage(std::uint32_t type, ISimOccupant* occu
 }
 
 // native (hugegrowth mod): k rolls for a random fire in a pass, one after every 1/k of its cells; the one at its end is
-// EndOfCycle's, as in the original.
+// EndOfCycle's, as in the original. Like the original's record, a save leaves the walk out: a loaded city rolls at once and
+// starts a fresh pass, whatever k is.
 void cSC4FlammabilitySimulator::DoDailySimulation() {
-    const int cellsPerRoll = flammability_->GetTractCountX() * flammability_->GetTractCountZ() / static_cast<int>(host_->GrowthScale());
+    const int scale = static_cast<int>(host_->GrowthScale());
+    const int cellsPerRoll = flammability_->GetTractCountX() * flammability_->GetTractCountZ() / scale;
     for (int n = cellsPerDay_; n != 0; --n) {
         int x = 0, z = 0;
         // finish the pass (and start the next) whenever the walk has run out
@@ -171,7 +173,7 @@ void cSC4FlammabilitySimulator::DoDailySimulation() {
             ++zonedCells_;
             sumFlammability_ += value;
         }
-        if (cellWalk_.Index() % cellsPerRoll == 0 && !cellWalk_.IsDone()) TryRandomFirestart();
+        if (scale > 1 && cellWalk_.Index() % cellsPerRoll == 0 && !cellWalk_.IsDone()) TryRandomFirestart();
     }
 }
 

@@ -97,7 +97,7 @@ bool RandomIterator::Next(int& a, int& b) {
         state_ = kDone;
         return false;
     }
-    current_ = static_cast<int>(static_cast<long>(current_ + stride_) % count_);
+    current_ = static_cast<int>((static_cast<std::int64_t>(current_) + stride_) % count_);
     const long width = static_cast<long>(maxA_ + 1 - minA_);
     a = static_cast<int>(current_ % width) + minA_;
     b = static_cast<int>(current_ / width) + minB_;
@@ -142,7 +142,7 @@ bool LinearRandomIterator::Next(std::uint32_t& value) {
         state_ = kDone;
         return false;
     }
-    current_ = static_cast<int>(static_cast<long>(current_ + stride_) % count_);
+    current_ = static_cast<int>((static_cast<std::int64_t>(current_) + stride_) % count_);
     value = static_cast<std::uint32_t>(current_);
     ++index_;
     return true;
