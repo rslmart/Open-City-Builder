@@ -1,11 +1,16 @@
 // cSC43DRender (src/sc4/Render3D.*): lifecycle, reference counting, interface queries, static driver plumbing, Init /
 // Shutdown, render properties, clip / camera wiring, view-object lists, dirty rectangles, backing-store flags, screen
 // shake and the stream round trip, against a recording driver and host.
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <functional>
+#include <map>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -136,6 +141,21 @@ struct FakeModel final : s3d::cIS3DModelInstance {
     void SetDrawAttributes(const s3d::SC4DrawAttributes&) override {}
     void GetSortValue(std::uint32_t& out) const override { out = 0; }
     s3d::cIS3DResModel* GetResModel() const override { return nullptr; }
+};
+
+// The model maker's part of the moving models' scene: the records of the fake models, and how many copies are out.
+struct FakeMovers final : IMoverModels {
+    std::map<s3d::cIS3DModelInstance*, s3d::cS3DMeshAndMaterial> records;
+    int out = 0;
+    const s3d::cS3DMeshAndMaterial* PlainRecords(s3d::cIS3DModelInstance* model) override { return &records.at(model); }
+    scene::MoverResource* Take(s3d::cIS3DModelInstance*, const s3d::cS3DMeshAndMaterial& r) override {
+        ++out;
+        auto* copy = new scene::MoverResource;
+        copy->meshes.push_back(r.Mesh(0));
+        copy->materials.push_back(r.Material(0));
+        return copy;
+    }
+    void Free(scene::MoverResource* copy) override { --out; delete copy; }
 };
 
 struct FakeLighting final : IS4LightingManager {
@@ -2137,6 +2157,79 @@ int main() {
         check(0, 0, 1.483f);
         check(4, 1, 1.483f);
         check(0, 0, 0.5236f);   // 1.2e-6 from the table's angle: the tilt's cosine rounds to 1
+    }
+
+    // ---- the moving models' scene (built-in mod "simthread"): the simulation thread changes the city between the two holds ----
+    {
+        platform::MarkMainThread();
+        FakeHost host;
+        SetRender3DHost(&host);
+        auto* render = new cSC43DRender();
+        render->AddRef();
+        render->SetViewportSize(640, 480);
+        auto* camera = new s3d::cS3DCamera();
+        camera->AddRef();
+        camera->Init();
+        render->SetCamera(camera);
+        CHECK(render->Init());
+        camera->Release();
+        FakeMovers movers;
+        render->EnableMovers(movers);
+        FakeModel same, moved, recoloured, removed, joined, fixed;
+        for (FakeModel* m : {&same, &moved, &recoloured, &removed, &joined, &fixed}) {
+            m->properties = 0;   // outside the static view
+            movers.records[m].Meshes().resize(1);
+            movers.records[m].Materials().resize(1);
+            if (m != &joined) CHECK(render->InsertModel(m));
+            if (m != &joined && m != &fixed) CHECK(render->MoveModel(m));
+        }
+        CHECK(render->Movers()->Count() == 4);
+        struct ChangeTick final : platform::CityWorkerHooks {
+            std::function<void()> work;
+            std::atomic<bool> done{false};
+            bool CanTick() override { return !done; }
+            double MsUntilTick() override { return 0.0; }
+            std::uint32_t Tick(std::uint32_t) override { work(); done = true; return 1; }
+        } tick;
+        tick.work = [&] {
+            moved.transform.translation[0] = 5.0f;
+            moved.transform.flags = nS3D::kTransformTranslation;
+            render->MoveModel(&moved);
+            movers.records[&recoloured].Material(0)[9] = 4;
+            render->RemoveModel(&removed);
+            render->InsertModel(&joined);
+            render->MoveModel(&joined);
+        };
+        render->Set3DCameraView();
+        {
+            platform::NestScope frame;
+            platform::CityStartWorker(platform::SimThreadMode::Normal, &tick);
+            render->ExtractMovers();
+            {
+                platform::CityFreePart part(true);
+                CHECK(part.Open());
+                for (int i = 0; i < 5000 && !tick.done; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                render->Movers()->drawing.Prepare();
+            }
+            CHECK(tick.done && render->Movers()->drawing.PreparedCount() == 4);
+            render->DrawDynamicView();
+            // as prepared: the one nothing happened to; live: the changed ones, the new one and the one that is no mover
+            CHECK(render->moversPrepared == 1 && render->moversLive == 3);
+            CHECK(same.draws == 0 && moved.draws == 1 && recoloured.draws == 1 && joined.draws == 1 && fixed.draws == 1 && removed.draws == 0);
+            // the next picture has them all; another view (a thumbnail's) draws live
+            render->ExtractMovers();
+            render->Movers()->drawing.Prepare();
+            render->DrawDynamicView();
+            CHECK(render->moversPrepared == 4 && render->moversLive == 0 && fixed.draws == 2);
+            camera->SetPosition(cS3DVector3{1.0f, 2.0f, 3.0f});
+            render->GetDrawContext()->SetModelViewTransformChanged();
+            render->DrawDynamicView();
+            CHECK(render->moversPrepared == 0 && same.draws == 1);
+        }
+        platform::CityShutdownRelease();
+        CHECK(render->Shutdown());
+        CHECK(movers.out == 0);
+        CHECK(render->Release() == 0);
     }
 
     (void)driver;

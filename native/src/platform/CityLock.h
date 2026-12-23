@@ -2,7 +2,8 @@
 // city's live state.
 //  - Rule M: the main thread owns the lock by default. It gives it up only inside a release window (CityReleaseWindow: the
 //    swap and its pacing, the nap, the frame-cap wait, simdays' day wait), and only at nesting depth 0: not inside Frame(),
-//    an event handler, a modal loop or a park scope.
+//    an event handler, a modal loop or a park scope. One window opens inside Frame(), at depth 1: its free part (CityFreePart),
+//    between the last thing that changes the city's picture and the drawing.
 //  - Rule H: the simulation thread holds the lock for one whole tick (cSC4Simulator::OnTick). While the main thread waits for
 //    the lock, CityLockWanted() is true and the tick ends at its next budget check, through its ordinary exit.
 //  - Fairness: a turnstile, so the waiting main thread gets the lock at the very next tick end.
@@ -259,10 +260,10 @@ struct ParkScope {
 // otherwise it does nothing. Leaving it the main thread takes the lock back (the turnstile) and runs the reacquire hook.
 class CityReleaseWindow {
 public:
-    CityReleaseWindow() {
+    explicit CityReleaseWindow(int depth = 0) {   // depth 1: CityFreePart
         CityLockState& s = CityLockData();
-        open_ = s.worker.load(std::memory_order_acquire) && s.mode == SimThreadMode::Normal && s.nest == 0 && !s.quit &&
-                std::this_thread::get_id() == s.mainId;
+        open_ = s.worker.load(std::memory_order_acquire) && s.mode == SimThreadMode::Normal && s.nest == depth && !s.quit &&
+                (depth == 0 || s.parkDepth == 0) && std::this_thread::get_id() == s.mainId;
         if (!open_) return;
         {   // the day wait's baseline, before the worker can run: a day it passes right after the release counts
             std::lock_guard<std::mutex> lock(s.wakeMutex);
@@ -293,6 +294,18 @@ private:
     bool open_ = false;
     double released_ = 0;
     std::uint64_t days_ = 0;   // the days passed when the window opened (under wakeMutex)
+};
+
+// The free part of a frame: the next picture is prepared from copies (render/scene/) while the simulation thread may tick. It opens
+// only from Frame() itself, not from a frame inside an event handler or a modal loop, and not in a park scope; mayOpen false, there
+// and in lockstep the same work runs with the lock held.
+class CityFreePart {
+public:
+    explicit CityFreePart(bool mayOpen) : window_(mayOpen ? 1 : -1) {}
+    bool Open() const { return window_.Open(); }
+
+private:
+    CityReleaseWindow window_;
 };
 
 // Quit (R4): once, from the main thread while it owns the lock. Quit and a permanent park are set, the lock is let go for good,
