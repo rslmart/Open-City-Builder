@@ -53,6 +53,7 @@
 #include "sc4/PackedRenderState.h"
 #include "sc4/PropOccupant.h"
 #include "s3d/ModelInstance.h"
+#include "sc4/KeptDraw.h"
 
 class SC4DrawContext;
 
@@ -165,7 +166,8 @@ extern const std::uint32_t kSignpostBoardColors[2];
 // ---- the occupant -------------------------------------------------------------------------------------------
 class cSC4SignpostOccupant : public cSC4PropOccupant,
                              public s3d::cS3DModelInstanceBasic,
-                             public cISC4SignpostOccupant {   // the cIGZMessageTarget2 (+0x10) is the prop base's
+                             public cISC4SignpostOccupant,
+                             public IKeptDraw {   // the cIGZMessageTarget2 (+0x10) is the prop base's
 public:
     cSC4SignpostOccupant();                        // @ 0x10070e6ae
     ~cSC4SignpostOccupant() override;              // @ 0x1007110ca (+ 0x100710d00, 0x100710d12)
@@ -195,6 +197,7 @@ public:
     void GetSortValue(std::uint32_t& out) const override; // @ 0x100710ce8
     bool Pick(cSC4PickContext* context) override;         // @ 0x100710712
     int Draw(SC4DrawContext* context, bool highlight) override;   // @ 0x100710510
+    bool AddDrawState(const SC4DrawContext& context, DrawState& state) override;   // port: what Draw reads
 
     // cIGZSerializable
     std::uint32_t GetGZCLSID() const override { return kGZCLSID_cSC4SignpostOccupant; }   // @ 0x100710cf4

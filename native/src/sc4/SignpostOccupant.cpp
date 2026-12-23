@@ -452,6 +452,22 @@ int cSC4SignpostOccupant::Draw(SC4DrawContext* context, bool) {
     return 1;
 }
 
+bool cSC4SignpostOccupant::AddDrawState(const SC4DrawContext&, DrawState& state) {
+    const auto texture = [](ISignpostTextureBinding* binding) { return binding ? static_cast<int>(binding->TextureId()) : 0; };
+    state.Add(IsInitialized());
+    state.Add(transform_);
+    state.Add(renderState_);
+    state.Add(backgroundQuad_);
+    state.Add(glyphTextures_.size());
+    for (const auto& glyph : glyphTextures_) state.Add(texture(glyph->GetTextureBinding()));
+    state.Add(glyphQuads_);
+    state.Add(editMode_ && cursorVisible_);
+    state.Add(cursorQuad_);
+    for (ISignpostTextureBinding* piece : textures_) state.Add(texture(piece));
+    state.Add(pieceQuads_);
+    return true;
+}
+
 // 0x100710712
 bool cSC4SignpostOccupant::Pick(cSC4PickContext* context) {
     if (!context) return false;

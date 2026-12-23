@@ -755,6 +755,22 @@ int cSC4PylonOccupant::Draw(SC4DrawContext* context, bool highlight) {
     return 1;
 }
 
+bool cSC4PylonOccupant::AddDrawState(const SC4DrawContext&, DrawState& state) {
+    state.Add(g_host && g_host->OccupantDrawSuppressed());
+    state.Add(GetDispatchState());
+    state.Add(dispatchType_);
+    state.Add(callNumber_);
+    state.Add(dirty_);
+    state.Add(transform_);
+    state.Add(renderStatePass0_);
+    state.Add(renderStatePass1_);
+    state.Add(currentTexture_);
+    state.Add(quad_);
+    state.Add(callNumberTexture_);
+    state.Add(callNumberQuad_);
+    return true;
+}
+
 // 0x1002304b4
 cISC4Occupant* cSC4PylonOccupant::AsOccupant() { return static_cast<cISC4Occupant*>(this); }
 

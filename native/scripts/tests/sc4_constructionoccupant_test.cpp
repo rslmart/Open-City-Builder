@@ -17,6 +17,7 @@
 #include "rz/cRZDate.h"
 #include "rz/cRZMessage2Standard.h"
 #include "rz/cRZRandom.h"
+#include "kept_draw.h"
 #include "sc4/ConstructionOccupant.h"
 #include "sc4/DrawContext.h"
 #include "sc4/PropOccupantVisualEffect.h"
@@ -303,6 +304,7 @@ struct FakeModel final : s3d::cS3DModelInstanceBasic {
     int draws = 0;
 
     void GetWorldBounds(cS3DBoundingBox& out) override { out = box; }
+    void GetTransform(cS3DTransform& out) override { out = transform; }
     void SetTransform(const cS3DTransform& value) override {
         transform = value;
         ++transformSets;
@@ -851,6 +853,14 @@ int main() {
         CHECK(host.projected > 0);
         CHECK(occupant->Draw(&context, true) == 1);   // the shadow pass does nothing
         CHECK(driver.drawArrayCalls == before + 8);
+        // the kept draw: settled, then every change (the stages rebuild the vertices, below)
+        CHECK(!sc4test::Moves(*occupant, context, [&] { occupant->Draw(&context, false); }));
+        CHECK(sc4test::Moves(*occupant, context, [&] { context.SetZoomAndRotation(1, 1); }));
+        CHECK(sc4test::Moves(*occupant, context, [&] { context.SetZoomAndRotation(1, 2); }));
+        const float height = occupant->ScaffoldHeight();
+        CHECK(sc4test::Moves(*occupant, context, [&] { occupant->SetScaffoldHeight(height + 4.0f); }));
+        occupant->SetScaffoldHeight(height);
+        if (occupant->HasCrane()) CHECK(sc4test::Moves(*occupant, context, [&] { occupant->SetCraneYaw(occupant->CraneYawMax() + 0.1f); }));
     }
 
     // ---- RepositionSparks (0x10017a342): two draws a spark, the face's free horizontal axis and then Y -----------------

@@ -20,6 +20,7 @@
 #include "gz/cIGZMessage2.h"
 #include "sc4/OccupantManager.h"
 #include "s3d/ModelInstance.h"
+#include "sc4/KeptDraw.h"
 #include "s3d/S3DMath.h"
 #include "sc4/Occupant.h"
 #include "sc4/PowerLineOccupant.h"
@@ -74,7 +75,7 @@ IPowerPoleOccupantHost* PowerPoleOccupantHost();
 void SetPowerPoleOccupantHost(IPowerPoleOccupantHost* host);
 
 class cSC4PowerPoleOccupant : public IPowerPoleOccupant, public cSC4Occupant, public s3d::cS3DModelInstanceBasic,
-                              public cIGZMessageTarget2 {
+                              public cIGZMessageTarget2, public IKeptDraw {
 public:
     // One wire between this pole and another (0x60 bytes in the original).
     struct tConnection {
@@ -105,6 +106,7 @@ public:
     void GetTransform(cS3DTransform& out) override { out = transform_; }              // 0x1003222d8
     void SetTransform(const cS3DTransform& transform) override { transform_ = transform; }   // 0x10032236e
     int Draw(SC4DrawContext* context, bool highlight) override;     // 0x1003211ac
+    bool AddDrawState(const SC4DrawContext& context, DrawState& state) override;   // port: what Draw reads
     bool Pick(cSC4PickContext* context) override;                   // i386 0x0025571c
     void GetSortValue(std::uint32_t& out) const override { out = kPowerPoleSortValue; }          // 0x100323b48
     void SetDefaultExemplar(cISCResExemplar* exemplar) override;    // 0x100321e42

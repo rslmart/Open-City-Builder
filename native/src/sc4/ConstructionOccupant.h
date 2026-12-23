@@ -87,6 +87,7 @@
 #include "sc4/PropManager.h"
 #include "sc4/SCPropertyHelp.h"
 #include "s3d/ModelInstance.h"
+#include "sc4/KeptDraw.h"
 
 class SC4DrawContext;
 class cIGZMessage2;
@@ -360,7 +361,8 @@ public:
 class cSC4ConstructionOccupant final : public cISC4ConstructionOccupant,
                                        public cIGZMessageTarget2,
                                        public cSC4Occupant,
-                                       public s3d::cS3DModelInstanceBasic {
+                                       public s3d::cS3DModelInstanceBasic,
+                                       public IKeptDraw {
 public:
     cSC4ConstructionOccupant();
     ~cSC4ConstructionOccupant() override;
@@ -388,6 +390,7 @@ public:
     void SetTransform(const cS3DTransform& transform) override;
     void GetSortValue(std::uint32_t& out) const override;
     int Draw(SC4DrawContext* context, bool flag) override;
+    bool AddDrawState(const SC4DrawContext& context, DrawState& state) override;   // port: what Draw reads
     bool DoMessage(cIGZMessage2* message) override;
 
     // The rest of the class (the original's own non-interface entry points).
