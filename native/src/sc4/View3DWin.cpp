@@ -1287,6 +1287,12 @@ bool cSC4View3DWin::GZOnMouseMove(int x, int y, std::uint32_t modifiers) {   // 
         }
         modernCameraDragging_ = false;
     }
+    if (platform::CityWorkerExists() && !platform::OwnsCityLock()) {   // HoversFree said so: the tools hear of it from the simulation thread
+        WindowMove(x, y);
+        EdgeScrollMove(x, y, true, platform::ToolEventQueue().State().selfScrolling);
+        platform::ToolEventQueue().Push({platform::ToolEventKind::Move, x, y, modifiers});
+        return true;
+    }
     bool allowEdgeScroll = true;
     if (host_) {
         if (ICityMouseRouter* router = host_->CityMouseRouter()) {
@@ -1296,6 +1302,35 @@ bool cSC4View3DWin::GZOnMouseMove(int x, int y, std::uint32_t modifiers) {   // 
             }
         }
     }
+    WindowMove(x, y);
+    ToolsMove(x, y, modifiers);
+    cSC4ViewInputControl* current = GetCurrentViewInputControl();
+    EdgeScrollMove(x, y, allowEdgeScroll, current && current->IsSelfScrollingView());
+    return true;
+}
+
+bool cSC4View3DWin::HoversFree(int x, int y) const {
+    // A scroll that runs, begins or ends has its turns.
+    if (!platform::ToolEventQueue().State().hover || scrolling_ || edgeScrollX_ != 0 || edgeScrollY_ != 0 || keyboardScrollX_ != 0 || keyboardScrollY_ != 0) return false;
+    ScreenToWindowCoordinates(x, y);
+    return !host_ || !host_->Preferences()[kPrefsEdgeScrollEnabled] || (x > 1 && y > 1 && x < GetW() - 1 && y < GetH() - 1);
+}
+
+platform::ToolState cSC4View3DWin::ToolsNow() const {
+    platform::ToolState state;
+    cSC4ViewInputControl* top = tools_.empty() ? nullptr : tools_.back();
+    state.top = top ? top->GetID() : 0;
+    state.depth = static_cast<std::uint8_t>(std::min<std::size_t>(tools_.size(), 0xff));
+    state.selfScrolling = top && top->IsSelfScrollingView();
+    ICityMouseRouter* router = host_ ? host_->CityMouseRouter() : nullptr;
+    state.router = router && router->IsActive();
+    // A move goes down the whole stack.
+    const auto hovers = [](cSC4ViewInputControl* control) { return !control || control->HoverOnSimThread(); };
+    state.hover = !state.router && std::all_of(persistentTools_.begin(), persistentTools_.end(), hovers) && std::all_of(tools_.begin(), tools_.end(), hovers);
+    return state;
+}
+
+void cSC4View3DWin::WindowMove(int x, int y) {
     const int dx = mouseDownX_ - x;
     if (std::abs(dx) >= 4) {
         draggedPastDeadZone_ = true;
@@ -1304,6 +1339,9 @@ bool cSC4View3DWin::GZOnMouseMove(int x, int y, std::uint32_t modifiers) {   // 
         if (std::abs(dy) >= 4) draggedPastDeadZone_ = true;
     }
     UpdateCursorTextPositions(x, y);
+}
+
+void cSC4View3DWin::ToolsMove(int x, int y, std::uint32_t modifiers) {
     for (std::size_t i = persistentTools_.size(); i-- > 0;) {
         cSC4ViewInputControl* control = persistentTools_[i];
         if (control) control->AddRef();
@@ -1318,9 +1356,11 @@ bool cSC4View3DWin::GZOnMouseMove(int x, int y, std::uint32_t modifiers) {   // 
         if (control) control->Release();
         if (i < 1 || handled) break;
     }
-    cSC4ViewInputControl* current = GetCurrentViewInputControl();
-    if (allowEdgeScroll && host_ && host_->Preferences()[kPrefsEdgeScrollEnabled]) {
-        if (!current || !current->IsSelfScrollingView()) {
+}
+
+void cSC4View3DWin::EdgeScrollMove(int x, int y, bool allowed, bool selfScrolling) {
+    if (allowed && host_ && host_->Preferences()[kPrefsEdgeScrollEnabled]) {
+        if (!selfScrolling) {
             int edgeX = -1;
             if (x > 1) edgeX = (GetW() - 1 <= x) ? 1 : 0;
             edgeScrollX_ = edgeX;
@@ -1328,18 +1368,17 @@ bool cSC4View3DWin::GZOnMouseMove(int x, int y, std::uint32_t modifiers) {   // 
             if (y > 1) edgeY = (GetH() - 1 <= y) ? 1 : 0;
             edgeScrollY_ = edgeY;
             RecalcScrollVelocity();
-            return true;
+            return;
         }
-        if (host_->GraphicsSystemAllowsSelfScroll()) return true;
+        if (host_->GraphicsSystemAllowsSelfScroll()) return;
     }
     // Edge scrolling off (or a self-scrolling control): the edge directions go to 0, and only a change recomputes the velocity.
     // DIVERGENCE: the original recomputes on every move while edge scrolling is off, and with no direction that stops the
     // scroll, so a right-drag pan halted on every mouse move whenever the player had turned edge scrolling off.
-    if (edgeScrollX_ == 0 && edgeScrollY_ == 0) return true;
+    if (edgeScrollX_ == 0 && edgeScrollY_ == 0) return;
     edgeScrollX_ = 0;
     edgeScrollY_ = 0;
     RecalcScrollVelocity();
-    return true;
 }
 
 bool cSC4View3DWin::GZOnKeyDown(std::uint32_t, std::uint32_t) { return false; }   // 0x100782b82

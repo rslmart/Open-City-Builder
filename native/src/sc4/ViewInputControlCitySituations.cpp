@@ -103,4 +103,6 @@ bool cSC4ViewInputControlCitySituations::OnMouseMove(int x, int y, std::uint32_t
     return false;
 }
 
+bool cSC4ViewInputControlCitySituations::HoverOnSimThread() { return !g_host || !g_host->HasIndicators(); }
+
 }  // namespace sc4

@@ -68,6 +68,7 @@ struct CityWorkerHooks {
     virtual double MsUntilTick() = 0;                      // normal mode, the cadence rule: 0 = tick now, else how long to sleep
     virtual std::uint32_t Tick(std::uint32_t number) = 0;  // one framework tick of the simulator services; the days it passed
     virtual bool Behind() { return false; }                // the simulation has work left that is due
+    virtual void HandleToolEvents() {}                     // what waits in platform/ToolEvents.h
     virtual void Step() {}                                 // the city's animation pass, its messages and its effects (CityHandStep)
     virtual void EndTurn() {}                              // once after each Tick and each Step, before the lock goes
 };
@@ -120,6 +121,7 @@ struct CityLockState {
     std::mutex city, turn;                     // the lock and its turnstile
     std::atomic<bool> wanted{false};           // the main thread is waiting for the lock
     std::atomic<std::uint64_t> asked{0};       // ... or has asked for a turn and does not wait: that ask's number (0: none)
+    std::atomic<bool> toolEvents{false};       // ... or has sent something to the city's tools (platform/ToolEvents.h): no turn, only a gap between two ticks
     std::uint64_t asks = 0;                    // main thread only: the last one's
     int patientTries = 0;                      // main thread only: a patient turn's that failed, in a row
     double standsSince = 0;                    // with the lock held: the simulation left the city for a turn (0: it did not) ...
@@ -168,7 +170,7 @@ inline bool SimThreadActive() { return CityLockData().mode != SimThreadMode::Off
 // The tick's early end (rule H): an inline relaxed load of a flag that is only ever set while a worker exists.
 inline bool CityLockWanted() {
     const CityLockState& s = CityLockData();
-    return s.wanted.load(std::memory_order_relaxed) || s.asked.load(std::memory_order_relaxed) != 0;
+    return s.wanted.load(std::memory_order_relaxed) || s.asked.load(std::memory_order_relaxed) != 0 || s.toolEvents.load(std::memory_order_relaxed);
 }
 // The caller owns the city's live state: it holds the lock, or no worker exists and it is the main thread.
 inline bool OwnsCityLock() {
@@ -335,6 +337,7 @@ inline void RunWorker() {
             Give(s);
             return;
         }
+        if (s.mode == SimThreadMode::Normal && s.parkDepth == 0 && s.toolEvents.load(std::memory_order_relaxed)) s.hooks->HandleToolEvents();   // also while paused
         double sleepMs = -1.0;   // no deadline: until woken
         if (s.mode == SimThreadMode::Lockstep) {
             if (s.lockstepAsked > lockstepSeen) {

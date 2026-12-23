@@ -11,6 +11,10 @@ namespace native {
 // thread runs (platform::SimThreadModeFor), says so in the session log when the mod is on, and starts it.
 void StartSimThread(bool rendererIsGL);
 
+// The city view's tools (platform/ToolEvents.h), by the city's owner: what waits for them, and what the main thread may know of them.
+void HandleToolEvents();
+void PublishToolState();
+
 // A listener or animation object of the main thread, also while the simulation thread does the city's work: the windows, their procedures,
 // the city view's tools and what platform/MainSide.h marks. All others are the city's,
 // and the window procedures that it marks so.

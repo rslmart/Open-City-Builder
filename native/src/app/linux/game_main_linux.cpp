@@ -135,6 +135,7 @@ __declspec(dllexport) unsigned long AmdPowerXpressRequestHighPerformance = 1;
 #include "platform/MainThread.h"
 #include "platform/SimClock.h"
 #include "platform/SimProfile.h"
+#include "platform/ToolEvents.h"
 #include "sc4/CameraControl.h"
 #include "sc4/FloraSimulator.h"
 #include "sc4/Render3D.h"
@@ -1197,6 +1198,11 @@ struct FrameLaps {
                           static_cast<unsigned long long>(city.turnsRefused), static_cast<unsigned long long>(city.waits),
                           static_cast<unsigned long long>(city.needs[static_cast<int>(platform::CityNeedReason::Store)]),
                           static_cast<unsigned long long>(city.needs[static_cast<int>(platform::CityNeedReason::Frame)]));
+        if (const auto waits = platform::ToolEventQueue().TakeWaits(); waits.count) {   // the moves over the city that needed no turn: the longest wait, how many
+            char text[64];
+            std::snprintf(text, sizeof text, " evwait=%.2f events=%u", waits.longestMs, waits.count);
+            scene += text;
+        }
         if (turn && platform::CityLockData().loop) scene += " turncause=" + platform::TurnCauseNames(gTurnCauses);
         platform::PerfNote("frame %6.1f ms%s |%s draws %u%s rbutton %d%s%s%s", interval, interval > 25 ? " SLOW" : "", line.c_str(),
                            total - draws, state, int(rightButton), lock, turns, scene.c_str());
@@ -1295,6 +1301,7 @@ bool SceneFree() {
 void PrepareScene(bool mayRelease) {
     if (!platform::CityWorkerExists()) return;
     native::g_shownCity.Publish();   // what the main thread's turn changed
+    native::PublishToolState();
     sc4::cSC43DRender* render = native::CityRenderer();
     sc4::cGroundScene* ground = render && render->Movers() ? native::g_groundScene : nullptr;
     native::LoadWantedTextures();   // what no tick has loaded since the last picture
@@ -2021,9 +2028,13 @@ void SendCanvasMouseMessage(std::uint32_t type, int x, int y, std::uint32_t extr
     gMessages2->MessageSend(message.get());
 }
 
+cRZPoint GamePoint(const Placement& p, float x, float y) {   // window points -> the game's logical screen
+    return {int((x - p.x) * float(gW) / p.w), int((y - p.y) * float(gH) / p.h)};
+}
+
 void PostMouse(std::uint32_t type, float x, float y, std::uint32_t extra = 0) {
-    const Placement p = FramePlacement();   // window points -> the game's logical screen
-    const int gx = int((x - p.x) * float(gW) / p.w), gy = int((y - p.y) * float(gH) / p.h);
+    const Placement p = FramePlacement();
+    const auto [gx, gy] = GamePoint(p, x, y);
     static const bool trace = std::getenv("SC4_DEBUG") != nullptr;
     if (trace && type != kGZMsgMouseMove) {
         int ww = 0, wh = 0, pw = 0, ph = 0;
@@ -2034,7 +2045,7 @@ void PostMouse(std::uint32_t type, float x, float y, std::uint32_t extra = 0) {
     }
     if (type != kGZMsgMouseMove) platform::Breadcrumb("mouse %#x at game %d,%d", type, gx, gy);
     gMgr->ProcessInputMouse(type, gx, gy, extra | Flags());   // the window system's input: the original's window procedure path
-    SendCanvasMouseMessage(type, gx, gy, extra);
+    if (platform::OwnsCityLock()) SendCanvasMouseMessage(type, gx, gy, extra);   // else with the tools' part (HandleToolEvents)
 }
 
 // The Windows virtual-key code the game's windows test (VK_ESCAPE 0x1b, VK_RETURN 0x0d, letters and digits as upper-case ASCII).
@@ -2162,7 +2173,19 @@ void HoldEvent(const SDL_Event& e) {
     }
 }
 
+// A move over the city with no button down, while the tools there can hear of it from the simulation thread, is handled at once and asks for
+// no turn (platform/ToolEvents.h). The mouse was over the view and stays there, and nothing held came before it.
+bool HoverNow(const SDL_Event& e) {
+    if (e.type != SDL_EVENT_MOUSE_MOTION || e.motion.state != 0 || !native::HeldInput().Empty()) return false;
+    sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
+    const cRZPoint at = GamePoint(FramePlacement(), e.motion.x, e.motion.y);
+    if (!view || !view->HoversFree(at.x, at.y) || !gMgr->MouseStaysOver(view->AsIGZWin(), at.x, at.y)) return false;
+    HandleEvent(e);
+    return true;
+}
+
 void DrainInput() {
+    native::HandleToolEvents();   // these came before what is held
     native::HeldInput().Drain([](auto& held) {
         if (held.event.type == SDL_EVENT_TEXT_INPUT) held.event.text.text = held.text.c_str();
         HandleEvent(held.event);
@@ -2172,7 +2195,8 @@ void DrainInput() {
 void PumpEvents() {
     SDL_Event e;
     if (FreeOfCity()) {   // handled in the next turn (Frame)
-        while (SDL_PollEvent(&e)) HoldEvent(e);
+        while (SDL_PollEvent(&e))
+            if (!HoverNow(e)) HoldEvent(e);
         return;
     }
     native::g_cityInbox.Run();   // before any input reaches the city

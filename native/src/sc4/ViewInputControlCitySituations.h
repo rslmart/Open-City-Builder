@@ -26,6 +26,7 @@ public:
     // The dispatch manager's vehicle view (vslot 0x58): false without one; its indicator under a point (0 = none), the
     // indicator's button state, its lock, and the occupant of the active indicator.
     virtual bool HasDispatchView() = 0;
+    virtual bool HasIndicators() = 0;   // port: it has any
     virtual std::uint32_t FindIndicatorHandle(int x, int y) = 0;
     virtual void SetActiveIndicator(std::uint32_t handle, std::uint32_t buttonState) = 0;
     virtual void LockIndicator(std::uint32_t handle, bool lock) = 0;
@@ -50,6 +51,8 @@ public:
     bool OnMouseDownL(int x, int y, std::uint32_t modifiers) override;   // i386 0x00490f14
     bool OnMouseUpL(int x, int y, std::uint32_t modifiers) override;     // i386 0x00490ddc
     bool OnMouseMove(int x, int y, std::uint32_t modifiers) override;    // i386 0x00490f90
+    // An indicator under the mouse is drawn again with a window font, and while there are any the pictures need turns anyway.
+    bool HoverOnSimThread() override;
 
 private:
     std::uint32_t hovered_ = 0;   // +0x34

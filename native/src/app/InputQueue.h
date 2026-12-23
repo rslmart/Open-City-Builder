@@ -35,6 +35,7 @@ public:
             handle(held);
         }
     }
+    bool Empty() const { return held_.empty(); }
     template <class Match>
     bool Any(Match&& match) const { return std::any_of(held_.begin(), held_.end(), [&](const Held& held) { return match(held.event); }); }
     // The event being handled; null: none, the keyboard and mouse are asked as they are now.
