@@ -36,6 +36,7 @@
 #include "gz/WinTextEdit.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/BudgetSimulator.h"
+#include "platform/Painting.h"
 #include "sc4/BudgetUIWinProc.h"
 #include "sc4/SC4Utilities.h"
 
@@ -324,7 +325,8 @@ struct TestHost final : sc4::IBudgetUIWinProcHost {
     }
     cIGZWinMgr* WindowManager() override { return mgr; }
     bool WindowManagerIsModal() override { return modal; }
-    sc4::cSC4BudgetSimulator* Budget() override { return budget; }
+    sc4::cSC4BudgetSimulator* Budget() override { CHECK(!platform::tShowing); ++asked; return budget; }
+    int asked = 0;
     sc4::IOrdinanceBudgetApi* Ordinances() override { return ordinances; }
     sc4::INeighborsBudgetApi* Neighbors() override { return neighbors; }
     cIGZMessageServer2* Messages() override { return messages; }
@@ -398,7 +400,7 @@ int main() {
     TestEnv env;
     sc4::cSC4BudgetSimulator::SetEnvironment(&env);
     auto* budget = new sc4::cSC4BudgetSimulator();
-    budget->AddRef();   // the test's own reference (the panel takes one more when it adopts it)
+    budget->AddRef();   // the test's own reference (the panel keeps none)
 
     FakeMessages messages;
     FakeOrdinances ordinances;
@@ -980,8 +982,11 @@ int main() {
         CHECK(proc->DoMessage(&other));
         CHECK(proc->PendingUpdate());
         FakeMessage2 tick(0x86ad10ee);
+        proc->HideWindow();   // closed: a refresh asks nothing of the city
+        const int asked = host.asked;
         CHECK(proc->DoMessage(&tick));
         CHECK(!proc->PendingUpdate());
+        CHECK_EQ(host.asked, asked);
         // A tick without the dirty flag does not refresh; Update sets it again while visible.
         CHECK(proc->DoMessage(&tick));
         proc->ShowWindow();
@@ -989,6 +994,12 @@ int main() {
         CHECK(proc->PendingUpdate());
         CHECK(proc->DoMessage(&tick));
         CHECK(!proc->PendingUpdate());
+        // open: copied, not read while shown (TestHost::Budget); nothing of a city that is gone is kept
+        CHECK(host.asked > asked);
+        host.budget = nullptr;
+        CHECK(proc->DoMessage(&funds) && proc->DoMessage(&tick));
+        CHECK_EQ(proc->CalculatedValues().funds, 0);
+        host.budget = budget;
     }
 
     // ---- Shutdown / EndDialog -------------------------------------------------------------------------

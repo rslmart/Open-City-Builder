@@ -1,4 +1,5 @@
 #include "sc4/WinTrendBar.h"
+#include "platform/Painting.h"
 
 #include <cmath>
 #include <vector>
@@ -144,18 +145,14 @@ void cSC4WinTrendBar::InterpolateValue(float step) {   // @ 0x100465c92
     if (next != old) RepaintIfVisible();   // NaN counts as changed
 }
 
-bool cSC4WinTrendBar::DoMessage(cIGZMessage2* message) {   // @ 0x100465b18
+bool cSC4WinTrendBar::DoMessage(cIGZMessage2* message) {   // @ 0x100465b18 (which also builds the simulator's date and never uses it)
+    const platform::ShowScope shown(true);   // the message carries the value
     const std::uint32_t type = message->GetType();
     if (type == kTrendBarDayMessage) {
         InterpolateValue(kTrendBarGlide);
     } else if (type == kTrendBarStoreMessage) {
         auto* standard = static_cast<cIGZMessage2Standard*>(message);
         if (standard->GetData1() == series_) {   // vslot 0x48
-            if (g_host) {
-                // The original builds the simulator's date here and never uses it.
-                const cGZDate unused(g_host->SimulatorDayNumber());
-                (void)unused;
-            }
             UpdateTrend(static_cast<float>(static_cast<int>(standard->GetData2())));   // vslot 0x70
         }
     }
