@@ -75,8 +75,9 @@ struct FakeHost final : IRegionHost {
     }
     bool WriteRegionalCity(const cIGZString& path, cISC4RegionalCity* city) override {
         writtenCities.push_back(std::string(path.ToChar()) + "|" + static_cast<FakeCity*>(city)->name.ToChar());
-        return true;
+        return writeSucceeds;
     }
+    bool writeSucceeds = true;
     void CreateSavePathForCity(const cIGZString& directory, const cIGZString& cityName, std::uint32_t serial,
                                cRZString& out) override {
         char buffer[1024];
@@ -596,6 +597,13 @@ int main() {
         CHECK(mover->serial == 777 && mover->x == 1 && mover->z == 1);
         CHECK(fs::exists(expectedPath));
         CHECK(host.writtenCities.size() == 1);   // the generated 0x1234 was never needed
+
+        // The moved city's record cannot be written (a full disk): the move is reported as failed
+        mover->savePath = cRZString(expectedPath.c_str());
+        host.writeSucceeds = false;
+        CHECK(!region->MoveCity(nullptr, mover, 3, 3));
+        host.writeSucceeds = true;
+        CHECK(host.writtenCities.size() == 2);
         region->Release();
         keeper->Release();
         mover->Release();

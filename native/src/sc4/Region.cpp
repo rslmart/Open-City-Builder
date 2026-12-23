@@ -488,7 +488,7 @@ bool cSC4Region::MoveCity(cISC4Region* source, cISC4RegionalCity* city, int x, i
         if (ok) {
             RegionHost()->SetCitySerialNumber(moved, serial);
             RegionHost()->SetCityPosition(moved, x, z, true);
-            RegionHost()->WriteRegionalCity(newPath, moved);
+            ok = RegionHost()->WriteRegionalCity(newPath, moved);   // the original ignored a failed write
             moved->Shutdown();
             moved->Release();
         }

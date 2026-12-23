@@ -455,7 +455,9 @@ void InstallCityServices(cSC4App& app) {
     };
     hooks.writeRegionalCityFile = [](const cRZString& path, cISC4RegionalCity* city) {
         const bool ok = sc4::SC4WriteRegionalCity(path, city);
-        if (std::getenv("SC4_DEBUG")) std::printf("save: neighbor record %s %s\n", path.ToChar(), ok ? "written" : "FAILED");
+        // the city itself is saved: a neighbor's failed write is reported, not answered as a failed save
+        if (!ok) std::fprintf(stderr, "save: the record of neighbor city %s could not be written\n", path.ToChar());
+        else if (std::getenv("SC4_DEBUG")) std::printf("save: neighbor record %s written\n", path.ToChar());
         return ok;
     };
     hooks.readRegionalCity = [](cIGZPersistDBSegment* segment, cRZAutoRefCount<cISC4RegionalCity>& out) { return sc4::SC4ReadRegionalCity(segment, out); };
