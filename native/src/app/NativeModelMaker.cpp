@@ -1,4 +1,5 @@
 #include "platform/LiveCount.h"
+#include "platform/CityLock.h"
 #include "platform/SimClock.h"
 #include "platform/SimProfile.h"
 #include "app/FshTexture.h"
@@ -16,6 +17,7 @@
 #include "sc4/View3DWin.h"
 #include "sc4/UndergroundOccupant.h"
 #include "app/NativeModelMaker.h"
+#include "app/NativeMoverModels.h"
 #include "app/NativeLighting.h"
 #include "sc4/LightingManager.h"
 
@@ -27,12 +29,14 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "sc4/LotDeveloper.h"
 #include "sc4/Render3D.h"
 #include "app/NativeAnimationCoordinator.h"
 #include "app/NativeDecalOverlay.h"
+#include "app/NativeGroundScene.h"
 #include "app/NativeShadowOverlay.h"
 #include "app/NativeTerrainView.h"
 #include "app/NativeUi.h"
@@ -1176,13 +1180,25 @@ void NativeModelLoaderReport() {
 
 void InstallLotBaseTextureHost() { sc4::SetLotBaseTextureHost(&g_lotBaseTextureHost); }
 
+namespace {
+void DetachGroundScene() {   // before the managers it copies from
+    ReportGroundScene();
+    delete std::exchange(g_groundScene, nullptr);
+}
+}  // namespace
+
 void DetachModelMaker() {   // after DetachEffects stopped the decal effects
+    DetachGroundScene();
     DetachDecalOverlays();
     DetachShadowOverlay();
 }
 
 void InstallModelMakerHosts(sc4::cSC43DRender& render) {
     g_render = &render;
+    if (platform::SimThreadActive()) {
+        static MoverModels moverModels;
+        render.EnableMovers(moverModels);
+    }
     static ModelInstanceHost instanceHost;
     static PlaceableHost placeableHost;
     static ModelMakerHost makerHost;
@@ -1264,9 +1280,18 @@ void ShutdownModelMaker(cIGZUnknown* modelMaker) {
 
 void AttachModelMakerOverlays(sc4::cSC43DRender& render, sc4::cSC4City& city) {
     if (sc4::cSTETerrain* terrain = Terrain()) {
+        DetachGroundScene();
         AttachShadowOverlay(render, *terrain);
         AttachDecalOverlays(render, city, *terrain);
+        if (platform::SimThreadActive())
+            g_groundScene = new sc4::cGroundScene(*terrain, {ShadowOverlayManager(), DecalOverlayManager(0), DecalOverlayManager(1), DecalOverlayManager(2), DecalOverlayManager(3)});
     }
+}
+
+void ExtractGroundScene(sc4::cSC43DRender& render) {
+    if (Terrain() != &g_groundScene->Terrain()) return;   // the city goes, its view still stands
+    const scene::ViewRows rows = NextTerrainViewRows(render);
+    g_groundScene->Extract(NextShadowView(rows), NextDecalView(rows), LightingManager());
 }
 
 void ReportModelMaker() {

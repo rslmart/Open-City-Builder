@@ -1,6 +1,7 @@
 // cSTEOverlayManager: the record layouts, the slot pool, the render-state packs, the decal / ring / shadow / height-map
 // creation paths, the setters and getters with their quirks, the spatial index, the static-overlay clipping and the
 // whole draw pass (decal pass, both shadow paths, the water-pass mesh choice) against a recording fake draw context.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -756,6 +757,60 @@ static void TestRingAndShadowDecals(FakeHost& host) {
     manager.RemoveOverlay(heightId);
 }
 
+// Port: whoever listens (SetChanges) is told of every slot whose overlay any call changed, and of a replaced array.
+static void TestChangesReported(FakeHost& host) {
+    for (bool dynamic : {false, true}) {
+        cSTEOverlayManager manager(&host);
+        manager.Init(nullptr, dynamic, false);
+        OverlayChanges changes;
+        manager.SetChanges(&changes);
+        std::vector<cOverlay> before;
+        const auto reported = [&](auto&& change) {
+            changes.Clear();
+            before = manager.Overlays().slots();
+            change();
+            const std::vector<cOverlay>& now = manager.Overlays().slots();
+            bool any = false;
+            for (std::uint32_t slot = 0; slot < now.size(); ++slot) {
+                const bool same = slot < before.size() && (now[slot].freeLink == -1) == (before[slot].freeLink == -1) && now[slot].flags == before[slot].flags &&
+                                  now[slot].drawMode == before[slot].drawMode && RectEq(now[slot].rect, before[slot].rect.left, before[slot].rect.top, before[slot].rect.right, before[slot].rect.bottom) &&
+                                  std::memcmp(&now[slot].texMatrix, &before[slot].texMatrix, 128) == 0 && now[slot].alpha == before[slot].alpha &&
+                                  std::equal(now[slot].color, now[slot].color + 3, before[slot].color) && now[slot].texture == before[slot].texture;
+                if (same) continue;
+                any = true;
+                if (slot >= changes.marked.size() || !changes.marked[slot]) return false;
+            }
+            return any;
+        };
+        std::uint32_t ids[4] = {};
+        CHECK(reported([&] { ids[0] = manager.AddDecal(0x11u, cS3DVector2{64.0f, 64.0f}, 32.0f, 0.0f); }));
+        CHECK(reported([&] { ids[1] = manager.AddRingDecal(0x22u, cS3DVector2{64.0f, 64.0f}, 96.0f, 0.0f); }));
+        CHECK(reported([&] { ids[2] = manager.AddShadowDecal(0x33u, cS3DVector2{64.0f, 64.0f}, 16.0f, 0.0f, true); }));
+        CHECK(reported([&] { ids[3] = manager.AddHeightMap(0x44u); }));
+        CHECK(reported([&] { manager.SetHeightMapParams(ids[3], 3.0f, 1.0f); }));
+        for (int n = 0; n < 4; ++n) {
+            if (n < 3) {
+                CHECK(reported([&] { manager.MoveDecal(ids[n], cS3DVector2{40.0f, 80.0f}); }));
+                cDecalInfo info;
+                manager.DecalInfo(ids[n], &info);
+                info.uRepeat = 2.0f;
+                CHECK(reported([&] { manager.UpdateDecalInfo(ids[n], info); }));
+            }
+            CHECK(reported([&] { manager.SetOverlayAlpha(ids[n], 0.5f); }));
+            CHECK(reported([&] { manager.SetOverlayColor(ids[n], cS3DVector3{0.1f, 0.2f, 0.3f}); }));
+            CHECK(reported([&] { manager.SetOverlayDrawMode(ids[n], kOverlayDrawMode2); }));
+            CHECK(reported([&] { manager.SetOverlayFlags(ids[n], 1u); }));
+            CHECK(reported([&] { manager.SetOverlayEnabled(ids[n], false); }));
+            CHECK(reported([&] { manager.RemoveOverlay(ids[n]); }));
+        }
+        CHECK(reported([&] { manager.AddDecal(0x11u, cS3DVector2{64.0f, 64.0f}, 32.0f, 0.0f); }));   // in a free slot
+        changes.Clear();
+        manager.Shutdown();
+        CHECK(changes.all);
+        manager.SetChanges(nullptr);
+    }
+}
+
 static void TestAddShadow(FakeHost& host) {
     host.quality = 5;   // quality is cached by Init
     cSTEOverlayManager manager(&host);
@@ -1069,6 +1124,7 @@ int main() {
     TestLifeCycle(host);
     TestDecals(host);
     TestRingAndShadowDecals(host);
+    TestChangesReported(host);
     TestAddShadow(host);
     TestSpatialIndexAndStaticRects(host);
     TestDrawPass(host);

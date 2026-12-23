@@ -341,6 +341,8 @@ public:
     void GetCullingInfo(int* rowBegin, int* rowEnd, const std::int32_t** colStart, const std::int32_t** colEnd) const;
     // The same row tables for the view frustum (the whole viewport); the draw frustum above is the last region drawn.
     void GetViewCullingInfo(int* rowBegin, int* rowEnd, const std::int32_t** colStart, const std::int32_t** colEnd) const;
+    // Port: the view frustum's tables as the next draw will work them out. False: they stay as they are.
+    bool NextViewCull(const ITerrainDrawContext& dc, TerrainFrustumCull& out) const;
 
     // ---- lighting ----------------------------------------------------------------------------------------
     void DoLighting();
@@ -431,7 +433,7 @@ public:
 private:
     static void ComputeRects(const TerrainFrustumPlanes& fp, TerrainFrustumCull& c);
     static void ComputeMinHt(const TerrainFrustumPlanes& fp, const TerrainFrustumCull& c, float* out);
-    void ComputeHeightCull(TerrainFrustumCull& c, const float* minVis);
+    static void ComputeHeightCull(TerrainFrustumCull& c, const float* minVis);
     static void UnionRect(TerrainRect& dst, const TerrainRect& r);
     const cSTETerrain::Vertex& TV(int idx) const { return terrain_->Vertices()[static_cast<std::size_t>(idx)]; }
     void DrawSubsetCommon(const TerrainFrustumCull& c, const std::vector<std::int32_t>& cs, const std::vector<std::int32_t>& ce,

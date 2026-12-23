@@ -1,0 +1,155 @@
+// The link between the city and the drawing (render/scene/SceneLink.h) with a writer thread and a reader: things removed and
+// changed while they are drawn, a stream over its limit and the reset after it, a new epoch, and a reader that stands still for
+// 10,000 packets. Run it with SAN=thread too.
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <map>
+#include <thread>
+#include <vector>
+
+#include "render/scene/SceneLink.h"
+
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
+
+namespace {
+struct Thing : scene::Returnable {
+    explicit Thing(int v) : value(v) {}
+    int value;
+};
+struct Seen { scene::Handle handle; int value; };
+using Link = scene::SceneLink<Thing, std::vector<Seen>>;
+constexpr std::size_t kLimit = 64 * 1024, kPayload = 100;
+
+// The city: what lives, and how many resources are out.
+struct City {
+    explicit City(Link& l) : link(l) {}
+    Link& link;
+    struct Entry { scene::Handle handle; int value; };
+    std::map<int, Entry> alive;
+    int made = 0, freed = 0, next = 0;
+    std::uint32_t seed = 1;
+
+    std::uint32_t Random(std::uint32_t n) {
+        seed = seed * 1664525u + 1013904223u;
+        return (seed >> 8) % n;
+    }
+    Thing* Make(int value) { ++made; return new Thing(value); }
+    void Step() {
+        const std::uint32_t kind = Random(10);
+        if (kind < 4 || alive.empty()) {
+            const int value = ++next;
+            alive[value] = {link.Insert(Make(value), kPayload), value};
+            return;
+        }
+        auto it = alive.lower_bound(static_cast<int>(Random(static_cast<std::uint32_t>(next)) + 1));
+        if (it == alive.end()) it = alive.begin();
+        if (kind < 7) {
+            it->second.value = -(++next);
+            link.Change(it->second.handle, Make(it->second.value), kPayload);
+        } else {
+            link.Remove(it->second.handle);
+            alive.erase(it);
+        }
+    }
+    void Publish() {
+        if (link.WantsBaseline()) {
+            link.BeginBaseline();
+            for (auto& [key, e] : alive) link.Change(e.handle, Make(e.value), kPayload);
+            link.EndBaseline();
+        }
+        std::vector<Seen>& body = link.PacketBody();
+        body.clear();
+        if (!link.Lost()) for (auto& [key, e] : alive) body.push_back({e.handle, e.value});
+        link.Publish();
+        Free();
+    }
+    void Free() { link.FreeReturned([this](Thing* t) { ++freed; delete t; }); }
+};
+
+// One picture: every listed thing is there with the value it had when the packet was made.
+bool Draw(Link& link) {
+    for (const Seen& seen : link.Current().body) {
+        const Thing* thing = link.Find(seen.handle);
+        if (!thing || thing->value != seen.value) return false;
+    }
+    return true;
+}
+}  // namespace
+
+int main() {
+    {   // two threads: the reader draws each packet while the writer goes on
+        Link link(kLimit);
+        City city(link);
+        link.BeginEpoch(1);
+        constexpr int kPackets = 6000;
+        std::atomic<bool> done{false};
+        std::thread writer([&] {
+            for (int i = 0; i < kPackets; ++i) {
+                if (i == kPackets / 2) {   // another city: nothing of the first one is found again
+                    const scene::Handle old = city.alive.empty() ? scene::Handle{} : city.alive.begin()->second.handle;
+                    link.BeginEpoch(2);
+                    city.alive.clear();
+                    link.Remove(old);   // a late removal from the old city frees no slot of the new one
+                }
+                for (int n = 0; n < 5; ++n) city.Step();
+                city.Publish();
+                if (i % 16 == 0) std::this_thread::sleep_for(std::chrono::microseconds(50));
+            }
+            done = true;
+        });
+        std::uint64_t picture = 0, drawn = 0, bad = 0;
+        std::uint32_t epoch = 0;
+        for (bool last = false; !last;) {
+            last = done;
+            if (!link.Acquire(++picture)) continue;
+            CHECK(link.Current().epoch >= epoch);
+            epoch = link.Current().epoch;
+            if (!Draw(link)) ++bad;
+            ++drawn;
+            // what this picture took out is still held until the picture after it is done
+            link.FinishPicture(picture - 1);
+            if (picture % 1000 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        writer.join();
+        CHECK(bad == 0 && drawn > 100 && epoch == 2);
+        link.Drop();
+        city.Free();
+        CHECK(city.made == city.freed);
+        std::printf("threads: %llu pictures, %llu packets skipped, %llu resets\n", static_cast<unsigned long long>(drawn),
+                    static_cast<unsigned long long>(link.Skipped()), static_cast<unsigned long long>(link.Resets()));
+    }
+    {   // the reader stands still: what waits is bounded, and one baseline brings it back
+        Link link(kLimit);
+        City city(link);
+        link.BeginEpoch(1);
+        for (int n = 0; n < 50; ++n) city.Step();
+        city.Publish();
+        link.Acquire(1);
+        const scene::Handle drawnNow = link.Current().body.front().handle;
+        const Thing* held = link.Find(drawnNow);
+        std::size_t most = 0;
+        int out = 0;
+        for (int i = 0; i < 10000; ++i) {
+            city.Step();
+            city.Publish();
+            most = std::max(most, link.WaitingBytes());
+            out = std::max(out, city.made - city.freed);
+        }
+        CHECK(most <= kLimit + 1024 && out < 1000 && link.Lost() && link.Resets() == 0);
+        CHECK(link.Find(drawnNow) == held && held);   // still whole: the reader has not let it go
+        CHECK(link.Acquire(2) && !link.Current().complete && link.Current().body.empty());   // catches up with what was sent
+        link.FinishPicture(2);
+        city.Publish();                                 // the reset, everything there is ...
+        for (int n = 0; n < 20; ++n) city.Step();       // ... and changes after it
+        city.Publish();
+        CHECK(link.Resets() == 1 && link.Acquire(3) && link.Current().complete && !link.Current().body.empty() && Draw(link));
+        link.Drop();
+        city.Free();
+        CHECK(city.made == city.freed);
+    }
+    std::printf("%s\n", failures ? "FAILED" : "scene link: all checks passed");
+    return failures ? 1 : 0;
+}

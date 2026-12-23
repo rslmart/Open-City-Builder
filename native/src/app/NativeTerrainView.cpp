@@ -551,6 +551,15 @@ bool TerrainViewCullingInfo(int& rowBegin, int& rowEnd, const std::int32_t*& col
     g_terrainView->GetViewCullingInfo(&rowBegin, &rowEnd, &colStart, &colEnd);
     return colStart && colEnd;
 }
+scene::ViewRows NextTerrainViewRows(sc4::cSC43DRender& render) {
+    scene::ViewRows rows;
+    rows.known = TerrainViewCullingInfo(rows.rowBegin, rows.rowEnd, rows.colStart, rows.colEnd);
+    SC4DrawContext* context = render.GetDrawContext();
+    SC4ViewUtilities* utilities = render.GetViewUtilities();
+    static sc4::TerrainFrustumCull next;
+    if (!g_terrainView || !context || !utilities || !g_terrainView->NextViewCull(DrawContext(*context, *utilities, 0), next)) return rows;
+    return {true, next.rowBegin, next.rowEnd, next.colStart.data(), next.colEnd.data()};
+}
 
 namespace {
 ViewHost g_viewHost;

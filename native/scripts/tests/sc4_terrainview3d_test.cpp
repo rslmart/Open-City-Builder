@@ -275,7 +275,13 @@ int main() {
         dc.view.rightOrigin[0] = 1000.0f;
         TerrainViewMessage magnified; magnified.type = 0xa6b79621;
         CHECK(view.DoMessage(magnified));
+        // port: the tables are known before the draw that works them out, and asking changes nothing
+        TerrainFrustumCull next, again;
+        CHECK(view.NextViewCull(dc, next) && view.NextViewCull(dc, again) && view.ViewCull().colEnd[4] == narrow);
         view.ComputeViewFrustumOptimizationInfo(dc);
+        CHECK(next.rowBegin == view.ViewCull().rowBegin && next.rowEnd == view.ViewCull().rowEnd);
+        CHECK(next.colStart == view.ViewCull().colStart && next.colEnd == view.ViewCull().colEnd);
+        CHECK(!view.NextViewCull(dc, next));
         view.GetViewCullingInfo(&rowBegin, &rowEnd, &colStart, &colEnd);
         CHECK(narrow == 4 && colEnd[4] == 9);
     }

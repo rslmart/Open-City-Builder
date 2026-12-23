@@ -509,7 +509,8 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
     cIGZUnknown* CreateModelMaker() override { return native::CreateModelMaker(); }
     void InitModelMaker(cIGZUnknown* modelMaker) override { native::InitModelMaker(modelMaker); }
     void ShutdownCameraObject(cIGZUnknown* camera) override {}
-    void ShutdownSimulationClock(cIGZUnknown* clock) override {}
+    void StartAnimationTicks() override { native::StartAnimationTicks(); }
+    void StopAnimationTicks() override { native::StopAnimationTicks(); }
     bool UserDataDirectory(cIGZString& out) override { SL::UserDataDirectory(out); return SL::spSC4 != nullptr; }   // SL::UserDataDirectory
     cIGZWin* CreateWinAnimationRecorder() override { return native::NativeCreateWinAnimationRecorder(); }
     void RecorderSetAnimationOutputDirectory(cIGZWin* recorder, const cIGZString& directory, bool create) override {

@@ -141,6 +141,7 @@ __declspec(dllexport) unsigned long AmdPowerXpressRequestHighPerformance = 1;
 #include "app/NativeCityView.h"
 #include "app/NativeSimHosts.h"
 #include "app/NativeDisasterTools.h"
+#include "app/NativeGroundScene.h"
 #include "app/NativeModelMaker.h"
 #include "app/NativeFonts.h"
 #include "app/NativeGraphics.h"
@@ -1157,6 +1158,7 @@ struct FrameLaps {
         last = now;
     }
     std::uint32_t draws = 0;
+    std::string scene;   // PrepareScene's fields
     void End(std::uint32_t total, sc4::cSC4View3DWin* view, bool rightButton) {
         if (!on) return;
         const double interval = previousBegin > 0 ? begin - previousBegin : 0;
@@ -1172,8 +1174,9 @@ struct FrameLaps {
             std::snprintf(lock, sizeof lock, " lockwait=%.2f lockhold=%.1f ticks=%u rel=%.1f lockheld=%.1f lockparts=%u", city.waitMs, city.holdMs, city.ticks,
                           city.releasedMs, city.heldMs, city.heldParts);
         }
-        platform::PerfNote("frame %6.1f ms%s |%s draws %u%s rbutton %d%s", interval, interval > 25 ? " SLOW" : "", line.c_str(),
-                           total - draws, state, int(rightButton), lock);
+        platform::PerfNote("frame %6.1f ms%s |%s draws %u%s rbutton %d%s%s", interval, interval > 25 ? " SLOW" : "", line.c_str(),
+                           total - draws, state, int(rightButton), lock, scene.c_str());
+        scene.clear();
         draws = total;
     }
 } gLaps;
@@ -1210,6 +1213,60 @@ void PlanFrameStart() {
     gFrameStartMs = late >= 0 && late < FrameCapMs() / 4 ? gFrameStartMs + FrameCapMs() : now;
 }
 
+// The next picture's moving models, decals and shadows (built-in mod "simthread"; render/scene/, sc4/MoverScene.h,
+// sc4/GroundScene.h), after the last thing that changes them and before the drawing. The city's part is copied out with the city
+// lock held; the rest needs no city, so the simulation thread may tick meanwhile (mayRelease: Frame() only). SC4_SCENE_FREE=0 keeps
+// the lock for all of it.
+void PrepareScene(bool mayRelease) {
+    const auto cause = [](const char* text) { return *text ? text : "-"; };
+    if (!platform::CityWorkerExists()) return;
+    sc4::cSC43DRender* render = native::CityRenderer();
+    cMoverScene* movers = render ? render->Movers() : nullptr;
+    if (!movers) {
+        if (gDriver) gDriver->RunUploads();
+        return;
+    }
+    static const bool release = [] {
+        const char* text = std::getenv("SC4_SCENE_FREE");
+        return !text || std::strcmp(text, "0") != 0;
+    }();
+    render->ExtractMovers();
+    sc4::cGroundScene* ground = native::g_groundScene;
+    if (ground) native::ExtractGroundScene(*render);
+    const std::size_t groundBytes = ground ? ground->drawing.link.WaitingBytes() : 0;   // what this picture sent
+    const double extracted = platform::PerfNowMs(), firstHold = extracted - platform::CityLockData().mainHoldSince;
+    double prepared = 0;
+    bool open = false;
+    {
+        platform::CityFreePart free(mayRelease && release);
+        open = free.Open();
+        if (gDriver) gDriver->RunUploads();
+        movers->drawing.Prepare();
+        if (ground) ground->drawing.Prepare();
+        prepared = platform::PerfNowMs();
+    }
+    // whatever the simulation thread queued meanwhile is in GL now (CityLockReacquired), before anything is drawn
+    if (gLaps.on) {
+        static unsigned locked = 0;   // pictures prepared with the lock held
+        if (!open) ++locked;
+        char text[256];
+        const scene::MoverLink& link = movers->drawing.link;
+        std::snprintf(text, sizeof text, " hold1=%.2f free=%.2f back=%.2f movers=%zu prep=%u live=%u streambytes=%zu resets=%llu skipped=%llu locked=%u",
+                      firstHold, prepared - extracted, platform::PerfNowMs() - prepared, movers->Count(), render->moversPrepared,
+                      render->moversLive, link.WaitingBytes(), static_cast<unsigned long long>(link.Resets()),
+                      static_cast<unsigned long long>(link.Skipped()), locked);
+        gLaps.scene = text;   // prep and live: of the picture before
+        if (ground) {   // the ground's: pictures drawn as prepared / live after all, and how often the arrays were built
+            const scene::GroundLink& groundLink = ground->drawing.link;
+            std::snprintf(text, sizeof text, " shadows=%u/%u/%u decals=%u/%u/%u livecause=%s,%s groundbytes=%zu groundresets=%llu",
+                          ground->shadowCount.prepared, ground->shadowCount.live, ground->drawing.shadowBuilds, ground->decalCount.prepared,
+                          ground->decalCount.live, ground->drawing.decalBuilds, cause(ground->shadowCount.cause), cause(ground->decalCount.cause),
+                          groundBytes, static_cast<unsigned long long>(groundLink.Resets()));
+            gLaps.scene += text;
+        }
+    }
+}
+
 void Frame() {
     platform::NestScope nest;   // nothing inside a frame opens a release window of the city lock
     if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal) PlanFrameStart();
@@ -1236,7 +1293,7 @@ void Frame() {
     }
     gLaps.Lap("sim");
     // In a city the animation tick manager is ticked here (the region screen ticks it from its GZPaint; the city view's per-frame call is
-    // not recovered). Init is idempotent: the region screen shut it down when the city replaced it.
+    // not recovered). Init is idempotent: the view's DoPreCityInit did it.
     if (gAppWindow && gAppWindow->View3D() && native::StartAnimationTicks()) native::TickAnimation();
     gLaps.Lap("anim");
     native::EndFrameJobs();
@@ -1283,7 +1340,8 @@ void Frame() {
     }
     gMgr->Pump();
     gLaps.Lap("pump");
-    if (platform::CityWorkerExists() && gDriver) gDriver->RunUploads(true);   // a check: the reacquire already ran the queue
+    PrepareScene(true);
+    if (platform::CityWorkerExists()) gLaps.Lap("scene");
     if (!native::GraphicsDrawPaused()) gMgr->Plot();   // cGZGraphicSystem::Draw returns at once while the draw is paused
     gLaps.Lap("plot");
     // SC4_FLASHPROBE (kits): the top-left 120x80 of the drawn frame, its mean luminance, with the lit flash alpha of the frame
@@ -1313,7 +1371,7 @@ void Frame() {
 void CityLockReacquired() {
     if (sc4::cSC4Simulator* simulator = native::CitySimulatorObject(); simulator && simulator->InTick())
         platform::ThreadCheckFail("the main thread took the city lock inside a tick");
-    if (gDriver) gDriver->RunUploads(false);
+    if (gDriver) gDriver->RunUploads();
 }
 
 // The scenario verb uicheck: walks the window tree, counts the visible windows and reports each one whose area leaves the screen.
@@ -4486,7 +4544,7 @@ int main(int argc, char** argv) {
         // heads keep talking and the props keep moving under it.
         if (gAppWindow && gAppWindow->View3D() && native::StartAnimationTicks()) native::TickAnimation();
         gMgr->Pump();
-        if (platform::CityWorkerExists() && gDriver) gDriver->RunUploads(true);
+        PrepareScene(false);
         gMgr->Plot();
         Present();
         // debug: SC4_MODALINPUT="FRAME:X:Y,..." clicks inside the dialog at those frames of it (FRAME:type:TEXT, FRAME:key:VK type,

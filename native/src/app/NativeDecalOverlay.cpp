@@ -4,8 +4,10 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 
+#include "app/NativeGroundScene.h"
 #include "app/NativeModelMaker.h"
 #include "app/NativeTerrainView.h"
 #include "sc4/DecalEffect.h"
@@ -102,10 +104,80 @@ public:
     float CityWorldSizeZ() override { return g_city ? g_city->SizeZ() : 0.0f; }
 } g_effectHost;
 
-// V3F_C4UB_2T2F (the shadow pass's format; the second set is unused here).
-struct Vertex { float x, y, z; std::uint8_t rgba[4]; float u, v, u1, v1; };
+// kUseOverlayCulling (render bool 27, on in retail): the original draws only the overlays its spatial index finds in the terrain's
+// visible rows (SDSFindOverlaysToDraw); here the view's row tables, as the shadow pass reads them.
+scene::DecalView ReadView(scene::ViewRows rows) {
+    scene::DecalView view;
+    view.sea = g_terrain->GetSeaLevel();
+    view.snapshot = native::RenderBool(native::kRenderSnapshot);
+    view.maxX = static_cast<int>(g_terrain->CellCountX());
+    view.maxZ = static_cast<int>(g_terrain->CellCountZ());
+    rows.known = rows.known && native::RenderBool(native::kRenderUseOverlayCulling) &&
+                 rows.rowBegin < rows.rowEnd;   // tables not filled yet (before the terrain's first draw): draw everything
+    view.rows = rows;
+    return view;
+}
 
-std::uint8_t Byte(float value) { return static_cast<std::uint8_t>(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f); }
+// The live city as the arrays' source (render/scene/GroundArrays.h).
+struct LiveDecals {
+    const scene::DecalView& view;
+    int culled = 0;
+    std::uint32_t Slots(int layer) const {
+        cSTEOverlayManager* manager = g_managers[layer - scene::kLandLayer];
+        return manager ? static_cast<std::uint32_t>(manager->Overlays().size()) : 0;
+    }
+    const cOverlay* Overlay(int layer, std::uint32_t slot) const {
+        const cOverlay& overlay = g_managers[layer - scene::kLandLayer]->Overlays()[slot];
+        return overlay.freeLink == -1 ? &overlay : nullptr;
+    }
+    // the decal's texture, or the rendered text of a label (cISC4CachedStringTexture, DrawDecals 0x10072aa56)
+    int TextureId(const cOverlay& overlay) const {
+        return overlay.texture ? overlay.texture->GlTextureId() : overlay.stringTexture ? overlay.stringTexture->GlTextureId() : 0;
+    }
+    float Height(int x, int z) const { return g_terrain->GetAltitudeAtVertex(x, z); }
+    void OutOfView(const cOverlay& overlay) {
+        ++culled;
+        static int shown = 0;
+        if (!Debug() || shown++ >= 6) return;
+        const int z = std::clamp(overlay.rect.top, view.rows.rowBegin, view.rows.rowEnd - 1);
+        std::fprintf(stderr, "decals: outside rect %d,%d..%d,%d (row %d cols %d..%d)\n", overlay.rect.left, overlay.rect.top, overlay.rect.right,
+                     overlay.rect.bottom, z, view.rows.colStart[z], view.rows.colEnd[z]);
+    }
+    void Visiting(int layer, std::uint32_t slot, const cOverlay& overlay, int textureId) const {
+        static int listed = 0;
+        if (!Debug() || std::getenv("SC4_DECALDEBUG")[0] != '2' || listed++ >= 400) return;
+        std::fprintf(stderr, "decal overlay m%d #%u rect %d,%d..%d,%d alpha %.2f rgb %.2f %.2f %.2f mode %u flags %llx tex %d\n", layer - scene::kLandLayer, slot,
+                     overlay.rect.left, overlay.rect.top, overlay.rect.right, overlay.rect.bottom, overlay.alpha, overlay.color[0], overlay.color[1],
+                     overlay.color[2], overlay.drawMode, static_cast<unsigned long long>(overlay.flags), textureId);
+        const cS3DMatrix4& m = overlay.texMatrix;   // the texture coordinates at the rect's corners
+        for (int r = 0; r < 4; ++r)
+            std::fprintf(stderr, "decal matrix row %d: %.5f %.5f %.5f %.5f\n", r, m.m[r][0], m.m[r][1], m.m[r][2], m.m[r][3]);
+        for (int corner = 0; corner < 4; ++corner) {
+            const float wx = static_cast<float>((corner & 1) ? overlay.rect.right + 1 : overlay.rect.left) * 16.0f;
+            const float wz = static_cast<float>((corner & 2) ? overlay.rect.bottom + 1 : overlay.rect.top) * 16.0f;
+            const float wy = g_terrain->GetAltitudeAtVertex(static_cast<int>(wx / 16.0f), static_cast<int>(wz / 16.0f));
+            std::fprintf(stderr, "decal uv %d: world %.0f,%.0f -> %.3f,%.3f\n", corner, wx, wz,
+                         wx * m.m[0][0] + wy * m.m[1][0] + wz * m.m[2][0] + m.m[3][0],
+                         wx * m.m[0][1] + wy * m.m[1][1] + wz * m.m[2][1] + m.m[3][1]);
+        }
+    }
+};
+
+// SC4_SCENECHECK=1: the prepared arrays against fresh ones, draw by draw.
+void CheckPrepared(const scene::DecalView& view, const scene::DecalArrays& prepared) {
+    scene::DecalArrays fresh;
+    LiveDecals source{view};
+    scene::BuildDecals(view, source, fresh.vertices, [&](const scene::DecalDraw& draw) { fresh.draws.push_back(draw); });
+    sc4::cGroundScene::Count& count = g_groundScene->decalCount;
+    for (std::size_t n = 0; n < std::max(prepared.draws.size(), fresh.draws.size()); ++n) {
+        const scene::DecalDraw* p = n < prepared.draws.size() ? &prepared.draws[n] : nullptr;
+        const scene::DecalDraw* f = n < fresh.draws.size() ? &fresh.draws[n] : nullptr;
+        if (p && f && *p == *f && std::memcmp(&prepared.vertices[p->first], &fresh.vertices[f->first], p->count * sizeof(scene::GroundVertex)) == 0) continue;
+        ++count.differences;
+        std::fprintf(stderr, "scenecheck: decals: picture %u batch %zu differs: prepared texture %d mode %d count %zu, fresh texture %d mode %d count %zu\n",
+                     count.prepared, n, p ? p->texture : -1, p ? p->mode : -1, p ? p->count : 0, f ? f->texture : -1, f ? f->mode : -1, f ? f->count : 0);
+    }
+}
 
 // DrawDecals (0x10072aa56): depth offset 2, then per enabled decal overlay its draw mode's render state, its texture (clamped, or
 // repeated when the transform carries repeats), its colour and alpha; the triangles cover the overlay's cell rectangle on the
@@ -117,148 +189,40 @@ public:
     std::uint32_t Release() override { return --refs_; }
     void DrawViewObject(SC4DrawContext& context) override {
         if (!g_terrain || !g_managers[0]) return;
-        const int maxX = static_cast<int>(g_terrain->CellCountX()), maxZ = static_cast<int>(g_terrain->CellCountZ());
-        const float sea = g_terrain->GetSeaLevel();
-        bool begun = false;
-        int drawn = 0, culled = 0;
-        std::vector<Vertex> triangles;
-        // kUseOverlayCulling (render bool 27, on in retail): the original draws only the overlays its spatial index finds in the
-        // terrain's visible rows (SDSFindOverlaysToDraw); here the view's row tables, as the shadow pass reads them.
-        int rowBegin = 0, rowEnd = 0;
-        const std::int32_t* colStart = nullptr;
-        const std::int32_t* colEnd = nullptr;
-        const bool cull = native::RenderBool(native::kRenderUseOverlayCulling) && TerrainViewCullingInfo(rowBegin, rowEnd, colStart, colEnd) &&
-                          rowBegin < rowEnd;   // tables not filled yet (before the terrain's first draw): draw everything
-        const auto inView = [&](const cRZRect& r) {
-            const int top = std::max(r.top, rowBegin), bottom = std::min(r.bottom + 1, rowEnd);
-            for (int z = top; z < bottom; ++z)
-                if (colStart[z] - 1 <= r.right && r.left <= colEnd[z] + 1) return true;   // a cell of margin: either end may be inclusive
-            return false;
-        };
-        // The cells of a row a water manager's decal covers, left to right: those in view that are not land at all four corners.
-        // (The original draws its water mesh there, clipped to the decal and the view's columns, 0x10074c446; over land that mesh
-        // is under the terrain.) Found once a frame for all decals, a row when the first of them reaches it.
-        struct WaterRow { std::size_t begin = 0, end = 0; bool found = false; };
-        std::vector<WaterRow> waterRows;
-        std::vector<int> waterCells;
-        const auto waterRow = [&](int z) {
-            if (waterRows.empty()) waterRows.resize(static_cast<std::size_t>(maxZ));
-            WaterRow& row = waterRows[static_cast<std::size_t>(z)];
-            if (row.found) return row;
-            row.found = true;
-            row.begin = waterCells.size();
-            const auto dry = [&](int x) { return g_terrain->GetAltitudeAtVertex(x, z) >= sea && g_terrain->GetAltitudeAtVertex(x, z + 1) >= sea; };
-            const int xBegin = cull ? std::max(0, colStart[z] - 1) : 0, xEnd = cull ? std::min(maxX, colEnd[z] + 2) : maxX;
-            bool left = xBegin < xEnd && dry(xBegin);
-            for (int x = xBegin; x < xEnd; ++x) {
-                const bool right = dry(x + 1);
-                if (!left || !right) waterCells.push_back(x);
-                left = right;
+        scene::ViewRows rows;
+        rows.known = TerrainViewCullingInfo(rows.rowBegin, rows.rowEnd, rows.colStart, rows.colEnd);
+        const scene::DecalView view = ReadView(rows);
+        int drawn = 0;
+        const auto draw = [&](const scene::DecalDraw& decal, const scene::GroundVertex* vertices) {
+            if (drawn++ == 0) {
+                context.ResetModelViewTransform();
+                context.SetDepthOffset(2);
             }
-            row.end = waterCells.size();
-            return row;
+            context.SetRenderState(g_managers[decal.layer - scene::kLandLayer]->RenderStates()[static_cast<std::size_t>(decal.mode)]);
+            context.SetTexture(decal.texture, 0);
+            context.SetTexFiltering(1, 1, 0);
+            context.SetTexWrapModes(decal.wrapU, decal.wrapV, 0);
+            for (std::size_t n = 0; n < decal.count; n += 3000)
+                context.DrawPrims(0, 11, static_cast<int>(std::min<std::size_t>(3000, decal.count - n)), vertices + n);
         };
-        // kRenderSnapshot (the region view thumbnail's frames): Windows DrawOverlays 0x00738a50 draws nothing for a dynamic
-        // manager (2 and 3), and DrawDecals 0x00736790 takes only the smooth decals (mask 0x91 instead of 0x11).
-        const bool snapshot = native::RenderBool(native::kRenderSnapshot);
-        const std::uint32_t mask = snapshot ? 0x91u : 0x11u;
-        for (int index = 0; index < 4; ++index) {
-            cSTEOverlayManager* manager = g_managers[index];
-            if (!manager || (snapshot && manager->IsDynamic())) continue;
-            const bool water = (index & 1) != 0;
-            auto& slots = manager->Overlays();
-            for (std::uint32_t i = 0; i < slots.size(); ++i) {
-                const cOverlay& overlay = slots[i];
-                if (overlay.freeLink != -1 || (overlay.flags & mask) != mask) continue;   // DrawDecals' mask
-                // the decal's texture, or the rendered text of a label (cISC4CachedStringTexture, DrawDecals 0x10072aa56)
-                const int textureId = overlay.texture ? overlay.texture->GlTextureId() : overlay.stringTexture ? overlay.stringTexture->GlTextureId() : 0;
-                if (!textureId) continue;
-                if (cull && !inView(overlay.rect)) {
-                    static int shown = 0;
-                    if (Debug() && shown++ < 6) {
-                        const int z = std::clamp(overlay.rect.top, rowBegin, rowEnd - 1);
-                        std::fprintf(stderr, "decals: outside rect %d,%d..%d,%d (row %d cols %d..%d)\n", overlay.rect.left, overlay.rect.top,
-                                     overlay.rect.right, overlay.rect.bottom, z, colStart[z], colEnd[z]);
-                    }
-                    ++culled;
-                    continue;
-                }
-                const int x0 = std::max(0, overlay.rect.left), z0 = std::max(0, overlay.rect.top);
-                // DrawRect (0x10072b342) hands the terrain view the rect with right / bottom + 1: the stored edges are inclusive cells
-                const int x1 = std::min(maxX, overlay.rect.right + 1), z1 = std::min(maxZ, overlay.rect.bottom + 1);
-                // Of those cells only the ones in view, as the original's subset draws clip each row to the view's columns
-                // (DrawWaterSurfaceSubsetInViewFrustum 0x10074c446): a decal over the whole city costs what the view holds.
-                // The same margin as inView, so every decal it lets through keeps at least one cell.
-                const int zBegin = cull ? std::max(z0, rowBegin) : z0, zEnd = cull ? std::min(z1, rowEnd) : z1;
-                static int listed = 0;
-                if (Debug() && std::getenv("SC4_DECALDEBUG")[0] == '2' && listed++ < 400)
-                    std::fprintf(stderr, "decal overlay m%d #%u rect %d,%d..%d,%d alpha %.2f rgb %.2f %.2f %.2f mode %u flags %llx tex %d\n", index, i,
-                                 overlay.rect.left, overlay.rect.top, overlay.rect.right, overlay.rect.bottom, overlay.alpha, overlay.color[0], overlay.color[1],
-                                 overlay.color[2], overlay.drawMode, static_cast<unsigned long long>(overlay.flags), textureId);
-                if (Debug() && std::getenv("SC4_DECALDEBUG")[0] == '2' && listed < 400) {   // the texture coordinates at the rect's corners
-                    const cS3DMatrix4& m = overlay.texMatrix;
-                    for (int r = 0; r < 4; ++r)
-                        std::fprintf(stderr, "decal matrix row %d: %.5f %.5f %.5f %.5f\n", r, m.m[r][0], m.m[r][1], m.m[r][2], m.m[r][3]);
-                    for (int corner = 0; corner < 4; ++corner) {
-                        const float wx = static_cast<float>((corner & 1) ? overlay.rect.right + 1 : overlay.rect.left) * 16.0f;
-                        const float wz = static_cast<float>((corner & 2) ? overlay.rect.bottom + 1 : overlay.rect.top) * 16.0f;
-                        const float wy = g_terrain->GetAltitudeAtVertex(static_cast<int>(wx / 16.0f), static_cast<int>(wz / 16.0f));
-                        std::fprintf(stderr, "decal uv %d: world %.0f,%.0f -> %.3f,%.3f\n", corner, wx, wz,
-                                     wx * m.m[0][0] + wy * m.m[1][0] + wz * m.m[2][0] + m.m[3][0],
-                                     wx * m.m[0][1] + wy * m.m[1][1] + wz * m.m[2][1] + m.m[3][1]);
-                    }
-                }
-                if (x1 <= x0 || z1 <= z0) continue;
-                const std::uint8_t rgba[4] = {Byte(overlay.color[0]), Byte(overlay.color[1]), Byte(overlay.color[2]), Byte(overlay.alpha)};
-                if (rgba[3] == 0) continue;
-                auto vertex = [&](int x, int z) {
-                    const float wx = static_cast<float>(x) * 16.0f, wz = static_cast<float>(z) * 16.0f;
-                    float wy = g_terrain->GetAltitudeAtVertex(x, z);
-                    if (water) wy = std::max(wy, sea);
-                    const cS3DMatrix4& m = overlay.texMatrix;   // row vectors: (x, y, z, 1) * m
-                    Vertex out{wx, wy, wz, {rgba[0], rgba[1], rgba[2], rgba[3]}, 0, 0, 0, 0};
-                    out.u = wx * m.m[0][0] + wy * m.m[1][0] + wz * m.m[2][0] + m.m[3][0];
-                    out.v = wx * m.m[0][1] + wy * m.m[1][1] + wz * m.m[2][1] + m.m[3][1];
-                    return out;
-                };
-                const auto addCell = [&](int x, int z) {
-                    const Vertex a = vertex(x, z), b = vertex(x + 1, z), c = vertex(x, z + 1), d = vertex(x + 1, z + 1);
-                    triangles.insert(triangles.end(), {a, b, c, b, d, c});
-                };
+        // The arrays the drawing prepared without the city lock (built-in mod "simthread"), when they still show the city.
+        const scene::DecalArrays* prepared = g_groundScene && !Debug() ? g_groundScene->Decals(view) : nullptr;
+        if (prepared) {
+            if (GroundSceneCheck()) CheckPrepared(view, *prepared);
+            for (const scene::DecalDraw& decal : prepared->draws) draw(decal, prepared->vertices.data() + decal.first);
+        } else {
+            LiveDecals source{view};
+            std::vector<scene::GroundVertex> triangles;
+            scene::BuildDecals(view, source, triangles, [&](const scene::DecalDraw& decal) {
+                draw(decal, triangles.data());
                 triangles.clear();
-                for (int z = zBegin; z < zEnd; ++z) {
-                    const int xBegin = cull ? std::max(x0, colStart[z] - 1) : x0, xEnd = cull ? std::min(x1, colEnd[z] + 2) : x1;
-                    if (xBegin >= xEnd) continue;
-                    if (!water) {
-                        for (int x = xBegin; x < xEnd; ++x) addCell(x, z);
-                        continue;
-                    }
-                    // a water manager's decal lies on the water surface (a label goes to a land and a water manager both)
-                    const WaterRow row = waterRow(z);
-                    const auto end = waterCells.begin() + static_cast<std::ptrdiff_t>(row.end);
-                    for (auto x = std::lower_bound(waterCells.begin() + static_cast<std::ptrdiff_t>(row.begin), end, xBegin); x != end && *x < xEnd; ++x)
-                        addCell(*x, z);
-                }
-                if (triangles.empty()) continue;
-                if (!begun) {
-                    context.ResetModelViewTransform();
-                    context.SetDepthOffset(2);
-                    begun = true;
-                }
-                context.SetRenderState(manager->RenderStates()[overlay.drawMode < 5 ? overlay.drawMode : 0]);
-                context.SetTexture(textureId, 0);
-                context.SetTexFiltering(1, 1, 0);
-                const int wrap = (overlay.flags & (kOverlayFlagHeightMap | kOverlayFlagTransformed)) ? 3 : 2;   // GD 2 clamp, 3 repeat
-                context.SetTexWrapModes(wrap, (overlay.flags & kOverlayFlagHeightMap) ? 2 : wrap, 0);
-                for (std::size_t n = 0; n < triangles.size(); n += 3000)
-                    context.DrawPrims(0, 11, static_cast<int>(std::min<std::size_t>(3000, triangles.size() - n)), triangles.data() + n);
-                ++drawn;
-            }
+            });
+            static int reported = 0;
+            if (Debug() && (reported++ < 5 || reported % 60 == 0))
+                std::fprintf(stderr, "decals: %d overlays drawn, %d outside the view (rows %d..%d)\n", drawn, source.culled,
+                             view.rows.known ? view.rows.rowBegin : -1, view.rows.known ? view.rows.rowEnd : -1);
         }
-        static int reported = 0;
-        if (Debug() && (reported++ < 5 || reported % 60 == 0))
-            std::fprintf(stderr, "decals: %d overlays drawn, %d outside the view (rows %d..%d)\n", drawn, culled, cull ? rowBegin : -1, cull ? rowEnd : -1);
-        if (!begun) return;
+        if (!drawn) return;
         context.SetDepthOffset(0);
         context.SetDefaultRenderState();
     }
@@ -297,6 +261,8 @@ void DetachDecalOverlays() {
 }
 
 cSTEOverlayManager* DecalOverlayManager(int index) { return index >= 0 && index < 4 ? g_managers[index] : nullptr; }
+
+scene::DecalView NextDecalView(const scene::ViewRows& rows) { return ReadView(rows); }
 
 IOverlayTexture* CreateFootprintTexture(int size, int marginX, int marginZ) {
     if (size <= 0) return nullptr;

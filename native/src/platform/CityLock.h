@@ -2,7 +2,8 @@
 // city's live state.
 //  - Rule M: the main thread owns the lock by default. It gives it up only inside a release window (CityReleaseWindow: the
 //    swap and its pacing, the nap, the frame-cap wait, simdays' day wait), and only at nesting depth 0: not inside Frame(),
-//    an event handler, a modal loop or a park scope.
+//    an event handler, a modal loop or a park scope. One window opens inside Frame(), at depth 1: its free part (CityFreePart),
+//    between the last thing that changes the city's picture and the drawing.
 //  - Rule H: the simulation thread holds the lock for one whole tick (cSC4Simulator::OnTick). While the main thread waits for
 //    the lock, CityLockWanted() is true and the tick ends at its next budget check, through its ordinary exit.
 //  - Fairness: a turnstile, so the waiting main thread gets the lock at the very next tick end.
@@ -98,6 +99,9 @@ inline bool OwnsCityLock() {
 }
 inline void SetCityReacquireHook(void (*hook)()) { CityLockData().reacquireHook = hook; }
 
+// This thread prepares a picture from copies (CityFreePart): it must not reach the city, whoever holds the lock.
+inline thread_local bool tPreparingPicture = false;
+
 #if defined(OCB_THREADCHECK)
 inline void ThreadCheckFail(const char* what) {
     std::fprintf(stderr, "thread check: %s\n", what);
@@ -105,9 +109,16 @@ inline void ThreadCheckFail(const char* what) {
 }
 // An entry point of live city state (the agents' messages, the occupant and network managers): the caller owns the city lock.
 inline void AssertCityOwner(const char* what) {
-    if (OwnsCityLock()) return;
-    std::fprintf(stderr, "thread check: %s reached without the city lock\n", what);
+    if (tPreparingPicture) std::fprintf(stderr, "thread check: %s reached while a picture is prepared\n", what);
+    else if (OwnsCityLock()) return;
+    else std::fprintf(stderr, "thread check: %s reached without the city lock\n", what);
     std::abort();
+}
+// A read or change of the city that needs no lock of its own (a job's thread may make it for the lock's owner): the terrain, the
+// overlays, the lighting, the effects, the city's components. Only the preparation of a picture may not. The mark is the thread's
+// own, so jobs that a preparation starts are not covered.
+inline void AssertNotPreparing(const char* what) {
+    if (tPreparingPicture) AssertCityOwner(what);
 }
 // A lifecycle site (city load and close, simulator Init and Shutdown): the lock is owned and the worker is parked.
 inline void AssertCityParked(const char* what) {
@@ -120,6 +131,7 @@ inline void AssertCityParked(const char* what) {
 #else
 inline void ThreadCheckFail(const char*) {}
 inline void AssertCityOwner(const char*) {}
+inline void AssertNotPreparing(const char*) {}
 inline void AssertCityParked(const char*) {}
 #endif
 
@@ -259,10 +271,10 @@ struct ParkScope {
 // otherwise it does nothing. Leaving it the main thread takes the lock back (the turnstile) and runs the reacquire hook.
 class CityReleaseWindow {
 public:
-    CityReleaseWindow() {
+    explicit CityReleaseWindow(int depth = 0) {   // depth 1: CityFreePart
         CityLockState& s = CityLockData();
-        open_ = s.worker.load(std::memory_order_acquire) && s.mode == SimThreadMode::Normal && s.nest == 0 && !s.quit &&
-                std::this_thread::get_id() == s.mainId;
+        open_ = s.worker.load(std::memory_order_acquire) && s.mode == SimThreadMode::Normal && s.nest == depth && !s.quit &&
+                (depth == 0 || s.parkDepth == 0) && std::this_thread::get_id() == s.mainId;
         if (!open_) return;
         {   // the day wait's baseline, before the worker can run: a day it passes right after the release counts
             std::lock_guard<std::mutex> lock(s.wakeMutex);
@@ -293,6 +305,21 @@ private:
     bool open_ = false;
     double released_ = 0;
     std::uint64_t days_ = 0;   // the days passed when the window opened (under wakeMutex)
+};
+
+// The free part of a frame: the next picture is prepared from copies (render/scene/) while the simulation thread may tick. It opens
+// only from Frame() itself: in an event handler, a modal loop, a park scope and lockstep, or with mayOpen false, the same work runs
+// with the lock held.
+class CityFreePart {
+public:
+    explicit CityFreePart(bool mayOpen) : window_(mayOpen ? 1 : -1) { tPreparingPicture = true; }
+    ~CityFreePart() { tPreparingPicture = false; }   // before the window closes and runs the reacquire hook
+    bool Open() const { return window_.Open(); }
+    CityFreePart(const CityFreePart&) = delete;
+    CityFreePart& operator=(const CityFreePart&) = delete;
+
+private:
+    CityReleaseWindow window_;
 };
 
 // Quit (R4): once, from the main thread while it owns the lock. Quit and a permanent park are set, the lock is let go for good,

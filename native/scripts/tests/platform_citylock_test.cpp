@@ -91,6 +91,30 @@ int main() {
         Sleep(20);
     }
     CHECK(fake.ticks == 0);
+    // the frame's free part: the worker ticks inside Frame() (depth 1), but not in a frame in a handler, in a park scope or held on purpose
+    {
+        NestScope frame;
+        {
+            NestScope inner;
+            CityFreePart part(true);
+            CHECK(!part.Open());
+        }
+        {
+            ParkScope park;
+            CityFreePart part(true);
+            CHECK(!part.Open());
+        }
+        { CityFreePart part(false); CHECK(!part.Open() && OwnsCityLock()); }
+        const double limit = Now() + 5000;
+        {
+            CityFreePart part(true);
+            CHECK(part.Open() && !OwnsCityLock());
+            while (fake.ticks == 0 && Now() < limit) Sleep(0.5);
+        }
+        CHECK(fake.ticks > 0 && OwnsCityLock());
+    }
+    fake.ticks = 0;
+    fake.ownedInTick = 0;
     // park: no window inside a park scope; and a worker that gets the lock while parked does not tick
     {
         ParkScope park;
@@ -205,6 +229,7 @@ int main() {
     { CityReleaseWindow window; CHECK(!window.Open()); }   // lockstep has no release windows
     {
         NestScope frame;   // the hand-off runs inside Frame()
+        { CityFreePart part(true); CHECK(!part.Open()); }
         CHECK(CityLockstepTick(7, true) && step.ticks == 1 && step.lastNumber == 7);
         CHECK(CityLockstepTick(8, true) && CityLockstepTick(9, true) && step.ticks == 3 && step.lastNumber == 9);
         CHECK(step.clockInTick == 3 && step.ownedInTick == 3 && OwnsCityLock());

@@ -15,6 +15,7 @@
 #include "sc4/PackedRenderState.h"
 #include "sc4/Render3D.h"
 #include "app/NativeDecalOverlay.h"
+#include "app/NativeGroundScene.h"
 #include "app/NativeModelMaker.h"
 #include "app/NativeTerrainView.h"
 #include "platform/PerfLog.h"
@@ -151,10 +152,10 @@ public:
 };
 Adapter g_adapter;
 
-// V3F_C4UB_2T2F: stage 0 the model texture through the overlay's projection (texMatrix), stage 1 the soft-edge mask through its
-// shadowMatrix (the projection followed by the map of the mesh's UV box onto [0.25, 0.75]): the mask clips each shadow to its own mesh,
-// without it a model whose texture is an atlas casts the neighbouring pictures too.
-struct Vertex { float x, y, z; std::uint8_t rgba[4]; float u, v, u1, v1; };
+// The vertices (scene::GroundVertex) carry stage 0, the model texture through the overlay's projection (texMatrix), and stage 1, the
+// soft-edge mask through its shadowMatrix (the projection followed by the map of the mesh's UV box onto [0.25, 0.75]): the mask clips
+// each shadow to its own mesh, without it a model whose texture is an atlas casts the neighbouring pictures too.
+using Vertex = scene::GroundVertex;
 
 // The overlay manager's shadow texture (Init: factory slot 0x28, instance 0xaa592b77, the factory's shadow group 0x1abe787d).
 int MaskTexture() {
@@ -164,31 +165,59 @@ int MaskTexture() {
 
 bool g_keep = false;   // the built-in mod "keptshadows", read when a city is opened
 
-// One draw per (texture, faded strength): DrawShadows sets the alpha reference per overlay to strength * falloff * threshold.
-using Batches = std::map<std::pair<int, std::uint8_t>, std::vector<Vertex>>;
+using Batches = scene::ShadowBatches;
 
-struct ShadowArrays {
-    Batches batches;
+struct ShadowArrays : scene::ShadowArrays {
     std::vector<std::pair<const IOverlayTexture*, int>> textures;   // kept arrays only: the overlays' textures and the numbers they had
-    std::size_t live = 0;
 };
 
 // Everything the arrays are built from. The managers, the terrain and the lighting stand for themselves by a revision that is never
 // given out twice (sc4/Revision.h); the texture numbers are asked anew in every picture.
 struct ShadowInputs {
     std::uint64_t managers[3] = {}, terrain = 0, lighting = 0;
-    float nightFade = 0, strength = 0, sea = 0;
-    std::uint8_t rgb[3] = {};
-    bool snapshot = false, culled = false;
-    int maxX = 0, maxZ = 0, rowBegin = 0, rowEnd = 0;
-    const std::int32_t* colStart = nullptr;   // the terrain view's tables, which change in place: the kept arrays have a copy
-    const std::int32_t* colEnd = nullptr;
+    float nightFade = 0;
+    scene::ShadowView view;   // its row tables are the terrain view's, which change in place: the kept arrays have a copy
 };
 
 // The three layers of the pass: the model shadows, then the terrain view's static land and water managers.
-cSTEOverlayManager* LayerManager(int layer) { return layer == 0 ? g_manager : DecalOverlayManager(layer - 1); }
+cSTEOverlayManager* LayerManager(int layer) { return layer == scene::kShadowLayer ? g_manager : DecalOverlayManager(layer - 1); }
 
-ShadowInputs ReadInputs(float strength, const std::uint8_t (&rgb)[3]) {
+// dev: SC4_SHADOWDBG=1 draws the rectangles untextured in red, =2 keeps the textures and the mask but draws red at full strength
+const int dbgMode = std::getenv("SC4_SHADOWDBG") ? std::atoi(std::getenv("SC4_SHADOWDBG")) : 0;
+const bool dbg = dbgMode == 1, red = dbgMode != 0;
+
+// The shadow colour the original puts in the texture factor (SetTexColor), its alpha being strength * falloff per overlay; the port's
+// quad pass carries both in the vertex colour (the accurate combiner reads the colour and alpha of "current").
+struct ShadowColour {
+    cS3DVector4 colour;
+    float strength = 0, threshold = 0;
+    ShadowColour() { g_host.ShadowService()->GetShadowColor(colour, strength, threshold); }
+};
+
+scene::ShadowView ReadView(const ShadowColour& light, scene::ViewRows rows) {
+    static const bool pieceShadows = std::getenv("SC4_NOPIECESHADOWS") == nullptr;   // dev: leave the shadow decals out
+    scene::ShadowView view;
+    view.strength = light.strength;
+    view.sea = g_terrain->GetSeaLevel();
+    const float rgb[3] = {light.colour.x, light.colour.y, light.colour.z};
+    for (int c = 0; c < 3; ++c) view.rgb[c] = static_cast<std::uint8_t>(std::clamp(rgb[c], 0.0f, 1.0f) * 255.0f);
+    view.snapshot = native::RenderBool(native::kRenderSnapshot);
+    view.untextured = dbg;
+    view.red = red;
+    view.pieces = pieceShadows;
+    view.maxX = static_cast<int>(g_terrain->CellCountX());
+    view.maxZ = static_cast<int>(g_terrain->CellCountZ());
+    // only the cells in view: the terrain view's view-frustum row tables (rows are z, colStart[z]..colEnd[z] the x range). The
+    // original draws the shadows inside the terrain draw and reads its draw-frustum tables (SDSFindOverlaysToDraw through
+    // GetTerrainCullingInfo); this pass runs every frame after the dynamic view, and with the backing store the terrain is only
+    // drawn where the view changed, so its draw-frustum tables would cover that region alone.
+    view.rows = rows;
+    view.rows.rowBegin = std::max(0, rows.rowBegin);
+    view.rows.rowEnd = std::min(view.maxZ, rows.rowEnd);
+    return view;
+}
+
+ShadowInputs ReadInputs(const ShadowColour& light) {
     ShadowInputs in;
     for (int layer = 0; layer < 3; ++layer)
         if (const cSTEOverlayManager* manager = LayerManager(layer)) in.managers[layer] = manager->ShadowRevision();
@@ -197,77 +226,35 @@ ShadowInputs ReadInputs(float strength, const std::uint8_t (&rgb)[3]) {
         in.lighting = lighting->ShadowRevision();
         in.nightFade = lighting->NightShadowFade();
     }
-    in.strength = strength;
-    in.sea = g_terrain->GetSeaLevel();
-    std::copy(rgb, rgb + 3, in.rgb);
-    in.snapshot = native::RenderBool(native::kRenderSnapshot);
-    in.maxX = static_cast<int>(g_terrain->CellCountX());
-    in.maxZ = in.rowEnd = static_cast<int>(g_terrain->CellCountZ());
-    // only the cells in view: the terrain view's view-frustum row tables (rows are z, colStart[z]..colEnd[z] the x range). The
-    // original draws the shadows inside the terrain draw and reads its draw-frustum tables (SDSFindOverlaysToDraw through
-    // GetTerrainCullingInfo); this pass runs every frame after the dynamic view, and with the backing store the terrain is only
-    // drawn where the view changed, so its draw-frustum tables would cover that region alone.
-    in.culled = TerrainViewCullingInfo(in.rowBegin, in.rowEnd, in.colStart, in.colEnd);
-    in.rowBegin = std::max(0, in.rowBegin);
-    in.rowEnd = std::min(in.maxZ, in.rowEnd);
+    scene::ViewRows rows;
+    rows.known = TerrainViewCullingInfo(rows.rowBegin, rows.rowEnd, rows.colStart, rows.colEnd);
+    in.view = ReadView(light, rows);
     return in;
 }
 
-// dev: SC4_SHADOWDBG=1 draws the rectangles untextured in red, =2 keeps the textures and the mask but draws red at full strength
-const int dbgMode = std::getenv("SC4_SHADOWDBG") ? std::atoi(std::getenv("SC4_SHADOWDBG")) : 0;
-const bool dbg = dbgMode == 1, red = dbgMode != 0;
+// The live city as the arrays' source (render/scene/GroundArrays.h).
+struct LiveShadows {
+    ShadowArrays& out;
+    std::uint32_t Slots(int layer) const {
+        cSTEOverlayManager* manager = LayerManager(layer);
+        return manager ? static_cast<std::uint32_t>(manager->Overlays().size()) : 0;
+    }
+    const cOverlay* Overlay(int layer, std::uint32_t slot) const {
+        const cOverlay& overlay = LayerManager(layer)->Overlays()[slot];
+        return overlay.freeLink == -1 ? &overlay : nullptr;
+    }
+    int TextureId(const cOverlay& overlay) {
+        const int id = overlay.texture->GlTextureId();
+        if (g_keep) out.textures.push_back({overlay.texture, id});
+        return id;
+    }
+    float Height(int x, int z) const { return g_terrain->GetAltitudeAtVertex(x, z); }
+    float Falloff(const cS3DVector2& centre) const { return g_host.ShadowService()->ShadowFalloff(centre); }
+};
 
 void BuildShadows(const ShadowInputs& in, ShadowArrays& out) {
-    IOverlayShadowService* service = g_host.ShadowService();
-    // The model shadows (this manager), then the shadow decals of the terrain view's static land and water managers (0 and 1,
-    // where the pre-built network pieces' UpdateShadow puts them). Those take DrawRect's inclusive cell rectangle, and the water
-    // one lies on the water surface without the land pass's falloff (DrawShadows with drawWaterPass_).
-    const struct { cSTEOverlayManager* manager; bool decals, water; } layers[3] = {
-        {LayerManager(0), false, false}, {LayerManager(1), true, false}, {LayerManager(2), true, true}};
-    static const bool pieceShadows = std::getenv("SC4_NOPIECESHADOWS") == nullptr;   // dev: leave the shadow decals out
-    for (const auto& layer : layers) {
-      if (!layer.manager) continue;
-      if (in.snapshot && layer.manager->IsDynamic()) continue;   // Windows DrawOverlays 0x00738a50: dynamic managers draw nothing in a snapshot
-      if (layer.decals && !pieceShadows) continue;
-      auto& slots = layer.manager->Overlays();
-      const int grow = layer.decals ? 1 : 0;
-      for (std::uint32_t i = 0; i < slots.size(); ++i) {
-        const cOverlay& overlay = slots[i];
-        if (overlay.freeLink == -1 && (overlay.flags & kOverlayFlagShadow)) ++out.live;
-        if (overlay.freeLink != -1 || (overlay.flags & 9u) != 9u || !overlay.texture) continue;
-        const int x0 = std::max(0, overlay.rect.left), z0 = std::max(in.rowBegin, overlay.rect.top);
-        const int x1 = std::min(in.maxX, overlay.rect.right + grow), z1 = std::min(in.rowEnd, overlay.rect.bottom + grow);
-        if (x1 <= x0 || z1 <= z0) continue;
-        // DrawShadows: the strength falls off with the location of the rectangle's centre (land pass), and a faint shadow is skipped
-        const cS3DVector2 centre{8.0f * static_cast<float>(overlay.rect.left + overlay.rect.right), 8.0f * static_cast<float>(overlay.rect.top + overlay.rect.bottom)};
-        const float strengthHere = std::clamp(layer.water ? in.strength : in.strength * service->ShadowFalloff(centre), 0.0f, 1.0f);
-        if (strengthHere < 0.05f) continue;
-        const std::uint8_t overlayAlpha = static_cast<std::uint8_t>(strengthHere * 255.0f);
-        const int textureId = overlay.texture->GlTextureId();
-        if (g_keep) out.textures.push_back({overlay.texture, textureId});
-        std::vector<Vertex>& triangles = out.batches[{dbg ? 0 : textureId, overlayAlpha}];
-        // world position -> texture coordinates through a row-vector matrix (the texture transform of DrawShadows, which the
-        // original applies to the camera-space position after the inverse view: the same as applying it to the world position)
-        auto project = [](const cS3DMatrix4& m, float wx, float wy, float wz, float& u, float& v) {
-            const float w = wx * m.m[0][3] + wy * m.m[1][3] + wz * m.m[2][3] + m.m[3][3];
-            const float inverseW = (w > 1e-6f || w < -1e-6f) ? 1.0f / w : 1.0f;
-            u = (wx * m.m[0][0] + wy * m.m[1][0] + wz * m.m[2][0] + m.m[3][0]) * inverseW;
-            v = (wx * m.m[0][1] + wy * m.m[1][1] + wz * m.m[2][1] + m.m[3][1]) * inverseW;
-        };
-        auto vertex = [&](int x, int z) {
-            const float wx = x * 16.0f, wz = z * 16.0f, wy = layer.water ? std::max(g_terrain->GetAltitudeAtVertex(x, z), in.sea) : g_terrain->GetAltitudeAtVertex(x, z);
-            Vertex corner{wx, wy, wz, {red ? std::uint8_t(255) : in.rgb[0], red ? std::uint8_t(0) : in.rgb[1], red ? std::uint8_t(0) : in.rgb[2], red ? std::uint8_t(255) : overlayAlpha}, 0, 0, 0, 0};
-            project(overlay.texMatrix, wx, wy, wz, corner.u, corner.v);
-            project(overlay.shadowMatrix, wx, wy, wz, corner.u1, corner.v1);
-            return corner;
-        };
-        for (int z = z0; z < z1; ++z)
-            for (int x = std::max(x0, in.culled ? static_cast<int>(in.colStart[z]) : 0); x < std::min(x1, in.culled ? static_cast<int>(in.colEnd[z]) : in.maxX); ++x) {
-                const Vertex a = vertex(x, z), b = vertex(x + 1, z), c = vertex(x, z + 1), d = vertex(x + 1, z + 1);
-                triangles.insert(triangles.end(), {a, b, c, b, d, c});
-            }
-      }
-    }
+    LiveShadows source{out};
+    scene::BuildShadows(in.view, source, out);
 }
 
 struct {
@@ -282,45 +269,53 @@ std::map<std::string, unsigned> g_causes;
 // What the kept arrays no longer fit, or null. The textures come last: their pointers are only good while no overlay has gone.
 const char* WhyRebuild(const ShadowInputs& in) {
     const ShadowInputs& was = g_kept.in;
+    const scene::ViewRows& rows = in.view.rows;
+    const scene::ViewRows& wasRows = was.view.rows;
     if (!g_kept.valid) return "first";
     if (!std::equal(in.managers, in.managers + 3, was.managers)) return "shadows";
-    if (in.terrain != was.terrain || in.maxX != was.maxX || in.maxZ != was.maxZ) return "terrain";
+    if (in.terrain != was.terrain || in.view.maxX != was.view.maxX || in.view.maxZ != was.view.maxZ) return "terrain";
     if (in.lighting != was.lighting) return "hill shadow";
     if (in.nightFade != was.nightFade) return "night";
-    if (in.strength != was.strength || !std::equal(in.rgb, in.rgb + 3, was.rgb)) return "colour";
-    if (in.sea != was.sea) return "sea level";
-    if (in.snapshot != was.snapshot) return "snapshot";
-    if (in.culled != was.culled || in.rowBegin != was.rowBegin || in.rowEnd != was.rowEnd) return "view";
-    if (in.culled && in.rowBegin < in.rowEnd && (!std::equal(g_kept.colStart.begin(), g_kept.colStart.end(), in.colStart + in.rowBegin) ||
-                                                 !std::equal(g_kept.colEnd.begin(), g_kept.colEnd.end(), in.colEnd + in.rowBegin))) return "view";
+    if (in.view.strength != was.view.strength || !std::equal(in.view.rgb, in.view.rgb + 3, was.view.rgb)) return "colour";
+    if (in.view.sea != was.view.sea) return "sea level";
+    if (in.view.snapshot != was.view.snapshot) return "snapshot";
+    if (rows.known != wasRows.known || rows.rowBegin != wasRows.rowBegin || rows.rowEnd != wasRows.rowEnd) return "view";
+    if (rows.known && rows.rowBegin < rows.rowEnd && (!std::equal(g_kept.colStart.begin(), g_kept.colStart.end(), rows.colStart + rows.rowBegin) ||
+                                                      !std::equal(g_kept.colEnd.begin(), g_kept.colEnd.end(), rows.colEnd + rows.rowBegin))) return "view";
     for (const auto& [texture, id] : g_kept.arrays.textures)
         if (texture->GlTextureId() != id) return "texture";
     return nullptr;
 }
 
-// SC4_SHADOWCHECK=1: the kept arrays against fresh ones, batch by batch in the order they are drawn. The fresh ones then take their
-// place, so a missed change is printed once and not in every later picture.
-void CheckKept(const ShadowInputs& in) {
-    ShadowArrays fresh;
-    BuildShadows(in, fresh);
-    const Batches& kept = g_kept.arrays.batches;
-    const unsigned before = g_stats.differences;
-    auto k = kept.begin();
-    auto f = fresh.batches.begin();
-    for (std::size_t n = 0; k != kept.end() || f != fresh.batches.end(); ++n) {
-        const bool both = k != kept.end() && f != fresh.batches.end();
+// Arrays built ahead against fresh ones, batch by batch in the order they are drawn: how many differ, each printed.
+unsigned CompareBatches(const char* check, const char* name, unsigned picture, const Batches& ahead, const Batches& fresh) {
+    unsigned differences = 0;
+    auto k = ahead.begin();
+    auto f = fresh.begin();
+    for (std::size_t n = 0; k != ahead.end() || f != fresh.end(); ++n) {
+        const bool both = k != ahead.end() && f != fresh.end();
         if (!both || k->first != f->first || k->second.size() != f->second.size() || (!k->second.empty() &&
             std::memcmp(k->second.data(), f->second.data(), k->second.size() * sizeof(Vertex)) != 0)) {
-            ++g_stats.differences;
+            ++differences;
             const auto text = [](bool there, const auto& at) {
                 return there ? "texture " + std::to_string(at->first.first) + " alpha " + std::to_string(at->first.second) + " count " + std::to_string(at->second.size()) : std::string("none");
             };
-            std::fprintf(stderr, "shadowcheck: picture %u batch %zu differs: kept %s, fresh %s\n", g_stats.pictures, n, text(k != kept.end(), k).c_str(), text(f != fresh.batches.end(), f).c_str());
+            std::fprintf(stderr, "%s: picture %u batch %zu differs: %s %s, fresh %s\n", check, picture, n, name, text(k != ahead.end(), k).c_str(), text(f != fresh.end(), f).c_str());
         }
-        if (k != kept.end()) ++k;
-        if (f != fresh.batches.end()) ++f;
+        if (k != ahead.end()) ++k;
+        if (f != fresh.end()) ++f;
     }
-    if (g_stats.differences != before) g_kept.arrays = std::move(fresh);
+    return differences;
+}
+
+// SC4_SHADOWCHECK=1: the fresh arrays take the kept ones' place when they differ, so a missed change is printed once and not in every
+// later picture.
+void CheckKept(const ShadowInputs& in) {
+    ShadowArrays fresh;
+    BuildShadows(in, fresh);
+    const unsigned differences = CompareBatches("shadowcheck", "kept", g_stats.pictures, g_kept.arrays.batches, fresh.batches);
+    g_stats.differences += differences;
+    if (differences) g_kept.arrays = std::move(fresh);
 }
 
 void RefreshKept(const ShadowInputs& in) {
@@ -336,15 +331,29 @@ void RefreshKept(const ShadowInputs& in) {
     g_kept.in = in;
     g_kept.colStart.clear();
     g_kept.colEnd.clear();
-    if (in.culled && in.rowBegin < in.rowEnd) {
-        g_kept.colStart.assign(in.colStart + in.rowBegin, in.colStart + in.rowEnd);
-        g_kept.colEnd.assign(in.colEnd + in.rowBegin, in.colEnd + in.rowEnd);
+    const scene::ViewRows& rows = in.view.rows;
+    if (rows.known && rows.rowBegin < rows.rowEnd) {
+        g_kept.colStart.assign(rows.colStart + rows.rowBegin, rows.colStart + rows.rowEnd);
+        g_kept.colEnd.assign(rows.colEnd + rows.rowBegin, rows.colEnd + rows.rowEnd);
     }
     g_kept.valid = true;
     ++g_stats.rebuilds;
     ++g_causes[cause];
     g_stats.cause = cause;
     platform::PerfNote("shadows rebuilt: %s (%u of %u pictures)", cause, g_stats.rebuilds, g_stats.pictures);
+}
+
+// The arrays the drawing prepared without the city lock (built-in mod "simthread"), when they still show the city; null: none.
+const scene::ShadowArrays* PreparedShadows(const ShadowInputs& in) {
+    if (!g_groundScene) return nullptr;
+    const scene::ShadowArrays* prepared = g_groundScene->Shadows(in.view, LightingManager());
+    if (prepared && GroundSceneCheck()) {
+        ShadowArrays fresh;
+        BuildShadows(in, fresh);
+        sc4::cGroundScene::Count& count = g_groundScene->shadowCount;
+        count.differences += CompareBatches("scenecheck: shadows", "prepared", count.prepared, prepared->batches, fresh.batches);
+    }
+    return prepared;
 }
 
 class DrawObject final : public cISC4ViewObject3D {
@@ -355,21 +364,19 @@ public:
     void DrawViewObject(SC4DrawContext& context) override {
         static const bool enabled = std::getenv("SC4_NOSHADOWS") == nullptr;
         if (!enabled || !g_manager || !g_terrain) return;
-        IOverlayShadowService* service = g_host.ShadowService();
-        cS3DVector4 colour; float strength, threshold;
-        service->GetShadowColor(colour, strength, threshold);
-        // the shadow colour the original puts in the texture factor (SetTexColor), its alpha being strength * falloff per overlay;
-        // the port's quad pass carries both in the vertex colour (the accurate combiner reads the colour and alpha of "current")
-        const std::uint8_t rgb[3] = {static_cast<std::uint8_t>(std::clamp(colour.x, 0.0f, 1.0f) * 255.0f), static_cast<std::uint8_t>(std::clamp(colour.y, 0.0f, 1.0f) * 255.0f),
-                                     static_cast<std::uint8_t>(std::clamp(colour.z, 0.0f, 1.0f) * 255.0f)};
+        const ShadowColour light;
+        const cS3DVector4& colour = light.colour;
+        const float strength = light.strength, threshold = light.threshold;
         static cSC4PackedRenderState state;
         static bool packed = false;
         if (!packed) { state.PackRenderState(true, true, true, true, true, 1, false, 1, 4, 5, 4, 0.5f, -1, -1); packed = true; }   // renderStates_[kOverlayDrawModeShadow] (InitDrawStates)
-        const ShadowInputs in = ReadInputs(strength, rgb);
+        const ShadowInputs in = ReadInputs(light);
         ShadowArrays fresh;
-        if (g_keep) RefreshKept(in);
+        const scene::ShadowArrays* prepared = PreparedShadows(in);
+        if (prepared) {}
+        else if (g_keep) RefreshKept(in);
         else BuildShadows(in, fresh);
-        const ShadowArrays& arrays = g_keep ? g_kept.arrays : fresh;
+        const scene::ShadowArrays& arrays = prepared ? *prepared : g_keep ? g_kept.arrays : fresh;
         const Batches& byTexture = arrays.batches;
         if (byTexture.empty()) return;
         context.ResetModelViewTransform();
@@ -445,6 +452,9 @@ void DetachShadowOverlay() {
     g_terrain = nullptr;
     g_render = nullptr;
 }
+
+scene::ShadowView NextShadowView(const scene::ViewRows& rows) { return ReadView(ShadowColour(), rows); }
+sc4::cSTEOverlayManager* ShadowOverlayManager() { return g_manager; }
 
 const KeptShadowStats& KeptShadows() { return g_stats; }
 

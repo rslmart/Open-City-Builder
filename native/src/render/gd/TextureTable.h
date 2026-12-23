@@ -86,7 +86,15 @@ public:
     bool LoadTextureLevel(std::uint32_t id, std::uint32_t level, std::uint32_t x, std::uint32_t y, std::uint32_t width,
                           std::uint32_t height, std::uint32_t gdFormat, std::uint32_t gdType, std::uint32_t rowLengthPixels,
                           const void* pixels, bool queue);
-    std::uint32_t Run();   // the main thread: the queued operations in order; how many failed
+    // The main thread, with or without the city lock: the queued operations in order; how many failed. An operation that runs at
+    // once runs them first, so the order is always the callers' order. Lock order: the city, then this table's mutex; the GL work
+    // runs under that mutex, so a tick that touches a texture meanwhile waits for it (known limit).
+    std::uint32_t Run();
+    // The table's values the drawing reads and sets.
+    bool Params(std::uint32_t id, TextureParams& out);   // of texture 0 where there is no such one
+    bool HasTexture(std::uint32_t id) const;
+    bool HasAlpha(std::uint32_t id) const;
+    bool SetParam(std::uint32_t id, std::uint32_t param, std::uint32_t value);
     bool Empty() const;
 
 private:
@@ -96,6 +104,7 @@ private:
         bool compressed = false;
         std::vector<std::uint8_t> pixels;
     };
+    std::uint32_t RunLocked();
     std::unique_lock<std::mutex> Lock() const;   // the mutex, or nothing without a simulation thread
     cTextureTable& table_;
     mutable std::mutex mutex_;

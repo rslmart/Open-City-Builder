@@ -596,7 +596,10 @@ public:
     virtual cIGZUnknown* CreateModelMaker() = 0;
     virtual void InitModelMaker(cIGZUnknown* modelMaker) = 0;         // cSC4ModelMaker::Init
     virtual void ShutdownCameraObject(cIGZUnknown* camera) = 0;       // +0x178 cS3DCamera::Shutdown + Release
-    virtual void ShutdownSimulationClock(cIGZUnknown* clock) = 0;     // +0x170 vslot 0x20 + Release
+    // The view's animation tick manager (+0x170): DoPreCityInit makes one and Inits it (0x1007865fe, 0x100786644), Shutdown shuts it
+    // down and releases it (0x100780c5c).
+    virtual void StartAnimationTicks() = 0;
+    virtual void StopAnimationTicks() = 0;
     // --- the animation recorder (cSC4WinAnimationRecorder, unrecovered)
     virtual bool UserDataDirectory(cIGZString& out) = 0;              // SL::UserDataDirectory @ 0x100040556
     virtual cIGZWin* CreateWinAnimationRecorder() = 0;                // new + ctor @ 0x1003728a4, AddRef'd
@@ -1070,7 +1073,6 @@ protected:
     // ---- original members (offsets are the original's; the port's cGZWin is at +0x18 like the original's)
     bool initialized_ = false;                          // +0x168
     bool deferredPumpEnabled_ = false;                  // +0x169 (i386 +0xf1: DoPreCityInit sets it; GZPaint then skips the frame counter)
-    cIGZUnknown* simulationClock_ = nullptr;            // +0x170 (reference held; vslot 0x48 = frame counter)
     cIGZUnknown* cameraObject_ = nullptr;               // +0x178 (cS3DCamera, referenced)
     cSC4CameraControl* cameraControl_ = nullptr;        // +0x180 (referenced)
     IRenderer3D* renderer_ = nullptr;                   // +0x188 (referenced)

@@ -957,6 +957,31 @@ int main() {
         CHECK(local.calls.empty());
         instance.attributes.flags = 0;
 
+        // prepared ahead from copies (the built-in mod "simthread"): the driver hears the same as from the whole draw
+        {
+            instance.transform.translation[0] = 3.0f;
+            instance.transform.flags = nS3D::kTransformTranslation;
+            dc.RenderModelInstance(&instance, &meshes, &instance.attributes, false);   // the render state is settled
+            local.Reset();
+            dc.RenderModelInstance(&instance, &meshes, &instance.attributes, false);
+            const auto calls = local.calls;
+            const auto matrices = local.matrices;
+            scene::PreparedModel prepared;
+            scene::PrepareModel(dc.ModelDrawView(), instance.transform, 4.0f, prepared);
+            local.Reset();
+            dc.SubmitModel(prepared, instance.transform, &instance, meshes.Meshes().data(), meshes.Materials().data(), 2,
+                           instance.attributes, false);
+            CHECK(!calls.empty() && local.calls == calls && local.matrices == matrices);
+            // and the context's change counters go on as from SetModelTransform
+            const int model = dc.ModelTransform().changeCounter, viewCount = dc.ViewTransform().changeCounter;
+            dc.SetModelTransform(instance.transform);
+            CHECK(std::uint8_t(model + 1) == dc.ModelTransform().changeCounter && std::uint8_t(viewCount + 2) == dc.ViewTransform().changeCounter);
+            dc.SubmitModel(prepared, instance.transform, &instance, meshes.Meshes().data(), meshes.Materials().data(), 2,
+                           instance.attributes, false);
+            CHECK(std::uint8_t(model + 2) == dc.ModelTransform().changeCounter && std::uint8_t(viewCount + 4) == dc.ViewTransform().changeCounter);
+            instance.transform = cS3DTransform{};
+        }
+
         // culling by screen size: 4 world units * 1 pixel/unit = 4 < 6 (kRenderModelThreshold)
         properties.SetBoolValue(30, true);
         view.SetPixelsPerWorld(1.0f);

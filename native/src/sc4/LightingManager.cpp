@@ -9,6 +9,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/DrawContext.h"
@@ -796,6 +797,7 @@ void cSC4LightingManager::FindHillShadows() {
 // ===================================================================================== time of day
 
 bool cSC4LightingManager::SetTimeOfDay(float timeOfDay) {
+    platform::AssertNotPreparing("cSC4LightingManager::SetTimeOfDay");
     // 0x10077770a: stores the time; a time that went backwards means a new day, so the season month is re-read.
     // The lighting values are recomputed and, when the global light moved by more than kLightingUpdateDelta, the
     // night/day messages are posted and the previous values are replaced. Returns whether that happened.
@@ -916,16 +918,19 @@ void cSC4LightingManager::ResetLightingTint() {
 // ===================================================================================== queries
 
 void cSC4LightingManager::GetGlobalLight(cS3DVector3* out) const {
+    platform::AssertNotPreparing("cSC4LightingManager::GetGlobalLight");
     // 0x100778042
     if (out) *out = globalLight_;
 }
 
 cS3DVector3 cSC4LightingManager::GetShadowDirection() const {
+    platform::AssertNotPreparing("cSC4LightingManager::GetShadowDirection");
     // 0x100778d48: the rotated sun direction (+0xa0), returned by value in the original.
     return rotatedSun_;
 }
 
 void cSC4LightingManager::GetShadowParams(float& strength, float& threshold, cS3DVector3& colour) {
+    platform::AssertNotPreparing("cSC4LightingManager::GetShadowParams");
     // 0x100778d6c
     const LightingTunables& tunables = LightingManagerTunables();
     strength = tunables.shadowStrength;
@@ -934,25 +939,28 @@ void cSC4LightingManager::GetShadowParams(float& strength, float& threshold, cS3
 }
 
 float cSC4LightingManager::GetShadowStrengthFromLocation(const cS3DVector2& position) {
+    platform::AssertNotPreparing("cSC4LightingManager::GetShadowStrengthFromLocation");
     // 0x100778d9c: how much shadow the crest casts at a world position; 0 when there is no crest.
+    return HillShade().Strength(CrestAbove(LightingFloor(inverseCellSize_ * position.x), LightingFloor(position.y * inverseCellSize_)));
+}
+
+float cSC4LightingManager::CrestAbove(std::int32_t cellX, std::int32_t cellZ) const {
+    platform::AssertNotPreparing("cSC4LightingManager::CrestAbove");
+    const std::int32_t index = cellZ * strideZ_ + heightBase_ + cellX * strideX_;
+    if (index < 0 || static_cast<std::size_t>(index) >= crests_.size() || static_cast<std::size_t>(index) >= heights_.size())
+        return std::numeric_limits<float>::infinity();
+    return crests_[static_cast<std::size_t>(index)] - heights_[static_cast<std::size_t>(index)];
+}
+
+scene::HillShade cSC4LightingManager::HillShade() const {
     const LightingTunables& tunables = LightingManagerTunables();
-    const std::int32_t column = LightingFloor(position.y * inverseCellSize_);
-    const std::int32_t row = LightingFloor(inverseCellSize_ * position.x);
-    const std::int32_t index = column * strideZ_ + heightBase_ + row * strideX_;
-    if (index < 0 || static_cast<std::size_t>(index) >= crests_.size()) return 0.0f;
-    if (static_cast<std::size_t>(index) >= heights_.size()) return 0.0f;
-    const float difference = crests_[static_cast<std::size_t>(index)] - heights_[static_cast<std::size_t>(index)];
-    float strength = 0.0f;
-    if (difference <= tunables.hillShadowFadeDepth) {
-        strength = 1.0f - tunables.nightShadowFade * nightShadowFade_;
-        if (0.0f < difference) strength = strength * (1.0f - difference / tunables.hillShadowFadeDepth);
-    }
-    return strength;
+    return {true, tunables.hillShadowFadeDepth, tunables.nightShadowFade, nightShadowFade_};
 }
 
 void cSC4LightingManager::GetDecalShadowParams(cISCPropertyHolder* properties, std::uint32_t& textureID,
                                                float& strength, float& threshold, float& size,
                                                cS3DVector2& offset, cS3DVector3& colour) {
+    platform::AssertNotPreparing("cSC4LightingManager::GetDecalShadowParams");
     // 0x100778e8a: the file-static shadow values, then the holder's overrides.
     const LightingTunables& tunables = LightingManagerTunables();
     textureID = tunables.shadowTextureID;
@@ -976,6 +984,7 @@ void cSC4LightingManager::GetDecalShadowParams(cISCPropertyHolder* properties, s
 // ===================================================================================== environment colours
 
 cS3DVector3 cSC4LightingManager::GetModelColor(const cS3DVector3& direction) {
+    platform::AssertNotPreparing("cSC4LightingManager::GetModelColor");
     // 0x1007788e6: samples the *second* colour map (+0x108) using the *first* map's dimensions (a quirk), with the
     // texture coordinates floored rather than interpolated. Without a map it falls back to GetColor(direction).
     if (!LightingManagerTunables().useEnvironmentMap || colorMaps_[0] == nullptr || colorMaps_[1] == nullptr)
@@ -1018,6 +1027,7 @@ cS3DVector3 cSC4LightingManager::GetColor(const cS3DVector3& direction) {
     const float rotatedX = rotationMatrix_[1] * directionZ + rotationMatrix_[0] * directionX;
     const float rotatedZ = rotationMatrix_[3] * directionZ + rotationMatrix_[2] * directionX;
     cS3DVector3 result{0, 0, 0};
+    platform::AssertNotPreparing("cSC4LightingManager::GetColor");
     if (LightingManagerTunables().useEnvironmentMap && colorMaps_[0] != nullptr &&
         colorMaps_[0]->PixelCount() != 0) {
         ILightingColorMap* map = colorMaps_[0];
@@ -1067,6 +1077,7 @@ cS3DVector3 cSC4LightingManager::GetColor(const cS3DVector3& direction) {
 cS3DVector3 cSC4LightingManager::GetColor(const cS3DVector3& normal, const cS3DVector3& position) {
     // 0x10077a334: with hill shadows on, bend the normal by the crest height above the position; then GetColor.
     if (hillShadows_) {
+    platform::AssertNotPreparing("cSC4LightingManager::GetColor");
         const std::int32_t column = LightingFloor(position.x * inverseCellSize_);
         const std::int32_t row = LightingFloor(inverseCellSize_ * position.z);
         const std::int32_t index = row * strideZ_ + heightBase_ + column * strideX_;
@@ -1114,6 +1125,7 @@ void cSC4LightingManager::GetColor(const cS3DVector3& position, const cS3DVector
 
 void cSC4LightingManager::GetTerrainColor(const cS3DVector3& position, const cS3DVector3& normal, std::uint8_t& r,
                                           std::uint8_t& g, std::uint8_t& b) {
+    platform::AssertNotPreparing("cSC4LightingManager::GetTerrainColor");
     // 0x10077a6e8: the hill-shadow-bent colour, faded by the distance to the hill-frame plane.
     const LightingTunables& tunables = LightingManagerTunables();
     cS3DVector3 direction = normal;
@@ -1150,6 +1162,7 @@ void cSC4LightingManager::GetTerrainColor(const cS3DVector3& position, const cS3
 
 void cSC4LightingManager::GetTerrainColorFloor(const cS3DVector3& position, const cS3DVector3& normal,
                                                std::uint8_t& r, std::uint8_t& g, std::uint8_t& b) {
+    platform::AssertNotPreparing("cSC4LightingManager::GetTerrainColorFloor");
     // 0x10077a9ca: the floor colour plus the scatter colour faded by the squared plane distance.
     float distance = (position.z - hillCentre_.z) * hillAxis_.z + (position.y - hillCentre_.y) * hillAxis_.y +
                      (position.x - hillCentre_.x) * hillAxis_.x;
@@ -1165,6 +1178,7 @@ void cSC4LightingManager::GetTerrainColorFloor(const cS3DVector3& position, cons
 
 void cSC4LightingManager::GetTerrainVertexColors(int row, int column, int count, const cS3DVector3* normals,
                                                  int normalStride, std::uint8_t* colours, int colourStride) {
+    platform::AssertNotPreparing("cSC4LightingManager::GetTerrainVertexColors");
     // 0x10077ad3a: one terrain row. `row` is the fixed z, `column` the first x; normals / colours advance by their
     // byte strides. Without hill shadows this is just the light colour and its floor; with them the crest bends the
     // normal and the plane distance fades the shadowed colour.
@@ -1227,6 +1241,7 @@ void cSC4LightingManager::GetTerrainVertexColors(int row, int column, int count,
 // ===================================================================================== model lighting
 
 bool cSC4LightingManager::GetModelLight(s3d::cIS3DModelInstance* instance, cS3DVector3* out) {
+    platform::AssertNotPreparing("cSC4LightingManager::GetModelLight");
     // 0x100778062: the model's world box and owner decide the shadow amount (a network piece with flag 0x40000 is
     // lit without hill shadows, flora and automata get their own amounts); the shade direction comes from the hill
     // crest or from the terrain normals around the box, and the final colour is
@@ -1352,6 +1367,7 @@ bool cSC4LightingManager::GetModelLight(s3d::cIS3DModelInstance* instance, cS3DV
 
 void cSC4LightingManager::GetTerrainLighting(const cS3DVector3& position, std::uint8_t& r, std::uint8_t& g,
                                              std::uint8_t& b) {
+    platform::AssertNotPreparing("cSC4LightingManager::GetTerrainLighting");
     // 0x100778a90: the terrain normal at the position (or the crest-bent version), lit and faded by
     // kTerrainShadowAmount.
     const LightingTunables& tunables = LightingManagerTunables();
@@ -1389,6 +1405,7 @@ void cSC4LightingManager::GetTerrainLighting(const cS3DVector3& position, std::u
 
 void cSC4LightingManager::GetVertexColors(int count, const cS3DVector3* normals, int normalStride,
                                           std::uint8_t* colours, int colourStride, const nS3D::Matrix3& rotation) {
+    platform::AssertNotPreparing("cSC4LightingManager::GetVertexColors");
     // 0x10077ab0a: rotate each normal by the 3x3 matrix and combine the six directional light colours. The byte
     // output is RGB + 0xff, clamped above at 1 only.
     if (count <= 0) return;
@@ -1437,6 +1454,7 @@ void cSC4LightingManager::GetVertexColors(int count, const cS3DVector3* normals,
 
 bool cSC4LightingManager::CalcShadowProjection(int count, const cS3DVector3* points, const cS3DVector2* texCoords,
                                                const cS3DTransform& transform, cS3DMatrix4* out) {
+    platform::AssertNotPreparing("cSC4LightingManager::CalcShadowProjection");
     // 0x10077909a. The points are in the model's space. The light direction goes into that space through the transform's inverse, a
     // frame is built whose z axis is the light (AlignDirToZWithYUp), the points are flattened along the light into that frame's (a, b)
     // plane, and (a, b) is fitted to the texture coordinates by least squares: u = ca a + cb b + cc (and v likewise). The fit becomes a
@@ -1551,6 +1569,7 @@ bool cSC4LightingManager::CalcShadowProjection(int count, const cS3DVector3* poi
 
 bool cSC4LightingManager::CalcShadowTerrainRect(int count, const cS3DVector3* points, const cS3DBoundingBox& box,
                                                 cRZRect* out) {
+    platform::AssertNotPreparing("cSC4LightingManager::CalcShadowTerrainRect");
     // 0x1007798dc: clamp the box's cell rectangle, then march each of the four edges outwards while the projected
     // height is below the terrain. The sun's rotated x / z decide which edges move; `count` and `points` are unused
     // by the original too. The index guards are port-only (the original trusts the rectangle it clamped).

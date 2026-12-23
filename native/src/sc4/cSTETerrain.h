@@ -52,9 +52,11 @@
 #include <map>
 #include <unordered_set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "gz/cIGZPersistDBSegment.h"
+#include "platform/CityLock.h"
 #include "platform/LiveCount.h"
 #include "gz/cIGZSerializable.h"
 #include "rz/cRZString.h"
@@ -689,7 +691,7 @@ public:
     void StartAccumulatingTextureUpdates();                            // 0x10073e90e
     void StopAccumulatingTextureUpdates();                             // 0x10073ea34
     bool IsAccumulatingTextureUpdates() const { return accumulating_; }  // 0x100740f24 (+0xe0)
-    ITerrainView* GetView() const { return view_; }                     // 0x100739a1e (+0x110 -> +0x18)
+    ITerrainView* GetView() const { platform::AssertNotPreparing("cSTETerrain::GetView"); return view_; }                     // 0x100739a1e (+0x110 -> +0x18)
     void SetView(ITerrainView* view) { view_ = view; }                  // hook-up aid for +0x110
     bool DisplayEnabled() const { return displayEnabled_; }             // +0x118 (DoPostCityInit sets it)
     void SetDisplayEnabled(bool on) { displayEnabled_ = on; }
@@ -985,10 +987,18 @@ public:
     void GetVertexNormal(std::uint32_t x, std::uint32_t z, TerrainVector3& out) const;
 
     // ---- water / sea ------------------------------------------------------------------------
-    float GetSeaLevel() const { return tuning_.seaLevel; }
+    float GetSeaLevel() const { platform::AssertNotPreparing("cSTETerrain::GetSeaLevel"); return tuning_.seaLevel; }
     // Port: moves with every write of a vertex's altitude, single or in bulk; whoever writes one calls AltitudesChanged.
-    std::uint64_t AltitudeRevision() const { return altitudeRevision_; }
-    void AltitudesChanged() { altitudeRevision_ = NextRevision(); }
+    std::uint64_t AltitudeRevision() const { platform::AssertNotPreparing("cSTETerrain::AltitudeRevision"); return altitudeRevision_; }
+    void AltitudesChanged() { changedAltitudes_ = {}; altitudeRevision_ = NextRevision(); }
+    void AltitudeChanged(std::uint32_t index) {   // one vertex's
+        if (index < changedAltitudes_.first) changedAltitudes_.first = index;
+        if (index > changedAltitudes_.last) changedAltitudes_.last = index;
+        altitudeRevision_ = NextRevision();
+    }
+    // The vertex indices between which every altitude written since the last call lies (first > last: none).
+    struct AltitudeRange { std::uint32_t first = 0, last = 0xffffffffu; };
+    AltitudeRange TakeChangedAltitudes() { return std::exchange(changedAltitudes_, AltitudeRange{0xffffffffu, 0}); }
     bool SetSeaLevel(float level);                                    // range checked, resets the water
     void ChangeSeaLevel(bool raise) { SetSeaLevel(tuning_.seaLevel + (raise ? tuning_.seaRaiseLowerAmount : -tuning_.seaRaiseLowerAmount)); }
     float GetWaterDepthAtVertex(std::int32_t index) const;
@@ -1008,11 +1018,11 @@ public:
     bool IsShoreVertex(std::int32_t index) const;
     bool CellHasWater(std::uint32_t cx, std::uint32_t cz) const;
     bool CellHasLand(std::uint32_t cx, std::uint32_t cz) const;
-    std::vector<float>& WaterDepth() { return waterDepth_; }
-    const std::vector<float>& WaterDepth() const { return waterDepth_; }
+    std::vector<float>& WaterDepth() { platform::AssertNotPreparing("cSTETerrain::WaterDepth"); return waterDepth_; }
+    const std::vector<float>& WaterDepth() const { platform::AssertNotPreparing("cSTETerrain::WaterDepth"); return waterDepth_; }
     // cSTESurfaceWater's sediment channel (vertex +0x1c); the water simulation fills it.
-    std::vector<float>& Sediment() { return sediment_; }
-    const std::vector<float>& Sediment() const { return sediment_; }
+    std::vector<float>& Sediment() { platform::AssertNotPreparing("cSTETerrain::Sediment"); return sediment_; }
+    const std::vector<float>& Sediment() const { platform::AssertNotPreparing("cSTETerrain::Sediment"); return sediment_; }
 
     // ---- cell flags / triangulation ---------------------------------------------------------
     std::uint16_t GetTerrainCellFlags(std::uint32_t cx, std::uint32_t cz) const;
@@ -1039,8 +1049,8 @@ public:
     bool SaveVertexProperties(cIGZPersistDBSegment* segment) const;
     bool LastLoadSucceeded() const { return loadOk_; }
 
-    const std::vector<Vertex>& Vertices() const { return vertices_; }
-    std::vector<Vertex>& Vertices() { return vertices_; }
+    const std::vector<Vertex>& Vertices() const { platform::AssertNotPreparing("cSTETerrain::Vertices"); return vertices_; }
+    std::vector<Vertex>& Vertices() { platform::AssertNotPreparing("cSTETerrain::Vertices"); return vertices_; }
 
 private:
     std::uint32_t ClampCell(float coordinate, std::uint32_t limit) const;
@@ -1083,6 +1093,7 @@ private:
     TerrainRect emptyRect_ = kEmptyTerrainRect;   // +0xcc (kEmptyRect)
     std::vector<Vertex> vertices_;                // +0x88
     std::uint64_t altitudeRevision_ = NextRevision();   // PORT-ONLY
+    AltitudeRange changedAltitudes_;                    // PORT-ONLY
     std::vector<float> waterDepth_;               // cSTESurfaceWater vertex +0x0 (elided class)
     std::vector<float> sediment_;                 // cSTESurfaceWater vertex +0x1c
     std::vector<float> tempWaterLevels_;          // +0x100 (SaveWaterLevelsInTempArray)

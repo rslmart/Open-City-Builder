@@ -13,8 +13,10 @@
 // The engine services (message server, lighting manager, view, city, surface water, simulator, command
 // registry, flood fill, texture resources, terrain ini) are fakes here; the scripting payloads use the small
 // parameter-set / property-holder fakes below so the test keeps the registered link set.
+#include <functional>
 #include <algorithm>
 #include <cmath>
+#include <csignal>
 #include <cstdio>
 #include <cstddef>
 #include <cstring>
@@ -24,6 +26,8 @@
 #include <set>
 #include <string>
 #include <vector>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include "gz/CommandServer.h"
 #include "gz/cIGZMessage2.h"
@@ -765,6 +769,26 @@ void Close(cGZDBSegmentPackedFile* segment) {
     segment->Release();
 }
 
+// A read of the terrain while a picture is prepared from copies aborts with its name, although this thread owns the city.
+void TestReadWhilePreparingAborts(const char* name, const std::function<void()>& read) {
+    int fds[2];
+    CHECK(pipe(fds) == 0);
+    const pid_t child = fork();
+    if (child == 0) {
+        dup2(fds[1], 2);
+        platform::CityFreePart part(false);
+        read();
+        _exit(0);
+    }
+    close(fds[1]);
+    char buf[256] = {};
+    const ssize_t n = ::read(fds[0], buf, sizeof buf - 1);
+    close(fds[0]);
+    int status = 0;
+    CHECK(waitpid(child, &status, 0) == child && WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT);
+    CHECK(n > 0 && std::strstr(buf, (std::string(name) + " reached while a picture is prepared").c_str()) != nullptr);
+}
+
 }  // namespace
 
 int main() {
@@ -811,6 +835,8 @@ int main() {
     for (std::int32_t z = 0; z < 7; ++z)
         for (std::int32_t x = 0; x < 9; ++x) t.Vertices()[t.GetVertIndex(x, z)].altitude = 10.0f * x + 2.0f * z;
     t.RecomputeWaterLevel({0, 0, 8, 6});
+    TestReadWhilePreparingAborts("cSTETerrain::GetAltitudeAtVertex", [&] { t.GetAltitudeAtVertex(1, 1); });
+    TestReadWhilePreparingAborts("cSTETerrain::AltitudeRevision", [&] { t.AltitudeRevision(); });
 
     // --------------------------------------------------------------------- display + messages
     CHECK(t.GetWaterSurfaceDisplayState());
