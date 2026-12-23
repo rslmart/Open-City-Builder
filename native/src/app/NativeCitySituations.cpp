@@ -24,6 +24,7 @@
 #include "gz/CheatCodeManager.h"
 #include "gz/Font.h"
 #include "gz/WinFont.h"
+#include "gz/cGZMessageServer2.h"
 #include "rz/cRZMessage2Standard.h"
 #include "rz/cRZString.h"
 #include "sc4/AutomataControllerManager.h"
@@ -332,6 +333,9 @@ class CitySituationManagerHost final : public ICitySituationManagerHost {
 public:
     ISituationLua* Lua() override { return NativeSituationLua(); }
     cIGZMessageServer2* MessageServer() override { return SL::spMS2; }
+    bool WaitForTurn(cIGZMessageTarget2* target, cIGZMessage2* message) override {
+        return SL::spMS2 && static_cast<cGZMessageServer2*>(SL::spMS2)->Hold(target, message, true);
+    }
     ISituationApp* App() override { return SL::spSC4 ? &g_app : nullptr; }
     ISituationCheatCodes* CheatCodes() override { return GameCheatCodeManager() ? &g_cheats : nullptr; }
     ISituationView3D* View3D() override { return &g_view; }

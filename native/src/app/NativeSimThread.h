@@ -12,7 +12,8 @@ namespace native {
 void StartSimThread(bool rendererIsGL);
 
 // A listener or animation object of the main thread, also while the simulation thread does the city's work: the windows, their procedures,
-// the city view's tools and what platform/MainSide.h marks. All others are the city's.
+// the city view's tools and what platform/MainSide.h marks. All others are the city's,
+// and the window procedures that it marks so.
 bool IsMainSide(cIGZMessageTarget2* target);
 
 }  // namespace native
