@@ -2262,7 +2262,7 @@ IRender3DSettings& RendererSettings() {
 bool cSC43DRender::SaveBackingStore() {
     // 0x1007641b4: when the Mac build has just zoomed, the shake offsets are dropped and the store is refilled once
     // before the normal save.
-    if (mbMacJustZoomed) {
+    if (mbMacJustZoomed && !DrawsLevel()) {
         const int shakeX = shakeX_;
         const int shakeY = shakeY_;
         if (shakeX != 0 || shakeY != 0) {
@@ -2285,8 +2285,9 @@ bool cSC43DRender::SaveBackingStore(int x, int y, int width, int height) {
     int destinationY = y;
     int copyWidth = width;
     int copyHeight = height;
-    const int shakeX = shakeX_;
-    const int shakeY = shakeY_;
+    const bool level = DrawsLevel();   // port
+    const int shakeX = level ? 0 : shakeX_;
+    const int shakeY = level ? 0 : shakeY_;
     if (shakeX != 0 || shakeY != 0) {
         const int shiftedX = x - shakeX;
         if (shiftedX < 0) {
@@ -2325,25 +2326,15 @@ bool cSC43DRender::SaveBackingStore(int x, int y, int width, int height) {
 }
 
 bool cSC43DRender::RestoreShaken(int shakeX, int shakeY) {
-    // 0x10076605c: store -> frame. The shaken image is restored from the store with the block shortened by the shake
-    // distance and pushed (source 0 / destination |shake|) to the side the shake moved away from.
-    int width = viewportWidth_;
-    int height = viewportHeight_;
-    int destinationX = 0;
-    int destinationY = 0;
-    int sourceX = 0;
-    int sourceY = 0;
-    if (shakeX != 0 || shakeY != 0) {
-        const int distanceX = shakeX < 0 ? -shakeX : shakeX;
-        const int distanceY = shakeY < 0 ? -shakeY : shakeY;
-        destinationX = shakeX < 0 ? distanceX : 0;
-        sourceX = shakeX < 0 ? 0 : shakeX;
-        destinationY = shakeY < 0 ? distanceY : 0;
-        sourceY = shakeY < 0 ? 0 : shakeY;
-        width = viewportWidth_ - distanceX;
-        height = viewportHeight_ - distanceY;
-    }
-    RestoreBackingStore(destinationX, destinationY, width, height, sourceX, sourceY);
+    // 0x10076605c (Windows 0x7c38d0): store -> frame. The stored view moves as the camera does, by (shakeX, shakeY) to the right and down;
+    // the block is shortened by the shake distance. (0x100769b1c takes the source first, then the size and the destination.)
+    // The strip at the edge that this leaves free is drawn by nobody. The original does not clear the frame, so it shows what the picture
+    // before had there. The port clears it before every picture (NativeCityView::Draw), so the strip was black: it gets the stored
+    // view where it is without a shake.
+    if (shakeX != 0 || shakeY != 0) RestoreBackingStore(0, 0, viewportWidth_, viewportHeight_, 0, 0);
+    const int distanceX = std::abs(shakeX), distanceY = std::abs(shakeY);
+    RestoreBackingStore(std::max(shakeX, 0), std::max(shakeY, 0), viewportWidth_ - distanceX, viewportHeight_ - distanceY,
+                        std::max(-shakeX, 0), std::max(-shakeY, 0));
     return true;
 }
 
@@ -2863,9 +2854,9 @@ bool cSC43DRender::LetsCityGo() const {
 // places: at least those that the picture redraws; dirty: the queue is among them, and is drawn now. Nothing happens where a redraw
 // needs the city after all: then all of them are made with it, as ever, and DrawMovingView lets it go.
 void cSC43DRender::LetCityGo(std::optional<platform::CityFreePart>& part, const std::vector<cRZRect>& places, bool dirty, bool settlesShake) {
-    const bool shaken = !shakes_.empty() || shakeX_ != 0 || shakeY_ != 0;   // the next picture's shake moves the camera at the turn's end
-    const int hold = shaken ? cStaticScene::kShake : !drawContext_->SceneLight() ? cStaticScene::kLight
-                     : !Render3DHost()->ReadyTerrainForPicture(*this) ? cStaticScene::kTerrain : cStaticScene::kHolds;
+    // The first brings the drawing's light up to date as well. What is left: no whole copy of the terrain, or no lighting, for a picture.
+    const int hold = !Render3DHost()->ReadyTerrainForPicture(*this) ? cStaticScene::kTerrain
+                     : !drawContext_->SceneLight() ? cStaticScene::kLight : cStaticScene::kHolds;
     if (hold != cStaticScene::kHolds) {
         if (!places.empty()) ++statics_->held[hold];
         return;
@@ -2873,7 +2864,8 @@ void cSC43DRender::LetCityGo(std::optional<platform::CityFreePart>& part, const 
     if (!places.empty()) ++statics_->free;
     pictureView_ = *viewUtilities_;
     pictureView_->SetHost(&pictureCameraHost_);
-    pictureCamera_ = *camera_;
+    pictureCamera_ = *camera_;   // this picture's: the city's goes on to the shake of the next one
+    if (cameraView_ == 2) drawContext_->AdoptCamera(&pictureCamera_);
     statics_->tape.Clear();
     statics_->passes.clear();
     statics_->written.clear();
@@ -2906,6 +2898,7 @@ void cSC43DRender::WriteDownStatics(const std::vector<cRZRect>& places) {
     for (const cRZRect& rect : places) {
         DrawnView()->BuildDrawFrustumDataFromViewportRect(&rect.left, &rect.right);
         drawContainerRectValid_ = false;
+        Render3DHost()->ReadyTerrainPlace(*this);
         SC4RectFloat visible;
         GetVisibleContainerRect(visible, static_cast<FrustumType>(1));
         int x0 = 0, z0 = 0, x1 = -1, z1 = -1;
@@ -3015,10 +3008,9 @@ bool cSC43DRender::DrawMovingView(bool settlesShake) {
         DrawViewObjects(1, 5, *drawContext_);
         return false;
     }
-    keptShakeX_ = shakeX_;
-    keptShakeY_ = shakeY_;
     if (pictureView_) {   // LetCityGo has done the city's part; the static view is finished
         storeKept_ = mbBackingStoreEnabled && backingStoreValid_;
+        ShowShake();
         pictureView_.reset();   // before the packet is taken: from then on the simulation thread may make the next one
         DrawCopiedView();
         drawContext_->KeepLight(false);
@@ -3027,6 +3019,7 @@ bool cSC43DRender::DrawMovingView(bool settlesShake) {
     std::vector<cSC4ModelSortElement> serial[2];
     CopyMovingView(sceneCheck ? &serial : nullptr);
     storeKept_ = turnView_ && mbBackingStoreEnabled && backingStoreValid_;
+    ShowShake();
     const bool endsTurn = freeDraw_ && !sceneCheck && platform::CityLockData().turns;
     if (endsTurn && settlesShake) SettleShake();
     inDraw_ = false;   // the simulation thread's model changes are those between two pictures
@@ -3050,8 +3043,25 @@ SC4DrawContext& cSC43DRender::Recorder(const SC4DrawContext& view, const s3d::cS
     return *recordContext_;
 }
 
+// With the mod's thread the static view is drawn and kept as it is without a shake: nothing of it is lost at the edges, and the picture's
+// shake is only in how it is shown. What moves over it is drawn by the shaken camera, as ever.
+bool cSC43DRender::DrawsLevel() const { return movers_ && platform::CityLockData().turns && mbBackingStoreEnabled; }
+
+void cSC43DRender::ShakeCamera(int shakeX, int shakeY) {
+    if (!cameraControl_) return;
+    cameraControl_->SetCameraPositionTweakAdd(static_cast<float>(-shakeX) + subpixelImageBiasX_, static_cast<float>(shakeY) + subpixelImageBiasY_);
+    if (DrawsLevel() && viewUtilities_) viewUtilities_->UpdateCameraPosition(cameraControl_);   // else they follow it once a picture, before Draw
+}
+
+void cSC43DRender::ShowShake() {   // the static view is finished, and in the store
+    if (DrawsLevel() && (keptShakeX_ != 0 || keptShakeY_ != 0)) RestoreShaken(keptShakeX_, keptShakeY_);
+}
+
 void cSC43DRender::CopyMovingView(std::vector<cSC4ModelSortElement> (*serial)[2]) {
     const double begin = platform::PerfNowMs();
+    keptShakeX_ = shakeX_;
+    keptShakeY_ = shakeY_;
+    if (DrawsLevel()) ShakeCamera(shakeX_, shakeY_);
     const unsigned lit = SC4DrawContext::lightCount.ahead, written = movers_->keptWritten;
     turnView_ = freeDraw_ && platform::CityLockData().turns;   // it may be drawn again, and the steps go on from its view
     if (turnView_) {
@@ -3747,6 +3757,7 @@ void cSC43DRender::Draw() {
         platform::CityNeed(platform::CityNeedReason::Store);
     }
     storeKept_ = false;   // until this picture is one
+    if (DrawsLevel()) ShakeCamera(0, 0);   // before anything asks where a place is on the screen
     IRender3DSettings& settings = RendererSettings();
     if (redrawAll_) RedrawWholeView(kViewUpdateForceFullRedraw);   // port: before the view is moved; TakeRedraws ends it
     // Port (built-in mod "moderncamera"): once the mod has tilted the view (never while it is off), a camera pitch other than
@@ -3783,10 +3794,7 @@ void cSC43DRender::Draw() {
     if (inDraw_) return;
     inDraw_ = true;
     TakeRedraws();   // port
-    if (cameraControl_) {
-        cameraControl_->SetCameraPositionTweakAdd(static_cast<float>(-shakeX_) + subpixelImageBiasX_,
-                                                  static_cast<float>(shakeY_) + subpixelImageBiasY_);
-    }
+    if (!DrawsLevel()) ShakeCamera(shakeX_, shakeY_);
     ++drawCounter_;   // Windows 0x007cb5b6
     // 0x100765a93: the model changes queued since the last frame are applied before the static view pass.
     if (!modelChanges_.empty()) ProcessModelChangeQueue();
@@ -3823,7 +3831,7 @@ void cSC43DRender::Draw() {
             ClearViewport(clearDepth);
         }
     } else {
-        RestoreBackingStore();
+        DrawsLevel() ? RestoreShaken(0, 0) : RestoreBackingStore();
         restored = true;
         savedByRestore = true;
     }

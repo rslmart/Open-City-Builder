@@ -227,6 +227,7 @@ public:
     virtual float TerrainAltitudeAtVertex(int x, int z) { (void)x; (void)z; return 0.0f; }
     // Port (built-in mod "simthread"), with the city: makes the terrain view ready to be drawn without it. False: it cannot be.
     virtual bool ReadyTerrainForPicture(sc4::cSC43DRender&) { return true; }
+    virtual void ReadyTerrainPlace(sc4::cSC43DRender&) {}   // then for each place that is redrawn, with its draw frustum
 };
 namespace sc4 {
 IRender3DHost* Render3DHost();
@@ -606,7 +607,7 @@ public:
     bool SaveBackingStore();                                        // @ 0x1007641b4
     bool SaveBackingStore(int x, int y, int width, int height);     // @ 0x100764aec
     bool RestoreBackingStore() { return RestoreShaken(shakeX_, shakeY_); }   // @ 0x10076605c
-    bool RestoreShaken(int shakeX, int shakeY);
+    bool RestoreShaken(int shakeX, int shakeY);   // port: also for a picture that is drawn again
     bool RestoreBackingStore(int dstX, int dstY, int width, int height, int srcX, int srcY);   // @ 0x100769b1c
     void SetShakeOffsets();                                         // @ 0x1007663a8
     // SetShakeOffsets' work at the shake clock reading `now` (the tests drive it with fixed readings).
@@ -868,6 +869,9 @@ private:
     ViewUtilitiesCameraHost pictureCameraHost_;
     s3d::cS3DCamera* DrawnCamera() { return pictureView_ ? &pictureCamera_ : camera_; }
     bool letGo_ = false;                            // the city's: the last turn's picture drew its static view so
+    bool DrawsLevel() const;
+    void ShakeCamera(int shakeX, int shakeY);
+    void ShowShake();
     void SyncStatics();                           // the drawing's copy of the static view is brought up to date
     SC4DrawContext* StaticRecorder();
     void DrawStaticThings(int x0, int z0, int x1, int z1, const float* projection);

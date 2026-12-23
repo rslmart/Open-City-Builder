@@ -52,6 +52,22 @@ struct Host : ITerrainViewHost {
     std::shared_ptr<TerrainTextureBinding> LoadGridTexture() override { return LoadTerrainTexture(900); }
     std::shared_ptr<TerrainTextureBinding> LoadWaterTexture(int zoom, bool) override { return LoadTerrainTexture(500 + static_cast<std::uint32_t>(zoom)); }
     std::shared_ptr<IPixelBuffer> GetBuffer(std::uint32_t, int) override { return std::make_shared<Buffer>(); }
+    bool pipes = false;   // the view of the pipes; what they are changes with every tick
+    std::uint32_t laid = 1;
+    unsigned Pipe(int x, int z) const {
+        platform::AssertNotPreparing("pipes");
+        return (static_cast<std::uint32_t>(x * 7919 + z * 104729) + laid) * 2654435761u >> 8;
+    }
+    bool GetBoolPlumbingDisplay() const override { return pipes; }
+    std::uint8_t PlumbingCellFlags(int x, int z) const override { return Pipe(x, z) & 15; }
+    bool PlumbingQuery58(int x, int z) const override { return Pipe(x, z) & 16; }
+    bool PlumbingQuery40(int x, int z) const override { return Pipe(x, z) & 32; }
+    bool NetworkHiddenTriangles(int x, int z, bool& flipped, bool& even, bool& odd) const override {
+        flipped = Pipe(x, z) & 64; even = Pipe(x, z) & 128; odd = Pipe(x, z) & 256;
+        return Pipe(x, z) & 512;
+    }
+    bool CellHasOccupantType(int x, int z, std::uint32_t, bool& listOk) const override { listOk = Pipe(x, z) & 1024; return Pipe(x, z) & 2048; }
+    bool HasTuningExemplar() override { platform::AssertNotPreparing("tuning"); return false; }
     bool HasLighting() const override { return true; }
     void GetPointLight(const float*, const float*, std::uint8_t out[3]) const override { out[0] = static_cast<std::uint8_t>(light); out[1] = 20; out[2] = 30; }
     void GetNormalLight(const float n[3], float rgba[4]) const override {
@@ -129,6 +145,7 @@ struct City {
             for (int x = r.left; x <= r.right; ++x) fn(static_cast<std::size_t>(gTerrain->GetVertIndex(x, z)));
     }
     void Change() {
+        ++host.laid;
         cSTETerrain& t = *gTerrain;
         const TerrainRect all{0, 0, kCells, kCells}, r = Rect(12);
         const auto x = static_cast<std::uint32_t>(random(kCells)), z = static_cast<std::uint32_t>(random(kCells));
@@ -268,6 +285,32 @@ int main() {
             }
             if (failures > 10) break;
         }
+        // The pipes: drawn without the city, while it changes, as they are with it.
+        host.pipes = true;
+        int changed = 0;
+        for (int picture = 0; picture < 40; ++picture) {
+            const platform::NestScope frame;
+            zoom = picture / 4 % 5;
+            const bool part = picture % 2 == 0;
+            const scene::TerrainState state = view.CityState(zoom, rotation);
+            ground->Extract({}, {}, nullptr, state);
+            ground->drawing.Prepare();
+            view.TakeGround();
+            CHECK(ground->CatchUp(view.CityState(zoom, rotation)));
+            view.Follow(&ground->drawing);
+            const std::uint64_t locked = Draw(zoom, rotation, part);
+            const Recorder place(zoom, rotation, part);
+            view.TakePlumbing(place);
+            const std::uint32_t laid = host.laid;
+            {
+                platform::CityFreePart open(true);
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                CHECK(Draw(zoom, rotation, part) == locked);
+            }
+            changed += host.laid != laid;
+        }
+        host.pipes = false;
+        CHECK(changed > 10);
         late += ground->terrainCount.live;
         prepared += ground->terrainCount.prepared;
         cSTETerrainView3D::SetFeed(nullptr);

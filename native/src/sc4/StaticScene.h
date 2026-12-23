@@ -153,7 +153,7 @@ public:
     scene::DrawTape<SC4DrawContext> tape;
     std::vector<scene::DrawTape<SC4DrawContext>::Range> passes;
     std::unordered_map<std::uint32_t, Written> written;   // by thing
-    enum Hold { kTerrain, kLight, kShake, kHolds };
+    enum Hold { kTerrain, kLight, kHolds };
     unsigned free = 0, held[kHolds] = {}, missing = 0;    // pictures whose static redraws were made without the city, and with it: why.
                                                           // missing: things that were met there and not foreseen (none)
 

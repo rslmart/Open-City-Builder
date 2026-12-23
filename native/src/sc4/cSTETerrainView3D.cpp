@@ -820,11 +820,14 @@ void cSTETerrainView3D::ComputeViewFrustumOptimizationInfo(const ITerrainDrawCon
 
 bool cSTETerrainView3D::NextViewCull(const ITerrainDrawContext& dc, TerrainFrustumCull& out) const {
     if (!viewDirty_) return false;
-    ComputeRects(dc.ViewFrustum(), out);
-    std::vector<float> minVis(S().vertexCountZ + 1, kFloatMax);
-    ComputeMinHt(dc.ViewFrustum(), out, minVis.data());
-    ComputeHeightCull(out, minVis.data());
+    ComputeCull(dc.ViewFrustum(), out);
     return true;
+}
+void cSTETerrainView3D::ComputeCull(const TerrainFrustumPlanes& frustum, TerrainFrustumCull& out) const {
+    ComputeRects(frustum, out);
+    std::vector<float> minVis(S().vertexCountZ + 1, kFloatMax);
+    ComputeMinHt(frustum, out, minVis.data());
+    ComputeHeightCull(out, minVis.data());
 }
 
 void cSTETerrainView3D::GetCullingInfo(int* rowBegin, int* rowEnd, const std::int32_t** colStart, const std::int32_t** colEnd) const {   // 0x10074e162
