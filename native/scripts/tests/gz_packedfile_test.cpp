@@ -1,3 +1,4 @@
+#include <csignal>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -5,6 +6,7 @@
 #include <random>
 #include <string>
 #include <vector>
+#include <sys/resource.h>
 
 #include "jobs/ParallelRunner.h"
 #include "dbpf/DBPFReader.h"
@@ -446,6 +448,49 @@ int main(int argc, char** argv) {
             seg->Shutdown();
             seg->Release();
         }
+    }
+    // A record of 2,000,000 bytes or more is kept in a temporary file while it is written. When the disk refuses a write to that
+    // file (here a file size limit) the segment's close answers false, and the segment keeps what it had: an existing record its
+    // old bytes, a new one (compressed ahead of its close) no entry.
+    for (const bool existing : {true, false}) {
+        const std::string file = (dir / "refused.dat").string();
+        std::filesystem::remove(file);
+        const cGZPersistResourceKey oldKey{0x12, 0x22, 8}, newKey{0x12, 0x22, 9};
+        std::vector<std::uint8_t> data = Payload(2100000, 0, 9);
+        auto* seg = NewSegment(file);
+        seg->EnableCompressionForAllRecords(false);
+        CHECK(seg->Open(true, true) && seg->WriteRecord(oldKey, data.data(), 2100000) && seg->Close());
+        seg->EnableCompressionForAllRecords(!existing);
+        CHECK(seg->Open(true, true));
+        cIGZPersistDBRecord* rec = nullptr;
+        CHECK(seg->OpenRecord(existing ? oldKey : newKey, &rec, 2));
+        void* raw = nullptr;
+        CHECK(rec && rec->QueryInterface(kGZIID_cIGZPersistDBSerialRecord, &raw));
+        auto* record = static_cast<cIGZPersistDBSerialRecord*>(raw);
+        rlimit limit{};
+        CHECK(getrlimit(RLIMIT_FSIZE, &limit) == 0);
+        rlimit low = limit;
+        low.rlim_cur = 1000000;
+        const auto handler = std::signal(SIGXFSZ, SIG_IGN);
+        CHECK(setrlimit(RLIMIT_FSIZE, &low) == 0);
+        const std::uint32_t patch = 0xdeadbeef;
+        if (existing) CHECK(record->SeekAbsolute(1500000) && record->SetFieldVoid(&patch, 4));
+        else record->SetFieldVoid(data.data(), 2100000);
+        record->SeekAbsolute(0);   // the waiting bytes are written here at the latest, and refused
+        CHECK(setrlimit(RLIMIT_FSIZE, &limit) == 0);
+        std::signal(SIGXFSZ, handler);
+        record->Release();
+        seg->PrecompressOpenWriteRecords();
+        seg->CloseRecord(&rec);
+        CHECK(!seg->Close());
+        CHECK(seg->Open(true, false));
+        std::vector<std::uint8_t> back(2100000);
+        std::uint32_t size = 2100000;
+        CHECK(seg->ReadRecord(oldKey, back.data(), size) == 2100000 && back == data);
+        CHECK(!seg->TestForRecord(newKey));
+        seg->Close();
+        seg->Shutdown();
+        seg->Release();
     }
     std::filesystem::remove_all(dir);
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }

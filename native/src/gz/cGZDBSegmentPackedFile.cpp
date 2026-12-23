@@ -748,6 +748,9 @@ void cGZDBSegmentPackedFile::PrecompressOpenWriteRecords() {
 // otherwise streams the raw bytes into freshly allocated space.
 bool cGZDBSegmentPackedFile::WriteRecordInternal(cGZPersistDBSerialRecord* record, const cGZPersistResourceKey& key) {
     if (!(openFlags_ & 2)) return false;
+    // port: asked before the old copy goes, so a record whose temporary file is not whole leaves the stored one as it was
+    if (record->Kind() == cGZPersistDBSerialRecord::kKindWrite && !static_cast<cGZDBWriteRecordPackedFile*>(record)->FlushTemporaryFile())
+        return false;
     auto old = index_.find(key);
     if (old != index_.end()) RemoveIndexedRecord(key, old);
 

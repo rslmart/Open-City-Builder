@@ -86,6 +86,8 @@ public:
 
     // Copies the record into the segment at [fileOffset, fileOffset+size).
     bool WriteRecordToParent(std::uint32_t fileOffset, std::uint32_t size);
+    // port: false when the disk refused a write to the temporary file, which then holds old bytes (the original does not look).
+    bool FlushTemporaryFile() { return !tempFile_ || tempFile_->Flush(); }
 
 private:
     bool SpillToTemporaryFile();
