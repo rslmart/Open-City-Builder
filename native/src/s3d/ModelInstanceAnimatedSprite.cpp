@@ -3,8 +3,10 @@
 #pragma STDC FP_CONTRACT OFF
 #include "s3d/ModelInstanceAnimatedSprite.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 
 #include "s3d/S3DMath.h"
 
@@ -518,6 +520,57 @@ int cS3DModelInstanceAnimatedSprite::Draw(SC4DrawContext* context, bool flag) {
     if (flag) return 1;
     ISpriteDrawContext* ctx = SpriteInstanceHost()->DrawContext(context);
     if (ctx->Zoom() < 2) return 1;
+    Refresh(context);
+    ctx->ResetModelViewTransform();
+    const SC4DrawAttributes attributes = GetDrawAttributes();   // from here on as SC4DrawContext::SubmitSprite
+    if ((attributes.flags & kFlagSelfLit) == 0) ctx->SetModelShade(AsModelInstance(), attributes.shade);
+    else ctx->SetSelfLitShade(attributes.shade);
+    ctx->SetRenderState(renderState_);
+    if (attributes.flags & kFlagTranslucent) {
+        ctx->SetTransparency(attributes.shade[3]);
+        ctx->SetAlphaFunc(4, attributes.shade[3] * 0.5f);
+    }
+    ctx->SetTexture(binding_->TextureIds()[std::int32_t(textureData_->textureIndex)], 0);
+    ctx->DrawPrims(2, 10, 4, vertices_);
+    ctx->ResetShade();
+    ctx->ResetTransparency();
+    return 1;
+}
+
+bool cS3DModelInstanceAnimatedSprite::Look(SC4DrawContext* context, bool keep, scene::Sprite& out) {
+    if (SpriteInstanceHost()->DrawContext(context)->Zoom() < 2) return false;
+    const cAnimatedSpriteTextureData textureData = *textureData_;
+    const SpriteTextureRecord* const record = record_;
+    const cS3DBoundingBox bounds = bounds_;
+    const std::uint8_t zoom = zoom_, rotation = rotation_, transformCounter = lastTransformCounter_;
+    const bool frameDirty = frameDirty_, viewDirty = viewDirty_;
+    SpriteVertex vertices[4];
+    float corners[4][3];
+    std::copy(std::begin(vertices_), std::end(vertices_), vertices);
+    std::memcpy(corners, corners_, sizeof corners);
+    Refresh(context);
+    static_assert(sizeof out.vertices == sizeof vertices_);
+    std::memcpy(out.vertices, vertices_, sizeof out.vertices);
+    out.texture = binding_->TextureIds()[std::int32_t(textureData_->textureIndex)];
+    out.stateValue = renderState_.value;
+    out.stateMask = renderState_.mask;
+    out.attributes = GetDrawAttributes();
+    if (keep) return true;
+    *textureData_ = textureData;
+    record_ = record;
+    bounds_ = bounds;
+    zoom_ = zoom;
+    rotation_ = rotation;
+    lastTransformCounter_ = transformCounter;
+    frameDirty_ = frameDirty;
+    viewDirty_ = viewDirty;
+    std::copy(std::begin(vertices), std::end(vertices), vertices_);
+    std::memcpy(corners_, corners, sizeof corners);
+    return true;
+}
+
+void cS3DModelInstanceAnimatedSprite::Refresh(SC4DrawContext* context) {
+    ISpriteDrawContext* ctx = SpriteInstanceHost()->DrawContext(context);
     bool update = false;       // the original's local `cVar9`: true when the view was refreshed
     bool skipRefresh = false;
     if (!viewDirty_) {
@@ -553,20 +606,6 @@ int cS3DModelInstanceAnimatedSprite::Draw(SC4DrawContext* context, bool flag) {
         lastTransformCounter_ = transform_.changeCounter;
         viewDirty_ = false;
     }
-    ctx->ResetModelViewTransform();
-    const SC4DrawAttributes attributes = GetDrawAttributes();
-    if ((attributes.flags & kFlagSelfLit) == 0) ctx->SetModelShade(AsModelInstance(), attributes.shade);
-    else ctx->SetSelfLitShade(attributes.shade);
-    ctx->SetRenderState(renderState_);
-    if (attributes.flags & kFlagTranslucent) {
-        ctx->SetTransparency(attributes.shade[3]);
-        ctx->SetAlphaFunc(4, attributes.shade[3] * 0.5f);
-    }
-    ctx->SetTexture(binding_->TextureIds()[std::int32_t(textureData_->textureIndex)], 0);
-    ctx->DrawPrims(2, 10, 4, vertices_);
-    ctx->ResetShade();
-    ctx->ResetTransparency();
-    return 1;
 }
 
 bool cS3DModelInstanceAnimatedSprite::Pick(cSC4PickContext* context) {

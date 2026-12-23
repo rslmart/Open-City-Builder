@@ -508,6 +508,33 @@ int main() {
         s.Draw(nullptr, false);
         host.ctx.hasPixelScale = true;
 
+        // Look: what Draw submits; without `keep` nothing of the sprite changes, and a later draw refreshes as if it had not been asked
+        {
+            s.SetPosition({3, 4, 5});
+            host.ctx.rotation = 3;
+            std::uint32_t before = 0, after = 0;
+            s.GetSortValue(before);
+            const cS3DBoundingBox bounds = s.LocalBounds();
+            const SpriteVertex old = s.Vertices()[2];
+            host.ctx.calls.clear();
+            scene::Sprite look, kept;
+            CHECK(s.Look(nullptr, false, look) && host.ctx.calls.empty());
+            s.GetSortValue(after);
+            CHECK(before == after && std::memcmp(&bounds, &s.LocalBounds(), sizeof bounds) == 0 && std::memcmp(&old, &s.Vertices()[2], sizeof old) == 0);
+            CHECK(std::memcmp(&look.vertices[2], &old, sizeof old) != 0);
+            CHECK(s.Look(nullptr, true, kept) && std::memcmp(kept.vertices, look.vertices, sizeof look.vertices) == 0 && kept.texture == look.texture);
+            s.Draw(nullptr, false);
+            CHECK(std::memcmp(host.ctx.drawn, look.vertices, sizeof look.vertices) == 0);
+            CHECK(look.attributes.flags == s.GetDrawAttributes().flags && look.attributes.shade[3] == 0.5f);
+            for (const Call& call : host.ctx.calls) {
+                if (call.name == "Texture") CHECK(call.i == int(look.texture) * 10);
+                if (call.name == "RenderState") CHECK(call.a == float(look.stateValue) && call.b == float(look.stateMask));
+            }
+            host.ctx.zoom = 1;
+            CHECK(!s.Look(nullptr, true, kept));
+            host.ctx.zoom = 3;
+        }
+
         // pick: first triangle (0, 1, 2) hit stops; otherwise (2, 3, 0)
         host.pickArgs.clear();
         host.pickFirst = true;

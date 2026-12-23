@@ -30,6 +30,7 @@ public:
 
     std::vector<SC4GridElement*> elements;          // +0
     std::uint32_t flags = 0;                        // +0x18 (only the low 16 bits are ever written)
+    bool changed = true;                            // port: an element came, went or may have become dynamic; the reader clears it
 };
 
 class SC4QuadGrid {

@@ -565,6 +565,7 @@ public:
     // ---- the per-frame draw pass (the 13 functions of RENDER3D-1) --------------------------------
     void DrawStaticView();                                          // @ 0x100764c54
     void DrawDynamicView();                                         // @ 0x100764240
+    void DrawMovingView();                                          // port: it and the view objects before and after it
     void DoSingleModelStaticDrawAddition(s3d::cIS3DModelInstance* model, const cRZRect& rect);   // @ 0x1007650d0
     void DoTranslatedViewUpdate(int dx, int dy);                    // @ 0x100763ac6
     void DoPartialViewUpdate(const cRZRect& rect, ViewUpdateReason reason);   // @ 0x100764a6c
@@ -633,12 +634,18 @@ public:
     int DirtyRectangleMaxArea() const { return dirtyMaxArea_; }
     std::size_t ShakeCount() const { return shakes_.size(); }
     SC4QuadGrid* QuadGrid() const { return quadGrid_; }
-    // Port (built-in mod "simthread", sc4/MoverScene.h): the moving plain models are drawn from what was prepared ahead, without
-    // the city lock, wherever the city has not changed them since. Null (the mod off): every model draws itself.
+    // Port (built-in mod "simthread", sc4/MoverScene.h): the dynamic view and the view objects around it are drawn from a copy,
+    // without the city lock where the picture allows it. Null (the mod off): every model draws itself.
     void EnableMovers(IMoverModels& models);
     cMoverScene* Movers() const { return movers_.get(); }
-    void ExtractMovers();   // the next picture's packet: after the last thing that moves a model, with the city lock
-    std::uint32_t moversPrepared = 0, moversLive = 0;   // of the last dynamic view: drawn as prepared, drawn live after all
+    void SetFreeDraw(bool allowed) { freeDraw_ = allowed; }   // Frame()'s own picture: the simulation thread may tick while it is drawn
+    struct MovingStats {   // of the last dynamic view
+        std::uint32_t models = 0, recorded = 0;   // drawn from their records; draws of recorded calls
+        std::uint32_t differences = 0;            // SC4_SCENECHECK's, over all pictures
+        double extractMs = 0, drawMs = 0;
+        std::size_t tapeBytes = 0;
+        bool open = false;                        // drawn with the city lock released
+    } movingStats;
     float FixedViewToContainerY(int rotation) const { return fixedViewToContainerY_[rotation]; }   // port: for the tests
     std::size_t ModelSortCount(int list) const {
         const std::vector<cSC4ModelSortElement>& v =
@@ -789,9 +796,25 @@ private:
     std::unique_ptr<cMoverScene> movers_;         // port: null while the mod "simthread" is off
     void ForgetMover(std::uint32_t mover);        // the model at that place leaves the scene
     void EndMoverEpoch();
-    bool DrawPreparedMover(s3d::cIS3DModelInstance* model);
+    struct RecordedModel {
+        s3d::cIS3DModelInstance* model;
+        std::uint32_t place, last;   // in the picture's models; its newest pass there, plus one
+    };
+    void ExtractMovingView(std::vector<cSC4ModelSortElement> (&serial)[2]);
+    int RecordPasses(std::vector<RecordedModel>& models, int pass, scene::MoverPicture& picture);
+    void DrawFromPacket();
+    bool DrawMovingModel(scene::MoverDrawing::Entry& entry, scene::MoverPicture& picture);
+    static bool SceneCheck();
+    void CheckMovingView(const std::vector<cSC4ModelSortElement> (&serial)[2]);
+    std::unique_ptr<SC4DrawContext> recordContext_;   // stands in for drawContext_ while a picture is copied out
+    std::vector<std::vector<SC43DGridElement*>> dynamicElements_;   // by quadrant: at least those of the dynamic view, in its order
+    std::vector<RecordedModel> recordedModels_[2];    // scratch
+    bool freeDraw_ = false;
 
     // ---- port-only helpers (the original inlines these at every call site) -----------------------
+    void DrawViewObjects(int list, int pass);
+    void CollectDynamicView();   // DrawDynamicView's lists,
+    void DrawHighlights();       // and its last part
     // malloc(0x40) + the empty bounds box + reference count 1 (0x100761edf / 0x100765700 are the same seven
     // instructions).
     static SC43DGridElement* CreateGridElement();

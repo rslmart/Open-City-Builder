@@ -48,6 +48,11 @@ int main() {
         own.SetModelResource(resource);
         CHECK(!models.PlainRecords(&own));
     }
+    CHECK(!models.IsSprite(model));
+    {
+        s3d::cS3DModelInstanceAnimatedSprite sprite;
+        CHECK(models.IsSprite(&sprite) && !models.PlainRecords(&sprite));
+    }
     scene::MoverResource* copy = models.Take(model, *model);
     s3d::AssignMeshVertexArray(s3d::MeshRecordAt(*model, 0).vertexArray, nullptr);   // another frame
     model->Release();

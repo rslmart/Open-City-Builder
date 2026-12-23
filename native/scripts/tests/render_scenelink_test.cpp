@@ -1,5 +1,5 @@
 // The link between the city and the drawing (render/scene/SceneLink.h) with a writer thread and a reader: things removed and
-// changed while they are drawn, a stream over its limit and the reset after it, a new epoch, and a reader that stands still for
+// changed while they are drawn, a stream over its limit, the picture kept through it and the reset after it, a new epoch, and a reader that stands still for
 // 10,000 packets. Run it with SAN=thread too.
 #include <algorithm>
 #include <atomic>
@@ -140,12 +140,91 @@ int main() {
         }
         CHECK(most <= kLimit + 1024 && out < 1000 && link.Lost() && link.Resets() == 0);
         CHECK(link.Find(drawnNow) == held && held);   // still whole: the reader has not let it go
-        CHECK(link.Acquire(2) && !link.Current().complete && link.Current().body.empty());   // catches up with what was sent
+        // it catches up with what was sent, but the last whole picture stays, resources and all
+        CHECK(!link.Acquire(2) && link.Current().complete && !link.Current().body.empty() && Draw(link) && link.Find(drawnNow) == held);
+        CHECK(link.HeldBack() > 0);
         link.FinishPicture(2);
         city.Publish();                                 // the reset, everything there is ...
         for (int n = 0; n < 20; ++n) city.Step();       // ... and changes after it
         city.Publish();
         CHECK(link.Resets() == 1 && link.Acquire(3) && link.Current().complete && !link.Current().body.empty() && Draw(link));
+        CHECK(link.HeldBack() == 0);
+        // both sides on one thread: a baseline can follow at once, and no picture is incomplete
+        while (!link.Lost()) city.Step();
+        link.HoldBack();
+        city.Publish();
+        CHECK(link.Acquire(4) && link.Current().complete && Draw(link));
+        // the last whole picture of a city that has ended is not kept
+        while (!link.Lost()) city.Step();
+        city.Publish();
+        CHECK(!link.Acquire(5) && link.Current().complete && Draw(link));
+        link.BeginEpoch(2);
+        city.alive.clear();
+        city.Publish();
+        CHECK(link.Acquire(6) && link.Current().epoch == 2 && link.Current().body.empty() && !link.Find(drawnNow));
+        link.Drop();
+        city.Free();
+        CHECK(city.made == city.freed);
+    }
+    {   // the stream overflows again after every recovery, before the reader sees a whole packet: the picture stays, and what is held
+        // back is one baseline and the changes after it, not one more with each recovery
+        Link link(kLimit);
+        City city(link);
+        link.BeginEpoch(1);
+        constexpr int kThings = 300, kChanges = static_cast<int>(kLimit / kPayload);
+        for (int value = 1; value <= kThings; ++value) city.alive[value] = {link.Insert(city.Make(value), kPayload), value};
+        city.Publish();
+        CHECK(link.Acquire(1) && Draw(link));
+        int out = 0;
+        std::size_t held = 0, waiting = 0;
+        for (std::uint64_t round = 0; round < 50; ++round) {
+            for (auto it = city.alive.begin(); !link.Lost(); it = std::next(it) == city.alive.end() ? city.alive.begin() : std::next(it)) {
+                it->second.value = -(++city.next);
+                link.Change(it->second.handle, city.Make(it->second.value), kPayload);
+            }
+            waiting = std::max(waiting, link.WaitingBytes());
+            out = std::max(out, city.made - city.freed);
+            city.Publish();   // incomplete
+            CHECK(!link.Acquire(2 + round) && link.Current().complete && Draw(link));
+            link.FinishPicture(2 + round);
+            held = std::max(held, link.HeldBack());
+            city.Publish();   // the baseline; the next round's overflow covers it
+            CHECK(link.Resets() == round + 1 && !link.Lost());
+        }
+        CHECK(held <= 1 + kThings + kChanges && out <= 3 * kThings + 2 * kChanges && waiting <= 2 * (kThings * 200 + kLimit));
+        CHECK(link.Acquire(100) && link.Current().complete && Draw(link) && link.HeldBack() == 0);
+        link.FinishPicture(100);
+        city.Free();
+        CHECK(city.made - city.freed == kThings);
+        std::printf("50 recoveries: at most %zu held back, %d resources out\n", held, out);
+        link.Drop();
+        city.Free();
+        CHECK(city.made == city.freed);
+    }
+    {   // everything sent anew again and again (a new epoch each time) before a reader that stands still: one copy waits, not all
+        Link link(kLimit);
+        City city(link);
+        std::uint32_t epoch = 0;
+        const auto resend = [&] {
+            const bool may = link.MayResend();
+            if (may) {
+                link.BeginEpoch(++epoch);
+                const std::size_t reset = link.WaitingBytes();
+                link.BeginBaseline();
+                CHECK(link.WaitingBytes() == reset);   // the epoch's reset is the baseline's too
+                for (auto& [key, e] : city.alive) e.handle = link.Insert(city.Make(e.value), kPayload);
+                link.EndBaseline();
+            }
+            city.Publish();
+            return may;
+        };
+        for (int value = 1; value <= 2000; ++value) city.alive[value] = {{}, value};
+        CHECK(resend());
+        const std::size_t one = link.WaitingBytes();
+        CHECK(one > kLimit);
+        for (int i = 0; i < 20; ++i) CHECK(!resend());
+        CHECK(link.WaitingBytes() == one && link.Acquire(1) && !link.Current().complete);
+        CHECK(resend() && link.Acquire(2) && link.Current().complete && link.Current().epoch == 2 && Draw(link));
         link.Drop();
         city.Free();
         CHECK(city.made == city.freed);
