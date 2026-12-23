@@ -273,6 +273,24 @@ struct cRingDecal {
 };
 static_assert(sizeof(cRingDecal) == cRingDecal::kSize, "cRingDecal must keep the original 36-byte stride");
 
+// Port: the overlay slots of one manager that changed since its reader last looked (sc4/GroundScene.h), each once.
+struct OverlayChanges {
+    std::vector<std::uint32_t> slots;
+    std::vector<bool> marked;
+    bool all = false;                 // the whole array was replaced
+    void Add(std::uint32_t slot) {
+        if (slot >= marked.size()) marked.resize(slot + 1);
+        if (marked[slot]) return;
+        marked[slot] = true;
+        slots.push_back(slot);
+    }
+    void Clear() {
+        for (std::uint32_t slot : slots) marked[slot] = false;
+        slots.clear();
+        all = false;
+    }
+};
+
 // ---------------------------------------------------------------------------------------------------------------
 // The port keeps cIGZMessageTarget2 as a real base so the message server can hold the manager as a target (the
 // original's second vtable group); cISTEOverlayManager is not modelled as a separate base, its 33 slots are the
@@ -372,14 +390,22 @@ public:
     // Port: moves whenever what a shadow draws may have changed (its rectangle, matrices, texture, enabled bit or its slot).
     // Decals without the shadow flag, which move in every picture, leave it alone.
     std::uint64_t ShadowRevision() const { platform::AssertNotPreparing("cSTEOverlayManager::ShadowRevision"); return shadowRevision_; }
+    // Port: who is told of every changed overlay (null: nobody; the built-in mod "simthread" is off).
+    void SetChanges(OverlayChanges* changes) { changes_ = changes; }
 
     // The overlay a decal id / ring index resolves to (the original inlines this at every setter / getter). An
     // unresolvable id gives 0xffffffff; the original indexes the slot array unchecked, which the port does not.
     std::uint32_t ResolveOverlay(std::uint32_t id) const;
 
 private:
-    void ShadowChanged(std::uint32_t slot) { if (overlays_[slot].flags & kOverlayFlagShadow) shadowRevision_ = NextRevision(); }
+    // Every change of an overlay goes through one of these: what a shadow draws changed / anything else did.
+    void ShadowChanged(std::uint32_t slot) {
+        if (overlays_[slot].flags & kOverlayFlagShadow) shadowRevision_ = NextRevision();
+        Changed(slot);
+    }
+    void Changed(std::uint32_t slot) { if (changes_) changes_->Add(slot); }
 
+    OverlayChanges* changes_ = nullptr;
     std::uint64_t shadowRevision_ = NextRevision();
     IOverlayHost* host_ = nullptr;
     std::uint32_t refCount_ = 1;

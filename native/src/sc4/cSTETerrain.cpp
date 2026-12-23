@@ -244,7 +244,7 @@ void cSTETerrain::SetAltitude(std::int32_t index, float altitude) {
     float& depth = waterDepth_[static_cast<std::size_t>(index)];
     float surface = v.altitude + depth;
     v.altitude = altitude;
-    AltitudesChanged();
+    AltitudeChanged(static_cast<std::uint32_t>(index));
     if (0.0f < depth || altitude < tuning_.seaLevel) {
         // flooded vertices keep their water surface; dry ones that dip under the sea fill to it
         float reference = 0.0f < depth ? surface : tuning_.seaLevel;
@@ -1890,7 +1890,7 @@ void cSTETerrain::DoWaterErosion(const TerrainRect& r, std::int32_t flowSteps) {
                     if ((vertices_[i].flags & kVertexLocked) == 0) {
                         const float eroded = (capacity - sediment) * erodeRate;
                         vertices_[i].altitude = altitude - eroded;
-                        AltitudesChanged();
+                        AltitudeChanged(static_cast<std::uint32_t>(i));
                         carried = eroded + sediment_[i];
                         sediment_[i] = 0.0f;
                     }
@@ -1912,7 +1912,7 @@ void cSTETerrain::DoWaterErosion(const TerrainRect& r, std::int32_t flowSteps) {
                     if (0.0f < depositBase && (vertices_[i].flags & kVertexLocked) == 0) {
                         const float deposit = depositBase * statics.hydraulicDepositRate;
                         vertices_[i].altitude += deposit;
-                        AltitudesChanged();
+                        AltitudeChanged(static_cast<std::uint32_t>(i));
                         sediment_[i] = depositBase - deposit;
                     }
                 }
@@ -2496,7 +2496,7 @@ void cSTETerrain::LowerVertex(std::uint32_t index, float amount) {
     if (v.flags & kVertexLocked) return;
     float altitude = v.altitude - amount;
     v.altitude = altitude;
-    AltitudesChanged();
+    AltitudeChanged(index);
     if (altitude < Statics().minTerrainHeight) {
         v.altitude = Statics().minTerrainHeight;
         altitude = Statics().minTerrainHeight;
@@ -2511,7 +2511,7 @@ void cSTETerrain::RaiseVertex(std::uint32_t index, float amount) {
     if (v.flags & kVertexLocked) return;
     float altitude = amount + v.altitude;
     v.altitude = altitude;
-    AltitudesChanged();
+    AltitudeChanged(index);
     if (Statics().maxTerrainHeight < altitude) {
         v.altitude = Statics().maxTerrainHeight;
         altitude = Statics().maxTerrainHeight;
