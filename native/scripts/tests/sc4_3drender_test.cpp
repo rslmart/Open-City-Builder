@@ -2542,6 +2542,7 @@ int main() {
                     redraw();
                     const std::string whole = redraw();
                     const unsigned before = render->Statics()->free;
+                    platform::CityNeed(platform::CityNeedReason::Frame);   // the tick has to come in the middle of the picture, not before it
                     log.waitTexture = 10000 + fixed[1].id * 20;
                     log.done = [&] { return tick.done.load(); };
                     tick.work = [&] {
