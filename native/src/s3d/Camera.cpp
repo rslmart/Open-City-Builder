@@ -17,9 +17,8 @@ inline void ResetTransform(cS3DTransform& t) {
 }  // namespace
 
 cS3DCamera::cS3DCamera() {
-    // matrices start as identity (as written by the constructor); MakeIdentity then finds nothing to reset
-    for (int i = 0; i < 4; ++i) proj_[i * 5] = inverse_[i * 5] = 1.0f;
-    MakeIdentity();
+    MakeIdentity();   // finds nothing to reset
+    UpdateProjection();
 }
 
 std::uint32_t cS3DCamera::Release() {
@@ -38,7 +37,6 @@ void cS3DCamera::MakeIdentity() {
         view_.flags = 0;
         view_.changeCounter = std::uint8_t(view_.changeCounter + 1);
     }
-    viewStamp_ = local_.changeCounter;
 }
 
 void cS3DCamera::SetViewport(float width, float height) {
@@ -48,7 +46,7 @@ void cS3DCamera::SetViewport(float width, float height) {
     subW_ = width;
     subH_ = height;
     subviewEnabled_ = false;
-    projectionState_ += 2;
+    ProjectionChanged(2);
 }
 
 void cS3DCamera::ClearSubview() {
@@ -56,12 +54,12 @@ void cS3DCamera::ClearSubview() {
     subW_ = viewportW_;
     subH_ = viewportH_;
     subviewEnabled_ = false;
-    ++projectionState_;
+    ProjectionChanged();
 }
 
 void cS3DCamera::SetDepthSize(float depth) {
-    ++projectionState_;
     depthSize_ = depth;
+    ProjectionChanged();
 }
 
 void cS3DCamera::SetSubview(float x, float y, float width, float height) {
@@ -70,18 +68,18 @@ void cS3DCamera::SetSubview(float x, float y, float width, float height) {
     subW_ = width;
     subH_ = height;
     subviewEnabled_ = true;
-    ++projectionState_;
+    ProjectionChanged();
 }
 
 void cS3DCamera::SetViewportOffset(const cS3DVector2& offset) {
-    ++projectionState_;
     viewportOffsetX_ = offset.x;
     viewportOffsetY_ = offset.y;
+    ProjectionChanged();
 }
 
 void cS3DCamera::SetDepthOffset(float offset) {
-    ++projectionState_;
     depthOffset_ = offset;
+    ProjectionChanged();
 }
 
 void cS3DCamera::GetPosition(cS3DVector3& out) const {
@@ -94,6 +92,12 @@ void cS3DCamera::SetPosition(const cS3DVector3& p) {
     local_.translation[2] = p.z;
     local_.flags = std::uint8_t(local_.flags | nS3D::kTransformTranslation);
     local_.changeCounter = std::uint8_t(local_.changeCounter + 1);
+    UpdateXform();
+}
+
+void cS3DCamera::SetLocalXform(const cS3DTransform& local) {
+    local_ = local;
+    UpdateXform();
 }
 
 void cS3DCamera::LookAt(const cS3DVector3& target, const cS3DVector3& up) {
@@ -124,17 +128,11 @@ void cS3DCamera::LookAt(const cS3DVector3& target, const cS3DVector3& up) {
     local_.changeCounter = std::uint8_t(counter + 2u);
     lookAtTarget_[0] = target.x; lookAtTarget_[1] = target.y; lookAtTarget_[2] = target.z;
     up_[0] = up.x; up_[1] = up.y; up_[2] = up.z;
-    lookAtStamp_ = std::uint8_t(counter + 2u);
+    UpdateXform();
 }
 
-void cS3DCamera::GetLookAt(cS3DVector3& out) {
-    if (lookAtStamp_ != local_.changeCounter) lookAtStamp_ = local_.changeCounter;
+void cS3DCamera::GetLookAt(cS3DVector3& out) const {
     out = {lookAtTarget_[0], lookAtTarget_[1], lookAtTarget_[2]};
-}
-
-cS3DTransform& cS3DCamera::ViewXform() {
-    if (viewStamp_ != local_.changeCounter) UpdateXform();
-    return view_;
 }
 
 void cS3DCamera::UpdateXform() {
@@ -167,7 +165,6 @@ void cS3DCamera::UpdateXform() {
         view_.translation[2] = tz * inv;
     }
     view_.changeCounter = std::uint8_t(counter + 2);
-    viewStamp_ = local_.changeCounter;
 }
 
 bool cS3DCamera::SetOrtho(float left, float right, float top, float bottom, float nearPlane, float farPlane) {
@@ -178,7 +175,7 @@ bool cS3DCamera::SetOrtho(float left, float right, float top, float bottom, floa
     bottom_ = bottom;
     near_ = nearPlane;
     far_ = farPlane;
-    ++projectionState_;
+    ProjectionChanged();
     return true;
 }
 
@@ -191,16 +188,6 @@ void cS3DCamera::GetViewVolume(float& left, float& right, float& top, float& bot
     bottom = bottom_ - dy;
     nearPlane = near_;
     farPlane = far_;
-}
-
-const float* cS3DCamera::ProjectionMatrix() {
-    if (projStamp_ != projectionState_) UpdateProjection();
-    return proj_;
-}
-
-const float* cS3DCamera::InverseProjectionMatrix() {
-    if (projStamp_ != projectionState_) UpdateProjection();
-    return inverse_;
 }
 
 void cS3DCamera::UpdateProjection() {
@@ -260,12 +247,10 @@ void cS3DCamera::UpdateProjection() {
         inverse_[7] = -(i5 * proj_[7]);
         inverse_[11] = -(i10 * proj_[11]);
     }
-    projStamp_ = projectionState_;
 }
 
-bool cS3DCamera::Project(const cS3DVector3& world, cS3DVector3& screen) {
+bool cS3DCamera::Project(const cS3DVector3& world, cS3DVector3& screen) const {
     const float x = world.x, y = world.y, z = world.z;
-    if (viewStamp_ != local_.changeCounter) UpdateXform();
     const float(*v)[3] = view_.rotation;
     const float s = view_.scale;
     const float ex = view_.translation[0] + s * (v[0][2] * z + v[0][1] * y + v[0][0] * x);
@@ -281,7 +266,7 @@ bool cS3DCamera::Project(const cS3DVector3& world, cS3DVector3& screen) {
     return true;
 }
 
-bool cS3DCamera::UnProject(const cS3DVector3& screen, cS3DVector3& world) {
+bool cS3DCamera::UnProject(const cS3DVector3& screen, cS3DVector3& world) const {
     const float z = screen.z;
     float xn = (screen.x - subX_) / subW_;
     xn = xn + xn + -1.0f;
@@ -294,7 +279,6 @@ bool cS3DCamera::UnProject(const cS3DVector3& screen, cS3DVector3& world) {
     float ex = (z * m[2] + yn * m[1] + xn * m[0] + m[3]) * invW;
     float ey = (m[6] * z + m[5] * yn + m[4] * xn + m[7]) * invW;
     float ez = invW * (m[10] * z + m[9] * yn + m[8] * xn + m[11]);
-    if (viewStamp_ != local_.changeCounter) UpdateXform();
     const float(*v)[3] = view_.rotation;
     const float k = 1.0f / view_.scale;
     const float px = (ex - view_.translation[0]) * k;
@@ -306,7 +290,7 @@ bool cS3DCamera::UnProject(const cS3DVector3& screen, cS3DVector3& world) {
     return true;
 }
 
-bool cS3DCamera::GetEyeRay(const cS3DVector2& screen, cS3DVector3& origin, cS3DVector3& direction) {
+bool cS3DCamera::GetEyeRay(const cS3DVector2& screen, cS3DVector3& origin, cS3DVector3& direction) const {
     const float(*r)[3] = local_.rotation;
     if (projectionType_ == kProjectionPerspective) {
         const float x = screen.x / viewportW_ + screen.x / viewportW_ + -1.0f;
@@ -321,7 +305,6 @@ bool cS3DCamera::GetEyeRay(const cS3DVector2& screen, cS3DVector3& origin, cS3DV
     }
     float unprojected[3] = {0, 0, 0};
     origin = {local_.translation[0], local_.translation[1], local_.translation[2]};
-    if (lookAtStamp_ != local_.changeCounter) lookAtStamp_ = local_.changeCounter;
     direction.x = lookAtTarget_[0] - origin.x;
     direction.y = lookAtTarget_[1] - origin.y;
     direction.z = lookAtTarget_[2] - origin.z;

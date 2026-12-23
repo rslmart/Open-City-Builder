@@ -2893,7 +2893,10 @@ bool cSC43DRender::DrawMovingView(bool settlesShake) {
         turnCamera_ = *camera_;
     }
     SC4DrawContext* const own = std::exchange(drawContext_, recordContext_.get());   // for objects that ask the renderer for it
+    recordCamera_ = *camera_;
+    own->AdoptCamera(&recordCamera_);
     ExtractMovingView(*own, again, sceneCheck ? &serial : nullptr);
+    own->AdoptCamera(camera_);
     drawContext_ = own;
     movingStats.lit = SC4DrawContext::lightCount.ahead - lit;
     movingStats.written = movers_->keptWritten - written;
@@ -2970,8 +2973,8 @@ std::uint32_t cSC43DRender::PictureCauses() const {
 
 SC4DrawContext* cSC43DRender::StepContext() {
     if (!turnView_ || !movers_ || movers_->drawing.link.Unread() || (PictureCauses() & platform::Bit(platform::TurnCause::Live))) return nullptr;
-    stepCamera_ = turnCamera_;
-    stepContext_->AdoptCamera(&stepCamera_);
+    recordCamera_ = turnCamera_;
+    stepContext_->AdoptCamera(&recordCamera_);
     return stepContext_.get();
 }
 

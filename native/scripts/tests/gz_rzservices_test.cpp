@@ -1,6 +1,7 @@
 // RZ:: service accessors: lookup by (service id, interface id), caching, null without a framework.
 #include <cstdio>
 #include <cstring>
+#include <thread>
 
 #include "gz/GZFramework.h"
 #include "gz/RZServices.h"
@@ -56,6 +57,9 @@ int main() {
     cIGZFileSystem* fs = RZ::FS();
     CHECK(fs == static_cast<cIGZFileSystem*>(&files->view));
     CHECK(RZ::FS() == fs);
+    std::thread step([fs] { CHECK(RZ::FS() == fs); });   // asking again stores nothing (SAN=thread sees it)
+    CHECK(RZ::FS() == fs);
+    step.join();
     cRZString dir;
     RZ::ADir(dir); CHECK(std::strcmp(dir.ToChar(), "/app/") == 0);
     RZ::DDir(dir); CHECK(std::strcmp(dir.ToChar(), "/data/") == 0);

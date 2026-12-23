@@ -850,8 +850,9 @@ private:
     bool DrawMovingModel(scene::MoverDrawing::Entry& entry, scene::MoverPicture& picture);
     void CheckMovingView(const std::vector<cSC4ModelSortElement> (&serial)[2]);
     std::unique_ptr<SC4DrawContext> recordContext_;   // stands in for drawContext_ while a picture is copied out
-    std::unique_ptr<SC4DrawContext> stepContext_;     // drawContext_ and its camera as the last turn's picture had them
-    s3d::cS3DCamera turnCamera_, stepCamera_;         // ... that camera, and the one the step draws with (a depth offset is written to it)
+    s3d::cS3DCamera recordCamera_;                    // ... with a camera of its own: a depth offset is written to it, not to the city's
+    std::unique_ptr<SC4DrawContext> stepContext_;     // drawContext_ and its camera as the last turn's picture had them: the steps' pictures
+    s3d::cS3DCamera turnCamera_;
     bool turnView_ = false;                           // they are there
     std::vector<std::vector<SC43DGridElement*>> dynamicElements_;   // by quadrant: at least those of the dynamic view, in its order
     std::vector<RecordedModel> recordedModels_[2];    // scratch

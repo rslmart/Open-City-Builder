@@ -1,5 +1,7 @@
 #include <cmath>
 #include <cstdio>
+#include <thread>
+#include <utility>
 #include "s3d/Camera.h"
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -98,6 +100,20 @@ int main() {
     eye.LookAt({0, 0, 0}, {0, 1, 0});
     CHECK(eye.GetEyeRay({50.0f, 50.0f}, origin, dir));
     CHECK(Near(dir.x, 0.0f, 1e-3f) && Near(dir.y, 0.0f, 1e-3f) && Near(dir.z, -500.0f, 1e-3f));
+    // asking only reads, right after every kind of change too: two threads may (SAN=thread sees it), and both get the answer of one
+    eye.SetDepthOffset(6.0f);
+    eye.SetPosition({5, 0, 100});
+    cS3DVector3 origins[2], directions[2], targets[2], screens[2];
+    const auto ask = [&eye = std::as_const(eye), &origins, &directions, &targets, &screens](int i) {
+        eye.GetEyeRay({20.0f, 30.0f}, origins[i], directions[i]);
+        eye.GetLookAt(targets[i]);
+        eye.Project({1, 2, 3}, screens[i]);
+    };
+    std::thread step(ask, 0);
+    ask(1);
+    step.join();
+    CHECK(origins[0].x == origins[1].x && directions[0].x == directions[1].x && targets[0].z == targets[1].z && screens[0].z == screens[1].z);
+    CHECK(Near(screens[0].x, 50.0f + (1.0f - 5.0f) * 5.0f));   // the moved camera's
     if (failures) return 1;
     std::printf("s3d_camera: all passed\n");
 }

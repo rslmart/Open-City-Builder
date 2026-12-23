@@ -2357,7 +2357,9 @@ int main() {
             under.draw = [](SC4DrawContext& c) { c.SetTexture(901, 0); };
             over.draw = [&](SC4DrawContext& c) {
                 const float vertices[2][4] = {{77.0f}, {78.0f}};
+                const std::uint32_t camera = render->GetCamera()->GetProjectionState();
                 c.SetDepthOffset(2);
+                CHECK(mode == kOff || render->GetCamera()->GetProjectionState() == camera);   // written to the picture's own camera
                 c.SetTexture(902, 0);
                 c.DrawPrims(0, 1, 2, vertices);
                 c.SetDepthOffset(0);
