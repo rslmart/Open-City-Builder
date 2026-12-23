@@ -1,6 +1,6 @@
 // The link between the city and the drawing (render/scene/SceneLink.h) with a writer thread and a reader: things removed and
 // changed while they are drawn, a stream over its limit, the picture kept through it and the reset after it, a new epoch, and a reader that stands still for
-// 10,000 packets. Run it with SAN=thread too.
+// 10,000 packets; and what the packets' tapes hold after far larger pictures. Run it with SAN=thread too.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -9,6 +9,7 @@
 #include <thread>
 #include <vector>
 
+#include "render/scene/DrawTape.h"
 #include "render/scene/SceneLink.h"
 
 static int failures = 0;
@@ -228,6 +229,30 @@ int main() {
         link.Drop();
         city.Free();
         CHECK(city.made == city.freed);
+    }
+    // a save's region pictures record the whole city's shadows, one packet after another: the four packets keep that size while such
+    // pictures follow each other, and give it back when ordinary ones do
+    {
+        struct Picture { scene::DrawTape<int> tape; };
+        scene::SceneLink<Thing, Picture> link(kLimit);
+        std::uint64_t picture = 0;
+        const std::vector<std::byte> triangles(3000 * 32);
+        const auto draw = [&](int batches) {   // returns what the packet still held when it was cleared
+            Picture& packet = link.PacketBody();
+            packet.tape.Clear();
+            const std::size_t held = packet.tape.Held();
+            for (int i = 0; i < batches; ++i) packet.tape.Keep(triangles.data(), triangles.size());
+            link.Publish();
+            CHECK(link.Acquire(++picture));
+            return held;
+        };
+        const auto drawFour = [&](int batches) { std::size_t held = 0; for (int i = 0; i < 4; ++i) held += draw(batches); return held; };
+        CHECK(drawFour(350) == 0);
+        const std::size_t large = drawFour(350);
+        CHECK(large >= 4 * 350 * triangles.size() && drawFour(5) == large);   // kept from one large picture to the next
+        const std::size_t small = drawFour(5);
+        CHECK(small == 0 && drawFour(5) > 0);   // given back once; then an ordinary picture's own size stays
+        std::printf("tapes: %zu bytes held after large pictures, %zu after ordinary ones\n", large, drawFour(5));
     }
     std::printf("%s\n", failures ? "FAILED" : "scene link: all checks passed");
     return failures ? 1 : 0;
