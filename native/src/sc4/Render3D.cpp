@@ -3217,7 +3217,8 @@ void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3D
                     if (drawnHere && (flags & 0x80) != 0) highlightElements_.push_back(element);
                     if ((flags & 0x9) != 0) continue;   // static, or of the list nobody draws
                     bool first = false;
-                    const std::uint32_t place = movers_->Meet(element->mover, element->model, picture, first);
+                    const bool shown = element->x0 <= x1 && element->x1 >= x0 && element->z0 <= z1 && element->z1 >= z0;
+                    const std::uint32_t place = movers_->Meet(element->mover, element->model, shown, picture, first);
                     picture.order.push_back(place);
                     if (!first) continue;
                     scene::Moving& moving = picture.moving[place];
@@ -3225,18 +3226,16 @@ void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3D
                     moving.x0 = element->x0;
                     moving.z0 = element->z0;
                     moving.box = ElementBox(element);
-                    element->model->GetSortValue(moving.sortValue);
-                    const bool shown = element->x0 <= x1 && element->x1 >= x0 && element->z0 <= z1 && element->z1 >= z0;
-                    movers_->Read(element->mover, context, shown, picture);
-                    if (!shown) continue;
-                    if (!moving.back) anyFront = true;
-                    if (moving.kind == scene::Moving::Kind::Recorded) recorded[moving.back ? 1 : 0].push_back({element->model, place, 0});
+                    if (shown && !moving.back) anyFront = true;
                 }
                 out.end = static_cast<std::uint32_t>(picture.order.size());
                 if (out.end != out.begin) picture.quadrants.push_back(out);
             }
         }
     }
+    movers_->ReadMet(context, picture, [&](s3d::cIS3DModelInstance* model, std::uint32_t place) {
+        recorded[picture.moving[place].back ? 1 : 0].push_back({model, place, 0});
+    });
     for (std::size_t i = movers_->Count(); i-- > 0;) {   // what is in the dynamic view no more
         if (movers_->Met(i)) continue;
         if (auto* element = static_cast<SC43DGridElement*>(movers_->Model(i)->GetCustomData())) element->mover = 0;

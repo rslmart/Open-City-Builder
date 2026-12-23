@@ -623,19 +623,29 @@ bool SC4DrawContext::LightAhead() const {
     return sceneLight_ && lightingManager_ && sceneLight_->sentLight != 0 && sceneLight_->sentLight == lightingManager_->ModelLightRevision();
 }
 
+bool SC4DrawContext::LightChecked() {
+    static const bool check = std::getenv("SC4_SCENECHECK") != nullptr;   // =1: every one against the manager's
+    return check;
+}
+
+scene::TakenLight SC4DrawContext::PlacedLight(s3d::cIS3DModelInstance& instance) {
+    scene::TakenLight light;
+    light.from = scene::TakenLight::From::Scene;
+    light.box.min[0] = light.box.min[1] = light.box.min[2] = 1.0f;   // as GetModelLight
+    light.box.max[0] = light.box.max[1] = light.box.max[2] = 0.0f;
+    instance.GetWorldBounds(light.box);
+    return light;
+}
+
 scene::TakenLight SC4DrawContext::LightOf(s3d::cIS3DModelInstance* instance, const scene::ModelShadow* shadow) const {
     using From = scene::TakenLight::From;
     scene::TakenLight light;
     if (instance && LightAhead()) {
-        light.from = From::Scene;
-        light.box.min[0] = light.box.min[1] = light.box.min[2] = 1.0f;   // as GetModelLight
-        light.box.max[0] = light.box.max[1] = light.box.max[2] = 0.0f;
-        instance->GetWorldBounds(light.box);
+        light = PlacedLight(*instance);
         light.shadow = shadow ? *shadow : lightingManager_->ShadowOf(instance->GetOwner());
         ++lightCount.ahead;
-        static const bool check = std::getenv("SC4_SCENECHECK") != nullptr;   // =1: every one against the manager's
         cS3DVector3 live;
-        if (!check || !platform::OnMainThread() || !lightingManager_->GetModelLight(instance, live)) return light;
+        if (!LightChecked() || !platform::OnMainThread() || !lightingManager_->GetModelLight(instance, live)) return light;
         const cS3DVector3 own = sceneLight_->ModelLight(light.box, light.shadow);
         if (std::memcmp(&live, &own, sizeof live) != 0 && ++lightCount.differences <= 20)
             std::fprintf(stderr, "scenecheck: model light: prepared %g %g %g, live %g %g %g\n", own.x, own.y, own.z, live.x, live.y, live.z);

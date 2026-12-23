@@ -18,6 +18,7 @@
 
 #include "fake_gdriver.h"
 #include "gz/Buffer.h"
+#include "jobs/ParallelRunner.h"
 #include "rz/cRZMessage2Standard.h"
 #include "s3d/Camera.h"
 #include "sc4/CameraControl.h"
@@ -2313,7 +2314,7 @@ int main() {
     // original pass; also while the simulation thread changes the city in the middle of the draw ----
     {
         platform::MarkMainThread();
-        enum Mode { kOff, kOn, kThreaded };
+        enum Mode { kOff, kOn, kParts, kThreaded };   // kParts: the models are looked at on several threads (sc4/StepCopy.h), as with kThreaded
         struct ChangeTick final : platform::CityWorkerHooks {
             std::function<void()> work;
             std::atomic<bool> done{false};
@@ -2330,6 +2331,7 @@ int main() {
         ground.link.PacketBody().light = 7;
         ground.link.Publish();
         ground.Prepare();
+        std::vector<std::string> packets;
         const auto run = [&](Mode mode, bool endless, bool ownLight) {
             LogDriver log;
             log.store = &store;
@@ -2427,10 +2429,27 @@ int main() {
                 for (std::size_t i = 100; i < 120; ++i) insert(i);
             };
             std::vector<std::string> pictures;
+            const auto packet = [&] {   // every value of the models in it, in its order
+                std::string bytes;
+                const auto put = [&](const auto& value) { bytes.append(reinterpret_cast<const char*>(&value), sizeof value); };
+                const scene::MoverPicture& picture = render->Movers()->drawing.link.Current().body;
+                for (std::uint32_t at : picture.order) put(at);
+                for (const scene::Moving& m : picture.moving) put(m.kind), put(m.back), put(m.at), put(m.x0), put(m.z0), put(m.sortValue), put(m.box);
+                const auto handle = [&](const scene::Handle& h) { put(h.index), put(h.generation); };   // the epoch counts all renderers
+                const auto light = [&](const scene::TakenLight& l) { put(l.from), put(l.shadow), put(l.color), put(l.box); };
+                for (const scene::Mover& m : picture.movers) {
+                    handle(m.handle), put(m.transform.changeCounter), put(m.transform.flags), put(m.transform.rotation), put(m.transform.translation), put(m.transform.scale);
+                    put(m.attributes.flags), put(m.attributes.shade), put(m.largestExtent), light(m.light);
+                }
+                for (const scene::Sprite& s : picture.sprites) light(s.light);
+                for (const scene::Handle& h : picture.kept) handle(h);
+                return bytes;
+            };
             const auto draw = [&] {
                 log.log.clear();
                 render->Draw();
                 pictures.push_back(log.log);
+                if (mode == kOn || mode == kParts) packets.push_back(packet());
             };
             ChangeTick tick;
             tick.work = change;
@@ -2667,9 +2686,19 @@ int main() {
             CHECK(off.size() == 5 && off[0].size() > 5000 && off[1] == off[0] && off[2] != off[1] && off[3] != off[2]);
             CHECK(off[0].find("texture 10060") != std::string::npos);   // a model with calls of its own
             CHECK(off[0].find("texmatrix") != std::string::npos);
-            for (const Mode mode : {kOn, kThreaded}) {
+            std::vector<std::string> alone;   // the packets of kOn
+            for (const Mode mode : {kOn, kParts, kThreaded}) {
                 if (mode == kThreaded && endless) continue;   // a process has one simulation thread
+                jobs::JobSystem pool(4);
+                const std::size_t part = std::exchange(sc4::stepCopyPart, std::size_t{8});
+                if (mode != kOn) jobs::SetParallelPool(&pool);
+                packets.clear();
                 const std::vector<std::string> on = run(mode, endless, !endless);
+                jobs::SetParallelPool(nullptr);
+                pool.WaitIdle();
+                sc4::stepCopyPart = part;
+                if (mode == kOn) alone = packets;
+                if (mode == kParts) CHECK(packets == alone && alone.size() == 5 && alone[0].size() > 5000);
                 for (std::size_t i = 0; i < off.size(); ++i) {
                     if (on[i] == off[i]) continue;
                     ++failures;

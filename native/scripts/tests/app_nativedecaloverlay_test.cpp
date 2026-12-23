@@ -1,6 +1,8 @@
 // The terrain view's four overlay managers (app/NativeDecalOverlay): which of them are dynamic, as cSTETerrainView3D::Init
 // 0x10074d0df..0x10074d132 marks them (land, water, dynamic land, dynamic water), what a region thumbnail frame draws of them, and
 // that a frame builds the cells of a decal that are in view and not the ones far from it, a water decal only those with water.
+#include <utility>
+#include <atomic>
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -9,6 +11,7 @@
 #include <cstring>
 #include <vector>
 
+#include "jobs/ParallelRunner.h"
 #include "app/NativeDecalOverlay.h"
 #include "app/NativeGroundScene.h"
 #include "app/NativeModelMaker.h"
@@ -255,7 +258,7 @@ struct Label final : sc4::IOverlayStringTexture {
     void AddRef() override { ++refs; }
     void Release() override { --refs; }
     void GetSize(std::int32_t& width, std::int32_t& height) const override { width = 64; height = 16; }
-    int GlTextureId() const override { ++asked; return id ? id : id = ++made; }
+    int GlTextureId() const override { CHECK(!jobs::InParallelChunk()); ++asked; return id ? id : id = ++made; }
 };
 
 // As PrepareScene does it: marked as preparing a picture, so any read of the city aborts.
@@ -425,6 +428,90 @@ void TestStreamSize() {
     CHECK(ground.drawing.link.WaitingBytes() > 0 && ground.drawing.link.WaitingBytes() < 10000);   // one tile: its heights and their water
     std::printf("a 512-cell city's heights and 20000 shadows: %zu bytes\n", first);
 }
+
+// What a changing city sends of its overlays, every value in the order it comes: a city of moving shadows, decals that are recoloured,
+// removed and put in free slots, a label, and ground that is raised.
+std::vector<std::byte> SentOverlays() {
+    using namespace sc4;
+    struct Texture final : IOverlayTexture {
+        int id = 0, refs = 1;
+        mutable std::atomic<bool> elsewhere{false};   // looked at by a part of a pass
+        void AddRef() override { CHECK(!jobs::InParallelChunk()); ++refs; }
+        void Release() override { --refs; }
+        int GlTextureId() const override {
+            if (jobs::InParallelChunk()) elsewhere = true;
+            return id;
+        }
+    };
+    cSTETerrain terrain;
+    terrain.AddRef();
+    CHECK(terrain.Init(64, 64));
+    std::vector<Texture> textures(7);
+    for (int n = 0; n < 7; ++n) textures[static_cast<std::size_t>(n)].id = 40 + n;
+    Label label;
+    Label::made = 500;
+    std::vector<std::byte> sent;
+    {
+        cSTEOverlayManager shadows, decals;
+        const auto rect = [](int n) { return cRZRect{n % 60, n / 60 % 60, n % 60 + 2, n / 60 % 60 + 2}; };
+        const auto add = [&](cSTEOverlayManager& manager, int n, std::uint64_t flags) {
+            cS3DMatrix4 matrix;
+            matrix.m[3][0] = static_cast<float>(n);
+            return manager.AddOverlay(&textures[static_cast<std::size_t>(n % 7)], rect(n), matrix, flags);
+        };
+        std::vector<std::uint32_t> ids;
+        for (int n = 0; n < 900; ++n) ids.push_back(add(shadows, n, kOverlayFlagShadow));
+        for (int n = 0; n < 100; ++n) add(decals, n, kOverlayFlagDecal);
+        const std::uint32_t text = decals.AddDecal(&label, cS3DVector2{400.0f, 400.0f}, 64.0f, 0.0f);
+        cGroundScene ground(terrain, {&shadows, &decals, nullptr, nullptr, nullptr});
+        const auto put = [&](const auto& value) {
+            const auto* bytes = reinterpret_cast<const std::byte*>(&value);
+            sent.insert(sent.end(), bytes, bytes + sizeof value);
+        };
+        const auto overlay = [&](const scene::GroundResource* r) {
+            put(r != nullptr);
+            if (!r) return;
+            put(r->kind);
+            if (r->kind != scene::GroundResource::Kind::Overlay) return;
+            const auto& o = *static_cast<const scene::OverlayResource*>(r);
+            put(o.layer), put(o.drawMode), put(o.slot), put(o.textureId), put(o.flags), put(o.rect), put(o.texMatrix), put(o.shadowMatrix), put(o.alpha), put(o.color);
+            put(o.texture != nullptr), put(o.text != nullptr);
+        };
+        for (std::uint64_t picture = 1; picture <= 8; ++picture) {
+            for (int n = 0; n < 900; n += picture % 2 ? 1 : 3) {   // the traffic
+                cOverlay& moved = shadows.Overlays()[ids[static_cast<std::size_t>(n)]];
+                if (moved.freeLink != -1) continue;
+                shadows.RemoveOverlay(ids[static_cast<std::size_t>(n)]);
+                if (n % 50 != 7) ids[static_cast<std::size_t>(n)] = add(shadows, n + static_cast<int>(picture), kOverlayFlagShadow);
+            }
+            for (std::uint32_t id = 0; id < 40; ++id) decals.SetOverlayAlpha(id, id % 4 ? 0.1f * static_cast<float>(picture) : 1.0f);   // equal ones too
+            if (picture == 3) label.id = 0;
+            if (picture == 5) decals.RemoveOverlay(text);
+            terrain.SetAltitude(terrain.GetVertIndex(static_cast<int>(picture) * 6, 20), 77.0f);
+            ground.Extract({}, {}, nullptr);
+            CHECK(ground.drawing.link.Acquire(picture, [&](const scene::GroundResource* before, const scene::GroundResource* now) { overlay(before), overlay(now); }));
+            ground.drawing.link.FinishPicture(picture - 1);
+        }
+    }
+    CHECK(label.refs == 1 && textures[3].elsewhere == (jobs::ParallelWidth() >= 3));
+    for (const Texture& texture : textures) CHECK(texture.refs == 1);
+    return sent;
+}
+
+// Looked at on several threads, the overlays are sent as by one: the same bytes in the same order.
+void TestCopiedInParts() {
+    const std::vector<std::byte> alone = SentOverlays();
+    const std::size_t part = std::exchange(sc4::stepCopyPart, std::size_t{16});
+    for (const std::size_t workers : {2u, 4u}) {   // two: too few, the caller does it alone
+        jobs::JobSystem pool(workers);
+        jobs::SetParallelPool(&pool);
+        CHECK(SentOverlays() == alone);
+        jobs::SetParallelPool(nullptr);
+        pool.WaitIdle();
+    }
+    sc4::stepCopyPart = part;
+    CHECK(alone.size() > 100000);
+}
 }  // namespace
 
 int main() {
@@ -474,6 +561,7 @@ int main() {
     TestWaterCells();
     TestPrepared();
     TestStreamSize();
+    TestCopiedInParts();
     SL::spRenderProperties = nullptr;
     if (failures == 0) std::printf("all native decal overlay tests passed\n");
     return failures == 0 ? 0 : 1;
