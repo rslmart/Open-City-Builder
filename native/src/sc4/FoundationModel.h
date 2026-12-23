@@ -23,6 +23,7 @@
 
 #include "gz/StreamOps.h"
 #include "s3d/ModelInstance.h"
+#include "sc4/KeptDraw.h"
 #include "sc4/PackedRenderState.h"
 
 class SC4DrawContext;
@@ -51,8 +52,6 @@ public:
     virtual int TerrainCellCountX() = 0;              // SL::spTerrain vslot 0x1c (i386)
     virtual float TerrainAltitude(int vertex) = 0;    // vslot 0x34 GetAltitude(index)
     virtual float TerrainWaterLevel(int vertex) = 0;  // vslot 0x78 GetWaterLevel(index)
-    // SetupPackedRenderState: the original asks SL::spRenderer for its draw context (vslot 0x28) and drops the answer.
-    virtual void TouchRenderer() {}
 };
 IFoundationModelHost* FoundationModelHost();
 void SetFoundationModelHost(IFoundationModelHost* host);
@@ -64,7 +63,7 @@ struct FoundationVertex {   // sVF_V3F_C4UB_T2F, 0x18 bytes (format 10)
 };
 static_assert(sizeof(FoundationVertex) == 0x18, "foundation vertex");
 
-class cSC4FoundationModel final : public s3d::cS3DModelInstanceBasic {
+class cSC4FoundationModel final : public s3d::cS3DModelInstanceBasic, public IKeptDraw {
 public:
     cSC4FoundationModel();                                               // @ 0x0028ae5c
     ~cSC4FoundationModel() override;                                    // @ 0x0028b02e
@@ -72,6 +71,7 @@ public:
     void GetWorldBounds(cS3DBoundingBox& out) override { out = bounds_; }   // @ 0x0028b010
     void GetSortValue(std::uint32_t& out) const override;                    // @ 0x0028a306
     int Draw(SC4DrawContext* context, bool highlight) override;             // @ 0x0028acc6
+    bool AddDrawState(const SC4DrawContext& context, DrawState& state) override;   // port: what Draw reads
 
     void SetTextureIDs(const std::uint32_t* side, const std::uint32_t* top);   // @ 0x0028a214 (a null array is skipped)
     void SetTextureWorldSize(float side, float top);                         // @ 0x0028a250
@@ -81,7 +81,6 @@ public:
     void DoZoomChange(int oldZoom, int newZoom);                             // @ 0x0028a446
     void DoRotationChange(int oldRotation, int newRotation);                 // @ 0x0028ac76
     void SetupTextures(int oldZoom, int newZoom);                            // @ 0x0028a336
-    static void SetupPackedRenderState();                                    // @ 0x0028a268
 
     // for tests
     const cS3DBoundingBox& Bounds() const { return bounds_; }

@@ -225,7 +225,6 @@ public:
     ILotRetainingWallTerrain* Terrain() override { return &g_wallTerrain; }
     ILotRetainingWallLighting* Lighting() override { return &g_wallLighting; }
     ILotRetainingWallTextures* Textures() override { return &g_wallTextures; }
-    void TouchRendererDrawContext() override {}   // the original asks for the draw context and drops the answer
     void GetVectorForEdge(float* v, int edge) override { SC4ViewUtilities::GetVectorForEdge(v, edge); }
 } g_wallModelHost;
 

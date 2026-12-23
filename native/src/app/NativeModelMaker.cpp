@@ -713,7 +713,7 @@ LoaderHost& BackgroundLoaderHost() {
 std::uint8_t TerrainShade(int x, int z);
 // An underground piece's model: in the original the piece is its own model instance; here the model forwards to it
 // (bounds, position, sort value and its two-pass Draw: trench and walls, then the piece).
-class UndergroundPieceModel final : public s3d::cS3DModelInstanceBasic {
+class UndergroundPieceModel final : public s3d::cS3DModelInstanceBasic, public IKeptDraw {
 public:
     explicit UndergroundPieceModel(sc4::cSC4UndergroundOccupant& piece) : piece_(piece) {
         SetOwner(static_cast<sc4::cISC4Occupant*>(&piece));
@@ -727,6 +727,7 @@ public:
     }
     int Draw(SC4DrawContext* context, bool highlight) override { return context ? piece_.Draw(context, highlight) : 1; }
     void GetSortValue(std::uint32_t& out) const override { piece_.GetSortValue(out); }
+    bool AddDrawState(const SC4DrawContext& context, DrawState& state) override { return piece_.AddDrawState(context, state); }
 
 private:
     sc4::cSC4UndergroundOccupant& piece_;   // the piece's placeable object owns this model

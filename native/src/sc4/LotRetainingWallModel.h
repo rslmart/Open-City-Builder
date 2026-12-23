@@ -38,8 +38,8 @@
 //    touch the geometry and returns 0 without writing `changed`. Every other early-out (no lot at the wall cell, no
 //    engine pointer) also returns 0 and leaves `changed` alone: only the build path's closing store writes it
 //    (0x1001684d7).
-//  * SetupPackedRenderState calls SL::spRenderer vslot 0x50 (cSC43DRender::GetDrawContext) and throws the answer
-//    away (0x1001676a5..0x1001676ab).
+//  * SetupPackedRenderState (0x100167692) is a constant here; its call of SL::spRenderer vslot 0x50
+//    (cSC43DRender::GetDrawContext), whose answer it throws away, is left out.
 //  * SetupTextures, when the texture id of the new zoom level fails to bind, adds 0x695c00c6 to the id and retries
 //    once (the ids are generated per zoom level by the lot builder, see 0x100167793).
 //  * GetSortValue answers 0xc9862a86 when there is no binding (0x1001674e0); with one it ORs 0x2a86 into the
@@ -54,6 +54,7 @@
 #include <vector>
 
 #include "sc4/Occupant.h"
+#include "sc4/KeptDraw.h"
 #include "sc4/PackedRenderState.h"
 #include "s3d/ModelInstance.h"
 
@@ -169,9 +170,6 @@ public:
     virtual ILotRetainingWallTerrain* Terrain() = 0;              // SL::spTerrain    @ 0x100b214c0
     virtual ILotRetainingWallLighting* Lighting() = 0;            // SL::spLightingManager
     virtual ILotRetainingWallTextures* Textures() = 0;            // RZGetFramework()->GetService(0x1ac0e11a, 0xfac0e219)
-    // SL::spRenderer != 0 (0x100b214d0): the original calls vslot 0x50 (cSC43DRender::GetDrawContext) and drops the
-    // result, in SetupPackedRenderState.
-    virtual void TouchRendererDrawContext() = 0;
     // SC4ViewUtilities::GetVectorForEdge @ 0x10017723c (src/sc4/ViewUtilities.h): the outward normal of a lot edge.
     virtual void GetVectorForEdge(float* v, int edge) = 0;
 };
@@ -180,13 +178,11 @@ void SetLotRetainingWallModelHost(ILotRetainingWallModelHost* host);
 
 // The packed render state every wall model shares (cSC4LotRetainingWallModel::mPackedRenderState).
 const cSC4PackedRenderState& LotRetainingWallPackedRenderState();
-// cSC4LotRetainingWallModel::mbStaticInitialized: the one-shot flag SetupPackedRenderState is built behind.
-bool& LotRetainingWallStaticInitialized();
 
 // -------------------------------------------------------------------------------------------------
 // The object.
 // -------------------------------------------------------------------------------------------------
-class cSC4LotRetainingWallModel final : public cISC4LotRetainingWallModel, public s3d::cS3DModelInstanceBasic {
+class cSC4LotRetainingWallModel final : public cISC4LotRetainingWallModel, public s3d::cS3DModelInstanceBasic, public IKeptDraw {
 public:
     cSC4LotRetainingWallModel();    // @ 0x1001671ac
     ~cSC4LotRetainingWallModel() override;   // @ 0x100167284 (D2), 0x100167338 (D1), 0x100167360 (D0)
@@ -202,6 +198,7 @@ public:
     bool Pick(cSC4PickContext* context) override;                     // @ 0x1001674ac (always false)
     void GetSortValue(std::uint32_t& out) const override;             // @ 0x1001674c4
     int Draw(SC4DrawContext* context, bool highlight) override;       // @ 0x100167510
+    bool AddDrawState(const SC4DrawContext& context, DrawState& state) override;   // port: what Draw reads
 
     // ---- the wall itself
     // 0x1001686d4: store the edge, work out the wall's cell span and build the geometry.
@@ -220,12 +217,10 @@ public:
                                     ILotRetainingWallTerrain* terrain);
     // 0x100168808: five texture ids and the texture scale (float)
     void SetTextureData(const std::uint32_t* textureIds, float scale) override;
-    // 0x10016762a: zoom level -> per-zoom texture binding (and the one-shot render state on the first call)
+    // 0x10016762a: zoom level -> per-zoom texture binding
     void DoZoomChange(int oldZoom, int newZoom);
     // 0x1001676f8: bind the texture of the new zoom level
     void SetupTextures(int oldZoom, int newZoom);
-    // 0x100167692: build the shared packed render state
-    static void SetupPackedRenderState();
 
     // ---- what the recovered neighbours (cSC4LotRetainingWallOccupant) read
     // PORT-ONLY: the cIS3DModelInstance subobject of the cS3DModelInstanceBasic base (the occupant's

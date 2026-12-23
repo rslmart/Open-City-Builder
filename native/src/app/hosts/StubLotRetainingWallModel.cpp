@@ -12,7 +12,6 @@ struct StubLotRetainingWallModel final : ILotRetainingWallModelHost {
     ILotRetainingWallTerrain* Terrain() override { SC4_UNWIRED("StubLotRetainingWallModel::Terrain"); return {}; }
     ILotRetainingWallLighting* Lighting() override { SC4_UNWIRED("StubLotRetainingWallModel::Lighting"); return {}; }
     ILotRetainingWallTextures* Textures() override { SC4_UNWIRED("StubLotRetainingWallModel::Textures"); return {}; }
-    void TouchRendererDrawContext() override { SC4_UNWIRED("StubLotRetainingWallModel::TouchRendererDrawContext"); }
     void GetVectorForEdge(float* v, int edge) override { SC4_UNWIRED("StubLotRetainingWallModel::GetVectorForEdge"); }
 };
 }  // namespace

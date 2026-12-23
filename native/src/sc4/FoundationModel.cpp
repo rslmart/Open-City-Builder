@@ -10,8 +10,9 @@ namespace sc4 {
 
 namespace {
 IFoundationModelHost* g_host = nullptr;
-cSC4PackedRenderState g_packedRenderState;   // cSC4FoundationModel::mPackedRenderState
-bool g_staticInitialized = false;            // mbStaticInitialized
+// cSC4FoundationModel::mPackedRenderState; the original fills it in at the first zoom change of any model (0x0028a268)
+const cSC4PackedRenderState kPackedRenderState =
+    cSC4PackedRenderState{}.PackRenderState(true, true, true, false, false, 1, false, 3, -1, -1, -1, -1.0f, 1, -1);
 
 constexpr float kCellsPerMetre = 0.0625f;              // 0x00a70700
 constexpr float kMetresPerCell = 16.0f;                // 0x00a70778
@@ -49,11 +50,6 @@ void cSC4FoundationModel::SetTextureIDs(const std::uint32_t* side, const std::ui
 void cSC4FoundationModel::SetTextureWorldSize(float side, float top) {
     sideWorldSize_ = side;
     topWorldSize_ = top;
-}
-
-void cSC4FoundationModel::SetupPackedRenderState() {
-    if (g_host) g_host->TouchRenderer();
-    g_packedRenderState.PackRenderState(true, true, true, false, false, 1, false, 3, -1, -1, -1, -1.0f, 1, -1);
 }
 
 void cSC4FoundationModel::GetSortValue(std::uint32_t& out) const {
@@ -94,10 +90,6 @@ void cSC4FoundationModel::DoZoomChange(int, int newZoom) {
     zoom_ = static_cast<std::int8_t>(newZoom);
     if (g_host) g_host->VisibleEdges(edgeA_, edgeB_);
     if (zoom_ >= 0 && zoom_ < 5) zoomSeen_[zoom_] = 1;
-    if (!g_staticInitialized) {
-        g_staticInitialized = true;
-        SetupPackedRenderState();
-    }
     SetupTextures(oldZoom, newZoom);
 }
 
@@ -220,7 +212,7 @@ int cSC4FoundationModel::Draw(SC4DrawContext* context, bool highlight) {
     const bool seen = zoom_ >= 0 && zoom_ < 5 && zoomSeen_[zoom_] != 0;
     if (!seen && !topBinding_) return 1;
     context->ResetModelViewTransform();
-    context->SetRenderState(g_packedRenderState);
+    context->SetRenderState(kPackedRenderState);
     if (seen && (edgeA_ >= 0 || edgeB_ >= 0) && sideBinding_) {
         if (const std::uint32_t texture = sideBinding_->TextureId()) {
             context->SetTexture(static_cast<int>(texture), 0);
@@ -235,6 +227,22 @@ int cSC4FoundationModel::Draw(SC4DrawContext* context, bool highlight) {
         }
     }
     return 1;
+}
+
+// The light is in the vertices' colours: Draw takes it anew when the view turns, and only then.
+bool cSC4FoundationModel::AddDrawState(const SC4DrawContext& context, DrawState& state) {
+    state.Add(context.Zoom());
+    state.Add(context.ViewRotation());
+    state.Add(zoom_);
+    state.Add(rotation_);
+    state.Add(zoomSeen_);
+    state.Add(edgeA_);
+    state.Add(edgeB_);
+    state.Add(sideBinding_ ? sideBinding_->TextureId() : 0u);
+    state.Add(topBinding_ ? topBinding_->TextureId() : 0u);
+    state.Add(side_);
+    state.Add(top_);
+    return true;
 }
 
 }  // namespace sc4

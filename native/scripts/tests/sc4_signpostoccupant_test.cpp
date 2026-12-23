@@ -611,6 +611,9 @@ int main() {
         // the kept draw: settled, then every change
         CHECK(!sc4test::Moves(*sign, context, [&] { sign->Draw(&context, false); }));
         CHECK(sc4test::Moves(*sign, context, [&] { sign->SetEditMode(false); }));
+        const int dynamic = sign->GetProperties() & 1;
+        CHECK(sc4test::Moves(*sign, context, [&] { sign->SetDynamic(!dynamic); }));   // the board's colour
+        CHECK(sc4test::Moves(*sign, context, [&] { sign->SetDynamic(dynamic); }));
         CHECK(sc4test::Moves(*sign, context, [&] { ++glyphA.binding.id; }));
         CHECK(sc4test::Moves(*sign, context, [&] { ++host.bindings[3]->id; }));
         cS3DTransform place;

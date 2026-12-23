@@ -22,16 +22,16 @@ std::int32_t RoundToInt(float value) {
     return bits - 0x4b400000;
 }
 
-cSC4PackedRenderState g_packedRenderState;
-bool g_staticInitialized = false;
+// the original fills it in at the first zoom change of any wall (0x100167692)
+const cSC4PackedRenderState kPackedRenderState =
+    cSC4PackedRenderState{}.PackRenderState(true, true, true, false, false, 1, false, 3, -1, -1, -1, -1.0f, -1, -1);
 
 }  // namespace
 
 ILotRetainingWallModelHost* LotRetainingWallModelHost() { return g_host; }
 void SetLotRetainingWallModelHost(ILotRetainingWallModelHost* host) { g_host = host; }
 
-const cSC4PackedRenderState& LotRetainingWallPackedRenderState() { return g_packedRenderState; }
-bool& LotRetainingWallStaticInitialized() { return g_staticInitialized; }
+const cSC4PackedRenderState& LotRetainingWallPackedRenderState() { return kPackedRenderState; }
 
 // -------------------------------------------------------------------------------------------- cSC4LotRetainingWallModel
 
@@ -120,25 +120,28 @@ int cSC4LotRetainingWallModel::Draw(SC4DrawContext* context, bool highlight) {  
     if (!binding_) return 1;
     const std::uint32_t texture = binding_->TextureId();
     context->ResetModelViewTransform();
-    context->SetRenderState(g_packedRenderState);
+    context->SetRenderState(kPackedRenderState);
     context->SetTexture(static_cast<int>(texture), 0);
     context->DrawPrims(0, 0x0a, static_cast<int>(vertices_.size()), vertices_.data());
     return 1;
 }
 
-void cSC4LotRetainingWallModel::DoZoomChange(int oldZoom, int newZoom) {   // @ 0x10016762a
-    zoom_ = static_cast<std::uint8_t>(newZoom);
-    if (!g_staticInitialized) {
-        g_staticInitialized = true;
-        SetupPackedRenderState();
-    }
-    SetupTextures(oldZoom, newZoom);
+// The light is in the vertices' colours: Draw takes it anew when the view turns, and only then.
+bool cSC4LotRetainingWallModel::AddDrawState(const SC4DrawContext& context, DrawState& state) {
+    state.Add(context.Zoom());
+    state.Add(context.ViewRotation());
+    state.Add(zoom_);
+    state.Add(rotation_);
+    state.Add(segmentsBuilt_);
+    state.Add(wallEdge_);
+    state.Add(TextureId());
+    state.Add(vertices_);
+    return true;
 }
 
-void cSC4LotRetainingWallModel::SetupPackedRenderState() {   // @ 0x100167692
-    // The original reads SL::spRenderer and calls vslot 0x50 (cSC43DRender::GetDrawContext) for no reason.
-    if (g_host) g_host->TouchRendererDrawContext();
-    g_packedRenderState.PackRenderState(true, true, true, false, false, 1, false, 3, -1, -1, -1, -1.0f, -1, -1);
+void cSC4LotRetainingWallModel::DoZoomChange(int oldZoom, int newZoom) {   // @ 0x10016762a
+    zoom_ = static_cast<std::uint8_t>(newZoom);
+    SetupTextures(oldZoom, newZoom);
 }
 
 void cSC4LotRetainingWallModel::SetupTextures(int oldZoom, int newZoom) {   // @ 0x1001676f8

@@ -1298,6 +1298,28 @@ int cSC4UndergroundOccupant::Draw(SC4DrawContext* context, bool highlight) {
     return 1;
 }
 
+bool cSC4UndergroundOccupant::AddDrawState(const SC4DrawContext& context, DrawState& state) {
+    if (needsModelCreate_) return false;   // each draw tries to make it
+    const auto texture = [](IUndergroundTextureBinding* binding) { return binding ? static_cast<std::uint32_t>(binding->TextureIds()[0]) : 0u; };
+    state.Add(texture(trenchTexture_));
+    state.Add(trench_);
+    state.Add(texture(pieceTexture_));
+    state.Add(wallCount_);
+    for (const std::vector<UndergroundVertex>& wall : walls_) state.Add(wall);
+    state.Add(HasNetworkFlag(kNetworkFlagUndergroundNoPiece));
+    IUndergroundTextureBinding* first = nullptr;
+    IUndergroundTextureBinding* second = nullptr;
+    GetCurrentTextureBindings(first, second);
+    state.Add(texture(first));
+    state.Add(texture(second));
+    state.Add(piece_);
+    state.Add(piece2_);
+    state.Add(modelMatrix_);
+    state.Add(rotationFlip_);
+    state.Add(modelDirty_);   // a draw clears it
+    return state.AddModel(customModel_, context);
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // messages
 // ---------------------------------------------------------------------------------------------------------------

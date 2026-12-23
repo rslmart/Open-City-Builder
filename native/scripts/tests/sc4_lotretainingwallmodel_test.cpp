@@ -9,8 +9,8 @@
 // the four segment shapes of SetupVertices 0x1001677ea (both ends below the lot = nothing, near-below/far-above and
 // near-above/far-below = one triangle each, both above = a six-vertex quad), the bounding box rules (the along axis
 // shrunk by 0.001, the across axis 0.001..0.002 thick, the six-comparison 0.0001 rebuild test), the empty path's unit
-// box, SetupTextures 0x1001676f8 (per-zoom id, the 0x695c00c6 retry), DoZoomChange 0x10016762a (one-shot packed
-// render state), SetupPackedRenderState 0x100167692 (its arguments), SetTextureData 0x100168808, the lighting pass
+// box, SetupTextures 0x1001676f8 (per-zoom id, the 0x695c00c6 retry), DoZoomChange 0x10016762a, the packed
+// render state of 0x100167692, SetTextureData 0x100168808, the lighting pass
 // (the negated edge normal, rgb from cISC4LightingManager vslot 0xc0 and alpha 0xff) and Draw 0x100167510 (the zoom /
 // rotation tracking, the two-facing-edges cull, the highlight early-out and the DrawPrims(0, 10, count) submission).
 #include <cmath>
@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "kept_draw.h"
 #include "sc4/LotRetainingWallModel.h"
 #include "sc4/DrawContext.h"
 
@@ -105,21 +106,15 @@ struct FakeTextures final : sc4::ILotRetainingWallTextures {
     }
 };
 
-struct FakeRenderer {
-    int drawContextQueries = 0;
-};
-
 struct FakeHost final : sc4::ILotRetainingWallModelHost {
     FakeLotManager lots;
     FakeTerrain terrain;
     FakeLighting lighting;
     FakeTextures textures;
-    FakeRenderer renderer;
     sc4::ILotRetainingWallLotManager* LotManager() override { return &lots; }
     sc4::ILotRetainingWallTerrain* Terrain() override { return &terrain; }
     sc4::ILotRetainingWallLighting* Lighting() override { return &lighting; }
     sc4::ILotRetainingWallTextures* Textures() override { return &textures; }
-    void TouchRendererDrawContext() override { ++renderer.drawContextQueries; }
     void GetVectorForEdge(float* v, int edge) override {
         // SC4ViewUtilities::GetVectorForEdge (0x10017723c), including its negative-index quirk
         static const float kX[4] = {0.0f, 1.0f, 0.0f, -1.0f};
@@ -380,7 +375,6 @@ int main() {
             sc4::ILotRetainingWallTerrain* Terrain() override { return &terrain; }
             sc4::ILotRetainingWallLighting* Lighting() override { return &lighting; }
             sc4::ILotRetainingWallTextures* Textures() override { return &textures; }
-            void TouchRendererDrawContext() override {}
             void GetVectorForEdge(float* v, int edge) override {
                 static const float kX[4] = {0.0f, 1.0f, 0.0f, -1.0f};
                 static const float kZ[4] = {-1.0f, 0.0f, 1.0f, 0.0f};
@@ -451,11 +445,8 @@ int main() {
         sc4::cSC4LotRetainingWallModel model;
         const std::uint32_t ids[5] = {0x11111111u, 0x22222222u, 0x33333333u, 0x44444444u, 0x55555555u};
         model.SetTextureData(ids, 4.0f);
-        CHECK(sc4::LotRetainingWallStaticInitialized() == false);
         model.DoZoomChange(0xff, 2);
         CHECK(model.ZoomLevel() == 2);
-        CHECK(sc4::LotRetainingWallStaticInitialized());
-        CHECK(scene.host.renderer.drawContextQueries == 1);   // the discarded GetDrawContext call
         CHECK(scene.host.textures.keys.size() == 1);
         if (!scene.host.textures.keys.empty()) {
             const auto& key = scene.host.textures.keys[0];
@@ -553,6 +544,19 @@ int main() {
         CHECK(model.ZoomLevel() == 1);
         CHECK(model.TextureId() == 0);
         CHECK(driver.draws == 2);
+
+        // the kept draw: every input moves its state, the draw itself does not once it has seen the view
+        const auto draw = [&] { model.Draw(&context, false); };
+        CHECK(!sc4test::Moves(model, context, draw));
+        CHECK(sc4test::Moves(model, context, [&] { context.SetZoomAndRotation(0, 2); }));
+        CHECK(sc4test::Moves(model, context, draw));   // the texture
+        CHECK(sc4test::Moves(model, context, [&] { context.SetZoomAndRotation(0, 0); }));
+        scene.host.lighting.rgb[0] = 11;
+        CHECK(sc4test::Moves(model, context, draw));   // the light
+        CHECK(!sc4test::Moves(model, context, draw));
+        scene.host.terrain.heightsX = {6.0f, 7.0f, 8.0f};
+        CHECK(sc4test::Moves(model, context, [&] { model.Init(Scene::Box(), 0, changed); }));
+        CHECK(sc4test::Moves(model, context, [&] { model.Init(Scene::Box(), 2, changed); }));
     }
 
     if (failures == 0) std::printf("sc4_lotretainingwallmodel: ok\n");

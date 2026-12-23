@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "kept_draw.h"
 #include "render/gd/GDriverBase.h"
 #include "rz/PortMemoryStreams.h"
 #include "rz/cRZMessage2Standard.h"
@@ -93,7 +94,7 @@ struct Host final : IUndergroundOccupantHost {
     ~Host() override {
         for (auto* binding : bindings) delete binding;
         for (auto* connection : connections) delete connection;
-        delete createdModel;
+        if (createdModel) createdModel->Release();
     }
     void InitNetworkOccupantStatics() override { ++statics; }
     IUndergroundTextureBinding* CreateTextureBinding(std::uint32_t group, std::uint32_t instance) override {
@@ -116,8 +117,9 @@ struct Host final : IUndergroundOccupantHost {
     s3d::cIS3DModelInstance* CreateCustomModel(std::uint32_t) override {
         if (!createdModel) {
             createdModel = new FakeModelInstance();
-            createdModel->AddRef();   // the original returns one reference
+            createdModel->AddRef();
         }
+        createdModel->AddRef();   // the original returns one reference
         return createdModel;
     }
     cSC4UndergroundOccupant* FindUndergroundOccupant(int x, int z, std::uint32_t) override {
@@ -697,6 +699,26 @@ int main() {
         CHECK(occupant->Draw(&context, false) == 1);
         CHECK(driver.matrices == 0);
         CHECK(occupant->ModelDirty());
+        // the kept draw: every input moves its state, both passes do not once the model is made
+        const auto moves = [&](auto&& change) { return sc4test::Moves(*occupant, context, change); };
+        const auto draw = [&] {
+            for (const int pass : {0, 1}) {
+                context.SetRenderPass(pass);
+                occupant->Draw(&context, false);
+            }
+        };
+        CHECK(moves([&] { occupant->ClearNetworkFlag(kNetworkFlagUndergroundNoPiece); }));
+        CHECK(moves(draw) && !occupant->ModelDirty());
+        CHECK(!moves(draw));
+        CHECK(moves([&] {
+            occupant->SetVertexHeights((float[]){1.0f, 6.0f, 7.0f, 8.0f});
+            CHECK(sc4test::KeptState(*occupant, context) == 0);   // nothing kept until the model is made anew
+            draw();
+        }));
+        CHECK(moves([&] { occupant->SetTerrainHeights((float[]){4.0f, 6.0f, 7.0f, 8.0f}); occupant->CreateWalls(false); }));
+        CHECK(moves([&] { ++const_cast<std::uint32_t*>(occupant->TrenchTexture()->TextureIds())[0]; }));
+        CHECK(moves([&] { ++const_cast<std::uint32_t*>(occupant->PieceTexture()->TextureIds())[0]; }));
+        CHECK(moves([&] { occupant->CreateUndergroundModel(1, true, false); }));   // the transform and the flip
         occupant->SetModelInstance(nullptr);
     }
 
@@ -796,7 +818,6 @@ int main() {
         CHECK(occupant->Shutdown());
         CHECK(occupant->CustomModel() == nullptr);
         CHECK(!occupant->IsInitialized());
-        host.createdModel = nullptr;   // released by the occupant; the fake's Release only counts
     }
 
     occupant->Release();

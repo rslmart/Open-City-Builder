@@ -59,6 +59,7 @@
 
 #include "gz/StreamOps.h"
 #include "sc4/DrawContext.h"
+#include "sc4/KeptDraw.h"
 #include "sc4/NetworkOccupant.h"
 
 namespace sc4 {
@@ -217,7 +218,7 @@ constexpr std::int32_t kEdgeCellOffset[4][2] = {{-1, 0}, {0, -1}, {1, 0}, {0, 1}
 // The methods that are vtable slots in the original are virtual here even where the recovered base class has a
 // non-virtual method of the same name (GetVertexHeights / ComputeBoundingBox / SetVertexHeights): the derived pipe and
 // subway occupants are supposed to override the ones the original overrides (GetSortValue, GetDrawColor, ...).
-class cSC4UndergroundOccupant : public cSC4NetworkOccupant {
+class cSC4UndergroundOccupant : public cSC4NetworkOccupant, public IKeptDraw {
 public:
     cSC4UndergroundOccupant();                  // 0x1001aa4b0
     ~cSC4UndergroundOccupant() override;        // 0x1001aa61c (+ deleting 0x1001aa71e and the thunks)
@@ -269,6 +270,7 @@ public:
     virtual void GetCurrentTextureBindings(IUndergroundTextureBinding*& a, IUndergroundTextureBinding*& b);   // 0x1001ae3e0
     bool IsPlaced();                                                         // 0x1001a1462 (vslot 0xa8)
     int Draw(SC4DrawContext* context, bool highlight);                       // 0x1001ab47c (vslot 0x2d8)
+    bool AddDrawState(const SC4DrawContext& context, DrawState& state) override;   // port: what Draw reads
     int Draw(SC4DrawContext* context) { return Draw(context, false); }       // convenience
 
     // the three pure virtuals of the original base (slots 0x3c8 / 0x3d0 / 0x3e8)

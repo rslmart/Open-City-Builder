@@ -6,6 +6,8 @@
 #include <map>
 #include <set>
 
+#include "kept_draw.h"
+#include "render/gd/GDriverBase.h"
 #include "sc4/FoundationModel.h"
 
 using namespace sc4;
@@ -131,6 +133,34 @@ int main() {
         CHECK(s[0].color[3] == 0xff && s[15].color[3] == 0xff);
         CHECK(model->TopVertices()[0].color[1] == 150 && model->TopVertices()[3].color[3] == 0xff);
         CHECK(s[0].color[1] == 100);   // a side's normal is horizontal
+        model->Release();
+    }
+
+    {   // the kept draw: every input moves its state, the draw itself does not once it has seen the view
+        auto* model = new cSC4FoundationModel();
+        model->AddRef();
+        host.known = {0x101, 0x102, 0x201, 0x202};
+        const std::uint32_t side[5] = {0x100, 0x101, 0x102, 0x103, 0x104}, top[5] = {0x200, 0x201, 0x202, 0x203, 0x204};
+        model->SetTextureIDs(side, top);
+        model->SetWorldBounds(Box(32.0f, 100.0f, 64.0f, 64.0f, 104.0f, 80.0f));
+        model->AdjustHeightToTerrain(true);
+        gd::cGDriverBase driver;
+        SC4DrawContext context;
+        context.SetDriver(&driver);
+        context.Init();
+        context.SetZoomAndRotation(1, 0);
+        const auto draw = [&] { model->Draw(&context, false); };
+        draw();
+        CHECK(!sc4test::Moves(*model, context, draw));
+        CHECK(sc4test::Moves(*model, context, [&] { context.SetZoomAndRotation(2, 0); }));
+        CHECK(sc4test::Moves(*model, context, draw));   // another zoom's textures
+        CHECK(sc4test::Moves(*model, context, [&] { context.SetZoomAndRotation(2, 1); }));
+        host.edgeA = 0;
+        CHECK(sc4test::Moves(*model, context, draw));   // other edges and light
+        CHECK(model->EdgeA() == 0 && !sc4test::Moves(*model, context, draw));
+        host.ground[2 + 64 * 4] = 60.0f;
+        CHECK(sc4test::Moves(*model, context, [&] { model->AdjustHeightToTerrain(false); }));
+        host.ground.clear();
         model->Release();
     }
 
