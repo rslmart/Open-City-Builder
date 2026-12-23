@@ -265,6 +265,7 @@ int main() {
     CHECK(!a->GetDistressed());
 
     wire->Release();
+    a->Shutdown();   // its model holds it
     a->Release();
     b->Release();
     SetPowerPoleOccupantHost(nullptr);

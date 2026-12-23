@@ -813,6 +813,7 @@ int main() {
     // ---- shutdown --------------------------------------------------------------------------------------------
     {
         occupant->SetModelInstance(nullptr);
+        occupant->SetCustomModel(nullptr);   // a draw above made it; the setter takes a reference only for another model
         occupant->SetCustomModel(host.CreateCustomModel(0));
         CHECK(occupant->CustomModel() != nullptr);
         CHECK(occupant->Shutdown());
