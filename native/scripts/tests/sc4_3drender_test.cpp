@@ -383,6 +383,8 @@ struct FakeHost final : IRender3DHost {
         lighting->deleted = &lightingDeleted;
         return lighting;
     }
+    std::function<void()> ready;
+    bool ReadyTerrainForPicture(cSC43DRender&) override { if (ready) std::exchange(ready, nullptr)(); return true; }
     IRender3DSettings* Settings() override { return &settings; }
     cSC4RenderProperties* RenderProperties() override { return nullptr; }
     float citySize = 0.0f;   // 0: no city
@@ -2841,7 +2843,12 @@ int main() {
             };
             change(0);
             for (int step = 0; step < 120; ++step) {
-                if (step % 10 == 5) shine(host.lighting->revision = static_cast<std::uint64_t>(step));
+                if (step % 10 == 5 || step % 20 == 11) {   // also with another zoom, at which the locked lots' corners are lit anew
+                    host.lighting->revision = static_cast<std::uint64_t>(step);
+                    const auto lit = [&shine, step] { shine(static_cast<std::uint64_t>(step)); };
+                    if (free) host.ready = lit;   // the drawing's light is behind until the picture asks for it
+                    else lit();
+                }
                 if (step % 13 == 6) render->ForceFullRedraw();
                 if (step % 7 == 3) {   // the view slides
                     control->SetViewTargetPosition(cS3DVector3{2048.0f + static_cast<float>(random(60)), 0.0f, 2048.0f + static_cast<float>(random(60))});

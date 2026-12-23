@@ -194,6 +194,7 @@ public:
 
     // The light of the last packet, as the manager with this revision gives it; 0: there is none, and nothing below may be asked.
     std::uint64_t LightRevision() const { return lightRevision_; }
+    void TakeLight(std::uint64_t revision) { lightRevision_ = light_ ? revision : 0; }   // read on to this one
     cS3DVector3 GlobalLight() const { return light_->light.global; }
     cS3DVector3 LightColor(const cS3DVector3& direction) const { return scene::LightColor(light_->light, light_->tuning, direction); }
     cS3DVector3 LightColorAt(const cS3DVector3& normal, const cS3DVector3& position) const {

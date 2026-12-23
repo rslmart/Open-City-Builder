@@ -2849,8 +2849,9 @@ bool cSC43DRender::LetsCityGo() const {
 // places: at least those that the picture redraws; dirty: the queue is among them, and is drawn now. Nothing happens where a redraw
 // needs the city after all: then all of them are made with it, as ever, and DrawMovingView lets it go.
 void cSC43DRender::LetCityGo(std::optional<platform::CityFreePart>& part, const std::vector<cRZRect>& places, bool dirty, bool settlesShake) {
-    const int hold = !drawContext_->SceneLight() ? cStaticScene::kLight
-                     : !Render3DHost()->ReadyTerrainForPicture(*this) ? cStaticScene::kTerrain : cStaticScene::kHolds;
+    // The first brings the drawing's light up to date as well. What is left: no whole copy of the terrain, or no lighting, for a picture.
+    const int hold = !Render3DHost()->ReadyTerrainForPicture(*this) ? cStaticScene::kTerrain
+                     : !drawContext_->SceneLight() ? cStaticScene::kLight : cStaticScene::kHolds;
     if (hold != cStaticScene::kHolds) {
         if (!places.empty()) ++statics_->held[hold];
         return;

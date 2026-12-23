@@ -68,24 +68,7 @@ public:
         if (everything) Begin(vertsX, vertsZ);
         SendHeights(everything);
         if (terrain) SendTerrain(*terrain, everything);
-        if (lighting && (everything || lighting->ShadowRevision() != crestsAt_)) {
-            SendTiles(crests_, scene::GroundResource::Kind::Crests, 0, vertsZ - 1, [&](int x, int z) { return lighting->CrestAbove(x, z); });
-            if (lighting->HillShadowsEnabled())
-                SendTiles(crestLevels_, scene::GroundResource::Kind::CrestLevels, 0, vertsZ - 1, [&](int x, int z) { return lighting->Crest(x, z); });
-            crestsAt_ = lighting->ShadowRevision();
-        }
-        if (lighting && (everything || lighting->LightRevision() != lightAt_)) {
-            SendLight(*lighting);
-            lightAt_ = lighting->LightRevision();
-        }
-        // Only the light without hill shadows (shadow quality off or low) reads the normals.
-        if (lighting && !lighting->HillShadowsEnabled() && (everything || terrain_.NormalRevision() != normalsAt_)) {
-            const std::vector<cSTETerrain::Vertex>& vertices = terrain_.Vertices();
-            for (int axis = 0; axis < 3; ++axis)
-                SendTiles(normals_[axis], static_cast<scene::GroundResource::Kind>(static_cast<int>(scene::GroundResource::Kind::NormalsX) + axis), 0, vertsZ - 1,
-                          [&](int x, int z) { return vertices[Index(x, z)].normal[axis]; });
-            normalsAt_ = terrain_.NormalRevision();
-        }
+        if (lighting) SendLighting(*lighting, everything);
         SendPickTiles(everything, !terrain);
         for (int index = 0; index < scene::kGroundLayers; ++index) {
             Layer& layer = layers_[index];
@@ -147,6 +130,17 @@ public:
         Counted(terrainCount, "late");
         drawing.ReadOn();
         return !drawing.link.Lost();
+    }
+
+    // The same for the light, after CatchUp: one light and the hills' tiles that differ, however many things it shines on.
+    void CatchUpLight(const cSC4LightingManager& lighting) {
+        platform::AssertCityOwner("cGroundScene::CatchUpLight");
+        const std::uint64_t revision = lighting.ModelLightRevision();
+        if (!begun_ || drawing.link.Lost() || revision == drawing.LightRevision()) return;
+        if (lighting.ShadowRevision() != crestsAt_) ++serial_;   // the shadows were prepared under the hills' shade before
+        SendLighting(lighting, false);
+        drawing.ReadOn();
+        if (!drawing.link.Lost()) drawing.TakeLight(revision);
     }
 
     const cSTETerrain& Terrain() const { return terrain_; }
@@ -305,6 +299,26 @@ private:
         Array bytes;
         std::memcpy(bytes.data(), from, bytes.size());
         return bytes;
+    }
+    void SendLighting(const cSC4LightingManager& lighting, bool everything) {
+        if (everything || lighting.ShadowRevision() != crestsAt_) {
+            SendTiles(crests_, scene::GroundResource::Kind::Crests, 0, vertsZ_ - 1, [&](int x, int z) { return lighting.CrestAbove(x, z); });
+            if (lighting.HillShadowsEnabled())
+                SendTiles(crestLevels_, scene::GroundResource::Kind::CrestLevels, 0, vertsZ_ - 1, [&](int x, int z) { return lighting.Crest(x, z); });
+            crestsAt_ = lighting.ShadowRevision();
+        }
+        if (everything || lighting.LightRevision() != lightAt_) {
+            SendLight(lighting);
+            lightAt_ = lighting.LightRevision();
+        }
+        // Only the light without hill shadows (shadow quality off or low) reads the normals.
+        if (!lighting.HillShadowsEnabled() && (everything || terrain_.NormalRevision() != normalsAt_)) {
+            const std::vector<cSTETerrain::Vertex>& vertices = terrain_.Vertices();
+            for (int axis = 0; axis < 3; ++axis)
+                SendTiles(normals_[axis], static_cast<scene::GroundResource::Kind>(static_cast<int>(scene::GroundResource::Kind::NormalsX) + axis), 0, vertsZ_ - 1,
+                          [&](int x, int z) { return vertices[Index(x, z)].normal[axis]; });
+            normalsAt_ = terrain_.NormalRevision();
+        }
     }
     void SendLight(const cSC4LightingManager& lighting) {
         auto* copy = new scene::LightResource;

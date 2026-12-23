@@ -612,6 +612,7 @@ bool ReadyTerrainView(sc4::cSC43DRender& render) {
     if (!g_terrainView) return true;
     const DrawContext draw(*render.GetDrawContext(), *render.GetViewUtilities(), 0);
     if (!FollowGround(*g_terrainView, draw.Zoom(), draw.Rotation()) || g_groundScene->drawing.Terrain().plumbing) return false;
+    if (const sc4::cSC4LightingManager* lighting = LightingManager()) g_groundScene->CatchUpLight(*lighting);
     g_terrainView->ComputeViewFrustumOptimizationInfo(draw);
     return true;
 }
