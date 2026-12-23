@@ -27,11 +27,6 @@ namespace s3d {
 
 constexpr std::uint32_t kGZIID_cIS3DModelInstance = 0x26a68449;
 
-struct SC4DrawAttributes {   // 0x14 bytes
-    std::uint32_t flags = 0;
-    float shade[4] = {1.0f, 1.0f, 1.0f, 1.0f};
-};
-
 class cIS3DModelInstance;
 class cIS3DModelInstanceAnimated;
 

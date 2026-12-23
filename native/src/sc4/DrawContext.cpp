@@ -64,17 +64,7 @@ void MultiplyMatrix4(float a[16], const cS3DMatrix4& b) {
 
 // The matrix ResetModelViewTransform / SetModelTransform(cS3DTransform) build: the rotation transposed with the
 // translation in the last column (m[12..14]) and 1.0 in m[15]. @ 0x1007726ee / 0x100774512.
-void BuildModelViewMatrix(const cS3DTransform& view, float out[16]) {
-    const float factor = (view.flags & nS3D::kTransformScale) != 0 ? view.scale : 1.0f;
-    const float(*r)[3] = view.rotation;
-    out[0] = r[0][0] * factor;    out[1] = r[1][0] * factor;    out[2] = r[2][0] * factor;    out[3] = 0.0f;
-    out[4] = r[0][1] * factor;    out[5] = r[1][1] * factor;    out[6] = r[2][1] * factor;    out[7] = 0.0f;
-    out[8] = r[0][2] * factor;    out[9] = r[1][2] * factor;    out[10] = r[2][2] * factor;   out[11] = 0.0f;
-    out[12] = view.translation[0];
-    out[13] = view.translation[1];
-    out[14] = view.translation[2];
-    out[15] = 1.0f;
-}
+using scene::BuildModelViewMatrix;
 
 }  // namespace
 
@@ -889,27 +879,45 @@ void SC4DrawContext::RenderModelInstance(s3d::cIS3DModelInstance* instance, s3d:
         DrawBoundingBox(box, cS3DVector4{0.0f, 0.0f, 1.0f, 0.5f});
         return;
     }
-    if (renderProperties_ && renderProperties_->BoolValue(kPropCullSmallModels)) {
+    const scene::ModelView view = ModelDrawView();
+    float extent = 0.0f;
+    if (view.cullSmall) {
         cS3DBoundingBox box;
         box.min[0] = box.min[1] = box.min[2] = 1.0f;
         box.max[0] = box.max[1] = box.max[2] = 0.0f;
         instance->GetWorldBounds(box);
-        const float extentX = box.max[0] - box.min[0];
-        const float extentY = box.max[1] - box.min[1];
-        const float extentZ = box.max[2] - box.min[2];
-        // The original scans four floats starting at the z extent; slots 3 and 4 are another stack dword and the
-        // uninitialised slot after it, so only the three real extents are used here.
-        float largest = extentX;
-        if (extentY > largest) largest = extentY;
-        if (extentZ > largest) largest = extentZ;
-        const float threshold = renderProperties_ ? renderProperties_->FloatValue(kPropRenderModelThreshold) : 6.0f;
-        if (largest * ViewportUnitsPerWorld() < threshold) return;
+        extent = scene::LargestExtent(box);
     }
-
-    const int materialCount = meshes->MeshCount();
     cS3DTransform transform;   // identity: the instance fills it in
     instance->GetTransform(transform);
-    SetModelTransform(transform);
+    scene::PreparedModel prepared;
+    scene::PrepareModel(view, transform, extent, prepared);
+    SubmitModel(prepared, transform, instance, meshes->Meshes().data(), meshes->Materials().data(), meshes->MeshCount(),
+                *attributes, highlight);
+}
+
+scene::ModelView SC4DrawContext::ModelDrawView() const {
+    scene::ModelView view;
+    view.transform = modelViewValid_ || !camera_ ? viewTransform_ : camera_->ViewXform();
+    view.cullSmall = renderProperties_ && renderProperties_->BoolValue(kPropCullSmallModels);
+    if (view.cullSmall) {
+        view.unitsPerWorld = ViewportUnitsPerWorld();
+        view.smallest = renderProperties_->FloatValue(kPropRenderModelThreshold);
+    }
+    return view;
+}
+
+void SC4DrawContext::SubmitModel(const scene::PreparedModel& prepared, const cS3DTransform& transform, s3d::cIS3DModelInstance* instance,
+                                 const s3d::MeshRecord* meshes, const s3d::MaterialRecord* materials, int count,
+                                 const s3d::SC4DrawAttributes& drawAttributes, bool highlight) {
+    if (!prepared.drawn) return;
+    const s3d::SC4DrawAttributes* attributes = &drawAttributes;
+    const std::uint32_t attributeFlags = attributes->flags;
+    modelTransform_ = transform;
+    viewTransform_ = prepared.transform;
+    std::memcpy(modelViewMatrix_, prepared.matrix, sizeof modelViewMatrix_);
+    driver_->LoadMatrix(modelViewMatrix_);
+    modelViewValid_ = false;
 
     if (!highlight && (attributeFlags & 4u) == 0) {
         const cS3DVector3 shade{attributes->shade[0], attributes->shade[1], attributes->shade[2]};
@@ -919,11 +927,11 @@ void SC4DrawContext::RenderModelInstance(s3d::cIS3DModelInstance* instance, s3d:
         shadeOverride_ = true;
     }
 
-    for (int index = 0; index < materialCount; ++index) {
+    for (int index = 0; index < count; ++index) {
         s3d::cS3DMaterial material;
-        std::memcpy(&material, meshes->Material(index).data(), sizeof material);
+        std::memcpy(&material, materials[index].data(), sizeof material);
         SC4Mesh mesh;
-        std::memcpy(&mesh, meshes->Mesh(index).data(), sizeof mesh);
+        std::memcpy(&mesh, meshes[index].data(), sizeof mesh);
         if (highlight) {
             SetRenderStateHighlight(material, attributes);
         } else {

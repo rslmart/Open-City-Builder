@@ -957,6 +957,24 @@ int main() {
         CHECK(local.calls.empty());
         instance.attributes.flags = 0;
 
+        // prepared ahead from copies (the built-in mod "simthread"): the driver hears the same as from the whole draw
+        {
+            instance.transform.translation[0] = 3.0f;
+            instance.transform.flags = nS3D::kTransformTranslation;
+            dc.RenderModelInstance(&instance, &meshes, &instance.attributes, false);   // the render state is settled
+            local.Reset();
+            dc.RenderModelInstance(&instance, &meshes, &instance.attributes, false);
+            const auto calls = local.calls;
+            const auto matrices = local.matrices;
+            scene::PreparedModel prepared;
+            scene::PrepareModel(dc.ModelDrawView(), instance.transform, 4.0f, prepared);
+            local.Reset();
+            dc.SubmitModel(prepared, instance.transform, &instance, meshes.Meshes().data(), meshes.Materials().data(), 2,
+                           instance.attributes, false);
+            CHECK(!calls.empty() && local.calls == calls && local.matrices == matrices);
+            instance.transform = cS3DTransform{};
+        }
+
         // culling by screen size: 4 world units * 1 pixel/unit = 4 < 6 (kRenderModelThreshold)
         properties.SetBoolValue(30, true);
         view.SetPixelsPerWorld(1.0f);

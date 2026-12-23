@@ -58,6 +58,7 @@
 #include "gz/StreamOps.h"
 #include "render/gd/IGZGDriver.h"
 #include "render/gd/VideoModes.h"
+#include "render/scene/ModelDraw.h"
 #include "sc4/PackedRenderState.h"
 #include "sc4/RenderProperties.h"
 #include "s3d/Camera.h"
@@ -251,6 +252,12 @@ public:
     void SetModelTransform(const cS3DMatrix4& transform);     // @ 0x1007747fa
     void RenderModelInstance(s3d::cIS3DModelInstance* instance, s3d::cS3DMeshAndMaterial* meshes,
                             const s3d::SC4DrawAttributes* attributes, bool highlight);   // @ 0x100774ad0
+    // Port: RenderModelInstance's two halves around scene::PrepareModel: the view it draws the next model with, and the driver
+    // calls. The instance is only asked for its light.
+    scene::ModelView ModelDrawView() const;
+    void SubmitModel(const scene::PreparedModel& prepared, const cS3DTransform& transform, s3d::cIS3DModelInstance* instance,
+                     const s3d::MeshRecord* meshes, const s3d::MaterialRecord* materials, int count,
+                     const s3d::SC4DrawAttributes& attributes, bool highlight);
     void DrawBoundingBox(const cS3DBoundingBox& box, const cS3DVector4& color);   // @ 0x100774e5c
 
     // ---- port wiring / inspection -----------------------------------------------------------------

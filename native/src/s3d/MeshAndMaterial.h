@@ -14,6 +14,11 @@ constexpr std::uint32_t kGZIID_cIS3DMeshAndMaterial = 0x26a68448;
 using MeshRecord = std::array<std::uint8_t, 0x18>;
 using MaterialRecord = std::array<std::uint8_t, 0x50>;
 
+struct SC4DrawAttributes {   // 0x14 bytes
+    std::uint32_t flags = 0;
+    float shade[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+};
+
 class cS3DMeshAndMaterial : public cIGZUnknown {
 public:
     virtual ~cS3DMeshAndMaterial() = default;
