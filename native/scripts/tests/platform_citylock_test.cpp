@@ -200,14 +200,18 @@ int main() {
         const auto daysPassed = [&s] { std::lock_guard<std::mutex> lock(s.wakeMutex); return s.days; };
         const std::uint64_t daysBefore = daysPassed();
         fake.once = true;                           // one tick, one day, then no more
-        fake.tickMs = 30.0;
+        fake.tickMs = 200.0;
         const int ticks0 = fake.ticks;
         CityReleaseWindow window;
         const double limit = Now() + 5000;
         {   // the count is held up: the worker keeps the city lock until its day is counted, or the day would fall to a later window
-            std::lock_guard<std::mutex> lock(s.wakeMutex);
-            while (fake.ticks == ticks0 && Now() < limit) Sleep(0.5);
-            Sleep(100);
+            std::unique_lock<std::mutex> lock(s.wakeMutex);
+            while (fake.ticks == ticks0 && Now() < limit) {   // the worker needs it too on its way to the tick
+                lock.unlock();
+                Sleep(0.5);
+                lock.lock();
+            }
+            Sleep(300);
             const bool free = s.city.try_lock();
             if (free) s.city.unlock();
             CHECK(!free && s.days == daysBefore);
