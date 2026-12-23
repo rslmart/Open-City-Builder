@@ -1,5 +1,6 @@
 // cSC4PathFinder: trip node hash map / priority queue, distance tables, node relaxation, successful-trip bookkeeping, setters.
 #include <cmath>
+#include <algorithm>
 #include <cstdio>
 #include <set>
 
@@ -110,6 +111,25 @@ struct OldHeap {
             i = best;
         }
         return top;
+    }
+};
+// The ring scan's host: destination bytes in a DestinationMap, every destination its own one-cell lot. `flat` off: the scan asks
+// DestinationByte for each cell, as before the map.
+struct RingHost : Host {
+    DestinationMap map;
+    bool flat = true;
+    RingHost(int width, int depth) { w = width; d = depth; map.Assign(std::size_t(w + 2), std::size_t(d + 2)); }
+    const DestinationMap* Destinations() override { return flat ? &map : nullptr; }
+    std::uint8_t DestinationByte(int x, int z) override {
+        const std::size_t row = std::size_t(x + 1), column = std::size_t(z + 1);
+        return map.Contains(row, column) ? map[row][column] : 0;
+    }
+    void SetDestinationByte(int x, int z, std::uint8_t value) override { map.Set(std::size_t(x + 1), std::size_t(z + 1), value); }
+    std::uint32_t FreeDestinations(int) override { return 1; }
+    bool LotAtCell(int x, int z, SC4RectInt32& rect, cISCPropertyHolder*& holder) override {
+        rect = {x, z, x, z};
+        holder = nullptr;
+        return true;
     }
 };
 native::NamSettings g_nam;
@@ -495,6 +515,59 @@ int main() {
         trial(true, end, poolGoal);
         CHECK(end.x0 == 0 && end.z0 == -1 && poolGoal);
         g_nam.commuteLoop = true;
+    }
+
+    // --- the ring scan over the map against the scan cell by cell: same nearest destination, with writes in between, starts inside
+    // the city, on its edges and off the map on each side, destinations on the off-map border and in the corners. ---
+    {
+        std::uint32_t seed = 99;
+        auto rnd = [&](int n) { seed = seed * 1664525u + 1013904223u; return int((seed >> 8) % std::uint32_t(n)); };
+        int found = 0, border = 0, wrong = 0;
+        const int w = 40, d = 23;
+        RingHost ring(w, d);
+        cSC4PathFinder* pf = new cSC4PathFinder(&ring);
+        pf->AddRef();
+        pf->Init();
+        pf->SetTripDestinationFilter(0);
+        for (int step = 0; step < 6000; ++step) {
+            // few destinations, so that the rings grow large; the border and its corners often
+            for (int k = 0; k < 4; ++k) {
+                int x = rnd(w + 2) - 1, z = rnd(d + 2) - 1;
+                if (k == 3 && rnd(2)) (rnd(2) ? x : z) = -1;
+                else if (k == 3) { if (rnd(2)) x = w; else z = d; }
+                ring.SetDestinationByte(x, z, rnd(4) ? 0 : std::uint8_t(1 << rnd(4)));
+            }
+            if (step % 50 == 0)
+                for (int x = -1; x <= w; ++x)
+                    for (int z = -1; z <= d; ++z) ring.SetDestinationByte(x, z, 0);
+            SC4RectInt32 start;
+            start.x0 = start.x1 = rnd(w);
+            start.z0 = start.z1 = rnd(d);
+            switch (rnd(8)) {
+                case 0: start.x0 = start.x1 = -1; break;
+                case 1: start.x0 = start.x1 = w; break;
+                case 2: start.z0 = start.z1 = -1; break;
+                case 3: start.z0 = start.z1 = d; break;
+                default: start.x1 = std::min(w - 1, start.x0 + rnd(4)); start.z1 = std::min(d - 1, start.z0 + rnd(4));
+            }
+            pf->ClearAllDestinationFlags();
+            pf->SetDestinationFlag(std::uint8_t(1 + rnd(15)));
+            pf->SetStartRect(start);
+            auto scan = [&](bool flat, SC4RectInt32& end) {
+                ring.flat = flat;
+                pf->SetEndRect({-9, -9, -9, -9});
+                const bool result = pf->FindNearestStandardDest();
+                end = pf->EndRect();
+                return result;
+            };
+            SC4RectInt32 a{}, b{};
+            const bool plain = scan(false, a), flat = scan(true, b);
+            if (plain != flat || a.x0 != b.x0 || a.z0 != b.z0 || a.x1 != b.x1 || a.z1 != b.z1) ++wrong;
+            found += plain;
+            border += plain && (a.x0 < 0 || a.z0 < 0 || a.x0 == w || a.z0 == d);
+        }
+        pf->Release();
+        CHECK(found > 2500 && border > 100 && wrong == 0);
     }
 
     // --- shutdown ---

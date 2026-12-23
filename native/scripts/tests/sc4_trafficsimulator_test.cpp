@@ -804,7 +804,7 @@ int main() {
 
         net.AddNeighborConnection(10, -1, 4);
         CHECK(net.GetTrafficNeighborConnection(-1, 4)->types == (4 | (1 << 10)));
-        net.CellTripFlags()[0][5] = 0x0b;                                // border (-1, 4) is row 0, column 5
+        net.CellTripFlags().Set(0, 5, 0x0b);                                // border (-1, 4) is row 0, column 5
         net.ConnectionCounts() = {3, 3, 3, 3};
         net.RemoveNeighborConnection(2, -1, 4);                          // one type left: pool and flags stay
         CHECK(net.GetTrafficNeighborConnection(-1, 4)->types == (1 << 10));
@@ -857,7 +857,7 @@ int main() {
         CHECK(dest.ConnectionCounts()[1] == 0);
         CHECK(dest.CellTripFlags()[3][3] == 0);
         cSC4TrafficSimulator::SetMaxTripCapacity(&lot.props, 1, 8);       // now 12 of 8: the destination is full
-        dest.CellTripFlags()[3][3] = 0xff;
+        dest.CellTripFlags().Set(3, 3, 0xff);
         dest.ApplyTrafficToDestination(5, 2, 2, 1, 1);
         CHECK(cSC4TrafficSimulator::GetUsedTripCapacity(&lot.props, 1) == 12);
         CHECK(dest.CellTripFlags()[3][3] == 0xfd);
@@ -878,7 +878,7 @@ int main() {
         sc4::cISCPropertyHolder* poolC = border.GetNeighborPoolPropertyHolder(0, -1, 4);
         CHECK(poolC != nullptr);
         cSC4TrafficSimulator::SetMaxTripCapacity(poolC, 0, 2);
-        border.CellTripFlags()[0][5] = 0x03;
+        border.CellTripFlags().Set(0, 5, 0x03);
         border.ConnectionCounts()[0] = 1;
         border.ApplyTrafficToDestination(3, -1, 4, 0, 0);
         CHECK(cSC4TrafficSimulator::GetUsedTripCapacity(poolC, 0) == 3);
@@ -899,7 +899,7 @@ int main() {
         host.lots[0][{3, 3}] = &lotB;                                     // only the filter-0 lookup sees it
         cSC4TrafficSimulator::SetMaxTripCapacity(&lotA.props, 0, 5);
         cSC4TrafficSimulator::SetMaxTripCapacity(&lotB.props, 2, 7);
-        commute.CellTripFlags()[3][3] = 0xff;
+        commute.CellTripFlags().Set(3, 3, 0xff);
         commute.WorkOnRefreshCommuteMap();
         CHECK(commute.CellTripFlags()[3][3] == 0xf9);      // 0xf8 mask keeps bit 3, lane 0 set
         CHECK(commute.CellTripFlags()[4][4] == 0x04);      // lane 2 from the filter-0 lot, no counter

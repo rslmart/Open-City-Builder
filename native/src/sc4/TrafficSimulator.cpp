@@ -859,8 +859,7 @@ void cSC4TrafficSimulator::InitGrid(int cellsX, int cellsZ) {
     neighborConnections_[1].assign(std::size_t(std::max(cellsX, 0)), {});
     neighborConnections_[2].assign(std::size_t(std::max(cellsZ, 0)), {});
     neighborConnections_[3].assign(std::size_t(std::max(cellsX, 0)), {});
-    cellTripFlags_.assign(std::size_t(std::max(cellsX, 0)) + 2,
-                          std::vector<std::uint8_t>(std::size_t(std::max(cellsZ, 0)) + 2, 0));
+    cellTripFlags_.Assign(std::size_t(std::max(cellsX, 0)) + 2, std::size_t(std::max(cellsZ, 0)) + 2);
     cellConnections_.assign(std::size_t(CellTableSide()) * std::size_t(CellTableSide()), {});   // 0x10000 up to 256 cells
     connectionCounts_.fill(0);
     tripCapacityTotals_.fill(0);
@@ -1578,10 +1577,10 @@ void cSC4TrafficSimulator::RemoveNeighborConnection(int type, int x, int z) {
     if (row < 0 || column < 0 || std::size_t(row) >= cellTripFlags_.size() ||
         std::size_t(column) >= cellTripFlags_[std::size_t(row)].size())
         return;
-    std::uint8_t& flags = cellTripFlags_[std::size_t(row)][std::size_t(column)];
+    const std::uint8_t flags = cellTripFlags_[std::size_t(row)][std::size_t(column)];
     for (int lane = 0; lane < 4; ++lane)
         if (((flags >> lane) & 1) != 0) --connectionCounts_[std::size_t(lane)];
-    flags = 0;
+    cellTripFlags_.Set(std::size_t(row), std::size_t(column), 0);
 }
 
 // 0x1000828a2: erase every pool no border cell refers to any more. Quirk kept: the original scans indices
@@ -1680,7 +1679,8 @@ void cSC4TrafficSimulator::ApplyTrafficToDestination(std::uint32_t count, int x,
                 if (row < 0 || column < 0 || std::size_t(row) >= cellTripFlags_.size() ||
                     std::size_t(column) >= cellTripFlags_[std::size_t(row)].size())
                     continue;
-                cellTripFlags_[std::size_t(row)][std::size_t(column)] &= std::uint8_t(~(1u << tripType));
+                const std::uint8_t bits = cellTripFlags_[std::size_t(row)][std::size_t(column)];
+                cellTripFlags_.Set(std::size_t(row), std::size_t(column), std::uint8_t(bits & ~(1u << tripType)));
             }
         }
         --connectionCounts_[std::size_t(tripType)];
@@ -1704,8 +1704,9 @@ bool cSC4TrafficSimulator::WorkOnRefreshCommuteMap(const cSC4LimitTimer& timer) 
         for (;;) {
             if (check.Expired()) return false;
             if (!NextScanCell(x, z)) break;
-            std::uint8_t& flags = cellTripFlags_[std::size_t(x) + 1][std::size_t(z) + 1];
-            flags = std::uint8_t(flags & 0xf8);
+            const std::size_t row = std::size_t(x) + 1, column = std::size_t(z) + 1;
+            std::uint8_t flags = std::uint8_t(cellTripFlags_[row][column] & 0xf8);
+            cellTripFlags_.Set(row, column, flags);
             ITrafficLot* lot = host_->LotAt(x, z, 1);
             const bool counted = lot != nullptr;
             if (!lot) lot = host_->LotAt(x, z, 0);
@@ -1715,6 +1716,7 @@ bool cSC4TrafficSimulator::WorkOnRefreshCommuteMap(const cSC4LimitTimer& timer) 
             for (int lane = 0; lane < 4; ++lane) {
                 if (GetMaxTripCapacitySlot(properties, std::uint32_t(lane)) == 0) continue;
                 flags = std::uint8_t(flags | (1u << lane));
+                cellTripFlags_.Set(row, column, flags);
                 if (counted) ++connectionCounts_[std::size_t(lane)];
             }
         }
@@ -1850,7 +1852,8 @@ void cSC4TrafficSimulator::RecalculateNeighborConnectionCapacities() {
                 continue;
             for (int lane = 0; lane < 4; ++lane) {
                 if (GetMaxTripCapacitySlot(pool, std::uint32_t(lane)) == 0) continue;
-                cellTripFlags_[std::size_t(row)][std::size_t(column)] |= std::uint8_t(1u << lane);
+                const std::uint8_t bits = cellTripFlags_[std::size_t(row)][std::size_t(column)];
+                cellTripFlags_.Set(std::size_t(row), std::size_t(column), std::uint8_t(bits | (1u << lane)));
                 ++connectionCounts_[std::size_t(lane)];
             }
         }

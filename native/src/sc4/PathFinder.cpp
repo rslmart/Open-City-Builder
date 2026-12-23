@@ -400,6 +400,7 @@ bool cSC4PathFinder::FindNearestStandardDest() {
     else if (startRect_.x1 == cityWidth_) { bounds.x1 = cityWidth_ - 1; excludeRect_ = {cityWidth_, -1, cityWidth_, cityDepth_}; }
     else if (startRect_.z0 < 0) { bounds.z0 = 0; if (namCommuteLoop) bounds.x0 = 0; excludeRect_ = {-1, -1, cityWidth_, -1}; }
     else if (startRect_.z1 == cityDepth_) { bounds.z1 = cityDepth_ - 1; excludeRect_ = {-1, cityDepth_, cityWidth_, cityDepth_}; }
+    const DestinationMap* const map = host_->Destinations();
     SC4RectInt32 r = startRect_;
     std::vector<std::pair<int, int>> candidates;
     for (;;) {
@@ -410,14 +411,33 @@ bool cSC4PathFinder::FindNearestStandardDest() {
         if (bottom) ++r.z1;
         if (!left && !right && !top && !bottom) return false;
         candidates.clear();
-        auto consider = [&](int x, int z) {
-            if ((host_->DestinationByte(x, z) & destinationFlags_) == 0 || InRect(excludeRect_, x, z)) return;
+        auto consider = [&](int x, int z, std::uint8_t bits) {
+            if ((bits & destinationFlags_) == 0 || InRect(excludeRect_, x, z)) return;
             candidates.emplace_back(x, z);
         };
-        if (left) for (int z = r.z0; z <= r.z1; ++z) consider(r.x0, z);
-        if (right) for (int z = r.z0; z <= r.z1; ++z) consider(r.x1, z);
-        if (top) for (int x = r.x0; x <= r.x1; ++x) consider(x, r.z0);
-        if (bottom) for (int x = r.x0; x <= r.x1; ++x) consider(x, r.z1);
+        // one side of the ring: the cells lo..hi along z (or x) at the fixed x (or z)
+        auto side = [&](bool alongZ, int fixed, int lo, int hi) {
+            if (map) {
+                const std::size_t line = std::size_t(fixed + 1);
+                if (line >= (alongZ ? map->size() : map->Columns())) return;
+                const std::span<const std::uint8_t> bytes = alongZ ? (*map)[line] : map->Column(line);
+                lo = std::max(lo, -1);   // a byte outside the map counts as 0
+                hi = std::min(hi, int(bytes.size()) - 2);
+                std::uint8_t any = 0;   // most sides hold nothing: no branch per cell, so the compiler can take 16 at a time
+                for (int i = lo; i <= hi; ++i) any = std::uint8_t(any | bytes[std::size_t(i + 1)]);
+                if ((any & destinationFlags_) == 0) return;
+                for (int i = lo; i <= hi; ++i) consider(alongZ ? fixed : i, alongZ ? i : fixed, bytes[std::size_t(i + 1)]);
+            } else {
+                for (int i = lo; i <= hi; ++i) {
+                    const int x = alongZ ? fixed : i, z = alongZ ? i : fixed;
+                    consider(x, z, host_->DestinationByte(x, z));
+                }
+            }
+        };
+        if (left) side(true, r.x0, r.z0, r.z1);
+        if (right) side(true, r.x1, r.z0, r.z1);
+        if (top) side(false, r.z0, r.x0, r.x1);
+        if (bottom) side(false, r.z1, r.x0, r.x1);
         if (candidates.empty()) continue;
         auto inCity = [&](int x, int z) { return unsigned(x) < unsigned(cityWidth_) && unsigned(z) < unsigned(cityDepth_); };
         bool anyInCity = false;

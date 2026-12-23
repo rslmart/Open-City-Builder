@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "sc4/CellKey.h"
+#include "sc4/DestinationMap.h"
 #include "gz/cIGZUnknown.h"
 #include "sc4/MiscTypes.h"
 
@@ -146,6 +147,8 @@ public:
     virtual float TransitSwitchCost(std::uint32_t id) { (void)id; return 0.0f; }
     // The destination bitmask map, [x + 1][z + 1] (off-map ring included), and the free destination counts per type.
     virtual std::uint8_t DestinationByte(int x, int z) { (void)x; (void)z; return 0; }
+    // The same bytes as a map for the ring scan; null: the scan asks DestinationByte cell by cell.
+    virtual const DestinationMap* Destinations() { return nullptr; }
     virtual void SetDestinationByte(int x, int z, std::uint8_t value) { (void)x; (void)z; (void)value; }
     virtual std::uint32_t FreeDestinations(int k) { (void)k; return 0; }
     virtual void DecrementFreeDestinations(int k) { (void)k; }
