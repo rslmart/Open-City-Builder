@@ -244,18 +244,24 @@ void TestUploadOrder() {
     // a paint without a turn makes its textures at once; what the simulation deleted meanwhile (the kept picture may show it) goes in the next turn
     CHECK(queue.CreateTexture(tick.y, 0, kFmtARGB8888, 1, 1, 1, false));
     const std::string gone = "destroy " + std::to_string(tick.y);
+    std::uint32_t own = 0;
     rec.events.clear();
     tick.done = false;
     {
         platform::CityReleaseWindow window;
         window.WaitForDay(5000);
         const platform::PaintScope paint(true);
-        const std::uint32_t own = queue.NewTexture();
+        own = queue.NewTexture();
         CHECK(tick.done && queue.CreateTexture(own, 0, kFmtARGB8888, 1, 1, 1, false) && rec.events.back() == "create " + std::to_string(own));
         CHECK(std::find(rec.events.begin(), rec.events.end(), gone) == rec.events.end() && queue.IsValid(tick.y));
+        // a window deletes a texture that the kept picture may name too: it stays, and the next one made gets another name
+        queue.FreeTexture(own, false);
+        const std::uint32_t next = queue.NewTexture();
+        CHECK(rec.surfaces.count(own) == 1 && next != own && next != tick.y);
     }
-    queue.Run();
-    CHECK(rec.events.back() == gone && !queue.IsValid(tick.y));
+    queue.Run();   // the turn: a new picture comes
+    CHECK(std::count(rec.events.begin(), rec.events.end(), gone) == 1 && !queue.IsValid(tick.y));
+    CHECK(rec.surfaces.count(own) == 0 && queue.NewTexture() == own);
     TestCallsDuringRun(rec, queue);
     TestCityFreeDuringUpload(rec, queue, tick);
     platform::CityShutdownRelease();

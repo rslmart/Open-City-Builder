@@ -243,6 +243,7 @@ void cTextureQueue::FreeTexture(std::uint32_t id, bool queue) {
     CheckOwner("cTextureQueue::FreeTexture");
     if (!queue) {
         RunQueued();
+        if (!platform::OwnsCityLock()) return freeLater_.push_back(id);   // a paint without a turn: as for the simulation's (RunQueued)
         auto lock = Lock();
         table_.FreeTexture(id, &lock);
         return;
@@ -345,8 +346,8 @@ std::uint32_t cTextureQueue::RunQueued() {
     std::uint32_t failed = 0;
     auto lock = Lock();
     running_.swap(queue_);
-    // What the simulation frees may be in the picture that is kept (its recorded calls hold names only): it goes in the main thread's
-    // turn, whose picture is a new one. Its name is not given out again before that.
+    // What is deleted outside the main thread's turn may be in the picture that is kept (its recorded calls hold names only): it goes in
+    // the next turn, whose picture is a new one. Its name is not given out again before that.
     const bool turn = platform::OwnsCityLock();
     if (turn)
         for (const std::uint32_t id : std::exchange(freeLater_, {})) table_.FreeTexture(id, &lock);
