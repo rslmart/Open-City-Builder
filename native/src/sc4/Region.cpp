@@ -448,7 +448,7 @@ void cSC4Region::MoveOverflowCitiesToDownloadDirectory() {
 
 // @ 0x1002a4c28: moves `city` to this region's (x, z). Both regions are shut down, the save file is
 // renamed, its region record is updated and this region is initialised again. Port: a save that has the new name already is never
-// replaced (the original renames over it), and a save under another name is copied, and goes only when the copy is complete.
+// replaced (the original renames over it), and the save gets its old path back when its record cannot be read or written.
 bool cSC4Region::MoveCity(cISC4Region* source, cISC4RegionalCity* city, int x, int z) {
     cISC4Region* other = this != source ? source : nullptr;
     cRZAutoRefCount<cISC4RegionalCity>* occupant = GetCity(x, z);
@@ -485,10 +485,9 @@ bool cSC4Region::MoveCity(cISC4Region* source, cISC4RegionalCity* city, int x, i
     bool ok;
     cRZString newPath;
     RegionHost()->CreateSavePathForCity(cityName, serial, newPath);
-    const bool inPlace = std::strcmp(newPath.ToChar(), savePath.ToChar()) == 0;
-    if (!inPlace && cRZFile::FileExists(newPath)) RegionHost()->CreateSavePathForCity(cityName, 0, newPath);   // 0: a name no file has
-    const bool copied = !inPlace && cRZFile::Copy(savePath, newPath, false);
-    ok = inPlace || copied;
+    if (std::strcmp(newPath.ToChar(), savePath.ToChar()) != 0 && cRZFile::FileExists(newPath))
+        RegionHost()->CreateSavePathForCity(cityName, 0, newPath);   // 0: a name no file has
+    ok = cRZFile::Rename(savePath, newPath);
     if (ok) {
         cRZFile::SetAttribute(newPath, cRZFile::kAttrWritable, true);
         cISC4RegionalCity* moved = nullptr;
@@ -496,14 +495,11 @@ bool cSC4Region::MoveCity(cISC4Region* source, cISC4RegionalCity* city, int x, i
         if (ok) {
             RegionHost()->SetCitySerialNumber(moved, serial);
             RegionHost()->SetCityPosition(moved, x, z, true);
-            ok = RegionHost()->WriteRegionalCity(newPath, moved) || inPlace;
+            ok = RegionHost()->WriteRegionalCity(newPath, moved);
             moved->Shutdown();
             moved->Release();
         }
-    }
-    if (copied) {
-        ok = ok && cRZFile::FlushToDisk(newPath.ToChar()) && cRZFile::FlushToDisk(RegionDirectoryPath().ToChar()) && cRZFile::Remove(savePath);
-        if (!ok) cRZFile::Remove(newPath);
+        if (!ok) cRZFile::Rename(newPath, savePath);
     }
     Init();
     return ok;
