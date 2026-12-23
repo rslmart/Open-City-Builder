@@ -47,13 +47,18 @@ public:
     std::size_t End() const { return ops_.used; }
     std::size_t Bytes() const { return (ops_.used + data_.used) * sizeof(Block); }
 
-    // call(context, data): made by Play, where `data` is what Keep's results count from. It holds values only.
-    template <class Call>
-    void Put(const Call& call) {
+    // call(context, data): made by Play, where `data` is what Keep's results count from. It holds values only. `values`: what it was
+    // made with, for the sum (types without padding; the call itself may have some).
+    template <class Call, class... Values>
+    void Put(const Call& call, const Values&... values) {
         static_assert(std::is_trivially_copyable_v<Call> && alignof(Call) <= alignof(Block));
         const std::size_t at = ops_.Take(sizeof(Head) + sizeof(Call));
         const Head head{&Run<Call>, ops_.used};
-        if (summing) Note(&head.run, sizeof head.run);
+        static_assert((std::is_trivially_copyable_v<Values> && ...) && !(std::is_pointer_v<Values> || ...));
+        if (summing) {
+            Note(&head.run, sizeof head.run);
+            (Note(&values, sizeof values), ...);
+        }
         std::memcpy(ops_.At(at), &head, sizeof head);
         std::memcpy(ops_.At(at) + sizeof head, static_cast<const void*>(&call), sizeof call);
     }
@@ -76,7 +81,7 @@ public:
     const void* vertices = nullptr;
     int format = 0;
     const std::byte *lentBegin = nullptr, *lentEnd = nullptr;
-    bool summing = false;    // SC4_SCENECHECK: `sum` is over the calls, their textures and their vertices
+    bool summing = false;    // SC4_SCENECHECK: `sum` is over the calls, their arguments, vertices and indices (not the cameras)
     std::uint64_t sum = 0;
 
 private:

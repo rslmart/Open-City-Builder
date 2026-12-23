@@ -354,6 +354,7 @@ private:
     struct Kept;
     struct TapeMesh;
     Kept Keep(const void* memory, std::size_t bytes);
+    void NoteMaterial(const s3d::cS3DMaterial& material);
     Kept KeepVertices(std::uint32_t first, std::uint32_t count);
     TapeMesh KeepMesh(const SC4Mesh& mesh);
     void RecordCamera();

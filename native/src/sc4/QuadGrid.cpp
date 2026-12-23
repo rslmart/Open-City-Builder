@@ -7,14 +7,14 @@
 
 void SC4QuadGridQuadrant::AddElement(SC4GridElement* element) {
     elements.push_back(element);
-    changed = true;
+    changed |= 1;
     ++element->refCount;
 }
 
 void SC4QuadGridQuadrant::RemoveElement(SC4GridElement* element) {
     auto it = std::find(elements.begin(), elements.end(), element);
     if (it == elements.end()) return;
-    changed = true;
+    changed |= 1;
     const std::int16_t remaining = --element->refCount;
     if (element && remaining == 0) delete element;
     if (it != elements.end() - 1) *it = elements.back();
@@ -26,7 +26,7 @@ void SC4QuadGridQuadrant::RemoveAllElements() {
         if (--element->refCount == 0 && element) delete element;
     }
     elements.clear();
-    changed = true;
+    changed |= 1;
 }
 
 SC4QuadGrid::SC4QuadGrid(float size, float cellSize) : size_(size) { SetSize(size, cellSize); }
@@ -63,6 +63,13 @@ bool SC4QuadGrid::ClampedRange(const SC4GridElement* e, int& xMin, int& zMin, in
     return xMin <= xMax;
 }
 
+void SC4QuadGrid::Note(int x, int z) {
+    std::uint8_t& changed = grid_[x][z].changed;
+    if (!changes || (changed & 2) != 0) return;
+    changed |= 2;
+    changes->push_back(static_cast<std::uint32_t>(x * dimension_ + z));
+}
+
 bool SC4QuadGrid::AddElement(SC4GridElement* element, std::uint32_t flags) {
     int xMin, zMin, xMax, zMax;
     if (!ClampedRange(element, xMin, zMin, xMax, zMax)) return false;
@@ -72,6 +79,7 @@ bool SC4QuadGrid::AddElement(SC4GridElement* element, std::uint32_t flags) {
             for (int z = zMin; z <= zMax; ++z) {
                 SC4QuadGridQuadrant& q = grid_[x][z];
                 q.AddElement(element);
+                Note(x, z);
                 q.flags = (q.flags & 0xffff0000u) | ((q.flags | flags) & 0xffffu);
             }
             added = true;
@@ -88,7 +96,10 @@ bool SC4QuadGrid::RemoveElement(SC4GridElement* element) {
     bool removed = false;
     for (int x = xMin; x <= xMax; ++x) {
         if (zMin <= zMax) {
-            for (int z = zMin; z <= zMax; ++z) grid_[x][z].RemoveElement(element);
+            for (int z = zMin; z <= zMax; ++z) {
+                grid_[x][z].RemoveElement(element);
+                Note(x, z);
+            }
             removed = true;
         }
     }
@@ -180,7 +191,8 @@ void SC4QuadGrid::SetQuadrantFlagsForElement(const SC4GridElement* element, std:
     for (int x = xMin; x <= xMax; ++x) {
         for (int z = zMin; z <= zMax; ++z) {
             SC4QuadGridQuadrant& q = grid_[x][z];
-            q.changed = true;
+            q.changed |= 1;
+            Note(x, z);
             q.flags = (q.flags & 0xffff0000u) | ((q.flags | flags) & 0xffffu);
         }
     }

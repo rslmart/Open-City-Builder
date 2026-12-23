@@ -170,7 +170,7 @@ void SC4DrawContext::Shutdown() {
 }
 
 void SC4DrawContext::SetHighlightColor(int index, const cS3DVector4& color) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetHighlightColor(index, color); });
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetHighlightColor(index, color); }, index, color);
     highlightColors_[static_cast<std::size_t>(index)] = color;   // no bounds check in the original
 }
 
@@ -242,7 +242,7 @@ void SC4DrawContext::SetModelViewTransformChanged() {
 // Render-state flags
 // ---------------------------------------------------------------------------------------------------------
 void SC4DrawContext::EnableColorMaskFlag(bool enable) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.EnableColorMaskFlag(enable); });
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.EnableColorMaskFlag(enable); }, enable);
     if (enable) {
         if ((stateWord_ & 1u) == 0) {
             driver_->ColorMask(true);
@@ -255,7 +255,7 @@ void SC4DrawContext::EnableColorMaskFlag(bool enable) {
 }
 
 void SC4DrawContext::EnableAlphaTestFlag(bool enable) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.EnableAlphaTestFlag(enable); });
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.EnableAlphaTestFlag(enable); }, enable);
     const bool forcedOff = renderProperties_ && renderProperties_->BoolValue(kPropForceNoAlphaTest);
     if (enable && !forcedOff) {
         if ((stateWord_ & 8u) == 0) {
@@ -269,7 +269,7 @@ void SC4DrawContext::EnableAlphaTestFlag(bool enable) {
 }
 
 void SC4DrawContext::EnableDepthTestFlag(bool enable) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.EnableDepthTestFlag(enable); });
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.EnableDepthTestFlag(enable); }, enable);
     if (enable) {
         if ((stateWord_ & 4u) == 0) {
             driver_->Enable(gd::state::DepthTest);
@@ -282,7 +282,7 @@ void SC4DrawContext::EnableDepthTestFlag(bool enable) {
 }
 
 void SC4DrawContext::EnableDepthMaskFlag(bool enable) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.EnableDepthMaskFlag(enable); });
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.EnableDepthMaskFlag(enable); }, enable);
     if (enable) {
         if ((stateWord_ & 2u) == 0) {
             driver_->DepthMask(true);
@@ -295,7 +295,7 @@ void SC4DrawContext::EnableDepthMaskFlag(bool enable) {
 }
 
 void SC4DrawContext::EnableBlendStateFlag(bool enable) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.EnableBlendStateFlag(enable); });
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.EnableBlendStateFlag(enable); }, enable);
     const bool forcedOff = renderProperties_ && renderProperties_->BoolValue(kPropForceNoAlphaBlend);
     if (enable && !forcedOff) {
         if ((stateWord_ & 0x10u) == 0) {
@@ -309,7 +309,7 @@ void SC4DrawContext::EnableBlendStateFlag(bool enable) {
 }
 
 void SC4DrawContext::EnableCullFaceFlag(bool enable) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.EnableCullFaceFlag(enable); });
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.EnableCullFaceFlag(enable); }, enable);
     if (enable) {
         if ((stateWord_ & 0x40u) == 0) {
             driver_->Enable(gd::state::CullFace);
@@ -324,7 +324,7 @@ void SC4DrawContext::EnableCullFaceFlag(bool enable) {
 // The original mirrors the stage-0 bits of the state word into stage 1 only when the render properties allow a
 // second stage. A stage number above 1 goes straight to TexStage / Enable.
 void SC4DrawContext::EnableTextureStateFlag(bool enable, int stage) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.EnableTextureStateFlag(enable, stage); });
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.EnableTextureStateFlag(enable, stage); }, enable, stage);
     if (enable) {
         if (stage > 1) {
             driver_->TexStage(static_cast<std::uint32_t>(stage));
@@ -366,16 +366,13 @@ void SC4DrawContext::EnableTextureStateFlag(bool enable, int stage) {
 // Texture state
 // ---------------------------------------------------------------------------------------------------------
 void SC4DrawContext::SetTexture(int texture, int stage) {
-    if (tape_) {
-        if (tape_->summing) tape_->Note(&texture, sizeof texture);
-        return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetTexture(texture, stage); });
-    }
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetTexture(texture, stage); }, texture, stage);
     if (stage == 0 || DeviceSecondStage()) driver_->SetTexture(static_cast<std::uint32_t>(texture), static_cast<std::uint32_t>(stage));
     stages_[static_cast<std::size_t>(stage)].texture = texture;   // no bounds check in the original
 }
 
 void SC4DrawContext::SetDepthFunc(int function) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetDepthFunc(function); });
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetDepthFunc(function); }, function);
     if (function == -1) return;
     if (((stateWord_ >> 7) & 7u) == static_cast<std::uint32_t>(function)) return;
     stateWord_ = (static_cast<std::uint32_t>(function) & 7u) << 7 | (stateWord_ & 0xfffffc7fu);
@@ -383,7 +380,7 @@ void SC4DrawContext::SetDepthFunc(int function) {
 }
 
 void SC4DrawContext::SetBlendFunc(int source, int destination) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetBlendFunc(source, destination); });
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetBlendFunc(source, destination); }, source, destination);
     const std::uint32_t word = stateWord_;
     std::uint32_t currentSource = (word >> 13) & 0xfu;
     std::uint32_t currentDestination = (word >> 17) & 0xfu;
@@ -398,7 +395,7 @@ void SC4DrawContext::SetBlendFunc(int source, int destination) {
 }
 
 void SC4DrawContext::SetAlphaFunc(int function, float reference) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetAlphaFunc(function, reference); });
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetAlphaFunc(function, reference); }, function, reference);
     const std::uint32_t word = stateWord_;
     const std::uint32_t currentFunction = (word >> 10) & 7u;
     const float currentReference = static_cast<float>((word >> 21) & 0xfu) * kTexCoordScale;
@@ -416,7 +413,7 @@ void SC4DrawContext::SetAlphaFunc(int function, float reference) {
 }
 
 void SC4DrawContext::SetTexEnvMode(int mode, int stage) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetTexEnvMode(mode, stage); });
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetTexEnvMode(mode, stage); }, mode, stage);
     if (mode == -1) return;
     cStageInfo& info = stages_[static_cast<std::size_t>(stage)];
     // The combiner's high half is forced to 1 whenever a TexEnv mode is set by hand.
@@ -438,7 +435,7 @@ void SC4DrawContext::SetTexEnvMode(int mode, int stage) {
 }
 
 void SC4DrawContext::SetTexCoord(int source, int stage) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetTexCoord(source, stage); });
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetTexCoord(source, stage); }, source, stage);
     cStageInfo& info = stages_[static_cast<std::size_t>(stage)];
     if ((stage == 0 || DeviceSecondStage()) && info.texCoord != source) {
         driver_->TexStage(static_cast<std::uint32_t>(stage));
@@ -448,7 +445,7 @@ void SC4DrawContext::SetTexCoord(int source, int stage) {
 }
 
 void SC4DrawContext::SetTexWrapModes(int wrapU, int wrapV, int stage) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetTexWrapModes(wrapU, wrapV, stage); });
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetTexWrapModes(wrapU, wrapV, stage); }, wrapU, wrapV, stage);
     cStageInfo& info = stages_[static_cast<std::size_t>(stage)];
     if (info.wrapU == wrapU && info.wrapV == wrapV) return;
     if (stage == 0 || DeviceSecondStage()) {
@@ -466,7 +463,7 @@ void SC4DrawContext::SetTexWrapModes(int wrapU, int wrapV, int stage) {
 }
 
 void SC4DrawContext::SetTexFiltering(int minFilter, int magFilter, int stage) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetTexFiltering(minFilter, magFilter, stage); });
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetTexFiltering(minFilter, magFilter, stage); }, minFilter, magFilter, stage);
     cStageInfo& info = stages_[static_cast<std::size_t>(stage)];
     if (info.minFilter == minFilter && info.magFilter == magFilter) return;
     if (stage == 0 || DeviceSecondStage()) {
@@ -487,7 +484,7 @@ void SC4DrawContext::SetTexFiltering(int minFilter, int magFilter, int stage) {
 }
 
 void SC4DrawContext::SetTexCombiner(const gd::cGDCombiner& combiner, int stage) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetTexCombiner(combiner, stage); });
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetTexCombiner(combiner, stage); }, combiner, stage);
     driver_->SetCombiner(combiner, static_cast<std::uint32_t>(stage));
     if (stage == 0) {
         stateWord_ = (stateWord_ & 0xf1ffffffu) | 0x8000000u;
@@ -499,12 +496,12 @@ void SC4DrawContext::SetTexCombiner(const gd::cGDCombiner& combiner, int stage) 
 }
 
 void SC4DrawContext::SetTexColor(const cS3DVector4& color) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetTexColor(color); });
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetTexColor(color); }, color);
     driver_->TexEnv(0, 1, &color.x);
 }
 
 void SC4DrawContext::SetTexTransform4(const cS3DMatrix4& matrix, int stage) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetTexTransform4(matrix, stage); });
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetTexTransform4(matrix, stage); }, matrix, stage);
     if (stage == 0 || DeviceSecondStage()) {
         SetTexCoord(0x10, stage);
         driver_->TexStage(static_cast<std::uint32_t>(stage));
@@ -517,7 +514,7 @@ void SC4DrawContext::SetTexTransform4(const cS3DMatrix4& matrix, int stage) {
 }
 
 void SC4DrawContext::ClearTexTransform(int stage) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.ClearTexTransform(stage); });
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.ClearTexTransform(stage); }, stage);
     cStageInfo& info = stages_[static_cast<std::size_t>(stage)];
     if (!info.transform) return;
     SetTexCoord(0, stage);
@@ -554,7 +551,7 @@ void SC4DrawContext::DrawPrims(int primitive, int first, int count) {
         if (!tape_->vertices || count <= 0) return;
         const int format = tape_->format;
         const auto kept = KeepVertices(static_cast<std::uint32_t>(first), static_cast<std::uint32_t>(count));
-        return tape_->Put([=](SC4DrawContext& c, std::byte* data) { c.DrawPrims(primitive, format, count, kept.In(data)); });
+        return tape_->Put([=](SC4DrawContext& c, std::byte* data) { c.DrawPrims(primitive, format, count, kept.In(data)); }, primitive, format, count);
     }
     driver_->DrawArrays(static_cast<std::uint32_t>(primitive), first, count);
 }
@@ -575,7 +572,7 @@ void SC4DrawContext::SetLighting(bool enable) {
     if (lighting_ == enable) return;
     cS3DVector3 ambient{ambientLight_[0], ambientLight_[1], ambientLight_[2]};
     if (enable && lightingManager_) lightingManager_->GetGlobalLight(ambient);
-    if (tape_) tape_->Put([=](SC4DrawContext& c, std::byte*) { c.ApplyLighting(enable, ambient); });
+    if (tape_) tape_->Put([=](SC4DrawContext& c, std::byte*) { c.ApplyLighting(enable, ambient); }, enable, ambient);
     else return ApplyLighting(enable, ambient);
     lighting_ = enable;
 }
@@ -595,13 +592,13 @@ void SC4DrawContext::ApplyLighting(bool enable, const cS3DVector3& ambient) {
 bool SC4DrawContext::GetLighting() const { return lighting_; }
 
 void SC4DrawContext::SetShade(const cS3DVector3& shade) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetShade(shade); });
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetShade(shade); }, shade);
     driver_->ColorMultiplier(shade.x * ambientLight_[0], shade.y * ambientLight_[1], shade.z * ambientLight_[2]);
     shadeOverride_ = true;
 }
 
 void SC4DrawContext::SetSelfLitShade(const cS3DVector3& shade) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetSelfLitShade(shade); });
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetSelfLitShade(shade); }, shade);
     driver_->ColorMultiplier(shade.x, shade.y, shade.z);
     shadeOverride_ = true;
 }
@@ -639,7 +636,7 @@ scene::TakenLight SC4DrawContext::LightOf(s3d::cIS3DModelInstance* instance, con
 }
 
 void SC4DrawContext::SetModelShade(const scene::TakenLight& own, const cS3DVector3& shade) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetModelShade(own, shade); });
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetModelShade(own, shade); }, own.from, own.shadow, own.color, own.box, shade);
     cS3DVector3 light{ambientLight_[0], ambientLight_[1], ambientLight_[2]};
     if (own.from == scene::TakenLight::From::Color) light = own.color;
     else if (own.from == scene::TakenLight::From::Scene && sceneLight_ && sceneLight_->LightRevision() != 0) light = sceneLight_->ModelLight(own.box, own.shadow);
@@ -658,7 +655,7 @@ void SC4DrawContext::ResetShade() {
 }
 
 void SC4DrawContext::SetTransparency(float alpha) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetTransparency(alpha); });
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetTransparency(alpha); }, alpha);
     driver_->AlphaMultiplier(alpha);
 }
 
@@ -669,7 +666,7 @@ void SC4DrawContext::SetFog(bool enable, const float* color, float start, float 
         cS3DVector4 value{0.0f, 0.0f, 0.0f, 0.0f};
         if (color) std::memcpy(&value, color, sizeof value);   // the driver reads four
         const bool given = color != nullptr;
-        return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetFog(enable, given ? &value.x : nullptr, start, end); });
+        return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetFog(enable, given ? &value.x : nullptr, start, end); }, enable, given, value, start, end);
     }
     if (fog_ != enable) {
         if (enable) {
@@ -711,7 +708,7 @@ void SC4DrawContext::SetDefaultRenderState() {
 }
 
 void SC4DrawContext::SetRenderState(const cSC4PackedRenderState& state) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetRenderState(state); });
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetRenderState(state); }, state);
     const std::uint32_t changed = (state.value ^ stateWord_) & state.mask;
     if (changed != 0) {
         stateWord_ = (stateWord_ & ~state.mask) | state.value;
@@ -770,7 +767,10 @@ void SC4DrawContext::SetRenderState(const s3d::cS3DMaterial& material, const s3d
 
 void SC4DrawContext::ApplyMaterial(const s3d::cS3DMaterial& material, const s3d::SC4DrawAttributes& attributes, bool highlight,
                                    const scene::MaterialTextures& textures) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.ApplyMaterial(material, attributes, highlight, textures); });
+    if (tape_) {
+        NoteMaterial(material);
+        return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.ApplyMaterial(material, attributes, highlight, textures); }, attributes, highlight, textures);
+    }
     if (highlight) return ApplyHighlight(material, attributes, textures);
     const std::uint32_t attributeFlags = attributes.flags;
     const float shadeAlpha = attributes.shade[3];
@@ -871,7 +871,7 @@ void SC4DrawContext::ApplyHighlight(const s3d::cS3DMaterial& material, const s3d
 }
 
 void SC4DrawContext::SetRenderStateHighlight(std::uint32_t type) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetRenderStateHighlight(type); });
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetRenderStateHighlight(type); }, type);
     SetRenderState(highlightState_);
     driver_->TexEnv(0, 1, &highlightColors_[type].x);   // no bounds check in the original
     driver_->SetCombiner(highlightCombiner_, 0);
@@ -884,7 +884,7 @@ void SC4DrawContext::SetDepthOffset(int offset) {
     depthOffset_ = offset;
     const std::int32_t scale = renderProperties_ ? renderProperties_->IntValue(kPropDepthOffset) : 2;
     if (camera_) camera_->SetDepthOffset(static_cast<float>(offset * scale));
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetDepthOffset(offset); });
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetDepthOffset(offset); }, offset);
     if (!camera_ || !driver_) return;
     driver_->MatrixMode(1);
     const float* projection = camera_->ProjectionMatrix();
@@ -970,7 +970,7 @@ void SC4DrawContext::RenderMesh(const SC4Mesh& mesh) {
 }
 
 void SC4DrawContext::SetModelTransform(const cS3DTransform& transform) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetModelTransform(transform); });
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetModelTransform(transform); }, transform.flags, transform.scale, transform.rotation, transform.translation);
     if (!modelViewValid_) UpdateViewTransformFromCamera();
     modelTransform_.changeCounter = static_cast<std::uint8_t>(modelTransform_.changeCounter + 1);
     for (int row = 0; row < 3; ++row)
@@ -985,7 +985,7 @@ void SC4DrawContext::SetModelTransform(const cS3DTransform& transform) {
 }
 
 void SC4DrawContext::SetModelTransform(const cS3DMatrix4& transform) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetModelTransform(transform); });
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetModelTransform(transform); }, transform);
     if (!modelViewValid_) UpdateViewTransformFromCamera();
     const cS3DTransform& view = viewTransform_;
     // The view as a row-major cS3DMatrix4 (cS3DTransform::GetMatrix4: the rotation as stored, the translation in
@@ -1141,7 +1141,7 @@ bool SC4DrawContext::ShadeAhead(const cS3DVector3& normal, const cS3DVector3* po
     tape_->Put([=](SC4DrawContext& c, std::byte*) {
         const cS3DVector3 light = placed ? c.sceneLight_->LightColorAt(normal, at) : c.sceneLight_->LightColor(normal);
         c.SetShade(cS3DVector3{light.x * tint.x, light.y * tint.y, light.z * tint.z});
-    });
+    }, normal, placed, at, tint);
     return true;
 }
 
@@ -1152,7 +1152,7 @@ bool SC4DrawContext::ProjectAhead(const float* point, float scale) {
         float view[3] = {at.x, at.y, at.z};
         scene::ProjectToView(c.viewProjection_, view);
         c.SetTexTransform4(scene::ProjectedTexture(view, scale), 0);
-    });
+    }, at, scale);
     return true;
 }
 
@@ -1167,6 +1167,15 @@ void SC4DrawContext::RecordCamera() {
     if (!camera_) return tape_->Put([](SC4DrawContext& c, std::byte*) { c.SetCamera(nullptr); });
     const std::size_t at = tape_->Keep(camera_, sizeof *camera_);
     tape_->Put([=](SC4DrawContext& c, std::byte* data) { c.SetCamera(std::launder(reinterpret_cast<s3d::cS3DCamera*>(data + at))); });
+}
+
+void SC4DrawContext::NoteMaterial(const s3d::cS3DMaterial& material) {   // what ApplyMaterial reads: not the record's count and its gaps
+    if (!tape_->summing) return;
+    tape_->Note(&material.flags, offsetof(s3d::cS3DMaterial, layerCount) + 1 - offsetof(s3d::cS3DMaterial, flags));
+    for (const s3d::S3DMaterialLayer& layer : material.layers) {
+        tape_->Note(layer.sampler, offsetof(s3d::S3DMaterialLayer, pad16) + 1 - offsetof(s3d::S3DMaterialLayer, sampler));
+        tape_->Note(&layer.scale, sizeof layer.scale);
+    }
 }
 
 SC4DrawContext::Kept SC4DrawContext::Keep(const void* memory, std::size_t bytes) {
@@ -1188,6 +1197,7 @@ void SC4DrawContext::RecordIndexed(int primitive, int count, const std::uint16_t
     const std::uint32_t used = *high - base + 1u;
     const int format = tape_->format;
     const Kept vertices = KeepVertices(base, used);
+    if (tape_->summing) tape_->Note(indices, static_cast<std::size_t>(count) * sizeof *indices);
     const Kept index = {nullptr, tape_->Keep(indices, static_cast<std::size_t>(count) * sizeof *indices)};
     if (base != 0) {
         auto* own = reinterpret_cast<std::uint16_t*>(tape_->Kept(index.at));
@@ -1196,11 +1206,16 @@ void SC4DrawContext::RecordIndexed(int primitive, int count, const std::uint16_t
     tape_->Put([=](SC4DrawContext& c, std::byte* data) {
         c.SetVertexBuffer(format, used, vertices.In(data));
         c.DrawPrimsIndexed(primitive, count, reinterpret_cast<const std::uint16_t*>(index.In(data)));
-    });
+    }, primitive, count, format);
 }
 
 SC4DrawContext::TapeMesh SC4DrawContext::KeepMesh(const SC4Mesh& mesh) {
     TapeMesh kept;
+    if (tape_->summing) {
+        const std::uint32_t shape[4] = {mesh.vertices ? static_cast<std::uint32_t>(mesh.vertices->format) : 0u, mesh.vertices ? static_cast<std::uint32_t>(mesh.vertices->count) : 0u,
+                                        mesh.draws && mesh.draws->begin ? 1u : 0u, mesh.indexGroup ? 1u : 0u};
+        tape_->Note(shape, sizeof shape);
+    }
     if (!mesh.vertices || mesh.vertices->count == 0) return kept;   // nothing to draw
     kept.group = *mesh.vertices;
     const auto stride = static_cast<std::size_t>(driver_->VertexFormatStride(kept.group.format));
@@ -1208,6 +1223,7 @@ SC4DrawContext::TapeMesh SC4DrawContext::KeepMesh(const SC4Mesh& mesh) {
     if (!mesh.draws || !mesh.draws->begin) return kept;
     kept.hasDraws = true;
     kept.drawCount = static_cast<std::size_t>(mesh.draws->end - mesh.draws->begin);
+    if (tape_->summing) tape_->Note(mesh.draws->begin, kept.drawCount * sizeof(SC4MeshDrawRecord));
     kept.draws = tape_->Keep(mesh.draws->begin, kept.drawCount * sizeof(SC4MeshDrawRecord));
     if (!mesh.indexGroup) return kept;
     kept.indexed = true;
@@ -1230,6 +1246,8 @@ void SC4DrawContext::RecordModel(const cS3DTransform& transform, s3d::cIS3DModel
         s3d::cS3DMaterial material;
         std::memcpy(&material, materials[i].data(), sizeof material);
         textures[i] = s3d::BoundTextures(material, highlight);
+        NoteMaterial(material);
+        if (tape_->summing) tape_->Note(&textures[i], sizeof textures[i]);
     }
     const std::size_t meshesAt = tape_->Keep(kept.data(), n * sizeof(TapeMesh));
     const std::size_t recordsAt = tape_->Keep(meshes, n * sizeof(s3d::MeshRecord));   // pointed into the tape when it is played
@@ -1249,7 +1267,7 @@ void SC4DrawContext::RecordModel(const cS3DTransform& transform, s3d::cIS3DModel
         scene::PrepareModel(view, transform, 0.0f, prepared);
         c.SubmitModel(prepared, transform, nullptr, records, reinterpret_cast<const s3d::MaterialRecord*>(data + materialsAt), count, attributes,
                       highlight, &light, reinterpret_cast<const scene::MaterialTextures*>(data + texturesAt));
-    });
+    }, transform.flags, transform.scale, transform.rotation, transform.translation, attributes, highlight, light.from, light.shadow, light.color, light.box);
 }
 
 void SC4DrawContext::DrawBoundingBox(const cS3DBoundingBox& box, const cS3DVector4& color) {

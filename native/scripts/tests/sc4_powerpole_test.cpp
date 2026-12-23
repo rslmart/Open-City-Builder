@@ -44,7 +44,8 @@ struct FakeHost : IPowerPoleOccupantHost {
     int ViewRotation() override { return 0; }
     float CameraYaw() override { return 0.0f; }
     std::uint32_t ModelInstanceID(cISC4Occupant*, int, int, int) override { return 0; }
-    s3d::cIS3DModelInstance* CreateModelInstance(const cGZPersistResourceKey&) override { return nullptr; }
+    s3d::cIS3DModelInstance* CreateModelInstance(const cGZPersistResourceKey&) override { return hasModel ? new s3d::cS3DModelInstance : nullptr; }
+    bool hasModel = false;
     int TextureId(std::uint32_t) override { return 0; }
     cS3DVector3 LightColor(const cS3DVector3&, const cS3DVector3&) override { return cS3DVector3{1.0f, 1.0f, 1.0f}; }
     void InsertOccupant(cISC4Occupant* occupant) override { inserted.push_back(occupant); }
@@ -208,6 +209,12 @@ int main() {
     // ---- the kept draw: settled, then every change ------------------------------------------------------------------
     {
         SC4DrawContext context;
+        a->SetDefaultExemplar(new cSCResExemplar());
+        CHECK(!a->HasModel() && sc4test::KeptState(*a, context) == 0);   // each draw tries to load the model
+        host.hasModel = true;
+        a->SetDefaultExemplar(new cSCResExemplar());
+        CHECK(a->HasModel() && sc4test::KeptState(*a, context) != 0);
+        host.hasModel = false;
         CHECK(!sc4test::Moves(*a, context, [&] { a->SetDistressed(false); }));   // nothing its draw shows
         CHECK(sc4test::Moves(*a, context, [&] { a->DrawConnection(b, false); }));
         CHECK(sc4test::Moves(*a, context, [&] { a->DrawConnection(b, true); }));
