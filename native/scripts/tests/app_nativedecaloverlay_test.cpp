@@ -420,7 +420,7 @@ void TestStreamSize() {
     CHECK(ground.drawing.link.WaitingBytes() == 0 && ground.drawing.link.Resets() == 1);
     terrain.SetAltitude(terrain.GetVertIndex(300, 300), 77.0f);
     ground.Extract({}, {}, nullptr);
-    CHECK(ground.drawing.link.WaitingBytes() > 0 && ground.drawing.link.WaitingBytes() < 5000);   // one tile
+    CHECK(ground.drawing.link.WaitingBytes() > 0 && ground.drawing.link.WaitingBytes() < 10000);   // one tile: its heights and their water
     std::printf("a 512-cell city's heights and 20000 shadows: %zu bytes\n", first);
 }
 }  // namespace

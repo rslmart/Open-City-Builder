@@ -427,6 +427,22 @@ private:
     sc4::TerrainFrustumPlanes draw_, view_;
 };
 
+// Built-in mod "simthread": the terrain is drawn from the drawing's copy of it. The lock is still held, so that what was written
+// after the packet is in the picture too: only the rectangles that changed are drawn again, and each must show its last change.
+// False: there is no copy.
+bool FollowGround(sc4::cSTETerrainView3D& view, int zoom, int rotation) {
+    if (!g_groundScene || &g_groundScene->Terrain() != view.Terrain()) return false;
+    const bool copy = g_groundScene->CatchUp(view.CityState(zoom, rotation));
+    view.Follow(copy ? &g_groundScene->drawing : nullptr);
+    if (!copy || !GroundSceneCheck()) return copy;
+    const char* what = "";
+    int x = 0, z = 0;
+    const std::size_t differences = view.DifferencesFromTerrain(what, x, z);
+    g_groundScene->terrainCount.differences += static_cast<unsigned>(differences);
+    if (differences) std::fprintf(stderr, "scenecheck: terrain: %zu differences, the first: %s at %d, %d\n", differences, what, x, z);
+    return true;
+}
+
 // One pass of the terrain view as a renderer view object.
 class PassObject final : public cISC4ViewObject3D {
 public:
@@ -438,7 +454,7 @@ public:
         return refs_;
     }
     void DrawViewObject(SC4DrawContext& context) override {
-        SC4ViewUtilities* utilities = render_.GetViewUtilities();
+        SC4ViewUtilities* utilities = render_.DrawnView();
         if (!utilities) return;
         DrawContext draw(context, *utilities, pass_);
         if (std::getenv("SC4_DEBUG")) {
@@ -449,7 +465,7 @@ public:
                              f.leftOrigin[0], f.leftOrigin[1], f.leftDir[0], f.leftDir[1], f.rightOrigin[0], f.rightOrigin[1], f.rightDir[0], f.rightDir[1], f.planeA, f.planeB, f.planeC, f.planeD);
             }
         }
-        if (g_groundScene && &g_groundScene->Terrain() == view_.Terrain()) FollowGround(draw.Zoom(), draw.Rotation());
+        if (!platform::tPreparingPicture) FollowGround(view_, draw.Zoom(), draw.Rotation());   // else ReadyTerrainView did
         view_.Update(draw);
         if (std::getenv("SC4_DEBUG")) {
             static int cull = 0;
@@ -462,19 +478,6 @@ public:
     }
 
 private:
-    // Built-in mod "simthread": the terrain is drawn from the drawing's copy of it. The lock is still held, so that what was written
-    // after the packet is in the picture too: only the rectangles that changed are drawn again, and each must show its last change.
-    void FollowGround(int zoom, int rotation) {
-        const bool copy = g_groundScene->CatchUp(view_.CityState(zoom, rotation));
-        view_.Follow(copy ? &g_groundScene->drawing : nullptr);
-        if (!copy || !GroundSceneCheck()) return;
-        const char* what = "";
-        int x = 0, z = 0;
-        const std::size_t differences = view_.DifferencesFromTerrain(what, x, z);
-        g_groundScene->terrainCount.differences += static_cast<unsigned>(differences);
-        if (differences) std::fprintf(stderr, "scenecheck: terrain: %zu differences, the first: %s at %d, %d\n", differences, what, x, z);
-    }
-
     sc4::cSC43DRender& render_;
     sc4::cSTETerrainView3D& view_;
     int pass_;
@@ -600,6 +603,15 @@ scene::TerrainState TerrainViewCityState(sc4::cSC43DRender& render) {
     SC4ViewUtilities* utilities = render.GetViewUtilities();
     if (!g_terrainView || !utilities || !g_groundScene || g_terrainView->Terrain() != &g_groundScene->Terrain()) return {};
     return g_terrainView->CityState(utilities->Zoom(), utilities->Rotation());
+}
+// Before a picture whose static view is drawn without the city. The view of the pipes asks the city's pipes. The shadows and decals are
+// drawn within the rows that are in view, which the terrain's own draw would only work out later.
+bool ReadyTerrainView(sc4::cSC43DRender& render) {
+    if (!g_terrainView) return true;
+    const DrawContext draw(*render.GetDrawContext(), *render.GetViewUtilities(), 0);
+    if (!FollowGround(*g_terrainView, draw.Zoom(), draw.Rotation()) || g_groundScene->drawing.Terrain().plumbing) return false;
+    g_terrainView->ComputeViewFrustumOptimizationInfo(draw);
+    return true;
 }
 void PrepareTerrainView() {
     if (g_terrainView) g_terrainView->TakeGround();

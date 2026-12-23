@@ -65,7 +65,7 @@ public:
         return true;
     }
     Packet& Front() { return slots_[front_]; }
-    bool Waiting() const { return (middle_.load(std::memory_order_relaxed) & kNew) != 0; }   // the newest one was not taken yet
+    bool Waiting() const { return (middle_.load(std::memory_order_acquire) & kNew) != 0; }   // the newest one was not taken yet
 
 private:
     static constexpr std::uint8_t kIndex = 3, kNew = 4;

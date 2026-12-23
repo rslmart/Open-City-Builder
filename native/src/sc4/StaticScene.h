@@ -61,7 +61,8 @@ public:
         if (element.thing == 0 || std::exchange(things_[element.thing - 1].marked, true)) return;
         changed_.push_back(element.thing - 1);
     }
-    void Left(const SC43DGridElement& element) {   // the static view, not the grid: it draws itself from now on
+    void Left(const SC43DGridElement& element) {   // the static view, not the grid: it draws itself from now on. In a turn: it asks the drawing's side
+        platform::AssertMainSide("cStaticScene::Left");
         const scene::GroundCell* cell = element.thing != 0 && things_[element.thing - 1].cell ? drawing.Cell(element.thing - 1) : nullptr;
         if (cell) models_.CellDrawn(element.model, things_[element.thing - 1].cellChanges, *cell);
     }
@@ -145,6 +146,17 @@ public:
     std::vector<scene::StaticDrawing::Entry> order, again;   // the redraw's things as they are drawn, and those with a further pass
     scene::StaticDrawing drawing;
 
+    // The draws of the things that have no record, written down for one picture that is drawn without the city.
+    struct Written {
+        std::uint32_t first = 0, passes = 0, sortValue = 0;   // in `passes`
+    };
+    scene::DrawTape<SC4DrawContext> tape;
+    std::vector<scene::DrawTape<SC4DrawContext>::Range> passes;
+    std::unordered_map<std::uint32_t, Written> written;   // by thing
+    enum Hold { kTerrain, kLight, kShake, kHolds };
+    unsigned free = 0, held[kHolds] = {}, missing = 0;    // pictures whose static redraws were made without the city, and with it: why.
+                                                          // missing: things that were met there and not foreseen (none)
+
 private:
     static constexpr std::size_t kWaitingLimit = 8u << 20;
     struct Page {
@@ -180,6 +192,7 @@ private:
         quadrants_.clear();
         order.clear();
         again.clear();
+        written.clear();
         drawing.Drop();
         FreeReturned();
         sent = {};

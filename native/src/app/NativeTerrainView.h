@@ -45,6 +45,8 @@ scene::ViewRows NextTerrainViewRows(sc4::cSC43DRender& render, SC4DrawContext* c
 scene::TerrainState TerrainViewCityState(sc4::cSC43DRender& render);
 // ... the drawing's half: what came into its copy goes into the view's arrays. No lock.
 void PrepareTerrainView();
+// ... with the lock, before a picture that draws the terrain without the city; false: it has to be drawn with it.
+bool ReadyTerrainView(sc4::cSC43DRender& render);
 // A texture of the terrain view, told to the drawing's table (app/NativeSceneTextures.h).
 void LoadTerrainSceneTexture(std::uint32_t instance);
 

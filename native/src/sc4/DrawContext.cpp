@@ -572,7 +572,8 @@ void SC4DrawContext::DrawPrimsIndexed(int primitive, int count, const std::uint1
 void SC4DrawContext::SetLighting(bool enable) {
     if (lighting_ == enable) return;
     cS3DVector3 ambient{ambientLight_[0], ambientLight_[1], ambientLight_[2]};
-    if (enable && lightingManager_) lightingManager_->GetGlobalLight(ambient);
+    if (enable && lightKept_) ambient = keptLight_;
+    else if (enable && lightingManager_) lightingManager_->GetGlobalLight(ambient);
     if (tape_) tape_->Put([=](SC4DrawContext& c, std::byte*) { c.ApplyLighting(enable, ambient); }, enable, ambient);
     else return ApplyLighting(enable, ambient);
     lighting_ = enable;
@@ -609,6 +610,7 @@ void SC4DrawContext::SetModelShade(s3d::cIS3DModelInstance* instance, const cS3D
 }
 
 const scene::GroundDrawing* SC4DrawContext::SceneLight() const {
+    if (lightKept_) return sceneLight_;
     const bool current = sceneLight_ && lightingManager_ && sceneLight_->LightRevision() != 0 &&
                          sceneLight_->LightRevision() == lightingManager_->ModelLightRevision();
     return current ? sceneLight_ : nullptr;

@@ -118,11 +118,11 @@
 //                           the two graphics ports at vslot 0xe8 are needed.
 //  * IBackingStore / cIGZGDriver — the Metal driver services (see render/gd/).
 #pragma once
-#include <atomic>
 #include <cstdint>
 #include <cstdlib>
 #include <list>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -194,6 +194,7 @@ public:
 };
 // Everything cSC43DRender reaches outside itself. One host for the whole renderer (the game keeps these as engine
 // globals; a fresh port which has not recovered the city / terrain / property system yet supplies them).
+namespace sc4 { class cSC43DRender; }
 class IRender3DHost {
 public:
     virtual ~IRender3DHost() = default;
@@ -224,6 +225,8 @@ public:
     // GetAltitudeAtVertex(x, z) (UpdateVisibleTerrainMetrics' boundary walk).
     virtual bool HasTerrain() { return false; }
     virtual float TerrainAltitudeAtVertex(int x, int z) { (void)x; (void)z; return 0.0f; }
+    // Port (built-in mod "simthread"), with the city: makes the terrain view ready to be drawn without it. False: it cannot be.
+    virtual bool ReadyTerrainForPicture(sc4::cSC43DRender&) { return true; }
 };
 namespace sc4 {
 IRender3DHost* Render3DHost();
@@ -406,7 +409,8 @@ public:
     // serializable) exactly as the binary has them, so the one-method host is a small adapter instead.
     struct ViewUtilitiesCameraHost final : IViewUtilitiesHost {
         cSC43DRender* owner = nullptr;
-        s3d::cS3DCamera* GetCamera() override { return owner ? owner->camera_ : nullptr; }
+        bool pictures = false;                    // port: the camera of a picture whose static view is drawn without the city
+        s3d::cS3DCamera* GetCamera() override { return !owner ? nullptr : pictures ? &owner->pictureCamera_ : owner->camera_; }
     };
 
     // What one entry of a view-object list holds: the object (referenced) and its priority.
@@ -432,6 +436,7 @@ public:
         int kind = 0;                 // +0x14
         cRZRect rect;                 // +0x18
         s3d::cIS3DModelInstance* model = nullptr;   // +0x28 (referenced)
+        std::uint32_t thing = 0;      // port: in its place while the picture is drawn without the city, its number plus one
         std::uint32_t stamp = 0;      // +0x10
     };
     // One running screen shake (+0x360 list node, 0x70 bytes in the original).
@@ -586,10 +591,12 @@ public:
     void PublishMovingView();
     bool TakeMovingView();   // the main thread without the city, before it draws: true: a newer picture
     void SettleShake();                                             // port: Draw's tail, the next picture's shake
-    void DoSingleModelStaticDrawAddition(s3d::cIS3DModelInstance* model, const cRZRect& rect);   // @ 0x1007650d0
+    void DoSingleModelStaticDrawAddition(s3d::cIS3DModelInstance* model, const cRZRect& rect, std::uint32_t thing = 0);   // @ 0x1007650d0
     void DoTranslatedViewUpdate(int dx, int dy);                    // @ 0x100763ac6
     void DoPartialViewUpdate(const cRZRect& rect, ViewUpdateReason reason);   // @ 0x100764a6c
-    void DoViewCleanup();                                           // @ 0x1007660ee
+    void DoViewCleanup() { if (ViewCleanupDue()) CleanViewBand(); }   // @ 0x1007660ee, in two parts
+    bool ViewCleanupDue();
+    void CleanViewBand();
     void ApplyViewEffects();                                        // Port (phase 21): the built-in visual effects over the view
     void ProcessDirtyRectangleQueue();                              // @ 0x1007661ba
     void GetVisibleContainerRect(SC4RectFloat& out, FrustumType frustum);        // @ 0x100765194
@@ -667,6 +674,7 @@ public:
     }
     // A model whose look changed without a change for the renderer: today's picture shows it when something else redraws the place.
     void SceneModelChanged(s3d::cIS3DModelInstance* model);
+    SC4ViewUtilities* DrawnView() { return pictureView_ ? &*pictureView_ : viewUtilities_; }   // for the static view's draw
     void SetFreeDraw(bool allowed) { freeDraw_ = allowed; }   // Frame()'s own picture: the simulation thread may tick while it is drawn
     struct MovingStats {   // of the last dynamic view
         std::uint32_t models = 0, recorded = 0;   // drawn from their records; draws of calls written down for this picture
@@ -773,7 +781,6 @@ private:
     std::vector<cSC4ModelSortElement> modelSortBack_;     // +0x1c8 (sorted back-to-front, drawn second)
     std::vector<cSC4ModelSortElement> modelSortUnused_;   // +0x1e0 (filled by DrawDynamicView, never drawn — quirk)
     int drawCounter_ = 0;                         // +0x1f8 (frames drawn; the age of the dirty rectangles is counted in these)
-    std::atomic<bool> redrawWanted_{false};       // port: the simulation thread's ForceFullRedraw, made when the next picture with a turn begins
     int changeCounter_ = 0;                       // +0x1fc (camera moves, turns and zooms; stamped on every dirty rectangle)
     bool viewContainerRectValid_ = false;         // +0x200 (the cached view-frustum container rect is valid)
     float viewContainerRect_[4] = {};             // +0x204..+0x213
@@ -830,8 +837,37 @@ private:
     std::unique_ptr<cMoverScene> movers_;         // port: null while the mod "simthread" is off
     IMoverModels* moverModels_ = nullptr;         // port: with movers_
     std::unique_ptr<cStaticScene> statics_;       // port: with movers_
+    // Port (built-in mod "simthread"): what is reported between two pictures while the simulation has a thread of its own, with the
+    // city lock: places in the world, or everything. Draw makes rectangles of them with its own camera (TakeRedraws), so the queue
+    // and the view that the rectangles are for belong to the drawing alone. The model is counted, not numbered: it stays the one
+    // that was reported until its redraw.
+    struct Redraw {
+        int kind = 0, extra = 0;
+        cS3DBoundingBox box;
+        s3d::cIS3DModelInstance* model = nullptr;
+    };
+    std::vector<Redraw> redraws_;
+    bool redrawAll_ = false;
+    bool HoldsRedraws() const { return statics_ && !inDraw_ && platform::CitySimThreadMode() == platform::SimThreadMode::Normal; }
+    void TakeRedraws();
+    void DropRedraws();
+    void RedrawWholeView(ViewUpdateReason reason);   // DoFullViewUpdate's work
     void ForgetMover(std::uint32_t mover);        // the model at that place leaves the scene
     void ForgetThing(std::uint32_t thing);        // the element with that number leaves the grid
+    // The static view without the city (port, built-in mod "simthread"): in Frame()'s own picture everything that needs the city is done
+    // first (LetCityGo): the drawing's copies are brought up to date, the things without a record are written down for the places that
+    // will be redrawn, and the moving view is copied out. Then the turn ends, and the redraws are made as ever, with a view of
+    // their own, since the simulation asks the renderer's.
+    bool LetsCityGo() const;
+    void LetCityGo(std::optional<platform::CityFreePart>& part, const std::vector<cRZRect>& places, bool dirty, bool settlesShake);
+    void WriteDownStatics(const std::vector<cRZRect>& places);
+    void WriteDownStatic(std::uint32_t thing);
+    bool NeedsCity(std::uint32_t thing);          // it is not drawn from a record
+    std::optional<SC4ViewUtilities> pictureView_;   // while the static view is drawn without the city; with it:
+    s3d::cS3DCamera pictureCamera_;                 // (a depth offset and a clip are written to it)
+    ViewUtilitiesCameraHost pictureCameraHost_;
+    s3d::cS3DCamera* DrawnCamera() { return pictureView_ ? &pictureCamera_ : camera_; }
+    bool letGo_ = false;                            // the city's: the last turn's picture drew its static view so
     void SyncStatics();                           // the drawing's copy of the static view is brought up to date
     SC4DrawContext* StaticRecorder();
     void DrawStaticThings(int x0, int z0, int x1, int z1, const float* projection);
@@ -844,7 +880,10 @@ private:
         s3d::cIS3DModelInstance* model;
         std::uint32_t place, last;   // in the picture's models; its newest pass there, plus one
     };
-    void ExtractMovingView(SC4DrawContext& view, bool again, std::vector<cSC4ModelSortElement> (*serial)[2]);
+    void ExtractMovingView(const SC4DrawContext& view, const s3d::cS3DCamera& camera, bool again, std::vector<cSC4ModelSortElement> (*serial)[2]);
+    void CopyMovingView(std::vector<cSC4ModelSortElement> (*serial)[2]);   // it, in a turn, with its figures
+    void DrawCopiedView();
+    SC4DrawContext& Recorder(const SC4DrawContext& view, const s3d::cS3DCamera& camera);
     int RecordPasses(std::vector<RecordedModel>& models, int pass, scene::MoverPicture& picture);
     void DrawFromPacket();
     bool DrawMovingModel(scene::MoverDrawing::Entry& entry, scene::MoverPicture& picture);

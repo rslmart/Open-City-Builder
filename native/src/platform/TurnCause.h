@@ -13,7 +13,7 @@ enum class TurnCause : std::uint8_t {
     Asked, Timer, Services,     // what a paint asked for, a window's timer, the services of the main loop (kServicesMs)
     Held, Camera, Ticks,        // the city's: messages for windows, what moves the camera (app/InTurn.h), windows that are animated
     Store, View, Static, Redraw, Shake, Flash, Live, Textures,   // the next picture's: no kept static view, a new view, changes of the static
-                                // view, all of it again, a shake, a screen flash, an object that draws in turns only, textures freed in this turn
+                                // view (for its records: it is drawn without the city), all of it again, a shake, a screen flash, an object that draws in turns only, textures freed in this turn
     Count
 };
 constexpr std::uint32_t Bit(TurnCause cause) { return 1u << static_cast<unsigned>(cause); }
