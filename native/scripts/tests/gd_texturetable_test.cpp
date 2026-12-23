@@ -48,15 +48,29 @@ struct Recorder final : ITextureBackend {
 // The two driver calls native::CreateFshTexture makes, onto the table (as the drivers route them).
 struct TableDriver {
     cTextureTable& table;
+    std::vector<std::string> calls;   // "create FORMAT WxH LEVELS", "load LEVEL WxH FORMAT TYPE FIRSTBYTE"
     std::uint32_t CreateTexture(std::uint32_t format, std::uint32_t w, std::uint32_t h, std::uint32_t mips, std::uint32_t hint) {
+        calls.push_back("create " + std::to_string(format) + " " + std::to_string(w) + "x" + std::to_string(h) + " " + std::to_string(mips));
         const std::uint32_t id = table.NewTexture();
         return table.CreateTexture(id, hint, format, w, h, mips) ? id : 0;
     }
     void LoadTextureLevel(std::uint32_t id, std::uint32_t level, std::uint32_t x, std::uint32_t y, std::uint32_t w, std::uint32_t h,
                           std::uint32_t format, std::uint32_t type, std::uint32_t row, const void* pixels) {
-        table.LoadTextureLevel(id, level, x, y, w, h, format, type, row, pixels);
+        calls.push_back("load " + std::to_string(level) + " " + std::to_string(w) + "x" + std::to_string(h) + " " + std::to_string(format) + " " +
+                        std::to_string(type) + " " + std::to_string(static_cast<const std::uint8_t*>(pixels)[0]));
+        CHECK(table.LoadTextureLevel(id, level, x, y, w, h, format, type, row, pixels));
     }
 };
+// An FSH file of one frame; `levels` more levels, each on a multiple of 16 bytes.
+std::vector<std::uint8_t> Fsh(std::uint8_t code, std::uint8_t w, std::uint8_t h, std::uint8_t levels, const std::vector<std::uint8_t>& pixels) {
+    std::vector<std::uint8_t> v(40, 0);
+    std::memcpy(v.data(), "SHPI", 4);
+    v[8] = 1; v[20] = 24; v[24] = code; v[28] = w; v[30] = h; v[39] = std::uint8_t(levels << 4);
+    v.insert(v.end(), pixels.begin(), pixels.end());
+    const auto total = static_cast<std::uint32_t>(v.size());
+    std::memcpy(&v[4], &total, 4);
+    return v;
+}
 // The simulation thread's tick (a fake one, on a real city lock): a texture made and loaded with pattern A, another deleted.
 struct UploadTick final : platform::CityWorkerHooks {
     cTextureTable* table = nullptr;
@@ -149,6 +163,14 @@ void TestCallsDuringRun(Recorder& rec, cTextureQueue& queue) {
     CHECK(queue.Run() == 0 && queue.Empty());
     const std::string ts = std::to_string(taken[1]);
     CHECK((rec.events == std::vector<std::string>{"create " + ts, "load 0 5", "load " + ts + " 2", "load " + ts + " 3", "load 0 4"}));
+    // a DXT5 texture's blocks, whole, though the caller's buffer is gone by the run
+    std::vector<std::uint8_t> blocks(4 * 16, 7);
+    queue.CreateTexture(taken[1], 0, kFmtDXT5, 8, 8, 2, true);
+    queue.LoadTextureLevel(taken[1], 0, 0, 0, 8, 8, 10, 0, 8, blocks.data(), true);
+    queue.LoadTextureLevel(taken[1], 1, 0, 0, 4, 4, 10, 0, 4, blocks.data(), true);
+    std::fill(blocks.begin(), blocks.end(), std::uint8_t(0));
+    CHECK(queue.Run() == 0 && rec.surfaces[taken[1]].levels[0] == std::vector<std::uint8_t>(64, 7) &&
+          rec.surfaces[taken[1]].levels[1] == std::vector<std::uint8_t>(16, 7));
 }
 
 // The order test: the worker's queued create X / load X with A / delete Y reach the backend when the main thread takes the lock
@@ -278,9 +300,9 @@ int main() {
     CHECK(!t.CreateTexture(1, 0, kFmtARGB8888, 0, 8, 1));
     CHECK(t.CreateTexture(1, 0, kFmtARGB8888, 4096, 1, 1) && t.HasTexture(1));
     CHECK(t.CreateTexture(2, 0, kFmtARGB4444, 4, 4, 3));
-    // alpha bits: > 1 only
+    // alpha: every format but RGB565 and RGB888 (0x10060bd20 compares the format's number)
     CHECK(t.HasAlpha(1) && t.HasAlpha(2));
-    CHECK(t.CreateTexture(4, 0, kFmtARGB1555, 4, 4, 1) && !t.HasAlpha(4));
+    CHECK(t.CreateTexture(4, 0, kFmtARGB1555, 4, 4, 1) && t.HasAlpha(4));
     t.NewTexture();
     CHECK(t.CreateTexture(5, 0, kFmtRGB565, 4, 4, 1) && !t.HasAlpha(5));
     CHECK(!t.HasAlpha(77));
@@ -351,13 +373,46 @@ int main() {
         s3d::FshFile file;
         std::vector<s3d::FshLevel> levels;
         CHECK(file.Open(fsh.data(), fsh.size()) && file.DecodeLevels(0, levels));
-        TableDriver driver{t};
+        TableDriver driver{t, {}};
         const int before = rec.uploads;
         const std::uint32_t id = native::CreateFshTexture(driver, levels);
         CHECK(id != 0 && rec.surfaces[id].mips == 3 && rec.surfaces[id].w == 8 && rec.surfaces[id].h == 8);
         CHECK(rec.uploads == before + 3 && rec.surfaces[id].levels.size() == 3);
         CHECK(rec.surfaces[id].levels[0].size() == 256 && rec.surfaces[id].levels[1].size() == 64 && rec.surfaces[id].levels[2].size() == 16);
         CHECK(rec.surfaces[id].levels[0][0] == 1 && rec.surfaces[id].levels[1][0] == 11 && rec.surfaces[id].levels[2][0] == 21);   // BGRA
+    }
+    // DXT frames go up as their blocks, every level, when the driver takes S3TC (CreateNewBinding @ 0x100306ede)
+    {
+        using Calls = std::vector<std::string>;
+        const auto upload = [&](const std::vector<std::uint8_t>& bytes, bool pixels, std::uint32_t& id) {
+            s3d::FshFile file;
+            std::vector<s3d::FshLevel> levels;
+            CHECK(file.Open(bytes.data(), bytes.size()) && (pixels ? file.DecodeLevels(0, levels) : native::ReadFshLevels(file, 0, levels)));
+            TableDriver driver{t, {}};
+            id = native::CreateFshTexture(driver, levels);
+            return driver.calls;
+        };
+        RendererFacts facts;
+        facts.dxt = true;
+        SetRendererFacts(facts);
+        std::uint32_t id = 0;
+        const std::vector<std::uint8_t> red = {0x00, 0xf8, 0, 0, 0, 0, 0, 0};   // a DXT1 block, all of its first colour
+        CHECK(upload(Fsh(0x60, 4, 4, 0, red), false, id) == Calls({"create 5 4x4 1", "load 0 4x4 8 0 0"}));
+        CHECK(rec.surfaces[id].levels[0] == red && t.HasAlpha(id));
+        // DXT3, 8x8 and its three levels: 64 bytes, then a block of 16 for each, the 2x2 and the 1x1 too
+        std::vector<std::uint8_t> chain(64 + 3 * 16, 1);
+        for (int l = 1; l < 4; ++l) std::fill_n(chain.begin() + 48 + l * 16, 16, std::uint8_t(l + 1));
+        CHECK(upload(Fsh(0x61, 8, 8, 3, chain), false, id) ==
+              Calls({"create 6 8x8 4", "load 0 8x8 9 0 1", "load 1 4x4 9 0 2", "load 2 2x2 9 0 3", "load 3 1x1 9 0 4"}));
+        CHECK(rec.surfaces[id].levels[0].size() == 64 && rec.surfaces[id].levels[3] == std::vector<std::uint8_t>(16, 4));
+        // sides that are no multiple of four: whole blocks under the frame's own size (the game's one is 2x2)
+        CHECK(upload(Fsh(0x60, 2, 2, 0, red), false, id) == Calls({"create 5 2x2 1", "load 0 2x2 8 0 0"}) && rec.surfaces[id].levels[0] == red);
+        // a tinted texture asks for the pixels, and a driver without S3TC gets them: B, G, R, A
+        const Calls decoded = {"create 4 4x4 1", "load 0 4x4 3 1 0"};
+        CHECK(upload(Fsh(0x60, 4, 4, 0, red), true, id) == decoded);
+        SetRendererFacts({});
+        CHECK(upload(Fsh(0x60, 4, 4, 0, red), false, id) == decoded);
+        CHECK(rec.surfaces[id].levels[0].size() == 64 && rec.surfaces[id].levels[0][2] == 255 && rec.surfaces[id].levels[0][3] == 255);
     }
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::puts("OK");

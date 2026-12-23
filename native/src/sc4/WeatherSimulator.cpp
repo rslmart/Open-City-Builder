@@ -511,13 +511,40 @@ void cSC4WeatherSimulator::UpdateMoisture(const WeatherRect& rect) {
 // weekly / monthly steps
 // ---------------------------------------------------------------------------------------------------
 
+namespace {
+inline int TemperatureValue(float airKelvin, float altitudeDrop, float windChill) {
+    float value = ((airKelvin - altitudeDrop) - windChill) + -273.0f;
+    float clamped = -15.0f;
+    if (value >= -15.0f) clamped = value;
+    if (clamped > 45.0f) clamped = 45.0f;
+    return RoundToInt((clamped + 15.0f) * 4.25f);
+}
+}  // namespace
+
 // @ 0x1000e4dd2. Walks cellsPerUpdate cells of the shuffled rectangle (when the walk runs out it is
 // rewound and 0x6716a4e6 is posted), recomputing each temperature, then rebuilds the moisture grid over
 // the whole city. Returns true when a rewind happened (DoCompleteSimulation loops until it does).
 // The original inlines the iterator advance at 0x1000e4e23..0x1000e4ed5 (list mode packs x in the low
 // byte, z in the high half of each ushort); the port drives the recovered RandomIterator::Next, which
 // follows the same modular arithmetic (index, stride and the (current % width, current / width) cell).
+// native: a big city's walk jumps over the whole map, and every cell read its terrain vertex, its sea flag and up to three
+// columns of the map from cold memory. A cell's value depends on none of the map, so all values are worked out first, row
+// by row, and the walk averages them into one flat copy of the map in the same order. The copy has a margin of the write
+// radius on each side, which takes the writes that fall outside the city.
 bool cSC4WeatherSimulator::DoWeeklySimulation(int /*week*/) {
+    const std::size_t cellsX = temperatureMap_.size();
+    const std::size_t cellsZ = cellsX != 0 ? temperatureMap_[0].size() : 0;
+    const int radius = std::max(temperatureWriteRadius_, 0);
+    const std::size_t side = 2 * static_cast<std::size_t>(radius);
+    const std::size_t pitch = cellsZ + side;
+    std::vector<std::uint8_t> values, sheet;
+    const bool flat = radius <= 16 && CalculateTemperatureValues(values);
+    if (flat) {
+        sheet.resize((cellsX + side) * pitch);
+        for (std::size_t x = 0; x < cellsX; ++x)
+            std::memcpy(&sheet[(x + side / 2) * pitch + side / 2], temperatureMap_[x].data(), cellsZ);
+    }
+
     bool wrapped = false;
     int remaining = cellsPerUpdate_;
     while (remaining != 0) {
@@ -530,12 +557,61 @@ bool cSC4WeatherSimulator::DoWeeklySimulation(int /*week*/) {
             wrapped = true;
             if (!cellWalk_.Next(cellX, cellZ)) break;
         }
-        SimulateCellTemperature(cellX, cellZ);
         --remaining;
+        if (!flat) {
+            SimulateCellTemperature(cellX, cellZ);
+            continue;
+        }
+        const std::size_t x = static_cast<std::size_t>(cellX), z = static_cast<std::size_t>(cellZ);
+        const int value = values[z * cellsX + x];
+        std::uint8_t* row = &sheet[x * pitch + z];   // the first cell of the square the value is written to
+        const auto average = [value](std::uint8_t& cell) { cell = static_cast<std::uint8_t>((cell + value) / 2); };
+        if (side == 0) {
+            *row = static_cast<std::uint8_t>(value);
+        } else if (side == 2) {   // the game's radius
+            average(row[0]);
+            average(row[1]);
+            average(row[pitch]);
+            average(row[pitch + 1]);
+        } else {
+            for (std::size_t i = 0; i < side; ++i, row += pitch)
+                for (std::size_t j = 0; j < side; ++j) average(row[j]);
+        }
+    }
+
+    if (flat) {
+        for (std::size_t x = 0; x < cellsX; ++x)
+            std::memcpy(temperatureMap_[x].data(), &sheet[(x + side / 2) * pitch + side / 2], cellsZ);
     }
     WeatherRect whole{0, 0, cellCountX_, cellCountZ_};
     SimulateMoisture(whole);
     return wrapped;
+}
+
+// native: the value SimulateCellTemperature gives each cell of the map, row by row (z). False when the walk could leave the
+// map or the terrain (a damaged save); the caller then goes cell by cell.
+bool cSC4WeatherSimulator::CalculateTemperatureValues(std::vector<std::uint8_t>& values) {
+    const int cellsX = cellCountX_, cellsZ = cellCountZ_;
+    const auto fits = [&](const auto& map) {
+        return map.size() == static_cast<std::size_t>(cellsX) &&
+               std::all_of(map.begin(), map.end(), [&](const auto& column) { return column.size() == static_cast<std::size_t>(cellsZ); });
+    };
+    if (!terrain_ || cellsX <= 0 || cellsZ <= 0 || !fits(temperatureMap_) || !fits(seaModeration_) ||
+        !cellWalk_.StaysWithin(cellsX, cellsZ) || terrain_->CellCountX() < cellsX || terrain_->CellCountZ() < cellsZ)
+        return false;
+    const std::size_t count = static_cast<std::size_t>(cellsX) * static_cast<std::size_t>(cellsZ);
+    values.resize(count);
+    std::vector<float> altitudes(static_cast<std::size_t>(cellsX));
+    const float plain = AirKelvin(false), moderated = AirKelvin(true), windChill = GetWindAtCell(0, 0, nullptr) * windCooling_;
+    std::uint8_t* value = values.data();
+    for (int z = 0; z < cellsZ; ++z) {   // row by row, as the terrain keeps its vertices
+        terrain_->GetAltitudes(0, z, cellsX - 1, z, altitudes.data(), 1, 1);
+        for (std::size_t x = 0; x < altitudes.size(); ++x) {
+            const float air = seaModeration_[x][static_cast<std::size_t>(z)] ? moderated : plain;
+            *value++ = static_cast<std::uint8_t>(TemperatureValue(air, altitudes[x] * altitudeLapse_, windChill));
+        }
+    }
+    return true;
 }
 
 // @ 0x1000e4f16 (monthNumber is the month interval counter, only 1 matters).
@@ -561,6 +637,11 @@ void cSC4WeatherSimulator::DoMonthlySimulation(int monthNumber) {
                              static_cast<std::uint32_t>(season), 0);
 }
 
+float cSC4WeatherSimulator::AirKelvin(bool nearSea) const {
+    const float kelvin = temperature_ + 273.0f;
+    return nearSea ? kelvin + (maxTemperature_ - temperature_) * coastWarming_ : kelvin;
+}
+
 // @ 0x1000e4ffa. Re-derives one cell's temperature: the ambient temperature (moderated towards the
 // maximum near water), minus the altitude lapse and the wind chill, clamped to -15..45 C and quantised
 // to a byte with 4.25 steps per degree.
@@ -572,13 +653,7 @@ void cSC4WeatherSimulator::SimulateCellTemperature(int cellX, int cellZ) {
                            seaModeration_[static_cast<std::size_t>(cellX)][static_cast<std::size_t>(cellZ)];
     const float altitude = terrain->AltitudeAtVertex(cellX, cellZ);
     const float wind = GetWindAtCell(cellX, cellZ, nullptr);
-    float kelvin = temperature_ + 273.0f;
-    if (moderated) kelvin = kelvin + (maxTemperature_ - temperature_) * coastWarming_;
-    float value = ((kelvin - altitude * altitudeLapse_) - wind * windCooling_) + -273.0f;
-    float clamped = -15.0f;
-    if (value >= -15.0f) clamped = value;
-    if (clamped > 45.0f) clamped = 45.0f;
-    WriteTemperatureValue(cellX, cellZ, RoundToInt((clamped + 15.0f) * 4.25f));
+    WriteTemperatureValue(cellX, cellZ, TemperatureValue(AirKelvin(moderated), altitude * altitudeLapse_, wind * windCooling_));
 }
 
 // @ 0x1000e6e82. Without a write radius the value replaces the cell; otherwise every cell of the

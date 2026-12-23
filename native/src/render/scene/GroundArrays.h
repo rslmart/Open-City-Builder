@@ -2,8 +2,8 @@
 // shade. There is one body for both owners: the city itself (app/NativeShadowOverlay.cpp, app/NativeDecalOverlay.cpp, with the city
 // lock) and, with the built-in mod "simthread", the drawing's own copies (GroundDrawing.h, without it).
 //
-// A source has: Slots(layer), Overlay(layer, slot) (null: a free slot), TextureId(overlay), Height(x, z), and for the shadows
-// Falloff(worldXZ). Its overlays have cOverlay's members (sc4/OverlayManager.h).
+// A source has: Slots(layer), Overlay(layer, slot) (null: a free slot), TextureId(overlay), Height(x, z), Flipped(x, z) (the terrain
+// splits this cell over its other diagonal), and for the shadows Falloff(worldXZ). Its overlays have cOverlay's members (sc4/OverlayManager.h).
 #pragma once
 
 #include <algorithm>
@@ -28,6 +28,15 @@ constexpr std::uint64_t kEnabled = 0x01, kTransformed = 0x02, kShadow = 0x08, kD
 
 // V3F_C4UB_2T2F
 struct GroundVertex { float x, y, z; std::uint8_t rgba[4]; float u, v, u1, v1; };
+
+// A land cell's triangles, from the corners (x, z), (x + 1, z), (x, z + 1), (x + 1, z + 1): the terrain's own. The original draws decals
+// and shadows with the terrain's index table (DrawRect 0x10072b342 -> 0x100749f40, sAllTriangleIndices), which SetTriangleIndicesForCell
+// (0x10074f376) splits from a to d, or from b to c when the cell's triangulation is flipped (flags 0x3000). Over the other diagonal one
+// half of an uneven cell is under the ground and the other above it.
+inline void AddLandCell(std::vector<GroundVertex>& out, const GroundVertex& a, const GroundVertex& b, const GroundVertex& c, const GroundVertex& d, bool flipped) {
+    if (flipped) out.insert(out.end(), {a, b, c, b, d, c});
+    else out.insert(out.end(), {a, b, d, a, d, c});
+}
 
 // The terrain view's row tables: the columns in view of each cell row. Rows outside rowBegin..rowEnd are never read.
 struct ViewRows {
@@ -128,7 +137,7 @@ void BuildShadows(const ShadowView& in, Source& source, ShadowArrays& out) {
             for (int z = z0; z < z1; ++z)
                 for (int x = std::max(x0, in.rows.known ? static_cast<int>(in.rows.colStart[z]) : 0); x < std::min(x1, in.rows.known ? static_cast<int>(in.rows.colEnd[z]) : in.maxX); ++x) {
                     const GroundVertex a = vertex(x, z), b = vertex(x + 1, z), c = vertex(x, z + 1), d = vertex(x + 1, z + 1);
-                    triangles.insert(triangles.end(), {a, b, c, b, d, c});
+                    AddLandCell(triangles, a, b, c, d, water || source.Flipped(x, z));
                 }
         }
     }
@@ -236,7 +245,7 @@ void BuildDecals(const DecalView& in, Source& source, std::vector<GroundVertex>&
             };
             const auto addCell = [&](int x, int z) {
                 const GroundVertex a = vertex(x, z), b = vertex(x + 1, z), c = vertex(x, z + 1), d = vertex(x + 1, z + 1);
-                triangles.insert(triangles.end(), {a, b, c, b, d, c});
+                AddLandCell(triangles, a, b, c, d, water || source.Flipped(x, z));   // (the water's surface is level: either diagonal)
             };
             const std::size_t first = triangles.size();
             for (int z = zBegin; z < zEnd; ++z) {

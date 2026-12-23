@@ -236,14 +236,20 @@ bool cSC4NetworkOccupantWithPreBuiltModel::Read(cIGZIStream& stream) {
 
 // --------------------------------------------------------------------------------------------- drawing
 
-void cSC4NetworkOccupantWithPreBuiltModel::Draw(SC4DrawContext* context, bool highlight) {
-    // 0x1001ba316: the low byte of the render properties shadow-mode word keys the shadow refresh.
+// 0x1001ba316, the first half: the low byte of the render properties shadow-mode word keys the shadow refresh. In the port the
+// piece's tile is drawn by a model of its own, so the model maker calls this after the word has changed.
+void cSC4NetworkOccupantWithPreBuiltModel::RefreshShadow() {
     if (!g_host) return;
     const std::int32_t mode = g_host->ShadowViewMode();
     if (static_cast<std::uint8_t>(mode) != lastShadowView_) {
         UpdateShadow(true);
         lastShadowView_ = static_cast<std::uint8_t>(mode);
     }
+}
+
+void cSC4NetworkOccupantWithPreBuiltModel::Draw(SC4DrawContext* context, bool highlight) {   // 0x1001ba316
+    if (!g_host) return;
+    RefreshShadow();
     g_host->DrawOccupant(*this, context, highlight);        // cSC4NetworkOccupant::Draw @ 0x10019e09a
 }
 

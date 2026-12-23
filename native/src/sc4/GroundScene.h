@@ -69,7 +69,7 @@ public:
             SendTiles(crests_, scene::GroundResource::Kind::Crests, 0, vertsZ - 1, [&](int x, int z) { return lighting->CrestAbove(x, z); });
             crestsAt_ = lighting->ShadowRevision();
         }
-        SendPickTiles(everything);
+        SendSplitsAndWater(everything);
         for (int index = 0; index < scene::kGroundLayers; ++index) {
             Layer& layer = layers_[index];
             if (!layer.manager) continue;
@@ -165,9 +165,9 @@ private:
             layer.labels.clear();
         }
     }
-    // What only the picks need: the cells' diagonals and the water. The water is written in many places, so it has no revision: one row
-    // of tiles a picture is compared, and a change is seen some pictures late.
-    void SendPickTiles(bool everything) {
+    // The cells' diagonals, and what only the picks need: the water. That is written in many places, so it has no revision: one row of
+    // tiles a picture is compared, and a change is seen some pictures late.
+    void SendSplitsAndWater(bool everything) {
         const std::vector<cSTETerrain::Vertex>& vertices = terrain_.Vertices();
         const std::vector<float>& depths = terrain_.WaterDepth();
         const auto index = [&](int x, int z) { return static_cast<std::size_t>(z) * static_cast<std::size_t>(vertsX_) + static_cast<std::size_t>(x); };
@@ -270,7 +270,7 @@ private:
 
     // Why arrays of overlays with this flag no longer show the city, or null.
     const char* Moved(std::uint64_t flag, const std::vector<const scene::OverlayResource*>& used) {
-        if (terrain_.AltitudeRevision() != heightsAt_) return "terrain";
+        if (terrain_.AltitudeRevision() != heightsAt_ || terrain_.SplitRevision() != splitsAt_) return "terrain";
         for (int index = 0; index < scene::kGroundLayers; ++index) {
             const Layer& layer = layers_[index];
             if (layer.changes.all) return "overlays";

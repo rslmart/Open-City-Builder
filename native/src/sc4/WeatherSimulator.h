@@ -302,6 +302,8 @@ public:
 
 private:
     void SetGridSize(int cellsX, int cellsZ);
+    bool CalculateTemperatureValues(std::vector<std::uint8_t>& values);   // [z * cellCountX_ + x]
+    float AirKelvin(bool nearSea) const;
     static int Clamp255(int value) { return value < 0 ? 0 : (value > 255 ? 255 : value); }
 
     std::vector<std::vector<std::uint8_t>> CreateByteGrid(int cellsX, int cellsZ, std::uint8_t value) const;

@@ -235,6 +235,7 @@ public:
     void AddSupportModel(std::uint32_t modelId, float rotation, const cS3DVector3& offset);   // 0x1001bb004
     void RecomputeShearTransform();                                          // 0x1001ba162
     void UpdateShadow(bool force);                                           // 0x1001ba37a
+    void RefreshShadow() override;   // makes the shadow anew when the shadow quality is another than at the last call
 
     // IPathNetworkOccupant (the original passes `this` to the path info)
     using cSC4Occupant::GetBoundingCityCells;
