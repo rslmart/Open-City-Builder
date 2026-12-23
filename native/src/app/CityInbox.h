@@ -50,6 +50,8 @@ inline CityInbox g_cityInbox;
 inline bool PaintsWithoutCity() {
     return platform::Painting() && platform::CitySimThreadMode() == platform::SimThreadMode::Normal && platform::CityWorkerExists();
 }
+// ... and has no turn: the view stays where it is, what was drawn last is drawn again.
+inline bool PaintsWithoutTurn() { return PaintsWithoutCity() && !platform::OwnsCityLock(); }
 inline void AskCity(std::function<void()> call) { g_cityInbox.Ask(PaintsWithoutCity(), std::move(call)); }
 
 }  // namespace native

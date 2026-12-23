@@ -1,8 +1,10 @@
 #include <functional>
+#include <thread>
 #include <cstdio>
 #include <vector>
 
 #include "gz/cGZMessageServer2.h"
+#include "platform/MainThread.h"
 #include "rz/cRZMessage2Standard.h"
 
 static int failures = 0;
@@ -129,6 +131,32 @@ int main() {
     everything.got.clear();
     CHECK(server->MessageSendTo(ten, [&](cIGZMessageTarget2* target) { return target == &late; }));
     CHECK(late.got.size() == 1 && everything.got.empty());
+
+    // port: what another thread sends reaches the windows when the main thread asks, once, and takes no reference to them; the others at once
+    {
+        platform::MarkMainThread();
+        static Target window;
+        CHECK(server->AddNotification(&window, 10));
+        server->HoldForWindows([](cIGZMessageTarget2* target) { return target == &window; });
+        const int refs = window.refs;
+        int refsMeanwhile = 0;
+        window.got.clear();
+        late.got.clear();
+        late.onMessage = [&] { refsMeanwhile = window.refs; };
+        std::thread([&] { server->MessageSend(ten); server->MessageSend(ten); server->MessageSend(eleven); }).join();
+        CHECK(late.got.size() == 2 && window.got.empty() && refsMeanwhile == refs);
+        server->SendHeld();
+        CHECK(window.got.size() == 2 && late.got.size() == 2 && window.refs == refs);
+        server->MessageSend(ten);   // the main thread's own: everybody at once
+        CHECK(window.got.size() == 3);
+        std::thread([&] { server->MessageSend(ten); }).join();
+        server->DropHeld();
+        server->SendHeld();
+        CHECK(window.got.size() == 3);
+        server->HoldForWindows(nullptr);
+        late.onMessage = nullptr;
+        CHECK(server->RemoveNotification(&window, 10));
+    }
 
     // removing the last listener of a type forgets the type; message creation
     CHECK(server->RemoveNotification(&b, 10) && server->RemoveNotification(&everything, 0));

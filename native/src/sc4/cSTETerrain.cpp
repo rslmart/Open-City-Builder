@@ -4157,6 +4157,13 @@ bool cSTETerrain::CreateFromGrayScaleImage(const cRZString& path) {
     return CreateFromGrayScaleImage(image);
 }
 
+// The height of a new city's flat ground.
+static float NewCityHeight() {
+    float base = 0.0f;
+    return TerrainHost()->NewCityBaseAltitude(base) ? base * cSTETerrain::Statics().imageImportScaleFactor   // i386 0x004e9690
+                                                    : cSTETerrain::Statics().defaultTerrainHeight;
+}
+
 bool cSTETerrain::Create() {
     // 0x100735cfc: the first-boot terrain. The new-city specification either carries an obliterated
     // segment (loaded as-is), a height image (imported), a name (loaded from file) or nothing (a flat city
@@ -4174,7 +4181,7 @@ bool cSTETerrain::Create() {
         }
         ResetWaterToSeaLevel(gridRect_);
     } else if (const auto parts = host->NewCityCombinedTerrainSegments(); !parts.empty() && LoadCombined(parts)) {
-        // port (phase 14): a 512x512 tile's first city: the four large tiles' terrain as it was, no erosion (as an obliterated
+        // port (phase 14): a combined tile's first city: the four tiles' terrain as it was, no erosion (as an obliterated
         // city's template)
         EnsureMinAllowedHeight();
         ResetWaterToSeaLevel(gridRect_);
@@ -4185,9 +4192,7 @@ bool cSTETerrain::Create() {
         bool fromImage = false;
         if (name.Strlen() == 0) {
             if (!image) {
-                float height = Statics().defaultTerrainHeight;
-                float base = 0.0f;
-                if (host->NewCityBaseAltitude(base)) height = base * Statics().imageImportScaleFactor;   // i386 0x004e9690
+                const float height = NewCityHeight();
                 for (Vertex& vertex : vertices_) vertex.altitude = height;
                 AltitudesChanged();
                 minHeight_ = height;                          // +0x90 / +0x94
@@ -4681,28 +4686,34 @@ void cSTETerrain::SaveObliterated(cIGZPersistDBSegment* segment) {
 
 void cSTETerrain::LoadObliterated(cIGZPersistDBSegment* segment) { Load(segment); }
 
+bool cSTETerrain::ReadPart(cIGZPersistDBSegment* part, std::uint32_t cellsX, std::uint32_t cellsZ, std::vector<float>& altitudes, std::int32_t& type) {
+    {
+        AutoLoad in(part, kTypeMisc, kGroupTerrain, kInstanceMisc);
+        std::uint32_t partX = 0, partZ = 0;
+        if (!in.IsOpen() || !in.Stream().GetFieldUint32(partX) || !in.Stream().GetFieldUint32(partZ) || !in.Stream().GetFieldSint32(type)) return false;
+        if (in.Version() < 2 && type > 0) type = 0;
+        if (partX != cellsX + 1 || partZ != cellsZ + 1) return false;
+    }
+    AutoLoad in(part, kTypeAltitudes, kGroupTerrain, kInstanceAltitudes);
+    if (!in.IsOpen() || in.Version() != 2) return false;
+    altitudes.resize(std::size_t(cellsX + 1) * (cellsZ + 1));
+    return std::all_of(altitudes.begin(), altitudes.end(), [&](float& altitude) { return in.Stream().GetFieldFloat32(altitude); });
+}
+
 bool cSTETerrain::LoadCombined(const std::vector<cIGZPersistDBSegment*>& parts) {
     if (parts.size() != 4 || vertsX_ < 3 || vertsZ_ < 3 || (vertsX_ - 1) % 2 != 0 || (vertsZ_ - 1) % 2 != 0) return false;
     const std::uint32_t halfX = (vertsX_ - 1) / 2, halfZ = (vertsZ_ - 1) / 2;
-    std::vector<float> altitudes(totalVerts_, 0.0f);
+    std::vector<float> altitudes(totalVerts_, 0.0f), part;
     std::int32_t type = 0;
+    bool typed = false;   // the first save's terrain type
     for (std::size_t p = 0; p < parts.size(); ++p) {
-        std::uint32_t partX = 0, partZ = 0;
-        {
-            AutoLoad in(parts[p], kTypeMisc, kGroupTerrain, kInstanceMisc);
-            if (!in.IsOpen()) return false;
-            in.Stream().GetFieldUint32(partX);
-            in.Stream().GetFieldUint32(partZ);
-            std::int32_t partType = 0;
-            in.Stream().GetFieldSint32(partType);
-            if (p == 0) type = in.Version() < 2 && partType > 0 ? 0 : partType;
-        }
-        if (partX != halfX + 1 || partZ != halfZ + 1) return false;
-        AutoLoad in(parts[p], kTypeAltitudes, kGroupTerrain, kInstanceAltitudes);
-        if (!in.IsOpen() || in.Version() != 2) return false;
+        std::int32_t partType = 0;
+        if (!parts[p]) part.assign(std::size_t(halfX + 1) * (halfZ + 1), NewCityHeight());
+        else if (!ReadPart(parts[p], halfX, halfZ, part, partType)) return false;
+        else if (!typed) type = partType, typed = true;
         const std::uint32_t left = (p & 1) ? halfX : 0, top = (p & 2) ? halfZ : 0;
-        for (std::uint32_t z = 0; z < partZ; ++z)
-            for (std::uint32_t x = 0; x < partX; ++x) in.Stream().GetFieldFloat32(altitudes[(top + z) * vertsX_ + left + x]);
+        for (std::uint32_t z = 0; z <= halfZ; ++z)
+            std::copy_n(part.begin() + std::ptrdiff_t(z) * (halfX + 1), halfX + 1, altitudes.begin() + std::ptrdiff_t(top + z) * vertsX_ + left);
     }
     if (vertices_.size() != totalVerts_) vertices_.assign(totalVerts_, Vertex{});
     for (std::uint32_t i = 0; i < totalVerts_; ++i) vertices_[i].altitude = altitudes[i];

@@ -266,11 +266,7 @@ bool cSC4View3DWin::Shutdown() {
         modelMaker_->Release();
         modelMaker_ = nullptr;
     }
-    if (simulationClock_) {
-        if (host_) host_->ShutdownSimulationClock(simulationClock_);
-        simulationClock_->Release();
-        simulationClock_ = nullptr;
-    }
+    if (host_) host_->StopAnimationTicks();
     if (renderer_) { renderer_->Shutdown(); renderer_->Release(); renderer_ = nullptr; }
     if (filterInfo_) { filterInfo_->Release(); filterInfo_ = nullptr; }
     if (cameraControl_) { cameraControl_->Shutdown(); cameraControl_->Release(); cameraControl_ = nullptr; }
@@ -3547,6 +3543,10 @@ void cSC4View3DWin::RetractGlobalEffectTrigger(std::uint32_t effectId) {    // 0
 // ==================================================================================================== the frame
 
 bool cSC4View3DWin::GZPaint() {                                             // 0x100781590
+    if (host_ && host_->PaintsWithoutTurn()) {   // port: the frame timer runs on, so the next turn's paint makes up for the time
+        if (paintEnabled_ && renderer_) renderer_->Draw();
+        return true;
+    }
     if (paintEnabled_) {
         std::uint32_t elapsed = frameTimer_.GetElapsedTimeU32();
         const float threshold = frameTimeThreshold_;
@@ -3923,7 +3923,8 @@ void cSC4View3DWin::DoPreCityInit() {
         host_->SetProgressCaption(progressScreen_, 0, title);
     }
     UpdateProgressMessage();
-    UpdateProgressMessage();   // after the animation tick manager's Init (the host's, not recovered)
+    if (host_) host_->StartAnimationTicks();
+    UpdateProgressMessage();
     // i386 0x0052817d, after the camera control's Init: a view without a filter gets a realistic occupant filter that shows
     // the empty lots' textures, the zots and the signs (flags +0xc / +0xd / +0xe set). The view's filter is never null after
     // this (GetCurrentViewFilterInfo AddRefs it unchecked in the original).
@@ -3961,6 +3962,9 @@ void cSC4View3DWin::DoPreCityInit() {
 // deleted at its end.
 void cSC4View3DWin::DoPostCityInit() {
     UpdateProgressMessage();
+    // 0x10078680d / 0x100786821: behind the application window's other children, and a click on the city no longer raises it.
+    SendToBack();
+    SetFlag(kWinFlag800, false);
     if (moderncamera::On()) {   // port: the mod "moderncamera" starts every city from the view the city opens with
         moderncamera::Reset();
         modernCameraTilt_ = 0.0f;

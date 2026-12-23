@@ -286,9 +286,10 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "256 cells keep the shipped format. With this off, 512 cities stay in the region but do not open.",
          kCity, {}, {}, nullptr, true},
         {"giantcities", "1024x1024 Cities",
-         "With 512x512 Cities on, opens cities of 1024 by 1024 cells, sixteen times a large city's land: a magenta square "
-         "of 16 by 16 pixels in a region's config.bmp. Experimental: saving such a city is not available yet, so it "
-         "is lost when it is closed, and nothing in the game makes one yet.",
+         "With 512x512 Cities on, lets the region screen combine four undeveloped 512 tiles into one city of 1024 by 1024 "
+         "cells, sixteen times a large city's land, and open and save such cities. Split on the tile gives the four back. "
+         "Experimental: a built-up city of this size needs a lot of memory. With this off, 1024 cities stay in the region "
+         "but do not open.",
          kCity, {}, {}, "hugecities", true},
         {"hugegrowth", "Huge Cities Run at Large-City Pace",
          "With 512x512 Cities on, 512 and 1024 cities develop as fast for their land as a large city does: each day "

@@ -20,6 +20,7 @@ static inline int RenderRefBacktrace(void**, int) { return 0; }
 #include "platform/Unwired.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -328,7 +329,10 @@ bool cSC43DRender::CreateBackingStore() {
     std::uint32_t viewport[4] = {0, 0, 0, 0};
     mpGDriver->GetViewport(viewport);
     const bool ok = mpBackingStoreExtension->Create(viewport[2] - viewport[0], viewport[3] - viewport[1]);
-    if (spInstance) spInstance->backingStoreValid_ = ok;
+    if (spInstance) {
+        spInstance->backingStoreValid_ = ok;
+        spInstance->storeKept_ = false;
+    }
     return ok;
 }
 
@@ -2240,11 +2244,9 @@ bool cSC43DRender::SaveBackingStore(int x, int y, int width, int height) {
     return true;
 }
 
-bool cSC43DRender::RestoreBackingStore() {
+bool cSC43DRender::RestoreShaken(int shakeX, int shakeY) {
     // 0x10076605c: store -> frame. The shaken image is restored from the store with the block shortened by the shake
     // distance and pushed (source 0 / destination |shake|) to the side the shake moved away from.
-    const int shakeX = shakeX_;
-    const int shakeY = shakeY_;
     int width = viewportWidth_;
     int height = viewportHeight_;
     int destinationX = 0;
@@ -2704,12 +2706,13 @@ void cSC43DRender::ForgetMover(std::uint32_t mover) {
 
 // The two view-object lists and the dynamic view between them. With the mod on (movers_) all of it is copied out first, with the
 // city lock held (ExtractMovingView), and then drawn from the copy; in Frame()'s own picture the simulation thread ticks meanwhile.
-void cSC43DRender::DrawMovingView() {
+// Where the frame goes by turns (platform/CityLock.h) that ends the turn: what Draw still does to the city's side is done before.
+bool cSC43DRender::DrawMovingView(bool settlesShake) {
     if (!movers_ || !camera_) {
         DrawViewObjects(0, 3);
         DrawDynamicView();
         DrawViewObjects(1, 5);
-        return;
+        return false;
     }
     const double begin = platform::PerfNowMs();
     std::vector<cSC4ModelSortElement> serial[2];
@@ -2718,19 +2721,55 @@ void cSC43DRender::DrawMovingView() {
     movingStats.extractMs = extracted - begin;
     movingStats.models = movingStats.recorded = 0;
     drawContext_->SetViewPass(5);
+    storeKept_ = mbBackingStoreEnabled && backingStoreValid_;
+    keptShakeX_ = shakeX_;
+    keptShakeY_ = shakeY_;
+    const bool endsTurn = freeDraw_ && !SceneCheck() && platform::CityLockData().turns;
+    if (endsTurn && settlesShake) SettleShake();
     inDraw_ = false;   // the simulation thread's model changes are those between two pictures
     {
         platform::CityFreePart part(freeDraw_ && !SceneCheck());
         movingStats.open = part.Open();
         scene::MoverDrawing& drawing = movers_->drawing;
-        drawing.Acquire();
+        // The tape plays from the ground's prepared arrays, not from copies: once publishing is separate (slice 6) the packet must own
+        // them, or a picture drawn again plays arrays that were rebuilt since.
+        [[maybe_unused]] const bool fresh = drawing.Acquire();
+        assert(fresh);   // published just now on this thread, and whole (cMoverScene::Publish)
         drawing.Walk();
         DrawFromPacket();
         movingStats.drawMs = platform::PerfNowMs() - extracted;
     }
-    inDraw_ = true;
     drawContext_->AdoptCamera(recordContext_->Camera());   // it drew with the packet's copies
+    if (endsTurn) return true;
+    inDraw_ = true;
     if (SceneCheck()) CheckMovingView(serial);
+    return false;
+}
+
+// A picture without a turn (built-in mod "simthread"): the static view out of the backing store and the last packet over it. It reads
+// nothing that the simulation thread writes. False: there is no such picture.
+bool cSC43DRender::DrawKept() {
+    if (!storeKept_) return false;
+    const double begin = platform::PerfNowMs();
+    const platform::CityFreePart part(false);   // the thread check's mark
+    scene::MoverPicture& picture = movers_->drawing.link.Current().body;
+    if (!picture.again) return false;
+    movingStats.extractMs = 0;
+    movingStats.models = movingStats.recorded = 0;
+    movingStats.open = true;
+    ++movingStats.kept;
+    picture.tape.Play(*drawContext_, picture.again);
+    RestoreShaken(keptShakeX_, keptShakeY_);
+    movers_->drawing.Walk();
+    DrawFromPacket();
+    drawContext_->AdoptCamera(recordContext_->Camera());
+    drawContext_->SetLighting(false);
+    drawContext_->SetFog(false, nullptr, 3.4028235e38f, 3.4028235e38f);
+    cameraView_ = 2;
+    SetUICameraView();
+    movingStats.drawMs = platform::PerfNowMs() - begin;
+    ApplyViewEffects();
+    return true;
 }
 
 void cSC43DRender::DrawViewObjects(int list, int pass) {
@@ -2752,9 +2791,15 @@ void cSC43DRender::ExtractMovingView(std::vector<cSC4ModelSortElement> (&serial)
     scene::MoverPicture& picture = movers_->Begin(drawContext_->ShowsBoundingBoxes());
     *recordContext_ = *drawContext_;
     recordContext_->RecordOn(&picture.tape);
+    if (freeDraw_ && platform::CityLockData().turns) {   // it may be drawn again
+        recordContext_->RecordStart();
+        if (fogEnabled_) recordContext_->SetFog(true, lightLevels_, fogStart_, fogEnd_);
+        picture.again = {0, picture.tape.End()};
+        recordContext_->RecordOn(&picture.tape);   // the picture itself starts here, with a camera of its own
+    }
     SC4DrawContext* const own = std::exchange(drawContext_, recordContext_.get());
     DrawViewObjects(0, 3);
-    picture.before = {0, picture.tape.End()};
+    picture.before = {picture.again.end, picture.tape.End()};
     if (SceneCheck()) {   // before a sprite's refresh changes its sort value
         CollectDynamicView();
         serial[0] = modelSortFront_;
@@ -2845,6 +2890,9 @@ void cSC43DRender::ExtractMovingView(std::vector<cSC4ModelSortElement> (&serial)
     recordContext_->RecordOn(nullptr);
     movingStats.tapeBytes = picture.tape.Bytes();
     movers_->Publish();
+    movingStats.count = movers_->Count();
+    movingStats.resets = movers_->drawing.link.Resets();
+    movingStats.skipped = movers_->drawing.link.Skipped();
 }
 
 // Writes down the models' render passes from `pass` on, as long as a model wants another one; returns the pass after the last.
@@ -3221,12 +3269,12 @@ void cSC43DRender::DoTranslatedViewUpdate(int dx, int dy) {
     }
     Set3DCameraView();
     IRender3DSettings& settings = RendererSettings();
-    if (settings.DrawDynamicViewEnabled()) DrawMovingView();
+    const bool turnOver = settings.DrawDynamicViewEnabled() && DrawMovingView();
     drawContext_->SetLighting(false);
     drawContext_->SetFog(false, nullptr, 3.4028235e38f, 3.4028235e38f);
     SetUICameraView();
     drawContext_->SetViewUpdateReason(kViewUpdateNone);
-    inDraw_ = false;
+    if (!turnOver) inDraw_ = false;
 }
 
 void cSC43DRender::DoViewCleanup() {
@@ -3288,6 +3336,12 @@ void cSC43DRender::ProcessDirtyRectangleQueue() {
 void cSC43DRender::Draw() {
     // 0x1007659f6: one frame. A pending translated update is tried first; the static view is restored from (or saved
     // into) the backing store, the dynamic view and the two view-object lists follow, then the UI camera is restored.
+    // Port (built-in mod "simthread"): without the city the last picture is drawn again; where there is none this one waits.
+    if (movers_ && !platform::OwnsCityLock()) {
+        if (DrawKept()) return;
+        platform::CityNeed(platform::CityNeedReason::Store);
+    }
+    storeKept_ = false;   // until this picture is one
     IRender3DSettings& settings = RendererSettings();
     // Port (built-in mod "moderncamera"): once the mod has tilted the view (never while it is off), a camera pitch other than
     // the grid's is taken up here, before the frame's translated update and its queries of the grid. So is the mod turned off
@@ -3418,10 +3472,18 @@ void cSC43DRender::Draw() {
         captureDirtyRectangles_ = false;
         Set3DCameraView();
     }
-    if (settings.DrawDynamicViewEnabled()) DrawMovingView();
+    const bool turnOver = settings.DrawDynamicViewEnabled() && DrawMovingView(true);
     drawContext_->SetLighting(false);
     drawContext_->SetFog(false, nullptr, 3.4028235e38f, 3.4028235e38f);
     SetUICameraView();
+    if (!turnOver) SettleShake();
+    drawContext_->SetViewUpdateReason(kViewUpdateNone);
+    if (!turnOver) inDraw_ = false;
+    ApplyViewEffects();
+}
+
+void cSC43DRender::SettleShake() {
+    IRender3DSettings& settings = RendererSettings();
     int offsetY = 0;
     float offsetX = 0.0f;
     if (!settings.ScreenShakeEnabled()) {
@@ -3437,9 +3499,6 @@ void cSC43DRender::Draw() {
         cameraControl_->SetCameraPositionTweakAdd(offsetX + subpixelImageBiasX_,
                                                   static_cast<float>(shakeY_) + subpixelImageBiasY_);
     }
-    drawContext_->SetViewUpdateReason(kViewUpdateNone);
-    inDraw_ = false;
-    ApplyViewEffects();
 }
 
 // Port (phase 21): the built-in visual effects over the finished city view, before the windows over it are drawn. The picture the

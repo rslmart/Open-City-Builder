@@ -937,6 +937,8 @@ bool cSC4RegionalCity::Read(cIGZIStream& stream) {
     stream.GetSint32(z_);
     stream.GetSint32(sizeX_);
     stream.GetSint32(sizeZ_);
+    // port: a tile no config.bmp can hold (a damaged or made-up file) is no city; the region loops over its squares
+    if (sizeX_ != sizeZ_ || sizeX_ < 1 || sizeX_ > 16 || (sizeX_ & (sizeX_ - 1)) != 0) return false;
     stream.GetSint32(population_);
     stream.GetSint32(commercialJobs_);
     stream.GetSint32(industrialJobs_);

@@ -2,6 +2,7 @@
 #include "rz/LanguageManager.h"
 #include "gz/RZServices.h"
 #include "app/NativeHeightField.h"
+#include "app/NativeHugeTiles.h"
 #include "app/NativeMods.h"
 #include "app/NativeSnapshot.h"
 #include "app/NativeRegionScreen.h"
@@ -386,6 +387,11 @@ public:
         return random.RandomUint32Uniform(range);
     }
     void SetTutorialActive(int guid, bool active) override { native::SetTutorialActive(guid, active); }
+    void SettleCombinedTiles(const cRZString& directory, cISC4Region& region) override {
+        std::vector<cISC4Region::cLocation> locations;
+        region.GetCityLocations(locations);
+        native::SettleHugeTiles(directory.ToChar(), locations);
+    }
     void GetCityPosition(const cISC4RegionalCity* city, int& x, int& z) override { Concrete(city)->GetPosition(x, z); }
     void GetCitySize(const cISC4RegionalCity* city, int& w, int& h) override { Concrete(city)->GetCitySize(w, h); }
     void SetCityPosition(cISC4RegionalCity* city, int x, int z, bool fromImport) override { Concrete(city)->SetPosition(x, z, fromImport); }

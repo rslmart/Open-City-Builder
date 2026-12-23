@@ -42,7 +42,7 @@ inline void ReportGroundScene() {
 // SC4_SCENECHECK=1 also makes each pick on the copy a second time on the live terrain.
 template <class Live>
 void CheckPick(bool hit, const float* at, Live&& live) {
-    if (!GroundSceneCheck()) return;
+    if (!GroundSceneCheck() || !platform::OwnsCityLock()) return;
     float other[3] = {};
     if (live(other) == hit && (!hit || std::memcmp(other, at, sizeof other) == 0)) return;
     if (++g_groundScene->pickCount.differences <= 20)

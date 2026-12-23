@@ -13,10 +13,10 @@
 
 #include "gz/GimexFactory.h"
 
-// The image library's module numbers (GIMEX_set): the native library's are these three. They differ per build: the
+// The image library's module numbers (GIMEX_set): the native library's are these five (TGA and GIF read only). They differ per build: the
 // Windows library's table (0x00b16160) is 1 FSH, 2 JPG, 3 IJL JPG, 4 PNG, 5 BMP, 6 TGA, 7 GIF, 8 JP2, and its
 // "find the module" formats are 0x32 / 0x33 / 0x34 where this build (like the Mac one) has 0x30 / 0x31 / 0x32.
-constexpr int kGimexModulePng = 1, kGimexModuleBmp = 2, kGimexModuleJpg = 3;
+constexpr int kGimexModulePng = 1, kGimexModuleBmp = 2, kGimexModuleJpg = 3, kGimexModuleTga = 4, kGimexModuleGif = 5;
 
 class IGimexLibrary {
 public:

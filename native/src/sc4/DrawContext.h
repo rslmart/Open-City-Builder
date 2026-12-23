@@ -272,6 +272,8 @@ public:
     using Tape = scene::DrawTape<SC4DrawContext>;
     void RecordOn(Tape* tape);
     void AdoptCamera(s3d::cS3DCamera* camera) { camera_ = camera; }   // the pointer only
+    // Written down: the default render state, the camera and the light as they are now, whatever the context that plays it has.
+    void RecordStart();
     // This vertex memory stays as it is until the picture is drawn: it is not copied.
     void LendVertices(const void* begin, std::size_t bytes);
 

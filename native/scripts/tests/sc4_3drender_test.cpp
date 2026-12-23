@@ -2380,7 +2380,46 @@ int main() {
                 render->Draw();   // the models that are still there join again
                 CHECK(render->Movers()->Count() == 100 && movers.out > 0);
             }
-            if (mode == kThreaded) platform::CityShutdownRelease();
+            if (mode == kThreaded) {
+                // turns: a picture without one is the last one again, whatever the simulation changed since
+                {
+                    const platform::CityLoop loop;
+                    const auto frame = [&](bool wants) {
+                        const platform::NestScope nest;
+                        const bool turn = platform::CityBeginFrame(true, wants);
+                        render->SetFreeDraw(true);
+                        log.log.clear();
+                        render->Draw();
+                        render->SetFreeDraw(false);
+                        CHECK(!platform::OwnsCityLock());   // the draw ended the turn
+                        platform::CityEndFrame();
+                        return turn;
+                    };
+                    const auto shown = [&] {   // the calls behind the setting up, which another state may make shorter
+                        const std::size_t at = log.log.find("texture 901");
+                        return at == std::string::npos ? std::string() : log.log.substr(at);
+                    };
+                    render->SetBackingStoreEnabled(true);
+                    render->StartScreenShake(20.0f, 1000.0f);
+                    CHECK(frame(true));
+                    const std::string picture = shown();
+                    tick.work = [&] {
+                        for (std::size_t i = 0; i < 40; ++i) render->RemoveModel(&models[i]);
+                    };
+                    CHECK(!frame(false) && !picture.empty() && shown() == picture);
+                    tick.done = false;
+                    platform::citylock::Wake(platform::CityLockData());
+                    for (int i = 0; i < 5000 && !tick.done; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    CHECK(tick.done && !frame(false) && shown() == picture && render->movingStats.kept == 2);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                    CHECK(frame(true) && shown() != picture && platform::CityLockData().waits == 0);
+                    // without a kept static view the picture waits for the city, and is counted
+                    cSC43DRender::CreateBackingStore();
+                    CHECK(!frame(false) && platform::CityLockData().waits == 1 &&
+                          platform::CityLockData().needs[static_cast<int>(platform::CityNeedReason::Store)] == 1);
+                }
+                platform::CityShutdownRelease();
+            }
             render->RemoveViewObject(&under);
             render->RemoveViewObject(&over);
             CHECK(render->Shutdown());

@@ -150,6 +150,7 @@ __declspec(dllexport) unsigned long AmdPowerXpressRequestHighPerformance = 1;
 #include "app/NativeRegionScreen.h"
 #include "app/NativeFlora.h"
 #include "app/NativeUi.h"
+#include "app/NativeViewHostParts.h"
 #include "app/NativeWinMgr.h"
 #include "app/NativeWinSC4App.h"
 #include "gz/BufferFontRenderer.h"
@@ -253,9 +254,17 @@ void Present();
 float GameToWindowX(float x);   // a game point in window points (where FramePlacement puts the frame)
 float GameToWindowY(float y);
 double FrameCapLeftMs();   // the simulation thread's frame cap: what is left of this frame's interval
+void AskTurnAhead();
+void PaceFrame();
+bool FreeOfCity() { return platform::CityLockData().turns && !platform::OwnsCityLock(); }   // between two frames that go by turns
 void Nap() {
     if (gScriptPresent) { Present(); return; }
     if (platform::FixedStep()) return;   // a counted clock: nothing waits on the machine's
+    if (FreeOfCity()) {
+        AskTurnAhead();
+        PaceFrame();
+        return;
+    }
     // Release window R2 (simulation thread, platform/CityLock.h): the nap runs with the city lock released, as long as the frame
     // cap's interval has left (at least the 4 ms). Without the thread, or nested (a modal dialog's pump), the plain nap.
     platform::CityReleaseWindow window;
@@ -630,9 +639,8 @@ public:
 } gBufferHost;
 
 // nSC4UI's services: the script window builder and the window manager (the default host reaches for engine globals the app lacks)
-class UiHost final : public nSC4UI::INSC4UIHost {
+class UiHost final : public native::PopupEnabledHost<nSC4UI::INSC4UIHost> {
 public:
-    bool PopupModalDialogsEnabled() override { return gMgr && gMgr->modalDialogs; }
     bool LoadExemplarString(cIGZString& out, sc4::cISCPropertyHolder* holder, std::uint32_t property, sc4::cSCStringDetokenizer* detokenizer) override {
         return native::LoadExemplarString(out, holder, property, detokenizer);
     }
@@ -1160,6 +1168,7 @@ struct FrameLaps {
         last = now;
     }
     std::uint32_t draws = 0;
+    bool turn = false;   // this frame had the city
     std::string scene;   // PrepareScene's fields
     void End(std::uint32_t total, sc4::cSC4View3DWin* view, bool rightButton) {
         if (!on) return;
@@ -1176,8 +1185,15 @@ struct FrameLaps {
             std::snprintf(lock, sizeof lock, " lockwait=%.2f lockhold=%.1f ticks=%u rel=%.1f lockheld=%.1f lockparts=%u", city.waitMs, city.holdMs, city.ticks,
                           city.releasedMs, city.heldMs, city.heldParts);
         }
-        platform::PerfNote("frame %6.1f ms%s |%s draws %u%s rbutton %d%s%s", interval, interval > 25 ? " SLOW" : "", line.c_str(),
-                           total - draws, state, int(rightButton), lock, scene.c_str());
+        char turns[200] = "";   // the frame goes by turns: whether it had one; so far such frames, turns, tries that failed, waits and why
+        if (const platform::CityLockState& city = platform::CityLockData(); city.loop)
+            std::snprintf(turns, sizeof turns, " byturns=%d turn=%d pictures=%llu turns=%llu refused=%llu waits=%llu store=%llu frame=%llu", int(city.turns), int(turn),
+                          static_cast<unsigned long long>(city.pictures), static_cast<unsigned long long>(city.turnsTaken),
+                          static_cast<unsigned long long>(city.turnsRefused), static_cast<unsigned long long>(city.waits),
+                          static_cast<unsigned long long>(city.needs[static_cast<int>(platform::CityNeedReason::Store)]),
+                          static_cast<unsigned long long>(city.needs[static_cast<int>(platform::CityNeedReason::Frame)]));
+        platform::PerfNote("frame %6.1f ms%s |%s draws %u%s rbutton %d%s%s%s", interval, interval > 25 ? " SLOW" : "", line.c_str(),
+                           total - draws, state, int(rightButton), lock, turns, scene.c_str());
         scene.clear();
         draws = total;
     }
@@ -1213,6 +1229,26 @@ double FrameCapLeftMs() { return gFrameStartMs + FrameCapMs() - NowMs(); }
 void PlanFrameStart() {
     const double now = NowMs(), late = -FrameCapLeftMs();
     gFrameStartMs = late >= 0 && late < FrameCapMs() / 4 ? gFrameStartMs + FrameCapMs() : now;
+}
+
+// Turns (platform/CityLock.h): the frames of a city view come at the display's rate, and the interval above is the turns' instead:
+// one in it, and one in each frame while a click, a key or the wheel waits, the view scrolls or the simulation is held for it. A mouse
+// that only moves does not count: it would take a turn from every frame.
+double gPacedMs = 0, gRefreshMs = 1000.0 / 60.0;   // when the last frame was presented; the display's period
+bool TurnDue(double at) {
+    const sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
+    return gFrameStartMs + FrameCapMs() <= at + 1.0 || platform::CityLockData().asked != 0 ||
+           native::HeldInput().Any([](const SDL_Event& e) { return e.type != SDL_EVENT_MOUSE_MOTION; }) || (view && (view->IsScrolling() || view->IsSimHiddenPaused()));
+}
+// The wait for the display is most of a frame. The turn that the next frame wants is asked for shortly before it starts: the tick that
+// runs ends in time, and the simulation does not stand still for the whole of that wait.
+void AskTurnAhead() {
+    constexpr double kAheadMs = 3.0;
+    const double start = gPacedMs + gRefreshMs;
+    if (!TurnDue(start)) return;
+    const double left = start - kAheadMs - NowMs();
+    if (left > 0) std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(left));
+    platform::CityAskTurn();
 }
 
 // SC4_SCENE_FREE=0 keeps the city lock while a picture is prepared and drawn (built-in mod "simthread").
@@ -1272,22 +1308,19 @@ void PlotFrame() {
     if (!gLaps.on) return;
     static unsigned locked = 0;   // pictures drawn with the lock held
     const sc4::cSC43DRender::MovingStats& stats = render->movingStats;
-    const scene::MoverLink& link = render->Movers()->drawing.link;
     if (!stats.open) ++locked;
     char text[256];
-    std::snprintf(text, sizeof text, " movers=%zu prep=%u live=%u extract=%.2f draw=%.2f tapebytes=%zu streambytes=%zu resets=%llu skipped=%llu locked=%u scenediff=%u",
-                  render->Movers()->Count(), stats.models, stats.recorded, stats.extractMs, stats.drawMs, stats.tapeBytes, link.WaitingBytes(),
-                  static_cast<unsigned long long>(link.Resets()), static_cast<unsigned long long>(link.Skipped()), locked, stats.differences);
+    std::snprintf(text, sizeof text, " movers=%zu prep=%u live=%u extract=%.2f draw=%.2f tapebytes=%zu streambytes=%zu resets=%llu skipped=%llu locked=%u again=%llu scenediff=%u",
+                  stats.count, stats.models, stats.recorded, stats.extractMs, stats.drawMs, stats.tapeBytes, render->Movers()->drawing.link.WaitingBytes(),
+                  static_cast<unsigned long long>(stats.resets), static_cast<unsigned long long>(stats.skipped), locked,
+                  static_cast<unsigned long long>(stats.kept), stats.differences);
     gLaps.scene += text;
 }
 
-void Frame() {
-    platform::NestScope nest;   // nothing inside a frame opens a release window of the city lock
-    if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal) PlanFrameStart();
-    native::g_cityInbox.Run();   // the turn begins: what the last paint asked for
-    platform::FixedStepFrame();
-    if (platform::DetTraceOn()) { static std::uint64_t frame = 0; platform::DetTrace("frame", ++frame); }
-    gLaps.Start();
+void DrainInput();
+
+// A frame's work on the city and on everything that is not the picture alone. In a frame that goes by turns: only when it has one.
+void FrameTurn() {
     {   // the framework tick of the draw system (priority 1500000, ahead of the others): its clock ages the GL buffer caches
         static const std::uint32_t kIds[] = {kGZSID_cGZDrawSystem};
         if (cGZFramework* framework = cGZFramework::FrameWork()) framework->TickServices(kIds, 1);
@@ -1308,7 +1341,7 @@ void Frame() {
     }
     gLaps.Lap("sim");
     // In a city the animation tick manager is ticked here (the region screen ticks it from its GZPaint; the city view's per-frame call is
-    // not recovered). Init is idempotent: the region screen shut it down when the city replaced it.
+    // not recovered). Init is idempotent: the view's DoPreCityInit did it.
     if (gAppWindow && gAppWindow->View3D() && native::StartAnimationTicks()) native::TickAnimation();
     gLaps.Lap("anim");
     native::EndFrameJobs();
@@ -1355,9 +1388,40 @@ void Frame() {
     }
     gMgr->Pump();
     gLaps.Lap("pump");
-    PrepareScene(true);
+    if (!(gAppWindow && gAppWindow->View3D())) platform::CityKeepTurn();
+    PrepareScene(!platform::CityLockData().turns);   // by turns the turn ends in the draw
     if (platform::CityWorkerExists()) gLaps.Lap("scene");
+}
+
+// Whether the city view's frames go by turns (platform/CityLock.h): it can draw without the city, from a whole copy of the ground.
+bool FrameGoesByTurns() {
+    if (!platform::CityLockData().loop || !(gAppWindow && gAppWindow->View3D()) || !SceneFree() || native::GroundSceneCheck()) return false;
+    sc4::cSC43DRender* render = native::CityRenderer();
+    return render && render->Movers() && native::g_groundScene && native::g_groundScene->HasSurface() && !native::GraphicsDrawPaused();
+}
+
+void Frame() {
+    platform::NestScope nest;   // nothing inside a frame opens a release window of the city lock
+    const bool byTurns = FrameGoesByTurns();
+    const bool turn = platform::CityBeginFrame(byTurns, byTurns && TurnDue(NowMs()));
+    gLaps.turn = turn;
+    if (turn) {
+        if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal) {
+            PlanFrameStart();
+            if (gMessages2) gMessages2->SendHeld();   // what the simulation thread's ticks sent to the windows
+        }
+        native::g_cityInbox.Run();   // the turn begins: what the last paint asked for
+    }
+    platform::FixedStepFrame();
+    if (platform::DetTraceOn()) { static std::uint64_t frame = 0; platform::DetTrace("frame", ++frame); }
+    gLaps.Start();
+    if (turn) {
+        if (byTurns) DrainInput();   // else PumpEvents did
+        FrameTurn();
+    }
+    if (!turn) InvalidateTree(gMgr->GetMainWindow());   // the city view's picture and the windows over it, without the city
     if (!native::GraphicsDrawPaused()) PlotFrame();   // cGZGraphicSystem::Draw returns at once while the draw is paused
+    platform::CityEndFrame();   // a turn that the draw did not end
     gLaps.Lap("plot");
     // SC4_FLASHPROBE (kits): the top-left 120x80 of the drawn frame, its mean luminance, with the lit flash alpha of the frame
     // (a lightning flash lasts 0.5 s: a scheduled screenshot misses it when frames are slow, the probe sees every frame)
@@ -1434,7 +1498,8 @@ float GameToWindowY(float y) { const Placement p = FramePlacement(); return p.y 
 void PaceFrame() {
     static const bool off = std::getenv("SC4_NOPACE") != nullptr || platform::FixedStep();   // debug: the loop as the swap alone paces it
     if (off) return;
-    static double last = 0.0, period = 1000.0 / 60.0, asked = -1e9;
+    static double asked = -1e9;
+    double &last = gPacedMs, &period = gRefreshMs;
     double now = NowMs();
     if (now - asked > 1000.0) {   // the window can move to a display with another refresh rate
         asked = now;
@@ -1495,7 +1560,9 @@ void Present() {
     // Release window R1 (simulation thread, platform/CityLock.h): the swap, the refresh pacing and the frame cap run with the city
     // lock released; nothing here reads the city. The cap holds while a city simulates (paused included), not while its view
     // moves (hidden pause) and not on the region screen.
-    sc4::cSC4Simulator* simulator = platform::CitySimThreadMode() == platform::SimThreadMode::Normal ? native::CitySimulatorObject() : nullptr;
+    // Between frames that go by turns the city is not this thread's anyway: no window, no cap.
+    const bool free = FreeOfCity();
+    sc4::cSC4Simulator* simulator = platform::CitySimThreadMode() == platform::SimThreadMode::Normal && !free ? native::CitySimulatorObject() : nullptr;
     const bool capped = simulator && !simulator->IsHiddenPaused();
     platform::CityReleaseWindow window;
     int pw = gW, ph = gH, ww = gW, wh = gH;
@@ -1505,6 +1572,7 @@ void Present() {
     const float density = float(pw) / float(std::max(1, ww));   // window points -> pixels
     gDriver->PresentFrame(int(std::lround(p.x * density)), int(std::lround(p.y * density)), int(std::lround(p.w * density)),
                           int(std::lround(p.h * density)), pw, ph);
+    if (free) AskTurnAhead();
     if (gUsingGL) {
 #ifdef __APPLE__
         WaitForRefresh();
@@ -2037,8 +2105,12 @@ void DrainInput() {
 }
 
 void PumpEvents() {
-    native::g_cityInbox.Run();   // before any input reaches the city
     SDL_Event e;
+    if (FreeOfCity()) {   // handled in the next turn (Frame)
+        while (SDL_PollEvent(&e)) HoldEvent(e);
+        return;
+    }
+    native::g_cityInbox.Run();   // before any input reaches the city
     if (platform::SimThreadActive() && gAppWindow && gAppWindow->View3D()) {
         while (SDL_PollEvent(&e)) HoldEvent(e);
         DrainInput();
@@ -3150,6 +3222,7 @@ int RunScenario(const std::string& path) {
         } else if (command == "wait") {   // run frames until MS milliseconds of real time passed (the game's eases and timers run on time)
             int ms = 0; words >> ms;
             const double end = ScriptNowMs() + ms;
+            const platform::CityLoop loop;   // as the game's own loop
             while (ScriptNowMs() < end) { Frame(); Nap(); }
         } else if (command == "simdays") {   // simdays N [FRAMES]: frames without naps until the simulator is N days further (at most FRAMES frames); the frame count and the machine's time say how the run went
             int days = 0, limit = 0; words >> days >> limit;
@@ -4812,12 +4885,15 @@ int main(int argc, char** argv) {
         LeakCheckAtExit();
         return 0;
     }
-    int n = 0;
-    while (!gQuit) {
-        PumpEvents();
-        Frame();
-        Present();
-        if (frames > 0 && ++n >= frames) break;
+    {
+        const platform::CityLoop loop;
+        int n = 0;
+        while (!gQuit) {
+            PumpEvents();
+            Frame();
+            Present();
+            if (frames > 0 && ++n >= frames) break;
+        }
     }
     ReportUnsupportedDriverCalls();
     platform::CityShutdownRelease();

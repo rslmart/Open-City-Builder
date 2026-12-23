@@ -79,7 +79,7 @@ struct StubRender3D final : IRender3DHost {
         serializable->Release();
         return static_cast<sc4::cSTETerrain*>(serializable);
     }
-    bool HasTerrain() override { return Terrain() != nullptr; }
+    bool HasTerrain() override { return PaintedGround() || Terrain() != nullptr; }
     float TerrainAltitudeAtVertex(int x, int z) override {
         if (const auto painted = PaintedGround())
             return x >= 0 && z >= 0 && x <= painted->CellsX() && z <= painted->CellsZ() ? painted->Altitude(x, z) : 0.0f;
