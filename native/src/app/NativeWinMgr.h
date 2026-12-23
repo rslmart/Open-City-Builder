@@ -8,6 +8,7 @@
 
 #include "gz/WinMgrBase.h"
 #include "gz/cGZMessageServer.h"
+#include "platform/Painting.h"
 
 namespace native {
 
@@ -21,8 +22,13 @@ public:
 
     // cGZWin::Plot ends with mgr->Plot() for every window drawing to the screen buffer and cGZWinMgrBase::Plot has no re-entry
     // guard, so a plain call recurses; the guard lives here (whether the original guards elsewhere is still to be checked).
-    void Plot() override { if (plotting_) return; plotting_ = true; gz::cGZWinMgrBase::Plot(); plotting_ = false; }
-    bool Plotting() const { return plotting_; }
+    void Plot() override {
+        if (plotting_) return;
+        plotting_ = true;
+        const platform::PaintScope painting(true);
+        gz::cGZWinMgrBase::Plot();
+        plotting_ = false;
+    }
 
     // The window system's own input (the original's window procedure path): processed now.
     bool ProcessInputMouse(std::uint32_t type, int x, int y, std::uint32_t flags);

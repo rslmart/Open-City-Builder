@@ -1,5 +1,6 @@
 #include "platform/LiveCount.h"
 #include "platform/CityLock.h"
+#include "platform/Painting.h"
 #include "platform/SimClock.h"
 #include "platform/SimProfile.h"
 #include "app/FshTexture.h"
@@ -40,7 +41,6 @@
 #include "app/NativeShadowOverlay.h"
 #include "app/NativeTerrainView.h"
 #include "app/NativeUi.h"
-#include "app/NativeWinMgr.h"
 #include "gz/cGZPersistResourceManager.h"
 #include "gz/cIGZPersistDBSerialRecord.h"
 #include "render/gd/IGZGDriver.h"
@@ -1296,7 +1296,7 @@ void ExtractGroundScene(sc4::cSC43DRender& render) {
 }
 
 std::optional<scene::GroundDrawing::Surface> PaintedGround() {
-    if (!g_groundScene || !ActiveWinMgr() || !ActiveWinMgr()->Plotting()) return std::nullopt;
+    if (!g_groundScene || !platform::Painting()) return std::nullopt;
     const bool whole = g_groundScene->HasSurface();
     ++(whole ? g_groundScene->pickCount.prepared : g_groundScene->pickCount.live);
     if (!whole) return std::nullopt;
