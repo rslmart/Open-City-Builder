@@ -99,7 +99,8 @@ std::vector<IDemolishable*> cSC4Demolition::GetDemolishableRectOccupants(const D
 
 // Network pieces (type 0xc772bf98) are collected, told to the neighbour simulator and handed to the network
 // manager in one batch; poles (0x2890d4de) only get the demolished message and are removed from the manager.
-void cSC4Demolition::UpdateNetworks(const std::vector<IDemolishable*>& occupants) {
+template <class Occupants>
+void cSC4Demolition::UpdateNetworks(const Occupants& occupants) {
     std::vector<IDemolishable*> networks;
     for (IDemolishable* occupant : occupants) {
         if (!occupant->HasRemovalFlag(1)) continue;
@@ -179,7 +180,6 @@ bool cSC4Demolition::DemolishRegion(bool commit, const DemolitionRegion& region,
         if (isNew && platform::FixedStep()) found.push_back(o);
         return isNew;
     };
-    auto inOrder = [&] { return platform::FixedStep() ? found : std::vector<IDemolishable*>(occupantSet.begin(), occupantSet.end()); };
     auto addOccupant = [&](IDemolishable* o) { if (insert(o)) ++newOccupants; };
 
     const DemolitionCellRect& b = region.bounds;
@@ -237,16 +237,18 @@ bool cSC4Demolition::DemolishRegion(bool commit, const DemolitionRegion& region,
 
     std::int64_t total = 0;
     std::vector<IDemolishable*> released;
-    for (IDemolishable* o : inOrder()) {
+    auto demolish = [&](IDemolishable* o) {
         std::int64_t price = 0;
-        if (!DemolishOccupant(commit && !effects, o, flags, &price, true, &released)) continue;
+        if (!DemolishOccupant(commit && !effects, o, flags, &price, true, &released)) return;
         if (effects) {
             if (!viewFilter || viewFilter->IsOccupantIncluded(o)) DoDemolishOccupantEffect(o, flags, host_->LotOfOccupant(o), o == primary, viewX, viewY);
             DemolishOccupant(true, o, flags, &price, true, &released);
         }
         total += price;
         if (demolished) demolished->insert(o);
-    }
+    };
+    if (platform::FixedStep()) for (IDemolishable* o : found) demolish(o);
+    else for (IDemolishable* o : occupantSet) demolish(o);
     if (effects && newOccupants > 0) DoDemolishGroupEffect(flags, 0, newOccupants, b);
     if (commit) host_->NetworkBatch(true);
 
@@ -287,7 +289,7 @@ bool cSC4Demolition::DemolishRegion(bool commit, const DemolitionRegion& region,
         if (demolished) demolished->insert(o);
     }
     if (commit) {
-        UpdateNetworks(inOrder());
+        platform::FixedStep() ? UpdateNetworks(found) : UpdateNetworks(occupantSet);
         host_->NetworkBatch(false);
     }
     if (cost) *cost = total;
@@ -366,7 +368,7 @@ bool cSC4Demolition::DemolishOccupant(bool commit, IDemolishable* occupant, std:
         break;
     case kDemolishTypeNetwork:
         if (host_->NetworkCost(occupant, price)) {
-            if (commit && !skipNetworks && (occupant->Flags() & 1)) UpdateNetworks({occupant});
+            if (commit && !skipNetworks && (occupant->Flags() & 1)) UpdateNetworks(std::set<IDemolishable*>{occupant});
             ok = true;
         }
         break;

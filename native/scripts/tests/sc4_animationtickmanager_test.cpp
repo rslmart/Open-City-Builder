@@ -5,6 +5,9 @@
 #include <functional>
 #include <vector>
 
+#include <SDL.h>
+#include "app/NativeAnimationTicks.h"
+#include "app/NativeBoot.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/AnimationTickManager.h"
 
@@ -35,6 +38,7 @@ struct Target final : cIGZMessageTarget2 {
     std::function<void()> onTick;
 };
 }  // namespace
+cGZFramework* native::BootFramework() { return nullptr; }
 
 int main() {
     auto* atm = new cSC4AnimationTickManager;
@@ -118,6 +122,24 @@ int main() {
     CHECK(high.refs == 1 && low.refs == 1 && lowest.refs == 1 && late.refs == 1);
     CHECK(atm->BucketSize(0) == 0);
     atm->Release();
+
+    // The game's manager between two screens: the next screen's first tick is a normal one. Before, the old screen's last times stayed
+    // while the clock started again, and the first step was the 500 ms maximum.
+    Target prop;
+    g_ticks = 1000;
+    CHECK(native::StartAnimationTicks());
+    native::AnimationTickManager()->AddTickableObject(&prop, 0xc0);
+    g_ticks += 60000;   // a minute in the region
+    native::TickAnimation();
+    native::StopAnimationTicks();
+    CHECK(prop.calls == 1 && prop.refs == 1);
+    CHECK(native::StartAnimationTicks());
+    native::AnimationTickManager()->AddTickableObject(&prop, 0xc0);
+    g_ticks += 16;
+    native::TickAnimation();
+    CHECK(prop.calls == 2 && prop.delta == 16000);
+    CHECK(native::AnimationTickManager()->TickCount() == 1);
+    native::StopAnimationTicks();
 
     if (failures == 0) std::printf("sc4_animationtickmanager: all ok\n");
     return failures ? 1 : 0;

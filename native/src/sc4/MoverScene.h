@@ -124,7 +124,7 @@ public:
     bool Met(std::size_t i) const { return entries_[i].picture == picture_; }
     void Publish() {
         // Over the limit of what may wait: everything is sent again at once. The drawing is this same thread, so what it has not read is
-        // read here; a drawing thread of its own would keep its last picture until its next one.
+        // read here, and no earlier baseline waits when this one is sent; a drawing thread of its own would keep its last picture until its next one.
         if (drawing.link.Lost()) {
             drawing.link.HoldBack();
             drawing.link.BeginBaseline();
