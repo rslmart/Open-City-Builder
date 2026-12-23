@@ -6,6 +6,7 @@
 #include "sc4/cSTETerrainView3D.h"
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -13,6 +14,7 @@
 #include "gz/cIGZIStream.h"
 #include "gz/cIGZOStream.h"
 #include "sc4/GeometryUtilities.h"
+#include "sc4/TerrainFeed.h"
 
 namespace sc4 {
 namespace {
@@ -21,6 +23,7 @@ constexpr float kFloatMax = 3.4028235e38f;
 constexpr float kTextureScale[6] = {1.0f, 2.0f, 4.0f, 8.0f, 16.0f, 0.0f};
 constexpr float kXStart[4] = {0, 1, 1, 0}, kZStart[4] = {1, 1, 0, 0};
 constexpr float kXIncrement[4] = {16, 0, -16, 0}, kZIncrement[4] = {0, -16, 0, 16};
+constexpr float sideNormal[4][3] = {{0, 0, 1}, {1, 0, 0}, {0, 0, -1}, {-1, 0, 0}};   // LightBorderCliffs: the outward normals of the four city edges
 constexpr std::uint32_t kDisplacementMapInstanceId[2] = {0xca5cc9c0, 0xca5cc9c1};   // @0x100a29eec
 
 // The original rounds with the 1.5 * 2^23 trick; these are exactly floor() and ceil() (NaN keeps the rounded value).
@@ -314,6 +317,12 @@ bool cSTETerrainView3D::Init(cSTETerrain* terrain) {                            
     if (!s.inited) StaticInit(host_);
     if (initialized_) return false;
     initialized_ = true;
+    s.feed = nullptr;
+    s.ground = nullptr;
+    s.refill = false;
+    s.cityZoom = 5;
+    s.cityRotation = 4;
+    s.drawnType = s.drawnZoom = -1;
     if (!restoredFromStream_ && host_) s.displayGrid = host_->PreferenceDisplayGrid();
     if (!terrain_) terrain_ = terrain;
     SetTerrainSize(terrain_->CellCountX(), terrain_->CellCountZ());
@@ -364,13 +373,13 @@ void cSTETerrainView3D::Shutdown() {                                            
 // ===============================================================================================================
 void cSTETerrainView3D::ObtainHeightFieldInfo(const TerrainRect& r) {                              // 0x100748eca
     Shared& s = S();
-    const float sea = terrain_->GetSeaLevel();
+    const float sea = SeaLevel();
     const std::int32_t vx = static_cast<std::int32_t>(s.vertexCountX), cz = static_cast<std::int32_t>(s.cellCountZ),
                        cx = static_cast<std::int32_t>(s.cellCountX);
     for (std::int32_t z = r.top; z <= r.bottom; ++z) {
         for (std::int32_t x = r.left; x <= r.right; ++x) {
             const std::int32_t idx = vx * z + x;
-            const float h = TV(idx).altitude;
+            const float h = Altitude(x, z);
             s.points[static_cast<std::size_t>(idx)].y = h;
             if (z == cz) UpdateBorderHeight(0, x, h, sea);
             if (x == cx) UpdateBorderHeight(1, cz - z, h, sea);
@@ -382,14 +391,13 @@ void cSTETerrainView3D::ObtainHeightFieldInfo(const TerrainRect& r) {           
 
 void cSTETerrainView3D::ObtainWaterSurfaceInfo(const TerrainRect& r) {                             // 0x10074902c
     Shared& s = S();
-    const float sea = terrain_->GetSeaLevel();
+    const float sea = SeaLevel();
     const std::int32_t vx = static_cast<std::int32_t>(s.vertexCountX);
-    const std::vector<float>& depth = terrain_->WaterDepth();
     for (std::int32_t z = r.top; z <= r.bottom; ++z) {
         for (std::int32_t x = r.left; x <= r.right; ++x) {
             const std::int32_t idx = vx * z + x;
-            const float d = depth[static_cast<std::size_t>(idx)];
-            s.waterPoints[static_cast<std::size_t>(idx)].y = d > 0.0f ? d + TV(idx).altitude : sea;
+            const float d = WaterDepth(x, z);
+            s.waterPoints[static_cast<std::size_t>(idx)].y = d > 0.0f ? d + Altitude(x, z) : sea;
         }
     }
     for (int side = 0; side < 4; ++side) {
@@ -473,8 +481,9 @@ void cSTETerrainView3D::ComputeTextureSpansForRow(int row) {                    
     s.texSpanInfoDirty[static_cast<std::size_t>(row)] = false;
     const std::int32_t vx = static_cast<std::int32_t>(s.vertexCountX), ccx = static_cast<std::int32_t>(s.cellCountX);
     auto keyAt = [&](std::int32_t vert, int layer) -> std::uint32_t {
+        const bool below = vert >= vx * (row + 1);
         std::uint16_t k;
-        std::memcpy(&k, &TV(vert).surface[6 + layer * 4], 2);
+        std::memcpy(&k, Layers(vert - vx * (below ? row + 1 : row), below ? row + 1 : row) + layer * 4, 2);
         return k;
     };
     for (int layer = 0; layer < 3; ++layer) {
@@ -582,7 +591,7 @@ void cSTETerrainView3D::AssignTerrainAndWaterTextureCoordinates(const ITerrainDr
 
 void cSTETerrainView3D::ChangeRotation(const ITerrainDrawContext& dc) {                            // 0x100746724
     S().curRotation = dc.Rotation();
-    SetLightingUpdateRect(nullptr);
+    if (!S().ground) SetLightingUpdateRect(nullptr);   // else the city's half has done it
     SetWaterColorUpdateRect(nullptr);
     AssignTerrainAndWaterTextureCoordinates(dc);
 }
@@ -591,9 +600,11 @@ void cSTETerrainView3D::ChangeZoomLevel(const ITerrainDrawContext& dc) {        
     Shared& s = S();
     if (dc.Zoom() == s.curZoom) return;
     s.curZoom = dc.Zoom();
-    SetUpTexturesForCurrentTerrainTypeAndZoom(s.curZoom);
     TerrainRect all{0, 0, static_cast<std::int32_t>(s.cellCountX), static_cast<std::int32_t>(s.cellCountZ)};
-    SetLightingUpdateRect(&all);
+    if (!s.ground) {   // else the city's half has done both
+        SetUpTexturesForCurrentTerrainTypeAndZoom(s.curZoom);
+        SetLightingUpdateRect(&all);
+    }
     SetWaterColorUpdateRect(&all);
     AssignTerrainAndWaterTextureCoordinates(dc);
 }
@@ -603,7 +614,7 @@ void cSTETerrainView3D::ChangeTerrainType(int terrainType) {                    
     if (s.curTerrainType == terrainType) return;
     ReleaseLoadedTerrainTextures();
     s.curTerrainType = terrainType;
-    SetUpTexturesForCurrentTerrainTypeAndZoom(s.curZoom);
+    SetUpTexturesForCurrentTerrainTypeAndZoom(s.feed ? s.cityZoom : s.curZoom);
 }
 
 void cSTETerrainView3D::ReleaseLoadedTerrainTextures() {                                            // 0x1007467fe
@@ -843,11 +854,10 @@ void cSTETerrainView3D::LightBorderCliffs() {                                   
     Shared& s = S();
     ITerrainViewHost* h = s.host;
     if (!h) return;
-    // sideNormal: the outward-facing normals of the four city edges.
-    static const float sideNormal[4][3] = {{0, 0, 1}, {1, 0, 0}, {0, 0, -1}, {-1, 0, 0}};
     for (int side = 0; side < 4; ++side) {
         float rgba[4] = {1, 1, 1, 1};
-        h->GetNormalLight(sideNormal[side], rgba);
+        if (s.ground) std::copy(s.ground->Terrain().side[side], s.ground->Terrain().side[side] + 3, rgba);
+        else h->GetNormalLight(sideNormal[side], rgba);
         const std::uint32_t n = (side & 1) ? s.vertexCountZ : s.vertexCountX;
         if (static_cast<std::int32_t>(n) <= 0) continue;
         // luminance rounded with the 1.5 * 2^15 trick, then n - (n >> 8) and masked to a byte
@@ -912,7 +922,8 @@ bool cSTETerrainView3D::DoMessage(const TerrainViewMessage& msg) {              
     switch (static_cast<std::int32_t>(msg.type)) {
         case static_cast<std::int32_t>(0xc9da96ea): {
             SetLightingUpdateRect(nullptr);
-            SetWaterColorUpdateRect(nullptr);
+            if (S().ground) ++S().city.waterColours;   // the drawing's half colours it when it hears
+            else SetWaterColorUpdateRect(nullptr);
             std::memcpy(&nightFactor_, &msg.data2, 4);
             return true;
         }
@@ -921,8 +932,14 @@ bool cSTETerrainView3D::DoMessage(const TerrainViewMessage& msg) {              
         case static_cast<std::int32_t>(0xa6b79621):   // port: the "SizeOf" magnification changes the view's tables too (decals and shadows are drawn by them)
             break;
         case 0x277a9364: SetDisplayGridFlag(!S().displayGrid); return true;
-        case 0x678e6e3a: ObtainWaterSurfaceInfo(rectOf()); break;
-        case 0x278e6003: ObtainHeightFieldInfo(rectOf()); break;
+        case 0x678e6e3a:
+            if (S().ground) return true;   // the copy brings it (TakeGround)
+            ObtainWaterSurfaceInfo(rectOf());
+            break;
+        case 0x278e6003:
+            if (S().ground) return true;
+            ObtainHeightFieldInfo(rectOf());
+            break;
         default: return true;
     }
     viewDirty_ = true;
@@ -1005,8 +1022,11 @@ bool cSTETerrainView3D::MarkSelected(std::pair<int, int> cell, const SelectionTe
 // ===============================================================================================================
 void cSTETerrainView3D::SetTriangleIndicesForCell(int z, int x) {                                  // 0x10074f376
     Shared& s = S();
-    const std::uint16_t f = TV(static_cast<int>(s.vertexCountX) * z + x).flags;
-    std::uint16_t* t = &s.allTriangleIndices[static_cast<std::size_t>(z) * s.numTriangleIndicesPerRow + static_cast<std::size_t>(x) * 6];
+    CellTriangles(CellFlags(x, z), x, &s.allTriangleIndices[static_cast<std::size_t>(z) * s.numTriangleIndicesPerRow + static_cast<std::size_t>(x) * 6]);
+}
+
+void cSTETerrainView3D::CellTriangles(std::uint16_t f, int x, std::uint16_t t[6]) {
+    const Shared& s = S();
     const std::uint16_t cx = static_cast<std::uint16_t>(x), w = static_cast<std::uint16_t>(s.vertexCountX);
     const std::uint16_t cx1 = static_cast<std::uint16_t>(cx + 1), rowNext = static_cast<std::uint16_t>(cx + w),
                         diag = static_cast<std::uint16_t>(cx + 1 + w);
@@ -1052,6 +1072,24 @@ void cSTETerrainView3D::UpdateLevelCellsFromTerrain(int row, int firstCell, int 
 void cSTETerrainView3D::LevelCell(int x, int z, float height) {                                    // 0x10074e7d2
     Shared& s = S();
     if (x < 0 || z < 0 || static_cast<std::uint32_t>(x) >= s.vertexCountX || static_cast<std::uint32_t>(z) >= s.vertexCountZ) return;
+    if (s.feed) {
+        scene::LevelCell& cell = s.feed->levelled[{z, x}] = {x, z, height, {}};
+        const float at[3] = {static_cast<float>(x) * 16.0f + 8.0f, height, static_cast<float>(z) * 16.0f + 8.0f}, up[3] = {0, 1, 0};
+        if (host_) host_->GetPointLight(at, up, cell.light);
+        s.feed->levelChanged.push_back({z, x});
+    }
+    if (!s.ground) {
+        PutLevelQuad(x, z, height);
+        const std::uint16_t cur = s.allLevelCellIndices[static_cast<std::size_t>(s.cellCountX + 1) * static_cast<std::size_t>(z) + static_cast<std::size_t>(x)];
+        UpdateLevelCellLighting(z, cur, cur + 1);
+    }
+    terrain_->Vertices()[static_cast<std::size_t>(Vert(x, z))].flags |= 0x60;
+    terrain_->Note(scene::kPartFlags, {x, z, x, z});
+    if (!s.ground) SetTriangleIndicesForCell(z, x);
+}
+
+void cSTETerrainView3D::PutLevelQuad(int x, int z, float height) {
+    Shared& s = S();
     const std::size_t rowBase = static_cast<std::size_t>(s.cellCountX + 1) * static_cast<std::size_t>(z);
     std::uint16_t* idx = &s.allLevelCellIndices[rowBase];
     const std::uint16_t cur = idx[x];
@@ -1067,18 +1105,37 @@ void cSTETerrainView3D::LevelCell(int x, int z, float height) {                 
     }
     s.levelCellInfos[static_cast<std::size_t>(z)][cur].height = height;
     UpdateLevelCellsFromTerrain(z, cur, cur + 1);
-    UpdateLevelCellLighting(z, cur, cur + 1);
-    terrain_->Vertices()[static_cast<std::size_t>(s.vertexCountX) * static_cast<std::size_t>(z) + static_cast<std::size_t>(x)].flags |= 0x60;
-    SetTriangleIndicesForCell(z, x);
+}
+
+void cSTETerrainView3D::PutLevelQuad(const scene::LevelCell& cell) {
+    Shared& s = S();
+    PutLevelQuad(cell.x, cell.z, cell.height);
+    const std::uint16_t at = s.allLevelCellIndices[static_cast<std::size_t>(Vert(cell.x, cell.z))];
+    for (TerrainSurfacePoint& p : s.levelCellQuads[static_cast<std::size_t>(cell.z)][at].corner) {
+        std::copy(cell.light, cell.light + 3, p.diffuse);
+        p.diffuse[3] = 0xff;
+    }
 }
 
 void cSTETerrainView3D::RemoveCellLevelling(int x, int z) {                                        // 0x10074f4e6
     Shared& s = S();
     if (x < 0 || z < 0 || static_cast<std::uint32_t>(x) >= s.vertexCountX || static_cast<std::uint32_t>(z) >= s.vertexCountZ) return;
+    if (s.feed) {
+        if (!s.feed->levelled.erase({z, x})) return;
+        s.feed->levelChanged.push_back({z, x});
+    }
+    if (!s.ground && !TakeLevelQuad(x, z)) return;
+    terrain_->Vertices()[static_cast<std::size_t>(Vert(x, z))].flags &= 0xff9f;
+    terrain_->Note(scene::kPartFlags, {x, z, x, z});
+    if (!s.ground) SetTriangleIndicesForCell(z, x);
+}
+
+bool cSTETerrainView3D::TakeLevelQuad(int x, int z) {
+    Shared& s = S();
     const std::size_t rowBase = static_cast<std::size_t>(s.cellCountX + 1) * static_cast<std::size_t>(z);
     std::uint16_t* idx = &s.allLevelCellIndices[rowBase];
     const std::uint16_t cur = idx[x], next = idx[x + 1];
-    if (cur == next) return;
+    if (cur == next) return false;
     if (static_cast<std::uint32_t>(x + 1) <= s.cellCountX) {
         idx[x + 1] = static_cast<std::uint16_t>(next - 1);
         for (std::uint32_t k = static_cast<std::uint32_t>(x) + 2; k <= s.cellCountX; ++k) --idx[k];
@@ -1087,17 +1144,16 @@ void cSTETerrainView3D::RemoveCellLevelling(int x, int z) {                     
     auto& infos = s.levelCellInfos[static_cast<std::size_t>(z)];
     quads.erase(quads.begin() + cur);
     infos.erase(infos.begin() + cur);
-    terrain_->Vertices()[static_cast<std::size_t>(s.vertexCountX) * static_cast<std::size_t>(z) + static_cast<std::size_t>(x)].flags &= 0xff9f;
-    SetTriangleIndicesForCell(z, x);
+    return true;
 }
 
-std::size_t cSTETerrainView3D::LevelledCellCount() const {
+std::size_t cSTETerrainView3D::LevelledCellCount() {
     std::size_t count = 0;
     for (const auto& row : S().levelCellInfos) count += row.size();
     return count;
 }
 
-bool cSTETerrainView3D::CellLevelHeight(int x, int z, float& height) const {
+bool cSTETerrainView3D::CellLevelHeight(int x, int z, float& height) {
     const Shared& s = S();
     if (x < 0 || z < 0 || static_cast<std::size_t>(z) >= s.levelCellInfos.size()) return false;
     for (const TerrainLevelCellInfo& info : s.levelCellInfos[static_cast<std::size_t>(z)])
@@ -1159,6 +1215,196 @@ bool cSTETerrainView3D::Pick(const float origin[3], const float dir[3], float* o
         fz += step[1];
     }
     return false;
+}
+
+// ===============================================================================================================
+// Port: the two halves of the mod "simthread"
+// ===============================================================================================================
+void cSTETerrainView3D::SetFeed(TerrainFeed* feed) {
+    Shared& s = S();
+    if (s.ground) s.refill = true;
+    s.ground = nullptr;
+    if (s.refill && s.feed) TakeLevelCells(*s.feed);   // the rest is filled at the next draw
+    s.feed = feed;
+    if (!feed) return;
+    for (std::size_t z = 0; z < s.levelCellInfos.size(); ++z)
+        for (std::size_t n = 0; n < s.levelCellInfos[z].size(); ++n) {
+            const TerrainLevelCellInfo& info = s.levelCellInfos[z][n];
+            const std::uint8_t* light = s.levelCellQuads[z][n].corner[0].diffuse;
+            const int x = static_cast<int>(info.column), row = static_cast<int>(z);
+            feed->levelled[{row, x}] = {x, row, info.height, {light[0], light[1], light[2]}};
+        }
+}
+
+scene::TerrainState cSTETerrainView3D::CityState(int zoom, int rotation) {
+    Shared& s = S();
+    if (zoom != s.cityZoom || rotation != s.cityRotation) {
+        s.cityZoom = zoom;
+        s.cityRotation = rotation;
+        SetLightingUpdateRect(nullptr);
+    }
+    ChangeTerrainType(terrain_->TerrainType());
+    SetUpTexturesForCurrentTerrainTypeAndZoom(zoom);
+    if (s.ground) {
+        heightHi_ = terrain_->MaxHeight();
+        heightLo_ = terrain_->MinHeight();
+    }
+    if (!lightingDone_) {
+        if (!s.ground) DoLighting();
+        else if (host_) host_->ApplyTerrainLighting(lightRect_);
+        lightingDone_ = true;
+        for (int side = 0; host_ && side < 4; ++side) {
+            float rgba[4] = {1, 1, 1, 1};
+            host_->GetNormalLight(sideNormal[side], rgba);
+            std::copy(rgba, rgba + 3, s.city.side[side]);
+        }
+        ++s.city.lightings;
+    }
+    scene::TerrainState state = s.city;
+    state.type = s.curTerrainType;
+    state.sea = terrain_->GetSeaLevel();
+    state.lowest = terrain_->MinHeight();
+    state.highest = terrain_->MaxHeight();
+    state.night = nightFactor_;
+    state.grid = s.displayGrid;
+    state.plumbing = host_ && host_->GetBoolPlumbingDisplay();
+    state.water = !host_ || host_->WaterSurfaceDisplayState();
+    return state;
+}
+
+void cSTETerrainView3D::Follow(scene::GroundDrawing* ground) {
+    Shared& s = S();
+    if (ground != s.ground) {
+        if (!ground) s.refill = true;
+        s.ground = ground;
+        if (ground) {   // the levelled cells stay as the live terrain left them, the rest is taken once more
+            if (std::exchange(s.refill, false) && s.feed) TakeLevelCells(*s.feed);
+            ground->news.All();
+            ground->news.levels.clear();
+            ground->news.wantLevels = true;
+            s.taken = ground->Terrain();
+            --s.taken.lightings;
+        }
+    }
+    TakeGround();
+}
+
+void cSTETerrainView3D::TakeGround() {
+    Shared& s = S();
+    if (!s.ground || !s.ground->news.any || !s.ground->HasTerrain()) return;
+    scene::GroundDrawing::News& news = s.ground->news;
+    const scene::TerrainState& state = s.ground->Terrain();
+    const auto cellsX = static_cast<std::int32_t>(s.cellCountX), cellsZ = static_cast<std::int32_t>(s.cellCountZ);
+    TerrainRect heights{INT_MAX, INT_MAX, INT_MIN, INT_MIN}, water = heights;
+    if (state.sea != s.taken.sea) heights = water = {0, 0, cellsX, cellsZ};
+    for (std::size_t n = 0; n < news.tiles.size(); ++n) {
+        const std::uint8_t parts = std::exchange(news.tiles[n], std::uint8_t{0});
+        if (!parts) continue;
+        const int left = static_cast<int>(n) % s.ground->TilesX() * scene::kTileSide, top = static_cast<int>(n) / s.ground->TilesX() * scene::kTileSide;
+        const TerrainRect tile{left, top, std::min(left + scene::kTileSide - 1, cellsX), std::min(top + scene::kTileSide - 1, cellsZ)};
+        if (parts & scene::kPartHeights) UnionRect(heights, tile);
+        if (parts & (scene::kPartHeights | scene::kPartWater)) UnionRect(water, tile);
+        if (parts & scene::kPartLayers) MarkTextureSpanInfoDirty(tile.top - 1, tile.bottom);
+        if (parts & scene::kPartFlags)
+            for (int z = tile.top; z <= std::min(tile.bottom, cellsZ - 1); ++z)
+                for (int x = tile.left; x <= std::min(tile.right, cellsX - 1); ++x) SetTriangleIndicesForCell(z, x);
+    }
+    news.any = false;
+    const bool moved = heights.left <= heights.right, wet = water.left <= water.right;
+    if (moved) ObtainHeightFieldInfo(heights);
+    if (wet) ObtainWaterSurfaceInfo(water);
+    viewDirty_ |= moved || wet;
+    for (const auto& [cell, level] : news.levels) {
+        if (level) PutLevelQuad(cell);
+        else TakeLevelQuad(cell.x, cell.z);
+    }
+    news.levels.clear();
+    if (moved || state.lightings != s.taken.lightings) LightBorderCliffs();
+    if (state.waterColours != s.taken.waterColours) SetWaterColorUpdateRect(nullptr);
+    s.taken = state;
+}
+
+void cSTETerrainView3D::TakeTextures() {
+    Shared& s = S();
+    const int type = s.ground->Terrain().type, zoom = std::clamp(s.curZoom, 0, 4);
+    if ((type == s.drawnType && zoom == s.drawnZoom) || !host_) return;
+    std::vector<std::vector<int>> textures;
+    bool all = true;
+    for (std::uint32_t id : host_->TexturesUsedInTerrainType(type)) {
+        if (id >= textures.size()) textures.resize(id + 1);
+        all &= host_->DrawnTexture(id + static_cast<std::uint32_t>(zoom) * 0x100, textures[id]);
+        if (textures[id].empty()) all &= host_->DrawnTexture(id, textures[id]);   // fall back to the base-zoom resource
+    }
+    if (!all && !s.drawnTextures.empty()) return;   // the ones before until all are there
+    s.drawnTextures = std::move(textures);
+    if (!all) return;
+    s.drawnType = type;
+    s.drawnZoom = zoom;
+}
+
+void cSTETerrainView3D::Refill() {
+    Shared& s = S();
+    s.refill = false;
+    if (!terrain_ || terrain_->Vertices().size() != s.points.size()) return;
+    const TerrainRect all{0, 0, static_cast<std::int32_t>(s.cellCountX), static_cast<std::int32_t>(s.cellCountZ)};
+    SetUpTexturesForCurrentTerrainTypeAndZoom(s.curZoom);
+    ObtainHeightFieldInfo(all);
+    ObtainWaterSurfaceInfo(all);
+    SetTriangleIndicesForAllRows();
+    MarkTextureSpanInfoDirty(0, all.bottom - 1);
+    SetLightingUpdateRect(nullptr);
+    viewDirty_ = true;
+    if (s.feed) TakeLevelCells(*s.feed);
+}
+
+// Only the cells that differ: the others keep the texture coordinates of the view they were levelled in, as in the original.
+void cSTETerrainView3D::TakeLevelCells(const TerrainFeed& feed) {
+    Shared& s = S();
+    for (std::size_t z = 0; z < s.levelCellInfos.size(); ++z)
+        for (std::size_t n = s.levelCellInfos[z].size(); n-- > 0;)
+            if (const int x = static_cast<int>(s.levelCellInfos[z][n].column); !feed.levelled.count({static_cast<int>(z), x})) TakeLevelQuad(x, static_cast<int>(z));
+    for (const auto& [at, cell] : feed.levelled)
+        if (float height = 0.0f; !CellLevelHeight(cell.x, cell.z, height) || height != cell.height) PutLevelQuad(cell);
+}
+
+bool cSTETerrainView3D::Flipped(const cSTETerrain* terrain, std::uint32_t x, std::uint32_t z) {
+    const Shared& s = S();
+    if (!s.ground) return terrain && terrain->IsTriangulationFlipped(x, z);
+    return x < s.cellCountX && z < s.cellCountZ && (s.ground->Flags(static_cast<int>(x), static_cast<int>(z)) & 0x3000) != 0;
+}
+
+std::size_t cSTETerrainView3D::DifferencesFromTerrain(const char*& what, int& atX, int& atZ) const {
+    const Shared& s = S();
+    std::size_t count = 0;
+    const auto check = [&](bool same, const char* name, int x, int z) {
+        if (same || count++) return;
+        what = name;
+        atX = x;
+        atZ = z;
+    };
+    const int vx = static_cast<int>(s.vertexCountX), vz = static_cast<int>(s.vertexCountZ);
+    for (int z = 0; z < vz; ++z)
+        for (int x = 0; x < vx; ++x) {
+            const auto at = static_cast<std::size_t>(Vert(x, z));
+            const cSTETerrain::Vertex& live = TV(static_cast<int>(at));
+            const float depth = std::as_const(*terrain_).WaterDepth()[at];
+            check(s.points[at].y == live.altitude, "height", x, z);
+            check(s.waterPoints[at].y == (depth > 0.0f ? depth + live.altitude : terrain_->GetSeaLevel()) && WaterDepth(x, z) == depth, "water", x, z);
+            check(std::memcmp(Colours(x, z), live.surface, 6) == 0, "colour", x, z);
+            check(std::memcmp(Layers(x, z), live.surface + 6, 12) == 0, "layer", x, z);
+            if (x + 1 == vx || z + 1 == vz) continue;
+            std::uint16_t triangles[6];
+            CellTriangles(live.flags, x, triangles);
+            check(std::memcmp(triangles, &s.allTriangleIndices[static_cast<std::size_t>(z) * s.numTriangleIndicesPerRow + static_cast<std::size_t>(x) * 6], sizeof triangles) == 0,
+                  "triangle", x, z);
+        }
+    if (!s.feed) return count;
+    check(s.feed->levelled.size() == LevelledCellCount(), "level cells", 0, 0);
+    for (const auto& [at, cell] : s.feed->levelled) {
+        float height = 0.0f;
+        check(CellLevelHeight(cell.x, cell.z, height) && height == cell.height, "level cell", cell.x, cell.z);
+    }
+    return count;
 }
 
 }  // namespace sc4

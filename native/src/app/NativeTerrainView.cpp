@@ -1,6 +1,8 @@
 #include "app/FshTexture.h"
 #include <algorithm>
 #include "app/NativeCity.h"
+#include "app/NativeGroundScene.h"
+#include "app/NativeSceneTextures.h"
 #include "app/NativeWaterRipple.h"
 #include "app/NativeVolcanoLava.h"
 #include "app/NativeLighting.h"
@@ -15,6 +17,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <set>
 #include <vector>
 
 #include "app/NativeRenderProperties.h"
@@ -41,7 +44,7 @@ namespace native {
 extern sc4::cSTETerrainView3D* g_terrainView;
 namespace {
 
-constexpr std::uint32_t kFshType = 0x7ab50e44, kFshGroup = 0x891b0e1a;
+constexpr std::uint32_t kFshType = 0x7ab50e44, kFshGroup = kTerrainTextureGroup;
 
 // The view's message-server registrations (cSTETerrainView3D::Init: grid toggle, terrain and water changed, camera
 // changes, night factor). Without them the view never re-read the heights a brush changed.
@@ -290,10 +293,19 @@ public:
     }
     std::shared_ptr<sc4::TerrainTextureBinding> LoadTerrainTexture(std::uint32_t instance) override {
         auto it = cache_.find(instance);
-        if (it != cache_.end()) return it->second;
-        auto binding = LoadFsh(instance);
-        cache_[instance] = binding;
-        return binding;
+        if (it == cache_.end()) it = cache_.emplace(instance, LoadFsh(instance)).first;
+        if (platform::SimThreadActive() && told_.insert(instance).second) {   // the drawing's table, once
+            scene::Texture texture;
+            if (it->second) texture.ids.assign(it->second->ids.begin(), it->second->ids.end());
+            g_sceneTextures.Set({kFshGroup, instance}, std::move(texture));
+        }
+        return it->second;
+    }
+    bool DrawnTexture(std::uint32_t instance, std::vector<int>& ids) const override {
+        scene::TextureKey none;
+        const scene::Texture* texture = SceneTexture({kFshGroup, instance}, none, {});
+        if (texture) ids.assign(texture->ids.begin(), texture->ids.end());
+        return texture != nullptr;
     }
     // The terrain view's tuning exemplar {0x6534284a, 0x88cd66e9, 1} (cSTETerrainView3D::ReadTuningParameters @ 0x10074e18c).
     bool HasTuningExemplar() override {
@@ -354,6 +366,7 @@ private:
     sc4::cISCPropertyHolder* tuning_ = nullptr;
     sc4::cSTETerrain* terrain_ = nullptr;
     std::map<std::uint32_t, std::shared_ptr<sc4::TerrainTextureBinding>> cache_;
+    std::set<std::uint32_t> told_;
 };
 
 // ITerrainDrawContext over the recovered SC4DrawContext and the renderer's view utilities.
@@ -436,6 +449,7 @@ public:
                              f.leftOrigin[0], f.leftOrigin[1], f.leftDir[0], f.leftDir[1], f.rightOrigin[0], f.rightOrigin[1], f.rightDir[0], f.rightDir[1], f.planeA, f.planeB, f.planeC, f.planeD);
             }
         }
+        if (g_groundScene && &g_groundScene->Terrain() == view_.Terrain()) FollowGround(draw.Zoom(), draw.Rotation());
         view_.Update(draw);
         if (std::getenv("SC4_DEBUG")) {
             static int cull = 0;
@@ -448,6 +462,19 @@ public:
     }
 
 private:
+    // Built-in mod "simthread": the terrain is drawn from the drawing's copy of it. The lock is still held, so that what was written
+    // after the packet is in the picture too: only the rectangles that changed are drawn again, and each must show its last change.
+    void FollowGround(int zoom, int rotation) {
+        const bool copy = g_groundScene->CatchUp(view_.CityState(zoom, rotation));
+        view_.Follow(copy ? &g_groundScene->drawing : nullptr);
+        if (!copy || !GroundSceneCheck()) return;
+        const char* what = "";
+        int x = 0, z = 0;
+        const std::size_t differences = view_.DifferencesFromTerrain(what, x, z);
+        g_groundScene->terrainCount.differences += static_cast<unsigned>(differences);
+        if (differences) std::fprintf(stderr, "scenecheck: terrain: %zu differences, the first: %s at %d, %d\n", differences, what, x, z);
+    }
+
     sc4::cSC43DRender& render_;
     sc4::cSTETerrainView3D& view_;
     int pass_;
@@ -474,7 +501,9 @@ public:
     cIGZSerializable* Serializable() override { return &view_; }
     bool Init(sc4::cSTETerrain* terrain) override { return view_.Init(terrain); }
     void Shutdown() override { view_.Shutdown(); }
-    void MarkTextureSpanInfoDirty(std::int32_t firstRow, std::int32_t lastRow) override { sc4::cSTETerrainView3D::MarkTextureSpanInfoDirty(firstRow, lastRow); }
+    void MarkTextureSpanInfoDirty(std::int32_t firstRow, std::int32_t lastRow) override {
+        if (!sc4::cSTETerrainView3D::Follows()) sc4::cSTETerrainView3D::MarkTextureSpanInfoDirty(firstRow, lastRow);   // else the copy brings it
+    }
     void SetLightingUpdateRect(const sc4::TerrainRect* r) override { view_.SetLightingUpdateRect(r); }
     void ChangeTerrainType(std::int32_t terrainType) override { sc4::cSTETerrainView3D::ChangeTerrainType(terrainType); }
     void SetUpTexturesForCurrentTerrainTypeAndZoom(std::int32_t zoom) override { sc4::cSTETerrainView3D::SetUpTexturesForCurrentTerrainTypeAndZoom(zoom); }
@@ -566,6 +595,17 @@ ViewHost g_viewHost;
 
 }  // namespace
 
+bool TerrainViewCityState(sc4::cSC43DRender& render, scene::TerrainState& state) {
+    SC4ViewUtilities* utilities = render.GetViewUtilities();
+    if (!g_terrainView || !utilities || !g_groundScene || g_terrainView->Terrain() != &g_groundScene->Terrain()) return false;
+    state = g_terrainView->CityState(utilities->Zoom(), utilities->Rotation());
+    return true;
+}
+void PrepareTerrainView() {
+    if (g_terrainView) g_terrainView->TakeGround();
+}
+void LoadTerrainSceneTexture(std::uint32_t instance) { g_viewHost.LoadTerrainTexture(instance); }
+
 void DrawTerrainViewTexturedQuad(SC4DrawContext& dc, std::uint32_t x, std::uint32_t z, const float* uvs, float alpha, bool force) {
     if (!g_terrainView) return;
     sc4::TerrainSurfacePoint quad[4];
@@ -611,7 +651,7 @@ bool AttachTerrainView(sc4::cSC43DRender& render, sc4::cSTETerrain& terrain, gd:
     // A cell whose hidden-triangle flags change (a road, a lot texture or a foundation came or went) gets its two triangles
     // again: the original's terrain writes the view's index table itself (cSTETerrainView3D::SetTriangleIndicesForCell).
     terrain.SetCellChangedCallback([](std::uint32_t z, std::uint32_t x) {
-        if (g_terrainView) g_terrainView->SetTriangleIndicesForCell(static_cast<int>(z), static_cast<int>(x));
+        if (g_terrainView && !g_terrainView->Follows()) g_terrainView->SetTriangleIndicesForCell(static_cast<int>(z), static_cast<int>(x));
     });
     static TerrainViewLink* link = nullptr;
     delete link;

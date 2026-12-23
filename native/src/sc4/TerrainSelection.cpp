@@ -200,7 +200,7 @@ void cSTESelectedTerrainArea::DrawColorCells(SC4DrawContext& context) {
                        {x0, CornerHeight(index + stride_), z0 + 16.0f, {}}};
         for (Vertex& vertex : v) std::copy(rgba, rgba + 4, vertex.rgba);
         context.SetVertexBuffer(1 /* V3F_C4UB */, 4, v);
-        const bool flipped = terrain_ && terrain_->IsTriangulationFlipped(x, z);
+        const bool flipped = cSTETerrainView3D::Flipped(terrain_, x, z);
         context.DrawPrimsIndexed(0 /* triangles */, 6, flipped ? kSplitFlipped : kSplit);
     }
     context.ResetShade();
@@ -271,7 +271,7 @@ void cSTESelectedTerrainArea::DrawTexturedCells(SC4DrawContext& context) {
             }
         }
         context.SetVertexBuffer(2 /* V3F_T2F */, 4, v);
-        const bool flipped = terrain_ && terrain_->IsTriangulationFlipped(x, z);
+        const bool flipped = cSTETerrainView3D::Flipped(terrain_, x, z);
         context.DrawPrimsIndexed(0 /* triangles */, 6, flipped ? kSplitFlipped : kSplit);
     }
     context.ResetTransparency();

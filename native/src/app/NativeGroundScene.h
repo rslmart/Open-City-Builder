@@ -28,6 +28,8 @@ inline void ReportGroundScene() {
                      count.live, count.cause, count.differences);
     };
     line("shadows", g_groundScene->shadowCount, g_groundScene->drawing.shadowBuilds);
+    std::fprintf(stderr, "scenecheck: terrain: %u draws from the copy as it was, %u after more came or live (last: %s), %u differences\n",
+                 g_groundScene->terrainCount.prepared, g_groundScene->terrainCount.live, g_groundScene->terrainCount.cause, g_groundScene->terrainCount.differences);
     line("decals", g_groundScene->decalCount, g_groundScene->drawing.decalBuilds);
 }
 

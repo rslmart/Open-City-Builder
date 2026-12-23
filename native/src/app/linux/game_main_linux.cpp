@@ -1244,7 +1244,10 @@ void PrepareScene(bool mayRelease) {
         open = free.Open();
         native::g_sceneTextures.Acquire([](const scene::Handle&) {});   // before the uploads; no kept picture asks yet
         if (gDriver) gDriver->RunUploads();
-        if (ground) ground->drawing.Prepare();
+        if (ground) {
+            ground->drawing.Prepare();
+            native::PrepareTerrainView();
+        }
         movers->drawing.Prepare(ground ? &ground->drawing : nullptr);   // with its light
         prepared = platform::PerfNowMs();
     }
@@ -1266,6 +1269,8 @@ void PrepareScene(bool mayRelease) {
                           ground->decalCount.live, ground->drawing.decalBuilds, cause(ground->shadowCount.cause), cause(ground->decalCount.cause),
                           groundBytes, static_cast<unsigned long long>(groundLink.Resets()));
             gLaps.scene += text;
+            std::snprintf(text, sizeof text, " terrain=%u/%u terraincause=%s", ground->terrainCount.prepared, ground->terrainCount.live, cause(ground->terrainCount.cause));
+            gLaps.scene += text;   // draws of the terrain from the copy as it was / after more came or live
         }
     }
 }

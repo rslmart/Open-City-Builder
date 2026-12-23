@@ -18,6 +18,12 @@
 // Engine services that are not recovered yet (draw context, lighting manager, texture factory, overlay managers,
 // plumbing/network queries, tuning exemplars) are reached through ITerrainViewHost / ITerrainDrawContext. Every
 // host method has a harmless default so a test only overrides what it needs.
+//
+// Port, built-in mod "simthread": the view is in two halves. The city's (whoever holds the city lock) keeps what is still to be lit,
+// the night, the grid switch, the levelled cells and the textures the terrain counts; CityState hands it on, and the terrain notes its
+// own writes (sc4/TerrainFeed.h). The drawing's has everything else here: the arrays, the culling tables, the spans. While it follows
+// the drawing's copy of the ground (`ground`, render/scene/GroundDrawing.h) it fills them from there and reads no city object, but for
+// the pipe view's overlay. Without the mod, or without a whole copy, both halves are one and read the live terrain, as in the original.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -25,9 +31,11 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "gz/cIGZSerializable.h"
+#include "render/scene/GroundDrawing.h"
 #include "sc4/cSTETerrain.h"
 
 struct cSC4PackedRenderState;
@@ -191,6 +199,8 @@ public:
     virtual void ApplyTerrainLighting(const TerrainRect&) {}                      // cSTETerrain::DoLighting
     // texture binding factory
     virtual std::shared_ptr<TerrainTextureBinding> LoadTerrainTexture(std::uint32_t /*instance*/) { return nullptr; }
+    // The same for the drawing, without the city: false while it is not there yet; no ids: the game has none.
+    virtual bool DrawnTexture(std::uint32_t /*instance*/, std::vector<int>& /*ids*/) const { return false; }
     virtual std::shared_ptr<TerrainTextureBinding> LoadWaterTexture(int /*zoom*/, bool /*polluted*/) { return nullptr; }
     virtual std::shared_ptr<TerrainTextureBinding> LoadGridTexture() { return nullptr; }
     virtual std::shared_ptr<TerrainTextureBinding> LoadLotTexture() { return nullptr; }
@@ -275,8 +285,30 @@ public:
         float cityEdgeLayerHeights[2][0x401] = {};   // 0x101 in the original; port (phase 14): up to a 1024-cell city's 1025
         float cityEdgeV = 0.015625f;                // DAT_100b729e0
         ITerrainViewHost* host = nullptr;
+        // Port, mod "simthread": the city's half ...
+        TerrainFeed* feed = nullptr;               // the city's scene is up
+        int cityZoom = 5, cityRotation = 4;        // the view the surface was lit for
+        scene::TerrainState city;                  // only what lighting it left: side, lightings, waterColours
+        // ... and the drawing's
+        scene::GroundDrawing* ground = nullptr;    // the copy it follows; null: the live terrain
+        scene::TerrainState taken;                 // of the copy, as the arrays have it
+        std::vector<std::vector<int>> drawnTextures;   // by texture, for drawnType and drawnZoom
+        int drawnType = -1, drawnZoom = -1;
+        bool refill = false;                       // the arrays are to be filled from the live terrain again
     };
     static Shared& S();
+
+    // ---- port: the two halves (mod "simthread") ------------------------------------------------------------
+    static void SetFeed(TerrainFeed* feed);        // the scene comes, or goes (null)
+    // The city's half for a picture of this zoom and rotation. What is still to be lit is lit here instead of inside the draw.
+    scene::TerrainState CityState(int zoom, int rotation);
+    // The drawing's half, under the city lock: draw from this copy from now on, or (null) from the live terrain.
+    void Follow(scene::GroundDrawing* ground);
+    void TakeGround();                             // without the lock: what came into the copy goes into the arrays
+    static bool Follows() { return S().ground != nullptr; }
+    static bool Flipped(const cSTETerrain* terrain, std::uint32_t x, std::uint32_t z);   // the cell's diagonal, for the drawing
+    // SC4_SCENECHECK: vertices and cells that are not the live terrain's; the first of them.
+    std::size_t DifferencesFromTerrain(const char*& what, int& x, int& z) const;
 
     explicit cSTETerrainView3D(ITerrainViewHost* host = nullptr);
     virtual ~cSTETerrainView3D();
@@ -358,8 +390,8 @@ public:
     std::vector<std::uint8_t> Write() const;
     bool GetDisplayGridFlag() const { return S().displayGrid; }
     // The cells drawn level (LevelCell) and not yet returned to the terrain (RemoveCellLevelling), and one cell's level height.
-    std::size_t LevelledCellCount() const;
-    bool CellLevelHeight(int x, int z, float& height) const;
+    static std::size_t LevelledCellCount();
+    static bool CellLevelHeight(int x, int z, float& height);
     void SetDisplayGridFlag(bool on);
     bool SetAutomaticCellCursorUpdateStatus(bool on) { bool old = cursorAutoUpdate_; cursorAutoUpdate_ = on; return old; }
     bool HandleCheatCommand(const std::vector<std::string>& args);
@@ -376,7 +408,7 @@ public:
 
     // ---- level cells --------------------------------------------------------------------------------------
     void LevelCell(int x, int z, float height);
-    void UpdateLevelCellsFromTerrain(int row, int firstCell, int lastCell);
+    static void UpdateLevelCellsFromTerrain(int row, int firstCell, int lastCell);
     void RemoveCellLevelling(int x, int z);
     void SetTriangleIndicesForCell(int z, int x);
     void SetTriangleIndicesForAllRows();
@@ -436,6 +468,22 @@ private:
     static void ComputeHeightCull(TerrainFrustumCull& c, const float* minVis);
     static void UnionRect(TerrainRect& dst, const TerrainRect& r);
     const cSTETerrain::Vertex& TV(int idx) const { return terrain_->Vertices()[static_cast<std::size_t>(idx)]; }
+    // The vertices as the drawing sees them: the copy's or the live terrain's.
+    float Altitude(int x, int z) const { return S().ground ? S().ground->Altitude(x, z) : TV(Vert(x, z)).altitude; }
+    float WaterDepth(int x, int z) const { return S().ground ? S().ground->WaterDepth(x, z) : std::as_const(*terrain_).WaterDepth()[static_cast<std::size_t>(Vert(x, z))]; }
+    std::uint16_t CellFlags(int x, int z) const { return S().ground ? S().ground->Flags(x, z) : TV(Vert(x, z)).flags; }
+    const std::uint8_t* Layers(int x, int z) const { return S().ground ? S().ground->Layers(x, z).data() : TV(Vert(x, z)).surface + 6; }
+    const std::uint8_t* Colours(int x, int z) const { return S().ground ? S().ground->Colours(x, z).data() : TV(Vert(x, z)).surface; }
+    float SeaLevel() const { return S().ground ? S().ground->Terrain().sea : terrain_->GetSeaLevel(); }
+    static int Vert(int x, int z) { return static_cast<int>(S().vertexCountX) * z + x; }
+    static void CellTriangles(std::uint16_t flags, int x, std::uint16_t out[6]);
+    int SurfaceTexture(std::uint32_t key) const;
+    void TakeTextures();
+    void Refill();
+    static void PutLevelQuad(int x, int z, float height);
+    static void PutLevelQuad(const scene::LevelCell& cell);   // with its light
+    static void TakeLevelCells(const TerrainFeed& feed);
+    static bool TakeLevelQuad(int x, int z);
     void DrawSubsetCommon(const TerrainFrustumCull& c, const std::vector<std::int32_t>& cs, const std::vector<std::int32_t>& ce,
                           const std::vector<std::uint8_t>& vis, TerrainRect r, ITerrainDrawContext& dc, bool rowsFromView);
     void DrawMixedCommon(const TerrainFrustumCull& c, const std::vector<std::int32_t>& cs, const std::vector<std::int32_t>& ce,

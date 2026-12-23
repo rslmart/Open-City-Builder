@@ -49,11 +49,11 @@ bool Invert4(const float m[16], float out[16]) {
 }
 
 // Alpha a vertex contributes to texture `key`: the blend byte of the layer holding the key (layers end at the first 0).
-std::uint8_t LayerAlpha(const cSTETerrain::Vertex& v, std::uint32_t key) {
+std::uint8_t LayerAlpha(const std::uint8_t* layers, std::uint32_t key) {
     for (int layer = 0; layer < 3; ++layer) {
         std::uint16_t id;
-        std::memcpy(&id, &v.surface[6 + layer * 4], 2);
-        if (id == key) return v.surface[8 + layer * 4];
+        std::memcpy(&id, &layers[layer * 4], 2);
+        if (id == key) return layers[2 + layer * 4];
         if (id == 0) break;
     }
     return 0;
@@ -85,7 +85,8 @@ const cSC4PackedRenderState& TerrainRenderState() {
 // ===============================================================================================================
 bool cSTETerrainView3D::Update(ITerrainDrawContext& dc) {                                           // 0x10075014c
     if (!dc.DrawEnabled()) return true;
-    if (terrain_) {
+    if (S().refill && !S().ground) Refill();
+    if (terrain_ && !S().ground) {
         heightHi_ = terrain_->MaxHeight();
         heightLo_ = terrain_->MinHeight();
     }
@@ -98,7 +99,7 @@ bool cSTETerrainView3D::Update(ITerrainDrawContext& dc) {                       
     else DrawWaterLayers(dc, vb);
     if (vb) dc.ReleaseVertexBufferExtension();
     dc.SetDepthOffset(savedDepthOffset);
-    if (dc.Pass() == 0 && host_ && host_->GetBoolPlumbingDisplay()) DrawPlumbingInfo(dc);
+    if (dc.Pass() == 0 && (S().ground ? S().ground->Terrain().plumbing : host_ && host_->GetBoolPlumbingDisplay())) DrawPlumbingInfo(dc);
     return true;
 }
 
@@ -106,22 +107,26 @@ void cSTETerrainView3D::DrawTerrainLayers(ITerrainDrawContext& dc, ITerrainVertB
     Shared& s = S();
     ComputeDrawFrustumOptimizationInfo(dc);
     ComputeViewFrustumOptimizationInfo(dc);
-    const int type = terrain_->TerrainType();
-    if (s.curTerrainType != type) ChangeTerrainType(type);
+    if (const int type = s.ground ? s.curTerrainType : terrain_->TerrainType(); s.curTerrainType != type) ChangeTerrainType(type);
     if (s.curZoom != dc.Zoom()) ChangeZoomLevel(dc);
     if (s.curRotation != dc.Rotation()) ChangeRotation(dc);
-    if (!lightingDone_) DoLighting();
+    if (s.ground) TakeTextures();
+    else if (!lightingDone_) DoLighting();
     if (s.displayTerrainSurface) DrawTerrainSurface(dc, vb);
     DrawSideCliffs(dc);
-    if (s.displayGrid) {
+    if (s.ground ? s.ground->Terrain().grid : s.displayGrid) {
         DrawGrid(dc, vb);
         dc.SetRenderState(TerrainRenderState());
     }
 }
 
 void cSTETerrainView3D::DrawWaterLayers(ITerrainDrawContext& dc, ITerrainVertBufExtn* vb) {        // 0x100750372
-    if (host_ && host_->GetBoolPlumbingDisplay()) return;
-    if (host_ && !host_->WaterSurfaceDisplayState()) return;
+    if (S().ground) {
+        if (S().ground->Terrain().plumbing || !S().ground->Terrain().water) return;
+    } else {
+        if (host_ && host_->GetBoolPlumbingDisplay()) return;
+        if (host_ && !host_->WaterSurfaceDisplayState()) return;
+    }
     if (!S().displayWaterSurface) return;
     if (!waterColorDone_) SetColorOfWaterSurface();
     DrawWaterBox(dc);
@@ -131,6 +136,14 @@ void cSTETerrainView3D::DrawWaterLayers(ITerrainDrawContext& dc, ITerrainVertBuf
 // ===============================================================================================================
 // Terrain surface
 // ===============================================================================================================
+int cSTETerrainView3D::SurfaceTexture(std::uint32_t key) const {
+    const Shared& s = S();
+    const std::uint32_t slot = key & 0xffff0fffu, sub = (key >> 12) & 0xf;
+    if (s.ground) return slot < s.drawnTextures.size() && sub < s.drawnTextures[slot].size() ? s.drawnTextures[slot][sub] : 0;
+    const auto& bindings = s.terrainTextureBinding[static_cast<std::size_t>(std::clamp(s.curZoom, 0, 4))];
+    return slot < bindings.size() ? TextureId(bindings[slot], sub) : 0;
+}
+
 bool cSTETerrainView3D::DrawTerrainSurface(ITerrainDrawContext& dc, ITerrainVertBufExtn* vb) {      // 0x10074aff6
     Shared& s = S();
     if (vb) {
@@ -143,10 +156,7 @@ bool cSTETerrainView3D::DrawTerrainSurface(ITerrainDrawContext& dc, ITerrainVert
             if (c.colMin >= c.colMax) continue;
             for (std::int32_t col = c.colMin; col < c.colMax; ++col) {
                 const std::int32_t idx = static_cast<std::int32_t>(s.vertexCountX) * row + col;
-                const cSTETerrain::Vertex& v = TV(idx);
-                s.points[static_cast<std::size_t>(idx)].diffuse[0] = v.surface[surfaceOffset];
-                s.points[static_cast<std::size_t>(idx)].diffuse[1] = v.surface[surfaceOffset + 1];
-                s.points[static_cast<std::size_t>(idx)].diffuse[2] = v.surface[surfaceOffset + 2];
+                std::memcpy(s.points[static_cast<std::size_t>(idx)].diffuse, Colours(col, row) + surfaceOffset, 3);
             }
         }
     };
@@ -220,18 +230,15 @@ void cSTETerrainView3D::DrawTerrainSurfaceRows(ITerrainDrawContext& dc, const st
         GetNextTextureToDraw(rows, index, drawn, key, out);
         if (out.empty()) return;
         drawn.insert(key);
-        const auto& bindings = s.terrainTextureBinding[static_cast<std::size_t>(std::clamp(s.curZoom, 0, 4))];
-        const std::uint32_t slot = key & 0xffff0fffu;
-        dc.SetTexture(slot < bindings.size() ? TextureId(bindings[slot], (key >> 12) & 0xf) : 0, 0);
+        dc.SetTexture(SurfaceTexture(key), 0);
         for (const TerrainRenderTexInfo& info : out) {
             const std::int32_t rowBase = info.row * static_cast<std::int32_t>(s.vertexCountX);
             dc.SetVertexBuffer(0xb, static_cast<int>(s.vertexCountX) * 2, &s.points[static_cast<std::size_t>(rowBase)]);
             dc.SetIndexBuffer(static_cast<int>(s.numTriangleIndicesPerRow), &s.allTriangleIndices[static_cast<std::size_t>(info.row) * s.numTriangleIndicesPerRow]);
             for (const TerrainSpan& span : info.spans) {
-                for (std::int32_t x = span.first + rowBase; x <= span.last + rowBase; ++x) {
-                    s.points[static_cast<std::size_t>(x)].diffuse[3] = LayerAlpha(TV(x), key);
-                    const std::size_t below = static_cast<std::size_t>(x) + s.vertexCountX;
-                    s.points[below].diffuse[3] = LayerAlpha(TV(static_cast<int>(below)), key);
+                for (std::int32_t x = span.first; x <= span.last; ++x) {
+                    s.points[static_cast<std::size_t>(rowBase + x)].diffuse[3] = LayerAlpha(Layers(x, info.row), key);
+                    s.points[static_cast<std::size_t>(rowBase + x) + s.vertexCountX].diffuse[3] = LayerAlpha(Layers(x, info.row + 1), key);
                 }
                 if (span.last > span.first) dc.DrawPrimsIndexed(0, span.first * 6, (span.last - span.first) * 6);
             }
@@ -251,16 +258,13 @@ void cSTETerrainView3D::DrawTerrainSurfaceRowsWithVertBufExtension(ITerrainDrawC
         vb->FlushBuffer();
         vb->CreateBuffer();
         drawn.insert(key);
-        const auto& bindings = s.terrainTextureBinding[static_cast<std::size_t>(std::clamp(s.curZoom, 0, 4))];
-        const std::uint32_t slot = key & 0xffff0fffu;
-        dc.SetTexture(slot < bindings.size() ? TextureId(bindings[slot], (key >> 12) & 0xf) : 0, 0);
+        dc.SetTexture(SurfaceTexture(key), 0);
         for (const TerrainRenderTexInfo& info : out) {
             const std::int32_t rowBase = info.row * static_cast<std::int32_t>(s.vertexCountX);
             for (const TerrainSpan& span : info.spans) {
-                for (std::int32_t x = span.first + rowBase; x <= span.last + rowBase; ++x) {
-                    s.points[static_cast<std::size_t>(x)].diffuse[3] = LayerAlpha(TV(x), key);
-                    const std::size_t below = static_cast<std::size_t>(x) + s.vertexCountX;
-                    s.points[below].diffuse[3] = LayerAlpha(TV(static_cast<int>(below)), key);
+                for (std::int32_t x = span.first; x <= span.last; ++x) {
+                    s.points[static_cast<std::size_t>(rowBase + x)].diffuse[3] = LayerAlpha(Layers(x, info.row), key);
+                    s.points[static_cast<std::size_t>(rowBase + x) + s.vertexCountX].diffuse[3] = LayerAlpha(Layers(x, info.row + 1), key);
                 }
                 if (span.first < span.last) vb->DrawPrimsIndexedUsingVertBuf(info.row, span.first, span.last);
             }
@@ -372,7 +376,7 @@ void cSTETerrainView3D::DrawMixedCommon(const TerrainFrustumCull& c, const std::
                 const float water = s.waterPoints[idx].y;
                 quad[k].y = water <= quad[k].y ? quad[k].y : water;           // the higher of terrain and water
             }
-            const bool flipped = terrain_->IsTriangulationFlipped(static_cast<std::uint32_t>(col), static_cast<std::uint32_t>(row));
+            const bool flipped = Flipped(terrain_, static_cast<std::uint32_t>(col), static_cast<std::uint32_t>(row));
             dc.SetIndexBuffer(6, flipped ? s.flippedTriQuadIndices : s.triQuadIndices);
             dc.DrawPrimsIndexed(0, 0, 6);
         }
@@ -506,9 +510,7 @@ bool cSTETerrainView3D::DrawSideCliffs(ITerrainDrawContext& dc) {               
         for (int layer = 0; layer < 3; ++layer) {
             const std::vector<TerrainBorderPoint>& pts = s.borderPoints[side][layer];
             dc.SetVertexBuffer(10, vertexCount * 2, pts.data());
-            const auto& bindings = s.terrainTextureBinding[static_cast<std::size_t>(std::clamp(s.curZoom, 0, 4))];
-            const std::size_t strata = static_cast<std::size_t>(kStrataTextureResId[layer]);
-            dc.SetTexture(strata < bindings.size() ? TextureId(bindings[strata]) : 0, 0);
+            dc.SetTexture(SurfaceTexture(static_cast<std::uint32_t>(kStrataTextureResId[layer])), 0);
             if (first <= last)
                 DrawStripRuns(dc, first, last, vertexCount, [&](int i) { return pts[static_cast<std::size_t>(i)].y; },
                               [&](int i) { return pts[static_cast<std::size_t>(i + vertexCount)].y; });
@@ -520,7 +522,7 @@ bool cSTETerrainView3D::DrawSideCliffs(ITerrainDrawContext& dc) {               
 
 void cSTETerrainView3D::DrawWaterBox(ITerrainDrawContext& dc) {                                      // 0x10074bd0e
     Shared& s = S();
-    if (terrain_->MinHeight() > terrain_->GetSeaLevel()) return;
+    if ((s.ground ? s.ground->Terrain().lowest : terrain_->MinHeight()) > SeaLevel()) return;
     const TerrainFrustumPlanes& fp = dc.DrawFrustum();
     dc.EnableCullFaceFlag(false);
     dc.EnableTextureStateFlag(false, 0);
@@ -630,7 +632,7 @@ void cSTETerrainView3D::DrawTerrainQuad(ITerrainDrawContext& dc, std::uint32_t x
     if (!c.terrainVisible[z] && !c.terrainVisible[z + 1]) return;
     const std::uint32_t base = z * s.vertexCountX;
     dc.SetVertexBuffer(0xb, static_cast<int>(s.vertexCountX), &s.points[base]);
-    const bool flipped = (TV(static_cast<int>(base + x)).flags & 0x3000) != 0;
+    const bool flipped = (CellFlags(static_cast<int>(x), static_cast<int>(z)) & 0x3000) != 0;
     dc.SetIndexBuffer(static_cast<int>(s.numTriangleIndicesPerRow), flipped ? s.flippedTriangleIndices.data() : s.triangleIndices.data());
     dc.DrawPrimsIndexed(0, static_cast<int>(x) * 6, 6);
 }
@@ -657,7 +659,7 @@ const std::uint16_t* cSTETerrainView3D::TexturedTerrainQuad(std::uint32_t x, std
     }
     const std::size_t index = static_cast<std::size_t>(z) * s.vertexCountX + x;
     if (x + 1 >= s.vertexCountX || index + s.vertexCountX + 1 >= s.points.size()) return nullptr;   // port guard: not a cell of the terrain
-    const bool flipped = (TV(static_cast<int>(index)).flags & 0x3000) != 0;
+    const bool flipped = (CellFlags(static_cast<int>(x), static_cast<int>(z)) & 0x3000) != 0;
     quad[0] = s.points[index];
     quad[1] = s.points[index + 1];
     quad[2] = s.points[index + s.vertexCountX];
@@ -771,7 +773,7 @@ void cSTETerrainView3D::DrawPlumbingInfo(ITerrainDrawContext& dc) {             
 void cSTETerrainView3D::SetColorOfWaterSurface() {                                                   // 0x10074f9c6
     Shared& s = S();
     const bool flag738 = host_ ? host_->RenderFlag738() : false;
-    const float night = nightFactor_;
+    const float night = s.ground ? s.ground->Terrain().night : nightFactor_;
     float adjust[3] = {1, 1, 1};
     if (night > 0.0f)
         for (int i = 0; i < 3; ++i) adjust[i] = 1.0f - (1.0f - s.waterNightColorAdjustment[i]) * night;
@@ -780,12 +782,11 @@ void cSTETerrainView3D::SetColorOfWaterSurface() {                              
                                                              : static_cast<float>(255 - (static_cast<std::uint8_t>(s.waterMinAlpha))) / s.waterDepthForMaxAlpha;
     const std::uint32_t maskW = static_cast<std::uint32_t>(s.waterGlareMaskBuf->Width()), maskH = static_cast<std::uint32_t>(s.waterGlareMaskBuf->Height());
     const std::uint32_t maxX = maskW - 1, maxZ = maskH - 1;
-    const std::vector<float>& depths = terrain_->WaterDepth();
     const std::uint8_t minAlpha8 = static_cast<std::uint8_t>(s.waterMinAlpha);
     for (std::int32_t z = waterRect_.top; z <= waterRect_.bottom; ++z) {
         for (std::int32_t x = waterRect_.left; x <= waterRect_.right; ++x) {
             const std::size_t idx = static_cast<std::size_t>(s.vertexCountX) * static_cast<std::size_t>(z) + static_cast<std::size_t>(x);
-            const float depth = depths[idx];
+            const float depth = WaterDepth(x, z);
             std::int32_t gi = static_cast<std::int32_t>(s.waterDepthToColorGradientFactor * depth);
             if (gi < 0) gi = 0;
             const std::uint32_t gradIndex = std::min<std::uint32_t>(static_cast<std::uint32_t>(gi), s.waterColorDepthGradientHt);

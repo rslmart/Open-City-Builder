@@ -71,6 +71,7 @@
 #include "sc4/ViewUtilities.h"
 #include "sc4/cSC4City.h"
 #include "sc4/cSTETerrain.h"
+#include "sc4/cSTETerrainView3D.h"
 #include "sc4/UndergroundConnectionOccupant.h"
 #include "app/NativeNetworkManager.h"
 #include "app/NativeZoneDeveloperHost.h"
@@ -145,7 +146,7 @@ constexpr std::uint32_t kLotTextureGroup = 0x0986135e;
 void TellScene(TextureBinding& b) {
     if (b.told || !platform::SimThreadActive()) return;
     b.told = true;
-    if (b.group == kLotTextureGroup) return;   // the table's lot textures are LotTextureBinding's, with every frame
+    if (b.group == kLotTextureGroup || b.group == kTerrainTextureGroup) return;   // the table's are LotTextureBinding's and the terrain view's, with every frame
     g_sceneTextures.Set({b.group, b.instance}, {b.id ? std::vector<std::uint32_t>{b.id} : std::vector<std::uint32_t>{}, false});
 }
 const TextureBinding* TextureRecord(std::uint32_t group, std::uint32_t instance) {
@@ -245,6 +246,7 @@ const sc4::CellTextureBinding* LotTextureBinding(std::uint32_t instance) {
 // The caches tell the drawing's table.
 void LoadSceneTexture(const scene::TextureKey& key) {
     if (key.group == kLotTextureGroup) LotTextureBinding(key.instance);
+    else if (key.group == kTerrainTextureGroup) LoadTerrainSceneTexture(key.instance);
     else TextureRecord(key.group, key.instance);
 }
 
@@ -1209,6 +1211,7 @@ void InstallLotBaseTextureHost() { sc4::SetLotBaseTextureHost(&g_lotBaseTextureH
 namespace {
 void DetachGroundScene() {   // before the managers it copies from
     ReportGroundScene();
+    if (g_groundScene) sc4::cSTETerrainView3D::SetFeed(nullptr);
     delete std::exchange(g_groundScene, nullptr);
 }
 }  // namespace
@@ -1309,15 +1312,19 @@ void AttachModelMakerOverlays(sc4::cSC43DRender& render, sc4::cSC4City& city) {
         DetachGroundScene();
         AttachShadowOverlay(render, *terrain);
         AttachDecalOverlays(render, city, *terrain);
-        if (platform::SimThreadActive())
+        if (platform::SimThreadActive()) {
             g_groundScene = new sc4::cGroundScene(*terrain, {ShadowOverlayManager(), DecalOverlayManager(0), DecalOverlayManager(1), DecalOverlayManager(2), DecalOverlayManager(3)});
+            sc4::cSTETerrainView3D::SetFeed(&g_groundScene->feed);
+        }
     }
 }
 
 void ExtractGroundScene(sc4::cSC43DRender& render) {
     if (Terrain() != &g_groundScene->Terrain()) return;   // the city goes, its view still stands
+    scene::TerrainState state;
+    const bool view = TerrainViewCityState(render, state);
     const scene::ViewRows rows = NextTerrainViewRows(render);
-    g_groundScene->Extract(NextShadowView(rows), NextDecalView(rows), LightingManager());
+    g_groundScene->Extract(NextShadowView(rows), NextDecalView(rows), LightingManager(), view ? &state : nullptr);
 }
 
 void ReportModelMaker() {

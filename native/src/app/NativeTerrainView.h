@@ -10,6 +10,8 @@ class SC4DrawContext;
 namespace gd { class cIGZGDriver; }
 namespace sc4 { class cSC43DRender; class cSTETerrain; class cSTETerrainView3D; class ITerrainViewHost; }
 
+namespace scene { struct TerrainState; }
+
 namespace native {
 
 // Creates the terrain view for `terrain` and registers its terrain and water passes with the renderer.
@@ -36,5 +38,12 @@ void DrawTerrainViewTexturedQuad(SC4DrawContext& dc, std::uint32_t x, std::uint3
 bool TerrainViewCullingInfo(int& rowBegin, int& rowEnd, const std::int32_t*& colStart, const std::int32_t*& colEnd);
 // The same tables as the next picture will have them: a camera move is worked into them only when the terrain is drawn.
 scene::ViewRows NextTerrainViewRows(sc4::cSC43DRender& render);
+// Built-in mod "simthread": the city's half of the terrain view for the next picture (cSTETerrainView3D::CityState), with the city lock;
+// false: there is no view of the ground scene's terrain.
+bool TerrainViewCityState(sc4::cSC43DRender& render, scene::TerrainState& state);
+// ... the drawing's half: what came into its copy goes into the view's arrays. No lock.
+void PrepareTerrainView();
+// A texture of the terrain view, told to the drawing's table (app/NativeSceneTextures.h).
+void LoadTerrainSceneTexture(std::uint32_t instance);
 
 }  // namespace native
