@@ -217,7 +217,7 @@ bool cTextureQueue::Empty() const {
 void cTextureQueue::FreeTexture(std::uint32_t id, bool queue) {
     CheckOwner("cTextureQueue::FreeTexture");
     const auto lock = Lock();
-    if (!queue) { table_.FreeTexture(id); return; }
+    if (!queue) { RunLocked(); table_.FreeTexture(id); return; }
     Command c;
     c.kind = Command::kFree;
     c.id = id;
@@ -228,7 +228,10 @@ bool cTextureQueue::CreateTexture(std::uint32_t id, std::uint32_t hint, std::uin
                                   std::uint32_t mipLevels, bool queue) {
     CheckOwner("cTextureQueue::CreateTexture");
     const auto lock = Lock();
-    if (!queue) return table_.CreateTexture(id, hint, format, width, height, mipLevels);
+    if (!queue) {
+        RunLocked();
+        return table_.CreateTexture(id, hint, format, width, height, mipLevels);
+    }
     Command c;
     c.kind = Command::kCreate;
     c.id = id;
@@ -247,6 +250,7 @@ bool cTextureQueue::LoadTextureLevel(std::uint32_t id, std::uint32_t level, std:
     CheckOwner("cTextureQueue::LoadTextureLevel");
     if (!queue) {
         const auto lock = Lock();
+        RunLocked();
         return table_.LoadTextureLevel(id, level, x, y, width, height, gdFormat, gdType, rowLengthPixels, pixels);
     }
     Command c;
@@ -279,9 +283,29 @@ bool cTextureQueue::LoadTextureLevel(std::uint32_t id, std::uint32_t level, std:
     return true;
 }
 
-std::uint32_t cTextureQueue::Run() {
-    CheckOwner("cTextureQueue::Run");
+bool cTextureQueue::Params(std::uint32_t id, TextureParams& out) {
     const auto lock = Lock();
+    return table_.GetTextureParams(id, out) || table_.GetTextureParams(0, out);
+}
+
+bool cTextureQueue::HasAlpha(std::uint32_t id) const {
+    const auto lock = Lock();
+    return table_.HasAlpha(id);
+}
+
+bool cTextureQueue::SetParam(std::uint32_t id, std::uint32_t param, std::uint32_t value) {
+    CheckOwner("cTextureQueue::SetParam");
+    const auto lock = Lock();
+    return table_.SetTextureParam(id, param, value);
+}
+
+std::uint32_t cTextureQueue::Run() {
+    if (!platform::OnMainThread()) platform::ThreadCheckFail("cTextureQueue::Run off the main thread");
+    const auto lock = Lock();
+    return RunLocked();
+}
+
+std::uint32_t cTextureQueue::RunLocked() {
     std::uint32_t failed = 0;
     for (Command& c : queue_) {
         switch (c.kind) {

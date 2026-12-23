@@ -1220,7 +1220,7 @@ void PrepareScene(bool mayRelease) {
     sc4::cSC43DRender* render = native::CityRenderer();
     cMoverScene* movers = render ? render->Movers() : nullptr;
     if (!movers) {
-        if (gDriver) gDriver->RunUploads(true);   // a check: the reacquire already ran the queue
+        if (gDriver) gDriver->RunUploads();
         return;
     }
     static const bool release = [] {
@@ -1234,6 +1234,7 @@ void PrepareScene(bool mayRelease) {
     {
         platform::CityFreePart free(mayRelease && release);
         open = free.Open();
+        if (gDriver) gDriver->RunUploads();
         movers->drawing.Prepare();
         prepared = platform::PerfNowMs();
     }
@@ -1355,7 +1356,7 @@ void Frame() {
 void CityLockReacquired() {
     if (sc4::cSC4Simulator* simulator = native::CitySimulatorObject(); simulator && simulator->InTick())
         platform::ThreadCheckFail("the main thread took the city lock inside a tick");
-    if (gDriver) gDriver->RunUploads(false);
+    if (gDriver) gDriver->RunUploads();
 }
 
 // The scenario verb uicheck: walks the window tree, counts the visible windows and reports each one whose area leaves the screen.

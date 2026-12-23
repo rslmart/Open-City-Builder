@@ -105,8 +105,24 @@ void TestUploadOrder() {
     const std::vector<std::string> want = {"create " + x, "load " + x + " 170", "destroy " + y, "load " + x + " 187"};
     CHECK(rec.events == want);
     CHECK(tick.yStillValid && tick.xNotYetThere && reused == tick.y && queue.Empty());
-    platform::CityShutdownRelease();
+    // without the reacquire's run (a frame's free part): the queue runs while the city is released, and an operation that runs at once
+    // runs what was queued before it first
     platform::SetCityReacquireHook(nullptr);
+    rec.events.clear();
+    tick.y = reused;
+    for (const bool released : {true, false}) {
+        tick.done = false;
+        platform::CityReleaseWindow window;
+        window.WaitForDay(5000);
+        CHECK(tick.done);
+        if (released) CHECK(queue.Run() == 0 && queue.Empty() && !rec.events.empty());
+        tick.y = tick.other;
+    }
+    CHECK(!queue.Empty());
+    rec.events.clear();
+    CHECK(queue.LoadTextureLevel(tick.x, 0, 0, 0, 1, 1, 3, 1, 0, b, false));
+    CHECK(queue.Empty() && !rec.events.empty() && rec.events.back() == "load " + std::to_string(tick.x) + " 187" && rec.events.size() >= 3);
+    platform::CityShutdownRelease();
     g_queue = nullptr;
 }
 
