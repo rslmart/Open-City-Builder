@@ -74,6 +74,7 @@ public:
             Add(view.unitsPerWorld);
             Add(view.smallest);
         }
+        // The records' own bytes: the vertices, indices and draws a mesh record points at are taken as never changing.
         for (int i = 0; i < records->MeshCount(); ++i) {
             Add(records->Mesh(i));
             Add(records->Material(i));

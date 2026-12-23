@@ -1193,6 +1193,42 @@ int main() {
             break;
         }
 
+        // the check's sum (SC4_SCENECHECK) moves with every argument, not with a record's count of references or a transform's of changes
+        {
+            struct Arguments {
+                int offset = 1;
+                float shade = 0.5f, alpha = 0.5f;
+                cS3DTransform transform;
+                MaterialFixture material;
+                s3d::SC4DrawAttributes attributes;
+            };
+            const auto sum = [](auto&& change) {
+                Arguments v;
+                change(v);
+                Driver driver;
+                SC4DrawContext dc;
+                dc.SetDriver(&driver);
+                SC4DrawContext::Tape tape;
+                tape.summing = true;
+                dc.RecordOn(&tape, false);
+                dc.SetDepthOffset(v.offset);
+                dc.SetShade(cS3DVector3{v.shade, 1.0f, 1.0f});
+                dc.SetTransparency(v.alpha);
+                dc.SetModelTransform(v.transform);
+                dc.SetRenderState(v.material.material, &v.attributes);
+                return tape.sum;
+            };
+            const std::uint64_t none = sum([](Arguments&) {});
+            CHECK(none == sum([](Arguments& v) { ++v.transform.changeCounter; ++v.material.material.refCount; }));
+            CHECK(none != sum([](Arguments& v) { v.offset = 2; }));
+            CHECK(none != sum([](Arguments& v) { v.shade = 0.25f; }));
+            CHECK(none != sum([](Arguments& v) { v.alpha = 0.25f; }));
+            CHECK(none != sum([](Arguments& v) { v.transform.translation[2] = 1.0f; }));
+            CHECK(none != sum([](Arguments& v) { v.material.material.b9 ^= 1; }));
+            CHECK(none != sum([](Arguments& v) { v.material.material.layers[0].scale = 3.0f; }));
+            CHECK(none != sum([](Arguments& v) { v.attributes.shade[3] = 0.5f; }));
+        }
+
         // a sprite from its record: the calls of s3d::cS3DModelInstanceAnimatedSprite::Draw
         for (const std::uint32_t flags : {0u, 2u, 6u}) {
             Driver byHand, submitted;
