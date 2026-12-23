@@ -32,6 +32,7 @@
 #include "rz/cRZRandom.h"
 #include "rz/cRZTimer.h"
 #include "sc4/CommonIIDs.h"
+#include "sc4/DestinationMap.h"
 #include "sc4/LimitTimer.h"
 #include "sc4/MiscTypes.h"
 #include "sc4/RetainedReference.h"
@@ -523,7 +524,7 @@ public:
     TrafficCellConnections& CellConnections(int x, int z) { return cellConnections_[CellIndex(x, z)]; }
     const TrafficCellConnections& CellConnections(int x, int z) const { return cellConnections_[CellIndex(x, z)]; }
     // +0x80: trip-capacity flag byte per cell (bit per lane group), rows x + 1, columns z + 1
-    std::vector<std::vector<std::uint8_t>>& CellTripFlags() { return cellTripFlags_; }
+    DestinationMap& CellTripFlags() { return cellTripFlags_; }
     std::array<int, 4>& ConnectionCounts() { return connectionCounts_; }          // +0x31c
     std::array<int, 4>& TripCapacityTotals() { return tripCapacityTotals_; }      // +0x32c
     void RecalculateNeighborConnectionCapacities();                              // 0x100087336
@@ -798,7 +799,7 @@ private:
     std::array<int, 4> connectionCounts_{};                                       // +0x31c: cells per lane group
     std::array<int, 4> tripCapacityTotals_{};                                     // +0x32c: destination capacity per group
     std::vector<TrafficCellConnections> cellConnections_;                         // +0x98, fixed 0x10000 cells (port: CellTableSide() squared)
-    std::vector<std::vector<std::uint8_t>> cellTripFlags_;                        // +0x80, [x + 1][z + 1]
+    DestinationMap cellTripFlags_;                                                // +0x80, [x + 1][z + 1]
     StandardTripParams tripParams_;                                               // +0xa70
 
     // ---- the live simulator ----

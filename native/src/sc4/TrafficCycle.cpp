@@ -205,8 +205,9 @@ public:
     std::uint8_t DestinationByte(int x, int z) override { return s_.DestinationByte(x, z); }
     void SetDestinationByte(int x, int z, std::uint8_t value) override {
         const std::size_t row = std::size_t(x + 1), column = std::size_t(z + 1);
-        if (row < s_.cellTripFlags_.size() && column < s_.cellTripFlags_[row].size()) s_.cellTripFlags_[row][column] = value;
+        if (s_.cellTripFlags_.Contains(row, column)) s_.cellTripFlags_.Set(row, column, value);
     }
+    const DestinationMap* Destinations() override { return &s_.cellTripFlags_; }
     std::uint32_t FreeDestinations(int k) override { return s_.FreeDestinations(k); }
     void DecrementFreeDestinations(int k) override { if (unsigned(k) < 4) --s_.connectionCounts_[std::size_t(k)]; }
     bool LotAtCell(int x, int z, SC4RectInt32& rect, cISCPropertyHolder*& holder) override {
@@ -235,7 +236,7 @@ private:
 
 std::uint8_t cSC4TrafficSimulator::DestinationByte(int x, int z) const {
     const std::size_t row = std::size_t(x + 1), column = std::size_t(z + 1);
-    if (row >= cellTripFlags_.size() || column >= cellTripFlags_[row].size()) return 0;
+    if (!cellTripFlags_.Contains(row, column)) return 0;
     return cellTripFlags_[row][column];
 }
 
@@ -1051,7 +1052,8 @@ void cSC4TrafficSimulator::DoPostCityInit() {
         for (const auto& [id, holder] : loaded_.pools) neighborPools_[id] = holder;   // a repeated id: the last one wins
         if (loaded_.destinations.size() == cellTripFlags_.size())
             for (std::size_t row = 0; row < cellTripFlags_.size(); ++row)
-                if (loaded_.destinations[row].size() == cellTripFlags_[row].size()) cellTripFlags_[row] = loaded_.destinations[row];
+                if (loaded_.destinations[row].size() == cellTripFlags_[row].size())
+                    for (std::size_t column = 0; column < cellTripFlags_.Columns(); ++column) cellTripFlags_.Set(row, column, loaded_.destinations[row][column]);
     }
     {
         std::vector<cSC4NetworkOccupant*> all;
