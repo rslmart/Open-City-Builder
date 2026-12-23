@@ -21,6 +21,7 @@
 #undef PeekMessage
 #undef DispatchMessage
 #undef DrawText
+#undef DrawState
 #undef CreateWindow
 #undef FindWindow
 #undef RegisterClass
