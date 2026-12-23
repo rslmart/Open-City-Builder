@@ -358,6 +358,7 @@ void cSC4Region::LoadCityLocations() {
         cSLBuffer buffer(path, static_cast<std::int32_t>(kRegionConfigBitmapColorType), false);
         if (buffer.GetBuffer()) {
             ParseCityLocations(buffer.GetBuffer());
+            if (RegionHost()) RegionHost()->SettleCombinedTiles(RegionDirectoryPath(), *this);   // port
             return;
         }
     }

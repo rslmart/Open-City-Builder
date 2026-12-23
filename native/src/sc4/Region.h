@@ -110,6 +110,10 @@ public:
     // cSC4TutorialRegistry::SetActive @ 0x1006433ee, reached through cISC4App vslot 0x178.
     virtual void SetTutorialActive(int guid, bool active) = 0;
 
+    // Port (app/NativeHugeTiles.h): config.bmp of the region at `directory` was just read, its saves not yet: a Combine or Split
+    // of its tiles that was interrupted is ended.
+    virtual void SettleCombinedTiles(const cRZString& directory, class cISC4Region& region) { (void)directory, (void)region; }
+
     // cISC4RegionalCity virtuals the partial interface does not declare (original vslot).
     virtual void GetCityPosition(const cISC4RegionalCity* city, int& x, int& z) = 0;        // 0x28
     virtual void GetCitySize(const cISC4RegionalCity* city, int& width, int& height) = 0;   // 0x38
