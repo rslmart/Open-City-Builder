@@ -64,6 +64,7 @@ struct FakeStore final : gd::IBackingStore {
         ++destroys;
     }
     bool Exists() const override { return exists; }
+    std::function<void(int w, int h)> shifted;   // a restore that is not at its own place
     std::vector<int> frame, stored;   // the pixels, where a test looks at them
     void Copy(const std::vector<int>& from, std::vector<int>& to, int srcX, int srcY, int w, int h, int dstX, int dstY) {
         for (int y = 0; y < h && !frame.empty(); ++y)
@@ -81,6 +82,7 @@ struct FakeStore final : gd::IBackingStore {
     }
     void RestoreToFrame(int srcX, int srcY, int w, int h, int dstX, int dstY) override {
         Copy(stored, frame, srcX, srcY, w, h, dstX, dstY);
+        if (shifted && (srcX != dstX || srcY != dstY)) shifted(w, h);
         ++restores;
         lastRestoreSrcX = srcX;
         lastRestoreSrcY = srcY;
@@ -2672,7 +2674,10 @@ int main() {
         cellHost.light = &ground;
         sc4::SetCellTextureModelHost(&cellHost);
         // free: the static view is drawn without the city, and what the city does before the next picture it does in the middle of this one
-        const auto run = [&](bool on, bool check, bool free = false) {
+        // shaken: while the screen shakes, nothing of which is in the static view's own calls. The place where the moving view starts goes to `cuts`.
+        std::vector<std::size_t> cuts;
+        std::vector<std::string> saves;
+        const auto run = [&](bool on, bool check, bool free = false, bool shaken = false) {
             if (free) platform::CityLockData().mode = platform::SimThreadMode::Normal;   // no simulation thread
             platform::CityLockData().turns = free;
             LogDriver log;
@@ -2684,6 +2689,7 @@ int main() {
             FakeHost host;
             host.citySize = 4096.0f;
             host.settings.dirtyMaxAge = 2;
+            if (shaken) host.settings.shakeOffsetX = -4, host.settings.shakeOffsetY = 37;
             SetRender3DHost(&host);
             auto* render = new cSC43DRender();
             render->AddRef();
@@ -2701,6 +2707,8 @@ int main() {
             FakeMovers movers;
             if (on) render->EnableMovers(movers);
             render->SetFreeDraw(free);
+            cuts.clear();
+            saves.clear();
             shine(1);
             host.lighting->scene = &ground;
             host.lighting->revision = 1;
@@ -2721,11 +2729,16 @@ int main() {
             std::vector<std::string> pictures;
             const auto draw = [&] {
                 log.log.clear();
+                cuts.push_back(0);
+                if (shaken) store.shifted = [&](int w, int h) { if (w == 636 && h == 443) cuts.back() = log.log.size(); };
                 render->Draw();
+                store.shifted = nullptr;
                 char text[160];
                 std::snprintf(text, sizeof text, "store %d %d save %d %d %d %d restore %d %d dirty %zu\n", store.saves, store.restores, store.lastSaveSrcX, store.lastSaveSrcY,
                               store.lastSaveWidth, store.lastSaveHeight, store.lastRestoreSrcX, store.lastRestoreSrcY, render->DirtyRectangleCount());
                 pictures.push_back(log.log + text);
+                std::snprintf(text, sizeof text, "%d: %d %d %d %d to %d %d", store.saves, store.lastSaveSrcX, store.lastSaveSrcY, store.lastSaveWidth, store.lastSaveHeight, store.lastSaveDstX, store.lastSaveDstY);
+                saves.push_back(text);
             };
             const auto view = [&](int zoom, int rotation) {
                 const int oldZoom = render->GetViewUtilities()->Zoom(), oldRotation = render->GetViewUtilities()->Rotation();
@@ -2844,8 +2857,8 @@ int main() {
             }
             if (free) {
                 const cStaticScene& statics = *render->Statics();
-                std::printf("static view without the city: %u pictures, %u / %u / %u with it, %d changes meanwhile\n", statics.free, statics.held[0], statics.held[1], statics.held[2], early);
-                CHECK(statics.free > 30 && statics.held[0] + statics.held[1] + statics.held[2] == 0 && statics.missing == 0 && early > 100);
+                std::printf("static view without the city: %u pictures, %u / %u with it, %d changes meanwhile\n", statics.free, statics.held[0], statics.held[1], early);
+                CHECK(statics.free > 30 && statics.held[0] + statics.held[1] == 0 && statics.missing == 0 && early > 100);
             }
             view(3, 1);   // nothing is static so near
             draw();
@@ -2984,6 +2997,26 @@ int main() {
                 break;   // the later ones follow from it
             }
         }
+        // The screen shakes: the static view is drawn and saved as in the run without the mod in which it does not, up to the place where it
+        // is shown shifted. Only a slide's own picture, which does not shake, has no such place.
+        run(false, false);
+        const std::vector<std::string> stillSaves = saves;
+        const std::vector<std::string> shaken = run(true, false, true, true);
+        CHECK(shaken.size() == off.size() && saves == stillSaves);
+        for (std::size_t i = 0; i < saves.size(); ++i)
+            if (saves[i] != stillSaves[i]) { std::printf("saves %zu: %s, %s\n", i, saves[i].c_str(), stillSaves[i].c_str()); break; }
+        int shown = 0, wrong = 0;
+        for (std::size_t i = 1; i < 122; ++i) {   // the first is not shaken yet; the last ones are not kept
+            const std::size_t cut = cuts[i] != 0 ? cuts[i] : off[i].find("store ");
+            shown += cuts[i] != 0;
+            if (shaken[i].compare(0, cut, off[i], 0, cut) == 0 || ++wrong != 1) continue;
+            const auto at = static_cast<std::size_t>(std::mismatch(shaken[i].begin(), shaken[i].end(), off[i].begin(), off[i].end()).first - shaken[i].begin());
+            const std::size_t from = at > 200 ? at - 200 : 0;
+            std::printf("FAIL shaken picture %zu differs at %zu of %zu\n--- drawn\n%s\n--- original\n%s\n", i, at, cut, shaken[i].substr(from, 400).c_str(), off[i].substr(from, 400).c_str());
+        }
+        CHECK(wrong == 0);
+        if (shown <= 80) std::printf("shaken pictures: %d\n", shown);
+        CHECK(shown > 80);
         sc4::SetCellTextureModelHost(nullptr);
         ground.Drop();
         ground.link.FreeReturned([](scene::GroundResource* r) { delete static_cast<scene::LightResource*>(r); });
