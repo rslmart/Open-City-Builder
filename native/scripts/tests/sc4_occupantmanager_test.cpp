@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 
 #include <random>
 #include <unordered_set>
@@ -595,6 +596,42 @@ int main() {
             CHECK(wrong == 0 && hits > 1000 && longest > 8);
             mixed->Release();
             for (Box* o : boxes) o->Release();
+        }
+        {   // a 512 city's record with many occupants, each listed in two cells: the cells list them in the order of the record,
+            // and each is held once, with the box read before the grid (every second one) or after it
+            constexpr int kMany = 3000, kPerCell = 50;
+            std::vector<Box*> many;
+            PortMemoryOStream record;
+            record.SetUint16(1);
+            record.SetFloat32(8192); record.SetFloat32(8192);
+            record.SetSint32(128); record.SetSint32(128); record.SetSint32(512); record.SetSint32(512);
+            record.SetUint32(256);
+            for (int x = 0; x < 256; ++x) {
+                record.SetUint32(256);
+                for (int z = 0; z < 256; ++z) record.SetUint32((x == 70 || x == 71) && z >= 70 && z < 70 + kMany / kPerCell ? kPerCell : 0u);
+            }
+            for (int i = 0; i < kMany; ++i) {
+                many.push_back(new Box(400, 400, 500, 410, 7));
+                many.back()->AddRef();
+                const std::uint16_t z = std::uint16_t(70 + i / kPerCell), cells[4] = {70, z, 71, z};
+                if (i % 2 == 0) many.back()->SetOccupantManagerBBox(cells);
+            }
+            SaveStream manyStream(record.bytes());
+            for (int column = 0; column < 2; ++column) manyStream.objects.insert(manyStream.objects.end(), many.begin(), many.end());
+            auto* city = new cSC4OccupantManager();
+            city->AddRef();
+            CHECK(city->Read(manyStream) && manyStream.next == std::size_t(2 * kMany));
+            int misplaced = 0, wrongRefs = 0;
+            for (int i = 0; i < kMany; ++i) {
+                for (int x = 70; x < 72; ++x) {
+                    const auto* list = city->GetOccupantListNoClip(x, 70 + i / kPerCell, false);
+                    misplaced += !list || list->size() != std::size_t(kPerCell) || *std::next(list->begin(), i % kPerCell) != reinterpret_cast<std::uintptr_t>(static_cast<cISC4Occupant*>(many[std::size_t(i)]));
+                }
+                wrongRefs += refs(many[std::size_t(i)]) != 2;   // ours and the manager's
+            }
+            CHECK(misplaced == 0 && wrongRefs == 0);
+            city->Release();   // (never initialised: it lets go of nothing)
+            for (Box* o : many) while (o->Release() != 0) {}
         }
     }
     a->Release(); b->Release();

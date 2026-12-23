@@ -993,7 +993,7 @@ bool cSC4OccupantManager::Read(cIGZIStream& stream) {
     // The grid of a city larger than the original's largest holds one reference per occupant, however many cells list it: Init
     // may file it again by box (see RefileGrid), and a box the read cannot see yet tells nothing about how many cells it spans.
     const bool holdOnce = SideFor(cellsX_, cellsZ_) > kWorldCells;
-    std::unordered_set<cISC4Occupant*> seen;
+    InternalOccupantHashSet seen;
     for (std::uint32_t x = 0; x < columns; ++x) {
         std::uint32_t rows = 0;
         stream.GetUint32(rows);
@@ -1016,7 +1016,7 @@ bool cSC4OccupantManager::Read(cIGZIStream& stream) {
                 std::uint16_t c[4];
                 const bool single = o->GetOccupantManagerBBox(c) && c[0] >= c[2] && c[3] <= c[1];
                 cell->push_back(reinterpret_cast<std::uintptr_t>(o) + (single ? 1 : 0));
-                if ((holdOnce || !single) && !seen.insert(o).second) o->Release();   // already loaded from another cell
+                if ((holdOnce || !single) && !seen.insert(o)) o->Release();   // already loaded from another cell
             }
         }
     }
