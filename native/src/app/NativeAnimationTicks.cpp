@@ -51,6 +51,7 @@ namespace { std::atomic<std::uint64_t> g_presented{0}; }   // the main thread co
 void NoteFramePresented() { g_presented.fetch_add(1, std::memory_order_relaxed); }
 
 void TickAnimationOnly(bool (*pick)(cIGZMessageTarget2*)) { if (g_atm) g_atm->TickOnly(pick); }
+bool AnimatesAny(bool (*pick)(cIGZMessageTarget2*)) { return g_atm && g_atm->HasAny(pick); }
 
 std::uint32_t TickAnimation(bool (*skip)(cIGZMessageTarget2*)) {
     if (!g_atm) return 0;

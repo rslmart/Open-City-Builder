@@ -2400,6 +2400,55 @@ int main() {
                         return at == std::string::npos ? std::string() : log.log.substr(at);
                     };
                     render->SetBackingStoreEnabled(true);
+                    // the simulation thread publishes the next picture: the same calls as a turn's own, and none while the last one waits
+                    over.draw = [](SC4DrawContext& c) {
+                        const float vertices[2][4] = {{77.0f}, {78.0f}};
+                        c.SetTexture(902, 0);
+                        c.DrawPrims(0, 1, 2, vertices);
+                    };
+                    const auto step = [&](std::function<void()> work) {
+                        tick.work = std::move(work);
+                        tick.done = false;
+                        platform::citylock::Wake(platform::CityLockData());
+                        for (int i = 0; i < 5000 && !tick.done; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                        CHECK(tick.done);
+                        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                    };
+                    CHECK(frame(true));
+                    const std::string before = shown();
+                    std::uint32_t causes = ~0u;
+                    int published = 0;
+                    const auto publish = [&] {
+                        for (int i = 0; i < 2; ++i) {
+                            if (!render->StepContext()) continue;
+                            render->PublishMovingView();
+                            ++published;
+                        }
+                    };
+                    step([&] {
+                        causes = render->PictureCauses();
+                        for (std::size_t i = 10; i < 30; ++i) place(models[i], 2300.0f + static_cast<float>(i), 2200.0f), render->MoveModel(&models[i]);
+                        publish();
+                    });
+                    CHECK(causes == 0 && published == 1 && !frame(false) && shown() == before);   // not taken yet
+                    CHECK(render->TakeMovingView() && !render->TakeMovingView() && !frame(false));
+                    const std::string stepped = shown();
+                    CHECK(stepped != before && frame(true) && shown() == stepped);
+                    // ... and the city closes before it is taken
+                    step(publish);
+                    CHECK(published == 2 && render->TakeMovingView());
+                    step(publish);
+                    {
+                        const platform::NestScope nest;
+                        platform::CityNeed(platform::CityNeedReason::Store);
+                        cRZMessage2Standard shutdown;
+                        shutdown.SetType(0x26d31ec2);
+                        render->DoMessage(&shutdown);
+                        CHECK(published == 3 && !render->TakeMovingView() && movers.out == 0 && !render->StepContext());
+                        CHECK(render->PictureCauses() == platform::Bit(platform::TurnCause::Store));
+                        platform::CityEndFrame();
+                    }
+                    const std::uint64_t kept = render->movingStats.kept, waits = platform::CityLockData().waits;
                     render->StartScreenShake(20.0f, 1000.0f);
                     CHECK(frame(true));
                     const std::string picture = shown();
@@ -2410,13 +2459,13 @@ int main() {
                     tick.done = false;
                     platform::citylock::Wake(platform::CityLockData());
                     for (int i = 0; i < 5000 && !tick.done; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                    CHECK(tick.done && !frame(false) && shown() == picture && render->movingStats.kept == 2);
+                    CHECK(tick.done && !frame(false) && shown() == picture && render->movingStats.kept == kept + 2);
                     std::this_thread::sleep_for(std::chrono::milliseconds(20));
-                    CHECK(frame(true) && shown() != picture && platform::CityLockData().waits == 0);
+                    CHECK(frame(true) && shown() != picture && platform::CityLockData().waits == waits);
                     // without a kept static view the picture waits for the city, and is counted
                     cSC43DRender::CreateBackingStore();
-                    CHECK(!frame(false) && platform::CityLockData().waits == 1 &&
-                          platform::CityLockData().needs[static_cast<int>(platform::CityNeedReason::Store)] == 1);
+                    CHECK(!frame(false) && platform::CityLockData().waits == waits + 1 &&
+                          platform::CityLockData().needs[static_cast<int>(platform::CityNeedReason::Store)] == waits + 1);
                 }
                 platform::CityShutdownRelease();
             }

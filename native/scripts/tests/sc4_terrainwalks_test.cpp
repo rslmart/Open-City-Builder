@@ -1,8 +1,11 @@
 // The picks on the drawing's copy of the ground (scene::GroundDrawing::Surface) against the same picks on the live terrain, and when
 // the copy is not used: a packet not prepared yet, or a tile that never came.
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <thread>
 
 #include "platform/CityLock.h"
 #include "sc4/GroundScene.h"
@@ -39,6 +42,26 @@ void Picture(cGroundScene& ground) {
     platform::CityFreePart part(false);
     ground.drawing.Prepare();   // a read of the city here aborts
 }
+
+// The simulation thread, with one extraction for each time it is asked.
+struct Extraction final : platform::CityWorkerHooks {
+    cGroundScene& ground;
+    std::atomic<bool> wanted{false};
+    explicit Extraction(cGroundScene& g) : ground(g) {}
+    bool CanTick() override { return wanted; }
+    double MsUntilTick() override { return 0.0; }
+    std::uint32_t Tick(std::uint32_t) override {
+        ground.Extract({}, {}, nullptr);
+        wanted = false;
+        return 0;
+    }
+    void Run() {
+        wanted = true;
+        const platform::CityReleaseWindow window;
+        for (int i = 0; i < 5000 && wanted; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        CHECK(!wanted);
+    }
+};
 
 struct Answers { int dry = 0, wet = 0, wetter = 0, marched = 0, flipped = 0, edge = 0; };
 
@@ -103,6 +126,22 @@ int main() {
     for (int i = 0; i < 3; ++i) Picture(ground);
     n = Compare(terrain, view, ground);
     CHECK(n.flipped > 1000 && n.wetter > 100);
+
+    // A packet of the simulation thread's step: the last picture's ground answers until it is prepared, then the new one does.
+    Extraction step(ground);
+    platform::CityStartWorker(platform::SimThreadMode::Normal, &step);
+    terrain.SetAltitudeAtVertex(20, 20, 150.0f);
+    for (int i = 0; i < 3; ++i) {   // (the water, as above)
+        step.Run();
+        CHECK(ground.HasSurface());
+        ground.drawing.Prepare();
+    }
+    Compare(terrain, view, ground);
+    step.Run();
+    ground.Outdated();   // the city goes before it is read
+    ground.drawing.Prepare();
+    CHECK(!ground.HasSurface());
+    platform::CityShutdownRelease();
 
     std::printf(failures ? "sc4_terrainwalks: %d FAILED\n" : "sc4_terrainwalks: all ok\n", failures);
     return failures ? 1 : 0;

@@ -48,8 +48,7 @@ public:
         FreeReturned();
         const int vertsX = static_cast<int>(terrain_.CellCountX()) + 1, vertsZ = static_cast<int>(terrain_.CellCountZ()) + 1;
         if (terrain_.Vertices().size() != static_cast<std::size_t>(vertsX) * static_cast<std::size_t>(vertsZ)) {   // shut down
-            ++serial_;   // what is prepared is not used
-            return;
+            return Outdated();
         }
         bool everything = !begun_ || vertsX != vertsX_ || vertsZ != vertsZ_;
         for (const Layer& layer : layers_) everything |= layer.changes.all;
@@ -81,6 +80,11 @@ public:
                 // A label's texture is made when it is asked for, and kept while it is asked for in every picture.
                 // (The slots that stopped being labels are among the changed ones, so the set stays as it is here.)
                 for (std::uint32_t slot : layer.labels) SendOverlay(index, slot);
+                // A texture's number can change without its overlay. In a turn Moved finds those that are drawn.
+                if (!platform::OnMainThread())
+                    for (std::uint32_t slot = 0; slot < layer.sent.size(); ++slot)
+                        if (const scene::OverlayResource* copy = layer.sent[slot].copy; copy && copy->texture && static_cast<const IOverlayTexture*>(copy->texture)->GlTextureId() != copy->textureId)
+                            SendOverlay(index, slot);
             }
             layer.changes.Clear();
         }
@@ -115,8 +119,12 @@ public:
     }
 
     const cSTETerrain& Terrain() const { return terrain_; }
-    void Outdated() { ++serial_; }   // what is prepared is not used: the city goes
-    bool HasSurface() { return drawing.HasSurface(serial_); }
+    void Outdated() {   // what is prepared is not used: the city goes
+        ++serial_;
+        if (platform::OnMainThread()) least_ = serial_;
+    }
+    // Main thread, with or without the city: the drawing has the ground of the last turn's packet or a newer one.
+    bool HasSurface() { return drawing.HasSurface(least_); }
 
     struct Count {
         unsigned prepared = 0, live = 0;   // pictures drawn from the prepared arrays / from the live city after all
@@ -146,6 +154,7 @@ private:
     const scene::GroundPicture& Current() { return drawing.link.Current().body; }
     void Publish() {
         drawing.link.PacketBody().serial = ++serial_;
+        if (platform::OnMainThread()) least_ = serial_;
         drawing.link.Publish();
     }
     // Everything is sent anew, in an epoch of its own: every handle given out before is dead.
@@ -301,6 +310,7 @@ private:
     Layer layers_[scene::kGroundLayers];
     std::vector<SentTile> heights_, crests_, splits_, water_;
     std::uint64_t heightsAt_ = 0, crestsAt_ = 0, splitsAt_ = 0, serial_ = 0;
+    std::uint64_t least_ = 0;   // the main thread's: the last turn's packet
     int vertsX_ = 0, vertsZ_ = 0, tilesX_ = 0, tilesZ_ = 0, waterRow_ = 0;
     bool begun_ = false;
 };

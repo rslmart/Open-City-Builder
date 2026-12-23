@@ -223,6 +223,7 @@ double NowMs();
 std::uint32_t GameTicks();   // SDL_GetTicks as the recovered code reads it
 void InstallStubClock();
 void PumpTimers();
+bool TimerDue();
 }  // namespace linuxapp
 
 namespace {
@@ -1145,6 +1146,8 @@ bool gAudioWanted = false;
 bool gInteractive = false;   // a player's run (no --script / --shot): the startup alerts show their message box
 bool gQuit = false;   // ends the main loop (the window's close button, the game's own quit)
 
+std::uint32_t gTurnCauses = 0;   // of the last turn (platform/TurnCause.h)
+
 // SC4_FRAMEPROF (stderr) / SC4_PERFLOG=<file>: milliseconds spent in each part of every frame, the time since the previous
 // frame began (it includes presenting and the window events), the draw count and the city view's scroll state.
 struct FrameLaps {
@@ -1191,6 +1194,7 @@ struct FrameLaps {
                           static_cast<unsigned long long>(city.turnsRefused), static_cast<unsigned long long>(city.waits),
                           static_cast<unsigned long long>(city.needs[static_cast<int>(platform::CityNeedReason::Store)]),
                           static_cast<unsigned long long>(city.needs[static_cast<int>(platform::CityNeedReason::Frame)]));
+        if (turn && platform::CityLockData().loop) scene += " turncause=" + platform::TurnCauseNames(gTurnCauses);
         platform::PerfNote("frame %6.1f ms%s |%s draws %u%s rbutton %d%s%s%s", interval, interval > 25 ? " SLOW" : "", line.c_str(),
                            total - draws, state, int(rightButton), lock, turns, scene.c_str());
         scene.clear();
@@ -1231,17 +1235,27 @@ void PlanFrameStart() {
 }
 
 // Turns (platform/CityLock.h): the frames of a city view come at the display's rate, and the interval above is the turns' instead:
-// one in it, and one in each frame while a click, a key or the wheel waits, the view scrolls or the simulation is held for it. A mouse
+// one in it if something needs one (platform/TurnCause.h; none does: no turn), and one in each frame while a click, a key or the wheel
+// waits, the view scrolls or the simulation is held for it. A mouse
 // that only moves does not count: it would take a turn from every frame. A turn is long where much moves (the animation of a large city
 // takes 30 ms): while the simulation is behind, the interval's turns also leave it as much time as the last one and its step took
 // (platform::CityPace), unless a drag waits (a mouse that moves with a button down).
 double gPacedMs = 0, gRefreshMs = 1000.0 / 60.0;   // when the last frame was presented; the display's period
-bool TurnDue(double at) {
+// What the main thread itself needs a turn for at that time.
+std::uint32_t MainCauses(double at) {
+    using enum platform::TurnCause;
     const sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
+    const auto bit = [](bool on, platform::TurnCause cause) { return on ? platform::Bit(cause) : 0u; };
+    return bit(native::HeldInput().Any([](const SDL_Event&) { return true; }), Input) | bit(native::ToolTicks(), Tool) |
+           bit(view && (view->IsScrolling() || view->IsSimHiddenPaused()), Scroll) | bit(native::g_cityInbox.Waiting() != 0, Asked) |
+           bit(linuxapp::TimerDue(), Timer) | bit(at - gFrameStartMs >= platform::kServicesMs, Services);
+}
+bool TurnDue(double at) {
     const bool share = !native::HeldInput().Any([](const SDL_Event& e) { return e.type == SDL_EVENT_MOUSE_MOTION && e.motion.state != 0; });
-    const double due = std::max(gFrameStartMs + FrameCapMs(), share ? NowMs() + platform::CityShareLeftMs() : 0.0);
-    return due <= at + 1.0 || platform::CityLockData().asked != 0 ||
-           native::HeldInput().Any([](const SDL_Event& e) { return e.type != SDL_EVENT_MOUSE_MOTION; }) || (view && (view->IsScrolling() || view->IsSimHiddenPaused()));
+    const std::uint32_t causes = MainCauses(at) | platform::CityCauses();
+    const bool urgent = platform::CityLockData().asked != 0 || (causes & platform::Bit(platform::TurnCause::Scroll)) ||
+                        native::HeldInput().Any([](const SDL_Event& e) { return e.type != SDL_EVENT_MOUSE_MOTION; });
+    return platform::TurnWanted(causes, urgent, at - gFrameStartMs, FrameCapMs(), share ? NowMs() + platform::CityShareLeftMs() - at : 0.0);
 }
 // The wait for the display is most of a frame. The turn that the next frame wants is asked for shortly before it starts: the tick that
 // runs ends in time, and the simulation does not stand still for the whole of that wait.
@@ -1275,6 +1289,12 @@ void PrepareScene(bool mayRelease) {
         if (gDriver) gDriver->RunUploads();
         return;
     }
+    if (platform::CityLockData().turns && platform::CityLockData().stepsHere) {   // a turn that the picture does not need ends here: it is the last step's
+        static std::uint64_t freed = 0;
+        gTurnCauses |= render->PictureCauses() | (native::EffectsCauses() & platform::Bit(platform::TurnCause::Flash));
+        if (gDriver && std::exchange(freed, gDriver->TexturesFreed()) != gDriver->TexturesFreed()) gTurnCauses |= platform::Bit(platform::TurnCause::Textures);
+        if (!(gTurnCauses & platform::kPictureCauses)) return platform::CityEndFrame();
+    }
     native::ExtractGroundScene(*render);
     const std::size_t groundBytes = ground->drawing.link.WaitingBytes();   // what this picture sent
     const double extracted = platform::PerfNowMs(), firstHold = extracted - platform::CityLockData().mainHoldSince;
@@ -1304,7 +1324,12 @@ void PlotFrame() {
     sc4::cSC43DRender* render = platform::CityWorkerExists() ? native::CityRenderer() : nullptr;
     const bool movers = render && render->Movers();
     if (movers) render->SetFreeDraw(SceneFree());
-    if (movers && native::TakeEffectsRecord() && gDriver) gDriver->RunUploads();   // the textures it is the first to use, before it is drawn
+    bool newer = movers && native::TakeEffectsRecord();
+    if (movers && native::g_groundScene && !platform::OwnsCityLock() && render->TakeMovingView()) {   // the simulation thread's picture, with its ground
+        native::g_groundScene->drawing.Prepare();
+        newer = true;
+    }
+    if (newer && gDriver) gDriver->RunUploads();   // the textures it is the first to use, before it is drawn
     gMgr->Plot();
     if (render != native::CityRenderer() || !movers) return;
     render->SetFreeDraw(false);
@@ -1412,9 +1437,11 @@ bool FrameGoesByTurns() {
 void Frame() {
     platform::NestScope nest;   // nothing inside a frame opens a release window of the city lock
     const bool byTurns = FrameGoesByTurns();
+    const std::uint32_t causes = byTurns ? MainCauses(NowMs()) : 0;   // before the input is handled
     const bool turn = platform::CityBeginFrame(byTurns, byTurns && TurnDue(NowMs()));
     gLaps.turn = turn;
     if (turn) {
+        gTurnCauses = causes | platform::CityCauses().exchange(0);
         if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal) {
             PlanFrameStart();
             if (gMessages2) gMessages2->SendHeld();   // what the simulation thread's ticks sent to the windows

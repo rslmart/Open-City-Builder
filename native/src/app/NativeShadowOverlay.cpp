@@ -365,18 +365,25 @@ public:
         static const bool enabled = std::getenv("SC4_NOSHADOWS") == nullptr;
         if (!enabled || !g_manager || !g_terrain) return;
         const ShadowColour light;
-        const cS3DVector4& colour = light.colour;
-        const float strength = light.strength, threshold = light.threshold;
-        static cSC4PackedRenderState state;
-        static bool packed = false;
-        if (!packed) { state.PackRenderState(true, true, true, true, true, 1, false, 1, 4, 5, 4, 0.5f, -1, -1); packed = true; }   // renderStates_[kOverlayDrawModeShadow] (InitDrawStates)
+        if (!platform::OnMainThread() && platform::CitySimThreadMode() == platform::SimThreadMode::Normal)   // a step's picture: the arrays that its ground packet makes
+            return context.CallLater([light](SC4DrawContext& playing) {
+                if (g_groundScene) Submit(playing, light, g_groundScene->drawing.shadows, true);
+            });
         const ShadowInputs in = ReadInputs(light);
         ShadowArrays fresh;
         const scene::ShadowArrays* prepared = PreparedShadows(in);
         if (prepared) {}
         else if (g_keep) RefreshKept(in);
         else BuildShadows(in, fresh);
-        const scene::ShadowArrays& arrays = prepared ? *prepared : g_keep ? g_kept.arrays : fresh;
+        Submit(context, light, prepared ? *prepared : g_keep ? g_kept.arrays : fresh, prepared != nullptr);
+    }
+private:
+    static void Submit(SC4DrawContext& context, const ShadowColour& light, const scene::ShadowArrays& arrays, bool prepared) {
+        const cS3DVector4& colour = light.colour;
+        const float strength = light.strength, threshold = light.threshold;
+        static cSC4PackedRenderState state;
+        static bool packed = false;
+        if (!packed) { state.PackRenderState(true, true, true, true, true, 1, false, 1, 4, 5, 4, 0.5f, -1, -1); packed = true; }   // renderStates_[kOverlayDrawModeShadow] (InitDrawStates)
         const Batches& byTexture = arrays.batches;
         if (byTexture.empty()) return;
         context.ResetModelViewTransform();
@@ -420,7 +427,6 @@ public:
         if (std::getenv("SC4_DEBUG") && (reported++ < 3 || reported % 300 == 0))
             std::fprintf(stderr, "shadow overlay: %zu live, %zu vertices in %zu texture batches, colour %.2f %.2f %.2f strength %.2f threshold %.2f mask %d\n", arrays.live, total, byTexture.size(), colour.x, colour.y, colour.z, strength, threshold, mask);
     }
-private:
     std::uint32_t refs_ = 1;
 };
 

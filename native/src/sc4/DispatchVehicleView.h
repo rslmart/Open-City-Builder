@@ -247,7 +247,10 @@ public:
     void UntrackOccupant(int trackId, bool force) override { Untrack(static_cast<std::uint32_t>(trackId), force); }
 
     // cISC4ViewObject3D
-    void DrawViewObject(SC4DrawContext& context) override { Update(&context); }
+    void DrawViewObject(SC4DrawContext& context) override {
+        if (!tracks_.empty() || platform::OnMainThread()) Update(&context);   // it lists the windows, also with nothing to show
+    }
+    bool DrawsInTurnsOnly() const override { return !tracks_.empty(); }   // the arrows avoid the windows and change the camera
     // cIGZMessageTarget2
     bool DoMessage(cIGZMessage2* message) override;                // 0x0019c048
 

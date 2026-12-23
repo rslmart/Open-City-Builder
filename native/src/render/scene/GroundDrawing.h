@@ -122,7 +122,7 @@ public:
         float WaterDepth(int x, int z) const { return ground.water_.At(x, z); }
         bool Flipped(int x, int z) const { return ground.splits_.At(x, z) != 0.0f; }
     };
-    bool HasSurface(std::uint64_t serial) { return whole_ && Ready(serial); }   // false: no packet with this number, or a tile is missing
+    bool HasSurface(std::uint64_t serial) { return whole_ && ready_ && link.Current().body.serial >= serial; }   // false: only older packets, or a tile is missing
     Surface CurrentSurface() { return {*this, link.Current().body}; }
 
     // Nothing is kept: everything goes to the return list (the caller holds the city).

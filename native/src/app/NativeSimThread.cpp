@@ -1,3 +1,4 @@
+#include "app/NativeCityView.h"
 #include "app/NativeSimThread.h"
 
 #include <cstdint>
@@ -12,6 +13,7 @@
 #include "app/NativeBoot.h"
 #include "app/NativeCity.h"
 #include "app/NativeEffects.h"
+#include "app/NativeGroundScene.h"
 #include "app/NativeLighting.h"
 #include "app/NativeMods.h"
 #include "gz/Win.h"
@@ -22,6 +24,7 @@
 #include "platform/PerfLog.h"
 #include "platform/SimClock.h"
 #include "sc4/App.h"
+#include "sc4/Render3D.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4/Simulator.h"
 #include "sc4/ViewInputControl.h"
@@ -71,10 +74,16 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         Pump();
         const double pumped = platform::PerfNowMs();
         RecordEffects();
+        const double moved = platform::PerfNowMs();
+        PublishStepPicture();
+        const std::size_t held = SL::spMS2 ? static_cast<cGZMessageServer2*>(SL::spMS2)->HeldCount() : std::size_t{0};
+        const sc4::cSC43DRender* render = CityRenderer();
+        platform::CityCauses() = (held ? platform::Bit(platform::TurnCause::Held) : 0) | (AnimatesAny(&IsMainSide) ? platform::Bit(platform::TurnCause::Ticks) : 0) |
+                                 EffectsCauses() | (render ? render->PictureCauses() : 0);
         if (platform::PerfLogOn())
-            platform::PerfNote("simthread step: light %.2f anim %.2f ambience %.2f pump %.2f effects %.2f wait %.2f held %zu", lit - start, animated - lit,
-                               heard - animated, pumped - heard, platform::PerfNowMs() - pumped,
-                               platform::CityLockData().workerWaitMs, SL::spMS2 ? static_cast<cGZMessageServer2*>(SL::spMS2)->HeldCount() : std::size_t{0});
+            platform::PerfNote("simthread step: light %.2f anim %.2f ambience %.2f pump %.2f effects %.2f publish %.2f wait %.2f held %zu", lit - start, animated - lit,
+                               heard - animated, pumped - heard, moved - pumped, platform::PerfNowMs() - moved,
+                               platform::CityLockData().workerWaitMs, held);
     }
 
     std::uint32_t Tick(std::uint32_t number) override {

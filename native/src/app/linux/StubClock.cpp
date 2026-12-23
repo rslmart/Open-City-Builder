@@ -35,6 +35,14 @@ void InstallStubClock() { g_clockNS = &GameClockNs; }
 
 std::uint32_t GameTicks() { return SDL_GetTicks(); }
 
+// PumpTimers would fire or arm one now.
+bool TimerDue() {
+    const double now = GameNowMs();
+    for (const StubSDLTimer& t : g_timers)
+        if (t.armedAt < 0 || now - t.armedAt >= t.interval) return true;
+    return false;
+}
+
 // Fires every armed timer whose interval has passed (a timer is armed from the first pump after it was added). The callback
 // answers the next interval; 0 ends the timer. Callbacks may add or remove timers, so each one is looked up again by id.
 void PumpTimers() {

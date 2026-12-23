@@ -64,6 +64,7 @@ public:
         return true;
     }
     Packet& Front() { return slots_[front_]; }
+    bool Waiting() const { return (middle_.load(std::memory_order_relaxed) & kNew) != 0; }   // the newest one was not taken yet
 
 private:
     static constexpr std::uint8_t kIndex = 3, kNew = 4;
@@ -195,6 +196,7 @@ public:
         if (slots_.Publish()) ++skipped_;
     }
     bool Lost() const { return lost_; }
+    bool Unread() const { return slots_.Waiting(); }   // the drawing has not come for the last packet
     std::uint32_t Epoch() const { return epoch_; }
     std::size_t WaitingBytes() const { return stream_.WaitingBytes(); }
     std::uint64_t Resets() const { return resets_; }
@@ -249,6 +251,7 @@ public:
 
     // The end (the caller holds the city and nothing draws): everything the link still has goes to the return list.
     void Drop() {
+        slots_.Acquire();   // a packet that waits is of what ends here: nobody draws it
         HoldTo(stream_.Written());
         ReturnHeld();
         shown_.complete = false;

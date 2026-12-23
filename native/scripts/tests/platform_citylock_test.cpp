@@ -9,6 +9,7 @@
 
 #include "platform/CityLock.h"
 #include "platform/CrtRand.h"
+#include "platform/TurnCause.h"
 
 using namespace platform;
 static int failures = 0;
@@ -367,6 +368,47 @@ int main() {
         window(10);
         CHECK(fake.steps == 3 && ask(true) && s.stepAsked);
         window(10);
+    }
+    // while the frames go by turns the steps come without one, also while the simulation is paused, at their own pace; a turn that was asked
+    // for goes before them; none once the frames stop going by turns
+    {
+        fake.steps = 0;
+        fake.can = false;
+        {
+            const CityLoop loop;
+            {
+                const NestScope frame;
+                CHECK(CityBeginFrame(true, true) && CityHandStep(true));
+                CityEndFrame();
+            }
+            const std::uint64_t turns = s.turnsTaken;
+            Sleep(400);
+            CHECK(fake.steps >= 4 && fake.steps <= 14 && s.turnsTaken == turns && !CityLockWanted());
+            int taken = 0;
+            for (int i = 0; i < 5; ++i) {
+                CityAskTurn();
+                Sleep(40);   // a step is due by now: it waits for the turn
+                const int steps = fake.steps;
+                const NestScope frame;
+                taken += CityBeginFrame(true, true) && fake.steps == steps;
+                CityEndFrame();
+            }
+            CHECK(taken >= 4);
+        }
+        const int steps = fake.steps;
+        { CityReleaseWindow open; Sleep(80); }
+        CHECK(fake.steps == steps);
+        fake.can = true;
+    }
+    // when a turn is wanted: never without a cause; a click at once; the rest at the interval and after the simulation's share, what
+    // only waits to be heard less often
+    {
+        constexpr std::uint32_t held = Bit(TurnCause::Held), input = Bit(TurnCause::Input);
+        CHECK(!TurnWanted(0, false, 1e9, 33, 0) && TurnWanted(input, true, 0, 33, 100));
+        CHECK(!TurnWanted(input, false, 20, 33, 0) && TurnWanted(input, false, 33, 33, 0) && !TurnWanted(input, false, 33, 33, 20));
+        CHECK(!TurnWanted(held, false, 60, 33, 0) && TurnWanted(held, false, 100, 33, 0) && TurnWanted(held | input, false, 60, 33, 0));
+        CHECK(!(kPictureCauses & (held | Bit(TurnCause::Services) | Bit(TurnCause::Timer))) && (kPictureCauses & Bit(TurnCause::Store)));
+        CHECK(TurnCauseNames(held | input | Bit(TurnCause::Textures)) == "input+held+textures" && TurnCauseNames(0) == "-");
     }
     // quit after a cut tick: the main thread got the lock back mid-tick, then quits; the worker exits and is joined
     fake.tickMs = 400.0;

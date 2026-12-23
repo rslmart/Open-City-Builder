@@ -2691,6 +2691,7 @@ void cSC43DRender::EnableMovers(IMoverModels& models) {
     if (!initialized_ || movers_) return;
     movers_ = std::make_unique<cMoverScene>(models);
     recordContext_ = std::make_unique<SC4DrawContext>();
+    stepContext_ = std::make_unique<SC4DrawContext>();
     if (cIGZMessageServer2* server = host_ ? host_->MessageServer() : nullptr) server->AddNotification(this, kCityShutdownMessage);
 }
 
@@ -2700,6 +2701,7 @@ void cSC43DRender::EndMoverEpoch() {
     for (std::size_t i = 0; i < movers_->Count(); ++i)
         if (auto* element = static_cast<SC43DGridElement*>(movers_->Model(i)->GetCustomData())) element->mover = 0;
     movers_->BeginEpoch();
+    turnView_ = storeKept_ = false;
 }
 
 void cSC43DRender::ForgetMover(std::uint32_t mover) {
@@ -2714,19 +2716,28 @@ void cSC43DRender::ForgetMover(std::uint32_t mover) {
 // Where the frame goes by turns (platform/CityLock.h) that ends the turn: what Draw still does to the city's side is done before.
 bool cSC43DRender::DrawMovingView(bool settlesShake) {
     if (!movers_ || !camera_) {
-        DrawViewObjects(0, 3);
+        DrawViewObjects(0, 3, *drawContext_);
         DrawDynamicView();
-        DrawViewObjects(1, 5);
+        DrawViewObjects(1, 5, *drawContext_);
         return false;
     }
     const double begin = platform::PerfNowMs();
     std::vector<cSC4ModelSortElement> serial[2];
-    ExtractMovingView(serial);
+    const bool again = freeDraw_ && platform::CityLockData().turns;   // it may be drawn again, and the steps go on from its view
+    turnView_ = again;
+    if (again) {
+        *stepContext_ = *drawContext_;
+        stepContext_->SetRenderer(nullptr);
+        turnCamera_ = *camera_;
+    }
+    SC4DrawContext* const own = std::exchange(drawContext_, recordContext_.get());   // for objects that ask the renderer for it
+    ExtractMovingView(*own, again, SceneCheck() ? &serial : nullptr);
+    drawContext_ = own;
     const double extracted = platform::PerfNowMs();
     movingStats.extractMs = extracted - begin;
     movingStats.models = movingStats.recorded = 0;
     drawContext_->SetViewPass(5);
-    storeKept_ = mbBackingStoreEnabled && backingStoreValid_;
+    storeKept_ = again && mbBackingStoreEnabled && backingStoreValid_;
     keptShakeX_ = shakeX_;
     keptShakeY_ = shakeY_;
     const bool endsTurn = freeDraw_ && !SceneCheck() && platform::CityLockData().turns;
@@ -2736,15 +2747,15 @@ bool cSC43DRender::DrawMovingView(bool settlesShake) {
         platform::CityFreePart part(freeDraw_ && !SceneCheck());
         movingStats.open = part.Open();
         scene::MoverDrawing& drawing = movers_->drawing;
-        // The tape plays from the ground's prepared arrays, not from copies: once publishing is separate (slice 6) the packet must own
-        // them, or a picture drawn again plays arrays that were rebuilt since.
+        // The tape plays from the ground's prepared arrays, not from copies: they are rebuilt only once a step's picture is taken
+        // (TakeMovingView), and that one asks for them when it is drawn.
         [[maybe_unused]] const bool fresh = drawing.Acquire();
         assert(fresh);   // published just now on this thread, and whole (cMoverScene::Publish)
         drawing.Walk();
         DrawFromPacket();
         movingStats.drawMs = platform::PerfNowMs() - extracted;
     }
-    drawContext_->AdoptCamera(recordContext_->Camera());   // it drew with the packet's copies
+    drawContext_->AdoptCamera(camera_);   // it drew with the packet's copies
     if (endsTurn) return true;
     inDraw_ = true;
     if (SceneCheck()) CheckMovingView(serial);
@@ -2767,7 +2778,7 @@ bool cSC43DRender::DrawKept() {
     RestoreShaken(keptShakeX_, keptShakeY_);
     movers_->drawing.Walk();
     DrawFromPacket();
-    drawContext_->AdoptCamera(recordContext_->Camera());
+    drawContext_->AdoptCamera(camera_);
     drawContext_->SetLighting(false);
     drawContext_->SetFog(false, nullptr, 3.4028235e38f, 3.4028235e38f);
     cameraView_ = 2;
@@ -2777,10 +2788,42 @@ bool cSC43DRender::DrawKept() {
     return true;
 }
 
-void cSC43DRender::DrawViewObjects(int list, int pass) {
-    drawContext_->SetViewPass(pass);
+std::uint32_t cSC43DRender::PictureCauses() const {
+    using enum platform::TurnCause;
+    std::uint32_t causes = 0;
+    if (!storeKept_ || !backingStoreValid_) causes |= platform::Bit(Store);
+    if (viewOffsetX_ != 0 || viewOffsetY_ != 0 || viewPixelOffsetX_ != 0 || viewPixelOffsetY_ != 0 || viewCleanupPending_ ||
+        (moderncamera::PitchGeneration() != 0 && viewUtilities_ && viewUtilities_->PitchAngle() != gridPitch_))
+        causes |= platform::Bit(View);
+    if (!modelChanges_.empty() || !dirtyRectangles_.empty()) causes |= platform::Bit(Static);
+    if (redrawWanted_) causes |= platform::Bit(Redraw);
+    if (!shakes_.empty() || shakeX_ != 0 || shakeY_ != 0) causes |= platform::Bit(Shake);
+    for (int list : {0, 1})
+        for (const ViewObjectInfo& info : viewObjectLists_[list])
+            if (info.object && info.object->DrawsInTurnsOnly()) causes |= platform::Bit(Live);
+    return causes;
+}
+
+SC4DrawContext* cSC43DRender::StepContext() {
+    if (!turnView_ || !movers_ || movers_->drawing.link.Unread() || (PictureCauses() & platform::Bit(platform::TurnCause::Live))) return nullptr;
+    stepCamera_ = turnCamera_;
+    stepContext_->AdoptCamera(&stepCamera_);
+    return stepContext_.get();
+}
+
+void cSC43DRender::PublishMovingView() {
+    platform::AssertCityOwner("cSC43DRender::PublishMovingView");
+    inDraw_ = true;   // as in Draw: no queue is worked off meanwhile
+    ExtractMovingView(*stepContext_, true, nullptr);
+    inDraw_ = false;
+}
+
+bool cSC43DRender::TakeMovingView() { return storeKept_ && movers_->drawing.Acquire(); }
+
+void cSC43DRender::DrawViewObjects(int list, int pass, SC4DrawContext& context) {
+    context.SetViewPass(pass);
     for (const ViewObjectInfo& info : viewObjectLists_[list]) {
-        if (info.object) info.object->DrawViewObject(*drawContext_);
+        if (info.object) info.object->DrawViewObject(context);
     }
 }
 
@@ -2792,28 +2835,28 @@ bool cSC43DRender::SceneCheck() {   // SC4_SCENECHECK=1: the lists drawn from th
 // The picture's packet. The calls of the view objects and of every model without a record of its own kind are written down by a
 // context that stands in for the renderer's (DrawTape.h); the others give their values. The order is the original's: the objects,
 // the sort values, the models, the highlighted ones, the objects over them.
-void cSC43DRender::ExtractMovingView(std::vector<cSC4ModelSortElement> (&serial)[2]) {
-    scene::MoverPicture& picture = movers_->Begin(drawContext_->ShowsBoundingBoxes());
-    *recordContext_ = *drawContext_;
-    recordContext_->RecordOn(&picture.tape);
-    if (freeDraw_ && platform::CityLockData().turns) {   // it may be drawn again
-        recordContext_->RecordStart();
-        if (fogEnabled_) recordContext_->SetFog(true, lightLevels_, fogStart_, fogEnd_);
+void cSC43DRender::ExtractMovingView(SC4DrawContext& view, bool again, std::vector<cSC4ModelSortElement> (*serial)[2]) {
+    scene::MoverPicture& picture = movers_->Begin(view.ShowsBoundingBoxes());
+    SC4DrawContext& context = *recordContext_;
+    context = view;
+    context.RecordOn(&picture.tape);
+    if (again) {   // it may be drawn again
+        context.RecordStart();
+        if (fogEnabled_) context.SetFog(true, lightLevels_, fogStart_, fogEnd_);
         picture.again = {0, picture.tape.End()};
-        recordContext_->RecordOn(&picture.tape);   // the picture itself starts here, with a camera of its own
+        context.RecordOn(&picture.tape);   // the picture itself starts here, with a camera of its own
     }
-    SC4DrawContext* const own = std::exchange(drawContext_, recordContext_.get());
-    DrawViewObjects(0, 3);
+    DrawViewObjects(0, 3, context);
     picture.before = {picture.again.end, picture.tape.End()};
-    if (SceneCheck()) {   // before a sprite's refresh changes its sort value
+    if (serial) {   // before a sprite's refresh changes its sort value
         CollectDynamicView();
-        serial[0] = modelSortFront_;
-        serial[1] = modelSortBack_;
+        (*serial)[0] = modelSortFront_;
+        (*serial)[1] = modelSortBack_;
     }
 
-    drawContext_->SetViewPass(4);
-    picture.view = drawContext_->ModelDrawView();
-    picture.view.transform = drawContext_->Camera()->ViewXform();
+    context.SetViewPass(4);
+    picture.view = context.ModelDrawView();
+    picture.view.transform = context.Camera()->ViewXform();
     SC4RectFloat visible;
     GetVisibleContainerRect(visible, kFrustumView);
     ComputeViewportZProjection(picture.projection, *viewUtilities_);
@@ -2865,7 +2908,7 @@ void cSC43DRender::ExtractMovingView(std::vector<cSC4ModelSortElement> (&serial)
                     moving.box = ElementBox(element);
                     element->model->GetSortValue(moving.sortValue);
                     const bool shown = element->x0 <= x1 && element->x1 >= x0 && element->z0 <= z1 && element->z1 >= z0;
-                    movers_->Read(element->mover, *drawContext_, shown, picture);
+                    movers_->Read(element->mover, context, shown, picture);
                     if (!shown) continue;
                     if (!moving.back) anyFront = true;
                     if (moving.kind == scene::Moving::Kind::Recorded) recorded[moving.back ? 1 : 0].push_back({element->model, place, 0});
@@ -2886,15 +2929,16 @@ void cSC43DRender::ExtractMovingView(std::vector<cSC4ModelSortElement> (&serial)
     RecordPasses(recorded[1], pass, picture);
 
     picture.highlights.begin = picture.tape.End();
-    DrawHighlights();
+    DrawHighlights(context);
     highlightElements_.clear();   // the simulation thread may remove them from here on
     picture.highlights.end = picture.after.begin = picture.tape.End();
-    DrawViewObjects(1, 5);
+    DrawViewObjects(1, 5, context);
     picture.after.end = picture.tape.End();
-    drawContext_ = own;
-    recordContext_->RecordOn(nullptr);
-    movingStats.tapeBytes = picture.tape.Bytes();
+    context.RecordOn(nullptr);
+    const std::size_t tapeBytes = picture.tape.Bytes();
     movers_->Publish();
+    if (!platform::OnMainThread()) return;
+    movingStats.tapeBytes = tapeBytes;
     movingStats.count = movers_->Count();
     movingStats.resets = movers_->drawing.link.Resets();
     movingStats.skipped = movers_->drawing.link.Skipped();
@@ -2903,11 +2947,11 @@ void cSC43DRender::ExtractMovingView(std::vector<cSC4ModelSortElement> (&serial)
 // Writes down the models' render passes from `pass` on, as long as a model wants another one; returns the pass after the last.
 int cSC43DRender::RecordPasses(std::vector<RecordedModel>& models, int pass, scene::MoverPicture& picture) {
     for (; !models.empty() && pass <= 11; ++pass) {
-        drawContext_->SetRenderPass(pass);
+        recordContext_->SetRenderPass(pass);
         std::size_t kept = 0;
         for (RecordedModel entry : models) {
             const std::size_t begin = picture.tape.End();
-            const bool again = entry.model->Draw(drawContext_, false) == 2;
+            const bool again = entry.model->Draw(recordContext_.get(), false) == 2;
             const auto place = static_cast<std::uint32_t>(picture.passes.size());
             picture.passes.push_back({{begin, picture.tape.End()}, 0});
             if (entry.last == 0) picture.moving[entry.place].at = place;
@@ -3069,17 +3113,17 @@ void cSC43DRender::DrawDynamicView() {
         }
         if (!passLimitReached) entries.clear();
     }
-    DrawHighlights();
+    DrawHighlights(*drawContext_);
 }
 
-void cSC43DRender::DrawHighlights() {
+void cSC43DRender::DrawHighlights(SC4DrawContext& context) {
     if (highlightElements_.empty()) return;
-    drawContext_->SetRenderPass(0);
-    drawContext_->SetDepthOffset(4);
+    context.SetRenderPass(0);
+    context.SetDepthOffset(4);
     for (SC43DGridElement* element : highlightElements_) {
-        if (element->model) element->model->Draw(drawContext_, true);
+        if (element->model) element->model->Draw(&context, true);
     }
-    drawContext_->SetDepthOffset(0);
+    context.SetDepthOffset(0);
 }
 
 void cSC43DRender::DoSingleModelStaticDrawAddition(s3d::cIS3DModelInstance* model, const cRZRect& rect) {

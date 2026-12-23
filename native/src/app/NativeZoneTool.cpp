@@ -340,6 +340,7 @@ void StopToolTick(cIGZMessageTarget2* target) {
     g_ticks.erase(std::remove_if(g_ticks.begin(), g_ticks.end(), [&](const Tick& t) { return t.target == target; }), g_ticks.end());
 }
 
+bool ToolTicks() { return !g_ticks.empty(); }
 void PumpToolTicks(int elapsedMs) {
     if (g_ticks.empty()) return;
     auto* message = new cRZMessage2Standard();

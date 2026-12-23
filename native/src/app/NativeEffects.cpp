@@ -235,6 +235,7 @@ public:
         }
         constexpr std::uint32_t kRenderSnapshot = 28;   // a save's region picture: Update does nothing in it
         if (context.RenderBool(kRenderSnapshot)) return MoveEffects(context);
+        if (!platform::OnMainThread() && platform::CitySimThreadMode() == platform::SimThreadMode::Normal) return g_records.DrawLater(context);
         const bool steps = platform::CityLockData().stepsHere;
         g_records.Draw(context, EffectsView(context), steps, !g_manager->ScreenFlashRuns(context), MoveEffects);
     }
@@ -921,6 +922,10 @@ void RecordEffects() {
     g_records.Record(EffectsView(g_records.Context()), MoveEffects);
 }
 bool TakeEffectsRecord() { return g_records.Take(); }
+std::uint32_t EffectsCauses() {
+    return (g_forMain.empty() ? 0 : platform::Bit(platform::TurnCause::Camera)) |
+           (g_manager && g_render && g_manager->ScreenFlashRuns(g_records.Context()) ? platform::Bit(platform::TurnCause::Flash) : 0);
+}
 void RunEffectsForMain() {
     for (const std::function<void()>& call : std::exchange(g_forMain, {})) call();
 }

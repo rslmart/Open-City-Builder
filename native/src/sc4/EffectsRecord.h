@@ -39,11 +39,16 @@ public:
             if (hasCamera_) camera_ = *context.Camera();
         }
         if (steps && replay && shown_->valid && shown_->view == view) {
-            context.CallLater([](SC4DrawContext& playing, void* self) { static_cast<cSC4EffectsRecords*>(self)->Play(playing); }, this);
+            context.CallLater([this](SC4DrawContext& playing) { Play(playing); });
             return;
         }
         Forget();   // older than what is drawn now
         move(context);
+    }
+    // Their place in a picture that the simulation thread makes: it plays the record that is shown by then, and asks for the next one.
+    void DrawLater(SC4DrawContext& context) {
+        asked_ = true;
+        context.CallLater([this](SC4DrawContext& playing) { Play(playing); });
     }
 
     // The end of the city's step (its thread, with the city).

@@ -202,6 +202,31 @@ int main() {
         city.Free();
         CHECK(city.made == city.freed);
     }
+    {   // the city closes between a packet and its picture: nothing of it is drawn, by whichever thread it was made
+        Link link(kLimit);
+        City city(link);
+        link.BeginEpoch(1);
+        const auto elsewhere = [&](int steps) {
+            std::thread writer([&] {
+                for (int n = 0; n < steps; ++n) city.Step();
+                city.Publish();
+            });
+            writer.join();
+        };
+        CHECK(!link.Unread());
+        elsewhere(50);
+        CHECK(link.Unread() && link.Acquire(1) && !link.Unread() && Draw(link));
+        elsewhere(50);
+        link.Drop();
+        link.BeginEpoch(2);
+        city.alive.clear();
+        CHECK(!link.Unread() && !link.Acquire(2) && !link.Current().complete);
+        elsewhere(50);
+        CHECK(link.Acquire(3) && link.Current().epoch == 2 && link.Current().complete && Draw(link));
+        link.Drop();
+        city.Free();
+        CHECK(city.made == city.freed);
+    }
     {   // everything sent anew again and again (a new epoch each time) before a reader that stands still: one copy waits, not all
         Link link(kLimit);
         City city(link);

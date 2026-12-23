@@ -245,6 +245,7 @@ void cTextureQueue::FreeTexture(std::uint32_t id, bool queue) {
         RunQueued();
         auto lock = Lock();
         table_.FreeTexture(id, &lock);
+        ++freed_;
         return;
     }
     Command c;
@@ -349,12 +350,19 @@ std::uint32_t cTextureQueue::RunQueued() {
     // turn, whose picture is a new one. Its name is not given out again before that.
     const bool turn = platform::OwnsCityLock();
     if (turn)
-        for (const std::uint32_t id : std::exchange(freeLater_, {})) table_.FreeTexture(id, &lock);
+        for (const std::uint32_t id : std::exchange(freeLater_, {})) {
+            table_.FreeTexture(id, &lock);
+            ++freed_;
+        }
     for (Command& c : running_) {   // the table lets the lock go for the work of each
         switch (c.kind) {
         case Command::kFree:
-            if (turn) table_.FreeTexture(c.id, &lock);
-            else freeLater_.push_back(c.id);
+            if (turn) {
+                table_.FreeTexture(c.id, &lock);
+                ++freed_;
+            } else {
+                freeLater_.push_back(c.id);
+            }
             break;
         case Command::kCreate: failed += table_.CreateTexture(c.id, c.hint, c.format, c.width, c.height, c.mips, &lock) ? 0 : 1; break;
         case Command::kLoad: {

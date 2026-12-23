@@ -97,7 +97,7 @@ public:
         const bool joins = records && !entry.records;
         entry.records = records;
         if (records) {
-            if (joins || !SameRecords(*records, *entry.sent)) Send(entry, joins);
+            if (joins || (!drawing.link.Lost() && !SameRecords(*records, *entry.sent))) Send(entry, joins);   // lost: `sent` may be freed by now
             moving.kind = Kind::Plain;
             moving.at = static_cast<std::uint32_t>(picture.movers.size());
             scene::Mover& out = picture.movers.emplace_back();
@@ -123,10 +123,11 @@ public:
     }
     bool Met(std::size_t i) const { return entries_[i].picture == picture_; }
     void Publish() {
-        // Over the limit of what may wait: everything is sent again at once. The drawing is this same thread, so what it has not read is
-        // read here, and no earlier baseline waits when this one is sent; a drawing thread of its own would keep its last picture until its next one.
-        if (drawing.link.Lost()) {
-            drawing.link.HoldBack();
+        // Over the limit of what may wait: everything is sent again. In a turn at once: the drawing is this same thread, so what it has not
+        // read is read here, and no earlier baseline waits when this one is sent. The simulation thread sends it once the drawing has read
+        // all that waits; until then its packets are not whole, and the drawing keeps the picture it has.
+        if (drawing.link.Lost() && platform::OnMainThread()) drawing.link.HoldBack();
+        if (drawing.link.WantsBaseline()) {
             drawing.link.BeginBaseline();
             for (Entry& entry : entries_)
                 if (entry.records) Send(entry, false);
