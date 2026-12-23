@@ -927,8 +927,11 @@ public:
     void SaveObliterated(cIGZPersistDBSegment* segment);             // 0x100740de0
     void LoadObliterated(cIGZPersistDBSegment* segment);             // 0x100740e12
     // Port (phase 14): the altitudes of four saves of half this grid's size each (north-west, north-east, south-west, south-east),
-    // laid side by side; the shared edge lines come from the later part. False when a part is missing or not half the size.
+    // laid side by side; the shared edge lines come from the later part. A null part (a tile that never had a save) is flat at a new
+    // city's height. False when a part's terrain cannot be read (ReadPart).
     bool LoadCombined(const std::vector<cIGZPersistDBSegment*>& parts);
+    // One part's altitudes, row by row, and terrain type; false unless it is the readable terrain of cellsX x cellsZ cells.
+    static bool ReadPart(cIGZPersistDBSegment* part, std::uint32_t cellsX, std::uint32_t cellsZ, std::vector<float>& altitudes, std::int32_t& type);
     bool SaveEdgeAltitudes(int edge, cIGZPersistDBSegment* segment) const;    // 0x10073f3fc
     bool LoadEdgeAltitudes(int edge, cIGZPersistDBSegment* segment, std::vector<float>& out) const;  // 0x10073f85e
 

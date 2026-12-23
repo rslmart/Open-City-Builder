@@ -615,6 +615,8 @@ public:
     cRZString NewCityName() override { return cRZString(newCityName.c_str()); }
     ITerrainHeightImage* NewCityHeightImage() override { return newCityImage; }
     cIGZPersistDBSegment* NewCityObliteratedTerrainSegment() override { return newCityObliteratedSegment; }
+    std::vector<cIGZPersistDBSegment*> NewCityCombinedTerrainSegments() override { return newCityCombined; }
+    std::vector<cIGZPersistDBSegment*> newCityCombined;
     bool NewCityBaseAltitude(float& out) override {
         if (!hasRegion) return false;
         out = static_cast<float>(region.GetBaseTerrainHeight());   // the terrain applies kImageImportScaleFactor
@@ -3030,6 +3032,43 @@ int main() {
             CHECK(created.CreateDone());
             host.newCityObliteratedSegment = nullptr;
             Close(segment);
+        }
+        // port: a tile combined from four; the south-west one never had a save, so it is flat ground at a new city's height, and
+        // each shared line comes from the later part
+        {
+            std::vector<cIGZPersistDBSegment*> parts;
+            for (int p = 0; p < 4; ++p) {
+                cSTETerrain part;
+                part.Init(4, 4, createTuning);
+                for (std::size_t i = 0; i < part.Vertices().size(); ++i) part.Vertices()[i].altitude = 300.0f + 100.0f * float(p) + float(i);
+                parts.push_back(p == 2 ? nullptr : Open((dir / ("part" + std::to_string(p))).string(), true));
+                if (parts.back()) CHECK(part.Save(parts.back()));
+            }
+            cSTETerrain created, flat;
+            flat.Init(8, 8, createTuning);
+            CHECK(flat.Create());
+            const float ground = flat.Vertices()[0].altitude;
+            created.Init(8, 8, createTuning);
+            host.newCityCombined = parts;
+            CHECK(created.Create());
+            host.newCityCombined.clear();
+            bool same = true;
+            for (int z = 0; z <= 8; ++z)
+                for (int x = 0; x <= 8; ++x) {
+                    const int p = (x >= 4 ? 1 : 0) + (z >= 4 ? 2 : 0);
+                    const float want = p == 2 ? ground : 300.0f + 100.0f * float(p) + float((z % 4 + (z == 8 ? 4 : 0)) * 5 + x % 4 + (x == 8 ? 4 : 0));
+                    same = same && Near(created.Vertices()[static_cast<std::size_t>(created.GetVertIndex(x, z))].altitude, want);
+                }
+            CHECK(same);
+            // a save that is there without this terrain is no part
+            std::vector<float> altitudes;
+            std::int32_t type = 0;
+            cGZDBSegmentPackedFile* empty = Open((dir / "nopart").string(), true);
+            CHECK(cSTETerrain::ReadPart(parts[0], 4, 4, altitudes, type) && !cSTETerrain::ReadPart(parts[0], 8, 8, altitudes, type));
+            CHECK(!cSTETerrain::ReadPart(empty, 4, 4, altitudes, type) && !created.LoadCombined({parts[0], parts[1], empty, parts[3]}));
+            Close(empty);
+            for (cIGZPersistDBSegment* part : parts)
+                if (part) Close(static_cast<cGZDBSegmentPackedFile*>(part));
         }
         host.hasRegion = false;
     }
