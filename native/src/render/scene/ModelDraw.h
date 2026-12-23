@@ -21,6 +21,8 @@ struct PreparedModel {
     bool drawn = false;           // false: too small on the screen
     cS3DTransform transform;      // model to camera
     float matrix[16] = {};        // the same as the driver takes it
+    bool lit = false;             // light is known (the moving models' scene; else the lighting manager is asked)
+    cS3DVector3 light;
 };
 
 // The change counter is no part of the value.

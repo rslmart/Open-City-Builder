@@ -257,7 +257,7 @@ public:
     void RenderModelInstance(s3d::cIS3DModelInstance* instance, s3d::cS3DMeshAndMaterial* meshes,
                             const s3d::SC4DrawAttributes* attributes, bool highlight);   // @ 0x100774ad0
     // Port: RenderModelInstance's two halves around scene::PrepareModel: the view it draws the next model with, and the driver
-    // calls. The instance is only asked for its light.
+    // calls. The instance is only asked for its light; null: it is prepared too (PreparedModel::light).
     scene::ModelView ModelDrawView() const;
     bool ShowsBoundingBoxes() const;   // the debug view: every model draws its boxes instead
     void SubmitModel(const scene::PreparedModel& prepared, const cS3DTransform& transform, s3d::cIS3DModelInstance* instance,
@@ -313,6 +313,7 @@ public:
     std::uint8_t DeviceCapability2a() const { return deviceCap2a_; }
 
 private:
+    void ShadeWithLight(cS3DVector3 light, const cS3DVector3* shade);   // port: SetModelShade once the light is known
     bool DeviceSecondStage() const;       // cSC4RenderProperties::kUseSecondStage (bools[11], +0x2f8)
     float ViewportUnitsPerWorld() const;  // +0x28 -> SC4ViewUtilities +0x15c
     void UpdateViewTransformFromCamera(); // copy cS3DCamera::ViewXform into viewTransform_ (+0x1e4)

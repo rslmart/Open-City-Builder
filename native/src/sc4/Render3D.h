@@ -639,6 +639,7 @@ public:
     cMoverScene* Movers() const { return movers_.get(); }
     void ExtractMovers();   // the next picture's packet: after the last thing that moves a model, with the city lock
     std::uint32_t moversPrepared = 0, moversLive = 0;   // of the last dynamic view: drawn as prepared, drawn live after all
+    std::uint32_t moversLit = 0;   // of the prepared ones: with their light, the lighting manager not asked
     float FixedViewToContainerY(int rotation) const { return fixedViewToContainerY_[rotation]; }   // port: for the tests
     std::size_t ModelSortCount(int list) const {
         const std::vector<cSC4ModelSortElement>& v =
@@ -789,7 +790,7 @@ private:
     std::unique_ptr<cMoverScene> movers_;         // port: null while the mod "simthread" is off
     void ForgetMover(std::uint32_t mover);        // the model at that place leaves the scene
     void EndMoverEpoch();
-    bool DrawPreparedMover(s3d::cIS3DModelInstance* model);
+    bool DrawPreparedMover(s3d::cIS3DModelInstance* model, bool lit);
 
     // ---- port-only helpers (the original inlines these at every call site) -----------------------
     // malloc(0x40) + the empty bounds box + reference count 1 (0x100761edf / 0x100765700 are the same seven
