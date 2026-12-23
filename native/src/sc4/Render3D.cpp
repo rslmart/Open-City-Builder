@@ -20,6 +20,7 @@ static inline int RenderRefBacktrace(void**, int) { return 0; }
 #include "platform/Unwired.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -2730,7 +2731,10 @@ void cSC43DRender::DrawMovingView() {
         platform::CityFreePart part(freeDraw_ && !SceneCheck());
         movingStats.open = part.Open();
         scene::MoverDrawing& drawing = movers_->drawing;
-        drawing.Acquire();
+        // The tape plays from the ground's prepared arrays, not from copies: once publishing is separate (slice 6) the packet must own
+        // them, or a picture drawn again plays arrays that were rebuilt since.
+        [[maybe_unused]] const bool fresh = drawing.Acquire();
+        assert(fresh);   // published just now on this thread, and whole (cMoverScene::Publish)
         drawing.Walk();
         DrawFromPacket();
         movingStats.drawMs = platform::PerfNowMs() - extracted;
