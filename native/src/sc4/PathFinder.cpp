@@ -82,74 +82,70 @@ void TripNodeHashMap::Clear() {
 // ---- TripNodePriorityQueue ------------------------------------------------------------------------------------------------
 
 // 0x1000d4d44: 100 slots, slot 0 unused.
-TripNodePriorityQueue::TripNodePriorityQueue() : heap_(100, nullptr), count_(0), capacity_(99) {}
+TripNodePriorityQueue::TripNodePriorityQueue() : heap_(100), count_(0), capacity_(99) {}
 
-// 0x1000d25bc
-void TripNodePriorityQueue::Push(TripNode* node) {
-    std::uint32_t index = ++count_;
-    if (capacity_ < index) {
-        heap_.resize(std::size_t(index) * 2, nullptr);
-        capacity_ = std::uint32_t(heap_.size()) - 1;
-    }
+template <bool Live> void TripNodePriorityQueue::SiftUp(std::uint32_t index, TripNode* node) {
+    const float score = node->score;
     for (;;) {
         const std::uint32_t parent = index >> 1;
         if (parent == 0) break;
-        TripNode* above = heap_[parent];
-        if (above->score <= node->score) break;
+        const Slot above = heap_[parent];
+        if ((Live ? above.node->score : above.score) <= score) break;
         heap_[index] = above;
-        above->heapIndex = index;
+        above.node->heapIndex = index;
         index = parent;
     }
-    heap_[index] = node;
+    heap_[index] = {score, node};
     node->heapIndex = index;
 }
 
+std::uint32_t TripNodePriorityQueue::Grow() {
+    const std::uint32_t index = ++count_;
+    if (capacity_ < index) {
+        heap_.resize(std::size_t(index) * 2);
+        capacity_ = std::uint32_t(heap_.size()) - 1;
+    }
+    return index;
+}
+
+// 0x1000d25bc
+void TripNodePriorityQueue::Push(TripNode* node) { SiftUp<false>(Grow(), node); }
+void TripNodePriorityQueue::PushLive(TripNode* node) { SiftUp<true>(Grow(), node); }
+
 // 0x1000d375c: move the last node to the top and sift it down (the smaller child wins, the right child only when strictly smaller).
+// The moving node is written once, at its final slot.
 TripNode* TripNodePriorityQueue::Pop() {
-    TripNode* top = heap_[1];
+    TripNode* top = heap_[1].node;
     if (count_ == 1) {
         count_ = 0;
         return top;
     }
-    heap_[1] = heap_[count_];
-    heap_[1]->heapIndex = 1;
-    --count_;
-    if (count_ > 1) {
-        std::uint32_t i = 1;
-        const std::uint32_t n = count_;
-        do {
-            std::uint32_t left = i * 2;
-            if (n < left) return top;
-            TripNode* current = heap_[i];
-            std::uint32_t best = left;
-            if (current->score <= heap_[left]->score) best = i;
-            const std::uint32_t right = left | 1;
-            if (right <= n && heap_[right]->score < heap_[best]->score) best = right;
-            if (best == i) return top;
-            heap_[i] = heap_[best];
-            heap_[i]->heapIndex = i;
-            heap_[best] = current;
-            current->heapIndex = best;
-            i = best;
-        } while (i < n);
+    const Slot current = heap_[count_];
+    const std::uint32_t n = --count_;
+    std::uint32_t i = 1;
+    for (;;) {
+        const std::uint32_t left = i * 2, right = left | 1;
+        if (n < left) break;
+        std::uint32_t best = left;
+        float bestScore = heap_[left].score;
+        if (current.score <= bestScore) { best = i; bestScore = current.score; }
+        if (right <= n && heap_[right].score < bestScore) best = right;
+        if (best == i) break;
+        heap_[i] = heap_[best];
+        heap_[i].node->heapIndex = i;
+        i = best;
     }
+    heap_[i] = current;
+    current.node->heapIndex = i;
     return top;
 }
 
 // 0x1000d3c72
-void TripNodePriorityQueue::UpdateNode(TripNode* node) {
-    std::uint32_t index = node->heapIndex;
-    for (;;) {
-        const std::uint32_t parent = index >> 1;
-        if (parent == 0) break;
-        TripNode* above = heap_[parent];
-        if (above->score <= node->score) break;
-        heap_[index] = above;
-        above->heapIndex = index;
-        index = parent;
-    }
-    heap_[index] = node;
-    node->heapIndex = index;
+void TripNodePriorityQueue::UpdateNode(TripNode* node) { SiftUp<false>(node->heapIndex, node); }
+void TripNodePriorityQueue::UpdateNodeLive(TripNode* node) { SiftUp<true>(node->heapIndex, node); }
+
+void TripNodePriorityQueue::SyncScores() {
+    for (std::uint32_t i = 1; i <= count_; ++i) heap_[i].score = heap_[i].node->score;
 }
 
 // ---- cSC4PathFinder -------------------------------------------------------------------------------------------------------
@@ -195,7 +191,7 @@ bool cSC4PathFinder::Shutdown() {
 // 0x1000d1664
 void cSC4PathFinder::ReleasePathNodes() {
     nodes_.Clear();
-    while (!queue_.Empty()) queue_.Pop();
+    queue_.Clear();   // the original pops them one by one
     goal_ = nullptr;
 }
 
@@ -262,8 +258,9 @@ void cSC4PathFinder::RecalculateNodeScores() {
         const bool outsideZ = std::uint32_t(nearRect_.z1 - nearRect_.z0) < std::uint32_t(n->z - nearRect_.z0);
         if (outsideX || outsideZ) h = float(zDistance_[std::size_t(n->z + 1)] + xDistance_[std::size_t(n->x + 1)]) * heuristicWeight_;
         n->score = h + n->cost;
-        if (n->inQueue) queue_.UpdateNode(n);
+        if (n->inQueue) queue_.UpdateNodeLive(n);
     });
+    queue_.SyncScores();
 }
 
 // 0x1000d3976: direction code from one cell to another (0 west, 1 north, 2 east, 3 south).
@@ -487,7 +484,7 @@ bool cSC4PathFinder::CreateStartNodes() {
                     node->closed = 0;
                     node->direction = std::uint8_t(s);
                     node->inQueue = 1;
-                    queue_.Push(node);
+                    queue_.PushLive(node);
                     created = true;
                 }
             }
@@ -524,10 +521,11 @@ bool cSC4PathFinder::CreateStartNodes() {
                 node->closed = 0;
                 node->direction = 0;
                 node->inQueue = 1;
-                queue_.Push(node);
+                queue_.PushLive(node);
                 created = true;
             }
     }
+    queue_.SyncScores();
     return created;
 }
 
