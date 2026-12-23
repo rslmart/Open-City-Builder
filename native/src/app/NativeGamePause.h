@@ -3,7 +3,14 @@
 // simulator (HiddenPause / HiddenResume) and the app's city's 24-hour clock (HiddenPause). Installed with the app's services.
 #pragma once
 
+#include "app/InputQueue.h"
+
+union SDL_Event;
+
 namespace native {
+
+// The city view's input queue (built-in mod "simthread"); empty while the mod is off. FlushInputMessageQueue clears it too.
+InputQueue<SDL_Event>& HeldInput();
 
 void InstallGamePauseServices();
 // cGZGraphicSystem's draw pause (+0x64, i386 IsDrawPaused 0x0043146c): while it is held the frame does not draw the windows.

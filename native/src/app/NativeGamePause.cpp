@@ -8,6 +8,7 @@
 // it leaves.
 #include "app/NativeGamePause.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -67,18 +68,24 @@ void Report(const char* what, bool pause) {
 
 }  // namespace
 
+InputQueue<SDL_Event>& HeldInput() {
+    static InputQueue<SDL_Event> queue;
+    return queue;
+}
+
 bool GraphicsDrawPaused() { return g_drawPauseCount != 0; }
 
 // cGZCanvasW32::FlushInputMessageQueue (Windows 0x0098cdb0), reached through RZ::WM() vslot 0x4c (cGZWinMgrW32 0x009da98d: the
 // canvas the window manager keeps from Init 0x009daa1c). Windows takes up to 1,024 queued keyboard messages (PeekMessageA,
 // 0x100..0x108, PM_REMOVE), walks them newest first, drops every character message and every key-up together with the nearest
 // earlier key-down of the same key (the search stops at any other key-up, which keeps the pair), then posts the rest back in
-// order. The same on the SDL queue: text input = the character messages, the scancode = the virtual key.
+// order. The same on the SDL queue: text input = the character messages, the scancode = the virtual key. The events the city view's
+// input queue holds are the older part of the same queue.
 void FlushInputMessageQueue() {
-    std::vector<SDL_Event> events(1024);
-    const int count = SDL_PeepEvents(events.data(), static_cast<int>(events.size()), SDL_GETEVENT, SDL_EVENT_KEY_DOWN,
-                                     SDL_EVENT_TEXT_INPUT);
-    if (count <= 0) return;
+    std::vector<SDL_Event> events = HeldInput().Take([](const SDL_Event& e) { return e.type >= SDL_EVENT_KEY_DOWN && e.type <= SDL_EVENT_TEXT_INPUT; });
+    const std::size_t held = events.size();
+    events.resize(held + 1024);
+    const int count = static_cast<int>(held) + std::max(0, SDL_PeepEvents(events.data() + held, 1024, SDL_GETEVENT, SDL_EVENT_KEY_DOWN, SDL_EVENT_TEXT_INPUT));
     std::vector<bool> dropped(static_cast<std::size_t>(count), false);
     for (int i = count - 1; i >= 0; --i) {
         if (dropped[i]) continue;
