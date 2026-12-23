@@ -80,6 +80,7 @@ struct FakeLotManager : ITractLotManagerApi {
                 if (it != lots.end() && seen.insert(it->second).second) out.push_back(cRZAutoRefCount<cSC4Lot>(it->second));
             }
     }
+    using ITractLotManagerApi::GetLotsInCellRect;
     int GetLotsInCellRect(std::list<cRZAutoRefCount<cSC4Lot>>& out, int x0, int z0, int x1, int z1, bool) override {
         const std::size_t before = out.size();
         Collect(out, x0, z0, x1, z1);

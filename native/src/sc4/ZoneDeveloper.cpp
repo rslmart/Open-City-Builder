@@ -612,6 +612,30 @@ void cSC4ZoneDeveloper::GetBoundaryLotTexture(const BoundaryType& boundary, std:
     flag = (it->second.shape >> 8) != 0 || it->second.flag;
 }
 
+// The lots whose own cell lies in the (clamped) rectangle, row by row.
+template <class Lots>
+static int AppendLocatedLots(std::vector<std::vector<cSC4Lot*>>& map, Lots& out, int x0, int z0, int x1, int z1) {
+    int count = 0;
+    for (int x = x0; x <= x1; ++x) {
+        for (int z = z0; z <= z1; ++z) {
+            cSC4Lot* lot = LotAt(map, x, z);
+            if (!lot) continue;
+            int lotX = 0, lotZ = 0;
+            lot->GetLocation(lotX, lotZ);
+            if (lotX == x && lotZ == z) {
+                out.emplace_back(lot);
+                ++count;
+            }
+        }
+    }
+    return count;
+}
+
+int cSC4ZoneDeveloper::GetLotsInCellRect(std::vector<cRZAutoRefCount<cSC4Lot>>& out, int x0, int z0, int x1, int z1) {
+    out.clear();
+    return AppendLocatedLots(lotMap_, out, std::max(x0, 0), std::max(z0, 0), std::min(x1, cellsX_ - 1), std::min(z1, cellsZ_ - 1));
+}
+
 // @ 0x1001312a8. Clamps the rectangle, clears the list and pushes every lot that touches the cells. In
 // the `unique` mode only the cell that names the lot (GetLocation == cell) is accepted; the normal mode
 // dedupes a multi-cell lot against its left and upper neighbours.
@@ -624,21 +648,7 @@ int cSC4ZoneDeveloper::GetLotsInCellRect(std::list<cRZAutoRefCount<cSC4Lot>>& ou
     const int cz1 = std::min(z1, cellsZ_ - 1);
     int count = 0;
     if (cx0 > cx1 || cz0 > cz1) return 0;
-    if (unique) {
-        for (int x = cx0; x <= cx1; ++x) {
-            for (int z = cz0; z <= cz1; ++z) {
-                cSC4Lot* lot = LotAt(lotMap_, x, z);
-                if (!lot) continue;
-                int lotX = 0, lotZ = 0;
-                lot->GetLocation(lotX, lotZ);
-                if (lotX == x && lotZ == z) {
-                    out.emplace_back(lot);
-                    ++count;
-                }
-            }
-        }
-        return count;
-    }
+    if (unique) return AppendLocatedLots(lotMap_, out, cx0, cz0, cx1, cz1);
     const std::vector<cSC4Lot*>* previousRow = nullptr;
     for (int x = cx0; x <= cx1; ++x) {
         cSC4Lot* previousCellLot = nullptr;
