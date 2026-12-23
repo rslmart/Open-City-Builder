@@ -11,6 +11,10 @@
 #include <string>
 #include <vector>
 
+#include <thread>
+
+#include "gz/cGZMessageServer2.h"
+#include "platform/MainThread.h"
 #include "app/NativeAnimationTicks.h"
 #include "app/NativeBoot.h"
 #include "gz/WinGen.h"
@@ -1973,6 +1977,24 @@ int main() {
             CHECK(host.regionRequests == requests + 1);
             CHECK(View3DWinTestAccess::Deferred(*view).size() == 1);
             View3DWinTestAccess::Deferred(*view).clear();
+            {   // port: from a tick on the simulation thread it waits for the main thread's turn, whose dialog it opens
+                platform::MarkMainThread();
+                auto* server = new cGZMessageServer2();
+                server->AddRef();
+                server->HoldForWindows([](cIGZMessageTarget2*) { return true; });
+                server->AddNotification(static_cast<cIGZMessageTarget2*>(view), 0xaa5cf1e3);
+                host.popupSafe = true;
+                std::thread([&] {
+                    server->MessagePost(failed, false);
+                    server->OnTick(0);
+                }).join();
+                CHECK(host.regionRequests == requests + 1 && server->HeldCount() == 1);
+                server->SendHeld();
+                CHECK(host.regionRequests == requests + 2 && server->HeldCount() == 0);
+                host.popupSafe = false;
+                server->RemoveNotification(static_cast<cIGZMessageTarget2*>(view), 0xaa5cf1e3);
+                server->Release();
+            }
             failed->Release();
         }
         // A scrolling frame moves the camera by the angle / speed and consumes the stop speed.

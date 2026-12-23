@@ -8,4 +8,10 @@ struct MainSide {
 protected:
     virtual ~MainSide() = default;
 };
+// The other way round: a listener of the city's that has a window procedure too (the situation manager). It hears the simulation thread at
+// once and is ticked in the city's step; what it has for windows it hands on to the turn itself.
+struct CitySide {
+protected:
+    virtual ~CitySide() = default;
+};
 }  // namespace platform
