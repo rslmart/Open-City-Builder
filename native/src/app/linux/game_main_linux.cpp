@@ -1236,7 +1236,7 @@ void Frame() {
     }
     gLaps.Lap("sim");
     // In a city the animation tick manager is ticked here (the region screen ticks it from its GZPaint; the city view's per-frame call is
-    // not recovered). Init is idempotent: the region screen shut it down when the city replaced it.
+    // not recovered). Init is idempotent: the view's DoPreCityInit did it.
     if (gAppWindow && gAppWindow->View3D() && native::StartAnimationTicks()) native::TickAnimation();
     gLaps.Lap("anim");
     native::EndFrameJobs();

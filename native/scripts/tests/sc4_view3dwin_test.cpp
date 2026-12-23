@@ -11,8 +11,11 @@
 #include <string>
 #include <vector>
 
+#include "app/NativeAnimationTicks.h"
+#include "app/NativeBoot.h"
 #include "gz/WinGen.h"
 #include "rz/cRZMessage2Standard.h"
+#include "sc4/AnimationTickManager.h"
 #include "sc4/WinAuraAlert.h"
 #include "sc4/SC4UI.h"
 #include "sc4/View3DWin.h"
@@ -797,7 +800,7 @@ struct FakeHost final : IView3DWinHost {
     std::vector<std::string> registeredCheatStrings;
     int addTargets = 0, removeTargets = 0, registerTables = 0, unregisterTables = 0;
     int lotConfigShutdowns = 0, modelMakerShutdowns = 0, cameraShutdowns = 0;
-    int clockShutdowns = 0, validationShutdowns = 0, progressShutdowns = 0;
+    int validationShutdowns = 0, progressShutdowns = 0;
     std::vector<std::uint32_t> gameMessages;
     int lightingHighlights = 0, lightingRestores = 0;
     bool popupSafe = false, popupEnabled = false;
@@ -1101,7 +1104,8 @@ struct FakeHost final : IView3DWinHost {
     cIGZUnknown* CreateModelMaker() override { return nullptr; }
     void InitModelMaker(cIGZUnknown*) override {}
     void ShutdownCameraObject(cIGZUnknown*) override { ++cameraShutdowns; }
-    void ShutdownSimulationClock(cIGZUnknown*) override { ++clockShutdowns; }
+    void StartAnimationTicks() override { native::StartAnimationTicks(); }   // the game's own
+    void StopAnimationTicks() override { native::StopAnimationTicks(); }
     bool PopupModalDialogsSafe() override { return popupSafe; }
     bool PopupModalDialogsEnabled() override { return popupEnabled; }
     std::uint32_t SimulationFrameCounter() override { return frameCounter; }
@@ -1229,6 +1233,7 @@ struct FakeTextControl final : cGZWin, gz::cIGZWinText {
 };
 
 }  // namespace
+cGZFramework* native::BootFramework() { return nullptr; }
 
 int main() {
     FakeHost host;
@@ -3056,6 +3061,30 @@ int main() {
         CHECK(view->Shutdown() && host.notifications.removeAll == removeAllBefore + 1);
     }
     delete view;
+
+    // An obliterated city is replaced without the region between (cSC4App::DoCityObliteration): the old city was paused as it
+    // closed and nothing resumes it, so the new view needs its own animation tick manager.
+    {
+        host.scriptWindows.clear();
+        auto* cityBegins = new cRZMessage2Standard();
+        cityBegins->AddRef();
+        cityBegins->SetType(0x26d31ec0);
+        for (int city = 0; city < 2; ++city) {
+            host.toolbarButton = nullptr;   // the last view deleted its windows
+            host.compassWindow = nullptr;
+            host.bmpWindow = nullptr;
+            auto* cityView = new cSC4View3DWin(&mgr);
+            View3DWinTestAccess::Coverage(*cityView) = &host.coverage;
+            CHECK(cityView->Init() && cityView->DoMessage(static_cast<cIGZMessage2*>(cityBegins)));
+            cSC4AnimationTickManager* ticks = native::AnimationTickManager();
+            CHECK(!ticks->IsAnimationSystemPaused() && ticks->TickCount() == 0);
+            native::TickAnimation();
+            ticks->PauseAnimationSystem(true);   // PartialCloseCity
+            CHECK(cityView->Shutdown());
+            delete cityView;
+        }
+        cityBegins->Release();
+    }
 
     // ------------------------------------------------------------------ without a host
     SetView3DWinHost(nullptr);
