@@ -61,6 +61,7 @@ struct FakeHost final : IRegionHost {
     std::uint32_t randomValue = 0;
     std::uint32_t serialSeed = 0;
     int recordResult = 0;
+    bool writeFails = false;
 
     void GetRegionDirectory(cRZString& out) override { out = regionDirectory; }
     void GetRegionDownloadDirectory(cRZString& out) override { out = downloadDirectory; }
@@ -75,7 +76,7 @@ struct FakeHost final : IRegionHost {
     }
     bool WriteRegionalCity(const cIGZString& path, cISC4RegionalCity* city) override {
         writtenCities.push_back(std::string(path.ToChar()) + "|" + static_cast<FakeCity*>(city)->name.ToChar());
-        return true;
+        return !writeFails;
     }
     void CreateSavePathForCity(const cIGZString& directory, const cIGZString& cityName, std::uint32_t serial,
                                cRZString& out) override {
@@ -89,6 +90,7 @@ struct FakeHost final : IRegionHost {
     void CreateSavePathForCity(const cIGZString& cityName, std::uint32_t serial, cRZString& out) override {
         char buffer[1024];
         std::snprintf(buffer, sizeof buffer, "%s%s-%08x.sc4", downloadDirectory.ToChar(), cityName.ToChar(), serial);
+        for (int n = 2; serial == 0 && fs::exists(buffer); ++n) std::snprintf(buffer, sizeof buffer, "%s%s (%d).sc4", downloadDirectory.ToChar(), cityName.ToChar(), n);
         out = cRZString(buffer);
         renameCalls.push_back(std::string("city:") + buffer);
     }
@@ -602,6 +604,26 @@ int main() {
         CHECK(mover->serial == 777 && mover->x == 1 && mover->z == 1);
         CHECK(fs::exists(expectedPath));
         CHECK(host.writtenCities.size() == 1);   // the generated 0x1234 was never needed
+
+        // port: another save has the name: it stays, the imported one takes a free name, and stays where it was, whole, when its
+        // new record cannot be written
+        const std::string import = (regions / "Import.sc4").string(), freePath = downloadsDir + "Mover2 (2).sc4";
+        const std::string third = downloadsDir + "Mover2-00000000.sc4";
+        std::ofstream(expectedPath) << "another save";
+        std::ofstream(third) << "a third";
+        std::ofstream(import) << "imported";
+        auto* imported = new FakeCity(5, 5, 1, 1);
+        imported->serial = 777;
+        imported->name = cRZString("Mover2");
+        imported->savePath = cRZString(import.c_str());
+        host.byPath[freePath] = imported;
+        for (const bool fails : {true, false}) {
+            host.writeFails = fails;
+            CHECK(region->MoveCity(nullptr, imported, 3, 3) == !fails);
+            CHECK(ReadFile(expectedPath) == "another save" && ReadFile(third) == "a third");
+            CHECK(fs::exists(import) == fails && fs::exists(freePath) == !fails && ReadFile(fails ? import : freePath) == "imported");
+        }
+        imported->Release();
         region->Release();
         keeper->Release();
         mover->Release();
