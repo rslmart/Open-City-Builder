@@ -64,6 +64,7 @@ struct CityWorkerHooks {
     virtual std::uint32_t Tick(std::uint32_t number) = 0;  // one framework tick of the simulator services; the days it passed
     virtual bool Behind() { return false; }                // the simulation has work left that is due
     virtual void Step() {}                                 // the city's animation pass and its messages (CityHandStep)
+    virtual void EndTurn() {}                              // once after each Tick and each Step, before the lock goes
 };
 
 // Why a frame of the ordinary loop waited for the city. Store: the city view has no picture that it can draw again. Frame: the frame
@@ -294,6 +295,7 @@ inline void RunWorker() {
             if (s.lockstepAsked > lockstepSeen) {
                 lockstepSeen = s.lockstepAsked;
                 s.hooks->Tick(s.lockstepTick);
+                s.hooks->EndTurn();
                 HandClock(s.mainId);
                 Give(s);
                 {
@@ -306,6 +308,7 @@ inline void RunWorker() {
         } else if (s.parkDepth == 0 && s.stepAsked) {   // also while the simulation is paused. Then a tick, not a turn: no HoldForTurn
             s.stepAsked = false;
             s.hooks->Step();
+            s.hooks->EndTurn();
             const double now = PerfNowMs();
             s.pace.StepOver(now, now - s.workerAcquiredAt, s.hooks->Behind());
             Give(s);
@@ -314,6 +317,7 @@ inline void RunWorker() {
             const double wait = s.hooks->MsUntilTick();
             if (wait <= 0.0) {
                 const std::uint32_t days = s.hooks->Tick(++number);
+                s.hooks->EndTurn();
                 s.ticksDone.fetch_add(1, std::memory_order_relaxed);
                 if (!s.hooks->Behind()) s.pace.Clear();   // it needs no more of its share
                 if (days) {   // counted before the lock goes: a later window's day wait must not see this day as its own

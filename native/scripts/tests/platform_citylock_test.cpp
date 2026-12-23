@@ -31,6 +31,8 @@ struct Fake final : CityWorkerHooks {
     std::atomic<int> steps{0}, ticksBeforeStep{-1};
     std::atomic<bool> behind{false};
     bool Behind() override { return behind; }
+    std::atomic<int> turnsEnded{0};
+    void EndTurn() override { if (OwnsCityLock()) ++turnsEnded; }
     void Step() override {
         if (OwnsCityLock()) ++steps;
         ticksBeforeStep = ticks.load();
@@ -326,6 +328,8 @@ int main() {
         CHECK(!CityHandStep(true) && !s.stepsHere);   // not from a frame
         const auto ask = [](bool view) { const NestScope frame; return CityHandStep(view); };
         CHECK(!ask(false));
+        const auto unended = [&] { return fake.ticks + fake.steps - fake.turnsEnded; };
+        const int unendedBefore = unended();
         window(10);
         CHECK(fake.steps == 0);
         const int before = fake.ticks;
@@ -356,6 +360,7 @@ int main() {
         window(10);
         CHECK(fake.steps == 3 && ask(true) && s.stepAsked);
         window(10);
+        CHECK(fake.steps == 4 && unended() == unendedBefore);   // each tick and each step ended once
     }
     // quit after a cut tick: the main thread got the lock back mid-tick, then quits; the worker exits and is joined
     fake.tickMs = 400.0;

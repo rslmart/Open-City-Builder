@@ -4,8 +4,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <typeindex>
-#include <unordered_map>
 
 #include "app/NativeAnimationTicks.h"
 #include "app/NativeAudioDirector.h"
@@ -14,17 +12,13 @@
 #include "app/NativeLighting.h"
 #include "app/NativeMods.h"
 #include "app/ShownCity.h"
-#include "gz/Win.h"
-#include "gz/WinProc.h"
 #include "gz/cGZMessageServer2.h"
 #include "platform/CityLock.h"
-#include "platform/MainSide.h"
 #include "platform/PerfLog.h"
 #include "platform/SimClock.h"
 #include "sc4/App.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4/Simulator.h"
-#include "sc4/ViewInputControl.h"
 
 namespace native {
 
@@ -85,7 +79,6 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         }
         const double start = platform::PerfNowMs();
         TickSimulatorServices(number);
-        g_shownCity.Publish();
         simulator = CitySimulatorObject();
         const std::uint32_t days = simulator ? simulator->GetSimDateNumber() - day : 0;
         if (platform::PerfLogOn() && simulator) {
@@ -100,19 +93,11 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         }
         return days;
     }
+
+    void EndTurn() override { g_shownCity.Publish(); }   // a message of a step changes the figures as well, also while the game is paused
 };
 
 }  // namespace
-
-bool IsMainSide(cIGZMessageTarget2* target) {
-    if (!target) return false;
-    static thread_local std::unordered_map<std::type_index, bool> known;   // asked for every listener of every message
-    const auto [entry, added] = known.try_emplace(typeid(*target), false);
-    if (added)
-        entry->second = dynamic_cast<cGZWin*>(target) || dynamic_cast<gz::cIGZWinProc*>(target) || dynamic_cast<sc4::cSC4ViewInputControl*>(target) ||
-                        dynamic_cast<platform::MainSide*>(target);
-    return entry->second;
-}
 
 void StartSimThread(bool rendererIsGL) {
     const bool modOn = BuiltinModOn("simthread");
