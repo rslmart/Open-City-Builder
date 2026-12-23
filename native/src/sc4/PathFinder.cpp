@@ -39,20 +39,32 @@ void ParseTripLocation(std::uint64_t key, std::uint8_t& travelType, std::int16_t
 // ---- TripNodeHashMap ------------------------------------------------------------------------------------------------------
 
 // 0x1000d4dd4: one zeroed block of 0x1000 nodes to start with.
-TripNodeHashMap::TripNodeHashMap() {
+TripNodeHashMap::TripNodeHashMap() : slots_(0x2000), shift_(64 - 13) {
     blocks_.emplace_back(new TripNode[kBlockNodes]());
     next_ = blocks_[0].get();
     blockEnd_ = next_ + kBlockNodes;
 }
 TripNodeHashMap::~TripNodeHashMap() = default;   // 0x1000d4e86
 
-// 0x1000d2468: the node for `key`, created (zeroed, location parsed) at the head of its bucket if missing.
+TripNodeHashMap::Slot& TripNodeHashMap::FindSlot(std::uint64_t key) {
+    std::size_t i = std::size_t((Folded(key) * 0x9e3779b97f4a7c15ull) >> shift_);
+    while (slots_[i].round == round_ && slots_[i].key != key) i = (i + 1) & (slots_.size() - 1);
+    return slots_[i];
+}
+
+// 0x1000d2468: the node for `key`, created (zeroed, location parsed) if missing.
 TripNode* TripNodeHashMap::GetNode(std::uint64_t key) {
-    // the original's (key * 0x9e3779b1) % 0xc07 on its 32-bit key; a 512-cell city's key folds its cell half in first
-    const std::uint32_t folded = std::uint32_t(key) ^ std::uint32_t(key >> 32) * 0x85ebca6bu;
-    const std::uint32_t bucket = std::uint32_t((std::uint64_t(key >> 32 ? folded : std::uint32_t(key)) * 0x9e3779b1ull) % kBuckets);
-    for (TripNode* n = buckets_[bucket]; n; n = n->chain)
-        if (n->key == key) return n;
+    Slot* slot = &FindSlot(key);
+    if (slot->round == round_) return &blocks_[slot->index / kBlockNodes][slot->index % kBlockNodes];
+    if ((used_ + 1) * std::size_t(2) > slots_.size()) {
+        std::vector<Slot> old(slots_.size() * 2);
+        old.swap(slots_);
+        --shift_;
+        for (const Slot& s : old)
+            if (s.round == round_) FindSlot(s.key) = s;
+        slot = &FindSlot(key);
+    }
+    *slot = {key, used_++, round_};
     if (next_ == blockEnd_) {
         ++blockIndex_;
         if (blocks_.size() == std::size_t(blockIndex_)) blocks_.emplace_back(new TripNode[kBlockNodes]());
@@ -60,9 +72,6 @@ TripNode* TripNodeHashMap::GetNode(std::uint64_t key) {
         blockEnd_ = next_ + kBlockNodes;
     }
     TripNode* node = next_++;
-    node->chain = buckets_[bucket];
-    buckets_[bucket] = node;
-    node->bucket = bucket;
     node->key = key;
     node->inQueue = 0;
     node->closed = 0;
@@ -70,13 +79,18 @@ TripNode* TripNodeHashMap::GetNode(std::uint64_t key) {
     return node;
 }
 
-// 0x1000d169c: zero every block (the used ones keep their memory), rewind to block 0 and empty the buckets.
+// 0x1000d169c: zero the nodes handed out (the original zeroes their whole blocks; the rest is still zero), rewind to block 0 and empty
+// the table.
 void TripNodeHashMap::Clear() {
-    for (std::size_t b = 0; b < blocks_.size() && int(b) <= blockIndex_; ++b) std::fill(blocks_[b].get(), blocks_[b].get() + kBlockNodes, TripNode{});
+    ForEachAllocated([](TripNode* n) { *n = TripNode{}; });
     next_ = blocks_[0].get();
     blockEnd_ = next_ + kBlockNodes;
     blockIndex_ = 0;
-    std::fill(std::begin(buckets_), std::end(buckets_), nullptr);
+    used_ = 0;
+    if (++round_ == 0) {
+        std::fill(slots_.begin(), slots_.end(), Slot{});
+        round_ = 1;
+    }
 }
 
 // ---- TripNodePriorityQueue ------------------------------------------------------------------------------------------------

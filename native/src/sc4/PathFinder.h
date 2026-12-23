@@ -48,8 +48,7 @@ struct TripNode {
     std::uint8_t direction = 0;       // +0x1a
     std::uint8_t travelType = 0;      // +0x1b
     std::int16_t x = 0, z = 0;        // +0x1c / +0x1e
-    TripNode* chain = nullptr;        // +0x20 next node of the bucket
-    std::uint32_t bucket = 0;         // +0x28
+    TripNode* chain = nullptr;        // +0x20 next node of the bucket (port: set by ForEachBucketNode)
     std::uint32_t heapIndex = 0;      // +0x2c
 };
 
@@ -60,18 +59,25 @@ std::uint64_t TripKey(std::uint32_t rest, int x, int z);
 // 0x1000d3ccc: splits a node key into travel type, x and z (bit 31 shifts the cell one step in the stored direction).
 void ParseTripLocation(std::uint64_t key, std::uint8_t& travelType, std::int16_t& x, std::int16_t& z);
 
-// 0x1000d4dd4 / 0x1000d2468 / 0x1000d169c: nodes live in 0x1000-node blocks that are zeroed once; 0xc07 chained buckets keyed by
-// (key * 0x9e3779b1) % 0xc07.
+// 0x1000d4dd4 / 0x1000d2468 / 0x1000d169c: nodes live in 0x1000-node blocks that are zeroed once; the original finds them through
+// 0xc07 chained buckets keyed by (key * 0x9e3779b1) % 0xc07. Port: through an open-addressed table that holds the keys and grows; the
+// original's buckets are only rebuilt where their order counts (ForEachBucketNode).
 class TripNodeHashMap {
 public:
     TripNodeHashMap();
     ~TripNodeHashMap();
     TripNode* GetNode(std::uint64_t key);   // creates a zeroed node (inQueue = closed = 0) when missing
-    void Clear();                            // zero every block and bucket, restart at the first block
-    // all live nodes, bucket order (the original walks the bucket array and chains)
+    void Clear();                            // zero every used node, empty the table, restart at the first block
+    // all live nodes in the original's order: bucket by bucket, the newest node of a bucket first
     template <class F> void ForEachBucketNode(F f) const {
-        for (std::uint32_t b = 0; b < kBuckets; ++b)
-            for (TripNode* n = buckets_[b]; n; n = n->chain) f(n);
+        std::vector<TripNode*> buckets(kBuckets, nullptr);
+        ForEachAllocated([&](TripNode* n) {
+            TripNode*& head = buckets[Folded(n->key) * 0x9e3779b1ull % kBuckets];
+            n->chain = head;
+            head = n;
+        });
+        for (TripNode* head : buckets)
+            for (TripNode* n = head; n; n = n->chain) f(n);
     }
     // every node handed out since the last Clear, allocation order (RecalculateNodeScores walks the blocks like this)
     template <class F> void ForEachAllocated(F f) const {
@@ -85,7 +91,14 @@ public:
     static constexpr std::uint32_t kBuckets = 0xc07;
     static constexpr std::uint32_t kBlockNodes = 0x1000;
 private:
-    TripNode* buckets_[kBuckets] = {};
+    // the original's 32-bit key; a 512-cell city's key folds its cell half in
+    static std::uint64_t Folded(std::uint64_t key) { return std::uint32_t(key) ^ std::uint32_t(key >> 32) * 0x85ebca6bu; }
+    struct Slot { std::uint64_t key; std::uint32_t index; std::uint32_t round; };   // in use when round == round_
+    Slot& FindSlot(std::uint64_t key);       // the key's slot, or the free one it belongs in
+    std::vector<Slot> slots_;                // a power of two of them, at most half in use
+    int shift_ = 0;                          // 64 - log2(slots)
+    std::uint32_t round_ = 1;                // Clear starts a new round instead of wiping the slots
+    std::uint32_t used_ = 0;
     std::vector<std::unique_ptr<TripNode[]>> blocks_;
     TripNode* next_ = nullptr;      // +0x6058
     TripNode* blockEnd_ = nullptr;  // +0x6060

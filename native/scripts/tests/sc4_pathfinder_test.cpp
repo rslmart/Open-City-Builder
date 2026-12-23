@@ -2,6 +2,7 @@
 #include <cmath>
 #include <algorithm>
 #include <cstdio>
+#include <map>
 #include <set>
 
 #include "sc4/NamSettings.h"
@@ -132,6 +133,19 @@ struct RingHost : Host {
         return true;
     }
 };
+// The order of the node map before the open-addressed table: 0xc07 chained buckets, the newest node of a bucket first.
+std::vector<TripNode*> OldBucketOrder(const TripNodeHashMap& map) {
+    std::vector<std::vector<TripNode*>> buckets(0xc07);
+    map.ForEachAllocated([&](TripNode* n) {
+        const std::uint32_t folded = std::uint32_t(n->key) ^ std::uint32_t(n->key >> 32) * 0x85ebca6bu;
+        const std::uint64_t key = n->key >> 32 ? folded : std::uint32_t(n->key);
+        auto& bucket = buckets[std::uint32_t((key * 0x9e3779b1ull) % 0xc07)];
+        bucket.insert(bucket.begin(), n);
+    });
+    std::vector<TripNode*> order;
+    for (const auto& bucket : buckets) order.insert(order.end(), bucket.begin(), bucket.end());
+    return order;
+}
 native::NamSettings g_nam;
 const native::NamSettings* NamTest() { return &g_nam; }
 }  // namespace
@@ -569,6 +583,95 @@ int main() {
             pf->Release();
         }
         CHECK(found > 5000 && border > 200 && wrong == 0);
+    }
+
+    // --- the node map: the same node for the same key over growth and clears, narrow and 512-cell keys, in the old bucket order ---
+    {
+        TripNodeHashMap map;
+        std::uint32_t seed = 5;
+        auto rnd = [&](std::uint32_t n) { seed = seed * 1664525u + 1013904223u; return (seed >> 8) % n; };
+        int wrong = 0;
+        for (int round = 0; round < 6; ++round) {
+            std::map<std::uint64_t, TripNode*> known;
+            const int lookups = round % 2 ? 300 : 40000;
+            for (int i = 0; i < lookups; ++i) {
+                std::uint64_t key = (std::uint64_t(rnd(4)) << 24) | (std::uint64_t(rnd(9)) << 16);
+                if (round < 3) key |= rnd(0x10000);
+                else key |= (std::uint64_t(rnd(512)) << 32) | (std::uint64_t(rnd(512)) << 48);
+                TripNode* n = map.GetNode(key);
+                const auto [it, fresh] = known.emplace(key, n);
+                if (it->second != n || n->key != key || (fresh && (n->cost != 0.0f || n->parent || n->heapIndex))) ++wrong;
+                n->cost = 1.0f;
+                n->parent = n;
+                n->heapIndex = 7;
+            }
+            std::vector<TripNode*> order;
+            map.ForEachBucketNode([&](TripNode* n) { order.push_back(n); });
+            if (order.size() != known.size() || order != OldBucketOrder(map)) ++wrong;
+            map.Clear();
+        }
+        CHECK(wrong == 0);
+    }
+    // --- the nearest-node fallback: among equally near nodes the one the old bucket walk met first ---
+    {
+        struct Streets : RoadHost {
+            float extra[12][9] = {};
+            bool CellNetwork(int n, int x, int z, float& inverse, std::uint8_t& type, float& cost) override {
+                if (!RoadHost::CellNetwork(n, x, z, inverse, type, cost)) return false;
+                cost = extra[x][z];
+                return true;
+            }
+            bool LotAtCell(int, int, SC4RectInt32&, cISCPropertyHolder*& holder) override { holder = nullptr; return false; }
+        };
+        std::uint32_t seed = 77;
+        auto rnd = [&](int n) { seed = seed * 1664525u + 1013904223u; return int((seed >> 8) % std::uint32_t(n)); };
+        int fallbacks = 0, ties = 0, wrong = 0;
+        for (int trial = 0; trial < 300; ++trial) {
+            Streets city;
+            for (int x = 0; x < 12; ++x)
+                for (int z = 0; z < 9; ++z) {
+                    city.road[x][z] = rnd(4) != 0;
+                    city.conn[x][z] = 0xffff;
+                    city.extra[x][z] = float(rnd(100)) * 0.01f;
+                }
+            cSC4PathFinder* pf = new cSC4PathFinder(&city);
+            pf->AddRef();
+            pf->Init();
+            pf->SetTrafficDensity(25);
+            pf->SetTripDestinationFilter(3);
+            const int sx = rnd(12), sz = rnd(9), ex = rnd(12), ez = rnd(9);
+            pf->SetStartRect({sx, sz, sx, sz});
+            const SC4RectInt32 end{ex, ez, ex, ez};
+            pf->SetEndRect(end);
+            pf->SetFlag(2);
+            pf->SetMaxTripLength(100.0f);
+            std::deque<RouteData> route;
+            pf->SetRouteInfo(&route);
+            if (pf->FindPath() == 1 && pf->GetTrafficArrived() == 0) {
+                ++fallbacks;
+                auto nearest = [&](const std::vector<TripNode*>& nodes) {
+                    TripNode* best = nullptr;
+                    float bestDistance = 0;
+                    for (TripNode* n : nodes) {
+                        const float d = cSC4PathFinder::DistanceToRectangle(n->x, n->z, end);
+                        if (!best || d < bestDistance) { best = n; bestDistance = d; }
+                    }
+                    return best;
+                };
+                std::vector<TripNode*> allocated;
+                pf->Nodes().ForEachAllocated([&](TripNode* n) { allocated.push_back(n); });
+                TripNode* expected = nearest(OldBucketOrder(pf->Nodes()));
+                ties += nearest(allocated) != expected;   // another walk would have chosen another node
+                TripNode* root = expected;
+                bool same = true;
+                std::size_t i = route.size();
+                for (TripNode* n = expected; n; root = n, n = n->parent)
+                    if (i-- == 0 || route[i].x != std::uint16_t(n->x) || route[i].z != std::uint16_t(n->z)) { same = false; break; }
+                if (!same || i != 0 || pf->GetTripLength() != std::max(expected->cost - root->cost, 0.0f)) ++wrong;
+            }
+            pf->Release();
+        }
+        CHECK(fallbacks > 30 && ties > 20 && wrong == 0);
     }
 
     // --- shutdown ---
