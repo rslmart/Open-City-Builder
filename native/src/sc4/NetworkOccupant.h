@@ -182,7 +182,7 @@ public:
     std::uint8_t GetRotation() const { return rotationFlip_ & 0x7f; }
     std::uint8_t GetFlip() const { return rotationFlip_ >> 7; }
     std::uint8_t GetRotationAndFlip() const { return rotationFlip_; }
-    void SetRotationAndFlip(std::uint8_t value) { rotationFlip_ = value; }
+    void SetRotationAndFlip(std::uint8_t value) { rotationFlip_ = value; LookChanged(); }
     void SetVariation(std::uint8_t variation);
     std::uint8_t GetVariation() const { return variation_; }
     void SetUnderTexture(std::uint32_t texture);
@@ -228,7 +228,7 @@ public:
 
     // edges
     std::uint32_t GetEdgeTypesFlag(std::uint8_t networkType) const { return edges_.GetEdgeTypeConfig(networkType); }
-    void SetEdgeTypesFlag(std::uint8_t networkType, std::uint32_t config) { edges_.SetEdgeTypeConfig(networkType, config); }
+    void SetEdgeTypesFlag(std::uint8_t networkType, std::uint32_t config) { edges_.SetEdgeTypeConfig(networkType, config); LookChanged(); }
     void SetEdgeType(std::uint8_t networkType, int edge, std::uint8_t type);
     std::uint32_t GetActiveEdges() const;
     std::uint32_t GetActiveEdgesForType(std::uint8_t networkType) const;
@@ -236,7 +236,7 @@ public:
     std::uint32_t GetGroupedEdges() const;
     bool ConnectsToNeighbor(int edge, std::uint8_t networkType) const;
     const cSC4EdgeConnectionStore& GetEdgeStore() const { return edges_; }
-    void SetEdgeStore(const cSC4EdgeConnectionStore& store) { edges_ = store; }
+    void SetEdgeStore(const cSC4EdgeConnectionStore& store) { edges_ = store; LookChanged(); }
     std::uint8_t PrimaryNetworkType() const { return static_cast<std::uint8_t>(edges_.PrimaryType()); }
 
     std::int64_t GetCostOfDemolition() const { return costOfDemolition_; }
@@ -250,6 +250,8 @@ public:
 
     static std::uint32_t FlagForNetworkType(std::uint32_t networkType);
     static std::uint32_t HasConnectionOnEdge(std::uint32_t config, int edge);
+
+    void LookChanged();   // port: tells it for the models that draw this piece (s3d::LookChanged)
 
     // cISC4NetworkOccupant (i386 vslot 0xc8): the underground tool drops a moved piece's path info.
     virtual void ReleasePathInfo();                              // 0x10019f722 (vslot 0x190)

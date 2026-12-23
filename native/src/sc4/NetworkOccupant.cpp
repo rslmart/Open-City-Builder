@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <utility>
 
 #include "sc4/PathInfo.h"
 #include "sc4/SCPropertyHelp.h"
@@ -171,6 +172,7 @@ bool cSC4NetworkOccupant::Init(const float (*corners)[3]) {
         corners_[i].y = corners[i][1];
         corners_[i].z = corners[i][2];
     }
+    LookChanged();
     ComputeBoundingBox(&bounds_[0], &bounds_[3]);
     return true;
 }
@@ -306,19 +308,36 @@ void cSC4NetworkOccupant::AddPathConnection(std::uint32_t pathType, std::uint8_t
 
 // ------------------------------------------------------------------------------------- flags / props
 
+namespace {
+// What the plain tile's and the underground piece's draws read.
+constexpr std::uint32_t kDrawnFlags = kNetworkFlagQuadDrawA | kNetworkFlagQuadDrawB | kNetworkFlagSupportPylon | 0x01000000u | 0x00080000u |
+                                      0x00200000u /* underground: no piece */ | 0x00030000u /* underground: pipe pressure, subway use */;
+}  // namespace
+
+void cSC4NetworkOccupant::LookChanged() {
+    cISC43DPlaceableObject* shown = s3d::lookListener ? GetPlaceableObject() : nullptr;
+    if (!shown) return;
+    auto count = static_cast<std::uint32_t>(shown->GetModelCount());
+    std::vector<cIS3DModelInstance*> models(count);
+    if (count) shown->GetModels(models.data(), count);
+    for (cIS3DModelInstance* model : models) s3d::LookChanged(reinterpret_cast<s3d::cIS3DModelInstance*>(model));   // as AddModelToRenderer
+}
+
 void cSC4NetworkOccupant::SetNetworkFlag(std::uint32_t flags) {
     if ((flags & kNetworkFlagUsable) && !(networkFlags_ & kNetworkFlagUsable)) {
         if ((GetFlags() & 1) && g_host) g_host->PostMessage(kMessageNetworkUsableChanged, this, 1);
     }
     if (flags & kNetworkFlagTranslucent) SetTranslucency(true, 0x80);
-    networkFlags_ |= flags;
+    const std::uint32_t before = std::exchange(networkFlags_, networkFlags_ | flags);
+    if (((networkFlags_ ^ before) & kDrawnFlags) != 0) LookChanged();
 }
 
 void cSC4NetworkOccupant::ClearNetworkFlag(std::uint32_t flags) {
     if ((flags & kNetworkFlagUsable) && (networkFlags_ & kNetworkFlagUsable) && g_host)
         g_host->PostMessage(kMessageNetworkUsableChanged, this, 0);
     if (flags & kNetworkFlagTranslucent) SetTranslucency(false, 0xff);
-    networkFlags_ &= ~flags;
+    const std::uint32_t before = std::exchange(networkFlags_, networkFlags_ & ~flags);
+    if (((networkFlags_ ^ before) & kDrawnFlags) != 0) LookChanged();
 }
 
 bool cSC4NetworkOccupant::IsOfType(std::uint32_t networkType) const {
@@ -377,6 +396,7 @@ void cSC4NetworkOccupant::SetOneWayDirections(std::uint8_t directions) {
     cISCPropertyHolder* holder = AsPropertyHolder();
     if (holder->GetProperty(kNetworkPropOneWay) == nullptr && directions == 0) return;
     cSCPropertyHelp::SetPropertyValue(holder, kNetworkPropOneWay, directions);
+    LookChanged();
 }
 
 bool cSC4NetworkOccupant::GetComplexPieceOrigin(int& x, int& z) {
@@ -414,12 +434,14 @@ bool cSC4NetworkOccupant::IsAvenueIntersectionPieceId(std::uint32_t pieceId) {
 void cSC4NetworkOccupant::SetVariation(std::uint8_t variation) {
     if (variation_ == variation) return;
     variation_ = variation;
+    LookChanged();
     PostChanged();
 }
 
 void cSC4NetworkOccupant::SetUnderTexture(std::uint32_t texture) {
     if (underTexture_ == texture) return;
     underTexture_ = texture;
+    LookChanged();
     PostChanged();
 }
 
@@ -440,6 +462,7 @@ void cSC4NetworkOccupant::SetTranslucency(bool on, std::uint8_t alpha) {
     }
     for (auto& corner : corners_) corner.color[3] = alpha;
     drawAttributes_.shade[3] = static_cast<float>(corners_[0].color[3]) * (1.0f / 255.0f);
+    LookChanged();
     PostOccupantMessage(kMessageOccupantChanged, 0);
 }
 
@@ -471,6 +494,7 @@ void cSC4NetworkOccupant::SetQuadDraw(std::uint32_t pieceId, std::uint8_t rotati
     rotationFlip_ = rotationFlip;
     SetTextureCoordinates(rotationFlip);
     for (auto& corner : corners_) corner.color[3] = 0xff;
+    LookChanged();
 }
 
 void cSC4NetworkOccupant::AddPart(const float (*positions)[3], const float (*uvs)[2], const std::uint32_t* indices,
@@ -487,6 +511,7 @@ void cSC4NetworkOccupant::AddPart(const float (*positions)[3], const float (*uvs
         for (auto& c : part.corner[i].color) c = 0xff;
     }
     parts_.push_back(part);
+    LookChanged();
     ComputeBoundingBox(&bounds_[0], &bounds_[3]);
     MarkLightingUpdateNeeded();
 }
@@ -550,6 +575,7 @@ void cSC4NetworkOccupant::GetVertexHeights(float* heights) const {
 
 void cSC4NetworkOccupant::SetVertexHeights(const float* heights) {
     for (int i = 0; i < 4; ++i) corners_[i].y = heights[i];
+    LookChanged();
 }
 
 float cSC4NetworkOccupant::GetAltitude(float x, float z) const {
@@ -620,6 +646,7 @@ void cSC4NetworkOccupant::SetEdgeType(std::uint8_t networkType, int edge, std::u
     const int shift = (edge << 3) & 0x1f;
     edges_.SetEdgeTypeConfig(networkType, (static_cast<std::uint32_t>(type) << shift) |
                                               (~(0xffu << shift) & current));
+    LookChanged();
 }
 
 std::uint32_t cSC4NetworkOccupant::GetActiveEdges() const {
@@ -743,6 +770,7 @@ bool cSC4NetworkOccupant::Read(cIGZIStream& stream) {
             for (auto& corner : corners_) corner.color[3] = 0xff;
             drawAttributes_.shade[3] = 1.0f;
         }
+        LookChanged();
     }
     return !stream.GetError();
 }
@@ -776,6 +804,7 @@ void cSC4NetworkOccupant::UpdateLighting(INetworkOccupantLighting& lighting) {
         }
     }
     SetNetworkFlag(0x8000);
+    LookChanged();
 }
 
 }  // namespace sc4

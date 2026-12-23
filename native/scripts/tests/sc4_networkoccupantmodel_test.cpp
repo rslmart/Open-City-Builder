@@ -98,29 +98,32 @@ int main() {
     CHECK(piece->Init(corners));
     auto* model = new cSC4NetworkOccupantModel(*piece);
     model->AddRef();
+    sc4test::OneModel shown(*model);
+    piece->SetPlaceableObject(&shown);
     // Moves the state, and what is drawn then is what is kept then.
-    const auto moves = [&](auto&& change) {
-        const bool moved = sc4test::Moves(*model, context, change);
+    const auto keeps = [&] {
         const std::string live = sc4test::Calls(*model, zoom, false);
-        return moved && !live.empty() && live == sc4test::Calls(*model, zoom, true);
+        return !live.empty() && live == sc4test::Calls(*model, zoom, true);
     };
-    CHECK(moves([&] { piece->SetQuadDraw(0x100, 0x81); }));
-    CHECK(moves([&] { piece->SetVariation(1); }));
-    CHECK(moves([&] { piece->SetUnderTexture(0x200); }));
-    CHECK(moves([&] { piece->SetVertexHeights((float[]){5.0f, 6.0f, 7.0f, 8.0f}); }));
-    CHECK(moves([&] { piece->SetNetworkFlag(0x1000000); }));   // the other diagonal
-    CHECK(moves([&] { piece->ClearNetworkFlag(kNetworkFlagQuadDrawB); }));
-    CHECK(moves([&] { piece->SetNetworkFlag(0x80000); }));   // no edges that blend
+    const auto moves = [&](auto&& change) { return sc4test::Moves(*model, context, change) && keeps(); };
+    const auto tells = [&](auto&& change) { return sc4test::Tells(*model, *model, context, change) && keeps(); };
+    CHECK(tells([&] { piece->SetQuadDraw(0x100, 0x81); }));
+    CHECK(tells([&] { piece->SetVariation(1); }));
+    CHECK(tells([&] { piece->SetUnderTexture(0x200); }));
+    CHECK(tells([&] { piece->SetVertexHeights((float[]){5.0f, 6.0f, 7.0f, 8.0f}); }));
+    CHECK(tells([&] { piece->SetNetworkFlag(0x1000000); }));   // the other diagonal
+    CHECK(tells([&] { piece->ClearNetworkFlag(kNetworkFlagQuadDrawB); }));
+    CHECK(tells([&] { piece->SetNetworkFlag(0x80000); }));   // no edges that blend
     Lighting lighting;
-    CHECK(moves([&] { piece->UpdateLighting(lighting); }));
+    CHECK(tells([&] { piece->UpdateLighting(lighting); }));
     CHECK(moves([&] { view(2); }));
     CHECK(moves([&] { host.textures[0x102] = 31; }));
     CHECK(!moves([&] { piece->SetUsable(true); }));   // nothing its draw reads
 
     // a one-way road: the arrow over it, and the second pass of a highlighted piece
     piece->SetEdgeTypesFlag(10, 0x20002);
-    CHECK(moves([&] { piece->SetOneWayDirections(0x11); }));
-    CHECK(moves([&] { piece->SetOneWayDirections(0x22); }));
+    CHECK(tells([&] { piece->SetOneWayDirections(0x11); }));
+    CHECK(tells([&] { piece->SetOneWayDirections(0x22); }));
     CHECK(!moves([] {}));   // the arrow's draw puts the piece's coordinates back
     piece->SetHighlight(1, false);
     const std::string arrow = sc4test::Calls(*model, zoom, false), highlighted = sc4test::Calls(*model, zoom, false, true);
@@ -134,7 +137,7 @@ int main() {
     // the parts of a bridge or a crossing over water
     const float at[3][3] = {{16, 3, 32}, {20, 3, 32}, {16, 3, 40}}, uv[3][2] = {{0, 0}, {1, 0}, {0, 1}};
     const std::uint32_t order[3] = {0, 1, 2};
-    CHECK(moves([&] { piece->AddPart(at, uv, order, 0x300); }));
+    CHECK(tells([&] { piece->AddPart(at, uv, order, 0x300); }));
     host.level = 9.0f;
     CHECK(moves([&] { host.shown = true; }));   // under the water
     CHECK(moves([&] { host.level = 2.0f; }));
@@ -142,6 +145,7 @@ int main() {
     const std::string before = sc4test::Calls(*model, zoom, false);
     CHECK(before == sc4test::Calls(*model, zoom, true, false, [&] { piece->SetVertexHeights((float[]){0.0f, 0.0f, 0.0f, 0.0f}); }));
     CHECK(before != sc4test::Calls(*model, zoom, false));
+    piece->SetPlaceableObject(nullptr);
     model->Release();
     piece->Release();
 
@@ -151,13 +155,13 @@ int main() {
     own->AddRef();
     const auto same = [&] { const std::string live = sc4test::Calls(*own, zoom, false); return !live.empty() && live == sc4test::Calls(*own, zoom, true); };
     CHECK(same());
-    CHECK(sc4test::Moves(*own, context, [&] {
+    CHECK(sc4test::Tells(*own, *own, context, [&] {
         cS3DTransform transform;
         transform.translation[1] = 12.0f;
         transform.flags = nS3D::kTransformTranslation;
         own->SetTransform(transform);
     }) && same());
-    CHECK(sc4test::Moves(*own, context, [&] {   // a translucent piece
+    CHECK(sc4test::Tells(*own, *own, context, [&] {   // a translucent piece
         s3d::SC4DrawAttributes attributes = own->GetDrawAttributes();
         attributes.flags |= 2u;
         attributes.shade[3] = 0.5f;

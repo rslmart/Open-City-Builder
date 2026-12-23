@@ -701,24 +701,29 @@ int main() {
         CHECK(occupant->ModelDirty());
         // the kept draw: every input moves its state, both passes do not once the model is made
         const auto moves = [&](auto&& change) { return sc4test::Moves(*occupant, context, change); };
+        s3d::cS3DModelInstance model;   // in the game a model that draws the piece
+        sc4test::OneModel shown(model);
+        occupant->SetPlaceableObject(&shown);
+        const auto tells = [&](auto&& change) { return sc4test::Tells(*occupant, model, context, change); };
         const auto draw = [&] {
             for (const int pass : {0, 1}) {
                 context.SetRenderPass(pass);
                 occupant->Draw(&context, false);
             }
         };
-        CHECK(moves([&] { occupant->ClearNetworkFlag(kNetworkFlagUndergroundNoPiece); }));
+        CHECK(tells([&] { occupant->ClearNetworkFlag(kNetworkFlagUndergroundNoPiece); }));
         CHECK(moves(draw) && !occupant->ModelDirty());
         CHECK(!moves(draw));
-        CHECK(moves([&] {
+        CHECK(tells([&] {
             occupant->SetVertexHeights((float[]){1.0f, 6.0f, 7.0f, 8.0f});
             CHECK(sc4test::KeptState(*occupant, context) == 0);   // nothing kept until the model is made anew
             draw();
         }));
-        CHECK(moves([&] { occupant->SetTerrainHeights((float[]){4.0f, 6.0f, 7.0f, 8.0f}); occupant->CreateWalls(false); }));
+        CHECK(tells([&] { occupant->SetTerrainHeights((float[]){4.0f, 6.0f, 7.0f, 8.0f}); occupant->CreateWalls(false); }));
         CHECK(moves([&] { ++const_cast<std::uint32_t*>(occupant->TrenchTexture()->TextureIds())[0]; }));
         CHECK(moves([&] { ++const_cast<std::uint32_t*>(occupant->PieceTexture()->TextureIds())[0]; }));
-        CHECK(moves([&] { occupant->CreateUndergroundModel(1, true, false); }));   // the transform and the flip
+        CHECK(tells([&] { occupant->CreateUndergroundModel(1, true, false); }));   // the transform and the flip
+        occupant->SetPlaceableObject(nullptr);
         occupant->SetModelInstance(nullptr);
     }
 

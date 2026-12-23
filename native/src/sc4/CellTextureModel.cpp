@@ -88,6 +88,7 @@ void cSC4CellTextureModel::GetSortValue(std::uint32_t& out) const {
 void cSC4CellTextureModel::UpdateTextures(int zoom, const LotBaseTextureSpecification& spec) {
     spec_ = spec;
     ++changes_;
+    s3d::LookChanged(this);
     LoadTextures(zoom);
     UpdateTextureRotation();
 }
@@ -133,6 +134,7 @@ void cSC4CellTextureModel::UpdateTextureRotation() {
 // cell is drawn through the terrain's own lit quad (Draw), so it takes no colours here.
 void cSC4CellTextureModel::SetupVertices(bool updateVertices, bool updateLighting, void*, void*) {
     ++changes_;
+    s3d::LookChanged(this);
     if (updateVertices) SetupVertexPositions();
     if (updateLighting && onLockedLot_) {
         const cS3DVector3 up{0.0f, 1.0f, 0.0f};

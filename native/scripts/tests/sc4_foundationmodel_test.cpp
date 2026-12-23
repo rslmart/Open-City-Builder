@@ -159,7 +159,7 @@ int main() {
         CHECK(sc4test::Moves(*model, context, draw));   // other edges and light
         CHECK(model->EdgeA() == 0 && !sc4test::Moves(*model, context, draw));
         host.ground[2 + 64 * 4] = 60.0f;
-        CHECK(sc4test::Moves(*model, context, [&] { model->AdjustHeightToTerrain(false); }));
+        CHECK(sc4test::Tells(*model, *model, context, [&] { model->AdjustHeightToTerrain(false); }));
         host.ground.clear();
         model->Release();
     }

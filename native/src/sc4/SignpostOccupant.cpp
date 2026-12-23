@@ -130,6 +130,7 @@ bool cSC4SignpostOccupant::Init() {
 
 // 0x10070ebf4
 void cSC4SignpostOccupant::LoadTextures() {
+    s3d::LookChanged(this);
     glyphTextures_.clear();
     if (text_.Strlen() == 0) {
         glyphTextures_.clear();   // the original clears the list twice on the empty path
@@ -142,6 +143,7 @@ void cSC4SignpostOccupant::LoadTextures() {
 // Everything below is in the original's local space (the billboard is flat: z = 0) and is rotated into the world by
 // RebuildModel's own yaw composition; each box is BoundingBoxFromPoints of two transformed opposite corners.
 void cSC4SignpostOccupant::RebuildModel() {
+    s3d::LookChanged(this);
     ISignpostHost* host = g_host;
 
     // ---- the glyph metrics (viewport units) -------------------------------------------------------------
@@ -338,6 +340,7 @@ bool cSC4SignpostOccupant::Shutdown() {
         }
     }
     glyphTextures_.clear();
+    s3d::LookChanged(this);
     if (editMode_ && host) host->RemoveTickNotification(this, kSignpostTickChannel);
     return cSC4PropOccupant::Shutdown();
 }
@@ -365,6 +368,7 @@ bool cSC4SignpostOccupant::DoMessage(cIGZMessage2* message) {
         tickMs_ = static_cast<int>(accumulated);
         if (accumulated > 499u) {
             cursorVisible_ = !cursorVisible_;   // this[0x109] ^= 1
+            s3d::LookChanged(this);
             tickMs_ = 0;
         }
     }
@@ -404,6 +408,7 @@ void cSC4SignpostOccupant::SetText(const cIGZString& text) {
 // The four board vertices' colours (SetDynamic @ 0x1007103c0 writes them at +0x53c, +0x54c, +0x55c, +0x56c).
 void cSC4SignpostOccupant::SetBoardColors(std::uint32_t color) {
     for (SignVertexC4B& vertex : backgroundQuad_) vertex.color = color;
+    s3d::LookChanged(this);
 }
 
 // 0x1007103c0
@@ -504,6 +509,7 @@ void cSC4SignpostOccupant::SetPosition(const float* xyz) {
     transform_.translation[2] = xyz[2];
     transform_.flags |= 1;
     ++transform_.changeCounter;
+    s3d::LookChanged(this);
     cSC4PropOccupant::SetPosition(xyz);
     if (IsFlagSet(2) && g_host) g_host->RendererChangeModel(this, 4);
 }
@@ -596,7 +602,10 @@ void cSC4SignpostOccupant::GetWorldBounds(cS3DBoundingBox& out) {
 void cSC4SignpostOccupant::GetTransform(cS3DTransform& out) { out = transform_; }
 
 // 0x100710cd6
-void cSC4SignpostOccupant::SetTransform(const cS3DTransform& transform) { transform_ = transform; }
+void cSC4SignpostOccupant::SetTransform(const cS3DTransform& transform) {
+    transform_ = transform;
+    s3d::LookChanged(this);
+}
 
 // 0x100710ce8
 void cSC4SignpostOccupant::GetSortValue(std::uint32_t& out) const { out = 0; }

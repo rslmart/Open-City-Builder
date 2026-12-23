@@ -27,6 +27,7 @@
 #include "app/NativeGrowthDevelopers.h"
 #include "app/NativeLotConstruction.h"
 #include "app/NativeLotSerial.h"
+#include "app/NativeModelMaker.h"
 #include "app/NativeZoneOverlay.h"
 #include "platform/Unwired.h"
 #include "rz/cRZMessage2Standard.h"
@@ -35,6 +36,7 @@
 #include "sc4/BuildingOccupant.h"
 #include "sc4/LotBaseTextureOccupant.h"
 #include "sc4/LotDeveloper.h"
+#include "sc4/ModelMaker.h"
 #include "sc4/NetworkOccupant.h"
 #include "sc4/NetworkTool.h"
 #include <map>
@@ -477,6 +479,7 @@ struct LotHost final : ILotHost {
     }
     // cSC4Lot::SetFlags (Windows 0x006bf220): the terrain view levels the cell at the lot's altitude, or stops levelling it.
     void SetLotHighlight(int x, int z, bool on, float altitude) override {
+        if (cSC4ModelMaker* maker = CityModelMaker()) maker->LotCellLocked(x, z);
         if (!g_terrainView) return;
         if (on) g_terrainView->LevelCell(x, z, altitude);
         else g_terrainView->RemoveCellLevelling(x, z);

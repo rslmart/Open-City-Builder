@@ -84,6 +84,13 @@ public:
     virtual cIS3DResModel* GetResModel() const = 0;                          // [18]
 };
 
+// Port (built-in mod "simthread", else null): told by whoever changes what a model draws, with the city held, because the drawing keeps
+// a record of it and does not look at the model again. Models the renderer has have custom data; the others tell nothing.
+inline void (*lookListener)(cIS3DModelInstance* model) = nullptr;
+inline void LookChanged(cIS3DModelInstance* model) {
+    if (lookListener && model && model->GetCustomData()) lookListener(model);
+}
+
 class IModelInstanceHost {
 public:
     virtual ~IModelInstanceHost() = default;
@@ -117,7 +124,7 @@ public:
     int GetProperties() override { return properties_; }           // @ 0x1000d9492
     void SetProperties(int properties) override { properties_ = properties; }   // @ 0x1000d94ae
     SC4DrawAttributes GetDrawAttributes() const override { return attributes_; }   // @ 0x1000d94cc
-    void SetDrawAttributes(const SC4DrawAttributes& attributes) override { attributes_ = attributes; }   // @ 0x1000d9504
+    void SetDrawAttributes(const SC4DrawAttributes& attributes) override { attributes_ = attributes; LookChanged(this); }   // @ 0x1000d9504
     cIS3DResModel* GetResModel() const override { return nullptr; }   // @ 0x1001634a0
 
 private:
@@ -150,7 +157,7 @@ public:
     int GetProperties() override { return properties_; }           // @ 0x1000d9154
     void SetProperties(int properties) override { properties_ = static_cast<std::uint16_t>(properties); }   // @ 0x1000d9178
     SC4DrawAttributes GetDrawAttributes() const override { return attributes_; }   // @ 0x1000d8c5e
-    void SetDrawAttributes(const SC4DrawAttributes& attributes) override { attributes_ = attributes; }   // @ 0x1000d8ca2
+    void SetDrawAttributes(const SC4DrawAttributes& attributes) override { attributes_ = attributes; LookChanged(this); }   // @ 0x1000d8ca2
     void GetSortValue(std::uint32_t& out) const override;          // @ 0x1000d8d16
     cIS3DResModel* GetResModel() const override { return resModel_; }   // @ 0x1001a6fdc
 

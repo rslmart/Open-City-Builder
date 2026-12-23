@@ -64,6 +64,15 @@ public:
     cIGZUnknown* GetOwner() override { return static_cast<cISC4Occupant*>(this); }   // @ 0x0065e640: the occupant
     void SetOwner(cIGZUnknown*) override {}                            // @ 0x0065e656
     void GetWorldBounds(cS3DBoundingBox& out) override;                // @ 0x0010321c
+    // Port: the light is the box's.
+    void SetPosition(const float* xyz) override {
+        cSC4PropOccupant::SetPosition(xyz);
+        s3d::LookChanged(this);
+    }
+    void SetBoundingBox(const float* min, const float* max) override {
+        cSC4PropOccupant::SetBoundingBox(min, max);
+        s3d::LookChanged(this);
+    }
     void GetSortValue(std::uint32_t& out) const override;              // @ 0x00103dfe
     int Draw(SC4DrawContext* context, bool highlight) override;        // @ 0x00103258
     bool AddDrawState(const SC4DrawContext& context, DrawState& state) override;   // port: what Draw reads

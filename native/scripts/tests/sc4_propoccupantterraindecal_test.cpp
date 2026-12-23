@@ -162,20 +162,20 @@ int main() {
         // the kept draw: the live one's calls, and every input moves its state
         SC4DrawContext context;
         context.SetZoomAndRotation(2, 0);
-        const auto moves = [&](auto&& change) {
-            const bool moved = sc4test::Moves(*floor, context, change);
+        const auto tells = [&](auto&& change) {
+            const bool moved = sc4test::Tells(*floor, *floor, context, change);
             const std::string live = sc4test::Calls(*floor, 2, false);
             return moved && !live.empty() && live == sc4test::Calls(*floor, 2, true);
         };
-        CHECK(!moves([] {}));
-        CHECK(moves([&] {
+        CHECK(!tells([] {}));
+        CHECK(tells([&] {
             s3d::SC4DrawAttributes attributes = floor->GetDrawAttributes();
             attributes.shade[0] = 0.5f;
             floor->SetDrawAttributes(attributes);
         }));
         const float moved[3] = {101.0f, 20.0f, 200.0f};
-        CHECK(moves([&] { floor->SetBoundingBox(moved, bmax); }));   // the light's box
-        CHECK(moves([&] { floor->Rebuild(); }));
+        CHECK(tells([&] { floor->SetBoundingBox(moved, bmax); }));   // the light's box
+        CHECK(tells([&] { floor->Rebuild(); }));
         floor->SetBoundsFromOccupant(building);
         occupant->SetAllFlags(occupant->GetFlags() | 2);
         CHECK(burntHost.inserted == 1);

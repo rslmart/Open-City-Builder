@@ -83,6 +83,7 @@ void cSC4FoundationModel::SetupTextures(int oldZoom, int newZoom) {
             topBinding_ = g_host->GetBinding(topIds_[newZoom]);
         }
     }
+    s3d::LookChanged(this);
 }
 
 void cSC4FoundationModel::DoZoomChange(int, int newZoom) {
@@ -169,6 +170,7 @@ void cSC4FoundationModel::SetupVertices(bool geometry, bool lighting) {
             vertex.color[3] = 0xff;
         }
     }
+    s3d::LookChanged(this);
 }
 
 // @ 0x0028aa4c. The deepest point of the ground (or water) under the box's border cells, below the top, in whole cells (plus one):

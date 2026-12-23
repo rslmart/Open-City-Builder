@@ -146,6 +146,7 @@ void cSC4LotRetainingWallModel::DoZoomChange(int oldZoom, int newZoom) {   // @ 
 
 void cSC4LotRetainingWallModel::SetupTextures(int oldZoom, int newZoom) {   // @ 0x1001676f8
     if (oldZoom == newZoom) return;
+    s3d::LookChanged(this);
     ILotRetainingWallTextures* factory = g_host ? g_host->Textures() : nullptr;
     if (binding_) {
         binding_->Release();
@@ -241,6 +242,7 @@ bool cSC4LotRetainingWallModel::SetupVertices(bool rebuild, bool recolor, bool& 
                                               ILotRetainingWallLighting* lighting) {   // @ 0x1001677ea
     auto finish = [&](bool result) {
         if (recolor) ApplyLighting(lighting);
+        s3d::LookChanged(this);
         return result;
     };
     if (!rebuild) return finish(false);

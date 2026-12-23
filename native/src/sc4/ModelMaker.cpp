@@ -26,6 +26,7 @@
 #include "sc4/GeometryUtilities.h"
 #include "sc4/Lot.h"
 #include "sc4/ModernCamera.h"
+#include "sc4/NetworkOccupant.h"
 #include "sc4/ZoneDeveloper.h"
 #include "s3d/MeshAndMaterial.h"
 #include "s3d/MaterialManager.h"
@@ -42,6 +43,8 @@ namespace sc4 {
 int nModelLODOffset = 0;
 
 namespace {
+// Port: the water is shown or not, its level, the ground's (cSTETerrain).
+constexpr std::uint32_t kWaterMessages[] = {0x6ab97795, 0x678e6e3a, 0x278e6003};
 
 IModelMakerHost* g_host = nullptr;
 IModelMakerUtility* g_utility = nullptr;
@@ -323,6 +326,8 @@ bool cSC4ModelMaker::Shutdown() {
                     0xba44eb51, 0xcad61e00, 0xead61e16, 0xc9f775bb,
                 };
                 for (std::uint32_t type : kLongList) server->RemoveNotification(this, type);
+                if (s3d::lookListener)
+                    for (std::uint32_t type : kWaterMessages) server->RemoveNotification(this, type);
             }
         }
         if (server) {
@@ -519,6 +524,8 @@ bool cSC4ModelMaker::DoMessage(cIGZMessage2* message) {
     } else if (type == kMessageViewFilterChange) {
         msg->GetVoid1();
         DoViewFilterChange(message, msg->GetVoid2());
+    } else if (std::find(std::begin(kWaterMessages), std::end(kWaterMessages), type) != std::end(kWaterMessages)) {
+        WaterChanged(*msg);
     } else if (type == kMessageLightingChanged) {
         DoLightingChanged();
     } else if (type == kMessageRenderDetailLevelChanged) {
@@ -1459,7 +1466,6 @@ bool cSC4ModelMaker::ApplyStateEffectToModels(cISC4Occupant* occupant, std::uint
 // Every material record of every model instance of `models` (cS3DMeshAndMaterial, iid 0x26a68448), copied out, changed
 // by `edit` and written back when it reports a change. The draw reads the records every frame, so the change shows at once.
 namespace {
-constexpr std::uint32_t kNetworkFlagLit = 0x20000000;   // sc4/NetworkOccupant.h
 template <class Edit> bool EditMaterials(cISC43DPlaceableObject* models, Edit edit) {
     PlaceableModels list(models);
     if (!list.Fill()) return false;
@@ -1475,7 +1481,7 @@ template <class Edit> bool EditMaterials(cISC43DPlaceableObject* models, Edit ed
             if (edit(material)) {
                 std::memcpy(record.data(), &material, sizeof material);
                 changed = true;
-                if (g_host) g_host->SceneModelChanged(instance);
+                s3d::LookChanged(instance);
             }
         }
         meshes->Release();
@@ -1885,7 +1891,6 @@ void cSC4ModelMaker::LoadOccupantModelsForZoomAndRotation(cISC4Occupant* occupan
                     transform.rotation[2][0] = -sine;  transform.rotation[2][1] = 0; transform.rotation[2][2] = cosine;
                     transform.flags |= nS3D::kTransformRotation;
                     instance->SetTransform(transform);
-                    if (g_host) g_host->SceneModelChanged(instance);
                 }
                 placeable->SetZoomLevelsCreatedFor(zoomBit);
                 placeable->SetRotationsCreatedFor(rotationBit);
@@ -1899,6 +1904,46 @@ void cSC4ModelMaker::LoadOccupantModelsForZoomAndRotation(cISC4Occupant* occupan
 }
 
 // ---- lighting and the building completion -----------------------------------------------------------------------
+// Port: a network piece draws its add-on parts by the water under them (cSC4NetworkOccupantModel). The rectangle is of vertices; a
+// part reads the vertex at or before its first corner.
+void cSC4ModelMaker::WaterChanged(const cIGZMessage2Standard& message) {
+    if (!occupantManager_) return;
+    auto& msg = const_cast<cIGZMessage2Standard&>(message);
+    const auto x = static_cast<std::uint32_t>(msg.GetData1()), z = static_cast<std::uint32_t>(msg.GetData2());
+    const int low[2] = {static_cast<int>(x >> 16) - 1, static_cast<int>(z >> 16) - 1}, high[2] = {static_cast<int>(x & 0xffff) + 1, static_cast<int>(z & 0xffff) + 1};
+    const bool everywhere = message.GetType() == kWaterMessages[0];
+    OccupantList list;
+    occupantManager_->GetOccupantsByStandardCityCells(list, everywhere ? nullptr : low, everywhere ? nullptr : high, nullptr, 0xffffffff);
+    for (cISC4Occupant* occupant : list) {
+        const cSC4NetworkOccupant* piece = occupant->AsNetworkOccupant();
+        PlaceableModels models(piece && !piece->AddOnParts().empty() ? occupant->GetPlaceableObject() : nullptr);
+        if (!models.Fill()) continue;
+        for (std::uint32_t i = 0; i < models.count(); ++i) s3d::LookChanged(models.data()[i]);
+    }
+    occupantManager_->ReleaseOccupantList(list);
+}
+
+// Port: the cell's lot was locked or unlocked, which its ground texture reads only when it is set up or first drawn.
+void cSC4ModelMaker::LotCellLocked(int x, int z) {
+    if (!occupantManager_ || !s3d::lookListener) return;
+    const int cell[2] = {x, z};
+    OccupantList list;
+    occupantManager_->GetOccupantsByStandardCityCells(list, cell, cell, nullptr, 0xffffffff);
+    for (cISC4Occupant* occupant : list) {
+        PlaceableModels models(occupant->GetPlaceableObject());
+        if (!models.Fill()) continue;
+        for (std::uint32_t i = 0; i < models.count(); ++i) {
+            ILotCellTextureModel* ground = nullptr;
+            if (!models.data()[i]->QueryInterface(kGZIID_cISC4CellTextureModel, reinterpret_cast<void**>(&ground)) || !ground) continue;
+            cS3DBoundingBox box;
+            models.data()[i]->GetWorldBounds(box);
+            if (static_cast<int>(box.min[0] * 0.0625f) == x && static_cast<int>(box.min[2] * 0.0625f) == z) ground->SetupVertices(true, true, nullptr, nullptr);
+            ground->Release();
+        }
+    }
+    occupantManager_->ReleaseOccupantList(list);
+}
+
 void cSC4ModelMaker::DoLightingChanged() {
     if (!g_host) return;
     float colour[4] = {};
@@ -2046,6 +2091,8 @@ void cSC4ModelMaker::DoPostCityInit() {
             0xc9f775bb,
         };
         for (std::uint32_t type : kLongList) server->AddNotification(this, type);
+        if (s3d::lookListener)
+            for (std::uint32_t type : kWaterMessages) server->AddNotification(this, type);
     }
     // Windows 0x00494da0: the model maker is a tickable object of the animation tick manager at priority 0xc0 (every
     // tick); its tick message 0x86ad10ee runs the background loader's main-thread side.
