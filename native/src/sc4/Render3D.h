@@ -816,6 +816,7 @@ private:
     static bool SceneCheck();
     void CheckMovingView(const std::vector<cSC4ModelSortElement> (&serial)[2]);
     std::unique_ptr<SC4DrawContext> recordContext_;   // stands in for drawContext_ while a picture is copied out
+    s3d::cS3DCamera recordCamera_;                    // ... with a camera of its own: a depth offset is written to it, not to the city's
     std::vector<std::vector<SC43DGridElement*>> dynamicElements_;   // by quadrant: at least those of the dynamic view, in its order
     std::vector<RecordedModel> recordedModels_[2];    // scratch
     bool freeDraw_ = false;

@@ -2721,7 +2721,10 @@ bool cSC43DRender::DrawMovingView(bool settlesShake) {
     }
     const double begin = platform::PerfNowMs();
     std::vector<cSC4ModelSortElement> serial[2];
+    recordCamera_ = *camera_;
+    drawContext_->AdoptCamera(&recordCamera_);
     ExtractMovingView(serial);
+    drawContext_->AdoptCamera(camera_);
     const double extracted = platform::PerfNowMs();
     movingStats.extractMs = extracted - begin;
     movingStats.models = movingStats.recorded = 0;
@@ -2744,7 +2747,7 @@ bool cSC43DRender::DrawMovingView(bool settlesShake) {
         DrawFromPacket();
         movingStats.drawMs = platform::PerfNowMs() - extracted;
     }
-    drawContext_->AdoptCamera(recordContext_->Camera());   // it drew with the packet's copies
+    drawContext_->AdoptCamera(camera_);   // it drew with the packet's copies
     if (endsTurn) return true;
     inDraw_ = true;
     if (SceneCheck()) CheckMovingView(serial);
@@ -2767,7 +2770,7 @@ bool cSC43DRender::DrawKept() {
     RestoreShaken(keptShakeX_, keptShakeY_);
     movers_->drawing.Walk();
     DrawFromPacket();
-    drawContext_->AdoptCamera(recordContext_->Camera());
+    drawContext_->AdoptCamera(camera_);
     drawContext_->SetLighting(false);
     drawContext_->SetFog(false, nullptr, 3.4028235e38f, 3.4028235e38f);
     cameraView_ = 2;

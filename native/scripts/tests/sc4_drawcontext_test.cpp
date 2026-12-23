@@ -460,10 +460,11 @@ int main() {
         CHECK(dc.ViewTransform().translation[0] == -1.0f && dc.ViewTransform().translation[2] == -3.0f);
 
         // scale flag: the rotation is multiplied by the view scale (1 / the camera scale)
-        cS3DTransform& localXform = camera.LocalXform();
+        cS3DTransform localXform = camera.LocalXform();
         localXform.flags = static_cast<std::uint8_t>(localXform.flags | nS3D::kTransformScale);
         localXform.scale = 0.5f;
         localXform.changeCounter = static_cast<std::uint8_t>(localXform.changeCounter + 1);
+        camera.SetLocalXform(localXform);
         dc.SetModelViewTransformChanged();
         dc.ResetModelViewTransform();
         CHECK(Near(local.matrices.back()[0], 2.0f) && Near(local.matrices.back()[5], 2.0f));

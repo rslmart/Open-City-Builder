@@ -120,11 +120,12 @@ bool cSC4AdvisorUIImageWinProc::Init(cIGZWin* window) {
     for (int column = 0; column < 4; ++column)
         for (int row = 0; row < 4; ++row) projection_[column][row] = projection[row * 4 + column];
     // cS3DMatrix3::RotateY(pi) on the identity: x and z turn around.
-    cS3DTransform& view = camera_->LocalXform();
+    cS3DTransform view = camera_->LocalXform();
     view.rotation[0][0] = -1.0f;
     view.rotation[2][2] = -1.0f;
     view.flags |= 4;
     ++view.changeCounter;
+    camera_->SetLocalXform(view);
     return true;
 }
 
