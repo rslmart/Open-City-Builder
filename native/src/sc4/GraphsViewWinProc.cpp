@@ -14,6 +14,7 @@
 #include "gz/WinBtn.h"
 #include "gz/WinText.h"
 #include "gz/WinSlider.h"
+#include "platform/Painting.h"
 #include "sc4/Exemplar.h"
 #include "sc4/HistoryWarehouse.h"
 #include "sc4/SCProperty.h"
@@ -416,6 +417,7 @@ bool cSC4GraphsViewWinProc::DoWinProcMessage(cIGZWin*, cGZMessage& message) {   
 
 bool cSC4GraphsViewWinProc::DoMessage(cIGZMessage2* message) {   // @ 0x1002e29b2
     if (message && message->GetType() == kMonthlyMessage) {
+        const platform::ShowScope shown(true);   // the graphs copy their samples first; a closed panel has no graph and copies none
         if (graph_) {
             RefreshGraph();
             graph_->InvalidateSelfAndParents();
@@ -701,13 +703,18 @@ void cSC4GraphsViewWinProc::SetVerticalAxis(float low, float high, float spacing
 
 void cSC4GraphsViewWinProc::RefreshBarGraph(gz::cIGZBarGraph* bar) {
     // One sample per plot at the simulated day, grouped into the bar-chart series the plots name.
-    const cGZDate date(HostOrDefault()->SimulatorDayNumber());
+    std::vector<float> samples(seriesCount_, 0.0f);
+    {
+        const platform::ShowScope city(false);
+        const cGZDate date(HostOrDefault()->SimulatorDayNumber());
+        for (std::uint32_t i = 0; i < seriesCount_; ++i)
+            if (!HostOrDefault()->HistoryPoint(plots_[i].valueId, date, samples[i])) samples[i] = 0.0f;
+    }
     std::vector<std::vector<float>> values(optionCount_);
     for (auto& series : values) series.resize(seriesCount_);
     for (std::uint32_t i = 0; i < seriesCount_; ++i) {
         LinePlotInfo& plot = plots_[i];
-        float value = 0.0f;
-        if (!HostOrDefault()->HistoryPoint(plot.valueId, date, value)) value = 0.0f;
+        float value = samples[i];
         if (plot.combine == 5 && axisMaxOverride_ != kNegativeFloatMax && axisMinOverride_ != kFloatMax)
             value = LogScale(value, axisMaxOverride_, axisMinOverride_);
         // The original indexes the 16-vector table with the raw series number; the port clamps it (see GRAPHSVIEW-SERIES).
@@ -785,44 +792,54 @@ void cSC4GraphsViewWinProc::RefreshLineGraph(gz::cIGZLineGraph* line) {
 
     const std::uint32_t index = timeScale_ < 6 ? timeScale_ : 5;   // the original reads past the table
     const TimeScaleInfo& scale = kTimeScaleTable[index];
-    cGZDate step(HostOrDefault()->SimulatorDayNumber() - 4);
-    const std::uint32_t endDay = step.DayNumber();
-    step.Set(endDay - endDay % scale.periodDays);                       // round down to a whole period
-    const std::uint32_t roundedEnd = step.DayNumber();
-    step.Set(roundedEnd - (scale.points + 1) * scale.periodDays);       // the first sample's predecessor
-    cGZDate simStart;
-    HostOrDefault()->SimulatorStartDate(simStart);
+    // The city's part: every sample of the enabled plots, point by point, copied in one go. The rest works on the copy.
+    struct Sample { float value = 0.0f, operand = 0.0f; };
+    std::vector<Sample> samples;
+    {
+        const platform::ShowScope city(false);
+        cGZDate step(HostOrDefault()->SimulatorDayNumber() - 4);
+        const std::uint32_t endDay = step.DayNumber();
+        step.Set(endDay - endDay % scale.periodDays);                       // round down to a whole period
+        const std::uint32_t roundedEnd = step.DayNumber();
+        step.Set(roundedEnd - (scale.points + 1) * scale.periodDays);       // the first sample's predecessor
+        cGZDate simStart;
+        HostOrDefault()->SimulatorStartDate(simStart);
+        samples.reserve(static_cast<std::size_t>(scale.points + 1) * series);
+        for (std::uint32_t i = 0; i <= scale.points; ++i) {
+            const cGZDate next(step.DayNumber() + scale.periodDays);   // the sample date
+            const bool beforeStart = step <= simStart;
+            for (std::uint32_t p = 0; p < seriesCount_; ++p) {
+                const LinePlotInfo& plot = plots_[p];
+                if (!plot.enabled) continue;
+                Sample& sample = samples.emplace_back();
+                if (beforeStart) continue;
+                if (!HostOrDefault()->HistoryPoint(plot.valueId, next, sample.value)) sample.value = 0.0f;
+                if (plot.combine != 0 && !HostOrDefault()->HistoryPoint(plot.operandId, next, sample.operand)) sample.operand = 0.0f;
+            }
+            step = next;
+        }
+    }
 
+    auto sample = samples.begin();
     for (std::uint32_t i = 0; i <= scale.points; ++i) {
-        cGZDate next(step.DayNumber() + scale.periodDays);   // the sample date
-        cGZDate previous(step.DayNumber() - 1);              // built by the original, never read
-        (void)previous;
-        const bool beforeStart = step <= simStart;
         std::uint32_t seriesIndex = 0;
         for (std::uint32_t p = 0; p < seriesCount_; ++p) {
-            LinePlotInfo& plot = plots_[p];
+            const LinePlotInfo& plot = plots_[p];
             if (!plot.enabled) continue;
-            float value = 0.0f, operand = 0.0f;
-            if (!beforeStart) {
-                if (!HostOrDefault()->HistoryPoint(plot.valueId, next, value)) value = 0.0f;
-                if (plot.combine != 0) {
-                    if (!HostOrDefault()->HistoryPoint(plot.operandId, next, operand)) operand = 0.0f;
-                }
-            }
-            if (plot.combine != 0) {
-                switch (plot.combine) {
-                case 1: value = value + operand; break;
-                case 2: value = value - operand; break;
-                case 3: value = value * operand; break;
-                case 4: value = std::fabs(operand) > 1e-07f ? value / operand : 0.0f; break;
-                default: break;
-                }
+            float value = sample->value;
+            const float operand = sample->operand;
+            ++sample;
+            switch (plot.combine) {
+            case 1: value = value + operand; break;
+            case 2: value = value - operand; break;
+            case 3: value = value * operand; break;
+            case 4: value = std::fabs(operand) > 1e-07f ? value / operand : 0.0f; break;
+            default: break;
             }
             value *= plot.scale;
             line->InsertData(value, seriesIndex, 0xffffffffu);
             ++seriesIndex;
         }
-        step = next;
     }
 
     line->RemoveCategoryNames();
