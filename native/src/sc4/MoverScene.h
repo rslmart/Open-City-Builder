@@ -204,6 +204,7 @@ private:
         }
         return context.LightOf(entry.model, &entry.shadow);
     }
+public:   // the static view's scene has such records too
     static std::size_t Bytes(const scene::MoverResource& r) {
         return sizeof r + r.meshes.size() * (sizeof(s3d::MeshRecord) + sizeof(s3d::MaterialRecord) + sizeof(scene::MaterialTextures));
     }
@@ -225,10 +226,16 @@ private:
         }
         return true;
     }
-    void Send(Entry& entry, bool joins) {
-        scene::MoverResource* resource = models_.Take(entry.model, *entry.records);
+    static scene::MoverResource* Take(IMoverModels& models, s3d::cIS3DModelInstance* model, const s3d::cS3DMeshAndMaterial& records) {
+        scene::MoverResource* resource = models.Take(model, records);
         resource->textures.clear();
-        for (unsigned i = 0; i < resource->materials.size(); ++i) resource->textures.push_back(Textures(*entry.records, i));
+        for (unsigned i = 0; i < resource->materials.size(); ++i) resource->textures.push_back(Textures(records, i));
+        return resource;
+    }
+
+private:
+    void Send(Entry& entry, bool joins) {
+        scene::MoverResource* resource = Take(models_, entry.model, *entry.records);
         entry.sent = resource;   // over the limit it is on its way back, but freed only after the baseline sent another
         if (joins) entry.handle = drawing.link.Insert(resource, Bytes(*resource));
         else drawing.link.Change(entry.handle, resource, Bytes(*resource));

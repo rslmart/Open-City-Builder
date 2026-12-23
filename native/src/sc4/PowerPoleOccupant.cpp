@@ -1135,6 +1135,7 @@ static WireLook LookOf(cISCResExemplar* drawing, cISCResExemplar* other) {
 
 // The view, the model, the foundation and every wire this pole draws.
 bool cSC4PowerPoleOccupant::AddDrawState(const SC4DrawContext& context, DrawState& state) {
+    if (!model_) return false;   // each draw tries to load it
     state.Add(context.Zoom());
     state.Add(context.ViewRotation());
     state.Add(sCurZoom);
@@ -1147,7 +1148,9 @@ bool cSC4PowerPoleOccupant::AddDrawState(const SC4DrawContext& context, DrawStat
     state.Add(walls_[0]);
     state.Add(walls_[1]);
     const auto zoom = static_cast<std::size_t>(modelZoom_ < 0 ? 0 : modelZoom_);
-    state.Add(zoom < sPowerLineWidthFactors.size() ? sPowerLineWidthFactors[zoom] : 0.0f);
+    const float width = zoom < sPowerLineWidthFactors.size() ? sPowerLineWidthFactors[zoom] : 0.0f;
+    state.Add(width);
+    if (!(0.0f < width)) return state.AddModel(model_, context);   // no wires at this zoom
     for (const tConnection& connection : connections_) {
         state.Add(connection.drawsWire);
         if (!connection.drawsWire) continue;

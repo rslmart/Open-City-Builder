@@ -24,6 +24,8 @@
 #include "s3d/ModelInstance.h"
 #include "sc4/LotBaseTextureOccupant.h"
 
+namespace scene { struct GroundCell; }
+
 namespace sc4 {
 
 // cS3DTextureBinding as this model reads it: +0 the frame texture ids, +8 the frame count.
@@ -55,6 +57,12 @@ public:
     }
     // SL::spTextureBindingFactory vslot 0x20 with {0x7ab50e44, 0x0986135e, instance}; null when missing. Not owned.
     virtual const CellTextureBinding* TextureBinding(std::uint32_t instance) = 0;
+    // Port (built-in mod "simthread"): the same for the drawing, from its own table. False: there is none (yet).
+    virtual bool DrawnTexture(std::uint32_t instance, CellTextureBinding& out) {
+        const CellTextureBinding* binding = TextureBinding(instance);
+        if (binding) out = *binding;
+        return binding != nullptr;
+    }
 };
 ICellTextureModelHost* CellTextureModelHost();
 void SetCellTextureModelHost(ICellTextureModelHost* host);
@@ -87,6 +95,11 @@ public:
 
     const std::uint8_t* VertexColor(int corner) const;   // the test's view of a corner's rgba
 
+    // Port (built-in mod "simthread"): IMoverModels::ReadCell and DrawCell.
+    bool ReadRecord(bool again, std::uint32_t& told, bool drawnLiveToo, scene::GroundCell& out);
+    void DrawnFromRecord(std::uint32_t told, const scene::GroundCell& cell);   // it draws itself again from here on
+    static int DrawRecord(SC4DrawContext& context, scene::GroundCell& cell);
+
 private:
     struct Vertex {   // V3F_C4UB_T2F
         float x = 0, y = 0, z = 0;
@@ -98,6 +111,9 @@ private:
     void DoZoomChange(int zoom);                                    // @ 0x1000b579e
     bool LoadTextures(int zoom);                                    // @ 0x1000b5994
     void UpdateTextureRotation();                                   // @ 0x1000b5a7e
+    // Draw's second half, the calls; `light`: the global one, null: the context's manager is asked.
+    static int Submit(SC4DrawContext& context, const LotBaseTextureSpecification& spec, std::uint32_t texture, bool hasAlpha, const Vertex* lockedQuad,
+                      const float* cellUVs, const cS3DVector3* light);
 
     bool initialized_ = false;                       // +0x3c
     LotBaseTextureSpecification spec_{};             // +0x40 (the constructor sets combine mode / frame to 0xff)
@@ -110,6 +126,8 @@ private:
     Vertex vertices_[4];                             // +0x78
     bool onLockedLot_ = false;                       // +0xd8
     float cellUVs_[8] = {};                          // +0xdc
+    std::uint32_t sortValue_ = 0;                    // port: of the texture it was last drawn with, also by its record
+    std::uint32_t changes_ = 0;                      // port: counts what ReadRecord has to tell
 };
 
 }  // namespace sc4

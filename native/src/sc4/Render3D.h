@@ -119,6 +119,7 @@
 //  * IBackingStore / cIGZGDriver — the Metal driver services (see render/gd/).
 #pragma once
 #include <cstdint>
+#include <cstdlib>
 #include <list>
 #include <memory>
 #include <string>
@@ -144,6 +145,8 @@ namespace sc4 { class cISC4OccupantFilter; }   // sc4/OccupantManager.h
 class cISC4ViewObject3D;
 class cIGZBuffer;
 class SC43DGridElement;
+class cStaticScene;
+namespace scene { struct GroundCell; }
 namespace sc4 { class cSC4CameraControl; class cSC4RenderProperties; }
 namespace s3d { class cIS3DModelInstance; }
 
@@ -270,6 +273,8 @@ public:
     // (ReplaceQuadGrid), where elements put in or moved since come after; a grid rebuilt from a tilted one takes it up again.
     std::uint32_t order = 0;
     std::uint32_t mover = 0;   // port (built-in mod "simthread"): the model's place in the renderer's cMoverScene, plus one
+    std::uint32_t thing = 0;   // port (the same mod): its number in the renderer's cStaticScene, plus one
+    cS3DBoundingBox Box() const { return {{boundsMinX, boundsMinY, boundsMinZ}, {boundsMaxX, boundsMaxY, boundsMaxZ}}; }
 };
 
 // cSC4ModelSortElement: the 16-byte record the static / dynamic passes sort (0x10076a60c is its vector's slow path).
@@ -638,7 +643,11 @@ public:
     // without the city lock where the picture allows it. Null (the mod off): every model draws itself.
     void EnableMovers(IMoverModels& models);
     cMoverScene* Movers() const { return movers_.get(); }
+    cStaticScene* Statics() const { return statics_.get(); }   // the static view's, with it
+    static inline bool sceneCheck = std::getenv("SC4_SCENECHECK") != nullptr;   // =1: the scenes' lists against the original walks'
     void SetSceneLight(const scene::GroundDrawing* ground) { if (drawContext_) drawContext_->SetSceneLight(ground); }   // null: the manager is asked
+    // A model whose look changed without a change for the renderer: today's picture shows it when something else redraws the place.
+    void SceneModelChanged(s3d::cIS3DModelInstance* model);
     void SetFreeDraw(bool allowed) { freeDraw_ = allowed; }   // Frame()'s own picture: the simulation thread may tick while it is drawn
     struct MovingStats {   // of the last dynamic view
         std::uint32_t models = 0, recorded = 0;   // drawn from their records; draws of calls written down for this picture
@@ -797,7 +806,16 @@ private:
     std::int32_t stats2_[6] = {};                 // +0x408..+0x41c
 
     std::unique_ptr<cMoverScene> movers_;         // port: null while the mod "simthread" is off
+    IMoverModels* moverModels_ = nullptr;         // port: with movers_
+    std::unique_ptr<cStaticScene> statics_;       // port: with movers_
     void ForgetMover(std::uint32_t mover);        // the model at that place leaves the scene
+    void ForgetThing(std::uint32_t thing);        // the element with that number leaves the grid
+    void SyncStatics();                           // the drawing's copy of the static view is brought up to date
+    void DrawStaticThings(int x0, int z0, int x1, int z1, const float* projection);
+    bool DrawStaticThing(std::uint32_t thing);    // true: again in the next pass
+    void CheckStaticCell(std::uint32_t thing, scene::GroundCell cell);   // SC4_SCENECHECK
+    void NoteStaticCheck(std::uint32_t thing, bool same);
+    void CollectStaticView(int x0, int z0, int x1, int z1, const float* projection);   // DrawStaticView's list
     void EndMoverEpoch();
     struct RecordedModel {
         s3d::cIS3DModelInstance* model;
@@ -807,7 +825,6 @@ private:
     int RecordPasses(std::vector<RecordedModel>& models, int pass, scene::MoverPicture& picture);
     void DrawFromPacket();
     bool DrawMovingModel(scene::MoverDrawing::Entry& entry, scene::MoverPicture& picture);
-    static bool SceneCheck();
     void CheckMovingView(const std::vector<cSC4ModelSortElement> (&serial)[2]);
     std::unique_ptr<SC4DrawContext> recordContext_;   // stands in for drawContext_ while a picture is copied out
     std::vector<std::vector<SC43DGridElement*>> dynamicElements_;   // by quadrant: at least those of the dynamic view, in its order

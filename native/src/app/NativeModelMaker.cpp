@@ -814,6 +814,13 @@ public:
         if (x >= 0 && z >= 0) native::DrawTerrainViewTexturedQuad(context, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z), uvs, alpha, force);
     }
     const sc4::CellTextureBinding* TextureBinding(std::uint32_t instance) override { return LotTextureBinding(instance); }
+    bool DrawnTexture(std::uint32_t instance, sc4::CellTextureBinding& out) override {
+        scene::TextureKey none;
+        const scene::Texture* texture = native::SceneTexture({kLotTextureGroup, instance}, none, {});
+        if (!texture || texture->ids.empty()) return false;
+        out = {texture->ids.data(), static_cast<std::uint32_t>(texture->ids.size()), texture->hasAlpha};
+        return true;
+    }
     bool LightColor(const cS3DVector3& position, const cS3DVector3& normal, std::uint8_t rgb[3]) override {
         sc4::cSC4LightingManager* lighting = LightingManager();
         if (!lighting) return false;
@@ -940,6 +947,7 @@ public:
     bool RendererHasModelInstance(s3d::cIS3DModelInstance* instance) override { return g_render && g_render->IsModelInserted(instance); }
     void RendererUpdateModelInstance(s3d::cIS3DModelInstance* instance) override { if (g_render) g_render->MoveModel(instance); }
     void RendererChangeModelInstance(s3d::cIS3DModelInstance* instance, int code) override { if (g_render) g_render->ChangeModel(instance, code); }
+    void SceneModelChanged(s3d::cIS3DModelInstance* instance) override { if (g_render) g_render->SceneModelChanged(instance); }
     cIGZUnknown* ViewUtilities() override { return nullptr; }
     int ViewZoom() override { const SC4ViewUtilities* v = Utilities(); return v ? v->Zoom() : 0; }
     void BusyCursor(bool begin) override {

@@ -13,6 +13,7 @@
 #include "sc4/DrawContext.h"
 
 namespace scene {
+struct GroundCell;
 struct MoverResource;
 struct Sprite;
 }
@@ -30,6 +31,15 @@ public:
     // when it is in view and left alone otherwise.
     virtual bool IsSprite(s3d::cIS3DModelInstance* model) = 0;
     virtual bool ReadSprite(s3d::cIS3DModelInstance* model, SC4DrawContext& context, bool inView, scene::Sprite& out) = 0;
+    // An animation: its records change without a report to the renderer.
+    virtual bool IsAnimated(s3d::cIS3DModelInstance*) { return false; }
+    // A ground texture (sc4::cSC4CellTextureModel). ReadCell: its record; false: `again`, and nothing that `told` does not cover has
+    // changed. drawnLiveToo: SC4_SCENECHECK, where the model goes on drawing itself beside its record. DrawCell needs no city; 2: it
+    // wants another pass.
+    virtual bool IsCell(s3d::cIS3DModelInstance*) { return false; }
+    virtual bool ReadCell(s3d::cIS3DModelInstance*, bool /*again*/, std::uint32_t& /*told*/, bool /*drawnLiveToo*/, scene::GroundCell&) { return false; }
+    virtual void CellDrawn(s3d::cIS3DModelInstance*, std::uint32_t /*told*/, const scene::GroundCell&) {}   // it leaves the static view: what its record came to
+    virtual int DrawCell(SC4DrawContext&, scene::GroundCell&) { return 1; }
 };
 
 // All the values a draw depends on, as one number: two pictures with the same one get the same calls.
@@ -79,6 +89,7 @@ public:
             Add(view.unitsPerWorld);
             Add(view.smallest);
         }
+        // The records' own bytes: the vertices, indices and draws a mesh record points at are taken as never changing.
         for (int i = 0; i < records->MeshCount(); ++i) {
             Add(records->Mesh(i));
             Add(records->Material(i));

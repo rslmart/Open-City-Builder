@@ -253,6 +253,8 @@ public:
     // layer refresh, 5 draw properties). Not an insert: inserting again built a second grid element that outlived the model's
     // removal, so a zoom change left the old zoom's model drawing over the new one.
     virtual void RendererChangeModelInstance(s3d::cIS3DModelInstance* instance, int code) = 0;
+    // Port: the instance's look changed and the renderer is not told, as in the original (cSC43DRender::SceneModelChanged).
+    virtual void SceneModelChanged(s3d::cIS3DModelInstance*) {}
     // SL::spViewUtilities (the object is borrowed; the model maker only reads the fields below through the host).
     virtual cIGZUnknown* ViewUtilities() = 0;
     // SL::spViewUtilities: +0x14 zoom, +0x18 rotation, +0x24 rotation angle, +0x15c viewport units per world unit.

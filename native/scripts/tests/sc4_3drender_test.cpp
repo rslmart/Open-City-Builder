@@ -12,6 +12,7 @@
 #include <map>
 #include <string>
 #include <thread>
+#include <typeinfo>
 #include <utility>
 #include <vector>
 
@@ -20,6 +21,7 @@
 #include "rz/cRZMessage2Standard.h"
 #include "s3d/Camera.h"
 #include "sc4/CameraControl.h"
+#include "sc4/CellTextureModel.h"
 #include "sc4/WinAnimationRecorder.h"
 #include "sc4/CameraControl.h"
 #include "sc4/ModernCamera.h"
@@ -27,6 +29,7 @@
 #include "sc4/OccupantManager.h"
 #include "render/scene/GroundDrawing.h"
 #include "sc4/Render3D.h"
+#include "sc4/StaticScene.h"
 #include "sc4/SCProperty.h"
 #include "sc4/ViewUtilities.h"
 #include "rz/cRZString.h"
@@ -217,7 +220,7 @@ struct FakeMovers final : IMoverModels {
     int out = 0;
     static FakeModel& Model(s3d::cIS3DModelInstance* model) { return *dynamic_cast<FakeModel*>(model); }
     const s3d::cS3DMeshAndMaterial* PlainRecords(s3d::cIS3DModelInstance* model) override {
-        return Model(model).look == FakeModel::kPlain ? &Model(model).records : nullptr;
+        return !IsCell(model) && Model(model).look == FakeModel::kPlain ? &Model(model).records : nullptr;
     }
     scene::MoverResource* Take(s3d::cIS3DModelInstance*, const s3d::cS3DMeshAndMaterial& r) override {
         ++out;
@@ -227,9 +230,39 @@ struct FakeMovers final : IMoverModels {
         return copy;
     }
     void Free(scene::MoverResource* copy) override { --out; delete copy; }
-    bool IsSprite(s3d::cIS3DModelInstance* model) override { return Model(model).look == FakeModel::kSprite; }
+    bool IsSprite(s3d::cIS3DModelInstance* model) override { return !IsCell(model) && Model(model).look == FakeModel::kSprite; }
     bool ReadSprite(s3d::cIS3DModelInstance* model, SC4DrawContext&, bool, scene::Sprite& out) override {
         out = Model(model).SpriteNow();
+        return true;
+    }
+    bool IsCell(s3d::cIS3DModelInstance* model) override { return typeid(*model) == typeid(sc4::cSC4CellTextureModel); }
+    bool ReadCell(s3d::cIS3DModelInstance* model, bool again, std::uint32_t& told, bool liveToo, scene::GroundCell& out) override {
+        return dynamic_cast<sc4::cSC4CellTextureModel&>(*model).ReadRecord(again, told, liveToo, out);
+    }
+    void CellDrawn(s3d::cIS3DModelInstance* model, std::uint32_t told, const scene::GroundCell& cell) override { dynamic_cast<sc4::cSC4CellTextureModel*>(model)->DrawnFromRecord(told, cell); }
+    int DrawCell(SC4DrawContext& context, scene::GroundCell& cell) override { return sc4::cSC4CellTextureModel::DrawRecord(context, cell); }
+};
+
+// The ground textures' city: a texture per zoom for some, every third lot locked, the light of the drawing's own copy.
+struct FakeCells final : sc4::ICellTextureModelHost {
+    const scene::GroundDrawing* light = nullptr;
+    std::map<std::uint32_t, std::pair<std::uint32_t, sc4::CellTextureBinding>> bindings;
+    bool LockedLotAltitude(int x, int z, float& altitude) override { altitude = 3.0f; return (x + z) % 3 == 0; }
+    void CellCornerAltitudes(int, int, float out[4]) override { out[0] = out[1] = out[2] = out[3] = 0.0f; }
+    void DrawTerrainQuad(SC4DrawContext& context, int x, int z, const float uvs[8], float alpha, bool) override {
+        const float all[4] = {static_cast<float>(x * 1000 + z), uvs[0], uvs[1], alpha};
+        context.DrawPrims(0, 1, 1, all);
+    }
+    const sc4::CellTextureBinding* TextureBinding(std::uint32_t instance) override {
+        if (instance % 16 == 2) return nullptr;
+        auto& [id, binding] = bindings[instance];
+        id = 70000 + instance;
+        binding = {&id, 1, instance % 32 >= 16};
+        return &binding;
+    }
+    bool LightColor(const cS3DVector3& at, const cS3DVector3& normal, std::uint8_t rgb[3]) override {
+        const cS3DVector3 colour = light->LightColorAt(normal, at);
+        rgb[0] = scene::LightByte(colour.x); rgb[1] = scene::LightByte(colour.y); rgb[2] = scene::LightByte(colour.z);
         return true;
     }
 };
@@ -2477,6 +2510,225 @@ int main() {
                 }
             }
         }
+        ground.Drop();
+        ground.link.FreeReturned([](scene::GroundResource* r) { delete static_cast<scene::LightResource*>(r); });
+    }
+
+    // ---- the static view from the drawing's own lists (built-in mod "simthread"): the same calls to the driver and the store, picture by
+    // picture, and the same list as the original walk's at every redraw, while the city builds, bulldozes, moves, zooms and rotates ----
+    {
+        scene::GroundDrawing ground(1u << 20);
+        ground.link.BeginEpoch(1);
+        scene::Handle lightHandle;
+        const auto shine = [&](std::uint64_t revision) {   // another light
+            auto* light = new scene::LightResource;
+            light->tuning.testTerrainShadowing = true;
+            light->light.global = {1.0f, 1.0f / static_cast<float>(revision), 0.5f};
+            if (lightHandle) ground.link.Change(lightHandle, light, sizeof *light);
+            else lightHandle = ground.link.Insert(light, sizeof *light);
+            ground.link.PacketBody().light = revision;
+            ground.link.Publish();
+            ground.Prepare();
+        };
+        FakeCells cellHost;
+        cellHost.light = &ground;
+        sc4::SetCellTextureModelHost(&cellHost);
+        const auto run = [&](bool on, bool check) {
+            LogDriver log;
+            log.store = &store;
+            store.exists = false;
+            store.saves = store.restores = 0;
+            cSC43DRender::StaticSetGDriver(&log);
+            cSC43DRender::sceneCheck = check;
+            FakeHost host;
+            host.citySize = 4096.0f;
+            host.settings.dirtyMaxAge = 2;
+            SetRender3DHost(&host);
+            auto* render = new cSC43DRender();
+            render->AddRef();
+            render->SetViewportSize(640, 480);
+            CHECK(render->Init());
+            auto* camera = new s3d::cS3DCamera();
+            auto* control = new sc4::cSC4CameraControl();
+            control->AddRef();
+            control->Init(cS3DVector3{2048.0f, 0.0f, 2048.0f}, camera);
+            control->SetViewportSize(640, 480);
+            control->SetCitySize(4096.0f, 4096.0f);
+            render->SetCamera(camera);
+            render->SetCameraControl(control);
+            render->SetBackingStoreEnabled(true);
+            FakeMovers movers;
+            if (on) render->EnableMovers(movers);
+            shine(1);
+            host.lighting->scene = &ground;
+            host.lighting->revision = 1;
+            render->SetSceneLight(&ground);
+
+            std::vector<FakeModel> models(400);
+            std::vector<sc4::cSC4CellTextureModel*> cells(120);
+            std::uint32_t seed = 7;
+            const auto random = [&seed](std::uint32_t n) { seed = seed * 1664525u + 1013904223u; return (seed >> 8) % n; };
+            const auto place = [&](FakeModel& m) {   // often where another one stands: equal keys; some cover several quadrants
+                const float x = 1900.0f + 12.0f * static_cast<float>(random(25)), z = 1900.0f + 12.0f * static_cast<float>(random(25));
+                const float half = random(5) == 0 ? 40.0f : 4.0f;
+                m.worldBox.min[0] = x - half; m.worldBox.min[1] = 0.0f; m.worldBox.min[2] = z - half;
+                m.worldBox.max[0] = x + half; m.worldBox.max[1] = 8.0f; m.worldBox.max[2] = z + half;
+            };
+            std::vector<std::string> pictures;
+            const auto draw = [&] {
+                log.log.clear();
+                render->Draw();
+                char text[160];
+                std::snprintf(text, sizeof text, "store %d %d save %d %d %d %d restore %d %d dirty %zu\n", store.saves, store.restores, store.lastSaveSrcX, store.lastSaveSrcY,
+                              store.lastSaveWidth, store.lastSaveHeight, store.lastRestoreSrcX, store.lastRestoreSrcY, render->DirtyRectangleCount());
+                pictures.push_back(log.log + text);
+            };
+            const auto view = [&](int zoom, int rotation) {
+                const int oldZoom = render->GetViewUtilities()->Zoom(), oldRotation = render->GetViewUtilities()->Rotation();
+                control->SetZoomAndRotation(zoom, rotation);
+                control->UpdateCameraPosition(sc4::kCameraUpdateCitySize);
+                render->SetCameraControl(nullptr);
+                render->SetCameraControl(control);
+                render->DoViewRotationChange2(oldZoom, oldRotation, zoom, rotation);
+                render->DoViewZoomChange3(oldZoom, rotation, zoom, rotation);
+            };
+            for (std::size_t i = 0; i < models.size(); ++i) {
+                FakeModel& m = models[i];
+                m.id = static_cast<int>(i) + 1;
+                m.properties = i % 10 == 9 ? 0 : 2;   // every tenth outside the static view
+                m.SetLook(i % 10 != 9 && i % 3 == 0 ? FakeModel::kPlain : FakeModel::kCalls);
+                m.passes = i % 11 == 2 ? 3 : 1;
+                m.sortValue = static_cast<std::uint32_t>(i % 4);
+                place(m);
+                if (i < 300) CHECK(render->InsertModel(&m));
+            }
+            const auto specification = [&] {
+                sc4::LotBaseTextureSpecification spec;
+                spec.textureId = 0x1000 + 16 * random(6);
+                spec.cellX = static_cast<std::uint16_t>(119 + random(18));
+                spec.cellZ = static_cast<std::uint16_t>(119 + random(18));
+                spec.rotation = static_cast<std::uint8_t>(random(4));
+                spec.frame = 0;
+                spec.red = 200;
+                spec.alpha = random(3) == 0 ? 0x80 : 0xff;
+                spec.combineMode = random(4) == 0 ? 2 : 0xff;
+                return spec;
+            };
+            for (auto*& cell : cells) {
+                cell = new sc4::cSC4CellTextureModel;
+                cell->AddRef();
+                cell->Init(specification());
+                CHECK(render->InsertModel(cell));
+            }
+            draw();
+            draw();
+            if (check) CHECK(render->Statics()->redrawsChecked > 0);
+            if (on) CHECK(render->Statics()->sent.pages == (render->Statics()->Count() + 63) / 64);   // each thing once
+            for (int step = 0; step < 120; ++step) {
+                for (std::uint32_t n = random(6); n > 0; --n) {
+                    FakeModel& m = models[random(400)];
+                    if (!m.customData) {
+                        place(m);
+                        CHECK(render->InsertModel(&m));
+                        continue;
+                    }
+                    switch (random(4)) {
+                    case 0: CHECK(render->RemoveModel(&m)); break;
+                    case 1: m.properties ^= 2; CHECK(render->ChangeModel(&m, 5)); break;   // into the static view or out of it
+                    case 2:
+                        m.worldBox.min[0] += 2.0f;   // mostly in the same quadrants
+                        m.worldBox.max[0] += 2.0f;
+                        CHECK(render->MoveModel(&m));
+                        break;
+                    default: place(m); CHECK(render->MoveModel(&m));
+                    }
+                }
+                if (step % 9 == 4) {
+                    cRZMessage2Standard terrain;
+                    terrain.SetType(0x870bc918);
+                    terrain.SetData1(126 << 16 | 130);
+                    terrain.SetData2(126 << 16 | 129);
+                    terrain.SetData3(20);
+                    terrain.SetData4(1);
+                    render->DoMessage(&terrain);
+                }
+                if (step % 5 == 2) {   // a cell gets another texture (UpdateExistingModels); a building another material, a highlight
+                    sc4::cSC4CellTextureModel& cell = *cells[random(120)];
+                    cell.UpdateTextures(render->GetViewUtilities()->Zoom(), specification());
+                    cell.SetupVertices(true, true, nullptr, nullptr);
+                    CHECK(render->MoveModel(&cell));
+                    FakeModel& m = models[random(100) * 3];
+                    m.texture += 1000;
+                    m.attributes.shade[1] *= 0.5f;
+                    m.transform.translation[0] += 1.0f;
+                    if (m.customData) CHECK(render->ChangeModel(&m, step % 2 == 0 ? 2 : 5));
+                    m.attributes.flags ^= 0x100;
+                    if (m.customData) CHECK(render->ChangeModel(&m, 1));
+                }
+                if (step % 17 == 9) {
+                    sc4::cSC4CellTextureModel* cell = cells[random(120)];
+                    if (cell->GetCustomData()) CHECK(render->RemoveModel(cell));
+                    else CHECK(render->InsertModel(cell));
+                }
+                if (step % 10 == 5) shine(host.lighting->revision = static_cast<std::uint64_t>(step));
+                if (step % 13 == 6) render->ForceFullRedraw();
+                if (step % 7 == 3) {   // the view slides
+                    control->SetViewTargetPosition(cS3DVector3{2048.0f + static_cast<float>(random(60)), 0.0f, 2048.0f + static_cast<float>(random(60))});
+                    control->UpdateCameraPosition(sc4::kCameraUpdateCitySize);
+                    render->DoViewTranslationChange3();
+                }
+                if (step % 20 == 11) view(step / 20 % 3, step / 40 % 4);
+                draw();
+            }
+            view(3, 1);   // nothing is static so near
+            draw();
+            view(1, 1);
+            draw();
+            if (on) {
+                const cStaticScene& statics = *render->Statics();
+                CHECK(statics.drawn > 1000 && statics.live > 0 && movers.out > 0);
+                CHECK(statics.sent.cells > 120 && statics.sent.cells < 400 && statics.sent.models > 100 && statics.sent.models < 1000);   // not all of them at a zoom
+                std::printf("static records: %u draws from them, %u live, %u checked; %u models, %u shapes, %u cells sent\n", statics.drawn, statics.live,
+                            statics.drawsChecked, statics.sent.models, statics.sent.shapes, statics.sent.cells);
+            }
+            if (check) {
+                const cStaticScene& statics = *render->Statics();
+                CHECK(statics.redrawsChecked > 60 && statics.differences == 0);
+                CHECK(statics.drawsChecked > 1000 && statics.drawDifferences == 0);
+                std::printf("static view: %u redraws checked, %u pages and %u lists sent for %zu things\n", statics.redrawsChecked, statics.sent.pages, statics.sent.quadrants, statics.Count());
+                cRZMessage2Standard shutdown;
+                shutdown.SetType(0x26d31ec2);
+                render->DoMessage(&shutdown);
+                CHECK(render->Statics()->Count() == 0);
+                render->ForceFullRedraw();
+                render->Draw();   // the things that are still there come again
+                CHECK(render->Statics()->Count() > 100 && render->Statics()->redrawsChecked > 0 && render->Statics()->differences == 0);
+            }
+            CHECK(render->Shutdown());
+            CHECK(render->Release() == 0);
+            CHECK(movers.out == 0);
+            for (sc4::cSC4CellTextureModel* cell : cells) cell->Release();
+            control->Shutdown();
+            control->Release();
+            cSC43DRender::StaticSetGDriver(&driver);
+            cSC43DRender::sceneCheck = false;
+            return pictures;
+        };
+        const std::vector<std::string> off = run(false, false);
+        for (const bool check : {false, true}) {
+            const std::vector<std::string> on = run(true, check);
+            CHECK(off.size() == 124 && off[0].size() > 5000 && on.size() == off.size());
+            for (std::size_t i = 0; i < off.size(); ++i) {
+                if (on[i] == off[i]) continue;
+                ++failures;
+                const auto at = static_cast<std::size_t>(std::mismatch(on[i].begin(), on[i].end(), off[i].begin(), off[i].end()).first - on[i].begin());
+                const std::size_t from = at > 200 ? at - 200 : 0;
+                std::printf("FAIL static view: picture %zu differs at %zu (%zu / %zu bytes)\n--- drawn\n%s\n--- original\n%s\n", i, at, on[i].size(), off[i].size(),
+                            on[i].substr(from, 400).c_str(), off[i].substr(from, 400).c_str());
+                break;   // the later ones follow from it
+            }
+        }
+        sc4::SetCellTextureModelHost(nullptr);
         ground.Drop();
         ground.link.FreeReturned([](scene::GroundResource* r) { delete static_cast<scene::LightResource*>(r); });
     }

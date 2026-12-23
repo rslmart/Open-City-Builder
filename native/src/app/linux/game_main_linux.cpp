@@ -201,6 +201,7 @@ namespace native { sc4::cSC4ViewInputControl* NativeViewCurrentControl(); }   //
 #include "sc4/SLBuffer.h"
 #include "sc4/RenderProperties.h"
 #include "sc4/ServiceLocator.h"
+#include "sc4/StaticScene.h"
 #include "sc4/WinLocationSaver.h"
 #include "rz/cRZMessage2Standard.h"
 #include "app/NativeEffects.h"
@@ -1282,6 +1283,10 @@ void PlotFrame() {
     std::snprintf(text, sizeof text, " movers=%zu prep=%u lit=%u kept=%u/%u live=%u extract=%.2f draw=%.2f tapebytes=%zu streambytes=%zu resets=%llu skipped=%llu locked=%u scenediff=%u",
                   render->Movers()->Count(), stats.models, stats.lit, stats.kept, stats.written, stats.recorded, stats.extractMs, stats.drawMs, stats.tapeBytes, link.WaitingBytes(),
                   static_cast<unsigned long long>(link.Resets()), static_cast<unsigned long long>(link.Skipped()), locked, stats.differences);
+    gLaps.scene += text;
+    const cStaticScene& statics = *render->Statics();
+    std::snprintf(text, sizeof text, " statics=%zu sentbytes=%llu sentpages=%u sentlists=%u staticdiff=%u", statics.Count(), static_cast<unsigned long long>(statics.sent.bytes),
+                  statics.sent.pages, statics.sent.quadrants, statics.differences);
     gLaps.scene += text;
 }
 

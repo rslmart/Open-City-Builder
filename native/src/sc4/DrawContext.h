@@ -287,7 +287,8 @@ public:
     bool ProjectAhead(const float* point, float scale);
     void SetViewProjection(const scene::ViewProjection& projection) { viewProjection_ = projection; }
     void SetSceneLight(const scene::GroundDrawing* ground) { sceneLight_ = ground; }   // the drawing's own light; null: there is none
-    bool LightAhead() const;   // this context records, and that light is the manager's as it is now
+    const scene::GroundDrawing* SceneLight() const;   // that light while it is the manager's as it is now; else null
+    bool LightAhead() const { return tape_ && SceneLight(); }   // and this context records
     struct LightCount {        // of what was recorded: worked out ahead, asked of the manager; SC4_SCENECHECK's differences
         unsigned ahead, asked, differences;
     };
@@ -354,6 +355,7 @@ private:
     struct Kept;
     struct TapeMesh;
     Kept Keep(const void* memory, std::size_t bytes);
+    void NoteMaterial(const s3d::cS3DMaterial& material);
     Kept KeepVertices(std::uint32_t first, std::uint32_t count);
     TapeMesh KeepMesh(const SC4Mesh& mesh);
     void RecordCamera();

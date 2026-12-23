@@ -4,8 +4,11 @@
 #include <cfloat>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 #include "platform/Unwired.h"
+#include "render/scene/GroundDrawing.h"
+#include "render/scene/StaticDrawing.h"
 #include "sc4/DrawContext.h"
 #include "sc4/PackedRenderState.h"
 
@@ -34,6 +37,21 @@ const PackedStates& States() {
 // The uv of each corner per rotation, the four tables at 0x100a16ad0 / ae0 / af0 / b00 (read from the binary):
 // v0 = (a, b), v1 = (c, a), v2 = (b, d), v3 = (d, c).
 constexpr float kRotA[4] = {0, 0, 1, 1}, kRotB[4] = {0, 1, 1, 0}, kRotC[4] = {1, 0, 0, 1}, kRotD[4] = {1, 1, 0, 0};
+// u, v per corner. False: no such rotation.
+bool CornerUVs(const LotBaseTextureSpecification& spec, float uvs[8]) {
+    if (spec.rotation >= 4) return false;
+    const float a = kRotA[spec.rotation], b = kRotB[spec.rotation], c = kRotC[spec.rotation], d = kRotD[spec.rotation];
+    const float all[8] = {a, b, c, a, b, d, d, c};
+    std::copy(all, all + 8, uvs);
+    return true;
+}
+std::uint32_t FrameOf(const CellTextureBinding& binding, const LotBaseTextureSpecification& spec) {
+    return binding.frames ? (spec.frame < binding.frameCount ? binding.frames[spec.frame] : binding.frames[0]) : 0;
+}
+bool Hidden() {
+    static const bool hidden = std::getenv("SC4_NOCELLTEXTURES") != nullptr;   // dev: the lot base textures left out
+    return hidden;
+}
 }  // namespace
 
 ICellTextureModelHost* CellTextureModelHost() { return g_host; }
@@ -51,6 +69,7 @@ bool cSC4CellTextureModel::QueryInterface(std::uint32_t iid, void** out) {
 void cSC4CellTextureModel::Init(const LotBaseTextureSpecification& spec) {
     initialized_ = true;
     spec_ = spec;
+    sortValue_ = spec.textureId;
     SetProperties(10);
     SetupVertices(true, false, nullptr, nullptr);
 }
@@ -63,11 +82,12 @@ void cSC4CellTextureModel::GetWorldBounds(cS3DBoundingBox& out) {
 }
 
 void cSC4CellTextureModel::GetSortValue(std::uint32_t& out) const {
-    out = binding_ && binding_->frames ? binding_->frames[0] : spec_.textureId;
+    out = sortValue_;   // the binding's first frame, or the texture's id without one (LoadTextures)
 }
 
 void cSC4CellTextureModel::UpdateTextures(int zoom, const LotBaseTextureSpecification& spec) {
     spec_ = spec;
+    ++changes_;
     LoadTextures(zoom);
     UpdateTextureRotation();
 }
@@ -90,18 +110,16 @@ bool cSC4CellTextureModel::LoadTextures(int zoom) {
     }
     binding_ = binding;
     textureHasAlpha_ = binding_ && binding_->hasAlpha;
+    sortValue_ = binding_ && binding_->frames ? binding_->frames[0] : spec_.textureId;
     return found;
 }
 
 void cSC4CellTextureModel::UpdateTextureRotation() {
-    const auto rotation = static_cast<std::uint8_t>(spec_.rotation);
-    if (rotation < 4) {
-        const float a = kRotA[rotation], b = kRotB[rotation], c = kRotC[rotation], d = kRotD[rotation];
-        vertices_[0].u = a; vertices_[0].v = b;
-        vertices_[1].u = c; vertices_[1].v = a;
-        vertices_[2].u = b; vertices_[2].v = d;
-        vertices_[3].u = d; vertices_[3].v = c;
-    }
+    if (float uvs[8]; CornerUVs(spec_, uvs))
+        for (int i = 0; i < 4; ++i) {
+            vertices_[i].u = uvs[i * 2];
+            vertices_[i].v = uvs[i * 2 + 1];
+        }
     if (spec_.flip)
         for (Vertex& vertex : vertices_) vertex.u = 1.0f - vertex.u;
     for (int i = 0; i < 4; ++i) {
@@ -114,6 +132,7 @@ void cSC4CellTextureModel::UpdateTextureRotation() {
 // asked to and on a locked lot, each corner lit by the lighting manager (straight up) with the spec's alpha. The unlocked
 // cell is drawn through the terrain's own lit quad (Draw), so it takes no colours here.
 void cSC4CellTextureModel::SetupVertices(bool updateVertices, bool updateLighting, void*, void*) {
+    ++changes_;
     if (updateVertices) SetupVertexPositions();
     if (updateLighting && onLockedLot_) {
         const cS3DVector3 up{0.0f, 1.0f, 0.0f};
@@ -177,9 +196,7 @@ void cSC4CellTextureModel::SetupVertexPositions() {
 }
 
 int cSC4CellTextureModel::Draw(SC4DrawContext* context, bool highlight) {
-    if (highlight || !context) return 1;
-    static const bool hidden = std::getenv("SC4_NOCELLTEXTURES") != nullptr;   // dev: the lot base textures left out
-    if (hidden) return 1;
+    if (highlight || !context || Hidden()) return 1;
     if (static_cast<std::uint32_t>(context->Zoom()) != loadedZoom_) DoZoomChange(context->Zoom());
     const auto rotation = static_cast<std::uint32_t>(context->ViewRotation());
     if (rotation != viewRotation_) {
@@ -187,53 +204,136 @@ int cSC4CellTextureModel::Draw(SC4DrawContext* context, bool highlight) {
         viewRotation_ = static_cast<std::uint8_t>(rotation);
     }
     if (!binding_) return 1;
+    return Submit(*context, spec_, FrameOf(*binding_, spec_), textureHasAlpha_, onLockedLot_ ? vertices_ : nullptr, cellUVs_, nullptr);
+}
+
+int cSC4CellTextureModel::Submit(SC4DrawContext& context, const LotBaseTextureSpecification& spec, std::uint32_t texture, bool hasAlpha, const Vertex* lockedQuad,
+                                 const float* cellUVs, const cS3DVector3* own) {
     int mode = 2;
-    if (spec_.combineMode == 0xff) {
+    if (spec.combineMode == 0xff) {
         mode = 1;
-        if (!textureHasAlpha_ && spec_.alpha == 0xff) mode = 0;
+        if (!hasAlpha && spec.alpha == 0xff) mode = 0;
     }
-    if (mode != 0 && context->RenderPass() == 0) return 2;   // translucent cells go after the opaque ones
-    context->ResetModelViewTransform();
-    context->ResetShade();
-    const std::uint32_t texture = binding_->frames
-        ? (spec_.frame < binding_->frameCount ? binding_->frames[spec_.frame] : binding_->frames[0]) : 0;
-    context->SetTexture(static_cast<int>(texture), 0);
+    if (mode != 0 && context.RenderPass() == 0) return 2;   // translucent cells go after the opaque ones
+    context.ResetModelViewTransform();
+    context.ResetShade();
+    context.SetTexture(static_cast<int>(texture), 0);
     if (mode == 0) {
-        context->SetRenderState(States().opaque);
-        context->SetTexWrapModes(2, 2, 0);
+        context.SetRenderState(States().opaque);
+        context.SetTexWrapModes(2, 2, 0);
     } else if (mode == 1) {
-        context->SetRenderState(States().translucent);
-        context->SetTexWrapModes(2, 2, 0);
+        context.SetRenderState(States().translucent);
+        context.SetTexWrapModes(2, 2, 0);
     } else {
         // The lot texture combiner: the spec colour times the global light's red and the alpha through the texture factor,
         // combined with the texture in the spec's combine mode (mLotTextureCombiner, byte 0 = the mode). Mode 3 (add signed)
         // under kNoAddSigned falls back to mode 1 at half the alpha.
-        context->SetRenderState(States().combine);
-        context->SetTexWrapModes(2, 2, 0);
-        context->SetTexFiltering(1, 1, 0);
+        context.SetRenderState(States().combine);
+        context.SetTexWrapModes(2, 2, 0);
+        context.SetTexFiltering(1, 1, 0);
         cS3DVector3 light{1.0f, 1.0f, 1.0f};   // port guard: the original always has the draw context's lighting manager
-        if (IS4LightingManager* lighting = context->LightingManager()) lighting->GetGlobalLight(light);
-        std::uint8_t combineMode = spec_.combineMode, alpha = spec_.alpha;
-        if (combineMode == 3 && context->RenderBool(kRenderBoolNoAddSigned)) {
+        if (own) light = *own;
+        else if (IS4LightingManager* lighting = context.LightingManager()) lighting->GetGlobalLight(light);
+        std::uint8_t combineMode = spec.combineMode, alpha = spec.alpha;
+        if (combineMode == 3 && context.RenderBool(kRenderBoolNoAddSigned)) {
             combineMode = 1;
             alpha = static_cast<std::uint8_t>(alpha >> 1);
         }
         constexpr float kByte = 0.003921568859368563f;   // 0x00a70794
-        const cS3DVector4 colour{spec_.red * kByte * light.x, spec_.green * kByte * light.x, light.x * spec_.blue * kByte, alpha * kByte};
-        context->SetTexColor(colour);
+        const cS3DVector4 colour{spec.red * kByte * light.x, spec.green * kByte * light.x, light.x * spec.blue * kByte, alpha * kByte};
+        context.SetTexColor(colour);
         const gd::cGDCombiner combiner{0x21020000u | combineMode, 0x00030001u, 0};
-        context->SetTexCombiner(combiner, 0);
+        context.SetTexCombiner(combiner, 0);
     }
-    if (onLockedLot_) {
-        context->DrawPrims(1 /* triangle strip */, 10 /* V3F_C4UB_T2F */, 4, vertices_);   // a flat quad: either diagonal
+    if (lockedQuad) {
+        context.DrawPrims(1 /* triangle strip */, 10 /* V3F_C4UB_T2F */, 4, lockedQuad);   // a flat quad: either diagonal
     } else if (g_host) {
         // Windows 0x005e0200: the terrain view draws the cell (0x00752940) with its own vertices, so the texture lies exactly
         // on the ground and has the ground's lit colours as they are now. Only in a view update of reason 8 is a cell outside
         // the terrain's draw region drawn too.
         constexpr float kByte = 0.003921568859368563f;
-        g_host->DrawTerrainQuad(*context, spec_.cellX, spec_.cellZ, cellUVs_, static_cast<float>(spec_.alpha) * kByte, context->ViewUpdateReason() == 8);
+        g_host->DrawTerrainQuad(context, spec.cellX, spec.cellZ, cellUVs, static_cast<float>(spec.alpha) * kByte, context.ViewUpdateReason() == 8);
     }
     return 1;
+}
+
+// ---- port (built-in mod "simthread"): the record of the drawing's own ----
+bool cSC4CellTextureModel::ReadRecord(bool again, std::uint32_t& told, bool drawnLiveToo, scene::GroundCell& out) {
+    if (again && told == changes_) return false;
+    if (loadedZoom_ == 0xff) SetupVertexPositions();   // as its first draw does
+    using Specification = decltype(out.specification);
+    static_assert(sizeof spec_ == sizeof(Specification));
+    std::memcpy(out.specification, &spec_, sizeof spec_);
+    out.present = true;
+    out.locked = onLockedLot_;
+    out.altitude = onLockedLot_ ? vertices_[0].y : 0.0f;
+    out.keeps = again && loadedZoom_ == scene::GroundCell::kNoView;
+    out.zoom = loadedZoom_;
+    out.rotation = viewRotation_;
+    for (int i = 0; i < 4; ++i) std::copy(vertices_[i].rgba, vertices_[i].rgba + 3, out.corners[i]);
+    out.hasAlpha = textureHasAlpha_;
+    out.texture = binding_ ? FrameOf(*binding_, spec_) : 0;
+    out.sortValue = sortValue_;
+    if (!drawnLiveToo) loadedZoom_ = viewRotation_ = scene::GroundCell::kNoView;   // from here on it is drawn elsewhere
+    told = changes_;
+    return true;
+}
+
+void cSC4CellTextureModel::DrawnFromRecord(std::uint32_t told, const scene::GroundCell& cell) {
+    if (told == changes_) sortValue_ = cell.sortValue;
+}
+
+// Draw, from the record: the same calls.
+int cSC4CellTextureModel::DrawRecord(SC4DrawContext& context, scene::GroundCell& cell) {
+    if (Hidden()) return 1;
+    LotBaseTextureSpecification spec;
+    std::memcpy(&spec, cell.specification, sizeof spec);
+    const auto zoom = static_cast<std::uint8_t>(context.Zoom()), rotation = static_cast<std::uint8_t>(context.ViewRotation());
+    const float x = static_cast<float>(spec.cellX * 16), z = static_cast<float>(spec.cellZ * 16);
+    Vertex quad[4];
+    for (int i = 0; i < 4; ++i) {
+        quad[i].x = (i & 1) != 0 ? x + 16.0f : x;
+        quad[i].y = cell.altitude;
+        quad[i].z = (i & 2) != 0 ? z + 16.0f : z;
+    }
+    const scene::GroundDrawing* light = context.SceneLight();
+    if (cell.locked && (zoom != cell.zoom || rotation != cell.rotation)) {
+        const cS3DVector3 up{0.0f, 1.0f, 0.0f};
+        for (int i = 0; i < 4; ++i) {
+            const cS3DVector3 at{quad[i].x, quad[i].y, quad[i].z};
+            std::uint8_t(&rgb)[3] = cell.corners[i];
+            rgb[0] = rgb[1] = rgb[2] = 0xff;
+            if (light) {
+                const cS3DVector3 colour = light->LightColorAt(up, at);
+                rgb[0] = scene::LightByte(colour.x);
+                rgb[1] = scene::LightByte(colour.y);
+                rgb[2] = scene::LightByte(colour.z);
+            } else if (g_host) {
+                g_host->LightColor(at, up, rgb);
+            }
+        }
+    }
+    if (zoom != cell.zoom) {
+        CellTextureBinding binding;
+        const bool found = spec.textureId != 0 && g_host && (g_host->DrawnTexture(spec.textureId + zoom, binding) || g_host->DrawnTexture(spec.textureId, binding));
+        cell.hasAlpha = found && binding.hasAlpha;
+        cell.texture = found ? FrameOf(binding, spec) : 0;
+        cell.sortValue = found && binding.frames ? binding.frames[0] : spec.textureId;
+    }
+    cell.zoom = zoom;
+    cell.rotation = rotation;
+    if (cell.texture == 0) return 1;
+    float uvs[8] = {};
+    CornerUVs(spec, uvs);
+    for (int i = 0; i < 4; ++i) {
+        if (spec.flip) uvs[i * 2] = 1.0f - uvs[i * 2];
+        quad[i].u = uvs[i * 2];
+        quad[i].v = uvs[i * 2 + 1];
+        std::copy(cell.corners[i], cell.corners[i] + 3, quad[i].rgba);
+        quad[i].rgba[3] = spec.alpha;
+    }
+    const cS3DVector3 global = light ? light->GlobalLight() : cS3DVector3{};
+    return Submit(context, spec, cell.texture, cell.hasAlpha, cell.locked ? quad : nullptr, uvs, light ? &global : nullptr);
 }
 
 }  // namespace sc4
