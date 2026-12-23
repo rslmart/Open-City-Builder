@@ -1,29 +1,28 @@
 #include "gz/RZServices.h"
 
+#include <atomic>
+
 #include "gz/GZCOMDirector.h"
 #include "gz/cIGZFrameWork.h"
 
 namespace RZ {
 
 namespace {
-cIGZFileSystem* g_fs; cIGZMessageServer* g_ms; cIGZMessageServer2* g_ms2; cIGZUnknown *g_ts, *g_rdd, *g_gs; cIGZWinMgr* g_wm;
-gz::cIGZWinCtrlMgr* g_wcm; cIGZUnknown *g_ss, *g_sm, *g_hm, *g_fo; cIGZLanguageManager* g_lm;
+// Atomic: both the main thread and the simulation thread (built-in mod "simthread") ask. A pointer is stored once, when it is found.
+template <class T> using Cache = std::atomic<T*>;
+Cache<cIGZFileSystem> g_fs; Cache<cIGZMessageServer> g_ms; Cache<cIGZMessageServer2> g_ms2; Cache<cIGZUnknown> g_ts, g_rdd, g_gs; Cache<cIGZWinMgr> g_wm;
+Cache<gz::cIGZWinCtrlMgr> g_wcm; Cache<cIGZUnknown> g_ss, g_sm, g_hm, g_fo; Cache<cIGZLanguageManager> g_lm;
 
 // RZGetFramework()->GetSystemService(service, iid, &p), the reference released again; null without a framework
-void* Lookup(void*& cache, std::uint32_t serviceId, std::uint32_t iid) {
-    if (cache) return cache;
+template <class T> T* Typed(Cache<T>& cache, std::uint32_t serviceId, std::uint32_t iid) {
+    if (T* known = cache.load(std::memory_order_acquire)) return known;
     cIGZFrameWork* framework = RZGetFramework();
     void* found = nullptr;
     if (framework) framework->GetSystemService(serviceId, iid, &found);
-    cache = found;
-    if (found) static_cast<cIGZUnknown*>(found)->Release();
-    return cache;
-}
-template <class T> T* Typed(T*& cache, std::uint32_t serviceId, std::uint32_t iid) {
-    void* slot = cache;
-    Lookup(slot, serviceId, iid);
-    cache = static_cast<T*>(slot);
-    return cache;
+    if (!found) return nullptr;
+    cache.store(static_cast<T*>(found), std::memory_order_release);
+    static_cast<cIGZUnknown*>(found)->Release();
+    return static_cast<T*>(found);
 }
 }  // namespace
 
