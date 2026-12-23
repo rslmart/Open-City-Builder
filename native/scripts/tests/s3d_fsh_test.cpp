@@ -134,6 +134,20 @@ int main() {
             CHECK(levels[2].rgba[8] == 0 && levels[2].rgba[12] == 0);
             CHECK(levels[3].width == 1 && levels[3].rgba.size() == 4 && levels[3].rgba[0] == 255);
         }
+        // the same levels as blocks: they point into the file
+        FshFrameInfo frame;
+        CHECK(lf.GetFrame(0, frame) && lf.DecodeLevels(0, levels, 4, true) && levels.size() == 4);
+        for (std::size_t l = 0; l < levels.size(); ++l)
+            CHECK(levels[l].blocks == frame.pixels + (l == 0 ? 0 : 16 + l * 16) && levels[l].Bytes() == (l == 0 ? 32u : 8u) && levels[l].rgba.empty());
+        // a DXT1 frame has alpha bits when its centre x is not 0, a DXT3 frame always, an RGB one never
+        CHECK(!HasAlphaBits(frame));
+        frame.centerX = 1;
+        CHECK(HasAlphaBits(frame));
+        frame.code = 0x7f;
+        CHECK(!HasAlphaBits(frame));
+        frame.code = 0x61;
+        frame.centerX = 0;
+        CHECK(HasAlphaBits(frame));
     }
 
     {   // current frame and its palette attachment

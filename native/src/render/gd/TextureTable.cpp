@@ -134,7 +134,8 @@ void cTextureTable::FreeTexture(std::uint32_t id, Lock* lock) {
 
 bool cTextureTable::IsValid(std::uint32_t id) const { return id < entries_.size() && entries_[id].valid; }
 bool cTextureTable::HasTexture(std::uint32_t id) const { return IsValid(id) && entries_[id].hasSurface; }
-bool cTextureTable::HasAlpha(std::uint32_t id) const { return IsValid(id) && GetFormatInfoNumAlphaBits(static_cast<int>(entries_[id].format)) > 1; }
+// The original compares the format's number (+0x14, stored by CreateTexture), not its alpha bits: DXT1 and ARGB1555 have alpha.
+bool cTextureTable::HasAlpha(std::uint32_t id) const { return IsValid(id) && entries_[id].format > kFmtRGB888; }
 
 bool cTextureTable::CreateTexture(std::uint32_t id, std::uint32_t hint, std::uint32_t format, std::uint32_t width,
                                   std::uint32_t height, std::uint32_t mipLevels, Lock* lock) {

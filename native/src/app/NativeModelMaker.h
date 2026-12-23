@@ -7,7 +7,7 @@
 #include <vector>
 
 namespace gd { class cIGZGDriver; }
-namespace s3d { class cIS3DModelInstance; }
+namespace s3d { class cIS3DModelInstance; struct FshLevel; }
 class cIGZUnknown;
 namespace sc4 { class cSC43DRender; class cSC4City; class cISC4Occupant; class cSC4ModelMaker; class INetworkOccupantLighting; }
 
@@ -23,6 +23,11 @@ bool FshTextureSize(unsigned int group, unsigned int instance, int& width, int& 
 const std::vector<std::uint32_t>& FshFrameTextureIds(std::uint32_t group, std::uint32_t instance);
 // The pixels of an FSH image's first frame, four bytes each (red, green, blue, alpha), top row first.
 bool FshPixelsRgba(std::uint32_t group, std::uint32_t instance, std::vector<std::uint8_t>& rgba, int& width, int& height);
+// SC4_PERFLOG: the textures made from FSH frames, by kind and by the camera's zoom when they were made (they are kept): the
+// number, the size uploaded and the size at 32 bits. The frame loop notes them, once a second at most, when they changed.
+enum class TextureKind { Model, Lot, Network, Terrain, Other };
+void CountTexture(TextureKind kind, const std::vector<s3d::FshLevel>& levels);
+void NoteTextureMemory();
 // A driver texture from 32-bit BGRA pixels (one level), and its deletion; 0 without a driver.
 unsigned int CreateBgraTexture(int width, int height, const void* pixels);
 void DeleteDriverTexture(unsigned int id);
