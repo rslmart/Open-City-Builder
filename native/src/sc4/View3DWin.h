@@ -788,6 +788,8 @@ public:
     virtual bool PopupModalDialogsSafe() = 0;                         // SC4GetPopupModalDialogsSafe
     // Port: work on the city that a paint asks for: made at once, or (built-in mod "simthread") in the city's next turn.
     virtual void AskCity(std::function<void()> call) { call(); }
+    // Port (built-in mod "simthread"): this paint has no turn with the city, so nothing of the view may move in it.
+    virtual bool PaintsWithoutTurn() { return false; }
     // Port: the built-in mod "viewmovesim" is on: a scroll or a camera move leaves the simulator running (zooming and
     // rotating still pause it).
     virtual bool KeepSimulatorRunningWhileViewMoves() { return false; }

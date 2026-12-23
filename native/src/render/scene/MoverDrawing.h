@@ -65,6 +65,7 @@ struct MoverPicture {
     std::vector<Sprite> sprites;
     std::vector<RecordedPass> passes;
     DrawTape<SC4DrawContext> tape;
+    DrawTape<SC4DrawContext>::Range again;   // the state it starts with: only played when the picture is drawn again
     DrawTape<SC4DrawContext>::Range before, highlights, after;   // the view objects under the models, the highlighted models, the view objects over them
 
     void Clear() {
@@ -76,7 +77,7 @@ struct MoverPicture {
         sprites.clear();
         passes.clear();
         tape.Clear();
-        before = highlights = after = {};
+        again = before = highlights = after = {};
     }
 };
 using MoverLink = SceneLink<MoverResource, MoverPicture>;

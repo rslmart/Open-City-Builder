@@ -3545,6 +3545,10 @@ void cSC4View3DWin::RetractGlobalEffectTrigger(std::uint32_t effectId) {    // 0
 // ==================================================================================================== the frame
 
 bool cSC4View3DWin::GZPaint() {                                             // 0x100781590
+    if (host_ && host_->PaintsWithoutTurn()) {   // port: the frame timer runs on, so the next turn's paint makes up for the time
+        if (paintEnabled_ && renderer_) renderer_->Draw();
+        return true;
+    }
     if (paintEnabled_) {
         std::uint32_t elapsed = frameTimer_.GetElapsedTimeU32();
         const float threshold = frameTimeThreshold_;

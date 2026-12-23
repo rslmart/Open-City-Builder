@@ -796,6 +796,7 @@ struct StubView3DWin final : IView3DWinHost {
     }
     bool PopupModalDialogsSafe() override { return ActiveWinMgr() && ActiveWinMgr()->modalDialogs; }
     void AskCity(std::function<void()> call) override { native::AskCity(std::move(call)); }
+    bool PaintsWithoutTurn() override { return native::PaintsWithoutTurn(); }
     bool PopupModalDialogsEnabled() override { return ActiveWinMgr() && ActiveWinMgr()->modalDialogs; }
     bool KeepSimulatorRunningWhileViewMoves() override { return native::BuiltinModOn("viewmovesim"); }
     bool MayorModeTerraforming() override { return native::BuiltinModOn("mayorterraform"); }
@@ -878,6 +879,7 @@ struct StubView3DWin final : IView3DWinHost {
     void OnView3DCreate(cISC4View3DWin* view) override {}
     void OnView3DShutdown() override {
         native::g_cityInbox.Drop();
+        if (SL::spMS2) static_cast<cGZMessageServer2*>(SL::spMS2)->DropHeld();
         SL::OnView3DShutdown();
     }
     void OnView3DInit() override { native::CityViewInit(); }   // SL::OnView3DInit with the view's objects

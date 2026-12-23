@@ -2,6 +2,7 @@
 // the modifier keys and mouse buttons of that moment, and handled later, in the same order. Main thread only.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <deque>
 #include <string>
@@ -34,6 +35,8 @@ public:
             handle(held);
         }
     }
+    template <class Match>
+    bool Any(Match&& match) const { return std::any_of(held_.begin(), held_.end(), [&](const Held& held) { return match(held.event); }); }
     // The event being handled; null: none, the keyboard and mouse are asked as they are now.
     const Held* Current() const { return current_; }
     // Sets Current() for a scope: null for the frames of a dialog that an event's handler opened.
