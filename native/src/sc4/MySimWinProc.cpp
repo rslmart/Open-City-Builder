@@ -1,5 +1,4 @@
 #include "sc4/MySimWinProc.h"
-#include "platform/Painting.h"
 
 #include <algorithm>
 #include <iterator>
@@ -800,7 +799,8 @@ void cSC4MySimWinProc::SetCurrentSim(int index, bool showMode, bool addIfMissing
 // "my sims changed" re-reads the five slots (and falls back to the main page); the two model-selection messages feed the
 // panel's own command handler.
 bool cSC4MySimWinProc::DoMessage(cIGZMessage2* message) {
-    const platform::ShowScope shown(true);   // left (OCB-P5): it keeps the city's own counted objects, so a check build lists its reads
+    // Port (OCB-P5): what is painted is text and pictures made here. The city's objects it keeps are counted and touched only in a turn,
+    // with the city lock: their count and their flags have one owner at a time (checked where they are counted).
     if (!message) return true;
     const std::uint32_t type = message->GetType();
     if (type == kMySimMsgAdviceAdded) {

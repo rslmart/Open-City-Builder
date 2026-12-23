@@ -1,5 +1,6 @@
 #include "sc4/ViewInputControlDispatch.h"
 
+#include "platform/CityLock.h"
 #include "rz/cRZMessage2Standard.h"
 
 namespace sc4 {
@@ -113,6 +114,7 @@ bool cSC4ViewInputControlDispatch::InitiateDispatch(std::uint32_t type, const fl
 
 // 0x002da69a: the old hovered call box back to UI state 1, the new one (held) to 2.
 void cSC4ViewInputControlDispatch::SetHoverPylon(IPylonOccupant* pylon) {
+    platform::AssertCityOwner("the dispatch tool");
     if (hover_ == pylon) return;
     if (hover_) {
         hover_->SetUIState(1);
@@ -171,6 +173,7 @@ bool cSC4ViewInputControlDispatch::LocationIsOKForDispatch(std::uint32_t type, c
 
 // 0x002da994
 bool cSC4ViewInputControlDispatch::DoMessage(cIGZMessage2* message) {
+    platform::AssertCityOwner("the dispatch tool");   // port: the call box under the cursor is counted, and let go in a turn
     const std::uint32_t type = message->GetType();
     auto* standard = static_cast<cIGZMessage2Standard*>(message);
     if (type == kMsgOccupantRemoved) {

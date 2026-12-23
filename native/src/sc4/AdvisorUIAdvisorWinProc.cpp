@@ -1,5 +1,4 @@
 #include "sc4/AdvisorUIAdvisorWinProc.h"
-#include "platform/Painting.h"
 
 #include <set>
 #include <string>
@@ -484,7 +483,8 @@ void cSC4AdvisorUIAdvisorWinProc::updateBodyTextCtrl() {
 
 // @ 0x001ff0b8. Every handled type answers true.
 bool cSC4AdvisorUIAdvisorWinProc::DoMessage(cIGZMessage2* message) {
-    const platform::ShowScope shown(true);   // left (OCB-P5): it keeps the city's own counted objects, so a check build lists its reads
+    // Port (OCB-P5): what is painted is text and pictures made here. The city's objects it keeps are counted and touched only in a turn,
+    // with the city lock: their count and their flags have one owner at a time (checked where they are counted).
     const std::uint32_t type = message->GetType();
     auto* standard = static_cast<cIGZMessage2Standard*>(message);
     if (type == kAdvisorWindowMoodToggled) {

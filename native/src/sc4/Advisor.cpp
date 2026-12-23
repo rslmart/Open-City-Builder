@@ -6,6 +6,7 @@
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/DBSegment.h"
 #include "sc4/TablePropertyReader.h"
+#include "platform/CityLock.h"
 #include "platform/LiveCount.h"
 
 namespace sc4 {
@@ -80,9 +81,15 @@ bool cSC4Advisor::QueryInterface(std::uint32_t iid, void** out) {
     return true;
 }
 
-std::uint32_t cSC4Advisor::AddRef() { return cRZUnknown::AddRef(); }
+std::uint32_t cSC4Advisor::AddRef() {   // a My Sim's too
+    platform::AssertCityOwner("an advisor's count");
+    return cRZUnknown::AddRef();
+}
 
-std::uint32_t cSC4Advisor::Release() { return cRZUnknown::Release(); }
+std::uint32_t cSC4Advisor::Release() {
+    platform::AssertCityOwner("an advisor's count");
+    return cRZUnknown::Release();
+}
 
 // Reads "advisors[advisorType]", then every "advices" row of this advisor's "advice_type", creates one advice per row
 // and registers the event driven ones with the advisor system.

@@ -22,6 +22,11 @@ struct CityFigures {   // as it stands: no city
     bool paused = false, disaster = false, situation = false;
 };
 
+// A listener that is no window but changes some: like a window it hears the ticks' messages on the main thread, in a turn.
+struct ChangesWindows {
+    virtual ~ChangesWindows() = default;
+};
+
 class ShownCity {
 public:
     explicit ShownCity(void (*fill)(CityFigures&)) : fill_(fill) {}

@@ -72,7 +72,8 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
 
 // Windows, their procedures and the city view's tools: the main thread's, also while the simulation ticks.
 bool IsWindowListener(cIGZMessageTarget2* target) {
-    return dynamic_cast<cGZWin*>(target) || dynamic_cast<gz::cIGZWinProc*>(target) || dynamic_cast<sc4::cSC4ViewInputControl*>(target);
+    return dynamic_cast<cGZWin*>(target) || dynamic_cast<gz::cIGZWinProc*>(target) || dynamic_cast<sc4::cSC4ViewInputControl*>(target) ||
+           dynamic_cast<ChangesWindows*>(target);
 }
 
 }  // namespace

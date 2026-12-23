@@ -1,7 +1,7 @@
 // cSC4WinMiniMap — see WinMiniMap.h for the object layout, the vtable groups and the quirks kept.
 //
 // Compile without FMA contraction: every float operation below follows the original's single-precision order.
-#include "platform/Painting.h"
+#include "platform/CityLock.h"
 #include "sc4/CellKey.h"
 #include "sc4/WinMiniMap.h"
 
@@ -700,7 +700,8 @@ bool cSC4WinMiniMap::DoMessage(cIGZMessage2* message) {   // 0x1005c5260
         case kMiniMapMsgOccupantRemoved: {
             cIGZUnknown* object = static_cast<cIGZUnknown*>(standard->GetVoid1());
             const std::uint32_t occupantType = static_cast<std::uint32_t>(standard->GetData3());
-            if (object && occupantType == kMiniMapNetworkOccupantType) {
+            if (object && occupantType == kMiniMapNetworkOccupantType) {   // the message keeps it alive, and its cell does not change
+                platform::AssertCityOwner("the mini map's occupant cell");
                 IMiniMapHost* host = MiniMapHost();
                 int cellX = 0, cellZ = 0;
                 if (host && host->NetworkOccupantCell(object, cellX, cellZ) &&

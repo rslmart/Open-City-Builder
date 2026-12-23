@@ -31,6 +31,7 @@
 #include "gz/cIGZOStream.h"
 #include "gz/cIGZSerializable.h"
 #include "gz/cIGZString.h"
+#include "platform/CityLock.h"
 #include "rz/cRZString.h"
 #include "rz/cRZUnknown.h"
 #include "sc4/AdviceSubject.h"
@@ -109,8 +110,8 @@ public:
 
     // cIGZUnknown (all three views share the one refcount)
     bool QueryInterface(std::uint32_t iid, void** out) override;          // @ 0x10043e140 (thunks 0x10043e174, 0x10043e182)
-    std::uint32_t AddRef() override { return cRZUnknown::AddRef(); }      // @ 0x10043e190 (thunks 0x10043e19e, 0x10043e1a8)
-    std::uint32_t Release() override { return cRZUnknown::Release(); }    // @ 0x10043e1b6 (thunks 0x10043e1c4, 0x10043e1ce)
+    std::uint32_t AddRef() override { platform::AssertCityOwner("an advice's count"); return cRZUnknown::AddRef(); }      // @ 0x10043e190 (thunks 0x10043e19e, 0x10043e1a8)
+    std::uint32_t Release() override { platform::AssertCityOwner("an advice's count"); return cRZUnknown::Release(); }    // @ 0x10043e1b6 (thunks 0x10043e1c4, 0x10043e1ce)
 
     // cISC4Advice
     bool Init(int adviceId) override;                                     // @ 0x10043d1dc

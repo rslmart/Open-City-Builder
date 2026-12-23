@@ -3,6 +3,7 @@
 #include "sc4/CellKey.h"
 #include "sc4/ViewInputControlQuery.h"
 #include "sc4/NamSettings.h"
+#include "platform/CityLock.h"
 #include "platform/Unwired.h"
 
 #include <algorithm>
@@ -408,6 +409,7 @@ void cSC4ViewInputControlQuery::CoverageRingCallback(void*) {
 
 // @ 0x1002c2a0e
 bool cSC4ViewInputControlQuery::DoMessage(cIGZMessage2* message) {
+    platform::AssertCityOwner("the query tool");   // port: the occupant under the cursor is counted; its texts are made here, in a turn
     IQueryHost* host = QueryHost();
     if (!message || !host) return false;
     // The original compares the message type as a SIGNED 32-bit int (0xa6b79602 is negative).
