@@ -1,5 +1,7 @@
 #include "sc4/Demolition.h"
 
+#include "platform/SimClock.h"
+
 #include <cstdio>
 #include <cstdlib>
 
@@ -97,7 +99,7 @@ std::vector<IDemolishable*> cSC4Demolition::GetDemolishableRectOccupants(const D
 
 // Network pieces (type 0xc772bf98) are collected, told to the neighbour simulator and handed to the network
 // manager in one batch; poles (0x2890d4de) only get the demolished message and are removed from the manager.
-void cSC4Demolition::UpdateNetworks(const std::set<IDemolishable*>& occupants) {
+void cSC4Demolition::UpdateNetworks(const std::vector<IDemolishable*>& occupants) {
     std::vector<IDemolishable*> networks;
     for (IDemolishable* occupant : occupants) {
         if (!occupant->HasRemovalFlag(1)) continue;
@@ -169,7 +171,16 @@ bool cSC4Demolition::DemolishRegion(bool commit, const DemolitionRegion& region,
     std::list<IDemolishableLot*> lotList;
     int newOccupants = 0;
     bool success = true;
-    auto addOccupant = [&](IDemolishable* o) { if (occupantSet.insert(o).second) ++newOccupants; };
+    // The set is walked by address, as in the original, and each demolition effect draws its delays and particles from one shared
+    // generator: where memory landed decides which building gets which dust. A fixed-step run walks the occupants as they were found.
+    std::vector<IDemolishable*> found;
+    auto insert = [&](IDemolishable* o) {
+        const bool isNew = occupantSet.insert(o).second;
+        if (isNew && platform::FixedStep()) found.push_back(o);
+        return isNew;
+    };
+    auto inOrder = [&] { return platform::FixedStep() ? found : std::vector<IDemolishable*>(occupantSet.begin(), occupantSet.end()); };
+    auto addOccupant = [&](IDemolishable* o) { if (insert(o)) ++newOccupants; };
 
     const DemolitionCellRect& b = region.bounds;
     for (int x = b.x0; x <= b.x1; ++x) {
@@ -226,7 +237,7 @@ bool cSC4Demolition::DemolishRegion(bool commit, const DemolitionRegion& region,
 
     std::int64_t total = 0;
     std::vector<IDemolishable*> released;
-    for (IDemolishable* o : occupantSet) {
+    for (IDemolishable* o : inOrder()) {
         std::int64_t price = 0;
         if (!DemolishOccupant(commit && !effects, o, flags, &price, true, &released)) continue;
         if (effects) {
@@ -272,11 +283,11 @@ bool cSC4Demolition::DemolishRegion(bool commit, const DemolitionRegion& region,
     while (!released.empty()) {
         IDemolishable* o = released.back();
         released.pop_back();
-        occupantSet.insert(o);
+        insert(o);
         if (demolished) demolished->insert(o);
     }
     if (commit) {
-        UpdateNetworks(occupantSet);
+        UpdateNetworks(inOrder());
         host_->NetworkBatch(false);
     }
     if (cost) *cost = total;

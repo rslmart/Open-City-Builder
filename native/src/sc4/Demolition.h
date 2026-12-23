@@ -215,7 +215,7 @@ public:
                           std::vector<IDemolishable*>* released);
     bool DemolishLots(bool commit, const std::list<IDemolishableLot*>& lots, int privilege, std::uint32_t flags, bool keepZones,
                       IDemolishFilter* filter, std::int64_t* cost, std::set<IDemolishable*>* demolished);
-    void UpdateNetworks(const std::set<IDemolishable*>& occupants);
+    void UpdateNetworks(const std::vector<IDemolishable*>& occupants);
     std::vector<IDemolishable*> GetDemolishableLotOccupants(IDemolishableLot* lot);
     std::vector<IDemolishable*> GetDemolishableRectOccupants(const DemolitionCellRect& rect);
     void PostMessage(std::uint32_t message, IDemolishable* occupant, bool sendNow);
