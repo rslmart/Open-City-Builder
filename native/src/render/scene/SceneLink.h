@@ -9,7 +9,7 @@
 // sends a reset and then everything there is (the baseline); changes after it follow in the same stream. An epoch (a city) begins
 // the same way. The stream is in order, so a packet needs only the count of changes that belong before it (its mark).
 //
-// Nothing here may include a city header (scripts/lint_scene.sh).
+// Nothing here may include a city header (scripts/tests/render_sceneincludes_test.cpp).
 #pragma once
 
 #include <atomic>

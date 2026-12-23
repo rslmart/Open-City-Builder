@@ -128,7 +128,7 @@ void TestUploadOrder() {
 
 // The thread check (OCB_THREADCHECK, as the tests build): with a simulation thread running and the city lock released, a
 // main-thread call that changes the table aborts. Run in a forked child, its stderr read back through a pipe.
-void TestUnlockedMutationAborts() {
+void TestUnlockedMutationAborts(bool freePartWithLock) {
     int fds[2];
     CHECK(pipe(fds) == 0);
     const pid_t child = fork();
@@ -141,6 +141,10 @@ void TestUnlockedMutationAborts() {
         UploadTick idle;
         idle.done = true;   // CanTick false: the worker only sleeps
         platform::CityStartWorker(platform::SimThreadMode::Normal, &idle);
+        if (freePartWithLock) {
+            platform::CityFreePart part(false);   // lockstep: the lock is held, but the work must not need it
+            queue.NewTexture();
+        }
         platform::CityReleaseWindow window;
         queue.NewTexture();   // cGLGDriver::GenTextures' call, without the lock
         _exit(0);
@@ -153,12 +157,14 @@ void TestUnlockedMutationAborts() {
     int status = 0;
     CHECK(waitpid(child, &status, 0) == child);
     CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT);
-    CHECK(err.find("thread check: cTextureQueue::NewTexture reached without the city lock") != std::string::npos);
+    CHECK(err.find(freePartWithLock ? "thread check: cTextureQueue::NewTexture reached while a picture is prepared"
+                                    : "thread check: cTextureQueue::NewTexture reached without the city lock") != std::string::npos);
     std::printf("unlocked mutation: %s", err.c_str());
 }
 
 int main() {
-    TestUnlockedMutationAborts();
+    TestUnlockedMutationAborts(false);
+    TestUnlockedMutationAborts(true);
     TestUploadOrder();
     Recorder rec;
     cTextureTable t(&rec);

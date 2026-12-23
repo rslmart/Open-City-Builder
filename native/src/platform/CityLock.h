@@ -99,6 +99,9 @@ inline bool OwnsCityLock() {
 }
 inline void SetCityReacquireHook(void (*hook)()) { CityLockData().reacquireHook = hook; }
 
+// This thread prepares a picture from copies (CityFreePart): it must not reach the city, whoever holds the lock.
+inline thread_local bool tPreparingPicture = false;
+
 #if defined(OCB_THREADCHECK)
 inline void ThreadCheckFail(const char* what) {
     std::fprintf(stderr, "thread check: %s\n", what);
@@ -106,8 +109,9 @@ inline void ThreadCheckFail(const char* what) {
 }
 // An entry point of live city state (the agents' messages, the occupant and network managers): the caller owns the city lock.
 inline void AssertCityOwner(const char* what) {
-    if (OwnsCityLock()) return;
-    std::fprintf(stderr, "thread check: %s reached without the city lock\n", what);
+    if (tPreparingPicture) std::fprintf(stderr, "thread check: %s reached while a picture is prepared\n", what);
+    else if (OwnsCityLock()) return;
+    else std::fprintf(stderr, "thread check: %s reached without the city lock\n", what);
     std::abort();
 }
 // A lifecycle site (city load and close, simulator Init and Shutdown): the lock is owned and the worker is parked.
@@ -301,8 +305,11 @@ private:
 // and in lockstep the same work runs with the lock held.
 class CityFreePart {
 public:
-    explicit CityFreePart(bool mayOpen) : window_(mayOpen ? 1 : -1) {}
+    explicit CityFreePart(bool mayOpen) : window_(mayOpen ? 1 : -1) { tPreparingPicture = true; }
+    ~CityFreePart() { tPreparingPicture = false; }   // before the window closes and runs the reacquire hook
     bool Open() const { return window_.Open(); }
+    CityFreePart(const CityFreePart&) = delete;
+    CityFreePart& operator=(const CityFreePart&) = delete;
 
 private:
     CityReleaseWindow window_;
