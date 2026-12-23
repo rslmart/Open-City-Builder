@@ -1211,6 +1211,11 @@ void SC4DrawContext::RecordIndexed(int primitive, int count, const std::uint16_t
 
 SC4DrawContext::TapeMesh SC4DrawContext::KeepMesh(const SC4Mesh& mesh) {
     TapeMesh kept;
+    if (tape_->summing) {
+        const std::uint32_t shape[4] = {mesh.vertices ? static_cast<std::uint32_t>(mesh.vertices->format) : 0u, mesh.vertices ? static_cast<std::uint32_t>(mesh.vertices->count) : 0u,
+                                        mesh.draws && mesh.draws->begin ? 1u : 0u, mesh.indexGroup ? 1u : 0u};
+        tape_->Note(shape, sizeof shape);
+    }
     if (!mesh.vertices || mesh.vertices->count == 0) return kept;   // nothing to draw
     kept.group = *mesh.vertices;
     const auto stride = static_cast<std::size_t>(driver_->VertexFormatStride(kept.group.format));

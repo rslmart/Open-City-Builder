@@ -806,9 +806,7 @@ private:
     std::unique_ptr<cStaticScene> statics_;       // port: with movers_
     void ForgetMover(std::uint32_t mover);        // the model at that place leaves the scene
     void ForgetThing(std::uint32_t thing);        // the element with that number leaves the grid
-    void RedrawAll(ViewUpdateReason reason);      // DoFullViewUpdate asked for by the city: in the next Draw while statics_ is there
     void SyncStatics();                           // the drawing's copy of the static view is brought up to date
-    void TakeRedraws(bool boxes);                 // what the city reported since goes into the dirty rectangles (boxes: those too)
     void DrawStaticThings(int x0, int z0, int x1, int z1, const float* projection);
     bool DrawStaticThing(std::uint32_t thing);    // true: again in the next pass
     void CollectStaticView(int x0, int z0, int x1, int z1, const float* projection);   // DrawStaticView's list

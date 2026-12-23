@@ -853,7 +853,7 @@ void cSC43DRender::DoFullViewUpdate(ViewUpdateReason reason) {
     ClearDirtyRectangleQueue();
 }
 
-void cSC43DRender::ForceFullRedraw() { RedrawAll(kViewUpdateForceFullRedraw); }   // 0x1007658ae
+void cSC43DRender::ForceFullRedraw() { DoFullViewUpdate(kViewUpdateForceFullRedraw); }   // 0x1007658ae
 
 // i386 0x00504c0c: the camera control's screen offset moved since its last update; Draw blits the backing store by that many
 // pixels (AttemptTranslatedViewUpdate) and redraws only the uncovered strips. The original rounds with the 1.5 * 2^23 trick
@@ -1381,17 +1381,6 @@ void cSC43DRender::QueueDirtyRectangleForBox(int kind, const float* boxMin, cons
                                              s3d::cIS3DModelInstance* model, int extra) {
     // 0x100761a4e: ProjectBoundingBoxToViewportRectangle writes the rectangle's top-left and bottom-right corners into
     // two adjacent pairs, which is exactly a cRZRect.
-    if (statics_) {   // port: in the world until the next Draw
-        scene::Redraw redraw;
-        std::memcpy(redraw.box.min, boxMin, sizeof redraw.box.min);
-        std::memcpy(redraw.box.max, boxMax, sizeof redraw.box.max);
-        redraw.kind = kind;
-        redraw.extra = extra;
-        redraw.frame = drawCounter_;
-        auto* element = kind == 0 && model ? static_cast<SC43DGridElement*>(model->GetCustomData()) : nullptr;
-        if (element) redraw.thing = statics_->Number(*element);
-        return statics_->Redraw(redraw);
-    }
     int rectMin[2] = {0, 0};
     int rectMax[2] = {0, 0};
     viewUtilities_->ProjectBoundingBoxToViewportRectangle(boxMin, boxMax, rectMin, rectMax);
@@ -1421,7 +1410,7 @@ void cSC43DRender::QueueModelChange(SC43DGridElement* element, s3d::cIS3DModelIn
         ProcessModelChangeQueue();
         return;
     }
-    RedrawAll(kViewUpdateDirtyRectOverflow);
+    DoFullViewUpdate(kViewUpdateDirtyRectOverflow);
 }
 
 void cSC43DRender::ClearModelChangeQueue() {
@@ -2094,9 +2083,9 @@ void cSC43DRender::ReevaluateBackingStoreObjectFlags() {
             element->flags = static_cast<std::uint16_t>(flags | 0x8);
             if (!ModelShouldGoIntoBackingStore(element))
                 element->flags = static_cast<std::uint16_t>(flags & ~0x8u);
+            if (statics_ && ((element->flags ^ flags) & 0x8) != 0) quadGrid_->SetQuadrantFlagsForElement(element, 0);   // port: its quadrants' lists changed
         }
     }
-    if (statics_) statics_->AllLists();   // port
     // The original walks the grid's own quadrant vectors; the port walks the axes.
     const int dimension = quadGrid_->Dimension();
     for (int x = 0; x < dimension; ++x)
@@ -2721,33 +2710,8 @@ void cSC43DRender::ForgetThing(std::uint32_t thing) {
     if (statics_) statics_->Gone(thing);
 }
 
-void cSC43DRender::RedrawAll(ViewUpdateReason reason) {
-    if (statics_) statics_->RedrawEverything();
-    else DoFullViewUpdate(reason);
-}
-
 void cSC43DRender::SyncStatics() {
     if (quadGrid_ && statics_->Extract(*quadGrid_)) statics_->drawing.Acquire();
-}
-
-// In Draw only: everything before the view's own movement is seen to (it would keep the stored picture), the boxes after it (they are
-// projected with the camera as it is now, and the waiting rectangles move along).
-void cSC43DRender::TakeRedraws(bool boxes) {
-    SyncStatics();
-    scene::StaticDrawing& drawing = statics_->drawing;
-    if (std::exchange(drawing.redrawEverything, false)) {
-        drawing.redraws.clear();
-        DoFullViewUpdate(kViewUpdateForceFullRedraw);
-    }
-    if (!boxes) return;
-    for (const scene::Redraw& redraw : drawing.redraws) {
-        cRZRect rect{0, 0, 0, 0};
-        viewUtilities_->ProjectBoundingBoxToViewportRectangle(redraw.box.min, redraw.box.max, &rect.left, &rect.right);
-        const int now = std::exchange(drawCounter_, redraw.frame);   // the rectangles' age counts from the report
-        AddDirtyRectangle(redraw.kind, rect, redraw.thing != 0 ? statics_->Model(redraw.thing - 1) : nullptr, redraw.extra);
-        drawCounter_ = now;
-    }
-    drawing.redraws.clear();
 }
 
 // DrawStaticView from the drawing's own lists and boxes, still with the city lock held.
@@ -3421,7 +3385,6 @@ void cSC43DRender::Draw() {
     // 0x1007659f6: one frame. A pending translated update is tried first; the static view is restored from (or saved
     // into) the backing store, the dynamic view and the two view-object lists follow, then the UI camera is restored.
     IRender3DSettings& settings = RendererSettings();
-    if (statics_ && !inDraw_) TakeRedraws(false);   // port
     // Port (built-in mod "moderncamera"): once the mod has tilted the view (never while it is off), a camera pitch other than
     // the grid's is taken up here, before the frame's translated update and its queries of the grid. So is the mod turned off
     // over a grid still in a tilted one's order, whatever its pitch: the rebuild restores the classic order (ReplaceQuadGrid).
@@ -3449,7 +3412,6 @@ void cSC43DRender::Draw() {
         viewOffsetX_ = 0;
         viewOffsetY_ = 0;
         if (translated) {
-            if (statics_) TakeRedraws(true);   // port
             ApplyViewEffects();
             return;
         }
@@ -3463,7 +3425,6 @@ void cSC43DRender::Draw() {
     ++drawCounter_;   // Windows 0x007cb5b6
     // 0x100765a93: the model changes queued since the last frame are applied before the static view pass.
     if (!modelChanges_.empty()) ProcessModelChangeQueue();
-    if (statics_) TakeRedraws(true);   // port
     drawContext_->SetDefaultRenderStateUnilaterally();
     drawContext_->SetLighting(false);
     bool restored = false;

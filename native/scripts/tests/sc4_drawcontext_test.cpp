@@ -1201,6 +1201,7 @@ int main() {
                 cS3DTransform transform;
                 MaterialFixture material;
                 s3d::SC4DrawAttributes attributes;
+                MeshFixture mesh;
             };
             const auto sum = [](auto&& change) {
                 Arguments v;
@@ -1216,6 +1217,11 @@ int main() {
                 dc.SetTransparency(v.alpha);
                 dc.SetModelTransform(v.transform);
                 dc.SetRenderState(v.material.material, &v.attributes);
+                char vertices[9 * 4] = {};
+                driver.stride = 4;
+                v.mesh.vertices.count = 9;
+                v.mesh.vertices.data = vertices;
+                dc.RenderMesh(v.mesh.mesh);
                 return tape.sum;
             };
             const std::uint64_t none = sum([](Arguments&) {});
@@ -1227,6 +1233,7 @@ int main() {
             CHECK(none != sum([](Arguments& v) { v.material.material.b9 ^= 1; }));
             CHECK(none != sum([](Arguments& v) { v.material.material.layers[0].scale = 3.0f; }));
             CHECK(none != sum([](Arguments& v) { v.attributes.shade[3] = 0.5f; }));
+            CHECK(none != sum([](Arguments& v) { ++v.mesh.vertices.format; }));   // the same bytes, read in another way
         }
 
         // a sprite from its record: the calls of s3d::cS3DModelInstanceAnimatedSprite::Draw

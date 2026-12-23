@@ -36,12 +36,13 @@ struct City {
         e.boundsMinX = static_cast<float>(x); e.boundsMinZ = static_cast<float>(z);
         e.boundsMaxX = static_cast<float>(x + wide); e.boundsMaxZ = static_cast<float>(z + wide);
     }
-    void Add(int x, int z, int wide) {
+    SC43DGridElement* Add(int x, int z, int wide) {
         auto* e = new SC43DGridElement;
         e->flags = 0x8;
         Place(*e, x, z, wide);
         grid->AddElement(e, 0);
         elements.push_back(e);
+        return e;
     }
     void Remove(std::size_t i) {
         scene.Gone(std::exchange(elements[i]->thing, 0u));
@@ -52,8 +53,11 @@ struct City {
     void Step() {
         const auto n = static_cast<std::uint32_t>(side);
         const std::uint32_t kind = Random(10);
-        if (elements.size() < 200 || kind < 3) return Add(static_cast<int>(Random(n - 2)), static_cast<int>(Random(n - 2)), static_cast<int>(Random(3)));
-        const std::size_t i = Random(static_cast<std::uint32_t>(elements.size()));
+        if (elements.size() < 200 || kind < 3) {
+            Add(static_cast<int>(Random(n - 2)), static_cast<int>(Random(n - 2)), static_cast<int>(Random(3)));
+            return;
+        }
+        const std::size_t i = 1 + Random(static_cast<std::uint32_t>(elements.size()) - 1);   // the first one stays
         SC43DGridElement& e = *elements[i];
         if (kind < 6) return Remove(i);
         if (kind < 8) {   // in the static view or not
@@ -98,7 +102,7 @@ void Threads() {
     std::map<int, std::vector<cS3DBoundingBox>> expected;   // by picture
     std::atomic<bool> stop{false}, still{false}, stands{false};
     int compared = 0;
-    std::uint64_t reported = 0, redraws = 0;
+    SC43DGridElement* const clock = city.Add(3, 3, 0);   // its height is the picture's number
     std::thread reader([&] {
         while (!stop) {
             stands = still.load();
@@ -107,9 +111,8 @@ void Threads() {
                 continue;
             }
             const std::vector<cS3DBoundingBox> now = Read(scene.drawing);
-            const int picture = scene.drawing.redraws.back().frame;   // each picture reports one
-            redraws += scene.drawing.redraws.size();
-            scene.drawing.redraws.clear();
+            int picture = -1;
+            for (const cS3DBoundingBox& box : now) picture = std::max(picture, static_cast<int>(box.max[1]));
             const std::lock_guard<std::mutex> hold(lock);
             CHECK(Same(now, expected[picture]));
             expected.erase(expected.begin(), expected.upper_bound(picture));
@@ -129,18 +132,13 @@ void Threads() {
         if (picture == 7000) stand(false);
         if (picture == 8000) {               // another city's scene, over things that are still there
             stand(true);
-            redraws += scene.drawing.redraws.size();
-            while (scene.drawing.Acquire()) redraws += std::exchange(scene.drawing.redraws, {}).size();
             CHECK(scene.Count() > 100);
-            reported = redraws;              // those that never went out are gone with the epoch
             scene.BeginEpoch();
             CHECK(scene.Count() == 0 && Read(scene.drawing).empty());
             stand(false);
         }
-        scene::Redraw redraw;
-        redraw.frame = picture;
-        scene.Redraw(redraw);
-        ++reported;
+        clock->boundsMaxY = static_cast<float>(picture);
+        scene.Moved(*clock);
         const std::vector<cS3DBoundingBox> now = city.Walk();
         {
             const std::lock_guard<std::mutex> hold(lock);
@@ -154,7 +152,6 @@ void Threads() {
     stop = true;
     reader.join();
     CHECK(compared > 50 && held > 100 && most < (9u << 20));
-    CHECK(redraws == reported);   // none lost, none twice
     std::printf("staticscene: %d packets compared, %d held back, at most %zu bytes waited\n", compared, held, most);
     owned.reset();   // before the elements
 }

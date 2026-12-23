@@ -1,5 +1,5 @@
 // The city's side of the static view (built-in mod "simthread", port; the drawing's side is render/scene/StaticDrawing.h): which
-// things of the renderer's grid are in the static view, where, and what has to be redrawn. Made with the dynamic view's scene
+// things of the renderer's grid are in the static view, and where. Made with the dynamic view's scene
 // (cSC43DRender::EnableMovers); every call is made with the city lock held.
 //
 // The reports (a model inserted, removed, moved, changed) only mark what they touch: a quadrant whose list or whose things' static
@@ -26,9 +26,7 @@ public:
     // Another city, or the end of this one: no element keeps a number, nothing sent before is drawn again.
     void BeginEpoch() {
         static std::uint32_t epochs = 0;   // over all renderers
-        const bool pending = everything_ || !redraws_.empty();
         Drop();
-        everything_ = pending;
         drawing.link.BeginEpoch(++epochs);
     }
     // The element's number (SC43DGridElement::thing), plus one; a static one gets it when it is first met.
@@ -63,24 +61,16 @@ public:
         left_.push_back(thing - 1);
     }
     s3d::cIS3DModelInstance* Model(std::uint32_t thing) const { return elements_[thing] ? elements_[thing]->model : nullptr; }
-    void AllLists() {   // every element's static flag may have changed; also before its grid goes
+    void AllLists() {   // before its grid goes: the next one's are all sent
         if (grid_) grid_->changes = nullptr;
         grid_ = nullptr;
-    }
-
-    void Redraw(const scene::Redraw& redraw) {
-        if (!everything_) redraws_.push_back(redraw);
-    }
-    void RedrawEverything() {
-        everything_ = true;
-        redraws_.clear();
     }
 
     // Sends what is marked and publishes it. False: nothing new, or the drawing has too much to read still.
     bool Extract(SC4QuadGrid& grid) {
         platform::AssertCityOwner("cStaticScene::Extract");
         const bool all = grid_ == nullptr;
-        if (!all && marked_.empty() && markedPages_.empty() && redraws_.empty() && !everything_) return false;
+        if (!all && marked_.empty() && markedPages_.empty()) return false;
         FreeReturned();
         if (drawing.link.WaitingBytes() > kWaitingLimit) return false;
         const auto dimension = static_cast<std::uint32_t>(grid.Dimension());
@@ -99,14 +89,6 @@ public:
         markedPages_.clear();
         free_.insert(free_.end(), left_.begin(), left_.end());   // not before: no list that is sent names one of them
         left_.clear();
-        if (everything_ || !redraws_.empty()) {
-            auto* copy = new scene::StaticRedraws;
-            copy->everything = std::exchange(everything_, false);
-            copy->boxes = std::exchange(redraws_, {});
-            const std::size_t bytes = sizeof *copy + copy->boxes.size() * sizeof(scene::Redraw);
-            if (redrawHandle_) drawing.link.Change(redrawHandle_, copy, bytes);
-            else redrawHandle_ = drawing.link.Insert(copy, bytes);
-        }
         drawing.link.PacketBody().dimension = dimension;
         drawing.link.Publish();
         return true;
@@ -140,9 +122,6 @@ private:
         markedPages_.clear();
         marked_.clear();
         quadrants_.clear();
-        redraws_.clear();
-        everything_ = false;
-        redrawHandle_ = {};
         order.clear();
         again.clear();
         drawing.Drop();
@@ -191,8 +170,7 @@ private:
     void FreeReturned() {
         drawing.link.FreeReturned([](scene::StaticResource* resource) {
             if (resource->kind == scene::StaticResource::Kind::Page) delete static_cast<scene::StaticPage*>(resource);
-            else if (resource->kind == scene::StaticResource::Kind::Quadrant) delete static_cast<scene::StaticQuadrant*>(resource);
-            else delete static_cast<scene::StaticRedraws*>(resource);
+            else delete static_cast<scene::StaticQuadrant*>(resource);
         });
     }
 
@@ -202,7 +180,4 @@ private:
     std::vector<Page> pages_;
     std::vector<std::uint32_t> markedPages_, marked_, list_;
     std::vector<const scene::StaticQuadrant*> quadrants_;   // as Page::last
-    std::vector<scene::Redraw> redraws_;
-    bool everything_ = false;
-    scene::Handle redrawHandle_;
 };
