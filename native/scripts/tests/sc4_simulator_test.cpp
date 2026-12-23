@@ -300,6 +300,18 @@ int main() {
             frames.OnTick(0);
             CHECK(frames.GetMaxMillisecondsPerTick() == 100);
         }
+        // with the built-in mod "simthread" running too, the simulation thread wins: the original's budgets, and its frame cap paces
+        host.smooth = true;
+        platform::CityLockData().mode = platform::SimThreadMode::Normal;
+        cSC4Simulator threaded;
+        threaded.SetClockForTest([] { return g_now; });
+        for (const int speed : {2, 1, 0}) {
+            CHECK(threaded.SetSimSpeed(speed));
+            threaded.OnTick(0);
+            threaded.OnTick(0);
+            CHECK(threaded.GetMaxMillisecondsPerTick() == original[speed]);
+        }
+        platform::CityLockData().mode = platform::SimThreadMode::Off;
         host.smooth = false;
     }
     {   // rule H (built-in mod "simthread"): with the main thread waiting for the city lock, a tick ends at its next budget check.

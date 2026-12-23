@@ -10,6 +10,7 @@
 #include "app/NativeRenderProperties.h"
 #include "app/NativeShadowOverlay.h"
 #include "app/NativeTerrainView.h"
+#include "platform/CityLock.h"
 #include "fake_gdriver.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/CellTextureModel.h"
@@ -98,9 +99,23 @@ struct LightHost final : ILightingHost {
     bool OccupantHasNetworkFlag(cISC4Occupant*, std::uint32_t) override { return false; }
 };
 
+// The simulation thread's tick (built-in mod "simthread"): it removes one shadow, as a demolished building does.
+struct RemoveTick final : platform::CityWorkerHooks {
+    std::uint32_t id = 0;
+    bool done = false;
+    bool CanTick() override { return !done; }
+    double MsUntilTick() override { return 0.0; }
+    std::uint32_t Tick(std::uint32_t) override {
+        native::RemoveShadowOverlay(id);
+        done = true;
+        return 1;
+    }
+};
+
 }  // namespace
 
 int main() {
+    platform::MarkMainThread();
     setenv("SC4_SHADOWCHECK", "1", 1);
     LightHost host;
     SL::spRenderProperties = &host.properties;
@@ -219,6 +234,20 @@ int main() {
         CHECK(rebuilds("view"));
         ++frame;
         CHECK(rebuilds("texture"));
+    }
+
+    // Together with the simulation thread: a shadow its tick removed while the main thread presented is gone from the next picture.
+    if (object) {
+        RemoveTick tick;
+        tick.id = native::TheShadowOverlay()->AddShadow(reinterpret_cast<std::uint64_t>(&binding), 4, points, uvs, box, transform);
+        CHECK(rebuilds("shadows"));
+        platform::CityStartWorker(platform::SimThreadMode::Normal, &tick);
+        {
+            platform::CityReleaseWindow window;
+            window.WaitForDay(5000);
+        }
+        CHECK(tick.done && rebuilds("shadows"));
+        platform::CityShutdownRelease();
     }
 
     native::DetachShadowOverlay();
