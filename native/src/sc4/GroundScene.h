@@ -18,6 +18,7 @@
 
 #include "platform/CityLock.h"
 #include "render/scene/GroundDrawing.h"
+#include "rz/cRZAutoRefCount.h"
 #include "sc4/LightingManager.h"
 #include "sc4/OverlayManager.h"
 #include "sc4/TerrainFeed.h"
@@ -30,7 +31,8 @@ static_assert(scene::kEnabled == kOverlayFlagEnabled && scene::kTransformed == k
 
 class cGroundScene {
 public:
-    // managers: by scene::GroundLayer; any may be null. They and the terrain outlive the scene.
+    // managers: by scene::GroundLayer; any may be null. They outlive the scene; the terrain it keeps, as the city and the model maker may
+    // let it go first.
     cGroundScene(cSTETerrain& terrain, cSTEOverlayManager* const (&managers)[scene::kGroundLayers]) : drawing(ByteLimit(terrain)), terrain_(terrain) {
         feed.Resize(static_cast<int>(terrain.CellCountX()) + 1, static_cast<int>(terrain.CellCountZ()) + 1);
         terrain_.SetFeed(&feed);
@@ -435,6 +437,7 @@ private:
     }
 
     cSTETerrain& terrain_;
+    const cRZAutoRefCount<cSTETerrain> kept_{&terrain_};
     Layer layers_[scene::kGroundLayers];
     std::vector<SentTile> heights_, crests_, crestLevels_, normals_[3], splits_, water_;
     std::vector<SentOf<std::uint16_t>> flags_;
