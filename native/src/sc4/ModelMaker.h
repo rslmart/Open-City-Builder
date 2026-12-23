@@ -536,6 +536,7 @@ private:
     SC4RectT<int> cityRect_;                        // +0x48
     std::uint32_t stream58_ = 0;                    // +0x58
     bool deferViewUpdate_ = false;                  // +0x5c
+    bool shadowsStale_ = false;                     // port: the render properties changed since the last tick
     std::uint8_t pad5d_[3] = {};                    // +0x5d..+0x5f
     int pendingZoom_ = 0;                           // +0x60
     int pendingRotation_ = 0;                       // +0x64

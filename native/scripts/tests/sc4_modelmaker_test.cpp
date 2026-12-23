@@ -16,6 +16,7 @@
 #include "rz/cRZVersion.h"
 #include "sc4/Lot.h"
 #include "sc4/ModelMaker.h"
+#include "sc4/NetworkOccupant.h"
 #include "sc4/SCPropertyHelp.h"
 #include "sc4/SCProperty.h"
 #include "s3d/MaterialManager.h"
@@ -1574,6 +1575,25 @@ int main() {
         host.lighting[2] = 1.0f;
         maker->DoLightingChanged();
         CHECK(host.dynamicTint == 0xffc000ffu);
+        // new render properties: the pre-built pieces' shadows are made anew once, after every target has had the message
+        {
+            struct Piece final : sc4::cSC4NetworkOccupant {
+                int refreshed = 0;
+                void RefreshShadow() override { ++refreshed; }
+            };
+            auto* piece = new Piece();
+            piece->AddRef();
+            manager.occupants.push_back(piece);
+            message.type = sc4::kMessageRenderDetailLevelChanged;
+            maker->DoMessage(&message);
+            CHECK(piece->refreshed == 0);
+            message.type = sc4::kMessageBackgroundLoaderCommunication;
+            maker->DoMessage(&message);
+            maker->DoMessage(&message);
+            CHECK(piece->refreshed == 1);
+            manager.occupants.pop_back();
+            piece->Release();
+        }
         // the unload path keeps the models while more than 32 MB is free (0x100310c73) and unloads below that
         platform.memoryMB = 0x400;   // 512 MB available
         const int cancelsBefore = loader->cancelCalls;
