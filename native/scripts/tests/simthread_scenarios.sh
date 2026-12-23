@@ -34,6 +34,10 @@ run() {
       SC4_NORANDOMFIRE=1 SC4_PERFLOG="$o/run.perf" "$@" $WRAP "$GAME" -intro:off --script "$o/script.txt" > "$o/run.log" 2> "$o/run.err" )
   echo $? > "$o/rc"
   [ -f "$city" ] && cp "$city" "$o/city.sc4"
+  case $body in *savecity*)   # a save that failed or went to another file name leaves the input here, equal in every run
+    grep -q '^savecity: saved' "$o/run.log" || fail "$name" "savecity did not say saved"
+    cmp -s "$save" "$o/city.sc4" && fail "$name" "the save is the untouched input (does the city have a name?)" ;;
+  esac
   rm -rf "$d"
 }
 rc() { cat "$OUT/$1/rc"; }
