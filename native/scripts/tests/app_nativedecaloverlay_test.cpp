@@ -269,6 +269,7 @@ void PrepareGround(sc4::cGroundScene& ground) {
 void TestPrepared() {
     using namespace sc4;
     cSTETerrain terrain;
+    terrain.AddRef();
     CHECK(terrain.Init(64, 64));
     const float sea = terrain.GetSeaLevel();
     for (int z = 0; z <= 64; ++z)
@@ -403,6 +404,7 @@ void TestPrepared() {
 void TestStreamSize() {
     using namespace sc4;
     cSTETerrain terrain;
+    terrain.AddRef();
     CHECK(terrain.Init(512, 512));
     struct Texture final : IOverlayTexture {
         void AddRef() override {}

@@ -683,7 +683,7 @@ public:
         std::uint32_t lit = 0;                    // models whose light the drawing worked out, the manager not asked
         std::uint32_t differences = 0;            // SC4_SCENECHECK's, over all pictures
         double extractMs = 0, drawMs = 0;
-        std::size_t tapeBytes = 0, count = 0;     // count: all moving models
+        std::size_t tapeBytes = 0, count = 0, statics = 0;   // count: all moving models; statics: all things of the static view
         std::uint64_t resets = 0, skipped = 0;    // of the link to the drawing, so far
         std::uint64_t again = 0;                  // pictures drawn again (DrawKept), so far
         bool open = false;                        // drawn with the city lock released

@@ -217,6 +217,7 @@ int main() {
     City city{host};
     Random random{5};
     cSTETerrain terrain;
+    terrain.AddRef();
     gTerrain = &terrain;
     TerrainTuning tuning;
     tuning.seaLevel = 50.0f;
@@ -323,6 +324,13 @@ int main() {
         CHECK(view.DifferencesFromTerrain(what, x, z) == 0);
         if (*what) std::printf("live: %s at %d, %d\n", what, x, z);
     }
+    // the terrain's last holder lets it go before the scene does, as at every quit from a city (seen by the address check)
+    auto* gone = new cSTETerrain();
+    gone->AddRef();
+    CHECK(gone->Init(4, 4));
+    auto* last = new cGroundScene(*gone, none);
+    gone->Release();
+    delete last;
     platform::CityShutdownRelease();
     CHECK(free > 0 && followed > 0 && hooks.ticks > 100 && late > 0 && prepared > 0);
     std::printf("terrain scene: %d ticks, %u draws as prepared, %u with later changes\n", hooks.ticks, prepared, late);

@@ -202,6 +202,7 @@ int main() {
     // The mod on, in another city of the same session. A dropped input rebuilds once, for its own reason, and the next picture keeps
     // the arrays; an input the arrays miss shows as a difference.
     cSTETerrain second;
+    second.AddRef();
     TerrainTuning tuning;
     tuning.seaLevel = -10.0f;
     tuning.minSeaLevel = -100.0f;

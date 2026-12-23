@@ -857,6 +857,7 @@ void TestDrawingLight() {
     const auto random = [&](std::uint32_t n) { seed = seed * 1664525u + 1013904223u; return (seed >> 8) % n; };
     const auto real = [&](float low, float high) { return low + (high - low) * static_cast<float>(random(1u << 20)) / 1048576.0f; };
     cSTETerrain terrain;
+    terrain.AddRef();
     CHECK(terrain.Init(kCells, kCells));
     const TerrainRect all{0, 0, kCells, kCells};
     const auto raise = [&](int hills) {

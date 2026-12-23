@@ -3281,6 +3281,7 @@ void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3D
     if (!platform::OnMainThread()) return;
     movingStats.tapeBytes = tapeBytes;
     movingStats.count = movers_->Count();
+    movingStats.statics = statics_->Count();
     movingStats.resets = movers_->drawing.link.Resets();
     movingStats.skipped = movers_->drawing.link.Skipped();
 }
@@ -3783,10 +3784,8 @@ void cSC43DRender::Draw() {
     viewPixelOffsetX_ = 0;
     viewPixelOffsetY_ = 0;
     if (viewOffsetX_ != 0 || viewOffsetY_ != 0) {
-        const bool translated = AttemptTranslatedViewUpdate(viewOffsetX_, viewOffsetY_);
-        viewOffsetX_ = 0;
-        viewOffsetY_ = 0;
-        if (translated) {
+        // Port: settled first. The update may let the city go, and a step asks for it from then on (PictureCauses).
+        if (AttemptTranslatedViewUpdate(std::exchange(viewOffsetX_, 0), std::exchange(viewOffsetY_, 0))) {
             ApplyViewEffects();
             return;
         }
