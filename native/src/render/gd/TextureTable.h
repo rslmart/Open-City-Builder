@@ -72,7 +72,8 @@ private:
 // handle at once but queues its create, load and delete, each load with its own copy of the pixels; the main thread runs the
 // queue each time it takes the city lock back, so the backend sees the operations in the order the lock changed hands. The
 // main thread's own calls run at once. A queued delete keeps its handle allocated until it runs, so the handle is not handed
-// out again while work for it is still queued. One mutex guards the handles and the queue. What a caller of a queued call
+// out again while work for it is still queued. One mutex guards the handles and the queue (not taken while no simulation
+// thread exists). What a caller of a queued call
 // can see: its failure is known only when the queue runs, and HasTexture stays false until then.
 class cTextureQueue {
 public:
@@ -95,6 +96,7 @@ private:
         bool compressed = false;
         std::vector<std::uint8_t> pixels;
     };
+    std::unique_lock<std::mutex> Lock() const;   // the mutex, or nothing without a simulation thread
     cTextureTable& table_;
     mutable std::mutex mutex_;
     std::vector<Command> queue_;

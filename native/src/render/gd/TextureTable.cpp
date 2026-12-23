@@ -194,25 +194,29 @@ void CheckOwner(const char* what) {
 }
 }  // namespace
 
+std::unique_lock<std::mutex> cTextureQueue::Lock() const {
+    return platform::CityWorkerExists() ? std::unique_lock<std::mutex>(mutex_) : std::unique_lock<std::mutex>();
+}
+
 std::uint32_t cTextureQueue::NewTexture() {
     CheckOwner("cTextureQueue::NewTexture");
-    std::lock_guard<std::mutex> lock(mutex_);
+    const auto lock = Lock();
     return table_.NewTexture();
 }
 
 bool cTextureQueue::IsValid(std::uint32_t id) const {
-    std::lock_guard<std::mutex> lock(mutex_);
+    const auto lock = Lock();
     return table_.IsValid(id);
 }
 
 bool cTextureQueue::Empty() const {
-    std::lock_guard<std::mutex> lock(mutex_);
+    const auto lock = Lock();
     return queue_.empty();
 }
 
 void cTextureQueue::FreeTexture(std::uint32_t id, bool queue) {
     CheckOwner("cTextureQueue::FreeTexture");
-    std::lock_guard<std::mutex> lock(mutex_);
+    const auto lock = Lock();
     if (!queue) { table_.FreeTexture(id); return; }
     Command c;
     c.kind = Command::kFree;
@@ -223,7 +227,7 @@ void cTextureQueue::FreeTexture(std::uint32_t id, bool queue) {
 bool cTextureQueue::CreateTexture(std::uint32_t id, std::uint32_t hint, std::uint32_t format, std::uint32_t width, std::uint32_t height,
                                   std::uint32_t mipLevels, bool queue) {
     CheckOwner("cTextureQueue::CreateTexture");
-    std::lock_guard<std::mutex> lock(mutex_);
+    const auto lock = Lock();
     if (!queue) return table_.CreateTexture(id, hint, format, width, height, mipLevels);
     Command c;
     c.kind = Command::kCreate;
@@ -242,7 +246,7 @@ bool cTextureQueue::LoadTextureLevel(std::uint32_t id, std::uint32_t level, std:
                                      const void* pixels, bool queue) {
     CheckOwner("cTextureQueue::LoadTextureLevel");
     if (!queue) {
-        std::lock_guard<std::mutex> lock(mutex_);
+        const auto lock = Lock();
         return table_.LoadTextureLevel(id, level, x, y, width, height, gdFormat, gdType, rowLengthPixels, pixels);
     }
     Command c;
@@ -270,14 +274,14 @@ bool cTextureQueue::LoadTextureLevel(std::uint32_t id, std::uint32_t level, std:
             for (std::uint32_t r = 0; r < height; ++r) std::memcpy(c.pixels.data() + r * packed, p + r * rowBytes, packed);
         }
     }
-    std::lock_guard<std::mutex> lock(mutex_);
+    const auto lock = Lock();
     queue_.push_back(std::move(c));
     return true;
 }
 
 std::uint32_t cTextureQueue::Run() {
     CheckOwner("cTextureQueue::Run");
-    std::lock_guard<std::mutex> lock(mutex_);
+    const auto lock = Lock();
     std::uint32_t failed = 0;
     for (Command& c : queue_) {
         switch (c.kind) {
