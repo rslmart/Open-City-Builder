@@ -2,6 +2,7 @@
 #include <unistd.h>
 #include <string>
 
+#include "platform/CrtRand.h"
 #include "rz/cRZString.h"
 #include "sc4/DBSegment.h"
 #include "sc4/RandomIterator.h"
@@ -115,6 +116,24 @@ int main() {
         int a, b, n = 0;
         while (walk.Next(a, b)) { CHECK(!seen[a][b]); seen[a][b] = true; ++n; }
         CHECK(n == 256 && walk.IsDone());
+        // a 256 city's walk is the original's sequence (FNV-1a over its positions); a 512 and a 1024 city's visit every cell once
+        for (const int side : {256, 512, 1024}) {
+            platform::CrtSrand(1);
+            RandomIterator city;
+            city.SetRect(0, 0, side - 1, side - 1);
+            city.Reset(true);
+            std::vector<bool> visited(static_cast<std::size_t>(side * side));
+            std::uint64_t hash = 1469598103934665603ull;
+            bool once = true;
+            for (n = 0; city.Next(a, b); ++n) {
+                hash = (hash ^ static_cast<std::uint64_t>(a * 4096 + b)) * 1099511628211ull;
+                once = once && a >= 0 && a < side && b >= 0 && b < side && !visited[static_cast<std::size_t>(b * side + a)];
+                visited[static_cast<std::size_t>(b * side + a)] = true;
+            }
+            CHECK(once && n == side * side);
+            if (side == 256) CHECK(hash == 0x9d9458f40d7be983ull);
+            CHECK(platform::CrtRand() == 18467);   // the second draw of seed 1: Reset takes one
+        }
         RandomIterator list;
         list.SetModular(false);
         list.SetRect(2, 3, 9, 12);

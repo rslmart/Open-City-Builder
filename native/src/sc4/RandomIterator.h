@@ -10,9 +10,11 @@
 //
 // Rectangle form (RandomIterator): cells (a, b) with a in [minA, maxA], b in [minB, maxB]; list mode
 // packs a position as (a << 8) | b so each coordinate must fit a byte (port: (a << 16) | b in memory, so
-// a 1024-cell city's walks keep every cell; the save width follows the version, SimStreamOps.cpp). Quirk kept: when the element
-// count exceeds 0x1fd8b the count is clamped to 0x1fd8c, so larger rectangles are only partly
-// visited. Randomness comes from the C library's rand() like the original.
+// a 1024-cell city's walks keep every cell; the save width follows the version, SimStreamOps.cpp). native: the
+// original clamps a modular walk to 0x1fd8c positions, twice what its largest city (256 x 256) needs; here a
+// larger rectangle is walked whole, with a stride of its own (PickStride). A pass saved with the clamped count
+// ends at that count and the next Reset takes the rectangle's. Randomness comes from the C library's rand()
+// like the original.
 #pragma once
 #include <cstdint>
 #include <vector>

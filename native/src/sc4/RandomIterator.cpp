@@ -13,7 +13,7 @@ constexpr std::uint16_t kPrimeNumbers[kPrimeCount] = {
     577,  641,  719,  857,  977,  1063, 1237, 1471, 1663, 1993,  2221,  2539,  2909,  3259,  3733,  4507,  5281,  5861,
     6481, 6947, 7573, 9013, 10103, 12227, 15683, 17431, 19801, 21569, 23633, 26003, 27529, 29683, 32051, 32611};
 
-constexpr int kMaxCount = 0x1fd8c;
+constexpr int kTableMaxCount = 0x1fd8c;   // 4 x the last prime: the largest count the original walks
 
 // First prime index tried for a given element count (the table is indexed in size brackets).
 int BracketStart(int count) {
@@ -26,10 +26,16 @@ int BracketStart(int count) {
     return 60;
 }
 
-// A stride that is >= count/4 and does not divide count (the last prime when none qualifies).
-// `beyondTable` is what the original reads one slot past the 70 primes (its two copies of the table
-// are followed by different bytes: 65024 for RandomIterator, 0 for LinearRandomIterator).
+// A stride that is >= count/4 and does not divide count. `beyondTable` stands for the slot past the 70 primes and is the
+// stride of the counts 128,208..130,444, which no city of up to 256 cells a side has.
+// native: a count over the table's limit (a 512 or 1024 city's cells) takes the largest prime that does not divide it. At most
+// two of these primes can divide an int, so the search ends near the table's end.
 int PickStride(int count, int beyondTable) {
+    if (count > kTableMaxCount) {
+        int last = kPrimeCount - 1;
+        while (count % kPrimeNumbers[last] == 0) --last;
+        return kPrimeNumbers[last];
+    }
     int index = BracketStart(count) - 1;
     int value;
     do {
@@ -61,7 +67,6 @@ void RandomIterator::Reset(bool randomize) {
     state_ = kRunning;
     index_ = 0;
     if (modular_) {
-        if (count_ > 0x1fd8b) count_ = kMaxCount;
         stride_ = PickStride(count_, 65024);
         if (randomize && count_ > 0) current_ = platform::CrtRand() % count_;
         return;
@@ -111,7 +116,6 @@ void LinearRandomIterator::Reset(bool randomize) {
         return;
     }
     if (modular_) {
-        if (count_ > 0x1fd8b) count_ = kMaxCount;
         stride_ = PickStride(count_, 0);
         if (randomize) current_ = platform::CrtRand() % count_;
         return;
