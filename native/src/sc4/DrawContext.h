@@ -58,6 +58,7 @@
 #include "gz/StreamOps.h"
 #include "render/gd/IGZGDriver.h"
 #include "render/gd/VideoModes.h"
+#include "render/scene/Light.h"
 #include "render/scene/ModelDraw.h"
 #include "sc4/PackedRenderState.h"
 #include "sc4/RenderProperties.h"
@@ -145,6 +146,9 @@ public:
     virtual ~IS4LightingManager() = default;
     virtual void GetGlobalLight(cS3DVector3& out) = 0;                                // vslot 0x50 @ 0x100778042
     virtual bool GetModelLight(s3d::cIS3DModelInstance* instance, cS3DVector3& out) = 0;   // vslot 0x58 @ 0x100778062
+    // Port (built-in mod "simthread"): what GetModelLight asks the model's owner, and a number that moves whenever a model's light may.
+    virtual scene::ModelShadow ShadowOf(cIGZUnknown*) { return scene::ModelShadow::Model; }
+    virtual std::uint64_t ModelLightRevision() const { return 0; }
 };
 
 // cS3DMeshBuilder (unrecovered; the debug box mesh DrawBoundingBox builds, 0x1001c5c4c..0x1001c6139).
