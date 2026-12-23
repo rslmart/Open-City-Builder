@@ -449,6 +449,21 @@ int main(int argc, char** argv) {
             seg->Release();
         }
     }
+    {   // The only compressed record replaced by a raw one leaves an empty DIR record in the file: the file still opens.
+        const std::string file = (dir / "lastcompressed.dat").string();
+        std::vector<std::uint8_t> packs = Payload(5000, 0, 3), raw = Payload(5000, 1, 4);
+        auto* seg = NewSegment(file);
+        CHECK(seg->Open(true, true) && seg->WriteRecord(recs[2].key, packs.data(), 5000) && seg->GetRecordCompressed(recs[2].key) && seg->Close());
+        CHECK(seg->Open(true, true) && seg->WriteRecord(recs[2].key, raw.data(), 5000) && !seg->GetRecordCompressed(recs[2].key) && seg->Close());
+        CHECK(seg->Open(true, false));
+        std::vector<std::uint8_t> back(5000);
+        std::uint32_t size = 5000;
+        CHECK(seg->ReadRecord(recs[2].key, back.data(), size) == 5000 && back == raw);
+        CHECK(seg->GetRecordSizeRaw({0xe86b1eef, 0xe86b1eef, 0x286b1f03}) == 0);   // the DIR record is there, and empty
+        seg->Close();
+        seg->Shutdown();
+        seg->Release();
+    }
     // A record of 2,000,000 bytes or more is kept in a temporary file while it is written. When the disk refuses a write to that
     // file (here a file size limit) the segment's close answers false, and the segment keeps what it had: an existing record its
     // old bytes, a new one (compressed ahead of its close) no entry.

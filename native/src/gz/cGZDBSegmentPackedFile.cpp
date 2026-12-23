@@ -326,6 +326,9 @@ bool cGZDBSegmentPackedFile::ReadCompressedSetRecord() {
     if (DoReadRecord(kDirectoryRecordKey, nullptr, size) == 0xffffffffu) return true;  // no DIR record
     std::uint32_t expected = DoGetRecordSize(kDirectoryRecordKey);
     if (expected == 0xffffffffu) return true;
+    // port: the DIR record left when the last compressed record went is empty; the original (0x10036ab92) takes that for a failed
+    // read and does not open the file
+    if (expected == 0) return true;
     std::vector<std::uint32_t> data(expected / 4 + 1);
     std::uint32_t capacity = expected;
     if (DoReadRecord(kDirectoryRecordKey, data.data(), capacity) == 0) return false;
