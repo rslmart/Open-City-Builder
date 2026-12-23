@@ -148,6 +148,7 @@ __declspec(dllexport) unsigned long AmdPowerXpressRequestHighPerformance = 1;
 #include "app/NativeRegionScreen.h"
 #include "app/NativeFlora.h"
 #include "app/NativeUi.h"
+#include "app/NativeViewHostParts.h"
 #include "app/NativeWinMgr.h"
 #include "app/NativeWinSC4App.h"
 #include "gz/BufferFontRenderer.h"
@@ -627,9 +628,8 @@ public:
 } gBufferHost;
 
 // nSC4UI's services: the script window builder and the window manager (the default host reaches for engine globals the app lacks)
-class UiHost final : public nSC4UI::INSC4UIHost {
+class UiHost final : public native::PopupEnabledHost<nSC4UI::INSC4UIHost> {
 public:
-    bool PopupModalDialogsEnabled() override { return gMgr && gMgr->modalDialogs; }
     bool LoadExemplarString(cIGZString& out, sc4::cISCPropertyHolder* holder, std::uint32_t property, sc4::cSCStringDetokenizer* detokenizer) override {
         return native::LoadExemplarString(out, holder, property, detokenizer);
     }

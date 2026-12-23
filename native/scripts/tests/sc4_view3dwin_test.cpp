@@ -2581,6 +2581,22 @@ int main() {
             zoomOut->SetFlag(kWinEnabled, false);
             camera->SetZoom(1.0f);
             const int clockBefore = host.clockChanges;
+            // The view starts in front of a sibling (the wall-clock window): the message sends it behind (0x10078680d), and a click's
+            // PullToFront leaves it there (flag 0x800 cleared, 0x100786821).
+            auto* viewWin = static_cast<cGZWin*>(view);
+            cIGZWin* const notifiedBefore = viewWin->GetNotificationTarget();
+            cGZWin appWindow(&mgr);
+            auto* wallClock = new cGZWin(&mgr);
+            CHECK(appWindow.ChildAdd(wallClock) && appWindow.ChildAdd(viewWin));
+            auto front = [&] {
+                cIGZWin* first = nullptr;
+                appWindow.EnumChildren(kGZIID_cIGZWin, [](cIGZWin*, std::uint32_t, void* child, void* out) {
+                    if (!*static_cast<cIGZWin**>(out)) *static_cast<cIGZWin**>(out) = static_cast<cIGZWin*>(child);
+                    return true;
+                }, &first);
+                return first;
+            };
+            CHECK(front() == viewWin);
             cIGZUnknown* progressScreen = View3DWinTestAccess::ProgressScreen(*view);   // DoPostCityInit ends by deleting it: put it back
             if (progressScreen) progressScreen->AddRef();
             auto* init = new cRZMessage2Standard();
@@ -2589,6 +2605,11 @@ int main() {
             CHECK(view->DoMessage(static_cast<cIGZMessage2*>(init)));
             init->Release();
             View3DWinTestAccess::ProgressScreen(*view) = progressScreen;
+            CHECK(front() == wallClock);
+            CHECK(!viewWin->PullToFront() && front() == wallClock);
+            appWindow.ChildRemove(viewWin);
+            appWindow.ChildRemove(wallClock);
+            viewWin->SetNotificationTarget(notifiedBefore);
             CHECK(host.postCityInits == 1);
             CHECK(zoomIn->GetFlag(kWinEnabled) && zoomOut->GetFlag(kWinEnabled));
             CHECK(host.clockChanges == clockBefore + 1 && host.shownHour == 13 && host.shownMinute == 25);
