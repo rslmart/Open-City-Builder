@@ -18,6 +18,7 @@
 #include "sc4/View3DWin.h"
 #include "sc4/MyStreetSim.h"
 #include "app/NativeObliterate.h"
+#include "app/NativeViewHostParts.h"
 #include "app/NativeSignLabel.h"
 #include "app/NativeTips.h"
 #include "app/NativeCredits.h"
@@ -422,7 +423,7 @@ private:
     cSC4BuildingSelectWinProc* proc_;
 };
 
-struct StubView3DWin final : IView3DWinHost {
+struct StubView3DWin final : ViewTextHost<IView3DWinHost> {   // FormatDate
     void PluginDirectory(cRZString& out) override {   // cISC4App vslot 0xd4
         cSC4App* app = BootApplication();
         if (app) app->GetPluginDirectory(out); else out = cRZString("");
@@ -928,13 +929,6 @@ struct StubView3DWin final : IView3DWinHost {
         simulator->GetSimStartDate(start);
         startYear = static_cast<int>(start.Year());
         return true;
-    }
-    // RZ::LM() vslot 0x50 (the English short date): "Jan 1, 00"
-    void FormatDate(int day, int month, int year, cIGZString& out) override {
-        static const char* const kMonths[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-        char text[32];
-        std::snprintf(text, sizeof text, "%s %d, %02d", kMonths[(month >= 1 && month <= 12) ? month - 1 : 0], day, year);
-        out.AssignFromCString(text);
     }
     std::uint32_t MakeNativeColor(std::uint8_t r, std::uint8_t g, std::uint8_t b) override { return 0xff000000u | (std::uint32_t(r) << 16) | (std::uint32_t(g) << 8) | b; }
     // RZ::WCM() vslot 0x28: the window control manager's font of that style (borrowed)
