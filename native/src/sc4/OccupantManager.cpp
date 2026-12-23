@@ -10,6 +10,7 @@
 
 #include "sc4/BuildingOccupant.h"   // kOccupantTypeBuilding
 #include "sc4/CellKey.h"
+#include "sc4/FloraOccupant.h"   // kOccupantTypeFlora
 #include "sc4/SCPropertyHelp.h"
 
 // The coordinate conversions reproduce the original's float arithmetic step by step.
@@ -680,6 +681,10 @@ bool cSC4OccupantManager::CollectByBBox(OccupantList& out, const float* min, con
         o->GetBoundingBox(lo, hi);
         return lo[0] < maxX && minX < hi[0] && lo[1] < maxY && minY < hi[1] && lo[2] < maxZ && minZ < hi[2];
     };
+    // port: the box first for a filter that allows it; the list is the same. The model maker asks for one city cell at a time
+    // through the view's filter, and most of a 64 m cell's occupants stand elsewhere. Flora is asked in the original's order: its
+    // first GetBoundingBox gives it the exemplar the filter looks at.
+    const bool boxFirst = f && f->AskAfterBox();
     for (int x = x0; x <= x1; ++x) {
         for (int z = z0; z <= z1; ++z) {
             Cell* cell = CellAt(x, z);
@@ -687,7 +692,8 @@ bool cSC4OccupantManager::CollectByBBox(OccupantList& out, const float* min, con
             for (std::uintptr_t node : NodesFor(*cell, f)) {
                 auto* o = reinterpret_cast<cISC4Occupant*>(node & ~std::uintptr_t{1});
                 const bool first = (x0 == x1 && z0 == z1) || (node & 1) != 0 || seen.insert(o);
-                if (first && PassesFilter(f, o) && overlaps(o)) {
+                if (!first) continue;
+                if (boxFirst && o->GetType() != kOccupantTypeFlora ? overlaps(o) && PassesFilter(f, o) : PassesFilter(f, o) && overlaps(o)) {
                     o->AddRef();
                     out.push_back(o);
                     if (++count >= maxCount) return true;

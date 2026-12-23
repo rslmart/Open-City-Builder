@@ -30,6 +30,17 @@ public:
     void SetKind(std::uint32_t type) { type_ = type; }
     float x0_, z0_, x1_, z1_;
 };
+// A filter by type that counts its questions, with or without leave to be asked after the box.
+class CountingFilter : public cSC4OccupantFilter {
+public:
+    explicit CountingFilter(bool afterBox) : afterBox_(afterBox) {}
+    bool IsOccupantIncluded(cISC4Occupant* occupant) override { ++asked; return (occupant->GetType() & 1) == 0; }
+    bool AskAfterBox() const override { return afterBox_; }
+    int asked = 0;
+
+private:
+    bool afterBox_;
+};
 bool CountCb(cISC4Occupant*, void* ctx) { ++*static_cast<int*>(ctx); return true; }
 }  // namespace
 
@@ -112,6 +123,48 @@ int main() {
     CHECK(m->GetFirstOccupantByPosition(hit, 12.0f, 12.0f, static_cast<cISC4OccupantFilter*>(nullptr)) && (hit == a || hit == b));
     hit->Release();
     CHECK(!m->GetFirstOccupantByPosition(hit, 500.0f, 500.0f, static_cast<cISC4OccupantFilter*>(nullptr)));
+
+    {   // the box before a filter that allows it: the same list in the same order, fewer questions; flora keeps the filter first
+        auto* manager = new cSC4OccupantManager();
+        manager->AddRef();
+        CHECK(manager->SetCitySize(1024, 1024) && manager->Init());
+        std::vector<Box*> boxes;
+        for (int i = 0; i < 160; ++i) {   // small ones, and every fifth across several 64 m cells
+            const float x = static_cast<float>(i * 37 % 250), z = static_cast<float>(i * 91 % 250), side = i % 5 == 0 ? 90.0f : 6.0f;
+            boxes.push_back(new Box(x, z, x + side, z + side, i % 10 == 0 ? 0x74758926u : 10u + static_cast<std::uint32_t>(i % 4)));
+            boxes.back()->AddRef();
+            CHECK(manager->InsertOccupant(boxes.back(), 0));
+        }
+        CountingFilter before(false), after(true);
+        before.AddRef(); after.AddRef();
+        int listed = 0, wrong = 0;
+        for (int x = 0; x < 20; ++x) {
+            for (int z = 0; z < 20; ++z) {
+                for (int span = 0; span < 7; span += 3) {
+                    for (std::uint32_t limit : {3u, 0xffffffffu}) {
+                        const int corner[2] = {x, z}, far[2] = {x + span, z + span};
+                        OccupantList expected, found;
+                        manager->GetOccupantsByStandardCityCells(expected, corner, far, &before, limit);
+                        manager->GetOccupantsByStandardCityCells(found, corner, far, &after, limit);
+                        wrong += found != expected;
+                        listed += static_cast<int>(found.size());
+                        manager->ReleaseOccupantList(expected);
+                        manager->ReleaseOccupantList(found);
+                    }
+                }
+            }
+        }
+        CHECK(wrong == 0 && listed > 1000 && after.asked < before.asked);
+        Box* tree = boxes[0];   // flora at 0,0 .. 90,90: asked although the query's cell lies elsewhere in its 64 m cell
+        for (std::size_t i = 1; i < boxes.size(); ++i) manager->RemoveOccupant(boxes[i], false, 0);
+        const int corner[2] = {7, 7};
+        OccupantList none;
+        after.asked = 0;
+        manager->GetOccupantsByStandardCityCells(none, corner, corner, &after, 0xffffffffu);
+        CHECK(none.empty() && after.asked == 1 && tree->IsFlagSet(1));
+        manager->Release();
+        for (Box* box : boxes) box->Release();
+    }
 
     int n = 0;
     CHECK(m->IterateOccupantsByBBox(&CountCb, &n, lo, hi, static_cast<cISC4OccupantFilter*>(nullptr)) && n == 2);

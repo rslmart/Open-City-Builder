@@ -37,6 +37,9 @@ public:
     virtual bool IsOccupantIncluded(cISC4Occupant* occupant) = 0;               // [3]
     virtual bool IsOccupantTypeIncluded(std::uint32_t type) = 0;                // [4]
     virtual bool IsPropertyHolderIncluded(cISCPropertyHolder* holder) = 0;      // [5]
+    // port: true for a costly filter whose answers have no side effect, so a query by box may test the box first. False unless a
+    // filter says so: cSC4OccupantGroupTemplate draws a random number for every occupant it is asked about.
+    virtual bool AskAfterBox() const { return false; }
 };
 
 class cSC4OccupantFilter : public cISC4OccupantFilter, public cIGZSerializable {
@@ -79,6 +82,7 @@ public:
     bool Write(cIGZOStream& stream) const override;
     bool Read(cIGZIStream& stream) override;
     std::uint32_t GetGZCLSID() const override { return kGZCLSID_cSC4DefaultOccupantFilter; }
+    bool AskAfterBox() const override { return true; }   // (and cSC4RealisticOccupantFilter's: both only look)
 };
 
 using OccupantList = std::list<cISC4Occupant*>;       // every entry holds a reference
