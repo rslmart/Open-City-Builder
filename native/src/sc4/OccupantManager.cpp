@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "sc4/FloraOccupant.h"   // kOccupantTypeFlora
 #include "sc4/SCPropertyHelp.h"
 
 // The coordinate conversions reproduce the original's float arithmetic step by step.
@@ -638,6 +639,10 @@ bool cSC4OccupantManager::CollectByBBox(OccupantList& out, const float* min, con
         o->GetBoundingBox(lo, hi);
         return lo[0] < maxX && minX < hi[0] && lo[1] < maxY && minY < hi[1] && lo[2] < maxZ && minZ < hi[2];
     };
+    // port: the box first for a filter that allows it; the list is the same. The model maker asks for one city cell at a time
+    // through the view's filter, and most of a 64 m cell's occupants stand elsewhere. Flora is asked in the original's order: its
+    // first GetBoundingBox gives it the exemplar the filter looks at.
+    const bool boxFirst = f && f->AskAfterBox();
     for (int x = x0; x <= x1; ++x) {
         for (int z = z0; z <= z1; ++z) {
             const Cell* cell = CellAt(x, z);
@@ -648,7 +653,10 @@ bool cSC4OccupantManager::CollectByBBox(OccupantList& out, const float* min, con
                 const auto first = [&] { return single || entry.Single() || seen.insert(o).second; };
                 // One result per occupant either way: a filter for one type can be asked again, so the set of the occupants
                 // already met holds the results only; any other filter is asked once per occupant, as in the original.
-                if (required != 0 ? PassesFilter(f, o) && overlaps(o) && first() : first() && PassesFilter(f, o) && overlaps(o)) {
+                const bool taken = required != 0 ? PassesFilter(f, o) && overlaps(o) && first()
+                                 : first() && (boxFirst && o->GetType() != kOccupantTypeFlora ? overlaps(o) && PassesFilter(f, o)
+                                                                                               : PassesFilter(f, o) && overlaps(o));
+                if (taken) {
                     o->AddRef();
                     out.push_back(o);
                     if (++count >= maxCount) return true;

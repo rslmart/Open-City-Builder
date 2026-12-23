@@ -40,6 +40,9 @@ public:
     // Port only: the one occupant type this filter accepts, or 0 when it accepts several or looks at something else. The
     // occupant manager skips the occupants of other types without asking the filter, which must be free of side effects.
     virtual std::uint32_t RequiredOccupantType() const { return 0; }
+    // port: true for a costly filter whose answers have no side effect, so a query by box may test the box first. False unless a
+    // filter says so: cSC4OccupantGroupTemplate draws a random number for every occupant it is asked about.
+    virtual bool AskAfterBox() const { return false; }
 };
 
 class cSC4OccupantFilter : public cISC4OccupantFilter, public cIGZSerializable {
@@ -83,6 +86,7 @@ public:
     bool Write(cIGZOStream& stream) const override;
     bool Read(cIGZIStream& stream) override;
     std::uint32_t GetGZCLSID() const override { return kGZCLSID_cSC4DefaultOccupantFilter; }
+    bool AskAfterBox() const override { return true; }   // (and cSC4RealisticOccupantFilter's: both only look)
 };
 
 using OccupantList = std::list<cISC4Occupant*>;       // every entry holds a reference

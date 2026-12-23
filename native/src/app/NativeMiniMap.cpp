@@ -134,6 +134,9 @@ public:
     }
     bool IsOccupantTypeIncluded(std::uint32_t) override { return false; }
     bool IsPropertyHolderIncluded(sc4::cISCPropertyHolder*) override { return false; }
+    // port: only network pieces can pass, so the occupant manager skips the others before the dynamic_cast (a failed one is
+    // dear, and the map asks for every occupant of a 64 m square for each cell it builds)
+    std::uint32_t RequiredOccupantType() const override { return sc4::kOccupantTypeNetwork; }
 };
 
 class OccupantQuery final : public IMiniMapOccupantQuery {
