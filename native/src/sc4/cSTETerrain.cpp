@@ -2208,7 +2208,7 @@ void cSTETerrain::DecideSurfaceCover(const TerrainRect& r) {
     auto weightsFor = [&](std::uint32_t textureId, const TerrainSurfaceCoverInfo& cover) -> const std::vector<float>& {
         std::vector<float>& weights = weightTables[textureId];
         if (weights.empty()) {
-            const std::int32_t radius = cover.maxSpread[zoom];
+            const std::int32_t radius = std::min(static_cast<std::int32_t>(cover.maxSpread[zoom]), static_cast<std::int32_t>(std::max(vertsX_, vertsZ_)));   // no pair is farther apart
             for (std::int32_t squared = 0; squared <= 2 * radius * radius; ++squared)
                 weights.push_back(EvaluateCurve(cover.curves[zoom], std::sqrt(static_cast<float>(squared)) * 16.0f) * cover.weight);
         }

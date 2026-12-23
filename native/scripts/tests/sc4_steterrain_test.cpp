@@ -2366,7 +2366,7 @@ int main() {
         for (float& depth : surface.WaterDepth()) depth = 0.0f;
         g_environmentLookups = 0;
         surface.DecideSurfaceCover(TerrainRect{0, 0, 4, 4});
-        CHECK(g_environmentLookups <= 2);
+        CHECK(g_environmentLookups == 2);
         auto weightAt = [&](int x, int z) {
             const cSTETerrain::Vertex& vertex = surface.Vertices()[static_cast<std::size_t>(surface.GetVertIndex(x, z))];
             std::uint16_t weight = 0;
