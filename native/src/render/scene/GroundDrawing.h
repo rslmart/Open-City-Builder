@@ -176,6 +176,7 @@ private:
         const OverlayResource* Overlay(int layer, std::uint32_t slot) const { return ground.overlays_[layer][slot]; }
         int TextureId(const OverlayResource& overlay) { used.push_back(&overlay); return overlay.textureId; }
         float Height(int x, int z) const { return ground.heights_.At(x, z); }
+        bool Flipped(int x, int z) const { return ground.splits_.At(x, z) != 0.0f; }
         float Falloff(const cS3DVector2& position) const {
             if (!in.hill.known) return 1.0f;
             const int x = static_cast<int>(std::floor(position.x * 0.0625f)), z = static_cast<int>(std::floor(position.y * 0.0625f));
@@ -202,8 +203,8 @@ private:
                 Grid& grid = r->kind == Kind::Heights ? heights_ : r->kind == Kind::Crests ? crests_ : r->kind == Kind::Splits ? splits_ : water_;
                 if (r == now) grid.Set(tile);
                 else grid.Forget(tile);
-                if (r->kind == Kind::Heights || r->kind == Kind::Crests) shadowsStale_ = true;
-                if (r->kind == Kind::Heights) decalsStale_ = true;
+                if (r->kind != Kind::Water) shadowsStale_ = true;
+                if (r->kind == Kind::Heights || r->kind == Kind::Splits) decalsStale_ = true;
             }
         }
     }
