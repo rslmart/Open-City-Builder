@@ -39,8 +39,9 @@ elif [ "$MODE" = macos ]; then   # the macOS release: one architecture, the stat
   export PKG_CONFIG_LIBDIR="build/macos_deps_$A/lib/pkgconfig" PKG_CONFIG_PATH=""
   OCB_LINK_LIBS="$(pkg-config --static --libs sdl3 epoxy freetype2 libpng libjpeg libmpg123 libavformat libavcodec libswscale libswresample libavutil)"
 else OBJ=build/linux_obj; OUT=build/sc4_game_linux; OPT="-O1 -g"; LD=""; fi
-# macOS: the system frameworks the Apple-only code calls (CoreGraphics: the mouse button state in NativeCityView)
-[ "$(uname -s)" = Darwin ] && LD="$LD -framework CoreGraphics"
+# macOS: the system frameworks the Apple-only code calls (CoreGraphics: the mouse button state in NativeCityView; CoreVideo and
+# OpenGL: the wait for the display's refresh in game_main_linux)
+[ "$(uname -s)" = Darwin ] && LD="$LD -framework CoreGraphics -framework CoreVideo -framework OpenGL"
 [ "$(uname -s)" = Darwin ] && [ "$MODE" != macos ] && LD="$LD -arch $(uname -m)"   # the dev build: this Mac's own architecture
 mkdir -p $OBJ
 PKG="$(pkg-config --cflags sdl3 epoxy freetype2 libpng libjpeg libmpg123)"

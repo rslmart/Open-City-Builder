@@ -21,6 +21,10 @@ __declspec(dllexport) unsigned long AmdPowerXpressRequestHighPerformance = 1;
 #include <deque>
 #include <SDL3/SDL.h>
 #include <epoxy/gl.h>
+#ifdef __APPLE__
+#include <CoreVideo/CVDisplayLink.h>
+#include <OpenGL/OpenGL.h>
+#endif
 #include <png.h>
 
 #include <algorithm>
@@ -71,6 +75,7 @@ __declspec(dllexport) unsigned long AmdPowerXpressRequestHighPerformance = 1;
 #include "rz/cRZCOMDllDirector.h"
 #include "platform/GameDataPath.h"
 #include "platform/PointerState.h"
+#include "platform/RefreshWait.h"
 #include "sc4/PowerLineTool.h"
 #include "sc4/WinMapView.h"
 #include "sc4/EffectsManager.h"
@@ -1322,6 +1327,44 @@ void PaceFrame() {
     last = now;
 }
 
+#ifdef __APPLE__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"   // Apple's replacements need macOS 14, and OpenGL has none
+// The wait for the display's refresh, in place of SDL's swap interval: SDL's swap waits without a limit for a display link made once,
+// with the GL context. macOS makes none while every screen is off, so a game started then hung in its first swap, for good.
+// A frame that is already late does not wait. Without a link, or when it falls silent, PaceFrame alone holds the rate, and a new
+// link is tried each second.
+void WaitForRefresh() {
+    static platform::RefreshWait& refresh = *new platform::RefreshWait;   // never destroyed: the link's thread may outlive main
+    static CVDisplayLinkRef link = nullptr;
+    static SDL_DisplayID linkDisplay = 0;
+    static Uint64 tried = 0;
+    const auto drop = [] {
+        if (link) CVDisplayLinkStop(link);
+        CVDisplayLinkRelease(link);
+        link = nullptr;
+    };
+    const SDL_DisplayID display = SDL_GetDisplayForWindow(gWindow);
+    const Uint64 now = SDL_GetTicks();
+    if (display != linkDisplay || (!link && now - tried >= 1000)) {   // the window moved to another display, or there is no link
+        drop();
+        linkDisplay = display;
+        tried = now;
+        if (CVDisplayLinkCreateWithActiveCGDisplays(&link) != kCVReturnSuccess) link = nullptr;
+        if (link) {
+            CVDisplayLinkSetOutputCallback(link, [](CVDisplayLinkRef, const CVTimeStamp*, const CVTimeStamp*, CVOptionFlags, CVOptionFlags*, void*) -> CVReturn {
+                refresh.Tick();
+                return kCVReturnSuccess;
+            }, nullptr);
+            if (CGLContextObj gl = CGLGetCurrentContext()) CVDisplayLinkSetCurrentCGDisplayFromOpenGLContext(link, gl, CGLGetPixelFormat(gl));
+            CVDisplayLinkStart(link);
+        }
+    }
+    if (link && !refresh.Next(std::chrono::milliseconds(100))) drop();   // longer than any display's refresh period
+}
+#pragma clang diagnostic pop
+#endif
+
 void Present() {
     if (!gWindow) return;
     int pw = gW, ph = gH, ww = gW, wh = gH;
@@ -1332,6 +1375,9 @@ void Present() {
     gDriver->PresentFrame(int(std::lround(p.x * density)), int(std::lround(p.y * density)), int(std::lround(p.w * density)),
                           int(std::lround(p.h * density)), pw, ph);
     if (gUsingGL) {
+#ifdef __APPLE__
+        WaitForRefresh();
+#endif
         SDL_GL_SwapWindow(gWindow);
         gDriver->FrameSwapped();
     }
@@ -4287,7 +4333,7 @@ int main(int argc, char** argv) {
         gd::cHostGDriver::SetSoftwareRendering(softwareWanted && glRenderer.find("llvmpipe") != std::string::npos);
         if (gd::cHostGDriver::SoftwareRendering()) std::printf("renderer: software (the Graphic Options' Software choice)\n");
 #ifdef __APPLE__
-        SDL_GL_SetSwapInterval(-1);   // SDL's macOS swap with 1 waits for the next refresh even when the frame is already late; -1 waits only when it is early
+        SDL_GL_SetSwapInterval(0);   // Present waits for the refresh itself (WaitForRefresh)
 #else
         SDL_GL_SetSwapInterval(1);
 #endif

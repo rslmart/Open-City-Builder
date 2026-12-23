@@ -49,6 +49,7 @@ declare -a TESTS=(
  "sc4_simgrid:$T/sc4_simgrid_test.cpp $S/sc4/cSC4SimGrid.cpp $S/rz/cRZStream.cpp $S/rz/cRZString.cpp"
  "dx7_bridge:$T/dx7_bridge_test.cpp $S/render/dx7/dx7_to_metal_bridge.cpp -lpthread"
  "engine_lifecycle:$T/engine_lifecycle_test.cpp $S/runtime/engine_lifecycle_wire.cpp -lpthread"
+ "platform_refreshwait:$T/platform_refreshwait_test.cpp -lpthread"
  "jobs:$T/jobs_test.cpp $S/jobs/JobSystem.cpp -lpthread"
  "jobs_parallelfor:$T/jobs_parallelfor_test.cpp $S/jobs/ParallelRunner.cpp $S/jobs/JobSystem.cpp -lpthread"
  "ecs_jobsystem:$T/ecs_jobsystem_test.cpp -lpthread"
