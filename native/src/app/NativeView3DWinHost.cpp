@@ -834,8 +834,7 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
         cIGZWin* root = win && win->GetWindowManager() ? win->GetWindowManager()->GetMainWindow() : win;
         if (!root) return;
         cRZString time;
-        cRZSysServPtr<cIGZLanguageManager, kGZSID_cRZLanguageManager, kGZIID_cIGZLanguageManager> languages;
-        if (languages) if (cIGZLanguageUtility* utility = languages->GetLanguageUtility(0))
+        if (cIGZLanguageUtility* utility = GameLanguageUtility())
             utility->MakeTimeString(std::max(0, native::NativeClockHour()), -1, -1, time);
         cIGZWin* buttonWin = root->GetChildWindowFromIDRecursive(0xaa75ca06);
         gz::cIGZWinBtn* button = nullptr;
@@ -877,8 +876,7 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
         if (hour > 23) hour = static_cast<std::uint32_t>(std::max(0, native::NativeClockHour()));
         if (cIGZWin* text = find(0x29ee06d8)) {
             cRZString time;
-            cRZSysServPtr<cIGZLanguageManager, kGZSID_cRZLanguageManager, kGZIID_cIGZLanguageManager> languages;
-            if (languages) if (cIGZLanguageUtility* utility = languages->GetLanguageUtility(0))
+            if (cIGZLanguageUtility* utility = GameLanguageUtility())
                 utility->MakeTimeString(static_cast<int>(hour), static_cast<int>(minute), -1, time);
             text->SetCaption(time);
         }
