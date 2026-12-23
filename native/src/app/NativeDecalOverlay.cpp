@@ -4,11 +4,12 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 
+#include "app/NativeGroundScene.h"
 #include "app/NativeModelMaker.h"
 #include "app/NativeTerrainView.h"
-#include "render/scene/GroundArrays.h"
 #include "sc4/DecalEffect.h"
 #include "sc4/DrawContext.h"
 #include "sc4/OverlayManager.h"
@@ -162,6 +163,22 @@ struct LiveDecals {
     }
 };
 
+// SC4_SCENECHECK=1: the prepared arrays against fresh ones, draw by draw.
+void CheckPrepared(const scene::DecalView& view, const scene::DecalArrays& prepared) {
+    scene::DecalArrays fresh;
+    LiveDecals source{view};
+    scene::BuildDecals(view, source, fresh.vertices, [&](const scene::DecalDraw& draw) { fresh.draws.push_back(draw); });
+    sc4::cGroundScene::Count& count = g_groundScene->decalCount;
+    for (std::size_t n = 0; n < std::max(prepared.draws.size(), fresh.draws.size()); ++n) {
+        const scene::DecalDraw* p = n < prepared.draws.size() ? &prepared.draws[n] : nullptr;
+        const scene::DecalDraw* f = n < fresh.draws.size() ? &fresh.draws[n] : nullptr;
+        if (p && f && *p == *f && std::memcmp(&prepared.vertices[p->first], &fresh.vertices[f->first], p->count * sizeof(scene::GroundVertex)) == 0) continue;
+        ++count.differences;
+        std::fprintf(stderr, "scenecheck: decals: picture %u batch %zu differs: prepared texture %d mode %d count %zu, fresh texture %d mode %d count %zu\n",
+                     count.prepared, n, p ? p->texture : -1, p ? p->mode : -1, p ? p->count : 0, f ? f->texture : -1, f ? f->mode : -1, f ? f->count : 0);
+    }
+}
+
 // DrawDecals (0x10072aa56): depth offset 2, then per enabled decal overlay its draw mode's render state, its texture (clamped, or
 // repeated when the transform carries repeats), its colour and alpha; the triangles cover the overlay's cell rectangle on the
 // terrain (the water managers on the water surface).
@@ -188,16 +205,23 @@ public:
             for (std::size_t n = 0; n < decal.count; n += 3000)
                 context.DrawPrims(0, 11, static_cast<int>(std::min<std::size_t>(3000, decal.count - n)), vertices + n);
         };
-        LiveDecals source{view};
-        std::vector<scene::GroundVertex> triangles;
-        scene::BuildDecals(view, source, triangles, [&](const scene::DecalDraw& decal) {
-            draw(decal, triangles.data());
-            triangles.clear();
-        });
-        static int reported = 0;
-        if (Debug() && (reported++ < 5 || reported % 60 == 0))
-            std::fprintf(stderr, "decals: %d overlays drawn, %d outside the view (rows %d..%d)\n", drawn, source.culled,
-                         view.rows.known ? view.rows.rowBegin : -1, view.rows.known ? view.rows.rowEnd : -1);
+        // The arrays the drawing prepared without the city lock (built-in mod "simthread"), when they still show the city.
+        const scene::DecalArrays* prepared = g_groundScene && !Debug() ? g_groundScene->Decals(view) : nullptr;
+        if (prepared) {
+            if (GroundSceneCheck()) CheckPrepared(view, *prepared);
+            for (const scene::DecalDraw& decal : prepared->draws) draw(decal, prepared->vertices.data() + decal.first);
+        } else {
+            LiveDecals source{view};
+            std::vector<scene::GroundVertex> triangles;
+            scene::BuildDecals(view, source, triangles, [&](const scene::DecalDraw& decal) {
+                draw(decal, triangles.data());
+                triangles.clear();
+            });
+            static int reported = 0;
+            if (Debug() && (reported++ < 5 || reported % 60 == 0))
+                std::fprintf(stderr, "decals: %d overlays drawn, %d outside the view (rows %d..%d)\n", drawn, source.culled,
+                             view.rows.known ? view.rows.rowBegin : -1, view.rows.known ? view.rows.rowEnd : -1);
+        }
         if (!drawn) return;
         context.SetDepthOffset(0);
         context.SetDefaultRenderState();
@@ -237,6 +261,8 @@ void DetachDecalOverlays() {
 }
 
 cSTEOverlayManager* DecalOverlayManager(int index) { return index >= 0 && index < 4 ? g_managers[index] : nullptr; }
+
+scene::DecalView NextDecalView(const scene::ViewRows& rows) { return ReadView(rows); }
 
 IOverlayTexture* CreateFootprintTexture(int size, int marginX, int marginZ) {
     if (size <= 0) return nullptr;

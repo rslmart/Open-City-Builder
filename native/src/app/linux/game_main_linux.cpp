@@ -141,6 +141,7 @@ __declspec(dllexport) unsigned long AmdPowerXpressRequestHighPerformance = 1;
 #include "app/NativeCityView.h"
 #include "app/NativeSimHosts.h"
 #include "app/NativeDisasterTools.h"
+#include "app/NativeGroundScene.h"
 #include "app/NativeModelMaker.h"
 #include "app/NativeFonts.h"
 #include "app/NativeGraphics.h"
@@ -1212,10 +1213,12 @@ void PlanFrameStart() {
     gFrameStartMs = late >= 0 && late < FrameCapMs() / 4 ? gFrameStartMs + FrameCapMs() : now;
 }
 
-// The next picture's moving models (built-in mod "simthread"; render/scene/, sc4/MoverScene.h), after the last thing that changes
-// them and before the drawing. The city's part is copied out with the city lock held; the rest needs no city, so the simulation
-// thread may tick meanwhile (mayRelease: Frame() only). SC4_SCENE_FREE=0 keeps the lock for all of it.
+// The next picture's moving models, decals and shadows (built-in mod "simthread"; render/scene/, sc4/MoverScene.h,
+// sc4/GroundScene.h), after the last thing that changes them and before the drawing. The city's part is copied out with the city
+// lock held; the rest needs no city, so the simulation thread may tick meanwhile (mayRelease: Frame() only). SC4_SCENE_FREE=0 keeps
+// the lock for all of it.
 void PrepareScene(bool mayRelease) {
+    const auto cause = [](const char* text) { return *text ? text : "-"; };
     if (!platform::CityWorkerExists()) return;
     sc4::cSC43DRender* render = native::CityRenderer();
     cMoverScene* movers = render ? render->Movers() : nullptr;
@@ -1228,6 +1231,9 @@ void PrepareScene(bool mayRelease) {
         return !text || std::strcmp(text, "0") != 0;
     }();
     render->ExtractMovers();
+    sc4::cGroundScene* ground = native::g_groundScene;
+    if (ground) native::ExtractGroundScene(*render);
+    const std::size_t groundBytes = ground ? ground->drawing.link.WaitingBytes() : 0;   // what this picture sent
     const double extracted = platform::PerfNowMs(), firstHold = extracted - platform::CityLockData().mainHoldSince;
     double prepared = 0;
     bool open = false;
@@ -1236,6 +1242,7 @@ void PrepareScene(bool mayRelease) {
         open = free.Open();
         if (gDriver) gDriver->RunUploads();
         movers->drawing.Prepare();
+        if (ground) ground->drawing.Prepare();
         prepared = platform::PerfNowMs();
     }
     // whatever the simulation thread queued meanwhile is in GL now (CityLockReacquired), before anything is drawn
@@ -1249,6 +1256,14 @@ void PrepareScene(bool mayRelease) {
                       render->moversLive, link.WaitingBytes(), static_cast<unsigned long long>(link.Resets()),
                       static_cast<unsigned long long>(link.Skipped()), locked);
         gLaps.scene = text;   // prep and live: of the picture before
+        if (ground) {   // the ground's: pictures drawn as prepared / live after all, and how often the arrays were built
+            const scene::GroundLink& groundLink = ground->drawing.link;
+            std::snprintf(text, sizeof text, " shadows=%u/%u/%u decals=%u/%u/%u livecause=%s,%s groundbytes=%zu groundresets=%llu",
+                          ground->shadowCount.prepared, ground->shadowCount.live, ground->drawing.shadowBuilds, ground->decalCount.prepared,
+                          ground->decalCount.live, ground->drawing.decalBuilds, cause(ground->shadowCount.cause), cause(ground->decalCount.cause),
+                          groundBytes, static_cast<unsigned long long>(groundLink.Resets()));
+            gLaps.scene += text;
+        }
     }
 }
 

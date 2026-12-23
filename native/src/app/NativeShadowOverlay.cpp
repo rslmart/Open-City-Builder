@@ -15,7 +15,7 @@
 #include "sc4/PackedRenderState.h"
 #include "sc4/Render3D.h"
 #include "app/NativeDecalOverlay.h"
-#include "render/scene/GroundArrays.h"
+#include "app/NativeGroundScene.h"
 #include "app/NativeModelMaker.h"
 #include "app/NativeTerrainView.h"
 #include "platform/PerfLog.h"
@@ -343,6 +343,19 @@ void RefreshKept(const ShadowInputs& in) {
     platform::PerfNote("shadows rebuilt: %s (%u of %u pictures)", cause, g_stats.rebuilds, g_stats.pictures);
 }
 
+// The arrays the drawing prepared without the city lock (built-in mod "simthread"), when they still show the city; null: none.
+const scene::ShadowArrays* PreparedShadows(const ShadowInputs& in) {
+    if (!g_groundScene) return nullptr;
+    const scene::ShadowArrays* prepared = g_groundScene->Shadows(in.view, LightingManager());
+    if (prepared && GroundSceneCheck()) {
+        ShadowArrays fresh;
+        BuildShadows(in, fresh);
+        sc4::cGroundScene::Count& count = g_groundScene->shadowCount;
+        count.differences += CompareBatches("scenecheck: shadows", "prepared", count.prepared, prepared->batches, fresh.batches);
+    }
+    return prepared;
+}
+
 class DrawObject final : public cISC4ViewObject3D {
 public:
     bool QueryInterface(std::uint32_t, void**) override { return false; }
@@ -359,9 +372,11 @@ public:
         if (!packed) { state.PackRenderState(true, true, true, true, true, 1, false, 1, 4, 5, 4, 0.5f, -1, -1); packed = true; }   // renderStates_[kOverlayDrawModeShadow] (InitDrawStates)
         const ShadowInputs in = ReadInputs(light);
         ShadowArrays fresh;
-        if (g_keep) RefreshKept(in);
+        const scene::ShadowArrays* prepared = PreparedShadows(in);
+        if (prepared) {}
+        else if (g_keep) RefreshKept(in);
         else BuildShadows(in, fresh);
-        const scene::ShadowArrays& arrays = g_keep ? g_kept.arrays : fresh;
+        const scene::ShadowArrays& arrays = prepared ? *prepared : g_keep ? g_kept.arrays : fresh;
         const Batches& byTexture = arrays.batches;
         if (byTexture.empty()) return;
         context.ResetModelViewTransform();
@@ -437,6 +452,9 @@ void DetachShadowOverlay() {
     g_terrain = nullptr;
     g_render = nullptr;
 }
+
+scene::ShadowView NextShadowView(const scene::ViewRows& rows) { return ReadView(ShadowColour(), rows); }
+sc4::cSTEOverlayManager* ShadowOverlayManager() { return g_manager; }
 
 const KeptShadowStats& KeptShadows() { return g_stats; }
 

@@ -5,7 +5,11 @@
 #include <cstdlib>
 #include <cstring>
 
+#include <cstddef>
+#include <vector>
+
 #include "app/NativeDecalOverlay.h"
+#include "app/NativeGroundScene.h"
 #include "app/NativeModelMaker.h"
 #include "app/NativeRenderProperties.h"
 #include "app/NativeShadowOverlay.h"
@@ -30,7 +34,7 @@ static int failures = 0;
 static cSC4LightingManager* g_lighting = nullptr;
 static bool g_keptShadows = false, g_culled = false;
 static std::int32_t g_colStart[16] = {}, g_colEnd[16] = {};   // the terrain view's tables
-static cSTEOverlayManager* g_landDecals = nullptr;
+static cSTEOverlayManager *g_landDecals = nullptr, *g_waterDecals = nullptr;
 namespace native {
 cSC4LightingManager* LightingManager();
 cSC4LightingManager* LightingManager() { return g_lighting; }
@@ -40,7 +44,7 @@ bool TerrainViewCullingInfo(int& rowBegin, int& rowEnd, const std::int32_t*& col
     rowBegin = 0; rowEnd = 16; colStart = g_colStart; colEnd = g_colEnd;
     return true;
 }
-cSTEOverlayManager* DecalOverlayManager(int index) { return index == 0 ? g_landDecals : nullptr; }
+cSTEOverlayManager* DecalOverlayManager(int index) { return index == 0 ? g_landDecals : index == 1 ? g_waterDecals : nullptr; }
 bool BuiltinModOn(const char* key) { return g_keptShadows && std::strcmp(key, "keptshadows") == 0; }
 }  // namespace native
 
@@ -99,6 +103,24 @@ struct LightHost final : ILightingHost {
     bool OccupantHasNetworkFlag(cISC4Occupant*, std::uint32_t) override { return false; }
 };
 
+// Everything a picture hands to the driver: per draw the texture, the count and every byte of the vertices.
+struct PictureDriver final : sc4test::FakeGDriver {
+    std::vector<std::byte> picture;
+    void InterleavedArrays(gd::eGDVertexFormat format, int stride, const void* data) override {
+        FakeGDriver::InterleavedArrays(format, stride, data);
+        data_ = static_cast<const std::byte*>(data);
+    }
+    void DrawArrays(gd::eGDPrimType primitive, int first, int count) override {
+        FakeGDriver::DrawArrays(primitive, first, count);
+        const std::uint32_t head[2] = {lastTexture, static_cast<std::uint32_t>(count)};
+        const auto* h = reinterpret_cast<const std::byte*>(head);
+        picture.insert(picture.end(), h, h + sizeof head);
+        picture.insert(picture.end(), data_ + 32 * first, data_ + 32 * (first + count));
+    }
+private:
+    const std::byte* data_ = nullptr;
+};
+
 // The simulation thread's tick (built-in mod "simthread"): it removes one shadow, as a demolished building does.
 struct RemoveTick final : platform::CityWorkerHooks {
     std::uint32_t id = 0;
@@ -117,6 +139,7 @@ struct RemoveTick final : platform::CityWorkerHooks {
 int main() {
     platform::MarkMainThread();
     setenv("SC4_SHADOWCHECK", "1", 1);
+    setenv("SC4_SCENECHECK", "1", 1);
     LightHost host;
     SL::spRenderProperties = &host.properties;
     cSCPropertyHelp::SetPropertyValue(host.holder, kLightingPropSunDirection, 45.0f);
@@ -234,6 +257,104 @@ int main() {
         CHECK(rebuilds("view"));
         ++frame;
         CHECK(rebuilds("texture"));
+    }
+
+    // The ground's scene (built-in mod "simthread"): whatever changes, the picture is the serial path's to the byte. A change before the
+    // packet is in the prepared arrays; one after it makes that picture a live one, and the next is prepared again.
+    if (object) {
+        g_keptShadows = false;
+        native::AttachShadowOverlay(*render, second);
+        g_landDecals = new cSTEOverlayManager();   // no terrain and no textures of its own: it only takes finished overlays
+        g_waterDecals = new cSTEOverlayManager();
+        native::g_groundScene = new cGroundScene(second, {native::ShadowOverlayManager(), g_landDecals, g_waterDecals, nullptr, nullptr});
+        cGroundScene& ground = *native::g_groundScene;
+        PictureDriver pictures;
+        SC4DrawContext painter;
+        painter.SetDriver(&pictures);
+        painter.Init();
+        std::vector<std::byte> before;
+        const auto rows = [] {
+            scene::ViewRows r;
+            r.known = native::TerrainViewCullingInfo(r.rowBegin, r.rowEnd, r.colStart, r.colEnd);
+            return r;
+        };
+        const auto extract = [&] { ground.Extract(native::NextShadowView(rows()), {}, g_lighting); };
+        const auto draw = [&](bool prepared) {   // and compares with the picture without the scene
+            const unsigned was = ground.shadowCount.prepared;
+            pictures.picture.clear();
+            object->DrawViewObject(painter);
+            const std::vector<std::byte> drawn = pictures.picture;
+            native::g_groundScene = nullptr;
+            pictures.picture.clear();
+            object->DrawViewObject(painter);
+            native::g_groundScene = &ground;
+            const bool good = drawn == pictures.picture && (ground.shadowCount.prepared == was + 1) == prepared && ground.shadowCount.differences == 0;
+            if (!good) std::printf("scene: same %d, prepared %d, wanted %d (%s)\n", drawn == pictures.picture, ground.shadowCount.prepared == was + 1, prepared, ground.shadowCount.cause);
+            before = drawn;
+            return good;
+        };
+        const auto change = [&](const char* cause, auto&& fn) {   // before the packet, and again after it
+            const std::vector<std::byte> old = before;
+            fn(0);
+            extract();
+            ground.drawing.Prepare();
+            bool good = draw(true) && before != old;
+            extract();
+            ground.drawing.Prepare();
+            fn(1);
+            good = draw(false) && std::strcmp(ground.shadowCount.cause, cause) == 0 && good;
+            extract();
+            ground.drawing.Prepare();
+            return draw(true) && good;
+        };
+        const auto add = [&] { return native::TheShadowOverlay()->AddShadow(reinterpret_cast<std::uint64_t>(&binding), 4, points, uvs, box, transform); };
+        std::uint32_t ids[2] = {};
+        CHECK(change("overlays", [&](int n) { ids[n] = add(); }));
+        CHECK(change("overlays", [&](int n) { native::SetShadowOverlayEnabled(ids[n], false); }));
+        CHECK(change("overlays", [&](int n) { native::SetShadowOverlayEnabled(ids[n], true); }));
+        CHECK(change("overlays", [&](int n) {   // a pre-built piece's shadow, on land and on water
+            cS3DMatrix4 matrix;
+            (n ? g_waterDecals : g_landDecals)->AddOverlay(native::ShadowOverlayManager()->Overlays()[0].texture, cRZRect{4, 4, 6, 6}, matrix, kOverlayFlagShadow);
+        }));
+        CHECK(change("overlays", [&](int n) { native::RemoveShadowOverlay(ids[n]); }));
+        CHECK(change("overlays", [&](int n) { ids[n] = add(); }));   // in the free slots
+        CHECK(change("terrain", [&](int) { second.SetAltitude(second.GetVertIndex(5, 5), second.GetAltitudeAtVertex(5, 5) + 4.0f); }));   // no message says so
+        CHECK(change("view", [&](int) { CHECK(second.SetSeaLevel(second.GetSeaLevel() + 20.0f)); }));
+        CHECK(change("light", [&](int n) { CHECK(lighting.SetTimeOfDay(n ? 0.0f : 5.5f)); }));
+        CHECK(lighting.SetTimeOfDay(12.0f));
+        CHECK(change("view", [&](int) { LightingManagerTunables().shadowStrength -= 0.1f; }));
+        ++frame;   // a texture's number is only asked for when it is drawn: one live picture, then the overlay is sent again
+        CHECK(draw(false) && std::strcmp(ground.shadowCount.cause, "texture") == 0);
+        extract();
+        ground.drawing.Prepare();
+        CHECK(draw(true));
+        for (std::int32_t& end : g_colEnd) end = 6;
+        CHECK(change("view", [&](int n) { g_culled = true; g_colEnd[5] = n ? 16 : 5; }));
+        g_culled = false;
+        // nothing changed: nothing is built, and a tick's rewrite of equal values is no change
+        extract();
+        ground.drawing.Prepare();
+        CHECK(draw(true));
+        const unsigned builds = ground.drawing.shadowBuilds;
+        native::SetShadowOverlayEnabled(ids[0], false);
+        native::SetShadowOverlayEnabled(ids[0], true);
+        CHECK(draw(true));
+        extract();
+        ground.drawing.Prepare();
+        CHECK(draw(true) && ground.drawing.shadowBuilds == builds);
+        // a thumbnail's picture between two others is a live one
+        host.properties.SetBoolValue(native::kRenderSnapshot, true);
+        CHECK(draw(false));
+        host.properties.SetBoolValue(native::kRenderSnapshot, false);
+        CHECK(draw(true));
+        delete native::g_groundScene;
+        native::g_groundScene = nullptr;
+        g_landDecals->Release();
+        g_waterDecals->Release();
+        g_landDecals = g_waterDecals = nullptr;
+        g_keptShadows = true;
+        native::AttachShadowOverlay(*render, second);
+        CHECK(rebuilds("first"));
     }
 
     // Together with the simulation thread: a shadow its tick removed while the main thread presented is gone from the next picture.

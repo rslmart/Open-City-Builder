@@ -5,10 +5,12 @@
 #include <array>
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
 #include "app/NativeDecalOverlay.h"
+#include "app/NativeGroundScene.h"
 #include "app/NativeModelMaker.h"
 #include "app/NativeRenderProperties.h"
 #include "app/NativeTerrainView.h"
@@ -52,12 +54,17 @@ class CellDriver final : public sc4test::FakeGDriver {
 public:
     std::vector<Cell> cells;
     std::vector<std::array<float, 3>> positions;   // every vertex
+    std::vector<std::byte> bytes;                  // every draw: its texture, count and whole vertices
     void InterleavedArrays(gd::eGDVertexFormat format, int stride, const void* data) override {
         FakeGDriver::InterleavedArrays(format, stride, data);
         data_ = static_cast<const std::byte*>(data);
     }
     void DrawArrays(gd::eGDPrimType primitive, int first, int count) override {
         FakeGDriver::DrawArrays(primitive, first, count);
+        const std::uint32_t head[2] = {lastTexture, static_cast<std::uint32_t>(count)};
+        const auto* h = reinterpret_cast<const std::byte*>(head);
+        bytes.insert(bytes.end(), h, h + sizeof head);
+        bytes.insert(bytes.end(), data_ + 32 * first, data_ + 32 * (first + count));
         for (int n = 0; n < count; ++n) std::memcpy(positions.emplace_back().data(), data_ + 32 * (first + n), 12);
         for (int n = 0; n < count; n += 6) {
             float position[3];
@@ -239,10 +246,163 @@ void TestWaterCells() {
     native::DetachDecalOverlays();
     render->Release();
 }
+
+// A label's rendered text: the texture is made when it is asked for (sc4/GlyphTextureManager.h), here a new number each time it was dropped.
+struct Label final : sc4::IOverlayStringTexture {
+    mutable int id = 0, asked = 0;
+    static inline int made = 500;
+    int refs = 1;
+    void AddRef() override { ++refs; }
+    void Release() override { --refs; }
+    void GetSize(std::int32_t& width, std::int32_t& height) const override { width = 64; height = 16; }
+    int GlTextureId() const override { ++asked; return id ? id : id = ++made; }
+};
+
+// The ground's scene (built-in mod "simthread"): whatever changes, the picture is the serial path's to the byte. A change before the
+// packet is in the prepared arrays; one after it makes that picture a live one, and the next is prepared again.
+void TestPrepared() {
+    using namespace sc4;
+    cSTETerrain terrain;
+    CHECK(terrain.Init(64, 64));
+    const float sea = terrain.GetSeaLevel();
+    for (int z = 0; z <= 64; ++z)
+        for (int x = 0; x <= 64; ++x) terrain.SetAltitudeAtVertex(x, z, sea + (x % 7 < 3 ? -3.0f : 2.0f));
+    alignas(cSC4City) static std::byte city[sizeof(cSC4City)] = {};
+    auto* render = new cSC43DRender();
+    render->AddRef();
+    native::AttachDecalOverlays(*render, reinterpret_cast<cSC4City&>(city), terrain);
+    cISC4ViewObject3D* object = nullptr;
+    for (int list = 0; list < 4; ++list)
+        for (const auto& info : render->ViewObjects(list)) object = info.object;
+    CHECK(object != nullptr);
+    if (!object) return;
+    CellDriver driver;
+    SC4DrawContext context;
+    context.SetDriver(&driver);
+    context.Init();
+    native::viewKnown = true;
+    native::viewRowBegin = 10;
+    native::viewRowEnd = 50;
+    native::viewColStart.assign(64, 5);
+    native::viewColEnd.assign(64, 40);
+    Label label;
+    cSTEOverlayManager* managers[4];
+    for (int n = 0; n < 4; ++n) managers[n] = native::DecalOverlayManager(n);
+    std::uint32_t ids[8] = {};
+    for (int n = 0; n < 4; ++n) ids[n] = managers[n]->AddDecal(100u + static_cast<std::uint32_t>(n), cS3DVector2{300.0f, 300.0f + 20.0f * static_cast<float>(n)}, 90.0f, 0.1f);
+    const std::uint32_t text = managers[0]->AddDecal(&label, cS3DVector2{400.0f, 400.0f}, 64.0f, 0.0f);
+    const std::uint32_t ring = managers[2]->AddRingDecal(110u, cS3DVector2{400.0f, 400.0f}, 200.0f, 0.0f);
+    {
+        native::g_groundScene = new cGroundScene(terrain, {nullptr, managers[0], managers[1], managers[2], managers[3]});
+        cGroundScene& ground = *native::g_groundScene;
+        const auto next = [&] {
+            scene::ViewRows r;
+            r.known = native::TerrainViewCullingInfo(r.rowBegin, r.rowEnd, r.colStart, r.colEnd);
+            ground.Extract({}, native::NextDecalView(r), nullptr);
+            ground.drawing.Prepare();
+        };
+        std::vector<std::byte> before;
+        const auto draw = [&](bool prepared) {
+            const unsigned was = ground.decalCount.prepared;
+            driver.bytes.clear();
+            object->DrawViewObject(context);
+            const std::vector<std::byte> drawn = driver.bytes;
+            native::g_groundScene = nullptr;
+            driver.bytes.clear();
+            object->DrawViewObject(context);
+            native::g_groundScene = &ground;
+            const bool good = drawn == driver.bytes && !drawn.empty() && (ground.decalCount.prepared == was + 1) == prepared && ground.decalCount.differences == 0;
+            if (!good) std::printf("scene: same %d, prepared %d, wanted %d (%s)\n", drawn == driver.bytes, ground.decalCount.prepared == was + 1, prepared, ground.decalCount.cause);
+            before = drawn;
+            return good;
+        };
+        const auto change = [&](const char* cause, auto&& fn) {
+            const std::vector<std::byte> old = before;
+            fn(0);
+            next();
+            bool good = draw(true) && before != old;
+            next();
+            fn(1);
+            good = draw(false) && std::strcmp(ground.decalCount.cause, cause) == 0 && good;
+            next();
+            return draw(true) && good;
+        };
+        next();
+        CHECK(draw(true));
+        const cS3DVector2 to[2] = {{330.0f, 350.0f}, {360.0f, 310.0f}};
+        for (int n = 0; n < 4; ++n) {
+            cSTEOverlayManager& manager = *managers[n];
+            CHECK(change("overlays", [&](int k) { manager.MoveDecal(ids[n], to[k]); }));
+            CHECK(change("overlays", [&](int k) { manager.SetOverlayAlpha(ids[n], k ? 0.7f : 0.3f); }));
+            CHECK(change("overlays", [&](int k) { manager.SetOverlayColor(ids[n], cS3DVector3{0.5f, k ? 1.0f : 0.0f, 0.25f}); }));
+            CHECK(change("overlays", [&](int k) { manager.SetOverlayEnabled(ids[n], k != 0); }));
+            CHECK(change("overlays", [&](int k) { ids[4 + k] = manager.AddDecal(120u, to[k], 40.0f, 0.0f); }));
+            CHECK(change("overlays", [&](int k) { manager.RemoveOverlay(ids[4 + k]); }));
+        }
+        CHECK(change("overlays", [&](int k) { managers[2]->MoveDecal(ring, to[k]); }));
+        CHECK(change("terrain", [&](int k) { terrain.SetAltitudeAtVertex(20 + k, 20, sea + 9.0f); }));
+        CHECK(change("view", [&](int k) { native::viewColEnd[20] = k ? 30 : 20; }));
+        // a label's texture was dropped and is made anew with another number
+        label.id = 0;
+        next();
+        CHECK(draw(true));
+        label.id = 0;
+        CHECK(draw(false) && std::strcmp(ground.decalCount.cause, "texture") == 0);
+        next();
+        CHECK(draw(true));
+        // and is kept while the label is shown, in every picture, also outside the view
+        managers[0]->MoveDecal(text, cS3DVector2{960.0f, 960.0f});
+        for (int n = 0; n < 3; ++n) {
+            label.asked = 0;
+            next();
+            CHECK(label.asked > 0 && draw(true));
+        }
+        // equal values written again are no change, and nothing is built for them
+        const unsigned builds = ground.drawing.decalBuilds;
+        managers[1]->SetOverlayAlpha(ids[1], 0.7f);
+        CHECK(draw(true));
+        next();
+        CHECK(draw(true) && ground.drawing.decalBuilds == builds);
+        managers[0]->RemoveOverlay(text);
+        for (int n = 0; n < 3; ++n) next();
+        delete native::g_groundScene;
+        native::g_groundScene = nullptr;
+    }
+    native::DetachDecalOverlays();
+    CHECK(label.refs == 1);   // the scene's references went with it
+    native::viewKnown = false;
+    render->Release();
+}
+
+// What the first copy of a 512-cell city takes in the stream, and a picture in which nothing changed.
+void TestStreamSize() {
+    using namespace sc4;
+    cSTETerrain terrain;
+    CHECK(terrain.Init(512, 512));
+    struct Texture final : IOverlayTexture {
+        void AddRef() override {}
+        void Release() override {}
+        int GlTextureId() const override { return 1; }
+    } texture;
+    cSTEOverlayManager manager;
+    const cS3DMatrix4 matrix;
+    for (int n = 0; n < 20000; ++n) manager.AddOverlay(&texture, cRZRect{1, 1, 2, 2}, matrix, kOverlayFlagShadow);
+    cGroundScene ground(terrain, {&manager, nullptr, nullptr, nullptr, nullptr});
+    ground.Extract({}, {}, nullptr);
+    const std::size_t first = ground.drawing.link.WaitingBytes();
+    ground.drawing.Prepare();
+    ground.Extract({}, {}, nullptr);
+    CHECK(ground.drawing.link.WaitingBytes() == 0 && ground.drawing.link.Resets() == 1);
+    terrain.SetAltitude(terrain.GetVertIndex(300, 300), 77.0f);
+    ground.Extract({}, {}, nullptr);
+    CHECK(ground.drawing.link.WaitingBytes() > 0 && ground.drawing.link.WaitingBytes() < 5000);   // one tile
+    std::printf("a 512-cell city's heights and 20000 shadows: %zu bytes\n", first);
+}
 }  // namespace
 
 int main() {
     using namespace sc4;
+    setenv("SC4_SCENECHECK", "1", 1);
     cSC4RenderProperties properties;
     SL::spRenderProperties = &properties;
     cSTETerrain terrain;
@@ -285,6 +445,8 @@ int main() {
     properties.SetBoolValue(native::kRenderUseOverlayCulling, true);
     TestCellsInView();
     TestWaterCells();
+    TestPrepared();
+    TestStreamSize();
     SL::spRenderProperties = nullptr;
     if (failures == 0) std::printf("all native decal overlay tests passed\n");
     return failures == 0 ? 0 : 1;

@@ -5,7 +5,9 @@
 
 #include <cstdint>
 
-namespace sc4 { class cSC43DRender; class cSTETerrain; class IShadowOverlay; }
+#include "render/scene/GroundArrays.h"
+
+namespace sc4 { class cSC43DRender; class cSTETerrain; class IShadowOverlay; class cSTEOverlayManager; }
 
 namespace native {
 
@@ -17,6 +19,10 @@ sc4::IShadowOverlay* TheShadowOverlay();
 // What an occupant's placeable object does with the overlay ids it was given (models rebuilt / occupant hidden).
 void RemoveShadowOverlay(std::uint32_t id);
 void SetShadowOverlayEnabled(std::uint32_t id, bool enabled);
+
+// The pass as the next picture will draw it, with these row tables of the terrain view; and the manager of its model shadows.
+scene::ShadowView NextShadowView(const scene::ViewRows& rows);
+sc4::cSTEOverlayManager* ShadowOverlayManager();
 
 // The kept shadow arrays (built-in mod "keptshadows"), counted since the start of the process. SC4_SHADOWCHECK=1 also builds fresh
 // arrays in every picture that would draw the kept ones, compares the two and prints each difference.
