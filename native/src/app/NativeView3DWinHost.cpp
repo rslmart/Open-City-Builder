@@ -46,6 +46,7 @@
 #include "app/NativeDemolishTool.h"
 #include "app/NativeCity.h"
 #include "app/NativeGroundScene.h"
+#include "app/CityInbox.h"
 #include "platform/Unwired.h"
 #include "app/NativeLighting.h"
 #include "app/NativeCitySystems.h"
@@ -268,8 +269,9 @@ public:
     bool QueryInterface(std::uint32_t, void**) override { return false; }
     std::uint32_t AddRef() override { return 2; }   // static: the view's reference never frees it
     std::uint32_t Release() override { return 1; }
-    void Pause() override { if (auto* s = Sim()) s->HiddenPause(); }
-    void Resume() override { if (auto* s = Sim()) s->HiddenResume(); }
+    // The view keeps which of the two it asked for last, so they reach the simulator in pairs, also from one paint.
+    void Pause() override { native::AskCity([] { if (auto* s = Sim()) s->HiddenPause(); }); }
+    void Resume() override { native::AskCity([] { if (auto* s = Sim()) s->HiddenResume(); }); }
     int Speed() override { auto* s = Sim(); return s ? s->GetSimSpeed() : 0; }
     bool IsPaused() override { auto* s = Sim(); return !s || s->IsPaused(); }
     void UserPause() override { if (auto* s = Sim()) s->Pause(); }
@@ -793,6 +795,7 @@ struct StubView3DWin final : IView3DWinHost {
         return true;
     }
     bool PopupModalDialogsSafe() override { return ActiveWinMgr() && ActiveWinMgr()->modalDialogs; }
+    void AskCity(std::function<void()> call) override { native::AskCity(std::move(call)); }
     bool PopupModalDialogsEnabled() override { return ActiveWinMgr() && ActiveWinMgr()->modalDialogs; }
     bool KeepSimulatorRunningWhileViewMoves() override { return native::BuiltinModOn("viewmovesim"); }
     bool MayorModeTerraforming() override { return native::BuiltinModOn("mayorterraform"); }
@@ -873,7 +876,10 @@ struct StubView3DWin final : IView3DWinHost {
     }
     void SetDrawContextFrameMarker(void* drawContext, std::uint32_t frame) override {}
     void OnView3DCreate(cISC4View3DWin* view) override {}
-    void OnView3DShutdown() override { SL::OnView3DShutdown(); }
+    void OnView3DShutdown() override {
+        native::g_cityInbox.Drop();
+        SL::OnView3DShutdown();
+    }
     void OnView3DInit() override { native::CityViewInit(); }   // SL::OnView3DInit with the view's objects
     void GetCityName(cIGZString& out) override { if (cSC4City* city = LoadedCity()) city->GetCityName(out); }
     bool CityEstablished() override { cSC4City* city = LoadedCity(); return city && city->GetEstablished(); }

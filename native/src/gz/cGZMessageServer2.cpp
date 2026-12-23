@@ -47,7 +47,7 @@ bool cGZMessageServer2::Shutdown() {
 
 // ---- sending ------------------------------------------------------------------------------------------
 
-bool cGZMessageServer2::MessageSend(cIGZMessage2* message) {
+bool cGZMessageServer2::MessageSendTo(cIGZMessage2* message, const std::function<bool(cIGZMessageTarget2*)>& picks) {
     std::vector<cRZAutoRefCount<cIGZMessageTarget2>> targets;
     {
         std::lock_guard<std::recursive_mutex> guard(notificationLock_);
@@ -63,6 +63,7 @@ bool cGZMessageServer2::MessageSend(cIGZMessage2* message) {
         }
         --walking_;
     }
+    if (picks) std::erase_if(targets, [&](auto& target) { return !picks(target.get()); });
     if (!platform::PerfLogOn()) {
         for (auto& target : targets) target->DoMessage(message);
         return true;

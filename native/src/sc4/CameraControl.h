@@ -74,6 +74,8 @@ public:
     virtual cIGZMessageServer2* MessageServer() = 0;
     // new cRZMessage2Standard, AddRef'd once; the controller Releases it after sending.
     virtual cIGZMessage2Standard* CreateMessage() = 0;
+    // The message server's MessageSend. Port: what a paint sends reaches the city's listeners in the city's next turn.
+    virtual void Send(cIGZMessage2Standard* message);
     // SL::spViewUtilities != null.
     virtual bool HasViewUtilities() = 0;
     // SC4ViewUtilities::UpdateCameraPosition(spViewUtilities, control) @ 0x1001745da

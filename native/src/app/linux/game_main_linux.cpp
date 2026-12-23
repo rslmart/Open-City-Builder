@@ -142,6 +142,7 @@ __declspec(dllexport) unsigned long AmdPowerXpressRequestHighPerformance = 1;
 #include "app/NativeSimHosts.h"
 #include "app/NativeDisasterTools.h"
 #include "app/NativeGroundScene.h"
+#include "app/CityInbox.h"
 #include "app/NativeModelMaker.h"
 #include "app/NativeFonts.h"
 #include "app/NativeGraphics.h"
@@ -1270,6 +1271,7 @@ void PrepareScene(bool mayRelease) {
 void Frame() {
     platform::NestScope nest;   // nothing inside a frame opens a release window of the city lock
     if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal) PlanFrameStart();
+    native::g_cityInbox.Run();   // the turn begins: what the last paint asked for
     platform::FixedStepFrame();
     if (platform::DetTraceOn()) { static std::uint64_t frame = 0; platform::DetTrace("frame", ++frame); }
     gLaps.Start();
@@ -2022,6 +2024,7 @@ void DrainInput() {
 }
 
 void PumpEvents() {
+    native::g_cityInbox.Run();   // before any input reaches the city
     SDL_Event e;
     if (platform::SimThreadActive() && gAppWindow && gAppWindow->View3D()) {
         while (SDL_PollEvent(&e)) HoldEvent(e);
@@ -4549,6 +4552,7 @@ int main(int argc, char** argv) {
     gMgr->modalDialogs = shot.empty();
     gMgr->modalPump = [interactive] {
         const native::InputQueue<SDL_Event>::Handling live(native::HeldInput());   // the dialog's frames are not part of the event that opened it
+        native::g_cityInbox.Run();
         static int frame = 0, dialog = 0;
         // SC4_MODALCLOSE: a scripted run dispatches events under a dialog too, so its close click reaches the dialog
         static const bool modalClose = std::getenv("SC4_MODALCLOSE") != nullptr;

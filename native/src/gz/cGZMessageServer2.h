@@ -11,6 +11,7 @@
 #include <map>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <list>
 #include <mutex>
 #include <unordered_map>
@@ -45,7 +46,9 @@ public:
     bool Init() override;
     bool Shutdown() override;
 
-    bool MessageSend(cIGZMessage2* message) override;
+    bool MessageSend(cIGZMessage2* message) override { return MessageSendTo(message, nullptr); }
+    // Port: as MessageSend, to the listeners the test picks (null: all).
+    bool MessageSendTo(cIGZMessage2* message, const std::function<bool(cIGZMessageTarget2*)>& picks);
     bool MessagePost(cIGZMessage2* message, bool toFront) override;
     bool AddNotification(cIGZMessageTarget2* target, std::uint32_t messageType) override;
     bool RemoveNotification(cIGZMessageTarget2* target, std::uint32_t messageType) override;

@@ -532,6 +532,8 @@ void NativeLevelCellsCommand(bool one, int x, int z) {
     else std::printf("levelcells: cell %d %d not level\n", x, z);
 }
 
+bool HearsForTerrainView(const cIGZMessageTarget2* target) { return target == &g_viewMessages; }
+
 void DetachTerrainView() {
     if (!g_terrainView) return;
     if (g_retiredTerrainView) g_retiredTerrainView->Release();
