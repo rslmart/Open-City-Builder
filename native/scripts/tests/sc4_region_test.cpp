@@ -360,6 +360,32 @@ int main() {
     placed->Release();
     overflow->Release();
 
+    // ---- port: a save at a 1x1 tile's place but three cells high takes no cell and goes to Downloads -------------
+    {
+        fs::create_directories(regions / "TileCheck");
+        Touch((regions / "TileCheck" / "config.bmp").string());
+        Touch((regions / "TileCheck" / "C.sc4").string());
+        auto* tall = new FakeCity(4, 0, 1, 3);
+        tall->name = cRZString("Tall");
+        host.byPath[(regions / "TileCheck" / "C.sc4").string()] = tall;
+        cGZBuffer* bitmap = MakeBitmap(8, 8);
+        PaintSquare(bitmap, 4, 0, 1, 0x00ff0000);   // red: 1x1
+        bufferHost.buffer = bitmap;
+        auto* region = new cSC4Region();
+        region->AddRef();
+        region->SetDirectoryName(cRZString("TileCheck"));
+        region->Init();
+        CHECK(region->GetCity(4, 0) == nullptr && region->GetCity(4, 1) == nullptr && region->GetCity(4, 2) == nullptr);
+        CHECK(!fs::exists(regions / "TileCheck" / "C.sc4"));
+        int arrived = 0;
+        for (const auto& entry : fs::directory_iterator(downloads)) arrived += entry.path().filename().string().rfind("Tall", 0) == 0;
+        CHECK(arrived == 1);
+        region->Release();
+        bitmap->Release();
+        bufferHost.buffer = nullptr;
+        tall->Release();
+    }
+
     // ---- CreateRegion: sanitised directory, " (n)" collision suffix, config bitmap extraction ----------------
     {
         host.resourceCount = 3;

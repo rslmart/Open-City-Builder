@@ -386,7 +386,10 @@ void cSC4Region::LoadCitiesFromDirectory(RegionCityList& out, const cRZString& d
 }
 
 // @ 0x1002a2982: loads the region's city files, puts the ones matching a config-bitmap location into
-// the cell map and keeps the others in the overflow list.
+// the cell map and keeps the others in the overflow list. Port: the save's place and its square size (height too) are checked
+// against the tile before IsCitySpaceOccupied loops over its cells. The original asks that first, with the save's own size,
+// and checks the width only, so a damaged save with a huge size keeps the region busy for a long time and one whose height
+// is wrong takes cells of other tiles. (Tiles do not overlap, so the tile with the save's corner is the one it would fit.)
 void cSC4Region::LoadCities() {
     cRZString directory(RegionDirectoryPath());
     RegionCityList loaded;
@@ -394,20 +397,17 @@ void cSC4Region::LoadCities() {
     for (auto it = loaded.begin(); it != loaded.end();) {
         cISC4RegionalCity* city = it->get();
         bool placed = false;
-        if (!IsCitySpaceOccupied(city)) {
-            int x = 0, z = 0, width = 0, height = 0;
-            RegionHost()->GetCityPosition(city, x, z);
-            RegionHost()->GetCitySize(city, width, height);
-            for (const cLocation& location : locations_) {
-                const std::uint32_t size = 1u << (location.size & 0x1f);
-                if (static_cast<std::uint32_t>((z - location.z) | (x - location.x)) < size) {
-                    if (x == location.x && z == location.z && size == static_cast<std::uint32_t>(width)) {
-                        InsertCity(city);
-                        placed = true;
-                    }
-                    break;
-                }
+        int x = 0, z = 0, width = 0, height = 0;
+        RegionHost()->GetCityPosition(city, x, z);
+        RegionHost()->GetCitySize(city, width, height);
+        for (const cLocation& location : locations_) {
+            if (x != location.x || z != location.z) continue;
+            const std::uint32_t size = 1u << (location.size & 0x1f);
+            if (size == static_cast<std::uint32_t>(width) && width == height && !IsCitySpaceOccupied(city)) {
+                InsertCity(city);
+                placed = true;
             }
+            break;
         }
         if (placed)
             it = loaded.erase(it);
