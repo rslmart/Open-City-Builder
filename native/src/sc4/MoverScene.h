@@ -75,7 +75,7 @@ public:
     // whether it is met for the first time in this picture (then Read fills the rest).
     std::uint32_t Meet(std::uint32_t& mover, s3d::cIS3DModelInstance* model, scene::MoverPicture& picture, bool& first) {
         if (mover == 0) {
-            entries_.push_back({model, nullptr, {}, nullptr, models_.IsSprite(model), 0, 0});
+            entries_.push_back({model, nullptr, {}, nullptr, models_.IsSprite(model)});
             mover = static_cast<std::uint32_t>(entries_.size());
         }
         Entry& entry = entries_[mover - 1];
@@ -109,11 +109,11 @@ public:
                 entry.model->GetWorldBounds(box);
                 out.largestExtent = scene::LargestExtent(box);
             }
-            if (inView) out.light = Light(entry.model, context, out.attributes);
+            if (inView) out.light = Light(entry, context, out.attributes);
         } else if (entry.sprite && !allRecorded_) {
             scene::Sprite sprite;
             if (!models_.ReadSprite(entry.model, context, inView, sprite)) return;
-            if (inView) sprite.light = Light(entry.model, context, sprite.attributes);
+            if (inView) sprite.light = Light(entry, context, sprite.attributes);
             moving.kind = Kind::Sprite;
             moving.at = static_cast<std::uint32_t>(picture.sprites.size());
             picture.sprites.push_back(sprite);
@@ -145,12 +145,20 @@ private:
         scene::Handle handle;
         const scene::MoverResource* sent;          // what the drawing has or will read; alive until it is replaced or removed
         bool sprite;
-        std::uint64_t picture;                     // the last one it was met in,
-        std::uint32_t place;                       // and its place there
+        std::uint64_t picture = 0;                 // the last one it was met in,
+        std::uint32_t place = 0;                   // and its place there
+        cIGZUnknown* owner = nullptr;              // when its shadow was asked for; only compared
+        scene::ModelShadow shadow = scene::ModelShadow::Model;
     };
 
-    static scene::ModelLight Light(s3d::cIS3DModelInstance* model, const SC4DrawContext& context, const s3d::SC4DrawAttributes& attributes) {
-        return (attributes.flags & 4u) == 0 ? context.LightOf(model) : scene::ModelLight{};   // 4: self-lit
+    static scene::TakenLight Light(Entry& entry, const SC4DrawContext& context, const s3d::SC4DrawAttributes& attributes) {
+        if ((attributes.flags & 4u) != 0) return {};   // self-lit
+        cIGZUnknown* owner = entry.model->GetOwner();
+        if (owner != entry.owner && context.LightingManager()) {   // which shadow it takes is its owner's for good
+            entry.owner = owner;
+            entry.shadow = context.LightingManager()->ShadowOf(owner);
+        }
+        return context.LightOf(entry.model, &entry.shadow);
     }
     static std::size_t Bytes(const scene::MoverResource& r) {
         return sizeof r + r.meshes.size() * (sizeof(s3d::MeshRecord) + sizeof(s3d::MaterialRecord) + sizeof(scene::MaterialTextures));

@@ -2690,6 +2690,10 @@ void cSC43DRender::EnableMovers(IMoverModels& models) {
 // The city goes (every way it can: a close, another city loaded, an obliteration), before its components do: nothing of it is
 // drawn again and no reference stays. The models that are still there join again.
 void cSC43DRender::EndMoverEpoch() {
+    const SC4DrawContext::LightCount& light = SC4DrawContext::lightCount;
+    if (SceneCheck())
+        std::fprintf(stderr, "scenecheck: model light: %u worked out ahead, %u by the manager, %u differences\n", light.ahead, light.asked, light.differences);
+    SetSceneLight(nullptr);
     for (std::size_t i = 0; i < movers_->Count(); ++i)
         if (auto* element = static_cast<SC43DGridElement*>(movers_->Model(i)->GetCustomData())) element->mover = 0;
     movers_->BeginEpoch();
@@ -2713,7 +2717,9 @@ void cSC43DRender::DrawMovingView() {
     }
     const double begin = platform::PerfNowMs();
     std::vector<cSC4ModelSortElement> serial[2];
+    const unsigned lit = SC4DrawContext::lightCount.ahead;
     ExtractMovingView(serial);
+    movingStats.lit = SC4DrawContext::lightCount.ahead - lit;
     const double extracted = platform::PerfNowMs();
     movingStats.extractMs = extracted - begin;
     movingStats.models = movingStats.recorded = 0;

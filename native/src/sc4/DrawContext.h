@@ -59,6 +59,7 @@
 #include "render/gd/IGZGDriver.h"
 #include "render/gd/VideoModes.h"
 #include "render/scene/DrawTape.h"
+#include "render/scene/Light.h"
 #include "render/scene/ModelDraw.h"
 #include "sc4/PackedRenderState.h"
 #include "sc4/RenderProperties.h"
@@ -146,6 +147,9 @@ public:
     virtual ~IS4LightingManager() = default;
     virtual void GetGlobalLight(cS3DVector3& out) = 0;                                // vslot 0x50 @ 0x100778042
     virtual bool GetModelLight(s3d::cIS3DModelInstance* instance, cS3DVector3& out) = 0;   // vslot 0x58 @ 0x100778062
+    // Port (built-in mod "simthread"): what GetModelLight asks the model's owner, and a number that moves whenever a model's light may.
+    virtual scene::ModelShadow ShadowOf(cIGZUnknown*) { return scene::ModelShadow::Model; }
+    virtual std::uint64_t ModelLightRevision() const { return 0; }
 };
 
 // cS3DMeshBuilder (unrecovered; the debug box mesh DrawBoundingBox builds, 0x1001c5c4c..0x1001c6139).
@@ -166,6 +170,8 @@ public:
 };
 IMeshBuilderHost* MeshBuilderHost();
 void SetMeshBuilderHost(IMeshBuilderHost* host);
+
+namespace scene { class GroundDrawing; }
 
 // ---------------------------------------------------------------------------------------------
 // The draw context
@@ -254,16 +260,18 @@ public:
     void RenderModelInstance(s3d::cIS3DModelInstance* instance, s3d::cS3DMeshAndMaterial* meshes,
                             const s3d::SC4DrawAttributes* attributes, bool highlight);   // @ 0x100774ad0
     // Port: RenderModelInstance's two halves around scene::PrepareModel: the view it draws the next model with, and the driver
-    // calls. The instance is only asked for its light.
+    // calls. The instance is only asked for its light, and only when none is given.
     scene::ModelView ModelDrawView() const;
     bool ShowsBoundingBoxes() const;   // the debug view: every model draws its boxes instead
     void SubmitModel(const scene::PreparedModel& prepared, const cS3DTransform& transform, s3d::cIS3DModelInstance* instance,
                      const s3d::MeshRecord* meshes, const s3d::MaterialRecord* materials, int count,
-                     const s3d::SC4DrawAttributes& attributes, bool highlight, const scene::ModelLight* light = nullptr,
+                     const s3d::SC4DrawAttributes& attributes, bool highlight, const scene::TakenLight* light = nullptr,
                      const scene::MaterialTextures* textures = nullptr);   // null: asked for here
     void SubmitSprite(const scene::Sprite& sprite);   // s3d::cS3DModelInstanceAnimatedSprite::Draw after its refresh
-    scene::ModelLight LightOf(s3d::cIS3DModelInstance* instance) const;
-    void SetModelShade(const scene::ModelLight& light, const cS3DVector3& shade);
+    // The light of a model (shadow: ShadowOf its owner, when it is known). While this context records and the drawing's light is the
+    // manager's, it is worked out when the calls are made; else the manager is asked here.
+    scene::TakenLight LightOf(s3d::cIS3DModelInstance* instance, const scene::ModelShadow* shadow = nullptr) const;
+    void SetModelShade(const scene::TakenLight& light, const cS3DVector3& shade);
     void DrawBoundingBox(const cS3DBoundingBox& box, const cS3DVector4& color);   // @ 0x100774e5c
 
     // ---- port: recording (render/scene/DrawTape.h) --------------------------------------------------
@@ -271,6 +279,12 @@ public:
     // context, which needs no city then. Its camera is the tape's own copy afterwards (AdoptCamera). null ends the recording.
     using Tape = scene::DrawTape<SC4DrawContext>;
     void RecordOn(Tape* tape);
+    void SetSceneLight(const scene::GroundDrawing* ground) { sceneLight_ = ground; }   // the drawing's own light; null: there is none
+    bool LightAhead() const;   // this context records, and that light is the manager's as it is now
+    struct LightCount {        // of what was recorded: worked out ahead, asked of the manager; SC4_SCENECHECK's differences
+        unsigned ahead, asked, differences;
+    };
+    static inline LightCount lightCount{};
     void AdoptCamera(s3d::cS3DCamera* camera) { camera_ = camera; }   // the pointer only
     // This vertex memory stays as it is until the picture is drawn: it is not copied.
     void LendVertices(const void* begin, std::size_t bytes);
@@ -361,7 +375,7 @@ private:
     sc4::cSC4CameraControl* cameraControl_ = nullptr;   // +0x60 (unused here)
     IS4LightingManager* lightingManager_ = nullptr;     // +0x68
     Tape* tape_ = nullptr;                 // +0x70 (cleared by the original and unused; port: set while this context records)
-    [[maybe_unused]] void* reserved78_ = nullptr;           // +0x78
+    const scene::GroundDrawing* sceneLight_ = nullptr;      // +0x78 (unused by the original; port)
     [[maybe_unused]] std::int32_t pass_ = 0;                // +0x80 (terrain 0 / water 1)
     [[maybe_unused]] std::int32_t reserved84_ = 0;          // +0x84
     std::vector<cS3DVector4> highlightColors_;   // +0x88

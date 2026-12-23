@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "gz/StreamOps.h"
+#include "render/scene/Light.h"
 #include "s3d/MeshAndMaterial.h"
 #include "s3d/S3DMath.h"
 
@@ -25,10 +26,13 @@ struct PreparedModel {
     float matrix[16] = {};        // the same as the driver takes it
 };
 
-// A model's light as the city worked it out (cSC4LightingManager::GetModelLight); own false: the picture's global light.
-struct ModelLight {
-    bool own = false;
+// The light a model takes: the picture's global one, a colour the city worked out (cSC4LightingManager::GetModelLight), or what the
+// drawing's own copy of the light gives for its world box when it is drawn (GroundDrawing::ModelLight).
+struct TakenLight {
+    enum class From : std::uint8_t { Global, Color, Scene } from = From::Global;
+    ModelShadow shadow = ModelShadow::Model;
     cS3DVector3 color{0.0f, 0.0f, 0.0f};
+    cS3DBoundingBox box{};
 };
 // The textures of a material's two layers, read through its bindings.
 struct MaterialTextures {
@@ -42,7 +46,7 @@ struct Sprite {
     std::uint32_t texture = 0;
     std::uint32_t stateValue = 0, stateMask = 0;   // cSC4PackedRenderState
     s3d::SC4DrawAttributes attributes;
-    ModelLight light;
+    TakenLight light;
 };
 
 // The change counter is no part of the value.

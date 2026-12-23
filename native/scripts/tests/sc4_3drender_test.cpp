@@ -25,6 +25,7 @@
 #include "sc4/ModernCamera.h"
 #include "s3d/Camera.h"
 #include "sc4/OccupantManager.h"
+#include "render/scene/GroundDrawing.h"
 #include "sc4/Render3D.h"
 #include "sc4/SCProperty.h"
 #include "sc4/ViewUtilities.h"
@@ -239,7 +240,9 @@ struct LogDriver final : sc4test::FakeGDriver {
 };
 
 struct FakeLighting final : IS4LightingManager {
-    int globals = 0;
+    int globals = 0, asked = 0;
+    std::uint64_t revision = 0;
+    const scene::GroundDrawing* scene = nullptr;   // the light the drawing has a copy of: this one gives the same
     int* deleted = nullptr;
     ~FakeLighting() override {
         if (deleted) ++*deleted;
@@ -249,10 +252,13 @@ struct FakeLighting final : IS4LightingManager {
         ++globals;
     }
     bool GetModelLight(s3d::cIS3DModelInstance* instance, cS3DVector3& out) override {
-        const auto* model = dynamic_cast<const FakeModel*>(instance);
+        ++asked;
+        auto* model = dynamic_cast<FakeModel*>(instance);
         out = model ? model->light : cS3DVector3{1, 1, 1};
+        if (model && scene) out = scene->ModelLight(model->worldBox, scene::ModelShadow::Model);
         return true;
     }
+    std::uint64_t ModelLightRevision() const override { return revision; }
 };
 
 struct FakeSettings final : IRender3DSettings {
@@ -2252,7 +2258,16 @@ int main() {
             double MsUntilTick() override { return 0.0; }
             std::uint32_t Tick(std::uint32_t) override { work(); done = true; return 1; }
         };
-        const auto run = [&](Mode mode, bool endless) {
+        // the drawing's own light: another colour for every place
+        scene::GroundDrawing ground(1u << 20);
+        auto* sceneLight = new scene::LightResource;
+        sceneLight->tuning.testTerrainShadowing = true;
+        ground.link.BeginEpoch(1);
+        ground.link.Insert(sceneLight, sizeof *sceneLight);
+        ground.link.PacketBody().light = 7;
+        ground.link.Publish();
+        ground.Prepare();
+        const auto run = [&](Mode mode, bool endless, bool ownLight) {
             LogDriver log;
             log.store = &store;
             cSC43DRender::StaticSetGDriver(&log);
@@ -2273,6 +2288,11 @@ int main() {
             render->SetCameraControl(control);
             FakeMovers movers;
             if (mode != kOff) render->EnableMovers(movers);
+            if (ownLight) {
+                host.lighting->scene = &ground;
+                host.lighting->revision = 7;
+            }
+            render->SetSceneLight(&ground);
             FakeViewObject under, over;
             under.draw = [](SC4DrawContext& c) { c.SetTexture(901, 0); };
             over.draw = [&](SC4DrawContext& c) {
@@ -2363,12 +2383,16 @@ int main() {
                 change();
                 draw();
             }
+            // with the drawing's own light the manager is not asked, until its light is another one
+            CHECK((host.lighting->asked == 0) == (ownLight && mode != kOff) && (render->movingStats.lit > 0) == (ownLight && mode != kOff));
+            if (ownLight) host.lighting->revision = 8;
             // the camera moves: things at the edge it uncovers
             control->SetViewTargetPosition(cS3DVector3{2300.0f, 0.0f, 2200.0f});
             control->UpdateCameraPosition(sc4::kCameraUpdateCitySize);
             render->SetCameraControl(nullptr);
             render->SetCameraControl(control);
             draw();
+            CHECK(host.lighting->asked > 0);
             if (mode != kOff) {
                 CHECK(render->Movers()->Count() == 100 && render->movingStats.models > 0 && render->movingStats.recorded > 0);
                 CHECK(render->Movers()->drawing.link.Resets() == 0 && movers.out > 0);
@@ -2391,13 +2415,13 @@ int main() {
             cSC43DRender::StaticSetGDriver(&driver);
             return pictures;
         };
-        for (const bool endless : {false, true}) {
-            const std::vector<std::string> off = run(kOff, endless);
+        for (const bool endless : {false, true}) {   // the endless one with the manager's light, the other with the drawing's own
+            const std::vector<std::string> off = run(kOff, endless, !endless);
             CHECK(off.size() == 4 && off[0].size() > 5000 && off[1] == off[0] && off[2] != off[1] && off[3] != off[2]);
             CHECK(off[0].find("texture 10060") != std::string::npos);   // a model with calls of its own
             for (const Mode mode : {kOn, kThreaded}) {
                 if (mode == kThreaded && endless) continue;   // a process has one simulation thread
-                const std::vector<std::string> on = run(mode, endless);
+                const std::vector<std::string> on = run(mode, endless, !endless);
                 for (std::size_t i = 0; i < off.size(); ++i) {
                     if (on[i] == off[i]) continue;
                     ++failures;
@@ -2408,6 +2432,8 @@ int main() {
                 }
             }
         }
+        ground.Drop();
+        ground.link.FreeReturned([](scene::GroundResource* r) { delete static_cast<scene::LightResource*>(r); });
     }
 
     (void)driver;

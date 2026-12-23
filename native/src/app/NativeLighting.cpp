@@ -155,6 +155,7 @@ public:
         if (g_terrain) g_terrain->GetLerpedNormal(x, z, n);
         out = cS3DVector3{n.x, n.y, n.z};
     }
+    std::uint64_t NormalRevision() const override { return g_terrain ? g_terrain->NormalRevision() : 0; }
     void DoLighting(const SC4RectInt& rect) override { if (g_terrain) g_terrain->DoLighting(Rect(rect)); }
     void RedisplayTerrain(bool a, bool b, const SC4RectInt& rect, std::uint32_t flags) override {
         if (g_terrain) g_terrain->RedisplayTerrain(a, b, Rect(rect), static_cast<std::int32_t>(flags));

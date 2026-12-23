@@ -1,14 +1,19 @@
 // The ground as the drawing keeps it (built-in mod "simthread", port): the overlays (shadows, decals), the terrain's heights and
 // the hills' shade as resources, and in each picture's packet the light, the sea and the view. Prepare builds the shadow and decal
 // arrays from them and needs no city lock: it reads the link only. The city's side is sc4/GroundScene.h.
+//
+// Also the city's light (Light.h), sent when it changes, with what it needs of the ground: the crests' own height with hill shadows,
+// the vertices' normals without. LightColor, LightColorAt and ModelLight give the lighting manager's results to the bit.
 #pragma once
 
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <vector>
 
 #include "render/scene/GroundArrays.h"
+#include "render/scene/Light.h"
 #include "render/scene/SceneLink.h"
 
 namespace scene {
@@ -16,7 +21,7 @@ namespace scene {
 constexpr int kTileShift = 5, kTileSide = 1 << kTileShift;   // vertices
 
 struct GroundResource : Returnable {
-    enum class Kind : std::uint8_t { Overlay, Heights, Crests };
+    enum class Kind : std::uint8_t { Overlay, Heights, Crests, CrestLevels, NormalsX, NormalsY, NormalsZ, Light };   // the tiles from Heights to NormalsZ
     explicit GroundResource(Kind k) : kind(k) {}
     const Kind kind;
 };
@@ -32,10 +37,20 @@ struct OverlayResource : GroundResource {   // a copy of a cOverlay
     void* texture = nullptr;   // the city's references (only its side looks at what they are): a texture, or a label's text
     void* text = nullptr;
 };
-struct TileResource : GroundResource {   // of a grid with one value per terrain vertex: the altitude, or how far the hills' shadow stands above it
+// Of a grid with one value per terrain vertex: the altitude, how far the hills' shadow stands above it, the height of that shadow, or
+// a component of the normal.
+struct TileResource : GroundResource {
     explicit TileResource(Kind k) : GroundResource(k) {}
     int tilesX = 0, tilesZ = 0, tile = 0;   // the grid, and the place in it (row by row)
     float values[kTileSide * kTileSide] = {};
+};
+
+struct LightResource : GroundResource {
+    LightResource() : GroundResource(Kind::Light) {}
+    Light light;   // its maps point into the pixels below
+    LightTuning tuning;
+    struct Pixels { std::vector<std::uint32_t> of[2]; };
+    std::shared_ptr<const Pixels> pixels;   // the same through the day
 };
 
 // A view with row tables of its own.
@@ -67,6 +82,7 @@ private:
 struct GroundPicture {
     std::uint64_t serial = 0;   // counts the packets
     int vertsX = 0, vertsZ = 0;
+    std::uint64_t light = 0;    // cSC4LightingManager::ModelLightRevision; 0: no lighting
     HillShade hill;
     KeptView<ShadowView> shadows;
     KeptView<DecalView> decals;
@@ -82,8 +98,12 @@ public:
         link.FinishPicture(picture_);
         if (!link.Acquire(++picture_, [this](const GroundResource* before, const GroundResource* now) { Apply(before, now); })) return;
         ready_ = link.Current().complete;
+        lightRevision_ = 0;
         if (!ready_) return;
         const GroundPicture& in = link.Current().body;
+        if (light_) lightRevision_ = in.light;
+        vertsX_ = in.vertsX;
+        vertsZ_ = in.vertsZ;
         if (shadowsStale_ || !(in.hill == hill_) || !SameView(in.shadows.view, shadowView_.view)) {
             shadowView_.Set(in.shadows.view);
             hill_ = in.hill;
@@ -108,6 +128,17 @@ public:
     // The arrays are those of the packet with this number.
     bool Ready(std::uint64_t serial) { return ready_ && link.Current().body.serial == serial; }
 
+    // The light of the last packet, as the manager with this revision gives it; 0: there is none, and nothing below may be asked.
+    std::uint64_t LightRevision() const { return lightRevision_; }
+    cS3DVector3 GlobalLight() const { return light_->light.global; }
+    cS3DVector3 LightColor(const cS3DVector3& direction) const { return scene::LightColor(light_->light, light_->tuning, direction); }
+    cS3DVector3 LightColorAt(const cS3DVector3& normal, const cS3DVector3& position) const {
+        return scene::LightColorAt(light_->light, light_->tuning, LightSource{*this}, normal, position);
+    }
+    cS3DVector3 ModelLight(const cS3DBoundingBox& box, ModelShadow shadow) const {
+        return scene::ModelLight(light_->light, light_->tuning, LightSource{*this}, box, shadow);
+    }
+
     // Nothing is kept: everything goes to the return list (the caller holds the city).
     void Drop() {
         ready_ = false;
@@ -117,7 +148,9 @@ public:
         shadowsUsed.clear();
         decalsUsed.clear();
         for (auto& layer : overlays_) layer.clear();
-        heights_ = crests_ = {};
+        for (Grid& grid : grids_) grid = {};
+        light_ = nullptr;
+        lightRevision_ = 0;
         link.Drop();
     }
 
@@ -154,14 +187,32 @@ private:
         std::uint32_t Slots(int layer) const { return static_cast<std::uint32_t>(ground.overlays_[layer].size()); }
         const OverlayResource* Overlay(int layer, std::uint32_t slot) const { return ground.overlays_[layer][slot]; }
         int TextureId(const OverlayResource& overlay) { used.push_back(&overlay); return overlay.textureId; }
-        float Height(int x, int z) const { return ground.heights_.At(x, z); }
+        float Height(int x, int z) const { return ground.grids_[kHeights].At(x, z); }
         float Falloff(const cS3DVector2& position) const {
             if (!in.hill.known) return 1.0f;
             const int x = static_cast<int>(std::floor(position.x * 0.0625f)), z = static_cast<int>(std::floor(position.y * 0.0625f));
-            return x < 0 || z < 0 || x >= in.vertsX || z >= in.vertsZ ? 0.0f : in.hill.Strength(ground.crests_.At(x, z));
+            return x < 0 || z < 0 || x >= in.vertsX || z >= in.vertsZ ? 0.0f : in.hill.Strength(ground.grids_[kCrests].At(x, z));
         }
         void Visiting(int, std::uint32_t, const OverlayResource&, int) const {}
         void OutOfView(const OverlayResource&) const {}
+    };
+
+    struct LightSource {
+        const GroundDrawing& ground;
+        // The manager's crest array runs along the view: its place back to the vertex.
+        bool Crest(std::int32_t index, float& crest) const {
+            const Light& light = ground.light_->light;
+            if (index < 0 || index >= ground.vertsX_ * ground.vertsZ_) return false;
+            const int byX = std::abs(light.strideX), byZ = std::abs(light.strideZ), major = std::max({byX, byZ, 1});
+            int x = byX > byZ ? index / major : index % major, z = byX > byZ ? index % major : index / major;
+            if (light.strideX < 0) x = ground.vertsX_ - 1 - x;
+            if (light.strideZ < 0) z = ground.vertsZ_ - 1 - z;
+            crest = ground.grids_[kCrestLevels].At(x, z);
+            return true;
+        }
+        cS3DVector3 Normal(float x, float z) const {
+            return LerpedNormal(x, z, [this](int cx, int cz, int axis) { return ground.grids_[kNormals + axis].At(cx, cz); });
+        }
     };
 
     void Apply(const GroundResource* before, const GroundResource* now) {
@@ -175,12 +226,14 @@ private:
                 else if (slots[overlay.slot] == &overlay) slots[overlay.slot] = nullptr;
                 if (overlay.flags & kShadow) shadowsStale_ = true;
                 if (overlay.flags & kDecal) decalsStale_ = true;
+            } else if (r->kind == GroundResource::Kind::Light) {
+                light_ = static_cast<const LightResource*>(now);
             } else {
                 const auto& tile = *static_cast<const TileResource*>(r);
-                Grid& grid = r->kind == GroundResource::Kind::Heights ? heights_ : crests_;
+                Grid& grid = grids_[static_cast<int>(r->kind) - static_cast<int>(GroundResource::Kind::Heights)];
                 if (r == now) grid.Set(tile);
                 else grid.Forget(tile);
-                shadowsStale_ = true;
+                if (r->kind <= GroundResource::Kind::Crests) shadowsStale_ = true;
                 if (r->kind == GroundResource::Kind::Heights) decalsStale_ = true;
             }
         }
@@ -192,7 +245,11 @@ private:
     KeptView<DecalView> decalView_;
     HillShade hill_;
     std::vector<const OverlayResource*> overlays_[kGroundLayers];   // by slot: the draw order
-    Grid heights_, crests_;
+    enum { kHeights, kCrests, kCrestLevels, kNormals, kGrids = kNormals + 3 };   // the tiles' kinds, in their order
+    Grid grids_[kGrids];
+    const LightResource* light_ = nullptr;
+    std::uint64_t lightRevision_ = 0;
+    int vertsX_ = 0, vertsZ_ = 0;
 };
 
 }  // namespace scene

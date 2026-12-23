@@ -1215,7 +1215,7 @@ int main() {
                 sprite.stateMask = state.mask;
                 sprite.attributes.flags = flags;
                 sprite.attributes.shade[1] = sprite.attributes.shade[3] = 0.5f;
-                sprite.light = {true, lighting.model};
+                sprite.light = {scene::TakenLight::From::Color, {}, lighting.model, {}};
                 if (driver == &submitted) {
                     dc.SubmitSprite(sprite);
                     continue;

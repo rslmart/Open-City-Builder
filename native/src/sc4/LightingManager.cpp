@@ -7,6 +7,7 @@
 
 #include "sc4/LightingManager.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -44,18 +45,6 @@ std::uint32_t FloatBits(float v) {
     return bits;
 }
 
-// floor(x) as the original computes it: (int)(x - 0.5 + 12582912.0) with one correction step for exact values
-// (0x1007783??, 0x100779fe4, 0x10077a334, 0x10077a6e8, ...). The magic add rounds to nearest-even, so the sequence
-// is exactly floor for every input the game passes (positive cell coordinates and texture coordinates).
-std::int32_t LightingFloor(float v) {
-    const std::uint32_t bits = FloatBits(v - 0.5f + 12582912.0f);
-    const std::int32_t rounded = static_cast<std::int32_t>(bits) - 0x4b400000;
-    const std::int32_t candidate = rounded + 1;
-    const float asFloat = static_cast<float>(candidate);
-    if (asFloat != v || std::isnan(asFloat) || std::isnan(v)) return rounded;
-    return candidate;
-}
-
 // ceil(x), the original's second index in the same sequences (used by the colour-map sampler and the shadow rect).
 std::int32_t LightingCeil(float v) {
     const std::uint32_t bits = FloatBits(v + 0.5f + 12582912.0f);
@@ -79,14 +68,6 @@ std::uint8_t LightingByte(float v) {
 void SinCos(float angle, float& sinOut, float& cosOut) {
     sinOut = std::sin(angle);
     cosOut = std::cos(angle);
-}
-
-// The clamp every terrain query makes: min(value, extent - 0.001) with the extent difference computed in double
-// precision, then 0 for negatives (0x1007784c9, 0x100778a90).
-float ClampToTerrain(float value, float extent) {
-    const float maximum = static_cast<float>(static_cast<double>(extent) - 0.001);
-    const float clamped = value <= maximum ? value : maximum;
-    return value < 0.0f ? 0.0f : clamped;
 }
 
 SC4RectInt ToRectInt(const sc4::SC4RectT<int>& rect) { return SC4RectInt{rect.x0, rect.z0, rect.x1, rect.z1}; }
@@ -129,7 +110,7 @@ cS3DVector3 SampleVectorTable(const std::vector<cS3DVector3>& table, float t) {
     const std::int32_t segments = static_cast<std::int32_t>(table.size()) - 1;
     if (segments == 0) return table[0];
     const float x = static_cast<float>(segments) * t;
-    std::int32_t index = LightingFloor(x);
+    std::int32_t index = scene::LightFloor(x);
     if (index < 0) index = 0;
     if (index > segments) index = segments;
     const float frac = x - static_cast<float>(index);
@@ -146,7 +127,7 @@ float SampleFloatTable(const std::vector<float>& table, float t) {
     const std::int32_t segments = static_cast<std::int32_t>(table.size()) - 1;
     if (segments == 0) return table[0];
     const float x = static_cast<float>(segments) * t;
-    std::int32_t index = LightingFloor(x);
+    std::int32_t index = scene::LightFloor(x);
     if (index < 0) index = 0;
     if (index > segments) index = segments;
     const float frac = x - static_cast<float>(index);
@@ -177,12 +158,12 @@ public:
     // The same single-row bilinear-in-x sample the real cImageARGB8 does (0x10077b15a).
     cS3DVector3 SampleColorLerp(float u, float v) const override {
         const float fx = u * 64.0f;
-        std::int32_t x0 = LightingFloor(fx);
+        std::int32_t x0 = scene::LightFloor(fx);
         std::int32_t x1 = LightingCeil(fx);
-        std::int32_t y = LightingFloor(v * 64.0f);
+        std::int32_t y = scene::LightFloor(v * 64.0f);
         if (y < 0) y = 0;
         if (y > 63) y = 63;
-        const float frac = fx - static_cast<float>(LightingFloor(fx));
+        const float frac = fx - static_cast<float>(scene::LightFloor(fx));
         if (x0 < 0) x0 = 0;
         if (x1 < 0) x1 = 0;
         if (x0 > 63) x0 = 63;
@@ -214,6 +195,8 @@ public:
     bool GetModelLight(s3d::cIS3DModelInstance* instance, cS3DVector3& out) override {
         return manager_->GetModelLight(instance, &out);
     }
+    scene::ModelShadow ShadowOf(cIGZUnknown* owner) override { return manager_->ShadowOf(owner); }
+    std::uint64_t ModelLightRevision() const override { return manager_->ModelLightRevision(); }
 
 private:
     sc4::cSC4LightingManager* manager_;
@@ -308,7 +291,7 @@ bool cSC4LightingManager::Init() {
     if (initialized_) return false;
     if (host_) {
         if (cSC4RenderProperties* renderProperties = host_->RenderProperties())
-            hillShadows_ = renderProperties->IntValue(kShadowQualityPropertyIndex) > 1;
+            light_.hillShadows = renderProperties->IntValue(kShadowQualityPropertyIndex) > 1;
         cISCPropertyHolder* holder = host_->LightingProperties();   // one reference, the caller's
         if (holder != properties_) {
             if (holder) holder->AddRef();
@@ -360,6 +343,7 @@ bool cSC4LightingManager::Init() {
         }
     }
     initialized_ = true;
+    NoteLight();
     return true;
 }
 
@@ -397,7 +381,28 @@ bool cSC4LightingManager::Shutdown() {
         }
     }
     initialized_ = false;
+    NoteLight();
     return true;
+}
+
+// Port: called wherever the light, its maps or its tuning are written; the revision moves only when a value did.
+void cSC4LightingManager::NoteLight() {
+    light_.terrain = terrainMap_ != nullptr;
+    for (int i = 0; i < 2; ++i) {
+        const ILightingColorMap* map = colorMaps_[i];
+        light_.maps[i] = map ? scene::LightMap{map->Pixels(), map->PixelCount(), map->Width(), map->Height(), map->Stride()} : scene::LightMap{};
+    }
+    const scene::LightTuning& tuning = LightingManagerTunables();
+    if (scene::SameLight(light_, notedLight_) && tuning == notedTuning_) return;
+    notedLight_ = light_;
+    notedTuning_ = tuning;
+    lightRevision_ = NextRevision();
+}
+
+std::uint64_t cSC4LightingManager::ModelLightRevision() const {   // no number is given out twice, so the newest stands for all
+    platform::AssertNotPreparing("cSC4LightingManager::ModelLightRevision");
+    const std::uint64_t normals = !light_.hillShadows && terrainMap_ ? terrainMap_->NormalRevision() : 0;
+    return std::max({lightRevision_, shadowRevision_, normals});
 }
 
 // ===================================================================================== properties
@@ -449,7 +454,7 @@ void cSC4LightingManager::ReadProperties() {
         cSCPropertyHelp::GetPropertyValue(properties_, kLightingPropNightShadowFade, tunables.nightShadowFade);
     }
     // ---- apply ---------------------------------------------------------------------------------
-    globalLight_ = tunables.daytimeLight;
+    light_.global = tunables.daytimeLight;
     sampledLight_ = tunables.daytimeLight;
     floorLight_ = cS3DVector3{tunables.daytimeLight.x * tunables.textureFloor,
                               tunables.daytimeLight.y * tunables.textureFloor,
@@ -477,6 +482,7 @@ void cSC4LightingManager::ReadProperties() {
     float sinAzimuth = 0.0f, cosAzimuth = 1.0f;
     SinCos(tunables.sunDirection * 0.017453292f, sinAzimuth, cosAzimuth);
     sunDirectionRaw_ = cS3DVector3{sinAzimuth * cosPitch, -sinPitch, -(cosAzimuth * cosPitch)};
+    NoteLight();
 }
 
 // ===================================================================================== messages
@@ -493,9 +499,9 @@ bool cSC4LightingManager::DoMessage(cIGZMessage2* message) {
                 if (cSC4RenderProperties* renderProperties = host_->RenderProperties()) {
                     LightingManagerTunables().lightingUpdateDelta =
                         renderProperties->FloatValue(kLightingUpdateDeltaPropertyIndex);
-                    const bool wasHillShadows = hillShadows_;
-                    hillShadows_ = renderProperties->IntValue(kShadowQualityPropertyIndex) > 1;
-                    if (wasHillShadows == hillShadows_) return true;
+                    const bool wasHillShadows = light_.hillShadows;
+                    light_.hillShadows = renderProperties->IntValue(kShadowQualityPropertyIndex) > 1;
+                    if (wasHillShadows == light_.hillShadows) return true;
                     int zoom = 0, rotation = 0;
                     if (SC4ViewUtilities* utilities = host_->ViewUtilities()) {
                         zoom = utilities->Zoom();
@@ -534,13 +540,13 @@ bool cSC4LightingManager::DoMessage(cIGZMessage2* message) {
                 }
                 if (terrainMap_) {
                     cellSize_ = terrainMap_->CellSize();
-                    inverseCellSize_ = 1.0f / cellSize_;
+                    light_.inverseCellSize = 1.0f / cellSize_;
                     cellCountX_ = static_cast<float>(terrainMap_->CellCountX());
                     cellCountZ_ = static_cast<float>(terrainMap_->CellCountZ());
                     cellCountXPlus1_ = cellCountX_ + 1.0f;
                     cellCountZPlus1_ = cellCountZ_ + 1.0f;
-                    terrainWidth_ = cellCountX_ * cellSize_;
-                    terrainDepth_ = cellSize_ * cellCountZ_;
+                    light_.width = cellCountX_ * cellSize_;
+                    light_.depth = cellSize_ * cellCountZ_;
                     const std::size_t vertices = static_cast<std::size_t>(cellCountZPlus1_ * cellCountXPlus1_);
                     heights_.resize(vertices);
                     crests_.resize(vertices);
@@ -551,6 +557,7 @@ bool cSC4LightingManager::DoMessage(cIGZMessage2* message) {
                     }
                     DoZoomAndRotationChange(zoom, rotation);
                 }
+                NoteLight();
             }
             return true;
         }
@@ -568,11 +575,11 @@ bool cSC4LightingManager::DoMessage(cIGZMessage2* message) {
         }
         case kLightingMessageTerrainRegionEnd: {   // 0x6a3b0afd
             accumulating_ = false;
-            if (!hillShadows_ || !terrain_) return true;
+            if (!light_.hillShadows || !terrain_) return true;
             if (accumulateRect_.x1 < accumulateRect_.x0) return true;
             if (!terrain_->IsInitialized()) return true;
-            const std::ptrdiff_t offset = static_cast<std::ptrdiff_t>(accumulateRect_.z0) * strideZ_ +
-                                          static_cast<std::ptrdiff_t>(accumulateRect_.x0) * strideX_ + heightBase_;
+            const std::ptrdiff_t offset = static_cast<std::ptrdiff_t>(accumulateRect_.z0) * light_.strideZ +
+                                          static_cast<std::ptrdiff_t>(accumulateRect_.x0) * light_.strideX + light_.base;
             FillHeights(accumulateRect_, offset);
             FindHillShadows();
             if (hillRect_.z0 < 0) return true;
@@ -587,7 +594,7 @@ bool cSC4LightingManager::DoMessage(cIGZMessage2* message) {
             return true;
         }
         case kLightingMessageTerrainRegionUpdated: {   // 0x278e6003: two packed 16-bit cell coordinates
-            if (!terrain_ || !hillShadows_) return true;
+            if (!terrain_ || !light_.hillShadows) return true;
             const std::uint32_t data1 = MessageData1(message);
             const std::uint32_t data2 = MessageData2(message);
             SC4RectT<int> rect{static_cast<int>(data1 >> 16), static_cast<int>(data2 >> 16),
@@ -597,8 +604,8 @@ bool cSC4LightingManager::DoMessage(cIGZMessage2* message) {
                 return true;
             }
             if (!terrain_->IsInitialized()) return true;
-            const std::ptrdiff_t offset = static_cast<std::ptrdiff_t>(rect.z0) * strideZ_ +
-                                          static_cast<std::ptrdiff_t>(rect.x0) * strideX_ + heightBase_;
+            const std::ptrdiff_t offset = static_cast<std::ptrdiff_t>(rect.z0) * light_.strideZ +
+                                          static_cast<std::ptrdiff_t>(rect.x0) * light_.strideX + light_.base;
             FillHeights(rect, offset);
             FindHillShadows();
             if (hillRect_.z0 < 0) return true;
@@ -616,15 +623,15 @@ bool cSC4LightingManager::DoMessage(cIGZMessage2* message) {
     }
 }
 
-// The original passes `heights_.data() + heightBase_` to GetAltitudes; the helper keeps the pointer arithmetic
-// (including a potentially negative heightBase_) in one place and bounds-guards the destination.
+// The original passes `heights_.data() + light_.base` to GetAltitudes; the helper keeps the pointer arithmetic
+// (including a potentially negative light_.base) in one place and bounds-guards the destination.
 void cSC4LightingManager::FillHeights(const SC4RectT<int>& rect, std::ptrdiff_t offset) {
     if (!terrain_) return;
     if (heights_.empty()) return;
     shadowRevision_ = NextRevision();
     float* destination = heights_.data();
     if (offset >= 0 && static_cast<std::size_t>(offset) < heights_.size()) destination += offset;
-    terrain_->GetAltitudes(ToRectInt(rect), destination, strideZ_, strideX_);
+    terrain_->GetAltitudes(ToRectInt(rect), destination, light_.strideZ, light_.strideX);
 }
 
 // ===================================================================================== zoom / rotation
@@ -634,63 +641,64 @@ void cSC4LightingManager::DoZoomAndRotationChange(int zoom, int rotation) {
     // hill-frame centre / axis are derived and the six directional light colours are sampled.
     shadowRevision_ = NextRevision();   // the strides, also without hill shadows
     rotatedSun_ = sunDirectionRaw_;
-    diffuseDirection_ = cS3DVector3{0.666666687f, 0.333333343f, -0.666666687f};
-    sideDirection_ = cS3DVector3{-0.577350259f, 0.577350259f, 0.577350259f};
-    SC4ViewUtilities::RotateVector(&sideDirection_.x, rotation);
-    SC4ViewUtilities::RotateVector(&diffuseDirection_.x, rotation);
+    light_.diffuse = cS3DVector3{0.666666687f, 0.333333343f, -0.666666687f};
+    light_.side = cS3DVector3{-0.577350259f, 0.577350259f, 0.577350259f};
+    SC4ViewUtilities::RotateVector(&light_.side.x, rotation);
+    SC4ViewUtilities::RotateVector(&light_.diffuse.x, rotation);
     SC4ViewUtilities::RotateVector(&rotatedSun_.x, rotation);
     // The angle is computed in double precision (rotation * -pi/2) and then rounded to float.
     const float angle = static_cast<float>(static_cast<double>(rotation) * -1.5707963267948966);
     float sinAngle = 0.0f, cosAngle = 1.0f;
     SinCos(angle, sinAngle, cosAngle);
-    rotationMatrix_[0] = cosAngle;      // +0xb8
-    rotationMatrix_[1] = -sinAngle;     // +0xbc
-    rotationMatrix_[2] = sinAngle;      // +0xc0
-    rotationMatrix_[3] = cosAngle;      // +0xc4
-    hillCentre_.x = terrainWidth_ * -0.5f;
+    light_.rotation[0] = cosAngle;      // +0xb8
+    light_.rotation[1] = -sinAngle;     // +0xbc
+    light_.rotation[2] = sinAngle;      // +0xc0
+    light_.rotation[3] = cosAngle;      // +0xc4
+    hillCentre_.x = light_.width * -0.5f;
     hillCentre_.y = 0.0f;
-    hillCentre_.z = terrainDepth_ * 0.5f;
+    hillCentre_.z = light_.depth * 0.5f;
     hillAxis_.x = 0.0f;
     hillAxis_.y = 0.0f;
-    hillAxis_.z = -(scatterStrength_ / (static_cast<float>(1 << (zoom & 0x1f)) * terrainDepth_));
+    hillAxis_.z = -(scatterStrength_ / (static_cast<float>(1 << (zoom & 0x1f)) * light_.depth));
     SC4ViewUtilities::RotateVector(&hillCentre_.x, rotation);
     SC4ViewUtilities::RotateVector(&hillAxis_.x, rotation);
-    hillCentre_.x = terrainWidth_ * 0.5f + hillCentre_.x;
+    hillCentre_.x = light_.width * 0.5f + hillCentre_.x;
     hillCentre_.y = hillCentre_.y + 0.0f;
-    hillCentre_.z = terrainDepth_ * 0.5f + hillCentre_.z;
+    hillCentre_.z = light_.depth * 0.5f + hillCentre_.z;
     if (terrainMap_) {
         switch (rotation) {
             case 0:
-                strideX_ = static_cast<int>(cellCountZPlus1_);
-                strideZ_ = 1;
-                heightBase_ = 0;
+                light_.strideX = static_cast<int>(cellCountZPlus1_);
+                light_.strideZ = 1;
+                light_.base = 0;
                 break;
             case 1:
-                strideX_ = -1;
-                strideZ_ = static_cast<int>(cellCountXPlus1_);
-                heightBase_ = static_cast<int>(cellCountXPlus1_ + -1.0f);
+                light_.strideX = -1;
+                light_.strideZ = static_cast<int>(cellCountXPlus1_);
+                light_.base = static_cast<int>(cellCountXPlus1_ + -1.0f);
                 break;
             case 2:
-                strideX_ = static_cast<int>(-cellCountZPlus1_);
-                strideZ_ = -1;
-                heightBase_ = static_cast<int>(cellCountZPlus1_ * cellCountXPlus1_ + -1.0f);
+                light_.strideX = static_cast<int>(-cellCountZPlus1_);
+                light_.strideZ = -1;
+                light_.base = static_cast<int>(cellCountZPlus1_ * cellCountXPlus1_ + -1.0f);
                 break;
             case 3:
-                strideX_ = 1;
-                strideZ_ = static_cast<int>(-cellCountXPlus1_);
-                heightBase_ = static_cast<int>((cellCountZPlus1_ + -1.0f) * cellCountXPlus1_);
+                light_.strideX = 1;
+                light_.strideZ = static_cast<int>(-cellCountXPlus1_);
+                light_.base = static_cast<int>((cellCountZPlus1_ + -1.0f) * cellCountXPlus1_);
                 break;
             default:
                 break;
         }
-        if (hillShadows_) {
+        if (light_.hillShadows) {
             const SC4RectT<int> rect{0, 0, static_cast<int>(cellCountXPlus1_ + -1.0f),
                                      static_cast<int>(cellCountZPlus1_ + -1.0f)};
-            FillHeights(rect, heightBase_);
+            FillHeights(rect, light_.base);
             FindHillShadows();
         }
     }
     zoomRotationValid_ = true;
+    NoteLight();
     // The six directional light colours. The original's -Y direction is the same (0, 1, 0) as +Y (the compiler
     // reused the constant because GetModelColor only looks at x and z), so directionalLight_[3] duplicates [2].
     directionalLight_[0] = GetModelColor(cS3DVector3{1.0f, 0.0f, 0.0f});
@@ -806,9 +814,9 @@ bool cSC4LightingManager::SetTimeOfDay(float timeOfDay) {
     }
     timeOfDay_ = timeOfDay;
     SetTimeDependentLightingValues();
-    const float dx = previousLight_.x - globalLight_.x;
-    const float dy = previousLight_.y - globalLight_.y;
-    const float dz = previousLight_.z - globalLight_.z;
+    const float dx = previousLight_.x - light_.global.x;
+    const float dy = previousLight_.y - light_.global.y;
+    const float dz = previousLight_.z - light_.global.z;
     const float distance = std::sqrt(dz * dz + dy * dy + dx * dx);
     const LightingTunables& tunables = LightingManagerTunables();
     const float updateDelta = tunables.lightingUpdateDelta;
@@ -845,7 +853,7 @@ bool cSC4LightingManager::SetTimeOfDay(float timeOfDay) {
         server->MessageSend(changed);
         changed->Release();
     }
-    previousLight_ = globalLight_;
+    previousLight_ = light_.global;
     previousNightValue_ = sampledLight_.x;
     previousSampledY_ = sampledLight_.y;
     previousSampledZ_ = sampledLight_.z;
@@ -883,17 +891,18 @@ void cSC4LightingManager::SetTimeDependentLightingValues() {
     scatterColor_ = scatterColour;
     scatterStrength_ = scatter;
     if (!tintEnabled_) {
-        globalLight_ = sampledLight_;
+        light_.global = sampledLight_;
     } else {
-        globalLight_.x = tintStrength_ * (tintColor_.x - sampledLight_.x) + sampledLight_.x;
-        globalLight_.y = tintStrength_ * (tintColor_.y - sampledLight_.y) + sampledLight_.y;
-        globalLight_.z = tintStrength_ * (tintColor_.z - sampledLight_.z) + sampledLight_.z;
+        light_.global.x = tintStrength_ * (tintColor_.x - sampledLight_.x) + sampledLight_.x;
+        light_.global.y = tintStrength_ * (tintColor_.y - sampledLight_.y) + sampledLight_.y;
+        light_.global.z = tintStrength_ * (tintColor_.z - sampledLight_.z) + sampledLight_.z;
         scatterColor_.x = tintStrength_ * (tintColor_.x - scatterColour.x) + scatterColour.x;
         scatterColor_.y = tintStrength_ * (tintColor_.y - scatterColour.y) + scatterColour.y;
         scatterColor_.z = tintStrength_ * (tintColor_.z - scatterColour.z) + scatterColour.z;
     }
-    floorLight_ = cS3DVector3{tunables.textureFloor * globalLight_.x, tunables.textureFloor * globalLight_.y,
-                              tunables.textureFloor * globalLight_.z};
+    floorLight_ = cS3DVector3{tunables.textureFloor * light_.global.x, tunables.textureFloor * light_.global.y,
+                              tunables.textureFloor * light_.global.z};
+    NoteLight();
 }
 
 void cSC4LightingManager::SetLightingTint(const cS3DVector3& colour, float intensity) {
@@ -920,7 +929,7 @@ void cSC4LightingManager::ResetLightingTint() {
 void cSC4LightingManager::GetGlobalLight(cS3DVector3* out) const {
     platform::AssertNotPreparing("cSC4LightingManager::GetGlobalLight");
     // 0x100778042
-    if (out) *out = globalLight_;
+    if (out) *out = light_.global;
 }
 
 cS3DVector3 cSC4LightingManager::GetShadowDirection() const {
@@ -941,15 +950,22 @@ void cSC4LightingManager::GetShadowParams(float& strength, float& threshold, cS3
 float cSC4LightingManager::GetShadowStrengthFromLocation(const cS3DVector2& position) {
     platform::AssertNotPreparing("cSC4LightingManager::GetShadowStrengthFromLocation");
     // 0x100778d9c: how much shadow the crest casts at a world position; 0 when there is no crest.
-    return HillShade().Strength(CrestAbove(LightingFloor(inverseCellSize_ * position.x), LightingFloor(position.y * inverseCellSize_)));
+    return HillShade().Strength(CrestAbove(scene::LightFloor(light_.inverseCellSize * position.x), scene::LightFloor(position.y * light_.inverseCellSize)));
 }
 
 float cSC4LightingManager::CrestAbove(std::int32_t cellX, std::int32_t cellZ) const {
     platform::AssertNotPreparing("cSC4LightingManager::CrestAbove");
-    const std::int32_t index = cellZ * strideZ_ + heightBase_ + cellX * strideX_;
+    const std::int32_t index = cellZ * light_.strideZ + light_.base + cellX * light_.strideX;
     if (index < 0 || static_cast<std::size_t>(index) >= crests_.size() || static_cast<std::size_t>(index) >= heights_.size())
         return std::numeric_limits<float>::infinity();
     return crests_[static_cast<std::size_t>(index)] - heights_[static_cast<std::size_t>(index)];
+}
+
+float cSC4LightingManager::Crest(std::int32_t cellX, std::int32_t cellZ) const {
+    platform::AssertNotPreparing("cSC4LightingManager::Crest");
+    float crest = 0.0f;
+    LightSource{*this}.Crest(cellZ * light_.strideZ + light_.base + cellX * light_.strideX, crest);
+    return crest;
 }
 
 scene::HillShade cSC4LightingManager::HillShade() const {
@@ -985,32 +1001,8 @@ void cSC4LightingManager::GetDecalShadowParams(cISCPropertyHolder* properties, s
 
 cS3DVector3 cSC4LightingManager::GetModelColor(const cS3DVector3& direction) {
     platform::AssertNotPreparing("cSC4LightingManager::GetModelColor");
-    // 0x1007788e6: samples the *second* colour map (+0x108) using the *first* map's dimensions (a quirk), with the
-    // texture coordinates floored rather than interpolated. Without a map it falls back to GetColor(direction).
-    if (!LightingManagerTunables().useEnvironmentMap || colorMaps_[0] == nullptr || colorMaps_[1] == nullptr)
-        return GetColor(direction);
-    ILightingColorMap* first = colorMaps_[0];
-    ILightingColorMap* second = colorMaps_[1];
-    const std::uint32_t width = first->Width();
-    const std::uint32_t height = first->Height();
-    // p = rotation row 0 . (x, z), q = rotation row 1 . (x, z); the y component is ignored (the original does the
-    // same, which is why the -Y directional light equals +Y).
-    const float p = rotationMatrix_[1] * direction.z + rotationMatrix_[0] * direction.x;
-    const float q = rotationMatrix_[3] * direction.z + rotationMatrix_[2] * direction.x;
-    const float fx = static_cast<float>(static_cast<double>(width) * ((static_cast<double>(p) + 1.0) * 0.5));
-    const float fy = static_cast<float>(static_cast<double>(height) * ((static_cast<double>(q) + 1.0) * 0.5));
-    std::int32_t ix = LightingFloor(fx);
-    std::int32_t iy = LightingFloor(fy);
-    if (static_cast<std::uint32_t>(ix) >= width) ix = static_cast<std::int32_t>(width) - 1;
-    if (static_cast<std::uint32_t>(iy) >= height) iy = static_cast<std::int32_t>(height) - 1;
-    if (ix < 0 || iy < 0 || second->PixelCount() == 0) return GetColor(direction);
-    const std::size_t index = static_cast<std::size_t>(iy) * static_cast<std::size_t>(second->Stride()) +
-                              static_cast<std::size_t>(ix);
-    if (index >= second->PixelCount()) return GetColor(direction);
-    const std::uint32_t pixel = second->Pixels()[index];
-    return cS3DVector3{static_cast<float>(pixel & 0xffu) * 0.003921569f,
-                       static_cast<float>((pixel >> 8) & 0xffu) * 0.003921569f,
-                       static_cast<float>((pixel >> 16) & 0xffu) * 0.003921569f};
+    // 0x1007788e6
+    return scene::LightModelColor(light_, LightingManagerTunables(), direction);
 }
 
 cS3DVector3 cSC4LightingManager::GetColor() {
@@ -1019,85 +1011,15 @@ cS3DVector3 cSC4LightingManager::GetColor() {
 }
 
 cS3DVector3 cSC4LightingManager::GetColor(const cS3DVector3& direction) {
-    // 0x100779fe4: rotate the direction into the view frame (x and z only), then either sample the first colour
-    // map or combine two directional lobes over a 0.05 ambient base. Everything is clamped to 1.
-    const float directionX = direction.x;
-    const float directionY = direction.y;
-    const float directionZ = direction.z;
-    const float rotatedX = rotationMatrix_[1] * directionZ + rotationMatrix_[0] * directionX;
-    const float rotatedZ = rotationMatrix_[3] * directionZ + rotationMatrix_[2] * directionX;
-    cS3DVector3 result{0, 0, 0};
     platform::AssertNotPreparing("cSC4LightingManager::GetColor");
-    if (LightingManagerTunables().useEnvironmentMap && colorMaps_[0] != nullptr &&
-        colorMaps_[0]->PixelCount() != 0) {
-        ILightingColorMap* map = colorMaps_[0];
-        const std::uint32_t width = map->Width();
-        const std::uint32_t height = map->Height();
-        const float fx = static_cast<float>(static_cast<double>(width) * ((static_cast<double>(rotatedX) + 1.0) * 0.5));
-        const float fy = static_cast<float>(static_cast<double>(height) * ((static_cast<double>(rotatedZ) + 1.0) * 0.5));
-        std::int32_t ix = LightingFloor(fx);
-        std::int32_t iy = LightingFloor(fy);
-        if (static_cast<std::uint32_t>(ix) >= width) ix = static_cast<std::int32_t>(width) - 1;
-        if (static_cast<std::uint32_t>(iy) >= height) iy = static_cast<std::int32_t>(height) - 1;
-        if (ix < 0 || iy < 0) return result;
-        const std::size_t index =
-            static_cast<std::size_t>(iy) * static_cast<std::size_t>(map->Stride()) + static_cast<std::size_t>(ix);
-        if (index >= map->PixelCount()) return result;
-        const std::uint32_t pixel = map->Pixels()[index];
-        result.x = static_cast<float>(pixel & 0xffu) * 0.003921569f;
-        result.y = static_cast<float>((pixel >> 8) & 0xffu) * 0.003921569f;
-        result.z = static_cast<float>((pixel >> 16) & 0xffu) * 0.003921569f;
-    } else {
-        result = cS3DVector3{0.05f, 0.05f, 0.05f};
-        // First lobe: the side direction (+0x94, +0x98, +0x9c). r and g get dot + 0.05, b gets 0.8 * dot + 0.05.
-        float dot = sideDirection_.y * directionY + sideDirection_.x * rotatedX + sideDirection_.z * rotatedZ;
-        float red = 0.05f;
-        float green = 0.05f;
-        float blue = 0.05f;
-        if (0.0f < dot) {
-            red = dot + 0.05f;
-            green = dot + 0.05f;
-            blue = 0.8f * dot + 0.05f;
-        }
-        // Second lobe: the diffuse direction (+0x88, +0x8c, +0x90); r unchanged, g += 0.1 * dot, b += 0.5 * dot.
-        const float diffuseDot =
-            diffuseDirection_.y * directionY + diffuseDirection_.x * rotatedX + diffuseDirection_.z * rotatedZ;
-        if (0.0f < diffuseDot) {
-            green = green + 0.1f * diffuseDot;
-            blue = blue + 0.5f * diffuseDot;
-        }
-        result = cS3DVector3{red, green, blue};
-    }
-    if (1.0f < result.x) result.x = 1.0f;
-    if (1.0f < result.y) result.y = 1.0f;
-    if (1.0f < result.z) result.z = 1.0f;
-    return result;
+    // 0x100779fe4
+    return scene::LightColor(light_, LightingManagerTunables(), direction);
 }
 
 cS3DVector3 cSC4LightingManager::GetColor(const cS3DVector3& normal, const cS3DVector3& position) {
-    // 0x10077a334: with hill shadows on, bend the normal by the crest height above the position; then GetColor.
-    if (hillShadows_) {
     platform::AssertNotPreparing("cSC4LightingManager::GetColor");
-        const std::int32_t column = LightingFloor(position.x * inverseCellSize_);
-        const std::int32_t row = LightingFloor(inverseCellSize_ * position.z);
-        const std::int32_t index = row * strideZ_ + heightBase_ + column * strideX_;
-        if (index >= 0 && static_cast<std::size_t>(index) < crests_.size()) {
-            float height = crests_[static_cast<std::size_t>(index)] - position.y;
-            if (0.0f < height) {
-                height = static_cast<float>(static_cast<double>(height * LightingManagerTunables().hillShadowStrength) * 0.01);
-                const float bentX = normal.x + diffuseDirection_.x * height;
-                const float bentY = height * diffuseDirection_.y + normal.y;
-                const float bentZ = normal.z + diffuseDirection_.z * height;
-                float lengthSquared = bentY * bentY + bentX * bentX;
-                lengthSquared = bentZ * bentZ + lengthSquared;
-                if (0.0f < lengthSquared) {
-                    const float inverse = 1.0f / std::sqrt(lengthSquared);
-                    return GetColor(cS3DVector3{bentX * inverse, bentY * inverse, bentZ * inverse});
-                }
-            }
-        }
-    }
-    return GetColor(normal);
+    // 0x10077a334: with hill shadows on, bend the normal by the crest height above the position; then GetColor.
+    return scene::LightColorAt(light_, LightingManagerTunables(), LightSource{*this}, normal, position);
 }
 
 void cSC4LightingManager::GetColor(std::uint8_t& r, std::uint8_t& g, std::uint8_t& b) {
@@ -1127,27 +1049,12 @@ void cSC4LightingManager::GetTerrainColor(const cS3DVector3& position, const cS3
                                           std::uint8_t& g, std::uint8_t& b) {
     platform::AssertNotPreparing("cSC4LightingManager::GetTerrainColor");
     // 0x10077a6e8: the hill-shadow-bent colour, faded by the distance to the hill-frame plane.
-    const LightingTunables& tunables = LightingManagerTunables();
     cS3DVector3 direction = normal;
-    if (hillShadows_) {
-        const std::int32_t column = LightingFloor(position.x * inverseCellSize_);
-        const std::int32_t row = LightingFloor(inverseCellSize_ * position.z);
-        const std::int32_t index = row * strideZ_ + heightBase_ + column * strideX_;
-        if (index >= 0 && static_cast<std::size_t>(index) < crests_.size()) {
-            float height = crests_[static_cast<std::size_t>(index)] - heights_[static_cast<std::size_t>(index)];
-            if (0.0f < height) {
-                height = static_cast<float>(static_cast<double>(height * tunables.hillShadowStrength) * 0.01);
-                const float bentX = normal.x + diffuseDirection_.x * height;
-                const float bentY = height * diffuseDirection_.y + normal.y;
-                const float bentZ = normal.z + diffuseDirection_.z * height;
-                float lengthSquared = bentY * bentY + bentX * bentX;
-                lengthSquared = bentZ * bentZ + lengthSquared;
-                if (0.0f < lengthSquared) {
-                    const float inverse = 1.0f / std::sqrt(lengthSquared);
-                    direction = cS3DVector3{bentX * inverse, bentY * inverse, bentZ * inverse};
-                }
-            }
-        }
+    if (light_.hillShadows) {
+        const std::int32_t index = light_.CrestIndex(position.x, position.z);
+        if (index >= 0 && static_cast<std::size_t>(index) < crests_.size())
+            direction = scene::BendNormal(light_, LightingManagerTunables(), normal,
+                                          crests_[static_cast<std::size_t>(index)] - heights_[static_cast<std::size_t>(index)]);
     }
     // The plane distance: x and z are swapped against the stored centre / axis (the original's order).
     float distance = (position.z - hillCentre_.z) * hillAxis_.z + (position.y - hillCentre_.y) * hillAxis_.y +
@@ -1183,7 +1090,7 @@ void cSC4LightingManager::GetTerrainVertexColors(int row, int column, int count,
     // byte strides. Without hill shadows this is just the light colour and its floor; with them the crest bends the
     // normal and the plane distance fades the shadowed colour.
     const LightingTunables& tunables = LightingManagerTunables();
-    if (!hillShadows_) {
+    if (!light_.hillShadows) {
         for (int i = 0; i < count; ++i) {
             const cS3DVector3 colour = GetColor(*normals);
             colours[0] = LightingByte(colour.x);
@@ -1203,7 +1110,7 @@ void cSC4LightingManager::GetTerrainVertexColors(int row, int column, int count,
         float distance = (static_cast<float>(row) * cellSize_ - hillCentre_.z) * hillAxis_.z +
                          (0.0f - hillCentre_.y) * hillAxis_.y + (z - hillCentre_.x) * hillAxis_.x;
         distance = distance * distance;
-        const std::int32_t index = row * strideZ_ + column * strideX_ + heightBase_;
+        const std::int32_t index = row * light_.strideZ + column * light_.strideX + light_.base;
         cS3DVector3 colour{0, 0, 0};
         if (index >= 0 && static_cast<std::size_t>(index) < crests_.size()) {
             float height = crests_[static_cast<std::size_t>(index)] - heights_[static_cast<std::size_t>(index)];
@@ -1211,9 +1118,9 @@ void cSC4LightingManager::GetTerrainVertexColors(int row, int column, int count,
                 colour = GetColor(*normals);
             } else {
                 height = static_cast<float>(static_cast<double>(height * tunables.hillShadowStrength) * 0.01);
-                const float bentX = normals->x + diffuseDirection_.x * height;
-                const float bentY = height * diffuseDirection_.y + normals->y;
-                const float bentZ = normals->z + diffuseDirection_.z * height;
+                const float bentX = normals->x + light_.diffuse.x * height;
+                const float bentY = height * light_.diffuse.y + normals->y;
+                const float bentZ = normals->z + light_.diffuse.z * height;
                 float lengthSquared = bentZ * bentZ + bentY * bentY + bentX * bentX;
                 cS3DVector3 direction{bentX, bentY, bentZ};
                 if (0.0f < lengthSquared) {
@@ -1242,127 +1149,34 @@ void cSC4LightingManager::GetTerrainVertexColors(int row, int column, int count,
 
 bool cSC4LightingManager::GetModelLight(s3d::cIS3DModelInstance* instance, cS3DVector3* out) {
     platform::AssertNotPreparing("cSC4LightingManager::GetModelLight");
-    // 0x100778062: the model's world box and owner decide the shadow amount (a network piece with flag 0x40000 is
-    // lit without hill shadows, flora and automata get their own amounts); the shade direction comes from the hill
-    // crest or from the terrain normals around the box, and the final colour is
-    // (modelColour * (1 - amount) + modelColour) * globalLight.
+    // 0x100778062: the model's world box and owner decide the light.
     if (!instance || !out) return false;
-    const LightingTunables& tunables = LightingManagerTunables();
-    float shadowAmount = tunables.modelTerrainShadowAmount;
     cS3DBoundingBox box;
     box.min[0] = box.min[1] = box.min[2] = 1.0f;
     box.max[0] = box.max[1] = box.max[2] = 0.0f;
     instance->GetWorldBounds(box);
-    cIGZUnknown* owner = instance->GetOwner();
-    if (owner) {
-        cISC4Occupant* occupant = nullptr;
-        void* raw = nullptr;
-        if (owner->QueryInterface(kGZIID_cISC4Occupant, &raw)) occupant = static_cast<cISC4Occupant*>(raw);
-        if (occupant) {
-            const std::uint32_t type = occupant->GetType();
-            if (host_ && host_->OccupantHasNetworkFlag(occupant, kLightingNetworkFlagSkipShadows)) {
-                const cS3DVector3 model = GetModelColor(cS3DVector3{0.0f, 1.0f, 0.0f});
-                const float scale = 1.0f - shadowAmount;
-                out->x = ((1.0f - model.x) * scale + model.x) * globalLight_.x;
-                out->y = ((1.0f - model.y) * scale + model.y) * globalLight_.y;
-                out->z = ((1.0f - model.z) * scale + model.z) * globalLight_.z;
-                occupant->Release();
-                return true;
-            }
-            float amount = 0.0f;
-            bool matched = false;
-            if (type == kLightingOccupantTypeFlora ||
-                occupant->IsOccupantGroup(kLightingOccupantGroupFloraShadows)) {
-                amount = tunables.floraTerrainShadowAmount;
-                matched = true;
-            } else if (static_cast<std::int32_t>(type) <= 0x480e6150) {
-                if (type == kLightingOccupantTypeAutomataA || type == kLightingOccupantTypeAutomataB) {
-                    amount = tunables.automataTerrainShadowAmount;
-                    matched = true;
-                }
-            } else if (type == kLightingOccupantTypeAutomataC || type == kLightingOccupantTypeAutomataD) {
-                amount = tunables.automataTerrainShadowAmount;
-                matched = true;
-            }
-            if (matched) shadowAmount = amount;
-            occupant->Release();
-        }
-    }
-    cS3DVector3 direction{0.0f, 0.0f, 0.0f};
-    if (tunables.testTerrainShadowing) {
-        // The debug path: the box centre folded into 0..1 by fmod 256.
-        const float averageX = (box.min[0] + box.max[0]) * 0.5f;
-        const float averageZ = (box.min[2] + box.max[2]) * 0.5f;
-        out->x = std::fmod(averageX, 256.0f) * 0.00390625f;
-        out->y = std::fmod(averageZ, 256.0f) * 0.00390625f;
-        out->z = 1.0f;
-        return true;
-    }
-    if (hillShadows_) {
-        direction = cS3DVector3{0.0f, 1.0f, 0.0f};
-        const float averageX = (box.min[0] + box.max[0]) * 0.5f;
-        const float averageZ = (box.min[2] + box.max[2]) * 0.5f;
-        if (0.0f <= averageX && 0.0f <= averageZ && averageX < terrainWidth_ && averageZ < terrainDepth_) {
-            const float averageY = (box.min[1] + box.max[1]) * 0.5f;
-            const std::int32_t column = LightingFloor(averageX * inverseCellSize_);
-            const std::int32_t row = LightingFloor(averageZ * inverseCellSize_);
-            const std::int32_t index = column * strideX_ + heightBase_ + row * strideZ_;
-            if (index >= 0 && static_cast<std::size_t>(index) < crests_.size()) {
-                float height = crests_[static_cast<std::size_t>(index)] - averageY;
-                if (0.0f < height) {
-                    height = static_cast<float>(static_cast<double>(height * tunables.hillShadowStrength) * 0.01);
-                    const float bentX = diffuseDirection_.x * height;
-                    const float bentY = height * diffuseDirection_.y + 1.0f;
-                    const float bentZ = diffuseDirection_.z * height;
-                    float lengthSquared = bentY * bentY + bentX * bentX;
-                    lengthSquared = bentZ * bentZ + lengthSquared;
-                    if (0.0f < lengthSquared) {
-                        const float inverse = 1.0f / std::sqrt(lengthSquared);
-                        direction = cS3DVector3{bentX * inverse, bentY * inverse, bentZ * inverse};
-                    } else {
-                        direction = cS3DVector3{bentX, bentY, bentZ};
-                    }
-                }
-            }
-        }
-    } else if (terrainMap_) {
-        const float spanX = box.max[0] - box.min[0];
-        const float spanZ = box.max[2] - box.min[2];
-        const float extent = spanZ > spanX ? spanZ : spanX;
-        if (50.0f <= extent) {
-            // Four corner normals of the box, averaged.
-            cS3DVector3 normal{0, 0, 0};
-            terrainMap_->TerrainNormal(ClampToTerrain(box.min[0], terrainWidth_),
-                                       ClampToTerrain(box.min[2], terrainDepth_), normal);
-            direction = normal;
-            terrainMap_->TerrainNormal(ClampToTerrain(box.min[0], terrainWidth_),
-                                       ClampToTerrain(box.max[2], terrainDepth_), normal);
-            direction.x += normal.x;
-            direction.y += normal.y;
-            direction.z += normal.z;
-            terrainMap_->TerrainNormal(ClampToTerrain(box.max[0], terrainWidth_),
-                                       ClampToTerrain(box.min[2], terrainDepth_), normal);
-            direction.x += normal.x;
-            direction.y += normal.y;
-            direction.z += normal.z;
-            terrainMap_->TerrainNormal(ClampToTerrain(box.max[0], terrainWidth_),
-                                       ClampToTerrain(box.max[2], terrainDepth_), normal);
-            direction.x = (normal.x + direction.x) * 0.25f;
-            direction.y = (normal.y + direction.y) * 0.25f;
-            direction.z = (normal.z + direction.z) * 0.25f;
-        } else {
-            const float averageX = (box.max[0] + box.min[0]) * 0.5f;
-            const float averageZ = (box.max[2] + box.min[2]) * 0.5f;
-            terrainMap_->TerrainNormal(ClampToTerrain(averageX, terrainWidth_),
-                                       ClampToTerrain(averageZ, terrainDepth_), direction);
-        }
-    }
-    const cS3DVector3 model = GetModelColor(direction);
-    const float scale = 1.0f - shadowAmount;
-    out->x = ((1.0f - model.x) * scale + model.x) * globalLight_.x;
-    out->y = ((1.0f - model.y) * scale + model.y) * globalLight_.y;
-    out->z = ((1.0f - model.z) * scale + model.z) * globalLight_.z;
+    *out = scene::ModelLight(light_, LightingManagerTunables(), LightSource{*this}, box, ShadowOf(instance->GetOwner()));
     return true;
+}
+
+// GetModelLight's part that asks the model's owner: a network piece with flag 0x40000 is lit without the terrain's shadow, flora and
+// automata get their own amounts.
+scene::ModelShadow cSC4LightingManager::ShadowOf(cIGZUnknown* owner) {
+    platform::AssertNotPreparing("cSC4LightingManager::ShadowOf");
+    void* raw = nullptr;
+    if (!owner || !owner->QueryInterface(kGZIID_cISC4Occupant, &raw) || !raw) return scene::ModelShadow::Model;
+    auto* occupant = static_cast<cISC4Occupant*>(raw);
+    const std::uint32_t type = occupant->GetType();
+    auto shadow = scene::ModelShadow::Model;
+    if (host_ && host_->OccupantHasNetworkFlag(occupant, kLightingNetworkFlagSkipShadows))
+        shadow = scene::ModelShadow::Bridge;
+    else if (type == kLightingOccupantTypeFlora || occupant->IsOccupantGroup(kLightingOccupantGroupFloraShadows))
+        shadow = scene::ModelShadow::Flora;
+    else if (type == kLightingOccupantTypeAutomataA || type == kLightingOccupantTypeAutomataB || type == kLightingOccupantTypeAutomataC ||
+             type == kLightingOccupantTypeAutomataD)
+        shadow = scene::ModelShadow::Automata;
+    occupant->Release();
+    return shadow;
 }
 
 void cSC4LightingManager::GetTerrainLighting(const cS3DVector3& position, std::uint8_t& r, std::uint8_t& g,
@@ -1373,30 +1187,10 @@ void cSC4LightingManager::GetTerrainLighting(const cS3DVector3& position, std::u
     const LightingTunables& tunables = LightingManagerTunables();
     cS3DVector3 direction{0.0f, 0.0f, 0.0f};
     if (terrainMap_) {
-        terrainMap_->TerrainNormal(ClampToTerrain(position.x, terrainWidth_),
-                                   ClampToTerrain(position.z, terrainDepth_), direction);
+        terrainMap_->TerrainNormal(scene::ClampToTerrain(position.x, light_.width),
+                                   scene::ClampToTerrain(position.z, light_.depth), direction);
     }
-    if (hillShadows_) {
-        const std::int32_t column = LightingFloor(position.x * inverseCellSize_);
-        const std::int32_t row = LightingFloor(inverseCellSize_ * position.z);
-        const std::int32_t index = column * strideX_ + heightBase_ + row * strideZ_;
-        if (index >= 0 && static_cast<std::size_t>(index) < crests_.size()) {
-            float height = crests_[static_cast<std::size_t>(index)] - position.y;
-            if (0.0f < height) {
-                height = static_cast<float>(static_cast<double>(height * tunables.hillShadowStrength) * 0.01);
-                const float bentX = direction.x + diffuseDirection_.x * height;
-                const float bentY = height * diffuseDirection_.y + direction.y;
-                const float bentZ = direction.z + diffuseDirection_.z * height;
-                float lengthSquared = bentY * bentY + bentX * bentX;
-                lengthSquared = bentZ * bentZ + lengthSquared;
-                if (0.0f < lengthSquared) {
-                    const float inverse = 1.0f / std::sqrt(lengthSquared);
-                    direction = cS3DVector3{bentX * inverse, bentY * inverse, bentZ * inverse};
-                }
-            }
-        }
-    }
-    const cS3DVector3 colour = GetColor(direction);
+    const cS3DVector3 colour = GetColor(direction, position);
     const float scale = 1.0f - tunables.terrainShadowAmount;
     r = LightingByte((1.0f - colour.x) * scale + colour.x);
     g = LightingByte((1.0f - colour.y) * scale + colour.y);
@@ -1582,10 +1376,10 @@ bool cSC4LightingManager::CalcShadowTerrainRect(int count, const cS3DVector3* po
     const float maxX = box.max[0];
     const float maxZ = box.max[2];
     float projectY = box.max[1];
-    std::int32_t cellX0 = LightingFloor(minX * inverseCellSize_);
-    std::int32_t cellZ0 = LightingFloor(minZ * inverseCellSize_);
-    std::int32_t cellX1 = LightingCeil(maxX * inverseCellSize_);
-    std::int32_t cellZ1 = LightingCeil(maxZ * inverseCellSize_);
+    std::int32_t cellX0 = scene::LightFloor(minX * light_.inverseCellSize);
+    std::int32_t cellZ0 = scene::LightFloor(minZ * light_.inverseCellSize);
+    std::int32_t cellX1 = LightingCeil(maxX * light_.inverseCellSize);
+    std::int32_t cellZ1 = LightingCeil(maxZ * light_.inverseCellSize);
     const std::int32_t cellsX = static_cast<std::int32_t>(cellCountX_);
     const std::int32_t cellsZ = static_cast<std::int32_t>(cellCountZ_);
     std::uint32_t x0 = 0, z0 = 0, x1 = 0, z1 = 0;
@@ -1608,8 +1402,8 @@ bool cSC4LightingManager::CalcShadowTerrainRect(int count, const cS3DVector3* po
     // The two min-edge marches: decrement the edge while the projected height is below the terrain, at most
     // `edge - 1` times (the original's do/while (1 < edge + step)).
     auto marchMinZ = [&](std::uint32_t edge, int otherX, float projected) -> std::uint32_t {
-        std::ptrdiff_t index = static_cast<std::ptrdiff_t>(edge) * strideZ_ + heightBase_ +
-                               static_cast<std::ptrdiff_t>(otherX) * strideX_;
+        std::ptrdiff_t index = static_cast<std::ptrdiff_t>(edge) * light_.strideZ + light_.base +
+                               static_cast<std::ptrdiff_t>(otherX) * light_.strideX;
         int step = 0;
         do {
             if (!readable(index)) break;
@@ -1618,14 +1412,14 @@ bool cSC4LightingManager::CalcShadowTerrainRect(int count, const cS3DVector3* po
             projected -= slopeYPerZ * cell;
             const long remaining = static_cast<long>(edge) + step;
             step -= 1;
-            index -= strideZ_;
+            index -= light_.strideZ;
             if (!(1 < remaining)) break;
         } while (true);
         return static_cast<std::uint32_t>(static_cast<int>(edge) + step);
     };
     auto marchMinX = [&](std::uint32_t edge, int otherZ, float projected) -> std::uint32_t {
-        std::ptrdiff_t index = static_cast<std::ptrdiff_t>(edge) * strideX_ + heightBase_ +
-                               static_cast<std::ptrdiff_t>(otherZ) * strideZ_;
+        std::ptrdiff_t index = static_cast<std::ptrdiff_t>(edge) * light_.strideX + light_.base +
+                               static_cast<std::ptrdiff_t>(otherZ) * light_.strideZ;
         int step = 0;
         do {
             if (!readable(index)) break;
@@ -1634,7 +1428,7 @@ bool cSC4LightingManager::CalcShadowTerrainRect(int count, const cS3DVector3* po
             projected -= slopeYPerX * cell;
             const long remaining = static_cast<long>(edge) + step;
             step -= 1;
-            index -= strideX_;
+            index -= light_.strideX;
             if (!(1 < remaining)) break;
         } while (true);
         return static_cast<std::uint32_t>(static_cast<int>(edge) + step);
@@ -1642,8 +1436,8 @@ bool cSC4LightingManager::CalcShadowTerrainRect(int count, const cS3DVector3* po
     // The two max-edge marches: increment the edge while it is inside the map and the projected height is below
     // the terrain.
     auto marchMaxZ = [&](std::uint32_t edge, int otherX, float projected) -> std::uint32_t {
-        std::ptrdiff_t index = static_cast<std::ptrdiff_t>(edge) * strideZ_ + heightBase_ +
-                               static_cast<std::ptrdiff_t>(otherX) * strideX_;
+        std::ptrdiff_t index = static_cast<std::ptrdiff_t>(edge) * light_.strideZ + light_.base +
+                               static_cast<std::ptrdiff_t>(otherX) * light_.strideX;
         if (!(static_cast<float>(static_cast<std::int32_t>(edge)) < cellCountZ_)) return edge;
         do {
             if (!readable(index)) break;
@@ -1651,13 +1445,13 @@ bool cSC4LightingManager::CalcShadowTerrainRect(int count, const cS3DVector3* po
             if (projected < height || projected == height) break;
             edge += 1;
             projected += slopeYPerZ * cell;
-            index += strideZ_;
+            index += light_.strideZ;
         } while (static_cast<float>(static_cast<std::int32_t>(edge)) < cellCountZ_);
         return edge;
     };
     auto marchMaxX = [&](std::uint32_t edge, int otherZ, float projected) -> std::uint32_t {
-        std::ptrdiff_t index = static_cast<std::ptrdiff_t>(edge) * strideX_ + heightBase_ +
-                               static_cast<std::ptrdiff_t>(otherZ) * strideZ_;
+        std::ptrdiff_t index = static_cast<std::ptrdiff_t>(edge) * light_.strideX + light_.base +
+                               static_cast<std::ptrdiff_t>(otherZ) * light_.strideZ;
         if (!(static_cast<float>(static_cast<std::int32_t>(edge)) < cellCountX_)) return edge;
         do {
             if (!readable(index)) break;
@@ -1665,7 +1459,7 @@ bool cSC4LightingManager::CalcShadowTerrainRect(int count, const cS3DVector3* po
             if (projected < height || projected == height) break;
             edge += 1;
             projected += slopeYPerX * cell;
-            index += strideX_;
+            index += light_.strideX;
         } while (static_cast<float>(static_cast<std::int32_t>(edge)) < cellCountX_);
         return edge;
     };

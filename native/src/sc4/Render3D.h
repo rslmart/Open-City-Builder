@@ -638,9 +638,11 @@ public:
     // without the city lock where the picture allows it. Null (the mod off): every model draws itself.
     void EnableMovers(IMoverModels& models);
     cMoverScene* Movers() const { return movers_.get(); }
+    void SetSceneLight(const scene::GroundDrawing* ground) { if (drawContext_) drawContext_->SetSceneLight(ground); }   // null: the manager is asked
     void SetFreeDraw(bool allowed) { freeDraw_ = allowed; }   // Frame()'s own picture: the simulation thread may tick while it is drawn
     struct MovingStats {   // of the last dynamic view
         std::uint32_t models = 0, recorded = 0;   // drawn from their records; draws of recorded calls
+        std::uint32_t lit = 0;                    // models whose light the drawing worked out, the manager not asked
         std::uint32_t differences = 0;            // SC4_SCENECHECK's, over all pictures
         double extractMs = 0, drawMs = 0;
         std::size_t tapeBytes = 0;

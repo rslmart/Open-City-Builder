@@ -30,7 +30,7 @@ struct Mover {
     cS3DTransform transform;
     s3d::SC4DrawAttributes attributes;
     float largestExtent = 0.0f;   // of its world bounds; 0 while small models are not left out
-    ModelLight light;             // of those in view; the others have the global one
+    TakenLight light;             // of those in view; the others have the global one
 };
 
 // A model of the dynamic view, as the walk sees it. A further kind needs a record here, its city side in cMoverScene and

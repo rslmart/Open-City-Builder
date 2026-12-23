@@ -5,11 +5,14 @@
 #include "sc4/DrawContext.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <new>
 #include <type_traits>
 
 #include "gz/GZCOMInterface.h"
+#include "render/scene/GroundDrawing.h"
 #include "s3d/S3DMath.h"
 
 // cISC4Occupant is only needed for the debug bounding-box path of RenderModelInstance; its header pulls in
@@ -604,15 +607,39 @@ void SC4DrawContext::SetModelShade(s3d::cIS3DModelInstance* instance, const cS3D
     SetModelShade(LightOf(instance), shade ? *shade : cS3DVector3{1.0f, 1.0f, 1.0f});
 }
 
-scene::ModelLight SC4DrawContext::LightOf(s3d::cIS3DModelInstance* instance) const {
-    scene::ModelLight light;
-    light.own = lightingManager_ && lightingManager_->GetModelLight(instance, light.color);
+bool SC4DrawContext::LightAhead() const {
+    return tape_ && sceneLight_ && lightingManager_ && sceneLight_->LightRevision() != 0 &&
+           sceneLight_->LightRevision() == lightingManager_->ModelLightRevision();
+}
+
+scene::TakenLight SC4DrawContext::LightOf(s3d::cIS3DModelInstance* instance, const scene::ModelShadow* shadow) const {
+    using From = scene::TakenLight::From;
+    scene::TakenLight light;
+    if (instance && LightAhead()) {
+        light.from = From::Scene;
+        light.box.min[0] = light.box.min[1] = light.box.min[2] = 1.0f;   // as GetModelLight
+        light.box.max[0] = light.box.max[1] = light.box.max[2] = 0.0f;
+        instance->GetWorldBounds(light.box);
+        light.shadow = shadow ? *shadow : lightingManager_->ShadowOf(instance->GetOwner());
+        ++lightCount.ahead;
+        static const bool check = std::getenv("SC4_SCENECHECK") != nullptr;   // =1: every one against the manager's
+        cS3DVector3 live;
+        if (!check || !lightingManager_->GetModelLight(instance, live)) return light;
+        const cS3DVector3 own = sceneLight_->ModelLight(light.box, light.shadow);
+        if (std::memcmp(&live, &own, sizeof live) != 0 && ++lightCount.differences <= 20)
+            std::fprintf(stderr, "scenecheck: model light: prepared %g %g %g, live %g %g %g\n", own.x, own.y, own.z, live.x, live.y, live.z);
+        return light;
+    }
+    if (tape_) ++lightCount.asked;
+    if (lightingManager_ && lightingManager_->GetModelLight(instance, light.color)) light.from = From::Color;
     return light;
 }
 
-void SC4DrawContext::SetModelShade(const scene::ModelLight& own, const cS3DVector3& shade) {
+void SC4DrawContext::SetModelShade(const scene::TakenLight& own, const cS3DVector3& shade) {
     if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetModelShade(own, shade); });
-    cS3DVector3 light = own.own ? own.color : cS3DVector3{ambientLight_[0], ambientLight_[1], ambientLight_[2]};
+    cS3DVector3 light{ambientLight_[0], ambientLight_[1], ambientLight_[2]};
+    if (own.from == scene::TakenLight::From::Color) light = own.color;
+    else if (own.from == scene::TakenLight::From::Scene && sceneLight_ && sceneLight_->LightRevision() != 0) light = sceneLight_->ModelLight(own.box, own.shadow);
     light.x *= shade.x;
     light.y *= shade.y;
     light.z *= shade.z;
@@ -1032,7 +1059,7 @@ scene::ModelView SC4DrawContext::ModelDrawView() const {
 
 void SC4DrawContext::SubmitModel(const scene::PreparedModel& prepared, const cS3DTransform& transform, s3d::cIS3DModelInstance* instance,
                                  const s3d::MeshRecord* meshes, const s3d::MaterialRecord* materials, int count,
-                                 const s3d::SC4DrawAttributes& drawAttributes, bool highlight, const scene::ModelLight* light,
+                                 const s3d::SC4DrawAttributes& drawAttributes, bool highlight, const scene::TakenLight* light,
                                  const scene::MaterialTextures* textures) {
     if (!prepared.drawn) return;
     const s3d::SC4DrawAttributes* attributes = &drawAttributes;
@@ -1182,7 +1209,7 @@ void SC4DrawContext::RecordModel(const cS3DTransform& transform, s3d::cIS3DModel
     const std::size_t recordsAt = tape_->Keep(meshes, n * sizeof(s3d::MeshRecord));   // pointed into the tape when it is played
     const std::size_t materialsAt = tape_->Keep(materials, n * sizeof(s3d::MaterialRecord));
     const std::size_t texturesAt = tape_->Keep(textures.data(), n * sizeof(scene::MaterialTextures));
-    const scene::ModelLight light = !highlight && (attributes.flags & 4u) == 0 ? LightOf(instance) : scene::ModelLight{};
+    const scene::TakenLight light = !highlight && (attributes.flags & 4u) == 0 ? LightOf(instance) : scene::TakenLight{};
     tape_->Put([=](SC4DrawContext& c, std::byte* data) {
         auto* own = reinterpret_cast<TapeMesh*>(data + meshesAt);
         auto* records = reinterpret_cast<s3d::MeshRecord*>(data + recordsAt);

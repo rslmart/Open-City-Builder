@@ -1183,6 +1183,7 @@ void InstallLotBaseTextureHost() { sc4::SetLotBaseTextureHost(&g_lotBaseTextureH
 namespace {
 void DetachGroundScene() {   // before the managers it copies from
     ReportGroundScene();
+    if (g_groundScene && g_render) g_render->SetSceneLight(nullptr);
     delete std::exchange(g_groundScene, nullptr);
 }
 }  // namespace
