@@ -885,6 +885,7 @@ void TestDrawingLight() {
         const scene::GroundDrawing& drawing = scene.drawing;
         const auto next = [&] {   // the next picture's light; true: something was sent for it
             scene.Extract({}, {}, &manager);
+            CHECK(drawing.sentLight == manager.ModelLightRevision());
             const bool sent = scene.drawing.link.WaitingBytes() != 0;
             {
                 platform::CityFreePart part(false);   // any read of the city aborts, as in the game

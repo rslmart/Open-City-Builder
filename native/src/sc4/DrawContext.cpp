@@ -1268,14 +1268,17 @@ void SC4DrawContext::RecordModel(const cS3DTransform& transform, s3d::cIS3DModel
         if (tape_->summing) tape_->Note(&textures[i], sizeof textures[i]);
     }
     const std::size_t meshesAt = tape_->Keep(kept.data(), n * sizeof(TapeMesh));
-    const std::size_t recordsAt = tape_->Keep(meshes, n * sizeof(s3d::MeshRecord));   // pointed into the tape when it is played
     const std::size_t materialsAt = tape_->Keep(materials, n * sizeof(s3d::MaterialRecord));
     const std::size_t texturesAt = tape_->Keep(textures.data(), n * sizeof(scene::MaterialTextures));
     const scene::TakenLight light = !highlight && (attributes.flags & 4u) == 0 ? LightOf(instance) : scene::TakenLight{};
     tape_->Put([=](SC4DrawContext& c, std::byte* data) {
-        auto* own = reinterpret_cast<TapeMesh*>(data + meshesAt);
-        auto* records = reinterpret_cast<s3d::MeshRecord*>(data + recordsAt);
-        for (int i = 0; i < count; ++i) {
+        // pointed into the tape on copies: a kept one may be copied for the drawing anew (cMoverScene::Publish) while it is played
+        static thread_local std::vector<TapeMesh> own;
+        static thread_local std::vector<s3d::MeshRecord> records;
+        const auto* kept = reinterpret_cast<const TapeMesh*>(data + meshesAt);
+        own.assign(kept, kept + count);
+        records.resize(own.size());
+        for (std::size_t i = 0; i < own.size(); ++i) {
             const SC4Mesh mesh = own[i].In(data);
             std::memcpy(records[i].data(), &mesh, sizeof mesh);
         }
@@ -1283,7 +1286,7 @@ void SC4DrawContext::RecordModel(const cS3DTransform& transform, s3d::cIS3DModel
         view.transform = c.ViewForModel();
         scene::PreparedModel prepared;
         scene::PrepareModel(view, transform, 0.0f, prepared);
-        c.SubmitModel(prepared, transform, nullptr, records, reinterpret_cast<const s3d::MaterialRecord*>(data + materialsAt), count, attributes,
+        c.SubmitModel(prepared, transform, nullptr, records.data(), reinterpret_cast<const s3d::MaterialRecord*>(data + materialsAt), count, attributes,
                       highlight, &light, reinterpret_cast<const scene::MaterialTextures*>(data + texturesAt));
     }, transform.flags, transform.scale, transform.rotation, transform.translation, attributes, highlight, light.from, light.shadow, light.color, light.box);
 }

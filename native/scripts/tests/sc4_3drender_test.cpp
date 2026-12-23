@@ -2515,8 +2515,13 @@ int main() {
                         CHECK(tick.done);
                         std::this_thread::sleep_for(std::chrono::milliseconds(20));
                     };
+                    if (ownLight) {   // the simulation thread goes by the light that was sent, not by the one that the drawing has
+                        host.lighting->revision = ground.sentLight = 7;
+                        render->SetSceneLight(&ground);
+                    }
                     CHECK(frame(true));
                     const std::string before = shown();
+                    const int asked = host.lighting->asked;
                     std::uint32_t causes = ~0u;
                     int published = 0;
                     const auto publish = [&] {
@@ -2531,6 +2536,7 @@ int main() {
                         for (std::size_t i = 10; i < 30; ++i) place(models[i], 2300.0f + static_cast<float>(i), 2200.0f), render->MoveModel(&models[i]);
                         publish();
                     });
+                    CHECK((host.lighting->asked == asked) == ownLight);
                     CHECK(causes == 0 && published == 1 && !frame(false) && shown() == before);   // not taken yet
                     CHECK(render->TakeMovingView() && !render->TakeMovingView() && !frame(false));
                     const std::string stepped = shown();
