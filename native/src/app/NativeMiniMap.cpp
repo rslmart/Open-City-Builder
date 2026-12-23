@@ -20,6 +20,7 @@
 #include "gz/cGZPersistResourceManager.h"
 #include "sc4/CameraControl.h"
 #include "sc4/Exemplar.h"
+#include "app/ShownCity.h"
 #include "sc4/NetworkOccupant.h"
 #include "sc4/OccupantManager.h"
 #include "sc4/SC4UI.h"
@@ -300,10 +301,7 @@ public:
     void AskCity(std::function<void()> call) override { native::AskCity(std::move(call)); }
     // SL::spCitySituationManager: the active situation (vslot 0x30) and its current target's position (0x48 -> occupant 0x40)
     struct Situations final : IMiniMapSituation {
-        bool HasActiveSituation() override {
-            sc4::cSC4CitySituationManager* manager = HostCitySituations();
-            return manager && manager->GetActiveSituation() != nullptr;
-        }
+        bool HasActiveSituation() override { return g_shownCity.Now().situation; }
         // A paint gets the place of the turn before (mod "simthread"; else the place now), and asks for the next.
         bool CurrentTargetPosition(float xyz[3]) override {
             native::AskCity([this] {

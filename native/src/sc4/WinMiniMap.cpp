@@ -1,6 +1,7 @@
 // cSC4WinMiniMap — see WinMiniMap.h for the object layout, the vtable groups and the quirks kept.
 //
 // Compile without FMA contraction: every float operation below follows the original's single-precision order.
+#include "platform/Painting.h"
 #include "sc4/CellKey.h"
 #include "sc4/WinMiniMap.h"
 
@@ -621,6 +622,7 @@ void cSC4WinMiniMap::SetOverlay(cIGZBuffer* overlay) {   // 0x1005c57a6
 // ---------------------------------------------------------------------------------------------------------------
 bool cSC4WinMiniMap::DoMessage(cIGZMessage2* message) {   // 0x1005c5260
     const std::uint32_t type = message->GetType();
+    const platform::ShowScope shown(type != kMiniMapMsgCityInit);   // Update is the step that copies
     cIGZMessage2Standard* standard = static_cast<cIGZMessage2Standard*>(message);
     switch (type) {
         case kMiniMapMsgTick: {
@@ -732,6 +734,8 @@ bool cSC4WinMiniMap::DoMessage(cIGZMessage2* message) {   // 0x1005c5260
 // The picture
 // ---------------------------------------------------------------------------------------------------------------
 void cSC4WinMiniMap::Update() {   // 0x1005c5ba4
+    // Port: the map's own pixels are its copy of the city: what changed since the last one, in one go, and nothing while the map is hidden.
+    const platform::ShowScope city(false);
     for (cIGZWin* window = this; window != nullptr; window = window->GetParentWin()) {
         if (!window->IsVisible()) {
             delete[] map_.pixels;

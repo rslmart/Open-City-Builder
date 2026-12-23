@@ -1,3 +1,4 @@
+#include "platform/Painting.h"
 #include "sc4/CellKey.h"
 #include "sc4/WinMapView.h"
 #include "platform/Unwired.h"
@@ -307,6 +308,7 @@ bool cSC4WinMapView::Shutdown() {
 // ---------------------------------------------------------------------------------------------------------------
 bool cSC4WinMapView::DoMessage(cIGZMessage2* message) {   // 0x100349df6
     if (!message) return false;
+    const platform::ShowScope shown(true);   // Update is the step that copies; the highlights still read the city (OCB-P5)
     const std::uint32_t type = message->GetType();   // vslot 0x20
     if (std::binary_search(watchedMessages_.begin(), watchedMessages_.end(), type)) dirty_ = true;
     // The original compares as a signed int, so the high message ids (0x86ad10ee, 0xa6b79602, ...) take the
@@ -459,6 +461,7 @@ void DrawAntialiasedCircle(cIGZBuffer* buffer, float cx, float cy, float radius,
 
 void cSC4WinMapView::Update() {
     if (!viewActive_) return;
+    const platform::ShowScope city(false);   // port: the picture drawn here is the window's copy of the grid, made in one go when it changed
     dirty_ = false;
     if (useMarkedCells_ && markedCells_ && !markedCellsRegistered_) {
         // renderer vslot 0x100: AddMarkedCellView(markedCells, 5, 1000)

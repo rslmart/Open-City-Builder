@@ -1,4 +1,5 @@
 #include "sc4/MySimWinProc.h"
+#include "platform/Painting.h"
 
 #include <algorithm>
 #include <iterator>
@@ -799,6 +800,7 @@ void cSC4MySimWinProc::SetCurrentSim(int index, bool showMode, bool addIfMissing
 // "my sims changed" re-reads the five slots (and falls back to the main page); the two model-selection messages feed the
 // panel's own command handler.
 bool cSC4MySimWinProc::DoMessage(cIGZMessage2* message) {
+    const platform::ShowScope shown(true);   // left (OCB-P5): it keeps the city's own counted objects, so a check build lists its reads
     if (!message) return true;
     const std::uint32_t type = message->GetType();
     if (type == kMySimMsgAdviceAdded) {
