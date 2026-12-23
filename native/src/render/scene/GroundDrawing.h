@@ -188,7 +188,7 @@ private:
         const OverlayResource* Overlay(int layer, std::uint32_t slot) const { return ground.overlays_[layer][slot]; }
         int TextureId(const OverlayResource& overlay) { used.push_back(&overlay); return overlay.textureId; }
         float Height(int x, int z) const { return ground.grids_[kHeights].At(x, z); }
-        float Falloff(const cS3DVector2& position) const {
+        float Falloff(const cS3DVector2& position) const {   // a centre off the map: 0; the city would read a crest beside the array
             if (!in.hill.known) return 1.0f;
             const int x = static_cast<int>(std::floor(position.x * 0.0625f)), z = static_cast<int>(std::floor(position.y * 0.0625f));
             return x < 0 || z < 0 || x >= in.vertsX || z >= in.vertsZ ? 0.0f : in.hill.Strength(ground.grids_[kCrests].At(x, z));
