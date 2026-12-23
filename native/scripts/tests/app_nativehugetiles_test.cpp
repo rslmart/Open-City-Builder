@@ -16,14 +16,12 @@ static int failures = 0;
 namespace fs = std::filesystem;
 
 namespace {
-// config.bmp as a 16 x 16 picture; `ok` = false: the file cannot be read.
+// config.bmp as a 16 x 16 picture.
 struct Host final : ISLBufferHost {
-    bool ok = true;
     bool GetBufferResource(const cGZPersistResourceKey&, std::int32_t, bool, cIGZBuffer**) override { return false; }
     bool HasResource(const cGZPersistResourceKey&) override { return false; }
     bool PreferOpaque() override { return false; }
     bool LoadBufferFromFile(const std::string&, std::int32_t, cIGZBuffer** out) override {
-        if (!ok) return false;
         auto* buffer = new cGZBuffer();
         buffer->AddRef();
         buffer->Init(16, 16, {kBufferColorXRGB8888, 32});
@@ -59,11 +57,12 @@ int main() {
     const fs::path city = region / "City - Big.sc4";
     Write(city, "the 512 city");
 
-    host.ok = false;   // the bitmap cannot be painted: the 512 city and its parts stay as they are
+    // the bitmap cannot be written (a folder is in the way of the temporary file): the 512 city and its parts stay as they are
+    fs::create_directories(region / "config.bmp.new" / "x");
     CHECK(!native::SplitHugeTile(dir, 0, 8, city.string()));
     CHECK(Text(city) == "the 512 city" && fs::exists(kept / "City - 0.sc4") && fs::exists(kept / "parts.txt"));
 
-    host.ok = true;
+    fs::remove_all(region / "config.bmp.new");
     CHECK(native::SplitHugeTile(dir, 0, 8, city.string()));
     CHECK(!fs::exists(city) && !fs::exists(region / "Combined Tiles"));
     for (int i = 0; i < 4; ++i) CHECK(Text(region / ("City - " + std::to_string(i) + ".sc4")) == "part " + std::to_string(i));
@@ -72,12 +71,21 @@ int main() {
     fs::create_directories(kept);
     Write(root / "other.sc4", "other");
     Write(kept / "own.sc4", "own");
-    Write(kept / "parts.txt", "0 ../../../other.sc4\n1 " + (root / "other.sc4").string() + "\n2 ..\n3 own.sc4\n");
+    Write(kept / "parts.txt", "0 ../../../other.sc4\n1 " + (root / "other.sc4").string() + "\n2 ..\n3 own.sc4\r\n");
     native::HugeTileParts read;
     CHECK(native::ReadHugeTileParts(dir, 0, 8, read));
     CHECK(read.saves[0].empty() && read.saves[1].empty() && read.saves[2].empty() && read.saves[3] == (kept / "own.sc4").string());
     CHECK(native::SplitHugeTile(dir, 0, 8, ""));
     CHECK(Text(root / "other.sc4") == "other" && Text(region / "own.sc4") == "own");
+
+    // the tile's folder a link to another place: nothing in it is a part
+    fs::create_directories(root / "elsewhere");
+    fs::create_directories(region / "Combined Tiles");
+    Write(root / "elsewhere" / "own.sc4", "elsewhere");
+    Write(root / "elsewhere" / "parts.txt", "0 own.sc4\n");
+    std::error_code error;
+    fs::create_directory_symlink(root / "elsewhere", kept, error);
+    CHECK(error || !native::ReadHugeTileParts(dir, 0, 8, read));
 
     fs::remove_all(root);
     SetSLBufferHost(nullptr);

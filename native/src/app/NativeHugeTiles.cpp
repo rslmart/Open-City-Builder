@@ -93,13 +93,14 @@ bool PaintConfigBitmap(const std::string& regionDir, const std::function<std::ve
         }
     }
     const std::string temp = path + ".new";
-    {
-        std::ofstream stream(temp, std::ios::binary | std::ios::trunc);
-        if (!stream.write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()))) return false;
-    }
     std::error_code error;
-    fs::rename(temp, path, error);
-    return !error;
+    std::ofstream stream(temp, std::ios::binary | std::ios::trunc);
+    stream.write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
+    stream.close();   // a full disk may show only here
+    if (stream) fs::rename(temp, path, error);
+    if (stream && !error) return true;
+    fs::remove(temp, error);
+    return false;
 }
 
 // A name in `directory` that no file has yet: `name`, then "stem (2).ext", "stem (3).ext" ...
@@ -119,8 +120,13 @@ bool ReadHugeTileParts(const std::string& regionDir, int x, int z, HugeTileParts
     out = HugeTileParts{};
     bool any = false;
     std::error_code error;
+    // The list and its folder may come with a downloaded region, and Split moves what it names: files of this folder only,
+    // and the folder itself no link to another place.
+    for (const fs::path& folder : {dir, dir.parent_path()})
+        if (fs::is_symlink(fs::symlink_status(folder, error))) return false;
     std::string line;
     while (std::getline(stream, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();   // a list written on Windows
         std::istringstream fields(line);
         int index = -1;
         std::string name;
@@ -128,8 +134,7 @@ bool ReadHugeTileParts(const std::string& regionDir, int x, int z, HugeTileParts
         std::getline(fields >> std::ws, name);
         if (name.empty() || name == "-") continue;
         const fs::path save = dir / name;
-        // a file of this folder only: the list may come with a downloaded region, and Split moves what it names
-        if (save.filename() != fs::path(name) || !fs::is_regular_file(save, error)) continue;
+        if (save.filename() != fs::path(name) || !fs::is_regular_file(fs::symlink_status(save, error))) continue;
         out.saves[static_cast<std::size_t>(index)] = save.string();
         any = true;
     }
@@ -150,7 +155,8 @@ bool CombineHugeTile(const std::string& regionDir, int x, int z, const HugeTileP
     auto undo = [&] {
         for (auto it = moved.rbegin(); it != moved.rend(); ++it) fs::rename(it->second, it->first, error);
         list.close();
-        fs::remove_all(dir, error);
+        fs::remove(dir / kPartsFile, error);
+        fs::remove(dir, error);   // only when empty: a save that could not move back stays with it
     };
     for (std::size_t i = 0; i < parts.saves.size(); ++i) {
         const std::string& save = parts.saves[i];
@@ -184,14 +190,17 @@ bool SplitHugeTile(const std::string& regionDir, int x, int z, const std::string
     std::error_code error;
     if (!citySave.empty()) fs::remove(citySave, error);
     HugeTileParts parts;
+    bool allBack = true;
     if (ReadHugeTileParts(regionDir, x, z, parts))
         for (const std::string& save : parts.saves) {
             if (save.empty()) continue;
             fs::rename(save, FreeName(regionDir, fs::path(save).filename()), error);
-            if (error && Debug()) std::fprintf(stderr, "huge tiles: could not move %s back\n", save.c_str());
+            if (!error) continue;
+            allBack = false;
+            std::fprintf(stderr, "huge tiles: could not move %s back\n", save.c_str());
         }
-    fs::remove(dir / kPartsFile, error);
-    fs::remove(dir, error);   // only when empty: a save that could not move back stays with it
+    if (allBack) fs::remove(dir / kPartsFile, error);
+    fs::remove(dir, error);   // only when empty: a save that could not move back stays with it and its list
     fs::remove(dir.parent_path(), error);   // the Combined Tiles folder too, when no other tile is combined
     if (Debug()) std::fprintf(stderr, "huge tiles: split %d,%d\n", x, z);
     return true;
