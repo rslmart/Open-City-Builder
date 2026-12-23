@@ -85,7 +85,13 @@ int main() {
     Write(root / "elsewhere" / "parts.txt", "0 own.sc4\n");
     std::error_code error;
     fs::create_directory_symlink(root / "elsewhere", kept, error);
-    CHECK(error || !native::ReadHugeTileParts(dir, 0, 8, read));
+    // and config.bmp's temporary name a link: the file behind it is not written
+    if (!error) {
+        fs::create_symlink(root / "other.sc4", region / "config.bmp.new", error);
+        CHECK(!native::ReadHugeTileParts(dir, 0, 8, read) && native::SplitHugeTile(dir, 0, 8, ""));
+        CHECK(fs::exists(root / "elsewhere" / "parts.txt") && Text(root / "elsewhere" / "own.sc4") == "elsewhere");
+        CHECK(Text(root / "other.sc4") == "other" && !fs::is_symlink(region / "config.bmp"));
+    }
 
     fs::remove_all(root);
     SetSLBufferHost(nullptr);
