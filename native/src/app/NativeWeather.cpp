@@ -45,34 +45,41 @@ sc4::cSC4Simulator* Simulator() {
     return out;
 }
 
-// SL::spTerrain as the weather simulator calls it (the city's terrain, looked up on each call: the weather initialises first).
+// SL::spTerrain as the weather simulator calls it (the city's terrain, looked up on each call, as the weather
+// initialises first; once for a pass over all cells).
 struct WeatherTerrain final : sc4::IWeatherTerrain {
-    int CellCountX() override { sc4::cSTETerrain* t = Terrain(); return t ? static_cast<int>(t->CellCountX()) : 0; }
-    int CellCountZ() override { sc4::cSTETerrain* t = Terrain(); return t ? static_cast<int>(t->CellCountZ()) : 0; }
+    int CellCountX() override { sc4::cSTETerrain* t = Current(); return t ? static_cast<int>(t->CellCountX()) : 0; }
+    int CellCountZ() override { sc4::cSTETerrain* t = Current(); return t ? static_cast<int>(t->CellCountZ()) : 0; }
     void GetAltitudes(int x0, int z0, int x1, int z1, float* out, int stepX, int stepZ) override {
-        sc4::cSTETerrain* t = Terrain();
+        sc4::cSTETerrain* t = Current();
         if (!t) return;
         // The one caller asks for a single column, its vertices consecutive along z.
         t->GetAltitudes(sc4::TerrainRect{x0, z0, x1, z1}, out, stepZ, static_cast<std::ptrdiff_t>(stepX) * (z1 - z0 + 1));
     }
     float AltitudeAtVertex(int x, int z) override {
-        sc4::cSTETerrain* t = Terrain();
+        sc4::cSTETerrain* t = Current();
         if (!t || x < 0 || z < 0 || static_cast<std::uint32_t>(x) > t->CellCountX() || static_cast<std::uint32_t>(z) > t->CellCountZ()) return 0.0f;
         return t->GetAltitude(static_cast<std::int32_t>(static_cast<std::uint32_t>(z) * (t->CellCountX() + 1) + static_cast<std::uint32_t>(x)));
     }
     bool CellHasWater(int x, int z) override {
-        sc4::cSTETerrain* t = Terrain();
+        sc4::cSTETerrain* t = Current();
         return t && x >= 0 && z >= 0 && t->CellHasWater(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z));
     }
     void VertexNormal(int x, int z, float out[3]) override {
-        sc4::cSTETerrain* t = Terrain();
+        sc4::cSTETerrain* t = Current();
         sc4::TerrainVector3 normal{0.0f, 1.0f, 0.0f};
         if (t && x >= 0 && z >= 0) t->GetVertexNormal(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z), normal);
         out[0] = normal.x;
         out[1] = normal.y;
         out[2] = normal.z;
     }
-    float SeaLevel() override { sc4::cSTETerrain* t = Terrain(); return t ? t->GetSeaLevel() : 0.0f; }
+    float SeaLevel() override { sc4::cSTETerrain* t = Current(); return t ? t->GetSeaLevel() : 0.0f; }
+    void BeginPass() override { pass_ = Terrain(); }
+    void EndPass() override { pass_ = nullptr; }
+
+private:
+    sc4::cSTETerrain* Current() const { return pass_ ? pass_ : Terrain(); }
+    sc4::cSTETerrain* pass_ = nullptr;   // the terrain between BeginPass and EndPass
 };
 
 WeatherTerrain g_weatherTerrain;

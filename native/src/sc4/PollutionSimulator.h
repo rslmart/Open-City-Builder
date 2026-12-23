@@ -167,6 +167,9 @@ public:
     virtual float OrdinanceFactor(std::uint32_t property, std::uint32_t index) = 0;
     virtual int ZoneTypeAt(int cellX, int cellZ) = 0;
     virtual std::uint8_t TrafficAirAt(int cellX, int cellZ) = 0;
+    // Around the walk over the day's cells (port): ZoneTypeAt and TrafficAirAt look their simulators up once for it.
+    virtual void BeginCells() {}
+    virtual void EndCells() {}
     virtual void GarbageDeals(std::uint32_t kind, std::vector<IPollutionDeal*>& out) = 0;   // 0x4773ffe5 import, 0x4773ffe4 export
     virtual void SetSanitationLineItemCost(int item, std::int64_t cost) = 0;               // the sanitation department's line item
     // Init (spec pollution.md 3.6): a city without the sanitation department gets it (0x6a42a8f5 in group 0x4a357eaf, named

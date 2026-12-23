@@ -309,14 +309,15 @@ struct LandValueApi final : IGrowthLandValueApi {
 } g_landValue;
 
 struct TripLengthApi final : IGrowthTrafficDensityApi {   // the trip-length map's cell getter (i386 grid vslot 0x1c)
-    std::uint8_t GetValue(int x, int z) const override {
-        cSC4SimGrid<std::uint8_t>* map = NativeTrafficTripLengthMap();
-        return map ? map->GetCellValue(x, z) : 0;
-    }
+    const cSC4SimGrid<std::uint8_t>* map = nullptr;      // looked up by Density(), which each pass asks once before its cells
+    std::uint8_t GetValue(int x, int z) const override { return map ? map->GetCellValue(x, z) : 0; }
 } g_tripLength;
 
 struct TrafficApi final : IGrowthTrafficApi {   // null until the traffic simulator is initialised: those stages are skipped
-    IGrowthTrafficDensityApi* Density() override { return NativeTrafficTripLengthMap() ? &g_tripLength : nullptr; }
+    IGrowthTrafficDensityApi* Density() override {
+        g_tripLength.map = NativeTrafficTripLengthMap();
+        return g_tripLength.map ? &g_tripLength : nullptr;
+    }
     cSC4SimGrid<std::uint8_t>* CongestionMap() override { return NativeTrafficCommercialMap(); }
 } g_traffic;
 

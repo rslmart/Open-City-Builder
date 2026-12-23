@@ -127,6 +127,9 @@ public:
     virtual bool CellHasWater(int x, int z) = 0;                             // +0x110
     virtual void VertexNormal(int x, int z, float out[3]) = 0;               // +0xe0
     virtual float SeaLevel() = 0;                                            // +0xe8 (water-area scanner)
+    // Around a pass over every cell: the port's host looks the terrain up once for it instead of once per call.
+    virtual void BeginPass() {}
+    virtual void EndPass() {}
 };
 
 // The services the original reaches through SL::sp* globals and the city/simulator vtable slots.
