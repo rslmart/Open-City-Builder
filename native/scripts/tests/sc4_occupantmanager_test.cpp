@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -23,6 +24,7 @@ public:
         hi[0] = x1_; hi[1] = 10; hi[2] = z1_;
     }
     void Move(float dx) { x0_ += dx; x1_ += dx; }
+    void SetKind(std::uint32_t type) { type_ = type; }
     float x0_, z0_, x1_, z1_;
 };
 bool CountCb(cISC4Occupant*, void* ctx) { ++*static_cast<int*>(ctx); return true; }
@@ -322,6 +324,71 @@ int main() {
         wide->Release();
         wide->Release();
         later->Release();
+
+        // "Which building is here?" against the plain search (a filter that is not the manager's own walks the whole cell), after a
+        // random mix of inserts, moves and removals in a grid that came from a save: this size's, then one filed again (192).
+        for (const int columns : {256, 192}) {
+            std::uint32_t seed = 4711;
+            const auto below = [&seed](std::uint32_t n) { seed = seed * 1103515245u + 12345u; return (seed >> 16) % n; };
+            constexpr std::uint32_t kBuilding = 0x278128a0;
+            std::vector<Box*> boxes;
+            const auto place = [&](Box* o) {                       // cells 142..146
+                o->x0_ = 5000.0f + static_cast<float>(below(200)); o->x1_ = o->x0_ + static_cast<float>(1 + below(90));
+                o->z0_ = 5000.0f + static_cast<float>(below(200)); o->z1_ = o->z0_ + static_cast<float>(1 + below(90));
+            };
+            PortMemoryOStream grid;
+            grid.SetUint16(1);
+            grid.SetFloat32(8192); grid.SetFloat32(8192);
+            grid.SetSint32(128); grid.SetSint32(128); grid.SetSint32(512); grid.SetSint32(512);
+            grid.SetUint32(static_cast<std::uint32_t>(columns));
+            for (int x = 0; x < columns; ++x) {
+                grid.SetUint32(static_cast<std::uint32_t>(columns));
+                for (int z = 0; z < columns; ++z) grid.SetUint32(x == 143 && z == 143 ? 20u : 0u);
+            }
+            SaveStream gridStream(grid.bytes());
+            for (int i = 0; i < 80; ++i) {
+                boxes.push_back(new Box(5060, 5060, 5070, 5070, 7));
+                boxes.back()->AddRef();
+                if (i < 20) gridStream.objects.push_back(boxes.back());
+            }
+            auto* mixed = new cSC4OccupantManager();
+            mixed->AddRef();
+            CHECK(mixed->Read(gridStream));
+            const std::uint16_t saved143[4] = {143, 143, 143, 143};
+            for (std::size_t i = 0; i < boxes.size(); ++i) {       // the occupants' own records come after the manager's
+                if (i % 2 == 0) boxes[i]->SetKind(kBuilding);
+                if (i < 20) { boxes[i]->SetOccupantManagerBBox(saved143); boxes[i]->SetFlag(1); }
+            }
+            CHECK(mixed->Init());
+            cSC4OccupantTypeFilter plain;
+            plain.AddRef();
+            plain.SetType(kBuilding);
+            int wrong = 0, hits = 0, longest = 0;
+            for (int step = 0; step < 6000; ++step) {
+                Box* o = boxes[below(80)];
+                const std::uint32_t what = below(400);
+                if (what == 0) mixed->RemoveOccupants(static_cast<int>(below(2) ? kBuilding : 7u), false, 0);
+                else if (!o->IsFlagSet(1)) { place(o); mixed->InsertOccupant(o, 0); }
+                else if (what < 120) mixed->RemoveOccupant(o, false, 0);
+                else { place(o); mixed->MoveOccupant(o, false); }
+                const int x = 312 + static_cast<int>(below(18)), z = 312 + static_cast<int>(below(18));
+                cISC4Occupant *one = nullptr, *other = nullptr;
+                wrong += mixed->GetFirstOccupantByStandardCityCell(one, x, z, kBuilding) != mixed->GetFirstOccupantByStandardCityCell(other, x, z, &plain) || one != other;
+                if (one) { ++hits; one->Release(); }
+                if (other) other->Release();
+                const int corner[2] = {x, z}, far[2] = {x + static_cast<int>(below(8)), z + static_cast<int>(below(8))};
+                OccupantList found, expected;
+                mixed->GetOccupantsByStandardCityCells(found, corner, far, kBuilding, 0xffffffffu);
+                mixed->GetOccupantsByStandardCityCells(expected, corner, far, &plain, 0xffffffffu);
+                wrong += found != expected;
+                longest = std::max(longest, static_cast<int>(found.size()));
+                mixed->ReleaseOccupantList(found);
+                mixed->ReleaseOccupantList(expected);
+            }
+            CHECK(wrong == 0 && hits > 1000 && longest > 8);
+            mixed->Release();
+            for (Box* o : boxes) o->Release();
+        }
     }
     a->Release(); b->Release();
     m->Release();

@@ -5,7 +5,9 @@
 #include <cfloat>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 
+#include "sc4/BuildingOccupant.h"   // kOccupantTypeBuilding
 #include "sc4/CellKey.h"
 #include "sc4/SCPropertyHelp.h"
 
@@ -244,12 +246,36 @@ bool cSC4OccupantManager::IsCellEmpty(int x, int z) const {
     return !cell || cell->empty();
 }
 
+// An occupant's type is set by its class's constructor and by its own record, read before Init lets any query through: it is
+// the same for as long as a cell lists the occupant.
+static bool IsBuildingNode(std::uintptr_t node) {
+    return reinterpret_cast<cISC4Occupant*>(node & ~std::uintptr_t{1})->GetType() == kOccupantTypeBuilding;
+}
+
+void cSC4OccupantManager::AddToCell(Cell& cell, std::uintptr_t tagged) {
+    cell.push_back(tagged);
+    if (cell.buildingsListed && IsBuildingNode(tagged)) cell.buildings.push_back(tagged);
+}
+
+const cSC4OccupantManager::Nodes& cSC4OccupantManager::NodesFor(Cell& cell, const cISC4OccupantFilter* f) const {
+    if (!f || f != filter_ || filter_->GetTypeFilter() != kOccupantTypeBuilding) return cell;
+    if (!cell.buildingsListed) {
+        std::copy_if(cell.begin(), cell.end(), std::back_inserter(cell.buildings), IsBuildingNode);
+        cell.buildingsListed = true;
+    }
+    return cell.buildings;
+}
+
 bool cSC4OccupantManager::EraseFromCell(int x, int z, cISC4Occupant* occupant) {
     Cell* cell = CellAt(x, z);
     if (!cell) return false;
     for (auto it = cell->begin(); it != cell->end(); ++it) {
         if ((*it & ~std::uintptr_t{1}) == reinterpret_cast<std::uintptr_t>(occupant)) {
             cell->erase(it);
+            const auto building = std::find_if(cell->buildings.begin(), cell->buildings.end(), [occupant](std::uintptr_t node) {
+                return (node & ~std::uintptr_t{1}) == reinterpret_cast<std::uintptr_t>(occupant);
+            });
+            if (building != cell->buildings.end()) cell->buildings.erase(building);
             if (cell->empty()) {
                 delete cell;
                 grid_[x][z] = nullptr;
@@ -324,7 +350,7 @@ bool cSC4OccupantManager::InsertOccupant(cISC4Occupant* occupant, std::uint32_t 
                 }
                 checkDuplicate = false;
             }
-            cell->push_back(tagged);
+            AddToCell(*cell, tagged);
         }
     }
     // Port: an occupant no cell took (a box off the grid) is not inserted. Flag 1 must mean "listed in the grid": RemoveOccupant
@@ -436,13 +462,14 @@ bool cSC4OccupantManager::MoveOccupant(cISC4Occupant* occupant, bool post) {
             for (int x = now[0]; x <= now[2]; ++x)
                 for (int z = now[1]; z <= now[3]; ++z)
                     if (!inside(x, z, old))
-                        if (Cell* cell = CellAtClamped(x, z, true)) cell->push_back(tagged);
+                        if (Cell* cell = CellAtClamped(x, z, true)) AddToCell(*cell, tagged);
             // cells kept by both boxes get the (possibly changed) single-cell tag
             for (int x = std::max(old[0], now[0]); x <= std::min(old[2], now[2]); ++x)
                 for (int z = std::max(old[1], now[1]); z <= std::min(old[3], now[3]); ++z)
                     if (Cell* cell = CellAt(x, z))
-                        for (std::uintptr_t& node : *cell)
-                            if ((node & ~std::uintptr_t{1}) == reinterpret_cast<std::uintptr_t>(occupant)) { node = tagged; break; }
+                        for (Nodes* nodes : {static_cast<Nodes*>(cell), &cell->buildings})
+                            for (std::uintptr_t& node : *nodes)
+                                if ((node & ~std::uintptr_t{1}) == reinterpret_cast<std::uintptr_t>(occupant)) { node = tagged; break; }
         }
     }
     lock.unlock();
@@ -569,10 +596,10 @@ bool cSC4OccupantManager::GetFirstOccupantByStandardCityCell(cISC4Occupant*& out
     const float minX = px + 0.1f, minZ = pz + 0.1f;
     int cx, cz;
     PositionToWorldCell(minX, minZ, cx, cz);
-    const Cell* cell = CellAt(cx, cz);
+    Cell* cell = CellAt(cx, cz);
     if (!cell) return false;
     const float maxX = px + 16.0f + -0.1f, maxZ = pz + 16.0f + -0.1f;
-    for (std::uintptr_t node : *cell) {
+    for (std::uintptr_t node : NodesFor(*cell, f)) {
         auto* o = reinterpret_cast<cISC4Occupant*>(node & ~std::uintptr_t{1});
         if (!PassesFilter(f, o)) continue;
         float lo[3], hi[3];
@@ -650,9 +677,9 @@ bool cSC4OccupantManager::CollectByBBox(OccupantList& out, const float* min, con
     };
     for (int x = x0; x <= x1; ++x) {
         for (int z = z0; z <= z1; ++z) {
-            const Cell* cell = CellAt(x, z);
+            Cell* cell = CellAt(x, z);
             if (!cell) continue;
-            for (std::uintptr_t node : *cell) {
+            for (std::uintptr_t node : NodesFor(*cell, f)) {
                 auto* o = reinterpret_cast<cISC4Occupant*>(node & ~std::uintptr_t{1});
                 const bool first = (x0 == x1 && z0 == z1) || (node & 1) != 0 || seen.insert(o).second;
                 if (first && PassesFilter(f, o) && overlaps(o)) {
