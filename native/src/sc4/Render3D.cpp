@@ -2893,6 +2893,7 @@ void cSC43DRender::WriteDownStatics(const std::vector<cRZRect>& places) {
     for (const cRZRect& rect : places) {
         DrawnView()->BuildDrawFrustumDataFromViewportRect(&rect.left, &rect.right);
         drawContainerRectValid_ = false;
+        Render3DHost()->ReadyTerrainPlace(*this);
         SC4RectFloat visible;
         GetVisibleContainerRect(visible, static_cast<FrustumType>(1));
         int x0 = 0, z0 = 0, x1 = -1, z1 = -1;

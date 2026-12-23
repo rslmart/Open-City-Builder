@@ -606,15 +606,18 @@ bool TerrainViewCityState(sc4::cSC43DRender& render, scene::TerrainState& state)
     state = g_terrainView->CityState(utilities->Zoom(), utilities->Rotation());
     return true;
 }
-// Before a picture whose static view is drawn without the city. The view of the pipes asks the city's pipes. The shadows and decals are
+// Before a picture whose static view is drawn without the city. The shadows and decals are
 // drawn within the rows that are in view, which the terrain's own draw would only work out later.
 bool ReadyTerrainView(sc4::cSC43DRender& render) {
     if (!g_terrainView) return true;
     const DrawContext draw(*render.GetDrawContext(), *render.GetViewUtilities(), 0);
-    if (!FollowGround(*g_terrainView, draw.Zoom(), draw.Rotation()) || g_groundScene->drawing.Terrain().plumbing) return false;
+    if (!FollowGround(*g_terrainView, draw.Zoom(), draw.Rotation())) return false;
     if (const sc4::cSC4LightingManager* lighting = LightingManager()) g_groundScene->CatchUpLight(*lighting);
     g_terrainView->ComputeViewFrustumOptimizationInfo(draw);
     return true;
+}
+void ReadyTerrainViewPlace(sc4::cSC43DRender& render) {
+    if (g_terrainView && g_groundScene->drawing.Terrain().plumbing) g_terrainView->TakePlumbing(DrawContext(*render.GetDrawContext(), *render.DrawnView(), 0));
 }
 void PrepareTerrainView() {
     if (g_terrainView) g_terrainView->TakeGround();

@@ -245,6 +245,10 @@ public:
     static constexpr std::uint32_t kGZCLSID = 0xc9b84e10;
     static constexpr int kZoomLevels = 5;
 
+    struct PlumbingTuning {
+        std::uint32_t colors[4] = {0x66002fb6, 0x66ffffa7, 0x66ff837d, 0x667477b6};
+        bool showAll = true;
+    };
     // Statics of the original class.
     struct Shared {
         bool inited = false;
@@ -294,6 +298,8 @@ public:
         scene::TerrainState taken;                 // of the copy, as the arrays have it
         std::vector<std::vector<int>> drawnTextures;   // by texture, for drawnType and drawnZoom
         int drawnType = -1, drawnZoom = -1;
+        PlumbingTuning plumbing;                   // the view of the pipes for a picture without the city (TakePlumbing) ...
+        std::vector<std::uint8_t> plumbingCells;   // ... and its cells, where that picture draws them
         bool refill = false;                       // the arrays are to be filled from the live terrain again
     };
     static Shared& S();
@@ -305,6 +311,7 @@ public:
     // The drawing's half, under the city lock: draw from this copy from now on, or (null) from the live terrain.
     void Follow(scene::GroundDrawing* ground);
     void TakeGround();                             // without the lock: what came into the copy goes into the arrays
+    void TakePlumbing(const ITerrainDrawContext& dc);   // with it: while the pipes are shown, what they look like in the draw frustum
     static bool Follows() { return S().ground != nullptr; }
     static bool Flipped(const cSTETerrain* terrain, std::uint32_t x, std::uint32_t z);   // the cell's diagonal, for the drawing
     // SC4_SCENECHECK: vertices and cells that are not the live terrain's; the first of them.
@@ -375,6 +382,7 @@ public:
     void GetViewCullingInfo(int* rowBegin, int* rowEnd, const std::int32_t** colStart, const std::int32_t** colEnd) const;
     // Port: the view frustum's tables as the next draw will work them out. False: they stay as they are.
     bool NextViewCull(const ITerrainDrawContext& dc, TerrainFrustumCull& out) const;
+    void ComputeCull(const TerrainFrustumPlanes& frustum, TerrainFrustumCull& out) const;
 
     // ---- lighting ----------------------------------------------------------------------------------------
     void DoLighting();
@@ -439,6 +447,7 @@ public:
     bool DrawWaterSurfaceSubsetInDrawFrustum(TerrainRect r, ITerrainDrawContext& dc);
     bool DrawWaterSurfaceSubsetInViewFrustum(TerrainRect r, ITerrainDrawContext& dc);
     void DrawPlumbingInfo(ITerrainDrawContext& dc);
+    std::uint8_t PlumbingCell(std::int32_t x, std::int32_t z, bool showAll) const;
     void DrawTerrainQuad(ITerrainDrawContext& dc, std::uint32_t x, std::uint32_t z);
     void DrawTexturedTerrainQuad(ITerrainDrawContext& dc, std::uint32_t x, std::uint32_t z, const float* uvs, float alpha, bool force);
     // What DrawTexturedTerrainQuad draws: the cell's four vertices in `quad` and the six indices that split it along the
