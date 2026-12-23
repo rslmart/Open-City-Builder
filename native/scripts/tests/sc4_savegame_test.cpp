@@ -1,11 +1,13 @@
 // City-file helpers: the save version record, open / close, string records, the serial number, a new city's save path
 // (" (n)" while the name is taken), and a real city file.
+#include <csignal>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <cstdlib>
 #include <string>
 #include <unistd.h>
+#include <sys/resource.h>
 
 #include "rz/cRZString.h"
 #include "sc4/DBSegment.h"
@@ -43,6 +45,20 @@ int main() {
             CHECK(sc4::SC4ReadStringRecord(segment, 0x11, 0x22, back));
             sc4::SC4CloseSaveGame(segment);
         }
+    }
+    {   // a file the disk did not take whole (here a file size limit) is not closed as a written one
+        cIGZPersistDBSegment* segment = sc4::SC4OpenSaveGame(cRZString(path.c_str()), true, false);
+        CHECK(segment && sc4::SC4WriteStringRecord(segment, 0x11, 0x24, cRZString("lost")));
+        rlimit limit{};
+        CHECK(getrlimit(RLIMIT_FSIZE, &limit) == 0);
+        rlimit low = limit;
+        low.rlim_cur = 16;
+        const auto handler = std::signal(SIGXFSZ, SIG_IGN);
+        CHECK(setrlimit(RLIMIT_FSIZE, &low) == 0);
+        CHECK(segment && !sc4::SC4CloseSaveGame(segment));
+        CHECK(setrlimit(RLIMIT_FSIZE, &limit) == 0);
+        std::signal(SIGXFSZ, handler);
+        std::remove(path.c_str());
     }
     // The versions a load accepts: 0x3e..0x43 (0x42 = the Mac 64-bit build's saves and earlier port saves, 0x43 = the port's
     // 512-cell cities); 0x3d and 0x44 are refused when a known version is required.

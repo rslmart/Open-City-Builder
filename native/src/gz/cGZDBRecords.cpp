@@ -11,6 +11,9 @@
 namespace {
 constexpr std::uint32_t kInitialSpillSize = 2000001;   // constructor: records of at least this size
 constexpr std::uint32_t kWriteSpillSize = 2000000;     // SetFieldVoid: position+length reaching this
+// port: read and write buffer of a record's temporary file (the original leaves cRZFile's 512 bytes). A save goes back into
+// each object for its size and checksum, which costs no disk access while the object is still in the buffer.
+constexpr std::uint32_t kSpillBufferSize = 0x10000;
 }
 
 // ------------------------------------------------------------------------------------------ RAM
@@ -148,6 +151,7 @@ cGZDBWriteRecordPackedFile::cGZDBWriteRecordPackedFile(std::uint32_t fileOffset,
         if (cRZFile::MakeTempPathName(path, nullptr)) {
             tempFile_ = new cRZFile(path);
             tempFile_->AddRef();
+            tempFile_->SetBuffering(kSpillBufferSize, kSpillBufferSize);
             bool ok = tempFile_->Open(3, 3, 1);
             if (ok) {
                 std::vector<std::uint8_t> chunk(0x4000);
@@ -202,6 +206,7 @@ bool cGZDBWriteRecordPackedFile::SpillToTemporaryFile() {
     if (!cRZFile::MakeTempPathName(path, nullptr)) return false;
     tempFile_ = new cRZFile(path);
     tempFile_->AddRef();
+    tempFile_->SetBuffering(kSpillBufferSize, kSpillBufferSize);
     if (!tempFile_->Open(3, 3, 1)) { DiscardTemporaryFile(); return false; }
     tempFile_->SeekToPosition(0);
     tempFile_->SetLength(0);
