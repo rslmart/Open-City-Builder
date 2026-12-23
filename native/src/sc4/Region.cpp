@@ -417,7 +417,9 @@ void cSC4Region::LoadCities() {
     cities_.splice(cities_.end(), loaded);
 }
 
-// @ 0x1002a2c1c: moves the overflow cities' save files to the region download directory.
+// @ 0x1002a2c1c: moves the overflow cities' save files to the region download directory. Port: always under a name no file
+// has (serial 0 asks for one), and never copied over a file. The original passes the city's serial, which answers the name of
+// an older copy of the same city, or of any save without a serial, and copies over it.
 void cSC4Region::MoveOverflowCitiesToDownloadDirectory() {
     while (!cities_.empty()) {
         cISC4RegionalCity* city = cities_.front().get();
@@ -427,10 +429,9 @@ void cSC4Region::MoveOverflowCitiesToDownloadDirectory() {
         cRZString savePath, cityName, downloadDirectory, newPath;
         RegionHost()->GetCitySaveFilePath(city, savePath);
         RegionHost()->GetCityName(city, cityName);
-        const std::uint32_t serial = RegionHost()->GetCitySerialNumber(city);
         RegionHost()->GetRegionDownloadDirectory(downloadDirectory);
-        RegionHost()->CreateSavePathForCity(downloadDirectory, cityName, serial, newPath);
-        if (cRZFile::Copy(savePath, newPath, true)) cRZFile::Remove(savePath);
+        RegionHost()->CreateSavePathForCity(downloadDirectory, cityName, 0, newPath);
+        if (cRZFile::Copy(savePath, newPath, false)) cRZFile::Remove(savePath);
         city->Release();
     }
 }
