@@ -25,6 +25,7 @@
 
 #include "gz/Win.h"
 #include "gz/cIGZMessage2.h"
+#include "platform/MainSide.h"
 #include "sc4/CommonIIDs.h"
 
 namespace sc4 {
@@ -52,7 +53,7 @@ public:
 };
 void SetWinRCIHost(IWinRCIHost* host);
 
-class cSC4WinRCI : public cGZWin, public cISC4WinRCI, public cIGZMessageTarget2 {
+class cSC4WinRCI : public cGZWin, public cISC4WinRCI, public cIGZMessageTarget2, public platform::TurnNeeds {
 public:
     explicit cSC4WinRCI(cIGZWinMgr* mgr);                                 // @ 0x100464bfe
     ~cSC4WinRCI() override;                                               // @ 0x100464c68 / 0x100464cde
@@ -66,6 +67,7 @@ public:
     void SetColor(std::uint32_t rgb) override { color_ = rgb; }          // @ 0x100464ed8
     void SetDemandType(const std::uint32_t* ids, int count) override;    // @ 0x100464ee4
     bool DoMessage(cIGZMessage2* message) override;                       // @ 0x100465056
+    Need Needs(cIGZMessage2* message) const override { return Follows(message) ? Need::Later : Need::No; }   // port: each demand sends its own, up to 185 a round
     bool GZPaint() override;                                              // @ 0x1004650d6
 
     bool RethinkBar();                                                    // @ 0x100464f14: true when a sum changed
@@ -76,6 +78,8 @@ public:
     int ValueSum() const { return valueSum_; }
 
 private:
+    bool Follows(cIGZMessage2* message) const;   // one of the bar's demands changed
+
     std::int32_t demandIds_[kWinRCIMaxChannels] = {};   // +0x160
     std::int32_t count_ = 0;                              // +0x1a0
     std::int32_t minimumSum_ = 0;                         // +0x1a4

@@ -852,6 +852,11 @@ int main() {
         camera.SetVoid2(nullptr);
         camera.SetType(kMiniMapMsgCameraTargetDone);
         CHECK(f.window->DoMessage(&camera));
+        using Need = platform::TurnNeeds::Need;   // the frame moves with the camera; the ground waits for the tick of the second
+        CHECK(f.window->NeedsTick() && f.window->Needs(&camera) == Need::Now && f.window->Needs(&rectMessage) == Need::Later);
+        cRZMessage2Standard repaint;
+        repaint.SetType(kMiniMapMsgTick);
+        CHECK(f.window->DoMessage(&repaint) && !f.window->NeedsTick());
         cRZMessage2Standard reload;
         reload.SetType(kMiniMapMsgReloadTunables);
         reload.SetData1(0x65706069);
@@ -908,8 +913,9 @@ int main() {
         message.SetType(kMiniMapMsgOccupantInserted);
         f.Build();   // clears the dirty flags
         CHECK(f.window->DoMessage(&message));
-        CHECK(f.window->NeedsUpdate());
+        CHECK(f.window->NeedsUpdate() && f.window->Needs(&message) == platform::TurnNeeds::Need::Later);
         message.SetData3(0x278128a0);
+        CHECK(f.window->Needs(&message) == platform::TurnNeeds::Need::No);
         f.Build();
         CHECK(f.window->DoMessage(&message));
         CHECK(!f.window->NeedsUpdate());

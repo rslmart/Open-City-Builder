@@ -982,7 +982,8 @@ int main() {
         CHECK(proc->DoMessage(&other));
         CHECK(proc->PendingUpdate());
         FakeMessage2 tick(0x86ad10ee);
-        proc->HideWindow();   // closed: a refresh asks nothing of the city
+        proc->HideWindow();   // closed: a refresh asks nothing of the city, and for no turn
+        CHECK(!proc->NeedsTick());
         const int asked = host.asked;
         CHECK(proc->DoMessage(&tick));
         CHECK(!proc->PendingUpdate());
@@ -991,9 +992,9 @@ int main() {
         CHECK(proc->DoMessage(&tick));
         proc->ShowWindow();
         proc->Update();
-        CHECK(proc->PendingUpdate());
+        CHECK(proc->PendingUpdate() && proc->NeedsTick());
         CHECK(proc->DoMessage(&tick));
-        CHECK(!proc->PendingUpdate());
+        CHECK(!proc->PendingUpdate() && !proc->NeedsTick());
         // open: copied, not read while shown (TestHost::Budget); nothing of a city that is gone is kept
         CHECK(host.asked > asked);
         host.budget = nullptr;

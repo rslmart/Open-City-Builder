@@ -13,6 +13,7 @@
 #include "app/NativeZoneOverlay.h"
 #include "app/NativeZoneDeveloperHost.h"
 #include "gz/cGZPersistResourceKey.h"
+#include "platform/MainSide.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/BudgetSimulator.h"
 #include "sc4/OccupantManager.h"
@@ -340,7 +341,7 @@ void StopToolTick(cIGZMessageTarget2* target) {
     g_ticks.erase(std::remove_if(g_ticks.begin(), g_ticks.end(), [&](const Tick& t) { return t.target == target; }), g_ticks.end());
 }
 
-bool ToolTicks() { return !g_ticks.empty(); }
+bool ToolTicks() { return std::any_of(g_ticks.begin(), g_ticks.end(), [](const Tick& t) { return platform::NeedsTick(t.target); }); }
 void PumpToolTicks(int elapsedMs) {
     if (g_ticks.empty()) return;
     auto* message = new cRZMessage2Standard();

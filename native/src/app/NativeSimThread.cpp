@@ -18,6 +18,7 @@
 #include "app/ShownCity.h"
 #include "gz/cGZMessageServer2.h"
 #include "platform/CityLock.h"
+#include "platform/MainSide.h"
 #include "platform/PerfLog.h"
 #include "platform/SimClock.h"
 #include "sc4/App.h"
@@ -74,15 +75,16 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         LoadWantedTextures();   // what the drawing asked for in vain
         PublishStepPicture();
         const auto* messages = static_cast<const cGZMessageServer2*>(SL::spMS2);
-        const std::size_t held = messages ? messages->HeldCount() : std::size_t{0};
         const sc4::cSC43DRender* render = CityRenderer();
-        platform::CityCauses() = (held ? platform::Bit(platform::TurnCause::Held) : 0) | (held && messages->HoldsCall() ? platform::Bit(platform::TurnCause::Camera) : 0) |
-                                 (AnimatesAny(&IsMainSide) ? platform::Bit(platform::TurnCause::Ticks) : 0) |
+        platform::CityCauses() = (messages && messages->HoldsNow() ? platform::Bit(platform::TurnCause::Held) : 0) |
+                                 (messages && messages->HoldsCall() ? platform::Bit(platform::TurnCause::Camera) : 0) |
+                                 (AnimatesAny([](cIGZMessageTarget2* target) { return IsMainSide(target) && platform::NeedsTick(target); }) ? platform::Bit(platform::TurnCause::Ticks) : 0) |
                                  EffectsCauses() | (render ? render->PictureCauses() : 0);
         if (platform::PerfLogOn())
-            platform::PerfNote("simthread step: light %.2f anim %.2f ambience %.2f pump %.2f effects %.2f publish %.2f wait %.2f held %zu", lit - start, animated - lit,
+            platform::PerfNote("simthread step: light %.2f anim %.2f ambience %.2f pump %.2f effects %.2f publish %.2f wait %.2f held %zu%s", lit - start, animated - lit,
                                heard - animated, pumped - heard, moved - pumped, platform::PerfNowMs() - moved,
-                               platform::CityLockData().workerWaitMs, held);
+                               platform::CityLockData().workerWaitMs, messages ? messages->HeldCount() : std::size_t{0},
+                               messages ? messages->HeldByType().c_str() : "");
     }
 
     std::uint32_t Tick(std::uint32_t number) override {

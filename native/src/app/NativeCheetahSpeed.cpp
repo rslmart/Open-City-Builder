@@ -18,7 +18,7 @@ namespace {
 
 constexpr std::uint32_t kMsgCityInitDone = 0x26d31ec1, kMsgDay = 0x66956814;
 
-class CheetahTarget final : public cIGZMessageTarget2, public platform::MainSide {
+class CheetahTarget final : public cIGZMessageTarget2, public platform::MainSide, public platform::TurnNeeds {
 public:
     bool QueryInterface(std::uint32_t iid, void** out) override {
         if (iid != 1 && iid != kGZIID_cIGZMessageTarget2) { *out = nullptr; return false; }
@@ -27,6 +27,7 @@ public:
     }
     std::uint32_t AddRef() override { return 2; }
     std::uint32_t Release() override { return 1; }
+    Need Needs(cIGZMessage2* message) const override { return message->GetType() == kMsgDay ? Need::Later : Need::Now; }
     bool DoMessage(cIGZMessage2* message) override {
         const std::uint32_t type = message->GetType();
         // the toolbar is patched when a city opens, so the mod's state is taken then too and holds until the next city
