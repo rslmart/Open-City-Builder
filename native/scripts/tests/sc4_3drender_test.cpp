@@ -2620,6 +2620,27 @@ int main() {
                     CHECK(causes == platform::Bit(platform::TurnCause::Static));
                     log.done = nullptr;
                     CHECK(redraw() != whole);
+                    // a scroll: a step asks while the moving things are drawn. Both waits are relaxed, so that the thread check sees
+                    // what the drawing still settles then
+                    std::atomic<bool> there = false;
+                    platform::CityNeed(platform::CityNeedReason::Frame);
+                    control->SetViewTargetPosition(cS3DVector3{2320.0f, 0.0f, 2210.0f});
+                    render->GetViewUtilities()->UpdateCameraPosition(control);
+                    render->DoViewTranslationChange3();
+                    log.waitTexture = 902;
+                    log.done = [&] {
+                        there.store(true, std::memory_order_relaxed);
+                        return tick.done.load(std::memory_order_relaxed);
+                    };
+                    tick.work = [&] {
+                        for (int i = 0; i < 5000 && !there.load(std::memory_order_relaxed); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                        causes = render->PictureCauses();
+                    };
+                    tick.done = false;
+                    const unsigned scrolls = render->Statics()->free;
+                    CHECK(frame(true) && render->Statics()->free == scrolls + 1);
+                    CHECK(tick.done && causes == platform::Bit(platform::TurnCause::View));   // the band to clean up
+                    log.done = nullptr;
                     platform::CityNeed(platform::CityNeedReason::Frame);
                     for (std::size_t i = 10; i < 20; ++i) CHECK(render->RemoveModel(&fixed[i]));
                     CHECK(frame(true));

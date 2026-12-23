@@ -135,7 +135,10 @@ public:
         if (things_[thing].keeps) Changed(*things_[thing].element);
     }
 
-    std::size_t Count() const { return things_.size() - free_.size() - left_.size(); }
+    std::size_t Count() const {
+        platform::AssertCityOwner("cStaticScene::Count");
+        return things_.size() - free_.size() - left_.size();
+    }
     struct Sent {
         std::uint64_t bytes = 0;
         std::uint32_t pages = 0, quadrants = 0, models = 0, shapes = 0, cells = 0, calls = 0;
