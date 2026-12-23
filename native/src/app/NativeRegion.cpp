@@ -367,7 +367,8 @@ public:
     // SC4WriteRegionalCity(path, city): MoveCity writes the moved city's new serial and position into its file (i386 cSC4Region::MoveCity)
     bool WriteRegionalCity(const cIGZString& path, cISC4RegionalCity* city) override {
         const bool ok = city && sc4::SC4WriteRegionalCity(path, city);
-        if (std::getenv("SC4_DEBUG")) std::printf("region: moved city record %s %s\n", path.ToChar(), ok ? "written" : "FAILED");
+        if (!ok) std::fprintf(stderr, "region: the record of the moved city %s could not be written\n", path.ToChar());
+        else if (std::getenv("SC4_DEBUG")) std::printf("region: moved city record %s written\n", path.ToChar());
         return ok;
     }
     void CreateSavePathForCity(const cIGZString& directory, const cIGZString& cityName, std::uint32_t serial, cRZString& out) override {
