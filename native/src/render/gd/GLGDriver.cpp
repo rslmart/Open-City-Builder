@@ -657,7 +657,7 @@ struct cGLGDriver::Impl {
     struct StageHost final : nSGLDX7::ITextureStageHost {
         Impl* m;
         explicit StageHost(Impl* impl) : m(impl) {}
-        bool IsTextureUsable(std::uint32_t id) override { return m->table.HasTexture(id); }
+        bool IsTextureUsable(std::uint32_t id) override { return m->texQueue.HasTexture(id); }
         void BindTexture(int stage, std::uint32_t id) override { m->cfg[stage & 1].texture = id; }
         void SetTextureStageState(int stage, int state, int value) override {
             StageCfg& c = m->cfg[stage & 1];
@@ -963,7 +963,8 @@ void cGLGDriver::TexStage(std::uint32_t stage) { GL_ON_MAIN();
 // The texture table's entry points: off the main thread (the simulation thread's tick) the handle is taken at once and the GL
 // work queued for the main thread (RunUploads, each time it takes the city lock back). On the main thread they run at once,
 // and only while it owns the city: thread-check builds abort otherwise, in each cTextureQueue call that changes the table
-// (GenTextures, DeleteTextures, CreateTexture, LoadTextureLevel, RunUploads) and here for TexParameter and Create (the table's Init).
+// (GenTextures, DeleteTextures, CreateTexture, LoadTextureLevel, TexParameter) and here for Create (the table's Init). RunUploads
+// needs no city: the queue holds copies.
 namespace {
 bool QueueTextureWork() { return !platform::OnMainThread(); }
 }  // namespace
@@ -976,8 +977,7 @@ void cGLGDriver::DeleteTextures(int count, const std::uint32_t* ids) {
         if (ids[i] != 0) impl_->texQueue.FreeTexture(ids[i], queue);
 }
 bool cGLGDriver::IsTexture(std::uint32_t id) { return impl_->texQueue.IsValid(id); }
-void cGLGDriver::RunUploads(bool expectEmpty) { GL_ON_MAIN();
-    if (expectEmpty && !impl_->texQueue.Empty()) platform::ThreadCheckFail("texture work queued at the draw");
+void cGLGDriver::RunUploads() { GL_ON_MAIN();
     if (impl_->texQueue.Run()) impl_->error = 3;
 }
 
@@ -989,7 +989,7 @@ void cGLGDriver::BindTexture(eGDTextureTarget target, std::uint32_t id) { GL_ON_
     }
     m.bindMode = true;
     TextureParams p;
-    if (!m.table.GetTextureParams(id, p)) m.table.GetTextureParams(0, p);
+    m.texQueue.Params(id, p);
     auto& r = m.records[mirror_.currentStage & 1];
     m.anyStageDirty = true;
     r.dirty = 1;
@@ -999,7 +999,7 @@ void cGLGDriver::BindTexture(eGDTextureTarget target, std::uint32_t id) { GL_ON_
     r.wrapS = p.wrapS;
     r.wrapT = p.wrapT;
     r.textureId = id;
-    r.textureHasAlpha = m.table.HasAlpha(id) ? 1 : 0;
+    r.textureHasAlpha = m.texQueue.HasAlpha(id) ? 1 : 0;
 }
 
 void cGLGDriver::SetTexture(std::uint32_t id, std::uint32_t stage) { GL_ON_MAIN();
@@ -1011,15 +1011,14 @@ void cGLGDriver::SetTexture(std::uint32_t id, std::uint32_t stage) { GL_ON_MAIN(
     r.dirty = 1;
     r.appliedEnvMode = 0xffffffffu;
     r.textureId = id;
-    r.textureHasAlpha = m.table.HasAlpha(id) ? 1 : 0;
+    r.textureHasAlpha = m.texQueue.HasAlpha(id) ? 1 : 0;
 }
 std::uint32_t cGLGDriver::GetTexture(std::uint32_t stage) const { GL_ON_MAIN(); return impl_->records[stage & 1].textureId; }
 
 void cGLGDriver::TexParameter(eGDTextureTarget, eGDTextureParamType param, eGDTextureParam value) { GL_ON_MAIN();
     Impl& m = *impl_;
     auto& r = m.records[mirror_.currentStage & 1];
-    if (m.bindMode) platform::AssertCityOwner("cGLGDriver::TexParameter");
-    if (m.bindMode && !m.table.SetTextureParam(r.textureId, param, value)) {
+    if (m.bindMode && !m.texQueue.SetParam(r.textureId, param, value)) {
         m.error = 1;
         return;
     }
@@ -1235,7 +1234,7 @@ void cGLGDriver::Encode(unsigned primitive, const std::uint8_t* vertices, int ve
     GLuint stageTexture[2] = {s.whiteTexture, s.whiteTexture};
     for (int st = 0; st < 2; ++st) {
         const StageCfg& c = s.cfg[st];
-        if (!c.Active() || !s.table.HasTexture(c.texture)) continue;
+        if (!c.Active() || !s.texQueue.HasTexture(c.texture)) continue;
         auto it = s.textures.find(c.texture);
         if (it == s.textures.end()) continue;
         key.on[st] = true;

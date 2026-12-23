@@ -118,6 +118,7 @@
 
 #include "gz/StreamOps.h"
 #include "gz/cIGZMessage2.h"
+#include "platform/CityLock.h"
 #include "rz/cRZAutoRefCount.h"
 #include "rz/cRZCallbackTimer.h"
 #include "rz/cRZCmdLine.h"
@@ -324,8 +325,8 @@ public:
     bool CreateVisualEffect(std::uint32_t group, std::uint32_t type,
                            cSC4VisualEffect** out);                         // @ 0x1005e0c08 (vslot 0x38)
     void GetStatsString(cRZString& out);                                    // @ 0x1005e1318 (vslot 0x40)
-    cSC4EffectMaps* GetEffectMaps() const { return effectMaps_; }           // @ 0x1005e341a (vslot 0x48)
-    float GetTallestBuildingAltitude() const { return tallestBuildingAltitude_; }   // @ 0x1005e3428 (vslot 0x50)
+    cSC4EffectMaps* GetEffectMaps() const { platform::AssertNotPreparing("cSC4EffectsManager::GetEffectMaps"); return effectMaps_; }           // @ 0x1005e341a (vslot 0x48)
+    float GetTallestBuildingAltitude() const { platform::AssertNotPreparing("cSC4EffectsManager::GetTallestBuildingAltitude"); return tallestBuildingAltitude_; }   // @ 0x1005e3428 (vslot 0x50)
     bool DoMessage(cIGZMessage2* message);                                  // @ 0x1005dd7b8 (PARTIAL, vslot 0x70)
     // i386 0x00404318: the surface point (x, z) lifted to the terrain's altitude there.
     cS3DVector3 SurfacePointTo3D(float x, float z) const;

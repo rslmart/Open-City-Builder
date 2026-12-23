@@ -229,11 +229,13 @@ void cSC4OccupantManager::PositionToStandardCityCell(float px, float pz, int& x,
 
 // ---- grid access ----------------------------------------------------------------------------------------
 cSC4OccupantManager::Cell* cSC4OccupantManager::CellAt(int x, int z) const {
+    platform::AssertNotPreparing("cSC4OccupantManager::CellAt");
     if (x < 0 || z < 0 || x >= static_cast<int>(grid_.size()) || z >= static_cast<int>(grid_[x].size())) return nullptr;
     return grid_[x][z];
 }
 
 cSC4OccupantManager::Cell* cSC4OccupantManager::CellAtClamped(int x, int z, bool create) {
+    platform::AssertNotPreparing("cSC4OccupantManager::CellAtClamped");
     if (grid_.empty()) return nullptr;
     x = ClampCell(x);
     z = ClampCell(z);
@@ -1026,6 +1028,7 @@ bool cSC4OccupantManager::Read(cIGZIStream& stream) {
 // ------------------------------------------------------------------------------------- cell lists
 
 cSC4OccupantManager::Cell* cSC4OccupantManager::GetOccupantListNoClip(int x, int z, bool create) {
+    platform::AssertNotPreparing("cSC4OccupantManager::GetOccupantListNoClip");
     if (x < 0 || z < 0 || x >= static_cast<int>(grid_.size()) || z >= static_cast<int>(grid_[x].size())) return nullptr;   // (the original does not check)
     Cell*& cell = grid_[x][z];
     if (!cell && create) cell = new Cell();

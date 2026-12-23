@@ -133,6 +133,7 @@
 #include "rz/cRZTimer.h"
 #include "s3d/Camera.h"
 #include "s3d/S3DMath.h"
+#include "sc4/MoverScene.h"
 #include "sc4/DrawContext.h"
 #include "sc4/EffectDescriptions.h"
 #include "sc4/QuadGrid.h"
@@ -268,6 +269,7 @@ public:
     // Port (built-in mod "moderncamera"): the element's place in the order of the last grid built at a table pitch
     // (ReplaceQuadGrid), where elements put in or moved since come after; a grid rebuilt from a tilted one takes it up again.
     std::uint32_t order = 0;
+    std::uint32_t mover = 0;   // port (built-in mod "simthread"): the model's place in the renderer's cMoverScene, plus one
 };
 
 // cSC4ModelSortElement: the 16-byte record the static / dynamic passes sort (0x10076a60c is its vector's slow path).
@@ -631,6 +633,12 @@ public:
     int DirtyRectangleMaxArea() const { return dirtyMaxArea_; }
     std::size_t ShakeCount() const { return shakes_.size(); }
     SC4QuadGrid* QuadGrid() const { return quadGrid_; }
+    // Port (built-in mod "simthread", sc4/MoverScene.h): the moving plain models are drawn from what was prepared ahead, without
+    // the city lock, wherever the city has not changed them since. Null (the mod off): every model draws itself.
+    void EnableMovers(IMoverModels& models);
+    cMoverScene* Movers() const { return movers_.get(); }
+    void ExtractMovers();   // the next picture's packet: after the last thing that moves a model, with the city lock
+    std::uint32_t moversPrepared = 0, moversLive = 0;   // of the last dynamic view: drawn as prepared, drawn live after all
     float FixedViewToContainerY(int rotation) const { return fixedViewToContainerY_[rotation]; }   // port: for the tests
     std::size_t ModelSortCount(int list) const {
         const std::vector<cSC4ModelSortElement>& v =
@@ -777,6 +785,11 @@ private:
     std::int32_t statsSps_ = 0;                   // +0x3c4 (the original reads the engine global 0x100b73800)
     std::int32_t stats_[16] = {};                 // +0x3c8..+0x404 (only the two stats strings read them)
     std::int32_t stats2_[6] = {};                 // +0x408..+0x41c
+
+    std::unique_ptr<cMoverScene> movers_;         // port: null while the mod "simthread" is off
+    void ForgetMover(std::uint32_t mover);        // the model at that place leaves the scene
+    void EndMoverEpoch();
+    bool DrawPreparedMover(s3d::cIS3DModelInstance* model);
 
     // ---- port-only helpers (the original inlines these at every call site) -----------------------
     // malloc(0x40) + the empty bounds box + reference count 1 (0x100761edf / 0x100765700 are the same seven

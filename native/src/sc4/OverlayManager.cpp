@@ -285,6 +285,7 @@ bool cSTEOverlayManager::DoMessage(cIGZMessage2* message) {   // 0x100727e28
 }
 
 bool cSTEOverlayManager::Update(IOverlayDrawContext& dc) {   // 0x100727ed0
+    platform::AssertNotPreparing("cSTEOverlayManager::Update");
     DrawOverlays(dc);
     return true;
 }
@@ -324,6 +325,7 @@ std::uint32_t cSTEOverlayManager::AddDecal(const IOverlayStringTexture* text, co
 
 std::uint32_t cSTEOverlayManager::AddDecal(const IOverlayStringTexture* text, const IOverlayTexture* texture,
                                            const cS3DVector2& position, float width, float turns) {   // 0x1007283ce
+    platform::AssertNotPreparing("cSTEOverlayManager::AddDecal");
     if (!text && !texture) return 0xffffffffu;
 
     cDecal decal;
@@ -366,6 +368,7 @@ std::uint32_t cSTEOverlayManager::AddDecal(const IOverlayStringTexture* text, co
 
 std::uint32_t cSTEOverlayManager::AddRingDecal(std::uint32_t instance, const cS3DVector2& position, float width,
                                                float turns) {   // 0x100728f32
+    platform::AssertNotPreparing("cSTEOverlayManager::AddRingDecal");
     IOverlayTexture* texture = textureFactory_ ? textureFactory_->GetTexture(instance) : nullptr;
     if (!texture) return 0xffffffffu;
 
@@ -467,6 +470,7 @@ std::uint32_t cSTEOverlayManager::AddShadowDecal(const cGZPersistResourceKey& ke
 }
 
 std::uint32_t cSTEOverlayManager::AddHeightMap(std::uint32_t instance) {   // 0x1007295c8
+    platform::AssertNotPreparing("cSTEOverlayManager::AddHeightMap");
     // An identity matrix (cS3DMatrix4(S3DIdentityTag)) with column 0 cleared (SetColumn(0, 0)) and m[5] = 2 / cells x: u is 0,
     // v follows the altitude (i386 0x004d7d40).
     cS3DMatrix4 matrix{};
@@ -480,6 +484,7 @@ std::uint32_t cSTEOverlayManager::AddHeightMap(std::uint32_t instance) {   // 0x
 std::uint32_t cSTEOverlayManager::AddShadow(const IOverlayTexture* texture, int pointCount,
                                             const cS3DVector3* points, const cS3DVector2* texCoords,
                                             const cS3DBoundingBox& box, const cS3DTransform& transform) {   // 0x100729916
+    platform::AssertNotPreparing("cSTEOverlayManager::AddShadow");
     if (quality_ == 0) return 0xffffffffu;
     IOverlayHost* host = host_ ? host_ : g_host;
     IOverlayShadowService* shadow = host ? host->ShadowService() : nullptr;
@@ -523,6 +528,7 @@ std::uint32_t cSTEOverlayManager::AddShadow(const IOverlayTexture* texture, int 
 }
 
 void cSTEOverlayManager::MoveDecal(std::uint32_t id, const cS3DVector2& position) {   // 0x100729d16
+    platform::AssertNotPreparing("cSTEOverlayManager::MoveDecal");
     if (static_cast<std::int32_t>(id) >= -1) return;
     cDecal& decal = decals_[id & 0x7fffffffu];
     const float dx = position.x - decal.x;
@@ -536,6 +542,7 @@ void cSTEOverlayManager::MoveDecal(std::uint32_t id, const cS3DVector2& position
 }
 
 void cSTEOverlayManager::UpdateDecalInfo(std::uint32_t id, const cDecalInfo& info) {   // 0x100729dca
+    platform::AssertNotPreparing("cSTEOverlayManager::UpdateDecalInfo");
     if (static_cast<std::int32_t>(id) >= -1) return;
     cDecal& decal = decals_[id & 0x7fffffffu];
     decal.x = info.x;
@@ -551,6 +558,7 @@ void cSTEOverlayManager::UpdateDecalInfo(std::uint32_t id, const cDecalInfo& inf
 }
 
 void cSTEOverlayManager::DecalInfo(std::uint32_t id, cDecalInfo* out) const {   // 0x100729e30
+    platform::AssertNotPreparing("cSTEOverlayManager::DecalInfo");
     if (static_cast<std::int32_t>(id) >= -1 || !out) return;
     const cDecal& decal = decals_[id & 0x7fffffffu];
     out->x = decal.x;
@@ -746,6 +754,7 @@ void cSTEOverlayManager::RedisplayStaticOverlay(std::uint32_t slot) {   // 0x100
 // Overlay setters / getters
 // ===============================================================================================================
 std::uint32_t cSTEOverlayManager::ResolveOverlay(std::uint32_t id) const {
+    platform::AssertNotPreparing("cSTEOverlayManager::ResolveOverlay");
     // A decal id resolves to its overlay slot; a ring decal id to the first of its eight overlays. The original
     // indexes the slot arrays without a bounds check; the port returns 0xffffffff ("no overlay") for an id it cannot
     // resolve, which is what every caller already tests for.
@@ -763,6 +772,7 @@ std::uint32_t cSTEOverlayManager::ResolveOverlay(std::uint32_t id) const {
 }
 
 void cSTEOverlayManager::RemoveOverlay(std::uint32_t id) {   // 0x100729e80
+    platform::AssertNotPreparing("cSTEOverlayManager::RemoveOverlay");
     if (id == 0xffffffffu) return;
     if (static_cast<std::int32_t>(id) < 0) {
         const std::uint32_t decalId = id & 0x7fffffffu;
@@ -1296,6 +1306,7 @@ void cSTEOverlayManager::UpdateStaticOverlayRect(std::uint32_t slot, const cRZRe
 // ===============================================================================================================
 std::uint32_t cSTEOverlayManager::AddOverlay(const IOverlayTexture* texture, const cRZRect& rect,
                                              const cS3DMatrix4& matrix, std::uint64_t flags) {   // 0x100729bd6
+    platform::AssertNotPreparing("cSTEOverlayManager::AddOverlay");
     if (!texture) return 0xffffffffu;
     cOverlay overlay;
     overlay.texture = const_cast<IOverlayTexture*>(texture);

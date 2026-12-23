@@ -105,14 +105,30 @@ void TestUploadOrder() {
     const std::vector<std::string> want = {"create " + x, "load " + x + " 170", "destroy " + y, "load " + x + " 187"};
     CHECK(rec.events == want);
     CHECK(tick.yStillValid && tick.xNotYetThere && reused == tick.y && queue.Empty());
-    platform::CityShutdownRelease();
+    // without the reacquire's run (a frame's free part): the queue runs while the city is released, and an operation that runs at once
+    // runs what was queued before it first
     platform::SetCityReacquireHook(nullptr);
+    rec.events.clear();
+    tick.y = reused;
+    for (const bool released : {true, false}) {
+        tick.done = false;
+        platform::CityReleaseWindow window;
+        window.WaitForDay(5000);
+        CHECK(tick.done);
+        if (released) CHECK(queue.Run() == 0 && queue.Empty() && !rec.events.empty());
+        tick.y = tick.other;
+    }
+    CHECK(!queue.Empty());
+    rec.events.clear();
+    CHECK(queue.LoadTextureLevel(tick.x, 0, 0, 0, 1, 1, 3, 1, 0, b, false));
+    CHECK(queue.Empty() && !rec.events.empty() && rec.events.back() == "load " + std::to_string(tick.x) + " 187" && rec.events.size() >= 3);
+    platform::CityShutdownRelease();
     g_queue = nullptr;
 }
 
 // The thread check (OCB_THREADCHECK, as the tests build): with a simulation thread running and the city lock released, a
 // main-thread call that changes the table aborts. Run in a forked child, its stderr read back through a pipe.
-void TestUnlockedMutationAborts() {
+void TestUnlockedMutationAborts(bool freePartWithLock) {
     int fds[2];
     CHECK(pipe(fds) == 0);
     const pid_t child = fork();
@@ -125,6 +141,10 @@ void TestUnlockedMutationAborts() {
         UploadTick idle;
         idle.done = true;   // CanTick false: the worker only sleeps
         platform::CityStartWorker(platform::SimThreadMode::Normal, &idle);
+        if (freePartWithLock) {
+            platform::CityFreePart part(false);   // lockstep: the lock is held, but the work must not need it
+            queue.NewTexture();
+        }
         platform::CityReleaseWindow window;
         queue.NewTexture();   // cGLGDriver::GenTextures' call, without the lock
         _exit(0);
@@ -137,12 +157,14 @@ void TestUnlockedMutationAborts() {
     int status = 0;
     CHECK(waitpid(child, &status, 0) == child);
     CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT);
-    CHECK(err.find("thread check: cTextureQueue::NewTexture reached without the city lock") != std::string::npos);
+    CHECK(err.find(freePartWithLock ? "thread check: cTextureQueue::NewTexture reached while a picture is prepared"
+                                    : "thread check: cTextureQueue::NewTexture reached without the city lock") != std::string::npos);
     std::printf("unlocked mutation: %s", err.c_str());
 }
 
 int main() {
-    TestUnlockedMutationAborts();
+    TestUnlockedMutationAborts(false);
+    TestUnlockedMutationAborts(true);
     TestUploadOrder();
     Recorder rec;
     cTextureTable t(&rec);

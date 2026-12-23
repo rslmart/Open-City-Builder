@@ -1,4 +1,5 @@
 #include "platform/LiveCount.h"
+#include "platform/CityLock.h"
 #include "platform/SimClock.h"
 #include "platform/SimProfile.h"
 #include "app/FshTexture.h"
@@ -16,6 +17,7 @@
 #include "sc4/View3DWin.h"
 #include "sc4/UndergroundOccupant.h"
 #include "app/NativeModelMaker.h"
+#include "app/NativeMoverModels.h"
 #include "app/NativeLighting.h"
 #include "sc4/LightingManager.h"
 
@@ -1183,6 +1185,10 @@ void DetachModelMaker() {   // after DetachEffects stopped the decal effects
 
 void InstallModelMakerHosts(sc4::cSC43DRender& render) {
     g_render = &render;
+    if (platform::SimThreadActive()) {
+        static MoverModels moverModels;
+        render.EnableMovers(moverModels);
+    }
     static ModelInstanceHost instanceHost;
     static PlaceableHost placeableHost;
     static ModelMakerHost makerHost;

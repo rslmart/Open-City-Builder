@@ -80,6 +80,7 @@
 #include "sc4/MiscTypes.h"
 #include "gz/StreamOps.h"
 #include "gz/cIGZMessage2.h"
+#include "platform/CityLock.h"
 #include "s3d/S3DMath.h"
 #include "sc4/Revision.h"
 
@@ -337,11 +338,11 @@ public:
     // cISC4LightingManager
     bool Init() override;                                          // @ 0x100775900
     bool Shutdown() override;                                      // @ 0x100776674
-    float GetTimeOfDay() const override { return timeOfDay_; }     // @ 0x1007776fe
+    float GetTimeOfDay() const override { platform::AssertNotPreparing("cSC4LightingManager::GetTimeOfDay"); return timeOfDay_; }     // @ 0x1007776fe
     bool SetTimeOfDay(float timeOfDay) override;                   // @ 0x10077770a
     void SetLightingTint(const cS3DVector3& colour, float intensity) override;   // @ 0x100777fb6
     void ResetLightingTint() override;                             // @ 0x100778008
-    bool IsNight() const override { return night_; }               // @ 0x100778038
+    bool IsNight() const override { platform::AssertNotPreparing("cSC4LightingManager::IsNight"); return night_; }               // @ 0x100778038
     void GetGlobalLight(cS3DVector3* out) const override;          // @ 0x100778042
     bool GetModelLight(s3d::cIS3DModelInstance* instance, cS3DVector3* out) override;   // @ 0x100778062
     void GetTerrainLighting(const cS3DVector3& position, std::uint8_t& r, std::uint8_t& g,

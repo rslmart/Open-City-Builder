@@ -35,6 +35,7 @@
 #include "gz/cIGZOStream.h"
 #include "gz/cIGZPersistDBSegment.h"
 #include "gz/cIGZSerializable.h"
+#include "platform/CityLock.h"
 #include "rz/cRZAutoRefCount.h"
 #include "rz/cRZString.h"
 #include "sc4/SCProperty.h"
@@ -211,7 +212,7 @@ public:
     std::uint32_t UIGetLockCount() const { return uiLockCount_; }
 
     // components
-    cIGZUnknown* GetComponent(CityComponent c) const { return components_[static_cast<std::size_t>(c)].get(); }
+    cIGZUnknown* GetComponent(CityComponent c) const { platform::AssertNotPreparing("cSC4City::GetComponent"); return components_[static_cast<std::size_t>(c)].get(); }
     void SetComponent(CityComponent c, cIGZUnknown* object) { components_[static_cast<std::size_t>(c)] = object; }
 
     // retained records and thumbnails
