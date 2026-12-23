@@ -526,13 +526,15 @@ bool cRZFile::FileExists(const cIGZString& path) {
     return ::stat(NativePath(path), &st) == 0;
 }
 
+// Port: a copy counts only when every byte is written and the destination closes; a failed copy removes what it wrote, and
+// with overwrite off the destination is created only if no file has its name. The original took a short write for done and
+// ignored the close, and a caller that moves a file (copy, then delete the source) lost the part not written.
 bool cRZFile::Copy(const cIGZString& source, const cIGZString& dest, bool overwrite) {
-    if (source.ReverseFindChars(".DS_Store", 0xffffffffu, true) != static_cast<std::size_t>(-1))
-        return true;  // Finder metadata is silently skipped
     if (!overwrite && FileExists(dest)) return false;    // Windows 0x0091a2f9: CopyFileA(.., bFailIfExists = !overwrite)
     int in = ::open(NativePath(source), kOpenBinary);
     if (in == -1) return false;
-    int out = ::open(NativePath(dest), kOpenWriteOnly | kOpenCreate | kOpenTruncate | kOpenBinary, kFilePermissions);   // macOS 0x601
+    int out = ::open(NativePath(dest), kOpenWriteOnly | kOpenCreate | (overwrite ? kOpenTruncate : kOpenExclusive) | kOpenBinary,
+                     kFilePermissions);   // macOS 0x601
     bool ok = false;
     if (out != -1) {
         std::vector<std::uint8_t> chunk(0x40000);
@@ -540,9 +542,12 @@ bool cRZFile::Copy(const cIGZString& source, const cIGZString& dest, bool overwr
             ssize_t n = ::read(in, chunk.data(), chunk.size());
             if (n == -1) break;
             if (n == 0) { ok = true; break; }
-            if (::write(out, chunk.data(), static_cast<std::size_t>(n)) == -1) break;
+            ssize_t done = 0;
+            for (ssize_t w; done < n && (w = ::write(out, chunk.data() + done, static_cast<std::size_t>(n - done))) > 0;) done += w;
+            if (done < n) break;
         }
-        ::close(out);
+        if (::close(out) != 0) ok = false;
+        if (!ok) ::remove(NativePath(dest));
     }
     ::close(in);
     return ok;

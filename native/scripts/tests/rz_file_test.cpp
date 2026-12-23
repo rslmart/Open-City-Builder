@@ -2,8 +2,12 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <csignal>
+#include <fstream>
 #include <unistd.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 
 #include "rz/cRZFile.h"
 
@@ -127,7 +131,25 @@ int main() {
             cRZFile again((std::string(dir) + "/new.bin").c_str());
             CHECK(!again.Open(2, 0, 1));
         }
-        CHECK(cRZFile::Copy(cRZString("/x/.DS_Store"), cp, true));  // skipped, reports success
+        // no name is skipped, as in Windows' CopyFileA: a missing source fails, also one in a folder whose name holds ".DS_Store"
+        CHECK(!cRZFile::Copy(cRZString("/x/a.DS_Store/missing.sc4"), cp, true));
+        // port: a short write fails and leaves no partial copy. A real one: a child whose file size is limited to 128 bytes.
+        {
+            const std::string big = std::string(dir) + "/big.bin", part = std::string(dir) + "/part.bin";
+            std::ofstream(big, std::ios::binary) << std::string(512, 'x');
+            const pid_t child = fork();
+            if (child == 0) {
+                std::signal(SIGXFSZ, SIG_IGN);
+                const rlimit limit{128, 128};
+                setrlimit(RLIMIT_FSIZE, &limit);
+                _exit(cRZFile::Copy(cRZString(big.c_str()), cRZString(part.c_str()), false) ? 1 : 0);
+            }
+            int status = -1;
+            waitpid(child, &status, 0);
+            CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);   // the copy answered false
+            CHECK(access(part.c_str(), F_OK) != 0);                 // and removed its 128 bytes
+            CHECK(cRZFile::Copy(cRZString(big.c_str()), cRZString(part.c_str()), false) && cRZFile::GetLength(cRZString(part.c_str())) == 512);
+        }
         CHECK(cRZFile::GetAttribute(p, cRZFile::kAttrReadable | cRZFile::kAttrWritable | cRZFile::kAttrFile));
         CHECK(!cRZFile::GetAttribute(p, cRZFile::kAttrDirectory));
         CHECK(cRZFile::GetAttribute(cRZString(dir), cRZFile::kAttrDirectory));
