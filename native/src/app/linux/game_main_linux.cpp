@@ -2425,6 +2425,32 @@ int RunScenario(const std::string& path) {
             SDL_Event e{};
             e.type = SDL_EVENT_MOUSE_MOTION; e.motion.windowID = SDL_GetWindowID(gWindow); e.motion.x = x; e.motion.y = y;
             SDL_PushEvent(&e); PumpEvents(); Frame(); Nap();
+        } else if (command == "sdlsweep") {   // sdlsweep X0 Y0 X1 Y1 MS [1]: real SDL pointer motions to and fro between two window points, one a frame
+            // and a second each way, for MS ms, in the game's own loop (its frames go by turns, mod "simthread"); 1: with the left button held
+            float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+            int ms = 0, drag = 0;
+            words >> x0 >> y0 >> x1 >> y1 >> ms >> drag;
+            const auto button = [&](SDL_EventType type, float x, float y) {
+                SDL_Event b{};
+                b.type = type; b.button.windowID = SDL_GetWindowID(gWindow); b.button.button = SDL_BUTTON_LEFT;
+                b.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN; b.button.clicks = 1; b.button.x = x; b.button.y = y;
+                SDL_PushEvent(&b);
+            };
+            const platform::CityLoop loop;
+            const double start = ScriptNowMs();
+            float x = x0, y = y0;
+            for (int n = 0; ScriptNowMs() < start + ms; ++n) {
+                const float at = float(std::abs(std::fmod((ScriptNowMs() - start) / 1000.0 + 1.0, 2.0) - 1.0));
+                x = x0 + (x1 - x0) * at; y = y0 + (y1 - y0) * at;
+                SDL_Event e{};
+                e.type = SDL_EVENT_MOUSE_MOTION; e.motion.windowID = SDL_GetWindowID(gWindow); e.motion.x = x; e.motion.y = y;
+                e.motion.state = drag && n > 0 ? SDL_BUTTON_LMASK : 0;
+                SDL_PushEvent(&e);
+                if (drag && n == 0) button(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y);
+                PumpEvents(); Frame(); Nap();
+            }
+            if (drag) button(SDL_EVENT_MOUSE_BUTTON_UP, x, y);
+            for (int i = 0; i < 5; ++i) { PumpEvents(); Frame(); Nap(); }
         } else if (command == "sdlclick") {   // sdlclick X Y: a real SDL left click in window points, through the live event path
             float x = 0, y = 0; words >> x >> y;
             SdlClick(x, y);
