@@ -110,6 +110,7 @@ bool cSC4CellTextureModel::LoadTextures(int zoom) {
         found = binding != nullptr;
     }
     binding_ = binding;
+    texturesLoaded_ = true;
     textureHasAlpha_ = binding_ && binding_->hasAlpha;
     sortValue_ = binding_ && binding_->frames ? binding_->frames[0] : spec_.textureId;
     return found;
@@ -270,6 +271,8 @@ bool cSC4CellTextureModel::ReadRecord(bool again, std::uint32_t& told, bool draw
     out.locked = onLockedLot_;
     out.altitude = onLockedLot_ ? vertices_[0].y : 0.0f;
     out.keeps = again && loadedZoom_ == scene::GroundCell::kNoView;
+    out.keepsTexture = out.keeps && !texturesLoaded_;   // the binding here is still an earlier zoom's
+    if (!drawnLiveToo) texturesLoaded_ = false;
     out.zoom = loadedZoom_;
     out.rotation = viewRotation_;
     for (int i = 0; i < 4; ++i) std::copy(vertices_[i].rgba, vertices_[i].rgba + 3, out.corners[i]);
@@ -281,8 +284,8 @@ bool cSC4CellTextureModel::ReadRecord(bool again, std::uint32_t& told, bool draw
     return true;
 }
 
-void cSC4CellTextureModel::DrawnFromRecord(std::uint32_t told, const scene::GroundCell& cell) {
-    if (told == changes_) sortValue_ = cell.sortValue;
+void cSC4CellTextureModel::DrawnFromRecord(const scene::GroundCell& cell) {
+    if (!texturesLoaded_) sortValue_ = cell.sortValue;
 }
 
 // Draw, from the record: the same calls.

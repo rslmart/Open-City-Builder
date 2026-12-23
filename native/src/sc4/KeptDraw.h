@@ -38,7 +38,7 @@ public:
     // wants another pass.
     virtual bool IsCell(s3d::cIS3DModelInstance*) { return false; }
     virtual bool ReadCell(s3d::cIS3DModelInstance*, bool /*again*/, std::uint32_t& /*told*/, bool /*drawnLiveToo*/, scene::GroundCell&) { return false; }
-    virtual void CellDrawn(s3d::cIS3DModelInstance*, std::uint32_t /*told*/, const scene::GroundCell&) {}   // it leaves the static view: what its record came to
+    virtual void CellDrawn(s3d::cIS3DModelInstance*, const scene::GroundCell&) {}   // it leaves the static view: what its record came to
     virtual int DrawCell(SC4DrawContext&, scene::GroundCell&) { return 1; }
 };
 

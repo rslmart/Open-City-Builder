@@ -97,7 +97,7 @@ public:
 
     // Port (built-in mod "simthread"): IMoverModels::ReadCell and DrawCell.
     bool ReadRecord(bool again, std::uint32_t& told, bool drawnLiveToo, scene::GroundCell& out);
-    void DrawnFromRecord(std::uint32_t told, const scene::GroundCell& cell);   // it draws itself again from here on
+    void DrawnFromRecord(const scene::GroundCell& cell);   // it draws itself again from here on
     static int DrawRecord(SC4DrawContext& context, scene::GroundCell& cell);
 
 private:
@@ -126,6 +126,7 @@ private:
     Vertex vertices_[4];                             // +0x78
     bool onLockedLot_ = false;                       // +0xd8
     float cellUVs_[8] = {};                          // +0xdc
+    bool texturesLoaded_ = false;                    // port: since the last record of it
     std::uint32_t sortValue_ = 0;                    // port: of the texture it was last drawn with, also by its record
     std::uint32_t changes_ = 0;                      // port: counts what ReadRecord has to tell
 };

@@ -64,7 +64,7 @@ public:
     void Left(const SC43DGridElement& element) {   // the static view, not the grid: it draws itself from now on. In a turn: it asks the drawing's side
         platform::AssertMainSide("cStaticScene::Left");
         const scene::GroundCell* cell = element.thing != 0 && things_[element.thing - 1].cell ? drawing.Cell(element.thing - 1) : nullptr;
-        if (cell) models_.CellDrawn(element.model, things_[element.thing - 1].cellChanges, *cell);
+        if (cell) models_.CellDrawn(element.model, *cell);
     }
     void Replaced(SC43DGridElement& element) {   // it took over the number of the one before
         if (element.thing != 0) things_[element.thing - 1].element = &element;

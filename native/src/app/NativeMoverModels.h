@@ -51,7 +51,7 @@ public:
     bool ReadCell(s3d::cIS3DModelInstance* model, bool again, std::uint32_t& told, bool drawnLiveToo, scene::GroundCell& out) override {
         return dynamic_cast<sc4::cSC4CellTextureModel*>(model)->ReadRecord(again, told, drawnLiveToo, out);
     }
-    void CellDrawn(s3d::cIS3DModelInstance* model, std::uint32_t told, const scene::GroundCell& cell) override { dynamic_cast<sc4::cSC4CellTextureModel*>(model)->DrawnFromRecord(told, cell); }
+    void CellDrawn(s3d::cIS3DModelInstance* model, const scene::GroundCell& cell) override { dynamic_cast<sc4::cSC4CellTextureModel*>(model)->DrawnFromRecord(cell); }
     int DrawCell(SC4DrawContext& context, scene::GroundCell& cell) override { return sc4::cSC4CellTextureModel::DrawRecord(context, cell); }
 };
 
