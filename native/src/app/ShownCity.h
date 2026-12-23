@@ -26,9 +26,22 @@ class ShownCity {
 public:
     explicit ShownCity(void (*fill)(CityFigures&)) : fill_(fill) {}
 
-    // Who owns the city gets its figures of this moment, so a handler called by a change shows that change. Everyone else (a paint that
-    // must not touch the city; later, the windows' handlers) gets those of the end of the city's last turn: main thread only.
+    // One packet of one moment. Who owns the city gets this moment's, so a handler called by a change shows that change. Everyone else (a
+    // paint that must not touch the city) gets that of the end of the city's last turn: main thread only.
+    CityFigures Take() {
+        const platform::ShowScope city(false);
+        return Now();
+    }
+    // A window's notification: Take once at its start; what the handler shows until its end is that packet. A notification inside it
+    // takes a new one, which the outer one goes on with: it is the later.
+    void BeginNotice() {
+        held_.figures = Take();
+        ++held_.depth;
+    }
+    void EndNotice() { --held_.depth; }
+    // For the windows' getters. A handler that shows without a packet reads the live city here, and the check lists it.
     CityFigures Now() {
+        if (platform::tShowing && held_.depth > 0) return held_.figures;
         if (platform::OwnsCityLock() && !PaintsWithoutCity()) return Copy();
         if (!platform::OnMainThread()) platform::ThreadCheckFail("the shown city read off the main thread");
         published_.Acquire();
@@ -36,18 +49,23 @@ public:
     }
     // The end of a turn of the city's, by its owner: a tick, and the main thread's own turn (a tool, a pause, another city).
     void Publish() {
+        const platform::ShowScope city(false);
         published_.Back() = Copy();
         published_.Publish();
     }
 
 private:
     CityFigures Copy() const {
-        const platform::ShowScope city(false);
         CityFigures figures;
         fill_(figures);
         return figures;
     }
 
+    struct Held {
+        CityFigures figures;
+        int depth;
+    };
+    static inline thread_local Held held_;
     void (*fill_)(CityFigures&);
     scene::PacketSlots<CityFigures> published_;
 };

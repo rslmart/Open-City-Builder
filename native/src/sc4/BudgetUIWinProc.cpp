@@ -622,6 +622,7 @@ void cSC4BudgetUIWinProc::CalculateValues() {
 
 // @ 0x1002e5a70: the twelve per-type tax incomes into 0x300 + type and the three group totals.
 void cSC4BudgetUIWinProc::SetTaxes() {
+    const platform::ShowScope city(false);
     cSC4BudgetSimulator* const budget = CityBudget();
     if (!budget) return;
     const int factor = period_ == 0 ? 1 : 12;
@@ -794,7 +795,9 @@ void cSC4BudgetUIWinProc::SetYearlyPeriod() {
 // ============================================================================================== taxes dialog
 
 // @ 0x1002e6c7a.
+// Port, known limit: the tax dialog reads the city while it fills its controls, in the main thread's turn, on the player's click.
 void cSC4BudgetUIWinProc::DisplayTaxesWindow() {
+    const platform::ShowScope city(false);
     cIGZWin* root = Controls();
     if (!root) return;
     cIGZWin* taxes = root->GetChildWindowFromIDRecursive(kBudgetUITaxesWindowId);
@@ -914,6 +917,7 @@ void cSC4BudgetUIWinProc::ShowLoanRows(std::int64_t paymentScale) {
 
 // @ 0x1002e62ba.
 void cSC4BudgetUIWinProc::UpdateLoanDisplay() {
+    const platform::ShowScope city(false);
     cIGZWin* root = Controls();
     if (!root) return;
     cSC4BudgetSimulator* const budget = CityBudget();
@@ -959,7 +963,9 @@ void cSC4BudgetUIWinProc::UpdateLoanDisplay() {
 }
 
 // @ 0x1002e7226.
+// Port, known limit: the loan dialog reads the city while it fills its controls, in the main thread's turn, on the player's click.
 void cSC4BudgetUIWinProc::DisplayLoanWindow() {
+    const platform::ShowScope city(false);
     cIGZWin* root = Controls();
     if (!root) return;
     cIGZWin* loanWindow = root->GetChildWindowFromIDRecursive(kBudgetUILoanWindowId);

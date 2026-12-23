@@ -35,8 +35,7 @@ public:
             const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch());
             double measured = 0;
             if (!rate_.OnDay(static_cast<cIGZMessage2Standard*>(message)->GetData1(), static_cast<std::uint32_t>(now.count()), measured)) return true;
-            const std::uint32_t pace = g_shownCity.Now().paceMs;   // never above what the set pace allows (delivery jitter)
-            measured_ = pace ? std::min(measured, 2000.0 / pace) : measured;
+            measured_ = measured;
         } else {
             if (type == kMsgCityInitDone) {
                 auto* view = dynamic_cast<sc4::cSC4View3DWin*>(SL::spView3DWin);
@@ -52,14 +51,15 @@ public:
             // a new pace starts a new measurement; a hidden pause (a menu, a scroll) keeps the last figure meanwhile
             rate_.Reset();
         }
-        ShowReadout();
+        const CityFigures city = g_shownCity.Take();
+        if (type == kMsgDay && city.paceMs) measured_ = std::min(measured_, 2000.0 / city.paceMs);   // never above what the set pace allows (delivery jitter)
+        ShowReadout(city);
         return true;
     }
 
 private:
-    void ShowReadout() {
+    void ShowReadout(const CityFigures& city) {
         const platform::ShowScope shown(true);
-        const CityFigures city = g_shownCity.Now();
         if (!city.simulator) return;
         const int position = SelectorPosition(city.paused, city.speed, city.cheetahFactor);
         if (position != position_) {   // another position (or a city just opened): no figure until it has been measured

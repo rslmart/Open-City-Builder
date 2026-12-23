@@ -894,7 +894,9 @@ struct FakeHost final : IView3DWinHost {
     void ClockChanged(std::uint32_t hour, std::uint32_t minute) override { ++clockChanges; shownHour = hour; shownMinute = minute; }
     void PostCityInit() override { ++postCityInits; }
     int CityPopulation() override { return population; }
-    std::int64_t CityFunds() override { return funds; }
+    std::int64_t CityFunds() override { heldReads += notices == 1; return funds; }
+    void FiguresNotice(bool begin) override { notices += begin ? 1 : -1; }
+    int notices = 0, heldReads = 0;
     void FormatNumber(std::int64_t value, cIGZString& out) override {
         ++numberFormats;
         lastFormatted = std::to_string(value);
@@ -2548,7 +2550,11 @@ int main() {
         CHECK(host.moneyFormats == 1 && budget->caption == "$5000");
         CHECK(budget->colors[0] == 0x445566 && host.lastNative == 0x445566);
         host.funds = -25;
-        view->UpdateBudget();
+        {   // an edit's notification: the caption reads inside the one packet taken for it
+            cRZMessage2Standard edit;
+            edit.SetType(0x08dac3e7u);
+            CHECK(view->DoMessage(&edit) && host.heldReads > 0 && host.notices == 0);
+        }
         CHECK(budget->caption == "$-25" && budget->colors[0] == 0x770000 && host.lastNative == 0x770000);
         host.budgetOpen = false;
         host.budgetOpenCalls = 0;

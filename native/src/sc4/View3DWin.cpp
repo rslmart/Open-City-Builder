@@ -3819,12 +3819,17 @@ bool cSC4View3DWin::DoMessage(cIGZMessage2* message) {
     static constexpr std::uint32_t kShows[] = {   // captions, buttons and bars of the toolbar: they show copies (OCB-P5)
         0x0772fad4u, 0x08dac3e7u, 0x08dac3e8u, 0x0ab99380u, 0xca1b1e64u, 0xaa1b2002u, 0xaa7fb7e0u, 0xabbbca64u, 0xac083d7du,
         0x4a7fb7e2u, 0x4a7fb7e9u, 0x66956814u, 0x66956816u};
-    const platform::ShowScope shown(std::find(std::begin(kShows), std::end(kShows), type) != std::end(kShows));
+    if (type == 0xca1b1e64u && secondaryMenuState_ == 0x49923239u) CloseSecondaryMenu();   // a disaster began: the disaster menu closes
+    struct Notice {
+        IView3DWinHost* host;
+        explicit Notice(IView3DWinHost* h) : host(h) { if (host) host->FiguresNotice(true); }
+        ~Notice() { if (host) host->FiguresNotice(false); }
+    };
+    const bool shows = std::find(std::begin(kShows), std::end(kShows), type) != std::end(kShows);
+    const Notice notice(shows ? host_ : nullptr);
+    const platform::ShowScope shown(shows);
     switch (type) {
-        case 0xca1b1e64u:                                               // a disaster began: the disaster menu closes
-            if (secondaryMenuState_ == 0x49923239u) CloseSecondaryMenu();
-            alertButton();
-            return true;
+        case 0xca1b1e64u: alertButton(); return true;
         case 0xaa1b2002u: alertButton(); return true;               // the disaster ended (Windows 0x007f53c0)
         case 0x06cdb65bu: if (renderer_) renderer_->ForceFullRedraw(); return true;   // renderer vslot 0xa0
         case 0x0772fad4u: case 0x08dac3e7u: case 0x08dac3e8u: UpdateBudget(); return true;

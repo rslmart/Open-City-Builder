@@ -560,6 +560,8 @@ public:
     // --- SL globals
     virtual cIGZMessageServer2* MessageServer2() = 0;                 // SL::spMS2
     virtual std::uint8_t* Preferences() = 0;                          // SL::spPreferences (0x1734 bytes)
+    // Port: a message whose handler shows the city's figures begins / ends: the getters answer from one copy, made at the beginning.
+    virtual void FiguresNotice(bool begin) { (void)begin; }
     virtual bool CityExists() = 0;                                    // SL::spCity != nullptr
     virtual void PostGameMessage(std::uint32_t type) = 0;             // SC4PostMessage2(type,0,0,0,0,null)
     // --- the notification helper at +0x1d0

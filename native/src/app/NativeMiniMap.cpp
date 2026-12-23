@@ -301,7 +301,7 @@ public:
     void AskCity(std::function<void()> call) override { native::AskCity(std::move(call)); }
     // SL::spCitySituationManager: the active situation (vslot 0x30) and its current target's position (0x48 -> occupant 0x40)
     struct Situations final : IMiniMapSituation {
-        bool HasActiveSituation() override { return g_shownCity.Now().situation; }
+        bool HasActiveSituation() override { return g_shownCity.Take().situation; }
         // A paint gets the place of the turn before (mod "simthread"; else the place now), and asks for the next.
         bool CurrentTargetPosition(float xyz[3]) override {
             native::AskCity([this] {

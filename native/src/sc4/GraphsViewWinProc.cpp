@@ -675,6 +675,7 @@ void cSC4GraphsViewWinProc::ShowGraph(std::uint32_t option) {   // @ 0x1002e0688
 
 // ---- RefreshGraph --------------------------------------------------------------------------------------------
 
+// Port, known limit: the two copy steps below read the history in the main thread's turn, once a month or on the player's click.
 void cSC4GraphsViewWinProc::RefreshGraph() {   // @ 0x1002e1a80
     if (!graph_) return;
     if (graphStyle_ == 2) {

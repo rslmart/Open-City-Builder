@@ -487,6 +487,7 @@ struct StubView3DWin final : IView3DWinHost {
         static std::uint8_t blob[0x1734] = {};
         return blob;
     }
+    void FiguresNotice(bool begin) override { begin ? native::g_shownCity.BeginNotice() : native::g_shownCity.EndNotice(); }
     bool CityExists() override { return native::g_shownCity.Now().city; }
     // RZ::MS2 post of a bare message: scroll begin / end (the model maker pauses its per-step loading while the view
     // scrolls) and render properties changed.
