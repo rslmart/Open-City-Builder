@@ -197,7 +197,7 @@ public:
     // GZCOM_Interface<cISC4NetworkOccupant>(owner) and its HasNetworkFlag (i386 vslot 0x20, all the bits): a bridge piece (0x40000) is
     // lit without the terrain's shadow (GetModelLight i386 0x00516fa6).
     bool OccupantHasNetworkFlag(cISC4Occupant* occupant, std::uint32_t flags) override {
-        auto* network = dynamic_cast<sc4::cSC4NetworkOccupant*>(occupant);
+        auto* network = occupant->AsNetworkOccupant();   // asked for every model drawn
         const bool has = network && network->HasNetworkFlag(flags);
         static const bool debug = std::getenv("SC4_DEBUG") != nullptr;
         static bool reported = false;

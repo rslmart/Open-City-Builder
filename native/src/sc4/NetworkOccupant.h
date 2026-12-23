@@ -134,6 +134,7 @@ public:
     bool Write(cIGZOStream& stream) const override;
     bool Read(cIGZIStream& stream) override;
     std::uint32_t GetGZCLSID() const override { return kGZCLSID_cSC4NetworkOccupant; }
+    cSC4NetworkOccupant* AsNetworkOccupant() override { return this; }
     void SetHighlight(int highlight, bool post) override { cSC4Occupant::SetHighlight(highlight, post); }
 
     // cISC4NetworkOccupant

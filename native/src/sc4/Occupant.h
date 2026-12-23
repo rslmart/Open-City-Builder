@@ -77,6 +77,8 @@ void SetPlaceableObjectFactory(PlaceableObjectFactory factory);            // cS
 
 struct SC4CellRect { std::int32_t x0 = 0, z0 = 0, x1 = 0, z1 = 0; };      // SC4Rect<int> (min/max cells)
 
+class cSC4NetworkOccupant;
+
 class cISC4Occupant : public cIGZUnknown {
 public:
     virtual bool Init() = 0;                                                                   // [3]
@@ -111,6 +113,7 @@ public:
     virtual bool IsFlagSet(std::uint32_t flag) = 0;                                            // [32]
     virtual std::uint32_t GetFlags() = 0;                                                      // [33]
     virtual ~cISC4Occupant() = default;                                                        // [34],[35]
+    virtual cSC4NetworkOccupant* AsNetworkOccupant() { return nullptr; }   // port: the piece itself (the original: QI 0xa821ef94)
 };
 
 class cSC4Occupant : public cISC4Occupant, public cIGZSerializable, public cSCExemplarPropertyHolder {
