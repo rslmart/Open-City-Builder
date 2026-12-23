@@ -355,7 +355,6 @@ public:
     void ReadSimulatorTunableValues();                                      // @ 0x10014d71e
     static void InitDynamicDataFromExemplar(const cGZPersistResourceKey& key, void* context);   // @ 0x10014d666
     void Grow();                                                            // @ 0x10014fb24
-    bool GrowPass(std::uint64_t slice);                                     // native: one of Grow's k passes
     void PlanDecline();                                                     // @ 0x10015060c (Mac i386 0x000f8f2a)
     int GrowthStage() const { return stage_; }
 
@@ -507,6 +506,7 @@ private:
     int stage_ = 0;                                                             // +0xe8 the idle stage machine
     std::uint32_t idleCursor_ = 0;                                              // +0xf0 the developer DoIdle waits on (its type)
     bool idleCursorValid_ = false;
+    bool GrowPass(bool first, std::uint64_t& slice);                            // native: one of Grow's k passes
     std::uint32_t minResources_ = 100, maxResources_ = 2000;                    // +0x19c, +0x1a0
     float resourcesPerDemand_ = 0.5f;                                           // +0x1a4
     std::uint32_t developerWeightBonus_ = 10;                                   // +0x1a8

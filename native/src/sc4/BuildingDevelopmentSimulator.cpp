@@ -778,17 +778,18 @@ void cSC4BuildingDevelopmentSimulator::DoIdle() {
 void cSC4BuildingDevelopmentSimulator::Grow() {
     if (!g_host) return;
     platform::SimProfileScope profile("grow");   // SC4_SIMPROFILE: the counters below are its "grow ..." rows' calls
-    const std::uint64_t slice = g_host->BeginGrowSlice(growthScale_);
+    std::uint64_t slice = 0;
     for (std::uint32_t pass = 0; pass < growthScale_; ++pass) {
-        if (!GrowPass(slice)) return;
+        if (!GrowPass(pass == 0, slice)) return;
     }
 }
 
-// One pass of Grow (0x10014fb24 from its candidate map on); false = the slice expired.
-bool cSC4BuildingDevelopmentSimulator::GrowPass(std::uint64_t slice) {
+// One pass of Grow (0x10014fb24); false = the slice expired. The first pass starts the slice, after its candidate map as in the original.
+bool cSC4BuildingDevelopmentSimulator::GrowPass(bool first, std::uint64_t& slice) {
     const bool profile = platform::SimProfileOn();
     std::map<std::uint32_t, IGrowthDeveloperRef*> candidates;
     for (const auto& entry : developers_) if (entry.second) candidates.emplace(entry.first, entry.second);
+    if (first) slice = g_host->BeginGrowSlice(growthScale_);
     while (!candidates.empty()) {
         if (g_host->GrowSliceExpired(slice)) return false;
         std::uint32_t total = 0;
@@ -807,8 +808,9 @@ bool cSC4BuildingDevelopmentSimulator::GrowPass(std::uint64_t slice) {
             pick -= weight;
             if (!chosen) continue;
             const std::uint32_t type = developer->SubType();                               // vslot 0x30
-            if (profile) platform::SimProfileAdd(developer->ListsValid() ? "grow draw" : "grow draw, list invalid", 0.0);
-            if (developer->ListsValid()) {                                                  // vslot 0x50
+            const bool listsValid = developer->ListsValid();                                // vslot 0x50
+            if (profile) platform::SimProfileAdd(listsValid ? "grow draw" : "grow draw, list invalid", 0.0);
+            if (listsValid) {
                 const std::vector<GrowthTract> list = developer->GrowthList();              // vslot 0x58
                 auto tract = std::find_if(list.begin(), list.end(), [&](const GrowthTract& t) { return IsTractUnmarked(type, t.x, t.z); });
                 if (tract == list.end()) {                    // every tract tried: forget the marks and start over
