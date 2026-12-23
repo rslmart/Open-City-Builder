@@ -31,6 +31,10 @@ struct PopupSeam {   // IView3DWinHost and IAdvisorPopupTrackerHost
     virtual bool PopupModalDialogsSafe() = 0;
     virtual bool PopupModalDialogsEnabled() = 0;
 };
+struct UiSeam {   // nSC4UI::INSC4UIHost, whose dialogs (the budget failure's among them) ask only this
+    virtual ~UiSeam() = default;
+    virtual bool PopupModalDialogsEnabled() = 0;
+};
 }  // namespace
 cIGZLanguageManager* RZ::LM() { return g_languages; }
 cIGZMessageServer* RZ::MS() { return nullptr; }
@@ -73,18 +77,19 @@ int main() {
     // Dialogs: a held mouse button, a dialog that is already up or a locked city makes it unsafe, the game's switch turns them
     // off, and a scripted run has none whatever the game says.
     native::PopupDialogsHost<PopupSeam> popups;
+    native::PopupEnabledHost<UiSeam> ui;
     CHECK(!popups.PopupModalDialogsSafe() && !popups.PopupModalDialogsEnabled());   // no window manager yet
     {
         native::WinMgr manager;
         native::SetActiveWinMgr(&manager);
         CHECK(!popups.PopupModalDialogsSafe() && !popups.PopupModalDialogsEnabled());
         manager.modalDialogs = true;
-        CHECK(popups.PopupModalDialogsSafe() && popups.PopupModalDialogsEnabled());
+        CHECK(popups.PopupModalDialogsSafe() && popups.PopupModalDialogsEnabled() && ui.PopupModalDialogsEnabled());
         g_safe = false;
         CHECK(!popups.PopupModalDialogsSafe() && popups.PopupModalDialogsEnabled());
         g_safe = true;
         g_enabled = false;
-        CHECK(popups.PopupModalDialogsSafe() && !popups.PopupModalDialogsEnabled());
+        CHECK(popups.PopupModalDialogsSafe() && !popups.PopupModalDialogsEnabled() && !ui.PopupModalDialogsEnabled());
         native::SetActiveWinMgr(nullptr);
     }
 

@@ -24,14 +24,18 @@ inline void FormatLanguageNumber(std::int64_t value, cIGZString& out) {
 }
 
 // The view (0x100785f64, 0x100781701, 0x100781732, 0x10078f1a2) and the advisor popups (0x10032f6dc, 0x10032f726) ask the same two
-// functions. A scripted run (modalDialogs false) has nobody to answer a dialog: it is never safe there.
-template <class Host> class PopupDialogsHost : public Host {
+// functions; nSC4UI's dialogs (0x10030ba8f) ask only the second. A scripted run (modalDialogs false) has nobody to answer a dialog:
+// it is never safe there.
+template <class Host> class PopupEnabledHost : public Host {
 public:
-    bool PopupModalDialogsSafe() override { return DialogsCanRun() && sc4::SC4GetPopupModalDialogsSafe(); }
     bool PopupModalDialogsEnabled() override { return DialogsCanRun() && sc4::SC4GetPopupModalDialogsEnabled(); }
 
-private:
+protected:
     static bool DialogsCanRun() { return ActiveWinMgr() && ActiveWinMgr()->modalDialogs; }
+};
+template <class Host> class PopupDialogsHost : public PopupEnabledHost<Host> {
+public:
+    bool PopupModalDialogsSafe() override { return this->DialogsCanRun() && sc4::SC4GetPopupModalDialogsSafe(); }
 };
 
 // The toolbar's texts, in the game's language.
