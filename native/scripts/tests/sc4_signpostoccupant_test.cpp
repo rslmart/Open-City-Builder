@@ -610,17 +610,17 @@ int main() {
         CHECK(driver.textures.size() == 12);
         // the kept draw: settled, then every change
         CHECK(!sc4test::Moves(*sign, context, [&] { sign->Draw(&context, false); }));
-        CHECK(sc4test::Moves(*sign, context, [&] { sign->SetEditMode(false); }));
+        CHECK(sc4test::Tells(*sign, *sign, context, [&] { sign->SetEditMode(false); }));
         const int dynamic = sign->GetProperties() & 1;
-        CHECK(sc4test::Moves(*sign, context, [&] { sign->SetDynamic(!dynamic); }));   // the board's colour
-        CHECK(sc4test::Moves(*sign, context, [&] { sign->SetDynamic(dynamic); }));
+        CHECK(sc4test::Tells(*sign, *sign, context, [&] { sign->SetDynamic(!dynamic); }));   // the board's colour
+        CHECK(sc4test::Tells(*sign, *sign, context, [&] { sign->SetDynamic(dynamic); }));
         CHECK(sc4test::Moves(*sign, context, [&] { ++glyphA.binding.id; }));
         CHECK(sc4test::Moves(*sign, context, [&] { ++host.bindings[3]->id; }));
         cS3DTransform place;
         sign->GetTransform(place);
         const float *at = place.translation, there[3] = {at[0] + 1.0f, at[1], at[2]};
-        CHECK(sc4test::Moves(*sign, context, [&] { sign->SetPosition(there); }));
-        CHECK(sc4test::Moves(*sign, context, [&] { sign->SetPosition(at); }));
+        CHECK(sc4test::Tells(*sign, *sign, context, [&] { sign->SetPosition(there); }));
+        CHECK(sc4test::Tells(*sign, *sign, context, [&] { sign->SetPosition(at); }));
         --glyphA.binding.id;
         --host.bindings[3]->id;
         // an uninitialised occupant draws nothing

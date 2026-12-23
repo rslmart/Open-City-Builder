@@ -948,7 +948,6 @@ public:
     bool RendererHasModelInstance(s3d::cIS3DModelInstance* instance) override { return g_render && g_render->IsModelInserted(instance); }
     void RendererUpdateModelInstance(s3d::cIS3DModelInstance* instance) override { if (g_render) g_render->MoveModel(instance); }
     void RendererChangeModelInstance(s3d::cIS3DModelInstance* instance, int code) override { if (g_render) g_render->ChangeModel(instance, code); }
-    void SceneModelChanged(s3d::cIS3DModelInstance* instance) override { if (g_render) g_render->SceneModelChanged(instance); }
     cIGZUnknown* ViewUtilities() override { return nullptr; }
     int ViewZoom() override { const SC4ViewUtilities* v = Utilities(); return v ? v->Zoom() : 0; }
     void BusyCursor(bool begin) override {
@@ -1238,6 +1237,7 @@ void InstallModelMakerHosts(sc4::cSC43DRender& render) {
     if (platform::SimThreadActive()) {
         static MoverModels moverModels;
         render.EnableMovers(moverModels);
+        s3d::lookListener = [](s3d::cIS3DModelInstance* model) { if (g_render) g_render->SceneModelChanged(model); };
     }
     static ModelInstanceHost instanceHost;
     static PlaceableHost placeableHost;

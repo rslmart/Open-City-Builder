@@ -177,6 +177,7 @@ void cSC4UndergroundOccupant::SetCustomModel(s3d::cIS3DModelInstance* model) {
     if (model == customModel_) return;
     if (customModel_) customModel_->Release();
     customModel_ = model;
+    LookChanged();
 }
 
 bool cSC4UndergroundOccupant::QueryInterface(std::uint32_t iid, void** out) {   // 0x1001abdba
@@ -317,6 +318,7 @@ bool cSC4UndergroundOccupant::Shutdown() {
         customModel_->Release();
         customModel_ = nullptr;
     }
+    LookChanged();
     return cSC4NetworkOccupant::Shutdown();
 }
 
@@ -374,6 +376,7 @@ bool cSC4UndergroundOccupant::Read(cIGZIStream& stream) {
         stream.GetUint32(networkTypeId_);
         needsModelCreate_ = true;             // *(u16 *)(this + 0x341) = 1: needsModelCreate = 1, modelCreated = 0
         modelCreated_ = false;
+        LookChanged();
     }
     return !stream.GetError();
 }
@@ -391,6 +394,7 @@ bool cSC4UndergroundOccupant::IsPlaced() {   // 0x1001a1462
 void cSC4UndergroundOccupant::SetQuadDraw(std::uint32_t pieceId, std::uint8_t rotationFlip) {   // 0x1001ac7b8
     pieceId_ = pieceId;
     rotationFlip_ = rotationFlip;
+    LookChanged();
     ComputeModelYPosition();
 }
 
@@ -642,12 +646,14 @@ void cSC4UndergroundOccupant::CreateFloor(bool update) {
         vertex.v = corners_[i].v;
         trench_.push_back(vertex);
     }
+    LookChanged();
     if (update) ModelStateChanged(true);
 }
 
 // 0x1001ada7a. Hides the two tile edges the quad flips over, then walls every edge that is not joined to another
 // underground piece (a connection to an empty cell is a real wall only when it is an "imaginary" connection).
 void cSC4UndergroundOccupant::CreateWalls(bool update) {
+    LookChanged();
     for (auto& wall : walls_) wall.clear();
     SetQuadFlipAndTriHide();
     wallCount_ = 0;
@@ -920,6 +926,7 @@ void cSC4UndergroundOccupant::CreateTransformationMatrix() {
     modelMatrix_.m[1][3] = modelY_;
     modelMatrix_.m[2][3] = position[2];
     modelMatrix_.m[3][3] = 1.0f;
+    LookChanged();
     transform_.translation[0] = position[0];
     transform_.translation[1] = modelY_;
     transform_.translation[2] = position[2];
@@ -947,6 +954,7 @@ void cSC4UndergroundOccupant::CreateGeometry(bool update) {
 // A piece without a model gets the custom model of exemplar {0x5ad0e817, 0xbadb57f1, offset | piece}. Then the wall
 // and trench bindings are made again, and the model is marked dirty.
 void cSC4UndergroundOccupant::CreateUndergroundModel(int rotation, bool flip, bool update) {
+    LookChanged();
     const std::uint8_t startRotation = GetRotation();   // vslot 0x60, before the rotation below
     piece_.clear();
     piece2_.clear();
@@ -1096,6 +1104,7 @@ void cSC4UndergroundOccupant::CreateUndergroundModel(int rotation, bool flip, bo
 // 0x1001ae37e: the piece became visible (or a neighbour did). Rebuilds the bounds and registers the model with the
 // renderer; with updateNeighbors, every connected underground piece is told to rebuild too.
 void cSC4UndergroundOccupant::ModelStateChanged(bool updateNeighbors) {
+    LookChanged();
     const bool inCity = g_host ? g_host->IsCellInCity(cellX_, cellZ_) : false;
     if (!inCity) {
         modelDirty_ = false;

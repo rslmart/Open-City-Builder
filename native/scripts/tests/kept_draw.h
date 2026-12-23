@@ -4,6 +4,7 @@
 
 #include "fake_gdriver.h"
 #include "sc4/KeptDraw.h"
+#include "sc4/Occupant.h"
 
 namespace sc4test {
 
@@ -27,6 +28,46 @@ bool Moves(IKeptDraw& model, const SC4DrawContext& context, Change&& change) {
     const std::uint64_t after = KeptState(model, context);
     return before != 0 && after != 0 && before != after;
 }
+// True: the change moves the state and tells it for `shown`, the model the renderer has (s3d::LookChanged): a record is not looked at
+// again without. Made by whoever changes the model, not by a new view or texture.
+template <class Change>
+bool Tells(IKeptDraw& model, s3d::cIS3DModelInstance& shown, const SC4DrawContext& context, Change&& change) {
+    static s3d::cIS3DModelInstance* watched;
+    static int told;
+    watched = &shown;
+    told = 0;
+    shown.SetCustomData(&told);
+    s3d::lookListener = [](s3d::cIS3DModelInstance* changed) { told += changed == watched; };
+    const bool moved = Moves(model, context, change);
+    s3d::lookListener = nullptr;
+    shown.SetCustomData(nullptr);
+    return moved && told != 0;
+}
+// An occupant's one model, for the occupants that draw through a model of their own.
+struct OneModel final : sc4::cISC43DPlaceableObject {
+    explicit OneModel(s3d::cIS3DModelInstance& model) : model(reinterpret_cast<sc4::cIS3DModelInstance*>(&model)) {}
+    sc4::cIS3DModelInstance* model;
+    std::uint32_t references = 1;
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return ++references; }
+    std::uint32_t Release() override { return --references; }
+    int GetModelCount() override { return 1; }
+    std::uint32_t GetModels(sc4::cIS3DModelInstance** out, std::uint32_t& count) override {
+        out[0] = model;
+        return count = 1;
+    }
+    bool AddModel(sc4::cIS3DModelInstance*) override { return false; }
+    bool RemoveModel(sc4::cIS3DModelInstance*) override { return false; }
+    bool AddOverlay(std::uint32_t) override { return false; }
+    void SetVisibility(bool) override {}
+    void SetOverlaysVisible(bool) override {}
+    bool IsVisible() const override { return true; }
+    void RemoveAll() override {}
+    std::uint32_t GetZoomLevelsCreatedFor() const override { return 0; }
+    void SetZoomLevelsCreatedFor(std::uint32_t) override {}
+    std::uint32_t GetRotationsCreatedFor() const override { return 0; }
+    void SetRotationsCreatedFor(std::uint32_t) override {}
+};
 
 // What reaches the driver, every vertex of a draw with it.
 struct CallLog final : FakeGDriver {

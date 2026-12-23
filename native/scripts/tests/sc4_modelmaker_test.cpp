@@ -16,6 +16,8 @@
 #include "rz/cRZVersion.h"
 #include "sc4/Lot.h"
 #include "sc4/ModelMaker.h"
+#include "sc4/NetworkOccupant.h"
+#include "sc4/LotBaseTextureOccupant.h"
 #include "sc4/SCPropertyHelp.h"
 #include "sc4/SCProperty.h"
 #include "s3d/MaterialManager.h"
@@ -67,12 +69,17 @@ struct FakeModel final : s3d::cIS3DModelInstance {
     std::uint32_t sortValue = 0;
     int refCount = 1;
     s3d::cS3DMeshAndMaterial* meshes = nullptr;   // answered for iid 0x26a68448 when set
+    cIGZUnknown* ground = nullptr;                // answered for the cell texture model's iid when set (borrowed)
     ~FakeModel() { if (meshes) meshes->Release(); }
 
     bool QueryInterface(std::uint32_t iid, void** out) override {
         if (iid == s3d::kGZIID_cIS3DMeshAndMaterial && meshes) {
             meshes->AddRef();
             *out = meshes;
+            return true;
+        }
+        if (iid == sc4::kGZIID_cISC4CellTextureModel && ground) {
+            *out = ground;
             return true;
         }
         if (iid != 1 && iid != s3d::kGZIID_cIS3DModelInstance) return false;
@@ -1574,6 +1581,52 @@ int main() {
         host.lighting[2] = 1.0f;
         maker->DoLightingChanged();
         CHECK(host.dynamicTint == 0xffc000ffu);
+        // port: what a static record depends on outside its model is told. The water: the network pieces with add-on parts; a lot's
+        // lock: the ground texture of the cell is set up anew.
+        {
+            struct Ground final : sc4::ILotCellTextureModel {
+                int setups = 0;
+                bool QueryInterface(std::uint32_t, void**) override { return false; }
+                std::uint32_t AddRef() override { return 1; }
+                std::uint32_t Release() override { return 1; }
+                void UpdateTextures(int, const sc4::LotBaseTextureSpecification&) override {}
+                void SetupVertices(bool, bool, void*, void*) override { ++setups; }
+                sc4::cIS3DModelInstance* ModelInstance() override { return nullptr; }
+            } ground;
+            static std::vector<s3d::cIS3DModelInstance*> told;
+            told.clear();
+            FakeModel* models[3];
+            sc4::cSC4NetworkOccupant* pieces[3];
+            const float at[3][3] = {{16, 3, 32}, {20, 3, 32}, {16, 3, 40}}, uv[3][2] = {{0, 0}, {1, 0}, {0, 1}};
+            const std::uint32_t order[3] = {0, 1, 2};
+            for (int i = 0; i < 3; ++i) {   // with a part, without one, the ground texture of cell (1, 2)
+                models[i] = new FakeModel();
+                models[i]->custom = &ground;
+                auto* shown = new FakePlaceable();
+                shown->models.push_back(models[i]);
+                pieces[i] = new sc4::cSC4NetworkOccupant();
+                pieces[i]->AddRef();
+                pieces[i]->SetPlaceableObject(shown);
+                shown->Release();
+                manager.occupants.push_back(pieces[i]);
+            }
+            pieces[0]->AddPart(at, uv, order, 0x300);
+            models[2]->ground = &ground;
+            models[2]->bounds = cS3DBoundingBox{{16.1f, 0.0f, 32.1f}, {31.9f, 1.0f, 47.9f}};
+            s3d::lookListener = [](s3d::cIS3DModelInstance* model) { told.push_back(model); };
+            for (const std::uint32_t type : {0x6ab97795u, 0x678e6e3au, 0x278e6003u}) {
+                message.type = type;
+                maker->DoMessage(&message);
+            }
+            CHECK((told == std::vector<s3d::cIS3DModelInstance*>{models[0], models[0], models[0]}));
+            maker->LotCellLocked(2, 2);
+            CHECK(ground.setups == 0);
+            maker->LotCellLocked(1, 2);
+            CHECK(ground.setups == 1);
+            s3d::lookListener = nullptr;
+            manager.occupants.resize(manager.occupants.size() - 3);
+            for (sc4::cSC4NetworkOccupant* piece : pieces) piece->Release();
+        }
         // the unload path keeps the models while more than 32 MB is free (0x100310c73) and unloads below that
         platform.memoryMB = 0x400;   // 512 MB available
         const int cancelsBefore = loader->cancelCalls;

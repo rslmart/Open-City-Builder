@@ -231,6 +231,7 @@ public:
             lighting->GetVertexColors(static_cast<int>(normals.size()), normals.data(), static_cast<int>(sizeof(cS3DVector3)),
                                       vertices_[m].data() + 12, static_cast<int>(kVertexStride), rotation);
         }
+        s3d::LookChanged(this);
     }
 
     void Flip() {
@@ -271,6 +272,7 @@ public:
             mesh.draws = &drawLists_[m];
             std::memcpy(Meshes()[m].data(), &mesh, sizeof mesh);
         }
+        s3d::LookChanged(this);
     }
 
     // i386 0x004ca294: when the model reaches out of the box (in y only for `yOnly`), each mesh's triangles go through
@@ -326,6 +328,7 @@ public:
             if (bounds_.min[k] < los[k]) bounds_.min[k] = los[k];
             if (his[k] < bounds_.max[k]) bounds_.max[k] = his[k];
         }
+        s3d::LookChanged(this);
     }
 
     void GetBounds(cS3DBoundingBox& out) override { out = bounds_; }

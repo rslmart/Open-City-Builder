@@ -46,6 +46,7 @@ void cSC4PropOccupantBurntBuilding::Rebuild() {
     floor_[3].x = min[0]; floor_[3].z = max[2];
     hasFloor_ = true;
     for (int i = 0; i < 3; ++i) texOrigin_[i] = min[i] / 16.0f;
+    s3d::LookChanged(this);
 }
 
 // The occupant (not the prop) initialises; the five bindings of the floor texture, the render state; a loaded one rebuilds.
@@ -58,6 +59,7 @@ bool cSC4PropOccupantBurntBuilding::Init() {
     }
     renderState_.PackRenderState(true, true, true, false, true, 1, false, 3, 4, 5, -1, -1.0f, 1, -1);
     if ((cSC4Occupant::state_ & kLoadedFromSave) != 0) Rebuild();
+    s3d::LookChanged(this);
     return true;
 }
 
@@ -69,6 +71,7 @@ bool cSC4PropOccupantBurntBuilding::Shutdown() {
         hasTextures_ = false;
     }
     hasFloor_ = false;
+    s3d::LookChanged(this);
     return true;
 }
 

@@ -555,8 +555,8 @@ int main() {
         CHECK(sc4test::Moves(model, context, draw));   // the light
         CHECK(!sc4test::Moves(model, context, draw));
         scene.host.terrain.heightsX = {6.0f, 7.0f, 8.0f};
-        CHECK(sc4test::Moves(model, context, [&] { model.Init(Scene::Box(), 0, changed); }));
-        CHECK(sc4test::Moves(model, context, [&] { model.Init(Scene::Box(), 2, changed); }));
+        CHECK(sc4test::Tells(model, model, context, [&] { model.Init(Scene::Box(), 0, changed); }));
+        CHECK(sc4test::Tells(model, model, context, [&] { model.Init(Scene::Box(), 2, changed); }));
     }
 
     if (failures == 0) std::printf("sc4_lotretainingwallmodel: ok\n");

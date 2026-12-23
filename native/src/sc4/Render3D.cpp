@@ -2757,7 +2757,14 @@ void cSC43DRender::SceneModelChanged(s3d::cIS3DModelInstance* model) {
 }
 
 void cSC43DRender::SyncStatics() {
-    if (quadGrid_ && statics_->Extract(*quadGrid_, drawContext_->LightingManager(), sceneCheck)) statics_->drawing.Acquire();
+    if (quadGrid_ && statics_->Extract(*quadGrid_, drawContext_->LightingManager(), sceneCheck, StaticRecorder())) statics_->drawing.Acquire();
+}
+
+// Stands in for the renderer's context while calls are written down that are kept; null: they cannot be now.
+SC4DrawContext* cSC43DRender::StaticRecorder() {
+    if (!drawContext_->SceneLight() || drawContext_->ShowsBoundingBoxes()) return nullptr;
+    *recordContext_ = *drawContext_;
+    return recordContext_.get();
 }
 
 // DrawStaticView from the drawing's own lists and boxes, still with the city lock held.
@@ -2771,6 +2778,7 @@ void cSC43DRender::DrawStaticThings(int x0, int z0, int x1, int z1, const float*
         std::uint32_t sortValue = 0;
         if (const scene::StaticModel* model = statics_->drawing.Model(thing)) sortValue = model->sortValue;
         else if (const scene::GroundCell* cell = statics_->drawing.Cell(thing)) sortValue = cell->sortValue;
+        else if (const scene::StaticCalls* calls = statics_->drawing.Calls(thing)) sortValue = calls->sortValue;
         else if (pictureView_) sortValue = statics_->written[thing].sortValue;
         else statics_->Model(thing)->GetSortValue(sortValue);
         order.push_back({thing, scene::DepthKey(box, projection, sortValue)});
@@ -2797,6 +2805,14 @@ bool cSC43DRender::DrawStaticThing(std::uint32_t thing) {
     }
     const scene::StaticModel* model = statics_->drawing.Model(thing);
     const scene::GroundDrawing* light = drawContext_->SceneLight();
+    if (const scene::StaticCalls* calls = statics_->drawing.Calls(thing); calls && light && !drawContext_->ShowsBoundingBoxes()) {
+        const auto pass = static_cast<std::size_t>(drawContext_->RenderPass());
+        if (sceneCheck && pass == 0) NoteStaticCheck(thing, statics_->SameCalls(thing, *StaticRecorder()));
+        ++statics_->drawn;
+        drawContext_->SetViewProjection(DrawnView()->Projection());
+        calls->calls.Play(*drawContext_, calls->passes[pass]);
+        return pass + 1 < calls->passes.size();
+    }
     if (NeedsCity(thing)) {
         ++statics_->live;
         if (pictureView_) {
@@ -2806,6 +2822,7 @@ bool cSC43DRender::DrawStaticThing(std::uint32_t thing) {
             else ++statics_->missing;
             return pass + 1 < calls.passes;
         }
+        statics_->DrewItself(thing);
         return statics_->Model(thing)->Draw(drawContext_, false) == 2;
     }
     if (sceneCheck) {
@@ -2828,8 +2845,10 @@ bool cSC43DRender::DrawStaticThing(std::uint32_t thing) {
 
 bool cSC43DRender::NeedsCity(std::uint32_t thing) {
     if (statics_->drawing.Cell(thing)) return false;
+    if (drawContext_->ShowsBoundingBoxes()) return true;
     const scene::StaticModel* model = statics_->drawing.Model(thing);
-    return !model || (model->light.from == scene::TakenLight::From::Scene && !drawContext_->SceneLight()) || drawContext_->ShowsBoundingBoxes();
+    const bool lit = model ? model->light.from == scene::TakenLight::From::Scene : statics_->drawing.Calls(thing) != nullptr;   // else none is needed, or nothing is kept
+    return lit ? !drawContext_->SceneLight() : !model;
 }
 
 bool cSC43DRender::LetsCityGo() const {
@@ -2853,6 +2872,7 @@ void cSC43DRender::LetCityGo(std::optional<platform::CityFreePart>& part, const 
     statics_->written.clear();
     if (!places.empty()) {
         SyncStatics();
+        drawContext_->SetViewProjection(pictureView_->Projection());
         *recordContext_ = *drawContext_;
         recordContext_->RecordOn(&statics_->tape, false);
         recordContext_->SetCamera(camera_);
@@ -2904,6 +2924,7 @@ void cSC43DRender::WriteDownStatic(std::uint32_t thing) {
     cStaticScene::Written& calls = at->second;
     s3d::cIS3DModelInstance* model = statics_->Model(thing);
     model->GetSortValue(calls.sortValue);
+    statics_->DrewItself(thing);
     calls.first = static_cast<std::uint32_t>(statics_->passes.size());
     for (bool again = true; again && calls.passes < 12; ++calls.passes) {
         recordContext_->SetRenderPass(static_cast<int>(calls.passes));

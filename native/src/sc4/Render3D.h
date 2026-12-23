@@ -849,6 +849,7 @@ private:
     bool NeedsCity(std::uint32_t thing);          // it is not drawn from a record
     std::optional<SC4ViewUtilities> pictureView_;   // while the city is let go
     void SyncStatics();                           // the drawing's copy of the static view is brought up to date
+    SC4DrawContext* StaticRecorder();
     void DrawStaticThings(int x0, int z0, int x1, int z1, const float* projection);
     bool DrawStaticThing(std::uint32_t thing);    // true: again in the next pass
     void CheckStaticCell(std::uint32_t thing, scene::GroundCell cell);   // SC4_SCENECHECK

@@ -126,6 +126,7 @@ void cS3DModelInstance::SetTransform(const cS3DTransform& transform) {   // @ 0x
     for (int i = 0; i < 3; ++i) transform_.translation[i] = transform.translation[i];
     transform_.scale = transform.scale;
     transform_.flags = transform.flags;
+    LookChanged(this);
 }
 
 bool cS3DModelInstance::Pick(cSC4PickContext* context) {   // @ 0x1000d909e (i386 0x0009f834: returns ModelPick's answer)

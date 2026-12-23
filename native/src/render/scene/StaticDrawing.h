@@ -1,8 +1,8 @@
 // The static view as the drawing keeps it (built-in mod "simthread", port; the city's side is sc4/StaticScene.h): a box for every
 // static thing, and for every quadrant of the renderer's grid the list of the static things in it. The lists are copies of the grid's
 // own, so a redraw meets the things in the original's order, whatever came, went and moved before (a removal puts the last one of a
-// list in the free place: no order of insertions gives that again). A plain model and a ground texture also have a record here, which
-// is all their draw needs.
+// list in the free place: no order of insertions gives that again). A plain model, a ground texture and a model with a kept draw
+// (sc4/KeptDraw.h) also have a record here, which is all their draw needs.
 #pragma once
 
 #include <cstdint>
@@ -18,7 +18,7 @@ namespace scene {
 constexpr std::uint32_t kThingsPerPage = 64;
 
 struct StaticResource : Returnable {
-    enum class Kind : std::uint8_t { Page, Quadrant, Model, Cells };
+    enum class Kind : std::uint8_t { Page, Quadrant, Model, Calls, Cells };
     StaticResource(Kind k, std::uint32_t place) : kind(k), at(place) {}
     const Kind kind;
     const std::uint32_t at;   // the page's, the quadrant's or the thing's number
@@ -48,6 +48,14 @@ struct StaticModel : StaticResource {
     s3d::SC4DrawAttributes attributes;
     TakenLight light;   // From::Scene with its world box, or Global: it is self-lit
     std::uint32_t sortValue = 0;
+};
+// The calls of a model with a draw of its own, by render pass from the first one on: values only.
+struct StaticCalls : StaticResource {
+    explicit StaticCalls(std::uint32_t thing) : StaticResource(Kind::Calls, thing) {}
+    mutable DrawTape<SC4DrawContext> calls;   // playing it changes nothing
+    std::vector<DrawTape<SC4DrawContext>::Range> passes;
+    std::uint32_t sortValue = 0;
+    std::uint64_t state = 0;                  // the city's: what they were written down with
 };
 // A ground texture (sc4::cSC4CellTextureModel). Its draw brings the last part up to date, as the original's does, so the drawing's copy
 // goes its own way; the ids are those of the lot textures, which are never deleted.
@@ -106,11 +114,13 @@ public:
     }
     // The thing's record, if it has one.
     const StaticModel* Model(std::uint32_t thing) const { return thing < models_.size() ? models_[thing] : nullptr; }
+    const StaticCalls* Calls(std::uint32_t thing) const { return thing < calls_.size() ? calls_[thing] : nullptr; }
     GroundCell* Cell(std::uint32_t thing) { return thing < cells_.size() && cells_[thing].present ? &cells_[thing] : nullptr; }
     // Nothing is kept: everything goes to the return list (the caller holds the city).
     void Drop() {
         link.Drop();
         models_.clear();
+        calls_.clear();
         cells_.clear();
         pages_.clear();
         quadrants_.clear();
@@ -125,6 +135,7 @@ private:
             case StaticResource::Kind::Page: return Put(pages_, any.at, static_cast<const StaticPage*>(now));
             case StaticResource::Kind::Quadrant: return Put(quadrants_, any.at, static_cast<const StaticQuadrant*>(now));
             case StaticResource::Kind::Model: return Put(models_, any.at, static_cast<const StaticModel*>(now));
+            case StaticResource::Kind::Calls: return Put(calls_, any.at, static_cast<const StaticCalls*>(now));
             case StaticResource::Kind::Cells: break;
         }
         if (!now) return;
@@ -147,6 +158,7 @@ private:
     std::vector<const StaticPage*> pages_;
     std::vector<const StaticQuadrant*> quadrants_;
     std::vector<const StaticModel*> models_;   // by thing
+    std::vector<const StaticCalls*> calls_;    // by thing
     std::vector<GroundCell> cells_;            // by thing
     std::uint64_t picture_ = 0;
 };
