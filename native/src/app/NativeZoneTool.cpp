@@ -1,6 +1,5 @@
 #include "app/NativeZoneTool.h"
 
-#include <bit>
 #include <algorithm>
 #include <cstdio>
 #include <vector>
@@ -110,9 +109,6 @@ public:
 };
 TerrainViewAdapter g_terrainView;
 
-struct Tick { cIGZMessageTarget2* target; std::uint32_t interval; };
-std::vector<Tick> g_ticks;
-
 // The zone tool's hover outline: the effects manager's "local_tile_outline" (Windows Init 0x004da6c0, effects manager
 // vslot 0x1c by name), placed by its source transform.
 class TileOutline final : public sc4::IZoneToolEffect {
@@ -168,12 +164,8 @@ public:
     }
     int HighlightLot(sc4::cSC4Lot* lot, int mode) override { return lot && lot->GetBuilding() ? 1 : 0; }
     cIGZMessageServer2* MessageServer() override { return SL::spMS2; }
-    void StartTick(cIGZMessageTarget2* target, std::uint32_t interval) override { g_ticks.push_back({target, interval}); }
-    void StopTick(cIGZMessageTarget2* target, std::uint32_t interval) override {
-        g_ticks.erase(std::remove_if(g_ticks.begin(), g_ticks.end(),
-                                     [&](const Tick& t) { return t.target == target && (interval == 0xffffffffu || t.interval == interval); }),
-                      g_ticks.end());
-    }
+    void StartTick(cIGZMessageTarget2* target, std::uint32_t interval) override { StartToolTick(target, interval); }
+    void StopTick(cIGZMessageTarget2* target, std::uint32_t interval) override { StopToolTick(target, interval); }
     void PlaySound(std::uint32_t id) override { PlayGameSound(id); }
     void LoadString(std::uint32_t group, std::uint32_t instance, std::string& out) override {
         sc4::cSLString text(cGZPersistResourceKey{0x2026960b, group, instance}, true);
@@ -333,25 +325,6 @@ sc4::cSC4ViewInputControl* CreateZoneTool(int type) {
     auto* tool = new sc4::cSC4ViewInputControlZone(type);
     tool->AddRef();
     return tool;
-}
-
-void StartToolTick(cIGZMessageTarget2* target, std::uint32_t interval) { g_ticks.push_back({target, interval}); }
-void StopToolTick(cIGZMessageTarget2* target) {
-    g_ticks.erase(std::remove_if(g_ticks.begin(), g_ticks.end(), [&](const Tick& t) { return t.target == target; }), g_ticks.end());
-}
-
-bool ToolTicks() { return !g_ticks.empty(); }
-void PumpToolTicks(int elapsedMs) {
-    if (g_ticks.empty()) return;
-    auto* message = new cRZMessage2Standard();
-    message->AddRef();
-    message->SetType(0x86ad10ee);
-    // the animation tick manager's layout: data 2 = microseconds, data 3 = the bits of the milliseconds as a float
-    message->SetData2(static_cast<std::uint64_t>(elapsedMs) * 1000u);
-    message->SetData3(std::bit_cast<std::uint32_t>(static_cast<float>(elapsedMs)));
-    const std::vector<Tick> targets = g_ticks;
-    for (const Tick& t : targets) t.target->DoMessage(message);
-    message->Release();
 }
 
 }  // namespace native

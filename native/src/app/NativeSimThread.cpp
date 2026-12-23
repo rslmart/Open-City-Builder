@@ -77,7 +77,7 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         const std::size_t held = messages ? messages->HeldCount() : std::size_t{0};
         const sc4::cSC43DRender* render = CityRenderer();
         platform::CityCauses() = (held ? platform::Bit(platform::TurnCause::Held) : 0) | (held && messages->HoldsCall() ? platform::Bit(platform::TurnCause::Camera) : 0) |
-                                 (AnimatesAny(&IsMainSide) ? platform::Bit(platform::TurnCause::Ticks) : 0) |
+                                 (AnimatesAny(&TicksInTurns) ? platform::Bit(platform::TurnCause::Ticks) : 0) |
                                  EffectsCauses() | (render ? render->PictureCauses() : 0);
         if (platform::PerfLogOn())
             platform::PerfNote("simthread step: light %.2f anim %.2f ambience %.2f pump %.2f effects %.2f publish %.2f wait %.2f held %zu", lit - start, animated - lit,

@@ -315,17 +315,11 @@ bool cSC4WinMapView::DoMessage(cIGZMessage2* message) {   // 0x100349df6
     // first branch and only the 0x26d31ec1/0x26d31ec2 activate pair takes the second.
     if (static_cast<std::int32_t>(type) < static_cast<std::int32_t>(kWinMapMsgViewActivate)) {
         if (type == kWinMapMsgAnimationTick) {
-            if (UpdateHighlights()) dirty_ = true;
-            std::uint32_t interval;
-            if (dataView_ == kWinMapViewTraffic) {
-                dirty_ = true;   // the traffic route view always redraws
-                interval = 0xfa;
-            } else {
-                interval = 1000;
-                if (!dirty_) return true;
-            }
-            const std::uint32_t now = g_host->NowMilliseconds();
-            if (interval <= now - lastUpdateMs_) Update();   // Update stores the new timestamp
+            if (Highlights() && UpdateHighlights()) dirty_ = true;   // port: a view without any does not reach for the city
+            if (dataView_ == kWinMapViewTraffic) dirty_ = true;   // the traffic route view always redraws
+            if (!dirty_) return true;
+            // Port: without the city (TickNeedsCity was asked a moment ago) the next tick does it. Update stores the new timestamp.
+            if (UpdateDue() && platform::OwnsCityLock()) Update();
         } else if (type == kWinMapMsgViewMoved) {
             // The two payload words are rectangle pointers; only their second int is compared (the original does not
             // check them for null).
@@ -342,6 +336,14 @@ bool cSC4WinMapView::DoMessage(cIGZMessage2* message) {   // 0x100349df6
         viewActive_ = false;
     }
     return true;
+}
+
+bool cSC4WinMapView::UpdateDue() const { return (dataView_ == kWinMapViewTraffic ? 0xfau : 1000u) <= g_host->NowMilliseconds() - lastUpdateMs_; }
+
+bool cSC4WinMapView::TickNeedsCity(float) const {
+    if (Highlights()) return true;
+    const bool redraws = dirty_ || dataView_ == kWinMapViewTraffic || std::binary_search(watchedMessages_.begin(), watchedMessages_.end(), kWinMapMsgAnimationTick);
+    return redraws && UpdateDue();
 }
 
 // ---------------------------------------------------------------------------------------------------------------

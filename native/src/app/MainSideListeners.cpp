@@ -21,4 +21,6 @@ bool IsMainSide(cIGZMessageTarget2* target) {
     return entry->second;
 }
 
+bool TicksInTurns(cIGZMessageTarget2* target) { return IsMainSide(target) && !dynamic_cast<platform::TicksWithoutCity*>(target); }
+
 }  // namespace native

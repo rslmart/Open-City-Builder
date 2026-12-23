@@ -332,6 +332,7 @@ public:
     bool ExpenseView() const { return expenseView_; }
     bool NotificationsRegistered() const { return notificationsRegistered_; }
     bool PendingUpdate() const { return pendingUpdate_; }
+    bool WantsTick() const { return visible_ && pendingUpdate_; }   // port: the animation tick would refresh the panel
     std::int32_t LoanScroll() const { return loanScroll_; }
     std::uint32_t LoanCount() const { return loanCount_; }
     std::uint32_t PendingLoanCount() const { return pendingLoanCount_; }

@@ -73,6 +73,7 @@
 #include "gz/StreamOps.h"
 #include "gz/cIGZMessage2.h"
 #include "gz/Win.h"
+#include "platform/MainSide.h"
 #include "rz/cRZPoint.h"
 
 class cIGZBuffer;
@@ -241,7 +242,7 @@ public:
 // ---------------------------------------------------------------------------------------------------------------
 // The window.
 // ---------------------------------------------------------------------------------------------------------------
-class cSC4WinMiniMap : public cGZWin, public cISC4WinMiniMap, public cIGZMessageTarget2 {
+class cSC4WinMiniMap : public cGZWin, public cISC4WinMiniMap, public cIGZMessageTarget2, public platform::TicksWithoutCity {
 public:
     // The original's default constructor takes the window manager from the class manager; the port takes it
     // from the caller (the GZCOM factory passes the global window manager).
@@ -276,6 +277,8 @@ public:
     // --- cIGZMessageTarget2 (the view at +0x158)
     using cGZWin::DoMessage;   // the original's vslot 0x18 is cGZWin::DoMessage(cGZMessage&)
     bool DoMessage(cIGZMessage2* message) override;              // 0x1005c5260 (+0x1005c577c thunk)
+    // Port: the tick that would make the picture again (Update).
+    bool TickNeedsCity(float milliseconds) const override { return map_.pixels && needsUpdate_ && tickAccumulator_ + milliseconds > kMiniMapTickPeriodMs; }
 
     // --- the class's own work
     void LoadTunableValues();                                    // 0x1005c4c5c

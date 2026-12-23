@@ -655,6 +655,7 @@ src/audio/platform/AudioPlatform.cpp
 src/sc4/ViewInputControlZone.cpp
 src/app/NativePlaceLot.cpp
 src/app/NativeZoneTool.cpp
+src/app/ToolTicks.cpp
 src/app/NativeZoneOverlay.cpp
 src/app/NativeZoneDeveloperHost.cpp
 src/app/NativeBuildingDevelopment.cpp

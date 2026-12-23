@@ -6,6 +6,7 @@
 #include "gz/cIGZFrameWork.h"
 #include "gz/cIGZIStream.h"
 #include "gz/cIGZOStream.h"
+#include "platform/MainSide.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/DBSegment.h"
 
@@ -70,6 +71,11 @@ bool cSC4AnimationTickManager::Shutdown() {   // 0x1003650fc
         message_->Release();
         message_ = nullptr;
     }
+    if (freeMessage_) {
+        freeMessage_->Release();
+        freeMessage_ = nullptr;
+    }
+    free_.clear();
     if (g_framework) {
         cIGZSystemService* service = static_cast<cRZSystemService*>(this);
         g_framework->RemoveFromTick(service);
@@ -111,6 +117,7 @@ bool cSC4AnimationTickManager::AddTickableObject(cIGZMessageTarget2* object, std
     object->AddRef();
     bucketRanks_.Add(object);
     bucket.insert(object);
+    if (const auto* window = dynamic_cast<const platform::TicksWithoutCity*>(object)) free_.push_back({object, window, 1 << BucketFor(priority), 0, -1.0});
     return true;
 }
 
@@ -119,6 +126,7 @@ bool cSC4AnimationTickManager::RemoveTickableObject(cIGZMessageTarget2* object, 
         QueueDelayed(object, false, 0);
         return true;
     }
+    std::erase_if(free_, [object](const FreeTick& f) { return f.object == object; });
     if (priority == 0xffffffffu) {
         for (int b = 3; b >= 0; --b) {   // the last bucket first
             auto it = buckets_[b].find(object);
@@ -169,14 +177,20 @@ void cSC4AnimationTickManager::DoDelayedAdditionsAndRemovals() {   // 0x1003661e
 
 // ---- the tick -----------------------------------------------------------------------------------------------------------------
 
-// One bucket's message, with this delta, to the objects wanted.
-template <class Wants>
-void cSC4AnimationTickManager::SendTick(int bucket, std::uint32_t delta, Wants wants) {
-    message_->SetData2(delta);
+namespace {
+void SetDelta(cRZMessage2Standard& message, std::uint32_t delta) {
+    message.SetData2(delta);
     const float milliseconds = static_cast<float>(delta) * 0.001f;
     std::uint32_t bits;
     std::memcpy(&bits, &milliseconds, sizeof bits);
-    message_->SetData3(bits);   // the float's bits, zero-extended (movd xmm0 -> esi)
+    message.SetData3(bits);   // the float's bits, zero-extended (movd xmm0 -> esi)
+}
+}  // namespace
+
+// One bucket's message, with this delta, to the objects wanted.
+template <class Wants>
+void cSC4AnimationTickManager::SendTick(int bucket, std::uint32_t delta, Wants wants) {
+    SetDelta(*message_, delta);
     for (auto it = buckets_[bucket].begin(); it != buckets_[bucket].end();) {
         cIGZMessageTarget2* object = *it;
         ++it;   // the next node is taken before the call, as the original
@@ -196,6 +210,31 @@ void cSC4AnimationTickManager::TickOnly(bool (*pick)(cIGZMessageTarget2*)) {
     }
     inTick_ = false;
     if (!delayed_.empty()) DoDelayedAdditionsAndRemovals();
+}
+
+bool cSC4AnimationTickManager::TickFree(double nowMs, bool city) {
+    if (free_.empty() || pauseCount_ != 0) return false;
+    if (!freeMessage_) {
+        freeMessage_ = new cRZMessage2Standard;
+        freeMessage_->AddRef();
+        freeMessage_->SetType(kAnimationTickMessage);
+    }
+    bool waits = false;
+    for (std::size_t i = 0; i < free_.size(); ++i) {   // by index: a tick with the city may change the list
+        FreeTick& f = free_[i];
+        if (++f.passes < f.every) continue;
+        const double elapsed = f.last < 0 ? 0.0 : (nowMs - f.last) * 1000.0;
+        const auto delta = static_cast<std::uint32_t>(std::clamp(elapsed, double(minDelta_), double(maxDelta_)));
+        if (!city && f.window->TickNeedsCity(static_cast<float>(delta) * 0.001f)) {
+            waits = true;
+            continue;
+        }
+        f.passes = 0;
+        f.last = nowMs;
+        SetDelta(*freeMessage_, delta);
+        f.object->DoMessage(freeMessage_);
+    }
+    return waits;
 }
 
 bool cSC4AnimationTickManager::HasAny(bool (*pick)(cIGZMessageTarget2*)) const {

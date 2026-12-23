@@ -15,5 +15,7 @@ void StartSimThread(bool rendererIsGL);
 // the city view's tools and what platform/MainSide.h marks. All others are the city's,
 // and the window procedures that it marks so.
 bool IsMainSide(cIGZMessageTarget2* target);
+// Those of them that are ticked in turns only: not the windows that need no city for it (platform/MainSide.h, TicksWithoutCity).
+bool TicksInTurns(cIGZMessageTarget2* target);
 
 }  // namespace native

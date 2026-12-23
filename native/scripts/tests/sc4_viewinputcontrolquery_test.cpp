@@ -917,6 +917,9 @@ constexpr bool kMainSide = ((std::is_convertible_v<T*, cIGZMessageTarget2*> && (
 static_assert(kMainSide<cSC4NewsTickerWinProc, cSC4AdvisorPopupTracker, cSC4ViewInputControlQuery, cSC4WinMapView, cSC4WinMiniMap,
                         cSC4BudgetUIWinProc, cSC4AdvisorUIImageWinProc, cSC4AdvisorUIAdvisorWinProc, cSC4ViewInputControlDispatch,
                         cSC4ViewInputControlPlayerDrive, cSC4MySimBalloonWinProc, cSC4TutorialUIWinProc, cSC4PickSimWinProc>);
+// ... and the windows that native::TicksInTurns leaves out.
+template <class... T> constexpr bool kTicksFree = (std::is_convertible_v<T*, platform::TicksWithoutCity*> && ...);
+static_assert(kTicksFree<cSC4WinMapView, cSC4WinMiniMap, cSC4AdvisorUIImageWinProc>);
 
 int main() {
     Formatter formatter;
@@ -2773,6 +2776,7 @@ int main() {
         SL::spMS2 = server;
         auto* tip = new cSC4ViewInputControlQuery(cSC4ViewInputControlQuery::kQueryBuilding, 250);
         tip->AddRef();
+        CHECK(native::TicksInTurns(tip));
         Callout box;
         cGZWin boxWindow(&host.mgr);
         box.win = &boxWindow;
