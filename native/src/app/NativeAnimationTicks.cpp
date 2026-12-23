@@ -37,8 +37,13 @@ bool StartAnimationTicks() {
     return atm && atm->Init();
 }
 
+// The original's region screen and city view (0x100780c5c..0x100780c6c) shut their manager down and release it, and the next one makes
+// its own (0x1007865fe): Init and Shutdown keep the tick count and the buckets' last times, which only a new manager starts at 0.
 void StopAnimationTicks() {
-    if (g_atm) g_atm->Shutdown();
+    if (!g_atm) return;
+    g_atm->Shutdown();
+    g_atm->Release();
+    g_atm = nullptr;
 }
 
 namespace { std::uint64_t g_presented = 0; }
