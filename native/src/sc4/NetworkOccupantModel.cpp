@@ -31,6 +31,11 @@ const States& PackedStates() {
     static const States states;
     return states;
 }
+// The piece's shown triangles. Port: both go out in one call (the original makes one a triangle: same state, vertices and order).
+void DrawQuad(SC4DrawContext* context, const cSC4NetworkOccupant& piece, const std::uint16_t* indices) {
+    const bool a = piece.HasNetworkFlag(kNetworkFlagQuadDrawA), b = piece.HasNetworkFlag(kNetworkFlagQuadDrawB);
+    if (a || b) context->DrawPrimsIndexed(0, a && b ? 6 : 3, a ? indices : indices + 3);
+}
 // The highlight pass's second draw of a primitive: the highlight state, then the piece's state back.
 template <class F>
 void DrawHighlighted(SC4DrawContext* context, const cSC4PackedRenderState& state, int wrap, F&& draw) {
@@ -115,10 +120,7 @@ int cSC4NetworkOccupantModel::Draw(SC4DrawContext* context, bool highlight) {
             for (std::uint32_t texture : textures) {
                 if (!texture) continue;
                 context->SetTexture(static_cast<int>(texture), 0);
-                const auto quads = [&] {
-                    if (occupant_.HasNetworkFlag(kNetworkFlagQuadDrawA)) context->DrawPrimsIndexed(0, 3, indices);
-                    if (occupant_.HasNetworkFlag(kNetworkFlagQuadDrawB)) context->DrawPrimsIndexed(0, 3, indices + 3);
-                };
+                const auto quads = [&] { DrawQuad(context, occupant_, indices); };
                 quads();
                 if (highlight) DrawHighlighted(context, *state, 2, quads);
             }
@@ -188,10 +190,7 @@ void cSC4NetworkOccupantModel::DrawOneWayArrow(SC4DrawContext* context, bool hig
     context->SetTexture(static_cast<int>(texture), 0);
     occupant_.SetTextureCoordinates(orientation);
     const std::uint16_t* indices = occupant_.HasNetworkFlag(0x1000000) ? kFlippedTriangleIndices : kTriangleIndices;
-    const auto quads = [&] {
-        if (occupant_.HasNetworkFlag(kNetworkFlagQuadDrawA)) context->DrawPrimsIndexed(0, 3, indices);
-        if (occupant_.HasNetworkFlag(kNetworkFlagQuadDrawB)) context->DrawPrimsIndexed(0, 3, indices + 3);
-    };
+    const auto quads = [&] { DrawQuad(context, occupant_, indices); };
     quads();
     if (highlight) DrawHighlighted(context, state, 2, quads);
     context->SetRenderState(state);

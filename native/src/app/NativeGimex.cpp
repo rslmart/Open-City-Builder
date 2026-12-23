@@ -264,10 +264,14 @@ bool EncodePng(const Stream& s, const std::uint8_t* pixels, std::size_t pitch, b
         source = rows.data();
         stride = s.width * 3;
     }
-    png_alloc_size_t size = 0;
-    if (!png_image_write_to_memory(&image, nullptr, &size, 0, source, stride, nullptr)) return false;
+    // One compression into a buffer of libpng's upper bound. Were that too small, the call fails and answers the size it needs.
+    png_alloc_size_t size = PNG_IMAGE_PNG_SIZE_MAX(image);
     out.resize(size);
-    if (!png_image_write_to_memory(&image, out.data(), &size, 0, source, stride, nullptr)) return false;
+    if (!png_image_write_to_memory(&image, out.data(), &size, 0, source, stride, nullptr)) {
+        if (size <= out.size()) return false;
+        out.resize(size);
+        if (!png_image_write_to_memory(&image, out.data(), &size, 0, source, stride, nullptr)) return false;
+    }
     out.resize(size);
     return true;
 }
