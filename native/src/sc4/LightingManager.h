@@ -82,6 +82,7 @@
 #include "gz/cIGZMessage2.h"
 #include "platform/CityLock.h"
 #include "render/scene/GroundArrays.h"
+#include "render/scene/Light.h"
 #include "s3d/S3DMath.h"
 #include "sc4/Revision.h"
 
@@ -164,32 +165,26 @@ constexpr std::uint32_t kLightingColorMap3 = 0x0917660f;
 // Their initial values are the binary's data section; the exemplar only overwrites those it carries. The class
 // keeps them shared between instances exactly like the original's static locals.
 // ---------------------------------------------------------------------------------------------
-struct LightingTunables {
+struct LightingTunables : scene::LightTuning {   // the base: what the light function reads
     cS3DVector3 daytimeLight = {1.0f, 1.0f, 1.0f};      // kDaytimeLight @ 0x100b17a00
     cS3DVector3 nighttimeLight = {1.0f, 1.0f, 1.0f};    // kNighttimeLight @ 0x100b17a0c
     cS3DVector3 scatterColor = {0.0f, 0.5f, 1.0f};      // kScatterColor @ 0x100b17a18
     float lightingUpdateDelta = 9.99999975e-05f;        // kLightingUpdateDelta @ 0x100b17a24 (0x38d1b717)
     float nightThreshold = 0.8f;                        // kNightThreshold @ 0x100b17a28
-    float modelTerrainShadowAmount = 0.6f;              // kModelTerrainShadowAmount @ 0x100b17a2c
-    float floraTerrainShadowAmount = 0.6f;              // kFloraTerrainShadowAmount @ 0x100b17a30
-    float automataTerrainShadowAmount = 0.6f;           // kAutomataTerrainShadowAmount @ 0x100b17a34
     float terrainShadowAmount = 0.6f;                   // kTerrainShadowAmount @ 0x100b17a38
     float shadowStrength = 0.5f;                        // kShadowStrength @ 0x100b17a3c
     float hillShadowFadeDepth = 50.0f;                  // kHillShadowFadeDepth @ 0x100b17a40
     float nightShadowFade = 0.6f;                       // kNightShadowFade @ 0x100b17a44
     std::uint32_t shadowTextureID = 0x0917660e;         // kShadowTextureID @ 0x100b17a48
     float shadowSize = 8.0f;                            // kShadowSize @ 0x100b17a4c
-    bool useEnvironmentMap = true;                      // kUseEnvironmentMap @ 0x100b17a50
     float textureFloor = 0.1f;                          // kTextureFloor @ 0x100b17a54
     float scatterStrength = 0.5f;                       // kScatterStrength @ 0x100b17a58
     float sunDirection = 90.0f;                         // kSunDirection @ 0x100b17a5c (degrees)
     float sunPitch = 45.0f;                             // kSunPitch @ 0x100b17a60 (degrees)
-    float hillShadowStrength = 1.0f;                    // kHillShadowStrength @ 0x100b17a64
     float hillShadowWarp = 0.7f;                        // kHillShadowWarp @ 0x100b17a68 (0x3f333333)
     cS3DVector2 shadowOffset = {0.0f, 0.0f};            // kShadowOffset @ 0x100b91110
     cS3DVector3 shadowColour = {0.0f, 0.0f, 0.0f};      // kShadowColor @ 0x100b91118
     bool testEnvironmentMap = false;                    // kTestEnvironmentMap @ 0x100b91124
-    bool testTerrainShadowing = false;                  // kTestTerrainShadowing @ 0x100b91125
     float shadowThreshold = 0.0f;                       // kShadowThreshold @ 0x100b91128
 };
 LightingTunables& LightingManagerTunables();   // the constants every instance shares
@@ -234,6 +229,7 @@ public:
                               std::ptrdiff_t colStride) = 0;
     // +0xd8: the terrain normal at (x, z).
     virtual void TerrainNormal(float x, float z, cS3DVector3& out) = 0;
+    virtual std::uint64_t NormalRevision() const { return 0; }              // port: moves when a normal may have
     // +0x218: light the rows of `rect` (cSTETerrain::DoLighting).
     virtual void DoLighting(const SC4RectInt& rect) = 0;
     // +0x228: redisplay the rows of `rect` (cSTETerrain::RedisplayTerrain(bool, bool, rect, int)).
@@ -382,9 +378,9 @@ public:
     const std::vector<float>& Crests() const { return crests_; }           // +0x1f0
     const SC4RectT<int>& AccumulateRect() const { return accumulateRect_; }   // +0x20c
     const SC4RectT<int>& HillRect() const { return hillRect_; }               // +0x21c
-    bool HillShadowsEnabled() const { return hillShadows_; }               // +0x238
-    float TerrainWidth() const { return terrainWidth_; }                   // +0x188
-    float TerrainDepth() const { return terrainDepth_; }                   // +0x18c
+    bool HillShadowsEnabled() const { return light_.hillShadows; }               // +0x238
+    float TerrainWidth() const { return light_.width; }                   // +0x188
+    float TerrainDepth() const { return light_.depth; }                   // +0x18c
     float CellSize() const { return cellSize_; }                           // +0x190
     const std::vector<cS3DVector3>& DayNightColors() const { return dayNightColors_; }   // +0x40
     const std::vector<float>& ScatterStrengths() const { return scatterStrengths_; }     // +0x58
@@ -402,6 +398,14 @@ public:
     // (infinite outside the grid), and what the strength is worked out with (scene::HillShade::Strength).
     float CrestAbove(std::int32_t cellX, std::int32_t cellZ) const;
     scene::HillShade HillShade() const;
+    // Port: what the light function works with (render/scene/Light.h). Its revision moves when a value of it, a colour map or its
+    // tuning really changed: a rotation, the time of day, a tint, the exemplar. Beside it the crests have ShadowRevision and the
+    // terrain its NormalRevision; ModelLightRevision moves with any of the three GetModelLight reads.
+    const scene::Light& SceneLight() const { platform::AssertNotPreparing("cSC4LightingManager::SceneLight"); return light_; }
+    std::uint64_t LightRevision() const { platform::AssertNotPreparing("cSC4LightingManager::LightRevision"); return lightRevision_; }
+    std::uint64_t ModelLightRevision() const;
+    float Crest(std::int32_t cellX, std::int32_t cellZ) const;             // of a vertex of the map
+    scene::ModelShadow ShadowOf(cIGZUnknown* owner);                       // which amount of terrain shadow GetModelLight takes
     const cS3DVector3& SunDirection() const { return sunDirectionRaw_; }   // +0x124
     const cS3DVector3& DirectionalLight(int index) const { return directionalLight_[index]; }   // +0x130..
     float EnvironmentFloor() const { return environmentFloor_; }           // +0x120
@@ -418,6 +422,20 @@ private:
     // Original helper not visible in the decompile's prototype: passes `heights_.data() + offset` to the terrain's
     // GetAltitudes with the current hill strides (see DoMessage / DoZoomAndRotationChange).
     void FillHeights(const SC4RectT<int>& rect, std::ptrdiff_t offset);
+    void NoteLight();   // PORT-ONLY
+    struct LightSource {   // PORT-ONLY: the light function's, over the live state
+        const cSC4LightingManager& manager;
+        bool Crest(std::int32_t index, float& crest) const {
+            if (index < 0 || static_cast<std::size_t>(index) >= manager.crests_.size()) return false;
+            crest = manager.crests_[static_cast<std::size_t>(index)];
+            return true;
+        }
+        cS3DVector3 Normal(float x, float z) const {
+            cS3DVector3 normal{0, 0, 0};
+            manager.terrainMap_->TerrainNormal(x, z, normal);
+            return normal;
+        }
+    };
 
     // +0x00 primary vptr, +0x08 message-target vptr (from the bases)
     bool initialized_ = false;                        // +0x10
@@ -437,12 +455,12 @@ private:
     std::vector<cS3DVector3> dayNightColors_;         // +0x40 / +0x48 / +0x50
     std::vector<float> scatterStrengths_;             // +0x58 / +0x60 / +0x68
     std::vector<cS3DVector3> scatterColors_;          // +0x70 / +0x78 / +0x80
-    cS3DVector3 diffuseDirection_ = {0, 0, 0};        // +0x88
-    cS3DVector3 sideDirection_ = {0, 0, 0};           // +0x94
+    // Port: +0x88 / +0x94 (the directions), +0xb8 (the rotation), +0xc8 (the global light), +0x188 / +0x18c / +0x194 (the
+    // terrain's size), +0x22c..+0x234 (the strides) and +0x238 (hill shadows): what the light function reads, as one struct
+    scene::Light light_, notedLight_;                 // notedLight_, notedTuning_: as they were at lightRevision_
+    scene::LightTuning notedTuning_;
     cS3DVector3 rotatedSun_ = {0, 0, 0};              // +0xa0
     cS3DVector3 floorLight_ = {0, 0, 0};              // +0xac
-    float rotationMatrix_[4] = {0, 0, 0, 0};          // +0xb8 (cos, -sin, sin, cos)
-    cS3DVector3 globalLight_ = {1, 1, 1};             // +0xc8
     cS3DVector3 sampledLight_ = {1, 1, 1};            // +0xd4
     cS3DVector3 previousLight_ = {0, 0, 0};           // +0xe0
     float previousNightValue_ = 0.0f;                 // +0xec
@@ -458,10 +476,7 @@ private:
     float cellCountZ_ = 0.0f;                         // +0x17c
     float cellCountXPlus1_ = 0.0f;                    // +0x180
     float cellCountZPlus1_ = 0.0f;                    // +0x184
-    float terrainWidth_ = 0.0f;                       // +0x188
-    float terrainDepth_ = 0.0f;                       // +0x18c
     float cellSize_ = 0.0f;                           // +0x190
-    float inverseCellSize_ = 0.0f;                    // +0x194
     cS3DVector3 hillCentre_ = {0, 0, 0};              // +0x198
     cS3DVector3 hillAxis_ = {0, 0, 0};                // +0x1a4
     float scatterStrength_ = 0.0f;                    // +0x1b0
@@ -474,11 +489,8 @@ private:
     bool accumulating_ = false;                       // +0x208
     SC4RectT<int> accumulateRect_;                    // +0x20c
     SC4RectT<int> hillRect_;                          // +0x21c
-    std::int32_t strideX_ = 0;                        // +0x22c
-    std::int32_t strideZ_ = 0;                        // +0x230
-    std::int32_t heightBase_ = 0;                     // +0x234
-    bool hillShadows_ = false;                        // +0x238
     std::uint64_t shadowRevision_ = NextRevision();   // PORT-ONLY
+    std::uint64_t lightRevision_ = NextRevision();    // PORT-ONLY
     ILightingHost* host_ = nullptr;                   // PORT-ONLY (the original read the SL::sp* globals)
 };
 

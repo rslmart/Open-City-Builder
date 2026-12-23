@@ -159,7 +159,8 @@ struct FakeMovers final : IMoverModels {
 };
 
 struct FakeLighting final : IS4LightingManager {
-    int globals = 0;
+    int globals = 0, asked = 0;
+    std::uint64_t revision = 0;
     int* deleted = nullptr;
     ~FakeLighting() override {
         if (deleted) ++*deleted;
@@ -169,9 +170,11 @@ struct FakeLighting final : IS4LightingManager {
         ++globals;
     }
     bool GetModelLight(s3d::cIS3DModelInstance*, cS3DVector3& out) override {
+        ++asked;
         out = cS3DVector3{1, 1, 1};
         return true;
     }
+    std::uint64_t ModelLightRevision() const override { return revision; }
 };
 
 struct FakeSettings final : IRender3DSettings {
@@ -2221,6 +2224,24 @@ int main() {
             render->Movers()->drawing.Prepare();
             render->DrawDynamicView();
             CHECK(render->moversPrepared == 4 && render->moversLive == 0 && fixed.draws == 2);
+            CHECK(render->moversLit == 0 && host.lighting->asked == 5);   // each with its light from the manager
+            // with the drawing's own light the manager is not asked, until the light is another one
+            scene::GroundDrawing ground(1u << 20);
+            auto* light = new scene::LightResource;
+            ground.link.BeginEpoch(1);
+            ground.link.Insert(light, sizeof *light);
+            ground.link.PacketBody().light = host.lighting->revision = 7;
+            ground.link.Publish();
+            ground.Prepare();
+            render->ExtractMovers();
+            render->Movers()->drawing.Prepare(&ground);
+            render->DrawDynamicView();
+            CHECK(render->moversPrepared == 4 && render->moversLit == 4 && host.lighting->asked == 5);
+            host.lighting->revision = 8;
+            render->DrawDynamicView();
+            CHECK(render->moversPrepared == 4 && render->moversLit == 0 && host.lighting->asked == 9);
+            ground.Drop();
+            ground.link.FreeReturned([](scene::GroundResource* r) { delete static_cast<scene::LightResource*>(r); });
             camera->SetPosition(cS3DVector3{1.0f, 2.0f, 3.0f});
             render->GetDrawContext()->SetModelViewTransformChanged();
             render->DrawDynamicView();

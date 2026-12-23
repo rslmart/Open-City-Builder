@@ -58,6 +58,7 @@
 #include "gz/StreamOps.h"
 #include "render/gd/IGZGDriver.h"
 #include "render/gd/VideoModes.h"
+#include "render/scene/Light.h"
 #include "render/scene/ModelDraw.h"
 #include "sc4/PackedRenderState.h"
 #include "sc4/RenderProperties.h"
@@ -145,6 +146,9 @@ public:
     virtual ~IS4LightingManager() = default;
     virtual void GetGlobalLight(cS3DVector3& out) = 0;                                // vslot 0x50 @ 0x100778042
     virtual bool GetModelLight(s3d::cIS3DModelInstance* instance, cS3DVector3& out) = 0;   // vslot 0x58 @ 0x100778062
+    // Port (built-in mod "simthread"): what GetModelLight asks the model's owner, and a number that moves whenever a model's light may.
+    virtual scene::ModelShadow ShadowOf(cIGZUnknown*) { return scene::ModelShadow::Model; }
+    virtual std::uint64_t ModelLightRevision() const { return 0; }
 };
 
 // cS3DMeshBuilder (unrecovered; the debug box mesh DrawBoundingBox builds, 0x1001c5c4c..0x1001c6139).
@@ -253,7 +257,7 @@ public:
     void RenderModelInstance(s3d::cIS3DModelInstance* instance, s3d::cS3DMeshAndMaterial* meshes,
                             const s3d::SC4DrawAttributes* attributes, bool highlight);   // @ 0x100774ad0
     // Port: RenderModelInstance's two halves around scene::PrepareModel: the view it draws the next model with, and the driver
-    // calls. The instance is only asked for its light.
+    // calls. The instance is only asked for its light; null: it is prepared too (PreparedModel::light).
     scene::ModelView ModelDrawView() const;
     bool ShowsBoundingBoxes() const;   // the debug view: every model draws its boxes instead
     void SubmitModel(const scene::PreparedModel& prepared, const cS3DTransform& transform, s3d::cIS3DModelInstance* instance,
@@ -309,6 +313,7 @@ public:
     std::uint8_t DeviceCapability2a() const { return deviceCap2a_; }
 
 private:
+    void ShadeWithLight(cS3DVector3 light, const cS3DVector3* shade);   // port: SetModelShade once the light is known
     bool DeviceSecondStage() const;       // cSC4RenderProperties::kUseSecondStage (bools[11], +0x2f8)
     float ViewportUnitsPerWorld() const;  // +0x28 -> SC4ViewUtilities +0x15c
     void UpdateViewTransformFromCamera(); // copy cS3DCamera::ViewXform into viewTransform_ (+0x1e4)

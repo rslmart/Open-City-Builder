@@ -2722,9 +2722,25 @@ void cSC43DRender::EnableMovers(IMoverModels& models) {
     if (cIGZMessageServer2* server = host_ ? host_->MessageServer() : nullptr) server->AddNotification(this, kCityShutdownMessage);
 }
 
+namespace {
+// SC4_SCENECHECK=1: every prepared light is compared with the lighting manager's; the sums when the city goes.
+struct MoverLightCheck {
+    const bool on = std::getenv("SC4_SCENECHECK") != nullptr;
+    unsigned lit = 0, asked = 0, differences = 0;
+    void Compare(IS4LightingManager& lighting, s3d::cIS3DModelInstance* model, const cS3DVector3& light) {
+        cS3DVector3 live;
+        if (!lighting.GetModelLight(model, live) || std::memcmp(&live, &light, sizeof live) == 0) return;
+        if (++differences <= 20) std::fprintf(stderr, "scenecheck: model light: prepared %g %g %g, live %g %g %g\n", light.x, light.y, light.z, live.x, live.y, live.z);
+    }
+} gMoverLight;
+}  // namespace
+
 // The city goes (every way it can: a close, another city loaded, an obliteration), before its components do: nothing of it is
 // drawn again and no reference stays. The models that still move join again.
 void cSC43DRender::EndMoverEpoch() {
+    if (gMoverLight.on)
+        std::fprintf(stderr, "scenecheck: model light: %u models lit as prepared, %u by the manager, %u differences\n", gMoverLight.lit, gMoverLight.asked,
+                     gMoverLight.differences);
     for (std::size_t i = 0; i < movers_->Count(); ++i)
         if (auto* element = static_cast<SC43DGridElement*>(movers_->Model(i)->GetCustomData())) element->mover = 0;
     movers_->BeginEpoch();
@@ -2747,10 +2763,11 @@ void cSC43DRender::ExtractMovers() {
     }
     scene::ModelView view = drawContext_->ModelDrawView();
     view.transform = camera_->ViewXform();   // the context may still have the camera of the windows
-    movers_->Extract(view);
+    movers_->Extract(view, lightingManager_);
 }
 
-bool cSC43DRender::DrawPreparedMover(s3d::cIS3DModelInstance* model) {
+// lit: the lighting is as it was when the light was prepared.
+bool cSC43DRender::DrawPreparedMover(s3d::cIS3DModelInstance* model, bool lit) {
     const auto* element = static_cast<const SC43DGridElement*>(model->GetCustomData());
     if (!element || element->mover == 0) return false;
     const scene::MoverDrawing::Prepared* p = movers_->Match(element->mover);
@@ -2759,7 +2776,11 @@ bool cSC43DRender::DrawPreparedMover(s3d::cIS3DModelInstance* model) {
         return false;
     }
     ++moversPrepared;
-    drawContext_->SubmitModel(p->model, p->mover->transform, model, p->resource->meshes.data(), p->resource->materials.data(),
+    lit = lit && p->model.lit;
+    moversLit += lit;
+    ++(lit ? gMoverLight.lit : gMoverLight.asked);
+    if (lit && gMoverLight.on) gMoverLight.Compare(*lightingManager_, model, p->model.light);
+    drawContext_->SubmitModel(p->model, p->mover->transform, lit ? nullptr : model, p->resource->meshes.data(), p->resource->materials.data(),
                               static_cast<int>(p->resource->meshes.size()), p->mover->attributes, false);
     return true;
 }
@@ -2816,9 +2837,11 @@ void cSC43DRender::DrawDynamicView() {
     }
     drawContext_->SetRenderPass(0);
     // Port: what was prepared ahead stands only for the view it was prepared for (a thumbnail or a shake has another).
-    moversPrepared = moversLive = 0;
+    moversPrepared = moversLive = moversLit = 0;
     const bool prepared = movers_ && !drawContext_->ShowsBoundingBoxes() &&
                           scene::SameView(drawContext_->ModelDrawView(), movers_->drawing.View());
+    const bool lit = prepared && lightingManager_ && movers_->drawing.LightRevision() != 0 &&
+                     movers_->drawing.LightRevision() == lightingManager_->ModelLightRevision();
     std::vector<cSC4ModelSortElement>* lists[2] = {&modelSortFront_, &modelSortBack_};
     bool passLimitReached = false;
     for (int list = 0; list < 2 && !passLimitReached; ++list) {
@@ -2830,7 +2853,7 @@ void cSC43DRender::DrawDynamicView() {
             std::size_t kept = 0;
             for (std::size_t i = 0; i < end; ++i) {
                 if (!entries[i].model) continue;
-                if (prepared && DrawPreparedMover(entries[i].model)) continue;   // a plain model wants no further pass
+                if (prepared && DrawPreparedMover(entries[i].model, lit)) continue;   // a plain model wants no further pass
                 if (entries[i].model->Draw(drawContext_, false) == 2) {
                     entries[kept] = entries[i];
                     ++kept;

@@ -1244,8 +1244,8 @@ void PrepareScene(bool mayRelease) {
         open = free.Open();
         native::g_sceneTextures.Acquire([](const scene::Handle&) {});   // before the uploads; no kept picture asks yet
         if (gDriver) gDriver->RunUploads();
-        movers->drawing.Prepare();
         if (ground) ground->drawing.Prepare();
+        movers->drawing.Prepare(ground ? &ground->drawing : nullptr);   // with its light
         prepared = platform::PerfNowMs();
     }
     // whatever the simulation thread queued meanwhile is in GL now (CityLockReacquired), before anything is drawn
@@ -1254,8 +1254,8 @@ void PrepareScene(bool mayRelease) {
         if (!open) ++locked;
         char text[256];
         const scene::MoverLink& link = movers->drawing.link;
-        std::snprintf(text, sizeof text, " hold1=%.2f free=%.2f back=%.2f movers=%zu prep=%u live=%u streambytes=%zu resets=%llu skipped=%llu locked=%u",
-                      firstHold, prepared - extracted, platform::PerfNowMs() - prepared, movers->Count(), render->moversPrepared,
+        std::snprintf(text, sizeof text, " hold1=%.2f free=%.2f back=%.2f movers=%zu prep=%u lit=%u live=%u streambytes=%zu resets=%llu skipped=%llu locked=%u",
+                      firstHold, prepared - extracted, platform::PerfNowMs() - prepared, movers->Count(), render->moversPrepared, render->moversLit,
                       render->moversLive, link.WaitingBytes(), static_cast<unsigned long long>(link.Resets()),
                       static_cast<unsigned long long>(link.Skipped()), locked);
         gLaps.scene = text;   // prep and live: of the picture before

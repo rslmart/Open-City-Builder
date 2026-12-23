@@ -527,6 +527,10 @@ void SC4DrawContext::SetModelShade(s3d::cIS3DModelInstance* instance, const cS3D
     cS3DVector3 light{0.0f, 0.0f, 0.0f};
     if (!lightingManager_ || !lightingManager_->GetModelLight(instance, light))
         light = cS3DVector3{ambientLight_[0], ambientLight_[1], ambientLight_[2]};
+    ShadeWithLight(light, shade);
+}
+
+void SC4DrawContext::ShadeWithLight(cS3DVector3 light, const cS3DVector3* shade) {
     if (shade) {
         light.x *= shade->x;
         light.y *= shade->y;
@@ -927,7 +931,8 @@ void SC4DrawContext::SubmitModel(const scene::PreparedModel& prepared, const cS3
 
     if (!highlight && (attributeFlags & 4u) == 0) {
         const cS3DVector3 shade{attributes->shade[0], attributes->shade[1], attributes->shade[2]};
-        SetModelShade(instance, &shade);
+        if (instance) SetModelShade(instance, &shade);
+        else ShadeWithLight(prepared.light, &shade);
     } else {
         driver_->ColorMultiplier(attributes->shade[0], attributes->shade[1], attributes->shade[2]);
         shadeOverride_ = true;

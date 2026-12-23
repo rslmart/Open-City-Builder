@@ -18,6 +18,7 @@
 #include "gz/cIGZPersistDBSerialRecord.h"
 #include "gz/cIGZIStream.h"
 #include "gz/cIGZOStream.h"
+#include "render/scene/Light.h"
 #include "rz/cRZRandom.h"
 #include "rz/cRZVariant.h"
 #include "sc4/CellKey.h"
@@ -301,22 +302,10 @@ void cSTETerrain::GetFaceNormal(float x, float z, TerrainVector3& out) const {
 void cSTETerrain::GetLerpedNormal(float x, float z, TerrainVector3& out) const {
     platform::AssertNotPreparing("cSTETerrain::GetLerpedNormal");
     if (!LocationIsInBounds(x, z)) return;   // i386 0x004e2974: vslot 0x2c first; a point off the map leaves `out` alone
-    const float gx = x * 0.0625f, gz = z * 0.0625f;
-    const std::uint32_t cx = FloorCell(x), cz = FloorCell(z);
-    const float fx = gx - static_cast<float>(cx), fz = gz - static_cast<float>(cz);
-    const std::uint32_t vx = vertsX_, i00 = cz * vx + cx;
-    const Vertex& a = vertices_[i00];
-    const Vertex& b = vertices_[i00 + 1];
-    const Vertex& c = vertices_[i00 + vx];
-    const Vertex& d = vertices_[i00 + vx + 1];
-    float n[3];
-    for (int k = 0; k < 3; ++k) {
-        float top = (b.normal[k] - a.normal[k]) * fx + a.normal[k];
-        float bottom = (d.normal[k] - c.normal[k]) * fx + c.normal[k];
-        n[k] = (bottom - top) * fz + top;
-    }
-    float inv = 1.0f / std::sqrt(n[2] * n[2] + n[1] * n[1] + n[0] * n[0]);
-    out = {n[0] * inv, n[1] * inv, n[2] * inv};
+    const cS3DVector3 n = scene::LerpedNormal(x, z, [this](int cx, int cz, int axis) {
+        return vertices_[static_cast<std::size_t>(cz) * vertsX_ + static_cast<std::size_t>(cx)].normal[axis];
+    });
+    out = {n.x, n.y, n.z};
 }
 
 void cSTETerrain::GetVertexNormal(std::uint32_t x, std::uint32_t z, TerrainVector3& out) const {
@@ -1772,6 +1761,7 @@ void cSTETerrain::ResetWaterToSeaLevel(const TerrainRect& r) {
         }
     // the surface water object keeps its own depths (Init computed them before a new city's heights existed): the
     // original resets that object at these same call sites (Windows 0x0073d180 from Create, SetSeaLevel, DoWaterErosion)
+    normalRevision_ = NextRevision();
     if (ITerrainHost* host = TerrainHost()) host->SurfaceWaterResetToSeaLevel(r);
 }
 
@@ -2362,6 +2352,7 @@ void cSTETerrain::CalculateNormalsAndAssignCliffTextures(const TerrainRect& r) {
     // six triangles around each vertex (three from the row above, three from its own row) into the vertex
     // normal. A triangle whose normal's y falls below kMaxNormalYForCliff makes MarkCliff flag the vertices and
     // flip the cell's internal triangulation. The triangle normals follow the Windows build (0x00743b60).
+    normalRevision_ = NextRevision();
     TerrainStatics& statics = Statics();
     ClearVertexPropertyFlags(r, kVertexCliffMark);
     const std::int32_t xStart = std::max(r.left - 1, 0);

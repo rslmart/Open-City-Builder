@@ -13,6 +13,7 @@
 #include "platform/CityLock.h"
 #include "render/scene/MoverDrawing.h"
 #include "s3d/ModelInstance.h"
+#include "sc4/DrawContext.h"
 
 // What the scene needs to know of the models (the model maker: app/NativeModelMaker.cpp).
 class IMoverModels {
@@ -35,7 +36,7 @@ public:
         platform::AssertCityOwner("cMoverScene::Add");
         const s3d::cS3DMeshAndMaterial* records = models_.PlainRecords(model);
         if (!records) return 0;
-        Entry entry{model, records, {}, nullptr};
+        Entry entry{model, records, {}, nullptr, nullptr, scene::ModelShadow::Model};
         scene::MoverResource* resource = models_.Take(model, *records);
         entry.handle = drawing.link.Insert(resource, Bytes(*resource));
         if (!drawing.link.Lost()) entry.sent = resource;   // else it came straight back; the baseline sends another
@@ -68,7 +69,7 @@ public:
     s3d::cIS3DModelInstance* Model(std::size_t i) const { return entries_[i].model; }
 
     // The packet of the next picture: every mover's transform and draw attributes, with the changes of their records sent before.
-    void Extract(const scene::ModelView& view) {
+    void Extract(const scene::ModelView& view, IS4LightingManager* lighting) {
         platform::AssertCityOwner("cMoverScene::Extract");
         FreeReturned();
         if (drawing.link.WantsBaseline()) {
@@ -86,17 +87,19 @@ public:
             mover.handle = entry.handle;
             entry.model->GetTransform(mover.transform);
             mover.attributes = entry.model->GetDrawAttributes();
-            if (view.cullSmall) {
-                cS3DBoundingBox box;
-                entry.model->GetWorldBounds(box);
-                mover.largestExtent = scene::LargestExtent(box);
+            entry.model->GetWorldBounds(mover.box);
+            if (view.cullSmall) mover.largestExtent = scene::LargestExtent(mover.box);
+            if (cIGZUnknown* owner = entry.model->GetOwner(); owner != entry.owner) {   // which light it takes is its owner's for good
+                entry.owner = owner;
+                entry.shadow = lighting ? lighting->ShadowOf(owner) : scene::ModelShadow::Model;
             }
+            mover.shadow = entry.shadow;
         }
         if (drawing.link.Lost()) picture.movers.clear();
         drawing.link.Publish();
     }
 
-    // The prepared draw of a model, when the city has not changed it since: the same model with the same transform, attributes and
+    // The prepared draw of a model, when the city has not changed it since: the same model with the same owner, transform, attributes and
     // records. Null: draw it live. (Its bounds are its resource's and never change.)
     const scene::MoverDrawing::Prepared* Match(std::uint32_t mover) const {
         if (mover == 0 || mover > entries_.size()) return nullptr;
@@ -106,7 +109,7 @@ public:
         cS3DTransform transform;
         entry.model->GetTransform(transform);
         const s3d::SC4DrawAttributes attributes = entry.model->GetDrawAttributes();
-        return scene::SameTransform(transform, p->mover->transform) && std::memcmp(&attributes, &p->mover->attributes, sizeof attributes) == 0 &&
+        return entry.model->GetOwner() == entry.owner && scene::SameTransform(transform, p->mover->transform) && std::memcmp(&attributes, &p->mover->attributes, sizeof attributes) == 0 &&
                        SameRecords(*entry.records, *p->resource)
                    ? p
                    : nullptr;
@@ -121,6 +124,8 @@ private:
         const s3d::cS3DMeshAndMaterial* records;   // the model's own, live
         scene::Handle handle;
         const scene::MoverResource* sent;          // what the drawing has or will read; alive until it is replaced or removed
+        cIGZUnknown* owner = nullptr;              // when its shadow was asked for; only compared
+        scene::ModelShadow shadow = scene::ModelShadow::Model;
     };
 
     static std::size_t Bytes(const scene::MoverResource& r) {
