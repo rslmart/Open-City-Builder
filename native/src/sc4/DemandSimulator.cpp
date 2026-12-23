@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "platform/SimClock.h"
 #include "sc4/DBSegment.h"
 
 #include <algorithm>
@@ -801,17 +802,16 @@ void cSC4DemandSimulator::DoIdle(std::uint32_t elapsedMs) {
     const std::uint64_t deadline =
         h->NowCycles() + static_cast<std::uint64_t>(static_cast<std::int64_t>(static_cast<float>(static_cast<int>(elapsedMs)) *
                                                                               h->MillisecondsToCycles()));
-    int limit = 0x400;
+    platform::SliceSteps steps;   // the original reads the clock at every cell (a counter stepping by 0x400 against a 0x3ff mask)
     CensusInfo* census = census_;
     if (!census) {
         state_ = 2;
         return;
     }
     for (;;) {
-        limit += 0x400;
         // Windows 0x006a7020: out of time leaves the walk where it is; the next idle call goes on from that cell and
         // only a finished walk is applied
-        if ((limit & 0x3ff) == 0 && h->NowCycles() > deadline) return;
+        if (steps.ReadClock() && h->NowCycles() > deadline) return;
         int x = 0;
         if (census->state == 0) {
             census->state = 1;
