@@ -951,13 +951,10 @@ public:
         const std::string directory = ActiveRegionDirectory();
         if (!region || directory.empty()) return false;
         cRZAutoRefCount<cISC4RegionalCity>* holder = region->GetCity(x, z);
-        if (holder && holder->get()) {
-            cISC4RegionalCity* object = holder->get();
-            region->DeleteCity(holder);   // its save goes with it (the holder dangles from here)
-            g_adapters.erase(object);
-        }
+        cRZString save;
+        if (holder && holder->get()) Concrete(holder->get())->GetCitySaveFilePath(save);
         region->Shutdown();
-        const bool split = native::SplitHugeTile(directory, x, z);
+        const bool split = native::SplitHugeTile(directory, x, z, save.Strlen() ? save.ToChar() : "");   // the 512 city's save goes with it
         region->Init();
         return split;
     }

@@ -118,6 +118,7 @@ bool ReadHugeTileParts(const std::string& regionDir, int x, int z, HugeTileParts
     if (!stream) return false;
     out = HugeTileParts{};
     bool any = false;
+    std::error_code error;
     std::string line;
     while (std::getline(stream, line)) {
         std::istringstream fields(line);
@@ -127,7 +128,8 @@ bool ReadHugeTileParts(const std::string& regionDir, int x, int z, HugeTileParts
         std::getline(fields >> std::ws, name);
         if (name.empty() || name == "-") continue;
         const fs::path save = dir / name;
-        if (!fs::exists(save)) continue;
+        // a file of this folder only: the list may come with a downloaded region, and Split moves what it names
+        if (save.filename() != fs::path(name) || !fs::is_regular_file(save, error)) continue;
         out.saves[static_cast<std::size_t>(index)] = save.string();
         any = true;
     }
@@ -174,12 +176,13 @@ bool CombineHugeTile(const std::string& regionDir, int x, int z, const HugeTileP
     return true;
 }
 
-bool SplitHugeTile(const std::string& regionDir, int x, int z) {
+bool SplitHugeTile(const std::string& regionDir, int x, int z, const std::string& citySave) {
     std::vector<Square> squares;
     for (int i = 0; i < 4; ++i) squares.push_back({x + (i & 1) * 4, z + (i >> 1) * 4, 4, 0x00, 0x00, 0xff});
     if (!PaintConfigBitmap(regionDir, [&](int, int) { return squares; })) return false;
     const fs::path dir = CombinedDir(regionDir, x, z);
     std::error_code error;
+    if (!citySave.empty()) fs::remove(citySave, error);
     HugeTileParts parts;
     if (ReadHugeTileParts(regionDir, x, z, parts))
         for (const std::string& save : parts.saves) {
