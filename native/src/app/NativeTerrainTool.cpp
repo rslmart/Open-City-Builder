@@ -7,6 +7,7 @@
 #include "app/NativeCitySystems.h"
 #include "app/NativeCityView.h"
 #include "app/NativeEffects.h"
+#include "app/NativeGamePause.h"
 #include "app/NativeWinMgr.h"
 #include "app/NativeZoneTool.h"
 #include "gz/cGZPersistResourceManager.h"
@@ -62,7 +63,7 @@ struct ScrubberHost final : sc4::ITerrainScrubberHost {
         manager->GetCursorPos(static_cast<cIGZWin*>(static_cast<cGZWin*>(view)), x, y);
         return true;
     }
-    bool CapsLockOn() override { return (SDL_GetModState() & SDL_KMOD_CAPS) != 0; }
+    bool CapsLockOn() override { return (InputMods() & SDL_KMOD_CAPS) != 0; }
     bool ViewportPointOnPlane(int x, int y, float altitude, float out[3]) override {
         sc4::cSC43DRender* render = CityRenderer();
         SC4ViewUtilities* v = render ? render->GetViewUtilities() : nullptr;

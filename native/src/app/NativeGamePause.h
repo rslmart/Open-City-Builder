@@ -11,6 +11,8 @@ namespace native {
 
 // The city view's input queue (built-in mod "simthread"); empty while the mod is off. FlushInputMessageQueue clears it too.
 InputQueue<SDL_Event>& HeldInput();
+// SDL's modifier keys (SDL_Keymod): while an event of that queue is handled, as they were when it arrived; else as they are now.
+std::uint16_t InputMods();
 
 void InstallGamePauseServices();
 // cGZGraphicSystem's draw pause (+0x64, i386 IsDrawPaused 0x0043146c): while it is held the frame does not draw the windows.

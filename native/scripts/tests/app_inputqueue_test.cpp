@@ -44,14 +44,17 @@ int main() {
     queue.Drain([&](auto& held) { handle(handle, held); });
     CHECK(seen == "aobcO");
 
-    seen.clear();                // a flush from a handler takes the keys that wait, in order, and leaves the mouse
-    for (const char event : {'f', 'K', 'm', 'L', 'n'}) queue.Hold(event, 0, 0);
-    std::vector<char> taken;
+    seen.clear();                // a flush from a handler takes the oldest keys that wait, in order; one goes back as it was held, last
+    for (const char event : {'f', 'K', 'm', 'L', 'M', 'n'}) queue.Hold(event, event == 'L' ? 5 : 0, 2);
     queue.Drain([&](auto& held) {
         seen += held.event;
-        if (held.event == 'f') taken = queue.Take([](char event) { return event >= 'A' && event <= 'Z'; });
+        if (held.event == 'L') CHECK(held.mods == 5 && held.buttons == 2);
+        if (held.event != 'f') return;
+        auto taken = queue.Take(2, [](char event) { return event >= 'A' && event <= 'Z'; });
+        CHECK(taken.size() == 2 && taken[0].event == 'K' && taken[1].event == 'L');
+        queue.Hold(std::move(taken[1]));
     });
-    CHECK(seen == "fmn" && std::string(taken.begin(), taken.end()) == "KL");
+    CHECK(seen == "fmMnL");
 
     if (!failures) std::printf("input queue: ok\n");
     return failures != 0;

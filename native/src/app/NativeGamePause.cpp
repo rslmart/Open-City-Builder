@@ -73,6 +73,11 @@ InputQueue<SDL_Event>& HeldInput() {
     return queue;
 }
 
+std::uint16_t InputMods() {
+    const auto* held = HeldInput().Current();
+    return held ? static_cast<std::uint16_t>(held->mods) : SDL_GetModState();
+}
+
 bool GraphicsDrawPaused() { return g_drawPauseCount != 0; }
 
 // cGZCanvasW32::FlushInputMessageQueue (Windows 0x0098cdb0), reached through RZ::WM() vslot 0x4c (cGZWinMgrW32 0x009da98d: the
@@ -80,12 +85,15 @@ bool GraphicsDrawPaused() { return g_drawPauseCount != 0; }
 // 0x100..0x108, PM_REMOVE), walks them newest first, drops every character message and every key-up together with the nearest
 // earlier key-down of the same key (the search stops at any other key-up, which keeps the pair), then posts the rest back in
 // order. The same on the SDL queue: text input = the character messages, the scancode = the virtual key. The events the city view's
-// input queue holds are the older part of the same queue.
+// input queue holds are the older part of the same queue; what stays of them goes back there as it was held.
 void FlushInputMessageQueue() {
-    std::vector<SDL_Event> events = HeldInput().Take([](const SDL_Event& e) { return e.type >= SDL_EVENT_KEY_DOWN && e.type <= SDL_EVENT_TEXT_INPUT; });
-    const std::size_t held = events.size();
-    events.resize(held + 1024);
-    const int count = static_cast<int>(held) + std::max(0, SDL_PeepEvents(events.data() + held, 1024, SDL_GETEVENT, SDL_EVENT_KEY_DOWN, SDL_EVENT_TEXT_INPUT));
+    std::vector<SDL_Event> events(1024);
+    auto held = HeldInput().Take(events.size(), [](const SDL_Event& e) { return e.type >= SDL_EVENT_KEY_DOWN && e.type <= SDL_EVENT_TEXT_INPUT; });
+    const int own = static_cast<int>(held.size());
+    for (int i = 0; i < own; ++i) events[i] = held[i].event;
+    const int count = own + std::max(0, SDL_PeepEvents(events.data() + own, static_cast<int>(events.size()) - own, SDL_GETEVENT,
+                                                       SDL_EVENT_KEY_DOWN, SDL_EVENT_TEXT_INPUT));
+    if (count <= 0) return;
     std::vector<bool> dropped(static_cast<std::size_t>(count), false);
     for (int i = count - 1; i >= 0; --i) {
         if (dropped[i]) continue;
@@ -105,7 +113,9 @@ void FlushInputMessageQueue() {
         }
     }
     for (int i = 0; i < count; ++i) {
-        if (!dropped[i]) SDL_PeepEvents(&events[i], 1, SDL_ADDEVENT, 0, 0);
+        if (dropped[i]) continue;
+        if (i < own) HeldInput().Hold(std::move(held[i]));
+        else SDL_PeepEvents(&events[i], 1, SDL_ADDEVENT, 0, 0);
     }
 }
 

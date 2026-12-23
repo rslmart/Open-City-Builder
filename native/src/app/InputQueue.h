@@ -22,6 +22,7 @@ public:
     void Hold(const Event& event, std::uint32_t mods, std::uint32_t buttons, const char* text = nullptr) {
         held_.push_back({event, text ? text : "", mods, buttons});
     }
+    void Hold(Held&& held) { held_.push_back(std::move(held)); }
     // Each held event leaves the queue before it is handled. A handler that drains in turn (a modal dialog's loop) goes on with
     // the events behind its own, as it does with the window system's queue.
     template <class Handle>
@@ -47,15 +48,12 @@ public:
         InputQueue& queue_;
         const Held* outer_;
     };
-    // Takes the waiting events that match out of the queue, in order (FlushInputMessageQueue).
+    // Takes the waiting events that match out of the queue, in order, the oldest `most` of them (FlushInputMessageQueue).
     template <class Match>
-    std::vector<Event> Take(Match&& match) {
-        std::vector<Event> taken;
+    std::vector<Held> Take(std::size_t most, Match&& match) {
+        std::vector<Held> taken;
         std::deque<Held> rest;
-        for (Held& held : held_) {
-            if (match(held.event)) taken.push_back(held.event);
-            else rest.push_back(std::move(held));
-        }
+        for (Held& held : held_) (taken.size() < most && match(held.event) ? taken.emplace_back() : rest.emplace_back()) = std::move(held);
         held_ = std::move(rest);
         return taken;
     }

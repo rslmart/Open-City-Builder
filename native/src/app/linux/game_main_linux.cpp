@@ -233,11 +233,6 @@ using linuxapp::PumpTimers;
 int gW = 1024, gH = 768;
 float gUiDetailX = 1.0f, gUiDetailY = 1.0f;   // window pixels per game pixel (phase 9: text and windows drawn at that detail)
 std::uint32_t gButtons = 0;   // the SDL mouse button mask (the right button drives scrolling)
-// The modifier keys: while an event of the input queue is handled, as they were when it arrived; else as they are now.
-SDL_Keymod InputMods() {
-    const auto* held = native::HeldInput().Current();
-    return held ? static_cast<SDL_Keymod>(held->mods) : SDL_GetModState();
-}
 
 SDL_Window* gWindow = nullptr;
 std::unique_ptr<gd::cHostGDriver> gDriver;
@@ -1077,9 +1072,9 @@ struct TextEditHost final : gz::IWinTextEditHost {
         return true;
     }
     void ClipboardSetText(const cIGZString& text) override { SDL_SetClipboardText(text.ToChar()); }
-    std::uint32_t ModifierState() override { return std::uint32_t(InputMods()); }   // SDL_KMOD_LCTRL | RCTRL = 0xc0
-    bool CapsLockOn() override { return (InputMods() & SDL_KMOD_CAPS) != 0; }
-    bool ShiftDown() override { return (InputMods() & SDL_KMOD_SHIFT) != 0; }
+    std::uint32_t ModifierState() override { return std::uint32_t(native::InputMods()); }   // SDL_KMOD_LCTRL | RCTRL = 0xc0
+    bool CapsLockOn() override { return (native::InputMods() & SDL_KMOD_CAPS) != 0; }
+    bool ShiftDown() override { return (native::InputMods() & SDL_KMOD_SHIFT) != 0; }
 } gTextEditHost;
 
 // The grid control's cell windows and scrollbar pictures (gz::IWinGridHost): a cell window's text through cIGZWinTextEdit
@@ -1799,7 +1794,7 @@ struct LoadingPresenter final : native::LoadingScreenPresenter {
 // the mouse buttons; the toggle state is the lock
 // keys'. Bit 15 is "down now", bit 0 "toggled on", as the system calls answer.
 std::int16_t AsyncKeyState(std::uint32_t vk) {
-    const SDL_Keymod mod = InputMods();
+    const SDL_Keymod mod = native::InputMods();
     bool down = false;
     if (vk == 0x01) down = (gButtons & SDL_BUTTON_LMASK) != 0;        // VK_LBUTTON / VK_RBUTTON / VK_MBUTTON: the mouse buttons
     else if (vk == 0x02) down = (gButtons & SDL_BUTTON_RMASK) != 0;
@@ -1828,7 +1823,7 @@ std::int16_t AsyncKeyState(std::uint32_t vk) {
     return down ? std::int16_t(-0x8000) : std::int16_t(0);
 }
 std::int16_t ToggleKeyState(std::uint32_t vk) {
-    const SDL_Keymod mod = InputMods();
+    const SDL_Keymod mod = native::InputMods();
     const bool on = (vk == 0x14 && (mod & SDL_KMOD_CAPS)) || (vk == 0x90 && (mod & SDL_KMOD_NUM)) || (vk == 0x91 && (mod & SDL_KMOD_SCROLL));
     return static_cast<std::int16_t>((on ? 1 : 0) | (AsyncKeyState(vk) & 0x8000));
 }
@@ -1836,7 +1831,7 @@ std::int16_t ToggleKeyState(std::uint32_t vk) {
 // ---- input ------------------------------------------------------------------------------------------------------------------
 
 std::uint32_t Flags() {
-    const SDL_Keymod mod = InputMods();
+    const SDL_Keymod mod = native::InputMods();
     // Windows 0x0098b750: Shift 1, Control 2, Alt 4, then the left / right / middle buttons 0x10 / 0x20 / 0x40 (the same
     // modifier bits as the keyboard's). The zone tool reads Shift as "no streets".
     return ((mod & SDL_KMOD_SHIFT) ? 1u : 0u) | ((mod & SDL_KMOD_CTRL) ? 2u : 0u) | ((mod & SDL_KMOD_ALT) ? 4u : 0u) |
@@ -2006,7 +2001,8 @@ void HandleEvent(const SDL_Event& e) {
 
 // The input queue (built-in mod "simthread", app/InputQueue.h): while a city view is up every event is copied when it arrives and
 // all are handled in order below, each whole, with today's code. gButtons and the wheel's sum follow the handled events, so a handler
-// sees the buttons of its own event. Lockstep (tests) goes the same way, so its pictures and saves check the queue.
+// sees the buttons of its own event. Known limit: the keys held with an event are those after the pump that brought it, as a handler
+// sees them with the mod off. Lockstep (tests) goes the same way, so its pictures and saves check the queue.
 void HoldEvent(const SDL_Event& e) {
     switch (e.type) {
     case SDL_EVENT_QUIT: case SDL_EVENT_WINDOW_CLOSE_REQUESTED: HandleEvent(e); break;   // at once
