@@ -56,13 +56,13 @@ cIGZPersistDBSegment* SC4OpenSaveGame(const cIGZString& path, bool write, bool r
 }
 
 bool SC4CloseSaveGame(cIGZPersistDBSegment* segment) {
-    const bool open = segment->IsOpen();
-    if (open) {
-        segment->Close();
+    bool closed = segment->IsOpen();
+    if (closed) {
+        closed = segment->Close();   // the original answers whether it was open; a failed write must not pass for a written file
         segment->Shutdown();
         segment->Release();
     }
-    return open;
+    return closed;
 }
 
 bool SC4ReadStringRecord(cIGZPersistDBSegment* segment, std::uint32_t group, std::uint32_t instance, cIGZString& out) {
@@ -130,8 +130,7 @@ bool SC4WriteRegionalCity(const cIGZString& path, cISC4RegionalCity* city) {
     cIGZPersistDBSegment* segment = SC4OpenSaveGame(path, true, true);
     if (!segment) return false;
     const bool ok = SC4WriteRegionalCity(segment, city);
-    SC4CloseSaveGame(segment);
-    return ok;
+    return SC4CloseSaveGame(segment) && ok;
 }
 
 bool SC4ReadRegionalCity(const cIGZString& path, cRZAutoRefCount<cISC4RegionalCity>& out) {

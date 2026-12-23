@@ -159,6 +159,16 @@ int main() {
         CHECK(f.Remove());
     }
 
+    // The bytes went out but the descriptor cannot go back to the write position (a pipe cannot seek): a failed write
+    {
+        CHECK(::mkfifo(seekPath.c_str(), 0600) == 0);
+        cRZFile f(seekPath.c_str());
+        CHECK(f.Open(3, 3, 1) && f.Write("abcdefgh", 8) && f.Seek(2, 0) == 2u && !f.WriteFailed());
+        CHECK(!f.Flush() && f.WriteFailed() && f.LastError() == ESPIPE);
+        f.Close();
+        CHECK(f.Remove());
+    }
+
     // Unbuffered mode
     {
         cRZFile f(base.c_str());

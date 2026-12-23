@@ -192,10 +192,13 @@ bool cRZFile::FlushWriteBuffer() {
             break;
         }
     }
+    // The whole buffer went out, but the write position was inside it: the descriptor goes back there
+    if (ok && writeAt_ != writeFill_ && ::lseek(fd_, writeAt_ - writeFill_, SEEK_CUR) == -1) {
+        NoteErrno();
+        ok = false;
+    }
     if (ok) {
-        fdPosition_ += done;
-        // the whole buffer went out, but the write position was inside it: the descriptor goes back there
-        if (writeAt_ != writeFill_) fdPosition_ = static_cast<int>(::lseek(fd_, writeAt_ - writeFill_, SEEK_CUR));
+        fdPosition_ += writeAt_;
     } else {
         writeFailed_ = true;
         fdPosition_ = static_cast<int>(::lseek(fd_, 0, SEEK_CUR));
@@ -222,7 +225,7 @@ std::uint32_t cRZFile::Length() {
         if (end >= 0) {
             ::lseek(fd_, current, SEEK_SET);
             if (writeFill_ == 0) return static_cast<std::uint32_t>(end);
-            return static_cast<std::uint32_t>(std::max(end, position_ + (writeFill_ - writeAt_)));   // the end of the buffered bytes
+            return static_cast<std::uint32_t>(std::max(end, writeFileOffset_ + writeFill_));
         }
     }
     NoteErrno();
