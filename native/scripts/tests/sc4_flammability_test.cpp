@@ -346,6 +346,16 @@ int main() {
     CHECK((rollDays(1024, 16, 42) == std::vector<int>{1, 3, 6, 8, 11, 13, 16, 18, 21, 23, 26, 28, 31, 33, 36, 38, 41}));
     SetSimGridCity(&city);
 
+    {   // flammable cells on both sides of a merge square's border (8 cells) are one hotspot
+        cSC4FlammabilitySimulator border(&host);
+        CHECK(border.Init());
+        FakeOccupant across(kOccupantTypeBuilding, SC4Rect{7, 7, 8, 8}, 100);
+        border.OnMessage(kFlammabilityMsgOccupantAdded, &across);
+        for (int day = 0; day < 44; ++day) border.OnMessage(kMessageDailyTick, nullptr);
+        CHECK(border.GetHotspots().size() == 1 && border.GetHotspots().front().weight == 4);
+        border.Shutdown();
+    }
+
     CHECK(sim.Shutdown() && !host.registered);
     std::printf(failures ? "FAILED (%d)\n" : "PASS sc4_flammability\n", failures);
     return failures != 0;
