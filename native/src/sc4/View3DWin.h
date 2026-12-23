@@ -789,6 +789,10 @@ public:
     virtual bool ProjectPointToViewport(cS3DVector3& point) = 0;
     // --- per frame / per message
     virtual bool PopupModalDialogsSafe() = 0;                         // SC4GetPopupModalDialogsSafe
+    // Port: work on the city that a paint asks for: made at once, or (built-in mod "simthread") in the city's next turn.
+    virtual void AskCity(std::function<void()> call) { call(); }
+    // Port (built-in mod "simthread"): this paint has no turn with the city, so nothing of the view may move in it.
+    virtual bool PaintsWithoutTurn() { return false; }
     // Port: the built-in mod "viewmovesim" is on: a scroll or a camera move leaves the simulator running (zooming and
     // rotating still pause it).
     virtual bool KeepSimulatorRunningWhileViewMoves() { return false; }
@@ -993,6 +997,7 @@ public:
     void RecalcScrollVelocity();                                   // @ 0x100781d04
     // Port: the built-in mod "moderncamera" (sc4/ModernCamera.h). UpdateModernCamera runs once per frame before the draw.
     void UpdateModernCamera();
+    void SwitchModernCamera(bool on);   // may change the zoom
     void ModernCameraZoom(float wheelNotches);
     void DoTemporarySimHiddenPause();                              // @ 0x1007819e0
     // the frame log's view state (SC4_PERFLOG)

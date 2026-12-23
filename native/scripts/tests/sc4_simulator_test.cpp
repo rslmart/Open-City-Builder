@@ -1,5 +1,8 @@
 // cSC4Simulator: speed/pause bookkeeping, calendar stepping, agent rounds, enabling and persistence.
+#include <atomic>
+#include <chrono>
 #include <cstdio>
+#include <thread>
 #include <vector>
 
 #include "rz/PortMemoryStreams.h"
@@ -7,6 +10,7 @@
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/SCProperty.h"
 #include "sc4/SCPropertyHelp.h"
+#include "app/HiddenPause.h"
 #include "sc4/Simulator.h"
 #include "platform/CityLock.h"
 #include "platform/SimClock.h"
@@ -46,9 +50,15 @@ struct Agent final : cIGZMessageTarget2 {
     std::uint32_t Release() override { return 1; }
     bool DoMessage(cIGZMessage2* m) override { got.push_back(m->GetType()); return true; }
 };
+struct IdleHooks final : platform::CityWorkerHooks {
+    bool CanTick() override { return false; }
+    double MsUntilTick() override { return 0.0; }
+    std::uint32_t Tick(std::uint32_t) override { return 0; }
+} g_idle;
 }  // namespace
 
 int main() {
+    platform::MarkMainThread();
     Host host;
     SetSimulatorHost(&host);
     cSC4Simulator sim;
@@ -352,6 +362,66 @@ int main() {
         CHECK(!cadence.WorkDue() && !paceDue && cadence.TickPeriodMs() == 33);
         CHECK(SimThreadWaitDeadline(last, cadence.TickPeriodMs(), paceDue, due) == last + 33);   // never an expired deadline
         cadence.Resume();
+    }
+    {   // the view's pause from a paint (app/HiddenPause.h): made in the city's turn, and its end lost with a city that closes
+        cSC4Simulator paused;
+        paused.SetClockForTest([] { return g_now; });
+        static cSC4Simulator* city = &paused;
+        cRZMessage2Standard started;
+        started.SetType(0x26d31ec1);
+        CHECK(paused.Init() && paused.DoMessage(&started));
+        const auto ask = [](bool pause) {
+            const platform::PaintScope painting(true);
+            native::AskHiddenPause([] { return city; }, pause);
+        };
+        platform::CityStartWorker(platform::SimThreadMode::Normal, &g_idle);
+        ask(true);
+        CHECK(!paused.IsHiddenPaused());
+        native::g_cityInbox.Run();
+        CHECK(paused.IsHiddenPaused());
+        ask(false);
+        native::g_cityInbox.Drop();
+        platform::CityShutdownRelease();
+        CHECK(paused.IsHiddenPaused() && paused.Shutdown() && paused.Init());
+        paused.DoMessage(&started);   // the next city runs
+        CHECK(!paused.IsHiddenPaused());
+        paused.Shutdown();
+    }
+    {   // the main thread asks for a turn and does not come (a window dragged): the ask expires, the idle agents go on
+        platform::CityLockState& lock = platform::CityLockData();
+        lock.quit = false;
+        lock.parkDepth = 0;
+        Agent idle;   // outlives the simulator that holds it
+        cSC4Simulator away;
+        CHECK(away.Init());
+        cRZMessage2Standard started;
+        started.SetType(0x26d31ec1);
+        away.DoMessage(&started);
+        away.Pause();   // idle work only
+        CHECK(away.AddAgent(&idle, kIntervalIdle, cRZString("idle"), 3));
+        struct Ticks final : platform::CityWorkerHooks {
+            cSC4Simulator& simulator;
+            std::atomic<int> shortened{0}, idleTicks{0};   // ended for the main thread; ticks in which the agent was served
+            explicit Ticks(cSC4Simulator& s) : simulator(s) {}
+            bool CanTick() override { return true; }
+            double MsUntilTick() override { return 0.0; }
+            std::uint32_t Tick(std::uint32_t) override {
+                const std::uint32_t before = simulator.IdleMessagesSent();
+                simulator.OnTick(0);
+                if (simulator.LastTick().end == 'w') ++shortened;
+                if (simulator.IdleMessagesSent() != before) ++idleTicks;
+                return 0;
+            }
+        } ticks(away);
+        platform::CityStartWorker(platform::SimThreadMode::Normal, &ticks);
+        platform::CityAskTurn();
+        {
+            platform::CityReleaseWindow window;
+            for (int i = 0; i < 5000 && ticks.idleTicks < 5; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        platform::CityShutdownRelease();
+        CHECK(ticks.idleTicks >= 5 && ticks.shortened >= 1 && ticks.shortened <= 2);   // the ask's, and the closing window's
+        away.Shutdown();
     }
     if (!failures) std::printf("sc4_simulator OK\n");
     return failures != 0;

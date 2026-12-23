@@ -3,6 +3,8 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <optional>
 
 #include "sc4/GroundScene.h"
 
@@ -14,6 +16,11 @@ inline sc4::cGroundScene* g_groundScene = nullptr;
 
 // The next picture's packet, with the city lock (app/NativeModelMaker.cpp).
 void ExtractGroundScene(sc4::cSC43DRender& render);
+
+// The ground's copy while the windows are painted (a scroll, the view's visible terrain, the mini map's outline, the tilted camera's
+// range): painting asks it, not the city. Null: not painting (input, tools and ticks ask the live terrain), the mod off, or no copy
+// that is whole and of this picture; then the live terrain answers, and such a pick is counted.
+std::optional<scene::GroundDrawing::Surface> PaintedGround();
 
 // SC4_SCENECHECK=1: in every picture drawn from prepared arrays the same arrays are also built from the live city and compared
 // batch by batch, in the order they are drawn. Each difference is printed; the sums when the city view goes.
@@ -29,6 +36,17 @@ inline void ReportGroundScene() {
     };
     line("shadows", g_groundScene->shadowCount, g_groundScene->drawing.shadowBuilds);
     line("decals", g_groundScene->decalCount, g_groundScene->drawing.decalBuilds);
+    const sc4::cGroundScene::Count& picks = g_groundScene->pickCount;
+    std::fprintf(stderr, "scenecheck: picks while painting: %u from the copy, %u live, %u differences\n", picks.prepared, picks.live, picks.differences);
+}
+// SC4_SCENECHECK=1 also makes each pick on the copy a second time on the live terrain.
+template <class Live>
+void CheckPick(bool hit, const float* at, Live&& live) {
+    if (!GroundSceneCheck() || !platform::OwnsCityLock()) return;
+    float other[3] = {};
+    if (live(other) == hit && (!hit || std::memcmp(other, at, sizeof other) == 0)) return;
+    if (++g_groundScene->pickCount.differences <= 20)
+        std::fprintf(stderr, "scenecheck: a pick on the copy differs: %d %.3f,%.3f,%.3f, live %.3f,%.3f,%.3f\n", hit, at[0], at[1], at[2], other[0], other[1], other[2]);
 }
 
 }  // namespace native
