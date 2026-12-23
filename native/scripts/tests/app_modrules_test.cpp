@@ -324,6 +324,20 @@ int main() {
         CHECK(BuildRecords(funded, schools.Source()).empty());           // nothing without the fix
     }
 
+    {   // a cheat switched during play: the kept answers follow the save (Drop), and only it
+        static Choices saved;
+        ChoicesCache cache([] { return saved; });
+        CHECK(!cache.NoPower() && !cache.NoWater() && !cache.On("nopower"));
+        saved.on = {"nopower"};
+        CHECK(!cache.NoPower() && !cache.On("nopower"));   // not saved through the window: as before
+        cache.Drop();
+        CHECK(cache.NoPower() && !cache.NoWater() && cache.On("nopower"));
+        saved.on = {"nowater", "industrypollution"};
+        cache.Drop();
+        CHECK(cache.NoWater() && !cache.NoPower() && !cache.On("nopower"));
+        CHECK(!cache.On("industrypollution") && !cache.On("nosuchmod"));   // nothing without the mod it goes with
+    }
+
     if (failures) std::printf("%d failure(s)\n", failures);
     else std::printf("app_modrules: all checks passed\n");
     return failures ? 1 : 0;

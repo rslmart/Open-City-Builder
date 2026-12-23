@@ -369,6 +369,19 @@ double Choices::AmountOf(const BuiltinMod& mod) const {
     return source->amount.Clamp(it == amounts.end() ? source->amount.def : it->second);
 }
 
+void ChoicesCache::Load() {
+    choices_ = load_();
+    noWater_ = Lookup("nowater");
+    noPower_ = Lookup("nopower");
+    filled_ = true;
+}
+
+bool ChoicesCache::Lookup(const char* key) const {
+    const BuiltinMod* mod = FindBuiltinMod(key);
+    if (!mod || !choices_.on.count(key)) return false;
+    return !mod->with || choices_.on.count(mod->with) != 0;
+}
+
 Choices ParseChoices(const std::string& text) {
     Choices choices;
     std::istringstream in(text);
