@@ -37,6 +37,7 @@
 #include "app/NativeAnimationCoordinator.h"
 #include "app/NativeDecalOverlay.h"
 #include "app/NativeGroundScene.h"
+#include "app/NativeSceneTextures.h"
 #include "app/NativeShadowOverlay.h"
 #include "app/NativeTerrainView.h"
 #include "app/NativeUi.h"
@@ -109,15 +110,10 @@ struct TextureBinding {
     int width = 0, height = 0;   // SC4_TEXDEBUG
     std::uint32_t group = 0, instance = 0;   // the key it was asked for (the binding factory's GetTextureKey)
 };
-const TextureBinding* TextureRecord(std::uint32_t group, std::uint32_t instance) {
-    static std::map<std::pair<std::uint32_t, std::uint32_t>, std::unique_ptr<TextureBinding>> cache;
-    auto& slot = cache[{group, instance}];
-    if (slot) return slot.get();
-    slot = std::make_unique<TextureBinding>();
-    slot->group = group;
-    slot->instance = instance;
+void LoadTextureRecord(TextureBinding& slot) {
+    const std::uint32_t group = slot.group, instance = slot.instance;
     std::vector<std::uint8_t> bytes;
-    if (!g_driver) return slot.get();
+    if (!g_driver) return;
     platform::SimProfileScope whole("model texture: whole");
     bool found;
     {
@@ -126,22 +122,41 @@ const TextureBinding* TextureRecord(std::uint32_t group, std::uint32_t instance)
     }
     if (!found) {
         if (std::getenv("SC4_DEBUG")) std::fprintf(stderr, "s3d: texture %08x (model group %08x) not found\n", instance, group);
-        return slot.get();
+        return;
     }
     s3d::FshFile file;
     std::vector<s3d::FshLevel> levels;
     {
         platform::SimProfileScope lap("model texture: decode");
-        if (!file.Open(bytes.data(), bytes.size()) || file.FrameCount() == 0 || !file.DecodeLevels(0, levels)) return slot.get();
+        if (!file.Open(bytes.data(), bytes.size()) || file.FrameCount() == 0 || !file.DecodeLevels(0, levels)) return;
     }
     platform::SimProfileScope lap("model texture: upload");
     const std::uint32_t id = CreateFshTexture(*g_driver, levels);
     OCB_LIVE_INC("gltex_cached");   // a keyed cache's texture: the leak kits judge gltex less these
     static const char* only = std::getenv("SC4_GDONLYTEX");   // debug: draw only the meshes of this FSH instance
     if (only && std::strtoul(only, nullptr, 16) == instance) gd::cGLGDriver::SetDebugOnlyTexture(id);
-    slot->id = id;
-    slot->width = levels[0].width;
-    slot->height = levels[0].height;
+    slot.id = id;
+    slot.width = levels[0].width;
+    slot.height = levels[0].height;
+}
+constexpr std::uint32_t kLotTextureGroup = 0x0986135e;
+// Tells the drawing's table (app/NativeSceneTextures.h). The driver has the texture's work, done or queued.
+void TellScene(std::uint32_t group, std::uint32_t instance, std::vector<std::uint32_t> ids, bool hasAlpha) {
+    if (platform::SimThreadActive()) g_sceneTextures.Set({group, instance}, {std::move(ids), hasAlpha});
+}
+void TellScene(const TextureBinding& b) {
+    if (b.group == kLotTextureGroup) return;   // the table's lot textures are LotTextureBinding's, with every frame
+    TellScene(b.group, b.instance, b.id ? std::vector<std::uint32_t>{b.id} : std::vector<std::uint32_t>{}, false);
+}
+const TextureBinding* TextureRecord(std::uint32_t group, std::uint32_t instance) {
+    static std::map<std::pair<std::uint32_t, std::uint32_t>, std::unique_ptr<TextureBinding>> cache;
+    auto& slot = cache[{group, instance}];
+    if (slot) return slot.get();
+    slot = std::make_unique<TextureBinding>();
+    slot->group = group;
+    slot->instance = instance;
+    LoadTextureRecord(*slot);
+    TellScene(*slot);
     return slot.get();
 }
 
@@ -192,7 +207,6 @@ const TextureBinding* TintedTextureRecord(std::uint32_t instance, std::uint32_t 
 
 // The lot base textures (group 0x0986135e): every frame of the FSH as a driver texture, with the alpha flag the
 // binding factory reports (any frame with translucent pixels).
-constexpr std::uint32_t kLotTextureGroup = 0x0986135e;
 struct LotTexture {
     std::vector<std::uint32_t> ids;
     sc4::CellTextureBinding binding;
@@ -218,8 +232,18 @@ const sc4::CellTextureBinding* LotTextureBinding(std::uint32_t instance) {
         }
         slot->binding.frames = slot->ids.empty() ? nullptr : slot->ids.data();
         slot->binding.frameCount = static_cast<std::uint32_t>(slot->ids.size());
+        TellScene(kLotTextureGroup, instance, slot->ids, slot->binding.hasAlpha);
     }
     return slot->ids.empty() ? nullptr : &slot->binding;
+}
+
+// Loads what the key names, or finds it loaded, and tells the drawing's table either way: a texture loaded before the simulation
+// thread started is not in it.
+void LoadSceneTexture(const scene::TextureKey& key) {
+    if (key.group != kLotTextureGroup) return TellScene(*TextureRecord(key.group, key.instance));
+    const sc4::CellTextureBinding* lot = LotTextureBinding(key.instance);
+    if (lot) TellScene(key.group, key.instance, {lot->frames, lot->frames + lot->frameCount}, lot->hasAlpha);
+    else TellScene(key.group, key.instance, {}, false);
 }
 
 // Every frame of an FSH {0x7ab50e44, group, instance} as a driver texture, in file order (an animated texture binding: the
@@ -1301,6 +1325,19 @@ void ReportModelMaker() {
 }  // namespace native
 
 namespace native {
+void LoadWantedTextures() {
+    platform::AssertCityOwner("LoadWantedTextures");
+    for (const scene::TextureKey& key : g_sceneTextures.TakeWanted()) LoadSceneTexture(key);
+}
+const scene::Texture* SceneTexture(const scene::TextureKey& wanted, scene::TextureKey& drawn, const scene::Handle& asker) {
+    return g_sceneTextures.Ask(wanted, drawn, asker, [](const scene::TextureKey& key) {
+        if (!platform::OwnsCityLock()) return false;
+        const bool preparing = std::exchange(platform::tPreparingPicture, false);   // a picture prepared with the lock held
+        LoadSceneTexture(key);
+        platform::tPreparingPicture = preparing;
+        return true;
+    });
+}
 unsigned int FshTextureId(unsigned int group, unsigned int instance) { return TextureRecord(group, instance)->id; }
 const std::vector<std::uint32_t>& FshFrameTextureIds(std::uint32_t group, std::uint32_t instance) { return FrameTextureIds(group, instance); }
 bool FshPixelsRgba(std::uint32_t group, std::uint32_t instance, std::vector<std::uint8_t>& rgba, int& width, int& height) {

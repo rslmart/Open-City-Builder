@@ -7,6 +7,7 @@
 
 #include "app/NativeCity.h"
 #include "app/NativeMods.h"
+#include "app/NativeSceneTextures.h"
 #include "platform/CityLock.h"
 #include "platform/PerfLog.h"
 #include "platform/SimClock.h"
@@ -46,6 +47,7 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
             ticked = true;
         }
         const double start = platform::PerfNowMs();
+        LoadWantedTextures();
         TickSimulatorServices(number);
         simulator = CitySimulatorObject();
         const std::uint32_t days = simulator ? simulator->GetSimDateNumber() - day : 0;

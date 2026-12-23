@@ -13,6 +13,7 @@
 #pragma once
 
 #include <atomic>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
@@ -23,7 +24,7 @@ namespace scene {
 struct Handle {
     std::uint32_t index = 0, generation = 0, epoch = 0;   // generation 0: no handle
     explicit operator bool() const { return generation != 0; }
-    friend bool operator==(const Handle&, const Handle&) = default;
+    friend auto operator<=>(const Handle&, const Handle&) = default;
 };
 
 // A resource is derived from this: the link in the list that brings it back to the city.

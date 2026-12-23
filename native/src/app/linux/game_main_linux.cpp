@@ -142,6 +142,7 @@ __declspec(dllexport) unsigned long AmdPowerXpressRequestHighPerformance = 1;
 #include "app/NativeSimHosts.h"
 #include "app/NativeDisasterTools.h"
 #include "app/NativeGroundScene.h"
+#include "app/NativeSceneTextures.h"
 #include "app/NativeModelMaker.h"
 #include "app/NativeFonts.h"
 #include "app/NativeGraphics.h"
@@ -1230,6 +1231,7 @@ void PrepareScene(bool mayRelease) {
         const char* text = std::getenv("SC4_SCENE_FREE");
         return !text || std::strcmp(text, "0") != 0;
     }();
+    native::LoadWantedTextures();   // what no tick has loaded since the last picture
     render->ExtractMovers();
     sc4::cGroundScene* ground = native::g_groundScene;
     if (ground) native::ExtractGroundScene(*render);
@@ -1240,6 +1242,7 @@ void PrepareScene(bool mayRelease) {
     {
         platform::CityFreePart free(mayRelease && release);
         open = free.Open();
+        native::g_sceneTextures.Acquire([](const scene::Handle&) {});   // before the uploads; no kept picture asks yet
         if (gDriver) gDriver->RunUploads();
         movers->drawing.Prepare();
         if (ground) ground->drawing.Prepare();

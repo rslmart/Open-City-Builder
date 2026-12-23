@@ -1,0 +1,116 @@
+// The drawing's texture table (render/scene/TextureRequests.h): a miss draws on with the last texture and asks once, a late answer
+// reports each asker once, a replaced or released texture leaves no stale id, a handle of an ended epoch is not found again, a load
+// at once; and a drawing thread that asks while the city answers. Run it with SAN=thread too.
+#include <atomic>
+#include <cstdio>
+#include <map>
+#include <mutex>
+#include <set>
+#include <thread>
+#include <vector>
+
+#include "render/scene/TextureRequests.h"
+
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
+
+using namespace scene;
+using Keys = std::vector<TextureKey>;
+using Handles = std::vector<Handle>;
+
+int main() {
+    const auto later = [](const TextureKey&) { return false; };
+    const Handle one{1, 1, 1}, two{2, 1, 1};
+    const TextureKey a{7, 1}, b{7, 2}, none{7, 3};
+    {
+        TextureRequests table;
+        Handles told;
+        const auto acquire = [&] { told.clear(); return table.Acquire([&](const Handle& h) { told.push_back(h); }); };
+        const auto id = [](const Texture* t) { return t && !t->ids.empty() ? t->ids[0] : 0; };
+        TextureKey drawn, fresh;
+        table.Set(a, {{10, 11}, true});
+        CHECK(!acquire() && told.empty());
+        const Texture* hit = table.Ask(a, drawn, one, later);
+        CHECK(hit && hit->ids.size() == 2 && hit->hasAlpha && drawn == a && table.TakeWanted().empty());
+        // a miss: the last one drawn, or none; asked for once, however often and by whom
+        CHECK(id(table.Ask(b, drawn, one, later)) == 10 && drawn == a && id(table.Ask(b, drawn, one, later)) == 10);
+        CHECK(!table.Ask(b, fresh, two, later) && fresh == TextureKey{} && !table.Ask(b, fresh, {}, later));
+        CHECK(table.TakeWanted() == Keys{b} && table.TakeWanted().empty());
+        // the answer is seen from the next Acquire on, and each who asked is told once
+        table.Set(b, {{20}, false});
+        CHECK(id(table.Ask(b, drawn, one, later)) == 10);
+        CHECK(!acquire() && told == (Handles{one, two}) && id(table.Ask(b, drawn, one, later)) == 20 && drawn == b);
+        table.Set(b, {{20}, false});   // told again, the same: nothing to do
+        CHECK(!acquire() && told.empty());
+        // replaced: the new id, everything kept is drawn again; released: no old id, also not as the last one drawn
+        table.Set(b, {{21}, false});
+        CHECK(acquire() && id(table.Ask(b, drawn, one, later)) == 21 && !acquire());
+        table.Forget(b);
+        CHECK(acquire() && !table.Ask(b, drawn, one, later) && !table.Ask(none, drawn, two, later) && table.TakeWanted() == (Keys{b, none}));
+        // the game has no such texture: that is an answer too
+        table.Set(none, {});
+        const bool all = acquire();
+        const Texture* missing = table.Ask(none, drawn, two, later);
+        CHECK(!all && told == Handles{two} && missing && missing->ids.empty() && table.TakeWanted().empty());
+        // whoever has the city loads at once: the same picture has it, nobody is told
+        const TextureKey c{8, 1};
+        CHECK(id(table.Ask(c, drawn, one, [&](const TextureKey& key) { table.Set(key, {{30}, false}); return true; })) == 30);
+        CHECK(!acquire() && told.empty() && table.TakeWanted().empty());
+    }
+    {   // another city before the answer: its asker's handle finds nothing, though the slot is taken again
+        struct Thing : Returnable {} old, now;
+        SceneLink<Thing, int> link(1024);
+        TextureRequests table;
+        TextureKey drawn;
+        link.BeginEpoch(1);
+        const Handle before = link.Insert(&old, 0);
+        table.Ask(a, drawn, before, later);
+        link.BeginEpoch(2);
+        const Handle after = link.Insert(&now, 0);
+        link.Publish();
+        link.Acquire(1);
+        table.Set(a, {{10}, false});
+        int told = 0;
+        table.Acquire([&](const Handle& h) { ++told; CHECK(h == before && !link.Find(h)); });
+        CHECK(told == 1 && before.index == after.index && link.Find(after) == &now);
+    }
+    {   // two threads: every id that is drawn with was uploaded before, and nobody who asked is forgotten or told twice
+        constexpr std::uint32_t kKeys = 3000;
+        TextureRequests table;
+        std::mutex mutex;
+        std::vector<std::uint32_t> queue;   // the driver's
+        std::atomic<bool> done{false};
+        std::thread city([&] {
+            while (!done) {
+                for (const TextureKey& key : table.TakeWanted()) {
+                    { std::lock_guard<std::mutex> lock(mutex); queue.push_back(key.instance); }
+                    table.Set(key, {{key.instance}, false});
+                }
+                std::this_thread::yield();
+            }
+        });
+        std::set<std::uint32_t> uploaded;
+        std::map<std::uint32_t, int> open;   // asked for and not told yet, by asker = key
+        std::uint32_t next = 1, late = 0, bad = 0;
+        while (next <= kKeys || !open.empty()) {
+            bad += table.Acquire([&](const Handle& h) { bad += open.erase(h.index) != 1; ++late; });
+            { std::lock_guard<std::mutex> lock(mutex); uploaded.insert(queue.begin(), queue.end()); queue.clear(); }
+            for (std::uint32_t n = 0; n < 10 && next <= kKeys; ++n, ++next) open[next] = 0;
+            for (auto& [key, asks] : open) {
+                TextureKey drawn;
+                bad += table.Ask({1, key}, drawn, {key, 1, 1}, later) != nullptr;   // told of when it can be seen, not after
+                ++asks;
+            }
+            for (std::uint32_t key = 1; key < next; key += 7) {
+                TextureKey drawn;
+                const Texture* t = open.count(key) ? nullptr : table.Ask({1, key}, drawn, {}, later);
+                if (!open.count(key)) bad += !t || t->ids != std::vector<std::uint32_t>{key} || !uploaded.count(key);
+            }
+        }
+        done = true;
+        city.join();
+        CHECK(bad == 0 && late == kKeys && table.TakeWanted().empty());
+    }
+    std::printf("%s\n", failures ? "FAILED" : "texture requests: all checks passed");
+    return failures ? 1 : 0;
+}
