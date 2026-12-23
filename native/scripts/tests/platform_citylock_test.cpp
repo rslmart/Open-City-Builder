@@ -253,6 +253,13 @@ int main() {
                 Sleep(10);
             }
             CHECK(took);
+            // a turn leaves the simulation its own length, at most kShareMaxMs
+            const auto left = [&](double ms) {
+                while (!frame(true, [&] { Sleep(ms); })) Sleep(1);
+                return CityShareLeftMs();
+            };
+            const double shortTurn = left(30.0), longTurn = left(2 * kShareMaxMs);
+            CHECK(shortTurn > 5.0 && shortTurn <= kShareMaxMs && longTurn > kShareMaxMs / 2 && longTurn <= kShareMaxMs);
             // a picture that needs the city waits, and is counted; so is a frame that cannot go by turns
             {
                 const NestScope nest;

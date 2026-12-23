@@ -1232,11 +1232,14 @@ void PlanFrameStart() {
 
 // Turns (platform/CityLock.h): the frames of a city view come at the display's rate, and the interval above is the turns' instead:
 // one in it, and one in each frame while a click, a key or the wheel waits, the view scrolls or the simulation is held for it. A mouse
-// that only moves does not count: it would take a turn from every frame.
+// that only moves does not count: it would take a turn from every frame. A turn is long where much moves (the animation of a large city
+// takes 30 ms): while the simulation is behind, the interval's turns also leave it as much time as the last one took.
 double gPacedMs = 0, gRefreshMs = 1000.0 / 60.0;   // when the last frame was presented; the display's period
+bool gSimBehind = false;   // at the last turn's start the simulation had work left
 bool TurnDue(double at) {
     const sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
-    return gFrameStartMs + FrameCapMs() <= at + 1.0 || platform::CityLockData().asked != 0 ||
+    const double due = std::max(gFrameStartMs + FrameCapMs(), gSimBehind ? NowMs() + platform::CityShareLeftMs() : 0.0);
+    return due <= at + 1.0 || platform::CityLockData().asked != 0 ||
            native::HeldInput().Any([](const SDL_Event& e) { return e.type != SDL_EVENT_MOUSE_MOTION; }) || (view && (view->IsScrolling() || view->IsSimHiddenPaused()));
 }
 // The wait for the display is most of a frame. The turn that the next frame wants is asked for shortly before it starts: the tick that
@@ -1406,6 +1409,8 @@ void Frame() {
     if (turn) {
         if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal) {
             PlanFrameStart();
+            const sc4::cSC4Simulator* simulator = native::CitySimulatorObject();
+            gSimBehind = simulator && simulator->WorkDue();
             if (gMessages2) gMessages2->SendHeld();   // what the simulation thread's ticks sent to the windows
         }
         native::g_cityInbox.Run();   // the turn begins: what the last paint asked for
