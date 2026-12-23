@@ -244,7 +244,7 @@ public:
 
 class IGrowthTrafficApi : public IGrowthDeveloperService {
 public:
-    virtual IGrowthTrafficDensityApi* Density() = 0;                  // vslot 0x68 GetTripLengthMap (its cell getter)
+    virtual IGrowthTrafficDensityApi* Density() = 0;                  // for one pass; vslot 0x68 GetTripLengthMap (its cell getter)
     virtual cSC4SimGrid<std::uint8_t>* CongestionMap() = 0;           // vslot 0x48 GetCommercialTrafficMap (Mac i386 DoIdle stage 13)
 };
 

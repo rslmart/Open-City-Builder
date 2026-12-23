@@ -105,7 +105,8 @@ private:
 
 class LotManagerApi final : public IAuraLotManagerApi {
 public:
-    cSC4Lot* LotAtCell(int cellX, int cellZ, int) override { return NativeLotAtCell(cellX, cellZ, false); }   // vslot 0x28
+    cSC4ZoneDeveloper* developer = nullptr;   // looked up by the host's LotManager(), which each pass asks once before its cells
+    cSC4Lot* LotAtCell(int cellX, int cellZ, int) override { return developer->GetLot(cellX, cellZ, false); }   // vslot 0x28
     IAuraLotIterator* LotIterator() override {
         auto* iterator = new SafeLotIterator();
         iterator->Restart();
@@ -226,7 +227,10 @@ class AuraHost final : public IAuraHost {
 public:
     cIGZMessageServer2* MessageServer() override { return SL::spMS2; }
     IAuraCityApi* City() override { return HostCity() ? &city_ : nullptr; }
-    IAuraLotManagerApi* LotManager() override { return Comp<cSC4ZoneDeveloper>(CityComponent::ZoneDeveloper) ? &lots_ : nullptr; }
+    IAuraLotManagerApi* LotManager() override {
+        lots_.developer = Comp<cSC4ZoneDeveloper>(CityComponent::ZoneDeveloper);
+        return lots_.developer ? &lots_ : nullptr;
+    }
     IAuraBudgetApi* Budget() override { return Comp<cSC4BudgetSimulator>(CityComponent::BudgetSimulator) ? &budget_ : nullptr; }
     IAuraResidentialApi* Residential() override { return ResidentialApi::Sim() ? &residential_ : nullptr; }
     IAuraGridApi* Crime() override { return &crime_; }
