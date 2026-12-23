@@ -1987,7 +1987,11 @@ int main() {
         // the mod "moderncamera" going off (back to a shipped zoom level).
         host.globalProperties.SetBoolValue(kPropNoPartialBackingStoreCopies, true);
         View3DWinTestAccess::Scrolling(*view) = true;
+        const float shippedPitch = camera->PitchAngle();
         moderncamera::SetOn(true);
+        moderncamera::AddPitch(shippedPitch, 0.2f);
+        camera->UpdateCameraPosition(kCameraUpdateCitySize);
+        CHECK(std::fabs(camera->PitchAngle() - shippedPitch) > 0.1f);
         host.holdCityWork = true;
         const int restores = host.lightingRestores, zooms = renderer.zoomCalls;
         CHECK(view->GZPaint());
@@ -1996,6 +2000,7 @@ int main() {
         host.holdCityWork = false;
         for (auto& call : host.cityWork) call();
         CHECK(!moderncamera::On() && host.lightingRestores == restores + 1 && renderer.zoomCalls == zooms + 1);
+        CHECK(view->GZPaint() && camera->PitchAngle() == shippedPitch);   // no zoom changed: the next paint settles the shipped view
         host.globalProperties.SetBoolValue(kPropNoPartialBackingStoreCopies, false);
         View3DWinTestAccess::Stopping(*view) = false;
         View3DWinTestAccess::PaintEnabled(*view) = false;

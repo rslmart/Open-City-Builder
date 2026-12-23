@@ -194,6 +194,7 @@ public:
     virtual float CitySizeZ() = 0;                                 // city 0x2d0
     // Port: work on the city that a paint asks for: made at once, or (built-in mod "simthread") in the city's next turn.
     virtual void AskCity(std::function<void()> call) { call(); }
+    virtual void CityGone() {}                                     // port: what is kept of the city goes with it
     virtual IMiniMapSituation* CitySituationManager() = 0;         // city 0x188 (borrowed), may be null
     virtual IMiniMapTerrain* Terrain() = 0;                        // SL::spTerrain (borrowed), may be null
     virtual IMiniMapZoneGrid* ZoneGrid() = 0;                      // SL::spZoneManager -> grid (borrowed), may be null

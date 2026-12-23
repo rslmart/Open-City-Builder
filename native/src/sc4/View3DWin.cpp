@@ -417,7 +417,7 @@ bool cSC4View3DWin::SetZoomAndRotation(int zoom, int rotation) {
 // changed view once (the mod's Refresh and FlushPendingViewUpdates), so a frame costs one camera update and one redraw.
 void cSC4View3DWin::UpdateModernCamera() {
     const bool on = host_ && host_->ModernCameraOn();
-    if (!on && !moderncamera::On()) return;   // the shipped camera
+    if (!on && !moderncamera::On() && !modernCameraRefresh_) return;   // the shipped camera, and settled in it
     if (!cameraControl_) return;
     if (on != moderncamera::On()) {
         if (host_) host_->AskCity([this, on] { SwitchModernCamera(on); });

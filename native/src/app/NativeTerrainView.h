@@ -20,7 +20,7 @@ bool AttachTerrainView(sc4::cSC43DRender& render, sc4::cSTETerrain& terrain, gd:
 sc4::ITerrainViewHost* NativeTerrainViewHost();
 // Takes the current terrain view out of reach (picks, culling) when its city goes; released once the next city links its own.
 void DetachTerrainView();
-bool HearsForTerrainView(const cIGZMessageTarget2* target);   // the listener that hands its messages to the terrain view
+cIGZMessageTarget2* TerrainViewListener();   // the listener that hands its messages to the terrain view
 // The view a city file holds (cSTETerrain::Read, CLSID 0xc9b84e10): kept with its reference for AttachTerrainView, which draws with it
 // as the original's DoPostCityInit does with the view it read (a city without one gets a new view). A view kept before is released.
 void KeepLoadedTerrainView(sc4::cSTETerrainView3D* view);

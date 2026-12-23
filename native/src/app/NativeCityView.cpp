@@ -41,6 +41,7 @@
 #include "app/NativeZoneDeveloperHost.h"
 #include "app/NativeModelMaker.h"
 #include "app/NativeGroundScene.h"
+#include "app/CameraMail.h"
 #include "app/CityInbox.h"
 #include "gz/cGZMessageServer2.h"
 #include "app/NativeZoneTool.h"
@@ -249,31 +250,14 @@ public:
         message->AddRef();
         return message;
     }
-    // The drawing's two listeners (the renderer, the terrain view) hear a paint's message at once; everybody else, windows too (the
-    // city view hands a camera move on to its tools as a mouse move), in the city's next turn. Several moves before one turn
-    // are not merged: it is not shown that every listener uses the last alone.
     void Send(cIGZMessage2Standard* message) override {
         if (!SL::spMS2) return;
-        if (!PaintsWithoutCity()) {
-            g_cityInbox.First();
-            SL::spMS2->MessageSend(message);
+        if (PaintsWithoutCity()) {
+            MailCameraMessage(message, static_cast<cGZMessageServer2*>(SL::spMS2), {TerrainViewListener(), render});
             return;
         }
-        const auto draws = [](cIGZMessageTarget2* target) { return HearsForTerrainView(target) || dynamic_cast<sc4::cSC43DRender*>(target); };
-        const std::uint32_t type = message->GetType();
-        static_cast<cGZMessageServer2*>(SL::spMS2)->MessageSendTo(message, draws);
-        if (type == sc4::kMsgCameraChangedBy) return;   // carries the camera control itself; the renderer alone listens
-        struct View { int zoom, rotation; };
-        const auto copy = [](const void* view) { return view ? *static_cast<const View*>(view) : View{}; };
-        AskCity([this, type, draws, before = copy(message->GetVoid1()), now = copy(message->GetVoid2())]() mutable {
-            if (!SL::spMS2) return;
-            cIGZMessage2Standard* later = CreateMessage();
-            later->SetType(type);
-            later->SetVoid1(&before);
-            later->SetVoid2(&now);
-            static_cast<cGZMessageServer2*>(SL::spMS2)->MessageSendTo(later, [&](cIGZMessageTarget2* target) { return !draws(target); });
-            later->Release();
-        });
+        g_cityInbox.First();
+        SL::spMS2->MessageSend(message);
     }
     bool HasViewUtilities() override { return render && render->GetViewUtilities(); }
     void UpdateViewUtilities(sc4::cSC4CameraControl* control) override { render->GetViewUtilities()->UpdateCameraPosition(control); }

@@ -54,6 +54,8 @@ constexpr std::uint32_t kMsgCameraViewChanged = 0xa6b79620;
 constexpr std::uint32_t kMsgCameraMagnificationChanged = 0xa6b79621;
 constexpr std::uint32_t kMsgCameraChangedBy = 0x4a9f2ffe;           // carries the controller itself
 
+struct CameraZoomRotation { int zoom = 0, rotation = 0; };   // the messages carry pointers to two of these: before, now
+
 // What UpdateCameraPosition was asked to do (the argument of the Send*ViewChangeMessage functions).
 enum CameraUpdateKind : std::uint32_t {
     kCameraUpdateGeneral = 0,
@@ -215,10 +217,9 @@ private:
     float minZoom_ = 0.0f;                     // +0xfc
     float maxRealZoom_ = 4.0f;                 // +0x100
     float maxVirtualZoom_ = 5.0f;              // +0x104
-    struct ZoomRotation { int zoom = 0, rotation = 0; };   // the messages carry pointers to these pairs
-    ZoomRotation prev_;                        // +0x108 / +0x10c
+    CameraZoomRotation prev_;                  // +0x108 / +0x10c
     int zoom_ = 0, rotation_ = 0;              // +0x110 / +0x114
-    ZoomRotation sent_;                        // +0x118 / +0x11c
+    CameraZoomRotation sent_;                  // +0x118 / +0x11c
     float yaw_ = -0.39269909f;                 // +0x120 (-pi / 8)
     float pitch_ = 0.5235988f;                 // +0x124 (pi / 6)
     float distance_ = 8192.0f;                 // +0x128

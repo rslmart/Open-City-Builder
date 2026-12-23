@@ -299,29 +299,26 @@ public:
     float CitySizeZ() override { cSC4City* c = HostCity(); return c ? c->SizeZ() : 0.0f; }
     void AskCity(std::function<void()> call) override { native::AskCity(std::move(call)); }
     // SL::spCitySituationManager: the active situation (vslot 0x30) and its current target's position (0x48 -> occupant 0x40)
-    IMiniMapSituation* CitySituationManager() override {
-        struct Situations final : IMiniMapSituation {
-            bool HasActiveSituation() override {
+    struct Situations final : IMiniMapSituation {
+        bool HasActiveSituation() override {
+            sc4::cSC4CitySituationManager* manager = HostCitySituations();
+            return manager && manager->GetActiveSituation() != nullptr;
+        }
+        // A paint gets the place of the turn before (mod "simthread"; else the place now), and asks for the next.
+        bool CurrentTargetPosition(float xyz[3]) override {
+            native::AskCity([this] {
                 sc4::cSC4CitySituationManager* manager = HostCitySituations();
-                return manager && manager->GetActiveSituation() != nullptr;
-            }
-            // A paint gets the place of the turn before (mod "simthread"; else the place now), and asks for the next.
-            bool CurrentTargetPosition(float xyz[3]) override {
-                static struct { cSC4City* city = nullptr; bool found = false; float at[3] = {}; } kept;
-                if (kept.city != HostCity()) kept = {HostCity()};
-                native::AskCity([] {
-                    sc4::cSC4CitySituationManager* manager = HostCitySituations();
-                    sc4::ISituationOccupant* target = manager ? manager->GetCurrentTarget() : nullptr;
-                    kept.found = target != nullptr;
-                    if (target) target->Position(kept.at);
-                });
-                std::copy(kept.at, kept.at + 3, xyz);
-                return kept.found;
-            }
-        };
-        static Situations situations;
-        return HostCity() ? &situations : nullptr;   // both answer no without a manager
-    }
+                sc4::ISituationOccupant* target = manager ? manager->GetCurrentTarget() : nullptr;
+                kept.found = target != nullptr;
+                if (target) target->Position(kept.at);
+            });
+            std::copy(kept.at, kept.at + 3, xyz);
+            return kept.found;
+        }
+        struct { bool found = false; float at[3] = {}; } kept;
+    } situations;
+    IMiniMapSituation* CitySituationManager() override { return HostCity() ? &situations : nullptr; }   // both answer no without a manager
+    void CityGone() override { situations.kept = {}; }
     IMiniMapTerrain* Terrain() override { return native::Terrain() ? &g_terrain : nullptr; }
     IMiniMapZoneGrid* ZoneGrid() override { return HostCity() ? &g_zones : nullptr; }
     IMiniMapOccupantQuery* CreateSurfaceNetworkOccupantQuery() override { return Occupants() ? new OccupantQuery() : nullptr; }

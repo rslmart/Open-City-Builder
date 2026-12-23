@@ -116,7 +116,7 @@ void cSC4CameraControl::AdoptLoadedState(const cSC4CameraControl& saved) {
 }
 
 void cSC4CameraControl::SendCurrentZoomRotationMessage() {
-    const ZoomRotation previous = prev_;
+    const CameraZoomRotation previous = prev_;
     prev_ = sent_;
     SendPostViewChangeMessage(kCameraUpdateZoomRotation);
     prev_ = previous;

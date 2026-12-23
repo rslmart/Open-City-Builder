@@ -405,7 +405,10 @@ void cSC4WinMiniMap::OnCityInit() {   // 0x1005c4dbc
 void cSC4WinMiniMap::OnCityShutdown() {   // 0x1005c568a
     if (!cityInitialised_) return;
     UnhookOccupantMessages();
-    if (IMiniMapHost* host = MiniMapHost()) host->RemoveTickNotification(static_cast<cIGZMessageTarget2*>(this));
+    if (IMiniMapHost* host = MiniMapHost()) {
+        host->RemoveTickNotification(static_cast<cIGZMessageTarget2*>(this));
+        host->CityGone();
+    }
     delete[] map_.pixels;
     map_.pixels = nullptr;
     cityInitialised_ = false;

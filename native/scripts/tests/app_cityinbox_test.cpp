@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <string>
 
+#include "app/CameraMail.h"
 #include "app/CityInbox.h"
 #include "app/NativeWinMgr.h"
 
@@ -15,6 +16,21 @@ struct IdleHooks final : platform::CityWorkerHooks {
     bool CanTick() override { return false; }
     double MsUntilTick() override { return 0.0; }
     std::uint32_t Tick(std::uint32_t) override { return 0; }
+};
+struct Listener final : cIGZMessageTarget2 {
+    int refs = 0, touched = 0;
+    std::vector<std::uint32_t> got;
+    sc4::CameraZoomRotation before, now;
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { ++touched; return std::uint32_t(++refs); }
+    std::uint32_t Release() override { ++touched; return std::uint32_t(--refs); }
+    bool DoMessage(cIGZMessage2* message) override {
+        auto* m = static_cast<cIGZMessage2Standard*>(message);
+        got.push_back(m->GetType());
+        before = *static_cast<const sc4::CameraZoomRotation*>(m->GetVoid1());
+        now = *static_cast<const sc4::CameraZoomRotation*>(m->GetVoid2());
+        return true;
+    }
 };
 }  // namespace
 
@@ -60,6 +76,34 @@ int main() {
     native::g_cityInbox.Drop();   // the city goes with its pause count: nothing is made, nothing stays paused
     native::g_cityInbox.Run();
     CHECK(done == "b.-c.-d" && paused == 0);
+
+    {   // a camera message sent by a paint: the drawing hears it at once, and no listener of the city's is so much as referenced
+        auto* server = new cGZMessageServer2();
+        server->AddRef();
+        Listener drawing, city;
+        server->AddNotification(&drawing, sc4::kMsgCameraTargetDone);
+        server->AddNotification(&city, sc4::kMsgCameraTargetDone);
+        city.touched = drawing.touched = 0;
+        sc4::CameraZoomRotation before{1, 2}, now{3, 0};
+        auto* message = new cRZMessage2Standard();
+        message->AddRef();
+        message->SetType(sc4::kMsgCameraTargetDone);
+        message->SetVoid1(&before);
+        message->SetVoid2(&now);
+        {
+            const platform::PaintScope painting(true);
+            native::MailCameraMessage(message, server, {&drawing, nullptr});
+        }
+        message->Release();
+        before = now = {};   // the camera goes on
+        CHECK(drawing.got.size() == 1 && city.got.empty() && city.touched == 0 && drawing.touched == 0);
+        native::g_cityInbox.Run();
+        CHECK(drawing.got.size() == 1 && city.got.size() == 1);
+        CHECK(city.before.zoom == 1 && city.before.rotation == 2 && city.now.zoom == 3 && city.now.rotation == 0);
+        server->RemoveNotification(&drawing, sc4::kMsgCameraTargetDone);
+        server->RemoveNotification(&city, sc4::kMsgCameraTargetDone);
+        server->Release();
+    }
 
     {   // the check names a place once
         const platform::PaintScope painting(true);

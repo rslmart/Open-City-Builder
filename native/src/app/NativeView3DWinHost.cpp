@@ -47,6 +47,7 @@
 #include "app/NativeCity.h"
 #include "app/NativeGroundScene.h"
 #include "app/CityInbox.h"
+#include "app/HiddenPause.h"
 #include "platform/Unwired.h"
 #include "app/NativeLighting.h"
 #include "app/NativeCitySystems.h"
@@ -269,9 +270,8 @@ public:
     bool QueryInterface(std::uint32_t, void**) override { return false; }
     std::uint32_t AddRef() override { return 2; }   // static: the view's reference never frees it
     std::uint32_t Release() override { return 1; }
-    // The view keeps which of the two it asked for last, so they reach the simulator in pairs, also from one paint.
-    void Pause() override { native::AskCity([] { if (auto* s = Sim()) s->HiddenPause(); }); }
-    void Resume() override { native::AskCity([] { if (auto* s = Sim()) s->HiddenResume(); }); }
+    void Pause() override { native::AskHiddenPause(Sim, true); }
+    void Resume() override { native::AskHiddenPause(Sim, false); }
     int Speed() override { auto* s = Sim(); return s ? s->GetSimSpeed() : 0; }
     bool IsPaused() override { auto* s = Sim(); return !s || s->IsPaused(); }
     void UserPause() override { if (auto* s = Sim()) s->Pause(); }
