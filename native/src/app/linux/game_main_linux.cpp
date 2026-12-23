@@ -1184,11 +1184,11 @@ struct FrameLaps {
                           int(view->IsSimHiddenPaused()));
         if (toStderr) std::fprintf(stderr, "frame:%s draws %u\n", line.c_str(), total - draws);
         char lock[160] = "";   // the simulation thread: the main thread's wait for the city lock, its last hold, the worker's ticks, the time
-                               // released, all its holds since the last line and their number
+                               // released, all its holds since the last line and their number, the time the city stood free for a turn
         if (platform::CityWorkerExists()) {
             const platform::CityFrameStats city = platform::TakeCityFrameStats();
-            std::snprintf(lock, sizeof lock, " lockwait=%.2f lockhold=%.1f ticks=%u rel=%.1f lockheld=%.1f lockparts=%u", city.waitMs, city.holdMs, city.ticks,
-                          city.releasedMs, city.heldMs, city.heldParts);
+            std::snprintf(lock, sizeof lock, " lockwait=%.2f lockhold=%.1f ticks=%u rel=%.1f lockheld=%.1f lockparts=%u stood=%.1f", city.waitMs, city.holdMs, city.ticks,
+                          city.releasedMs, city.heldMs, city.heldParts, city.stoodMs);
         }
         char turns[200] = "";   // the frame goes by turns: whether it had one; so far such frames, turns, tries that failed, waits and why
         if (const platform::CityLockState& city = platform::CityLockData(); city.loop)
@@ -1243,7 +1243,7 @@ void RunUploads() { if (gDriver) gDriver->RunUploads(); }   // the simulation th
 // one in it if something needs one (platform/TurnCause.h; none does: no turn), and one in each frame while a click, a key or the wheel
 // waits, the view scrolls or the simulation is held for it. A mouse
 // that only moves does not count: it would take a turn from every frame. A turn is long where much moves (the animation of a large city
-// takes 30 ms): while the simulation is behind, the interval's turns also leave it as much time as the last one and its step took
+// takes 30 ms): while the simulation is behind, the interval's turns also leave it as much time as the last one and a step took
 // (platform::CityPace), unless a drag waits (a mouse that moves with a button down).
 bool gScriptTurn = false;   // a script's step waits for a turn, as a scrolling view does
 double gPacedMs = 0, gRefreshMs = 1000.0 / 60.0;   // when the last frame was presented; the display's period
@@ -1256,11 +1256,13 @@ std::uint32_t MainCauses(double at) {
            bit(view && (view->IsScrolling() || view->IsSimHiddenPaused()), Scroll) | bit(native::g_cityInbox.Waiting() != 0, Asked) |
            bit(linuxapp::TimerDue(), Timer) | bit(at - gFrameStartMs >= platform::kServicesMs, Services);
 }
-bool TurnDue(double at) {
+// patient: only messages for windows or the services want it (CityBeginFrame).
+bool TurnDue(double at, bool* patient = nullptr) {
     const bool share = !native::HeldInput().Any([](const SDL_Event& e) { return e.type == SDL_EVENT_MOUSE_MOTION && e.motion.state != 0; });
     const std::uint32_t causes = MainCauses(at) | platform::CityCauses();
     const bool urgent = gScriptTurn || platform::CityLockData().asked != 0 || (causes & platform::Bit(platform::TurnCause::Scroll)) ||
                         native::HeldInput().Any([](const SDL_Event& e) { return e.type != SDL_EVENT_MOUSE_MOTION; });
+    if (patient) *patient = !gScriptTurn && !(causes & ~platform::kPatientCauses);
     return platform::TurnWanted(causes, urgent, at - gFrameStartMs, FrameCapMs(), share ? NowMs() + platform::CityShareLeftMs() - at : 0.0);
 }
 // The wait for the display is most of a frame. The turn that the next frame wants is asked for shortly before it starts: the tick that
@@ -1463,7 +1465,8 @@ void Frame() {
     platform::NestScope nest;   // nothing inside a frame opens a release window of the city lock
     const bool byTurns = FrameGoesByTurns();
     const std::uint32_t causes = byTurns ? MainCauses(NowMs()) : 0;   // before the input is handled
-    const bool turn = platform::CityBeginFrame(byTurns, byTurns && TurnDue(NowMs()));
+    bool patient = false;
+    const bool wants = byTurns && TurnDue(NowMs(), &patient), turn = platform::CityBeginFrame(byTurns, wants, patient);
     gLaps.turn = turn;
     if (turn) {
         gTurnCauses = causes | platform::CityCauses().exchange(0);
