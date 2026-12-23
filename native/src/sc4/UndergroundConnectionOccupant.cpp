@@ -675,7 +675,7 @@ int cSC4UndergroundConnectionOccupant::Draw(SC4DrawContext* context, bool highli
                         normal.y /= length;
                         normal.z /= length;
                     }
-                    if (g_viewHost) context->SetShade(g_viewHost->LightColor(normal));
+                    if (g_viewHost && !context->ShadeAhead(normal, nullptr, cS3DVector3{1.0f, 1.0f, 1.0f})) context->SetShade(g_viewHost->LightColor(normal));
                     context->DrawPrims(1, 0x0a, 4, &piece_[i]);
                 }
                 context->ResetShade();
@@ -711,6 +711,25 @@ int cSC4UndergroundConnectionOccupant::Draw(SC4DrawContext* context, bool highli
     }
     modelDirty_ = false;
     return 1;
+}
+
+bool cSC4UndergroundConnectionOccupant::AddDrawState(const SC4DrawContext& context, DrawState& state) {
+    const auto texture = [](IUndergroundTextureBinding* binding) { return binding ? static_cast<std::uint32_t>(binding->TextureIds()[0]) : 0u; };
+    state.Add(modelDirty_);
+    state.Add(texture(floorTexture_));
+    state.Add(trench_);
+    state.Add(texture(wallTexture_));
+    state.Add(wallCount_);
+    for (const std::vector<UndergroundVertex>& wall : walls_) state.Add(wall);
+    state.Add(value174_ == 0);
+    state.Add(texture(pieceTexture_));
+    state.Add(piece_);
+    state.Add(geometryInfo_ && geometryInfo_->quadStrip);
+    state.Add(viewMatrix_);
+    state.Add(position_);
+    state.Add(modelY_);
+    state.Add(trenchFloorY_);
+    return state.AddModel(topModel_, context) && state.AddModel(bottomModel_, context);
 }
 
 }  // namespace sc4

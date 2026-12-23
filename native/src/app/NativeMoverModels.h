@@ -4,12 +4,13 @@
 
 #include "s3d/ModelInstance.h"
 #include "s3d/ModelInstanceAnimatedMesh.h"
+#include "s3d/ModelInstanceAnimatedSprite.h"
 #include "s3d/ModelProcessor.h"
 #include "sc4/MoverScene.h"
 
 namespace native {
 
-// The moving models' scene (built-in mod "simthread", sc4/MoverScene.h). The records point into the model resource (index
+// The dynamic view's scene (built-in mod "simthread", sc4/MoverScene.h). The records point into the model resource (index
 // groups, draw lists) and at counted vertex arrays, which a frame change swaps: a copy counts both, so neither a removed model
 // nor the resource manager's collection (it drops what only its cache still counts) frees what a picture draws. The texture
 // bindings the records also point at live as long as the process.
@@ -39,6 +40,10 @@ public:
             s3d::AssignMeshVertexArray(reinterpret_cast<s3d::ModelProcessorMesh*>(record.data())->vertexArray, nullptr);
         static_cast<s3d::cIS3DResModel*>(copy->cityReference)->Release();
         delete copy;
+    }
+    bool IsSprite(s3d::cIS3DModelInstance* model) override { return typeid(*model) == typeid(s3d::cS3DModelInstanceAnimatedSprite); }
+    bool ReadSprite(s3d::cIS3DModelInstance* model, SC4DrawContext& context, bool inView, scene::Sprite& out) override {
+        return dynamic_cast<s3d::cS3DModelInstanceAnimatedSprite*>(model)->Look(&context, inView, out);
     }
 };
 

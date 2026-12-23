@@ -1,0 +1,108 @@
+// Draw calls written down with everything they use, to be made later without the city lock (built-in mod "simthread", port).
+// SC4DrawContext records its own calls on one while it stands in for the renderer's context (SC4DrawContext::RecordOn): the
+// arguments, vertices, indices and materials by value, the light and the texture names already worked out.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <new>
+#include <type_traits>
+#include <vector>
+
+namespace scene {
+
+// A sum over values, for telling whether they are what they were.
+inline std::uint64_t Mix(std::uint64_t sum, const void* values, std::size_t bytes) {
+    const auto* from = static_cast<const unsigned char*>(values);
+    for (std::size_t at = 0; at < bytes; at += 8) {
+        std::uint64_t word = 0;
+        std::memcpy(&word, from + at, bytes - at < 8 ? bytes - at : 8);
+        sum = (sum ^ word) * 0x9e3779b97f4a7c15u;
+        sum ^= sum >> 32;
+    }
+    return sum;
+}
+
+template <class Context>
+class DrawTape {
+public:
+    struct Range {
+        std::size_t begin = 0, end = 0;
+        explicit operator bool() const { return begin != end; }
+    };
+
+    void Clear() {
+        ops_.used = data_.used = 0;
+        lentBegin = lentEnd = nullptr;
+        sum = 0;
+    }
+    DrawTape Trimmed() const {   // a copy that is no larger than it must be
+        DrawTape copy;
+        copy.ops_ = ops_.Trimmed();
+        copy.data_ = data_.Trimmed();
+        copy.sum = sum;
+        return copy;
+    }
+    std::size_t End() const { return ops_.used; }
+    std::size_t Bytes() const { return (ops_.used + data_.used) * sizeof(Block); }
+
+    // call(context, data): made by Play, where `data` is what Keep's results count from. It holds values only.
+    template <class Call>
+    void Put(const Call& call) {
+        static_assert(std::is_trivially_copyable_v<Call> && alignof(Call) <= alignof(Block));
+        const std::size_t at = ops_.Take(sizeof(Head) + sizeof(Call));
+        const Head head{&Run<Call>, ops_.used};
+        if (summing) Note(&head.run, sizeof head.run);
+        std::memcpy(ops_.At(at), &head, sizeof head);
+        std::memcpy(ops_.At(at) + sizeof head, static_cast<const void*>(&call), sizeof call);
+    }
+    std::size_t Keep(const void* values, std::size_t bytes) {
+        const std::size_t at = data_.Take(bytes) * sizeof(Block);
+        if (bytes) std::memcpy(data_.At(0) + at, values, bytes);
+        return at;
+    }
+    void Note(const void* values, std::size_t bytes) { sum = Mix(sum, values, bytes); }
+    std::byte* Kept(std::size_t at) { return data_.At(0) + at; }   // until the next Keep
+    void Play(Context& context, const Range& range) {
+        for (std::size_t at = range.begin; at < range.end;) {
+            const Head* head = std::launder(reinterpret_cast<const Head*>(ops_.At(at)));
+            head->run(ops_.At(at) + sizeof(Head), context, data_.At(0));
+            at = head->next;
+        }
+    }
+
+    // The recorder's own: the vertex array that is set, and memory that outlives the picture's drawing and needs no copy.
+    const void* vertices = nullptr;
+    int format = 0;
+    const std::byte *lentBegin = nullptr, *lentEnd = nullptr;
+    bool summing = false;    // SC4_SCENECHECK: `sum` is over the calls, their textures and their vertices
+    std::uint64_t sum = 0;
+
+private:
+    struct alignas(16) Block { std::byte bytes[16]; };
+    struct alignas(16) Head {
+        void (*run)(const std::byte* call, Context& context, std::byte* data);
+        std::size_t next;
+    };
+    struct Buffer {   // grows, and keeps its size from picture to picture
+        std::vector<Block> blocks;
+        std::size_t used = 0;
+        std::size_t Take(std::size_t bytes) {
+            const std::size_t at = used;
+            used += (bytes + sizeof(Block) - 1) / sizeof(Block);
+            if (used > blocks.size()) blocks.resize(used * 2);
+            return at;
+        }
+        Buffer Trimmed() const { return {{blocks.begin(), blocks.begin() + static_cast<std::ptrdiff_t>(used)}, used}; }
+        std::byte* At(std::size_t block) { return reinterpret_cast<std::byte*>(blocks.data() + block); }
+    };
+    template <class Call>
+    static void Run(const std::byte* call, Context& context, std::byte* data) {
+        (*std::launder(reinterpret_cast<const Call*>(call)))(context, data);
+    }
+
+    Buffer ops_, data_;
+};
+
+}  // namespace scene

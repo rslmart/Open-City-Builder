@@ -1,6 +1,7 @@
 // cSC43DRender (src/sc4/Render3D.*): lifecycle, reference counting, interface queries, static driver plumbing, Init /
 // Shutdown, render properties, clip / camera wiring, view-object lists, dirty rectangles, backing-store flags, screen
 // shake and the stream round trip, against a recording driver and host.
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -24,6 +25,7 @@
 #include "sc4/ModernCamera.h"
 #include "s3d/Camera.h"
 #include "sc4/OccupantManager.h"
+#include "render/scene/GroundDrawing.h"
 #include "sc4/Render3D.h"
 #include "sc4/SCProperty.h"
 #include "sc4/ViewUtilities.h"
@@ -89,25 +91,51 @@ struct FakeViewObject final : cISC4ViewObject3D {
         refs = 0;
         return 0;
     }
-    void DrawViewObject(SC4DrawContext&) override {}
+    std::function<void(SC4DrawContext&)> draw;
+    void DrawViewObject(SC4DrawContext& context) override { if (draw) draw(context); }
     static FakeViewObject* Make() {
         ++gLiveViewObjects;
         return new FakeViewObject();
     }
 };
 
-struct FakeModel final : s3d::cIS3DModelInstance {
+struct FakeModel final : s3d::cIS3DModelInstance, IKeptDraw {
     std::uint32_t refs = 1;
     std::int32_t properties = 0;
     cS3DBoundingBox worldBox;
     cS3DTransform transform;
-    int transformWrites = 0;
+    int transformWrites = 0, passesDrawn = 0;
     bool transformBox = false;   // worldBox is the model's own box; its world box is worked out from the transform
     void* customData = nullptr;
     s3d::SC4DrawAttributes attributes;
     int draws = 0;
     int highlightDraws = 0;
     int drawResult = 1;
+    // what its draw does with the context (the moving models' test)
+    enum Look { kSilent, kPlain, kSprite, kCalls, kKept } look = kSilent;
+    int id = 0, passes = 1;
+    std::uint32_t texture = 0, sortValue = 0;
+    const void* binding = &texture;
+    cS3DVector3 light{1, 1, 1};
+    s3d::cS3DMeshAndMaterial records;
+    void SetLook(Look value) {
+        look = value;
+        texture = static_cast<std::uint32_t>(id);
+        records.Meshes().resize(1);
+        records.Materials().resize(1);
+        s3d::cS3DMaterial material;
+        material.flags = 0x20 | 0x100 | 0x2;
+        material.layerCount = 1;
+        material.layers[0].texture = reinterpret_cast<std::uint64_t>(&binding);
+        std::memcpy(records.Material(0).data(), &material, sizeof material);
+    }
+    scene::Sprite SpriteNow() const {
+        scene::Sprite sprite;
+        for (int i = 0; i < 4; ++i) sprite.vertices[i] = {transform.translation[0], static_cast<float>(i), 0.0f, 0xffffffffu, 0.0f, 0.0f};
+        sprite.texture = texture;
+        sprite.attributes = attributes;
+        return sprite;
+    }
     bool QueryInterface(std::uint32_t, void**) override { return false; }
     std::uint32_t AddRef() override { return ++refs; }
     std::uint32_t Release() override { return refs > 1 ? --refs : 0; }
@@ -130,24 +158,67 @@ struct FakeModel final : s3d::cIS3DModelInstance {
         if (context) pickDistance = context->maxDistance;
         return pickHit;
     }
-    int Draw(SC4DrawContext*, bool highlight) override {
+    int Draw(SC4DrawContext* context, bool highlight) override {
         ++draws;
         if (highlight) ++highlightDraws;
+        if (look == kPlain) {
+            context->RenderModelInstance(this, &records, &attributes, highlight);
+            return 1;
+        }
+        if (look == kSprite) {
+            if (highlight) return 1;
+            scene::Sprite sprite = SpriteNow();
+            sprite.light = context->LightOf(this);
+            context->SubmitSprite(sprite);
+            return 1;
+        }
+        if (look == kCalls) {
+            const float vertices[3][4] = {{static_cast<float>(id)}, {1.0f}, {2.0f}};   // gone when the draw is over
+            context->SetTexture((highlight ? 50000 : 10000) + id * 20 + context->RenderPass(), 0);
+            context->DrawPrims(0, 1, 3, vertices);
+            return !highlight && ++passesDrawn % passes != 0 ? 2 : 1;
+        }
+        if (look == kKept) {   // lit where it stands, under a texture laid over the screen
+            const cS3DVector3 up{0.0f, 1.0f, 0.0f}, tint{1.0f, 0.5f, 1.0f};
+            float at[3] = {transform.translation[0], 3.0f, transform.translation[2]};
+            const cS3DVector3 place{at[0], at[1], at[2]};
+            if (!context->ShadeAhead(up, &place, tint)) {
+                const cS3DVector3 l = lightAt ? lightAt(up, place) : cS3DVector3{1.0f, 1.0f, 1.0f};
+                context->SetShade(cS3DVector3{l.x * tint.x, l.y * tint.y, l.z * tint.z});
+            }
+            if (!context->ProjectAhead(at, 0.1f)) {
+                project(at);
+                context->SetTexTransform4(scene::ProjectedTexture(at, 0.1f), 0);
+            }
+            context->SetTexture(static_cast<int>(30000 + texture * 20) + context->RenderPass(), 0);
+            context->DrawPrims(0, 1, 1, transform.translation);
+            context->ClearTexTransform(0);
+            return ++passesDrawn % passes != 0 ? 2 : 1;
+        }
         return drawResult;
     }
     std::int32_t GetProperties() override { return properties; }
     void SetProperties(std::int32_t value) override { properties = value; }
     s3d::SC4DrawAttributes GetDrawAttributes() const override { return attributes; }
     void SetDrawAttributes(const s3d::SC4DrawAttributes&) override {}
-    void GetSortValue(std::uint32_t& out) const override { out = 0; }
+    void GetSortValue(std::uint32_t& out) const override { out = sortValue; }
     s3d::cIS3DResModel* GetResModel() const override { return nullptr; }
+    static inline std::function<cS3DVector3(const cS3DVector3&, const cS3DVector3&)> lightAt;   // as the city gives them
+    static inline std::function<void(float*)> project;
+    bool AddDrawState(const SC4DrawContext&, DrawState& state) override {
+        state.Add(transform);
+        state.Add(texture);
+        return look == kKept;
+    }
 };
 
-// The model maker's part of the moving models' scene: the records of the fake models, and how many copies are out.
+// The model maker's part of the dynamic view's scene: the records of the fake models, and how many copies are out.
 struct FakeMovers final : IMoverModels {
-    std::map<s3d::cIS3DModelInstance*, s3d::cS3DMeshAndMaterial> records;
     int out = 0;
-    const s3d::cS3DMeshAndMaterial* PlainRecords(s3d::cIS3DModelInstance* model) override { return &records.at(model); }
+    static FakeModel& Model(s3d::cIS3DModelInstance* model) { return *dynamic_cast<FakeModel*>(model); }
+    const s3d::cS3DMeshAndMaterial* PlainRecords(s3d::cIS3DModelInstance* model) override {
+        return Model(model).look == FakeModel::kPlain ? &Model(model).records : nullptr;
+    }
     scene::MoverResource* Take(s3d::cIS3DModelInstance*, const s3d::cS3DMeshAndMaterial& r) override {
         ++out;
         auto* copy = new scene::MoverResource;
@@ -156,11 +227,47 @@ struct FakeMovers final : IMoverModels {
         return copy;
     }
     void Free(scene::MoverResource* copy) override { --out; delete copy; }
+    bool IsSprite(s3d::cIS3DModelInstance* model) override { return Model(model).look == FakeModel::kSprite; }
+    bool ReadSprite(s3d::cIS3DModelInstance* model, SC4DrawContext&, bool, scene::Sprite& out) override {
+        out = Model(model).SpriteNow();
+        return true;
+    }
+};
+
+// Writes down what reaches the driver, and can hold a draw until a tick of the simulation thread is over.
+struct LogDriver final : sc4test::FakeGDriver {
+    std::string log;
+    const float* vertices = nullptr;
+    int waitTexture = -1;
+    std::function<bool()> done;
+    void Add(const char* name, const float* values, int count) {
+        log += name;
+        char text[32];
+        for (int i = 0; i < count; ++i) {
+            std::snprintf(text, sizeof text, " %.9g", static_cast<double>(values[i]));
+            log += text;
+        }
+        log += '\n';
+    }
+    int VertexFormatStride(gd::eGDVertexFormat) const override { return 16; }
+    void InterleavedArrays(gd::eGDVertexFormat, int, const void* data) override { vertices = static_cast<const float*>(data); }
+    void DrawArrays(gd::eGDPrimType, int first, int) override { Add("draw", vertices + first * 4, 1); }
+    void SetTexture(std::uint32_t texture, std::uint32_t) override {
+        if (static_cast<int>(texture) == waitTexture && done)
+            for (int i = 0; i < 5000 && !done(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        const float value = static_cast<float>(texture);
+        Add("texture", &value, 1);
+    }
+    void ColorMultiplier(float r, float g, float b) override { const float v[3] = {r, g, b}; Add("colour", v, 3); }
+    void AlphaMultiplier(float a) override { Add("alpha", &a, 1); }
+    void LoadMatrix(const float* matrix) override { Add("matrix", matrix, 16); }
+    void TexStageMatrix(const float* matrix, std::uint32_t, std::uint32_t, gd::eGDTexMatFlags) override { Add("texmatrix", matrix, matrix ? 16 : 0); }
 };
 
 struct FakeLighting final : IS4LightingManager {
     int globals = 0, asked = 0;
     std::uint64_t revision = 0;
+    const scene::GroundDrawing* scene = nullptr;   // the light the drawing has a copy of: this one gives the same
     int* deleted = nullptr;
     ~FakeLighting() override {
         if (deleted) ++*deleted;
@@ -169,9 +276,11 @@ struct FakeLighting final : IS4LightingManager {
         out = cS3DVector3{1, 1, 1};
         ++globals;
     }
-    bool GetModelLight(s3d::cIS3DModelInstance*, cS3DVector3& out) override {
+    bool GetModelLight(s3d::cIS3DModelInstance* instance, cS3DVector3& out) override {
         ++asked;
-        out = cS3DVector3{1, 1, 1};
+        auto* model = dynamic_cast<FakeModel*>(instance);
+        out = model ? model->light : cS3DVector3{1, 1, 1};
+        if (model && scene) out = scene->ModelLight(model->worldBox, scene::ModelShadow::Model);
         return true;
     }
     std::uint64_t ModelLightRevision() const override { return revision; }
@@ -2162,104 +2271,214 @@ int main() {
         check(0, 0, 0.5236f);   // 1.2e-6 from the table's angle: the tilt's cosine rounds to 1
     }
 
-    // ---- the moving models' scene (built-in mod "simthread"): the simulation thread changes the city between the two holds ----
+    // ---- the dynamic view from its scene (built-in mod "simthread"): what reaches the driver is the same, call by call, as from the
+    // original pass; also while the simulation thread changes the city in the middle of the draw ----
     {
         platform::MarkMainThread();
-        FakeHost host;
-        SetRender3DHost(&host);
-        auto* render = new cSC43DRender();
-        render->AddRef();
-        render->SetViewportSize(640, 480);
-        auto* camera = new s3d::cS3DCamera();
-        camera->AddRef();
-        camera->Init();
-        render->SetCamera(camera);
-        CHECK(render->Init());
-        camera->Release();
-        FakeMovers movers;
-        render->EnableMovers(movers);
-        FakeModel same, moved, recoloured, removed, joined, fixed;
-        for (FakeModel* m : {&same, &moved, &recoloured, &removed, &joined, &fixed}) {
-            m->properties = 0;   // outside the static view
-            movers.records[m].Meshes().resize(1);
-            movers.records[m].Materials().resize(1);
-            if (m != &joined) CHECK(render->InsertModel(m));
-            if (m != &joined && m != &fixed) CHECK(render->MoveModel(m));
-        }
-        CHECK(render->Movers()->Count() == 4);
+        enum Mode { kOff, kOn, kThreaded };
         struct ChangeTick final : platform::CityWorkerHooks {
             std::function<void()> work;
             std::atomic<bool> done{false};
             bool CanTick() override { return !done; }
             double MsUntilTick() override { return 0.0; }
             std::uint32_t Tick(std::uint32_t) override { work(); done = true; return 1; }
-        } tick;
-        tick.work = [&] {
-            moved.transform.translation[0] = 5.0f;
-            moved.transform.flags = nS3D::kTransformTranslation;
-            render->MoveModel(&moved);
-            movers.records[&recoloured].Material(0)[9] = 4;
-            render->RemoveModel(&removed);
-            render->InsertModel(&joined);
-            render->MoveModel(&joined);
         };
-        render->Set3DCameraView();
-        {
-            platform::NestScope frame;
-            platform::CityStartWorker(platform::SimThreadMode::Normal, &tick);
-            render->ExtractMovers();
-            {
-                platform::CityFreePart part(true);
-                CHECK(part.Open());
-                for (int i = 0; i < 5000 && !tick.done; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                render->Movers()->drawing.Prepare();
+        // the drawing's own light: another colour for every place
+        scene::GroundDrawing ground(1u << 20);
+        auto* sceneLight = new scene::LightResource;
+        sceneLight->tuning.testTerrainShadowing = true;
+        ground.link.BeginEpoch(1);
+        ground.link.Insert(sceneLight, sizeof *sceneLight);
+        ground.link.PacketBody().light = 7;
+        ground.link.Publish();
+        ground.Prepare();
+        const auto run = [&](Mode mode, bool endless, bool ownLight) {
+            LogDriver log;
+            log.store = &store;
+            cSC43DRender::StaticSetGDriver(&log);
+            FakeHost host;
+            host.citySize = 4096.0f;
+            SetRender3DHost(&host);
+            auto* render = new cSC43DRender();
+            render->AddRef();
+            render->SetViewportSize(640, 480);
+            CHECK(render->Init());
+            auto* camera = new s3d::cS3DCamera();
+            auto* control = new sc4::cSC4CameraControl();
+            control->AddRef();
+            control->Init(cS3DVector3{2048.0f, 0.0f, 2048.0f}, camera);
+            control->SetViewportSize(640, 480);
+            control->SetCitySize(4096.0f, 4096.0f);
+            render->SetCamera(camera);
+            render->SetCameraControl(control);
+            FakeMovers movers;
+            if (mode != kOff) render->EnableMovers(movers);
+            if (ownLight) {
+                host.lighting->scene = &ground;
+                host.lighting->revision = 7;
             }
-            CHECK(tick.done && render->Movers()->drawing.PreparedCount() == 4);
-            render->DrawDynamicView();
-            // as prepared: the one nothing happened to; live: the changed ones, the new one and the one that is no mover
-            CHECK(render->moversPrepared == 1 && render->moversLive == 3);
-            CHECK(same.draws == 0 && moved.draws == 1 && recoloured.draws == 1 && joined.draws == 1 && fixed.draws == 1 && removed.draws == 0);
-            // the next picture has them all; another view (a thumbnail's) draws live
-            render->ExtractMovers();
-            render->Movers()->drawing.Prepare();
-            render->DrawDynamicView();
-            CHECK(render->moversPrepared == 4 && render->moversLive == 0 && fixed.draws == 2);
-            CHECK(render->moversLit == 0 && host.lighting->asked == 5);   // each with its light from the manager
-            // with the drawing's own light the manager is not asked, until the light is another one
-            scene::GroundDrawing ground(1u << 20);
-            auto* light = new scene::LightResource;
-            ground.link.BeginEpoch(1);
-            ground.link.Insert(light, sizeof *light);
-            ground.link.PacketBody().light = host.lighting->revision = 7;
-            ground.link.Publish();
-            ground.Prepare();
-            render->ExtractMovers();
-            render->Movers()->drawing.Prepare(&ground);
-            render->DrawDynamicView();
-            CHECK(render->moversPrepared == 4 && render->moversLit == 4 && host.lighting->asked == 5);
-            host.lighting->revision = 8;
-            render->DrawDynamicView();
-            CHECK(render->moversPrepared == 4 && render->moversLit == 0 && host.lighting->asked == 9);
-            ground.Drop();
-            ground.link.FreeReturned([](scene::GroundResource* r) { delete static_cast<scene::LightResource*>(r); });
-            camera->SetPosition(cS3DVector3{1.0f, 2.0f, 3.0f});
-            render->GetDrawContext()->SetModelViewTransformChanged();
-            render->DrawDynamicView();
-            CHECK(render->moversPrepared == 0 && same.draws == 1);
-            // the city goes with a packet still waiting: its copies are freed at once and nothing of it is drawn as prepared
-            render->ExtractMovers();
-            cRZMessage2Standard shutdown;
-            shutdown.SetType(0x26d31ec2);
-            render->DoMessage(&shutdown);
-            CHECK(movers.out == 0 && render->Movers()->Count() == 0);
-            render->Movers()->drawing.Prepare();
-            CHECK(render->Movers()->drawing.PreparedCount() == 0);
-            CHECK(render->MoveModel(&same) && render->Movers()->Count() == 1);
+            render->SetSceneLight(&ground);
+            FakeModel::lightAt = [&](const cS3DVector3& normal, const cS3DVector3& at) { return ownLight ? ground.LightColorAt(normal, at) : cS3DVector3{0.5f, 0.6f, 0.7f}; };
+            FakeModel::project = [render](float* point) { render->GetViewUtilities()->ProjectPointToViewCoordinates(point); };
+            FakeViewObject under, over;
+            under.draw = [](SC4DrawContext& c) { c.SetTexture(901, 0); };
+            over.draw = [&](SC4DrawContext& c) {
+                const float vertices[2][4] = {{77.0f}, {78.0f}};
+                c.SetDepthOffset(2);
+                c.SetTexture(902, 0);
+                c.DrawPrims(0, 1, 2, vertices);
+                c.SetDepthOffset(0);
+                render->DrawViewportRectangle(cRZRect{0, 0, 10, 10}, render->ViewportClearColor(), false, true);
+            };
+            render->AddViewObject(&under, 3, 1);
+            render->AddViewObject(&over, 5, 1);
+
+            std::vector<FakeModel> models(120);
+            const auto place = [](FakeModel& m, float x, float z) {
+                m.transform.translation[0] = x;
+                m.transform.translation[2] = z;
+                m.transform.flags = nS3D::kTransformTranslation;
+                m.worldBox.min[0] = x - 3.0f; m.worldBox.min[1] = 0.0f; m.worldBox.min[2] = z - 3.0f;
+                m.worldBox.max[0] = x + 3.0f; m.worldBox.max[1] = 8.0f; m.worldBox.max[2] = z + 3.0f;
+            };
+            const auto insert = [&](std::size_t i) {
+                CHECK(render->InsertModel(&models[i]));
+                auto* element = static_cast<SC43DGridElement*>(models[i].customData);
+                if (element && i % 5 == 4) element->flags |= 0x100;   // the second list
+            };
+            for (std::size_t i = 0; i < models.size(); ++i) {
+                FakeModel& m = models[i];
+                m.id = static_cast<int>(i) + 1;
+                m.properties = 0;   // outside the static view
+                m.SetLook(static_cast<FakeModel::Look>(1 + i % 3));
+                if (i % 6 == 5) m.SetLook(FakeModel::kKept);
+                m.passes = i % 9 == 2 ? 3 : 1;
+                if (endless && i == 2) m.passes = 1000;
+                m.sortValue = static_cast<std::uint32_t>(i % 4);
+                m.light = cS3DVector3{0.01f * static_cast<float>(i), 0.5f, 1.0f};
+                m.attributes.shade[1] = 0.5f;
+                if (i % 7 == 3) m.attributes.flags |= 2u;
+                // every fourth stands where the one before does: equal keys; the wide ones are out of the view
+                const std::size_t spot = i % 4 == 3 ? i - 1 : i;
+                const float spread = spot % 3 == 0 ? 60.0f : 9.0f;
+                place(m, 2048.0f + spread * (static_cast<float>(spot * 37 % 23) - 11.0f), 2048.0f + spread * (static_cast<float>(spot * 53 % 29) - 14.0f));
+                if (i < 100) insert(i);
+            }
+            for (const std::size_t i : {0u, 1u, 2u, 7u}) {
+                models[i].attributes.flags |= 0x200;
+                CHECK(render->ChangeModel(&models[i], 1));
+            }
+            models[0].worldBox = models[1].worldBox;   // in view for sure: the draw waits at it
+            models[0].transform = models[1].transform;
+            CHECK(render->MoveModel(&models[0]));
+
+            const auto change = [&] {
+                for (std::size_t i = 10; i < 40; ++i) {
+                    place(models[i], 2048.0f + static_cast<float>(i), 2020.0f + 2.0f * static_cast<float>(i));
+                    render->MoveModel(&models[i]);
+                }
+                for (std::size_t i = 40; i < 60; ++i) {
+                    CHECK(render->RemoveModel(&models[i]));
+                    models[i].SetLook(FakeModel::kSilent);
+                    models[i].texture = 0;
+                }
+                for (std::size_t i = 60; i < 70; ++i) models[i].texture += 3000;   // another texture behind the same records
+                for (std::size_t i = 70; i < 80; ++i) reinterpret_cast<s3d::cS3DMaterial*>(models[i].records.Material(0).data())->b9 = 4;
+                for (std::size_t i = 100; i < 120; ++i) insert(i);
+            };
+            std::vector<std::string> pictures;
+            const auto draw = [&] {
+                log.log.clear();
+                render->Draw();
+                pictures.push_back(log.log);
+            };
+            ChangeTick tick;
+            tick.work = change;
+            draw();
+            const auto keptDraws = [&] {
+                int draws = 0;
+                for (const FakeModel& m : models) draws += m.look == FakeModel::kKept ? m.draws : 0;
+                return draws;
+            };
+            const int first = keptDraws();
+            if (mode == kThreaded) {
+                platform::NestScope frame;
+                platform::CityStartWorker(platform::SimThreadMode::Normal, &tick);
+                log.waitTexture = models[0].id;
+                log.done = [&] { return tick.done.load(); };
+                render->SetFreeDraw(true);
+                draw();
+                CHECK(render->movingStats.open && tick.done);
+                log.done = nullptr;
+                draw();
+                render->SetFreeDraw(false);
+            } else {
+                draw();
+                if (mode == kOn && ownLight) {   // the unchanged ones are drawn from what is kept
+                    CHECK(first > 0 && keptDraws() == first && render->movingStats.kept > 0 && render->movingStats.written == 0);
+                }
+                change();
+                draw();
+                if (mode == kOn && ownLight) CHECK(keptDraws() > first && render->movingStats.written > 0);
+            }
+            control->SetViewTargetPosition(cS3DVector3{2060.0f, 0.0f, 2040.0f});   // a small move: they are laid out for the new view
+            control->UpdateCameraPosition(sc4::kCameraUpdateCitySize);
+            render->SetCameraControl(nullptr);
+            render->SetCameraControl(control);
+            draw();
+            CHECK((render->movingStats.kept > 0) == (ownLight && mode != kOff));
+            // with the drawing's own light the manager is not asked, until its light is another one
+            CHECK((host.lighting->asked == 0) == (ownLight && mode != kOff) && (render->movingStats.lit > 0) == (ownLight && mode != kOff));
+            if (ownLight) host.lighting->revision = 8;
+            // the camera moves: things at the edge it uncovers
+            control->SetViewTargetPosition(cS3DVector3{2300.0f, 0.0f, 2200.0f});
+            control->UpdateCameraPosition(sc4::kCameraUpdateCitySize);
+            render->SetCameraControl(nullptr);
+            render->SetCameraControl(control);
+            draw();
+            CHECK(host.lighting->asked > 0);
+            if (mode != kOff) {
+                CHECK(render->Movers()->Count() == 100 && render->movingStats.models > 0 && render->movingStats.recorded > 0);
+                CHECK(render->Movers()->drawing.link.Resets() == 0 && movers.out > 0);
+                // the city goes: its copies are freed at once and nothing of it is drawn again
+                cRZMessage2Standard shutdown;
+                shutdown.SetType(0x26d31ec2);
+                render->DoMessage(&shutdown);
+                CHECK(movers.out == 0 && render->Movers()->Count() == 0 && render->Movers()->drawing.link.Current().body.moving.empty());
+                render->Draw();   // the models that are still there join again
+                CHECK(render->Movers()->Count() == 100 && movers.out > 0);
+            }
+            if (mode == kThreaded) platform::CityShutdownRelease();
+            render->RemoveViewObject(&under);
+            render->RemoveViewObject(&over);
+            CHECK(render->Shutdown());
+            CHECK(movers.out == 0);
+            CHECK(render->Release() == 0);
+            control->Shutdown();
+            control->Release();
+            cSC43DRender::StaticSetGDriver(&driver);
+            return pictures;
+        };
+        for (const bool endless : {false, true}) {   // the endless one with the manager's light, the other with the drawing's own
+            const std::vector<std::string> off = run(kOff, endless, !endless);
+            CHECK(off.size() == 5 && off[0].size() > 5000 && off[1] == off[0] && off[2] != off[1] && off[3] != off[2]);
+            CHECK(off[0].find("texture 10060") != std::string::npos);   // a model with calls of its own
+            CHECK(off[0].find("texmatrix") != std::string::npos);
+            for (const Mode mode : {kOn, kThreaded}) {
+                if (mode == kThreaded && endless) continue;   // a process has one simulation thread
+                const std::vector<std::string> on = run(mode, endless, !endless);
+                for (std::size_t i = 0; i < off.size(); ++i) {
+                    if (on[i] == off[i]) continue;
+                    ++failures;
+                    const auto at = static_cast<std::size_t>(std::mismatch(on[i].begin(), on[i].end(), off[i].begin(), off[i].end()).first - on[i].begin());
+                    const std::size_t from = at > 200 ? at - 200 : 0;
+                    std::printf("FAIL mode %d endless %d picture %zu differs at %zu (%zu / %zu bytes)\n--- drawn\n%s\n--- original\n%s\n", mode, endless, i, at,
+                                on[i].size(), off[i].size(), on[i].substr(from, 400).c_str(), off[i].substr(from, 400).c_str());
+                }
+            }
         }
-        platform::CityShutdownRelease();
-        CHECK(render->Shutdown());
-        CHECK(movers.out == 0);
-        CHECK(render->Release() == 0);
+        ground.Drop();
+        ground.link.FreeReturned([](scene::GroundResource* r) { delete static_cast<scene::LightResource*>(r); });
     }
 
     (void)driver;

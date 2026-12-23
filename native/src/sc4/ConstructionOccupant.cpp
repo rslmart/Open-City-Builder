@@ -1440,6 +1440,12 @@ int cSC4ConstructionOccupant::Draw(SC4DrawContext* context, bool flag) {
     context->SetModelShade(this, reinterpret_cast<const cS3DVector3*>(attributes.shade));
     const int zoom = context->Zoom();
     const int rotation = context->ViewRotation() & 3;
+    const auto project = [&](const ScaffoldVertex& from, float scale) {   // the texture lies on the screen, from this corner on
+        float point[3] = {from.x, from.y, from.z};
+        if (context->ProjectAhead(point, scale)) return;
+        if (g_host) g_host->ProjectToViewCoordinates(point);
+        context->SetTexTransform4(scene::ProjectedTexture(point, scale), 0);
+    };
     for (int entry = 0; entry < 4; ++entry) {
         const int side = kDrawOrderByRotation[rotation * 4 + entry];
         if (sides_[side].size() != 4) continue;
@@ -1453,17 +1459,7 @@ int cSC4ConstructionOccupant::Draw(SC4DrawContext* context, bool flag) {
         context->SetTexWrapModes(3, 3, 0);
         context->EnableBlendStateFlag(entry == 2);
         context->SetDepthOffset(kSideDepthOffset[entry]);
-        const ScaffoldVertex& first = sides_[side][0];
-        float point[3] = {first.x, first.y, first.z};
-        if (g_host) g_host->ProjectToViewCoordinates(point);
-        cS3DMatrix4 matrix;   // identity
-        matrix.m[0][0] = sfScaffoldTextureScale;
-        matrix.m[1][1] = -sfScaffoldTextureScale;
-        matrix.m[2][2] = sfScaffoldTextureScale;
-        matrix.m[3][0] = -point[0] * sfScaffoldTextureScale;
-        matrix.m[3][1] = point[1] * sfScaffoldTextureScale;
-        matrix.m[3][2] = -point[2] * sfScaffoldTextureScale;
-        context->SetTexTransform4(matrix, 0);
+        project(sides_[side][0], sfScaffoldTextureScale);
         context->DrawPrims(6, 2, 4, sides_[side].data());
     }
     if (!girders_.empty()) {
@@ -1476,16 +1472,7 @@ int cSC4ConstructionOccupant::Draw(SC4DrawContext* context, bool flag) {
             hasTexture = true;
         }
         if (hasTexture) {
-            float point[3] = {girders_[0].x, girders_[0].y, girders_[0].z};
-            if (g_host) g_host->ProjectToViewCoordinates(point);
-            cS3DMatrix4 matrix;
-            matrix.m[0][0] = sfGirderTextureScale;
-            matrix.m[1][1] = -sfGirderTextureScale;
-            matrix.m[2][2] = sfGirderTextureScale;
-            matrix.m[3][0] = -point[0] * sfGirderTextureScale;
-            matrix.m[3][1] = point[1] * sfGirderTextureScale;
-            matrix.m[3][2] = -point[2] * sfGirderTextureScale;
-            context->SetTexTransform4(matrix, 0);
+            project(girders_[0], sfGirderTextureScale);
             context->EnableBlendStateFlag(true);
             context->SetDepthOffset(-1);
             context->SetTexture(texture, 0);
@@ -1518,6 +1505,27 @@ int cSC4ConstructionOccupant::Draw(SC4DrawContext* context, bool flag) {
     context->SetDepthOffset(0);
     if (stage_ < 3 && crane_) crane_->Draw(context, false);
     return 1;
+}
+
+bool cSC4ConstructionOccupant::AddDrawState(const SC4DrawContext& context, DrawState& state) {
+    const auto zoom = static_cast<std::size_t>(context.Zoom());
+    state.Add(zoom);
+    state.Add(context.ViewRotation());
+    state.Add(rotationChanged_);
+    state.Add(bounds_);   // the light's
+    state.Add(GetDrawAttributes());
+    state.Add(renderState_);
+    for (const std::vector<IConstructionTexture*>& row : textures_) {
+        IConstructionTexture* binding = zoom < row.size() ? row[zoom] : nullptr;
+        state.Add(binding ? static_cast<std::int32_t>(binding->TextureId()) : -1);
+    }
+    for (const std::vector<ScaffoldVertex>& side : sides_) state.Add(side);
+    state.Add(girders_);
+    state.Add(planks_);
+    state.Add(posts_);
+    state.Add(stage_ < 3);
+    state.Add(cranePosts_);
+    return state.AddModel(crane_, context);
 }
 
 // ==== 0x10017c93e ==============================================================================================

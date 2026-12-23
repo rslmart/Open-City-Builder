@@ -14,6 +14,7 @@
 #include "render/gd/GDriverBase.h"
 #include "rz/PortMemoryStreams.h"
 #include "rz/cRZMessage2Standard.h"
+#include "kept_draw.h"
 #include "sc4/DrawContext.h"
 #include "sc4/RenderProperties.h"
 #include "sc4/SignpostOccupant.h"
@@ -607,7 +608,18 @@ int main() {
         CHECK(driver.draws.size() == 14);
         CHECK(driver.formats[3].first == 1);           // the cursor after the two glyph quads
         CHECK(driver.textures.size() == 12);
-        sign->SetEditMode(false);
+        // the kept draw: settled, then every change
+        CHECK(!sc4test::Moves(*sign, context, [&] { sign->Draw(&context, false); }));
+        CHECK(sc4test::Moves(*sign, context, [&] { sign->SetEditMode(false); }));
+        CHECK(sc4test::Moves(*sign, context, [&] { ++glyphA.binding.id; }));
+        CHECK(sc4test::Moves(*sign, context, [&] { ++host.bindings[3]->id; }));
+        cS3DTransform place;
+        sign->GetTransform(place);
+        const float *at = place.translation, there[3] = {at[0] + 1.0f, at[1], at[2]};
+        CHECK(sc4test::Moves(*sign, context, [&] { sign->SetPosition(there); }));
+        CHECK(sc4test::Moves(*sign, context, [&] { sign->SetPosition(at); }));
+        --glyphA.binding.id;
+        --host.bindings[3]->id;
         // an uninitialised occupant draws nothing
         auto* fresh = new cSC4SignpostOccupant();
         fresh->AddRef();

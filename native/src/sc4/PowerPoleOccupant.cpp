@@ -1091,7 +1091,9 @@ int cSC4PowerPoleOccupant::Draw(SC4DrawContext* context, bool highlight) {
         cS3DVector3 normal;
         SC4GeometryUtilities::GetNormalToTriangle(p[0], p[1], p[2], &normal.x);
         nS3D::Normalize(normal);
-        const cS3DVector3 light = host ? host->LightColor(normal, cS3DVector3{p[0][0], p[0][1], p[0][2]}) : cS3DVector3{1.0f, 1.0f, 1.0f};
+        const cS3DVector3 at{p[0][0], p[0][1], p[0][2]};
+        if (context->ShadeAhead(normal, &at, tint)) return;
+        const cS3DVector3 light = host ? host->LightColor(normal, at) : cS3DVector3{1.0f, 1.0f, 1.0f};
         context->SetShade(cS3DVector3{light.x * tint.x, light.y * tint.y, light.z * tint.z});
     };
     if (floor_.size() >= 3) {
@@ -1115,6 +1117,55 @@ int cSC4PowerPoleOccupant::Draw(SC4DrawContext* context, bool highlight) {
     return 1;
 }
 
+// SC4SIM.dll: whose widths a span's wires and buoys take (null: the game's own), from the drawing pole or the other end; the wire and
+// buoy textures: the drawing pole's, else the other end's.
+struct WireLook {
+    const PoleCustom *wires, *buoys;
+    int wireTexture, buoyTexture;
+};
+static WireLook LookOf(cISCResExemplar* drawing, cISCResExemplar* other) {
+    const PoleCustom *mine = CustomOf(drawing), *theirs = CustomOf(other);
+    const auto pick = [&](std::uint32_t PoleCustom::*field, std::uint32_t vanilla) {
+        if (mine && mine->*field) return mine->*field;
+        return theirs && theirs->*field ? theirs->*field : vanilla;
+    };
+    return {Appearance(mine, theirs), BuoySource(mine, theirs), Texture(pick(&PoleCustom::wireTexture, kPowerLineTexture)),
+            Texture(pick(&PoleCustom::buoyTexture, kPowerLineBuoyTexture))};
+}
+
+// The view, the model, the foundation and every wire this pole draws.
+bool cSC4PowerPoleOccupant::AddDrawState(const SC4DrawContext& context, DrawState& state) {
+    state.Add(context.Zoom());
+    state.Add(context.ViewRotation());
+    state.Add(sCurZoom);
+    state.Add(modelZoom_);
+    state.Add(modelRotation_);
+    state.Add(GetDrawAttributes());
+    state.Add(Texture(FoundationTexture(true)));
+    state.Add(Texture(FoundationTexture(false)));
+    state.Add(floor_);
+    state.Add(walls_[0]);
+    state.Add(walls_[1]);
+    const auto zoom = static_cast<std::size_t>(modelZoom_ < 0 ? 0 : modelZoom_);
+    state.Add(zoom < sPowerLineWidthFactors.size() ? sPowerLineWidthFactors[zoom] : 0.0f);
+    for (const tConnection& connection : connections_) {
+        state.Add(connection.drawsWire);
+        if (!connection.drawsWire) continue;
+        const WireLook look = LookOf(GetDefaultExemplar(), connection.pole ? connection.pole->GetDefaultExemplar() : nullptr);
+        state.Add(look.wireTexture);
+        state.Add(look.buoyTexture);
+        state.Add(look.buoys ? look.buoys->buoySize : 1.0f);
+        state.Add(connection.curvesA.size());
+        for (std::size_t wire = 0; wire < connection.curvesA.size(); ++wire) {
+            state.Add(look.wires ? look.wires->Width(wire) : 1.0f);
+            state.Add(connection.curvesA[wire]);
+        }
+        state.Add(connection.curvesB.size());
+        for (const std::vector<cS3DVector3>& curve : connection.curvesB) state.Add(curve);
+    }
+    return state.AddModel(model_, context);
+}
+
 // 0x100321672: each wire this pole draws as a strip of flat quads along its curve (half width = the zoom's width factor,
 // the texture repeating every 8 m), and the buoys over water as small squares at the curve points.
 void cSC4PowerPoleOccupant::DrawPowerlines(SC4DrawContext* context) {
@@ -1122,22 +1173,13 @@ void cSC4PowerPoleOccupant::DrawPowerlines(SC4DrawContext* context) {
     if (zoom >= sPowerLineWidthFactors.size()) return;
     const float baseWidth = sPowerLineWidthFactors[zoom];
     if (!(0.0f < baseWidth)) return;
-    const PoleCustom* mineCustom = CustomOf(GetDefaultExemplar());
     for (const tConnection& connection : connections_) {
         if (!connection.drawsWire) continue;
-        // SC4SIM.dll: the span's width scale per wire and the buoys' size, from the drawing pole or the other end
-        const PoleCustom* theirCustom = connection.pole ? CustomOf(connection.pole->GetDefaultExemplar()) : nullptr;
-        const PoleCustom* look = Appearance(mineCustom, theirCustom);
-        const PoleCustom* buoys = BuoySource(mineCustom, theirCustom);
-        // the wire and buoy textures: the drawing pole's, else the other end's
-        auto pick = [&](std::uint32_t PoleCustom::*field, std::uint32_t vanilla) {
-            if (mineCustom && mineCustom->*field) return mineCustom->*field;
-            return theirCustom && theirCustom->*field ? theirCustom->*field : vanilla;
-        };
-        context->SetTexture(Texture(pick(&PoleCustom::wireTexture, kPowerLineTexture)), 0);
+        const WireLook look = LookOf(GetDefaultExemplar(), connection.pole ? connection.pole->GetDefaultExemplar() : nullptr);
+        context->SetTexture(look.wireTexture, 0);
         std::size_t wire = 0;
         for (const std::vector<cS3DVector3>& curve : connection.curvesA) {
-            const float width = look ? baseWidth * look->Width(wire) : baseWidth;
+            const float width = look.wires ? baseWidth * look.wires->Width(wire) : baseWidth;
             ++wire;
             if (!(width > 0.0f)) continue;
             for (std::size_t i = 0; i + 1 < curve.size(); ++i) {
@@ -1161,8 +1203,8 @@ void cSC4PowerPoleOccupant::DrawPowerlines(SC4DrawContext* context) {
             }
         }
         if (connection.curvesB.empty()) continue;
-        context->SetTexture(Texture(pick(&PoleCustom::buoyTexture, kPowerLineBuoyTexture)), 0);
-        const float width = buoys ? baseWidth * buoys->buoySize : baseWidth;
+        context->SetTexture(look.buoyTexture, 0);
+        const float width = look.buoys ? baseWidth * look.buoys->buoySize : baseWidth;
         for (const std::vector<cS3DVector3>& curve : connection.curvesB) {
             for (std::size_t i = 0; i + 1 < curve.size(); ++i) {
                 const cS3DVector3& p = curve[i];

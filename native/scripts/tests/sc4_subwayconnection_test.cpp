@@ -12,6 +12,7 @@
 
 #include "rz/PortMemoryStreams.h"
 #include "rz/cRZMessage2Standard.h"
+#include "kept_draw.h"
 #include "sc4/BuildingOccupant.h"
 #include "sc4/PathInfo.h"
 #include "sc4/PipeOccupant.h"
@@ -417,6 +418,16 @@ void TestConnectionDrawing() {
         CHECK_NEAR(shaft[0].v, 0.0f);
         CHECK_NEAR(shaft[1].v, 18.0f / 15.0f);
         CHECK(shaft[3].color[0] == 0xff && shaft[3].color[3] == 0xff);
+    }
+    {   // the kept draw: settled, then every change
+        SC4DrawContext context;
+        CHECK(!sc4test::Moves(*connection, context, [&] { connection->CreateGeometry(); }));
+        const float there[3] = {89.0f, 50.0f, 88.0f}, back[3] = {88.0f, 50.0f, 88.0f};
+        CHECK(sc4test::Moves(*connection, context, [&] { connection->SetPosition(there); }));
+        CHECK(sc4test::Moves(*connection, context, [&] { connection->SetPosition(back); }));
+        auto* texture = static_cast<FakeBinding*>(connection->PieceTexture());
+        CHECK(texture && sc4test::Moves(*connection, context, [&] { ++texture->id_; }));
+        if (texture) --texture->id_;
     }
     CHECK_NEAR(connection->TrenchFloorY(), 35.0f);
     CHECK(connection->WallQuadCount() == 4);

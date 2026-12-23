@@ -13,6 +13,7 @@
 #include "render/gd/GDriverBase.h"
 #include "rz/PortMemoryStreams.h"
 #include "rz/cRZMessage2Standard.h"
+#include "kept_draw.h"
 #include "sc4/DrawContext.h"
 #include "sc4/PylonOccupant.h"
 #include "sc4/RenderProperties.h"
@@ -761,6 +762,17 @@ int main() {
         driver.draws.clear();
         CHECK(pylon->Draw(&context, false) == 1);
         CHECK(driver.draws.empty());
+        host.suppressed = false;
+        pylon->SetCallNumber(9);
+        pylon->RebuildModel();
+        // the kept draw: settled, then every change
+        context.SetRenderPass(0);
+        CHECK(!sc4test::Moves(*pylon, context, [&] { pylon->Draw(&context, false); }));
+        CHECK(sc4test::Moves(*pylon, context, [&] { pylon->SetDispatchState(1); }));
+        CHECK(sc4test::Moves(*pylon, context, [&] { pylon->SetDispatchState(0); }));
+        CHECK(sc4test::Moves(*pylon, context, [&] { pylon->SetCallNumber(10); }));
+        CHECK(sc4test::Moves(*pylon, context, [&] { pylon->SetUIState(pylon->GetUIState() == 2 ? 1 : 2); pylon->Draw(&context, false); }));
+        CHECK(sc4test::Moves(*pylon, context, [&] { host.suppressed = true; }));
         host.suppressed = false;
         pylon->SetCallNumber(9);
         pylon->RebuildModel();

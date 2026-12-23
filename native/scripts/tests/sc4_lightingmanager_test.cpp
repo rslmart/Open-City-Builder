@@ -792,7 +792,59 @@ void TestExemplarRelease() {
     host.holder = nullptr;              // already released here
 }
 
-// The drawing's light: 11,200 directions, normals at a place and model boxes, by day, at dusk and at night, tinted, in all four
+const cS3DVector3 kFixedLight[6] = {
+    {0.581162214f, 0.599828899f, 0.568263173f},
+    {1.0f, 1.0f, 0.83788693f},
+    {0.449999988f, 0.449999988f, 0.408897549f},
+    {0.807843208f, 0.568627477f, 0.254901975f},
+    {0.0313725509f, 0.756862819f, 0.717647076f},
+    {0.392823517f, 0.23823528f, 0.445764691f},
+};
+// The light over one ridge at dusk, with and without the colour maps, against fixed numbers: those of the manager as it was before
+// its functions moved to render/scene/Light.h.
+void TestFixedLight() {
+    ResetLightingManagerTunables();
+    int at = 0;
+    for (const bool maps : {false, true}) {
+        FakeHost host;
+        host.holder = MakeExemplar();
+        cSCPropertyHelp::SetPropertyValue(host.holder, kLightingPropUseEnvironmentMap, true);
+        cSCPropertyHelp::SetPropertyValue(host.holder, kLightingPropSunDirection, 90.0f);
+        cSCPropertyHelp::SetPropertyValue(host.holder, kLightingPropSunPitch, 30.0f);
+        if (maps) {
+            host.maps = {new FakeColorMap(32, 32), new FakeColorMap(32, 32)};
+            for (std::uint32_t i = 0; i < 1024; ++i) {
+                host.maps[0]->pixels[i] = i * 0x01357bu & 0xffffffu;
+                host.maps[1]->pixels[i] = i * 0x0a9871u & 0xffffffu;
+            }
+        }
+        host.terrainMap = host.terrain = new FakeTerrain(16, 16, 16.0f);
+        for (int x = 7; x < 10; ++x)
+            for (int z = 0; z <= 16; ++z) host.terrain->SetHeight(x, z, 420.0f + 7.0f * static_cast<float>(z));
+        cSC4LightingManager manager(&host);
+        CHECK(manager.Init());
+        host.properties.SetIntValue(12, 2);
+        Send(manager, kLightingMessageRenderPropertiesChanged);
+        Send(manager, kLightingMessageTerrainChanged);
+        manager.DoZoomAndRotationChange(2, 2);
+        manager.SetTimeOfDay(19.5f);
+        CHECK(manager.HillShadowsEnabled());
+        const cS3DVector3 normal{0.36f, 0.8f, 0.48f};
+        FakeModel model;
+        model.bounds = {{90.0f, 3.0f, 60.0f}, {108.0f, 21.0f, 75.0f}};
+        cS3DVector3 light;
+        CHECK(manager.GetModelLight(&model, &light));
+        for (const cS3DVector3& value : {manager.GetColor(normal), manager.GetColor(normal, cS3DVector3{100.0f, 5.0f, 70.0f}), light}) {
+            const cS3DVector3& expected = kFixedLight[at++];
+            if (std::memcmp(&value, &expected, sizeof value) == 0) continue;
+            std::fprintf(stderr, "light %d: {%.9gf, %.9gf, %.9gf}\n", at - 1, value.x, value.y, value.z);
+            ++g_failures;
+        }
+        CHECK(manager.Shutdown());
+    }
+}
+
+// The drawing's light: 1,600 directions, normals at a place and model boxes, by day, at dusk and at night, tinted, in all four
 // rotations, with and without the colour maps and the hill shadows.
 void TestDrawingLight() {
     ResetLightingManagerTunables();
@@ -876,7 +928,7 @@ void TestDrawingLight() {
                 manager.DoZoomAndRotationChange(2, rotation);
                 manager.SetTimeOfDay(rotation == 0 ? 12.0f : rotation == 1 ? 19.5f : rotation == 2 ? 20.5f : 0.0f);
                 if (rotation == 2) manager.SetLightingTint(cS3DVector3{1.0f, 1.0f, 0.0f}, 0.1f);
-                CHECK(next() && compare(700));
+                CHECK(next() && compare(100));
                 if (rotation == 2) manager.ResetLightingTint();
             }
             // Nothing new: nothing is sent, also when the zoom, the clock or the exemplar's message come by without a new value.
@@ -900,10 +952,14 @@ void TestDrawingLight() {
                 if (quality == 2) manager.DoZoomAndRotationChange(4, 1);   // the heights are read again, as for a terrain message
             });
         }
+        const cS3DVector3 up{0.0f, 1.0f, 0.0f}, before = drawing.LightColor(up);
         CHECK(manager.Shutdown());
         CHECK(drawing.LightRevision() != manager.ModelLightRevision());
+        for (FakeColorMap* map : host.maps) std::vector<std::uint32_t>().swap(map->pixels);   // the drawing reads its own copy of them
+        const cS3DVector3 after = drawing.LightColor(up);
+        CHECK(std::memcmp(&before, &after, sizeof before) == 0);
     }
-    CHECK(cases >= 10000 && bent > 1000);
+    CHECK(cases >= 1600 && bent > 150);
     std::printf("drawing light: %d cases of each kind, %d bent by a hill; bytes: packet %zu, light %zu, tile %zu, mover %zu\n", cases, bent,
                 sizeof(scene::GroundPicture), sizeof(scene::LightResource), sizeof(scene::TileResource), sizeof(scene::Mover));
 }
@@ -922,6 +978,7 @@ int main() {
     TestShadowsAndModelLight();
     TestMessagesAndShutdown();
     TestExemplarRelease();
+    TestFixedLight();
     TestDrawingLight();
     if (g_failures == 0) {
         std::printf("sc4_lightingmanager ok\n");

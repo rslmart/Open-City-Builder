@@ -172,10 +172,6 @@ private:
         const scene::TileOf<Value>* copy = nullptr;
     };
     using SentTile = SentOf<float>;
-    struct SentLight {
-        scene::Handle handle;
-        const scene::LightResource* copy = nullptr;
-    };
     struct Layer {
         cSTEOverlayManager* manager = nullptr;
         OverlayChanges changes;
@@ -310,7 +306,7 @@ private:
         }
         copy->pixels = pixels_;
         for (int i = 0; i < 2; ++i) copy->light.maps[i].pixels = pixels_->of[i].data();
-        Send(light_, copy, bytes);
+        SendTo(light_, copy, bytes);
     }
     void SendTo(scene::Handle& handle, scene::GroundResource* copy, std::size_t bytes) {
         if (handle) drawing.link.Change(handle, copy, bytes);
@@ -427,7 +423,7 @@ private:
     scene::TerrainState state_;   // sent last
     scene::Handle stateHandle_;
     std::map<std::pair<int, int>, scene::Handle> levels_;
-    SentLight light_;
+    scene::Handle light_;
     std::shared_ptr<const scene::LightResource::Pixels> pixels_;   // of the light sent last
     std::uint64_t heightsAt_ = 0, crestsAt_ = 0, lightAt_ = 0, normalsAt_ = 0, serial_ = 0;
     int vertsX_ = 0, vertsZ_ = 0, tilesX_ = 0, tilesZ_ = 0;

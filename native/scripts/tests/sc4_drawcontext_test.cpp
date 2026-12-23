@@ -1,5 +1,6 @@
 // SC4DrawContext: render-state diffing, texture stages, the model-view matrix, mesh submission and the
 // RenderModelInstance / DrawBoundingBox paths, driven through a recording cIGZGDriver.
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -35,11 +36,25 @@ struct Driver final : gd::cGDriverBase {
     struct InterleavedCall { std::int32_t format, stride; const void* data; };
     std::vector<InterleavedCall> interleaved;
     gd::sGDMode reportedMode{};
+    int stride = 0;   // set: a draw's vertices are written into `calls` too, as they are in memory now
+    int VertexFormatStride(gd::eGDVertexFormat) const override { return stride; }
+    void LogVertex(int index) {
+        const auto* bytes = static_cast<const char*>(interleaved.back().data) + index * stride;
+        calls.back() += " " + std::string(bytes, static_cast<std::size_t>(stride));
+    }
 
     void DrawArrays(gd::eGDPrimType primitive, int first, int count) override {
+        if (stride) {
+            calls.push_back("DrawArrays(" + I(primitive) + "," + I(interleaved.back().format) + ")");
+            for (int i = 0; i < count; ++i) LogVertex(first + i);
+        }
         drawArrays.push_back({static_cast<std::int32_t>(primitive), first, count});
     }
     void DrawElements(gd::eGDPrimType primitive, int count, gd::eGDType type, const void* indices) override {
+        if (stride) {
+            calls.push_back("DrawElements(" + I(primitive) + "," + I(interleaved.back().format) + ")");
+            for (int i = 0; i < count; ++i) LogVertex(static_cast<const std::uint16_t*>(indices)[i]);
+        }
         drawElements.push_back({static_cast<std::int32_t>(primitive), count, static_cast<std::int32_t>(type), indices});
     }
     void InterleavedArrays(gd::eGDVertexFormat format, int stride, const void* data) override {
@@ -1037,6 +1052,190 @@ int main() {
         instance.owner = nullptr;
         properties.SetBoolValue(26, false);
         SetMeshBuilderHost(nullptr);
+    }
+
+    // ---- recorded and played (port: render/scene/DrawTape.h) --------------------------------------------
+    {
+        // every kind of call, with memory and a light that are gone when the tape is played
+        const auto run = [](SC4DrawContext& dc, Driver& driver, bool recorded) {
+            sc4::cSC4RenderProperties properties;
+            FakeLighting lighting;
+            FakeViewUtilities view;
+            driver.stride = 4;
+            dc.SetDriver(&driver);
+            dc.SetRenderProperties(&properties);
+            dc.SetLightingManager(&lighting);
+            dc.SetViewUtilities(&view);
+            dc.Init();
+            s3d::cS3DCamera camera, second;
+            camera.SetPosition(cS3DVector3{3.0f, 4.0f, 5.0f});
+            second.SetPosition(cS3DVector3{7.0f, 8.0f, 9.0f});
+            dc.SetCamera(&camera);
+            driver.Reset();
+
+            char vertices[4 * 12 + 1] = "v00 v01 v02 v03 v04 v05 v06 v07 v08 v09 v10 v11 ";
+            char lent[4 * 3 + 1] = "l00 l01 l02 ";
+            std::uint16_t indices[6] = {5, 7, 6, 6, 9, 5};
+            MeshFixture mesh;
+            mesh.vertices.count = 9;
+            mesh.vertices.data = vertices;
+            MeshFixture indexed;
+            indexed.vertices.count = 9;
+            indexed.vertices.data = vertices;
+            indexed.records[1].count = 5;
+            indexed.WithIndices();
+            MaterialFixture material;
+            FakeInstance instance;
+            instance.transform.translation[1] = 2.0f;
+            instance.transform.flags = nS3D::kTransformTranslation;
+            s3d::cS3DMeshAndMaterial meshes;
+            meshes.Meshes().resize(2);
+            meshes.Materials().resize(2);
+            for (unsigned i = 0; i < 2; ++i) {
+                std::memcpy(meshes.Material(i).data(), &material.material, sizeof material.material);
+                std::memcpy(meshes.Mesh(i).data(), i ? &indexed.mesh : &mesh.mesh, sizeof(SC4Mesh));
+            }
+            cSC4PackedRenderState state;
+            state.PackRenderState(true, false, true, true, true, 1, true, 1, 4, 1, 4, 0.4f, 1, -1);
+
+            const auto draw = [&](SC4DrawContext& c) {
+                c.ResetModelViewTransform();
+                c.SetLighting(true);
+                c.EnableColorMaskFlag(false);
+                c.EnableAlphaTestFlag(true);
+                c.EnableDepthTestFlag(true);
+                c.EnableDepthMaskFlag(true);
+                c.EnableTextureStateFlag(true, 1);
+                c.EnableBlendStateFlag(true);
+                c.EnableCullFaceFlag(true);
+                c.SetTexture(7, 0);
+                c.SetDepthFunc(5);
+                c.SetBlendFunc(4, 1);
+                c.SetAlphaFunc(6, 0.3f);
+                c.SetTexEnvMode(1, 0);
+                c.SetTexCoord(4, 1);
+                c.SetTexWrapModes(2, 2, 1);
+                c.SetTexFiltering(0, 0, 0);
+                c.SetTexCombiner(kSC4HighlightTexCombiner, 0);
+                c.SetTexColor(cS3DVector4{0.1f, 0.2f, 0.3f, 0.4f});
+                cS3DMatrix4 matrix;
+                std::memset(&matrix, 0, sizeof matrix);
+                matrix.m[0][0] = matrix.m[1][1] = matrix.m[2][2] = matrix.m[3][3] = 2.0f;
+                c.SetTexTransform4(matrix, 1);
+                c.SetEmulatedSecondStageRenderState();
+                c.ClearTexTransform(1);
+                c.DrawPrims(0, 10, 3, vertices);
+                c.SetVertexBuffer(11, 12, vertices);
+                c.DrawPrims(1, 4, 3);
+                c.SetIndexBuffer(6, indices);
+                c.DrawPrimsIndexed(0, 3, 3);
+                c.DrawPrimsIndexed(0, 6, indices);
+                if (recorded) c.LendVertices(lent, 12);
+                c.DrawPrims(0, 10, 2, lent + 4);
+                c.SetDepthOffset(3);
+                CHECK(c.GetDepthOffset() == 3 && c.GetLighting());
+                c.SetCamera(&second);
+                c.SetDepthOffset(0);
+                c.SetCamera(&camera);
+                c.SetShade(cS3DVector3{0.5f, 0.5f, 0.5f});
+                c.ResetShade();
+                c.SetSelfLitShade(cS3DVector3{0.25f, 0.5f, 0.5f});
+                const cS3DVector3 shade{0.5f, 1.0f, 0.5f};
+                c.SetModelShade(&instance, &shade);
+                c.ResetShade();
+                c.SetTransparency(0.75f);
+                c.ResetTransparency();
+                const float fog[4] = {0.1f, 0.2f, 0.3f, 1.0f};
+                c.SetFog(true, fog, 10.0f, 20.0f);
+                c.SetRenderState(state);
+                c.SetRenderState(material.material, &instance.attributes);
+                c.RenderMesh(mesh.mesh);
+                c.RenderMesh(indexed.mesh);
+                c.SetRenderStateHighlight(material.material, &instance.attributes);
+                c.SetRenderStateHighlight(3);
+                c.SetModelTransform(instance.transform);
+                c.SetModelTransform(matrix);
+                c.SetModelViewTransformChanged();
+                c.RenderModelInstance(&instance, &meshes, &instance.attributes, false);
+                c.RenderModelInstance(&instance, &meshes, &instance.attributes, true);
+                c.SetDefaultRenderState();
+                c.SetDefaultRenderStateUnilaterally();
+                c.SetLighting(false);
+            };
+            if (!recorded) return draw(dc);
+            SC4DrawContext::Tape tape;
+            SC4DrawContext recorder = dc;
+            recorder.RecordOn(&tape);
+            draw(recorder);
+            recorder.RecordOn(nullptr);
+            CHECK(driver.calls.empty() && tape.Bytes() > 0);
+            std::memset(vertices, 'x', sizeof vertices);   // all of it was copied; the lent memory was not
+            std::memset(indices, 0, sizeof indices);
+            std::memset(indexed.indices, 0, sizeof indexed.indices);
+            std::memset(static_cast<void*>(mesh.records), 0, sizeof mesh.records);
+            material.textureIds[0] = 999;
+            lighting.modelLightCalled = false;
+            lighting.global = lighting.model = cS3DVector3{9.0f, 9.0f, 9.0f};
+            instance.transform = cS3DTransform{};
+            tape.Play(dc, {0, tape.End()});
+            dc.AdoptCamera(recorder.Camera());
+            CHECK(!lighting.modelLightCalled && dc.Camera() == &camera);
+        };
+        Driver direct, played;
+        SC4DrawContext a, b;
+        run(a, direct, false);
+        run(b, played, true);
+        CHECK(direct.calls.size() > 100 && direct.calls == played.calls && direct.matrices == played.matrices);
+        CHECK(a.StateWord() == b.StateWord() && a.GetDepthOffset() == b.GetDepthOffset());
+        for (std::size_t i = 0; i < std::min(direct.calls.size(), played.calls.size()); ++i) {
+            if (direct.calls[i] == played.calls[i]) continue;
+            std::printf("call %zu: direct %s, played %s\n", i, direct.calls[i].c_str(), played.calls[i].c_str());
+            break;
+        }
+
+        // a sprite from its record: the calls of s3d::cS3DModelInstanceAnimatedSprite::Draw
+        for (const std::uint32_t flags : {0u, 2u, 6u}) {
+            Driver byHand, submitted;
+            for (Driver* driver : {&byHand, &submitted}) {
+                driver->stride = 24;
+                FakeLighting lighting;
+                SC4DrawContext dc;
+                dc.SetDriver(driver);
+                dc.SetLightingManager(&lighting);
+                dc.Init();
+                s3d::cS3DCamera camera;
+                dc.SetCamera(&camera);
+                dc.SetModelViewTransformChanged();
+                scene::Sprite sprite;
+                for (int i = 0; i < 4; ++i) sprite.vertices[i] = {float(i), 1.0f, 2.0f, 0xffffffffu, 0.25f, 0.5f};
+                sprite.texture = 55;
+                cSC4PackedRenderState state;
+                state.PackRenderState(true, true, true, true, true, 1, false, 3, 4, 5, 4, 0.5f, 1, -1);
+                sprite.stateValue = state.value;
+                sprite.stateMask = state.mask;
+                sprite.attributes.flags = flags;
+                sprite.attributes.shade[1] = sprite.attributes.shade[3] = 0.5f;
+                sprite.light = {scene::TakenLight::From::Color, {}, lighting.model, {}};
+                if (driver == &submitted) {
+                    dc.SubmitSprite(sprite);
+                    continue;
+                }
+                const cS3DVector3 shade{1.0f, 0.5f, 1.0f};
+                dc.ResetModelViewTransform();
+                if (flags & 4u) dc.SetSelfLitShade(shade);
+                else dc.SetModelShade(nullptr, &shade);
+                dc.SetRenderState(state);
+                if (flags & 2u) {
+                    dc.SetTransparency(0.5f);
+                    dc.SetAlphaFunc(4, 0.25f);
+                }
+                dc.SetTexture(55, 0);
+                dc.DrawPrims(2, 10, 4, sprite.vertices);
+                dc.ResetShade();
+                dc.ResetTransparency();
+            }
+            CHECK(byHand.calls.size() > 10 && byHand.calls == submitted.calls);
+        }
     }
 
     // ---- DrawBoundingBox -------------------------------------------------------------------------------

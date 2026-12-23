@@ -52,6 +52,7 @@
 #include <cstdint>
 
 #include "gz/StreamOps.h"
+#include "render/scene/ModelDraw.h"
 #include "s3d/Camera.h"
 #include "s3d/ModelInstance.h"
 #include "s3d/TriangleIterator.h"
@@ -181,6 +182,7 @@ public:
     // The original writes +0x28 / +0x2c directly (cSC43DRender::Init stores 0x45800000 = 4096 there).
     void SetCitySize(float citySizeX, float citySizeZ) { citySizeX_ = citySizeX; citySizeZ_ = citySizeZ; }
     int Zoom() const { return zoom_; }
+    scene::ViewProjection Projection() const { return {{eye_.x, eye_.y, eye_.z}, cosYaw_, sinYaw_, cosPitch_, sinPitch_}; }   // port
     const cS3DVector3& EyePosition() const { return eye_; }   // +0x44
     const cS3DVector3& LookAtPosition() const { return lookAt_; }   // +0x50
     int ViewportWidth() const { return viewportW_; }            // +0x30

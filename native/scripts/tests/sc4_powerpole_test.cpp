@@ -1,6 +1,7 @@
 // cSC4PowerPoleOccupant: the connections between poles (which end draws the wire, its four curves and the buoys over
 // water, the wire occupants it keeps), hiding / removing a connection, the wire cells, the highlight state and the
 // foundation geometry SetPosition builds. The engine is a fake IPowerPoleOccupantHost.
+#include "kept_draw.h"
 #include "sc4/SCPropertyHelp.h"
 #include "sc4/Exemplar.h"
 #include "sc4/DllMods.h"
@@ -204,6 +205,17 @@ int main() {
     b->DrawConnection(a, true);
     CHECK(!b->Connections()[0].drawsWire);
 
+    // ---- the kept draw: settled, then every change ------------------------------------------------------------------
+    {
+        SC4DrawContext context;
+        CHECK(!sc4test::Moves(*a, context, [&] { a->SetDistressed(false); }));   // nothing its draw shows
+        CHECK(sc4test::Moves(*a, context, [&] { a->DrawConnection(b, false); }));
+        CHECK(sc4test::Moves(*a, context, [&] { a->DrawConnection(b, true); }));
+        CHECK(sc4test::Moves(*a, context, [&] { context.SetZoomAndRotation(3, 0); }));
+        CHECK(sc4test::Moves(*a, context, [&] { context.SetZoomAndRotation(3, 1); }));
+        CHECK(sc4test::Moves(*a, context, [&] { a->SetModelState(3, false); }));
+    }
+
     // ---- the highlight state (SetHighlight): colour index in the attributes' second byte, bit 0 on -----------------
     a->SetModelState(3, false);
     CHECK((a->GetDrawAttributes().flags & 0xff01u) == 0x0301u);
@@ -211,7 +223,7 @@ int main() {
     CHECK((a->GetDrawAttributes().flags & 0xff01u) == 0u);
 
     // ---- RemoveConnection: the wire occupants leave the city, the connection goes --------------------------------
-    a->RemoveConnection(b, false);
+    CHECK(sc4test::Moves(*a, SC4DrawContext{}, [&] { a->RemoveConnection(b, false); }));
     CHECK(a->GetNumberOfConnections() == 0);
     CHECK(host.removed.size() == 1 && host.removed[0] == static_cast<cISC4Occupant*>(wire));
     b->RemoveConnection(a, false);

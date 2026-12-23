@@ -74,6 +74,7 @@
 #include "sc4/OccupantManager.h"   // cISC4OccupantManager and kGZIID_cIGZMessageTarget2
 #include "sc4/PackedRenderState.h"
 #include "s3d/ModelInstance.h"
+#include "sc4/KeptDraw.h"
 
 class cIGZBuffer;
 class cSC4PickContext;
@@ -234,7 +235,8 @@ public:
 class cSC4PylonOccupant : public cSC4Occupant,
                           public s3d::cS3DModelInstanceBasic,
                           public cIGZMessageTarget2,
-                          public cISC4PylonOccupant {
+                          public cISC4PylonOccupant,
+                          public IKeptDraw {
 public:
     cSC4PylonOccupant();                              // 0x10022def8
     ~cSC4PylonOccupant() override;                    // 0x10022e0ec (D1), 0x10022e22c (D0), 0x10022e280 (D2)
@@ -285,6 +287,7 @@ public:
     void GetSortValue(std::uint32_t& out) const override;   // 0x10022f55a
     bool Pick(cSC4PickContext* context) override;           // 0x10022fed8
     int Draw(SC4DrawContext* context, bool highlight) override;   // 0x10022f580
+    bool AddDrawState(const SC4DrawContext& context, DrawState& state) override;   // port: what Draw reads
 
     // the build / placement helpers (public: the messages, SetPosition and the texture path drive them)
     void DoAnimationTick(std::uint32_t seconds);      // 0x10022ec28

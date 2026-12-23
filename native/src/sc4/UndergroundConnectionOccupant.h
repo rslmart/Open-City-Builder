@@ -23,6 +23,7 @@
 #include "gz/StreamOps.h"
 #include "gz/cIGZMessage2.h"
 #include "s3d/ModelInstance.h"
+#include "sc4/KeptDraw.h"
 #include "sc4/Occupant.h"
 #include "sc4/OccupantManager.h"
 #include "sc4/UndergroundOccupant.h"
@@ -101,7 +102,7 @@ public:
 };
 void SetUndergroundConnectionHost(IUndergroundConnectionHost* host);
 
-class cSC4UndergroundConnectionOccupant : public cSC4Occupant, public cIGZMessageTarget2, public s3d::cS3DModelInstanceBasic {
+class cSC4UndergroundConnectionOccupant : public cSC4Occupant, public cIGZMessageTarget2, public s3d::cS3DModelInstanceBasic, public IKeptDraw {
 public:
     cSC4UndergroundConnectionOccupant();                       // 0x0023239e
     ~cSC4UndergroundConnectionOccupant() override;             // 0x00230510
@@ -139,6 +140,7 @@ public:
     void CreateHighlight();                                    // 0x00230aa4
     void SetHighlight(int highlight, bool post) override;      // 0x00230b60
     int Draw(SC4DrawContext* context, bool highlight) override;   // 0x00231ba6
+    bool AddDrawState(const SC4DrawContext& context, DrawState& state) override;   // port: what Draw reads
     // 0x0022f258: the connection is its own (one) model instance; one reference.
     void GetModelInstances(int zoom, int rotation, s3d::cIS3DModelInstance** out, int capacity, int& count);
     void GetTransform(cS3DTransform& out) override { out = transform_; }              // 0x0022f58a

@@ -126,13 +126,7 @@ void SC4ViewUtilities::GetCameraViewAnglesForRotation(int rotation, int zoom, fl
 // Projection
 // ---------------------------------------------------------------------------------------------------------------
 void SC4ViewUtilities::ProjectPointToViewCoordinates(float* point) const {   // 0x10017383c
-    const float dx = point[0] - eye_.x;
-    const float dy = point[1] - eye_.y;
-    const float dz = point[2] - eye_.z;
-    point[0] = cosYaw_ * dx - sinYaw_ * dz;
-    const float z1 = dz * cosYaw_ + dx * sinYaw_;
-    point[1] = cosPitch_ * dy - sinPitch_ * z1;
-    point[2] = z1 * cosPitch_ + dy * sinPitch_;
+    scene::ProjectToView(Projection(), point);
 }
 
 void SC4ViewUtilities::ProjectPointFromViewCoordinatesToViewportCoordinates(float* point) const {   // 0x1001738e0

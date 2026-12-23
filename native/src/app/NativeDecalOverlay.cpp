@@ -209,6 +209,7 @@ public:
         const scene::DecalArrays* prepared = g_groundScene && !Debug() ? g_groundScene->Decals(view) : nullptr;
         if (prepared) {
             if (GroundSceneCheck()) CheckPrepared(view, *prepared);
+            context.LendVertices(prepared->vertices.data(), prepared->vertices.size() * sizeof(scene::GroundVertex));
             for (const scene::DecalDraw& decal : prepared->draws) draw(decal, prepared->vertices.data() + decal.first);
         } else {
             LiveDecals source{view};

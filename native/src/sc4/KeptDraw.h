@@ -1,0 +1,100 @@
+// Models with a draw of their own that the drawing keeps (built-in mod "simthread", port; sc4/MoverScene.h): the calls of such a
+// draw are written down once, with everything they use, and played in every picture until something the draw reads has changed.
+#pragma once
+
+#include <cstdint>
+#include <cstring>
+#include <type_traits>
+#include <vector>
+
+#include "render/scene/DrawTape.h"
+#include "s3d/MaterialManager.h"
+#include "s3d/ModelInstance.h"
+#include "sc4/DrawContext.h"
+
+namespace scene {
+struct MoverResource;
+struct Sprite;
+}
+
+// What the scene needs to know of the models (the model maker: app/NativeModelMaker.cpp).
+class IMoverModels {
+public:
+    virtual ~IMoverModels() = default;
+    // The model's records, or null when its draw is more than cS3DModelInstance's own.
+    virtual const s3d::cS3DMeshAndMaterial* PlainRecords(s3d::cIS3DModelInstance* model) = 0;
+    // The records with references of their own, and their end.
+    virtual scene::MoverResource* Take(s3d::cIS3DModelInstance* model, const s3d::cS3DMeshAndMaterial& records) = 0;
+    virtual void Free(scene::MoverResource* resource) = 0;
+    // An animated sprite; then what it draws in the context's view (false: nothing at this zoom), refreshed as its draw does it
+    // when it is in view and left alone otherwise.
+    virtual bool IsSprite(s3d::cIS3DModelInstance* model) = 0;
+    virtual bool ReadSprite(s3d::cIS3DModelInstance* model, SC4DrawContext& context, bool inView, scene::Sprite& out) = 0;
+};
+
+// All the values a draw depends on, as one number: two pictures with the same one get the same calls.
+class DrawState {
+public:
+    explicit DrawState(IMoverModels& models) : models_(models) {}
+    std::uint64_t Value() const { return sum_; }
+
+    void Add(const void* values, std::size_t bytes) { sum_ = scene::Mix(sum_, values, bytes); }
+    template <class T>
+    void Add(const T& value) {   // a type without padding
+        static_assert(std::is_trivially_copyable_v<T> && !std::is_pointer_v<T>);
+        Add(&value, sizeof value);
+    }
+    template <class T>
+    void Add(const std::vector<T>& values) {
+        Add(values.size());
+        Add(values.data(), values.size() * sizeof(T));
+    }
+    void Add(const cS3DTransform& t) {   // its change counter is no part of the value
+        Add(t.flags);
+        Add(t.scale);
+        Add(t.rotation);
+        Add(t.translation);
+    }
+    // A plain model that is drawn along (null: none). False: it has a draw of its own.
+    bool AddModel(s3d::cIS3DModelInstance* model, const SC4DrawContext& context) {
+        Add(model != nullptr);
+        if (!model) return true;
+        const s3d::cS3DMeshAndMaterial* records = models_.PlainRecords(model);
+        if (!records) return false;
+        cS3DTransform transform;
+        model->GetTransform(transform);
+        Add(transform);
+        Add(model->GetDrawAttributes());
+        cS3DBoundingBox box;   // for its light and whether it is too small to be drawn
+        model->GetWorldBounds(box);
+        Add(box);
+        const scene::ModelView view = context.ModelDrawView();
+        Add(view.cullSmall);
+        if (view.cullSmall) {
+            Add(view.unitsPerWorld);
+            Add(view.smallest);
+        }
+        for (int i = 0; i < records->MeshCount(); ++i) {
+            Add(records->Mesh(i));
+            Add(records->Material(i));
+            s3d::cS3DMaterial material;
+            std::memcpy(&material, records->Material(i).data(), sizeof material);
+            Add(s3d::BoundTextures(material, false));
+        }
+        return true;
+    }
+
+private:
+    IMoverModels& models_;
+    std::uint64_t sum_ = 0;
+};
+
+class IKeptDraw {
+public:
+    // Adds everything that Draw(&context, false) takes from the model and the city, whatever its render pass; the view's matrices,
+    // the light and the context's own state are not part of it, they are the picture's. False: it is written down anew in every picture.
+    virtual bool AddDrawState(const SC4DrawContext& context, DrawState& state) = 0;
+
+protected:
+    ~IKeptDraw() = default;
+};

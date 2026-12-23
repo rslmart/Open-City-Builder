@@ -1,11 +1,14 @@
 // The part of a plain model's draw that needs neither the driver nor the city (port): from the view and the model's own values
 // to the matrix the driver loads. SC4DrawContext::RenderModelInstance does it right before it draws; with the built-in mod
-// "simthread" it is done ahead, without the city lock, from copies (render/scene/MoverScene.h).
+// "simthread" it is done ahead, without the city lock, from copies (render/scene/MoverDrawing.h).
 #pragma once
 
+#include <cstdint>
 #include <cstring>
 
 #include "gz/StreamOps.h"
+#include "render/scene/Light.h"
+#include "s3d/MeshAndMaterial.h"
 #include "s3d/S3DMath.h"
 
 namespace scene {
@@ -21,8 +24,54 @@ struct PreparedModel {
     bool drawn = false;           // false: too small on the screen
     cS3DTransform transform;      // model to camera
     float matrix[16] = {};        // the same as the driver takes it
-    bool lit = false;             // light is known (the moving models' scene; else the lighting manager is asked)
-    cS3DVector3 light;
+};
+
+// The light a model takes: the picture's global one, a colour the city worked out (cSC4LightingManager::GetModelLight), or what the
+// drawing's own copy of the light gives for its world box when it is drawn (GroundDrawing::ModelLight).
+struct TakenLight {
+    enum class From : std::uint8_t { Global, Color, Scene } from = From::Global;
+    ModelShadow shadow = ModelShadow::Model;
+    cS3DVector3 color{0.0f, 0.0f, 0.0f};
+    cS3DBoundingBox box{};
+};
+// SC4ViewUtilities' way from the world to the view's coordinates.
+struct ViewProjection {
+    float eye[3] = {0.0f, 0.0f, 0.0f};
+    float cosYaw = 1.0f, sinYaw = 0.0f, cosPitch = 1.0f, sinPitch = 0.0f;
+};
+inline void ProjectToView(const ViewProjection& v, float* point) {   // SC4ViewUtilities::ProjectPointToViewCoordinates
+    const float dx = point[0] - v.eye[0];
+    const float dy = point[1] - v.eye[1];
+    const float dz = point[2] - v.eye[2];
+    point[0] = v.cosYaw * dx - v.sinYaw * dz;
+    const float z1 = dz * v.cosYaw + dx * v.sinYaw;
+    point[1] = v.cosPitch * dy - v.sinPitch * z1;
+    point[2] = z1 * v.cosPitch + dy * v.sinPitch;
+}
+// A texture laid over the screen from a point in the view's coordinates on (the scaffolds of a construction site).
+inline cS3DMatrix4 ProjectedTexture(const float* point, float scale) {
+    cS3DMatrix4 matrix;
+    matrix.m[0][0] = scale;
+    matrix.m[1][1] = -scale;
+    matrix.m[2][2] = scale;
+    matrix.m[3][0] = -point[0] * scale;
+    matrix.m[3][1] = point[1] * scale;
+    matrix.m[3][2] = -point[2] * scale;
+    return matrix;
+}
+// The textures of a material's two layers, read through its bindings.
+struct MaterialTextures {
+    std::uint32_t id[2] = {0, 0};
+};
+
+// s3d::cS3DModelInstanceAnimatedSprite, refreshed for a view.
+struct Sprite {
+    struct Vertex { float x, y, z; std::uint32_t color; float u, v; };
+    Vertex vertices[4];
+    std::uint32_t texture = 0;
+    std::uint32_t stateValue = 0, stateMask = 0;   // cSC4PackedRenderState
+    s3d::SC4DrawAttributes attributes;
+    TakenLight light;
 };
 
 // The change counter is no part of the value.
