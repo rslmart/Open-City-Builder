@@ -182,6 +182,7 @@ void cSTEOverlayManager::Init(cSTETerrainView3D* view, bool dynamic, bool drawWa
     (void)view;
     dynamic_ = dynamic;
     drawWaterPass_ = drawWaterPass;
+    shadowRevision_ = NextRevision();
     inited_ = true;
 
     // +0xb8 = the texture-binding factory (framework service 0x1ac0e11a / 0xfac0e219)
@@ -261,6 +262,7 @@ void cSTEOverlayManager::Shutdown() {   // 0x100727bfe
         textureFactory_ = nullptr;
     }
     overlays_.Clear();
+    shadowRevision_ = NextRevision();
     decals_.Clear();
     // Quirk kept: the original leaves the cRingDecal slots alone here (only the overlay and cDecal arrays are
     // cleared); the ring records are released by the destructor's slot-array teardown.
@@ -642,6 +644,7 @@ void cSTEOverlayManager::UpdateDecal(const cDecal& decal, bool staticOnly) {
         return;
     }
 
+    ShadowChanged(id);
     cOverlay& overlay = overlays_[id];
     overlay.texMatrix = m;
     if (transformed) overlay.flags |= kOverlayFlagTransformed;
@@ -667,7 +670,9 @@ void cSTEOverlayManager::UpdateDecal(const cDecal& decal, bool staticOnly) {
 // Spatial index (SDS = the culling acceleration structure of the original)
 // ===============================================================================================================
 void cSTEOverlayManager::AddOverlay(std::uint32_t slot) {   // 0x100728dda
-    if (slot == 0xffffffffu || dynamic_) return;
+    if (slot == 0xffffffffu) return;
+    ShadowChanged(slot);   // every new overlay comes through here
+    if (dynamic_) return;
     SDSAdd(slot, overlays_[slot].rect);
     RedisplayStaticOverlay(slot);
 }
@@ -787,6 +792,7 @@ void cSTEOverlayManager::RemoveOverlay(std::uint32_t id) {   // 0x100729e80
     }
     cOverlay& overlay = overlays_[id];
     if (overlay.freeLink == -1) {
+        ShadowChanged(id);
         overlay.freeLink = 0;
         if (overlays_.freeListTail_ == 0xffffffffu) overlays_.freeListHead_ = id;
         else overlays_[overlays_.freeListTail_].freeLink = static_cast<std::int32_t>(id);
@@ -805,6 +811,7 @@ void cSTEOverlayManager::SetOverlayEnabled(std::uint32_t id, bool enabled) {   /
         return;
     }
     cOverlay& overlay = overlays_[resolved];
+    if (((overlay.flags & kOverlayFlagEnabled) != 0) != enabled) ShadowChanged(resolved);
     if (enabled) overlay.flags |= kOverlayFlagEnabled;
     else overlay.flags &= ~static_cast<std::uint64_t>(kOverlayFlagEnabled);
     if (!dynamic_) RedisplayStaticOverlay(resolved);
@@ -888,6 +895,7 @@ void cSTEOverlayManager::SetHeightMapParams(std::uint32_t id, float scale, float
     overlay.texMatrix.m[3][1] = offset * inv + 1.0f;
     overlay.texMatrix.m[3][3] = 1.0f;
     overlay.flags |= kOverlayFlagHeightMap;
+    ShadowChanged(resolved);
     if (!dynamic_) RedisplayStaticOverlay(resolved);
 }
 

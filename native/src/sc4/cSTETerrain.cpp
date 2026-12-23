@@ -127,6 +127,7 @@ void cSTETerrain::LayOutGrid(std::uint32_t cellsX, std::uint32_t cellsZ) {
     if (tempWaterLevels_.size() != totalVerts_) tempWaterLevels_.assign(totalVerts_, 0.0f);   // +0x100 (allocated in the original's Init)
     surfaceCover_.assign(vertsZ_, std::vector<std::uint8_t>(vertsX_, 0));   // +0x200
     waterVertexCount_ = 0;                        // +0x108
+    AltitudesChanged();
     initialized_ = true;
 }
 
@@ -235,6 +236,7 @@ void cSTETerrain::SetAltitude(std::int32_t index, float altitude) {
     float& depth = waterDepth_[static_cast<std::size_t>(index)];
     float surface = v.altitude + depth;
     v.altitude = altitude;
+    AltitudesChanged();
     if (0.0f < depth || altitude < tuning_.seaLevel) {
         // flooded vertices keep their water surface; dry ones that dip under the sea fill to it
         float reference = 0.0f < depth ? surface : tuning_.seaLevel;
@@ -551,6 +553,7 @@ bool cSTETerrain::LoadMiscTerrainData(cIGZPersistDBSegment* segment) {
     s.GetFieldFloat32(maxNormalHeight_);
     if (in.Version() < 2 && terrainType_ > 0) terrainType_ = 0;
     totalVerts_ = vertsX_ * vertsZ_;
+    AltitudesChanged();
     // Port guard: the original assumes the saved size equals the one Init took from the city and never
     // re-sizes the per-vertex blocks. Keep every grid-indexed array consistent with the loaded dimensions.
     if (surfaceCover_.size() != vertsZ_ || (!surfaceCover_.empty() && surfaceCover_[0].size() != vertsX_))
@@ -566,6 +569,7 @@ bool cSTETerrain::LoadAltitudes(cIGZPersistDBSegment* segment) {
     if (vertices_.size() != totalVerts_) vertices_.assign(totalVerts_, Vertex{});
     if (waterDepth_.size() != totalVerts_) waterDepth_.assign(totalVerts_, 0.0f);
     for (std::uint32_t i = 0; i < totalVerts_; ++i) in.Stream().GetFieldFloat32(vertices_[i].altitude);
+    AltitudesChanged();
     return true;
 }
 
@@ -1356,6 +1360,7 @@ bool cSTETerrain::Shutdown() {
     ReleaseServices();
     tempWaterLevels_.clear();                                // operator delete[] at +0x100
     vertices_.clear();                                       // operator delete[] at +0x88
+    AltitudesChanged();
     return true;
 }
 
@@ -1704,6 +1709,7 @@ void cSTETerrain::EnsureMinAllowedHeight() {
     if (!(minHeight_ <= Statics().minTerrainHeight) || minHeight_ == Statics().minTerrainHeight) return;
     for (Vertex& vertex : vertices_)
         if (vertex.altitude < Statics().minTerrainHeight) vertex.altitude = Statics().minTerrainHeight;
+    AltitudesChanged();
     minHeight_ = Statics().minTerrainHeight;                            // +0x90
 }
 
@@ -1852,6 +1858,7 @@ void cSTETerrain::DoWaterErosion(const TerrainRect& r, std::int32_t flowSteps) {
                     if ((vertices_[i].flags & kVertexLocked) == 0) {
                         const float eroded = (capacity - sediment) * erodeRate;
                         vertices_[i].altitude = altitude - eroded;
+                        AltitudesChanged();
                         carried = eroded + sediment_[i];
                         sediment_[i] = 0.0f;
                     }
@@ -1873,6 +1880,7 @@ void cSTETerrain::DoWaterErosion(const TerrainRect& r, std::int32_t flowSteps) {
                     if (0.0f < depositBase && (vertices_[i].flags & kVertexLocked) == 0) {
                         const float deposit = depositBase * statics.hydraulicDepositRate;
                         vertices_[i].altitude += deposit;
+                        AltitudesChanged();
                         sediment_[i] = depositBase - deposit;
                     }
                 }
@@ -2456,6 +2464,7 @@ void cSTETerrain::LowerVertex(std::uint32_t index, float amount) {
     if (v.flags & kVertexLocked) return;
     float altitude = v.altitude - amount;
     v.altitude = altitude;
+    AltitudesChanged();
     if (altitude < Statics().minTerrainHeight) {
         v.altitude = Statics().minTerrainHeight;
         altitude = Statics().minTerrainHeight;
@@ -2470,6 +2479,7 @@ void cSTETerrain::RaiseVertex(std::uint32_t index, float amount) {
     if (v.flags & kVertexLocked) return;
     float altitude = amount + v.altitude;
     v.altitude = altitude;
+    AltitudesChanged();
     if (Statics().maxTerrainHeight < altitude) {
         v.altitude = Statics().maxTerrainHeight;
         altitude = Statics().maxTerrainHeight;
@@ -4106,6 +4116,7 @@ bool cSTETerrain::CreateFromGrayScaleImage(ITerrainHeightImage* image) {
         }
         sourceZ += stepZ;
     }
+    AltitudesChanged();
     image->Release();
     createdFromImage_ = true;                                 // +0xa0
     return true;
@@ -4152,6 +4163,7 @@ bool cSTETerrain::Create() {
                 float base = 0.0f;
                 if (host->NewCityBaseAltitude(base)) height = base * Statics().imageImportScaleFactor;   // i386 0x004e9690
                 for (Vertex& vertex : vertices_) vertex.altitude = height;
+                AltitudesChanged();
                 minHeight_ = height;                          // +0x90 / +0x94
                 maxHeight_ = height;
                 ResetWaterToSeaLevel(gridRect_);
@@ -4668,6 +4680,7 @@ bool cSTETerrain::LoadCombined(const std::vector<cIGZPersistDBSegment*>& parts) 
     }
     if (vertices_.size() != totalVerts_) vertices_.assign(totalVerts_, Vertex{});
     for (std::uint32_t i = 0; i < totalVerts_; ++i) vertices_[i].altitude = altitudes[i];
+    AltitudesChanged();
     terrainType_ = type;
     return true;
 }

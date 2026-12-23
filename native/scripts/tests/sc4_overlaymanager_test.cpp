@@ -724,6 +724,17 @@ static void TestRingAndShadowDecals(FakeHost& host) {
     const cOverlay& mirrored = manager.Overlays()[mirrorSlot];
     CHECK(Near(mirrored.texMatrix.m[2][1], -0.125f));               // v scale 1/16/0.5 negated
     CHECK(Near(mirrored.texMatrix.m[3][1], 8.5f));                  // 1 - (-7.5)
+    // Port: the shadow revision moves with every shadow and not with a decal, which moves in every picture.
+    {
+        const auto moves = [&](auto&& change) { const std::uint64_t before = manager.ShadowRevision(); change(); return manager.ShadowRevision() != before; };
+        std::uint32_t decal = 0, shadow = 0;
+        CHECK(!moves([&] { decal = manager.AddDecal(0x11u, cS3DVector2{64.0f, 64.0f}, 16.0f, 0.0f); }));
+        CHECK(!moves([&] { manager.MoveDecal(decal, cS3DVector2{70.0f, 64.0f}); manager.SetOverlayEnabled(decal, false); manager.RemoveOverlay(decal); }));
+        CHECK(moves([&] { shadow = manager.AddShadowDecal(0x55u, cS3DVector2{64.0f, 64.0f}, 16.0f, 0.0f, false); }));
+        CHECK(moves([&] { manager.MoveDecal(shadow, cS3DVector2{70.0f, 64.0f}); }));
+        CHECK(!moves([&] { manager.SetOverlayEnabled(shadow, true); }));   // it was on
+        CHECK(moves([&] { manager.RemoveOverlay(shadow); }));
+    }
     manager.RemoveOverlay(shadowId);
     manager.RemoveOverlay(mirrorId);
 

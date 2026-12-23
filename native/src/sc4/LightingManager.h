@@ -81,6 +81,7 @@
 #include "gz/StreamOps.h"
 #include "gz/cIGZMessage2.h"
 #include "s3d/S3DMath.h"
+#include "sc4/Revision.h"
 
 class cIGZMessageServer2;
 class cIGZUnknown;
@@ -391,6 +392,9 @@ public:
     float ScatterStrength() const { return scatterStrength_; }             // +0x1b0
     const cS3DVector3& ScatterColour() const { return scatterColor_; }     // +0x1b4
     float NightFade() const { return nightFade_; }                         // +0xf8
+    // Port: moves whenever GetShadowStrengthFromLocation may answer differently: the heights and crests and the way they are
+    // indexed, the exemplar's values. The night fade is not in it (NightShadowFade).
+    std::uint64_t ShadowRevision() const { return shadowRevision_; }
     float NightShadowFade() const { return nightShadowFade_; }             // +0xfc
     const cS3DVector3& SunDirection() const { return sunDirectionRaw_; }   // +0x124
     const cS3DVector3& DirectionalLight(int index) const { return directionalLight_[index]; }   // +0x130..
@@ -468,6 +472,7 @@ private:
     std::int32_t strideZ_ = 0;                        // +0x230
     std::int32_t heightBase_ = 0;                     // +0x234
     bool hillShadows_ = false;                        // +0x238
+    std::uint64_t shadowRevision_ = NextRevision();   // PORT-ONLY
     ILightingHost* host_ = nullptr;                   // PORT-ONLY (the original read the SL::sp* globals)
 };
 

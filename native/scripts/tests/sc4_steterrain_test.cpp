@@ -1527,7 +1527,14 @@ int main() {
             city.Vertices()[i].altitude = static_cast<float>(i % 4);
         city.FindMinAndMaxHeights();
         CHECK(city.MinHeight() == 0.0f);
+        std::uint64_t revision = city.AltitudeRevision();
+        const auto moved = [&] { const std::uint64_t before = revision; revision = city.AltitudeRevision(); return revision != before; };
         city.EnsureMinAllowedHeight();
+        CHECK(moved());
+        city.LowerVertex(0, 0.5f);
+        CHECK(moved());
+        city.RaiseVertex(0, 0.5f);
+        CHECK(moved());
         CHECK(city.MinHeight() == 5.0f);
         for (const cSTETerrain::Vertex& vertex : city.Vertices()) CHECK(vertex.altitude >= 5.0f);
 
@@ -1910,7 +1917,9 @@ int main() {
                 flow.Vertices()[static_cast<std::size_t>(flow.GetVertIndex(static_cast<std::int32_t>(x),
                                                                            static_cast<std::int32_t>(z)))]
                     .altitude = slopeAt(x);
+        const std::uint64_t beforeErosion = flow.AltitudeRevision();
         flow.DoWaterErosion(TerrainRect{0, 0, 4, 4}, 1);
+        CHECK(flow.AltitudeRevision() != beforeErosion);
         // (0,0) is the first vertex: rain gives it 0.4 m of water, it is a border vertex so all of it runs
         // off with no slope, and (2 * 5 * 0.4) * 0.02 m erodes
         CHECK(Near(flow.Vertices()[static_cast<std::size_t>(flow.GetVertIndex(0, 0))].altitude, 39.96f, 1e-3f));
@@ -2944,7 +2953,9 @@ int main() {
             host.newCityImage = nullptr;
             host.newCityObliteratedSegment = nullptr;
             host.waterResets.clear();
+            const std::uint64_t beforeFlat = created.AltitudeRevision();
             CHECK(created.Create());
+            CHECK(created.AltitudeRevision() != beforeFlat);
             CHECK(created.CreateDone());
             // the surface water is reset over the whole grid once the flat heights are in
             CHECK(host.waterResets.size() == 1 && host.waterResets[0].left == 0 && host.waterResets[0].top == 0 &&
@@ -2974,7 +2985,9 @@ int main() {
                 FakeHeightImage directImage;
                 directImage.width = directImage.height = 5;
                 directImage.pixels = image.pixels;
+                const std::uint64_t beforeImage = direct.AltitudeRevision();
                 CHECK(direct.CreateFromGrayScaleImage(&directImage));
+                CHECK(direct.AltitudeRevision() != beforeImage);
                 CHECK(direct.WasCreatedFromImage());
                 CHECK(directImage.releases == 1);
                 CHECK(Near(direct.Vertices()[static_cast<std::size_t>(direct.GetVertIndex(0, 0))].altitude, 0.0f));

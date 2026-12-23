@@ -116,6 +116,9 @@ int main(int argc, char** argv) {
         CHECK(loaded.Load(seg) && loaded.LastLoadSucceeded());
         CHECK(loaded.VertexCountX() == 5 && loaded.VertexCountZ() == 5);
         loaded.Init(4, 4, tuning);   // lay out derived data over the loaded grid
+        const std::uint64_t beforeLoad = loaded.AltitudeRevision();
+        CHECK(loaded.LoadAltitudes(seg));
+        CHECK(loaded.AltitudeRevision() != beforeLoad);
         CHECK(loaded.Load(seg));
         CHECK(loaded.GetAltitudeAtVertex(3, 2) == t.GetAltitudeAtVertex(3, 2));
         CHECK(loaded.GetTerrainCellFlags(0, 3) == 0xf && loaded.IsTriangulationFlipped(2, 2));

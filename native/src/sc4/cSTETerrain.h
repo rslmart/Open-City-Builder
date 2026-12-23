@@ -58,6 +58,7 @@
 #include "platform/LiveCount.h"
 #include "gz/cIGZSerializable.h"
 #include "rz/cRZString.h"
+#include "sc4/Revision.h"
 
 class cIGZMessageServer2;
 class cIGZMessage2;
@@ -982,6 +983,9 @@ public:
 
     // ---- water / sea ------------------------------------------------------------------------
     float GetSeaLevel() const { return tuning_.seaLevel; }
+    // Port: moves with every write of a vertex's altitude, single or in bulk; whoever writes one calls AltitudesChanged.
+    std::uint64_t AltitudeRevision() const { return altitudeRevision_; }
+    void AltitudesChanged() { altitudeRevision_ = NextRevision(); }
     bool SetSeaLevel(float level);                                    // range checked, resets the water
     void ChangeSeaLevel(bool raise) { SetSeaLevel(tuning_.seaLevel + (raise ? tuning_.seaRaiseLowerAmount : -tuning_.seaRaiseLowerAmount)); }
     float GetWaterDepthAtVertex(std::int32_t index) const;
@@ -1075,6 +1079,7 @@ private:
     TerrainRect gridRect_;                        // +0x58: the whole grid as a vertex rect
     TerrainRect emptyRect_ = kEmptyTerrainRect;   // +0xcc (kEmptyRect)
     std::vector<Vertex> vertices_;                // +0x88
+    std::uint64_t altitudeRevision_ = NextRevision();   // PORT-ONLY
     std::vector<float> waterDepth_;               // cSTESurfaceWater vertex +0x0 (elided class)
     std::vector<float> sediment_;                 // cSTESurfaceWater vertex +0x1c
     std::vector<float> tempWaterLevels_;          // +0x100 (SaveWaterLevelsInTempArray)

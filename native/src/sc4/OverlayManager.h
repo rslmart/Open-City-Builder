@@ -64,6 +64,7 @@
 #include "rz/cRZString.h"
 #include "sc4/DrawContext.h"
 #include "sc4/PackedRenderState.h"
+#include "sc4/Revision.h"
 #include "sc4/SlotArray.h"
 
 namespace sc4 {
@@ -367,12 +368,18 @@ public:
     cSC4SlotArray<cRingDecal>& RingDecals() { return ringDecals_; }
     std::vector<std::forward_list<std::uint32_t>>& SpatialIndex() { return spatialIndex_; }
     IOverlayHost* Host() const { return host_; }
+    // Port: moves whenever what a shadow draws may have changed (its rectangle, matrices, texture, enabled bit or its slot).
+    // Decals without the shadow flag, which move in every picture, leave it alone.
+    std::uint64_t ShadowRevision() const { return shadowRevision_; }
 
     // The overlay a decal id / ring index resolves to (the original inlines this at every setter / getter). An
     // unresolvable id gives 0xffffffff; the original indexes the slot array unchecked, which the port does not.
     std::uint32_t ResolveOverlay(std::uint32_t id) const;
 
 private:
+    void ShadowChanged(std::uint32_t slot) { if (overlays_[slot].flags & kOverlayFlagShadow) shadowRevision_ = NextRevision(); }
+
+    std::uint64_t shadowRevision_ = NextRevision();
     IOverlayHost* host_ = nullptr;
     std::uint32_t refCount_ = 1;
 

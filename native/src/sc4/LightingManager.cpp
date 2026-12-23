@@ -404,6 +404,7 @@ bool cSC4LightingManager::Shutdown() {
 void cSC4LightingManager::ReadProperties() {
     // 0x100775b44: each property is read only when the exemplar carries it, so the file-static defaults survive a
     // partial exemplar. The globals are shared by every instance, as in the original.
+    shadowRevision_ = NextRevision();
     LightingTunables& tunables = LightingManagerTunables();
     if (properties_) {
         cSCPropertyHelp::GetPropertyValue(properties_, kLightingPropTextureFloor, tunables.textureFloor);
@@ -619,6 +620,7 @@ bool cSC4LightingManager::DoMessage(cIGZMessage2* message) {
 void cSC4LightingManager::FillHeights(const SC4RectT<int>& rect, std::ptrdiff_t offset) {
     if (!terrain_) return;
     if (heights_.empty()) return;
+    shadowRevision_ = NextRevision();
     float* destination = heights_.data();
     if (offset >= 0 && static_cast<std::size_t>(offset) < heights_.size()) destination += offset;
     terrain_->GetAltitudes(ToRectInt(rect), destination, strideZ_, strideX_);
@@ -629,6 +631,7 @@ void cSC4LightingManager::FillHeights(const SC4RectT<int>& rect, std::ptrdiff_t 
 void cSC4LightingManager::DoZoomAndRotationChange(int zoom, int rotation) {
     // 0x100776e40: the three light directions are rotated into the view frame, the 2x2 rotation is rebuilt, the
     // hill-frame centre / axis are derived and the six directional light colours are sampled.
+    shadowRevision_ = NextRevision();   // the strides, also without hill shadows
     rotatedSun_ = sunDirectionRaw_;
     diffuseDirection_ = cS3DVector3{0.666666687f, 0.333333343f, -0.666666687f};
     sideDirection_ = cS3DVector3{-0.577350259f, 0.577350259f, 0.577350259f};
@@ -701,6 +704,7 @@ void cSC4LightingManager::FindHillShadows() {
     // 0x1007772f4: walk every terrain row in the hill order, keep a running crest per column and mark the columns
     // whose crest changed. The crest buffer is the original's function-local static vector; +0x1f0 keeps the
     // running maximum before the slope offset.
+    shadowRevision_ = NextRevision();
     const LightingTunables& tunables = LightingManagerTunables();
     const float sunX = sunDirectionRaw_.x;
     if (!(0.0f <= sunX)) return;

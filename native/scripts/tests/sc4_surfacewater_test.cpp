@@ -266,6 +266,19 @@ int main() {
         CHECK(w2->Info()[source].velocity.x > 0.0f);                       // the flow points downhill (+x)
         CHECK(w2->Info()[source].depth >= 1.0f);                           // back on buffer 0: the visible depth is the (rounded up) average
         CHECK(slope.WaterDepth().size() == 25 && slope.WaterDepth()[static_cast<std::size_t>(source)] == w2->Info()[source].depth);
+        // on flat ground the water runs evenly to all sides, so it has no speed and drops its sediment: the altitude revision moves
+        for (auto& vertex : slope.Vertices()) vertex.altitude = 100.0f;
+        auto* w3 = new cSTESurfaceWater(&h2);
+        w3->AddRef();
+        w3->Init();
+        const int middle = slope.GetVertIndex(2, 2);
+        w3->Info()[middle].flow[0] = 5.0f;
+        w3->Info()[middle].sediment = 0.5f;
+        w3->UpdateFloodWaters();
+        const std::uint64_t before = slope.AltitudeRevision();
+        w3->UpdateFloodWaters();
+        CHECK(slope.GetAltitude(middle) > 100.0f && slope.AltitudeRevision() != before);
+        w3->Release();
         w2->Release();
     }
 
