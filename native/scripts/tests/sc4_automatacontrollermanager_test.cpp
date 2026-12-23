@@ -1,5 +1,8 @@
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
+#include <list>
 #include <map>
 #include <string>
 #include <vector>
@@ -246,6 +249,54 @@ int main() {
         CHECK(r.x0 == 0 && r.z0 == 0 && r.x1 == 0);
     }
     c1->Release();   // refcount 1 -> final release
+    for (const bool addTwice : {false, true}) {   // RemoveController against the plain search of every tract, after a random mix
+        cSC4ControllerGrid mixed;
+        mixed.Init();
+        std::uint32_t seed = 12345;
+        const auto below = [&seed](std::uint32_t n) { seed = seed * 1103515245u + 12345u; return (seed >> 16) % n; };
+        const auto place = [&](Occ* o) {
+            const float x = static_cast<float>(below(1024)), z = static_cast<float>(below(1024)), half = static_cast<float>(4 + below(150));
+            o->pos[0] = x; o->pos[2] = z;
+            o->lo[0] = std::max(0.0f, x - half); o->lo[2] = std::max(0.0f, z - half);
+            o->hi[0] = x + half; o->hi[2] = z + half;
+        };
+        std::vector<Occ*> occupants;
+        std::vector<Ctl*> controllers;
+        std::vector<bool> in(24, false);
+        for (int i = 0; i < 24; ++i) {
+            occupants.push_back(NewOcc(100, 100));
+            controllers.push_back(new Ctl());
+            controllers.back()->AddRef();
+            controllers.back()->SetOccupant(occupants.back());
+            controllers.back()->SetTemplate(templateA);
+        }
+        int wrong = 0, removals = 0;
+        for (int step = 0; step < 4000; ++step) {
+            const std::uint32_t i = below(24), what = below(4);
+            if (what == 0 && in[i]) {
+                std::vector<std::list<cSC4AutomataController*>> expected;
+                for (int z = 0; z < 8; ++z)
+                    for (int x = 0; x < 8; ++x) {
+                        expected.push_back(mixed.Tract(x, z));
+                        expected.back().remove(controllers[i]);
+                    }
+                mixed.RemoveController(controllers[i]);
+                for (int z = 0; z < 8; ++z)
+                    for (int x = 0; x < 8; ++x) wrong += mixed.Tract(x, z) != expected[static_cast<std::size_t>(z * 8 + x)];
+                in[i] = false;
+                ++removals;
+                continue;
+            }
+            place(occupants[i]);
+            if (!in[i] || (addTwice && what == 1)) mixed.AddController(controllers[i]);
+            else mixed.MoveController(controllers[i]);
+            in[i] = true;
+            if (addTwice && what == 2) std::memset(controllers[i]->TractRect(), 0, 4);   // as cSC4AutomataController::Init leaves it
+        }
+        CHECK(wrong == 0 && removals > 400);
+        for (Ctl* c : controllers) c->Release();
+        for (Occ* o : occupants) o->Release();
+    }
 
     // ---- queue info
     {
