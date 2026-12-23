@@ -41,8 +41,8 @@ bool TerrainViewCullingInfo(int& rowBegin, int& rowEnd, const std::int32_t*& col
 // The same tables as the next picture will have them: a camera move is worked into them only when the terrain is drawn.
 scene::ViewRows NextTerrainViewRows(sc4::cSC43DRender& render, SC4DrawContext* context);
 // Built-in mod "simthread": the city's half of the terrain view for the next picture (cSTETerrainView3D::CityState), with the city lock;
-// false: there is no view of the ground scene's terrain.
-bool TerrainViewCityState(sc4::cSC43DRender& render, scene::TerrainState& state);
+// a plain one: there is no view of the ground scene's terrain.
+scene::TerrainState TerrainViewCityState(sc4::cSC43DRender& render);
 // ... the drawing's half: what came into its copy goes into the view's arrays. No lock.
 void PrepareTerrainView();
 // A texture of the terrain view, told to the drawing's table (app/NativeSceneTextures.h).

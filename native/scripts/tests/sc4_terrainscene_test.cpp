@@ -235,7 +235,7 @@ int main() {
             if (random(20) == 0) host.late = random(3);
             const platform::NestScope frame;   // the free part opens in Frame() only
             const scene::TerrainState state = view.CityState(zoom, rotation);
-            ground->Extract({}, {}, nullptr, &state);
+            ground->Extract({}, {}, nullptr, state);
             {
                 platform::CityFreePart part(true);
                 free += part.Open();

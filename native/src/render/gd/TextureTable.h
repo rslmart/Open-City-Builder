@@ -74,7 +74,7 @@ private:
 
 // The table reached from two threads (built-in mod "simthread", platform/CityLock.h). The simulation thread's tick takes a
 // handle at once but queues its create, load and delete, each load with its own copy of the pixels; the main thread runs the
-// queue each time it takes the city lock back, so the backend sees the operations in the order the lock changed hands. The
+// queue each time it takes the city lock, before and after, so the backend sees the operations in the order the lock changed hands. The
 // main thread's own calls run at once. A queued delete keeps its handle allocated until it runs, so the handle is not handed
 // out again while work for it is still queued or under way. One mutex guards the handles and the queue (not taken while no
 // simulation thread exists); it is held for bookkeeping only, never while the backend works or pixels are copied or converted, so
@@ -111,13 +111,14 @@ private:
         std::vector<std::uint8_t> pixels;
     };
     std::uint32_t RunQueued();
+    void Delete(std::uint32_t id, cTextureTable::Lock& lock);
     cTextureTable::Lock Lock() const;   // the mutex, or nothing without a simulation thread
     cTextureTable& table_;
     mutable std::mutex mutex_;
     std::vector<Command> queue_;
     std::vector<Command> running_;   // the run under way (main thread only); empty between runs, keeps its storage
     std::uint64_t freed_ = 0;                // main thread only
-    std::vector<std::uint32_t> freeLater_;   // queued deletes that ran outside the main thread's turn: made in its next one
+    std::vector<std::uint32_t> freeLater_;   // deletes that came up outside the main thread's turn: made in its next one
 };
 
 // Decodes `pixels` (a source format of nSGLDX7::eSupportedSourceFormat) into BGRA8 at the precision of `internalFormat`

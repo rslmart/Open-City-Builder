@@ -2,6 +2,7 @@
 // the pixel conversions of LoadTextureLevel; and the upload queue the simulation thread uses (built-in mod "simthread"): the
 // backend sees the operations in the order the city lock changed hands, and no thread waits while the backend works.
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
@@ -10,6 +11,7 @@
 #include <future>
 #include <map>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -63,9 +65,11 @@ struct UploadTick final : platform::CityWorkerHooks {
     cTextureQueue* queue = nullptr;
     std::uint32_t x = 0, y = 0, other = 0;
     bool done = false, yStillValid = false, xNotYetThere = false;
-    bool CanTick() override { return !done; }
+    std::atomic<int> steps{0}, ticks{0};   // ticks that only take the city, wanted; all that ran
+    bool CanTick() override { return !done || steps > 0; }
     double MsUntilTick() override { return 0.0; }
     std::uint32_t Tick(std::uint32_t) override {
+        if (done) { --steps; ++ticks; return 0; }
         const std::uint8_t a[4] = {0xaa, 0xaa, 0xaa, 0xaa};
         x = queue->NewTexture();
         queue->CreateTexture(x, 0, kFmtARGB8888, 1, 1, 1, true);
@@ -75,6 +79,7 @@ struct UploadTick final : platform::CityWorkerHooks {
         yStillValid = queue->IsValid(y) && other != y;
         xNotYetThere = queue->IsValid(x) && !table->HasTexture(x);
         done = true;
+        ++ticks;
         return 1;
     }
 };
@@ -151,6 +156,44 @@ void TestCallsDuringRun(Recorder& rec, cTextureQueue& queue) {
     CHECK((rec.events == std::vector<std::string>{"create " + ts, "load 0 5", "load " + ts + " 2", "load " + ts + " 3", "load 0 4"}));
 }
 
+// The city stays free while the driver works: the frame that goes for its turn runs the uploads first, and a tick takes the city, whole,
+// in the middle of one. The delete waits for the turn.
+void TestCityFreeDuringUpload(Recorder& rec, cTextureQueue& queue, UploadTick& tick) {
+    tick.y = queue.NewTexture();
+    CHECK(queue.CreateTexture(tick.y, 0, kFmtARGB8888, 1, 1, 1, false));
+    platform::SetCityReacquireHook(&RunQueue, &RunQueue);
+    rec.events.clear();
+    const auto waitTicks = [&](int n) {
+        const double end = platform::PerfNowMs() + 5000;
+        while (tick.ticks < n && platform::PerfNowMs() < end) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return tick.ticks >= n;
+    };
+    int stepped = 0;
+    {
+        const platform::CityLoop loop;
+        const platform::NestScope nest;
+        CHECK(platform::CityBeginFrame(true, false));   // it has the city still
+        const int before = tick.ticks;
+        tick.done = false;
+        platform::CityEndFrame();
+        CHECK(waitTicks(before + 1) && rec.events.empty());
+        rec.working = [&] {
+            if (rec.events.size() > 2) return;   // the create, the load
+            const int now = tick.ticks;
+            tick.steps = 1;
+            platform::citylock::Wake(platform::CityLockData());
+            stepped += waitTicks(now + 1);
+        };
+        while (!platform::CityBeginFrame(true, true)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        rec.working = nullptr;
+        CHECK(stepped == 2);
+        const std::string x = std::to_string(tick.x);
+        CHECK((rec.events == std::vector<std::string>{"create " + x, "load " + x + " 170", "destroy " + std::to_string(tick.y)}));
+        platform::CityEndFrame();
+    }
+    platform::SetCityReacquireHook(nullptr);
+}
+
 // The order test: the worker's queued create X / load X with A / delete Y reach the backend when the main thread takes the lock
 // back, before the main thread's own load of X with B; and Y is handed out again only after its delete reached the backend.
 void TestUploadOrder() {
@@ -201,19 +244,26 @@ void TestUploadOrder() {
     // a paint without a turn makes its textures at once; what the simulation deleted meanwhile (the kept picture may show it) goes in the next turn
     CHECK(queue.CreateTexture(tick.y, 0, kFmtARGB8888, 1, 1, 1, false));
     const std::string gone = "destroy " + std::to_string(tick.y);
+    std::uint32_t own = 0;
     rec.events.clear();
     tick.done = false;
     {
         platform::CityReleaseWindow window;
         window.WaitForDay(5000);
         const platform::PaintScope paint(true);
-        const std::uint32_t own = queue.NewTexture();
+        own = queue.NewTexture();
         CHECK(tick.done && queue.CreateTexture(own, 0, kFmtARGB8888, 1, 1, 1, false) && rec.events.back() == "create " + std::to_string(own));
         CHECK(std::find(rec.events.begin(), rec.events.end(), gone) == rec.events.end() && queue.IsValid(tick.y));
+        // a window deletes a texture that the kept picture may name too: it stays, and the next one made gets another name
+        queue.FreeTexture(own, false);
+        const std::uint32_t next = queue.NewTexture();
+        CHECK(rec.surfaces.count(own) == 1 && next != own && next != tick.y);
     }
-    queue.Run();
-    CHECK(rec.events.back() == gone && !queue.IsValid(tick.y));
+    queue.Run();   // the turn: a new picture comes
+    CHECK(std::count(rec.events.begin(), rec.events.end(), gone) == 1 && !queue.IsValid(tick.y));
+    CHECK(rec.surfaces.count(own) == 0 && queue.NewTexture() == own);
     TestCallsDuringRun(rec, queue);
+    TestCityFreeDuringUpload(rec, queue, tick);
     platform::CityShutdownRelease();
     g_queue = nullptr;
 }

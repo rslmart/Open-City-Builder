@@ -118,12 +118,13 @@ int main() {
     Answers n = Compare(terrain, view, ground);
     CHECK(n.dry > 1000 && n.wet > 1000 && n.wetter > 100 && n.marched > 1000 && n.edge > 50 && n.flipped == 0);
 
-    // Hills, diagonals and water change: the next picture has them (the water: within one round of the tile rows).
+    // Hills, diagonals and water change: the next picture has them.
     for (std::uint32_t z = 0; z < 70; ++z)
         for (std::uint32_t x = z % 2; x < 70; x += 2) (z < 35 ? terrain.FlipInternalTriangulation(x, z, true) : terrain.FlipExternalTriangulation(x, z, true));
     terrain.SetAltitudeAtVertex(33, 40, 180.0f);
     for (float& depth : terrain.WaterDepth()) depth += 6.0f;
-    for (int i = 0; i < 3; ++i) Picture(ground);
+    terrain.Note(scene::kPartWater, {0, 0, 70, 70});
+    Picture(ground);
     n = Compare(terrain, view, ground);
     CHECK(n.flipped > 1000 && n.wetter > 100);
 
@@ -131,11 +132,9 @@ int main() {
     Extraction step(ground);
     platform::CityStartWorker(platform::SimThreadMode::Normal, &step);
     terrain.SetAltitudeAtVertex(20, 20, 150.0f);
-    for (int i = 0; i < 3; ++i) {   // (the water, as above)
-        step.Run();
-        CHECK(ground.HasSurface());
-        ground.drawing.Prepare();
-    }
+    step.Run();
+    CHECK(ground.HasSurface());
+    ground.drawing.Prepare();
     Compare(terrain, view, ground);
     step.Run();
     ground.Outdated();   // the city goes before it is read

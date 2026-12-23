@@ -127,7 +127,8 @@ struct CityLockState {
     std::thread thread;
     std::thread::id mainId, workerId;
     CityWorkerHooks* hooks = nullptr;
-    void (*reacquireHook)() = nullptr;         // run each time the main thread gets the lock back (the texture upload queue)
+    void (*reacquireHook)() = nullptr;         // run each time the main thread gets the lock back (what is left of the upload queue)
+    void (*beforeHook)() = nullptr;            // run each time before it goes for the lock, the city still free (the upload queue)
     // perflog: the main thread's wait, release time and the start of its current hold; the worker's last wait and acquisition
     double mainWaitMs = 0, mainReleasedMs = 0, mainHoldSince = 0, workerWaitMs = 0, workerAcquiredAt = 0;
     // ... and all its holds since the last frame line: the finished parts' sum and count, the start of the part that runs now
@@ -157,7 +158,10 @@ inline bool OwnsCityLock() {
     if (!s.worker.load(std::memory_order_acquire)) return OnMainThread();
     return s.owner.load(std::memory_order_relaxed) == std::this_thread::get_id();
 }
-inline void SetCityReacquireHook(void (*hook)()) { CityLockData().reacquireHook = hook; }
+inline void SetCityReacquireHook(void (*hook)(), void (*before)() = nullptr) {
+    CityLockData().reacquireHook = hook;
+    CityLockData().beforeHook = before;
+}
 
 // This thread prepares a picture from copies (CityFreePart): it must not reach the city, whoever holds the lock.
 inline thread_local bool tPreparingPicture = false;
@@ -230,6 +234,7 @@ inline void MainHasIt(CityLockState& s) {
     if (s.reacquireHook) s.reacquireHook();
 }
 inline void AcquireMain(CityLockState& s) {
+    if (s.beforeHook) s.beforeHook();
     const double asked = PerfNowMs();
     if (s.turns) ++s.waits;
     s.wanted.store(true, std::memory_order_relaxed);
@@ -238,6 +243,7 @@ inline void AcquireMain(CityLockState& s) {
     MainHasIt(s);
 }
 inline bool TryMain(CityLockState& s) {
+    if (s.beforeHook) s.beforeHook();
     if (!s.city.try_lock()) return false;
     s.owner.store(std::this_thread::get_id(), std::memory_order_relaxed);
     ++s.acquisitions;

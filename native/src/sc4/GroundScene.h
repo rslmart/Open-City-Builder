@@ -6,8 +6,7 @@
 // manager has a revision. Only what differs from the copy sent last is sent, so the whole-map redisplay at a light change costs
 // nothing unless the hills' shade moved with it.
 //
-// The terrain view's part (scene::TerrainState, the vertices' colours, layers, flags and water, the levelled cells) goes with it when
-// the caller has the state. Its redraws still hold the city lock: CatchUp sends what the city wrote after the packet.
+// The terrain view's part (scene::TerrainState, the vertices' colours, layers, flags and water, the levelled cells) goes with it. Its redraws still hold the city lock: CatchUp sends what the city wrote after the packet.
 #pragma once
 
 #include <cstdint>
@@ -53,7 +52,7 @@ public:
 
     // The next picture's packet, with the changes that belong before it. The views' row tables are copied.
     void Extract(const scene::ShadowView& shadowView, const scene::DecalView& decalView, const cSC4LightingManager* lighting,
-                 const scene::TerrainState* terrain = nullptr) {
+                 const scene::TerrainState& terrain = {}) {
         platform::AssertCityOwner("cGroundScene::Extract");
         FreeReturned();
         const int vertsX = static_cast<int>(terrain_.CellCountX()) + 1, vertsZ = static_cast<int>(terrain_.CellCountZ()) + 1;
@@ -66,7 +65,7 @@ public:
         if (everything && !drawing.link.MayResend()) return Publish();   // empty, but it lets the drawing read on
         if (everything) Begin(vertsX, vertsZ);
         SendHeights(everything);
-        if (terrain) SendTerrain(*terrain, everything);
+        SendTerrain(terrain, everything);
         if (lighting && (everything || lighting->ShadowRevision() != crestsAt_)) {
             SendTiles(crests_, scene::GroundResource::Kind::Crests, 0, vertsZ - 1, [&](int x, int z) { return lighting->CrestAbove(x, z); });
             if (lighting->HillShadowsEnabled())
@@ -85,7 +84,12 @@ public:
                           [&](int x, int z) { return vertices[Index(x, z)].normal[axis]; });
             normalsAt_ = terrain_.NormalRevision();
         }
-        SendPickTiles(everything, !terrain);
+        if (everything || terrain_.SplitRevision() != splitsAt_) {   // the cells' diagonals, for the picks
+            const std::vector<cSTETerrain::Vertex>& vertices = terrain_.Vertices();
+            SendTiles(splits_, scene::GroundResource::Kind::Splits, 0, vertsZ - 1,
+                      [&](int x, int z) { return (vertices[Index(x, z)].flags & (kVertexFlipInternal | kVertexFlipExternal)) != 0 ? 1.0f : 0.0f; });
+            splitsAt_ = terrain_.SplitRevision();
+        }
         for (int index = 0; index < scene::kGroundLayers; ++index) {
             Layer& layer = layers_[index];
             if (!layer.manager) continue;
@@ -223,22 +227,6 @@ private:
             layer.sent.clear();
             layer.labels.clear();
         }
-    }
-    // What only the picks need: the cells' diagonals, and the water where the terrain view's part does not bring it: one row of tiles a
-    // picture is compared then, and a change is seen some pictures late.
-    void SendPickTiles(bool everything, bool water) {
-        const std::vector<cSTETerrain::Vertex>& vertices = terrain_.Vertices();
-        const std::vector<float>& depths = terrain_.WaterDepth();
-        if (everything || terrain_.SplitRevision() != splitsAt_) {
-            SendTiles(splits_, scene::GroundResource::Kind::Splits, 0, vertsZ_ - 1,
-                      [&](int x, int z) { return (vertices[Index(x, z)].flags & (kVertexFlipInternal | kVertexFlipExternal)) != 0 ? 1.0f : 0.0f; });
-            splitsAt_ = terrain_.SplitRevision();
-        }
-        if (!water || depths.size() != vertices.size()) return;
-        waterRow_ = everything ? 0 : (waterRow_ + 1) % tilesZ_;
-        const int first = waterRow_ << scene::kTileShift;
-        SendTiles(water_, scene::GroundResource::Kind::Water, first, everything ? vertsZ_ - 1 : std::min(first + scene::kTileSide, vertsZ_) - 1,
-                  [&](int x, int z) { return depths[Index(x, z)]; });
     }
     template <class Value>
     void SendTiles(std::vector<SentTile>& sent, scene::GroundResource::Kind kind, int firstRow, int lastRow, Value&& value) {
@@ -459,7 +447,7 @@ private:
     std::shared_ptr<const scene::LightResource::Pixels> pixels_;   // of the light sent last
     std::uint64_t heightsAt_ = 0, crestsAt_ = 0, lightAt_ = 0, normalsAt_ = 0, splitsAt_ = 0, serial_ = 0;
     std::uint64_t least_ = 0;   // the main thread's: the last turn's packet
-    int vertsX_ = 0, vertsZ_ = 0, tilesX_ = 0, tilesZ_ = 0, waterRow_ = 0;
+    int vertsX_ = 0, vertsZ_ = 0, tilesX_ = 0, tilesZ_ = 0;
     bool begun_ = false;
 };
 

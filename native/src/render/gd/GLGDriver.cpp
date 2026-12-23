@@ -961,7 +961,8 @@ void cGLGDriver::TexStage(std::uint32_t stage) { GL_ON_MAIN();
 }
 
 // The texture table's entry points: off the main thread (the simulation thread's tick) the handle is taken at once and the GL
-// work queued for the main thread (RunUploads, each time it takes the city lock back). On the main thread they run at once,
+// work queued for the main thread (RunUploads, each time it takes the city lock: before, and what is left after).
+// On the main thread they run at once,
 // and only while it owns the city: thread-check builds abort otherwise, in each cTextureQueue call that changes the table
 // (GenTextures, DeleteTextures, CreateTexture, LoadTextureLevel, TexParameter) and here for Create (the table's Init). RunUploads
 // needs no city: the queue holds copies.

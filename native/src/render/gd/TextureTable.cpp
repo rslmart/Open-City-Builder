@@ -244,9 +244,7 @@ void cTextureQueue::FreeTexture(std::uint32_t id, bool queue) {
     if (!queue) {
         RunQueued();
         auto lock = Lock();
-        table_.FreeTexture(id, &lock);
-        ++freed_;
-        return;
+        return Delete(id, lock);
     }
     Command c;
     c.kind = Command::kFree;
@@ -341,29 +339,24 @@ std::uint32_t cTextureQueue::Run() {
     return RunQueued();
 }
 
+// The one rule for every delete, whoever asked for it: it is made while the main thread has the city. The picture that is kept, and one
+// the simulation thread has published, name textures by number only; a turn that deleted one makes a new picture (Freed, the turn cause
+// "textures"). Until then the number is not given out again.
+void cTextureQueue::Delete(std::uint32_t id, cTextureTable::Lock& lock) {
+    if (!platform::OwnsCityLock()) return freeLater_.push_back(id);
+    table_.FreeTexture(id, &lock);
+    ++freed_;
+}
+
 std::uint32_t cTextureQueue::RunQueued() {
     if (!running_.empty()) return 0;   // called from inside a run (by the backend): the rest is that run's, or the next one's
     std::uint32_t failed = 0;
     auto lock = Lock();
     running_.swap(queue_);
-    // What the simulation frees may be in the picture that is kept (its recorded calls hold names only): it goes in the main thread's
-    // turn, whose picture is a new one. Its name is not given out again before that.
-    const bool turn = platform::OwnsCityLock();
-    if (turn)
-        for (const std::uint32_t id : std::exchange(freeLater_, {})) {
-            table_.FreeTexture(id, &lock);
-            ++freed_;
-        }
+    for (const std::uint32_t id : std::exchange(freeLater_, {})) Delete(id, lock);
     for (Command& c : running_) {   // the table lets the lock go for the work of each
         switch (c.kind) {
-        case Command::kFree:
-            if (turn) {
-                table_.FreeTexture(c.id, &lock);
-                ++freed_;
-            } else {
-                freeLater_.push_back(c.id);
-            }
-            break;
+        case Command::kFree: Delete(c.id, lock); break;
         case Command::kCreate: failed += table_.CreateTexture(c.id, c.hint, c.format, c.width, c.height, c.mips, &lock) ? 0 : 1; break;
         case Command::kLoad: {
             if (c.compressed) {   // the table uploads the level whole, at the size the texture got

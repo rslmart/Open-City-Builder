@@ -2725,6 +2725,7 @@ void cSC43DRender::ForgetThing(std::uint32_t thing) {
 }
 
 void cSC43DRender::SceneModelChanged(s3d::cIS3DModelInstance* model) {
+    if (statics_) platform::AssertCityOwner("cSC43DRender::SceneModelChanged");
     if (const auto* element = statics_ ? static_cast<SC43DGridElement*>(model->GetCustomData()) : nullptr) statics_->Changed(*element);
 }
 

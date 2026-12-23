@@ -1334,9 +1334,7 @@ void AttachModelMakerOverlays(sc4::cSC43DRender& render, sc4::cSC4City& city) {
 }
 
 static void ExtractGround(sc4::cSC43DRender& render, const scene::ViewRows& rows) {
-    scene::TerrainState state;
-    const bool view = TerrainViewCityState(render, state);
-    g_groundScene->Extract(NextShadowView(rows), NextDecalView(rows), LightingManager(), view ? &state : nullptr);
+    g_groundScene->Extract(NextShadowView(rows), NextDecalView(rows), LightingManager(), TerrainViewCityState(render));
 }
 void ExtractGroundScene(sc4::cSC43DRender& render) {
     if (Terrain() != &g_groundScene->Terrain()) return g_groundScene->Outdated();   // the city goes, its view still stands
@@ -1348,6 +1346,7 @@ void PublishStepPicture() {
     SC4DrawContext* view = render->StepContext();
     if (!view) return;
     ExtractGround(*render, NextTerrainViewRows(*render, view));
+    // The static view's changes are not sent here yet: what is queued or marked waits for a turn (the causes "static" and "redraw").
     render->PublishMovingView();
 }
 

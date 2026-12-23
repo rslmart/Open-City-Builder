@@ -596,11 +596,10 @@ ViewHost g_viewHost;
 
 }  // namespace
 
-bool TerrainViewCityState(sc4::cSC43DRender& render, scene::TerrainState& state) {
+scene::TerrainState TerrainViewCityState(sc4::cSC43DRender& render) {
     SC4ViewUtilities* utilities = render.GetViewUtilities();
-    if (!g_terrainView || !utilities || !g_groundScene || g_terrainView->Terrain() != &g_groundScene->Terrain()) return false;
-    state = g_terrainView->CityState(utilities->Zoom(), utilities->Rotation());
-    return true;
+    if (!g_terrainView || !utilities || !g_groundScene || g_terrainView->Terrain() != &g_groundScene->Terrain()) return {};
+    return g_terrainView->CityState(utilities->Zoom(), utilities->Rotation());
 }
 void PrepareTerrainView() {
     if (g_terrainView) g_terrainView->TakeGround();

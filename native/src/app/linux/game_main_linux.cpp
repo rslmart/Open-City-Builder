@@ -1237,6 +1237,8 @@ void PlanFrameStart() {
     gFrameStartMs = late >= 0 && late < FrameCapMs() / 4 ? gFrameStartMs + FrameCapMs() : now;
 }
 
+void RunUploads() { if (gDriver) gDriver->RunUploads(); }   // the simulation thread's texture work; it needs no city
+
 // Turns (platform/CityLock.h): the frames of a city view come at the display's rate, and the interval above is the turns' instead:
 // one in it if something needs one (platform/TurnCause.h; none does: no turn), and one in each frame while a click, a key or the wheel
 // waits, the view scrolls or the simulation is held for it. A mouse
@@ -1263,12 +1265,15 @@ bool TurnDue(double at) {
 }
 // The wait for the display is most of a frame. The turn that the next frame wants is asked for shortly before it starts: the tick that
 // runs ends in time, and the simulation does not stand still for the whole of that wait.
+// The texture work that the simulation thread queued is done in that wait too, turn or none.
 void AskTurnAhead() {
     constexpr double kAheadMs = 3.0;
     const double start = gPacedMs + gRefreshMs;
+    RunUploads();
     if (!TurnDue(start)) return;
     const double left = start - kAheadMs - NowMs();
     if (left > 0) std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(left));
+    RunUploads();   // what came in meanwhile
     platform::CityAskTurn();
 }
 
@@ -1293,7 +1298,7 @@ void PrepareScene(bool mayRelease) {
     native::LoadWantedTextures();   // what no tick has loaded since the last picture
     if (!ground) {
         native::g_sceneTextures.Acquire([](const scene::Handle&) {});
-        if (gDriver) gDriver->RunUploads();
+        RunUploads();
         return;
     }
     if (platform::CityLockData().turns && platform::CityLockData().stepsHere) {   // a turn that the picture does not need ends here: it is the last step's
@@ -1309,7 +1314,7 @@ void PrepareScene(bool mayRelease) {
     {
         platform::CityFreePart free(mayRelease && SceneFree());
         native::g_sceneTextures.Acquire([](const scene::Handle&) {});   // before the uploads; no kept picture asks yet
-        if (gDriver) gDriver->RunUploads();
+        RunUploads();
         ground->drawing.Prepare();
         native::PrepareTerrainView();
         render->SetSceneLight(&ground->drawing);   // for the models of this picture
@@ -1341,7 +1346,7 @@ void PlotFrame() {
         native::g_groundScene->drawing.Prepare();
         newer = true;
     }
-    if (newer && gDriver) gDriver->RunUploads();   // the textures it is the first to use, before it is drawn
+    if (newer) RunUploads();   // the textures it is the first to use, before it is drawn
     gMgr->Plot();
     if (render != native::CityRenderer() || !movers) return;
     render->SetFreeDraw(false);
@@ -1498,11 +1503,12 @@ void Frame() {
 
 // The city lock's reacquire (simulation thread, platform/CityLock.h): the main thread has the city back. A tick never runs now
 // (rule H; thread-check builds stop otherwise), and the texture work the thread queued reaches GL before anything the main thread
-// does, in the order the lock changed hands.
+// does, in the order the lock changed hands. Most of it was done while the city was free (RunUploads, just before the lock was
+// taken); here it is what a tick queued since, and the deletes.
 void CityLockReacquired() {
     if (sc4::cSC4Simulator* simulator = native::CitySimulatorObject(); simulator && simulator->InTick())
         platform::ThreadCheckFail("the main thread took the city lock inside a tick");
-    if (gDriver) gDriver->RunUploads();
+    RunUploads();
 }
 
 // The scenario verb uicheck: walks the window tree, counts the visible windows and reports each one whose area leaves the screen.
@@ -4913,9 +4919,9 @@ int main(int argc, char** argv) {
         }
     }
     // The simulation thread (built-in mod "simthread"): decided now the renderer is known, after the boot (its frames tick in the
-    // frame). Each time the main thread takes the city lock back the GL driver runs the texture work the thread queued. However
-    // main returns, the worker is joined first (quit, platform::CityShutdownRelease; a second call does nothing).
-    platform::SetCityReacquireHook(&CityLockReacquired);
+    // frame). Each time the main thread takes the city lock the GL driver runs the texture work the thread queued: before it, and what
+    // is left right after. However main returns, the worker is joined first (quit, platform::CityShutdownRelease; a second call does nothing).
+    platform::SetCityReacquireHook(&CityLockReacquired, &RunUploads);
     native::StartSimThread(gUsingGL);
     struct StopSimThreadAtReturn { ~StopSimThreadAtReturn() { platform::CityShutdownRelease(); } } stopSimThreadAtReturn;
     if (!native::VerifyRuntimeWiring(gDriver.get(), native::AudioRunning())) { std::fprintf(stderr, "boot halted: a required dependency is not wired\n"); return 3; }
