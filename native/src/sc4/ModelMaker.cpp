@@ -1475,6 +1475,7 @@ template <class Edit> bool EditMaterials(cISC43DPlaceableObject* models, Edit ed
             if (edit(material)) {
                 std::memcpy(record.data(), &material, sizeof material);
                 changed = true;
+                if (g_host) g_host->SceneModelChanged(instance);
             }
         }
         meshes->Release();
@@ -1884,6 +1885,7 @@ void cSC4ModelMaker::LoadOccupantModelsForZoomAndRotation(cISC4Occupant* occupan
                     transform.rotation[2][0] = -sine;  transform.rotation[2][1] = 0; transform.rotation[2][2] = cosine;
                     transform.flags |= nS3D::kTransformRotation;
                     instance->SetTransform(transform);
+                    if (g_host) g_host->SceneModelChanged(instance);
                 }
                 placeable->SetZoomLevelsCreatedFor(zoomBit);
                 placeable->SetRotationsCreatedFor(rotationBit);

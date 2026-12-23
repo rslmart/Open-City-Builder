@@ -19,6 +19,34 @@ static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
 
 namespace {
+// A thing that draws its height: a ground texture's record or a plain model's.
+struct Look final : s3d::cS3DModelInstanceBasic {
+    bool cell = false;
+    float height = 0.0f;
+    std::uint32_t changes = 0;
+    void GetWorldBounds(cS3DBoundingBox& out) override { out = {}; }
+    void GetTransform(cS3DTransform& out) override { out = {}; out.translation[1] = height; }
+    void GetSortValue(std::uint32_t& out) const override { out = 0; }
+};
+struct Models final : IMoverModels {
+    s3d::cS3DMeshAndMaterial records;   // all have the same: one shape
+    int out = 0;
+    const s3d::cS3DMeshAndMaterial* PlainRecords(s3d::cIS3DModelInstance*) override { return &records; }
+    scene::MoverResource* Take(s3d::cIS3DModelInstance*, const s3d::cS3DMeshAndMaterial&) override { ++out; return new scene::MoverResource; }
+    void Free(scene::MoverResource* r) override { --out; delete r; }
+    bool IsSprite(s3d::cIS3DModelInstance*) override { return false; }
+    bool ReadSprite(s3d::cIS3DModelInstance*, SC4DrawContext&, bool, scene::Sprite&) override { return false; }
+    bool IsCell(s3d::cIS3DModelInstance* model) override { return dynamic_cast<Look*>(model)->cell; }
+    bool ReadCell(s3d::cIS3DModelInstance* model, bool again, std::uint32_t& told, bool, scene::GroundCell& out) override {
+        const Look& look = *dynamic_cast<Look*>(model);
+        if (again && told == look.changes) return false;
+        told = look.changes;
+        out.present = true;
+        out.altitude = look.height;
+        return true;
+    }
+} models;
+
 struct City {
     City(int quadrants, cStaticScene& s) : side(static_cast<float>(quadrants)), scene(s), grid(std::make_unique<SC4QuadGrid>(side, 1.0f)) {}
     float side;
@@ -42,9 +70,20 @@ struct City {
         Place(*e, x, z, wide);
         grid->AddElement(e, 0);
         elements.push_back(e);
+        auto* look = new Look;
+        look->cell = Random(2) == 0;
+        e->model = look;
+        Raise(*e);
         return e;
     }
+    void Raise(SC43DGridElement& e) {   // another height, in its box and in its look
+        auto& look = *dynamic_cast<Look*>(e.model);
+        ++look.changes;
+        look.height = e.boundsMaxY = -1.0f - static_cast<float>(Random(1000));
+        scene.Moved(e);
+    }
     void Remove(std::size_t i) {
+        delete dynamic_cast<Look*>(std::exchange(elements[i]->model, nullptr));
         scene.Gone(std::exchange(elements[i]->thing, 0u));
         grid->RemoveElement(elements[i]);
         elements[i] = elements.back();
@@ -67,7 +106,7 @@ struct City {
         ++e.refCount;
         grid->RemoveElement(&e);
         Place(e, static_cast<int>(Random(n - 2)), static_cast<int>(Random(n - 2)), static_cast<int>(Random(3)));
-        scene.Moved(e);
+        Raise(e);
         grid->AddElement(&e, 0);
         --e.refCount;
     }
@@ -84,10 +123,19 @@ struct City {
     }
 };
 
+long records = 0, wrongRecords = 0;   // the reader's
 std::vector<cS3DBoundingBox> Read(scene::StaticDrawing& drawing) {
     std::vector<cS3DBoundingBox> out;
     const int last = static_cast<int>(drawing.link.Current().body.dimension) - 1;
-    drawing.Walk(0, 0, last, last, [&](std::uint32_t, const cS3DBoundingBox& box) { out.push_back(box); });
+    drawing.Walk(0, 0, last, last, [&](std::uint32_t thing, const cS3DBoundingBox& box) {
+        out.push_back(box);
+        const scene::GroundCell* cell = drawing.Cell(thing);
+        const scene::StaticModel* model = drawing.Model(thing);
+        if (box.max[1] >= 0.0f) return;   // the clock: it has none
+        if (!cell && !model) ++wrongRecords;
+        else if (!(cell ? !model && cell->altitude == box.max[1] : model->shape->records && model->transform.translation[1] == box.max[1])) ++wrongRecords;
+        ++records;
+    });
     return out;
 }
 bool Same(const std::vector<cS3DBoundingBox>& a, const std::vector<cS3DBoundingBox>& b) {
@@ -95,14 +143,15 @@ bool Same(const std::vector<cS3DBoundingBox>& a, const std::vector<cS3DBoundingB
 }
 
 void Threads() {
-    auto owned = std::make_unique<cStaticScene>();
+    auto owned = std::make_unique<cStaticScene>(models);
     cStaticScene& scene = *owned;
     City city(16, scene);
     std::mutex lock;
     std::map<int, std::vector<cS3DBoundingBox>> expected;   // by picture
     std::atomic<bool> stop{false}, still{false}, stands{false};
     int compared = 0;
-    SC43DGridElement* const clock = city.Add(3, 3, 0);   // its height is the picture's number
+    SC43DGridElement* const clock = city.Add(3, 3, 0);
+    delete dynamic_cast<Look*>(std::exchange(clock->model, nullptr));   // its height is the picture's number
     std::thread reader([&] {
         while (!stop) {
             stands = still.load();
@@ -142,7 +191,7 @@ void Threads() {
         const std::vector<cS3DBoundingBox> now = city.Walk();
         {
             const std::lock_guard<std::mutex> hold(lock);
-            if (scene.Extract(*city.grid)) expected[picture] = now;
+            if (scene.Extract(*city.grid, nullptr, false)) expected[picture] = now;
             else ++held;
         }
         most = std::max(most, scene.drawing.link.WaitingBytes());
@@ -153,14 +202,17 @@ void Threads() {
     reader.join();
     CHECK(compared > 50 && held > 100 && most < (9u << 20));
     std::printf("staticscene: %d packets compared, %d held back, at most %zu bytes waited\n", compared, held, most);
+    CHECK(records > 1000 && wrongRecords == 0 && scene.sent.shapes < 10);
     owned.reset();   // before the elements
+    CHECK(models.out == 0);
+    for (SC43DGridElement* e : city.elements) delete dynamic_cast<Look*>(e->model);
 }
 
 // 520,000 ground textures (95 % of a 512 city's things), each in 2.6 quadrants of 512 x 512.
 void Big() {
     using Clock = std::chrono::steady_clock;
     const auto ms = [](Clock::time_point from) { return std::chrono::duration<double, std::milli>(Clock::now() - from).count(); };
-    auto owned = std::make_unique<cStaticScene>();
+    auto owned = std::make_unique<cStaticScene>(models);
     cStaticScene& scene = *owned;
     City city(512, scene);
     std::size_t entries = 0;
@@ -174,11 +226,14 @@ void Big() {
         entries += static_cast<std::size_t>((e->x1 - e->x0 + 1) * (e->z1 - e->z0 + 1));
         city.grid->AddElement(e, 0);
         city.elements.push_back(e);
+        auto* look = new Look;
+        look->cell = i % 20 != 0;
+        e->model = look;
     }
     const auto sync = [&](const char* what) {
         const std::uint64_t before = scene.sent.bytes;
         auto from = Clock::now();
-        CHECK(scene.Extract(*city.grid));
+        CHECK(scene.Extract(*city.grid, nullptr, false));
         const double extract = ms(from);
         from = Clock::now();
         CHECK(scene.drawing.Acquire());
@@ -187,7 +242,7 @@ void Big() {
     sync("first load");
     const double n = static_cast<double>(city.elements.size());
     std::printf("per thing: %.1f bytes sent, %.1f on the city's side, %.2f quadrants\n", static_cast<double>(scene.sent.bytes) / n,
-                static_cast<double>(sizeof(void*)) + 24.0 / scene::kThingsPerPage, static_cast<double>(entries) / n);
+                32.0 + 24.0 / scene::kThingsPerPage, static_cast<double>(entries) / n);
     scene.AllLists();
     for (SC43DGridElement* e : city.elements) e->flags ^= 0x8;   // as another zoom, twice: all lists go, all come
     sync("all lists go");
@@ -196,7 +251,7 @@ void Big() {
     sync("all lists come");
     scene.AllLists();
     const auto from = Clock::now();
-    scene.Extract(*city.grid);
+    scene.Extract(*city.grid, nullptr, false);
     std::printf("%-24s extract %8.3f ms\n", "all lists, unchanged", ms(from));
     scene.drawing.Acquire();
     city.Remove(1000);

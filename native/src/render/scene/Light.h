@@ -16,6 +16,15 @@
 
 namespace scene {
 
+// The colour byte of a light from 0 to 1 (the original's rounding, see LightingManager.cpp).
+inline std::uint8_t LightByte(float v) {
+    const float biased = v + 49152.0f;
+    std::uint32_t i;
+    std::memcpy(&i, &biased, sizeof i);
+    i -= 0x47400000u;
+    return static_cast<std::uint8_t>(i - (i >> 8));
+}
+
 // floor(x) as the original computes it: (int)(x - 0.5 + 12582912.0) with one correction step for exact values
 // (0x100779fe4, 0x10077a334, 0x10077a6e8, ...). The magic add rounds to nearest-even, so the sequence is exactly floor for every
 // input the game passes (positive cell coordinates and texture coordinates).

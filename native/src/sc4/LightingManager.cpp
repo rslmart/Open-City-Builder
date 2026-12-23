@@ -58,10 +58,7 @@ std::int32_t LightingCeil(float v) {
 // The colour -> byte conversion every writer uses (0x10077a292 and friends): the float is biased by 49152.0
 // (1.5 * 2^15, whose mantissa resolution is 1/256), reinterpreted as an integer and the bias' bits subtracted;
 // i - (i >> 8) then folds the top of the range onto 255. v = 1.0 gives 255, v = 0.5 gives 128.
-std::uint8_t LightingByte(float v) {
-    const std::uint32_t i = FloatBits(v + 49152.0f) - 0x47400000u;
-    return static_cast<std::uint8_t>(i - (i >> 8));
-}
+std::uint8_t LightingByte(float v) { return scene::LightByte(v); }
 
 // (sin, cos) of one float argument. The original calls ___sincosf_stret (x86_64 returns sin in the low 4 bytes,
 // cos in the high 4); every call site here follows that convention.

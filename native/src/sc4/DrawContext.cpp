@@ -607,9 +607,10 @@ void SC4DrawContext::SetModelShade(s3d::cIS3DModelInstance* instance, const cS3D
     SetModelShade(LightOf(instance), shade ? *shade : cS3DVector3{1.0f, 1.0f, 1.0f});
 }
 
-bool SC4DrawContext::LightAhead() const {
-    return tape_ && sceneLight_ && lightingManager_ && sceneLight_->LightRevision() != 0 &&
-           sceneLight_->LightRevision() == lightingManager_->ModelLightRevision();
+const scene::GroundDrawing* SC4DrawContext::SceneLight() const {
+    const bool current = sceneLight_ && lightingManager_ && sceneLight_->LightRevision() != 0 &&
+                         sceneLight_->LightRevision() == lightingManager_->ModelLightRevision();
+    return current ? sceneLight_ : nullptr;
 }
 
 scene::TakenLight SC4DrawContext::LightOf(s3d::cIS3DModelInstance* instance, const scene::ModelShadow* shadow) const {

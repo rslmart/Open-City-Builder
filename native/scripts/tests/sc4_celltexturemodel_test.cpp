@@ -3,13 +3,15 @@
 // in a view update of reason 8, and draws nothing itself; a locked lot's flat quad keeps the strip, its corners lit by
 // the lighting manager (straight up) with the spec's
 // alpha; the combine colour is the spec colour times the global light's red, and combine mode 3 under kNoAddSigned (29)
-// draws as mode 1 at half alpha.
+// draws as mode 1 at half alpha. And the drawing's record of a cell (built-in mod "simthread") makes the calls its own draw makes.
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
 #include <vector>
 
 #include "render/gd/GDriverBase.h"
+#include "render/scene/GroundDrawing.h"
+#include "render/scene/StaticDrawing.h"
 #include "sc4/CellTextureModel.h"
 #include "sc4/DrawContext.h"
 #include "sc4/RenderProperties.h"
@@ -88,6 +90,123 @@ sc4::LotBaseTextureSpecification Spec() {
     spec.combineMode = 0xff;   // opaque: drawn in the first pass
     spec.frame = 0;
     return spec;
+}
+
+// The record's draw, lit by the drawing's own light, against the draw of a second model that stays live, lit by the manager: over two
+// zooms, two rotations and a change of the cell; the light is another one at each step.
+struct RecordHost final : sc4::ICellTextureModelHost {
+    scene::GroundDrawing& ground;
+    bool locked;
+    std::uint32_t frames[2][2] = {{11, 12}, {21, 22}};
+    sc4::CellTextureBinding bindings[2] = {{frames[0], 2, false}, {frames[1], 2, true}};
+    RecordHost(scene::GroundDrawing& g, bool l) : ground(g), locked(l) {}
+    bool LockedLotAltitude(int, int, float& altitude) override { altitude = 20.0f; return locked; }
+    void CellCornerAltitudes(int, int, float out[4]) override { out[0] = out[1] = out[2] = out[3] = 5.0f; }
+    void DrawTerrainQuad(SC4DrawContext& context, int x, int z, const float uvs[8], float alpha, bool force) override {
+        const float all[12] = {static_cast<float>(x), static_cast<float>(z), alpha, force ? 1.0f : 0.0f, uvs[0], uvs[1], uvs[2], uvs[3], uvs[4], uvs[5], uvs[6], uvs[7]};
+        context.DrawPrims(0, 1, 3, all);
+    }
+    const sc4::CellTextureBinding* TextureBinding(std::uint32_t instance) override {   // zoom 1 has one of its own
+        return instance == 0x2500 ? &bindings[0] : instance == 0x2501 ? &bindings[1] : nullptr;
+    }
+    bool LightColor(const cS3DVector3& position, const cS3DVector3& normal, std::uint8_t rgb[3]) override {
+        const cS3DVector3 colour = ground.LightColorAt(normal, position);
+        rgb[0] = scene::LightByte(colour.x); rgb[1] = scene::LightByte(colour.y); rgb[2] = scene::LightByte(colour.z);
+        return true;
+    }
+};
+struct SameLight final : IS4LightingManager {
+    scene::GroundDrawing& ground;
+    explicit SameLight(scene::GroundDrawing& g) : ground(g) {}
+    void GetGlobalLight(cS3DVector3& out) override { out = ground.GlobalLight(); }
+    bool GetModelLight(s3d::cIS3DModelInstance*, cS3DVector3&) override { return false; }
+    std::uint64_t ModelLightRevision() const override { return ground.LightRevision(); }
+};
+struct StrideDriver final : gd::cGDriverBase {
+    int VertexFormatStride(gd::eGDVertexFormat format) const override { return static_cast<int>(format) == 10 ? 24 : 16; }
+};
+
+void RecordDraws(bool locked, std::uint8_t alpha, std::uint8_t combineMode, bool noAddSigned) {
+    scene::GroundDrawing ground(1u << 20);
+    ground.link.BeginEpoch(1);
+    scene::Handle handle;
+    const auto light = [&](float level, std::uint64_t revision) {
+        auto* now = new scene::LightResource;
+        now->light.global = {level, 0.3f, 0.2f};
+        if (handle) ground.link.Change(handle, now, sizeof *now);
+        else handle = ground.link.Insert(now, sizeof *now);
+        ground.link.PacketBody().light = revision;
+        ground.link.Publish();
+        ground.Prepare();
+    };
+    RecordHost host(ground, locked);
+    SameLight lighting(ground);
+    StrideDriver driver;
+    sc4::cSC4RenderProperties properties;
+    properties.SetBoolValue(29, noAddSigned);
+    sc4::SetCellTextureModelHost(&host);
+    sc4::LotBaseTextureSpecification spec = Spec();
+    spec.red = 200; spec.green = 100; spec.blue = 50;
+    spec.alpha = alpha;
+    spec.combineMode = combineMode;
+    spec.frame = 1;
+    spec.rotation = 3;
+    spec.flip = 1;
+    sc4::cSC4CellTextureModel live, told;
+    live.Init(spec);
+    told.Init(spec);
+    scene::GroundCell cell;
+    std::uint32_t changes = 0;
+    CHECK(told.ReadRecord(false, changes, false, cell) && cell.zoom == 0xff);
+    SC4DrawContext context;
+    context.SetDriver(&driver);
+    context.Init();
+    context.SetLightingManager(&lighting);
+    context.SetRenderProperties(&properties);
+    std::uint64_t first = 0;
+    const int views[5][2] = {{0, 0}, {1, 0}, {1, 2}, {1, 2}, {0, 2}};
+    for (int step = 0; step < 5; ++step) {
+        light(0.5f + 0.1f * static_cast<float>(step), static_cast<std::uint64_t>(step) + 1);
+        context.SetZoomAndRotation(views[step][0], views[step][1]);
+        context.SetViewUpdateReason(step == 2 ? 8 : 0);
+        if (step == 3) {   // another specification, as UpdateExistingModels: the drawing's copy keeps the view it was drawn in
+            spec.rotation = 1;
+            spec.frame = 0;
+            for (sc4::cSC4CellTextureModel* model : {&live, &told}) {
+                model->UpdateTextures(1, spec);
+                model->SetupVertices(true, true, nullptr, nullptr);
+            }
+            scene::GroundCell now;
+            CHECK(told.ReadRecord(true, changes, false, now) && now.keeps);
+            now.zoom = cell.zoom;
+            now.rotation = cell.rotation;
+            cell = now;
+            CHECK(!told.ReadRecord(true, changes, false, now));   // nothing more to tell
+        }
+        std::uint32_t sort = 0;
+        live.GetSortValue(sort);
+        CHECK(sort == cell.sortValue);
+        for (int pass = 0; pass < 2; ++pass) {
+            context.SetRenderPass(pass);
+            std::uint64_t sums[2];
+            int results[2];
+            for (int i = 0; i < 2; ++i) {
+                SC4DrawContext::Tape tape;
+                tape.summing = true;
+                context.SetSceneLight(i == 0 ? nullptr : &ground);
+                context.RecordOn(&tape);
+                results[i] = i == 0 ? live.Draw(&context, false) : sc4::cSC4CellTextureModel::DrawRecord(context, cell);
+                context.RecordOn(nullptr);
+                sums[i] = tape.sum;
+            }
+            CHECK(sums[0] == sums[1] && results[0] == results[1]);
+            if (pass == 1 && step == 0) first = sums[0];
+            if (pass == 1 && step == 1) CHECK(first != 0 && sums[0] != first);
+        }
+    }
+    sc4::SetCellTextureModelHost(nullptr);
+    ground.Drop();
+    ground.link.FreeReturned([](scene::GroundResource* r) { delete static_cast<scene::LightResource*>(r); });
 }
 
 int DrawOnce(Host& host, Driver& driver, int reason = 0, std::uint8_t alpha = 0xff) {
@@ -193,6 +312,11 @@ int main() {
             sc4::SetCellTextureModelHost(nullptr);
         }
         CHECK(properties.NumBoolProperties() > 29);
+    }
+    for (const bool locked : {false, true}) {
+        RecordDraws(locked, 0xff, 0xff, false);
+        RecordDraws(locked, 0x80, 2, false);
+        RecordDraws(locked, 0x80, 3, true);
     }
     if (failures == 0) std::printf("sc4_celltexturemodel: all checks passed\n");
     return failures == 0 ? 0 : 1;

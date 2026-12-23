@@ -1,13 +1,15 @@
 // The static view as the drawing keeps it (built-in mod "simthread", port; the city's side is sc4/StaticScene.h): a box for every
 // static thing, and for every quadrant of the renderer's grid the list of the static things in it. The lists are copies of the grid's
 // own, so a redraw meets the things in the original's order, whatever came, went and moved before (a removal puts the last one of a
-// list in the free place: no order of insertions gives that again).
+// list in the free place: no order of insertions gives that again). A plain model and a ground texture also have a record here, which
+// is all their draw needs.
 #pragma once
 
 #include <cstdint>
 #include <utility>
 #include <vector>
 
+#include "render/scene/MoverDrawing.h"
 #include "render/scene/SceneLink.h"
 #include "s3d/S3DMath.h"
 
@@ -16,10 +18,10 @@ namespace scene {
 constexpr std::uint32_t kThingsPerPage = 64;
 
 struct StaticResource : Returnable {
-    enum class Kind : std::uint8_t { Page, Quadrant };
+    enum class Kind : std::uint8_t { Page, Quadrant, Model, Cells };
     StaticResource(Kind k, std::uint32_t place) : kind(k), at(place) {}
     const Kind kind;
-    const std::uint32_t at;   // the page's or the quadrant's number
+    const std::uint32_t at;   // the page's, the quadrant's or the thing's number
     Handle handle;            // the city's: the reader does not look at it
 };
 struct StaticPage : StaticResource {   // things at * 64 and on; a place without a thing holds anything
@@ -31,6 +33,41 @@ struct StaticPage : StaticResource {   // things at * 64 and on; a place without
 struct StaticQuadrant : StaticResource {
     StaticQuadrant(std::uint32_t quadrant, const std::vector<std::uint32_t>& list) : StaticResource(Kind::Quadrant, quadrant), things(list) {}
     const std::vector<std::uint32_t> things;
+};
+// The mesh and material records of a plain model. Most models of a city are the same few: they share one of these, which the city's
+// side counts and frees.
+struct StaticShape {
+    MoverResource* records = nullptr;
+    const void* model = nullptr;   // the city's, as `uses`: its model resource
+    std::uint32_t uses = 0;
+};
+struct StaticModel : StaticResource {
+    explicit StaticModel(std::uint32_t thing) : StaticResource(Kind::Model, thing) {}
+    StaticShape* shape = nullptr;
+    cS3DTransform transform;
+    s3d::SC4DrawAttributes attributes;
+    TakenLight light;   // From::Scene with its world box, or Global: it is self-lit
+    std::uint32_t sortValue = 0;
+};
+// A ground texture (sc4::cSC4CellTextureModel). Its draw brings the last part up to date, as the original's does, so the drawing's copy
+// goes its own way; the ids are those of the lot textures, which are never deleted.
+struct GroundCell {
+    static constexpr std::uint8_t kNoView = 0xfe;   // no zoom or rotation: the next draw looks the texture up and lights the corners
+    std::uint32_t specification[4] = {};            // sc4::LotBaseTextureSpecification
+    float altitude = 0.0f;                          // of a locked lot
+    bool present = false;                           // false: the thing has no such record (any more)
+    bool locked = false;
+    bool keeps = false;                             // the view it was last drawn in is the drawing's own, not this one's
+    // ---- as of its last draw ----
+    bool hasAlpha = false;
+    std::uint8_t zoom = kNoView, rotation = kNoView;
+    std::uint8_t corners[4][3] = {};                // a locked lot's light
+    std::uint32_t texture = 0;                      // 0: none
+    std::uint32_t sortValue = 0;
+};
+struct StaticCells : StaticResource {   // read once: it is taken out again by the same packet
+    StaticCells() : StaticResource(Kind::Cells, 0) {}
+    std::vector<std::pair<std::uint32_t, GroundCell>> cells;   // by thing
 };
 struct StaticPicture {
     std::uint32_t dimension = 0;  // of the grid
@@ -67,9 +104,14 @@ public:
                 }
             }
     }
+    // The thing's record, if it has one.
+    const StaticModel* Model(std::uint32_t thing) const { return thing < models_.size() ? models_[thing] : nullptr; }
+    GroundCell* Cell(std::uint32_t thing) { return thing < cells_.size() && cells_[thing].present ? &cells_[thing] : nullptr; }
     // Nothing is kept: everything goes to the return list (the caller holds the city).
     void Drop() {
         link.Drop();
+        models_.clear();
+        cells_.clear();
         pages_.clear();
         quadrants_.clear();
     }
@@ -79,8 +121,22 @@ public:
 private:
     void Apply(const StaticResource* before, const StaticResource* now) {
         const StaticResource& any = now ? *now : *before;
-        if (any.kind == StaticResource::Kind::Page) Put(pages_, any.at, static_cast<const StaticPage*>(now));
-        else Put(quadrants_, any.at, static_cast<const StaticQuadrant*>(now));
+        switch (any.kind) {
+            case StaticResource::Kind::Page: return Put(pages_, any.at, static_cast<const StaticPage*>(now));
+            case StaticResource::Kind::Quadrant: return Put(quadrants_, any.at, static_cast<const StaticQuadrant*>(now));
+            case StaticResource::Kind::Model: return Put(models_, any.at, static_cast<const StaticModel*>(now));
+            case StaticResource::Kind::Cells: break;
+        }
+        if (!now) return;
+        for (const auto& [thing, cell] : static_cast<const StaticCells*>(now)->cells) {
+            if (thing >= cells_.size()) cells_.resize(thing + 1);
+            GroundCell& own = cells_[thing];
+            const std::uint8_t zoom = own.zoom, rotation = own.rotation;
+            own = cell;
+            if (!cell.keeps) continue;
+            own.zoom = zoom;
+            own.rotation = rotation;
+        }
     }
     template <class T>
     static void Put(std::vector<const T*>& list, std::uint32_t at, const T* now) {
@@ -90,6 +146,8 @@ private:
 
     std::vector<const StaticPage*> pages_;
     std::vector<const StaticQuadrant*> quadrants_;
+    std::vector<const StaticModel*> models_;   // by thing
+    std::vector<GroundCell> cells_;            // by thing
     std::uint64_t picture_ = 0;
 };
 

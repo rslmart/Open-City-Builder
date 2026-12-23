@@ -25,6 +25,7 @@ static inline int RenderRefBacktrace(void**, int) { return 0; }
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
+#include <typeinfo>
 #include <utility>
 #include <vector>
 
@@ -46,6 +47,7 @@ static inline int RenderRefBacktrace(void**, int) { return 0; }
 #include "sc4/RenderProperties.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4/SimStreamOps.h"
+#include "render/scene/GroundDrawing.h"
 #include "sc4/StaticScene.h"
 
 namespace sc4 {
@@ -1392,6 +1394,7 @@ void cSC43DRender::QueueModelChange(SC43DGridElement* element, s3d::cIS3DModelIn
     // The tail of InsertModel / RemoveModel / MoveModel / ChangeModel: reference the model for the queue, mark the
     // element queued and append the item (with the caller's box, or the empty box for the changes that carry none).
     model->AddRef();
+    if (statics_) statics_->Changed(*element);   // port
     element->flags = static_cast<std::uint16_t>(element->flags | 0x10);
     ModelChangeQueueItem item;
     item.model = model;
@@ -1586,6 +1589,7 @@ bool cSC43DRender::ChangeModel(s3d::cIS3DModelInstance* model, int change) {
     if (element) {
         result = true;
         if (change == 1) {
+            if (statics_) statics_->Changed(*element);   // port
             const s3d::SC4DrawAttributes attributes = model->GetDrawAttributes();
             // The original tests the byte after the flags word (local_7f at +1 of the returned struct).
             if (((attributes.flags >> 8) & 0xff) == 0) {
@@ -2083,7 +2087,11 @@ void cSC43DRender::ReevaluateBackingStoreObjectFlags() {
             element->flags = static_cast<std::uint16_t>(flags | 0x8);
             if (!ModelShouldGoIntoBackingStore(element))
                 element->flags = static_cast<std::uint16_t>(flags & ~0x8u);
-            if (statics_ && ((element->flags ^ flags) & 0x8) != 0) quadGrid_->SetQuadrantFlagsForElement(element, 0);   // port: its quadrants' lists changed
+            if (statics_ && ((element->flags ^ flags) & 0x8) != 0) {   // port: its quadrants' lists changed, and it may have drawn itself meanwhile
+                quadGrid_->SetQuadrantFlagsForElement(element, 0);
+                if ((element->flags & 0x8) != 0) statics_->Changed(*element);
+                else statics_->Left(*element);
+            }
         }
     }
     // The original walks the grid's own quadrant vectors; the port walks the axes.
@@ -2710,8 +2718,12 @@ void cSC43DRender::ForgetThing(std::uint32_t thing) {
     if (statics_) statics_->Gone(thing);
 }
 
+void cSC43DRender::SceneModelChanged(s3d::cIS3DModelInstance* model) {
+    if (const auto* element = statics_ ? static_cast<SC43DGridElement*>(model->GetCustomData()) : nullptr) statics_->Changed(*element);
+}
+
 void cSC43DRender::SyncStatics() {
-    if (quadGrid_ && statics_->Extract(*quadGrid_)) statics_->drawing.Acquire();
+    if (quadGrid_ && statics_->Extract(*quadGrid_, drawContext_->LightingManager(), sceneCheck)) statics_->drawing.Acquire();
 }
 
 // DrawStaticView from the drawing's own lists and boxes, still with the city lock held.
@@ -2721,9 +2733,11 @@ void cSC43DRender::DrawStaticThings(int x0, int z0, int x1, int z1, const float*
     order.clear();
     statics_->again.clear();
     statics_->drawing.Walk(x0, z0, x1, z1, [&](std::uint32_t thing, const cS3DBoundingBox& box) {
-        // A texture's number, which most classes change in their draw: asked for here until the thing has a record that knows it.
+        // A texture's number, which most classes change in their draw: the city is asked for a thing without a record.
         std::uint32_t sortValue = 0;
-        statics_->Model(thing)->GetSortValue(sortValue);
+        if (const scene::StaticModel* model = statics_->drawing.Model(thing)) sortValue = model->sortValue;
+        else if (const scene::GroundCell* cell = statics_->drawing.Cell(thing)) sortValue = cell->sortValue;
+        else statics_->Model(thing)->GetSortValue(sortValue);
         order.push_back({thing, scene::DepthKey(box, projection, sortValue)});
     });
     scene::SortByKey(order.data(), static_cast<int>(order.size()), true);
@@ -2739,14 +2753,67 @@ void cSC43DRender::DrawStaticThings(int x0, int z0, int x1, int z1, const float*
     DrawInPasses(*drawContext_, order, statics_->again, [this](const scene::StaticDrawing::Entry& entry) { return DrawStaticThing(entry.thing); });
 }
 
-// Where the classes' records come in: a thing that has one is drawn from it, the others draw themselves.
-bool cSC43DRender::DrawStaticThing(std::uint32_t thing) { return statics_->Model(thing)->Draw(drawContext_, false) == 2; }
+// A thing that has a record is drawn from it, the others draw themselves. True: it wants another render pass.
+bool cSC43DRender::DrawStaticThing(std::uint32_t thing) {
+    if (scene::GroundCell* cell = statics_->drawing.Cell(thing)) {
+        if (sceneCheck) CheckStaticCell(thing, *cell);
+        ++statics_->drawn;
+        return moverModels_->DrawCell(*drawContext_, *cell) == 2;
+    }
+    const scene::StaticModel* model = statics_->drawing.Model(thing);
+    const scene::GroundDrawing* light = drawContext_->SceneLight();
+    if (!model || (model->light.from == scene::TakenLight::From::Scene && !light) || drawContext_->ShowsBoundingBoxes()) {
+        ++statics_->live;
+        return statics_->Model(thing)->Draw(drawContext_, false) == 2;
+    }
+    if (sceneCheck) {
+        bool same = statics_->SameModel(thing, drawContext_->LightingManager());
+        if (cS3DVector3 live; same && model->light.from == scene::TakenLight::From::Scene && drawContext_->LightingManager()->GetModelLight(statics_->Model(thing), live)) {
+            const cS3DVector3 own = light->ModelLight(model->light.box, model->light.shadow);
+            same = std::memcmp(&live, &own, sizeof live) == 0;
+        }
+        NoteStaticCheck(thing, same);
+    }
+    ++statics_->drawn;
+    const scene::MoverResource& records = *model->shape->records;
+    const scene::ModelView view = drawContext_->ModelDrawView();
+    scene::PreparedModel prepared;
+    scene::PrepareModel(view, model->transform, view.cullSmall ? scene::LargestExtent(model->light.box) : 0.0f, prepared);
+    drawContext_->SubmitModel(prepared, model->transform, nullptr, records.meshes.data(), records.materials.data(), static_cast<int>(records.meshes.size()),
+                              model->attributes, false, &model->light, records.textures.data());
+    return false;
+}
+
+void cSC43DRender::NoteStaticCheck(std::uint32_t thing, bool same) {
+    ++statics_->drawsChecked;
+    if (same || ++statics_->drawDifferences > 20) return;
+    const s3d::cIS3DModelInstance& model = *statics_->Model(thing);
+    std::fprintf(stderr, "scenecheck: static view: thing %u of type %s draws something else than its record\n", thing, typeid(model).name());
+}
+
+// The calls of the ground texture's own draw against those from its record, both only written down.
+void cSC43DRender::CheckStaticCell(std::uint32_t thing, scene::GroundCell cell) {
+    std::uint64_t sums[2] = {};
+    int results[2] = {};
+    scene::DrawTape<SC4DrawContext> tape;
+    for (int i = 0; i < 2; ++i) {
+        tape.Clear();
+        tape.summing = true;
+        *recordContext_ = *drawContext_;
+        recordContext_->RecordOn(&tape);
+        results[i] = i == 0 ? statics_->Model(thing)->Draw(recordContext_.get(), false) : moverModels_->DrawCell(*recordContext_, cell);
+        recordContext_->RecordOn(nullptr);
+        sums[i] = tape.sum;
+    }
+    NoteStaticCheck(thing, sums[0] == sums[1] && results[0] == results[1]);
+}
 
 // ---- the dynamic view's scene (port, built-in mod "simthread": sc4/MoverScene.h) ----
 void cSC43DRender::EnableMovers(IMoverModels& models) {
     if (!initialized_ || movers_) return;
     movers_ = std::make_unique<cMoverScene>(models);
-    statics_ = std::make_unique<cStaticScene>();
+    statics_ = std::make_unique<cStaticScene>(models);
+    moverModels_ = &models;
     recordContext_ = std::make_unique<SC4DrawContext>();
     if (cIGZMessageServer2* server = host_ ? host_->MessageServer() : nullptr) server->AddNotification(this, kCityShutdownMessage);
 }
@@ -2758,6 +2825,10 @@ void cSC43DRender::EndMoverEpoch() {
     if (sceneCheck)
         std::fprintf(stderr, "scenecheck: model light: %u worked out ahead, %u by the manager, %u differences\n", light.ahead, light.asked, light.differences);
     if (sceneCheck) std::fprintf(stderr, "scenecheck: kept draws: %u written down, %u differences\n", movers_->keptWritten, movers_->keptDifferences);
+    if (sceneCheck)
+        std::fprintf(stderr, "scenecheck: static records: %u draws from them, %u live, %u checked, %u differences; sent %u models, %u shapes, %u ground textures\n",
+                     std::exchange(statics_->drawn, 0), std::exchange(statics_->live, 0), std::exchange(statics_->drawsChecked, 0), std::exchange(statics_->drawDifferences, 0),
+                     statics_->sent.models, statics_->sent.shapes, statics_->sent.cells);
     if (sceneCheck)
         std::fprintf(stderr, "scenecheck: static view: %u redraws, %u differences; sent %llu bytes, %u pages, %u lists\n", std::exchange(statics_->redrawsChecked, 0),
                      std::exchange(statics_->differences, 0), static_cast<unsigned long long>(statics_->sent.bytes), statics_->sent.pages, statics_->sent.quadrants);
@@ -3132,10 +3203,15 @@ void cSC43DRender::DoSingleModelStaticDrawAddition(s3d::cIS3DModelInstance* mode
     drawContext_->SetViewUpdateReason(kViewUpdateDirtyRectModel);
     Set3DCameraView();
     drawContext_->SetRenderPass(0);
+    std::uint32_t thing = 0;   // port: with the static view's scene, its number plus one
+    if (statics_) {
+        SyncStatics();
+        if (const auto* element = static_cast<SC43DGridElement*>(model->GetCustomData()); element && (element->flags & 0x8) != 0) thing = element->thing;
+    }
     int result = 2;
     do {
         if (drawContext_->RenderPass() > 11) break;
-        result = model->Draw(drawContext_, false);
+        result = thing != 0 ? (DrawStaticThing(thing - 1) ? 2 : 1) : model->Draw(drawContext_, false);
         drawContext_->SetRenderPass(drawContext_->RenderPass() + 1);
     } while (result == 2);
     if (backingStoreValid_) {

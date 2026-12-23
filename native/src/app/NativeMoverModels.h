@@ -6,6 +6,7 @@
 #include "s3d/ModelInstanceAnimatedMesh.h"
 #include "s3d/ModelInstanceAnimatedSprite.h"
 #include "s3d/ModelProcessor.h"
+#include "sc4/CellTextureModel.h"
 #include "sc4/MoverScene.h"
 
 namespace native {
@@ -45,6 +46,13 @@ public:
     bool ReadSprite(s3d::cIS3DModelInstance* model, SC4DrawContext& context, bool inView, scene::Sprite& out) override {
         return dynamic_cast<s3d::cS3DModelInstanceAnimatedSprite*>(model)->Look(&context, inView, out);
     }
+    bool IsAnimated(s3d::cIS3DModelInstance* model) override { return typeid(*model) == typeid(s3d::cS3DModelInstanceAnimated); }
+    bool IsCell(s3d::cIS3DModelInstance* model) override { return typeid(*model) == typeid(sc4::cSC4CellTextureModel); }
+    bool ReadCell(s3d::cIS3DModelInstance* model, bool again, std::uint32_t& told, bool drawnLiveToo, scene::GroundCell& out) override {
+        return dynamic_cast<sc4::cSC4CellTextureModel*>(model)->ReadRecord(again, told, drawnLiveToo, out);
+    }
+    void CellDrawn(s3d::cIS3DModelInstance* model, std::uint32_t told, const scene::GroundCell& cell) override { dynamic_cast<sc4::cSC4CellTextureModel*>(model)->DrawnFromRecord(told, cell); }
+    int DrawCell(SC4DrawContext& context, scene::GroundCell& cell) override { return sc4::cSC4CellTextureModel::DrawRecord(context, cell); }
 };
 
 }  // namespace native
