@@ -11,6 +11,7 @@
 #include "app/NativeAudioDirector.h"
 #include "app/NativeBoot.h"
 #include "app/NativeCity.h"
+#include "app/NativeEffects.h"
 #include "app/NativeLighting.h"
 #include "app/NativeMods.h"
 #include "gz/Win.h"
@@ -68,9 +69,11 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         TickAmbience();
         const double heard = platform::PerfNowMs();
         Pump();
+        const double pumped = platform::PerfNowMs();
+        RecordEffects();
         if (platform::PerfLogOn())
-            platform::PerfNote("simthread step: light %.2f anim %.2f ambience %.2f pump %.2f wait %.2f held %zu", lit - start, animated - lit, heard - animated,
-                               platform::PerfNowMs() - heard,
+            platform::PerfNote("simthread step: light %.2f anim %.2f ambience %.2f pump %.2f effects %.2f wait %.2f held %zu", lit - start, animated - lit,
+                               heard - animated, pumped - heard, platform::PerfNowMs() - pumped,
                                platform::CityLockData().workerWaitMs, SL::spMS2 ? static_cast<cGZMessageServer2*>(SL::spMS2)->HeldCount() : std::size_t{0});
     }
 

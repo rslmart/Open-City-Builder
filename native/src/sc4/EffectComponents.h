@@ -84,6 +84,8 @@ public:
     virtual void RemoveNotification(cIGZMessageTarget2* target, std::uint32_t message) = 0;
     virtual void PostSoundEvent(std::uint32_t event, std::uint32_t a, std::uint64_t b, std::uint64_t c, std::uint64_t d) = 0;   // SL::spSS vslot 0x50
     virtual bool HasSoundSystem() = 0;
+    // port: the camera and the view are the main thread's. Another thread's call waits for that thread's next turn (built-in mod "simthread").
+    virtual void OnMainThread(std::function<void()> call) { call(); }
 };
 IEffectsHost* EffectsHost();
 void SetEffectsHost(IEffectsHost* host);
@@ -187,6 +189,9 @@ public:
     bool Following() const { return follow_; }
 
 private:
+    void Place();    // Start's work on the camera
+    void Follow();
+    void OnMainThread(void (cSC4CameraEffect::*call)());
     cSC4CameraDescription* description_;   // +0x20 (reference held)
     cS3DVector3 position_;                 // +0x28
     bool started_ = false;                 // +0x34

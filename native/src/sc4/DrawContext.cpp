@@ -1119,6 +1119,11 @@ void SC4DrawContext::LendVertices(const void* begin, std::size_t bytes) {
     tape_->lentEnd = tape_->lentBegin + bytes;
 }
 
+void SC4DrawContext::CallLater(void (*call)(SC4DrawContext& playing, void* self), void* self) {
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { call(c, self); });
+    call(*this, self);
+}
+
 void SC4DrawContext::RecordCamera() {
     static_assert(std::is_trivially_copyable_v<s3d::cS3DCamera>);
     if (!camera_) return tape_->Put([](SC4DrawContext& c, std::byte*) { c.SetCamera(nullptr); });

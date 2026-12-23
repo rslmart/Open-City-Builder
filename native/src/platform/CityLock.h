@@ -63,7 +63,7 @@ struct CityWorkerHooks {
     virtual double MsUntilTick() = 0;                      // normal mode, the cadence rule: 0 = tick now, else how long to sleep
     virtual std::uint32_t Tick(std::uint32_t number) = 0;  // one framework tick of the simulator services; the days it passed
     virtual bool Behind() { return false; }                // the simulation has work left that is due
-    virtual void Step() {}                                 // the city's animation pass and its messages (CityHandStep)
+    virtual void Step() {}                                 // the city's animation pass, its messages and its effects (CityHandStep)
 };
 
 // Why a frame of the ordinary loop waited for the city. Store: the city view has no picture that it can draw again. Frame: the frame

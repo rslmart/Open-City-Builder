@@ -8,7 +8,10 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -16,6 +19,8 @@
 #include "gz/CommandParameterSet.h"
 #include "platform/SimClock.h"
 #include "sc4/EffectsManager.h"
+#include "sc4/EffectsRecord.h"
+#include "render/SimGL.h"
 #include "sc4/RenderProperties.h"
 #include "sc4/DrawContext.h"
 #include "FakeRender3D.h"
@@ -1176,6 +1181,248 @@ void TestUpdateDrawOrder() {
     SetParticlesTerrain(nullptr);
 }
 
+// ---- the effects recorded and replayed (port: sc4/EffectsRecord.h, built-in mod "simthread") ----
+// The game's adapter: the particle systems' calls go to the draw context that Update was given.
+class ForwardingDraw final : public IParticlesDrawContext {
+public:
+    SC4DrawContext* context = nullptr;
+    void SetVertexBuffer(std::uint32_t format, std::uint32_t count, const void* vertices) override {
+        context->SetVertexBuffer(static_cast<int>(format), count, vertices);
+    }
+    void DrawPrims(std::uint32_t primitive, int first, int count) override { context->DrawPrims(static_cast<int>(primitive), first, count); }
+    void DrawPrimsIndexed(std::uint32_t primitive, int count, const std::uint16_t* indices) override {
+        context->DrawPrimsIndexed(static_cast<int>(primitive), count, indices);
+    }
+    void SetTexture(int texture, int stage) override { context->SetTexture(texture, stage); }
+    void SetRenderState(const cSC4PackedRenderState& state) override { context->SetRenderState(state); }
+    void SetSelfLitShade(const cS3DVector3& shade) override { context->SetSelfLitShade(shade); }
+    void ResetShade() override { context->ResetShade(); }
+    void ResetModelViewTransform() override { context->ResetModelViewTransform(); }
+    int Rotation() const override { return 0; }
+    void GetBillboardBasis(cS3DVector3& a, cS3DVector3& b) const override { a = {0.0f, 0.0f, 1.0f}; b = {1.0f, 0.0f, 0.0f}; }
+};
+
+// What reaches the driver, with the vertices of each draw.
+struct DrawListDriver final : sc4test::FakeGDriver {
+    std::vector<std::string> calls;
+    std::vector<int> textures;
+    const std::uint8_t* vertices = nullptr;
+    int stride = 0;
+    int VertexFormatStride(gd::eGDVertexFormat format) const override { return static_cast<int>(nRZSimGL::StandardVFStride(format)); }
+    void InterleavedArrays(gd::eGDVertexFormat format, int, const void* data) override {
+        vertices = static_cast<const std::uint8_t*>(data);
+        stride = VertexFormatStride(format);
+    }
+    void DrawElements(gd::eGDPrimType, int count, gd::eGDType, const void* data) override {
+        std::string call = "draw ";
+        const auto* indices = static_cast<const std::uint16_t*>(data);
+        for (int i = 0; i < count; ++i) call.append(reinterpret_cast<const char*>(vertices + indices[i] * stride), static_cast<std::size_t>(stride));
+        calls.push_back(call);
+    }
+    void SetTexture(std::uint32_t texture, std::uint32_t stage) override {
+        calls.push_back("texture " + std::to_string(texture) + " " + std::to_string(stage));
+        textures.push_back(static_cast<int>(texture));
+    }
+    void LoadMatrix(const float* m) override { calls.emplace_back(reinterpret_cast<const char*>(m), 16 * sizeof(float)); }
+};
+
+// A manager with two moving systems, and a picture's context.
+struct RecordedEffects {
+    FakeHost host;
+    FakeParticlesTerrain terrain;
+    OrderTextures textures;
+    ForwardingDraw forward;
+    cSC4RenderProperties properties;
+    DrawListDriver driver;
+    SC4DrawContext context;
+    s3d::cS3DCamera camera;
+    cSC4EffectsManager manager;
+    std::vector<cSC4ParticlesDescription> descriptions;
+    std::vector<cSC4ParticlesEffect*> effects;
+    cSC4EffectsRecords records;
+    cSC4EffectsRecords::View view;
+    int moves = 0;
+
+    RecordedEffects() {
+        SetEffectsManagerHost(&host);
+        SetParticlesTerrain(&terrain);
+        SetParticlesTextures(&textures);
+        host.drawContext = &forward;
+        context.SetDriver(&driver);
+        context.SetRenderProperties(&properties);
+        context.Init();
+        context.SetCamera(&camera);
+        manager.AddRef();
+        manager.SetHost(&host);
+        CHECK(manager.Init());
+        descriptions.push_back(DrawnDescription(1, 9.0f, 5.0f, 0.0f));
+        descriptions.push_back(DrawnDescription(2, 1.0f, 1.0f, 0.0f));
+        for (cSC4ParticlesDescription& description : descriptions) {
+            cSC4ParticlesEffect* effect = manager.NewParticlesEffect();
+            effect->SetDescription(&description);
+            effect->Start(0);
+            effect->SuppressEmission();   // the test's own particle only: no random draws
+            auto* particle = reinterpret_cast<cSC4EffectsParticle*>(effect->CreateParticle());
+            particle->position = cS3DVector3{description.origin[0], 0.0f, description.origin[2]};
+            particle->velocity = cS3DVector3{3.0f, 5.0f, 0.0f};
+            effect->AddParticle(reinterpret_cast<cSCParticle*>(particle));
+            effects.push_back(effect);
+        }
+        driver.calls.clear();
+        driver.textures.clear();
+    }
+    ~RecordedEffects() {
+        Remove();
+        manager.Shutdown();
+        SetParticlesTextures(nullptr);
+        SetParticlesTerrain(nullptr);
+        SetEffectsManagerHost(nullptr);
+    }
+    void Remove() {
+        for (cSC4ParticlesEffect* effect : std::exchange(effects, {})) effect->Stop(false, false);
+    }
+    auto Move() {
+        return [this](SC4DrawContext& to) {
+            ++moves;
+            forward.context = &to;
+            manager.Update(&to);
+            forward.context = nullptr;
+        };
+    }
+    void Turn(bool steps, bool replay = true) { records.Draw(context, view, steps, replay, Move()); }
+    void Step(std::uint32_t microseconds) {
+        manager.DoAnimationTick(microseconds);
+        records.Record(view, Move());
+    }
+    std::vector<std::string> Calls() { return std::exchange(driver.calls, {}); }
+};
+
+void TestRecordAndReplay() {
+    // The same moves and draws from the direct pass and from a record. What the first picture leaves in the context is the same too.
+    std::vector<std::string> direct, moved;
+    {
+        RecordedEffects e;
+        e.Turn(false);
+        const auto still = e.Calls();
+        e.Step(500000);
+        CHECK(e.moves == 1 && !e.records.Wanted() && !e.records.Take());   // the mod off: no record
+        e.Turn(false);
+        direct = e.Calls();
+        std::printf("recorded effects: %zu calls\n", direct.size());
+        CHECK(e.moves == 2 && direct.size() >= 4 && direct != still);   // each system's texture and quad
+        e.manager.DoAnimationTick(500000);
+        e.Turn(false);
+        moved = e.Calls();
+        CHECK(moved != direct);
+    }
+    {
+        RecordedEffects e;
+        e.Turn(true);   // no record yet: moved and drawn here, and one is asked for
+        e.Calls();
+        CHECK(e.moves == 1 && e.records.Wanted());
+        e.Step(500000);
+        CHECK(e.driver.calls.empty() && e.moves == 2);
+        e.Step(500000);                                  // one record for one picture; the time goes on for the next
+        CHECK(e.moves == 2);
+        CHECK(e.records.Take() && !e.records.Take());
+        e.Turn(true);
+        CHECK(e.moves == 2 && e.Calls() == direct);
+        e.records.Record(e.view, e.Move());
+        e.Turn(true);                                    // not taken: the picture stays with the one before
+        CHECK(e.Calls() == direct);
+        CHECK(e.records.Take());
+        e.Turn(true);
+        CHECK(e.Calls() == moved);
+
+        // paused: records go on, and nothing in them moves
+        e.host.simulatorSpeed = 0.0f;
+        e.Step(500000);
+        CHECK(e.moves == 4 && e.records.Take());
+        e.Turn(true);
+        CHECK(e.Calls() == moved);
+
+        // the effects and their memory go between the record and its picture
+        e.Step(500000);
+        CHECK(e.records.Take());
+        e.Remove();
+        e.manager.Update(nullptr);
+        SC4DrawContext::Tape tape;
+        SC4DrawContext recorder = e.context;
+        recorder.RecordOn(&tape);
+        e.records.Draw(recorder, e.view, true, true, e.Move());
+        recorder.RecordOn(nullptr);
+        tape.Play(e.context, {0, tape.End()});
+        e.context.AdoptCamera(&e.camera);
+        CHECK(e.driver.textures.size() >= 2 && e.driver.calls.size() == moved.size());
+        e.Calls();
+        e.records.Clear();   // the city goes: neither the kept picture nor the next step has anything
+        tape.Play(e.context, {0, tape.End()});
+        e.context.AdoptCamera(&e.camera);
+        CHECK(e.Calls().empty() && !e.records.Wanted());
+    }
+    {   // the view turned, or a flash runs: this turn does it, and the record of before is not shown again
+        RecordedEffects e;
+        e.Turn(true);
+        e.Step(500000);
+        CHECK(e.records.Take());
+        e.view.right.x = 1.0f;
+        e.Turn(true);
+        CHECK(e.moves == 3 && !e.Calls().empty());
+        e.Step(500000);
+        CHECK(e.records.Take());
+        e.Turn(true, false);
+        CHECK(e.moves == 5);
+        e.Turn(true);
+        CHECK(e.moves == 6);
+        e.Calls();
+    }
+    {   // a flash is the turn's: a record's Update would only let its time pass
+        RecordedEffects e;
+        cSC4LightDescription light;
+        light.colors.push_back(cS3DVector3{1.0f, 1.0f, 1.0f});
+        light.intensities.push_back(1.0f);
+        light.range = 1.0f;
+        CHECK(!e.manager.ScreenFlashRuns(e.context));
+        e.manager.StartScreenFlash(light, nullptr, 0.0f);
+        e.properties.SetBoolValue(31, true);
+        CHECK(e.manager.ScreenFlashRuns(e.context));
+        e.properties.SetBoolValue(31, false);   // off: it never ends, and is never drawn
+        CHECK(!e.manager.ScreenFlashRuns(e.context));
+    }
+    {   // steps on one thread; turns with the city and kept pictures without it on the other (SAN=thread)
+        RecordedEffects e;
+        std::mutex city;
+        SC4DrawContext::Tape kept;
+        std::thread steps([&] {
+            for (int i = 0; i < 300; ++i) {
+                {
+                    const std::lock_guard<std::mutex> lock(city);
+                    e.Step(1000);
+                }
+                std::this_thread::yield();
+            }
+        });
+        int shown = 0;
+        for (int i = 0; i < 300; ++i) {
+            shown += e.records.Take() ? 1 : 0;
+            if (i % 3 == 0) {
+                const std::lock_guard<std::mutex> lock(city);
+                kept.Clear();
+                SC4DrawContext recorder = e.context;
+                recorder.RecordOn(&kept);
+                e.records.Draw(recorder, e.view, true, true, e.Move());
+                recorder.RecordOn(nullptr);
+            }
+            kept.Play(e.context, {0, kept.End()});
+            e.context.AdoptCamera(&e.camera);
+            CHECK(e.Calls().size() >= 4);
+            std::this_thread::yield();
+        }
+        steps.join();
+        std::printf("recorded effects: %d records shown in 300 pictures\n", shown);
+    }
+}
+
 void TestDuplicateBindings() {
     FakeHost host;
     SetEffectsManagerHost(&host);
@@ -1666,6 +1913,7 @@ int main() {
     TestInitShutdownAndTick();
     TestParticlePool();
     TestUpdateDrawOrder();
+    TestRecordAndReplay();
     TestDuplicateBindings();
     TestParseEffectsFiles();
     TestCreateEffectCommand();
