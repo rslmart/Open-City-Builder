@@ -156,14 +156,18 @@ int main() {
         CHECK(a->key == 0x10203 && a->travelType == 1 && a->x == 2 && a->z == 3 && !a->inQueue && !a->closed);
         CHECK(map.GetNode(0x10203) == a);
         std::set<TripNode*> seen;
-        for (std::uint32_t i = 0; i < 9000; ++i) seen.insert(map.GetNode(i * 7 + 1));   // crosses two block boundaries
+        const auto keyOf = [](std::uint64_t i) { return i % 2 ? i * 7 + 1 : (i << 32) | 0x10000; };   // in turn as in a 512-cell city
+        for (std::uint32_t i = 0; i < 9000; ++i) seen.insert(map.GetNode(keyOf(i)));   // two block boundaries, the table grows twice
         CHECK(seen.size() == 9000);
+        int lost = 0;
+        for (std::uint32_t i = 0; i < 9000; ++i) {
+            TripNode* n = map.GetNode(keyOf(i));
+            lost += n->key != keyOf(i) || seen.count(n) == 0;
+        }
+        CHECK(lost == 0);
         int count = 0;
         map.ForEachAllocated([&](TripNode*) { ++count; });
         CHECK(count == 9001 || count == 9000);   // 0x10203 may coincide with none of them
-        int chained = 0;
-        map.ForEachBucketNode([&](TripNode*) { ++chained; });
-        CHECK(chained == count);
         a->cost = 4.0f;
         map.Clear();
         int after = 0;
@@ -568,6 +572,34 @@ int main() {
         }
         pf->Release();
         CHECK(found > 2500 && border > 100 && wrong == 0);
+    }
+
+    // --- the nearest-node fallback: a road all of whose cells are equally near to the end rectangle ---
+    {
+        struct LongRoad : RoadHost {   // row 2 of an 80 x 9 city
+            static bool On(int x, int z) { return unsigned(x) < 80 && z == 2; }
+            int CityWidthInCells() override { return 80; }
+            std::uint16_t Connections(int t, int x, int z) override { return t == 1 && On(x, z) ? 0xffff : 0; }
+            bool CellNetwork(int n, int x, int z, float& inverse, std::uint8_t& type, float& extra) override {
+                inverse = extra = 0.0f; type = 0;
+                return n == 1 && On(x, z);
+            }
+            bool LotAtCell(int, int, SC4RectInt32&, cISCPropertyHolder*& holder) override { holder = nullptr; return false; }
+        } city;
+        cSC4PathFinder* pf = new cSC4PathFinder(&city);
+        pf->AddRef();
+        pf->Init();
+        pf->SetTripDestinationFilter(3);
+        pf->SetStartRect({73, 2, 73, 2});
+        pf->SetEndRect({0, 5, 79, 5});
+        pf->SetFlag(2);
+        pf->SetMaxTripLength(1000.0f);
+        std::deque<RouteData> route;
+        pf->SetRouteInfo(&route);
+        CHECK(pf->FindPath() == 1 && pf->GetTrafficArrived() == 0);
+        // the original's walk takes the lowest bucket, which holds two of the nodes: an older one at x = 74 and this one
+        CHECK(route.size() > 30 && route.back().x == 36 && route.back().z == 2);
+        pf->Release();
     }
 
     // --- shutdown ---
