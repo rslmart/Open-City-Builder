@@ -1213,58 +1213,68 @@ void PlanFrameStart() {
     gFrameStartMs = late >= 0 && late < FrameCapMs() / 4 ? gFrameStartMs + FrameCapMs() : now;
 }
 
-// The next picture's moving models, decals and shadows (built-in mod "simthread"; render/scene/, sc4/MoverScene.h,
-// sc4/GroundScene.h), after the last thing that changes them and before the drawing. The city's part is copied out with the city
-// lock held; the rest needs no city, so the simulation thread may tick meanwhile (mayRelease: Frame() only). SC4_SCENE_FREE=0 keeps
-// the lock for all of it.
-void PrepareScene(bool mayRelease) {
-    const auto cause = [](const char* text) { return *text ? text : "-"; };
-    if (!platform::CityWorkerExists()) return;
-    sc4::cSC43DRender* render = native::CityRenderer();
-    cMoverScene* movers = render ? render->Movers() : nullptr;
-    if (!movers) {
-        if (gDriver) gDriver->RunUploads();
-        return;
-    }
+// SC4_SCENE_FREE=0 keeps the city lock while a picture is prepared and drawn (built-in mod "simthread").
+bool SceneFree() {
     static const bool release = [] {
         const char* text = std::getenv("SC4_SCENE_FREE");
         return !text || std::strcmp(text, "0") != 0;
     }();
-    render->ExtractMovers();
-    sc4::cGroundScene* ground = native::g_groundScene;
-    if (ground) native::ExtractGroundScene(*render);
-    const std::size_t groundBytes = ground ? ground->drawing.link.WaitingBytes() : 0;   // what this picture sent
+    return release;
+}
+
+// The next picture's decals and shadows (built-in mod "simthread"; render/scene/, sc4/GroundScene.h), after the last thing that
+// changes them and before the drawing. The city's part is copied out with the city lock held; the rest needs no city, so the
+// simulation thread may tick meanwhile (mayRelease: Frame() only). What moves is copied out by the renderer itself, inside the draw
+// (cSC43DRender::DrawMovingView).
+void PrepareScene(bool mayRelease) {
+    if (!platform::CityWorkerExists()) return;
+    sc4::cSC43DRender* render = native::CityRenderer();
+    sc4::cGroundScene* ground = render && render->Movers() ? native::g_groundScene : nullptr;
+    if (!ground) {
+        if (gDriver) gDriver->RunUploads();
+        return;
+    }
+    native::ExtractGroundScene(*render);
+    const std::size_t groundBytes = ground->drawing.link.WaitingBytes();   // what this picture sent
     const double extracted = platform::PerfNowMs(), firstHold = extracted - platform::CityLockData().mainHoldSince;
     double prepared = 0;
-    bool open = false;
     {
-        platform::CityFreePart free(mayRelease && release);
-        open = free.Open();
+        platform::CityFreePart free(mayRelease && SceneFree());
         if (gDriver) gDriver->RunUploads();
-        movers->drawing.Prepare();
-        if (ground) ground->drawing.Prepare();
+        ground->drawing.Prepare();
         prepared = platform::PerfNowMs();
     }
     // whatever the simulation thread queued meanwhile is in GL now (CityLockReacquired), before anything is drawn
-    if (gLaps.on) {
-        static unsigned locked = 0;   // pictures prepared with the lock held
-        if (!open) ++locked;
+    if (gLaps.on) {   // how often each was drawn as prepared / live after all (of the picture before), and how often the arrays were built
+        const auto cause = [](const char* text) { return *text ? text : "-"; };
         char text[256];
-        const scene::MoverLink& link = movers->drawing.link;
-        std::snprintf(text, sizeof text, " hold1=%.2f free=%.2f back=%.2f movers=%zu prep=%u live=%u streambytes=%zu resets=%llu skipped=%llu locked=%u",
-                      firstHold, prepared - extracted, platform::PerfNowMs() - prepared, movers->Count(), render->moversPrepared,
-                      render->moversLive, link.WaitingBytes(), static_cast<unsigned long long>(link.Resets()),
-                      static_cast<unsigned long long>(link.Skipped()), locked);
-        gLaps.scene = text;   // prep and live: of the picture before
-        if (ground) {   // the ground's: pictures drawn as prepared / live after all, and how often the arrays were built
-            const scene::GroundLink& groundLink = ground->drawing.link;
-            std::snprintf(text, sizeof text, " shadows=%u/%u/%u decals=%u/%u/%u livecause=%s,%s groundbytes=%zu groundresets=%llu",
-                          ground->shadowCount.prepared, ground->shadowCount.live, ground->drawing.shadowBuilds, ground->decalCount.prepared,
-                          ground->decalCount.live, ground->drawing.decalBuilds, cause(ground->shadowCount.cause), cause(ground->decalCount.cause),
-                          groundBytes, static_cast<unsigned long long>(groundLink.Resets()));
-            gLaps.scene += text;
-        }
+        std::snprintf(text, sizeof text, " hold1=%.2f free=%.2f back=%.2f shadows=%u/%u/%u decals=%u/%u/%u livecause=%s,%s groundbytes=%zu groundresets=%llu",
+                      firstHold, prepared - extracted, platform::PerfNowMs() - prepared, ground->shadowCount.prepared, ground->shadowCount.live,
+                      ground->drawing.shadowBuilds, ground->decalCount.prepared, ground->decalCount.live, ground->drawing.decalBuilds,
+                      cause(ground->shadowCount.cause), cause(ground->decalCount.cause), groundBytes,
+                      static_cast<unsigned long long>(ground->drawing.link.Resets()));
+        gLaps.scene = text;
     }
+}
+
+// The windows and the city view, whose moving part may be drawn with the city lock released (Frame() only).
+void PlotFrame() {
+    sc4::cSC43DRender* render = platform::CityWorkerExists() ? native::CityRenderer() : nullptr;
+    const bool movers = render && render->Movers();
+    if (movers) render->SetFreeDraw(SceneFree());
+    gMgr->Plot();
+    if (render != native::CityRenderer() || !movers) return;
+    render->SetFreeDraw(false);
+    if (!gLaps.on) return;
+    static unsigned locked = 0;   // pictures drawn with the lock held
+    const sc4::cSC43DRender::MovingStats& stats = render->movingStats;
+    const scene::MoverLink& link = render->Movers()->drawing.link;
+    if (!stats.open) ++locked;
+    char text[256];
+    std::snprintf(text, sizeof text, " movers=%zu prep=%u live=%u extract=%.2f draw=%.2f tapebytes=%zu streambytes=%zu resets=%llu skipped=%llu locked=%u scenediff=%u",
+                  render->Movers()->Count(), stats.models, stats.recorded, stats.extractMs, stats.drawMs, stats.tapeBytes, link.WaitingBytes(),
+                  static_cast<unsigned long long>(link.Resets()), static_cast<unsigned long long>(link.Skipped()), locked, stats.differences);
+    gLaps.scene += text;
 }
 
 void Frame() {
@@ -1342,7 +1352,7 @@ void Frame() {
     gLaps.Lap("pump");
     PrepareScene(true);
     if (platform::CityWorkerExists()) gLaps.Lap("scene");
-    if (!native::GraphicsDrawPaused()) gMgr->Plot();   // cGZGraphicSystem::Draw returns at once while the draw is paused
+    if (!native::GraphicsDrawPaused()) PlotFrame();   // cGZGraphicSystem::Draw returns at once while the draw is paused
     gLaps.Lap("plot");
     // SC4_FLASHPROBE (kits): the top-left 120x80 of the drawn frame, its mean luminance, with the lit flash alpha of the frame
     // (a lightning flash lasts 0.5 s: a scheduled screenshot misses it when frames are slow, the probe sees every frame)

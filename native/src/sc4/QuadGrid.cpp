@@ -7,12 +7,14 @@
 
 void SC4QuadGridQuadrant::AddElement(SC4GridElement* element) {
     elements.push_back(element);
+    changed = true;
     ++element->refCount;
 }
 
 void SC4QuadGridQuadrant::RemoveElement(SC4GridElement* element) {
     auto it = std::find(elements.begin(), elements.end(), element);
     if (it == elements.end()) return;
+    changed = true;
     const std::int16_t remaining = --element->refCount;
     if (element && remaining == 0) delete element;
     if (it != elements.end() - 1) *it = elements.back();
@@ -24,6 +26,7 @@ void SC4QuadGridQuadrant::RemoveAllElements() {
         if (--element->refCount == 0 && element) delete element;
     }
     elements.clear();
+    changed = true;
 }
 
 SC4QuadGrid::SC4QuadGrid(float size, float cellSize) : size_(size) { SetSize(size, cellSize); }
@@ -177,6 +180,7 @@ void SC4QuadGrid::SetQuadrantFlagsForElement(const SC4GridElement* element, std:
     for (int x = xMin; x <= xMax; ++x) {
         for (int z = zMin; z <= zMax; ++z) {
             SC4QuadGridQuadrant& q = grid_[x][z];
+            q.changed = true;
             q.flags = (q.flags & 0xffff0000u) | ((q.flags | flags) & 0xffffu);
         }
     }

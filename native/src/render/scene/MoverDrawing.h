@@ -1,85 +1,131 @@
-// The moving plain models as the drawing keeps them (built-in mod "simthread", port): one resource per model (its mesh and
-// material records) and, for each picture, a transform and draw attributes in a packet. Prepare needs no city lock: it reads the
-// link only. The city's side is sc4/MoverScene.h.
+// The dynamic view as the drawing keeps it (built-in mod "simthread", port): one resource per moving plain model (its mesh and
+// material records), and in each picture's packet what else moves: every such model's transform, attributes and light, every
+// animated sprite with its vertices, and the recorded draw calls (DrawTape.h) of the other models in view and of the view objects
+// drawn before and after the models. The packet also has the quadrants the models stand in, so that the walk over them (which are
+// in view, in what order) needs no city either. The city's side is sc4/MoverScene.h.
 #pragma once
 
 #include <cstdint>
 #include <vector>
 
+#include "render/scene/DrawOrder.h"
+#include "render/scene/DrawTape.h"
 #include "render/scene/ModelDraw.h"
 #include "render/scene/SceneLink.h"
 #include "s3d/MeshAndMaterial.h"
+
+class SC4DrawContext;   // the tapes are played on it; nothing here looks inside
 
 namespace scene {
 
 struct MoverResource : Returnable {
     std::vector<s3d::MeshRecord> meshes;
     std::vector<s3d::MaterialRecord> materials;
-    void* cityReference = nullptr;   // the city's: what keeps the records' pointers alive (only its side looks at it)
+    std::vector<MaterialTextures> textures;   // by material, as they were when it was sent
+    void* cityReference = nullptr;            // the city's: what keeps the records' pointers alive (only its side looks at it)
 };
 
 struct Mover {
     Handle handle;
     cS3DTransform transform;
     s3d::SC4DrawAttributes attributes;
-    float largestExtent = 0.0f;      // of its world bounds; 0 while small models are not left out
+    float largestExtent = 0.0f;   // of its world bounds; 0 while small models are not left out
+    ModelLight light;             // of those in view; the others have the global one
 };
+
+// A model of the dynamic view, as the walk sees it. A further kind needs a record here, its city side in cMoverScene and
+// cSC43DRender::ExtractMovingView, and its draw in cSC43DRender::DrawMovingModel.
+struct Moving {
+    // Nothing: it draws nothing now, but has its place in the order. Recorded: any other class, while it is in view.
+    enum class Kind : std::uint8_t { Nothing, Plain, Sprite, Recorded };
+    Kind kind = Kind::Nothing;
+    bool back = false;               // the second list, back to front
+    std::uint32_t at = 0;            // in the packet's list of its kind
+    std::int32_t x0 = 0, z0 = 0;     // its first quadrant
+    std::uint32_t sortValue = 0;
+    cS3DBoundingBox box;
+};
+struct RecordedPass {   // a recorded model's calls of one render pass
+    DrawTape<SC4DrawContext>::Range calls;
+    std::uint32_t next = 0;   // 1 + the place of its next pass; 0: it wants none
+};
+struct Quadrant {
+    std::int32_t x = 0, z = 0;
+    std::uint32_t begin = 0, end = 0;   // in `order`
+};
+
 struct MoverPicture {
     ModelView view;
+    float projection[4] = {};                        // DepthKey's
+    std::int32_t x0 = 0, z0 = 0, x1 = -1, z1 = -1;   // the quadrants in view
+    std::vector<Quadrant> quadrants;                 // by x, then z
+    std::vector<std::uint32_t> order;                // places in `moving`, in the quadrants' own order (equal keys depend on it)
+    std::vector<Moving> moving;
     std::vector<Mover> movers;
+    std::vector<Sprite> sprites;
+    std::vector<RecordedPass> passes;
+    DrawTape<SC4DrawContext> tape;
+    DrawTape<SC4DrawContext>::Range before, highlights, after;   // the view objects under the models, the highlighted models, the view objects over them
+
+    void Clear() {
+        x1 = z1 = -1;
+        quadrants.clear();
+        order.clear();
+        moving.clear();
+        movers.clear();
+        sprites.clear();
+        passes.clear();
+        tape.Clear();
+        before = highlights = after = {};
+    }
 };
 using MoverLink = SceneLink<MoverResource, MoverPicture>;
 
 class MoverDrawing {
 public:
-    struct Prepared {
-        const Mover* mover = nullptr;
-        const MoverResource* resource = nullptr;
-        PreparedModel model;
+    struct Entry {
+        const Moving* model = nullptr;
+        std::uint32_t key = 0;
+        std::uint32_t pass = 0;   // a recorded model's next one, as in RecordedPass::next
     };
 
     explicit MoverDrawing(std::size_t byteLimit) : link(byteLimit) {}
 
-    // Takes the newest packet, if there is one, and works its movers out for its view. The picture before is drawn by now.
-    void Prepare() {
+    // Takes the newest packet, if there is one. The picture before is drawn by now.
+    bool Acquire() {
         link.FinishPicture(picture_);
-        if (!link.Acquire(++picture_)) return;
-        const MoverPicture& picture = link.Current().body;
-        count_ = 0;
-        slots_.clear();
-        if (prepared_.size() < picture.movers.size()) prepared_.resize(picture.movers.size());
-        for (const Mover& mover : picture.movers) {
-            const MoverResource* resource = link.Find(mover.handle);
-            if (!resource) continue;
-            Prepared& p = prepared_[count_];
-            p.mover = &mover;
-            p.resource = resource;
-            PrepareModel(picture.view, mover.transform, mover.largestExtent, p.model);
-            if (mover.handle.index >= slots_.size()) slots_.resize(mover.handle.index + 1, 0);
-            slots_[mover.handle.index] = ++count_;
-        }
+        return link.Acquire(++picture_);
     }
-    const ModelView& View() { return link.Current().body.view; }
-    std::uint32_t PreparedCount() const { return count_; }
-    const Prepared* Find(const Handle& handle) const {
-        if (handle.index >= slots_.size() || slots_[handle.index] == 0) return nullptr;
-        const Prepared& p = prepared_[slots_[handle.index] - 1];
-        return p.mover->handle == handle ? &p : nullptr;
+    // The dynamic view's walk (0x100764240): the models of the quadrants in view, each once, sorted front to back and back to front.
+    void Walk() {
+        front.clear();
+        back.clear();
+        const MoverPicture& in = link.Current().body;
+        for (const Quadrant& q : in.quadrants) {
+            if (q.x < in.x0 || q.x > in.x1 || q.z < in.z0 || q.z > in.z1) continue;
+            for (std::uint32_t n = q.begin; n < q.end; ++n) {
+                const Moving& m = in.moving[in.order[n]];
+                // drawn from the first of its quadrants that is in view
+                if (q.x > (m.x0 > in.x0 ? m.x0 : in.x0) || q.z > (m.z0 > in.z0 ? m.z0 : in.z0)) continue;
+                (m.back ? back : front).push_back({&m, DepthKey(m.box, in.projection, m.sortValue), m.kind == Moving::Kind::Recorded ? m.at + 1 : 0});
+            }
+        }
+        SortByKey(back.data(), static_cast<int>(back.size()), false);
+        SortByKey(front.data(), static_cast<int>(front.size()), true);
     }
     // Nothing is kept: everything goes to the return list (the caller holds the city).
     void Drop() {
-        slots_.clear();
-        count_ = 0;
+        front.clear();
+        back.clear();
         link.Drop();
+        link.Current().body.Clear();
     }
 
     MoverLink link;
+    std::vector<Entry> front, back;
 
 private:
     std::uint64_t picture_ = 0;
-    std::vector<Prepared> prepared_;       // the first count_ are this picture's
-    std::vector<std::uint32_t> slots_;     // by handle index: 1 + the place in prepared_
-    std::uint32_t count_ = 0;
 };
 
 }  // namespace scene
