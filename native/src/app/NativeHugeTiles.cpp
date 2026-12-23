@@ -139,24 +139,29 @@ fs::path FreeName(const fs::path& directory, const fs::path& name) {
     return candidate;
 }
 
-// A city save itself, not a link to one: what Combine moves and a tile's folder gives back.
-bool IsSave(const fs::path& path) {
-    std::error_code error;
-    return path.extension() == ".sc4" && fs::is_regular_file(fs::symlink_status(path, error));
-}
-
-// Whether something other than an ordinary file or folder is there: a link, on Windows also a junction (any reparse point), or
-// what cannot be told.
+// Whether something other than an ordinary file or folder is there: a link, on Windows also a junction (the reparse points that
+// stand for another place; OneDrive marks ordinary files as reparse points too), or what cannot be told.
 bool IsLink(const fs::path& path) {
     std::error_code error;
     const fs::file_status status = fs::symlink_status(path, error);
     if (status.type() == fs::file_type::not_found) return false;
 #if defined(_WIN32)
-    const DWORD attributes = GetFileAttributesW(path.c_str());
-    if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) return true;
+    WIN32_FIND_DATAW found;
+    const HANDLE search = FindFirstFileW(path.c_str(), &found);
+    if (search == INVALID_HANDLE_VALUE) return true;
+    FindClose(search);
+    if ((found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && IsReparseTagNameSurrogate(found.dwReserved0)) return true;
 #endif
     return !fs::is_directory(status) && !fs::is_regular_file(status);
 }
+
+bool IsFile(const fs::path& path) {
+    std::error_code error;
+    return fs::is_regular_file(fs::symlink_status(path, error)) && !IsLink(path);
+}
+
+// A city save itself, not a link to one: what Combine moves and a tile's folder gives back.
+bool IsSave(const fs::path& path) { return path.extension() == ".sc4" && IsFile(path); }
 
 // The tile's folder may come with a downloaded region: one that is a link to another place is not read, emptied or removed.
 bool LinkedElsewhere(const fs::path& dir) { return IsLink(dir) || IsLink(dir.parent_path()); }
@@ -197,7 +202,7 @@ bool ReadHugeTileParts(const std::string& regionDir, int x, int z, int side, Hug
     out = HugeTileParts{};
     std::string text(0x4000, '\0');   // (four file names: a longer list is not Combine's, and cut off)
     std::ifstream file;
-    if (!linked && !IsLink(dir / kPartsFile)) file.open(dir / kPartsFile, std::ios::binary);
+    if (!linked && IsFile(dir / kPartsFile)) file.open(dir / kPartsFile, std::ios::binary);
     file.read(text.data(), std::streamsize(text.size()));
     text.resize(std::size_t(file.gcount()));
     std::istringstream stream(text);
@@ -284,7 +289,7 @@ void SettleHugeTiles(const std::string& regionDir, const std::vector<cISC4Region
     std::vector<fs::path> dirs;
     for (fs::directory_iterator it(all, error), end; !error && it != end; it.increment(error)) dirs.push_back(it->path());
     for (const fs::path& dir : dirs) {
-        if (LinkedElsewhere(dir) || !fs::is_regular_file(fs::symlink_status(dir / kPendingFile, error))) continue;
+        if (LinkedElsewhere(dir) || !IsFile(dir / kPendingFile)) continue;
         std::basic_istringstream<fs::path::value_type> name(dir.filename().native());
         fs::path::value_type separator{};
         int x = -1, z = -1, side = 8;
@@ -299,8 +304,9 @@ void SettleHugeTiles(const std::string& regionDir, const std::vector<cISC4Region
             there = there || (tile.x == x && tile.z == z && size == side);
             inside = inside || (size >= side && x >= tile.x && x < tile.x + size && z >= tile.z && z < tile.z + size);
         }
-        if (there && cRZFile::FlushToDisk(regionDir)) fs::remove(dir / kPendingFile, error);
-        if (!inside) MovePartsBack(regionDir, dir);
+        if (!cRZFile::FlushToDisk(regionDir)) continue;   // config.bmp as read may not be on the disk yet
+        if (there) fs::remove(dir / kPendingFile, error);
+        else if (!inside) MovePartsBack(regionDir, dir);
         if (Debug()) std::fprintf(stderr, "huge tiles: settled %d,%d side %d%s\n", x, z, side, there ? ", nothing to move" : inside ? ", left alone" : "");
     }
 }

@@ -230,6 +230,9 @@ int main() {
             CHECK(!again.Open(2, 0, 1));
         }
         CHECK(cRZFile::Copy(cRZString("/x/.DS_Store"), cp, true));  // skipped, reports success
+        const cRZString named((std::string(dir) + "/City - .DS_Store.sc4").c_str());   // port: a file with the text in its name is copied
+        const cRZString back((std::string(dir) + "/named").c_str());
+        CHECK(cRZFile::Copy(p, named, false) && cRZFile::Copy(named, back, false) && cRZFile::GetLength(back) == cRZFile::GetLength(p));
         CHECK(cRZFile::GetAttribute(p, cRZFile::kAttrReadable | cRZFile::kAttrWritable | cRZFile::kAttrFile));
         CHECK(!cRZFile::GetAttribute(p, cRZFile::kAttrDirectory));
         CHECK(cRZFile::GetAttribute(cRZString(dir), cRZFile::kAttrDirectory));

@@ -547,11 +547,12 @@ bool cRZFile::FileExists(const cIGZString& path) {
 }
 
 bool cRZFile::Copy(const cIGZString& source, const cIGZString& dest, bool overwrite) {
-    if (source.ReverseFindChars(".DS_Store", 0xffffffffu, true) != static_cast<std::size_t>(-1))
-        return true;  // Finder metadata is silently skipped
-    if (!overwrite && FileExists(dest)) return false;    // Windows 0x0091a2f9: CopyFileA(.., bFailIfExists = !overwrite)
+    // Finder metadata is silently skipped (port: the file's own name; the original skips any path with the text in it)
+    const std::string name = source.ToChar();
+    if (name.compare(name.rfind('/') + 1, std::string::npos, ".DS_Store") == 0) return true;
     int in = ::open(NativePath(source), kOpenBinary);
     if (in == -1) return false;
+    // Windows 0x0091a2f9: CopyFileA(.., bFailIfExists = !overwrite)
     int out = ::open(NativePath(dest), kOpenWriteOnly | kOpenCreate | (overwrite ? kOpenTruncate : kOpenExclusive) | kOpenBinary, kFilePermissions);   // macOS 0x601
     bool ok = false;
     if (out != -1) {
@@ -582,7 +583,12 @@ bool cRZFile::FlushToDisk(const std::filesystem::path& path) {
 #else
     const int fd = ::open(path.c_str(), O_RDONLY);
     if (fd == -1) return false;
-    const bool ok = ::fsync(fd) == 0 || errno == EINVAL || errno == ENOTSUP;   // (a file system without it, as some network ones)
+#if defined(F_FULLFSYNC)   // macOS: fsync leaves the bytes in the drive's own cache
+    const bool full = ::fcntl(fd, F_FULLFSYNC) != -1;
+#else
+    const bool full = false;
+#endif
+    const bool ok = full || ::fsync(fd) == 0 || errno == EINVAL || errno == ENOTSUP;   // (a file system without it, as some network ones)
     ::close(fd);
 #endif
     return ok;
