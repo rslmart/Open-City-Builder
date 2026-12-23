@@ -1236,12 +1236,13 @@ void PlanFrameStart() {
 // that only moves does not count: it would take a turn from every frame. A turn is long where much moves (the animation of a large city
 // takes 30 ms): while the simulation is behind, the interval's turns also leave it as much time as the last one and its step took
 // (platform::CityPace), unless a drag waits (a mouse that moves with a button down).
+bool gScriptTurn = false;   // a script's step waits for a turn, as a scrolling view does
 double gPacedMs = 0, gRefreshMs = 1000.0 / 60.0;   // when the last frame was presented; the display's period
 bool TurnDue(double at) {
     const sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
     const bool share = !native::HeldInput().Any([](const SDL_Event& e) { return e.type == SDL_EVENT_MOUSE_MOTION && e.motion.state != 0; });
     const double due = std::max(gFrameStartMs + FrameCapMs(), share ? NowMs() + platform::CityShareLeftMs() : 0.0);
-    return due <= at + 1.0 || platform::CityLockData().asked != 0 ||
+    return due <= at + 1.0 || gScriptTurn || platform::CityLockData().asked != 0 ||
            native::HeldInput().Any([](const SDL_Event& e) { return e.type != SDL_EVENT_MOUSE_MOTION; }) || (view && (view->IsScrolling() || view->IsSimHiddenPaused()));
 }
 // The wait for the display is most of a frame. The turn that the next frame wants is asked for shortly before it starts: the tick that
@@ -3142,7 +3143,16 @@ int RunScenario(const std::string& path) {
         } else if (command == "camscroll") {   // camscroll DEGREES DISTANCE COUNT: the city camera scrolled COUNT times as the keys and edges scroll it (ScrollByViewportAngle, clamped to the scroll bounds), then its target
             float degrees = 0, distance = 0; int count = 1; words >> degrees >> distance >> count;
             sc4::cSC4CameraControl* camera = gAppWindow && gAppWindow->View3D() ? gAppWindow->View3D()->CameraControl() : nullptr;
-            for (int i = 0; camera && i < count; ++i) { camera->ScrollByViewportAngle(degrees * 3.14159265f / 180.0f, distance); Frame(); }
+            {
+                const platform::CityLoop loop;   // as the game's own loop: a step in a turn, then its picture
+                const auto step = [&] { camera->ScrollByViewportAngle(degrees * 3.14159265f / 180.0f, distance); };
+                for (int i = 0; camera && i < count; ++i) {
+                    if (!FreeOfCity()) { step(); Frame(); continue; }
+                    gScriptTurn = true;
+                    native::g_cityInbox.Ask(true, [&] { step(); gScriptTurn = false; });
+                    while (gScriptTurn) { Nap(); Frame(); }
+                }
+            }
             if (camera) std::printf("camscroll: target %.0f,%.0f\n", camera->ViewTarget().x, camera->ViewTarget().z);
             if (camera && sc4::CameraControlHost()) {   // the city corners its scroll bounds are made from
                 cS3DVector3 corner;
@@ -3291,7 +3301,11 @@ int RunScenario(const std::string& path) {
             const std::uint32_t start = native::NativeSimDayNumber();
             const double began = ScriptNowMs(), end = began + limit;
             native::NativeSimCounters(nullptr);
-            while (native::NativeSimDayNumber() - start < static_cast<std::uint32_t>(days) && ScriptNowMs() < end) { Frame(); Nap(); }
+            {
+                const platform::CityLoop loop;   // as the game's own loop: between two pictures the day is that of the last tick's end
+                const auto day = [] { return FreeOfCity() ? native::g_shownCity.Now().dateNumber : native::NativeSimDayNumber(); };
+                while (day() - start < static_cast<std::uint32_t>(days) && ScriptNowMs() < end) { Frame(); Nap(); }
+            }
             native::NativeSimCounters("wait-days");
             const std::uint32_t passed = native::NativeSimDayNumber() - start;
             std::printf("scenario %d: %u days in %.0f ms\n", number, passed, ScriptNowMs() - began);

@@ -15,6 +15,7 @@ struct CityFigures {   // as it stands: no city
     bool city = false, simulator = false;   // there is one; the date, the speed and the pause are a simulator's
     std::string name;
     int day = 0, month = 0, year = 0, startYear = 0;
+    std::uint32_t dateNumber = 0;
     int population = 0, mayorRating = 0;
     std::int64_t funds = 0;
     int speed = 0, cheetahFactor = 0;

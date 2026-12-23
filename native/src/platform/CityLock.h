@@ -432,7 +432,7 @@ private:
     CityReleaseWindow window_;
 };
 
-// The ordinary loop (the game's own, and a test script's plain wait): its frames go by turns while a city view is up. The main thread
+// The ordinary loop (the game's own, and a test script's waits and scrolling): its frames go by turns while a city view is up. The main thread
 // has the city again when the scope ends.
 class CityLoop {
 public:

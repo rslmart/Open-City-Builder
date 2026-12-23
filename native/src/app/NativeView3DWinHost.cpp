@@ -266,6 +266,7 @@ void CopyCityFigures(native::CityFigures& out) {
     if (auto* s = CityComponentAs<cSC4Simulator>(CityComponent::Simulator, kGZCLSID_cSC4Simulator)) {
         out.simulator = true;
         s->GetSimDate(&out.year, &out.month, &out.day, nullptr, nullptr);
+        out.dateNumber = s->GetSimDateNumber();
         cGZDate start;
         s->GetSimStartDate(start);
         out.startYear = static_cast<int>(start.Year());
