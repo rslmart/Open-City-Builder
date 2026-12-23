@@ -41,7 +41,8 @@ class FakeHost : public IFlammabilityHost, public ISerializableFactory {
 public:
     int CitySizeXInCells() override { return 16; }
     int CitySizeZInCells() override { return 16; }
-    bool RandomDisastersBlocked() override { return false; }
+    bool RandomDisastersBlocked() override { return blocked; }
+    std::uint32_t GrowthScale() override { return scale; }
     bool PickRandomLotCell(int&, int&) override { return false; }
     void StartFire(int x, int z, bool lot, int intensity) override { fires.push_back({x, z, lot, intensity}); }
     float GetOrdinanceFlameResistance() override { return resistance; }
@@ -87,6 +88,8 @@ public:
     int weather = 0;
     int messages = 0;
     bool registered = false;
+    bool blocked = false;
+    std::uint32_t scale = 1;   // the hugegrowth mod's k
 };
 
 }  // namespace
@@ -298,6 +301,28 @@ int main() {
         seg->Release();
     }
     unlink(rtPath.c_str());
+
+    // native (hugegrowth mod): one roll a pass at k = 1 (256 cells at 6 a day: days 43, 86), one every 10 days at k = 4, never
+    // when random disasters are blocked. Every roll starts a fire here once the first pass has found the hotspot.
+    for (const bool blocked : {false, true}) {
+        for (const std::uint32_t k : {1u, 4u}) {
+            host.scale = k;
+            host.blocked = blocked;
+            cSC4FlammabilitySimulator rolls(&host);
+            CHECK(rolls.Init());
+            rolls.OnMessage(kFlammabilityMsgOccupantAdded, &building);
+            host.fires.clear();
+            std::vector<int> days;
+            for (int day = 1; day <= 88; ++day) {
+                rolls.OnMessage(kMessageDailyTick, nullptr);
+                for (; days.size() < host.fires.size();) days.push_back(day);
+            }
+            CHECK(days == (blocked ? std::vector<int>{} : k == 1 ? std::vector<int>{43, 86} : std::vector<int>{50, 60, 70, 80}));
+            rolls.Shutdown();
+        }
+    }
+    host.scale = 1;
+    host.blocked = false;
 
     CHECK(sim.Shutdown() && !host.registered);
     std::printf(failures ? "FAILED (%d)\n" : "PASS sc4_flammability\n", failures);

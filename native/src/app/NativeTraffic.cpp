@@ -382,10 +382,7 @@ public:
         return day;
     }
     std::uint32_t SimDateNumber() override { cSC4Simulator* s = Simulator(); return s ? s->GetSimDateNumber() : 0; }
-    std::uint32_t GrowthScale() override {   // the hugegrowth mod's k, as the building development simulator latched it
-        sc4::cSC4BuildingDevelopmentSimulator* bds = NativeBuildingDevelopmentSimulator();
-        return bds ? bds->GrowthScale() : 1u;
-    }
+    std::uint32_t GrowthScale() override { return NativeGrowthScale(); }
     // The lot's building as a property holder (a station's switch rules and capacity are on its exemplar).
     // GetTransitSwitchQueryData: the switch's building (the entry's +0) vslot 0x30, its property holder (budget item lookup).
     sc4::cISCPropertyHolder* TransitSwitchProperties(void* occupant) override {

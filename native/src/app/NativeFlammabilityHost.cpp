@@ -25,6 +25,7 @@ sc4::cISC4Occupant* NativeLotMessageBuilding(cIGZUnknown* unknown);
 void NativeStartRandomFire(int x, int z, bool onRandomLot, int cause);
 float NativeOrdinanceFactor(std::uint32_t property, std::uint32_t index);
 int NativeCurrentSeason();
+std::uint32_t NativeGrowthScale();   // app/NativeBuildingDevelopment.cpp
 int NativeZoneTypeAt(int x, int z);
 void NativeRecordHistory(std::uint32_t id, std::int32_t value);
 
@@ -117,6 +118,7 @@ public:
         static const bool noRandomFire = [] { const char* v = std::getenv("SC4_NORANDOMFIRE"); return v && *v == '1'; }();
         return noRandomFire || NativeTutorialRunning();
     }
+    std::uint32_t GrowthScale() override { return NativeGrowthScale(); }
     bool PickRandomLotCell(int& x, int& z) override { return NativeRandomLotBuildingCell(x, z); }
     void StartFire(int x, int z, bool onRandomLot, int cause) override { NativeStartRandomFire(x, z, onRandomLot, cause); }
     float GetOrdinanceFlameResistance() override { return NativeOrdinanceFactor(kOrdinanceFlameResistance, 0); }

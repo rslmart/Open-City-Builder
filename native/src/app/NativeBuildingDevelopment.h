@@ -16,6 +16,7 @@ namespace native {
 // Replaces the generated neutral host; installed before the city's components Init.
 void InstallBuildingDevelopmentHost();
 sc4::cSC4BuildingDevelopmentSimulator* NativeBuildingDevelopmentSimulator();   // the city's (SL::spBuildingDevelopmentSim), null without a city
+std::uint32_t NativeGrowthScale();   // the hugegrowth mod's k, as that simulator latched it; 1 without a city
 float NativeStagePopulationMultiplier(int difficulty);   // the BDS table 0x47e2c383 at a difficulty (1 without a city / past its end)
 
 // The building development simulator's catalogue for the growth developers' host (NativeGrowthDevelopers.cpp cannot include

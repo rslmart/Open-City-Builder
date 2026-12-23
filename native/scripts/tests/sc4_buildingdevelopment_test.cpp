@@ -762,6 +762,32 @@ int main() {
         host.scale = 1;
         growth->Release();
     }
+    // ---- native: the decline plan has k tracts due a day, and the day declines k of them in the plan's order
+    for (const std::uint32_t k : {1u, 4u}) {
+        auto* decline = new cSC4BuildingDevelopmentSimulator();
+        decline->AddRef();
+        Tract tract;
+        tract.results.assign(6, 12);
+        host.tract = &tract;
+        host.scale = k;
+        CHECK(decline->Init());
+        Source falling(-30, 1, {{0, 9, 1}, {1, 9, 1}, {2, 9, 1}, {3, 9, 1}, {4, 9, 1}, {5, 9, 1}});
+        decline->SetDeveloperForTest(0x1010, &falling);
+        decline->PlanDecline();
+        bool days = decline->DeclinePlan().size() == 6;
+        std::uint32_t n = 0;
+        for (const DeclineEntry& entry : decline->DeclinePlan()) days = days && entry.day == 7 + n++ / k;
+        CHECK(days);
+        decline->DoDailySimulation();                                      // day 7
+        bool order = tract.executed.size() == k;
+        for (std::size_t i = 0; i < tract.executed.size(); ++i) order = order && tract.executed[i].a == static_cast<int>(i);
+        CHECK(order && decline->DeclinePlan().size() == 6 - k);
+        decline->SetDeveloperForTest(0x1010, nullptr);
+        decline->Shutdown();
+        host.tract = nullptr;
+        host.scale = 1;
+        decline->Release();
+    }
     // ---- native: the construction-resource bounds x k (8,192 / 20,480 shipped), and the 16-bit getters hold at 65,535
     {
         auto* growth = new cSC4BuildingDevelopmentSimulator();

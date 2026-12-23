@@ -288,7 +288,8 @@ const std::vector<BuiltinMod>& BuiltinMods() {
         {"hugegrowth", "Huge Cities Run at Large-City Pace",
          "With 512x512 Cities on, 512 and 1024 cities develop as fast for their land as a large city does: each day "
          "their developers try four (512) or sixteen (1024) times as many lots, with as much more time and construction "
-         "for it. Cities up to 256 cells grow as before. Takes effect when a city is opened.",
+         "for it. Traffic updates, declining lots and the chances of a random fire scale too. Cities up to 256 "
+         "cells run as before. Takes effect when a city is opened.",
          kCity, {}, {}, "hugecities", true},
         {"keptshadows", "Kept Building Shadows",
          "The shapes of the building shadows are kept from one frame to the next and worked out again only when something they "

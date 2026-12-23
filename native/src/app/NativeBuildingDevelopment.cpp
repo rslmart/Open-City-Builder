@@ -501,6 +501,10 @@ cSC4BuildingDevelopmentSimulator* CityBuildingDevelopment() {
 }  // namespace
 
 cSC4BuildingDevelopmentSimulator* NativeBuildingDevelopmentSimulator() { return CityBuildingDevelopment(); }
+std::uint32_t NativeGrowthScale() {
+    cSC4BuildingDevelopmentSimulator* bds = CityBuildingDevelopment();
+    return bds ? bds->GrowthScale() : 1u;
+}
 // cSC4BuildingDevelopmentSimulator::AddNewFoundationOccupant for the lot developer's foundations (app/NativeLotConstruction.cpp).
 bool NativeAddNewFoundationOccupant(std::uint32_t type, int usage, float position[3], float width, float depth, int rotation, float bottom) {
     cSC4BuildingDevelopmentSimulator* bds = CityBuildingDevelopment();

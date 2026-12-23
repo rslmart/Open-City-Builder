@@ -834,9 +834,10 @@ bool cSC4BuildingDevelopmentSimulator::GrowPass(bool first, std::uint64_t& slice
 }
 
 // 0x10014edcc: grow (the planned mode would execute its plan instead), then the decline plan.
+// native (hugegrowth mod): k decline passes a day, each as the original's one; k = 1 is the original.
 void cSC4BuildingDevelopmentSimulator::DoDailySimulation() {
     Grow();
-    ExecuteDeclinePlan();
+    for (std::uint32_t pass = 0; pass < growthScale_; ++pass) ExecuteDeclinePlan();
 }
 
 // 0x10014ee44: once the previous month's stages are done, the construction resources become the R + C + I demand (channels
@@ -1308,7 +1309,7 @@ void cSC4BuildingDevelopmentSimulator::CreateDeveloper(cISCPropertyHolder* prope
 // below -20 takes part, weighted by +0x1a8 less its demand. Tracts are drawn one at a time: a weighted developer is picked at
 // random and the next tract of its decline list joins the plan (a developer whose list is used up adds nothing), until no
 // developer that takes part has tracts left. The n-th tract planned may run from n days after today, so the plan declines
-// at most one tract a day.
+// at most one tract a day. native (hugegrowth mod): k tracts fall due on each day instead; k = 1 is the original.
 void cSC4BuildingDevelopmentSimulator::PlanDecline() {
     declinePlan_.clear();
     struct Cursor {
@@ -1342,7 +1343,7 @@ void cSC4BuildingDevelopmentSimulator::PlanDecline() {
                 if (cursor.next < cursor.list.size()) {
                     const GrowthTract& tract = cursor.list[cursor.next++];
                     DeclineEntry plan;
-                    plan.day = planned++;
+                    plan.day = planned++ / growthScale_;
                     plan.a = tract.x;
                     plan.b = tract.z;
                     plan.source = entry.second;

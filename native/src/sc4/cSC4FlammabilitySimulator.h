@@ -14,6 +14,8 @@
 // merged, only weights >= `minHotspotWeight` kept) and may start a random fire: with probability
 // `randomFireChancePercent`% on a random lot, otherwise at a hotspot chosen with probability
 // curve(weight). Building/prop changes update the cells they cover immediately.
+// native (hugegrowth mod): a city of k times a large city's cells rolls for a random fire k times in 40 days, evenly spaced
+// (every 10 days at 512, 2.5 at 1024), against the last pass's hotspots; the pass itself is unchanged. k = 1 is the original.
 //
 // Tunables come from the simulator exemplar {type 0x6534284a, group 0xe7e2c2db, instance 0xa8f41ee3}:
 //   0xc9b40128 ordinance/weather multiplier (default 1.2)    0x29b40134 civic-lot factor (1.1)
@@ -84,6 +86,7 @@ public:
     virtual bool RandomDisastersBlocked() = 0;                   // city service slot 0x290 -> +0x40
     virtual bool PickRandomLotCell(int& x, int& z) = 0;          // lot manager chain; false when none
     virtual void StartFire(int x, int z, bool onRandomLot, int intensity) = 0;   // disaster manager (fire)
+    virtual std::uint32_t GrowthScale() { return 1; }            // native: the hugegrowth mod's k (HugeGrowthScale)
     // other simulators
     virtual float GetOrdinanceFlameResistance() = 0;             // ordinance sim, property 0x28f42aa0
     virtual int GetCurrentWeather() = 0;                         // 2 == rain (multiplier applies)
@@ -162,6 +165,7 @@ private:
     int tractSize_ = 1;                           // +0xdc
     int cellsPerDayDivisor_ = 40;                 // +0xe0
     int cellsPerDay_ = 0;                         // +0xe4
+    int cellsSinceRoll_ = 0;                      // native: cells walked since the last random-fire roll, when k > 1
     int mergeDistance_ = 8;                       // +0xe8
     int hotspotThreshold_ = 196;                  // +0xec
     int minHotspotWeight_ = 16;                   // +0xf0
