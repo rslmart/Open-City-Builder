@@ -3,6 +3,7 @@
 // arrays from them and needs no city lock: it reads the link only. The city's side is sc4/GroundScene.h.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -16,7 +17,7 @@ namespace scene {
 constexpr int kTileShift = 5, kTileSide = 1 << kTileShift;   // vertices
 
 struct GroundResource : Returnable {
-    enum class Kind : std::uint8_t { Overlay, Heights, Crests };
+    enum class Kind : std::uint8_t { Overlay, Heights, Crests, Splits, Water };
     explicit GroundResource(Kind k) : kind(k) {}
     const Kind kind;
 };
@@ -32,7 +33,8 @@ struct OverlayResource : GroundResource {   // a copy of a cOverlay
     void* texture = nullptr;   // the city's references (only its side looks at what they are): a texture, or a label's text
     void* text = nullptr;
 };
-struct TileResource : GroundResource {   // of a grid with one value per terrain vertex: the altitude, or how far the hills' shadow stands above it
+struct TileResource : GroundResource {   // of a grid with one value per terrain vertex: the altitude, how far the hills' shadow stands above it,
+    // 1 where the cell's other diagonal is used, or the water's depth
     explicit TileResource(Kind k) : GroundResource(k) {}
     int tilesX = 0, tilesZ = 0, tile = 0;   // the grid, and the place in it (row by row)
     float values[kTileSide * kTileSide] = {};
@@ -67,6 +69,7 @@ private:
 struct GroundPicture {
     std::uint64_t serial = 0;   // counts the packets
     int vertsX = 0, vertsZ = 0;
+    float lowest = 0.0f, highest = 0.0f;   // the terrain's range
     HillShade hill;
     KeptView<ShadowView> shadows;
     KeptView<DecalView> decals;
@@ -82,6 +85,7 @@ public:
         link.FinishPicture(picture_);
         if (!link.Acquire(++picture_, [this](const GroundResource* before, const GroundResource* now) { Apply(before, now); })) return;
         ready_ = link.Current().complete;
+        whole_ = ready_ && heights_.Whole(link.Current().body) && splits_.Whole(link.Current().body) && water_.Whole(link.Current().body);
         if (!ready_) return;
         const GroundPicture& in = link.Current().body;
         if (shadowsStale_ || !(in.hill == hill_) || !SameView(in.shadows.view, shadowView_.view)) {
@@ -108,16 +112,29 @@ public:
     // The arrays are those of the packet with this number.
     bool Ready(std::uint64_t serial) { return ready_ && link.Current().body.serial == serial; }
 
+    // The ground of the picture being drawn, for the walks of sc4/TerrainWalks.h. Only while HasSurface(serial).
+    struct Surface {
+        const GroundDrawing& ground;
+        const GroundPicture& in;
+        int CellsX() const { return in.vertsX - 1; }
+        int CellsZ() const { return in.vertsZ - 1; }
+        float Altitude(int x, int z) const { return ground.heights_.At(x, z); }
+        float WaterDepth(int x, int z) const { return ground.water_.At(x, z); }
+        bool Flipped(int x, int z) const { return ground.splits_.At(x, z) != 0.0f; }
+    };
+    bool HasSurface(std::uint64_t serial) { return whole_ && Ready(serial); }   // false: no packet with this number, or a tile is missing
+    Surface CurrentSurface() { return {*this, link.Current().body}; }
+
     // Nothing is kept: everything goes to the return list (the caller holds the city).
     void Drop() {
-        ready_ = false;
+        ready_ = whole_ = false;
         shadowsStale_ = decalsStale_ = true;
         shadows = {};
         decals = {};
         shadowsUsed.clear();
         decalsUsed.clear();
         for (auto& layer : overlays_) layer.clear();
-        heights_ = crests_ = {};
+        heights_ = crests_ = splits_ = water_ = {};
         link.Drop();
     }
 
@@ -134,6 +151,10 @@ private:
         float At(int x, int z) const {
             const TileResource* tile = tiles[static_cast<std::size_t>((z >> kTileShift) * tilesX + (x >> kTileShift))];
             return tile->values[(z & (kTileSide - 1)) * kTileSide + (x & (kTileSide - 1))];
+        }
+        bool Whole(const GroundPicture& in) const {
+            return !tiles.empty() && tilesX == (in.vertsX + kTileSide - 1) >> kTileShift && tilesZ == (in.vertsZ + kTileSide - 1) >> kTileShift &&
+                   std::find(tiles.begin(), tiles.end(), nullptr) == tiles.end();
         }
         void Set(const TileResource& tile) {
             if (tile.tilesX != tilesX || tile.tilesZ != tilesZ) {
@@ -177,22 +198,23 @@ private:
                 if (overlay.flags & kDecal) decalsStale_ = true;
             } else {
                 const auto& tile = *static_cast<const TileResource*>(r);
-                Grid& grid = r->kind == GroundResource::Kind::Heights ? heights_ : crests_;
+                using Kind = GroundResource::Kind;
+                Grid& grid = r->kind == Kind::Heights ? heights_ : r->kind == Kind::Crests ? crests_ : r->kind == Kind::Splits ? splits_ : water_;
                 if (r == now) grid.Set(tile);
                 else grid.Forget(tile);
-                shadowsStale_ = true;
-                if (r->kind == GroundResource::Kind::Heights) decalsStale_ = true;
+                if (r->kind == Kind::Heights || r->kind == Kind::Crests) shadowsStale_ = true;
+                if (r->kind == Kind::Heights) decalsStale_ = true;
             }
         }
     }
 
     std::uint64_t picture_ = 0;
-    bool ready_ = false, shadowsStale_ = true, decalsStale_ = true;
+    bool ready_ = false, whole_ = false, shadowsStale_ = true, decalsStale_ = true;
     KeptView<ShadowView> shadowView_;   // what the arrays were built for
     KeptView<DecalView> decalView_;
     HillShade hill_;
     std::vector<const OverlayResource*> overlays_[kGroundLayers];   // by slot: the draw order
-    Grid heights_, crests_;
+    Grid heights_, crests_, splits_, water_;
 };
 
 }  // namespace scene

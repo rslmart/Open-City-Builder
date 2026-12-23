@@ -27,6 +27,7 @@
 
 #include "platform/DetTrace.h"
 #include "platform/MainThread.h"
+#include "platform/Painting.h"
 #include "platform/PerfLog.h"
 #include "platform/SimClock.h"
 
@@ -107,8 +108,14 @@ inline void ThreadCheckFail(const char* what) {
     std::fprintf(stderr, "thread check: %s\n", what);
     std::abort();
 }
+// SC4_PAINTCHECK=1: such an entry point reached from a paint is listed (platform/Painting.h). Normal mode only: in lockstep the city's
+// listeners run inside the paint, as with the mod off.
+inline void NoteCityInPaint(const char* what) {
+    if (tPainting && CitySimThreadMode() == SimThreadMode::Normal) NotePaintRead(what);
+}
 // An entry point of live city state (the agents' messages, the occupant and network managers): the caller owns the city lock.
 inline void AssertCityOwner(const char* what) {
+    NoteCityInPaint(what);
     if (tPreparingPicture) std::fprintf(stderr, "thread check: %s reached while a picture is prepared\n", what);
     else if (OwnsCityLock()) return;
     else std::fprintf(stderr, "thread check: %s reached without the city lock\n", what);
@@ -119,6 +126,7 @@ inline void AssertCityOwner(const char* what) {
 // own, so jobs that a preparation starts are not covered.
 inline void AssertNotPreparing(const char* what) {
     if (tPreparingPicture) AssertCityOwner(what);
+    else NoteCityInPaint(what);
 }
 // A lifecycle site (city load and close, simulator Init and Shutdown): the lock is owned and the worker is parked.
 inline void AssertCityParked(const char* what) {

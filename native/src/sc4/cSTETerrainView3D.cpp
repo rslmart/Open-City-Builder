@@ -13,6 +13,7 @@
 #include "gz/cIGZIStream.h"
 #include "gz/cIGZOStream.h"
 #include "sc4/GeometryUtilities.h"
+#include "sc4/TerrainWalks.h"
 
 namespace sc4 {
 namespace {
@@ -1109,56 +1110,10 @@ bool cSTETerrainView3D::CellLevelHeight(int x, int z, float& height) const {
 // Picking
 // ===============================================================================================================
 bool cSTETerrainView3D::Pick(const float origin[3], const float dir[3], float* outT, bool includeWater) {   // 0x10074da8e (and 0x10074da7c)
-    Shared& s = S();
-    const float boxMin[3] = {0.0f, -32768.0f, 0.0f}, boxMax[3] = {s.citySizeX, 32768.0f, s.citySizeZ};   // ptCityBoundingBoxMin @0x100a29ee0
-    float entry[3] = {origin[0], origin[1], origin[2]};
-    if (!SC4GeometryUtilities::RayIntersectsBoundingBox(origin, dir, boxMin, boxMax, entry)) return false;
-    // Nudge the entry point 4 m inside the city, then walk cell by cell along the dominant axis.
-    const float nx = entry[0] + (entry[0] < s.citySizeX * 0.5f ? 4.0f : -4.0f);
-    const float nz = entry[2] + (entry[2] < s.citySizeZ * 0.5f ? 4.0f : -4.0f);
-    float fx = nx * 0.0625f, fz = nz * 0.0625f;
-    const float adx = std::fabs(dir[0]), adz = std::fabs(dir[2]);
-    float step[2];
-    if (adx <= adz) { step[0] = adz == 0.0f ? 0.0f : adx / adz; step[1] = 1.0f; }
-    else { step[0] = 1.0f; step[1] = adz / adx; }
-    if (dir[0] < 0.0f) step[0] = -step[0];
-    if (dir[2] < 0.0f) step[1] = -step[1];
-    const std::vector<float>* water = includeWater ? &terrain_->WaterDepth() : nullptr;
-    for (int iter = 0; iter < 0x300; ++iter) {
-        const std::int32_t cx = static_cast<std::int32_t>(fx), cz = static_cast<std::int32_t>(fz);
-        if (cx < 0 || cz < 0 || static_cast<std::uint32_t>(cx) >= s.cellCountX || static_cast<std::uint32_t>(cz) >= s.cellCountZ) return false;
-        std::int32_t cand[3][2];
-        if (adx <= adz) { cand[0][0] = cx; cand[0][1] = cz - 1; cand[1][0] = cx; cand[1][1] = cz; cand[2][0] = cx; cand[2][1] = cz + 1; }
-        else { cand[0][0] = cx - 1; cand[0][1] = cz; cand[1][0] = cx; cand[1][1] = cz; cand[2][0] = cx + 1; cand[2][1] = cz; }
-        for (auto& c : cand) {
-            const std::int32_t ux = c[0], uz = c[1];
-            if ((ux | uz) < 0 || static_cast<std::uint32_t>(ux) + 1 >= s.vertexCountX || static_cast<std::uint32_t>(uz) + 1 >= s.vertexCountZ) continue;
-            const float x0 = ux * 16.0f, z0 = uz * 16.0f, x1 = (ux + 1) * 16.0f, z1 = (uz + 1) * 16.0f;
-            const std::int32_t i00 = static_cast<std::int32_t>(s.vertexCountX) * uz + ux;
-            const std::int32_t i01 = i00 + static_cast<std::int32_t>(s.vertexCountX), i11 = i01 + 1, i10 = i00 + 1;
-            float y00 = TV(i00).altitude, y01 = TV(i01).altitude, y11 = TV(i11).altitude, y10 = TV(i10).altitude;
-            if (water) {
-                auto up = [&](float y, std::int32_t i) { const float w = (*water)[static_cast<std::size_t>(i)]; return (std::fabs(w) + w) * 0.5f + y; };
-                y00 = up(y00, i00); y01 = up(y01, i01); y11 = up(y11, i11); y10 = up(y10, i10);
-            }
-            const float P0[3] = {x0, y00, z0}, P1[3] = {x0, y01, z1}, P2[3] = {x1, y11, z1}, P3[3] = {x1, y10, z0};
-            bool hit;
-            if ((TV(i00).flags & 0x3000) == 0) {
-                hit = SC4GeometryUtilities::RayIntersectsTriangle(origin, dir, P0, P1, P2, outT) ||
-                      SC4GeometryUtilities::RayIntersectsTriangle(origin, dir, P0, P2, P3, outT);
-            } else {
-                hit = SC4GeometryUtilities::RayIntersectsTriangle(origin, dir, P0, P1, P3, outT) ||
-                      SC4GeometryUtilities::RayIntersectsTriangle(origin, dir, P3, P1, P2, outT);
-            }
-            if (hit) {
-                if (cursorAutoUpdate_ && selection_) selection_->MarkSelected(std::vector<std::pair<int, int>>{{ux, uz}}, 2, true);
-                return true;
-            }
-        }
-        fx += step[0];
-        fz += step[1];
-    }
-    return false;
+    int cell[2];
+    if (!PickCells(LiveSurface(*terrain_), origin, dir, outT, includeWater, cell)) return false;
+    if (cursorAutoUpdate_ && selection_) selection_->MarkSelected(std::vector<std::pair<int, int>>{{cell[0], cell[1]}}, 2, true);
+    return true;
 }
 
 }  // namespace sc4

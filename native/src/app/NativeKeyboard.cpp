@@ -2,7 +2,6 @@
 #include "rz/cRZVariant.h"
 #include "gz/CommandParameterSet.h"
 
-#include <SDL3/SDL.h>
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -61,11 +60,6 @@ std::uint32_t ExecuteGameCommandWithParameters(std::uint32_t command, std::uint3
         std::printf("keys: command %08x (%08x %08x %08x) -> status %u\n", command, p1, p2, p3, status);
     if (params) params->Release();
     return status;
-}
-
-std::uint32_t KeyModifiers() {
-    const SDL_Keymod mod = SDL_GetModState();
-    return ((mod & SDL_KMOD_SHIFT) ? 1u : 0u) | ((mod & SDL_KMOD_CTRL) ? 2u : 0u) | ((mod & SDL_KMOD_ALT) ? 4u : 0u);
 }
 
 }  // namespace native

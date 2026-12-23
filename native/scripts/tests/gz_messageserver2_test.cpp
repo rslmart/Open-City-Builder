@@ -124,6 +124,12 @@ int main() {
     server->OnTick(16);
     CHECK(late.got.size() == lateBefore && solo.got.size() == 2);
 
+    // port: a send to the listeners a test picks
+    late.got.clear();
+    everything.got.clear();
+    CHECK(server->MessageSendTo(ten, [&](cIGZMessageTarget2* target) { return target == &late; }));
+    CHECK(late.got.size() == 1 && everything.got.empty());
+
     // removing the last listener of a type forgets the type; message creation
     CHECK(server->RemoveNotification(&b, 10) && server->RemoveNotification(&everything, 0));
     void* created = nullptr;

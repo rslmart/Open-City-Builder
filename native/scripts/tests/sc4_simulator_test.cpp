@@ -7,6 +7,7 @@
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/SCProperty.h"
 #include "sc4/SCPropertyHelp.h"
+#include "app/HiddenPause.h"
 #include "sc4/Simulator.h"
 #include "platform/CityLock.h"
 #include "platform/SimClock.h"
@@ -46,9 +47,15 @@ struct Agent final : cIGZMessageTarget2 {
     std::uint32_t Release() override { return 1; }
     bool DoMessage(cIGZMessage2* m) override { got.push_back(m->GetType()); return true; }
 };
+struct IdleHooks final : platform::CityWorkerHooks {
+    bool CanTick() override { return false; }
+    double MsUntilTick() override { return 0.0; }
+    std::uint32_t Tick(std::uint32_t) override { return 0; }
+} g_idle;
 }  // namespace
 
 int main() {
+    platform::MarkMainThread();
     Host host;
     SetSimulatorHost(&host);
     cSC4Simulator sim;
@@ -352,6 +359,30 @@ int main() {
         CHECK(!cadence.WorkDue() && !paceDue && cadence.TickPeriodMs() == 33);
         CHECK(SimThreadWaitDeadline(last, cadence.TickPeriodMs(), paceDue, due) == last + 33);   // never an expired deadline
         cadence.Resume();
+    }
+    {   // the view's pause from a paint (app/HiddenPause.h): made in the city's turn, and its end lost with a city that closes
+        cSC4Simulator paused;
+        paused.SetClockForTest([] { return g_now; });
+        static cSC4Simulator* city = &paused;
+        cRZMessage2Standard started;
+        started.SetType(0x26d31ec1);
+        CHECK(paused.Init() && paused.DoMessage(&started));
+        const auto ask = [](bool pause) {
+            const platform::PaintScope painting(true);
+            native::AskHiddenPause([] { return city; }, pause);
+        };
+        platform::CityStartWorker(platform::SimThreadMode::Normal, &g_idle);
+        ask(true);
+        CHECK(!paused.IsHiddenPaused());
+        native::g_cityInbox.Run();
+        CHECK(paused.IsHiddenPaused());
+        ask(false);
+        native::g_cityInbox.Drop();
+        platform::CityShutdownRelease();
+        CHECK(paused.IsHiddenPaused() && paused.Shutdown() && paused.Init());
+        paused.DoMessage(&started);   // the next city runs
+        CHECK(!paused.IsHiddenPaused());
+        paused.Shutdown();
     }
     if (!failures) std::printf("sc4_simulator OK\n");
     return failures != 0;

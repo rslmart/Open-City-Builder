@@ -15,6 +15,7 @@
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/WinAuraAlert.h"
 #include "sc4/SC4UI.h"
+#include "sc4/ModernCamera.h"
 #include "sc4/View3DWin.h"
 #include "s3d/ModelInstance.h"
 
@@ -1103,6 +1104,9 @@ struct FakeHost final : IView3DWinHost {
     void ShutdownCameraObject(cIGZUnknown*) override { ++cameraShutdowns; }
     void ShutdownSimulationClock(cIGZUnknown*) override { ++clockShutdowns; }
     bool PopupModalDialogsSafe() override { return popupSafe; }
+    bool holdCityWork = false;
+    std::vector<std::function<void()>> cityWork;
+    void AskCity(std::function<void()> call) override { holdCityWork ? cityWork.push_back(std::move(call)) : call(); }
     bool PopupModalDialogsEnabled() override { return popupEnabled; }
     std::uint32_t SimulationFrameCounter() override { return frameCounter; }
     bool FilterUiCommandMessage(cGZMessage&) override { ++uiFilters; return true; }
@@ -1979,6 +1983,25 @@ int main() {
         CHECK(view->GZPaint());
         CHECK(!View3DWinTestAccess::Scrolling(*view));              // the stop speed caught up
         CHECK(host.gameMessages.size() == 1 && host.gameMessages[0] == kMsgViewScrollEnd);
+        // Port: what a paint changes in the city waits for the city's turn: here the scroll's end (render properties, lighting) and
+        // the mod "moderncamera" going off (back to a shipped zoom level).
+        host.globalProperties.SetBoolValue(kPropNoPartialBackingStoreCopies, true);
+        View3DWinTestAccess::Scrolling(*view) = true;
+        const float shippedPitch = camera->PitchAngle();
+        moderncamera::SetOn(true);
+        moderncamera::AddPitch(shippedPitch, 0.2f);
+        camera->UpdateCameraPosition(kCameraUpdateCitySize);
+        CHECK(std::fabs(camera->PitchAngle() - shippedPitch) > 0.1f);
+        host.holdCityWork = true;
+        const int restores = host.lightingRestores, zooms = renderer.zoomCalls;
+        CHECK(view->GZPaint());
+        CHECK(!View3DWinTestAccess::Scrolling(*view) && moderncamera::On() && host.lightingRestores == restores && renderer.zoomCalls == zooms);
+        CHECK(host.cityWork.size() == 2);
+        host.holdCityWork = false;
+        for (auto& call : host.cityWork) call();
+        CHECK(!moderncamera::On() && host.lightingRestores == restores + 1 && renderer.zoomCalls == zooms + 1);
+        CHECK(view->GZPaint() && camera->PitchAngle() == shippedPitch);   // no zoom changed: the next paint settles the shipped view
+        host.globalProperties.SetBoolValue(kPropNoPartialBackingStoreCopies, false);
         View3DWinTestAccess::Stopping(*view) = false;
         View3DWinTestAccess::PaintEnabled(*view) = false;
         View3DWinTestAccess::SimHidden(*view) = false;              // do not carry it into Shutdown
