@@ -1,5 +1,6 @@
 #include "platform/LiveCount.h"
 #include "platform/CityLock.h"
+#include "platform/Painting.h"
 #include "platform/SimClock.h"
 #include "platform/SimProfile.h"
 #include "app/FshTexture.h"
@@ -1289,9 +1290,17 @@ void AttachModelMakerOverlays(sc4::cSC43DRender& render, sc4::cSC4City& city) {
 }
 
 void ExtractGroundScene(sc4::cSC43DRender& render) {
-    if (Terrain() != &g_groundScene->Terrain()) return;   // the city goes, its view still stands
+    if (Terrain() != &g_groundScene->Terrain()) return g_groundScene->Outdated();   // the city goes, its view still stands
     const scene::ViewRows rows = NextTerrainViewRows(render);
     g_groundScene->Extract(NextShadowView(rows), NextDecalView(rows), LightingManager());
+}
+
+std::optional<scene::GroundDrawing::Surface> PaintedGround() {
+    if (!g_groundScene || !platform::Painting()) return std::nullopt;
+    const bool whole = g_groundScene->HasSurface();
+    ++(whole ? g_groundScene->pickCount.prepared : g_groundScene->pickCount.live);
+    if (!whole) return std::nullopt;
+    return g_groundScene->drawing.CurrentSurface();
 }
 
 void ReportModelMaker() {

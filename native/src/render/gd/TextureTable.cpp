@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 #include "platform/CityLock.h"
 #include "render/GDIndexOps.h"
@@ -212,9 +213,9 @@ bool cTextureTable::GetTextureParams(std::uint32_t id, TextureParams& out) const
 
 namespace {
 // The thread check: on the main thread a call that changes the table owns the city lock (the simulation thread's calls, made
-// while it holds the lock, are queued).
+// while it holds the lock, are queued). A paint outside a turn may: the windows' own textures; the queue's lock covers the table.
 void CheckOwner(const char* what) {
-    if (platform::OnMainThread()) platform::AssertCityOwner(what);
+    if (platform::OnMainThread() && (platform::tPreparingPicture || !platform::Painting())) platform::AssertCityOwner(what);
 }
 }  // namespace
 
@@ -344,9 +345,17 @@ std::uint32_t cTextureQueue::RunQueued() {
     std::uint32_t failed = 0;
     auto lock = Lock();
     running_.swap(queue_);
+    // What the simulation frees may be in the picture that is kept (its recorded calls hold names only): it goes in the main thread's
+    // turn, whose picture is a new one. Its name is not given out again before that.
+    const bool turn = platform::OwnsCityLock();
+    if (turn)
+        for (const std::uint32_t id : std::exchange(freeLater_, {})) table_.FreeTexture(id, &lock);
     for (Command& c : running_) {   // the table lets the lock go for the work of each
         switch (c.kind) {
-        case Command::kFree: table_.FreeTexture(c.id, &lock); break;
+        case Command::kFree:
+            if (turn) table_.FreeTexture(c.id, &lock);
+            else freeLater_.push_back(c.id);
+            break;
         case Command::kCreate: failed += table_.CreateTexture(c.id, c.hint, c.format, c.width, c.height, c.mips, &lock) ? 0 : 1; break;
         case Command::kLoad: {
             if (c.compressed) {   // the table uploads the level whole, at the size the texture got

@@ -5,11 +5,13 @@
 #include <string>
 #include <vector>
 #include "app/NativeCity.h"
+#include "app/NativeGroundScene.h"
 #include "app/NativeLighting.h"
 #include "sc4/Exemplar.h"
 #include "sc4/Render3D.h"
 #include "sc4/RenderProperties.h"
 #include "sc4/ServiceLocator.h"
+#include "sc4/TerrainWalks.h"
 #include "sc4/cSC4City.h"
 #include "sc4/cSTETerrain.h"
 #include "sc4/cSTETerrainView3D.h"
@@ -40,9 +42,20 @@ struct StubRender3D final : IRender3DHost {
     // SL::spRenderProperties: the application's render property set; Init takes its own reference
     sc4::cSC4RenderProperties* RenderProperties() override { return dynamic_cast<sc4::cSC4RenderProperties*>(SL::spRenderProperties); }
     bool PickTerrainView(const float* origin, const float* direction, float* out, bool includeWater) override {
-        return g_terrainView && g_terrainView->Pick(origin, direction, out, includeWater);
+        const auto live = [&](float* at) { return g_terrainView && g_terrainView->Pick(origin, direction, at, includeWater); };
+        const auto painted = PaintedGround();
+        if (!painted) return live(out);
+        int cell[2];
+        const bool hit = PickCells(*painted, origin, direction, out, includeWater, cell);
+        CheckPick(hit, out, live);
+        return hit;
     }
     bool CityCellCounts(int& x, int& z) override {
+        if (const auto painted = PaintedGround()) {
+            x = painted->CellsX();
+            z = painted->CellsZ();
+            return true;
+        }
         sc4::cSC4City* city = HostCity();
         if (!city) return false;
         x = city->CellCountX();
@@ -66,8 +79,10 @@ struct StubRender3D final : IRender3DHost {
         serializable->Release();
         return static_cast<sc4::cSTETerrain*>(serializable);
     }
-    bool HasTerrain() override { return Terrain() != nullptr; }
+    bool HasTerrain() override { return PaintedGround() || Terrain() != nullptr; }
     float TerrainAltitudeAtVertex(int x, int z) override {
+        if (const auto painted = PaintedGround())
+            return x >= 0 && z >= 0 && x <= painted->CellsX() && z <= painted->CellsZ() ? painted->Altitude(x, z) : 0.0f;
         sc4::cSTETerrain* t = Terrain();
         return t ? t->GetAltitudeAtVertex(x, z) : 0.0f;
     }

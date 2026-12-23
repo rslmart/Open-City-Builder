@@ -115,6 +115,7 @@ private:
     mutable std::mutex mutex_;
     std::vector<Command> queue_;
     std::vector<Command> running_;   // the run under way (main thread only); empty between runs, keeps its storage
+    std::vector<std::uint32_t> freeLater_;   // queued deletes that ran outside the main thread's turn: made in its next one
 };
 
 // Decodes `pixels` (a source format of nSGLDX7::eSupportedSourceFormat) into BGRA8 at the precision of `internalFormat`

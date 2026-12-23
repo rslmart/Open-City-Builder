@@ -1,0 +1,109 @@
+// The picks on the drawing's copy of the ground (scene::GroundDrawing::Surface) against the same picks on the live terrain, and when
+// the copy is not used: a packet not prepared yet, or a tile that never came.
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+#include "platform/CityLock.h"
+#include "sc4/GroundScene.h"
+#include "sc4/TerrainWalks.h"
+#include "sc4/cSTETerrainView3D.h"
+
+using namespace sc4;
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
+
+namespace {
+
+struct NoHost : ITerrainViewHost {
+    std::vector<std::uint32_t> none;
+    const std::vector<std::uint32_t>& TexturesUsedInTerrainType(int) const override { return none; }
+    std::shared_ptr<TerrainTextureBinding> LoadTerrainTexture(std::uint32_t) override { return nullptr; }
+    std::shared_ptr<TerrainTextureBinding> LoadWaterTexture(int, bool) override { return nullptr; }
+    std::shared_ptr<TerrainTextureBinding> LoadGridTexture() override { return nullptr; }
+    std::shared_ptr<IPixelBuffer> GetBuffer(std::uint32_t, int) override { return nullptr; }
+    bool HasTuningExemplar() override { return false; }
+    bool ReadTuningFloat(std::uint32_t, float&) override { return false; }
+    bool ReadTuningFloatVector(std::uint32_t, std::vector<float>&) override { return false; }
+    bool HasLighting() const override { return false; }
+    void GetPointLight(const float*, const float*, std::uint8_t out[3]) const override { out[0] = out[1] = out[2] = 0; }
+    void ApplyTerrainLighting(const TerrainRect&) override {}
+    void RegisterMessage(std::uint32_t) override {}
+    void RedisplayTerrain(const TerrainRect&) override {}
+    bool GetBoolPlumbingDisplay() const override { return false; }
+};
+
+void Picture(cGroundScene& ground) {
+    ground.Extract({}, {}, nullptr);
+    CHECK(!ground.HasSurface());   // sent, but not prepared: the live terrain is asked
+    platform::CityFreePart part(false);
+    ground.drawing.Prepare();   // a read of the city here aborts
+}
+
+struct Answers { int dry = 0, wet = 0, wetter = 0, marched = 0, flipped = 0, edge = 0; };
+
+// Many slanted rays, some of which start or end outside the city: every answer is the same to the bit.
+Answers Compare(cSTETerrain& terrain, cSTETerrainView3D& view, cGroundScene& ground) {
+    Answers n;
+    CHECK(ground.HasSurface());
+    const auto copy = ground.drawing.CurrentSurface();
+    for (int i = 0; i < 6000; ++i) {
+        const float to[3] = {static_cast<float>(i * 37 % 1240) - 60.0f, 20.0f, static_cast<float>(i * 101 % 1250) - 65.0f};
+        const float dir[3] = {static_cast<float>(i % 7 - 3) * 0.3f, -0.2f - static_cast<float>(i % 5) * 0.2f, static_cast<float>(i % 11 - 5) * 0.2f};
+        const float from[3] = {to[0] - dir[0] * 900.0f, to[1] - dir[1] * 900.0f, to[2] - dir[2] * 900.0f};
+        float dryY = 0.0f;
+        for (bool water : {false, true}) {
+            float live[3] = {}, painted[3] = {};
+            int cell[2] = {};
+            const bool hit = view.Pick(from, dir, live, water);
+            CHECK(PickCells(copy, from, dir, painted, water, cell) == hit && std::memcmp(live, painted, sizeof live) == 0);
+            if (!hit) continue;
+            ++(water ? n.wet : n.dry);
+            if (!water) dryY = live[1];
+            else if (live[1] > dryY + 1.0f) ++n.wetter;
+            n.flipped += copy.Flipped(cell[0], cell[1]);
+            n.edge += cell[0] == 0 || cell[1] == 0 || cell[0] == copy.CellsX() - 1 || cell[1] == copy.CellsZ() - 1;
+        }
+        cS3DVector3 live{0, 0, 0}, painted{0, 0, 0};
+        const cS3DVector3 origin{from[0], from[1], from[2]}, direction{dir[0], dir[1], dir[2]};
+        const bool hit = MarchDown(copy.CellsX(), copy.CellsZ(), [&](float x, float z) { return terrain.GetAltitude(x, z); }, origin, direction, live);
+        CHECK(MarchDown(copy.CellsX(), copy.CellsZ(), [&](float x, float z) { return AltitudeBetween(copy, x, z); }, origin, direction, painted) == hit);
+        CHECK(std::memcmp(&live, &painted, sizeof live) == 0);
+        n.marched += hit;
+    }
+    return n;
+}
+
+}  // namespace
+
+int main() {
+    platform::MarkMainThread();
+    cSTETerrain terrain;
+    CHECK(terrain.Init(70, 70));   // 71 x 71 vertices: three tiles a side, the last ones not full
+    for (int z = 0; z <= 70; ++z)
+        for (int x = 0; x <= 70; ++x) {
+            const auto at = static_cast<std::size_t>(terrain.GetVertIndex(x, z));
+            terrain.Vertices()[at].altitude = 40.0f + 30.0f * std::sin(static_cast<float>(x) * 0.31f) + 25.0f * std::cos(static_cast<float>(z) * 0.23f);
+            terrain.WaterDepth()[at] = 30.0f - terrain.Vertices()[at].altitude;   // a sea at 30 m
+        }
+    terrain.AltitudesChanged();
+    NoHost host;
+    cSTETerrainView3D view(&host);
+    view.Init(&terrain);
+    cGroundScene ground(terrain, {nullptr, nullptr, nullptr, nullptr, nullptr});
+    Picture(ground);
+    Answers n = Compare(terrain, view, ground);
+    CHECK(n.dry > 1000 && n.wet > 1000 && n.wetter > 100 && n.marched > 1000 && n.edge > 50 && n.flipped == 0);
+
+    // Hills, diagonals and water change: the next picture has them (the water: within one round of the tile rows).
+    for (std::uint32_t z = 0; z < 70; ++z)
+        for (std::uint32_t x = z % 2; x < 70; x += 2) (z < 35 ? terrain.FlipInternalTriangulation(x, z, true) : terrain.FlipExternalTriangulation(x, z, true));
+    terrain.SetAltitudeAtVertex(33, 40, 180.0f);
+    for (float& depth : terrain.WaterDepth()) depth += 6.0f;
+    for (int i = 0; i < 3; ++i) Picture(ground);
+    n = Compare(terrain, view, ground);
+    CHECK(n.flipped > 1000 && n.wetter > 100);
+
+    std::printf(failures ? "sc4_terrainwalks: %d FAILED\n" : "sc4_terrainwalks: all ok\n", failures);
+    return failures ? 1 : 0;
+}

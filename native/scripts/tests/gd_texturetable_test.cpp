@@ -1,6 +1,7 @@
 // Observable behaviour of the driver's texture table: handle allocation / reuse, creation limits, parameters, alpha queries and
 // the pixel conversions of LoadTextureLevel; and the upload queue the simulation thread uses (built-in mod "simthread"): the
 // backend sees the operations in the order the city lock changed hands, and no thread waits while the backend works.
+#include <algorithm>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
@@ -197,6 +198,21 @@ void TestUploadOrder() {
     rec.events.clear();
     CHECK(queue.LoadTextureLevel(tick.x, 0, 0, 0, 1, 1, 3, 1, 0, b, false));
     CHECK(queue.Empty() && !rec.events.empty() && rec.events.back() == "load " + std::to_string(tick.x) + " 187" && rec.events.size() >= 3);
+    // a paint without a turn makes its textures at once; what the simulation deleted meanwhile (the kept picture may show it) goes in the next turn
+    CHECK(queue.CreateTexture(tick.y, 0, kFmtARGB8888, 1, 1, 1, false));
+    const std::string gone = "destroy " + std::to_string(tick.y);
+    rec.events.clear();
+    tick.done = false;
+    {
+        platform::CityReleaseWindow window;
+        window.WaitForDay(5000);
+        const platform::PaintScope paint(true);
+        const std::uint32_t own = queue.NewTexture();
+        CHECK(tick.done && queue.CreateTexture(own, 0, kFmtARGB8888, 1, 1, 1, false) && rec.events.back() == "create " + std::to_string(own));
+        CHECK(std::find(rec.events.begin(), rec.events.end(), gone) == rec.events.end() && queue.IsValid(tick.y));
+    }
+    queue.Run();
+    CHECK(rec.events.back() == gone && !queue.IsValid(tick.y));
     TestCallsDuringRun(rec, queue);
     platform::CityShutdownRelease();
     g_queue = nullptr;

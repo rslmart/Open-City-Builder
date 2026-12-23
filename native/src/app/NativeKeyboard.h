@@ -20,7 +20,5 @@ cIGZCommandServer* GameCommandServer();
 std::uint32_t ExecuteGameCommand(std::uint32_t command);
 // The command with three uint32 parameters in a set from the command server (the key accelerator's commands).
 std::uint32_t ExecuteGameCommandWithParameters(std::uint32_t command, std::uint32_t p1, std::uint32_t p2, std::uint32_t p3);
-// The GZ key modifier word of the keyboard right now: 1 shift, 2 control, 4 alt.
-std::uint32_t KeyModifiers();
 
 }  // namespace native
