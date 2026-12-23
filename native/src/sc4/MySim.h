@@ -437,6 +437,8 @@ public:
     virtual void ProjectPointToScreen(float xyz[3]) = 0;   // SC4ViewUtilities::ProjectPointToViewportCoordinates2D
     virtual void ReportSimEvent(const cIGZString& text, const float pos[3]) = 0;   // spCity 0x178 -> vslot 0x48
     virtual cIGZMessageServer2* Messages() = 0;             // SL::spMS2
+    // Port (built-in mod "simthread"): the message changes the view's tools, so the main thread delivers it (true: later)
+    virtual bool HoldForView(cIGZMessageTarget2* target, cIGZMessage2* message) { (void)target; (void)message; return false; }
     virtual void PostMessage2(std::uint32_t type, std::uint32_t data1, std::uint32_t data2,
                               std::uint32_t data3, std::uint32_t data4, cIGZUnknown* unknown) = 0;   // SC4PostMessage2
     virtual bool LoadExemplar(const cGZPersistResourceKey& key, std::uint32_t iid, cIGZUnknown** out) = 0;  // spRM 0x18

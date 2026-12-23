@@ -1,6 +1,7 @@
 // cSC4AutomataManager — see AutomataManager.h for the layout, the seams and the quirks. Every function here follows the
 // decompilation at the address in its comment; the places where a value had to be inferred are marked "inferred" and are
 // also listed in notes/ledger_pending/cSC4AutomataManager.txt.
+#include "platform/CityLock.h"
 #include "platform/DetTrace.h"
 #include "platform/HeliTrace.h"
 #include "sc4/AutomataManager.h"
@@ -1091,13 +1092,21 @@ void cSC4AutomataManager::ResetCameraFollowState() {
     sbCameraChanging = false;
 }
 
+static void StartCameraFollow();
+static void StepCameraFollow(float deltaMilliseconds);
+
 void cSC4AutomataManager::SetCameraFollow(IAutomataAutomaton* automaton) {
     if (spCamFollow == automaton) return;
     if (spCamFollow) spCamFollow->Release();
     spCamFollow = automaton;
     if (!automaton) return;
     automaton->AddRef();
-    if (!g_host) return;
+    if (g_host) g_host->InTurn(StartCameraFollow);
+}
+
+static void StartCameraFollow() {
+    if (!spCamFollow || !g_host) return;   // it ended before the turn came
+    IAutomataAutomaton* const automaton = spCamFollow;
     IAutomataCameraControl* camera = g_host->CameraControl();
     if (!camera) return;
     sbCameraChanging = true;
@@ -1108,11 +1117,15 @@ void cSC4AutomataManager::SetCameraFollow(IAutomataAutomaton* automaton) {
     sCamVelocity[0] = sCamVelocity[1] = sCamVelocity[2] = 0.0f;
     for (int i = 0; i < 3; ++i) sCamFollowLastPosition[i] = position[i];
     sCamFollowLastRotation = 0;
-    UpdateCameraFollow(100.0f);
+    StepCameraFollow(100.0f);
     sbCameraChanging = false;
 }
 
 void cSC4AutomataManager::UpdateCameraFollow(float deltaMilliseconds) {
+    if (spCamFollow && g_host) g_host->InTurn([deltaMilliseconds] { StepCameraFollow(deltaMilliseconds); });
+}
+
+static void StepCameraFollow(float deltaMilliseconds) {
     if (!spCamFollow || !g_host) return;
     if (spCamFollow->CheckAutomataFlag(0x8000000)) return;
     IAutomataCameraControl* camera = g_host->CameraControl();
@@ -1434,6 +1447,7 @@ void cSC4AutomataManager::PostNotificationMessage(std::uint32_t type, IAutomataA
     message->AddRef();
     message->SetType(type);
     message->SetVoid1(automaton);
+    if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal) message->SetIGZUnknown(automaton);   // port: a window hears it later (gz/cGZMessageServer2.h)
     message->SetData2(data1);
     message->SetData3(data2);
     if (g_host) g_host->PostMessage(message, false);

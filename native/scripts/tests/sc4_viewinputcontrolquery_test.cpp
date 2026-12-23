@@ -8,7 +8,24 @@
 #include <map>
 #include <cstring>
 #include <string>
+#include <thread>
+#include <type_traits>
 #include <vector>
+
+#include "app/CalloutView.h"
+#include "app/NativeSimThread.h"
+#include "sc4/AdvisorPopupTracker.h"
+#include "sc4/PickSimWinProc.h"
+#include "sc4/AdvisorUIAdvisorWinProc.h"
+#include "sc4/AdvisorUIImageWinProc.h"
+#include "sc4/BudgetUIWinProc.h"
+#include "sc4/MySimBalloonWinProc.h"
+#include "sc4/NewsTickerWinProc.h"
+#include "sc4/TutorialUIWinProc.h"
+#include "sc4/ViewInputControlDispatch.h"
+#include "sc4/ViewInputControlPlayerDrive.h"
+#include "sc4/WinMapView.h"
+#include "sc4/WinMiniMap.h"
 
 #include "fake_occupant.h"
 #include "sc4/DllMods.h"
@@ -889,6 +906,17 @@ struct QueryToolTestAccess {
     static cISC4Occupant*& Hovered(cSC4ViewInputControlQuery& tool) { return tool.occupant_; }
 };
 }  // namespace sc4
+
+void native::NativeViewAddChildWindow(cIGZWin*) {}
+
+// The windows, window procedures and tools that messages and animation ticks are addressed to: each is one of the kinds that
+// native::IsMainSide asks for (a private or doubled base would hide it from the cast there).
+template <class... T>
+constexpr bool kMainSide = ((std::is_convertible_v<T*, cIGZMessageTarget2*> && (std::is_convertible_v<T*, cGZWin*> ||
+                             std::is_convertible_v<T*, gz::cIGZWinProc*> || std::is_convertible_v<T*, cSC4ViewInputControl*>)) && ...);
+static_assert(kMainSide<cSC4NewsTickerWinProc, cSC4AdvisorPopupTracker, cSC4ViewInputControlQuery, cSC4WinMapView, cSC4WinMiniMap,
+                        cSC4BudgetUIWinProc, cSC4AdvisorUIImageWinProc, cSC4AdvisorUIAdvisorWinProc, cSC4ViewInputControlDispatch,
+                        cSC4ViewInputControlPlayerDrive, cSC4MySimBalloonWinProc, cSC4TutorialUIWinProc, cSC4PickSimWinProc>);
 
 int main() {
     Formatter formatter;
@@ -2735,6 +2763,39 @@ int main() {
         CHECK(cSC4ViewInputControlQuery::EnumFuncNeighborDialogGetValue(dialog, 0x104b, nullptr, &info));
 
         dialog->Release();
+    }
+
+    {   // the simulation thread (built-in mod "simthread"): what it posts to the tool, and what a sim does to its callout, waits for the turn
+        platform::MarkMainThread();
+        auto* server = new cGZMessageServer2();
+        server->AddRef();
+        server->HoldForWindows(&native::IsMainSide);
+        SL::spMS2 = server;
+        auto* tip = new cSC4ViewInputControlQuery(cSC4ViewInputControlQuery::kQueryBuilding, 250);
+        tip->AddRef();
+        Callout box;
+        cGZWin boxWindow(&host.mgr);
+        box.win = &boxWindow;
+        boxWindow.ShowWindow();
+        {
+            cRZAutoRefCount<IMySimCallout> callout(new native::CalloutView(&box));
+            std::thread([&] {
+                const cRZAutoRefCount<cRZMessage2Standard> tick(new cRZMessage2Standard);
+                tick->SetType(0xa456d95);
+                server->GeneralMessagePostToTarget(tick, static_cast<cIGZMessageTarget2*>(tip));
+                server->OnTick(0);   // delivered here, the tool's own check would stop the test
+                const float at[2] = {30.0f, -5.0f};
+                callout->SetScreenPosition(at);
+                callout->Hide();
+                callout = nullptr;   // the sim lets go of it
+            }).join();
+        }
+        CHECK(server->HeldCount() == 3 && box.point.x == 0 && boxWindow.IsVisible() && box.refs == 1);
+        server->SendHeld();
+        CHECK(server->HeldCount() == 0 && box.point.x == 30 && box.point.y == -5 && !boxWindow.IsVisible() && box.refs == 0);
+        CHECK(tip->Release() == 0);
+        SL::spMS2 = nullptr;
+        server->Release();
     }
 
     // the host fake owns the view windows the tools only borrowed

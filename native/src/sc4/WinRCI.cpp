@@ -1,4 +1,5 @@
 #include "sc4/WinRCI.h"
+#include "platform/Painting.h"
 
 #include <algorithm>
 #include <cmath>
@@ -66,6 +67,7 @@ void cSC4WinRCI::SetDemandType(const std::uint32_t* ids, int count) {   // @ 0x1
 }
 
 bool cSC4WinRCI::RethinkBar() {   // @ 0x100464f14
+    const platform::ShowScope city(false);   // port: the sums are the bar's copy
     cISC4DemandSimulator* simulator = g_host ? g_host->DemandSimulator() : nullptr;
     if (!simulator) return false;
     const int oldMinimum = minimumSum_, oldMaximum = maximumSum_, oldValue = valueSum_;
@@ -87,6 +89,7 @@ bool cSC4WinRCI::RethinkBar() {   // @ 0x100464f14
 }
 
 bool cSC4WinRCI::DoMessage(cIGZMessage2* message) {   // @ 0x100465056
+    const platform::ShowScope shown(true);
     if (message->GetType() == kWinRCIDemandChangedMessage) {
         const int id = static_cast<int>(static_cast<cIGZMessage2Standard*>(message)->GetData1());   // vslot 0x48
         for (int i = 0; i < count_; ++i) {

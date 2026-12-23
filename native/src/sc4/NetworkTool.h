@@ -55,6 +55,7 @@
 #include <vector>
 
 #include "gz/cIGZMessage2.h"
+#include "platform/MainSide.h"
 #include "gz/cIGZUnknown.h"
 #include "gz/cIGZString.h"
 #include "gz/cIGZUnknown.h"
@@ -796,7 +797,7 @@ class cISCPropertyHolder;
 void LoadNetworkPlacementParams(const cISCPropertyHolder* exemplar, cSC4NetworkPlacementParams& params);
 constexpr std::uint32_t kNetworkPlacementExemplarGroup = 0x084344e0;
 
-class cSC4NetworkTool : public cISC4NetworkTool, public cIGZMessageTarget2 {
+class cSC4NetworkTool : public cISC4NetworkTool, public cIGZMessageTarget2, public platform::MainSide {
 public:
     explicit cSC4NetworkTool(std::uint32_t networkType);
     cSC4NetworkTool(const cSC4NetworkTool&) = delete;

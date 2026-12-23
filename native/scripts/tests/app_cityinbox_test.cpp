@@ -1,5 +1,5 @@
 // What a paint does not do itself (app/CityInbox.h, platform/Painting.h): the painting mark and a dialog opened by a paint, the calls
-// that wait for the city's next turn, and the list of places that reach the city from a paint.
+// that wait for the city's next turn, the figures the windows show (app/ShownCity.h), and the list of places that reach the city from a paint.
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -7,6 +7,7 @@
 #include "app/CameraMail.h"
 #include "app/CityInbox.h"
 #include "app/NativeWinMgr.h"
+#include "app/ShownCity.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -110,6 +111,47 @@ int main() {
         bool first = false, again = true;
         for (int i = 0; i < 2; ++i) (i ? again : first) = platform::NotePaintRead("the test's city");
         CHECK(first && !again);
+    }
+
+    {   // the figures: the owner sees each change at once, a paint those of the last turn's end, all of one moment, and none of a closed city
+        static native::CityFigures city;
+        static int reads, listed;   // of the live city, and those the check lists
+        native::ShownCity shown([](native::CityFigures& out) {
+            ++reads;
+            listed += platform::tShowing;
+            out = city;
+        });
+        const auto painted = [&] {
+            const platform::PaintScope painting(true);
+            return shown.Now();
+        };
+        city.city = true, city.name = "Old", city.day = 1, city.funds = 100;
+        shown.Publish();
+        city.day = 2, city.funds = -5, city.paused = true;   // an edit while paused: no tick follows, and its notification comes before the picture
+        reads = listed = 0;
+        shown.BeginNotice();
+        {
+            const platform::ShowScope handler(true);
+            CHECK(shown.Now().day == 2);
+            CHECK(shown.Now().funds == -5 && shown.Now().paused);
+            CHECK(reads == 1 && listed == 0);   // one packet for all it shows
+        }
+        shown.EndNotice();
+        {
+            const platform::ShowScope handler(true);   // without a packet: right, and listed
+            CHECK(shown.Now().funds == -5 && listed == 1);
+        }
+        CHECK(painted().day == 1 && painted().funds == 100 && !painted().paused);
+        shown.Publish();
+        CHECK(painted().day == 2 && painted().funds == -5 && painted().paused);
+        city = {};
+        shown.Publish();
+        CHECK(!painted().city && painted().name.empty() && painted().funds == 0 && !painted().paused);
+    }
+    {   // the check reports a read by what shows, not one by the copy
+        bool copied = true, showed = false;
+        platform::CopyFromCity([&] { copied = platform::NoteShownRead("a copied value"); }, [&] { showed = platform::NoteShownRead("a live value"); });
+        CHECK(!copied && showed && !platform::tShowing);
     }
     platform::CityShutdownRelease();
 

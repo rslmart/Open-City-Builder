@@ -11,6 +11,10 @@ namespace native {
 // The effects manager's host and its effects' services, at start-up (before any city makes its manager).
 void InstallEffectsManagerHost();
 void DetachEffects();   // the renderer shuts down (leaving the city): the effects pass leaves it
+// With the simulation thread (built-in mod "simthread", sc4/EffectsRecord.h). RecordEffects: the end of the city's step, on its thread.
+// The main thread: TakeEffectsRecord before it draws (true: a newer record, whose textures wait in the driver's queue).
+void RecordEffects();
+bool TakeEffectsRecord();
 // The effects manager's effect maps (QueryInterface 0x0a5eaa1a), borrowed; null without a manager.
 sc4::cSC4EffectMaps* EffectMaps();
 // cSTETerrain's host seam: a visual effect by its (group, type) binding, or null.

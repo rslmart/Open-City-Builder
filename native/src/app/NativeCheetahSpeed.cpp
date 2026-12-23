@@ -6,17 +6,19 @@
 
 #include "app/NativeCity.h"
 #include "app/NativeMods.h"
+#include "app/ShownCity.h"
 #include "gz/WinHTML.h"
 #include "rz/cRZString.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4/View3DWin.h"
+#include "platform/MainSide.h"
 
 namespace native {
 namespace {
 
 constexpr std::uint32_t kMsgCityInitDone = 0x26d31ec1, kMsgDay = 0x66956814;
 
-class CheetahTarget final : public cIGZMessageTarget2 {
+class CheetahTarget final : public cIGZMessageTarget2, public platform::MainSide {
 public:
     bool QueryInterface(std::uint32_t iid, void** out) override {
         if (iid != 1 && iid != kGZIID_cIGZMessageTarget2) { *out = nullptr; return false; }
@@ -34,9 +36,7 @@ public:
             const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch());
             double measured = 0;
             if (!rate_.OnDay(static_cast<cIGZMessage2Standard*>(message)->GetData1(), static_cast<std::uint32_t>(now.count()), measured)) return true;
-            sc4::cSC4Simulator* simulator = CitySimulatorObject();   // never above what the set pace allows (delivery jitter)
-            const std::uint32_t pace = simulator ? simulator->GetPaceMilliseconds() : 0;
-            measured_ = pace ? std::min(measured, 2000.0 / pace) : measured;
+            measured_ = measured;
         } else {
             if (type == kMsgCityInitDone) {
                 auto* view = dynamic_cast<sc4::cSC4View3DWin*>(SL::spView3DWin);
@@ -52,15 +52,17 @@ public:
             // a new pace starts a new measurement; a hidden pause (a menu, a scroll) keeps the last figure meanwhile
             rate_.Reset();
         }
-        ShowReadout();
+        const CityFigures city = g_shownCity.Take();
+        if (type == kMsgDay && city.paceMs) measured_ = std::min(measured_, 2000.0 / city.paceMs);   // never above what the set pace allows (delivery jitter)
+        ShowReadout(city);
         return true;
     }
 
 private:
-    void ShowReadout() {
-        sc4::cSC4Simulator* simulator = CitySimulatorObject();
-        if (!simulator) return;
-        const int position = SelectorPosition(*simulator);
+    void ShowReadout(const CityFigures& city) {
+        const platform::ShowScope shown(true);
+        if (!city.simulator) return;
+        const int position = SelectorPosition(city.paused, city.speed, city.cheetahFactor);
         if (position != position_) {   // another position (or a city just opened): no figure until it has been measured
             position_ = position;
             measured_ = kSelectorNotMeasured;
@@ -78,7 +80,7 @@ private:
         if (bracket) bracket->SetCaption(cRZString(SelectorMeasuredCaption(position, measured_).c_str()));
         if (std::getenv("SC4_SIMDEBUG"))
             std::fprintf(stderr, "speed selector: position %d \"%s\" (speed %d, cheetah x%d, %u ms per day, readout %s)\n", position,
-                         caption.c_str(), simulator->GetSimSpeed(), simulator->GetCheetahFactor(), simulator->GetPaceMilliseconds(),
+                         caption.c_str(), city.speed, city.cheetahFactor, city.paceMs,
                          readout ? "shown" : "absent");
     }
 

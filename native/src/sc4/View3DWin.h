@@ -560,6 +560,8 @@ public:
     // --- SL globals
     virtual cIGZMessageServer2* MessageServer2() = 0;                 // SL::spMS2
     virtual std::uint8_t* Preferences() = 0;                          // SL::spPreferences (0x1734 bytes)
+    // Port: a message whose handler shows the city's figures begins / ends: the getters answer from one copy, made at the beginning.
+    virtual void FiguresNotice(bool begin) { (void)begin; }
     virtual bool CityExists() = 0;                                    // SL::spCity != nullptr
     virtual void PostGameMessage(std::uint32_t type) = 0;             // SC4PostMessage2(type,0,0,0,0,null)
     // --- the notification helper at +0x1d0
@@ -745,7 +747,9 @@ public:
         cRZString condition;
         cRZString progress;               // GetProgressText(GetCurrentTargetIndex())
     };
+    // Port: the first three as the shown city has them; the two texts (one runs a script) are read from the city, in a turn.
     virtual bool MissionPanelStateNow(MissionPanelState& out) { (void)out; return false; }
+    virtual void MissionPanelTexts(MissionPanelState& out) { (void)out; }
     // AddBackgroundImageToRenderer's services: the app's plug-in folder (cISC4App vslot 0xd4 GetPluginDirectory) and a picture
     // loaded as color type 8 (the view's image factory, i386 +0x168 vslot 0x10); a counted reference, null when it fails.
     virtual void PluginDirectory(cRZString& out) { out = cRZString(""); }

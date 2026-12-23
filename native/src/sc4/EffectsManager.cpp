@@ -895,14 +895,18 @@ bool cSC4EffectsManager::Update(SC4DrawContext* context) {
         ++decalCount_;
     }
     particleSystemCount_ = static_cast<std::uint32_t>(drawn.size());
-    // Windows 0x00593120: only with render property kUseScreenFlash (31; Graphics Rules: off at Visual Effects Low)
-    constexpr std::uint32_t kUseScreenFlash = 31;
-    if (0.0f < flashInverseDuration_ && context && context->RenderBool(kUseScreenFlash)) DrawScreenFlashes(context, elapsed);
+    if (context && ScreenFlashRuns(*context)) DrawScreenFlashes(context, elapsed);
     if (0.0f < tintInverseDuration_) UpdateLightingTint(elapsed);
     DeactivateUnusedVisualEffects();
     elapsedSeconds_ = 0.0f;
     tickCount_ = 0;
     return true;
+}
+
+// Windows 0x00593120: only with render property kUseScreenFlash (31; Graphics Rules: off at Visual Effects Low)
+bool cSC4EffectsManager::ScreenFlashRuns(const SC4DrawContext& context) const {
+    constexpr std::uint32_t kUseScreenFlash = 31;
+    return 0.0f < flashInverseDuration_ && context.RenderBool(kUseScreenFlash);
 }
 
 // @ 0x1005e06be: the original's Pick is an empty "return false" (8 bytes).

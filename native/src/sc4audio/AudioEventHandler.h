@@ -67,6 +67,9 @@
 //    when the station list is empty.
 //  * QueryInterface keeps the original's unchecked out pointer (a null out pointer is a caller bug).
 //  * The occupant-manager callback @ 0x1003ece2a is a free function in the original and a static member here.
+//
+// Port (built-in mod "simthread"): the handlers, this and the other sound managers', are touched only with the city lock held: the main
+// thread's TickAudio in its turn, the simulation thread's messages in its step and its ticks.
 #pragma once
 #include <cstddef>
 #include <cstdint>

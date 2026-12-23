@@ -9,6 +9,7 @@
 #include "gz/DrawContext.h"
 #include "gz/SmallObjects.h"   // kDialogEndCode
 #include "rz/cRZVariant.h"
+#include "platform/CityLock.h"
 #include "platform/LiveCount.h"
 
 static IWinGraphics* g_graphics = nullptr;
@@ -581,6 +582,7 @@ void cGZWin::InvalidateSelfAndParents() {
 // ---- messages ----------------------------------------------------------------------------------------------------
 
 bool cGZWin::DoMessage(cGZMessage& m) {
+    platform::AssertMainSide("cGZWin::DoMessage");
     const bool wasDispatching = dispatching_;
     dispatching_ = true;
     for (cIGZWinMessageFilter* filter : filters_) {

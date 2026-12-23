@@ -11,6 +11,11 @@
 #include <string>
 #include <vector>
 
+#include <thread>
+
+#include "gz/cGZMessageServer2.h"
+#include "platform/MainThread.h"
+#include "app/InTurn.h"
 #include "app/NativeAnimationTicks.h"
 #include "app/NativeBoot.h"
 #include "gz/WinGen.h"
@@ -897,7 +902,9 @@ struct FakeHost final : IView3DWinHost {
     void ClockChanged(std::uint32_t hour, std::uint32_t minute) override { ++clockChanges; shownHour = hour; shownMinute = minute; }
     void PostCityInit() override { ++postCityInits; }
     int CityPopulation() override { return population; }
-    std::int64_t CityFunds() override { return funds; }
+    std::int64_t CityFunds() override { heldReads += notices == 1; return funds; }
+    void FiguresNotice(bool begin) override { notices += begin ? 1 : -1; }
+    int notices = 0, heldReads = 0;
     void FormatNumber(std::int64_t value, cIGZString& out) override {
         ++numberFormats;
         lastFormatted = std::to_string(value);
@@ -999,7 +1006,13 @@ struct FakeHost final : IView3DWinHost {
     bool MissionPanelStateNow(MissionPanelState& out) override {
         if (!missionManager) return false;
         out = missionState;
+        out.hasCondition = false;
         return true;
+    }
+    int missionTexts = 0;
+    void MissionPanelTexts(MissionPanelState& out) override {
+        ++missionTexts;
+        out = missionState;
     }
     void LocalisedString(std::uint32_t, std::uint32_t instance, cRZString& out) override {
         localisedStrings.push_back(instance);
@@ -1971,6 +1984,33 @@ int main() {
             CHECK(host.regionRequests == requests + 1);
             CHECK(View3DWinTestAccess::Deferred(*view).size() == 1);
             View3DWinTestAccess::Deferred(*view).clear();
+            {   // port: from a tick on the simulation thread it waits for the main thread's turn, whose dialog it opens
+                platform::MarkMainThread();
+                auto* server = new cGZMessageServer2();
+                server->AddRef();
+                server->HoldForWindows([](cIGZMessageTarget2*) { return true; });
+                server->AddNotification(static_cast<cIGZMessageTarget2*>(view), 0xaa5cf1e3);
+                host.popupSafe = true;
+                std::thread([&] {
+                    server->MessagePost(failed, false);
+                    server->OnTick(0);
+                }).join();
+                CHECK(host.regionRequests == requests + 1 && server->HeldCount() == 1);
+                server->SendHeld();
+                CHECK(host.regionRequests == requests + 2 && server->HeldCount() == 0);
+                host.popupSafe = false;
+                SL::spMS2 = server;   // the real camera, moved by the city's work: it stays until the turn
+                auto* moved = View3DWinTestAccess::Camera(*view);
+                const cS3DVector3 from = moved->ViewTarget();
+                std::thread([&] { native::InTurn([&] { moved->SetViewTargetPosition(cS3DVector3{from.x + 32.0f, from.y, from.z}); }); }).join();
+                CHECK(moved->ViewTarget().x == from.x && server->HeldCount() == 1);
+                server->SendHeld();
+                CHECK(moved->ViewTarget().x != from.x);
+                moved->SetViewTargetPosition(from);
+                SL::spMS2 = nullptr;
+                server->RemoveNotification(static_cast<cIGZMessageTarget2*>(view), 0xaa5cf1e3);
+                server->Release();
+            }
             failed->Release();
         }
         // A scrolling frame moves the camera by the angle / speed and consumes the stop speed.
@@ -2308,6 +2348,7 @@ int main() {
             host.missionState.timeLimitSeconds = 0.0f;                         // no limit: empty, default colour
             view->UpdateMissionStatusPanel();
             CHECK(timer->caption == "" && timer->colors[0] == 0xffffffffu);
+            CHECK(host.missionTexts == 0);                                     // port: none of that asks the city for its texts
             // The progress: condition + the current target's line; the summary ends 8 below the shown line.
             host.missionState.hasCondition = true;
             host.missionState.condition.AssignFromCString("Reach Target");
@@ -2553,7 +2594,11 @@ int main() {
         CHECK(host.moneyFormats == 1 && budget->caption == "$5000");
         CHECK(budget->colors[0] == 0x445566 && host.lastNative == 0x445566);
         host.funds = -25;
-        view->UpdateBudget();
+        {   // an edit's notification: the caption reads inside the one packet taken for it
+            cRZMessage2Standard edit;
+            edit.SetType(0x08dac3e7u);
+            CHECK(view->DoMessage(&edit) && host.heldReads > 0 && host.notices == 0);
+        }
         CHECK(budget->caption == "$-25" && budget->colors[0] == 0x770000 && host.lastNative == 0x770000);
         host.budgetOpen = false;
         host.budgetOpenCalls = 0;

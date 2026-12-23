@@ -15,11 +15,11 @@
 
 #include "app/NativeCity.h"
 #include "app/NativeUi.h"
+#include "app/ShownCity.h"
 #include "gz/DrawContext.h"
 #include "gz/Win.h"
 #include "gz/Buffer.h"
 #include "gz/WinBMP.h"
-#include "sc4/AuraSimulator.h"
 #include "sc4/DemandSimulator.h"
 #include "sc4/Exemplar.h"
 #include "sc4/HistoryWarehouse.h"
@@ -118,17 +118,6 @@ constexpr std::uint32_t kFallingArrows = 0xca5a415e, kRisingArrows = 0x6a5a4156;
 int g_ratingRow = 0;                  // the view's +0x380: the row shown last
 int g_fallingX = 0, g_fallingY = 0;   // +0x38c / +0x390: where the falling arrows sit at full width
 
-int MayorRating() {
-    sc4::cSC4City* city = HostCity();
-    cIGZUnknown* object = city ? city->GetComponent(CityComponent::AuraSimulator) : nullptr;
-    void* raw = nullptr;
-    if (!object || !object->QueryInterface(sc4::kGZIID_cISC4AuraSimulator, &raw) || !raw) return 0;
-    auto* aura = static_cast<sc4::cISC4AuraSimulator*>(raw);
-    const int rating = static_cast<std::int8_t>(aura->GetMayorRating());   // the original reads a signed char
-    aura->Release();
-    return rating;
-}
-
 int RatingRow(int rating, int height) {
     const long long scaled = static_cast<long long>(height) * std::clamp(rating + 100, 0, 200) / 200;
     return static_cast<int>(std::clamp<long long>(scaled, 0, height - 1));
@@ -162,7 +151,7 @@ void UpdateMayorRatingBar(sc4::cSC4View3DWin& view) {
     cGZBuffer* source = root ? LoadBitmapResource(kUiImageGroup, kMayorRatingImage) : nullptr;
     if (!source) return;
     const int width = static_cast<int>(source->Width()), height = static_cast<int>(source->Height());
-    const int rating = MayorRating();
+    const int rating = g_shownCity.Now().mayorRating;
     const int row = RatingRow(rating, height);
     auto* bar = new cGZBuffer();
     bar->AddRef();
@@ -248,7 +237,7 @@ void ConfigureCityPanels(sc4::cSC4View3DWin& view) {
     if (marker) marker->Release();
     // DoPostCityInit: the rating row the arrows count from, and where the falling arrows sit; then the first update.
     if (cGZBuffer* image = LoadBitmapResource(kUiImageGroup, kMayorRatingImage)) {
-        g_ratingRow = RatingRow(MayorRating(), static_cast<int>(image->Height()));
+        g_ratingRow = RatingRow(g_shownCity.Now().mayorRating, static_cast<int>(image->Height()));
         image->Release();
     }
     if (auto* arrows = Child<gz::cIGZWinBMP>(root, kFallingArrows, gz::kGZIID_cIGZWinBMP)) {

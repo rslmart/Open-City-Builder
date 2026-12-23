@@ -33,7 +33,8 @@ public:
     };
 
     void Clear() {
-        ops_.used = data_.used = 0;
+        ops_.Clear();
+        data_.Clear();
         lentBegin = lentEnd = nullptr;
         sum = 0;
     }
@@ -46,6 +47,7 @@ public:
     }
     std::size_t End() const { return ops_.used; }
     std::size_t Bytes() const { return (ops_.used + data_.used) * sizeof(Block); }
+    std::size_t Held() const { return (ops_.blocks.capacity() + data_.blocks.capacity()) * sizeof(Block); }
 
     // call(context, data): made by Play, where `data` is what Keep's results count from. It holds values only. `values`: what it was
     // made with, for the sum (types without padding; the call itself may have some).
@@ -90,7 +92,11 @@ private:
         void (*run)(const std::byte* call, Context& context, std::byte* data);
         std::size_t next;
     };
-    struct Buffer {   // grows, and keeps its size from picture to picture
+    // Grows, and keeps its size from picture to picture; but what one far larger picture needed (a save's region thumbnail records the
+    // whole city's shadows) goes back once a picture used less than an eighth of it.
+    // Known limit: a large picture every few pictures frees and grows it each time, and a packet that is not filled again keeps it.
+    struct Buffer {
+        static constexpr std::size_t kAlwaysKept = (4u << 20) / sizeof(Block);
         std::vector<Block> blocks;
         std::size_t used = 0;
         std::size_t Take(std::size_t bytes) {
@@ -100,6 +106,10 @@ private:
             return at;
         }
         Buffer Trimmed() const { return {{blocks.begin(), blocks.begin() + static_cast<std::ptrdiff_t>(used)}, used}; }
+        void Clear() {
+            if (blocks.size() > kAlwaysKept && used < blocks.size() / 8) std::vector<Block>().swap(blocks);
+            used = 0;
+        }
         std::byte* At(std::size_t block) { return reinterpret_cast<std::byte*>(blocks.data() + block); }
     };
     template <class Call>

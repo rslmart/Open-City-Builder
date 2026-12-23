@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <string>
 
+#include "app/InTurn.h"
 #include "app/NativeTutorial.h"
 #include "app/NativeRegionScreen.h"
 #include "app/NativeCity.h"
@@ -211,6 +212,14 @@ int L_trend_count(lua_State* L) {
     return 1;
 }
 
+// The camera moves in the main thread's turn (the scripts run on the simulation thread too), if it is still there then.
+void WithCamera(const std::function<void(cSC4CameraControl&)>& move) {
+    InTurn([move] {
+        cSC43DRender* render = CityRenderer();
+        if (cSC4CameraControl* camera = render ? render->GetCameraControl() : nullptr) move(*camera);
+    });
+}
+
 // camera_jump(subject) / camera_zoom(level) (advisors.md 8.3.2): no results.
 int L_camera_jump(lua_State* L) {
     cISCLua* lua = HostOf(L);
@@ -238,7 +247,7 @@ int L_camera_jump(lua_State* L) {
             }
         }
         if (have) {
-            camera->SetViewTargetPosition(p);
+            WithCamera([p](cSC4CameraControl& to) { to.SetViewTargetPosition(p); });
             return 0;
         }
     }
@@ -251,7 +260,7 @@ int L_camera_zoom(lua_State* L) {
     cSC43DRender* render = CityRenderer();
     cSC4CameraControl* camera = render ? render->GetCameraControl() : nullptr;
     if (HasNumberArg(lua) && camera) {
-        camera->SetZoom(static_cast<float>(lua->ToNumber(-1)));
+        WithCamera([zoom = static_cast<float>(lua->ToNumber(-1))](cSC4CameraControl& to) { to.SetZoom(zoom); });
         return 0;
     }
     AdviceMessageBox("game.LUAExtension_camera_zoom()", "'zoom_level' was not specified or valid range of zooms.");

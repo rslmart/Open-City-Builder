@@ -254,6 +254,7 @@ void LoadSceneTexture(const scene::TextureKey& key) {
 // Every frame of an FSH {0x7ab50e44, group, instance} as a driver texture, in file order (an animated texture binding: the
 // water ripples cycle through them). Cached for the process; empty when the resource is missing.
 const std::vector<std::uint32_t>& FrameTextureIds(std::uint32_t group, std::uint32_t instance) {
+    platform::AssertCityOwner("FrameTextureIds");   // the cache: the lava's and the ripples' ticks, and their drawing before a turn ends
     static std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<std::uint32_t>> cache;
     auto found = cache.find({group, instance});
     if (found != cache.end()) return found->second;

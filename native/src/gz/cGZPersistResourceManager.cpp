@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "gz/cGZPersistResourceKeyList.h"
+#include "platform/CityLock.h"
 
 // =============================================================================== resource base
 
@@ -756,6 +757,8 @@ void cGZPersistResourceManager::SetGarbageCollectionActive(bool active) {
 }
 
 bool cGZPersistResourceManager::ForceGarbageCollection() {
+    platform::AssertMainSide("ForceGarbageCollection");   // in a turn or with the simulation thread parked: no city work is halfway through
+    platform::AssertCityOwner("ForceGarbageCollection");
     std::lock_guard<std::recursive_mutex> guard(cacheMutex_);
     bool any = false;
     for (auto& strategy : strategies_) any |= strategy->ForceGarbageCollection();

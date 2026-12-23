@@ -1,6 +1,7 @@
 // NativeNam — the NAM.dll switch: finds the DLL in a Plugins folder, reads NAM.ini beside it, and gives NAM's scripts the
 // DLL version global. The behaviors themselves live in the game code they change, each behind its NamSettings field.
 #include "app/NativeNam.h"
+#include "app/ShownCity.h"
 
 #include <algorithm>
 #include <cctype>
@@ -25,6 +26,7 @@
 #include "sc4/ServiceLocator.h"
 #include "sc4/View3DWin.h"
 #include "sc4/ViewInputControlNetworkTool.h"
+#include "platform/MainSide.h"
 
 namespace native {
 namespace {
@@ -136,7 +138,7 @@ void Report(const std::filesystem::path& dll, const NamSettings& s) {
     for (const Row& row : rows) std::fprintf(stderr, "NAM:   %s %s\n", row.name, row.on ? "on" : "off");
 }
 
-class NamTarget final : public cIGZMessageTarget2 {
+class NamTarget final : public cIGZMessageTarget2, public platform::MainSide {
 public:
     bool QueryInterface(std::uint32_t iid, void** out) override {
         if (iid != 1 && iid != kGZIID_cIGZMessageTarget2) { *out = nullptr; return false; }

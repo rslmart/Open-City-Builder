@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include "sc4/EffectComponents.h"
 
+#include "rz/cRZAutoRefCount.h"
 #include "rz/cRZString.h"
 #include "sc4/EffectDescriptions.h"
 
@@ -213,6 +214,17 @@ bool cSC4CameraEffect::QueryInterface(std::uint32_t iid, void** out) {
 
 void cSC4CameraEffect::Start(int) {
     if (started_) return;
+    started_ = true;
+    OnMainThread(&cSC4CameraEffect::Place);
+}
+
+// The call holds the effect: it may be over by then.
+void cSC4CameraEffect::OnMainThread(void (cSC4CameraEffect::*call)()) {
+    if (g_host) g_host->OnMainThread([self = cRZAutoRefCount<cSC4CameraEffect>(this), call] { (self.get()->*call)(); });
+}
+
+void cSC4CameraEffect::Place() {
+    if (!started_) return;
     IEffectsHost* host = g_host;
     ICameraControl* camera = host ? host->Camera() : nullptr;
     if (camera) {
@@ -238,7 +250,6 @@ void cSC4CameraEffect::Start(int) {
             registered_ = false;
         }
     }
-    started_ = true;
 }
 
 void cSC4CameraEffect::Stop(int) {
@@ -256,7 +267,11 @@ void cSC4CameraEffect::SetTransforms(const cS3DTransform& parent, const cS3DTran
 
 // While following, every update puts the camera back on the effect.
 void cSC4CameraEffect::ApplyEffect(float) {
-    if (!follow_) return;
+    if (follow_) OnMainThread(&cSC4CameraEffect::Follow);
+}
+
+void cSC4CameraEffect::Follow() {
+    if (!follow_) return;   // the user took the camera meanwhile
     applying_ = true;
     if (g_host) {
         if (ICameraControl* camera = g_host->Camera()) camera->SetViewTargetPosition(position_);

@@ -326,7 +326,6 @@ public:
 
     // state (for the test and for the future AddGUI hook-up)
     gz::cIGZWinGen* Window() const { return window_; }
-    cSC4BudgetSimulator* Budget() const { return budget_; }
     ISubBudgetWindow* SubBudgetWindow() const { return subBudget_; }
     const std::vector<cSC4BudgetSimulator::LoanInfo>& Loans() const { return loans_; }
     std::int32_t Period() const { return period_; }
@@ -370,7 +369,7 @@ private:
     // --- the original's call sites, spelled out once -----------------------------------------------------
     cIGZWin* Controls() const;     // window->AsIGZWin()->GetParentWin()
     cIGZWin* Control(std::uint32_t id) const;               // Controls()->GetChildWindowFromIDRecursive(id)
-    void EnsureBudget();                                    // +0x28 = SL::spCity vslot 0x1a0 (one reference)
+    void ShowBalanceSheet();                                // UpdateBalanceSheetInfo's second half: from values_ only
     void SetCaptionById(std::uint32_t id, const cIGZString& caption);
     void SetVisibleById(std::uint32_t id, bool visible);
     void SetEnabledById(std::uint32_t id, bool enabled);
@@ -388,7 +387,6 @@ private:
     bool HandleTextEditKillFocus(const cGZMessage& message);
 
     gz::cIGZWinGen* window_ = nullptr;             // +0x20 (referenced)
-    cSC4BudgetSimulator* budget_ = nullptr;        // +0x28 (referenced)
     ISubBudgetWindow* subBudget_ = nullptr;        // +0x30 (referenced)
     std::vector<cSC4BudgetSimulator::LoanInfo> loans_;   // +0x38
     Values values_;                                // +0x50..+0x170

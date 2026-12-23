@@ -349,6 +349,9 @@ public:
     virtual float MaxSpeedUnits() = 0;           // the int global 0x100b21888 (units per hour)
     virtual float FadeDurationSeconds() = 0;     // the float global 0x100b219b4
     virtual void PostMessage(cIGZMessage2* message) = 0;   // SL::spMS2 slot 0x20
+    // Port (built-in mod "simthread", gz/cGZMessageServer2.h): a callback for the main thread's listener waits for its turn; and is dropped
+    virtual bool HoldCallback(cIGZMessageTarget2* target, cIGZMessage2* message) { (void)target; (void)message; return false; }
+    virtual void CancelCallbacks(cIGZMessageTarget2* target, const cSC4Automaton* automaton) { (void)target; (void)automaton; }
     virtual std::uint32_t GenerateSoundInstanceId() = 0;   // cSC4AudioSoundManager::GenerateNewInstanceId
     virtual void StopSoundLoop(std::uint32_t handle) = 0;  // SL::SS slot 0x50, message 0x6a451908
     // The active sound loop (UpdateActiveSound): RZ::SS() != null, its start (0xea451903: sound id, handle) and position

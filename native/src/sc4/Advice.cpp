@@ -171,6 +171,7 @@ bool cSC4Advice::GetTrigger() const {
 }
 
 bool cSC4Advice::SetFlags(int flags, bool on) {
+    platform::AssertCityOwner("an advice's flags");
     const std::uint32_t before = flags_;
     const std::uint32_t mask = static_cast<std::uint32_t>(flags);
     bool notify = false;
@@ -193,6 +194,7 @@ bool cSC4Advice::SetFlags(int flags, bool on) {
 }
 
 bool cSC4Advice::CheckFlags(int flags) const {
+    platform::AssertCityOwner("an advice's flags");
     const std::uint32_t mask = static_cast<std::uint32_t>(flags);
     return (flags_ & mask) == mask;
 }

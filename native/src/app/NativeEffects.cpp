@@ -9,7 +9,9 @@
 #include "app/NativeCheats.h"
 #include <filesystem>
 #include "rz/cRZString.h"
+#include "platform/CityLock.h"
 #include "platform/Unwired.h"
+#include "app/InTurn.h"
 #include "app/NativeEffects.h"
 #include "app/NativeWinMgr.h"
 #include "app/NativeEffectComponents.h"
@@ -27,6 +29,7 @@
 #include <string>
 #include <cctype>
 #include <atomic>
+#include <functional>
 
 #include "sc4/DrawContext.h"
 #include "sc4/PackedRenderState.h"
@@ -44,6 +47,7 @@
 #include "sc4/CameraControl.h"
 #include "sc4/DummyAutoOccupant.h"
 #include "sc4/EffectsManager.h"
+#include "sc4/EffectsRecord.h"
 #include "sc4/GameDataRegistry.h"
 #include "sc4/GameDataRegistryHelpers.h"
 #include "app/NativeGameData.h"
@@ -183,6 +187,26 @@ private:
 };
 ParticleTextures g_textures;
 
+sc4::cSC4EffectsRecords g_records;   // with the simulation thread the effects move in the city's step (sc4/EffectsRecord.h)
+
+sc4::cSC4EffectsRecords::View EffectsView(const SC4DrawContext& context) {
+    sc4::cSC4EffectsRecords::View view;
+    if (const SC4ViewUtilities* utilities = g_render ? g_render->GetViewUtilities() : nullptr) {
+        view.right = utilities->RightVector();
+        view.up = utilities->UpVector();
+        view.unitsPerPixel = utilities->ViewportUnitsToWorldUnits(1.0f);
+    }
+    constexpr std::uint32_t kRenderParticleEffects = 13;
+    view.particles = context.RenderBool(kRenderParticleEffects);
+    return view;
+}
+
+void MoveEffects(SC4DrawContext& context) {
+    g_draw.context = &context;
+    g_manager->Update(&context);
+    g_draw.context = nullptr;
+}
+
 class EffectsPass final : public cISC4ViewObject3D {
 public:
     bool QueryInterface(std::uint32_t, void**) override { return false; }
@@ -190,7 +214,6 @@ public:
     std::uint32_t Release() override { return --refs_; }
     void DrawViewObject(SC4DrawContext& context) override {
         if (!g_manager) return;
-        g_draw.context = &context;
         if (g_debug) {
             static int frame = 0;
             if (++frame % 10 == 0) {
@@ -201,8 +224,10 @@ public:
                                         g_manager->Zoom(), g_manager->LodLevel());
             }
         }
-        g_manager->Update(&context);
-        g_draw.context = nullptr;
+        constexpr std::uint32_t kRenderSnapshot = 28;   // a save's region picture: Update does nothing in it
+        if (context.RenderBool(kRenderSnapshot)) return MoveEffects(context);
+        const bool steps = platform::CityLockData().stepsHere;
+        g_records.Draw(context, EffectsView(context), steps, !g_manager->ScreenFlashRuns(context), MoveEffects);
     }
 private:
     std::uint32_t refs_ = 1;
@@ -440,6 +465,7 @@ void ManagerHost::AttachRenderable(cIGZUnknown*) {
 void ManagerHost::DetachRenderable(cIGZUnknown*) {
     if (g_render) g_render->RemoveViewObject(&g_pass);
     g_render = nullptr;
+    g_records.Clear();
 }
 
 // The renderer's camera control (SL::spRenderer GetCameraControl) as the camera effects use it.
@@ -476,6 +502,7 @@ public:
         PostSoundSystemEvent(event, a, static_cast<std::uint32_t>(b), static_cast<std::uint32_t>(c), static_cast<std::uint32_t>(d));
     }
     bool HasSoundSystem() override { return SoundSystemAvailable(); }
+    void OnMainThread(std::function<void()> call) override { InTurn(call); }   // the shakes need none: the renderer reads its list in a turn
 } g_componentsHost;
 
 // ---- the particle systems' terrain (SL::spTerrainMap) ----
@@ -870,7 +897,18 @@ bool CityComponentInit_cSC4EffectsManager(cIGZUnknown* object, bool init) {
 void DetachEffects() {
     if (g_render) g_render->RemoveViewObject(&g_pass);
     g_render = nullptr;
+    if (SL::spMS2) static_cast<cGZMessageServer2*>(SL::spMS2)->DropHeld();   // the effects that wait for a turn go before their pools
+    g_records.Clear();
 }
+
+// The end of the city's step (built-in mod "simthread"), also while the simulation is paused. While a screen flash runs the turn moves them:
+// the flash is drawn by the renderer itself.
+void RecordEffects() {
+    if (!g_manager || !g_render || !g_records.Wanted() || g_manager->ScreenFlashRuns(g_records.Context())) return;
+    platform::AssertCityOwner("RecordEffects");
+    g_records.Record(EffectsView(g_records.Context()), MoveEffects);
+}
+bool TakeEffectsRecord() { return g_records.Take(); }
 
 sc4::ITerrainEffect* CreateTerrainEffect(std::uint32_t group, std::uint32_t type) {
     if (!g_manager) {

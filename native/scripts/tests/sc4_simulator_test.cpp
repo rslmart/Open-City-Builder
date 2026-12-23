@@ -401,14 +401,16 @@ int main() {
         CHECK(away.AddAgent(&idle, kIntervalIdle, cRZString("idle"), 3));
         struct Ticks final : platform::CityWorkerHooks {
             cSC4Simulator& simulator;
-            std::atomic<int> shortened{0}, idleTicks{0};   // ended for the main thread; ticks in which the agent was served
+            std::atomic<int> askCut{0}, idleTicks{0};   // ended for the ask alone; ticks in which the agent was served
             explicit Ticks(cSC4Simulator& s) : simulator(s) {}
             bool CanTick() override { return true; }
             double MsUntilTick() override { return 0.0; }
             std::uint32_t Tick(std::uint32_t) override {
                 const std::uint32_t before = simulator.IdleMessagesSent();
                 simulator.OnTick(0);
-                if (simulator.LastTick().end == 'w') ++shortened;
+                // The closing window cuts ticks as well: the one it finds and each that starts before the main thread is in the queue for
+                // the lock. How many is the scheduler's choice, so they do not count; `wanted` stays set until the main thread has the lock.
+                if (simulator.LastTick().end == 'w' && !platform::CityLockData().wanted) ++askCut;
                 if (simulator.IdleMessagesSent() != before) ++idleTicks;
                 return 0;
             }
@@ -420,7 +422,7 @@ int main() {
             for (int i = 0; i < 5000 && ticks.idleTicks < 5; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         platform::CityShutdownRelease();
-        CHECK(ticks.idleTicks >= 5 && ticks.shortened >= 1 && ticks.shortened <= 2);   // the ask's, and the closing window's
+        CHECK(ticks.idleTicks >= 5 && ticks.askCut == 1);   // one tick, then the ask is over for good
         away.Shutdown();
     }
     if (!failures) std::printf("sc4_simulator OK\n");

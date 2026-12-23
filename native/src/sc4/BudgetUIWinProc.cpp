@@ -9,6 +9,7 @@
 
 #include "gz/WinUtils.h"
 #include "rz/LanguageManager.h"
+#include "platform/Painting.h"
 #include "sc4/SC4UI.h"
 #include "sc4/SC4Utilities.h"
 #include "sc4/SLString.h"
@@ -65,17 +66,12 @@ cSC4BudgetUIWinProc::cSC4BudgetUIWinProc() {
     }
 }
 
-// @ 0x1002e4776. Releases the sub-budget window, the budget simulator and the script window (in that order).
+// @ 0x1002e4776. Releases the sub-budget window and the script window.
 cSC4BudgetUIWinProc::~cSC4BudgetUIWinProc() {
     if (subBudget_) {
         ISubBudgetWindow* sub = subBudget_;
         subBudget_ = nullptr;
         sub->Release();
-    }
-    if (budget_) {
-        cSC4BudgetSimulator* budget = budget_;
-        budget_ = nullptr;
-        budget->Release();
     }
     if (window_) {
         gz::cIGZWinGen* window = window_;
@@ -115,17 +111,9 @@ cIGZWin* cSC4BudgetUIWinProc::Control(std::uint32_t id) const {
     return root ? root->GetChildWindowFromIDRecursive(id) : nullptr;
 }
 
-// Adopts SL::spCity vslot 0x1a0 (one reference) when +0x28 is still empty.
-void cSC4BudgetUIWinProc::EnsureBudget() {
-    if (budget_) return;
-    if (!g_host) return;
-    cSC4BudgetSimulator* budget = g_host->Budget();
-    cSC4BudgetSimulator* previous = budget_;
-    if (previous == budget) return;
-    if (budget) budget->AddRef();
-    budget_ = budget;
-    if (previous) previous->Release();
-}
+// SL::spCity vslot 0x1a0. Port: asked for each time and never kept (the original holds a reference at +0x28), so nothing here points into
+// a city that may be gone.
+static cSC4BudgetSimulator* CityBudget() { return g_host ? g_host->Budget() : nullptr; }
 
 // cIGZWin vslot 0x250 (SetCaption) on the (recursive) child of that id.
 void cSC4BudgetUIWinProc::SetCaptionById(std::uint32_t id, const cIGZString& caption) {
@@ -278,15 +266,15 @@ bool cSC4BudgetUIWinProc::HandlePageCommand(std::uint32_t relativeId) {
 
 // The 0x682876c9 spinner notification: the loan amount spinner and the twelve tax spinners.
 bool cSC4BudgetUIWinProc::HandleSpinnerMessage(const cGZMessage& message) {
-    EnsureBudget();
-    if (!budget_) return false;
+    cSC4BudgetSimulator* const budget = CityBudget();
+    if (!budget) return false;
     const std::uint32_t controlId = static_cast<std::uint32_t>(message.param1);
     const std::int64_t value = static_cast<std::int64_t>(message.param2);
 
     if (controlId == kBudgetUILoanSpinner) {
         SetFormattedAmountInTextControl(kBudgetUILoanAmountText, value);
         // Quirk: the yearly label multiplies the *payment* by 12 here; DisplayLoanWindow multiplies the amount.
-        const std::int64_t payment = budget_->GetMonthlyPaymentForLoan(value);
+        const std::int64_t payment = budget->GetMonthlyPaymentForLoan(value);
         SetFormattedAmountInTextControl(kBudgetUILoanPaymentText, period_ == 0 ? payment : payment * 12);
         currentLoanAmount_ = static_cast<std::int32_t>(value);
     }
@@ -308,7 +296,7 @@ bool cSC4BudgetUIWinProc::HandleSpinnerMessage(const cGZMessage& message) {
                 edit->Release();
             }
         }
-        budget_->SetTaxRate(static_cast<int>(controlId - kBudgetUITaxSpinnerBase), static_cast<float>(value) / 10.0f);
+        budget->SetTaxRate(static_cast<int>(controlId - kBudgetUITaxSpinnerBase), static_cast<float>(value) / 10.0f);
         SetTaxes();
     }
     return false;
@@ -359,7 +347,8 @@ bool cSC4BudgetUIWinProc::HandleTextEditKillFocus(const cGZMessage& message) {
     } else {
         const std::uint32_t index = editId - kBudgetUITaxEditBase;
         const std::int32_t taxType = index < kBudgetUITaxCount ? kBudgetUITaxTypeTable[index] : 0;   // original: no guard
-        rate = budget_ ? budget_->GetTaxRate(taxType) : 0.0f;
+        cSC4BudgetSimulator* const budget = CityBudget();
+        rate = budget ? budget->GetTaxRate(taxType) : 0.0f;
     }
     spinner->SetValue(TenthsFromRate(rate));
     const int value = spinner->GetValue();
@@ -379,7 +368,7 @@ bool cSC4BudgetUIWinProc::DoMessage(cIGZMessage2* message) {
         pendingUpdate_ = true;
     } else if (type == kBudgetUIMsgAnimationTick && pendingUpdate_) {
         pendingUpdate_ = false;
-        UpdateBalanceSheetInfo();
+        if (visible_) UpdateBalanceSheetInfo();   // port: a closed panel copies nothing (ShowWindow fills it)
     }
     return true;
 }
@@ -440,11 +429,6 @@ void cSC4BudgetUIWinProc::EndDialog() {
         gz::cIGZWinGen* created = window_;
         window_ = nullptr;
         created->Release();
-    }
-    if (budget_) {
-        cSC4BudgetSimulator* budget = budget_;
-        budget_ = nullptr;
-        budget->Release();
     }
     if (subBudget_) {
         ISubBudgetWindow* sub = subBudget_;
@@ -545,26 +529,26 @@ void cSC4BudgetUIWinProc::PrintPercentageString(int whole, int fraction, cRZStri
 
 // @ 0x1002e8674.
 void cSC4BudgetUIWinProc::CalculateValues() {
-    EnsureBudget();
-    if (!budget_) {
+    cSC4BudgetSimulator* const budget = CityBudget();
+    if (!budget) {
         values_ = Values{};
         return;
     }
-    values_.funds = budget_->GetTotalFunds();
-    values_.monthlyIncome = budget_->GetTotalMonthlyIncome();
-    values_.estimatedIncome = budget_->GetEstIncome();
-    values_.monthlyExpense = budget_->GetTotalMonthlyExpense();
-    values_.estimatedExpense = budget_->GetEstExpenses();
+    values_.funds = budget->GetTotalFunds();
+    values_.monthlyIncome = budget->GetTotalMonthlyIncome();
+    values_.estimatedIncome = budget->GetEstIncome();
+    values_.monthlyExpense = budget->GetTotalMonthlyExpense();
+    values_.estimatedExpense = budget->GetEstExpenses();
 
-    const std::int64_t tax1 = budget_->GetTaxIncome(0) + budget_->GetTaxIncome(1) + budget_->GetTaxIncome(2);
+    const std::int64_t tax1 = budget->GetTaxIncome(0) + budget->GetTaxIncome(1) + budget->GetTaxIncome(2);
     values_.taxGroup1 = tax1;
     values_.taxGroup1Yearly = tax1 * 12;
-    const std::int64_t tax2 = budget_->GetTaxIncome(3) + budget_->GetTaxIncome(4) + budget_->GetTaxIncome(5) +
-                              budget_->GetTaxIncome(6) + budget_->GetTaxIncome(7);
+    const std::int64_t tax2 = budget->GetTaxIncome(3) + budget->GetTaxIncome(4) + budget->GetTaxIncome(5) +
+                              budget->GetTaxIncome(6) + budget->GetTaxIncome(7);
     values_.taxGroup2 = tax2;
     values_.taxGroup2Yearly = tax2 * 12;
-    const std::int64_t tax3 = budget_->GetTaxIncome(8) + budget_->GetTaxIncome(9) + budget_->GetTaxIncome(10) +
-                              budget_->GetTaxIncome(11);
+    const std::int64_t tax3 = budget->GetTaxIncome(8) + budget->GetTaxIncome(9) + budget->GetTaxIncome(10) +
+                              budget->GetTaxIncome(11);
     values_.taxGroup3 = tax3;
     values_.taxGroup3Yearly = tax3 * 12;
 
@@ -593,7 +577,7 @@ void cSC4BudgetUIWinProc::CalculateValues() {
     values_.neighborsExpenseYearly = values_.neighborsExpense * 12;
 
     std::vector<cSC4BudgetSimulator::BudgetGroupInfo> groups;
-    budget_->GetAllGroups(groups);
+    budget->GetAllGroups(groups);
     for (const cSC4BudgetSimulator::BudgetGroupInfo& group : groups) {
         switch (group.id) {
             case kBudgetGroupUtilities:
@@ -632,31 +616,33 @@ void cSC4BudgetUIWinProc::CalculateValues() {
         }
     }
 
-    values_.bondPayments = budget_->GetTotalMonthlyBondPayments();
+    values_.bondPayments = budget->GetTotalMonthlyBondPayments();
     values_.bondPaymentsYearly = values_.bondPayments * 12;
 }
 
 // @ 0x1002e5a70: the twelve per-type tax incomes into 0x300 + type and the three group totals.
 void cSC4BudgetUIWinProc::SetTaxes() {
-    if (!budget_) return;
+    const platform::ShowScope city(false);
+    cSC4BudgetSimulator* const budget = CityBudget();
+    if (!budget) return;
     const int factor = period_ == 0 ? 1 : 12;
     std::uint32_t total = 0;
     for (int type = 0; type < 3; ++type) {
-        const int income = static_cast<int>(budget_->GetTaxIncome(type));
+        const int income = static_cast<int>(budget->GetTaxIncome(type));
         SetFormattedAmountInTextControl(static_cast<std::uint32_t>(0x300 + type), static_cast<std::uint32_t>(income * factor));
         total += static_cast<std::uint32_t>(income * factor);
     }
     SetFormattedAmountInTextControl(0x500, total);
     total = 0;
     for (int type = 3; type < 8; ++type) {
-        const int income = static_cast<int>(budget_->GetTaxIncome(type));
+        const int income = static_cast<int>(budget->GetTaxIncome(type));
         SetFormattedAmountInTextControl(static_cast<std::uint32_t>(0x300 + type), static_cast<std::uint32_t>(income * factor));
         total += static_cast<std::uint32_t>(income * factor);
     }
     SetFormattedAmountInTextControl(0x501, total);
     total = 0;
     for (int type = 8; type < 12; ++type) {
-        const int income = static_cast<int>(budget_->GetTaxIncome(type));
+        const int income = static_cast<int>(budget->GetTaxIncome(type));
         SetFormattedAmountInTextControl(static_cast<std::uint32_t>(0x300 + type), static_cast<std::uint32_t>(income * factor));
         total += static_cast<std::uint32_t>(income * factor);
     }
@@ -665,7 +651,10 @@ void cSC4BudgetUIWinProc::SetTaxes() {
 
 // @ 0x1002e5b7e.
 void cSC4BudgetUIWinProc::UpdateBalanceSheetInfo() {
-    CalculateValues();
+    platform::CopyFromCity([this] { CalculateValues(); }, [this] { ShowBalanceSheet(); });
+}
+
+void cSC4BudgetUIWinProc::ShowBalanceSheet() {
     const std::uint32_t red = g_host ? g_host->MakeNativeColor(0x77, 0, 0) : 0;
     const std::uint32_t normal = g_host ? g_host->MakeNativeColor(0x44, 0x55, 0x66) : 0;
 
@@ -806,19 +795,21 @@ void cSC4BudgetUIWinProc::SetYearlyPeriod() {
 // ============================================================================================== taxes dialog
 
 // @ 0x1002e6c7a.
+// Port, known limit: the tax dialog reads the city while it fills its controls, in the main thread's turn, on the player's click.
 void cSC4BudgetUIWinProc::DisplayTaxesWindow() {
+    const platform::ShowScope city(false);
     cIGZWin* root = Controls();
     if (!root) return;
     cIGZWin* taxes = root->GetChildWindowFromIDRecursive(kBudgetUITaxesWindowId);
-    EnsureBudget();
-    if (budget_) {
+    cSC4BudgetSimulator* const budget = CityBudget();
+    if (budget) {
         // Slots -1..10: tax type slot + 1, spinner 0x201 + slot, text edit 0x101 + slot.
         for (int slot = -1; slot < 11; ++slot) {
             gz::cIGZWinSpinner* spinner = nullptr;
             if (!root->GetChildAsRecursive(static_cast<std::uint32_t>(slot + 0x201), gz::kGZIID_cIGZWinSpinner,
                                            reinterpret_cast<void**>(&spinner)))
                 continue;
-            const float rate = budget_->GetTaxRate(slot + 1);
+            const float rate = budget->GetTaxRate(slot + 1);
             const std::int32_t tenths = TenthsFromRate(rate);
             savedTaxRates_[slot + 1] = static_cast<float>(tenths);
             spinner->SetValue(tenths);
@@ -859,8 +850,9 @@ void cSC4BudgetUIWinProc::DisplayTaxesWindow() {
 
 // @ 0x1002e6b66: restore the saved rates, hide the dialog and end it.
 void cSC4BudgetUIWinProc::CancelTaxesWindow() {
+    cSC4BudgetSimulator* const budget = CityBudget();
     for (std::uint32_t type = 0; type != kBudgetUITaxCount; ++type) {
-        if (budget_) budget_->SetTaxRate(static_cast<int>(type), savedTaxRates_[type] / 10.0f);
+        if (budget) budget->SetTaxRate(static_cast<int>(type), savedTaxRates_[type] / 10.0f);
     }
     cIGZWin* taxes = Control(kBudgetUITaxesWindowId);
     if (taxes) taxes->SetFlag(kWinVisible, false);
@@ -925,23 +917,24 @@ void cSC4BudgetUIWinProc::ShowLoanRows(std::int64_t paymentScale) {
 
 // @ 0x1002e62ba.
 void cSC4BudgetUIWinProc::UpdateLoanDisplay() {
+    const platform::ShowScope city(false);
     cIGZWin* root = Controls();
     if (!root) return;
-    EnsureBudget();
+    cSC4BudgetSimulator* const budget = CityBudget();
     const std::int64_t paymentScale = period_ == 0 ? 1 : 12;
     ClearLoanLabels();
 
     gz::cIGZWinSpinner* spinner = nullptr;
     if (root->GetChildAsRecursive(kBudgetUILoanSpinner, gz::kGZIID_cIGZWinSpinner, reinterpret_cast<void**>(&spinner))) {
-        if (budget_) {
-            const std::int64_t limit = budget_->GetCurrentBorrowingLimit();
-            const std::int64_t borrowed = budget_->GetTotalBorrowed();
+        if (budget) {
+            const std::int64_t limit = budget->GetCurrentBorrowingLimit();
+            const std::int64_t borrowed = budget->GetTotalBorrowed();
             if (limit - borrowed == static_cast<std::int64_t>(pendingLoanTotal_)) {
                 spinner->SetMinMax(0, 0);
                 spinner->SetValue(0);
                 SetEnabledById(kBudgetUILoanTakeButton, false);
             } else {
-                spinner->SetMinMax(static_cast<int>(budget_->GetBondIncrement()),
+                spinner->SetMinMax(static_cast<int>(budget->GetBondIncrement()),
                                    static_cast<int>((limit - borrowed) - pendingLoanTotal_));
                 spinner->SetValue(currentLoanAmount_);
                 SetEnabledById(kBudgetUILoanTakeButton, true);
@@ -950,14 +943,14 @@ void cSC4BudgetUIWinProc::UpdateLoanDisplay() {
         spinner->Release();
     }
 
-    if (budget_) {
+    if (budget) {
         SetFormattedAmountInTextControl(kBudgetUILoanBorrowedText,
-                                        budget_->GetTotalBorrowed() + pendingLoanTotal_);
+                                        budget->GetTotalBorrowed() + pendingLoanTotal_);
     }
 
     ShowLoanRows(paymentScale);
 
-    if (budget_ && static_cast<std::int64_t>(loans_.size()) == budget_->GetCurrentMaxOutstandingBondsLimit()) {
+    if (budget && static_cast<std::int64_t>(loans_.size()) == budget->GetCurrentMaxOutstandingBondsLimit()) {
         gz::cIGZWinSpinner* again = nullptr;
         if (root->GetChildAsRecursive(kBudgetUILoanSpinner, gz::kGZIID_cIGZWinSpinner,
                                       reinterpret_cast<void**>(&again))) {
@@ -970,15 +963,17 @@ void cSC4BudgetUIWinProc::UpdateLoanDisplay() {
 }
 
 // @ 0x1002e7226.
+// Port, known limit: the loan dialog reads the city while it fills its controls, in the main thread's turn, on the player's click.
 void cSC4BudgetUIWinProc::DisplayLoanWindow() {
+    const platform::ShowScope city(false);
     cIGZWin* root = Controls();
     if (!root) return;
     cIGZWin* loanWindow = root->GetChildWindowFromIDRecursive(kBudgetUILoanWindowId);
     loanScroll_ = 0;
     pendingLoanTotal_ = 0;
     currentLoanAmount_ = 0;
-    EnsureBudget();
-    if (!budget_) return;   // port guard: the original would dereference the missing simulator
+    cSC4BudgetSimulator* const budget = CityBudget();
+    if (!budget) return;   // port guard: the original would dereference the missing simulator
 
     const std::int64_t paymentScale = period_ == 0 ? 1 : 12;
     {
@@ -990,32 +985,32 @@ void cSC4BudgetUIWinProc::DisplayLoanWindow() {
 
     gz::cIGZWinSpinner* spinner = nullptr;
     if (root->GetChildAsRecursive(kBudgetUILoanSpinner, gz::kGZIID_cIGZWinSpinner, reinterpret_cast<void**>(&spinner))) {
-        const std::int64_t limit = budget_->GetCurrentBorrowingLimit();
-        const std::int64_t borrowed = budget_->GetTotalBorrowed();
+        const std::int64_t limit = budget->GetCurrentBorrowingLimit();
+        const std::int64_t borrowed = budget->GetTotalBorrowed();
         if (borrowed == limit) {
             spinner->SetMinMax(0, 0);
             spinner->SetValue(0);
             SetEnabledById(kBudgetUILoanTakeButton, false);
         } else {
             const std::int64_t remaining = limit - borrowed;
-            const std::int64_t bondLimit = budget_->GetCurrentBondLimit();
-            spinner->SetMinMax(static_cast<int>(budget_->GetBondIncrement()),
+            const std::int64_t bondLimit = budget->GetCurrentBondLimit();
+            spinner->SetMinMax(static_cast<int>(budget->GetBondIncrement()),
                                static_cast<int>(remaining < bondLimit ? remaining : bondLimit));
-            spinner->SetValue(static_cast<int>(budget_->GetBondIncrement()));
+            spinner->SetValue(static_cast<int>(budget->GetBondIncrement()));
             SetEnabledById(kBudgetUILoanTakeButton, true);
         }
         spinner->Release();
     }
 
-    SetFormattedAmountInTextControl(kBudgetUILoanLimitText, budget_->GetCurrentBorrowingLimit());
-    SetFormattedAmountInTextControl(kBudgetUILoanBorrowedText, budget_->GetTotalBorrowed());
-    currentLoanAmount_ = static_cast<std::int32_t>(budget_->GetBondIncrement());
+    SetFormattedAmountInTextControl(kBudgetUILoanLimitText, budget->GetCurrentBorrowingLimit());
+    SetFormattedAmountInTextControl(kBudgetUILoanBorrowedText, budget->GetTotalBorrowed());
+    currentLoanAmount_ = static_cast<std::int32_t>(budget->GetBondIncrement());
     // Quirk: the yearly label passes amount * 12 to the payment function (the spinner handler multiplies the result).
     SetFormattedAmountInTextControl(kBudgetUILoanPaymentText,
-                                    period_ == 0 ? budget_->GetMonthlyPaymentForLoan(currentLoanAmount_)
-                                                 : budget_->GetMonthlyPaymentForLoan(currentLoanAmount_ * 12));
+                                    period_ == 0 ? budget->GetMonthlyPaymentForLoan(currentLoanAmount_)
+                                                 : budget->GetMonthlyPaymentForLoan(currentLoanAmount_ * 12));
     {
-        const std::int64_t months = budget_->GetLoanTimeInMonths();
+        const std::int64_t months = budget->GetLoanTimeInMonths();
         const cSLString format(kBudgetUILabelStringGroup, kBudgetUILoanTermFormat, true);
         cRZString text;
         text.Sprintf(format.ToChar(), static_cast<std::uint32_t>(months / 12),
@@ -1024,7 +1019,7 @@ void cSC4BudgetUIWinProc::DisplayLoanWindow() {
     }
 
     loans_.clear();
-    budget_->GetAllLoans(loans_);
+    budget->GetAllLoans(loans_);
     loanCount_ = static_cast<std::uint32_t>(loans_.size());
     pendingLoanCount_ = loanCount_;
     ShowLoanRows(paymentScale);
@@ -1040,7 +1035,7 @@ void cSC4BudgetUIWinProc::DisplayLoanWindow() {
             const int dy = (parent->GetH() - loanWindow->GetH()) / 2;
             loanWindow->GZWinMoveTo(dx, dy);
         }
-        if (static_cast<std::int64_t>(loans_.size()) == budget_->GetCurrentMaxOutstandingBondsLimit()) {
+        if (static_cast<std::int64_t>(loans_.size()) == budget->GetCurrentMaxOutstandingBondsLimit()) {
             gz::cIGZWinSpinner* again = nullptr;
             if (root->GetChildAsRecursive(kBudgetUILoanSpinner, gz::kGZIID_cIGZWinSpinner,
                                           reinterpret_cast<void**>(&again))) {
@@ -1077,17 +1072,17 @@ void cSC4BudgetUIWinProc::RemoveLoanWindow() {
 // @ 0x1002e6ac0: issue the bonds of the loans added after the dialog opened.
 void cSC4BudgetUIWinProc::TakePendingLoans() {
     if (pendingLoanCount_ >= loanCount_) return;
-    EnsureBudget();
-    if (!budget_) return;
+    cSC4BudgetSimulator* const budget = CityBudget();
+    if (!budget) return;
     for (std::uint32_t i = pendingLoanCount_; i < loanCount_; ++i) {
-        budget_->IssueBond(static_cast<std::uint32_t>(loans_[i].principal));
+        budget->IssueBond(static_cast<std::uint32_t>(loans_[i].principal));
     }
 }
 
 // The 0xaa4c33e6 command body (inline in DoWinProcMessage at 0x1002e5297): append a pending loan, show it, issue the
 // pending bonds and close the dialog.
 void cSC4BudgetUIWinProc::TakeLoan() {
-    cSC4BudgetSimulator* budget = g_host ? g_host->Budget() : nullptr;
+    cSC4BudgetSimulator* const budget = CityBudget();
     if (!budget) return;   // port guard: the original dereferences the missing simulator
     cSC4BudgetSimulator::LoanInfo loan;
     const std::int64_t fullCost = budget->GetFullCostOfLoan(currentLoanAmount_);

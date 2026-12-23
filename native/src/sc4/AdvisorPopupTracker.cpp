@@ -107,6 +107,8 @@ bool cSC4AdvisorPopupTracker::Shutdown() {
 
 // @ 0x10032f550: the clear / activation / show-tick routes.
 bool cSC4AdvisorPopupTracker::DoMessage(cIGZMessage2* message) {
+    // Port (OCB-P5): what is painted is text and pictures made here. The city's objects it keeps are counted and touched only in a turn,
+    // with the city lock: their count and their flags have one owner at a time (checked where they are counted).
     IAdvisorPopupTrackerHost* host = g_host;
     cIGZMessageServer2* messages = host ? host->Messages() : nullptr;   // SL::spMS2
     const std::uint32_t type = message->GetType();

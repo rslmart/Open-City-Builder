@@ -185,6 +185,10 @@ public:
     // ---- camera (SL::spViewUtilities + SL::spTerrain)
     virtual bool ViewAvailable() = 0;
     virtual bool IsPointInViewFrustum(const float* xyz) = 0;     // SC4ViewUtilities::IsPointInViewFrustum
+    // Port: between BeginWalk and EndWalk the host may look the city, its terrain and its lots up once (a walk over thousands of
+    // controllers, in which nothing is added to or removed from the city).
+    virtual void BeginWalk() {}
+    virtual void EndWalk() {}
     // ---- controller grid / queue points (cSC4ControllerGrid, tControllerQInfo)
     virtual int CityCellsX() { return 0; }                       // SL::spCity vslot 0x2e8
     virtual int CityCellsZ() { return 0; }                       // SL::spCity vslot 0x2f0
@@ -232,12 +236,14 @@ public:
     virtual void SetLifetime(float seconds) { lifetime_ = seconds; }          // @ 0x1000fb9bc
     virtual void GetOccupantBoundingBox(float* minXyz, float* maxXyz) const;  // @ 0x1000f98ea
     virtual void GetBoundingBox(float* minXyz, float* maxXyz) const;          // @ 0x1000f99fe
+    void GetGroundBox(float* minXyz, float* maxXyz) const;                    // port: GetBoundingBox without the terrain heights (y: the occupant's)
     virtual void GetLotFacingPoint(float* xyz) const;                         // @ 0x1000f94c0
     virtual bool IsPointWithinRadius(const float* point, float* distance);    // @ 0x1000f9670
     virtual void CheckTimeOfDay(const ControllerTime&, const ControllerTime&) {}   // @ 0x1000f8d6e (empty)
     virtual void CheckEffectTriggers();                                       // @ 0x1000f8c60
     virtual void NotifySourceDataChanged();                                   // @ 0x1000f8d74
     virtual bool HandleViewChanged();                                         // @ 0x1000f9288
+    virtual void UpdateInView(const float* minXyz, const float* maxXyz);      // port: its body, for a ground box already known
     virtual bool HandleStateTick(IControllerAutomaton* automaton, std::uint32_t state, float dt);   // @ 0x1000f8ec2
     virtual bool HandleEnterState(IControllerAutomaton* automaton, std::uint32_t state);            // @ 0x1000f9016
     virtual bool HandleExitState(IControllerAutomaton* automaton, std::uint32_t state);             // @ 0x1000f90fa

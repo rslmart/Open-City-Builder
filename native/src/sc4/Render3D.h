@@ -118,6 +118,7 @@
 //                           the two graphics ports at vslot 0xe8 are needed.
 //  * IBackingStore / cIGZGDriver — the Metal driver services (see render/gd/).
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <cstdlib>
 #include <list>
@@ -127,6 +128,7 @@
 
 #include "gz/StreamOps.h"
 #include "gz/cIGZMessage2.h"
+#include "platform/MainSide.h"
 #include "gz/cIGZSerializable.h"
 #include "gz/cIGZString.h"
 #include "render/gd/IBackingStore.h"
@@ -393,7 +395,8 @@ namespace sc4 {
 
 class cSC43DRender final : public cISC43DRender,
                            public cIGZMessageTarget2,
-                           public cIGZSerializable {
+                           public cIGZSerializable,
+                           public platform::MainSide {
 public:
     // The view utilities reach the camera through their host pointer (+8); the original stores the renderer itself
     // and calls its vslot 0x70. The port keeps the renderer's three base vtables (primary / message target /
@@ -757,6 +760,7 @@ private:
     std::vector<cSC4ModelSortElement> modelSortBack_;     // +0x1c8 (sorted back-to-front, drawn second)
     std::vector<cSC4ModelSortElement> modelSortUnused_;   // +0x1e0 (filled by DrawDynamicView, never drawn — quirk)
     int drawCounter_ = 0;                         // +0x1f8 (frames drawn; the age of the dirty rectangles is counted in these)
+    std::atomic<bool> redrawWanted_{false};       // port: the simulation thread's ForceFullRedraw, made when the next picture with a turn begins
     int changeCounter_ = 0;                       // +0x1fc (camera moves, turns and zooms; stamped on every dirty rectangle)
     bool viewContainerRectValid_ = false;         // +0x200 (the cached view-frustum container rect is valid)
     float viewContainerRect_[4] = {};             // +0x204..+0x213

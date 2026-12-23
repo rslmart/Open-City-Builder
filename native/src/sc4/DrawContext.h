@@ -298,6 +298,8 @@ public:
     void RecordStart();
     // This vertex memory stays as it is until the picture is drawn: it is not copied.
     void LendVertices(const void* begin, std::size_t bytes);
+    // Made when the tape is played, on the context that plays it; without a tape at once.
+    void CallLater(void (*call)(SC4DrawContext& playing, void* self), void* self);
 
     // ---- port wiring / inspection -----------------------------------------------------------------
     // The original sets these fields directly from cSC43DRender::Init (0x100760354..0x1007603f0).

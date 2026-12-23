@@ -161,7 +161,7 @@ public:
     bool GetLastLanguageAndCountry(int& language, int& country) const { language = lastLanguage_; country = lastCountry_; return true; }
     void GetCitySaveFilePath(cIGZString& out) const override { out.Copy(saveFilePath_); }
     void SetCitySaveFilePath(const cIGZString& path) override { saveFilePath_.AssignFromIGZString(path); }
-    void GetCityName(cIGZString& out) const override { out.AssignFromChars(cityName_.Data(), cityName_.Strlen()); }
+    void GetCityName(cIGZString& out) const override { platform::NoteShownRead("cSC4City::GetCityName"); out.AssignFromChars(cityName_.Data(), cityName_.Strlen()); }
     void SetCityName(const cIGZString& name);
     bool GetCityNameChanged() const { return cityNameChanged_; }
     void SetCityNameChanged(bool changed) override { cityNameChanged_ = changed; }
@@ -212,7 +212,7 @@ public:
     std::uint32_t UIGetLockCount() const { return uiLockCount_; }
 
     // components
-    cIGZUnknown* GetComponent(CityComponent c) const { platform::AssertNotPreparing("cSC4City::GetComponent"); return components_[static_cast<std::size_t>(c)].get(); }
+    cIGZUnknown* GetComponent(CityComponent c) const { platform::AssertNotPreparing("cSC4City::GetComponent"); platform::NoteShownRead("cSC4City::GetComponent"); return components_[static_cast<std::size_t>(c)].get(); }
     void SetComponent(CityComponent c, cIGZUnknown* object) { components_[static_cast<std::size_t>(c)] = object; }
 
     // retained records and thumbnails

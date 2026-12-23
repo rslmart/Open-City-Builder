@@ -66,6 +66,7 @@
 // cSC4Automaton it created goes through IAutomataManagerHost below (the original slot/address is in each comment). The
 // real classes are hooked up in docs/SEAMS.md; the test supplies small fakes.
 #pragma once
+#include <functional>
 #include <cstdint>
 #include "sc4/CommonIIDs.h"
 #include <list>
@@ -533,6 +534,8 @@ public:
     virtual void SetVehicleManagerSpeed(float speed) = 0;                             // SL::spVehicleManager vslot 0xb8 = SetMaxCount (the value is a count)
     virtual void SetGhostModels(bool enabled) = 0;                                    // cSC4Automaton::sbGhostModelsEnabled
     virtual bool CurrentInputControlIsPlayerDrive() = 0;                              // SL::spView3D 0xc0 -> 0x28 == 0x2b709676
+    // Port (built-in mod "simthread"): the camera is the main thread's. On the simulation thread the call waits for its next turn.
+    virtual void InTurn(const std::function<void()>& call) { call(); }
     virtual IAutomataCameraControl* CameraControl() = 0;                              // SL::spRenderer vslot 0x80
     virtual bool CameraFollowFast() = 0;                                              // SL::spRenderProperties +0x18 -> +0x978
     virtual float TerrainHeight(float x, float z) = 0;                                // SL::spTerrain vslot 0x60

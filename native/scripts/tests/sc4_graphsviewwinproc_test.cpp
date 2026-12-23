@@ -15,6 +15,7 @@
 #include "gz/Win.h"
 #include "gz/WinBtn.h"
 #include "gz/WinSlider.h"
+#include "platform/Painting.h"
 #include "rz/cRZVariant.h"
 #include "sc4/Exemplar.h"
 #include "sc4/GraphsViewWinProc.h"
@@ -215,6 +216,7 @@ struct Host final : IGraphsViewHost {
         return exemplar;
     }
     bool HistoryPoint(std::uint32_t series, const cIGZDate& date, float& value) override {
+        CHECK(!platform::tShowing);   // copied, not read while the graph is built
         ++historyCalls;
         value = static_cast<float>(series) * 10.0f + static_cast<float>(date.DayNumber() % 7);
         return true;
@@ -549,6 +551,16 @@ int main() {
     CHECK(proc->Graph() != nullptr);
     proc->HideWindow();
     CHECK(!proc->IsVisible() && proc->Graph() == nullptr);
+    {   // the month's message: nothing is copied while the panel is closed, the samples of the shown graph while it is open
+        FakeMessage month;
+        month.type = kMonthly;
+        const int before = host.historyCalls;
+        CHECK(proc->DoMessage(&month) && host.historyCalls == before);
+        proc->ShowWindow();
+        const int shown = host.historyCalls;
+        CHECK(proc->DoMessage(&month) && host.historyCalls > shown);
+        proc->HideWindow();
+    }
     CHECK(!tree.frame->IsVisible() && !tree.expanded->IsVisible() && !tree.collapsed->IsVisible());
     proc->ShowWindow();
     CHECK(proc->IsVisible() && proc->Graph() != nullptr);

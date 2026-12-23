@@ -258,11 +258,13 @@ void cSC4CitySituationManager::PostMessageToSelf(std::uint32_t type, cISC4CitySi
                                                  ISituationAutomaton* automaton) {
     cIGZMessageServer2* server = g_host ? g_host->MessageServer() : nullptr;
     if (!server) return;
-    cRZMessage2Standard* message = new cRZMessage2Standard();
+    struct Message final : cRZMessage2Standard { cRZAutoRefCount<ISituationAutomaton> automaton; };   // port: void1 has no reference of its own
+    auto* message = new Message();
     message->AddRef();
     message->SetType(type);
     if (situation) message->SetIGZUnknown(situation);
     if (automaton) message->SetVoid1(automaton);
+    message->automaton = automaton;
     server->MessagePost(message, false);
     message->Release();
 }
@@ -679,6 +681,7 @@ bool cSC4CitySituationManager::Shutdown() {
         static const std::uint32_t kMessages[] = {0x99ef1142, 0x99ef1143, 0x6bb350e4, 0xebb67ef7, 0x8a09fa64,
                                                   0x8a09fa65, 0x8a09fa67, 0xcc0d905f, 0xac1045ef, 0x26d31ec1};
         for (std::uint32_t type : kMessages) server->RemoveNotification(this, type);
+        server->CancelGeneralMessagePostsToTarget(this);   // port: a dialog that still waits for its turn
     }
     ClearTrackedAutomata();
     ClearSituationTrackList();

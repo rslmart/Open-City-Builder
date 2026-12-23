@@ -4,6 +4,7 @@
 // dispatch view, the occupant routing and the Init/Shutdown subscriptions.
 #include <algorithm>
 #include <cmath>
+#include <thread>
 #include <set>
 #include <map>
 #include <cstdio>
@@ -19,6 +20,8 @@
 #include "gz/WinBMP.h"
 #include "gz/WinGen.h"
 #include "gz/WinHTML.h"
+#include "gz/cGZMessageServer2.h"
+#include "platform/CityLock.h"
 #include "sc4/CitySituationManager.h"
 #include "sc4/CommonIIDs.h"
 #include "sc4/DrawContext.h"
@@ -460,7 +463,16 @@ public:
         return nullptr;
     }
     ISituationLua* Lua() override { return lua; }
-    cIGZMessageServer2* MessageServer() override { return &messages; }
+    cGZMessageServer2* server = nullptr;   // the real one, for the simulation thread's test
+    cIGZMessageServer2* MessageServer() override { return server ? static_cast<cIGZMessageServer2*>(server) : &messages; }
+    bool WaitForTurn(cIGZMessageTarget2* target, cIGZMessage2* message) override { return server && server->Hold(target, message, true); }
+    std::vector<std::uint32_t> dialogs;   // their scripts
+    bool CreateSituationWindow(std::uint32_t instance, std::uint32_t, cIGZWin** out) override {
+        CHECK(platform::OnMainThread());
+        dialogs.push_back(instance);
+        *out = nullptr;
+        return false;
+    }
     ISituationApp* App() override { return app; }
     ISituationCheatCodes* CheatCodes() override { return cheats; }
     ISituationView3D* View3D() override { return nullptr; }
@@ -1542,6 +1554,161 @@ int main() {
         advice->Release();
         occupant->Release();
         targetOccupant->Release();
+    }
+
+    // --- port, the simulation thread: the rules run there, the dialogs and the view's panel in the main thread's turn ----------
+    // `leaves`: the automaton leaves the city while the briefing waits for its turn. `fails`: it is wrecked on the way.
+    for (const auto& [leaves, fails] : {std::pair{false, false}, {false, true}, {true, false}}) {
+        platform::MarkMainThread();
+        platform::CityLockData().mode = platform::SimThreadMode::Normal;
+        struct Panel final : cIGZMessageTarget2 {
+            bool QueryInterface(std::uint32_t, void**) override { return false; }
+            std::uint32_t AddRef() override { return ++refs; }
+            std::uint32_t Release() override { return --refs; }
+            bool DoMessage(cIGZMessage2*) override {
+                CHECK(platform::OnMainThread());
+                ++heard;
+                return true;
+            }
+            std::uint32_t refs = 1;
+            int heard = 0;
+        } panel;
+        auto* server = new cGZMessageServer2();
+        server->AddRef();
+        server->HoldForWindows([](cIGZMessageTarget2* target) { return dynamic_cast<platform::CitySide*>(target) == nullptr; });
+        server->AddNotification(&panel, kSituationMsgNextTarget);
+        FakeHost host;
+        FakeApp app;
+        FakeBudget budget;
+        FakeAutomataManager vehicles;
+        FakeAutomaton automaton, targetAutomaton;
+        auto* occupant = new FakeOccupant();
+        auto* targetOccupant = new FakeOccupant();
+        automaton.occupant = occupant;
+        occupant->automaton = &automaton;
+        targetAutomaton.occupant = targetOccupant;
+        targetOccupant->automaton = &targetAutomaton;
+        automaton.position[0] = 1000.0f;
+        vehicles.instances = {&automaton};
+        vehicles.spawnAvailable = true;
+        vehicles.toCreate = &targetAutomaton;
+        host.server = server;
+        host.app = &app;
+        host.budget = &budget;
+        host.managers = {&vehicles};
+        auto* advice = new FakeAdvice();
+        advice->successCondition = 1;
+        advice->successDistance = 32.0f;
+        advice->activeRadius = 0.0f;
+        advice->targetGroups = {0x55};
+        advice->flags = kSituationFlagCreateTarget;
+        advice->successMoney = 500;
+        advice->failureMoney = -100;
+        host.situationByGuid = advice;
+        host.situationGuid = 7;
+        SetCitySituationManagerHost(&host);
+        auto* manager = new cSC4CitySituationManager();
+        manager->AddRef();
+        CHECK(manager->Init());
+        const auto step = [&](float milliseconds) {   // the city's step: its animation, then its messages
+            std::thread([&] {
+                manager->DoAnimationTick(milliseconds);
+                server->OnTick(0);
+            }).join();
+        };
+        const auto status = [&](std::uint32_t event) {   // the automaton calls back on the simulation thread
+            std::thread([&] {
+                cRZMessage2Standard* message = MakeMessage(kSituationMsgAutomatonStatus);
+                message->SetVoid1(static_cast<ISituationAutomaton*>(&automaton));
+                message->SetData2(event);
+                manager->DoMessage(message);
+                message->Release();
+            }).join();
+        };
+        const auto press = [&](std::uint32_t button) {
+            cGZMessage message;
+            message.type = 3;
+            message.param1 = kSituationButtonSender;
+            message.param2 = button;
+            CHECK(manager->DoWinProcMessage(nullptr, message));
+        };
+
+        cRZMessage2Standard* initiate = MakeMessage(kSituationMsgActivateAdvice);
+        initiate->SetData1(7);
+        initiate->SetData2(1);
+        initiate->SetData3(0);
+        server->MessagePost(initiate, false);
+        initiate->Release();
+        step(16.0f);
+        CHECK(manager->GetActiveSituation() == nullptr && server->HeldCount() == 1);   // its end is the drive: a turn's work
+        server->SendHeld();
+        CHECK(manager->GetActiveSituation() == advice && host.dialogs.empty());
+        if (leaves) {
+            automaton.SetFlag(1, true);
+            status(2);
+        }
+        step(16.0f);
+        CHECK(host.dialogs.empty() && server->HeldCount() == 1);
+        server->SendHeld();
+        CHECK(host.dialogs.size() == 1 && host.dialogs[0] == (leaves ? 0x0bbc06b6u : 0x2bb16d50u));
+        if (leaves) {
+            CHECK(manager->GetCurrentStatus() == kSituationUnavailable);
+            press(kSituationButtonClose);
+            CHECK(host.drives.empty());
+        } else {
+            press(kSituationButtonAccept);
+            CHECK(manager->GetCurrentStatus() == kSituationRunning && host.drives.size() == 1);
+            step(16.0f);
+            step(4000.0f);
+            step(16.0f);
+            CHECK(manager->GetCurrentStatus() == kSituationRunning && vehicles.paused == 1 && vehicles.resumed == 1);
+            if (fails) {
+                status(11);   // heard at once, in no turn
+                CHECK(manager->GetCurrentStatus() == kSituationFailure && automaton.CheckFlag(0x10000000));
+            } else {
+                automaton.position[0] = 1.0f;
+                step(16.0f);
+                CHECK(manager->GetCurrentStatus() == kSituationSuccess);
+            }
+            step(1100.0f);
+            CHECK(budget.deposits.size() == 1 && budget.deposits[0] == (fails ? -100 : 500));
+            CHECK(host.dialogs.size() == 1 && server->HeldCount() == 1);
+            server->SendHeld();
+            CHECK(host.dialogs.size() == 2 && host.dialogs[1] == (fails ? 0x4bbc080fu : 0x0bbc06b6u));
+            std::thread([&] { manager->SendSituationMessage(kSituationMsgNextTarget, advice, 1); }).join();
+            CHECK(panel.heard == 0);
+            manager->PostMessageToSelf(kSituationMsgSituationComplete, advice, nullptr);
+            step(16.0f);
+            CHECK(manager->GetActiveSituation() == advice);
+            server->SendHeld();
+            CHECK(panel.heard == 1);
+        }
+        CHECK(manager->GetActiveSituation() == nullptr && automaton.listeners.empty());
+
+        // a posted automaton stays until its message is done, wherever that waits
+        const std::uint32_t refs = automaton.refs;
+        manager->PostMessageToSelf(kSituationMsgShowPopup, nullptr, &automaton);
+        step(16.0f);
+        CHECK(server->HeldCount() == 1 && automaton.refs == refs + 1);
+        server->SendHeld();
+        CHECK(automaton.refs == refs);
+
+        // what still waits when the city goes is not delivered
+        manager->PostMessageToSelf(kSituationMsgPopupWithoutSituation, nullptr, nullptr);
+        std::thread([&] {
+            cRZMessage2Standard* message = MakeMessage(kSituationMsgPopupWithoutSituation);
+            manager->DoMessage(message);
+            message->Release();
+        }).join();
+        CHECK(server->HeldCount() == 1 && manager->Shutdown() && server->HeldCount() == 0);
+        host.server = nullptr;
+        server->RemoveNotification(&panel, kSituationMsgNextTarget);
+        server->Release();
+        manager->Release();
+        advice->Release();
+        occupant->Release();
+        targetOccupant->Release();
+        platform::CityLockData().mode = platform::SimThreadMode::Off;
     }
 
     // --- escape (condition 2) and evade (flag 2) ------------------------------------------------------------------------------

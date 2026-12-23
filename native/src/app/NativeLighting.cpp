@@ -13,6 +13,7 @@
 #include "app/NativeCity.h"
 #include "sc4/App.h"
 #include "app/NativeUi.h"
+#include "platform/CityLock.h"
 #include "rz/cRZMessage2Standard.h"
 #include "gz/Buffer.h"
 #include "gz/cGZPersistResourceManager.h"
@@ -44,6 +45,7 @@ sc4::cSC4LightingManager* g_manager = nullptr;
 bool g_inited = false;
 bool g_relight = false;
 float g_lastHour = -1.0f;
+std::uint32_t g_litSlot = 0;   // the clock's visual slot that the light follows (simulation thread)
 sc4::cSC424HourClock* g_clock = nullptr;
 
 // cSC424HourClock::PostMessageServerMessage (i386 0x00122002): a posted standard message with the clock as void1 and as the
@@ -291,6 +293,7 @@ void InitCityLighting(sc4::cSTETerrain* terrain, sc4::cSC43DRender* render, sc4:
     else hour = SunHour();
     g_manager->SetTimeOfDay(hour);
     g_lastHour = hour;
+    g_litSlot = g_clock->VisualSlot();
     TerrainRect all{0, 0, static_cast<std::int32_t>(terrain->CellCountX()), static_cast<std::int32_t>(terrain->CellCountZ())};
     terrain->DoLighting(all);
     if (std::getenv("SC4_DEBUG")) std::fprintf(stderr, "lighting: manager ready, time %.1f night=%d\n", g_manager->GetTimeOfDay(), g_manager->IsNight());
@@ -309,15 +312,45 @@ void ShutdownCityLighting() {
     }
 }
 
+// GOG 0x007e6e40: the clock's visual hour (vslot 0x30) plus its visual minute (vslot 0x3c) over 60 to the renderer's lighting
+// manager (vslot 0x18 SetTimeOfDay); when the light moved, one full redraw of the renderer (vslot 0x50). The terrain relights
+// itself from the lighting-changed message (0xc9da96ea) SetTimeOfDay sends.
+static void LightByClock() {
+    if (!g_render || !g_inited || !g_manager || !g_clock) return;
+    float hour = static_cast<float>(g_clock->GetVisualHour()) + static_cast<float>(g_clock->GetVisualMinute()) / 60.0f;
+    if (const char* env = std::getenv("SC4_TIMEOFDAY")) hour = static_cast<float>(std::atof(env));   // dev: a fixed time of day
+    g_lastHour = hour;
+    const bool changed = g_manager->SetTimeOfDay(hour);
+    static const bool debug = std::getenv("SC4_DEBUG") != nullptr;
+    if (debug) std::printf("ambient light: time of day %.2f%s\n", hour, changed ? ", relit" : "");
+    if (changed) g_render->ForceFullRedraw();
+}
+
+// The view hears the visual minute in the main thread's turn, but the light is the city's: with the simulation thread it follows the
+// clock where that ticks (TickLighting), by the same steps.
+static bool LightFollowsClock() { return platform::CitySimThreadMode() == platform::SimThreadMode::Normal; }
+
+void UpdateAmbientLightLevel() {
+    if (!LightFollowsClock()) LightByClock();
+}
+
 void TickLighting() {
     if (!g_inited || !g_manager || !g_terrain) return;
+    platform::AssertCityOwner("TickLighting");
+    const auto follow = [] {
+        if (!LightFollowsClock() || !g_clock || g_clock->VisualSlot() == g_litSlot) return;
+        g_litSlot = g_clock->VisualSlot();
+        LightByClock();
+    };
+    follow();   // the day and night buttons
     static std::time_t lastCheck = 0;
     const std::time_t now = platform::CalendarNow();
     if (now == lastCheck) return;
     lastCheck = now;
     // the game clock advances with real time at its magnification; its visual-minute message reaches the city view, whose
-    // UpdateAmbientLightLevel sets the time of day (below)
+    // UpdateAmbientLightLevel sets the time of day (above)
     if (g_clock) g_clock->OnIdle(0);
+    follow();
     if (!g_clock && !std::getenv("SC4_TIMEOFDAY")) {   // no clock: the simulator's hour and minute counters
         const float hour = SunHour();
         if (hour != g_lastHour) {
@@ -332,20 +365,6 @@ void TickLighting() {
         // store was lit for the old time of day
         if (g_render) g_render->ForceFullRedraw();
     }
-}
-
-// GOG 0x007e6e40: the clock's visual hour (vslot 0x30) plus its visual minute (vslot 0x3c) over 60 to the renderer's lighting
-// manager (vslot 0x18 SetTimeOfDay); when the light moved, one full redraw of the renderer (vslot 0x50). The terrain relights
-// itself from the lighting-changed message (0xc9da96ea) SetTimeOfDay sends.
-void UpdateAmbientLightLevel() {
-    if (!g_render || !g_inited || !g_manager || !g_clock) return;
-    float hour = static_cast<float>(g_clock->GetVisualHour()) + static_cast<float>(g_clock->GetVisualMinute()) / 60.0f;
-    if (const char* env = std::getenv("SC4_TIMEOFDAY")) hour = static_cast<float>(std::atof(env));   // dev: a fixed time of day
-    g_lastHour = hour;
-    const bool changed = g_manager->SetTimeOfDay(hour);
-    static const bool debug = std::getenv("SC4_DEBUG") != nullptr;
-    if (debug) std::printf("ambient light: time of day %.2f%s\n", hour, changed ? ", relit" : "");
-    if (changed) g_render->ForceFullRedraw();
 }
 
 void NativeClockReport() {

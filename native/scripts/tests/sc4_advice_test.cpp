@@ -1,6 +1,10 @@
+#include <csignal>
 #include <cstdio>
 #include <map>
 #include <string>
+#include <thread>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include "fake_resourcemanager.h"
 #include "fake_scriptlua.h"
@@ -291,6 +295,20 @@ int main() {
         CHECK(!a->QueryInterface(0x55, &iface));
         a->Release(); a->Release(); a->Release();   // three references taken by the queries
     }
+
+    // ---- the windows keep advices counted: only who has the city may count one (a check build stops anybody else)
+    const auto stops = [&](auto touch) {
+        const pid_t child = fork();
+        if (child == 0) {
+            std::freopen("/dev/null", "w", stderr);
+            std::thread(touch).join();
+            _exit(0);
+        }
+        int status = 0;
+        return child > 0 && waitpid(child, &status, 0) == child && WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT;
+    };
+    CHECK(stops([&] { a->AddRef(); }) && stops([&] { a->SetFlags(kAdviceFlagNoLinks, true); }));
+    CHECK(!stops([] {}));
 
     // ---- shutdown releases the trigger reference
     {

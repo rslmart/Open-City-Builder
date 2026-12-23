@@ -218,6 +218,7 @@ namespace native { sc4::cSC4ViewInputControl* NativeViewCurrentControl(); }   //
 #include "sc4/AudioPreferencesWinProc.h"
 #include "app/NativeDemolition.h"
 #include "app/NativePower.h"
+#include "app/ShownCity.h"
 #include "sc4/Demolition.h"
 
 namespace linuxapp {   // StubClock.cpp: the game's stub SDL clock and timer
@@ -1235,15 +1236,15 @@ void PlanFrameStart() {
 // Turns (platform/CityLock.h): the frames of a city view come at the display's rate, and the interval above is the turns' instead:
 // one in it, and one in each frame while a click, a key or the wheel waits, the view scrolls or the simulation is held for it. A mouse
 // that only moves does not count: it would take a turn from every frame. A turn is long where much moves (the animation of a large city
-// takes 30 ms): while the simulation is behind, the interval's turns also leave it as much time as the last one took,
-// unless a drag waits (a mouse that moves with a button down).
+// takes 30 ms): while the simulation is behind, the interval's turns also leave it as much time as the last one and its step took
+// (platform::CityPace), unless a drag waits (a mouse that moves with a button down).
+bool gScriptTurn = false;   // a script's step waits for a turn, as a scrolling view does
 double gPacedMs = 0, gRefreshMs = 1000.0 / 60.0;   // when the last frame was presented; the display's period
-bool gSimBehind = false;   // at the last turn's start the simulation had work left
 bool TurnDue(double at) {
     const sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
-    const bool share = gSimBehind && !native::HeldInput().Any([](const SDL_Event& e) { return e.type == SDL_EVENT_MOUSE_MOTION && e.motion.state != 0; });
+    const bool share = !native::HeldInput().Any([](const SDL_Event& e) { return e.type == SDL_EVENT_MOUSE_MOTION && e.motion.state != 0; });
     const double due = std::max(gFrameStartMs + FrameCapMs(), share ? NowMs() + platform::CityShareLeftMs() : 0.0);
-    return due <= at + 1.0 || platform::CityLockData().asked != 0 ||
+    return due <= at + 1.0 || gScriptTurn || platform::CityLockData().asked != 0 ||
            native::HeldInput().Any([](const SDL_Event& e) { return e.type != SDL_EVENT_MOUSE_MOTION; }) || (view && (view->IsScrolling() || view->IsSimHiddenPaused()));
 }
 // The wait for the display is most of a frame. The turn that the next frame wants is asked for shortly before it starts: the tick that
@@ -1272,6 +1273,7 @@ bool SceneFree() {
 // (cSC43DRender::DrawMovingView).
 void PrepareScene(bool mayRelease) {
     if (!platform::CityWorkerExists()) return;
+    native::g_shownCity.Publish();   // what the main thread's turn changed
     sc4::cSC43DRender* render = native::CityRenderer();
     sc4::cGroundScene* ground = render && render->Movers() ? native::g_groundScene : nullptr;
     native::LoadWantedTextures();   // what no tick has loaded since the last picture
@@ -1314,6 +1316,7 @@ void PlotFrame() {
     sc4::cSC43DRender* render = platform::CityWorkerExists() ? native::CityRenderer() : nullptr;
     const bool movers = render && render->Movers();
     if (movers) render->SetFreeDraw(SceneFree());
+    if (movers && native::TakeEffectsRecord() && gDriver) gDriver->RunUploads();   // the textures it is the first to use, before it is drawn
     gMgr->Plot();
     if (render != native::CityRenderer() || !movers) return;
     render->SetFreeDraw(false);
@@ -1342,7 +1345,7 @@ void FrameTurn() {
         if (cGZFramework* framework = cGZFramework::FrameWork()) framework->TickServices(kIds, 1);
     }
     native::PumpToolTicks(16);
-    native::TickLighting();
+    if (!platform::CityLockData().stepsHere) native::TickLighting();   // else in the city's step
     native::TickAutomata();
     gLaps.Lap("tools+light+automata");
     {   // the framework tick of the simulator host's services (cSC4Simulator::OnTick: the date and every simulator agent)
@@ -1358,20 +1361,26 @@ void FrameTurn() {
     gLaps.Lap("sim");
     // In a city the animation tick manager is ticked here (the region screen ticks it from its GZPaint; the city view's per-frame call is
     // not recovered). Init is idempotent: the view's DoPreCityInit did it.
-    if (gAppWindow && gAppWindow->View3D() && native::StartAnimationTicks()) native::TickAnimation();
+    // With the simulation thread the city's objects and the messages below are its work, after this turn (platform/CityLock.h); the
+    // windows' and tools' objects stay here.
+    const bool animates = gAppWindow && gAppWindow->View3D() && native::StartAnimationTicks(), handed = platform::CityHandStep(animates);
+    if (handed) native::TickAnimationOnly(&native::IsMainSide);
+    else if (animates) native::TickAnimation();
     gLaps.Lap("anim");
     native::EndFrameJobs();
-    native::TickAudio();   // the framework's tick of the radio and the soundscape and ambience managers
-    native::TickScriptServer();   // the framework's tick of the script server (its scripts run here)
+    native::TickAudio(!handed);   // the framework's tick of the radio and the soundscape and ambience managers
+    // The framework's tick of the script server. Its scripts run here, with the simulation thread too: all they can do is to run commands,
+    // which are the turn's, and each hands its result back to the script.
+    native::TickScriptServer();
     PumpTimers();
     gLaps.Lap("jobs+audio");
     cSC4App* app = native::BootApplication();
     if (app) {
         app->RunMessageServerPump(0, 64, 4);
         gLaps.Lap("ms");
-        app->RunMessageServer2Pump(0, 64, 4);
+        if (!handed) app->RunMessageServer2Pump(0, 64, 4);
         gLaps.Lap("ms2");
-        if (gMessages2) gMessages2->OnTick(16);   // posted and general messages (the splash timer, screen swaps)
+        if (gMessages2 && !handed) gMessages2->OnTick(16);   // posted and general messages (the splash timer, screen swaps)
         gLaps.Lap("posted");
         app->OnTick(16);
         // GOG's framework loop (cGZFramework::Run 0x008795bd) calls the framework's OnIdle (0x0087a812) on every pass, and that
@@ -1424,8 +1433,6 @@ void Frame() {
     if (turn) {
         if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal) {
             PlanFrameStart();
-            const sc4::cSC4Simulator* simulator = native::CitySimulatorObject();
-            gSimBehind = simulator && simulator->WorkDue();
             if (gMessages2) gMessages2->SendHeld();   // what the simulation thread's ticks sent to the windows
         }
         native::g_cityInbox.Run();   // the turn begins: what the last paint asked for
@@ -3150,7 +3157,16 @@ int RunScenario(const std::string& path) {
         } else if (command == "camscroll") {   // camscroll DEGREES DISTANCE COUNT: the city camera scrolled COUNT times as the keys and edges scroll it (ScrollByViewportAngle, clamped to the scroll bounds), then its target
             float degrees = 0, distance = 0; int count = 1; words >> degrees >> distance >> count;
             sc4::cSC4CameraControl* camera = gAppWindow && gAppWindow->View3D() ? gAppWindow->View3D()->CameraControl() : nullptr;
-            for (int i = 0; camera && i < count; ++i) { camera->ScrollByViewportAngle(degrees * 3.14159265f / 180.0f, distance); Frame(); }
+            {
+                const platform::CityLoop loop;   // as the game's own loop: a step in a turn, then its picture
+                const auto step = [&] { camera->ScrollByViewportAngle(degrees * 3.14159265f / 180.0f, distance); };
+                for (int i = 0; camera && i < count; ++i) {
+                    if (!FreeOfCity()) { step(); Frame(); continue; }
+                    gScriptTurn = true;
+                    native::g_cityInbox.Ask(true, [&] { step(); gScriptTurn = false; });
+                    while (gScriptTurn) { Nap(); Frame(); }
+                }
+            }
             if (camera) std::printf("camscroll: target %.0f,%.0f\n", camera->ViewTarget().x, camera->ViewTarget().z);
             if (camera && sc4::CameraControlHost()) {   // the city corners its scroll bounds are made from
                 cS3DVector3 corner;
@@ -3299,7 +3315,11 @@ int RunScenario(const std::string& path) {
             const std::uint32_t start = native::NativeSimDayNumber();
             const double began = ScriptNowMs(), end = began + limit;
             native::NativeSimCounters(nullptr);
-            while (native::NativeSimDayNumber() - start < static_cast<std::uint32_t>(days) && ScriptNowMs() < end) { Frame(); Nap(); }
+            {
+                const platform::CityLoop loop;   // as the game's own loop: between two pictures the day is that of the last tick's end
+                const auto day = [] { return FreeOfCity() ? native::g_shownCity.Now().dateNumber : native::NativeSimDayNumber(); };
+                while (day() - start < static_cast<std::uint32_t>(days) && ScriptNowMs() < end) { Frame(); Nap(); }
+            }
             native::NativeSimCounters("wait-days");
             const std::uint32_t passed = native::NativeSimDayNumber() - start;
             std::printf("scenario %d: %u days in %.0f ms\n", number, passed, ScriptNowMs() - began);
@@ -4656,6 +4676,7 @@ int main(int argc, char** argv) {
     gMgr->modalDialogs = shot.empty();
     gMgr->modalPump = [interactive] {
         const native::InputQueue<SDL_Event>::Handling live(native::HeldInput());   // the dialog's frames are not part of the event that opened it
+        if (gMessages2) gMessages2->SendHeld();
         native::g_cityInbox.Run();
         static int frame = 0, dialog = 0;
         // SC4_MODALCLOSE: a scripted run dispatches events under a dialog too, so its close click reaches the dialog

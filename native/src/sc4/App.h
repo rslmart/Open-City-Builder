@@ -21,6 +21,7 @@
 #include "gz/WinInterfaces.h"
 #include "gz/cGZMessageServer.h"
 #include "gz/cIGZMessage2.h"
+#include "platform/MainSide.h"
 #include "rz/Threading.h"
 #include "rz/cRZTimer.h"
 #include "gz/IGraphicSystemControl.h"
@@ -222,7 +223,7 @@ extern bool gbUsingPackedExemplars;
 extern bool gbUsingPackedTextures;
 
 class cSC4App final : public SL::IApplicationWindowSource, public cIGZMessageTarget, public cIGZMessageTarget2, public cIGZWinMessageFilter,
-                      public cISC4App, public cGZApp {
+                      public cISC4App, public cGZApp, public platform::MainSide {
 public:
     using SC4VideoPreferences = sc4::SC4VideoPreferences;
 

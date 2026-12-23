@@ -78,6 +78,7 @@
 #include "gz/cGZMessageServer.h"
 #include "gz/cIGZIStream.h"
 #include "gz/cIGZMessage2.h"
+#include "platform/MainSide.h"
 #include "gz/cIGZOStream.h"
 #include "gz/cIGZSerializable.h"
 #include "lua/ISCLua.h"
@@ -214,7 +215,8 @@ class cSC4TutorialSystem final : public cISC4TutorialSystem,
                                  public cIGZMessageTarget2,
                                  public cIGZMessageTarget,
                                  public cIGZSerializable,
-                                 public cRZUnknown {
+                                 public cRZUnknown,
+                                 public platform::MainSide {
 public:
     cSC4TutorialSystem();                                                // @ 0x10005f0d4
     ~cSC4TutorialSystem() override;                                      // @ 0x10005f1bc (aliases 0x10005f2a8 / 0x10005f2c0,

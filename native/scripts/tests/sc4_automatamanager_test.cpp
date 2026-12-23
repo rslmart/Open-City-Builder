@@ -485,6 +485,9 @@ struct FakeHost final : IAutomataManagerHost {
     }
     bool CurrentInputControlIsPlayerDrive() override { return inputControlIsDrive; }
     IAutomataCameraControl* CameraControl() override { return &camera; }
+    bool later = false;   // as on the simulation thread
+    std::vector<std::function<void()>> calls;
+    void InTurn(const std::function<void()>& call) override { later ? calls.push_back(call) : call(); }
     bool CameraFollowFast() override { return cameraFast; }
     float TerrainHeight(float, float) override { return terrainHeight; }
     bool TerrainInBounds(float, float) override { return terrainShadow; }
@@ -1213,6 +1216,21 @@ int main() {
         manager->SetCameraFollow(nullptr);
         cSC4AutomataManager::ResetCameraFollowState();
         host.terrainHeight = 3.0f;
+
+        // port: on the simulation thread the camera waits for the main thread's turn, and stays when the automaton has left by then
+        host.later = true;
+        const int sets = host.camera.targetSets;
+        manager->SetCameraFollow(&climber);
+        manager->UpdateCameraFollow(16.0f);
+        CHECK(host.camera.targetSets == sets && host.calls.size() == 2 && !manager->IsCameraFollowUpdating());
+        for (const auto& call : std::exchange(host.calls, {})) call();
+        CHECK(host.camera.targetSets == sets + 3);   // onto it, and two steps
+        manager->UpdateCameraFollow(16.0f);
+        manager->SetCameraFollow(nullptr);
+        for (const auto& call : std::exchange(host.calls, {})) call();
+        CHECK(host.camera.targetSets == sets + 3 && climber.refs == 1);
+        host.later = false;
+        cSC4AutomataManager::ResetCameraFollowState();
     }
 
     // ---------------------------------------------------------------- clock multiplier / sim speed

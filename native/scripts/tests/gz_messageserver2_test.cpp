@@ -153,6 +153,54 @@ int main() {
         server->DropHeld();
         server->SendHeld();
         CHECK(window.got.size() == 3);
+        // posted to one target, and a call past the server: held with what they carry, until cancelled
+        struct Subject final : cIGZUnknown {
+            bool QueryInterface(std::uint32_t, void**) override { return false; }
+            std::uint32_t AddRef() override { return ++refs; }
+            std::uint32_t Release() override { return --refs; }
+            std::uint32_t refs = 0;
+        } subject;
+        const auto about = [&] {
+            auto* message = new cRZMessage2Standard;
+            message->SetType(10);
+            message->SetVoid1(&subject);
+            message->SetIGZUnknown(&subject);
+            return cRZAutoRefCount<cIGZMessage2>(message);
+        };
+        std::thread([&] {
+            const auto message = about();
+            server->GeneralMessagePostToTarget(message, &window);
+            server->GeneralMessagePostToTarget(message, &late);
+            server->OnTick(0);
+            CHECK(server->Hold(&window, message) && !server->Hold(&late, message) && server->Hold(&late, message, true));
+        }).join();
+        CHECK(window.got.size() == 3 && late.got.size() == 5 && subject.refs == 1 && server->HeldCount() == 3);
+        server->SendHeld();
+        CHECK(window.got.size() == 5 && late.got.size() == 6 && subject.refs == 0 && !server->Hold(&window, ten));
+        std::thread([&] {
+            const auto message = about();
+            CHECK(server->Hold(&window, message));
+            server->CancelHeld(&window, &server);   // another subject
+            CHECK(server->HeldCount() == 1);
+            server->CancelHeld(&window, &subject);
+            server->GeneralMessagePostToTarget(message, &window);
+            server->OnTick(0);
+            CHECK(server->HeldCount() == 1);
+            server->CancelGeneralMessagePostsToTarget(&window);
+        }).join();
+        CHECK(server->HeldCount() == 0 && subject.refs == 0);
+        // a call that is no message: in order with them, with what it holds, and gone with the view
+        std::vector<std::size_t> heardBefore;
+        const auto call = [&](cIGZUnknown* holds) { return [&, held = cRZAutoRefCount<cIGZUnknown>(holds)] { heardBefore.push_back(window.got.size()); }; };
+        window.got.clear();
+        std::thread([&] { CHECK(server->HoldCall(call(&subject))); server->MessageSend(ten); CHECK(server->HoldCall(call(&subject))); }).join();
+        CHECK(heardBefore.empty() && server->HeldCount() == 3 && subject.refs == 2);
+        server->SendHeld();
+        CHECK((heardBefore == std::vector<std::size_t>{0, 1}) && subject.refs == 0 && !server->HoldCall(call(nullptr)));
+        std::thread([&] { server->HoldCall(call(&subject)); }).join();
+        server->DropHeld();
+        server->SendHeld();
+        CHECK(heardBefore.size() == 2 && subject.refs == 0);
         server->HoldForWindows(nullptr);
         late.onMessage = nullptr;
         CHECK(server->RemoveNotification(&window, 10));

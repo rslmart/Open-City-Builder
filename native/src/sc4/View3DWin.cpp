@@ -1,4 +1,5 @@
 // cSC4View3DWin — see View3DWin.h for the layout, the vtable groups, the seams and the quirks.
+#include "platform/CityLock.h"
 #include "platform/CrashLog.h"
 #include "sc4/ViewInputControlCitySituations.h"
 #include "sc4/View3DWin.h"
@@ -9,8 +10,10 @@
 #include "sc4/CoverageRadiusEffectHelper.h"
 #include "sc4/OccupantFilters2.h"
 #include "platform/Unwired.h"
+#include "platform/Painting.h"
 #include "platform/PerfLog.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -899,6 +902,7 @@ cSC4ViewInputControl* cSC4View3DWin::GetCurrentViewInputControl() {         // 0
 }
 
 bool cSC4View3DWin::SetCurrentViewInputControl(cSC4ViewInputControl* control, int operation) {   // 0x1007823ae
+    platform::AssertMainSide("the view's tools");
     platform::Breadcrumb("view: set tool %#x (operation %d)", control ? control->GetID() : 0u, operation);
     if (control) control->SetWindow(static_cast<cIGZWin*>(static_cast<cGZWin*>(this)));
     cSC4ViewInputControl* previous = GetCurrentViewInputControl();
@@ -943,6 +947,7 @@ void cSC4View3DWin::SendViewInputControlChangeMessage(cSC4ViewInputControl* prev
 }
 
 bool cSC4View3DWin::RemoveCurrentViewInputControl(bool keepCursor) {        // 0x100782660
+    platform::AssertMainSide("the view's tools");
     cSC4ViewInputControl* control = GetCurrentViewInputControl();
     if (!control) return false;
     platform::Breadcrumb("view: remove tool %#x", control->GetID());
@@ -3814,11 +3819,20 @@ bool cSC4View3DWin::DoMessage(cIGZMessage2* message) {
         if (cIGZWin* button = GetChildWindowFromIDRecursive(0x8991ee08u)) button->SetFlag(2, type == 0xaa1b2002u);
         UpdateAlertBorder();
     };
+    static constexpr std::uint32_t kShows[] = {   // captions, buttons and bars of the toolbar: they show copies (OCB-P5)
+        0x0772fad4u, 0x08dac3e7u, 0x08dac3e8u, 0x0ab99380u, 0xca1b1e64u, 0xaa1b2002u, 0xaa7fb7e0u, 0xabbbca64u, 0xac083d7du,
+        0x4a7fb7e2u, 0x4a7fb7e9u, 0x66956814u, 0x66956816u};
+    if (type == 0xca1b1e64u && secondaryMenuState_ == 0x49923239u) CloseSecondaryMenu();   // a disaster began: the disaster menu closes
+    struct Notice {
+        IView3DWinHost* host;
+        explicit Notice(IView3DWinHost* h) : host(h) { if (host) host->FiguresNotice(true); }
+        ~Notice() { if (host) host->FiguresNotice(false); }
+    };
+    const bool shows = std::find(std::begin(kShows), std::end(kShows), type) != std::end(kShows);
+    const Notice notice(shows ? host_ : nullptr);
+    const platform::ShowScope shown(shows);
     switch (type) {
-        case 0xca1b1e64u:                                               // a disaster began: the disaster menu closes
-            if (secondaryMenuState_ == 0x49923239u) CloseSecondaryMenu();
-            alertButton();
-            return true;
+        case 0xca1b1e64u: alertButton(); return true;
         case 0xaa1b2002u: alertButton(); return true;               // the disaster ended (Windows 0x007f53c0)
         case 0x06cdb65bu: if (renderer_) renderer_->ForceFullRedraw(); return true;   // renderer vslot 0xa0
         case 0x0772fad4u: case 0x08dac3e7u: case 0x08dac3e8u: UpdateBudget(); return true;
@@ -4074,7 +4088,7 @@ void cSC4View3DWin::UpdateMissionProgress(cIGZUnknown* mission, std::uint32_t st
         cRZString none;
         host_->LocalisedString(0x6a231ea4u, 0xac2bd618u, none);
         nsGZWinUtils::SetWindowCaption(missionPanel_, kMissionConditionId, none);
-    } else if (state != 0 && now.active && now.hasCondition) {
+    } else if (state != 0 && now.active && (host_->MissionPanelTexts(now), now.hasCondition)) {
         nsGZWinUtils::SetWindowCaption(missionPanel_, kMissionConditionId, now.condition);
         progress = now.progress;
         nsGZWinUtils::SetWindowCaption(missionPanel_, kMissionProgressId, progress);

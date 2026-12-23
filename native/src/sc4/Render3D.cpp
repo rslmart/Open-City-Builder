@@ -6,6 +6,7 @@
 // switch; UpdateVisibleTerrainMetrics (0x1007630ca) and picking are ported too.
 #include "render/gd/ViewEffects.h"
 #include "sc4/WinAnimationRecorder.h"
+#include "platform/CityLock.h"
 #include "platform/LiveCount.h"
 #if defined(__GLIBC__)
 #include "platform/Backtrace.h"
@@ -858,7 +859,11 @@ void cSC43DRender::DoFullViewUpdate(ViewUpdateReason reason) {
     ClearDirtyRectangleQueue();
 }
 
-void cSC43DRender::ForceFullRedraw() { DoFullViewUpdate(kViewUpdateForceFullRedraw); }   // 0x1007658ae
+void cSC43DRender::ForceFullRedraw() {   // 0x1007658ae
+    // Port (built-in mod "simthread"): the end of a picture runs without the city, so the other thread only leaves word.
+    if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal && !platform::OnMainThread()) redrawWanted_ = true;
+    else DoFullViewUpdate(kViewUpdateForceFullRedraw);
+}
 
 // i386 0x00504c0c: the camera control's screen offset moved since its last update; Draw blits the backing store by that many
 // pixels (AttemptTranslatedViewUpdate) and redraws only the uncovered strips. The original rounds with the 1.5 * 2^23 trick
@@ -3527,6 +3532,7 @@ void cSC43DRender::Draw() {
         platform::CityNeed(platform::CityNeedReason::Store);
     }
     storeKept_ = false;   // until this picture is one
+    if (redrawWanted_.exchange(false)) ForceFullRedraw();
     IRender3DSettings& settings = RendererSettings();
     // Port (built-in mod "moderncamera"): once the mod has tilted the view (never while it is off), a camera pitch other than
     // the grid's is taken up here, before the frame's translated update and its queries of the grid. So is the mod turned off

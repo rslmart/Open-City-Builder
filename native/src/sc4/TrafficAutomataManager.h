@@ -84,6 +84,7 @@ struct tResponseAutomataInfo {
 struct tTrafficLayerUpdate {
     std::uint32_t layer = 0;      // original node +0x10
     float elapsed = 0.0f;         // original node +0x14
+    float clockMultiplier = 1.0f; // port: the layer's GetClockMultiplier, taken at the start of a car layer's pass
 };
 
 // -------------------------------------------------------------------------------------------------------------------------
@@ -170,12 +171,9 @@ public:
     // targets); out entries are AddRef'd by the callee.
     virtual bool GetResponseOccupants(cISC4Occupant* occupant, int maxCells, int minCells,
                                       std::uint32_t mask, std::vector<ITrafficNetworkMapOccupant*>& out) = 0;
-    // 0xa0 / 0xb0: the per-occupant rolling edge-density accumulators (float) and per-edge counters (ushort) that
-    // PopulateNetworkOccupant(0x2a0) ages and reads.
+    // 0xa0: the per-occupant rolling automata count that PopulateNetworkOccupant(0x2a0) ages and reads.
     virtual float& OccupantPathDensity(ITrafficNetworkMapOccupant* occupant, std::uint32_t layer,
                                        std::uint32_t pathType) = 0;
-    virtual std::uint16_t& OccupantPathEdgeCount(ITrafficNetworkMapOccupant* occupant, std::uint32_t layer,
-                                                 std::uint32_t pathType, std::uint8_t entry, std::uint8_t exit) = 0;
     // MaybeSpawnAutomaton's neighbors: 0x4c the spawn accumulator (seconds) of one layer / path type / entry / exit of the
     // occupant, 0x5c the automata on one lane key; and the occupant's path info (cISC4PathInfo 0x30 lane count, 0x10 the path of
     // a key: its first point is where the automaton starts). Port seams with neutral defaults.

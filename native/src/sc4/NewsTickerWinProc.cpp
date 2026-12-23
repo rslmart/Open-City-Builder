@@ -264,6 +264,8 @@ bool cSC4NewsTickerWinProc::DoWinProcMessage(cIGZWin* window, cGZMessage& messag
 
 // @ 0x10031c2e0.
 bool cSC4NewsTickerWinProc::DoMessage(cIGZMessage2* message) {
+    // Port (OCB-P5): what is painted is text and pictures made here. The city's objects it keeps are counted and touched only in a turn,
+    // with the city lock: their count and their flags have one owner at a time (checked where they are counted).
     const std::uint32_t type = message->GetType();
     if (type == kNewsTickerAdviceAdded) {
         cISC4Advice* advice = nullptr;

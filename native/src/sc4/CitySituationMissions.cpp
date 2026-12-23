@@ -14,6 +14,7 @@
 #include "gz/WinGen.h"
 #include "gz/WinHTML.h"
 #include "gz/WinProc.h"
+#include "platform/CityLock.h"
 #include "platform/Unwired.h"
 #include "rz/cRZCmdLine.h"
 #include "rz/cRZMessage2Standard.h"
@@ -83,6 +84,12 @@ constexpr const char* kCountdownEffect = "count_down";
 // The indices of the seven script references (+0xbcc..+0xbe4).
 enum ScriptRef { kRefOnSuccess, kRefOnFailure, kRefCheckSuccess, kRefFindTarget, kRefCreateTarget, kRefInit, kRefGetTimeLimit };
 
+// The messages whose work reaches the windows: a dialog, the view's drive tool.
+bool ReachesWindows(std::uint32_t type) {
+    return type == kSituationMsgShowPopup || type == kSituationMsgPopupWithoutSituation || type == kSituationMsgSituationComplete ||
+           type == kSituationMsgActivateAdvice;
+}
+
 cIGZMessage2Standard& StandardMessage(cIGZMessage2* message) { return *static_cast<cIGZMessage2Standard*>(message); }
 
 // The situation advice behind a message's cIGZUnknown (QueryInterface 0x6beb1e8a); a counted reference or null.
@@ -112,6 +119,7 @@ void RotateY(float m[9], float radians) {
 bool cSC4CitySituationManager::DoMessage(cIGZMessage2* message) {
     if (!message) return false;
     ICitySituationManagerHost* host = CitySituationManagerHost();
+    if (host && ReachesWindows(message->GetType()) && host->WaitForTurn(this, message)) return true;
     cIGZMessage2Standard& standard = StandardMessage(message);
     switch (message->GetType()) {
         case kSituationMsgAdviceTriggered:
@@ -209,6 +217,10 @@ bool cSC4CitySituationManager::DoMessage(cIGZMessage2* message) {
             auto* automaton = standard.GetHasData1() ? static_cast<ISituationAutomaton*>(standard.GetVoid1()) : nullptr;
             if (ISituationView3D* view = host ? host->View3D() : nullptr) view->HideMissionStatusPanel();
             if (popupDialog_) EndDialog(popupDialog_.get());
+            if (automaton && platform::CitySimThreadMode() == platform::SimThreadMode::Normal && automaton->CheckFlag(1)) {
+                automaton = nullptr;   // port: it left the city while the dialog waited for its turn
+                status_ = kSituationUnavailable;
+            }
             ShowSituationPopup(situation, automaton);
             if (situation) situation->Release();
             return true;
@@ -517,6 +529,7 @@ void cSC4CitySituationManager::StartJoyride(ISituationAutomaton* automaton, bool
 // i386 0x0049ea7e: entering hands the active automaton to the drive view (cSC4AutomataManager::EnterPlayerDriveView with
 // the manager as the callback target); leaving takes the U-Drive-It tool off the city view when it is the current one.
 void cSC4CitySituationManager::InitiatePlayerDriveMode(bool enter) {
+    platform::AssertMainSide("the situation manager's drive");
     ICitySituationManagerHost* host = CitySituationManagerHost();
     if (!host) return;
     if (enter) {
@@ -1722,6 +1735,7 @@ void cSC4CitySituationManager::HandleSituationFailure(cISC4CitySituationAdvice* 
 // / not available (0x0bbc06b6) or failure (0x4bbc080f). It runs as a modal popup under a game pause; a briefing with an
 // automaton shows the drive's mission status panel behind it.
 void cSC4CitySituationManager::ShowSituationPopup(cISC4CitySituationAdvice* situation, ISituationAutomaton* automaton) {
+    platform::AssertMainSide("the situation dialog");
     ICitySituationManagerHost* host = CitySituationManagerHost();
     if (dispatchView_) dispatchView_->ShowAllIndicators(4, false);
     if (!situation) status_ = kSituationUnavailable;
