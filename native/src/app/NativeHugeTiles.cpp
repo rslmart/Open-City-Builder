@@ -139,26 +139,25 @@ fs::path FreeName(const fs::path& directory, const fs::path& name) {
     return candidate;
 }
 
-// Whether something other than an ordinary file or folder is there: a link, on Windows also a junction (the reparse points that
-// stand for another place; OneDrive marks ordinary files as reparse points too), or what cannot be told.
-bool IsLink(const fs::path& path) {
+// What is at `path` itself: Link is also, on Windows, a junction (the reparse points that stand for another place; OneDrive marks
+// ordinary files as reparse points too) and anything else that is no file or folder; Unknown what cannot be told just now.
+enum class Kind { None, File, Folder, Link, Unknown };
+Kind KindOf(const fs::path& path) {
     std::error_code error;
-    const fs::file_status status = fs::symlink_status(path, error);
-    if (status.type() == fs::file_type::not_found) return false;
+    const fs::file_type type = fs::symlink_status(path, error).type();
+    if (type == fs::file_type::not_found) return Kind::None;
+    if (type == fs::file_type::none || type == fs::file_type::unknown) return Kind::Unknown;
 #if defined(_WIN32)
     WIN32_FIND_DATAW found;
     const HANDLE search = FindFirstFileW(path.c_str(), &found);
-    if (search == INVALID_HANDLE_VALUE) return true;
+    if (search == INVALID_HANDLE_VALUE) return Kind::Unknown;
     FindClose(search);
-    if ((found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && IsReparseTagNameSurrogate(found.dwReserved0)) return true;
+    if ((found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && IsReparseTagNameSurrogate(found.dwReserved0)) return Kind::Link;
 #endif
-    return !fs::is_directory(status) && !fs::is_regular_file(status);
+    return type == fs::file_type::regular ? Kind::File : type == fs::file_type::directory ? Kind::Folder : Kind::Link;
 }
-
-bool IsFile(const fs::path& path) {
-    std::error_code error;
-    return fs::is_regular_file(fs::symlink_status(path, error)) && !IsLink(path);
-}
+bool IsLink(const fs::path& path) { return KindOf(path) >= Kind::Link; }   // (or what cannot be told)
+bool IsFile(const fs::path& path) { return KindOf(path) == Kind::File; }
 
 // A city save itself, not a link to one: what Combine moves and a tile's folder gives back.
 bool IsSave(const fs::path& path) { return path.extension() == ".sc4" && IsFile(path); }
@@ -171,10 +170,13 @@ bool LinkedElsewhere(const fs::path& dir) { return IsLink(dir) || IsLink(dir.par
 void MovePartsBack(const std::string& regionDir, const fs::path& dir) {
     std::error_code error;
     std::vector<fs::path> saves;
-    for (fs::directory_iterator it(dir, error), end; !error && it != end; it.increment(error))
-        if (IsSave(it->path())) saves.push_back(it->path());
-    if (error) return;
     bool allBack = true;
+    for (fs::directory_iterator it(dir, error), end; !error && it != end; it.increment(error)) {
+        const Kind kind = it->path().extension() == ".sc4" ? KindOf(it->path()) : Kind::None;
+        if (kind == Kind::File) saves.push_back(it->path());
+        if (kind == Kind::Unknown) allBack = false;   // perhaps a save: the marker stays
+    }
+    if (error) return;
     for (const fs::path& save : saves) {
         const auto shown = save.u8string();   // (string() can throw on Windows)
         if (!Rename(save, FreeName(regionDir, save.filename()))) {
