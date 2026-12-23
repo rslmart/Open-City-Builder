@@ -3,7 +3,8 @@
 //   hit   the table is the drawing thread's own, so an answer takes no lock at all
 //   miss  the key goes to the city side, once; until it is there the caller draws on with the texture it drew with last
 //   late  the next Acquire reports everyone who asked: a picture that was kept (the static view's) still shows the old texture
-// The mutex guards only the two lists between the sides. A texture is told of after its work was given to the driver's queue
+// The mutex guards only the two lists between the sides, and the drawing never waits for it: news or keys that could not change hands
+// do so with the next try. A texture is told of after its work was given to the driver's queue
 // (render/gd/TextureTable.h), so the drawing acquires first and runs the uploads then.
 #pragma once
 
@@ -25,16 +26,17 @@ struct TextureKey {
 struct Texture {
     std::vector<std::uint32_t> ids;   // by frame; empty: the game's data has no such texture
     bool hasAlpha = false;            // lot textures only
-    friend bool operator==(const Texture&, const Texture&) = default;
 };
 
 class TextureRequests {
 public:
     // ---- the city's side (the caller holds the city lock) ----
-    // A texture came or took another's place / is gone. Nothing in the game does the second or third today; whoever deletes a
-    // driver texture that was told of must wait until the drawing has acquired the news.
-    void Set(const TextureKey& key, Texture texture) { Tell({key, std::move(texture), false}); }
-    void Forget(const TextureKey& key) { Tell({key, {}, true}); }
+    // A texture came or took another's place (nothing in the game does the second today; the old one may be deleted once the drawing
+    // has acquired the news).
+    void Set(const TextureKey& key, Texture texture) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        news_.emplace_back(key, std::move(texture));
+    }
     std::vector<TextureKey> TakeWanted() {
         std::lock_guard<std::mutex> lock(mutex_);
         return std::exchange(wanted_, {});
@@ -42,11 +44,11 @@ public:
 
     // ---- the drawing side ----
     // Before a picture: what the city told since. late(asker) once for each who asked for a texture that is there now; a handle of an
-    // epoch that ended is reported too, and its link no longer finds it. True: a texture that may have been drawn was replaced or
-    // is gone, so everything kept is to be drawn again.
+    // epoch that ended is reported too, and its link no longer finds it. True: a texture that may have been drawn was replaced, so
+    // everything kept is to be drawn again.
     template <class Fn>
     bool Acquire(Fn&& late) {
-        Take();
+        Exchange(std::unique_lock<std::mutex>(mutex_, std::try_to_lock));
         for (const Handle& asker : std::exchange(late_, {})) late(asker);
         return std::exchange(redrawAll_, false);
     }
@@ -57,7 +59,7 @@ public:
     const Texture* Ask(const TextureKey& wanted, TextureKey& drawn, const Handle& asker, Fn&& loadNow) {
         const Texture* texture = Find(wanted);
         if (!texture && loadNow(wanted)) {
-            Take();
+            Exchange(std::unique_lock<std::mutex>(mutex_));   // free: the city's side is this thread
             texture = Find(wanted);
         }
         if (texture) {
@@ -66,42 +68,31 @@ public:
         }
         const auto [askers, first] = askers_.try_emplace(wanted);
         if (asker) askers->second.insert(asker);
-        if (first) {
-            std::lock_guard<std::mutex> lock(mutex_);
-            wanted_.push_back(wanted);
-        }
+        if (first) asking_.push_back(wanted);
+        if (!asking_.empty()) HandOver(std::unique_lock<std::mutex>(mutex_, std::try_to_lock));
         return Find(drawn);
     }
 
 private:
-    struct News {
-        TextureKey key;
-        Texture texture;
-        bool gone;
-    };
-    void Tell(News news) {
-        std::lock_guard<std::mutex> lock(mutex_);
-        news_.push_back(std::move(news));
-    }
+    friend struct TextureRequestsTest;   // holds the mutex
+    using News = std::vector<std::pair<TextureKey, Texture>>;
     const Texture* Find(const TextureKey& key) const {
         const auto found = table_.find(key);
         return found == table_.end() ? nullptr : &found->second;
     }
-    void Take() {
-        std::vector<News> news;
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            news.swap(news_);
-        }
-        for (News& n : news) {
-            if (n.gone) {
-                redrawAll_ |= table_.erase(n.key) != 0;
-                continue;
-            }
-            const auto [at, came] = table_.try_emplace(n.key);
-            if (!came && at->second != n.texture) redrawAll_ = true;
-            at->second = std::move(n.texture);
-            if (const auto asked = askers_.find(n.key); asked != askers_.end()) {
+    void HandOver(const std::unique_lock<std::mutex>& lock) {
+        if (!lock) return;
+        wanted_.insert(wanted_.end(), asking_.begin(), asking_.end());
+        asking_.clear();
+    }
+    void Exchange(std::unique_lock<std::mutex> lock) {
+        if (!lock) return;
+        HandOver(lock);
+        const News news = std::exchange(news_, {});
+        lock.unlock();
+        for (const auto& [key, texture] : news) {
+            redrawAll_ |= !table_.insert_or_assign(key, texture).second;
+            if (const auto asked = askers_.find(key); asked != askers_.end()) {
                 late_.insert(asked->second.begin(), asked->second.end());
                 askers_.erase(asked);
             }
@@ -110,10 +101,11 @@ private:
 
     // between the sides
     std::mutex mutex_;
-    std::vector<News> news_;
+    News news_;
     std::vector<TextureKey> wanted_;
     // the drawing thread's
     std::map<TextureKey, Texture> table_;
+    std::vector<TextureKey> asking_;                  // not handed over yet
     std::map<TextureKey, std::set<Handle>> askers_;   // by the key that is missing
     std::set<Handle> late_;
     bool redrawAll_ = false;

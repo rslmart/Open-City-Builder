@@ -1,5 +1,5 @@
 // The drawing's texture table (render/scene/TextureRequests.h): a miss draws on with the last texture and asks once, a late answer
-// reports each asker once, a replaced or released texture leaves no stale id, a handle of an ended epoch is not found again, a load
+// reports each asker once, a replaced texture leaves no stale id, a mutex the city holds is not waited for, a handle of an ended epoch is not found again, a load
 // at once; and a drawing thread that asks while the city answers. Run it with SAN=thread too.
 #include <atomic>
 #include <cstdio>
@@ -17,6 +17,22 @@ static int failures = 0;
 using namespace scene;
 using Keys = std::vector<TextureKey>;
 using Handles = std::vector<Handle>;
+
+struct scene::TextureRequestsTest {   // the city's side is in the middle of something
+    template <class Fn>
+    static void WhileHeld(TextureRequests& table, Fn&& fn) {
+        std::atomic<int> state{0};
+        std::thread city([&] {
+            std::lock_guard<std::mutex> lock(table.mutex_);
+            state = 1;
+            while (state != 2) std::this_thread::yield();
+        });
+        while (state != 1) std::this_thread::yield();
+        fn();
+        state = 2;
+        city.join();
+    }
+};
 
 int main() {
     const auto later = [](const TextureKey&) { return false; };
@@ -40,13 +56,17 @@ int main() {
         table.Set(b, {{20}, false});
         CHECK(id(table.Ask(b, drawn, one, later)) == 10);
         CHECK(!acquire() && told == (Handles{one, two}) && id(table.Ask(b, drawn, one, later)) == 20 && drawn == b);
-        table.Set(b, {{20}, false});   // told again, the same: nothing to do
-        CHECK(!acquire() && told.empty());
-        // replaced: the new id, everything kept is drawn again; released: no old id, also not as the last one drawn
+        // replaced: the new id, and everything kept is drawn again
         table.Set(b, {{21}, false});
         CHECK(acquire() && id(table.Ask(b, drawn, one, later)) == 21 && !acquire());
-        table.Forget(b);
-        CHECK(acquire() && !table.Ask(b, drawn, one, later) && !table.Ask(none, drawn, two, later) && table.TakeWanted() == (Keys{b, none}));
+        // the mutex is held: the drawing goes on without news, and its keys go with the next try
+        const TextureKey d{8, 2};
+        table.Set(d, {{40}, false});
+        TextureRequestsTest::WhileHeld(table, [&] {
+            CHECK(!acquire() && id(table.Ask(d, drawn, one, later)) == 21 && id(table.Ask(none, drawn, two, later)) == 21);
+        });
+        CHECK(table.TakeWanted().empty());
+        CHECK(!acquire() && told == Handles{one} && id(table.Ask(d, drawn, one, later)) == 40 && table.TakeWanted() == (Keys{d, none}));
         // the game has no such texture: that is an answer too
         table.Set(none, {});
         const bool all = acquire();

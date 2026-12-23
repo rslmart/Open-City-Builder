@@ -109,6 +109,7 @@ struct TextureBinding {
     std::uint32_t id = 0;
     int width = 0, height = 0;   // SC4_TEXDEBUG
     std::uint32_t group = 0, instance = 0;   // the key it was asked for (the binding factory's GetTextureKey)
+    bool told = false;   // the drawing's table has it (app/NativeSceneTextures.h)
 };
 void LoadTextureRecord(TextureBinding& slot) {
     const std::uint32_t group = slot.group, instance = slot.instance;
@@ -140,22 +141,22 @@ void LoadTextureRecord(TextureBinding& slot) {
     slot.height = levels[0].height;
 }
 constexpr std::uint32_t kLotTextureGroup = 0x0986135e;
-// Tells the drawing's table (app/NativeSceneTextures.h). The driver has the texture's work, done or queued.
-void TellScene(std::uint32_t group, std::uint32_t instance, std::vector<std::uint32_t> ids, bool hasAlpha) {
-    if (platform::SimThreadActive()) g_sceneTextures.Set({group, instance}, {std::move(ids), hasAlpha});
-}
-void TellScene(const TextureBinding& b) {
+// Tells the drawing's table once, at the first use with the simulation thread on. The driver has the texture's work, done or queued.
+void TellScene(TextureBinding& b) {
+    if (b.told || !platform::SimThreadActive()) return;
+    b.told = true;
     if (b.group == kLotTextureGroup) return;   // the table's lot textures are LotTextureBinding's, with every frame
-    TellScene(b.group, b.instance, b.id ? std::vector<std::uint32_t>{b.id} : std::vector<std::uint32_t>{}, false);
+    g_sceneTextures.Set({b.group, b.instance}, {b.id ? std::vector<std::uint32_t>{b.id} : std::vector<std::uint32_t>{}, false});
 }
 const TextureBinding* TextureRecord(std::uint32_t group, std::uint32_t instance) {
     static std::map<std::pair<std::uint32_t, std::uint32_t>, std::unique_ptr<TextureBinding>> cache;
     auto& slot = cache[{group, instance}];
-    if (slot) return slot.get();
-    slot = std::make_unique<TextureBinding>();
-    slot->group = group;
-    slot->instance = instance;
-    LoadTextureRecord(*slot);
+    if (!slot) {
+        slot = std::make_unique<TextureBinding>();
+        slot->group = group;
+        slot->instance = instance;
+        LoadTextureRecord(*slot);
+    }
     TellScene(*slot);
     return slot.get();
 }
@@ -210,6 +211,7 @@ const TextureBinding* TintedTextureRecord(std::uint32_t instance, std::uint32_t 
 struct LotTexture {
     std::vector<std::uint32_t> ids;
     sc4::CellTextureBinding binding;
+    bool told = false;   // as TextureBinding's
 };
 const sc4::CellTextureBinding* LotTextureBinding(std::uint32_t instance) {
     static std::map<std::uint32_t, std::unique_ptr<LotTexture>> cache;
@@ -232,18 +234,18 @@ const sc4::CellTextureBinding* LotTextureBinding(std::uint32_t instance) {
         }
         slot->binding.frames = slot->ids.empty() ? nullptr : slot->ids.data();
         slot->binding.frameCount = static_cast<std::uint32_t>(slot->ids.size());
-        TellScene(kLotTextureGroup, instance, slot->ids, slot->binding.hasAlpha);
+    }
+    if (!slot->told && platform::SimThreadActive()) {
+        slot->told = true;
+        g_sceneTextures.Set({kLotTextureGroup, instance}, {slot->ids, slot->binding.hasAlpha});
     }
     return slot->ids.empty() ? nullptr : &slot->binding;
 }
 
-// Loads what the key names, or finds it loaded, and tells the drawing's table either way: a texture loaded before the simulation
-// thread started is not in it.
+// The caches tell the drawing's table.
 void LoadSceneTexture(const scene::TextureKey& key) {
-    if (key.group != kLotTextureGroup) return TellScene(*TextureRecord(key.group, key.instance));
-    const sc4::CellTextureBinding* lot = LotTextureBinding(key.instance);
-    if (lot) TellScene(key.group, key.instance, {lot->frames, lot->frames + lot->frameCount}, lot->hasAlpha);
-    else TellScene(key.group, key.instance, {}, false);
+    if (key.group == kLotTextureGroup) LotTextureBinding(key.instance);
+    else TextureRecord(key.group, key.instance);
 }
 
 // Every frame of an FSH {0x7ab50e44, group, instance} as a driver texture, in file order (an animated texture binding: the

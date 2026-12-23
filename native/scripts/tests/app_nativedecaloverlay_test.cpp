@@ -301,10 +301,13 @@ void TestPrepared() {
     {
         native::g_groundScene = new cGroundScene(terrain, {nullptr, managers[0], managers[1], managers[2], managers[3]});
         cGroundScene& ground = *native::g_groundScene;
-        const auto next = [&] {
+        const auto extract = [&] {
             scene::ViewRows r;
             r.known = native::TerrainViewCullingInfo(r.rowBegin, r.rowEnd, r.colStart, r.colEnd);
             ground.Extract({}, native::NextDecalView(r), nullptr);
+        };
+        const auto next = [&] {
+            extract();
             PrepareGround(ground);
         };
         std::vector<std::byte> before;
@@ -369,6 +372,22 @@ void TestPrepared() {
         CHECK(draw(true));
         next();
         CHECK(draw(true) && ground.drawing.decalBuilds == builds);
+        // everything anew while the last full copy still waits: it is held back, and what changed meanwhile comes with the next
+        const auto all = [&] { managers[0]->Init(nullptr, false, false); };
+        all();
+        extract();
+        const std::size_t one = ground.drawing.link.WaitingBytes();
+        const std::uint64_t resets = ground.drawing.link.Resets();
+        const std::vector<std::byte> old = before;
+        terrain.SetAltitudeAtVertex(20, 20, sea + 14.0f);
+        managers[1]->MoveDecal(ids[1], cS3DVector2{310.0f, 330.0f});
+        all();
+        extract();
+        CHECK(ground.drawing.link.WaitingBytes() == one && ground.drawing.link.Resets() == resets);
+        PrepareGround(ground);
+        CHECK(draw(false));
+        next();
+        CHECK(draw(true) && before != old && ground.drawing.link.Resets() == resets + 1);
         managers[0]->RemoveOverlay(text);
         for (int n = 0; n < 3; ++n) next();
         delete native::g_groundScene;
@@ -402,15 +421,6 @@ void TestStreamSize() {
     terrain.SetAltitude(terrain.GetVertIndex(300, 300), 77.0f);
     ground.Extract({}, {}, nullptr);
     CHECK(ground.drawing.link.WaitingBytes() > 0 && ground.drawing.link.WaitingBytes() < 5000);   // one tile
-    PrepareGround(ground);
-    for (int n = 0; n < 5; ++n) {   // everything again and again while the drawing stands still: one copy waits
-        manager.Init(nullptr, false, false);
-        ground.Extract({}, {}, nullptr);
-        CHECK(ground.drawing.link.WaitingBytes() <= first);
-    }
-    PrepareGround(ground);
-    ground.Extract({}, {}, nullptr);
-    CHECK(ground.drawing.link.Resets() == 3 && !ground.drawing.link.Lost());
     std::printf("a 512-cell city's heights and 20000 shadows: %zu bytes\n", first);
 }
 }  // namespace
