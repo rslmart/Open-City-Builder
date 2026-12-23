@@ -4280,7 +4280,11 @@ int main(int argc, char** argv) {
         const std::string glRenderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
         gd::cHostGDriver::SetSoftwareRendering(softwareWanted && glRenderer.find("llvmpipe") != std::string::npos);
         if (gd::cHostGDriver::SoftwareRendering()) std::printf("renderer: software (the Graphic Options' Software choice)\n");
+#ifdef __APPLE__
+        SDL_GL_SetSwapInterval(-1);   // SDL's macOS swap with 1 waits for the next refresh even when the frame is already late; -1 waits only when it is early
+#else
         SDL_GL_SetSwapInterval(1);
+#endif
         std::printf("renderer: OpenGL\ngl: %s / %s\n", reinterpret_cast<const char*>(glGetString(GL_RENDERER)), reinterpret_cast<const char*>(glGetString(GL_VERSION)));
         EnableGlMessageLog();
     }
