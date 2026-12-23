@@ -8,6 +8,7 @@
 // MessageSend gathers the listeners of the type, then of type 0, under the lock and calls them after releasing it.
 // A notification added or removed while the table is walked is deferred and applied when the walk ends.
 #pragma once
+#include <algorithm>
 #include <map>
 #include <cstdint>
 #include <deque>
@@ -54,6 +55,10 @@ public:
     // once, as before, and what the main thread delivers reaches everybody at once. Null (the mod off, lockstep): everybody at once.
     void HoldForWindows(bool (*isWindow)(cIGZMessageTarget2*));
     void SendHeld();
+    bool HoldsCall() const {   // HoldCall's: they move the camera or a window
+        std::lock_guard<std::recursive_mutex> guard(notificationLock_);
+        return std::any_of(held_.begin(), held_.end(), [](const GeneralMessageTargetInfo& held) { return static_cast<bool>(held.call); });
+    }
     std::size_t HeldCount() const { std::lock_guard<std::recursive_mutex> guard(notificationLock_); return held_.size(); }
     void DropHeld();   // the city view goes: what it would have heard goes with it
     // A call past the server: on another thread it waits for SendHeld like the rest (true), if the target is the main thread's or if

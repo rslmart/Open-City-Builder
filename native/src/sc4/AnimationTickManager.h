@@ -88,6 +88,7 @@ public:
     // other pass's.
     std::uint32_t TickExcept(bool (*skip)(cIGZMessageTarget2*));
     void TickOnly(bool (*pick)(cIGZMessageTarget2*));
+    bool HasAny(bool (*pick)(cIGZMessageTarget2*)) const;   // TickOnly would tick one
     std::uint32_t GetCurrentTickTime() const override { return currentTickTime_; }            // 0x1003662dc
     void SetMinAndMaxTickTimeDeltas(std::uint32_t minimum, std::uint32_t maximum) override;   // 0x1003662e6
     void PauseAnimationSystem(bool pause) override;                       // 0x100366280

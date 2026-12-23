@@ -189,22 +189,19 @@ public:
     std::uint32_t Release() override { return --refs_; }
     void DrawViewObject(SC4DrawContext& context) override {
         if (!g_terrain || !g_managers[0]) return;
+        if (!platform::OnMainThread() && platform::CitySimThreadMode() == platform::SimThreadMode::Normal)   // a step's picture: the arrays that its ground packet makes
+            return context.CallLater([](SC4DrawContext& playing) {
+                if (!g_groundScene || !g_managers[0]) return;
+                int drawn = 0;
+                const scene::DecalArrays& decals = g_groundScene->drawing.decals;
+                for (const scene::DecalDraw& decal : decals.draws) Submit(playing, decal, decals.vertices.data() + decal.first, drawn);
+                Finish(playing, drawn);
+            });
         scene::ViewRows rows;
         rows.known = TerrainViewCullingInfo(rows.rowBegin, rows.rowEnd, rows.colStart, rows.colEnd);
         const scene::DecalView view = ReadView(rows);
         int drawn = 0;
-        const auto draw = [&](const scene::DecalDraw& decal, const scene::GroundVertex* vertices) {
-            if (drawn++ == 0) {
-                context.ResetModelViewTransform();
-                context.SetDepthOffset(2);
-            }
-            context.SetRenderState(g_managers[decal.layer - scene::kLandLayer]->RenderStates()[static_cast<std::size_t>(decal.mode)]);
-            context.SetTexture(decal.texture, 0);
-            context.SetTexFiltering(1, 1, 0);
-            context.SetTexWrapModes(decal.wrapU, decal.wrapV, 0);
-            for (std::size_t n = 0; n < decal.count; n += 3000)
-                context.DrawPrims(0, 11, static_cast<int>(std::min<std::size_t>(3000, decal.count - n)), vertices + n);
-        };
+        const auto draw = [&](const scene::DecalDraw& decal, const scene::GroundVertex* vertices) { Submit(context, decal, vertices, drawn); };
         // The arrays the drawing prepared without the city lock (built-in mod "simthread"), when they still show the city.
         const scene::DecalArrays* prepared = g_groundScene && !Debug() ? g_groundScene->Decals(view) : nullptr;
         if (prepared) {
@@ -223,11 +220,26 @@ public:
                 std::fprintf(stderr, "decals: %d overlays drawn, %d outside the view (rows %d..%d)\n", drawn, source.culled,
                              view.rows.known ? view.rows.rowBegin : -1, view.rows.known ? view.rows.rowEnd : -1);
         }
+        Finish(context, drawn);
+    }
+private:
+    static void Submit(SC4DrawContext& context, const scene::DecalDraw& decal, const scene::GroundVertex* vertices, int& drawn) {
+        if (drawn++ == 0) {
+            context.ResetModelViewTransform();
+            context.SetDepthOffset(2);
+        }
+        context.SetRenderState(g_managers[decal.layer - scene::kLandLayer]->RenderStates()[static_cast<std::size_t>(decal.mode)]);
+        context.SetTexture(decal.texture, 0);
+        context.SetTexFiltering(1, 1, 0);
+        context.SetTexWrapModes(decal.wrapU, decal.wrapV, 0);
+        for (std::size_t n = 0; n < decal.count; n += 3000)
+            context.DrawPrims(0, 11, static_cast<int>(std::min<std::size_t>(3000, decal.count - n)), vertices + n);
+    }
+    static void Finish(SC4DrawContext& context, int drawn) {
         if (!drawn) return;
         context.SetDepthOffset(0);
         context.SetDefaultRenderState();
     }
-private:
     std::uint32_t refs_ = 1;
 };
 DrawObject* g_draw = nullptr;

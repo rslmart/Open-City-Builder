@@ -4,6 +4,7 @@
 #include "platform/SimClock.h"
 #include "platform/SimProfile.h"
 #include "app/FshTexture.h"
+#include "app/NativeCityView.h"
 #include "app/NativeWinMgr.h"
 #include "gz/Cursor.h"
 #include "app/NativeMods.h"
@@ -37,6 +38,7 @@
 #include "sc4/Render3D.h"
 #include "app/NativeAnimationCoordinator.h"
 #include "app/NativeDecalOverlay.h"
+#include "app/NativeEffects.h"
 #include "app/NativeGroundScene.h"
 #include "app/NativeSceneTextures.h"
 #include "app/NativeShadowOverlay.h"
@@ -1331,12 +1333,22 @@ void AttachModelMakerOverlays(sc4::cSC43DRender& render, sc4::cSC4City& city) {
     }
 }
 
-void ExtractGroundScene(sc4::cSC43DRender& render) {
-    if (Terrain() != &g_groundScene->Terrain()) return g_groundScene->Outdated();   // the city goes, its view still stands
+static void ExtractGround(sc4::cSC43DRender& render, const scene::ViewRows& rows) {
     scene::TerrainState state;
     const bool view = TerrainViewCityState(render, state);
-    const scene::ViewRows rows = NextTerrainViewRows(render);
     g_groundScene->Extract(NextShadowView(rows), NextDecalView(rows), LightingManager(), view ? &state : nullptr);
+}
+void ExtractGroundScene(sc4::cSC43DRender& render) {
+    if (Terrain() != &g_groundScene->Terrain()) return g_groundScene->Outdated();   // the city goes, its view still stands
+    ExtractGround(render, NextTerrainViewRows(render, render.GetDrawContext()));
+}
+void PublishStepPicture() {
+    sc4::cSC43DRender* render = CityRenderer();
+    if (!platform::CityLockData().stepsAlone || !render || !g_groundScene || Terrain() != &g_groundScene->Terrain() || (EffectsCauses() & platform::Bit(platform::TurnCause::Flash))) return;
+    SC4DrawContext* view = render->StepContext();
+    if (!view) return;
+    ExtractGround(*render, NextTerrainViewRows(*render, view));
+    render->PublishMovingView();
 }
 
 std::optional<scene::GroundDrawing::Surface> PaintedGround() {

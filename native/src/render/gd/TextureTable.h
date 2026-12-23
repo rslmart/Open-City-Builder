@@ -101,6 +101,7 @@ public:
     bool HasAlpha(std::uint32_t id) const;
     bool SetParam(std::uint32_t id, std::uint32_t param, std::uint32_t value);
     bool Empty() const;   // nothing waits for the next run
+    std::uint64_t Freed() const { return freed_; }   // main thread: the textures that are gone, so far
 
 private:
     struct Command {
@@ -115,6 +116,7 @@ private:
     mutable std::mutex mutex_;
     std::vector<Command> queue_;
     std::vector<Command> running_;   // the run under way (main thread only); empty between runs, keeps its storage
+    std::uint64_t freed_ = 0;                // main thread only
     std::vector<std::uint32_t> freeLater_;   // queued deletes that ran outside the main thread's turn: made in its next one
 };
 

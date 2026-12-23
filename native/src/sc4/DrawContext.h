@@ -288,7 +288,7 @@ public:
     void SetViewProjection(const scene::ViewProjection& projection) { viewProjection_ = projection; }
     void SetSceneLight(const scene::GroundDrawing* ground) { sceneLight_ = ground; }   // the drawing's own light; null: there is none
     const scene::GroundDrawing* SceneLight() const;   // that light while it is the manager's as it is now; else null
-    bool LightAhead() const { return tape_ && SceneLight(); }   // and this context records
+    bool LightAhead() const;   // it will be when the calls are made, and this context records
     struct LightCount {        // of what was recorded: worked out ahead, asked of the manager; SC4_SCENECHECK's differences
         unsigned ahead, asked, differences;
     };
@@ -299,7 +299,11 @@ public:
     // This vertex memory stays as it is until the picture is drawn: it is not copied.
     void LendVertices(const void* begin, std::size_t bytes);
     // Made when the tape is played, on the context that plays it; without a tape at once.
-    void CallLater(void (*call)(SC4DrawContext& playing, void* self), void* self);
+    template <class Call>
+    void CallLater(const Call& call) {
+        if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { call(c); });
+        call(*this);
+    }
 
     // ---- port wiring / inspection -----------------------------------------------------------------
     // The original sets these fields directly from cSC43DRender::Init (0x100760354..0x1007603f0).

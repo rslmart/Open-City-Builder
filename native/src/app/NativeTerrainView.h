@@ -39,7 +39,7 @@ void DrawTerrainViewTexturedQuad(SC4DrawContext& dc, std::uint32_t x, std::uint3
 // The same for the whole viewport (the view frustum): for passes drawn every frame outside the terrain draw.
 bool TerrainViewCullingInfo(int& rowBegin, int& rowEnd, const std::int32_t*& colStart, const std::int32_t*& colEnd);
 // The same tables as the next picture will have them: a camera move is worked into them only when the terrain is drawn.
-scene::ViewRows NextTerrainViewRows(sc4::cSC43DRender& render);
+scene::ViewRows NextTerrainViewRows(sc4::cSC43DRender& render, SC4DrawContext* context);
 // Built-in mod "simthread": the city's half of the terrain view for the next picture (cSTETerrainView3D::CityState), with the city lock;
 // false: there is no view of the ground scene's terrain.
 bool TerrainViewCityState(sc4::cSC43DRender& render, scene::TerrainState& state);

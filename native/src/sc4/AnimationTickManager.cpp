@@ -198,6 +198,12 @@ void cSC4AnimationTickManager::TickOnly(bool (*pick)(cIGZMessageTarget2*)) {
     if (!delayed_.empty()) DoDelayedAdditionsAndRemovals();
 }
 
+bool cSC4AnimationTickManager::HasAny(bool (*pick)(cIGZMessageTarget2*)) const {
+    for (const auto& bucket : buckets_)
+        if (std::any_of(bucket.begin(), bucket.end(), pick)) return true;
+    return false;
+}
+
 std::uint32_t cSC4AnimationTickManager::TickExcept(bool (*skip)(cIGZMessageTarget2*)) {   // DoAnimationTick 0x100365f4e
     if (inTick_) return 0;
     const std::uint32_t previousTime = currentTickTime_;

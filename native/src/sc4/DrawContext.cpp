@@ -12,6 +12,7 @@
 #include <type_traits>
 
 #include "gz/GZCOMInterface.h"
+#include "platform/CityLock.h"
 #include "render/scene/GroundDrawing.h"
 #include "s3d/S3DMath.h"
 
@@ -613,6 +614,13 @@ const scene::GroundDrawing* SC4DrawContext::SceneLight() const {
     return current ? sceneLight_ : nullptr;
 }
 
+// The simulation thread writes down what is drawn after the ground's packet it has just sent; it may not look at what the drawing has.
+bool SC4DrawContext::LightAhead() const {
+    if (!tape_) return false;
+    if (platform::OnMainThread() || platform::CitySimThreadMode() != platform::SimThreadMode::Normal) return SceneLight() != nullptr;
+    return sceneLight_ && lightingManager_ && sceneLight_->sentLight != 0 && sceneLight_->sentLight == lightingManager_->ModelLightRevision();
+}
+
 scene::TakenLight SC4DrawContext::LightOf(s3d::cIS3DModelInstance* instance, const scene::ModelShadow* shadow) const {
     using From = scene::TakenLight::From;
     scene::TakenLight light;
@@ -625,7 +633,7 @@ scene::TakenLight SC4DrawContext::LightOf(s3d::cIS3DModelInstance* instance, con
         ++lightCount.ahead;
         static const bool check = std::getenv("SC4_SCENECHECK") != nullptr;   // =1: every one against the manager's
         cS3DVector3 live;
-        if (!check || !lightingManager_->GetModelLight(instance, live)) return light;
+        if (!check || !platform::OnMainThread() || !lightingManager_->GetModelLight(instance, live)) return light;
         const cS3DVector3 own = sceneLight_->ModelLight(light.box, light.shadow);
         if (std::memcmp(&live, &own, sizeof live) != 0 && ++lightCount.differences <= 20)
             std::fprintf(stderr, "scenecheck: model light: prepared %g %g %g, live %g %g %g\n", own.x, own.y, own.z, live.x, live.y, live.z);
@@ -1170,11 +1178,6 @@ void SC4DrawContext::LendVertices(const void* begin, std::size_t bytes) {
     if (!tape_) return;
     tape_->lentBegin = static_cast<const std::byte*>(begin);
     tape_->lentEnd = tape_->lentBegin + bytes;
-}
-
-void SC4DrawContext::CallLater(void (*call)(SC4DrawContext& playing, void* self), void* self) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { call(c, self); });
-    call(*this, self);
 }
 
 void SC4DrawContext::RecordCamera() {

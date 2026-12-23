@@ -202,6 +202,31 @@ int main() {
         city.Free();
         CHECK(city.made == city.freed);
     }
+    {   // the city closes between a packet and its picture: nothing of it is drawn, by whichever thread it was made
+        Link link(kLimit);
+        City city(link);
+        link.BeginEpoch(1);
+        const auto elsewhere = [&](int steps) {
+            std::thread writer([&] {
+                for (int n = 0; n < steps; ++n) city.Step();
+                city.Publish();
+            });
+            writer.join();
+        };
+        CHECK(!link.Unread());
+        elsewhere(50);
+        CHECK(link.Unread() && link.Acquire(1) && !link.Unread() && Draw(link));
+        elsewhere(50);
+        link.Drop();
+        link.BeginEpoch(2);
+        city.alive.clear();
+        CHECK(!link.Unread() && !link.Acquire(2) && !link.Current().complete);
+        elsewhere(50);
+        CHECK(link.Acquire(3) && link.Current().epoch == 2 && link.Current().complete && Draw(link));
+        link.Drop();
+        city.Free();
+        CHECK(city.made == city.freed);
+    }
     {   // everything sent anew again and again (a new epoch each time) before a reader that stands still: one copy waits, not all
         Link link(kLimit);
         City city(link);
@@ -226,6 +251,22 @@ int main() {
         for (int i = 0; i < 20; ++i) CHECK(!resend());
         CHECK(link.WaitingBytes() == one && link.Acquire(1) && !link.Current().complete);
         CHECK(resend() && link.Acquire(2) && link.Current().complete && link.Current().epoch == 2 && Draw(link));
+        link.Drop();
+        city.Free();
+        CHECK(city.made == city.freed);
+    }
+    // the drawing catches up in the city's time while it holds changes back: the older ones come first
+    {
+        Link link(kLimit);
+        City city(link);
+        const scene::Handle handle = link.Insert(city.Make(1), 8);
+        link.Publish();
+        CHECK(link.Acquire(1));
+        link.Change(handle, city.Make(2), 8);
+        link.HoldBack();
+        link.Change(handle, city.Make(3), 8);
+        link.ReadOn(2, [](const Thing*, const Thing*) {});
+        CHECK(link.HeldBack() == 0 && link.Find(handle)->value == 3);
         link.Drop();
         city.Free();
         CHECK(city.made == city.freed);

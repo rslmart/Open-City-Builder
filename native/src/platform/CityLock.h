@@ -15,8 +15,10 @@
 //    was asked for, the simulation thread leaves the lock alone until the turn is over, at most kTurnHoldMs. An ask that nobody came
 //    for in that time has expired: the ticks run at their full length again until the next one. Nothing promises a tick between two
 //    turns (the main thread's try may come before the simulation thread wakes); in practice the display's pace leaves room for one.
-//  - Steps: the city's animation and its message pump go with the simulation. A turn asks for one (CityHandStep, CityPace); the order stays tick,
-//    animation, messages. What they send to windows waits for the next turn (gz/cGZMessageServer2.h).
+//  - Steps: the city's animation and its message pump go with the simulation. A turn asks for one (CityHandStep, CityPace), and between
+//    turns the simulation thread makes them at its own pace (kStepMs), also while the simulation is paused; the order stays tick,
+//    animation, messages. A step ends with the next picture's data, so an ordinary picture needs no turn (platform/TurnCause.h).
+//    What a step sends to windows waits for the next turn (gz/cGZMessageServer2.h).
 //  - Park (city load, close, region switch, quit): a park scope raises the park depth while the main thread owns the lock; the
 //    worker reads it each time it gets the lock and does not tick.
 //  - Quit: CityShutdownRelease (once, never reacquires) and the test-only lockstep hand-off CityLockstepTick are the only other
@@ -26,6 +28,7 @@
 // Lock order: the city lock, then any other (texture table, sndsys, job pool, message queue, perflog). Timing reads the
 // machine's clock (PerfNowMs), never the counted one.
 #pragma once
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -71,6 +74,7 @@ struct CityWorkerHooks {
 // cannot go by turns any more (CityBeginFrame).
 enum class CityNeedReason { Store, Frame, Count };
 constexpr double kTurnHoldMs = 50.0;   // the longest the simulation waits for the main thread to come for its turn
+constexpr double kStepMs = 1000.0 / 30.0;   // from one step's start to the next where no turn asks
 constexpr double kShareMaxMs = 100.0;  // the longest that turns stay away for the simulation's share (CityPace)
 
 // The simulation's share. A turn's price is the turn and the city's step after it: while the simulation is behind, its ticks have the city
@@ -110,6 +114,8 @@ struct CityLockState {
     int nest = 0;                              // the main thread's nesting depth (main thread only)
     int parkDepth = 0;                         // park scopes; read and written with the lock held
     bool quit = false;                         // persistent once set; with the lock held
+    bool stepsAlone = false;                   // with the lock held: ... and come without a turn too (the frames go by turns)
+    double nextStep = 0;                       // with the lock held: when
     bool stepsHere = false, stepAsked = false; // with the lock held: the steps are the simulation thread's; one is due (CityHandStep)
     std::uint64_t lockstepAsked = 0;           // lockstep requests (with the lock held) ...
     std::uint32_t lockstepTick = 0;            // ... and the tick number each carries
@@ -271,6 +277,15 @@ inline void HandClock(std::thread::id to) {   // lockstep: the counted clock and
     SetDetTraceOwner(to);
 }
 
+inline void MakeStep(CityLockState& s) {
+    s.stepAsked = false;
+    s.nextStep = PerfNowMs() + kStepMs;
+    s.hooks->Step();
+    s.hooks->EndTurn();
+    const double now = PerfNowMs();
+    s.pace.StepOver(now, now - s.workerAcquiredAt, s.hooks->Behind());
+}
+
 // The simulation thread's loop. Normal mode: it ticks when the gates are open and the cadence rule says so, else sleeps until a
 // deadline or a wake. Lockstep: exactly one tick per request. Quit ends it.
 inline void RunWorker() {
@@ -306,12 +321,13 @@ inline void RunWorker() {
                 continue;
             }
         } else if (s.parkDepth == 0 && s.stepAsked) {   // also while the simulation is paused. Then a tick, not a turn: no HoldForTurn
-            s.stepAsked = false;
-            s.hooks->Step();
-            s.hooks->EndTurn();
-            const double now = PerfNowMs();
-            s.pace.StepOver(now, now - s.workerAcquiredAt, s.hooks->Behind());
+            MakeStep(s);
             Give(s);
+            continue;
+        } else if (s.parkDepth == 0 && s.stepsAlone && PerfNowMs() >= s.nextStep && s.pace.StepDue(PerfNowMs())) {
+            if (s.asked.load(std::memory_order_relaxed) == 0) MakeStep(s);   // else the turn comes first: it does not wait for a whole step
+            Give(s);
+            HoldForTurn(s);
             continue;
         } else if (s.parkDepth == 0 && s.hooks->CanTick()) {
             const double wait = s.hooks->MsUntilTick();
@@ -330,6 +346,10 @@ inline void RunWorker() {
                 continue;
             }
             sleepMs = wait;
+        }
+        if (s.stepsAlone && s.parkDepth == 0) {
+            const double now = PerfNowMs(), step = std::max({s.nextStep - now, s.pace.Left(now) - 5.0, 0.1});
+            if (sleepMs < 0.0 || step < sleepMs) sleepMs = std::min(step, kShareMaxMs);
         }
         Give(s);
         std::unique_lock<std::mutex> lock(s.wakeMutex);
@@ -446,6 +466,7 @@ public:
         CityLockState& s = CityLockData();
         s.loop = s.turns = false;
         if (!OwnsCityLock()) citylock::AcquireMain(s);
+        s.stepsAlone = false;
     }
     CityLoop(const CityLoop&) = delete;
     CityLoop& operator=(const CityLoop&) = delete;
@@ -474,7 +495,10 @@ inline bool CityBeginFrame(bool byTurns, bool wantsTurn) {
     const bool turns = s.loop && byTurns && s.nest == 1 && s.parkDepth == 0;
     if (!turns) CityNeed(CityNeedReason::Frame);
     s.turns = turns;
-    if (!turns) return true;
+    if (!turns) {
+        s.stepsAlone = false;
+        return true;
+    }
     ++s.pictures;
     if (OwnsCityLock() || (wantsTurn && citylock::TryMain(s))) {
         ++s.turnsTaken;
@@ -493,11 +517,12 @@ inline bool CityHandStep(bool cityView) {
     CityLockState& s = CityLockData();
     s.stepsHere = cityView && CityWorkerExists() && s.mode == SimThreadMode::Normal && s.nest == 1 && s.parkDepth == 0;
     s.stepAsked = s.stepsHere && (s.stepAsked || s.pace.StepDue(PerfNowMs()));
+    s.stepsAlone = s.stepsHere && s.turns;
     if (!s.stepsHere) s.pace.Clear();
     return s.stepsHere;
 }
 // The city view went in this turn (a close, another city): the main thread keeps the city, as outside the loop.
-inline void CityKeepTurn() { CityLockData().turns = false; }
+inline void CityKeepTurn() { CityLockData().turns = CityLockData().stepsAlone = false; }
 inline void CityEndFrame() {
     CityLockState& s = CityLockData();
     if (s.turns && s.nest == 1 && OwnsCityLock()) citylock::GiveMain(s);

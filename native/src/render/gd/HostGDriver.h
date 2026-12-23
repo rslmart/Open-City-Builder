@@ -45,6 +45,7 @@ public:
     // The texture work the simulation thread queued (built-in mod "simthread"), run on the main thread in order. Drivers without
     // the queue: nothing.
     virtual void RunUploads() {}
+    virtual std::uint64_t TexturesFreed() const { return 0; }   // so far: a picture made before may name them
     // The frame target's pixels, top-left origin, B, G, R, A bytes.
     virtual bool ReadBack(std::vector<std::uint8_t>& bgra, std::uint32_t& width, std::uint32_t& height) = 0;
     virtual IBackingStore* BackingStore() = 0;

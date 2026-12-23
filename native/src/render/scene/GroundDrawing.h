@@ -213,7 +213,7 @@ public:
         float WaterDepth(int x, int z) const { return ground.grids_[kWater].At(x, z); }
         bool Flipped(int x, int z) const { return ground.grids_[kSplits].At(x, z) != 0.0f; }
     };
-    bool HasSurface(std::uint64_t serial) { return whole_ && Ready(serial); }   // false: no packet with this number, or a tile is missing
+    bool HasSurface(std::uint64_t serial) { return whole_ && ready_ && link.Current().body.serial >= serial; }   // false: only older packets, or a tile is missing
     Surface CurrentSurface() { return {*this, link.Current().body}; }
 
     // Nothing is kept: everything goes to the return list (the caller holds the city).
@@ -241,6 +241,7 @@ public:
     DecalArrays decals;
     std::vector<const OverlayResource*> shadowsUsed, decalsUsed;   // whose textures the arrays name; alive as long as the arrays stand
     unsigned shadowBuilds = 0, decalBuilds = 0;
+    std::uint64_t sentLight = 0;   // the city's: the light revision of its last packet; 0: that packet is not whole
 
 private:
     template <class Value>

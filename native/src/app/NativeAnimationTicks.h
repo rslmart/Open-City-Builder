@@ -16,6 +16,7 @@ void NoteFramePresented();                               // one frame went to th
 // DoAnimationTick (the region screen's GZPaint, the city frame), without the objects that the test names; TickAnimationOnly: with those
 std::uint32_t TickAnimation(bool (*skip)(cIGZMessageTarget2*) = nullptr);
 void TickAnimationOnly(bool (*pick)(cIGZMessageTarget2*));
+bool AnimatesAny(bool (*pick)(cIGZMessageTarget2*));   // TickAnimationOnly would tick one
 cIGZMessageServer2* AnimationTickServerView();            // the manager seen as a message server (AddNotification = AddTickableObject)
 
 }  // namespace native

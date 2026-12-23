@@ -16,6 +16,8 @@ inline sc4::cGroundScene* g_groundScene = nullptr;
 
 // The next picture's packet, with the city lock (app/NativeModelMaker.cpp).
 void ExtractGroundScene(sc4::cSC43DRender& render);
+// The end of the city's step (its thread, with the city): the next picture's data, unless nobody took the last or the picture needs a turn.
+void PublishStepPicture();
 
 // The ground's copy while the windows are painted (a scroll, the view's visible terrain, the mini map's outline, the tilted camera's
 // range): painting asks it, not the city. Null: not painting (input, tools and ticks ask the live terrain), the mod off, or no copy
