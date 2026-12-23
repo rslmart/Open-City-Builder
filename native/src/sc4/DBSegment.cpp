@@ -529,6 +529,10 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
         table->Release();
 
         if (result) {
+            // the debug switches, read once: getenv walks the whole environment, and a big city has hundreds of thousands of objects
+            const bool debug = std::getenv("SC4_DEBUG") != nullptr;
+            const bool dumpFail = std::getenv("SC4_DUMPFAIL") != nullptr;
+            const char* const dumpFull = std::getenv("SC4_DUMPFULL");
             const float classTotal = static_cast<float>(classes_.size());
             std::uint32_t index = 0;
             for (auto& [classId, info] : classes_) {
@@ -546,7 +550,7 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
                             std::uint32_t size = 0;
                             stream->GetUint32(size);
                             if (record->GetSize() + position < size) {
-                                if (std::getenv("SC4_DEBUG")) std::fprintf(stderr, "LoadClassObjects: class %08x object size check failed\n", classId);
+                                if (debug) std::fprintf(stderr, "LoadClassObjects: class %08x object size check failed\n", classId);
                                 result = false;
                                 break;
                             }
@@ -556,7 +560,7 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
                             if (span > kMaxCrcSpan - 1) span = kMaxCrcSpan;
                             std::uint32_t crc = 0;
                             if (!GetCRC(record, span, crc) || storedCrc != crc) {
-                                if (std::getenv("SC4_DEBUG")) std::fprintf(stderr, "LoadClassObjects: class %08x crc mismatch\n", classId);
+                                if (debug) std::fprintf(stderr, "LoadClassObjects: class %08x crc mismatch\n", classId);
                                 record->SeekAbsolute(position + size);
                                 result = false;
                                 break;
@@ -572,14 +576,14 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
                             cIGZSerializable* object = nullptr;
                             if (OnGetGZSerializable(&object, id, classId)) {
                                 std::string peek;   // SC4_DUMPFAIL: the first payload bytes, taken before the read can put the stream in error
-                                if (std::getenv("SC4_DUMPFAIL")) {
+                                if (dumpFail) {
                                     const std::uint32_t at = record->GetPosition();
                                     char text[8];
                                     for (int k = 0; k < 96 && at + k < position + size; ++k) { std::uint8_t b = 0; stream->GetUint8(b); std::snprintf(text, sizeof text, " %02x", b); peek += text; }
                                     record->SeekAbsolute(at);
                                 }
                                 std::string whole;   // SC4_DUMPFULL: the whole payload, kept to write out when the read fails
-                                if (std::getenv("SC4_DUMPFULL")) {
+                                if (dumpFull) {
                                     const std::uint32_t at = record->GetPosition();
                                     for (std::uint32_t k = at; k < position + size; ++k) { std::uint8_t b = 0; stream->GetUint8(b); whole.push_back(char(b)); }
                                     record->SeekAbsolute(at);
@@ -588,10 +592,10 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
                                 const bool readOk = object->Read(*stream);
                                 // port (load validation): the record whose read first refused the load (CellKey.h), by class
                                 if (!refusedBefore && CityLoadRefused()) std::fprintf(stderr, "city: load refused by a record of class %08x (object %u)\n", classId, info.expected - n);
-                                if (std::getenv("SC4_DEBUG") && (!readOk || stream->GetError() || record->GetPosition() != position + size))
+                                if (debug && (!readOk || stream->GetError() || record->GetPosition() != position + size))
                                     std::fprintf(stderr, "LoadClassObjects: class %08x object %u read %s, error %d, consumed %d of %u\n", classId, info.expected - n, readOk ? "ok" : "FAILED", int(stream->GetError()), int(record->GetPosition()) - int(position), size);
                                 if (!whole.empty() && (!readOk || record->GetPosition() != position + size)) {
-                                    const char* dir = std::getenv("SC4_DUMPFULL");   // a directory, or /tmp for any other value
+                                    const char* dir = dumpFull;   // a directory, or /tmp for any other value
                                     char name[512];
                                     std::snprintf(name, sizeof name, "%s/payload_%08x.bin", dir[0] == '/' ? dir : "/tmp", classId);
                                     if (FILE* f = std::fopen(name, "wb")) { std::fwrite(whole.data(), 1, whole.size(), f); std::fclose(f); }
@@ -607,9 +611,9 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
                         result = false;
                     }
                     const bool classClosed = segment_->CloseIStream(stream);
-                    if (info.expected != info.actual && std::getenv("SC4_DEBUG")) std::fprintf(stderr, "LoadClassObjects: class %08x expected %u objects, created %u\n", classId, info.expected, info.actual);
+                    if (info.expected != info.actual && debug) std::fprintf(stderr, "LoadClassObjects: class %08x expected %u objects, created %u\n", classId, info.expected, info.actual);
                     if (info.expected != info.actual) result = false;
-                    if (!classClosed && std::getenv("SC4_DEBUG")) std::fprintf(stderr, "LoadClassObjects: class %08x stream close failed\n", classId);
+                    if (!classClosed && debug) std::fprintf(stderr, "LoadClassObjects: class %08x stream close failed\n", classId);
                     if (!classClosed) result = false;
                     stream->Release();
                     if (platform::PerfLogOn() && platform::PerfNowMs() - classStart >= 5.0)
