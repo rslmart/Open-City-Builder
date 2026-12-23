@@ -295,6 +295,7 @@ std::uint32_t cSC4NetworkManager::MapPreviewTexture(std::uint32_t texture, std::
 // its continue byte is set (Windows 0x00611d50). Note the map entry replaces the alpha before the vector delta is applied (original behaviour).
 std::uint32_t cSC4NetworkManager::MapShadowTexture(std::uint32_t texture, std::uint8_t& alpha,
                                                    std::uint32_t network, std::uint32_t piece) {
+    platform::AssertNotPreparing("cSC4NetworkManager::MapShadowTexture");
     for (const TextureRemapEntry& entry : shadowTextureRemaps_) {
         if ((entry.matchMask & texture) != entry.matchValue) continue;
         if (entry.addValue == 0) {

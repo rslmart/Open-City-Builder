@@ -200,11 +200,14 @@ public:
 
     // ---- the drawing side ----
     // Takes the newest packet and brings the resources to its mark. False: no new packet, the last one stands.
-    bool Acquire(std::uint64_t picture) {
+    // changed(before, now): one call per resource that comes, is replaced or goes (null: none); `before` lives until its picture ends.
+    template <class Fn>
+    bool Acquire(std::uint64_t picture, Fn&& changed) {
         if (!slots_.Acquire()) return false;
-        stream_.ReadTo(slots_.Front().mark, [&](const Message& message) { Apply(message, picture); });
+        stream_.ReadTo(slots_.Front().mark, [&](const Message& message) { Apply(message, picture, changed); });
         return true;
     }
+    bool Acquire(std::uint64_t picture) { return Acquire(picture, Unheard); }
     const Packet& Current() { return slots_.Front(); }
     Resource* Find(const Handle& handle) const {
         if (!handle || handle.index >= proxies_.size() || proxies_[handle.index].handle != handle) return nullptr;
@@ -222,8 +225,8 @@ public:
 
     // The end (the caller holds the city and nothing draws): everything the link still has goes to the return list.
     void Drop() {
-        stream_.ReadTo(stream_.Written(), [&](const Message& message) { Apply(message, 0); });
-        DropProxies(0);
+        stream_.ReadTo(stream_.Written(), [&](const Message& message) { Apply(message, 0, Unheard); });
+        DropProxies(0, Unheard);
         FinishPicture(~std::uint64_t{0});
     }
 
@@ -249,15 +252,22 @@ private:
         if (!lost_) stream_.Append(message, bytes);
         else if (message.resource) returned_.Push(message.resource);
     }
-    void Apply(const Message& message, std::uint64_t picture) {
-        if (message.kind == Kind::Reset) return DropProxies(picture);
+    static void Unheard(const Resource*, const Resource*) {}
+    template <class Fn>
+    void Apply(const Message& message, std::uint64_t picture, Fn&& changed) {
+        if (message.kind == Kind::Reset) return DropProxies(picture, changed);
         if (message.handle.index >= proxies_.size()) proxies_.resize(message.handle.index + 1);
         Proxy& proxy = proxies_[message.handle.index];
+        changed(static_cast<const Resource*>(proxy.resource), static_cast<const Resource*>(message.resource));
         Retire(proxy.resource, picture);
         proxy = message.kind == Kind::Set ? Proxy{message.handle, message.resource} : Proxy{};
     }
-    void DropProxies(std::uint64_t picture) {
-        for (Proxy& proxy : proxies_) Retire(proxy.resource, picture);
+    template <class Fn>
+    void DropProxies(std::uint64_t picture, Fn&& changed) {
+        for (Proxy& proxy : proxies_) {
+            if (proxy.resource) changed(static_cast<const Resource*>(proxy.resource), static_cast<const Resource*>(nullptr));
+            Retire(proxy.resource, picture);
+        }
         proxies_.clear();
     }
     void Retire(Resource* resource, std::uint64_t picture) {

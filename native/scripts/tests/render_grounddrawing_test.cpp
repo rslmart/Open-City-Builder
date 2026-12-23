@@ -1,0 +1,252 @@
+// The ground as the drawing keeps it (render/scene/GroundDrawing.h): a "city" on one thread changes overlays, heights, hill shade,
+// light and view at random, sends them, and builds the shadow and decal arrays from its own state for every packet; the drawing on
+// another thread must build the same bytes from the link alone. Also with a reader that falls behind the byte limit, over several
+// cities of different sizes. Run it with SAN=thread too.
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <map>
+#include <mutex>
+#include <thread>
+
+#include "render/scene/GroundDrawing.h"
+
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
+
+namespace {
+using namespace scene;
+
+std::uint64_t Hash(const void* data, std::size_t bytes, std::uint64_t h) {
+    const auto* p = static_cast<const std::uint8_t*>(data);
+    for (std::size_t n = 0; n < bytes; ++n) h = (h ^ p[n]) * 1099511628211ull;
+    return h;
+}
+std::uint64_t Sum(const ShadowArrays& shadows, const DecalArrays& decals) {
+    std::uint64_t h = 14695981039346656037ull;
+    for (const auto& [key, vertices] : shadows.batches) {
+        h = Hash(&key.first, sizeof key.first, h);
+        h = Hash(&key.second, sizeof key.second, h);
+        h = Hash(vertices.data(), vertices.size() * sizeof(GroundVertex), h);
+    }
+    for (const DecalDraw& d : decals.draws) {
+        const std::size_t values[7] = {static_cast<std::size_t>(d.layer), static_cast<std::size_t>(d.mode), static_cast<std::size_t>(d.texture),
+                                       static_cast<std::size_t>(d.wrapU), static_cast<std::size_t>(d.wrapV), d.first, d.count};
+        h = Hash(values, sizeof values, h);
+    }
+    return Hash(decals.vertices.data(), decals.vertices.size() * sizeof(GroundVertex), h);
+}
+
+struct City {
+    explicit City(GroundLink& l) : link(l) {}
+    GroundLink& link;
+    int cells = 0, verts = 0, tiles = 0;
+    std::uint32_t epoch = 0, seed = 7;
+    std::uint64_t serial = 0;
+    int made = 0, freed = 0;
+    struct Overlay { OverlayResource value; bool alive = false; Handle handle; };
+    struct Tile { Handle handle; };
+    std::vector<Overlay> overlays[kGroundLayers];
+    std::vector<float> heights, crests;
+    std::vector<Tile> heightTiles, crestTiles;
+    std::vector<std::int32_t> colStart, colEnd;
+    ShadowView shadows;
+    DecalView decals;
+    HillShade hill;
+    std::mutex mutex;
+    std::map<std::uint64_t, std::uint64_t> sums;   // by packet
+
+    std::uint32_t Random(std::uint32_t n) { seed = seed * 1664525u + 1013904223u; return (seed >> 8) % n; }
+    float Real(float n) { return static_cast<float>(Random(4096)) / 4096.0f * n; }
+
+    // the arrays' source
+    std::uint32_t Slots(int layer) const { return static_cast<std::uint32_t>(overlays[layer].size()); }
+    const OverlayResource* Overlay(int layer, std::uint32_t slot) const { return overlays[layer][slot].alive ? &overlays[layer][slot].value : nullptr; }
+    int TextureId(const OverlayResource& o) const { return o.textureId; }
+    float Height(int x, int z) const { return heights[static_cast<std::size_t>(z * verts + x)]; }
+    float Falloff(const cS3DVector2& p) const { return hill.Strength(crests[static_cast<std::size_t>(static_cast<int>(p.y / 16.0f) * verts + static_cast<int>(p.x / 16.0f))]); }
+    void Visiting(int, std::uint32_t, const OverlayResource&, int) const {}
+    void OutOfView(const OverlayResource&) const {}
+
+    void SendOverlay(struct Overlay& o) {
+        auto* copy = new OverlayResource;
+        ++made;
+        copy->layer = o.value.layer; copy->slot = o.value.slot; copy->drawMode = o.value.drawMode; copy->textureId = o.value.textureId;
+        copy->flags = o.value.flags; copy->rect = o.value.rect; copy->texMatrix = o.value.texMatrix; copy->shadowMatrix = o.value.shadowMatrix;
+        copy->alpha = o.value.alpha; std::memcpy(copy->color, o.value.color, sizeof copy->color); copy->texture = o.value.texture;
+        if (o.handle) link.Change(o.handle, copy, sizeof *copy);
+        else o.handle = link.Insert(copy, sizeof *copy);
+    }
+    void SendTile(int tile, bool height) {
+        auto* copy = new TileResource(height ? GroundResource::Kind::Heights : GroundResource::Kind::Crests);
+        ++made;
+        copy->tilesX = copy->tilesZ = tiles;
+        copy->tile = tile;
+        const int left = tile % tiles * kTileSide, top = tile / tiles * kTileSide;
+        for (int z = top; z < std::min(verts, top + kTileSide); ++z)
+            for (int x = left; x < std::min(verts, left + kTileSide); ++x)
+                copy->values[(z - top) * kTileSide + x - left] = (height ? heights : crests)[static_cast<std::size_t>(z * verts + x)];
+        Tile& t = (height ? heightTiles : crestTiles)[static_cast<std::size_t>(tile)];
+        if (t.handle) link.Change(t.handle, copy, sizeof *copy);
+        else t.handle = link.Insert(copy, sizeof *copy);
+    }
+    void Everything() {
+        link.BeginEpoch(++epoch);
+        link.BeginBaseline();
+        heightTiles.assign(static_cast<std::size_t>(tiles * tiles), {});
+        crestTiles = heightTiles;
+        for (int t = 0; t < tiles * tiles; ++t) { SendTile(t, true); SendTile(t, false); }
+        for (auto& layer : overlays)
+            for (auto& o : layer) { o.handle = {}; if (o.alive) SendOverlay(o); }
+        link.EndBaseline();
+    }
+    void Load(int size) {
+        cells = size; verts = size + 1; tiles = (verts + kTileSide - 1) / kTileSide;
+        heights.assign(static_cast<std::size_t>(verts * verts), 0.0f);
+        crests = heights;
+        for (float& h : heights) h = 240.0f + Real(20.0f);
+        for (auto& layer : overlays) layer.clear();
+        colStart.assign(static_cast<std::size_t>(size), 0);
+        colEnd.assign(static_cast<std::size_t>(size), size);
+        shadows.strength = 0.6f; shadows.sea = decals.sea = 250.0f;
+        shadows.maxX = shadows.maxZ = decals.maxX = decals.maxZ = size;
+        hill = {true, 50.0f, 0.6f, 0.0f};
+        shadows.rows = decals.rows = {true, 0, size, colStart.data(), colEnd.data()};
+        Everything();
+    }
+    void Fill(struct Overlay& o, int layer, std::uint32_t slot) {
+        o.alive = true;
+        OverlayResource& v = o.value;
+        v.layer = static_cast<std::uint8_t>(layer);
+        v.slot = slot;
+        v.flags = (Random(8) ? kEnabled : 0) | (layer == kShadowLayer || (layer <= kWaterLayer && Random(2)) ? kShadow : kDecal | kSmoothDecal) | (Random(4) ? 0 : kTransformed);
+        v.drawMode = static_cast<std::uint8_t>(Random(4));
+        v.textureId = static_cast<int>(Random(5));
+        v.texture = &link;   // there is one
+        const int left = static_cast<int>(Random(static_cast<std::uint32_t>(cells))), top = static_cast<int>(Random(static_cast<std::uint32_t>(cells)));
+        v.rect = {left, top, std::min(cells, left + 1 + static_cast<int>(Random(4))), std::min(cells, top + 1 + static_cast<int>(Random(4)))};
+        for (auto& row : v.texMatrix.m) for (float& m : row) m = Real(0.1f);
+        for (auto& row : v.shadowMatrix.m) for (float& m : row) m = Real(0.1f);
+        v.alpha = Real(1.0f);
+        for (float& c : v.color) c = Real(1.0f);
+    }
+    void Step() {
+        const std::uint32_t kind = Random(20);
+        if (kind < 14) {
+            const int layer = static_cast<int>(Random(kGroundLayers));
+            auto& slots = overlays[layer];
+            std::uint32_t slot = Random(60);
+            if (slot >= slots.size()) { slot = static_cast<std::uint32_t>(slots.size()); slots.emplace_back(); }
+            auto& o = slots[slot];
+            if (o.alive && Random(3) == 0) {
+                o.alive = false;
+                link.Remove(o.handle);
+                o.handle = {};
+            } else {
+                Fill(o, layer, slot);
+                SendOverlay(o);
+            }
+        } else if (kind < 16) {
+            const std::size_t vertex = Random(static_cast<std::uint32_t>(heights.size()));
+            const bool height = Random(2);
+            (height ? heights : crests)[vertex] += height ? 3.0f : 20.0f;
+            const int x = static_cast<int>(vertex) % verts, z = static_cast<int>(vertex) / verts;
+            SendTile(z / kTileSide * tiles + x / kTileSide, height);
+        } else if (kind == 16) hill.nightFade = Real(1.0f);
+        else if (kind == 17) shadows.rgb[0] = static_cast<std::uint8_t>(Random(255));
+        else if (kind == 18) colEnd[Random(static_cast<std::uint32_t>(cells))] = static_cast<std::int32_t>(Random(static_cast<std::uint32_t>(cells)));
+        else shadows.rows.rowEnd = decals.rows.rowEnd = cells - static_cast<int>(Random(4));
+    }
+    void Publish() {
+        if (link.WantsBaseline()) Everything();
+        GroundPicture& body = link.PacketBody();
+        body.serial = ++serial;
+        if (!link.Lost()) {
+            body.vertsX = body.vertsZ = verts;
+            body.hill = hill;
+            body.shadows.Set(shadows);
+            body.decals.Set(decals);
+            ShadowArrays s;
+            DecalArrays d;
+            BuildShadows(shadows, *this, s);
+            BuildDecals(decals, *this, d.vertices, [&](const DecalDraw& draw) { d.draws.push_back(draw); });
+            std::lock_guard<std::mutex> lock(mutex);
+            sums[serial] = Sum(s, d);
+        }
+        link.Publish();
+        Free();
+    }
+    void Free() {
+        link.FreeReturned([this](GroundResource* r) {
+            ++freed;
+            if (r->kind == GroundResource::Kind::Overlay) delete static_cast<OverlayResource*>(r);
+            else delete static_cast<TileResource*>(r);
+        });
+    }
+};
+}  // namespace
+
+int main() {
+    GroundDrawing drawing(200 * 1024);
+    City city(drawing.link);
+    city.Load(20);
+    std::atomic<bool> done{false};
+    std::thread writer([&] {
+        for (int i = 0; i < 2500; ++i) {
+            if (i == 800) city.Load(70);    // another city, larger ...
+            if (i == 1600) city.Load(33);   // ... and smaller again
+            for (int n = 0; n < 6; ++n) city.Step();
+            city.Publish();
+            if (i % 4 == 0) std::this_thread::sleep_for(std::chrono::microseconds(100));
+        }
+        done = true;
+    });
+    unsigned drawn = 0, bad = 0, empty = 0;
+    std::uint64_t seen = 0;
+    for (bool last = false; !last;) {
+        last = done;
+        drawing.Prepare();
+        const std::uint64_t serial = drawing.link.Current().body.serial;
+        if (serial == seen) continue;
+        CHECK(serial > seen);
+        seen = serial;
+        if (!drawing.Ready(serial)) { ++empty; continue; }
+        std::uint64_t expected;
+        {
+            std::lock_guard<std::mutex> lock(city.mutex);
+            expected = city.sums.at(serial);
+        }
+        bad += Sum(drawing.shadows, drawing.decals) != expected;
+        ++drawn;
+        if (drawn % 300 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(150));   // it falls behind
+    }
+    writer.join();
+    CHECK(bad == 0 && drawn > 100);
+    CHECK(!drawing.shadows.batches.empty() && !drawing.decals.draws.empty());
+
+    // The reader stands still: the writer runs over the limit, and one baseline brings the arrays back.
+    city.Publish();   // (what it still owes from before)
+    drawing.Prepare();
+    const std::uint64_t resets = drawing.link.Resets();
+    for (int i = 0; i < 2000; ++i) { city.Step(); city.Publish(); }
+    CHECK(drawing.link.Lost());
+    drawing.Prepare();
+    CHECK(!drawing.Ready(city.serial));
+    city.Publish();
+    drawing.Prepare();
+    CHECK(drawing.link.Resets() == resets + 1 && drawing.Ready(city.serial) && Sum(drawing.shadows, drawing.decals) == city.sums.at(city.serial));
+
+    // Nothing changed: nothing is built again.
+    const unsigned builds = drawing.shadowBuilds + drawing.decalBuilds;
+    city.Publish();
+    drawing.Prepare();
+    CHECK(drawing.shadowBuilds + drawing.decalBuilds == builds && drawing.Ready(city.serial));
+
+    drawing.Drop();
+    city.Free();
+    CHECK(city.made == city.freed);
+    std::printf("ground drawing: %u pictures the same, %u without a packet, %llu resets, %llu packets skipped\n%s\n", drawn, empty,
+                static_cast<unsigned long long>(drawing.link.Resets()), static_cast<unsigned long long>(drawing.link.Skipped()),
+                failures ? "FAILED" : "all ground drawing tests passed");
+    return failures ? 1 : 0;
+}

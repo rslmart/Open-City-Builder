@@ -405,7 +405,7 @@ void cSTESurfaceWater::UpdateFloodWaters() {
                 if (!(kSedimentDepositSpeed < speed) && !std::isnan(speed)) {
                     const float deposit = info_[index].sediment > kSedimentDepositSpeed ? kMaxSedimentToDeposit : info_[index].sediment;
                     vertices[index].altitude = vertices[index].altitude + deposit;
-                    terrain_->AltitudesChanged();
+                    terrain_->AltitudeChanged(static_cast<std::uint32_t>(index));
                     info_[index].sediment = info_[index].sediment - deposit;
                 }
             }

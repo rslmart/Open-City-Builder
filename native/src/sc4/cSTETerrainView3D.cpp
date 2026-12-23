@@ -806,6 +806,15 @@ void cSTETerrainView3D::ComputeViewFrustumOptimizationInfo(const ITerrainDrawCon
     ComputeHeightBasedCullingInfoForViewFrustum(dc);
 }
 
+bool cSTETerrainView3D::NextViewCull(const ITerrainDrawContext& dc, TerrainFrustumCull& out) const {
+    if (!viewDirty_) return false;
+    ComputeRects(dc.ViewFrustum(), out);
+    std::vector<float> minVis(S().vertexCountZ + 1, kFloatMax);
+    ComputeMinHt(dc.ViewFrustum(), out, minVis.data());
+    ComputeHeightCull(out, minVis.data());
+    return true;
+}
+
 void cSTETerrainView3D::GetCullingInfo(int* rowBegin, int* rowEnd, const std::int32_t** colStart, const std::int32_t** colEnd) const {   // 0x10074e162
     *rowBegin = S().draw.rowBegin;
     *rowEnd = S().draw.rowEnd;

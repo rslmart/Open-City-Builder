@@ -52,6 +52,7 @@
 #include <map>
 #include <unordered_set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "gz/cIGZPersistDBSegment.h"
@@ -983,10 +984,18 @@ public:
     void GetVertexNormal(std::uint32_t x, std::uint32_t z, TerrainVector3& out) const;
 
     // ---- water / sea ------------------------------------------------------------------------
-    float GetSeaLevel() const { return tuning_.seaLevel; }
+    float GetSeaLevel() const { platform::AssertNotPreparing("cSTETerrain::GetSeaLevel"); return tuning_.seaLevel; }
     // Port: moves with every write of a vertex's altitude, single or in bulk; whoever writes one calls AltitudesChanged.
-    std::uint64_t AltitudeRevision() const { return altitudeRevision_; }
-    void AltitudesChanged() { altitudeRevision_ = NextRevision(); }
+    std::uint64_t AltitudeRevision() const { platform::AssertNotPreparing("cSTETerrain::AltitudeRevision"); return altitudeRevision_; }
+    void AltitudesChanged() { changedAltitudes_ = {}; altitudeRevision_ = NextRevision(); }
+    void AltitudeChanged(std::uint32_t index) {   // one vertex's
+        if (index < changedAltitudes_.first) changedAltitudes_.first = index;
+        if (index > changedAltitudes_.last) changedAltitudes_.last = index;
+        altitudeRevision_ = NextRevision();
+    }
+    // The vertex indices between which every altitude written since the last call lies (first > last: none).
+    struct AltitudeRange { std::uint32_t first = 0, last = 0xffffffffu; };
+    AltitudeRange TakeChangedAltitudes() { return std::exchange(changedAltitudes_, AltitudeRange{0xffffffffu, 0}); }
     bool SetSeaLevel(float level);                                    // range checked, resets the water
     void ChangeSeaLevel(bool raise) { SetSeaLevel(tuning_.seaLevel + (raise ? tuning_.seaRaiseLowerAmount : -tuning_.seaRaiseLowerAmount)); }
     float GetWaterDepthAtVertex(std::int32_t index) const;
@@ -1081,6 +1090,7 @@ private:
     TerrainRect emptyRect_ = kEmptyTerrainRect;   // +0xcc (kEmptyRect)
     std::vector<Vertex> vertices_;                // +0x88
     std::uint64_t altitudeRevision_ = NextRevision();   // PORT-ONLY
+    AltitudeRange changedAltitudes_;                    // PORT-ONLY
     std::vector<float> waterDepth_;               // cSTESurfaceWater vertex +0x0 (elided class)
     std::vector<float> sediment_;                 // cSTESurfaceWater vertex +0x1c
     std::vector<float> tempWaterLevels_;          // +0x100 (SaveWaterLevelsInTempArray)

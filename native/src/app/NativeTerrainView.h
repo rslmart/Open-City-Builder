@@ -4,6 +4,8 @@
 
 #include <cstdint>
 
+#include "render/scene/GroundArrays.h"
+
 class SC4DrawContext;
 namespace gd { class cIGZGDriver; }
 namespace sc4 { class cSC43DRender; class cSTETerrain; class cSTETerrainView3D; class ITerrainViewHost; }
@@ -32,5 +34,7 @@ bool TerrainCullingInfo(int& rowBegin, int& rowEnd, const std::int32_t*& colStar
 void DrawTerrainViewTexturedQuad(SC4DrawContext& dc, std::uint32_t x, std::uint32_t z, const float* uvs, float alpha, bool force);
 // The same for the whole viewport (the view frustum): for passes drawn every frame outside the terrain draw.
 bool TerrainViewCullingInfo(int& rowBegin, int& rowEnd, const std::int32_t*& colStart, const std::int32_t*& colEnd);
+// The same tables as the next picture will have them: a camera move is worked into them only when the terrain is drawn.
+scene::ViewRows NextTerrainViewRows(sc4::cSC43DRender& render);
 
 }  // namespace native
