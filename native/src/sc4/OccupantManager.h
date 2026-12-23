@@ -196,7 +196,13 @@ public:
     std::uint32_t GetGZCLSID() const override { return kGZCLSID_cSC4OccupantManager; }
     bool DoMessage(cIGZMessage2* message) override;
 
-    using Cell = std::list<std::uintptr_t>;     // tagged occupant pointers (bit 0 = single cell)
+    using Nodes = std::list<std::uintptr_t>;    // tagged occupant pointers (bit 0 = single cell)
+    // A cell's occupants and, for "which building is here?", its buildings: the same nodes in the same order. They are listed at
+    // the first such question and then follow every change of the cell. Not saved.
+    struct Cell : Nodes {
+        Nodes buildings;
+        bool buildingsListed = false;
+    };
 
     // The set the original uses to remove duplicates while it walks cells: keys are kept in a plain vector until
     // RehashVectorToHashTable turns them into a chained hash table (17 buckets), which RehashHashTable then grows
@@ -227,6 +233,8 @@ private:
 
     Cell* CellAtClamped(int x, int z, bool create);
     Cell* CellAt(int x, int z) const;           // null outside the grid
+    static void AddToCell(Cell& cell, std::uintptr_t tagged);
+    const Nodes& NodesFor(Cell& cell, const cISC4OccupantFilter* f) const;   // what a query with this filter has to look at
     void EraseFromCell(int x, int z, cISC4Occupant* occupant);
     void ComputeCells(cISC4Occupant* occupant, std::uint8_t cells[4]) const;
     bool PassesFilter(cISC4OccupantFilter* f, cISC4Occupant* o) const { return !f || f->IsOccupantIncluded(o); }
