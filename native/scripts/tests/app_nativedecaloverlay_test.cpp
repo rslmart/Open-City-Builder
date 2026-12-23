@@ -258,6 +258,12 @@ struct Label final : sc4::IOverlayStringTexture {
     int GlTextureId() const override { ++asked; return id ? id : id = ++made; }
 };
 
+// As PrepareScene does it: marked as preparing a picture, so any read of the city aborts.
+void PrepareGround(sc4::cGroundScene& ground) {
+    platform::CityFreePart part(false);
+    ground.drawing.Prepare();
+}
+
 // The ground's scene (built-in mod "simthread"): whatever changes, the picture is the serial path's to the byte. A change before the
 // packet is in the prepared arrays; one after it makes that picture a live one, and the next is prepared again.
 void TestPrepared() {
@@ -299,7 +305,7 @@ void TestPrepared() {
             scene::ViewRows r;
             r.known = native::TerrainViewCullingInfo(r.rowBegin, r.rowEnd, r.colStart, r.colEnd);
             ground.Extract({}, native::NextDecalView(r), nullptr);
-            ground.drawing.Prepare();
+            PrepareGround(ground);
         };
         std::vector<std::byte> before;
         const auto draw = [&](bool prepared) {
@@ -390,7 +396,7 @@ void TestStreamSize() {
     cGroundScene ground(terrain, {&manager, nullptr, nullptr, nullptr, nullptr});
     ground.Extract({}, {}, nullptr);
     const std::size_t first = ground.drawing.link.WaitingBytes();
-    ground.drawing.Prepare();
+    PrepareGround(ground);
     ground.Extract({}, {}, nullptr);
     CHECK(ground.drawing.link.WaitingBytes() == 0 && ground.drawing.link.Resets() == 1);
     terrain.SetAltitude(terrain.GetVertIndex(300, 300), 77.0f);

@@ -396,8 +396,8 @@ public:
     float NightFade() const { return nightFade_; }                         // +0xf8
     // Port: moves whenever GetShadowStrengthFromLocation may answer differently: the heights and crests and the way they are
     // indexed, the exemplar's values. The night fade is not in it (NightShadowFade).
-    std::uint64_t ShadowRevision() const { return shadowRevision_; }
-    float NightShadowFade() const { return nightShadowFade_; }             // +0xfc
+    std::uint64_t ShadowRevision() const { platform::AssertNotPreparing("cSC4LightingManager::ShadowRevision"); return shadowRevision_; }
+    float NightShadowFade() const { platform::AssertNotPreparing("cSC4LightingManager::NightShadowFade"); return nightShadowFade_; }             // +0xfc
     // Port: the two halves of GetShadowStrengthFromLocation: how far the hills' shadow stands above the ground of a cell
     // (infinite outside the grid), and what the strength is worked out with (scene::HillShade::Strength).
     float CrestAbove(std::int32_t cellX, std::int32_t cellZ) const;

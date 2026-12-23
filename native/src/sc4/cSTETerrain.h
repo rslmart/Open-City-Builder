@@ -984,9 +984,9 @@ public:
     void GetVertexNormal(std::uint32_t x, std::uint32_t z, TerrainVector3& out) const;
 
     // ---- water / sea ------------------------------------------------------------------------
-    float GetSeaLevel() const { return tuning_.seaLevel; }
+    float GetSeaLevel() const { platform::AssertNotPreparing("cSTETerrain::GetSeaLevel"); return tuning_.seaLevel; }
     // Port: moves with every write of a vertex's altitude, single or in bulk; whoever writes one calls AltitudesChanged.
-    std::uint64_t AltitudeRevision() const { return altitudeRevision_; }
+    std::uint64_t AltitudeRevision() const { platform::AssertNotPreparing("cSTETerrain::AltitudeRevision"); return altitudeRevision_; }
     void AltitudesChanged() { changedAltitudes_ = {}; altitudeRevision_ = NextRevision(); }
     void AltitudeChanged(std::uint32_t index) {   // one vertex's
         if (index < changedAltitudes_.first) changedAltitudes_.first = index;

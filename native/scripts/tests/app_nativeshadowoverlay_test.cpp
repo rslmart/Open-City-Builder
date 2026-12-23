@@ -136,6 +136,12 @@ struct RemoveTick final : platform::CityWorkerHooks {
 
 }  // namespace
 
+// As PrepareScene does it: marked as preparing a picture, so any read of the city aborts.
+void PrepareGround(sc4::cGroundScene& ground) {
+    platform::CityFreePart part(false);
+    ground.drawing.Prepare();
+}
+
 int main() {
     platform::MarkMainThread();
     setenv("SC4_SHADOWCHECK", "1", 1);
@@ -297,14 +303,14 @@ int main() {
             const std::vector<std::byte> old = before;
             fn(0);
             extract();
-            ground.drawing.Prepare();
+            PrepareGround(ground);
             bool good = draw(true) && before != old;
             extract();
-            ground.drawing.Prepare();
+            PrepareGround(ground);
             fn(1);
             good = draw(false) && std::strcmp(ground.shadowCount.cause, cause) == 0 && good;
             extract();
-            ground.drawing.Prepare();
+            PrepareGround(ground);
             return draw(true) && good;
         };
         const auto add = [&] { return native::TheShadowOverlay()->AddShadow(reinterpret_cast<std::uint64_t>(&binding), 4, points, uvs, box, transform); };
@@ -326,21 +332,21 @@ int main() {
         ++frame;   // a texture's number is only asked for when it is drawn: one live picture, then the overlay is sent again
         CHECK(draw(false) && std::strcmp(ground.shadowCount.cause, "texture") == 0);
         extract();
-        ground.drawing.Prepare();
+        PrepareGround(ground);
         CHECK(draw(true));
         for (std::int32_t& end : g_colEnd) end = 6;
         CHECK(change("view", [&](int n) { g_culled = true; g_colEnd[5] = n ? 16 : 5; }));
         g_culled = false;
         // nothing changed: nothing is built, and a tick's rewrite of equal values is no change
         extract();
-        ground.drawing.Prepare();
+        PrepareGround(ground);
         CHECK(draw(true));
         const unsigned builds = ground.drawing.shadowBuilds;
         native::SetShadowOverlayEnabled(ids[0], false);
         native::SetShadowOverlayEnabled(ids[0], true);
         CHECK(draw(true));
         extract();
-        ground.drawing.Prepare();
+        PrepareGround(ground);
         CHECK(draw(true) && ground.drawing.shadowBuilds == builds);
         // a thumbnail's picture between two others is a live one
         host.properties.SetBoolValue(native::kRenderSnapshot, true);

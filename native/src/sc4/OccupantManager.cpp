@@ -661,6 +661,7 @@ bool cSC4OccupantManager::GetFirstOccupantByStandardCityCells(cISC4Occupant*& ou
 
 // ---- list queries ------------------------------------------------------------------------------------------------
 bool cSC4OccupantManager::GetOccupantsByBBox(OccupantList& out, const float* min, const float* max, std::uint32_t type, std::uint32_t maxCount) {
+    platform::AssertNotPreparing("cSC4OccupantManager::GetOccupantsByBBox");
     if (!initialized_) return false;
     cISC4OccupantFilter* f = nullptr;
     if (type != 0) f = TypeFilter(type);
@@ -707,6 +708,7 @@ bool cSC4OccupantManager::CollectByBBox(OccupantList& out, const float* min, con
 }
 
 bool cSC4OccupantManager::GetOccupantsByBBox(OccupantList& out, const float* min, const float* max, cISC4OccupantFilter* f, std::uint32_t maxCount) {
+    platform::AssertNotPreparing("cSC4OccupantManager::GetOccupantsByBBox");
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (!initialized_ || maxCount == 0) return false;
     return CollectByBBox(out, min, max, f, maxCount);

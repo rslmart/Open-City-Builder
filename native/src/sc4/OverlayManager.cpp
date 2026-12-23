@@ -717,6 +717,7 @@ void cSTEOverlayManager::SDSRemove(std::uint32_t slot, const cRZRect& rect) {   
 }
 
 void cSTEOverlayManager::SDSFindOverlaysToDraw(std::vector<std::uint32_t>& out) {   // 0x10072a90e
+    platform::AssertNotPreparing("cSTEOverlayManager::SDSFindOverlaysToDraw");
     IOverlayHost* host = host_ ? host_ : g_host;
     out.clear();
     if (!host) return;
