@@ -437,7 +437,10 @@ bool cSC4App::LoadCity(const cRZString& path, cRZAutoRefCount<cISC4RegionalCity>
                         SendMessage(*finished);
                     }
                     PostCityMessage(city_, 0x26d31ec0, 0, 0, false);
-                    city_->Init();
+                    {
+                        platform::PerfScope lapInit("city: load: city init");
+                        city_->Init();
+                    }
                     PostCityMessage(city_, 0x2b96b3ea, 0, 0, true);
                     PostCityMessage(city_, 0x26d31ec1, 0, 0, true);
                     PostCityMessage(city_, 0xab96b05f, 0, 0, true);
@@ -454,10 +457,16 @@ bool cSC4App::LoadCity(const cRZString& path, cRZAutoRefCount<cISC4RegionalCity>
     if (!result) UnregisterCityDBSegment();
     segment->Release();
     AddRef();
-    RunMessageServerPump(100, 500, 5000);
-    RunMessageServer2Pump(100, 500, 5000);
+    {
+        platform::PerfScope lapPumps("city: load: posted messages");
+        RunMessageServerPump(100, 500, 5000);
+        RunMessageServer2Pump(100, 500, 5000);
+    }
     Release();
-    if (SL::spRM) SL::spRM->ForceGarbageCollection();
+    {
+        platform::PerfScope lapCollect("city: load: resource garbage collection");
+        if (SL::spRM) SL::spRM->ForceGarbageCollection();
+    }
     return result;
 }
 

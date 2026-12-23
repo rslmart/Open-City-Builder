@@ -6,6 +6,7 @@
 #include "platform/LiveCount.h"
 
 #include "platform/DetTrace.h"
+#include "platform/PerfLog.h"
 #include "platform/SimProfile.h"
 
 #include <algorithm>
@@ -533,7 +534,10 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
             for (auto& [classId, info] : classes_) {
                 cISC4DBSegmentIStream* stream = nullptr;
                 const cGZPersistResourceKey key{classId, kClassObjectGroup, 0};
+                const double classStart = platform::PerfLogOn() ? platform::PerfNowMs() : 0.0;
                 if (segment_->OpenIStream(key, &stream)) {
+                    const double classOpened = platform::PerfLogOn() ? platform::PerfNowMs() : 0.0;   // (the record is read and decompressed)
+                    const std::uint32_t classBytes = platform::PerfLogOn() && stream->GetRecord() ? stream->GetRecord()->GetSize() : 0;
                     stream->SetUserData(versionRef.get());
                     cIGZPersistDBSerialRecord* record = stream->GetRecord();
                     if (info.expected < kMaxObjectsPerClass) {
@@ -608,6 +612,9 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
                     if (!classClosed && std::getenv("SC4_DEBUG")) std::fprintf(stderr, "LoadClassObjects: class %08x stream close failed\n", classId);
                     if (!classClosed) result = false;
                     stream->Release();
+                    if (platform::PerfLogOn() && platform::PerfNowMs() - classStart >= 5.0)
+                        platform::PerfNote("city: load: class %08x: %u objects, %u bytes, %.1f ms (open %.1f ms)", classId, info.expected, classBytes,
+                                           platform::PerfNowMs() - classStart, classOpened - classStart);
                 }
                 segment_->SetPercentageCompletion(static_cast<float>(index) * 100.0f / classTotal);
                 ++index;

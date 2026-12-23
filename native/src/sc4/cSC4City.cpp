@@ -1,6 +1,7 @@
 #include "sc4/CellKey.h"
 #include "sc4/CommonIIDs.h"
 #include "platform/LiveCount.h"
+#include "platform/PerfLog.h"
 #include "sc4/cSC4City.h"
 
 #include <cstdio>
@@ -353,11 +354,22 @@ bool cSC4City::Init() {
     if (initialized_) return true;
     host_->ListenToCheats(this);
     host_->RegisterCityCommands(this);
-    CreateCityComponents();
-    host_->OnCityInitialized();
+    {
+        platform::PerfScope lap("city: init: create components", 5.0);
+        CreateCityComponents();
+    }
+    {
+        platform::PerfScope lap("city: init: host", 5.0);
+        host_->OnCityInitialized();
+    }
     bool birthDateSet = false;
     for (CityComponent id : kInitOrder) {
-        if (cIGZUnknown* component = GetComponent(id)) host_->InitComponent(id, component);   // slot 0x18 of the component
+        if (cIGZUnknown* component = GetComponent(id)) {
+            const double start = platform::PerfLogOn() ? platform::PerfNowMs() : 0.0;
+            host_->InitComponent(id, component);   // slot 0x18 of the component
+            if (platform::PerfLogOn() && platform::PerfNowMs() - start >= 5.0)
+                platform::PerfNote("city: init: %s took %.1f ms", GetCityComponentInfo(id).name, platform::PerfNowMs() - start);
+        }
         if (!birthDateSet && id == CityComponent::HistoryWarehouse) {
             birthDate_ = host_->GetSimulatorDate();      // read once the simulator and history are up
             birthDateSet = true;
