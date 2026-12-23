@@ -315,6 +315,7 @@ struct UIHost final : ITutorialUIHost {
 }  // namespace
 
 bool NativeTutorialFilterUiCommand(cGZMessage& message) {
+    if (message.type != kGZMsgCommand) return true;   // the filter lets all else through; a paint may come without the city (mod "simthread")
     sc4::SetTutorialFilterSystem(System());   // cSC4City vslot 0x290, looked up per call (the city changes)
     return sc4::FilterUICommandMessage(message);
 }

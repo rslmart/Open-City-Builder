@@ -1,4 +1,5 @@
 #include "app/NativeCity.h"
+#include "gz/cGZMessageServer2.h"
 #include "platform/RandomSeed.h"
 #include "sc4/Simulator.h"
 #include "app/NativeZoneDeveloperHost.h"
@@ -340,6 +341,12 @@ public:
     float MaxSpeedUnits() override { return static_cast<float>(AutomataTuning().f21888); }
     float FadeDurationSeconds() override { return AutomataTuning().f219b4; }   // tuning 0x4998c916 (1.0 in the shipped data)
     void PostMessage(cIGZMessage2* message) override { if (SL::spMS2 && message) SL::spMS2->MessagePost(message, false); }
+    bool HoldCallback(cIGZMessageTarget2* target, cIGZMessage2* message) override {
+        return SL::spMS2 && static_cast<cGZMessageServer2*>(SL::spMS2)->Hold(target, message);
+    }
+    void CancelCallbacks(cIGZMessageTarget2* target, const cSC4Automaton* automaton) override {
+        if (SL::spMS2) static_cast<cGZMessageServer2*>(SL::spMS2)->CancelHeld(target, automaton);
+    }
     // cSC4Automaton::AddToCollisionSystem (i386 0x000c0970): the effect by name, placed, given the velocity and the model
     // instance, started.
     sc4::IAutomataStateAttachment* StartCollideEffect(const char* name, const cS3DTransform& source, const cS3DVector3& velocity,

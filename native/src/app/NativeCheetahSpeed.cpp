@@ -11,13 +11,14 @@
 #include "rz/cRZString.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4/View3DWin.h"
+#include "platform/MainSide.h"
 
 namespace native {
 namespace {
 
 constexpr std::uint32_t kMsgCityInitDone = 0x26d31ec1, kMsgDay = 0x66956814;
 
-class CheetahTarget final : public cIGZMessageTarget2, public ChangesWindows {
+class CheetahTarget final : public cIGZMessageTarget2, public platform::MainSide {
 public:
     bool QueryInterface(std::uint32_t iid, void** out) override {
         if (iid != 1 && iid != kGZIID_cIGZMessageTarget2) { *out = nullptr; return false; }

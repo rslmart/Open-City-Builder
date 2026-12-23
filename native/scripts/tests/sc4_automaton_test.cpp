@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "platform/CityLock.h"
 #include "gz/CommandParameterSet.h"
 #include "rz/PortMemoryStreams.h"
 #include "rz/cRZVariant.h"
@@ -137,6 +138,14 @@ struct FakeAttachment final : IAutomataStateAttachment {
     int refs = 1, detached = 0;
 };
 struct FakeHost final : IAutomatonHost {
+    cIGZMessageTarget2* waits = nullptr;   // the main thread's listener: its callbacks are kept here
+    cRZAutoRefCount<cIGZMessage2> kept;
+    bool HoldCallback(cIGZMessageTarget2* target, cIGZMessage2* message) override {
+        if (target != waits) return false;
+        kept = message;
+        return true;
+    }
+    void CancelCallbacks(cIGZMessageTarget2* target, const cSC4Automaton*) override { if (target == waits) kept = nullptr; }
     FakeModel* nextModel = nullptr;
     FakeAttachment collide;
     bool makeCollide = false;
@@ -900,6 +909,16 @@ int main() {
         CHECK(automaton->Callbacks().empty());
         automaton->SendCallbackMessage(kAutomataEventTick, 0);
         CHECK(callback.events.size() == before);
+        // the simulation thread: a callback that waits for the main thread keeps its automaton, and goes with the listener's removal
+        platform::CityLockData().mode = platform::SimThreadMode::Normal;
+        host.waits = &callback;
+        automaton->AddCallback(&callback);
+        automaton->AddRef();
+        automaton->SendCallbackMessage(kAutomataEventTick, 0);
+        CHECK(callback.events.size() == before && host.kept && automaton->Release() == 2);
+        automaton->RemoveCallback(&callback);
+        CHECK(!host.kept);
+        platform::CityLockData().mode = platform::SimThreadMode::Off;
         callback.Release();
         CHECK(automaton->Release() == 0);
     }

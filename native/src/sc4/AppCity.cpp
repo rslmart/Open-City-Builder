@@ -636,6 +636,8 @@ bool cSC4App::SaveCityTo(const cRZString& path, bool alternate, const cRZString*
         ~Lap() { platform::PerfNote("city: SaveCity took %.1f ms", platform::PerfNowMs() - start); }
     } lap;
     platform::PerfNote("city: SaveCity begins");
+    // Port (simulation thread): what the tools of this turn posted has not reached the city yet, as it has when a frame pumps
+    if (platform::CityLockData().stepsHere) RunMessageServer2Pump(0, 64, 4);
     sc4::cSC4AutoGamePause pause(false, true, true, true);
     sc4::cSC4AutoFlushInputMessageQueue flush(1000);
     sc4::cSC4AutoDisableAppSwitching switchBlock;

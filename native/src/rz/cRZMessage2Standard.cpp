@@ -31,7 +31,7 @@ bool cRZMessage2Standard::QueryInterface(std::uint32_t iid, void** out) {
 
 // cRZMessage2Standard::Release() @ 0x1000414a0: destroys when the count is 1 or less.
 std::uint32_t cRZMessage2Standard::Release() {
-    if (refCount_ > 1) return --refCount_;
+    if (const std::uint32_t before = __atomic_fetch_sub(&refCount_, 1u, __ATOMIC_ACQ_REL); before > 1) return before - 1;
     delete this;
     return 0;
 }

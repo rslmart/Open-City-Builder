@@ -17,7 +17,8 @@ public:
     virtual ~cRZMessage2Standard();         // @ 0x1000413a2 releases extra, unknown, string
 
     bool QueryInterface(std::uint32_t iid, void** out) override;   // ids 1, 0xa52294b4, 0x65297976 @ 0x100041468
-    std::uint32_t AddRef() override { return ++refCount_; }
+    // Port: the poster and the thread that delivers let go of a message on their own, so the count is changed atomically.
+    std::uint32_t AddRef() override { return __atomic_add_fetch(&refCount_, 1u, __ATOMIC_ACQ_REL); }
     std::uint32_t Release() override;
 
     bool Create(std::uint32_t iid, void** out) const override;     // @ 0x1000417d4: new message of the same type

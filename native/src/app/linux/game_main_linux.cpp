@@ -1233,11 +1233,15 @@ void PlanFrameStart() {
 
 // Turns (platform/CityLock.h): the frames of a city view come at the display's rate, and the interval above is the turns' instead:
 // one in it, and one in each frame while a click, a key or the wheel waits, the view scrolls or the simulation is held for it. A mouse
-// that only moves does not count: it would take a turn from every frame.
+// that only moves does not count: it would take a turn from every frame. A turn is long where much moves (the animation of a large city
+// takes 30 ms): while the simulation is behind, the interval's turns also leave it as much time as the last one and its step took
+// (platform::CityPace), unless a drag waits (a mouse that moves with a button down).
 double gPacedMs = 0, gRefreshMs = 1000.0 / 60.0;   // when the last frame was presented; the display's period
 bool TurnDue(double at) {
     const sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
-    return gFrameStartMs + FrameCapMs() <= at + 1.0 || platform::CityLockData().asked != 0 ||
+    const bool share = !native::HeldInput().Any([](const SDL_Event& e) { return e.type == SDL_EVENT_MOUSE_MOTION && e.motion.state != 0; });
+    const double due = std::max(gFrameStartMs + FrameCapMs(), share ? NowMs() + platform::CityShareLeftMs() : 0.0);
+    return due <= at + 1.0 || platform::CityLockData().asked != 0 ||
            native::HeldInput().Any([](const SDL_Event& e) { return e.type != SDL_EVENT_MOUSE_MOTION; }) || (view && (view->IsScrolling() || view->IsSimHiddenPaused()));
 }
 // The wait for the display is most of a frame. The turn that the next frame wants is asked for shortly before it starts: the tick that
@@ -1326,7 +1330,7 @@ void FrameTurn() {
         if (cGZFramework* framework = cGZFramework::FrameWork()) framework->TickServices(kIds, 1);
     }
     native::PumpToolTicks(16);
-    native::TickLighting();
+    if (!platform::CityLockData().stepsHere) native::TickLighting();   // else in the city's step
     native::TickAutomata();
     gLaps.Lap("tools+light+automata");
     {   // the framework tick of the simulator host's services (cSC4Simulator::OnTick: the date and every simulator agent)
@@ -1342,20 +1346,26 @@ void FrameTurn() {
     gLaps.Lap("sim");
     // In a city the animation tick manager is ticked here (the region screen ticks it from its GZPaint; the city view's per-frame call is
     // not recovered). Init is idempotent: the view's DoPreCityInit did it.
-    if (gAppWindow && gAppWindow->View3D() && native::StartAnimationTicks()) native::TickAnimation();
+    // With the simulation thread the city's objects and the messages below are its work, after this turn (platform/CityLock.h); the
+    // windows' and tools' objects stay here.
+    const bool animates = gAppWindow && gAppWindow->View3D() && native::StartAnimationTicks(), handed = platform::CityHandStep(animates);
+    if (handed) native::TickAnimationOnly(&native::IsMainSide);
+    else if (animates) native::TickAnimation();
     gLaps.Lap("anim");
     native::EndFrameJobs();
-    native::TickAudio();   // the framework's tick of the radio and the soundscape and ambience managers
-    native::TickScriptServer();   // the framework's tick of the script server (its scripts run here)
+    native::TickAudio(!handed);   // the framework's tick of the radio and the soundscape and ambience managers
+    // The framework's tick of the script server. Its scripts run here, with the simulation thread too: all they can do is to run commands,
+    // which are the turn's, and each hands its result back to the script.
+    native::TickScriptServer();
     PumpTimers();
     gLaps.Lap("jobs+audio");
     cSC4App* app = native::BootApplication();
     if (app) {
         app->RunMessageServerPump(0, 64, 4);
         gLaps.Lap("ms");
-        app->RunMessageServer2Pump(0, 64, 4);
+        if (!handed) app->RunMessageServer2Pump(0, 64, 4);
         gLaps.Lap("ms2");
-        if (gMessages2) gMessages2->OnTick(16);   // posted and general messages (the splash timer, screen swaps)
+        if (gMessages2 && !handed) gMessages2->OnTick(16);   // posted and general messages (the splash timer, screen swaps)
         gLaps.Lap("posted");
         app->OnTick(16);
         // GOG's framework loop (cGZFramework::Run 0x008795bd) calls the framework's OnIdle (0x0087a812) on every pass, and that
@@ -4638,6 +4648,7 @@ int main(int argc, char** argv) {
     gMgr->modalDialogs = shot.empty();
     gMgr->modalPump = [interactive] {
         const native::InputQueue<SDL_Event>::Handling live(native::HeldInput());   // the dialog's frames are not part of the event that opened it
+        if (gMessages2) gMessages2->SendHeld();
         native::g_cityInbox.Run();
         static int frame = 0, dialog = 0;
         // SC4_MODALCLOSE: a scripted run dispatches events under a dialog too, so its close click reaches the dialog

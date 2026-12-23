@@ -49,12 +49,17 @@ public:
     bool MessageSend(cIGZMessage2* message) override { return MessageSendTo(message, nullptr); }
     // Port: as MessageSend, to the listeners the test picks (null: all).
     bool MessageSendTo(cIGZMessage2* message, const std::function<bool(cIGZMessageTarget2*)>& picks);
-    // Port (built-in mod "simthread"): the listeners that are windows, by this test, hear what another thread sends (the simulation's
-    // tick) when the main thread calls SendHeld in its turn: they paint without the city lock. Not even a reference is taken there.
-    // The others hear it at once, as before. Null (the mod off, lockstep): everybody at once.
+    // Port (built-in mod "simthread"): the main thread's listeners (windows, tools and the like, by this test) hear what another thread
+    // delivers (the simulation's) when the main thread calls SendHeld in its turn: they paint without the city lock. The others hear it at
+    // once, as before, and what the main thread delivers reaches everybody at once. Null (the mod off, lockstep): everybody at once.
     void HoldForWindows(bool (*isWindow)(cIGZMessageTarget2*));
     void SendHeld();
+    std::size_t HeldCount() const { std::lock_guard<std::recursive_mutex> guard(notificationLock_); return held_.size(); }
     void DropHeld();   // the city view goes: what it would have heard goes with it
+    // A call past the server: on another thread it waits for SendHeld like the rest (true), if the target is the main thread's or if
+    // `always`. False: the caller makes it. CancelHeld: the target no longer listens to the message's subject (void 1).
+    bool Hold(cIGZMessageTarget2* target, cIGZMessage2* message, bool always = false);
+    void CancelHeld(cIGZMessageTarget2* target, const void* subject);
     bool MessagePost(cIGZMessage2* message, bool toFront) override;
     bool AddNotification(cIGZMessageTarget2* target, std::uint32_t messageType) override;
     bool RemoveNotification(cIGZMessageTarget2* target, std::uint32_t messageType) override;
@@ -73,7 +78,7 @@ public:
     // SC4_PERFLOG bookkeeping (cGZMessageServer2.cpp)
     struct PerfTotals { std::uint32_t count = 0; double ms = 0.0; };
     static std::map<std::pair<std::uint32_t, const char*>, PerfTotals>& PerfByType() {
-        static std::map<std::pair<std::uint32_t, const char*>, PerfTotals> totals;
+        static thread_local std::map<std::pair<std::uint32_t, const char*>, PerfTotals> totals;   // the pump's own thread
         return totals;
     }
     void NotePerfTotals(double tickMs);
@@ -88,19 +93,17 @@ private:
         cRZAutoRefCount<cIGZMessageTarget2> target;
         cRZAutoRefCount<cIGZMessage2> message;
     };
-    struct Listener {
-        cRZAutoRefCount<cIGZMessageTarget2> target;
-        bool window;
-    };
-    using TargetList = std::list<Listener>;
+    using TargetList = std::list<cRZAutoRefCount<cIGZMessageTarget2>>;
     enum class To { All, OthersThanWindows, Windows };
 
+    bool Waits(cIGZMessageTarget2* target) const;   // what this thread has for it is the main thread's to deliver
     bool Deliver(cIGZMessage2* message, const std::function<bool(cIGZMessageTarget2*)>& picks, To to);
 
     void AddNow(cIGZMessageTarget2* target, std::uint32_t messageType);
     void RemoveNow(cIGZMessageTarget2* target, std::uint32_t messageType);
 
-    std::recursive_mutex notificationLock_, queueLock_, generalLock_;
+    mutable std::recursive_mutex notificationLock_;
+    std::recursive_mutex queueLock_, generalLock_;
     cGZMessageQueue2 queue_;
     std::uint64_t delivered_ = 0;
     bool alwaysClearQueue_ = true;
@@ -110,5 +113,5 @@ private:
     std::deque<GeneralMessageTargetInfo> general_;
     int generalCounter_ = 0;
     bool (*isWindow_)(cIGZMessageTarget2*) = nullptr;
-    std::deque<cRZAutoRefCount<cIGZMessage2>> held_;   // under notificationLock_
+    std::deque<GeneralMessageTargetInfo> held_;   // no target: the listeners of its type. Under notificationLock_
 };

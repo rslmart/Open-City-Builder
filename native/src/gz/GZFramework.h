@@ -101,6 +101,8 @@ public:
     // The native frame loop runs the application's own steps by hand, so it ticks groups of services instead of the
     // whole list; a service that took itself out of the tick or idle list is not called.
     void TickServices(const std::uint32_t* serviceIds, std::size_t count);
+    // The tick of one of them alone, from another place than the frame's groups: it leaves their count, which times the idle calls.
+    void TickService(std::uint32_t serviceId);
     bool IsTickEnabled() const override { return tickEnabled_; }     // @ 0x10002d662
     void ToggleTick(bool enabled) override { tickEnabled_ = enabled; }              // @ 0x10002d66e
     void Quit(int exitCode) override { quit_ = true; exitCode_ = exitCode; }        // @ 0x10002d62a

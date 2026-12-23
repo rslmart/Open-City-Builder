@@ -1,4 +1,5 @@
 // cSC4View3DWin — see View3DWin.h for the layout, the vtable groups, the seams and the quirks.
+#include "platform/CityLock.h"
 #include "platform/CrashLog.h"
 #include "sc4/ViewInputControlCitySituations.h"
 #include "sc4/View3DWin.h"
@@ -901,6 +902,7 @@ cSC4ViewInputControl* cSC4View3DWin::GetCurrentViewInputControl() {         // 0
 }
 
 bool cSC4View3DWin::SetCurrentViewInputControl(cSC4ViewInputControl* control, int operation) {   // 0x1007823ae
+    platform::AssertMainSide("the view's tools");
     platform::Breadcrumb("view: set tool %#x (operation %d)", control ? control->GetID() : 0u, operation);
     if (control) control->SetWindow(static_cast<cIGZWin*>(static_cast<cGZWin*>(this)));
     cSC4ViewInputControl* previous = GetCurrentViewInputControl();
@@ -945,6 +947,7 @@ void cSC4View3DWin::SendViewInputControlChangeMessage(cSC4ViewInputControl* prev
 }
 
 bool cSC4View3DWin::RemoveCurrentViewInputControl(bool keepCursor) {        // 0x100782660
+    platform::AssertMainSide("the view's tools");
     cSC4ViewInputControl* control = GetCurrentViewInputControl();
     if (!control) return false;
     platform::Breadcrumb("view: remove tool %#x", control->GetID());

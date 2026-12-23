@@ -139,6 +139,25 @@ int main() {
     native::TickAnimation();
     CHECK(prop.calls == 2 && prop.delta == 16000);
     CHECK(native::AnimationTickManager()->TickCount() == 1);
+    // Two passes at two rates: each object is in one of them, with the time since its own last tick. A whole tick starts both again.
+    static Target window;
+    const auto isWindow = [](cIGZMessageTarget2* target) { return target == &window; };
+    native::AnimationTickManager()->AddTickableObject(&window, 0xc0);
+    g_ticks += 16;
+    native::TickAnimation();
+    CHECK(window.calls == 1 && prop.calls == 3);
+    g_ticks += 10;
+    native::TickAnimation(isWindow);
+    CHECK(window.calls == 1 && prop.calls == 4 && prop.delta == 10000);
+    g_ticks += 10;
+    native::TickAnimationOnly(isWindow);
+    CHECK(window.calls == 2 && prop.calls == 4 && window.delta == 20000);
+    g_ticks += 10;
+    native::TickAnimation(isWindow);
+    CHECK(window.calls == 2 && prop.calls == 5 && prop.delta == 20000);
+    native::AnimationTickManager()->PauseAnimationSystem(true);
+    native::TickAnimationOnly(isWindow);
+    CHECK(window.calls == 2);
     native::StopAnimationTicks();
 
     if (failures == 0) std::printf("sc4_animationtickmanager: all ok\n");

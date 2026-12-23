@@ -1,5 +1,6 @@
 #include "sc4/AnimationTickManager.h"
 
+#include <algorithm>
 #include <cstring>
 
 #include "gz/cIGZFrameWork.h"
@@ -168,7 +169,36 @@ void cSC4AnimationTickManager::DoDelayedAdditionsAndRemovals() {   // 0x1003661e
 
 // ---- the tick -----------------------------------------------------------------------------------------------------------------
 
-std::uint32_t cSC4AnimationTickManager::DoAnimationTick() {   // 0x100365f4e
+// One bucket's message, with this delta, to the objects wanted.
+template <class Wants>
+void cSC4AnimationTickManager::SendTick(int bucket, std::uint32_t delta, Wants wants) {
+    message_->SetData2(delta);
+    const float milliseconds = static_cast<float>(delta) * 0.001f;
+    std::uint32_t bits;
+    std::memcpy(&bits, &milliseconds, sizeof bits);
+    message_->SetData3(bits);   // the float's bits, zero-extended (movd xmm0 -> esi)
+    for (auto it = buckets_[bucket].begin(); it != buckets_[bucket].end();) {
+        cIGZMessageTarget2* object = *it;
+        ++it;   // the next node is taken before the call, as the original
+        if (wants(object) && (delayedObjects_.empty() || delayedObjects_.find(object) == delayedObjects_.end())) object->DoMessage(message_);
+    }
+}
+
+void cSC4AnimationTickManager::TickOnly(bool (*pick)(cIGZMessageTarget2*)) {
+    if (inTick_ || !message_ || (pauseCount_ != 0 && !stepPending_)) return;
+    inTick_ = true;
+    const std::uint32_t slot = ++onlyCount_ & 7, now = timer_.GetElapsedTimeU32();
+    for (int b = 0; b < 4; ++b) {
+        if (((schedule_[slot] >> b) & 1u) == 0) continue;
+        const std::uint32_t time = stepPending_ ? onlyBucketTime_[b] + stepDelta_ : now;
+        SendTick(b, std::max(std::min(time - onlyBucketTime_[b], maxDelta_), minDelta_), pick);
+        onlyBucketTime_[b] = time;
+    }
+    inTick_ = false;
+    if (!delayed_.empty()) DoDelayedAdditionsAndRemovals();
+}
+
+std::uint32_t cSC4AnimationTickManager::TickExcept(bool (*skip)(cIGZMessageTarget2*)) {   // DoAnimationTick 0x100365f4e
     if (inTick_) return 0;
     const std::uint32_t previousTime = currentTickTime_;
     const std::uint32_t count = tickCount_++;
@@ -211,21 +241,12 @@ std::uint32_t cSC4AnimationTickManager::DoAnimationTick() {   // 0x100365f4e
                 std::uint32_t delta = time - last;
                 if (maxDelta_ <= delta) delta = maxDelta_;
                 if (delta <= minDelta_) delta = minDelta_;
-                message_->SetData2(delta);
-                const float milliseconds = static_cast<float>(delta) * 0.001f;
-                std::uint32_t bits;
-                std::memcpy(&bits, &milliseconds, sizeof bits);
-                message_->SetData3(bits);   // the float's bits, zero-extended (movd xmm0 -> esi)
                 const std::uint32_t previousResult = result;
-                for (auto it = buckets_[b].begin(); it != buckets_[b].end();) {
-                    cIGZMessageTarget2* object = *it;
-                    ++it;   // the next node is taken before the call, as the original
-                    if (delayedObjects_.empty() || delayedObjects_.find(object) == delayedObjects_.end())
-                        object->DoMessage(message_);
-                }
+                SendTick(b, delta, [skip](cIGZMessageTarget2* object) { return !skip || !skip(object); });
                 result = minDelta_ < previousResult ? previousResult : delta;
             }
             lastBucketTime_[b] = currentTickTime_;
+            if (!skip) onlyBucketTime_[b] = currentTickTime_;
         }
         if (stepPending_) stepPending_ = false;
     }

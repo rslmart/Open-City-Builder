@@ -4,16 +4,24 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <typeindex>
+#include <unordered_map>
 
+#include "app/NativeAnimationTicks.h"
+#include "app/NativeAudioDirector.h"
+#include "app/NativeBoot.h"
 #include "app/NativeCity.h"
+#include "app/NativeLighting.h"
 #include "app/NativeMods.h"
 #include "app/ShownCity.h"
 #include "gz/Win.h"
 #include "gz/WinProc.h"
 #include "gz/cGZMessageServer2.h"
 #include "platform/CityLock.h"
+#include "platform/MainSide.h"
 #include "platform/PerfLog.h"
 #include "platform/SimClock.h"
+#include "sc4/App.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4/Simulator.h"
 #include "sc4/ViewInputControl.h"
@@ -44,7 +52,31 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         return left > 0 ? static_cast<double>(left) : 0.0;
     }
 
+    bool Behind() override { return CanTick() && CitySimulatorObject()->WorkDue(); }
+
+    // Today's pump of a frame, here: at once to the city, what is for the windows waits.
+    void Pump() {
+        if (cSC4App* app = BootApplication()) app->RunMessageServer2Pump(0, 64, 4);
+        if (SL::spMS2) SL::spMS2->OnTick(16);   // posted to one target
+    }
+
+    void Step() override {
+        const double start = platform::PerfNowMs();
+        TickLighting();
+        const double lit = platform::PerfNowMs();
+        TickAnimation(&IsMainSide);
+        const double animated = platform::PerfNowMs();
+        TickAmbience();
+        const double heard = platform::PerfNowMs();
+        Pump();
+        if (platform::PerfLogOn())
+            platform::PerfNote("simthread step: light %.2f anim %.2f ambience %.2f pump %.2f wait %.2f held %zu", lit - start, animated - lit, heard - animated,
+                               platform::PerfNowMs() - heard,
+                               platform::CityLockData().workerWaitMs, SL::spMS2 ? static_cast<cGZMessageServer2*>(SL::spMS2)->HeldCount() : std::size_t{0});
+    }
+
     std::uint32_t Tick(std::uint32_t number) override {
+        if (platform::CityLockData().stepsHere) Pump();   // the city hears of the tools' and the last tick's work before its next tick
         sc4::cSC4Simulator* simulator = CitySimulatorObject();
         const std::uint32_t day = simulator ? simulator->GetSimDateNumber() : 0;
         if (simulator && platform::CitySimThreadMode() == platform::SimThreadMode::Normal) {
@@ -70,13 +102,17 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
     }
 };
 
-// Windows, their procedures and the city view's tools: the main thread's, also while the simulation ticks.
-bool IsWindowListener(cIGZMessageTarget2* target) {
-    return dynamic_cast<cGZWin*>(target) || dynamic_cast<gz::cIGZWinProc*>(target) || dynamic_cast<sc4::cSC4ViewInputControl*>(target) ||
-           dynamic_cast<ChangesWindows*>(target);
-}
-
 }  // namespace
+
+bool IsMainSide(cIGZMessageTarget2* target) {
+    if (!target) return false;
+    static thread_local std::unordered_map<std::type_index, bool> known;   // asked for every listener of every message
+    const auto [entry, added] = known.try_emplace(typeid(*target), false);
+    if (added)
+        entry->second = dynamic_cast<cGZWin*>(target) || dynamic_cast<gz::cIGZWinProc*>(target) || dynamic_cast<sc4::cSC4ViewInputControl*>(target) ||
+                        dynamic_cast<platform::MainSide*>(target);
+    return entry->second;
+}
 
 void StartSimThread(bool rendererIsGL) {
     const bool modOn = BuiltinModOn("simthread");
@@ -89,7 +125,7 @@ void StartSimThread(bool rendererIsGL) {
         else if (!rendererIsGL) std::printf("simthread: off (Vulkan renderer; the simulation thread runs with OpenGL only)\n");
         else std::printf("simthread: off (fixed step: the simulation ticks in the frame)\n");
     }
-    if (auto* server = static_cast<cGZMessageServer2*>(SL::spMS2); server && mode == platform::SimThreadMode::Normal) server->HoldForWindows(&IsWindowListener);
+    if (auto* server = static_cast<cGZMessageServer2*>(SL::spMS2); server && mode == platform::SimThreadMode::Normal) server->HoldForWindows(&IsMainSide);
     static SimThreadHooks hooks;
     platform::CityStartWorker(mode, &hooks);
 }

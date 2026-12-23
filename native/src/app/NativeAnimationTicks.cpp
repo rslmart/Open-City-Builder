@@ -5,6 +5,7 @@
 // ticks it.
 #include "app/NativeAnimationTicks.h"
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <SDL.h>
@@ -46,12 +47,14 @@ void StopAnimationTicks() {
     g_atm = nullptr;
 }
 
-namespace { std::uint64_t g_presented = 0; }
-void NoteFramePresented() { ++g_presented; }
+namespace { std::atomic<std::uint64_t> g_presented{0}; }   // the main thread counts, the ticks' thread reports
+void NoteFramePresented() { g_presented.fetch_add(1, std::memory_order_relaxed); }
 
-std::uint32_t TickAnimation() {
+void TickAnimationOnly(bool (*pick)(cIGZMessageTarget2*)) { if (g_atm) g_atm->TickOnly(pick); }
+
+std::uint32_t TickAnimation(bool (*skip)(cIGZMessageTarget2*)) {
     if (!g_atm) return 0;
-    const std::uint32_t result = g_atm->DoAnimationTick();
+    const std::uint32_t result = g_atm->TickExcept(skip);
     static const bool trace = std::getenv("SC4_SIMDEBUG") != nullptr;
     if (trace) {   // the tick pace, once per 5 s: a tick that follows the last one by less than the manager's 2 ms floor is handed 2 ms
         static std::uint64_t ticks = 0, short_ = 0, presentedBefore = 0;
@@ -63,10 +66,11 @@ std::uint32_t TickAnimation() {
         ++ticks;
         const std::uint32_t now = SDL_GetTicks();
         if (now - last >= 5000) {
+            const std::uint64_t presented = g_presented.load(std::memory_order_relaxed);
             std::fprintf(stderr, "atm: pace %llu ticks in %u ms (%.1f ms per tick), %llu under the 2 ms floor, %llu frames presented\n",
                          static_cast<unsigned long long>(ticks), now - last, double(now - last) / double(ticks),
-                         static_cast<unsigned long long>(short_), static_cast<unsigned long long>(g_presented - presentedBefore));
-            presentedBefore = g_presented;
+                         static_cast<unsigned long long>(short_), static_cast<unsigned long long>(presented - presentedBefore));
+            presentedBefore = presented;
             ticks = short_ = 0;
             last = now;
         }

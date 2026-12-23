@@ -17,8 +17,10 @@ void AudioPreAppInit(cGZFramework& framework);
 // After the application's PostFrameWorkInit (and the exemplar factories): the directors' PostAppInit, i.e. the sound
 // configuration and the game's own sound services. True when they all started.
 bool AudioPostAppInit(cGZFramework& framework);
-// One frame: the framework's tick of the radio, the soundscape manager and the ambience manager.
-void TickAudio();
+// One frame: the framework's tick of the radio, the soundscape manager and the ambience manager. The last one walks the city around the
+// camera: with `ambience` false the city's step ticks it (TickAmbience, on the simulation thread).
+void TickAudio(bool ambience = true);
+void TickAmbience();
 void TickScriptServer();                       // app/NativeLuaScriptServer.cpp: the framework tick of the script server
 int NativeRunScriptServerLua(const char* code);   // the slua kit command
 // The directors' PreAppShutdown, the sound services' Shutdown and the sound output's end (before the platform's audio closes).

@@ -26,6 +26,7 @@
 #include "sc4/ServiceLocator.h"
 #include "sc4/View3DWin.h"
 #include "sc4/ViewInputControlNetworkTool.h"
+#include "platform/MainSide.h"
 
 namespace native {
 namespace {
@@ -137,7 +138,7 @@ void Report(const std::filesystem::path& dll, const NamSettings& s) {
     for (const Row& row : rows) std::fprintf(stderr, "NAM:   %s %s\n", row.name, row.on ? "on" : "off");
 }
 
-class NamTarget final : public cIGZMessageTarget2, public ChangesWindows {   // it hands its commands to the view
+class NamTarget final : public cIGZMessageTarget2, public platform::MainSide {
 public:
     bool QueryInterface(std::uint32_t iid, void** out) override {
         if (iid != 1 && iid != kGZIID_cIGZMessageTarget2) { *out = nullptr; return false; }

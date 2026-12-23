@@ -20,6 +20,7 @@
 #include "rz/cRZCOMDllDirector.h"
 #include "rz/cRZSystemService.h"
 #include "rz/cRZPoint.h"
+#include "platform/MainSide.h"
 
 constexpr std::uint32_t kGZSID_cGZCanvasW32 = 0xa3460deb;
 constexpr std::int32_t kGZCanvasW32Priority = 0x1312cf;
@@ -36,7 +37,7 @@ enum GZCanvasEvent : std::uint32_t {
 
 // The canvas is also a message target (Windows: the subobject at +0x10): while mouse input generation is turned off it
 // listens for the mouse notification itself to keep the last cursor position.
-class cGZCanvasW32 : public cRZSystemService, public cIGZMessageTarget2 {
+class cGZCanvasW32 : public cRZSystemService, public cIGZMessageTarget2, public platform::MainSide {
 public:
     cGZCanvasW32();                                                 // @ 0x100619430
     ~cGZCanvasW32() override = default;                              // @ 0x100619b2c
