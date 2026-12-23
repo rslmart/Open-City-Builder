@@ -81,6 +81,7 @@
 #include "gz/StreamOps.h"
 #include "gz/cIGZMessage2.h"
 #include "platform/CityLock.h"
+#include "render/scene/GroundArrays.h"
 #include "s3d/S3DMath.h"
 #include "sc4/Revision.h"
 
@@ -397,6 +398,10 @@ public:
     // indexed, the exemplar's values. The night fade is not in it (NightShadowFade).
     std::uint64_t ShadowRevision() const { return shadowRevision_; }
     float NightShadowFade() const { return nightShadowFade_; }             // +0xfc
+    // Port: the two halves of GetShadowStrengthFromLocation: how far the hills' shadow stands above the ground of a cell
+    // (infinite outside the grid), and what the strength is worked out with (scene::HillShade::Strength).
+    float CrestAbove(std::int32_t cellX, std::int32_t cellZ) const;
+    scene::HillShade HillShade() const;
     const cS3DVector3& SunDirection() const { return sunDirectionRaw_; }   // +0x124
     const cS3DVector3& DirectionalLight(int index) const { return directionalLight_[index]; }   // +0x130..
     float EnvironmentFloor() const { return environmentFloor_; }           // +0x120

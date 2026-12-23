@@ -9,6 +9,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/DrawContext.h"
@@ -940,19 +941,20 @@ void cSC4LightingManager::GetShadowParams(float& strength, float& threshold, cS3
 float cSC4LightingManager::GetShadowStrengthFromLocation(const cS3DVector2& position) {
     platform::AssertNotPreparing("cSC4LightingManager::GetShadowStrengthFromLocation");
     // 0x100778d9c: how much shadow the crest casts at a world position; 0 when there is no crest.
+    return HillShade().Strength(CrestAbove(LightingFloor(inverseCellSize_ * position.x), LightingFloor(position.y * inverseCellSize_)));
+}
+
+float cSC4LightingManager::CrestAbove(std::int32_t cellX, std::int32_t cellZ) const {
+    platform::AssertNotPreparing("cSC4LightingManager::CrestAbove");
+    const std::int32_t index = cellZ * strideZ_ + heightBase_ + cellX * strideX_;
+    if (index < 0 || static_cast<std::size_t>(index) >= crests_.size() || static_cast<std::size_t>(index) >= heights_.size())
+        return std::numeric_limits<float>::infinity();
+    return crests_[static_cast<std::size_t>(index)] - heights_[static_cast<std::size_t>(index)];
+}
+
+scene::HillShade cSC4LightingManager::HillShade() const {
     const LightingTunables& tunables = LightingManagerTunables();
-    const std::int32_t column = LightingFloor(position.y * inverseCellSize_);
-    const std::int32_t row = LightingFloor(inverseCellSize_ * position.x);
-    const std::int32_t index = column * strideZ_ + heightBase_ + row * strideX_;
-    if (index < 0 || static_cast<std::size_t>(index) >= crests_.size()) return 0.0f;
-    if (static_cast<std::size_t>(index) >= heights_.size()) return 0.0f;
-    const float difference = crests_[static_cast<std::size_t>(index)] - heights_[static_cast<std::size_t>(index)];
-    float strength = 0.0f;
-    if (difference <= tunables.hillShadowFadeDepth) {
-        strength = 1.0f - tunables.nightShadowFade * nightShadowFade_;
-        if (0.0f < difference) strength = strength * (1.0f - difference / tunables.hillShadowFadeDepth);
-    }
-    return strength;
+    return {true, tunables.hillShadowFadeDepth, tunables.nightShadowFade, nightShadowFade_};
 }
 
 void cSC4LightingManager::GetDecalShadowParams(cISCPropertyHolder* properties, std::uint32_t& textureID,
