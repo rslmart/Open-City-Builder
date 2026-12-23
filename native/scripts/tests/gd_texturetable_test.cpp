@@ -1,12 +1,16 @@
 // Observable behaviour of the driver's texture table: handle allocation / reuse, creation limits, parameters, alpha queries and
 // the pixel conversions of LoadTextureLevel; and the upload queue the simulation thread uses (built-in mod "simthread"): the
-// backend sees the operations in the order the city lock changed hands.
+// backend sees the operations in the order the city lock changed hands, and no thread waits while the backend works.
 #include <algorithm>
+#include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <cstring>
+#include <functional>
+#include <future>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <sys/wait.h>
@@ -27,15 +31,17 @@ struct Recorder final : ITextureBackend {
     std::map<std::uint32_t, Surf> surfaces;
     int created = 0, destroyed = 0, uploads = 0;
     std::vector<std::string> events;   // "create ID", "destroy ID", "load ID FIRSTBYTE", in order
-    bool CreateSurface(std::uint32_t id, std::uint32_t f, std::uint32_t w, std::uint32_t h, std::uint32_t m) override { surfaces[id] = {f, w, h, m, {}}; ++created; events.push_back("create " + std::to_string(id)); return true; }
-    void DestroySurface(std::uint32_t id) override { surfaces.erase(id); ++destroyed; events.push_back("destroy " + std::to_string(id)); }
+    std::function<void()> working;     // called inside each operation, once it is in `events`
+    void Event(std::string e) { events.push_back(std::move(e)); if (working) working(); }
+    bool CreateSurface(std::uint32_t id, std::uint32_t f, std::uint32_t w, std::uint32_t h, std::uint32_t m) override { surfaces[id] = {f, w, h, m, {}}; ++created; Event("create " + std::to_string(id)); return true; }
+    void DestroySurface(std::uint32_t id) override { surfaces.erase(id); ++destroyed; Event("destroy " + std::to_string(id)); }
     bool UploadLevel(std::uint32_t id, std::uint32_t level, std::uint32_t, std::uint32_t, std::uint32_t rw, std::uint32_t rh, const std::uint8_t* d, bool compressed) override {
         ++uploads;
         auto& s = surfaces[id];
         const std::uint32_t w = rw, h = rh;
         const std::size_t n = compressed ? ((w + 3) / 4) * ((h + 3) / 4) * (s.format == kFmtDXT1 ? 8 : 16) : std::size_t(w) * h * 4;
         s.levels[level].assign(d, d + n);
-        events.push_back("load " + std::to_string(id) + " " + std::to_string(d[0]));
+        Event("load " + std::to_string(id) + " " + std::to_string(d[0]));
         return true;
     }
 };
@@ -75,6 +81,75 @@ struct UploadTick final : platform::CityWorkerHooks {
 cTextureQueue* g_queue = nullptr;
 void RunQueue() { if (g_queue) g_queue->Run(); }   // the reacquire hook (the driver's RunUploads)
 }  // namespace
+
+// While the backend works on a run's operation (the main thread is inside it), a second thread's queries and queued calls finish; it
+// sees each texture as it was before the operation or after it; what it queues runs next, in its order; a handle whose delete is
+// queued or under way is not handed out. The caller has a worker running that does not tick, and an empty queue.
+void TestCallsDuringRun(Recorder& rec, cTextureQueue& queue) {
+    const auto load = [&](std::uint32_t id, std::uint8_t v, bool queued) {
+        const std::uint8_t px[4] = {v, v, v, v};
+        return queue.LoadTextureLevel(id, 0, 0, 0, 1, 1, 3, 1, 0, px, queued);
+    };
+    const std::uint32_t y = queue.NewTexture(), x = queue.NewTexture();
+    CHECK(queue.CreateTexture(y, 0, kFmtARGB8888, 1, 1, 1, false));
+    queue.CreateTexture(x, 0, kFmtARGB8888, 1, 1, 1, true);
+    load(x, 1, true);
+    queue.FreeTexture(y, true);
+    const std::string xs = std::to_string(x), ys = std::to_string(y);
+    rec.events.clear();
+    std::vector<std::future<void>> calls;   // on a failure they end after the run
+    std::vector<std::string> seen;          // per operation: is there an x, has it alpha, is y valid
+    std::vector<std::uint32_t> taken;
+    bool finished = true;
+    rec.working = [&] {
+        if (!finished) return;
+        const auto step = std::uint8_t(rec.events.size());
+        calls.push_back(std::async(std::launch::async, [&, step] {
+            TextureParams p;
+            seen.push_back(std::to_string(queue.HasTexture(x)) + std::to_string(queue.HasAlpha(x)) + std::to_string(queue.IsValid(y)));
+            queue.Params(x, p);
+            taken.push_back(queue.NewTexture());
+            load(x, std::uint8_t(10 + step), true);
+            if (step == 3) {
+                queue.CreateTexture(taken[0], 0, kFmtARGB8888, 0, 1, 1, true);   // fails: no width
+                queue.FreeTexture(x, true);
+            }
+        }));
+        finished = calls.back().wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+    };
+    CHECK(queue.Run() == 0);
+    rec.working = nullptr;
+    for (auto& c : calls) c.wait();
+    CHECK(finished);   // nobody waited for the backend
+    CHECK((rec.events == std::vector<std::string>{"create " + xs, "load " + xs + " 1", "destroy " + ys}));
+    CHECK((seen == std::vector<std::string>{"001", "111", "111"}));
+    CHECK(taken.size() == 3 && taken[0] != y && taken[1] != y && taken[2] != y);
+    CHECK(!queue.Empty() && queue.HasTexture(x) && !queue.IsValid(y) && queue.NewTexture() == y);
+    // the calls made during the run come next, before an operation of the main thread that runs at once
+    rec.events.clear();
+    CHECK(!load(x, 99, false));   // x is deleted by then
+    CHECK((rec.events == std::vector<std::string>{"load " + xs + " 11", "load " + xs + " 12", "load " + xs + " 13", "destroy " + xs}));
+    queue.CreateTexture(taken[0], 0, kFmtARGB8888, 0, 1, 1, true);
+    load(taken[0], 1, true);
+    CHECK(queue.Run() == 2 && queue.Empty());   // failures are counted
+    // a run or an operation at once from inside a run leaves the outer run alone: each of its operations runs once, in order
+    rec.events.clear();
+    load(taken[1], 1, true);   // (no surface: fails)
+    queue.CreateTexture(taken[1], 0, kFmtARGB8888, 1, 1, 1, true);
+    load(taken[1], 2, true);
+    load(taken[1], 3, true);
+    bool nested = false;
+    rec.working = [&] {   // once, inside the create
+        if (std::exchange(nested, true)) return;
+        load(0, 4, true);
+        CHECK(queue.Run() == 0 && load(0, 5, false) && !queue.Empty());
+    };
+    CHECK(queue.Run() == 1);
+    rec.working = nullptr;
+    CHECK(queue.Run() == 0 && queue.Empty());
+    const std::string ts = std::to_string(taken[1]);
+    CHECK((rec.events == std::vector<std::string>{"create " + ts, "load 0 5", "load " + ts + " 2", "load " + ts + " 3", "load 0 4"}));
+}
 
 // The order test: the worker's queued create X / load X with A / delete Y reach the backend when the main thread takes the lock
 // back, before the main thread's own load of X with B; and Y is handed out again only after its delete reached the backend.
@@ -138,6 +213,7 @@ void TestUploadOrder() {
     }
     queue.Run();
     CHECK(rec.events.back() == gone && !queue.IsValid(tick.y));
+    TestCallsDuringRun(rec, queue);
     platform::CityShutdownRelease();
     g_queue = nullptr;
 }

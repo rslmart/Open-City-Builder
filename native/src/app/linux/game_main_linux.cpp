@@ -1307,6 +1307,7 @@ void PlotFrame() {
     sc4::cSC43DRender* render = platform::CityWorkerExists() ? native::CityRenderer() : nullptr;
     const bool movers = render && render->Movers();
     if (movers) render->SetFreeDraw(SceneFree());
+    if (movers && native::TakeEffectsRecord() && gDriver) gDriver->RunUploads();   // the textures it is the first to use, before it is drawn
     gMgr->Plot();
     if (render != native::CityRenderer() || !movers) return;
     render->SetFreeDraw(false);
@@ -1420,6 +1421,7 @@ void Frame() {
         if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal) {
             PlanFrameStart();
             if (gMessages2) gMessages2->SendHeld();   // what the simulation thread's ticks sent to the windows
+            native::RunEffectsForMain();
         }
         native::g_cityInbox.Run();   // the turn begins: what the last paint asked for
     }

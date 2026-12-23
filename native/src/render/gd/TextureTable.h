@@ -34,21 +34,25 @@ struct TextureParams {   // cTextureInfo
     std::uint32_t magFilter = 0, minFilter = 0, wrapS = 3, wrapT = 3;
 };
 
+// A call that reaches the backend may be given the lock that guards the table: it is let go while the backend works (and the pixels
+// are converted) and held again when the result is stored, so another thread sees the texture as it was before the call or after it.
+// Only one thread makes these calls; meanwhile others may take handles and ask.
 class cTextureTable {
 public:
+    using Lock = std::unique_lock<std::mutex>;
     explicit cTextureTable(ITextureBackend* backend) : backend_(backend) {}
 
     void Init();                                                        // CreateDefaultTextures
     std::uint32_t NewTexture();                                         // @ 0x10060bbc4
-    void FreeTexture(std::uint32_t id);                                 // @ 0x10060b452
+    void FreeTexture(std::uint32_t id, Lock* lock = nullptr);           // @ 0x10060b452
     bool IsValid(std::uint32_t id) const;                               // @ 0x10060b756
     bool HasTexture(std::uint32_t id) const;                            // @ 0x10060ba5a (valid and has a surface)
     bool HasAlpha(std::uint32_t id) const;                              // @ 0x10060bd20 (more than 1 alpha bit)
     bool CreateTexture(std::uint32_t id, std::uint32_t hint, std::uint32_t format, std::uint32_t width, std::uint32_t height,
-                       std::uint32_t mipLevels);                        // @ 0x10060b5bc
+                       std::uint32_t mipLevels, Lock* lock = nullptr);  // @ 0x10060b5bc
     bool LoadTextureLevel(std::uint32_t id, std::uint32_t level, std::uint32_t x, std::uint32_t y, std::uint32_t width,
                           std::uint32_t height, std::uint32_t gdFormat, std::uint32_t gdType, std::uint32_t rowLengthPixels,
-                          const void* pixels);                          // @ 0x10060b8aa
+                          const void* pixels, Lock* lock = nullptr);    // @ 0x10060b8aa
     bool SetTextureParam(std::uint32_t id, std::uint32_t type, std::uint32_t value);   // @ 0x10060be44
     bool GetTextureParams(std::uint32_t id, TextureParams& out) const;  // @ 0x10060bedc
     std::uint32_t Size() const { return static_cast<std::uint32_t>(entries_.size()); }
@@ -72,9 +76,10 @@ private:
 // handle at once but queues its create, load and delete, each load with its own copy of the pixels; the main thread runs the
 // queue each time it takes the city lock back, so the backend sees the operations in the order the lock changed hands. The
 // main thread's own calls run at once. A queued delete keeps its handle allocated until it runs, so the handle is not handed
-// out again while work for it is still queued. One mutex guards the handles and the queue (not taken while no simulation
-// thread exists). What a caller of a queued call
-// can see: its failure is known only when the queue runs, and HasTexture stays false until then.
+// out again while work for it is still queued or under way. One mutex guards the handles and the queue (not taken while no
+// simulation thread exists); it is held for bookkeeping only, never while the backend works or pixels are copied or converted, so
+// neither thread waits for the other's work. What a caller of a queued call can see: its failure is known only when the queue runs,
+// and HasTexture stays false until its create has run.
 class cTextureQueue {
 public:
     explicit cTextureQueue(cTextureTable& table) : table_(table) {}
@@ -87,15 +92,15 @@ public:
                           std::uint32_t height, std::uint32_t gdFormat, std::uint32_t gdType, std::uint32_t rowLengthPixels,
                           const void* pixels, bool queue);
     // The main thread, with or without the city lock: the queued operations in order; how many failed. An operation that runs at
-    // once runs them first, so the order is always the callers' order. Lock order: the city, then this table's mutex; the GL work
-    // runs under that mutex, so a tick that touches a texture meanwhile waits for it (known limit).
+    // once runs them first, so the order is always the callers' order. What is queued while a run is under way waits for the next one
+    // (the main thread never chases the simulation). Lock order: the city, then this table's mutex.
     std::uint32_t Run();
     // The table's values the drawing reads and sets.
     bool Params(std::uint32_t id, TextureParams& out);   // of texture 0 where there is no such one
     bool HasTexture(std::uint32_t id) const;
     bool HasAlpha(std::uint32_t id) const;
     bool SetParam(std::uint32_t id, std::uint32_t param, std::uint32_t value);
-    bool Empty() const;
+    bool Empty() const;   // nothing waits for the next run
 
 private:
     struct Command {
@@ -104,11 +109,12 @@ private:
         bool compressed = false;
         std::vector<std::uint8_t> pixels;
     };
-    std::uint32_t RunLocked();
-    std::unique_lock<std::mutex> Lock() const;   // the mutex, or nothing without a simulation thread
+    std::uint32_t RunQueued();
+    cTextureTable::Lock Lock() const;   // the mutex, or nothing without a simulation thread
     cTextureTable& table_;
     mutable std::mutex mutex_;
     std::vector<Command> queue_;
+    std::vector<Command> running_;   // the run under way (main thread only); empty between runs, keeps its storage
     std::vector<std::uint32_t> freeLater_;   // queued deletes that ran outside the main thread's turn: made in its next one
 };
 

@@ -29,12 +29,14 @@ struct Fake final : CityWorkerHooks {
     bool CanTick() override { return can; }
     double MsUntilTick() override { return untilMs; }
     std::atomic<int> steps{0}, ticksBeforeStep{-1};
+    std::atomic<bool> pauses{false};
     std::atomic<bool> behind{false};
     bool Behind() override { return behind; }
     std::atomic<int> turnsEnded{0};
     void EndTurn() override { if (OwnsCityLock()) ++turnsEnded; }
     void Step() override {
         if (OwnsCityLock()) ++steps;
+        if (pauses) can = false;   // an effect that the step starts pauses the simulation
         ticksBeforeStep = ticks.load();
     }
     std::uint32_t Tick(std::uint32_t number) override {
@@ -344,6 +346,15 @@ int main() {
         CHECK(ask(true));
         window(20);
         CHECK(fake.steps == 2 && fake.ticks == paused);
+        fake.can = fake.pauses = true;   // a pause from inside the step: no tick after it, and the next step comes all the same
+        CHECK(ask(true));
+        window(20);
+        const int stopped = fake.ticks;
+        CHECK(ask(true));
+        window(20);
+        CHECK(fake.steps == 4 && fake.ticks == stopped);
+        fake.steps = 2;
+        fake.pauses = false;
         fake.can = true;
         CHECK(ask(true) && !ask(false) && !s.stepsHere);   // the view goes: what it asked for is not made
         window(10);

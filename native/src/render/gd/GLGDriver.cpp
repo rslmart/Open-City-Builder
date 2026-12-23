@@ -1096,7 +1096,7 @@ void cGLGDriver::ClearColor(float r, float g, float b, float a) { GL_ON_MAIN(); 
 void cGLGDriver::Flush() { GL_ON_MAIN();}   // draws are issued immediately; nothing is queued
 int cGLGDriver::GetError() { GL_ON_MAIN(); int e = impl_->error; impl_->error = 0; return e; }
 
-int cGLGDriver::VertexFormatStride(eGDVertexFormat f) const { GL_ON_MAIN(); return nRZSimGL::StandardVFStride(f); }
+int cGLGDriver::VertexFormatStride(eGDVertexFormat f) const { return nRZSimGL::StandardVFStride(f); }
 
 void cGLGDriver::MatrixMode(eGDMatrixTarget t) { GL_ON_MAIN(); impl_->matrixTarget = t; }
 void cGLGDriver::LoadMatrix(const float* m) { GL_ON_MAIN();
