@@ -389,6 +389,15 @@ void cGZFramework::TickServices(const std::uint32_t* serviceIds, std::size_t cou
     for (auto& service : idle) service->OnIdle(tickNumber / static_cast<std::uint32_t>(idleInterval_));
 }
 
+void cGZFramework::TickService(std::uint32_t serviceId) {
+    cRZAutoRefCount<cIGZSystemService> found;
+    lock_.Lock();
+    const std::uint32_t tickNumber = partialTickCounter_;
+    for (auto& service : tickList_) if (service->GetServiceID() == serviceId) found = service;
+    lock_.Unlock();
+    if (found) found->OnTick(tickNumber);
+}
+
 void cGZFramework::MakeHookListCopy(HookList& out) {
     Locked guard(lock_);
     hooksLocked_ = true;

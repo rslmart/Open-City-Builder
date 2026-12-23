@@ -74,6 +74,8 @@ public:
     void SetHour(std::uint32_t hour);
     std::uint32_t GetMinute() const { return (timeSeconds_ - GetHour() * 3600) / 60; }
     std::uint32_t GetVisualMinute() const { return (visualSeconds_ - GetVisualHour() * 3600) / 60; }
+    // Port: another one exactly when kMsgVisualMinuteChanged was posted (ChangeVisualTime: each hour and each 5 minutes).
+    std::uint32_t VisualSlot() const { return visualSeconds_ / 300; }
     void SetMinute(std::uint32_t minute);
     std::uint32_t GetSeconds() const { return timeSeconds_ - GetHour() * 3600 - GetMinute() * 60; }
     std::uint32_t GetVisualSeconds() const { return visualSeconds_ - GetVisualHour() * 3600 - GetVisualMinute() * 60; }

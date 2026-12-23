@@ -49,6 +49,7 @@
 #include "gz/cGZDBSegmentPackedFile.h"
 #include "gz/cGZPersistResourceManager.h"
 #include "gz/cIGZPersistDBSegment.h"
+#include "platform/CityLock.h"
 #include "rz/COMDirectors.h"
 #include "rz/Radio.h"
 #include "rz/cRZSysServPtr.h"
@@ -437,7 +438,8 @@ template <class T> T* Service(cGZFramework& framework, std::uint32_t serviceId, 
 
 // The services the framework ticks for the sound: the radio (tick and idle), the soundscape manager and the ambience
 // manager (tick, while they are registered).
-constexpr std::uint32_t kTickedServices[] = {kGZSID_cRZRadio, kGZSID_cISC4AudioScapeManager, 0xaa12f911};
+constexpr std::uint32_t kAmbienceManager = 0xaa12f911;
+constexpr std::uint32_t kTickedServices[] = {kGZSID_cRZRadio, kGZSID_cISC4AudioScapeManager, kAmbienceManager};   // the ambience last
 
 }  // namespace
 
@@ -535,9 +537,15 @@ bool AudioPostAppInit(cGZFramework& framework) {
     return ok;
 }
 
-void TickAudio() {
+void TickAudio(bool ambience) {
     if (!g_running) return;
-    if (cGZFramework* framework = cGZFramework::FrameWork()) framework->TickServices(kTickedServices, std::size(kTickedServices));
+    if (cGZFramework* framework = cGZFramework::FrameWork()) framework->TickServices(kTickedServices, std::size(kTickedServices) - (ambience ? 0 : 1));
+}
+
+void TickAmbience() {
+    if (!g_running) return;
+    platform::AssertCityOwner("TickAmbience");
+    if (cGZFramework* framework = cGZFramework::FrameWork()) framework->TickService(kAmbienceManager);
 }
 
 // The directors' PreAppShutdown, then the framework's shutdown of the services they added (rising priority), and the

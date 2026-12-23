@@ -118,6 +118,7 @@
 //                           the two graphics ports at vslot 0xe8 are needed.
 //  * IBackingStore / cIGZGDriver — the Metal driver services (see render/gd/).
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <list>
 #include <memory>
@@ -747,6 +748,7 @@ private:
     std::vector<cSC4ModelSortElement> modelSortBack_;     // +0x1c8 (sorted back-to-front, drawn second)
     std::vector<cSC4ModelSortElement> modelSortUnused_;   // +0x1e0 (filled by DrawDynamicView, never drawn — quirk)
     int drawCounter_ = 0;                         // +0x1f8 (frames drawn; the age of the dirty rectangles is counted in these)
+    std::atomic<bool> redrawWanted_{false};       // port: the simulation thread's ForceFullRedraw, made when the next picture with a turn begins
     int changeCounter_ = 0;                       // +0x1fc (camera moves, turns and zooms; stamped on every dirty rectangle)
     bool viewContainerRectValid_ = false;         // +0x200 (the cached view-frustum container rect is valid)
     float viewContainerRect_[4] = {};             // +0x204..+0x213

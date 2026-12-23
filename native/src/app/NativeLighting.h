@@ -17,7 +17,8 @@ namespace native {
 IS4LightingManager* CreateNativeLightingManager();
 // The manager once the city's terrain exists: Init, noon, then light the whole terrain. Safe to call again.
 void InitCityLighting(sc4::cSTETerrain* terrain, sc4::cSC43DRender* render, sc4::cSC4Simulator* simulator);
-// Advances the 24-hour clock with real time and relights the terrain after a lighting change; call once per frame.
+// Advances the 24-hour clock with real time and relights the terrain after a lighting change; call once per frame
+// (built-in mod "simthread": the city's step does, on the simulation thread).
 void TickLighting();
 // cSC4View3DWin::UpdateAmbientLightLevel (i386 0x0051e134), on the clock's visual-minute message (0x44778233): the lighting
 // manager's time of day from the clock's visual hour and minute, and a full redraw when the light changed.

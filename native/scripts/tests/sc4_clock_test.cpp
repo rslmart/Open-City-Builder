@@ -48,6 +48,31 @@ int main() {
     CHECK(mag == 100.0f && !clock.IsNight());
     CHECK(clock.GetEventHour(0) == 20 && clock.GetEventHour(1) == 4 && clock.GetEventHour(7) == 0);
 
+    {   // the light follows VisualSlot where the visual minute's message comes too late: the same steps
+        Host steps;
+        cSC424HourClock follow(&steps);
+        std::uint32_t now = 0, slot = follow.VisualSlot();
+        follow.SetElapsedSource([&] { return now; });
+        const auto same = [&] {
+            const bool moved = follow.VisualSlot() != slot, posted = steps.count(kMsgVisualMinuteChanged) != 0;
+            slot = follow.VisualSlot();
+            steps.posted.clear();
+            return moved == posted;
+        };
+        bool all = true;
+        int moves = 0;
+        for (int i = 0; i < 2000; ++i) {
+            now += 650000 + static_cast<std::uint32_t>(i % 7) * 900000;
+            const std::uint32_t before = slot;
+            follow.OnIdle(0);
+            if (i % 100 == 0) follow.SetVisualTimeMode(static_cast<cSC424HourClock::VisualTimeMode>(i / 100 % 3));
+            if (i % 150 == 0) follow.SetHour(static_cast<std::uint32_t>(i / 150 * 5));
+            all = all && same();
+            moves += slot != before;
+        }
+        CHECK(all && moves > 100);
+    }
+
     // setters wrap and notify
     clock.SetHour(25);                          // 25 % 24 = 1
     CHECK(clock.GetHour() == 1 && host.count(kMsgHourChanged) == 1 && host.count(kMsgMinuteChanged) == 1);

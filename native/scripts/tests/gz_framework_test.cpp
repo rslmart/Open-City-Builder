@@ -172,6 +172,26 @@ int main() {
         app->Release();
     }
 
+    {   // one service alone: the group's count, which times the idle calls, does not notice; a service off the list is not called
+        gLog.clear();
+        auto* f = new cGZFramework();
+        auto* one = new TestService("one", 10, 5);
+        auto* two = new TestService("two", 11, 6);
+        f->AddSystemService(one);
+        f->AddSystemService(two);
+        f->AddToTick(one);
+        f->AddToTick(two);
+        const std::uint32_t group[] = {10};
+        f->TickServices(group, 1);
+        f->TickService(11);
+        f->TickServices(group, 1);
+        f->RemoveFromTick(two);
+        f->TickService(11);
+        CHECK(Joined() == "one.tick1 two.tick1 one.tick2 ");
+        f->COM().AddRef();   // the member COM service sits in the service table: keep the table from deleting it
+        delete f;
+    }
+
     // ---- application failing to start aborts with return code -1; other failures are tolerated
     {
         gLog.clear();

@@ -1,12 +1,15 @@
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "gz/cGZDBSegmentPackedFile.h"
 #include "gz/cGZPersistResourceKeyList.h"
 #include "gz/cGZPersistResourceManager.h"
+#include "render/scene/SceneLink.h"
 #include "rz/cRZString.h"
 
 static int failures = 0;
@@ -150,6 +153,58 @@ int main() {
         CHECK(!mgr->HasRegisteredResource(keyA));
         CHECK(mgr->GetResource(keyA, kGZIID_cIGZPersistBinaryResource, &raw, 0, nullptr));
         static_cast<cIGZUnknown*>(raw)->Release();
+
+        {   // a collection in the city's turn while the drawing is at work: what a picture still shows is held by the link's own reference
+            // (as app/NativeMoverModels.h does) until the drawing gave it back, however often the city lets it go
+            struct Held : scene::Returnable {
+                cIGZPersistBinaryResource* blob = nullptr;
+                std::uint32_t length = 0;
+            };
+            scene::SceneLink<Held, std::vector<scene::Handle>> link(64 * 1024);
+            link.BeginEpoch(1);
+            const auto free = [&] { link.FreeReturned([](Held* held) { held->blob->Release(); delete held; }); };
+            std::atomic<bool> done{false};
+            std::atomic<int> drawn{0};
+            int bad = 0;
+            std::thread drawing([&] {
+                std::uint64_t picture = 0;
+                while (!done) {
+                    if (!link.Acquire(++picture)) continue;
+                    for (const scene::Handle& handle : link.Current().body) {
+                        const Held* held = link.Find(handle);
+                        if (!held) { ++bad; continue; }
+                        const auto* bytes = static_cast<const std::uint8_t*>(held->blob->GetData());
+                        bad += held->length == 5000 ? bytes[4999] != 4999 % 9 : std::strcmp(reinterpret_cast<const char*>(bytes), "hello persistence") != 0;
+                    }
+                    ++drawn;
+                    link.FinishPicture(picture - 1);
+                }
+            });
+            int collected = 0;
+            for (int i = 0; i < 2000 || (drawn == 0 && i < 200000); ++i) {
+                if (link.WantsBaseline()) {   // nothing lives between two rounds
+                    link.BeginBaseline();
+                    link.EndBaseline();
+                }
+                auto* held = new Held;
+                CHECK(mgr->GetResource(i % 2 ? keyA : keyB, kGZIID_cIGZPersistBinaryResource, &raw, 0, nullptr));
+                held->blob = static_cast<cIGZPersistBinaryResource*>(raw);
+                held->length = held->blob->GetDataLength();
+                const scene::Handle handle = link.Insert(held, 100);
+                link.PacketBody() = {handle};
+                link.Publish();
+                link.Remove(handle);
+                link.PacketBody().clear();
+                if (i % 3 == 0) link.Publish();
+                free();
+                collected += mgr->ForceGarbageCollection();
+            }
+            done = true;
+            drawing.join();
+            CHECK(bad == 0 && drawn > 0 && collected > 0);
+            link.Drop();
+            free();
+        }
 
         // new-resource keys are unique and start at 0xffff
         void* n1 = nullptr; void* n2 = nullptr;

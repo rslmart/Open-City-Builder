@@ -1328,7 +1328,7 @@ void FrameTurn() {
         if (cGZFramework* framework = cGZFramework::FrameWork()) framework->TickServices(kIds, 1);
     }
     native::PumpToolTicks(16);
-    native::TickLighting();
+    if (!platform::CityLockData().stepsHere) native::TickLighting();   // else in the city's step
     native::TickAutomata();
     gLaps.Lap("tools+light+automata");
     {   // the framework tick of the simulator host's services (cSC4Simulator::OnTick: the date and every simulator agent)
@@ -1351,8 +1351,10 @@ void FrameTurn() {
     else if (animates) native::TickAnimation();
     gLaps.Lap("anim");
     native::EndFrameJobs();
-    native::TickAudio();   // the framework's tick of the radio and the soundscape and ambience managers
-    native::TickScriptServer();   // the framework's tick of the script server (its scripts run here)
+    native::TickAudio(!handed);   // the framework's tick of the radio and the soundscape and ambience managers
+    // The framework's tick of the script server. Its scripts run here, with the simulation thread too: all they can do is to run commands,
+    // which are the turn's, and each hands its result back to the script.
+    native::TickScriptServer();
     PumpTimers();
     gLaps.Lap("jobs+audio");
     cSC4App* app = native::BootApplication();
