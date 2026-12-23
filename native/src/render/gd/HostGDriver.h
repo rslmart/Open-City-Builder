@@ -42,6 +42,9 @@ public:
     // The caller swapped the window (OpenGL): the driver binds its frame target again. PresentFrame leaves the default
     // framebuffer bound, so the swap sees the window's own framebuffer.
     virtual void FrameSwapped() {}
+    // The texture work the simulation thread queued (built-in mod "simthread"), run on the main thread in order; expectEmpty: a
+    // check point where the queue must already be empty (thread-check builds stop otherwise). Drivers without the queue: nothing.
+    virtual void RunUploads(bool expectEmpty) { (void)expectEmpty; }
     // The frame target's pixels, top-left origin, B, G, R, A bytes.
     virtual bool ReadBack(std::vector<std::uint8_t>& bgra, std::uint32_t& width, std::uint32_t& height) = 0;
     virtual IBackingStore* BackingStore() = 0;

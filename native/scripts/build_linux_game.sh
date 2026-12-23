@@ -14,6 +14,10 @@
 #   scripts/build_linux_game.sh windows      the Windows build (in packaging/build-windows.Containerfile's image: llvm-mingw, the
 #                                            libraries static in /opt/deps): build/sc4_game.exe, the POSIX shims (platform/win_posix.h,
 #                                            platform/win/include) and the Windows crash handler; WIN_CONSOLE=1: a console program (tests)
+#   scripts/build_linux_game.sh tsan         the thread sanitizer and the thread check (-O1, -fsanitize=thread, -DOCB_THREADCHECK):
+#                                            build/sc4_game_linux_tsan, on macOS build/sc4_game_macos_tsan_ARCH against the macos mode's
+#                                            libraries (packaging/out/macos-deps); its own object folder. The static libraries are not
+#                                            instrumented, so their own locking is invisible to it (compare runs with a mod-absent baseline)
 #   JOBS=N scripts/build_linux_game.sh      N parallel compiles (default: a quarter of the cores, so the desktop stays usable)
 #   WERROR=1 scripts/build_linux_game.sh    any compiler warning fails the build (the gate builds this way)
 #   SC4_GAME_CONTENTS=<folder with GameData/> build/sc4_game_linux [--shot out.png [--frames N] | --script scenario.txt]
@@ -31,6 +35,15 @@ elif [ "$MODE" = macos ]; then   # the macOS release: one architecture, the stat
   A=${OCB_ARCH:-$(uname -m)}; MIN=${OCB_MACOS_MIN:-13.0}
   OBJ=build/macos_obj_$A; OUT=build/sc4_game_macos_$A; OPT="-O3 -g -flto=thin -arch $A -mmacosx-version-min=$MIN"; LD="-flto=thin -arch $A -mmacosx-version-min=$MIN"
   LD="$LD -Wl,-object_path_lto,$OBJ/lto"   # dsymutil reads the debug information from these objects after the link
+elif [ "$MODE" = tsan ]; then OPT="-O1 -g -fno-omit-frame-pointer -fsanitize=thread -DOCB_THREADCHECK"; LD="-fsanitize=thread"
+  if [ "$(uname -s)" = Darwin ]; then   # this Mac builds against the macos mode's libraries
+    A=${OCB_ARCH:-$(uname -m)}; MIN=${OCB_MACOS_MIN:-13.0}
+    OBJ=build/macos_obj_tsan_$A; OUT=build/sc4_game_macos_tsan_$A; OPT="$OPT -arch $A -mmacosx-version-min=$MIN"; LD="$LD -arch $A -mmacosx-version-min=$MIN"
+  else OBJ=build/linux_obj_tsan; OUT=build/sc4_game_linux_tsan; fi
+else OBJ=build/linux_obj; OUT=build/sc4_game_linux; OPT="-O1 -g"; LD=""; fi
+# MACDEPS: a build against packaging/out/macos-deps (the macos mode, and the tsan mode on macOS)
+MACDEPS=0; [ "$MODE" = macos ] && MACDEPS=1; [ "$MODE" = tsan ] && [ "$(uname -s)" = Darwin ] && MACDEPS=1
+if [ $MACDEPS = 1 ]; then
   DEPS="$(cd .. && pwd)/packaging/out/macos-deps/$A"
   [ -f "$DEPS/lib/libSDL3.a" ] || { echo "no libraries for $A: run packaging/build-macos-deps.sh"; exit 1; }
   # through a relative link in build/: the flags are split at spaces (the project's path can have them), and a path that changed
@@ -38,11 +51,11 @@ elif [ "$MODE" = macos ]; then   # the macOS release: one architecture, the stat
   mkdir -p build; ln -sfn "$DEPS" build/macos_deps_$A
   export PKG_CONFIG_LIBDIR="build/macos_deps_$A/lib/pkgconfig" PKG_CONFIG_PATH=""
   OCB_LINK_LIBS="$(pkg-config --static --libs sdl3 epoxy freetype2 libpng libjpeg libmpg123 libavformat libavcodec libswscale libswresample libavutil)"
-else OBJ=build/linux_obj; OUT=build/sc4_game_linux; OPT="-O1 -g"; LD=""; fi
+fi
 # macOS: the system frameworks the Apple-only code calls (CoreGraphics: the mouse button state in NativeCityView; CoreVideo and
 # OpenGL: the wait for the display's refresh in game_main_linux)
 [ "$(uname -s)" = Darwin ] && LD="$LD -framework CoreGraphics -framework CoreVideo -framework OpenGL"
-[ "$(uname -s)" = Darwin ] && [ "$MODE" != macos ] && LD="$LD -arch $(uname -m)"   # the dev build: this Mac's own architecture
+[ "$(uname -s)" = Darwin ] && [ $MACDEPS = 0 ] && LD="$LD -arch $(uname -m)"   # the dev build: this Mac's own architecture
 mkdir -p $OBJ
 PKG="$(pkg-config --cflags sdl3 epoxy freetype2 libpng libjpeg libmpg123)"
 # the Vulkan headers: the release images keep the pinned Khronos copy in /opt/deps/include; elsewhere the system's
@@ -73,7 +86,7 @@ fi
 CF="$CF -Ibuild/generated"
 # The Vulkan driver's shaders (src/render/vk/shaders), SPIR-V in arrays compiled into the game (glslang's glslangValidator). macOS
 # has no Vulkan driver (it stays on OpenGL): its build leaves the Vulkan sources out.
-if [ "$MODE" != macos ]; then
+if [ $MACDEPS = 0 ]; then
   GLSLANG=$(command -v glslangValidator || true)
   [ -n "$GLSLANG" ] || { echo "glslangValidator (glslang) is needed to build the Vulkan driver's shaders"; exit 1; }
   # gd.vert -> kGdVert, bloom_blur.frag -> kBloomBlurFrag (an include of render/shaders/*.glsl recompiles every one)
@@ -102,7 +115,7 @@ if [ "$MODE" = cover ]; then grep -v "^#" scripts/linux_game_link_list.txt > $OB
 # Windows: the same sources with the Windows crash handler in place of the Linux one
 if [ "$MODE" = windows ]; then grep -v "^#" scripts/linux_game_link_list.txt | sed 's#^src/app/linux/CrashLog.cpp$#src/app/win/CrashLog.cpp#' > $OBJ/link_list.txt; LIST=$OBJ/link_list.txt; fi
 # macOS: no Vulkan driver
-if [ "$MODE" = macos ]; then grep -v "^#" scripts/linux_game_link_list.txt | grep -v -e '^src/render/vk/' -e '^src/render/gd/VKGDriver.cpp$' > $OBJ/link_list.txt; LIST=$OBJ/link_list.txt; CF="$CF -DOCB_NO_VULKAN"; fi
+if [ $MACDEPS = 1 ]; then grep -v "^#" scripts/linux_game_link_list.txt | grep -v -e '^src/render/vk/' -e '^src/render/gd/VKGDriver.cpp$' > $OBJ/link_list.txt; LIST=$OBJ/link_list.txt; CF="$CF -DOCB_NO_VULKAN"; fi
 # Objects compiled with other flags are rebuilt: a flag change (a new warning, a new define) reaches every object.
 if [ "$(cat $OBJ/.flags 2>/dev/null)" != "$CF" ]; then rm -f $OBJ/*.o; echo "$CF" > $OBJ/.flags; fi
 OBJS=""

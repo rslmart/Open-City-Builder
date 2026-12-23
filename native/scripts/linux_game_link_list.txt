@@ -606,6 +606,7 @@ src/app/hosts/StubRewardAdvice.cpp
 src/app/hosts/StubSignTool.cpp
 src/app/hosts/StubSignpost.cpp
 src/app/NativeSimulatorHost.cpp
+src/app/NativeSimThread.cpp
 src/app/NativeTerrainHost.cpp
 src/app/hosts/StubTextDecal.cpp
 src/app/hosts/StubToxic.cpp

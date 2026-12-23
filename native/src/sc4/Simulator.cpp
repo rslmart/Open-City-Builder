@@ -1,7 +1,7 @@
 #include "sc4/Simulator.h"
 #include "platform/PerfLog.h"
 #include "platform/DetTrace.h"
-#include "platform/MainThread.h"
+#include "platform/CityLock.h"
 #include "platform/SimClock.h"
 #include "platform/SimProfile.h"
 
@@ -100,6 +100,7 @@ bool cSC4Simulator::QueryInterface(std::uint32_t iid, void** out) {
 // ---- start up / shut down -------------------------------------------------------------------------------
 
 bool cSC4Simulator::Init() {
+    platform::AssertCityParked("cSC4Simulator::Init");
     if (started_) return true;
     started_ = true;
     hiddenPauseCount_ = 1;
@@ -133,6 +134,7 @@ bool cSC4Simulator::Init() {
 }
 
 bool cSC4Simulator::Shutdown() {
+    platform::AssertCityParked("cSC4Simulator::Shutdown");
     if (!started_) return true;
     started_ = false;
     ISimulatorHost* host = g_host;
@@ -184,7 +186,8 @@ void cSC4Simulator::DoSetSimSpeed(int speed) {
     // Port (built-in mod "smoothframes"): the tick fills 1000 / 60 ms of a frame at every speed, so frames come more often;
     // the FPS cheat still sets its own value afterwards. A fixed-step run (SC4_FIXEDSTEP) counts this budget in clock reads,
     // so the mod stays out of it.
-    if (g_host && g_host->SmootherFrames() && !platform::FixedStep()) targetFrameRate_ = kSmootherFrameRate;
+    // The simulation thread (built-in mod "simthread") sets its own pace, so the mod stays out while it runs.
+    if (g_host && g_host->SmootherFrames() && !platform::FixedStep() && !platform::SimThreadActive()) targetFrameRate_ = kSmootherFrameRate;
     speed_ = speed;
     if (speed != 2) cheetahFactor_ = 1;                 // ours: leaving cheetah drops the live factor
     msPerInterval_ = PaceFor(speed);
@@ -279,7 +282,7 @@ void cSC4Simulator::PostMessageServerMessage(std::uint32_t type, std::uint32_t d
 }
 
 bool cSC4Simulator::SendAgentMessage(const AgentInfo& agent, std::uint32_t type, std::uint32_t data1, std::uint32_t data2, std::uint32_t data3) {
-    platform::AssertMainThread("cSC4Simulator::SendAgentMessage");
+    platform::AssertCityOwner("cSC4Simulator::SendAgentMessage");
     auto* message = new cRZMessage2Standard;
     message->AddRef();
     message->SetType(type);
@@ -478,7 +481,10 @@ void cSC4Simulator::SimulateAgents() {
                 }
             }
         }
-        if (Now() - budgetStart_ >= budgetMs_) return;
+        // Port (simulation thread): the main thread waiting for the city lock ends the tick here as the budget would; the clock
+        // is read first, so its reads are as before
+        GapMark();
+        if (Now() - budgetStart_ >= budgetMs_ || platform::CityLockWanted()) return;
     }
 }
 
@@ -489,11 +495,13 @@ void cSC4Simulator::SimulateIdleTime() {
     if (set.cursor == set.agents.end()) set.cursor = set.agents.begin();
     const std::uint32_t day = date_.DayNumber();
     std::uint32_t elapsed = Now() - budgetStart_;
-    while (elapsed < budgetMs_) {
+    ++report_.idleRounds;
+    while ((GapMark(), elapsed < budgetMs_ && !platform::CityLockWanted())) {   // port: the simulation thread's early end
         auto node = set.cursor;
         ++set.cursor;
         if (node->second.enabled) {
             const std::uint32_t slice = std::min(budgetMs_ / 3, budgetMs_ - elapsed);
+            ++idleMessages_;
             SendAgentMessage(node->second, 0x6695681a, day, pauseCount_ > 0 ? 1u : 0u, slice);
         }
         if (set.cursor == set.agents.end()) break;
@@ -515,6 +523,12 @@ bool cSC4Simulator::OnTick(std::uint32_t) {
         const double perfStart = platform::PerfLogOn() ? platform::PerfNowMs() : 0.0;
         const std::uint32_t perfDay = date_.DayNumber();
         budgetStart_ = Now();
+        const bool worker = platform::CityWorkerExists();
+        if (worker) {
+            report_ = TickReport{};
+            gapsOn_ = platform::PerfLogOn();
+            gapLast_ = gapsOn_ ? platform::PerfNowMs() : 0.0;
+        }
         do {
             if (hiddenPauseCount_ > 0) break;
             if (pauseCount_ < 1) {
@@ -523,7 +537,12 @@ bool cSC4Simulator::OnTick(std::uint32_t) {
                 if (hiddenPauseCount_ >= 1) continue;
             }
             SimulateIdleTime();
-        } while (Now() - budgetStart_ < budgetMs_);
+            GapMark();
+        } while (Now() - budgetStart_ < budgetMs_ && !platform::CityLockWanted());   // port: the simulation thread's early end
+        if (worker) {
+            report_.end = hiddenPauseCount_ > 0 ? 'h' : platform::CityLockWanted() ? 'w' : 'b';
+            gapsOn_ = false;
+        }
         inTick_ = false;
         if (platform::PerfLogOn() && platform::PerfNowMs() - perfStart > 4.0)
             platform::PerfNote("simulator: tick %.1f ms (budget %u ms, paused %d, hidden %d, days %u)", platform::PerfNowMs() - perfStart,
@@ -531,6 +550,40 @@ bool cSC4Simulator::OnTick(std::uint32_t) {
     }
     tickStart_ = Now();
     return true;
+}
+
+// ---- the simulation thread (built-in mod "simthread"; not in the original) ---------------------------------------
+
+void cSC4Simulator::GapMark() {
+    if (!gapsOn_) return;
+    const double now = platform::PerfNowMs(), gap = now - gapLast_;
+    gapLast_ = now;
+    static const double kBins[7] = {0.1, 0.5, 1, 2, 5, 10, 25};
+    int bin = 0;
+    while (bin < 7 && gap >= kBins[bin]) ++bin;
+    ++report_.gaps[bin];
+    if (gap > report_.gapMax) report_.gapMax = gap;
+}
+
+bool cSC4Simulator::WorkDue() const {
+    if (platform::FixedStep()) platform::ThreadCheckFail("cSC4Simulator::WorkDue under fixed step");
+    if (pauseCount_ >= 1 || hiddenPauseCount_ >= 1) return false;
+    if (!sets_[0].agents.empty() || !sets_[1].agents.empty()) return true;   // the calendar stands still for them
+    for (int k = 2; k < kIntervalIdle; ++k)
+        if (sets_[k].cursor != sets_[k].agents.end()) return true;           // a round unfinished (a boundary may wait on it)
+    return Now() - paceStart_ >= msPerInterval_;                             // a day due by the pace
+}
+
+bool cSC4Simulator::NextPaceDueMs(std::uint32_t& due) const {
+    if (pauseCount_ >= 1 || hiddenPauseCount_ >= 1) return false;
+    due = paceStart_ + msPerInterval_;
+    return true;
+}
+
+std::uint32_t cSC4Simulator::TickPeriodMs() const {
+    int rate = 30;
+    if (pauseCount_ < 1 && hiddenPauseCount_ < 1 && targetFrameRate_ > 0) rate = targetFrameRate_;
+    return static_cast<std::uint32_t>(1000 / rate);
 }
 
 bool cSC4Simulator::AddAgent(cIGZMessageTarget2* agent, int interval, const cIGZString& name, std::uint32_t flags) {
@@ -610,6 +663,8 @@ void cSC4Simulator::SetCityEstablished(bool established) {
 // ---- persistence ------------------------------------------------------------------------------------------
 
 bool cSC4Simulator::Write(cIGZOStream& stream) const {
+    // a save always meets a finished tick (rule H): the main thread owns the city only between ticks
+    if (inTick_ && platform::CityWorkerExists()) platform::ThreadCheckFail("cSC4Simulator::Write inside a tick");
     stream.SetUint16(4);
     stream.SetUint8(inTick_);
     stream.SetUint8(cityEstablished_);

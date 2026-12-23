@@ -1,7 +1,9 @@
 #include "render/gd/TextureTable.h"
 
+#include <algorithm>
 #include <cstring>
 
+#include "platform/CityLock.h"
 #include "render/GDIndexOps.h"
 #include "render/TexelOps.h"
 
@@ -162,6 +164,13 @@ bool cTextureTable::LoadTextureLevel(std::uint32_t id, std::uint32_t level, std:
     return true;
 }
 
+void cTextureTable::LevelSize(std::uint32_t id, std::uint32_t level, std::uint32_t& width, std::uint32_t& height) const {
+    width = height = 0;
+    if (!HasTexture(id)) return;
+    width = std::max<std::uint32_t>(1, entries_[id].width >> level);
+    height = std::max<std::uint32_t>(1, entries_[id].height >> level);
+}
+
 bool cTextureTable::SetTextureParam(std::uint32_t id, std::uint32_t type, std::uint32_t value) {
     if (!IsValid(id) || type > 3) return false;
     TextureParams& p = entries_[id].params;
@@ -173,6 +182,126 @@ bool cTextureTable::GetTextureParams(std::uint32_t id, TextureParams& out) const
     if (!IsValid(id)) return false;
     out = entries_[id].params;
     return true;
+}
+
+// ---- cTextureQueue ----
+
+namespace {
+// The thread check: on the main thread a call that changes the table owns the city lock (the simulation thread's calls, made
+// while it holds the lock, are queued).
+void CheckOwner(const char* what) {
+    if (platform::OnMainThread()) platform::AssertCityOwner(what);
+}
+}  // namespace
+
+std::unique_lock<std::mutex> cTextureQueue::Lock() const {
+    return platform::CityWorkerExists() ? std::unique_lock<std::mutex>(mutex_) : std::unique_lock<std::mutex>();
+}
+
+std::uint32_t cTextureQueue::NewTexture() {
+    CheckOwner("cTextureQueue::NewTexture");
+    const auto lock = Lock();
+    return table_.NewTexture();
+}
+
+bool cTextureQueue::IsValid(std::uint32_t id) const {
+    const auto lock = Lock();
+    return table_.IsValid(id);
+}
+
+bool cTextureQueue::Empty() const {
+    const auto lock = Lock();
+    return queue_.empty();
+}
+
+void cTextureQueue::FreeTexture(std::uint32_t id, bool queue) {
+    CheckOwner("cTextureQueue::FreeTexture");
+    const auto lock = Lock();
+    if (!queue) { table_.FreeTexture(id); return; }
+    Command c;
+    c.kind = Command::kFree;
+    c.id = id;
+    queue_.push_back(std::move(c));
+}
+
+bool cTextureQueue::CreateTexture(std::uint32_t id, std::uint32_t hint, std::uint32_t format, std::uint32_t width, std::uint32_t height,
+                                  std::uint32_t mipLevels, bool queue) {
+    CheckOwner("cTextureQueue::CreateTexture");
+    const auto lock = Lock();
+    if (!queue) return table_.CreateTexture(id, hint, format, width, height, mipLevels);
+    Command c;
+    c.kind = Command::kCreate;
+    c.id = id;
+    c.hint = hint;
+    c.format = format;
+    c.width = width;
+    c.height = height;
+    c.mips = mipLevels;
+    queue_.push_back(std::move(c));
+    return true;
+}
+
+bool cTextureQueue::LoadTextureLevel(std::uint32_t id, std::uint32_t level, std::uint32_t x, std::uint32_t y, std::uint32_t width,
+                                     std::uint32_t height, std::uint32_t gdFormat, std::uint32_t gdType, std::uint32_t rowLengthPixels,
+                                     const void* pixels, bool queue) {
+    CheckOwner("cTextureQueue::LoadTextureLevel");
+    if (!queue) {
+        const auto lock = Lock();
+        return table_.LoadTextureLevel(id, level, x, y, width, height, gdFormat, gdType, rowLengthPixels, pixels);
+    }
+    Command c;
+    c.kind = Command::kLoad;
+    c.id = id;
+    c.level = level;
+    c.x = x;
+    c.y = y;
+    c.width = width;
+    c.height = height;
+    c.gdFormat = gdFormat;
+    c.gdType = gdType;
+    // the caller's buffer goes when the call returns: the bytes the table will read are copied, uncompressed rows packed to the
+    // width (an S3TC level whole); an untranslatable format keeps none and fails when it runs, as it would at once
+    std::uint32_t src;
+    if (pixels && height > 0 && TranslateGDFormatToSourceFormat(static_cast<int>(gdFormat), gdType, &src)) {
+        const auto* p = static_cast<const std::uint8_t*>(pixels);
+        c.compressed = src >= kSrcDXT1;
+        if (c.compressed) {
+            c.pixels.assign(p, p + std::size_t((width + 3) / 4) * ((height + 3) / 4) * (src == kSrcDXT1 ? 8 : 16));
+        } else {
+            const std::size_t bits = GetSourceFormatNumBits(src), packed = (width * bits) >> 3;
+            const std::size_t rowBytes = rowLengthPixels ? (rowLengthPixels * bits) >> 3 : packed;
+            c.pixels.resize(packed * height);
+            for (std::uint32_t r = 0; r < height; ++r) std::memcpy(c.pixels.data() + r * packed, p + r * rowBytes, packed);
+        }
+    }
+    const auto lock = Lock();
+    queue_.push_back(std::move(c));
+    return true;
+}
+
+std::uint32_t cTextureQueue::Run() {
+    CheckOwner("cTextureQueue::Run");
+    const auto lock = Lock();
+    std::uint32_t failed = 0;
+    for (Command& c : queue_) {
+        switch (c.kind) {
+        case Command::kFree: table_.FreeTexture(c.id); break;
+        case Command::kCreate: failed += table_.CreateTexture(c.id, c.hint, c.format, c.width, c.height, c.mips) ? 0 : 1; break;
+        case Command::kLoad: {
+            if (c.compressed) {   // the table uploads the level whole, at the size the texture got
+                std::uint32_t w = 0, h = 0;
+                table_.LevelSize(c.id, c.level, w, h);
+                const std::size_t want = std::size_t((w + 3) / 4) * ((h + 3) / 4) * (table_.FormatOf(c.id) == kFmtDXT1 ? 8 : 16);
+                if (c.pixels.size() < want) c.pixels.resize(want);
+            }
+            const void* data = c.pixels.empty() ? nullptr : c.pixels.data();
+            failed += table_.LoadTextureLevel(c.id, c.level, c.x, c.y, c.width, c.height, c.gdFormat, c.gdType, 0, data) ? 0 : 1;
+            break;
+        }
+        }
+    }
+    queue_.clear();
+    return failed;
 }
 
 }  // namespace gd

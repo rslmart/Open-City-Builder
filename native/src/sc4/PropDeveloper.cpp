@@ -511,6 +511,7 @@ bool cSC4PropDeveloper::DoMessage(cIGZMessage2* message) {
         return true;
     }
     if (type == kPropMessageDay) {
+        ++stats_.dayCalls;
         DoIdle(0);   // the original calls DoIdle without setting its (ignored) argument
         if (g_host && g_host->Simulator()) {
             const cGZDate today = g_host->Simulator()->Date();   // vslot 0x30
@@ -631,6 +632,7 @@ bool cSC4PropDeveloper::DoMessage(cIGZMessage2* message) {
         return true;
     }
     if (type == kPropMessageIdleTime) {
+        ++stats_.idleCalls;
         DoIdle(static_cast<std::uint32_t>(payload.GetData3()));   // slot 0x98
         return true;
     }
@@ -700,6 +702,7 @@ void cSC4PropDeveloper::DoIdle(std::uint32_t elapsed) {
             z = cursorZ_ + step_;
             cursorZ_ = z;
             if (z > tractRect_.z1) {
+                ++stats_.sweeps;
                 cursorState_ = 2;
                 cursorX_ = 0;
                 cursorZ_ = 0;
@@ -1037,6 +1040,7 @@ void cSC4PropDeveloper::UpdateTract(int tractX, int tractZ) {
                     }
                 }
                 if (removed) {
+                    ++stats_.rejectRemoved;
                     g_host->PropManager()->RemoveProp(occupant);   // vslot 0xe8
                     unfilled[index] = true;
                 }

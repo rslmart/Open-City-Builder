@@ -1,5 +1,7 @@
 #include "app/NativeWinMgr.h"
 
+#include "platform/CityLock.h"
+
 #include "gz/WinInterfaces.h"
 #include "gz/RZServices.h"
 
@@ -85,6 +87,7 @@ void WinMgr::DispatchPostedMouse() {
 
 std::uint64_t WinMgr::RunModalLoop(cIGZWin* window, cIGZFrameWork*, std::uint32_t noResult, std::uint32_t abortCode) {
     if (!modalPump) return abortCode;   // nothing can end the dialog
+    platform::NestScope nest;   // the dialog's pump naps and presents without releasing the city lock: no tick under a dialog
     ++modalCount;
     ModalFrame frame;
     frame.window = window;

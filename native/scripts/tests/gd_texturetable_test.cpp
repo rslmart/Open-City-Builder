@@ -1,10 +1,17 @@
 // Observable behaviour of the driver's texture table: handle allocation / reuse, creation limits, parameters, alpha queries and
-// the pixel conversions of LoadTextureLevel.
+// the pixel conversions of LoadTextureLevel; and the upload queue the simulation thread uses (built-in mod "simthread"): the
+// backend sees the operations in the order the city lock changed hands.
+#include <csignal>
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <string>
 #include <vector>
 
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "platform/CityLock.h"
 #include "render/gd/TextureTable.h"
 #include "app/FshTexture.h"
 #include "s3d/FSH.h"
@@ -18,14 +25,16 @@ struct Recorder final : ITextureBackend {
     struct Surf { std::uint32_t format, w, h, mips; std::map<std::uint32_t, std::vector<std::uint8_t>> levels; };
     std::map<std::uint32_t, Surf> surfaces;
     int created = 0, destroyed = 0, uploads = 0;
-    bool CreateSurface(std::uint32_t id, std::uint32_t f, std::uint32_t w, std::uint32_t h, std::uint32_t m) override { surfaces[id] = {f, w, h, m, {}}; ++created; return true; }
-    void DestroySurface(std::uint32_t id) override { surfaces.erase(id); ++destroyed; }
+    std::vector<std::string> events;   // "create ID", "destroy ID", "load ID FIRSTBYTE", in order
+    bool CreateSurface(std::uint32_t id, std::uint32_t f, std::uint32_t w, std::uint32_t h, std::uint32_t m) override { surfaces[id] = {f, w, h, m, {}}; ++created; events.push_back("create " + std::to_string(id)); return true; }
+    void DestroySurface(std::uint32_t id) override { surfaces.erase(id); ++destroyed; events.push_back("destroy " + std::to_string(id)); }
     bool UploadLevel(std::uint32_t id, std::uint32_t level, std::uint32_t, std::uint32_t, std::uint32_t rw, std::uint32_t rh, const std::uint8_t* d, bool compressed) override {
         ++uploads;
         auto& s = surfaces[id];
         const std::uint32_t w = rw, h = rh;
         const std::size_t n = compressed ? ((w + 3) / 4) * ((h + 3) / 4) * (s.format == kFmtDXT1 ? 8 : 16) : std::size_t(w) * h * 4;
         s.levels[level].assign(d, d + n);
+        events.push_back("load " + std::to_string(id) + " " + std::to_string(d[0]));
         return true;
     }
 };
@@ -41,9 +50,100 @@ struct TableDriver {
         table.LoadTextureLevel(id, level, x, y, w, h, format, type, row, pixels);
     }
 };
+// The simulation thread's tick (a fake one, on a real city lock): a texture made and loaded with pattern A, another deleted.
+struct UploadTick final : platform::CityWorkerHooks {
+    cTextureTable* table = nullptr;
+    cTextureQueue* queue = nullptr;
+    std::uint32_t x = 0, y = 0, other = 0;
+    bool done = false, yStillValid = false, xNotYetThere = false;
+    bool CanTick() override { return !done; }
+    double MsUntilTick() override { return 0.0; }
+    std::uint32_t Tick(std::uint32_t) override {
+        const std::uint8_t a[4] = {0xaa, 0xaa, 0xaa, 0xaa};
+        x = queue->NewTexture();
+        queue->CreateTexture(x, 0, kFmtARGB8888, 1, 1, 1, true);
+        queue->LoadTextureLevel(x, 0, 0, 0, 1, 1, 3, 1, 0, a, true);
+        queue->FreeTexture(y, true);
+        other = queue->NewTexture();   // the deleted handle is not handed out while its delete is queued
+        yStillValid = queue->IsValid(y) && other != y;
+        xNotYetThere = queue->IsValid(x) && !table->HasTexture(x);
+        done = true;
+        return 1;
+    }
+};
+cTextureQueue* g_queue = nullptr;
+void RunQueue() { if (g_queue) g_queue->Run(); }   // the reacquire hook (the driver's RunUploads)
 }  // namespace
 
+// The order test: the worker's queued create X / load X with A / delete Y reach the backend when the main thread takes the lock
+// back, before the main thread's own load of X with B; and Y is handed out again only after its delete reached the backend.
+void TestUploadOrder() {
+    platform::MarkMainThread();
+    Recorder rec;
+    cTextureTable table(&rec);
+    cTextureQueue queue(table);
+    table.Init();
+    UploadTick tick;
+    tick.table = &table;
+    tick.queue = &queue;
+    tick.y = queue.NewTexture();
+    CHECK(queue.CreateTexture(tick.y, 0, kFmtARGB8888, 1, 1, 1, false));
+    rec.events.clear();
+    g_queue = &queue;
+    platform::SetCityReacquireHook(&RunQueue);
+    platform::CityStartWorker(platform::SimThreadMode::Normal, &tick);
+    {
+        platform::CityReleaseWindow window;   // the worker ticks while the main thread is released
+        window.WaitForDay(5000);
+        CHECK(tick.done && rec.events.empty());   // nothing reached the backend from the worker
+    }
+    // the main thread has the lock back: the queue ran first
+    const std::uint8_t b[4] = {0xbb, 0xbb, 0xbb, 0xbb};
+    CHECK(queue.LoadTextureLevel(tick.x, 0, 0, 0, 1, 1, 3, 1, 0, b, false));
+    const std::uint32_t reused = queue.NewTexture();
+    const std::string x = std::to_string(tick.x), y = std::to_string(tick.y);
+    const std::vector<std::string> want = {"create " + x, "load " + x + " 170", "destroy " + y, "load " + x + " 187"};
+    CHECK(rec.events == want);
+    CHECK(tick.yStillValid && tick.xNotYetThere && reused == tick.y && queue.Empty());
+    platform::CityShutdownRelease();
+    platform::SetCityReacquireHook(nullptr);
+    g_queue = nullptr;
+}
+
+// The thread check (OCB_THREADCHECK, as the tests build): with a simulation thread running and the city lock released, a
+// main-thread call that changes the table aborts. Run in a forked child, its stderr read back through a pipe.
+void TestUnlockedMutationAborts() {
+    int fds[2];
+    CHECK(pipe(fds) == 0);
+    const pid_t child = fork();
+    if (child == 0) {
+        dup2(fds[1], 2);
+        platform::MarkMainThread();
+        Recorder rec;
+        cTextureTable table(&rec);
+        cTextureQueue queue(table);
+        UploadTick idle;
+        idle.done = true;   // CanTick false: the worker only sleeps
+        platform::CityStartWorker(platform::SimThreadMode::Normal, &idle);
+        platform::CityReleaseWindow window;
+        queue.NewTexture();   // cGLGDriver::GenTextures' call, without the lock
+        _exit(0);
+    }
+    close(fds[1]);
+    char buf[256] = {};
+    std::string err;
+    for (ssize_t n; (n = read(fds[0], buf, sizeof buf)) > 0;) err.append(buf, std::size_t(n));
+    close(fds[0]);
+    int status = 0;
+    CHECK(waitpid(child, &status, 0) == child);
+    CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT);
+    CHECK(err.find("thread check: cTextureQueue::NewTexture reached without the city lock") != std::string::npos);
+    std::printf("unlocked mutation: %s", err.c_str());
+}
+
 int main() {
+    TestUnlockedMutationAborts();
+    TestUploadOrder();
     Recorder rec;
     cTextureTable t(&rec);
     t.Init();

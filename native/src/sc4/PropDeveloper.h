@@ -424,6 +424,9 @@ public:
     // Instrument (not in the original): what the tract walk has seen and done since the developer was made.
     struct WalkStats {
         std::int64_t tracts = 0, lotsFound = 0, lotsLivable = 0, networkLots = 0, tractsWithLots = 0, noShare = 0, slots = 0, kept = 0, removed = 0, createCalls = 0, created = 0;
+        // the simulation thread's paired runs (built-in mod "simthread"): idle-time messages, day messages (each runs DoIdle(0)),
+        // completed passes over the tract rectangle, and props removed because their requester no longer selects them
+        std::int64_t idleCalls = 0, dayCalls = 0, sweeps = 0, rejectRemoved = 0;
     };
     const WalkStats& Stats() const { return stats_; }
     const std::vector<cISC4PropOccupant*>& StateProps() const { return stateProps_; }

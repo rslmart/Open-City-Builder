@@ -62,6 +62,7 @@
 #include "app/NativeCityClasses.h"
 #include "rz/cRZFile.h"
 #include "rz/cRZMessage2Standard.h"
+#include "platform/CityLock.h"
 
 namespace native {
 void SetTerrainHostCity(cISC4City* city);   // NativeTerrainHost.cpp
@@ -529,6 +530,7 @@ void InstallCityServices(cSC4App& app) {
 }
 
 bool LoadCityFile(cSC4App& app, const std::string& path, cRZAutoRefCount<cISC4RegionalCity>* holder) {
+    platform::ParkScope park;   // a lifecycle site: the simulation thread does not tick until it ends (the round-trip save included)
     InstallCityServices(app);
     ForgetLotSerializables();
     const bool loaded = app.LoadCity(cRZString(path.c_str()), holder);
@@ -588,6 +590,7 @@ bool LoadCityFile(cSC4App& app, const std::string& path, cRZAutoRefCount<cISC4Re
 // specification, the app makes the city for the regional city (RequestNewCity, vslot 0x18), the picture is let go, the city is
 // saved to its own file (GetCity vslot 0x94 -> GetCitySaveFilePath, SaveCity vslot 0x40) and closed (CloseCity vslot 0x38).
 bool NewRegionCityFromHeightField(cSC4App& app, cRZAutoRefCount<cISC4RegionalCity>* holder, cIGZBuffer* heights) {
+    platform::ParkScope park;
     InstallCityServices(app);
     ForgetLotSerializables();
     app.SetNewCityHeightImage(heights);

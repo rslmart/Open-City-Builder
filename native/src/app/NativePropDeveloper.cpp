@@ -38,6 +38,7 @@
 #include "sc4/cSC4ZoneManager.h"
 #include "sc4/cSTETerrain.h"
 #include "gz/SimHostRegistry.h"
+#include "platform/CityLock.h"
 
 
 namespace native {
@@ -380,6 +381,33 @@ void NativePropDeveloperReport() {
     for (const auto& entry : developer->EffectProps()) effects += entry.second.size();
     std::printf("propdev: effect ids %zu, effect props %zu\n", developer->EffectProps().size(), effects);
     std::fflush(stdout);
+}
+
+void NativeSimCounters(const char* label) {
+    if (!platform::PerfLogOn()) return;
+    static cSC4PropDeveloper::WalkStats last;
+    static const cSC4PropDeveloper* lastDeveloper = nullptr;
+    static std::uint64_t lastIdle = 0;
+    static std::uint32_t lastDay = 0;
+    const auto* developer = Serializable<cSC4PropDeveloper>(CityComponent::PropDeveloper, kGZCLSID_cSC4PropDeveloper);
+    const sc4::cSC4Simulator* simulator = CitySimulatorObject();
+    if (!developer || !simulator) return;
+    const cSC4PropDeveloper::WalkStats& now = developer->Stats();
+    const std::uint64_t idle = simulator->IdleMessagesSent();
+    const std::uint32_t day = simulator->GetSimDateNumber();
+    if (label && developer == lastDeveloper) {
+        const auto d = [](std::int64_t a, std::int64_t b) { return static_cast<long long>(a - b); };
+        platform::PerfNote("simcounters: %s days %u idlemsgs %llu propidle %lld propday %lld tractsteps %lld sweeps %lld withlots %lld "
+                           "created %lld createcalls %lld removed %lld rejectremoved %lld kept %lld", label, day - lastDay,
+                           static_cast<unsigned long long>(idle - lastIdle), d(now.idleCalls, last.idleCalls), d(now.dayCalls, last.dayCalls),
+                           d(now.tracts, last.tracts), d(now.sweeps, last.sweeps), d(now.tractsWithLots, last.tractsWithLots),
+                           d(now.created, last.created), d(now.createCalls, last.createCalls), d(now.removed, last.removed),
+                           d(now.rejectRemoved, last.rejectRemoved), d(now.kept, last.kept));
+    }
+    last = now;
+    lastDeveloper = developer;
+    lastIdle = idle;
+    lastDay = day;
 }
 
 }  // namespace native

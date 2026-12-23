@@ -118,6 +118,8 @@ void RemoveCitySimulatorAgent(cIGZMessageTarget2* agent) {
     if (cSC4Simulator* simulator = CitySimulator()) simulator->RemoveAgent(agent);
 }
 
+bool SimulatorServicesRegistered() { return !g_ticked.empty(); }
+
 // One framework tick for the services the simulator host registered (cGZFramework::OnTick over its tick list).
 void TickSimulatorServices(std::uint32_t tickNumber) {
     const std::vector<cIGZSystemService*> snapshot = g_ticked;
