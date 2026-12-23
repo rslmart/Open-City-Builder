@@ -1157,6 +1157,15 @@ bool SC4DrawContext::ProjectAhead(const float* point, float scale) {
     return true;
 }
 
+void SC4DrawContext::RecordStart() {
+    if (!tape_) return;
+    SetDefaultRenderStateUnilaterally();
+    RecordCamera();
+    tape_->Put([enable = lighting_, light = cS3DVector3{ambientLight_[0], ambientLight_[1], ambientLight_[2]}](SC4DrawContext& c, std::byte*) {
+        c.ApplyLighting(enable, light);
+    });
+}
+
 void SC4DrawContext::LendVertices(const void* begin, std::size_t bytes) {
     if (!tape_) return;
     tape_->lentBegin = static_cast<const std::byte*>(begin);

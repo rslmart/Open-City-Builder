@@ -110,6 +110,10 @@ public:
     // cSC4TutorialRegistry::SetActive @ 0x1006433ee, reached through cISC4App vslot 0x178.
     virtual void SetTutorialActive(int guid, bool active) = 0;
 
+    // Port (app/NativeHugeTiles.h): config.bmp of the region at `directory` was just read, its saves not yet: a Combine or Split
+    // of its tiles that was interrupted is ended.
+    virtual void SettleCombinedTiles(const cRZString& directory, class cISC4Region& region) { (void)directory, (void)region; }
+
     // cISC4RegionalCity virtuals the partial interface does not declare (original vslot).
     virtual void GetCityPosition(const cISC4RegionalCity* city, int& x, int& z) = 0;        // 0x28
     virtual void GetCitySize(const cISC4RegionalCity* city, int& width, int& height) = 0;   // 0x38
@@ -161,6 +165,8 @@ public:
     virtual bool ResetTutorialCity(int guid) = 0;                                        // [22] 0xb0
     virtual void GetCityLocations(std::vector<cLocation>& out) = 0;                      // [23] 0xb8
     virtual void GetBoundingRect(sc4::SC4RectT<int>& out) = 0;                           // [24] 0xc0
+    // Port: the path of a save in the region's folder that could not be read when it opened (its tile is unknown), or empty.
+    virtual const cRZString& UnreadableSave() const { static const cRZString none; return none; }
 };
 
 class cSC4Region : public cISC4Region {
@@ -208,7 +214,8 @@ public:
     void LoadCityLocations();                                                        // 0x1002a26ce
     void LoadCities();                                                               // 0x1002a2982
     void MoveOverflowCitiesToDownloadDirectory();                                    // 0x1002a2c1c
-    static void LoadCitiesFromDirectory(RegionCityList& out, const cRZString& directory);   // 0x1002a3fd4
+    const cRZString& UnreadableSave() const override { return unreadableSave_; }
+    static void LoadCitiesFromDirectory(RegionCityList& out, const cRZString& directory, cRZString* unreadable = nullptr);   // 0x1002a3fd4
     bool IsCitySpaceOccupied(cISC4RegionalCity* city);                                // 0x1002a428e
     void ParseCityLocations(cIGZBuffer* buffer);                                      // 0x1002a5630
     static cSC4Region* CreateRegion(const cIGZString& name);                          // 0x1002a4ec8
@@ -232,6 +239,7 @@ private:
     std::vector<cLocation> locations_;    // +0x88
     // +0xa0. The value is a raw holder, see the leaks quirk above.
     std::unordered_map<sc4::SC4PointT<int>, cRZAutoRefCount<cISC4RegionalCity>*, RegionalCellHashFunction> citiesByCell_;
+    cRZString unreadableSave_;            // port
     bool initialized_ = false;            // +0x08
     std::uint32_t refCount_ = 0;          // +0x0c
 };

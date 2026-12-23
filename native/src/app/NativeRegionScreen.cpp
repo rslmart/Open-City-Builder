@@ -261,11 +261,10 @@ private:
 } g_regionCameraHost;
 // The animation tick manager (GZCOM 0xa9c73857 / iid 0x86ad10ed): Init / Shutdown / DoAnimationTick (vslots 0x18 / 0x20 / 0x48).
 // InitApplicationServices (i386 0x001a114a) creates a NEW manager each time, so the region never inherits the city's pause count
-// (cSC4App::PartialCloseCity pauses the animation and nothing resumes it): the shared native manager is shut down first.
+// (cSC4App::PartialCloseCity pauses the animation and nothing resumes it): the city view stopped the shared one in its Shutdown.
 class FrameService final : public IRegionFrameService {
 public:
     bool Init() override {
-        StopAnimationTicks();
         const bool ok = StartAnimationTicks();
         if (std::getenv("SC4_PAUSEDEBUG") && AnimationTickManager())
             std::printf("game pause: region animation ticks start, paused %d\n", int(AnimationTickManager()->IsAnimationSystemPaused()));
@@ -853,8 +852,12 @@ public:
         square->Release();
         return made;
     }
-    // cISC4App [13] LoadCity(name, city): the port's app loads a regional city by its save path, as LaunchCityFromRegion does
-    bool LaunchRegionCityByName(const cRZString&, RegionCityRef* city) override { return LaunchCityFromRegion(city) != 0; }
+    // cISC4App [13] LoadCity(name, city): the port's app loads a regional city by its save path, as LaunchCityFromRegion does; a
+    // tile without one is left to that call, which follows (a combined tile that cannot open says so once)
+    bool LaunchRegionCityByName(const cRZString&, RegionCityRef* city) override {
+        auto* adapter = city ? dynamic_cast<CityAdapter*>(city->get()) : nullptr;
+        return adapter && !adapter->SavePath().empty() && LaunchCityFromRegion(city) != 0;
+    }
     cIGZBuffer* heightBitmap_ = nullptr;   // MakeWholeRegion's picture while it runs
     // cISC4App [39] GetNewCitySpecification() +0x200 = 0: no height picture for the next new city
     void ClearRegionViewSlot() override { if (cSC4App* app = BootApplication()) app->SetNewCityHeightImage(nullptr); }
@@ -869,25 +872,18 @@ public:
         cISC4Region* region = ActiveRegion();
         if (path.empty()) {   // no city file yet: a new city on the tile
             if (std::getenv("SC4_DEBUG")) std::fprintf(stderr, "launch city: new city at %d,%d\n", x, z);
-            // port (phase 14): a combined 512x512 tile's first city takes the four large tiles' terrain (cSTETerrain::Create)
+            // port (phase 14): a combined tile's first city takes the four tiles' terrain (cSTETerrain::Create)
             std::vector<cIGZPersistDBSegment*> parts;
             native::HugeTileParts saves;
             int tilesX = 0, tilesZ = 0;
             adapter->GetSize(tilesX, tilesZ);
-            if (tilesX == 8 && g_services.app && native::ReadHugeTileParts(ActiveRegionDirectory(), x, z, saves)) {
-                bool all = true;
-                for (const std::string& save : saves.saves) {
-                    cIGZPersistDBSegment* segment = save.empty() ? nullptr : sc4::SC4OpenSaveGame(cRZString(save.c_str()), false, true);
-                    if (!segment) all = false;
-                    parts.push_back(segment);
-                }
-                if (all) g_services.app->SetNewCityCombinedParts(parts);
-                if (std::getenv("SC4_DEBUG")) std::fprintf(stderr, "launch city: combined tile, %s\n", all ? "four saves" : "a save is missing: flat terrain");
+            if (tilesX >= 8 && g_services.app && native::ReadHugeTileParts(ActiveRegionDirectory(), x, z, tilesX, saves)) {
+                if (!OpenParts(saves, tilesX, parts)) return 0;
+                g_services.app->SetNewCityCombinedParts(parts);
             }
             const bool made = region && g_services.newCity && g_services.newCity(region->GetCity(x, z));
             if (g_services.app) g_services.app->SetNewCityCombinedParts({});
-            for (cIGZPersistDBSegment* segment : parts)
-                if (segment) sc4::SC4CloseSaveGame(segment);
+            CloseParts(parts);
             return made ? 1 : 0;
         }
         return g_services.loadCity(path, region ? region->GetCity(x, z) : nullptr) ? 1 : 0;
@@ -928,25 +924,59 @@ public:
         Concrete(holder->get())->GetPosition(atX, atZ);
         return atX == x && atZ == z && !Concrete(holder->get())->GetEstablished();
     }
-    bool CombineTiles(int x, int z) override {
+    // The four saves of a combined tile of `side` region cells, opened for their terrain (nullptr for a tile that never had one;
+    // CloseParts after). False, and the player told, when a save is there but its terrain cannot be read.
+    static bool OpenParts(const native::HugeTileParts& saves, int side, std::vector<cIGZPersistDBSegment*>& parts) {
+        bool ok = !saves.damaged;
+        const std::uint32_t cells = std::uint32_t(side) * 32;   // a part's side: half of the tile's, 64 cells to a region cell
+        std::vector<float> altitudes;
+        std::int32_t type = 0;
+        for (const std::string& save : saves.saves) {
+            if (!ok) break;
+            parts.push_back(save.empty() ? nullptr : sc4::SC4OpenSaveGame(cRZString(save.c_str()), false, true));
+            ok = save.empty() || (parts.back() && sc4::cSTETerrain::ReadPart(parts.back(), cells, cells, altitudes, type));
+        }
+        if (ok) return true;
+        CloseParts(parts);
+        return Refuse(side, "One  of  the  four  saves  this  tile  is  made  from  cannot  be  read.  Nothing  was  changed.");
+    }
+    static bool Refuse(int side, const std::string& text) {
+        nSC4UI::GenericNotificationDialog(cRZString(side == 8 ? "512x512 City" : "1024x1024 City"), cRZString(text.c_str()));
+        return false;
+    }
+    static void CloseParts(std::vector<cIGZPersistDBSegment*>& parts) {
+        for (cIGZPersistDBSegment* segment : parts)
+            if (segment) sc4::SC4CloseSaveGame(segment);
+        parts.clear();
+    }
+    bool CombineTiles(int x, int z, int side) override {
         cISC4Region* region = ActiveRegion();
         const std::string directory = ActiveRegionDirectory();
         if (!region || directory.empty()) return false;
-        native::HugeTileParts parts;
+        const std::string unreadable = region->UnreadableSave().ToChar();
+        if (!unreadable.empty())   // it would be left behind, its tile taken for an empty one
+            return Refuse(side, "A  save  in  this  region's  folder  cannot  be  read  and  may  be  one  of  these  tiles.  Move  it  out  of  the  folder  first:  " +
+                                    unreadable.substr(unreadable.find_last_of("/\\") + 1));
+        native::HugeTileParts parts, inner;
         for (int i = 0; i < 4; ++i) {
-            cRZAutoRefCount<cISC4RegionalCity>* holder = region->GetCity(x + (i & 1) * 4, z + (i >> 1) * 4);
-            if (!holder || !holder->get()) continue;
+            const int partX = x + (i & 1) * side / 2, partZ = z + (i >> 1) * side / 2;
+            cRZAutoRefCount<cISC4RegionalCity>* holder = region->GetCity(partX, partZ);
             cRZString path;
-            Concrete(holder->get())->GetCitySaveFilePath(path);
+            if (holder && holder->get()) Concrete(holder->get())->GetCitySaveFilePath(path);
             if (path.Strlen() != 0 && cRZFile::FileExists(path)) parts.saves[std::size_t(i)] = path.ToChar();
+            else if (side == 16 && native::ReadHugeTileParts(directory, partX, partZ, 8, inner))   // its land is in those saves only
+                return Refuse(side, "One  of  these  tiles  is  itself  combined  and  has  no  save  of  its  own  yet.  Open  it  once  and  save  it  first.");
         }
+        std::vector<cIGZPersistDBSegment*> opened;
+        if (!OpenParts(parts, side, opened)) return false;
+        CloseParts(opened);
         region->Shutdown();
-        const bool combined = native::CombineHugeTile(directory, x, z, parts);
+        const bool combined = native::CombineHugeTile(directory, x, z, side, parts);
         region->Init();
-        if (combined) MakeCombinedCity(x, z);
+        if (combined) MakeCombinedCity(x, z, side);
         return combined;
     }
-    bool SplitTile(int x, int z) override {
+    bool SplitTile(int x, int z, int side) override {
         cISC4Region* region = ActiveRegion();
         const std::string directory = ActiveRegionDirectory();
         if (!region || directory.empty()) return false;
@@ -954,35 +984,28 @@ public:
         cRZString save;
         if (holder && holder->get()) Concrete(holder->get())->GetCitySaveFilePath(save);
         region->Shutdown();
-        const bool split = native::SplitHugeTile(directory, x, z, save.Strlen() ? save.ToChar() : "");   // the 512 city's save goes with it
+        const bool split = native::SplitHugeTile(directory, x, z, side, save.Strlen() ? save.ToChar() : "");   // the big city's save goes with it
         region->Init();
         return split;
     }
     // The combined tile's city made at once from the four saves' terrain and saved (MakeWholeRegion's per-city step: new city,
     // save, close), so the region shows the tile's own picture; without saves the tile stays empty (flat, as a new tile).
-    void MakeCombinedCity(int x, int z) {
+    void MakeCombinedCity(int x, int z, int side) {
         native::HugeTileParts saves;
         cISC4Region* region = ActiveRegion();
-        if (!region || !g_services.app || !native::ReadHugeTileParts(ActiveRegionDirectory(), x, z, saves)) return;
         std::vector<cIGZPersistDBSegment*> parts;
-        bool all = true;
-        for (const std::string& save : saves.saves) {
-            cIGZPersistDBSegment* segment = save.empty() ? nullptr : sc4::SC4OpenSaveGame(cRZString(save.c_str()), false, true);
-            all = all && segment;
-            parts.push_back(segment);
-        }
+        if (!region || !g_services.app || !native::ReadHugeTileParts(ActiveRegionDirectory(), x, z, side, saves) || !OpenParts(saves, side, parts)) return;
         RegionViewCity tile;
         tile.x = x;
         tile.z = z;
-        tile.size = 3;
-        if (all && FindOrCreateCity(tile, true)) {
+        tile.size = side == 8 ? 3 : 4;
+        if (FindOrCreateCity(tile, true)) {
             g_services.app->SetNewCityCombinedParts(parts);
             const bool made = native::NewRegionCityFromHeightField(*g_services.app, region->GetCity(x, z), nullptr);   // no picture
             g_services.app->SetNewCityCombinedParts({});
             if (std::getenv("SC4_DEBUG")) std::fprintf(stderr, "huge tiles: combined city %d,%d made and saved %d\n", x, z, made ? 1 : 0);
         }
-        for (cIGZPersistDBSegment* segment : parts)
-            if (segment) sc4::SC4CloseSaveGame(segment);
+        CloseParts(parts);
     }
     static std::string ActiveRegionDirectory() { return RegionDirectoryOf(ActiveRegion()); }
     static std::string RegionDirectoryOf(cISC4Region* region) {

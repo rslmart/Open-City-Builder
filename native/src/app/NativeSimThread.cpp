@@ -8,10 +8,15 @@
 #include "app/NativeCity.h"
 #include "app/NativeMods.h"
 #include "app/NativeSceneTextures.h"
+#include "gz/Win.h"
+#include "gz/WinProc.h"
+#include "gz/cGZMessageServer2.h"
 #include "platform/CityLock.h"
 #include "platform/PerfLog.h"
 #include "platform/SimClock.h"
+#include "sc4/ServiceLocator.h"
 #include "sc4/Simulator.h"
+#include "sc4/ViewInputControl.h"
 
 namespace native {
 
@@ -65,6 +70,11 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
     }
 };
 
+// Windows, their procedures and the city view's tools: the main thread's, also while the simulation ticks.
+bool IsWindowListener(cIGZMessageTarget2* target) {
+    return dynamic_cast<cGZWin*>(target) || dynamic_cast<gz::cIGZWinProc*>(target) || dynamic_cast<sc4::cSC4ViewInputControl*>(target);
+}
+
 }  // namespace
 
 void StartSimThread(bool rendererIsGL) {
@@ -78,6 +88,7 @@ void StartSimThread(bool rendererIsGL) {
         else if (!rendererIsGL) std::printf("simthread: off (Vulkan renderer; the simulation thread runs with OpenGL only)\n");
         else std::printf("simthread: off (fixed step: the simulation ticks in the frame)\n");
     }
+    if (auto* server = static_cast<cGZMessageServer2*>(SL::spMS2); server && mode == platform::SimThreadMode::Normal) server->HoldForWindows(&IsWindowListener);
     static SimThreadHooks hooks;
     platform::CityStartWorker(mode, &hooks);
 }

@@ -930,8 +930,11 @@ public:
     void SaveObliterated(cIGZPersistDBSegment* segment);             // 0x100740de0
     void LoadObliterated(cIGZPersistDBSegment* segment);             // 0x100740e12
     // Port (phase 14): the altitudes of four saves of half this grid's size each (north-west, north-east, south-west, south-east),
-    // laid side by side; the shared edge lines come from the later part. False when a part is missing or not half the size.
+    // laid side by side; the shared edge lines come from the later part. A null part (a tile that never had a save) is flat at a new
+    // city's height. False when a part's terrain cannot be read (ReadPart).
     bool LoadCombined(const std::vector<cIGZPersistDBSegment*>& parts);
+    // One part's altitudes, row by row, and terrain type; false unless it is the readable terrain of cellsX x cellsZ cells.
+    static bool ReadPart(cIGZPersistDBSegment* part, std::uint32_t cellsX, std::uint32_t cellsZ, std::vector<float>& altitudes, std::int32_t& type);
     bool SaveEdgeAltitudes(int edge, cIGZPersistDBSegment* segment) const;    // 0x10073f3fc
     bool LoadEdgeAltitudes(int edge, cIGZPersistDBSegment* segment, std::vector<float>& out) const;  // 0x10073f85e
 
@@ -999,6 +1002,8 @@ public:
     // parts: scene::TerrainPart. Whoever writes one through WaterDepth() or Vertices() notes it.
     void SetFeed(TerrainFeed* feed) { feed_ = feed; }
     void Note(int parts, const TerrainRect& r);
+    // Port: moves when a cell's diagonal changes (the flags 0x3000), single or in bulk.
+    std::uint64_t SplitRevision() const { platform::AssertNotPreparing("cSTETerrain::SplitRevision"); return splitRevision_; }
     // The vertex indices between which every altitude written since the last call lies (first > last: none).
     struct AltitudeRange { std::uint32_t first = 0, last = 0xffffffffu; };
     AltitudeRange TakeChangedAltitudes() { return std::exchange(changedAltitudes_, AltitudeRange{0xffffffffu, 0}); }
@@ -1097,6 +1102,7 @@ private:
     std::vector<Vertex> vertices_;                // +0x88
     std::uint64_t altitudeRevision_ = NextRevision();   // PORT-ONLY
     std::uint64_t normalRevision_ = NextRevision();     // PORT-ONLY
+    std::uint64_t splitRevision_ = NextRevision();      // PORT-ONLY
     AltitudeRange changedAltitudes_;                    // PORT-ONLY
     TerrainFeed* feed_ = nullptr;                       // PORT-ONLY
     std::vector<float> waterDepth_;               // cSTESurfaceWater vertex +0x0 (elided class)

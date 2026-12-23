@@ -64,7 +64,6 @@ bool cSC4FlammabilitySimulator::Init() {
     const int tractsX = flammability_->GetTractCountX();
     const int tractsZ = flammability_->GetTractCountZ();
     cellsPerDay_ = (tractsZ * tractsX) / cellsPerDayDivisor_;
-    cellsSinceRoll_ = 0;
     cellWalk_.SetRect(0, 0, tractsX > 0 ? tractsX - 1 : 0, tractsZ > 0 ? tractsZ - 1 : 0);
     cellWalk_.SetModular(true);
     sumFlammability_ = 0;
@@ -148,11 +147,12 @@ void cSC4FlammabilitySimulator::OnMessage(std::uint32_t type, ISimOccupant* occu
     }
 }
 
-// native (hugegrowth mod): with k > 1 the random-fire rolls leave the end of the pass and come k times in 40 days. They are
-// counted in cells, not passes: RandomIterator's clamp (0x1fd8c cells) ends a 512 city's pass after 20 days, a 1024's after 5.
+// native (hugegrowth mod): k rolls for a random fire in a pass, one after every 1/k of its cells; the one at its end is
+// EndOfCycle's, as in the original. Like the original's record, a save leaves the walk out: a loaded city rolls at once and
+// starts a fresh pass, whatever k is.
 void cSC4FlammabilitySimulator::DoDailySimulation() {
     const int scale = static_cast<int>(host_->GrowthScale());
-    const int cellsPerRoll = cellsPerDay_ * cellsPerDayDivisor_ / scale;
+    const int cellsPerRoll = flammability_->GetTractCountX() * flammability_->GetTractCountZ() / scale;
     for (int n = cellsPerDay_; n != 0; --n) {
         int x = 0, z = 0;
         // finish the pass (and start the next) whenever the walk has run out
@@ -173,10 +173,7 @@ void cSC4FlammabilitySimulator::DoDailySimulation() {
             ++zonedCells_;
             sumFlammability_ += value;
         }
-        if (scale > 1 && ++cellsSinceRoll_ >= cellsPerRoll) {
-            cellsSinceRoll_ = 0;
-            TryRandomFirestart();
-        }
+        if (scale > 1 && cellWalk_.Index() % cellsPerRoll == 0 && !cellWalk_.IsDone()) TryRandomFirestart();
     }
 }
 
@@ -263,32 +260,41 @@ void cSC4FlammabilitySimulator::EndOfCycle() {
     host_->AddHistoryValue(kHistoryFlammability, average_);
     ComputeHotspotList();
     candidates_.clear();
-    if (host_->GrowthScale() <= 1) TryRandomFirestart();   // native: with k > 1 DoDailySimulation rolls
+    TryRandomFirestart();
 }
 
+// Each candidate joins the first hotspot, in the order they were made, that is nearer than the merge distance, or makes a new
+// one. native: the hotspots are also kept by squares as wide as that distance, so only the nine squares around a candidate are
+// searched (the original compares with every hotspot: seconds for a 1024 city's pass); the result is the same.
 void cSC4FlammabilitySimulator::ComputeHotspotList() {
-    hotspots_.clear();
+    const int width = std::max(mergeDistance_, 1);
+    const int squaresX = flammability_->GetTractCountX() / width + 1, squaresZ = flammability_->GetTractCountZ() / width + 1;
+    std::vector<std::vector<std::size_t>> squares(static_cast<std::size_t>(squaresX) * static_cast<std::size_t>(squaresZ));
+    const auto square = [&](int sx, int sz) -> std::vector<std::size_t>& { return squares[static_cast<std::size_t>(sz * squaresX + sx)]; };
+    std::vector<tHotspot> found;
     for (const tHotspot& candidate : candidates_) {
-        bool merged = false;
-        for (tHotspot& existing : hotspots_) {
-            // Manhattan distance: |dx| + |dz| computed as (max - min) per axis
-            const int dx = std::max(existing.x, candidate.x) - std::min(existing.x, candidate.x);
-            const int dz = std::max(existing.z, candidate.z) - std::min(existing.z, candidate.z);
-            if (dx + dz < mergeDistance_) {
-                // running average of the merged positions weighted by the member count
-                existing.x = (existing.x * existing.weight + candidate.x) / (existing.weight + 1);
-                existing.z = (existing.z * existing.weight + candidate.z) / (existing.weight + 1);
-                existing.weight += 1;
-                merged = true;
-                break;
-            }
+        const int cx = candidate.x / width, cz = candidate.z / width;
+        std::size_t first = found.size();
+        for (int sz = std::max(cz - 1, 0); sz <= std::min(cz + 1, squaresZ - 1); ++sz)
+            for (int sx = std::max(cx - 1, 0); sx <= std::min(cx + 1, squaresX - 1); ++sx)
+                for (std::size_t i : square(sx, sz))   // Manhattan distance
+                    if (i < first && std::abs(found[i].x - candidate.x) + std::abs(found[i].z - candidate.z) < mergeDistance_) first = i;
+        if (first == found.size()) {
+            found.push_back(candidate);
+            square(cx, cz).push_back(first);
+            continue;
         }
-        if (!merged) hotspots_.push_back({candidate.x, candidate.z, candidate.weight});
+        // running average of the merged positions weighted by the member count
+        tHotspot& existing = found[first];
+        std::erase(square(existing.x / width, existing.z / width), first);
+        existing.x = (existing.x * existing.weight + candidate.x) / (existing.weight + 1);
+        existing.z = (existing.z * existing.weight + candidate.z) / (existing.weight + 1);
+        existing.weight += 1;
+        square(existing.x / width, existing.z / width).push_back(first);
     }
-    for (auto it = hotspots_.begin(); it != hotspots_.end();) {
-        if (it->weight < minHotspotWeight_) it = hotspots_.erase(it);
-        else ++it;
-    }
+    hotspots_.clear();
+    for (const tHotspot& hotspot : found)
+        if (hotspot.weight >= minHotspotWeight_) hotspots_.push_back(hotspot);
 }
 
 void cSC4FlammabilitySimulator::TryRandomFirestart() {

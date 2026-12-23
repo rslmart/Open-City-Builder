@@ -1016,17 +1016,23 @@ bool cSC4WinRegionScreen::LaunchRegionalCity(RegionCityRef* cityRef) {   // @ 0x
     return launched;
 }
 
+// Whether the mod of a combined tile's size (code 3 = 512x512, 4 = 1024x1024) is on.
+static bool CombinedSizeOn(IRegionScreenHost* host, int size) {
+    return host && (size == 3 ? host->HugeCitiesOn() : size == 4 && host->GiantCitiesOn());
+}
+
 bool cSC4WinRegionScreen::HugeTileBlock(const RegionViewCity& city, int& blockX, int& blockZ) const {
     IRegionScreenHost* host = RegionScreenHost();
-    if (!host || !host->HugeCitiesOn() || city.size != 2) return false;
-    auto undevelopedLarge = [&](int x, int z) {
+    const int size = int(city.size), step = 1 << size;
+    if (!CombinedSizeOn(host, size + 1)) return false;
+    auto undeveloped = [&](int x, int z) {
         for (const RegionViewCity& other : cities_)
-            if (other.x == x && other.z == z) return other.size == 2 && host->TileUndeveloped(x, z);
+            if (other.x == x && other.z == z) return int(other.size) == size && host->TileUndeveloped(x, z);
         return false;
     };
     for (int corner = 0; corner < 4; ++corner) {
-        const int x = city.x - (corner & 1) * 4, z = city.z - (corner >> 1) * 4;
-        if (undevelopedLarge(x, z) && undevelopedLarge(x + 4, z) && undevelopedLarge(x, z + 4) && undevelopedLarge(x + 4, z + 4)) {
+        const int x = city.x - (corner & 1) * step, z = city.z - (corner >> 1) * step;
+        if (undeveloped(x, z) && undeveloped(x + step, z) && undeveloped(x, z + step) && undeveloped(x + step, z + step)) {
             blockX = x;
             blockZ = z;
             return true;
@@ -1037,15 +1043,18 @@ bool cSC4WinRegionScreen::HugeTileBlock(const RegionViewCity& city, int& blockX,
 
 void cSC4WinRegionScreen::UpdateHugeTileButton(const RegionViewCity& city) {
     cIGZWin* signpost = view_ ? view_->SelectedSignpost() : nullptr;
-    cIGZWin* button = signpost ? signpost->GetChildWindowFromIDRecursive(kSignpostHugeTileButtonId) : nullptr;
-    if (!button) return;
-    IRegionScreenHost* host = RegionScreenHost();
+    if (!signpost) return;
+    auto show = [&](std::uint32_t id, const char* caption, bool possible) {
+        cIGZWin* button = signpost->GetChildWindowFromIDRecursive(id);
+        if (!button) return;
+        if (possible) button->SetCaption(cRZString(caption));
+        button->SetFlag(kWinVisible, possible);
+    };
     int blockX = 0, blockZ = 0;
-    const bool split = host && host->HugeCitiesOn() && city.size == 3;
-    const bool combine = !split && HugeTileBlock(city, blockX, blockZ);
+    const bool split = CombinedSizeOn(RegionScreenHost(), int(city.size)), combine = HugeTileBlock(city, blockX, blockZ);
     // two spaces per word break: the interface font draws a space barely wider than a letter gap
-    if (split || combine) button->SetCaption(cRZString(split ? "Split  into  four  tiles" : "Combine  into  512x512"));
-    button->SetFlag(kWinVisible, split || combine);
+    show(kSignpostHugeTileButtonId, split ? "Split  into  four  tiles" : "Combine  into  512x512", split || (combine && city.size == 2));
+    show(kSignpostGiantTileButtonId, "Combine  into  1024x1024", combine && city.size == 3);
 }
 
 void cSC4WinRegionScreen::SetUserPreferencesToCurrentRegion() {   // @ 0x10023b7bc
@@ -1458,29 +1467,31 @@ bool cSC4WinRegionScreen::GZOnCommand(std::uint32_t command, std::uint64_t param
         UpdatePopulation();
         return true;
     }
-    case kSignpostHugeTileButtonId: {   // port (phase 14): Combine four large tiles into a 512x512 tile, or Split one back
+    case kSignpostHugeTileButtonId:   // port (phase 14): Combine four tiles into one of twice the side, or Split one back
+    case kSignpostGiantTileButtonId: {
         RegionViewCity* selected = view_ ? view_->GetSelectedCity() : nullptr;
-        if (!selected || !host || !host->HugeCitiesOn()) return true;
-        const int x = selected->x, z = selected->z;
-        const bool splitting = selected->size == 3;
-        int blockX = x, blockZ = z;
+        if (!selected || !host) return true;
+        const bool splitting = param == kSignpostHugeTileButtonId && selected->size >= 3;
+        const int size = int(selected->size) + (splitting ? 0 : 1);   // the combined tile's
+        if (!splitting && size != (param == kSignpostHugeTileButtonId ? 3 : 4)) return true;
+        int blockX = selected->x, blockZ = selected->z;
+        if (splitting ? !CombinedSizeOn(host, size) : !HugeTileBlock(*selected, blockX, blockZ)) return true;
+        std::string text = splitting ? "Split  this  tile  into  four  " : "Combine  these  four  ";
+        text += size == 3 ? "large  tiles" : "512x512  tiles";
         if (splitting) {
-            RegionCityRef* cityRef = GetOrCreateRegionalCity(*selected, false);
-            const bool established = cityRef && cityRef->get() && cityRef->get()->IsOccupied();
-            const cRZString text(established ? "Split  this  tile  into  four  large  tiles?  The  city  on  it  is  deleted."
-                                             : "Split  this  tile  into  four  large  tiles?");
-            if (!nSC4UI::GenericConfirmationDialog(cRZString("512x512 City"), text, nullptr, nullptr)) return true;
+            RegionCityRef* cityRef = GetOrCreateRegionalCity(*selected, false);   // there when the tile has a save
+            const bool saved = cityRef && cityRef->get();
+            text += !saved ? "?" : cityRef->get()->IsOccupied() ? "?  The  city  on  it  is  deleted."
+                                                                : "?  Its  save  is  deleted,  with  any  changes  to  its  land.";
         } else {
-            if (!HugeTileBlock(*selected, blockX, blockZ)) return true;
-            if (!nSC4UI::GenericConfirmationDialog(cRZString("512x512 City"),
-                                                   cRZString("Combine  these  four  large  tiles  into  one  512x512  tile?  Split  undoes  it."), nullptr, nullptr))
-                return true;
+            text += size == 3 ? "  into  one  512x512  tile?  Split  undoes  it." : "  into  one  1024x1024  tile?  Split  undoes  it.";
         }
+        if (!nSC4UI::GenericConfirmationDialog(cRZString(size == 3 ? "512x512 City" : "1024x1024 City"), cRZString(text.c_str()), nullptr, nullptr)) return true;
         // Combine brings the new city up, saves and closes it (as MakeWholeRegion's per-city step), which can take the screen
         // down: the view position is kept first, the screen held around the act, and nothing of it used after (as there).
         SetUserPreferencesToCurrentPosition();
         AddRef();
-        const bool done = splitting ? host->SplitTile(x, z) : host->CombineTiles(blockX, blockZ);
+        const bool done = splitting ? host->SplitTile(blockX, blockZ, 1 << size) : host->CombineTiles(blockX, blockZ, 1 << size);
         Release();
         if (getenv("SC4_DEBUG")) fprintf(stderr, "region screen: %s %d,%d -> %d\n", splitting ? "split" : "combine", blockX, blockZ, done ? 1 : 0);
         if (done) host->ReloadRegion();

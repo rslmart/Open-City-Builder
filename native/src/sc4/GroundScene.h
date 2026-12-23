@@ -86,6 +86,7 @@ public:
                           [&](int x, int z) { return vertices[Index(x, z)].normal[axis]; });
             normalsAt_ = terrain_.NormalRevision();
         }
+        SendPickTiles(everything, !terrain);
         for (int index = 0; index < scene::kGroundLayers; ++index) {
             Layer& layer = layers_[index];
             if (!layer.manager) continue;
@@ -105,6 +106,8 @@ public:
         picture.vertsX = vertsX;
         picture.vertsZ = vertsZ;
         picture.light = lighting ? lighting->ModelLightRevision() : 0;
+        picture.lowest = terrain_.MinHeight();
+        picture.highest = terrain_.MaxHeight();
         picture.hill = lighting ? lighting->HillShade() : scene::HillShade{};
         picture.shadows.Set(shadowView);
         picture.decals.Set(decalView);
@@ -147,13 +150,15 @@ public:
     }
 
     const cSTETerrain& Terrain() const { return terrain_; }
+    void Outdated() { ++serial_; }   // what is prepared is not used: the city goes
+    bool HasSurface() { return drawing.HasSurface(serial_); }
 
     struct Count {
         unsigned prepared = 0, live = 0;   // pictures drawn from the prepared arrays / from the live city after all
         unsigned differences = 0;          // SC4_SCENECHECK: batches that differ from fresh ones
         const char* cause = "";            // of the last live one
     };
-    Count shadowCount, decalCount;
+    Count shadowCount, decalCount, pickCount;   // pickCount: picks, not pictures (app/NativeGroundScene.h)
     Count terrainCount;   // draws of the terrain; live: "late", after CatchUp had something to send, or "no copy"
     scene::GroundDrawing drawing;
     TerrainFeed feed;     // the terrain's and its view's notes
@@ -195,7 +200,7 @@ private:
         tilesX_ = (vertsX + scene::kTileSide - 1) >> scene::kTileShift;
         tilesZ_ = (vertsZ + scene::kTileSide - 1) >> scene::kTileShift;
         heights_.assign(static_cast<std::size_t>(tilesX_) * static_cast<std::size_t>(tilesZ_), {});
-        crests_ = crestLevels_ = normals_[0] = normals_[1] = normals_[2] = water_ = heights_;
+        crests_ = splits_ = crestLevels_ = normals_[0] = normals_[1] = normals_[2] = water_ = heights_;
         flags_.assign(heights_.size(), {});
         surfaceLayers_.assign(heights_.size(), {});
         colours_.assign(heights_.size(), {});
@@ -207,6 +212,22 @@ private:
             layer.sent.clear();
             layer.labels.clear();
         }
+    }
+    // What only the picks need: the cells' diagonals, and the water where the terrain view's part does not bring it: one row of tiles a
+    // picture is compared then, and a change is seen some pictures late.
+    void SendPickTiles(bool everything, bool water) {
+        const std::vector<cSTETerrain::Vertex>& vertices = terrain_.Vertices();
+        const std::vector<float>& depths = terrain_.WaterDepth();
+        if (everything || terrain_.SplitRevision() != splitsAt_) {
+            SendTiles(splits_, scene::GroundResource::Kind::Splits, 0, vertsZ_ - 1,
+                      [&](int x, int z) { return (vertices[Index(x, z)].flags & (kVertexFlipInternal | kVertexFlipExternal)) != 0 ? 1.0f : 0.0f; });
+            splitsAt_ = terrain_.SplitRevision();
+        }
+        if (!water || depths.size() != vertices.size()) return;
+        waterRow_ = everything ? 0 : (waterRow_ + 1) % tilesZ_;
+        const int first = waterRow_ << scene::kTileShift;
+        SendTiles(water_, scene::GroundResource::Kind::Water, first, everything ? vertsZ_ - 1 : std::min(first + scene::kTileSide, vertsZ_) - 1,
+                  [&](int x, int z) { return depths[Index(x, z)]; });
     }
     template <class Value>
     void SendTiles(std::vector<SentTile>& sent, scene::GroundResource::Kind kind, int firstRow, int lastRow, Value&& value) {
@@ -416,7 +437,7 @@ private:
 
     cSTETerrain& terrain_;
     Layer layers_[scene::kGroundLayers];
-    std::vector<SentTile> heights_, crests_, crestLevels_, normals_[3], water_;
+    std::vector<SentTile> heights_, crests_, crestLevels_, normals_[3], splits_, water_;
     std::vector<SentOf<std::uint16_t>> flags_;
     std::vector<SentOf<scene::SurfaceLayers>> surfaceLayers_;
     std::vector<SentOf<scene::SurfaceColours>> colours_;
@@ -425,8 +446,8 @@ private:
     std::map<std::pair<int, int>, scene::Handle> levels_;
     scene::Handle light_;
     std::shared_ptr<const scene::LightResource::Pixels> pixels_;   // of the light sent last
-    std::uint64_t heightsAt_ = 0, crestsAt_ = 0, lightAt_ = 0, normalsAt_ = 0, serial_ = 0;
-    int vertsX_ = 0, vertsZ_ = 0, tilesX_ = 0, tilesZ_ = 0;
+    std::uint64_t heightsAt_ = 0, crestsAt_ = 0, lightAt_ = 0, normalsAt_ = 0, splitsAt_ = 0, serial_ = 0;
+    int vertsX_ = 0, vertsZ_ = 0, tilesX_ = 0, tilesZ_ = 0, waterRow_ = 0;
     bool begun_ = false;
 };
 

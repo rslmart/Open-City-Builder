@@ -434,7 +434,7 @@ public:
     const std::map<std::uint32_t, std::uint8_t>& StagesReached() const { return stagesReached_; }
     void DoBuildingChanged(const IBuildingDevelopmentSimHost::ChangedLot& lot, std::int32_t wealth, bool added);   // i386 0x000f99ca
     void AddDeclineEntry(const DeclineEntry& entry) { declinePlan_.push_back(entry); }          // list at +0x110
-    void ExecuteDeclinePlan();                                                                  // @ 0x10015001a
+    bool ExecuteDeclinePlan();   // @ 0x10015001a; native: true when it stopped on a success, false when nothing due is left
     const std::list<DeclineEntry>& DeclinePlan() const { return declinePlan_; }
 
     // construction resources (the counter object is owned by the city)

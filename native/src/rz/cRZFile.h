@@ -15,6 +15,7 @@
 //  * Paths: backslashes become '/', the encoding conversion is the identity on UTF-8 (the original
 //    converts from the current locale code page, which is UTF-8 on macOS).
 #pragma once
+#include <filesystem>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -90,6 +91,8 @@ public:
     static bool FileCreate(const cIGZString& path, bool truncate);
     static bool FileExists(const cIGZString& path);
     static bool Copy(const cIGZString& source, const cIGZString& dest, bool overwrite);
+    // Port: the file's bytes, or the folder's names, reach the disk before this returns, for what is deleted next.
+    static bool FlushToDisk(const std::filesystem::path& path);
     static bool GetAttribute(const cIGZString& path, int attributes);
     static bool SetAttribute(const cIGZString& path, int attributes, bool set);
     static std::uint32_t GetTime(const cIGZString& path, TimeType type);

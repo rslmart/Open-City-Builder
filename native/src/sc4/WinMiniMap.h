@@ -66,6 +66,7 @@
 // (0x100390498). The message server (cIGZMessageServer2) and the buffers (cIGZBuffer) are recovered classes.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 #include "gz/Buffer.h"
@@ -191,6 +192,9 @@ public:
     virtual int CityCellCountZ() = 0;                              // city 0x2f0
     virtual float CitySizeX() = 0;                                 // city 0x2c8 (float)
     virtual float CitySizeZ() = 0;                                 // city 0x2d0
+    // Port: work on the city that a paint asks for: made at once, or (built-in mod "simthread") in the city's next turn.
+    virtual void AskCity(std::function<void()> call) { call(); }
+    virtual void CityGone() {}                                     // port: what is kept of the city goes with it
     virtual IMiniMapSituation* CitySituationManager() = 0;         // city 0x188 (borrowed), may be null
     virtual IMiniMapTerrain* Terrain() = 0;                        // SL::spTerrain (borrowed), may be null
     virtual IMiniMapZoneGrid* ZoneGrid() = 0;                      // SL::spZoneManager -> grid (borrowed), may be null
@@ -323,6 +327,7 @@ private:
     int mapSize_ = 0;                          // +0x164
     int cityCellsX_ = 0;                       // +0x168
     int cityCellsZ_ = 0;                       // +0x16c
+    float citySizeX_ = 0, citySizeZ_ = 0;      // port: kept for the paint
     cIGZBuffer* mapBuffer_ = nullptr;          // +0x170
     cIGZBuffer* overlayBuffer_ = nullptr;      // +0x178
     float tickAccumulator_ = 0.0f;             // +0x180

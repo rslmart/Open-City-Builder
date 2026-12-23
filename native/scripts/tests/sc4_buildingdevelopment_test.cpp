@@ -49,7 +49,8 @@ public:
     bool LoadLocalizedName(cISCPropertyHolder*, std::uint32_t, cRZString&) override { return false; }
     void CityCellSize(float& x, float& z) override { x = z = 16.0f; }
     void PostBuildingTypesUpdated() override { ++posted; }
-    std::int32_t SimulatorDay() override { return 7; }
+    std::int32_t SimulatorDay() override { ++dayReads; return 7; }
+    int dayReads = 0;
     int registered = 0, unregistered = 0;
     std::map<std::uint32_t, float> channels;
     void RegisterMessageTarget(cSC4BuildingDevelopmentSimulator*) override { ++registered; }
@@ -782,6 +783,9 @@ int main() {
         bool order = tract.executed.size() == k;
         for (std::size_t i = 0; i < tract.executed.size(); ++i) order = order && tract.executed[i].a == static_cast<int>(i);
         CHECK(order && decline->DeclinePlan().size() == 6 - k);
+        host.dayReads = 0;
+        decline->DoDailySimulation();                                      // still day 7: the rest is for later days
+        CHECK(host.dayReads == 1 && tract.executed.size() == k);           // one scan of the plan (each reads the day once), not k
         decline->SetDeveloperForTest(0x1010, nullptr);
         decline->Shutdown();
         host.tract = nullptr;

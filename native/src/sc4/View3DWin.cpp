@@ -264,11 +264,7 @@ bool cSC4View3DWin::Shutdown() {
         modelMaker_->Release();
         modelMaker_ = nullptr;
     }
-    if (simulationClock_) {
-        if (host_) host_->ShutdownSimulationClock(simulationClock_);
-        simulationClock_->Release();
-        simulationClock_ = nullptr;
-    }
+    if (host_) host_->StopAnimationTicks();
     if (renderer_) { renderer_->Shutdown(); renderer_->Release(); renderer_ = nullptr; }
     if (filterInfo_) { filterInfo_->Release(); filterInfo_ = nullptr; }
     if (cameraControl_) { cameraControl_->Shutdown(); cameraControl_->Release(); cameraControl_ = nullptr; }
@@ -417,18 +413,12 @@ bool cSC4View3DWin::SetZoomAndRotation(int zoom, int rotation) {
 // changed view once (the mod's Refresh and FlushPendingViewUpdates), so a frame costs one camera update and one redraw.
 void cSC4View3DWin::UpdateModernCamera() {
     const bool on = host_ && host_->ModernCameraOn();
-    if (!on && !moderncamera::On()) return;   // the shipped camera
+    if (!on && !moderncamera::On() && !modernCameraRefresh_) return;   // the shipped camera, and settled in it
     if (!cameraControl_) return;
     if (on != moderncamera::On()) {
-        moderncamera::SetOn(on);
-        modernCameraRefresh_ = true;
-        if (!on) {   // back to the shipped view: the table's pitch (EffectivePitch) and the nearest shipped zoom level
-            modernCameraTilt_ = 0.0f;
-            modernCameraDragging_ = false;
-            SetZoom(moderncamera::NearestClassicZoomLevel(
-                moderncamera::OnScreenZoomLevel(cameraControl_->Zoom(), cameraControl_->GetCustomMagnification(), kViewportCellPixelWidth),
-                kViewportCellPixelWidth));
-        }
+        if (host_) host_->AskCity([this, on] { SwitchModernCamera(on); });
+        else SwitchModernCamera(on);
+        if (on != moderncamera::On()) return;   // in the city's next turn
     }
     float low = 0.0f, high = 0.0f;   // the tilted clip planes cover the terrain (terraforming changes it)
     if (on && host_->TerrainHeightRange(low, high) && moderncamera::SetTerrainHeights(low, high)) modernCameraRefresh_ = true;
@@ -445,6 +435,19 @@ void cSC4View3DWin::UpdateModernCamera() {
     cameraControl_->UpdateCameraPosition(kCameraUpdateCitySize);
     cameraControl_->ClampTargetToScrollBounds();
     cameraControl_->UpdateCameraPosition(kCameraUpdateTarget);
+}
+
+void cSC4View3DWin::SwitchModernCamera(bool on) {
+    if (on == moderncamera::On() || !cameraControl_) return;
+    moderncamera::SetOn(on);
+    modernCameraRefresh_ = true;
+    if (on) return;
+    // back to the shipped view: the table's pitch (EffectivePitch) and the nearest shipped zoom level
+    modernCameraTilt_ = 0.0f;
+    modernCameraDragging_ = false;
+    SetZoom(moderncamera::NearestClassicZoomLevel(
+        moderncamera::OnScreenZoomLevel(cameraControl_->Zoom(), cameraControl_->GetCustomMagnification(), kViewportCellPixelWidth),
+        kViewportCellPixelWidth));
 }
 
 // SC4CameraController::ZoomByNotches, the half that acts: the zoom stage first (the camera control's SetZoom puts the
@@ -791,12 +794,14 @@ void cSC4View3DWin::DoScrollEnd() {                                         // 0
     if (host_) host_->PostGameMessage(kMsgViewScrollEnd);
     cSC4RenderProperties* global = host_ ? host_->GlobalRenderProperties() : nullptr;
     if (!global || !global->BoolValue(kPropNoPartialBackingStoreCopies)) return;
-    if (global != &renderProperties_) {
-        renderPropertiesAux_ = 0;
-        *global = renderProperties_;
-    }
-    if (host_) host_->RestoreLighting();
-    if (renderer_) renderer_->ForceFullRedraw();
+    host_->AskCity([this, global] {
+        if (global != &renderProperties_) {
+            renderPropertiesAux_ = 0;
+            *global = renderProperties_;
+        }
+        host_->RestoreLighting();
+        if (renderer_) renderer_->ForceFullRedraw();
+    });
 }
 
 void cSC4View3DWin::DoTemporarySimHiddenPause() {                           // 0x1007819e0
@@ -3536,6 +3541,10 @@ void cSC4View3DWin::RetractGlobalEffectTrigger(std::uint32_t effectId) {    // 0
 // ==================================================================================================== the frame
 
 bool cSC4View3DWin::GZPaint() {                                             // 0x100781590
+    if (host_ && host_->PaintsWithoutTurn()) {   // port: the frame timer runs on, so the next turn's paint makes up for the time
+        if (paintEnabled_ && renderer_) renderer_->Draw();
+        return true;
+    }
     if (paintEnabled_) {
         std::uint32_t elapsed = frameTimer_.GetElapsedTimeU32();
         const float threshold = frameTimeThreshold_;
@@ -3586,7 +3595,8 @@ bool cSC4View3DWin::GZPaint() {                                             // 0
         if (message) message->AddRef();
         deferredMessages_.pop_front();
         if (host_->PopupModalDialogsEnabled())
-            if (cIGZMessageServer2* server = host_->MessageServer2()) server->MessagePost(message, false);
+            if (cIGZMessageServer2* server = host_->MessageServer2())
+                host_->AskCity([server, held = cRZAutoRefCount<cIGZMessage2>(message)] { server->MessagePost(held.get(), false); });
         if (message) message->Release();
     }
     return true;
@@ -3902,7 +3912,8 @@ void cSC4View3DWin::DoPreCityInit() {
         host_->SetProgressCaption(progressScreen_, 0, title);
     }
     UpdateProgressMessage();
-    UpdateProgressMessage();   // after the animation tick manager's Init (the host's, not recovered)
+    if (host_) host_->StartAnimationTicks();
+    UpdateProgressMessage();
     // i386 0x0052817d, after the camera control's Init: a view without a filter gets a realistic occupant filter that shows
     // the empty lots' textures, the zots and the signs (flags +0xc / +0xd / +0xe set). The view's filter is never null after
     // this (GetCurrentViewFilterInfo AddRefs it unchecked in the original).
@@ -3940,6 +3951,9 @@ void cSC4View3DWin::DoPreCityInit() {
 // deleted at its end.
 void cSC4View3DWin::DoPostCityInit() {
     UpdateProgressMessage();
+    // 0x10078680d / 0x100786821: behind the application window's other children, and a click on the city no longer raises it.
+    SendToBack();
+    SetFlag(kWinFlag800, false);
     if (moderncamera::On()) {   // port: the mod "moderncamera" starts every city from the view the city opens with
         moderncamera::Reset();
         modernCameraTilt_ = 0.0f;

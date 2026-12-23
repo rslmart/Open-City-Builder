@@ -241,6 +241,7 @@ int main() {
     city.Publish();
     drawing.Prepare();
     CHECK(drawing.shadowBuilds + drawing.decalBuilds == builds && drawing.Ready(city.serial));
+    CHECK(!drawing.HasSurface(city.serial));   // this city never sends the water: no picks on the copy
 
     drawing.Drop();
     city.Free();

@@ -834,10 +834,10 @@ bool cSC4BuildingDevelopmentSimulator::GrowPass(bool first, std::uint64_t& slice
 }
 
 // 0x10014edcc: grow (the planned mode would execute its plan instead), then the decline plan.
-// native (hugegrowth mod): k decline passes a day, each as the original's one; k = 1 is the original.
+// native (hugegrowth mod): up to k decline passes a day, each as the original's one, until one leaves nothing due; k = 1 is the original.
 void cSC4BuildingDevelopmentSimulator::DoDailySimulation() {
     Grow();
-    for (std::uint32_t pass = 0; pass < growthScale_; ++pass) ExecuteDeclinePlan();
+    for (std::uint32_t pass = 0; pass < growthScale_ && ExecuteDeclinePlan(); ++pass) {}
 }
 
 // 0x10014ee44: once the previous month's stages are done, the construction resources become the R + C + I demand (channels
@@ -1371,7 +1371,7 @@ void cSC4BuildingDevelopmentSimulator::PlanDecline() {
         }
 }
 
-void cSC4BuildingDevelopmentSimulator::ExecuteDeclinePlan() {
+bool cSC4BuildingDevelopmentSimulator::ExecuteDeclinePlan() {
     const std::uint32_t today = static_cast<std::uint32_t>(g_host ? g_host->SimulatorDay() : 0);
     for (auto it = declinePlan_.begin(); it != declinePlan_.end();) {
         if (today < it->day) { ++it; continue; }                         // not due yet
@@ -1383,11 +1383,12 @@ void cSC4BuildingDevelopmentSimulator::ExecuteDeclinePlan() {
             outcome.flag = it->flag;
             const int result = tractDeveloper_ ? tractDeveloper_->ExecuteOutcome(outcome) : 0;
             it = declinePlan_.erase(it);
-            if (result > 0) return;                                      // one successful decline per call
+            if (result > 0) return true;                                 // one successful decline per call
         } else {
             it = declinePlan_.erase(it);
         }
     }
+    return false;
 }
 
 }  // namespace sc4
