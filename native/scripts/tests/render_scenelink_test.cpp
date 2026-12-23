@@ -166,6 +166,41 @@ int main() {
         city.Free();
         CHECK(city.made == city.freed);
     }
+    {   // the stream overflows again after every recovery, before the reader sees a whole packet: the picture stays, and what is held
+        // back is one baseline and the changes after it, not one more with each recovery
+        Link link(kLimit);
+        City city(link);
+        link.BeginEpoch(1);
+        constexpr int kThings = 300, kChanges = static_cast<int>(kLimit / kPayload);
+        for (int value = 1; value <= kThings; ++value) city.alive[value] = {link.Insert(city.Make(value), kPayload), value};
+        city.Publish();
+        CHECK(link.Acquire(1) && Draw(link));
+        int out = 0;
+        std::size_t held = 0, waiting = 0;
+        for (std::uint64_t round = 0; round < 50; ++round) {
+            for (auto it = city.alive.begin(); !link.Lost(); it = std::next(it) == city.alive.end() ? city.alive.begin() : std::next(it)) {
+                it->second.value = -(++city.next);
+                link.Change(it->second.handle, city.Make(it->second.value), kPayload);
+            }
+            waiting = std::max(waiting, link.WaitingBytes());
+            out = std::max(out, city.made - city.freed);
+            city.Publish();   // incomplete
+            CHECK(!link.Acquire(2 + round) && link.Current().complete && Draw(link));
+            link.FinishPicture(2 + round);
+            held = std::max(held, link.HeldBack());
+            city.Publish();   // the baseline; the next round's overflow covers it
+            CHECK(link.Resets() == round + 1 && !link.Lost());
+        }
+        CHECK(held <= 1 + kThings + kChanges && out <= 3 * kThings + 2 * kChanges && waiting <= 2 * (kThings * 200 + kLimit));
+        CHECK(link.Acquire(100) && link.Current().complete && Draw(link) && link.HeldBack() == 0);
+        link.FinishPicture(100);
+        city.Free();
+        CHECK(city.made - city.freed == kThings);
+        std::printf("50 recoveries: at most %zu held back, %d resources out\n", held, out);
+        link.Drop();
+        city.Free();
+        CHECK(city.made == city.freed);
+    }
     {   // everything sent anew again and again (a new epoch each time) before a reader that stands still: one copy waits, not all
         Link link(kLimit);
         City city(link);

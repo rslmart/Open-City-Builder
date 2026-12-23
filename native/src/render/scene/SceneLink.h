@@ -9,7 +9,9 @@
 // sends a reset and then everything there is (the baseline); changes after it follow in the same stream. An epoch (a city) begins
 // the same way. The stream is in order, so a packet needs only the count of changes that belong before it (its mark).
 // Until the baseline is there the reader keeps the last complete picture whole: its packet, and its resources too, because it holds
-// back the changes it reads on the way.
+// back the changes it reads on the way. A reset among them ends what it held before.
+// Each baseline waits until the one before is read, so beside the picture's own resources there are at most two full copies (one
+// held back, one in the stream), each with a stream limit of changes after it, however often the stream overflows.
 //
 // Nothing here may include a city header (scripts/tests/render_sceneincludes_test.cpp).
 #pragma once
@@ -216,20 +218,19 @@ public:
         if (!slots_.Acquire()) return false;
         Packet& packet = slots_.Front();
         if (!packet.complete && shown_.complete && packet.epoch == shown_.epoch) {
-            stream_.ReadTo(packet.mark, [&](const Message& message) { held_.push_back(message); });
+            HoldTo(packet.mark);
             return false;
         }
+        HoldTo(packet.mark);
         for (const Message& message : held_) Apply(message, picture, changed);
         held_.clear();
-        stream_.ReadTo(packet.mark, [&](const Message& message) { Apply(message, picture, changed); });
         std::swap(shown_, packet);   // the writer gets the old one's memory back with the slot
         return true;
     }
     bool Acquire(std::uint64_t picture) { return Acquire(picture, Unheard); }
-    // Reads what waits without applying it, so that the city can send a baseline at once: where both sides are one thread.
-    void HoldBack() {
-        stream_.ReadTo(stream_.Written(), [&](const Message& message) { held_.push_back(message); });
-    }
+    // Reads what waits without applying it, the last baseline too, so that the city may send the next one at once (WantsBaseline):
+    // where both sides are one thread.
+    void HoldBack() { HoldTo(stream_.Written()); }
     Packet& Current() { return shown_; }
     std::size_t HeldBack() const { return held_.size(); }
     Resource* Find(const Handle& handle) const {
@@ -248,10 +249,9 @@ public:
 
     // The end (the caller holds the city and nothing draws): everything the link still has goes to the return list.
     void Drop() {
-        for (const Message& message : held_) Apply(message, 0, Unheard);
-        held_.clear();
+        HoldTo(stream_.Written());
+        ReturnHeld();
         shown_.complete = false;
-        stream_.ReadTo(stream_.Written(), [&](const Message& message) { Apply(message, 0, Unheard); });
         DropProxies(0, Unheard);
         FinishPicture(~std::uint64_t{0});
     }
@@ -277,6 +277,17 @@ private:
         else if (!lost_ && stream_.WaitingBytes() + bytes > byteLimit_ + (stream_.Read() < baselineMark_ ? baselineBytes_ : 0)) lost_ = true;
         if (!lost_) stream_.Append(message, bytes);
         else if (message.resource) returned_.Push(message.resource);
+    }
+    void HoldTo(std::uint64_t mark) {
+        stream_.ReadTo(mark, [&](const Message& message) {
+            if (message.kind == Kind::Reset) ReturnHeld();   // superseded before any picture drew it
+            held_.push_back(message);
+        });
+    }
+    void ReturnHeld() {
+        for (const Message& message : held_)
+            if (message.resource) returned_.Push(message.resource);
+        held_.clear();
     }
     static void Unheard(const Resource*, const Resource*) {}
     template <class Fn>
