@@ -99,7 +99,7 @@ struct FakeViewObject final : cISC4ViewObject3D {
     }
 };
 
-struct FakeModel final : s3d::cIS3DModelInstance {
+struct FakeModel final : s3d::cIS3DModelInstance, IKeptDraw {
     std::uint32_t refs = 1;
     std::int32_t properties = 0;
     cS3DBoundingBox worldBox;
@@ -112,7 +112,7 @@ struct FakeModel final : s3d::cIS3DModelInstance {
     int highlightDraws = 0;
     int drawResult = 1;
     // what its draw does with the context (the moving models' test)
-    enum Look { kSilent, kPlain, kSprite, kCalls } look = kSilent;
+    enum Look { kSilent, kPlain, kSprite, kCalls, kKept } look = kSilent;
     int id = 0, passes = 1;
     std::uint32_t texture = 0, sortValue = 0;
     const void* binding = &texture;
@@ -178,6 +178,23 @@ struct FakeModel final : s3d::cIS3DModelInstance {
             context->DrawPrims(0, 1, 3, vertices);
             return !highlight && ++passesDrawn % passes != 0 ? 2 : 1;
         }
+        if (look == kKept) {   // lit where it stands, under a texture laid over the screen
+            const cS3DVector3 up{0.0f, 1.0f, 0.0f}, tint{1.0f, 0.5f, 1.0f};
+            float at[3] = {transform.translation[0], 3.0f, transform.translation[2]};
+            const cS3DVector3 place{at[0], at[1], at[2]};
+            if (!context->ShadeAhead(up, &place, tint)) {
+                const cS3DVector3 l = lightAt ? lightAt(up, place) : cS3DVector3{1.0f, 1.0f, 1.0f};
+                context->SetShade(cS3DVector3{l.x * tint.x, l.y * tint.y, l.z * tint.z});
+            }
+            if (!context->ProjectAhead(at, 0.1f)) {
+                project(at);
+                context->SetTexTransform4(scene::ProjectedTexture(at, 0.1f), 0);
+            }
+            context->SetTexture(static_cast<int>(30000 + texture * 20) + context->RenderPass(), 0);
+            context->DrawPrims(0, 1, 1, transform.translation);
+            context->ClearTexTransform(0);
+            return ++passesDrawn % passes != 0 ? 2 : 1;
+        }
         return drawResult;
     }
     std::int32_t GetProperties() override { return properties; }
@@ -186,6 +203,13 @@ struct FakeModel final : s3d::cIS3DModelInstance {
     void SetDrawAttributes(const s3d::SC4DrawAttributes&) override {}
     void GetSortValue(std::uint32_t& out) const override { out = sortValue; }
     s3d::cIS3DResModel* GetResModel() const override { return nullptr; }
+    static inline std::function<cS3DVector3(const cS3DVector3&, const cS3DVector3&)> lightAt;   // as the city gives them
+    static inline std::function<void(float*)> project;
+    bool AddDrawState(const SC4DrawContext&, DrawState& state) override {
+        state.Add(transform);
+        state.Add(texture);
+        return look == kKept;
+    }
 };
 
 // The model maker's part of the dynamic view's scene: the records of the fake models, and how many copies are out.
@@ -237,6 +261,7 @@ struct LogDriver final : sc4test::FakeGDriver {
     void ColorMultiplier(float r, float g, float b) override { const float v[3] = {r, g, b}; Add("colour", v, 3); }
     void AlphaMultiplier(float a) override { Add("alpha", &a, 1); }
     void LoadMatrix(const float* matrix) override { Add("matrix", matrix, 16); }
+    void TexStageMatrix(const float* matrix, std::uint32_t, std::uint32_t, gd::eGDTexMatFlags) override { Add("texmatrix", matrix, matrix ? 16 : 0); }
 };
 
 struct FakeLighting final : IS4LightingManager {
@@ -2293,6 +2318,8 @@ int main() {
                 host.lighting->revision = 7;
             }
             render->SetSceneLight(&ground);
+            FakeModel::lightAt = [&](const cS3DVector3& normal, const cS3DVector3& at) { return ownLight ? ground.LightColorAt(normal, at) : cS3DVector3{0.5f, 0.6f, 0.7f}; };
+            FakeModel::project = [render](float* point) { render->GetViewUtilities()->ProjectPointToViewCoordinates(point); };
             FakeViewObject under, over;
             under.draw = [](SC4DrawContext& c) { c.SetTexture(901, 0); };
             over.draw = [&](SC4DrawContext& c) {
@@ -2324,6 +2351,7 @@ int main() {
                 m.id = static_cast<int>(i) + 1;
                 m.properties = 0;   // outside the static view
                 m.SetLook(static_cast<FakeModel::Look>(1 + i % 3));
+                if (i % 6 == 5) m.SetLook(FakeModel::kKept);
                 m.passes = i % 9 == 2 ? 3 : 1;
                 if (endless && i == 2) m.passes = 1000;
                 m.sortValue = static_cast<std::uint32_t>(i % 4);
@@ -2367,6 +2395,12 @@ int main() {
             ChangeTick tick;
             tick.work = change;
             draw();
+            const auto keptDraws = [&] {
+                int draws = 0;
+                for (const FakeModel& m : models) draws += m.look == FakeModel::kKept ? m.draws : 0;
+                return draws;
+            };
+            const int first = keptDraws();
             if (mode == kThreaded) {
                 platform::NestScope frame;
                 platform::CityStartWorker(platform::SimThreadMode::Normal, &tick);
@@ -2380,9 +2414,19 @@ int main() {
                 render->SetFreeDraw(false);
             } else {
                 draw();
+                if (mode == kOn && ownLight) {   // the unchanged ones are drawn from what is kept
+                    CHECK(first > 0 && keptDraws() == first && render->movingStats.kept > 0 && render->movingStats.written == 0);
+                }
                 change();
                 draw();
+                if (mode == kOn && ownLight) CHECK(keptDraws() > first && render->movingStats.written > 0);
             }
+            control->SetViewTargetPosition(cS3DVector3{2060.0f, 0.0f, 2040.0f});   // a small move: they are laid out for the new view
+            control->UpdateCameraPosition(sc4::kCameraUpdateCitySize);
+            render->SetCameraControl(nullptr);
+            render->SetCameraControl(control);
+            draw();
+            CHECK((render->movingStats.kept > 0) == (ownLight && mode != kOff));
             // with the drawing's own light the manager is not asked, until its light is another one
             CHECK((host.lighting->asked == 0) == (ownLight && mode != kOff) && (render->movingStats.lit > 0) == (ownLight && mode != kOff));
             if (ownLight) host.lighting->revision = 8;
@@ -2417,8 +2461,9 @@ int main() {
         };
         for (const bool endless : {false, true}) {   // the endless one with the manager's light, the other with the drawing's own
             const std::vector<std::string> off = run(kOff, endless, !endless);
-            CHECK(off.size() == 4 && off[0].size() > 5000 && off[1] == off[0] && off[2] != off[1] && off[3] != off[2]);
+            CHECK(off.size() == 5 && off[0].size() > 5000 && off[1] == off[0] && off[2] != off[1] && off[3] != off[2]);
             CHECK(off[0].find("texture 10060") != std::string::npos);   // a model with calls of its own
+            CHECK(off[0].find("texmatrix") != std::string::npos);
             for (const Mode mode : {kOn, kThreaded}) {
                 if (mode == kThreaded && endless) continue;   // a process has one simulation thread
                 const std::vector<std::string> on = run(mode, endless, !endless);

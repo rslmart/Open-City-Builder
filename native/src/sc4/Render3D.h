@@ -641,7 +641,8 @@ public:
     void SetSceneLight(const scene::GroundDrawing* ground) { if (drawContext_) drawContext_->SetSceneLight(ground); }   // null: the manager is asked
     void SetFreeDraw(bool allowed) { freeDraw_ = allowed; }   // Frame()'s own picture: the simulation thread may tick while it is drawn
     struct MovingStats {   // of the last dynamic view
-        std::uint32_t models = 0, recorded = 0;   // drawn from their records; draws of recorded calls
+        std::uint32_t models = 0, recorded = 0;   // drawn from their records; draws of calls written down for this picture
+        std::uint32_t kept = 0, written = 0;      // draws of calls the drawing keeps; models whose calls were written down again
         std::uint32_t lit = 0;                    // models whose light the drawing worked out, the manager not asked
         std::uint32_t differences = 0;            // SC4_SCENECHECK's, over all pictures
         double extractMs = 0, drawMs = 0;

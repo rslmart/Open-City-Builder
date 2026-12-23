@@ -23,6 +23,9 @@ struct MoverResource : Returnable {
     std::vector<s3d::MaterialRecord> materials;
     std::vector<MaterialTextures> textures;   // by material, as they were when it was sent
     void* cityReference = nullptr;            // the city's: what keeps the records' pointers alive (only its side looks at it)
+    // Instead of all these, the calls of a draw of its own (sc4/KeptDraw.h), by render pass from its first one on: values only.
+    DrawTape<SC4DrawContext> calls;
+    std::vector<DrawTape<SC4DrawContext>::Range> passes;
 };
 
 struct Mover {
@@ -36,8 +39,9 @@ struct Mover {
 // A model of the dynamic view, as the walk sees it. A further kind needs a record here, its city side in cMoverScene and
 // cSC43DRender::ExtractMovingView, and its draw in cSC43DRender::DrawMovingModel.
 struct Moving {
-    // Nothing: it draws nothing now, but has its place in the order. Recorded: any other class, while it is in view.
-    enum class Kind : std::uint8_t { Nothing, Plain, Sprite, Recorded };
+    // Nothing: it draws nothing now, but has its place in the order. Kept, Recorded: any other class, while it is in view;
+    // its calls are the drawing's own (MoverResource::calls), or this picture's (on its tape).
+    enum class Kind : std::uint8_t { Nothing, Plain, Sprite, Kept, Recorded };
     Kind kind = Kind::Nothing;
     bool back = false;               // the second list, back to front
     std::uint32_t at = 0;            // in the packet's list of its kind
@@ -56,6 +60,7 @@ struct Quadrant {
 
 struct MoverPicture {
     ModelView view;
+    ViewProjection viewProjection;
     float projection[4] = {};                        // DepthKey's
     std::int32_t x0 = 0, z0 = 0, x1 = -1, z1 = -1;   // the quadrants in view
     std::vector<Quadrant> quadrants;                 // by x, then z
@@ -63,6 +68,7 @@ struct MoverPicture {
     std::vector<Moving> moving;
     std::vector<Mover> movers;
     std::vector<Sprite> sprites;
+    std::vector<Handle> kept;
     std::vector<RecordedPass> passes;
     DrawTape<SC4DrawContext> tape;
     DrawTape<SC4DrawContext>::Range before, highlights, after;   // the view objects under the models, the highlighted models, the view objects over them
@@ -74,6 +80,7 @@ struct MoverPicture {
         moving.clear();
         movers.clear();
         sprites.clear();
+        kept.clear();
         passes.clear();
         tape.Clear();
         before = highlights = after = {};

@@ -278,7 +278,14 @@ public:
     // With a tape every call above that changes a state or draws is written down instead of made; Play makes them on another
     // context, which needs no city then. Its camera is the tape's own copy afterwards (AdoptCamera). null ends the recording.
     using Tape = scene::DrawTape<SC4DrawContext>;
-    void RecordOn(Tape* tape);
+    void RecordOn(Tape* tape, bool withCamera = true);   // false: the calls are made with the camera that is set then
+    // Two things a draw works out from the picture, left to the moment the calls are made. False: work it out now (this context does
+    // not record, or for the light: LightAhead is false).
+    // SetShade with the light on a face with this normal (at that place; null: anywhere), times a tint;
+    bool ShadeAhead(const cS3DVector3& normal, const cS3DVector3* position, const cS3DVector3& tint);
+    // SetTexTransform4 with scene::ProjectedTexture from the point in the world on.
+    bool ProjectAhead(const float* point, float scale);
+    void SetViewProjection(const scene::ViewProjection& projection) { viewProjection_ = projection; }
     void SetSceneLight(const scene::GroundDrawing* ground) { sceneLight_ = ground; }   // the drawing's own light; null: there is none
     bool LightAhead() const;   // this context records, and that light is the manager's as it is now
     struct LightCount {        // of what was recorded: worked out ahead, asked of the manager; SC4_SCENECHECK's differences
@@ -402,7 +409,8 @@ private:
     std::vector<cStageInfo> stages_;       // +0x138
     std::int32_t maxStages_ = 1;           // +0x150
     [[maybe_unused]] bool reserved154_ = true;              // +0x154
-    cS3DTransform reserved158_;            // +0x158 (zeroed by the original, not used here)
+    scene::ViewProjection viewProjection_; // +0x158 (a transform the original zeroes and does not use; port)
+    [[maybe_unused]] float reserved174_[7] = {};            // +0x174
     [[maybe_unused]] std::vector<std::uint8_t> rendererScratch190_;   // +0x190
     bool modelViewValid_ = false;          // +0x1a8
     cS3DTransform modelTransform_;         // +0x1ac

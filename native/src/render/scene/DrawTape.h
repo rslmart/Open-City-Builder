@@ -12,6 +12,18 @@
 
 namespace scene {
 
+// A sum over values, for telling whether they are what they were.
+inline std::uint64_t Mix(std::uint64_t sum, const void* values, std::size_t bytes) {
+    const auto* from = static_cast<const unsigned char*>(values);
+    for (std::size_t at = 0; at < bytes; at += 8) {
+        std::uint64_t word = 0;
+        std::memcpy(&word, from + at, bytes - at < 8 ? bytes - at : 8);
+        sum = (sum ^ word) * 0x9e3779b97f4a7c15u;
+        sum ^= sum >> 32;
+    }
+    return sum;
+}
+
 template <class Context>
 class DrawTape {
 public:
@@ -23,6 +35,14 @@ public:
     void Clear() {
         ops_.used = data_.used = 0;
         lentBegin = lentEnd = nullptr;
+        sum = 0;
+    }
+    DrawTape Trimmed() const {   // a copy that is no larger than it must be
+        DrawTape copy;
+        copy.ops_ = ops_.Trimmed();
+        copy.data_ = data_.Trimmed();
+        copy.sum = sum;
+        return copy;
     }
     std::size_t End() const { return ops_.used; }
     std::size_t Bytes() const { return (ops_.used + data_.used) * sizeof(Block); }
@@ -33,6 +53,7 @@ public:
         static_assert(std::is_trivially_copyable_v<Call> && alignof(Call) <= alignof(Block));
         const std::size_t at = ops_.Take(sizeof(Head) + sizeof(Call));
         const Head head{&Run<Call>, ops_.used};
+        if (summing) Note(&head.run, sizeof head.run);
         std::memcpy(ops_.At(at), &head, sizeof head);
         std::memcpy(ops_.At(at) + sizeof head, static_cast<const void*>(&call), sizeof call);
     }
@@ -41,6 +62,7 @@ public:
         if (bytes) std::memcpy(data_.At(0) + at, values, bytes);
         return at;
     }
+    void Note(const void* values, std::size_t bytes) { sum = Mix(sum, values, bytes); }
     std::byte* Kept(std::size_t at) { return data_.At(0) + at; }   // until the next Keep
     void Play(Context& context, const Range& range) {
         for (std::size_t at = range.begin; at < range.end;) {
@@ -54,6 +76,8 @@ public:
     const void* vertices = nullptr;
     int format = 0;
     const std::byte *lentBegin = nullptr, *lentEnd = nullptr;
+    bool summing = false;    // SC4_SCENECHECK: `sum` is over the calls, their textures and their vertices
+    std::uint64_t sum = 0;
 
 private:
     struct alignas(16) Block { std::byte bytes[16]; };
@@ -70,6 +94,7 @@ private:
             if (used > blocks.size()) blocks.resize(used * 2);
             return at;
         }
+        Buffer Trimmed() const { return {{blocks.begin(), blocks.begin() + static_cast<std::ptrdiff_t>(used)}, used}; }
         std::byte* At(std::size_t block) { return reinterpret_cast<std::byte*>(blocks.data() + block); }
     };
     template <class Call>

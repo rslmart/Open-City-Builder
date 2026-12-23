@@ -2694,6 +2694,7 @@ void cSC43DRender::EndMoverEpoch() {
     const SC4DrawContext::LightCount light = SC4DrawContext::lightCount;
     if (SceneCheck())
         std::fprintf(stderr, "scenecheck: model light: %u worked out ahead, %u by the manager, %u differences\n", light.ahead, light.asked, light.differences);
+    if (SceneCheck()) std::fprintf(stderr, "scenecheck: kept draws: %u written down, %u differences\n", movers_->keptWritten, movers_->keptDifferences);
     SC4DrawContext::lightCount = {};
     SetSceneLight(nullptr);
     for (std::size_t i = 0; i < movers_->Count(); ++i)
@@ -2719,12 +2720,13 @@ void cSC43DRender::DrawMovingView() {
     }
     const double begin = platform::PerfNowMs();
     std::vector<cSC4ModelSortElement> serial[2];
-    const unsigned lit = SC4DrawContext::lightCount.ahead;
+    const unsigned lit = SC4DrawContext::lightCount.ahead, written = movers_->keptWritten;
     ExtractMovingView(serial);
     movingStats.lit = SC4DrawContext::lightCount.ahead - lit;
+    movingStats.written = movers_->keptWritten - written;
     const double extracted = platform::PerfNowMs();
     movingStats.extractMs = extracted - begin;
-    movingStats.models = movingStats.recorded = 0;
+    movingStats.models = movingStats.recorded = movingStats.kept = 0;
     drawContext_->SetViewPass(5);
     inDraw_ = false;   // the simulation thread's model changes are those between two pictures
     {
@@ -2775,6 +2777,7 @@ void cSC43DRender::ExtractMovingView(std::vector<cSC4ModelSortElement> (&serial)
     drawContext_->SetViewPass(4);
     picture.view = drawContext_->ModelDrawView();
     picture.view.transform = drawContext_->Camera()->ViewXform();
+    picture.viewProjection = viewUtilities_->Projection();
     SC4RectFloat visible;
     GetVisibleContainerRect(visible, kFrustumView);
     ComputeViewportZProjection(picture.projection, *viewUtilities_);
@@ -2842,9 +2845,21 @@ void cSC43DRender::ExtractMovingView(std::vector<cSC4ModelSortElement> (&serial)
         ForgetMover(static_cast<std::uint32_t>(i) + 1);
     }
     // The render passes count on from the front list to the back list (DrawDynamicView).
-    int pass = RecordPasses(recorded[0], 0, picture);
-    if (pass == 0 && anyFront) pass = 1;
-    RecordPasses(recorded[1], pass, picture);
+    int pass = 0;
+    for (std::vector<RecordedModel>& models : recorded) {
+        int passes = 0;
+        std::size_t left = 0;
+        for (const RecordedModel entry : models) {
+            const auto* element = static_cast<const SC43DGridElement*>(entry.model->GetCustomData());
+            const int kept = element && element->mover != 0 ? movers_->Keep(element->mover, *drawContext_, pass, SceneCheck(), picture) : 0;
+            passes = std::max(passes, kept);
+            if (kept == 0) models[left++] = entry;
+        }
+        models.resize(left);
+        passes += pass;
+        pass = std::max(RecordPasses(models, pass, picture), passes);
+        if (pass == 0 && anyFront) pass = 1;
+    }
 
     picture.highlights.begin = picture.tape.End();
     DrawHighlights();
@@ -2882,6 +2897,7 @@ int cSC43DRender::RecordPasses(std::vector<RecordedModel>& models, int pass, sce
 void cSC43DRender::DrawFromPacket() {
     scene::MoverDrawing& drawing = movers_->drawing;
     scene::MoverPicture& picture = drawing.link.Current().body;
+    drawContext_->SetViewProjection(picture.viewProjection);
     picture.tape.Play(*drawContext_, picture.before);
     std::vector<scene::MoverDrawing::Entry>* lists[2] = {&drawing.front, &drawing.back};
     int pass = 0;
@@ -2918,6 +2934,13 @@ bool cSC43DRender::DrawMovingModel(scene::MoverDrawing::Entry& entry, scene::Mov
             drawContext_->SubmitSprite(picture.sprites[entry.model->at]);
             ++movingStats.models;
             break;
+        case Kind::Kept: {
+            scene::MoverResource* resource = movers_->drawing.link.Find(picture.kept[entry.model->at]);
+            if (!resource || entry.pass >= resource->passes.size()) break;
+            resource->calls.Play(*drawContext_, resource->passes[entry.pass]);
+            ++movingStats.kept;
+            return ++entry.pass < resource->passes.size();
+        }
         case Kind::Recorded: {
             const scene::RecordedPass& calls = picture.passes[entry.pass - 1];
             picture.tape.Play(*drawContext_, calls.calls);

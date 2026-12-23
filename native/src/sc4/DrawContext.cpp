@@ -366,7 +366,10 @@ void SC4DrawContext::EnableTextureStateFlag(bool enable, int stage) {
 // Texture state
 // ---------------------------------------------------------------------------------------------------------
 void SC4DrawContext::SetTexture(int texture, int stage) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetTexture(texture, stage); });
+    if (tape_) {
+        if (tape_->summing) tape_->Note(&texture, sizeof texture);
+        return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetTexture(texture, stage); });
+    }
     if (stage == 0 || DeviceSecondStage()) driver_->SetTexture(static_cast<std::uint32_t>(texture), static_cast<std::uint32_t>(stage));
     stages_[static_cast<std::size_t>(stage)].texture = texture;   // no bounds check in the original
 }
@@ -1121,14 +1124,36 @@ void SC4DrawContext::SubmitSprite(const scene::Sprite& sprite) {
 // ---------------------------------------------------------------------------------------------------------
 // Port: the calls written down (render/scene/DrawTape.h)
 // ---------------------------------------------------------------------------------------------------------
-void SC4DrawContext::RecordOn(Tape* tape) {
+void SC4DrawContext::RecordOn(Tape* tape, bool withCamera) {
     tape_ = tape;
     if (!tape_) return;
     tape_->vertices = nullptr;
-    if (!camera_) return;
+    if (!camera_ || !withCamera) return;
     // The calls are made with copies of the cameras: a depth offset is written to the camera.
     const std::size_t at = tape_->Keep(camera_, sizeof *camera_);
     tape_->Put([=](SC4DrawContext& c, std::byte* data) { c.camera_ = std::launder(reinterpret_cast<s3d::cS3DCamera*>(data + at)); });
+}
+
+bool SC4DrawContext::ShadeAhead(const cS3DVector3& normal, const cS3DVector3* position, const cS3DVector3& tint) {
+    if (!LightAhead()) return false;
+    const bool placed = position != nullptr;
+    const cS3DVector3 at = placed ? *position : cS3DVector3{0.0f, 0.0f, 0.0f};
+    tape_->Put([=](SC4DrawContext& c, std::byte*) {
+        const cS3DVector3 light = placed ? c.sceneLight_->LightColorAt(normal, at) : c.sceneLight_->LightColor(normal);
+        c.SetShade(cS3DVector3{light.x * tint.x, light.y * tint.y, light.z * tint.z});
+    });
+    return true;
+}
+
+bool SC4DrawContext::ProjectAhead(const float* point, float scale) {
+    if (!tape_) return false;
+    const cS3DVector3 at{point[0], point[1], point[2]};
+    tape_->Put([=](SC4DrawContext& c, std::byte*) {
+        float view[3] = {at.x, at.y, at.z};
+        scene::ProjectToView(c.viewProjection_, view);
+        c.SetTexTransform4(scene::ProjectedTexture(view, scale), 0);
+    });
+    return true;
 }
 
 void SC4DrawContext::LendVertices(const void* begin, std::size_t bytes) {
@@ -1146,6 +1171,7 @@ void SC4DrawContext::RecordCamera() {
 
 SC4DrawContext::Kept SC4DrawContext::Keep(const void* memory, std::size_t bytes) {
     const auto* from = static_cast<const std::byte*>(memory);
+    if (tape_->summing) tape_->Note(memory, bytes);
     if (from >= tape_->lentBegin && from + bytes <= tape_->lentEnd) return {from, 0};
     return {nullptr, tape_->Keep(memory, bytes)};
 }

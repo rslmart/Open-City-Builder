@@ -34,6 +34,31 @@ struct TakenLight {
     cS3DVector3 color{0.0f, 0.0f, 0.0f};
     cS3DBoundingBox box{};
 };
+// SC4ViewUtilities' way from the world to the view's coordinates.
+struct ViewProjection {
+    float eye[3] = {0.0f, 0.0f, 0.0f};
+    float cosYaw = 1.0f, sinYaw = 0.0f, cosPitch = 1.0f, sinPitch = 0.0f;
+};
+inline void ProjectToView(const ViewProjection& v, float* point) {   // SC4ViewUtilities::ProjectPointToViewCoordinates
+    const float dx = point[0] - v.eye[0];
+    const float dy = point[1] - v.eye[1];
+    const float dz = point[2] - v.eye[2];
+    point[0] = v.cosYaw * dx - v.sinYaw * dz;
+    const float z1 = dz * v.cosYaw + dx * v.sinYaw;
+    point[1] = v.cosPitch * dy - v.sinPitch * z1;
+    point[2] = z1 * v.cosPitch + dy * v.sinPitch;
+}
+// A texture laid over the screen from a point in the view's coordinates on (the scaffolds of a construction site).
+inline cS3DMatrix4 ProjectedTexture(const float* point, float scale) {
+    cS3DMatrix4 matrix;
+    matrix.m[0][0] = scale;
+    matrix.m[1][1] = -scale;
+    matrix.m[2][2] = scale;
+    matrix.m[3][0] = -point[0] * scale;
+    matrix.m[3][1] = point[1] * scale;
+    matrix.m[3][2] = -point[2] * scale;
+    return matrix;
+}
 // The textures of a material's two layers, read through its bindings.
 struct MaterialTextures {
     std::uint32_t id[2] = {0, 0};

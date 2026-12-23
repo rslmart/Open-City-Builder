@@ -1272,8 +1272,8 @@ void PlotFrame() {
     const scene::MoverLink& link = render->Movers()->drawing.link;
     if (!stats.open) ++locked;
     char text[256];
-    std::snprintf(text, sizeof text, " movers=%zu prep=%u lit=%u live=%u extract=%.2f draw=%.2f tapebytes=%zu streambytes=%zu resets=%llu skipped=%llu locked=%u scenediff=%u",
-                  render->Movers()->Count(), stats.models, stats.lit, stats.recorded, stats.extractMs, stats.drawMs, stats.tapeBytes, link.WaitingBytes(),
+    std::snprintf(text, sizeof text, " movers=%zu prep=%u lit=%u kept=%u/%u live=%u extract=%.2f draw=%.2f tapebytes=%zu streambytes=%zu resets=%llu skipped=%llu locked=%u scenediff=%u",
+                  render->Movers()->Count(), stats.models, stats.lit, stats.kept, stats.written, stats.recorded, stats.extractMs, stats.drawMs, stats.tapeBytes, link.WaitingBytes(),
                   static_cast<unsigned long long>(link.Resets()), static_cast<unsigned long long>(link.Skipped()), locked, stats.differences);
     gLaps.scene += text;
 }

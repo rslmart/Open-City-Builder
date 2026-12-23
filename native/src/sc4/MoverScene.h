@@ -7,28 +7,17 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
+#include <typeinfo>
+#include <utility>
 #include <vector>
 
 #include "platform/CityLock.h"
 #include "render/scene/MoverDrawing.h"
 #include "s3d/ModelInstance.h"
 #include "sc4/DrawContext.h"
-
-// What the scene needs to know of the models (the model maker: app/NativeModelMaker.cpp).
-class IMoverModels {
-public:
-    virtual ~IMoverModels() = default;
-    // The model's records, or null when its draw is more than cS3DModelInstance's own.
-    virtual const s3d::cS3DMeshAndMaterial* PlainRecords(s3d::cIS3DModelInstance* model) = 0;
-    // The records with references of their own, and their end.
-    virtual scene::MoverResource* Take(s3d::cIS3DModelInstance* model, const s3d::cS3DMeshAndMaterial& records) = 0;
-    virtual void Free(scene::MoverResource* resource) = 0;
-    // An animated sprite; then what it draws in the context's view (false: nothing at this zoom), refreshed as its draw does it
-    // when it is in view and left alone otherwise.
-    virtual bool IsSprite(s3d::cIS3DModelInstance* model) = 0;
-    virtual bool ReadSprite(s3d::cIS3DModelInstance* model, SC4DrawContext& context, bool inView, scene::Sprite& out) = 0;
-};
+#include "sc4/KeptDraw.h"
 
 class cMoverScene {
 public:
@@ -39,7 +28,7 @@ public:
     s3d::cIS3DModelInstance* Remove(std::uint32_t mover) {
         platform::AssertCityOwner("cMoverScene::Remove");
         if (mover == 0 || mover > entries_.size()) return nullptr;
-        if (entries_[mover - 1].records) drawing.link.Remove(entries_[mover - 1].handle);
+        if (entries_[mover - 1].handle) drawing.link.Remove(entries_[mover - 1].handle);
         entries_[mover - 1] = entries_.back();
         entries_.pop_back();
         return mover <= entries_.size() ? entries_[mover - 1].model : nullptr;
@@ -75,7 +64,7 @@ public:
     // whether it is met for the first time in this picture (then Read fills the rest).
     std::uint32_t Meet(std::uint32_t& mover, s3d::cIS3DModelInstance* model, scene::MoverPicture& picture, bool& first) {
         if (mover == 0) {
-            entries_.push_back({model, nullptr, {}, nullptr, models_.IsSprite(model)});
+            entries_.push_back({model, nullptr, {}, nullptr, models_.IsSprite(model), dynamic_cast<IKeptDraw*>(model)});
             mover = static_cast<std::uint32_t>(entries_.size());
         }
         Entry& entry = entries_[mover - 1];
@@ -93,7 +82,11 @@ public:
         scene::Moving& moving = picture.moving[entry.place];
         using Kind = scene::Moving::Kind;
         const s3d::cS3DMeshAndMaterial* records = allRecorded_ || entry.sprite ? nullptr : models_.PlainRecords(entry.model);
-        if (entry.records && !records) drawing.link.Remove(entry.handle);
+        if (entry.records && !records) {
+            drawing.link.Remove(entry.handle);
+            entry.handle = {};
+            entry.sent = nullptr;
+        }
         const bool joins = records && !entry.records;
         entry.records = records;
         if (records) {
@@ -121,6 +114,53 @@ public:
             moving.kind = Kind::Recorded;
         }
     }
+    // The calls of a model Read left to the caller, of all its render passes from `first` on: kept by the drawing, and written down
+    // again (its draw run) only when what it draws from has changed. Returns the number of passes; 0: the caller writes them down for
+    // this picture. The context records on the picture's tape.
+    int Keep(std::uint32_t mover, SC4DrawContext& context, int first, bool check, scene::MoverPicture& picture) {
+        const Entry before = entries_[mover - 1];
+        if (!before.keeps || allRecorded_ || first > kLastPass || !context.LightAhead()) return 0;   // a kept call never holds a light
+        std::uint64_t state = 0;
+        if (!StateOf(before, context, first, state)) return 0;
+        const bool same = before.sent && state == before.state;
+        if (!same || check) {
+            std::vector<scene::DrawTape<SC4DrawContext>::Range> passes;
+            scratch_.Clear();
+            scratch_.summing = check;
+            context.RecordOn(&scratch_, false);
+            for (int pass = first; pass <= kLastPass; ++pass) {
+                context.SetRenderPass(pass);
+                const std::size_t begin = scratch_.End();
+                const bool again = before.model->Draw(&context, false) == 2;
+                passes.push_back({begin, scratch_.End()});
+                if (!again) break;
+            }
+            context.RecordOn(&picture.tape, false);
+            if (mover > entries_.size() || entries_[mover - 1].model != before.model) return 0;   // the draw put it elsewhere
+            if (same) {
+                if (scratch_.sum != before.sent->calls.sum && ++keptDifferences <= 20)
+                    std::fprintf(stderr, "scenecheck: kept draw: a model of type %s draws something else than what is kept of it\n", typeid(*before.model).name());
+            } else {
+                if (!StateOf(before, context, first, state)) return 0;   // as the draw left it: it may bring the model up to date
+                auto* resource = new scene::MoverResource;
+                resource->calls = scratch_.Trimmed();
+                resource->passes = std::move(passes);
+                Entry& entry = entries_[mover - 1];
+                entry.state = state;
+                SendCalls(entry, resource);
+                ++keptWritten;
+            }
+        }
+        const Entry& entry = entries_[mover - 1];
+        scene::Moving& moving = picture.moving[entry.place];
+        moving.kind = scene::Moving::Kind::Kept;
+        moving.at = static_cast<std::uint32_t>(picture.kept.size());
+        picture.kept.push_back(entry.handle);
+        return static_cast<int>(entry.sent->passes.size());
+    }
+    static constexpr int kLastPass = 11;
+    unsigned keptWritten = 0, keptDifferences = 0;   // over all pictures; the second one SC4_SCENECHECK's
+
     bool Met(std::size_t i) const { return entries_[i].picture == picture_; }
     void Publish() {
         // Over the limit of what may wait: everything is sent again at once. The drawing is this same thread, so what it has not read is
@@ -128,8 +168,10 @@ public:
         if (drawing.link.Lost()) {
             drawing.link.HoldBack();
             drawing.link.BeginBaseline();
-            for (Entry& entry : entries_)
+            for (Entry& entry : entries_) {
                 if (entry.records) Send(entry, false);
+                else if (entry.sent) SendCalls(entry, new scene::MoverResource(*entry.sent));
+            }
             drawing.link.EndBaseline();
         }
         drawing.link.Publish();
@@ -145,6 +187,8 @@ private:
         scene::Handle handle;
         const scene::MoverResource* sent;          // what the drawing has or will read; alive until it is replaced or removed
         bool sprite;
+        IKeptDraw* keeps;                          // null: its calls are written down for every picture
+        std::uint64_t state = 0;                   // the DrawState `sent` was written down with
         std::uint64_t picture = 0;                 // the last one it was met in,
         std::uint32_t place = 0;                   // and its place there
         cIGZUnknown* owner = nullptr;              // when its shadow was asked for; only compared
@@ -189,12 +233,29 @@ private:
         if (joins) entry.handle = drawing.link.Insert(resource, Bytes(*resource));
         else drawing.link.Change(entry.handle, resource, Bytes(*resource));
     }
+    bool StateOf(const Entry& entry, const SC4DrawContext& context, int first, std::uint64_t& out) {
+        DrawState state(models_);
+        state.Add(first);
+        if (!entry.keeps->AddDrawState(context, state)) return false;
+        out = state.Value();
+        return true;
+    }
+    void SendCalls(Entry& entry, scene::MoverResource* resource) {
+        const std::size_t bytes = sizeof *resource + resource->calls.Bytes();
+        entry.sent = resource;   // as in Send
+        if (entry.handle) drawing.link.Change(entry.handle, resource, bytes);
+        else entry.handle = drawing.link.Insert(resource, bytes);
+    }
     void FreeReturned() {
-        drawing.link.FreeReturned([this](scene::MoverResource* resource) { models_.Free(resource); });
+        drawing.link.FreeReturned([this](scene::MoverResource* resource) {
+            if (resource->passes.empty()) models_.Free(resource);
+            else delete resource;   // values only
+        });
     }
 
     IMoverModels& models_;
     std::vector<Entry> entries_;
     std::uint64_t picture_ = 0;
     bool allRecorded_ = false;
+    scene::DrawTape<SC4DrawContext> scratch_;
 };
