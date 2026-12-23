@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <map>
+#include <set>
+#include <utility>
 #include <vector>
 
 #include "render/scene/GroundDrawing.h"
@@ -17,7 +19,7 @@ struct TerrainFeed {
     std::vector<std::uint8_t> tiles;   // scene::TerrainPart, by tile
     bool any = false;
     std::map<std::pair<int, int>, scene::LevelCell> levelled;   // by z, x
-    std::vector<std::pair<int, int>> levelChanged;
+    std::set<std::pair<int, int>> levelChanged;
 
     void Resize(int x, int z) {
         vertsX = x;

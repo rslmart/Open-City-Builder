@@ -1076,7 +1076,7 @@ void cSTETerrainView3D::LevelCell(int x, int z, float height) {                 
         scene::LevelCell& cell = s.feed->levelled[{z, x}] = {x, z, height, {}};
         const float at[3] = {static_cast<float>(x) * 16.0f + 8.0f, height, static_cast<float>(z) * 16.0f + 8.0f}, up[3] = {0, 1, 0};
         if (host_) host_->GetPointLight(at, up, cell.light);
-        s.feed->levelChanged.push_back({z, x});
+        s.feed->levelChanged.insert({z, x});
     }
     if (!s.ground) {
         PutLevelQuad(x, z, height);
@@ -1122,7 +1122,7 @@ void cSTETerrainView3D::RemoveCellLevelling(int x, int z) {                     
     if (x < 0 || z < 0 || static_cast<std::uint32_t>(x) >= s.vertexCountX || static_cast<std::uint32_t>(z) >= s.vertexCountZ) return;
     if (s.feed) {
         if (!s.feed->levelled.erase({z, x})) return;
-        s.feed->levelChanged.push_back({z, x});
+        s.feed->levelChanged.insert({z, x});
     }
     if (!s.ground && !TakeLevelQuad(x, z)) return;
     terrain_->Vertices()[static_cast<std::size_t>(Vert(x, z))].flags &= 0xff9f;

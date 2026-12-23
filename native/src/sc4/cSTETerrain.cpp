@@ -2142,7 +2142,8 @@ void cSTETerrain::AssignSurfaceTexturesAndColors(TerrainRect& r) {
     DecideSurfaceCover(r);
     SprayVolcanicAsh(r);   // Windows 0x00748950
     AdjustLandTypeRatios(r);
-    Note(scene::kPartLayers, r);
+    const std::int32_t around = Statics().maxSurfaceTextureSpread[zoom_ & 7];   // DecideSurfaceCover adds to the cliffs there too
+    Note(scene::kPartLayers, {r.left - around, r.top - around, r.right + around, r.bottom + around});
 }
 
 void cSTETerrain::DecideSurfaceCover(const TerrainRect& r) {

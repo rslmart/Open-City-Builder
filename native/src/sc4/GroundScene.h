@@ -251,7 +251,7 @@ private:
         if (everything) {
             feed.Note(scene::kPartAll, 0, 0, vertsX_ - 1, vertsZ_ - 1);
             feed.levelChanged.clear();
-            for (const auto& [at, cell] : feed.levelled) feed.levelChanged.push_back(at);
+            for (const auto& [at, cell] : feed.levelled) feed.levelChanged.insert(at);
         }
         if (everything || !(state == state_)) {
             auto* copy = new scene::TerrainResource;

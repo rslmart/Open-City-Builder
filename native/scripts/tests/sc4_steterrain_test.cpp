@@ -40,6 +40,7 @@
 #include "sc4/SCProperty.h"
 #include "sc4/ISC4RegionalCity.h"
 #include "sc4/Region.h"
+#include "sc4/TerrainFeed.h"
 #include "sc4/cSTETerrain.h"
 
 using namespace sc4;
@@ -2342,6 +2343,31 @@ int main() {
         surface.DecideSurfaceCover(TerrainRect{3, 3, 3, 3});
         CHECK(!hasKey(surface.Vertices()[static_cast<std::size_t>(surface.GetVertIndex(3, 3))], 0x14));
         CHECK(hasKey(surface.Vertices()[static_cast<std::size_t>(surface.GetVertIndex(3, 3))], 17));
+    }
+    {
+        // ---- port, built-in mod "simthread": a cliff outside the padded rectangle, across a tile's border, gets its texture anew, and
+        // the drawing's copy hears of it
+        host.cellCountX = 64;
+        host.cellCountZ = 64;
+        cSTETerrain cliffs;
+        CHECK(cliffs.Init());
+        TerrainFeed feed;
+        feed.Resize(65, 65);
+        cliffs.Vertices()[static_cast<std::size_t>(cliffs.GetVertIndex(scene::kTileSide, 5))].flags |= kVertexCliffMark;
+        const std::vector<cSTETerrain::Vertex> before = cliffs.Vertices();
+        cliffs.SetFeed(&feed);
+        TerrainRect rect{20, 4, scene::kTileSide - 4, 8};   // padded by 2, and the cliffs 2 further
+        cliffs.AssignSurfaceTexturesAndColors(rect);
+        cliffs.SetFeed(nullptr);
+        int beyond = 0;
+        for (int z = 0; z < 65; ++z)
+            for (int x = 0; x < 65; ++x) {
+                const auto i = static_cast<std::size_t>(cliffs.GetVertIndex(x, z));
+                if (std::memcmp(before[i].surface, cliffs.Vertices()[i].surface, sizeof before[i].surface) == 0) continue;
+                beyond += x > rect.right;
+                CHECK((feed.tiles[static_cast<std::size_t>((z >> scene::kTileShift) * feed.tilesX + (x >> scene::kTileShift))] & scene::kPartLayers) != 0);
+            }
+        CHECK(beyond == 1 && rect.right == scene::kTileSide - 2);
     }
     {
         // ---- CalculateNormalsAndAssignCliffTextures: flat normals, then a step becomes a cliff
