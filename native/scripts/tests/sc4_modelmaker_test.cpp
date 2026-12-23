@@ -251,6 +251,7 @@ struct FakeFilter final : cISC4OccupantFilter {
     bool included = true;
     std::uint32_t onlyType = 0;
     bool typeLimited = false;
+    std::set<cISC4Occupant*> leftOut;
     int refCount = 1;
     bool QueryInterface(std::uint32_t iid, void** out) override {
         if (iid != 1 && iid != sc4::kGZIID_cISC4OccupantFilter) return false;
@@ -266,7 +267,7 @@ struct FakeFilter final : cISC4OccupantFilter {
         }
         return static_cast<std::uint32_t>(refCount);
     }
-    bool IsOccupantIncluded(cISC4Occupant*) override { return included; }
+    bool IsOccupantIncluded(cISC4Occupant* occupant) override { return included && leftOut.count(occupant) == 0; }
     bool IsOccupantTypeIncluded(std::uint32_t type) override { return !typeLimited || type == onlyType; }
     bool IsPropertyHolderIncluded(sc4::cISCPropertyHolder*) override { return true; }
 };
@@ -1847,6 +1848,86 @@ int main() {
         maker->Release();
         viewFilter->Release();
         sc4::SetModelMakerHost(nullptr);
+    }
+
+    // ---- 10b. a view filter another one replaces: held, it costs no walk and the city ends up the same ---------
+    {
+        struct Result {
+            std::vector<std::uint32_t> flags;
+            std::vector<bool> visible;
+            std::map<std::pair<int, int>, std::uint32_t> cells;
+            int queries = 0;
+            bool operator==(const Result& o) const { return flags == o.flags && visible == o.visible && cells == o.cells; }
+        };
+        const auto run = [](bool hold) {
+            FakeHost host;
+            FakeOccupantManager occupants;
+            occupants.applyFilter = true;
+            auto* first = new FakeFilter();
+            host.occupantManager = &occupants;
+            host.viewFilter = first;
+            host.defaultCellFlags = 0;
+            sc4::SetModelMakerHost(&host);
+            auto* maker = new sc4::cSC4ModelMaker();
+            maker->Init();
+            maker->DoPostCityInit();
+            // a building, a street and a pipe connection, each with a model
+            std::vector<FakeOccupant*> made;
+            const std::uint32_t types[3] = {sc4::kModelOccupantTypeBuilding, sc4::kModelOccupantTypeNetwork, sc4::kModelOccupantTypeUnderground};
+            for (int i = 0; i < 3; ++i) {
+                auto* occupant = new FakeOccupant();
+                occupant->type = types[i];
+                occupant->cells = SC4CellRect{10 * i, 20, 10 * i, 20};
+                occupant->placeable = new FakePlaceable();
+                occupant->placeable->models.push_back(new FakeModel());
+                occupants.occupants.push_back(occupant);
+                made.push_back(occupant);
+            }
+            host.networkFlags[made[1]] = 0;
+            const auto change = [maker](FakeFilter* filter) {
+                cISC4OccupantFilter* information = filter;
+                FakeMessage message;
+                message.type = sc4::kMessageViewFilterChange;
+                message.void2 = &information;
+                maker->DoMessage(&message);
+            };
+            // the thumbnail's layer view (no buildings), the normal view (no pipes), the player's own (no street either)
+            auto* layer = new FakeFilter();
+            auto* normal = new FakeFilter();
+            auto* own = new FakeFilter();
+            layer->leftOut = {made[0]};
+            normal->leftOut = {made[2]};
+            own->leftOut = {made[1], made[2]};
+            change(layer);
+            CHECK(!made[0]->placeable->visible && made[2]->placeable->visible && host.TerrainCellFlags(20, 20) == 3);
+            const int before = occupants.queries;
+            maker->HoldViewUpdates(hold);
+            change(normal);
+            maker->HoldViewUpdates(false);
+            CHECK(occupants.queries == before + (hold ? 0 : 2));
+            CHECK(made[0]->placeable->visible == !hold && normal->refCount == 2);   // taken either way
+            change(own);
+            CHECK(normal->refCount == 1 && own->refCount == 2);
+            Result result;
+            for (FakeOccupant* occupant : made) {
+                result.flags.push_back(occupant->flags);
+                result.visible.push_back(occupant->placeable->visible);
+            }
+            for (int x : {0, 10, 20}) result.cells[{x, 20}] = host.TerrainCellFlags(x, 20);
+            result.queries = occupants.queries - before;
+            maker->Release();
+            for (FakeOccupant* occupant : made) {
+                occupant->placeable->Release();
+                occupant->Release();
+            }
+            for (FakeFilter* filter : {first, layer, normal, own}) filter->Release();
+            sc4::SetModelMakerHost(nullptr);
+            return result;
+        };
+        const Result walked = run(false), held = run(true);
+        CHECK(held == walked);
+        CHECK(walked.queries == 4 && held.queries == 2);
+        CHECK(held.visible == std::vector<bool>({true, false, false}) && held.cells.at({10, 20}) == 0 && held.cells.at({20, 20}) == 0);
     }
 
     // ---- 11. ApplyStateEffectToModels dispatch --------------------------------------------------------------

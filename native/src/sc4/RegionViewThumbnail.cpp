@@ -353,7 +353,11 @@ bool SC4WriteCityRegionViewThumbnail(cIGZPersistDBSegment* segment, IRegionViewT
             PushView(host, kViewManagerThumbnailLayer);
             Pump(host);
             snapped = snapPasses(layerImages, layerMasks);
+            // Port: the normal view's filter comes back here and the player's own right after the pictures, with nothing
+            // drawn between; the original walks every occupant for both, the port only for the player's.
+            host.HoldModelViewUpdates(true);
             PopView(host, kViewManagerThumbnailLayer);
+            host.HoldModelViewUpdates(false);
         }
         renderer->SetSubpixelImageBias(0.0f, 0.0f);
         if (snapped) {

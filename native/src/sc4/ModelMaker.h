@@ -490,6 +490,10 @@ public:
     // its thumbnail pass photographs the whole city. Once the pictures are taken the pass calls this, so the player's own
     // zoom comes back through the background loader (the view first) instead of as one more whole-city load.
     void EndWholeCityLoads() { cityLoaded_ = false; }
+    // Port: while held (+0x5c) a new view filter is taken but the city is not
+    // walked for it. For a filter another one replaces before anything is drawn: that one's walk sets every occupant and
+    // terrain cell anew. A zoom or rotation change must not come while it is held.
+    void HoldViewUpdates(bool hold) { deferViewUpdate_ = hold; }
     IModelAnimationCoordinator* AnimationCoordinator() const { return animationCoordinator_; }
     bool IsInitialized() const { return initialized_; }
     bool BackgroundLoadingEnabled() const { return backgroundLoading_; }

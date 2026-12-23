@@ -56,6 +56,7 @@ struct Host final : sc4::IRegionViewThumbnailHost {
     void Draw() override { if (sc4::IRenderer3D* renderer = ViewRenderer()) renderer->Draw(); }
     void EndWholeCityModelLoads() override { if (sc4::cSC4ModelMaker* maker = CityModelMaker()) maker->EndWholeCityLoads(); }
     void CoverViewWithModels() override { NativeModelLoaderCoverView(); }
+    void HoldModelViewUpdates(bool hold) override { if (sc4::cSC4ModelMaker* maker = CityModelMaker()) maker->HoldViewUpdates(hold); }
     sc4::cISC4LightingManager* LightingManager() override { return dynamic_cast<sc4::cISC4LightingManager*>(SL::spLightingManager); }
     sc4::cSC4RenderProperties* RenderProperties() override { return dynamic_cast<sc4::cSC4RenderProperties*>(SL::spRenderProperties); }
     sc4::cSTETerrainView3D* TerrainView() override { return g_terrainView; }
