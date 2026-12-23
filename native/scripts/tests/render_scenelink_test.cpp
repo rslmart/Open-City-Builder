@@ -166,6 +166,34 @@ int main() {
         city.Free();
         CHECK(city.made == city.freed);
     }
+    {   // everything sent anew again and again (a new epoch each time) before a reader that stands still: one copy waits, not all
+        Link link(kLimit);
+        City city(link);
+        std::uint32_t epoch = 0;
+        const auto resend = [&] {
+            const bool may = link.MayResend();
+            if (may) {
+                link.BeginEpoch(++epoch);
+                const std::size_t reset = link.WaitingBytes();
+                link.BeginBaseline();
+                CHECK(link.WaitingBytes() == reset);   // the epoch's reset is the baseline's too
+                for (auto& [key, e] : city.alive) e.handle = link.Insert(city.Make(e.value), kPayload);
+                link.EndBaseline();
+            }
+            city.Publish();
+            return may;
+        };
+        for (int value = 1; value <= 2000; ++value) city.alive[value] = {{}, value};
+        CHECK(resend());
+        const std::size_t one = link.WaitingBytes();
+        CHECK(one > kLimit);
+        for (int i = 0; i < 20; ++i) CHECK(!resend());
+        CHECK(link.WaitingBytes() == one && link.Acquire(1) && !link.Current().complete);
+        CHECK(resend() && link.Acquire(2) && link.Current().complete && link.Current().epoch == 2 && Draw(link));
+        link.Drop();
+        city.Free();
+        CHECK(city.made == city.freed);
+    }
     std::printf("%s\n", failures ? "FAILED" : "scene link: all checks passed");
     return failures ? 1 : 0;
 }

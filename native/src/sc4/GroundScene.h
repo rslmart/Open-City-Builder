@@ -53,10 +53,8 @@ public:
         }
         bool everything = !begun_ || vertsX != vertsX_ || vertsZ != vertsZ_;
         for (const Layer& layer : layers_) everything |= layer.changes.all;
-        if (drawing.link.Lost()) {
-            if (!drawing.link.WantsBaseline()) return Publish();   // empty, but it lets the drawing read on
-            everything = true;
-        }
+        everything |= drawing.link.Lost();
+        if (everything && !drawing.link.MayResend()) return Publish();   // empty, but it lets the drawing read on
         if (everything) Begin(vertsX, vertsZ);
         if (everything || terrain_.AltitudeRevision() != heightsAt_) {
             const cSTETerrain::AltitudeRange range = terrain_.TakeChangedAltitudes();

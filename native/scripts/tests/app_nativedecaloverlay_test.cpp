@@ -402,6 +402,15 @@ void TestStreamSize() {
     terrain.SetAltitude(terrain.GetVertIndex(300, 300), 77.0f);
     ground.Extract({}, {}, nullptr);
     CHECK(ground.drawing.link.WaitingBytes() > 0 && ground.drawing.link.WaitingBytes() < 5000);   // one tile
+    PrepareGround(ground);
+    for (int n = 0; n < 5; ++n) {   // everything again and again while the drawing stands still: one copy waits
+        manager.Init(nullptr, false, false);
+        ground.Extract({}, {}, nullptr);
+        CHECK(ground.drawing.link.WaitingBytes() <= first);
+    }
+    PrepareGround(ground);
+    ground.Extract({}, {}, nullptr);
+    CHECK(ground.drawing.link.Resets() == 3 && !ground.drawing.link.Lost());
     std::printf("a 512-cell city's heights and 20000 shadows: %zu bytes\n", first);
 }
 }  // namespace

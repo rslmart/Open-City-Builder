@@ -158,8 +158,14 @@ public:
     }
     // Over the limit and the reader has caught up: send a Reset, then every living handle again with Change.
     bool WantsBaseline() const { return lost_ && stream_.Read() == stream_.Written(); }
+    // Everything is to be sent anew for another reason: not while the last baseline waits to be read, or full copies would pile up in
+    // front of a reader that stands still. The writer then stops as if over the limit.
+    bool MayResend() {
+        if (stream_.Read() < baselineMark_) lost_ = true;
+        return !lost_ || WantsBaseline();
+    }
     void BeginBaseline() {
-        stream_.Append({Kind::Reset, Handle{0, 0, epoch_}, nullptr}, 0);
+        if (stream_.Written() != epochMark_) stream_.Append({Kind::Reset, Handle{0, 0, epoch_}, nullptr}, 0);   // else the epoch's stands
         lost_ = false;
         inBaseline_ = true;   // as large as the city: until it is read, its bytes do not count against the limit
         baselineBytes_ = 0;
@@ -176,6 +182,7 @@ public:
         free_.clear();
         lost_ = false;
         stream_.Append({Kind::Reset, Handle{0, 0, epoch}, nullptr}, 0);
+        epochMark_ = stream_.Written();
     }
     Body& PacketBody() { return slots_.Back().body; }
     void Publish() {
@@ -301,7 +308,7 @@ private:
     std::vector<std::uint32_t> generations_, free_;
     std::uint32_t epoch_ = 0;
     std::uint64_t resets_ = 0, skipped_ = 0;
-    std::uint64_t baselineMark_ = 0;
+    std::uint64_t baselineMark_ = 0, epochMark_ = 0;   // the stream's length after the last baseline / the last epoch's reset
     std::size_t baselineBytes_ = 0;
     bool lost_ = false, inBaseline_ = false;
     // the drawing thread's
