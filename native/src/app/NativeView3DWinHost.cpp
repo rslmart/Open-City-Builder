@@ -45,6 +45,7 @@
 #include "rz/cRZMessage2Standard.h"
 #include "app/NativeDemolishTool.h"
 #include "app/NativeCity.h"
+#include "app/NativeGroundScene.h"
 #include "platform/Unwired.h"
 #include "app/NativeLighting.h"
 #include "app/NativeCitySystems.h"
@@ -797,6 +798,11 @@ struct StubView3DWin final : IView3DWinHost {
     bool MayorModeTerraforming() override { return native::BuiltinModOn("mayorterraform"); }
     bool ModernCameraOn() override { return native::BuiltinModOn("moderncamera"); }
     bool TerrainHeightRange(float& low, float& high) override {
+        if (const auto painted = native::PaintedGround()) {
+            low = painted->in.lowest;
+            high = painted->in.highest;
+            return true;
+        }
         sc4::cSC4City* city = native::HostCity();
         cIGZUnknown* object = city ? city->GetComponent(sc4::CityComponent::Terrain) : nullptr;
         auto* terrain = object ? dynamic_cast<sc4::cSTETerrain*>(object) : nullptr;

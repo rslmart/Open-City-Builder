@@ -1258,9 +1258,9 @@ void PrepareScene(bool mayRelease) {
         gLaps.scene = text;   // prep and live: of the picture before
         if (ground) {   // the ground's: pictures drawn as prepared / live after all, and how often the arrays were built
             const scene::GroundLink& groundLink = ground->drawing.link;
-            std::snprintf(text, sizeof text, " shadows=%u/%u/%u decals=%u/%u/%u livecause=%s,%s groundbytes=%zu groundresets=%llu",
+            std::snprintf(text, sizeof text, " shadows=%u/%u/%u decals=%u/%u/%u livecause=%s,%s picks=%u/%u groundbytes=%zu groundresets=%llu",
                           ground->shadowCount.prepared, ground->shadowCount.live, ground->drawing.shadowBuilds, ground->decalCount.prepared,
-                          ground->decalCount.live, ground->drawing.decalBuilds, cause(ground->shadowCount.cause), cause(ground->decalCount.cause),
+                          ground->decalCount.live, ground->drawing.decalBuilds, cause(ground->shadowCount.cause), cause(ground->decalCount.cause), ground->pickCount.prepared, ground->pickCount.live,
                           groundBytes, static_cast<unsigned long long>(groundLink.Resets()));
             gLaps.scene += text;
         }

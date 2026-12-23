@@ -71,6 +71,7 @@ public:
             SendTiles(crests_, scene::GroundResource::Kind::Crests, 0, vertsZ - 1, [&](int x, int z) { return lighting->CrestAbove(x, z); });
             crestsAt_ = lighting->ShadowRevision();
         }
+        SendPickTiles(everything);
         for (int index = 0; index < scene::kGroundLayers; ++index) {
             Layer& layer = layers_[index];
             if (!layer.manager) continue;
@@ -89,6 +90,8 @@ public:
         scene::GroundPicture& picture = drawing.link.PacketBody();
         picture.vertsX = vertsX;
         picture.vertsZ = vertsZ;
+        picture.lowest = terrain_.MinHeight();
+        picture.highest = terrain_.MaxHeight();
         picture.hill = lighting ? lighting->HillShade() : scene::HillShade{};
         picture.shadows.Set(shadowView);
         picture.decals.Set(decalView);
@@ -114,13 +117,15 @@ public:
     }
 
     const cSTETerrain& Terrain() const { return terrain_; }
+    void Outdated() { ++serial_; }   // what is prepared is not used: the city goes
+    bool HasSurface() { return drawing.HasSurface(serial_); }
 
     struct Count {
         unsigned prepared = 0, live = 0;   // pictures drawn from the prepared arrays / from the live city after all
         unsigned differences = 0;          // SC4_SCENECHECK: batches that differ from fresh ones
         const char* cause = "";            // of the last live one
     };
-    Count shadowCount, decalCount;
+    Count shadowCount, decalCount, pickCount;   // pickCount: picks, not pictures (app/NativeGroundScene.h)
     scene::GroundDrawing drawing;
 
 private:
@@ -156,11 +161,28 @@ private:
         tilesX_ = (vertsX + scene::kTileSide - 1) >> scene::kTileShift;
         tilesZ_ = (vertsZ + scene::kTileSide - 1) >> scene::kTileShift;
         heights_.assign(static_cast<std::size_t>(tilesX_) * static_cast<std::size_t>(tilesZ_), {});
-        crests_ = heights_;
+        crests_ = splits_ = water_ = heights_;
         for (Layer& layer : layers_) {
             layer.sent.clear();
             layer.labels.clear();
         }
+    }
+    // What only the picks need: the cells' diagonals and the water. The water is written in many places, so it has no revision: one row
+    // of tiles a picture is compared, and a change is seen some pictures late.
+    void SendPickTiles(bool everything) {
+        const std::vector<cSTETerrain::Vertex>& vertices = terrain_.Vertices();
+        const std::vector<float>& depths = terrain_.WaterDepth();
+        const auto index = [&](int x, int z) { return static_cast<std::size_t>(z) * static_cast<std::size_t>(vertsX_) + static_cast<std::size_t>(x); };
+        if (everything || terrain_.SplitRevision() != splitsAt_) {
+            SendTiles(splits_, scene::GroundResource::Kind::Splits, 0, vertsZ_ - 1,
+                      [&](int x, int z) { return (vertices[index(x, z)].flags & (kVertexFlipInternal | kVertexFlipExternal)) != 0 ? 1.0f : 0.0f; });
+            splitsAt_ = terrain_.SplitRevision();
+        }
+        if (depths.size() != vertices.size()) return;
+        waterRow_ = everything ? 0 : (waterRow_ + 1) % tilesZ_;
+        const int first = waterRow_ << scene::kTileShift;
+        SendTiles(water_, scene::GroundResource::Kind::Water, first, everything ? vertsZ_ - 1 : std::min(first + scene::kTileSide, vertsZ_) - 1,
+                  [&](int x, int z) { return depths[index(x, z)]; });
     }
     template <class Value>
     void SendTiles(std::vector<SentTile>& sent, scene::GroundResource::Kind kind, int firstRow, int lastRow, Value&& value) {
@@ -279,9 +301,9 @@ private:
 
     cSTETerrain& terrain_;
     Layer layers_[scene::kGroundLayers];
-    std::vector<SentTile> heights_, crests_;
-    std::uint64_t heightsAt_ = 0, crestsAt_ = 0, serial_ = 0;
-    int vertsX_ = 0, vertsZ_ = 0, tilesX_ = 0, tilesZ_ = 0;
+    std::vector<SentTile> heights_, crests_, splits_, water_;
+    std::uint64_t heightsAt_ = 0, crestsAt_ = 0, splitsAt_ = 0, serial_ = 0;
+    int vertsX_ = 0, vertsZ_ = 0, tilesX_ = 0, tilesZ_ = 0, waterRow_ = 0;
     bool begun_ = false;
 };
 

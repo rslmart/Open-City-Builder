@@ -25,6 +25,7 @@
 #include "sc4/ISC4RegionalCity.h"
 #include "sc4/Region.h"
 #include "sc4/SCProperty.h"
+#include "sc4/TerrainWalks.h"
 
 namespace {
 // SC4_DEBUG: what the flora brush did with the cells of one stroke (printed after the stroke).
@@ -160,19 +161,7 @@ std::uint8_t cSTETerrain::GetNeighbors(std::int32_t x, std::int32_t z) const {
 float cSTETerrain::GetAltitude(float x, float z) const {
     platform::AssertNotPreparing("cSTETerrain::GetAltitude");
     if (!initialized_) return 0.0f;
-    std::uint32_t cx = ClampCell(x, lastCellX_), cz = ClampCell(z, lastCellZ_);
-    const std::uint32_t vx = vertsX_;
-    const float h00 = vertices_[cz * vx + cx].altitude;
-    const float fx = x - static_cast<float>(cx) * 16.0f;
-    const float fz = z - static_cast<float>(cz) * 16.0f;
-    const std::uint32_t rowNext = (cz + 1) * vx;
-    std::uint32_t mid = cz * vx + 1;
-    if (fx <= fz) mid = rowNext;
-    const float lo = fx <= fz ? fx : fz;
-    const float hi = fz < fx ? fx : fz;
-    const float hMid = vertices_[mid + cx].altitude;
-    const float h11 = vertices_[rowNext + 1 + cx].altitude;
-    return ((hMid - h00) * hi + (h11 - hMid) * lo) * 0.0625f + h00;
+    return AltitudeBetween(LiveSurface(*this), x, z);
 }
 
 float cSTETerrain::GetAltitude(std::int32_t index) const {
@@ -557,6 +546,7 @@ void cSTETerrain::FlipInternalTriangulation(std::uint32_t cx, std::uint32_t cz, 
     const std::uint16_t n = flip ? static_cast<std::uint16_t>(f | 0x1000) : static_cast<std::uint16_t>(f & 0xefff);
     if (n != f) {
         f = n;
+        splitRevision_ = NextRevision();
         CellChanged(cx, cz);
     }
 }
@@ -567,6 +557,7 @@ void cSTETerrain::FlipExternalTriangulation(std::uint32_t cx, std::uint32_t cz, 
     const std::uint16_t n = flip ? static_cast<std::uint16_t>(f | 0x2000) : static_cast<std::uint16_t>(f & 0xdfff);
     if (n != f) {
         f = n;
+        splitRevision_ = NextRevision();
         CellChanged(cx, cz);
     }
 }
@@ -609,6 +600,7 @@ bool cSTETerrain::LoadVertexProperties(cIGZPersistDBSegment* segment) {
     AutoLoad in(segment, kTypeVertexProps, kGroupTerrain, kInstanceVertexProps);
     if (!in.IsOpen() || in.Version() != 1 || vertices_.empty()) return false;
     for (std::uint32_t i = 0; i < totalVerts_; ++i) in.Stream().GetFieldUint16(vertices_[i].flags);
+    splitRevision_ = NextRevision();
     return true;
 }
 
@@ -2530,10 +2522,12 @@ void cSTETerrain::SetAltitudeAtVertex(std::int32_t x, std::int32_t z, float alti
 }
 
 void cSTETerrain::ClearVertexPropertyFlags(std::uint16_t mask) {
+    if (mask & (kVertexFlipInternal | kVertexFlipExternal)) splitRevision_ = NextRevision();
     for (std::uint32_t i = 0; i < totalVerts_; ++i) vertices_[i].flags &= static_cast<std::uint16_t>(~mask);
 }
 
 void cSTETerrain::ClearVertexPropertyFlags(const TerrainRect& r, std::uint16_t mask) {
+    if (mask & (kVertexFlipInternal | kVertexFlipExternal)) splitRevision_ = NextRevision();
     for (std::int32_t z = r.top; z <= r.bottom; ++z) {
         std::size_t i = static_cast<std::size_t>(z) * vertsX_ + static_cast<std::size_t>(r.left);
         for (std::int32_t x = r.left; x <= r.right; ++x, ++i)
