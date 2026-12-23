@@ -290,6 +290,11 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "their developers try four (512) or sixteen (1024) times as many lots, with as much more time and construction "
          "for it. Cities up to 256 cells grow as before. Takes effect when a city is opened.",
          kCity, {}, {}, "hugecities", true},
+        {"keptshadows", "Kept Building Shadows",
+         "The shapes of the building shadows are kept from one frame to the next and worked out again only when something they "
+         "depend on changed, where the port otherwise works them out for every frame. The picture is the same; large cities "
+         "with many buildings in view run a little faster and use some more memory. Takes effect when a city is opened.",
+         kCity, {}, {}, nullptr, true},
         {"industryjobs", "Industry Jobs Multiplier",
          "Industrial buildings offer more jobs, and use power and water and pay taxes in proportion, so an industrial city "
          "balances as before (Jobs Doubler by Bones1, x2). Bulldoze and rebuild existing industry to use it.",
@@ -385,7 +390,8 @@ int ModSlot(const std::string& key) {
                                         "nodemolitionanim", "noplopsmoke", "quietcrews", "gamblingincome",
                                         "nopower", "nowater", "unlimitedmoney", "mayorterraform", "allrewards",
                                         "camdemand", "cambudget", "campolice", "camresidential", "camutilities", "camplaystyle",
-                                        "fastcheetah", "giantcities", "smoothframes", "moderncamera", "hugegrowth"};
+                                        "fastcheetah", "giantcities", "smoothframes", "moderncamera", "hugegrowth",
+                                        "keptshadows"};
     for (int i = 0; i < static_cast<int>(std::size(slots)); ++i)
         if (key == slots[i]) return i;
     return -1;

@@ -18,4 +18,12 @@ sc4::IShadowOverlay* TheShadowOverlay();
 void RemoveShadowOverlay(std::uint32_t id);
 void SetShadowOverlayEnabled(std::uint32_t id, bool enabled);
 
+// The kept shadow arrays (built-in mod "keptshadows"), counted since the start of the process. SC4_SHADOWCHECK=1 also builds fresh
+// arrays in every picture that would draw the kept ones, compares the two and prints each difference.
+struct KeptShadowStats {
+    unsigned pictures = 0, rebuilds = 0, differences = 0;
+    const char* cause = "";   // of the last rebuild
+};
+const KeptShadowStats& KeptShadows();
+
 }  // namespace native

@@ -1,6 +1,9 @@
 // The model shadows' overlay manager (app/NativeShadowOverlay): a building's shadow is drawn in the city's frame and, as the
-// original's (static land manager 0, CreateOccupantShadow 0x100313fdb), in a region thumbnail's frame.
+// original's (static land manager 0, CreateOccupantShadow 0x100313fdb), in a region thumbnail's frame. Then the built-in mod
+// "keptshadows": one check per input that must drop the kept arrays, all under SC4_SHADOWCHECK, which compares them with fresh ones.
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 
 #include "app/NativeDecalOverlay.h"
 #include "app/NativeModelMaker.h"
@@ -13,6 +16,7 @@
 #include "sc4/DrawContext.h"
 #include "sc4/LightingManager.h"
 #include "sc4/ModelMaker.h"
+#include "sc4/OverlayManager.h"
 #include "sc4/Render3D.h"
 #include "sc4/SCPropertyHelp.h"
 #include "sc4/cSTETerrain.h"
@@ -23,12 +27,20 @@ static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
 
 static cSC4LightingManager* g_lighting = nullptr;
+static bool g_keptShadows = false, g_culled = false;
+static std::int32_t g_colStart[16] = {}, g_colEnd[16] = {};   // the terrain view's tables
+static cSTEOverlayManager* g_landDecals = nullptr;
 namespace native {
 cSC4LightingManager* LightingManager();
 cSC4LightingManager* LightingManager() { return g_lighting; }
 unsigned int FshTextureId(unsigned int, unsigned int) { return 9; }   // the soft-edge mask
-bool TerrainViewCullingInfo(int&, int&, const std::int32_t*&, const std::int32_t*&) { return false; }   // draw everything
-cSTEOverlayManager* DecalOverlayManager(int) { return nullptr; }   // no pre-built pieces' shadows here
+bool TerrainViewCullingInfo(int& rowBegin, int& rowEnd, const std::int32_t*& colStart, const std::int32_t*& colEnd) {
+    if (!g_culled) return false;   // draw everything
+    rowBegin = 0; rowEnd = 16; colStart = g_colStart; colEnd = g_colEnd;
+    return true;
+}
+cSTEOverlayManager* DecalOverlayManager(int index) { return index == 0 ? g_landDecals : nullptr; }
+bool BuiltinModOn(const char* key) { return g_keptShadows && std::strcmp(key, "keptshadows") == 0; }
 }  // namespace native
 
 namespace {
@@ -50,14 +62,32 @@ struct FlatTerrain final : ILightingTerrain {
     void RedisplayTerrain(bool, bool, const SC4RectInt&, std::uint32_t) override {}
 };
 
+struct QuietServer final : cIGZMessageServer2 {   // SetTimeOfDay works the night fade out only with a message server
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 1; }
+    std::uint32_t Release() override { return 1; }
+    bool MessageSend(cIGZMessage2*) override { return true; }
+    bool MessagePost(cIGZMessage2*, bool) override { return true; }
+    bool AddNotification(cIGZMessageTarget2*, std::uint32_t) override { return true; }
+    bool RemoveNotification(cIGZMessageTarget2*, std::uint32_t) override { return true; }
+    bool GeneralMessagePostToTarget(cIGZMessage2*, cIGZMessageTarget2*) override { return true; }
+    bool CancelGeneralMessagePostsToTarget(cIGZMessageTarget2*) override { return true; }
+    bool OnTick(std::uint32_t) override { return true; }
+    std::uint32_t GetMessageQueueSize() override { return 0; }
+    void SetAlwaysClearQueueOnTick(bool) override {}
+    std::uint32_t GetRefCount() const override { return 1; }
+    bool CreateMessage(std::uint32_t, std::uint32_t, void**) override { return false; }
+};
+
 struct LightHost final : ILightingHost {
+    QuietServer server;
     FlatTerrain terrain;
     cSC4RenderProperties properties;
     cSCPropertyHolder* holder = new cSCPropertyHolder();
     LightHost() { holder->AddRef(); }
     ~LightHost() override { holder->Release(); }
     cISCPropertyHolder* LightingProperties() override { holder->AddRef(); return holder; }
-    cIGZMessageServer2* MessageServer() override { return nullptr; }
+    cIGZMessageServer2* MessageServer() override { return &server; }
     ILightingTerrain* TerrainMap() override { return &terrain; }
     ILightingTerrain* Terrain() override { return &terrain; }
     SC4ViewUtilities* ViewUtilities() override { return nullptr; }
@@ -71,6 +101,7 @@ struct LightHost final : ILightingHost {
 }  // namespace
 
 int main() {
+    setenv("SC4_SHADOWCHECK", "1", 1);
     LightHost host;
     SL::spRenderProperties = &host.properties;
     cSCPropertyHelp::SetPropertyValue(host.holder, kLightingPropSunDirection, 45.0f);
@@ -90,7 +121,7 @@ int main() {
     native::AttachShadowOverlay(*render, terrain);
 
     // A 16 m wall in the middle of the city casts one shadow.
-    const std::uint32_t frame = 7;
+    std::uint32_t frame = 7;
     const CellTextureBinding binding{&frame, 1, false};
     const cS3DVector3 points[4] = {{-8.0f, 0.0f, 0.0f}, {8.0f, 0.0f, 0.0f}, {-8.0f, 16.0f, 0.0f}, {8.0f, 16.0f, 0.0f}};
     const cS3DVector2 uvs[4] = {{0.0f, 1.0f}, {1.0f, 1.0f}, {0.0f, 0.0f}, {1.0f, 0.0f}};
@@ -120,6 +151,74 @@ int main() {
         driver.drawArrayCalls = driver.lastDrawCount = 0;
         object->DrawViewObject(context);
         CHECK(driver.drawArrayCalls == 1 && driver.lastDrawCount == cityVertices);
+    }
+
+    CHECK(native::KeptShadows().pictures == 0);   // the mod is off: nothing was kept
+
+    // The mod on, in another city of the same session. A dropped input rebuilds once, for its own reason, and the next picture keeps
+    // the arrays; an input the arrays miss shows as a difference.
+    cSTETerrain second;
+    TerrainTuning tuning;
+    tuning.seaLevel = -10.0f;
+    tuning.minSeaLevel = -100.0f;
+    CHECK(second.Init(16, 16, tuning));
+    host.properties.SetBoolValue(native::kRenderSnapshot, false);
+    g_keptShadows = true;
+    const native::KeptShadowStats& stats = native::KeptShadows();
+    const auto rebuilds = [&](const char* cause) {
+        const unsigned before = stats.rebuilds;
+        object->DrawViewObject(context);
+        const bool once = stats.rebuilds == before + 1 && std::strcmp(stats.cause, cause) == 0;
+        object->DrawViewObject(context);
+        if (!once || stats.rebuilds != before + 1 || stats.differences) std::printf("%s: %u rebuilds, cause %s, %u differences\n", cause, stats.rebuilds - before, stats.cause, stats.differences);
+        return once && stats.rebuilds == before + 1 && stats.differences == 0;
+    };
+    for (int city = 0; object && city < 2; ++city) {   // twice: the second time everything but the city is as it was
+        native::AttachShadowOverlay(*render, second);
+        const auto add = [&] { return native::TheShadowOverlay()->AddShadow(reinterpret_cast<std::uint64_t>(&binding), 4, points, uvs, box, transform); };
+        const std::uint32_t id = add();
+        CHECK(rebuilds("first"));
+        const std::uint32_t other = add();
+        CHECK(rebuilds("shadows"));
+        native::RemoveShadowOverlay(other);
+        CHECK(rebuilds("shadows"));
+        native::SetShadowOverlayEnabled(id, false);
+        CHECK(rebuilds("shadows"));
+        native::SetShadowOverlayEnabled(id, true);
+        CHECK(rebuilds("shadows"));
+        g_landDecals = new cSTEOverlayManager();   // the pre-built pieces' manager
+        CHECK(rebuilds("shadows"));
+        g_landDecals->Release();
+        g_landDecals = nullptr;
+        CHECK(rebuilds("shadows"));
+        second.SetAltitude(second.GetVertIndex(8, 8), second.GetAltitudeAtVertex(8, 8) + 4.0f);
+        CHECK(rebuilds("terrain"));
+        CHECK(second.SetSeaLevel(second.GetSeaLevel() - 1.0f));
+        CHECK(rebuilds("sea level"));
+        lighting.DoZoomAndRotationChange(0, city + 1);
+        CHECK(rebuilds("hill shadow"));
+        LightingManagerTunables().nighttimeLight = {0.2f, 0.2f, 0.2f};
+        lighting.ReadProperties();
+        CHECK(rebuilds("hill shadow"));
+        CHECK(lighting.SetTimeOfDay(0.0f) && lighting.NightShadowFade() > 0.0f);
+        CHECK(rebuilds("night"));
+        CHECK(lighting.SetTimeOfDay(12.0f));
+        CHECK(rebuilds("night"));
+        LightingManagerTunables().shadowStrength -= 0.1f;
+        CHECK(rebuilds("colour"));
+        host.properties.SetBoolValue(native::kRenderSnapshot, true);
+        CHECK(rebuilds("snapshot"));
+        host.properties.SetBoolValue(native::kRenderSnapshot, false);
+        CHECK(rebuilds("snapshot"));
+        for (std::int32_t& end : g_colEnd) end = 16;
+        g_culled = true;
+        CHECK(rebuilds("view"));
+        g_colEnd[8] = 8;   // one row of the table, which changes in place
+        CHECK(rebuilds("view"));
+        g_culled = false;
+        CHECK(rebuilds("view"));
+        ++frame;
+        CHECK(rebuilds("texture"));
     }
 
     native::DetachShadowOverlay();
