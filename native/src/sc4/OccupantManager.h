@@ -212,10 +212,11 @@ public:
     public:
         struct HashNode { HashNode* next; std::uint64_t key; };
         InternalOccupantHashSet();                      // @ 0x1002465e0 (the destructor, @ 0x100246686, is the compiler's)
+        // Adds the occupant; false when it is in the set already. An empty set holds no memory.
+        bool insert(cISC4Occupant* occupant);           // @ 0x100246748
         bool RehashVectorToHashTable();                 // @ 0x1002468e8
         bool RehashHashTable();                         // @ 0x100246a4c
-        // State the callers (the cell walks) manage:
-        std::uint32_t bucketCount = 0;                  // +0
+        std::uint32_t bucketCount = 0;                  // +0 (the number of keys while in vector mode)
         std::uint32_t entryCount = 0;                   // +4
         std::vector<void*> table;                       // +8 (keys while in vector mode, bucket heads afterwards)
         std::uint64_t tableSize = 0;                    // +0x18

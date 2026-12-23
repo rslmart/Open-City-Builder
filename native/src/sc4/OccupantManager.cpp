@@ -673,7 +673,7 @@ bool cSC4OccupantManager::CollectByBBox(OccupantList& out, const float* min, con
     PositionToWorldCell(minX, minZ, x0, z0);
     PositionToWorldCell(maxX, maxZ, x1, z1);
     x0 = ClampCell(x0); z0 = ClampCell(z0); x1 = ClampCell(x1); z1 = ClampCell(z1);
-    std::unordered_set<cISC4Occupant*> seen;
+    InternalOccupantHashSet seen;   // the walk's own: a filter or callback may query again
     std::uint32_t count = 0;
     auto overlaps = [&](cISC4Occupant* o) {
         float lo[3], hi[3];
@@ -686,7 +686,7 @@ bool cSC4OccupantManager::CollectByBBox(OccupantList& out, const float* min, con
             if (!cell) continue;
             for (std::uintptr_t node : NodesFor(*cell, f)) {
                 auto* o = reinterpret_cast<cISC4Occupant*>(node & ~std::uintptr_t{1});
-                const bool first = (x0 == x1 && z0 == z1) || (node & 1) != 0 || seen.insert(o).second;
+                const bool first = (x0 == x1 && z0 == z1) || (node & 1) != 0 || seen.insert(o);
                 if (first && PassesFilter(f, o) && overlaps(o)) {
                     o->AddRef();
                     out.push_back(o);
@@ -717,7 +717,7 @@ bool cSC4OccupantManager::GetOccupantsByOccupantManagerCells(OccupantList& out, 
     int x0 = 0x40, z0 = 0x40, x1 = cellsX_ + 0x3f, z1 = cellsZ_ + 0x3f;
     if (a) { x0 = ClampCell(a[0]); z0 = ClampCell(a[1]); }
     if (b) { x1 = ClampCell(b[0]); z1 = ClampCell(b[1]); }
-    std::unordered_set<cISC4Occupant*> seen;
+    InternalOccupantHashSet seen;   // the walk's own: a filter or callback may query again
     const bool single = x0 == x1 && z0 == z1;
     std::uint32_t count = 0;
     for (int x = x0; x <= x1; ++x) {
@@ -726,7 +726,7 @@ bool cSC4OccupantManager::GetOccupantsByOccupantManagerCells(OccupantList& out, 
             if (!cell) continue;
             for (std::uintptr_t node : *cell) {
                 auto* o = reinterpret_cast<cISC4Occupant*>(node & ~std::uintptr_t{1});
-                if (!(single || (node & 1) != 0 || seen.insert(o).second)) continue;
+                if (!(single || (node & 1) != 0 || seen.insert(o))) continue;
                 if (!PassesFilter(f, o)) continue;
                 o->AddRef();
                 out.push_back(o);
@@ -800,7 +800,7 @@ bool cSC4OccupantManager::IterateOccupantsByBBox(OccupantCallback cb, void* ctx,
 }
 
 bool cSC4OccupantManager::IterateCells(int x0, int z0, int x1, int z1, OccupantCallback cb, void* ctx, cISC4OccupantFilter* f) {
-    std::unordered_set<cISC4Occupant*> seen;
+    InternalOccupantHashSet seen;   // the walk's own: a filter or callback may query again
     const bool single = x0 == x1 && z0 == z1;
     bool go = true;
     for (int x = x0; x <= x1 && go; ++x) {
@@ -811,7 +811,7 @@ bool cSC4OccupantManager::IterateCells(int x0, int z0, int x1, int z1, OccupantC
                 if (const Cell* cell = CellAt(x, z)) {
                     for (std::uintptr_t node : *cell) {
                         auto* o = reinterpret_cast<cISC4Occupant*>(node & ~std::uintptr_t{1});
-                        if (!(single || (node & 1) != 0 || seen.insert(o).second)) continue;
+                        if (!(single || (node & 1) != 0 || seen.insert(o))) continue;
                         if (!PassesFilter(f, o)) continue;
                         o->AddRef();
                         batch.push_back(o);
@@ -1052,6 +1052,23 @@ cSC4OccupantManager::Cell* cSC4OccupantManager::GetOccupantList(cISC4Occupant* o
 // ------------------------------------------------------------------------------- InternalOccupantHashSet
 
 cSC4OccupantManager::InternalOccupantHashSet::InternalOccupantHashSet() = default;
+
+bool cSC4OccupantManager::InternalOccupantHashSet::insert(cISC4Occupant* occupant) {
+    if (bucketCount <= 0x10) {
+        if (std::find(table.begin(), table.end(), occupant) != table.end()) return false;
+        table.push_back(occupant);
+        if (++bucketCount >= 0x11) RehashVectorToHashTable();
+        return true;
+    }
+    const std::uint64_t key = reinterpret_cast<std::uint64_t>(occupant);
+    void*& head = table[key % bucketCount];
+    for (const HashNode* node = static_cast<HashNode*>(head); node; node = node->next)
+        if (node->key == key) return false;
+    nodes.push_front(HashNode{static_cast<HashNode*>(head), key});
+    head = &nodes.front();
+    if (++entryCount > bucketCount) RehashHashTable();
+    return true;
+}
 
 bool cSC4OccupantManager::InternalOccupantHashSet::RehashVectorToHashTable() {
     std::swap(table, previous);

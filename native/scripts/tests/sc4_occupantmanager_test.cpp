@@ -3,6 +3,8 @@
 #include <cstdio>
 #include <cstring>
 
+#include <random>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -186,6 +188,52 @@ int main() {
                 CHECK(set.table[node->key % 35] != nullptr);
             }
         CHECK(total == 3 && set.table[5] != nullptr && set.table[22] != nullptr && set.table[4] != nullptr);   // 5%35, 22%35, 39%35
+    }
+    {   // its insert answers as std::unordered_set does: a null, scattered and evenly spaced pointers, each met several times,
+        // through every growth
+        std::mt19937_64 random(7);
+        for (const bool clustered : {false, true}) {
+            cSC4OccupantManager::InternalOccupantHashSet set;
+            CHECK(set.table.capacity() == 0 && set.previous.capacity() == 0);   // nothing allocated before the first entry
+            std::unordered_set<cISC4Occupant*> expected;
+            std::vector<std::uintptr_t> keys = {0};
+            int wrong = 0;
+            for (int i = 0; i < 100000; ++i) {
+                if (i % 3 == 0) keys.push_back(clustered ? 0x600000000000u + keys.size() * 0x230 : random() & 0x7ffffffffff0u);
+                auto* key = reinterpret_cast<cISC4Occupant*>(i % 3 == 0 ? keys.back() : keys[random() % keys.size()]);
+                if (set.insert(key) != expected.insert(key).second) ++wrong;
+            }
+            CHECK(wrong == 0 && set.nodes.size() == expected.size() && set.bucketCount > 10000);
+        }
+    }
+    {   // a callback that queries again: the outer walk still meets each wide occupant once, in the same order
+        auto* city = new cSC4OccupantManager();
+        city->AddRef();
+        CHECK(city->SetCitySize(1024, 1024) && city->Init());
+        std::vector<cISC4Occupant*> inserted;
+        for (int i = 0; i < 40; ++i) {   // more than the 17 keys at which the set becomes a hash table
+            auto* wide = new Box(float(10 + i), 10, float(300 + i), 200, 9);
+            CHECK(city->InsertOccupant(wide, 0));
+            inserted.push_back(wide);
+        }
+        struct Walk { cSC4OccupantManager* city; std::vector<cISC4Occupant*> met; std::size_t inner = 0; } walk{city, {}, 0};
+        const auto again = [](cISC4Occupant* o, void* ctx) {
+            auto* w = static_cast<Walk*>(ctx);
+            w->met.push_back(o);
+            OccupantList list;
+            w->city->GetOccupantsByOccupantManagerCells(list, nullptr, nullptr, std::uint32_t{0}, 0xffffffffu);
+            w->inner += list.size();
+            w->city->ReleaseOccupantList(list);
+            return true;
+        };
+        CHECK(city->IterateOccupants(again, &walk, nullptr, nullptr, std::uint32_t{0}));
+        OccupantList listed;
+        CHECK(city->GetOccupantsByOccupantManagerCells(listed, nullptr, nullptr, std::uint32_t{0}, 0xffffffffu));
+        CHECK(walk.inner == 1600 && walk.met.size() == 40 && std::equal(walk.met.begin(), walk.met.end(), listed.begin(), listed.end()));
+        CHECK(std::is_permutation(walk.met.begin(), walk.met.end(), inserted.begin(), inserted.end()));
+        city->ReleaseOccupantList(listed);
+        CHECK(city->RemoveOccupants(9, true, 0));
+        city->Release();
     }
     {   // issue #24: the original's grid is its largest city (64 cells) between 64-cell margins (0xc0, Windows 0x004a18e0); a 512
         // city (128 cells) keeps the layout: 256. A box reaching 8192 m on the south edge is filed once in cells 191 and 192.
