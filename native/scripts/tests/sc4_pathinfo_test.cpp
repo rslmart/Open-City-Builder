@@ -470,6 +470,7 @@ int main() {
     {   // the table walks its paths as the Windows release's STLport hash_map does: 193 buckets, key % 193 ascending, a
         // bucket's newest key first. Lanes 0..3 of type 1, edge 0 -> 2 fall in buckets 114, 30, 139 and 55.
         cSC4PathInfo* order = new cSC4PathInfo();
+        order->AddRef();
         for (std::uint32_t lane = 0; lane < 4; ++lane) AddPath(*order, MakePathKey(1, 0, 2, lane), {{0, 0, 0}, {16, 0, 0}});
         std::vector<std::uint32_t> walked;
         for (const auto& [key, path] : order->Paths()) walked.push_back(key);
