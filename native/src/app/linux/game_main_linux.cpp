@@ -11,6 +11,12 @@
 #include "platform/SystemInfo.h"
 #if defined(_WIN32)
 #include "ocb_windows.h"
+// The NVIDIA and AMD drivers look for these exports in the .exe of a laptop with two graphics cards and then prefer the dedicated one
+// (seen: with only its own screen on, a laptop gave the game the card built into the processor). Windows' graphics settings can override it.
+extern "C" {
+__declspec(dllexport) unsigned long NvOptimusEnablement = 1;
+__declspec(dllexport) unsigned long AmdPowerXpressRequestHighPerformance = 1;
+}
 #endif
 #include <deque>
 #include <SDL3/SDL.h>
