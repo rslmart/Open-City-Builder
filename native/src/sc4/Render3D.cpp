@@ -2245,25 +2245,15 @@ bool cSC43DRender::SaveBackingStore(int x, int y, int width, int height) {
 }
 
 bool cSC43DRender::RestoreShaken(int shakeX, int shakeY) {
-    // 0x10076605c: store -> frame. The shaken image is restored from the store with the block shortened by the shake
-    // distance and pushed (source 0 / destination |shake|) to the side the shake moved away from.
-    int width = viewportWidth_;
-    int height = viewportHeight_;
-    int destinationX = 0;
-    int destinationY = 0;
-    int sourceX = 0;
-    int sourceY = 0;
-    if (shakeX != 0 || shakeY != 0) {
-        const int distanceX = shakeX < 0 ? -shakeX : shakeX;
-        const int distanceY = shakeY < 0 ? -shakeY : shakeY;
-        destinationX = shakeX < 0 ? distanceX : 0;
-        sourceX = shakeX < 0 ? 0 : shakeX;
-        destinationY = shakeY < 0 ? distanceY : 0;
-        sourceY = shakeY < 0 ? 0 : shakeY;
-        width = viewportWidth_ - distanceX;
-        height = viewportHeight_ - distanceY;
-    }
-    RestoreBackingStore(destinationX, destinationY, width, height, sourceX, sourceY);
+    // 0x10076605c (Windows 0x7c38d0): store -> frame. The stored view moves as the camera does, by (shakeX, shakeY) to the right and down;
+    // the block is shortened by the shake distance. (0x100769b1c takes the source first, then the size and the destination.)
+    // The strip at the edge that this leaves free is drawn by nobody. The original does not clear the frame, so it shows what the picture
+    // before had there. The port clears it before every picture (NativeCityView::Draw), so the strip was black: it gets the stored
+    // view where it is without a shake.
+    if (shakeX != 0 || shakeY != 0) RestoreBackingStore(0, 0, viewportWidth_, viewportHeight_, 0, 0);
+    const int distanceX = std::abs(shakeX), distanceY = std::abs(shakeY);
+    RestoreBackingStore(std::max(shakeX, 0), std::max(shakeY, 0), viewportWidth_ - distanceX, viewportHeight_ - distanceY,
+                        std::max(-shakeX, 0), std::max(-shakeY, 0));
     return true;
 }
 
