@@ -35,6 +35,7 @@ public:
     void SetModular(bool modular) { modular_ = modular; }
     bool IsModular() const { return modular_; }
     bool IsDone() const { return state_ == kDone; }
+    int Index() const { return index_; }   // positions taken since the last Reset
 
     // Rewinds; with `randomize` the starting point (modular) or the order (list) is re-randomised.
     void Reset(bool randomize);

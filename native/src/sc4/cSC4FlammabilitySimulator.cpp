@@ -64,7 +64,6 @@ bool cSC4FlammabilitySimulator::Init() {
     const int tractsX = flammability_->GetTractCountX();
     const int tractsZ = flammability_->GetTractCountZ();
     cellsPerDay_ = (tractsZ * tractsX) / cellsPerDayDivisor_;
-    cellsSinceRoll_ = 0;
     cellWalk_.SetRect(0, 0, tractsX > 0 ? tractsX - 1 : 0, tractsZ > 0 ? tractsZ - 1 : 0);
     cellWalk_.SetModular(true);
     sumFlammability_ = 0;
@@ -148,11 +147,10 @@ void cSC4FlammabilitySimulator::OnMessage(std::uint32_t type, ISimOccupant* occu
     }
 }
 
-// native (hugegrowth mod): with k > 1 the random-fire rolls leave the end of the pass and come k times in 40 days. They are
-// counted in cells, not passes: RandomIterator's clamp (0x1fd8c cells) ends a 512 city's pass after 20 days, a 1024's after 5.
+// native (hugegrowth mod): k rolls for a random fire in a pass, one after every 1/k of its cells; the one at its end is
+// EndOfCycle's, as in the original.
 void cSC4FlammabilitySimulator::DoDailySimulation() {
-    const int scale = static_cast<int>(host_->GrowthScale());
-    const int cellsPerRoll = cellsPerDay_ * cellsPerDayDivisor_ / scale;
+    const int cellsPerRoll = flammability_->GetTractCountX() * flammability_->GetTractCountZ() / static_cast<int>(host_->GrowthScale());
     for (int n = cellsPerDay_; n != 0; --n) {
         int x = 0, z = 0;
         // finish the pass (and start the next) whenever the walk has run out
@@ -173,10 +171,7 @@ void cSC4FlammabilitySimulator::DoDailySimulation() {
             ++zonedCells_;
             sumFlammability_ += value;
         }
-        if (scale > 1 && ++cellsSinceRoll_ >= cellsPerRoll) {
-            cellsSinceRoll_ = 0;
-            TryRandomFirestart();
-        }
+        if (cellWalk_.Index() % cellsPerRoll == 0 && !cellWalk_.IsDone()) TryRandomFirestart();
     }
 }
 
@@ -263,7 +258,7 @@ void cSC4FlammabilitySimulator::EndOfCycle() {
     host_->AddHistoryValue(kHistoryFlammability, average_);
     ComputeHotspotList();
     candidates_.clear();
-    if (host_->GrowthScale() <= 1) TryRandomFirestart();   // native: with k > 1 DoDailySimulation rolls
+    TryRandomFirestart();
 }
 
 void cSC4FlammabilitySimulator::ComputeHotspotList() {
