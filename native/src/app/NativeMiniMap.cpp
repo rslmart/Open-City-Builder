@@ -129,7 +129,7 @@ public:
     std::uint32_t AddRef() override { return 1; }
     std::uint32_t Release() override { return 1; }
     bool IsOccupantIncluded(sc4::cISC4Occupant* occupant) override {
-        auto* network = dynamic_cast<cSC4NetworkOccupant*>(occupant);
+        auto* network = occupant->AsNetworkOccupant();   // asked for every occupant of the city, many times over, when the map is built
         return network && network->HasAnyNetworkFlag(0x1f4f);
     }
     bool IsOccupantTypeIncluded(std::uint32_t) override { return false; }
