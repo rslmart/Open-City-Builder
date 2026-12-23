@@ -238,7 +238,11 @@ public:
             for (int z = z0; z < z1; ++z)
                 for (int x = std::max(x0, culled ? static_cast<int>(colStart[z]) : 0); x < std::min(x1, culled ? static_cast<int>(colEnd[z]) : maxX); ++x) {
                     const Vertex a = vertex(x, z), b = vertex(x + 1, z), c = vertex(x, z + 1), d = vertex(x + 1, z + 1);
-                    triangles.insert(triangles.end(), {a, b, c, b, d, c});
+                    // the terrain's own triangles, as the decals (NativeDecalOverlay.cpp)
+                    if (layer.water || g_terrain->IsTriangulationFlipped(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z)))
+                        triangles.insert(triangles.end(), {a, b, c, b, d, c});
+                    else
+                        triangles.insert(triangles.end(), {a, b, d, a, d, c});
                 }
           }
         }

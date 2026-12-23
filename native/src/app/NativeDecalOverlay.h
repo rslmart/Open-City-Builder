@@ -12,8 +12,9 @@ namespace sc4 { class cSC43DRender; class cSC4City; class cSTETerrain; class cST
 
 namespace native {
 
-// Creates the four overlay managers for this city and puts their drawing in the render; installs the decal effects' host.
-void AttachDecalOverlays(sc4::cSC43DRender& render, sc4::cSC4City& city, sc4::cSTETerrain& terrain);
+// Creates the four overlay managers for this city and puts their drawing in the render; installs the decal effects' host (without
+// a city it knows no city size).
+void AttachDecalOverlays(sc4::cSC43DRender& render, sc4::cSC4City* city, sc4::cSTETerrain& terrain);
 // Drops them with the city view (the decal effects were stopped by the effects manager's shutdown).
 void DetachDecalOverlays();
 sc4::cSTEOverlayManager* DecalOverlayManager(int index);

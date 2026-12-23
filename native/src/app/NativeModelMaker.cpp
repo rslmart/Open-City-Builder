@@ -1264,7 +1264,7 @@ void ShutdownModelMaker(cIGZUnknown* modelMaker) {
 void AttachModelMakerOverlays(sc4::cSC43DRender& render, sc4::cSC4City& city) {
     if (sc4::cSTETerrain* terrain = Terrain()) {
         AttachShadowOverlay(render, *terrain);
-        AttachDecalOverlays(render, city, *terrain);
+        AttachDecalOverlays(render, &city, *terrain);
     }
 }
 

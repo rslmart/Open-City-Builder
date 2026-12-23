@@ -203,7 +203,13 @@ public:
                             g_terrain->GetAltitudeAtVertex(x, z + 1) >= sea && g_terrain->GetAltitudeAtVertex(x + 1, z + 1) >= sea)
                             continue;
                         const Vertex a = vertex(x, z), b = vertex(x + 1, z), c = vertex(x, z + 1), d = vertex(x + 1, z + 1);
-                        triangles.insert(triangles.end(), {a, b, c, b, d, c});
+                        // the terrain's own triangles: DrawRect (Windows 0x00735720, Mac 0x10072b342) draws with the terrain's index table, which
+                        // splits a cell from a to d, or from b to c when it is flipped (Windows 0x00752af0, Mac 0x10074f376). Over the other
+                        // diagonal, half of an uneven cell is under the ground. The water's surface is level: either diagonal.
+                        if (water || g_terrain->IsTriangulationFlipped(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z)))
+                            triangles.insert(triangles.end(), {a, b, c, b, d, c});
+                        else
+                            triangles.insert(triangles.end(), {a, b, d, a, d, c});
                     }
                 if (triangles.empty()) continue;
                 if (!begun) {
@@ -235,10 +241,10 @@ DrawObject* g_draw = nullptr;
 
 }  // namespace
 
-void AttachDecalOverlays(cSC43DRender& render, cSC4City& city, cSTETerrain& terrain) {
+void AttachDecalOverlays(cSC43DRender& render, cSC4City* city, cSTETerrain& terrain) {
     DetachDecalOverlays();
     g_terrain = &terrain;
-    g_city = &city;
+    g_city = city;
     for (int index = 0; index < 4; ++index) {
         g_managers[index] = new cSTEOverlayManager(&g_host);   // one reference (the constructor's)
         // the terrain view's Init, Windows 0x0075c6bc..0x0075c6e7: (dynamic, water) = (0,0) (0,1) (1,0) (1,1)
