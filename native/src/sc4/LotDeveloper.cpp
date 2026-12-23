@@ -2239,8 +2239,7 @@ bool cSC4LotDeveloper::TestTravel(cSC4Lot& lot, const BuildingProfile& profile, 
         } else if (purpose - 5u <= 3) {
             road = lot.HasOrganicRoadAccess(purpose);                                    // vslot 0x74
         } else {
-            float jobs[4] = {};
-            lot.GetJobs(jobs);                                                           // vslot 0x100 (unused)
+            // the original also calls GetJobs (vslot 0x100) here and never reads the answer
             if (!(lot.GetTravelJobs(1) > 0) && !(lot.GetTravelJobs(2) > 0) && !(lot.GetTravelJobs(3) > 0)) test = false;
             else road = lot.HasRoadAccess();
         }

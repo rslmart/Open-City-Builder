@@ -23,9 +23,10 @@ public:
     std::uint8_t ZoneTypeAt(int, int) override { return 1; }
     std::int32_t SimulatorDay() override { return 100; }
     float TerrainAltitude(float, float) override { return 0.0f; }
-    const LotBuildingProfile* BuildingProfile(std::uint32_t) override { return nullptr; }
+    const LotBuildingProfile* profile = nullptr;
+    const LotBuildingProfile* BuildingProfile(std::uint32_t) override { return profile; }
     float SlopeOf(const cSC4Lot&) override { return 0.0f; }
-    std::uint32_t DeveloperType(std::uint32_t, std::int32_t) override { return 0; }
+    std::uint32_t DeveloperType(std::uint32_t, std::int32_t) override { return 0x3310; }
     void OnDeveloperLotAbandoned(std::uint16_t) override {}
     std::uint8_t LandValueAt(int, int) override { return 0; }
     std::uint32_t RandomPercent() override { return 0; }
@@ -37,14 +38,17 @@ public:
     float ResidentialTravelFactor(int, int) override { return 1.0f; }
     float TravelVolumeFactor() override { return 1.0f; }
     void TravelDistribution(int, float out[3]) override { out[0] = out[1] = out[2] = 0; }
-    void JobsPerOccupant(float out[4], int) override { out[0] = out[1] = out[2] = out[3] = 0; }
+    float jobsPerOccupant = 0.0f;
+    int jobQuestions = 0;
+    void JobsPerOccupant(float out[4], int) override { ++jobQuestions; out[0] = 0; out[1] = out[2] = out[3] = jobsPerOccupant; }
     void ExemplarJobs(const cSC4Lot&, float*) override {}
     bool ExemplarProperty(const cSC4Lot&, std::uint32_t, std::int32_t&) override { return false; }
     bool PowerRequirementExceeded(const cSC4Lot&, const LotBuildingProfile&, bool& available) override { available = false; return false; }
     bool TrafficHasJobAccess(const cSC4Lot&, int) override { return false; }
     void NeighborLots(const cSC4Lot&, int, std::vector<cSC4Lot*>&) override {}
     void GetLotOccupants(const cSC4Lot&, std::vector<cIGZUnknown*>&) override {}
-    bool RoadAccessCells(const cSC4Lot&, int) override { return false; }
+    bool road = false;
+    bool RoadAccessCells(const cSC4Lot&, int) override { return road; }
     bool IsFerryTerminal(const cSC4Lot&) override { return false; }
     bool FerryTerminalRoadAccess(const cSC4Lot&) override { return false; }
     cIGZUnknown* FindBuildingOccupant(const cSC4Lot&) override { return nullptr; }
@@ -324,6 +328,38 @@ int main() {
         CHECK(Deliver(*dev, 0x278e6003, 1, 2, 3, 4));
         CHECK(dev->MessageCounts().at(0x278e6003) == 1 && dev->MessageCounts().at(0x8a07ae00) == 3);
         CHECK(Deliver(*dev, 0x66956816) && Deliver(*dev, 0x66956810));   // the month and one-shot agents: nothing
+    }
+    {   // the commute test of a workplace: the jobs gathered for travel decide, the lot's own jobs are not worked out
+        BuildingProfile shop{};
+        shop.purpose = 2;
+        shop.wealth = 1;
+        shop.capacities = {{{0x3310u, std::uint16_t(40)}}};
+        lotHost.profile = &shop;
+        cSC4Lot* work = MakeLot(20, 20, 1);
+        work->SetBuildingType(1);
+        work->SetState(3, 1, 0);
+        CHECK(work->SetPopulation(0x3310, 20) && work->GetPopulation(0x3310) == 20);
+        auto count = [&] {
+            std::uint32_t value = 0;
+            cSCPropertyHelp::GetPropertyValue(&work->Properties(), kLotPropTravelCounter, value);
+            return value;
+        };
+        lotHost.jobsPerOccupant = 0.5f;                               // jobs, but none gathered yet: nothing to test
+        lotHost.jobQuestions = 0;
+        CHECK(dev->TestTravel(*work, shop, 20, 20) && count() == 0);
+        CHECK(lotHost.jobQuestions == 0);
+        work->AddTravelPopulation(*work);
+        CHECK(work->GetTravelJobs(1) == 10);
+        lotHost.jobQuestions = 0;
+        CHECK(dev->TestTravel(*work, shop, 20, 20) && count() == 1);   // no road: two visits' grace, then it fails
+        CHECK(dev->TestTravel(*work, shop, 20, 20) && count() == 2);
+        CHECK(!dev->TestTravel(*work, shop, 20, 20) && count() == 3);
+        lotHost.road = true;
+        work->UpdateRoadAccess();
+        CHECK(dev->TestTravel(*work, shop, 20, 20) && count() == 0);
+        CHECK(lotHost.jobQuestions == 0);
+        work->Release();
+        lotHost.profile = nullptr;
     }
     {   // Shutdown gives everything back: the agents, the tick, the nine messages, the deque (one reference each) and the rules
         CHECK(dev->Shutdown() && !dev->IsInitialized());
