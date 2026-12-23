@@ -49,6 +49,12 @@ public:
     bool MessageSend(cIGZMessage2* message) override { return MessageSendTo(message, nullptr); }
     // Port: as MessageSend, to the listeners the test picks (null: all).
     bool MessageSendTo(cIGZMessage2* message, const std::function<bool(cIGZMessageTarget2*)>& picks);
+    // Port (built-in mod "simthread"): the listeners that are windows, by this test, hear what another thread sends (the simulation's
+    // tick) when the main thread calls SendHeld in its turn: they paint without the city lock. Not even a reference is taken there.
+    // The others hear it at once, as before. Null (the mod off, lockstep): everybody at once.
+    void HoldForWindows(bool (*isWindow)(cIGZMessageTarget2*));
+    void SendHeld();
+    void DropHeld();   // the city view goes: what it would have heard goes with it
     bool MessagePost(cIGZMessage2* message, bool toFront) override;
     bool AddNotification(cIGZMessageTarget2* target, std::uint32_t messageType) override;
     bool RemoveNotification(cIGZMessageTarget2* target, std::uint32_t messageType) override;
@@ -82,7 +88,14 @@ private:
         cRZAutoRefCount<cIGZMessageTarget2> target;
         cRZAutoRefCount<cIGZMessage2> message;
     };
-    using TargetList = std::list<cRZAutoRefCount<cIGZMessageTarget2>>;
+    struct Listener {
+        cRZAutoRefCount<cIGZMessageTarget2> target;
+        bool window;
+    };
+    using TargetList = std::list<Listener>;
+    enum class To { All, OthersThanWindows, Windows };
+
+    bool Deliver(cIGZMessage2* message, const std::function<bool(cIGZMessageTarget2*)>& picks, To to);
 
     void AddNow(cIGZMessageTarget2* target, std::uint32_t messageType);
     void RemoveNow(cIGZMessageTarget2* target, std::uint32_t messageType);
@@ -96,4 +109,6 @@ private:
     std::unordered_map<std::uint32_t, TargetList> table_;
     std::deque<GeneralMessageTargetInfo> general_;
     int generalCounter_ = 0;
+    bool (*isWindow_)(cIGZMessageTarget2*) = nullptr;
+    std::deque<cRZAutoRefCount<cIGZMessage2>> held_;   // under notificationLock_
 };

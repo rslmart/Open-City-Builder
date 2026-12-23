@@ -1,6 +1,7 @@
 // The city lock (platform/CityLock.h) with a fake simulator: release windows only at depth 0, rule H (a tick ends when the main
 // thread asks), the turnstile, park, the day wait, quit (worker asleep, after a cut tick, parked), lockstep (one tick per
 // request, the counted clock handed over, refused when parked) and the owner checks.
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -194,6 +195,74 @@ int main() {
         const CityFrameStats frame = TakeCityFrameStats();
         CHECK(frame.heldParts == 2 && frame.holdMs >= 5.0 && frame.heldMs >= frame.holdMs + 20.0);
         CHECK(frame.heldMs + frame.releasedMs + frame.waitMs <= Now() - began + 0.01);
+    }
+    // turns: the loop's frames never wait for the simulation. A refused one asks, the tick that runs ends at its next check and the
+    // simulation waits for the main thread to come; a turn asked for and never taken holds it up for kTurnHoldMs at a time only
+    {
+        fake.tickMs = 400.0;
+        fake.cutByWanted = 0;
+        {
+            const CityLoop loop;
+            const auto frame = [&](bool wants, auto&& inTurn) {
+                const NestScope nest;
+                const bool turn = CityBeginFrame(true, wants);
+                CHECK(turn == OwnsCityLock());
+                if (turn) inTurn();
+                CityEndFrame();
+                CHECK(!OwnsCityLock());
+                return turn;
+            };
+            const auto nothing = [] {};
+            CHECK(frame(true, nothing));   // the first has the city still
+            const auto ticking = [&](int more) {
+                const int from = fake.ticks;
+                const double limit = Now() + 5000;
+                while (fake.ticks < from + more && Now() < limit) Sleep(0.5);
+                return fake.ticks >= from + more;
+            };
+            CHECK(ticking(1));
+            CHECK(!frame(false, nothing) && s.turnsRefused == 0 && !CityLockWanted());   // it does not want one: nothing is asked
+            double longest = 0;
+            int turns = 0, refused = 0;
+            for (int i = 0; i < 10; ++i) {
+                CHECK(ticking(1));   // a tick of 400 ms runs again after every turn
+                const double began = Now();
+                refused += !frame(true, nothing);
+                longest = std::max(longest, Now() - began);
+                Sleep(20);   // the display; more than a budget slice
+                turns += frame(true, nothing);
+            }
+            CHECK(refused == 10 && turns == 10 && fake.cutByWanted >= 10 && longest < 100.0);
+            CHECK(s.waits == 0 && s.pictures == 22 && s.turnsTaken == 11 && s.turnsRefused == 10);
+            // the main thread asks and does not come: ticks go on, one slice at a time
+            fake.tickMs = 5.0;
+            CityAskTurn();
+            CHECK(ticking(4));
+            // a turn: the free part ends it, a park scope and a window in it do not
+            Sleep(10);
+            CHECK(frame(true, [&] {
+                { const ParkScope park; const CityReleaseWindow window; CHECK(!window.Open()); }
+                CHECK(OwnsCityLock());
+                { const CityFreePart part(true); CHECK(part.Open()); }
+                CHECK(!OwnsCityLock());
+            }));
+            // a picture that needs the city waits, and is counted; so is a frame that cannot go by turns
+            {
+                const NestScope nest;
+                CHECK(!CityBeginFrame(true, false));
+                CityNeed(CityNeedReason::Store);
+                CHECK(OwnsCityLock() && s.waits == 1 && s.needs[static_cast<int>(CityNeedReason::Store)] == 1);
+                CityEndFrame();
+            }
+            {
+                const NestScope nest;
+                CHECK(CityBeginFrame(false, false) && OwnsCityLock() && s.waits == 2 && s.needs[static_cast<int>(CityNeedReason::Frame)] == 1);
+                CityEndFrame();
+                CHECK(OwnsCityLock());   // kept, as outside the loop
+            }
+            frame(true, nothing);
+        }
+        CHECK(OwnsCityLock() && !s.turns && !s.loop);
     }
     // quit after a cut tick: the main thread got the lock back mid-tick, then quits; the worker exits and is joined
     fake.tickMs = 400.0;

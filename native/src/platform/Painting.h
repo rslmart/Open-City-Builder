@@ -35,12 +35,15 @@ private:
 #if defined(OCB_THREADCHECK)
 // SC4_PAINTCHECK=1: one line on stderr for each place that reaches the city from a paint, the first time it does: what is reached and
 // the functions on the way there, nearest first. A place is what is reached and the first caller. True: this call printed one.
-inline bool NotePaintRead(const char* what) {
+inline bool PaintReadsListed() {
     static const bool on = [] {
         const char* text = std::getenv("SC4_PAINTCHECK");
         return text && std::strcmp(text, "1") == 0;
     }();
-    if (!on) return false;
+    return on;
+}
+inline bool NotePaintRead(const char* what) {
+    if (!PaintReadsListed()) return false;
     void* frames[14];
     const int count = backtrace(frames, 14);
     static std::set<std::string> seen;   // main thread only

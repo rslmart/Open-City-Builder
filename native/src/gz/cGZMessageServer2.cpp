@@ -7,6 +7,7 @@
 #include <algorithm>
 
 #include "gz/GZCOM.h"
+#include "platform/MainThread.h"
 #include "rz/cRZMessage2Standard.h"
 
 static IMessageServerFramework* g_framework = nullptr;
@@ -48,19 +49,28 @@ bool cGZMessageServer2::Shutdown() {
 // ---- sending ------------------------------------------------------------------------------------------
 
 bool cGZMessageServer2::MessageSendTo(cIGZMessage2* message, const std::function<bool(cIGZMessageTarget2*)>& picks) {
+    return Deliver(message, picks, isWindow_ && !platform::OnMainThread() ? To::OthersThanWindows : To::All);
+}
+
+bool cGZMessageServer2::Deliver(cIGZMessage2* message, const std::function<bool(cIGZMessageTarget2*)>& picks, To to) {
     std::vector<cRZAutoRefCount<cIGZMessageTarget2>> targets;
     {
         std::lock_guard<std::recursive_mutex> guard(notificationLock_);
         DoDelayedNotificationAdditionsAndRemovalsImmediately();
         ++walking_;
         std::uint32_t type = message->GetType();
+        bool held = false;
         for (;;) {
             auto found = table_.find(type);
             if (found != table_.end())
-                for (const auto& target : found->second) targets.push_back(target);
+                for (const Listener& listener : found->second) {
+                    if (to == To::All || listener.window == (to == To::Windows)) targets.push_back(listener.target);
+                    else if (listener.window) held = true;
+                }
             if (type == 0) break;
             type = 0;      // then the listeners of every message
         }
+        if (held) held_.push_back(cRZAutoRefCount<cIGZMessage2>(message));
         --walking_;
     }
     if (picks) std::erase_if(targets, [&](auto& target) { return !picks(target.get()); });
@@ -107,8 +117,31 @@ void cGZMessageServer2::DoDelayedNotificationAdditionsAndRemovalsImmediately() {
 void cGZMessageServer2::AddNow(cIGZMessageTarget2* target, std::uint32_t messageType) {
     TargetList& list = table_[messageType];
     for (const auto& existing : list)
-        if (existing.get() == target) return;
-    list.push_back(cRZAutoRefCount<cIGZMessageTarget2>(target));
+        if (existing.target.get() == target) return;
+    list.push_back({cRZAutoRefCount<cIGZMessageTarget2>(target), isWindow_ && isWindow_(target)});
+}
+
+void cGZMessageServer2::HoldForWindows(bool (*isWindow)(cIGZMessageTarget2*)) {
+    std::lock_guard<std::recursive_mutex> guard(notificationLock_);
+    isWindow_ = isWindow;
+    for (auto& [type, list] : table_)
+        for (Listener& listener : list) listener.window = isWindow_ && isWindow_(listener.target.get());
+}
+
+void cGZMessageServer2::SendHeld() {
+    std::unique_lock<std::recursive_mutex> lock(notificationLock_);
+    while (!held_.empty()) {   // one at a time: a dialog that one opens goes on with those behind it
+        const cRZAutoRefCount<cIGZMessage2> message = held_.front();
+        held_.pop_front();
+        lock.unlock();
+        Deliver(message.get(), nullptr, To::Windows);
+        lock.lock();
+    }
+}
+
+void cGZMessageServer2::DropHeld() {
+    std::lock_guard<std::recursive_mutex> guard(notificationLock_);
+    held_.clear();
 }
 
 void cGZMessageServer2::RemoveNow(cIGZMessageTarget2* target, std::uint32_t messageType) {
@@ -116,7 +149,7 @@ void cGZMessageServer2::RemoveNow(cIGZMessageTarget2* target, std::uint32_t mess
     if (found == table_.end()) return;
     TargetList& list = found->second;
     for (auto it = list.begin(); it != list.end(); ++it) {
-        if (it->get() == target) {
+        if (it->target.get() == target) {
             list.erase(it);
             if (list.empty()) table_.erase(found);
             return;
