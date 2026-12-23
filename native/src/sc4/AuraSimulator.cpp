@@ -8,6 +8,7 @@
 #include <cstring>
 #include <iterator>
 
+#include "platform/SimClock.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/GameDataRegistryHelpers.h"
 #include "sc4/ProtectionSimulator.h"
@@ -834,14 +835,12 @@ void cSC4AuraSimulator::DoIdle(std::uint32_t budgetMilliseconds) {
         const int countX = cellGrid_->GetTractCountX();
         const int countZ = cellGrid_->GetTractCountZ();
         const std::uint64_t token = g_host->BeginSlice(budgetMilliseconds);
-        // The original's per-pass baseline (a file-scope static): the counter steps by 0x400 while the time check
-        // masks with 0x3ff, so the clock is consulted after every lot (quirk kept).
-        constexpr std::int32_t kTimeCheckStep = 0x400;
-        std::int32_t counter = 0;
+        // The original consults the clock after every lot: its counter (a file-scope static) steps by 0x400 while the time
+        // check masks with 0x3ff. The port: every 16th lot.
+        platform::SliceSteps steps;
         bool timedOut = false;
         while (true) {
-            counter += kTimeCheckStep;
-            if ((counter & 0x3ff) == 0 && g_host->SliceExpired(token)) {
+            if (steps.ReadClock() && g_host->SliceExpired(token)) {
                 timedOut = true;
                 break;
             }

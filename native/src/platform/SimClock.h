@@ -71,6 +71,16 @@ inline std::uint32_t ClockMilliseconds() {
     return static_cast<std::uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(ClockNow().time_since_epoch()).count());
 }
 
+// Whether a loop that runs "until N ms have passed" reads the clock at this step: the first and then every 16th, so a slice can
+// run up to 15 steps over. Fixed-step: every step, as those runs count the reads.
+class SliceSteps {
+public:
+    bool ReadClock() { return (step_++ & 15u) == 0 || FixedStep(); }
+
+private:
+    unsigned step_ = 0;
+};
+
 // The frame loop, once per frame: the counted clock moves on by the frame time.
 inline void FixedStepFrame() {
     FixedStepClock& clock = FixedStepState();

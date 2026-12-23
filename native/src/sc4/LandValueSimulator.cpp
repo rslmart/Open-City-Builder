@@ -4,6 +4,7 @@
 
 #include "gz/cIGZIStream.h"
 #include "gz/cIGZOStream.h"
+#include "platform/SimClock.h"
 #include "sc4/DBSegment.h"
 
 namespace sc4 {
@@ -302,9 +303,10 @@ void cSC4LandValueSimulator::DoIdle(std::uint32_t budgetMilliseconds) {
         break;
     case 1: {   // land mask
         const auto slice = host_->BeginSlice(budgetMilliseconds);
+        platform::SliceSteps steps;
         auto& data = scratch_->GetGridData();
         for (;;) {
-            if (host_->SliceExpired(slice)) return;
+            if (steps.ReadClock() && host_->SliceExpired(slice)) return;
             if (!cursorA_.Next(tx, tz)) {
                 stage_ = 2;
                 return;
@@ -326,8 +328,9 @@ void cSC4LandValueSimulator::DoIdle(std::uint32_t budgetMilliseconds) {
         break;
     case 3: {   // altitude statistics
         const auto slice = host_->BeginSlice(budgetMilliseconds);
+        platform::SliceSteps steps;
         for (;;) {
-            if (host_->SliceExpired(slice)) return;
+            if (steps.ReadClock() && host_->SliceExpired(slice)) return;
             if (!cursorA_.Next(tx, tz)) break;
             bool use = TractHasLand(tx, tz);
             float px, pz;
@@ -376,10 +379,11 @@ void cSC4LandValueSimulator::DoIdle(std::uint32_t budgetMilliseconds) {
     }
     case 5: {   // slope map
         const auto slice = host_->BeginSlice(budgetMilliseconds);
+        platform::SliceSteps steps;
         const int shift = slope_->GetTractShift();
         auto& data = slope_->GetGridData();
         for (;;) {
-            if (host_->SliceExpired(slice)) return;
+            if (steps.ReadClock() && host_->SliceExpired(slice)) return;
             if (!cursorB_.Next(tx, tz)) {
                 cursorA_.Reset();
                 stage_ = 4;
@@ -390,10 +394,11 @@ void cSC4LandValueSimulator::DoIdle(std::uint32_t budgetMilliseconds) {
     }
     case 4: {   // altitude effect
         const auto slice = host_->BeginSlice(budgetMilliseconds);
+        platform::SliceSteps steps;
         auto& scratch = scratch_->GetGridData();
         auto& intrinsic = intrinsic_->GetGridData();
         for (;;) {
-            if (host_->SliceExpired(slice)) return;
+            if (steps.ReadClock() && host_->SliceExpired(slice)) return;
             if (!altitudeCurve_ || !cursorA_.Next(tx, tz)) {
                 cursorA_.Reset();
                 stage_ = 6;
@@ -428,9 +433,10 @@ void cSC4LandValueSimulator::DoIdle(std::uint32_t budgetMilliseconds) {
         break;
     case 8: {   // average
         const auto slice = host_->BeginSlice(budgetMilliseconds);
+        platform::SliceSteps steps;
         const auto& total = total_->GetGridData();
         for (;;) {
-            if (host_->SliceExpired(slice)) return;
+            if (steps.ReadClock() && host_->SliceExpired(slice)) return;
             if (!cursorA_.Next(tx, tz)) break;
             if ((allLand_ || TractIsZoned(tx, tz)) && TractHasLand(tx, tz)) {
                 sum_ += total[tx][tz];

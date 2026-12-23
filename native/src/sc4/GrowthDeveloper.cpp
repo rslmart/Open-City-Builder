@@ -8,6 +8,7 @@
 #include "sc4/StlportSort.h"
 #include "sc4/GrowthDeveloper.h"
 #include "platform/LiveCount.h"
+#include "platform/SimClock.h"
 
 #include <algorithm>
 #include <bit>
@@ -1019,18 +1020,19 @@ void cSC4GrowthDeveloper::DoIdle(std::uint32_t budgetMilliseconds) {
     }
     case 18: {
         // The population map driver: capacity times the desirability fraction, one tract per iteration,
-        // until the time budget runs out. The port checks the slice every tract (the original tested a
-        // counter that steps by 0x400 against a 0x3ff mask, which always fires).
+        // until the time budget runs out. The original checks the slice every tract (it tests a counter that
+        // steps by 0x400 against a 0x3ff mask, which always fires); the port every 16th.
         if (!cursor_ || !desirabilityWorkMap_ || !populationMap_ || !capacityMap_) {
             mapUpdateStage_ = 19;
             break;
         }
         const std::uint64_t slice = g_host->BeginSlice(budgetMilliseconds);
+        platform::SliceSteps steps;
         auto& desirability = desirabilityWorkMap_->GetGridData();
         auto& populationGrid = populationMap_->GetGridData();
         auto& capacity = capacityMap_->GetGridData();
         for (;;) {
-            if (g_host->SliceExpired(slice)) return;
+            if (steps.ReadClock() && g_host->SliceExpired(slice)) return;
             if (cursor_->state == 0) {
                 cursor_->state = 1;
             } else {

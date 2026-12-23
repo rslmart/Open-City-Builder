@@ -284,6 +284,7 @@ void AddIntProperty(FakeHost& host, const cGZPersistResourceKey& key, std::uint3
 }  // namespace
 
 int main() {
+    setenv("SC4_FIXEDSTEP", "1", 1);   // the slices below end at an exact step: the clock is read at every one (platform/SimClock.h SliceSteps)
     cSC4DemandSimulator::ResetStaticStateForTest();
 
     FakeHost host;
