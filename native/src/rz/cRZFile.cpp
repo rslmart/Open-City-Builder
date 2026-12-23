@@ -552,7 +552,7 @@ bool cRZFile::Copy(const cIGZString& source, const cIGZString& dest, bool overwr
     if (!overwrite && FileExists(dest)) return false;    // Windows 0x0091a2f9: CopyFileA(.., bFailIfExists = !overwrite)
     int in = ::open(NativePath(source), kOpenBinary);
     if (in == -1) return false;
-    int out = ::open(NativePath(dest), kOpenWriteOnly | kOpenCreate | kOpenTruncate | kOpenBinary, kFilePermissions);   // macOS 0x601
+    int out = ::open(NativePath(dest), kOpenWriteOnly | kOpenCreate | (overwrite ? kOpenTruncate : kOpenExclusive) | kOpenBinary, kFilePermissions);   // macOS 0x601
     bool ok = false;
     if (out != -1) {
         std::vector<std::uint8_t> chunk(0x40000);
@@ -567,6 +567,24 @@ bool cRZFile::Copy(const cIGZString& source, const cIGZString& dest, bool overwr
         if (!ok) Remove(dest);   // as CopyFileA: no cut-off file is left behind
     }
     ::close(in);
+    return ok;
+}
+
+bool cRZFile::FlushToDisk(const std::filesystem::path& path) {
+#if defined(_WIN32)
+    const DWORD attributes = GetFileAttributesW(path.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES) return false;
+    if (attributes & FILE_ATTRIBUTE_DIRECTORY) return true;   // (no such call for a folder: renames there write through)
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    const bool ok = FlushFileBuffers(file) != 0;
+    CloseHandle(file);
+#else
+    const int fd = ::open(path.c_str(), O_RDONLY);
+    if (fd == -1) return false;
+    const bool ok = ::fsync(fd) == 0 || errno == EINVAL || errno == ENOTSUP;   // (a file system without it, as some network ones)
+    ::close(fd);
+#endif
     return ok;
 }
 

@@ -80,7 +80,9 @@ struct FakeHost final : IRegionHost {
     void CreateSavePathForCity(const cIGZString& directory, const cIGZString& cityName, std::uint32_t serial,
                                cRZString& out) override {
         char buffer[1024];
-        std::snprintf(buffer, sizeof buffer, "%s%s-%08x.sc4", directory.ToChar(), cityName.ToChar(), serial);
+        // as SC4CreateSavePathForCity: without a serial a name no file has, with one that of the city's older copy
+        std::snprintf(buffer, sizeof buffer, "%s%s.sc4", directory.ToChar(), cityName.ToChar());
+        for (int n = 2; serial == 0 && fs::exists(buffer); ++n) std::snprintf(buffer, sizeof buffer, "%s%s (%d).sc4", directory.ToChar(), cityName.ToChar(), n);
         out = cRZString(buffer);
         renameCalls.push_back(std::string("download:") + buffer);
     }
@@ -312,6 +314,8 @@ int main() {
         Touch((regions / "MyRegion" / "B.sc4").string());
         host.byPath[(regions / "MyRegion" / "A.sc4").string()] = placed;
         host.byPath[(regions / "MyRegion" / "B.sc4").string()] = overflow;
+        std::ofstream(downloads / "B City.sc4") << "the player's older copy";
+        Touch((regions / "MyRegion" / "C.sc4").string());   // cannot be read: stays, and the region knows of it
 
         cGZBuffer* bitmap = MakeBitmap(8, 8);
         PaintSquare(bitmap, 0, 0, 2, 0x0000ff00);
@@ -330,7 +334,9 @@ int main() {
         CHECK(region->GetCity(1, 0) != nullptr);   // cell of the placed city
         CHECK(overflow->shutdowns == 1);
         CHECK(!fs::exists(regions / "MyRegion" / "B.sc4"));
-        CHECK(fs::exists(downloads / "B City-00000066.sc4"));
+        CHECK(ReadFile((downloads / "B City.sc4").string()) == "the player's older copy" && ReadFile((downloads / "B City (2).sc4").string()) == "x");
+        CHECK(fs::exists(regions / "MyRegion" / "C.sc4") && std::strcmp(region->UnreadableSave().ToChar(), (regions / "MyRegion" / "C.sc4").c_str()) == 0);
+        fs::remove(regions / "MyRegion" / "C.sc4");
         CHECK(std::strcmp(placed->savePath.ToChar(), (regions / "MyRegion" / "A.sc4").c_str()) == 0);
 
         // Shutdown removes the placed city (its file stays), clears the list and rewrites region.ini.
