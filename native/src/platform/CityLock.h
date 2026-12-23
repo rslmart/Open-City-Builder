@@ -301,8 +301,8 @@ private:
 };
 
 // The free part of a frame: the next picture is prepared from copies (render/scene/) while the simulation thread may tick. It opens
-// only from Frame() itself, not from a frame inside an event handler or a modal loop, and not in a park scope; mayOpen false, there
-// and in lockstep the same work runs with the lock held.
+// only from Frame() itself: in an event handler, a modal loop, a park scope and lockstep, or with mayOpen false, the same work runs
+// with the lock held.
 class CityFreePart {
 public:
     explicit CityFreePart(bool mayOpen) : window_(mayOpen ? 1 : -1) { tPreparingPicture = true; }

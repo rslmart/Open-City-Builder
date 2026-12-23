@@ -1483,7 +1483,8 @@ bool cSC43DRender::InsertModel(s3d::cIS3DModelInstance* model) {
         }
     }
     if (create) {
-        if (element) ForgetMover(std::exchange(element->mover, 0));   // port
+        element = static_cast<SC43DGridElement*>(model->GetCustomData());   // port: the drained queue may have freed the old one
+        if (element) ForgetMover(std::exchange(element->mover, 0));
         element = CreateGridElement();
         model->SetCustomData(element);
         OrientIcon(model, viewUtilities_->Rotation());   // port
