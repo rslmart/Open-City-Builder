@@ -79,40 +79,54 @@ int main() {
     CHECK(SimThreadModeFor(true, true, true, true) == SimThreadMode::Lockstep);
     CHECK(SimThreadModeFor(true, true, true, false) == SimThreadMode::Off);
 
-    // the pace, on a counted clock: turns of 9 ms, steps of 27 ms, a simulation that is always behind. Its ticks get about half of the time
-    // and what moves is renewed 10 times a second or more; where every frame takes a turn (the scrolling) too, with the ticks at a third
-    for (const double refresh : {1000.0 / 60, 1000.0 / 120})
-        for (const bool scrolls : {false, true}) {
-            CityPace pace;
-            double last = -100, busy = 0, stepEnd = -1, used = 0, at = 0;
-            int steps = 0;
-            for (; at < 60000; at += refresh) {
-                if (stepEnd >= 0 && stepEnd <= at) {
-                    pace.StepOver(stepEnd, 27, true);
-                    stepEnd = -1;
-                }
-                if (at < busy || (!scrolls && std::max(last + 1000.0 / 30, at + pace.Left(at)) > at + 1)) continue;
-                last = at;
-                busy = at + 9;
-                if (pace.StepDue(at)) {
-                    pace.TurnOver(9);
-                    stepEnd = busy += 27;
-                    ++steps;
-                }
-                used += busy - at;
-            }
-            const double ticks = 1 - used / at, rate = steps / at * 1000;
-            CHECK(rate >= 10 && rate <= 15);
-            CHECK(scrolls ? ticks > 0.2 : ticks > 0.45 && ticks < 0.6);
-        }
-    {
+    // the pace, on a counted clock: ticks of 15 ms, steps and turns that cost what is given, a turn each `turnEvery` ms. While the simulation
+    // is behind, steps and turns get 30 % of the time, but there are 10 steps a second at least and 30 at most; when it is not, 30
+    const auto run = [](double step, double turn, double turnEvery, bool behind) {
+        struct { double steps, ticks; } a{0, 0};
         CityPace pace;
-        pace.TurnOver(80);
-        CHECK(!pace.StepDue(1e9));   // the step is still to come
-        pace.StepOver(0, 80, true);
-        CHECK(pace.Left(0) == kShareMaxMs);
-        pace.StepOver(0, 80, false);
+        double at = 0, nextTurn = 0;
+        while (at < 60000) {
+            if (at >= nextTurn) {   // it asks for no step of its own unless one is due
+                pace.TurnOver(at + turn, turn);
+                at += turn;
+                nextTurn += turnEvery;
+            } else if (at >= pace.Next()) {
+                pace.StepOver(at, at + step, behind);
+                at += step;
+                ++a.steps;
+            } else {
+                const double ms = behind ? 15 : 1;
+                at += ms;
+                a.ticks += ms;
+            }
+        }
+        a.steps /= at / 1000;
+        a.ticks /= at;
+        return a;
+    };
+    {
+        const auto cheap = run(3, 1, 100, true), middle = run(12, 3, 100, true), dear = run(25, 3, 100, true), dearest = run(60, 10, 100, true),
+                   idle = run(25, 3, 100, false), scrolls = run(25, 5, 1000.0 / 60, true);
+        CHECK(cheap.steps > 28 && cheap.steps < 30.5 && cheap.ticks > 0.85);
+        CHECK(middle.steps > 18 && middle.steps < 23 && middle.ticks > 0.68 && middle.ticks < 0.76);
+        CHECK(dear.steps > 9.8 && dear.steps < 11.5 && dear.ticks > 0.68);
+        CHECK(dearest.steps > 9.5 && dearest.steps < 10.5);   // never fewer, whatever it costs
+        CHECK(idle.steps > 28 && idle.steps < 30.5);
+        CHECK(scrolls.steps > 9.5 && scrolls.steps < 10.5 && scrolls.ticks > 0.4);
+    }
+    {   // a turn for the interval alone keeps away for the turn before and a step, twice; not at all once the simulation has caught up
+        CityPace pace;
         CHECK(pace.StepDue(0));
+        pace.TurnOver(10, 10);
+        CHECK(pace.Left(10) <= 0 && pace.StepDue(10));
+        pace.StepOver(10, 35, true);
+        CHECK(pace.Left(35) <= 0 && !pace.StepDue(80) && pace.StepDue(106) && pace.Next() == 110);
+        pace.TurnOver(70, 10);
+        CHECK(pace.Left(70) == 60);
+        pace.TurnOver(170, 100);
+        CHECK(pace.Left(170) == kStepMaxMs);
+        pace.SetBehind(false);
+        CHECK(pace.Left(170) <= 0 && pace.StepDue(20) && pace.Next() == 10 + kStepMs);
     }
 
     // no worker: windows do nothing, the main thread owns the city, nothing is wanted
@@ -292,6 +306,30 @@ int main() {
             fake.cutByWanted = 0;
             CityAskTurn();
             CHECK(ticking(6) && fake.cutByWanted == 1 && !CityLockWanted());
+            // a patient turn that finds the city taken takes its ask back, so the tick runs on; the third in a row asks at once
+            fake.tickMs = 400.0;
+            CHECK(ticking(1));
+            fake.cutByWanted = 0;
+            const auto patient = [] {
+                const NestScope nest;
+                const bool turn = CityBeginFrame(true, true, true);
+                CityEndFrame();
+                return turn;
+            };
+            TakeCityFrameStats();
+            CHECK(!patient() && !CityLockWanted() && !patient() && !CityLockWanted());
+            Sleep(20);
+            CHECK(fake.cutByWanted == 0 && !patient() && CityLockWanted());
+            Sleep(20);
+            CHECK(fake.cutByWanted == 1 && patient() && s.patientTries == 0);
+            const double stood = TakeCityFrameStats().stoodMs;
+            CHECK(stood > 1 && stood < kTurnHoldMs);
+            // a click under load: it asks at once, whatever the share, and has its turn at the next frame
+            CHECK(ticking(1));
+            CHECK(!frame(true, nothing) && CityLockWanted());
+            Sleep(20);
+            CHECK(frame(true, nothing));
+            fake.tickMs = 5.0;
             // a turn: the free part ends it, a park scope and a window in it do not
             const auto freePart = [&] {
                 { const ParkScope park; const CityReleaseWindow window; CHECK(!window.Open()); }
@@ -363,9 +401,8 @@ int main() {
         fake.behind = true;
         CHECK(ask(true));
         Sleep(60);
-        CHECK(CityShareLeftMs() < 5);
         window(20);
-        CHECK(fake.steps == 5 && CityShareLeftMs() > 5 && CityShareLeftMs() < kShareMaxMs);
+        CHECK(fake.steps == 5 && s.pace.behind && s.pace.every == kStepMaxMs);   // a turn of 60 ms
         CHECK(ask(true) && !s.stepAsked);
         fake.behind = false;
         window(10);
