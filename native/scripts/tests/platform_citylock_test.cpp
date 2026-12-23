@@ -301,10 +301,10 @@ int main() {
             CHECK(refused == 10 && turns == 10 && fake.cutByWanted >= 10 && longest < 100.0);
             CHECK(s.waits == 0 && s.pictures == 22 && s.turnsTaken == 11 && s.turnsRefused == 10);
             // the main thread asks and does not come: one tick ends early, then the ask has expired and the others run their length
-            fake.tickMs = 5.0;
-            CHECK(ticking(1));
+            CHECK(ticking(1));   // one of 400 ms, so that the ask does not fall between two ticks
             fake.cutByWanted = 0;
             CityAskTurn();
+            fake.tickMs = 5.0;
             CHECK(ticking(6) && fake.cutByWanted == 1 && !CityLockWanted());
             // a patient turn that finds the city taken takes its ask back, so the tick runs on; the third in a row asks at once
             fake.tickMs = 400.0;
