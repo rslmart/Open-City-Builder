@@ -255,6 +255,7 @@ public:
     // Port: RenderModelInstance's two halves around scene::PrepareModel: the view it draws the next model with, and the driver
     // calls. The instance is only asked for its light.
     scene::ModelView ModelDrawView() const;
+    bool ShowsBoundingBoxes() const;   // the debug view: every model draws its boxes instead
     void SubmitModel(const scene::PreparedModel& prepared, const cS3DTransform& transform, s3d::cIS3DModelInstance* instance,
                      const s3d::MeshRecord* meshes, const s3d::MaterialRecord* materials, int count,
                      const s3d::SC4DrawAttributes& attributes, bool highlight);

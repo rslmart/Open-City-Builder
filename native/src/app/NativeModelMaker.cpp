@@ -1,4 +1,5 @@
 #include "platform/LiveCount.h"
+#include "platform/CityLock.h"
 #include "platform/SimClock.h"
 #include "platform/SimProfile.h"
 #include "app/FshTexture.h"
@@ -44,6 +45,7 @@
 #include "sc4/CameraControl.h"
 #include "sc4/QuadGrid.h"
 #include <set>
+#include <typeinfo>
 #include "s3d/MaterialManager.h"
 #include "s3d/ModelInstance.h"
 #include "s3d/ModelInstanceAnimatedMesh.h"
@@ -601,6 +603,37 @@ public:
     }
     void TransformBoundingBox(const cS3DTransform& transform, cS3DBoundingBox& box) override {
         SC4ViewUtilities::TransformBoundingBox(transform, box);
+    }
+};
+
+// The moving models' scene (built-in mod "simthread", sc4/MoverScene.h). The records point into the model resource (index
+// groups, draw lists, texture bindings) and at counted vertex arrays, which a frame change swaps: a copy counts both.
+class MoverModels final : public IMoverModels {
+public:
+    const s3d::cS3DMeshAndMaterial* PlainRecords(s3d::cIS3DModelInstance* model) override {
+        const std::type_info& type = typeid(*model);
+        if (type != typeid(s3d::cS3DModelInstance) && type != typeid(s3d::cS3DModelInstanceAnimated)) return nullptr;
+        const auto* plain = dynamic_cast<const s3d::cS3DModelInstance*>(model);
+        return plain->CountedVertexArrays() && plain->GetResModel() ? plain : nullptr;
+    }
+    scene::MoverResource* Take(s3d::cIS3DModelInstance* model, const s3d::cS3DMeshAndMaterial& records) override {
+        auto* copy = new scene::MoverResource;
+        const int count = records.MeshCount();
+        for (int i = 0; i < count; ++i) {
+            copy->meshes.push_back(records.Mesh(i));
+            copy->materials.push_back(records.Material(i));
+            if (s3d::cS3DVertexArray* vertices = s3d::MeshRecordAt(records, i).vertexArray) vertices->AddRef();
+        }
+        s3d::cIS3DResModel* resource = model->GetResModel();
+        resource->AddRef();
+        copy->cityReference = resource;
+        return copy;
+    }
+    void Free(scene::MoverResource* copy) override {
+        for (s3d::MeshRecord& record : copy->meshes)
+            s3d::AssignMeshVertexArray(reinterpret_cast<s3d::ModelProcessorMesh*>(record.data())->vertexArray, nullptr);
+        static_cast<s3d::cIS3DResModel*>(copy->cityReference)->Release();
+        delete copy;
     }
 };
 
@@ -1183,6 +1216,10 @@ void DetachModelMaker() {   // after DetachEffects stopped the decal effects
 
 void InstallModelMakerHosts(sc4::cSC43DRender& render) {
     g_render = &render;
+    if (platform::SimThreadActive()) {
+        static MoverModels moverModels;
+        render.EnableMovers(moverModels);
+    }
     static ModelInstanceHost instanceHost;
     static PlaceableHost placeableHost;
     static ModelMakerHost makerHost;

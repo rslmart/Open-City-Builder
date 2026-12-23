@@ -864,7 +864,7 @@ void SC4DrawContext::RenderModelInstance(s3d::cIS3DModelInstance* instance, s3d:
     const std::uint32_t attributeFlags = attributes->flags;
     if (highlight) {
         if ((attributeFlags & 8u) != 0) return;
-    } else if (renderProperties_ && renderProperties_->BoolValue(kPropShowBoundingBoxes)) {
+    } else if (ShowsBoundingBoxes()) {
         // Debug view: the model's world bounds in red, then the owner occupant's bounding box in blue.
         cS3DBoundingBox box;
         box.min[0] = box.min[1] = box.min[2] = 1.0f;
@@ -895,6 +895,8 @@ void SC4DrawContext::RenderModelInstance(s3d::cIS3DModelInstance* instance, s3d:
     SubmitModel(prepared, transform, instance, meshes->Meshes().data(), meshes->Materials().data(), meshes->MeshCount(),
                 *attributes, highlight);
 }
+
+bool SC4DrawContext::ShowsBoundingBoxes() const { return renderProperties_ && renderProperties_->BoolValue(kPropShowBoundingBoxes); }
 
 scene::ModelView SC4DrawContext::ModelDrawView() const {
     scene::ModelView view;

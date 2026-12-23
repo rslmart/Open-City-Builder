@@ -24,6 +24,7 @@ static inline int RenderRefBacktrace(void**, int) { return 0; }
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
+#include <utility>
 #include <vector>
 
 #include "gz/Buffer.h"
@@ -453,6 +454,7 @@ void cSC43DRender::FitContainerToCity(float sizeX, float sizeZ) {
 bool cSC43DRender::Shutdown() {
     // 0x100760dbc
     if (!initialized_) return true;
+    movers_.reset();   // port: the references it holds go before the models do
     ClearModelChangeQueue();
     if (quadGrid_) {
         // Every element gives up its model (the reference InsertModel took for the grid) before the grid lets go of the
@@ -1477,6 +1479,7 @@ bool cSC43DRender::InsertModel(s3d::cIS3DModelInstance* model) {
         }
     }
     if (create) {
+        if (element) ForgetMover(std::exchange(element->mover, 0));   // port
         element = CreateGridElement();
         model->SetCustomData(element);
         OrientIcon(model, viewUtilities_->Rotation());   // port
@@ -1519,6 +1522,7 @@ bool cSC43DRender::RemoveModel(s3d::cIS3DModelInstance* model) {
     } else if ((element->flags & 0x8) == 0) {
         // A dynamic element leaves the grid immediately; RemoveElement deletes it when the last quadrant lets go.
         if ((element->flags & 0x10) != 0) ProcessModelChangeQueue();
+        ForgetMover(std::exchange(element->mover, 0));   // port
         if (quadGrid_ && quadGrid_->RemoveElement(element)) {
             model->Release();   // the reference InsertModel took for the grid
             result = true;
@@ -1552,7 +1556,7 @@ bool cSC43DRender::MoveModel(s3d::cIS3DModelInstance* model) {
     if (!element) {
         InsertModel(model);
     } else if ((element->flags & 0x8) == 0) {
-        MoveGridElement(element, model);
+        if (MoveGridElement(element, model) && movers_ && element->mover == 0) element->mover = movers_->Add(model);   // port
     } else {
         const cS3DBoundingBox box = ElementBox(element);
         QueueModelChange(element, model, 2, box.min, box.max);
@@ -1865,8 +1869,12 @@ bool cSC43DRender::MoveGridElement(SC43DGridElement* element, s3d::cIS3DModelIns
     const std::uint16_t flags = element->flags;
     const std::uint32_t gridFlags = ((flags >> 7) | ~(flags >> 3)) & 1u;
     const std::int32_t cells[4] = {element->x0, element->z0, element->x1, element->z1};
+    const std::uint32_t mover = element->mover;   // port
     const bool moved = quadGrid_->MoveElement(element, cellRect, gridFlags);
-    if (!moved) model->SetCustomData(nullptr);
+    if (!moved) {
+        model->SetCustomData(nullptr);
+        ForgetMover(mover);
+    }
     // port: other cells append the element to its new quadrants (ReplaceQuadGrid). A failed move may have freed the element.
     // Known limit: the quad grid's removal swaps the last entry into the removed slot, so one saved rank per element cannot
     // reproduce every classic-grid order after removals or moves while tilted (demolition, simulation updates with the mod
@@ -1958,6 +1966,7 @@ void cSC43DRender::ReplaceQuadGrid(int newRotation) {
         element->flags = old->flags;
         element->model = model;
         element->order = gridTilted_ ? old->order : static_cast<std::uint32_t>(i);
+        element->mover = old->mover;
         const bool turned = OrientIcon(model, newRotation);   // port
         cS3DBoundingBox worldBox;
         model->GetWorldBounds(worldBox);
@@ -1973,7 +1982,10 @@ void cSC43DRender::ReplaceQuadGrid(int newRotation) {
             element->z0 = 0;
             element->x1 = 1;
             element->z1 = 1;
-            if (!newGrid->AddElement(element, gridFlags)) model->SetCustomData(nullptr);
+            if (!newGrid->AddElement(element, gridFlags)) {
+                model->SetCustomData(nullptr);
+                ForgetMover(std::exchange(element->mover, 0));
+            }
         }
         if (--element->refCount == 0) delete element;
     }
@@ -2698,6 +2710,45 @@ void cSC43DRender::DrawStaticView() {
     }
 }
 
+// ---- the moving models' scene (port, built-in mod "simthread": sc4/MoverScene.h) ----
+void cSC43DRender::EnableMovers(IMoverModels& models) {
+    if (initialized_) movers_ = std::make_unique<cMoverScene>(models);
+}
+
+void cSC43DRender::ForgetMover(std::uint32_t mover) {
+    if (mover == 0 || !movers_) return;
+    s3d::cIS3DModelInstance* moved = movers_->Remove(mover);   // the last one took the free place
+    if (!moved) return;
+    if (auto* element = static_cast<SC43DGridElement*>(moved->GetCustomData())) element->mover = mover;
+}
+
+void cSC43DRender::ExtractMovers() {
+    if (!movers_ || !drawContext_ || !camera_) return;
+    for (std::size_t i = movers_->Count(); i-- > 0;) {   // what went into the static view is no mover any more
+        auto* element = static_cast<SC43DGridElement*>(movers_->Model(i)->GetCustomData());
+        if (element && (element->flags & 0x8) == 0) continue;
+        if (element) element->mover = 0;
+        ForgetMover(static_cast<std::uint32_t>(i) + 1);
+    }
+    scene::ModelView view = drawContext_->ModelDrawView();
+    view.transform = camera_->ViewXform();   // the context may still have the camera of the windows
+    movers_->Extract(view);
+}
+
+bool cSC43DRender::DrawPreparedMover(s3d::cIS3DModelInstance* model) {
+    const auto* element = static_cast<const SC43DGridElement*>(model->GetCustomData());
+    if (!element || element->mover == 0) return false;
+    const scene::MoverDrawing::Prepared* p = movers_->Match(element->mover);
+    if (!p) {
+        ++moversLive;
+        return false;
+    }
+    ++moversPrepared;
+    drawContext_->SubmitModel(p->model, p->mover->transform, model, p->resource->meshes.data(), p->resource->materials.data(),
+                              static_cast<int>(p->resource->meshes.size()), p->mover->attributes, false);
+    return true;
+}
+
 void cSC43DRender::DrawDynamicView() {
     // 0x100764240: three sorted lists (front-to-back for the plain dynamic models, back-to-front for the models that
     // go behind them) plus the highlight list. The third list (+0x1e0) is collected but never drawn — quirk kept.
@@ -2749,6 +2800,10 @@ void cSC43DRender::DrawDynamicView() {
             SortModelList(modelSortFront_.data(), static_cast<int>(modelSortFront_.size()), true);
     }
     drawContext_->SetRenderPass(0);
+    // Port: what was prepared ahead stands only for the view it was prepared for (a thumbnail or a shake has another).
+    moversPrepared = moversLive = 0;
+    const bool prepared = movers_ && !drawContext_->ShowsBoundingBoxes() &&
+                          scene::SameView(drawContext_->ModelDrawView(), movers_->drawing.View());
     std::vector<cSC4ModelSortElement>* lists[2] = {&modelSortFront_, &modelSortBack_};
     bool passLimitReached = false;
     for (int list = 0; list < 2 && !passLimitReached; ++list) {
@@ -2760,6 +2815,7 @@ void cSC43DRender::DrawDynamicView() {
             std::size_t kept = 0;
             for (std::size_t i = 0; i < end; ++i) {
                 if (!entries[i].model) continue;
+                if (prepared && DrawPreparedMover(entries[i].model)) continue;   // a plain model wants no further pass
                 if (entries[i].model->Draw(drawContext_, false) == 2) {
                     entries[kept] = entries[i];
                     ++kept;
