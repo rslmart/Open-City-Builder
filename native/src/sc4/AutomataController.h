@@ -272,6 +272,7 @@ public:
     std::uint32_t Flags() const { return flags_; }
     std::uint32_t SoundHandle() const { return soundHandle_; }
     void SetAutomataCount(std::uint32_t n) { automataCount_ = n; }
+    std::uint32_t tractListings = 0;   // port: how many tract lists of cSC4ControllerGrid hold this controller (the grid keeps it; not saved)
 
 protected:
     IControllerQueue* QueueOf(bool create) const;

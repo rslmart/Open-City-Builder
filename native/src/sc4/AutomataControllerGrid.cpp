@@ -89,13 +89,27 @@ void cSC4ControllerGrid::AddController(cSC4AutomataController* controller) {
     for (unsigned z = bounds.z0; z <= bounds.z1; ++z) {
         for (unsigned x = bounds.x0; x <= bounds.x1; ++x) {
             auto& list = cells_[(static_cast<std::size_t>(z) << shift_) + x];
-            if (std::find(list.begin(), list.end(), controller) == list.end()) list.push_back(controller);
+            if (std::find(list.begin(), list.end(), controller) == list.end()) {
+                list.push_back(controller);
+                ++controller->tractListings;
+            }
         }
     }
 }
 
 void cSC4ControllerGrid::RemoveController(cSC4AutomataController* controller) {
-    for (auto& list : cells_) list.remove(controller);
+    // The original searches every tract. The controller's own tracts come first here; the rest are searched only when it is listed
+    // elsewhere too (its rect was cleared or replaced while it was listed: Init, a second AddController).
+    TractRect rect;
+    std::memcpy(&rect, controller->TractRect(), 4);
+    if (!cells_.empty()) {
+        for (unsigned z = rect.z0; z <= rect.z1; ++z)
+            for (unsigned x = rect.x0; x <= rect.x1; ++x)
+                controller->tractListings -= static_cast<std::uint32_t>(cells_[(static_cast<std::size_t>(z) << shift_) + x].remove(controller));
+    }
+    if (controller->tractListings != 0)
+        for (auto& list : cells_) list.remove(controller);
+    controller->tractListings = 0;
     std::memset(controller->TractRect(), 0, 4);
 }
 
@@ -109,7 +123,10 @@ void cSC4ControllerGrid::MoveController(cSC4AutomataController* controller) {
     // tracts entered
     for (unsigned z = fresh.z0; z <= fresh.z1; ++z) {
         for (unsigned x = fresh.x0; x <= fresh.x1; ++x) {
-            if (x < old.x0 || z < old.z0 || old.x1 < x || old.z1 < z) cells_[(static_cast<std::size_t>(z) << shift_) + x].push_back(controller);
+            if (x < old.x0 || z < old.z0 || old.x1 < x || old.z1 < z) {
+                cells_[(static_cast<std::size_t>(z) << shift_) + x].push_back(controller);
+                ++controller->tractListings;
+            }
         }
     }
     // tracts left
@@ -118,7 +135,10 @@ void cSC4ControllerGrid::MoveController(cSC4AutomataController* controller) {
             if (x < fresh.x0 || z < fresh.z0 || fresh.z1 < z || fresh.x1 < x) {
                 auto& list = cells_[(static_cast<std::size_t>(z) << shift_) + x];
                 auto it = std::find(list.begin(), list.end(), controller);
-                if (it != list.end()) list.erase(it);
+                if (it != list.end()) {
+                    list.erase(it);
+                    --controller->tractListings;
+                }
             }
         }
     }
