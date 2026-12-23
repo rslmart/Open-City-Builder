@@ -813,6 +813,21 @@ private:
     std::unique_ptr<cMoverScene> movers_;         // port: null while the mod "simthread" is off
     IMoverModels* moverModels_ = nullptr;         // port: with movers_
     std::unique_ptr<cStaticScene> statics_;       // port: with movers_
+    // Port (built-in mod "simthread"): what is reported between two pictures while the simulation has a thread of its own, with the
+    // city lock: places in the world, or everything. Draw makes rectangles of them with its own camera (TakeRedraws), so the queue
+    // and the view that the rectangles are for belong to the drawing alone. The model is counted, not numbered: it stays the one
+    // that was reported until its redraw.
+    struct Redraw {
+        int kind = 0, extra = 0;
+        cS3DBoundingBox box;
+        s3d::cIS3DModelInstance* model = nullptr;
+    };
+    std::vector<Redraw> redraws_;
+    bool redrawAll_ = false;
+    bool HoldsRedraws() const { return statics_ && !inDraw_ && platform::CitySimThreadMode() == platform::SimThreadMode::Normal; }
+    void TakeRedraws();
+    void DropRedraws();
+    void RedrawWholeView(ViewUpdateReason reason);   // DoFullViewUpdate's work
     void ForgetMover(std::uint32_t mover);        // the model at that place leaves the scene
     void ForgetThing(std::uint32_t thing);        // the element with that number leaves the grid
     void SyncStatics();                           // the drawing's copy of the static view is brought up to date

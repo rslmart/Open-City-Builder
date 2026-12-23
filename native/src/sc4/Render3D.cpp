@@ -203,6 +203,7 @@ cSC43DRender::~cSC43DRender() {
         if (item.model) item.model->Release();
     }
     dirtyRectangles_.clear();
+    DropRedraws();
     for (ModelChangeQueueItem& item : modelChanges_) {
         if (item.model) item.model->Release();
     }
@@ -841,6 +842,27 @@ cSC43DRender::ViewObjectInfo* cSC43DRender::FindViewObjectInfo(cISC4ViewObject3D
 // View updates / dirty rectangles
 // ---------------------------------------------------------------------------------------------
 void cSC43DRender::DoFullViewUpdate(ViewUpdateReason reason) {
+    if (!HoldsRedraws()) return RedrawWholeView(reason);
+    DropRedraws();   // port: at the next Draw
+    redrawAll_ = true;
+}
+
+// ---- port (built-in mod "simthread"): what was reported since the last picture ----
+void cSC43DRender::DropRedraws() {
+    for (const Redraw& redraw : redraws_)
+        if (redraw.model) redraw.model->Release();
+    redraws_.clear();
+    redrawAll_ = false;
+}
+
+// After the view was moved (AttemptTranslatedViewUpdate shifts the rectangles of the pictures before) and with the camera that moved
+// it: a place that was reported before the move is found where it is now, and only what is queued is shifted.
+void cSC43DRender::TakeRedraws() {
+    for (const Redraw& redraw : redraws_) QueueDirtyRectangleForBox(redraw.kind, redraw.box.min, redraw.box.max, redraw.model, redraw.extra);
+    DropRedraws();
+}
+
+void cSC43DRender::RedrawWholeView(ViewUpdateReason reason) {
     // 0x1007625c0. The original also stores the reason in draw-context +0x20, a field nothing in the port reads yet.
     if (platform::HeliTraceOpen() || platform::HeliTraceEveryTick()) std::fprintf(stderr, "render: full view update, reason %d%s\n", int(reason), captureDirtyRectangles_ ? " (already full)" : "");
     if (captureDirtyRectangles_) return;
@@ -1386,6 +1408,17 @@ void cSC43DRender::QueueDirtyRectangleForBox(int kind, const float* boxMin, cons
                                              s3d::cIS3DModelInstance* model, int extra) {
     // 0x100761a4e: ProjectBoundingBoxToViewportRectangle writes the rectangle's top-left and bottom-right corners into
     // two adjacent pairs, which is exactly a cRZRect.
+    if (HoldsRedraws()) {   // port
+        constexpr std::size_t kMost = 4096;   // the view moves on for long, or nothing is drawn
+        if (redrawAll_) return;
+        if (redraws_.size() == kMost) return DoFullViewUpdate(kViewUpdateDirtyRectOverflow);
+        Redraw redraw{kind, extra, {}, model};
+        std::memcpy(redraw.box.min, boxMin, sizeof redraw.box.min);
+        std::memcpy(redraw.box.max, boxMax, sizeof redraw.box.max);
+        if (model) model->AddRef();
+        redraws_.push_back(redraw);
+        return;
+    }
     int rectMin[2] = {0, 0};
     int rectMax[2] = {0, 0};
     viewUtilities_->ProjectBoundingBoxToViewportRectangle(boxMin, boxMax, rectMin, rectMax);
@@ -1622,7 +1655,7 @@ void cSC43DRender::ProcessModelChangeQueue() {
     // walking guard keeps the entry points from re-entering it through RemoveModel.
     if (walkingModelChanges_) return;
     walkingModelChanges_ = true;
-    const bool addDirty = mbBackingStoreEnabled && !captureDirtyRectangles_;
+    const bool addDirty = mbBackingStoreEnabled && (!captureDirtyRectangles_ || HoldsRedraws());   // port: held ones are sorted out by Draw
     for (ModelChangeQueueItem& item : modelChanges_) {
         s3d::cIS3DModelInstance* model = item.model;
         if (!model) continue;
@@ -2835,6 +2868,7 @@ void cSC43DRender::EndMoverEpoch() {
                      std::exchange(statics_->differences, 0), static_cast<unsigned long long>(statics_->sent.bytes), statics_->sent.pages, statics_->sent.quadrants);
     SC4DrawContext::lightCount = {};
     SetSceneLight(nullptr);
+    DropRedraws();
     statics_->BeginEpoch();
     for (std::size_t i = 0; i < movers_->Count(); ++i)
         if (auto* element = static_cast<SC43DGridElement*>(movers_->Model(i)->GetCustomData())) element->mover = 0;
@@ -3251,6 +3285,8 @@ void cSC43DRender::DoSingleModelStaticDrawAddition(s3d::cIS3DModelInstance* mode
     if (statics_) {
         SyncStatics();
         if (const auto* element = static_cast<SC43DGridElement*>(model->GetCustomData()); element && (element->flags & 0x8) != 0) thing = element->thing;
+        // It left the static view since: the place is redrawn without it. (In lockstep as without the mod: it draws itself.)
+        if (thing == 0 && platform::CitySimThreadMode() == platform::SimThreadMode::Normal) return DoPartialViewUpdate(rect, kViewUpdateDirtyRectPartial);
     }
     int result = 2;
     do {
@@ -3511,6 +3547,7 @@ void cSC43DRender::Draw() {
     }
     storeKept_ = false;   // until this picture is one
     IRender3DSettings& settings = RendererSettings();
+    if (redrawAll_) RedrawWholeView(kViewUpdateForceFullRedraw);   // port: before the view is moved; TakeRedraws ends it
     // Port (built-in mod "moderncamera"): once the mod has tilted the view (never while it is off), a camera pitch other than
     // the grid's is taken up here, before the frame's translated update and its queries of the grid. So is the mod turned off
     // over a grid still in a tilted one's order, whatever its pitch: the rebuild restores the classic order (ReplaceQuadGrid).
@@ -3544,6 +3581,7 @@ void cSC43DRender::Draw() {
     }
     if (inDraw_) return;
     inDraw_ = true;
+    TakeRedraws();   // port
     if (cameraControl_) {
         cameraControl_->SetCameraPositionTweakAdd(static_cast<float>(-shakeX_) + subpixelImageBiasX_,
                                                   static_cast<float>(shakeY_) + subpixelImageBiasY_);
