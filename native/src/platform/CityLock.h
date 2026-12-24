@@ -505,6 +505,8 @@ private:
 // The app says when a city comes (a load that succeeded) and when it goes (sc4/AppCity.cpp), inside its CityExclusive scope. In
 // nocity, the state on the start-up screens and the region screen, the main thread keeps the lock. Main thread.
 inline bool NoCity() { return !CityLockData().cityUp; }
+// A load that the loop has yet to hand over: until then the main thread keeps the city, with no window and no step for the simulation thread.
+inline bool HandOverDue() { return CityLockData().handOver && CityLockData().loop; }
 inline void SetCityUp(bool up) {
     CityLockState& s = CityLockData();
     s.cityUp = s.handOver = up;
@@ -519,7 +521,7 @@ class CityReleaseWindow {
 public:
     explicit CityReleaseWindow(int depth = 0) {   // depth 1: CityFreePart
         CityLockState& s = CityLockData();
-        open_ = OwnsCityLock() && s.worker.load(std::memory_order_acquire) && s.cityUp && s.mode == SimThreadMode::Normal && s.nest == depth && !s.quit &&
+        open_ = OwnsCityLock() && s.worker.load(std::memory_order_acquire) && s.cityUp && s.mode == SimThreadMode::Normal && s.nest == depth && !s.quit && !HandOverDue() &&
                 (depth == 0 || s.parkDepth == 0) && std::this_thread::get_id() == s.mainId;
         if (!open_) return;
         {   // the day wait's baseline, before the worker can run: a day it passes right after the release counts
@@ -641,7 +643,7 @@ inline bool CityBeginFrame(bool byTurns, bool wantsTurn, bool patient = false) {
 // something else, the mod off, lockstep): this thread makes it now.
 inline bool CityHandStep(bool cityView) {
     CityLockState& s = CityLockData();
-    s.stepsHere = cityView && CityWorkerExists() && s.cityUp && s.mode == SimThreadMode::Normal && s.nest == 1 && s.parkDepth == 0;
+    s.stepsHere = cityView && CityWorkerExists() && s.cityUp && !HandOverDue() && s.mode == SimThreadMode::Normal && s.nest == 1 && s.parkDepth == 0;
     s.stepAsked = s.stepsHere && (s.stepAsked || s.pace.StepDue(PerfNowMs()));
     s.stepsAlone = s.stepsHere && s.turns;
     if (!s.stepsHere) s.pace.SetBehind(false);

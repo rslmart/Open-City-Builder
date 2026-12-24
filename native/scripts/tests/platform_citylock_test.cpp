@@ -737,7 +737,21 @@ int main() {
                 CHECK(loads.steps == steps);
             }
             load(true);
+            for (const bool byTurns : {true, false}) {   // no picture yet: neither what the frame asks for nor the wait after it lets the worker in
+                const int steps = loads.steps, worked = loads.ticks;
+                loads.can = true;
+                {
+                    const NestScope nest;
+                    CHECK(CityBeginFrame(byTurns, true) && !CityHandStep(true));
+                    CityEndFrame();
+                    CityHandOver(false);
+                }
+                { const CityReleaseWindow window; Sleep(30); }
+                CHECK(OwnsCityLock() && loads.steps == steps && loads.ticks == worked && !NoCity());
+                loads.can = false;
+            }
             frame(true, [] {});
+            CHECK(!OwnsCityLock());
             {   // a leave inside a turn: the frame's end leaves the city with the main thread
                 const NestScope nest;
                 while (!CityBeginFrame(true, true)) Sleep(1);
