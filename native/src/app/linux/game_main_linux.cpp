@@ -218,6 +218,7 @@ namespace native { sc4::cSC4ViewInputControl* NativeViewCurrentControl(); }   //
 #include "app/NativeAudio.h"
 #include "app/NativeAudioDirector.h"
 #include "app/ScriptTick.h"
+#include "app/ToolDialog.h"
 #include "sc4/AudioPreferencesWinProc.h"
 #include "app/NativeDemolition.h"
 #include "app/NativePower.h"
@@ -1153,6 +1154,7 @@ struct SplashHost final : sc4::ISplashScreenHost {
 bool gAudioWanted = false;
 bool gInteractive = false;   // a player's run (no --script / --shot): the startup alerts show their message box
 bool gQuit = false;   // ends the main loop (the window's close button, the game's own quit)
+void Quit() { gQuit = platform::ToolEventQueue().quit = true; }
 
 std::uint32_t gTurnCauses = 0;   // of the last turn (platform/TurnCause.h)
 
@@ -1266,7 +1268,7 @@ std::uint32_t MainCauses() {
     platform::ToolEvents& tools = platform::ToolEventQueue();
     return bit(native::HeldWantsCity() || tools.WaitsForTurn() || tools.AwaitsMain(), Input) |
            bit(view && view->NeedsTurn(), Scroll) |
-           bit(gMgr->MessagesWantCity() || platform::CityLockData().asking, Asked) |
+           bit(gMgr->MessagesWantCity(), Asked) |
            bit(native::WindowTickWaits(), Ticks) | (render ? render->DrawingCauses() : 0);
 }
 // patient: only messages for windows want it (CityBeginFrame). mine: MainCauses().
@@ -1588,6 +1590,7 @@ void Frame(bool ordinary) {   // ordinary: one of the game's own loop, or of a s
         wants = byTurns && TurnDue(NowMs(), causes, &patient);
     };
     if (FrameGoesByTurns()) FrameFree();
+    native::ShowAskedDialogs(&native::HandleToolEvents, gMessages2, &LeaveCity);   // before what is held of the input
     look();
     if (wants && (causes & platform::Bit(platform::TurnCause::Input)) && !platform::OwnsCityLock()) {
         TakeLeft();
@@ -2002,7 +2005,7 @@ bool Boot() {
             if (std::getenv("SC4_DEBUG")) std::fprintf(stderr, "app: scripted dialog %08x window %08x\n", instance, window);
             return static_cast<int>(nSC4UI::DoScriptedModalDialog(instance, window));
         };
-        app->CityHooks().quitFramework = [] { gQuit = true; };
+        app->CityHooks().quitFramework = &Quit;
         native::RegionScreenServices screen;
         screen.app = app;
         screen.graphics = gGraphics.get();
@@ -2226,7 +2229,7 @@ double gWheel = 0;
 void HandleEvent(const SDL_Event& e) {
     platform::NestScope nest;   // an event handler opens no release window of the city lock
     switch (e.type) {
-    case SDL_EVENT_QUIT: case SDL_EVENT_WINDOW_CLOSE_REQUESTED: gQuit = true; break;
+    case SDL_EVENT_QUIT: case SDL_EVENT_WINDOW_CLOSE_REQUESTED: Quit(); break;
     case SDL_EVENT_WINDOW_FOCUS_GAINED: case SDL_EVENT_WINDOW_FOCUS_LOST:
         if (gScripted && e.window.data1 != kScriptedFocus) {
             std::printf("focus: the window's real focus %s ignored (a scenario run: the focus verb sets it)\n", e.type == SDL_EVENT_WINDOW_FOCUS_GAINED ? "gain" : "loss");
@@ -5123,6 +5126,7 @@ int main(int argc, char** argv) {
     gMgr->modalPump = [interactive] {
         const platform::InputScope live(nullptr);   // the dialog's frames are not part of the event that opened it
         if (gMessages2) gMessages2->SendHeld();
+        if (platform::ToolEventQueue().Asks()) platform::ToolEventQueue().ShowAsked();   // port: asked just before another dialog came; not under its own
         native::HandleToolEvents();   // what a paint of the dialog's frames asked of the city
         static int frame = 0, dialog = 0;
         // SC4_MODALCLOSE: a scripted run dispatches events under a dialog too, so its close click reaches the dialog

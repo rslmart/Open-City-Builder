@@ -223,8 +223,6 @@ public:
     virtual ~ICitySituationManagerHost() = default;
     virtual ISituationLua* Lua() = 0;                                       // SL::spLua (may be null)
     virtual cIGZMessageServer2* MessageServer() = 0;                        // SL::spMS2 (may be null)
-    // Port (built-in mod "simthread"): on the simulation thread the message waits for the main thread's next turn (true). False: here.
-    virtual bool WaitForTurn(cIGZMessageTarget2* target, cIGZMessage2* message) { (void)target; (void)message; return false; }
     virtual ISituationApp* App() = 0;                                       // SL::spSC4 (may be null)
     virtual ISituationCheatCodes* CheatCodes() = 0;                         // SL::spCCM (may be null)
     virtual ISituationView3D* View3D() = 0;                                 // SL::spView3D (may be null)
@@ -331,7 +329,7 @@ void SetCitySituationManagerHost(ICitySituationManagerHost* host);
 // The class implements the message target the message server registers (message group +0x08 of the original) and the
 // two-slot visibility view the tutorial tasks already use (ITutorialCSIVisibility, vslots 0xf0 / 0xe8).
 // Port (built-in mod "simthread"): the mission rules (the ticks, the checks, the automata's callbacks, the tracks) are the city's work, on
-// the simulation thread; the messages that open or close a dialog or the drive (DoMessage) wait for the main thread's turn, where the
+// the simulation thread; the messages that open or close a dialog or the drive (DoMessage) are asked of the main thread, where the
 // dialog's buttons act too.
 class cSC4CitySituationManager final : public cIGZMessageTarget2, public gz::cIGZWinProc, public ITutorialCSIVisibility, public platform::CitySide {
 public:

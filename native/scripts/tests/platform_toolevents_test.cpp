@@ -144,7 +144,6 @@ int main() {
     CHECK((std::vector<int>(fake.seen.end() - 3, fake.seen.end()) == std::vector<int>{70, -70, 71}));
 
     // the take by name, at the frame's boundary: a queued answer, then the refused event and the two behind it
-    ToolEventQueue().hold = [](const std::function<void()>&) {};   // the dialog is shown here
     {
         const CityReleaseWindow window;
         Push(80);
@@ -165,7 +164,7 @@ int main() {
                 });
             }
             fake.Hand();
-            CHECK(fake.handled == 60 && ToolEventQueue().Unfinished());   // not while the dialog is asked
+            CHECK(fake.handled == 60 && ToolEventQueue().Unfinished() && !ToolEventQueue().HurriesTurn());   // not while the dialog is asked, which needs no turn
             ToolEventQueue().ShowAsked();
             CHECK(ToolEventQueue().Unfinished());   // nor until its answer has run
             fake.Hand();

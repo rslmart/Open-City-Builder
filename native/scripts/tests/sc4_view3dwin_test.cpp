@@ -1613,6 +1613,18 @@ void TestLineOfInput(ToolThread& hooks) {
         pump();
         CHECK(native::g_heldFor == "posted" && native::HeldWantsCity() && heard.empty());
         CHECK(frames(done) && took(heard) == "app:command app:down67/0 " && took(log.heard) == "m:key/0.0 ");
+        // a key heard while another window has the focus can reach the application's shortcuts at once: it comes with the city (App checks that)
+        auto* field = new cGZWin(&mgr);
+        CHECK(field->Init() && app->ChildAdd(field));
+        field->SetID(0x4000);
+        mgr.GZSetFocus(field);
+        Key(true, 0x43);
+        pump();
+        CHECK(native::g_heldFor == "window:00004000" && native::HeldWantsCity() && heard.empty());
+        CHECK(frames(done) && took(heard) == "app:down67/0 ");
+        mgr.GZSetFocus(city->AsIGZWin());
+        CHECK(app->ChildRemove(field) && frames(done));
+        took(log.heard);
         // each event has the keys and buttons it came with, whatever came with it in one pump, or after it while it waited
         log.presses = log.captures = true;
         queue.Push({.kind = platform::ToolEventKind::Call, .call = [] {}});

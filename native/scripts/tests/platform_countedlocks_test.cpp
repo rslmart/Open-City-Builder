@@ -19,7 +19,14 @@
 #include "platform/WaitProbe.h"
 #include "render/gd/TextureTable.h"
 #include "render/scene/TextureRequests.h"
+#include "sc4/AnimationTickManager.h"
+#include "sc4/DBSegment.h"
 #include "sc4/EffectsRecord.h"
+
+// The tick manager's save and load, which nothing here calls (sc4/DBSegment.cpp).
+bool sc4::SC4IsGZSerializable(cIGZUnknown*) { return false; }
+bool sc4::SC4ReadGZSerializable(cIGZIStream&, std::uint32_t, void**, bool) { return false; }
+bool sc4::SC4WriteGZSerializable(cIGZOStream&, const cIGZUnknown*) { return false; }
 
 using namespace platform;
 static int failures = 0;
@@ -30,6 +37,7 @@ struct platform::CountedLocksTest {
     static auto& General(cGZMessageServer2& server) { return server.generalLock_; }
     static auto& Of(auto& owner) { return owner.mutex_; }
     static auto& Lock(auto& owner) { return owner.lock_; }
+    static auto& Noted(auto& owner) { return owner.notedLock_; }
 };
 
 namespace {
@@ -109,6 +117,13 @@ int main() {
         CHECK(Counts(Locks::Lock(sounds), CountedLockId::Sounds, [&] { sounds.SystemSndID(1); }));
     }
 
+    struct Window final : cIGZMessageTarget2, platform::TicksWithoutCity {
+        bool QueryInterface(std::uint32_t, void**) override { return false; }
+        std::uint32_t AddRef() override { return 2; }
+        std::uint32_t Release() override { return 1; }
+        bool DoMessage(cIGZMessage2*) override { return true; }
+    } window;
+    sc4::cSC4AnimationTickManager ticks;
     Backend backend;
     gd::cTextureTable table(&backend);
     gd::cTextureQueue queue(table);
@@ -118,6 +133,7 @@ int main() {
         std::uint32_t Tick(std::uint32_t) override { return 0; }
     } idle;
     CityStartWorker(SimThreadMode::Normal, &idle);   // the table has a lock with a simulation thread only
+    CHECK(Counts(Locks::Noted(ticks), CountedLockId::TickLists, [&] { ticks.AddTickableObject(&window, 0xc0); }));
     const std::uint32_t id = queue.NewTexture();
     CHECK(Counts(Locks::Of(queue), CountedLockId::Textures, [&] { queue.CreateTexture(id, 0, gd::kFmtARGB8888, 1, 1, 1, false); }));
     std::optional<Holder<gd::cTextureTable::Mutex>> holder;   // it comes in the middle of the upload: the lock is let go for that

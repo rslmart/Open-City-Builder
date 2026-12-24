@@ -5,8 +5,9 @@
 // Moves, the left button's press and release, the mouse that leaves the view (Exit), calls for the city that a window or a sound makes
 // without a turn (Call: the speed, a pause), the view's commands that change the tool stack (its id: the tool is made where the command is
 // carried out), and the keys, while all tools hear them so (ToolState::keys): all in the same order. A change of the stack in a turn hands
-// on first what waits here. A dialog that a tool opens (Ask) is the main thread's, in a turn; its answer comes back through this queue,
-// before the events behind it. A key that ends at a shortcut or the windows goes on to the main thread (AwaitMain), before those behind it.
+// on first what waits here. A dialog that a tool opens (Ask) is the main thread's, with the city taken for it (app/ToolDialog.h); its answer comes
+// back through this queue, before the events behind it. A key that ends at a shortcut or the windows goes on to the main thread (AwaitMain), before
+// those behind it.
 // All input is one line (port): the window system's events wait in app/NativeInput.h's HeldInput, and the oldest is taken when the one before
 // it is finished (Unfinished), wherever that one went: this queue, its later step on the main thread, a window. So who hears an event is
 // decided with all before it done. app/NativeWinMgr.h's InputMayGo is the one gate. Which keys and buttons were down goes with each (InputKeys.h).
@@ -130,11 +131,11 @@ public:
             if (view == drops_) handled_ += event.Weight();   // else the city view went with it, and Drop counts none
         }
     }
-    // A dialog. The simulation thread asks; the main thread makes `show` in its next turn, all of it: the windows, the loop, what they say. What
-    // `show` returns is called by the next Drain, ahead of the events. The simulation stands from the question to the answer. Both have the keys of
-    // the event that asked.
+    // A dialog. The simulation thread asks and goes on to the end of what it does; the main thread looks at Asks() in every frame and makes
+    // `show` there (app/ToolDialog.h), all of it: the windows, the loop, what they say. What `show` returns is called by the next Drain, ahead of
+    // the events. The simulation stands from the question to the answer, outside of any call and without the city. Both have the keys of the
+    // event that asked, which is finished with the answer.
     using Answer = std::function<void()>;
-    void (*hold)(const std::function<void()>&) = nullptr;   // makes a call in the main thread's next turn (app/InTurn.h)
     void Ask(std::function<Answer()> show) {
         {
             const std::lock_guard lock(mutex_);
@@ -145,9 +146,10 @@ public:
             });
         }
         CityLockData().asking = true;
-        hold([this] { ShowAsked(); });
     }
-    void ShowAsked() {   // main thread, in a turn
+    bool quit = false;   // main thread only: the player has closed the game, and is asked nothing more
+    bool Asks() const { return CityLockData().asking && !quit; }   // the main thread: something waits to be shown
+    void ShowAsked() {   // main thread, with the city
         AssertMainSide("a tool's dialog");
         if (std::exchange(showing_, true)) return;   // a dialog's loop: the next one comes after it
         const std::uint32_t view = drops_;
@@ -210,9 +212,9 @@ public:
     std::uint32_t NextPress() { return ++press_; }   // main thread only
     std::uint32_t LastPress() const { return press_; }
     bool WaitsForTurn() const { return turn_.load(std::memory_order_relaxed); }   // the simulation thread did not take one
-    // The main thread: ... and a click waits for it, no move only; or what an event left for this thread does (Ask, AwaitMain).
+    // The main thread: ... and a click waits for it, no move only; or what an event left for this thread does (AwaitMain).
     bool HurriesTurn() {
-        if (CityLockData().asking || AwaitsMain()) return true;
+        if (AwaitsMain()) return true;
         if (!WaitsForTurn()) return false;
         const std::lock_guard lock(mutex_);
         return std::any_of(waiting_.begin(), waiting_.end(), [](const ToolEvent& e) { return e.kind != ToolEventKind::Move; });
@@ -330,9 +332,10 @@ void AskInTurn(Show show, After after) {
 }
 template <class Show>
 auto AskInTurn(Show show) {   // the simulation thread has no use for what it returns
-    decltype(show()) result{};
-    AskInTurn(std::move(show), [&result, here = !OnSimThread()](auto got) { if (here) result = got; });
-    return result;
+    using Result = decltype(show());
+    if (!OnSimThread()) return show();
+    AskInTurn(std::move(show), [](const Result&) {});
+    return Result{};
 }
 
 // What a tool on the simulation thread wants of the windows. The main thread makes these calls in its next frame, in order, without the city

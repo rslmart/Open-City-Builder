@@ -20,7 +20,6 @@
 #include "app/NativeModelMaker.h"
 #include "app/NativeMods.h"
 #include "app/NativeSceneTextures.h"
-#include "app/InTurn.h"
 #include "app/ScriptView.h"
 #include "app/NativeZoneTool.h"
 #include "app/ShownCity.h"
@@ -165,7 +164,6 @@ void StartSimThread(bool rendererIsGL, void (*cityServices)()) {
         else std::printf("simthread: off (fixed step: the simulation ticks in the frame)\n");
     }
     if (auto* server = static_cast<cGZMessageServer2*>(SL::spMS2); server && mode == platform::SimThreadMode::Normal) server->HoldForWindows(&IsMainSide, &sc4::CopyAdviceForWindows);
-    platform::ToolEventQueue().hold = &InTurn;   // a tool's dialog
     if (mode == platform::SimThreadMode::Normal) platform::ToolEventQueue().dropInput = &DropHeldInput;
     static SimThreadHooks hooks;
     hooks.cityServices = cityServices;

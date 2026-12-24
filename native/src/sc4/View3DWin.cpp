@@ -974,7 +974,7 @@ cSC4ViewInputControl* cSC4View3DWin::GetCurrentViewInputControl() {         // 0
 static void FinishToolEvents() {
     const platform::CityLockState& city = platform::CityLockData();
     if (city.mode == platform::SimThreadMode::Normal && platform::CityWorkerExists() && platform::OwnsCityLock() && !platform::ToolEventQueue().Handling()) {
-        if (city.asking) platform::ToolEventQueue().ShowAsked();   // a dialog one of them opened comes first
+        if (platform::ToolEventQueue().Asks()) platform::ToolEventQueue().ShowAsked();   // a dialog one of them opened comes first
         city.hooks->HandleToolEvents();
     }
 }

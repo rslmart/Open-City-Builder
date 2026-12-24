@@ -1,5 +1,5 @@
 // What the main thread does with the city in a frame that goes by turns and has none (built-in mod "simthread", port; platform/CityLock.h): the
-// input that no free path takes (Frame()), and the script server's tick. A script's commands reach the city and the windows, so the tick is the
+// questions the simulation thread asks (app/ToolDialog.h), the input that no free path takes (Frame()), and the script server's tick. A script's commands reach the city and the windows, so the tick is the
 // main thread's: it takes the city for the tick alone, only while a script waits to go on. In a turn, and in every other frame, the script server
 // ticks in its old place.
 #pragma once
@@ -10,16 +10,18 @@
 namespace native {
 
 // `work` with the city, taken by name and in no turn. Ahead of it, as in a turn: events (what the main thread queued for the city) and what
-// `messages` holds for a turn (the camera's moves, a tool's dialog), then what that left for the city. over: the last of it with the city; true if
-// the city's view went, and then this thread keeps the city, as after such a turn (platform::CityKeepTurn), and the answer is false.
+// `messages` holds for a turn (the camera's moves), then what that left for the city. over: the last of it with the city; true if the city's view
+// went, and then this thread keeps the city, as after such a turn (platform::CityKeepTurn), and the answer is false. Where this thread has the city
+// already it is the same work, and nothing is over.
 template <class Events, class Work, class Over>
 bool TakeCityFor(const char* name, Events&& events, cGZMessageServer2* messages, Work&& work, Over&& over) {
+    const bool had = platform::OwnsCityLock();
     platform::CityExclusive city(name);
     events();
     if (messages) messages->SendHeld();
-    events();   // a tool's dialog may have been shown just now: its answer changes the city ahead of the work
+    events();
     work();
-    if (!over()) return true;
+    if (had || !over()) return true;
     city.Keep();   // decided in here: the simulation thread does not have it in between
     return false;
 }
@@ -29,7 +31,7 @@ bool TakeCityFor(const char* name, Events&& events, cGZMessageServer2* messages,
 template <class Waits, class Events, class Tick, class Over>
 void TickScriptsWithoutTurn(bool wanted, bool held, Waits&& waits, Events&& events, cGZMessageServer2* messages, Tick&& tick, Over&& over) {
     if (!waits() || held) return;
-    const auto work = [&] { if (!platform::CityLockData().asking) tick(); };   // a tool's dialog comes first
+    const auto work = [&] { if (!platform::CityLockData().asking) tick(); };   // a question that came just now comes first: the next frame shows it
     if (TakeCityFor("script", events, messages, work, over) && wanted) platform::CityAskTurn();
 }
 
