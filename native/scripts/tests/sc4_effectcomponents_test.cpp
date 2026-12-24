@@ -152,6 +152,12 @@ int main() {
     effect->Stop(0);
     host.Run();
     CHECK(host.camera.targets == 2 && host.notifications.size() == 2);
+    effect->Start(0);
+    host.Run();
+    effect->ApplyEffect(0.1f);
+    effect->Stop(0);                               // stopped while it follows, before that turn
+    host.Run();
+    CHECK(host.camera.targets == 3 && effect->Following());
     host.later = false;
     moved->Release();
     effect->Release();
