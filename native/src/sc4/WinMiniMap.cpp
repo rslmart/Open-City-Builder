@@ -270,8 +270,6 @@ cSC4WinMiniMap::cSC4WinMiniMap(cIGZWinMgr* mgr) : cGZWin(mgr), city_(new cMiniMa
 }
 
 cSC4WinMiniMap::~cSC4WinMiniMap() {   // 0x1005c474c
-    platform::RemoveCityStepWork(&*city_);
-    city_->window = nullptr;
     if (overlayBuffer_) {
         overlayBuffer_->Release();
         overlayBuffer_ = nullptr;
@@ -355,9 +353,10 @@ bool cSC4WinMiniMap::Init() {   // 0x1005c4946
 
 bool cSC4WinMiniMap::Shutdown() {   // 0x1005c4e66
     if (get_init_flag()) {
-        platform::RemoveCityStepWork(&*city_);
+        if (wanted_ != 0) Want(0);
         city_->UnhookOccupantMessages();
         if (IMiniMapHost* host = MiniMapHost()) {
+            host->SetStepTick(&*city_, false);
             if (cIGZMessageServer2* server = host->MessageServer()) {
                 cIGZMessageTarget2* target = static_cast<cIGZMessageTarget2*>(this);
                 server->RemoveNotification(target, kMiniMapMsgReloadTunables);
@@ -408,15 +407,17 @@ void cSC4WinMiniMap::OnCityInit() {   // 0x1005c4dbc
     city_->cellFlags.resize(static_cast<std::size_t>((bits + 0x1f) >> 5));
     host->AddTickNotification(static_cast<cIGZMessageTarget2*>(this));
     city_->HookOccupantMessages();
-    platform::AddCityStepWork(&*city_);
+    if (platform::CityHasSteps()) host->SetStepTick(&*city_, true);
 }
 
 void cSC4WinMiniMap::OnCityShutdown() {   // 0x1005c568a
     if (!cityInitialised_) return;
-    platform::RemoveCityStepWork(&*city_);
+    if (wanted_ != 0) Want(0);
     city_->UnhookOccupantMessages();
-    if (IMiniMapHost* host = MiniMapHost()) host->RemoveTickNotification(static_cast<cIGZMessageTarget2*>(this));
-    city_->wanted = 0;
+    if (IMiniMapHost* host = MiniMapHost()) {
+        host->RemoveTickNotification(static_cast<cIGZMessageTarget2*>(this));
+        host->SetStepTick(&*city_, false);
+    }
     shown_.reset();
     city_->DropPicture();
     city_->started = cityInitialised_ = false;
@@ -582,7 +583,7 @@ void cMiniMapCity::InitTZMap(int mapSize) {   // 0x1005c5a08
         zoomShift = shift;
     }
     InvalidateTZMap();
-    builtMs_ = 0;
+    sinceMs_ = kMiniMapTickPeriodMs;   // the next step makes the picture
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -613,15 +614,37 @@ void cSC4WinMiniMap::SetZoneColor(std::uint32_t index, std::uint32_t color) {   
 std::uint32_t cSC4WinMiniMap::SetFlags(std::uint32_t mask, std::uint32_t value) {   // 0x1005c599a
     flags_ = (~mask & flags_) ^ value;
     WithCity([mask, value](cMiniMapCity& city) { city.SetFlags(mask, value); });
+    if (wanted_ != 0) Want(wanted_);   // a picture on its way has the zones of before
     composes_ = true;
     return flags_;
 }
 
 void cMiniMapCity::SetFlags(std::uint32_t mask, std::uint32_t value) {
-    UnhookOccupantMessages();
-    flags = (~mask & flags) ^ value;
+    const std::uint32_t next = (~mask & flags) ^ value;
+    // The original stops the network messages here until its next picture, and misses a road of that time (Windows 0x007a7770, 0x007a8640).
+    // Port: with the steps they stop only while no network is drawn, and what is known of the cells is then read anew.
+    const bool steps = platform::CityHasSteps();
+    if (!steps || ((flags ^ next) & 2) != 0) UnhookOccupantMessages();
+    flags = next;
+    if (steps && !occupantMessagesHooked) {
+        std::fill(cellFlags.begin(), cellFlags.end(), 0u);
+        HookOccupantMessages();
+    }
     InvalidateTZMap();
-    builtMs_ = 0;
+}
+
+void cSC4WinMiniMap::Want(int mapSize, bool paint) {
+    pictures_.Cancel();
+    wanted_ = mapSize;
+    platform::CityCall([city = city_, mapSize, ask = pictures_.Now()] { city->Want(mapSize, ask); }, paint);
+}
+
+void cMiniMapCity::Want(int mapSize, const platform::CityToken::Ask& ask) {
+    platform::AssertCityOwner("the mini map's picture");
+    wanted = mapSize;
+    ask_ = ask;
+    needsUpdate = true;
+    sinceMs_ = kMiniMapTickPeriodMs;
 }
 
 void cSC4WinMiniMap::SetOverlay(cIGZBuffer* overlay) {   // 0x1005c57a6
@@ -716,6 +739,9 @@ bool cMiniMapCity::DoMessage(cIGZMessage2* message) {
     cIGZMessage2Standard* standard = static_cast<cIGZMessage2Standard*>(message);
     platform::AssertCityOwner("the mini map's picture");
     switch (type) {
+        case kMiniMapMsgTick:   // port: SetStepTick's
+            if (platform::CityLockData().stepsHere) Step(std::bit_cast<float>(static_cast<std::uint32_t>(standard->GetData3())));
+            return true;
         case kMiniMapMsgTerrainChanged1:
         case kMiniMapMsgTerrainChanged2:
         case kMiniMapMsgTerrainChanged3: {
@@ -777,17 +803,18 @@ std::shared_ptr<const cMiniMapCity::Picture> cMiniMapCity::Copy() const {
     return std::make_shared<const Picture>(Picture{{map.pixels, map.pixels + std::size_t(map.width) * std::size_t(map.height)}, map.width, rotation_});
 }
 
-void cMiniMapCity::StepWithCity(double nowMs) {
-    const int size = wanted;
-    if (size == 0) return DropPicture();
-    if (!map.pixels || map.width != size) InitTZMap(size);   // the first one comes at once
+void cMiniMapCity::Step(float elapsedMs) {
+    if (wanted == 0) return DropPicture();
+    if (!map.pixels || map.width != wanted) InitTZMap(wanted);   // the first one comes at once
     if (!map.pixels) return;
-    if (Rotation(MiniMapHost()) != rotation_) InvalidateTZMap();
-    if (!needsUpdate || (builtMs_ != 0 && nowMs - builtMs_ < kMiniMapTickPeriodMs)) return;
-    Build(size);
-    builtMs_ = nowMs;
-    platform::ToolReplyQueue().Make([city = cRZAutoRefCount<cMiniMapCity>(this), picture = Copy()] {
-        if (city->window) city->window->Show(picture);
+    const int rotation = Rotation(MiniMapHost());
+    if (rotation != rotation_) InvalidateTZMap();
+    sinceMs_ += elapsedMs;
+    if (!needsUpdate || sinceMs_ < kMiniMapTickPeriodMs) return;
+    Build(wanted, rotation);
+    sinceMs_ = 0;
+    platform::ToolReplyQueue().Make([ask = ask_, window = window, picture = Copy()] {
+        if (ask.Lives()) window->Show(picture);
     });
 }
 
@@ -797,7 +824,7 @@ void cMiniMapCity::StepWithCity(double nowMs) {
 bool cSC4WinMiniMap::DropHidden() {
     for (cIGZWin* window = this; window != nullptr; window = window->GetParentWin()) {
         if (window->IsVisible()) continue;   // the minimap is hidden: drop the picture until it returns
-        city_->wanted = 0;
+        if (wanted_ != 0) Want(0);
         shown_.reset();
         if (platform::TickHasCity()) city_->DropPicture();   // port: else the step does
         return true;
@@ -813,14 +840,15 @@ void cSC4WinMiniMap::Update() {   // 0x1005c5ba4
         if (composes_ && shown_) Show(shown_);
         return;
     }
-    if (!city_->map.pixels && city_->wanted != 0) city_->InitTZMap(mapSize_);   // port: a dialog's frames, where no step comes
+    if (!city_->map.pixels && wanted_ != 0) city_->InitTZMap(mapSize_);   // port: a dialog's frames, where no step comes
     if (!city_->map.pixels) return;
     if (!city_->needsUpdate && !composes_) return;
     IMiniMapHost* host = MiniMapHost();
     if (!host) return;
-    if (overlayBuffer_ == nullptr || (flags_ & 8) == 0) city_->Build(mapSize_);
-    if (city_->wanted != 0) shown_ = city_->Copy();
-    Compose(city_->map.pixels, city_->map.width, Rotation(host));
+    const int rotation = Rotation(host);
+    if (overlayBuffer_ == nullptr || (flags_ & 8) == 0) city_->Build(mapSize_, rotation);
+    if (wanted_ != 0) shown_ = city_->Copy();
+    Compose(city_->map.pixels, city_->map.width, rotation);
     city_->needsUpdate = false;
     InvalidateSelfAndParents();
     repaintRequested_ = false;
@@ -828,19 +856,18 @@ void cSC4WinMiniMap::Update() {   // 0x1005c5ba4
 }
 
 void cSC4WinMiniMap::Show(std::shared_ptr<const cMiniMapCity::Picture> picture) {
-    if (city_->wanted == 0) return;   // hidden since
     shown_ = std::move(picture);
-    if (shown_->size < mapSize_) return;   // the window has grown: the next one fits
+    if (shown_->size < mapSize_) return;   // no window of a map is known to change its size while it is open
     Compose(shown_->pixels.data(), shown_->size, shown_->rotation);
     InvalidateSelfAndParents();
     repaintRequested_ = false;
 }
 
-void cMiniMapCity::Build(int mapSize) {
+void cMiniMapCity::Build(int mapSize, int rotation) {
     IMiniMapHost* host = MiniMapHost();
     const int cellsX = host->CityCellCountX();
     const int cellsZ = host->CityCellCountZ();
-    rotation_ = Rotation(host);
+    rotation_ = rotation;
     if (terrainDirty) UpdateTerrainAndZoneMap(mapSize);
     if ((flags & 2) != 0) {
         // Occupant pass: paint a network colour on every cell that holds a surface-network occupant and
@@ -877,7 +904,6 @@ void cMiniMapCity::Build(int mapSize) {
         if (query) query->Release();
     }
     needsUpdate = false;
-    HookOccupantMessages();
 }
 
 void cSC4WinMiniMap::Compose(const std::uint32_t* pixels, int width, int rotation) {
@@ -1035,7 +1061,7 @@ void cMiniMapCity::UpdateTerrainAndZoneMap(int mapSize) {   // 0x1005c637a
 
 bool cSC4WinMiniMap::GZPaint() {   // 0x1005c6a38
     if (cityInitialised_ && platform::CityHasSteps()) {
-        city_->wanted = mapSize_;   // port: the next step's
+        if (wanted_ != mapSize_) Want(mapSize_, true);   // port: the next step's
     } else if (cityInitialised_ && city_->map.pixels == nullptr) {
         const platform::PaintScope city(false);
         city_->InitTZMap(mapSize_);

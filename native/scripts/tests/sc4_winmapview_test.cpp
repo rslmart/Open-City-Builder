@@ -17,6 +17,7 @@
 #include "platform/ToolEvents.h"
 #include "app/NativeAnimationTicks.h"
 #include "app/NativeBoot.h"
+#include "app/NativeZoneTool.h"
 #include "fake_winmgr.h"
 #include "sc4/AnimationTickManager.h"
 #include "gz/Font.h"
@@ -258,6 +259,12 @@ struct FakeHost final : IWinMapViewHost {
     }
     bool TrafficRoadDamaged(int x, int z) override { return damaged == std::make_pair(x, z); }
     cIGZBuffer* CreatePotholeDecal() override { return decal; }
+    int stepTicks = 0;
+    void SetStepTick(cIGZMessageTarget2* target, bool on) override {
+        native::StopStepTick(target);
+        if (on) native::StartStepTick(target, 0);
+        stepTicks = on;
+    }
     int MapRotation() override { return rotation; }
     void SendCommand(std::uint32_t command, std::uint32_t a, std::uint32_t b) override {
         commands.emplace_back(command, a | b);
@@ -768,11 +775,12 @@ struct SimThread final : platform::CityWorkerHooks {
     }
     void Step() override {
         *now += 500;
+        native::PumpStepTicks(500);
         native::TickAnimation(&IsWindow);
         ++steps;
     }
     // The main thread's frames beside so many steps. It never has the city; returned: how many of the frames wait for a turn.
-    int Frames(int count) {
+    int Frames(int count, bool replies = true) {
         auto& city = platform::CityLockData();
         city.stepsHere = city.stepsAlone = true;
         int waits = 0;
@@ -782,12 +790,12 @@ struct SimThread final : platform::CityWorkerHooks {
             for (const int until = steps + count; steps < until && platform::PerfNowMs() < limit;) {
                 native::TickWindows(false);
                 waits += native::WindowTickWaits();
-                platform::ToolReplyQueue().Run();
+                if (replies) platform::ToolReplyQueue().Run();
                 std::this_thread::yield();
             }
         }
         city.stepsHere = city.stepsAlone = false;
-        platform::ToolReplyQueue().Run();
+        if (replies) platform::ToolReplyQueue().Run();
         return waits;
     }
 };
@@ -806,9 +814,9 @@ void TestViewSwitchOnSimThread() {
     f.host.exemplar.dataView = 1;   // one that draws an overlay
     f.host.legend = true;
     f.child(kWinMapIdLegendPanel)->SetFlag(kWinVisible, true);
-    f.view->SetBaseView(0x18);   // on the main thread: the mini map says its size
     SimThread hooks;
     platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
+    f.view->SetBaseView(0x18);   // on the main thread: the mini map says its size
     cRZMessage2Standard tick;
     tick.SetType(kWinMapMsgAnimationTick);
     // The calls are made on the simulation thread while the main thread, without the city, goes on with its frames' ticks.
@@ -857,7 +865,6 @@ void TestViewInStep() {
         int before[4] = {0, 7, 10, 10}, after[4] = {0, 8, 10, 10};
         moved.SetVoid1(before);
         moved.SetVoid2(after);
-        f.view->DoMessage(static_cast<cIGZMessage2*>(&activate));
         f.host.cityX = f.host.cityZ = 4;
         f.host.hasExemplar = true;
         f.host.exemplar.hasDataView = true;
@@ -877,6 +884,7 @@ void TestViewInStep() {
         platform::CityLockData().parkDepth = 0;
         platform::CityLockData().nest = 0;
         platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
+        f.view->DoMessage(static_cast<cIGZMessage2*>(&activate));
         const auto call = [](std::function<void()> work) { platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = std::move(work)}); };
 
         // A tool opens the view before the mini map has said its size: the window's tick asks, and a step draws the overlay.
@@ -912,12 +920,68 @@ void TestViewInStep() {
         f.host.highlights = {WinMapHighlight{&first, 10.0f}};
         CHECK(f.view->SetDataView(7) && first.refs == 2);
         f.view->Shutdown();
-        CHECK(first.highlight == 0 && first.refs == 1 && FakeEffect::alive == effects && platform::CityStepList().empty());
+        CHECK(first.highlight == 0 && first.refs == 1 && FakeEffect::alive == effects && f.host.stepTicks == 0);
         drawn = f.host.mapBuffers;
         CHECK(hooks.Frames(3) == 0 && f.host.mapBuffers == drawn);
         native::StopAnimationTicks();
         platform::CityShutdownRelease();
     }
+}
+
+// An overlay that is on its way is not shown after a view change, a hide, a show, the view's end or a new start, also when it is among the
+// replies that are being made; the one of the view that is open then comes.
+void TestLateOverlay() {
+    std::array<FakeOccupant, 8> plants;
+    for (int i = 0; i < 8; ++i) plants[i].cells = SC4CellRect{i % 4, i / 4, i % 4, i / 4};
+    Fixture f;
+    f.host.cityX = f.host.cityZ = 4;
+    f.host.sink.width = f.host.sink.height = 16;
+    f.host.hasExemplar = f.host.exemplar.hasDataView = f.host.exemplar.hasHighlightView = f.host.exemplar.hasLotShadeColor = true;
+    f.host.exemplar.dataView = f.host.exemplar.highlightView = 7;
+    f.host.exemplar.lotShadeColor = 0xff0000ffu;
+    f.host.grid8.assign(4, std::vector<std::uint8_t>(4, 0));
+    f.host.highlights = {WinMapHighlight{&plants[0], 0.0f}};
+    f.view->Init();
+    SimThread hooks;
+    hooks.now = &f.host.now;
+    platform::CityLockData().quit = false;   // the thread's end of before
+    platform::CityLockData().parkDepth = 0;
+    platform::CityLockData().nest = 0;
+    platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
+    const auto send = [&](std::uint32_t type) {
+        cRZMessage2Standard message;
+        message.SetType(type);
+        f.view->DoMessage(static_cast<cIGZMessage2*>(&message));
+    };
+    send(kWinMapMsgViewActivate);
+    CHECK(f.host.stepTicks == 1);
+    f.view->PushView(7);
+    int plant = 0;
+    const auto late = [&](const std::function<void()>& change, const std::function<void()>& reply = nullptr) {
+        hooks.Frames(5);
+        const int before = f.host.sink.overlays, drawn = f.host.mapBuffers;
+        f.host.highlights = {WinMapHighlight{&plants[++plant], 0.0f}};   // another plant: another overlay
+        if (reply) platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [&] { platform::ToolReplyQueue().Make(reply); }});
+        hooks.Frames(5, false);
+        CHECK(f.host.mapBuffers > drawn && f.host.sink.overlays == before);
+        if (change) change();
+        const int shown = f.host.sink.overlays;
+        platform::ToolReplyQueue().Run();
+        CHECK(f.host.sink.overlays == shown + (reply ? 1 : 0));   // the reply's own drawing
+        const bool open = f.host.stepTicks != 0;
+        hooks.Frames(5);
+        const auto drawnAt = [&](int i) { return f.host.sink.overlay && f.host.sink.overlay->GetPixel(i % 4 * 4 + 1, i / 4 * 4 + 1) != 0; };
+        const bool marked = !f.view->activeHighlights().empty();   // a view's end takes the marks away
+        CHECK(!open || (f.host.sink.overlay && drawnAt(plant) == marked && !drawnAt(plant - 1)));
+    };
+    late([&] { f.view->PushView(5); });
+    late([&] { f.view->HideWindow(); });
+    late([&] { f.view->ShowWindow(); });
+    late(nullptr, [&] { f.view->PushView(6); });
+    late([&] { send(kWinMapMsgViewDeactivate); send(kWinMapMsgViewActivate); });
+    f.view->PushView(4);
+    late([&] { f.view->Shutdown(); });
+    platform::CityShutdownRelease();
 }
 
 void TestCommandRouting() {
@@ -1415,6 +1479,7 @@ int main() {
     TestViewStack();
     TestViewSwitchOnSimThread();
     TestViewInStep();
+    TestLateOverlay();
     TestCommandRouting();
     TestHighlights();
     TestOccupancyMap();

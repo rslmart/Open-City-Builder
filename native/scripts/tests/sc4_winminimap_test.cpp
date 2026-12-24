@@ -20,6 +20,8 @@
 #include <thread>
 #include <vector>
 
+#include "app/NativeZoneTool.h"
+#include "gz/cGZMessageServer2.h"
 #include "fake_drawcontext.h"
 #include "fake_winmgr.h"
 #include "platform/ToolEvents.h"
@@ -93,9 +95,10 @@ struct FakeSituation final : IMiniMapSituation {
 
 struct FakeCameraControl final : IMiniMapCameraControl {
     int rotation = 0;
+    mutable int asks = 0;
     int sets = 0;
     cS3DVector3 target;
-    int Rotation() const override { return rotation; }
+    int Rotation() const override { ++asks; return rotation; }
     bool SetViewTargetPosition(const cS3DVector3& position) override {
         ++sets;
         target = position;
@@ -228,7 +231,16 @@ struct FakeHost final : IMiniMapHost {
         query.host = this;
     }
 
-    cIGZMessageServer2* MessageServer() override { return &server; }
+    cIGZMessageServer2* real = nullptr;   // one that delivers
+    cIGZMessageServer2* MessageServer() override { return real ? real : &server; }
+    std::vector<cIGZMessageTarget2*> stepTicks;
+    void SetStepTick(cIGZMessageTarget2* target, bool on) override {
+        std::erase(stepTicks, target);
+        native::StopStepTick(target);
+        if (!on) return;
+        stepTicks.push_back(target);
+        native::StartStepTick(target, 0);
+    }
     cIGZBuffer* CreateBuffer() override {
         if (bufferCreateFails) return nullptr;
         auto* buffer = new cGZBuffer();
@@ -377,9 +389,9 @@ cGZBuffer* NewOverlay(int size) {   // each pixel another, half of them see-thro
     return overlay;
 }
 
-// The simulation thread: a step makes the picture (platform/CityStep.h), and the main thread's ticks never have the city.
+// The simulation thread: a step makes the picture (app/ToolTicks.cpp), and the main thread's ticks never have the city.
 struct SimThread final : platform::CityWorkerHooks {
-    double now = 1, every = 600;   // the steps' clock, ms
+    int every = 600;   // from a step to the next, ms
     std::atomic<int> steps{0};
     bool CanTick() override { return false; }
     double MsUntilTick() override { return 0; }
@@ -388,7 +400,7 @@ struct SimThread final : platform::CityWorkerHooks {
         platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
     }
     void Step() override {
-        platform::DoCityStepWork(now += every);
+        native::PumpStepTicks(every);
         ++steps;
     }
     void Frames(cSC4WinMiniMap* window, int count, bool replies = true) {
@@ -451,7 +463,7 @@ void TestPictureInStep() {
     city(f);
     SimThread hooks;
     platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
-    CHECK(f.Init() && platform::CityStepList().size() == 1);
+    CHECK(f.Init() && f.host.stepTicks.size() == 1);
     hooks.Frames(f.window, 2);
     CHECK(Pixels(f.window->MapBuffer()) == first);
     // Nothing changed: no picture is made. The choices of a data view, made without the city: the next step's.
@@ -511,6 +523,8 @@ void TestPictureInStep() {
     // Lockstep and a dialog's frames, where no step comes: the window's tick makes it, as without the thread.
     platform::CityLockData().stepsHere = false;
     f.window->City().InvalidateTZMap();
+    native::PumpStepTicks(2000);   // the frame's own: the tools', not the mini map's
+    CHECK(f.host.terrain.altitudeCalls == made + 2);
     f.Build();
     CHECK(f.host.terrain.altitudeCalls == made + 3 && !f.window->NeedsUpdate());
     platform::CityLockData().stepsHere = true;
@@ -521,11 +535,112 @@ void TestPictureInStep() {
     f.window->Shutdown();
     delete f.window;
     f.window = nullptr;
-    CHECK(platform::CityStepList().empty());
+    CHECK(f.host.stepTicks.empty());
     platform::ToolReplyQueue().Run();
     platform::CityLockData().stepsHere = false;
     platform::CityShutdownRelease();
     overlay->Release();
+}
+
+// A road that comes or goes between a view change and the next picture, or while the map is hidden, is on the next picture; and no picture on
+// its way is shown after a view change, a hide, a show or the end, also one of the replies that are being made.
+void TestViewChangeInStep() {
+    cGZMessageServer2 server;
+    server.AddRef();
+    CHECK(server.Init());
+    {
+        Fixture f(16, 16, 16);
+        f.host.real = &server;
+        f.window->AddRef();   // the server counts its listeners
+        f.host.networkCellX = f.host.occupantX = 5;
+        f.host.networkCellZ = f.host.occupantZ = 3;
+        SimThread hooks;
+        platform::CityLockData().quit = false;   // the first thread's end
+        platform::CityLockData().parkDepth = 0;
+        platform::CityLockData().nest = 0;
+        platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
+        const auto road = [&](bool there) {
+            f.host.occupantX = there ? 5 : -1;
+            cRZMessage2Standard message;
+            message.SetType(there ? kMiniMapMsgOccupantInserted : kMiniMapMsgOccupantRemoved);
+            message.SetVoid1(&f.host.occupant);
+            message.SetData3(kMiniMapNetworkOccupantType);
+            server.MessageSend(&message);
+        };
+        const auto shown = [&] { return BufferPixel(f.window->MapBuffer(), 5, 3) == kMiniMapNetworkCellColor; };
+        cRZMessage2Standard tick;
+        tick.SetType(kMiniMapMsgTick);
+        CHECK(f.Init());
+        hooks.Frames(f.window, 4);
+        CHECK(shown());
+        f.window->SetFlags(1, 1);   // a data view
+        road(false);
+        hooks.Frames(f.window, 4);
+        CHECK(!shown());
+        f.window->HideWindow();
+        CHECK(f.window->DoMessage(&tick));
+        f.window->SetFlags(1, 0);
+        road(true);
+        hooks.Frames(nullptr, 2);
+        f.window->ShowWindow();
+        hooks.Frames(f.window, 4);
+        CHECK(shown());
+        f.window->SetFlags(2, 0);   // no networks, and no word of them
+        road(false);
+        hooks.Frames(f.window, 4);
+        f.window->SetFlags(2, 2);
+        hooks.Frames(f.window, 4);
+        CHECK(!shown());
+
+        // A picture with the road is on its way. What comes before it is shown makes it one of before.
+        const auto old = [&](const std::function<void()>& change) {
+            road(true);
+            hooks.Frames(nullptr, 4, false);
+            change();
+            platform::ToolReplyQueue().Run();
+            CHECK(!shown());
+            road(false);
+            hooks.Frames(f.window, 4);
+            CHECK(!shown());
+        };
+        old([&] { f.window->SetFlags(1, 1); });
+        old([&] { f.window->HideWindow(); CHECK(f.window->DoMessage(&tick)); f.window->ShowWindow(); });
+        platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [&] {   // a reply made before it, in the same run
+            platform::ToolReplyQueue().Make([&] { f.window->SetFlags(1, 0); });
+        }});
+        old([] {});
+        old([&] {   // another city in the same window
+            cRZMessage2Standard city;
+            city.SetType(kMiniMapMsgCityShutdown);
+            CHECK(f.window->DoMessage(&city) && f.host.stepTicks.empty());
+            city.SetType(kMiniMapMsgCityInit);
+            CHECK(f.window->DoMessage(&city) && f.host.stepTicks.size() == 1);
+        });
+        road(true);
+        hooks.Frames(f.window, 4);
+        CHECK(shown());
+        f.window->Shutdown();
+        platform::CityLockData().stepsHere = false;
+        platform::CityShutdownRelease();
+    }
+    server.Shutdown();
+}
+
+// Without the simulation thread a refresh asks for the rotation as often as it did (once, and once for the light), a view change takes the
+// network's messages away until it, and nothing is asked of the steps.
+void TestWithoutTheThread() {
+    Fixture f(16, 16, 16);
+    CHECK(f.Init());
+    f.Build();
+    const auto hooks = [&] { return std::count_if(f.host.server.added.begin(), f.host.server.added.end(), [](const auto& a) { return a.second == kMiniMapMsgOccupantInserted; }); };
+    const auto before = hooks();
+    const std::size_t gone = f.host.server.removed.size();
+    f.window->SetFlags(1, 1);
+    CHECK(hooks() == before && f.host.server.removed.size() == gone + 2 && !f.window->OccupantMessagesHooked());
+    f.host.cameraControl.asks = 0;
+    f.Build();
+    CHECK(f.host.cameraControl.asks == 2 && hooks() == before + 1 && f.window->OccupantMessagesHooked());
+    CHECK(f.host.stepTicks.empty());
 }
 
 }  // namespace
@@ -1275,6 +1390,8 @@ int main() {
     }
 
     TestPictureInStep();
+    TestViewChangeInStep();
+    TestWithoutTheThread();
 
     if (failures == 0) std::printf("all cSC4WinMiniMap checks passed\n");
     else std::printf("%d cSC4WinMiniMap checks failed\n", failures);

@@ -93,7 +93,9 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         const double start = platform::PerfNowMs();
         TakeCameraMail();
         if (sc4::cSC43DRender* render = CityRenderer()) render->TakeViewMail();
+        const double mailed = platform::PerfNowMs();
         PumpStepTicks(static_cast<int>(std::clamp(start - std::exchange(lastStep, start), 1.0, platform::kStepMaxMs)));
+        if (const double ms = platform::PerfNowMs() - mailed; ms > 0.05 && platform::PerfLogOn()) platform::PerfNote("stepwork ms=%.2f", ms);
         TickLighting();
         const double lit = platform::PerfNowMs();
         TickAnimation(&TicksOnMain);

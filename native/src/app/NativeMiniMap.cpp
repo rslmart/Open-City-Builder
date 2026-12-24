@@ -13,6 +13,7 @@
 #include "app/NativeCity.h"
 #include "app/NativeCityView.h"
 #include "app/NativeMiniMap.h"
+#include "app/NativeZoneTool.h"
 #include "gz/DrawContext.h"
 #include "gz/Win.h"
 #include "gz/WinInterfaces.h"
@@ -317,6 +318,7 @@ public:
     IMiniMapView3D* View3DWindow() override { return SL::spView3DWin ? &g_view : nullptr; }
     void AddTickNotification(cIGZMessageTarget2* target) override { AnimationTickServerView()->AddNotification(target, 0); }
     void RemoveTickNotification(cIGZMessageTarget2* target) override { AnimationTickServerView()->RemoveNotification(target, 0); }
+    void SetStepTick(cIGZMessageTarget2* target, bool on) override { on ? StartStepTick(target, 0) : StopStepTick(target); }
     IMiniMapRamp* FindRamp(std::uint32_t propertyId) override {
         Ramp& ramp = propertyId == kMiniMapWaterRampProperty ? water_ : terrain_;
         ramp.stops.clear();

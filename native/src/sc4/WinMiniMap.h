@@ -66,7 +66,6 @@
 // (0x100390498). The message server (cIGZMessageServer2) and the buffers (cIGZBuffer) are recovered classes.
 #pragma once
 #include <cstdint>
-#include <atomic>
 #include <memory>
 #include <vector>
 
@@ -74,8 +73,8 @@
 #include "gz/StreamOps.h"
 #include "gz/cIGZMessage2.h"
 #include "gz/Win.h"
-#include "platform/CityStep.h"
 #include "platform/MainSide.h"
+#include "platform/ToolEvents.h"
 #include "rz/cRZAutoRefCount.h"
 #include "rz/cRZPoint.h"
 
@@ -210,6 +209,7 @@ public:
     virtual IMiniMapView3D* View3DWindow() = 0;                   // SL::spView3DWin, may be null
     virtual void AddTickNotification(cIGZMessageTarget2* target) = 0;      // SL::ATM() 0x28(target, 0)
     virtual void RemoveTickNotification(cIGZMessageTarget2* target) = 0;   // SL::ATM() 0x30(target, 0)
+    virtual void SetStepTick(cIGZMessageTarget2* target, bool on) { (void)target; (void)on; }   // port: the tick message in the city's steps
     // SL::spRM 0x18({0x6534284a, 0x690f693f, 0x8a356f2c}, 0xa52160f5) -> exemplar 0x30 (holder) ->
     // 0x28 (property) -> 0x30 (variant) -> 0x358 RefUint32 / 0x20 GetCount. Null when the exemplar or the
     // property is missing.
@@ -241,11 +241,11 @@ public:
 
 // ---------------------------------------------------------------------------------------------------------------
 // Port: the picture of the city (the ground, its zones and networks) that the window shows, apart from the window. All of it is the city's
-// owner's but `wanted` and `window`. It hears what changes in the city inside the send. With the simulation thread on the step makes the
+// owner's but `window`. It hears what changes in the city inside the send. With the simulation thread on the step makes the
 // picture and sends the window a copy; elsewhere the window's tick makes it, as the original's does.
 // ---------------------------------------------------------------------------------------------------------------
 class cSC4WinMiniMap;
-class cMiniMapCity final : public cIGZMessageTarget2, public platform::CityStepWork {
+class cMiniMapCity final : public cIGZMessageTarget2 {
 public:
     struct Picture {   // a copy
         std::vector<std::uint32_t> pixels;
@@ -263,7 +263,8 @@ public:
     std::uint32_t AddRef() override { return ++refs_; }
     std::uint32_t Release() override;
     bool DoMessage(cIGZMessage2* message) override;              // the terrain, zone and occupant messages of 0x1005c5260
-    void StepWithCity(double nowMs) override;
+    void Step(float elapsedMs);
+    void Want(int mapSize, const platform::CityToken::Ask& ask);
 
     void SetFlags(std::uint32_t mask, std::uint32_t value);
     void HookOccupantMessages();                                 // 0x1005c5acc
@@ -272,12 +273,12 @@ public:
     void InvalidateTZMapRect(const cRZRect& rect);               // 0x1005c56ea
     void InitTZMap(int mapSize);                                 // 0x1005c5a08
     void UpdateTerrainAndZoneMap(int mapSize);                   // 0x1005c637a
-    void Build(int mapSize);                                     // the city's part of Update
+    void Build(int mapSize, int rotation);                       // the city's part of Update
     void DropPicture();
     std::shared_ptr<const Picture> Copy() const;
 
-    std::atomic<int> wanted{0};                // the map size that the window shows, 0: it is hidden
-    cSC4WinMiniMap* window = nullptr;          // the main thread's
+    int wanted = 0;                            // the map size that the window shows, 0: it is hidden
+    cSC4WinMiniMap* window = nullptr;          // the main thread's, while ask_ lives
 
     std::uint32_t flags = 7;                   // the window's, for the city's part
     bool started = false;                      // the window's cityInitialised_
@@ -298,7 +299,8 @@ private:
     ~cMiniMapCity() { delete[] map.pixels; }
     std::atomic<std::uint32_t> refs_{0};
     int rotation_ = 0;                         // of the picture
-    double builtMs_ = 0;                       // the step's; 0: the next one makes the picture
+    float sinceMs_ = 0;                        // the steps' time since the last picture
+    platform::CityToken::Ask ask_;             // what the window's request came with: a picture for another one is not shown
 };
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -377,11 +379,14 @@ public:
 
 private:
     template <class Call> void WithCity(Call call);              // port: a change of the picture's city part: at once, else in order after the turn's
+    void Want(int mapSize, bool paint = false);                  // port: asks the steps for the picture (0: none); those on their way are not shown
     bool DropHidden();                                           // port: the window or one above it is hidden: no picture is kept
     void Compose(const std::uint32_t* pixels, int width, int rotation);   // port: the window's part of Update
 
     const cRZAutoRefCount<cMiniMapCity> city_;                   // port: with the offsets that are missing here
     std::shared_ptr<const cMiniMapCity::Picture> shown_;         // port: the last step's
+    platform::CityToken pictures_;                               // port
+    int wanted_ = 0;                                             // port: what Want last asked for
     std::uint32_t flags_ = 7;                  // +0x160
     int mapSize_ = 0;                          // +0x164
     float citySizeX_ = 0, citySizeZ_ = 0;      // port: kept for the paint

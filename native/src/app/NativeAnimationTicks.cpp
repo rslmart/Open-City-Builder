@@ -13,7 +13,6 @@
 #include "app/NativeBoot.h"
 #include "gz/GZCOM.h"
 #include "gz/GZFramework.h"
-#include "platform/CityStep.h"
 #include "platform/PerfLog.h"
 #include "sc4/AnimationTickManager.h"
 
@@ -63,7 +62,6 @@ bool WindowTickWaits() { return g_windowWaits; }
 std::uint32_t TickAnimation(bool (*skip)(cIGZMessageTarget2*)) {
     if (!g_atm) return 0;
     const std::uint32_t result = g_atm->TickExcept(skip);
-    if (skip && !g_atm->IsAnimationSystemPaused()) platform::DoCityStepWork(platform::PerfNowMs());   // a step's: what the skipped windows would do with the city
     static const bool trace = std::getenv("SC4_SIMDEBUG") != nullptr;
     if (trace) {   // the tick pace, once per 5 s: a tick that follows the last one by less than the manager's 2 ms floor is handed 2 ms
         static std::uint64_t ticks = 0, short_ = 0, presentedBefore = 0;

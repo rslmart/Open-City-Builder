@@ -65,8 +65,8 @@
 #include "gz/Win.h"
 #include "gz/WinFont.h"
 #include "gz/WinGen.h"
-#include "platform/CityStep.h"
 #include "platform/MainSide.h"
+#include "platform/ToolEvents.h"
 #include "rz/cRZString.h"
 #include "sc4/Occupant.h"
 #include "sc4/cSC4SimGrid.h"
@@ -220,6 +220,7 @@ public:
     virtual void AddAnimationTarget(cIGZMessageTarget2* target) = 0;
     virtual void RemoveAnimationTarget(cIGZMessageTarget2* target) = 0;
     virtual void SetAnimationNotifications(cIGZMessageTarget2* target, std::uint32_t flags) = 0;
+    virtual void SetStepTick(cIGZMessageTarget2* target, bool on) { (void)target; (void)on; }   // port: the tick message in the city's steps
     // UpdateHighlights' simulator switch: the occupants (and the one crime hot spot) a data view highlights. The
     // original queries spResidentialSim 0x178/0x188, spFireProtectionSim 0xb0, spPoliceSim 0xa8, spCrimeSim 0x40,
     // spPollutionSim 0x170, the zone manager's 0x42 occupant scan, spPowerSim 0xc8, spPlumbingSim 0xe0,
@@ -433,7 +434,6 @@ class cSC4WinMapView final : public gz::cGZWinGen,
                             public cIGZMessageTarget2,
                             public cISC4ViewManager,
                             public platform::TicksWithoutCity,
-                            public platform::CityStepWork,
                             public platform::TurnNeeds {
 public:
     // Port: what the view watches only marks it, by its type; a turned map is seen by the step.
@@ -450,7 +450,6 @@ public:
     bool DoMessage(cGZMessage& message) override;                  // 0x10034d7ee
     bool InputFree(const cGZMessage& message) const override { return gz::IsNoClick(message) && GenInputFree(message); }   // port
     bool DoMessage(cIGZMessage2* message) override;                // 0x100349df6
-    void StepWithCity(double nowMs) override;                      // port: the tick's work on the city, where the simulation thread makes the steps
     bool Init() override;                                          // 0x1003499a4
     bool Shutdown() override;                                      // 0x100349b3a
     bool IsVisible() const override;                               // 0x10035261c
@@ -525,6 +524,7 @@ private:
     void fillPaletteFromGridEdges();
     void DrawTrafficRoutes(cIGZBuffer* buffer);   // Update case 0x4c (i386 0x0027db2e + ..)
     void ShowOverlay(cIGZBuffer* overlay, bool refresh);   // port: to the mini map; it releases the caller's reference
+    void DropOverlays();                                   // port: no overlay of a step that is on its way is shown any more
     bool AskMapSize();                                     // port: the main thread, of the mini map
     void ShowMap(bool zones);                              // port: the mini map's side of a data view switch
 
@@ -572,6 +572,8 @@ private:
     std::atomic<int> mapWidth_{0}, mapHeight_{0};
     int stepRotation_ = 0;
     std::size_t sentOverlay_ = 0;
+    platform::CityToken overlays_;             // the main thread's; what it is for now the steps' overlays take along
+    platform::CityToken::Ask overlayAsk_ = overlays_.Now();
     std::uint32_t tickFlags_ = 0;              // port: what SetAnimationNotifications was told
     bool keepGridWhileUpdating_ = false;       // +0xaec
 };

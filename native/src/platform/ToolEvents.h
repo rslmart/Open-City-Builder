@@ -297,7 +297,7 @@ inline void FinishToolEvents() {
     city.hooks->HandleToolEvents();
 }
 
-inline bool OnSimThread() { return CityWorkerExists() && CitySimThreadMode() == SimThreadMode::Normal && !OnMainThread(); }
+inline bool OnSimThread() { return CityHasSteps() && !OnMainThread(); }
 
 // A tool's dialog: `after` gets what `show` returns. Both at once where this is neither the simulation thread nor ahead of a save. There the
 // caller returns before either, and both hold by value what they work on. The tool itself stays: a change of the tools waits for the answer, and
@@ -369,6 +369,7 @@ inline void FinishCityCalls() {
 // a save makes those that wait first (FinishCityCalls), a city that is left drops them.
 // `show` only shows, from the value and the panel: it runs only while its token lives. One token for each thing shown; Cancel() at a hide or
 // another choice; a CityRefresh made at once cancels it too, being newer than every answer under way.
+// What a window's step sends unasked (its picture) keeps an Ask of the same token, which the window handed to the city.
 // CityRefresh is "read again": one call under way for a token, and one more after it if wanted meanwhile, with the latest `work` and `show`.
 
 // A panel keeps one for each thing that it shows of the city, apart from what a call holds. All of it is the main thread's.
@@ -387,6 +388,26 @@ private:
         bool asked = false;            // a CityRefresh is under way
         std::function<void(CityToken&)> again = {};   // ... and this one was wanted since
     };
+
+public:
+    // What an answer holds of its token: the number of the choice that it is for. It may be kept and copied with the city.
+    class Ask {
+    public:
+        bool Lives() const { return state_ && state_->serial == serial_; }   // the main thread, before the panel is touched
+
+    private:
+        friend class CityToken;
+        std::shared_ptr<const State> state_;
+        std::uint32_t serial_ = 0;
+    };
+    Ask Now() const {
+        Ask ask;
+        ask.state_ = state_;
+        ask.serial_ = state_->serial;
+        return ask;
+    }
+
+private:
     const std::shared_ptr<State> state_ = std::make_shared<State>();
     template <class Work, class Show>
     friend void CityCall(const CityToken&, Work, Show);
@@ -433,11 +454,11 @@ void CityCall(const CityToken& token, Work work, Show show) {
         const ShowScope window(true);
         return show(value);
     }
-    ToolEventQueue().Push({.kind = ToolEventKind::Call, .call = [state = token.state_, serial = token.state_->serial, at = PerfNowMs(),
+    ToolEventQueue().Push({.kind = ToolEventKind::Call, .call = [ask = token.Now(), at = PerfNowMs(),
                                                                 work = std::move(work), show = std::move(show)]() mutable {
         auto value = [&] { const ShowScope city(false); return work(); }();
-        ToolReplyQueue().Make([state = std::move(state), serial, at, show = std::move(show), value = std::move(value)]() mutable {
-            if (state->serial != serial) return;   // before the panel is touched
+        ToolReplyQueue().Make([ask = std::move(ask), at, show = std::move(show), value = std::move(value)]() mutable {
+            if (!ask.Lives()) return;
             CityCallWaits& waits = CityCallsWaited();
             ++waits.count;
             waits.longestMs = std::max(waits.longestMs, PerfNowMs() - at);
