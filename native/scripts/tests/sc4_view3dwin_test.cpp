@@ -2185,10 +2185,14 @@ int main() {
         // Port: a paint without the city scrolls the drawing's own view by the time that has passed, and asks the city for the pause once.
         const cS3DVector3 stands = camera->ViewTarget();
         view->DoTemporarySimHiddenResume();
-        view->SetScrolling(true, 0.0f, 2.0f);
         host.withoutTurn = host.freeScroll = host.holdCityWork = true;
+        g_ticks += 400;
+        CHECK(view->GZPaint() && host.freeScrolls.empty());
+        view->SetScrolling(true, 0.0f, 2.0f);
         host.cityWork.clear();
+        g_ticks += 20;
         CHECK(!view->NeedsTurn() && view->GZPaint());
+        CHECK(host.freeScrolls.size() == 1 && std::fabs(host.freeScrolls[0] - 1.0f) < 0.1f);   // a scroll starts with its own frame's time
         host.freeScrolls.clear();
         g_ticks += 100;
         CHECK(view->GZPaint() && host.freeScrolls.size() == 1 && std::fabs(host.freeScrolls[0] - 5.0f) < 0.1f && camera->ViewTarget().x == stands.x);

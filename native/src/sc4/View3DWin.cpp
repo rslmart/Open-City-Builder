@@ -3688,9 +3688,9 @@ void cSC4View3DWin::ScrollStep(float dt, bool turn) {
 }
 
 bool cSC4View3DWin::GZPaint() {                                             // 0x100781590
-    if (host_ && host_->PaintsWithoutTurn()) {   // port: the frame timer runs on, so the next turn's paint makes up for the time
+    if (host_ && host_->PaintsWithoutTurn()) {   // port: a scroll that needs a turn gets this time in the turn's paint
         if (!paintEnabled_) return true;
-        if (scrolling_ && host_->ScrollsWithoutTurn()) {
+        if (!scrolling_ || host_->ScrollsWithoutTurn()) {
             const float dt = std::min(static_cast<float>(static_cast<double>(static_cast<float>(frameTimer_.GetElapsedTimeU32())) * 1e-6), 0.5f);
             frameTimer_.Restart();
             untoldSeconds_ += dt;
