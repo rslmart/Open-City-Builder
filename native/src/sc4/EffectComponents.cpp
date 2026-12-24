@@ -279,7 +279,7 @@ void cSC4CameraEffect::ApplyEffect(float) {
 }
 
 void cSC4CameraEffect::Follow() {
-    if (!follow_) return;   // the user took the camera meanwhile
+    if (!started_ || !follow_) return;   // it was stopped, or the user took the camera, meanwhile
     applying_ = true;
     if (g_host) {
         if (ICameraControl* camera = g_host->Camera()) camera->SetViewTargetPosition(position_);

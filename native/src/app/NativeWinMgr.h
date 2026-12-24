@@ -33,10 +33,12 @@ public:
     // The window system's own input (the original's window procedure path): processed now.
     bool ProcessInputMouse(std::uint32_t type, int x, int y, std::uint32_t flags);
     bool ProcessInputKeyboard(std::uint32_t type, std::uint32_t key, std::uint32_t modifiers);
-    // A move to this point of the screen goes to the window that has the mouse already, and nothing posted waits before it.
-    bool MouseStaysOver(cIGZWin* window, int x, int y) {
-        return postedMouse_.empty() && !GZGetCapture() && !ModalWindow() && MouseWindow() == window && GetMainWindow() &&
-               GetMainWindow()->GetChildWindowFromCursorPoint(x, y) == window;
+    // An event at this point of the screen goes to the window that has the mouse already, and nothing posted waits before it. button: the left
+    // one is held, pressed or released, so the window may have captured the mouse.
+    bool MouseStaysOver(cIGZWin* window, int x, int y, bool button) {
+        if (!postedMouse_.empty() || ModalWindow() || MouseWindow() != window || !GetMainWindow()) return false;
+        if (cIGZWin* captured = GZGetCapture()) return button && captured == window && window->IsEnabled();
+        return GetMainWindow()->GetChildWindowFromCursorPoint(x, y) == window;
     }
     // Posted messages, the mouse ones first: GZWinMsgPost_Mouse goes through the window system's queue in the original, so
     // a move a handler posts (GZReleaseCapture re-posts the pointer) is seen after that handler returns, not inside it.

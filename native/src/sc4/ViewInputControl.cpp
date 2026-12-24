@@ -1,5 +1,7 @@
 #include "sc4/ViewInputControl.h"
 
+#include "platform/ToolEvents.h"
+
 namespace sc4 {
 
 static IViewInputHost* g_host = nullptr;
@@ -53,6 +55,11 @@ bool cSC4ViewInputControl::Shutdown() {
     return true;
 }
 
+cIGZCursor* cSC4ViewInputControl::GetCursor() {
+    if (cursorStale_) SetCursor(cursorId_);
+    return cursor_;
+}
+
 void cSC4ViewInputControl::SetCursor(cIGZCursor* cursor) {
     cIGZCursor* old = cursor_;
     if (old == cursor) return;
@@ -66,6 +73,18 @@ void cSC4ViewInputControl::SetCursor(cIGZCursor* cursor) {
 }
 
 void cSC4ViewInputControl::SetCursor(std::uint32_t cursorId) {
+    if (platform::OnSimThread()) {   // the cursors are the main thread's: it shows this one now, the tool gets it in GetCursor
+        if (cursorId == cursorId_ || cursorId == 0) return;   // 0: there is none, the tool keeps its own (below)
+        cursorId_ = cursorId;
+        cursorStale_ = true;
+        platform::ToolReplyQueue().Make([window = window_, cursorId] {
+            cIGZCursorManager* manager = g_host ? g_host->WindowManager()->GetCursorManager() : nullptr;
+            cIGZCursor* cursor = manager ? manager->LoadCursor(cursorId) : nullptr;
+            if (cursor && window) window->SetCursor(cursor, true);
+        });
+        return;
+    }
+    cursorStale_ = false;
     if (cIGZCursorManager* manager = g_host->WindowManager()->GetCursorManager()) {
         if (cIGZCursor* cursor = manager->LoadCursor(cursorId)) {
             cursorId_ = cursorId;
@@ -84,13 +103,15 @@ void cSC4ViewInputControl::PlayResultSound(int soundId) {
 
 bool cSC4ViewInputControl::SetCapture() {
     if (!window_) return false;
-    winMgr_->GZSetCapture(window_);
+    platform::ToolEventQueue().SetCaptured(true);
+    if (!platform::OnSimThread()) winMgr_->GZSetCapture(window_);   // else the main thread took it at the press
     return true;
 }
 
 bool cSC4ViewInputControl::ReleaseCapture() {
     if (!window_) return false;
-    winMgr_->GZReleaseCapture(window_);
+    platform::ToolEventQueue().SetCaptured(false);
+    if (!platform::OnSimThread()) winMgr_->GZReleaseCapture(window_);   // else it gave it back at the release
     return true;
 }
 

@@ -53,7 +53,7 @@ struct WeatherTerrain final : sc4::IWeatherTerrain {
     void GetAltitudes(int x0, int z0, int x1, int z1, float* out, int stepX, int stepZ) override {
         sc4::cSTETerrain* t = Current();
         if (!t) return;
-        // The one caller asks for a single column, its vertices consecutive along z.
+        // `out` is column by column (x), the vertices of a column consecutive along z; the callers ask for steps of 1.
         t->GetAltitudes(sc4::TerrainRect{x0, z0, x1, z1}, out, stepZ, static_cast<std::ptrdiff_t>(stepX) * (z1 - z0 + 1));
     }
     float AltitudeAtVertex(int x, int z) override {

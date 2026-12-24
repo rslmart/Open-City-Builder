@@ -1155,7 +1155,7 @@ std::uint32_t gTurnCauses = 0;   // of the last turn (platform/TurnCause.h)
 
 // SC4_FRAMEPROF (stderr) / SC4_PERFLOG=<file>: milliseconds spent in each part of every frame, the time since the previous
 // frame began (it includes presenting and the window events), the draw count and the city view's scroll state.
-const char* gMoveHeld = nullptr;   // why the last move with no button down waits for a turn (HoverNow)
+const char* gMoveHeld = nullptr;   // why the last event of the mouse over the city waits for a turn (HoverNow)
 struct FrameLaps {
     bool toStderr = std::getenv("SC4_FRAMEPROF") != nullptr;
     bool on = toStderr || platform::PerfLogOn();
@@ -1427,7 +1427,10 @@ void FrameFree() {
 void FrameTurn(bool byTurns) {
     if (!byTurns) TickDrawSystem();
     native::PumpToolTicks(16);
-    if (!platform::CityLockData().stepsHere) native::TickLighting();   // else in the city's step
+    if (!platform::CityLockData().stepsHere) {   // else in the city's step
+        native::PumpZoneTicks(16);
+        native::TickLighting();
+    }
     native::TickAutomata();
     gLaps.Lap("tools+light+automata");
     {   // the framework tick of the simulator host's services (cSC4Simulator::OnTick: the date and every simulator agent)
@@ -1513,11 +1516,14 @@ void Frame() {
     gLaps.turn = turn;
     if (turn) {
         gTurnCauses = causes | platform::CityCauses().exchange(0);
+        native::HandleToolEvents();   // the mouse's events of before this turn
         if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal) {
             PlanFrameStart();
             if (gMessages2) gMessages2->SendHeld();   // what the simulation thread's ticks sent to the windows
         }
         native::g_cityInbox.Run();   // the turn begins: what the last paint asked for
+    } else {
+        platform::ToolReplyQueue().Run();   // what the tools on the simulation thread show
     }
     platform::FixedStepFrame();
     if (platform::DetTraceOn()) { static std::uint64_t frame = 0; platform::DetTrace("frame", ++frame); }
@@ -2214,14 +2220,21 @@ void HoldEvent(const SDL_Event& e) {
     }
 }
 
-// A move over the city with no button down, while the tools there can hear of it from the simulation thread, is handled at once and asks for
-// no turn (platform/ToolEvents.h). The mouse was over the view and stays there, and nothing held came before it.
+// A move over the city, or a press or release of the left button there, while the tools there can hear of it from the simulation thread, is
+// handled at once and asks for no turn (platform/ToolEvents.h). The mouse was over the view and stays there, or the view has captured it, no
+// other button is down, and nothing held came before it. A press that gives the view the keyboard as well is a turn's.
 bool HoverNow(const SDL_Event& e) {
     sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
-    if (e.type != SDL_EVENT_MOUSE_MOTION || e.motion.state != 0 || !view) return false;
-    const cRZPoint at = GamePoint(FramePlacement(), e.motion.x, e.motion.y);
-    const char* why = !native::HeldInput().Empty() ? "queue" : !platform::ToolEventQueue().State().hover ? "tools" : !view->HoversFree(at.x, at.y) ? "scroll"
-                      : !gMgr->MouseStaysOver(view->AsIGZWin(), at.x, at.y) ? "window" : nullptr;
+    const bool move = e.type == SDL_EVENT_MOUSE_MOTION, down = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+    if (!view || (!move && ((!down && e.type != SDL_EVENT_MOUSE_BUTTON_UP) || e.button.button != SDL_BUTTON_LEFT))) return false;
+    const std::uint32_t buttons = move ? e.motion.state : gButtons;
+    if (buttons & ~SDL_BUTTON_LMASK) return false;
+    const bool button = !move || buttons != 0;
+    const cRZPoint at = GamePoint(FramePlacement(), move ? e.motion.x : e.button.x, move ? e.motion.y : e.button.y);
+    const platform::ToolState tools = platform::ToolEventQueue().State();
+    const char* why = !native::HeldInput().Empty() ? "queue" : !(button ? tools.press : tools.hover) ? "tools" : !view->HoversFree(at.x, at.y) ? "scroll"
+                      : !gMgr->MouseStaysOver(view->AsIGZWin(), at.x, at.y, button) ? "window"
+                      : down && gMgr->GZGetFocus() != view->AsIGZWin() ? "focus" : nullptr;
     if (why) {
         if (!gMoveHeld || std::strcmp(why, "queue") != 0) gMoveHeld = why;   // "queue" only follows another
         return false;
@@ -2245,6 +2258,7 @@ void PumpEvents() {
             if (!HoverNow(e)) HoldEvent(e);
         return;
     }
+    native::HandleToolEvents();
     native::g_cityInbox.Run();   // before any input reaches the city
     if (platform::SimThreadActive() && gAppWindow && gAppWindow->View3D()) {
         while (SDL_PollEvent(&e)) HoldEvent(e);

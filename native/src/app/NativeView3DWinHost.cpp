@@ -915,6 +915,7 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
     void OnView3DShutdown() override {
         native::g_cityInbox.Drop();
         platform::ToolEventQueue().Drop();
+        platform::ToolReplyQueue().Drop();
         platform::CityHandStep(false);
         if (SL::spMS2) static_cast<cGZMessageServer2*>(SL::spMS2)->DropHeld();
         SL::OnView3DShutdown();

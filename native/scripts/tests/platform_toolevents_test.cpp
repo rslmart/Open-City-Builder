@@ -48,7 +48,7 @@ void Push(int x) { ToolEventQueue().Push({ToolEventKind::Move, x, 0, 0}); }
 
 int main() {
     MarkMainThread();
-    const ToolState state{0xa766c101, 3, true, false, true};
+    const ToolState state{0xa766c101, 3, true, false, true, false, true};
     ToolEventQueue().Publish(state);
     CHECK(ToolEventQueue().State() == state);
 

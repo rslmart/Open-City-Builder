@@ -2993,6 +2993,13 @@ int main() {
             FakeMovers movers;
             if (on) render->EnableMovers(movers);
             render->SetFreeDraw(free);
+            FakeViewObject pictures2D;   // over everything, with the flat camera, as the dispatch view: it sets the cameras by way of the renderer
+            pictures2D.draw = [](SC4DrawContext& context) {
+                context.Renderer()->Set2DCameraView();
+                context.SetTexture(903, 0);
+                context.Renderer()->Set3DCameraView();
+            };
+            render->AddViewObject(&pictures2D, 5, 1);
             cuts.clear();
             saves.clear();
             shine(1);
@@ -3181,6 +3188,25 @@ int main() {
                 CHECK(render->RemoveModel(&twice[i]));
                 draw();
             }
+            // moving things inserted again while a change of theirs waits: each is in the view twice, until others go
+            std::vector<FakeModel> twice(8);
+            for (std::size_t i = 0; i < twice.size(); ++i) {
+                FakeModel& m = twice[i];
+                m.id = 950 + static_cast<int>(i);
+                m.SetLook(FakeModel::kCalls);
+                place(m);
+                CHECK(render->InsertModel(&m));
+            }
+            draw();
+            for (FakeModel& m : twice) {
+                CHECK(render->ChangeModel(&m, 5));
+                CHECK(render->InsertModel(&m));
+            }
+            draw();
+            for (std::size_t i = 0; i < 6; ++i) {
+                CHECK(render->RemoveModel(&twice[i]));
+                draw();
+            }
             if (check) {
                 cStaticScene& statics = *render->Statics();
                 CHECK(statics.redrawsChecked > 60 && statics.differences == 0);
@@ -3281,6 +3307,7 @@ int main() {
                 for (const std::size_t i : {1u, 2u, 3u}) CHECK(render->RemoveModel(&fixed[i]));
                 render->Draw();   // they are not in its lists any more
             }
+            render->RemoveViewObject(&pictures2D);
             CHECK(render->Shutdown());
             CHECK(render->Release() == 0);
             CHECK(movers.out == 0);

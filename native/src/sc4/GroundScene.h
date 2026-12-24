@@ -70,7 +70,7 @@ public:
         SendHeights(everything);
         SendTerrain(terrain, everything);
         if (lighting) SendLighting(*lighting, everything);
-        if (everything || terrain_.SplitRevision() != splitsAt_) {   // the cells' diagonals, for the picks
+        if (everything || terrain_.SplitRevision() != splitsAt_) {   // the cells' diagonals
             const std::vector<cSTETerrain::Vertex>& vertices = terrain_.Vertices();
             SendTiles(splits_, scene::GroundResource::Kind::Splits, 0, vertsZ - 1,
                       [&](int x, int z) { return (vertices[Index(x, z)].flags & (kVertexFlipInternal | kVertexFlipExternal)) != 0 ? 1.0f : 0.0f; });
@@ -445,7 +445,7 @@ private:
 
     // Why arrays of overlays with this flag no longer show the city, or null.
     const char* Moved(std::uint64_t flag, const std::vector<const scene::OverlayResource*>& used) {
-        if (terrain_.AltitudeRevision() != heightsAt_) return "terrain";
+        if (terrain_.AltitudeRevision() != heightsAt_ || terrain_.SplitRevision() != splitsAt_) return "terrain";
         for (int index = 0; index < scene::kGroundLayers; ++index) {
             const Layer& layer = layers_[index];
             if (layer.changes.all) return "overlays";

@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "gz/cIGZMessage2.h"
+#include "platform/CrtRand.h"
 #include "rz/cRZMessage2Standard.h"
 #include "rz/cRZIStream.h"
 #include "rz/cRZOStream.h"
@@ -118,7 +119,7 @@ public:
         low = moistureLow;
         high = moistureHigh;
     }
-    IWeatherTerrain* Terrain() override { return &terrain; }
+    IWeatherTerrain* Terrain() override { return otherTerrain ? otherTerrain : &terrain; }
     void MakeWaterAreaList(IWeatherTerrain&, std::vector<cRZRect>& out, int minWidth, int minDepth, int cellsX,
                            int cellsZ, int cellWidth, int cellDepth, const cRZRect* area) override {
         ++waterAreaCalls;
@@ -137,6 +138,7 @@ public:
     };
 
     FakeTerrain terrain;
+    IWeatherTerrain* otherTerrain = nullptr;
     cSCPropertyHolder tunables;
     float citySizeX = 1024.0f, citySizeZ = 1024.0f;
     float cellSizeX = 8.0f, cellSizeZ = 8.0f;
@@ -223,9 +225,119 @@ void SendMessage(cSC4WeatherSimulator& simulator, std::uint32_t type, std::uint6
     message->Release();
 }
 
+// ---------------------------------------------------------------------------------------------------
+// whole weeks on random terrain, against the walk that goes cell by cell
+// ---------------------------------------------------------------------------------------------------
+std::uint32_t g_noise = 1;
+std::uint32_t Noise() { return (g_noise = g_noise * 1664525u + 1013904223u) >> 8; }
+
+// Vertices as the game's terrain keeps them: 36-byte records, row by row.
+class RandomTerrain final : public IWeatherTerrain {
+public:
+    explicit RandomTerrain(int cells) : cells_(cells), vertices_(static_cast<std::size_t>(cells + 1) * (cells + 1)) {
+        for (int z = 0; z <= cells_; ++z) {
+            for (int x = 0; x <= cells_; ++x) {
+                Vertex& v = At(x, z);
+                v.altitude = static_cast<float>((x * 37 + z * 91) % 9000) + static_cast<float>(Noise() % 4096) * 0.25f;
+                for (float& n : v.normal) n = static_cast<float>(Noise() % 2001) * 0.001f - 1.0f;
+                v.water = (x / 16 + z / 16) % 5 == 0 && Noise() % 8 != 0;
+            }
+        }
+    }
+    int CellCountX() override { return cells_; }
+    int CellCountZ() override { return cells_; }
+    void GetAltitudes(int x0, int z0, int x1, int z1, float* out, int, int) override {
+        for (int z = z0; z <= z1; ++z)
+            for (int x = x0; x <= x1; ++x) out[static_cast<std::ptrdiff_t>(x - x0) * (z1 - z0 + 1) + z - z0] = At(x, z).altitude;
+    }
+    float AltitudeAtVertex(int x, int z) override { return x < 0 || z < 0 || x > cells_ || z > cells_ ? 0.0f : At(x, z).altitude; }
+    bool CellHasWater(int x, int z) override { return At(x, z).water; }
+    void VertexNormal(int x, int z, float out[3]) override { std::memcpy(out, At(x, z).normal, sizeof(At(x, z).normal)); }
+    float SeaLevel() override { return 0.0f; }
+
+private:
+    struct Vertex {
+        float altitude = 0.0f, normal[3] = {};
+        bool water = false;
+        std::uint8_t rest[19] = {};
+    };
+    Vertex& At(int x, int z) { return vertices_[static_cast<std::size_t>(z) * (cells_ + 1) + x]; }
+    int cells_;
+    std::vector<Vertex> vertices_;
+};
+
+// The original's week: each cell of the walk in turn, straight into the map.
+void WeekCellByCell(cSC4WeatherSimulator& s) {
+    for (int remaining = s.CellsPerUpdate(); remaining != 0; --remaining) {
+        int x = 0, z = 0;
+        if (!s.CellWalk().Next(x, z)) {
+            s.CellWalk().Reset(true);
+            s.PostMessageServerMessage(kWeatherMessageWeeklyPassDone, static_cast<cISC4WeatherSimulator*>(&s), 0, 0);
+            if (!s.CellWalk().Next(x, z)) break;
+        }
+        s.SimulateCellTemperature(x, z);
+    }
+    s.SimulateMoisture(WeatherRect{0, 0, s.CellCountX(), s.CellCountZ()});
+}
+
+// Runs `weeks` weeks and returns every result: the saved bytes after each week, the messages and the C random state.
+std::vector<std::uint8_t> RunWeeks(int cells, int radius, int cellsPerWeek, int weeks, bool cellByCell) {
+    g_noise = static_cast<std::uint32_t>(cells + radius);
+    platform::CrtSrand(1234u);
+    RandomTerrain terrain(cells);
+    FakeHost host;
+    host.otherTerrain = &terrain;
+    host.citySizeX = host.citySizeZ = static_cast<float>(cells) * 16.0f;
+    host.cellSizeX = host.cellSizeZ = 16.0f;
+    auto* s = Create(host);
+    CHECK(s->Init());
+    s->Random() = cRZRandom(77u);   // the constructor seeds it from the clock
+    s->SetTemperatureWriteRadius(radius);
+    s->SetCellsPerUpdate(cellsPerWeek);
+    for (int x = 0; x < cells; ++x) {
+        for (int z = 0; z < cells; ++z) {
+            s->TemperatureMap()[x][z] = static_cast<std::uint8_t>(Noise());
+            s->ManualMoistureMap()[x][z] = static_cast<std::uint8_t>(Noise() % 32);
+            s->SeaModeration()[x][z] = Noise() % 4 == 0;
+        }
+    }
+    MemoryOut out;
+    for (int week = 0; week < weeks; ++week) {
+        s->SetAirTemperatureForTest(18.7f + static_cast<float>(week) * 3.3f);
+        if (cellByCell) WeekCellByCell(*s);
+        else s->DoWeeklySimulation(week);
+        CHECK(s->Write(out));
+    }
+    for (const PostedMessage& post : host.posts) out.SetUint32(post.type);
+    out.SetUint32(platform::CrtRandState());
+    Destroy(s);
+    return out.data;
+}
+
+std::uint32_t Digest(const std::vector<std::uint8_t>& bytes) {
+    std::uint32_t h = 2166136261u;
+    for (std::uint8_t b : bytes) h = (h ^ b) * 16777619u;
+    return h;
+}
+
+void TestWholeWeeks() {
+    struct Case {
+        int cells, radius, cellsPerWeek, weeks;
+        std::uint32_t digest;   // taken from the build before the walk used a flat copy of the map
+    };
+    for (const Case& c : {Case{64, 0, 1400, 4, 0x1222a57bu}, Case{64, 4, 64 * 64, 3, 0x1fe7dd58u},
+                          Case{256, 1, 256 * 256 / 3 + 5, 4, 0x4199228cu}, Case{1024, 1, 1024 * 1024, 2, 0x5a90ba57u}}) {
+        const std::vector<std::uint8_t> now = RunWeeks(c.cells, c.radius, c.cellsPerWeek, c.weeks, false);
+        CHECK(now == RunWeeks(c.cells, c.radius, c.cellsPerWeek, c.weeks, true));
+        CHECK(Digest(now) == c.digest);
+        if (Digest(now) != c.digest) std::printf("  %d cells, radius %d: digest 0x%08xu\n", c.cells, c.radius, Digest(now));
+    }
+}
+
 }  // namespace
 
 int main() {
+    TestWholeWeeks();
     // -----------------------------------------------------------------------------------------------
     // A. constructor defaults
     // -----------------------------------------------------------------------------------------------
