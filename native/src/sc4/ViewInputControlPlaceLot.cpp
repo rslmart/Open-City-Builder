@@ -4,6 +4,7 @@
 #include "sc4/NamSettings.h"
 #include <cstdlib>
 #include <cstdio>
+#include "platform/ToolEvents.h"
 #include "platform/Unwired.h"
 
 #include <algorithm>
@@ -581,6 +582,10 @@ void cSC4ViewInputControlPlaceLot::ChangeLotConfiguration(std::uint32_t lotConfi
     ReleaseLotConfigurationEffects();
     lotConfigurationId_ = lotConfigurationId;
     GetBuildingPreviewModel();
+}
+
+bool cSC4ViewInputControlPlaceLot::TakesOnSimThread(const platform::ToolEvent& event) {
+    return event.kind != platform::ToolEventKind::DownL || placementsRemaining_ > 1;
 }
 
 // @ 0x1003bed24
