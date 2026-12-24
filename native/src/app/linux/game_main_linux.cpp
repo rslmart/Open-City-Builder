@@ -1416,8 +1416,10 @@ void PlotFrame() {
 
 void DrainInput();
 
-// The framework tick of the draw system (priority 1500000, ahead of the others): its clock ages the GL buffer caches.
+// The framework tick of the draw system (priority 1500000, ahead of the others): its clock ages the GL buffer caches. They are the windows'
+// own textures, which it gives back without the city as a paint does.
 void TickDrawSystem() {
+    const platform::PaintScope windows(true);
     static const std::uint32_t kIds[] = {kGZSID_cGZDrawSystem};
     if (cGZFramework* framework = cGZFramework::FrameWork()) framework->TickServices(kIds, 1);
 }
