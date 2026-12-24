@@ -15,6 +15,8 @@ void InstallZoneTool(sc4::cSC4View3DWin& view, cISC4City* city, sc4::cSC43DRende
 sc4::cSC4ViewInputControl* CreateZoneTool(int type);
 // The animation timer the tool registers with: call once a frame with the elapsed milliseconds.
 void PumpToolTicks(int elapsedMs);
+// The zone tool's own, which needs the city alone: in the turn, or with the simulation thread in the city's step.
+void PumpZoneTicks(int elapsedMs);
 bool ToolTicks();   // one waits for the next pump
 void StartToolTick(cIGZMessageTarget2* target, std::uint32_t interval);
 void StopToolTick(cIGZMessageTarget2* target);

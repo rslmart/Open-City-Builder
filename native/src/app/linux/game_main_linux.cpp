@@ -1390,7 +1390,10 @@ void FrameTurn() {
         if (cGZFramework* framework = cGZFramework::FrameWork()) framework->TickServices(kIds, 1);
     }
     native::PumpToolTicks(16);
-    if (!platform::CityLockData().stepsHere) native::TickLighting();   // else in the city's step
+    if (!platform::CityLockData().stepsHere) {   // else in the city's step
+        native::PumpZoneTicks(16);
+        native::TickLighting();
+    }
     native::TickAutomata();
     gLaps.Lap("tools+light+automata");
     {   // the framework tick of the simulator host's services (cSC4Simulator::OnTick: the date and every simulator agent)

@@ -1,10 +1,12 @@
 #include "app/NativeCityView.h"
 #include "app/NativeSimThread.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 #include "app/NativeAnimationTicks.h"
 #include "app/NativeAudioDirector.h"
@@ -16,6 +18,7 @@
 #include "app/NativeLighting.h"
 #include "app/NativeMods.h"
 #include "app/NativeSceneTextures.h"
+#include "app/NativeZoneTool.h"
 #include "app/ShownCity.h"
 #include "gz/cGZInputMessages.h"
 #include "gz/cGZMessageServer2.h"
@@ -37,6 +40,7 @@ namespace {
 struct SimThreadHooks final : platform::CityWorkerHooks {
     std::uint32_t lastTickStart = 0;   // the simulator's clock (normal mode only: lockstep reads no clock of its own)
     bool ticked = false;
+    double lastStep = 0;
 
     bool CanTick() override {
         sc4::cSC4Simulator* simulator = CitySimulatorObject();
@@ -65,6 +69,7 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
 
     void Step() override {
         const double start = platform::PerfNowMs();
+        PumpZoneTicks(static_cast<int>(std::clamp(start - std::exchange(lastStep, start), 1.0, platform::kStepMaxMs)));
         TickLighting();
         const double lit = platform::PerfNowMs();
         TickAnimation(&IsMainSide);
