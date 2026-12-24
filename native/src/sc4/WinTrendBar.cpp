@@ -145,6 +145,11 @@ void cSC4WinTrendBar::InterpolateValue(float step) {   // @ 0x100465c92
     if (next != old) RepaintIfVisible();   // NaN counts as changed
 }
 
+platform::TurnNeeds::Need cSC4WinTrendBar::Needs(cIGZMessage2* message) const {
+    const bool other = message->GetType() == kTrendBarStoreMessage && static_cast<cIGZMessage2Standard*>(message)->GetData1() != series_;
+    return other ? Need::No : Need::Later;
+}
+
 bool cSC4WinTrendBar::DoMessage(cIGZMessage2* message) {   // @ 0x100465b18 (which also builds the simulator's date and never uses it)
     const platform::ShowScope shown(true);   // the message carries the value
     const std::uint32_t type = message->GetType();

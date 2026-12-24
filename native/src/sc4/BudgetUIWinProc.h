@@ -79,6 +79,7 @@
 #include "gz/WinTextEdit.h"
 #include "gz/cGZPersistResourceKey.h"
 #include "gz/cIGZMessage2.h"
+#include "platform/MainSide.h"
 #include "rz/cRZString.h"
 #include "rz/cRZUnknown.h"
 #include "sc4/BudgetSimulator.h"
@@ -279,7 +280,7 @@ IBudgetUIWinProcHost* BudgetUIWinProcHost();
 void SetBudgetUIWinProcHost(IBudgetUIWinProcHost* host);
 
 // ---- the window procedure ------------------------------------------------------------------------------
-class cSC4BudgetUIWinProc final : public gz::cIGZWinProc, public cIGZMessageTarget2, public cRZUnknown {
+class cSC4BudgetUIWinProc final : public gz::cIGZWinProc, public cIGZMessageTarget2, public cRZUnknown, public platform::TurnNeeds {
 public:
     cSC4BudgetUIWinProc();                   // @ 0x1002e3966
     ~cSC4BudgetUIWinProc() override;         // @ 0x1002e4776
@@ -293,6 +294,7 @@ public:
     bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;   // @ 0x1002e4b80
     // cIGZMessageTarget2
     bool DoMessage(cIGZMessage2* message) override;                        // @ 0x1002e7eb8
+    Need Needs(cIGZMessage2*) const override { return Need::Later; }       // port: a message only marks the panel, the next tick refreshes it
 
     // the class's own virtuals (primary vtable slots 7..10 of the original)
     void ShowWindow();                       // @ 0x1002e84a8

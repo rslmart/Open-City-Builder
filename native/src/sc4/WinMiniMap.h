@@ -242,7 +242,7 @@ public:
 // ---------------------------------------------------------------------------------------------------------------
 // The window.
 // ---------------------------------------------------------------------------------------------------------------
-class cSC4WinMiniMap : public cGZWin, public cISC4WinMiniMap, public cIGZMessageTarget2, public platform::TicksWithoutCity {
+class cSC4WinMiniMap : public cGZWin, public cISC4WinMiniMap, public cIGZMessageTarget2, public platform::TicksWithoutCity, public platform::TurnNeeds {
 public:
     // The original's default constructor takes the window manager from the class manager; the port takes it
     // from the caller (the GZCOM factory passes the global window manager).
@@ -279,6 +279,8 @@ public:
     bool DoMessage(cIGZMessage2* message) override;              // 0x1005c5260 (+0x1005c577c thunk)
     // Port: the tick that would make the picture again (Update).
     bool TickNeedsCity(float milliseconds) const override { return map_.pixels && needsUpdate_ && tickAccumulator_ + milliseconds > kMiniMapTickPeriodMs; }
+    // Port: what changes in the city is drawn into the map once a second, by a tick; the camera's frame moves at once.
+    Need Needs(cIGZMessage2* message) const override;
 
     // --- the class's own work
     void LoadTunableValues();                                    // 0x1005c4c5c

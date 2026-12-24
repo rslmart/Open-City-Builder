@@ -21,6 +21,7 @@
 #include "rz/cRZAutoRefCount.h"
 #include "sc4/LightingManager.h"
 #include "sc4/OverlayManager.h"
+#include "sc4/StepCopy.h"
 #include "sc4/TerrainFeed.h"
 #include "sc4/cSTETerrain.h"
 
@@ -79,18 +80,14 @@ public:
             Layer& layer = layers_[index];
             if (!layer.manager) continue;
             if (everything) {
-                const auto slots = static_cast<std::uint32_t>(layer.manager->Overlays().size());
-                for (std::uint32_t slot = 0; slot < slots; ++slot) SendOverlay(index, slot);
+                SendOverlays(index, layer.manager->Overlays().size(), [](std::size_t n) { return static_cast<std::uint32_t>(n); });
             } else {
-                for (std::uint32_t slot : layer.changes.slots) SendOverlay(index, slot);
+                SendOverlays(index, layer.changes.slots.size(), [&](std::size_t n) { return layer.changes.slots[n]; });
                 // A label's texture is made when it is asked for, and kept while it is asked for in every picture.
                 // (The slots that stopped being labels are among the changed ones, so the set stays as it is here.)
-                for (std::uint32_t slot : layer.labels) SendOverlay(index, slot);
-                // A texture's number can change without its overlay. In a turn Moved finds those that are drawn.
-                if (!platform::OnMainThread())
-                    for (std::uint32_t slot = 0; slot < layer.sent.size(); ++slot)
-                        if (const scene::OverlayResource* copy = layer.sent[slot].copy; copy && copy->texture && static_cast<const IOverlayTexture*>(copy->texture)->GlTextureId() != copy->textureId)
-                            SendOverlay(index, slot);
+                // Every other texture has its number for good (app/NativeModelMaker.cpp and NativeDecalOverlay.cpp make it before they
+                // hand the texture out), so the overlays that did not change are not looked at.
+                for (std::uint32_t slot : layer.labels) TakeOverlay(index, Look(index, slot, true));
             }
             layer.changes.Clear();
         }
@@ -373,20 +370,19 @@ private:
                std::memcmp(live.color, copy.color, sizeof live.color) == 0 && live.texture == copy.texture && live.stringTexture == copy.text &&
                TextureId(live) == copy.textureId;
     }
-    void SendOverlay(int index, std::uint32_t slot) {
-        Layer& layer = layers_[index];
-        if (slot >= layer.sent.size()) layer.sent.resize(slot + 1);
-        Sent& last = layer.sent[slot];
+    struct Seen {
+        std::uint32_t slot = 0;
+        bool live = false, label = false;
+        scene::OverlayResource* copy = nullptr;   // null: as it was sent, or a label that is still to be looked at
+    };
+    // What there is to send of a slot. Reads only: any thread, except of a label, whose texture is made when it is asked for (`labels`).
+    Seen Look(int index, std::uint32_t slot, bool labels) const {
+        const Layer& layer = layers_[index];
         const cOverlay* live = Live(layer, slot);
-        if (!live) {
-            if (last.handle) drawing.link.Remove(last.handle);
-            last = {};
-            layer.labels.erase(slot);
-            return;
-        }
-        if (last.copy && Same(*live, *last.copy)) return;
-        const bool label = !live->texture && live->stringTexture;
-        auto* copy = new scene::OverlayResource;
+        Seen seen{slot, live != nullptr, live && !live->texture && live->stringTexture};
+        const scene::OverlayResource* last = slot < layer.sent.size() ? layer.sent[slot].copy : nullptr;
+        if (!live || (seen.label && !labels) || (last && Same(*live, *last))) return seen;
+        auto* copy = seen.copy = new scene::OverlayResource;
         copy->layer = static_cast<std::uint8_t>(index);
         copy->slot = slot;
         copy->flags = live->flags;
@@ -397,11 +393,35 @@ private:
         copy->alpha = live->alpha;
         std::memcpy(copy->color, live->color, sizeof copy->color);
         copy->textureId = TextureId(*live);
-        if ((copy->texture = live->texture)) live->texture->AddRef();
-        if ((copy->text = live->stringTexture)) live->stringTexture->AddRef();
-        Send(last, copy, sizeof *copy);
-        if (label) layer.labels.insert(slot);
-        else layer.labels.erase(slot);
+        copy->texture = live->texture;
+        copy->text = live->stringTexture;
+        return seen;
+    }
+    void TakeOverlay(int index, const Seen& seen) {
+        Layer& layer = layers_[index];
+        if (seen.slot >= layer.sent.size()) layer.sent.resize(seen.slot + 1);
+        Sent& last = layer.sent[seen.slot];
+        if (!seen.live) {
+            if (last.handle) drawing.link.Remove(last.handle);
+            last = {};
+            layer.labels.erase(seen.slot);
+            return;
+        }
+        if (!seen.copy) return;
+        if (seen.copy->texture) static_cast<IOverlayTexture*>(seen.copy->texture)->AddRef();
+        if (seen.copy->text) static_cast<IOverlayStringTexture*>(seen.copy->text)->AddRef();
+        Send(last, seen.copy, sizeof *seen.copy);
+        if (seen.label) layer.labels.insert(seen.slot);
+        else if (!layer.labels.empty()) layer.labels.erase(seen.slot);
+    }
+    // Looked at on several threads (sc4/StepCopy.h), sent in the slots' order. No slot comes twice.
+    template <class SlotAt>
+    void SendOverlays(int index, std::size_t count, SlotAt&& slotAt) {
+        seen_.resize(count);
+        CopyInParts(count, [&](std::size_t begin, std::size_t end) {
+            for (std::size_t n = begin; n < end; ++n) seen_[n] = Look(index, slotAt(n), false);
+        });
+        for (const Seen& seen : seen_) TakeOverlay(index, seen.label ? Look(index, seen.slot, true) : seen);
     }
     void FreeReturned() {
         drawing.link.FreeReturned([](scene::GroundResource* resource) {
@@ -455,6 +475,7 @@ private:
     cSTETerrain& terrain_;
     const cRZAutoRefCount<cSTETerrain> kept_{&terrain_};
     Layer layers_[scene::kGroundLayers];
+    std::vector<Seen> seen_;
     std::vector<SentTile> heights_, crests_, crestLevels_, normals_[3], splits_, water_;
     std::vector<SentOf<std::uint16_t>> flags_;
     std::vector<SentOf<scene::SurfaceLayers>> surfaceLayers_;
