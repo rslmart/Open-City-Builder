@@ -202,7 +202,7 @@ declare -a TESTS=(
  "sc4_ambiencestatefilters:$T/sc4_ambiencestatefilters_test.cpp $S/sc4/AmbienceStateFilters.cpp"
  "gz_inputmessages:$T/gz_inputmessages_test.cpp $S/gz/cGZInputMessages.cpp"
  "gz_allocator:$T/gz_allocator_test.cpp $S/gz/cGZAllocator.cpp"
- "gz_drawcontext:$T/gz_drawcontext_test.cpp $S/gz/DrawContext.cpp $S/rz/SpanList.cpp"
+ "gz_drawcontext:$T/gz_drawcontext_test.cpp $S/gz/DrawContext.cpp $S/gz/Buffer.cpp $S/rz/SpanList.cpp"
  "gz_winflatrect:$T/gz_winflatrect_test.cpp $S/gz/WinFlatRect.cpp $S/gz/Win.cpp $S/gz/DrawContext.cpp $S/rz/SpanList.cpp $S/rz/cRZString.cpp $S/rz/cRZVariant.cpp -I$T"
  "gz_winbmp:$T/gz_winbmp_test.cpp $S/gz/WinBMP.cpp $S/gz/RZDraw.cpp $S/gz/Buffer.cpp $S/gz/Win.cpp $S/gz/DrawContext.cpp $S/rz/SpanList.cpp $S/rz/cRZString.cpp $S/rz/cRZVariant.cpp -I$T"
  "gz_winknob:$T/gz_winknob_test.cpp $S/gz/WinKnob.cpp $S/gz/Buffer.cpp $S/gz/Win.cpp $S/gz/DrawContext.cpp $S/rz/SpanList.cpp $S/rz/cRZString.cpp $S/rz/cRZVariant.cpp -I$T"
