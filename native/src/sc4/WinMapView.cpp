@@ -857,7 +857,21 @@ void cSC4WinMapView::SetBaseView(std::uint32_t view) {
     ResetDataView();
 }
 
+void cSC4WinMapView::HoldView(bool hold) {
+    if (hold) {
+        ++viewHolds_;
+        return;
+    }
+    if (viewHolds_ == 0 || --viewHolds_ != 0 || !viewWaits_) return;
+    viewWaits_ = false;
+    ResetDataView();
+}
+
 void cSC4WinMapView::ResetDataView() {
+    if (viewHolds_ != 0) {
+        viewWaits_ = true;
+        return;
+    }
     std::uint32_t view;
     bool fromStack;
     if (viewStack_.empty()) {
@@ -1418,11 +1432,15 @@ bool cSC4WinMapView::SetDataView(std::uint32_t view) {
         viewExemplar_->Release();
         viewExemplar_ = nullptr;
     }
-    if (customView_) {   // +0x9fc: the previous view's custom view ends (vslot 0x10)
-        customView_->ShutdownCustomView();
-        customView_->Release();
-        customView_ = nullptr;
-    }
+    cISC4CustomView* leaving = customView_;   // +0x9fc: the previous view's custom view ends (vslot 0x10)
+    customView_ = nullptr;
+    const auto endLeaving = [&leaving] {
+        if (!leaving) return;
+        leaving->ShutdownCustomView();
+        leaving->Release();
+        leaving = nullptr;
+    };
+    if (key == 0) endLeaving();
     removeWatchedNotifications();   // UnhookUpdateMessages
     if (key == 0) {
         auto* normal = new cSC4DefaultOccupantFilter();   // the normal view: level 1, water shown, the default filter
@@ -1450,7 +1468,9 @@ bool cSC4WinMapView::SetDataView(std::uint32_t view) {
         return true;
     }
     WinMapViewExemplar exemplar;
-    if (!g_host->LoadDataViewExemplar(key, exemplar)) return false;
+    const bool loaded = g_host->LoadDataViewExemplar(key, exemplar);
+    if (!loaded || !exemplar.hasCustomView) endLeaving();   // port: else the next custom view may go on from it, below
+    if (!loaded) return false;
 
     // The view's occupant filter: its occupant types (all others when it lists none, flipped by 0x4a0b47e1), plain lots
     // unless 0x4a0b47e2, and the network types of its underground mode.
@@ -1536,7 +1556,12 @@ bool cSC4WinMapView::SetDataView(std::uint32_t view) {
     circleColor_ = exemplar.hasCircleColor ? exemplar.circleColor : 0;
     if (exemplar.hasCustomView) {   // GZCOM()->CreateInstance(class, 0x8a175d6b), then InitCustomView (vslot 0xc)
         customView_ = g_host->CreateCustomView(exemplar.customView);
-        if (customView_) customView_->InitCustomView();
+        if (!customView_ || !leaving || !customView_->ContinueFrom(leaving)) {
+            endLeaving();
+            if (customView_) customView_->InitCustomView();
+        } else {
+            leaving->Release();
+        }
     }
     UpdateHighlights();
     Update();

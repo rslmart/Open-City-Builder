@@ -1,6 +1,8 @@
 // cSC4UndergroundCustomView — see UndergroundCustomView.h.
 #include "sc4/UndergroundCustomView.h"
 
+#include <unordered_set>
+
 #include "gz/GZCOM.h"
 
 #include "sc4/NetworkOccupant.h"
@@ -91,6 +93,23 @@ bool cSC4UndergroundCustomView::ShutdownCustomView() {
     return true;
 }
 
+// Port: the pipe and the subway view make the same pieces translucent, so from one to the other they stay as they are, and no model is
+// built twice. A piece the new view does not hold is given back by the old one.
+bool cSC4UndergroundCustomView::ContinueFrom(cISC4CustomView* previous) {
+    auto* old = dynamic_cast<cSC4UndergroundCustomView*>(previous);
+    if (!old) return false;
+    continues_ = true;
+    InitCustomView();
+    continues_ = false;
+    const std::unordered_set<cSC4NetworkOccupant*> held(pieces_.begin(), pieces_.end());
+    old->pieces_.remove_if([&held](cSC4NetworkOccupant* piece) {
+        if (held.count(piece) == 0) return false;
+        piece->Release();
+        return true;
+    });
+    return old->ShutdownCustomView();
+}
+
 // 0x0013ad46 (Windows 0x00659500): the surface pieces of a cell turn translucent (flag 0x4000, then alpha 0x40) and tell their
 // model. The original tells it three times over (the flag's own alpha 0x80, the alpha 0x40, and the message again) and the model
 // maker builds the piece's model again for each, all three from the piece as it is by then; the port tells it once.
@@ -100,7 +119,8 @@ void cSC4UndergroundCustomView::SetRoadsTranslucent(int x, int z) {
     g_host->CellOccupants(x, z, occupants);
     for (cISC4Occupant* occupant : occupants) {
         if (cSC4NetworkOccupant* piece = SurfacePiece(occupant)) {
-            piece->SetTranslucentFlag(kUndergroundViewAlpha);   // vslots 0x28 and 0xe8, then AsOccupant()->0x3c
+            if (!continues_ || !piece->HasNetworkFlag(kViewFlagTranslucent) || piece->Corner(0).color[3] != kUndergroundViewAlpha)
+                piece->SetTranslucentFlag(kUndergroundViewAlpha);   // vslots 0x28 and 0xe8, then AsOccupant()->0x3c
             pieces_.push_back(piece);
         }
         occupant->Release();

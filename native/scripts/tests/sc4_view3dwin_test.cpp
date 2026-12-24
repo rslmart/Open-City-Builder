@@ -786,7 +786,9 @@ struct FakePanelButton final : cGZWin, gz::cIGZWinBtn {
 };
 
 // ------------------------------------------------------------------------------------------------ the host
+int gDataViewHolds = 0;   // HoldDataView's balance
 struct FakeHost final : IView3DWinHost {
+    void HoldDataView(bool hold) override { gDataViewHolds += hold ? 1 : -1; }
     FakeMessageServer server;
     FakeNotification notifications;
     FakeAccelerator accelerator;
@@ -1158,6 +1160,7 @@ struct ControlLog {
     bool handleDownL = false, handleDownR = false, handleUpL = false, handleUpR = false, handleMove = false;
     bool selfScrolling = false;
     bool initResult = true;
+    int held = 0;   // activations and deactivations while the data view was held
 };
 struct TestControl final : cSC4ViewInputControl {
     explicit TestControl(ControlLog& log) : log_(log) {}
@@ -1168,8 +1171,8 @@ struct TestControl final : cSC4ViewInputControl {
     }
     bool IsSelfScrollingView() override { return log_.selfScrolling; }
     bool Shutdown() override { ++log_.shutdowns; return true; }
-    void Activate() override { ++log_.activations; }
-    void Deactivate() override { ++log_.deactivations; }
+    void Activate() override { ++log_.activations; log_.held += gDataViewHolds; }
+    void Deactivate() override { ++log_.deactivations; log_.held += gDataViewHolds; }
     bool OnCharacter(char) override { ++log_.characters; return log_.handleCharacter; }
     bool OnKeyDown(std::uint32_t key, std::uint32_t) override {
         ++log_.keysDown; log_.keys.push_back(key); return log_.handleKeyDown;
@@ -1532,6 +1535,8 @@ int main() {
         CHECK(view->GetCurrentViewInputControl() == controlB);
         CHECK(logA.mouseExits == 1 && logA.deactivations == 1);
         CHECK(logB.activations == 1);
+        // one tool goes and the next comes under one hold of the data view, so the view changes once
+        CHECK(logA.held == 2 && logB.held == 1 && gDataViewHolds == 0);
         CHECK(View3DWinTestAccess::Tools(*view).size() == 2);
         // Removing the top tool deactivates / shuts down the control twice (the view's Shutdown and the
         // FinalRelease's), tells the message server about the change and re-activates nothing.

@@ -379,6 +379,8 @@ public:
     virtual void SetBaseView(std::uint32_t view) = 0;      // slot 3 0x18, 0x100351846
     virtual void PushView(std::uint32_t view) = 0;         // slot 4 0x20, 0x100351790
     virtual void PopView(std::uint32_t view) = 0;          // slot 5 0x28, 0x1003517de
+    // Port: while held (calls nest) the stack changes and the data view stays; the last release shows what the stack asks for then.
+    virtual void HoldView(bool hold) { (void)hold; }
 };
 
 // The occupant entry of the two highlight sets (the set is ordered by the occupant pointer).
@@ -423,6 +425,7 @@ public:
     void SetBaseView(std::uint32_t view) override;                 // 0x100351846
     void PushView(std::uint32_t view) override;                    // 0x100351790
     void PopView(std::uint32_t view) override;                     // 0x1003517de
+    void HoldView(bool hold) override;                             // port
 
     // ---- internals (the original's non-virtual members)
     bool UpdateHighlights();                                       // 0x100349f5c
@@ -525,6 +528,8 @@ private:
     cISC4CustomView* customView_ = nullptr;   // i386 +0x9fc (counted): the pipe / subway view's custom view
     cIGZUnknown* viewExemplar_ = nullptr;      // +0xad8
     std::uint32_t baseView_ = 0;               // +0xae0
+    int viewHolds_ = 0;                        // port: HoldView
+    bool viewWaits_ = false;                   // port: ResetDataView was asked for while the view was held
     bool shown_ = false;                       // +0xae4
     bool dirty_ = false;                       // +0xae5
     std::uint32_t lastUpdateMs_ = 0;           // +0xae8

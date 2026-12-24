@@ -16,6 +16,7 @@
 #include "sc4/cSTETerrainView3D.h"
 #include "sc4/ViewInputControlLevelTerrain.h"
 #include "sc4/View3DWin.h"
+#include "sc4/WinMapView.h"
 #include "sc4/MyStreetSim.h"
 #include "app/NativeObliterate.h"
 #include "app/NativeViewHostParts.h"
@@ -618,6 +619,13 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
         auto* bmp = new gz::cGZWinBMP(ActiveWinMgr());
         bmp->AddRef();
         return static_cast<gz::cIGZWinBMP*>(bmp);
+    }
+    void HoldDataView(bool hold) override {
+        sc4::cSC4View3DWin* view = CityView3DWin();
+        cIGZUnknown* manager = view ? view->GetViewManager() : nullptr;
+        if (!manager) return;
+        static_cast<sc4::cISC4ViewManager*>(manager)->HoldView(hold);
+        manager->Release();
     }
     void InitMapView(cIGZWin* window) override { native::NativeInitMapView(window); }   // cSC4WinMapView::InitWindow
     bool IsKeyDownNow(std::uint32_t key) override { return cRZKeyboard::IsKeyDownNowStatic(key); }

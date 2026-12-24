@@ -561,6 +561,7 @@ public:
     virtual cIGZMessageServer2* MessageServer2() = 0;                 // SL::spMS2
     virtual std::uint8_t* Preferences() = 0;                          // SL::spPreferences (0x1734 bytes)
     virtual bool CityExists() = 0;                                    // SL::spCity != nullptr
+    virtual void HoldDataView(bool hold) { (void)hold; }              // port: the view manager's HoldView
     virtual void PostGameMessage(std::uint32_t type) = 0;             // SC4PostMessage2(type,0,0,0,0,null)
     // --- the notification helper at +0x1d0
     virtual INotificationHelper3D* NotificationHelper() = 0;

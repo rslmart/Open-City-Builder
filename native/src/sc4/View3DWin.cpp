@@ -904,6 +904,9 @@ bool cSC4View3DWin::SetCurrentViewInputControl(cSC4ViewInputControl* control, in
     cSC4ViewInputControl* previous = GetCurrentViewInputControl();
     if (previous) previous->AddRef();
     SendViewInputControlChangeMessage(previous, control);
+    // port: from one tool's data view to the next one's (subways to pipes) without the normal view between them, which is a change of
+    // the view's filter over the whole city that nobody sees
+    if (host_) host_->HoldDataView(true);
     if (operation == 2) RemoveAllViewInputControls(false);
     else if (operation == 1) RemoveCurrentViewInputControl(false);
     cSC4ViewInputControl* current = GetCurrentViewInputControl();
@@ -923,6 +926,7 @@ bool cSC4View3DWin::SetCurrentViewInputControl(cSC4ViewInputControl* control, in
         control->Activate();            // 0xb8
         if (cIGZCursor* cursor = control->GetCursor()) SetCursor(cursor, true);
     }
+    if (host_) host_->HoldDataView(false);
     if (displaced) displaced->Release();
     return true;
 }

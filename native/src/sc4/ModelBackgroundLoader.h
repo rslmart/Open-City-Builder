@@ -75,6 +75,7 @@ public:
     void SuspendLoading() override { suspended_ = true; }
     void ResumeLoading() override { suspended_ = false; }
     void DropSimulatorPause() override;
+    bool StillComesTo(const SC4CellRect& cells) const override;
     void ProcessBackgroundThreadToMainThreadCommunications() override;
 
     void ReadTunableValues();

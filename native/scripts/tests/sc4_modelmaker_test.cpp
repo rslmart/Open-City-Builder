@@ -539,6 +539,8 @@ struct FakeLoader final : sc4::IModelBackgroundLoader {
     int refocusCalls = 0;
     int dropPauseCalls = 0;
     void DropSimulatorPause() override { ++dropPauseCalls; }
+    int comesFrom = 1000;   // the load has yet to come to the cells from this x on
+    bool StillComesTo(const SC4CellRect& cells) const override { return cells.x0 >= comesFrom; }
     int communicationCalls = 0;
     int pendingCells = 0;
     int lastZoom = -1;
@@ -1709,7 +1711,6 @@ int main() {
         CHECK(maker->DoTerrainHidingForCells(rect, false));
         CHECK(flagsAt(11, 20) == 3 && flagsAt(11, 21) == 3);          // hidden, and the piece's own (unflipped) diagonal
         CHECK(flagsAt(10, 20) == 8 && flagsAt(12, 21) == 8);          // the cells beside it keep their diagonal
-        CHECK(occupants.lastFilter == viewFilter);                    // the occupants are those of the current view
         host.networkFlags[road] = 0x1000000;
         maker->DoTerrainHidingForCells(rect, false);
         CHECK(flagsAt(11, 20) == 0xb);
@@ -1928,6 +1929,94 @@ int main() {
         CHECK(held == walked);
         CHECK(walked.queries == 4 && held.queries == 2);
         CHECK(held.visible == std::vector<bool>({true, false, false}) && held.cells.at({10, 20}) == 0 && held.cells.at({20, 20}) == 0);
+    }
+
+    // ---- 10c. the work of a changed view filter: only what the change shows or hides -----------------------------
+    {
+        FakeHost host;
+        FakeOccupantManager occupants;
+        occupants.applyFilter = true;
+        auto* first = new FakeFilter();
+        auto* loader = new FakeLoader();
+        auto* coordinator = new FakeCoordinator();
+        host.occupantManager = &occupants;
+        host.viewFilter = first;
+        host.loader = loader;
+        host.coordinator = coordinator;
+        host.defaultCellFlags = 0;
+        sc4::SetModelMakerHost(&host);
+        auto* maker = new sc4::cSC4ModelMaker();
+        maker->Init();
+        maker->DoPostCityInit();                              // in view: the cells 20..40 by 30..50
+        CHECK(maker->LoadRect().x0 < 20 && maker->LoadRect().x1 > 40);
+        struct CountingFilter final : sc4::cSC4OccupantFilter {
+            std::map<cISC4Occupant*, int> asked;
+            std::set<cISC4Occupant*> leftOut;
+            bool IsOccupantIncluded(cISC4Occupant* occupant) override { ++asked[occupant]; return leftOut.count(occupant) == 0; }
+        };
+        auto* one = new CountingFilter();
+        auto* two = new CountingFilter();
+        one->AddRef();
+        two->AddRef();
+        // walls: the host counts how often their models are asked for, and makes none
+        const auto made = [&occupants](std::uint32_t type, int x) {
+            auto* occupant = new FakeOccupant();
+            occupant->type = type;
+            occupant->cells = SC4CellRect{x, 40, x, 40};
+            occupant->placeable = new FakePlaceable();
+            occupants.occupants.push_back(occupant);
+            return occupant;
+        };
+        FakeOccupant* wall = made(sc4::kModelOccupantTypeRetainingWall, 30);
+        FakeOccupant* street = made(sc4::kModelOccupantTypeNetwork, 31);
+        FakeOccupant* hidden = made(sc4::kModelOccupantTypeRetainingWall, 32);
+        host.networkFlags[street] = 0;
+        two->leftOut = {hidden};
+        one->leftOut = {hidden, street};
+        const auto change = [maker](CountingFilter* filter) {
+            cISC4OccupantFilter* information = filter;
+            FakeMessage message;
+            message.type = sc4::kMessageViewFilterChange;
+            message.void2 = &information;
+            maker->DoMessage(&message);
+        };
+        change(one);
+        CHECK(host.wallModelCalls == 1 && wall->placeable->visible && !street->placeable->visible && !hidden->placeable->visible);
+        // the terrain hiding asks the filter about the street alone, and an occupant that stays hidden costs its one question
+        CHECK(one->asked[wall] == 1 && one->asked[hidden] == 1 && one->asked[street] == 2);
+        CHECK(coordinator->calls == 1);
+        coordinator->calls = 0;
+        change(two);
+        CHECK(host.wallModelCalls == 1);                      // tried for this view already, and it has none
+        CHECK(street->placeable->visible && host.TerrainCellFlags(31, 40) == 3 && coordinator->calls == 2);
+        coordinator->calls = 0;
+        change(one);
+        CHECK(!street->placeable->visible && host.TerrainCellFlags(31, 40) == 0 && coordinator->calls == 2);   // the street is told it went
+        // a wall whose marks went (it changed) is tried again; one the running load still comes to is left to it, out of view only
+        wall->placeable->zooms = wall->placeable->rotations = 0;
+        change(two);
+        CHECK(host.wallModelCalls == 2);
+        FakeOccupant* far = made(sc4::kModelOccupantTypeRetainingWall, 41);
+        FakeOccupant* near = made(sc4::kModelOccupantTypeRetainingWall, 40);
+        maker->DoViewTranslationChange();                     // starts a load
+        CHECK(loader->startCalls == 1 && maker->LoadRect().x1 >= 41);
+        loader->comesFrom = 40;
+        change(one);
+        CHECK(host.wallModelCalls == 3 && near->placeable->zooms != 0 && far->placeable->zooms == 0 && far->placeable->visible);
+        loader->comesFrom = 1000;
+        change(two);
+        CHECK(host.wallModelCalls == 4 && far->placeable->zooms != 0);
+        maker->Release();
+        for (cISC4Occupant* occupant : occupants.occupants) {
+            static_cast<FakeOccupant*>(occupant)->placeable->Release();
+            occupant->Release();
+        }
+        first->Release();
+        one->Release();
+        two->Release();
+        loader->Release();
+        coordinator->Release();
+        sc4::SetModelMakerHost(nullptr);
     }
 
     // ---- 11. ApplyStateEffectToModels dispatch --------------------------------------------------------------

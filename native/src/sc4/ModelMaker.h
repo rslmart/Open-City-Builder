@@ -209,6 +209,8 @@ public:
     virtual void ProcessBackgroundThreadToMainThreadCommunications() = 0;            // 0x1003639ee
     // Port (built-in mod "viewmovesim"): the load just started keeps the simulator running (its queued hidden pause goes).
     virtual void DropSimulatorPause() {}
+    // Port: the running load has yet to come to all of these cells, so it will make the models of what stands there.
+    virtual bool StillComesTo(const SC4CellRect& cells) const { (void)cells; return false; }
 };
 
 // ---- seam: cSC4AnimationCoordinator (unrecovered owner of the occupant animations) --------------------------
@@ -457,6 +459,7 @@ public:
     void PushDeferredForTest(cISC4Occupant* occupant, DeferredOccupantOperation::OperationType type) { PushDeferred(occupant, type); }
     void ClearDeferredForTest() { deferred_.clear(); }
     bool OccupantFilterIterationFunction(cISC4Occupant* occupant);       // 0x100311ee4
+    bool NeedsModelsNow(cISC4Occupant* occupant, cISC43DPlaceableObject* placeable, std::uint32_t type) const;   // port
     bool DoTerrainHidingForCells(const SC4RectT<int>& rect, bool hide);  // 0x10031200e
     void RemoveModelsInappropriateForRotation(int rotation);             // 0x1003127ec
     void LoadOccupantModelsForZoomAndRotation(cISC4Occupant* occupant, int zoom, int rotation);   // 0x1003128c2
@@ -552,6 +555,7 @@ private:
     IModelAnimationCoordinator* animationCoordinator_ = nullptr;    // +0xb0
     int loadRadius_[5] = {};                        // +0xb8
     SC4RectT<int> loadRect_;                        // +0xcc
+    SC4RectT<int> groundRect_;                      // port: the cells in view, loadRect_ before it grows
     int focusX_ = 0;                                // +0xdc
     int focusZ_ = 0;                                // +0xe0
     bool loadTaskActive_ = false;                   // +0xe4
