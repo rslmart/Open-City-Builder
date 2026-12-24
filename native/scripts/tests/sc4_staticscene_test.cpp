@@ -208,6 +208,28 @@ void Threads() {
     for (SC43DGridElement* e : city.elements) delete dynamic_cast<Look*>(e->model);
 }
 
+// A camera turn takes so many models out between two pictures that the removals alone are more than may wait: the next packet goes all the
+// same, and nothing in its lists is gone.
+void ManyGo() {
+    auto owned = std::make_unique<cStaticScene>(models);
+    cStaticScene& scene = *owned;
+    City city(64, scene);
+    for (int i = 0; i < 270000; ++i) dynamic_cast<Look*>(city.Add(i % 64, i / 64 % 64, 0)->model)->cell = false;
+    CHECK(scene.Extract(*city.grid, nullptr, false) && scene.drawing.Acquire() && scene.Count() == 270000);
+    while (city.elements.size() > 500) city.Remove(city.elements.size() - 1);
+    CHECK(scene.drawing.link.WaitingBytes() > (8u << 20));
+    for (const bool turned : {false, true}) {
+        if (turned) scene.AllLists();
+        CHECK(scene.Extract(*city.grid, nullptr, false) && scene.drawing.Acquire());
+        CHECK(Same(Read(scene.drawing), city.Walk()));
+        int gone = 0;
+        scene.drawing.Walk(0, 0, 63, 63, [&](std::uint32_t thing, const cS3DBoundingBox&) { gone += scene.Model(thing) == nullptr; });
+        CHECK(gone == 0);
+    }
+    owned.reset();
+    for (SC43DGridElement* e : city.elements) delete dynamic_cast<Look*>(e->model);
+}
+
 // 520,000 ground textures (95 % of a 512 city's things), each in 2.6 quadrants of 512 x 512.
 void Big() {
     using Clock = std::chrono::steady_clock;
@@ -265,7 +287,10 @@ void Big() {
 int main(int argc, char** argv) {
     platform::MarkMainThread();
     if (argc > 1 && std::strcmp(argv[1], "big") == 0) Big();
-    else Threads();
+    else {
+        Threads();
+        ManyGo();
+    }
     if (failures == 0) std::printf("sc4_staticscene: all checks passed\n");
     return failures == 0 ? 0 : 1;
 }

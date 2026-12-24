@@ -4,8 +4,8 @@
 //
 // The reports (a model inserted, removed, moved, changed) only mark what they touch: a quadrant whose list or whose things' static
 // flag changed (SC4QuadGrid::changes), a thing whose box or look did. Extract sends the marked ones as they are then. However many reports
-// come between two pictures, and in a city that is just loading, a thing is sent once; and while the drawing has much to read,
-// nothing is sent and the marks stay. So there is no overflow and no copy of the whole city to get over one. Another grid (zoom,
+// come between two pictures, and in a city that is just loading, a thing is sent once; and while the drawing has much to read
+// and has not taken the last packet, nothing is sent and the marks stay. So there is no overflow and no copy of the whole city to get over one. Another grid (zoom,
 // rotation) sends all the lists, not the boxes. A kept draw is written down for one view: another zoom or rotation marks them all.
 #pragma once
 
@@ -91,7 +91,9 @@ public:
         if (recorder) MarkKept(*recorder);
         if (!all && marked_.empty() && markedPages_.empty() && changed_.empty()) return false;
         FreeReturned();
-        if (drawing.link.WaitingBytes() > kWaitingLimit) return false;
+        // Only a packet that the drawing has not taken yet may hold back the next one: what else waits (the removals since) is read with
+        // this one, however much it is. A camera turn after a data view takes hundreds of thousands of models out at once.
+        if (drawing.link.Unread() && drawing.link.WaitingBytes() > kWaitingLimit) return false;
         const auto dimension = static_cast<std::uint32_t>(grid.Dimension());
         if (all) {
             for (const scene::StaticQuadrant*& last : quadrants_)
