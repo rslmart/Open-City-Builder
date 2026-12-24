@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdio>
 #include <memory>
+#include <string>
 #include <thread>
 
 #include "app/ScriptView.h"
@@ -551,18 +552,15 @@ int main() {
         CHECK(changes == 1 && panel.shown == 0);
         answers();
         CHECK(panel.shown == 1 && !second && CityCallsWaited().count == 1 && CityCallsWaited().longestMs >= 20.0);
-        // a refresh: one under way, and one more after it for all that was wanted meanwhile, the last of it
+        // a refresh: one under way, and one more after it for all that was wanted meanwhile
         panel.shown = works = 0;
         const auto refresh = [&] { CityRefresh(panel.token, work, show(&panel)); };
         ++s.parkDepth;
         {
             const CityReleaseWindow window;
             refresh();
-            CityRefresh(panel.token, work, [&](int) { panel.shown += 100; });   // not this one: a later one came
-            CityRefresh(panel.token, work, [&](int n) {
-                panel.shown += 10;
-                panel.last = n;
-            });
+            refresh();
+            refresh();
         }
         --s.parkDepth;
         made(1);
@@ -572,7 +570,7 @@ int main() {
         made(2);
         answers();
         { const CityReleaseWindow window; Sleep(10); }
-        CHECK(works == 2 && panel.shown == 11 && panel.last == 2);
+        CHECK(works == 2 && panel.shown == 2 && panel.last == 2);
         // another choice: what is under way is not shown, and the next is asked at once
         ++s.parkDepth;
         {
@@ -585,21 +583,56 @@ int main() {
         made(4);
         answers();
         { const CityReleaseWindow window; Sleep(10); }
-        CHECK(works == 4 && panel.shown == 12 && panel.last == 4);
+        CHECK(works == 4 && panel.shown == 3 && panel.last == 4);
         CHECK(wrong == 0 && fake.ticks == ticks);
-        // with the city a refresh is made at once, whatever is under way
+        // with the city and nothing waiting a call is made at once. While a change waits (A), a change and a read made with the city, as in a
+        // turn, wait behind it
+        std::string city, read;
+        ++s.parkDepth;
+        {
+            const CityReleaseWindow window;
+            CityCall(panel.token, [&] { return city += 'A', 0; }, [](int) {});
+        }
+        CHECK(!CityCallsAtOnce());
+        CityCall(panel.token, [&] { return city += 'B', 0; }, [](int) {});
+        CityCall(panel.token, [&] { return city; }, [&](const std::string& now) { read = now; });
+        CHECK(city.empty() && read.empty());
+        fake.HandleToolEvents();   // the turn's
+        --s.parkDepth;
+        CHECK(city == "AB" && read == "AB" && CityCallsAtOnce());
+        // answers run while this thread has the city. One asks again, which is made at once: what was wanted before it is not made after it
+        panel.shown = works = 0;
+        const auto held = [&](int n) {
+            ++panel.shown;
+            panel.last = n;
+        };
+        const auto ask = [&] { CityRefresh(panel.token, work, held); };
+        ++s.parkDepth;
+        {
+            const CityReleaseWindow window;
+            CityRefresh(panel.token, work, [&](int n) {
+                held(n);
+                if (panel.shown == 1) ask();
+            });
+            ask();
+        }
+        --s.parkDepth;
+        made(1);
+        ToolReplyQueue().Run();
+        { const CityReleaseWindow window; Sleep(10); }
+        CHECK(works == 2 && panel.shown == 2 && panel.last == 2);
+        // ... and a refresh made at once is newer than the answer that is still on its way, which is not shown after it
         panel.shown = works = 0;
         ++s.parkDepth;
         {
             const CityReleaseWindow window;
-            refresh();
+            ask();
         }
-        CityRefresh(panel.token, [&] { return ++works; }, [&](int) { ++panel.shown; });
-        CHECK(works == 1 && panel.shown == 1);
         --s.parkDepth;
-        made(2);
-        answers();
-        CHECK(panel.shown == 2);
+        made(1);
+        ask();
+        ToolReplyQueue().Run();
+        CHECK(works == 2 && panel.shown == 1 && panel.last == 2);
         // an answer that asks again itself: that is the last one wanted, and what waited from before is not made after it
         panel.shown = works = 0;
         ++s.parkDepth;

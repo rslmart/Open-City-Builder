@@ -1,9 +1,11 @@
-// cSC4App city life cycle: new city, close with / without saving, the quit requests and the application messages.
+// cSC4App city life cycle: new city, close with / without saving, the quit requests and the application messages. And, with a simulation
+// thread (mod "simthread"), a panel's change that waits for the city: made before a save is written, dropped when the city is left unsaved.
 #include <cstdio>
 #include <fstream>
 #include <string>
 #include <vector>
 
+#include "platform/ToolEvents.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/App.h"
 #include "sc4/CellKey.h"
@@ -71,9 +73,19 @@ struct CityHost final : sc4::ICityHost {
     void PostMessage(cIGZMessage2*) override {}
     void SendMessage(cIGZMessage2*) override {}
 };
+// The simulation thread: no ticks, it only makes the calls that wait.
+struct SimHooks final : platform::CityWorkerHooks {
+    bool CanTick() override { return false; }
+    double MsUntilTick() override { return 0.0; }
+    std::uint32_t Tick(std::uint32_t) override { return 0; }
+    void HandleToolEvents() override {
+        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& e) { e.call(); });
+    }
+};
 }  // namespace
 
 int main() {
+    platform::MarkMainThread();
     Server server;
     SL::spMS2 = &server;
     auto* app = new cSC4App("SimCity 4");
@@ -216,6 +228,50 @@ int main() {
         std::ofstream("/tmp/appcity_script.lua") << "x";
         cRZString existing("/tmp/appcity_script.lua"), missing("/tmp/does_not_exist.lua");
         CHECK(app->FindTestScript(existing) && !app->FindTestScript(missing));
+    }
+
+    // port (mod "simthread"): a change that a panel made while the simulation thread had the city, and that still waits
+    {
+        SimHooks sim;
+        platform::CityStartWorker(platform::SimThreadMode::Normal, &sim);
+        platform::CityToken panel;
+        int funding = 0;               // the city's
+        std::vector<int> written;      // ... as each save wrote it
+        const char* file = "sc4_appcity_test_save.sc4";
+        hooks.createSavePathForCity = [&](const cRZString&, std::uint32_t, cRZString& out) { out.AssignFromCString(file); };
+        hooks.writeLoadSaveVersion = [&](cIGZPersistDBSegment*) { written.push_back(funding); return true; };
+        const auto change = [&](int to) {
+            ++platform::CityLockData().parkDepth;   // the thread takes nothing yet
+            {
+                const platform::CityReleaseWindow window;
+                platform::CityCall(panel, [&funding, to] { return funding = to; }, [](int) {});
+            }
+            --platform::CityLockData().parkDepth;
+            CHECK(funding != to);
+        };
+        const auto newCity = [&] {
+            CHECK(app->RequestNewCity(&holder) && app->GetCity() == city);
+            city->path = file;
+        };
+        newCity();
+        change(1);   // Save
+        app->RequestSaveCity(false, false);
+        CHECK(written.size() == 1 && written.back() == 1);
+        change(2);   // Save and Exit
+        CHECK(app->RequestQuit(false, true));
+        CHECK(written.size() == 2 && written.back() == 2);
+        change(3);   // to the region without saving: dropped, and the thread finds nothing to do on the city that went
+        CHECK(app->RequestGoToRegionView(false) && app->GetCity() == nullptr && platform::ToolEventQueue().Empty());
+        {
+            const platform::CityReleaseWindow window;
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        CHECK(funding == 2);
+        newCity();
+        change(4);   // the window is closed: the thread is joined first, then the app closes the city (game_main_linux.cpp)
+        platform::CityShutdownRelease();
+        CHECK(app->CloseCity() && platform::ToolEventQueue().Empty() && funding == 2);
+        std::remove(file);
     }
 
     // plug-in libraries and shutdown

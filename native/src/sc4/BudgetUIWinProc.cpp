@@ -364,7 +364,7 @@ bool cSC4BudgetUIWinProc::DoMessage(cIGZMessage2* message) {
     if (!message) return true;
     const std::uint32_t type = message->GetType();
     if (type - kBudgetUIMsgFundsChanged < 2u) {
-        Stale();
+        if (platform::CityCallsAtOnce()) pendingUpdate_ = true;   // else the view's Update() asks: it hears these messages too
     } else if (type == kBudgetUIMsgAnimationTick && pendingUpdate_) {
         pendingUpdate_ = false;
         if (visible_) UpdateBalanceSheetInfo();   // port: a closed panel copies nothing (ShowWindow fills it)
@@ -373,15 +373,12 @@ bool cSC4BudgetUIWinProc::DoMessage(cIGZMessage2* message) {
 }
 
 // @ 0x1002e8ba2.
+// Port: with the city (the mod off) the next animation tick refreshes the sheet. Without it (mod "simthread") an open sheet asks now: a tick
+// that wants the city would be a turn.
 void cSC4BudgetUIWinProc::Update() {
-    if (IsVisible()) Stale();
-}
-
-// The figures have changed. With the city (the mod off) the next animation tick refreshes the sheet. Without it (mod "simthread") an open
-// sheet asks at once: a tick that wants the city would be a turn.
-void cSC4BudgetUIWinProc::Stale() {
+    if (!IsVisible()) return;
     if (platform::CityCallsAtOnce()) pendingUpdate_ = true;
-    else if (IsVisible()) UpdateBalanceSheetInfo();
+    else UpdateBalanceSheetInfo();
 }
 
 // @ 0x1002e489c: subscribe / unsubscribe the three message types and the animation tick channel.

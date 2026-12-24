@@ -1093,8 +1093,15 @@ int main() {
                 proc->Update();        // the view's, on the funds message
                 proc->DoMessage(&funds);   // its own
                 CHECK(!proc->WantsTick());
-                wait([&] { return shownBy() == so + 2; });   // one under way, one more for what came meanwhile
+                wait([&] { return shownBy() == so + 1; });
                 CHECK(sheet() != got);
+                // one read for the two notices: whatever that answer asked for is made before this call, and answered with it
+                std::atomic<bool> behind{false};
+                platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [&behind] { behind = true; }});
+                platform::citylock::Wake(platform::CityLockData());
+                wait([&] { return behind.load(); });
+                platform::ToolReplyQueue().Run();
+                CHECK(shownBy() == so + 1);
             }
             CHECK(g_taken == 0);
             got = sheet();

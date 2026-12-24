@@ -10,6 +10,7 @@
 //  * PartialCloseCity pauses the game (all but graphics) and never resumes it itself.
 #include "platform/CityLock.h"
 #include "platform/PerfLog.h"
+#include "platform/ToolEvents.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -498,6 +499,7 @@ bool cSC4App::PartialCloseCity() {
         sc4::SC4GamePause(true, false, true, true, true);
         RunMessageServerPump(100, 500, 5000);
         RunMessageServer2Pump(100, 500, 5000);
+        platform::ToolEventQueue().Drop();   // port (simulation thread): what still waits was for this city; a save has it already
         PostCityMessage(city_, 0x26d31ec2, 0, 0, false);
         city_->Shutdown();
         PostCityMessage(city_, 0x26d31ec3, 0, 0, true);
@@ -643,6 +645,7 @@ bool cSC4App::SaveCityTo(const cRZString& path, bool alternate, const cRZString*
     } lap;
     platform::PerfNote("city: SaveCity begins");
     const platform::CityExclusive whole("save");
+    platform::FinishToolEvents();   // port (simulation thread): what the player did, in a panel too, is in the city that is written
     // Port (simulation thread): what the tools of this turn posted has not reached the city yet, as it has when a frame pumps
     if (platform::CityLockData().stepsHere) RunMessageServer2Pump(0, 64, 4);
     sc4::cSC4AutoGamePause pause(false, true, true, true);

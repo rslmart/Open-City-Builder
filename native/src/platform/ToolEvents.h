@@ -178,7 +178,7 @@ public:
         }
         citylock::Wake(CityLockData());
     }
-    bool Empty() {   // tests and a test script's input verbs
+    bool Empty() {   // a panel's call (CityCallsAtOnce), tests and a test script's input verbs
         const std::lock_guard<std::mutex> lock(mutex_);
         return waiting_.empty();
     }
@@ -262,6 +262,14 @@ inline ToolEvents& ToolEventQueue() {
     return events;
 }
 
+// What waits is made now by this thread, which has the city: before a change of the tools, and before a save is written.
+inline void FinishToolEvents() {
+    const CityLockState& city = CityLockData();
+    if (city.mode != SimThreadMode::Normal || !CityWorkerExists() || !OwnsCityLock() || ToolEventQueue().Handling()) return;
+    if (city.asking) ToolEventQueue().ShowAsked();   // a dialog one of them opened comes first
+    city.hooks->HandleToolEvents();
+}
+
 inline bool OnSimThread() { return CityWorkerExists() && CitySimThreadMode() == SimThreadMode::Normal && !OnMainThread(); }
 
 // A tool's dialog: `after` gets what `show` returns. Both at once where this is not the simulation thread. There the
@@ -315,17 +323,13 @@ inline ToolReplies& ToolReplyQueue() {
 }
 
 // ---- what a panel wants of the city ----------------------------------------------------------------------------------------
-// The mirror of AskInTurn, for a window's procedure on the main thread. CityCall(token, work, show): `work` is made with the city and
-// returns a value, `show(value)` is made on the main thread and reads nothing but that value and the panel.
-//  - Both at once, inside the call, with the mod off, in lockstep or when the caller has the city (CityCallsAtOnce).
-//  - Else `work` waits among the tools' events for the city's next owner (the simulation thread between two ticks, also under a pause) and
-//    `show` comes with the tools' replies, in a later frame, without the city.
-//  - `work` never touches the panel, which may be gone by then: it holds by value what it works with. `show` may hold the panel's `this`: it
-//    is made only while the token it was asked with is alive and not cancelled.
-//  - Every `work` is made, in the order of the calls: a change of the city is not lost with its token, only its `show`. (The end of the city
-//    view drops both, as it drops the tools' events.)
-//  - A panel that reads again and again asks by CityRefresh: one call under way for a token, and after it one more if any was wanted since,
-//    the last one that was wanted.
+// CityCall(token, work, show), the mirror of AskInTurn: `work` is made with the city and returns a value, `show(value)` on the main thread.
+// Both at once with the mod off, in lockstep, or with the city in hand and nothing waiting; else behind what waits, `show` in a later frame.
+// `work` holds by value what it needs and looks the city's things up itself: the panel may be gone. A change is made though its token died;
+// a save makes those that wait first, a city that is left drops them.
+// `show` only shows, from the value and the panel: it runs only while its token lives. One token for each thing shown; Cancel() at a hide or
+// another choice; a CityRefresh made at once cancels it too, being newer than every answer under way.
+// CityRefresh is "read again": one call under way for a token, and one more after it (the first one's `work` and `show`) if wanted meanwhile.
 
 // A panel keeps one for each thing that it shows of the city, apart from what a call holds. All of it is the main thread's.
 class CityToken {
@@ -341,7 +345,7 @@ private:
     struct State {
         std::uint32_t serial = 0;
         bool asked = false;            // a CityRefresh is under way
-        std::function<void()> again = {};   // ... and the last one that was wanted since
+        bool stale = false;            // ... and another was wanted since
     };
     const std::shared_ptr<State> state_ = std::make_shared<State>();
     template <class Work, class Show>
@@ -350,7 +354,10 @@ private:
     friend void CityRefresh(CityToken&, Work, Show);
 };
 
-inline bool CityCallsAtOnce() { return !CityWorkerExists() || CitySimThreadMode() != SimThreadMode::Normal || OwnsCityLock(); }
+// Also with the city a call waits behind the ones that wait: made at once it would be overtaken by them.
+inline bool CityCallsAtOnce() {
+    return !CityWorkerExists() || CitySimThreadMode() != SimThreadMode::Normal || (OwnsCityLock() && ToolEventQueue().Empty());
+}
 
 // The answers that waited for the city since the perf log last took them: how many, and the longest wait (main thread).
 struct CityCallWaits {
@@ -386,19 +393,22 @@ void CityCall(const CityToken& token, Work work, Show show) {
 
 template <class Work, class Show>
 void CityRefresh(CityToken& token, Work work, Show show) {
-    if (CityCallsAtOnce()) return CityCall(token, std::move(work), std::move(show));
+    if (CityCallsAtOnce()) {
+        token.Cancel();
+        return CityCall(token, std::move(work), std::move(show));
+    }
     if (token.state_->asked) {
-        token.state_->again = [&token, work = std::move(work), show = std::move(show)] { CityRefresh(token, work, show); };
+        token.state_->stale = true;
         return;
     }
     token.state_->asked = true;
-    CityCall(token, std::move(work), [&token, show = std::move(show)](const auto& value) mutable {
+    CityCall(token, work, [&token, work, show](const auto& value) mutable {
         const auto state = token.state_;   // the token lives: its serial has just said so
         const std::uint32_t serial = state->serial;
-        const auto again = std::exchange(state->again, {});
+        const bool stale = std::exchange(state->stale, false);
         state->asked = false;
-        show(value);   // it may cancel, or end the panel
-        if (again && state->serial == serial && !state->asked) again();   // (asked: show() wanted something newer itself)
+        show(value);   // it may cancel, ask again, or end the panel
+        if (stale && state->serial == serial && !state->asked) CityRefresh(token, work, show);
     });
 }
 

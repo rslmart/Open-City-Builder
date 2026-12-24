@@ -378,7 +378,6 @@ private:
     void ShowBalanceSheet();                                // UpdateBalanceSheetInfo's second half: from values_ only
     static void ReadValues(Values& values);                 // CalculateValues into any record (port)
     void ShowPage();                                        // ShowWindow's first half: the page of expenseView_
-    void Stale();                                           // the figures have changed
     void SetCaptionById(std::uint32_t id, const cIGZString& caption);
     void SetVisibleById(std::uint32_t id, bool visible);
     void SetEnabledById(std::uint32_t id, bool enabled);

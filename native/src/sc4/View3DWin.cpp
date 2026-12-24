@@ -964,15 +964,6 @@ cSC4ViewInputControl* cSC4View3DWin::GetCurrentViewInputControl() {         // 0
     return tools_.empty() ? nullptr : tools_.back();
 }
 
-// Port (built-in mod "simthread"): what the mouse did before a change of the tools belongs to those that there are now.
-static void FinishToolEvents() {
-    const platform::CityLockState& city = platform::CityLockData();
-    if (city.mode == platform::SimThreadMode::Normal && platform::CityWorkerExists() && platform::OwnsCityLock() && !platform::ToolEventQueue().Handling()) {
-        if (city.asking) platform::ToolEventQueue().ShowAsked();   // a dialog one of them opened comes first
-        city.hooks->HandleToolEvents();
-    }
-}
-
 void cSC4View3DWin::DropCapture() {
     if (!platform::OnSimThread()) return (void)GZReleaseCapture();
     platform::ToolReplyQueue().Make([this, press = toolsPress_] {
@@ -993,7 +984,7 @@ void cSC4View3DWin::ShowToolCursor(cSC4ViewInputControl* control) {
 
 bool cSC4View3DWin::SetCurrentViewInputControl(cSC4ViewInputControl* control, int operation) {   // 0x1007823ae
     if (!platform::ToolEventQueue().Handling()) platform::AssertMainSide("the view's tools");
-    FinishToolEvents();
+    platform::FinishToolEvents();   // port (mod "simthread"): what the mouse did before belongs to the tools there are now
     platform::Breadcrumb("view: set tool %#x (operation %d)", control ? control->GetID() : 0u, operation);
     if (control) control->SetWindow(static_cast<cIGZWin*>(static_cast<cGZWin*>(this)));
     cSC4ViewInputControl* previous = GetCurrentViewInputControl();
@@ -1043,7 +1034,7 @@ void cSC4View3DWin::SendViewInputControlChangeMessage(cSC4ViewInputControl* prev
 
 bool cSC4View3DWin::RemoveCurrentViewInputControl(bool keepCursor) {        // 0x100782660
     if (!platform::ToolEventQueue().Handling()) platform::AssertMainSide("the view's tools");
-    FinishToolEvents();
+    platform::FinishToolEvents();   // port (mod "simthread"): what the mouse did before belongs to the tools there are now
     cSC4ViewInputControl* control = GetCurrentViewInputControl();
     if (!control) return false;
     platform::Breadcrumb("view: remove tool %#x", control->GetID());
