@@ -2515,11 +2515,13 @@ int RunScenario(const std::string& path) {
             SDL_Event e{};
             e.type = SDL_EVENT_MOUSE_MOTION; e.motion.windowID = SDL_GetWindowID(gWindow); e.motion.x = x; e.motion.y = y;
             SDL_PushEvent(&e); PumpEvents(); Frame(); Nap();
-        } else if (command == "sdlsweep") {   // sdlsweep X0 Y0 X1 Y1 MS [1]: real SDL pointer motions to and fro between two game points, one a frame
-            // and a second each way, for MS ms, in the game's own loop (its frames go by turns, mod "simthread"); 1: with the left button held
+        } else if (command == "sdlsweep") {   // sdlsweep X0 Y0 X1 Y1 MS [1 [KEY]]: real SDL pointer motions to and fro between two game points, one a frame
+            // and a second each way, for MS ms, in the game's own loop (its frames go by turns, mod "simthread"); 1: with the left button held;
+            // KEY (SDL's name) is pressed and released half way
             float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
             int ms = 0, drag = 0;
-            words >> x0 >> y0 >> x1 >> y1 >> ms >> drag;
+            std::string half;
+            words >> x0 >> y0 >> x1 >> y1 >> ms >> drag >> half;
             x0 = GameToWindowX(x0), y0 = GameToWindowY(y0), x1 = GameToWindowX(x1), y1 = GameToWindowY(y1);   // the window may have fewer points
             const auto button = [&](SDL_EventType type, float x, float y) {
                 SDL_Event b{};
@@ -2538,6 +2540,15 @@ int RunScenario(const std::string& path) {
                 e.motion.state = drag && n > 0 ? SDL_BUTTON_LMASK : 0;
                 SDL_PushEvent(&e);
                 if (drag && n == 0) button(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y);
+                if (!half.empty() && ScriptNowMs() >= start + ms / 2) {
+                    for (const bool down : {true, false}) {
+                        SDL_Event k{};
+                        k.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+                        k.key.windowID = SDL_GetWindowID(gWindow); k.key.key = SDL_GetKeyFromName(half.c_str()); k.key.down = down;
+                        SDL_PushEvent(&k);
+                    }
+                    half.clear();
+                }
                 PumpEvents(); Frame(); Nap();
             }
             if (drag) button(SDL_EVENT_MOUSE_BUTTON_UP, x, y);
@@ -2626,12 +2637,12 @@ int RunScenario(const std::string& path) {
             }
         } else if (command == "disasters") {   // disasters: the disaster menu's items (exemplar ids with their effect and manager)
             native::NativeDisasterMenuReport();
-        } else if (command == "disaster") {   // disaster HEXID: what picking that item of the disaster menu does (the tool becomes current)
-            std::string hex;
-            words >> hex;
+        } else if (command == "disaster") {   // disaster HEXID [HEXTYPE]: what picking that item of the disaster menu does (the tool becomes current), or of another catalog type (4a2b2467: puzzle pieces, 6a47<rule>)
+            std::string hex, type = "4a2b2464";
+            words >> hex >> type;
             const std::uint32_t id = std::uint32_t(std::strtoul(hex.c_str(), nullptr, 16));
             sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
-            if (view) view->InvokeCatalogItemCommand(0x4a2b2464u, id, false);
+            if (view) view->InvokeCatalogItemCommand(std::uint32_t(std::strtoul(type.c_str(), nullptr, 16)), id, false);
             std::printf("disaster %08x: %s\n", id, view ? (view->GetCurrentViewInputControl() ? "a tool is current" : "no tool") : "no view");
         } else if (command == "rdrag") {   // rdrag X Y DX DY MS: a real SDL right-button drag (window points), held for MS ms of frames
             float x = 0, y = 0, dx = 0, dy = 0;
