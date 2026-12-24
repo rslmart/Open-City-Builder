@@ -510,8 +510,16 @@ void InstallCityServices(cSC4App& app) {
     hooks.busy = [](bool) {};
     hooks.flushGraphics = [] {};
     hooks.destroyCurrentScreen = [] { if (g_screens.destroyCurrentScreen) g_screens.destroyCurrentScreen(); };
-    hooks.createCityScreen = [] { if (g_screens.createCityScreen) g_screens.createCityScreen(); };
-    hooks.createRegionScreen = [] { if (g_screens.createRegionScreen) g_screens.createRegionScreen(); };
+    // Port (built-in mod "simthread"): a tutorial city runs without the thread. Said before the view is made, which asks whether there
+    // is one; the loaded city's saved flag is read by now.
+    hooks.createCityScreen = [] {
+        platform::CityHideWorker(NativeTutorialRunning());
+        if (g_screens.createCityScreen) g_screens.createCityScreen();
+    };
+    hooks.createRegionScreen = [] {
+        platform::CityHideWorker(false);
+        if (g_screens.createRegionScreen) g_screens.createRegionScreen();
+    };
     static bool subscribed = false;
     if (std::getenv("SC4_DEBUG")) std::printf("save: message server %p\n", static_cast<void*>(SL::spMS2));
     if (!subscribed && SL::spMS2) subscribed = SL::spMS2->AddNotification(&g_citySave, kMessageSaveStarted);

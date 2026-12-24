@@ -25,6 +25,7 @@
 //    worker reads it each time it gets the lock and does not tick.
 //  - Quit: CityShutdownRelease (once, never reacquires) and the test-only lockstep hand-off CityLockstepTick are the only other
 //    ways the main thread lets go of the lock.
+//  - A tutorial city (CityHideWorker): the worker is hidden while the main thread keeps the lock, and all runs as with the mod off.
 // With the thread off (the mod off, the Vulkan renderer, SC4_FIXEDSTEP without SC4_SIMTHREAD_LOCKSTEP) no worker exists, the lock
 // is never touched, the release windows do nothing and the owner checks are the main-thread checks of platform/MainThread.h.
 // Lock order: the city lock, then any other (texture table, sndsys, job pool, message queue, perflog). Timing reads the
@@ -129,9 +130,10 @@ struct CityLockState {
     bool loop = false, turns = false;          // main thread only: inside a CityLoop; this frame, and up to the next, goes by turns
     std::uint64_t pictures = 0, turnsTaken = 0, turnsRefused = 0;       // frames that go by turns, those with one, and tries that failed
     std::uint64_t waits = 0, needs[static_cast<int>(CityNeedReason::Count)] = {};   // blocking takes while frames go by turns, and why
-    std::atomic<bool> worker{false};           // a simulation thread exists (from its start to the join at quit)
+    std::atomic<bool> worker{false};           // a simulation thread exists (from its start to the join at quit) and is not hidden
     std::atomic<std::thread::id> owner{};      // who holds the city lock (empty while nobody does)
-    SimThreadMode mode = SimThreadMode::Off;   // fixed before the worker starts
+    std::atomic<SimThreadMode> mode{SimThreadMode::Off};   // changed by the lock's owner (start, CityHideWorker); any thread reads it
+    SimThreadMode hidden = SimThreadMode::Off; // the mode of a hidden worker (CityHideWorker); Off: none is
     int nest = 0;                              // the main thread's nesting depth (main thread only)
     int parkDepth = 0;                         // park scopes; read and written with the lock held
     bool asking = false;                       // the same: a tool has asked for a dialog and has no answer yet (platform/ToolEvents.h): no tick, no step
@@ -166,8 +168,9 @@ inline CityLockState& CityLockData() {
 }
 
 inline bool CityWorkerExists() { return CityLockData().worker.load(std::memory_order_acquire); }
-inline SimThreadMode CitySimThreadMode() { return CityLockData().mode; }
-inline bool SimThreadActive() { return CityLockData().mode != SimThreadMode::Off; }
+inline bool CityWorkerHidden() { return CityLockData().hidden != SimThreadMode::Off; }
+inline SimThreadMode CitySimThreadMode() { return CityLockData().mode.load(std::memory_order_relaxed); }
+inline bool SimThreadActive() { return CitySimThreadMode() != SimThreadMode::Off; }
 // The tick's early end (rule H): an inline relaxed load of a flag that is only ever set while a worker exists.
 inline bool CityLockWanted() {
     const CityLockState& s = CityLockData();
@@ -570,11 +573,29 @@ inline void CityEndFrame() {
     CityLockState& s = CityLockData();
     if (s.turns && s.nest == 1 && OwnsCityLock()) citylock::GiveMain(s);
 }
+// A tutorial city runs the old way, for its windows and tasks touch the city on nearly every event: while hidden, every question here
+// answers as with the mod off (no worker, mode Off), and the thread stays as it is, out of the lock that the main thread keeps: it has
+// no way to it until a release. Undone by another city, the region screen and quit. The main thread, with the city; what the turns
+// left behind goes at both switches. Without a thread, or a second time, nothing.
+inline void CityHideWorker(bool hide) {
+    CityLockState& s = CityLockData();
+    if (hide == CityWorkerHidden() || (hide && !CityWorkerExists())) return;
+    AssertCityOwner("CityHideWorker");
+    s.turns = s.stepsAlone = s.stepsHere = s.stepAsked = false;   // turns left set would let the city go at the frame's end
+    s.patientTries = 0;
+    s.asked.store(0, std::memory_order_relaxed);   // an ask or an event left over would cut every tick short
+    s.toolEvents.store(false, std::memory_order_relaxed);
+    s.pace.SetBehind(false);
+    s.mainHoldSince = s.mainPartSince = PerfNowMs();   // the perf log's: no hold of a whole tutorial
+    s.hidden = s.mode.exchange(s.hidden, std::memory_order_relaxed);
+    s.worker.store(!hide, std::memory_order_release);
+}
 // Quit (R4): once, from the main thread while it owns the lock. Quit and a permanent park are set, the lock is let go for good,
 // the worker is woken and joined; afterwards no worker exists (the owner checks take the main-thread path) and the reacquire
 // hook runs once on the main thread (the GL context is still alive). A second call does nothing.
 inline void CityShutdownRelease() {
     CityLockState& s = CityLockData();
+    CityHideWorker(false);   // first: a hidden thread is joined too
     if (!s.worker.load(std::memory_order_acquire)) return;
     s.quit = true;
     s.parkDepth += 1 << 20;
