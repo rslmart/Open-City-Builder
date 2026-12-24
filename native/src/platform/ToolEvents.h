@@ -373,7 +373,7 @@ void CityRefresh(CityToken& token, Work work, Show show) {
         const auto again = std::exchange(state->again, {});
         state->asked = false;
         show(value);   // it may cancel, or end the panel
-        if (again && state->serial == serial) again();
+        if (again && state->serial == serial && !state->asked) again();   // (asked: show() wanted something newer itself)
     });
 }
 

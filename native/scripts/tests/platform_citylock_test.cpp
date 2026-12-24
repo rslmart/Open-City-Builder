@@ -574,6 +574,21 @@ int main() {
         made(2);
         answers();
         CHECK(panel.shown == 2);
+        // an answer that asks again itself: that is the last one wanted, and what waited from before is not made after it
+        panel.shown = works = 0;
+        ++s.parkDepth;
+        {
+            const CityReleaseWindow window;
+            CityRefresh(panel.token, work, [&](int) { refresh(); });
+            CityRefresh(panel.token, work, [&](int) { panel.shown += 100; });
+        }
+        --s.parkDepth;
+        made(1);
+        answers();
+        made(2);
+        answers();
+        { const CityReleaseWindow window; Sleep(10); }
+        CHECK(works == 2 && panel.shown == 1);
         // an answer that ends its panel: what was wanted meanwhile is not asked
         auto last = std::make_unique<Panel>();
         works = 0;
