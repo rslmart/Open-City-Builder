@@ -1785,6 +1785,9 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         view.SetCurrentViewInputControl(tool, 2);
         platform::ToolEventQueue().Publish(view.ToolsNow());
         mgr.capture = nullptr;
+        // there is ground under every point: a miss is of the earlier view's picture alone, queued or in a turn
+        auto* const renderer = static_cast<FakeRenderer*>(view.GetRenderer());
+        const bool ground = std::exchange(renderer->pickTerrainResult, true);
         {
             const platform::CityReleaseWindow free;
             host.showsCityView = false;
@@ -1798,8 +1801,6 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         }
         CHECK(zoomLog.heard == "s:down s:up s:miss ");   // let go on the picture of the earlier view: nothing is there, the tool takes what it showed last
         zoomLog.heard.clear();
-        auto* const renderer = static_cast<FakeRenderer*>(view.GetRenderer());
-        const bool ground = std::exchange(renderer->pickTerrainResult, true);
         {
             const platform::CityReleaseWindow free;
             host.showsCityView = true;

@@ -3274,6 +3274,8 @@ void cSC43DRender::CopyMovingView(std::vector<cSC4ModelSortElement> (*serial)[2]
     movingStats.models = movingStats.recorded = movingStats.kept = 0;
 }
 
+// Vertices are borrowed (SC4DrawContext::LendVertices) only for a picture that is drawn once. One that may be drawn again (turnView_,
+// DrawKept) records copies, from RecordStart on: the drawing builds its shadows and decals anew when its view moves.
 void cSC43DRender::DrawCopiedView() {
     const double begin = platform::PerfNowMs();
     drawContext_->SetViewPass(5);

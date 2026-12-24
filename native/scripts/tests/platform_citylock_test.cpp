@@ -85,7 +85,7 @@ void Reset() {   // after CityShutdownRelease: a fresh lock for the next mode
     s.lockstepAsked = s.lockstepDone = s.days = 0;
     s.mode = SimThreadMode::Off;
     s.hooks = nullptr;
-    s.cityUp = s.handOver = false;
+    s.handOver = false;
 }
 }  // namespace
 
@@ -171,8 +171,6 @@ int main() {
     fake.can = false;
     CityStartWorker(SimThreadMode::Normal, &fake);
     CHECK(CityWorkerExists() && OwnsCityLock());
-    CHECK(NoCity());   // from the start
-    s.cityUp = true;   // a city is up (the state without one and the hand-over: below)
     // a gate closed: released, the worker only looks and sleeps
     { CityReleaseWindow window; CHECK(window.Open() && !OwnsCityLock()); Sleep(20); }
     CHECK(fake.ticks == 0 && OwnsCityLock());
@@ -660,14 +658,15 @@ int main() {
     }
     CHECK(!CityWorkerExists() && parked.ticks == 0);
 
-    // nocity and the hand-over, with a paused city: the region screen's frames have the city and are no turns; a load that failed keeps
-    // it; a load gives it back at the end of its frame and the worker makes the first picture; a leave, or a load from a city that
-    // failed, keeps it
+    // nocity and the hand-over, with a paused city: the region screen has the city, lets no release window open and takes no turns or
+    // steps; a load that failed keeps it, over an open city too; a load gives it back at the end of its top-level frame, whatever else
+    // in that frame would let it go, and the worker makes the first picture; a leave keeps it
     Reset();
     Fake loads;
     loads.can = false;
-    CityStartWorker(SimThreadMode::Normal, &loads);
+    CityStartWorker(SimThreadMode::Normal, &loads, false);
     {
+        const auto present = [] { const CityReleaseWindow window; return window.Open(); };   // as Present and the nap
         const auto frame = [](bool byTurns, const auto& in) {
             const NestScope nest;
             CityBeginFrame(byTurns, true);
@@ -685,9 +684,10 @@ int main() {
             const std::uint64_t pictures = s.pictures;
             CHECK(NoCity());
             frame(false, [] {});
+            CHECK(!present());
             frame(false, [&] { load(false); });
             Sleep(50);
-            CHECK(NoCity() && OwnsCityLock() && loads.steps == 0 && s.pictures == pictures);
+            CHECK(NoCity() && !present() && s.owner.load() == std::this_thread::get_id() && loads.steps == 0 && s.pictures == pictures);
             frame(false, [&] {
                 { const NestScope handler; load(true); CityHandOver(); }
                 CHECK(OwnsCityLock());   // not under the feet of what loaded it
@@ -696,17 +696,45 @@ int main() {
             const double limit = Now() + 5000;
             while (loads.steps == 0 && Now() < limit) Sleep(0.5);
             CHECK(loads.steps > 0 && loads.ticks == 0);
+            present();
+            CHECK(!OwnsCityLock() && s.owner.load() != std::this_thread::get_id());   // presenting takes nothing back
             frame(false, [] {});   // a frame that cannot go by turns yet has the city again
             CHECK(OwnsCityLock());
             frame(true, [] {});
             CHECK(!OwnsCityLock());
-            load(true);   // another city, from the city: the scope gives back what it took
-            CHECK(!OwnsCityLock() && !NoCity());
-            frame(false, [] {});   // given already: nothing is owed at this frame's end
-            CHECK(OwnsCityLock());
-            frame(true, [] {});
-            load(false);
-            CHECK(OwnsCityLock() && NoCity() && !s.turns && !s.stepsAlone);
+            load(true);   // another city, from the city: kept until the next frame's end
+            CHECK(OwnsCityLock() && !NoCity() && !s.turns);
+            frame(true, [&] { CHECK(!s.turns); });
+            CHECK(!OwnsCityLock());
+            {   // a load in a frame that went by turns: an early end of the turn and the picture's free part that follow leave the lock here
+                const NestScope nest;
+                while (!CityBeginFrame(true, true)) Sleep(1);
+                load(true);
+                CityEndFrame();
+                { const CityFreePart part(true); }
+                CHECK(s.owner.load() == std::this_thread::get_id());
+                CityHandOver();
+                CHECK(!OwnsCityLock());
+            }
+            { const CityExclusive dialog("dialog"); load(true); }   // ... inside another exclusive use, whose end does not give it back
+            CHECK(OwnsCityLock() && !s.turns);
+            frame(true, [] {
+                { const CityFreePart part(true); }
+                CHECK(OwnsCityLock());
+            });
+            CHECK(!OwnsCityLock());
+            load(false);   // back to the region screen
+            CHECK(!present() && s.owner.load() == std::this_thread::get_id() && NoCity() && !s.turns && !s.stepsAlone);
+            {   // a load that fails over an open city, whose view still stands: no turn, no step for it, no window
+                load(true);
+                frame(true, [] {});
+                load(false);
+                const int steps = loads.steps;
+                frame(true, [] { CHECK(!CityHandStep(true)); });
+                CHECK(OwnsCityLock() && !s.turns && !present());
+                Sleep(50);
+                CHECK(loads.steps == steps);
+            }
             load(true);
             frame(true, [] {});
             {   // a leave inside a turn: the frame's end leaves the city with the main thread
