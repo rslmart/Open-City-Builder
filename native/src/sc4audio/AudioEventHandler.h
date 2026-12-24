@@ -68,8 +68,8 @@
 //  * QueryInterface keeps the original's unchecked out pointer (a null out pointer is a caller bug).
 //  * The occupant-manager callback @ 0x1003ece2a is a free function in the original and a static member here.
 //
-// Port (built-in mod "simthread"): the handlers, this and the other sound managers', are touched only with the city lock held: the main
-// thread's TickAudio in its turn, the simulation thread's messages in its step and its ticks.
+// Port (built-in mod "simthread"): the handlers, this and the other sound managers', are touched only with the city lock held: the
+// simulation thread's step (TickAudio, the sound timers, messages) and ticks, a click or a dialog in the main thread's turn.
 #pragma once
 #include <cstddef>
 #include <cstdint>

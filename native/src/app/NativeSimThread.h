@@ -9,7 +9,8 @@ namespace native {
 
 // Once, after the renderer is chosen (rendererIsGL: the OpenGL driver runs, after any Vulkan fallback): decides whether the
 // thread runs (platform::SimThreadModeFor), says so in the session log when the mod is on, and starts it.
-void StartSimThread(bool rendererIsGL);
+// cityServices: the main loop's services that go with the city's step, beside the sound.
+void StartSimThread(bool rendererIsGL, void (*cityServices)());
 
 // A listener or animation object of the main thread, also while the simulation thread does the city's work: the windows, their procedures,
 // the city view's tools and what platform/MainSide.h marks. All others are the city's,

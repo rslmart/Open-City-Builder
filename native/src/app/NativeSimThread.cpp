@@ -34,6 +34,7 @@ namespace {
 struct SimThreadHooks final : platform::CityWorkerHooks {
     std::uint32_t lastTickStart = 0;   // the simulator's clock (normal mode only: lockstep reads no clock of its own)
     bool ticked = false;
+    void (*cityServices)() = nullptr;
 
     bool CanTick() override {
         sc4::cSC4Simulator* simulator = CitySimulatorObject();
@@ -66,7 +67,8 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         const double lit = platform::PerfNowMs();
         TickAnimation(&IsMainSide);
         const double animated = platform::PerfNowMs();
-        TickAmbience();
+        TickAudio();
+        cityServices();
         const double heard = platform::PerfNowMs();
         Pump();
         const double pumped = platform::PerfNowMs();
@@ -81,7 +83,7 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
                                  (AnimatesAny(&TicksInTurns) ? platform::Bit(platform::TurnCause::Ticks) : 0) |
                                  (render ? render->PictureCauses() : 0);
         if (platform::PerfLogOn())
-            platform::PerfNote("simthread step: light %.2f anim %.2f ambience %.2f pump %.2f effects %.2f publish %.2f wait %.2f held %zu%s", lit - start, animated - lit,
+            platform::PerfNote("simthread step: light %.2f anim %.2f sound %.2f pump %.2f effects %.2f publish %.2f wait %.2f held %zu%s", lit - start, animated - lit,
                                heard - animated, pumped - heard, moved - pumped, platform::PerfNowMs() - moved,
                                platform::CityLockData().workerWaitMs, messages ? messages->HeldCount() : std::size_t{0},
                                messages ? messages->HeldByType().c_str() : "");
@@ -117,7 +119,7 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
 
 }  // namespace
 
-void StartSimThread(bool rendererIsGL) {
+void StartSimThread(bool rendererIsGL, void (*cityServices)()) {
     const bool modOn = BuiltinModOn("simthread");
     const char* lockstep = std::getenv("SC4_SIMTHREAD_LOCKSTEP");
     const bool lockstepWanted = lockstep && std::strcmp(lockstep, "1") == 0;
@@ -130,6 +132,7 @@ void StartSimThread(bool rendererIsGL) {
     }
     if (auto* server = static_cast<cGZMessageServer2*>(SL::spMS2); server && mode == platform::SimThreadMode::Normal) server->HoldForWindows(&IsMainSide);
     static SimThreadHooks hooks;
+    hooks.cityServices = cityServices;
     platform::CityStartWorker(mode, &hooks);
 }
 

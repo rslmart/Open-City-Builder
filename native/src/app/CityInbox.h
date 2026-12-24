@@ -1,5 +1,5 @@
-// What a paint asks of the city (built-in mod "simthread", port): a call with its own data, kept until the city's next turn and made
-// there, in order. Main thread only.
+// What a paint, or a frame without a turn, asks of the city (built-in mod "simthread", port): a call with its own data, kept until the
+// city's next turn and made there, in order. Main thread only.
 #pragma once
 
 #include <deque>
@@ -53,5 +53,7 @@ inline bool PaintsWithoutCity() {
 // ... and has no turn: the view stays where it is, what was drawn last is drawn again.
 inline bool PaintsWithoutTurn() { return PaintsWithoutCity() && !platform::OwnsCityLock(); }
 inline void AskCity(std::function<void()> call) { g_cityInbox.Ask(PaintsWithoutCity(), std::move(call)); }
+// The same for a frame's work beside its picture: at once if this thread has the city, else in its next turn.
+inline void AskTurn(std::function<void()> call) { g_cityInbox.Ask(!platform::OwnsCityLock(), std::move(call)); }
 
 }  // namespace native

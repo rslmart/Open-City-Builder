@@ -70,6 +70,7 @@ bool cSC4ToolTipManager::Init(cIGZFont*, signed char, signed char) {
     timer_.SetPeriod(750);
     timer_.SetResolution(750);
     timer_.SetCallbackFunction(&cSC4ToolTipManager::static_tip_timer_callback, nullptr);
+    timer_.SetSide(cRZCallbackTimer::kWindow);
     initialized_ = true;
     return true;
 }

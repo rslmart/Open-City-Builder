@@ -301,6 +301,7 @@ bool cGZWinHTML::InternalSetDocument(const std::string& text, const cRZString& b
         if (timer_.IsRunning()) timer_.Stop();
     } else if (!timer_.IsRunning()) {
         timer_.SetCallbackFunction(PeriodicWindowRedrawCallback, this);
+        timer_.SetSide(cRZCallbackTimer::kWindow);
         timer_.StartPeriodic(500, nullptr);
     }
     SetBaseURL(baseUrl);

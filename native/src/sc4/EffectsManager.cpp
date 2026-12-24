@@ -205,6 +205,7 @@ bool cSC4EffectsManager::Init() {
         host_->RegisterCheatCode(kCheatHeapCheckCode, "HeapCheck");
     }
     tickTimer_.SetCallbackFunction(&EffectsTickCallback, this);
+    tickTimer_.SetSide(cRZCallbackTimer::kCity);
     host_->AddTickNotification(this);                            // SL::ATM vslot 0x28(this, 0xc0)
     host_->RegisterGameDataFunctions(this);
     host_->SendProgressMessage(1, "");

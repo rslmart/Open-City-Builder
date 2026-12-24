@@ -19,11 +19,16 @@ inline std::uint64_t SDL_GetPerformanceFrequency() { return 1'000'000'000ull; }
 // Timers are never fired by themselves: tests invoke g_timerCallback (the most recently added timer) by hand; the native game's
 // frame loop fires every armed timer in g_timers when its interval has passed (linuxapp::PumpTimers), on the loop's thread.
 // A callback's return value is the next interval, 0 removes the timer (SDL's contract).
+// side: whose loop fires it (rz/cRZCallbackTimer.h, Side); taken from g_timerSide of the thread that adds it. Two loops may fire timers,
+// so the list has a lock.
+#include <mutex>
 #include <vector>
 using SDL_TimerID = int;
 using SDL_TimerCallback = std::uint32_t (*)(std::uint32_t, void*);
-struct StubSDLTimer { SDL_TimerID id; SDL_TimerCallback callback; void* param; std::uint32_t interval; double armedAt; };
+struct StubSDLTimer { SDL_TimerID id; SDL_TimerCallback callback; void* param; std::uint32_t interval; double armedAt; unsigned side = 1; };
 inline std::vector<StubSDLTimer> g_timers;
+inline std::mutex g_timersMutex;
+inline thread_local unsigned g_timerSide = 1;
 inline SDL_TimerCallback g_timerCallback = nullptr;
 inline void* g_timerParam = nullptr;
 inline std::uint32_t g_timerInterval = 0;
@@ -32,12 +37,14 @@ inline SDL_TimerID g_activeTimerId = 0;
 inline bool g_timerCreationFails = false;
 inline SDL_TimerID SDL_AddTimer(std::uint32_t interval, SDL_TimerCallback cb, void* param) {
     if (g_timerCreationFails) return 0;
+    const std::lock_guard<std::mutex> lock(g_timersMutex);
     g_timerCallback = cb; g_timerParam = param; g_timerInterval = interval;
     g_activeTimerId = g_nextTimerId++;
-    g_timers.push_back({g_activeTimerId, cb, param, interval, -1.0});
+    g_timers.push_back({g_activeTimerId, cb, param, interval, -1.0, g_timerSide});
     return g_activeTimerId;
 }
 inline bool SDL_RemoveTimer(SDL_TimerID id) {
+    const std::lock_guard<std::mutex> lock(g_timersMutex);
     bool found = false;
     for (auto it = g_timers.begin(); it != g_timers.end(); ++it) {
         if (it->id == id) { g_timers.erase(it); found = true; break; }
