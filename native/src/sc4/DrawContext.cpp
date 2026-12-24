@@ -1187,6 +1187,7 @@ bool SC4DrawContext::ProjectAhead(const float* point, float scale) {
 
 void SC4DrawContext::RecordStart() {
     if (!tape_) return;
+    tape_->replayed = true;
     SetDefaultRenderStateUnilaterally();
     RecordCamera();
     tape_->Put([enable = lighting_, light = cS3DVector3{ambientLight_[0], ambientLight_[1], ambientLight_[2]}](SC4DrawContext& c, std::byte*) {
@@ -1195,7 +1196,7 @@ void SC4DrawContext::RecordStart() {
 }
 
 void SC4DrawContext::LendVertices(const void* begin, std::size_t bytes) {
-    if (!tape_) return;
+    if (!tape_ || tape_->replayed) return;
     tape_->lentBegin = static_cast<const std::byte*>(begin);
     tape_->lentEnd = tape_->lentBegin + bytes;
 }

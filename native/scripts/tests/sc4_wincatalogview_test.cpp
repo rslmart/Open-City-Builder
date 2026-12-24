@@ -201,6 +201,7 @@ int main() {
     v->GZOnMouseMove(5, 4, 0); CHECK(!v->InputFree(up));    // item 100
     v->GZOnMouseMove(5, 60, 0); CHECK(v->InputFree(up));    // item 102, disabled
     v->SetNotificationTarget(parent);
+    chooser->Release();
 
     // paint: frames 0 disabled, 1 normal, 2 selected, 3 highlighted
     Target target; v->SetDraw(&target, cRZRect{10, 5, 42, 105});

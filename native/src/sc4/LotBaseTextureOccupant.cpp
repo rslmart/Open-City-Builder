@@ -7,10 +7,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <ctime>
 #include <unordered_map>
 
-#include "rz/cRZDate.h"
 #include "sc4/Lot.h"
 
 namespace sc4 {
@@ -23,20 +21,6 @@ ILotBaseTextureHost* g_host = nullptr;
 // once per id for the lifetime of the process (the original builds it with libc++'s __hash_table and rehashes by
 // hand; a plain unordered_map is the same container). The cache is deliberately not cleared between cities.
 std::unordered_map<std::uint32_t, std::int32_t> sTextureFrameCountCache;
-
-// __GLOBAL__sub_I_SC4LotBaseTextureOccupant.cpp @ 0x1000b68a9..0x1000b6915: seconds since cRZTime::mRefDate
-// (0x100b73880 = 9687388), plus the local time of day, XORed with 0x8c09c2d5. An invalid date gives the constant.
-std::uint32_t LotBaseTextureRandomSeed() {
-    const std::time_t now = platform::CalendarNow();
-    const std::tm* local = std::localtime(&now);
-    if (!local) return 0x8c09c2d5u;
-    const cRZDate date(static_cast<std::uint32_t>(local->tm_mon + 1), static_cast<std::uint32_t>(local->tm_mday),
-                       static_cast<std::uint32_t>(local->tm_year + 1900));
-    if (date.JulianDay() == 0) return 0x8c09c2d5u;
-    std::uint32_t seed = (date.JulianDay() - 9687388u) * 0x15180u;
-    seed += static_cast<std::uint32_t>(local->tm_hour * 3600 + local->tm_min * 60 + local->tm_sec);
-    return seed ^ 0x8c09c2d5u;
-}
 
 constexpr float kFloatMax = 3.4028234663852886e+38f;    // 0x100a161e0
 constexpr float kEmptyBoxMin = -15.9f;                  // 0x100a16a9c
@@ -51,7 +35,7 @@ constexpr float kNegativeIntMinAsFloat = -2147483648.0f;   // 0x100a16a98
 ILotBaseTextureHost* LotBaseTextureHost() { return g_host; }
 void SetLotBaseTextureHost(ILotBaseTextureHost* host) { g_host = host; }
 
-cRZRandom cSC4LotBaseTextureOccupant::mRandom(LotBaseTextureRandomSeed());
+cRZRandom cSC4LotBaseTextureOccupant::mRandom(platform::LaunchSeed(0x8c09c2d5u));   // Windows 0x00a7350b
 cRZRandom& cSC4LotBaseTextureOccupant::Random() { return mRandom; }
 
 // --------------------------------------------------------------------------------------------- cSC4LotBaseTextureOccupant

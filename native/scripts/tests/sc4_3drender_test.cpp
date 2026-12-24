@@ -20,6 +20,7 @@
 #include "fake_gdriver.h"
 #include "gz/Buffer.h"
 #include "jobs/ParallelRunner.h"
+#include "platform/ToolEvents.h"
 #include "rz/cRZMessage2Standard.h"
 #include "s3d/Camera.h"
 #include "sc4/CameraControl.h"
@@ -938,6 +939,36 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         // the simulation zooms by itself
         step([&] { control->SetZoom(1.0f); publish(); });
         CHECK(takes() && render->GetCameraControl()->Zoom() == 1 && !frame(false).empty() && render->DrawingCauses() == 0);
+        {   // the tools' clicks while a zoom is on its way: one queued before it is picked with the view it was made on, which the city keeps
+            // until then; one made on the old picture after the city has the new view is not sent
+            platform::ToolEvents& events = platform::ToolEventQueue();
+            const auto click = [&] {
+                return events.Push({.kind = platform::ToolEventKind::DownL, .x = 100, .y = 100}, [&] { return render->ShowsCityView(); });
+            };
+            std::vector<std::pair<float, float>> picked;   // the ground under each click that the tools get
+            const auto hand = [&] {
+                step([&] {
+                    events.Drain([](const platform::ToolEvent&) { return true; }, [&](const platform::ToolEvent& e) {
+                        float point[3] = {static_cast<float>(e.x), static_cast<float>(e.y), 0.0f};
+                        render->GetViewUtilities()->UnProjectPointFromViewportCoordinatesToWorldCoordinates(point);
+                        picked.emplace_back(point[0], point[2]);
+                    });
+                });
+            };
+            CHECK(click());
+            hand();
+            const sc4::CameraZoomRotation was = render->AskedView();
+            CHECK(click());
+            render->AskView({3, was.rotation});
+            step([&] { render->TakeViewMail(); });
+            CHECK(control->GetVirtualZoom() == was.zoom && render->ShowsCityView());   // the click waits: not yet
+            hand();
+            step([&] { render->TakeViewMail(); publish(); });
+            CHECK(control->GetVirtualZoom() == 3 && !render->ShowsCityView() && !click() && events.Empty());
+            CHECK(takes() && !frame(false).empty() && render->ShowsCityView() && click());
+            hand();
+            CHECK(picked.size() == 3 && picked[1] == picked[0] && picked[2] != picked[0]);
+        }
         CHECK(lock.waits == waited && lock.needs[static_cast<int>(platform::CityNeedReason::Store)] == needed);
         // a turn comes between the city's zoom and its picture: that one is the turn's
         render->AskView({2, 1});
@@ -1873,6 +1904,22 @@ int main() {
         CHECK(render->HighlightElements().size() == 1);
         CHECK(render->HighlightElements().front() == dynamicElement);
         CHECK(render->GetDrawContext()->ViewPass() == 4);   // the dynamic view's own pass
+        // The walk keeps the bit of a quadrant with a dynamic element and takes it from one with static elements only.
+        SC4QuadGridQuadrant* filled = nullptr;
+        const int dimension = render->QuadGrid()->Dimension();
+        for (int x = 0; x < dimension && !filled; ++x)
+            for (int z = 0; z < dimension && !filled; ++z)
+                if (!render->QuadGrid()->Quadrant(x, z).elements.empty()) filled = &render->QuadGrid()->Quadrant(x, z);
+        CHECK(filled && filled->elements.size() == 2 && (filled->flags & 1) != 0);
+        dynamicElement->flags = 8;                          // static, not highlighted
+        render->DrawDynamicView();
+        CHECK(filled && (filled->flags & 1) == 0);
+        dynamicElement->flags = 0x80;                       // dynamic again, but nobody marks the quadrant: not walked
+        render->DrawDynamicView();
+        CHECK(dynamicModel.draws == 2 && render->HighlightElements().empty());
+        render->QuadGrid()->SetQuadrantFlagsForElement(dynamicElement, 1);
+        render->DrawDynamicView();
+        CHECK(dynamicModel.draws == 4 && filled && (filled->flags & 1) != 0);
         CHECK(render->Shutdown());
         CHECK(render->Release() == 0);
     }

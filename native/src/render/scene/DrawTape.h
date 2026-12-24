@@ -36,6 +36,7 @@ public:
         ops_.Clear();
         data_.Clear();
         lentBegin = lentEnd = nullptr;
+        replayed = false;
         sum = 0;
     }
     DrawTape Trimmed() const {   // a copy that is no larger than it must be
@@ -83,6 +84,7 @@ public:
     const void* vertices = nullptr;
     int format = 0;
     const std::byte *lentBegin = nullptr, *lentEnd = nullptr;
+    bool replayed = false;   // drawn again in later pictures: nothing is lent, the lender builds its arrays anew before those
     bool summing = false;    // SC4_SCENECHECK: `sum` is over the calls, their arguments, vertices and indices (not the cameras)
     std::uint64_t sum = 0;
 

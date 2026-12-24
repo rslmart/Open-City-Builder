@@ -1326,7 +1326,9 @@ void cSC4TrafficNetworkMap::UpdateIntersectionTiming(ITrafficNetworkMapOccupant*
             if (approach.type == 2) return true;
         return false;
     };
-    std::set<ITrafficNetworkMapOccupant*> toVisit{start}, lit, unlit;
+    // by address, as the original's sets are; in a fixed-step run by rank (the first intersection sets the phase of them all)
+    const auto order = [this](const ITrafficNetworkMapOccupant* a, const ITrafficNetworkMapOccupant* b) { return intersectionRanks_.Less(a, b); };
+    std::set<ITrafficNetworkMapOccupant*, decltype(order)> toVisit({start}, order), lit(order), unlit(order);
     while (!toVisit.empty()) {
         ITrafficNetworkMapOccupant* occupant = *toVisit.begin();
         TrafficIntersectionArray* array = FindIntersection(occupant);

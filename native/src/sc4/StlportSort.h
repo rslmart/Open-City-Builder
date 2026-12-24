@@ -31,14 +31,13 @@ namespace stlport_detail {
 
 constexpr long kThreshold = 16;
 
+// Port: the ends are checked in the unguarded loops. With a consistent order that changes nothing; a NaN among the keys has none, and led
+// them out of the range.
 template <class It, class T, class Compare>
-void UnguardedLinearInsert(It last, T value, Compare& compare) {
-    It next = last;
-    --next;
-    while (compare(value, *next)) {
-        *last = std::move(*next);
-        last = next;
-        --next;
+void UnguardedLinearInsert(It first, It last, T value, Compare& compare) {
+    while (last != first && compare(value, *(last - 1))) {
+        *last = std::move(*(last - 1));
+        --last;
     }
     *last = std::move(value);
 }
@@ -52,7 +51,7 @@ void InsertionSort(It first, It last, Compare& compare) {
             std::move_backward(first, i, i + 1);
             *first = std::move(value);
         } else {
-            UnguardedLinearInsert(i, std::move(value), compare);
+            UnguardedLinearInsert(first, i, std::move(value), compare);
         }
     }
 }
@@ -61,7 +60,7 @@ template <class It, class Compare>
 void FinalInsertionSort(It first, It last, Compare& compare) {
     if (last - first > kThreshold) {
         InsertionSort(first, first + kThreshold, compare);
-        for (It i = first + kThreshold; i != last; ++i) UnguardedLinearInsert(i, std::move(*i), compare);
+        for (It i = first + kThreshold; i != last; ++i) UnguardedLinearInsert(first, i, std::move(*i), compare);
     } else {
         InsertionSort(first, last, compare);
     }
@@ -81,10 +80,11 @@ const T& Median(const T& a, const T& b, const T& c, Compare& compare) {
 
 template <class It, class T, class Compare>
 It UnguardedPartition(It first, It last, const T& pivot, Compare& compare) {
+    const It begin = first, end = last;
     for (;;) {
-        while (compare(*first, pivot)) ++first;
+        while (first != end && compare(*first, pivot)) ++first;
         --last;
-        while (compare(pivot, *last)) --last;
+        while (last != begin && compare(pivot, *last)) --last;
         if (!(first < last)) return first;
         std::iter_swap(first, last);
         ++first;

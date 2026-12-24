@@ -116,7 +116,6 @@ template <class T> T* Component(CityComponent c, std::uint32_t clsid) {
 }
 cSC4HistoryWarehouse* History() { return Component<cSC4HistoryWarehouse>(CityComponent::HistoryWarehouse, kGZCLSID_cSC4HistoryWarehouse); }
 cSC4ZoneManager* Zones() { return Component<cSC4ZoneManager>(CityComponent::ZoneManager, kZoneManagerClassId); }
-cSC4TrafficSimulator* Traffic() { return Component<cSC4TrafficSimulator>(CityComponent::TrafficSimulator, kGZCLSID_cSC4TrafficSimulator); }
 cSTETerrain* Terrain() {
     cSC4City* city = HostCity();
     cIGZUnknown* object = city ? city->GetComponent(CityComponent::Terrain) : nullptr;
@@ -303,15 +302,18 @@ public:
         auto* ordinances = Component<cSC4OrdinanceSimulator>(CityComponent::OrdinanceSimulator, kGZCLSID_cSC4OrdinanceSimulator);
         return ordinances ? ordinances->GetCumulativeFactor(property, index) : 1.0f;
     }
-    // The day's walk over the cells: the zone manager and the traffic simulator are looked up once for it.
-    void BeginCells() override { passZones_ = Zones(); passTraffic_ = Traffic(); }
-    void EndCells() override { passZones_ = nullptr; passTraffic_ = nullptr; }
-    int ZoneTypeAt(int x, int z) override { cSC4ZoneManager* m = passZones_ ? passZones_ : Zones(); return m ? m->GetZoneType(x, z) : 0; }
+    cSC4ZoneManager* passZones = nullptr;
+    const cSC4SimGrid<std::uint8_t>* passTrafficAir = nullptr;
+    void BeginCellPass() override {
+        passZones = Zones();
+        auto* traffic = Component<cSC4TrafficSimulator>(CityComponent::TrafficSimulator, kGZCLSID_cSC4TrafficSimulator);
+        passTrafficAir = traffic ? traffic->GetAirPollutingTrafficMap() : nullptr;
+    }
+    int ZoneTypeAt(int x, int z) override { return passZones ? passZones->GetZoneType(x, z) : 0; }
     // The traffic simulator's air-polluting traffic map (cISC4TrafficSimulator slot 8 GetAirPollutingTrafficMap, a uint8 grid at
     // cell resolution): GetCellValue(x, z) of the cell the block walk adds to its air.
     std::uint8_t TrafficAirAt(int x, int z) override {
-        cSC4TrafficSimulator* traffic = passTraffic_ ? passTraffic_ : Traffic();
-        const cSC4SimGrid<std::uint8_t>* map = traffic ? traffic->GetAirPollutingTrafficMap() : nullptr;
+        const cSC4SimGrid<std::uint8_t>* map = passTrafficAir;
         if (!map) return 0;
         const int shift = map->GetTractShift();
         return map->TractIsInBounds(x >> shift, z >> shift) ? map->GetCellValue(x, z) : 0;
@@ -401,8 +403,6 @@ public:
 
 private:
     std::map<cISC4Occupant*, std::unique_ptr<PollutionOccupant>> occupants_;
-    cSC4ZoneManager* passZones_ = nullptr;             // between BeginCells and EndCells only
-    cSC4TrafficSimulator* passTraffic_ = nullptr;
 };
 
 PollutionHost g_pollution;
@@ -1071,6 +1071,7 @@ void NativeTrafficAirReport() {
     if (!city || !p) { std::printf("trafficair: no city or pollution simulator\n"); return; }
     int cells = 0, maxX = -1, maxZ = -1, maxValue = 0;
     std::uint64_t sum = 0;
+    g_pollution.BeginCellPass();   // TrafficAirAt reads the map it looks up
     for (int x = 0; x < city->CellCountX(); ++x)
         for (int z = 0; z < city->CellCountZ(); ++z) {
             const int value = g_pollution.TrafficAirAt(x, z);

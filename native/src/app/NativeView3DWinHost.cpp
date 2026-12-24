@@ -904,6 +904,10 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
         return true;
     }
     void AskView(int zoom, int rotation) override { native::CityRenderer()->AskView({zoom, rotation}); }
+    bool ShowsCityView() override {
+        const sc4::cSC43DRender* render = native::CityRenderer();
+        return !render || render->ShowsCityView();
+    }
     bool KeepSimulatorRunningWhileViewMoves() override { return native::BuiltinModOn("viewmovesim"); }
     bool MayorModeTerraforming() override { return native::BuiltinModOn("mayorterraform"); }
     bool ModernCameraOn() override { return native::BuiltinModOn("moderncamera"); }

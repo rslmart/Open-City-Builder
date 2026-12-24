@@ -32,6 +32,7 @@ struct ToolEvent {
     std::uint32_t id = 0;     // Command: which; the key
     double at = 0;            // when it was sent
     std::function<void()> call = {};   // Call: made with the city, by whoever has it next
+    bool late = false;        // UpL: made on a picture of a view that the city has left (cSC4View3DWin::PickTerrain)
     std::uint32_t item = 0;   // Command: 0, the view's command `id`; else the catalog item `id` of this type
     bool Mouse() const { return kind <= ToolEventKind::UpL; }
     bool Key() const { return kind >= ToolEventKind::KeyDown; }
@@ -71,17 +72,26 @@ class ToolEvents {
 public:
     struct Waits { double longestMs = 0; std::uint32_t count = 0; };
 
-    // The main thread, which does not have the city.
-    void Push(ToolEvent event) {
+    // The main thread, which does not have the city. `seen`, a mouse event's: false, it is not sent. Asked under the queue's lock, so that
+    // the city's view cannot change between the answer and the event's place in the queue (WhileNoMouseWaits).
+    bool Push(ToolEvent event, const std::function<bool()>& seen = {}) {
         event.at = PerfNowMs();
         if (event.MayChangeTools()) changing_.fetch_add(1, std::memory_order_relaxed);
         {
             const std::lock_guard<std::mutex> lock(mutex_);
+            if (seen && !seen()) return false;
             waiting_.push_back(std::move(event));
-            if (WaitsForTurn()) return;   // behind one that does
+            if (WaitsForTurn()) return true;   // behind one that does
             CityLockData().toolEvents.store(true, std::memory_order_relaxed);
         }
         citylock::Wake(CityLockData());
+        return true;
+    }
+    // The city's owner: `change` changes the view that the tools pick with. Not while a mouse event waits: that was made on the view there is.
+    template <class Change>
+    void WhileNoMouseWaits(Change&& change) {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        if (std::none_of(waiting_.begin(), waiting_.end(), [](const ToolEvent& e) { return e.Mouse(); })) change();
     }
     // The city's owner. Each event leaves the queue before it is handled, and may be handled by a call that drains in turn. One that `takes`
     // refuses stays, with all behind it, for the main thread's next turn.

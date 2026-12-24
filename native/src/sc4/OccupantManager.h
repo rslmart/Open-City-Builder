@@ -40,6 +40,9 @@ public:
     // port: true for a costly filter whose answers have no side effect, so a query by box may test the box first. False unless a
     // filter says so: cSC4OccupantGroupTemplate draws a random number for every occupant it is asked about.
     virtual bool AskAfterBox() const { return false; }
+    // Port only: the one occupant type this filter accepts, or 0 when it accepts several or looks at something else. The
+    // occupant manager skips the occupants of other types without asking the filter, which must be free of side effects.
+    virtual std::uint32_t RequiredOccupantType() const { return 0; }
 };
 
 class cSC4OccupantFilter : public cISC4OccupantFilter, public cIGZSerializable {
@@ -67,6 +70,7 @@ public:
     std::uint32_t GetGZCLSID() const override { return kGZCLSID_cSC4OccupantTypeFilter; }
     void SetType(std::uint32_t type) { type_ = type; }
     std::uint32_t GetTypeFilter() const { return type_; }
+    std::uint32_t RequiredOccupantType() const override { return type_; }
 
 private:
     std::uint32_t type_ = 0;         // +0x14
@@ -200,13 +204,16 @@ public:
     std::uint32_t GetGZCLSID() const override { return kGZCLSID_cSC4OccupantManager; }
     bool DoMessage(cIGZMessage2* message) override;
 
-    using Nodes = std::list<std::uintptr_t>;    // tagged occupant pointers (bit 0 = single cell)
-    // A cell's occupants and, for "which building is here?", its buildings: the same nodes in the same order. They are listed at
-    // the first such question and then follow every change of the cell. Not saved.
-    struct Cell : Nodes {
-        Nodes buildings;
-        bool buildingsListed = false;
+    // One occupant of a cell. The type is kept next to the pointer so that a query for one type, by far the most common kind,
+    // reads the list alone; it is 0 (ask the occupant) while a save is being read, until Init.
+    struct Entry {
+        std::uintptr_t node;                    // tagged occupant pointer (bit 0 = single cell)
+        std::uint32_t type;
+        cISC4Occupant* Occupant() const { return reinterpret_cast<cISC4Occupant*>(node & ~std::uintptr_t{1}); }
+        bool Single() const { return (node & 1) != 0; }
+        bool Excluded(std::uint32_t required) const { return required != 0 && type != 0 && type != required; }
     };
+    using Cell = std::vector<Entry>;            // in the order of insertion, as the original's lists
 
     // The set the original uses to remove duplicates while it walks cells: keys are kept in a plain vector until
     // RehashVectorToHashTable turns them into a chained hash table (17 buckets), which RehashHashTable then grows
@@ -238,8 +245,6 @@ private:
 
     Cell* CellAtClamped(int x, int z, bool create);
     Cell* CellAt(int x, int z) const;           // null outside the grid
-    static void AddToCell(Cell& cell, std::uintptr_t tagged);
-    const Nodes& NodesFor(Cell& cell, const cISC4OccupantFilter* f) const;   // what a query with this filter has to look at
     bool EraseFromCell(int x, int z, cISC4Occupant* occupant);   // whether the cell listed it
     void ComputeCells(cISC4Occupant* occupant, std::uint16_t cells[4]) const;
     void StoreCells(cISC4Occupant* occupant, const std::uint16_t cells[4]) const;

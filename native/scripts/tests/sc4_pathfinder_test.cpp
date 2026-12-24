@@ -185,6 +185,21 @@ int main() {
         CHECK(after == 0);
         TripNode* b = map.GetNode(0x10203);
         CHECK(b->cost == 0.0f && b->x == 2);
+        bool zero = true;   // the nodes of the full blocks and of the last, part-used one
+        for (std::uint32_t i = 0; i < 9000; ++i) {
+            TripNode* n = map.GetNode(i * 7 + 1);
+            zero = zero && n->cost == 0.0f && !n->parent && !n->closed;
+            n->cost = 1.0f;
+            n->parent = b;
+            n->closed = 1;
+        }
+        CHECK(zero);
+        map.Clear();
+        for (std::uint32_t i = 0; i < 9500; ++i) {
+            TripNode* n = map.GetNode(i * 7 + 1);
+            zero = zero && n->cost == 0.0f && !n->parent && !n->closed;
+        }
+        CHECK(zero);
     }
     // --- priority queue ---
     {

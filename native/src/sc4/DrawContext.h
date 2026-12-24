@@ -307,7 +307,7 @@ public:
     void ShiftView(float right, float up) { shift_[0] = right, shift_[1] = up; }
     // Written down: the default render state, the camera and the light as they are now, whatever the context that plays it has.
     void RecordStart();
-    // This vertex memory stays as it is until the picture is drawn: it is not copied.
+    // This vertex memory stays as it is until the picture is drawn: it is not copied, unless the picture may be drawn again (RecordStart).
     void LendVertices(const void* begin, std::size_t bytes);
     // Made when the tape is played, on the context that plays it; without a tape at once.
     template <class Call>
