@@ -29,7 +29,7 @@ std::uint32_t cGZSndMgr::Release() {
 // cGZSndMgr::Init() @ 0x1004a1970: takes the sound system, asks for a 250 ms update tick and
 // keeps the persistence manager. The flag is set even when the sound system is missing.
 bool cGZSndMgr::Init() {
-    std::lock_guard<std::recursive_mutex> guard(lock_);
+    std::lock_guard guard(lock_);
     if (initialised_) return true;
     initialised_ = true;
     soundSystem_ = Audio::SoundSystem();
@@ -42,7 +42,7 @@ bool cGZSndMgr::Init() {
 // cGZSndMgr::Shutdown() @ 0x1004a1c60. Data sources and the sound system / persistence
 // references are kept (the original does not touch them).
 bool cGZSndMgr::Shutdown() {
-    std::lock_guard<std::recursive_mutex> guard(lock_);
+    std::lock_guard guard(lock_);
     // Move the contents out first so releases that re-enter the manager see consistent state.
     auto autoPlay = std::move(autoPlay_);
     autoPlay_.clear();
@@ -65,31 +65,31 @@ bool cGZSndMgr::GetResource(const cGZPersistResourceKey& key, std::uint32_t iid,
 }
 
 std::uint32_t cGZSndMgr::SystemSndID(std::int32_t index) {
-    std::lock_guard<std::recursive_mutex> guard(lock_);
+    std::lock_guard guard(lock_);
     const auto it = systemSounds_.find(index);
     return it == systemSounds_.end() ? 0u : it->second;
 }
 
 bool cGZSndMgr::SetSystemSndID(std::int32_t index, std::uint32_t id) {
-    std::lock_guard<std::recursive_mutex> guard(lock_);
+    std::lock_guard guard(lock_);
     systemSounds_[index] = id;
     return true;
 }
 
 // cGZSndMgr::RegisterSnd @ 0x1004a6260: an id keeps its first registration.
 void cGZSndMgr::RegisterSnd(cIGZSnd* snd, std::uint32_t id) {
-    std::lock_guard<std::recursive_mutex> guard(lock_);
+    std::lock_guard guard(lock_);
     sounds_.emplace(id, cRZAutoRefCount<cIGZSnd>(snd));
 }
 
 void cGZSndMgr::UnregisterSndById(std::uint32_t id) {
-    std::lock_guard<std::recursive_mutex> guard(lock_);
+    std::lock_guard guard(lock_);
     const auto it = sounds_.find(id);
     if (it != sounds_.end()) sounds_.erase(it);
 }
 
 void cGZSndMgr::UnregisterSndByPointer(cIGZSnd* snd) {
-    std::lock_guard<std::recursive_mutex> guard(lock_);
+    std::lock_guard guard(lock_);
     for (auto it = sounds_.begin(); it != sounds_.end(); ++it) {
         if (it->second.get() == snd) {
             sounds_.erase(it);
@@ -106,14 +106,14 @@ bool cGZSndMgr::RegisterSndCreator(cIGZSoundCreator* creator) {
     if (!creator->QueryInterface(kGZIID_cIGZSoundCreator, &raw)) return false;
     static_cast<cIGZUnknown*>(raw)->Release();
     RemoveSndCreator(creator);
-    std::lock_guard<std::recursive_mutex> guard(lock_);
+    std::lock_guard guard(lock_);
     soundCreators_.push_front(cRZAutoRefCount<cIGZSoundCreator>(creator));
     return true;
 }
 
 bool cGZSndMgr::RemoveSndCreator(cIGZSoundCreator* creator) {
     cRZAutoRefCount<cIGZSoundCreator> keepAlive;   // released outside the lock
-    std::lock_guard<std::recursive_mutex> guard(lock_);
+    std::lock_guard guard(lock_);
     for (auto it = soundCreators_.begin(); it != soundCreators_.end(); ++it) {
         if (it->get() == creator) {
             keepAlive = *it;
@@ -130,7 +130,7 @@ bool cGZSndMgr::GetSoundById(std::uint32_t id, std::uint32_t flags, cIGZVariant*
     if (!soundSystem_ || soundSystem_->NumRenderers() == 0) return false;
     cRZAutoRefCount<cIGZSnd> registered;
     {
-        std::lock_guard<std::recursive_mutex> guard(lock_);
+        std::lock_guard guard(lock_);
         const auto it = sounds_.find(id);
         if (it != sounds_.end() && it->second) registered = it->second;
     }
@@ -138,7 +138,7 @@ bool cGZSndMgr::GetSoundById(std::uint32_t id, std::uint32_t flags, cIGZVariant*
 
     std::vector<cRZAutoRefCount<cIGZSoundCreator>> creators;
     {
-        std::lock_guard<std::recursive_mutex> guard(lock_);
+        std::lock_guard guard(lock_);
         creators.assign(soundCreators_.begin(), soundCreators_.end());
     }
     for (auto& creator : creators) {
@@ -154,7 +154,7 @@ bool cGZSndMgr::GetSoundByName(cIGZString& name, std::uint32_t flags, cIGZVarian
 }
 
 bool cGZSndMgr::AddSndToAutoPlayList(cIGZSnd* snd) {
-    std::lock_guard<std::recursive_mutex> guard(lock_);
+    std::lock_guard guard(lock_);
     autoPlay_.push_back(cRZAutoRefCount<cIGZSnd>(snd));
     return true;
 }
@@ -164,7 +164,7 @@ bool cGZSndMgr::AddSndToAutoPlayList(cIGZSnd* snd) {
 bool cGZSndMgr::SndAutoPlayWithVolume(std::uint32_t id, std::int32_t volume) {
     cRZAutoRefCount<cIGZSnd> snd;
     {
-        std::lock_guard<std::recursive_mutex> guard(lock_);
+        std::lock_guard guard(lock_);
         const auto it = sounds_.find(id);
         if (it != sounds_.end()) snd = it->second;
     }
@@ -182,7 +182,7 @@ bool cGZSndMgr::SndAutoPlayWithVolume(std::uint32_t id, std::int32_t volume) {
 bool cGZSndMgr::SystemSndAutoPlayWithVolume(std::uint32_t index, std::int32_t volume) {
     std::uint32_t id = 0;
     {
-        std::lock_guard<std::recursive_mutex> guard(lock_);
+        std::lock_guard guard(lock_);
         const auto it = systemSounds_.find(static_cast<std::int32_t>(index));
         if (it != systemSounds_.end()) id = it->second;
     }
@@ -192,7 +192,7 @@ bool cGZSndMgr::SystemSndAutoPlayWithVolume(std::uint32_t index, std::int32_t vo
 // cGZSndMgr::Update(int) @ 0x1004a9f00: only the oldest autoplay sound is examined per tick.
 void cGZSndMgr::Update(std::int32_t) {
     cRZAutoRefCount<cIGZSnd> finished;
-    std::lock_guard<std::recursive_mutex> guard(lock_);
+    std::lock_guard guard(lock_);
     if (!autoPlay_.empty()) {
         cIGZSnd* front = autoPlay_.front().get();
         if (!front || !front->IsPlaying()) {
@@ -210,14 +210,14 @@ bool cGZSndMgr::RegisterSndDataSourceCreator(cIGZSndDataSourceCreator* creator, 
     if (!creator->QueryInterface(kGZIID_cIGZSndDataSourceCreator, &raw)) return false;
     static_cast<cIGZUnknown*>(raw)->Release();
     RemoveSndDataSourceCreatorById(id);
-    std::lock_guard<std::recursive_mutex> guard(lock_);
+    std::lock_guard guard(lock_);
     dataSourceCreators_[id] = cRZAutoRefCount<cIGZSndDataSourceCreator>(creator);
     return true;
 }
 
 bool cGZSndMgr::RemoveSndDataSourceCreatorByPointer(cIGZSndDataSourceCreator* creator) {
     cRZAutoRefCount<cIGZSndDataSourceCreator> keepAlive;
-    std::lock_guard<std::recursive_mutex> guard(lock_);
+    std::lock_guard guard(lock_);
     for (auto it = dataSourceCreators_.begin(); it != dataSourceCreators_.end(); ++it) {
         if (it->second.get() == creator) {
             keepAlive = it->second;
@@ -230,7 +230,7 @@ bool cGZSndMgr::RemoveSndDataSourceCreatorByPointer(cIGZSndDataSourceCreator* cr
 
 bool cGZSndMgr::RemoveSndDataSourceCreatorById(std::uint32_t id) {
     cRZAutoRefCount<cIGZSndDataSourceCreator> keepAlive;
-    std::lock_guard<std::recursive_mutex> guard(lock_);
+    std::lock_guard guard(lock_);
     const auto it = dataSourceCreators_.find(id);
     if (it == dataSourceCreators_.end()) return false;
     keepAlive = it->second;
@@ -242,7 +242,7 @@ bool cGZSndMgr::RemoveSndDataSourceCreatorById(std::uint32_t id) {
 bool cGZSndMgr::GetSndDataSourceCreator(std::uint32_t id, std::uint32_t iid, void** out) {
     cRZAutoRefCount<cIGZSndDataSourceCreator> creator;
     {
-        std::lock_guard<std::recursive_mutex> guard(lock_);
+        std::lock_guard guard(lock_);
         const auto it = dataSourceCreators_.find(id);
         if (it == dataSourceCreators_.end()) return false;
         creator = it->second;
@@ -254,7 +254,7 @@ bool cGZSndMgr::GetSndDataSourceCreator(std::uint32_t id, std::uint32_t iid, voi
 bool cGZSndMgr::GetSndDataSource(std::uint32_t id, std::uint32_t flags, cIGZVariant* variant, std::uint32_t iid, void** out) {
     cRZAutoRefCount<cIGZSndDataSource> registered;
     {
-        std::lock_guard<std::recursive_mutex> guard(lock_);
+        std::lock_guard guard(lock_);
         const auto it = dataSources_.find(id);
         if (it != dataSources_.end() && it->second) registered = it->second;
     }
@@ -262,7 +262,7 @@ bool cGZSndMgr::GetSndDataSource(std::uint32_t id, std::uint32_t flags, cIGZVari
 
     std::vector<cRZAutoRefCount<cIGZSndDataSourceCreator>> creators;
     {
-        std::lock_guard<std::recursive_mutex> guard(lock_);
+        std::lock_guard guard(lock_);
         for (auto& entry : dataSourceCreators_) creators.push_back(entry.second);
     }
     for (auto& creator : creators) {
@@ -272,13 +272,13 @@ bool cGZSndMgr::GetSndDataSource(std::uint32_t id, std::uint32_t flags, cIGZVari
 }
 
 void cGZSndMgr::RegisterSndDataSource(cIGZSndDataSource* source, std::uint32_t id) {
-    std::lock_guard<std::recursive_mutex> guard(lock_);
+    std::lock_guard guard(lock_);
     dataSources_.emplace(id, cRZAutoRefCount<cIGZSndDataSource>(source));
 }
 
 void cGZSndMgr::UnregisterSndDataSourceById(std::uint32_t id) {
     cRZAutoRefCount<cIGZSndDataSource> keepAlive;
-    std::lock_guard<std::recursive_mutex> guard(lock_);
+    std::lock_guard guard(lock_);
     const auto it = dataSources_.find(id);
     if (it != dataSources_.end()) {
         keepAlive = it->second;
@@ -288,7 +288,7 @@ void cGZSndMgr::UnregisterSndDataSourceById(std::uint32_t id) {
 
 void cGZSndMgr::UnregisterSndDataSourceByPointer(cIGZSndDataSource* source) {
     cRZAutoRefCount<cIGZSndDataSource> keepAlive;
-    std::lock_guard<std::recursive_mutex> guard(lock_);
+    std::lock_guard guard(lock_);
     for (auto it = dataSources_.begin(); it != dataSources_.end(); ++it) {
         if (it->second.get() == source) {
             keepAlive = it->second;

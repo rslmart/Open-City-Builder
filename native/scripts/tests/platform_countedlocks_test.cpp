@@ -11,6 +11,7 @@
 #include "app/DispatchShownWindows.h"
 #include "app/NativeFonts.h"
 #include "app/TextureCounts.h"
+#include "audio/GZSndMgr.h"
 #include "gz/GZFramework.h"
 #include "gz/cGZMessageServer2.h"
 #include "platform/CityLock.h"
@@ -104,6 +105,8 @@ int main() {
         CHECK(Counts(Locks::Lock(framework), CountedLockId::Services, [&] { framework.GetSystemService(1, 1, &service); }));
         cGZCOM com(nullptr);
         CHECK(Counts(Locks::Lock(com), CountedLockId::Com, [&] { com.FreeUnusedLibraries(); }));
+        cGZSndMgr sounds;
+        CHECK(Counts(Locks::Lock(sounds), CountedLockId::Sounds, [&] { sounds.SystemSndID(1); }));
     }
 
     Backend backend;

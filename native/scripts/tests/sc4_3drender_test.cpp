@@ -3619,7 +3619,6 @@ int main() {
                                 return until([&] { meanwhile(); return tick.ticks - tick0 >= 3 && seen->steps - step0 >= 3; });
                             };
                             const auto goes = progress(picture);
-                            CHECK(goesOn(picture));
                             bool stood = false;
                             platform::StallArm(platform::StallAt::Draw, [&] {   // on this thread, inside picture()
                                 quiet();

@@ -2656,11 +2656,14 @@ int RunScenario(const std::string& path) {
             const std::function<void()> frame = [&] {
                 const int before = state;
                 const double began = NowMs();
-                PumpEvents(); Frame(true); Nap();
+                PumpEvents(); Frame(true);
+                if (clicked > 0 && answered == 0 && shown()) {   // before the nap, in which the stall may end
+                    const bool during = state == 1;
+                    answered = NowMs();
+                    std::printf("stall %s: the click's panel is shown after %.0f ms, %s\n", where.c_str(), answered - clicked, during ? "during it" : "when it is over");
+                }
+                Nap();
                 seen.Add(before != 2 && state != 0, clicked > 0, NowMs() - began);
-                if (clicked == 0 || answered > 0 || !shown()) return;
-                answered = NowMs();
-                std::printf("stall %s: the click's panel is shown after %.0f ms, %s\n", where.c_str(), answered - clicked, state == 1 ? "during it" : "when it is over");
             };
             for (const double end = NowMs() + ms; NowMs() < end;) frame();
             seen.armed = true;
