@@ -1,15 +1,18 @@
 // The events for the city view's tools (platform/ToolEvents.h) with a fake simulation: they are handed on in order between two ticks and
 // while the simulation is paused, a turn takes them first, and they go with the view. So does the migration's take by name
-// (platform/LeftAllowed.h), and what says that an input is not finished yet (ToolEvents::Unfinished).
+// (platform/LeftAllowed.h), what says that an input is not finished yet (ToolEvents::Unfinished), and the times of input that rest on it
+// (app/InputTimes.h).
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <thread>
 #include <vector>
 
+#include <stdlib.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "app/InputTimes.h"
 #include "platform/LeftAllowed.h"
 #include "platform/ToolEvents.h"
 
@@ -57,6 +60,7 @@ void Push(int x) { ToolEventQueue().Push({ToolEventKind::Move, x, 0, 0}); }
 }  // namespace
 
 int main() {
+    setenv("SC4_PERFLOG", "/dev/null", 1);   // before anyone asks: FinishedAt is stamped only with the log on
     MarkMainThread();
     const ToolState state{0xa766c101, 3, true, false, true, false, true, true, false, "tool:pan", "tool:sign", "tool:life"};
     ToolEventQueue().Publish(state);
@@ -188,11 +192,65 @@ int main() {
     fake.Hand();
     CHECK(!ToolEventQueue().Unfinished());
 
+    // the times of input (app/InputTimes.h): from arrival to finished, by the real queue's word. A line for those over one frame (16 ms here)
+    {
+        using native::InputTimes;
+        InputTimes times;
+        const auto look = [&](double now, bool dialog = false) { return times.Look(ToolEventQueue(), dialog, now, 16); };
+        const double base = 1e9;   // later than any publish: what is handled on the spot ends at the look
+        times.Kept("tools", base - 1);   // before this one arrived: not what it waited for
+        times.Taken(InputTimes::Key, "Q down", base, base + 1);
+        CHECK(look(base + 30) == std::vector<std::string>{"input key Q down ms=30.0 line=1.0 for=-"});
+        times.Taken(InputTimes::Key, "Q down", base, base + 1);
+        CHECK(look(base + 10).empty());   // under a frame: counted, no line
+        times.Kept("earlier", base + 5);
+        times.Taken(InputTimes::Key, "Q up", base, base + 20);
+        CHECK(look(base + 50) == std::vector<std::string>{"input key Q up ms=50.0 line=20.0 for=earlier"});
+        // one that went to the queue ends when what it did is published, not when the main thread looks
+        double arrived = PerfNowMs();
+        times.Taken(InputTimes::Click, "left down", arrived, arrived);
+        ToolEventQueue().Push({ToolEventKind::DownL, 96, 0, 0});
+        CHECK(look(PerfNowMs()).empty());
+        fake.Hand();
+        Sleep(40);
+        CHECK(look(PerfNowMs()).empty());
+        // one that the simulation thread does not take: it waited for what refused it
+        fake.refuses = true;
+        {
+            const CityReleaseWindow window;
+            arrived = PerfNowMs();
+            times.Taken(InputTimes::Click, "left up", arrived, arrived);
+            ToolEventQueue().Push({ToolEventKind::UpL, 97, 0, 0});
+            CHECK(Wait([&] { return ToolEventQueue().WaitsForTurn(); }));
+        }
+        ToolEventQueue().Refused("tool:sign");
+        CHECK(look(PerfNowMs()).empty());
+        Sleep(40);
+        fake.Hand();
+        fake.refuses = false;
+        std::vector<std::string> lines = look(PerfNowMs());
+        CHECK(lines.size() == 1 && lines[0].find("input click left up ms=") == 0 && lines[0].find(" for=tool:sign") != std::string::npos);
+        // a handler's dialog is all that the player waits for: the event ends there, whatever is still open
+        times.Taken(InputTimes::Click, "right down", base, base);
+        ToolEventQueue().Push({ToolEventKind::DownL, 98, 0, 0});
+        CHECK(look(base + 30).empty() && look(base + 30, true).size() == 1);
+        fake.Hand();
+        CHECK(InputTimes().Summary().empty());
+        InputTimes many;
+        for (int ms = 100; ms > 0; --ms) {
+            many.Taken(InputTimes::Wheel, "up", base, base);
+            many.Look(ToolEventQueue(), false, base + ms, 1000);
+        }
+        lines = many.Summary();
+        CHECK(lines.size() == InputTimes::kKinds && lines[0] == "input summary click n=0 median=0.0 p90=0.0 p99=0.0 max=0.0");
+        CHECK(lines.size() > 2 && lines[2] == "input summary wheel n=100 median=50.0 p90=90.0 p99=99.0 max=100.0");
+    }
+
     // the view goes: nothing is handed on, and the tools are not known to take anything
     Push(54);
     ToolEventQueue().Drop();
     { const CityReleaseWindow window; Sleep(20); }
-    CHECK(fake.handled == 66 && !CityLockWanted() && ToolEventQueue().State() == ToolState{});
+    CHECK(fake.handled == 69 && !CityLockWanted() && ToolEventQueue().State() == ToolState{});
 
     CityShutdownRelease();
     std::printf("%s (%d failures)\n", failures ? "FAILED" : "all tool events tests passed", failures);

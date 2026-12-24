@@ -221,6 +221,7 @@ namespace native { sc4::cSC4ViewInputControl* NativeViewCurrentControl(); }   //
 #include "sc4/AudioPreferencesWinProc.h"
 #include "app/NativeDemolition.h"
 #include "app/NativePower.h"
+#include "app/InputTimes.h"
 #include "app/ScriptView.h"
 #include "app/ShownCity.h"
 #include "sc4/Demolition.h"
@@ -2314,21 +2315,62 @@ cGZMessage InputMessage(const SDL_Event& e) {
     return native::WinMgr::InputMouse(type, at.x, at.y, ButtonFlags(buttons));
 }
 
+// SC4_PERFLOG: the times of input (app/InputTimes.h). Every use is behind PerfLogOn: with the log off nothing is timed or kept.
+native::InputTimes gInputTimes;
+void LookAtInputTimes() {
+    for (const std::string& line : gInputTimes.Look(platform::ToolEventQueue(), gMgr->ModalWindow() != nullptr, platform::PerfNowMs(), gRefreshMs))
+        platform::PerfNote("%s", line.c_str());
+}
+// ... of the event that leaves the line now. A focus change and a mouse that only moves are not timed.
+void TimeInput(const SDL_Event& e) {
+    using Times = native::InputTimes;
+    Times::Kind kind;
+    std::string name;
+    switch (e.type) {
+    case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP:
+        kind = Times::Key, name = std::string(SDL_GetKeyName(e.key.key)) + (e.type == SDL_EVENT_KEY_DOWN ? " down" : " up");
+        break;
+    case SDL_EVENT_TEXT_INPUT: kind = Times::Key, name = "text"; break;   // (what was typed is not logged)
+    case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP:
+        kind = Times::Click, name = e.button.button == SDL_BUTTON_LEFT ? "left" : e.button.button == SDL_BUTTON_RIGHT ? "right" : "other";
+        name += e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? " down" : " up";
+        break;
+    case SDL_EVENT_MOUSE_WHEEL: kind = Times::Wheel, name = e.wheel.y > 0 ? "up" : "down"; break;
+    case SDL_EVENT_MOUSE_MOTION:
+        if (!e.motion.state) return;
+        kind = Times::Drag, name = "move";
+        break;
+    default: return;
+    }
+    const double now = platform::PerfNowMs();
+    gInputTimes.Taken(kind, std::move(name), now - double(SDL_GetTicksNS() - e.common.timestamp) / 1e6, now);
+}
+struct InputTimesAtEnd {
+    ~InputTimesAtEnd() {
+        for (const std::string& line : gInputTimes.Summary()) platform::PerfNote("%s", line.c_str());
+    }
+};
+
 // The line of input goes on (platform/ToolEvents.h): the oldest event is handled as soon as the one before it is finished. With the city that is
 // all; without it (native::WhyHeld) only one that nobody who hears of it needs the city for, and it asks for no turn: the windows of a mouse
 // message (cGZWinMgrBase::NeedsCity; the city view says free for the moves and the left button while its tools can hear of them from the
 // simulation thread), and the keys while the view has the keyboard and its tools hear them through their queue. A character is no tool's then.
 // While a tutorial runs all waits, it filters the clicks.
 void ReleaseHeld() {
-    native::HeldInput().Release([](auto& held) {
+    const bool timed = platform::PerfLogOn();
+    if (timed) LookAtInputTimes();
+    native::HeldInput().Release([timed](auto& held) {
         gHeldFor = native::WhyHeld(*gMgr, gAppWindow ? gAppWindow->View3D() : nullptr, InputMessage(held.event));
         if (!gHeldFor.empty()) {
             gMoveHeld = gHeldFor;
+            if (timed) gInputTimes.Kept(gHeldFor, platform::PerfNowMs());
             return false;
         }
         if (!platform::OwnsCityLock()) platform::ToolEventQueue().keys = native::InputMods();
         if (held.event.type == SDL_EVENT_TEXT_INPUT) held.event.text.text = held.text.c_str();   // the window system frees its own at the next pump
+        if (timed) LookAtInputTimes(), TimeInput(held.event);   // the ones before it are finished (the gate), then it starts
         HandleEvent(held.event);
+        if (timed) LookAtInputTimes();
         return true;
     });
     if (FreeOfCity() && native::HeldInput().Empty() && !platform::ToolEventQueue().State().router) gMgr->PumpFree();   // what the last one posted
@@ -4178,6 +4220,7 @@ int RunScenario(const std::string& path) {
                         if (autoRepeat && i >= 15 && i % 2 == 1) {
                             SDL_Event r = k;
                             r.key.repeat = true;
+                            r.common.timestamp = 0;   // made now, not when the key went down (SC4_PERFLOG's times)
                             SDL_PushEvent(&r);
                         }
                         PumpEvents(); Frame(); Nap();
@@ -5214,7 +5257,7 @@ int main(int argc, char** argv) {
                 b.type = SDL_EVENT_MOUSE_BUTTON_DOWN; b.button.windowID = SDL_GetWindowID(gWindow); b.button.button = SDL_BUTTON_LEFT;
                 b.button.down = true; b.button.clicks = 1; b.button.x = px; b.button.y = py;
                 SDL_PushEvent(&b);
-                b.type = SDL_EVENT_MOUSE_BUTTON_UP; b.button.down = false;
+                b.type = SDL_EVENT_MOUSE_BUTTON_UP; b.button.down = false; b.common.timestamp = 0;
                 gModalCloseRelease = b;
                 gModalCloseReleasePending = true;
             } else {
@@ -5243,6 +5286,7 @@ int main(int argc, char** argv) {
         TickGlyphs();
     });
     struct StopSimThreadAtReturn { ~StopSimThreadAtReturn() { platform::CityShutdownRelease(); } } stopSimThreadAtReturn;
+    const InputTimesAtEnd inputTimes;   // SC4_PERFLOG: the summary, when the loop or the script has ended
     if (!native::VerifyRuntimeWiring(gDriver.get(), native::AudioRunning())) { std::fprintf(stderr, "boot halted: a required dependency is not wired\n"); return 3; }
     if (!scenario.empty()) {
         const int result = RunScenario(scenario);

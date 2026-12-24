@@ -183,6 +183,7 @@ public:
     void MainDone() {
         {
             const std::lock_guard<std::mutex> lock(mutex_);
+            if (PerfLogOn()) finishedAt_.store(PerfNowMs(), std::memory_order_relaxed);
             awaitsMain_.store(false, std::memory_order_relaxed);
             CityLockData().toolEvents.store(!waiting_.empty() || !answers_.empty(), std::memory_order_relaxed);
         }
@@ -196,6 +197,7 @@ public:
     bool Unfinished(bool move = false) const {
         return (open_.load(std::memory_order_acquire) & (move ? ToolEvent::kDragMove - 1 : ~0u)) != 0 || AwaitsMain() || WaitsForTurn();
     }
+    double FinishedAt() const { return finishedAt_.load(std::memory_order_relaxed); }   // SC4_PERFLOG: when something here last became finished
     bool Empty() {   // tests and a test script's input verbs
         const std::lock_guard<std::mutex> lock(mutex_);
         return waiting_.empty() && !AwaitsMain();
@@ -244,6 +246,7 @@ public:
         noHover_.store(s.noHover, std::memory_order_relaxed);   // names only: of another moment than the word, they are a tool's still
         noPress_.store(s.noPress, std::memory_order_relaxed);
         noKeys_.store(s.noKeys, std::memory_order_relaxed);
+        if (handled_ && PerfLogOn()) finishedAt_.store(PerfNowMs(), std::memory_order_relaxed);   // before the release below: who sees it finished sees this
         open_.fetch_sub(std::exchange(handled_, 0), std::memory_order_release);   // after what they set (AwaitMain, asking, the state)
     }
     ToolState State() const {
@@ -275,6 +278,7 @@ private:
     std::atomic<std::uint32_t> open_{0};   // the weights of the events and dialogs that are not finished ...
     std::atomic<const char*> refusedBy_{"tools"}, noHover_{nullptr}, noPress_{nullptr}, noKeys_{nullptr};
     std::atomic<std::uint64_t> state_{0};
+    std::atomic<double> finishedAt_{0};
     int handling_ = 0;         // with the city lock
     bool captured_ = false;    // the same
     std::uint32_t handled_ = 0;   // the same: ... of those handled since the last Publish
