@@ -2087,7 +2087,7 @@ void cSC43DRender::DoViewRotationChange2(int oldZoom, int oldRotation, int newZo
     drawContainerRectValid_ = false;
     ++changeCounter_;
     ClearDirtyRectangleQueue();
-    stepsStatics_ = false;   // port: a turn draws the new view first
+    stepsStatics_ = turnView_ = false;   // port: a turn draws the new view first
 }
 
 void cSC43DRender::DoViewZoomChange3(int oldZoom, int oldRotation, int newZoom, int newRotation) {
@@ -2098,7 +2098,7 @@ void cSC43DRender::DoViewZoomChange3(int oldZoom, int oldRotation, int newZoom, 
     UpdateBackingStoreForZoom(newZoom);
     captureDirtyRectangles_ = true;
     backingStoreValid_ = false;
-    stepsStatics_ = false;   // port
+    stepsStatics_ = turnView_ = false;   // port
     drawContext_->SetZoomAndRotation(newZoom, newRotation);
     RebuildQuadGrid(oldZoom, oldRotation, newZoom, newRotation);
     viewUtilities_->BuildDrawFrustumDataFromViewportRect(drawFrustumRect_, drawFrustumRect_ + 2);
@@ -3063,6 +3063,7 @@ void cSC43DRender::CopyMovingView(std::vector<cSC4ModelSortElement> (*serial)[2]
         *stepContext_ = *drawContext_;
         stepContext_->SetRenderer(nullptr);
         turnCamera_ = *camera_;
+        turnAt_ = ViewAt();
         if (uiCamera_) turnFlatCamera_ = *uiCamera_;
         stepContext_->AdoptCamera(&turnCamera_);
     }
@@ -3134,6 +3135,7 @@ bool cSC43DRender::DrawKept() {
     movingStats.models = movingStats.recorded = movingStats.kept = 0;
     movingStats.open = true;
     ++movingStats.again;
+    ShiftToStore(picture);
     picture.tape.Play(*drawContext_, picture.again);
     if (!level || (storeKept_ && (keptShakeX_ != 0 || keptShakeY_ != 0))) RestoreShaken(keptShakeX_, keptShakeY_);
     movers_->drawing.Walk();
@@ -3178,6 +3180,10 @@ bool cSC43DRender::StepsStatics() const {
 
 SC4DrawContext* cSC43DRender::StepContext() {
     if (!turnView_ || !movers_ || movers_->drawing.link.Unread()) return nullptr;
+    if (const cS3DVector2 at = ViewAt(), moved = Pixels(turnAt_, at); moved.x != 0.0f || moved.y != 0.0f) {   // it has moved since: all of the step's picture is of the view as it is now
+        turnCamera_ = *camera_;
+        turnAt_ = at;
+    }
     return stepContext_.get();
 }
 
@@ -3243,6 +3249,8 @@ void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3D
     }
 
     context.SetViewPass(4);
+    picture.at[0] = ViewAt().x;
+    picture.at[1] = ViewAt().y;
     picture.view = context.ModelDrawView();
     picture.view.transform = context.Camera()->ViewXform();
     picture.viewProjection = viewUtilities_->Projection();
@@ -3367,6 +3375,7 @@ int cSC43DRender::RecordPasses(std::vector<RecordedModel>& models, int pass, sce
 void cSC43DRender::DrawFromPacket() {
     scene::MoverDrawing& drawing = movers_->drawing;
     scene::MoverPicture& picture = drawing.link.Current().body;
+    ShiftToStore(picture);
     drawContext_->SetViewProjection(picture.viewProjection);
     picture.tape.Play(*drawContext_, picture.before);
     std::vector<scene::MoverDrawing::Entry>* lists[2] = {&drawing.front, &drawing.back};
@@ -3382,6 +3391,21 @@ void cSC43DRender::DrawFromPacket() {
     }
     picture.tape.Play(*drawContext_, picture.highlights);
     picture.tape.Play(*drawContext_, picture.after);
+    drawContext_->ShiftView(0.0f, 0.0f);
+}
+
+// The packet may be of another view than the kept static view: it is drawn where that one shows its places.
+void cSC43DRender::ShiftToStore(const scene::MoverPicture& picture) {
+    const float scale = cSC4CameraControl::DevicePixelScale();
+    const cS3DVector2 moved = Pixels({picture.at[0], picture.at[1]}, storeAt_);
+    drawContext_->ShiftView(-2.0f * moved.x / (scale * static_cast<float>(viewportWidth_)), -2.0f * moved.y / (scale * static_cast<float>(viewportHeight_)));
+}
+
+cS3DVector2 cSC43DRender::ViewAt() { return cameraControl_ ? cameraControl_->LevelOffset() : cS3DVector2{0.0f, 0.0f}; }
+// From one LevelOffset to another in whole window pixels.
+cS3DVector2 cSC43DRender::Pixels(const cS3DVector2& from, const cS3DVector2& to) {
+    const float scale = cSC4CameraControl::DevicePixelScale();
+    return {std::nearbyint((to.x - from.x) * scale), std::nearbyint((to.y - from.y) * scale)};
 }
 
 // True: the model wants another render pass.
@@ -3843,6 +3867,7 @@ void cSC43DRender::Draw() {
     translationPixelY_ = viewPixelOffsetY_;
     viewPixelOffsetX_ = 0;
     viewPixelOffsetY_ = 0;
+    storeAt_ = ViewAt();   // port
     if (viewOffsetX_ != 0 || viewOffsetY_ != 0) {
         // Port: settled first. The update may let the city go, and a step asks for it from then on (PictureCauses).
         if (AttemptTranslatedViewUpdate(std::exchange(viewOffsetX_, 0), std::exchange(viewOffsetY_, 0))) {

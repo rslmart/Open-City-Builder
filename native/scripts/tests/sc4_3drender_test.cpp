@@ -2817,6 +2817,37 @@ int main() {
                     all += log.log + go(settled);
                     CHECK(drawnTimes(all, 1) == 0 && drawnTimes(all, 7) == 0);
                     for (const std::size_t i : {6u, 8u, 9u, 10u}) CHECK(drawnTimes(all, i) > 0);
+                    // The view moves and no turn draws it: the next step's picture is of the new view, all of it, and is drawn where the
+                    // kept static view shows its places.
+                    {
+                        const s3d::cS3DCamera old = *control->Camera();
+                        const cS3DVector3 target = control->ViewTarget();
+                        const auto put = [&](const cS3DVector3& to) {
+                            const platform::NestScope nest;
+                            platform::CityNeed(platform::CityNeedReason::Frame);
+                            control->SetViewTargetPosition(to);
+                            render->GetViewUtilities()->UpdateCameraPosition(control);
+                            platform::CityEndFrame();
+                        };
+                        put({target.x + 90.0f, target.y, target.z - 40.0f});
+                        go(1);
+                        const scene::MoverPicture& body = render->Movers()->drawing.link.Current().body;
+                        const s3d::cS3DCamera& now = *control->Camera();
+                        CHECK(body.at[0] == control->LevelOffset().x && body.at[1] == control->LevelOffset().y);
+                        CHECK(std::memcmp(&body.view.transform, &now.ViewXform(), offsetof(cS3DTransform, changeCounter)) == 0);
+                        cS3DVector3 before, after;
+                        const cS3DVector3 place{2300.0f, 20.0f, 2210.0f};
+                        CHECK(old.Project(place, before) && now.Project(place, after) && std::fabs(before.x - after.x) > 5.0f);
+                        float matrix[16];
+                        for (int i = 0; i < 16; ++i) matrix[i] = now.ProjectionMatrix()[(i % 4) * 4 + i / 4];
+                        matrix[12] += 2.0f * std::nearbyint(before.x - after.x) / now.ViewportWidth();
+                        matrix[13] -= 2.0f * std::nearbyint(before.y - after.y) / now.ViewportHeight();
+                        LogDriver wanted;
+                        wanted.LoadMatrix(matrix);
+                        CHECK(log.log.find(wanted.log) != std::string::npos);
+                        put(target);
+                        go(1);
+                    }
                     // all of it again, by a step and by a turn: the same calls
                     step([&] { render->ForceFullRedraw(); publish(); });
                     CHECK(render->TakesStep() && !frame(false));

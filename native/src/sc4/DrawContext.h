@@ -303,6 +303,8 @@ public:
     };
     static inline LightCount lightCount{};
     void AdoptCamera(s3d::cS3DCamera* camera) { camera_ = camera; }   // the pointer only
+    // What is drawn from here on stands this much further right and up, in halves of the viewport: a picture made for another view.
+    void ShiftView(float right, float up) { shift_[0] = right, shift_[1] = up; }
     // Written down: the default render state, the camera and the light as they are now, whatever the context that plays it has.
     void RecordStart();
     // This vertex memory stays as it is until the picture is drawn: it is not copied.
@@ -379,6 +381,7 @@ private:
     void RecordIndexed(int primitive, int count, const std::uint16_t* indices);
     void RecordModel(const cS3DTransform& transform, s3d::cIS3DModelInstance* instance, const s3d::MeshRecord* meshes,
                      const s3d::MaterialRecord* materials, int count, const s3d::SC4DrawAttributes& attributes, bool highlight);
+    void LoadProjection();                // port: the camera's projection, moved by ShiftView
     void UpdateViewTransformFromCamera(); // copy cS3DCamera::ViewXform into viewTransform_ (+0x1e4)
 
     bool initialized_ = false;             // +0x00
@@ -430,7 +433,8 @@ private:
     bool lightKept_ = false;               // +0x154 (true and unused in the original; port: KeepLight)
     scene::ViewProjection viewProjection_; // +0x158 (a transform the original zeroes and does not use; port)
     cS3DVector3 keptLight_{0.0f, 0.0f, 0.0f};               // +0x174 (unused by the original; port)
-    [[maybe_unused]] float reserved180_[4] = {};            // +0x180
+    float shift_[2] = {};                                   // +0x180 (unused by the original, as the next two; port: ShiftView)
+    [[maybe_unused]] float reserved188_[2] = {};            // +0x188
     [[maybe_unused]] std::vector<std::uint8_t> rendererScratch190_;   // +0x190
     bool modelViewValid_ = false;          // +0x1a8
     cS3DTransform modelTransform_;         // +0x1ac

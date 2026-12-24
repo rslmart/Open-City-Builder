@@ -908,11 +908,15 @@ private:
     SC4DrawContext& Recorder(const SC4DrawContext& view, const s3d::cS3DCamera& camera);
     int RecordPasses(std::vector<RecordedModel>& models, int pass, scene::MoverPicture& picture);
     void DrawFromPacket();
+    void ShiftToStore(const scene::MoverPicture& picture);
+    cS3DVector2 ViewAt();
+    static cS3DVector2 Pixels(const cS3DVector2& from, const cS3DVector2& to);
+    cS3DVector2 storeAt_{0.0f, 0.0f}, turnAt_{0.0f, 0.0f};   // the view that the static view was last drawn for; that of turnCamera_
     bool DrawMovingModel(scene::MoverDrawing::Entry& entry, scene::MoverPicture& picture);
     void CheckMovingView(const std::vector<cSC4ModelSortElement> (&serial)[2]);
     std::unique_ptr<SC4DrawContext> recordContext_;   // stands in for drawContext_ while a picture is copied out
     s3d::cS3DCamera recordCamera_;                    // ... with a camera of its own: a depth offset is written to it, not to the city's
-    std::unique_ptr<SC4DrawContext> stepContext_;     // drawContext_ and its camera as the last turn's picture had them: the steps' pictures
+    std::unique_ptr<SC4DrawContext> stepContext_;     // drawContext_ as the last turn's picture had it, for the steps' pictures, with a camera of its own
     s3d::cS3DCamera turnCamera_, turnFlatCamera_;     // the flat one: uiCamera_
     bool turnView_ = false;                           // they are there
     std::vector<std::vector<SC43DGridElement*>> dynamicElements_;   // by quadrant: at least those of the dynamic view, in its order

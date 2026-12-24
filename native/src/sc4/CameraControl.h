@@ -184,6 +184,9 @@ public:
     const float* GroundPlane() const { return plane_; }
     cS3DVector2 CameraPlanePoint() const { return planePoint_; }
     cS3DVector2 ScreenOffset() const { return screenOffset_; }
+    // Port: without the shake. Two views of one zoom, rotation and pitch are the same picture, moved by the difference of these: whole
+    // window pixels, since the camera is orthographic, stays on one plane and snaps to them.
+    cS3DVector2 LevelOffset() const { return {screenOffset_.x - tweakX_, screenOffset_.y - tweakY_}; }
     cS3DVector2 PreviousScreenOffset() const { return prevScreenOffset_; }   // +0xb0 (the offset before the last update)
     float WorldPerPixel() const { return worldPerPixel_; }
     float PixelPerWorld() const { return pixelPerWorld_; }   // +0x140 (read by SC4ViewUtilities::UpdateCameraPosition)

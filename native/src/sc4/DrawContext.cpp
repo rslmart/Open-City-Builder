@@ -198,16 +198,22 @@ void SC4DrawContext::SetCamera(s3d::cS3DCamera* camera) {
     camera_ = camera;
     if (tape_) return RecordCamera();
     if (!camera || !driver_) return;
-    // The projection matrix goes to the driver transposed (the original copies proj[col][row] to out[row][col]).
+    LoadProjection();
+    modelViewValid_ = false;
+    ResetModelViewTransform();
+}
+
+// The projection matrix goes to the driver transposed (the original copies proj[col][row] to out[row][col]).
+void SC4DrawContext::LoadProjection() {
     const float* projection = camera_->ProjectionMatrix();
     float matrix[16];
     for (int row = 0; row < 4; ++row)
         for (int col = 0; col < 4; ++col) matrix[row * 4 + col] = projection[col * 4 + row];
+    matrix[12] += shift_[0];   // port; the camera is orthographic
+    matrix[13] += shift_[1];
     driver_->MatrixMode(1);
     driver_->LoadMatrix(matrix);
     driver_->MatrixMode(0);
-    modelViewValid_ = false;
-    ResetModelViewTransform();
 }
 
 void SC4DrawContext::UpdateViewTransformFromCamera() {
@@ -915,13 +921,7 @@ void SC4DrawContext::SetDepthOffset(int offset) {
     if (camera_) camera_->SetDepthOffset(static_cast<float>(offset * scale));
     if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { c.SetDepthOffset(offset); }, offset);
     if (!camera_ || !driver_) return;
-    driver_->MatrixMode(1);
-    const float* projection = camera_->ProjectionMatrix();
-    float matrix[16];
-    for (int row = 0; row < 4; ++row)
-        for (int col = 0; col < 4; ++col) matrix[row * 4 + col] = projection[col * 4 + row];
-    driver_->LoadMatrix(matrix);
-    driver_->MatrixMode(0);
+    LoadProjection();
 }
 
 // Stage 1 is copied over stage 0 so that the second texture can be drawn with fixed-function stage 0: the depth

@@ -59,6 +59,7 @@ struct Quadrant {
 };
 
 struct MoverPicture {
+    float at[2] = {};                                // where its view stands (cSC4CameraControl::LevelOffset)
     ModelView view;
     ViewProjection viewProjection;
     float projection[4] = {};                        // DepthKey's
