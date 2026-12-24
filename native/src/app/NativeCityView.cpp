@@ -269,7 +269,6 @@ public:
             }
             return;
         }
-        g_cityInbox.First();
         SL::spMS2->MessageSend(message);
     }
     bool HasViewUtilities() override { return render && render->GetViewUtilities(); }

@@ -144,7 +144,6 @@ __declspec(dllexport) unsigned long AmdPowerXpressRequestHighPerformance = 1;
 #include "app/NativeSimHosts.h"
 #include "app/NativeDisasterTools.h"
 #include "app/NativeGroundScene.h"
-#include "app/CityInbox.h"
 #include "app/NativeSceneTextures.h"
 #include "app/NativeModelMaker.h"
 #include "app/NativeFonts.h"
@@ -1264,7 +1263,7 @@ std::uint32_t MainCauses() {
     const auto bit = [](bool on, platform::TurnCause cause) { return on ? platform::Bit(cause) : 0u; };
     return bit(!native::HeldInput().Empty() || platform::ToolEventQueue().WaitsForTurn(), Input) |
            bit(view && view->NeedsTurn(), Scroll) |
-           bit(native::g_cityInbox.Waiting() != 0 || gMgr->MessagesWait() || SL::spMS->GetMessageQueueSize() != 0 || native::ScriptsRun(), Asked) |
+           bit(gMgr->MessagesWait() || SL::spMS->GetMessageQueueSize() != 0 || native::ScriptsRun(), Asked) |
            bit(linuxapp::TimerDue(cRZCallbackTimer::kInTurn), Timer) | bit(native::WindowTickWaits(), Ticks) | (render ? render->DrawingCauses() : 0);
 }
 // patient: only messages for windows want it (CityBeginFrame).
@@ -1445,7 +1444,7 @@ void FrameFree() {
     if (app && !messages) app->RunMessageServerPump(0, 64, 4);
     if (!posted) gMgr->Pump();
     if (!app) return;
-    if (IdlePass() && app->IdleWorkDue()) native::AskTurn([app] { app->OnIdle(0); });
+    if (IdlePass() && app->IdleWorkDue()) app->OnIdle(0);   // without the city: what it has for the city it calls there
     TickAutoSave();
 }
 
@@ -1549,7 +1548,6 @@ void Frame() {
             PlanFrameStart();
             if (gMessages2) gMessages2->SendHeld();   // what the simulation thread's ticks sent to the windows
         }
-        native::g_cityInbox.Run();   // the turn begins: what the last paint asked for
     } else {
         platform::ToolReplyQueue().Run();   // what the tools on the simulation thread show
     }
@@ -2316,7 +2314,6 @@ void PumpEvents() {
         return;
     }
     native::HandleToolEvents();
-    native::g_cityInbox.Run();   // before any input reaches the city
     if (platform::SimThreadActive() && gAppWindow && gAppWindow->View3D()) {
         while (SDL_PollEvent(&e)) HoldEvent(e);
         DrainInput();
@@ -2362,7 +2359,11 @@ void RunInputScript(const std::string& all) {
                 const sc4::cSC43DRender* render = native::CityRenderer();
                 if (!FreeOfCity() || (render && render->ZoomsFreely() && native::HeldInput().Empty() && platform::ToolEventQueue().State().depth == 0))
                     run();
-                else native::AskTurn(run);
+                else {
+                    const platform::CityExclusive city("script");
+                    native::HandleToolEvents();   // the city's camera follows the drawing's first
+                    run();
+                }
                 for (int i = 0; i < hold; ++i) { Frame(); Nap(); }
             });
             std::printf("input: %s for %d frames\n", name.c_str(), hold);
@@ -2562,7 +2563,11 @@ bool MoveViewAsAPlayer(std::function<void()> move, std::function<void()> held, b
         sc4::cSC43DRender* render = native::CityRenderer();
         return render && !native::GraphicsDrawPaused() && render->ViewWaits();
     };
-    return native::MoveScriptView({[] { Frame(); Nap(); }, free, std::move(move), std::move(held), waits}, times);
+    const auto fetched = [held = std::move(held)] {   // the city is taken: its camera follows the drawing's first
+        native::HandleToolEvents();
+        held();
+    };
+    return native::MoveScriptView({[] { Frame(); Nap(); }, free, std::move(move), fetched, waits}, times);
 }
 
 // The script's verbs that change the city and run no frame of their own: each is one exclusive use of it (excl=script). A verb that
@@ -4989,7 +4994,7 @@ int main(int argc, char** argv) {
     gMgr->modalPump = [interactive] {
         const native::InputQueue<SDL_Event>::Handling live(native::HeldInput());   // the dialog's frames are not part of the event that opened it
         if (gMessages2) gMessages2->SendHeld();
-        native::g_cityInbox.Run();
+        native::HandleToolEvents();   // what a paint of the dialog's frames asked of the city
         static int frame = 0, dialog = 0;
         // SC4_MODALCLOSE: a scripted run dispatches events under a dialog too, so its close click reaches the dialog
         static const bool modalClose = std::getenv("SC4_MODALCLOSE") != nullptr;

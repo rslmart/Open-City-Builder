@@ -2604,8 +2604,8 @@ int main() {
         CHECK(view->GZPaint());
         CHECK(!View3DWinTestAccess::Scrolling(*view));              // the stop speed caught up
         CHECK(host.gameMessages.size() == 1 && host.gameMessages[0] == kMsgViewScrollEnd);
-        // Port: what a paint changes in the city waits for the city's turn: here the scroll's end (render properties, lighting) and
-        // the mod "moderncamera" going off (back to a shipped zoom level).
+        // Port: what a paint changes in the city waits for its owner: here the light at the scroll's end. The view's own part is done at once:
+        // the render properties, and the mod "moderncamera" going off (back to a shipped zoom level).
         host.globalProperties.SetBoolValue(kPropNoPartialBackingStoreCopies, true);
         View3DWinTestAccess::Scrolling(*view) = true;
         const float shippedPitch = camera->PitchAngle();
@@ -2616,32 +2616,30 @@ int main() {
         host.holdCityWork = true;
         const int restores = host.lightingRestores, zooms = renderer.zoomCalls;
         CHECK(view->GZPaint());
-        CHECK(!View3DWinTestAccess::Scrolling(*view) && moderncamera::On() && host.lightingRestores == restores && renderer.zoomCalls == zooms);
-        CHECK(host.cityWork.size() == 2);
+        CHECK(!View3DWinTestAccess::Scrolling(*view) && !moderncamera::On() && renderer.zoomCalls == zooms + 1);
+        CHECK(host.lightingRestores == restores && host.cityWork.size() == 1);
         host.holdCityWork = false;
         for (auto& call : host.cityWork) call();
-        CHECK(!moderncamera::On() && host.lightingRestores == restores + 1 && renderer.zoomCalls == zooms + 1);
+        CHECK(host.lightingRestores == restores + 1);
         CHECK(view->GZPaint() && camera->PitchAngle() == shippedPitch);   // no zoom changed: the next paint settles the shipped view
         host.globalProperties.SetBoolValue(kPropNoPartialBackingStoreCopies, false);
-        // Port: a paint without the city scrolls the drawing's own view by the time that has passed, and asks the city for the pause once.
+        // Port: a paint without the city scrolls the drawing's own view by the time that has passed, and pauses as one with it does: once.
         const cS3DVector3 stands = camera->ViewTarget();
         view->DoTemporarySimHiddenResume();
         host.withoutTurn = host.freeScroll = host.holdCityWork = true;
         g_ticks += 400;
         CHECK(view->GZPaint() && host.freeScrolls.empty());
         view->SetScrolling(true, 0.0f, 2.0f);
-        host.cityWork.clear();
+        const int pauses = host.pauseSink.pauses;
         g_ticks += 20;
         CHECK(!view->NeedsTurn() && view->GZPaint());
         CHECK(host.freeScrolls.size() == 1 && std::fabs(host.freeScrolls[0] - 1.0f) < 0.1f);   // a scroll starts with its own frame's time
         host.freeScrolls.clear();
         g_ticks += 100;
         CHECK(view->GZPaint() && host.freeScrolls.size() == 1 && std::fabs(host.freeScrolls[0] - 5.0f) < 0.1f && camera->ViewTarget().x == stands.x);
-        CHECK(!View3DWinTestAccess::SimHidden(*view) && host.cityWork.size() == 2);
-        for (auto& call : host.cityWork) call();
-        host.cityWork.clear();
+        CHECK(View3DWinTestAccess::SimHidden(*view) && host.pauseSink.pauses == pauses + 1);
         g_ticks += 1900;
-        CHECK(View3DWinTestAccess::SimHidden(*view) && view->GZPaint() && host.cityWork.empty());
+        CHECK(view->GZPaint() && host.pauseSink.pauses == pauses + 1);
         g_ticks += 1900;
         CHECK(!view->NeedsTurn());   // that paint scrolled: the two seconds began again
         host.freeScroll = false;

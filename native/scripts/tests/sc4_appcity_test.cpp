@@ -1,11 +1,22 @@
 // cSC4App city life cycle: new city, close with / without saving, the quit requests and the application messages.
+#include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <vector>
 
+#include <SDL.h>
+
+#include "app/NativeAutoSave.h"
+#include "app/ShownCity.h"
+#include "gz/cGZPersistResourceManager.h"
+#include "platform/ToolEvents.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/App.h"
+#include "sc4/SC4UI.h"
 #include "sc4/CellKey.h"
 #include "sc4/DBSegment.h"
 #include "sc4/cSC4City.h"
@@ -22,7 +33,12 @@ struct Server final : cIGZMessageServer2 {
     std::uint32_t AddRef() override { return 2; }
     std::uint32_t Release() override { return 1; }
     bool MessageSend(cIGZMessage2* m) override { g_events.push_back({"send", m->GetType()}); return true; }
-    bool MessagePost(cIGZMessage2* m, bool) override { g_events.push_back({"post", m->GetType()}); return true; }
+    bool MessagePost(cIGZMessage2* m, bool) override {
+        g_events.push_back({"post", m->GetType()});
+        if (m->GetType() == 0xba44eb51) announcedOn = std::this_thread::get_id();
+        return true;
+    }
+    std::thread::id announcedOn;
     bool AddNotification(cIGZMessageTarget2*, std::uint32_t) override { return true; }
     bool RemoveNotification(cIGZMessageTarget2*, std::uint32_t) override { return true; }
     bool GeneralMessagePostToTarget(cIGZMessage2* m, cIGZMessageTarget2* t) override { g_events.push_back({"target", m->GetType()}); target = t; return true; }
@@ -71,9 +87,41 @@ struct CityHost final : sc4::ICityHost {
     void PostMessage(cIGZMessage2*) override {}
     void SendMessage(cIGZMessage2*) override {}
 };
+cSC4App* g_app = nullptr;
+std::string g_settings;
+
+// The city's owner while the main thread draws without it: it runs flat out and takes what waits.
+struct Simulation final : platform::CityWorkerHooks {
+    void HandleToolEvents() override {
+        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
+    }
+    bool CanTick() override { return true; }
+    double MsUntilTick() override { return 0.0; }
+    std::uint32_t Tick(std::uint32_t) override { std::this_thread::sleep_for(std::chrono::microseconds(200)); return 0; }
+};
+int g_takes = 0;   // of the city by the main thread
 }  // namespace
 
+// What app/NativeAutoSave.cpp takes from the rest of the game.
+namespace sc4 { class cSC4Simulator; }
+namespace native {
+cSC4App* BootApplication() { return g_app; }
+std::string SettingsDirectory() { return g_settings; }
+sc4::cSC4Simulator* CitySimulatorObject() { return nullptr; }
+void HandleToolEvents() {}
+void CityStateReport(const std::string&) {}
+ShownCity g_shownCity([](CityFigures& out) { out.city = out.simulator = true; });
+}  // namespace native
+void nSC4UI::GenericNotificationDialog(const cIGZString&, const cIGZString&) {}
+
 int main() {
+    const std::filesystem::path work = std::filesystem::temp_directory_path() / "sc4_appcity_test";
+    std::filesystem::create_directories(work);
+    g_settings = work.string();
+    const std::string log = (work / "perf.log").string();
+    setenv("SC4_PERFLOG", log.c_str(), 1);
+    setenv("SC4_AUTOSAVEMS", "500", 1);
+    platform::MarkMainThread();
     Server server;
     SL::spMS2 = &server;
     auto* app = new cSC4App("SimCity 4");
@@ -102,6 +150,55 @@ int main() {
     CHECK(screens.size() == 2 && screens[0] == "destroy" && screens[1] == "city");
     CHECK(g_events.size() == 5 && g_events[0].how == "send" && g_events[0].type == 0x26d31ec0 && g_events[1].how == "post" &&
           g_events[1].type == 0x2b96b3ea && g_events[4].type == 0xea8ae29a);
+
+    {   // port (simthread): while the main thread scrolls without the city, the housekeeping that is due takes it 0 times, and the autosave that is
+        // due takes it for the save, by name
+        g_app = app;
+        native::SaveAutoSaveSettings({true, 5, true});
+        auto* resources = new cGZPersistResourceManager();
+        resources->AddRef();
+        SL::spRM = resources;
+        struct Unused final : cGZPersistResource {
+            ~Unused() override = default;
+        };
+        auto* cache = new cGZPersistCacheStrategyBasic();
+        cache->AddRef();
+        CHECK(resources->AddCacheStrategy(cache));
+        const cGZPersistResourceKey unused{1, 2, 3};
+        CHECK(cache->CacheResource(unused, *new Unused));
+        Simulation simulation;
+        platform::CityStartWorker(platform::SimThreadMode::Normal, &simulation);
+        native::g_shownCity.Publish();
+        platform::CityLockData().beforeHook = [] { g_takes += platform::OnMainThread(); };
+        g_ticksNS += 361ull * 1'000'000'000;   // six minutes without input: the announcement and the collection are due
+        {
+            platform::CityReleaseWindow scrolling;
+            CHECK(app->IdleWorkDue());
+            app->OnIdle(0);
+            for (int i = 0; i < 2000 && !platform::ToolEventQueue().Empty(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            CHECK(g_takes == 0);
+        }
+        CHECK(server.announcedOn != std::thread::id{} && server.announcedOn != std::this_thread::get_id());
+        CHECK(!cache->HasCachedResource(unused));
+        platform::ToolReplyQueue().Run();
+        {
+            platform::CityReleaseWindow scrolling;
+            native::TickAutoSave(1000, false);
+            native::TickAutoSave(2000, false);
+            CHECK(!platform::OwnsCityLock());
+        }
+        platform::CityLockData().beforeHook = nullptr;
+        platform::CityShutdownRelease();
+        std::fflush(platform::PerfLogFile());
+        std::ifstream notes(log);
+        int saves = 0;
+        for (std::string line; std::getline(notes, line);) saves += line.find("excl=save") != std::string::npos;
+        CHECK(saves == 1);
+        SL::spRM = nullptr;
+        resources->Release();
+        cache->Release();
+        g_app = nullptr;
+    }
 
     // a second request while a city is open asks first: "no" closes without saving, then the new city opens
     g_events.clear();
@@ -225,6 +322,7 @@ int main() {
     CHECK(app->Shutdown());
 
     SL::spMS2 = nullptr;
+    std::filesystem::remove_all(work);
     app->Release();
     for (City* c : madeCities) delete c;
     if (failures == 0) std::puts("sc4_appcity: all passed");

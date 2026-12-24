@@ -20,6 +20,7 @@
 #include "sc4/SLCursor.h"
 #include "gz/cIGZFrameWork.h"
 #include "lua/ISCLua.h"
+#include "platform/ToolEvents.h"
 #include "render/gd/VideoModes.h"
 #include "rz/Threading.h"
 #include "rz/cRZMessage2Standard.h"
@@ -301,12 +302,14 @@ bool cSC4App::OnIdle(std::uint32_t) {
         }
         if (announce) {
             timer440_.Restart();
-            if (cIGZMessageServer2* messages = SL::spMS2) {
-                cRZAutoRefCount<cRZMessage2Standard> message(new cRZMessage2Standard());
-                message->SetType(0xba44eb51);
-                message->SetData1(seconds);
-                messages->MessagePost(message.get(), false);
-            }
+            platform::CityCall([seconds] {
+                if (cIGZMessageServer2* messages = SL::spMS2) {
+                    cRZAutoRefCount<cRZMessage2Standard> message(new cRZMessage2Standard());
+                    message->SetType(0xba44eb51);
+                    message->SetData1(seconds);
+                    messages->MessagePost(message.get(), false);
+                }
+            });
         }
         if (interval3e8_ < static_cast<int>(timer3d0_.GetElapsedTimeU32())) {       // every 30 minutes
             timer3d0_.Restart();
@@ -314,7 +317,7 @@ bool cSC4App::OnIdle(std::uint32_t) {
         }
         if (interval408_ < static_cast<int>(timer3f0_.GetElapsedTimeU32())) {       // every 5 minutes
             timer3f0_.Restart();
-            if (SL::spRM) SL::spRM->ForceGarbageCollection();
+            platform::CityCall([] { if (SL::spRM) SL::spRM->ForceGarbageCollection(); });
         }
     }
     if (gamePaused_) cRZThread::SleepCurrentThread(250000);

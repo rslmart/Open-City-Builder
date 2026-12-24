@@ -363,7 +363,7 @@ int main() {
         CHECK(SimThreadWaitDeadline(last, cadence.TickPeriodMs(), paceDue, due) == last + 33);   // never an expired deadline
         cadence.Resume();
     }
-    {   // the view's pause from a paint (app/HiddenPause.h): made in the city's turn, and its end lost with a city that closes
+    {   // the view's pause from a paint (app/HiddenPause.h): made by the city's owner, and its end lost with a city that closes
         cSC4Simulator paused;
         paused.SetClockForTest([] { return g_now; });
         static cSC4Simulator* city = &paused;
@@ -377,10 +377,10 @@ int main() {
         platform::CityStartWorker(platform::SimThreadMode::Normal, &g_idle);
         ask(true);
         CHECK(!paused.IsHiddenPaused());
-        native::g_cityInbox.Run();
+        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
         CHECK(paused.IsHiddenPaused());
         ask(false);
-        native::g_cityInbox.Drop();
+        platform::ToolEventQueue().Drop();
         platform::CityShutdownRelease();
         CHECK(paused.IsHiddenPaused() && paused.Shutdown() && paused.Init());
         paused.DoMessage(&started);   // the next city runs

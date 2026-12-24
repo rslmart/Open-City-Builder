@@ -799,7 +799,7 @@ public:
     virtual bool ProjectPointToViewport(cS3DVector3& point) = 0;
     // --- per frame / per message
     virtual bool PopupModalDialogsSafe() = 0;                         // SC4GetPopupModalDialogsSafe
-    // Port: work on the city that a paint asks for: made at once, or (built-in mod "simthread") in the city's next turn.
+    // Port: work on the city that a paint asks for: made at once, or (built-in mod "simthread") later (app/CityInbox.h).
     virtual void AskCity(std::function<void()> call) { call(); }
     // Port (built-in mod "simthread"): this paint has no turn with the city, so nothing of the view may move in it but what ScrollView moves:
     // the drawing's own view (cSC43DRender::ScrollView), while ScrollsWithoutTurn.

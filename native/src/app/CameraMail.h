@@ -15,8 +15,8 @@ namespace native {
 
 // The drawing's own listeners are called here, at once and by hand: the message server's table would take a reference to every
 // listener, the city's too, and apply waiting subscriptions. They ignore the types they did not subscribe to. Everybody else, windows
-// too (the city view hands a camera move on to its tools as a mouse move), hears a copy in the city's next turn. Several moves before
-// one turn are not merged: a move ends camera following and loads models along its way.
+// too (the city view hands a camera move on to its tools as a mouse move), hears a copy from the city's owner (app/CityInbox.h). Several
+// moves are not merged: a move ends camera following and loads models along its way.
 inline void MailCameraMessage(cIGZMessage2Standard* message, cGZMessageServer2* server, std::initializer_list<cIGZMessageTarget2*> drawing) {
     using View = sc4::CameraZoomRotation;
     for (cIGZMessageTarget2* target : drawing)
@@ -25,12 +25,15 @@ inline void MailCameraMessage(cIGZMessage2Standard* message, cGZMessageServer2* 
     if (type == sc4::kMsgCameraChangedBy) return;   // carries the camera control itself; the renderer alone listens
     const auto copy = [](const void* view) { return view ? *static_cast<const View*>(view) : View{}; };
     AskCity([server, type, listeners = std::vector<cIGZMessageTarget2*>(drawing), before = copy(message->GetVoid1()),
-             now = copy(message->GetVoid2())]() mutable {
+             now = copy(message->GetVoid2())] {
         auto* later = new cRZMessage2Standard();
         later->AddRef();
         later->SetType(type);
-        later->SetVoid1(&before);
-        later->SetVoid2(&now);
+        // A window hears it later, in a turn, and reads these then: they stay, as the camera control's own do.
+        static View kept[2];
+        kept[0] = before, kept[1] = now;
+        later->SetVoid1(&kept[0]);
+        later->SetVoid2(&kept[1]);
         server->MessageSendTo(later, [&](cIGZMessageTarget2* target) { return std::find(listeners.begin(), listeners.end(), target) == listeners.end(); });
         later->Release();
     });

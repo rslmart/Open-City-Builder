@@ -19,6 +19,7 @@
 #include <utility>
 
 #include "platform/CityLock.h"
+#include "platform/Painting.h"
 
 namespace platform {
 
@@ -70,7 +71,7 @@ class ToolEvents {
 public:
     struct Waits { double longestMs = 0; std::uint32_t count = 0; };
 
-    // The main thread, which does not have the city.
+    // The main thread, which does not have the city (a Call also from a paint of its turn).
     void Push(ToolEvent event) {
         event.at = PerfNowMs();
         if (event.MayChangeTools()) changing_.fetch_add(1, std::memory_order_relaxed);
@@ -249,6 +250,16 @@ private:
 inline ToolEvents& ToolEventQueue() {
     static ToolEvents events;
     return events;
+}
+
+// A call for the city: at once where this thread has it (the mod off: always). Else, and with `later` (a paint), it goes with the events: the city's
+// owner makes it in its place among them, and it goes with them when the city view does (Drop). It holds by value what it works on.
+inline void CityCall(std::function<void()> call, bool later = false) {
+    if (!later && OwnsCityLock()) {
+        const PaintScope city(false);
+        return call();
+    }
+    ToolEventQueue().Push({.kind = ToolEventKind::Call, .call = std::move(call)});
 }
 
 inline bool OnSimThread() { return CityWorkerExists() && CitySimThreadMode() == SimThreadMode::Normal && !OnMainThread(); }

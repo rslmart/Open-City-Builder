@@ -9,9 +9,9 @@
 #include <fstream>
 #include <sstream>
 
-#include "app/CityInbox.h"
 #include "app/NativeBoot.h"
 #include "app/NativeCity.h"
+#include "app/NativeSimThread.h"
 #include "app/ShownCity.h"
 #include "gz/WinBtn.h"
 #include "gz/WinSlider.h"
@@ -241,14 +241,15 @@ void TickAutoSave(double nowMs, bool mouseHeld) {
     const double interval = testInterval ? std::atof(testInterval) : Settings().minutes * 60000.0;
     if (played < interval || mouseHeld) return;
     played = 0;
-    AskTurn([app, current] {
-        static bool saving = false;   // the failure message runs a modal loop: no second autosave from inside it
-        if (saving || app->GetCity() != current || current->IsSaveDisabled()) return;
-        saving = true;
-        if (std::getenv("SC4_DEBUG")) CityStateReport("autosave");   // the state the file holds (the reload kit compares)
-        SaveAutoSave(app, current);
-        saving = false;
-    });
+    static bool saving = false;   // the failure message runs a modal loop: no second autosave from inside it
+    if (saving) return;
+    const platform::CityExclusive whole("save");   // port (simthread): this is the frame's input boundary; the city is taken for the save
+    HandleToolEvents();   // what waits for the city comes first: the tools' events and where the drawing's camera went
+    if (app->GetCity() != current || current->IsSaveDisabled()) return;
+    saving = true;
+    if (std::getenv("SC4_DEBUG")) CityStateReport("autosave");   // the state the file holds (the reload kit compares)
+    SaveAutoSave(app, current);
+    saving = false;
 }
 
 }  // namespace native

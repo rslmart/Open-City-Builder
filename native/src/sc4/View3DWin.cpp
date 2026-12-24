@@ -427,9 +427,8 @@ void cSC4View3DWin::UpdateModernCamera() {
     if (!on && !moderncamera::On() && !modernCameraRefresh_) return;   // the shipped camera, and settled in it
     if (!cameraControl_) return;
     if (on != moderncamera::On()) {
-        if (host_) host_->AskCity([this, on] { SwitchModernCamera(on); });
-        else SwitchModernCamera(on);
-        if (on != moderncamera::On()) return;   // in the city's next turn
+        const platform::PaintScope city(false);   // port: this paint has the city, and what the camera sends is heard by all at once
+        SwitchModernCamera(on);
     }
     float low = 0.0f, high = 0.0f;   // the tilted clip planes cover the terrain (terraforming changes it)
     if (on && host_->TerrainHeightRange(low, high) && moderncamera::SetTerrainHeights(low, high)) modernCameraRefresh_ = true;
@@ -857,11 +856,11 @@ void cSC4View3DWin::DoScrollEnd() {                                         // 0
     if (host_) host_->PostGameMessage(kMsgViewScrollEnd);
     cSC4RenderProperties* global = host_ ? host_->GlobalRenderProperties() : nullptr;
     if (!global || !global->BoolValue(kPropNoPartialBackingStoreCopies)) return;
-    host_->AskCity([this, global] {
-        if (global != &renderProperties_) {
-            renderPropertiesAux_ = 0;
-            *global = renderProperties_;
-        }
+    if (global != &renderProperties_) {   // port: at once, as DoScrollBegin changes them
+        renderPropertiesAux_ = 0;
+        *global = renderProperties_;
+    }
+    host_->AskCity([this] {   // port: the light and what the renderer draws again are the city's
         host_->RestoreLighting();
         if (renderer_) renderer_->ForceFullRedraw();
     });
@@ -3900,9 +3899,7 @@ void cSC4View3DWin::ScrollStep(float dt, bool turn) {
         }
     }
     if (!scrolled || (host_ && host_->KeepSimulatorRunningWhileViewMoves())) return;
-    if (turn) DoTemporarySimHiddenPause();
-    else if (simHiddenPaused_) simHiddenTimer_.Restart();   // the pause goes on
-    else host_->AskCity([this] { DoTemporarySimHiddenPause(); });
+    DoTemporarySimHiddenPause();   // port: the view's part is here without a turn too; the simulator hears it from the city's owner (app/HiddenPause.h)
 }
 
 bool cSC4View3DWin::GZPaint() {                                             // 0x100781590

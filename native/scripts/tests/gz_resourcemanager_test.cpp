@@ -1,4 +1,5 @@
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -9,6 +10,7 @@
 #include "gz/cGZDBSegmentPackedFile.h"
 #include "gz/cGZPersistResourceKeyList.h"
 #include "gz/cGZPersistResourceManager.h"
+#include "platform/ToolEvents.h"
 #include "render/scene/SceneLink.h"
 #include "rz/cRZString.h"
 
@@ -224,6 +226,41 @@ int main() {
         segA->Release(); segB->Release();
         factory->Release();
         mgr->Release();
+    }
+
+    {   // port (simthread): a collection on the simulation thread frees nothing there: an image's driver textures and a cursor are the main thread's
+        struct Probe final : cGZPersistResource {
+            std::thread::id* diedOn;
+            explicit Probe(std::thread::id* on) : diedOn(on) {}
+            ~Probe() override { *diedOn = std::this_thread::get_id(); }
+        };
+        struct Owner final : platform::CityWorkerHooks {
+            void HandleToolEvents() override {
+                platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
+            }
+            bool CanTick() override { return false; }
+            double MsUntilTick() override { return 0.0; }
+            std::uint32_t Tick(std::uint32_t) override { return 0; }
+        } owner;
+        platform::MarkMainThread();
+        auto* cache = new cGZPersistCacheStrategyBasic();
+        cache->AddRef();
+        std::thread::id diedOn;
+        CHECK(cache->CacheResource(keyA, *new Probe(&diedOn)));
+        CHECK(cache->ForceGarbageCollection() && diedOn == std::this_thread::get_id());   // the mod off: at once
+        platform::CityStartWorker(platform::SimThreadMode::Normal, &owner);
+        diedOn = {};
+        CHECK(cache->CacheResource(keyA, *new Probe(&diedOn)));
+        platform::CityCall([&] { CHECK(!platform::OnMainThread() && cache->ForceGarbageCollection()); }, true);
+        {
+            platform::CityReleaseWindow window;
+            for (int i = 0; i < 2000 && !platform::ToolEventQueue().Empty(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        CHECK(!cache->HasCachedResource(keyA) && diedOn == std::thread::id{});
+        platform::ToolReplyQueue().Run();   // the main thread's next frame
+        CHECK(diedOn == std::this_thread::get_id());
+        platform::CityShutdownRelease();
+        cache->Release();
     }
 
     std::filesystem::remove_all(dir);

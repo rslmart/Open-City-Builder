@@ -584,14 +584,14 @@ int main() {
         }
     }
     // a test script's ways (app/ScriptView.h): its moves and its input come between two pictures, while the city is free; where the view
-    // cannot be moved so, the move waits for a turn
+    // cannot be moved so, the city is taken for the move
     {
         int moved = 0, held = 0, pressed = 0, waited = 2;
         bool free = true;
         const native::ScriptView view{[] {
                                           Sleep(1);   // the display
                                           const NestScope nest;
-                                          if (CityBeginFrame(true, native::g_cityInbox.Waiting() != 0)) native::g_cityInbox.Run();
+                                          CityBeginFrame(true, false);
                                           CityEndFrame();
                                       },
                                       [&] { return free; },
