@@ -887,6 +887,7 @@ struct FakeHost final : IView3DWinHost {
     int buildingShutdowns = 0;
     void GetCityName(cIGZString& out) override { out.AssignFromCString(cityName.c_str()); }
     int VisualTimeMode() override { return visualTimeMode; }
+    void SetDayNightMode(int mode) override { visualTimeMode = mode; }
     int CityPopulation() override { return population; }
     std::int64_t CityFunds() override { return funds; }
     void FormatNumber(std::int64_t value, cIGZString& out) override {
@@ -2565,6 +2566,20 @@ int main() {
         host.visualTimeMode = 1;
         view->UpdateDayNightButtons();
         CHECK(!realTime->IsOn() && noon->IsOn() && !midnight->IsOn());
+        // a click on each of the three sets the clock's mode, and the buttons follow
+        const auto click = [&](std::uint32_t button) {
+            cGZMessage message{};
+            message.type = kGZMsgCommand;
+            message.param1 = 0x287259f6u;
+            message.param2 = button;
+            view->DoMessage(menu, message);
+        };
+        click(kPanelVisualModeButtonIds[1]);
+        CHECK(host.visualTimeMode == 2 && midnight->IsOn() && !noon->IsOn());
+        click(kPanelRealTimeButtonId);
+        CHECK(host.visualTimeMode == 0 && realTime->IsOn() && !midnight->IsOn());
+        click(kPanelVisualModeButtonIds[0]);
+        CHECK(host.visualTimeMode == 1 && noon->IsOn() && !realTime->IsOn());
         View3DWinTestAccess::SecondaryMenu(*view) = nullptr;   // RemoveGUI does not own the menus
         delete menu;
 
