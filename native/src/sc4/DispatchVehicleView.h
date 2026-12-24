@@ -248,9 +248,8 @@ public:
 
     // cISC4ViewObject3D
     void DrawViewObject(SC4DrawContext& context) override {
-        if (!tracks_.empty() || platform::OnMainThread()) Update(&context);   // it lists the windows, also with nothing to show
+        if (!tracks_.empty() || !freed_[0].empty() || !freed_[1].empty() || platform::OnMainThread()) Update(&context);   // it lists the windows, also with nothing to show
     }
-    bool DrawsInTurnsOnly() const override { return !tracks_.empty(); }   // the arrows avoid the windows and change the camera
     // cIGZMessageTarget2
     bool DoMessage(cIGZMessage2* message) override;                // 0x0019c048
 
@@ -290,6 +289,10 @@ public:
 private:
     TrackMap::iterator FindTrackInfoByHandle(std::uint32_t handle);   // 0x0019c6e4
     void RemoveTrackInfo(TrackMap::iterator it, TrackInfo& info);      // 0x0019cace
+    // Port: with the simulation thread the last picture may be drawn again, without the city, after its call numbers are gone. Their
+    // textures go when the next picture but one is made: the one before it is drawn by then.
+    void FreeTexture(std::uint32_t texture);
+    void ReleaseFreed(int from);   // those of freed_[from] and older
     void Update3DModelIndicator(SC4DrawContext* context, TrackInfo& info, float elapsed);   // 0x0019c098
     static bool EnumChildWindow(const cRZRect& parentArea, const DispatchViewChildWindow& child,
                                 std::list<DispatchViewRectInfo>& clipList);   // sEnumChildWindows 0x0019b398
@@ -304,6 +307,7 @@ private:
     std::uint32_t count_[kDispatchViewTrackerTypes] = {};       // +0x94
     std::uint32_t active_ = 0;                                  // +0xb0
     std::list<DispatchViewRectInfo> clipList_;                  // +0xb4
+    std::vector<std::uint32_t> freed_[2];                       // port: since the last picture, and before it
 };
 
 }  // namespace sc4

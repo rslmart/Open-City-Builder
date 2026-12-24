@@ -2578,13 +2578,21 @@ int main() {
                     };
                     const auto shown = [&] {   // the calls behind the setting up, which another state may make shorter
                         const std::size_t at = log.log.find("texture 901");
-                        return at == std::string::npos ? std::string() : log.log.substr(at);
+                        if (at == std::string::npos) return std::string();
+                        std::string calls = log.log.substr(at);
+                        const std::size_t line = calls.find('\n') + 1;   // the camera's matrix, when it is not loaded before that already
+                        if (calls.compare(line, 7, "matrix ") == 0) calls.erase(line, calls.find('\n', line) + 1 - line);
+                        return calls;
                     };
                     render->SetBackingStoreEnabled(true);
                     // the simulation thread publishes the next picture: the same calls as a turn's own, and none while the last one waits
-                    over.draw = [](SC4DrawContext& c) {
+                    over.draw = [&](SC4DrawContext& c) {   // with the flat camera and back, as the dispatch arrows
                         const float vertices[2][4] = {{77.0f}, {78.0f}};
                         c.SetTexture(902, 0);
+                        CHECK((c.Renderer() != nullptr) == platform::OnMainThread());
+                        c.Renderer() ? c.Renderer()->Set2DCameraView() : render->SetStepCameraView(c, true);
+                        c.DrawPrims(0, 1, 2, vertices);
+                        c.Renderer() ? c.Renderer()->Set3DCameraView() : render->SetStepCameraView(c, false);
                         c.DrawPrims(0, 1, 2, vertices);
                     };
                     const auto step = [&](std::function<void()> work) {

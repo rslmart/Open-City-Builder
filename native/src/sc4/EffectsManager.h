@@ -429,7 +429,7 @@ public:
         return effectBindingsByKey_;
     }
     std::uint32_t ActiveVisualEffectCount() const { return activeVisualEffectCount_; }
-    bool ScreenFlashRuns(const SC4DrawContext& context) const;   // port: Update draws one (the draws of Update that need the renderer)
+    bool ScreenFlashRuns(const SC4DrawContext& context) const;   // port: Update draws one
     std::uint32_t ParticlesDrawn() const { return particlesDrawn_; }
     std::uint32_t ParticleSystemCount() const { return particleSystemCount_; }
     std::uint32_t DecalCount() const { return decalCount_; }

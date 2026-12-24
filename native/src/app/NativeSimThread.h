@@ -17,5 +17,8 @@ void StartSimThread(bool rendererIsGL);
 bool IsMainSide(cIGZMessageTarget2* target);
 // Those of them that are ticked in turns only: not the windows that need no city for it (platform/MainSide.h, TicksWithoutCity).
 bool TicksInTurns(cIGZMessageTarget2* target);
+// The main thread, once a frame: where the city view's windows are, for the dispatch and mission arrows in the next step's picture, which
+// avoid them (app/NativeDispatchVehicleView.cpp).
+void PublishDispatchWindows();
 
 }  // namespace native

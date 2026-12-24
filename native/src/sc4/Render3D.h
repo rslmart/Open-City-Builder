@@ -258,8 +258,6 @@ void SetGraphicSystemService(IRender3DGraphicSystem* system);
 class cISC4ViewObject3D : public cIGZUnknown {
 public:
     virtual void DrawViewObject(SC4DrawContext& context) = 0;   // [3] +0x18, called at 0x100764096 / 0x100764c54
-    // Port (built-in mod "simthread"): now it needs the renderer or the windows to draw, so only the main thread can, in a turn.
-    virtual bool DrawsInTurnsOnly() const { return false; }
 };
 
 // SC43DGridElement: the SC4GridElement the renderer inserts into the quad grid for one model. The original derives it
@@ -590,6 +588,7 @@ public:
     std::uint32_t PictureCauses() const;
     SC4DrawContext* StepContext();
     void PublishMovingView();
+    void SetStepCameraView(SC4DrawContext& context, bool flat);   // Set2DCameraView (flat) and Set3DCameraView for a view object in that picture
     bool TakeMovingView();   // the main thread without the city, before it draws: true: a newer picture
     void SettleShake();                                             // port: Draw's tail, the next picture's shake
     void DoSingleModelStaticDrawAddition(s3d::cIS3DModelInstance* model, const cRZRect& rect, std::uint32_t thing = 0);   // @ 0x1007650d0
@@ -895,7 +894,7 @@ private:
     std::unique_ptr<SC4DrawContext> recordContext_;   // stands in for drawContext_ while a picture is copied out
     s3d::cS3DCamera recordCamera_;                    // ... with a camera of its own: a depth offset is written to it, not to the city's
     std::unique_ptr<SC4DrawContext> stepContext_;     // drawContext_ and its camera as the last turn's picture had them: the steps' pictures
-    s3d::cS3DCamera turnCamera_;
+    s3d::cS3DCamera turnCamera_, turnFlatCamera_;     // the flat one: uiCamera_
     bool turnView_ = false;                           // they are there
     std::vector<std::vector<SC43DGridElement*>> dynamicElements_;   // by quadrant: at least those of the dynamic view, in its order
     std::vector<RecordedModel> recordedModels_[2];    // scratch

@@ -27,9 +27,9 @@ public:
     };
 
     // The effects' place in a turn's picture (the main thread, with the city). steps: the city's step is the simulation thread's.
-    // replay false: the record does not do (a screen flash runs). move(context): the manager's Update.
+    // move(context): the manager's Update.
     template <class Move>
-    void Draw(SC4DrawContext& context, const View& view, bool steps, bool replay, const Move& move) {
+    void Draw(SC4DrawContext& context, const View& view, bool steps, const Move& move) {
         asked_ = steps;
         if (steps) {   // what the next step records with: the live context and camera are the drawing's by then
             context_ = context;
@@ -38,7 +38,7 @@ public:
             hasCamera_ = context.Camera() != nullptr;
             if (hasCamera_) camera_ = *context.Camera();
         }
-        if (steps && replay && shown_->valid && shown_->view == view) {
+        if (steps && shown_->valid && shown_->view == view) {
             context.CallLater([this](SC4DrawContext& playing) { Play(playing); });
             return;
         }

@@ -11,6 +11,7 @@
 #include "sc4/SCPropertyHelp.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -1109,12 +1110,7 @@ void cSC4EffectsManager::DrawScreenFlashes(SC4DrawContext* context, float elapse
         for (int level = 4; zoom_ < level; --level) falloff *= 0.6f;   // FLOAT_00a707a8
         intensity *= falloff;
     }
-    cISC43DRender* renderer = context->Renderer();
-    if (!renderer) return;
-    std::uint32_t width = 0, height = 0;
-    renderer->GetViewportSize(width, height);
-    const cRZRect rect{0, 0, static_cast<std::int32_t>(width), static_cast<std::int32_t>(height)};
-    float rgba[4];
+    std::array<float, 4> rgba;
     const cSC4PackedRenderState* state = nullptr;
     if (intensity < 0.0f) {
         rgba[0] = intensity * (colour.x - 1.0f);   // kColorWhite
@@ -1129,9 +1125,16 @@ void cSC4EffectsManager::DrawScreenFlashes(SC4DrawContext* context, float elapse
         rgba[3] = 1.0f <= intensity ? 1.0f : intensity;
         state = &flashStateLit_;
     }
-    context->SetRenderState(*state);
-    renderer->DrawViewportRectangle(rect, rgba, false, true);
-    if (intensity >= 0.0f && rgba[3] > gFlashLitAlphaThisFrame) gFlashLitAlphaThisFrame = rgba[3];   // kit probe (SC4_FLASHPROBE)
+    // Port: with the renderer of the context that makes the calls: the simulation thread writes them down without one.
+    context->CallLater([rgba, state = *state, lit = intensity >= 0.0f](SC4DrawContext& drawing) {
+        cISC43DRender* renderer = drawing.Renderer();
+        if (!renderer) return;
+        std::uint32_t width = 0, height = 0;
+        renderer->GetViewportSize(width, height);
+        drawing.SetRenderState(state);
+        renderer->DrawViewportRectangle(cRZRect{0, 0, static_cast<std::int32_t>(width), static_cast<std::int32_t>(height)}, rgba.data(), false, true);
+        if (lit && rgba[3] > gFlashLitAlphaThisFrame) gFlashLitAlphaThisFrame = rgba[3];   // kit probe (SC4_FLASHPROBE)
+    });
     static const bool trace = std::getenv("SC4_FXDEBUG") != nullptr;
     if (trace) std::fprintf(stderr, "flash: t %.3f rgba %.3f %.3f %.3f %.3f %s\n", t, rgba[0], rgba[1], rgba[2], rgba[3], intensity < 0.0f ? "dark" : "lit");
 }

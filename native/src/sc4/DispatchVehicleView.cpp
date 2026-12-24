@@ -3,6 +3,7 @@
 #include <bit>
 #include <cmath>
 #include <iterator>
+#include <utility>
 
 #include "gz/Buffer.h"
 #include "s3d/ModelInstanceAnimatedSprite.h"
@@ -197,6 +198,7 @@ bool cSC4DispatchVehicleView::Shutdown() {
         if (info.occupant) info.occupant->Release();
     }
     tracks_.clear();
+    ReleaseFreed(0);
     for (IPylonTextureBinding*& binding : bindings_) {
         if (binding) {
             binding->Release();
@@ -358,7 +360,7 @@ bool cSC4DispatchVehicleView::UseAlternateModel(std::uint32_t handle, bool alter
 void cSC4DispatchVehicleView::RemoveTrackInfo(TrackMap::iterator it, TrackInfo& info) {
     IDispatchVehicleViewHost* host = g_host;
     if (count_[info.type] != 0) --count_[info.type];
-    if (info.texture != 0 && host) host->ReleaseTexture(info.texture);
+    if (info.texture != 0) FreeTexture(info.texture);
     IDispatchViewAutomaton* automaton = host ? host->QueryAutomaton(info.occupant) : nullptr;
     if (automaton) automaton->SetAutomataFlag(kDispatchViewTrackedAutomataFlag, false);
     if (info.model) {
@@ -373,6 +375,17 @@ void cSC4DispatchVehicleView::RemoveTrackInfo(TrackMap::iterator it, TrackInfo& 
     info.occupant->Release();
     tracks_.erase(it);
     if (automaton) automaton->Release();
+}
+
+void cSC4DispatchVehicleView::FreeTexture(std::uint32_t texture) {
+    if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal) freed_[0].push_back(texture);
+    else if (g_host) g_host->ReleaseTexture(texture);
+}
+
+void cSC4DispatchVehicleView::ReleaseFreed(int from) {
+    for (int age = from; age < 2; ++age)
+        for (std::uint32_t texture : std::exchange(freed_[age], {}))
+            if (g_host) g_host->ReleaseTexture(texture);
 }
 
 // 0x0019cbd8: a fading indicator is only marked (Update removes it once transparent) unless forced.
@@ -507,7 +520,7 @@ void cSC4DispatchVehicleView::BuildCallNumberDisplay(TrackInfo& info) {
     IDispatchVehicleViewHost* host = g_host;
     if ((info.flags & 0x40) != 0 || !host) return;
     if (info.texture != 0) {
-        host->ReleaseTexture(info.texture);
+        FreeTexture(info.texture);
         info.texture = 0;
     }
 
@@ -760,6 +773,8 @@ bool cSC4DispatchVehicleView::Update(SC4DrawContext* context) {
     const float elapsed = host->StopTickTimer();
     const float fade = kMsToSeconds * elapsed * kOneOverFadeTimeSeconds;
     if (host->RenderSnapshot(*context)) return true;
+    ReleaseFreed(1);
+    freed_[1].swap(freed_[0]);
 
     std::map<std::uintptr_t, std::uint8_t> clusterCounts;   // the clustered occupants seen this frame
     std::list<DispatchViewRectInfo> placed;                  // the windows plus the arrows drawn this frame

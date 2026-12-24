@@ -3068,6 +3068,7 @@ void cSC43DRender::CopyMovingView(std::vector<cSC4ModelSortElement> (*serial)[2]
         *stepContext_ = *drawContext_;
         stepContext_->SetRenderer(nullptr);
         turnCamera_ = *camera_;
+        if (uiCamera_) turnFlatCamera_ = *uiCamera_;
         stepContext_->AdoptCamera(&turnCamera_);
     }
     SC4DrawContext* const own = std::exchange(drawContext_, recordContext_.get());   // for objects that ask the renderer for it
@@ -3125,9 +3126,6 @@ std::uint32_t cSC43DRender::PictureCauses() const {
     if (!modelChanges_.empty() || !redraws_.empty()) causes |= platform::Bit(Static);
     if (redrawAll_) causes |= platform::Bit(Redraw);
     if (!shakes_.empty() || shakeX_ != 0 || shakeY_ != 0) causes |= platform::Bit(Shake);
-    for (int list : {0, 1})
-        for (const ViewObjectInfo& info : viewObjectLists_[list])
-            if (info.object && info.object->DrawsInTurnsOnly()) causes |= platform::Bit(Live);
     // The rest is the drawing's. While it draws the static view without the city, up to when it takes the packet, a step does not ask.
     if (letGo_ && !platform::OnMainThread() && movers_->drawing.link.Unread()) return causes;
     if (!storeKept_ || !backingStoreValid_) causes |= platform::Bit(Store);
@@ -3139,7 +3137,7 @@ std::uint32_t cSC43DRender::PictureCauses() const {
 }
 
 SC4DrawContext* cSC43DRender::StepContext() {
-    if (!turnView_ || !movers_ || movers_->drawing.link.Unread() || (PictureCauses() & platform::Bit(platform::TurnCause::Live))) return nullptr;
+    if (!turnView_ || !movers_ || movers_->drawing.link.Unread()) return nullptr;
     return stepContext_.get();
 }
 
@@ -3149,6 +3147,11 @@ void cSC43DRender::PublishMovingView() {
     inDraw_ = true;   // as in Draw: no queue is worked off meanwhile
     ExtractMovingView(*stepContext_, turnCamera_, true, nullptr);
     inDraw_ = false;
+}
+
+void cSC43DRender::SetStepCameraView(SC4DrawContext& context, bool flat) {
+    recordCamera_ = flat ? turnFlatCamera_ : turnCamera_;
+    context.SetCamera(&recordCamera_);
 }
 
 bool cSC43DRender::TakeMovingView() { return storeKept_ && movers_->drawing.Acquire(); }

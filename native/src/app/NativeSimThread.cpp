@@ -79,7 +79,7 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         platform::CityCauses() = (messages && messages->HoldsNow() ? platform::Bit(platform::TurnCause::Held) : 0) |
                                  (messages && messages->HoldsCall() ? platform::Bit(platform::TurnCause::Camera) : 0) |
                                  (AnimatesAny(&TicksInTurns) ? platform::Bit(platform::TurnCause::Ticks) : 0) |
-                                 EffectsCauses() | (render ? render->PictureCauses() : 0);
+                                 (render ? render->PictureCauses() : 0);
         if (platform::PerfLogOn())
             platform::PerfNote("simthread step: light %.2f anim %.2f ambience %.2f pump %.2f effects %.2f publish %.2f wait %.2f held %zu%s", lit - start, animated - lit,
                                heard - animated, pumped - heard, moved - pumped, platform::PerfNowMs() - moved,

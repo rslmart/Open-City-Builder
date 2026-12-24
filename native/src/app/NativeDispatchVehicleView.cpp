@@ -10,14 +10,17 @@
 #include <cstdint>
 #include <fstream>
 #include <iterator>
+#include <mutex>
 #include <vector>
 
+#include "platform/CityLock.h"
 #include "platform/Unwired.h"
 #include "app/NativeAnimationCoordinator.h"
 #include "app/NativeCity.h"
 #include "app/NativeCitySystems.h"
 #include "app/NativeCityView.h"
 #include "app/NativeGraphics.h"
+#include "app/NativeSimThread.h"
 #include "app/NativeUi.h"
 #include "gz/Buffer.h"
 #include "gz/Font.h"
@@ -238,6 +241,11 @@ public:
     std::uint32_t CurrentViewLevel() override { return static_cast<std::uint32_t>(CityViewLevel()); }
     bool SimulatorEmergencyPaused() override { cSC4Simulator* s = CitySimulatorObject(); return s && s->IsEmergencyPaused(); }
     bool View3DWinArea(cRZRect& out) override {
+        if (!platform::OnMainThread()) {
+            const std::lock_guard<std::mutex> lock(shownMutex_);
+            out = shownArea_;
+            return shown_;
+        }
         cSC4View3DWin* view = CityView3DWin();
         if (!view) return false;
         out = static_cast<cIGZWin*>(view)->GetAreaAbsolute();
@@ -245,6 +253,11 @@ public:
     }
     void View3DChildWindows(std::vector<DispatchViewChildWindow>& out) override {
         out.clear();
+        if (!platform::OnMainThread()) {
+            const std::lock_guard<std::mutex> lock(shownMutex_);
+            out = shownWindows_;
+            return;
+        }
         cSC4View3DWin* view = CityView3DWin();
         if (!view) return;
         static_cast<cIGZWin*>(view)->EnumChildren(kGZIID_cIGZWin, [](cIGZWin*, std::uint32_t id, void* object, void* context) {
@@ -267,9 +280,11 @@ public:
     float TerrainSeaLevel() override { cSTETerrain* t = Terrain(); return t ? t->GetSeaLevel() : 0.0f; }
     void Set2DCameraView(SC4DrawContext& context) override {
         if (cISC43DRender* renderer = context.Renderer()) renderer->Set2DCameraView();
+        else if (cSC43DRender* city = CityRenderer()) city->SetStepCameraView(context, true);
     }
     void Set3DCameraView(SC4DrawContext& context) override {
         if (cISC43DRender* renderer = context.Renderer()) renderer->Set3DCameraView();
+        else if (cSC43DRender* city = CityRenderer()) city->SetStepCameraView(context, false);
     }
     IDispatchViewAutomaton* QueryAutomaton(sc4::cISC4Occupant* occupant) override {
         void* raw = nullptr;
@@ -282,8 +297,24 @@ public:
     }
     cISC4LightingManager* LightingManager() override { return dynamic_cast<cISC4LightingManager*>(SL::spLightingManager); }
 
+    // The main thread: the windows as the simulation thread's next picture finds them.
+    void PublishWindows() {
+        cRZRect area{};
+        const bool shown = View3DWinArea(area);
+        View3DChildWindows(newWindows_);
+        const std::lock_guard<std::mutex> lock(shownMutex_);
+        shown_ = shown;
+        shownArea_ = area;
+        shownWindows_.swap(newWindows_);
+    }
+
 private:
     cRZTimer timer_{cRZTimer::kMilliseconds};
+    std::vector<DispatchViewChildWindow> newWindows_;   // the main thread's
+    std::mutex shownMutex_;                             // the rest
+    bool shown_ = false;
+    cRZRect shownArea_{};
+    std::vector<DispatchViewChildWindow> shownWindows_;
 } g_host;
 
 // The city situations' view of the indicators (sc4::ISituationDispatchView): the situation occupant views turn back into the
@@ -341,6 +372,7 @@ cSC4DispatchVehicleView* NativeDispatchVehicleView() {
 }
 
 ISituationDispatchView* NativeSituationDispatchView() { return &g_situationView; }
+void PublishDispatchWindows() { g_host.PublishWindows(); }
 bool NativeDispatchViewPresent() { return NativeDispatchVehicleView() != nullptr; }
 
 // The player-drive tool and the automata cheat (TrackOccupant(occupant, 6, 0, 0), UntrackOccupant(id, false),

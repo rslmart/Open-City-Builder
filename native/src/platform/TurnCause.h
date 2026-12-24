@@ -12,8 +12,8 @@ enum class TurnCause : std::uint8_t {
     Input, Tool, Scroll,        // events, a tool that ticks, the view scrolls or the simulation is held for it: seen in the turn's own picture
     Asked, Timer, Services,     // what a paint asked for, a window's timer, the services of the main loop (kServicesMs)
     Held, Camera, Ticks,        // the city's: messages for windows, what moves the camera (app/InTurn.h), what is animated in turns only (or a window's tick that needs the city)
-    Store, View, Static, Redraw, Shake, Flash, Live, Textures,   // the next picture's: no kept static view, a new view, changes of the static
-                                // view (for its records: it is drawn without the city), all of it again, a shake, a screen flash, an object that draws in turns only, textures freed in this turn
+    Store, View, Static, Redraw, Shake, Textures,   // the next picture's: no kept static view, a new view, changes of the static
+                                // view (for its records: it is drawn without the city), all of it again, a shake, textures freed in this turn
     Count
 };
 constexpr std::uint32_t Bit(TurnCause cause) { return 1u << static_cast<unsigned>(cause); }
@@ -37,7 +37,7 @@ inline bool TurnWanted(std::uint32_t causes, bool urgent, double sinceTurn, doub
 
 inline std::string TurnCauseNames(std::uint32_t causes) {
     static const char* const kNames[] = {"input", "tool", "scroll", "asked", "timer", "services", "held", "camera", "ticks",
-                                         "store", "view", "static", "redraw", "shake", "flash", "live", "textures"};
+                                         "store", "view", "static", "redraw", "shake", "textures"};
     static_assert(sizeof kNames / sizeof *kNames == static_cast<std::size_t>(TurnCause::Count));
     std::string out;
     for (unsigned i = 0; i < static_cast<unsigned>(TurnCause::Count); ++i)

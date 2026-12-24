@@ -1305,7 +1305,7 @@ void PrepareScene(bool mayRelease) {
     }
     if (platform::CityLockData().turns && platform::CityLockData().stepsHere) {   // a turn that the picture does not need ends here: it is the last step's
         static std::uint64_t freed = 0;
-        gTurnCauses |= render->PictureCauses() | (native::EffectsCauses() & platform::Bit(platform::TurnCause::Flash));
+        gTurnCauses |= render->PictureCauses();
         if (gDriver && std::exchange(freed, gDriver->TexturesFreed()) != gDriver->TexturesFreed()) gTurnCauses |= platform::Bit(platform::TurnCause::Textures);
         if (!(gTurnCauses & platform::kPictureCauses)) return platform::CityEndFrame();
     }
@@ -1489,6 +1489,7 @@ void Frame() {
         native::TickWindows(false);
         InvalidateTree(gMgr->GetMainWindow());
     }
+    if (platform::CityWorkerExists() && gAppWindow && gAppWindow->View3D()) native::PublishDispatchWindows();   // the arrows of the next step's picture avoid them
     if (!native::GraphicsDrawPaused()) PlotFrame();   // cGZGraphicSystem::Draw returns at once while the draw is paused
     platform::CityEndFrame();   // a turn that the draw did not end
     gLaps.Lap("plot");

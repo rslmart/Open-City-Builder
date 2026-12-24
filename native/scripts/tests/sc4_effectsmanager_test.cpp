@@ -1289,7 +1289,7 @@ struct RecordedEffects {
             forward.context = nullptr;
         };
     }
-    void Turn(bool steps, bool replay = true) { records.Draw(context, view, steps, replay, Move()); }
+    void Turn(bool steps) { records.Draw(context, view, steps, Move()); }
     void Step(std::uint32_t microseconds) {
         manager.DoAnimationTick(microseconds);
         records.Record(view, Move());
@@ -1349,7 +1349,7 @@ void TestRecordAndReplay() {
         SC4DrawContext::Tape tape;
         SC4DrawContext recorder = e.context;
         recorder.RecordOn(&tape);
-        e.records.Draw(recorder, e.view, true, true, e.Move());
+        e.records.Draw(recorder, e.view, true, e.Move());
         recorder.RecordOn(nullptr);
         tape.Play(e.context, {0, tape.End()});
         e.context.AdoptCamera(&e.camera);
@@ -1360,7 +1360,7 @@ void TestRecordAndReplay() {
         e.context.AdoptCamera(&e.camera);
         CHECK(e.Calls().empty() && !e.records.Wanted());
     }
-    {   // the view turned, or a flash runs: this turn does it, and the record of before is not shown again
+    {   // the view turned: this turn does it, and the record of before is not shown again
         RecordedEffects e;
         e.Turn(true);
         e.Step(500000);
@@ -1368,16 +1368,16 @@ void TestRecordAndReplay() {
         e.view.right.x = 1.0f;
         e.Turn(true);
         CHECK(e.moves == 3 && !e.Calls().empty());
-        e.Step(500000);
-        CHECK(e.records.Take());
-        e.Turn(true, false);
-        CHECK(e.moves == 5);
         e.Turn(true);
-        CHECK(e.moves == 6);
+        CHECK(e.moves == 4);
         e.Calls();
     }
-    {   // a flash is the turn's: a record's Update would only let its time pass
+    {   // a flash is recorded as it is at the step's time; the renderer that draws it is the picture's
         RecordedEffects e;
+        FakeRender3D renderer;
+        renderer.width = 800;
+        renderer.height = 600;
+        e.context.SetRenderer(&renderer);
         cSC4LightDescription light;
         light.colors.push_back(cS3DVector3{1.0f, 1.0f, 1.0f});
         light.intensities.push_back(1.0f);
@@ -1386,6 +1386,14 @@ void TestRecordAndReplay() {
         e.manager.StartScreenFlash(light, nullptr, 0.0f);
         e.properties.SetBoolValue(31, true);
         CHECK(e.manager.ScreenFlashRuns(e.context));
+        e.Turn(true);
+        CHECK(std::exchange(renderer.rectangles, {}).size() == 1);
+        e.Step(500000);
+        CHECK(renderer.rectangles.empty() && e.manager.ScreenFlashTime() == 0.5f && e.records.Take());
+        for (int picture = 0; picture < 2; ++picture) e.Turn(true);   // drawn again until the next step's
+        CHECK(renderer.rectangles.size() == 2 && renderer.rectangles.back().rect.right == 800 && renderer.rectangles.back().color[3] == 1.0f);
+        CHECK(e.manager.ScreenFlashTime() == 0.5f);
+        e.Calls();
         e.properties.SetBoolValue(31, false);   // off: it never ends, and is never drawn
         CHECK(!e.manager.ScreenFlashRuns(e.context));
     }
@@ -1410,7 +1418,7 @@ void TestRecordAndReplay() {
                 kept.Clear();
                 SC4DrawContext recorder = e.context;
                 recorder.RecordOn(&kept);
-                e.records.Draw(recorder, e.view, true, true, e.Move());
+                e.records.Draw(recorder, e.view, true, e.Move());
                 recorder.RecordOn(nullptr);
             }
             kept.Play(e.context, {0, kept.End()});
