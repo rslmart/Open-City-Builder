@@ -146,6 +146,8 @@ public:
     bool TestPlacement(bool updatePreview);                               // @ 0x004cfbcc
     bool UpdatePreview();                                                 // @ 0x004cfdd2
     void UpdateIndicators(bool affordable);                               // @ 0x004cf496
+    void FinishPlacement(bool paid, bool connect);       // DoPlacement once the player has answered about the neighbour
+    void ShowBridgeChooser(std::vector<int> possible);   // the rest of OnMouseUpL, main thread
     void OnButtonActivated(std::uint32_t id);                             // @ 0x004cff88
     bool ScreenToCell(int x, int y, SC4PointU& cell, float* altitude, bool usePlane, float planeAltitude,
                       float minAltitude, float maxAltitude);              // @ 0x004d0210

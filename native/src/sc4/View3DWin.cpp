@@ -906,8 +906,10 @@ cSC4ViewInputControl* cSC4View3DWin::GetCurrentViewInputControl() {         // 0
 // Port (built-in mod "simthread"): what the mouse did before a change of the tools belongs to those that there are now.
 static void FinishToolEvents() {
     const platform::CityLockState& city = platform::CityLockData();
-    if (city.mode == platform::SimThreadMode::Normal && platform::CityWorkerExists() && platform::OwnsCityLock() && !platform::ToolEventQueue().Handling())
+    if (city.mode == platform::SimThreadMode::Normal && platform::CityWorkerExists() && platform::OwnsCityLock() && !platform::ToolEventQueue().Handling()) {
+        if (city.asking) platform::ToolEventQueue().ShowAsked();   // a dialog one of them opened comes first
         city.hooks->HandleToolEvents();
+    }
 }
 
 bool cSC4View3DWin::SetCurrentViewInputControl(cSC4ViewInputControl* control, int operation) {   // 0x1007823ae

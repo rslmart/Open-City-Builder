@@ -678,13 +678,16 @@ public:
     bool OnMouseDownL(int x, int y, std::uint32_t mods) override;     // @ 0x1002d4342
     bool OnMouseUpL(int x, int y, std::uint32_t mods) override;       // @ 0x1002d4818
     bool OnMouseMove(int x, int y, std::uint32_t mods) override;      // @ 0x1002d4862
-    bool HoverOnSimThread() override { return true; }   // a press opens the dialog
+    bool HoverOnSimThread() override { return true; }
+    bool PressOnSimThread() override { return true; }   // the dialogs: platform::AskInTurn
+    bool TakesOnSimThread(const platform::ToolEvent& event) override;   // not a press with Shift or Control (automata, the debug query), nor the routes'
     bool OnMouseExit() override;                                      // @ 0x1002d4e2a
 
     // state machine
     void UpdatePaths();                                            // @ 0x1002c1dca
     void SetLegendMinimized(bool minimized);                       // @ 0x1002c1dfe
     void SetHighlightState(int state);                             // @ 0x1002c28f6
+    void HideTip();
     void SetTip(const cIGZString* title, const cIGZString* text);  // @ 0x1002c5b68
     bool IsDebugQueryEnabled();                                    // @ 0x1002cf312
     void PlayOccupantQuerySound(cISC4Occupant* occupant);           // @ 0x1002cde0c

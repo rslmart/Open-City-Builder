@@ -132,7 +132,7 @@ bool cSC4ViewInputControlNetworkTool::OnMouseDownL(int x, int y, std::uint32_t m
 
 bool cSC4ViewInputControlNetworkTool::TakesOnSimThread(const platform::ToolEvent& event) {
     using enum platform::ToolEventKind;
-    return event.kind == Move || (event.kind == DownL && !ui_->IsActive());
+    return event.kind != DownL || !ui_->IsActive();   // a press may close the bridges' window
 }
 
 bool cSC4ViewInputControlNetworkTool::OnMouseUpL(int x, int y, std::uint32_t modifiers) {

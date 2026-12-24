@@ -4,6 +4,7 @@
 // an indicator, the second takes the next).
 // Today: moves, the left button's press and release. Keys and changes of the tool stack will be kinds of their own in the same queue (a stack
 // change brings its tool as a counted member), with the same order; until then a change of the stack hands on first what waits here.
+// A dialog that a tool opens (Ask) is the main thread's, in a turn; its answer comes back through this queue, before the events behind it.
 // The tools' answers for the windows (texts at the pointer, the cost, the cursor, the capture) go the other way through ToolReplies.
 #pragma once
 
@@ -66,11 +67,15 @@ public:
         } const scope{++handling_};
         for (;;) {
             ToolEvent event;
+            if (const Answer answer = NextAnswer()) {
+                answer();
+                continue;
+            }
             {
                 const std::lock_guard<std::mutex> lock(mutex_);
                 CityLockData().toolEvents.store(false, std::memory_order_relaxed);
                 turn_.store(false, std::memory_order_relaxed);
-                if (waiting_.empty()) return;
+                if (waiting_.empty() || CityLockData().asking) return;
                 event = waiting_.front();
             }
             const bool taken = takes(std::as_const(event));
@@ -90,6 +95,39 @@ public:
             handle(std::as_const(event));
         }
     }
+    // A dialog. The simulation thread asks; the main thread makes `show` in its next turn, all of it: the windows, the loop, what they say. What
+    // `show` returns is called by the next Drain, ahead of the events. The simulation stands from the question to the answer.
+    using Answer = std::function<void()>;
+    void (*hold)(const std::function<void()>&) = nullptr;   // makes a call in the main thread's next turn (app/InTurn.h)
+    void Ask(std::function<Answer()> show) {
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            asked_.push_back(std::move(show));
+        }
+        CityLockData().asking = true;
+        hold([this] { ShowAsked(); });
+    }
+    void ShowAsked() {   // main thread, in a turn
+        AssertMainSide("a tool's dialog");
+        if (std::exchange(showing_, true)) return;   // a dialog's loop: the next one comes after it
+        const std::uint32_t view = drops_;
+        while (view == drops_) {
+            std::function<Answer()> show;
+            {
+                const std::lock_guard<std::mutex> lock(mutex_);
+                if (asked_.empty()) break;
+                show = std::move(asked_.front());
+                asked_.pop_front();
+            }
+            Answer answer = show();
+            const std::lock_guard<std::mutex> lock(mutex_);
+            if (view == drops_) answers_.push_back(std::move(answer));   // else the city view went under the dialog
+            CityLockData().toolEvents.store(true, std::memory_order_relaxed);
+        }
+        showing_ = false;
+        CityLockData().asking = false;
+        citylock::Wake(CityLockData());
+    }
     bool Empty() {   // tests
         const std::lock_guard<std::mutex> lock(mutex_);
         return waiting_.empty();
@@ -104,8 +142,14 @@ public:
     std::atomic<std::uint16_t> keys{0};   // SDL's modifier keys as the main thread last handled an event without a turn, for the simulation thread
     bool WaitsForTurn() const { return turn_.load(std::memory_order_relaxed); }   // the simulation thread did not take one
     void Drop() {   // the city view goes (with the city)
+        std::deque<std::function<Answer()>> asked;   // they hold tools: gone after the lock
+        std::deque<Answer> answers;
         const std::lock_guard<std::mutex> lock(mutex_);
         waiting_.clear();
+        asked.swap(asked_);
+        answers.swap(answers_);
+        ++drops_;
+        CityLockData().asking = false;
         turn_.store(false, std::memory_order_relaxed);
         CityLockData().toolEvents.store(false, std::memory_order_relaxed);
         Publish({});
@@ -128,8 +172,20 @@ public:
     }
 
 private:
+    Answer NextAnswer() {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        if (answers_.empty()) return {};
+        Answer answer = std::move(answers_.front());
+        answers_.pop_front();
+        return answer;
+    }
+
     std::mutex mutex_;   // the queue and its waits; the last of the lock order
     std::deque<ToolEvent> waiting_;
+    std::deque<std::function<Answer()>> asked_;
+    std::deque<Answer> answers_;
+    bool showing_ = false;      // main thread only
+    std::uint32_t drops_ = 0;   // with the city lock
     Waits waits_;
     std::atomic<bool> turn_{false};   // changed under mutex_
     std::atomic<std::uint64_t> state_{0};
@@ -144,6 +200,23 @@ inline ToolEvents& ToolEventQueue() {
 }
 
 inline bool OnSimThread() { return CityWorkerExists() && CitySimThreadMode() == SimThreadMode::Normal && !OnMainThread(); }
+
+// A tool's dialog: `after` gets what `show` returns. Both at once where this is not the simulation thread. There the
+// caller returns before either, and both hold by value what they work on. The tool itself stays: a change of the tools waits for the answer, and
+// when the city view goes neither is called.
+template <class Show, class After>
+void AskInTurn(Show show, After after) {
+    if (!OnSimThread()) return after(show());
+    ToolEventQueue().Ask([show = std::move(show), after = std::move(after)]() mutable -> ToolEvents::Answer {
+        return [after = std::move(after), result = show()]() mutable { after(result); };
+    });
+}
+template <class Show>
+auto AskInTurn(Show show) {   // the simulation thread has no use for what it returns
+    decltype(show()) result{};
+    AskInTurn(std::move(show), [&result, here = !OnSimThread()](auto got) { if (here) result = got; });
+    return result;
+}
 
 // What a tool on the simulation thread wants of the windows. The main thread makes these calls in its next frame, in order, without the city
 // and without a turn for them; a turn makes them before anything else, so what it does itself comes after them.

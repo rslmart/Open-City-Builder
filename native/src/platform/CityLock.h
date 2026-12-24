@@ -134,6 +134,7 @@ struct CityLockState {
     SimThreadMode mode = SimThreadMode::Off;   // fixed before the worker starts
     int nest = 0;                              // the main thread's nesting depth (main thread only)
     int parkDepth = 0;                         // park scopes; read and written with the lock held
+    bool asking = false;                       // the same: a tool has asked for a dialog and has no answer yet (platform/ToolEvents.h): no tick, no step
     bool quit = false;                         // persistent once set; with the lock held
     bool stepsAlone = false;                   // with the lock held: ... and come without a turn too (the frames go by turns)
     bool stepsHere = false, stepAsked = false; // with the lock held: the steps are the simulation thread's; one is due (CityHandStep)
@@ -339,6 +340,7 @@ inline void RunWorker() {
         }
         if (s.mode == SimThreadMode::Normal && s.parkDepth == 0 && s.toolEvents.load(std::memory_order_relaxed)) s.hooks->HandleToolEvents();   // also while paused
         double sleepMs = -1.0;   // no deadline: until woken
+        const bool stands = s.parkDepth != 0 || s.asking;
         if (s.mode == SimThreadMode::Lockstep) {
             if (s.lockstepAsked > lockstepSeen) {
                 lockstepSeen = s.lockstepAsked;
@@ -353,17 +355,17 @@ inline void RunWorker() {
                 s.progress.notify_all();
                 continue;
             }
-        } else if (s.parkDepth == 0 && s.stepAsked) {   // also while the simulation is paused. Then a tick, not a turn: no HoldForTurn
+        } else if (!stands && s.stepAsked) {   // also while the simulation is paused. Then a tick, not a turn: no HoldForTurn
             MakeStep(s);
             Give(s);
             continue;
-        } else if (s.parkDepth == 0 && s.stepsAlone && PerfNowMs() >= s.pace.Next()) {
+        } else if (!stands && s.stepsAlone && PerfNowMs() >= s.pace.Next()) {
             if (s.asked.load(std::memory_order_relaxed) == 0) MakeStep(s);   // else the turn comes first: it does not wait for a whole step
             if (s.asked.load(std::memory_order_relaxed) != 0) s.standsSince = PerfNowMs();
             Give(s);
             HoldForTurn(s);
             continue;
-        } else if (s.parkDepth == 0 && s.hooks->CanTick()) {
+        } else if (!stands && s.hooks->CanTick()) {
             const double wait = s.hooks->MsUntilTick();
             if (wait <= 0.0) {
                 const std::uint32_t days = s.hooks->Tick(++number);
@@ -382,7 +384,7 @@ inline void RunWorker() {
             }
             sleepMs = wait;
         }
-        if (s.stepsAlone && s.parkDepth == 0) {
+        if (s.stepsAlone && !stands) {
             const double step = std::max(s.pace.Next() - PerfNowMs(), 0.1);
             if (sleepMs < 0.0 || step < sleepMs) sleepMs = step;
         }
