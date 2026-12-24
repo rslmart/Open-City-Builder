@@ -1263,7 +1263,7 @@ std::uint32_t MainCauses() {
     const auto bit = [](bool on, platform::TurnCause cause) { return on ? platform::Bit(cause) : 0u; };
     return bit(!native::HeldInput().Empty() || platform::ToolEventQueue().WaitsForTurn(), Input) |
            bit(view && view->NeedsTurn(), Scroll) |
-           bit(gMgr->MessagesWait() || SL::spMS->GetMessageQueueSize() != 0 || native::ScriptsRun(), Asked) |
+           bit(gMgr->MessagesWait() || native::ScriptsRun(), Asked) |
            bit(linuxapp::TimerDue(cRZCallbackTimer::kInTurn), Timer) | bit(native::WindowTickWaits(), Ticks) | (render ? render->DrawingCauses() : 0);
 }
 // patient: only messages for windows want it (CityBeginFrame). mine: MainCauses().
@@ -1440,10 +1440,12 @@ void FrameFree() {
     TickDrawSystem();
     if (gMessages2) gMessages2->SendFree();   // the figures that the windows show
     if (native::HeldInput().Empty() && !platform::ToolEventQueue().State().router) gMgr->PumpFree();
-    const bool posted = gMgr->MessagesWait(), messages = SL::spMS->GetMessageQueueSize() != 0;
+    const bool posted = gMgr->MessagesWait();
+    const bool queued = platform::CityWorkerHidden() && SL::spMS->GetMessageQueueSize() != 0;   // a tutorial city: left to the turn, as before
     PumpTimers(cRZCallbackTimer::kWindow);
     cSC4App* app = native::BootApplication();
-    if (app && !messages) app->RunMessageServerPump(0, 64, 4);
+    // The first message server is the main thread's (tool tips, the clipboard, dialogs that open and close): no turn for what it has queued.
+    if (app && !queued) app->RunMessageServerPump(0, 64, 4);
     if (!posted) gMgr->Pump();
     if (!app) return;
     if (IdlePass() && app->IdleWorkDue()) app->OnIdle(0);   // without the city: what it has for the city it calls there
@@ -1458,8 +1460,8 @@ void FrameTurn(bool byTurns) {
     if (!platform::CityLockData().stepsHere) {   // else in the city's step
         native::PumpStepTicks(16);
         native::TickLighting();
+        native::TickAutomata();
     }
-    native::TickAutomata();
     gLaps.Lap("tools+light+automata");
     {   // the framework tick of the simulator host's services (cSC4Simulator::OnTick: the date and every simulator agent)
         static std::uint32_t tickNumber = 0;
@@ -5214,6 +5216,7 @@ int main(int argc, char** argv) {
     // is left right after. However main returns, the worker is joined first (quit, platform::CityShutdownRelease; a second call does nothing).
     platform::SetCityReacquireHook(&CityLockReacquired, &RunUploads);
     native::StartSimThread(gUsingGL, [] {
+        native::TickAutomata();
         PumpTimers(cRZCallbackTimer::kCity);
         TickGlyphs();
     });
