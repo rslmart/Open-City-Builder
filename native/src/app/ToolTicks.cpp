@@ -1,4 +1,4 @@
-// The tick of the city view's tools and of the budget window (app/NativeZoneTool.h): one list, pumped once a frame, and the zone tool's.
+// The tick of the city view's tools and of the budget window (app/NativeZoneTool.h): one list, pumped once a frame, and that of the tools that need no turn.
 #include <algorithm>
 #include <bit>
 #include <vector>
@@ -9,7 +9,7 @@
 namespace native {
 namespace {
 struct Tick { cIGZMessageTarget2* target; std::uint32_t interval; bool (*wants)(cIGZMessageTarget2*); };
-std::vector<Tick> g_ticks, g_zoneTicks;
+std::vector<Tick> g_ticks, g_stepTicks;
 
 void Stop(std::vector<Tick>& ticks, cIGZMessageTarget2* target, std::uint32_t interval) {
     std::erase_if(ticks, [&](const Tick& t) { return t.target == target && (interval == 0xffffffffu || t.interval == interval); });
@@ -30,13 +30,13 @@ void Pump(const std::vector<Tick>& ticks, int elapsedMs) {
 
 void StartToolTick(cIGZMessageTarget2* target, std::uint32_t interval, bool (*wants)(cIGZMessageTarget2*)) { g_ticks.push_back({target, interval, wants}); }
 void StopToolTick(cIGZMessageTarget2* target, std::uint32_t interval) { Stop(g_ticks, target, interval); }
-void StartZoneTick(cIGZMessageTarget2* target, std::uint32_t interval) { g_zoneTicks.push_back({target, interval, nullptr}); }
-void StopZoneTick(cIGZMessageTarget2* target, std::uint32_t interval) { Stop(g_zoneTicks, target, interval); }
+void StartStepTick(cIGZMessageTarget2* target, std::uint32_t interval) { g_stepTicks.push_back({target, interval, nullptr}); }
+void StopStepTick(cIGZMessageTarget2* target, std::uint32_t interval) { Stop(g_stepTicks, target, interval); }
 
 bool ToolTicks() {
     return std::any_of(g_ticks.begin(), g_ticks.end(), [](const Tick& t) { return !t.wants || t.wants(t.target); });
 }
 void PumpToolTicks(int elapsedMs) { Pump(g_ticks, elapsedMs); }
-void PumpZoneTicks(int elapsedMs) { Pump(g_zoneTicks, elapsedMs); }
+void PumpStepTicks(int elapsedMs) { Pump(g_stepTicks, elapsedMs); }
 
 }  // namespace native

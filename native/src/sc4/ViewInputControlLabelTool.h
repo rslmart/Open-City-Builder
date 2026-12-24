@@ -83,6 +83,7 @@ public:
     bool OnMouseDownL(int x, int y, std::uint32_t mods) override;           // 0x00491edc
     bool OnMouseUpL(int x, int y, std::uint32_t mods) override;             // 0x0049212a
     bool OnMouseMove(int x, int y, std::uint32_t mods) override;            // 0x00492224
+    bool HoverOnSimThread() override { return true; }   // a press may open the dialog
     bool DoMessage(cIGZWin* window, cGZMessage& message) override;          // 0x00491154: the edit dialog's filter
 
     void SetSelection(cISC4TextDecalOccupant* label);                       // 0x0049126e

@@ -164,8 +164,8 @@ public:
     }
     int HighlightLot(sc4::cSC4Lot* lot, int mode) override { return lot && lot->GetBuilding() ? 1 : 0; }
     cIGZMessageServer2* MessageServer() override { return SL::spMS2; }
-    void StartTick(cIGZMessageTarget2* target, std::uint32_t interval) override { StartZoneTick(target, interval); }
-    void StopTick(cIGZMessageTarget2* target, std::uint32_t interval) override { StopZoneTick(target, interval); }
+    void StartTick(cIGZMessageTarget2* target, std::uint32_t interval) override { StartStepTick(target, interval); }
+    void StopTick(cIGZMessageTarget2* target, std::uint32_t interval) override { StopStepTick(target, interval); }
     void PlaySound(std::uint32_t id) override { PlayGameSound(id); }
     void LoadString(std::uint32_t group, std::uint32_t instance, std::string& out) override {
         sc4::cSLString text(cGZPersistResourceKey{0x2026960b, group, instance}, true);

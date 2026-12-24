@@ -7,6 +7,8 @@
 
 #include "gz/WinInterfaces.h"
 
+namespace platform { struct ToolEvent; }
+
 namespace sc4 {
 
 constexpr std::uint32_t kGZIID_cISC4ViewInputControl = 0xc6bb8345;
@@ -64,7 +66,7 @@ public:
     virtual bool HoverOnSimThread() { return false; }
     virtual bool PressOnSimThread() { return false; }   // the same of OnMouseDownL, the moves with the left button held and OnMouseUpL
     virtual bool CapturesOnPress() { return false; }    // ... and OnMouseDownL captures the mouse
-    virtual bool HoverOnSimThreadAt(int, int) { return true; }   // ... and at this point too; else the event waits for a turn
+    virtual bool TakesOnSimThread(const platform::ToolEvent&) { return true; }   // ... and this event too; else it waits for a turn
     virtual bool OnMouseWheel(int, int, std::uint32_t, int) { return false; }
     virtual bool OnMouseExit() { return false; }
     virtual void Activate() {}

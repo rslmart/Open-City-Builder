@@ -101,6 +101,7 @@ public:
     bool Captured() const { return captured_; }
     std::uint32_t NextPress() { return ++press_; }   // main thread only
     std::uint32_t LastPress() const { return press_; }
+    std::atomic<std::uint16_t> keys{0};   // SDL's modifier keys as the main thread last handled an event without a turn, for the simulation thread
     bool WaitsForTurn() const { return turn_.load(std::memory_order_relaxed); }   // the simulation thread did not take one
     void Drop() {   // the city view goes (with the city)
         const std::lock_guard<std::mutex> lock(mutex_);

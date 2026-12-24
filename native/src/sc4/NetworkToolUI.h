@@ -25,6 +25,7 @@
 //  * LastDragDirection rounds with the 12582912.0f trick: (atan2(dx, -dz) * 4 / pi) + 1.5 * 2^23, low 3 bits.
 //
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -164,6 +165,7 @@ public:
     // Inspection for the tests / the owner.
     const std::vector<SC4PointU>& Anchors() const { return anchors_; }
     bool MouseDown() const { return mouseDown_; }
+    bool TickWanted() const { return previewDirty_; }   // the next tick has a preview to do
 
 private:
     void CloseBridgeChooser();
@@ -175,7 +177,7 @@ private:
     bool inited_ = false;                       // +0x24
     bool placing_ = false;                      // +0x25
     bool mouseDown_ = false;                    // +0x26
-    bool previewDirty_ = false;                 // +0x27
+    std::atomic<bool> previewDirty_{false};     // +0x27; port: the main thread reads it without the city
     bool majorLandBridge_ = false;              // +0x28
     bool cellCursorWasAuto_ = false;                 // +0x29
     bool multiAnchor_ = false;                  // +0x2a

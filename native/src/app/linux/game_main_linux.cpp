@@ -1426,7 +1426,7 @@ void FrameTurn(bool byTurns) {
     if (!byTurns) TickDrawSystem();
     native::PumpToolTicks(16);
     if (!platform::CityLockData().stepsHere) {   // else in the city's step
-        native::PumpZoneTicks(16);
+        native::PumpStepTicks(16);
         native::TickLighting();
     }
     native::TickAutomata();
@@ -2238,6 +2238,7 @@ bool HoverNow(const SDL_Event& e) {
         if (!gMoveHeld || std::strcmp(why, "queue") != 0) gMoveHeld = why;   // "queue" only follows another
         return false;
     }
+    platform::ToolEventQueue().keys = native::InputMods();
     HandleEvent(e);
     return true;
 }

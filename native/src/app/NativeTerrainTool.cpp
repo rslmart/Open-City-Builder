@@ -54,8 +54,8 @@ struct ScrubberHost final : sc4::ITerrainScrubberHost {
     std::int64_t Funds() override { sc4::cSC4BudgetSimulator* b = Budget(); return b ? b->GetTotalFunds() : 0; }
     bool WithdrawFunds(std::int64_t amount) override { sc4::cSC4BudgetSimulator* b = Budget(); return b && b->WithdrawFunds(amount); }
     cIGZMessageServer2* MessageServer() override { return SL::spMS2; }
-    void StartTick(cIGZMessageTarget2* target, std::uint32_t interval) override { StartToolTick(target, interval); }
-    void StopTick(cIGZMessageTarget2* target, std::uint32_t) override { StopToolTick(target); }
+    void StartTick(cIGZMessageTarget2* target, std::uint32_t interval) override { StartStepTick(target, interval); }
+    void StopTick(cIGZMessageTarget2* target, std::uint32_t) override { StopStepTick(target); }
     bool CursorPosition(int& x, int& y) override {
         WinMgr* manager = ActiveWinMgr();
         sc4::cSC4View3DWin* view = CityView3DWin();

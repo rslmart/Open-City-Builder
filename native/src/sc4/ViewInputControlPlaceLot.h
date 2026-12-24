@@ -432,6 +432,9 @@ public:
     bool OnMouseDownL(int x, int y, std::uint32_t modifiers) override;        // @ 0x1003bed24
     bool OnMouseMove(int x, int y, std::uint32_t modifiers) override;         // @ 0x1003c0ca4
     bool OnMouseExit() override;                                              // @ 0x1003c11bc
+    bool HoverOnSimThread() override { return true; }
+    bool PressOnSimThread() override { return true; }
+    bool TakesOnSimThread(const platform::ToolEvent& event) override;         // not the press that ends the input
 
     // Preview / feedback state machine.
     void GetBuildingPreviewModel();                                           // @ 0x1003bc9ac

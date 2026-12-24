@@ -1219,7 +1219,7 @@ struct TestControl final : cSC4ViewInputControl {
     bool HoverOnSimThread() override { return log_.hovers; }
     bool PressOnSimThread() override { return log_.presses; }
     bool CapturesOnPress() override { return log_.captures; }
-    bool HoverOnSimThreadAt(int x, int) override { return x != log_.refusedX; }
+    bool TakesOnSimThread(const platform::ToolEvent& event) override { return event.x != log_.refusedX; }
     ControlLog& log_;
 };
 
