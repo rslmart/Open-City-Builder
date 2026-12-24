@@ -10,48 +10,26 @@ public:
     int ClockHour() override { return 12; }
     int ClockMinute() override { return 30; }
     void SimulatorDate(cGZDate& out) override { out.Set(6, 10, 2005); }
-    std::uint32_t RandomPercent() override { ++draws; return percent; }
-    cISC4OccupantManager* OccupantManager() override { return nullptr; }
-    std::uint32_t percent = 0;
+    std::uint32_t draw = 0;
     int draws = 0;
+    std::uint32_t RandomPercent() override { ++draws; return draw; }
+    cISC4OccupantManager* OccupantManager() override { return nullptr; }
 };
 
-// Windows 0x005eca50: state 0 when the last of the four timers allows the prop, 1 when any stops allowing it, one random draw
-// each time all four come to allow it. The prop developer puts a new timed prop in state 1 first.
-void TestTimerState(Host& host) {
+// The state that a timer set is saved and read back.
+void TestSavedState() {
     auto* p = new cSC4PropOccupant();
     p->AddRef();
     p->SetState(1);
-    host.draws = 0;
-    p->SetPropTimerState(kPropTimerTimeOfDay | kPropTimerDate | 4, true);
-    CHECK(p->GetState() == 1 && host.draws == 0);
-    p->SetPropTimerState(8, true);
-    CHECK(p->GetState() == 0 && host.draws == 1);
-    int draws = 1;
-    for (std::uint32_t timer : {8u, 1u, 2u}) {
-        p->SetPropTimerState(timer, false);
-        CHECK(p->GetState() == 1 && host.draws == draws);
-        p->SetPropTimerState(timer, true);
-        CHECK(p->GetState() == 0 && host.draws == ++draws);
-        p->SetPropTimerState(timer, true);   // no change: no draw
-        CHECK(p->GetState() == 0 && host.draws == draws);
-    }
+    p->SetPropTimerState(1 | 2 | 4 | 8, true);
     PortMemoryOStream os;
-    CHECK(p->Write(os));
+    CHECK(p->GetState() == 0 && p->Write(os));
     PortMemoryIStream is(os.bytes().data(), os.bytes().size());
     auto* r = new cSC4PropOccupant();
     r->AddRef();
     r->SetState(1);
     CHECK(r->Read(is) && r->GetState() == 0);
     r->Release();
-    p->SetRandomChance(10);
-    for (std::uint32_t percent : {10u, 9u}) {   // under the chance only
-        p->SetPropTimerState(8, false);
-        host.percent = percent;
-        p->SetPropTimerState(8, true);
-        CHECK(p->GetState() == (percent < 10 ? 0u : 1u));
-    }
-    host.percent = 0;
     p->Release();
 }
 }
@@ -94,7 +72,31 @@ int main() {
     CHECK(mn[2] == 2 && mx[0] == 4);
     r->Release();
     p->Release();
-    TestTimerState(host);
+    TestSavedState();
+    // The four timers (Windows 0x005eca50): the last one to allow the prop makes one chance draw and turns it on (state 0)
+    // when the draw is under the chance; a timer that stops allowing it turns it off (state 1).
+    {
+        auto* t = new cSC4PropOccupant();
+        t->AddRef();
+        t->SetState(1);
+        t->SetRandomChance(40);
+        host.draws = 0;
+        host.draw = 39;
+        t->SetPropTimerState(1, true);
+        t->SetPropTimerState(2, true);
+        t->SetPropTimerState(4, true);
+        CHECK(host.draws == 0 && t->GetState() == 1);
+        t->SetPropTimerState(8, true);
+        CHECK(host.draws == 1 && t->GetState() == 0);
+        t->SetPropTimerState(8, true);                     // already allowed: nothing happens
+        CHECK(host.draws == 1 && t->GetState() == 0);
+        t->SetPropTimerState(2, false);
+        CHECK(host.draws == 1 && t->GetState() == 1);
+        host.draw = 40;                                    // not under the chance: it stays off
+        t->SetPropTimerState(2, true);
+        CHECK(host.draws == 2 && t->GetState() == 1);
+        t->Release();
+    }
     std::puts(failures ? "sc4_propoccupant: FAILED" : "sc4_propoccupant ok");
     return failures != 0;
 }

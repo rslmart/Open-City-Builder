@@ -4348,7 +4348,7 @@ void cSC4View3DWin::DoPreCityInit() {
 // deleted at its end.
 void cSC4View3DWin::DoPostCityInit() {
     UpdateProgressMessage();
-    // 0x10078680d / 0x100786821: behind the application window's other children, and a click on the city no longer raises it.
+    // Windows 0x007ed101: the view goes behind the other windows of its parent and a click no longer pulls it to the front
     SendToBack();
     SetFlag(kWinFlag800, false);
     if (moderncamera::On()) {   // port: the mod "moderncamera" starts every city from the view the city opens with

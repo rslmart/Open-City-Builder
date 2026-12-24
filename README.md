@@ -7,7 +7,7 @@ macOS at any resolution and is easy to mod. Packages for Linux (including the St
 [Releases](https://github.com/codingncaffeine/Open-City-Builder/releases) page. The Mac app is universal: the same app
 runs natively on Apple Silicon (M1 and later) and on Intel Macs, macOS 13 and newer.
 
-The current version, 0.1.9, is a pre-release: expect bugs, and expect things to change between versions, including the
+The current version, 0.2.0, is a pre-release: expect bugs, and expect things to change between versions, including the
 save folder, the options and the built-in mods. Keep copies of any city you care about.
 
 ## Status

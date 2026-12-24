@@ -2500,16 +2500,34 @@ bool cSC43DRender::SaveBackingStore(int x, int y, int width, int height) {
 }
 
 bool cSC43DRender::RestoreShaken(int shakeX, int shakeY) {
-    // 0x10076605c (Windows 0x7c38d0): store -> frame. The stored view moves as the camera does, by (shakeX, shakeY) to the right and down;
-    // the block is shortened by the shake distance. (0x100769b1c takes the source first, then the size and the destination.)
-    // The strip at the edge that this leaves free is drawn by nobody. The original does not clear the frame, so it shows what the picture
-    // before had there. The port clears it before every picture (NativeCityView::Draw), so the strip was black: it gets the stored
-    // view where it is without a shake.
-    if (shakeX != 0 || shakeY != 0) RestoreBackingStore(0, 0, viewportWidth_, viewportHeight_, 0, 0);
-    const int distanceX = std::abs(shakeX), distanceY = std::abs(shakeY);
-    RestoreBackingStore(std::max(shakeX, 0), std::max(shakeY, 0), viewportWidth_ - distanceX, viewportHeight_ - distanceY,
-                        std::max(-shakeX, 0), std::max(-shakeY, 0));
+    // Windows 0x007c38d0: store -> frame. The shaken image is the store's block shortened by the shake distance, read from
+    // |shake| for a negative shake and written at the shake for a positive one.
+    int width = viewportWidth_;
+    int height = viewportHeight_;
+    int destinationX = 0;
+    int destinationY = 0;
+    int sourceX = 0;
+    int sourceY = 0;
+    if (shakeX != 0 || shakeY != 0) {
+        const int distanceX = shakeX < 0 ? -shakeX : shakeX;
+        const int distanceY = shakeY < 0 ? -shakeY : shakeY;
+        sourceX = shakeX < 0 ? distanceX : 0;
+        destinationX = shakeX < 0 ? 0 : shakeX;
+        sourceY = shakeY < 0 ? distanceY : 0;
+        destinationY = shakeY < 0 ? 0 : shakeY;
+        width = viewportWidth_ - distanceX;
+        height = viewportHeight_ - distanceY;
+        RestoreUnmovedBackingStore();   // the edge the shortened block leaves out
+    }
+    RestoreBackingStore(destinationX, destinationY, width, height, sourceX, sourceY);
     return true;
+}
+
+void cSC43DRender::RestoreUnmovedBackingStore() {
+    // Port: the original never clears its frame, so a part of the view that a moved copy of the store leaves out, and that
+    // nothing draws afterwards, still shows the picture it had. The port's frame starts every picture cleared
+    // (NativeCityView::Draw), so the stored view is put there first, where it was.
+    if (mpBackingStoreExtension) mpBackingStoreExtension->RestoreToFrame(0, 0, viewportWidth_, viewportHeight_, 0, 0);
 }
 
 bool cSC43DRender::RestoreBackingStore(int dstX, int dstY, int width, int height, int srcX, int srcY) {
@@ -4070,6 +4088,9 @@ void cSC43DRender::DoTranslatedViewUpdate(int dx, int dy) {
                 places.push_back({std::max(0, strip.left - 1), std::max(0, strip.top - 1), std::min(viewportWidth_, strip.right + 1), std::min(viewportHeight_, strip.bottom + 1)});
         LetCityGo(free, places, false);
     }
+    // A picture tiled over the screen is not drawn into the strips (ClearViewport, Windows 0x007c3f80, draws nothing for it in a
+    // reduced frustum): outside the city they keep what the frame had.
+    if (backgroundPictureEnabled_ && backgroundTexture_ != 0 && !backgroundPictureVisible_) RestoreUnmovedBackingStore();
     if (translationByPixels_) {
         // Port: the store moves by the exact frame pixels; the strips it uncovers are the logical ones above (the pixel movement
         // rounded away from zero), widened by one logical pixel inward so the rounding at their inner edge is redrawn too.

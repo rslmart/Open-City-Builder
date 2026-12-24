@@ -98,7 +98,6 @@ bool cSC4AdvisorPopupTracker::Shutdown() {
             messages->RemoveNotification(this, kAdvisorPopupMessageAdviceActivated);
             messages->RemoveNotification(this, kAdvisorPopupMessageShow);
             messages->RemoveNotification(this, kAdvisorPopupMessageClear);
-            messages->CancelGeneralMessagePostsToTarget(this);   // port: a queued show tick would run after the shutdown
         }
         initialized_ = false;
     }

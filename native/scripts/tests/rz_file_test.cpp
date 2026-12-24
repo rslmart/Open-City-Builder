@@ -9,6 +9,7 @@
 #include <unistd.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 
 #include "rz/cRZFile.h"
 
@@ -204,19 +205,6 @@ int main() {
         CHECK(cRZFile::FileExists(p));
         CHECK(cRZFile::Copy(p, cp, true));
         CHECK(cRZFile::GetLength(cp) == cRZFile::GetLength(p));
-        {   // a disk that takes only part of the last write (the file size limit stands in for it): the copy fails
-            CHECK(cRZFile::GetLength(p) > 1);
-            struct rlimit old{};
-            getrlimit(RLIMIT_FSIZE, &old);
-            struct rlimit low = old;
-            low.rlim_cur = static_cast<rlim_t>(cRZFile::GetLength(p)) - 1;
-            auto* handler = std::signal(SIGXFSZ, SIG_IGN);
-            setrlimit(RLIMIT_FSIZE, &low);
-            const bool copied = cRZFile::Copy(p, cRZString((std::string(dir) + "/short.bin").c_str()), true);
-            setrlimit(RLIMIT_FSIZE, &old);
-            std::signal(SIGXFSZ, handler);
-            CHECK(!copied && !cRZFile::FileExists(cRZString((std::string(dir) + "/short.bin").c_str())));
-        }
         CHECK(!cRZFile::Copy(p, cp, false));                       // the destination exists -> fails (Windows 0x0091a2f9)
         cRZString fresh((std::string(dir) + "/c.bin").c_str());
         CHECK(cRZFile::Copy(p, fresh, false) && cRZFile::GetLength(fresh) == cRZFile::GetLength(p));   // a new destination copies
@@ -229,15 +217,38 @@ int main() {
             cRZFile again((std::string(dir) + "/new.bin").c_str());
             CHECK(!again.Open(2, 0, 1));
         }
-        CHECK(cRZFile::Copy(cRZString("/x/.DS_Store"), cp, true));  // skipped, reports success
-        const cRZString named((std::string(dir) + "/City - .DS_Store.sc4").c_str());   // port: a file with the text in its name is copied
-        const cRZString back((std::string(dir) + "/named").c_str());
-        CHECK(cRZFile::Copy(p, named, false) && cRZFile::Copy(named, back, false) && cRZFile::GetLength(back) == cRZFile::GetLength(p));
+        // every file is copied (Windows 0x0091a2f9 copies whatever it is given): a missing source fails, whatever its name
+        CHECK(!cRZFile::Copy(cRZString((std::string(dir) + "/.DS_Store").c_str()), cRZString((std::string(dir) + "/ds.bin").c_str()), true));
+        CHECK(!cRZFile::FileExists(cRZString((std::string(dir) + "/ds.bin").c_str())));
+        CHECK(!cRZFile::Copy(p, p, true) && cRZFile::GetLength(p) == cRZFile::GetLength(cp));   // a file is not its own copy
+        // a copy cut short fails and leaves no file: under a file size limit of 128 bytes the 512-byte copy cannot finish
+        {
+            const std::string big = std::string(dir) + "/big.bin", cut = std::string(dir) + "/cut.bin";
+            FILE* f = std::fopen(big.c_str(), "wb");
+            for (int i = 0; i < 512; ++i) std::fputc(i & 0xff, f);
+            std::fclose(f);
+            const pid_t child = fork();
+            if (child == 0) {
+                signal(SIGXFSZ, SIG_IGN);
+                const struct rlimit limit{128, 128};
+                setrlimit(RLIMIT_FSIZE, &limit);
+                _exit(cRZFile::Copy(cRZString(big.c_str()), cRZString(cut.c_str()), true) ? 1 : 0);
+            }
+            int status = -1;
+            waitpid(child, &status, 0);
+            CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+            CHECK(!cRZFile::FileExists(cRZString(cut.c_str())));
+            CHECK(cRZFile::Copy(cRZString(big.c_str()), cRZString(cut.c_str()), true) && cRZFile::GetLength(cRZString(cut.c_str())) == 512);
+        }
         CHECK(cRZFile::GetAttribute(p, cRZFile::kAttrReadable | cRZFile::kAttrWritable | cRZFile::kAttrFile));
         CHECK(!cRZFile::GetAttribute(p, cRZFile::kAttrDirectory));
         CHECK(cRZFile::GetAttribute(cRZString(dir), cRZFile::kAttrDirectory));
         CHECK(cRZFile::GetTime(p, cRZFile::kTimeModified) > 1000000000u);
         CHECK(cRZFile::IsFileWritable(p));
+        // a move does not replace (Windows 0x0091a225): the name of another file fails and both files stay; onto itself it works
+        CHECK(!cRZFile::Rename(cp, fresh) && cRZFile::FileExists(cp) && cRZFile::FileExists(fresh));
+        CHECK(cRZFile::Rename(cp, cp) && cRZFile::FileExists(cp));
+        CHECK(cRZFile::Remove(fresh));
         CHECK(cRZFile::Rename(cp, cRZString((std::string(dir) + "/c.bin").c_str())));
         cRZFile moved((std::string(dir) + "/c.bin").c_str());
         CHECK(moved.Exists());

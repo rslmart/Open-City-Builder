@@ -16,11 +16,11 @@ struct tAutomataDriveParams {
 };
 
 struct tAutomataPlayerDriveParams {
-    std::array<std::uint32_t, 0x94 / 4> w{};
-    float F(unsigned byteOffset) const { float f; std::memcpy(&f, &w[byteOffset / 4], 4); return f; }
-    void SetF(unsigned byteOffset, float f) { std::memcpy(&w[byteOffset / 4], &f, 4); }
-    std::int32_t I(unsigned byteOffset) const { return static_cast<std::int32_t>(w[byteOffset / 4]); }
-    void SetI(unsigned byteOffset, std::int32_t i) { w[byteOffset / 4] = static_cast<std::uint32_t>(i); }
+    std::array<float, 0x94 / 4> v{};                          // floats, but for the two zoom limits at 0x0 and 0x4
+    float F(unsigned byteOffset) const { return v[byteOffset / 4]; }
+    void SetF(unsigned byteOffset, float f) { v[byteOffset / 4] = f; }
+    std::int32_t I(unsigned byteOffset) const { std::int32_t i; std::memcpy(&i, &v[byteOffset / 4], 4); return i; }
+    void SetI(unsigned byteOffset, std::int32_t i) { std::memcpy(&v[byteOffset / 4], &i, 4); }
 };
 
 }  // namespace sc4

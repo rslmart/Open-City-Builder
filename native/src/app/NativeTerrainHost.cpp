@@ -556,7 +556,7 @@ struct NativeTerrainHost final : ITerrainHost {
     cIGZPersistDBSegment* OpenSaveGame(const cIGZString& path, bool readOnly, bool forReading) override { return sc4::SC4OpenSaveGame(path, readOnly, forReading); }
     void CloseSaveGame(cIGZPersistDBSegment* segment) override { if (segment) sc4::SC4CloseSaveGame(segment); }
     // SC4GetPopupModalDialogsEnabled
-    bool PopupDialogsEnabled() override { return ActiveWinMgr() && ActiveWinMgr()->modalDialogs; }
+    bool PopupDialogsEnabled() override { return native::PopupDialogsEnabled(); }
     // cSTEEdgeReconcileInformNoMismatch / Mismatch / Damage::DoDialog (sc4/EdgeReconcileDialogs.cpp) under the app window.
     bool ShowEdgeReconcileDialog(std::int32_t kind) override {
         if (kind < 0 || kind > 2) return false;
