@@ -555,8 +555,9 @@ struct NativeTerrainHost final : ITerrainHost {
     }
     cIGZPersistDBSegment* OpenSaveGame(const cIGZString& path, bool readOnly, bool forReading) override { return sc4::SC4OpenSaveGame(path, readOnly, forReading); }
     void CloseSaveGame(cIGZPersistDBSegment* segment) override { if (segment) sc4::SC4CloseSaveGame(segment); }
-    // SC4GetPopupModalDialogsEnabled
-    bool PopupDialogsEnabled() override { return native::PopupDialogsEnabled(); }
+    // SC4GetPopupModalDialogsEnabled, without the app's popup switch: with it off the original leaves a city's edges as they are,
+    // here they still follow the neighbours (a saved height would change).
+    bool PopupDialogsEnabled() override { return ActiveWinMgr() && ActiveWinMgr()->modalDialogs; }
     // cSTEEdgeReconcileInformNoMismatch / Mismatch / Damage::DoDialog (sc4/EdgeReconcileDialogs.cpp) under the app window.
     bool ShowEdgeReconcileDialog(std::int32_t kind) override {
         if (kind < 0 || kind > 2) return false;
