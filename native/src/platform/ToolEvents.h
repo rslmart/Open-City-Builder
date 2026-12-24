@@ -7,9 +7,9 @@
 // carried out), and the keys, while all tools hear them so (ToolState::keys): all in the same order. A change of the stack in a turn hands
 // on first what waits here. A dialog that a tool opens (Ask) is the main thread's, in a turn; its answer comes back through this queue,
 // before the events behind it. A key that ends at a shortcut or the windows goes on to the main thread (AwaitMain), before those behind it.
-// All input is one line (port): the window system's events wait in app/NativeGamePause.h's HeldInput, and the oldest is taken when the one before
-// it is finished (Unfinished), wherever that one went: this queue, its later step on the main thread, a window. So who hears an event, and
-// which modifier keys are down, is decided with all before it done. app/NativeWinMgr.h's InputMayGo is the one gate.
+// All input is one line (port): the window system's events wait in app/NativeInput.h's HeldInput, and the oldest is taken when the one before
+// it is finished (Unfinished), wherever that one went: this queue, its later step on the main thread, a window. So who hears an event is
+// decided with all before it done. app/NativeWinMgr.h's InputMayGo is the one gate. Which keys and buttons were down goes with each (InputKeys.h).
 // The tools' answers for the windows (texts at the pointer, the cost, the cursor, the capture) go the other way through ToolReplies.
 #pragma once
 
@@ -22,6 +22,7 @@
 #include <utility>
 
 #include "platform/CityLock.h"
+#include "platform/InputKeys.h"
 
 namespace platform {
 
@@ -38,6 +39,7 @@ struct ToolEvent {
     bool late = false;        // UpL: made on a picture of a view that the city has left (cSC4View3DWin::PickTerrain)
     bool above = false;       // KeyUp: a window above the view has a command for it (platform::KeyCommands), asked at the send
     std::uint32_t item = 0;   // Command: 0, the view's command `id`; else the catalog item `id` of this type
+    InputKeys keys = {};      // set by Push
     bool Mouse() const { return kind <= ToolEventKind::UpL; }
     bool Key() const { return kind >= ToolEventKind::KeyDown; }
     bool ModifierKey() const { return Key() && id - 0x10u < 3u; }   // Shift, Control, Alt: no shortcut is one alone
@@ -70,6 +72,7 @@ public:
     // the city's view cannot change between the answer and the event's place in the queue (WhileNoMouseWaits).
     bool Push(ToolEvent event, const std::function<bool()>& seen = {}) {
         event.at = PerfNowMs();
+        event.keys = KeysToSend();
         {
             const std::lock_guard<std::mutex> lock(mutex_);
             if (seen && !seen()) return false;
@@ -123,19 +126,27 @@ public:
             }
             AssertCityOwner("the tools' events");
             const std::uint32_t view = drops_;
+            const InputScope keys(&event.keys);
             handle(std::as_const(event));
             if (view == drops_) handled_ += event.Weight();   // else the city view went with it, and Drop counts none
         }
     }
     // A dialog. The simulation thread asks; the main thread makes `show` in its next turn, all of it: the windows, the loop, what they say. What
-    // `show` returns is called by the next Drain, ahead of the events. The simulation stands from the question to the answer.
+    // `show` returns is called by the next Drain, ahead of the events. The simulation stands from the question to the answer. Both have the keys of
+    // the event that asked.
     using Answer = std::function<void()>;
     void (*hold)(const std::function<void()>&) = nullptr;   // makes a call in the main thread's next turn (app/InTurn.h)
     void Ask(std::function<Answer()> show) {
         {
             const std::lock_guard<std::mutex> lock(mutex_);
             open_.fetch_add(1, std::memory_order_relaxed);
-            asked_.push_back(std::move(show));
+            asked_.push_back([show = std::move(show), keys = KeysToSend()]() -> Answer {
+                const InputScope scope(&keys);
+                return [answer = show(), keys] {
+                    const InputScope scope(&keys);
+                    if (answer) answer();
+                };
+            });
         }
         CityLockData().asking = true;
         hold([this] { ShowAsked(); });
@@ -156,7 +167,7 @@ public:
             const std::lock_guard<std::mutex> lock(mutex_);
             if (view == drops_)   // else the city view went under the dialog
                 answers_.push_back([this, view, answer = std::move(answer)] {
-                    if (answer) answer();
+                    answer();
                     if (view == drops_) ++handled_;
                 });
             CityLockData().toolEvents.store(true, std::memory_order_relaxed);
@@ -207,13 +218,12 @@ public:
     bool Captured() const { return captured_; }
     std::uint32_t NextPress() { return ++press_; }   // main thread only
     std::uint32_t LastPress() const { return press_; }
-    std::atomic<std::uint16_t> keys{0};   // SDL's modifier keys of the event that the main thread last handled without a turn (app/NativeGamePause.cpp InputMods)
     bool WaitsForTurn() const { return turn_.load(std::memory_order_relaxed); }   // the simulation thread did not take one
     bool HurriesTurn() {   // ... and a click waits for it, no move only; or a tool asks for a dialog: the simulation stands, no step says so
         const std::lock_guard<std::mutex> lock(mutex_);
         return !asked_.empty() || (WaitsForTurn() && std::any_of(waiting_.begin(), waiting_.end(), [](const ToolEvent& e) { return e.kind != ToolEventKind::Move; }));
     }
-    void (*dropInput)() = nullptr;   // the input that has not come here yet (app/NativeGamePause.h)
+    void (*dropInput)() = nullptr;   // the input that has not come here yet (app/NativeInput.h)
     void Drop() {   // the city view goes (with the city)
         std::deque<std::function<Answer()>> asked;   // they hold tools: gone after the lock
         std::deque<Answer> answers;
@@ -284,12 +294,6 @@ private:
 inline ToolEvents& ToolEventQueue() {
     static ToolEvents events;
     return events;
-}
-
-// The modifier keys for a live key query on the main thread, held event or none: those of an event that is not finished, for its later step here;
-// else, and under a dialog that this step opened, `now`.
-inline std::uint16_t KeysOfInput(std::uint16_t now, bool dialog) {
-    return !dialog && ToolEventQueue().Unfinished() ? ToolEventQueue().keys.load() : now;
 }
 
 inline bool OnSimThread() { return CityWorkerExists() && CitySimThreadMode() == SimThreadMode::Normal && !OnMainThread(); }

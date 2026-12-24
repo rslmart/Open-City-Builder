@@ -13,21 +13,25 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include <thread>
 
 #include "gz/cGZMessageServer2.h"
+#include "input_pump_fake.h"
+#include "platform/LeftAllowed.h"
 #include "platform/MainSide.h"
 #include "platform/MainThread.h"
 #include "app/CityInbox.h"
 #include "app/InTurn.h"
-#include "app/InputQueue.h"
 #include "app/NativeAnimationTicks.h"
 #include "app/NativeBoot.h"
+#include "app/NativeInput.h"
 #include "app/NativeSimThread.h"
 #include "app/NativeWinMgr.h"
 #include "app/NativeZoneTool.h"
+#include "app/ScriptView.h"
 #include "gz/WinGen.h"
 #include "gz/WinMgrBase.h"
 #include "rz/cRZMessage2Standard.h"
@@ -1212,7 +1216,13 @@ struct ControlLog {
     int refusedX = -1;
     const char* leftName = nullptr;
     std::string heard;   // of the left button, and from which thread
-    void Hear(const char* what) { heard += std::string(platform::OnMainThread() ? "m:" : "s:") + what + ' '; }
+    bool tellsKeys = false;  // ... and with which modifier keys and mouse buttons
+    void Hear(const char* what) {
+        constexpr std::uint32_t kNow = 9;
+        heard += std::string(platform::OnMainThread() ? "m:" : "s:") + what;
+        if (tellsKeys) heard += '/' + std::to_string(native::InputMods()) + '.' + std::to_string(native::InputButtons(kNow));
+        heard += ' ';
+    }
     std::function<bool()> pick;   // asked at the release
     int held = 0;   // activations and deactivations while the data view was held
 };
@@ -1451,22 +1461,26 @@ void TestToolEventEntry(cSC4View3DWin& view, ToolThread& hooks) {
     hooks.app = false;
     g_toolView = nullptr;
 }
-// The one line of input (platform/ToolEvents.h) through the real queue, gate (native::WhyHeld), window manager, dialog loop, view and simulation
-// thread; the pump is the host's PumpEvents, with these events for the window system's.
-void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
-    struct Input { std::uint32_t type; std::uint64_t a, b = 0; std::uint32_t keys = 0; };   // a mouse message's x and buttons, a key's code and modifier word
+// The one line of input (platform/ToolEvents.h) through the game's own pump (native::InputPump), line, gate, window manager, dialog loop, view,
+// teardown and simulation thread. The window system's queue is the test's (input_pump_fake.h).
+void TestLineOfInput(ToolThread& hooks) {
     struct App final : cGZWin, platform::KeyCommands {
         std::string& heard;
         std::function<void(std::uint64_t)> onKey;
+        std::function<void()> onMove;
         App(cIGZWinMgr* mgr, std::string& log) : cGZWin(mgr), heard(log) {}
         bool InputFree(const cGZMessage&) const override { return true; }
         bool HasCommand(std::uint32_t key, std::uint32_t, bool down) override { return key == 0x51 && !down; }
-        bool GZOnMouseMove(int, int, std::uint32_t) override { heard += "app:move "; return true; }
+        bool GZOnMouseMove(int, int, std::uint32_t) override {
+            heard += "app:move/" + std::to_string(native::InputMods()) + " ";
+            if (onMove) onMove();
+            return true;
+        }
         bool DoMessage(cGZMessage& m) override {
             if (m.type != kMsgViewKey) return cGZWin::DoMessage(m);
             CHECK(platform::OnMainThread() && platform::OwnsCityLock());
             const std::uint64_t key = reinterpret_cast<const cGZMessage*>(m.param3)->param1;
-            heard += (m.param2 == kGZMsgKeyDown ? "app:down" : "app:up") + std::to_string(key) + "/" + std::to_string(platform::KeysOfInput(9, false)) + " ";
+            heard += (m.param2 == kGZMsgKeyDown ? "app:down" : "app:up") + std::to_string(key) + "/" + std::to_string(native::InputMods()) + " ";
             if (onKey) onKey(key);
             return true;
         }
@@ -1475,14 +1489,16 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
         std::string& heard;
         Dialog(cIGZWinMgr* mgr, std::string& log) : cGZWin(mgr), heard(log) {}
         bool DoMessage(cGZMessage& m) override {
-            if (m.type == kGZMsgKeyDown || m.type == kGZMsgCharacter) heard += "dialog:" + std::to_string(m.param1) + "/" + std::to_string(platform::KeysOfInput(9, true)) + " ";
+            if (m.type == kGZMsgKeyDown || m.type == kGZMsgCharacter) heard += "dialog:" + std::to_string(m.param1) + "/" + std::to_string(native::InputMods()) + " ";
             if (m.type == kGZMsgCharacter) static_cast<gz::cGZWinMgrBase*>(GetWindowManager())->EndModal(this, 1);
             return m.type == kGZMsgKeyDown || m.type == kGZMsgCharacter || cGZWin::DoMessage(m);
         }
     };
+    using fakeinput::Key, fakeinput::Left, fakeinput::Live, fakeinput::Move, fakeinput::Pump, fakeinput::Text;
     auto& queue = platform::ToolEventQueue();
     native::WinMgr mgr;
     CHECK(mgr.Init());
+    native::SetActiveWinMgr(&mgr);
     mgr.GetMainWindow()->SetArea(0, 0, 800, 600);
     std::string heard;
     ControlLog log;
@@ -1493,124 +1509,167 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
     city->SetArea(0, 0, 600, 600);
     CHECK(mgr.GetMainWindow()->ChildAdd(app) && app->ChildAdd(city->AsIGZWin()));
     mgr.GZSetFocus(city->AsIGZWin());
-    log.hovers = log.hearsKeys = true;   // not the press
+    log.hovers = log.hearsKeys = log.tellsKeys = true;   // not the press
     log.leftName = "tool:pan";
     auto* tool = new TestControl(log);
     tool->AddRef();   // the change's message lets go of it
     CHECK(city->SetCurrentViewInputControl(tool, 0));
     g_toolView = city;
     hooks.app = true;
+    queue.dropInput = &native::DropHeldInput;
     native::PublishToolState();
-    std::string why;
-    static native::InputQueue<Input>* waiting;   // the hook below takes no data, as the app's
-    native::InputQueue<Input> line;
-    waiting = &line;
-    std::vector<Input> polled;
-    const auto pump = [&] {
-        for (const Input& e : std::exchange(polled, {})) line.Hold(e, e.keys, 0);
-        if (platform::OwnsCityLock()) { native::HandleToolEvents(); native::g_cityInbox.Run(); native::HandleToolEvents(); }
-        platform::ToolReplyQueue().Run();   // each frame
-        line.Release([&](auto& held) {
-            const Input e = held.event;
-            const bool key = e.type == kGZMsgKeyDown || e.type == kGZMsgKeyUp || e.type == kGZMsgCharacter;
-            why = native::WhyHeld(mgr, city, key ? cGZMessage{e.type, e.a, e.b, 0} : cGZMessage{e.type, e.a, 10, e.b << 16});
-            if (!why.empty()) return false;
-            if (!platform::OwnsCityLock()) queue.keys = static_cast<std::uint16_t>(held.mods);
-            key ? mgr.ProcessInputKeyboard(e.type, std::uint32_t(e.a), std::uint32_t(e.b)) : mgr.ProcessInputMouse(e.type, int(e.a), 10, std::uint32_t(e.b));
-            return true;
-        });
-    };
-    const auto frames = [&](auto&& until) {   // free ones, and a turn when an event's later step asks for it
-        for (const double limit = platform::PerfNowMs() + 5000; platform::PerfNowMs() < limit;) {
-            {
-                const platform::CityReleaseWindow free;
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                pump();
-                if (until()) return true;
-            }
-            if (native::g_cityInbox.Waiting()) pump();
+    const auto pump = [] { Pump(); };
+    const auto frame = [&] {   // the host's PumpEvents and Frame; a turn when an event's later step asks for it
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        pump();
+        const platform::NestScope nest;
+        if (platform::CityBeginFrame(true, native::g_cityInbox.Waiting() != 0)) {
+            native::HandleToolEvents();
+            native::g_cityInbox.Run();
+            fakeinput::Drain();
+        } else {
+            platform::ToolReplyQueue().Run();
         }
-        return false;
+        platform::CityEndFrame();
     };
-    const auto done = [&] { return line.Empty() && !queue.Unfinished() && queue.Empty(); };
+    const auto frames = [&](auto&& until) {
+        const double limit = platform::PerfNowMs() + 5000;
+        do frame(); while (!until() && platform::PerfNowMs() < limit);
+        return until();
+    };
+    const auto done = [] { return !native::InputPending(); };
+    const auto took = [&](std::string& what) {   // what was heard since the last time; the tool's is the simulation thread's
+        const platform::CityExclusive own("test");
+        return std::exchange(what, {});
+    };
     std::atomic<bool> stall{false};
     const auto stalls = [&] { stall = true; queue.Push({.kind = platform::ToolEventKind::Call, .call = [&] { while (stall) std::this_thread::yield(); }}); };
-    mgr.modalPump = pump;
-    {   // a tool that does not take the press gives its name
-        const platform::CityReleaseWindow free;
-        polled = {{kGZMsgMouseDownL, 20}};
+    const auto goesOn = [&] { stall = false; return frames(done); };
+    mgr.modalPump = [&] { const platform::InputScope live(nullptr); pump(); };
+    {
+        const platform::CityLoop loop;
+        frame();   // from here on the city is free between frames
+        CHECK(native::FreeOfCity());
+        // a tool that does not take the press gives its name
+        Left(true, 20);
         pump();
-        CHECK(why == "tool:pan" && !mgr.InputWaits() && !queue.State().noHover);
-        line.Release([](auto&) { return true; });
+        CHECK(native::g_heldFor == "tool:pan" && !mgr.InputWaits() && !queue.State().noHover);
+        native::DropHeldInput();
+        // what is in the bridges' window (its slider, its list's scroll bar) goes by that window's name
+        auto* chooser = new cGZWin(&mgr);
+        auto* slider = new cGZWin(&mgr);
+        CHECK(chooser->Init() && slider->Init() && chooser->ChildAdd(slider) && app->ChildAdd(chooser));
+        chooser->SetID(0x0c525b9e);
+        slider->SetID(0x3000);
+        chooser->SetArea(700, 0, 800, 600);
+        slider->SetArea(0, 0, 100, 600);
+        Left(true, 750);
+        pump();
+        CHECK(native::g_heldFor == "window:0c525b9e" && platform::LeftAllowed(native::g_heldFor));
+        native::DropHeldInput();
+        CHECK(app->ChildRemove(chooser));
+        Left(false, 750);
+        pump();
+        // each event has the keys and buttons it came with, whatever came with it in one pump, or after it while it waited
         log.presses = log.captures = true;
         queue.Push({.kind = platform::ToolEventKind::Call, .call = [] {}});
-        polled = {{kGZMsgMouseDownL, 20}};
-        CHECK(frames([&] { return queue.State().press; }) && frames(done) && mgr.GZGetCapture() == city->AsIGZWin());
+        CHECK(frames([&] { return queue.State().press; }) && frames(done));
+        took(log.heard);
+        Key(true, 0x10, 1); Left(true, 20); Key(false, 0x10);
+        CHECK(frames(done) && mgr.GZGetCapture() == city->AsIGZWin());
+        CHECK(took(log.heard) == "s:key/1.0 s:down/1.1 s:keyup/0.1 ");
         // a drag: a move does not wait for a move, the release waits for all of them
         stalls();
-        polled = {{kGZMsgMouseMove, 21, 0x10}, {kGZMsgMouseMove, 22, 0x10}, {kGZMsgMouseUpL, 700}};
-        pump();
-        CHECK(why == native::kWaitsForEarlier && !line.Any([](const Input& e) { return e.type == kGZMsgMouseMove; }) && mgr.GZGetCapture());
-        stall = false;
-        CHECK(frames([&] { return line.Empty(); }) && frames(done) && mgr.PumpFree());
-        {
-            const platform::CityExclusive own("test");
-            CHECK(log.heard.starts_with("s:down s:move s:move s:up ") && heard == "app:move ");   // and that the mouse left, if that has come
-        }
+        Live(4); pump();
+        Move(21, 1); Live(0); pump();
+        Move(22, 1); Left(false, 700); pump();
+        CHECK(native::g_heldFor == native::kWaitsForEarlier && mgr.GZGetCapture());
+        heard.clear();
+        CHECK(goesOn() && took(heard) == "app:move/0 ");
+        CHECK(took(log.heard).starts_with("s:move/4.1 s:move/0.1 s:up/0.0 "));   // and that the mouse left, if that has come
         // a posted press is one more in the line
         stalls();
         mgr.GZWinMsgPost_Mouse(kGZMsgMouseDownL, 20, 10, 0x10);
-        polled = {{kGZMsgMouseUpL, 20}};
+        Left(false, 20);
         pump();
-        CHECK(why == native::kWaitsForEarlier && mgr.GZGetCapture() && !mgr.MessagesWait());
-        stall = false;
-        CHECK(frames([&] { return line.Empty(); }) && frames(done) && mgr.PumpFree());
-        // the move that the release posts for the window under the mouse comes after it, and nobody takes the city for that
-        polled = {{kGZMsgMouseMove, 20}, {kGZMsgMouseDownL, 20}};
+        CHECK(native::g_heldFor == native::kWaitsForEarlier && mgr.GZGetCapture() && !mgr.MessagesWait());
+        CHECK(goesOn());
+        // the move that the release posts for the window under the mouse comes after it, with its keys, and nobody takes the city for that
+        Move(20); Left(true, 20);
         CHECK(frames(done));
-        heard.clear();
+        took(heard);
         stalls();
-        polled = {{kGZMsgMouseUpL, 700}};
-        pump();
+        Live(2); pump();
+        Left(false, 700); Live(0); pump();
         CHECK(!mgr.GZGetCapture() && !mgr.PumpFree() && mgr.MessagesWait() && !mgr.MessagesWantCity());
         mgr.Pump();   // nor in a frame's own pump
         CHECK(heard.empty());
+        CHECK(goesOn() && took(heard) == "app:move/2 ");
+        // a flush that the event before it asked for: what it takes is not sent, also the oldest, and what stays keeps its place
+        took(log.heard);
+        stalls();
+        Left(true, 20); pump();
+        queue.Push({.kind = platform::ToolEventKind::Call, .call = [] { platform::ToolReplyQueue().Make([] { native::FlushInputMessageQueue(); }); }});
+        Key(true, 0x41); Key(false, 0x41); Text("a"); Move(21, 1); Key(true, 0x42); Left(false, 20); pump();
         stall = false;
-        CHECK(frames(done) && mgr.PumpFree() && heard == "app:move ");
+        for (const double limit = platform::PerfNowMs() + 5000; queue.Unfinished() && platform::PerfNowMs() < limit;) std::this_thread::yield();   // no frame: the gate has the reply
+        CHECK(frames(done) && took(log.heard) == "s:down/0.1 s:move/0.1 s:key/0.1 m:up/0.0 ");
+        // a held key's repeat adds nothing behind its press; behind its release it does
+        stalls();
+        Left(true, 20); pump();
+        Key(true, 0x41); Key(false, 0x41); Key(true, 0x41); Key(true, 0x41, 0, true); Key(true, 0x42); Key(false, 0x42); Key(true, 0x42, 0, true); Left(false, 20); pump();
+        heard.clear();
+        CHECK(goesOn() && took(heard) == "app:down65/0 app:up65/0 app:down65/0 app:down66/0 app:up66/0 app:down66/0 ");
+        // a key goes to the windows above, which open a dialog; the keys behind it are the dialog's, and Alt is down until it is there
+        app->onKey = [&](std::uint64_t key) {
+            if (key != 0x52) return;
+            auto* dialog = new Dialog(&mgr, heard);
+            dialog->AddRef();
+            CHECK(dialog->Init() && mgr.DoModalWin(dialog) == 1);
+            app->ChildRemove(dialog);
+            mgr.GetMainWindow()->ChildRemove(dialog);
+            dialog->Release();
+            heard += "closed/" + std::to_string(native::InputMods()) + " ";
+            Key(false, 0x51, 1);   // the pump that ends a dialog gives it all it has, as without the simulation thread
+        };
+        took(log.heard);
+        Key(true, 0x52, 4); Key(false, 0x12); Key(true, 0x41, 8); Text("a");
+        CHECK(frames([&] { return heard.find("app:up") != std::string::npos && done(); }));
+        CHECK(took(heard) == "app:down82/4 dialog:65/8 dialog:97/8 closed/4 app:up81/1 " && took(log.heard) == "s:key/4.0 s:keyup/1.0 ");
     }
-    // a key goes to the windows above, which open a dialog; the key and the character behind it are the dialog's, and Alt is down until it is there
-    app->onKey = [&](std::uint64_t key) {
-        if (key != 0x52) return;
-        auto* dialog = new Dialog(&mgr, heard);
-        dialog->AddRef();
-        CHECK(dialog->Init() && mgr.DoModalWin(dialog) == 1);
-        app->ChildRemove(dialog);
-        mgr.GetMainWindow()->ChildRemove(dialog);
-        dialog->Release();
-        heard += "closed ";
-        polled = {{kGZMsgKeyUp, 0x51, 0, 1}};   // the pump that ends a dialog gives it all it has, as without the simulation thread
-    };
-    native::HandleToolEvents();   // the mouse left the view
-    heard.clear();
-    log.heard.clear();
-    polled = {{kGZMsgKeyDown, 0x52, 4, 4}, {kGZMsgKeyUp, 0x12}, {kGZMsgKeyDown, 0x41}, {kGZMsgCharacter, 'a'}};
-    CHECK(frames([&] { return heard.find("app:up") != std::string::npos && done(); }));
-    CHECK(heard == "app:down82/4 dialog:65/9 dialog:97/9 closed app:up81/1 " && log.heard == "s:key s:keyup ");
+    // a script's steps of a drag (the verb viewdrag), each in its place behind what still waits
+    queue.Push({.kind = platform::ToolEventKind::Call, .call = [] { std::this_thread::sleep_for(std::chrono::milliseconds(20)); }});
+    for (const auto& [type, x, flags] : {std::tuple{kGZMsgMouseMove, 20, 0u}, {kGZMsgMouseDownL, 20, 0x10u}, {kGZMsgMouseMove, 30, 0x10u}, {kGZMsgMouseUpL, 30, 0u}}) {
+        native::PlayScriptInput(frame, &native::InputPending, [&] { mgr.GZWinMsgPost_Mouse(type, x, 10, flags); });
+        CHECK(!native::InputPending());
+    }
+    CHECK(took(log.heard).starts_with("s:move/1.0 s:down/1.0 s:move/1.0 s:up/1.0 "));
     // also with the city: while the end of the one before is still to come
     queue.AwaitMain();
     CHECK(native::WhyHeld(mgr, city, cGZMessage{kGZMsgKeyDown, 0x41, 0, 0}) == native::kWaitsForEarlier);
     queue.MainDone();
     CHECK(native::WhyHeld(mgr, city, cGZMessage{kGZMsgKeyDown, 0x41, 0, 0}).empty());
+    // ... and what was posted comes first there too, while the next is still in the line: what it flushes is not sent
+    app->onMove = [] { native::FlushInputMessageQueue(); };
+    mgr.GZWinMsgPost_Mouse(kGZMsgMouseMove, 700, 10, 0);
+    Key(true, 0x41); Key(false, 0x41);
+    pump();
+    CHECK(done() && took(log.heard).find("key") == std::string::npos);
+    app->onMove = nullptr;
     // the city is left with a key, and with a click made in it behind that: what comes after the city hears nothing of it, and its input does not wait
     app->onKey = [&](std::uint64_t) { queue.Drop(); };
-    queue.dropInput = [] { waiting->Take(~std::size_t{0}, [](const Input&) { return true; }); };
-    heard.clear();
-    polled = {{kGZMsgKeyDown, 0x53}, {kGZMsgMouseMove, 700}, {kGZMsgMouseDownL, 700}};
-    CHECK(frames(done) && heard == "app:down83/0 " && !queue.Unfinished());
+    took(heard);
+    {
+        const platform::CityLoop loop;
+        frame();
+        Key(true, 0x53); Move(700); Left(true, 700);
+        CHECK(frames(done) && took(heard) == "app:down83/0 " && !queue.Unfinished());
+    }
     queue.dropInput = nullptr;
     hooks.app = false;
     g_toolView = nullptr;
     CHECK(city->RemoveCurrentViewInputControl(false) && mgr.Shutdown());
+    native::SetActiveWinMgr(nullptr);
     platform::ToolReplyQueue().Drop();
     tool->Release();
 }
@@ -2007,7 +2066,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         mgr.capture = nullptr;
     }
     TestDragOverPanel(hooks, &host);
-    TestLineOfInput(hooks, host);
+    TestLineOfInput(hooks);
     TestToolEventEntry(view, hooks);
     platform::ToolEventQueue().Drop();
     platform::CityShutdownRelease();

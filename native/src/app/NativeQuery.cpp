@@ -59,6 +59,7 @@
 #include "sc4/cSTETerrain.h"
 #include "sc4/WinLocationSaver.h"
 #include "sc4/CoverageRadiusEffectHelper.h"
+#include "platform/ToolEvents.h"
 #include "rz/cRZKeyboard.h"
 #include "sc4/ViewUtilities.h"
 #include "sc4/ZoneDeveloper.h"
@@ -1185,6 +1186,7 @@ public:
     }
     // RZ::WM() vslot 0x98 GetKeyboard -> vslot 0xc IsKeyDown: the window manager's tracked key state (i386 0x0020b5a6)
     bool IsKeyDown(std::uint32_t key) override {
+        if (platform::OnSimThread()) return cRZKeyboard::IsKeyDownNowStatic(key);   // port: the manager's table is the main thread's; the event's own
         WinMgr* manager = ActiveWinMgr();
         auto* keyboard = manager ? dynamic_cast<cRZKeyboard*>(manager->GetKeyboard()) : nullptr;
         return keyboard && keyboard->IsKeyDown(key);

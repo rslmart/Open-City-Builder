@@ -54,14 +54,22 @@ void HandleToolEvents() {
 
 std::string WhyHeld(WinMgr& mgr, sc4::cSC4View3DWin* view, const cGZMessage& message) {
     const auto windowName = [](const cIGZWin* window) {
+        constexpr std::uint32_t kBridgeChooser = 0x0c525b9e;   // what is in it has numbers that other windows use too: it goes by the chooser's name
+        std::uint32_t id = window ? window->GetID() : 0;
+        for (; window; window = window->GetParentWin())
+            if (window->GetID() == kBridgeChooser) id = kBridgeChooser;
         char name[24];
-        std::snprintf(name, sizeof name, "window:%08x", window ? window->GetID() : 0u);
+        std::snprintf(name, sizeof name, "window:%08x", id);
         return std::string(name);
     };
     const auto named = [](const char* tool, const char* generic) { return std::string(tool ? tool : generic); };
     const bool move = message.type == kGZMsgMouseMove, key = message.type == kGZMsgKeyDown || message.type == kGZMsgKeyUp || message.type == kGZMsgCharacter;
     if (!mgr.InputMayGo(move)) return kWaitsForEarlier;
-    if (platform::OwnsCityLock()) return {};
+    if (platform::OwnsCityLock()) {
+        if (!message.type || platform::CitySimThreadMode() != platform::SimThreadMode::Normal) return {};
+        mgr.DispatchPostedMouse();   // while this one is still in the line
+        return mgr.InputMayGo(move) ? "" : kWaitsForEarlier;
+    }
     if (!view || !message.type) return "event";
     const platform::ToolState tools = platform::ToolEventQueue().State();
     if (tools.router) return "tutorial";

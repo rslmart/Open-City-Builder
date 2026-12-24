@@ -149,7 +149,17 @@ int main() {
         Push(82);
         {
             const CityExclusive left("left:tool:query");
-            ToolEventQueue().Ask([&] { return ToolEvents::Answer([&] { fake.seen.push_back(-80); }); });
+            {   // with the keys of the event that asks, to the answer's end
+                const InputKeys keys{5, 1};
+                const InputScope event(&keys);
+                ToolEventQueue().Ask([&] {
+                    CHECK(tInputKeys && tInputKeys->mods == 5);
+                    return ToolEvents::Answer([&] {
+                        CHECK(tInputKeys && tInputKeys->mods == 5);
+                        fake.seen.push_back(-80);
+                    });
+                });
+            }
             fake.Hand();
             CHECK(fake.handled == 60 && ToolEventQueue().Unfinished());   // not while the dialog is asked
             ToolEventQueue().ShowAsked();

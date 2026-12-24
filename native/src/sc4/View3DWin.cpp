@@ -1598,12 +1598,13 @@ bool cSC4View3DWin::CommandAbove(std::uint32_t key, std::uint32_t modifiers) {
     return false;
 }
 
-// The simulation thread hands over: the event is not finished, and all behind it waits, until `step` is made (platform/ToolEvents.h). A city
-// view that goes drops the reply, the call and the queue together.
+// The simulation thread hands over: the event is not finished, and all behind it waits, until `step` is made (platform/ToolEvents.h), with
+// the event's keys. A city view that goes drops the reply, the call and the queue together.
 void cSC4View3DWin::ToMain(std::function<void()> step) {
     platform::ToolEventQueue().AwaitMain();
-    platform::ToolReplyQueue().Make([this, step = std::move(step)] {
-        const auto run = [step] {
+    platform::ToolReplyQueue().Make([this, step = std::move(step), keys = platform::KeysToSend()] {
+        const auto run = [step, keys] {
+            const platform::InputScope scope(&keys);
             step();
             platform::ToolEventQueue().MainDone();
         };

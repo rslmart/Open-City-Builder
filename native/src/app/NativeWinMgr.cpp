@@ -39,11 +39,11 @@ void WinMgr::PostWinMessage(std::uint32_t type, std::uint64_t p1, std::uint64_t 
         // The wheel posts the Windows wParam shape (delta in the high word, key state in the low one); the window reads
         // the key state from param3's high half and the signed delta from its low half.
         if (type == kGZMsgMouseWheel) message.param3 = ((std::uint64_t(p1) & 0xffffu) << 16) | ((std::uint64_t(p1) >> 16) & 0xffffu);
-        postedMouse_.push_back(message);   // the window system's queue: seen at the next pump
+        postedMouse_.push_back({message});   // the window system's queue: seen at the next pump
         return;
     }
     message.param1 = p1; message.param2 = p2; message.param3 = p3;
-    if (type == kGZMsgKeyDown || type == kGZMsgKeyUp || type == kGZMsgCharacter) { postedMouse_.push_back(message); return; }   // same queue
+    if (type == kGZMsgKeyDown || type == kGZMsgKeyUp || type == kGZMsgCharacter) { postedMouse_.push_back({message}); return; }   // same queue
     PostMessageToTarget(GetMainWindow(), message);
 }
 
@@ -95,8 +95,10 @@ bool WinMgr::InputMayGo(bool move) {
 }
 
 void WinMgr::DispatchPosted() {
-    cGZMessage message = postedMouse_.front();
+    Posted posted = postedMouse_.front();
     postedMouse_.erase(postedMouse_.begin());
+    const platform::InputScope keys(platform::CitySimThreadMode() == platform::SimThreadMode::Normal ? &posted.keys : platform::tInputKeys);   // it may have waited
+    cGZMessage& message = posted.message;
     if (message.type == kGZMsgKeyDown || message.type == kGZMsgKeyUp || message.type == kGZMsgCharacter) ProcessKeyboardMessage(message);
     else ProcessMouseMessage(message);
 }

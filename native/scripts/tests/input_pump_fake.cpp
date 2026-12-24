@@ -1,0 +1,95 @@
+#include "input_pump_fake.h"
+
+#include <algorithm>
+#include <deque>
+
+#include <SDL3/SDL.h>
+
+#include "app/NativeInput.h"
+#include "app/NativeSimThread.h"
+#include "app/NativeWinMgr.h"
+
+namespace native { sc4::cSC4View3DWin* CityView3DWin(); }   // app/NativeCitySystems.h
+
+namespace {
+std::deque<SDL_Event> events;
+SDL_Keymod liveMods = 0;
+SDL_MouseButtonFlags liveButtons = 0;
+
+std::uint32_t Flags(const SDL_Event& e) { return (e.type == SDL_EVENT_MOUSE_MOTION ? e.motion.state & SDL_BUTTON_LMASK : e.button.down) ? 0x10 : 0; }
+std::uint32_t Type(const SDL_Event& e) {
+    switch (e.type) {
+    case SDL_EVENT_KEY_DOWN: return kGZMsgKeyDown;
+    case SDL_EVENT_KEY_UP: return kGZMsgKeyUp;
+    case SDL_EVENT_TEXT_INPUT: return kGZMsgCharacter;
+    case SDL_EVENT_MOUSE_MOTION: return kGZMsgMouseMove;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN: return kGZMsgMouseDownL;
+    default: return kGZMsgMouseUpL;
+    }
+}
+int X(const SDL_Event& e) { return static_cast<int>(e.type == SDL_EVENT_MOUSE_MOTION ? e.motion.x : e.button.x); }
+bool IsMouse(const SDL_Event& e) { return e.type >= SDL_EVENT_MOUSE_MOTION; }
+
+cGZMessage Message(const SDL_Event& e) { return native::WinMgr::InputMouse(Type(e), IsMouse(e) ? X(e) : 0, 10, IsMouse(e) ? Flags(e) : 0); }
+void Handle(const SDL_Event& e) {
+    native::WinMgr& mgr = *native::ActiveWinMgr();
+    if (IsMouse(e)) mgr.ProcessInputMouse(Type(e), X(e), 10, Flags(e));
+    else if (e.type != SDL_EVENT_TEXT_INPUT) mgr.ProcessInputKeyboard(Type(e), e.key.key, e.key.mod);
+    else for (const char* c = e.text.text; *c; ++c) mgr.ProcessInputKeyboard(kGZMsgCharacter, std::uint32_t(*c), 0);
+}
+constexpr native::InputPump kInput{&native::CityView3DWin, &Message, &Handle};
+}  // namespace
+
+extern "C" {
+bool SDL_PollEvent(SDL_Event* event) {
+    if (events.empty()) return false;
+    *event = events.front();
+    events.pop_front();
+    return true;
+}
+int SDL_PeepEvents(SDL_Event* out, int most, SDL_EventAction action, Uint32 first, Uint32 last) {
+    if (action == SDL_ADDEVENT) return events.insert(events.end(), out, out + most), most;
+    int count = 0;
+    std::erase_if(events, [&](const SDL_Event& e) { return count < most && e.type >= first && e.type <= last && (out[count++] = e, true); });
+    return count;
+}
+SDL_Keymod SDL_GetModState() { return liveMods; }
+SDL_MouseButtonFlags SDL_GetMouseState(float*, float*) { return liveButtons; }
+}
+
+namespace fakeinput {
+void Key(bool down, std::uint32_t key, std::uint16_t mods, bool repeat) {
+    SDL_Event e{};
+    e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+    e.key.key = key;
+    e.key.scancode = static_cast<SDL_Scancode>(key);
+    e.key.mod = liveMods = mods;
+    e.key.repeat = repeat;
+    events.push_back(e);
+}
+void Text(const char* text) {
+    SDL_Event e{};
+    e.type = SDL_EVENT_TEXT_INPUT;
+    e.text.text = text;
+    events.push_back(e);
+}
+void Move(int x, std::uint32_t buttons) {
+    SDL_Event e{};
+    e.type = SDL_EVENT_MOUSE_MOTION;
+    e.motion.x = static_cast<float>(x);
+    e.motion.state = liveButtons = buttons;
+    events.push_back(e);
+}
+void Left(bool down, int x) {
+    SDL_Event e{};
+    e.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+    e.button.button = SDL_BUTTON_LEFT;
+    e.button.down = down;
+    e.button.x = static_cast<float>(x);
+    liveButtons = down ? SDL_BUTTON_LMASK : 0;
+    events.push_back(e);
+}
+void Live(std::uint16_t mods) { liveMods = mods; }
+void Pump() { kInput.Pump(); }
+void Drain() { kInput.Drain(); }
+}  // namespace fakeinput
