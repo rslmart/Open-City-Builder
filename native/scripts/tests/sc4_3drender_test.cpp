@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <list>
 #include <map>
 #include <string>
 #include <thread>
@@ -25,6 +26,7 @@
 #include "sc4/CellTextureModel.h"
 #include "sc4/WinAnimationRecorder.h"
 #include "sc4/CameraControl.h"
+#include "sc4/ModelBackgroundLoader.h"
 #include "sc4/ModernCamera.h"
 #include "s3d/Camera.h"
 #include "sc4/OccupantManager.h"
@@ -37,6 +39,11 @@
 #include "rz/cRZVariant.h"
 
 using namespace sc4;
+// The model maker's side of the loader is the test's own (FakeLoaderHost); the loader's link needs the names.
+void sc4::cSC4ModelMaker::LoadOccupantModelsForZoomAndRotation(sc4::cISC4Occupant*, int, int) {}
+std::uint32_t sc4::cSC4ModelMaker::AddRef() { return 1; }
+std::uint32_t sc4::cSC4ModelMaker::Release() { return 1; }
+
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
 
@@ -398,6 +405,8 @@ struct FakeHost final : IRender3DHost {
     bool placesNeedCity = false;
     bool PlacesNeedCity() override { return placesNeedCity; }
     bool ReadyTerrainForPicture(cSC43DRender&) override { if (ready) std::exchange(ready, nullptr)(); return true; }
+    std::function<void()> finishViews;
+    void FinishViewModels() override { if (finishViews) finishViews(); }
     IRender3DSettings* Settings() override { return &settings; }
     cSC4RenderProperties* RenderProperties() override { return nullptr; }
     float citySize = 0.0f;   // 0: no city
@@ -405,6 +414,34 @@ struct FakeHost final : IRender3DHost {
         if (citySize == 0.0f) return false;
         x = z = citySize;
         return true;
+    }
+};
+
+// The model loader's side in pieces (sc4/ModelBackgroundLoader.h), as on the simulation thread: one occupant in each cell, and
+// making its models takes longer than a piece.
+struct FakeLoaderHost final : sc4::IModelBackgroundLoaderHost {
+    std::uint64_t clock = 1;
+    std::function<void(int)> load;   // the models of the occupant of this cell
+    int HardwareLevel() override { return 0; }
+    sc4::cISCPropertyHolder* TunablesExemplar(int) override { return nullptr; }
+    bool PhysicalMemoryMegabytes(std::uint32_t&, std::uint32_t&) override { return false; }
+    std::uint32_t ViewWidth() override { return 1024; }
+    bool HasViewUtilities() override { return true; }
+    void CitySize(int& x, int& z) override { x = 64; z = 64; }
+    void SimulatorHiddenPause() override {}
+    void SimulatorHiddenResume() override {}
+    void PreloadOccupantModels(sc4::cISC4Occupant*, int, int) override {}
+    void ReleasePreloadedModels() override {}
+    std::uint64_t NowMicroseconds() override { return clock; }
+    std::uint64_t PieceMicroseconds() override { return platform::OnMainThread() ? 0 : 5000; }
+    bool CutsSlices() override { return true; }
+    void CellOccupants(sc4::cSC4ModelMaker*, const int* cell, sc4::cISC4OccupantFilter*, std::list<sc4::cISC4Occupant*>& out) override {
+        out.push_back(reinterpret_cast<sc4::cISC4Occupant*>(static_cast<std::uintptr_t>(cell[0] + 1)));
+    }
+    void ReleaseCellOccupants(sc4::cSC4ModelMaker*, std::list<sc4::cISC4Occupant*>& list) override { list.clear(); }
+    void LoadOccupantModels(sc4::cSC4ModelMaker*, sc4::cISC4Occupant* occupant, int, int) override {
+        clock += 6000;
+        load(static_cast<int>(reinterpret_cast<std::uintptr_t>(occupant)) - 1);
     }
 };
 
@@ -904,6 +941,67 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         step(publish);
         CHECK(takes() && frame(false) == turned);
         CHECK(render->Statics()->missing == 0 && render->Statics()->broken == 0);
+        {   // a zoom with models still to load, the loader in pieces: the old picture until the whole new one, none in between, and it does arrive
+            std::vector<FakeModel> built(4);
+            for (int i = 0; i < 4; ++i) {
+                built[i].id = 11 + i;
+                built[i].properties = 2;
+                built[i].SetLook(FakeModel::kCalls);
+                put(built[i], 2036.0f + 8.0f * static_cast<float>(i));
+            }
+            const auto shows = [&](const std::vector<std::string>& picture) {   // how many of them it has
+                return std::count_if(built.begin(), built.end(), [&](const FakeModel& m) {
+                    const std::string texture = "texture " + std::to_string(10000 + m.id * 20) + " ";
+                    return std::any_of(picture.begin(), picture.end(), [&](const std::string& call) { return call.starts_with(texture); });
+                });
+            };
+            FakeLoaderHost loading;
+            loading.load = [&](int i) { CHECK(render->InsertModel(&built[static_cast<std::size_t>(i)])); };
+            sc4::SetModelBackgroundLoaderHost(&loading);
+            auto* loader = new sc4::cSC4ModelBackgroundLoader();
+            loader->AddRef();
+            loader->Init(nullptr);
+            // a step as the simulation thread's (app/NativeSimThread.cpp): the view, the model maker's load for it, a picture unless one is held
+            const auto publishWhole = [&] { if (!loader->HoldsPicture()) publish(); };
+            const auto zoomTo = [&](const sc4::CameraZoomRotation& view) {
+                render->AskView(view);
+                step([&] {
+                    render->TakeViewMail();
+                    loader->StartLoadingForZoomAndRotation(view.zoom, view.rotation, sc4::SC4RectT<int>{0, 0, 3, 0}, sc4::SC4Point<int>{0, 0});
+                    CHECK(loader->PiecesWaiting() && loader->HoldsPicture());   // before its first call
+                    publishWhole();
+                });
+            };
+            const std::vector<std::string> old = frame(false);
+            CHECK(shows(old) == 0);
+            zoomTo({1, 1});
+            int pieces = 0;
+            for (; loader->HoldsPicture() && pieces < 20; ++pieces) {
+                CHECK(!takes() && frame(false) == old);
+                step([&] {
+                    loader->ProcessBackgroundThreadToMainThreadCommunications();
+                    publishWhole();
+                });
+            }
+            CHECK(pieces == 4 && takes());
+            const std::vector<std::string> whole = frame(false);
+            CHECK(shows(whole) == 4 && whole != old && render->DrawingCauses() == 0);
+            // a turn that draws the new view meanwhile loads the rest first
+            city([&] { for (FakeModel& m : built) CHECK(render->RemoveModel(&m)); });
+            host.finishViews = [&] { if (loader->HoldsPicture()) loader->ProcessBackgroundThreadToMainThreadCommunications(); };
+            zoomTo({2, 1});
+            CHECK(loader->HoldsPicture());
+            CHECK(shows(frame(true)) == 4 && !loader->HoldsPicture());
+            host.finishViews = nullptr;
+            step(publish);
+            CHECK(takes() && shows(frame(false)) == 4);
+            city([&] { for (FakeModel& m : built) CHECK(render->RemoveModel(&m)); });
+            step(redraws);   // the original draws a changed place a few pictures later
+            CHECK(takes() && shows(frame(false)) == 0);
+            loader->Shutdown();
+            loader->Release();
+            sc4::SetModelBackgroundLoaderHost(nullptr);
+        }
         // the city goes while one waits: nothing of it is drawn again
         step(publish);
         city([&] {

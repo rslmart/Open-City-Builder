@@ -1334,6 +1334,7 @@ void PrepareScene(bool mayRelease) {
     }
     if (platform::CityLockData().turns && platform::CityLockData().stepsHere) {   // a turn that the picture does not need ends here: it is the last step's
         gTurnCauses |= render->PictureCauses() | render->DrawingCauses();
+        if (native::NativeModelLoaderHoldsPicture()) gTurnCauses &= ~platform::kLoadCauses;
         if (!(gTurnCauses & platform::kPictureCauses)) {
             render->LeaveView();
             return platform::CityEndFrame();

@@ -33,6 +33,17 @@ struct Fake final : CityWorkerHooks {
     std::atomic<bool> pauses{false};
     std::atomic<bool> behind{false};
     bool Behind() override { return behind; }
+    std::atomic<int> work{0}, works{0}, worksAfterTick{0};   // pieces left, pieces made (by the owner), ticks among them
+    std::atomic<bool> holds{false};
+    bool HasWork() override { return work > 0; }
+    void Work() override {
+        if (OwnsCityLock()) ++works;
+        if (ticks > 0) ++worksAfterTick;
+        const double end = Now() + 2;
+        while (Now() < end && !CityLockWanted()) Sleep(0.2);
+        --work;
+    }
+    bool HoldsSteps() override { return holds; }
     std::atomic<int> turnsEnded{0};
     void EndTurn() override { if (OwnsCityLock()) ++turnsEnded; }
     void Step() override {
@@ -445,6 +456,49 @@ int main() {
         { CityReleaseWindow open; Sleep(80); }
         CHECK(fake.steps == steps);
         fake.can = true;
+    }
+    // work that was left in pieces runs ahead of the ticks, a turn gets between two pieces, and no step of its own comes while
+    // the work holds it
+    {
+        fake.tickMs = 1.0;
+        fake.can = false;
+        { CityReleaseWindow window; Sleep(5); }
+        fake.ticks = fake.steps = fake.works = fake.worksAfterTick = 0;
+        fake.work = 1000;
+        fake.holds = true;
+        {
+            const CityLoop loop;
+            {
+                const NestScope frame;
+                CHECK(CityBeginFrame(true, true) && CityHandStep(true));
+                fake.can = true;
+                CityEndFrame();
+            }
+            Sleep(120);
+            const int steps = fake.steps;   // the one the turn asked for
+            CHECK(fake.works >= 10 && fake.works < 1000 && fake.ticks == 0 && steps <= 1);
+            int taken = 0;
+            double longest = 0;
+            for (int i = 0; i < 5; ++i) {
+                const double began = Now();
+                const NestScope frame;
+                bool turn = CityBeginFrame(true, true);
+                for (int tries = 0; !turn && tries < 20; ++tries) {
+                    Sleep(1);
+                    turn = CityBeginFrame(true, true);
+                }
+                longest = std::max(longest, Now() - began);
+                taken += turn;
+                CityEndFrame();
+                Sleep(10);
+            }
+            CHECK(taken == 5 && longest < 500.0 && fake.steps == steps);
+            fake.holds = false;
+            fake.work = 20;
+            Sleep(150);
+            CHECK(fake.work == 0 && fake.steps > steps && fake.ticks > 0 && fake.worksAfterTick == 0);
+        }
+        fake.work = 0;
     }
     // when a turn is wanted: never without a cause; a click at once; the rest at the interval and after the simulation's share, what
     // only waits to be heard less often

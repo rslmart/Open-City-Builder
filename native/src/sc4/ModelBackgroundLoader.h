@@ -16,10 +16,15 @@
 // not safe to reach from another thread here. Loading resources ahead of time is the host's (PreloadOccupantModels), which can
 // hand the file reading and decoding to workers.
 //
+// Port (built-in mod "simthread"): on the simulation thread a slice is cut into pieces of a few milliseconds
+// (PieceMicroseconds), so that input and the main thread's turns get between them. The host runs the pieces left over with
+// further calls (PiecesWaiting); the slice, its limits and the order of the cells stay the original's.
+//
 // Tunables: exemplar {0x6534284a, 0x7a4a8458, 0x0b579c20 + hardware level}, properties 0x0b579c20..0x0b579c2b.
 #pragma once
 #include <cstdint>
 #include <list>
+#include <utility>
 #include <vector>
 
 #include "sc4/ModelMaker.h"
@@ -53,6 +58,16 @@ public:
     virtual void ReleasePreloadedModels() = 0;
     // The clock, in microseconds.
     virtual std::uint64_t NowMicroseconds() = 0;
+    // Port: the longest one call may work for, in microseconds; 0: the whole slice, as the original. And whether input or the
+    // main thread waits for the city, which ends a call's work early.
+    virtual std::uint64_t PieceMicroseconds() { return 0; }
+    virtual bool InputWaiting() { return false; }
+    // ... and whether some caller's calls are in pieces at all: a new load is then to be waited for before its first call.
+    virtual bool CutsSlices() { return PieceMicroseconds() != 0; }
+    // The model maker's side of a waiting cell: its occupants, each with a reference, their release, and one's models.
+    virtual void CellOccupants(cSC4ModelMaker* owner, const int* cell, cISC4OccupantFilter* filter, std::list<cISC4Occupant*>& out);
+    virtual void ReleaseCellOccupants(cSC4ModelMaker* owner, std::list<cISC4Occupant*>& list);
+    virtual void LoadOccupantModels(cSC4ModelMaker* owner, cISC4Occupant* occupant, int zoom, int rotation);
 };
 IModelBackgroundLoaderHost* ModelBackgroundLoaderHost();
 void SetModelBackgroundLoaderHost(IModelBackgroundLoaderHost* host);
@@ -100,6 +115,13 @@ public:
     // after a view change do the same work a slice per tick; a caller that must draw the view before the next tick (the
     // save's thumbnail pass, when it puts the player's view back) runs it here.
     void CoverViewNow();
+    // Port: a slice in pieces is not through, or a new load waits for its first call; another call goes on with it.
+    bool PiecesWaiting() const { return passOpen_ || sliceOpen_ || NewLoad(); }
+    // ... and a picture now would show it half done: the first slice of a load, which fills the view, or a cell that is cut
+    // between its objects. The picture from before stays meanwhile, as it did while the slice was one call.
+    bool HoldsPicture() const { return !cellMade_.empty() || (firstSlice_ && PiecesWaiting()); }
+    struct PieceStats { std::uint64_t longestMicros = 0; std::uint32_t cells = 0; };   // of the calls in pieces
+    PieceStats TakePieceStats() { return std::exchange(pieceStats_, {}); }
     bool SimulatorPaused() const { return simulatorPaused_; }
     bool Idle() const { return tasks_.empty() && pendingCells_.empty() && commands_.empty(); }
     int HardwareLevel() const { return hardwareLevel_; }
@@ -110,6 +132,13 @@ public:
 private:
     bool WorkOnTask(Task& task, float& budget);   // 0x0048dcd0
     bool MakeModelsForPendingCells();             // 0x0048d800
+    void Communicate();                           // 0x0048e170
+    bool PieceOver(std::uint64_t now) const { return pieceMicros_ && (now - pieceStart_ >= pieceMicros_ || ModelBackgroundLoaderHost()->InputWaiting()); }
+    void DropPieces() { passOpen_ = sliceOpen_ = false; cellMade_.clear(); }
+    bool NewLoad() const {   // started, and no pass of the thread since: the next call runs one (port)
+        return firstSlice_ && nextSliceAt_ == 0 && threadState_ == 1 && !suspended_ && !tasks_.empty() && ModelBackgroundLoaderHost() &&
+               ModelBackgroundLoaderHost()->CutsSlices();
+    }
     void PushCommand(Command command);            // 0x0048da50
 
     std::uint32_t refCount_ = 0;                  // +0x08
@@ -144,6 +173,15 @@ private:
     float pauseUntilProgress_ = 0.7f;             // +0x180
     int hardwareLevel_ = 0;                       // +0x184
     std::uint64_t nextSliceAt_ = 0;               // the port's stand-in for the thread's sleep
+    // the port's pieces; all idle while PieceMicroseconds is 0
+    std::uint64_t pieceMicros_ = 0, pieceStart_ = 0;   // this call's
+    bool whole_ = false;                          // CoverViewNow
+    bool passOpen_ = false, sliceOpen_ = false;   // the thread's pass, the main thread's slice: cut, to be gone on with
+    bool firstSlice_ = false;                     // no slice of this load has ended
+    std::uint64_t passSpent_ = 0, sliceSpent_ = 0;   // their time so far
+    std::size_t sliceDone_ = 0;                   // the slice's cells so far
+    std::vector<const cISC4Occupant*> cellMade_;  // of a cut cell, those that have their models (compared only)
+    PieceStats pieceStats_;
 };
 
 }  // namespace sc4

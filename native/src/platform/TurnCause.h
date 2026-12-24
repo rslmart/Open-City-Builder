@@ -19,6 +19,8 @@ enum class TurnCause : std::uint8_t {
 constexpr std::uint32_t Bit(TurnCause cause) { return 1u << static_cast<unsigned>(cause); }
 constexpr std::uint32_t kPatientCauses = Bit(TurnCause::Held) | Bit(TurnCause::Later);
 constexpr std::uint32_t kPictureCauses = Bit(TurnCause::Input) | Bit(TurnCause::Tool) | Bit(TurnCause::Scroll) | ~(Bit(TurnCause::Store) - 1);
+// What a model loader's half-made slice leaves pending: no cause while the picture from before is to stay.
+constexpr std::uint32_t kLoadCauses = Bit(TurnCause::Static) | Bit(TurnCause::Redraw);
 constexpr double kPatientMs = 100.0;   // between two turns for patient causes alone
 constexpr double kLaterMs = 250.0;     // ... for Later alone: no other turn has come, so this one is for them
 

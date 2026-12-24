@@ -70,7 +70,10 @@ struct CityWorkerHooks {
     virtual bool Behind() { return false; }                // the simulation has work left that is due
     virtual void HandleToolEvents() {}                     // what waits in platform/ToolEvents.h
     virtual void Step() {}                                 // the city's animation pass, its messages and its effects (CityHandStep)
-    virtual void EndTurn() {}                              // once after each Tick and each Step, before the lock goes
+    virtual bool HasWork() { return false; }               // work that a step left over in pieces (the model loader's slice) ...
+    virtual void Work() {}                                 // ... one piece of it
+    virtual bool HoldsSteps() { return false; }            // ... and no step of its own is wanted until it is done
+    virtual void EndTurn() {}                              // once after each Tick, Step and Work, before the lock goes
 };
 
 // Why a frame of the ordinary loop waited for the city. Store: the city view has no picture that it can draw again. Frame: the frame
@@ -359,8 +362,15 @@ inline void RunWorker() {
             MakeStep(s);
             Give(s);
             continue;
-        } else if (!stands && s.stepsAlone && PerfNowMs() >= s.pace.Next()) {
+        } else if (!stands && s.stepsAlone && PerfNowMs() >= s.pace.Next() && !s.hooks->HoldsSteps()) {
             if (s.asked.load(std::memory_order_relaxed) == 0) MakeStep(s);   // else the turn comes first: it does not wait for a whole step
+            if (s.asked.load(std::memory_order_relaxed) != 0) s.standsSince = PerfNowMs();
+            Give(s);
+            HoldForTurn(s);
+            continue;
+        } else if (!stands && s.hooks->HasWork()) {   // ahead of the ticks, as when it was one piece; a turn gets in between two
+            s.hooks->Work();
+            s.hooks->EndTurn();
             if (s.asked.load(std::memory_order_relaxed) != 0) s.standsSince = PerfNowMs();
             Give(s);
             HoldForTurn(s);

@@ -233,6 +233,8 @@ public:
     virtual bool ReadyTerrainForPicture(sc4::cSC43DRender&) { return true; }
     virtual void ReadyTerrainPlace(sc4::cSC43DRender&) {}   // then for each place that is redrawn, with its draw frustum
     virtual bool PlacesNeedCity() { return false; }          // that has something to do now
+    // Before a turn draws a view that no step has brought: a new load's first models, where they are still coming in pieces.
+    virtual void FinishViewModels() {}
     // Without the city, before every picture: what is drawn in it within the rows in view goes by the drawing's own view as it is now.
     virtual void FollowDrawnView(sc4::cSC43DRender&) {}
 };
