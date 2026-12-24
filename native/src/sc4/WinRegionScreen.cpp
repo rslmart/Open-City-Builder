@@ -1442,10 +1442,9 @@ bool cSC4WinRegionScreen::GZOnCommand(std::uint32_t command, std::uint64_t param
                     choice.path.empty() ? "" : " file ", choice.path.c_str(), selected->x, selected->z);
         const bool imported = host->ImportCity(choice, selected->x, selected->z);
         if (getenv("SC4_DEBUG")) fprintf(stderr, "region screen: import city -> %d\n", imported ? 1 : 0);
-        if (imported) {
-            SetUserPreferencesToCurrentPosition();
-            host->ReloadRegion();   // spSC4 vslot 0x30 (0)
-        }
+        // (port: after a failed import too: a file that could not be deleted may have changed which city the tile shows)
+        SetUserPreferencesToCurrentPosition();
+        host->ReloadRegion();   // spSC4 vslot 0x30 (0)
         return true;
     }
     case 0x8a1da655:     // snapshot: the taker over the region screen's parent at its first size (i386 0x001a5baf)
