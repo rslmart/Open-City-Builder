@@ -9,13 +9,15 @@
 #include <fstream>
 #include <sstream>
 
-#include "app/CityInbox.h"
 #include "app/NativeBoot.h"
 #include "app/NativeCity.h"
+#include "app/NativeCityView.h"
+#include "app/NativeGamePause.h"
 #include "app/ShownCity.h"
 #include "gz/WinBtn.h"
 #include "gz/WinSlider.h"
 #include "gz/WinText.h"
+#include "platform/ToolEvents.h"
 #include "rz/cRZString.h"
 #include "sc4/App.h"
 #include "sc4/ISC4City.h"
@@ -222,15 +224,18 @@ void TickAutoSave(double nowMs, bool mouseHeld) {
                         std::getenv("SC4_AUTOSAVEMS") ? std::atof(std::getenv("SC4_AUTOSAVEMS")) : Settings().minutes * 60000.0);
     }
     bool disabled = false, counts = false;   // counts: not in the player's pause, a dialog's, or the loader's hidden one
-    if (platform::OwnsCityLock()) {
-        const sc4::cSC4Simulator* simulator = CitySimulatorObject();
-        disabled = current && current->IsSaveDisabled();
-        counts = simulator && !simulator->IsAnyPaused();
-    } else {
-        const CityFigures shown = g_shownCity.Now();
-        disabled = shown.saveDisabled;
-        counts = shown.simulator && !shown.held;
-    }
+    const auto look = [&] {
+        if (platform::OwnsCityLock()) {
+            const sc4::cSC4Simulator* simulator = CitySimulatorObject();
+            disabled = current && current->IsSaveDisabled();
+            counts = simulator && !simulator->IsAnyPaused();
+        } else {
+            const CityFigures shown = g_shownCity.Now();
+            disabled = shown.saveDisabled;
+            counts = shown.simulator && !shown.held;
+        }
+    };
+    look();
     if (!Settings().on || !current || disabled) {
         played = 0;
         return;
@@ -240,15 +245,23 @@ void TickAutoSave(double nowMs, bool mouseHeld) {
     static const char* testInterval = std::getenv("SC4_AUTOSAVEMS");
     const double interval = testInterval ? std::atof(testInterval) : Settings().minutes * 60000.0;
     if (played < interval || mouseHeld) return;
+    // Port (simthread): the save comes behind all input made before it. What is still held for the city, and a tool's dialog that has no answer
+    // yet, keep it due.
+    const platform::CityLockState& lock = platform::CityLockData();
+    if (InputHeld() || lock.asking) return;
+    static bool saving = false;   // the failure message runs a modal loop: no second autosave from inside it
+    if (saving) return;
+    const platform::CityExclusive whole("save");   // port (simthread): this is the frame's input boundary; the city is taken for the save
+    TakeCameraMail();   // where the drawing's camera went
+    platform::FinishCityCalls();   // as every save: what waits for the city comes first
+    if (app->GetCity() != current) return;
+    look();   // again, as the city is now: a call may have paused it, or a tool asked for a dialog. The save then stays due.
+    if (lock.asking || disabled || !counts) return;
     played = 0;
-    AskTurn([app, current] {
-        static bool saving = false;   // the failure message runs a modal loop: no second autosave from inside it
-        if (saving || app->GetCity() != current || current->IsSaveDisabled()) return;
-        saving = true;
-        if (std::getenv("SC4_DEBUG")) CityStateReport("autosave");   // the state the file holds (the reload kit compares)
-        SaveAutoSave(app, current);
-        saving = false;
-    });
+    saving = true;
+    if (std::getenv("SC4_DEBUG")) CityStateReport("autosave");   // the state the file holds (the reload kit compares)
+    SaveAutoSave(app, current);
+    saving = false;
 }
 
 }  // namespace native

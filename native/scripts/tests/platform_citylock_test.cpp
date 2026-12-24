@@ -12,6 +12,7 @@
 #include <string>
 #include <thread>
 
+#include "app/CityInbox.h"
 #include "app/ScriptView.h"
 #include "platform/CityLock.h"
 #include "platform/CrtRand.h"
@@ -808,14 +809,14 @@ int main() {
         }
     }
     // a test script's ways (app/ScriptView.h): its moves and its input come between two pictures, while the city is free; where the view
-    // cannot be moved so, the move waits for a turn
+    // cannot be moved so, the city is taken for the move
     {
         int moved = 0, held = 0, pressed = 0, waited = 2;
         bool free = true;
         const native::ScriptView view{[] {
                                           Sleep(1);   // the display
                                           const NestScope nest;
-                                          if (CityBeginFrame(true, native::g_cityInbox.Waiting() != 0)) native::g_cityInbox.Run();
+                                          CityBeginFrame(true, false);
                                           CityEndFrame();
                                       },
                                       [&] { return free; },
@@ -904,7 +905,7 @@ int main() {
             bool asked = false, answered = false;
             native::AskCity([&] { asked = true; });
             ToolEventQueue().Return([&] { answered = true; });
-            CHECK(asked && answered && native::g_cityInbox.Waiting() == 0);
+            CHECK(asked && answered && ToolEventQueue().Empty());
         }
         CityHideWorker(false);
         CHECK(CityWorkerExists() && !CityWorkerHidden() && CitySimThreadMode() == SimThreadMode::Normal && OwnsCityLock());

@@ -45,8 +45,8 @@ protected:
 // Free: the handler uses the message's numbers (data 1 to 4) and the figures of app/ShownCity.h, and nothing else of the city. It gets a copy of the
 // message, without text or object, in the main thread's next frame, turn or none, once the figures of that moment are published; before what
 // waits for a turn. Whether a message is Free may depend on the message alone: the main thread asks again, without the city.
-// City: the handler only notes what the city's owner keeps for the next picture, or must hear it at once for the step that runs (the
-// renderer's zoom and rotation). It hears the message as the city's listeners do, at once on the thread that sends it, and not again in a
+// City: the handler only notes what the city's owner keeps for the next picture, must hear it at once for the step that runs (the
+// renderer's zoom and rotation), or works on the city alone (the application lets go of what is unused). It hears the message as the city's listeners do, at once on the thread that sends it, and not again in a
 // turn. It too depends on the message alone.
 struct TurnNeeds {
     enum class Need { No, Free, Idle, Later, Now, City };

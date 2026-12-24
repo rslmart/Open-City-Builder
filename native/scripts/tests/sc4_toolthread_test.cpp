@@ -1,5 +1,6 @@
 // The zone tool, the bulldozer, the trees and level terrain with the simulation thread (built-in mod "simthread", platform/ToolEvents.h): a drag whose events that
 // thread hands on does what the same drag does on the main thread: the same calls in the same order, the same cells, the same money.
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <functional>
@@ -7,6 +8,7 @@
 #include <thread>
 #include <vector>
 
+#include "fake_occupant.h"
 #include "gz/Win.h"
 #include "platform/ToolEvents.h"
 #include "sc4/Lot.h"
@@ -155,7 +157,9 @@ struct DemolishHost final : IDemolishToolHost {
         cellX = x / 10; cellZ = y / 10;
         return true;
     }
-    sc4::cISC4Occupant* PickOccupant(int, int, bool&) override { return nullptr; }
+    sc4::cISC4Occupant *under = nullptr, *next = nullptr;   // what a pick finds, and what it finds once a demolition shows
+    sc4::cISC4Occupant* PickOccupant(int, int, bool&) override { return under; }
+    void ShowDemolished() override { under = next; }
     bool OccupantCells(sc4::cISC4Occupant*, DemolitionCellRect&) override { return false; }
     void OccupantPosition(sc4::cISC4Occupant*, float*) override {}
     cSC4Lot* LotAt(int, int) override { return nullptr; }
@@ -279,6 +283,23 @@ int main() {
         CHECK(got.log == expected[i].log && got.funds == expected[i].funds && got.zones == expected[i].zones);
         CHECK(i == 3 ? got.log.size() > 5 : got.funds < 100000 && got.log.size() > 20);
         std::printf("tool %zu: %zu calls, funds %lld\n", i, got.log.size(), static_cast<long long>(got.funds));
+    }
+    {   // the bulldozer's mark under a resting pointer: the move behind the release finds what is there now
+        FakeOccupant gone, behind;
+        g_demolishHost.under = &gone;
+        g_demolishHost.next = &behind;
+        g_log.clear();
+        auto* tool = new cSC4ViewInputControlDemolish();
+        tool->AddRef();
+        tool->Init();
+        g_input.view.top = g_hooks.tool = tool;
+        threaded(*tool, {{Move, 12, 12}, {DownL, 12, 12, 0x10}, {UpL, 12, 12}, {Move, 12, 12}});
+        std::size_t paid = 0;
+        while (paid < g_log.size() && g_log[paid].rfind("demolish 1", 0) != 0) ++paid;
+        CHECK(paid < g_log.size() && std::any_of(g_log.begin() + paid, g_log.end(), [](const std::string& call) { return call.rfind("mark ", 0) == 0; }));
+        tool->Shutdown();
+        tool->Release();
+        g_demolishHost.under = g_demolishHost.next = nullptr;
     }
     platform::CityShutdownRelease();
     std::printf("%s (%d failures)\n", failures ? "FAILED" : "all tool thread tests passed", failures);

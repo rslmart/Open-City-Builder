@@ -148,6 +148,9 @@ void SetView3DWinHost(IView3DWinHost* host) { g_host = host; }
 // Port (built-in mod "simthread"): the mouse and the keys are handled without a turn (the host's HandleNow said so), the tools hear of them from
 // the simulation thread.
 static bool WithoutTurn() { return platform::CityWorkerExists() && !platform::OwnsCityLock(); }
+// Port (built-in mod "simthread"): beside the simulation thread a scroll switches no render properties off. The switches spare a graphics card
+// of 1999 (the option is off as shipped); the thread's step draws with these properties, and a player who leaves in mid scroll would leave them off.
+static bool BesideSimThread() { return platform::CityWorkerExists() && platform::CitySimThreadMode() == platform::SimThreadMode::Normal; }
 
 cSC4View3DWin::cSC4View3DWin(cIGZWinMgr* mgr) : cGZWin(mgr) {
     host_ = g_host;
@@ -427,9 +430,8 @@ void cSC4View3DWin::UpdateModernCamera() {
     if (!on && !moderncamera::On() && !modernCameraRefresh_) return;   // the shipped camera, and settled in it
     if (!cameraControl_) return;
     if (on != moderncamera::On()) {
-        if (host_) host_->AskCity([this, on] { SwitchModernCamera(on); });
-        else SwitchModernCamera(on);
-        if (on != moderncamera::On()) return;   // in the city's next turn
+        const platform::PaintScope city(false);   // port: this paint has the city, and what the camera sends is heard by all at once
+        SwitchModernCamera(on);
     }
     float low = 0.0f, high = 0.0f;   // the tilted clip planes cover the terrain (terraforming changes it)
     if (on && host_->TerrainHeightRange(low, high) && moderncamera::SetTerrainHeights(low, high)) modernCameraRefresh_ = true;
@@ -834,6 +836,7 @@ void cSC4View3DWin::RecalcScrollVelocity() {                                // 0
 void cSC4View3DWin::DoScrollBegin() {                                       // 0x100781b86
     platform::PerfNote("view: scroll begin");
     if (host_) host_->PostGameMessage(kMsgViewScrollBegin);
+    if (BesideSimThread()) return;   // port: no switches (at BesideSimThread)
     cSC4RenderProperties* global = host_ ? host_->GlobalRenderProperties() : nullptr;
     if (!global || !global->BoolValue(kPropNoPartialBackingStoreCopies)) return;
     cSC4RenderProperties* app = host_ ? host_->AppRenderProperties() : nullptr;
@@ -855,6 +858,7 @@ void cSC4View3DWin::DoScrollBegin() {                                       // 0
 void cSC4View3DWin::DoScrollEnd() {                                         // 0x100781908
     platform::PerfNote("view: scroll end");
     if (host_) host_->PostGameMessage(kMsgViewScrollEnd);
+    if (BesideSimThread()) return;
     cSC4RenderProperties* global = host_ ? host_->GlobalRenderProperties() : nullptr;
     if (!global || !global->BoolValue(kPropNoPartialBackingStoreCopies)) return;
     host_->AskCity([this, global] {
@@ -3926,9 +3930,7 @@ void cSC4View3DWin::ScrollStep(float dt, bool turn) {
         }
     }
     if (!scrolled || (host_ && host_->KeepSimulatorRunningWhileViewMoves())) return;
-    if (turn) DoTemporarySimHiddenPause();
-    else if (simHiddenPaused_) simHiddenTimer_.Restart();   // the pause goes on
-    else host_->AskCity([this] { DoTemporarySimHiddenPause(); });
+    DoTemporarySimHiddenPause();   // port: the view's part is here without a turn too; the simulator hears it from the city's owner (app/HiddenPause.h)
 }
 
 bool cSC4View3DWin::GZPaint() {                                             // 0x100781590

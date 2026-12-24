@@ -1,4 +1,4 @@
-// The city view's hidden pause as the simulator gets it: from a paint in the city's next turn (app/CityInbox.h), else at once.
+// The city view's hidden pause as the simulator gets it: from a paint through the city's owner (app/CityInbox.h), else at once.
 #pragma once
 
 #include "app/CityInbox.h"

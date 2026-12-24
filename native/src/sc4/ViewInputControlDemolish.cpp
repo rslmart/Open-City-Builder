@@ -282,6 +282,7 @@ bool cSC4ViewInputControlDemolish::OnMouseUpL(int x, int y, std::uint32_t) {
         } else {
             g_host->DemolishRegion(true, *selection_, &cost_, nullptr, 0, 0);
         }
+        g_host->ShowDemolished();
         g_host->ClearCostIndicator(true);
         if (cost_ == 0) PlayResultSound(kSoundFree);
     }

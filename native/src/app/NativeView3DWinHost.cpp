@@ -987,7 +987,6 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
     void SetDrawContextFrameMarker(void* drawContext, std::uint32_t frame) override {}
     void OnView3DCreate(cISC4View3DWin* view) override {}
     void OnView3DShutdown() override {
-        native::g_cityInbox.Drop();
         platform::ToolEventQueue().Drop();
         platform::ToolReplyQueue().Drop();
         simulator_.Forget();

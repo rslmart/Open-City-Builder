@@ -80,6 +80,7 @@ bool cGZMessageServer2::Deliver(cIGZMessage2* message, const std::function<bool(
             auto found = table_.find(type);
             if (found != table_.end())
                 for (const auto& listener : found->second) {
+                    if (picks && !picks(listener.get())) continue;
                     // (no reference to a window is taken here on another thread)
                     // (one that hears it here, in the send, is as the city's own: not a window for this message)
                     bool window = to != To::All && isWindow_(listener.get());
@@ -94,10 +95,9 @@ bool cGZMessageServer2::Deliver(cIGZMessage2* message, const std::function<bool(
             type = 0;      // then the listeners of every message
         }
         if (free) free_.push_back(NumbersOf(message, carry_));
-        if (need != Need::No) held_.push_back({{}, cRZAutoRefCount<cIGZMessage2>(message), {}, need});
+        if (need != Need::No) held_.push_back({{}, cRZAutoRefCount<cIGZMessage2>(message), {}, need, picks});
         --walking_;
     }
-    if (picks) std::erase_if(targets, [&](auto& target) { return !picks(target.get()); });
 #if defined(OCB_THREADCHECK)
     if (isWindow_ && platform::OnMainThread() && !platform::OwnsCityLock())   // the city's listeners, without the city
         for (cIGZMessageTarget2* target : targets)
@@ -177,7 +177,7 @@ void cGZMessageServer2::SendHeld() {
         lock.unlock();
         if (held.call) held.call();
         else if (held.target) held.target->DoMessage(held.message.get());
-        else Deliver(held.message.get(), nullptr, To::Windows);
+        else Deliver(held.message.get(), held.picks, To::Windows);
         lock.lock();
     }
 }

@@ -649,10 +649,8 @@ public:
 class UIHost final : public sc4::INetworkToolUIHost {
 public:
     void PlaySound(std::uint32_t id) override { PlayGameSound(id); }
-    void StartTick(cIGZMessageTarget2* target) override {
-        StartToolTick(target, 0xff, [](cIGZMessageTarget2* t) { return static_cast<sc4::cSC4NetworkToolUI*>(t)->TickWanted(); });
-    }
-    void StopTick(cIGZMessageTarget2* target) override { StopToolTick(target); }
+    void StartTick(cIGZMessageTarget2* target) override { StartStepTick(target, 0xff); }   // its preview: the city's work
+    void StopTick(cIGZMessageTarget2* target) override { StopStepTick(target); }
     // SL::ViewManager() vslot 0x10 / 0x14: the map view's PushView / PopView (the pipe tool's view 0xf0 is the pipe view).
     void EnterToolView(std::uint32_t view) override { SetToolDataView(view, true); }
     void LeaveToolView(std::uint32_t view) override { SetToolDataView(view, false); }

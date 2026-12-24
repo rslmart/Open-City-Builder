@@ -409,6 +409,7 @@ bool gAudioWanted = false;
 
 void Frame() {
     native::PumpToolTicks(16);
+    native::PumpStepTicks(16);   // the tools'
     native::TickLighting();
     native::TickAutomata();
     {   // the framework tick of the simulator host's services (cSC4Simulator::OnTick: the date and every simulator agent)

@@ -70,6 +70,7 @@ public:
     virtual bool StacksOnSimThread() { return false; }   // the same of Init, Shutdown, Activate, Deactivate and OnMouseExit
     virtual bool KeysOnSimThread() { return false; }   // the same of OnKeyDown and OnKeyUp for the keys below; the tool hears no characters
     virtual bool TakesKeyOnSimThread(std::uint32_t, std::uint32_t) { return false; }   // OnKeyDown takes this one, as the top tool; not asked of Shift, Control, Alt
+    virtual bool TicksInStep() { return true; }   // the animation tick, of a tool that registers for it, works on the city alone, as the step runs it
     virtual bool OnMouseWheel(int, int, std::uint32_t, int) { return false; }
     virtual bool OnMouseExit() { return false; }
     virtual void Activate() {}

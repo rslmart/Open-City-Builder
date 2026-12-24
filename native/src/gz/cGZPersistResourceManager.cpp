@@ -1,9 +1,11 @@
 #include "gz/cGZPersistResourceManager.h"
 
 #include <algorithm>
+#include <memory>
 
 #include "gz/cGZPersistResourceKeyList.h"
 #include "platform/CityLock.h"
+#include "platform/ToolEvents.h"
 
 // =============================================================================== resource base
 
@@ -280,7 +282,10 @@ bool cGZPersistCacheStrategyBasic::GarbageCollect() {
     for (auto it = cache_.begin(); it != cache_.end();) {
         cIGZPersistResource* resource = it->second;
         if (resource && resource->GetRefCount() < 2) {
-            resource->Release();
+            // port (simthread): the cache's reference is let go on the main thread. An image's buffers hold driver textures and a cursor
+            // is the window system's: the simulation thread may free neither.
+            if (!platform::OnSimThread()) resource->Release();
+            else platform::ToolReplyQueue().Make([held = std::shared_ptr<cIGZPersistResource>(resource, [](cIGZPersistResource* r) { r->Release(); })] {});
             ++released;
             it = cache_.erase(it);
         } else {
@@ -757,7 +762,6 @@ void cGZPersistResourceManager::SetGarbageCollectionActive(bool active) {
 }
 
 bool cGZPersistResourceManager::ForceGarbageCollection() {
-    platform::AssertMainSide("ForceGarbageCollection");   // in a turn or with the simulation thread parked: no city work is halfway through
     platform::AssertCityOwner("ForceGarbageCollection");
     std::lock_guard<std::recursive_mutex> guard(cacheMutex_);
     bool any = false;

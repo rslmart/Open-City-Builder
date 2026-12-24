@@ -637,6 +637,11 @@ public:
 
     // ---- the model change queue and the quad grid (RENDER3D-2) ----------------------------------
     void ProcessModelChangeQueue();                                 // @ 0x100761896
+    // Port (built-in mod "simthread"): works the queue off now, on the city's owner, where the steps keep the picture: what it takes out is in
+    // no pick from here on. Where turns draw the picture it stays, for them.
+    void RemoveBeforePick() {
+        if (StepsStatics() && !modelChanges_.empty()) ProcessModelChangeQueue();
+    }
     // (float const*, float const*, SC4Rect<float>&, int): the world box -> container-space rectangle of one element,
     // for the camera rotation (the original's 4th argument is the rotation, read from the view utilities).
     void WorldToContainerRect(const float* boxMin, const float* boxMax, SC4RectFloat& out, int rotation);   // @ 0x1007620c4

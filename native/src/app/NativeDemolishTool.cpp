@@ -2,6 +2,7 @@
 // occupant picks of the city view, the lot map, the demolition utility (NativeDemolition.cpp), the budget, and the marked
 // cells drawn through the zone overlay's highlight cells in the draw context's highlight colours 9 (can go) and 10 (cannot).
 #include "app/NativeDemolishTool.h"
+#include "platform/ToolEvents.h"
 #include "platform/Unwired.h"
 
 #include "sc4/NetworkOccupant.h"
@@ -133,6 +134,12 @@ public:
             static_cast<cIGZUnknown*>(raw)->Release();
         }
         return occupant;
+    }
+    // Port (built-in mod "simthread"): a click from the tools' queue is followed by its move at once, before a step has taken the demolished
+    // models out of the renderer's grid: the move's pick would find them, and a resting pointer would mark nothing anew.
+    void ShowDemolished() override {
+        sc4::cSC43DRender* render = CityRenderer();
+        if (render && platform::ToolEventQueue().Handling()) render->RemoveBeforePick();
     }
     bool OccupantCells(sc4::cISC4Occupant* occupant, DemolitionCellRect& out) override {
         void* raw = nullptr;

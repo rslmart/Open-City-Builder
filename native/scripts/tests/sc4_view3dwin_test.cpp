@@ -19,6 +19,7 @@
 
 #include "gz/cGZMessageServer2.h"
 #include "platform/MainThread.h"
+#include "city_owner.h"
 #include "app/InTurn.h"
 #include "app/NativeAnimationTicks.h"
 #include "app/NativeBoot.h"
@@ -1325,6 +1326,14 @@ struct ToolThread final : platform::CityWorkerHooks {
     cSC4View3DWin* view = nullptr;
     std::atomic<bool> stops{false};   // the simulation thread takes nothing: all waits for a turn
     std::atomic<bool> app{false};     // the app's own entry for them (TestToolEventEntry)
+    std::atomic<int> steps{0};        // TestToolTicks: the tools' part of a step (app/NativeSimThread.cpp), and how many were made
+    std::atomic<bool> ticking{false};
+    void Step() override {
+        if (!ticking) return;
+        native::PumpStepTicks(16);
+        native::TickAnimation(&native::TicksOnMain);
+        ++steps;
+    }
     bool CanTick() override { return false; }
     double MsUntilTick() override { return 0; }
     std::uint32_t Tick(std::uint32_t) override { return 0; }
@@ -1396,35 +1405,53 @@ void TestDragOverPanel(ToolThread& hooks, IView3DWinHost* host) {
     log.heard.clear();
     CHECK(mgr.Shutdown() && log.heard == "m:gone ");
 }
+// The tools' ticks with the simulation thread: in its step, so a tool that ticks takes no turn. All but a tool that draws windows in its tick.
+struct TickTool final : cSC4ViewInputControl, cIGZMessageTarget2 {
+    bool windows = false;
+    std::atomic<int> ticks{0}, inTurn{0};
+    bool TicksInStep() override { return !windows; }
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 2; }
+    std::uint32_t Release() override { return 1; }
+    bool DoMessage(cIGZMessage2*) override {
+        ++ticks;
+        if (platform::OnMainThread()) ++inTurn;
+        return true;
+    }
+};
+void TestToolTicks(ToolThread& hooks) {
+    native::StopAnimationTicks();   // a manager of this test's own
+    CHECK(native::StartAnimationTicks());
+    static TickTool tool, listed, hud;   // on the manager; on the list the port pumps; on the manager, drawing windows
+    hud.windows = true;
+    native::AnimationTickManager()->AddTickableObject(&tool, 0xc0);
+    native::AnimationTickManager()->AddTickableObject(&hud, 0xc0);
+    native::StartStepTick(&listed, 0xff);
+    CHECK(!native::TicksOnMain(&tool) && !native::TicksInTurns(&tool) && native::TicksOnMain(&hud) && native::TicksInTurns(&hud));
+    auto& city = platform::CityLockData();
+    const auto steps = [&](int count) {   // the city is the simulation thread's until it has made so many: this thread never takes it
+        const int from = hooks.steps;
+        city.stepsAlone = true;
+        CHECK(LetTheOwner([&] { return hooks.steps >= from + count; }));
+    };
+    hooks.ticking = true;
+    steps(3);
+    city.stepsAlone = false;
+    CHECK(tool.ticks >= 3 && listed.ticks >= 3 && hud.ticks == 0 && tool.inTurn == 0 && listed.inTurn == 0);
+    native::AnimationTickManager()->RemoveTickableObject(&tool, 0xffffffffu);   // removed between two ticks: not ticked again
+    native::StopStepTick(&listed);
+    const int last = tool.ticks, lastListed = listed.ticks;
+    steps(3);
+    city.stepsAlone = false;
+    hooks.ticking = false;
+    CHECK(tool.ticks == last && listed.ticks == lastListed);
+    native::StopAnimationTicks();
+}
 // The one entry for the tools' events as the app has it (app/NativeToolEvents.cpp), over this view.
 void TestToolEventEntry(cSC4View3DWin& view, ToolThread& hooks) {
-    struct Ticked final : cIGZMessageTarget2 {
-        bool QueryInterface(std::uint32_t, void**) override { return false; }
-        std::uint32_t AddRef() override { return 1; }
-        std::uint32_t Release() override { return 1; }
-        bool DoMessage(cIGZMessage2*) override { return true; }
-    } target;
-    const auto ticks = [](bool wanted) {
-        for (const double limit = platform::PerfNowMs() + 5000; platform::ToolEventQueue().State().tick != wanted && platform::PerfNowMs() < limit;)
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        return platform::ToolEventQueue().State().tick == wanted;
-    };
     const auto call = [](std::function<void()> what) { platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = std::move(what)}); };
     g_toolView = &view;
     hooks.app = true;
-    // a tool's tick (the network tool's preview), started and stopped on either thread: the main thread knows without the city
-    {
-        const platform::CityReleaseWindow free;
-        call([&] { native::StartToolTick(&target, 0xff); });
-        CHECK(ticks(true));
-        call([&] { native::StopToolTick(&target); });
-        CHECK(ticks(false));
-    }
-    for (const bool on : {true, false}) {   // in a turn, which publishes before it ends
-        on ? native::StartToolTick(&target, 0xff) : native::StopToolTick(&target);
-        native::PublishToolState();
-        CHECK(platform::ToolEventQueue().State().tick == on);
-    }
     // the view has scrolled while this thread had no city: the caller finds the camera there
     g_mailed = 640;
     native::HandleToolEvents();
@@ -1867,6 +1894,21 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     TestDragOverPanel(hooks, &host);
     TestToolEventEntry(view, hooks);
     TestMissionTexts(view, mgr, host);
+    TestToolTicks(hooks);
+    {   // beside the simulation thread a scroll switches nothing off: its step draws with the render properties
+        host.globalProperties.SetBoolValue(kPropNoPartialBackingStoreCopies, true);
+        host.globalProperties.SetBoolValue(kPropRenderShadows, true);
+        host.holdCityWork = true;
+        host.cityWork.clear();
+        const int highlights = host.lightingHighlights, restores = host.lightingRestores;
+        const std::size_t told = host.gameMessages.size();
+        view.SetScrolling(true, 0.0f, 1.0f);
+        CHECK(host.globalProperties.BoolValue(kPropRenderShadows) && host.lightingHighlights == highlights);
+        view.SetScrolling(false, 0.0f, 0.0f);
+        CHECK(host.cityWork.empty() && host.lightingRestores == restores && host.gameMessages.size() == told + 2);
+        host.holdCityWork = false;
+        host.globalProperties.SetBoolValue(kPropNoPartialBackingStoreCopies, false);
+    }
     platform::ToolEventQueue().Drop();
     platform::CityShutdownRelease();
     host.router.active = routed;
@@ -2697,8 +2739,8 @@ int main() {
         CHECK(view->GZPaint());
         CHECK(!View3DWinTestAccess::Scrolling(*view));              // the stop speed caught up
         CHECK(host.gameMessages.size() == 1 && host.gameMessages[0] == kMsgViewScrollEnd);
-        // Port: what a paint changes in the city waits for the city's turn: here the scroll's end (render properties, lighting) and
-        // the mod "moderncamera" going off (back to a shipped zoom level).
+        // Port: what a paint changes in the city waits for its owner: here the render properties and the light
+        // at the scroll's end. The view's own part is done at once: the mod "moderncamera" going off (back to a shipped zoom level).
         host.globalProperties.SetBoolValue(kPropNoPartialBackingStoreCopies, true);
         View3DWinTestAccess::Scrolling(*view) = true;
         const float shippedPitch = camera->PitchAngle();
@@ -2709,32 +2751,30 @@ int main() {
         host.holdCityWork = true;
         const int restores = host.lightingRestores, zooms = renderer.zoomCalls;
         CHECK(view->GZPaint());
-        CHECK(!View3DWinTestAccess::Scrolling(*view) && moderncamera::On() && host.lightingRestores == restores && renderer.zoomCalls == zooms);
-        CHECK(host.cityWork.size() == 2);
+        CHECK(!View3DWinTestAccess::Scrolling(*view) && !moderncamera::On() && renderer.zoomCalls == zooms + 1);
+        CHECK(host.lightingRestores == restores && host.cityWork.size() == 1);
         host.holdCityWork = false;
         for (auto& call : host.cityWork) call();
-        CHECK(!moderncamera::On() && host.lightingRestores == restores + 1 && renderer.zoomCalls == zooms + 1);
+        CHECK(host.lightingRestores == restores + 1);
         CHECK(view->GZPaint() && camera->PitchAngle() == shippedPitch);   // no zoom changed: the next paint settles the shipped view
         host.globalProperties.SetBoolValue(kPropNoPartialBackingStoreCopies, false);
-        // Port: a paint without the city scrolls the drawing's own view by the time that has passed, and asks the city for the pause once.
+        // Port: a paint without the city scrolls the drawing's own view by the time that has passed, and pauses as one with it does: once.
         const cS3DVector3 stands = camera->ViewTarget();
         view->DoTemporarySimHiddenResume();
         host.withoutTurn = host.freeScroll = host.holdCityWork = true;
         g_ticks += 400;
         CHECK(view->GZPaint() && host.freeScrolls.empty());
         view->SetScrolling(true, 0.0f, 2.0f);
-        host.cityWork.clear();
+        const int pauses = host.pauseSink.pauses;
         g_ticks += 20;
         CHECK(!view->NeedsTurn() && view->GZPaint());
         CHECK(host.freeScrolls.size() == 1 && std::fabs(host.freeScrolls[0] - 1.0f) < 0.1f);   // a scroll starts with its own frame's time
         host.freeScrolls.clear();
         g_ticks += 100;
         CHECK(view->GZPaint() && host.freeScrolls.size() == 1 && std::fabs(host.freeScrolls[0] - 5.0f) < 0.1f && camera->ViewTarget().x == stands.x);
-        CHECK(!View3DWinTestAccess::SimHidden(*view) && host.cityWork.size() == 2);
-        for (auto& call : host.cityWork) call();
-        host.cityWork.clear();
+        CHECK(View3DWinTestAccess::SimHidden(*view) && host.pauseSink.pauses == pauses + 1);
         g_ticks += 1900;
-        CHECK(View3DWinTestAccess::SimHidden(*view) && view->GZPaint() && host.cityWork.empty());
+        CHECK(view->GZPaint() && host.pauseSink.pauses == pauses + 1);
         g_ticks += 1900;
         CHECK(!view->NeedsTurn());   // that paint scrolled: the two seconds began again
         host.freeScroll = false;

@@ -5,8 +5,8 @@
 
 #include <functional>
 
-#include "app/CityInbox.h"
 #include "platform/CityLock.h"
+#include "platform/ToolEvents.h"
 
 namespace native {
 
@@ -14,7 +14,7 @@ struct ScriptView {
     std::function<void()> frame;   // one of the loop's
     std::function<bool()> free;    // the view can be moved without the city now
     std::function<void()> move;    // ... moves it so
-    std::function<void()> held;    // the same on the city's camera, in a turn: where the view cannot
+    std::function<void()> held;    // the same on the city's camera, with the city taken for it: where the view cannot
     std::function<bool()> waits;   // what was asked is not the city's yet, or not the picture's
 };
 
@@ -26,10 +26,13 @@ inline bool MoveScriptView(const ScriptView& view, int times = 1) {
     for (int i = 0; i < 30 && !view.free(); ++i) view.frame();   // the loop's first pictures
     for (int i = 0; i < times; ++i) {
         if (view.free()) view.move();
-        else AskTurn(view.held);
+        else {
+            const platform::CityExclusive city("script");
+            view.held();
+        }
         view.frame();
     }
-    for (int i = 0; i < 2000 && (g_cityInbox.Waiting() != 0 || view.waits()); ++i) view.frame();
+    for (int i = 0; i < 2000 && (!platform::ToolEventQueue().Empty() || view.waits()); ++i) view.frame();
     return true;
 }
 

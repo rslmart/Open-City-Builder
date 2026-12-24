@@ -1,13 +1,26 @@
 // cSC4App city life cycle: new city, close with / without saving, the quit requests and the application messages. And, with a simulation
 // thread (mod "simthread"), a panel's change that waits for the city: made before a save is written, dropped when the city is left unsaved.
+#include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <vector>
 
+#include <SDL.h>
+
+#include "app/NativeAutoSave.h"
+#include "city_owner.h"
+#include "app/ShownCity.h"
+#include "gz/cGZMessageServer2.h"
+#include "gz/cGZPersistResourceManager.h"
 #include "platform/ToolEvents.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/App.h"
+#include "sc4/SC4UI.h"
+#include "sc4/Simulator.h"
 #include "sc4/CellKey.h"
 #include "sc4/DBSegment.h"
 #include "sc4/ShownAdvice.h"
@@ -25,7 +38,12 @@ struct Server final : cIGZMessageServer2 {
     std::uint32_t AddRef() override { return 2; }
     std::uint32_t Release() override { return 1; }
     bool MessageSend(cIGZMessage2* m) override { g_events.push_back({"send", m->GetType()}); return true; }
-    bool MessagePost(cIGZMessage2* m, bool) override { g_events.push_back({"post", m->GetType()}); return true; }
+    bool MessagePost(cIGZMessage2* m, bool) override {
+        g_events.push_back({"post", m->GetType()});
+        if (m->GetType() == 0xba44eb51) announcedOn = std::this_thread::get_id();
+        return true;
+    }
+    std::thread::id announcedOn;
     bool AddNotification(cIGZMessageTarget2*, std::uint32_t) override { return true; }
     bool RemoveNotification(cIGZMessageTarget2*, std::uint32_t) override { return true; }
     bool GeneralMessagePostToTarget(cIGZMessage2* m, cIGZMessageTarget2* t) override { g_events.push_back({"target", m->GetType()}); target = t; return true; }
@@ -48,7 +66,9 @@ struct City final : cISC4City {
     bool Init() override { ++inits; return true; }
     bool Shutdown() override { ++shutdowns; return true; }
     void SetCitySerialNumber(std::uint32_t) override {}
-    void GetCitySaveFilePath(cIGZString& out) const override { out.AssignFromCString(path.c_str()); }
+    mutable int saves = 0, saved = 0;   // asked for its path: a save was started, with this funding in the city
+    int funding = 0;
+    void GetCitySaveFilePath(cIGZString& out) const override { ++saves; saved = funding; out.AssignFromCString(path.c_str()); }
     void SetCitySaveFilePath(const cIGZString& p) override { path = p.ToChar(); }
     void SetCityNameChanged(bool) override {}
     bool IsSaveDisabled() const override { return saveDisabled; }
@@ -93,9 +113,52 @@ struct SimHooks final : platform::CityWorkerHooks {
         });
     }
 };
+cSC4App* g_app = nullptr;
+std::string g_settings;
+
+// The city's owner while the main thread draws without it: it runs flat out and takes what waits.
+struct Simulation final : platform::CityWorkerHooks {
+    void HandleToolEvents() override {
+        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
+    }
+    bool CanTick() override { return true; }
+    double MsUntilTick() override { return 0.0; }
+    std::uint32_t Tick(std::uint32_t) override {
+        if (cGZMessageServer2* server = messages) server->OnTick(0);
+        ++ticks;
+        std::this_thread::sleep_for(std::chrono::microseconds(200));
+        return 0;
+    }
+    std::atomic<cGZMessageServer2*> messages{nullptr};
+    std::atomic<int> ticks{0};
+};
+int g_takes = 0;   // of the city by the main thread
+bool g_asks = false;   // a tool asks for a dialog just before the main thread has the city
 }  // namespace
 
+// What app/NativeAutoSave.cpp takes from the rest of the game.
+namespace native {
+cSC4App* BootApplication() { return g_app; }
+std::string SettingsDirectory() { return g_settings; }
+sc4::cSC4Simulator* g_simulator = nullptr;
+sc4::cSC4Simulator* CitySimulatorObject() { return g_simulator; }
+void TakeCameraMail() {
+    if (std::exchange(g_asks, false)) platform::CityLockData().asking = true;
+}
+bool g_inputHeld = false;
+bool InputHeld() { return g_inputHeld; }
+void CityStateReport(const std::string&) {}
+ShownCity g_shownCity([](CityFigures& out) { out.city = out.simulator = true; });
+}  // namespace native
+void nSC4UI::GenericNotificationDialog(const cIGZString&, const cIGZString&) {}
+
 int main() {
+    const std::filesystem::path work = std::filesystem::temp_directory_path() / "sc4_appcity_test";
+    std::filesystem::create_directories(work);
+    g_settings = work.string();
+    const std::string log = (work / "perf.log").string();
+    setenv("SC4_PERFLOG", log.c_str(), 1);
+    setenv("SC4_AUTOSAVEMS", "500", 1);
     platform::MarkMainThread();
     Server server;
     SL::spMS2 = &server;
@@ -125,6 +188,108 @@ int main() {
     CHECK(screens.size() == 2 && screens[0] == "destroy" && screens[1] == "city");
     CHECK(g_events.size() == 5 && g_events[0].how == "send" && g_events[0].type == 0x26d31ec0 && g_events[1].how == "post" &&
           g_events[1].type == 0x2b96b3ea && g_events[4].type == 0xea8ae29a);
+
+    {   // port (simthread): while the main thread scrolls without the city, the housekeeping that is due takes it 0 times, and the autosave that is
+        // due takes it for the save, by name
+        g_app = app;
+        native::SaveAutoSaveSettings({true, 5, true});
+        auto* resources = new cGZPersistResourceManager();
+        resources->AddRef();
+        SL::spRM = resources;
+        struct Unused final : cGZPersistResource {
+            ~Unused() override = default;
+        };
+        auto* cache = new cGZPersistCacheStrategyBasic();
+        cache->AddRef();
+        CHECK(resources->AddCacheStrategy(cache));
+        const cGZPersistResourceKey unused{1, 2, 3};
+        CHECK(cache->CacheResource(unused, *new Unused));
+        native::g_simulator = new sc4::cSC4Simulator();   // never started: paused by nobody
+        Simulation simulation;
+        platform::CityStartWorker(platform::SimThreadMode::Normal, &simulation);
+        native::g_shownCity.Publish();
+        platform::CityLockData().beforeHook = [] { g_takes += platform::OnMainThread(); };
+        g_ticksNS += 361ull * 1'000'000'000;   // six minutes without input: the announcement and the collection are due
+        {
+            platform::CityReleaseWindow scrolling;
+            CHECK(app->IdleWorkDue());
+            app->OnIdle(0);
+            for (int i = 0; i < 2000 && !platform::ToolEventQueue().Empty(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            CHECK(g_takes == 0);
+        }
+        CHECK(server.announcedOn != std::thread::id{} && server.announcedOn != std::this_thread::get_id());
+        CHECK(!cache->HasCachedResource(unused));
+        platform::ToolReplyQueue().Run();
+        const auto save = [](double now) {
+            platform::CityReleaseWindow scrolling;
+            native::TickAutoSave(now, false);
+            CHECK(!platform::OwnsCityLock());
+        };
+        const auto call = [](std::function<void()> work) {   // a panel's, that the thread has not come to yet
+            const platform::CityReleaseWindow scrolling;
+            platform::CityCall(std::move(work));
+        };
+        // A due save comes behind earlier input: held for the city (a click on a panel, which is in the file then), or a tool's dialog that waits
+        // for its answer.
+        native::g_inputHeld = true;
+        save(1000);
+        save(2000);
+        CHECK(city->saves == 0);   // due
+        native::g_inputHeld = false;
+        g_asks = true;
+        save(2001);
+        save(2002);
+        CHECK(city->saves == 0 && platform::CityLockData().asking);
+        platform::CityLockData().asking = false;
+        ++platform::CityLockData().parkDepth;   // the thread takes nothing
+        call([&] { city->funding = 7; });       // the click has been handled
+        save(2003);
+        CHECK(city->saves == 1 && city->saved == 7);
+        call([] { native::g_simulator->Pause(); });   // a pause among what the save drains first: it stays due, and the game is saved when it goes on
+        save(3000);
+        save(3001);
+        CHECK(city->saves == 1 && native::g_simulator->IsAnyPaused());
+        native::g_simulator->Resume();
+        save(3002);
+        CHECK(city->saves == 2);
+        --platform::CityLockData().parkDepth;
+        {   // the announcement as the game's own server delivers it: the application hears it on the city's owner, not in a turn
+            auto* messages = new cGZMessageServer2();
+            messages->AddRef();
+            messages->HoldForWindows([](cIGZMessageTarget2* target) { return dynamic_cast<platform::MainSide*>(target) != nullptr; });
+            messages->AddNotification(app, 0xba44eb51);
+            SL::spMS2 = messages;
+            CHECK(cache->CacheResource(unused, *new Unused));
+            simulation.messages = messages;
+            g_ticksNS += 35ull * 1'000'000'000;   // the announcement is due again, the collection is not
+            {
+                platform::CityReleaseWindow scrolling;
+                app->OnIdle(0);
+            }
+            CHECK(LetTheOwner([&] { return platform::ToolEventQueue().Empty(); }));
+            const int from = simulation.ticks;
+            CHECK(LetTheOwner([&] { return simulation.ticks >= from + 2; }));
+            CHECK(!cache->HasCachedResource(unused) && messages->HeldCount() == 0);
+            simulation.messages = nullptr;
+            SL::spMS2 = &server;
+            messages->RemoveNotification(app, 0xba44eb51);
+            messages->Release();
+            platform::ToolReplyQueue().Run();
+        }
+        platform::CityLockData().beforeHook = nullptr;
+        platform::CityShutdownRelease();
+        std::fflush(platform::PerfLogFile());
+        std::ifstream notes(log);
+        int saves = 0;
+        for (std::string line; std::getline(notes, line);) saves += line.find("excl=save") != std::string::npos;
+        CHECK(saves == 5);   // the two saves, and the three that found a dialog or a pause: none while input was held or the dialog was open
+        delete native::g_simulator;
+        native::g_simulator = nullptr;
+        SL::spRM = nullptr;
+        resources->Release();
+        cache->Release();
+        g_app = nullptr;
+    }
 
     // a second request while a city is open asks first: "no" closes without saving, then the new city opens
     g_events.clear();
@@ -244,6 +409,8 @@ int main() {
     // port (mod "simthread"): a change that a panel made while the simulation thread had the city, and that still waits
     {
         SimHooks sim;
+        platform::CityLockData().quit = false;   // the first thread's end
+        platform::CityLockData().parkDepth = 0;
         platform::CityStartWorker(platform::SimThreadMode::Normal, &sim);
         platform::CityToken panel;
         int funding = 0;               // the city's
@@ -315,6 +482,7 @@ int main() {
     CHECK(app->Shutdown());
 
     SL::spMS2 = nullptr;
+    std::filesystem::remove_all(work);
     app->Release();
     for (City* c : madeCities) delete c;
     if (failures == 0) std::puts("sc4_appcity: all passed");

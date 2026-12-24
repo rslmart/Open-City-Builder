@@ -144,7 +144,6 @@ __declspec(dllexport) unsigned long AmdPowerXpressRequestHighPerformance = 1;
 #include "app/NativeSimHosts.h"
 #include "app/NativeDisasterTools.h"
 #include "app/NativeGroundScene.h"
-#include "app/CityInbox.h"
 #include "app/NativeSceneTextures.h"
 #include "app/NativeModelMaker.h"
 #include "app/NativeFonts.h"
@@ -1267,9 +1266,9 @@ std::uint32_t MainCauses() {
     const sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
     const sc4::cSC43DRender* render = native::CityRenderer();
     const auto bit = [](bool on, platform::TurnCause cause) { return on ? platform::Bit(cause) : 0u; };
-    return bit(!native::HeldInput().Empty() || platform::ToolEventQueue().WaitsForTurn(), Input) | bit(platform::ToolEventQueue().State().tick, Tool) |
+    return bit(!native::HeldInput().Empty() || platform::ToolEventQueue().WaitsForTurn(), Input) |
            bit(view && view->NeedsTurn(), Scroll) |
-           bit(native::g_cityInbox.Waiting() != 0 || gMgr->MessagesWait() || SL::spMS->GetMessageQueueSize() != 0 || native::ScriptsRun(), Asked) |
+           bit(gMgr->MessagesWait() || native::ScriptsRun(), Asked) |
            bit(linuxapp::TimerDue(cRZCallbackTimer::kInTurn), Timer) | bit(native::WindowTickWaits(), Ticks) | (render ? render->DrawingCauses() : 0);
 }
 // patient: only messages for windows want it (CityBeginFrame). mine: MainCauses().
@@ -1446,14 +1445,17 @@ void FrameFree() {
     TickDrawSystem();
     if (gMessages2) gMessages2->SendFree();   // the figures that the windows show
     if (native::HeldInput().Empty() && !platform::ToolEventQueue().State().router) gMgr->PumpFree();
-    const bool posted = gMgr->MessagesWait(), messages = SL::spMS->GetMessageQueueSize() != 0;
+    const bool posted = gMgr->MessagesWait();
+    const bool queued = platform::CityWorkerHidden() && SL::spMS->GetMessageQueueSize() != 0;   // a tutorial city: left to the turn, as before
     PumpTimers(cRZCallbackTimer::kWindow);
     cSC4App* app = native::BootApplication();
-    if (app && !messages) app->RunMessageServerPump(0, 64, 4);
+    // The first message server is the main thread's, and only the tool-tip timer posts to it (tips and dialogs are sent, not posted): no turn
+    // for what it has queued.
+    if (app && !queued) app->RunMessageServerPump(0, 64, 4);
     if (!posted) gMgr->Pump();
     if (!app) return;
-    if (IdlePass() && app->IdleWorkDue()) native::AskTurn([app] { app->OnIdle(0); });
-    TickAutoSave();
+    if (IdlePass() && app->IdleWorkDue()) app->OnIdle(0);   // without the city: what it has for the city it calls there
+    if (platform::CityWorkerHidden()) TickAutoSave();       // a tutorial city: here, as before
 }
 
 // A frame's work on the city and on everything that is not the picture alone. In a frame that goes by turns: only when it has one, and
@@ -1464,8 +1466,8 @@ void FrameTurn(bool byTurns) {
     if (!platform::CityLockData().stepsHere) {   // else in the city's step
         native::PumpStepTicks(16);
         native::TickLighting();
+        native::TickAutomata();
     }
-    native::TickAutomata();
     gLaps.Lap("tools+light+automata");
     {   // the framework tick of the simulator host's services (cSC4Simulator::OnTick: the date and every simulator agent)
         static std::uint32_t tickNumber = 0;
@@ -1490,7 +1492,8 @@ void FrameTurn(bool byTurns) {
     gLaps.Lap("jobs+audio");
     cSC4App* app = native::BootApplication();
     if (app) {
-        app->RunMessageServerPump(0, 64, 4);
+        // (a frame that goes by turns has pumped it in FrameFree, but for a tutorial city's)
+        if (!byTurns || platform::CityWorkerHidden()) app->RunMessageServerPump(0, 64, 4);
         gLaps.Lap("ms");
         if (!handed) app->RunMessageServer2Pump(0, 64, 4);
         gLaps.Lap("ms2");
@@ -1559,17 +1562,15 @@ void Frame() {
             PlanFrameStart();
             if (gMessages2) gMessages2->SendHeld();   // what the simulation thread's ticks sent to the windows
         }
-        native::g_cityInbox.Run();   // the turn begins: what the last paint asked for
     } else {
         platform::ToolReplyQueue().Run();   // what the tools on the simulation thread show
     }
     platform::FixedStepFrame();
     if (platform::DetTraceOn()) { static std::uint64_t frame = 0; platform::DetTrace("frame", ++frame); }
     gLaps.Start();
-    if (turn) {
-        if (byTurns) DrainInput();   // else PumpEvents did
-        FrameTurn(byTurns);
-    }
+    if (turn && byTurns) DrainInput();   // else PumpEvents did
+    if (byTurns && !platform::CityWorkerHidden()) TickAutoSave();   // behind this frame's input
+    if (turn) FrameTurn(byTurns);
     if (!turn) {   // the city view's picture and the windows over it, without the city
         native::TickWindows(false);
         InvalidateTree(gMgr->GetMainWindow());
@@ -2326,7 +2327,6 @@ void PumpEvents() {
         return;
     }
     native::HandleToolEvents();
-    native::g_cityInbox.Run();   // before any input reaches the city
     if (platform::SimThreadActive() && gAppWindow && gAppWindow->View3D()) {
         while (SDL_PollEvent(&e)) HoldEvent(e);
         DrainInput();
@@ -2374,7 +2374,11 @@ void RunInputScript(const std::string& all) {
                 const sc4::cSC43DRender* render = native::CityRenderer();
                 if (!FreeOfCity() || (render && render->ZoomsFreely() && native::HeldInput().Empty() && platform::ToolEventQueue().State().depth == 0))
                     run();
-                else native::AskTurn(run);
+                else {
+                    const platform::CityExclusive city("script");
+                    native::HandleToolEvents();   // the city's camera follows the drawing's first
+                    run();
+                }
                 for (int i = 0; i < hold; ++i) { Frame(); Nap(); }
             });
             std::printf("input: %s for %d frames\n", name.c_str(), hold);
@@ -2574,7 +2578,11 @@ bool MoveViewAsAPlayer(std::function<void()> move, std::function<void()> held, b
         sc4::cSC43DRender* render = native::CityRenderer();
         return render && !native::GraphicsDrawPaused() && render->ViewWaits();
     };
-    return native::MoveScriptView({[] { Frame(); Nap(); }, free, std::move(move), std::move(held), waits}, times);
+    const auto fetched = [held = std::move(held)] {   // the city is taken: its camera follows the drawing's first
+        native::HandleToolEvents();
+        held();
+    };
+    return native::MoveScriptView({[] { Frame(); Nap(); }, free, std::move(move), fetched, waits}, times);
 }
 
 // The script's verbs that change the city and run no frame of their own: each is one exclusive use of it (excl=script). A verb that
@@ -5002,7 +5010,7 @@ int main(int argc, char** argv) {
     gMgr->modalPump = [interactive] {
         const native::InputQueue<SDL_Event>::Handling live(native::HeldInput());   // the dialog's frames are not part of the event that opened it
         if (gMessages2) gMessages2->SendHeld();
-        native::g_cityInbox.Run();
+        native::HandleToolEvents();   // what a paint of the dialog's frames asked of the city
         static int frame = 0, dialog = 0;
         // SC4_MODALCLOSE: a scripted run dispatches events under a dialog too, so its close click reaches the dialog
         static const bool modalClose = std::getenv("SC4_MODALCLOSE") != nullptr;
@@ -5215,6 +5223,7 @@ int main(int argc, char** argv) {
     // is left right after. However main returns, the worker is joined first (quit, platform::CityShutdownRelease; a second call does nothing).
     platform::SetCityReacquireHook(&CityLockReacquired, &RunUploads);
     native::StartSimThread(gUsingGL, [] {
+        native::TickAutomata();
         PumpTimers(cRZCallbackTimer::kCity);
         TickGlyphs();
     });

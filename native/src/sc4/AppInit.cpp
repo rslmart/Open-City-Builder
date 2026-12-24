@@ -20,6 +20,7 @@
 #include "sc4/SLCursor.h"
 #include "gz/cIGZFrameWork.h"
 #include "lua/ISCLua.h"
+#include "platform/ToolEvents.h"
 #include "render/gd/VideoModes.h"
 #include "rz/Threading.h"
 #include "rz/cRZMessage2Standard.h"
@@ -301,12 +302,14 @@ bool cSC4App::OnIdle(std::uint32_t) {
         }
         if (announce) {
             timer440_.Restart();
-            if (cIGZMessageServer2* messages = SL::spMS2) {
-                cRZAutoRefCount<cRZMessage2Standard> message(new cRZMessage2Standard());
-                message->SetType(0xba44eb51);
-                message->SetData1(seconds);
-                messages->MessagePost(message.get(), false);
-            }
+            platform::CityCall([seconds] {
+                if (cIGZMessageServer2* messages = SL::spMS2) {
+                    cRZAutoRefCount<cRZMessage2Standard> message(new cRZMessage2Standard());
+                    message->SetType(0xba44eb51);
+                    message->SetData1(seconds);
+                    messages->MessagePost(message.get(), false);
+                }
+            });
         }
         if (interval3e8_ < static_cast<int>(timer3d0_.GetElapsedTimeU32())) {       // every 30 minutes
             timer3d0_.Restart();
@@ -314,7 +317,7 @@ bool cSC4App::OnIdle(std::uint32_t) {
         }
         if (interval408_ < static_cast<int>(timer3f0_.GetElapsedTimeU32())) {       // every 5 minutes
             timer3f0_.Restart();
-            if (SL::spRM) SL::spRM->ForceGarbageCollection();
+            platform::CityCall([] { if (SL::spRM) SL::spRM->ForceGarbageCollection(); });
         }
     }
     if (gamePaused_) cRZThread::SleepCurrentThread(250000);
@@ -333,7 +336,7 @@ bool cSC4App::IdleWorkDue() {
 platform::TurnNeeds::Need cSC4App::Needs(cIGZMessage2* message) const {
     switch (message->GetType()) {
         case 0xfa0c6390: return Need::No;      // the mouse: NoteInput was called when it moved
-        case 0xba44eb51: return Need::Later;   // what is unused may go
+        case 0xba44eb51: return Need::City;    // what is unused may go: the city's owner's work, no window hears of it
         default: return Need::Now;
     }
 }

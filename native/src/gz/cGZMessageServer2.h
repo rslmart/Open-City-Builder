@@ -50,7 +50,8 @@ public:
     bool Shutdown() override;
 
     bool MessageSend(cIGZMessage2* message) override { return MessageSendTo(message, nullptr); }
-    // Port: as MessageSend, to the listeners the test picks (null: all).
+    // Port: as MessageSend, to the listeners the test picks (null: all). One that it leaves out hears it in no turn either: the test is kept with
+    // what waits for one, so it holds by value what it asks.
     bool MessageSendTo(cIGZMessage2* message, const std::function<bool(cIGZMessageTarget2*)>& picks);
     // Port (built-in mod "simthread"): the main thread's listeners (windows, tools and the like, by this test) hear what another thread
     // delivers (the simulation's) when the main thread calls SendHeld in its turn: they paint without the city lock. The others hear it at
@@ -122,6 +123,7 @@ private:
         cRZAutoRefCount<cIGZMessage2> message;
         std::function<void()> call = {};   // held_ only: this, and no message
         Need need = Need::Now;             // held_ only: what it asks for
+        std::function<bool(cIGZMessageTarget2*)> picks = {};   // held_ only: MessageSendTo's
         Need Asks() const { return target && need != Need::Now ? platform::NeedOf(target.get(), message.get()) : need; }
     };
     using TargetList = std::list<cRZAutoRefCount<cIGZMessageTarget2>>;
