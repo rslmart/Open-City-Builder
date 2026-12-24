@@ -1269,6 +1269,7 @@ void DetachModelMaker() {   // after DetachEffects stopped the decal effects
 
 void InstallModelMakerHosts(sc4::cSC43DRender& render) {
     g_render = &render;
+    s3d::lookListener = nullptr;   // a tutorial city after another: the thread is hidden, the listener would be the last city's
     if (platform::SimThreadActive()) {
         static MoverModels moverModels;
         render.EnableMovers(moverModels);

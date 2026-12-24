@@ -2812,7 +2812,7 @@ int main() {
         box.win = &boxWindow;
         boxWindow.ShowWindow();
         auto& city = platform::CityLockData();
-        const auto mode = std::exchange(city.mode, platform::SimThreadMode::Normal);
+        const auto mode = city.mode.exchange(platform::SimThreadMode::Normal);
         city.worker = true;
         cRZAutoRefCount<IMySimCallout> callout(new native::CalloutView(&box));
         std::thread([&] {

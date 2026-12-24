@@ -1,7 +1,8 @@
 // The city lock (platform/CityLock.h) with a fake simulator: release windows only at depth 0, rule H (a tick ends when the main
 // thread asks), the turnstile, park, the day wait, quit (worker asleep, after a cut tick, parked), lockstep (one tick per
 // request, the counted clock handed over, refused when parked), the one way to have the whole city with the simulation stopped
-// (CityExclusive), a test script's ways with the thread (app/ScriptView.h) and the owner checks.
+// (CityExclusive), a test script's ways with the thread (app/ScriptView.h), the worker hidden for a tutorial city and the owner
+// checks.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -655,6 +656,56 @@ int main() {
         CityShutdownRelease();
     }
     CHECK(!CityWorkerExists() && parked.ticks == 0);
+
+    // ---- a tutorial city: the worker hidden ----
+    Reset();
+    Fake tutorial;
+    tutorial.can = false;
+    CityHideWorker(true);   // without a thread: nothing
+    CHECK(!CityWorkerHidden());
+    CityStartWorker(SimThreadMode::Normal, &tutorial);
+    const auto released = [](double ms) { CityReleaseWindow window; Sleep(ms); return window.Open(); };
+    {
+        std::atomic<bool> done{false};
+        std::thread other([&] {   // a job's or the sound's thread asks while the switches are made (for SAN=thread)
+            [[maybe_unused]] volatile bool active = false;   // the answer is kept, or the compiler drops the read
+            while (!done) { CHECK(!OwnsCityLock()); active = SimThreadActive(); Sleep(0.1); }
+        });
+        const CityLoop loop;
+        released(20);   // the worker sleeps with no deadline
+        {   // switched in a frame that goes by turns, with what turns leave behind
+            const NestScope frame;
+            CHECK(CityBeginFrame(true, true) && CityHandStep(true));
+            CityAskTurn();
+            s.toolEvents = true;
+            CityHideWorker(true);
+            CHECK(!CityWorkerExists() && CityWorkerHidden() && !SimThreadActive() && OwnsCityLock() && !CityLockWanted());
+            CHECK(!s.turns && !s.stepsAlone && !s.stepsHere && !s.stepAsked);
+            CityEndFrame();
+            CHECK(s.owner.load() == std::this_thread::get_id());   // the city stays
+        }
+        tutorial.can = true;
+        {
+            const NestScope frame;
+            CHECK(!CityHandStep(true));   // the main thread makes the steps
+        }
+        CityHideWorker(true);   // a second tutorial city
+        CHECK(!released(30) && tutorial.ticks == 0 && tutorial.steps == 0);
+        CityHideWorker(false);
+        CHECK(CityWorkerExists() && !CityWorkerHidden() && CitySimThreadMode() == SimThreadMode::Normal && OwnsCityLock());
+        const double limit = Now() + 5000;
+        {   // the first release wakes it
+            CityReleaseWindow window;
+            while (tutorial.ticks == 0 && Now() < limit) Sleep(0.5);
+        }
+        CHECK(tutorial.ticks > 0);
+        done = true;
+        other.join();
+    }
+    CityHideWorker(true);   // quit from a tutorial city
+    CityShutdownRelease();
+    CHECK(!CityWorkerHidden() && !CityWorkerExists() && !s.thread.joinable());
+    if (s.thread.joinable()) return 1;
 
     // ---- lockstep ----
     Reset();
