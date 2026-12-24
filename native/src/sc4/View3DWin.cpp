@@ -528,9 +528,13 @@ static bool ChangesTools(std::uint32_t command) {
            std::any_of(std::begin(kZoneCommands), std::end(kZoneCommands), is) || std::find(std::begin(kOthers), std::end(kOthers), command) != std::end(kOthers);
 }
 
-// The catalog items whose tool the simulation thread makes: flora, a zone, a network or an intersection, a lot.
-static bool CatalogToolOnSimThread(std::uint32_t itemType) {
-    return itemType == 0xea5ad08du || itemType == 0x4a2b2466u || itemType == 0x4a2b2467u || itemType == 0x6a2b245fu;
+constexpr std::uint32_t kDefaultBrushItem = 0x0cbc4f04u;   // ours: the default terrain brush, its id brush * 2 + flag
+
+// The catalog items whose tool the simulation thread makes: flora, a zone, a network or an intersection, a lot, a terrain brush, a
+// disaster, and the global terrain tool that is a tool (7, level terrain).
+static bool CatalogToolOnSimThread(std::uint32_t itemType, std::uint32_t id) {
+    constexpr std::uint32_t kTypes[] = {0xea5ad08du, 0x4a2b2466u, 0x4a2b2467u, 0x6a2b245fu, 0x8a313c52u, 0x4a2b2462u, 0x4a2b2464u, kDefaultBrushItem};
+    return std::find(std::begin(kTypes), std::end(kTypes), itemType) != std::end(kTypes) || (itemType == 0x6a5ac478u && id == 7);
 }
 
 // Without a turn: behind the mouse's events (platform/ToolEvents.h), with where the mouse is.
@@ -1429,7 +1433,7 @@ bool cSC4View3DWin::HoversFree(int x, int y) const {
 // catalog's click goes there too if its tool is one the simulation thread makes; the keyboard comes to the view with it.
 bool cSC4View3DWin::InputFree(const cGZMessage& m) const {
     if (m.type == kMsgViewCommand) {
-        if (m.param1 != kCmdViewCatalogItem || !CatalogToolOnSimThread(static_cast<std::uint32_t>(m.param2))) return false;
+        if (m.param1 != kCmdViewCatalogItem || !CatalogToolOnSimThread(static_cast<std::uint32_t>(m.param2), static_cast<std::uint32_t>(m.param3))) return false;
         cIGZWin* focus = mgr_ ? mgr_->GZGetFocus() : nullptr;
         return !focus || focus == static_cast<const cIGZWin*>(static_cast<const cGZWin*>(this)) ||
                cGZWin::TakesFree(focus, cGZMessage{kGZMsgKillFocus, 0, 0, 0});
@@ -2117,8 +2121,8 @@ void cSC4View3DWin::InvokeCatalogItemCommand(std::uint32_t itemType, std::uint32
         SetCurrentViewInputControl(tool, 2);
         tool->Release();
     };
-    if (WithoutTurn() && CatalogToolOnSimThread(itemType)) {   // port: the menu closes here, the tool is made with the city
-        if (closeMenu) CloseTertiaryMenu();
+    if (WithoutTurn() && CatalogToolOnSimThread(itemType, id)) {   // port: the menu closes here, the tool is made with the city
+        if (closeMenu) itemType == 0x6a5ac478u ? CloseSecondaryMenu() : CloseTertiaryMenu();
         PushCommand(id, itemType);
         return;
     }
@@ -2162,6 +2166,9 @@ void cSC4View3DWin::InvokeCatalogItemCommand(std::uint32_t itemType, std::uint32
             if ((id & 0xffff0000u) == 0x6a470000u) stack(host_->CreateNetworkIntxTool(id & 0xffffu));
             break;
         }
+        case kDefaultBrushItem:
+            ApplyDefaultTerrainBrush(static_cast<int>(id / 2), (id & 1) != 0);
+            break;
         case 0x6a5ac478u:                                               // a global terrain tool
             if (closeMenu) CloseSecondaryMenu();
             RunGlobalTerrainTool(static_cast<int>(id));
@@ -3558,8 +3565,8 @@ bool In(std::uint32_t value, std::initializer_list<std::uint32_t> list) {
 // The windows whose messages the view filters (the toolbar, the panels, the menus): their buttons' clicks need the city, but for the speed and
 // the pause, which the simulation thread is asked for (ISimulatorPauseSink, the host for the speed selector's arrows), the buttons that choose
 // a tool (their command goes to the simulation thread; not the routes' query, whose legend has windows), the mission panel's two that only
-// show and hide its parts, the buttons that open a menu made of a script alone (nothing in it is read from the city), and the buttons that nothing
-// here acts on. With memo.submenus on, a toolbar button may reopen a catalog instead.
+// show and hide its parts, the buttons that open a menu made of a script alone (nothing in it is read from the city), the landscape palette's
+// brushes, and the buttons that nothing here acts on. With memo.submenus on, a toolbar button may reopen a catalog instead.
 bool cSC4View3DWin::HearsFree(const cGZMessage& m) const {
     if (gz::IsNoClick(m)) return true;
     const auto button = static_cast<std::uint32_t>(m.param2);
@@ -3567,7 +3574,8 @@ bool cSC4View3DWin::HearsFree(const cGZMessage& m) const {
     if (m.param1 == gz::kBtnCmdRightClicked) return true;
     if (m.param1 == gz::kBtnCmdActivated && In(button, {0x4bb92c20u, 0x4bb92c21u})) return true;   // the mission panel: less, more
     const bool menu = std::any_of(std::begin(kSecondaryMenus), std::end(kSecondaryMenus), [&](const SecondaryMenu& e) { return e.button == button; }) ||
-                      In(button, {0x8991ee08u, 0x49e95d2bu, 0x8a32dddbu, 0x36u});   // the landscape palette's
+                      // the landscape palette's menus and brushes
+                      In(button, {0x8991ee08u, 0x49e95d2bu, 0x8a32dddbu, 0x36u, 0xea32ddbbu, 0xea32dde5u, 0x4a32ddc7u, 0x899231e6u, 0x0a32ddd2u});
     if (menu) return m.param1 == gz::kBtnCmdActivated && !submenus::On();
     for (const ButtonCommand& entry : kButtonCommands)
         if (entry.button == button)
@@ -3710,6 +3718,7 @@ void cSC4View3DWin::InvokeZoningTool(std::uint32_t type) {                  // 0
 
 void cSC4View3DWin::InvokeLandscapeTool(std::uint32_t type, bool flag) {    // 0x10078408e
     if (!host_) return;
+    if (WithoutTurn()) return PushCommand(type, flag ? 0x4a2b2462u : 0x8a313c52u);   // port: the catalog's two brush items
     if (cSC4ViewInputControl* tool = host_->CreateTerrainScrubberTool(type, flag)) {
         tool->AddRef();
         SetCurrentViewInputControl(tool, 2);
@@ -3719,6 +3728,7 @@ void cSC4View3DWin::InvokeLandscapeTool(std::uint32_t type, bool flag) {    // 0
 
 void cSC4View3DWin::ApplyDefaultTerrainBrush(int brush, bool flag) {        // 0x100790b4a
     if (brush == 7 || !host_) return;                           // 7 = no default brush
+    if (WithoutTurn()) return PushCommand(static_cast<std::uint32_t>(brush) * 2 + (flag ? 1 : 0), kDefaultBrushItem);   // port: the brush is the city's
     ITerrainEditor* terrain = host_->TerrainEditor();
     if (!terrain) return;
     std::uint32_t landscapeType = 0;

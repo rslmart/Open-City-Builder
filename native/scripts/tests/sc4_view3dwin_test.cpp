@@ -1556,6 +1556,8 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     CHECK(button(0xe999c820) && !button(0x8b96b73e));   // the bulldozer, not the routes' query
     cGZMessage lot{kMsgViewCommand, kCmdViewCatalogItem, 0x6a2b245f, 5};
     CHECK(view.InputFree(lot) && !view.InputFree(cGZMessage{kMsgViewCommand, kCmdViewCatalogItem, 0x6a5ac478, 5}));   // not a global terrain tool
+    CHECK(view.InputFree(cGZMessage{kMsgViewCommand, kCmdViewCatalogItem, 0x6a5ac478, 7}));   // but level terrain, a terrain brush, a disaster
+    CHECK(view.InputFree(cGZMessage{kMsgViewCommand, kCmdViewCatalogItem, 0x4a2b2462, 5}) && view.InputFree(cGZMessage{kMsgViewCommand, kCmdViewCatalogItem, 0x4a2b2464, 5}));
     platform::ToolEventQueue().Publish(view.ToolsNow());
     CHECK(!platform::ToolEventQueue().State().captures && !platform::ToolEventQueue().Changing());
     hooks.stops = true;
@@ -1615,6 +1617,29 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         host.scriptWindows.erase(0xc99237a0);
         menu->Release();
         tool->Release();
+        mgr.capture = nullptr;
+    }
+    {   // the landscape palette's brushes: the simulation thread looks the default one up, and makes the tool
+        ControlLog brushLog;
+        brushLog.stacks = true;
+        host.toolToCreate = new TestControl(brushLog);
+        host.toolToCreate->AddRef();
+        host.toolTypes.clear();
+        host.terrain.brushCalls = 0;
+        CHECK(button(0xea32ddbb) && button(0x899231e6));
+        for (const std::uint32_t id : {0xea32ddbbu, 0x899231e6u}) {
+            {
+                const platform::CityReleaseWindow free;
+                cGZMessage click{kGZMsgCommand, gz::kBtnCmdActivated, id, 0};
+                CHECK(view.DoMessage(self, click) && wait(done));
+            }
+            CHECK(view.GetCurrentViewInputControl() == host.toolToCreate);
+            platform::ToolReplyQueue().Run();
+            CHECK(view.RemoveCurrentViewInputControl(false));
+        }
+        CHECK((host.toolTypes == std::vector<std::uint32_t>{0xea33e2fdu, 0x77u}) && host.terrain.brushCalls == 1 && host.terrain.brush == 6);
+        host.toolToCreate->Release();
+        host.toolToCreate = nullptr;
         mgr.capture = nullptr;
     }
     TestDragOverPanel(hooks, &host);

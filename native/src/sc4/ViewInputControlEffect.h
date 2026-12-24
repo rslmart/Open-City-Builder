@@ -73,6 +73,8 @@ public:
     bool OnMouseMove(int x, int y, std::uint32_t mods) override;           // @ 0x100397858
     bool HoverOnSimThread() override { return true; }
     bool PressOnSimThread() override { return true; }
+    bool KeysOnSimThread() override { return true; }
+    bool StacksOnSimThread() override { return true; }
     bool CapturesOnPress() override { return true; }
     bool OnMouseExit() override;                                           // @ 0x100397a44
     virtual void SetTerrainControlledEffectState(bool on);                 // vslot 0xf8 @ 0x10039823c
