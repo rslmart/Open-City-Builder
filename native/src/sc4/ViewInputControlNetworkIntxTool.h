@@ -77,6 +77,9 @@ public:
     bool OnMouseExit() override;                                          // 0x002aecae
     bool HoverOnSimThread() override { return true; }
     bool PressOnSimThread() override { return true; }
+    bool KeysOnSimThread() override { return true; }
+    bool TakesKeyOnSimThread(std::uint32_t key, std::uint32_t) override { return key == 0x1b || (moved_ && (key == 0x09 || key == 0x23 || key == 0x24)); }
+    bool StacksOnSimThread() override { return true; }
     bool CapturesOnPress() override { return true; }
 
     // The part of OnMouseMove after the cursor's cell is known: find the rule of the ring that fits at the cell (or a
@@ -105,6 +108,8 @@ private:
 
     INetworkInputToolTerrainView* terrainView_ = nullptr;   // +0x28
     float cellSize_ = 0.0f;                                 // +0x2c
+    int moveX_ = 0, moveY_ = 0;                             // port: the last move, and whether there was one
+    bool moved_ = false;
     cS3DVector3 lastPosition_{-1.0f, -1.0f, -1.0f};         // +0x30
     ILocalGridEffect* outline_ = nullptr;                   // +0x3c
     ILocalGridEffect* preview_ = nullptr;                   // +0x40

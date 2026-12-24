@@ -429,11 +429,14 @@ public:
     bool Init() override;                                                     // @ 0x1003bbbba
     bool Shutdown() override;                                                 // @ 0x1003bd89a
     bool OnKeyDown(std::uint32_t key, std::uint32_t modifiers) override;      // @ 0x1003be3f0
+    int TurnOfKey(std::uint32_t key, std::uint32_t modifiers);                // the quarter turns a key gives the building, 0: none
     bool OnMouseDownL(int x, int y, std::uint32_t modifiers) override;        // @ 0x1003bed24
     bool OnMouseMove(int x, int y, std::uint32_t modifiers) override;         // @ 0x1003c0ca4
     bool OnMouseExit() override;                                              // @ 0x1003c11bc
     bool HoverOnSimThread() override { return true; }
     bool PressOnSimThread() override { return true; }
+    bool KeysOnSimThread() override { return true; }
+    bool TakesKeyOnSimThread(std::uint32_t key, std::uint32_t modifiers) override { return TurnOfKey(key, modifiers) != 0; }
     bool TakesOnSimThread(const platform::ToolEvent& event) override;         // not the press that ends the input
 
     // Preview / feedback state machine.

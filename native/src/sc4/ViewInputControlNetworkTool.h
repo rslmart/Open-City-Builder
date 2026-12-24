@@ -66,8 +66,11 @@ public:
     bool OnMouseExit() override;                                          // @ 0x002ae25a
     bool HoverOnSimThread() override { return true; }
     bool PressOnSimThread() override { return true; }
+    bool KeysOnSimThread() override { return true; }
+    bool TakesKeyOnSimThread(std::uint32_t key, std::uint32_t) override { return key == 0x1b; }
+    bool StacksOnSimThread() override;   // not the pipes and the subway, whose view changes panels, nor while the bridges are asked for
     bool CapturesOnPress() override { return true; }
-    // Not the release, which may ask (the bridges, a neighbour city, an intersection), nor a press while the bridges are asked for.
+    // Not a press while the bridges are asked for: it closes their window. What a release asks: platform::AskInTurn.
     bool TakesOnSimThread(const platform::ToolEvent& event) override;
 
     cISC4NetworkTool* Tool() const { return tool_; }

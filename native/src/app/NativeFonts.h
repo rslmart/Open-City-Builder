@@ -9,7 +9,13 @@
 #include "gz/RZServices.h"
 #include "gz/FontServices.h"
 
+namespace gz { class IWinFont; }
+
 namespace native {
+
+// The font of a style (RZ::WCM() vslot 0x28) for a picture of the city, borrowed. On the simulation thread (built-in mod "simthread") its own copy: a
+// font keeps the glyphs and the texts it works with, and the windows draw with theirs at any time.
+gz::IWinFont* CityFont(std::uint32_t styleId);   // linux/game_main_linux.cpp
 
 class FreeTypeFontHost final : public IFontHost, public IFontRasterizer {
 public:

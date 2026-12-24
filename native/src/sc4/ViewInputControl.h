@@ -67,6 +67,9 @@ public:
     virtual bool PressOnSimThread() { return false; }   // the same of OnMouseDownL, the moves with the left button held and OnMouseUpL
     virtual bool CapturesOnPress() { return false; }    // ... and OnMouseDownL captures the mouse
     virtual bool TakesOnSimThread(const platform::ToolEvent&) { return true; }   // ... and this event too; else it waits for a turn
+    virtual bool StacksOnSimThread() { return false; }   // the same of Init, Shutdown, Activate, Deactivate and OnMouseExit
+    virtual bool KeysOnSimThread() { return false; }   // the same of OnKeyDown and OnKeyUp for the keys below; the tool hears no characters
+    virtual bool TakesKeyOnSimThread(std::uint32_t, std::uint32_t) { return false; }   // OnKeyDown takes this one, as the top tool; not asked of Shift, Control, Alt
     virtual bool OnMouseWheel(int, int, std::uint32_t, int) { return false; }
     virtual bool OnMouseExit() { return false; }
     virtual void Activate() {}
@@ -91,6 +94,7 @@ protected:
     cIGZWin* window_ = nullptr;      // +0x20
     IViewInputView* view3D_ = nullptr;   // +0x28
     cIGZWinMgr* winMgr_ = nullptr;   // +0x30
+    bool managerCounted_ = false;    // port: winMgr_ has a reference; not with the simulation thread, the count is the main thread's
 };
 
 }  // namespace sc4

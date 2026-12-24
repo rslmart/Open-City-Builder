@@ -609,12 +609,23 @@ bool cSC4ViewInputControlQuery::PickStoplightProp(int x, int y, cIGZUnknown** ou
     return found;
 }
 
+void cSC4ViewInputControlQuery::HideTip() {   // what a press, the release and the exit begin with; the timer and the callout are the main thread's
+    platform::ToolReplyQueue().Make([this] {
+        IQueryHost* host = QueryHost();
+        tipTimer_.Stop();
+        if (IQueryView* view = host ? host->QueryView() : nullptr) view->ClearTip(kTipOwner);
+        HideWindow(callout_ ? callout_->AsIGZWin() : nullptr);
+    });
+}
+
+bool cSC4ViewInputControlQuery::TakesOnSimThread(const platform::ToolEvent& event) {
+    return event.kind != platform::ToolEventKind::DownL || (queryType_ != kQueryNetwork && (event.mods & 3) == 0);
+}
+
 // @ 0x1002d4342
 bool cSC4ViewInputControlQuery::OnMouseDownL(int x, int y, std::uint32_t modifiers) {
     IQueryHost* host = QueryHost();
-    tipTimer_.Stop();
-    if (IQueryView* view = host ? host->QueryView() : nullptr) view->ClearTip(kTipOwner);
-    HideWindow(callout_ ? callout_->AsIGZWin() : nullptr);
+    HideTip();
     cIGZUnknown* automaton = nullptr;
     if (modifiers & 1) {
         if (PickAutomaton(x, y, &automaton)) {
@@ -656,20 +667,14 @@ bool cSC4ViewInputControlQuery::OnMouseDownL(int x, int y, std::uint32_t modifie
 
 // @ 0x1002d4818
 bool cSC4ViewInputControlQuery::OnMouseUpL(int, int, std::uint32_t) {
-    IQueryHost* host = QueryHost();
-    tipTimer_.Stop();
-    if (IQueryView* view = host ? host->QueryView() : nullptr) view->ClearTip(kTipOwner);
-    HideWindow(callout_ ? callout_->AsIGZWin() : nullptr);
+    HideTip();
     mouseDown_ = false;
     return true;
 }
 
 // @ 0x1002d4e2a
 bool cSC4ViewInputControlQuery::OnMouseExit() {
-    IQueryHost* host = QueryHost();
-    tipTimer_.Stop();
-    if (IQueryView* view = host ? host->QueryView() : nullptr) view->ClearTip(kTipOwner);
-    HideWindow(callout_ ? callout_->AsIGZWin() : nullptr);
+    HideTip();
     if (occupant_) {
         occupant_->SetHighlight(static_cast<int>(occupantHighlight_), false);
         SetHighlightState(0);
@@ -3776,29 +3781,32 @@ bool cSC4ViewInputControlQuery::DoQueryDialog(cISC4Occupant* occupant) {
     std::uint32_t instance = 0;
     cISCPropertyHolder* holder = occupant ? occupant->AsPropertyHolder() : nullptr;
     if (!host || !holder || !cSCPropertyHelp::GetPropertyValue(holder, kPropQueryUi, instance)) return false;
-    cIGZWin* dialog = host->CreateWindowFromScript(instance, nullptr, kQueryDialogId);
-    if (!dialog) return false;
-    // i386 0x00218ed0: while the dialog is open the view's rings show the building's categories (police, fire, health,
-    // education), redrawn every 330 ms; afterwards the categories the view had come back.
-    IQueryView* view = host->QueryView();
-    const std::uint32_t previous = view ? view->CoverageCategories() : 0;
-    const std::uint32_t categories = view ? view->CoverageCategoriesForOccupant(occupant) : 0;
-    cRZCallbackTimer ringTimer;
-    if (categories != 0) {
-        view->SetCoverageCategories(categories);
-        view->RecalcCoverage();
-        ringTimer.SetCallbackFunction(&cSC4ViewInputControlQuery::CoverageRingCallback, nullptr);
-        ringTimer.StartPeriodic(0x14a, nullptr);
-    }
-    const bool result = RunQueryDialog(dialog, occupant, &cSC4ViewInputControlQuery::EnumFuncUpdateValue, occupant, nullptr,
-                                       {{&cSC4ViewInputControlQuery::EnumFuncSetValue, occupant}},
-                                       &cSC4ViewInputControlQuery::EnumFuncGetValue, occupant);
-    if (categories != 0) {
-        view->SetCoverageCategories(previous);
-        view->RecalcCoverage();
-        ringTimer.Stop();
-    }
-    return result;
+    return platform::AskInTurn([host, instance, kept = cRZAutoRefCount<cISC4Occupant>(occupant)] {
+        cISC4Occupant* occupant = kept.get();
+        cIGZWin* dialog = host->CreateWindowFromScript(instance, nullptr, kQueryDialogId);
+        if (!dialog) return false;
+        // i386 0x00218ed0: while the dialog is open the view's rings show the building's categories (police, fire, health,
+        // education), redrawn every 330 ms; afterwards the categories the view had come back.
+        IQueryView* view = host->QueryView();
+        const std::uint32_t previous = view ? view->CoverageCategories() : 0;
+        const std::uint32_t categories = view ? view->CoverageCategoriesForOccupant(occupant) : 0;
+        cRZCallbackTimer ringTimer;
+        if (categories != 0) {
+            view->SetCoverageCategories(categories);
+            view->RecalcCoverage();
+            ringTimer.SetCallbackFunction(&cSC4ViewInputControlQuery::CoverageRingCallback, nullptr);
+            ringTimer.StartPeriodic(0x14a, nullptr);
+        }
+        const bool result = RunQueryDialog(dialog, occupant, &cSC4ViewInputControlQuery::EnumFuncUpdateValue, occupant, nullptr,
+                                           {{&cSC4ViewInputControlQuery::EnumFuncSetValue, occupant}},
+                                           &cSC4ViewInputControlQuery::EnumFuncGetValue, occupant);
+        if (categories != 0) {
+            view->SetCoverageCategories(previous);
+            view->RecalcCoverage();
+            ringTimer.Stop();
+        }
+        return result;
+    });
 }
 
 // i386 0x00219306: the dialog of a landfill (11), seaport (12) or airport (14) zone cell.
@@ -3814,16 +3822,18 @@ bool cSC4ViewInputControlQuery::DoZoneBasedQueryDialog(std::uint32_t zoneType, s
     } else if (zoneType == 0xb) {
         instance = 0x6a561b3a;
     }
-    cIGZWin* dialog = host->CreateWindowFromScript(instance, nullptr, kQueryDialogId);
-    if (!dialog) return false;
-    tCellInfo info;
-    info.x = static_cast<std::int32_t>(cellX);
-    info.z = static_cast<std::int32_t>(cellZ);
-    info.idOffset = 0x200;
-    info.connectionType = 0;
-    return RunQueryDialog(dialog, nullptr, &cSC4ViewInputControlQuery::EnumFuncNeighborDialogSetValue, &info, nullptr,
-                          {{&cSC4ViewInputControlQuery::EnumFuncNeighborDialogSetValue, &info}},
-                          &cSC4ViewInputControlQuery::EnumFuncNeighborDialogGetValue, &info);
+    return platform::AskInTurn([host, instance, cellX, cellZ] {
+        cIGZWin* dialog = host->CreateWindowFromScript(instance, nullptr, kQueryDialogId);
+        if (!dialog) return false;
+        tCellInfo info;
+        info.x = static_cast<std::int32_t>(cellX);
+        info.z = static_cast<std::int32_t>(cellZ);
+        info.idOffset = 0x200;
+        info.connectionType = 0;
+        return RunQueryDialog(dialog, nullptr, &cSC4ViewInputControlQuery::EnumFuncNeighborDialogSetValue, &info, nullptr,
+                              {{&cSC4ViewInputControlQuery::EnumFuncNeighborDialogSetValue, &info}},
+                              &cSC4ViewInputControlQuery::EnumFuncNeighborDialogGetValue, &info);
+    });
 }
 
 // i386 0x00219668: a network piece on the city edge that connects to a neighbor: one or two connections of the piece's
@@ -3883,13 +3893,15 @@ bool cSC4ViewInputControlQuery::DoNeighborConnectionQueryDialog(cISC4Occupant* o
     case 5: instance = one ? 0x4a566d6eu : 0x2a5e7490u; break;
     default: break;   // the original leaves the instance unset here
     }
-    cIGZWin* dialog = host->CreateWindowFromScript(instance, nullptr, kQueryDialogId);
-    if (!dialog) return false;
-    std::vector<std::pair<cIGZWin::EnumChildFn, void*>> fills;
-    for (tCellInfo& info : cells) fills.push_back({&cSC4ViewInputControlQuery::EnumFuncNeighborDialogSetValue, &info});
-    // The original writes no get pass for this dialog.
-    return RunQueryDialog(dialog, nullptr, &cSC4ViewInputControlQuery::EnumFuncNeighborDialogSetValue, &cells[0],
-                          cells.size() > 1 ? &cells[1] : nullptr, fills, nullptr, nullptr);
+    return platform::AskInTurn([host, instance, cells]() mutable {
+        cIGZWin* dialog = host->CreateWindowFromScript(instance, nullptr, kQueryDialogId);
+        if (!dialog) return false;
+        std::vector<std::pair<cIGZWin::EnumChildFn, void*>> fills;
+        for (tCellInfo& info : cells) fills.push_back({&cSC4ViewInputControlQuery::EnumFuncNeighborDialogSetValue, &info});
+        // The original writes no get pass for this dialog.
+        return RunQueryDialog(dialog, nullptr, &cSC4ViewInputControlQuery::EnumFuncNeighborDialogSetValue, &cells[0],
+                              cells.size() > 1 ? &cells[1] : nullptr, fills, nullptr, nullptr);
+    });
 }
 
 // ---- cSC4QueryDialogWinProc ------------------------------------------------------------------------------------------------

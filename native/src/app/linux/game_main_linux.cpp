@@ -2247,9 +2247,16 @@ void HoldEvent(const SDL_Event& e) {
 
 // A move over the city, or a press or release of the left button there, while the tools there can hear of it from the simulation thread, is
 // handled at once and asks for no turn (platform/ToolEvents.h). The mouse was over the view and stays there, or the view has captured it, no
-// other button is down, and nothing held came before it. A press that gives the view the keyboard as well is a turn's.
+// other button is down, and nothing held came before it. A press that gives the view the keyboard as well is a turn's. The keys go the same way
+// while the view has the keyboard. A character is no tool's then; one that follows a shortcut's key does not go to what the shortcut opens.
 bool HoverNow(const SDL_Event& e) {
     sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
+    if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP || e.type == SDL_EVENT_TEXT_INPUT) {
+        if (!view || !native::HeldInput().Empty() || !platform::ToolEventQueue().State().keys || gMgr->GZGetFocus() != view->AsIGZWin()) return false;
+        platform::ToolEventQueue().keys = native::InputMods();
+        HandleEvent(e);
+        return true;
+    }
     const bool move = e.type == SDL_EVENT_MOUSE_MOTION, down = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
     if (!view || (!move && ((!down && e.type != SDL_EVENT_MOUSE_BUTTON_UP) || e.button.button != SDL_BUTTON_LEFT))) return false;
     const std::uint32_t buttons = move ? e.motion.state : gButtons;
@@ -2416,6 +2423,23 @@ cGZFont* HtmlFont(const std::string& faces, std::uint32_t size, bool bold, bool 
     return font;
 }
 
+// A new font of another's file, scaling, advance scaling, spacing and antialiasing, before its Init.
+cGZFont* MakeFontLike(cIGZFont* source, std::uint32_t size) {
+    cRZString path;
+    source->GetFilePath(path);
+    cGZFont* font = MakeFont(std::string(path.ToChar(), path.Strlen()), size);
+    float x = 1, y = 1;
+    source->GetScaling(x, y);
+    font->SetScaling(x, y);
+    source->GetAdvanceScaling(x, y);
+    font->SetAdvanceScaling(x, y);
+    int dx = 0, dy = 0;
+    source->GetSpacingAdjustment(dx, dy);
+    font->SetSpacingAdjustment(dx, dy);
+    font->SetAntialiasing(source->GetAntialiasing());
+    return font;
+}
+
 // A [Font Styles] entry named as an HTML face (the advisor popups name their system fonts, MessageHeader / MessageBody):
 // the style's own font file, scaling, advance scaling and line spacing at the page's pixel size, one cGZFont per
 // (style, size, decoration bits). Null when no style has that name.
@@ -2430,19 +2454,27 @@ cGZFont* HtmlStyleFont(const std::string& styleName, std::uint32_t size, std::ui
     static auto& cache = *new std::map<std::tuple<std::string, std::uint32_t, std::uint32_t>, cGZFont*>();
     cGZFont*& font = cache[{key, size, decoration & 0xc}];
     if (font) return font;
-    cRZString path;
-    source->GetFilePath(path);
-    font = MakeFont(std::string(path.ToChar(), path.Strlen()), size);
-    float x = 1, y = 1;
-    source->GetScaling(x, y);
-    font->SetScaling(x, y);
-    source->GetAdvanceScaling(x, y);
-    font->SetAdvanceScaling(x, y);
-    int dx = 0, dy = 0;
-    source->GetSpacingAdjustment(dx, dy);
-    font->SetSpacingAdjustment(dx, dy);
-    font->SetAntialiasing(source->GetAntialiasing());
+    font = MakeFontLike(source, size);
     if (!font->Init()) std::printf("font: html style %s size %u did not load\n", styleName.c_str(), size);
+    return font;
+}
+
+gz::IWinFont* CityFont(std::uint32_t styleId) {
+    gz::IWinFontSource* fonts = gz::WinFontSource();
+    gz::IWinFont* style = fonts && fonts->Available() ? fonts->Font(styleId) : nullptr;
+    cIGZFont* source = style ? style->AsFont() : nullptr;
+    if (!source || !platform::OnSimThread()) return style;
+    static auto& own = *new std::map<std::uint32_t, gz::IWinFont*>();   // the simulation thread's alone
+    gz::IWinFont*& font = own[styleId];
+    if (font) return font;
+    cGZFont* made = MakeFontLike(source, source->GetSize());
+    made->SetStyle(static_cast<int>(source->GetStyle()), true);
+    made->SetAntialiasingGammaCorrection(source->GetAntialiasingGammaCorrection());
+    made->SetAntialiasingSharpness(source->GetAntialiasingSharpness());
+    if (!made->Init()) std::printf("font: the city's copy of style %08x did not load\n", styleId);
+    made->GetStringWidth("0", 1);   // a font that has drawn keeps its size (the call boxes ask for another), as the windows' has
+    font = MakeWinFont(made);
+    made->Release();
     return font;
 }
 
@@ -2511,11 +2543,13 @@ int RunScenario(const std::string& path) {
             SDL_Event e{};
             e.type = SDL_EVENT_MOUSE_MOTION; e.motion.windowID = SDL_GetWindowID(gWindow); e.motion.x = x; e.motion.y = y;
             SDL_PushEvent(&e); PumpEvents(); Frame(); Nap();
-        } else if (command == "sdlsweep") {   // sdlsweep X0 Y0 X1 Y1 MS [1]: real SDL pointer motions to and fro between two game points, one a frame
-            // and a second each way, for MS ms, in the game's own loop (its frames go by turns, mod "simthread"); 1: with the left button held
+        } else if (command == "sdlsweep") {   // sdlsweep X0 Y0 X1 Y1 MS [1 [KEY]]: real SDL pointer motions to and fro between two game points, one a frame
+            // and a second each way, for MS ms, in the game's own loop (its frames go by turns, mod "simthread"); 1: with the left button held;
+            // KEY (SDL's name) is pressed and released half way
             float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
             int ms = 0, drag = 0;
-            words >> x0 >> y0 >> x1 >> y1 >> ms >> drag;
+            std::string half;
+            words >> x0 >> y0 >> x1 >> y1 >> ms >> drag >> half;
             x0 = GameToWindowX(x0), y0 = GameToWindowY(y0), x1 = GameToWindowX(x1), y1 = GameToWindowY(y1);   // the window may have fewer points
             const auto button = [&](SDL_EventType type, float x, float y) {
                 SDL_Event b{};
@@ -2534,6 +2568,15 @@ int RunScenario(const std::string& path) {
                 e.motion.state = drag && n > 0 ? SDL_BUTTON_LMASK : 0;
                 SDL_PushEvent(&e);
                 if (drag && n == 0) button(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y);
+                if (!half.empty() && ScriptNowMs() >= start + ms / 2) {
+                    for (const bool down : {true, false}) {
+                        SDL_Event k{};
+                        k.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+                        k.key.windowID = SDL_GetWindowID(gWindow); k.key.key = SDL_GetKeyFromName(half.c_str()); k.key.down = down;
+                        SDL_PushEvent(&k);
+                    }
+                    half.clear();
+                }
                 PumpEvents(); Frame(); Nap();
             }
             if (drag) button(SDL_EVENT_MOUSE_BUTTON_UP, x, y);
@@ -2622,12 +2665,12 @@ int RunScenario(const std::string& path) {
             }
         } else if (command == "disasters") {   // disasters: the disaster menu's items (exemplar ids with their effect and manager)
             native::NativeDisasterMenuReport();
-        } else if (command == "disaster") {   // disaster HEXID: what picking that item of the disaster menu does (the tool becomes current)
-            std::string hex;
-            words >> hex;
+        } else if (command == "disaster") {   // disaster HEXID [HEXTYPE]: what picking that item of the disaster menu does (the tool becomes current), or of another catalog type (4a2b2467: puzzle pieces, 6a47<rule>)
+            std::string hex, type = "4a2b2464";
+            words >> hex >> type;
             const std::uint32_t id = std::uint32_t(std::strtoul(hex.c_str(), nullptr, 16));
             sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
-            if (view) view->InvokeCatalogItemCommand(0x4a2b2464u, id, false);
+            if (view) view->InvokeCatalogItemCommand(std::uint32_t(std::strtoul(type.c_str(), nullptr, 16)), id, false);
             std::printf("disaster %08x: %s\n", id, view ? (view->GetCurrentViewInputControl() ? "a tool is current" : "no tool") : "no view");
         } else if (command == "rdrag") {   // rdrag X Y DX DY MS: a real SDL right-button drag (window points), held for MS ms of frames
             float x = 0, y = 0, dx = 0, dy = 0;

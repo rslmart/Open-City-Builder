@@ -1,10 +1,18 @@
 // cSC4ViewInputControlLabelTool against OpenSC4 view-input-controls.md section 4: placing (the colour / height table), snapping
 // to roads and avenues, Home / End turns, Delete, the selection's alpha and the press / drag / release states.
+// And its dialog with the simulation thread (platform/ToolEvents.h).
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <deque>
+#include <functional>
 #include <map>
+#include <string>
+#include <thread>
 #include <utility>
 
+#include "gz/Win.h"
+#include "platform/ToolEvents.h"
 #include "sc4/TextDecalOccupant.h"
 #include "sc4/ViewInputControlLabelTool.h"
 
@@ -29,7 +37,7 @@ struct Piece final : ILabelNetworkPiece {
     std::uint32_t EdgeWord(std::uint32_t t) override { return t == type ? edges : 0; }
 };
 
-struct Host final : ILabelToolHost {
+struct Host : ILabelToolHost {
     std::map<std::pair<int, int>, Piece> pieces;   // by cell
     std::map<std::pair<int, int>, bool> water;
     float hit[3] = {100.0f, 5.0f, 100.0f};
@@ -59,6 +67,124 @@ struct Host final : ILabelToolHost {
     cIGZWin* CreateWindowFromScript(std::uint32_t, std::uint32_t, cIGZWin*, std::uint32_t) override { ++dialogs; return nullptr; }
     cIGZWinMgr* WindowManager() override { return nullptr; }
 };
+
+using platform::ToolEvent;
+using enum platform::ToolEventKind;
+std::string g_log;   // with the city lock
+const char* Where() { return platform::OnMainThread() ? "/turn " : "/step "; }
+
+struct Mgr final : cIGZWinMgr {
+    std::uint32_t answer = kLabelDialogOk;
+    int RunPopup(cIGZWin*) override {
+        g_log += std::string("dialog") + Where();
+        CHECK(platform::OwnsCityLock() && platform::CityLockData().asking == platform::CityWorkerExists());
+        return static_cast<int>(answer);
+    }
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 1; }
+    std::uint32_t Release() override { return 1; }
+    cIGZWin* GetMainWindow() override { return nullptr; }
+    void AppendToPlotStrategy(cIGZWin*) override {}
+    void Plot() override {}
+    void PostMessageToTarget(cIGZWin*, const cGZMessage&) override {}
+    void AddWindowToValidList(cIGZWin*) override {}
+    void RemoveWindowFromValidList(cIGZWin*) override {}
+    void CleanUpWindowReferences(cIGZWin*) override {}
+    bool DestroyWindow(cIGZWin*) override { return true; }
+    bool IsWindowValid(cIGZWin*) override { return true; }
+    cIGZWin* GetWindowFromPoint(int, int) override { return nullptr; }
+    void SetCurrentMouseWin(cIGZWin*) override {}
+    cIGZWin* GZGetCapture() override { return nullptr; }
+    void GZSetCapture(cIGZWin*) override {}
+    void GZReleaseCapture(cIGZWin*) override {}
+    cIGZCursorManager* GetCursorManager() override { return nullptr; }
+    cIGZWin* GZGetFocus() override { return nullptr; }
+    void GZSetFocus(cIGZWin*) override {}
+    cIGZKeyboard* GetKeyboard() override { return nullptr; }
+};
+struct DialogHost final : Host {
+    Mgr manager;
+    cISC4TextDecalOccupant* CreateLabel() override { auto* label = new cSC4TextDecalOccupant(); label->AddRef(); return label; }
+    void AddProp(cISC4Occupant*) override { g_log += std::string("made") + Where(); }
+    void RemoveProp(cISC4Occupant*) override { g_log += std::string("removed") + Where(); }
+    cIGZWinMgr* WindowManager() override { return &manager; }
+    cIGZWin* CreateWindowFromScript(std::uint32_t, std::uint32_t, cIGZWin*, std::uint32_t) override {
+        g_log += std::string("window") + Where();
+        auto* dialog = new cGZWin(&manager);
+        dialog->AddRef();
+        return dialog;
+    }
+};
+std::deque<std::function<void()>> g_held;   // with the city lock
+struct Hooks final : platform::CityWorkerHooks {
+    cSC4ViewInputControlLabelTool* tool = nullptr;
+    int ticks = 0;
+    bool CanTick() override { return true; }
+    double MsUntilTick() override { return 0; }
+    std::uint32_t Tick(std::uint32_t) override { ++ticks; return 0; }
+    void HandleToolEvents() override {
+        platform::ToolEventQueue().Drain([](const ToolEvent&) { return true; }, [&](const ToolEvent& e) {
+            if (e.kind == DownL) tool->OnMouseDownL(e.x, e.y, e.mods);
+            else if (e.kind == UpL) tool->OnMouseUpL(e.x, e.y, e.mods);
+            g_log += (e.kind == DownL ? "down" : "up") + std::to_string(e.x) + (tool->Selection() ? "+" : "-") + Where();
+        });
+    }
+} g_hooks;
+
+// A click that opens the dialog, and a second one behind it: made on the simulation thread, the dialog on the main thread in a turn, its answer
+// before the second click.
+void DialogOnSimThread() {
+    platform::MarkMainThread();
+    DialogHost host;
+    SetLabelToolHost(&host);
+    auto* tool = new cSC4ViewInputControlLabelTool();
+    tool->AddRef();
+    g_hooks.tool = tool;
+    platform::ToolEventQueue().hold = [](const std::function<void()>& call) { g_held.push_back(call); };
+    const std::string plain[2] = {[&] { g_log.clear(); tool->OnMouseDownL(1, 1, 0); const bool kept = tool->Selection(); tool->SetSelection(nullptr); return g_log + (kept ? "+" : "-"); }(),
+                                  [&] { g_log.clear(); host.manager.answer = kLabelDialogCancel; tool->OnMouseDownL(1, 1, 0); return g_log + (tool->Selection() ? "+" : "-"); }()};
+    CHECK(plain[0] == "made/turn window/turn dialog/turn +" && plain[1] == "made/turn window/turn dialog/turn removed/turn -");
+    platform::CityStartWorker(platform::SimThreadMode::Normal, &g_hooks);
+    const auto until = [](auto&& done) {   // the main thread's frames: free, then a turn
+        for (const double limit = platform::PerfNowMs() + 5000; platform::PerfNowMs() < limit;) {
+            { const platform::CityReleaseWindow free; std::this_thread::sleep_for(std::chrono::milliseconds(2)); }
+            if (done()) return true;
+        }
+        return false;
+    };
+    for (const std::uint32_t answer : {kLabelDialogOk, kLabelDialogCancel}) {
+        g_log.clear();
+        host.manager.answer = answer;
+        platform::ToolEventQueue().Push({DownL, 1, 1});
+        platform::ToolEventQueue().Push({UpL, 2, 1});
+        platform::ToolEventQueue().Push({DownL, 3, 1});
+        CHECK(until([] { return !g_held.empty(); }));
+        const int ticks = g_hooks.ticks;
+        { const platform::CityReleaseWindow free; std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
+        CHECK(g_log == "made/step down1-/step " && g_hooks.ticks == ticks);   // it stands, and the second click waits
+        g_held.front()();
+        g_held.pop_front();
+        CHECK(g_log == "made/step down1-/step window/turn dialog/turn ");
+        CHECK(until([] { return !g_held.empty(); }));
+        const std::string first = "made/step down1-/step window/turn dialog/turn ";
+        CHECK(g_log == first + (answer == kLabelDialogOk ? "up2+/step made/step down3+/step " : "removed/step up2-/step made/step down3-/step "));
+        g_held.front()();
+        g_held.pop_front();
+        CHECK(until([&] { return g_hooks.ticks > ticks && platform::ToolEventQueue().Empty(); }));
+        tool->SetSelection(nullptr);
+    }
+    // The view goes while one is asked for: no window, no answer.
+    g_log.clear();
+    platform::ToolEventQueue().Push({DownL, 1, 1});
+    CHECK(until([] { return !g_held.empty(); }));
+    platform::ToolEventQueue().Drop();
+    g_held.front()();
+    g_held.clear();
+    const int ticks = g_hooks.ticks;
+    CHECK(until([&] { return g_hooks.ticks > ticks; }) && g_log == "made/step down1-/step ");
+    platform::CityShutdownRelease();
+    tool->Release();
+}
 
 }  // namespace
 
@@ -188,6 +314,7 @@ int main() {
 
     tool->Release();
     view->Release();
+    DialogOnSimThread();
     SetLabelToolHost(nullptr);
     if (failures == 0) std::printf("sc4_viewinputcontrol_labeltool: all passed\n");
     return failures == 0 ? 0 : 1;

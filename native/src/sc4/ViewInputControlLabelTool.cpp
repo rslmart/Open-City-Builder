@@ -5,6 +5,7 @@
 #include <cstdlib>
 
 #include "gz/WinTextEdit.h"
+#include "platform/ToolEvents.h"
 
 namespace sc4 {
 
@@ -325,16 +326,16 @@ bool cSC4ViewInputControlLabelTool::OnMouseDownL(int x, int y, std::uint32_t) {
         cISC4TextDecalOccupant* made = g_labelHost->CreateLabel();
         if (!made) return true;
         g_labelHost->AddProp(made->AsOccupant());
-        if (!DoEditLabelUI(made)) {
-            g_labelHost->RemoveProp(made->AsOccupant());
-        } else {
+        const cRZAutoRefCount<cISC4TextDecalOccupant> kept(made);
+        made->Release();
+        platform::AskInTurn([this, kept] { return DoEditLabelUI(kept.get()); }, [this, kept, x = hit[0], y = hit[1], z = hit[2]](bool ok) {
+            if (!ok) return g_labelHost->RemoveProp(kept->AsOccupant());
             const int rotation = g_labelHost->ViewRotation();
             orientation_ = (rotation == 0 || rotation == 2) ? 1 : 0;
-            float position[3] = {hit[0], hit[1], hit[2]};
-            UpdateTextDecal(position, made);
-            SetSelection(made);
-        }
-        made->Release();
+            float position[3] = {x, y, z};
+            UpdateTextDecal(position, kept.get());
+            SetSelection(kept.get());
+        });
         return true;
     }
     label->AddRef();
@@ -350,14 +351,16 @@ bool cSC4ViewInputControlLabelTool::OnMouseDownL(int x, int y, std::uint32_t) {
 // 0x0049212a: a click (no drag) edits the label (a failed edit removes it); a drag ends.
 bool cSC4ViewInputControlLabelTool::OnMouseUpL(int, int, std::uint32_t) {
     if (state_ == kPressed) {
-        if (!DoEditLabelUI(selection_)) {
-            cISC4TextDecalOccupant* label = selection_;
-            if (label) label->AddRef();
+        platform::AskInTurn([this, kept = cRZAutoRefCount<cISC4TextDecalOccupant>(selection_)] { return DoEditLabelUI(kept.get()); }, [this](bool ok) {
+            state_ = kIdle;
+            if (ok) return;
+            const cRZAutoRefCount<cISC4TextDecalOccupant> label(selection_);
             SetSelection(nullptr);
-            if (label && g_labelHost) g_labelHost->RemoveProp(label->AsOccupant());
-            if (label) label->Release();
-        }
-    } else if (state_ == kDragging) {
+            if (label.get() && g_labelHost) g_labelHost->RemoveProp(label->AsOccupant());
+        });
+        return true;
+    }
+    if (state_ == kDragging) {
         if (selection_) selection_->SetDynamic(false);
         if (g_labelHost) g_labelHost->PlaySound(kLabelToolSoundGroup, kLabelToolSoundDrop);
     }

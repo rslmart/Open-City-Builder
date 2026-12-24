@@ -18,6 +18,7 @@
 #include "app/NativeLighting.h"
 #include "app/NativeMods.h"
 #include "app/NativeSceneTextures.h"
+#include "app/InTurn.h"
 #include "app/NativeZoneTool.h"
 #include "app/ShownCity.h"
 #include "gz/cGZInputMessages.h"
@@ -150,15 +151,16 @@ void HandleToolEvents() {
     platform::ToolEventQueue().Drain(takes, [&](const platform::ToolEvent& event) {
         sc4::cSC4View3DWin* view = CityView3DWin();
         if (!view) return;
-        pressed = pressed || event.Pressed();
+        pressed = pressed || event.Pressed() || event.Key();
         view->ToolsHandle(event);
+        if (!event.Mouse()) return;
         // The rest of the window system's event (the host's SendCanvasMouseMessage): the application has noted it already. The view is
         // the whole screen.
         cRZAutoRefCount<gz::cGZMouseMessage> message(new gz::cGZMouseMessage());
         message->Initialize(event.kind == Move ? kGZMsgMouseMove : event.kind == DownL ? kGZMsgMouseDownL : kGZMsgMouseUpL, cRZPoint{event.x, event.y}, event.mods, 0);
         if (SL::spMS2) SL::spMS2->MessageSend(message.get());
     });
-    // What a drag marks is seen with the next step's picture: that step comes now if the last one is a picture's time ago.
+    // What a drag marks, or a key turns, is seen with the next step's picture: that step comes now if the last one is a picture's time ago.
     platform::CityLockState& city = platform::CityLockData();
     if (pressed && !platform::OnMainThread() && city.stepsAlone && platform::PerfNowMs() >= city.pace.stepAt + platform::kStepMs) city.stepAsked = true;
 }
@@ -180,6 +182,7 @@ void StartSimThread(bool rendererIsGL, void (*cityServices)()) {
         else std::printf("simthread: off (fixed step: the simulation ticks in the frame)\n");
     }
     if (auto* server = static_cast<cGZMessageServer2*>(SL::spMS2); server && mode == platform::SimThreadMode::Normal) server->HoldForWindows(&IsMainSide);
+    platform::ToolEventQueue().hold = &InTurn;   // a tool's dialog
     static SimThreadHooks hooks;
     hooks.cityServices = cityServices;
     platform::CityStartWorker(mode, &hooks);

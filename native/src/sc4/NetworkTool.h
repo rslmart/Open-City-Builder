@@ -774,6 +774,8 @@ public:
     virtual std::uint32_t GetToolViewId() = 0;                                             // [47] 0x178
     virtual void GetPlacementParams(cSC4NetworkPlacementParams& out) = 0;                  // [48] 0x180
     virtual void QueryUserForPotentialIntersections() = 0;                                 // [49] 0x188
+    virtual bool HasPotentialIntersections() const { return true; }                        // port: it has something to ask about
+    virtual void DezonePlaced() {}                                                         // port: the power lines' DezonePendingPoleCells
     // [50] 0x190 DestroyOccupantsAndResolve — on cSC4NetworkTool (the vector of the port's occupant class).
     // [51] / [52] 0x198 / 0x1a0 the complete / deleting destructor.
     virtual void GetFailureReasonString(std::uint32_t reason, cRZString& out) = 0;         // [54] 0x1b0
@@ -824,6 +826,7 @@ public:
     void PlaceNetworkOccupantById(int x, int z, std::uint32_t pieceId, bool usable, std::uint32_t networkType);
     int GetCostOfSolution() override;                                    // i386 0x00124dbe
     void QueryUserForPotentialIntersections() override;                   // i386 0x0012b18c
+    bool HasPotentialIntersections() const override { return !unknown10_.empty(); }
     bool Shutdown() override;                                             // 0x100187ce8
     void Reset() override;                                                // 0x10018fdaa
     bool OccupantExists(int x, int z, std::uint32_t typeMask, std::uint32_t& occupantId) override;  // 0x10018fe2e

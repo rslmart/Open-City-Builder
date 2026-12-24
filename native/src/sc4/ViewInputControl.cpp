@@ -30,7 +30,9 @@ void cSC4ViewInputControl::FinalRelease() {
 
 bool cSC4ViewInputControl::Init() {
     if (initialized_) return true;
-    if (!cursor_ && cursorId_ != 0) {
+    if (platform::OnSimThread()) {
+        cursorStale_ = cursorId_ != 0;   // the view shows it (cSC4View3DWin::ShowToolCursor)
+    } else if (!cursor_ && cursorId_ != 0) {
         if (cIGZCursorManager* manager = g_host->WindowManager()->GetCursorManager()) {
             cursor_ = manager->LoadCursor(cursorId_);
             if (cursor_) cursor_->AddRef();
@@ -40,16 +42,19 @@ bool cSC4ViewInputControl::Init() {
     view3D_ = g_host->View3D();
     if (view3D_) view3D_->AddRef();
     winMgr_ = g_host->WindowManager();
-    winMgr_->AddRef();
+    managerCounted_ = !platform::CityWorkerExists();
+    if (managerCounted_) winMgr_->AddRef();
     initialized_ = true;
     return true;
 }
 
 bool cSC4ViewInputControl::Shutdown() {
     if (initialized_) {
-        if (winMgr_) { winMgr_->Release(); winMgr_ = nullptr; }
+        if (winMgr_ && managerCounted_) winMgr_->Release();
+        winMgr_ = nullptr;
         if (view3D_) { view3D_->Release(); view3D_ = nullptr; }
-        if (cursor_) { cursor_->Release(); cursor_ = nullptr; }
+        if (cursor_) platform::ToolReplyQueue().Make([cursor = cursor_] { cursor->Release(); });
+        cursor_ = nullptr;
         initialized_ = false;
     }
     return true;

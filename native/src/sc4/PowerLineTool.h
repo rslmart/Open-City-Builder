@@ -233,6 +233,7 @@ public:
     // --- cISC4NetworkTool overrides (recovered slots) ---
     bool Init() override;                                             // [3] 0x1002ecf2a
     bool Shutdown() override;                                         // [4] 0x1002ed32a
+    void DezonePlaced() override { DezonePendingPoleCells(); }
     void UpdateOnZoneChange(SC4RectU rect, std::uint32_t network) override;  // [10] 0x1002ec3c2 (i386 0x0022e388)
     std::uint32_t CursorId() override;                                // [43] 0x1002ea220
     std::uint32_t DirectionalCursorBase() override;                   // [44] 0x1002ea22c
