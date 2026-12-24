@@ -659,7 +659,7 @@ bool cRZFile::Rename(const cIGZString& from, const cIGZString& to) {
 
 bool cRZFile::RenameNoReplace(const cIGZString& from, const cIGZString& to) {
 #if defined(_WIN32)
-    return ::rename(NativePath(from), NativePath(to)) == 0;   // the CRT's rename never replaces a file
+    return MoveFileExA(NativePath(from), NativePath(to), MOVEFILE_WRITE_THROUGH) != 0;   // (without REPLACE_EXISTING: never over a file)
 #else
     // a hard link fails when the name is taken; a file system without links (FAT, some network shares) checks, then renames
     // (known limit there: a file that appears between the check and the rename is replaced)
