@@ -1,14 +1,17 @@
 // The city lock (platform/CityLock.h) with a fake simulator: release windows only at depth 0, rule H (a tick ends when the main
 // thread asks), the turnstile, park, the day wait, quit (worker asleep, after a cut tick, parked), lockstep (one tick per
-// request, the counted clock handed over, refused when parked) and the owner checks.
+// request, the counted clock handed over, refused when parked), the one way to have the whole city with the simulation stopped
+// (CityExclusive), a test script's ways with the thread (app/ScriptView.h) and the owner checks.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <thread>
 
+#include "app/ScriptView.h"
 #include "platform/CityLock.h"
 #include "platform/CrtRand.h"
+#include "platform/ToolEvents.h"
 #include "platform/TurnCause.h"
 
 using namespace platform;
@@ -26,6 +29,7 @@ struct Fake final : CityWorkerHooks {
     std::atomic<std::uint32_t> days{0};
     std::atomic<int> ticks{0}, cutByWanted{0}, startedWanted{0}, ownedInTick{0}, clockInTick{0};
     std::atomic<std::uint32_t> lastNumber{0};
+    std::atomic<bool> busy{false};   // a tick has begun; read and written relaxed: it tells the thread sanitizer nothing about the order
     std::atomic<int> drawn{-1};   // a random draw made in the tick (the shared rand state)
     bool CanTick() override { return can; }
     double MsUntilTick() override { return untilMs; }
@@ -33,6 +37,17 @@ struct Fake final : CityWorkerHooks {
     std::atomic<bool> pauses{false};
     std::atomic<bool> behind{false};
     bool Behind() override { return behind; }
+    std::atomic<int> work{0}, works{0}, worksAfterTick{0};   // pieces left, pieces made (by the owner), ticks among them
+    std::atomic<bool> holds{false};
+    bool HasWork() override { return work > 0; }
+    void Work() override {
+        if (OwnsCityLock()) ++works;
+        if (ticks > 0) ++worksAfterTick;
+        const double end = Now() + 2;
+        while (Now() < end && !CityLockWanted()) Sleep(0.2);
+        --work;
+    }
+    bool HoldsSteps() override { return holds; }
     std::atomic<int> turnsEnded{0};
     void EndTurn() override { if (OwnsCityLock()) ++turnsEnded; }
     void Step() override {
@@ -40,8 +55,13 @@ struct Fake final : CityWorkerHooks {
         if (pauses) can = false;   // an effect that the step starts pauses the simulation
         ticksBeforeStep = ticks.load();
     }
+    std::atomic<int> events{0};
+    void HandleToolEvents() override {
+        ToolEventQueue().Drain([](const ToolEvent&) { return true; }, [this](const ToolEvent&) { ++events; });
+    }
     std::uint32_t Tick(std::uint32_t number) override {
         ++ticks;
+        busy.store(true, std::memory_order_relaxed);
         if (once) can = false;
         lastNumber = number;
         if (OwnsCityLock()) ++ownedInTick;
@@ -136,6 +156,13 @@ int main() {
     }
     CityShutdownRelease();   // no worker: nothing
     CHECK(!CityLockstepTick(1, true));
+    {   // no worker (the mod off): a script's verbs run no frame of their own and move nothing; its input is just run
+        int ran = 0;
+        const auto never = [] { CHECK(false); };
+        CHECK(!native::MoveScriptView({never, [] { return true; }, never, never, [] { return false; }}, 3));
+        native::PlayScriptInput(never, [] { return true; }, [&] { ++ran; });
+        CHECK(ran == 1);
+    }
 
     // ---- normal mode ----
     Fake fake;
@@ -446,6 +473,49 @@ int main() {
         CHECK(fake.steps == steps);
         fake.can = true;
     }
+    // work that was left in pieces runs ahead of the ticks, a turn gets between two pieces, and no step of its own comes while
+    // the work holds it
+    {
+        fake.tickMs = 1.0;
+        fake.can = false;
+        { CityReleaseWindow window; Sleep(5); }
+        fake.ticks = fake.steps = fake.works = fake.worksAfterTick = 0;
+        fake.work = 1000;
+        fake.holds = true;
+        {
+            const CityLoop loop;
+            {
+                const NestScope frame;
+                CHECK(CityBeginFrame(true, true) && CityHandStep(true));
+                fake.can = true;
+                CityEndFrame();
+            }
+            Sleep(120);
+            const int steps = fake.steps;   // the one the turn asked for
+            CHECK(fake.works >= 10 && fake.works < 1000 && fake.ticks == 0 && steps <= 1);
+            int taken = 0;
+            double longest = 0;
+            for (int i = 0; i < 5; ++i) {
+                const double began = Now();
+                const NestScope frame;
+                bool turn = CityBeginFrame(true, true);
+                for (int tries = 0; !turn && tries < 20; ++tries) {
+                    Sleep(1);
+                    turn = CityBeginFrame(true, true);
+                }
+                longest = std::max(longest, Now() - began);
+                taken += turn;
+                CityEndFrame();
+                Sleep(10);
+            }
+            CHECK(taken == 5 && longest < 500.0 && fake.steps == steps);
+            fake.holds = false;
+            fake.work = 20;
+            Sleep(150);
+            CHECK(fake.work == 0 && fake.steps > steps && fake.ticks > 0 && fake.worksAfterTick == 0);
+        }
+        fake.work = 0;
+    }
     // when a turn is wanted: never without a cause; a click at once; the rest at the interval and after the simulation's share, what
     // only waits to be heard less often
     {
@@ -455,7 +525,109 @@ int main() {
         CHECK(!TurnWanted(held, false, 60, 33, 0) && TurnWanted(held, false, 100, 33, 0) && TurnWanted(held | input, false, 60, 33, 0));
         CHECK(!TurnWanted(later, false, 200, 33, 0) && TurnWanted(later, false, 250, 33, 0) && TurnWanted(later | held, false, 100, 33, 0));
         CHECK(!(kPictureCauses & (held | later | Bit(TurnCause::Timer))) && (kPictureCauses & Bit(TurnCause::Store)));
-        CHECK(TurnCauseNames(held | input | Bit(TurnCause::Textures)) == "input+held+textures" && TurnCauseNames(0) == "-");
+        CHECK(TurnCauseNames(held | input | Bit(TurnCause::Shake)) == "input+held+shake" && TurnCauseNames(0) == "-");
+    }
+    // CityExclusive: between two pictures that go by turns it takes the city and gives it back, also nested in another and when left early;
+    // in a turn it keeps the turn's end from letting the simulation in; what the mouse sends meanwhile is handled after it
+    {
+        fake.tickMs = 1.0;
+        fake.can = true;
+        fake.days = 0;
+        const CityLoop loop;
+        const auto frame = [](bool wants) {
+            const NestScope nest;
+            CityBeginFrame(true, wants);
+            CityEndFrame();
+        };
+        frame(false);   // the first has the city still
+        CHECK(!OwnsCityLock());
+        const auto ticking = [&] {
+            const int from = fake.ticks;
+            const double limit = Now() + 5000;
+            while (fake.ticks < from + 3 && Now() < limit) Sleep(0.5);
+            return fake.ticks >= from + 3;
+        };
+        CHECK(ticking());
+        const std::uint64_t waits = s.waits;
+        {
+            const CityExclusive save("save");
+            CHECK(OwnsCityLock());
+            const int ticks = fake.ticks, events = fake.events;
+            ToolEventQueue().Push({});
+            {
+                const CityExclusive inner("cheat");
+                CHECK(OwnsCityLock());
+            }
+            CHECK(OwnsCityLock());
+            Sleep(30);
+            CHECK(fake.ticks == ticks && fake.events == events);
+        }
+        CHECK(!OwnsCityLock() && s.turns && s.parkDepth == 0 && s.nest == 0 && s.waits == waits);
+        CHECK(ticking() && fake.events == 1);
+        [] {
+            const CityExclusive load("load");
+            if (OwnsCityLock()) return;
+            std::printf("FAIL line %d: the scope took nothing\n", __LINE__);
+            ++failures;
+        }();
+        CHECK(!OwnsCityLock() && s.parkDepth == 0);
+        {   // inside a turn: the picture's free part and the frame's end leave the city where it is
+            const NestScope nest;
+            for (int i = 0; i < 100 && !CityBeginFrame(true, true); ++i) Sleep(2);
+            CHECK(OwnsCityLock());
+            {
+                const CityExclusive dialog("dialog");
+                { const CityFreePart part(true); CHECK(!part.Open()); }
+                CHECK(OwnsCityLock());
+            }
+            CHECK(OwnsCityLock());   // the turn's, not the scope's to give
+            CityEndFrame();
+            CHECK(!OwnsCityLock());
+        }
+        {   // the steps come without a turn: the scope takes that away once it has the city, which the simulation thread reads it with
+            fake.tickMs = 20.0;
+            {
+                const NestScope nest;
+                for (int i = 0; i < 100 && !CityBeginFrame(true, true); ++i) Sleep(2);
+                CHECK(OwnsCityLock());
+                CityHandStep(true);
+                CityEndFrame();
+            }
+            static bool before;
+            before = false;
+            s.beforeHook = [] { before = CityLockData().stepsAlone; };   // the thread is about to go for the city
+            fake.busy.store(false, std::memory_order_relaxed);
+            for (const double limit = Now() + 5000; !fake.busy.load(std::memory_order_relaxed) && Now() < limit;) Sleep(0.5);
+            CHECK(fake.busy.load(std::memory_order_relaxed));
+            {
+                const CityExclusive save("busy");
+                CHECK(before && !s.stepsAlone);
+            }
+            CHECK(s.stepsAlone);
+            s.beforeHook = nullptr;
+        }
+    }
+    // a test script's ways (app/ScriptView.h): its moves and its input come between two pictures, while the city is free; where the view
+    // cannot be moved so, the move waits for a turn
+    {
+        int moved = 0, held = 0, pressed = 0, waited = 2;
+        bool free = true;
+        const native::ScriptView view{[] {
+                                          Sleep(1);   // the display
+                                          const NestScope nest;
+                                          if (CityBeginFrame(true, native::g_cityInbox.Waiting() != 0)) native::g_cityInbox.Run();
+                                          CityEndFrame();
+                                      },
+                                      [&] { return free; },
+                                      [&] { CHECK(!OwnsCityLock()); ++moved; },
+                                      [&] { CHECK(OwnsCityLock()); ++held; },
+                                      [] { return false; }};
+        CHECK(native::MoveScriptView(view, 3) && moved == 3 && held == 0);
+        CHECK(OwnsCityLock() && !s.loop);
+        free = false;
+        CHECK(native::MoveScriptView(view) && moved == 3 && held == 1);
+        native::PlayScriptInput(view.frame, [&] { return waited-- > 0; }, [&] { CHECK(!OwnsCityLock()); ++pressed; });
+        CHECK(pressed == 1 && waited < 0 && OwnsCityLock() && !s.loop);
     }
     // quit after a cut tick: the main thread got the lock back mid-tick, then quits; the worker exits and is joined
     fake.tickMs = 400.0;

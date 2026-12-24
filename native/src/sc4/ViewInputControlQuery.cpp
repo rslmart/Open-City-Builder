@@ -13,6 +13,7 @@
 #include "sc4/CompressedRouteReader.h"
 #include "sc4/LotConfiguration.h"
 #include "sc4/TractDeveloper.h"
+#include "rz/cRZAutoRefCount.h"
 #include "rz/cRZDate.h"
 #include "rz/cRZOFStream.h"
 #include <initializer_list>
@@ -209,9 +210,15 @@ bool cSC4ViewInputControlQuery::Init() {
         messages->AddNotification(target, kMsgUpdatePaths);
     }
     tipTimer_.SetCallbackFunction(&cSC4ViewInputControlQuery::MouseTipCallback, this);
-    tipEnabled_ = true;
     if (IQueryView* view = host->QueryView()) showCoordinates_ = view->ShowCoordinates();
-    if (cISC4WinCalloutBox* callout = host->CreateCalloutBox()) {
+    platform::ToolReplyQueue().Make([this] { CreateCallout(); });   // port: the callout and the timer are the main thread's
+    if (network) CreateLegendWindows();
+    return true;
+}
+
+void cSC4ViewInputControlQuery::CreateCallout() {
+    tipEnabled_ = true;
+    if (cISC4WinCalloutBox* callout = QueryHost()->CreateCalloutBox()) {
         callout->SetTextFontStyle(0xa85f1a83);
         callout->SetTitleFontStyle(0x0a52f5c6);
         cRZRect avoid;
@@ -224,8 +231,24 @@ bool cSC4ViewInputControlQuery::Init() {
         if (cIGZWin* viewWin = ViewWindow()) viewWin->ChildAdd(callout->AsIGZWin());
         callout_ = callout;
     }
-    if (network) CreateLegendWindows();
-    return true;
+}
+
+void cSC4ViewInputControlQuery::EndTip() {
+    HideTip();
+    // The call may wait there: it holds the tool. Made at once it must not: letting go of a tool that nobody counts would delete it.
+    platform::ToolReplyQueue().Make([this, kept = cRZAutoRefCount<cSC4ViewInputControl>(platform::OnSimThread() ? this : nullptr)]() mutable {
+        DeleteCallout();
+        tipEnabled_ = false;
+        // Without the city its count is not this thread's: the city's owner lets the tool go.
+        platform::ToolEventQueue().Return([kept = std::move(kept)] {});
+    });
+}
+
+void cSC4ViewInputControlQuery::DeleteCallout() {
+    if (!callout_) return;
+    if (cIGZWin* viewWin = ViewWindow()) viewWin->ChildDelete(callout_->AsIGZWin());
+    callout_->Release();
+    callout_ = nullptr;
 }
 
 cIGZWin* cSC4ViewInputControlQuery::ViewWindow() {
@@ -285,11 +308,13 @@ void cSC4ViewInputControlQuery::LegendView::SetButtonToggleState(cIGZWin* dialog
 bool cSC4ViewInputControlQuery::Shutdown() {
     if (!initialized_) return true;
     IQueryHost* host = QueryHost();
-    if (IQueryView* view = host ? host->QueryView() : nullptr) view->ClearTip(kTipOwner);
-    if (callout_) {
-        if (cIGZWin* viewWin = ViewWindow()) viewWin->ChildDelete(callout_->AsIGZWin());
-        callout_->Release();
-        callout_ = nullptr;
+    // Port: on the simulation thread the callout and the timer are the main thread's, later. Elsewhere the original's order.
+    const bool later = platform::OnSimThread();
+    if (later) {
+        EndTip();
+    } else {
+        if (IQueryView* view = host ? host->QueryView() : nullptr) view->ClearTip(kTipOwner);
+        DeleteCallout();
     }
     if (legendMinimized_) {
         if (host) host->DetachWinProc(legendMinimized_);
@@ -325,7 +350,7 @@ bool cSC4ViewInputControlQuery::Shutdown() {
         messages->RemoveNotification(target, kMsgDialogTick);
         messages->RemoveNotification(target, kMsgUpdatePaths);
     }
-    if (tipTimer_.IsRunning()) {
+    if (!later && tipTimer_.IsRunning()) {
         tipEnabled_ = false;
         tipTimer_.Stop();
     }

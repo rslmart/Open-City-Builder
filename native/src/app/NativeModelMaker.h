@@ -4,6 +4,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace gd { class cIGZGDriver; }
@@ -40,6 +41,12 @@ sc4::cSC4ModelMaker* CityModelMaker();
 bool NativeModelLoaderViewCovered();   // the background loader has the view's models in (or there is no loader / no load)
 void NativeModelLoaderCoverView();     // the loader makes the view's models now (sc4::cSC4ModelBackgroundLoader::CoverViewNow)
 bool NativeModelLoaderIdle();          // nothing left to load
+// Built-in mod "simthread", with the city: a slice in pieces waits to be gone on with; one more piece; a picture now would show
+// it half done; and the longest call in milliseconds and the cells made since the last time it was asked.
+bool NativeModelLoaderPiecesWaiting();
+void NativeModelLoaderPiece();
+bool NativeModelLoaderHoldsPicture();
+std::pair<double, std::uint32_t> NativeModelLoaderTakePieceStats();
 void NativeModelLoaderReport();        // kit verb `modelloader`
 void NativeModelLoaderResume();        // kit verb `modelloader`: a held loader (SC4_SAVECOVER=off) goes on
 // The model maker's hosts and factories, and the renderer its models go into: before the view makes the model maker

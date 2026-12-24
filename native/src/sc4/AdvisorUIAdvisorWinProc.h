@@ -22,6 +22,7 @@
 // Moods per head: get_advisor_mood = the lowest mood of the advisor's current advices, starting from 7 and stopping
 // at 0; an advisor without advices is 3 (neutral).
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <list>
 #include <map>
@@ -111,7 +112,13 @@ void SetAdvisorUIAdvisorHost(IAdvisorUIAdvisorHost* host);
 
 class cSC4AdvisorUIAdvisorWinProc : public gz::cIGZWinProc, public cIGZMessageTarget2, public platform::TurnNeeds, public platform::HearsInput {
 public:
-    Need Needs(cIGZMessage2*) const override { return Need::Later; }   // port: it keeps the city's advices, the news can be a moment late
+    // Port: it keeps the city's advices, the news can be a moment late. Hidden it shows nothing: it takes none, and reads them again when it
+    // is shown.
+    Need Needs(cIGZMessage2*) const override {
+        if (visible_) return Need::Later;
+        missed_ = true;
+        return Need::No;
+    }
     cSC4AdvisorUIAdvisorWinProc();             // @ 0x0020069c: reference count 0, ids -1
     virtual ~cSC4AdvisorUIAdvisorWinProc();    // @ 0x00200758
 
@@ -172,7 +179,8 @@ private:
     cRZAutoRefCount<cSC4AdvisorUIImageWinProc> heads_[kAdvisorWindowAdvisorCount];   // +0x38
     bool notificationsRegistered_ = false;                         // +0x54
     bool large_ = false;                                           // +0x55 the large single-advisor layout was chosen
-    bool visible_ = false;                                         // +0x56
+    std::atomic<bool> visible_{false};                             // +0x56 (port: asked from the simulation thread)
+    mutable std::atomic<bool> missed_{false};                      // port: news was left out since it was last read
     int layout_ = 0;                                               // +0x58 0 all, 1 small, 2 large
     cRZAutoRefCount<cIGZWinAdviceList> adviceList_;                // +0x5c
     std::list<cRZAutoRefCount<cISC4Advice>> messages_;             // +0x60

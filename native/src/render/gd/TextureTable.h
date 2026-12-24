@@ -101,24 +101,24 @@ public:
     bool HasAlpha(std::uint32_t id) const;
     bool SetParam(std::uint32_t id, std::uint32_t param, std::uint32_t value);
     bool Empty() const;   // nothing waits for the next run
-    std::uint64_t Freed() const { return freed_; }   // main thread: the textures that are gone, so far
 
 private:
     struct Command {
         enum Kind : std::uint8_t { kCreate, kLoad, kFree } kind = kFree;
         std::uint32_t id = 0, hint = 0, format = 0, level = 0, x = 0, y = 0, width = 0, height = 0, mips = 0, gdFormat = 0, gdType = 0;
         bool compressed = false;
+        std::uint64_t picture = 0;   // kFree: the last one begun when it was asked for
         std::vector<std::uint8_t> pixels;
     };
     std::uint32_t RunQueued();
-    void Delete(std::uint32_t id, cTextureTable::Lock& lock);
+    void Delete(std::uint32_t id, std::uint64_t picture, cTextureTable::Lock& lock);
     cTextureTable::Lock Lock() const;   // the mutex, or nothing without a simulation thread
     cTextureTable& table_;
     mutable std::mutex mutex_;
     std::vector<Command> queue_;
     std::vector<Command> running_;   // the run under way (main thread only); empty between runs, keeps its storage
-    std::uint64_t freed_ = 0;                // main thread only
-    std::vector<std::uint32_t> freeLater_;   // deletes that came up outside the main thread's turn: made in its next one
+    struct Waiting { std::uint32_t id; std::uint64_t picture; };
+    std::vector<Waiting> freeLater_;   // main thread only: deletes that a run after this one makes (Delete)
 };
 
 // Decodes `pixels` (a source format of nSGLDX7::eSupportedSourceFormat) into BGRA8 at the precision of `internalFormat`

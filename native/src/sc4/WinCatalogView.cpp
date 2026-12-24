@@ -313,6 +313,15 @@ bool cSC4WinCatalogView::GZOnMouseExit(cIGZWin*) {
     return true;
 }
 
+// Port (built-in mod "simthread"): a click needs the city if what the notification target does with it does. A submenu's button does.
+bool cSC4WinCatalogView::InputFree(const cGZMessage& m) const {
+    if (!IsMouse(m)) return false;
+    if (m.type != kGZMsgMouseUpL || highlighted_ < 0 || !items_[highlighted_]->GetEnabled()) return true;   // nothing is chosen
+    cISC4CatalogItem* item = items_[highlighted_];
+    if (submenus::On() && item->GetItemType() == submenus::kSubmenuItemType) return false;
+    return TakesFree(notify_, cGZMessage{kGZMsgCommand, kCatalogMsgItemChosen, item->GetItemType(), item->GetItemID()});
+}
+
 bool cSC4WinCatalogView::GZOnMouseUpL(int, int, std::uint32_t) {
     if (highlighted_ < 0 || !items_[highlighted_]->GetEnabled()) {
         Sound(kCatalogSoundDisabled);

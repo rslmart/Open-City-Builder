@@ -55,6 +55,7 @@ void NoteFramePresented() { g_presented.fetch_add(1, std::memory_order_relaxed);
 
 void TickAnimationOnly(bool (*pick)(cIGZMessageTarget2*)) { if (g_atm) g_atm->TickOnly(pick); }
 bool AnimatesAny(bool (*pick)(cIGZMessageTarget2*)) { return g_atm && g_atm->HasAny(pick); }
+sc4::cSC4AnimationTickManager::Longest LongestAnimationTick() { return g_atm ? g_atm->LongestTick() : sc4::cSC4AnimationTickManager::Longest{}; }
 void TickWindows(bool city) { g_windowWaits = g_atm && g_atm->TickFree(platform::PerfNowMs(), city); }
 bool WindowTickWaits() { return g_windowWaits; }
 

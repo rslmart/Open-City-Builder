@@ -92,6 +92,8 @@ public:
     std::uint32_t TickExcept(bool (*skip)(cIGZMessageTarget2*));
     void TickOnly(bool (*pick)(cIGZMessageTarget2*));
     bool HasAny(bool (*pick)(cIGZMessageTarget2*)) const;   // TickOnly would tick one
+    struct Longest { double ms = 0; const char* type = "-"; std::uint32_t ticked = 0; };
+    const Longest& LongestTick() const { return longest_; }   // of the last TickExcept, with SC4_PERFLOG: its slowest object and how many it ticked
     // The windows that need no city for their tick (platform/MainSide.h), from the main thread at the machine's time nowMs, each at its
     // bucket's rate. Without the city it reaches only their own list, which changes in a turn alone, never the buckets: the simulation
     // thread may be in them. True: one is due that needs the city, and there is none (city: this thread has it).
@@ -165,6 +167,7 @@ private:
     std::uint32_t onlyCount_ = 0, onlyBucketTime_[4] = {0, 0, 0, 0};                 // TickOnly's
     struct FreeTick { cIGZMessageTarget2* object; const platform::TicksWithoutCity* window; int every, passes; double last; };
     std::vector<FreeTick> free_;                   // TickFree's: objects of the buckets, which keep the reference
+    Longest longest_;
     cRZMessage2Standard* freeMessage_ = nullptr;   // the other pass may be using message_
 };
 

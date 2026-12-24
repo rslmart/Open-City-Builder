@@ -264,6 +264,7 @@ public:
     std::vector<const OverlayResource*> shadowsUsed, decalsUsed;   // whose textures the arrays name; alive as long as the arrays stand
     unsigned shadowBuilds = 0, decalBuilds = 0;
     std::uint64_t sentLight = 0;   // the city's: the light revision of its last packet; 0: that packet is not whole
+    std::uint64_t sent = 0;        // the city's: the serial of the last whole one
 
 private:
     template <class Value>

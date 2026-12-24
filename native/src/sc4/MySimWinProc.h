@@ -56,6 +56,7 @@
 // IMySimWinProcHost; the unrecovered neighbours (cISC4MySimAgentSimulator, cSC4WinAdviceList, cSC4PickSimWinProc and
 // the vehicle/pedestrian model lists) are the small I* seams below.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <list>
 #include <map>
@@ -244,7 +245,10 @@ class cSC4MySimWinProc final : public gz::cIGZWinProc, public cIGZMessageTarget2
 public:
     Need Needs(cIGZMessage2* message) const override {   // port: it keeps the city's advices, the news can be a moment late
         const std::uint32_t type = message->GetType();
-        return type == kMySimMsgAdviceAdded || type == kMySimMsgAdviceChanged || type == kMySimMsgAdviceRemoved ? Need::Later : Need::Now;
+        const bool news = type == kMySimMsgAdviceAdded || type == kMySimMsgAdviceChanged || type == kMySimMsgAdviceRemoved;
+        // Hidden it shows none of it: Show reads the sims again, and a sim's page its advices.
+        if (!shown_ && (news || type == kMessageMySimsChanged)) return Need::No;
+        return news ? Need::Later : Need::Now;
     }
     explicit cSC4MySimWinProc(gz::cIGZWinGen* panel);   // @ 0x100315330
     ~cSC4MySimWinProc() override;                       // @ 0x100315536
@@ -318,7 +322,7 @@ private:
     std::uint32_t simCount_ = 0;              // +0xa4
     std::uint32_t mode_ = 1;                  // +0xa8
     std::uint32_t large_ = 0;                 // +0xac
-    bool shown_ = false;                      // +0xb0
+    std::atomic<bool> shown_{false};          // +0xb0 (port: asked from the simulation thread)
     std::uint32_t totalIcons_ = 0;            // +0xb4
     std::uint32_t iconsPerPage_ = kMySimIconsPerPageVehicles;   // +0xb8
     std::int32_t iconPage_ = 0;               // +0xbc

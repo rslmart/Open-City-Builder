@@ -255,7 +255,7 @@ struct FakeAccelerator final : cIGZWinKeyAccelerator {
         lastModifiers = modifiers;
         lastDown = keyDown;
         ++tests;
-        if (found) result = cGZMessage{0x4242, 7, 8, 9};
+        if (found) result = cGZMessage{command, 7, 8, 9};
         return found;
     }
     int GetKeysForAccelerator(std::uint32_t, std::uint32_t*, std::uint32_t&) override { return 0; }
@@ -263,6 +263,7 @@ struct FakeAccelerator final : cIGZWinKeyAccelerator {
     int tests = 0;
     std::uint32_t lastKey = 0, lastModifiers = 0;
     bool lastDown = false, found = false;
+    std::uint32_t command = 0x4242;
 };
 struct FakeCoverage final : ICoverageHelper3D {
     int inits = 0, shutdowns = 0;
@@ -800,7 +801,7 @@ struct FakePanelButton final : cGZWin, gz::cIGZWinBtn {
 // ------------------------------------------------------------------------------------------------ the host
 int gDataViewHolds = 0;   // HoldDataView's balance
 struct FakeHost final : IView3DWinHost {
-    void HoldDataView(bool hold) override { CHECK(platform::OnMainThread()); gDataViewHolds += hold ? 1 : -1; }
+    void HoldDataView(bool hold) override { CHECK(platform::OwnsCityLock()); gDataViewHolds += hold ? 1 : -1; }
     FakeMessageServer server;
     FakeNotification notifications;
     FakeAccelerator accelerator;
@@ -1130,6 +1131,14 @@ struct FakeHost final : IView3DWinHost {
     void StartAnimationTicks() override { native::StartAnimationTicks(); }   // the game's own
     void StopAnimationTicks() override { native::StopAnimationTicks(); }
     bool PopupModalDialogsSafe() override { return popupSafe; }
+    std::optional<std::pair<int, int>> freeView;   // zoom, rotation
+    bool showsCityView = true;
+    bool ShowsCityView() override { return showsCityView; }
+    bool AskedView(int& zoom, int& rotation) override {
+        if (freeView) zoom = freeView->first, rotation = freeView->second;
+        return freeView.has_value();
+    }
+    void AskView(int zoom, int rotation) override { freeView = {zoom, rotation}; }
     bool withoutTurn = false, freeScroll = false;
     std::vector<float> freeScrolls;
     bool PaintsWithoutTurn() override { return withoutTurn; }
@@ -1151,10 +1160,17 @@ struct FakeHost final : IView3DWinHost {
     }
     int placeLots = 0;
     std::uint32_t lastPlaceLot = 0;
-    cSC4ViewInputControl* CreatePlaceLotTool(std::uint32_t lot) override { ++placeLots; lastPlaceLot = lot; return nullptr; }
+    cSC4ViewInputControl* CreatePlaceLotTool(std::uint32_t lot) override { ++placeLots; lastPlaceLot = lot; return toolToCreate; }
+    cSC4ViewInputControl* CreateDemolishTool() override { return toolToCreate; }
+    cSC4ViewInputControl* CreateNetworkTool(int) override { return toolToCreate; }
+    cSC4ViewInputControl* CreateQueryTool(int, std::uint32_t) override { return toolToCreate; }
+    cSC4ViewInputControl* CreateDispatchTool(int) override { return toolToCreate; }
+    cSC4ViewInputControl* CreateLabelTool() override { return toolToCreate; }
+    cSC4ViewInputControl* CreateSignLabelDemolishTool() override { return toolToCreate; }
+    bool CursorOverView(cIGZWin*, int& x, int& y) override { x = 33; y = 44; return true; }
     int signTools = 0, saves = 0, regionRequests = 0;
     bool lastSaveAnnounce = false, lastSaveAlternate = false;
-    cSC4ViewInputControl* CreateSignTool() override { ++signTools; return nullptr; }
+    cSC4ViewInputControl* CreateSignTool() override { ++signTools; return toolToCreate; }
     void RequestSaveCity(bool announce, bool alternate) override { ++saves; lastSaveAnnounce = announce; lastSaveAlternate = alternate; }
     bool lastRegionAsk = true;
     void RequestGoToRegionView(bool ask) override { ++regionRequests; lastRegionAsk = ask; }
@@ -1179,7 +1195,7 @@ struct FakeHost final : IView3DWinHost {
 struct ControlLog {
     int inits = 0, shutdowns = 0, activations = 0, deactivations = 0, mouseExits = 0;
     int characters = 0, keysDown = 0, keysUp = 0, wheels = 0;
-    int downL = 0, downR = 0, upL = 0, upR = 0, moves = 0;
+    int downL = 0, downR = 0, upL = 0, upR = 0, moves = 0, lastX = 0;
     std::vector<std::uint32_t> keys;
     bool handleCharacter = false, handleKeyDown = false, handleKeyUp = false, handleWheel = false;
     bool handleDownL = false, handleDownR = false, handleUpL = false, handleUpR = false, handleMove = false;
@@ -1189,6 +1205,7 @@ struct ControlLog {
     int refusedX = -1;
     std::string heard;   // of the left button, and from which thread
     void Hear(const char* what) { heard += std::string(platform::OnMainThread() ? "m:" : "s:") + what + ' '; }
+    std::function<bool()> pick;   // asked at the release
     int held = 0;   // activations and deactivations while the data view was held
 };
 struct TestControl final : cSC4ViewInputControl {
@@ -1220,11 +1237,12 @@ struct TestControl final : cSC4ViewInputControl {
     bool OnMouseUpL(int, int, std::uint32_t) override {
         ++log_.upL;
         log_.Hear("up");
+        if (log_.pick) log_.Hear(log_.pick() ? "hit" : "miss");
         if (log_.captures) ReleaseCapture();
         return log_.handleUpL;
     }
     bool OnMouseUpR(int, int, std::uint32_t) override { ++log_.upR; return log_.handleUpR; }
-    bool OnMouseMove(int, int, std::uint32_t) override { ++log_.moves; log_.Hear("move"); return log_.handleMove; }
+    bool OnMouseMove(int x, int, std::uint32_t) override { ++log_.moves; log_.lastX = x; log_.Hear("move"); return log_.handleMove; }
     bool OnMouseExit() override { if (!platform::OnMainThread()) log_.Hear("exit"); ++log_.mouseExits; return true; }
     bool HoverOnSimThread() override { return log_.hovers; }
     bool PressOnSimThread() override { return log_.presses; }
@@ -1311,8 +1329,8 @@ struct ToolThread final : platform::CityWorkerHooks {
     void HandleToolEvents() override {
         if (app) return native::HandleToolEvents();
         if (platform::OnMainThread()) platform::ToolReplyQueue().Run();
-        platform::ToolEventQueue().Drain([&](const platform::ToolEvent& e) { return platform::OnMainThread() || (!stops && view->ToolsTake(e)); },
-                                         [&](const platform::ToolEvent& e) { view->ToolsHandle(e); });
+        platform::ToolEventQueue().Drain([&](const platform::ToolEvent& e) { return platform::OnMainThread() || (!stops && (e.call || view->ToolsTake(e))); },
+                                         [&](const platform::ToolEvent& e) { if (e.call) e.call(); else view->ToolsHandle(e); });
     }
 };
 // The same through the real window manager: a drag that began in the city and ends over a panel. The tool has the release before the panel hears
@@ -1448,15 +1466,21 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     {   // the mouse leaves the view: the tools hear of it there too, after the move before it
         const auto takes = [&](std::uint32_t type, std::uint32_t flags) { return view.InputFree(cGZMessage{type, 20, 20, std::uint64_t{flags} << 16}); };
         CHECK(takes(kGZMsgMouseExit, 0) && takes(kGZMsgMouseMove, 0x10) && !takes(kGZMsgMouseMove, 0x20) && !takes(kGZMsgMouseWheel, 0) && !takes(kGZMsgMouseDownR, 0));
+        host.freeView = {2, 0};   // a step can make the view: the wheel needs no turn
+        CHECK(takes(kGZMsgMouseWheel, 0));
+        host.freeView.reset();
         const platform::CityReleaseWindow free;
         log.heard.clear();
         CHECK(view.GZOnMouseMove(20, 20, 0x10) && view.GZOnMouseExit(nullptr) && wait(done));
     }
     CHECK(log.heard == "s:move s:exit ");
-    {   // the toolbar's clicks: the speed and the pause go to the simulation thread, the menus wait for a turn
+    {   // the toolbar's clicks: the speed and the pause go to the simulation thread, the building menus wait for a turn
         const auto hears = [&](std::uint64_t command, std::uint32_t button) { return view.HearsFree(cGZMessage{kGZMsgCommand, command, button, 0}); };
         CHECK(hears(gz::kBtnCmdActivated, 0x4a4fbb60) && hears(gz::kBtnCmdActivated, 0xc998bb81) && hears(gz::kBtnCmdHoverChanged, 0xa994824d));
-        CHECK(!hears(gz::kBtnCmdActivated, 0xa994824d) && !hears(gz::kBtnCmdActivated, 0x4992046a) && !hears(gz::kBtnCmdOnChanged, 0x2988bc85));
+        CHECK(!hears(gz::kBtnCmdActivated, 0x37) && !hears(gz::kBtnCmdActivated, 0x4992046a) && !hears(gz::kBtnCmdOnChanged, 0x2988bc85));
+        // the speed selector's arrows and the mission panel's less / more
+        CHECK(hears(gz::kBtnCmdActivated, 0x0cbc4f11) && hears(gz::kBtnCmdActivated, 0x0cbc4f13));
+        CHECK(hears(gz::kBtnCmdActivated, 0x4bb92c20) && hears(gz::kBtnCmdActivated, 0x4bb92c21));
     }
     platform::ToolReplyQueue().Run();
     CHECK(mgr.capture == nullptr);
@@ -1568,9 +1592,232 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     CHECK(mgr.cursors.lastLoaded == 0);   // the cursors are the main thread's
     platform::ToolReplyQueue().Run();
     CHECK(mgr.cursors.lastLoaded == kView3DCursorId);
+    // the bulldozer, the pipes, the subway, the query, a dispatch, a sign, a label, their bulldozer and a lot (at once where the mouse is), as
+    // commands and as shortcut keys
+    zoneLog.hearsKeys = true;
+    view.SetKeyAccelerator(&host.accelerator);
+    host.accelerator.found = true;
+    host.acceleratorCommands = 0;
+    for (const std::uint32_t command : {0x6a935d36u, 0x6a935deeu, 0x6a935de3u, 0x6a935cf3u, 0x6a935d39u, 0x0b980581u, 0x0b980587u, 0xabcdee11u, 0x6a935dfdu})
+        for (const bool shortcut : {false, true}) {
+            const bool lot = command == 0x6a935dfdu;
+            host.accelerator.command = command;
+            zoneLog.heard.clear();
+            zoneLog.lastX = zoneLog.inits = 0;
+            platform::ToolEventQueue().Publish(view.ToolsNow());
+            {
+                const platform::CityReleaseWindow free;
+                CHECK(view.GZOnMouseMove(50, 20, 0) && (shortcut ? key(0x42, true) : !view.ProcessViewCommand(command, false)) && wait(done));
+            }
+            CHECK(zoneLog.inits == 1 && zoneLog.lastX == (lot ? 33 : 0) && zoneLog.heard == (lot ? "s:move " : ""));
+            {
+                const platform::CityReleaseWindow free;
+                CHECK(view.GZOnMouseMove(51, 20, 0) && !view.ProcessViewCommand(0x6a935cf1, false) && wait(done));
+            }
+            CHECK(zoneLog.lastX == 51 && !view.GetCurrentViewInputControl());
+        }
+    CHECK(host.acceleratorCommands == 0);
+    {   // the routes' query, whose legend has windows, and Escape without a tool, which closes a menu
+        const platform::CityReleaseWindow free;
+        for (const std::uint32_t command : {0x6a935cf4u, 0x6a935cf1u}) CHECK(!view.ProcessViewCommand(command, false));
+        CHECK(wait([] { return platform::ToolEventQueue().WaitsForTurn(); }) && !done());
+    }
+    hooks.HandleToolEvents();
+    CHECK(done() && !view.GetCurrentViewInputControl());
+    host.accelerator.found = false;
+    host.accelerator.command = 0x4242;
+    view.SetKeyAccelerator(nullptr);
+    host.toolToCreate->Release();
+    host.toolToCreate = nullptr;
+    // a catalog's click and a tool's button, without a turn: the tool is made with the city, and a press behind the click is that tool's
+    ControlLog lotLog;
+    lotLog.hovers = lotLog.presses = lotLog.captures = lotLog.stacks = true;
+    host.toolToCreate = new TestControl(lotLog);
+    host.toolToCreate->AddRef();
+    const auto button = [&](std::uint32_t id) { return view.HearsFree(cGZMessage{kGZMsgCommand, gz::kBtnCmdActivated, id, 0}); };
+    CHECK(button(0xe999c820) && !button(0x8b96b73e));   // the bulldozer, not the routes' query
+    cGZMessage lot{kMsgViewCommand, kCmdViewCatalogItem, 0x6a2b245f, 5};
+    CHECK(view.InputFree(lot) && !view.InputFree(cGZMessage{kMsgViewCommand, kCmdViewCatalogItem, 0x6a5ac478, 5}));   // not a global terrain tool
+    CHECK(view.InputFree(cGZMessage{kMsgViewCommand, kCmdViewCatalogItem, 0x6a5ac478, 7}));   // but level terrain, a terrain brush, a disaster
+    CHECK(view.InputFree(cGZMessage{kMsgViewCommand, kCmdViewCatalogItem, 0x4a2b2462, 5}) && view.InputFree(cGZMessage{kMsgViewCommand, kCmdViewCatalogItem, 0x4a2b2464, 5}));
+    platform::ToolEventQueue().Publish(view.ToolsNow());
+    CHECK(!platform::ToolEventQueue().State().captures && !platform::ToolEventQueue().Changing());
+    hooks.stops = true;
+    mgr.capture = nullptr;
+    {
+        const platform::CityReleaseWindow free;
+        CHECK(view.DoMessage(lot) && platform::ToolEventQueue().Changing());
+        CHECK(view.GZOnMouseDownL(310, 10, 0x10) && mgr.capture == self);   // though the tools there are say nothing of a capture
+        CHECK(wait([] { return platform::ToolEventQueue().WaitsForTurn(); }));
+    }
+    CHECK(!view.GetCurrentViewInputControl() && lotLog.inits == 0);
+    hooks.HandleToolEvents();
+    CHECK(view.GetCurrentViewInputControl() == host.toolToCreate && host.lastPlaceLot == 5 && lotLog.heard == "m:move m:down ");
+    platform::ToolReplyQueue().Run();
+    CHECK(mgr.capture == nullptr);   // beyond x 300 the tool took nothing
+    platform::ToolEventQueue().Publish(view.ToolsNow());
+    CHECK(!platform::ToolEventQueue().Changing());
+    hooks.stops = false;
+    CHECK(view.RemoveCurrentViewInputControl(false));
+    platform::ToolEventQueue().Publish(view.ToolsNow());
+    lotLog.heard.clear();
+    {   // ... and on the simulation thread
+        const platform::CityReleaseWindow free;
+        CHECK(view.DoMessage(lot) && view.GZOnMouseDownL(11, 10, 0x10) && wait(done));
+    }
+    CHECK(view.GetCurrentViewInputControl() == host.toolToCreate && lotLog.heard == "s:move s:down ");
+    platform::ToolReplyQueue().Run();
+    CHECK(view.RemoveCurrentViewInputControl(false));
+    mgr.capture = nullptr;
     host.toolToCreate->Release();
     host.toolToCreate = nullptr;
     host.canZone = zones;
+    {   // a menu made of a script shows at once: the tool goes with the city, and a press behind the button is not that tool's
+        ControlLog menuLog;
+        menuLog.hovers = menuLog.presses = menuLog.stacks = true;
+        auto* const tool = new TestControl(menuLog);
+        tool->AddRef();
+        view.SetCurrentViewInputControl(tool, 2);
+        auto* const menu = new cGZWin(&mgr);
+        menu->AddRef();
+        menu->SetArea(0, 0, 10, 10);
+        host.scriptWindows[0xc99237a0] = menu;
+        platform::ToolEventQueue().Publish(view.ToolsNow());
+        CHECK(button(0xa994824d) && button(0x8991ee08));   // a mayor menu, a landscape one
+        menuLog.heard.clear();
+        {
+            const platform::CityReleaseWindow free;
+            cGZMessage click{kGZMsgCommand, gz::kBtnCmdActivated, 0xa994824d, 0};
+            CHECK(view.DoMessage(self, click));
+            CHECK(View3DWinTestAccess::SecondaryMenuState(view) == 0xc99237a0 && platform::ToolEventQueue().Changing());
+            CHECK(view.GZOnMouseDownL(11, 10, 0x10) && wait(done));
+        }
+        CHECK(!view.GetCurrentViewInputControl() && menuLog.heard.empty());
+        platform::ToolReplyQueue().Run();
+        platform::ToolEventQueue().Publish(view.ToolsNow());
+        view.CloseSecondaryMenu();
+        host.scriptWindows.erase(0xc99237a0);
+        menu->Release();
+        tool->Release();
+        mgr.capture = nullptr;
+    }
+    {   // the landscape palette's brushes: the simulation thread looks the default one up, and makes the tool
+        ControlLog brushLog;
+        brushLog.stacks = true;
+        host.toolToCreate = new TestControl(brushLog);
+        host.toolToCreate->AddRef();
+        host.toolTypes.clear();
+        host.terrain.brushCalls = 0;
+        CHECK(button(0xea32ddbb) && button(0x899231e6));
+        for (const std::uint32_t id : {0xea32ddbbu, 0x899231e6u}) {
+            {
+                const platform::CityReleaseWindow free;
+                cGZMessage click{kGZMsgCommand, gz::kBtnCmdActivated, id, 0};
+                CHECK(view.DoMessage(self, click) && wait(done));
+            }
+            CHECK(view.GetCurrentViewInputControl() == host.toolToCreate);
+            platform::ToolReplyQueue().Run();
+            CHECK(view.RemoveCurrentViewInputControl(false));
+        }
+        CHECK((host.toolTypes == std::vector<std::uint32_t>{0xea33e2fdu, 0x77u}) && host.terrain.brushCalls == 1 && host.terrain.brush == 6);
+        host.toolToCreate->Release();
+        host.toolToCreate = nullptr;
+        mgr.capture = nullptr;
+    }
+    {   // a tool's data view switches the filter on the simulation thread: that draws all of the view anew itself, and this window, which
+        // hears of it only with the city, asks for no turn
+        cRZMessage2Standard changed;
+        changed.SetType(kMsgViewFilterInfoDone);
+        CHECK(platform::NeedOf(&view, &changed) == platform::TurnNeeds::Need::No);
+        auto* renderer = static_cast<FakeRenderer*>(view.GetRenderer());
+        static FakeOccupant counted;   // any counted object; the view holds it to its own end
+        auto* filter = &counted;
+        filter->AddRef();
+        const int redraws = renderer->redraws;
+        {
+            const platform::CityReleaseWindow free;
+            platform::ToolEvent call{platform::ToolEventKind::Call};
+            call.call = [&] {
+                cSC4ViewFilterInformation info;
+                info.filter = filter;
+                CHECK(view.SetCurrentViewFilterInfo(info));
+            };
+            platform::ToolEventQueue().Push(std::move(call));
+            CHECK(wait(done));
+        }
+        CHECK(renderer->redraws == redraws + 1);
+    }
+    {   // a zoom key on its way, then the wheel: the wheel goes behind it, and the player's order stands
+        view.RemoveAllViewInputControls(false);
+        platform::ToolEventQueue().Publish(view.ToolsNow());
+        CHECK(!platform::ToolEventQueue().Changing() && platform::ToolEventQueue().State().keys);
+        view.SetKeyAccelerator(&host.accelerator);
+        host.accelerator.found = true;
+        host.accelerator.command = 0x6a935cc7;   // zoom 4
+        host.freeView = {2, 0};
+        std::atomic<bool> go{false};
+        {
+            const platform::CityReleaseWindow free;
+            platform::ToolEvent stall{platform::ToolEventKind::Call};
+            stall.call = [&] { while (!go) std::this_thread::sleep_for(std::chrono::milliseconds(1)); };
+            platform::ToolEventQueue().Push(std::move(stall));
+            std::uint32_t record[5] = {0, 0, 0x42, 0, 0};
+            cGZMessage key{kMsgViewKey, 0, 5, reinterpret_cast<std::uint64_t>(record)};
+            CHECK(view.DoMessage(key) && view.GZOnMouseWheel(10, 20, 0, -120));
+            go = true;
+            CHECK(wait(done));
+        }
+        CHECK(host.freeView == (std::pair<int, int>{3, 0}));
+        host.accelerator.found = false;
+        host.accelerator.command = 0x4242;
+        view.SetKeyAccelerator(nullptr);
+        host.freeView.reset();
+        platform::ToolEventQueue().Publish(view.ToolsNow());
+    }
+    {   // the city has a zoomed or turned view and the picture not yet: what the mouse points at is elsewhere, no tool hears it. The release of a
+        // press from before still does, and the view's own move after the change
+        ControlLog zoomLog;
+        zoomLog.hovers = zoomLog.presses = zoomLog.captures = true;
+        zoomLog.pick = [&view] { float at[3]; return view.PickTerrain(12, 10, at, false); };
+        auto* const tool = new TestControl(zoomLog);
+        tool->AddRef();
+        view.SetCurrentViewInputControl(tool, 2);
+        platform::ToolEventQueue().Publish(view.ToolsNow());
+        mgr.capture = nullptr;
+        {
+            const platform::CityReleaseWindow free;
+            host.showsCityView = false;
+            CHECK(view.GZOnMouseDownL(10, 10, 0x10) && mgr.capture == nullptr);
+            CHECK(view.GZOnMouseMove(20, 10, 0x10) && view.GZOnMouseMove(21, 10, 0) && platform::ToolEventQueue().Empty());
+            host.showsCityView = true;
+            CHECK(view.GZOnMouseMove(22, 10, 0x10) && view.GZOnMouseUpL(22, 10, 0) && platform::ToolEventQueue().Empty());   // the lost press's drag
+            CHECK(view.GZOnMouseDownL(11, 10, 0x10) && mgr.capture == self);
+            host.showsCityView = false;
+            CHECK(view.GZOnMouseMove(12, 10, 0x10) && view.GZOnMouseUpL(12, 10, 0) && mgr.capture == nullptr && wait(done));
+        }
+        CHECK(zoomLog.heard == "s:down s:up s:miss ");   // let go on the picture of the earlier view: nothing is there, the tool takes what it showed last
+        zoomLog.heard.clear();
+        {
+            const platform::CityReleaseWindow free;
+            host.showsCityView = true;
+            CHECK(view.GZOnMouseDownL(11, 10, 0x10) && view.GZOnMouseUpL(12, 10, 0) && wait(done));
+            host.showsCityView = false;
+        }
+        CHECK(zoomLog.heard == "s:down s:up s:hit ");
+        zoomLog.heard.clear();
+        CHECK(view.GZOnMouseDownL(10, 10, 0x10) && view.GZOnMouseMove(20, 10, 0x10) && view.GZOnMouseUpL(20, 10, 0) && zoomLog.heard.empty());   // in a turn
+        const std::uint8_t focus = std::exchange(View3DWinTestAccess::FocusState(view), 1);
+        cRZMessage2Standard moved;
+        moved.SetType(0xa6b79612);
+        CHECK(view.DoMessage(&moved) && zoomLog.heard == "m:move ");
+        View3DWinTestAccess::FocusState(view) = focus;
+        host.showsCityView = true;
+        CHECK(view.RemoveCurrentViewInputControl(false));
+        tool->Release();
+        platform::ToolReplyQueue().Run();
+        platform::ToolEventQueue().Publish(view.ToolsNow());
+        mgr.capture = nullptr;
+    }
     TestDragOverPanel(hooks, &host);
     TestToolEventEntry(view, hooks);
     platform::ToolEventQueue().Drop();
@@ -1998,7 +2245,36 @@ int main() {
         CHECK(renderer.zoomOut == zoomOuts + 1);
         CHECK(view->GZOnMouseWheel(10, 20, 0, 1));
         CHECK(renderer.zoomIn == zoomIns + 1);
+        // Port: where a step makes the view it is only asked for, from the newest one on and within the limits.
+        using View = std::pair<int, int>;
+        host.freeView = {4, 0};
+        const auto asks = [&](std::uint32_t command, View wanted) { return !view->ProcessViewCommand(command) && host.freeView == wanted; };
+        CHECK(view->GZOnMouseWheel(10, 20, 0, 1) && host.freeView == View(5, 0));
+        CHECK(asks(0x6a935cb7, {5, 0}) && asks(0x6a935cc9, {5, 1}) && asks(0x6a935ccc, {5, 0}) && asks(0x6a935ccc, {5, 3}) && asks(0x6a935cba, {4, 3}));
+        CHECK(asks(0x6a935cbd, {0, 3}) && view->GZOnMouseWheel(10, 20, 0, -1) && host.freeView == View(0, 3) && asks(0x2bcbd5f1, {5, 3}));
+        CHECK(renderer.zoomIn == zoomIns + 1 && renderer.zoomOut == zoomOuts + 1);
+        // Port: a key that only zooms or turns the view goes to the simulation thread where a step can make the view, behind the tools;
+        // another shortcut waits for a turn. A modifier key is only the tools'.
+        const auto takes = [&](std::uint32_t key, std::uint32_t mods = 0) {
+            return view->ToolsTake({.kind = platform::ToolEventKind::KeyDown, .mods = mods, .id = key});
+        };
+        view->SetKeyAccelerator(&host.accelerator);
+        host.accelerator.found = true;
+        host.accelerator.command = 0x6a935cb7;
+        CHECK(!takes(0x51) && !takes(0x10, 1));   // the tool hears no keys there
+        stackLog.hearsKeys = true;
+        CHECK(takes(0x51) && takes(0x10, 1));
+        CHECK(takes(0x09));   // one that the tool takes itself
+        host.accelerator.command = 0x4242;
+        CHECK(!takes(0x51));
+        host.accelerator.command = 0x6a935cb7;
+        host.freeView.reset();
+        CHECK(!takes(0x51));   // no step can make the view now
+        stackLog.hearsKeys = false;
+        host.accelerator.command = 0x4242;
+        host.accelerator.found = false;
         CHECK(!view->RemoveAllViewInputControls(true));
+        view->SetKeyAccelerator(nullptr);
     }
 
     // GZOnMouseExit: stops the edge scroll, updates the cursor text, tells the top tools.
@@ -3336,6 +3612,19 @@ int main() {
             view->SetCostIndicator(7);
             view->ClearCostIndicator(false);
             CHECK(View3DWinTestAccess::CostState(*view) == 0 && !costWindow->IsVisible());
+            // Port: paints without a turn are all there are while the simulation thread has the city; a paid cost rises and goes in them.
+            const bool painted = std::exchange(View3DWinTestAccess::PaintEnabled(*view), true);
+            host.withoutTurn = true;
+            view->UpdateCursorTextPositions(500, 400);
+            CHECK(view->GZPaint());   // the frame's clock starts here
+            view->SetCostIndicator(7);
+            view->ClearCostIndicator(true);
+            for (int paint = 0; paint < 2; ++paint) { g_ticks += 375; CHECK(view->GZPaint()); }
+            CHECK(costWindow->GetArea().top == 300 - 15 && costWindow->IsVisible());
+            for (int paint = 0; paint < 2; ++paint) { g_ticks += 375; CHECK(view->GZPaint()); }
+            CHECK(View3DWinTestAccess::CostState(*view) == 0 && !costWindow->IsVisible());
+            host.withoutTurn = false;
+            View3DWinTestAccess::PaintEnabled(*view) = painted;
             host.cityExists = hadCity;
             host.funds = hadFunds;
         }

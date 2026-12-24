@@ -1,4 +1,4 @@
-// The zone tool, the bulldozer and the trees with the simulation thread (built-in mod "simthread", platform/ToolEvents.h): a drag whose events that
+// The zone tool, the bulldozer, the trees and level terrain with the simulation thread (built-in mod "simthread", platform/ToolEvents.h): a drag whose events that
 // thread hands on does what the same drag does on the main thread: the same calls in the same order, the same cells, the same money.
 #include <chrono>
 #include <cstdio>
@@ -13,11 +13,15 @@
 #include "sc4/SCPropertyHelp.h"
 #include "sc4/ViewInputControlDemolish.h"
 #include "sc4/ViewInputControlFlora.h"
+#include "sc4/ViewInputControlLevelTerrain.h"
 #include "sc4/ViewInputControlZone.h"
 #include "sc4/cSC4ZoneManager.h"
+#include "sc4/cSTETerrain.h"
 
 using namespace sc4;
 void sc4::cSC4Lot::GetBoundingRect(std::int32_t*) const {}   // the test's city has no lots
+float sc4::cSTETerrain::GetAltitude(std::int32_t) const { return 0; }   // ... and no terrain: level terrain marks only
+void sc4::cSTETerrain::SetAltitude(const TerrainRect&, float, bool, std::uint32_t) {}
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
 
@@ -83,6 +87,14 @@ struct InputHost final : IViewInputHost {
     void PlaySound(int, std::uint32_t id) override { Log("sound %08x", id); }
     Mgr manager;
 } g_input;
+
+struct LevelHost final : ILevelTerrainHost {
+    cSTETerrain* Terrain() override { return nullptr; }
+    bool PickTerrain(int x, int y, float out[3]) override { return g_view.PickTerrain(x, y, out, false); }
+    void MarkSelected(const TerrainRect& r) override { Log("mark %d %d %d %d", r.left, r.top, r.right, r.bottom); }
+    void ClearSelection() override { Log("%s", "clear"); }
+    bool ShowSelection(bool show) override { Log("show %d", int(show)); return true; }
+} g_levelHost;
 
 struct City final : ISimGridCity {
     std::int32_t CitySizeXInCells() const override { return 64; }
@@ -218,7 +230,10 @@ Outcome Try(const std::function<cSC4ViewInputControl*()>& make, Run&& run) {
     tool->Init();
     g_input.view.top = g_hooks.tool = tool;
     run(*tool, Events());
+    CHECK(tool->StacksOnSimThread() && tool->KeysOnSimThread());
+    if (tool->GetID() == 0x46ddb5f1u) CHECK(tool->TakesKeyOnSimThread(0x1b, 0));   // the bulldozer in its drag
     tool->OnKeyDown(0x1b, 0);
+    CHECK(!tool->TakesKeyOnSimThread(0x1b, 0));
     run(*tool, kAfterEscape);
     tool->Shutdown();
     tool->Release();
@@ -240,9 +255,11 @@ int main() {
     SetZoneToolHost(&g_zoneHost);
     SetDemolishToolHost(&g_demolishHost);
     SetFloraToolHost(&g_floraHost);
+    SetLevelTerrainHost(&g_levelHost);
 
     const std::function<cSC4ViewInputControl*()> tools[] = {[] { return new cSC4ViewInputControlZone(1); }, [] { return new cSC4ViewInputControlDemolish(); },
-                                                             [] { return new cSC4ViewInputControlFlora(7); }};   // its money ends in the drag: a tree for every move
+                                                             [] { return new cSC4ViewInputControlFlora(7); },   // its money ends in the drag: a tree for every move
+                                                             [] { return new cSC4ViewInputControlLevelTerrain(); }};
     const auto direct = [](cSC4ViewInputControl& tool, const std::vector<ToolEvent>& events) {
         for (const ToolEvent& e : events) Hand(tool, e);
     };
@@ -260,7 +277,7 @@ int main() {
         const Outcome got = Try(tools[i], threaded);
         CHECK(g_hooks.here == static_cast<int>(Events().size() + kAfterEscape.size()));
         CHECK(got.log == expected[i].log && got.funds == expected[i].funds && got.zones == expected[i].zones);
-        CHECK(got.funds < 100000 && got.log.size() > 20);
+        CHECK(i == 3 ? got.log.size() > 5 : got.funds < 100000 && got.log.size() > 20);
         std::printf("tool %zu: %zu calls, funds %lld\n", i, got.log.size(), static_cast<long long>(got.funds));
     }
     platform::CityShutdownRelease();

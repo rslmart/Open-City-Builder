@@ -57,6 +57,7 @@ constexpr std::uint32_t kNewsTickerFontId = 0xaa0f4ab4;        // RZ::WCM()->Sys
 // Messages.
 constexpr std::uint32_t kNewsTickerAdviceAdded = 0x8a09fa64;
 constexpr std::uint32_t kNewsTickerAdviceChanged = 0x8a09fa65;
+constexpr std::uint32_t kNewsTickerAdviceTextDirty = 0x8a09fa66;   // port: heard with the simulation thread, where the ticker keeps copies
 constexpr std::uint32_t kNewsTickerAdvisorRemoved = 0x8a09fa67;
 constexpr std::uint32_t kNewsTickerAdviceRemoved = 0xca09fa6c;
 constexpr std::uint32_t kNewsTickerFlipperTick = 0xa344006;   // posted by NewsTickCallback
@@ -70,7 +71,12 @@ using IC4WinAdviceList = cIGZWinAdviceList;
 
 class cSC4NewsTickerWinProc : public cIGZMessageTarget2, public gz::cIGZWinProc, public platform::TurnNeeds, public platform::HearsInput {
 public:
-    Need Needs(cIGZMessage2*) const override { return Need::Later; }   // port: it keeps the city's advices, the news can be a moment late
+    // Port: with the simulation thread it shows copies of the city's advices (sc4/ShownAdvice.h), so what the city says of them needs no city.
+    Need Needs(cIGZMessage2* message) const override {
+        const std::uint32_t type = message->GetType();
+        const bool news = type == kNewsTickerAdviceAdded || type == kNewsTickerAdviceChanged || type == kNewsTickerAdviceTextDirty;
+        return news || type == kNewsTickerAdvisorRemoved ? Need::Free : Need::Later;
+    }
     cSC4NewsTickerWinProc();
     virtual ~cSC4NewsTickerWinProc();
 
@@ -80,7 +86,7 @@ public:
     std::uint32_t Release() override;
     bool DoMessage(cIGZMessage2* message) override;
     bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;
-    bool HearsFree(const cGZMessage& message) const override { return gz::IsNoClick(message); }   // port
+    bool HearsFree(const cGZMessage& message) const override;   // port
 
     // The original's class virtuals (primary vtable slots 7..13).
     virtual void ShowTicker();                          // @ 0x10031c644
@@ -115,6 +121,7 @@ public:
     void DisplayNewsFlipperLine(cISC4Advice* advice);
 
 private:
+    void Keep(cISC4Advice* later);   // port: a later copy of an advice that is kept takes its place in it
     std::uint32_t refCount_ = 0;                       // +0x10
     bool initialised_ = false;                         // +0x14
     bool notificationsRegistered_ = false;             // +0x15

@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <map>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 #include "app/NativeAudio.h"
@@ -645,15 +646,6 @@ public:
 
 };
 
-// The 3D view's view manager (the map view, iid 0x67c5bede), for one call.
-template <typename Fn>
-void WithViewManager(Fn&& fn) {
-    cIGZUnknown* unknown = g_view ? g_view->GetViewManager() : nullptr;
-    if (!unknown) return;
-    fn(static_cast<sc4::cISC4ViewManager*>(unknown));
-    unknown->Release();
-}
-
 class UIHost final : public sc4::INetworkToolUIHost {
 public:
     void PlaySound(std::uint32_t id) override { PlayGameSound(id); }
@@ -662,8 +654,8 @@ public:
     }
     void StopTick(cIGZMessageTarget2* target) override { StopToolTick(target); }
     // SL::ViewManager() vslot 0x10 / 0x14: the map view's PushView / PopView (the pipe tool's view 0xf0 is the pipe view).
-    void EnterToolView(std::uint32_t view) override { WithViewManager([view](sc4::cISC4ViewManager* m) { m->PushView(view); }); }
-    void LeaveToolView(std::uint32_t view) override { WithViewManager([view](sc4::cISC4ViewManager* m) { m->PopView(view); }); }
+    void EnterToolView(std::uint32_t view) override { SetToolDataView(view, true); }
+    void LeaveToolView(std::uint32_t view) override { SetToolDataView(view, false); }
     // Windows cSC4NetworkToolUI::AbortPlacement 0x00645570: SL::TerrainView() slot 0x28 SetAutomaticCellCursorUpdateStatus (the
     // previous state back) and slot 0x24 ClearCurrentSelections; SL::spCity slots 0x1a8 / 0x1ac UIIncreaseLockCount /
     // UIDecreaseLockCount around a drag.
@@ -749,6 +741,14 @@ UIHost g_uiHost;
 InputHost g_inputHost;
 
 }  // namespace
+
+// Where the tool runs: on the simulation thread (mod "simthread") the data view changes there, and its windows are told (cSC4WinMapView).
+void SetToolDataView(std::uint32_t view, bool on) {
+    sc4::cISC4ViewManager* manager = g_view ? g_view->DataViews() : nullptr;   // the map view
+    if (!manager) return;
+    if (on) manager->PushView(view);
+    else manager->PopView(view);
+}
 
 void InstallNetworkTool(sc4::cSC4View3DWin& view, cISC4City* city) {
     g_view = &view;

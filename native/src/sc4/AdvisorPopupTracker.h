@@ -83,6 +83,7 @@
 #include "gz/cIGZMessage2.h"
 #include "gz/cIGZString.h"
 #include "gz/cIGZVariant.h"
+#include "platform/CityLock.h"
 #include "platform/MainSide.h"
 #include "rz/cRZAutoRefCount.h"
 #include "sc4/Advice.h"
@@ -255,7 +256,22 @@ public:
             IAdvisorPopupTrackerHost* host = AdvisorPopupTrackerHost();
             return !HasPending() ? Need::No : host && host->SimulatorPaused() ? Need::Idle : Need::Later;
         }
-        return type == kAdvisorPopupMessageAdviceActivated ? Need::Later : Need::Now;
+        if (type != kAdvisorPopupMessageAdviceActivated) return Need::Now;
+        // Port: one that no popup would come of (popups off, or below the difficulty's threshold) needs no turn. Without the city: later.
+        return platform::OwnsCityLock() && NeverPops(message) ? Need::No : Need::Later;
+    }
+
+private:
+    static bool NeverPops(cIGZMessage2* message) {
+        IAdvisorPopupTrackerHost* host = AdvisorPopupTrackerHost();
+        cIGZUnknown* object = static_cast<cIGZMessage2Standard*>(message)->GetIGZUnknown();
+        void* out = nullptr;
+        int threshold = 0;
+        if (!host || !object || !host->AdvicePopupPriorityThreshold(threshold) || !object->QueryInterface(kGZIID_cISC4Advice, &out) || !out) return false;
+        auto* advice = static_cast<cISC4Advice*>(out);
+        const bool never = !host->AdvisorPopupsPreferenceEnabled() || advice->GetPriority() < threshold;
+        advice->Release();
+        return never;
     }
 };
 

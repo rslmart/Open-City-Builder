@@ -31,6 +31,14 @@ int ClampZoom(int zoom) { return zoom < 0 ? 0 : (zoom > 4 ? 4 : zoom); }
 IModelBackgroundLoaderHost* ModelBackgroundLoaderHost() { return g_host; }
 void SetModelBackgroundLoaderHost(IModelBackgroundLoaderHost* host) { g_host = host; }
 
+void IModelBackgroundLoaderHost::CellOccupants(cSC4ModelMaker* owner, const int* cell, cISC4OccupantFilter* filter, OccupantList& out) {
+    if (cISC4OccupantManager* occupants = owner ? owner->OccupantManager() : nullptr) occupants->GetOccupantsByStandardCityCells(out, cell, cell, filter, 0xffffffffu);
+}
+void IModelBackgroundLoaderHost::ReleaseCellOccupants(cSC4ModelMaker* owner, OccupantList& list) { owner->OccupantManager()->ReleaseOccupantList(list); }
+void IModelBackgroundLoaderHost::LoadOccupantModels(cSC4ModelMaker* owner, cISC4Occupant* occupant, int zoom, int rotation) {
+    owner->LoadOccupantModelsForZoomAndRotation(occupant, zoom, rotation);
+}
+
 // ---- construction (0x0048e2b0) ------------------------------------------------------------------------------------------------
 
 cSC4ModelBackgroundLoader::cSC4ModelBackgroundLoader() {
@@ -89,6 +97,7 @@ void cSC4ModelBackgroundLoader::Shutdown() {
     if (g_host) g_host->ReleasePreloadedModels();
     tasks_.clear();
     pendingCells_.clear();
+    DropPieces();
     commands_.clear();
     commandsPending_ = false;
     if (filter_) {
@@ -173,6 +182,8 @@ void cSC4ModelBackgroundLoader::StartLoadingForZoomAndRotation(int zoom, int rot
     progress_ = 0.0f;
     if (g_host) g_host->ReleasePreloadedModels();
     pendingCells_.clear();
+    DropPieces();
+    firstSlice_ = true;
     zoom_ = zoom;
     rotation_ = rotation;
     const std::uint32_t width = g_host ? g_host->ViewWidth() : 0x400;
@@ -198,6 +209,8 @@ void cSC4ModelBackgroundLoader::RefocusLoadToNewViewLocation(const SC4RectT<int>
         task.focus = focus;
         task.rect = rect;
         pendingCells_.clear();
+        DropPieces();
+        firstSlice_ = true;
         spiral_.SetClipRect(rect.x0, rect.z0, rect.x1, rect.z1);
         spiral_.Reset(focus.x, focus.z);
         return;
@@ -229,6 +242,7 @@ bool cSC4ModelBackgroundLoader::StillComesTo(const SC4CellRect& cells) const {
 void cSC4ModelBackgroundLoader::CancelAllLoadTasks() {   // 0x0048cd60
     tasks_.clear();
     pendingCells_.clear();
+    DropPieces();
     if (g_host) g_host->ReleasePreloadedModels();
 }
 
@@ -236,6 +250,8 @@ void cSC4ModelBackgroundLoader::CancelAllLoadTasks() {   // 0x0048cd60
 
 std::uint32_t cSC4ModelBackgroundLoader::RunLoadThreadSlice() {
     sliceStart_ = g_host ? g_host->NowMicroseconds() : 0;
+    if (!passOpen_) passSpent_ = 0;
+    passOpen_ = false;
     float budget = workPerRefill_.GetOutputValue(0.0f);
     bool more = true;
     while (!tasks_.empty()) {
@@ -243,8 +259,14 @@ std::uint32_t cSC4ModelBackgroundLoader::RunLoadThreadSlice() {
         Task& task = tasks_.front();
         if (budget <= 0.0f) {
             const float limit = threadSliceMicros_.GetOutputValue(task.progress);
-            const std::uint64_t elapsed = (g_host ? g_host->NowMicroseconds() : 0) - sliceStart_;
+            const std::uint64_t at = g_host ? g_host->NowMicroseconds() : 0;
+            const std::uint64_t elapsed = passSpent_ + (at - sliceStart_);
             if (limit <= static_cast<float>(elapsed)) break;
+            if (PieceOver(at)) {
+                passOpen_ = true;
+                passSpent_ = elapsed;
+                break;
+            }
             budget = workPerRefill_.GetOutputValue(task.progress);
         }
         if (task.kind == 0) {
@@ -265,6 +287,7 @@ std::uint32_t cSC4ModelBackgroundLoader::RunLoadThreadSlice() {
         }
         if (task.state == 2) tasks_.pop_front();
     }
+    if (passOpen_) return 0;   // gone on with at the next call
     if (tasks_.empty()) PushCommand(kNoTasks);
     if (simulatorPaused_ && pauseUntilProgress_ < progress_) PushCommand(kResumeSimulator);
     float sleep = kSleepNoTasksMicros;
@@ -319,9 +342,17 @@ namespace { double gThreadMicros = 0, gModelMicros = 0; int gCalls = 0, gSlices 
 
 void cSC4ModelBackgroundLoader::ProcessBackgroundThreadToMainThreadCommunications() {
     if (!initialized_) return;
+    pieceMicros_ = g_host && !whole_ ? g_host->PieceMicroseconds() : 0;
+    if (!pieceMicros_) passOpen_ = sliceOpen_ = false;   // a whole call finishes what pieces left
+    Communicate();
+    if (pieceMicros_) pieceStats_.longestMicros = std::max(pieceStats_.longestMicros, g_host->NowMicroseconds() - pieceStart_);
+}
+
+void cSC4ModelBackgroundLoader::Communicate() {
     ++gCalls;
     // the port's load thread: one pass of its loop when its sleep is over and it is not suspended for want of tasks
     const std::uint64_t now = g_host ? g_host->NowMicroseconds() : 0;
+    pieceStart_ = now;
     if (platform::PerfLogOn() && !tasks_.empty()) {   // the load's state once a second while it runs
         static std::uint64_t lastNote = 0;
         if (now - lastNote >= 1000000u) {
@@ -342,13 +373,14 @@ void cSC4ModelBackgroundLoader::ProcessBackgroundThreadToMainThreadCommunication
             gThreadMicros = gModelMicros = 0;
         }
     }
-    if (threadState_ == 1 && nextSliceAt_ <= now) {
+    if (threadState_ == 1 && !sliceOpen_ && nextSliceAt_ <= now) {   // no pass while a slice is in pieces
         const std::uint64_t t0 = g_host ? g_host->NowMicroseconds() : 0;
         const std::uint32_t sleep = RunLoadThreadSlice();
         if (g_host) gThreadMicros += double(g_host->NowMicroseconds() - t0);
-        nextSliceAt_ = (g_host ? g_host->NowMicroseconds() : now) + sleep;
+        nextSliceAt_ = passOpen_ ? 0 : (g_host ? g_host->NowMicroseconds() : now) + sleep;
     }
-    if (!commandsPending_) return;
+    // (the cells of a cut pass wait until it is through)
+    if (passOpen_ || !commandsPending_) return;
     mainStart_ = g_host ? g_host->NowMicroseconds() : 0;
     for (std::size_t i = 0; i < commands_.size(); ++i) {
         switch (commands_[i]) {
@@ -387,9 +419,11 @@ void cSC4ModelBackgroundLoader::ProcessBackgroundThreadToMainThreadCommunication
     }
     commands_.clear();
     commandsPending_ = false;
+    sliceOpen_ = false;
 }
 
 void cSC4ModelBackgroundLoader::CoverViewNow() {
+    whole_ = true;
     // each turn queues a slice of cells and makes their models; a view is a few thousand cells at most
     for (int turn = 0; turn < 0x10000 && !ViewCovered(); ++turn) {
         const float progress = progress_;
@@ -399,32 +433,67 @@ void cSC4ModelBackgroundLoader::CoverViewNow() {
         // a turn that moved nothing (loading is suspended): the frames' ticks take over
         if (progress == progress_ && waiting == pendingCells_.size() && tasks == tasks_.size() && !commandsPending_) break;
     }
+    whole_ = false;
 }
 
 // 0x0048d800: the models of the waiting cells' occupants, cell by cell. After the minimum number of cells the slice ends
-// when its time is up; both limits follow the first task's progress. True: no cell is left waiting.
+// when its time is up; both limits follow the first task's progress. True: no cell is left waiting. In pieces (port) a call
+// also ends when its piece is over, and the slice's cells and time add up over its calls.
 bool cSC4ModelBackgroundLoader::MakeModelsForPendingCells() {
-    cISC4OccupantManager* occupants = owner_ ? owner_->OccupantManager() : nullptr;
+    if (pieceMicros_ && !sliceOpen_) {
+        sliceOpen_ = true;
+        sliceSpent_ = 0;
+        sliceDone_ = 0;
+    }
     std::size_t done = 0;
     while (done < pendingCells_.size()) {
         const SC4Point<int> point = pendingCells_[done];
         OccupantList list;
         const int cell[2] = {point.x, point.z};
-        if (occupants) occupants->GetOccupantsByStandardCityCells(list, cell, cell, filter_, 0xffffffffu);
+        if (g_host) g_host->CellOccupants(owner_, cell, filter_, list);
+        bool made = false, cut = false;
         if (!list.empty()) {
-            for (cISC4Occupant* occupant : list) owner_->LoadOccupantModelsForZoomAndRotation(occupant, zoom_, rotation_);
-            occupants->ReleaseOccupantList(list);
+            for (cISC4Occupant* occupant : list) {
+                if (std::find(cellMade_.begin(), cellMade_.end(), occupant) != cellMade_.end()) continue;
+                // a cell that alone takes longer than a piece is cut between two of its objects
+                if (made && PieceOver(g_host->NowMicroseconds())) {
+                    cut = true;
+                    break;
+                }
+                g_host->LoadOccupantModels(owner_, occupant, zoom_, rotation_);
+                if (pieceMicros_) {
+                    cellMade_.push_back(occupant);
+                    made = true;
+                }
+            }
+            g_host->ReleaseCellOccupants(owner_, list);
         }
+        if (cut) break;
+        cellMade_.clear();
         ++done;
         const float progress = tasks_.empty() ? 0.0f : tasks_.front().progress;
         const float limit = mainSliceMicros_.GetOutputValue(progress);
         const float minimum = mainMinimumCells_.GetOutputValue(progress);
-        if (minimum < static_cast<float>(done)) {
+        if (pieceMicros_) {
+            const std::uint64_t at = g_host->NowMicroseconds();
+            if (minimum < static_cast<float>(sliceDone_ + done) && limit < static_cast<float>(sliceSpent_ + (at - mainStart_))) {
+                sliceOpen_ = false;
+                break;
+            }
+            if (PieceOver(at)) break;
+        } else if (minimum < static_cast<float>(done)) {
             const std::uint64_t elapsed = (g_host ? g_host->NowMicroseconds() : 0) - mainStart_;
             if (limit < static_cast<float>(elapsed)) break;
         }
     }
     pendingCells_.erase(pendingCells_.begin(), pendingCells_.begin() + static_cast<std::ptrdiff_t>(done));
+    if (pieceMicros_) {
+        sliceDone_ += done;
+        sliceSpent_ += g_host->NowMicroseconds() - mainStart_;
+        pieceStats_.cells += static_cast<std::uint32_t>(done);
+        if (pendingCells_.empty()) sliceOpen_ = false;
+    }
+    if (!sliceOpen_) firstSlice_ = false;
     return pendingCells_.empty();
 }
 

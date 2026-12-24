@@ -9,6 +9,7 @@
 // rotation) sends all the lists, not the boxes. A kept draw is written down for one view: another zoom or rotation marks them all.
 #pragma once
 
+#include <atomic>
 #include <bit>
 #include <cstdint>
 #include <cstring>
@@ -61,6 +62,11 @@ public:
         if (element.thing == 0 || std::exchange(things_[element.thing - 1].marked, true)) return;
         changed_.push_back(element.thing - 1);
     }
+    void Anew(const SC43DGridElement& element) {   // a ground texture that a new view shows: its record comes again, with the image at the step's zoom
+        if (element.thing == 0 || !things_[element.thing - 1].cell) return;
+        things_[element.thing - 1].told = false;
+        Changed(element);
+    }
     void Left(const SC43DGridElement& element) {   // the static view, not the grid: it draws itself from now on. In a turn: it asks the drawing's side
         platform::AssertMainSide("cStaticScene::Left");
         const scene::GroundCell* cell = element.thing != 0 && things_[element.thing - 1].cell ? drawing.Cell(element.thing - 1) : nullptr;
@@ -83,7 +89,9 @@ public:
         grid_ = nullptr;
     }
 
-    // Sends what is marked and publishes it. False: nothing new, or the drawing has too much to read still.
+    // The drawing has much to read still and has not taken the last packet.
+    bool Waits() const { return drawing.link.Unread() && drawing.link.WaitingBytes() > kWaitingLimit; }
+    // Sends what is marked and publishes it. False: nothing new, or it Waits.
     // step: for a picture that is drawn without a turn: what it is to draw anew goes along (null: nothing), and what its draws need.
     // liveToo: the models go on drawing themselves (SC4_SCENECHECK). recorder: stands in for the drawing's context while the kept draws
     // are written down; null: there is no light of the drawing's own, and they stay marked.
@@ -96,11 +104,11 @@ public:
             for (const std::uint32_t at : std::exchange(bare_, {}))
                 if (std::exchange(things_[at].bare, false)) Changed(*things_[at].element);
         }
+        FreeReturned();   // whether there is news or not: what the drawing gave back waits for no change
         if (!all && !redraws && marked_.empty() && markedPages_.empty() && changed_.empty()) return false;
-        FreeReturned();
         // Only a packet that the drawing has not taken yet may hold back the next one: what else waits (the removals since) is read with
         // this one, however much it is. A camera turn after a data view takes hundreds of thousands of models out at once.
-        if (drawing.link.Unread() && drawing.link.WaitingBytes() > kWaitingLimit) return false;
+        if (Waits()) return false;
         const auto dimension = static_cast<std::uint32_t>(grid.Dimension());
         if (all) {
             for (const scene::StaticQuadrant*& last : quadrants_)
@@ -125,13 +133,15 @@ public:
         }
         free_.insert(free_.end(), left_.begin(), left_.end());   // not before: no list that is sent names one of them
         left_.clear();
-        drawing.link.PacketBody().dimension = dimension;
+        drawing.link.PacketBody() = {dimension, sent.pages, sent.quadrants, sent.bytes};
         drawing.link.Publish();
         return true;
     }
 
-    // Right after the drawing took a packet, on its own thread: what the packet replaced is freed now, not when the next change is sent.
-    // After another zoom those are all the kept draws there were.
+    // What a packet replaced is named by no picture once the one that took it is drawn (the textures it names by number wait by their own
+    // rule: platform/PictureCount.h). A step's picture gives it back then (cSC43DRender::DrawKept) and the next Extract frees it. A turn's,
+    // drawn from the city by the same thread, calls this right after it took the packet, so that it is freed now, not when the next change
+    // is sent: after another zoom that is all the kept draws there were.
     void FreeReplaced() {
         platform::AssertMainSide("cStaticScene::FreeReplaced");
         drawing.Finish();
@@ -171,11 +181,13 @@ public:
     struct Sent {
         std::uint64_t bytes = 0;
         std::uint32_t pages = 0, quadrants = 0, models = 0, shapes = 0, cells = 0, calls = 0;
-    } sent;   // over the whole city
+    } sent;   // over the whole city; the city's side counts, a picture has its own copy (scene::StaticPicture)
     unsigned redrawsChecked = 0, differences = 0;   // SC4_SCENECHECK's: static redraws, and those whose list was not the original walk's
     unsigned drawsChecked = 0, drawDifferences = 0;   // draws from a record, and those that were not the model's own
     unsigned drawn = 0, live = 0;                     // draws from a record; of models without one (or without the drawing's light)
     unsigned missing = 0;                             // things without a record in a picture without the city (none)
+    unsigned broken = 0;                              // steps' pictures whose parts were not of one step (none)
+    std::atomic<unsigned> deferred{0}, deferredMs{0};   // steps that made no picture, as a part of it was not whole; the longest time without one
     unsigned moved = 0;                               // pictures that shifted the store for a view that moved without a turn
     unsigned stepped = 0;                             // pictures that drew places anew for a step, without a turn
     std::vector<scene::StaticDrawing::Entry> order, again;   // the redraw's things as they are drawn, and those with a further pass

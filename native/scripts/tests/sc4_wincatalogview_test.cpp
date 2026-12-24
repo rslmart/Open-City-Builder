@@ -92,6 +92,11 @@ struct Host final : ICatalogViewHost {
     std::string MakeMoneyString(std::int64_t v) override { return "$" + std::to_string(v); }
     void PlaySound(std::uint32_t id) override { sounds.push_back(id); }
 };
+// A notification target that takes the choice of item 101 without the city.
+struct Chooser final : cGZWin {
+    using cGZWin::cGZWin;
+    bool InputFree(const cGZMessage& c) const override { return c.type == kGZMsgCommand && c.param1 == 0x49d993d4 && c.param3 == 101; }
+};
 struct View final : cSC4WinCatalogView {
     using cSC4WinCatalogView::cSC4WinCatalogView;
     void SetDraw(IWinBuffer* b, cRZRect a) { drawBuffer_ = b; drawArea_ = a; }
@@ -187,6 +192,16 @@ int main() {
     items[2]->SetEnabled(false);
     v->GZOnMouseMove(5, 60, 0); v->GZOnMouseUpL(5, 60, 0);
     CHECK(m.posted.size() == 1 && host.sounds.back() == 0xaa62c9d5 && v->SelectedIndex() == 1);
+
+    // port (mod "simthread"): a click is as free as what its target does with the item; on a disabled one nothing is chosen
+    auto* chooser = new Chooser(&m); chooser->AddRef();
+    v->SetNotificationTarget(chooser);
+    const cGZMessage up{kGZMsgMouseUpL, 5, 30, 0};
+    v->GZOnMouseMove(5, 30, 0); CHECK(v->InputFree(up));    // item 101
+    v->GZOnMouseMove(5, 4, 0); CHECK(!v->InputFree(up));    // item 100
+    v->GZOnMouseMove(5, 60, 0); CHECK(v->InputFree(up));    // item 102, disabled
+    v->SetNotificationTarget(parent);
+    chooser->Release();
 
     // paint: frames 0 disabled, 1 normal, 2 selected, 3 highlighted
     Target target; v->SetDraw(&target, cRZRect{10, 5, 42, 105});

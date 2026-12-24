@@ -1,4 +1,5 @@
 #include "platform/CityLock.h"
+#include "platform/ToolEvents.h"
 #include "sc4/CellKey.h"
 #include "sc4/WinMapView.h"
 #include "platform/Unwired.h"
@@ -10,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <iterator>
+#include <memory>
 #include <type_traits>
 #include <utility>
 
@@ -227,10 +229,14 @@ bool cSC4WinMapView::windowVisible(std::uint32_t id) const {
     cIGZWin* parent = parentWin();
     return parent ? nsGZWinUtils::GetWindowVisible(parent, id) : false;
 }
+// Port (mod "simthread"): what a data view does to the panel's windows, and to what they alone touch (this view's registrations for
+// messages count a reference of it), is the main thread's. A tool switches its data view on the simulation thread: then these calls are
+// made in the main thread's next frame, without a turn, in order (platform::ToolReplies). Elsewhere they are made at once.
 void cSC4WinMapView::removeWatchedNotifications() {
     if (!messages_) return;
-    for (std::uint32_t type : watchedMessages_) messages_->RemoveNotification(messageTarget(), type);   // vslot 0x30
-    watchedMessages_.clear();
+    platform::ToolReplyQueue().Make([messages = messages_, target = messageTarget(), types = std::exchange(watchedMessages_, {})] {
+        for (std::uint32_t type : types) messages->RemoveNotification(target, type);   // vslot 0x30
+    });
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -308,6 +314,9 @@ bool cSC4WinMapView::Shutdown() {
 // ---------------------------------------------------------------------------------------------------------------
 bool cSC4WinMapView::DoMessage(cIGZMessage2* message) {   // 0x100349df6
     if (!message) return false;
+    // Port: a tick without the city does nothing (TickNeedsCity was asked a moment ago; the next one does it), and reads nothing of the
+    // view, which the simulation thread may be switching.
+    if (message->GetType() == kWinMapMsgAnimationTick && !platform::OwnsCityLock()) return true;
     const platform::ShowScope shown(true);   // Update and UpdateHighlights are the steps that reach the city (OCB-P5)
     const std::uint32_t type = message->GetType();   // vslot 0x20
     if (std::binary_search(watchedMessages_.begin(), watchedMessages_.end(), type)) dirty_ = true;
@@ -318,8 +327,7 @@ bool cSC4WinMapView::DoMessage(cIGZMessage2* message) {   // 0x100349df6
             if (Highlights() && UpdateHighlights()) dirty_ = true;   // port: a view without any does not reach for the city
             if (dataView_ == kWinMapViewTraffic) dirty_ = true;   // the traffic route view always redraws
             if (!dirty_) return true;
-            // Port: without the city (TickNeedsCity was asked a moment ago) the next tick does it. Update stores the new timestamp.
-            if (UpdateDue() && platform::OwnsCityLock()) Update();
+            if (UpdateDue(dataView_ == kWinMapViewTraffic)) Update();   // it stores the new timestamp
         } else if (type == kWinMapMsgViewMoved) {
             // The two payload words are rectangle pointers; only their second int is compared (the original does not
             // check them for null).
@@ -330,6 +338,7 @@ bool cSC4WinMapView::DoMessage(cIGZMessage2* message) {   // 0x100349df6
         }
     } else if (type == kWinMapMsgViewActivate) {
         g_host->AddAnimationTarget(messageTarget());   // ATM vslot 0x28
+        tickFlags_ = 0;
         viewActive_ = true;
     } else if (type == kWinMapMsgViewDeactivate) {
         g_host->RemoveAnimationTarget(messageTarget());   // ATM vslot 0x30
@@ -338,12 +347,21 @@ bool cSC4WinMapView::DoMessage(cIGZMessage2* message) {   // 0x100349df6
     return true;
 }
 
-bool cSC4WinMapView::UpdateDue() const { return (dataView_ == kWinMapViewTraffic ? 0xfau : 1000u) <= g_host->NowMilliseconds() - lastUpdateMs_; }
+namespace {
+constexpr std::uint8_t kTickAlways = 1, kTickRedraws = 2, kTickTraffic = 4;
+}
+bool cSC4WinMapView::UpdateDue(bool traffic) const { return (traffic ? 0xfau : 1000u) <= g_host->NowMilliseconds() - lastUpdateMs_; }
+
+void cSC4WinMapView::NoteTickNeeds() {
+    const bool traffic = dataView_ == kWinMapViewTraffic;
+    const bool redraws = traffic || std::binary_search(watchedMessages_.begin(), watchedMessages_.end(), kWinMapMsgAnimationTick);
+    tickNeeds_ = static_cast<std::uint8_t>((Highlights() ? kTickAlways : 0) | (redraws ? kTickRedraws : 0) | (traffic ? kTickTraffic : 0));
+}
 
 bool cSC4WinMapView::TickNeedsCity(float) const {
-    if (Highlights()) return true;
-    const bool redraws = dirty_ || dataView_ == kWinMapViewTraffic || std::binary_search(watchedMessages_.begin(), watchedMessages_.end(), kWinMapMsgAnimationTick);
-    return redraws && UpdateDue();
+    const std::uint8_t needs = tickNeeds_;
+    if (needs & kTickAlways) return true;
+    return (dirty_ || (needs & kTickRedraws)) && UpdateDue((needs & kTickTraffic) != 0);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -374,7 +392,9 @@ bool cSC4WinMapView::UpdateHighlights() {
         newHighlights_.insert(WinMapHighlightInfo(nullptr, effect, highlight.scale, position));
         if (effect) effect->Release();
     }
-    return MergeNewHighlights();
+    const bool changed = MergeNewHighlights();
+    NoteTickNeeds();
+    return changed;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -474,11 +494,24 @@ void cSC4WinMapView::Update() {
         if (std::getenv("SC4_MAPVIEWDEBUG"))
             std::fprintf(stderr, "map view: marked cells %s with the renderer\n", markedCellsRegistered_ ? "registered" : "NOT registered");
     }
-    IWinMapViewColorSink* map = g_host->ViewColorSink(parentWin());
+    // Port: the simulation thread does not ask the window for its size; it goes by what the main thread was last told. Told nothing yet,
+    // the next tick draws the overlay.
     int width = 0, height = 0;
-    if (map && map->MapSize(width, height)) {
+    bool sized = false;
+    if (platform::OnSimThread()) {
+        width = mapWidth_;
+        height = mapHeight_;
+        sized = width > 0 && height > 0;
+        if (!sized) dirty_ = true;
+    } else {
+        IWinMapViewColorSink* map = g_host->ViewColorSink(parentWin());
+        sized = map && map->MapSize(width, height);
+        mapWidth_ = sized ? width : 0;
+        mapHeight_ = sized ? height : 0;
+    }
+    if (sized) {
         if (dataView_ == 0) {
-            map->SetOverlay(nullptr);
+            ShowOverlay(nullptr, false);
         } else if (cIGZBuffer* buffer = g_host->CreateMapBuffer()) {
             cGZBufferColorType type;
             type.type = kBufferColorARGB8888;   // Init(w, h, 9, 0x20)
@@ -625,9 +658,7 @@ void cSC4WinMapView::Update() {
                         DrawAntialiasedCircle(buffer, pixelsPerMeter * info.x, pixelsPerMeter * info.z, info.scale * pixelsPerMeter, circleColor_);
                 }
             }
-            map->SetOverlay(buffer);
-            if (dataView_ == kWinMapViewTraffic) map->Refresh();
-            buffer->Release();
+            ShowOverlay(buffer, dataView_ == kWinMapViewTraffic);
         }
         if (customView_) customView_->RefreshCustomView();   // +0x9fc vslot 0x14, after the overlay (none: also)
     }
@@ -895,16 +926,40 @@ void cSC4WinMapView::ResetDataView() {
         fromStack = true;
     }
     SetDataView(view);
-    cIGZWin* parent = parentWin();
-    if (!parent) return;
-    if (cIGZWin* large = parent->GetChildWindowFromIDRecursive(kWinMapIdButtonView)) {
-        large->SetFlag(kWinVisible, !fromStack);
-    }
-    if (cIGZWin* small = parent->GetChildWindowFromIDRecursive(kWinMapIdButtonSmall)) {
-        small->SetFlag(kWinVisible, fromStack);
-        if (fromStack) small->PullToFront();   // vslot 0xb8
-    }
-    if (windowVisible(kWinMapIdLegendPanel)) DisplayLegend(view);
+    platform::ToolReplyQueue().Make([this, view, fromStack] {
+        cIGZWin* parent = parentWin();
+        if (!parent) return;
+        if (cIGZWin* large = parent->GetChildWindowFromIDRecursive(kWinMapIdButtonView)) {
+            large->SetFlag(kWinVisible, !fromStack);
+        }
+        if (cIGZWin* small = parent->GetChildWindowFromIDRecursive(kWinMapIdButtonSmall)) {
+            small->SetFlag(kWinVisible, fromStack);
+            if (fromStack) small->PullToFront();   // vslot 0xb8
+        }
+        if (windowVisible(kWinMapIdLegendPanel)) DisplayLegend(view);
+    });
+}
+
+void cSC4WinMapView::ShowMap(bool zones) {
+    platform::ToolReplyQueue().Make([this, zones] {
+        IWinMapViewColorSink* map = g_host->ViewColorSink(parentWin());
+        if (!map) return;
+        map->SetBaseColor(1, 0);               // SetFlags(1, 0)
+        if (zones) map->SetBaseColor(1, 1);
+        if (platform::OwnsCityLock()) map->Refresh();   // port: the mini map copies the city; without it, its next tick does that
+        map->Invalidate();
+    });
+}
+
+void cSC4WinMapView::ShowOverlay(cIGZBuffer* overlay, bool refresh) {
+    // The reference goes with the call: the mini map takes its own.
+    std::shared_ptr<cIGZBuffer> held(overlay, [](cIGZBuffer* buffer) { if (buffer) buffer->Release(); });
+    platform::ToolReplyQueue().Make([this, held = std::move(held), refresh] {
+        IWinMapViewColorSink* map = g_host->ViewColorSink(parentWin());
+        if (!map) return;
+        map->SetOverlay(held.get());
+        if (refresh && platform::OwnsCityLock()) map->Refresh();
+    });
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -994,7 +1049,10 @@ void cSC4WinMapView::DisplayLegend(std::uint32_t view) {
 // message the view listens to, sort the list and register every entry.
 // ---------------------------------------------------------------------------------------------------------------
 void cSC4WinMapView::HookUpdateMessages() {
-    g_host->SetAnimationNotifications(messageTarget(), dataView_ == kWinMapViewTraffic ? 0xc0 : 0);   // ATM vslot 0x40
+    // Port: on the simulation thread the tick manager, which the main thread's frames walk, is told only of a change (the route view's).
+    const std::uint32_t flags = dataView_ == kWinMapViewTraffic ? 0xc0 : 0;
+    if (!platform::OnSimThread() || flags != tickFlags_) g_host->SetAnimationNotifications(messageTarget(), flags);   // ATM vslot 0x40
+    tickFlags_ = flags;
     std::uint32_t message = kWinMapMsgAnimationTick;
     switch (dataView_) {
         case 1: message = kWinMapMsgPollutionAir; break;
@@ -1014,8 +1072,11 @@ void cSC4WinMapView::HookUpdateMessages() {
     watchedMessages_.push_back(message);
     std::sort(watchedMessages_.begin(), watchedMessages_.end());
     if (messages_) {
-        for (std::uint32_t type : watchedMessages_) messages_->AddNotification(messageTarget(), type);
+        platform::ToolReplyQueue().Make([messages = messages_, target = messageTarget(), types = watchedMessages_] {
+            for (std::uint32_t type : types) messages->AddNotification(target, type);
+        });
     }
+    NoteTickNeeds();
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1467,11 +1528,7 @@ bool cSC4WinMapView::SetDataView(std::uint32_t view) {
         effectName_ = cRZString();
         UpdateHighlights();
         Update();
-        if (IWinMapViewColorSink* map = g_host->ViewColorSink(parentWin())) {
-            map->SetBaseColor(1, 0);   // SetFlags(1, 0)
-            map->Refresh();
-            map->Invalidate();
-        }
+        ShowMap(false);
         cachedViewKey_ = 0;
         return true;
     }
@@ -1573,12 +1630,7 @@ bool cSC4WinMapView::SetDataView(std::uint32_t view) {
     }
     UpdateHighlights();
     Update();
-    if (IWinMapViewColorSink* map = g_host->ViewColorSink(parentWin())) {
-        map->SetBaseColor(1, 0);                                         // SetFlags(1, 0)
-        if (exemplar.hasShowZones && exemplar.showZones) map->SetBaseColor(1, 1);   // 0x4a0b47f5
-        map->Refresh();
-        map->Invalidate();
-    }
+    ShowMap(exemplar.hasShowZones && exemplar.showZones);   // 0x4a0b47f5
     cachedViewKey_ = key;
     HookUpdateMessages();
     return true;

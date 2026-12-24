@@ -711,6 +711,12 @@ public:
     void PreloadOccupantModels(sc4::cISC4Occupant*, int, int) override {}
     void ReleasePreloadedModels() override {}
     std::uint64_t NowMicroseconds() override { return platform::ClockMicroseconds(); }
+    // Built-in mod "simthread": on the simulation thread a slice comes in pieces of 5 ms; the main thread's calls stay whole.
+    std::uint64_t PieceMicroseconds() override {
+        return platform::CitySimThreadMode() == platform::SimThreadMode::Normal && !platform::OnMainThread() ? 5000 : 0;
+    }
+    bool InputWaiting() override { return platform::CityLockWanted(); }
+    bool CutsSlices() override { return platform::CitySimThreadMode() == platform::SimThreadMode::Normal; }   // asked by both threads
 };
 LoaderHost& BackgroundLoaderHost() {
     static LoaderHost host;
@@ -961,6 +967,7 @@ public:
     cIGZUnknown* ViewUtilities() override { return nullptr; }
     int ViewZoom() override { const SC4ViewUtilities* v = Utilities(); return v ? v->Zoom() : 0; }
     void BusyCursor(bool begin) override {
+        if (!platform::OnMainThread()) return;   // the pictures go on meanwhile
         WinMgr* manager = ActiveWinMgr();
         cIGZCursorManager* cursors = manager ? manager->GetCursorManager() : nullptr;
         if (!cursors) return;
@@ -1209,6 +1216,23 @@ void NativeModelLoaderCoverView() {
 void NativeModelLoaderResume() {
     if (sc4::cSC4ModelBackgroundLoader* loader = CityModelLoader()) loader->ResumeLoading();
 }
+bool NativeModelLoaderPiecesWaiting() {
+    sc4::cSC4ModelBackgroundLoader* loader = CityModelLoader();
+    return loader && loader->PiecesWaiting();
+}
+void NativeModelLoaderPiece() {
+    if (sc4::cSC4ModelBackgroundLoader* loader = CityModelLoader()) loader->ProcessBackgroundThreadToMainThreadCommunications();
+}
+bool NativeModelLoaderHoldsPicture() {
+    sc4::cSC4ModelBackgroundLoader* loader = CityModelLoader();
+    return loader && loader->HoldsPicture();
+}
+std::pair<double, std::uint32_t> NativeModelLoaderTakePieceStats() {
+    sc4::cSC4ModelBackgroundLoader* loader = CityModelLoader();
+    if (!loader) return {};
+    const auto stats = loader->TakePieceStats();
+    return {stats.longestMicros / 1000.0, stats.cells};
+}
 bool NativeModelLoaderIdle() {
     sc4::cSC4ModelBackgroundLoader* loader = CityModelLoader();
     return !loader || loader->Idle();
@@ -1341,7 +1365,8 @@ void AttachModelMakerOverlays(sc4::cSC43DRender& render, sc4::cSC4City& city) {
     }
 }
 
-static void ExtractGround(sc4::cSC43DRender& render, const scene::ViewRows& rows) {
+static void ExtractGround(sc4::cSC43DRender& render, const scene::ViewRows& rows) {   // the first part of a picture
+    platform::PictureBegins();
     g_groundScene->Extract(NextShadowView(rows), NextDecalView(rows), LightingManager(), TerrainViewCityState(render));
 }
 void ExtractGroundScene(sc4::cSC43DRender& render) {
@@ -1353,8 +1378,7 @@ void PublishStepPicture() {
     if (!platform::CityLockData().stepsAlone || !render || !g_groundScene || Terrain() != &g_groundScene->Terrain()) return;
     if (!render->StepContext()) return;
     ExtractGround(*render, {});   // the rows are the drawing's: FollowDrawnView
-    render->PublishStaticView();
-    render->PublishMovingView();
+    render->PublishPicture();
 }
 
 std::optional<scene::GroundDrawing::Surface> PaintedGround() {

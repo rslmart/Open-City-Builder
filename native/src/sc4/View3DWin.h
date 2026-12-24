@@ -105,6 +105,7 @@
 #include <functional>
 #include <list>
 #include <map>
+#include <optional>
 #include <set>
 #include <unordered_map>
 #include <vector>
@@ -140,6 +141,8 @@ class cIGZVariant;
 class cIGZFont;
 
 namespace sc4 {
+
+class cISC4ViewManager;   // sc4/WinMapView.h: the map view
 class cISCPropertyHolder;
 
 class cSC4View3DWin;
@@ -803,6 +806,12 @@ public:
     virtual bool PaintsWithoutTurn() { return false; }
     virtual bool ScrollsWithoutTurn() { return false; }
     virtual bool ScrollView(float, float) { return false; }
+    // A zoom or a rotation that the player asks for is made by the simulation thread's next step, and no picture waits for it
+    // (cSC43DRender::AskView). AskedView: the newest view, its zoom the virtual one; false: it is made at once. Also asked by the simulation
+    // thread, for a key that it got with the tools' events.
+    virtual bool AskedView(int&, int&) { return false; }
+    virtual void AskView(int, int) {}
+    virtual bool ShowsCityView() { return true; }   // the picture's zoom and rotation are the city's (not while an asked view is on its way)
     // Port: the built-in mod "viewmovesim" is on: a scroll or a camera move leaves the simulator running (zooming and
     // rotating still pause it).
     virtual bool KeepSimulatorRunningWhileViewMoves() { return false; }
@@ -900,6 +909,8 @@ public:
     void* GetRenderer() override;                                  // @ 0x100781548
     cIGZUnknown* GetModelMaker() override;                         // @ 0x100793ab0
     cIGZUnknown* GetViewManager() override;                        // @ 0x100781556
+    // Port: the same, borrowed and without counting a reference, for a tool on the simulation thread (mod "simthread").
+    cISC4ViewManager* DataViews() const;
     bool SetZoom(int zoom) override;                               // @ 0x100781e1a
     bool ZoomIn() override;                                        // @ 0x100781fce
     bool ZoomOut() override;                                       // @ 0x100782014
@@ -952,9 +963,11 @@ public:
     bool InputFree(const cGZMessage& message) const override;   // its own mouse messages (gz/Win.h)
     bool HearsFree(const cGZMessage& message) const override;   // those it filters
     bool Scrolls() const;
+    bool SeesCityView() const;   // port: a mouse event made now picks what the player sees
     bool HoversFree(int x, int y) const;   // the view does not scroll nor begin to at this point of the screen (the main thread, without the city)
     bool ToolsTake(const platform::ToolEvent& event) const;   // the simulation thread may hand it to its tools (the city's owner)
     bool CommandOnSimThread(std::uint32_t command) const;   // the same of a command that changes the tools
+    void PushCommand(std::uint32_t id, std::uint32_t item);   // the main thread's, without the city (platform::ToolEvent::item)
     bool StackOnSimThread() const;                          // ... and of the whole stack's (StacksOnSimThread)
     bool Shortcut(std::uint32_t key, std::uint32_t modifiers, bool down);   // the accelerator's command of a key that no tool took
     void ToolsHandle(const platform::ToolEvent& event);   // the tools' part of an event (the city's owner)
@@ -1020,6 +1033,7 @@ public:
     void RecalcScrollVelocity();                                   // @ 0x100781d04
     // Port: the built-in mod "moderncamera" (sc4/ModernCamera.h). UpdateModernCamera runs once per frame before the draw.
     void UpdateModernCamera();
+    bool AskView(std::optional<int> zoom, int zoomBy, int turnBy);   // port: false: not now, the caller does it
     void SwitchModernCamera(bool on);   // may change the zoom
     void ModernCameraZoom(float wheelNotches);
     void DoTemporarySimHiddenPause();                              // @ 0x1007819e0
@@ -1032,7 +1046,6 @@ public:
     bool NeedsTurn() const { return (scrolling_ && !(host_ && host_->ScrollsWithoutTurn())) || SimHiddenOver() || modernCameraRefresh_; }
     void DoTemporarySimHiddenResume();                             // @ 0x100781a20
     void ScrollStep(float dt, bool turn);                          // GZPaint's
-    float untoldSeconds_ = 0.0f;                                   // port: of paints without a turn, for the cost indicator
     bool ProcessKeyDown(std::uint32_t key, std::uint32_t modifiers);   // @ 0x100782ba2
     bool ProcessKeyUp(std::uint32_t key, std::uint32_t modifiers);     // @ 0x100782d20
     void SendViewInputControlChangeMessage(cSC4ViewInputControl* previous, cSC4ViewInputControl* next);   // @ 0x100782556
@@ -1047,7 +1060,7 @@ public:
     void RenderCostIndicator();                                    // Mac i386 0x0051fbee
     void ToolsMove(int x, int y, std::uint32_t modifiers);   // the tools' parts of GZOnMouseMove, GZOnMouseDownL and GZOnMouseUpL
     void ToolsDownL(int x, int y, std::uint32_t modifiers);
-    void ToolsUpL(int x, int y, std::uint32_t modifiers);
+    void ToolsUpL(int x, int y, std::uint32_t modifiers, bool late);
     void ToolsExit();
     void ShowCostIndicator(std::uint32_t cost, std::uint32_t color);   // the windows' part of SetCostIndicator (main thread)
     void SetCostIndicatorAlpha(std::uint8_t alpha);                // Mac i386 0x0051c988
@@ -1124,6 +1137,10 @@ protected:
     int backgroundKind_ = 0;                            // i386 +0x170: the player's background picture, 0 not found yet, 1 2-D, 2 3-D
     std::uint32_t lastMessageModifiers_ = 0;            // +0x1bc
     std::uint32_t toolsPress_ = 0;                      // port: the last press the tools heard of (platform::ToolEvent::press), the city's owner
+    bool pressLost_ = false;                            // port: the left button's press was no tool's (SeesCityView), nor is its drag
+    bool picksNothing_ = false;                         // port: the tools hear a release made on a picture of an earlier view, the city's owner
+    bool refreshesView_ = false;                        // port: the move is the view's own, after it changed (DoMessage)
+    cRZPoint toolsPointer_{0, 0};                       // port: where the mouse was at the event they hear, the same
     void DropCapture();                                 // port: GZReleaseCapture; from the simulation thread unless a press came since
     void ShowToolCursor(cSC4ViewInputControl* control); // port: the tool's, null: the view's own
     cIGZWinKeyAccelerator* keyAccelerator_ = nullptr;   // +0x1c0 (referenced)
