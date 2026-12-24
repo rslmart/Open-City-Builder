@@ -569,6 +569,7 @@ bool cSC4View3DWin::StackOnSimThread() const {
 bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool param1, std::uint32_t item) {
     if (WithoutTurn() && ChangesTools(command)) {
         PushCommand(command, 0);
+        if (command == 0x6b98058au && host_) host_->SignsToggleSent();
         return false;
     }
     const bool keyboardIdle = keyboardScrollX_ == 0 && keyboardScrollY_ == 0;   // +0x504 / +0x508
@@ -2183,6 +2184,7 @@ void cSC4View3DWin::InvokeCatalogItemCommand(std::uint32_t itemType, std::uint32
         PushCommand(id, itemType);
         return;
     }
+    if (itemType == kButtonToolItem) return InvokeButtonTool(id);   // before the zoning check, which a button's tool does not ask
     const bool cityAllowsTools = host_ && host_->CanInvokeZoningTool();   // SL::spCity vslot 0xb0
     if (getenv("SC4_DEBUG")) fprintf(stderr, "city view: catalog item %#x type %#x\n", id, itemType);
     switch (itemType) {
@@ -2225,9 +2227,6 @@ void cSC4View3DWin::InvokeCatalogItemCommand(std::uint32_t itemType, std::uint32
         }
         case kDefaultBrushItem:
             ApplyDefaultTerrainBrush(static_cast<int>(id / 2), (id & 1) != 0);
-            break;
-        case kButtonToolItem:
-            InvokeButtonTool(id);
             break;
         case 0x6a5ac478u:                                               // a global terrain tool
             if (closeMenu) CloseSecondaryMenu();
@@ -3622,8 +3621,8 @@ bool In(std::uint32_t value, std::initializer_list<std::uint32_t> list) {
 // the pause, which the simulation thread is asked for (ISimulatorPauseSink, the host for the speed selector's arrows), the buttons that choose
 // a tool (their command goes to the simulation thread; not the routes' query, whose legend has windows), the mission panel's two that only
 // show and hide its parts, the buttons that open a menu made of a script alone or a catalog made of resources alone (nothing in either is read
-// from the city), the landscape palette's brushes, those listed below, and the buttons that nothing here acts on. With
-// memo.submenus on, a toolbar button may reopen a catalog instead.
+// from the city; catalog exemplars do not change while the game runs), the landscape palette's brushes, those listed below, and the buttons
+// that nothing here acts on. With memo.submenus on, a toolbar button may reopen a catalog instead.
 bool cSC4View3DWin::HearsFree(const cGZMessage& m) const {
     if (gz::IsNoClick(m)) return true;
     const auto button = static_cast<std::uint32_t>(m.param2);

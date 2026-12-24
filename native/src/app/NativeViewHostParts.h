@@ -1,7 +1,10 @@
 // The parts of the city view's and the advisor popups' hosts (NativeView3DWinHost.cpp) that need no city: here, apart from the
 // rest of the application, a test can link them.
 #pragma once
+#include <atomic>
 #include <cstdint>
+#include <functional>
+#include <memory>
 
 #include "app/NativeWinMgr.h"
 #include "app/ShownCity.h"
@@ -40,26 +43,51 @@ public:
     bool PopupModalDialogsSafe() override { return this->DialogsCanRun() && sc4::SC4GetPopupModalDialogsSafe(); }
 };
 
-// What the vehicle, day / night and signs menus show and change. The city's owner asks the city. The main thread without it (built-in mod
-// "simthread") shows the published value, and its change goes to the city behind the tools' events.
-template <class Host> class MenuFlagsHost : public Host {
-public:
-    bool CitySituationIndicatorVisible() override { return platform::OwnsCityLock() ? LiveIndicator() : g_shownCity.Now().situationIndicator; }
-    void SetCitySituationIndicatorVisible(bool visible) override {
-        if (platform::OwnsCityLock()) return SetLiveIndicator(visible);
-        platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [this, visible] {
-            SetLiveIndicator(visible);
+// What a button last asked of the city, shown until the city has published it: a palette that is opened again before shows the new state.
+// Main thread only.
+struct AskedFlag {
+    bool value = false;
+    std::weak_ptr<void> until;   // held by the call for the city: gone when that is made, or dropped as the city view goes
+    bool Shown(bool CityFigures::*published) const {
+        if (!until.expired()) return value;
+        std::atomic_thread_fence(std::memory_order_acquire);   // the call's publish came before it let go
+        return g_shownCity.Now().*published;
+    }
+    void Ask(bool to, std::function<void()> change) {   // behind the tools' events
+        value = to;
+        const auto held = std::make_shared<char>();
+        until = held;
+        platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [held, change = std::move(change)] {
+            (void)held;
+            change();
             g_shownCity.Publish();
         }});
     }
+};
+
+// What the vehicle, day / night and signs menus show and change. The city's owner asks the city. The main thread without it (built-in mod
+// "simthread") shows what it last asked for, else the published value, and its change goes to the city behind the tools' events.
+template <class Host> class MenuFlagsHost : public Host {
+public:
+    bool CitySituationIndicatorVisible() override {
+        return platform::OwnsCityLock() ? LiveIndicator() : indicator_.Shown(&CityFigures::situationIndicator);
+    }
+    void SetCitySituationIndicatorVisible(bool visible) override {
+        if (platform::OwnsCityLock()) return SetLiveIndicator(visible);
+        indicator_.Ask(visible, [this, visible] { SetLiveIndicator(visible); });
+    }
     int VisualTimeMode() override { return platform::OwnsCityLock() ? LiveVisualTimeMode() : g_shownCity.Now().visualTimeMode; }
-    bool SignsAndLabelsVisible() override { return platform::OwnsCityLock() ? LiveSignsAndLabels() : g_shownCity.Now().signsVisible; }
+    bool SignsAndLabelsVisible() override { return platform::OwnsCityLock() ? LiveSignsAndLabels() : signs_.Shown(&CityFigures::signsVisible); }
+    void SignsToggleSent() override { signs_.Ask(!SignsAndLabelsVisible(), [] {}); }   // the view's command toggles; this waits behind it
 
 protected:
     virtual bool LiveIndicator() = 0;   // the city's owner's
     virtual void SetLiveIndicator(bool visible) = 0;
     virtual int LiveVisualTimeMode() = 0;
     virtual bool LiveSignsAndLabels() = 0;
+
+private:
+    AskedFlag indicator_, signs_;
 };
 
 // The toolbar's texts, in the game's language.

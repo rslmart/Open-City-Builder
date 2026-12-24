@@ -1093,7 +1093,9 @@ struct FakeHost final : IView3DWinHost {
         recordingDirectory = directory.ToChar();
     }
     ICityMouseRouter* CityMouseRouter() override { return &router; }
-    bool CanInvokeZoningTool() override { return canZone; }
+    int zoningAsks = 0, signsToggles = 0;
+    bool CanInvokeZoningTool() override { ++zoningAsks; return canZone; }
+    void ToggleSignsAndLabels() override { ++signsToggles; }
     ITerrainEditor* TerrainEditor() override { return &terrain; }
     bool GraphicsSystemAllowsSelfScroll() override { return gsSelfScroll; }
     void RunChangeTerrainDialog(int& type) override {
@@ -1154,6 +1156,8 @@ struct FakeHost final : IView3DWinHost {
     bool FilterUiCommandMessage(cGZMessage&) override { ++uiFilters; return true; }
     int tutorialCatalogs = 0;
     bool TutorialCatalogOpened(cISC4WinCatalogView*) override { ++tutorialCatalogs; return false; }
+    int signsSent = 0;
+    void SignsToggleSent() override { CHECK(!platform::OwnsCityLock()); ++signsSent; }
     bool HandleUrl(cIGZString*) override { ++urlHandles; return urlResult; }
     void ProcessCheatCode(std::uint32_t id, const char* cmdLine) override {
         cheatRuns.push_back(id);
@@ -1923,6 +1927,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         host.toolToCreate = new TestControl(toolLog);
         host.toolToCreate->AddRef();
         const bool allowed = std::exchange(host.canZone, false);
+        const int asks = host.zoningAsks;
         host.buttonTools.clear();
         auto* const sender = new cGZWin(&mgr);
         sender->AddRef();
@@ -1940,7 +1945,34 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
             platform::ToolEventQueue().Publish(view.ToolsNow());
             CHECK(view.RemoveCurrentViewInputControl(false));
         }
-        CHECK((host.buttonTools == std::vector<int>{105, 0, 1, 6, 5}));
+        CHECK((host.buttonTools == std::vector<int>{105, 0, 1, 6, 5}) && host.zoningAsks == asks);
+        {   // fast clicks while the city takes none of them: the signs palette, its toggle, its close button, a dispatch button
+            auto* const signs = new cGZWin(&mgr);
+            signs->AddRef();
+            host.scriptWindows[0xab954023] = signs;
+            const auto click = [&](std::uint32_t id) {
+                cGZMessage message{kGZMsgCommand, gz::kBtnCmdActivated, id, 0};
+                view.DoMessage(sender, message);
+            };
+            const int sent = host.signsSent, toggles = host.signsToggles;
+            hooks.stops = true;
+            {
+                const platform::CityReleaseWindow free;
+                click(0xab9537b7);
+                CHECK(view.TertiaryMenuState() == 0xab954023u);
+                view.ProcessViewCommand(0x6b98058a, false);   // what the toggle's button runs
+                click(0x2992f72c);
+                click(0x33);
+                CHECK(view.TertiaryMenuState() == 0 && host.signsSent == sent + 1 && host.signsToggles == toggles);
+            }
+            hooks.stops = false;
+            hooks.HandleToolEvents();
+            CHECK(view.GetCurrentViewInputControl() == host.toolToCreate && host.signsToggles == toggles + 1);
+            platform::ToolEventQueue().Publish(view.ToolsNow());
+            CHECK(view.RemoveCurrentViewInputControl(false));
+            host.scriptWindows.erase(0xab954023);
+            signs->Release();
+        }
         sender->Release();
         host.canZone = allowed;
         host.toolToCreate->Release();

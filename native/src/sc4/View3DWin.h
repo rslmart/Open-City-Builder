@@ -712,6 +712,7 @@ public:
     virtual void PauseAnimationSystem(bool pause) { (void)pause; }                     // SL::ATM() vslot 0x60
     virtual void StepAnimationSystem() {}                                              // SL::ATM() vslot 0x80
     virtual void ToggleSignsAndLabels() {}                                             // SL::spPropDeveloper vslot 0x48
+    virtual void SignsToggleSent() {}   // port: the toggle's command went to the city (simulation thread), which has not made it yet
     virtual bool CitySituationIndicatorVisible() { return false; }     // SL::spCity vslot 0x188 -> GetCSIVisible (vslot 0xf0)
     virtual void SetCitySituationIndicatorVisible(bool visible) { (void)visible; }   // -> SetCSIVisible (vslot 0xe8)
     virtual void ShowMyStreetSim() {}                                  // SL::spAdvisorSystem GetAdvisor(0x1e) as cISC4MyStreetSim -> vslot 0x28

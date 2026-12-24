@@ -46,6 +46,7 @@ struct FlagSeam {
     virtual void SetCitySituationIndicatorVisible(bool visible) = 0;
     virtual int VisualTimeMode() = 0;
     virtual bool SignsAndLabelsVisible() = 0;
+    virtual void SignsToggleSent() = 0;
 };
 struct Flags final : native::MenuFlagsHost<FlagSeam> {
     bool LiveIndicator() override { return g_city.indicator; }
@@ -148,6 +149,31 @@ int main() {
         }
         flags.SetCitySituationIndicatorVisible(false);   // with the city: at once
         CHECK(!g_city.indicator && platform::ToolEventQueue().Empty());
+        g_city = {false, true, 0};
+        native::g_shownCity.Publish();
+        {   // asked for and not published yet: the button shows what was asked, a palette opened again too, and a second click asks the reverse
+            const platform::CityReleaseWindow free;
+            flags.SetCitySituationIndicatorVisible(true);
+            const auto toggleSigns = [&] {   // the view's command, then what the view tells the host
+                platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [] { g_city.signs = !g_city.signs; }});
+                flags.SignsToggleSent();
+            };
+            toggleSigns();
+            CHECK(flags.CitySituationIndicatorVisible() && !flags.SignsAndLabelsVisible());
+            toggleSigns();
+            CHECK(flags.SignsAndLabelsVisible());
+        }
+        worker.HandleToolEvents();
+        CHECK(g_city.indicator && g_city.signs);
+        {
+            const platform::CityReleaseWindow free;
+            flags.SetCitySituationIndicatorVisible(false);
+        }
+        platform::ToolEventQueue().Drop();   // the city view goes (with the city): nothing stays asked for
+        {
+            const platform::CityReleaseWindow free;
+            CHECK(flags.CitySituationIndicatorVisible());
+        }
         platform::CityShutdownRelease();
     }
 
