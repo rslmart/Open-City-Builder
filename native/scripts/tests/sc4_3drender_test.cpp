@@ -3113,6 +3113,27 @@ int main() {
                 CHECK(render->Movers()->Count() == 100 && movers.out > 0);
             }
             if (mode == kThreaded) {
+                {   // an advisor's head painted without the city leaves the city's camera alone; the drawing gets its state back
+                    cS3DVector3 before{}, after{};
+                    control->Camera()->SetPosition(cS3DVector3{1.0f, 2.0f, 3.0f});   // a place that an update leaves
+                    control->Camera()->GetPosition(before);
+                    render->Set2DCameraView();
+                    const auto borrow = [&] {
+                        render->BorrowRenderSystem();
+                        render->GetDrawContext()->SetCamera(nullptr);
+                        CHECK(render->ReturnRenderSystem() && render->CameraView() == 1 && render->GetDrawContext()->Camera());
+                        control->Camera()->GetPosition(after);
+                    };
+                    {
+                        const platform::CityReleaseWindow window;
+                        CHECK(!platform::OwnsCityLock());
+                        borrow();
+                    }
+                    CHECK(after.x == before.x && after.y == before.y && after.z == before.z);
+                    borrow();   // with it, as the original
+                    CHECK(after.x != before.x);
+                    render->Set3DCameraView();
+                }
                 // turns: a picture without one is the last one again, whatever the simulation changed since
                 {
                     const platform::CityLoop loop;
