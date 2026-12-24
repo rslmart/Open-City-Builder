@@ -26,6 +26,8 @@
 #include "app/NativeZoneTool.h"
 #include "gz/WinGen.h"
 #include "gz/WinMgrBase.h"
+#include "sc4/DllMods.h"
+#include "sc4/WinCatalogView.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/AnimationTickManager.h"
 #include "sc4/WinAuraAlert.h"
@@ -44,7 +46,7 @@ namespace sc4 {
 // Access to the members the surviving game code sets from the GUI paths that are not recovered.
 struct View3DWinTestAccess {
     static bool& PaintEnabled(cSC4View3DWin& v) { return v.paintEnabled_; }
-    static std::uint32_t CatalogSelected(cSC4View3DWin& v, int i) { return v.catalogStates_[i].selected; }
+    static std::uint32_t& CatalogSelected(cSC4View3DWin& v, int i) { return v.catalogStates_[i].selected; }
     static float& FrameTimeThreshold(cSC4View3DWin& v) { return v.frameTimeThreshold_; }
     static std::list<cRZAutoRefCount<cIGZMessage2>>& Deferred(cSC4View3DWin& v) { return v.deferredMessages_; }
     static std::vector<cSC4ViewInputControl*>& Tools(cSC4View3DWin& v) { return v.tools_; }
@@ -1093,6 +1095,17 @@ struct FakeHost final : IView3DWinHost {
         recordingDirectory = directory.ToChar();
     }
     ICityMouseRouter* CityMouseRouter() override { return &router; }
+    std::vector<BuildingRow> rows;   // what the city lists for a palette of buildings
+    std::set<std::uint32_t> rowsExclude;
+    int rowAsks = 0;
+    bool ordinance = false, ordinanceOnSim = false, rowsOnSim = false;
+    bool OrdinanceOn(std::uint32_t) override { ordinanceOnSim = platform::OnSimThread(); return ordinance; }
+    std::vector<BuildingRow> BuildingRows(const std::set<std::uint32_t>&, const std::set<std::uint32_t>& exclude, bool, const submenus::Request&) override {
+        ++rowAsks;
+        rowsOnSim = platform::OnSimThread();
+        rowsExclude = exclude;
+        return rows;
+    }
     int zoningAsks = 0, signsToggles = 0;
     bool CanInvokeZoningTool() override { ++zoningAsks; return canZone; }
     void ToggleSignsAndLabels() override { ++signsToggles; }
@@ -1507,10 +1520,10 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         CHECK(view.GZOnMouseMove(20, 20, 0x10) && view.GZOnMouseExit(nullptr) && wait(done));
     }
     CHECK(log.heard == "s:move s:exit ");
-    {   // the toolbar's clicks: the speed and the pause go to the simulation thread, the building menus wait for a turn
+    {   // the toolbar's clicks: the speed and the pause go to the simulation thread, the vehicle lists wait for a turn
         const auto hears = [&](std::uint64_t command, std::uint32_t button) { return view.HearsFree(cGZMessage{kGZMsgCommand, command, button, 0}); };
         CHECK(hears(gz::kBtnCmdActivated, 0x4a4fbb60) && hears(gz::kBtnCmdActivated, 0xc998bb81) && hears(gz::kBtnCmdHoverChanged, 0xa994824d));
-        CHECK(!hears(gz::kBtnCmdActivated, 0x37) && !hears(gz::kBtnCmdActivated, 0x4992046a) && !hears(gz::kBtnCmdOnChanged, 0x2988bc85));
+        CHECK(!hears(gz::kBtnCmdActivated, 0xebfac717) && !hears(gz::kBtnCmdActivated, 0x4992046a) && !hears(gz::kBtnCmdOnChanged, 0x2988bc85));
         // the speed selector's arrows and the mission panel's less / more
         CHECK(hears(gz::kBtnCmdActivated, 0x0cbc4f11) && hears(gz::kBtnCmdActivated, 0x0cbc4f13));
         CHECK(hears(gz::kBtnCmdActivated, 0x4bb92c20) && hears(gz::kBtnCmdActivated, 0x4bb92c21));
@@ -1863,7 +1876,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     {   // the catalogs made of resources alone, and a tertiary menu: they show at once, the tool goes with the city, a tutorial hears in a turn
         for (const std::uint32_t id : {0x29920899u, 0xa998af42u, 0xc998af00u, 0xc99231dau, 0x152231f3u, 0x6a3d638cu, 0x29923215u, 0x4a22ea06u, 0x69b9324au})
             CHECK(button(id));
-        CHECK(!button(0x37) && !button(0x35) && !button(0xebfac717));   // the buildings' and the vehicles' lists read the city
+        CHECK(!button(0xebfac717));   // the vehicles' lists read the city
         auto* const sender = new cGZWin(&mgr);
         sender->AddRef();
         ControlLog menuLog;
@@ -1916,6 +1929,130 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         signs->Release();
         tool->Release();
         sender->Release();
+    }
+    {   // the palettes of buildings: the city's owner lists them (CityCall), the palette opens with the answer
+        for (const std::uint32_t id : {0x37u, 0x42u, 0x35u, 0x40u, 0x29u, 0xe99234b3u}) CHECK(button(id));
+        static native::DllMods mods;
+        mods.submenus = true;
+        native::g_dllModsHook = [] { return static_cast<const native::DllMods*>(&mods); };
+        CHECK(button(0x37) && button(0x9a6c1201));   // with the submenus too, and theirs
+        native::g_dllModsHook = nullptr;
+        CatalogUiHost ui(&mgr);
+        nSC4UI::INSC4UIHost* const before = nSC4UI::Host();
+        nSC4UI::SetHost(&ui);
+        FrameImageHost images;
+        ISLBufferHost* const imagesBefore = SLBufferHost();
+        SetSLBufferHost(&images);
+        ControlLog toolLog;
+        toolLog.stacks = true;
+        host.toolToCreate = new TestControl(toolLog);
+        host.toolToCreate->AddRef();
+        auto* const sender = new cGZWin(&mgr);
+        sender->AddRef();
+        for (const std::uint32_t id : {0x35u, 0x37u}) {   // power plants, parks
+            auto* const child = new cGZWin(&mgr);
+            child->SetID(id);
+            child->SetArea(0, 0, 10, 10);
+            sender->ChildAdd(child);
+        }
+        host.rows = {{.order = 20, .lot = 5, .name = "a", .enabled = true}, {.order = 10, .lot = 6, .name = "b"}};
+        host.ordinance = true;
+        const auto click = [&](cSC4View3DWin& on, std::uint32_t id) {
+            cGZMessage message{kGZMsgCommand, gz::kBtnCmdActivated, id, 0};
+            on.DoMessage(sender, message);
+        };
+        const auto shown = [&] {   // the palette's two items: each one's place, and whether it can be chosen
+            std::vector<std::pair<int, bool>> items;
+            void* found = nullptr;
+            if (view.TertiaryMenu() && view.TertiaryMenu()->GetChildAs(0x8a2cad8bu, kGZIID_cISC4WinCatalogView, &found) && found) {
+                auto* catalog = static_cast<cSC4WinCatalogView*>(static_cast<cISC4WinCatalogView*>(found));
+                for (const std::uint32_t id : {5u, 6u}) {
+                    catalog->SetSelectedItemByID(id);
+                    cISC4CatalogItem* item = catalog->GetItemByID(static_cast<int>(id));
+                    items.emplace_back(catalog->SelectedIndex(), item && item->GetEnabled());
+                }
+                catalog->SetSelectedItemByID(0);
+                catalog->Release();
+            }
+            return items;
+        };
+        const std::uint32_t parks = std::exchange(View3DWinTestAccess::CatalogSelected(view, 3), 0);
+        const std::uint32_t power = std::exchange(View3DWinTestAccess::CatalogSelected(view, 10), 0);
+        // Until the palette has opened, answered without the city. (An event leaves its queue before it is made: an empty queue says nothing.)
+        const auto answered = [&](cSC4View3DWin& on) { return wait([&] { platform::ToolReplyQueue().Run(); return on.TertiaryMenu() != nullptr; }); };
+        click(view, 0x35);   // with the city: at once
+        const auto atOnce = shown();
+        CHECK((atOnce == std::vector<std::pair<int, bool>>{{1, true}, {0, false}}) && !host.rowsOnSim && host.rowsExclude.count(0x6a650ffeu));
+        view.CloseTertiaryMenu();
+        {   // without: the same list in the same order, read by the city's owner, the ordinance too
+            const platform::CityReleaseWindow free;
+            host.rowsExclude.clear();
+            click(view, 0x35);
+            CHECK(view.TertiaryMenuState() == 0x35u && !view.TertiaryMenu() && answered(view));
+            CHECK(shown() == atOnce && host.rowsOnSim && host.ordinanceOnSim && host.rowsExclude.count(0x6a650ffeu));
+        }
+        view.CloseTertiaryMenu();
+        for (const int way : {0, 1, 2}) {   // called off before the answer: the same button, a close, Escape
+            hooks.stops = true;
+            {
+                const platform::CityReleaseWindow free;
+                click(view, 0x37);
+                if (way == 0) click(view, 0x37);
+                else if (way == 1) view.CloseTertiaryMenu();
+            }
+            if (way == 2) view.ProcessViewCommand(0x6a935cf1, false);   // with the city, the list not yet made
+            CHECK(view.TertiaryMenuState() == 0);
+            hooks.HandleToolEvents();   // what waits, made now
+            platform::ToolReplyQueue().Run();
+            hooks.stops = false;
+            CHECK(!view.TertiaryMenu() && view.TertiaryMenuState() == 0);
+        }
+        View3DWinTestAccess::CatalogSelected(view, 3) = 5;
+        const auto levelBefore = std::exchange(View3DWinTestAccess::ViewLevel(view), 1);   // a lot's tool belongs to the surface view
+        for (const bool chosen : {false, true}) {   // the remembered item's tool comes back late, but not over a choice made meanwhile
+            const int made = host.placeLots;
+            {
+                const platform::CityReleaseWindow free;
+                click(view, 0x37);
+                if (chosen) view.ProcessViewCommand(0x0b980581, false);   // the sign tool
+                CHECK(answered(view));
+            }
+            hooks.HandleToolEvents();   // what still waits, with the city
+            CHECK(host.placeLots == made + (chosen ? 0 : 1));
+            view.CloseTertiaryMenu();
+            view.RemoveAllViewInputControls(false);
+            platform::ToolEventQueue().Publish(view.ToolsNow());
+        }
+        View3DWinTestAccess::ViewLevel(view) = levelBefore;
+        {   // a submenu's item, which a palette may remember, asks the city nothing
+            const int asks = host.zoningAsks;
+            const platform::CityReleaseWindow free;
+            cGZMessage chosen{kMsgViewCommand, kCmdViewCatalogItem, submenus::kSubmenuItemType, 1};
+            view.DoMessage(chosen);
+            CHECK(host.zoningAsks == asks);
+        }
+        {   // a view that is shut down shows nothing of an answer on its way
+            auto* const other = new cSC4View3DWin(&mgr);
+            other->AddRef();
+            View3DWinTestAccess::Coverage(*other) = &host.coverage;
+            CHECK(other->Init());
+            {
+                const platform::CityReleaseWindow free;
+                click(*other, 0x37);
+                CHECK(wait(done));
+            }
+            CHECK(other->Shutdown());
+            platform::ToolReplyQueue().Run();
+            CHECK(!other->TertiaryMenu());
+            other->Release();
+        }
+        View3DWinTestAccess::CatalogSelected(view, 3) = parks;
+        View3DWinTestAccess::CatalogSelected(view, 10) = power;
+        nSC4UI::SetHost(before);
+        SetSLBufferHost(imagesBefore);
+        sender->Release();
+        host.toolToCreate->Release();
+        host.toolToCreate = nullptr;
     }
     {   // the menus whose buttons show published values, the close button, and the dispatch and power-line buttons, which make their tools with
         // the city, also where it allows none

@@ -939,10 +939,11 @@ struct StubView3DWin final : ViewTextHost<MenuFlagsHost<PopupDialogsHost<IView3D
     void ProcessCheatCode(std::uint32_t id, const char*) override {
         if (id == 0x4a82253eu) rewardsUnlocked_ = true;   // "You don't deserve it"
     }
-    void AddBuildingsToItemList(std::uint32_t menuId, const std::set<std::uint32_t>& include, const std::set<std::uint32_t>& exclude,
-                                const sc4::submenus::Request& request, std::multimap<int, cISC4CatalogItem*>& items) override {
-        // the "All Rewards Available" Cheats row (native) works as the "You don't deserve it" cheat
-        native::AddBuildingsToItemList(include, exclude, rewardsUnlocked_ || native::BuiltinModOn("allrewards"), request, items);
+    // the "All Rewards Available" Cheats row (native) works as the "You don't deserve it" cheat
+    bool RewardsUnlocked() override { return rewardsUnlocked_ || native::BuiltinModOn("allrewards"); }
+    std::vector<sc4::BuildingRow> BuildingRows(const std::set<std::uint32_t>& include, const std::set<std::uint32_t>& exclude,
+                                               bool rewardsUnlocked, const sc4::submenus::Request& request) override {
+        return native::BuildingRows(include, exclude, rewardsUnlocked, request);
     }
     // DoVehicleMenu (i386 0x0052ad2e): 0xebfac717 SL::spVehicleManager, 0xebfac718 SL::spAircraftManager, 0xebfac719
     // SL::spWatercraftManager (borrowed city components).

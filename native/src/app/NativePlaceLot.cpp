@@ -100,7 +100,6 @@ constexpr std::uint32_t kPropConditional = 0xea3209f8;        // a reward: shown
 constexpr std::uint32_t kPropItemIcon = 0x8a2602b8;
 constexpr std::uint32_t kPropItemOrder = 0x8a2602b9;
 constexpr std::uint32_t kPropFerryType = 0x0bd86fd3;
-constexpr std::uint32_t kItemTypeLot = 0x6a2b245f;
 
 bool AnyIn(const std::vector<std::uint32_t>& values, const std::set<std::uint32_t>& set) {
     for (std::uint32_t v : values) if (set.count(v)) return true;
@@ -109,15 +108,14 @@ bool AnyIn(const std::vector<std::uint32_t>& values, const std::set<std::uint32_
 
 }  // namespace
 
-void AddBuildingsToItemList(const std::set<std::uint32_t>& include, const std::set<std::uint32_t>& exclude, bool rewardsUnlocked,
-                            const sc4::submenus::Request& request, std::multimap<int, cISC4CatalogItem*>& items) {
+std::vector<BuildingRow> BuildingRows(const std::set<std::uint32_t>& include, const std::set<std::uint32_t>& exclude, bool rewardsUnlocked,
+                                      const sc4::submenus::Request& request) {
+    std::vector<BuildingRow> rows;
     auto* civic = Component<cSC4CivicBuildingSimulator>(CityComponent::CivicBuildingSimulator, kGZCLSID_cSC4CivicBuildingSimulator);
     auto* lots = Plain<cSC4LotConfigurationManager>(CityComponent::LotConfigurationManager);
     auto* traffic = Component<cSC4TrafficSimulator>(CityComponent::TrafficSimulator, kGZCLSID_cSC4TrafficSimulator);
     cIGZPersistResourceManager* manager = SL::RM();
-    if (!manager) return;
-    cSC4View3DWin* view = CityView3DWin();
-    cIGZWin* window = view ? static_cast<cIGZWin*>(static_cast<cGZWin*>(view)) : nullptr;
+    if (!manager) return rows;
 
     auto* detokenizer = new cSCStringDetokenizer();
     detokenizer->AddRef();
@@ -168,13 +166,9 @@ void AddBuildingsToItemList(const std::set<std::uint32_t>& include, const std::s
         if (sc4::submenus::On()) icon = sc4::submenus::IconOrMissing(icon);   // 007f036a: a missing icon shows the missing thumb
 
         // A unique building that already stands is greyed out with the reason in its tooltip.
-        bool enabled = true;
-        if (cSCPropertyHelp::GetPropertyValue(holder, kCivicPropertyExclusionId, exclusion) && civic && civic->IsBuildingExcluded(exclusion)) {
-            description.AppendChars("\n\n", 2);
-            cSLString reason(cGZPersistResourceKey{0x2026960b, 0x6a231eaa, 0x0a765619}, true);
-            description.AppendString(reason);
-            enabled = false;
-        }
+        const bool excluded =
+            cSCPropertyHelp::GetPropertyValue(holder, kCivicPropertyExclusionId, exclusion) && civic && civic->IsBuildingExcluded(exclusion);
+        bool enabled = !excluded;
         bool shown = true;
         bool ferryCheck = enabled;
         if (conditional && enabled) {
@@ -202,28 +196,18 @@ void AddBuildingsToItemList(const std::set<std::uint32_t>& include, const std::s
                         ferry < 3 && traffic->GetFerryTerminalCount(ferry) > 15);
         }
         if (shown) {
-            auto* item = new cSC4CatalogItem();
-            item->AddRef();
-            cSLBuffer bitmap(cGZPersistResourceKey{0x856ddbac, 0x6a386d26, icon}, 1, false);
-            if (cIGZBuffer* buffer = bitmap.GetBuffer()) {
-                buffer->SetTransparency(window ? window->MakeFillColor(0xff, 0, 0xff) : 0);
-                item->SetIcon(buffer);
-            }
             std::uint32_t order = 0;
             cSCPropertyHelp::GetPropertyValue(holder, kPropItemOrder, order);
-            item->SetName(name);
-            item->SetDescription(description);
-            item->SetCost(cost);
-            item->SetItemID(lot);
-            item->SetItemType(kItemTypeLot);
-            item->SetEnabled(enabled);
             if (conditional) { ++rewardsListed; if (enabled) ++rewardsEnabled; }
-            items.emplace(static_cast<int>(order * 0x10000 + cost), item);
+            rows.push_back({.order = static_cast<int>(order * 0x10000 + cost), .lot = lot, .icon = icon, .cost = cost,
+                            .name = std::string(name.Data(), name.Strlen()), .description = std::string(description.Data(), description.Strlen()),
+                            .enabled = enabled, .excluded = excluded});
         }
         exemplar->Release();
     }
     detokenizer->Release();
     if (rewardsListed && std::getenv("SC4_DEBUG")) std::fprintf(stderr, "building menu: %d rewards listed, %d enabled\n", rewardsListed, rewardsEnabled);
+    return rows;
 }
 
 // i386 0x0052108e. Per record of the manager's GetExemplarData (vslot 0x70, 100-byte i386 records: +0x28 the exemplar, +0x60 the

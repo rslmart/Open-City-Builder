@@ -36,6 +36,8 @@
 #include "sc4/WinAuraAlert.h"
 #include "sc4/SC4UI.h"
 #include "sc4/SLBuffer.h"
+#include "sc4/CatalogItem.h"
+#include "sc4/SLString.h"
 #include "sc4/WinCatalogView.h"
 #include "sc4/WinTertiaryMenuFrame.h"
 #include "rz/cRZCmdLine.h"
@@ -242,6 +244,7 @@ bool cSC4View3DWin::Init() {
 
 bool cSC4View3DWin::Shutdown() {
     if (!initialized_) return true;
+    CancelPendingMenu();                                                    // port: first; removing the tools runs the answers that wait
     paintEnabled_ = false;                                                  // +0x244
     if (validationWindow_) {
         if (host_) host_->ShutdownValidationWindow(validationWindow_);
@@ -552,6 +555,7 @@ static bool CatalogToolOnSimThread(std::uint32_t itemType, std::uint32_t id) {
 void cSC4View3DWin::PushCommand(std::uint32_t id, std::uint32_t item) {
     platform::ToolEvent event{.kind = platform::ToolEventKind::Command, .id = id, .item = item};
     if (host_) host_->CursorOverView(this, event.x, event.y);
+    ++toolChoices_;
     platform::ToolEventQueue().Push(event);
 }
 
@@ -698,7 +702,7 @@ bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool 
             return false;
         case 0x6a935cf1:                                                // escape: the tool, else the tertiary then the secondary menu
             if (!tools_.empty()) RemoveAllViewInputControls(false);
-            else if (tertiaryMenu_) CloseTertiaryMenu();
+            else if (tertiaryMenu_ || menuPending_) CloseTertiaryMenu();
             else if (secondaryMenu_) CloseSecondaryMenu();
             return false;
 
@@ -987,6 +991,7 @@ void cSC4View3DWin::ShowToolCursor(cSC4ViewInputControl* control) {
 bool cSC4View3DWin::SetCurrentViewInputControl(cSC4ViewInputControl* control, int operation) {   // 0x1007823ae
     if (!platform::ToolEventQueue().Handling()) platform::AssertMainSide("the view's tools");
     platform::FinishToolEvents();   // port (mod "simthread"): what the mouse did before belongs to the tools there are now
+    if (platform::OnMainThread()) ++toolChoices_;
     platform::Breadcrumb("view: set tool %#x (operation %d)", control ? control->GetID() : 0u, operation);
     if (control) control->SetWindow(static_cast<cIGZWin*>(static_cast<cGZWin*>(this)));
     cSC4ViewInputControl* previous = GetCurrentViewInputControl();
@@ -1039,6 +1044,7 @@ bool cSC4View3DWin::RemoveCurrentViewInputControl(bool keepCursor) {        // 0
     platform::FinishToolEvents();   // port (mod "simthread"): what the mouse did before belongs to the tools there are now
     cSC4ViewInputControl* control = GetCurrentViewInputControl();
     if (!control) return false;
+    if (platform::OnMainThread()) ++toolChoices_;
     platform::Breadcrumb("view: remove tool %#x", control->GetID());
     control->AddRef();
     DropCapture();
@@ -1971,7 +1977,13 @@ void cSC4View3DWin::UpdateMissionStatusPanel() {
     }
 }
 
+void cSC4View3DWin::CancelPendingMenu() {   // port: the palette the city has not answered for yet; nothing of it is made
+    menuToken_.Cancel();
+    if (std::exchange(menuPending_, false)) tertiaryMenuState_ = 0;
+}
+
 void cSC4View3DWin::CloseSecondaryMenu() {                                  // 0x100791d18
+    CancelPendingMenu();
     cIGZWin* menu = secondaryMenu_;
     if (!menu) return;
     secondaryMenu_ = nullptr;
@@ -1985,6 +1997,7 @@ void cSC4View3DWin::CloseSecondaryMenu() {                                  // 0
 }
 
 void cSC4View3DWin::CloseTertiaryMenu() {                                   // 0x10079280e
+    CancelPendingMenu();
     cIGZWin* menu = tertiaryMenu_;
     if (!menu) return;
     if (tertiaryState_) {
@@ -2007,7 +2020,8 @@ void cSC4View3DWin::CloseTertiaryMenu() {                                   // 0
 // InvokeTertiaryMenu with a catalog (0x10078d1be): the palette frame to the right of `sender`'s button `alignId`, the
 // catalog list inside it. The frame scrolls the catalog; the catalog reports a chosen item to the view.
 void cSC4View3DWin::InvokeTertiaryMenu(std::uint32_t menuId, cIGZWin* sender, std::uint32_t alignId,
-                                       cISC4WinCatalogView* catalog, std::uint32_t backgroundImage, CatalogState* state) {
+                                       cISC4WinCatalogView* catalog, std::uint32_t backgroundImage, CatalogState* state,
+                                       const std::uint32_t* late) {
     if (!catalog || !sender || !host_) return;
     const std::uint32_t current = tertiaryMenuState_;
     if (current != 0) {
@@ -2035,7 +2049,7 @@ void cSC4View3DWin::InvokeTertiaryMenu(std::uint32_t menuId, cIGZWin* sender, st
         catalog->SetCalloutBox(callout);                                // vslot 0xb0
         callout->Release();
     }
-    ProcessViewCommand(kRemoveToolsCommand, false);   // the tools go; without a turn (port) behind the mouse's events
+    if (!late) ProcessViewCommand(kRemoveToolsCommand, false);   // the tools go; without a turn (port) behind the mouse's events
     if (submenus::On()) {   // memo.submenus.dll (Windows 007eb009): the toolbar window and button the palette opens from
         submenus::Current().lastTarget = sender;
         submenus::Current().lastPhysicalButton = alignId;
@@ -2069,6 +2083,7 @@ void cSC4View3DWin::InvokeTertiaryMenu(std::uint32_t menuId, cIGZWin* sender, st
     tertiaryState_ = state;
     // i386 0x0052a5fc: a running tutorial hears about the palette (spCity vslot 0x148 -> IsTutorial / HandleCatalogMenu) before
     // the remembered scroll and selection come back: it flashes and points at its step's item (the water pump, the small park).
+    const platform::ShowScope action(false);   // port: what follows acts on the city, also when this shows its answer
     const bool tutorial = !WithoutTurn() && host_->TutorialCatalogOpened(catalog);   // a tutorial's clicks wait for a turn (HandleNow)
     if (state) {
         catalog->SetScrollPosition(state->scroll);
@@ -2078,8 +2093,9 @@ void cSC4View3DWin::InvokeTertiaryMenu(std::uint32_t menuId, cIGZWin* sender, st
         if (!tutorial && state->selected != 0) {
             if (cISC4CatalogItem* item = catalog->GetSelectedItem()) {
                 const std::uint32_t type = item->GetItemType(), id = item->GetItemID();
-                if (item->GetEnabled() && !IsCatalogItemInAnotherViewLevel(type, id)) InvokeCatalogItemCommand(type, id, false);
-                else catalog->SetSelectedItemByID(0);
+                if (!item->GetEnabled() || IsCatalogItemInAnotherViewLevel(type, id)) catalog->SetSelectedItemByID(0);
+                // port: a late palette puts no old tool over a choice made since its click
+                else if (!late || *late == toolChoices_) InvokeCatalogItemCommand(type, id, false);
             }
         }
     }
@@ -2185,7 +2201,8 @@ void cSC4View3DWin::InvokeCatalogItemCommand(std::uint32_t itemType, std::uint32
         return;
     }
     if (itemType == kButtonToolItem) return InvokeButtonTool(id);   // before the zoning check, which a button's tool does not ask
-    const bool cityAllowsTools = host_ && host_->CanInvokeZoningTool();   // SL::spCity vslot 0xb0
+    // SL::spCity vslot 0xb0; read only by the cases that ask, which have the city (port: a late palette restores without it)
+    const auto cityAllowsTools = [&] { return host_ && host_->CanInvokeZoningTool(); };
     if (getenv("SC4_DEBUG")) fprintf(stderr, "city view: catalog item %#x type %#x\n", id, itemType);
     switch (itemType) {
         case 0x8a313c52u:                                               // a terrain brush without the scrubber's flag
@@ -2209,11 +2226,11 @@ void cSC4View3DWin::InvokeCatalogItemCommand(std::uint32_t itemType, std::uint32
             break;
         case 0x4a2b2466u:                                               // a zone type
             if (closeMenu) CloseTertiaryMenu();
-            if (id < 0x10 && cityAllowsTools) InvokeZoningTool(id);
+            if (id < 0x10 && cityAllowsTools()) InvokeZoningTool(id);
             break;
         case 0x4a2b2467u: {                                             // a network, or an intersection (0x6a47xxxx)
             if (closeMenu) CloseTertiaryMenu();
-            if (!cityAllowsTools) break;
+            if (!cityAllowsTools()) break;
             struct NetworkItem { std::uint32_t item; int type; };
             static constexpr NetworkItem kNetworkItems[] = {
                 {0x8c329937u, 0}, {0x00000029u, 1}, {0x00000031u, 2}, {0xea6e379du, 3}, {0x2992f72cu, 4}, {0x00000032u, 5},
@@ -2234,7 +2251,7 @@ void cSC4View3DWin::InvokeCatalogItemCommand(std::uint32_t itemType, std::uint32
             break;
         case 0x6a2b245fu: {                                             // a lot: the place-lot tool, under the cursor at once
             if (closeMenu) CloseTertiaryMenu();
-            if (!cityAllowsTools) break;
+            if (!cityAllowsTools()) break;
             cSC4ViewInputControl* tool = host_->CreatePlaceLotTool(id);   // cSC4ViewInputControlPlaceLot(0, id, 0, false)
             if (!tool) break;
             tool->AddRef();
@@ -2386,15 +2403,14 @@ void cSC4View3DWin::DoTransportMenu(cIGZWin* sender, std::uint32_t button, std::
         return;
     }
     if (submenusOn) sm::Current().lastVirtualButton = sm::Current().buttonForCreateMenu = button;   // 007f3d68
-    cSC4WinCatalogView* catalog = CreateBuildingMenu(0x07bddf1cu, include, exclude, lotItemType, -1, sm::TakeRequest());
+    const BuildingList list{.include = include, .exclude = exclude, .lotItemType = lotItemType};
     // 007f3d86: a submenu opens beside its toolbar button, in that menu's frame, and is known by its submenu id (two clicks on
     // submenu buttons would otherwise read as the same menu and close it).
     if (submenusOn && button == sm::kVirtualSubmenuButton)
-        InvokeTertiaryMenu(sm::Current().occupantGroup, sender, sm::Current().lastPhysicalButton, catalog,
-                           sm::FrameImageFor(sm::Current().lastPhysicalButton), state);
+        OpenBuildingMenu(sm::Current().occupantGroup, sender, sm::Current().lastPhysicalButton, list,
+                         sm::FrameImageFor(sm::Current().lastPhysicalButton), state);
     else
-        InvokeTertiaryMenu(button, sender, button, catalog, 0x14215ed2u, state);
-    if (catalog) catalog->Release();
+        OpenBuildingMenu(button, sender, button, list, 0x14215ed2u, state);
 }
 
 // DoUtilitiesMenu (0x10078cbb4): the utility building catalogs (power 0x35, water 0x39, garbage 0x40) and the power-line tool (0x32).
@@ -2407,34 +2423,24 @@ void cSC4View3DWin::DoUtilitiesMenu(cIGZWin* sender, std::uint32_t button) {
         return;
     }
     if (button != 0x35u && button != 0x39u && button != 0x40u) return;
-    std::set<std::uint32_t> include, exclude;
-    std::uint32_t lotItemType = 0;
-    int zoneItemType = -1;
+    BuildingList list;
     CatalogState* state = nullptr;
     if (button == 0x40u) {
-        include.insert(0x1402u);
-        exclude.insert(0x1401u);
+        list = {.include = {0x1402u}, .exclude = {0x1401u}, .zoneItemType = 0x2a49d7ca};
         state = &catalogStates_[12];
-        zoneItemType = 0x2a49d7ca;
     } else if (button == 0x39u) {
-        include.insert(0x1401u);
+        list = {.include = {0x1401u}, .lotItemType = 0x4004u};
         state = &catalogStates_[11];
-        lotItemType = 0x4004u;
     } else {
-        include.insert(0x1400u);
-        exclude.insert(0x1402u);
-        if (host_ && host_->OrdinanceOn(0xe0d0722eu)) exclude.insert(0x6a650ffeu);
+        list = {.include = {0x1400u}, .exclude = {0x1402u}, .lotItemType = 0x4003u, .ordinance = 0xe0d0722eu, .ordinanceExclude = 0x6a650ffeu};
         state = &catalogStates_[10];
-        lotItemType = 0x4003u;
     }
     if (tertiaryMenuState_ == button) {
         CloseTertiaryMenu();
         return;
     }
     if (submenus::On()) submenus::Current().lastVirtualButton = submenus::Current().buttonForCreateMenu = button;   // 007f3b5d
-    cSC4WinCatalogView* catalog = CreateBuildingMenu(0xc8dbccbau, include, exclude, lotItemType, zoneItemType, submenus::TakeRequest());
-    InvokeTertiaryMenu(button, sender, button, catalog, 0x14215ed3u, state);
-    if (catalog) catalog->Release();
+    OpenBuildingMenu(button, sender, button, list, 0x14215ed3u, state);
 }
 
 // DoLandscapeCatalogView (0x100790aa0) / DoFloraCatalogView (0x100790b98): a catalog of terrain tools (item type 0x6a01fc2a) or of
@@ -2474,15 +2480,15 @@ void cSC4View3DWin::DoEarnedVehicleCatalogView(cIGZWin* sender, std::uint32_t bu
 }
 
 // CreateBuildingMenu (0x10078d074): a catalog of the lot (0x4a2b2467) and zone (0x4a2b2466) items of the given types plus the buildings
-// AddBuildingsToItemList picks; the items are added in the multimap's order and the list's references dropped.
-cSC4WinCatalogView* cSC4View3DWin::CreateBuildingMenu(std::uint32_t menuId, const std::set<std::uint32_t>& include,
-                                                      const std::set<std::uint32_t>& exclude, std::uint32_t lotItemType, int zoneItemType,
-                                                      const submenus::Request& request) {
+// AddBuildingsToItemList picks (`rows`); the items are added in the multimap's order and the list's references dropped.
+cSC4WinCatalogView* cSC4View3DWin::CreateBuildingMenu(const BuildingList& list, const submenus::Request& request,
+                                                      const std::vector<BuildingRow>& rows) {
     std::multimap<int, cISC4CatalogItem*> items;
     auto* catalog = new cSC4WinCatalogView(GetWindowManager());   // WinCatalogViewConstructThunk: the global window manager
     catalog->AddRef();
-    if (lotItemType != 0) nSC4UI::CreateCatalogItemList(items, catalog, 0x2a3858e4u, 0x4a2b2467u, 0, lotItemType, request.nested);
-    if (0 < zoneItemType) nSC4UI::CreateCatalogItemList(items, catalog, 0x2a3858e4u, 0x4a2b2466u, 0, static_cast<std::uint32_t>(zoneItemType), request.nested);
+    if (list.lotItemType != 0) nSC4UI::CreateCatalogItemList(items, catalog, 0x2a3858e4u, 0x4a2b2467u, 0, list.lotItemType, request.nested);
+    if (0 < list.zoneItemType)
+        nSC4UI::CreateCatalogItemList(items, catalog, 0x2a3858e4u, 0x4a2b2466u, 0, static_cast<std::uint32_t>(list.zoneItemType), request.nested);
     // memo.submenus.dll (Windows 007f074e): the menu's submenu buttons, then in a submenu its flora and (from a transport toolbar
     // button) its network items.
     namespace sm = submenus;
@@ -2496,12 +2502,75 @@ cSC4WinCatalogView* cSC4View3DWin::CreateBuildingMenu(std::uint32_t menuId, cons
             if (sm::IsTransportButton(request.button)) add(sm::kMiscCatalogGroup, sm::kToolPlopNetwork, request.group, sm::kClassNetwork);
         }
     }
-    if (host_) host_->AddBuildingsToItemList(menuId, include, exclude, request, items);
+    for (const BuildingRow& row : rows) {
+        auto* item = new cSC4CatalogItem();
+        item->AddRef();
+        cSLBuffer bitmap(cGZPersistResourceKey{0x856ddbac, 0x6a386d26, row.icon}, 1, false);
+        if (cIGZBuffer* buffer = bitmap.GetBuffer()) {
+            buffer->SetTransparency(AsIGZWin()->MakeFillColor(0xff, 0, 0xff));
+            item->SetIcon(buffer);
+        }
+        cRZString name, description;
+        name.AssignFromChars(row.name.data(), static_cast<std::uint32_t>(row.name.size()));
+        description.AssignFromChars(row.description.data(), static_cast<std::uint32_t>(row.description.size()));
+        if (row.excluded) {
+            description.AppendChars("\n\n", 2);
+            description.AppendString(cSLString(cGZPersistResourceKey{0x2026960b, 0x6a231eaa, 0x0a765619}, true));   // it has no tokens
+        }
+        item->SetName(name);
+        item->SetDescription(description);
+        item->SetCost(row.cost);
+        item->SetItemID(row.lot);
+        item->SetItemType(0x6a2b245fu);
+        item->SetEnabled(row.enabled);
+        items.emplace(row.order, item);
+    }
     for (auto& entry : items) {
         catalog->AddItem(entry.second);
         entry.second->Release();
     }
     return catalog;
+}
+
+// Port: a palette of buildings. The city's owner lists them, this thread makes the items and the palette: both at once with the city in hand.
+// Else (built-in mod "simthread") what the click itself does is done now, tertiaryMenuState_ says which palette is coming (the same button,
+// Escape or a close calls it off) and the palette opens with the answer.
+void cSC4View3DWin::OpenBuildingMenu(std::uint32_t menuId, cIGZWin* sender, std::uint32_t alignId, BuildingList list,
+                                     std::uint32_t backgroundImage, CatalogState* state) {
+    const submenus::Request request = submenus::TakeRequest();
+    if (!sender || !host_) return;
+    const bool later = !platform::CityCallsAtOnce();
+    std::uint32_t choices = 0;
+    if (later) {   // InvokeTertiaryMenu's own start
+        const std::uint32_t current = tertiaryMenuState_;
+        CloseTertiaryMenu();
+        if (current == menuId) return;
+        ProcessViewCommand(kRemoveToolsCommand, false);
+        if (submenus::On()) {
+            submenus::Current().lastTarget = sender;
+            submenus::Current().lastPhysicalButton = alignId;
+        }
+        if (!sender->GetChildWindowFromID(alignId)) return;
+        tertiaryMenuState_ = menuId;
+        menuPending_ = true;
+        choices = toolChoices_;
+    }
+    platform::CityCall(
+        menuToken_,
+        [host = host_, list, request, rewards = host_->RewardsUnlocked()] {
+            std::set<std::uint32_t> exclude = list.exclude;
+            if (list.ordinance != 0 && host->OrdinanceOn(list.ordinance)) exclude.insert(list.ordinanceExclude);
+            return host->BuildingRows(list.include, exclude, rewards, request);
+        },
+        [this, menuId, sender, alignId, list, request, backgroundImage, state, later, choices](const std::vector<BuildingRow>& rows) {
+            if (later) {
+                menuPending_ = false;
+                tertiaryMenuState_ = 0;
+            }
+            cSC4WinCatalogView* catalog = CreateBuildingMenu(list, request, rows);
+            InvokeTertiaryMenu(menuId, sender, alignId, catalog, backgroundImage, state, later ? &choices : nullptr);
+            catalog->Release();
+        });
 }
 
 // The two menu invokers build a script window (group 0x96a006b0) as a child of the view, route its commands to the
@@ -3619,8 +3688,9 @@ bool In(std::uint32_t value, std::initializer_list<std::uint32_t> list) {
 // the pause, which the simulation thread is asked for (ISimulatorPauseSink, the host for the speed selector's arrows), the buttons that choose
 // a tool (their command goes to the simulation thread; not the routes' query, whose legend has windows), the mission panel's two that only
 // show and hide its parts, the buttons that open a menu made of a script alone or a catalog made of resources alone (nothing in either is read
-// from the city; catalog exemplars do not change while the game runs), the landscape palette's brushes, those listed below, and the buttons
-// that nothing here acts on. With memo.submenus on, a toolbar button may reopen a catalog instead.
+// from the city; catalog exemplars do not change while the game runs), the buildings' catalogs, which open when the city's owner has listed
+// them (CityCall), the landscape palette's brushes, those listed below, and the buttons that nothing here acts on. With memo.submenus on, a
+// toolbar button may reopen a submenu's catalog instead, which is one of these.
 bool cSC4View3DWin::HearsFree(const cGZMessage& m) const {
     if (gz::IsNoClick(m)) return true;
     const auto button = static_cast<std::uint32_t>(m.param2);
@@ -3628,6 +3698,11 @@ bool cSC4View3DWin::HearsFree(const cGZMessage& m) const {
     if (m.param1 == gz::kBtnCmdRightClicked) return true;
     if (m.param1 == gz::kBtnCmdActivated && In(button, {0x4bb92c20u, 0x4bb92c21u})) return true;   // the mission panel: less, more
     const bool menu = std::any_of(std::begin(kSecondaryMenus), std::end(kSecondaryMenus), [&](const SecondaryMenu& e) { return e.button == button; }) ||
+                      std::any_of(std::begin(kCivicCatalogs), std::end(kCivicCatalogs), [&](const CivicCatalog& e) { return e.button == button; }) ||
+                      // the transport and utility catalogs (the city's owner lists their buildings) and, with the mod, the submenus'
+                      In(button, {0xe99234b3u, 0x299237bfu, 0xa99234a6u, 0x2b730c5bu, 0x2b79e398u, 0xea6e379du, 0x6999bf56u, 0x29u, 0x31u,
+                                  0x35u, 0x39u, 0x40u}) ||
+                      (submenus::On() && button >= submenus::kTransportExtraMin && button <= submenus::kTransportExtraMax) ||
                       // the landscape palette's menus and brushes
                       In(button, {0x8991ee08u, 0x49e95d2bu, 0x8a32dddbu, 0x36u, 0xea32ddbbu, 0xea32dde5u, 0x4a32ddc7u, 0x899231e6u, 0x0a32ddd2u}) ||
                       // the catalog menus that read nothing from the city: zones, landscape, flora, disasters
@@ -3635,7 +3710,7 @@ bool cSC4View3DWin::HearsFree(const cGZMessage& m) const {
                       // the vehicle palette and its indicator toggle, day / night, signs (what they show is published), a tertiary menu's close
                       // button, the dispatch and power-line tools' buttons
                       In(button, {0xabb27a7au, 0xebfac720u, 0xa9ed5617u, 0xab9537b7u, 0x2992f72cu, 0x32u, 0x33u, 0x69a30679u, 0x4bfc8c2fu, 0x6bfc8c55u});
-    if (menu) return m.param1 == gz::kBtnCmdActivated && !submenus::On();
+    if (menu) return m.param1 == gz::kBtnCmdActivated;
     for (const ButtonCommand& entry : kButtonCommands)
         if (entry.button == button)
             return m.param1 == gz::kBtnCmdActivated && ((ChangesTools(entry.command) && entry.command != 0x6a935cf4u) ||
@@ -3684,9 +3759,7 @@ void cSC4View3DWin::HandleButtonActivated(cIGZWin* sender, cGZMessage& message) 
             CloseTertiaryMenu();
         } else {
             if (sm::On()) sm::Current().lastVirtualButton = sm::Current().buttonForCreateMenu = button;   // 007f4eb5
-            cSC4WinCatalogView* catalog = CreateBuildingMenu(0xc8dbccbau, include, exclude, 0, -1, sm::TakeRequest());
-            InvokeTertiaryMenu(button, sender, button, catalog, 0x14215ed4u, state);
-            if (catalog) catalog->Release();
+            OpenBuildingMenu(button, sender, button, {.include = include, .exclude = exclude}, 0x14215ed4u, state);
         }
         break;
     }
@@ -4046,6 +4119,7 @@ bool cSC4View3DWin::DoMessage(cGZMessage& message) {                         // 
                 lastMessageModifiers_ = modifiers;
                 platform::ToolEvent event{.kind = down ? platform::ToolEventKind::KeyDown : platform::ToolEventKind::KeyUp, .mods = modifiers, .id = key};
                 if (host_) host_->CursorOverView(this, event.x, event.y);
+                if (event.MayChangeTools()) ++toolChoices_;
                 platform::ToolEventQueue().Push(event);
                 return down;
             }
