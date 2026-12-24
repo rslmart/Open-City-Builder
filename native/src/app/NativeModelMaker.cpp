@@ -1,6 +1,7 @@
 #include "platform/LiveCount.h"
 #include "platform/CityLock.h"
 #include "platform/Painting.h"
+#include "platform/PerfLog.h"
 #include "platform/SimClock.h"
 #include "platform/SimProfile.h"
 #include "app/FshTexture.h"
@@ -31,6 +32,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -115,7 +117,7 @@ struct TextureBinding {
     std::uint32_t group = 0, instance = 0;   // the key it was asked for (the binding factory's GetTextureKey)
     bool told = false;   // the drawing's table has it (app/NativeSceneTextures.h)
 };
-void LoadTextureRecord(TextureBinding& slot) {
+void LoadTextureRecord(TextureBinding& slot, TextureKind kind) {
     const std::uint32_t group = slot.group, instance = slot.instance;
     std::vector<std::uint8_t> bytes;
     if (!g_driver) return;
@@ -133,10 +135,11 @@ void LoadTextureRecord(TextureBinding& slot) {
     std::vector<s3d::FshLevel> levels;
     {
         platform::SimProfileScope lap("model texture: decode");
-        if (!file.Open(bytes.data(), bytes.size()) || file.FrameCount() == 0 || !file.DecodeLevels(0, levels)) return;
+        if (!file.Open(bytes.data(), bytes.size()) || file.FrameCount() == 0 || !ReadFshLevels(file, 0, levels)) return;
     }
     platform::SimProfileScope lap("model texture: upload");
     const std::uint32_t id = CreateFshTexture(*g_driver, levels);
+    CountTexture(kind, levels);
     OCB_LIVE_INC("gltex_cached");   // a keyed cache's texture: the leak kits judge gltex less these
     static const char* only = std::getenv("SC4_GDONLYTEX");   // debug: draw only the meshes of this FSH instance
     if (only && std::strtoul(only, nullptr, 16) == instance) gd::cGLGDriver::SetDebugOnlyTexture(id);
@@ -152,14 +155,14 @@ void TellScene(TextureBinding& b) {
     if (b.group == kLotTextureGroup || b.group == kTerrainTextureGroup) return;   // the table's are LotTextureBinding's and the terrain view's, with every frame
     g_sceneTextures.Set({b.group, b.instance}, {b.id ? std::vector<std::uint32_t>{b.id} : std::vector<std::uint32_t>{}, false});
 }
-const TextureBinding* TextureRecord(std::uint32_t group, std::uint32_t instance) {
+const TextureBinding* TextureRecord(std::uint32_t group, std::uint32_t instance, TextureKind kind = TextureKind::Other) {
     static std::map<std::pair<std::uint32_t, std::uint32_t>, std::unique_ptr<TextureBinding>> cache;
     auto& slot = cache[{group, instance}];
     if (!slot) {
         slot = std::make_unique<TextureBinding>();
         slot->group = group;
         slot->instance = instance;
-        LoadTextureRecord(*slot);
+        LoadTextureRecord(*slot, kind);
     }
     TellScene(*slot);
     return slot.get();
@@ -167,7 +170,8 @@ const TextureBinding* TextureRecord(std::uint32_t group, std::uint32_t instance)
 
 // RebuildDynamicTexture's tinted texture (model-maker.md 11.2): the FSH `instance` of the model texture group, every texel's
 // colour multiplied by the tint, (p * c + 128) >> 8 per channel. The DXT3 kernel copies the alpha block, so alpha is kept.
-// Approximation: the original tints the DXT colour endpoints; this tints the decoded texels (the same up to rounding).
+// Approximation: the original tints the DXT colour endpoints and uploads the blocks; this tints the decoded texels (the same up
+// to rounding) and uploads those.
 // One texture per instance, tinted again in place when the light colour changes (the sun's colour moves through the day, so a
 // texture per tint would pile up): the binding the models hold stays the same.
 const TextureBinding* TintedTextureRecord(std::uint32_t instance, std::uint32_t argb) {
@@ -200,6 +204,7 @@ const TextureBinding* TintedTextureRecord(std::uint32_t instance, std::uint32_t 
             for (int c = 0; c < 3; ++c) level.rgba[p + c] = static_cast<std::uint8_t>((level.rgba[p + c] * tint[c] + 128) >> 8);
     if (t.binding.id == 0) {
         t.binding.id = CreateFshTexture(*g_driver, levels);
+        CountTexture(TextureKind::Model, levels);
         OCB_LIVE_INC("gltex_cached");
     } else {
         LoadFshLevels(*g_driver, t.binding.id, levels);
@@ -211,7 +216,7 @@ const TextureBinding* TintedTextureRecord(std::uint32_t instance, std::uint32_t 
 }
 
 // The lot base textures (group 0x0986135e): every frame of the FSH as a driver texture, with the alpha flag the
-// binding factory reports (any frame with translucent pixels).
+// binding factory reports (GetBindingInfo @ 0x1003078d6: the format of the frames has alpha bits).
 struct LotTexture {
     std::vector<std::uint32_t> ids;
     sc4::CellTextureBinding binding;
@@ -227,11 +232,11 @@ const sc4::CellTextureBinding* LotTextureBinding(std::uint32_t instance) {
         if (g_driver && LoadResourceBytes(kFshType, kLotTextureGroup, instance, bytes) && file.Open(bytes.data(), bytes.size())) {
             for (std::uint32_t i = 0; i < file.FrameCount(); ++i) {
                 std::vector<s3d::FshLevel> levels;
-                if (!file.DecodeLevels(i, levels)) continue;
-                const std::vector<std::uint8_t>& rgba = levels[0].rgba;
-                for (std::size_t p = 0; p + 3 < rgba.size(); p += 4)
-                    if (rgba[p + 3] != 0xff) slot->binding.hasAlpha = true;
+                s3d::FshFrameInfo info;
+                if (!ReadFshLevels(file, i, levels) || !file.GetFrame(i, info)) continue;
+                if (s3d::HasAlphaBits(info)) slot->binding.hasAlpha = true;
                 const std::uint32_t id = CreateFshTexture(*g_driver, levels);
+                CountTexture(TextureKind::Lot, levels);
                 OCB_LIVE_INC("gltex_cached");   // a keyed cache's texture: the leak kits judge gltex less these
                 slot->ids.push_back(id);
             }
@@ -250,7 +255,7 @@ const sc4::CellTextureBinding* LotTextureBinding(std::uint32_t instance) {
 void LoadSceneTexture(const scene::TextureKey& key) {
     if (key.group == kLotTextureGroup) LotTextureBinding(key.instance);
     else if (key.group == kTerrainTextureGroup) LoadTerrainSceneTexture(key.instance);
-    else TextureRecord(key.group, key.instance);
+    else TextureRecord(key.group, key.instance, key.group == kModelTextureGroup ? TextureKind::Model : TextureKind::Other);
 }
 
 // Every frame of an FSH {0x7ab50e44, group, instance} as a driver texture, in file order (an animated texture binding: the
@@ -266,8 +271,9 @@ const std::vector<std::uint32_t>& FrameTextureIds(std::uint32_t group, std::uint
     if (!g_driver || !LoadResourceBytes(kFshType, group, instance, bytes) || !file.Open(bytes.data(), bytes.size())) return ids;
     for (std::uint32_t i = 0; i < file.FrameCount(); ++i) {
         std::vector<s3d::FshLevel> levels;
-        if (!file.DecodeLevels(i, levels)) continue;
+        if (!ReadFshLevels(file, i, levels)) continue;
         const std::uint32_t id = CreateFshTexture(*g_driver, levels);
+        CountTexture(TextureKind::Other, levels);
         OCB_LIVE_INC("gltex_cached");   // a keyed cache's texture: the leak kits judge gltex less these
         ids.push_back(id);
     }
@@ -456,7 +462,7 @@ public:
             }
             for (const s3d::Material& m : model.materials)
                 for (const auto& t : m.textures) {
-                    const TextureBinding* b = TextureRecord(group, t.instance);
+                    const TextureBinding* b = TextureRecord(group, t.instance, TextureKind::Model);
                     char part[48];
                     std::snprintf(part, sizeof part, " %08x:%dx%d", t.instance, b->width, b->height);
                     line += part;
@@ -526,7 +532,7 @@ private:
         for (std::size_t i = 0; i < layers; ++i) {
             s3d::S3DMaterialLayer& layer = material.layers[i];
             layer.textureId = m.textures[i].instance;
-            layer.texture = reinterpret_cast<std::uint64_t>(TextureRecord(group, m.textures[i].instance));
+            layer.texture = reinterpret_cast<std::uint64_t>(TextureRecord(group, m.textures[i].instance, TextureKind::Model));
         }
         for (std::size_t i = layers; i < 2; ++i) material.layers[i].used = 0xff;
         if (layers == 0) material.flags &= static_cast<std::uint16_t>(~0x20u);
@@ -771,7 +777,7 @@ namespace {
 // GetTexture's binding factory: the network textures live in the S3D texture group.
 class NetworkModelHost final : public sc4::INetworkModelHost {
 public:
-    std::uint32_t NetworkTexture(std::uint32_t instance) override { return TextureRecord(kModelTextureGroup, instance)->id; }
+    std::uint32_t NetworkTexture(std::uint32_t instance) override { return TextureRecord(kModelTextureGroup, instance, TextureKind::Network)->id; }
     bool WaterShown() override {
         sc4::cSTETerrain* terrain = native::Terrain();
         return terrain && terrain->GetWaterSurfaceDisplayState();
@@ -989,7 +995,7 @@ public:
     std::uint64_t SwappedTexture(std::uint64_t binding, std::uint32_t delta) override {
         const auto* base = reinterpret_cast<const TextureBinding*>(binding);
         if (!base || !base->instance) return 0;
-        const TextureBinding* swapped = TextureRecord(base->group, base->instance + delta);
+        const TextureBinding* swapped = TextureRecord(base->group, base->instance + delta, TextureKind::Model);
         return swapped && swapped->id ? reinterpret_cast<std::uint64_t>(swapped) : 0;
     }
     std::uint64_t DynamicTexture(std::uint32_t instance, std::uint32_t argb) override {
@@ -1129,8 +1135,9 @@ const std::vector<std::uint32_t>* NativeFshFrameTextures(std::uint32_t group, st
         if (g_driver && LoadResourceBytes(kFshType, group, instance, bytes) && file.Open(bytes.data(), bytes.size())) {
             for (std::uint32_t i = 0; i < file.FrameCount(); ++i) {
                 std::vector<s3d::FshLevel> levels;
-                if (!file.DecodeLevels(i, levels)) { slot->clear(); break; }   // a page index must stay its frame index
+                if (!ReadFshLevels(file, i, levels)) { slot->clear(); break; }   // a page index must stay its frame index
                 const std::uint32_t id = CreateFshTexture(*g_driver, levels);
+                CountTexture(TextureKind::Other, levels);
                 OCB_LIVE_INC("gltex_cached");   // a keyed cache's texture: the leak kits judge gltex less these
                 slot->push_back(id);
             }
@@ -1390,6 +1397,43 @@ bool FshTextureSize(unsigned int group, unsigned int instance, int& width, int& 
     width = record->width;
     height = record->height;
     return record->id != 0;
+}
+namespace {
+struct TextureCount { long count = 0, bytes = 0, bytes32 = 0; };
+std::mutex g_textureCountMutex;   // textures are made on the simulation thread too
+TextureCount g_textureCounts[5][8];   // TextureKind; zoom 0..6, 7 = no city view
+bool g_textureCountsChanged = false;
+}  // namespace
+void CountTexture(TextureKind kind, const std::vector<s3d::FshLevel>& levels) {
+    if (!platform::PerfLogOn()) return;
+    sc4::cSC4CameraControl* camera = g_render ? g_render->GetCameraControl() : nullptr;
+    const std::lock_guard<std::mutex> lock(g_textureCountMutex);
+    TextureCount& c = g_textureCounts[static_cast<int>(kind)][camera ? std::clamp(camera->Zoom(), 0, 6) : 7];
+    ++c.count;
+    for (const s3d::FshLevel& level : levels) {
+        c.bytes += static_cast<long>(level.Bytes());
+        c.bytes32 += long(level.width) * level.height * 4;
+    }
+    g_textureCountsChanged = true;
+}
+void NoteTextureMemory() {
+    static double last = -1000.0;
+    if (!platform::PerfLogOn() || platform::PerfNowMs() - last < 1000.0) return;
+    const std::lock_guard<std::mutex> lock(g_textureCountMutex);
+    if (!std::exchange(g_textureCountsChanged, false)) return;
+    last = platform::PerfNowMs();
+    static const char* const kNames[5] = {"model", "lot", "network", "terrain", "other"};
+    std::string line;
+    for (int kind = 0; kind < 5; ++kind)
+        for (int zoom = 0; zoom < 8; ++zoom) {
+            const TextureCount& c = g_textureCounts[kind][zoom];
+            if (c.count == 0) continue;
+            char part[96];
+            std::snprintf(part, sizeof part, " %s/%s %ld %.2f %.2f", kNames[kind], zoom == 7 ? "-" : std::to_string(zoom).c_str(), c.count,
+                          double(c.bytes) / 1048576.0, double(c.bytes32) / 1048576.0);
+            line += part;
+        }
+    platform::PerfNote("textures (kind/zoom count MB MB-at-32-bits):%s", line.c_str());
 }
 // One level only: its callers (glyph pages, decal masks) build their pixels themselves; no FSH mip chain exists to upload.
 unsigned int CreateBgraTexture(int width, int height, const void* pixels) {

@@ -1555,6 +1555,7 @@ void Frame() {
         sc4::gFlashLitAlphaThisFrame = 0.0f;
     }
     gLaps.Lap("gfx");
+    native::NoteTextureMemory();
     gLaps.End(gDriver ? gDriver->DrawCalls() : 0, gAppWindow ? gAppWindow->View3D() : nullptr, (gButtons & SDL_BUTTON_RMASK) != 0);
 }
 
