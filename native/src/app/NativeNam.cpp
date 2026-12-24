@@ -26,6 +26,7 @@
 #include "sc4/ServiceLocator.h"
 #include "sc4/View3DWin.h"
 #include "sc4/ViewInputControlNetworkTool.h"
+#include "platform/CityLock.h"
 #include "platform/MainSide.h"
 
 namespace native {
@@ -138,8 +139,9 @@ void Report(const std::filesystem::path& dll, const NamSettings& s) {
     for (const Row& row : rows) std::fprintf(stderr, "NAM:   %s %s\n", row.name, row.on ? "on" : "off");
 }
 
-class NamTarget final : public cIGZMessageTarget2, public platform::MainSide, public platform::HeardInTurn {
+class NamTarget final : public cIGZMessageTarget2, public platform::MainSide, public platform::TurnNeeds {
 public:
+    Need Needs(cIGZMessage2*) const override { return Need::Free; }   // the type only; the view queues the tool change
     bool QueryInterface(std::uint32_t iid, void** out) override {
         if (iid != 1 && iid != kGZIID_cIGZMessageTarget2) { *out = nullptr; return false; }
         *out = static_cast<cIGZMessageTarget2*>(this);
@@ -157,10 +159,11 @@ public:
             if (type == command) {
                 auto* view = dynamic_cast<sc4::cSC4View3DWin*>(SL::spView3DWin);
                 if (!view) return true;
-                view->DoMessage(message);
-                auto* tool = dynamic_cast<sc4::cSC4ViewInputControlNetworkTool*>(view->GetCurrentViewInputControl());
-                if (std::getenv("SC4_DEBUG"))
+                view->ProcessViewCommand(type);   // not DoMessage: the copy of a message from the simulation thread is no command message
+                if (std::getenv("SC4_DEBUG") && platform::OwnsCityLock()) {   // the current tool is the city's
+                    auto* tool = dynamic_cast<sc4::cSC4ViewInputControlNetworkTool*>(view->GetCurrentViewInputControl());
                     std::printf("NAM: shortcut %08x: city view tool %s %d\n", type, tool ? "network" : "other", tool ? int(tool->NetworkType()) : -1);
+                }
                 return true;
             }
         if (type != kMsgCityInitDone) return true;

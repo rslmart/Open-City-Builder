@@ -17,6 +17,7 @@
 #include "app/NativeKeyboard.h"
 #include "gz/CommandServer.h"
 #include "gz/cIGZMessage2.h"
+#include "platform/CityLock.h"
 #include "platform/MainSide.h"
 #include "rz/NetSocket.h"
 #include "rz/cRZMessage2Standard.h"
@@ -32,8 +33,9 @@ constexpr std::uint16_t kPort = 0x64c3;
 constexpr std::uint32_t kPollMs = 250;
 constexpr std::uint32_t kTimeoutMs = 5000;
 
-class NetCommandGenerator final : public cIGZMessageTarget2, public platform::MainSide, public platform::HeardInTurn {
+class NetCommandGenerator final : public cIGZMessageTarget2, public platform::MainSide, public platform::TurnNeeds {
 public:
+    Need Needs(cIGZMessage2*) const override { return Need::Free; }   // its own idle tick; a command takes the city
     NetCommandGenerator() : timer_(cRZTimer::kMilliseconds) {}
     virtual ~NetCommandGenerator() { if (server_) server_->Release(); }
 
@@ -123,7 +125,10 @@ private:
         std::string command, result;
         Protocol protocol = kNone;
         if (ReadCommandInput(client, command, protocol)) {
-            ExecuteCommand(command, result);
+            {
+                const platform::CityExclusive whole("command");   // the command may touch anything of the city
+                ExecuteCommand(command, result);
+            }
             WriteCommandOutput(client, command, result, protocol);
         }
         client.ShutDownSocket(cRZNetSocket::kShutBoth);

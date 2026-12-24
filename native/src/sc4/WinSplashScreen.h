@@ -23,7 +23,6 @@
 #include "gz/cIGZMessage2.h"
 #include "rz/cRZAutoRefCount.h"
 #include "rz/cRZCallbackTimer.h"
-#include "platform/MainSide.h"
 
 namespace sc4 {
 
@@ -56,7 +55,7 @@ public:
 ISplashScreenHost* SplashScreenHost();
 void SetSplashScreenHost(ISplashScreenHost* host);
 
-class cSC4WinSplashScreen : public cGZWin, public cIGZMessageTarget2, public platform::HeardInTurn {
+class cSC4WinSplashScreen : public cGZWin, public cIGZMessageTarget2 {
 public:
     explicit cSC4WinSplashScreen(cIGZWinMgr* mgr);            // @ 0x1002701d0 (+0x1002702bc alias)
     ~cSC4WinSplashScreen() override;                          // @ 0x1002702c6 (+0x1002703ac / 0x1002703b6 aliases)

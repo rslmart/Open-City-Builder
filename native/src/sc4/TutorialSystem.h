@@ -216,7 +216,7 @@ class cSC4TutorialSystem final : public cISC4TutorialSystem,
                                  public cIGZMessageTarget,
                                  public cIGZSerializable,
                                  public cRZUnknown,
-                                 public platform::MainSide, public platform::HeardInTurn {
+                                 public platform::MainSide {
 public:
     cSC4TutorialSystem();                                                // @ 0x10005f0d4
     ~cSC4TutorialSystem() override;                                      // @ 0x10005f1bc (aliases 0x10005f2a8 / 0x10005f2c0,

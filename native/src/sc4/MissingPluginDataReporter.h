@@ -38,7 +38,7 @@ private:
     std::uint32_t refCount_ = 0;
 };
 
-class cSC4MissingPluginDataReporter final : public cIGZMessageTarget2, public platform::MainSide, public platform::HeardInTurn {
+class cSC4MissingPluginDataReporter final : public cIGZMessageTarget2, public platform::MainSide {
 public:
     cSC4MissingPluginDataReporter() = default;                                            // @ 0x001e3abc
     ~cSC4MissingPluginDataReporter();                                                     // @ 0x001e33c4
