@@ -911,6 +911,7 @@ void cSC43DRender::TakeStepRedraws() {
     scene::StaticDrawing& drawing = statics_->drawing;
     for (const scene::StaticRedraw& redraw : drawing.redraws)
         QueueDirtyRectangleForBox(redraw.thing == 0 && redraw.kind == 0 ? kViewUpdateDirtyRectPartial : redraw.kind, redraw.box.min, redraw.box.max, nullptr, redraw.extra, redraw.thing);
+    for (const cS3DBoundingBox& box : std::exchange(statics_->late, {})) QueueDirtyRectangleForBox(kViewUpdateDirtyRectPartial, box.min, box.max, nullptr, 0);
     drawing.redraws.clear();
     drawing.redrawAll = false;
 }
@@ -2865,7 +2866,9 @@ bool cSC43DRender::DrawStaticThing(std::uint32_t thing) {
     if (scene::GroundCell* cell = statics_->drawing.Cell(thing)) {
         if (sceneCheck) CheckStaticCell(thing, *cell);
         ++statics_->drawn;
-        return moverModels_->DrawCell(*drawContext_, *cell) == 2;
+        const bool again = moverModels_->DrawCell(*drawContext_, *cell) == 2;
+        if (std::exchange(cell->late, false)) statics_->late.push_back(statics_->drawing.Box(thing));
+        return again;
     }
     const scene::StaticModel* model = statics_->drawing.Model(thing);
     const scene::GroundDrawing* light = drawContext_->SceneLight();
@@ -3033,6 +3036,7 @@ void cSC43DRender::EndMoverEpoch() {
     DropRedraws();
     statics_->BeginEpoch();
     movers_->BeginEpoch();
+    statics_->late.clear();
     drawnControl_.reset();
     const std::lock_guard<std::mutex> lock(mailMutex_);
     mailed_.reset();
@@ -3152,11 +3156,11 @@ bool cSC43DRender::DrawKeptStatics(bool takes) {
         if (statics_->drawing.redrawAll) RedrawWholeView(kViewUpdateForceFullRedraw);
         drawn = TranslateView();
         if (drawn) ++statics_->moved;
-        else {
-            TakeStepRedraws();
-            const bool cleanup = CleanupIsDue(), dirty = DirtyIsDue();
-            drawn = cleanup || dirty || !backingStoreValid_;
-            if (drawn) {
+        if (takes) TakeStepRedraws();
+        if (!drawn || DirtyIsDue()) {   // (a view that scrolls on shows what changes, too)
+            const bool cleanup = !drawn && CleanupIsDue(), dirty = DirtyIsDue();
+            if (cleanup || dirty || !backingStoreValid_) {
+                drawn = true;
                 ++statics_->stepped;
                 DrawStaticPart(cleanup, dirty);
             }

@@ -33,6 +33,7 @@ struct CellTextureBinding {
     const std::uint32_t* frames = nullptr;
     std::uint32_t frameCount = 0;
     bool hasAlpha = false;   // the binding factory's texture info (vslot 0x40) flag
+    bool late = false;       // port: DrawnTexture's: it was asked for and comes with a later picture
 };
 
 class ICellTextureModelHost {

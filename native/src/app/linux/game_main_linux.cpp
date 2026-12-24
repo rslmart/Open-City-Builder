@@ -1362,6 +1362,7 @@ void PlotFrame() {
     if (movers && native::g_groundScene && !platform::OwnsCityLock() && render->TakesStep()) {   // the simulation thread's picture, with its ground
         native::g_groundScene->drawing.Take();   // built for the view that is drawn (FollowDrawnView)
         native::PrepareTerrainView();
+        native::g_sceneTextures.Acquire([](const scene::Handle&) {});
         newer = true;
     }
     if (newer) RunUploads();   // the textures it is the first to use, before it is drawn

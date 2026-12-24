@@ -270,6 +270,11 @@ struct FakeCells final : sc4::ICellTextureModelHost {
         binding = {&id, 1, instance % 32 >= 16};
         return &binding;
     }
+    bool late = false;   // the drawing's table has none of them yet
+    bool DrawnTexture(std::uint32_t instance, sc4::CellTextureBinding& out) override {
+        out.late = late;
+        return !late && ICellTextureModelHost::DrawnTexture(instance, out);
+    }
     bool LightColor(const cS3DVector3& at, const cS3DVector3& normal, std::uint8_t rgb[3]) override {
         const cS3DVector3 colour = light->LightColorAt(normal, at);
         rgb[0] = scene::LightByte(colour.x); rgb[1] = scene::LightByte(colour.y); rgb[2] = scene::LightByte(colour.z);
@@ -3355,6 +3360,16 @@ int main() {
                 const std::string text = settle();
                 CHECK(drawn(text, 900) == 0 && drawn(text, 901) > 0 && drawn(text, 902) == 1 && drawn(text, 903) == 1);
                 CHECK(render->Statics()->missing == 0);
+                // ground textures that are not there yet at a new zoom: their places are drawn again until they are
+                cellHost.late = true;
+                view(2, 1);
+                CHECK(render->DirtyRectangleCount() == 0 && log.log.find("texture 74") == std::string::npos);
+                log.log.clear();
+                for (int i = 0; i < 4; ++i) render->Draw();
+                CHECK(log.log.find("texture 74") == std::string::npos);
+                cellHost.late = false;
+                CHECK(settle().find("texture 74") != std::string::npos);
+                view(1, 1);
                 for (const std::size_t i : {1u, 2u, 3u}) CHECK(render->RemoveModel(&fixed[i]));
                 render->Draw();   // they are not in its lists any more
             }

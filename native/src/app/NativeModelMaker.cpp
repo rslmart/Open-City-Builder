@@ -821,6 +821,7 @@ public:
     bool DrawnTexture(std::uint32_t instance, sc4::CellTextureBinding& out) override {
         scene::TextureKey none;
         const scene::Texture* texture = native::SceneTexture({kLotTextureGroup, instance}, none, {});
+        out.late = !texture;
         if (!texture || texture->ids.empty()) return false;
         out = {texture->ids.data(), static_cast<std::uint32_t>(texture->ids.size()), texture->hasAlpha};
         return true;

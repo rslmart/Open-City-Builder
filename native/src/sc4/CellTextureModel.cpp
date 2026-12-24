@@ -338,7 +338,10 @@ int cSC4CellTextureModel::DrawRecord(SC4DrawContext& context, scene::GroundCell&
         cell.sortValue = cell.ready.sortValue;
     } else if (zoom != cell.zoom) {
         CellTextureBinding binding;
-        const bool found = spec.textureId != 0 && g_host && (g_host->DrawnTexture(spec.textureId + zoom, binding) || g_host->DrawnTexture(spec.textureId, binding));
+        const auto drawn = [&](std::uint32_t instance) { return !binding.late && g_host->DrawnTexture(instance, binding); };
+        const bool found = spec.textureId != 0 && g_host && (drawn(spec.textureId + zoom) || drawn(spec.textureId));
+        cell.late = binding.late;
+        if (cell.late) return 1;   // the zoom stays the last one's, so that the next draw asks again
         cell.hasAlpha = found && binding.hasAlpha;
         cell.texture = found ? FrameOf(binding, spec) : 0;
         cell.sortValue = found && binding.frames ? binding.frames[0] : spec.textureId;
