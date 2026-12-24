@@ -2569,15 +2569,16 @@ int main() {
         CHECK(View3DWinTestAccess::SimHidden(*view));
         CHECK(view->GZPaint());
         CHECK(View3DWinTestAccess::SimHidden(*view));
-        // port: held after a jump, the view asks for no turn; it does when the time is over, for the paint that ends the hold
+        // port: held after a jump, the view asks for no turn, also when the time is over: a paint without one ends the hold
         CHECK(!view->NeedsTurn());
         const int resumes = host.pauseSink.resumes;
+        host.withoutTurn = true;
         g_ticks += 1900;   // the timers' clock here
-        CHECK(!view->NeedsTurn());
+        CHECK(view->GZPaint() && View3DWinTestAccess::SimHidden(*view));
         g_ticks += 200;
-        CHECK(view->NeedsTurn() && View3DWinTestAccess::SimHidden(*view));
-        CHECK(view->GZPaint());
-        CHECK(!View3DWinTestAccess::SimHidden(*view) && host.pauseSink.resumes == resumes + 1 && !view->NeedsTurn());
+        CHECK(!view->NeedsTurn() && view->GZPaint());
+        CHECK(!View3DWinTestAccess::SimHidden(*view) && host.pauseSink.resumes == resumes + 1);
+        host.withoutTurn = false;
         View3DWinTestAccess::Scrolling(*view) = true;
         CHECK(view->NeedsTurn());
         View3DWinTestAccess::Scrolling(*view) = false;

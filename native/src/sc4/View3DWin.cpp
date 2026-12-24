@@ -3948,6 +3948,7 @@ bool cSC4View3DWin::GZPaint() {                                             // 0
             UpdateCostIndicator(dt);   // a paid price rises and goes without a turn too
             ScrollStep(dt, false);
         }
+        if (SimHiddenOver()) DoTemporarySimHiddenResume();   // the hold's end needs no turn: the city is asked, as for its start
         if (renderer_) renderer_->Draw();
         return true;
     }

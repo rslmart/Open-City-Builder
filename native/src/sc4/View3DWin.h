@@ -1043,7 +1043,7 @@ public:
     bool IsSimHiddenPaused() const { return simHiddenPaused_; }
     // Port (built-in mod "simthread"): the next paint moves the view, or lets the simulation go on again. While the simulation is only
     // held the paints need no city.
-    bool NeedsTurn() const { return (scrolling_ && !(host_ && host_->ScrollsWithoutTurn())) || SimHiddenOver() || modernCameraRefresh_; }
+    bool NeedsTurn() const { return (scrolling_ && !(host_ && host_->ScrollsWithoutTurn())) || modernCameraRefresh_; }
     void DoTemporarySimHiddenResume();                             // @ 0x100781a20
     void ScrollStep(float dt, bool turn);                          // GZPaint's
     bool ProcessKeyDown(std::uint32_t key, std::uint32_t modifiers);   // @ 0x100782ba2
