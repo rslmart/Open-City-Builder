@@ -711,7 +711,6 @@ void cSTETerrainView3D::DrawPlumbingInfo(ITerrainDrawContext& dc) {             
                 bool found = host_->NetworkHiddenTriangles(x, z, flipped, evenHidden, oddHidden);
                 bool local_f9 = true;
                 if (found) {
-                    local_f9 = !evenHidden || !oddHidden ? true : false;
                     local_f9 = (!evenHidden) || (!oddHidden);
                     bVar17 = oddHidden && evenHidden;
                 }

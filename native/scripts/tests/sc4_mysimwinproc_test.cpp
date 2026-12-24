@@ -15,12 +15,16 @@
 #include <string>
 #include <vector>
 
+#include <SDL.h>
+#include "fake_filebrowser_buffers.h"
 #include "fake_winmgr2.h"
 #include "gz/WinBMP.h"
 #include "gz/WinUtils.h"
 #include "rz/cRZMessage2Standard.h"
 #include "rz/cRZVariant.h"
 #include "sc4/GameDataRegistry.h"
+#include "sc4/MySimBalloonAdvice.h"
+#include "sc4/MySimBalloonWinProc.h"
 #include "sc4/MySimWinProc.h"
 
 // The interface doubles below override whole recovered interfaces; the parameters they ignore are intentional.
@@ -43,6 +47,8 @@ struct FakeWindow : cGZWin {
     cGZMessage last;
     int messages = 0;
     bool DoMessage(cGZMessage& message) override { last = message; ++messages; return true; }
+    IWinBuffer* ownBuffer = nullptr;   // the balloon's test
+    void* GetPrivateBuffer() override { return ownBuffer ? ownBuffer : cGZWin::GetPrivateBuffer(); }
 };
 
 
@@ -402,7 +408,8 @@ struct FakeMySim final : cISC4MySim {
     void PlayNightSound() override { }
     bool GetCurrentScreenLocationXY(int* x, int* y) override { return {}; }
     bool RequestToPlaySound() override { return {}; }
-    cISC4MySimBalloonAdvice* GetNextBalloonAdvice() override { return {}; }
+    cISC4MySimBalloonAdvice* balloon = nullptr;
+    cISC4MySimBalloonAdvice* GetNextBalloonAdvice() override { return balloon; }
     cISC4MySimBalloonAdvice* GetNextBalloonEventAdvice() override { return {}; }
     cISC4MySimBalloonAdvice* GetCurrentBalloonAdvice() const override { return {}; }
     cISC4MySimBalloonAdvice* GetCurrentBalloonEventAdvice() const override { return {}; }
@@ -441,6 +448,93 @@ struct FakeMessageServer final : cIGZMessageServer2 {
     std::uint32_t GetRefCount() const override { return static_cast<std::uint32_t>(refs); }
     bool CreateMessage(std::uint32_t, std::uint32_t, void**) override { return false; }
 };
+
+// ---- the balloon over a sim ---------------------------------------------------------------------------------------
+struct BalloonBuffer final : FakeCountedBuffer {
+    cRZRect area{0, 0, 32, 32};
+    int blits = 0;
+    std::uint32_t Width() const override { return 32; }
+    std::uint32_t Height() const override { return 32; }
+    const cRZRect* GetBufferArea() const override { return &area; }
+    bool Blt(cIGZBuffer*, const cRZRect&, const cRZRect&, const cRZRect*) override { ++blits; return true; }
+};
+struct BalloonWinBuffer final : IWinBuffer {
+    BalloonBuffer pixels;
+    std::uint32_t AddRef() override { return 2; }
+    std::uint32_t Release() override { return 1; }
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    const cRZRect* GetBounds() const override { return &pixels.area; }
+    std::uint32_t MakeNativeColor(std::uint8_t, std::uint8_t, std::uint8_t) override { return 0; }
+    void NativeToRGB(std::uint32_t, std::uint8_t&, std::uint8_t&, std::uint8_t&) override {}
+    bool SetFadeAlpha(std::uint8_t) override { return false; }
+    void* GetDrawContext() override { return nullptr; }
+    cIGZBuffer* AsGZBuffer() override { return &pixels; }
+};
+struct BalloonAdvice final : cISC4MySimBalloonAdvice {
+    mutable BalloonBuffer icon;
+    cRZString text;
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 2; }
+    std::uint32_t Release() override { return 1; }
+    cISC4Advice* AsISC4Advice() override { return nullptr; }
+    const cISC4Advice* AsISC4AdviceConst() const override { return nullptr; }
+    const cIGZString& GetTextBalloon() const override { return text; }
+    int GetTextBalloonID() const override { return 0; }
+    int GetIconBalloonCount() const override { return 1; }
+    cIGZBuffer* GetIconBalloon(int) const override { return &icon; }
+    std::uint32_t GetIconBalloonID(int) const override { return 0; }
+    int GetSoundID(bool) const override { return 0; }
+    int GetSoundChance() const override { return 0; }
+    bool GetRawTrigger() override { return true; }
+    void SetStatusFlags(int, bool) override {}
+    bool CheckStatusFlags(int) const override { return false; }
+};
+struct BalloonHost final : IMySimBalloonHost {
+    FakeMessageServer server;
+    FakeGen* gen = nullptr;
+    gz::cIGZWinGen* CreateWinGen() override { gen->AddRef(); return gen; }
+    cIGZWin* View3DWin() override { return nullptr; }
+    cIGZMessageServer2* Messages() override { return &server; }
+    double RandomPercent() override { return 0.0; }
+    bool SoundSystemPresent() override { return false; }
+    void StartBalloonSound(std::uint32_t, cISC4MySim*) override {}
+    void PlaceBalloonSound(cISC4MySim*, int, int, int) override {}
+    void StopBalloonSound(cISC4MySim*, bool) override {}
+};
+
+// The frame loop paints every window in every frame, into an emptied buffer: each paint must draw the balloon's icon.
+void TestBalloonPaint(FakeMgr2& mgr) {
+    BalloonWinBuffer buffer;
+    BalloonAdvice advice;
+    FakeMySim sim;
+    sim.balloon = &advice;
+    BalloonHost host;
+    FakeGen gen(&mgr);
+    host.gen = &gen;
+    gen.window_->ownBuffer = &buffer;
+    SetMySimBalloonHost(&host);
+    auto* balloon = new cSC4MySimBalloonWinProc(&sim);
+    static_cast<gz::cIGZWinProc*>(balloon)->AddRef();
+    balloon->SetHiddenDuration(0);
+    CHECK(static_cast<IMySimBalloonWinProc*>(balloon)->Init());
+    auto* tick = new cRZMessage2Standard();
+    tick->AddRef();
+    tick->SetType(kMessageMySimBalloonTick);
+    for (int i = 0; i < 100 && balloon->State() != 1; ++i) {
+        balloon->DoMessage(tick);
+        g_ticks += 2;   // the stub clock's milliseconds
+    }
+    CHECK(balloon->State() == 1 && balloon->IconCount() == 1);
+    cGZMessage paint{};
+    paint.type = kWinProcMsgPaint;
+    CHECK(balloon->DoWinProcMessage(gen.window_, paint) && buffer.pixels.blits == 1);
+    CHECK(balloon->DoWinProcMessage(gen.window_, paint) && buffer.pixels.blits == 2);
+    tick->Release();
+    CHECK(static_cast<IMySimBalloonWinProc*>(balloon)->Shutdown());
+    static_cast<gz::cIGZWinProc*>(balloon)->Release();
+    SetMySimBalloonHost(nullptr);
+    gen.window_->ownBuffer = nullptr;
+}
 
 struct FakeAgentSimulator final : IMySimAgentSimulator {
     int refs = 0;
@@ -723,6 +817,7 @@ int main() {
     FakeMgr2 mgr;
     FakeGen* panel = nullptr;
     FakeWindow* controls = BuildTree(mgr, panel);
+    TestBalloonPaint(mgr);
     HostImpl host;
     host.mgr = &mgr;
     cSC4GameDataRegistry* registry = new cSC4GameDataRegistry();

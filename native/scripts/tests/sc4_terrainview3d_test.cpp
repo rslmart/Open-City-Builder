@@ -227,6 +227,14 @@ int main() {
     CHECK(S.allTriangleIndices[cellIdx] == 3 && S.allTriangleIndices[cellIdx + 1] == 12 && S.allTriangleIndices[cellIdx + 2] == 13);
     view.RemoveCellLevelling(3, 2);                                           // nothing there: no-op
     CHECK(S.levelCellInfos[2].size() == 2);
+    view.LevelCell(8, 4, 60.0f);                                              // past the last cell (8x8): no-op
+    CHECK(S.levelCellInfos[4].empty());
+    if (S.levelCellInfos[4].empty()) {
+        view.LevelCell(4, 8, 60.0f);
+        view.RemoveCellLevelling(8, 2);
+        view.RemoveCellLevelling(4, 8);
+    }
+    CHECK(view.LevelledCellCount() == 2);
     // flipped + alternate triangulation
     terrain.Vertices()[terrain.GetVertIndex(0, 0)].flags = 0x1000;
     view.SetTriangleIndicesForCell(0, 0);

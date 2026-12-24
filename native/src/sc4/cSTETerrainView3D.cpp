@@ -1052,7 +1052,8 @@ void cSTETerrainView3D::UpdateLevelCellsFromTerrain(int row, int firstCell, int 
 
 void cSTETerrainView3D::LevelCell(int x, int z, float height) {                                    // 0x10074e7d2
     Shared& s = S();
-    if (x < 0 || z < 0 || static_cast<std::uint32_t>(x) >= s.vertexCountX || static_cast<std::uint32_t>(z) >= s.vertexCountZ) return;
+    // the original (Windows 0x0075976a, 0x00758632) compares with the vertex counts: the cheat's last value runs past the rows
+    if (x < 0 || z < 0 || static_cast<std::uint32_t>(x) >= s.cellCountX || static_cast<std::uint32_t>(z) >= s.cellCountZ) return;
     const std::size_t rowBase = static_cast<std::size_t>(s.cellCountX + 1) * static_cast<std::size_t>(z);
     std::uint16_t* idx = &s.allLevelCellIndices[rowBase];
     const std::uint16_t cur = idx[x];
@@ -1075,7 +1076,7 @@ void cSTETerrainView3D::LevelCell(int x, int z, float height) {                 
 
 void cSTETerrainView3D::RemoveCellLevelling(int x, int z) {                                        // 0x10074f4e6
     Shared& s = S();
-    if (x < 0 || z < 0 || static_cast<std::uint32_t>(x) >= s.vertexCountX || static_cast<std::uint32_t>(z) >= s.vertexCountZ) return;
+    if (x < 0 || z < 0 || static_cast<std::uint32_t>(x) >= s.cellCountX || static_cast<std::uint32_t>(z) >= s.cellCountZ) return;
     const std::size_t rowBase = static_cast<std::size_t>(s.cellCountX + 1) * static_cast<std::size_t>(z);
     std::uint16_t* idx = &s.allLevelCellIndices[rowBase];
     const std::uint16_t cur = idx[x], next = idx[x + 1];
