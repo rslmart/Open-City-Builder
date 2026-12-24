@@ -1046,7 +1046,6 @@ public:
     bool NeedsTurn() const { return (scrolling_ && !(host_ && host_->ScrollsWithoutTurn())) || SimHiddenOver() || modernCameraRefresh_; }
     void DoTemporarySimHiddenResume();                             // @ 0x100781a20
     void ScrollStep(float dt, bool turn);                          // GZPaint's
-    float untoldSeconds_ = 0.0f;                                   // port: of paints without a turn, for the cost indicator
     bool ProcessKeyDown(std::uint32_t key, std::uint32_t modifiers);   // @ 0x100782ba2
     bool ProcessKeyUp(std::uint32_t key, std::uint32_t modifiers);     // @ 0x100782d20
     void SendViewInputControlChangeMessage(cSC4ViewInputControl* previous, cSC4ViewInputControl* next);   // @ 0x100782556

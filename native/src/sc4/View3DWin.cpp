@@ -3930,7 +3930,7 @@ bool cSC4View3DWin::GZPaint() {                                             // 0
         if (!scrolling_ || host_->ScrollsWithoutTurn()) {
             const float dt = std::min(static_cast<float>(static_cast<double>(static_cast<float>(frameTimer_.GetElapsedTimeU32())) * 1e-6), 0.5f);
             frameTimer_.Restart();
-            untoldSeconds_ += dt;
+            UpdateCostIndicator(dt);   // a paid price rises and goes without a turn too
             ScrollStep(dt, false);
         }
         if (renderer_) renderer_->Draw();
@@ -3944,7 +3944,7 @@ bool cSC4View3DWin::GZPaint() {                                             // 0
             // Windows 0x007f6276: the microseconds as a float times the double 1e-6
             float dt = static_cast<float>(static_cast<double>(static_cast<float>(elapsed)) * 1e-6);
             if (dt >= 0.5f) dt = 0.5f;
-            UpdateCostIndicator(dt + std::exchange(untoldSeconds_, 0.0f));
+            UpdateCostIndicator(dt);
             UpdateModernCamera();   // port: the built-in mod "moderncamera" (nothing while it is off)
             ScrollStep(dt, true);
             if (SimHiddenOver()) DoTemporarySimHiddenResume();

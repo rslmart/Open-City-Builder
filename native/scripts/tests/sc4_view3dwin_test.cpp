@@ -3600,6 +3600,19 @@ int main() {
             view->SetCostIndicator(7);
             view->ClearCostIndicator(false);
             CHECK(View3DWinTestAccess::CostState(*view) == 0 && !costWindow->IsVisible());
+            // Port: paints without a turn are all there are while the simulation thread has the city; a paid cost rises and goes in them.
+            const bool painted = std::exchange(View3DWinTestAccess::PaintEnabled(*view), true);
+            host.withoutTurn = true;
+            view->UpdateCursorTextPositions(500, 400);
+            CHECK(view->GZPaint());   // the frame's clock starts here
+            view->SetCostIndicator(7);
+            view->ClearCostIndicator(true);
+            for (int paint = 0; paint < 2; ++paint) { g_ticks += 375; CHECK(view->GZPaint()); }
+            CHECK(costWindow->GetArea().top == 300 - 15 && costWindow->IsVisible());
+            for (int paint = 0; paint < 2; ++paint) { g_ticks += 375; CHECK(view->GZPaint()); }
+            CHECK(View3DWinTestAccess::CostState(*view) == 0 && !costWindow->IsVisible());
+            host.withoutTurn = false;
+            View3DWinTestAccess::PaintEnabled(*view) = painted;
             host.cityExists = hadCity;
             host.funds = hadFunds;
         }
