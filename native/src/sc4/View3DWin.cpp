@@ -1977,7 +1977,7 @@ void cSC4View3DWin::InvokeTertiaryMenu(std::uint32_t menuId, cIGZWin* sender, st
         catalog->SetCalloutBox(callout);                                // vslot 0xb0
         callout->Release();
     }
-    RemoveAllViewInputControls(false);
+    ProcessViewCommand(kRemoveToolsCommand, false);   // the tools go; without a turn (port) behind the mouse's events
     if (submenus::On()) {   // memo.submenus.dll (Windows 007eb009): the toolbar window and button the palette opens from
         submenus::Current().lastTarget = sender;
         submenus::Current().lastPhysicalButton = alignId;
@@ -2011,7 +2011,7 @@ void cSC4View3DWin::InvokeTertiaryMenu(std::uint32_t menuId, cIGZWin* sender, st
     tertiaryState_ = state;
     // i386 0x0052a5fc: a running tutorial hears about the palette (spCity vslot 0x148 -> IsTutorial / HandleCatalogMenu) before
     // the remembered scroll and selection come back: it flashes and points at its step's item (the water pump, the small park).
-    const bool tutorial = host_->TutorialCatalogOpened(catalog);
+    const bool tutorial = !WithoutTurn() && host_->TutorialCatalogOpened(catalog);   // a tutorial's clicks wait for a turn (HandleNow)
     if (state) {
         catalog->SetScrollPosition(state->scroll);
         catalog->SetSelectedItemByID(state->selected);
@@ -2064,7 +2064,7 @@ void cSC4View3DWin::InvokeSecondaryMenu(std::uint32_t menuId, cIGZWin* sender, s
         catalog->SetCalloutBox(callout);                                // vslot 0xb0
         callout->Release();
     }
-    RemoveAllViewInputControls(false);
+    ProcessViewCommand(kRemoveToolsCommand, false);
     const std::uint32_t current = secondaryMenuState_;
     if (current != 0) {
         CloseSecondaryMenu();
@@ -2097,7 +2097,7 @@ void cSC4View3DWin::InvokeSecondaryMenu(std::uint32_t menuId, cIGZWin* sender, s
         catalog->SetScrollPosition(state->scroll);
         catalog->SetSelectedItemByID(state->selected);
     }
-    host_->TutorialCatalogOpened(catalog);
+    if (!WithoutTurn()) host_->TutorialCatalogOpened(catalog);
     secondaryMenu_ = frameWindow;                                       // the frame's creation reference
     secondaryMenuState_ = menuId;
 }
@@ -2453,8 +2453,7 @@ cSC4WinCatalogView* cSC4View3DWin::CreateBuildingMenu(std::uint32_t menuId, cons
 // The two menu invokers build a script window (group 0x96a006b0) as a child of the view, route its commands to the
 // view, align it to the toolbar button and show it. The tertiary one is the same with the other slot.
 void cSC4View3DWin::InvokeSecondaryMenu(std::uint32_t script, std::uint32_t windowId, std::uint32_t alignTo) {
-    if (WithoutTurn()) PushCommand(kRemoveToolsCommand, 0);             // port: the menu shows now, the tools go with the city
-    else RemoveAllViewInputControls(false);                             // vslot 0xd8
+    ProcessViewCommand(kRemoveToolsCommand, false);                     // vslot 0xd8
     const std::uint32_t current = secondaryMenuState_;
     if (current != 0) {
         CloseSecondaryMenu();
@@ -2480,7 +2479,7 @@ void cSC4View3DWin::InvokeSecondaryMenu(std::uint32_t script, std::uint32_t wind
 }
 
 void cSC4View3DWin::InvokeTertiaryMenu(std::uint32_t script, std::uint32_t windowId, std::uint32_t alignTo) {
-    RemoveAllViewInputControls(false);
+    ProcessViewCommand(kRemoveToolsCommand, false);
     const std::uint32_t current = tertiaryMenuState_;
     if (current != 0) {
         CloseTertiaryMenu();
@@ -3565,8 +3564,9 @@ bool In(std::uint32_t value, std::initializer_list<std::uint32_t> list) {
 // The windows whose messages the view filters (the toolbar, the panels, the menus): their buttons' clicks need the city, but for the speed and
 // the pause, which the simulation thread is asked for (ISimulatorPauseSink, the host for the speed selector's arrows), the buttons that choose
 // a tool (their command goes to the simulation thread; not the routes' query, whose legend has windows), the mission panel's two that only
-// show and hide its parts, the buttons that open a menu made of a script alone (nothing in it is read from the city), the landscape palette's
-// brushes, and the buttons that nothing here acts on. With memo.submenus on, a toolbar button may reopen a catalog instead.
+// show and hide its parts, the buttons that open a menu made of a script alone or a catalog made of resources alone (nothing in either is read
+// from the city), the landscape palette's brushes, and the buttons that nothing here acts on. With memo.submenus on, a toolbar button may
+// reopen a catalog instead.
 bool cSC4View3DWin::HearsFree(const cGZMessage& m) const {
     if (gz::IsNoClick(m)) return true;
     const auto button = static_cast<std::uint32_t>(m.param2);
@@ -3575,7 +3575,9 @@ bool cSC4View3DWin::HearsFree(const cGZMessage& m) const {
     if (m.param1 == gz::kBtnCmdActivated && In(button, {0x4bb92c20u, 0x4bb92c21u})) return true;   // the mission panel: less, more
     const bool menu = std::any_of(std::begin(kSecondaryMenus), std::end(kSecondaryMenus), [&](const SecondaryMenu& e) { return e.button == button; }) ||
                       // the landscape palette's menus and brushes
-                      In(button, {0x8991ee08u, 0x49e95d2bu, 0x8a32dddbu, 0x36u, 0xea32ddbbu, 0xea32dde5u, 0x4a32ddc7u, 0x899231e6u, 0x0a32ddd2u});
+                      In(button, {0x8991ee08u, 0x49e95d2bu, 0x8a32dddbu, 0x36u, 0xea32ddbbu, 0xea32dde5u, 0x4a32ddc7u, 0x899231e6u, 0x0a32ddd2u}) ||
+                      // the catalog menus that read nothing from the city: zones, landscape, flora, disasters
+                      In(button, {0x29920899u, 0xa998af42u, 0xc998af00u, 0xc99231dau, 0x152231f3u, 0x6a3d638cu, 0x29923215u, 0x4a22ea06u, 0x69b9324au});
     if (menu) return m.param1 == gz::kBtnCmdActivated && !submenus::On();
     for (const ButtonCommand& entry : kButtonCommands)
         if (entry.button == button)

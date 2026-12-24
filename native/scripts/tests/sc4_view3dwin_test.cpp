@@ -27,6 +27,7 @@
 #include "sc4/WinAuraAlert.h"
 #include "sc4/SC4UI.h"
 #include "sc4/ModernCamera.h"
+#include "sc4/SLBuffer.h"
 #include "sc4/View3DWin.h"
 #include "s3d/ModelInstance.h"
 
@@ -1131,6 +1132,8 @@ struct FakeHost final : IView3DWinHost {
     bool PopupModalDialogsEnabled() override { return popupEnabled; }
     std::uint32_t SimulationFrameCounter() override { return frameCounter; }
     bool FilterUiCommandMessage(cGZMessage&) override { ++uiFilters; return true; }
+    int tutorialCatalogs = 0;
+    bool TutorialCatalogOpened(cISC4WinCatalogView*) override { ++tutorialCatalogs; return false; }
     bool HandleUrl(cIGZString*) override { ++urlHandles; return urlResult; }
     void ProcessCheatCode(std::uint32_t id, const char* cmdLine) override {
         cheatRuns.push_back(id);
@@ -1283,6 +1286,30 @@ struct FakeTextControl final : cGZWin, gz::cIGZWinText {
 
 }  // namespace
 cGZFramework* native::BootFramework() { return nullptr; }
+
+// The image behind a catalog's frame.
+struct FrameImageHost final : ISLBufferHost {
+    FakeBuffer image;
+    bool GetBufferResource(const cGZPersistResourceKey&, std::int32_t, bool, cIGZBuffer** out) override { image.AddRef(); *out = &image; return true; }
+    bool HasResource(const cGZPersistResourceKey&) override { return false; }
+    bool PreferOpaque() override { return false; }
+    bool LoadBufferFromFile(const std::string&, std::int32_t, cIGZBuffer**) override { return false; }
+    cIGZBuffer* CreateBuffer() override { return nullptr; }
+};
+// What the catalog builder asks of nSC4UI: the window manager.
+struct CatalogUiHost final : nSC4UI::INSC4UIHost {
+    cIGZWinMgr* mgr;
+    explicit CatalogUiHost(cIGZWinMgr* m) : mgr(m) {}
+    bool PopupModalDialogsEnabled() override { return false; }
+    bool LoadExemplarString(cIGZString&, sc4::cISCPropertyHolder*, std::uint32_t, sc4::cSCStringDetokenizer*) override { return false; }
+    void MakeNumberString(std::int64_t, cIGZString&) override {}
+    cIGZWinMgr* WindowManager() override { return mgr; }
+    cIGZWin* CreateWindowFromScript(const cGZPersistResourceKey&, cIGZWin*, std::uint32_t) override { return nullptr; }
+    bool CreateWindowFromScriptAs(const cGZPersistResourceKey&, cIGZWin*, std::uint32_t, std::uint32_t, void**) override { return false; }
+    cSLWinLocationSaver* WindowLocationSaver() override { return nullptr; }
+    void BeginGamePause() override {}
+    void EndGamePause() override {}
+};
 
 // The left button over the city with the simulation thread (built-in mod "simthread"): the tools hear of it there, in order; the main thread
 // has the capture from the press to the release, and what the tools show reaches the windows without a turn.
@@ -1641,6 +1668,63 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         host.toolToCreate->Release();
         host.toolToCreate = nullptr;
         mgr.capture = nullptr;
+    }
+    {   // the catalogs made of resources alone, and a tertiary menu: they show at once, the tool goes with the city, a tutorial hears in a turn
+        for (const std::uint32_t id : {0x29920899u, 0xa998af42u, 0xc998af00u, 0xc99231dau, 0x152231f3u, 0x6a3d638cu, 0x29923215u, 0x4a22ea06u, 0x69b9324au})
+            CHECK(button(id));
+        CHECK(!button(0x37) && !button(0x35) && !button(0xebfac717));   // the buildings' and the vehicles' lists read the city
+        auto* const sender = new cGZWin(&mgr);
+        sender->AddRef();
+        ControlLog menuLog;
+        menuLog.stacks = true;
+        auto* const tool = new TestControl(menuLog);
+        tool->AddRef();
+        auto* const signs = new cGZWin(&mgr);
+        signs->AddRef();
+        host.scriptWindows[0xab954023] = signs;
+        CatalogUiHost ui(&mgr);
+        nSC4UI::INSC4UIHost* const before = nSC4UI::Host();
+        nSC4UI::SetHost(&ui);
+        FrameImageHost images;
+        ISLBufferHost* const imagesBefore = SLBufferHost();
+        SetSLBufferHost(&images);
+        hooks.stops = true;   // the simulation thread takes nothing
+        const struct { std::uint32_t id; bool tutorial; } menus[] = {{0xa998af42, true}, {0x69b9324a, true}, {0xab9537b7, false}};
+        for (const auto& menu : menus) {   // a zone's catalog, the disasters' (the other slot), a tertiary menu made of a script
+            auto* const child = new cGZWin(&mgr);
+            child->SetID(menu.id);
+            child->SetArea(0, 0, 10, 10);
+            sender->ChildAdd(child);
+            const auto click = [&] {
+                cGZMessage message{kGZMsgCommand, gz::kBtnCmdActivated, menu.id, 0};
+                view.DoMessage(sender, message);
+            };
+            CHECK(view.SetCurrentViewInputControl(tool, 2));
+            const int shutdowns = menuLog.shutdowns, tutorials = host.tutorialCatalogs;
+            const auto open = [&] { return View3DWinTestAccess::SecondaryMenuState(view) + view.TertiaryMenuState(); };
+            {
+                const platform::CityReleaseWindow free;
+                click();
+                CHECK(open() != 0 && menuLog.shutdowns == shutdowns && view.GetCurrentViewInputControl() == tool);
+                CHECK(platform::ToolEventQueue().Changing() && host.tutorialCatalogs == tutorials);
+            }
+            hooks.HandleToolEvents();
+            CHECK(menuLog.shutdowns == shutdowns + 1 && !view.GetCurrentViewInputControl());
+            platform::ToolEventQueue().Publish(view.ToolsNow());
+            view.CloseTertiaryMenu();
+            view.CloseSecondaryMenu();
+            click();   // with a turn
+            CHECK(open() != 0 && host.tutorialCatalogs == tutorials + (menu.tutorial ? 1 : 0) && platform::ToolEventQueue().Empty());
+            view.CloseTertiaryMenu();
+            view.CloseSecondaryMenu();
+        }
+        hooks.stops = false;
+        nSC4UI::SetHost(before);
+        SetSLBufferHost(imagesBefore);
+        host.scriptWindows.erase(0xab954023);
+        signs->Release();
+        tool->Release();
+        sender->Release();
     }
     TestDragOverPanel(hooks, &host);
     platform::ToolEventQueue().Drop();
