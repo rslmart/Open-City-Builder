@@ -61,7 +61,7 @@ struct Quadrant {
 // What a picture is made for besides the place of the view: a picture with another key cannot be drawn by shifting it.
 struct ViewKey {
     std::int32_t zoom = -1, rotation = 0;
-    std::uint32_t filter = 0, epoch = 0;   // the data view, and the city's number (SceneLink's epoch)
+    std::uint32_t epoch = 0;   // the city's number (SceneLink's epoch). The data view is not asked for: a picture shows the one it was made with.
     friend bool operator==(const ViewKey&, const ViewKey&) = default;
 };
 

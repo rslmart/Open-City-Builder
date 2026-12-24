@@ -705,10 +705,7 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
     }
     void HoldDataView(bool hold) override {
         sc4::cSC4View3DWin* view = CityView3DWin();
-        cIGZUnknown* manager = view ? view->GetViewManager() : nullptr;
-        if (!manager) return;
-        static_cast<sc4::cISC4ViewManager*>(manager)->HoldView(hold);
-        manager->Release();
+        if (sc4::cISC4ViewManager* manager = view ? view->DataViews() : nullptr) manager->HoldView(hold);
     }
     void InitMapView(cIGZWin* window) override { native::NativeInitMapView(window); }   // cSC4WinMapView::InitWindow
     bool IsKeyDownNow(std::uint32_t key) override { return cRZKeyboard::IsKeyDownNowStatic(key); }

@@ -799,7 +799,7 @@ struct FakePanelButton final : cGZWin, gz::cIGZWinBtn {
 // ------------------------------------------------------------------------------------------------ the host
 int gDataViewHolds = 0;   // HoldDataView's balance
 struct FakeHost final : IView3DWinHost {
-    void HoldDataView(bool hold) override { CHECK(platform::OnMainThread()); gDataViewHolds += hold ? 1 : -1; }
+    void HoldDataView(bool hold) override { CHECK(platform::OwnsCityLock()); gDataViewHolds += hold ? 1 : -1; }
     FakeMessageServer server;
     FakeNotification notifications;
     FakeAccelerator accelerator;
@@ -1304,8 +1304,8 @@ struct ToolThread final : platform::CityWorkerHooks {
     std::uint32_t Tick(std::uint32_t) override { return 0; }
     void HandleToolEvents() override {
         if (platform::OnMainThread()) platform::ToolReplyQueue().Run();
-        platform::ToolEventQueue().Drain([&](const platform::ToolEvent& e) { return platform::OnMainThread() || (!stops && view->ToolsTake(e)); },
-                                         [&](const platform::ToolEvent& e) { view->ToolsHandle(e); });
+        platform::ToolEventQueue().Drain([&](const platform::ToolEvent& e) { return platform::OnMainThread() || (!stops && (e.call || view->ToolsTake(e))); },
+                                         [&](const platform::ToolEvent& e) { if (e.call) e.call(); else view->ToolsHandle(e); });
     }
 };
 // The same through the real window manager: a drag that began in the city and ends over a panel. The tool has the release before the panel hears
@@ -1555,6 +1555,28 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     host.toolToCreate->Release();
     host.toolToCreate = nullptr;
     host.canZone = zones;
+    {   // a tool's data view switches the filter on the simulation thread: that draws all of the view anew itself, and this window, which
+        // hears of it only with the city, asks for no turn
+        cRZMessage2Standard changed;
+        changed.SetType(kMsgViewFilterInfoDone);
+        CHECK(platform::NeedOf(&view, &changed) == platform::TurnNeeds::Need::No);
+        auto* renderer = static_cast<FakeRenderer*>(view.GetRenderer());
+        auto* filter = new FakeOccupant();   // any counted object
+        filter->AddRef();
+        const int redraws = renderer->redraws;
+        {
+            const platform::CityReleaseWindow free;
+            platform::ToolEvent call{platform::ToolEventKind::Call};
+            call.call = [&] {
+                cSC4ViewFilterInformation info;
+                info.filter = filter;
+                CHECK(view.SetCurrentViewFilterInfo(info));
+            };
+            platform::ToolEventQueue().Push(std::move(call));
+            CHECK(wait(done));
+        }
+        CHECK(renderer->redraws == redraws + 1);
+    }
     TestDragOverPanel(hooks, &host);
     platform::ToolEventQueue().Drop();
     platform::CityShutdownRelease();

@@ -1,5 +1,8 @@
 // Unit test for cSC4WinMapView (src/sc4/WinMapView.cpp): the window lifecycle, QueryInterface, the message
 // registrations, the parent-window panel switching, the view stack, the legend fill and the highlight merge.
+#include <functional>
+#include <initializer_list>
+#include <thread>
 #include <array>
 #include <cassert>
 #include <cstdio>
@@ -10,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "platform/ToolEvents.h"
 #include "fake_winmgr.h"
 #include "gz/Font.h"
 #include "gz/WinBtn.h"
@@ -113,19 +117,21 @@ struct FakeColorSink final : IWinMapViewColorSink {
     std::uint32_t baseColor = 0, baseFlags = 0;
     int resets = 0;
     std::map<int, std::uint32_t> colors;
-    void SetBaseColor(std::uint32_t color, std::uint32_t flags) override { baseColor = color; baseFlags = flags; }
+    // The window's calls are the main thread's; Refresh copies the city.
+    void SetBaseColor(std::uint32_t color, std::uint32_t flags) override { CHECK(platform::OnMainThread()); baseColor = color; baseFlags = flags; }
     void ResetColors() override { ++resets; colors.clear(); }
     void SetColor(int index, std::uint32_t rgb) override { colors[index] = rgb; }
     cIGZBuffer* overlay = nullptr;   // one reference while held
     int overlays = 0, refreshes = 0, width = 0, height = 0;
     void SetOverlay(cIGZBuffer* buffer) override {
+        CHECK(platform::OnMainThread());
         ++overlays;
         if (buffer) buffer->AddRef();
         if (overlay) overlay->Release();
         overlay = buffer;
     }
-    void Refresh() override { ++refreshes; }
-    bool MapSize(int& w, int& h) override { w = width; h = height; return width > 0; }
+    void Refresh() override { CHECK(platform::OwnsCityLock()); ++refreshes; }
+    bool MapSize(int& w, int& h) override { CHECK(platform::OnMainThread()); w = width; h = height; return width > 0; }
 };
 
 struct FakeHost final : IWinMapViewHost {
@@ -136,6 +142,7 @@ struct FakeHost final : IWinMapViewHost {
     cISC4OccupantFilter* viewFilter = nullptr;   // the last one set (one reference)
     int waterFilterAsks = 0, filtersSet = 0;
     void SetViewFilter(cISC4OccupantFilter* filter) override {
+        CHECK(platform::OwnsCityLock());
         ++filtersSet;
         if (filter) filter->AddRef();
         if (viewFilter) viewFilter->Release();
@@ -193,8 +200,11 @@ struct FakeHost final : IWinMapViewHost {
         *out = effect;
         return true;
     }
-    bool LoadLegendData(std::uint32_t, std::vector<std::uint32_t>& c, std::vector<std::uint32_t>& l,
+    std::vector<std::uint32_t> legendViews;
+    bool LoadLegendData(std::uint32_t view, std::vector<std::uint32_t>& c, std::vector<std::uint32_t>& l,
                         std::uint32_t& t) override {
+        CHECK(platform::OnMainThread());
+        legendViews.push_back(view);
         if (!legend) return false;
         c = colors;
         l = labels;
@@ -723,6 +733,66 @@ void TestViewStack() {
     CHECK(f.host.filtersSet == 2);
 }
 
+// A tool switches its data view on the simulation thread (built-in mod "simthread"): the city's side is switched there; what the panel's
+// windows get waits for the main thread's next frame, which needs no turn for it.
+struct SimThread final : platform::CityWorkerHooks {
+    bool CanTick() override { return false; }
+    double MsUntilTick() override { return 0; }
+    std::uint32_t Tick(std::uint32_t) override { return 0; }
+    void HandleToolEvents() override {
+        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
+    }
+};
+void TestViewSwitchOnSimThread() {
+    Fixture f;
+    f.view->Init();
+    f.view->ShowWindow();
+    auto* activate = new cRZMessage2Standard();
+    activate->SetType(kWinMapMsgViewActivate);
+    f.view->DoMessage(static_cast<cIGZMessage2*>(activate));
+    activate->Release();
+    f.host.cityX = f.host.cityZ = 4;
+    f.host.sink.width = f.host.sink.height = 16;
+    f.host.hasExemplar = true;
+    f.host.exemplar.hasDataView = true;
+    f.host.exemplar.dataView = 1;   // one that draws an overlay
+    f.host.legend = true;
+    f.child(kWinMapIdLegendPanel)->SetFlag(kWinVisible, true);
+    f.view->SetBaseView(0x18);   // on the main thread: the mini map says its size
+    SimThread hooks;
+    platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
+    cRZMessage2Standard tick;
+    tick.SetType(kWinMapMsgAnimationTick);
+    // The calls are made on the simulation thread while the main thread, without the city, goes on with its frames' ticks.
+    const auto onSim = [&](std::initializer_list<std::function<void()>> works) {
+        const platform::CityReleaseWindow free;
+        for (const std::function<void()>& work : works) {
+            platform::ToolEvent call{platform::ToolEventKind::Call};
+            call.call = work;
+            platform::ToolEventQueue().Push(std::move(call));
+        }
+        for (const double limit = platform::PerfNowMs() + 5000; !platform::ToolEventQueue().Empty() && platform::PerfNowMs() < limit;) {
+            (void)f.view->TickNeedsCity(0.1f);
+            f.view->DoMessage(static_cast<cIGZMessage2*>(&tick));
+            std::this_thread::yield();
+        }
+    };
+    const int overlays = f.host.sink.overlays, filters = f.host.filtersSet;
+    const std::size_t legends = f.host.legendViews.size(), heard = f.host.server.added.size();
+    onSim({[&] { f.view->PushView(5); }, [&] { f.view->PushView(7); }});   // two quick switches
+    CHECK(f.host.filtersSet == filters + 2 && f.view->viewStack().back() == 7);
+    CHECK(f.host.sink.overlays == overlays && f.host.legendViews.size() == legends && f.host.server.added.size() == heard);
+    CHECK(!f.child(kWinMapIdButtonSmall)->GetFlag(kWinVisible));
+    platform::ToolReplyQueue().Run();   // the next frame
+    CHECK(f.host.sink.overlays == overlays + 2 && f.host.sink.overlay != nullptr);
+    CHECK(f.host.legendViews.size() == legends + 2 && f.host.legendViews.back() == 7);
+    CHECK(f.host.server.added.size() > heard && f.child(kWinMapIdButtonSmall)->GetFlag(kWinVisible));
+    onSim({[&] { f.view->PopView(7); }, [&] { f.view->PopView(5); }});   // and back to the base view
+    platform::ToolReplyQueue().Run();
+    CHECK(f.host.legendViews.back() == 0x18 && !f.child(kWinMapIdButtonSmall)->GetFlag(kWinVisible));
+    platform::CityShutdownRelease();
+}
+
 void TestCommandRouting() {
     Fixture f;
     f.view->Init();
@@ -1214,6 +1284,7 @@ int main() {
     TestLegend();
     TestWindowSwitching();
     TestViewStack();
+    TestViewSwitchOnSimThread();
     TestCommandRouting();
     TestHighlights();
     TestOccupancyMap();

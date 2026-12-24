@@ -3366,7 +3366,7 @@ void cSC43DRender::PublishPicture() {
 }
 
 scene::ViewKey cSC43DRender::KeyOf(const SC4DrawContext& view) const {
-    return {view.Zoom(), view.ViewRotation(), 0, movers_->drawing.link.Epoch()};
+    return {view.Zoom(), view.ViewRotation(), movers_->drawing.link.Epoch()};
 }
 
 void cSC43DRender::SetStepCameraView(SC4DrawContext& context, bool flat) {

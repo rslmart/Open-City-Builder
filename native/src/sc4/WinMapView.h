@@ -55,6 +55,7 @@
 // city-size rebuild, per-lot averaging and bilinear resample, 0x10034e730 / 0x10034f10a) and the three small grid
 // converters (0x10034faca / 0x10034fc14 / 0x10034ff26), whose byte grid is handed to the partial Uint8 display.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <list>
 #include <set>
@@ -457,7 +458,8 @@ public:
                                          float cellSizeX, float cellSizeZ);   // 0x10034ff26
     void UpdateOccupancyMap(const cISC4GrowthDeveloper* developer);   // 0x1003503fa
     bool Highlights() const { return highlightView_ != 0 || !activeHighlights_.empty(); }   // port
-    bool UpdateDue() const;                                        // port: the tick's Update interval is over
+    bool UpdateDue(bool traffic) const;                            // port: the tick's Update interval is over
+    void NoteTickNeeds();                                          // port: what TickNeedsCity goes by
     void AddNewHighlight(cISC4Occupant* occupant, float scale);    // 0x1003507c4
     bool MergeNewHighlights();                                     // 0x100350a1c
     void ActivateHighlight(WinMapHighlightInfo& info);             // 0x100350fa4
@@ -496,6 +498,8 @@ private:
     void removeWatchedNotifications();
     void fillPaletteFromGridEdges();
     void DrawTrafficRoutes(cIGZBuffer* buffer);   // Update case 0x4c (i386 0x0027db2e + ..)
+    void ShowOverlay(cIGZBuffer* overlay, bool refresh);   // port: to the mini map; it releases the caller's reference
+    void ShowMap(bool zones);                              // port: the mini map's side of a data view switch
 
     bool started_ = false;                     // +0x1d8
     cIGZMessageServer2* messages_ = nullptr;   // +0x1e0
@@ -537,8 +541,13 @@ private:
     int viewHolds_ = 0;                        // port: HoldView
     bool viewWaits_ = false;                   // port: ResetDataView was asked for while the view was held
     bool shown_ = false;                       // +0xae4
-    bool dirty_ = false;                       // +0xae5
-    std::uint32_t lastUpdateMs_ = 0;           // +0xae8
+    std::atomic<bool> dirty_{false};           // +0xae5
+    std::atomic<std::uint32_t> lastUpdateMs_{0};   // +0xae8
+    // port (mod "simthread"): a tool switches its data view on the simulation thread, while the main thread's tick asks TickNeedsCity
+    // without the city: it goes by these and by the two above.
+    std::atomic<std::uint8_t> tickNeeds_{0};
+    int mapWidth_ = 0, mapHeight_ = 0;         // port: the mini map's size, as the window last said on the main thread
+    std::uint32_t tickFlags_ = 0;              // port: what SetAnimationNotifications was told
     bool keepGridWhileUpdating_ = false;       // +0xaec
 };
 
