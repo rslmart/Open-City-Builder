@@ -7,6 +7,7 @@
 // back to 2x2 lots and no building is ever proposed), the lot configuration manager queries, and the terrain view's highlight textures (the drag preview stays the native
 // overlay's).
 #include "sc4/NamSettings.h"
+#include "platform/SimClock.h"
 #include "sc4/WinSmallViews.h"
 #include "sc4/DemandSimulator.h"
 #include "app/NativeCheats.h"
@@ -31,7 +32,6 @@
 #include "app/NativeZoneOverlay.h"
 #include "platform/Unwired.h"
 #include "rz/cRZMessage2Standard.h"
-#include "platform/RandomSeed.h"
 #include "rz/cRZRandom.h"
 #include "sc4/BuildingOccupant.h"
 #include "sc4/LotBaseTextureOccupant.h"
@@ -381,7 +381,7 @@ struct ZoneDeveloperHost final : IZoneDeveloperHost {
     }
     void UnregisterCheatCode(std::uint32_t id) override { native::UnregisterGameCheat(id); }
     std::uint32_t RandomBelow(std::uint32_t range) override {
-        static cRZRandom random(platform::LaunchSeed(0x8c09c68au, 0x5c4u));   // 0x100134b62
+        static cRZRandom random(platform::LaunchSeed(0x8c09c68au));   // Windows 0x00a74f0b
         return range ? random.RandomUint32Uniform(range) : 0;
     }
     void GameDelay(int milliseconds, bool timed) override { SC4GameDelay(milliseconds, timed); }
@@ -433,7 +433,7 @@ struct LotHost final : ILotHost {
     std::uint8_t LandValueAt(int x, int z) override {
         return NativeLandValueAt(x, z);
     }
-    std::uint32_t RandomPercent() override { static cRZRandom random(platform::LaunchSeed(0x0c09c461u, 0x107u)); return random.RandomUint32Uniform(100); }   // 0x100184bed
+    std::uint32_t RandomPercent() override { static cRZRandom random(platform::LaunchSeed(0x0c09c461u)); return random.RandomUint32Uniform(100); }   // Windows 0x00a74deb
     cISC4LotConfigurationRef* LotConfigurationById(std::uint32_t id) override { return NativeLotConfigurationRef(id); }
     // The state change (0xe8bda2e7) and the condition change (0xe99b3d4d) go to SL::spMS2's subscribers (the lot developer turns a
     // built lot's base texture, the growth developers add the lot's capacity to their maps; data1/2 old/new value, data3 building

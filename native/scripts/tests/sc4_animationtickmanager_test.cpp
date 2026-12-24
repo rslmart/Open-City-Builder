@@ -2,7 +2,10 @@
 // stepped time is deterministic: stepDelta + the bucket's last time), the delta clamp and the message contents.
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <functional>
+#include <sstream>
+#include <string>
 #include <vector>
 
 #include <SDL.h>
@@ -207,6 +210,16 @@ int main() {
         native::StopToolTick(&panel);
         CHECK(!native::ToolTicks());
     }
+
+    // The city's frame ticks the animations after the messages, right before the draw, as the original's GZPaint (Windows 0x007f6367):
+    // the other way round a My Sim's balloon never learns where the Sim is on screen. The frame loop links into no test: its text.
+    std::ifstream file("src/app/linux/game_main_linux.cpp");
+    std::stringstream text;
+    text << file.rdbuf();
+    const std::string loop = text.str();
+    const std::size_t turn = loop.find("void FrameTurn("), end = loop.find("\n}\n", turn);
+    const std::size_t messages = loop.find("gMessages2->OnTick(16)", turn), tick = loop.find("native::TickAnimation()", turn);
+    CHECK(turn != std::string::npos && messages < tick && tick < end);
 
     if (failures == 0) std::printf("sc4_animationtickmanager: all ok\n");
     return failures ? 1 : 0;

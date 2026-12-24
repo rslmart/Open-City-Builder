@@ -911,6 +911,7 @@ struct FakeHost final : IView3DWinHost {
     bool ClockTime(std::uint32_t& hour, std::uint32_t& minute) override { hour = clockHour; minute = clockMinute; return true; }
     void ClockChanged(std::uint32_t hour, std::uint32_t minute) override { ++clockChanges; shownHour = hour; shownMinute = minute; }
     void PostCityInit() override { ++postCityInits; }
+    void SetDayNightMode(int mode) override { visualTimeMode = mode; }
     int CityPopulation() override { return population; }
     std::int64_t CityFunds() override { heldReads += notices == 1; return funds; }
     void FiguresNotice(bool begin) override { notices += begin ? 1 : -1; }
@@ -1132,6 +1133,8 @@ struct FakeHost final : IView3DWinHost {
     void StopAnimationTicks() override { native::StopAnimationTicks(); }
     bool PopupModalDialogsSafe() override { return popupSafe; }
     std::optional<std::pair<int, int>> freeView;   // zoom, rotation
+    bool showsCityView = true;
+    bool ShowsCityView() override { return showsCityView; }
     bool AskedView(int& zoom, int& rotation) override {
         if (freeView) zoom = freeView->first, rotation = freeView->second;
         return freeView.has_value();
@@ -1203,6 +1206,7 @@ struct ControlLog {
     int refusedX = -1;
     std::string heard;   // of the left button, and from which thread
     void Hear(const char* what) { heard += std::string(platform::OnMainThread() ? "m:" : "s:") + what + ' '; }
+    std::function<bool()> pick;   // asked at the release
     int held = 0;   // activations and deactivations while the data view was held
 };
 struct TestControl final : cSC4ViewInputControl {
@@ -1234,6 +1238,7 @@ struct TestControl final : cSC4ViewInputControl {
     bool OnMouseUpL(int, int, std::uint32_t) override {
         ++log_.upL;
         log_.Hear("up");
+        if (log_.pick) log_.Hear(log_.pick() ? "hit" : "miss");
         if (log_.captures) ReleaseCapture();
         return log_.handleUpL;
     }
@@ -1726,7 +1731,8 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         changed.SetType(kMsgViewFilterInfoDone);
         CHECK(platform::NeedOf(&view, &changed) == platform::TurnNeeds::Need::No);
         auto* renderer = static_cast<FakeRenderer*>(view.GetRenderer());
-        auto* filter = new FakeOccupant();   // any counted object
+        static FakeOccupant counted;   // any counted object; the view holds it to its own end
+        auto* filter = &counted;
         filter->AddRef();
         const int redraws = renderer->redraws;
         {
@@ -1741,6 +1747,86 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
             CHECK(wait(done));
         }
         CHECK(renderer->redraws == redraws + 1);
+    }
+    {   // a zoom key on its way, then the wheel: the wheel goes behind it, and the player's order stands
+        view.RemoveAllViewInputControls(false);
+        platform::ToolEventQueue().Publish(view.ToolsNow());
+        CHECK(!platform::ToolEventQueue().Changing() && platform::ToolEventQueue().State().keys);
+        view.SetKeyAccelerator(&host.accelerator);
+        host.accelerator.found = true;
+        host.accelerator.command = 0x6a935cc7;   // zoom 4
+        host.freeView = {2, 0};
+        std::atomic<bool> go{false};
+        {
+            const platform::CityReleaseWindow free;
+            platform::ToolEvent stall{platform::ToolEventKind::Call};
+            stall.call = [&] { while (!go) std::this_thread::sleep_for(std::chrono::milliseconds(1)); };
+            platform::ToolEventQueue().Push(std::move(stall));
+            std::uint32_t record[5] = {0, 0, 0x42, 0, 0};
+            cGZMessage key{kMsgViewKey, 0, 5, reinterpret_cast<std::uint64_t>(record)};
+            CHECK(view.DoMessage(key) && view.GZOnMouseWheel(10, 20, 0, -120));
+            go = true;
+            CHECK(wait(done));
+        }
+        CHECK(host.freeView == (std::pair<int, int>{3, 0}));
+        host.accelerator.found = false;
+        host.accelerator.command = 0x4242;
+        view.SetKeyAccelerator(nullptr);
+        host.freeView.reset();
+        platform::ToolEventQueue().Publish(view.ToolsNow());
+    }
+    {   // the city has a zoomed or turned view and the picture not yet: what the mouse points at is elsewhere, no tool hears it. The release of a
+        // press from before still does, and the view's own move after the change
+        ControlLog zoomLog;
+        zoomLog.hovers = zoomLog.presses = zoomLog.captures = true;
+        zoomLog.pick = [&view] { float at[3]; return view.PickTerrain(12, 10, at, false); };
+        auto* const tool = new TestControl(zoomLog);
+        tool->AddRef();
+        view.SetCurrentViewInputControl(tool, 2);
+        platform::ToolEventQueue().Publish(view.ToolsNow());
+        mgr.capture = nullptr;
+        {
+            const platform::CityReleaseWindow free;
+            host.showsCityView = false;
+            CHECK(view.GZOnMouseDownL(10, 10, 0x10) && mgr.capture == nullptr);
+            CHECK(view.GZOnMouseMove(20, 10, 0x10) && view.GZOnMouseMove(21, 10, 0) && platform::ToolEventQueue().Empty());
+            host.showsCityView = true;
+            CHECK(view.GZOnMouseMove(22, 10, 0x10) && view.GZOnMouseUpL(22, 10, 0) && platform::ToolEventQueue().Empty());   // the lost press's drag
+            CHECK(view.GZOnMouseDownL(11, 10, 0x10) && mgr.capture == self);
+            host.showsCityView = false;
+            CHECK(view.GZOnMouseMove(12, 10, 0x10) && view.GZOnMouseUpL(12, 10, 0) && mgr.capture == nullptr && wait(done));
+        }
+        CHECK(zoomLog.heard == "s:down s:up s:miss ");   // let go on the picture of the earlier view: nothing is there, the tool takes what it showed last
+        zoomLog.heard.clear();
+        auto* const renderer = static_cast<FakeRenderer*>(view.GetRenderer());
+        const bool ground = std::exchange(renderer->pickTerrainResult, true);
+        {
+            const platform::CityReleaseWindow free;
+            host.showsCityView = true;
+            CHECK(view.GZOnMouseDownL(11, 10, 0x10) && view.GZOnMouseUpL(12, 10, 0) && wait(done));
+            host.showsCityView = false;
+        }
+        CHECK(zoomLog.heard == "s:down s:up s:hit ");
+        zoomLog.heard.clear();
+        CHECK(view.GZOnMouseDownL(10, 10, 0x10) && view.GZOnMouseMove(20, 10, 0x10) && view.GZOnMouseUpL(20, 10, 0) && zoomLog.heard.empty());   // in a turn
+        const std::uint8_t focus = std::exchange(View3DWinTestAccess::FocusState(view), 1);
+        cRZMessage2Standard moved;
+        moved.SetType(0xa6b79612);
+        CHECK(view.DoMessage(&moved) && zoomLog.heard == "m:move ");
+        // ... but not in a drag, let go in a turn too
+        zoomLog.heard.clear();
+        host.showsCityView = true;
+        CHECK(view.GZOnMouseDownL(11, 10, 0x10));
+        host.showsCityView = false;
+        CHECK(view.DoMessage(&moved) && view.GZOnMouseUpL(12, 10, 0) && zoomLog.heard == "m:down m:up m:miss ");
+        renderer->pickTerrainResult = ground;
+        View3DWinTestAccess::FocusState(view) = focus;
+        host.showsCityView = true;
+        CHECK(view.RemoveCurrentViewInputControl(false));
+        tool->Release();
+        platform::ToolReplyQueue().Run();
+        platform::ToolEventQueue().Publish(view.ToolsNow());
+        mgr.capture = nullptr;
     }
     TestDragOverPanel(hooks, &host);
     TestToolEventEntry(view, hooks);
@@ -3242,6 +3328,20 @@ int main() {
         host.visualTimeMode = 1;
         view->UpdateDayNightButtons();
         CHECK(!realTime->IsOn() && noon->IsOn() && !midnight->IsOn());
+        // a click on each of the three sets the clock's mode, and the buttons follow
+        const auto click = [&](std::uint32_t button) {
+            cGZMessage message{};
+            message.type = kGZMsgCommand;
+            message.param1 = 0x287259f6u;
+            message.param2 = button;
+            view->DoMessage(menu, message);
+        };
+        click(kPanelVisualModeButtonIds[1]);
+        CHECK(host.visualTimeMode == 2 && midnight->IsOn() && !noon->IsOn());
+        click(kPanelRealTimeButtonId);
+        CHECK(host.visualTimeMode == 0 && realTime->IsOn() && !midnight->IsOn());
+        click(kPanelVisualModeButtonIds[0]);
+        CHECK(host.visualTimeMode == 1 && noon->IsOn() && !realTime->IsOn());
         View3DWinTestAccess::SecondaryMenu(*view) = nullptr;   // RemoveGUI does not own the menus
         delete menu;
 
@@ -3536,6 +3636,19 @@ int main() {
             view->SetCostIndicator(7);
             view->ClearCostIndicator(false);
             CHECK(View3DWinTestAccess::CostState(*view) == 0 && !costWindow->IsVisible());
+            // Port: paints without a turn are all there are while the simulation thread has the city; a paid cost rises and goes in them.
+            const bool painted = std::exchange(View3DWinTestAccess::PaintEnabled(*view), true);
+            host.withoutTurn = true;
+            view->UpdateCursorTextPositions(500, 400);
+            CHECK(view->GZPaint());   // the frame's clock starts here
+            view->SetCostIndicator(7);
+            view->ClearCostIndicator(true);
+            for (int paint = 0; paint < 2; ++paint) { g_ticks += 375; CHECK(view->GZPaint()); }
+            CHECK(costWindow->GetArea().top == 300 - 15 && costWindow->IsVisible());
+            for (int paint = 0; paint < 2; ++paint) { g_ticks += 375; CHECK(view->GZPaint()); }
+            CHECK(View3DWinTestAccess::CostState(*view) == 0 && !costWindow->IsVisible());
+            host.withoutTurn = false;
+            View3DWinTestAccess::PaintEnabled(*view) = painted;
             host.cityExists = hadCity;
             host.funds = hadFunds;
         }

@@ -6,6 +6,7 @@
 #include "app/NativeZoneDeveloperHost.h"
 #include "app/NativeTerrainView.h"
 #include "app/NativeAudio.h"
+#include "platform/SimClock.h"
 #include "sc4/MapUtilities.h"
 #include "sc4/DBSegment.h"
 #include <cstdio>
@@ -58,7 +59,6 @@
 #include "sc4/AdvisorSystem.h"
 #include "gz/GZCOM.h"
 #include "platform/Unwired.h"
-#include "platform/RandomSeed.h"
 #include "rz/cRZRandom.h"
 #include "s3d/FSH.h"
 #include <map>
@@ -237,7 +237,7 @@ struct NativeTerrainHost final : ITerrainHost {
     bool WriteGZSerializable(cIGZOStream& stream, const cIGZUnknown* object) override { return SC4WriteGZSerializable(stream, object); }
     bool ReadGZSerializable(cIGZIStream& stream, std::uint32_t iid, void** out) override { return SC4ReadGZSerializable(stream, iid, out, false); }
     double RandomDoubleRangeUniform(double lo, double hi) override { return std::uniform_real_distribution<double>(lo, hi)(rng_); }
-    cRZRandom& Random() override { static cRZRandom random(platform::LaunchSeed(0x4c09c543u, 0x7e11u)); return random; }   // 0x1007439a2
+    cRZRandom& Random() override { static cRZRandom random(platform::LaunchSeed(0x4c09c543u)); return random; }   // Windows 0x00a74ffb
     void ApplyTerrainLightingRow(std::int32_t z, std::int32_t x, std::int32_t endX, float* normals, std::int32_t normalStride, void* colours, std::int32_t colourStride) override {
         // The lighting manager (SL::spLightingManager vslot 0xe0, GetVertexColors) gives the time-of-day colours of the vertex;
         // before it exists, one fixed sun and an ambient term stand in.
@@ -534,7 +534,7 @@ struct NativeTerrainHost final : ITerrainHost {
         buffer->Release();
         return image;
     }
-    std::mt19937 rng_{platform::LaunchSeed(0x4c09c543u, 12345)};   // cSTETerrain::sRand, 0x1007439a2
+    std::mt19937 rng_{platform::LaunchSeed(0x4c09c543u)};   // cSTETerrain::sRand, 0x1007439a2
     // The edge reconcile's region side (cSTETerrain::ReconcileEdgesWithNeighboringCities, i386 0x004e7b8a; a new city runs it without
     // dialogs): the app's regional city (vslot 0x1c0) and region (vslot 0x118), the region cities' place and size, and each
     // neighbour's save game opened for its edge altitudes (SC4OpenSaveGame / SC4CloseSaveGame).

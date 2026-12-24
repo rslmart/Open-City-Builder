@@ -15,7 +15,7 @@
 #include "app/NativeUi.h"
 #include "gz/cGZPersistResourceManager.h"
 #include "gz/cIGZPersistResourceKeyList.h"
-#include "platform/RandomSeed.h"
+#include "platform/SimClock.h"
 #include "rz/cRZMessage2Standard.h"
 #include "rz/cRZRandom.h"
 #include "sc4/BuildingOccupant.h"
@@ -370,7 +370,7 @@ private:
     std::multimap<cISCPropertyHolder*, cISCResExemplar*> loaded_;   // one entry per load: the same exemplar may be held twice
     CensusGrid<std::uint16_t> populations_[3];
     CensusGrid<float> values_[3];
-    cRZRandom random_{platform::LaunchSeed(0x6c09c3f6u, 0xc1e5u)};   // 0x1002009b8
+    cRZRandom random_{platform::LaunchSeed(0x6c09c3f6u)};   // Windows 0x00a74b7b
 } g_crimeHost;
 
 // The simulator's message target: the daily / monthly / idle agents and the notifications.

@@ -7,7 +7,6 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <ctime>
 
 #include "rz/cRZRandomSuper.h"
 #include "rz/cRZString.h"
@@ -688,7 +687,7 @@ float cSC4PollutionSimulator::eatGarbage(float amount, std::uint32_t& incinerato
             taken = 0.0f;
             budget = 0;
         } else {
-            budget -= static_cast<std::uint32_t>(RoundToEven(amount));
+            budget -= static_cast<std::uint32_t>(amount);   // rounded down (Windows 0x006e3905, 0x006e39c0): 3.7 costs 3
             taken = amount;
             amount = 0.0f;
         }
@@ -866,20 +865,9 @@ void cSC4PollutionSimulator::AddRadiationToCity(const float position[3], float a
     }
 }
 
-// The effects' own generator: a file-local cRZRandomSuper seeded once per process with the local wall-clock seconds XOR
-// 0x4c09c4d3 (i386 0x00b49bd0); only the water effects' positions draw from it.
+// The effects' own generator (Windows 0x00b49bd0, seeded at 0x00a74e3b); only the water effects' positions draw from it.
 static cRZRandomSuper& EffectRandom() {
-    static cRZRandomSuper random([] {
-        const std::time_t now = platform::CalendarNow();
-        std::tm local{};
-        localtime_r(&now, &local);
-#if defined(_WIN32)   // no tm_gmtoff: the local time read as UTC, less now, is the same offset
-        const std::int64_t offset = static_cast<std::int64_t>(_mkgmtime(&local)) - static_cast<std::int64_t>(now);
-#else
-        const std::int64_t offset = local.tm_gmtoff;
-#endif
-        return static_cast<std::uint32_t>(static_cast<std::int64_t>(now) + offset) ^ 0x4c09c4d3u;
-    }());
+    static cRZRandomSuper random(platform::LaunchSeed(0x4c09c4d3u));
     return random;
 }
 
@@ -1154,7 +1142,7 @@ void cSC4PollutionSimulator::DoDailySimulation() {
     }
     constexpr int kLandfillZone = 0xe;
     std::uint32_t waterLeft = waterCapacity;
-    host_->BeginCells();
+    host_->BeginCellPass();
     for (std::uint32_t step = 0; step < cellsPerDay_; ++step) {
         const int cx = static_cast<int>(cellX_), cz = static_cast<int>(cellZ_);
         const std::int16_t sourceAir = std::max<std::int16_t>(0, valueGrids_[0]->GetCellValue(cx, cz));
@@ -1287,7 +1275,6 @@ void cSC4PollutionSimulator::DoDailySimulation() {
         cellX_ = static_cast<std::uint32_t>(a * 2);
         cellZ_ = static_cast<std::uint32_t>(b * 2);
     }
-    host_->EndCells();
     if (garbageCapacity_ - garbageSupply_ < 0) {
         const int over = -(garbageCapacity_ - garbageSupply_);
         int eaten = static_cast<int>(eatGarbage(static_cast<float>(over), incineratorLeft, wteLeft));

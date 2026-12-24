@@ -609,3 +609,4 @@ default	IWinBuffer::IsReady	superseded	the port's window buffer (app/NativeGraph
 default	IWinBuffer::QueryDrawTarget	original	the region's CPU bitmaps answer no draw target, as a plain Windows cGZBuffer does not answer 0xab300b2b
 unwired	IWinCtrlFactory::Font	superseded	the installed factory is CtrlFactory (app/NativeUi.cpp), which answers Font through RZ::WCM(); cGZWinCtrlMgr is not installed as the factory
 default	IWinCtrlFactory::Font	superseded	the installed factory is CtrlFactory (app/NativeUi.cpp), which answers Font through RZ::WCM(); cGZWinCtrlMgr is not installed as the factory
+default	cISC4OccupantFilter::RequiredOccupantType	port-only	a hint that lets the occupant manager skip other types without asking the filter; 0 (no hint) is right for every filter that accepts several types or looks at something else, and those are asked for each occupant as in the original

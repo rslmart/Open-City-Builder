@@ -315,7 +315,7 @@ bool cSC4VertexHtConstraintSatisfier::MarkPotentiallySolved(std::int32_t vertexI
 
 // 0x1001bdb1e
 void cSC4VertexHtConstraintSatisfier::MarkSolution(std::int32_t vertexId, float height) {
-    solvedHeights_[vertexId] = height;  // 0x1001bdb3f: unordered_map::operator[]
+    solvedHeights_[vertexId] = height;  // 0x1001bdb3f: operator[]
     auto it = toSolve_.find(vertexId);
     if (it != toSolve_.end()) toSolve_.erase(it);  // 0x1001bdb67
 }
@@ -651,7 +651,7 @@ bool cSC4VertexHtConstraintSatisfier::PickASolution(std::int32_t& vertexId, floa
         solvedVertList_.pop_back();
         return true;
     }
-    // 0x1001bdc13: the scan starts at the map's first bucket-chain node, i.e. begin() on libc++.
+    // 0x1001bdc13 (Windows 0x0065edd0): the scan starts at the map's first node, begin().
     auto it = toSolve_.begin();
     if (it == toSolve_.end()) return false;  // original dereferences a null node (unreachable in Solve)
     float bestWidth = FLT_MAX;

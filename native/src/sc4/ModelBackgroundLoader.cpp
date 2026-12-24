@@ -448,7 +448,6 @@ bool cSC4ModelBackgroundLoader::MakeModelsForPendingCells() {
     std::size_t done = 0;
     while (done < pendingCells_.size()) {
         const SC4Point<int> point = pendingCells_[done];
-        const std::uint64_t cellStart = pieceMicros_ ? g_host->NowMicroseconds() : 0;
         OccupantList list;
         const int cell[2] = {point.x, point.z};
         if (g_host) g_host->CellOccupants(owner_, cell, filter_, list);
@@ -457,7 +456,7 @@ bool cSC4ModelBackgroundLoader::MakeModelsForPendingCells() {
             for (cISC4Occupant* occupant : list) {
                 if (std::find(cellMade_.begin(), cellMade_.end(), occupant) != cellMade_.end()) continue;
                 // a cell that alone takes longer than a piece is cut between two of its objects
-                if (made && g_host->NowMicroseconds() - cellStart >= pieceMicros_) {
+                if (made && PieceOver(g_host->NowMicroseconds())) {
                     cut = true;
                     break;
                 }

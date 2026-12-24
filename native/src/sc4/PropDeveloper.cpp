@@ -9,9 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <ctime>
 
-#include "rz/cRZDate.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/DBSegment.h"
 #include "gz/StreamOps.h"
@@ -37,24 +35,6 @@ constexpr std::uint32_t kRegisteredMessages[] = {
 };
 constexpr const char* kAgentName = "cSC4PropDeveloper";
 
-// The constructor's seed (0x100121847..0x1001218c3): seconds of the local day plus the days since
-// cRZTime::mRefDate, times 28, all in 32-bit arithmetic.
-std::uint32_t PropDeveloperSeed() {
-    const std::time_t now = platform::CalendarNow();
-    const std::tm* local = std::localtime(&now);
-    if (!local) return 0;
-    const cRZDate today(static_cast<std::uint32_t>(local->tm_mon + 1),
-                        static_cast<std::uint32_t>(local->tm_mday),
-                        static_cast<std::uint32_t>(local->tm_year + 1900));
-    if (today.JulianDay() == 0) return 0;
-    const std::uint32_t reference =
-        g_host ? g_host->TimeReferenceJulianDay() : kPropTimeReferenceJulianDay;
-    const std::uint32_t secondsOfDay = static_cast<std::uint32_t>(local->tm_hour * 3600 + local->tm_min * 60 +
-                                                                  local->tm_sec);
-    const std::uint32_t days = today.JulianDay() - reference;
-    return (secondsOfDay + days * kSecondsPerDay) * kPropSeedMultiplier;
-}
-
 // The original's std::random_shuffle (Windows 0x006db010, MSVC): forward from the second element, each swapped with
 // rand() % (k + 1). A fresh shuffle every lights-on/off message.
 void ShuffleProps(std::vector<cISC4PropOccupant*>& props) {
@@ -76,7 +56,7 @@ void SetPropDeveloperHost(IPropDeveloperHost* host) { g_host = host; }
 // --------------------------------------------------------------------------------------------------- lifecycle
 
 // @ 0x1001217ce. Three vptrs, the zeroed walk/registry state and the time-seeded generator.
-cSC4PropDeveloper::cSC4PropDeveloper() : random_(PropDeveloperSeed()) {
+cSC4PropDeveloper::cSC4PropDeveloper() : random_(platform::CalendarSeconds() * 0x1cu) {   // Windows 0x006f34aa
     initialized_ = false;
     refCount_ = 0;
     phase_ = 0;
@@ -1331,6 +1311,8 @@ void cSC4PropDeveloper::HandleInsertOccupant(cISC4Occupant* occupant) {
         prop->SetPropTimerState(kPropTimerBitPower, powered);   // slot 0xa8
         powerProps_.push_back(prop);
         prop->AddRef();
+    } else {
+        prop->SetPropTimerState(kPropTimerBitPower, true);   // Windows 0x006f4013: no power timer, no wait for power
     }
 
     }

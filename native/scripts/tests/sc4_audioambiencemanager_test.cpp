@@ -414,8 +414,7 @@ struct FakeOccupantManager : sc4::cISC4OccupantManager {
     }
 };
 
-// The two occupant filters the manager keeps (+0x48 tick walk, +0x190 industrial population): the
-// recovered cSC4AudioAmbienceManagerOccupantFilter accepts everything and so does this fake.
+// The filter of the industrial population (+0x190), made through the host. The tick walk's (+0x48) is the manager's own.
 struct FakeOccupantFilter final : sc4::cISC4OccupantFilter {
     int refs = 0;
     bool QueryInterface(std::uint32_t iid, void** out) override {
@@ -881,10 +880,13 @@ void TestTuningAndLayers() {
     CHECK(f.layerHost.exemplarInstances[0] == 0x111 && f.layerHost.exemplarInstances[1] == 0x222);
     CHECK(f.server.added.size() == 12 + 2);           // the two layers registered for the reload message
     CHECK(f.host.tickServices.size() == 1);
-    // Init creates the industrial filter (+0x190); the init message creates the tick filter (+0x48)
-    // through the same factory (the original allocates that one with new, see the header)
-    CHECK(f.host.createCalls.size() == 2);
-    CHECK(manager->TickFilter() != nullptr);
+    // Init asks the host for the industrial filter (+0x190) only: the tick filter (+0x48) is the manager's own, of seven
+    // occupant types, and no ambience filter behind another interface
+    CHECK(f.host.createCalls.size() == 1);
+    sc4::cISC4OccupantFilter* tick = manager->TickFilter();
+    CHECK(tick != nullptr);
+    CHECK(tick && tick->RequiredOccupantType() == 0 && tick->IsOccupantTypeIncluded(0xa823821e) &&   // props
+          tick->IsOccupantTypeIncluded(0x278128a0) && !tick->IsOccupantTypeIncluded(0x2890d4de));    // buildings; not every type
     CHECK(manager->Stage() == 0);
     // this is the first attention-rect update of the process: the previous rect is seeded with it
     CHECK_EQ(manager->PreviousCells()[0], manager->CurrentCells()[0]);

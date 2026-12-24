@@ -240,7 +240,6 @@ bool GrowthDeveloperMapUpdateFinished(void* developer) {
 #include "app/NativeDemolition.h"
 #include "app/NativeTraffic.h"
 #include "sc4/NeighborsSimulator.h"
-#include "platform/RandomSeed.h"
 #include "rz/cRZRandom.h"
 #include "sc4/AuraSimulator.h"
 #include "sc4/CommercialSimulator.h"
@@ -309,7 +308,7 @@ struct LandValueApi final : IGrowthLandValueApi {
 } g_landValue;
 
 struct TripLengthApi final : IGrowthTrafficDensityApi {   // the trip-length map's cell getter (i386 grid vslot 0x1c)
-    const cSC4SimGrid<std::uint8_t>* map = nullptr;      // looked up by Density(), which each pass asks once before its cells
+    cSC4SimGrid<std::uint8_t>* map = nullptr;   // set by Density(), which a pass over the cells calls once at its start
     std::uint8_t GetValue(int x, int z) const override { return map ? map->GetCellValue(x, z) : 0; }
 } g_tripLength;
 
@@ -422,7 +421,7 @@ struct GrowthHost final : IGrowthDeveloperHost {
     bool BuildingFitsInZone(std::uint32_t purpose, std::uint32_t zoneType) override { return NativeBuildingFitsInZone(purpose, zoneType); }
     std::uint64_t BeginSlice(std::uint32_t milliseconds) override { return NowMicros() + static_cast<std::uint64_t>(milliseconds) * 1000; }
     bool SliceExpired(std::uint64_t slice) override { return NowMicros() >= slice; }
-    std::uint32_t RandomUint32Raw() override { static cRZRandom random(platform::LaunchSeed(0xac09c0e8u, 0x6a0du)); return random.RandomUint32Uniform(); }   // 0x10015ca72
+    std::uint32_t RandomUint32Raw() override { static cRZRandom random(platform::LaunchSeed(0xac09c0e8u)); return random.RandomUint32Uniform(); }   // Windows 0x00a74d0b
     cSC4Lot* MessageLot(cIGZMessage2* message) override {
         auto* standard = static_cast<cIGZMessage2Standard*>(message);
         cIGZUnknown* unknown = standard ? standard->GetIGZUnknown() : nullptr;
