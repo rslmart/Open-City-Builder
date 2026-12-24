@@ -1797,6 +1797,8 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         }
         CHECK(zoomLog.heard == "s:down s:up s:miss ");   // let go on the picture of the earlier view: nothing is there, the tool takes what it showed last
         zoomLog.heard.clear();
+        auto* const renderer = static_cast<FakeRenderer*>(view.GetRenderer());
+        const bool ground = std::exchange(renderer->pickTerrainResult, true);
         {
             const platform::CityReleaseWindow free;
             host.showsCityView = true;
@@ -1810,6 +1812,13 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         cRZMessage2Standard moved;
         moved.SetType(0xa6b79612);
         CHECK(view.DoMessage(&moved) && zoomLog.heard == "m:move ");
+        // ... but not in a drag, let go in a turn too
+        zoomLog.heard.clear();
+        host.showsCityView = true;
+        CHECK(view.GZOnMouseDownL(11, 10, 0x10));
+        host.showsCityView = false;
+        CHECK(view.DoMessage(&moved) && view.GZOnMouseUpL(12, 10, 0) && zoomLog.heard == "m:down m:up m:miss ");
+        renderer->pickTerrainResult = ground;
         View3DWinTestAccess::FocusState(view) = focus;
         host.showsCityView = true;
         CHECK(view.RemoveCurrentViewInputControl(false));
