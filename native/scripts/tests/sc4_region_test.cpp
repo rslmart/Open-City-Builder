@@ -629,47 +629,55 @@ int main() {
         CHECK(ReadFile(expectedPath) == "mover2|1,1");
         CHECK(host.writtenCities.size() == 1);   // the generated 0x1234 was never needed
 
-        // port: an import onto an occupied tile, while two files have names the city could take. Each failure leaves every
-        // file with its name and bytes and nothing staged; only the finished move deletes the tile's former city.
-        const std::string import = (regions / "Import.sc4").string(), freePath = downloadsDir + "Mover2 (2).sc4";
-        const std::string third = downloadsDir + "Mover2-00000000.sc4";
+        // port: imports onto an occupied tile while two files have names the city could take. A stop at any step (simulated by
+        // the next one failing) leaves each city a complete save; only the last step deletes the tile's former city.
+        const std::string freePath = downloadsDir + "Mover2 (2).sc4", third = downloadsDir + "Mover2-00000000.sc4";
         std::ofstream(third) << "a third";
-        std::ofstream(import) << "imported";
         auto* imported = new FakeCity(5, 5, 1, 1);
         imported->serial = 777;
         imported->name = cRZString("Mover2");
-        imported->savePath = cRZString(import.c_str());
         host.byContent["imported"] = imported;
         auto* resident = new FakeCity(3, 3, 1, 1);
-        auto attempt = [&](const fs::path& residentPath) {
+        fs::create_directories(regions / "ro");
+        auto attempt = [&](const fs::path& import, const fs::path& residentPath, const fs::path& locked = {}) {
+            fs::remove(freePath);
+            std::ofstream(import) << "imported";
             std::ofstream(residentPath) << "resident";
+            if (!locked.empty()) chmod(locked.c_str(), 0555);   // its files cannot be deleted
+            imported->savePath = cRZString(import.string().c_str());
             resident->savePath = cRZString(residentPath.string().c_str());
             region->InsertCity(resident);
             const bool moved = region->MoveCity(nullptr, imported, 3, 3);
+            if (!locked.empty()) chmod(locked.c_str(), 0755);
             CHECK(ReadFile(expectedPath) == "mover2|1,1" && ReadFile(third) == "a third" && noLeftovers());
-            CHECK(fs::exists(residentPath) == !moved && fs::exists(import) == !moved);
-            if (!moved) CHECK(ReadFile(residentPath.string()) == "resident" && ReadFile(import) == "imported");
             return moved;
         };
-        // a file that appears under the new name while the copy is staged (another copy of the game, a sync client) stays
+        const fs::path import = regions / "Import.sc4", residentPath = regions / "Move2" / "R.sc4";
+        // a file that appears under the new name meanwhile (another copy of the game, a sync client) stays
         host.onWrite = [&](const std::string&) { std::ofstream(freePath) << "arrived"; };
-        CHECK(!attempt(regions / "Move2" / "R.sc4") && ReadFile(freePath) == "arrived");
+        CHECK(!attempt(import, residentPath) && ReadFile(freePath) == "arrived");
         host.onWrite = nullptr;
-        fs::remove(freePath);
+        CHECK(ReadFile(import.string()) == "imported" && ReadFile(residentPath.string()) == "resident");
         // the record's write (its close) fails
         host.writeFails = true;
-        CHECK(!attempt(regions / "Move2" / "R.sc4") && !fs::exists(freePath));
+        CHECK(!attempt(import, residentPath) && !fs::exists(freePath));
+        CHECK(ReadFile(import.string()) == "imported" && ReadFile(residentPath.string()) == "resident");
         host.writeFails = false;
-        // the tile's city cannot be moved aside (its folder is read-only): nothing is published
         if (geteuid() != 0) {
-            fs::create_directories(regions / "Move2" / "locked");
-            std::ofstream(regions / "Move2" / "locked" / "R.sc4") << "resident";
-            chmod((regions / "Move2" / "locked").c_str(), 0555);
-            CHECK(!attempt(regions / "Move2" / "locked" / "R.sc4") && !fs::exists(freePath));
-            chmod((regions / "Move2" / "locked").c_str(), 0755);
+            // the old save cannot be deleted (its folder is read-only): the new one goes again, all as before
+            CHECK(!attempt(regions / "ro" / "I.sc4", residentPath, regions / "ro") && !fs::exists(freePath));
+            CHECK(ReadFile((regions / "ro" / "I.sc4").string()) == "imported" && ReadFile(residentPath.string()) == "resident");
+            fs::remove(regions / "ro" / "I.sc4");
+            // the tile's former city cannot be deleted: the import stands, and that city keeps its save
+            CHECK(!attempt(import, regions / "ro" / "R.sc4", regions / "ro") && ReadFile(freePath) == "imported|3,3" && !fs::exists(import));
+            CHECK(ReadFile((regions / "ro" / "R.sc4").string()) == "resident");
         }
-        // and the move that works
-        CHECK(attempt(regions / "Move2" / "R.sc4") && ReadFile(freePath) == "imported|3,3");
+        // the move that works
+        CHECK(attempt(import, residentPath) && ReadFile(freePath) == "imported|3,3");
+        CHECK(!fs::exists(import) && !fs::exists(residentPath));
+        // its own name (a city moved within the folder): the save is replaced in one step
+        mover->savePath = cRZString(expectedPath.c_str());
+        CHECK(region->MoveCity(nullptr, mover, 6, 6) && ReadFile(expectedPath) == "mover2|1,1|6,6" && noLeftovers());
         resident->Release();
         imported->Release();
         region->Release();
