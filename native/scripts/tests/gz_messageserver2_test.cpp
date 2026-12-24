@@ -1,3 +1,9 @@
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <chrono>
+#include <csignal>
 #include <functional>
 #include <thread>
 #include <cstdio>
@@ -11,7 +17,8 @@
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
 
-struct Target final : cIGZMessageTarget2 {
+struct Target final : cIGZMessageTarget2, platform::TurnNeeds {   // as a window: now
+    Need Needs(cIGZMessage2*) const override { return Need::Now; }
     int refs = 1;
     std::vector<std::uint32_t> got;
     std::function<void()> onMessage;
@@ -34,6 +41,30 @@ struct Bar final : cIGZMessageTarget2, platform::TurnNeeds {
     std::uint32_t Release() override { return 1; }
     bool DoMessage(cIGZMessage2* m) override { got.push_back(m->GetType()); return true; }
     Need Needs(cIGZMessage2*) const override { return need; }
+};
+
+// A window that does not say what it needs.
+struct Mute final : cIGZMessageTarget2 {
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 2; }
+    std::uint32_t Release() override { return 1; }
+    bool DoMessage(cIGZMessage2*) override { return true; }
+};
+
+// A window that is long in saying what it needs.
+struct Slow final : cIGZMessageTarget2, platform::TurnNeeds {
+    int refs = 1;
+    mutable std::atomic<bool> asked{false}, go{false}, gaveUp{false};
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return ++refs; }
+    std::uint32_t Release() override { return --refs; }
+    bool DoMessage(cIGZMessage2*) override { return true; }
+    Need Needs(cIGZMessage2*) const override {
+        asked = true;
+        for (int i = 0; !go && i < 3000; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        gaveUp = !go;
+        return Need::No;
+    }
 };
 
 // A listener that, on its last reference, removes its own notifications from the server (as cSC4NetworkTool::Shutdown from its
@@ -295,6 +326,76 @@ int main() {
         server->HoldForWindows(nullptr);
         late.onMessage = nullptr;
         CHECK(server->RemoveNotification(&window, 10));
+    }
+
+    // port: while another thread asks a window what it needs, the lock is free for the main thread's frame, and a window removed
+    // meanwhile is kept until that frame lets it go
+    {
+        static Slow slow;
+        server->HoldForWindows([](cIGZMessageTarget2* target) { return target == &slow; });
+        CHECK(server->AddNotification(&slow, 31));
+        auto* message = Msg(31);
+        std::thread sender([&] { server->MessageSend(message); });
+        while (!slow.asked) std::this_thread::yield();
+        server->SendFree();
+        CHECK(server->RemoveNotification(&slow, 31) && slow.refs == 2);
+        server->SendFree();
+        CHECK(slow.refs == 2);
+        slow.go = true;
+        sender.join();
+        CHECK(!slow.gaveUp);   // else the frame waited for the answer
+        server->SendFree();
+        CHECK(slow.refs == 1);
+        message->Release();
+    }
+
+    // port: the free replay, without the city, takes no reference on a listener of the city's, nor on a window that takes this one as the city does
+    {
+        struct Counted final : cIGZMessageTarget2, platform::TurnNeeds {
+            Need need = Need::Free;
+            int added = 0, heard = 0;
+            bool QueryInterface(std::uint32_t, void**) override { return false; }
+            std::uint32_t AddRef() override { ++added; return 2; }
+            std::uint32_t Release() override { return 1; }
+            bool DoMessage(cIGZMessage2*) override { ++heard; return true; }
+            Need Needs(cIGZMessage2*) const override { return need; }
+        };
+        static Counted city, asCity, window;
+        asCity.need = platform::TurnNeeds::Need::City;
+        CHECK(server->AddNotification(&city, 32) && server->AddNotification(&asCity, 32) && server->AddNotification(&window, 32));
+        auto* message = Msg(32);
+        const int added = city.added;
+        server->MessageSend(message);
+        CHECK(city.added == added + 1);   // the mod off: each listener is noted once, as the original does
+        server->HoldForWindows([](cIGZMessageTarget2* target) { return target == &asCity || target == &window; });
+        window.heard = 0;
+        std::thread([&] { server->MessageSend(message); }).join();
+        server->ReleaseFree();
+        const int cityAdded = city.added, asCityAdded = asCity.added;
+        server->SendFree();
+        CHECK(window.heard == 1 && city.added == cityAdded && asCity.added == asCityAdded);
+        CHECK(server->RemoveNotification(&city, 32) && server->RemoveNotification(&asCity, 32) && server->RemoveNotification(&window, 32));
+        server->HoldForWindows(nullptr);
+        message->Release();
+    }
+
+    // port: a window that does not say what it needs fails the thread check when another thread has something for it
+    {
+        static Mute mute;
+        server->HoldForWindows([](cIGZMessageTarget2* target) { return target == &mute; });
+        CHECK(server->AddNotification(&mute, 30));
+        auto* message = Msg(30);
+        std::fflush(nullptr);
+        const pid_t child = fork();
+        if (child == 0) {
+            std::thread([&] { server->MessageSend(message); }).join();
+            _exit(0);
+        }
+        int status = 0;
+        CHECK(child > 0 && waitpid(child, &status, 0) == child && WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT);
+        CHECK(server->RemoveNotification(&mute, 30));
+        server->HoldForWindows(nullptr);
+        message->Release();
     }
 
     // removing the last listener of a type forgets the type; message creation

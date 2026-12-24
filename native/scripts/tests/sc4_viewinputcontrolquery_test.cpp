@@ -2869,7 +2869,8 @@ int main() {
             CHECK(wait(done));
         };
         hand(1);
-        CHECK(!hooks.tool->CalloutBox());
+        // the tip timer is armed there, on the city's side; the callout waits
+        CHECK(!hooks.tool->CalloutBox() && hooks.tool->TipTimer().IsRunning() && g_timers.back().side == cRZCallbackTimer::kCity);
         {
             const platform::CityReleaseWindow free;
             platform::ToolReplyQueue().Run();

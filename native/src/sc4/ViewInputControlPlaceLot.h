@@ -78,6 +78,7 @@
 #include "rz/cRZString.h"
 #include "sc4/LotConfiguration.h"
 #include "sc4/ViewInputControl.h"
+#include "platform/MainSide.h"
 #include "sc4/ZoneDeveloper.h"   // SC4Rect<int> (the original's cell rectangle)
 #include "s3d/ModelInstance.h"   // SC4DrawAttributes
 
@@ -402,7 +403,7 @@ public:
 IPlaceLotHost* PlaceLotHost();
 void SetPlaceLotHost(IPlaceLotHost* host);
 
-class cSC4ViewInputControlPlaceLot final : public cSC4ViewInputControl, public cIGZMessageTarget2 {
+class cSC4ViewInputControlPlaceLot final : public cSC4ViewInputControl, public cIGZMessageTarget2, public platform::HeardInTurn {
 public:
     struct PreviewProp {                       // 0x18 bytes
         std::uint8_t orientation = 0;          // +0

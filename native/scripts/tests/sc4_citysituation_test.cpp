@@ -27,6 +27,7 @@
 #include "sc4/DrawContext.h"
 #include "sc4/GameDataRegistry.h"
 #include "rz/cRZCOMDllDirector.h"
+#include "platform/MainSide.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -1561,7 +1562,8 @@ int main() {
     for (const auto& [leaves, fails] : {std::pair{false, false}, {false, true}, {true, false}}) {
         platform::MarkMainThread();
         platform::CityLockData().mode = platform::SimThreadMode::Normal;
-        struct Panel final : cIGZMessageTarget2 {
+        struct Panel final : cIGZMessageTarget2, platform::TurnNeeds {
+            Need Needs(cIGZMessage2*) const override { return Need::Now; }
             bool QueryInterface(std::uint32_t, void**) override { return false; }
             std::uint32_t AddRef() override { return ++refs; }
             std::uint32_t Release() override { return --refs; }

@@ -36,22 +36,13 @@ void InstallStubClock() { g_clockNS = &GameClockNs; }
 
 std::uint32_t GameTicks() { return SDL_GetTicks(); }
 
-// PumpTimers would fire one of these sides (cRZCallbackTimer::Side) now.
-bool TimerDue(unsigned sides) {
-    const double now = GameNowMs();
-    const std::lock_guard<std::mutex> lock(g_timersMutex);
-    for (const StubSDLTimer& t : g_timers)
-        if ((t.side & sides) && t.armedAt >= 0 && now - t.armedAt >= t.interval) return true;
-    return false;
-}
-
 // Fires every armed timer of these sides whose interval has passed (a timer is armed from the first pump after it was added, of any
 // side). The callback answers the next interval; 0 ends the timer. Callbacks may add or remove timers, so each one is looked up again
 // by id. A side's timers are pumped and removed by one thread at a time: the main thread, or who has the city.
 void PumpTimers(unsigned sides) {
     const double now = GameNowMs();
     std::vector<SDL_TimerID> due;
-    std::unique_lock<std::mutex> lock(g_timersMutex);
+    std::unique_lock lock(g_timersMutex);
     for (StubSDLTimer& t : g_timers) {
         if (t.armedAt < 0) t.armedAt = now;
         else if ((t.side & sides) && now - t.armedAt >= t.interval) due.push_back(t.id);
@@ -84,7 +75,7 @@ void PumpTimers(unsigned sides) {
 std::uint32_t AddPumpedTimer(std::uint32_t intervalMs, std::uint32_t (*callback)(std::uint32_t, void*), void* context) {
     g_timerSide = cRZCallbackTimer::kCity;
     const SDL_TimerID id = SDL_AddTimer(intervalMs, callback, context);
-    g_timerSide = cRZCallbackTimer::kInTurn;
+    g_timerSide = cRZCallbackTimer::kWindow;
     return static_cast<std::uint32_t>(id);
 }
 void RemovePumpedTimer(std::uint32_t id) { SDL_RemoveTimer(static_cast<SDL_TimerID>(id)); }

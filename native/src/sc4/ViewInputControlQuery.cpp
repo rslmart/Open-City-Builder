@@ -210,8 +210,9 @@ bool cSC4ViewInputControlQuery::Init() {
         messages->AddNotification(target, kMsgUpdatePaths);
     }
     tipTimer_.SetCallbackFunction(&cSC4ViewInputControlQuery::MouseTipCallback, this);
+    tipTimer_.SetSide(cRZCallbackTimer::kCity);   // port: its callback posts to the tool; armed and stopped with the city too
     if (IQueryView* view = host->QueryView()) showCoordinates_ = view->ShowCoordinates();
-    platform::ToolReplyQueue().Make([this] { CreateCallout(); });   // port: the callout and the timer are the main thread's
+    platform::ToolReplyQueue().Make([this] { CreateCallout(); });   // port: the callout is the main thread's
     if (network) CreateLegendWindows();
     return true;
 }
@@ -634,10 +635,10 @@ bool cSC4ViewInputControlQuery::PickStoplightProp(int x, int y, cIGZUnknown** ou
     return found;
 }
 
-void cSC4ViewInputControlQuery::HideTip() {   // what a press, the release and the exit begin with; the timer and the callout are the main thread's
+void cSC4ViewInputControlQuery::HideTip() {   // what a press, the release and the exit begin with
+    tipTimer_.Stop();   // port: the timer is the city's, the callout the main thread's
     platform::ToolReplyQueue().Make([this] {
         IQueryHost* host = QueryHost();
-        tipTimer_.Stop();
         if (IQueryView* view = host ? host->QueryView() : nullptr) view->ClearTip(kTipOwner);
         HideWindow(callout_ ? callout_->AsIGZWin() : nullptr);
     });
@@ -798,13 +799,13 @@ bool cSC4ViewInputControlQuery::OnMouseMove(int x, int y, std::uint32_t modifier
     } else if (picked) {
         picked->Release();
     }
-    platform::ToolReplyQueue().Make([this, x, y, restartTip = !mouseDown_] {   // port: the timer and the callout are the main thread's
-        if (restartTip) {
-            tipTimer_.Stop();
-            tipEnabled_ = true;
-            // With the simulation thread the timer holds no reference, whose count is the city's: Shutdown stops it.
-            tipTimer_.StartOneShot(tipPeriod_, platform::CityWorkerExists() ? nullptr : static_cast<cIGZUnknown*>(static_cast<cSC4ViewInputControl*>(this)));
-        }
+    if (!mouseDown_) {
+        tipTimer_.Stop();
+        tipEnabled_ = true;
+        // With the simulation thread the timer holds no reference, whose count is the city's: Shutdown stops it.
+        tipTimer_.StartOneShot(tipPeriod_, platform::CityWorkerExists() ? nullptr : static_cast<cIGZUnknown*>(static_cast<cSC4ViewInputControl*>(this)));
+    }
+    platform::ToolReplyQueue().Make([this, x, y] {   // port: the callout is the main thread's
         if (callout_) {
             cIGZWin* win = callout_->AsIGZWin();
             if (win && win->IsVisible()) {

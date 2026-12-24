@@ -50,6 +50,7 @@
 #include "platform/Painting.h"
 #include "platform/PerfLog.h"
 #include "platform/SimClock.h"
+#include "platform/WaitProbe.h"
 
 namespace platform {
 
@@ -169,6 +170,9 @@ struct CityLockState {
     CityPace pace;
     std::uint64_t acquisitions = 0;            // a sequence number per acquisition (the turnstile's order)
     std::atomic<std::uint32_t> ticksDone{0};   // worker ticks since the last frame line
+    int exclusive = 0;                         // CityExclusive scopes alive (the main thread's; lockstep: of the thread that has the city)
+    bool checked = false, unnamed = false;     // main thread only, the thread check's: this frame is counted; it had the city by no name
+    std::uint64_t unnamedFrames = 0;           // ... and such frames so far
 };
 
 inline CityLockState& CityLockData() {
@@ -248,6 +252,31 @@ inline void AssertMainSide(const char*) {}
 inline void AssertCityParked(const char*) {}
 #endif
 
+// The thread check's count (OCB-P5 slice 8, section 4; counted now, a failure once the turns are deleted): frames of the ordinary loop (in a
+// CityLoop, not nested in a frame) with a city view up in which the main thread had the city by no name.
+#if defined(OCB_THREADCHECK)
+// The named states in which the main thread may have the city. The state "nocity" (start-up, the region screen) joins here.
+inline bool CityStateNamed(const CityLockState& s) { return s.mode == SimThreadMode::Lockstep || s.exclusive > 0; }
+inline void NoteMainOwner(CityLockState& s) {   // every way the main thread becomes owner (MainHasIt), and a frame that begins with the city
+    if (!CityStateNamed(s)) s.unnamed = true;
+}
+inline void CityCheckFrameBegins(bool cityUp) {
+    CityLockState& s = CityLockData();
+    if (s.nest != 1) return;
+    s.checked = cityUp && s.loop;
+    s.unnamed = false;
+    if (OwnsCityLock()) NoteMainOwner(s);
+}
+inline void CityCheckFrameEnds() {
+    CityLockState& s = CityLockData();
+    if (s.nest == 1 && s.checked && s.unnamed) ++s.unnamedFrames;
+}
+#else
+inline void NoteMainOwner(CityLockState&) {}
+inline void CityCheckFrameBegins(bool) {}
+inline void CityCheckFrameEnds() {}
+#endif
+
 namespace citylock {
 // The city has an owner again after the simulation left it for a turn.
 inline void EndStand(CityLockState& s) {
@@ -255,8 +284,7 @@ inline void EndStand(CityLockState& s) {
     s.standsSince = 0;
 }
 inline void Take(CityLockState& s) {   // the turnstile: turn, then the lock, then turn goes
-    s.turn.lock();
-    s.city.lock();
+    CountedTake(CountedLockId::City, s.turn, s.city);
     s.turn.unlock();
     s.owner.store(std::this_thread::get_id(), std::memory_order_relaxed);
     ++s.acquisitions;
@@ -270,6 +298,7 @@ inline void MainHasIt(CityLockState& s) {
     s.asked.store(0, std::memory_order_relaxed);
     s.patientTries = 0;
     EndStand(s);
+    NoteMainOwner(s);
     s.mainHoldSince = s.mainPartSince = PerfNowMs();
     if (s.reacquireHook) s.reacquireHook();
 }
@@ -325,6 +354,7 @@ inline void HandClock(std::thread::id to) {   // lockstep: the counted clock and
 
 inline void MakeStep(CityLockState& s) {
     s.stepAsked = false;
+    StallPoint(StallAt::Sim);
     s.hooks->Step();
     s.hooks->EndTurn();
     s.pace.StepOver(s.workerAcquiredAt, PerfNowMs(), s.hooks->Behind());
@@ -452,6 +482,14 @@ struct ParkScope {
     ParkScope& operator=(const ParkScope&) = delete;
 };
 
+// A named scope is alive (CityStateNamed): from before its take to after its release.
+struct CityNamedScope {
+    CityNamedScope() { ++CityLockData().exclusive; }
+    ~CityNamedScope() { --CityLockData().exclusive; }
+    CityNamedScope(const CityNamedScope&) = delete;
+    CityNamedScope& operator=(const CityNamedScope&) = delete;
+};
+
 // The one way for the main thread to have the whole city with the simulation stopped, for what cannot be done beside it: a save,
 // a load, leaving the city, quit, obliterate, a dialog, a typed cheat, a test script's city verb. It is the blocking take (the
 // tick under way ends at its next budget check) and a park scope, nothing else. It lasts for the scope, however that is left, and
@@ -492,6 +530,7 @@ private:
     std::uint32_t switches_ = 0;
     double began_ = 0;
     std::optional<ParkScope> park_;
+    CityNamedScope named_;
 };
 
 // A release window (R1 to R3): the main thread gives up the city lock for the scope, in normal mode, at depth 0, before quit;

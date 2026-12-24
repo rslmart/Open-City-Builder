@@ -14,6 +14,7 @@
 #include "sc4/RenderProperties.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4/TerrainWalks.h"
+#include "sc4/WinProcs.h"
 #include "sc4/cSC4City.h"
 #include "sc4/cSTETerrain.h"
 #include "sc4/cSTETerrainView3D.h"
@@ -55,6 +56,7 @@ struct StubRender3D final : IRender3DHost {
     bool ReadyTerrainForPicture(sc4::cSC43DRender& render) override { return ReadyTerrainView(render); }
     void ReadyTerrainPlace(sc4::cSC43DRender& render) override { ReadyTerrainViewPlace(render); }
     void FollowDrawnView(sc4::cSC43DRender& render) override { native::FollowDrawnView(render); }
+    void DrawnViewChanged() override { sc4::cSC4CompassWinProc::RefreshShown(); }
     bool PlacesNeedCity() override { return NativeTerrainViewHost()->GetBoolPlumbingDisplay(); }
     void FinishViewModels() override { if (NativeModelLoaderHoldsPicture()) NativeModelLoaderPiece(); }   // the main thread's call is whole
     bool CityCellCounts(int& x, int& z) override {

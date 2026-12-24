@@ -1756,7 +1756,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         // hears of it only with the city, asks for no turn
         cRZMessage2Standard changed;
         changed.SetType(kMsgViewFilterInfoDone);
-        CHECK(platform::NeedOf(&view, &changed) == platform::TurnNeeds::Need::No);
+        CHECK(view.Needs(&changed) == platform::TurnNeeds::Need::No);
         auto* renderer = static_cast<FakeRenderer*>(view.GetRenderer());
         static FakeOccupant counted;   // any counted object; the view holds it to its own end
         auto* filter = &counted;

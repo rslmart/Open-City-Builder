@@ -45,6 +45,7 @@
 #include "rz/cRZString.h"
 #include "rz/cRZTimer.h"
 #include "sc4/ServiceLocator.h"
+#include "platform/MainSide.h"
 
 class cIGZString;
 class cIGZMessageServer2;
@@ -111,7 +112,7 @@ public:
     virtual cIGZWin* CreateIntroVideoScreen(cIGZWinMgr* mgr) { (void)mgr; return nullptr; }
 };
 
-class cWinSC4App final : public cGZWin, public cIGZMessageTarget2 {
+class cWinSC4App final : public cGZWin, public cIGZMessageTarget2, public platform::TurnNeeds {
 public:
     cWinSC4App(cSC4App* app, cIGZWinMgr* mgr, IWinSC4AppHost* host);   // @ 0x1006cbd30
     ~cWinSC4App() override;                                            // @ 0x1006cbe76 (+0x1006cbf5e / 0x1006cbf68)
@@ -126,6 +127,7 @@ public:
     bool DoMessage(cGZMessage& message) override;                      // @ 0x1006cc584
     bool InputFree(const cGZMessage& message) const override { return IsMouse(message); }   // port: it has no handler for the mouse
     bool DoMessage(cIGZMessage2* message) override;                    // @ 0x1006cc700
+    Need Needs(cIGZMessage2*) const override { return Need::Free; }    // port: it reads the type only, and its cheat box takes the city
     bool GZPaint() override;                                           // @ 0x1006cc81a
     bool GZOnKeyDown(std::uint32_t key, std::uint32_t modifiers) override;   // @ 0x1006cc7f0
     bool GZOnKeyUp(std::uint32_t key, std::uint32_t modifiers) override;     // @ 0x1006cc7f8

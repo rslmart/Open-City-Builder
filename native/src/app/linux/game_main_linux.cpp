@@ -228,7 +228,6 @@ double NowMs();
 std::uint32_t GameTicks();   // SDL_GetTicks as the recovered code reads it
 void InstallStubClock();
 void PumpTimers(unsigned sides = ~0u);   // cRZCallbackTimer::Side
-bool TimerDue(unsigned sides);
 }  // namespace linuxapp
 
 namespace {
@@ -1193,6 +1192,13 @@ struct FrameLaps {
             std::snprintf(lock, sizeof lock, " lockwait=%.2f lockhold=%.1f ticks=%u rel=%.1f lockheld=%.1f lockparts=%u stood=%.1f", city.waitMs, city.holdMs, city.ticks,
                           city.releasedMs, city.heldMs, city.heldParts, city.stoodMs);
         }
+        std::string waits;   // platform/WaitProbe.h; and the thread check's frames that had the city by no name, so far
+        if (platform::CityWorkerExists()) {
+            waits = platform::TakeLockWaitFields();
+#if defined(OCB_THREADCHECK)
+            waits += " unnamed=" + std::to_string(platform::CityLockData().unnamedFrames);
+#endif
+        }
         char turns[200] = "";   // the frame goes by turns: whether it had one; so far such frames, turns, tries that failed, waits and why
         if (const platform::CityLockState& city = platform::CityLockData(); city.loop)
             std::snprintf(turns, sizeof turns, " byturns=%d turn=%d pictures=%llu turns=%llu refused=%llu waits=%llu store=%llu frame=%llu", int(city.turns), int(turn),
@@ -1207,8 +1213,8 @@ struct FrameLaps {
         }
         if (!gMoveHeld.empty()) scene += " moveheld=" + std::exchange(gMoveHeld, {});
         if (turn && platform::CityLockData().loop) scene += " turncause=" + platform::TurnCauseNames(gTurnCauses);
-        platform::PerfNote("frame %6.1f ms%s |%s draws %u%s rbutton %d%s%s%s", interval, interval > 25 ? " SLOW" : "", line.c_str(),
-                           total - draws, state, int(rightButton), lock, turns, scene.c_str());
+        platform::PerfNote("frame %6.1f ms%s |%s draws %u%s rbutton %d%s%s%s%s", interval, interval > 25 ? " SLOW" : "", line.c_str(),
+                           total - draws, state, int(rightButton), lock, waits.c_str(), turns, scene.c_str());
         scene.clear();
         draws = total;
     }
@@ -1264,7 +1270,7 @@ std::uint32_t MainCauses() {
     return bit(!native::HeldInput().Empty() || platform::ToolEventQueue().WaitsForTurn(), Input) |
            bit(view && view->NeedsTurn(), Scroll) |
            bit(gMgr->MessagesWait() || native::ScriptsRun(), Asked) |
-           bit(linuxapp::TimerDue(cRZCallbackTimer::kInTurn), Timer) | bit(native::WindowTickWaits(), Ticks) | (render ? render->DrawingCauses() : 0);
+           bit(native::WindowTickWaits(), Ticks) | (render ? render->DrawingCauses() : 0);
 }
 // patient: only messages for windows want it (CityBeginFrame). mine: MainCauses().
 bool TurnDue(double at, std::uint32_t mine, bool* patient = nullptr) {
@@ -1483,7 +1489,7 @@ void FrameTurn(bool byTurns) {
     // The framework's tick of the script server. Its scripts run here, with the simulation thread too: all they can do is to run commands,
     // which are the turn's, and each hands its result back to the script.
     native::TickScriptServer();
-    PumpTimers(cRZCallbackTimer::kInTurn | (byTurns ? 0u : cRZCallbackTimer::kWindow) | (handed ? 0u : cRZCallbackTimer::kCity));
+    PumpTimers((byTurns ? 0u : cRZCallbackTimer::kWindow) | (handed ? 0u : cRZCallbackTimer::kCity));
     gLaps.Lap("jobs+audio");
     cSC4App* app = native::BootApplication();
     if (app) {
@@ -1544,6 +1550,7 @@ bool FrameGoesByTurns() {
 
 void Frame() {
     platform::NestScope nest;   // nothing inside a frame opens a release window of the city lock
+    platform::CityCheckFrameBegins(gAppWindow && gAppWindow->View3D());
     const bool byTurns = FrameGoesByTurns();
     if (byTurns) FrameFree();
     const std::uint32_t causes = byTurns ? MainCauses() : 0;   // before the input is handled
@@ -1594,6 +1601,7 @@ void Frame() {
     }
     gLaps.Lap("gfx");
     native::NoteTextureMemory();
+    platform::CityCheckFrameEnds();
     gLaps.End(gDriver ? gDriver->DrawCalls() : 0, gAppWindow ? gAppWindow->View3D() : nullptr, (gButtons & SDL_BUTTON_RMASK) != 0);
 }
 
@@ -2618,6 +2626,12 @@ int RunScenario(const std::string& path) {
         if (command == "frames") {
             int n = 0; words >> n;
             for (int i = 0; i < n; ++i) { Frame(); Nap(); }
+#if defined(OCB_THREADCHECK)
+        } else if (command == "stall") {   // stall sim|draw MS: once, the next step (with the city) or the next draw of a step's picture sleeps MS (platform/WaitProbe.h)
+            std::string where; int ms = 0; words >> where >> ms;
+            if ((where != "sim" && where != "draw") || ms <= 0) { std::printf("scenario %d: stall sim|draw MS\n", number); return 4; }
+            platform::StallArmed(where == "sim" ? platform::StallAt::Sim : platform::StallAt::Draw) = ms;
+#endif
         } else if (command == "tapat") {   // tapat X Y: a real SDL left click at a game point (in window points, where the frame shows it)
             int gx = 0, gy = 0; words >> gx >> gy;
             const float x = GameToWindowX(float(gx)), y = GameToWindowY(float(gy));

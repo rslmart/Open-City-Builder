@@ -12,6 +12,7 @@
 #include "app/NativeWinMgr.h"
 #include "app/ShownCity.h"
 #include "city_owner.h"
+#include "platform/MainSide.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -25,7 +26,8 @@ struct IdleHooks final : platform::CityWorkerHooks {
     double MsUntilTick() override { return 0.0; }
     std::uint32_t Tick(std::uint32_t) override { return 0; }
 };
-struct Listener final : cIGZMessageTarget2 {
+struct Listener final : cIGZMessageTarget2, platform::TurnNeeds {   // as a window: now
+    Need Needs(cIGZMessage2*) const override { return Need::Now; }
     int refs = 0, touched = 0;
     std::vector<std::uint32_t> got;
     sc4::CameraZoomRotation before, now;

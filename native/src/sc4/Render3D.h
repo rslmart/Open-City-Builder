@@ -237,6 +237,8 @@ public:
     virtual void FinishViewModels() {}
     // Without the city, before every picture: what is drawn in it within the rows in view goes by the drawing's own view as it is now.
     virtual void FollowDrawnView(sc4::cSC43DRender&) {}
+    // Without the city: the drawing has taken another zoom or rotation from a step. What shows the view's heading reads it again now.
+    virtual void DrawnViewChanged() {}
 };
 namespace sc4 {
 IRender3DHost* Render3DHost();
@@ -763,7 +765,7 @@ private:
     [[maybe_unused]] std::uint32_t refCountMessageTarget_ = 0;    // +0x0c
     [[maybe_unused]] std::uint32_t refCountSerializable_ = 0;     // +0x10
     [[maybe_unused]] std::uint32_t refCount_ = 0;                 // +0x14
-    std::uint32_t refCountPrimary_ = 0;          // +0x1c
+    std::atomic<std::uint32_t> refCountPrimary_{0};   // +0x1c; port: both threads send it messages (Needs: Free and City)
     bool initialized_ = false;                   // +0x18
     [[maybe_unused]] std::uint8_t pad19_[3] = {};
 
@@ -928,7 +930,7 @@ private:
     ViewUtilitiesCameraHost pictureCameraHost_;
     s3d::cS3DCamera* DrawnCamera() { return GetCamera(); }
     void MirrorView();
-    std::mutex mailMutex_;                          // of the next
+    platform::CountedMutex<std::mutex, platform::CountedLockId::Mail> mailMutex_;   // of the next
     std::optional<cS3DVector3> mailed_;
     std::optional<sc4::CameraZoomRotation> mailedView_;
     sc4::CameraZoomRotation takenView_;             // (its last)

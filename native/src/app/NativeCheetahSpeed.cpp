@@ -11,7 +11,9 @@
 #include "rz/cRZString.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4/View3DWin.h"
+#include "platform/CityLock.h"
 #include "platform/MainSide.h"
+#include "platform/ToolEvents.h"
 
 namespace native {
 namespace {
@@ -27,10 +29,7 @@ public:
     }
     std::uint32_t AddRef() override { return 2; }
     std::uint32_t Release() override { return 1; }
-    Need Needs(cIGZMessage2* message) const override {
-        const std::uint32_t type = message->GetType();
-        return type == kMsgCityInitDone || type == kCommandCheetahFaster || type == kCommandCheetahSlower ? Need::Now : Need::Free;   // the rest shows published figures
-    }
+    Need Needs(cIGZMessage2*) const override { return Need::Free; }   // it shows published figures; a step of the pace is the city's
     bool DoMessage(cIGZMessage2* message) override {
         const std::uint32_t type = message->GetType();
         // the toolbar is patched when a city opens, so the mod's state is taken then too and holds until the next city
@@ -51,7 +50,11 @@ public:
                 shown_.clear();
                 position_ = -1;
             } else if (type == kCommandCheetahFaster || type == kCommandCheetahSlower) {
-                StepSelector(CitySimulatorObject(), type == kCommandCheetahFaster ? 1 : -1);
+                const int step = type == kCommandCheetahFaster ? 1 : -1;
+                if (platform::OwnsCityLock()) StepSelector(CitySimulatorObject(), step);
+                else platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [step] {
+                    if (StepSelector(CitySimulatorObject(), step)) g_shownCity.Publish();
+                }});
             }
             // a new pace starts a new measurement; a hidden pause (a menu, a scroll) keeps the last figure meanwhile
             rate_.Reset();

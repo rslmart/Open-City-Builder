@@ -28,6 +28,7 @@
 #include "rz/cRZString.h"
 #include "sc4/TutorialSystem.h"
 #include "sc4/TutorialTask.h"
+#include "platform/MainSide.h"
 
 class cISCLua;
 class cIGZWinHTML;
@@ -94,7 +95,7 @@ constexpr std::uint32_t kTutorialUIMsgZoned = 0x07699455, kTutorialUIMsgPlaced =
                         kTutorialUIMsgPlaced2 = 0x99ef1143, kTutorialUIMsgLot = 0xe8bda2e7;
 constexpr std::uint32_t kTutorialUILinkParam = 0x0a8fe6cb;     // a control's link (window param, a string variant)
 
-class cSC4TutorialUIWinProc final : public ITutorialUIWinProc, public gz::cIGZWinProc, public cIGZMessageTarget2 {
+class cSC4TutorialUIWinProc final : public ITutorialUIWinProc, public gz::cIGZWinProc, public cIGZMessageTarget2, public platform::HeardInTurn {
 public:
     cSC4TutorialUIWinProc();                                       // @ 0x00085f3a
     ~cSC4TutorialUIWinProc() override;                             // @ 0x00086004

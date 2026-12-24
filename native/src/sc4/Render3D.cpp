@@ -22,6 +22,7 @@ static inline int RenderRefBacktrace(void**, int) { return 0; }
 #include "platform/Unwired.h"
 
 #include <algorithm>
+#include <optional>
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -687,13 +688,13 @@ void cSC43DRender::LookFreely(const cS3DVector3& target) {
     MailTarget();
 }
 void cSC43DRender::MailTarget() {
-    const std::lock_guard<std::mutex> lock(mailMutex_);
+    const std::lock_guard lock(mailMutex_);
     mailed_ = drawnControl_->ViewTarget();
     if (mailedView_ || cityView_ != shownView_) scrolledTo_ = mailed_;
     else scrolledTo_.reset();
 }
 bool cSC43DRender::ViewWaits(bool scroll) {
-    const std::lock_guard<std::mutex> lock(mailMutex_);
+    const std::lock_guard lock(mailMutex_);
     return (scroll && mailed_) || mailedView_ || cityView_ != shownView_;
 }
 bool cSC43DRender::ScrollsFreely() const { return drawnControl_ && stepsStatics_ && kept_ && platform::CityLockData().turns; }
@@ -702,7 +703,7 @@ void cSC43DRender::TakeCameraMail() {
     platform::AssertCityOwner("cSC43DRender::TakeCameraMail");
     std::optional<cS3DVector3> target;
     {
-        const std::lock_guard<std::mutex> lock(mailMutex_);
+        const std::lock_guard lock(mailMutex_);
         target = std::exchange(mailed_, std::nullopt);
     }
     if (target && cameraControl_) cameraControl_->SetViewTargetPosition(*target);
@@ -714,7 +715,7 @@ bool cSC43DRender::ZoomsFreely() const {
 }
 bool cSC43DRender::StepZooms() const { return StepsStatics() && !moderncamera::On() && moderncamera::PitchGeneration() == 0; }
 CameraZoomRotation cSC43DRender::AskedView() {
-    const std::lock_guard<std::mutex> lock(mailMutex_);
+    const std::lock_guard lock(mailMutex_);
     if (mailedView_) return *mailedView_;
     const bool city = platform::OwnsCityLock();
     if (!city && cityView_ != shownView_) return takenView_;
@@ -722,7 +723,7 @@ CameraZoomRotation cSC43DRender::AskedView() {
     return {control.GetVirtualZoom(), control.Rotation()};
 }
 void cSC43DRender::AskView(const CameraZoomRotation& view) {
-    const std::lock_guard<std::mutex> lock(mailMutex_);
+    const std::lock_guard lock(mailMutex_);
     // of one that came to nothing (the drawing's own: the simulation thread leaves it)
     if (platform::OnMainThread() && !mailedView_ && cityView_ == shownView_) scrolledTo_.reset();
     mailedView_ = view;
@@ -735,7 +736,7 @@ void cSC43DRender::TakeViewMail() {
     const int zoom = cameraControl_->GetVirtualZoom(), rotation = cameraControl_->Rotation();
     CameraZoomRotation view{zoom, rotation};
     platform::ToolEventQueue().WhileNoMouseWaits([&] {   // else the mail stays for a later step
-        const std::lock_guard<std::mutex> lock(mailMutex_);
+        const std::lock_guard lock(mailMutex_);
         if (!mailedView_) return;
         view = *std::exchange(mailedView_, std::nullopt);
         if (view.zoom == zoom && view.rotation == rotation) return;
@@ -785,7 +786,7 @@ void cSC43DRender::ShowStepView() {
     if (DrawsLevel()) drawnControl_->SetCameraPositionTweakAdd(subpixelImageBiasX_, subpixelImageBiasY_);
     if (scrolledTo_) {
         drawnControl_->SetViewTargetPosition(*scrolledTo_);
-        const std::lock_guard<std::mutex> lock(mailMutex_);
+        const std::lock_guard lock(mailMutex_);
         mailed_ = drawnControl_->ViewTarget();
         if (!mailedView_) scrolledTo_.reset();
     }
@@ -793,6 +794,7 @@ void cSC43DRender::ShowStepView() {
     keptStored_ = mbBackingStoreEnabled;
     keptKey_ = KeyOf(*drawContext_);
     shownView_ = madeView_;
+    Render3DHost()->DrawnViewChanged();   // its message came before: it was answered with the old view (app/NativeRender3DHost.cpp)
 }
 
 void cSC43DRender::SetCameraControl(cSC4CameraControl* control) {
@@ -3164,7 +3166,7 @@ void cSC43DRender::EndMoverEpoch() {
     movers_->BeginEpoch();
     statics_->late.clear();
     drawnControl_.reset();
-    const std::lock_guard<std::mutex> lock(mailMutex_);
+    const std::lock_guard lock(mailMutex_);
     mailed_.reset();
     mailedView_.reset();
     scrolledTo_.reset();
@@ -3348,6 +3350,7 @@ bool cSC43DRender::DrawKept() {
     ++drawCounter_;
     if (takes) {
         TakeStep();
+        platform::StallPoint(platform::StallAt::Draw);   // before the city may make the next one (below)
         const scene::MoverPicture& taken = movers_->drawing.link.Current().body;
         keptShakeX_ = taken.shake[0];
         keptShakeY_ = taken.shake[1];
@@ -4784,7 +4787,7 @@ void cSC43DRender::UpdateVisibleTerrainMetrics() {
 platform::TurnNeeds::Need cSC43DRender::Needs(cIGZMessage2* message) const {
     const std::uint32_t type = message->GetType();
     const bool zoomed = movers_ && (type == kMsgCameraZoomRotationChanged || type == kMsgCameraZoomRotationDone || type == kMsgCameraMagnificationChanged);
-    return zoomed || (statics_ && type == 0x870bc918) ? Need::City : Need::Now;
+    return zoomed || (statics_ && type == 0x870bc918) ? Need::City : Need::Free;   // the rest is the drawing's own
 }
 
 bool cSC43DRender::DoMessage(cIGZMessage2* message) {
@@ -4795,6 +4798,8 @@ bool cSC43DRender::DoMessage(cIGZMessage2* message) {
     if (!message) return true;
     auto* standard = static_cast<cIGZMessage2Standard*>(message);
     const std::uint32_t type = standard->GetType();
+    std::optional<platform::CityExclusive> whole;   // port: the city's size and terrain are read; a frame without a turn takes the city by name
+    if ((type == 0x26d31ec1 || type == 0x4a9f2ffe) && !platform::OwnsCityLock()) whole.emplace("cityinit");
     if (type == kCityShutdownMessage && movers_) {
         EndMoverEpoch();
     } else if (type == 0xa6b79601 || type == 0xa6b79602) {
@@ -4805,7 +4810,7 @@ bool cSC43DRender::DoMessage(cIGZMessage2* message) {
             if (!modelChanges_.empty()) ProcessModelChangeQueue();
             const bool zoomed = type == 0xa6b79602;
             if (zoomed) {
-                const std::lock_guard<std::mutex> lock(mailMutex_);
+                const std::lock_guard lock(mailMutex_);
                 takenView_ = {cameraControl_->GetVirtualZoom(), cameraControl_->Rotation()};
                 ++cityView_;
             }
