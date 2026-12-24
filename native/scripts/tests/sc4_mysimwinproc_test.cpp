@@ -512,6 +512,7 @@ void TestBalloonPaint(FakeMgr2& mgr) {
     FakeGen gen(&mgr);
     host.gen = &gen;
     gen.window_->ownBuffer = &buffer;
+    gen.window_->Init();   // as the city view's ChildAdd does in the game: a window that was never initialised keeps its parameters for good
     SetMySimBalloonHost(&host);
     auto* balloon = new cSC4MySimBalloonWinProc(&sim);
     static_cast<gz::cIGZWinProc*>(balloon)->AddRef();
@@ -531,6 +532,7 @@ void TestBalloonPaint(FakeMgr2& mgr) {
     CHECK(balloon->DoWinProcMessage(gen.window_, paint) && buffer.pixels.blits == 2);
     tick->Release();
     CHECK(static_cast<IMySimBalloonWinProc*>(balloon)->Shutdown());
+    CHECK(gen.window_->EnumParams([](cIGZWin*, std::uint32_t, cIGZVariant*, void*) { return false; }, nullptr));   // none left: the fade's went
     static_cast<gz::cIGZWinProc*>(balloon)->Release();
     SetMySimBalloonHost(nullptr);
     gen.window_->ownBuffer = nullptr;
