@@ -594,16 +594,15 @@ bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool 
                 message->Release();
             }
             return false;
-        case 0x6a935cb7: ZoomIn(); return false;                        // vslot 0x48
-        case 0x6a935cba: ZoomOut(); return false;                       // vslot 0x50
-        case 0x6a935cbd: SetZoom(0); return false;                      // vslot 0x40
-        case 0x6a935cbf: SetZoom(1); return false;
-        case 0x6a935cc2: SetZoom(2); return false;
-        case 0x6a935cc4: SetZoom(3); return false;
-        case 0x6a935cc7: SetZoom(4); return false;
-        case 0x2bcbd5f1: SetZoom(5); return false;
-        case 0x6a935cc9: RotateLeft(); return false;                    // vslot 0x78
-        case 0x6a935ccc: RotateRight(); return false;                   // vslot 0x80
+        case 0x6a935cb7: if (!AskView({}, 1, 0)) ZoomIn(); return false;                        // vslot 0x48
+        case 0x6a935cba: if (!AskView({}, -1, 0)) ZoomOut(); return false;                       // vslot 0x50
+        case 0x6a935cbd: case 0x6a935cbf: case 0x6a935cc2: case 0x6a935cc4: case 0x6a935cc7: case 0x2bcbd5f1: {   // vslot 0x40
+            const int zoom = command == 0x6a935cbd ? 0 : command == 0x6a935cbf ? 1 : command == 0x6a935cc2 ? 2 : command == 0x6a935cc4 ? 3 : command == 0x6a935cc7 ? 4 : 5;
+            if (!AskView(zoom, 0, 0)) SetZoom(zoom);
+            return false;
+        }
+        case 0x6a935cc9: if (!AskView({}, 0, 1)) RotateLeft(); return false;     // vslot 0x78
+        case 0x6a935ccc: if (!AskView({}, 0, -1)) RotateRight(); return false;   // vslot 0x80
         case 0x6a9391a0: if (renderer_) renderer_->ForceFullRedraw(); return false;   // vslot 0xa0
 
         // --- the simulation speed
@@ -1124,6 +1123,7 @@ bool cSC4View3DWin::GZOnMouseWheel(int x, int y, std::uint32_t modifiers, int de
         ModernCameraZoom(static_cast<float>(delta) / 120.0f);
         return true;
     }
+    if (AskView({}, delta < 1 ? -1 : 1, 0)) return true;
     if (delta < 1) ZoomOut();
     else ZoomIn();
     return true;
@@ -1350,6 +1350,20 @@ bool cSC4View3DWin::GZOnMouseMove(int x, int y, std::uint32_t modifiers) {   // 
     return true;
 }
 
+bool cSC4View3DWin::AskView(std::optional<int> zoom, int zoomBy, int turnBy) {
+    int asked = 0, rotation = 0;
+    if (!host_ || !host_->AskedView(asked, rotation)) return false;
+    host_->AskView(std::max(zoomMin_, std::min(zoom.value_or(asked) + zoomBy, zoomMax_)), (rotation + turnBy) & 3);
+    return true;
+}
+bool cSC4View3DWin::KeyFree(std::uint32_t key, std::uint32_t modifiers) const {
+    cGZMessage bound;
+    if (!tools_.empty()) return false;   // one may take it
+    if (key - 0x10u < 3u) return true;   // Shift, Control, Alt: only tools hear them
+    if (!keyAccelerator_ || !keyAccelerator_->TestForAccelerator(key, modifiers, true, bound)) return false;
+    static constexpr std::uint32_t kViewCommands[] = {0x6a935cb7u, 0x6a935cbau, 0x6a935cbdu, 0x6a935cbfu, 0x6a935cc2u, 0x6a935cc4u, 0x6a935cc7u, 0x2bcbd5f1u, 0x6a935cc9u, 0x6a935cccu};
+    return std::find(std::begin(kViewCommands), std::end(kViewCommands), bound.type) != std::end(kViewCommands);
+}
 bool cSC4View3DWin::HoversFree(int x, int y) const {
     // A scroll that runs, begins or ends has its turns.
     if (scrolling_ || edgeScrollX_ != 0 || edgeScrollY_ != 0 || keyboardScrollX_ != 0 || keyboardScrollY_ != 0) return false;
@@ -3922,6 +3936,7 @@ platform::TurnNeeds::Need cSC4View3DWin::Needs(cIGZMessage2* message) const {
         case 0x0772fad4u: case 0x08dac3e7u: case 0x08dac3e8u:   // the budget
         case 0x44778231u: case 0x66956814u: case 0x66956816u:   // the clock, the day with the population, the mayor's rating
         case 0x44778233u:                                       // the clock's light: the simulation thread sets it itself (TickLighting)
+        case 0xa6b79602u: case 0xa6b79621u:                     // a step has zoomed or turned the view: the zoom buttons, the pause, what is under the mouse
             return Need::Later;
         default: return Need::Now;
     }

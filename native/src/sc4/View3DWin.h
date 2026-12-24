@@ -105,6 +105,7 @@
 #include <functional>
 #include <list>
 #include <map>
+#include <optional>
 #include <set>
 #include <unordered_map>
 #include <vector>
@@ -802,6 +803,10 @@ public:
     virtual bool PaintsWithoutTurn() { return false; }
     virtual bool ScrollsWithoutTurn() { return false; }
     virtual bool ScrollView(float, float) { return false; }
+    // A zoom or a rotation that the player asks for is made by the simulation thread's next step, and no picture waits for it
+    // (cSC43DRender::AskView). AskedView: the newest view, its zoom the virtual one; false: it is made at once, in this turn.
+    virtual bool AskedView(int&, int&) { return false; }
+    virtual void AskView(int, int) {}
     // Port: the built-in mod "viewmovesim" is on: a scroll or a camera move leaves the simulator running (zooming and
     // rotating still pause it).
     virtual bool KeepSimulatorRunningWhileViewMoves() { return false; }
@@ -948,6 +953,7 @@ public:
     void SetLastSelectedLot(std::uint32_t lot) override;           // @ 0x100793b28
 
     // --- port (built-in mod "simthread", platform/ToolEvents.h): the mouse over the city, no button down or the left one
+    bool KeyFree(std::uint32_t key, std::uint32_t modifiers) const;   // pressed, it only zooms or turns the view (the same)
     bool HoversFree(int x, int y) const;   // the view does not scroll nor begin to at this point of the screen (the main thread, without the city)
     bool ToolsTake(const platform::ToolEvent& event) const;   // the simulation thread may hand it to its tools (the city's owner)
     void ToolsHandle(const platform::ToolEvent& event);   // the tools' part of an event (the city's owner)
@@ -1013,6 +1019,7 @@ public:
     void RecalcScrollVelocity();                                   // @ 0x100781d04
     // Port: the built-in mod "moderncamera" (sc4/ModernCamera.h). UpdateModernCamera runs once per frame before the draw.
     void UpdateModernCamera();
+    bool AskView(std::optional<int> zoom, int zoomBy, int turnBy);   // port: false: not now, the caller does it
     void SwitchModernCamera(bool on);   // may change the zoom
     void ModernCameraZoom(float wheelNotches);
     void DoTemporarySimHiddenPause();                              // @ 0x1007819e0

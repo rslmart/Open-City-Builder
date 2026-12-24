@@ -1324,6 +1324,7 @@ void PrepareScene(bool mayRelease) {
             return platform::CityEndFrame();
         }
     }
+    render->TakeCityView();
     native::ExtractGroundScene(*render);
     const std::size_t groundBytes = ground->drawing.link.WaitingBytes();   // what this picture sent
     const double extracted = platform::PerfNowMs(), firstHold = extracted - platform::CityLockData().mainHoldSince;
@@ -2250,6 +2251,25 @@ bool HoverNow(const SDL_Event& e) {
     return true;
 }
 
+// The wheel over the city, and the keys that zoom and turn it: the view is asked for at once, and a step makes it (cSC43DRender::AskView).
+bool ZoomNow(const SDL_Event& e) {
+    static bool typed = false;   // the last key was one: its character follows
+    sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
+    const sc4::cSC43DRender* render = native::CityRenderer();
+    const bool key = e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP;
+    if (!view || (!key && e.type != SDL_EVENT_MOUSE_WHEEL && e.type != SDL_EVENT_TEXT_INPUT)) return false;
+    bool now = render && render->ZoomsFreely() && native::HeldInput().Empty();
+    if (now && e.type == SDL_EVENT_MOUSE_WHEEL) {
+        const cRZPoint at = GamePoint(FramePlacement(), e.wheel.mouse_x, e.wheel.mouse_y);
+        now = gMgr->MouseStaysOver(view->AsIGZWin(), at.x, at.y, false);
+    } else if (now) {
+        now = gMgr->GZGetFocus() == view->AsIGZWin() && (key ? view->KeyFree(VirtualKey(e.key.key), KeyModifierWord(e.key.mod, e.type == SDL_EVENT_KEY_UP || e.key.repeat)) : typed);
+        typed = now && e.type != SDL_EVENT_KEY_UP;
+    }
+    if (now) HandleEvent(e);
+    return now;
+}
+
 void DrainInput() {
     native::HandleToolEvents();   // these came before what is held
     native::HeldInput().Drain([](auto& held) {
@@ -2262,7 +2282,7 @@ void PumpEvents() {
     SDL_Event e;
     if (FreeOfCity()) {   // handled in the next turn (Frame)
         while (SDL_PollEvent(&e))
-            if (!HoverNow(e)) HoldEvent(e);
+            if (!HoverNow(e) && !ZoomNow(e)) HoldEvent(e);
         return;
     }
     native::HandleToolEvents();

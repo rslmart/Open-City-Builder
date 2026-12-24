@@ -11,6 +11,7 @@
 
 #include "gz/WinProc.h"
 #include "gz/cIGZMessage2.h"
+#include "platform/MainSide.h"
 #include "rz/cRZRefCount.h"
 
 namespace sc4 {
@@ -86,9 +87,10 @@ public:
 
 constexpr std::uint32_t kMessageCameraRotated = 0x26d31ec1, kMessageCameraViewChanged = 0xa6b79602;
 
-class cSC4CompassWinProc final : public cRZRefCount, public gz::cIGZWinProc, public cIGZMessageTarget2 {
+class cSC4CompassWinProc final : public cRZRefCount, public gz::cIGZWinProc, public cIGZMessageTarget2, public platform::TurnNeeds {
 public:
     explicit cSC4CompassWinProc(ICompassHost* host) : host_(host) {}
+    Need Needs(cIGZMessage2* message) const override { return message->GetType() == kMessageCameraViewChanged ? Need::Later : Need::Now; }   // port
 
     bool QueryInterface(std::uint32_t iid, void** out) override;
     std::uint32_t AddRef() override { cRZRefCount::AddRef(); return RefCount(); }

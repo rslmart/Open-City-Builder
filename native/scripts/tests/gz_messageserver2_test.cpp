@@ -248,6 +248,14 @@ int main() {
             CHECK(server->HoldsNow());
             server->SendHeld();
             CHECK(bar.got.size() == 5 && !server->HoldsNow());
+            // one that hears it inside the send does not hear the copy for the others again
+            bar.need = platform::TurnNeeds::Need::Here;
+            send(twelve);
+            CHECK(bar.got.size() == 6 && server->HeldCount() == 0);
+            send(thirteen);
+            CHECK(bar.got.size() == 7 && server->HeldCount() == 1);
+            server->SendHeld();
+            CHECK(bar.got.size() == 7 && window.got.size() == 2);
             for (std::uint32_t type : {12u, 13u}) CHECK(server->RemoveNotification(&bar, type));
             CHECK(server->RemoveNotification(&late, 12) && server->RemoveNotification(&window, 13));
             twelve->Release();

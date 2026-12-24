@@ -617,6 +617,7 @@ void TestMessageTarget() {
     int rectB[4] = {0, 8, 10, 10};
     moved->SetVoid1(rectA);
     moved->SetVoid2(rectB);
+    CHECK(f.view->Needs(moved) == platform::TurnNeeds::Need::Later);   // no turn for each view that a step makes
     CHECK(f.view->DoMessage(static_cast<cIGZMessage2*>(moved)));
     CHECK(f.view->isDirty());
     activate->Release();

@@ -955,6 +955,7 @@ public:
     cIGZUnknown* ViewUtilities() override { return nullptr; }
     int ViewZoom() override { const SC4ViewUtilities* v = Utilities(); return v ? v->Zoom() : 0; }
     void BusyCursor(bool begin) override {
+        if (!platform::OnMainThread()) return;   // the pictures go on meanwhile
         WinMgr* manager = ActiveWinMgr();
         cIGZCursorManager* cursors = manager ? manager->GetCursorManager() : nullptr;
         if (!cursors) return;

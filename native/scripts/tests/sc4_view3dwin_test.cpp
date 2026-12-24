@@ -252,9 +252,10 @@ struct FakeAccelerator final : cIGZWinKeyAccelerator {
         lastModifiers = modifiers;
         lastDown = keyDown;
         ++tests;
-        if (found) result = cGZMessage{0x4242, 7, 8, 9};
+        if (found) result = cGZMessage{command, 7, 8, 9};
         return found;
     }
+    std::uint32_t command = 0x4242;
     int GetKeysForAccelerator(std::uint32_t, std::uint32_t*, std::uint32_t&) override { return 0; }
     bool ProcessAccelerator(const cGZMessage&) override { return false; }
     int tests = 0;
@@ -1125,6 +1126,12 @@ struct FakeHost final : IView3DWinHost {
     void StartAnimationTicks() override { native::StartAnimationTicks(); }   // the game's own
     void StopAnimationTicks() override { native::StopAnimationTicks(); }
     bool PopupModalDialogsSafe() override { return popupSafe; }
+    std::optional<std::pair<int, int>> freeView;   // zoom, rotation
+    bool AskedView(int& zoom, int& rotation) override {
+        if (freeView) zoom = freeView->first, rotation = freeView->second;
+        return freeView.has_value();
+    }
+    void AskView(int zoom, int rotation) override { freeView = {zoom, rotation}; }
     bool withoutTurn = false, freeScroll = false;
     std::vector<float> freeScrolls;
     bool PaintsWithoutTurn() override { return withoutTurn; }
@@ -1790,7 +1797,25 @@ int main() {
         CHECK(renderer.zoomOut == zoomOuts + 1);
         CHECK(view->GZOnMouseWheel(10, 20, 0, 1));
         CHECK(renderer.zoomIn == zoomIns + 1);
+        // Port: where a step makes the view it is only asked for, from the newest one on and within the limits.
+        using View = std::pair<int, int>;
+        host.freeView = {4, 0};
+        const auto asks = [&](std::uint32_t command, View wanted) { return !view->ProcessViewCommand(command) && host.freeView == wanted; };
+        CHECK(view->GZOnMouseWheel(10, 20, 0, 1) && host.freeView == View(5, 0));
+        CHECK(asks(0x6a935cb7, {5, 0}) && asks(0x6a935cc9, {5, 1}) && asks(0x6a935ccc, {5, 0}) && asks(0x6a935ccc, {5, 3}) && asks(0x6a935cba, {4, 3}));
+        CHECK(asks(0x6a935cbd, {0, 3}) && view->GZOnMouseWheel(10, 20, 0, -1) && host.freeView == View(0, 3) && asks(0x2bcbd5f1, {5, 3}));
+        CHECK(renderer.zoomIn == zoomIns + 1 && renderer.zoomOut == zoomOuts + 1);
+        host.freeView.reset();
+        CHECK(!view->KeyFree(0x10, 1));   // a tool may take a key
         CHECK(!view->RemoveAllViewInputControls(true));
+        view->SetKeyAccelerator(&host.accelerator);
+        host.accelerator.found = true;
+        CHECK(view->KeyFree(0x10, 1) && !view->KeyFree(0x51, 0));
+        host.accelerator.command = 0x6a935cb7;
+        CHECK(view->KeyFree(0x51, 0));
+        host.accelerator.command = 0x4242;
+        host.accelerator.found = false;
+        view->SetKeyAccelerator(nullptr);
     }
 
     // GZOnMouseExit: stops the edge scroll, updates the cursor text, tells the top tools.

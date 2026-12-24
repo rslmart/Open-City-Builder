@@ -331,7 +331,7 @@ bool cSC4CameraControl::ZoomIn() {
 int cSC4CameraControl::GetVirtualZoom() const { return int(1.5f < magnification_) + zoom_; }
 
 bool cSC4CameraControl::SetZoom(float zoom) {
-    cSC43DBackingStore::justZoomed = true;   // _g_MacJustZoomed, read by cSC43DBackingStore::SaveBackingStore
+    if (platform::OnMainThread()) cSC43DBackingStore::justZoomed = true;   // _g_MacJustZoomed, read by cSC43DBackingStore::SaveBackingStore
     float magnification = 1.0f;
     if (minZoom_ <= zoom && zoom <= maxVirtualZoom_ && maxRealZoom_ < zoom) {
         // beyond the real zoom range the rest becomes a magnification

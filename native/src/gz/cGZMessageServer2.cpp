@@ -66,7 +66,7 @@ bool cGZMessageServer2::Deliver(cIGZMessage2* message, const std::function<bool(
             if (found != table_.end())
                 for (const auto& listener : found->second) {
                     // (no reference to a window is taken here on another thread)
-                    const bool window = to != To::All && isWindow_(listener.get());
+                    const bool window = to != To::All && isWindow_(listener.get()) && platform::NeedOf(listener.get(), message) != Need::Here;
                     if (to == To::All || window == (to == To::Windows)) targets.push_back(listener);
                     else if (window && need != Need::Now) need = std::max(need, platform::NeedOf(listener.get(), message));
                 }

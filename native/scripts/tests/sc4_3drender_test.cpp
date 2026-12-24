@@ -542,6 +542,16 @@ bool SortsLikeOriginal(const std::vector<std::uint32_t>& keys, bool ascending) {
     return true;
 }
 
+// A turn that is wanted is had: on a busy computer the simulation thread may still be about to let the city go after its step.
+bool takesTurn(bool wants) {
+    bool turn = platform::CityBeginFrame(true, wants);
+    for (int i = 0; wants && !turn && i < 5000; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        turn = platform::CityBeginFrame(true, true);
+    }
+    return turn;
+}
+
 // What a picture shows: every draw with the state it was made in, also of those that come out of the backing store.
 struct PictureDriver final : sc4test::FakeGDriver {
     std::vector<std::string> frame, stored;
@@ -576,7 +586,9 @@ struct PictureDriver final : sc4test::FakeGDriver {
 
 // One picture is one step's (OCB-P5): a thing of the static view, a moving one and a terrain cell all change in one step. Until the drawing
 // takes that step it shows the scene before, whole, and then the new one, whole: as the original's own draw shows them. step: runs its
-// argument on the simulation thread; none: that original, the mod off. Returns the pictures: the scene before, after, and at another zoom.
+// argument on the simulation thread; none: that original, the mod off. Returns the pictures: the scene before, after, and at another zoom;
+// then in each of kAskedViews, which the steps bring while the simulation thread has the city.
+constexpr sc4::CameraZoomRotation kAskedViews[] = {{2, 0}, {2, 1}, {5, 1}, {4, 1}, {0, 3}, {1, 0}};   // 5 is 4, magnified
 std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withStore, const std::function<void(std::function<void()>)>& step) {
     scene::GroundDrawing ground(1u << 20);
     ground.link.BeginEpoch(1);
@@ -696,10 +708,29 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         render->SetCameraControl(control);
         render->DoViewZoomChange3(0, 0, 1, 0);
     };
+    struct ViewHost final : sc4::ICameraControlHost {   // the renderer hears of the views as in the game
+        cSC43DRender* render = nullptr;
+        cIGZMessageServer2* MessageServer() override { return nullptr; }
+        cIGZMessage2Standard* CreateMessage() override {
+            auto* message = new cRZMessage2Standard();
+            message->AddRef();
+            return message;
+        }
+        void Send(cIGZMessage2Standard* message) override {
+            const std::uint32_t type = message->GetType();
+            if (type != sc4::kMsgCameraChangedBy) render->DoMessage(message);
+        }
+        bool HasViewUtilities() override { return true; }
+        void UpdateViewUtilities(sc4::cSC4CameraControl* moved) override { render->ViewUtilitiesOf(moved)->UpdateCameraPosition(moved); }
+        void GetCityCornerPosition(int corner, cS3DVector3& out) override { render->GetViewUtilities()->GetCityCornerPosition(corner, &out.x); }
+        bool PickTerrain(const cS3DVector3&, const cS3DVector3&, cS3DVector3&) override { return false; }
+    } viewHost;
+    viewHost.render = render;
+    sc4::ICameraControlHost* const hostBefore = sc4::CameraControlHost();
     std::vector<std::vector<std::string>> pictures;
     const auto frame = [&](bool wants) {
         const platform::NestScope nest;
-        const bool turn = step && platform::CityBeginFrame(true, wants);
+        const bool turn = step && takesTurn(wants);
         if (turn) turnGround();
         render->SetFreeDraw(step != nullptr);
         driver.frame.clear();
@@ -723,6 +754,12 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         zoom();
         turnGround();
         pictures.push_back(frame(false));
+        sc4::SetCameraControlHost(&viewHost);
+        for (const sc4::CameraZoomRotation& view : kAskedViews) {
+            control->SetZoomAndRotation(view.zoom, view.rotation);
+            turnGround();
+            pictures.push_back(frame(false));
+        }
     } else {
         const auto takes = [&] { return render->TakesStep() && (ground.Prepare(), true); };   // PlotFrame
         const auto publish = [&] {
@@ -757,6 +794,54 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         pictures.push_back(frame(true));
         CHECK(frame(false) == pictures[2] && render->DrawingCauses() == 0);
         CHECK(render->Statics()->missing == 0 && render->Statics()->broken == 0 && render->Statics()->stepped > 0);
+        // A zoom and a rotation without a turn: the old view's picture goes on until the step's of the new one is whole.
+        sc4::SetCameraControlHost(&viewHost);
+        const std::uint64_t waited = lock.waits;
+        const auto needed = lock.needs[static_cast<int>(platform::CityNeedReason::Store)];
+        const auto ask = [&](const sc4::CameraZoomRotation& view, const std::function<void()>& meanwhile = {}) {
+            const std::vector<std::string> old = frame(false);
+            CHECK(render->ZoomsFreely());
+            render->AskView(view);
+            const auto asked = [&] { return render->AskedView().zoom == view.zoom && render->AskedView().rotation == view.rotation; };
+            CHECK(asked() && frame(false) == old);
+            step([&] {
+                render->TakeCameraMail();
+                render->TakeViewMail();
+                CHECK(control->GetVirtualZoom() == view.zoom && control->Rotation() == view.rotation);
+                publish();
+                CHECK(render->PictureCauses() == 0);
+            });
+            CHECK(asked() && render->DrawingCauses() == 0 && frame(false) == old);
+            if (meanwhile) meanwhile();
+            CHECK(takes());
+            const std::vector<std::string> now = frame(false);
+            CHECK(asked() && render->DrawingCauses() == 0 && frame(false) == now);
+            return now;
+        };
+        for (const sc4::CameraZoomRotation& view : kAskedViews) pictures.push_back(ask(view));
+        // The view scrolls while the other one is on its way: that one shows the place where the scroll has come to, and so does the city.
+        cS3DVector3 target;
+        ask({2, 0}, [&] {
+            render->ScrollView(0.0f, 3.0f);
+            target = render->GetCameraControl()->ViewTarget();
+            CHECK(target.x != control->ViewTarget().x);
+        });
+        CHECK(render->GetCameraControl()->ViewTarget().x == target.x && render->GetCameraControl()->Zoom() == 2);
+        step([&] { render->TakeCameraMail(); publish(); });
+        CHECK(takes() && control->ViewTarget().x == target.x && control->ViewTarget().z == target.z);
+        frame(false);
+        // the simulation zooms by itself
+        step([&] { control->SetZoom(1.0f); publish(); });
+        CHECK(takes() && render->GetCameraControl()->Zoom() == 1 && !frame(false).empty() && render->DrawingCauses() == 0);
+        CHECK(lock.waits == waited && lock.needs[static_cast<int>(platform::CityNeedReason::Store)] == needed);
+        // a turn comes between the city's zoom and its picture: that one is the turn's
+        render->AskView({2, 1});
+        step([&] { render->TakeViewMail(); });
+        const std::vector<std::string> turned = frame(true);
+        CHECK(render->GetCameraControl()->Zoom() == 2 && frame(false) == turned && render->DrawingCauses() == 0);
+        step(publish);
+        CHECK(takes() && frame(false) == turned);
+        CHECK(render->Statics()->missing == 0 && render->Statics()->broken == 0);
         // the city goes while one waits: nothing of it is drawn again
         step(publish);
         city([&] {
@@ -767,6 +852,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         });
         platform::CityNeed(platform::CityNeedReason::Frame);
     }
+    sc4::SetCameraControlHost(hostBefore);
     CHECK(driver.parts == 0);
     for (FakeViewObject& object : flat) render->RemoveViewObject(&object);
     CHECK(render->Shutdown());
@@ -777,6 +863,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
     store.copied = nullptr;
     sc4::SetCellTextureModelHost(nullptr);
     ground.Drop();
+    cSC43DRender::StaticSetGDriver(nullptr);
     ground.link.FreeReturned([](scene::GroundResource* r) { delete static_cast<scene::LightResource*>(r); });
     return pictures;
 }
@@ -2817,7 +2904,7 @@ int main() {
                     const platform::CityLoop loop;
                     const auto frame = [&](bool wants) {
                         const platform::NestScope nest;
-                        const bool turn = platform::CityBeginFrame(true, wants);
+                        const bool turn = takesTurn(wants);
                         render->SetFreeDraw(true);
                         log.log.clear();
                         render->Draw();
@@ -3220,12 +3307,13 @@ int main() {
                     cSC43DRender::CreateBackingStore();
                     CHECK(!frame(false) && platform::CityLockData().waits == waited + 1 &&
                           platform::CityLockData().needs[static_cast<int>(platform::CityNeedReason::Store)] == stores + 1);
-                    platform::CityLockData().stepsAlone = true;
                     platform::CityNeed(platform::CityNeedReason::Frame);   // the renderers come and go with the city
+                    platform::CityLockData().stepsAlone = true;
                     for (const bool withStore : {true, false}) {
                         const auto original = KeptPictures(store, withStore, nullptr), shown = KeptPictures(store, withStore, step);
-                        const char* const names[] = {"before", "after", "zoomed"};
-                        for (std::size_t i = 0; i < 3; ++i) {
+                        const char* const names[] = {"before", "after", "zoomed", "2/0", "2/1", "5/1", "4/1", "0/3", "1/0"};
+                        CHECK(original.size() == std::size(names) && shown.size() == std::size(names));
+                        for (std::size_t i = 0; i < std::size(names); ++i) {
                             CHECK(original[i].size() >= 5 && (i == 0 || original[i] != original[i - 1]));
                             if (shown[i] == original[i]) continue;
                             ++failures;

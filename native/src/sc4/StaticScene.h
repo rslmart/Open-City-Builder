@@ -61,6 +61,11 @@ public:
         if (element.thing == 0 || std::exchange(things_[element.thing - 1].marked, true)) return;
         changed_.push_back(element.thing - 1);
     }
+    void Anew(const SC43DGridElement& element) {   // a ground texture that a new view shows: its record comes again, with the image at the step's zoom
+        if (element.thing == 0 || !things_[element.thing - 1].cell) return;
+        things_[element.thing - 1].told = false;
+        Changed(element);
+    }
     void Left(const SC43DGridElement& element) {   // the static view, not the grid: it draws itself from now on. In a turn: it asks the drawing's side
         platform::AssertMainSide("cStaticScene::Left");
         const scene::GroundCell* cell = element.thing != 0 && things_[element.thing - 1].cell ? drawing.Cell(element.thing - 1) : nullptr;

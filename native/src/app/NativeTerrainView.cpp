@@ -1,5 +1,6 @@
 #include "app/FshTexture.h"
 #include <algorithm>
+#include <array>
 #include "app/NativeCity.h"
 #include "app/NativeGroundScene.h"
 #include "app/NativeSceneTextures.h"
@@ -589,11 +590,11 @@ bool TerrainViewCullingInfo(int& rowBegin, int& rowEnd, const std::int32_t*& col
 // Built-in mod "simthread": the camera that the caller goes by may have moved without a message to the terrain view (the drawing has one
 // of its own; the city's follows it in a step). Main thread.
 static void NoteView(sc4::cSC43DRender& render) {
-    static cS3DVector2 before{0.0f, 0.0f};
+    static std::array<float, 4> before{};
     const sc4::cSC4CameraControl* control = render.GetCameraControl();
     if (!g_terrainView || !control) return;
-    const cS3DVector2 now = control->LevelOffset();
-    if (now.x == before.x && now.y == before.y) return;
+    const std::array<float, 4> now{control->LevelOffset().x, control->LevelOffset().y, control->PixelPerWorld(), static_cast<float>(control->Rotation())};
+    if (now == before) return;
     before = now;
     g_terrainView->ViewMoved();
 }
