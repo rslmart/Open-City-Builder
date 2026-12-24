@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include <iterator>
 #include <string>
 
 #include "app/CityInbox.h"
@@ -10,6 +11,9 @@
 #include "render/scene/SceneLink.h"
 
 namespace native {
+
+// The demands of the RCI bars (app/NativeCityPanel.cpp).
+inline constexpr std::uint32_t kShownDemands[] = {0x1010, 0x1020, 0x1030, 0x3110, 0x3120, 0x3320, 0x3130, 0x3330, 0x4200, 0x4300, 0x4400};
 
 struct CityFigures {   // as it stands: no city
     bool city = false, simulator = false;   // there is one; the date, the speed and the pause are a simulator's
@@ -25,6 +29,7 @@ struct CityFigures {   // as it stands: no city
     bool target = false;   // the active situation has one, there
     float targetAt[3] = {};
     bool missions = false;   // there is a situation manager; the seconds are its active situation's
+    struct Demand { float min = 0, max = 0, value = 0; } demands[std::size(kShownDemands)];
     float missionLimit = 0.0f, missionRemaining = 0.0f;
 };
 

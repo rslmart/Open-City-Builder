@@ -44,12 +44,16 @@ public:
     virtual void SetDemandType(const std::uint32_t* ids, int count) = 0;  // [5] 0x28
 };
 
+struct WinRCIDemand { float min = 0, max = 0, value = 0; };   // the active demand of one channel
+
 // SL::spDemandSim and SL::spMS2, the two services the bar reaches.
 class IWinRCIHost {
 public:
     virtual ~IWinRCIHost() = default;
     virtual cISC4DemandSimulator* DemandSimulator() = 0;   // SL::spDemandSim
     virtual cIGZMessageServer2* MessageServer() = 0;       // SL::spMS2 (+0x28 AddNotification, +0x30 RemoveNotification)
+    // The channels' demands (zeros where there is none); false: no simulator. Port: a host can answer from a copy.
+    virtual bool ReadDemands(const std::int32_t* ids, int count, WinRCIDemand* out);
 };
 void SetWinRCIHost(IWinRCIHost* host);
 
@@ -67,7 +71,7 @@ public:
     void SetColor(std::uint32_t rgb) override { color_ = rgb; }          // @ 0x100464ed8
     void SetDemandType(const std::uint32_t* ids, int count) override;    // @ 0x100464ee4
     bool DoMessage(cIGZMessage2* message) override;                       // @ 0x100465056
-    Need Needs(cIGZMessage2* message) const override { return Follows(message) ? Need::Later : Need::No; }   // port: each demand sends its own, up to 185 a round
+    Need Needs(cIGZMessage2* message) const override { return Follows(message) ? Need::Free : Need::No; }   // port: each demand sends its own, up to 185 a round
     bool GZPaint() override;                                              // @ 0x1004650d6
 
     bool RethinkBar();                                                    // @ 0x100464f14: true when a sum changed

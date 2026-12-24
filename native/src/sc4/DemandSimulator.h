@@ -379,6 +379,9 @@ public:
     static std::map<std::uint32_t, std::list<DemandAgentEffect>>& ConnectionEffectMap();
     static void ResetStaticStateForTest();
 
+    // Port: the demand GetDemand(id, 0x20000) gives, without its Init.
+    const cSC4Demand* CityDemand(std::uint32_t id) const { const auto it = demands_.find(id + 0x20000); return it == demands_.end() ? nullptr : it->second; }
+
     // test hooks
     bool IsInitialised() const { return initialized_; }
     int State() const { return state_; }
