@@ -127,7 +127,7 @@ bool cSC4App::DoMessage(cIGZMessage2* message) {
         case 0x26d31ec2: appState_ = 0; break;
         case 0xfa0c6390:
         case 0x7a104750: timer428_.Restart(); break;
-        case 0xba44eb51: if (SL::spRM) SL::spRM->ForceGarbageCollection(); break;
+        case 0xba44eb51: if (SL::spRM) { const platform::CityExclusive whole("collect"); SL::spRM->ForceGarbageCollection(); } break;
         case 0x0b627ad3:
         case 0x49a780b2: LaunchExceptionReportUploader(); break;
         case 0x231bbf91: DoPreferencesChanged(false); break;

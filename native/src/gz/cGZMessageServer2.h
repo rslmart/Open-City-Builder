@@ -123,14 +123,24 @@ private:
         cRZAutoRefCount<cIGZMessage2> message;
         std::function<void()> call = {};   // held_ only: this, and no message
         Need need = Need::Now;             // held_ only: what it asks for
-        Need Asks() const { return target && need != Need::Now ? platform::NeedOf(target.get(), message.get()) : need; }
+        Need Asks() const {
+            return target && need != Need::Now ? AskNeed(dynamic_cast<const platform::TurnNeeds*>(target.get()), target.get(), message.get()) : need;
+        }
     };
-    using TargetList = std::list<cRZAutoRefCount<cIGZMessageTarget2>>;
+    // A registered listener, with its side as found when it registered (HoldForWindows): nothing is classified on delivery.
+    struct Listener {
+        cRZAutoRefCount<cIGZMessageTarget2> target;
+        bool window = false;                           // the main thread's
+        const platform::TurnNeeds* needs = nullptr;    // ... and what it says it needs
+    };
+    using TargetList = std::list<Listener>;
     enum class To { All, OthersThanWindows, Windows, Free };   // Free: the windows that need no city for it, which Windows leaves out
 
     bool Waits(cIGZMessageTarget2* target) const;   // what this thread has for it is the main thread's to deliver
     void SendFree(bool all);
     bool Deliver(cIGZMessage2* message, const std::function<bool(cIGZMessageTarget2*)>& picks, To to);
+    static Need AskNeed(const platform::TurnNeeds* needs, cIGZMessageTarget2* target, cIGZMessage2* message);
+    void Side(Listener& listener) const;
 
     void AddNow(cIGZMessageTarget2* target, std::uint32_t messageType);
     void RemoveNow(cIGZMessageTarget2* target, std::uint32_t messageType);
@@ -143,6 +153,9 @@ private:
     int walking_ = 0;
     std::list<DelayedAddOrRemove> delayed_;
     std::unordered_map<std::uint32_t, TargetList> table_;
+    // Another thread asks windows what they need without the lock: one that is removed meanwhile is kept until the main thread lets it go.
+    int asking_ = 0;
+    std::vector<cRZAutoRefCount<cIGZMessageTarget2>> retired_;
     std::deque<GeneralMessageTargetInfo> general_;
     int generalCounter_ = 0;
     bool (*isWindow_)(cIGZMessageTarget2*) = nullptr;

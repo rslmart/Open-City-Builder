@@ -45,6 +45,7 @@
 #include "rz/cRZString.h"
 #include "rz/cRZTimer.h"
 #include "sc4/ServiceLocator.h"
+#include "platform/MainSide.h"
 
 class cIGZString;
 class cIGZMessageServer2;
@@ -111,7 +112,7 @@ public:
     virtual cIGZWin* CreateIntroVideoScreen(cIGZWinMgr* mgr) { (void)mgr; return nullptr; }
 };
 
-class cWinSC4App final : public cGZWin, public cIGZMessageTarget2 {
+class cWinSC4App final : public cGZWin, public cIGZMessageTarget2, public platform::HeardInTurn {
 public:
     cWinSC4App(cSC4App* app, cIGZWinMgr* mgr, IWinSC4AppHost* host);   // @ 0x1006cbd30
     ~cWinSC4App() override;                                            // @ 0x1006cbe76 (+0x1006cbf5e / 0x1006cbf68)

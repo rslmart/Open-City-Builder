@@ -17,6 +17,7 @@
 #include "rz/cRZString.h"
 #include "rz/cRZTimer.h"
 #include "sc4/ViewInputControl.h"
+#include "platform/MainSide.h"
 
 namespace sc4 {
 
@@ -152,7 +153,7 @@ private:
 // dragged and, as a double click (within 500 ms), sends message 0x8bbbd22a(1) for the MySim. Dragging places the box on the
 // ground where the MySim may go (DispatchToolCanDispatch); a click on the ground puts the MySim's box there. Escape and the
 // other keys pass to the view.
-class cSC4MySimInputControlDispatch final : public cSC4ViewInputControl, public cIGZMessageTarget2 {
+class cSC4MySimInputControlDispatch final : public cSC4ViewInputControl, public cIGZMessageTarget2, public platform::HeardInTurn {
 public:
     explicit cSC4MySimInputControlDispatch(cSC4MySim* sim);                // i386 0x00486278
     ~cSC4MySimInputControlDispatch() override;

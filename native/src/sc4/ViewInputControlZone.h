@@ -30,6 +30,7 @@
 #include "sc4/ViewInputControl.h"
 #include "sc4/ZoneDeveloper.h"
 #include "sc4/cSC4ZoneManager.h"
+#include "platform/MainSide.h"
 
 namespace sc4 {
 
@@ -99,7 +100,7 @@ public:
 IZoneToolHost* ZoneToolHost();
 void SetZoneToolHost(IZoneToolHost* host);
 
-class cSC4ViewInputControlZone : public cSC4ViewInputControl, public cIGZMessageTarget2 {
+class cSC4ViewInputControlZone : public cSC4ViewInputControl, public cIGZMessageTarget2, public platform::HeardInTurn {
 public:
     explicit cSC4ViewInputControlZone(int zoneType);   // @ 0x1003c37aa
     ~cSC4ViewInputControlZone() override;

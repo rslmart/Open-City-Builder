@@ -91,7 +91,7 @@ constexpr std::uint32_t kMessageCameraRotated = 0x26d31ec1, kMessageCameraViewCh
 class cSC4CompassWinProc final : public cRZRefCount, public gz::cIGZWinProc, public cIGZMessageTarget2, public platform::HearsInput, public platform::TurnNeeds {
 public:
     explicit cSC4CompassWinProc(ICompassHost* host) : host_(host) {}
-    Need Needs(cIGZMessage2* message) const override { return message->GetType() == kMessageCameraViewChanged ? Need::Later : Need::Now; }   // port
+    Need Needs(cIGZMessage2*) const override { return Need::Free; }   // port: the camera's rotation is the drawing's
 
     bool QueryInterface(std::uint32_t iid, void** out) override;
     std::uint32_t AddRef() override { cRZRefCount::AddRef(); return RefCount(); }

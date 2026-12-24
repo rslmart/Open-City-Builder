@@ -135,7 +135,7 @@ bool cSC4CompassWinProc::DoMessage(cIGZMessage2* message) {
     auto* payload = static_cast<cIGZMessage2Standard*>(message);
     const auto* before = static_cast<const int*>(payload->GetVoid1());
     const auto* after = static_cast<const int*>(payload->GetVoid2());
-    if (type == kMessageCameraRotated || before[1] != after[1]) UpdateRotation();
+    if (type == kMessageCameraRotated || !before || !after || before[1] != after[1]) UpdateRotation();   // port: a copy has no views
     return true;
 }
 

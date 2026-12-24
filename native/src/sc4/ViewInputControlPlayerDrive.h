@@ -26,6 +26,7 @@
 #include "rz/cRZTimer.h"
 #include "sc4/ViewInputControl.h"
 #include "gz/WinProc.h"
+#include "platform/MainSide.h"
 #include <vector>
 
 class cISC4AEMSEvents;
@@ -143,7 +144,7 @@ public:
 IPlayerDriveHost* PlayerDriveHost();
 void SetPlayerDriveHost(IPlayerDriveHost* host);
 
-class cSC4ViewInputControlPlayerDrive final : public cSC4ViewInputControl, public cIGZMessageTarget2 {
+class cSC4ViewInputControlPlayerDrive final : public cSC4ViewInputControl, public cIGZMessageTarget2, public platform::HeardInTurn {
 public:
     cSC4ViewInputControlPlayerDrive();                                            // 0x004b70fa
     ~cSC4ViewInputControlPlayerDrive() override;

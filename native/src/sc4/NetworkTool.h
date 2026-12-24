@@ -799,7 +799,7 @@ class cISCPropertyHolder;
 void LoadNetworkPlacementParams(const cISCPropertyHolder* exemplar, cSC4NetworkPlacementParams& params);
 constexpr std::uint32_t kNetworkPlacementExemplarGroup = 0x084344e0;
 
-class cSC4NetworkTool : public cISC4NetworkTool, public cIGZMessageTarget2, public platform::MainSide {
+class cSC4NetworkTool : public cISC4NetworkTool, public cIGZMessageTarget2, public platform::MainSide, public platform::HeardInTurn {
 public:
     explicit cSC4NetworkTool(std::uint32_t networkType);
     cSC4NetworkTool(const cSC4NetworkTool&) = delete;

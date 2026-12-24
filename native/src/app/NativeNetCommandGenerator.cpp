@@ -32,7 +32,7 @@ constexpr std::uint16_t kPort = 0x64c3;
 constexpr std::uint32_t kPollMs = 250;
 constexpr std::uint32_t kTimeoutMs = 5000;
 
-class NetCommandGenerator final : public cIGZMessageTarget2, public platform::MainSide {
+class NetCommandGenerator final : public cIGZMessageTarget2, public platform::MainSide, public platform::HeardInTurn {
 public:
     NetCommandGenerator() : timer_(cRZTimer::kMilliseconds) {}
     virtual ~NetCommandGenerator() { if (server_) server_->Release(); }

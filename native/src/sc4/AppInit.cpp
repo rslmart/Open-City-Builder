@@ -333,8 +333,9 @@ bool cSC4App::IdleWorkDue() {
 platform::TurnNeeds::Need cSC4App::Needs(cIGZMessage2* message) const {
     switch (message->GetType()) {
         case 0xfa0c6390: return Need::No;      // the mouse: NoteInput was called when it moved
-        case 0xba44eb51: return Need::Later;   // what is unused may go
-        default: return Need::Now;
+        case 0x7a104750:                       // a key: a timer is restarted
+        case 0xea8ae29a: return Need::City;    // the city view is up: the state that the city's commands read
+        default: return Need::Free;            // the application's own state; what needs the city takes it by name (DoMessage)
     }
 }
 

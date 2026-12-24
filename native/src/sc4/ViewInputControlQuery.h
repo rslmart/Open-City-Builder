@@ -39,6 +39,7 @@
 #include "sc4/Occupant.h"
 #include "sc4/ViewInputControl.h"
 #include "sc4/cSC4ResponseCurve.h"
+#include "platform/MainSide.h"
 
 namespace gz { class cIGZWinBMP; }
 
@@ -641,7 +642,7 @@ public:
     bool DoMessage(cIGZWin* window, cGZMessage& message) override;
 };
 
-class cSC4ViewInputControlQuery : public cSC4ViewInputControl, public cIGZMessageTarget2 {
+class cSC4ViewInputControlQuery : public cSC4ViewInputControl, public cIGZMessageTarget2, public platform::HeardInTurn {
 public:
     enum EQueryType : std::int32_t { kQueryBuilding = 0, kQueryNetwork = 1 };
 

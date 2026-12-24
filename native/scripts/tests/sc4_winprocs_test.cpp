@@ -126,6 +126,11 @@ int main() {
     CHECK(proc->DoMessage(message) && face1.IsVisible());
     message->SetType(kMessageCameraRotated);
     CHECK(proc->DoMessage(message) && face2.IsVisible() && !face1.IsVisible());
+    host.rotation = 0;   // a copy from the simulation thread carries no views
+    message->SetType(kMessageCameraViewChanged);
+    message->SetVoid1(nullptr);
+    message->SetVoid2(nullptr);
+    CHECK(proc->DoMessage(message) && face1.IsVisible());
     message->SetType(7);
     CHECK(!proc->DoMessage(message));
     cGZMessage stop{gz::kWinProcShutdown, 0, 0, 0};

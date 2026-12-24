@@ -72,11 +72,7 @@ using IC4WinAdviceList = cIGZWinAdviceList;
 class cSC4NewsTickerWinProc : public cIGZMessageTarget2, public gz::cIGZWinProc, public platform::TurnNeeds, public platform::HearsInput {
 public:
     // Port: with the simulation thread it shows copies of the city's advices (sc4/ShownAdvice.h), so what the city says of them needs no city.
-    Need Needs(cIGZMessage2* message) const override {
-        const std::uint32_t type = message->GetType();
-        const bool news = type == kNewsTickerAdviceAdded || type == kNewsTickerAdviceChanged || type == kNewsTickerAdviceTextDirty;
-        return news || type == kNewsTickerAdvisorRemoved ? Need::Free : Need::Later;
-    }
+    Need Needs(cIGZMessage2*) const override { return Need::Free; }
     cSC4NewsTickerWinProc();
     virtual ~cSC4NewsTickerWinProc();
 

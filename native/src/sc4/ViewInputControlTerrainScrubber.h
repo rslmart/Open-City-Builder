@@ -24,6 +24,7 @@
 #include "sc4/View3DWin.h"
 #include "sc4/ViewInputControl.h"
 #include "sc4/cSTETerrain.h"
+#include "platform/MainSide.h"
 
 namespace sc4 {
 
@@ -61,7 +62,7 @@ public:
 ITerrainScrubberHost* TerrainScrubberHost();
 void SetTerrainScrubberHost(ITerrainScrubberHost* host);
 
-class cSC4ViewInputControlTerrainScrubber final : public cSC4ViewInputControl, public cIGZMessageTarget2 {
+class cSC4ViewInputControlTerrainScrubber final : public cSC4ViewInputControl, public cIGZMessageTarget2, public platform::HeardInTurn {
 public:
     cSC4ViewInputControlTerrainScrubber(std::uint32_t brushType, bool freeBrush);   // 0x002b5846
     ~cSC4ViewInputControlTerrainScrubber() override;

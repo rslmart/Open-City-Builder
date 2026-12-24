@@ -138,7 +138,7 @@ void Report(const std::filesystem::path& dll, const NamSettings& s) {
     for (const Row& row : rows) std::fprintf(stderr, "NAM:   %s %s\n", row.name, row.on ? "on" : "off");
 }
 
-class NamTarget final : public cIGZMessageTarget2, public platform::MainSide {
+class NamTarget final : public cIGZMessageTarget2, public platform::MainSide, public platform::HeardInTurn {
 public:
     bool QueryInterface(std::uint32_t iid, void** out) override {
         if (iid != 1 && iid != kGZIID_cIGZMessageTarget2) { *out = nullptr; return false; }

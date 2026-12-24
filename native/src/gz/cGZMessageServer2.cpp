@@ -24,8 +24,11 @@ cGZMessageServer2::~cGZMessageServer2() {
     table.swap(table_);
     std::list<DelayedAddOrRemove> delayed;
     delayed.swap(delayed_);
+    std::vector<cRZAutoRefCount<cIGZMessageTarget2>> retired;
+    retired.swap(retired_);
     table.clear();
     delayed.clear();
+    retired.clear();
 }
 
 bool cGZMessageServer2::QueryInterface(std::uint32_t iid, void** out) {
@@ -67,35 +70,62 @@ static cRZAutoRefCount<cIGZMessage2> NumbersOf(cIGZMessage2* message, cGZMessage
     return cRZAutoRefCount<cIGZMessage2>(copy);
 }
 
+cGZMessageServer2::Need cGZMessageServer2::AskNeed(const platform::TurnNeeds* needs, cIGZMessageTarget2* target, cIGZMessage2* message) {
+    if (needs) return needs->Needs(message);
+    platform::ThreadCheckFail((std::string(typeid(*target).name()) + " does not say what it needs a turn for (platform/MainSide.h)").c_str());
+    return Need::Now;
+}
+
+// Port (OCB-P5 slice 8 N6): the lock is held to copy the listeners and to note what was found, not while their windows are asked what
+// they need or anyone is called: the main thread's free frames take it too (SendFree).
 bool cGZMessageServer2::Deliver(cIGZMessage2* message, const std::function<bool(cIGZMessageTarget2*)>& picks, To to) {
-    std::vector<cRZAutoRefCount<cIGZMessageTarget2>> targets;
+    struct Heard {
+        cIGZMessageTarget2* target;
+        cRZAutoRefCount<cIGZMessageTarget2> kept;
+        const platform::TurnNeeds* needs;
+        bool window, here = false;
+    };
+    std::vector<Heard> heard;
+    bool asking = false;
     {
         std::lock_guard guard(notificationLock_);
         DoDelayedNotificationAdditionsAndRemovalsImmediately();
-        ++walking_;
         std::uint32_t type = message->GetType();
-        Need need = Need::No;
-        bool free = false;
         for (;;) {
             auto found = table_.find(type);
             if (found != table_.end())
-                for (const auto& listener : found->second) {
-                    // (no reference to a window is taken here on another thread)
+                for (const Listener& listener : found->second) {
                     // (one that hears it here, in the send, is as the city's own: not a window for this message)
-                    bool window = to != To::All && isWindow_(listener.get());
-                    const Need asks = window ? platform::NeedOf(listener.get(), message) : Need::No;
-                    if (asks == Need::City) window = false;   // heard as the city's listeners hear it
-                    if (to == To::All || (to == To::OthersThanWindows ? !window : window && (asks == Need::Free) == (to == To::Free))) targets.push_back(listener);
-                    else if (to != To::OthersThanWindows) continue;
-                    else if (asks == Need::Free) free = true;
-                    else need = std::max(need, asks);
+                    const bool window = to != To::All && listener.window;
+                    const bool bare = window && to == To::OthersThanWindows;   // no reference to a window is taken here on another thread
+                    heard.push_back({listener.target.get(), cRZAutoRefCount<cIGZMessageTarget2>(bare ? nullptr : listener.target.get()), listener.needs, window});
+                    asking |= bare;
                 }
             if (type == 0) break;
             type = 0;      // then the listeners of every message
         }
-        if (free) free_.push_back(NumbersOf(message, carry_));
+        if (asking) ++asking_;
+    }
+    Need need = Need::No;
+    bool free = false;
+    for (Heard& one : heard) {
+        bool window = one.window;
+        const Need asks = window ? AskNeed(one.needs, one.target, message) : Need::No;
+        if (asks == Need::City) window = false;   // heard as the city's listeners hear it
+        if (to == To::All || (to == To::OthersThanWindows ? !window : window && (asks == Need::Free) == (to == To::Free))) one.here = true;
+        else if (to != To::OthersThanWindows) continue;
+        else if (asks == Need::Free) free = true;
+        else need = std::max(need, asks);
+    }
+    const cRZAutoRefCount<cIGZMessage2> copy = free ? NumbersOf(message, carry_) : cRZAutoRefCount<cIGZMessage2>();
+    std::vector<cRZAutoRefCount<cIGZMessageTarget2>> targets;
+    {
+        std::lock_guard guard(notificationLock_);
+        for (Heard& one : heard)
+            if (one.here) targets.emplace_back(one.target);   // still there: kept above, or in retired_
+        if (free) free_.push_back(copy);
         if (need != Need::No) held_.push_back({{}, cRZAutoRefCount<cIGZMessage2>(message), {}, need});
-        --walking_;
+        if (asking) --asking_;
     }
     if (picks) std::erase_if(targets, [&](auto& target) { return !picks(target.get()); });
 #if defined(OCB_THREADCHECK)
@@ -145,19 +175,32 @@ void cGZMessageServer2::DoDelayedNotificationAdditionsAndRemovalsImmediately() {
 
 void cGZMessageServer2::AddNow(cIGZMessageTarget2* target, std::uint32_t messageType) {
     TargetList& list = table_[messageType];
-    for (const auto& existing : list)
-        if (existing.get() == target) return;
-    list.emplace_back(target);
+    for (const Listener& existing : list)
+        if (existing.target.get() == target) return;
+    list.push_back({cRZAutoRefCount<cIGZMessageTarget2>(target)});
+    Side(list.back());
+}
+
+void cGZMessageServer2::Side(Listener& listener) const {
+    listener.window = isWindow_ && isWindow_(listener.target.get());
+    listener.needs = listener.window ? dynamic_cast<const platform::TurnNeeds*>(listener.target.get()) : nullptr;
 }
 
 void cGZMessageServer2::HoldForWindows(bool (*isWindow)(cIGZMessageTarget2*), Carry carry) {
     std::lock_guard guard(notificationLock_);
     isWindow_ = isWindow;
     carry_ = carry;
+    for (auto& [type, list] : table_)
+        for (Listener& listener : list) Side(listener);
 }
 
 void cGZMessageServer2::SendFree(bool all) {
+    std::vector<cRZAutoRefCount<cIGZMessageTarget2>> gone;   // removed while another thread asked them: they go here, without the lock
     std::unique_lock lock(notificationLock_);
+    if (asking_ == 0) gone.swap(retired_);
+    lock.unlock();
+    gone.clear();
+    lock.lock();
     while (!free_.empty() && (all || released_ != 0)) {
         const cRZAutoRefCount<cIGZMessage2> message = std::move(free_.front());
         free_.pop_front();
@@ -236,7 +279,8 @@ void cGZMessageServer2::RemoveNow(cIGZMessageTarget2* target, std::uint32_t mess
     if (found == table_.end()) return;
     TargetList& list = found->second;
     for (auto it = list.begin(); it != list.end(); ++it) {
-        if (it->get() == target) {
+        if (it->target.get() == target) {
+            if (it->window && asking_ != 0) retired_.push_back(std::move(it->target));
             list.erase(it);
             if (list.empty()) table_.erase(found);
             return;
@@ -330,8 +374,8 @@ void cGZMessageServer2::SendGeneralMessages() {
             general_.pop_front();
             lock.unlock();
             if (Waits(info.target.get())) {
+                info.need = AskNeed(dynamic_cast<const platform::TurnNeeds*>(info.target.get()), info.target.get(), info.message.get());
                 std::lock_guard guard(notificationLock_);
-                info.need = platform::NeedOf(info.target.get(), info.message.get());
                 if (info.need != Need::No) held_.push_back(std::move(info));   // the post's own reference
             } else {
                 const double start = platform::PerfLogOn() ? platform::PerfNowMs() : 0.0;

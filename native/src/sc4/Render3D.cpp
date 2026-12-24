@@ -21,6 +21,7 @@ static inline int RenderRefBacktrace(void**, int) { return 0; }
 #include "platform/Unwired.h"
 
 #include <algorithm>
+#include <optional>
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -4780,7 +4781,7 @@ void cSC43DRender::UpdateVisibleTerrainMetrics() {
 platform::TurnNeeds::Need cSC43DRender::Needs(cIGZMessage2* message) const {
     const std::uint32_t type = message->GetType();
     const bool zoomed = movers_ && (type == kMsgCameraZoomRotationChanged || type == kMsgCameraZoomRotationDone || type == kMsgCameraMagnificationChanged);
-    return zoomed || (statics_ && type == 0x870bc918) ? Need::City : Need::Now;
+    return zoomed || (statics_ && type == 0x870bc918) ? Need::City : Need::Free;   // the rest is the drawing's own
 }
 
 bool cSC43DRender::DoMessage(cIGZMessage2* message) {
@@ -4791,6 +4792,8 @@ bool cSC43DRender::DoMessage(cIGZMessage2* message) {
     if (!message) return true;
     auto* standard = static_cast<cIGZMessage2Standard*>(message);
     const std::uint32_t type = standard->GetType();
+    std::optional<platform::CityExclusive> whole;   // port: the city's size and terrain are read; a frame without a turn takes the city by name
+    if ((type == 0x26d31ec1 || type == 0x4a9f2ffe) && !platform::OwnsCityLock()) whole.emplace("cityinit");
     if (type == kCityShutdownMessage && movers_) {
         EndMoverEpoch();
     } else if (type == 0xa6b79601 || type == 0xa6b79602) {
