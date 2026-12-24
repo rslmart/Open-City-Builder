@@ -1,6 +1,7 @@
 #include "app/NativeWinMgr.h"
 
 #include "platform/CityLock.h"
+#include "platform/ToolEvents.h"
 
 #include "gz/WinInterfaces.h"
 #include "gz/RZServices.h"
@@ -96,6 +97,7 @@ std::uint64_t WinMgr::RunModalLoop(cIGZWin* window, cIGZFrameWork*, std::uint32_
     platform::AssertMainSide("WinMgr::RunModalLoop");
     if (!modalPump) return abortCode;   // nothing can end the dialog
     platform::NestScope nest;   // the dialog's pump naps and presents without releasing the city lock: no tick under a dialog
+    const platform::EventMods keys(-1);   // live keys in the dialog, not those of a tool's event that opened it
     const platform::PaintScope live(false);   // the dialog's frames are not part of a paint or a handler that opened it
     const platform::ShowScope turns(false);
     ++modalCount;

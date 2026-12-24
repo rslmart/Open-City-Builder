@@ -1262,7 +1262,7 @@ std::uint32_t MainCauses() {
     const sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
     const sc4::cSC43DRender* render = native::CityRenderer();
     const auto bit = [](bool on, platform::TurnCause cause) { return on ? platform::Bit(cause) : 0u; };
-    return bit(!native::HeldInput().Empty() || platform::ToolEventQueue().WaitsForTurn(), Input) | bit(native::ToolTicks(), Tool) |
+    return bit(!native::HeldInput().Empty() || platform::ToolEventQueue().WaitsForTurn(), Input) | bit(platform::ToolEventQueue().State().tick, Tool) |
            bit(view && view->NeedsTurn(), Scroll) |
            bit(native::g_cityInbox.Waiting() != 0 || gMgr->MessagesWait() || SL::spMS->GetMessageQueueSize() != 0 || native::ScriptsRun(), Asked) |
            bit(linuxapp::TimerDue(cRZCallbackTimer::kInTurn), Timer) | bit(native::WindowTickWaits(), Ticks) | (render ? render->DrawingCauses() : 0);
@@ -1543,7 +1543,6 @@ void Frame() {
         native::HandleToolEvents();   // the mouse's events of before this turn
         if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal) {
             PlanFrameStart();
-            if (sc4::cSC43DRender* render = native::CityRenderer()) render->TakeCameraMail();   // the view scrolled since the last step
             if (gMessages2) gMessages2->SendHeld();   // what the simulation thread's ticks sent to the windows
         }
         native::g_cityInbox.Run();   // the turn begins: what the last paint asked for

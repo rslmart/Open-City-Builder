@@ -11,6 +11,7 @@
 #include "gz/Win.h"
 #include "gz/WinInterfaces.h"
 #include "platform/ToolEvents.h"
+#include "rz/cRZKeyboard.h"
 #include "sc4/NetworkToolUI.h"
 #include "sc4/ResourceAsFile.h"
 #include "sc4/ServiceLocator.h"
@@ -153,8 +154,9 @@ struct AskTool final : sc4::cSC4NetworkTool {
     bool potential = false;
     void Reset() override { Note("reset"); }
     void ForceReload() override {}
-    bool DrawNetworkLine(sc4::SC4PointU&, sc4::SC4PointU&, bool, std::uint32_t) override { return true; }
-    void PlaceAllSegments(bool place, bool, bool connect, std::uint32_t) override { Note(std::string(place ? "place" : "try") + (connect ? "+" : "")); potential = place; }
+    bool diagonals = true;
+    bool DrawNetworkLine(sc4::SC4PointU&, sc4::SC4PointU&, bool allow, std::uint32_t) override { diagonals = allow; return true; }
+    void PlaceAllSegments(bool place, bool allow, bool connect, std::uint32_t) override { Note(std::string(place ? "place" : "try") + (connect ? "+" : "")); potential = place; diagonals = allow; }
     bool GetFailureState() override { return false; }
     void GetFailureReasonString(cIGZString&) override {}
     int GetCostOfSolution() override { return 40; }
@@ -227,6 +229,16 @@ void ReleaseAsks() {
         ui->AbortPlacement();
         CHECK(g_calls == plain);
     }
+    // Shift pressed with the button and let go before the simulation thread gets to the press: no diagonals
+    cRZKeyboard::SetKeyStateFunctions(
+        [](std::uint32_t key) {   // VK_SHIFT, as app/NativeGamePause.cpp's InputMods has it on the simulation thread
+            return std::int16_t(key == 0x10 && (platform::HandledKeys(platform::ToolEventQueue().keys) & 0x3) ? -0x8000 : 0);
+        },
+        nullptr);
+    platform::ToolEventQueue().keys = 0;
+    CHECK(Finish({{DownL, 1, 1, 0x11}, {Move, 9, 1, 0x11}, {UpL, 9, 1, 1}}) && !tool->diagonals);
+    ui->AbortPlacement();
+    cRZKeyboard::SetKeyStateFunctions(nullptr, nullptr);
     g_hooks.tool = before;
     control->Release();
     ui->Shutdown();

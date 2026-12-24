@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "app/NativeZoneTool.h"
+#include "platform/CityLock.h"
 #include "rz/cRZMessage2Standard.h"
 
 namespace native {
@@ -11,7 +12,9 @@ namespace {
 struct Tick { cIGZMessageTarget2* target; std::uint32_t interval; bool (*wants)(cIGZMessageTarget2*); };
 std::vector<Tick> g_ticks, g_stepTicks;
 
+// The lists and their targets are the city owner's. The main thread asks ToolTicks' last answer (platform::ToolState::tick).
 void Stop(std::vector<Tick>& ticks, cIGZMessageTarget2* target, std::uint32_t interval) {
+    platform::AssertCityOwner("the tools' ticks");
     std::erase_if(ticks, [&](const Tick& t) { return t.target == target && (interval == 0xffffffffu || t.interval == interval); });
 }
 void Pump(const std::vector<Tick>& ticks, int elapsedMs) {
@@ -28,12 +31,16 @@ void Pump(const std::vector<Tick>& ticks, int elapsedMs) {
 }
 }  // namespace
 
-void StartToolTick(cIGZMessageTarget2* target, std::uint32_t interval, bool (*wants)(cIGZMessageTarget2*)) { g_ticks.push_back({target, interval, wants}); }
+void StartToolTick(cIGZMessageTarget2* target, std::uint32_t interval, bool (*wants)(cIGZMessageTarget2*)) {
+    platform::AssertCityOwner("the tools' ticks");
+    g_ticks.push_back({target, interval, wants});
+}
 void StopToolTick(cIGZMessageTarget2* target, std::uint32_t interval) { Stop(g_ticks, target, interval); }
 void StartStepTick(cIGZMessageTarget2* target, std::uint32_t interval) { g_stepTicks.push_back({target, interval, nullptr}); }
 void StopStepTick(cIGZMessageTarget2* target, std::uint32_t interval) { Stop(g_stepTicks, target, interval); }
 
 bool ToolTicks() {
+    platform::AssertCityOwner("the tools' ticks");
     return std::any_of(g_ticks.begin(), g_ticks.end(), [](const Tick& t) { return !t.wants || t.wants(t.target); });
 }
 void PumpToolTicks(int elapsedMs) { Pump(g_ticks, elapsedMs); }
