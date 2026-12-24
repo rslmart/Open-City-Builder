@@ -24,6 +24,7 @@
 #include "app/NativeAnimationTicks.h"
 #include "app/NativeBoot.h"
 #include "app/NativeSimThread.h"
+#include "app/SimulatorView.h"
 #include "app/NativeZoneTool.h"
 #include "gz/WinGen.h"
 #include "gz/WinMgrBase.h"
@@ -1315,8 +1316,8 @@ struct FakeTextControl final : cGZWin, gz::cIGZWinText {
 cGZFramework* native::BootFramework() { return nullptr; }
 // What app/NativeToolEvents.cpp asks of the app. The renderer is not linked: its camera mail is these two (cSC43DRender::TakeCameraMail).
 namespace native {
-cSC4View3DWin* CityView3DWin();   // app/NativeCitySystems.h and NativeCityView.h
 void TakeCameraMail();
+ShownCity g_shownCity([](CityFigures&) {});
 }
 cSC4View3DWin* g_toolView = nullptr;
 float g_camera = 0, g_mailed = 0;   // the city's camera, and where the drawing's has scrolled to meanwhile (0: nowhere)
@@ -1471,6 +1472,69 @@ void TestToolEventEntry(cSC4View3DWin& view, ToolThread& hooks) {
     CHECK(picked == 1280);
     hooks.app = false;
     g_toolView = nullptr;
+}
+// The end of the view's hidden pause with the game's own simulator and its seam (app/SimulatorView.h): a paint asks the simulation thread for it
+// and no turn is taken. While a dialog is up it waits: behind a parked one until that is gone, behind a tool's one until its answer is in.
+void TestHiddenPauseEnds(cSC4View3DWin& view, ToolThread& hooks, FakeHost& host) {
+    view.DoTemporarySimHiddenResume();   // of before
+    cSC4Simulator simulator;   // never started: paused by nobody
+    static cSC4Simulator* city;
+    city = &simulator;
+    native::SimulatorView sink([] { return city; });
+    ISimulatorPauseSink* const before = std::exchange(View3DWinTestAccess::PauseSink(view), &sink);
+    const bool painted = std::exchange(View3DWinTestAccess::PaintEnabled(view), true), without = host.withoutTurn;
+    g_toolView = &view;
+    hooks.app = true;
+    platform::ToolEvents& queue = platform::ToolEventQueue();
+    queue.hold = [](const std::function<void()>&) {};   // the dialog is shown below
+    static int takes;
+    platform::CityLockData().beforeHook = [] { takes += platform::OnMainThread(); };
+    const auto held = [&] {
+        view.DoTemporarySimHiddenPause();
+        g_ticks += 2100;
+        CHECK(simulator.IsHiddenPaused());
+    };
+    const auto paint = [&] {
+        const platform::PaintScope scope(true);
+        host.withoutTurn = native::PaintsWithoutTurn();
+        CHECK(view.GZPaint() && !View3DWinTestAccess::SimHidden(view));
+    };
+    const auto done = [&] { return LetTheOwner([&] { return queue.Empty(); }); };
+    held();
+    {
+        const platform::CityReleaseWindow free;
+        takes = 0;
+        paint();
+        CHECK(!queue.WaitsForTurn() && !view.NeedsTurn() && takes == 0);
+    }
+    CHECK(done() && !simulator.IsHiddenPaused());
+    held();
+    {
+        const platform::CityExclusive dialog("dialog");
+        paint();
+        CHECK(!queue.Empty() && simulator.IsHiddenPaused());
+    }
+    CHECK(done() && !simulator.IsHiddenPaused());
+    held();
+    bool heldAtAnswer = false;
+    queue.Push({.kind = platform::ToolEventKind::Call, .call = [&] { platform::AskInTurn([] { return true; }, [&](bool) { heldAtAnswer = simulator.IsHiddenPaused(); }); }});
+    CHECK(LetTheOwner([] { return platform::CityLockData().asking.load(); }));
+    {
+        const platform::CityReleaseWindow free;
+        paint();
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        CHECK(!queue.Empty());
+    }
+    CHECK(simulator.IsHiddenPaused());
+    queue.ShowAsked();
+    CHECK(done() && heldAtAnswer && !simulator.IsHiddenPaused());
+    platform::CityLockData().beforeHook = nullptr;
+    queue.hold = nullptr;
+    hooks.app = false;
+    g_toolView = nullptr;
+    host.withoutTurn = without;
+    View3DWinTestAccess::PaintEnabled(view) = painted;
+    View3DWinTestAccess::PauseSink(view) = before;
 }
 void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, ControlLog& log) {
     const auto wait = [](auto&& until) {
@@ -1892,6 +1956,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     }
     TestDragOverPanel(hooks, &host);
     TestToolEventEntry(view, hooks);
+    TestHiddenPauseEnds(view, hooks, host);
     TestToolTicks(hooks);
     {   // beside the simulation thread a scroll switches nothing off: its step draws with the render properties
         host.globalProperties.SetBoolValue(kPropNoPartialBackingStoreCopies, true);
@@ -2403,7 +2468,7 @@ int main() {
         terrain[0] = terrain[1] = terrain[2] = 9.0f;
         CHECK(!view->PickTerrain(0, 0, terrain, true));
         CHECK(terrain[0] == 0.0f && terrain[1] == 0.0f && terrain[2] == 9.0f);
-        cISC4Occupant* occupantOut = reinterpret_cast<cISC4Occupant*>(0x1);
+        sc4::cISC4Occupant* occupantOut = reinterpret_cast<sc4::cISC4Occupant*>(0x1);
         CHECK(!view->PickOccupant(0, 0, occupantOut) && occupantOut == nullptr);
         View3DWinTestAccess::Renderer(*view) = &renderer;
         FakeOccupant occupant;
@@ -2411,7 +2476,7 @@ int main() {
         model.owner = &occupant;
         renderer.pickResult = &model;
         CHECK(view->PickOccupant(3, 4, occupantOut));
-        CHECK(occupantOut == reinterpret_cast<cISC4Occupant*>(&occupant));
+        CHECK(occupantOut == reinterpret_cast<sc4::cISC4Occupant*>(&occupant));
         CHECK(model.releases == 1 && renderer.lastPickX == 3 && renderer.lastPickY == 4);
         // A model without an occupant answers false and is still released.
         FakeModelInstance bareModel;
@@ -3955,7 +4020,7 @@ int main() {
     CHECK(!orphan->SetZoom(1));
     CHECK(!orphan->RotateLeft() && !orphan->RotateRight() && !orphan->SetRotation(1));
     CHECK(!orphan->ZoomIn() && !orphan->ZoomOut() && !orphan->CanZoomIn() && !orphan->CanZoomOut());
-    cISC4Occupant* orphanOccupant = nullptr;
+    sc4::cISC4Occupant* orphanOccupant = nullptr;
     CHECK(!orphan->PickOccupant(0, 0, orphanOccupant) && orphanOccupant == nullptr);
     orphan->RecalcScrollVelocity();                                 // no inputs, no camera: no crash
     orphan->DoScrollBegin();

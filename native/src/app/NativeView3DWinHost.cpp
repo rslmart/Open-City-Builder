@@ -52,7 +52,7 @@
 #include "app/NativeCity.h"
 #include "app/NativeGroundScene.h"
 #include "app/CityInbox.h"
-#include "app/HiddenPause.h"
+#include "app/SimulatorView.h"
 #include "platform/Unwired.h"
 #include "platform/ToolEvents.h"
 #include "app/NativeLighting.h"
@@ -315,53 +315,6 @@ cIGZLanguageUtility* LanguageUtility() {
     cIGZLanguageManager* languages = RZ::LM();   // port: no reference is counted, the city's thread writes texts too (mod "simthread")
     return languages ? languages->GetLanguageUtility(0) : nullptr;
 }
-// SL::spSimulator as the view sees it (+0x238): the city's cSC4Simulator. The view's hidden pause is the simulator's HiddenPause
-// (vslots 0x50 / 0x68), the speed buttons its Pause / Resume / SetSimSpeed.
-class SimulatorView final : public ISimulatorPauseSink {
-public:
-    bool QueryInterface(std::uint32_t, void**) override { return false; }
-    std::uint32_t AddRef() override { return 2; }   // static: the view's reference never frees it
-    std::uint32_t Release() override { return 1; }
-    void Pause() override { native::AskHiddenPause(Sim, true); }
-    void Resume() override { native::AskHiddenPause(Sim, false); }
-    int Speed() override { return speed_ >= 0 ? speed_ : native::g_shownCity.Now().speed; }
-    bool IsPaused() override {
-        if (paused_ >= 0) return paused_ != 0;
-        const auto now = native::g_shownCity.Now();
-        return !now.simulator || now.paused;
-    }
-    void UserPause() override {
-        if (platform::OwnsCityLock()) { if (auto* s = Sim()) s->Pause(); return; }
-        Wish(paused_, 1, [](cSC4Simulator& s) { if (!s.IsPaused()) s.Pause(); });
-    }
-    void UserResume() override {
-        if (platform::OwnsCityLock()) { if (auto* s = Sim()) s->Resume(); return; }
-        Wish(paused_, 0, [](cSC4Simulator& s) { if (s.IsPaused()) s.Resume(); });
-    }
-    void SetSpeed(int speed) override {
-        if (platform::OwnsCityLock()) { if (auto* s = Sim()) s->SetSimSpeed(speed); return; }
-        Wish(speed_, speed, [speed](cSC4Simulator& s) { s.SetSimSpeed(speed); });
-    }
-    void Forget() { speed_ = paused_ = -1; ++wish_; }   // what is shown is the simulator's own again
-private:
-    // A click that has no turn (built-in mod "simthread"): the buttons show what it asks for at once, the simulation thread does it between two
-    // ticks, and in the next frame they show what the simulator then has (an emergency refuses a change of the speed).
-    void Wish(int& shown, int value, std::function<void(cSC4Simulator&)> call) {
-        shown = value;
-        platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [this, wish = ++wish_, call = std::move(call)] {
-            if (auto* s = Sim()) call(*s);
-            native::g_shownCity.Publish();
-            platform::ToolReplyQueue().Make([this, wish] {
-                if (wish != wish_) return;   // a later click
-                Forget();
-                if (sc4::cSC4View3DWin* view = CityView3DWin()) view->ShowSpeedAndPause();
-            });
-        }});
-    }
-    int speed_ = -1, paused_ = -1;   // asked for and not done yet; main thread only
-    std::uint32_t wish_ = 0;
-    static cSC4Simulator* Sim() { return CityComponentAs<cSC4Simulator>(CityComponent::Simulator, kGZCLSID_cSC4Simulator); }
-};
 
 constexpr std::uint32_t kContourHeightMapInstance = 0x07f94205;   // ToggleContourDisplay's height-map texture
 
@@ -777,7 +730,7 @@ struct StubView3DWin final : IView3DWinHost {
         street->Release();
     }
     void MayorRatingChanged() override { if (sc4::cSC4View3DWin* view = CityView3DWin()) native::UpdateMayorRatingBar(*view); }
-    SimulatorView simulator_;
+    native::SimulatorView simulator_{[] { return CityComponentAs<cSC4Simulator>(CityComponent::Simulator, kGZCLSID_cSC4Simulator); }};
     ISimulatorPauseSink* Simulator() override { return CityExists() ? &simulator_ : nullptr; }
     void PreCityInit() override { native::PrepareCityRenderStack(native::BootApplication() ? native::BootApplication()->GetCity() : nullptr); }
     void PostCityInit() override {
