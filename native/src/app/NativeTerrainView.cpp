@@ -622,7 +622,10 @@ scene::TerrainState TerrainViewCityState(sc4::cSC43DRender& render) {
     SC4ViewUtilities* utilities = render.GetViewUtilities();
     if (!g_terrainView || !utilities || !g_groundScene || g_terrainView->Terrain() != &g_groundScene->Terrain()) return {};
     const scene::TerrainState state = g_terrainView->CityState(utilities->Zoom(), utilities->Rotation());
-    if (!state.plumbing) return g_terrainView->TakePipes({}), state;
+    if (!state.plumbing || platform::CitySimThreadMode() != platform::SimThreadMode::Normal) {   // lockstep and a tutorial city draw them with the city
+        g_groundScene->feed.pipes.clear();
+        return state;
+    }
     // The cells that this view shows, between the lowest and the highest ground, and not those that were drawn last: it may have jumped.
     const auto& corner = utilities->ViewFrustumBounds().corner;   // four near ones, then the far ones
     float low[2] = {FLT_MAX, FLT_MAX}, high[2] = {-FLT_MAX, -FLT_MAX};
@@ -638,7 +641,6 @@ scene::TerrainState TerrainViewCityState(sc4::cSC43DRender& render) {
     constexpr float kCell = 16.0f, kMost = 100000.0f;
     const auto cell = [&](float at) { return static_cast<std::int32_t>(std::clamp(at, -kMost, kMost) / kCell); };
     const auto changed = g_terrainView->TakePipes({cell(low[0]), cell(low[1]), cell(high[0]), cell(high[1])});
-    if (platform::CitySimThreadMode() != platform::SimThreadMode::Normal) return state;   // lockstep draws them when something else redraws the place
     for (const sc4::TerrainRect& r : changed)
         render.RedrawPlace({{static_cast<float>(r.left) * kCell, state.lowest, static_cast<float>(r.top) * kCell},
                             {static_cast<float>(r.right + 1) * kCell, state.highest, static_cast<float>(r.bottom + 1) * kCell}});

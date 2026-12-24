@@ -1553,10 +1553,12 @@ void TestViewMovesUnderMouse(cSC4View3DWin& view, ToolThread& hooks) {
     hooks.app = true;
     platform::ToolEvents& queue = platform::ToolEventQueue();
     const std::uint8_t focus = std::exchange(View3DWinTestAccess::FocusState(view), 1);
+    const auto references = [&] { view.AddRef(); return view.Release(); };
     for (const bool hovers : {true, false}) {
         log.hovers = hovers;
         log.heard.clear();
         queue.Publish(view.ToolsNow());
+        const std::uint32_t before = references();
         queue.Push({.kind = platform::ToolEventKind::Call, .call = [&] {   // a step's send, and its end
             cRZMessage2Standard moved;
             moved.SetType(0xa6b79612);
@@ -1568,10 +1570,15 @@ void TestViewMovesUnderMouse(cSC4View3DWin& view, ToolThread& hooks) {
             const platform::CityReleaseWindow free;
             server->SendFree();
         }
-        CHECK(LetTheOwner([&] { return queue.Empty(); }) && !queue.WaitsForTurn());
+        CHECK(LetTheOwner([&] { return queue.Empty(); }) && !queue.WaitsForTurn() && references() == before);   // the count is no atomic one
         CHECK(log.heard == (hovers ? "s:move " : "") && server->HeldCount() == (hovers ? 0u : 1u) && server->HoldsNow() == !hovers && !server->HoldsCall());
         server->SendHeld();
         CHECK(log.heard == (hovers ? "s:move " : "m:move "));
+        if (!hovers) continue;
+        log.heard.clear();   // several while the city is busy: the tools hear the last
+        queue.Push({.kind = platform::ToolEventKind::Call, .call = [] {}});
+        for (int x = 0; x < 3; ++x) queue.Push({.x = x, .resting = true});
+        CHECK(LetTheOwner([&] { return queue.Empty(); }) && log.heard == "s:move ");
     }
     view.DoTemporarySimHiddenResume();
     View3DWinTestAccess::FocusState(view) = focus;

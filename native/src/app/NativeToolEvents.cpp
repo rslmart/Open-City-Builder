@@ -37,7 +37,8 @@ void HandleToolEvents() {
         if (event.resting && !platform::OnMainThread() && !view->ToolsTake(event)) {   // a tool that needs a turn: the view hears of its move again there
             cRZAutoRefCount<cRZMessage2Standard> moved(new cRZMessage2Standard());
             moved->SetType(sc4::kMsgCameraTargetDone);
-            static_cast<cGZMessageServer2*>(SL::spMS2)->Hold(view, moved.get());
+            moved->SetData1(1);   // asks for the turn (View3DWin's Needs). No reference to the window is taken here: its count is the main thread's
+            static_cast<cGZMessageServer2*>(SL::spMS2)->MessageSendTo(moved.get(), [view](cIGZMessageTarget2* target) { return target == view; });
             return;
         }
         pressed = pressed || (event.Pressed() && !event.resting) || event.Key();

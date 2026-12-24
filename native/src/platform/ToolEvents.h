@@ -81,6 +81,7 @@ public:
         {
             const std::lock_guard lock(mutex_);
             if (seen && !seen()) return false;
+            if (event.resting && waiting_.size() > 1 && waiting_.back().resting) waiting_.pop_back();   // the last says it all (the first may be in Drain's hands)
             waiting_.push_back(std::move(event));
             if (WaitsForTurn()) return true;   // behind one that does
             CityLockData().toolEvents.store(true, std::memory_order_relaxed);
