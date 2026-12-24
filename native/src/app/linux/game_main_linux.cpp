@@ -152,7 +152,6 @@ __declspec(dllexport) unsigned long AmdPowerXpressRequestHighPerformance = 1;
 #include "app/NativeRegionScreen.h"
 #include "app/NativeFlora.h"
 #include "app/NativeUi.h"
-#include "app/NativeViewHostParts.h"
 #include "app/NativeWinMgr.h"
 #include "app/NativeWinSC4App.h"
 #include "gz/BufferFontRenderer.h"
@@ -644,8 +643,9 @@ public:
 } gBufferHost;
 
 // nSC4UI's services: the script window builder and the window manager (the default host reaches for engine globals the app lacks)
-class UiHost final : public native::PopupEnabledHost<nSC4UI::INSC4UIHost> {
+class UiHost final : public nSC4UI::INSC4UIHost {
 public:
+    bool PopupModalDialogsEnabled() override { return native::PopupDialogsEnabled(); }
     bool LoadExemplarString(cIGZString& out, sc4::cISCPropertyHolder* holder, std::uint32_t property, sc4::cSCStringDetokenizer* detokenizer) override {
         return native::LoadExemplarString(out, holder, property, detokenizer);
     }
@@ -3040,6 +3040,7 @@ int RunScenario(const std::string& path) {
             words >> id;
             sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
             if (!view) { std::printf("daynight: no city view\n"); continue; }
+            if (id.empty()) { std::printf("daynight: visual time mode %d\n", native::NativeVisualTimeMode()); continue; }   // no id: only the report
             view->DoDayNightMenu(static_cast<std::uint32_t>(std::strtoul(id.c_str(), nullptr, 16)));
             std::printf("daynight %s -> visual time mode %d\n", id.c_str(), native::NativeVisualTimeMode());
         } else if (command == "clock") {   // clock: the city clock's game time and whether it is paused or hidden-paused

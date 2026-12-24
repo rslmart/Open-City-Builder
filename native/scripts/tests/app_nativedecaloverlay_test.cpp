@@ -178,6 +178,7 @@ void TestWaterCells() {
     for (int z = 0; z <= 16; ++z)   // land to the left, a slanted shore, water to the right; rows 12.. are land, but for a pond of one vertex
         for (int x = 0; x <= 16; ++x) terrain.SetAltitudeAtVertex(x, z, z >= 12 ? sea : sea + 4.0f * static_cast<float>(4 + z / 2 - x));
     terrain.SetAltitudeAtVertex(3, 14, sea - 1.0f);
+    terrain.FlipInternalTriangulation(10, 5, true);   // a cell of the water
     auto* render = new cSC43DRender();
     render->AddRef();
     native::AttachDecalOverlays(*render, nullptr, terrain);
@@ -213,7 +214,11 @@ void TestWaterCells() {
                         if (native::viewKnown && (z < native::viewRowBegin || z >= native::viewRowEnd || x < native::viewColStart[row] - 1 ||
                                                   x >= native::viewColEnd[row] + 2)) continue;
                         if (height(x, z) >= sea && height(x + 1, z) >= sea && height(x, z + 1) >= sea && height(x + 1, z + 1) >= sea) continue;
-                        add(x, z), add(x + 1, z), add(x, z + 1), add(x + 1, z), add(x + 1, z + 1), add(x, z + 1);
+                        // the terrain's own two triangles, on the water too
+                        if (terrain.IsTriangulationFlipped(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z)))
+                            add(x, z), add(x + 1, z), add(x, z + 1), add(x + 1, z), add(x + 1, z + 1), add(x, z + 1);
+                        else
+                            add(x, z), add(x + 1, z), add(x + 1, z + 1), add(x, z), add(x + 1, z + 1), add(x, z + 1);
                     }
             }
         }

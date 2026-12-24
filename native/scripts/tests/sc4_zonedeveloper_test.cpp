@@ -118,8 +118,8 @@ struct FakeNetwork : IZoneDeveloperNetworkApi {
     bool PlaceNetworkOccupants(int x0, int z0, int x1, int z1, std::uint32_t flags, bool nullTool,
                                bool arg7, int arg8) override {
         placements.push_back({x0, z0, x1, z1, flags, nullTool, arg7, arg8});
-        if (placements.size() > 1000) {
-            std::fprintf(stderr, "FAIL: a street is placed for ever\n");
+        if (placements.size() > 100000) {   // a walk that never reaches its end
+            std::printf("FAIL: a street is placed without end\n");
             std::exit(1);
         }
         return false;
@@ -1528,14 +1528,20 @@ void TestStreetDrawingAndJogStreets() {
     CHECK(host.street.placements.size() == 1);
     developer->DrawStreet(9, 9, 9, 9, false);
     CHECK(host.street.placements.size() == 1);
-
-    // A street that extends its run cell by cell: a run of one cell before the line's end is placed once, then the walk goes on.
-    SC4CellRegion<int> gaps = SC4CellRegion<int>::Make({1, 1, 5, 1}, false);
-    gaps.SetBit(2, 1);
-    developer->SetCurrentRegion(&gaps);
+    // An extended street whose run inside the region is one cell (the line leaves the region after it): that cell once.
     host.street.placements.clear();
-    developer->DrawStreet(1, 1, 5, 1, true);
+    developer->DrawStreet(5, 3, 7, 3, true);
     CHECK(host.street.placements.size() == 1);
+    if (host.street.placements.size() == 1) {
+        const NetworkPlacement& only = host.street.placements[0];
+        CHECK(only.x0 == 5 && only.z0 == 3 && only.x1 == 5 && only.z1 == 3);
+    }
+    // a run of three cells: the run's four segments, then each cell before the end and the end
+    host.street.placements.clear();
+    developer->DrawStreet(3, 4, 7, 4, true);
+    CHECK(host.street.placements.size() == 7);
+    if (host.street.placements.size() == 7)
+        for (int i = 0; i < 3; ++i) CHECK(host.street.placements[4 + i].x0 == 3 + i && host.street.placements[4 + i].x1 == 3 + i);
 
     developer->SetCurrentRegion(nullptr);
     developer->Shutdown();

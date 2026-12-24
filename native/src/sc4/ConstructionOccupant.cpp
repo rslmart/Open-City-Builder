@@ -861,8 +861,8 @@ void cSC4ConstructionOccupant::AddToRenderer() {
 }
 
 // ==== 0x10017a342 ==============================================================================================
-// Two Gaussian draws a spark, from the roof box: first the face's free horizontal axis (X on the minZ / maxZ faces, Z on
-// maxX / minX), then Y. The faces come from a shuffled 0..3 iterator.
+// The original draws one Gaussian coordinate for the face's two free axes from the roof box, plus the Y coordinate
+// (0x10017a342); the four cases pick the face (minX / maxX / minZ / maxZ) with a shuffled 0..3 iterator.
 void cSC4ConstructionOccupant::RepositionSparks() {
     if (sparks_.empty() || !g_host) return;
     cRZRandom* random = g_host->Random();
@@ -875,15 +875,13 @@ void cSC4ConstructionOccupant::RepositionSparks() {
             sideIterator.Reset(true);
             if (!sideIterator.Next(side)) side = 0;
         }
-        const int fixedAxis = (side == 0 || side == 2) ? 2 : 0;
-        const int freeAxis = 2 - fixedAxis;
-        const auto gaussian = [&](int axis) {
-            return static_cast<float>(random->RandomDoubleRangeGaussianFast(roofBounds_.min[axis], roofBounds_.max[axis]));
-        };
-        float position[3];
-        position[fixedAxis] = (side == 1 || side == 2) ? roofBounds_.max[fixedAxis] : roofBounds_.min[fixedAxis];
-        position[freeAxis] = gaussian(freeAxis);
-        position[1] = gaussian(1);
+        // Windows 0x005cfe20: two draws a spark, the coordinate along its face and then the height. Faces 0 and 2 are the
+        // minimum and maximum Z, faces 1 and 3 the maximum and minimum X.
+        const int along = (side & 1) ? 2 : 0, fixed = 2 - along;
+        float position[3] = {0, 0, 0};
+        position[along] = static_cast<float>(random->RandomDoubleRangeGaussianFast(roofBounds_.min[along], roofBounds_.max[along]));
+        position[fixed] = (side == 1 || side == 2) ? roofBounds_.max[fixed] : roofBounds_.min[fixed];
+        position[1] = static_cast<float>(random->RandomDoubleRangeGaussianFast(roofBounds_.min[1], roofBounds_.max[1]));
         spark->SetPosition(position);
         spark->StartEffect(true);
     }

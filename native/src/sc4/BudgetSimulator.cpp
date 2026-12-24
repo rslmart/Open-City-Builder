@@ -253,11 +253,9 @@ void cSC4BudgetSimulator::KeepMinimumFunds() {
 
 bool cSC4BudgetSimulator::DepositFunds(std::int64_t value) {
     if (value <= 0) return value < 0 ? WithdrawFunds(-value) : true;
+    // Windows 0x00690170: a balance below zero takes the whole deposit, one at or above it stops at the largest value
     const std::int64_t current = funds_;
-    std::int64_t result = INT64_MAX;
-    if (value < INT64_MAX - current) result = current + value;          // saturates for positive balances
-    if (current < 0) result = current + value;
-    funds_ = monthStartFunds_ = result;
+    funds_ = monthStartFunds_ = (current >= 0 && INT64_MAX - current <= value) ? INT64_MAX : current + value;
     PostFundsChangedMessage();
     return true;
 }
