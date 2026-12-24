@@ -1075,7 +1075,8 @@ void cSTETerrainView3D::UpdateLevelCellsFromTerrain(int row, int firstCell, int 
 
 void cSTETerrainView3D::LevelCell(int x, int z, float height) {                                    // 0x10074e7d2
     Shared& s = S();
-    if (x < 0 || z < 0 || static_cast<std::uint32_t>(x) >= s.vertexCountX || static_cast<std::uint32_t>(z) >= s.vertexCountZ) return;
+    // the original (Windows 0x0075976a, 0x00758632) compares with the vertex counts: the cheat's last value runs past the rows
+    if (x < 0 || z < 0 || static_cast<std::uint32_t>(x) >= s.cellCountX || static_cast<std::uint32_t>(z) >= s.cellCountZ) return;
     if (s.feed) {
         scene::LevelCell& cell = s.feed->levelled[{z, x}] = {x, z, height, {}};
         const float at[3] = {static_cast<float>(x) * 16.0f + 8.0f, height, static_cast<float>(z) * 16.0f + 8.0f}, up[3] = {0, 1, 0};
@@ -1123,7 +1124,7 @@ void cSTETerrainView3D::PutLevelQuad(const scene::LevelCell& cell) {
 
 void cSTETerrainView3D::RemoveCellLevelling(int x, int z) {                                        // 0x10074f4e6
     Shared& s = S();
-    if (x < 0 || z < 0 || static_cast<std::uint32_t>(x) >= s.vertexCountX || static_cast<std::uint32_t>(z) >= s.vertexCountZ) return;
+    if (x < 0 || z < 0 || static_cast<std::uint32_t>(x) >= s.cellCountX || static_cast<std::uint32_t>(z) >= s.cellCountZ) return;
     if (s.feed) {
         if (!s.feed->levelled.erase({z, x})) return;
         s.feed->levelChanged.insert({z, x});
