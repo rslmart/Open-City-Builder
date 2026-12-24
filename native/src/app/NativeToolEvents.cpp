@@ -4,8 +4,8 @@
 
 #include "app/NativeCityView.h"
 #include "app/NativeCitySystems.h"
+#include "app/NativeWinMgr.h"
 #include "app/NativeZoneTool.h"
-#include "gz/WinMgrBase.h"
 #include "gz/cGZInputMessages.h"
 #include "platform/CityLock.h"
 #include "platform/PerfLog.h"
@@ -52,35 +52,29 @@ void HandleToolEvents() {
     if (threaded) PublishToolState();   // an event may give a tool's tick something to do, and the main thread asks for that without the city
 }
 
-std::string WhyHeld(gz::cGZWinMgrBase& mgr, sc4::cSC4View3DWin& view, const cGZMessage& message, const std::function<bool()>& pumpFree) {
+std::string WhyHeld(WinMgr& mgr, sc4::cSC4View3DWin* view, const cGZMessage& message) {
     const auto windowName = [](const cIGZWin* window) {
         char name[24];
         std::snprintf(name, sizeof name, "window:%08x", window ? window->GetID() : 0u);
         return std::string(name);
     };
-    const platform::ToolState tools = platform::ToolEventQueue().State();
     const auto named = [](const char* tool, const char* generic) { return std::string(tool ? tool : generic); };
-    if (message.type == kGZMsgKeyDown || message.type == kGZMsgKeyUp || message.type == kGZMsgCharacter) {
-        if (!tools.keys) return tools.router ? "tutorial" : named(tools.noKeys, "keys");
-        if (!pumpFree()) return "posted";
-        if (const cIGZWin* focus = mgr.GZGetFocus(); focus != view.AsIGZWin()) return windowName(focus);
-        return {};   // into the tools' queue, behind what is there
-    }
+    const bool move = message.type == kGZMsgMouseMove, key = message.type == kGZMsgKeyDown || message.type == kGZMsgKeyUp || message.type == kGZMsgCharacter;
+    if (!mgr.InputMayGo(move)) return kWaitsForEarlier;
+    if (platform::OwnsCityLock()) return {};
+    if (!view || !message.type) return "event";
+    const platform::ToolState tools = platform::ToolEventQueue().State();
     if (tools.router) return "tutorial";
-    if (!pumpFree()) return "posted";
-    if (const cIGZWin* window = mgr.NeedsCity(message)) {
-        if (window != view.AsIGZWin()) return windowName(window);
-        if (!view.HoversFree(static_cast<int>(message.param1), static_cast<int>(message.param2))) return "scroll";
-        const bool pressed = message.type != kGZMsgMouseMove || (message.param3 >> 16 & 0x70) != 0;
-        return named(pressed ? tools.noPress : tools.noHover, "tools");
-    }
-    // Free. What the view gets goes into the tools' queue, or behind it (the wheel); all else waits for what is there.
-    if (platform::ToolEventQueue().Unfinished() && mgr.CursorWindow(message) != view.AsIGZWin()) return kWaitsForEarlier;
-    return {};
-}
-
-bool HeldMayGo(const gz::cGZWinMgrBase& mgr) {
-    return !platform::CityWorkerExists() || !platform::ToolEventQueue().Unfinished() || mgr.ModalWindow();
+    if (key && !tools.keys) return named(tools.noKeys, "keys");
+    const bool pumped = mgr.PumpFree();
+    if (!mgr.InputMayGo(move)) return kWaitsForEarlier;   // for a posted one
+    if (!pumped) return "posted";
+    if (key) return mgr.GZGetFocus() == view->AsIGZWin() ? "" : windowName(mgr.GZGetFocus());
+    const cIGZWin* window = mgr.NeedsCity(message);
+    if (!window) return {};
+    if (window != view->AsIGZWin()) return windowName(window);
+    if (!view->HoversFree(static_cast<int>(message.param1), static_cast<int>(message.param2))) return "scroll";
+    return named(move && (message.param3 >> 16 & 0x70) == 0 ? tools.noHover : tools.noPress, "tools");
 }
 
 void PublishToolState() {

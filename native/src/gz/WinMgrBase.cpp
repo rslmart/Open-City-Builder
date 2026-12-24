@@ -228,9 +228,14 @@ bool cGZWinMgrBase::ProcessMouseMessage(cGZMessage& message) {
 cIGZWin* cGZWinMgrBase::NeedsCity(cGZMessage message) const {
     if (modal_) return modal_.get();
     const bool move = message.type == kGZMsgMouseMove;
-    cIGZWin* target = CursorWindow(message);
-    if (!target) return nullptr;   // nobody hears of it
-    if (capture_ && !move && !target->IsEnabled()) return target;
+    cIGZWin* target = capture_.get();
+    if (target) {
+        if (!move && !target->IsEnabled()) return target;
+    } else {
+        auto* main = dynamic_cast<cGZWin*>(mainWindow_.get());
+        target = main ? main->CursorTarget(move, Low32(message.param1), Low32(message.param2)) : nullptr;
+        if (!target) return nullptr;   // nobody hears of it
+    }
     const auto takes = [](cIGZWin* window, std::uint32_t type) { return cGZWin::TakesFree(window, cGZMessage{type, 0, 0, 0}); };
     if (message.type - 7u < 3u && focus_.get() != target && target->GetFlag(kWinFlagCanFocus)) {
         if (focus_ && !takes(focus_.get(), kGZMsgKillFocus)) return focus_.get();
@@ -242,12 +247,6 @@ cIGZWin* cGZWinMgrBase::NeedsCity(cGZMessage message) const {
     }
     ScreenToWindowInMessage(target, message);
     return cGZWin::TakesFree(target, message) ? nullptr : target;
-}
-
-cIGZWin* cGZWinMgrBase::CursorWindow(const cGZMessage& message) const {
-    if (cIGZWin* captured = capture_.get()) return captured;
-    auto* main = dynamic_cast<cGZWin*>(mainWindow_.get());
-    return main ? main->CursorTarget(message.type == kGZMsgMouseMove, Low32(message.param1), Low32(message.param2)) : nullptr;
 }
 
 bool cGZWinMgrBase::PumpFreeCommands() {

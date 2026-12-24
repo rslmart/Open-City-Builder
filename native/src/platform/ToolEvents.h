@@ -7,8 +7,9 @@
 // carried out), and the keys, while all tools hear them so (ToolState::keys): all in the same order. A change of the stack in a turn hands
 // on first what waits here. A dialog that a tool opens (Ask) is the main thread's, in a turn; its answer comes back through this queue,
 // before the events behind it. A key that ends at a shortcut or the windows goes on to the main thread (AwaitMain), before those behind it.
-// The order of input has one rule (port): an input waits while an earlier one is not finished. What is sent here keeps its place in the queue;
-// what is not waits for the queue (Unfinished), but for the input of an open dialog, whose answer finishes what is earlier.
+// All input is one line (port): the window system's events wait in app/NativeGamePause.h's HeldInput, and the oldest is taken when the one before
+// it is finished (Unfinished), wherever that one went: this queue, its later step on the main thread, a window. So who hears an event, and
+// which modifier keys are down, is decided with all before it done. app/NativeWinMgr.h's InputMayGo is the one gate.
 // The tools' answers for the windows (texts at the pointer, the cost, the cursor, the capture) go the other way through ToolReplies.
 #pragma once
 
@@ -41,8 +42,9 @@ struct ToolEvent {
     bool Key() const { return kind >= ToolEventKind::KeyDown; }
     bool ModifierKey() const { return Key() && id - 0x10u < 3u; }   // Shift, Control, Alt: no shortcut is one alone
     bool Pressed() const { return Mouse() && (kind != ToolEventKind::Move || (mods & 0x10) != 0); }   // a part of a drag or a click
-    bool MayChangeTools() const { return kind == ToolEventKind::Command || (kind == ToolEventKind::KeyDown && !ModifierKey()); }
-    bool HoldsBack() const { return Pressed() || Key() || kind == ToolEventKind::Command; }   // ToolEvents::Unfinished
+    // ToolEvents::Unfinished: what waits for it. 0: nothing does; a drag's move: all but another move, for they come faster than the frames.
+    std::uint32_t Weight() const { return kind == ToolEventKind::Move && Pressed() ? kDragMove : Pressed() || Key() || kind == ToolEventKind::Command; }
+    static constexpr std::uint32_t kDragMove = 0x10000;
 };
 
 struct ToolState {
@@ -60,20 +62,6 @@ struct ToolState {
     bool operator==(const ToolState&) const = default;
 };
 
-// The GZ modifier word (Shift 1, Control 2, Alt 4) of the queued mouse or key event that this thread hands on; -1: none.
-inline thread_local int tEventMods = -1;
-struct EventMods {
-    const int before;
-    explicit EventMods(int mods) : before(std::exchange(tEventMods, mods)) {}
-    ~EventMods() { tEventMods = before; }
-};
-// The modifier keys (SDL's mask) for a live key query (app/NativeGamePause.cpp InputMods), `latest` being those of now: while an event is handed
-// on they are the event's own, which a later one may have replaced by now.
-inline std::uint16_t HandledKeys(std::uint16_t latest) {
-    if (tEventMods < 0) return latest;
-    return static_cast<std::uint16_t>((latest & ~0x3c3) | (tEventMods & 1 ? 0x3 : 0) | (tEventMods & 2 ? 0xc0 : 0) | (tEventMods & 4 ? 0x300 : 0));
-}
-
 class ToolEvents {
 public:
     struct Waits { double longestMs = 0; std::uint32_t count = 0; };
@@ -82,11 +70,10 @@ public:
     // the city's view cannot change between the answer and the event's place in the queue (WhileNoMouseWaits).
     bool Push(ToolEvent event, const std::function<bool()>& seen = {}) {
         event.at = PerfNowMs();
-        if (event.MayChangeTools()) changing_.fetch_add(1, std::memory_order_relaxed);
         {
             const std::lock_guard<std::mutex> lock(mutex_);
             if (seen && !seen()) return false;
-            if (event.HoldsBack()) open_.fetch_add(1, std::memory_order_relaxed);
+            open_.fetch_add(event.Weight(), std::memory_order_relaxed);
             waiting_.push_back(std::move(event));
             if (WaitsForTurn()) return true;   // behind one that does
             CityLockData().toolEvents.store(true, std::memory_order_relaxed);
@@ -135,11 +122,9 @@ public:
                 ++waits_.count;
             }
             AssertCityOwner("the tools' events");
-            const EventMods held(event.Mouse() || event.Key() ? static_cast<int>(event.mods & 7) : -1);
             const std::uint32_t view = drops_;
             handle(std::as_const(event));
-            if (event.HoldsBack()) Finished(view);
-            if (event.MayChangeTools()) ++changed_;
+            if (view == drops_) handled_ += event.Weight();   // else the city view went with it, and Drop counts none
         }
     }
     // A dialog. The simulation thread asks; the main thread makes `show` in its next turn, all of it: the windows, the loop, what they say. What
@@ -172,7 +157,7 @@ public:
             if (view == drops_)   // else the city view went under the dialog
                 answers_.push_back([this, view, answer = std::move(answer)] {
                     if (answer) answer();
-                    Finished(view);
+                    if (view == drops_) ++handled_;
                 });
             CityLockData().toolEvents.store(true, std::memory_order_relaxed);
         }
@@ -206,9 +191,11 @@ public:
     // Who did not take the event that waits for the main thread (platform/LeftAllowed.h's names). Set by `takes`.
     void Refused(const char* name) { refusedBy_.store(name, std::memory_order_relaxed); }
     const char* RefusedBy() const { return refusedBy_.load(std::memory_order_relaxed); }
-    // The main thread: is something here not finished? A button, a key, a command, a drag's move or a tool's question, from the send until it is
-    // handled (and, gone on to the main thread, until MainDone); any event once it is refused. A plain move holds nothing back.
-    bool Unfinished() const { return open_.load(std::memory_order_acquire) != 0 || AwaitsMain() || WaitsForTurn(); }
+    // The main thread: is something here not finished that the next input, a mouse move or another, waits for (ToolEvent::Weight)? From the send
+    // until it is handled and State() shows what it did (and, gone on to the main thread, until MainDone); any event once it is refused.
+    bool Unfinished(bool move = false) const {
+        return (open_.load(std::memory_order_acquire) & (move ? ToolEvent::kDragMove - 1 : ~0u)) != 0 || AwaitsMain() || WaitsForTurn();
+    }
     bool Empty() {   // tests and a test script's input verbs
         const std::lock_guard<std::mutex> lock(mutex_);
         return waiting_.empty() && !AwaitsMain();
@@ -220,16 +207,17 @@ public:
     bool Captured() const { return captured_; }
     std::uint32_t NextPress() { return ++press_; }   // main thread only
     std::uint32_t LastPress() const { return press_; }
-    std::atomic<std::uint16_t> keys{0};   // SDL's modifier keys as the main thread last handled an event without a turn, for the simulation thread
+    std::atomic<std::uint16_t> keys{0};   // SDL's modifier keys of the event that the main thread last handled without a turn (app/NativeGamePause.cpp InputMods)
     bool WaitsForTurn() const { return turn_.load(std::memory_order_relaxed); }   // the simulation thread did not take one
-    bool HurriesTurn() {   // ... and a click waits for it, no move only
-        if (!WaitsForTurn()) return false;
+    bool HurriesTurn() {   // ... and a click waits for it, no move only; or a tool asks for a dialog: the simulation stands, no step says so
         const std::lock_guard<std::mutex> lock(mutex_);
-        return std::any_of(waiting_.begin(), waiting_.end(), [](const ToolEvent& e) { return e.kind != ToolEventKind::Move; });
+        return !asked_.empty() || (WaitsForTurn() && std::any_of(waiting_.begin(), waiting_.end(), [](const ToolEvent& e) { return e.kind != ToolEventKind::Move; }));
     }
+    void (*dropInput)() = nullptr;   // the input that has not come here yet (app/NativeGamePause.h)
     void Drop() {   // the city view goes (with the city)
         std::deque<std::function<Answer()>> asked;   // they hold tools: gone after the lock
         std::deque<Answer> answers;
+        if (dropInput) dropInput();
         const std::lock_guard<std::mutex> lock(mutex_);
         waiting_.clear();
         asked.swap(asked_);
@@ -240,8 +228,7 @@ public:
         awaitsMain_.store(false, std::memory_order_relaxed);
         open_.store(0, std::memory_order_relaxed);
         CityLockData().toolEvents.store(false, std::memory_order_relaxed);
-        changing_.store(0, std::memory_order_relaxed);
-        changed_ = 0;
+        handled_ = 0;
         Publish({});
     }
     Waits TakeWaits() {   // since the last call
@@ -257,10 +244,8 @@ public:
         noHover_.store(s.noHover, std::memory_order_relaxed);   // names only: of another moment than the word, they are a tool's still
         noPress_.store(s.noPress, std::memory_order_relaxed);
         noKeys_.store(s.noKeys, std::memory_order_relaxed);
-        if (const std::uint32_t changed = std::exchange(changed_, 0)) changing_.fetch_sub(changed, std::memory_order_release);
+        open_.fetch_sub(std::exchange(handled_, 0), std::memory_order_release);   // after what they set (AwaitMain, asking, the state)
     }
-    // The main thread: the published state may be of a stack that a command or a key still on its way changes.
-    bool Changing() const { return changing_.load(std::memory_order_acquire) != 0; }
     ToolState State() const {
         const std::uint64_t word = state_.load(std::memory_order_relaxed);
         const auto bit = [word](int at) { return (word >> at & 1) != 0; };
@@ -270,9 +255,6 @@ public:
     }
 
 private:
-    void Finished(std::uint32_t view) {   // one of open_, unless its city view went meanwhile (Drop counts none)
-        if (view == drops_) open_.fetch_sub(1, std::memory_order_release);   // after what it set (AwaitMain, asking)
-    }
     Answer NextAnswer() {
         const std::lock_guard<std::mutex> lock(mutex_);
         if (answers_.empty()) return {};
@@ -290,19 +272,24 @@ private:
     Waits waits_;
     std::atomic<bool> turn_{false};   // changed under mutex_
     std::atomic<bool> awaitsMain_{false};
-    std::atomic<std::uint32_t> open_{0};   // events that hold others back and dialogs, until handled
+    std::atomic<std::uint32_t> open_{0};   // the weights of the events and dialogs that are not finished ...
     std::atomic<const char*> refusedBy_{"tools"}, noHover_{nullptr}, noPress_{nullptr}, noKeys_{nullptr};
     std::atomic<std::uint64_t> state_{0};
     int handling_ = 0;         // with the city lock
     bool captured_ = false;    // the same
-    std::uint32_t changed_ = 0;   // the same: those handled since the last Publish
-    std::atomic<std::uint32_t> changing_{0};   // ... and all that the published state may not show
+    std::uint32_t handled_ = 0;   // the same: ... of those handled since the last Publish
     std::uint32_t press_ = 0;  // main thread only
 };
 
 inline ToolEvents& ToolEventQueue() {
     static ToolEvents events;
     return events;
+}
+
+// The modifier keys for a live key query on the main thread, held event or none: those of an event that is not finished, for its later step here;
+// else, and under a dialog that this step opened, `now`.
+inline std::uint16_t KeysOfInput(std::uint16_t now, bool dialog) {
+    return !dialog && ToolEventQueue().Unfinished() ? ToolEventQueue().keys.load() : now;
 }
 
 inline bool OnSimThread() { return CityWorkerExists() && CitySimThreadMode() == SimThreadMode::Normal && !OnMainThread(); }

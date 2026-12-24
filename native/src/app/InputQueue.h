@@ -24,16 +24,9 @@ public:
         held_.push_back({event, text ? text : "", mods, buttons});
     }
     void Hold(Held&& held) { held_.push_back(std::move(held)); }
-    // Each held event leaves the queue before it is handled. A handler that drains in turn (a modal dialog's loop) goes on with
-    // the events behind its own, as it does with the window system's queue.
-    template <class Handle>
-    void Drain(Handle&& handle) {
-        Release([&handle](Held& held) {
-            handle(held);
-            return true;
-        });
-    }
-    // Hands the oldest events to `take` for as long as it takes them; the first that it does not take stays where it was.
+    // Hands the oldest events to `take` for as long as it takes them; the first that it does not take stays where it was. Each leaves the queue
+    // before it is handled: a handler that releases in turn (a modal dialog's loop) goes on with the events behind its own, as it does with the
+    // window system's queue.
     template <class Take>
     void Release(Take&& take) {
         while (!held_.empty()) {

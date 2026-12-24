@@ -11,7 +11,6 @@
 #include "gz/Win.h"
 #include "gz/WinInterfaces.h"
 #include "platform/ToolEvents.h"
-#include "rz/cRZKeyboard.h"
 #include "sc4/DllMods.h"
 #include "sc4/NetworkToolUI.h"
 #include "sc4/ResourceAsFile.h"
@@ -230,16 +229,6 @@ void ReleaseAsks() {
         ui->AbortPlacement();
         CHECK(g_calls == plain);
     }
-    // Shift pressed with the button and let go before the simulation thread gets to the press: no diagonals
-    cRZKeyboard::SetKeyStateFunctions(
-        [](std::uint32_t key) {   // VK_SHIFT, as app/NativeGamePause.cpp's InputMods has it on the simulation thread
-            return std::int16_t(key == 0x10 && (platform::HandledKeys(platform::ToolEventQueue().keys) & 0x3) ? -0x8000 : 0);
-        },
-        nullptr);
-    platform::ToolEventQueue().keys = 0;
-    CHECK(Finish({{DownL, 1, 1, 0x11}, {Move, 9, 1, 0x10}, {UpL, 9, 1}}) && !tool->diagonals);
-    ui->AbortPlacement();
-    cRZKeyboard::SetKeyStateFunctions(nullptr, nullptr);
     g_hooks.tool = before;
     control->Release();
     ui->Shutdown();

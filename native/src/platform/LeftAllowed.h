@@ -16,6 +16,7 @@ inline constexpr Leftover kLeftAllowed[] = {
     {"posted", "N5b"},         // a posted window message that needs the city waits before it
     {"tool:network", "N7"},    // a press while the bridges' window is up
     {"tool:query", "N7"},
+    {"window:0c525b9e", "N7"},   // the bridges' window itself
     // the view's own input. A tool that lacks what is asked for names itself (cSC4ViewInputControl::LeftName); else the generic name
     {"tool:drive", "N9"}, {"tool:pan", "N10a"}, {"tool:sign", "N10a"}, {"tool:life", "N10a"},
     {"tools", "N10a"}, {"scroll", "N10a"}, {"keys", "N10a"}, {"event", "N10a"},

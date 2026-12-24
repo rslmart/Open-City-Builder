@@ -17,6 +17,7 @@
 
 #include "app/NativeBoot.h"
 #include "app/NativeCity.h"
+#include "app/NativeWinMgr.h"
 #include "gz/GZFramework.h"
 #include "platform/ToolEvents.h"
 #include "sc4/AnimationTickManager.h"
@@ -74,11 +75,14 @@ InputQueue<SDL_Event>& HeldInput() {
     return queue;
 }
 
+void DropHeldInput() {
+    HeldInput().Take(~std::size_t{0}, [](const SDL_Event& e) { return e.type >= SDL_EVENT_KEY_DOWN && e.type != SDL_EVENT_KEY_UP; });
+}
+
 std::uint16_t InputMods() {
-    static_assert(SDL_KMOD_SHIFT == 0x3 && SDL_KMOD_CTRL == 0xc0 && SDL_KMOD_ALT == 0x300);   // platform::HandledKeys
-    if (platform::OnSimThread()) return platform::HandledKeys(platform::ToolEventQueue().keys);
-    const auto* held = HeldInput().Current();
-    return platform::HandledKeys(held ? static_cast<std::uint16_t>(held->mods) : SDL_GetModState());
+    if (platform::OnSimThread()) return platform::ToolEventQueue().keys;
+    if (const auto* held = HeldInput().Current()) return static_cast<std::uint16_t>(held->mods);
+    return platform::KeysOfInput(SDL_GetModState(), ActiveWinMgr() && ActiveWinMgr()->ModalWindow());
 }
 
 bool GraphicsDrawPaused() { return g_drawPauseCount != 0; }

@@ -10,6 +10,7 @@ static int failures = 0;
 
 int main() {
     native::InputQueue<char> queue;
+    const auto drain = [&](auto&& handle) { queue.Release([&](auto& held) { return handle(held), true; }); };
     std::string seen;
     char text[] = "typed";
     queue.Hold('m', 0, 0);       // a drag with Shift let go half way
@@ -18,7 +19,7 @@ int main() {
     queue.Hold('t', 0, 1, text);
     queue.Hold('u', 0, 0);
     text[0] = 'X';               // the window system reuses its text
-    queue.Drain([&](auto& held) {
+    drain([&](auto& held) {
         CHECK(queue.Current() == &held);
         seen += held.event + std::to_string(held.mods) + std::to_string(held.buttons) + held.text + ' ';
     });
@@ -35,18 +36,18 @@ int main() {
             const native::InputQueue<char>::Handling live(queue);
             CHECK(!queue.Current());
             queue.Hold('c', 0, 0);
-            queue.Drain([&](auto& inner) { self(self, inner); });
+            drain([&](auto& inner) { self(self, inner); });
             CHECK(!queue.Current());
         }
         CHECK(queue.Current() == &held);
         seen += 'O';
     };
-    queue.Drain([&](auto& held) { handle(handle, held); });
+    drain([&](auto& held) { handle(handle, held); });
     CHECK(seen == "aobcO");
 
     seen.clear();                // a flush from a handler takes the oldest keys that wait, in order; one goes back as it was held, last
     for (const char event : {'f', 'K', 'm', 'L', 'M', 'n'}) queue.Hold(event, event == 'L' ? 5 : 0, 2);
-    queue.Drain([&](auto& held) {
+    drain([&](auto& held) {
         seen += held.event;
         if (held.event == 'L') CHECK(held.mods == 5 && held.buttons == 2);
         if (held.event != 'f') return;
@@ -63,7 +64,7 @@ int main() {
         seen += held.event;
         return true;
     });
-    queue.Drain([&](auto& held) { seen += held.event; });
+    drain([&](auto& held) { seen += held.event; });
     CHECK(seen == "ghi");
 
     if (!failures) std::printf("input queue: ok\n");

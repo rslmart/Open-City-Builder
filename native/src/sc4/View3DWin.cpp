@@ -147,7 +147,7 @@ void SetView3DWinHost(IView3DWinHost* host) { g_host = host; }
 
 // ==================================================================================================== lifecycle
 
-// Port (built-in mod "simthread"): the mouse and the keys are handled without a turn (the host's HandleNow said so), the tools hear of them from
+// Port (built-in mod "simthread"): the mouse and the keys are handled without a turn (native::WhyHeld said so), the tools hear of them from
 // the simulation thread.
 static bool WithoutTurn() { return platform::CityWorkerExists() && !platform::OwnsCityLock(); }
 
@@ -1194,14 +1194,7 @@ bool cSC4View3DWin::GZOnMouseWheel(int x, int y, std::uint32_t modifiers, int de
     lastMessageModifiers_ = modifiers;
     // Port (built-in mod "simthread"): without a turn (InputFree) the view is asked for at once. The tool stack is the simulation
     // thread's then, and no tool takes the wheel (none overrides OnMouseWheel).
-    if (WithoutTurn()) {
-        // A key or a button still on its way may zoom too: the wheel goes behind it, as a command.
-        if (platform::ToolEventQueue().Changing() || platform::ToolEventQueue().Unfinished()) {
-            PushCommand(delta < 1 ? 0x6a935cbau : 0x6a935cb7u, 0);
-            return true;
-        }
-        if (AskView({}, delta < 1 ? -1 : 1, 0)) return true;
-    }
+    if (WithoutTurn() && AskView({}, delta < 1 ? -1 : 1, 0)) return true;
     for (std::size_t i = tools_.size(); i-- > 0;) {
         cSC4ViewInputControl* control = tools_[i];
         if (control) control->AddRef();
@@ -1260,10 +1253,8 @@ bool cSC4View3DWin::GZOnMouseDownL(int x, int y, std::uint32_t modifiers) {   //
     lastMessageModifiers_ = modifiers;
     if (WithoutTurn()) {
         platform::ToolEvents& events = platform::ToolEventQueue();
-        // Before the tools say (a command of a button or the catalog is on its way) the capture is taken: they give it back if none wants it.
-        const bool capture = events.Changing() || events.State().captures;
         pressLost_ = !events.Push({platform::ToolEventKind::DownL, x, y, modifiers, events.NextPress()}, [this] { return SeesCityView(); });
-        if (capture && !pressLost_) GZSetCapture();
+        if (events.State().captures && !pressLost_) GZSetCapture();
         return true;
     }
     pressLost_ = !SeesCityView();
@@ -1512,35 +1503,24 @@ bool cSC4View3DWin::InputFree(const cGZMessage& m) const {
     }
 }
 
-// The LeftName of the first tool on the stack without what is asked for.
-template <class Has>
-const char* cSC4View3DWin::RefuserName(Has&& has) const {
-    for (const auto* list : {&tools_, &persistentTools_})
-        for (auto tool = list->rbegin(); tool != list->rend(); ++tool)
-            if (*tool && !has(**tool)) return (*tool)->LeftName();
-    return nullptr;
-}
-
 platform::ToolState cSC4View3DWin::ToolsNow() const {
     platform::ToolState state;
-    state.noHover = RefuserName([](cSC4ViewInputControl& tool) { return tool.HoverOnSimThread(); });
-    state.noPress = RefuserName([](cSC4ViewInputControl& tool) { return tool.PressOnSimThread(); });
-    state.noKeys = RefuserName([](cSC4ViewInputControl& tool) { return tool.KeysOnSimThread(); });
     cSC4ViewInputControl* top = tools_.empty() ? nullptr : tools_.back();
     state.top = top ? top->GetID() : 0;
     state.depth = static_cast<std::uint8_t>(std::min<std::size_t>(tools_.size(), 0xff));
     state.selfScrolling = top && top->IsSelfScrollingView();
     ICityMouseRouter* router = host_ ? host_->CityMouseRouter() : nullptr;
     state.router = router && router->IsActive();
-    // An event goes down the whole stack (ToolsTake asks it again, with the point).
+    // An event goes down the whole stack (ToolsTake asks it again, with the point). The first tool that lacks something gives its name.
     state.hover = state.press = state.keys = !state.router;
-    for (const auto* list : {&persistentTools_, &tools_})
-        for (cSC4ViewInputControl* control : *list) {
-            if (!control) continue;
-            state.hover = state.hover && control->HoverOnSimThread();
-            state.press = state.press && control->PressOnSimThread();
-            state.captures = state.captures || control->CapturesOnPress();
-            state.keys = state.keys && control->KeysOnSimThread();
+    for (const auto* list : {&tools_, &persistentTools_})
+        for (auto tool = list->rbegin(); tool != list->rend(); ++tool) {
+            if (!*tool) continue;
+            const auto ask = [&](bool has, bool& all, const char*& name) { if (!has && std::exchange(all, false)) name = (*tool)->LeftName(); };
+            ask((*tool)->HoverOnSimThread(), state.hover, state.noHover);
+            ask((*tool)->PressOnSimThread(), state.press, state.noPress);
+            ask((*tool)->KeysOnSimThread(), state.keys, state.noKeys);
+            state.captures = state.captures || (*tool)->CapturesOnPress();
         }
     return state;
 }
@@ -1618,13 +1598,12 @@ bool cSC4View3DWin::CommandAbove(std::uint32_t key, std::uint32_t modifiers) {
     return false;
 }
 
-// The simulation thread hands over: the events behind wait in the queue until `step` is made (platform/ToolEvents.h), with the modifier keys
-// of the event now handled. A city view that goes drops the reply, the call and the queue together.
+// The simulation thread hands over: the event is not finished, and all behind it waits, until `step` is made (platform/ToolEvents.h). A city
+// view that goes drops the reply, the call and the queue together.
 void cSC4View3DWin::ToMain(std::function<void()> step) {
     platform::ToolEventQueue().AwaitMain();
-    platform::ToolReplyQueue().Make([this, step = std::move(step), mods = platform::tEventMods] {
-        const auto run = [step, mods] {
-            const platform::EventMods keys(mods);
+    platform::ToolReplyQueue().Make([this, step = std::move(step)] {
+        const auto run = [step] {
             step();
             platform::ToolEventQueue().MainDone();
         };
@@ -1635,11 +1614,14 @@ void cSC4View3DWin::ToMain(std::function<void()> step) {
 
 const char* cSC4View3DWin::LeftName(const platform::ToolEvent& event) const {
     if (ToolsNow().router) return "tutorial";
-    const char* name = RefuserName([&](cSC4ViewInputControl& tool) {   // what ToolsTake asks of each for this event
+    const auto takes = [&](cSC4ViewInputControl& tool) {   // what ToolsTake asks of each for this event
         if (event.Key() || event.kind == platform::ToolEventKind::Command) return tool.StacksOnSimThread();
         return (event.Pressed() ? tool.PressOnSimThread() : tool.HoverOnSimThread()) && tool.TakesOnSimThread(event);
-    });
-    return name ? name : "tools";
+    };
+    for (const auto* list : {&tools_, &persistentTools_})
+        for (auto tool = list->rbegin(); tool != list->rend(); ++tool)
+            if (*tool && !takes(**tool)) return (*tool)->LeftName() ? (*tool)->LeftName() : "tools";
+    return "tools";
 }
 
 bool cSC4View3DWin::Shortcut(std::uint32_t key, std::uint32_t modifiers, bool down) {

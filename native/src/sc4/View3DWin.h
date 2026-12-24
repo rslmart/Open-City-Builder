@@ -976,8 +976,6 @@ public:
     void ToMain(std::function<void()> step);   // the rest of the event now handled is made on the main thread, with the city
     bool CommandAbove(std::uint32_t key, std::uint32_t modifiers);   // a window above has a command for the release (platform::KeyCommands)
     const char* LeftName(const platform::ToolEvent& event) const;   // platform/LeftAllowed.h: why it waits for the main thread
-    template <class Has>
-    const char* RefuserName(Has&& has) const;                       // ... the name of the first tool without `has`, or null
     void ToolsHandle(const platform::ToolEvent& event);   // the tools' part of an event (the city's owner)
     platform::ToolState ToolsNow() const;  // the same
 
