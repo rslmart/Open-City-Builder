@@ -806,6 +806,7 @@ public:
     virtual bool PaintsWithoutTurn() { return false; }
     virtual bool ScrollsWithoutTurn() { return false; }
     virtual bool ScrollView(float, float) { return false; }
+    virtual int DrawnZoom() { return 0; }   // its zoom level, without the city
     // A zoom or a rotation that the player asks for is made by the simulation thread's next step, and no picture waits for it
     // (cSC43DRender::AskView). AskedView: the newest view, its zoom the virtual one; false: it is made at once. Also asked by the simulation
     // thread, for a key that it got with the tools' events.

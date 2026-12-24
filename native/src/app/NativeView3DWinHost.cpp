@@ -894,6 +894,7 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
         return render && render->ScrollsFreely();
     }
     bool ScrollView(float angle, float distance) override { return native::CityRenderer()->ScrollView(angle, distance); }
+    int DrawnZoom() override { return native::CityRenderer()->GetCameraControl()->Zoom(); }
     bool AskedView(int& zoom, int& rotation) override {
         sc4::cSC43DRender* render = native::CityRenderer();
         if (!render || !(platform::OnSimThread() ? render->StepZooms() : render->ZoomsFreely())) return false;   // (a tool's thread: a key)

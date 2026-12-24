@@ -815,7 +815,7 @@ void cSC4View3DWin::RecalcScrollVelocity() {                                // 0
     int x = edgeScrollX_;
     int y = edgeScrollY_;
     const bool keyboard = (keyboardX != 0) || (keyboardScrollY_ != 0);
-    const int zoom = cameraControl_ ? cameraControl_->Zoom() : 0;
+    const int zoom = !cameraControl_ ? 0 : host_ && WithoutTurn() ? host_->DrawnZoom() : cameraControl_->Zoom();
     float speedScale = 0.0f;
     if (cameraControl_) speedScale = std::pow(kScrollSpeedBase, static_cast<float>(zoom));
     if (host_) {

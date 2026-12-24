@@ -1146,6 +1146,8 @@ struct FakeHost final : IView3DWinHost {
     bool PaintsWithoutTurn() override { return withoutTurn; }
     bool ScrollsWithoutTurn() override { return freeScroll; }
     bool ScrollView(float, float distance) override { freeScrolls.push_back(distance); return true; }
+    int drawnZoom = 0;
+    int DrawnZoom() override { return drawnZoom; }
     bool holdCityWork = false;
     std::vector<std::function<void()>> cityWork;
     void AskCity(std::function<void()> call) override { holdCityWork ? cityWork.push_back(std::move(call)) : call(); }
@@ -1751,6 +1753,19 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         host.toolToCreate->Release();
         host.toolToCreate = nullptr;
         mgr.capture = nullptr;
+    }
+    {   // the speed of a scroll goes by the zoom that is seen, while the city's camera is another thread's
+        host.drawnZoom = view.CameraControl()->Zoom() + 1;
+        View3DWinTestAccess::KeyboardScrollX(view) = 1;
+        view.RecalcScrollVelocity();
+        const float speed = View3DWinTestAccess::ScrollSpeed(view);
+        {
+            const platform::CityReleaseWindow free;
+            view.RecalcScrollVelocity();
+        }
+        CHECK(speed > 0 && std::fabs(View3DWinTestAccess::ScrollSpeed(view) - speed * kScrollSpeedBase) < 1e-5f);
+        View3DWinTestAccess::KeyboardScrollX(view) = 0;
+        View3DWinTestAccess::Scrolling(view) = false;
     }
     {   // a tool's data view switches the filter on the simulation thread: that draws all of the view anew itself, and this window, which
         // hears of it only with the city, asks for no turn
