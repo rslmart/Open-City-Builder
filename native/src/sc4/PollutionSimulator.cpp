@@ -687,7 +687,7 @@ float cSC4PollutionSimulator::eatGarbage(float amount, std::uint32_t& incinerato
             taken = 0.0f;
             budget = 0;
         } else {
-            budget -= static_cast<std::uint32_t>(RoundToEven(amount));
+            budget -= static_cast<std::uint32_t>(amount);   // rounded down (Windows 0x006e3905, 0x006e39c0): 3.7 costs 3
             taken = amount;
             amount = 0.0f;
         }

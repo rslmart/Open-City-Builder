@@ -222,6 +222,14 @@ int main() {
     CHECK(sim.wasteToEnergyThisMonth_ == 8 && sim.incineratedThisMonth_ == 0);
     eaten = sim.eatGarbage(5.0f, incin, wte);                     // waste-to-energy still has room
     CHECK(wte == 17 && incin == 20 && sim.wasteToEnergyThisMonth_ == 13);
+    {
+        // a fraction costs its whole part: 3.7 takes 3 of the room, 0.75 none
+        const auto burnt = sim.wasteToEnergyThisMonth_;
+        std::uint32_t room = 50, other = 0;
+        CHECK(sim.eatGarbage(3.7f, other, room) == 3.7f && room == 47);
+        CHECK(sim.eatGarbage(0.75f, other, room) == 0.75f && room == 47);
+        sim.wasteToEnergyThisMonth_ = burnt;
+    }
     eaten = sim.eatGarbage(100.0f, incin, wte);                   // budget 17 <= 100: emptied, quirk
     CHECK(wte == 0 && sim.wasteToEnergyThisMonth_ == 13);
     CHECK(incin == 0 && sim.incineratedThisMonth_ == 0);           // 20 <= 100: emptied by the same quirk
