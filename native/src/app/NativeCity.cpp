@@ -30,6 +30,9 @@
 #include "app/NativeBoot.h"
 #include "app/NativeFlora.h"
 #include "app/NativeLotSerial.h"
+#include "app/NativeModelMaker.h"
+#include "sc4/ModelMaker.h"
+#include "sc4/Render3D.h"
 #include "app/NativeUi.h"
 #include "app/NativeBuildingDevelopment.h"
 #include "app/NativeGrowthDevelopers.h"
@@ -410,6 +413,7 @@ public:
     std::uint32_t Release() override { return 1; }
     bool DoMessage(cIGZMessage2* message) override {
         if (!message || message->GetType() != kMessageSaveStarted) return true;
+        if (sc4::cSC4ModelMaker* maker = CityModelMaker(); maker && maker->FinishFilterWalk() && CityRenderer()) CityRenderer()->ForceFullRedraw();
         auto* standard = static_cast<cIGZMessage2Standard*>(message);
         auto* segment = static_cast<cIGZPersistDBSegment*>(standard->GetVoid1());
         auto* path = static_cast<cIGZString*>(standard->GetVoid3());

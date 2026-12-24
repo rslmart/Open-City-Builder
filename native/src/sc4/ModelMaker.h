@@ -92,6 +92,7 @@
 // cSC4ZoomRotationModelChangeOccupantFilter). Every seam method mirrors one original call and carries its slot /
 // address in the comment.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -501,8 +502,10 @@ public:
     // terrain cell anew. A zoom or rotation change must not come while it is held.
     void HoldViewUpdates(bool hold) { deferViewUpdate_ = hold; }
     // Port (mod "simthread"): the walk for a changed view filter in pieces, for the simulation thread between its ticks. True: the last one.
-    bool FilterWalkWaiting() const { return !filterWalk_.empty(); }
+    bool FilterWalkWaiting() const { return filterWaits_.load(std::memory_order_relaxed); }   // any thread
     bool FilterWalkPiece(double maxMs);
+    // All that is left of it, at once: a save writes the ground's hiding flags. True: there was something.
+    bool FinishFilterWalk();
     IModelAnimationCoordinator* AnimationCoordinator() const { return animationCoordinator_; }
     bool IsInitialized() const { return initialized_; }
     bool BackgroundLoadingEnabled() const { return backgroundLoading_; }
@@ -546,6 +549,7 @@ private:
     std::uint32_t stream58_ = 0;                    // +0x58
     bool deferViewUpdate_ = false;                  // +0x5c
     std::vector<char> filterWalk_;                  // port: the occupant manager's cells, by x and z: 1, its occupants wait for the new view filter
+    std::atomic<bool> filterWaits_{false};          // port: a walk is under way
     bool shadowsStale_ = false;                     // port: the render properties changed since the last tick
     std::uint8_t pad5d_[3] = {};                    // +0x5d..+0x5f
     int pendingZoom_ = 0;                           // +0x60
