@@ -1378,8 +1378,9 @@ void PlotFrame() {
                   static_cast<unsigned long long>(stats.again), stats.differences);
     gLaps.scene += text;
     const cStaticScene& statics = *render->Statics();
-    std::snprintf(text, sizeof text, " statics=%zu sentbytes=%llu sentpages=%u sentlists=%u staticdiff=%u", stats.statics, static_cast<unsigned long long>(statics.sent.bytes),
-                  statics.sent.pages, statics.sent.quadrants, statics.differences);
+    const scene::StaticPicture& picture = statics.drawing.link.Current().body;   // the counts of what it was sent: a step may count on
+    std::snprintf(text, sizeof text, " statics=%zu sentbytes=%llu sentpages=%u sentlists=%u staticdiff=%u", stats.statics, static_cast<unsigned long long>(picture.sentBytes),
+                  picture.sentPages, picture.sentLists, statics.differences);
     gLaps.scene += text;
     // Turns whose static view was drawn without the city, and those that held it: for the terrain or the light; pictures without a turn that
     // drew what a step brought. deferred: steps that made no picture, as a part of it was not whole, and the longest time of that in ms.
