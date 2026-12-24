@@ -28,6 +28,9 @@ struct CityFigures {   // as it stands: no city
     bool held = false, saveDisabled = false;   // paused by anybody, a dialog or the view too; no save now
     bool target = false;   // the active situation has one, there
     float targetAt[3] = {};
+    // what the vehicle, day / night and signs menus show
+    bool situationIndicator = false, signsVisible = true;
+    int visualTimeMode = 0;
     bool missions = false;   // there is a situation manager; the seconds are its active situation's
     struct Demand { float min = 0, max = 0, value = 0; } demands[std::size(kShownDemands)];
     float missionLimit = 0.0f, missionRemaining = 0.0f;

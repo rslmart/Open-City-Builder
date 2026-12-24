@@ -529,6 +529,7 @@ static bool ChangesTools(std::uint32_t command) {
 }
 
 constexpr std::uint32_t kDefaultBrushItem = 0x0cbc4f04u;   // ours: the default terrain brush, its id brush * 2 + flag
+constexpr std::uint32_t kButtonToolItem = 0x0cbc4f05u;     // ours: the tool of a dispatch or power-line button, its id the button
 
 // The catalog items whose tool the simulation thread makes: flora, a zone, a network or an intersection, a lot, a terrain brush, a
 // disaster, and the global terrain tool that is a tool (7, level terrain).
@@ -2169,6 +2170,9 @@ void cSC4View3DWin::InvokeCatalogItemCommand(std::uint32_t itemType, std::uint32
         case kDefaultBrushItem:
             ApplyDefaultTerrainBrush(static_cast<int>(id / 2), (id & 1) != 0);
             break;
+        case kButtonToolItem:
+            InvokeButtonTool(id);
+            break;
         case 0x6a5ac478u:                                               // a global terrain tool
             if (closeMenu) CloseSecondaryMenu();
             RunGlobalTerrainTool(static_cast<int>(id));
@@ -2247,25 +2251,28 @@ void cSC4View3DWin::DoLandscapeMenu(cIGZWin* sender, std::uint32_t button) {
 }
 
 // DoDisasterCopingMenu (0x10078dbb0): the emergency palette. 0x1 opens its tertiary menu, 0x992fd36 jumps to the next disaster, the
-// others pick a dispatch tool (0x33 -> 0, 0x69a30679 -> 1, 0x4bfc8c2f -> 6, 0x6bfc8c55 -> 5).
+// others pick a dispatch tool.
 void cSC4View3DWin::DoDisasterCopingMenu(cIGZWin* sender, std::uint32_t button) {
     (void)sender;
-    int type = -1;
     switch (button) {
         case 0x1u: InvokeTertiaryMenu(0x09de3002u, 0x09de8798u, 0x1u); return;
         case 0x992fd36u: if (host_) host_->GoToNextDisaster(); return;
-        case 0x33u: type = 0; break;
-        case 0x69a30679u: type = 1; break;
-        case 0x4bfc8c2fu: type = 6; break;
-        case 0x6bfc8c55u: type = 5; break;
+        case 0x33u: case 0x69a30679u: case 0x4bfc8c2fu: case 0x6bfc8c55u: InvokeButtonTool(button); return;
         default: return;
     }
+}
+
+// The dispatch buttons (0x33 -> type 0, 0x69a30679 -> 1, 0x4bfc8c2f -> 6, 0x6bfc8c55 -> 5) and the power-line one (0x32, network type 5) make
+// their tool without asking whether the city allows tools, which the commands for the same tools ask.
+void cSC4View3DWin::InvokeButtonTool(std::uint32_t button) {
     if (!host_) return;
-    if (cSC4ViewInputControl* tool = host_->CreateDispatchTool(type)) {
-        tool->AddRef();
-        SetCurrentViewInputControl(tool, 2);
-        tool->Release();
-    }
+    if (WithoutTurn()) return PushCommand(button, kButtonToolItem);   // port: the tool is made with the city
+    cSC4ViewInputControl* tool = button == 0x32u ? host_->CreateNetworkTool(5)
+        : host_->CreateDispatchTool(button == 0x33u ? 0 : button == 0x69a30679u ? 1 : button == 0x4bfc8c2fu ? 6 : 5);
+    if (!tool) return;
+    tool->AddRef();
+    SetCurrentViewInputControl(tool, 2);
+    tool->Release();
 }
 
 // DoVehicleMenu (0x10078e108): the vehicle palette (0xabb27a7a, with the city-situation indicator toggle 0xebfac720 set from the
@@ -2341,13 +2348,7 @@ void cSC4View3DWin::DoTransportMenu(cIGZWin* sender, std::uint32_t button, std::
 void cSC4View3DWin::DoUtilitiesMenu(cIGZWin* sender, std::uint32_t button) {
     if (button == 0x32u) {
         CloseTertiaryMenu();
-        if (host_) {
-            if (cSC4ViewInputControl* tool = host_->CreateNetworkTool(5)) {   // the power-line tool
-                tool->AddRef();
-                SetCurrentViewInputControl(tool, 2);
-                tool->Release();
-            }
-        }
+        InvokeButtonTool(button);
         return;
     }
     if (button != 0x35u && button != 0x39u && button != 0x40u) return;
@@ -3565,8 +3566,8 @@ bool In(std::uint32_t value, std::initializer_list<std::uint32_t> list) {
 // the pause, which the simulation thread is asked for (ISimulatorPauseSink, the host for the speed selector's arrows), the buttons that choose
 // a tool (their command goes to the simulation thread; not the routes' query, whose legend has windows), the mission panel's two that only
 // show and hide its parts, the buttons that open a menu made of a script alone or a catalog made of resources alone (nothing in either is read
-// from the city), the landscape palette's brushes, and the buttons that nothing here acts on. With memo.submenus on, a toolbar button may
-// reopen a catalog instead.
+// from the city), the landscape palette's brushes, those listed below, and the buttons that nothing here acts on. With
+// memo.submenus on, a toolbar button may reopen a catalog instead.
 bool cSC4View3DWin::HearsFree(const cGZMessage& m) const {
     if (gz::IsNoClick(m)) return true;
     const auto button = static_cast<std::uint32_t>(m.param2);
@@ -3577,7 +3578,10 @@ bool cSC4View3DWin::HearsFree(const cGZMessage& m) const {
                       // the landscape palette's menus and brushes
                       In(button, {0x8991ee08u, 0x49e95d2bu, 0x8a32dddbu, 0x36u, 0xea32ddbbu, 0xea32dde5u, 0x4a32ddc7u, 0x899231e6u, 0x0a32ddd2u}) ||
                       // the catalog menus that read nothing from the city: zones, landscape, flora, disasters
-                      In(button, {0x29920899u, 0xa998af42u, 0xc998af00u, 0xc99231dau, 0x152231f3u, 0x6a3d638cu, 0x29923215u, 0x4a22ea06u, 0x69b9324au});
+                      In(button, {0x29920899u, 0xa998af42u, 0xc998af00u, 0xc99231dau, 0x152231f3u, 0x6a3d638cu, 0x29923215u, 0x4a22ea06u, 0x69b9324au}) ||
+                      // the vehicle palette and its indicator toggle, day / night, signs (what they show is published), a tertiary menu's close
+                      // button, the dispatch and power-line tools' buttons
+                      In(button, {0xabb27a7au, 0xebfac720u, 0xa9ed5617u, 0xab9537b7u, 0x2992f72cu, 0x32u, 0x33u, 0x69a30679u, 0x4bfc8c2fu, 0x6bfc8c55u});
     if (menu) return m.param1 == gz::kBtnCmdActivated && !submenus::On();
     for (const ButtonCommand& entry : kButtonCommands)
         if (entry.button == button)

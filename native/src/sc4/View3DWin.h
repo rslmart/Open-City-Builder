@@ -997,6 +997,7 @@ public:
     void DoDayNightMenu(std::uint32_t button);                              // @ 0x10078ca8c
     void DoLandscapeMenu(cIGZWin* sender, std::uint32_t button);            // @ 0x10078c690
     void DoDisasterCopingMenu(cIGZWin* sender, std::uint32_t button);       // @ 0x10078dbb0
+    void InvokeButtonTool(std::uint32_t button);                            // port: a dispatch or power-line button's tool
     void DoVehicleMenu(cIGZWin* sender, std::uint32_t button);              // @ 0x10078e108
     // data3: the message's third word (memo.submenus.dll's submenu id for its submenu buttons)
     void DoTransportMenu(cIGZWin* sender, std::uint32_t button, std::uint32_t data3 = 0);   // @ 0x10078dd12

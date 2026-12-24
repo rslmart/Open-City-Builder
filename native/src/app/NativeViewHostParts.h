@@ -4,8 +4,10 @@
 #include <cstdint>
 
 #include "app/NativeWinMgr.h"
+#include "app/ShownCity.h"
 #include "gz/RZServices.h"
 #include "gz/cIGZString.h"
+#include "platform/ToolEvents.h"
 #include "sc4/CommandSystemSupport.h"
 #include "sc4/MissingPluginDataReporter.h"
 #include "sc4/SC4Utilities.h"
@@ -36,6 +38,28 @@ protected:
 template <class Host> class PopupDialogsHost : public PopupEnabledHost<Host> {
 public:
     bool PopupModalDialogsSafe() override { return this->DialogsCanRun() && sc4::SC4GetPopupModalDialogsSafe(); }
+};
+
+// What the vehicle, day / night and signs menus show and change. The city's owner asks the city. The main thread without it (built-in mod
+// "simthread") shows the published value, and its change goes to the city behind the tools' events.
+template <class Host> class MenuFlagsHost : public Host {
+public:
+    bool CitySituationIndicatorVisible() override { return platform::OwnsCityLock() ? LiveIndicator() : g_shownCity.Now().situationIndicator; }
+    void SetCitySituationIndicatorVisible(bool visible) override {
+        if (platform::OwnsCityLock()) return SetLiveIndicator(visible);
+        platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [this, visible] {
+            SetLiveIndicator(visible);
+            g_shownCity.Publish();
+        }});
+    }
+    int VisualTimeMode() override { return platform::OwnsCityLock() ? LiveVisualTimeMode() : g_shownCity.Now().visualTimeMode; }
+    bool SignsAndLabelsVisible() override { return platform::OwnsCityLock() ? LiveSignsAndLabels() : g_shownCity.Now().signsVisible; }
+
+protected:
+    virtual bool LiveIndicator() = 0;   // the city's owner's
+    virtual void SetLiveIndicator(bool visible) = 0;
+    virtual int LiveVisualTimeMode() = 0;
+    virtual bool LiveSignsAndLabels() = 0;
 };
 
 // The toolbar's texts, in the game's language.

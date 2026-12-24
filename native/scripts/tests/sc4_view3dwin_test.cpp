@@ -1146,9 +1146,10 @@ struct FakeHost final : IView3DWinHost {
     std::uint32_t lastPlaceLot = 0;
     cSC4ViewInputControl* CreatePlaceLotTool(std::uint32_t lot) override { ++placeLots; lastPlaceLot = lot; return toolToCreate; }
     cSC4ViewInputControl* CreateDemolishTool() override { return toolToCreate; }
-    cSC4ViewInputControl* CreateNetworkTool(int) override { return toolToCreate; }
+    std::vector<int> buttonTools;   // a network tool's type as 100 + type, a dispatch tool's as it is
+    cSC4ViewInputControl* CreateNetworkTool(int type) override { buttonTools.push_back(100 + type); return toolToCreate; }
     cSC4ViewInputControl* CreateQueryTool(int, std::uint32_t) override { return toolToCreate; }
-    cSC4ViewInputControl* CreateDispatchTool(int) override { return toolToCreate; }
+    cSC4ViewInputControl* CreateDispatchTool(int type) override { buttonTools.push_back(type); return toolToCreate; }
     cSC4ViewInputControl* CreateLabelTool() override { return toolToCreate; }
     cSC4ViewInputControl* CreateSignLabelDemolishTool() override { return toolToCreate; }
     bool CursorOverView(cIGZWin*, int& x, int& y) override { x = 33; y = 44; return true; }
@@ -1725,6 +1726,39 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         signs->Release();
         tool->Release();
         sender->Release();
+    }
+    {   // the menus whose buttons show published values, the close button, and the dispatch and power-line buttons, which make their tools with
+        // the city, also where it allows none
+        for (const std::uint32_t id : {0xabb27a7au, 0xebfac720u, 0xa9ed5617u, 0xab9537b7u, 0x2992f72cu, 0x32u, 0x33u, 0x69a30679u, 0x4bfc8c2fu,
+                                       0x6bfc8c55u})
+            CHECK(button(id));
+        ControlLog toolLog;
+        toolLog.stacks = true;
+        host.toolToCreate = new TestControl(toolLog);
+        host.toolToCreate->AddRef();
+        const bool allowed = std::exchange(host.canZone, false);
+        host.buttonTools.clear();
+        auto* const sender = new cGZWin(&mgr);
+        sender->AddRef();
+        for (const std::uint32_t id : {0x32u, 0x33u, 0x69a30679u, 0x4bfc8c2fu, 0x6bfc8c55u}) {
+            hooks.stops = true;
+            {
+                const platform::CityReleaseWindow free;
+                cGZMessage click{kGZMsgCommand, gz::kBtnCmdActivated, id, 0};
+                view.DoMessage(sender, click);
+                CHECK(!view.GetCurrentViewInputControl() && platform::ToolEventQueue().Changing());
+            }
+            hooks.stops = false;
+            hooks.HandleToolEvents();
+            CHECK(view.GetCurrentViewInputControl() == host.toolToCreate);
+            platform::ToolEventQueue().Publish(view.ToolsNow());
+            CHECK(view.RemoveCurrentViewInputControl(false));
+        }
+        CHECK((host.buttonTools == std::vector<int>{105, 0, 1, 6, 5}));
+        sender->Release();
+        host.canZone = allowed;
+        host.toolToCreate->Release();
+        host.toolToCreate = nullptr;
     }
     TestDragOverPanel(hooks, &host);
     platform::ToolEventQueue().Drop();
