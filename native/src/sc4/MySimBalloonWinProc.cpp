@@ -250,6 +250,13 @@ bool cSC4MySimBalloonWinProc::set_new_balloon() {
     return !icons_.empty();
 }
 
+platform::TurnNeeds::Need cSC4MySimBalloonWinProc::Needs(cIGZMessage2*) const {
+    if (state_ != 1 && state_ != 3) return Need::Later;
+    int x = atX_, y = atY_;
+    if (sim_ && sim_->GetCurrentScreenLocationXY(&x, &y) && (x != atX_ || y != atY_)) return Need::Now;
+    return timer_.GetElapsedTimeU32() > static_cast<std::uint32_t>(state_ == 1 ? fade_ : shown_) || (sim_ && !sim_->IsActive()) ? Need::Now : Need::Later;
+}
+
 bool cSC4MySimBalloonWinProc::DoMessage(cIGZMessage2* message) {
     cIGZMessage2Standard* standard = nullptr;
     if (!message || !message->QueryInterface(kGZIID_cIGZMessage2Standard, reinterpret_cast<void**>(&standard)) ||
@@ -270,6 +277,7 @@ bool cSC4MySimBalloonWinProc::DoMessage(cIGZMessage2* message) {
             y = y - window->GetH() - 8;
         }
         window->GZWinMoveTo(x, y);                                         // 0xe0
+        sim_->GetCurrentScreenLocationXY(&atX_, &atY_);
         switch (state_) {
             case 1:                                                        // fading in
                 if (timer_.GetElapsedTimeU32() > static_cast<std::uint32_t>(fade_)) {

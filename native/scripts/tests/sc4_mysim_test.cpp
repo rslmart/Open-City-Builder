@@ -15,11 +15,16 @@
 #include <string>
 #include <vector>
 
+#include <SDL.h>
+#include "fake_winmgr.h"
+#include "gz/Buffer.h"
+#include "gz/WinGen.h"
 #include "rz/PortMemoryStreams.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/AdviceSubject.h"
 #include "sc4/Lot.h"
 #include "sc4/MySim.h"
+#include "sc4/MySimBalloonWinProc.h"
 #include "sc4/MySimDispatch.h"
 #include "sc4/MyStreetSim.h"
 #include "sc4/AdvisorSystem.h"
@@ -966,14 +971,27 @@ struct FakeBalloonAdvice final : cISC4MySimBalloonAdvice {
     const cISC4Advice* AsISC4AdviceConst() const override { return const_cast<FakeAdvice*>(&advice); }
     const cIGZString& GetTextBalloon() const override { return text; }
     int GetTextBalloonID() const override { return 0; }
-    int GetIconBalloonCount() const override { return 0; }
-    cIGZBuffer* GetIconBalloon(int) const override { return nullptr; }
+    cIGZBuffer* icon = nullptr;
+    int GetIconBalloonCount() const override { return icon ? 1 : 0; }
+    cIGZBuffer* GetIconBalloon(int) const override { return icon; }
     std::uint32_t GetIconBalloonID(int) const override { return 0; }
     int GetSoundID(bool) const override { return 0; }
     int GetSoundChance() const override { return 100; }
     bool GetRawTrigger() override { return trigger; }
     void SetStatusFlags(int value, bool on) override { if (on) flags |= static_cast<std::uint32_t>(value); else flags &= ~static_cast<std::uint32_t>(value); }
     bool CheckStatusFlags(int value) const override { return (flags & static_cast<std::uint32_t>(value)) != 0; }
+};
+
+struct FakeBalloonHost final : IMySimBalloonHost {
+    FakeMgr windows;
+    gz::cIGZWinGen* CreateWinGen() override { auto* window = new gz::cGZWinGen(&windows); static_cast<cGZWin*>(window)->AddRef(); return window; }
+    cIGZWin* View3DWin() override { return nullptr; }
+    cIGZMessageServer2* Messages() override { return nullptr; }
+    double RandomPercent() override { return 0.0; }
+    bool SoundSystemPresent() override { return false; }
+    void StartBalloonSound(std::uint32_t, cISC4MySim*) override {}
+    void PlaceBalloonSound(cISC4MySim*, int, int, int) override {}
+    void StopBalloonSound(cISC4MySim*, bool) override {}
 };
 
 static void BuildAdvisorTables(FakeLua& lua) {
@@ -1229,6 +1247,44 @@ int main() {
         CHECK(advice->flags & 1);                                        // shown
         CHECK(sim->GetCurrentBalloonAdvice() == advice);
         CHECK(sim->GetNextBalloonAdvice() == advice);
+        {   // the balloon's own window: its tick asks for a turn only when what is seen of it changes (platform/MainSide.h, TurnNeeds)
+            using Need = platform::TurnNeeds::Need;
+            FakeBalloonHost balloonHost;
+            SetMySimBalloonHost(&balloonHost);
+            cGZBuffer icon;
+            CHECK(icon.Init(8, 8, cGZBufferColorType{kBufferColorARGB8888, 32}));
+            advice->icon = &icon;
+            icon.AddRef();
+            cRZAutoRefCount<cSC4MySimBalloonWinProc> balloon(new cSC4MySimBalloonWinProc(sim));
+            cRZAutoRefCount<cRZMessage2Standard> tick(new cRZMessage2Standard());
+            tick->SetType(kMessageMySimBalloonTick);
+            const auto pause = [] { g_ticks += 3; };
+            balloon->SetHiddenDuration(0);
+            balloon->SetFadeDuration(100000);
+            balloon->Init();
+            CHECK(balloon->Needs(tick.get()) == Need::Later);            // disabled
+            balloon->DoMessage(tick.get());
+            CHECK(balloon->State() == 4 && balloon->Needs(tick.get()) == Need::Later);   // hidden
+            pause();
+            balloon->DoMessage(tick.get());
+            CHECK(balloon->State() == 1);
+            balloon->DoMessage(tick.get());
+            CHECK(balloon->Needs(tick.get()) == Need::Later);            // seen, at rest
+            host.iconRect[1] += 5;
+            CHECK(balloon->Needs(tick.get()) == Need::Now);              // the sim walks
+            balloon->DoMessage(tick.get());
+            CHECK(balloon->Needs(tick.get()) == Need::Later);
+            balloon->SetFadeDuration(0);
+            pause();
+            CHECK(balloon->Needs(tick.get()) == Need::Now);              // faded in
+            balloon->DoMessage(tick.get());
+            CHECK(balloon->State() == 3 && balloon->Needs(tick.get()) == Need::Later);
+            host.iconRect[1] -= 5;
+            balloon->Shutdown();
+            balloon = nullptr;
+            advice->icon = nullptr;
+            SetMySimBalloonHost(nullptr);
+        }
         // get_next's initial pop_balloon_queue(4) only drops a balloon with status bit 4 (blocked), not a shown one.
         CHECK(sim->BalloonQueue().size() == 1);
         sim->simulate_balloons(true);
