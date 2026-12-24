@@ -644,6 +644,20 @@ int main() {
         CHECK(frames == 4 && asked == 1 && OwnsCityLock() && !CityLockData().loop);
         native::g_modelsIn = true;
     }
+    {   // inputburst's round: every press has its release, the arrow changes side each round, and the zoning drag is undone by Escape
+        // while the button is still down
+        using B = native::BurstEvent;
+        const std::vector<B> round = native::BurstRound(0, 1, 2, 3, 4);
+        int keys = 0, buttons = 0, undone = 0, drags = 0;
+        for (const B& e : round) {
+            keys += e.type == B::KeyDown ? 1 : e.type == B::KeyUp ? -1 : 0;
+            buttons += e.type == B::Down ? 1 : e.type == B::Up ? -1 : 0;
+            drags += e.type == B::Drag;
+            undone += buttons == 1 && drags && e.type == B::KeyDown && e.key == native::BurstKey::Escape;
+        }
+        CHECK(round.size() == 24 && keys == 0 && buttons == 0 && drags == 2 && undone == 1);
+        CHECK(round[5].key == native::BurstKey::Right && native::BurstRound(1, 1, 2, 3, 4)[5].key == native::BurstKey::Left);
+    }
     // quit after a cut tick: the main thread got the lock back mid-tick, then quits; the worker exits and is joined
     fake.tickMs = 400.0;
     { CityReleaseWindow window; Sleep(10); }

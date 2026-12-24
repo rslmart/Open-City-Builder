@@ -2415,6 +2415,39 @@ void PlayInput(const std::function<void()>& input) {
     native::PlayScriptInput(frame, waits, input);
 }
 
+// The verb inputburst's event (app/ScriptView.h) as the window system would send it. A wheel is at the middle of the screen.
+SDL_Event BurstSdlEvent(const native::BurstEvent& step) {
+    using B = native::BurstEvent;
+    static constexpr SDL_Keycode kKeys[] = {SDLK_Q, SDLK_LEFT, SDLK_RIGHT, SDLK_EQUALS, SDLK_MINUS, SDLK_ESCAPE};
+    SDL_Event e{};
+    switch (step.type) {
+    case B::KeyDown: case B::KeyRepeat: case B::KeyUp:
+        e.type = step.type == B::KeyUp ? SDL_EVENT_KEY_UP : SDL_EVENT_KEY_DOWN;
+        e.key.windowID = SDL_GetWindowID(gWindow);
+        e.key.key = kKeys[static_cast<int>(step.key)];
+        e.key.scancode = SDL_GetScancodeFromKey(e.key.key, nullptr);   // PumpEvents tells a held key's repeats by it
+        e.key.down = step.type != B::KeyUp;
+        e.key.repeat = step.type == B::KeyRepeat;
+        break;
+    case B::Move: case B::Drag:
+        e.type = SDL_EVENT_MOUSE_MOTION;
+        e.motion.windowID = SDL_GetWindowID(gWindow); e.motion.x = GameToWindowX(step.x); e.motion.y = GameToWindowY(step.y);
+        e.motion.state = step.type == B::Drag ? SDL_BUTTON_LMASK : 0;
+        break;
+    case B::Down: case B::Up:
+        e.type = step.type == B::Down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+        e.button.windowID = SDL_GetWindowID(gWindow); e.button.button = SDL_BUTTON_LEFT; e.button.down = step.type == B::Down;
+        e.button.clicks = 1; e.button.x = GameToWindowX(step.x); e.button.y = GameToWindowY(step.y);
+        break;
+    case B::Wheel:
+        e.type = SDL_EVENT_MOUSE_WHEEL;
+        e.wheel.windowID = SDL_GetWindowID(gWindow); e.wheel.y = step.y;
+        e.wheel.mouse_x = GameToWindowX(float(gW) / 2); e.wheel.mouse_y = GameToWindowY(float(gH) / 2);
+        break;
+    }
+    return e;
+}
+
 // "token:frames,..." city view input (the SC4_INPUT variable and the scenario `input` command).
 void RunInputScript(const std::string& all) {
     std::size_t at = 0;
@@ -2804,6 +2837,26 @@ int RunScenario(const std::string& path) {
                 push(SDL_EVENT_MOUSE_BUTTON_UP, x1, y1);
                 for (int i = 0; i < 5; ++i) { PumpEvents(); Frame(); Nap(); }
             });
+        } else if (command == "inputburst") {   // inputburst N MSGAP [PANELX PANELY [ZONEX ZONEY]]: N rounds of ordinary input (app/ScriptView.h's
+            // BurstRound: tool key, panel click, held arrow, zoom keys, wheel, a zoning drag undone), an event each MSGAP ms while the game's loop
+            // goes on; ends when the line of input is empty. Game points; the panel's default is the top speed's button, which a city
+            // that runs at another speed or is paused takes.
+            int rounds = 0, gap = 0;
+            words >> rounds >> gap;
+            float at[4] = {174.0f, float(gH - 43), float(gW) / 2, float(gH) * 0.4f};
+            for (float& value : at)
+                if (float given = 0; words >> given) value = given;
+            PlayInput([&] {
+                for (int round = 0; round < rounds; ++round)
+                    for (const native::BurstEvent& step : native::BurstRound(round, at[0], at[1], at[2], at[3])) {
+                        SDL_Event e = BurstSdlEvent(step);
+                        SDL_PushEvent(&e);
+                        const double end = ScriptNowMs() + gap;
+                        do { PumpEvents(); Frame(); Nap(); } while (ScriptNowMs() < end);
+                    }
+                for (int i = 0; i < 5; ++i) { PumpEvents(); Frame(); Nap(); }
+            });
+            std::printf("inputburst: %d rounds, %d ms apart\n", rounds, gap);
         } else if (command == "focuswin") {   // focuswin: the window with the keyboard focus (id, class) and its parents
             cIGZWin* w = gMgr ? gMgr->GZGetFocus() : nullptr;
             std::printf("focuswin:");
