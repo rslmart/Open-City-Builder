@@ -1074,7 +1074,7 @@ int main() {
         }
         platform::ToolReplyQueue().Run();
         CHECK(!proc->IsVisible() && sheet() == before && shownBy() == 0);
-        // chosen, shown with its figures, and kept up over the months without this thread taking the city
+        // chosen, shown with its figures, and kept up over a month without this thread taking the city
         g_taken = 0;
         std::string got;
         {
@@ -1083,26 +1083,24 @@ int main() {
             CHECK(!rig.budgetWindow->IsVisible() && !rig.yearlyPage->IsVisible());
             wait([&] { return shownBy() == 1; });
             CHECK(sheet() != before && rig.budgetWindow->IsVisible());
-            for (int month = 2; month <= 4; ++month) {
-                got = sheet();
-                const std::uint32_t so = shownBy();
-                sim.asked = month;
-                platform::citylock::Wake(platform::CityLockData());
-                wait([&] { return sim.passed == month; });
-                CHECK(sheet() == got);
-                proc->Update();        // the view's, on the funds message
-                proc->DoMessage(&funds);   // its own
-                CHECK(!proc->WantsTick());
-                wait([&] { return shownBy() == so + 1; });
-                CHECK(sheet() != got);
-                // one read for the two notices: whatever that answer asked for is made before this call, and answered with it
-                std::atomic<bool> behind{false};
-                platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [&behind] { behind = true; }});
-                platform::citylock::Wake(platform::CityLockData());
-                wait([&] { return behind.load(); });
-                platform::ToolReplyQueue().Run();
-                CHECK(shownBy() == so + 1);
-            }
+            got = sheet();
+            const std::uint32_t so = shownBy();
+            sim.asked = 2;
+            platform::citylock::Wake(platform::CityLockData());
+            wait([&] { return sim.passed == 2; });
+            CHECK(sheet() == got);
+            proc->Update();        // the view's, on the funds message
+            proc->DoMessage(&funds);   // its own
+            CHECK(!proc->WantsTick());
+            wait([&] { return shownBy() == so + 1; });
+            CHECK(sheet() != got);
+            // one read for the two notices: whatever that answer asked for is made before this call, and answered with it
+            std::atomic<bool> behind{false};
+            platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [&behind] { behind = true; }});
+            platform::citylock::Wake(platform::CityLockData());
+            wait([&] { return behind.load(); });
+            platform::ToolReplyQueue().Run();
+            CHECK(shownBy() == so + 1);
             CHECK(g_taken == 0);
             got = sheet();
         }

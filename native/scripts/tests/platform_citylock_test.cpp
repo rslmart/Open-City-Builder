@@ -600,6 +600,14 @@ int main() {
         fake.HandleToolEvents();   // the turn's
         --s.parkDepth;
         CHECK(city == "AB" && read == "AB" && CityCallsAtOnce());
+        // a call made while an event is handled on this thread, nothing else waiting, is made after that event
+        city.clear();
+        ToolEventQueue().Push({.kind = ToolEventKind::Call, .call = [&] {
+            CityCall(panel.token, [&] { return city += 'b', 0; }, [](int) {});
+            city += 'a';
+        }});
+        fake.HandleToolEvents();
+        CHECK(city == "ab");
         // answers run while this thread has the city. One asks again, which is made at once: what was wanted before it is not made after it
         panel.shown = works = 0;
         const auto held = [&](int n) {

@@ -10,6 +10,7 @@
 #include "sc4/App.h"
 #include "sc4/CellKey.h"
 #include "sc4/DBSegment.h"
+#include "sc4/ShownAdvice.h"
 #include "sc4/cSC4City.h"
 
 static int failures = 0;
@@ -73,13 +74,23 @@ struct CityHost final : sc4::ICityHost {
     void PostMessage(cIGZMessage2*) override {}
     void SendMessage(cIGZMessage2*) override {}
 };
+// The city's advice behind a window's copy (sc4/ShownAdvice.h). Its release looks at the queue, as the end of what a call holds may.
+struct CityAdvice final : sc4::cSC4Advice {
+    int held = 0;
+    std::uint32_t AddRef() override { return ++held; }
+    std::uint32_t Release() override { (void)platform::ToolEventQueue().Empty(); return --held; }
+};
 // The simulation thread: no ticks, it only makes the calls that wait.
 struct SimHooks final : platform::CityWorkerHooks {
     bool CanTick() override { return false; }
     double MsUntilTick() override { return 0.0; }
     std::uint32_t Tick(std::uint32_t) override { return 0; }
+    int clicks = 0;   // handed to the tools
     void HandleToolEvents() override {
-        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& e) { e.call(); });
+        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [this](const platform::ToolEvent& e) {
+            if (e.call) e.call();
+            else ++clicks;
+        });
     }
 };
 }  // namespace
@@ -260,17 +271,40 @@ int main() {
         change(2);   // Save and Exit
         CHECK(app->RequestQuit(false, true));
         CHECK(written.size() == 2 && written.back() == 2);
-        change(3);   // to the region without saving: dropped, and the thread finds nothing to do on the city that went
+        // a save that an event being handled asks for: the change that waits is in it, the click before the change is not made inside it
+        ++platform::CityLockData().parkDepth;
+        {
+            const platform::CityReleaseWindow window;
+            platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [&] {
+                app->RequestSaveCity(false, false);
+                CHECK(sim.clicks == 0);
+            }});
+            platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::DownL});
+            platform::CityCall(panel, [&funding] { return funding = 3; }, [](int) {});
+        }
+        --platform::CityLockData().parkDepth;
+        sim.HandleToolEvents();
+        CHECK(written.size() == 3 && written.back() == 3 && sim.clicks == 1);
+        CityAdvice advice;
+        cRZAutoRefCount<sc4::cISC4Advice> shown = sc4::cShownAdvice::Of(&advice);
+        change(4);   // to the region without saving: dropped, and the thread finds nothing to do on the city that went
+        ++platform::CityLockData().parkDepth;
+        {
+            const platform::CityReleaseWindow window;
+            shown = nullptr;   // the window's copy goes: its advice is let go by a call that waits, and that call is dropped too
+        }
+        --platform::CityLockData().parkDepth;
+        CHECK(advice.held == 1);
         CHECK(app->RequestGoToRegionView(false) && app->GetCity() == nullptr && platform::ToolEventQueue().Empty());
         {
             const platform::CityReleaseWindow window;
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
-        CHECK(funding == 2);
+        CHECK(funding == 3 && advice.held == 0);
         newCity();
-        change(4);   // the window is closed: the thread is joined first, then the app closes the city (game_main_linux.cpp)
+        change(5);   // the window is closed: the thread is joined first, then the app closes the city (game_main_linux.cpp)
         platform::CityShutdownRelease();
-        CHECK(app->CloseCity() && platform::ToolEventQueue().Empty() && funding == 2);
+        CHECK(app->CloseCity() && platform::ToolEventQueue().Empty() && funding == 3);
         std::remove(file);
     }
 

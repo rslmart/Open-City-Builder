@@ -645,7 +645,7 @@ bool cSC4App::SaveCityTo(const cRZString& path, bool alternate, const cRZString*
     } lap;
     platform::PerfNote("city: SaveCity begins");
     const platform::CityExclusive whole("save");
-    platform::FinishToolEvents();   // port (simulation thread): what the player did, in a panel too, is in the city that is written
+    platform::FinishCityCalls();   // port (simulation thread): what the player changed in a panel is in the city that is written
     // Port (simulation thread): what the tools of this turn posted has not reached the city yet, as it has when a frame pumps
     if (platform::CityLockData().stepsHere) RunMessageServer2Pump(0, 64, 4);
     sc4::cSC4AutoGamePause pause(false, true, true, true);

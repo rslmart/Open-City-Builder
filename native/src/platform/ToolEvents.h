@@ -98,10 +98,7 @@ public:
     // refuses stays, with all behind it, for the main thread's next turn.
     template <class Takes, class Handle>
     void Drain(Takes&& takes, Handle&& handle) {
-        struct Scope {
-            int& depth;
-            ~Scope() { --depth; }
-        } const scope{++handling_};
+        const Handled scope(handling_);
         for (;;) {
             ToolEvent event;
             if (const Answer answer = NextAnswer()) {
@@ -132,6 +129,24 @@ public:
             const EventMods held(event.Mouse() || event.Key() ? static_cast<int>(event.mods & 7) : -1);
             handle(std::as_const(event));
             if (event.MayChangeTools()) ++changed_;
+        }
+    }
+    // The city's owner: the calls for the city that wait, and those that they make, now and in their order. All else stays where it is.
+    void DrainCalls() {
+        const Handled scope(handling_);
+        for (;;) {
+            ToolEvent event;
+            {
+                const std::lock_guard<std::mutex> lock(mutex_);
+                const auto next = std::find_if(waiting_.begin(), waiting_.end(), [](const ToolEvent& e) { return e.kind == ToolEventKind::Call; });
+                if (next == waiting_.end()) return;
+                event = std::move(*next);
+                waiting_.erase(next);
+                if (waiting_.empty()) CityLockData().toolEvents.store(false, std::memory_order_relaxed);
+            }
+            AssertCityOwner("a call for the city");
+            const EventMods held(-1);
+            event.call();
         }
     }
     // A dialog. The simulation thread asks; the main thread makes `show` in its next turn, all of it: the windows, the loop, what they say. What
@@ -198,10 +213,11 @@ public:
         return std::any_of(waiting_.begin(), waiting_.end(), [](const ToolEvent& e) { return e.kind != ToolEventKind::Move; });
     }
     void Drop() {   // the city view goes (with the city)
-        std::deque<std::function<Answer()>> asked;   // they hold tools: gone after the lock
+        std::deque<ToolEvent> waiting;   // they hold tools and counted things, whose end may come to this queue: gone after the lock
+        std::deque<std::function<Answer()>> asked;
         std::deque<Answer> answers;
         const std::lock_guard<std::mutex> lock(mutex_);
-        waiting_.clear();
+        waiting.swap(waiting_);
         asked.swap(asked_);
         answers.swap(answers_);
         ++drops_;
@@ -234,6 +250,11 @@ public:
     }
 
 private:
+    struct Handled {   // Handling()
+        int& depth;
+        explicit Handled(int& d) : depth(d) { ++depth; }
+        ~Handled() { --depth; }
+    };
     Answer NextAnswer() {
         const std::lock_guard<std::mutex> lock(mutex_);
         if (answers_.empty()) return {};
@@ -263,7 +284,7 @@ inline ToolEvents& ToolEventQueue() {
     return events;
 }
 
-// What waits is made now by this thread, which has the city: before a change of the tools, and before a save is written.
+// What waits is made now by this thread, which has the city: before a change of the tools.
 inline void FinishToolEvents() {
     const CityLockState& city = CityLockData();
     if (city.mode != SimThreadMode::Normal || !CityWorkerExists() || !OwnsCityLock() || ToolEventQueue().Handling()) return;
@@ -323,11 +344,21 @@ inline ToolReplies& ToolReplyQueue() {
     return replies;
 }
 
+// Before a save is written, also one that an event being handled has asked for: the calls for the city that wait are made now, by this
+// thread, which has it. Clicks and keys stay, and count as made after the save. No dialog is opened.
+inline void FinishCityCalls() {
+    const CityLockState& city = CityLockData();
+    if (city.mode != SimThreadMode::Normal || !CityWorkerExists() || !OwnsCityLock()) return;
+    if (OnMainThread()) ToolReplyQueue().Run();   // what was answered before is shown first
+    ToolEventQueue().DrainCalls();
+}
+
 // ---- what a panel wants of the city ----------------------------------------------------------------------------------------
 // CityCall(token, work, show), the mirror of AskInTurn: `work` is made with the city and returns a value, `show(value)` on the main thread.
-// Both at once with the mod off, in lockstep, or with the city in hand and nothing waiting; else behind what waits, `show` in a later frame.
+// Both at once with the mod off, in lockstep, or with the city in hand, no event being handled and nothing waiting; else behind what waits,
+// `show` in a later frame (made by the main thread's own drain: at once, after what was before).
 // `work` holds by value what it needs and looks the city's things up itself: the panel may be gone. A change is made though its token died;
-// a save makes those that wait first, a city that is left drops them.
+// a save makes those that wait first (FinishCityCalls), a city that is left drops them.
 // `show` only shows, from the value and the panel: it runs only while its token lives. One token for each thing shown; Cancel() at a hide or
 // another choice; a CityRefresh made at once cancels it too, being newer than every answer under way.
 // CityRefresh is "read again": one call under way for a token, and one more after it (the first one's `work` and `show`) if wanted meanwhile.
@@ -355,9 +386,10 @@ private:
     friend void CityRefresh(CityToken&, Work, Show);
 };
 
-// Also with the city a call waits behind the ones that wait: made at once it would be overtaken by them.
+// Also with the city a call waits behind the ones that wait, and behind the event being handled: made at once it would overtake them.
 inline bool CityCallsAtOnce() {
-    return !CityWorkerExists() || CitySimThreadMode() != SimThreadMode::Normal || (OwnsCityLock() && ToolEventQueue().Empty());
+    return !CityWorkerExists() || CitySimThreadMode() != SimThreadMode::Normal ||
+           (OwnsCityLock() && !ToolEventQueue().Handling() && ToolEventQueue().Empty());
 }
 
 // The answers that waited for the city since the perf log last took them: how many, and the longest wait (main thread).

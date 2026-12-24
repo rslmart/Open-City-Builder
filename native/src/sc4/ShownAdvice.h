@@ -3,6 +3,7 @@
 // count, a flag that the player's click sets) is done at once where the caller has the city, else it goes to the city's queue.
 #pragma once
 #include <functional>
+#include <memory>
 
 #include "gz/cIGZMessage2.h"
 #include "platform/ToolEvents.h"
@@ -85,10 +86,11 @@ private:
             if (real_->CheckFlags(1 << bit)) flags_ |= 1 << bit;
     }
     ~cShownAdvice() override {
-        WithCity([real = real_] { real->Release(); });
+        // The city's advice is let go with the call, made or dropped (the city is left).
+        WithCity([held = std::shared_ptr<cISC4Advice>(real_, [](cISC4Advice* advice) { advice->Release(); })] {});
     }
     static void WithCity(std::function<void()> call) {   // in the order of the calls
-        if (platform::OwnsCityLock()) call();
+        if (platform::CityCallsAtOnce()) call();
         else platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = std::move(call)});
     }
 
