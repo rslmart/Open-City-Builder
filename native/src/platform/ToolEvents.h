@@ -5,8 +5,8 @@
 // Moves, the left button's press and release, the mouse that leaves the view (Exit), calls for the city that a window or a sound makes
 // without a turn (Call: the speed, a pause), the view's commands that change the tool stack (its id: the tool is made where the command is
 // carried out), and the keys, while all tools hear them so (ToolState::keys): all in the same order. A change of the stack in a turn hands
-// on first what waits here. A dialog that a tool opens (Ask) is the main thread's, in a turn; its answer comes back through this queue,
-// before the events behind it.
+// on first what waits here. A dialog that a tool opens (Ask) is the main thread's, with the city taken for it; its answer comes back through
+// this queue, before the events behind it.
 // The tools' answers for the windows (texts at the pointer, the cost, the cursor, the capture) go the other way through ToolReplies.
 #pragma once
 
@@ -133,19 +133,19 @@ public:
             if (event.MayChangeTools()) ++changed_;
         }
     }
-    // A dialog. The simulation thread asks; the main thread makes `show` in its next turn, all of it: the windows, the loop, what they say. What
-    // `show` returns is called by the next Drain, ahead of the events. The simulation stands from the question to the answer.
+    // A dialog. The simulation thread asks and goes on to the end of what it does; the main thread looks at `asking` in every frame and makes
+    // `show` there (app/ToolDialog.h), all of it: the windows, the loop, what they say. What `show` returns is called by the next Drain, ahead of
+    // the events. The simulation stands from the question to the answer, outside of any call and without the city. The main thread asks itself
+    // for a shortcut's command that it heard without the city (sc4/WinSC4App.cpp).
     using Answer = std::function<void()>;
-    void (*hold)(const std::function<void()>&) = nullptr;   // makes a call in the main thread's next turn (app/InTurn.h)
     void Ask(std::function<Answer()> show) {
         {
             const std::lock_guard lock(mutex_);
             asked_.push_back(std::move(show));
         }
         CityLockData().asking = true;
-        hold([this] { ShowAsked(); });
     }
-    void ShowAsked() {   // main thread, in a turn
+    void ShowAsked() {   // main thread, with the city
         AssertMainSide("a tool's dialog");
         if (std::exchange(showing_, true)) return;   // a dialog's loop: the next one comes after it
         const std::uint32_t view = drops_;
@@ -286,9 +286,10 @@ void AskInTurn(Show show, After after) {
 }
 template <class Show>
 auto AskInTurn(Show show) {   // the simulation thread has no use for what it returns
-    decltype(show()) result{};
-    AskInTurn(std::move(show), [&result, here = !OnSimThread()](auto got) { if (here) result = got; });
-    return result;
+    using Result = decltype(show());
+    if (!OnSimThread()) return show();
+    AskInTurn(std::move(show), [](const Result&) {});
+    return Result{};
 }
 
 // What a tool on the simulation thread wants of the windows. The main thread makes these calls in its next frame, in order, without the city

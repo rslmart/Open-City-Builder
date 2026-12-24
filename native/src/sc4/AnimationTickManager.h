@@ -22,6 +22,7 @@
 #include <atomic>
 #include <cstdint>
 #include <list>
+#include <mutex>
 #include <unordered_set>
 #include <vector>
 
@@ -95,8 +96,8 @@ public:
     struct Longest { double ms = 0; const char* type = "-"; std::uint32_t ticked = 0; };
     const Longest& LongestTick() const { return longest_; }   // of the last TickExcept, with SC4_PERFLOG: its slowest object and how many it ticked
     // The windows that need no city for their tick (platform/MainSide.h), from the main thread at the machine's time nowMs, each at its
-    // bucket's rate. Without the city it reaches only their own list, which changes in a turn alone, never the buckets: the simulation
-    // thread may be in them. True: one is due that needs the city, and there is none (city: this thread has it).
+    // bucket's rate. Without the city it reaches only their own list, never the buckets: the simulation thread may be in them. True: one is due
+    // that needs the city, and there is none (city: this thread has it).
     bool TickFree(double nowMs, bool city);
     std::uint32_t GetCurrentTickTime() const override { return currentTickTime_; }            // 0x1003662dc
     void SetMinAndMaxTickTimeDeltas(std::uint32_t minimum, std::uint32_t maximum) override;   // 0x1003662e6
@@ -140,6 +141,21 @@ private:
     template <class Wants> void SendTick(int bucket, std::uint32_t delta, Wants wants);
     void DoDelayedAdditionsAndRemovals();                                 // 0x1003661ea
     void QueueDelayed(cIGZMessageTarget2* object, bool add, std::uint32_t priority);
+    bool EraseFromBuckets(cIGZMessageTarget2* object, std::uint32_t priority);
+
+    // Port (built-in mod "simthread"): the buckets are the city's owner's, free_ is the main thread's, and a window that needs no city for its
+    // tick is in both. A change of one is noted for both, in one order, and each owner makes it in its own list: at once if it is the caller,
+    // else before it next walks the list. The windows' counters are the main thread's: the reference that the buckets have is taken there with
+    // the change and let go there, once no noted change is left. The simulation thread changes a priority only.
+    enum class Change : std::uint8_t { Add, Remove, Move };
+    struct Noted { Change change; cIGZMessageTarget2* object; std::uint32_t priority; };
+    bool NoteChange(Change change, cIGZMessageTarget2* object, std::uint32_t priority);   // false: no such window, or one thread has both lists
+    void ChangeBuckets();   // the city's owner, not in a tick
+    void ChangeFree();      // the main thread
+    std::mutex notedLock_;
+    std::vector<Noted> forBuckets_, forFree_;            // under it
+    std::vector<cIGZMessageTarget2*> gone_;              // the same: out of the buckets, their reference not let go yet
+    std::atomic<bool> noted_{false};                     // there was one ever
 
     bool initialized_ = false;                  // +0x40
     bool inTick_ = false;                       // +0x41

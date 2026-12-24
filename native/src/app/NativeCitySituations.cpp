@@ -14,7 +14,6 @@
 #include <string>
 #include <vector>
 
-#include "app/InTurn.h"
 #include "app/NativeAnimationTicks.h"
 #include "app/NativeCheats.h"
 #include "app/NativeCity.h"
@@ -334,9 +333,6 @@ class CitySituationManagerHost final : public ICitySituationManagerHost {
 public:
     ISituationLua* Lua() override { return NativeSituationLua(); }
     cIGZMessageServer2* MessageServer() override { return SL::spMS2; }
-    bool WaitForTurn(cIGZMessageTarget2* target, cIGZMessage2* message) override {
-        return SL::spMS2 && static_cast<cGZMessageServer2*>(SL::spMS2)->Hold(target, message, true);
-    }
     ISituationApp* App() override { return SL::spSC4 ? &g_app : nullptr; }
     ISituationCheatCodes* CheatCodes() override { return GameCheatCodeManager() ? &g_cheats : nullptr; }
     ISituationView3D* View3D() override { return &g_view; }
@@ -566,10 +562,9 @@ public:
         return v ? v->GetActiveOccupant() : nullptr;
     }
     void InitiateSituation(sc4::cISC4Occupant* occupant) override {
-        InTurn([kept = cRZAutoRefCount<sc4::cISC4Occupant>(occupant)] {   // port: it opens windows
-            if (sc4::cSC4CitySituationManager* manager = HostCitySituations())
-                manager->InitiateSituationForOccupant(SituationViewOfOccupant(kept.get()), nullptr);
-        });
+        // Port: this decides and posts; the briefing is opened by the posted message (cSC4CitySituationManager::DoMessage).
+        if (sc4::cSC4CitySituationManager* manager = HostCitySituations())
+            manager->InitiateSituationForOccupant(SituationViewOfOccupant(occupant), nullptr);
     }
     void Listen(cIGZMessageTarget2* target, std::uint32_t type, bool on) override {
         if (!SL::spMS2) return;

@@ -216,6 +216,7 @@ namespace native { sc4::cSC4ViewInputControl* NativeViewCurrentControl(); }   //
 #include "app/NativeAudio.h"
 #include "app/NativeAudioDirector.h"
 #include "app/ScriptTick.h"
+#include "app/ToolDialog.h"
 #include "sc4/AudioPreferencesWinProc.h"
 #include "app/NativeDemolition.h"
 #include "app/NativePower.h"
@@ -1568,6 +1569,12 @@ void Frame() {
     } else {
         platform::ToolReplyQueue().Run();   // what the tools on the simulation thread show
     }
+    const auto leaves = [] {   // as a turn does before it lets the city go. True: the city's view went
+        native::PublishToolState();
+        if (sc4::cSC43DRender* render = native::CityRenderer()) render->LeaveView();
+        return !gAppWindow->View3D();
+    };
+    native::ShowAskedDialogs(wants, &native::HandleToolEvents, gMessages2, leaves);   // before what is held of the input
     platform::FixedStepFrame();
     if (platform::DetTraceOn()) { static std::uint64_t frame = 0; platform::DetTrace("frame", ++frame); }
     gLaps.Start();
@@ -1575,11 +1582,7 @@ void Frame() {
     if (byTurns && !platform::CityWorkerHidden()) TickAutoSave();   // behind this frame's input
     if (turn) FrameTurn(byTurns);
     if (!turn) {   // the city view's picture and the windows over it, without the city (a running script takes it for its tick first)
-        native::TickScriptsWithoutTurn(wants, !native::HeldInput().Empty(), &native::ScriptsRun, &native::HandleToolEvents, gMessages2, &native::TickScriptServer, [] {
-            native::PublishToolState();   // as a turn does before it lets the city go
-            if (sc4::cSC43DRender* render = native::CityRenderer()) render->LeaveView();
-            return !gAppWindow->View3D();
-        });
+        native::TickScriptsWithoutTurn(wants, !native::HeldInput().Empty(), &native::ScriptsRun, &native::HandleToolEvents, gMessages2, &native::TickScriptServer, leaves);
         native::TickWindows(false);
         InvalidateTree(gMgr->GetMainWindow());
     }
@@ -5026,6 +5029,7 @@ int main(int argc, char** argv) {
     gMgr->modalPump = [interactive] {
         const native::InputQueue<SDL_Event>::Handling live(native::HeldInput());   // the dialog's frames are not part of the event that opened it
         if (gMessages2) gMessages2->SendHeld();
+        if (platform::CityLockData().asking) platform::ToolEventQueue().ShowAsked();   // port: asked just before another dialog came; not under its own
         native::HandleToolEvents();   // what a paint of the dialog's frames asked of the city
         static int frame = 0, dialog = 0;
         // SC4_MODALCLOSE: a scripted run dispatches events under a dialog too, so its close click reaches the dialog

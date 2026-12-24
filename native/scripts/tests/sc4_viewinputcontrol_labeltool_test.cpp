@@ -4,7 +4,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
-#include <deque>
 #include <functional>
 #include <map>
 #include <string>
@@ -115,7 +114,6 @@ struct DialogHost final : Host {
         return dialog;
     }
 };
-std::deque<std::function<void()>> g_held;   // with the city lock
 struct Hooks final : platform::CityWorkerHooks {
     cSC4ViewInputControlLabelTool* tool = nullptr;
     int ticks = 0;
@@ -140,11 +138,11 @@ void DialogOnSimThread() {
     auto* tool = new cSC4ViewInputControlLabelTool();
     tool->AddRef();
     g_hooks.tool = tool;
-    platform::ToolEventQueue().hold = [](const std::function<void()>& call) { g_held.push_back(call); };
     const std::string plain[2] = {[&] { g_log.clear(); tool->OnMouseDownL(1, 1, 0); const bool kept = tool->Selection(); tool->SetSelection(nullptr); return g_log + (kept ? "+" : "-"); }(),
                                   [&] { g_log.clear(); host.manager.answer = kLabelDialogCancel; tool->OnMouseDownL(1, 1, 0); return g_log + (tool->Selection() ? "+" : "-"); }()};
     CHECK(plain[0] == "made/turn window/turn dialog/turn +" && plain[1] == "made/turn window/turn dialog/turn removed/turn -");
     platform::CityStartWorker(platform::SimThreadMode::Normal, &g_hooks);
+    const auto asked = [] { return platform::CityLockData().asking.load(); };
     const auto until = [](auto&& done) {   // the main thread's frames: free, then a turn
         for (const double limit = platform::PerfNowMs() + 5000; platform::PerfNowMs() < limit;) {
             { const platform::CityReleaseWindow free; std::this_thread::sleep_for(std::chrono::milliseconds(2)); }
@@ -158,28 +156,25 @@ void DialogOnSimThread() {
         platform::ToolEventQueue().Push({DownL, 1, 1});
         platform::ToolEventQueue().Push({UpL, 2, 1});
         platform::ToolEventQueue().Push({DownL, 3, 1});
-        CHECK(until([] { return !g_held.empty(); }));
+        CHECK(until(asked));
         const int ticks = g_hooks.ticks;
         { const platform::CityReleaseWindow free; std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
         CHECK(g_log == "made/step down1-/step " && g_hooks.ticks == ticks);   // it stands, and the second click waits
-        g_held.front()();
-        g_held.pop_front();
+        platform::ToolEventQueue().ShowAsked();
         CHECK(g_log == "made/step down1-/step window/turn dialog/turn ");
-        CHECK(until([] { return !g_held.empty(); }));
+        CHECK(until(asked));
         const std::string first = "made/step down1-/step window/turn dialog/turn ";
         CHECK(g_log == first + (answer == kLabelDialogOk ? "up2+/step made/step down3+/step " : "removed/step up2-/step made/step down3-/step "));
-        g_held.front()();
-        g_held.pop_front();
+        platform::ToolEventQueue().ShowAsked();
         CHECK(until([&] { return g_hooks.ticks > ticks && platform::ToolEventQueue().Empty(); }));
         tool->SetSelection(nullptr);
     }
     // The view goes while one is asked for: no window, no answer.
     g_log.clear();
     platform::ToolEventQueue().Push({DownL, 1, 1});
-    CHECK(until([] { return !g_held.empty(); }));
+    CHECK(until(asked));
     platform::ToolEventQueue().Drop();
-    g_held.front()();
-    g_held.clear();
+    platform::ToolEventQueue().ShowAsked();
     const int ticks = g_hooks.ticks;
     CHECK(until([&] { return g_hooks.ticks > ticks; }) && g_log == "made/step down1-/step ");
     platform::CityShutdownRelease();

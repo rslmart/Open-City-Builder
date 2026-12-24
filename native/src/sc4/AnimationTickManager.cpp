@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstring>
 #include <typeinfo>
+#include <utility>
 
 #include "gz/cIGZFrameWork.h"
 #include "gz/cIGZIStream.h"
@@ -69,6 +70,8 @@ bool cSC4AnimationTickManager::Init() {   // 0x100365010
 
 bool cSC4AnimationTickManager::Shutdown() {   // 0x1003650fc
     if (!initialized_) return true;
+    ChangeBuckets();
+    ChangeFree();
     if (message_) {
         message_->SetIGZUnknown(nullptr);
         message_->Release();
@@ -110,7 +113,71 @@ void cSC4AnimationTickManager::QueueDelayed(cIGZMessageTarget2* object, bool add
     delayedObjects_.insert(object);
 }
 
+bool cSC4AnimationTickManager::NoteChange(Change change, cIGZMessageTarget2* object, std::uint32_t priority) {
+    if (!platform::CityWorkerExists() || platform::CitySimThreadMode() != platform::SimThreadMode::Normal) {
+        ChangeBuckets();   // what is left from before the thread was hidden
+        ChangeFree();
+        return false;
+    }
+    const bool main = platform::OnMainThread(), city = platform::OwnsCityLock();
+    if (!dynamic_cast<const platform::TicksWithoutCity*>(object)) {
+        platform::AssertCityOwner("the animation ticks");
+        return false;
+    }
+    if (main && city && inTick_) return false;   // the tick skips it (QueueDelayed), and it comes here again behind it
+    if (change != Change::Move) platform::AssertMainSide("a window's place in the animation ticks");
+    if (change == Change::Add) object->AddRef();
+    {
+        const std::lock_guard<std::mutex> lock(notedLock_);
+        forBuckets_.push_back({change, object, priority});
+        forFree_.push_back({change, object, priority});
+        noted_ = true;
+    }
+    if (city && !inTick_) ChangeBuckets();
+    if (main) ChangeFree();
+    return true;
+}
+
+void cSC4AnimationTickManager::ChangeBuckets() {
+    if (!noted_) return;
+    const std::lock_guard<std::mutex> lock(notedLock_);
+    for (const Noted& noted : std::exchange(forBuckets_, {})) {
+        Bucket& bucket = buckets_[BucketFor(noted.priority)];
+        if (noted.change == Change::Add ? bucket.count(noted.object) != 0 : EraseFromBuckets(noted.object, noted.change == Change::Move ? 0xffffffffu : noted.priority)) {
+            if (noted.change != Change::Move) {
+                gone_.push_back(noted.object);
+                continue;
+            }
+        } else if (noted.change != Change::Add) {
+            continue;
+        }
+        bucketRanks_.Add(noted.object);
+        bucket.insert(noted.object);
+    }
+}
+
+void cSC4AnimationTickManager::ChangeFree() {
+    if (!noted_) return;
+    std::vector<Noted> changes;
+    std::vector<cIGZMessageTarget2*> gone;
+    {
+        const std::lock_guard<std::mutex> lock(notedLock_);
+        changes.swap(forFree_);
+        gone.swap(gone_);
+    }
+    for (const Noted& noted : changes) {
+        const auto at = std::find_if(free_.begin(), free_.end(), [&](const FreeTick& f) { return f.object == noted.object; });
+        const bool had = at != free_.end();
+        if (had == (noted.change == Change::Add)) continue;
+        const auto* window = had ? at->window : dynamic_cast<const platform::TicksWithoutCity*>(noted.object);
+        if (had) free_.erase(at);
+        if (noted.change != Change::Remove) free_.push_back({noted.object, window, 1 << BucketFor(noted.priority), 0, -1.0});
+    }
+    for (cIGZMessageTarget2* object : gone) object->Release();
+}
+
 bool cSC4AnimationTickManager::AddTickableObject(cIGZMessageTarget2* object, std::uint32_t priority) {   // 0x100365624
+    if (NoteChange(Change::Add, object, priority)) return true;
     if (inTick_) {
         QueueDelayed(object, true, priority);
         return true;
@@ -124,29 +191,25 @@ bool cSC4AnimationTickManager::AddTickableObject(cIGZMessageTarget2* object, std
     return true;
 }
 
+// Where its priority says, else (vslot 0x30) and for 0xffffffff in any bucket, the last first.
+bool cSC4AnimationTickManager::EraseFromBuckets(cIGZMessageTarget2* object, std::uint32_t priority) {
+    if (priority == 0xffffffffu || buckets_[BucketFor(priority)].erase(object) == 0) {
+        int b = 3;
+        while (b >= 0 && buckets_[b].erase(object) == 0) --b;
+        if (b < 0) return false;
+    }
+    bucketRanks_.Remove(object);
+    return true;
+}
+
 bool cSC4AnimationTickManager::RemoveTickableObject(cIGZMessageTarget2* object, std::uint32_t priority) {   // 0x100365b5e
+    if (NoteChange(Change::Remove, object, priority)) return true;
     if (inTick_) {
         QueueDelayed(object, false, 0);
         return true;
     }
-    std::erase_if(free_, [object](const FreeTick& f) { return f.object == object; });
-    if (priority == 0xffffffffu) {
-        for (int b = 3; b >= 0; --b) {   // the last bucket first
-            auto it = buckets_[b].find(object);
-            if (it == buckets_[b].end()) continue;
-            buckets_[b].erase(it);
-            bucketRanks_.Remove(object);
-            object->Release();
-            return true;
-        }
-        return true;
-    }
-    auto& bucket = buckets_[BucketFor(priority)];
-    auto it = bucket.find(object);
-    if (it == bucket.end()) return RemoveTickableObject(object, 0xffffffffu);   // vslot 0x30: not where its priority says, any bucket
-    bucket.erase(it);
-    bucketRanks_.Remove(object);
-    object->Release();
+    if (dynamic_cast<const platform::TicksWithoutCity*>(object)) std::erase_if(free_, [object](const FreeTick& f) { return f.object == object; });
+    if (EraseFromBuckets(object, priority)) object->Release();
     return true;
 }
 
@@ -161,6 +224,7 @@ bool cSC4AnimationTickManager::FindTickableObject(cIGZMessageTarget2* object, st
 }
 
 void cSC4AnimationTickManager::SetNewPriority(cIGZMessageTarget2* object, std::uint32_t priority) {   // 0x100366388
+    if (!platform::OnMainThread() && NoteChange(Change::Move, object, priority)) return;
     object->AddRef();
     RemoveTickableObject(object, 0xffffffffu);
     AddTickableObject(object, priority);
@@ -210,6 +274,7 @@ void cSC4AnimationTickManager::SendTick(int bucket, std::uint32_t delta, Wants w
 
 void cSC4AnimationTickManager::TickOnly(bool (*pick)(cIGZMessageTarget2*)) {
     if (inTick_ || !message_ || (pauseCount_ != 0 && !stepPending_)) return;
+    ChangeBuckets();
     inTick_ = true;
     const std::uint32_t slot = ++onlyCount_ & 7, now = timer_.GetElapsedTimeU32();
     for (int b = 0; b < 4; ++b) {
@@ -223,6 +288,7 @@ void cSC4AnimationTickManager::TickOnly(bool (*pick)(cIGZMessageTarget2*)) {
 }
 
 bool cSC4AnimationTickManager::TickFree(double nowMs, bool city) {
+    ChangeFree();
     if (free_.empty() || pauseCount_ != 0) return false;
     if (!freeMessage_) {
         freeMessage_ = new cRZMessage2Standard;
@@ -255,6 +321,7 @@ bool cSC4AnimationTickManager::HasAny(bool (*pick)(cIGZMessageTarget2*)) const {
 
 std::uint32_t cSC4AnimationTickManager::TickExcept(bool (*skip)(cIGZMessageTarget2*)) {   // DoAnimationTick 0x100365f4e
     if (inTick_) return 0;
+    ChangeBuckets();
     longest_ = {};
     const std::uint32_t previousTime = currentTickTime_;
     const std::uint32_t count = tickCount_++;

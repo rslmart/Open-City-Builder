@@ -229,7 +229,8 @@ bool cWinSC4App::DoMessage(cGZMessage& message) {   // @ 0x1006cc584
                                                  static_cast<std::uint32_t>(keyMessage->param2),
                                                  message.param2 == kGZMsgKeyDown, command)) {
                 const auto execute = [this, command] { if (host_) host_->ExecuteCommand(command); };   // the command server's vslot 0x98
-                if (platform::CityWorkerExists() && !platform::OwnsCityLock()) platform::ToolEventQueue().hold(execute);   // port: a key handled without a turn
+                if (platform::CityWorkerExists() && !platform::OwnsCityLock())   // port: a key handled without a turn: the next frame takes the city for it
+                    platform::ToolEventQueue().Ask([execute] { return execute(), [] {}; });
                 else execute();
                 return true;
             }
