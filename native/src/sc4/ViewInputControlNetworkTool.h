@@ -68,7 +68,7 @@ public:
     bool PressOnSimThread() override { return true; }
     bool KeysOnSimThread() override { return true; }
     bool TakesKeyOnSimThread(std::uint32_t key, std::uint32_t) override { return key == 0x1b; }
-    bool StacksOnSimThread() override;   // not the pipes and the subway, whose view changes panels, nor while the bridges are asked for
+    bool StacksOnSimThread() override;   // not while the bridges are asked for
     bool CapturesOnPress() override { return true; }
     // Not a press while the bridges are asked for: it closes their window. What a release asks: platform::AskInTurn.
     bool TakesOnSimThread(const platform::ToolEvent& event) override;

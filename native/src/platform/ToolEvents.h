@@ -24,7 +24,7 @@ enum class ToolEventKind : std::uint8_t { Move, DownL, UpL, Command, KeyDown, Ke
 
 struct ToolEvent {
     ToolEventKind kind = ToolEventKind::Move;
-    int x = 0, y = 0;         // of the view
+    int x = 0, y = 0;         // of the view; a command's or a key's: where the mouse was
     std::uint32_t mods = 0;   // Shift 1, Control 2, Alt 4, the left, right and middle button 0x10, 0x20, 0x40; a key's as its message has them
     std::uint32_t press = 0;  // DownL: its number (ToolEvents::NextPress)
     std::uint32_t id = 0;     // Command: which; the key

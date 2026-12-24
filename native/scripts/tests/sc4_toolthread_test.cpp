@@ -218,7 +218,10 @@ Outcome Try(const std::function<cSC4ViewInputControl*()>& make, Run&& run) {
     tool->Init();
     g_input.view.top = g_hooks.tool = tool;
     run(*tool, Events());
+    CHECK(tool->StacksOnSimThread());
+    if (tool->GetID() == 0x46ddb5f1u) CHECK(tool->TakesKeyOnSimThread(0x1b, 0));   // the bulldozer in its drag
     tool->OnKeyDown(0x1b, 0);
+    CHECK(!tool->TakesKeyOnSimThread(0x1b, 0));
     run(*tool, kAfterEscape);
     tool->Shutdown();
     tool->Release();
