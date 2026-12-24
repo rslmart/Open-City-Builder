@@ -31,7 +31,10 @@ inline void AddCityStepWork(CityStepWork* work) {
 inline void DoCityStepWork(double nowMs) {   // app/NativeAnimationTicks.cpp
     AssertCityOwner("the step's list");
     for (std::size_t i = 0; i < CityStepList().size(); ++i) CityStepList()[i]->StepWithCity(nowMs);
+    if (const double ms = PerfLogOn() ? PerfNowMs() - nowMs : 0; ms > 0.05) PerfNote("stepwork ms=%.2f", ms);
 }
+// Whether there is a simulation thread that makes the steps; what a paint wants of the city waits for one.
+inline bool CityHasSteps() { return CityWorkerExists() && CitySimThreadMode() == SimThreadMode::Normal; }
 // A window's tick: whether it has the city and has to do the work itself.
 inline bool TickHasCity() { return OwnsCityLock() && !CityLockData().stepsHere; }
 

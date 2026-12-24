@@ -2,6 +2,7 @@
 //
 // Compile without FMA contraction: every float operation below follows the original's single-precision order.
 #include "platform/CityLock.h"
+#include "platform/ToolEvents.h"
 #include "sc4/CellKey.h"
 #include "sc4/WinMiniMap.h"
 
@@ -234,6 +235,12 @@ constexpr std::uint32_t kDitherMatrix[16] = {0x0000000, 0x8000000, 0x2000000, 0x
                                              0xe000000, 0x6000000, 0x3000000, 0xb000000, 0x1000000, 0x9000000,
                                              0xf000000, 0x7000000, 0xd000000, 0x5000000};
 
+int Rotation(IMiniMapHost* host) {   // the city's on the simulation thread
+    IMiniMapRenderer* renderer = host ? host->Renderer() : nullptr;
+    IMiniMapCameraControl* cameraControl = renderer ? renderer->CameraControl() : nullptr;
+    return cameraControl ? cameraControl->Rotation() : 0;
+}
+
 }  // namespace
 
 IMiniMapHost* MiniMapHost() { return g_host; }
@@ -242,7 +249,7 @@ void SetMiniMapHost(IMiniMapHost* host) { g_host = host; }
 // ---------------------------------------------------------------------------------------------------------------
 // cTZMap: the picture the terrain/zone build works in (+0x1a8).
 // ---------------------------------------------------------------------------------------------------------------
-bool cSC4WinMiniMap::cTZMap::Init(int width, int height) {   // 0x1005c5b3a
+bool cMiniMapCity::cTZMap::Init(int width, int height) {   // 0x1005c5b3a
     if (pixels) {
         if (this->width == width && this->height == height) return true;
         delete[] pixels;
@@ -257,14 +264,14 @@ bool cSC4WinMiniMap::cTZMap::Init(int width, int height) {   // 0x1005c5b3a
 // ---------------------------------------------------------------------------------------------------------------
 // Construction / destruction / the interfaces
 // ---------------------------------------------------------------------------------------------------------------
-cSC4WinMiniMap::cSC4WinMiniMap(cIGZWinMgr* mgr) : cGZWin(mgr) {   // 0x1005c4664
-    zoneColors_.assign(kMiniMapZoneColorCount, 0);
+cSC4WinMiniMap::cSC4WinMiniMap(cIGZWinMgr* mgr) : cGZWin(mgr), city_(new cMiniMapCity) {   // 0x1005c4664
+    city_->window = this;
     // The original leaves +0x18c (the zoom shift) alone until InitTZMap; the port defaults it to 0.
 }
 
 cSC4WinMiniMap::~cSC4WinMiniMap() {   // 0x1005c474c
-    delete[] map_.pixels;
-    map_.pixels = nullptr;
+    platform::RemoveCityStepWork(&*city_);
+    city_->window = nullptr;
     if (overlayBuffer_) {
         overlayBuffer_->Release();
         overlayBuffer_ = nullptr;
@@ -319,18 +326,18 @@ bool cSC4WinMiniMap::Init() {   // 0x1005c4946
     }
     if (cIGZMessageServer2* server = host ? host->MessageServer() : nullptr) {
         cIGZMessageTarget2* target = static_cast<cIGZMessageTarget2*>(this);
-        server->AddNotification(target, kMiniMapMsgTerrainChanged1);
-        server->AddNotification(target, kMiniMapMsgTerrainChanged2);
-        server->AddNotification(target, kMiniMapMsgTerrainChanged3);
-        server->AddNotification(target, kMiniMapMsgRectInvalid);
+        server->AddNotification(&*city_, kMiniMapMsgTerrainChanged1);
+        server->AddNotification(&*city_, kMiniMapMsgTerrainChanged2);
+        server->AddNotification(&*city_, kMiniMapMsgTerrainChanged3);
+        server->AddNotification(&*city_, kMiniMapMsgRectInvalid);
         server->AddNotification(target, kMiniMapMsgCameraZoomRotationDone);
         server->AddNotification(target, kMiniMapMsgCameraTargetDone);
         server->AddNotification(target, kMiniMapMsgCityInit);
         server->AddNotification(target, kMiniMapMsgCityShutdown);
         server->AddNotification(target, kMiniMapMsgReloadTunables);
     }
-    std::memset(terrainRamp_, 0, sizeof(terrainRamp_));
-    std::memset(waterRamp_, 0, sizeof(waterRamp_));
+    std::memset(city_->terrainRamp, 0, sizeof(city_->terrainRamp));
+    std::memset(city_->waterRamp, 0, sizeof(city_->waterRamp));
     SetDefaultZoneColor(0xe57300);   // vslot 0x4e0
     SetZoneColor(1, 0xec00);
     SetZoneColor(2, 0xec00);
@@ -348,7 +355,8 @@ bool cSC4WinMiniMap::Init() {   // 0x1005c4946
 
 bool cSC4WinMiniMap::Shutdown() {   // 0x1005c4e66
     if (get_init_flag()) {
-        UnhookOccupantMessages();
+        platform::RemoveCityStepWork(&*city_);
+        city_->UnhookOccupantMessages();
         if (IMiniMapHost* host = MiniMapHost()) {
             if (cIGZMessageServer2* server = host->MessageServer()) {
                 cIGZMessageTarget2* target = static_cast<cIGZMessageTarget2*>(this);
@@ -357,10 +365,10 @@ bool cSC4WinMiniMap::Shutdown() {   // 0x1005c4e66
                 server->RemoveNotification(target, kMiniMapMsgCityInit);
                 server->RemoveNotification(target, kMiniMapMsgCameraZoomRotationDone);
                 server->RemoveNotification(target, kMiniMapMsgCameraTargetDone);
-                server->RemoveNotification(target, kMiniMapMsgRectInvalid);
-                server->RemoveNotification(target, kMiniMapMsgTerrainChanged3);
-                server->RemoveNotification(target, kMiniMapMsgTerrainChanged2);
-                server->RemoveNotification(target, kMiniMapMsgTerrainChanged1);
+                server->RemoveNotification(&*city_, kMiniMapMsgRectInvalid);
+                server->RemoveNotification(&*city_, kMiniMapMsgTerrainChanged3);
+                server->RemoveNotification(&*city_, kMiniMapMsgTerrainChanged2);
+                server->RemoveNotification(&*city_, kMiniMapMsgTerrainChanged1);
             }
         }
         if (mapBuffer_) {
@@ -377,14 +385,12 @@ void cSC4WinMiniMap::LoadTunableValues() {   // 0x1005c4c5c
     IMiniMapHost* host = MiniMapHost();
     IMiniMapRamp* terrain = host ? host->FindRamp(kMiniMapTerrainRampProperty) : nullptr;
     if (terrain) {
-        if (host) host->InterpolateRamp(terrainRamp_, 0x100, terrain->Data(), terrain->Count());
-        for (std::uint32_t& entry : terrainRamp_) entry &= 0xffffff;   // alpha cleared, the shade supplies it
+        if (host) host->InterpolateRamp(city_->terrainRamp, 0x100, terrain->Data(), terrain->Count());
+        for (std::uint32_t& entry : city_->terrainRamp) entry &= 0xffffff;   // alpha cleared, the shade supplies it
     }
     IMiniMapRamp* water = host ? host->FindRamp(kMiniMapWaterRampProperty) : nullptr;
-    if (water && host) host->InterpolateRamp(waterRamp_, 0x100, water->Data(), water->Count());
-    std::memset(dirtyBlocks_, 0xff, sizeof(dirtyBlocks_));
-    terrainDirty_ = true;    // *(u16*)(this + 0x185) = 0x101
-    needsUpdate_ = true;
+    if (water && host) host->InterpolateRamp(city_->waterRamp, 0x100, water->Data(), water->Count());
+    city_->InvalidateTZMap();   // ... = *(u16*)(this + 0x185) = 0x101
 }
 
 void cSC4WinMiniMap::OnCityInit() {   // 0x1005c4dbc
@@ -392,55 +398,57 @@ void cSC4WinMiniMap::OnCityInit() {   // 0x1005c4dbc
     IMiniMapHost* host = MiniMapHost();
     if (!host) return;
     cityInitialised_ = true;
-    InitTZMap();
-    cityCellsX_ = host->CityCellCountX();
-    cityCellsZ_ = host->CityCellCountZ();
+    city_->started = true;
+    city_->InitTZMap(mapSize_);
+    city_->cityCellsX = host->CityCellCountX();
+    city_->cityCellsZ = host->CityCellCountZ();
     citySizeX_ = host->CitySizeX();
     citySizeZ_ = host->CitySizeZ();
-    const long bits = static_cast<long>(cityCellsX_) * static_cast<long>(cityCellsZ_) * 2;
-    cellFlags_.resize(static_cast<std::size_t>((bits + 0x1f) >> 5));
+    const long bits = static_cast<long>(city_->cityCellsX) * static_cast<long>(city_->cityCellsZ) * 2;
+    city_->cellFlags.resize(static_cast<std::size_t>((bits + 0x1f) >> 5));
     host->AddTickNotification(static_cast<cIGZMessageTarget2*>(this));
-    HookOccupantMessages();
+    city_->HookOccupantMessages();
+    platform::AddCityStepWork(&*city_);
 }
 
 void cSC4WinMiniMap::OnCityShutdown() {   // 0x1005c568a
     if (!cityInitialised_) return;
-    UnhookOccupantMessages();
+    platform::RemoveCityStepWork(&*city_);
+    city_->UnhookOccupantMessages();
     if (IMiniMapHost* host = MiniMapHost()) host->RemoveTickNotification(static_cast<cIGZMessageTarget2*>(this));
-    delete[] map_.pixels;
-    map_.pixels = nullptr;
-    cityInitialised_ = false;
-    cityCellsX_ = 0;   // the original clears the qword at +0x168 (the two cell counts)
-    cityCellsZ_ = 0;
+    city_->wanted = 0;
+    shown_.reset();
+    city_->DropPicture();
+    city_->started = cityInitialised_ = false;
+    city_->cityCellsX = 0;   // the original clears the qword at +0x168 (the two cell counts)
+    city_->cityCellsZ = 0;
     citySizeX_ = citySizeZ_ = 0;
 }
 
-void cSC4WinMiniMap::HookOccupantMessages() {   // 0x1005c5acc
-    if (occupantMessagesHooked_ || !cityInitialised_) return;
-    if ((flags_ & 2) != 0) {
+void cMiniMapCity::HookOccupantMessages() {   // 0x1005c5acc
+    if (occupantMessagesHooked || !started) return;
+    if ((flags & 2) != 0) {
         if (IMiniMapHost* host = MiniMapHost()) {
             if (cIGZMessageServer2* server = host->MessageServer()) {
-                cIGZMessageTarget2* target = static_cast<cIGZMessageTarget2*>(this);
-                server->AddNotification(target, kMiniMapMsgOccupantInserted);
-                server->AddNotification(target, kMiniMapMsgOccupantRemoved);
+                server->AddNotification(this, kMiniMapMsgOccupantInserted);
+                server->AddNotification(this, kMiniMapMsgOccupantRemoved);
             }
         }
     }
-    occupantMessagesHooked_ = true;
+    occupantMessagesHooked = true;
 }
 
-void cSC4WinMiniMap::UnhookOccupantMessages() {   // 0x1005c4f76
-    if (!occupantMessagesHooked_) return;
-    if ((flags_ & 2) != 0) {
+void cMiniMapCity::UnhookOccupantMessages() {   // 0x1005c4f76
+    if (!occupantMessagesHooked) return;
+    if ((flags & 2) != 0) {
         if (IMiniMapHost* host = MiniMapHost()) {
             if (cIGZMessageServer2* server = host->MessageServer()) {
-                cIGZMessageTarget2* target = static_cast<cIGZMessageTarget2*>(this);
-                server->RemoveNotification(target, kMiniMapMsgOccupantInserted);
-                server->RemoveNotification(target, kMiniMapMsgOccupantRemoved);
+                server->RemoveNotification(this, kMiniMapMsgOccupantInserted);
+                server->RemoveNotification(this, kMiniMapMsgOccupantRemoved);
             }
         }
     }
-    occupantMessagesHooked_ = false;
+    occupantMessagesHooked = false;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -457,7 +465,7 @@ void cSC4WinMiniMap::SetArea(int l, int t, int r, int b) {   // 0x1005c4fda
     mapSize_ = static_cast<int>(power);
     // Quirk kept: OnCityInit only does work while the city is not initialised, and this call only happens once
     // the terrain map exists, i.e. after OnCityInit has set the flag (0x1005c5019).
-    if (map_.pixels) OnCityInit();
+    if (cityInitialised_) OnCityInit();
 }
 
 void cSC4WinMiniMap::CenterOnMapPoint(int x, int y) {   // 0x1005c506e
@@ -525,83 +533,95 @@ bool cSC4WinMiniMap::GZOnMouseExit(cIGZWin*) {   // 0x1005c5248
 
 bool cSC4WinMiniMap::GZOnMouseDownR(int, int, std::uint32_t) { return true; }   // 0x1005c5258
 
-void cSC4WinMiniMap::InvalidateTZMap() {
-    std::fill(std::begin(dirtyBlocks_), std::end(dirtyBlocks_), ~std::uint64_t{0});
-    terrainDirty_ = true;
-    needsUpdate_ = true;
+void cMiniMapCity::InvalidateTZMap() {
+    platform::AssertCityOwner("the mini map's picture");
+    std::fill(std::begin(dirtyBlocks), std::end(dirtyBlocks), ~std::uint64_t{0});
+    terrainDirty = true;
+    needsUpdate = true;
 }
 
-void cSC4WinMiniMap::InvalidateTZMapRect(const cRZRect& rect) {   // 0x1005c56ea
+void cMiniMapCity::InvalidateTZMapRect(const cRZRect& rect) {   // 0x1005c56ea
     int x0 = rect.left >> 4, x1 = rect.right >> 4;
     int y0 = rect.top >> 4, y1 = rect.bottom >> 4;
     const int lastBlock = CityTableSide() / 16 - 1;   // the original's 15 (256 cells); 31 in a 512-cell city, 63 in a 1024-cell one
     if (x1 > lastBlock) x1 = lastBlock;
     if (y1 > lastBlock) y1 = lastBlock;
     // The original clamps only the far edges and indexes with the near ones as they are (0x1005c56ea); a
-    // negative rectangle corner would read before dirtyBlocks_, so the port drops such blocks.
+    // negative rectangle corner would read before dirtyBlocks, so the port drops such blocks.
     if (x0 < 0) x0 = 0;
     if (y0 < 0) y0 = 0;
     for (int y = y0; y <= y1; ++y)
-        for (int x = x0; x <= x1; ++x) dirtyBlocks_[y] |= std::uint64_t{1} << (x & 63);
-    terrainDirty_ = true;
-    needsUpdate_ = true;
+        for (int x = x0; x <= x1; ++x) dirtyBlocks[y] |= std::uint64_t{1} << (x & 63);
+    terrainDirty = true;
+    needsUpdate = true;
 }
 
-void cSC4WinMiniMap::InitTZMap() {   // 0x1005c5a08
+void cMiniMapCity::InitTZMap(int mapSize) {   // 0x1005c5a08
     IMiniMapHost* host = MiniMapHost();
     if (!host) return;
     const int cellsX = host->CityCellCountX();
     const int cellsZ = host->CityCellCountZ();
     if (cellsX < 1 || cellsZ < 1) return;
-    map_.Init(mapSize_, mapSize_);
-    zoomShift_ = 0;
-    if (cellsX > mapSize_) {
+    map.Init(mapSize, mapSize);
+    zoomShift = 0;
+    if (cellsX > mapSize) {
         int shift = 0;
         int value = cellsX;
         do {
             value >>= 1;
             ++shift;
-        } while (value > mapSize_);
-        zoomShift_ = shift;
-    } else if (cellsX < mapSize_) {
+        } while (value > mapSize);
+        zoomShift = shift;
+    } else if (cellsX < mapSize) {
         int shift = 0;
         int value = cellsX;
         do {
             value += value;
             --shift;
-        } while (value < mapSize_);
-        zoomShift_ = shift;
+        } while (value < mapSize);
+        zoomShift = shift;
     }
-    std::memset(dirtyBlocks_, 0xff, sizeof(dirtyBlocks_));
-    terrainDirty_ = true;
-    needsUpdate_ = true;
+    InvalidateTZMap();
+    builtMs_ = 0;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
 // Zone colours and flags
 // ---------------------------------------------------------------------------------------------------------------
+template <class Call>
+void cSC4WinMiniMap::WithCity(Call call) {
+    if (platform::OwnsCityLock()) return call(*city_);
+    platform::CityCall([city = city_, call] { call(*city); });
+}
+
 void cSC4WinMiniMap::SetDefaultZoneColorToTrans() {   // 0x1005c5842
-    std::fill(zoneColors_.begin(), zoneColors_.end(), 0u);
+    WithCity([](cMiniMapCity& city) { std::fill(city.zoneColors.begin(), city.zoneColors.end(), 0u); });
 }
 
 void cSC4WinMiniMap::SetDefaultZoneColor(std::uint32_t color) {   // 0x1005c58d4
-    const std::uint32_t opaque = color | 0xff000000;
-    std::fill(zoneColors_.begin(), zoneColors_.end(), opaque);
-    if (!zoneColors_.empty()) zoneColors_[0] = 0;   // zone 0 ("none") stays transparent
+    WithCity([opaque = color | 0xff000000](cMiniMapCity& city) {
+        std::fill(city.zoneColors.begin(), city.zoneColors.end(), opaque);
+        city.zoneColors[0] = 0;   // zone 0 ("none") stays transparent
+    });
 }
 
 void cSC4WinMiniMap::SetZoneColor(std::uint32_t index, std::uint32_t color) {   // 0x1005c5956
-    if (index >= zoneColors_.size()) return;
-    zoneColors_[index] = color == 0 ? 0u : (color | 0xff000000);
+    if (index >= kMiniMapZoneColorCount) return;
+    WithCity([index, color](cMiniMapCity& city) { city.zoneColors[index] = color == 0 ? 0u : (color | 0xff000000); });
 }
 
 std::uint32_t cSC4WinMiniMap::SetFlags(std::uint32_t mask, std::uint32_t value) {   // 0x1005c599a
-    UnhookOccupantMessages();
     flags_ = (~mask & flags_) ^ value;
-    std::memset(dirtyBlocks_, 0xff, sizeof(dirtyBlocks_));
-    terrainDirty_ = true;
-    needsUpdate_ = true;
+    WithCity([mask, value](cMiniMapCity& city) { city.SetFlags(mask, value); });
+    composes_ = true;
     return flags_;
+}
+
+void cMiniMapCity::SetFlags(std::uint32_t mask, std::uint32_t value) {
+    UnhookOccupantMessages();
+    flags = (~mask & flags) ^ value;
+    InvalidateTZMap();
+    builtMs_ = 0;
 }
 
 void cSC4WinMiniMap::SetOverlay(cIGZBuffer* overlay) {   // 0x1005c57a6
@@ -611,22 +631,15 @@ void cSC4WinMiniMap::SetOverlay(cIGZBuffer* overlay) {   // 0x1005c57a6
         overlayBuffer_ = overlay;
         if (previous) previous->Release();
     }
-    needsUpdate_ = true;
+    composes_ = true;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
 // Messages
 // ---------------------------------------------------------------------------------------------------------------
 platform::TurnNeeds::Need cSC4WinMiniMap::Needs(cIGZMessage2* message) const {
-    switch (message->GetType()) {
-        case kMiniMapMsgOccupantInserted: case kMiniMapMsgOccupantRemoved:
-            if (static_cast<std::uint32_t>(static_cast<cIGZMessage2Standard*>(message)->GetData3()) != kMiniMapNetworkOccupantType) return Need::No;
-            [[fallthrough]];
-        case kMiniMapMsgTerrainChanged1: case kMiniMapMsgTerrainChanged2: case kMiniMapMsgTerrainChanged3: case kMiniMapMsgRectInvalid:
-        case kMiniMapMsgCameraZoomRotationDone:   // the frame of the view
-            return Need::Later;
-        default: return Need::Now;
-    }
+    const std::uint32_t type = message->GetType();
+    return type == kMiniMapMsgCameraZoomRotationDone || type == kMiniMapMsgCameraTargetDone ? Need::Free : Need::Now;
 }
 
 bool cSC4WinMiniMap::DoMessage(cIGZMessage2* message) {   // 0x1005c5260
@@ -635,13 +648,7 @@ bool cSC4WinMiniMap::DoMessage(cIGZMessage2* message) {   // 0x1005c5260
     cIGZMessage2Standard* standard = static_cast<cIGZMessage2Standard*>(message);
     switch (type) {
         case kMiniMapMsgTick: {
-            for (cIGZWin* window = this; window != nullptr; window = window->GetParentWin()) {
-                if (!window->IsVisible()) {   // the minimap is hidden: drop the picture until it returns
-                    delete[] map_.pixels;
-                    map_.pixels = nullptr;
-                    return true;
-                }
-            }
+            if (DropHidden()) return true;
             const float elapsed = std::bit_cast<float>(static_cast<std::uint32_t>(standard->GetData3()));
             tickAccumulator_ += elapsed;
             if (tickAccumulator_ > kMiniMapTickPeriodMs) {
@@ -659,31 +666,13 @@ bool cSC4WinMiniMap::DoMessage(cIGZMessage2* message) {   // 0x1005c5260
             }
             return true;
         }
-        case kMiniMapMsgTerrainChanged1:
-        case kMiniMapMsgTerrainChanged2:
-        case kMiniMapMsgTerrainChanged3: {
-            const std::uint64_t data1 = standard->GetData1();
-            const std::uint64_t data2 = standard->GetData2();
-            cRZRect rect;
-            rect.left = static_cast<std::int32_t>(data1 >> 16);
-            rect.top = static_cast<std::int32_t>(data2 >> 16);
-            rect.right = static_cast<std::int32_t>(static_cast<std::uint16_t>(data1));
-            rect.bottom = static_cast<std::int32_t>(static_cast<std::uint16_t>(data2));
-            InvalidateTZMapRect(rect);
-            return true;
-        }
-        case kMiniMapMsgRectInvalid: {
-            const auto* rect = static_cast<const cRZRect*>(standard->GetVoid2());
-            if (rect) InvalidateTZMapRect(*rect);
-            return true;
-        }
         case kMiniMapMsgCameraZoomRotationDone: {
             // Windows 0x007a8ea0: void1 / void2 = the old / new {zoom, rotation}. A new rotation rebuilds the picture
             // (its shading follows the turned light); an unchanged zoom needs no repaint.
             const auto* before = static_cast<const std::int32_t*>(standard->GetVoid1());
             const auto* after = static_cast<const std::int32_t*>(standard->GetVoid2());
             if (before && after) {
-                if (before[1] != after[1]) InvalidateTZMap();
+                if (before[1] != after[1] && platform::OwnsCityLock()) city_->InvalidateTZMap();   // port: a step sees it itself
                 if (before[0] == after[0]) return true;
             }
             repaintRequested_ = true;
@@ -705,23 +694,62 @@ bool cSC4WinMiniMap::DoMessage(cIGZMessage2* message) {   // 0x1005c5260
         case kMiniMapMsgCityShutdown:
             OnCityShutdown();
             return true;
+        default:
+            return false;
+    }
+}
+
+bool cMiniMapCity::QueryInterface(std::uint32_t iid, void** out) {
+    if (!out || iid != 0x452294aa) return false;
+    *out = static_cast<cIGZMessageTarget2*>(this);
+    AddRef();
+    return true;
+}
+std::uint32_t cMiniMapCity::Release() {
+    const std::uint32_t left = --refs_;
+    if (left == 0) delete this;
+    return left;
+}
+
+bool cMiniMapCity::DoMessage(cIGZMessage2* message) {
+    const std::uint32_t type = message->GetType();
+    cIGZMessage2Standard* standard = static_cast<cIGZMessage2Standard*>(message);
+    platform::AssertCityOwner("the mini map's picture");
+    switch (type) {
+        case kMiniMapMsgTerrainChanged1:
+        case kMiniMapMsgTerrainChanged2:
+        case kMiniMapMsgTerrainChanged3: {
+            const std::uint64_t data1 = standard->GetData1();
+            const std::uint64_t data2 = standard->GetData2();
+            cRZRect rect;
+            rect.left = static_cast<std::int32_t>(data1 >> 16);
+            rect.top = static_cast<std::int32_t>(data2 >> 16);
+            rect.right = static_cast<std::int32_t>(static_cast<std::uint16_t>(data1));
+            rect.bottom = static_cast<std::int32_t>(static_cast<std::uint16_t>(data2));
+            InvalidateTZMapRect(rect);
+            return true;
+        }
+        case kMiniMapMsgRectInvalid: {
+            const auto* rect = static_cast<const cRZRect*>(standard->GetVoid2());
+            if (rect) InvalidateTZMapRect(*rect);
+            return true;
+        }
         case kMiniMapMsgOccupantInserted:
         case kMiniMapMsgOccupantRemoved: {
             cIGZUnknown* object = static_cast<cIGZUnknown*>(standard->GetVoid1());
             const std::uint32_t occupantType = static_cast<std::uint32_t>(standard->GetData3());
             if (object && occupantType == kMiniMapNetworkOccupantType) {   // the message keeps it alive, and its cell does not change
-                platform::AssertCityOwner("the mini map's occupant cell");
                 IMiniMapHost* host = MiniMapHost();
                 int cellX = 0, cellZ = 0;
                 if (host && host->NetworkOccupantCell(object, cellX, cellZ) &&
-                    static_cast<std::uint32_t>(cellX) < static_cast<std::uint32_t>(cityCellsX_) &&
-                    static_cast<std::uint32_t>(cellZ) < static_cast<std::uint32_t>(cityCellsZ_)) {
+                    static_cast<std::uint32_t>(cellX) < static_cast<std::uint32_t>(cityCellsX) &&
+                    static_cast<std::uint32_t>(cellZ) < static_cast<std::uint32_t>(cityCellsZ)) {
                     const std::uint32_t cell =
-                        static_cast<std::uint32_t>(cellZ) * static_cast<std::uint32_t>(cityCellsX_) +
+                        static_cast<std::uint32_t>(cellZ) * static_cast<std::uint32_t>(cityCellsX) +
                         static_cast<std::uint32_t>(cellX);
                     const unsigned shift = (cell * 2) & 0x1e;
-                    if (cell / 16 < cellFlags_.size()) {
-                        std::uint32_t& word = cellFlags_[cell / 16];
+                    if (cell / 16 < cellFlags.size()) {
+                        std::uint32_t& word = cellFlags[cell / 16];
                         // rotate_left(0xfffffffe, shift): clear the "queried" bit of the cell's pair, keep the rest
                         word &= shift == 0 ? 0xfffffffeu
                                            : ((0xfffffffeu << shift) | (0xfffffffeu >> (32 - shift)));
@@ -729,7 +757,7 @@ bool cSC4WinMiniMap::DoMessage(cIGZMessage2* message) {   // 0x1005c5260
                     if (type == kMiniMapMsgOccupantRemoved) {
                         InvalidateTZMapRect(cRZRect{cellX, cellZ, cellX, cellZ});
                     } else {
-                        needsUpdate_ = true;
+                        needsUpdate = true;
                     }
                 }
             }
@@ -740,29 +768,120 @@ bool cSC4WinMiniMap::DoMessage(cIGZMessage2* message) {   // 0x1005c5260
     }
 }
 
+void cMiniMapCity::DropPicture() {
+    delete[] map.pixels;
+    map.pixels = nullptr;
+}
+
+std::shared_ptr<const cMiniMapCity::Picture> cMiniMapCity::Copy() const {
+    return std::make_shared<const Picture>(Picture{{map.pixels, map.pixels + std::size_t(map.width) * std::size_t(map.height)}, map.width, rotation_});
+}
+
+void cMiniMapCity::StepWithCity(double nowMs) {
+    const int size = wanted;
+    if (size == 0) return DropPicture();
+    if (!map.pixels || map.width != size) InitTZMap(size);   // the first one comes at once
+    if (!map.pixels) return;
+    if (Rotation(MiniMapHost()) != rotation_) InvalidateTZMap();
+    if (!needsUpdate || (builtMs_ != 0 && nowMs - builtMs_ < kMiniMapTickPeriodMs)) return;
+    Build(size);
+    builtMs_ = nowMs;
+    platform::ToolReplyQueue().Make([city = cRZAutoRefCount<cMiniMapCity>(this), picture = Copy()] {
+        if (city->window) city->window->Show(picture);
+    });
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // The picture
 // ---------------------------------------------------------------------------------------------------------------
+bool cSC4WinMiniMap::DropHidden() {
+    for (cIGZWin* window = this; window != nullptr; window = window->GetParentWin()) {
+        if (window->IsVisible()) continue;   // the minimap is hidden: drop the picture until it returns
+        city_->wanted = 0;
+        shown_.reset();
+        if (platform::TickHasCity()) city_->DropPicture();   // port: else the step does
+        return true;
+    }
+    return false;
+}
+
 void cSC4WinMiniMap::Update() {   // 0x1005c5ba4
     // Port: the map's own pixels are its copy of the city: what changed since the last one, in one go, and nothing while the map is hidden.
     const platform::ShowScope city(false);
-    for (cIGZWin* window = this; window != nullptr; window = window->GetParentWin()) {
-        if (!window->IsVisible()) {
-            delete[] map_.pixels;
-            map_.pixels = nullptr;
-            break;
-        }
+    if (DropHidden()) return;
+    if (!platform::TickHasCity()) {   // port: the steps make the picture; here only what is laid over it changes
+        if (composes_ && shown_) Show(shown_);
+        return;
     }
-    if (!map_.pixels) return;
-    if (!needsUpdate_) return;
+    if (!city_->map.pixels && city_->wanted != 0) city_->InitTZMap(mapSize_);   // port: a dialog's frames, where no step comes
+    if (!city_->map.pixels) return;
+    if (!city_->needsUpdate && !composes_) return;
     IMiniMapHost* host = MiniMapHost();
     if (!host) return;
-    const int cityCellsX = host->CityCellCountX();
-    const int cityCellsZ = host->CityCellCountZ();
-    IMiniMapRenderer* renderer = host->Renderer();
-    IMiniMapCameraControl* cameraControl = renderer ? renderer->CameraControl() : nullptr;
-    const int rotation = cameraControl ? cameraControl->Rotation() : 0;
+    if (overlayBuffer_ == nullptr || (flags_ & 8) == 0) city_->Build(mapSize_);
+    if (city_->wanted != 0) shown_ = city_->Copy();
+    Compose(city_->map.pixels, city_->map.width, Rotation(host));
+    city_->needsUpdate = false;
+    InvalidateSelfAndParents();
+    repaintRequested_ = false;
+    city_->HookOccupantMessages();
+}
 
+void cSC4WinMiniMap::Show(std::shared_ptr<const cMiniMapCity::Picture> picture) {
+    if (city_->wanted == 0) return;   // hidden since
+    shown_ = std::move(picture);
+    if (shown_->size < mapSize_) return;   // the window has grown: the next one fits
+    Compose(shown_->pixels.data(), shown_->size, shown_->rotation);
+    InvalidateSelfAndParents();
+    repaintRequested_ = false;
+}
+
+void cMiniMapCity::Build(int mapSize) {
+    IMiniMapHost* host = MiniMapHost();
+    const int cellsX = host->CityCellCountX();
+    const int cellsZ = host->CityCellCountZ();
+    rotation_ = Rotation(host);
+    if (terrainDirty) UpdateTerrainAndZoneMap(mapSize);
+    if ((flags & 2) != 0) {
+        // Occupant pass: paint a network colour on every cell that holds a surface-network occupant and
+        // cache the answer in the per-cell flag vector.
+        IMiniMapOccupantQuery* query = host->CreateSurfaceNetworkOccupantQuery();
+        std::uint32_t* pixels = map.pixels;
+        int index = 0;
+        for (int z = 0; z < cellsZ; ++z) {
+            for (int x = 0; x < cellsX; ++x, ++index) {
+                const std::uint32_t cell = static_cast<std::uint32_t>(index);
+                const std::size_t wordIndex = cell / 16;
+                if (wordIndex >= cellFlags.size()) continue;
+                const unsigned shift = (cell * 2) & 0x1e;
+                const std::uint32_t queriedBit = 1u << shift;
+                const std::uint32_t occupiedBit = queriedBit << 1;
+                std::uint32_t& word = cellFlags[wordIndex];
+                if ((word & queriedBit) == 0) {
+                    cIGZUnknown* occupant = nullptr;
+                    word &= ~occupiedBit;
+                    if (query != nullptr && query->GetFirstOccupant(x, z, occupant)) {
+                        word |= occupiedBit;
+                        occupant->Release();
+                    }
+                    word |= queriedBit;
+                }
+                if ((word & occupiedBit) != 0) {
+                    const int shiftDown = zoomShift + 4;
+                    const int pixelX = (x << 4) >> shiftDown;
+                    const int pixelY = ((z << 4) >> shiftDown) * map.width;
+                    pixels[pixelY + pixelX] = kMiniMapNetworkCellColor;
+                }
+            }
+        }
+        if (query) query->Release();
+    }
+    needsUpdate = false;
+    HookOccupantMessages();
+}
+
+void cSC4WinMiniMap::Compose(const std::uint32_t* pixels, int width, int rotation) {
+    composes_ = false;
     if (overlayBuffer_ != nullptr && (flags_ & 8) != 0) {
         // The overlay replaces the picture: rotate-blit its pixels straight into the map buffer.
         if (overlayBuffer_->Lock(static_cast<cIGZBuffer::eLockFlags>(kMiniMapLockReadOnly))) {
@@ -774,44 +893,9 @@ void cSC4WinMiniMap::Update() {   // 0x1005c5ba4
             overlayBuffer_->Unlock(static_cast<cIGZBuffer::eLockFlags>(kMiniMapLockReadOnly));
         }
     } else {
-        if (terrainDirty_) UpdateTerrainAndZoneMap();
-        if ((flags_ & 2) != 0) {
-            // Occupant pass: paint a network colour on every cell that holds a surface-network occupant and
-            // cache the answer in the per-cell flag vector.
-            IMiniMapOccupantQuery* query = host->CreateSurfaceNetworkOccupantQuery();
-            std::uint32_t* pixels = map_.pixels;
-            int index = 0;
-            for (int z = 0; z < cityCellsZ; ++z) {
-                for (int x = 0; x < cityCellsX; ++x, ++index) {
-                    const std::uint32_t cell = static_cast<std::uint32_t>(index);
-                    const std::size_t wordIndex = cell / 16;
-                    if (wordIndex >= cellFlags_.size()) continue;
-                    const unsigned shift = (cell * 2) & 0x1e;
-                    const std::uint32_t queriedBit = 1u << shift;
-                    const std::uint32_t occupiedBit = queriedBit << 1;
-                    std::uint32_t& word = cellFlags_[wordIndex];
-                    if ((word & queriedBit) == 0) {
-                        cIGZUnknown* occupant = nullptr;
-                        word &= ~occupiedBit;
-                        if (query != nullptr && query->GetFirstOccupant(x, z, occupant)) {
-                            word |= occupiedBit;
-                            occupant->Release();
-                        }
-                        word |= queriedBit;
-                    }
-                    if ((word & occupiedBit) != 0) {
-                        const int shiftDown = zoomShift_ + 4;
-                        const int pixelX = (x << 4) >> shiftDown;
-                        const int pixelY = ((z << 4) >> shiftDown) * map_.width;
-                        pixels[pixelY + pixelX] = kMiniMapNetworkCellColor;
-                    }
-                }
-            }
-            if (query) query->Release();
-        }
         if (mapBuffer_) {
             if (overlayBuffer_ == nullptr) {
-                RotateBlt(mapBuffer_, map_.pixels, map_.width, static_cast<unsigned>(mapSize_), rotation);
+                RotateBlt(mapBuffer_, pixels, width, static_cast<unsigned>(mapSize_), rotation);
             } else if (overlayBuffer_->Lock(static_cast<cIGZBuffer::eLockFlags>(kMiniMapLockReadOnly))) {
                 // Composite the overlay over the terrain picture into the map buffer (the original locks both
                 // buffers and applies the same rotation mapping to each source).
@@ -823,14 +907,14 @@ void cSC4WinMiniMap::Update() {   // 0x1005c5ba4
                     if (mapSize_ > 0) {
                         int tzBase, tzStepX, tzStepY;
                         int ovBase, ovStepX, ovStepY;
-                        RotationSteps(rotation, mapSize_, map_.width, tzBase, tzStepX, tzStepY);
+                        RotationSteps(rotation, mapSize_, width, tzBase, tzStepX, tzStepY);
                         RotationSteps(rotation, mapSize_, overlayStride, ovBase, ovStepX, ovStepY);
                         std::uint8_t* rowBytes = reinterpret_cast<std::uint8_t*>(dstBits);
                         for (int row = 0; row < mapSize_; ++row) {
                             auto* out = reinterpret_cast<std::uint32_t*>(rowBytes);
                             for (int col = 0; col < mapSize_; ++col) {
                                 const std::uint32_t overlayPixel = overlayBits[ovBase + col * ovStepX + row * ovStepY];
-                                const std::uint32_t terrainPixel = map_.pixels[tzBase + col * tzStepX + row * tzStepY];
+                                const std::uint32_t terrainPixel = pixels[tzBase + col * tzStepX + row * tzStepY];
                                 const std::uint32_t alpha = overlayPixel >> 24;
                                 const std::uint32_t inverse = 0x100 - alpha;
                                 std::uint32_t r = ((((terrainPixel & 0xff0000) * inverse + 0x800000) >> 8) +
@@ -852,22 +936,16 @@ void cSC4WinMiniMap::Update() {   // 0x1005c5ba4
             }
         }
     }
-    needsUpdate_ = false;
-    InvalidateSelfAndParents();
-    repaintRequested_ = false;
-    HookOccupantMessages();
 }
 
-void cSC4WinMiniMap::UpdateTerrainAndZoneMap() {   // 0x1005c637a
+void cMiniMapCity::UpdateTerrainAndZoneMap(int mapSize) {   // 0x1005c637a
     IMiniMapHost* host = MiniMapHost();
     IMiniMapTerrain* terrain = host ? host->Terrain() : nullptr;
     if (!terrain) return;
     const int cellsX = terrain->CellCountX();
     const int cellsZ = terrain->CellCountZ();
     const float seaLevel = terrain->SeaLevel();
-    IMiniMapRenderer* renderer = host->Renderer();
-    IMiniMapCameraControl* cameraControl = renderer ? renderer->CameraControl() : nullptr;
-    const int rotation = cameraControl ? cameraControl->Rotation() : 0;
+    const int rotation = Rotation(host);
     // The light direction is the rotated (-1, 1, -1) / sqrt(3); note the X coefficient is scaled by 63.75
     // while both other terms use 36.80608 (0x1005c63ff..0x1005c646d).
     float lightX = ((rotation & 1) != 0) ? 0.57735026f : -0.57735026f;
@@ -879,7 +957,7 @@ void cSC4WinMiniMap::UpdateTerrainAndZoneMap() {   // 0x1005c637a
     const int blocksZ = cellsZ >> 4;
     for (int blockZ = 0; blockZ < blocksZ; ++blockZ) {
         for (int blockX = 0; blockX < blocksX; ++blockX) {
-            if ((dirtyBlocks_[blockZ] & (std::uint64_t{1} << blockX)) == 0) continue;
+            if ((dirtyBlocks[blockZ] & (std::uint64_t{1} << blockX)) == 0) continue;
             const cRZRect rect{blockX << 4, blockZ << 4, (blockX << 4) | 15, (blockZ << 4) | 15};
             float altitudes[256];
             float depths[256];
@@ -894,7 +972,7 @@ void cSC4WinMiniMap::UpdateTerrainAndZoneMap() {   // 0x1005c637a
                     // floor(scaled) + 64, clamped to the 256-entry terrain ramp.
                     int rampIndex = static_cast<int>(std::floor(scaled)) + 0x40;
                     rampIndex = std::clamp(rampIndex, 0, 255);
-                    const std::uint32_t color = terrainRamp_[rampIndex];
+                    const std::uint32_t color = terrainRamp[rampIndex];
                     // Below sea level the original uses the fixed normal (0, 1, 0) (0x1005c6689..0x1005c669b).
                     float nx = 0.0f, ny = 1.0f, nz = 0.0f;
                     if (relative >= 0.0f) {
@@ -916,7 +994,7 @@ void cSC4WinMiniMap::UpdateTerrainAndZoneMap() {   // 0x1005c637a
                     const float depth = depths[index];
                     int waterIndex = std::isfinite(depth) ? static_cast<int>(std::floor(depth)) : 0;
                     waterIndex = std::clamp(waterIndex, 0, 255);
-                    const std::uint32_t water = waterRamp_[waterIndex];
+                    const std::uint32_t water = waterRamp[waterIndex];
                     const std::uint32_t alpha = water >> 24;
                     if (alpha != 0) {
                         // Windows 0x007a7ff0: the water colour (not premultiplied, nSC4UI::InterpolateRampToPalette)
@@ -930,7 +1008,7 @@ void cSC4WinMiniMap::UpdateTerrainAndZoneMap() {   // 0x1005c637a
                     block[index] = shaded;
                 }
             }
-            if ((flags_ & 1) != 0 && zoneGrid) {
+            if ((flags & 1) != 0 && zoneGrid) {
                 // The zone pass walks columns in the outer loop (0x1005c68bc): block element index is
                 // row * 16 + col with the zone read at (x = blockX*16 + col, z = blockZ*16 + row).
                 for (int col = 0; col < 16; ++col) {
@@ -938,32 +1016,30 @@ void cSC4WinMiniMap::UpdateTerrainAndZoneMap() {   // 0x1005c637a
                         const int zone = zoneGrid->ZoneAt((blockX << 4) + col, (blockZ << 4) + row);
                         if (zone < 0 || zone >= kMiniMapZoneColorCount) continue;
                         std::uint32_t& pixel = block[row * 16 + col];
-                        const std::uint32_t zoneColor = zoneColors_[static_cast<std::size_t>(zone)];
+                        const std::uint32_t zoneColor = zoneColors[static_cast<std::size_t>(zone)];
                         if (pixel < 0x1000000 && zoneColor != 0) pixel = zoneColor;
                     }
                 }
             }
-            const int shift = zoomShift_ + 4;
-            if (ImageOp op = ImageOpForShift(zoomShift_)) {
+            const int shift = zoomShift + 4;
+            if (ImageOp op = ImageOpForShift(zoomShift)) {
                 const unsigned size = static_cast<unsigned>(0x100 >> (shift & 31));
-                std::uint32_t* dst = map_.pixels + ((blockZ * 256) >> shift) * map_.width + ((blockX * 256) >> shift);
-                op(dst, static_cast<long>(mapSize_) << 2, block, 0x40, size, size);
+                std::uint32_t* dst = map.pixels + ((blockZ * 256) >> shift) * map.width + ((blockX * 256) >> shift);
+                op(dst, static_cast<long>(mapSize) << 2, block, 0x40, size, size);
             }
         }
     }
-    terrainDirty_ = false;
-    std::memset(dirtyBlocks_, 0, sizeof(dirtyBlocks_));
+    terrainDirty = false;
+    std::memset(dirtyBlocks, 0, sizeof(dirtyBlocks));
 }
 
 bool cSC4WinMiniMap::GZPaint() {   // 0x1005c6a38
-    if (cityInitialised_ && map_.pixels == nullptr) {
-        const auto refresh = [this] {
-            if (map_.pixels != nullptr) return;
-            InitTZMap();
-            Update();
-        };
-        if (IMiniMapHost* host = MiniMapHost()) host->AskCity(refresh);
-        else refresh();
+    if (cityInitialised_ && platform::CityHasSteps()) {
+        city_->wanted = mapSize_;   // port: the next step's
+    } else if (cityInitialised_ && city_->map.pixels == nullptr) {
+        const platform::PaintScope city(false);
+        city_->InitTZMap(mapSize_);
+        Update();
     }
     auto* context = static_cast<gz::cIGZDrawContext*>(GetDrawContext());
     if (!context) return true;

@@ -267,6 +267,8 @@ void CopyCityFigures(native::CityFigures& out) {
     cRZString name;
     city->GetCityName(name);
     out.name = name.ToChar();
+    city->GetMayorName(name);
+    out.mayor = name.ToChar();
     out.saveDisabled = city->IsSaveDisabled();
     if (auto* s = CityComponentAs<cSC4Simulator>(CityComponent::Simulator, kGZCLSID_cSC4Simulator)) {
         out.simulator = true;
@@ -1243,20 +1245,30 @@ void RunGraphicOptionsDialog(std::function<std::uint8_t*()> preferences) {
 // #City# #Mayor# #Year# #Population# #Region# for the string detokenizer (cSCStringDetokenizerDefault): the loaded city, its
 // simulator date, its residential population (numbers grouped as the game's language does) and the app's region name.
 class DetokenizerHost final : public sc4::IDetokenizerHost {
+    // Port (mod "simthread"): a window's text made without the city (a data view's legend) takes them from the last turn's figures.
+    static bool Shown() { return !platform::OwnsCityLock() && platform::OnMainThread(); }
+    static bool ShownText(bool city, const std::string& text, cIGZString& out) {
+        if (city) out.AssignFromCString(text.c_str());
+        return city;
+    }
+
 public:
     bool CityName(cIGZString& out) override {
+        if (Shown()) { const auto now = native::g_shownCity.Now(); return ShownText(now.city, now.name, out); }
         cSC4City* city = LoadedCity();
         if (!city) return false;
         city->GetCityName(out);
         return true;
     }
     bool MayorName(cIGZString& out) override {
+        if (Shown()) { const auto now = native::g_shownCity.Now(); return ShownText(now.city, now.mayor, out); }
         cSC4City* city = LoadedCity();
         if (!city) return false;
         city->GetMayorName(out);
         return true;
     }
     bool GetYear(int& year) override {
+        if (Shown()) { const auto now = native::g_shownCity.Now(); year = now.year; return now.simulator; }
         auto* simulator = CityComponentAs<cSC4Simulator>(CityComponent::Simulator, kGZCLSID_cSC4Simulator);
         if (!simulator) return false;
         int month = 0, day = 0;
@@ -1264,6 +1276,7 @@ public:
         return true;
     }
     bool GetPopulation(int& population) override {
+        if (Shown()) { const auto now = native::g_shownCity.Now(); population = now.population; return now.city; }
         auto* residential = CityComponentAs<cSC4ResidentialSimulator>(CityComponent::ResidentialSimulator, kGZCLSID_cSC4ResidentialSimulator);
         if (!residential) return false;
         population = static_cast<int>(residential->GetPopulation());

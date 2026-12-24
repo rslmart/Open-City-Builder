@@ -391,7 +391,7 @@ void cWinMapHighlights::SetView(std::uint32_t view, const cRZString& effectName)
 
 // The original keeps the marks until the window is deleted, which without the simulation thread they still are.
 void cWinMapHighlights::End() {
-    if (!platform::CityWorkerExists() || platform::CitySimThreadMode() != platform::SimThreadMode::Normal) return;
+    if (!platform::CityHasSteps()) return;
     SetView(0, cRZString());
     new_.clear();
     MergeNewHighlights();
@@ -986,7 +986,7 @@ void cSC4WinMapView::ShowMap(bool zones) {
         if (!map) return;
         map->SetBaseColor(1, 0);               // SetFlags(1, 0)
         if (zones) map->SetBaseColor(1, 1);
-        if (platform::OwnsCityLock()) map->Refresh();   // port: the mini map copies the city; without it, its next tick does that
+        map->Refresh();
         map->Invalidate();
     });
 }
@@ -998,7 +998,7 @@ void cSC4WinMapView::ShowOverlay(cIGZBuffer* overlay, bool refresh) {
         IWinMapViewColorSink* map = g_host->ViewColorSink(parentWin());
         if (!map) return;
         map->SetOverlay(held.get());
-        if (refresh && platform::OwnsCityLock()) map->Refresh();
+        if (refresh) map->Refresh();
     });
 }
 
