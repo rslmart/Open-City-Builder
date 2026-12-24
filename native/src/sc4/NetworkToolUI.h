@@ -25,6 +25,7 @@
 //  * LastDragDirection rounds with the 12582912.0f trick: (atan2(dx, -dz) * 4 / pi) + 1.5 * 2^23, low 3 bits.
 //
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -145,6 +146,8 @@ public:
     bool TestPlacement(bool updatePreview);                               // @ 0x004cfbcc
     bool UpdatePreview();                                                 // @ 0x004cfdd2
     void UpdateIndicators(bool affordable);                               // @ 0x004cf496
+    void FinishPlacement(bool paid, bool connect);       // DoPlacement once the player has answered about the neighbour
+    void ShowBridgeChooser(std::vector<int> possible);   // the rest of OnMouseUpL, main thread
     void OnButtonActivated(std::uint32_t id);                             // @ 0x004cff88
     bool ScreenToCell(int x, int y, SC4PointU& cell, float* altitude, bool usePlane, float planeAltitude,
                       float minAltitude, float maxAltitude);              // @ 0x004d0210
@@ -164,6 +167,7 @@ public:
     // Inspection for the tests / the owner.
     const std::vector<SC4PointU>& Anchors() const { return anchors_; }
     bool MouseDown() const { return mouseDown_; }
+    bool TickWanted() const { return previewDirty_; }   // the next tick has a preview to do
 
 private:
     void CloseBridgeChooser();
@@ -175,7 +179,7 @@ private:
     bool inited_ = false;                       // +0x24
     bool placing_ = false;                      // +0x25
     bool mouseDown_ = false;                    // +0x26
-    bool previewDirty_ = false;                 // +0x27
+    std::atomic<bool> previewDirty_{false};     // +0x27; port: the main thread reads it without the city
     bool majorLandBridge_ = false;              // +0x28
     bool cellCursorWasAuto_ = false;                 // +0x29
     bool multiAnchor_ = false;                  // +0x2a

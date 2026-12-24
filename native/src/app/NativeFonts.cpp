@@ -6,6 +6,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <mutex>
 #include <vector>
 
 #include <ft2build.h>
@@ -17,12 +18,16 @@
 namespace native {
 namespace {
 
+// FreeType's library is one for all threads and guards nothing itself: a font of the simulation thread (CityFont) and the windows' fonts.
+std::mutex g_freeType;
+
 class FtGlyph final : public IFontGlyph {
 public:
     explicit FtGlyph(FT_Glyph g) : glyph_(g) {}
     ~FtGlyph() override { if (glyph_) FT_Done_Glyph(glyph_); }
     bool IsBitmap() const override { return glyph_->format == FT_GLYPH_FORMAT_BITMAP; }
     bool ConvertToBitmap(bool mono) override {
+        const std::lock_guard<std::mutex> lock(g_freeType);
         return FT_Glyph_To_Bitmap(&glyph_, mono ? FT_RENDER_MODE_MONO : FT_RENDER_MODE_NORMAL, nullptr, 1) == 0;
     }
     std::int32_t AdvanceX() const override { return std::int32_t(glyph_->advance.x); }
@@ -42,7 +47,10 @@ private:
 class FtFace final : public IFontFace {
 public:
     explicit FtFace(FT_Face f, std::vector<std::uint8_t> memory = {}) : face_(f), memory_(std::move(memory)) {}
-    ~FtFace() override { FT_Done_Face(face_); }
+    ~FtFace() override {
+        const std::lock_guard<std::mutex> lock(g_freeType);
+        FT_Done_Face(face_);
+    }
     bool AttachFile(const std::string& p) override { return FT_Attach_File(face_, p.c_str()) == 0; }
     bool SelectCharmap(std::uint32_t tag) override { return FT_Select_Charmap(face_, FT_Encoding(tag)) == 0; }
     void SetTransform(const std::int32_t m[4]) override {
@@ -57,6 +65,7 @@ public:
         // (MessageBody, xscale 0.95) matches unhinted to 1% (hinted: 5% narrower), and its tooltips (xscale 0.95, advance scale
         // 0.99) match unhinted glyphs on whole-pixel advances to 2% (hinted: up to 10% wider, collapsed titles). The whole-pixel
         // rounding is cGZFont's (the GOG engine reports grid-fitted advances).
+        const std::lock_guard<std::mutex> lock(g_freeType);
         const int flags = transformed_ ? FT_LOAD_NO_HINTING : 0;
         if (FT_Load_Glyph(face_, index, flags) != 0) return nullptr;
         FT_Glyph g;
@@ -115,7 +124,9 @@ std::unique_ptr<IFontFace> FreeTypeFontHost::NewFace(const std::string& path) {
     FT_Face face = nullptr;
     if (!library_) return nullptr;
     std::vector<std::uint8_t> memory;
-    if (DecodeMxf(path, memory)) {
+    const bool decoded = DecodeMxf(path, memory);
+    const std::lock_guard<std::mutex> lock(g_freeType);
+    if (decoded) {
         if (FT_New_Memory_Face(static_cast<FT_Library>(library_), memory.data(), FT_Long(memory.size()), 0, &face) != 0) return nullptr;
         return std::make_unique<FtFace>(face, std::move(memory));
     }

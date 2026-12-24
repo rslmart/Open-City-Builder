@@ -1,10 +1,21 @@
-// cSC4NetworkToolUI::DoWinProcMessage (Windows 0x00647000): commands are handled only from the button and slider senders.
+// cSC4NetworkToolUI::DoWinProcMessage (Windows 0x00647000): commands are handled only from the button and slider senders. And the drag of
+// its input control with the simulation thread (built-in mod "simthread"): what that thread does, what waits for a turn.
+#include <chrono>
 #include <cstdio>
+#include <deque>
+#include <functional>
+#include <string>
+#include <thread>
+#include <utility>
 
+#include "gz/Win.h"
 #include "gz/WinInterfaces.h"
+#include "platform/ToolEvents.h"
+#include "sc4/DllMods.h"
 #include "sc4/NetworkToolUI.h"
 #include "sc4/ResourceAsFile.h"
 #include "sc4/ServiceLocator.h"
+#include "sc4/ViewInputControlNetworkTool.h"
 
 // The link set's resource seams (the bridge type loader), unused here.
 namespace SL {
@@ -27,7 +38,251 @@ struct DragTool final : sc4::cSC4NetworkTool {
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
 
+namespace {
+using platform::ToolEvent;
+using enum platform::ToolEventKind;
+
+struct Mgr final : cIGZWinMgr {
+    cIGZWin* captured = nullptr;
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 1; }
+    std::uint32_t Release() override { return 1; }
+    cIGZWin* GetMainWindow() override { return nullptr; }
+    void AppendToPlotStrategy(cIGZWin*) override {}
+    void Plot() override {}
+    void PostMessageToTarget(cIGZWin*, const cGZMessage&) override {}
+    void AddWindowToValidList(cIGZWin*) override {}
+    void RemoveWindowFromValidList(cIGZWin*) override {}
+    void CleanUpWindowReferences(cIGZWin*) override {}
+    bool DestroyWindow(cIGZWin*) override { return true; }
+    bool IsWindowValid(cIGZWin*) override { return true; }
+    cIGZWin* GetWindowFromPoint(int, int) override { return nullptr; }
+    void SetCurrentMouseWin(cIGZWin*) override {}
+    cIGZWin* GZGetCapture() override { return captured; }
+    void GZSetCapture(cIGZWin* window) override { captured = window; }
+    void GZReleaseCapture(cIGZWin*) override { captured = nullptr; }
+    cIGZCursorManager* GetCursorManager() override { return nullptr; }
+    cIGZWin* GZGetFocus() override { return nullptr; }
+    void GZSetFocus(cIGZWin*) override {}
+    cIGZKeyboard* GetKeyboard() override { return nullptr; }
+};
+struct InputHost final : sc4::IViewInputHost {
+    Mgr manager;
+    sc4::IViewInputView* View3D() override { return nullptr; }
+    cIGZWinMgr* WindowManager() override { return &manager; }
+    void PlaySound(int, std::uint32_t) override {}
+} g_input;
+
+// The tool's own UI: what it hears, on which thread, with the mouse captured or not.
+struct FakeUi final : sc4::cISC4NetworkToolUI {
+    std::string log;   // with the city lock
+    sc4::cSC4ViewInputControl* control = nullptr;
+    bool active = false;
+    bool Hear(const char* what) {
+        log += std::string(what) + (platform::OnMainThread() ? "/turn" : "/step") + (control->AmCapturing() ? "+ " : " ");
+        return true;
+    }
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 1; }
+    std::uint32_t Release() override { return 1; }
+    bool Shutdown() override { return true; }
+    std::uint32_t ViewInputControlId() override { return 1; }
+    std::uint32_t CursorId() override { return 0; }
+    void PenWidth(int& x, int& z) override { x = z = 1; }
+    void EnterUI() override {}
+    void LeaveUI() override {}
+    bool OnMouseDownL(int, int, std::uint32_t) override { return Hear("down"); }
+    bool OnMouseUpL(int, int, std::uint32_t) override { return Hear("up"); }
+    bool OnMouseMove(int, int, std::uint32_t) override { return Hear("move"); }
+    void CancelInput() override {}
+    bool IsActive() override { return active; }
+    std::uint32_t DirectionalCursorBase() override { return 0; }
+    int LastDragDirection() override { return -1; }
+    void AttachToView(sc4::cISC4View3DWin*) override {}
+} g_ui;
+struct UiTool final : sc4::cSC4NetworkTool {
+    UiTool() : sc4::cSC4NetworkTool(0) {}
+    bool Init() override { return true; }
+    bool Shutdown() override { return true; }
+    bool GetUITool(sc4::cISC4NetworkToolUI** out) override { *out = &g_ui; return true; }
+};
+struct ControlHost final : sc4::INetworkInputToolHost {
+    sc4::cISC4View3DWin* View() override { return nullptr; }
+    sc4::cISC4NetworkTool* CreateNetworkTool(std::uint32_t) override { auto* tool = new UiTool(); tool->AddRef(); return tool; }
+    cIGZMessageServer2* MessageServer() override { return nullptr; }
+    float CellSize() override { return 16.0f; }
+    sc4::INetworkInputToolTerrainView* TerrainView() override { return nullptr; }
+    int ViewRotation() override { return 0; }
+} g_controlHost;
+struct Hooks final : platform::CityWorkerHooks {
+    sc4::cSC4ViewInputControl* tool = nullptr;
+    bool CanTick() override { return false; }
+    double MsUntilTick() override { return 0; }
+    std::uint32_t Tick(std::uint32_t) override { return 0; }
+    void HandleToolEvents() override {
+        platform::ToolEventQueue().Drain([&](const ToolEvent& e) { return platform::OnMainThread() || tool->TakesOnSimThread(e); }, [&](const ToolEvent& e) {
+            if (e.kind == Move) tool->OnMouseMove(e.x, e.y, e.mods);
+            else if (e.kind == DownL) tool->OnMouseDownL(e.x, e.y, e.mods);
+            else tool->OnMouseUpL(e.x, e.y, e.mods);
+        });
+    }
+} g_hooks;
+
+// The main thread's frames until the events are handled: free, then a turn, which makes the held calls.
+std::deque<std::function<void()>> g_held;   // with the city lock
+bool Finish(std::initializer_list<ToolEvent> events) {
+    for (const ToolEvent& e : events) platform::ToolEventQueue().Push(e);
+    for (const double limit = platform::PerfNowMs() + 5000; platform::PerfNowMs() < limit;) {
+        {
+            const platform::CityReleaseWindow free;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        if (platform::ToolEventQueue().Empty() && !platform::CityLockData().asking && g_held.empty()) return true;
+        for (; !g_held.empty(); g_held.pop_front()) g_held.front()();
+    }
+    return false;
+}
+
+// The tool's own UI (cSC4NetworkToolUI): a drag to the city's edge whose release asks about the neighbour, then about an intersection.
+std::string g_calls, g_windows;   // what is done, and which of it on the main thread
+void Note(const std::string& what) {
+    g_calls += what + " ";
+    if (platform::OnMainThread()) g_windows += what + " ";
+}
+struct AskTool final : sc4::cSC4NetworkTool {
+    AskTool() : sc4::cSC4NetworkTool(0) {}
+    bool potential = false;
+    void Reset() override { Note("reset"); }
+    void ForceReload() override {}
+    bool DrawNetworkLine(sc4::SC4PointU&, sc4::SC4PointU&, bool, std::uint32_t) override { return true; }
+    void PlaceAllSegments(bool place, bool, bool connect, std::uint32_t) override { Note(std::string(place ? "place" : "try") + (connect ? "+" : "")); potential = place; }
+    bool GetFailureState() override { return false; }
+    void GetFailureReasonString(cIGZString&) override {}
+    int GetCostOfSolution() override { return 40; }
+    bool GetPossibleBridges(std::vector<int>&) override { return false; }
+    bool GetPossibleNeighborConnection(sc4::NeighborConnectionInfo& info) override { info.x = 9; return true; }
+    bool HasPotentialIntersections() const override { return potential; }
+    void QueryUserForPotentialIntersections() override { Note("intersection"); potential = false; }
+    void ClearCellPreviews() override {}
+    void ClearOccupantHighlights() override {}
+};
+struct UiHost final : sc4::INetworkToolUIHost {
+    bool answer = true;
+    void PlaySound(std::uint32_t) override {}
+    void StartTick(cIGZMessageTarget2*) override {}
+    void StopTick(cIGZMessageTarget2*) override {}
+    void EnterToolView(std::uint32_t) override {}
+    void LeaveToolView(std::uint32_t) override {}
+    bool SetCellCursorAutoUpdate(bool) override { return true; }
+    void ClearTerrainHighlight() override {}
+    void BeginNetworkDrag() override { Note("begin"); }
+    void EndNetworkDrag() override { Note("end"); }
+    std::int64_t Funds() override { return 1000; }
+    bool SpendFunds(std::uint32_t cost) override { Note("spend" + std::to_string(cost)); return true; }
+    float CellSize() override { return 16.0f; }
+    int CellCountX() override { return 64; }
+    int CellCountZ() override { return 64; }
+    float SeaLevel() override { return 0; }
+    int ZoomLevel() override { return 0; }
+    bool IntersectViewportWithPlane(int, int, float, float*) override { return false; }
+    bool ConfirmNeighborConnection(const sc4::NeighborConnectionInfo& info) override { Note("neighbour" + std::to_string(info.x)); return answer; }
+    void FlushInputMessageQueue() override {}
+} g_uiHost;
+struct View final : sc4::cISC4View3DWin {
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 1; }
+    std::uint32_t Release() override { return 1; }
+    bool PickTerrain(int x, int y, float* out, bool) override { out[0] = float(x) * 16; out[1] = 0; out[2] = float(y) * 16; return true; }
+} g_uiView;
+struct UiControl final : sc4::cSC4ViewInputControl {   // hands its UI the events
+    sc4::cSC4NetworkToolUI* ui = nullptr;
+    bool OnMouseDownL(int x, int y, std::uint32_t mods) override { return ui->OnMouseDownL(x, y, mods); }
+    bool OnMouseUpL(int x, int y, std::uint32_t mods) override { return ui->OnMouseUpL(x, y, mods); }
+    bool OnMouseMove(int x, int y, std::uint32_t mods) override { return ui->OnMouseMove(x, y, mods); }
+};
+void ReleaseAsks() {
+    sc4::SetNetworkToolUIHost(&g_uiHost);
+    auto* tool = new AskTool();
+    tool->AddRef();
+    auto* ui = new sc4::cSC4NetworkToolUI();
+    ui->AddRef();
+    ui->Init(tool, 0);
+    ui->AttachToView(&g_uiView);
+    auto* control = new UiControl();
+    control->AddRef();
+    control->ui = ui;
+    sc4::cSC4ViewInputControl* before = std::exchange(g_hooks.tool, control);
+    for (const bool answer : {true, false}) {
+        g_uiHost.answer = answer;
+        g_calls.clear();
+        ui->OnMouseDownL(1, 1, 0);   // as without the thread
+        ui->OnMouseMove(9, 1, 0);
+        ui->OnMouseUpL(9, 1, 0);
+        ui->OnMouseDownL(3, 3, 0);
+        ui->AbortPlacement();
+        const std::string plain = std::exchange(g_calls, "");
+        CHECK(plain.find(answer ? "neighbour9 reset place+ intersection reset end begin" : "neighbour9 reset place intersection reset end begin") != std::string::npos);
+        g_windows.clear();
+        CHECK(Finish({{DownL, 1, 1, 0x10}, {Move, 9, 1, 0x10}, {UpL, 9, 1}, {DownL, 3, 3, 0x10}}));   // the second press waits for both answers
+        CHECK(g_windows == "neighbour9 intersection ");
+        ui->AbortPlacement();
+        CHECK(g_calls == plain);
+    }
+    g_hooks.tool = before;
+    control->Release();
+    ui->Shutdown();
+    ui->Release();
+    tool->Release();
+    sc4::SetNetworkToolUIHost(nullptr);
+}
+
+void DragOnSimThread() {
+    platform::MarkMainThread();
+    sc4::SetViewInputHost(&g_input);
+    sc4::SetNetworkInputToolHost(&g_controlHost);
+    {   // Tab is the power lines' alone, and only where it changes the poles
+        static native::DllMods mods;
+        mods.sim = true;
+        const cRZAutoRefCount<sc4::cSC4ViewInputControl> road(new sc4::cSC4ViewInputControlNetworkTool(0)), power(new sc4::cSC4ViewInputControlNetworkTool(5));
+        CHECK(!power->TakesKeyOnSimThread(0x09, 0));
+        native::g_dllModsHook = [] { return static_cast<const native::DllMods*>(&mods); };
+        CHECK(power->TakesKeyOnSimThread(0x09, 0) && !road->TakesKeyOnSimThread(0x09, 0));
+        native::g_dllModsHook = nullptr;
+    }
+    cGZWin window(&g_input.manager);
+    auto* control = new sc4::cSC4ViewInputControlNetworkTool(0);
+    control->AddRef();
+    control->SetWindow(&window);
+    CHECK(control->Init());
+    g_ui.control = g_hooks.tool = control;
+    platform::ToolEventQueue().hold = [](const std::function<void()>& call) { g_held.push_back(call); };
+    platform::CityStartWorker(platform::SimThreadMode::Normal, &g_hooks);
+    const auto waits = [](std::initializer_list<ToolEvent> events) {
+        const platform::CityReleaseWindow free;
+        for (const ToolEvent& e : events) platform::ToolEventQueue().Push(e);
+        for (const double limit = platform::PerfNowMs() + 5000; !platform::ToolEventQueue().WaitsForTurn() && platform::PerfNowMs() < limit;)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return platform::ToolEventQueue().WaitsForTurn();
+    };
+    // While the bridges are asked for a press closes their window: it waits.
+    g_ui.active = true;
+    CHECK(waits({{Move, 1, 1}, {DownL, 1, 1, 0x10}}) && g_ui.log == "move/step ");
+    g_hooks.HandleToolEvents();
+    CHECK(g_ui.log == "move/step down/turn+ ");
+    g_ui.active = false;
+    control->OnMouseUpL(1, 1, 0);
+    g_ui.log.clear();
+    CHECK(Finish({{Move, 1, 1}, {DownL, 1, 1, 0x10}, {Move, 9, 1, 0x10}, {UpL, 9, 1}, {Move, 9, 2}}));
+    CHECK(g_ui.log == "move/step down/step+ move/step+ up/step move/step ");
+    ReleaseAsks();
+    platform::CityShutdownRelease();
+    control->Shutdown();
+    control->Release();
+}
+}  // namespace
+
 int main() {
+    DragOnSimThread();
     sc4::cSC4NetworkToolUI ui;
     cGZMessage message;
     message.type = kGZMsgKeyDown;

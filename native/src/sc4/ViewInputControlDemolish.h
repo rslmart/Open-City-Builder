@@ -77,6 +77,9 @@ public:
     void EndInput() override;                                             // 0x002e3614
     bool HoverOnSimThread() override { return true; }
     bool PressOnSimThread() override { return true; }
+    bool KeysOnSimThread() override { return true; }
+    bool TakesKeyOnSimThread(std::uint32_t key, std::uint32_t) override { return key == 0x1b && dragging_; }
+    bool StacksOnSimThread() override { return true; }
     bool CapturesOnPress() override { return true; }
 
     bool Dragging() const { return dragging_; }

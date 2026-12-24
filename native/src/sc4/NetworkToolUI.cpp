@@ -10,6 +10,7 @@
 #include "gz/WinGen.h"
 #include "gz/WinSlider.h"
 #include "gz/WinText.h"
+#include "platform/ToolEvents.h"
 #include "rz/RZTime.h"
 #include "rz/cRZKeyboard.h"
 #include "sc4/SC4Utilities.h"
@@ -157,8 +158,17 @@ void cSC4NetworkToolUI::DoPlacement() {
         tool_->SetAnchorPoints(anchors_);
         tool_->PlaceAllSegments(false, allowDiagonals_, true, networkType_);
         NeighborConnectionInfo info;
-        const bool connect = tool_->GetPossibleNeighborConnection(info) && !tool_->GetFailureState() &&
-                             g_host->ConfirmNeighborConnection(info);
+        if (tool_->GetPossibleNeighborConnection(info) && !tool_->GetFailureState())
+            return platform::AskInTurn([info] { return g_host->ConfirmNeighborConnection(info); }, [this](bool connect) {
+                FinishPlacement(true, connect);
+                if (platform::OnSimThread()) tool_->DezonePlaced();   // the release did it before there were any
+            });
+    }
+    FinishPlacement(paid, false);
+}
+
+void cSC4NetworkToolUI::FinishPlacement(bool paid, bool connect) {
+    if (paid) {
         tool_->Reset();
         tool_->SetPreferredBridge(preferredBridge_);
         tool_->SetBridgeAltitudeOverride(bridgeAltitudeOverride_);
@@ -170,9 +180,18 @@ void cSC4NetworkToolUI::DoPlacement() {
     tool_->ClearCellPreviews();
     if (g_host) g_host->SetCellCursorAutoUpdate(cellCursorWasAuto_);
     view_->ClearCursorText(kNetworkToolCursorText);
-    if (paid) tool_->QueryUserForPotentialIntersections();
-    tool_->Reset();
-    if (g_host) g_host->EndNetworkDrag();
+    const auto end = [this](bool = false) {
+        tool_->Reset();
+        if (g_host) g_host->EndNetworkDrag();
+    };
+    if (!paid) return end();
+    const auto ask = [this] {   // each question comes with a preview, its price and its effect: all of that is made where the dialog is
+        tool_->QueryUserForPotentialIntersections();
+        return true;
+    };
+    if (tool_->HasPotentialIntersections()) return platform::AskInTurn(ask, end);
+    ask();   // asks nothing
+    end();
 }
 
 bool cSC4NetworkToolUI::TestPlacement(bool updatePreview) {
@@ -469,13 +488,21 @@ bool cSC4NetworkToolUI::OnMouseUpL(int, int, std::uint32_t) {
         DoPlacement();
         return true;
     }
-    // The drag crosses water: the bridge chooser lists every bridge type the drag can take, the tool's own choice first.
+    platform::AskInTurn([this, possible] {
+        ShowBridgeChooser(possible);
+        return true;
+    });
+    return true;
+}
+
+// The drag crosses water: the bridge chooser lists every bridge type the drag can take, the tool's own choice first.
+void cSC4NetworkToolUI::ShowBridgeChooser(std::vector<int> possible) {
     if (bridgeChooser_) {
         bridgeChooser_->Release();
         bridgeChooser_ = nullptr;
     }
     bridgeChooser_ = g_host ? g_host->CreateWindowFromScript(kChooserScript, view_->AsIGZWin(), kChooserId) : nullptr;
-    if (!bridgeChooser_) return true;
+    if (!bridgeChooser_) return;
     gz::cIGZWinGen* frame = nullptr;
     if (bridgeChooser_->QueryInterface(gz::kGZIID_cIGZWinGen, reinterpret_cast<void**>(&frame)) && frame) {
         frame->SetWinProc(this);
@@ -520,7 +547,6 @@ bool cSC4NetworkToolUI::OnMouseUpL(int, int, std::uint32_t) {
     }
     preferredBridge_ = -1;
     OnButtonActivated(kBridgeButtonBase);
-    return true;
 }
 
 // OnMouseDownL (i386 0x004d0580) once the cell under the mouse is picked: the drag starts there.

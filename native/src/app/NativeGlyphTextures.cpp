@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <vector>
 
+#include "app/NativeFonts.h"
 #include "app/NativeGraphics.h"
 #include "app/NativeModelMaker.h"
 #include "app/NativeRenderProperties.h"
@@ -29,10 +30,7 @@ int CeilPow2(int value) {   // nS3D::CeilPow2
 }
 
 struct Host final : sc4::IGlyphTextureHost {
-    static gz::IWinFont* FontFor(std::uint32_t id) {
-        gz::IWinFontSource* fonts = gz::WinFontSource();
-        return fonts && fonts->Available() ? fonts->Font(id) : nullptr;
-    }
+    static gz::IWinFont* FontFor(std::uint32_t id) { return CityFont(id); }
     bool HasFont(std::uint32_t id) override { return FontFor(id) != nullptr; }
     // render property int 23 kStringTextureCacheSize (KB; 1024 unless the graphics rules set it)
     std::uint32_t StringTextureCacheKB() override { return static_cast<std::uint32_t>(RenderInt(kRenderIntStringTextureCacheSize)); }

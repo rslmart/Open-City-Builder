@@ -40,6 +40,10 @@ public:
     bool Shutdown() override;                                           // 0x00493448
     bool OnMouseUpL(int x, int y, std::uint32_t mods) override;         // 0x0049347e
     bool OnMouseMove(int x, int y, std::uint32_t mods) override;        // 0x00493884
+    bool HoverOnSimThread() override { return true; }
+    bool PressOnSimThread() override { return true; }
+    bool KeysOnSimThread() override { return true; }
+    bool StacksOnSimThread() override { return true; }
 
     cISC4PropOccupant* PickSignOrLabel(int x, int y);                   // 0x004936dc (no reference: the city keeps it)
     void SetSelection(cISC4PropOccupant* prop);                         // 0x0049350c

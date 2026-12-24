@@ -121,8 +121,8 @@ public:
         return lit;
     }
     void SetFireCause(std::uint32_t cause) override { NativeSetFireCause(cause); }
-    void StartTick(cIGZMessageTarget2* target, std::uint32_t interval) override { StartToolTick(target, interval); }
-    void StopTick(cIGZMessageTarget2* target, std::uint32_t) override { StopToolTick(target); }
+    void StartTick(cIGZMessageTarget2* target, std::uint32_t interval) override { StartStepTick(target, interval); }
+    void StopTick(cIGZMessageTarget2* target, std::uint32_t) override { StopStepTick(target); }
     // SendTorchToolAudioMessage (Mac i386 0x002b71ae): the audio event handler listens for the torch's events.
     void SendToolAudio(std::uint32_t type, std::uint32_t a, std::uint32_t b, std::uint32_t c) override { PostSoundSystemEventObject(type, a, b, c); }
     bool HasDisasterManager(std::uint32_t id) override { return NativeHasDisasterManager(id); }

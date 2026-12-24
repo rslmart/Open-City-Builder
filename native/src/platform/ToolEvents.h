@@ -2,9 +2,11 @@
 // simulation thread hands the events on between two ticks, also while the simulation is paused; a turn does it first, so that nothing the
 // turn handles overtakes them. Each event is handed on, none merged: the city situations' tool tells two moves from one (the first leaves
 // an indicator, the second takes the next).
-// Today: moves, the left button's press and release, the mouse that leaves the view (Exit), and calls for the city that a window or a sound
-// makes without a turn (Call: the speed, a pause), in the same order. Keys and changes of the tool stack will be kinds of their own in the same queue (a stack
-// change brings its tool as a counted member), with the same order; until then a change of the stack hands on first what waits here.
+// Moves, the left button's press and release, the mouse that leaves the view (Exit), calls for the city that a window or a sound makes
+// without a turn (Call: the speed, a pause), the view's commands that change the tool stack (its id: the tool is made where the command is
+// carried out), and the keys, while all tools hear them so (ToolState::keys): all in the same order. A change of the stack in a turn hands
+// on first what waits here. A dialog that a tool opens (Ask) is the main thread's, in a turn; its answer comes back through this queue,
+// before the events behind it.
 // The tools' answers for the windows (texts at the pointer, the cost, the cursor, the capture) go the other way through ToolReplies.
 #pragma once
 
@@ -20,16 +22,20 @@
 
 namespace platform {
 
-enum class ToolEventKind : std::uint8_t { Move, DownL, UpL, Exit, Call };
+enum class ToolEventKind : std::uint8_t { Move, DownL, UpL, Exit, Call, Command, KeyDown, KeyUp };
 
 struct ToolEvent {
     ToolEventKind kind = ToolEventKind::Move;
-    int x = 0, y = 0;         // of the view
-    std::uint32_t mods = 0;   // Shift 1, Control 2, Alt 4, the left, right and middle button 0x10, 0x20, 0x40
+    int x = 0, y = 0;         // of the view; a command's or a key's: where the mouse was
+    std::uint32_t mods = 0;   // Shift 1, Control 2, Alt 4, the left, right and middle button 0x10, 0x20, 0x40; a key's as its message has them
     std::uint32_t press = 0;  // DownL: its number (ToolEvents::NextPress)
+    std::uint32_t id = 0;     // Command: which; the key
     double at = 0;            // when it was sent
     std::function<void()> call = {};   // Call: made with the city, by whoever has it next
-    bool Pressed() const { return kind == ToolEventKind::DownL || kind == ToolEventKind::UpL || (kind == ToolEventKind::Move && (mods & 0x10) != 0); }   // a part of a drag or a click
+    bool Mouse() const { return kind <= ToolEventKind::UpL; }
+    bool Key() const { return kind >= ToolEventKind::KeyDown; }
+    bool ModifierKey() const { return Key() && id - 0x10u < 3u; }   // Shift, Control, Alt: no shortcut is one alone
+    bool Pressed() const { return Mouse() && (kind != ToolEventKind::Move || (mods & 0x10) != 0); }   // a part of a drag or a click
 };
 
 struct ToolState {
@@ -40,6 +46,7 @@ struct ToolState {
     bool captures = false;        // one of them captures the mouse at a press
     bool selfScrolling = false;   // the top tool scrolls the view itself
     bool router = false;          // a tutorial filters the mouse
+    bool keys = false;            // the tools hear the keys through the queue (KeysOnSimThread), and none hears characters
     bool operator==(const ToolState&) const = default;
 };
 
@@ -68,11 +75,15 @@ public:
         } const scope{++handling_};
         for (;;) {
             ToolEvent event;
+            if (const Answer answer = NextAnswer()) {
+                answer();
+                continue;
+            }
             {
                 const std::lock_guard<std::mutex> lock(mutex_);
                 CityLockData().toolEvents.store(false, std::memory_order_relaxed);
                 turn_.store(false, std::memory_order_relaxed);
-                if (waiting_.empty()) return;
+                if (waiting_.empty() || CityLockData().asking) return;
                 event = waiting_.front();
             }
             const bool taken = takes(std::as_const(event));
@@ -92,6 +103,51 @@ public:
             handle(std::as_const(event));
         }
     }
+    // A dialog. The simulation thread asks; the main thread makes `show` in its next turn, all of it: the windows, the loop, what they say. What
+    // `show` returns is called by the next Drain, ahead of the events. The simulation stands from the question to the answer.
+    using Answer = std::function<void()>;
+    void (*hold)(const std::function<void()>&) = nullptr;   // makes a call in the main thread's next turn (app/InTurn.h)
+    void Ask(std::function<Answer()> show) {
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            asked_.push_back(std::move(show));
+        }
+        CityLockData().asking = true;
+        hold([this] { ShowAsked(); });
+    }
+    void ShowAsked() {   // main thread, in a turn
+        AssertMainSide("a tool's dialog");
+        if (std::exchange(showing_, true)) return;   // a dialog's loop: the next one comes after it
+        const std::uint32_t view = drops_;
+        while (view == drops_) {
+            std::function<Answer()> show;
+            {
+                const std::lock_guard<std::mutex> lock(mutex_);
+                if (asked_.empty()) break;
+                show = std::move(asked_.front());
+                asked_.pop_front();
+            }
+            Answer answer = show();
+            const std::lock_guard<std::mutex> lock(mutex_);
+            if (view == drops_) answers_.push_back(std::move(answer));   // else the city view went under the dialog
+            CityLockData().toolEvents.store(true, std::memory_order_relaxed);
+        }
+        showing_ = false;
+        CityLockData().asking = false;
+        citylock::Wake(CityLockData());
+    }
+    // A reply (ToolReplies) hands a call back to the city's owner. Also what it holds is let go there: the call is made in its place in the
+    // queue, for a moved std::function may copy what it holds, and the copy would be let go here.
+    template <class Call>
+    void Return(Call call) {
+        if (!CityWorkerExists() || OwnsCityLock()) return call();
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            answers_.emplace_back(std::move(call));
+            CityLockData().toolEvents.store(true, std::memory_order_relaxed);
+        }
+        citylock::Wake(CityLockData());
+    }
     bool Empty() {   // tests
         const std::lock_guard<std::mutex> lock(mutex_);
         return waiting_.empty();
@@ -103,6 +159,7 @@ public:
     bool Captured() const { return captured_; }
     std::uint32_t NextPress() { return ++press_; }   // main thread only
     std::uint32_t LastPress() const { return press_; }
+    std::atomic<std::uint16_t> keys{0};   // SDL's modifier keys as the main thread last handled an event without a turn, for the simulation thread
     bool WaitsForTurn() const { return turn_.load(std::memory_order_relaxed); }   // the simulation thread did not take one
     bool HurriesTurn() {   // ... and a click waits for it, no move only
         if (!WaitsForTurn()) return false;
@@ -110,8 +167,14 @@ public:
         return std::any_of(waiting_.begin(), waiting_.end(), [](const ToolEvent& e) { return e.kind != ToolEventKind::Move; });
     }
     void Drop() {   // the city view goes (with the city)
+        std::deque<std::function<Answer()>> asked;   // they hold tools: gone after the lock
+        std::deque<Answer> answers;
         const std::lock_guard<std::mutex> lock(mutex_);
         waiting_.clear();
+        asked.swap(asked_);
+        answers.swap(answers_);
+        ++drops_;
+        CityLockData().asking = false;
         turn_.store(false, std::memory_order_relaxed);
         CityLockData().toolEvents.store(false, std::memory_order_relaxed);
         Publish({});
@@ -124,18 +187,31 @@ public:
     // One word, so what is read is of one moment. Published by the city's owner before it lets the city go.
     void Publish(const ToolState& s) {
         state_.store(std::uint64_t{s.top} | std::uint64_t{s.depth} << 32 | std::uint64_t{s.hover} << 40 | std::uint64_t{s.selfScrolling} << 41 |
-                         std::uint64_t{s.router} << 42 | std::uint64_t{s.press} << 43 | std::uint64_t{s.captures} << 44, std::memory_order_relaxed);
+                         std::uint64_t{s.router} << 42 | std::uint64_t{s.press} << 43 | std::uint64_t{s.captures} << 44 |
+                         std::uint64_t{s.keys} << 45, std::memory_order_relaxed);
     }
     ToolState State() const {
         const std::uint64_t word = state_.load(std::memory_order_relaxed);
         const auto bit = [word](int at) { return (word >> at & 1) != 0; };
         return {.top = static_cast<std::uint32_t>(word), .depth = static_cast<std::uint8_t>(word >> 32), .hover = bit(40), .press = bit(43), .captures = bit(44),
-                .selfScrolling = bit(41), .router = bit(42)};
+                .selfScrolling = bit(41), .router = bit(42), .keys = bit(45)};
     }
 
 private:
+    Answer NextAnswer() {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        if (answers_.empty()) return {};
+        Answer answer = std::move(answers_.front());
+        answers_.pop_front();
+        return answer;
+    }
+
     std::mutex mutex_;   // the queue and its waits; the last of the lock order
     std::deque<ToolEvent> waiting_;
+    std::deque<std::function<Answer()>> asked_;
+    std::deque<Answer> answers_;
+    bool showing_ = false;      // main thread only
+    std::uint32_t drops_ = 0;   // with the city lock
     Waits waits_;
     std::atomic<bool> turn_{false};   // changed under mutex_
     std::atomic<std::uint64_t> state_{0};
@@ -150,6 +226,23 @@ inline ToolEvents& ToolEventQueue() {
 }
 
 inline bool OnSimThread() { return CityWorkerExists() && CitySimThreadMode() == SimThreadMode::Normal && !OnMainThread(); }
+
+// A tool's dialog: `after` gets what `show` returns. Both at once where this is not the simulation thread. There the
+// caller returns before either, and both hold by value what they work on. The tool itself stays: a change of the tools waits for the answer, and
+// when the city view goes neither is called.
+template <class Show, class After>
+void AskInTurn(Show show, After after) {
+    if (!OnSimThread()) return after(show());
+    ToolEventQueue().Ask([show = std::move(show), after = std::move(after)]() mutable -> ToolEvents::Answer {
+        return [after = std::move(after), result = show()]() mutable { after(result); };
+    });
+}
+template <class Show>
+auto AskInTurn(Show show) {   // the simulation thread has no use for what it returns
+    decltype(show()) result{};
+    AskInTurn(std::move(show), [&result, here = !OnSimThread()](auto got) { if (here) result = got; });
+    return result;
+}
 
 // What a tool on the simulation thread wants of the windows. The main thread makes these calls in its next frame, in order, without the city
 // and without a turn for them; a turn makes them before anything else, so what it does itself comes after them.

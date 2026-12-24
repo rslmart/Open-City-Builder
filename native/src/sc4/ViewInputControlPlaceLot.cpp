@@ -732,34 +732,27 @@ bool cSC4ViewInputControlPlaceLot::OnMouseExit() {
 }
 
 // @ 0x1003be3f0
+// The view's accelerator (vslot 0x58 TestForAccelerator(key, modifiers, true, command)) names the two rotate commands.
+int cSC4ViewInputControlPlaceLot::TurnOfKey(std::uint32_t key, std::uint32_t modifiers) {
+    IPlaceLotView* view = View();
+    cIGZWinKeyAccelerator* accelerator = view ? view->KeyAccelerator() : nullptr;
+    std::uint32_t command = 0;
+    if (!accelerator || !accelerator->TestForAccelerator(key, modifiers, true, command)) return 0;
+    return command == 0x6a935cd5u ? 1 : command == 0x6a935cd1u ? 3 : 0;
+}
+
 bool cSC4ViewInputControlPlaceLot::OnKeyDown(std::uint32_t key, std::uint32_t modifiers) {
-    if (IsOnTop()) {
-        if (IPlaceLotView* view = View()) {
-            if (cIGZWinKeyAccelerator* accelerator = view->KeyAccelerator()) {
-                // vslot 0x58 TestForAccelerator(key, modifiers, true, command)
-                std::uint32_t command = 0;
-                const bool accelerated = accelerator->TestForAccelerator(key, modifiers, true, command);
-                if (std::getenv("SC4_PLOPDEBUG"))
-                    std::fprintf(stderr, "place lot: key %#x modifiers %#x -> command %08x (facing %d)\n", key, modifiers, command, facing_);
-                if (accelerated) {
-                    // i386 0x002da480: the two rotate commands turn the building a quarter turn (0x6a935cd5 clockwise,
-                    // 0x6a935cd1 back); the new facing is both the current and the starting one, and the preview is
-                    // redone at the last pointer position without the automatic facing (0x100).
-                    int turned = 0;
-                    if (command == 0x6a935cd5u) turned = facing_ + 1;
-                    else if (command == 0x6a935cd1u) turned = facing_ + 3;
-                    else return false;
-                    turned &= 3;
-                    facing_ = turned;
-                    initialFacing_ = turned;
-                    OnMouseMove(mouseX_, mouseY_, 0x100);                               // vslot 0x50
-                    SetVisualUserFeedback(feedbackValid_, feedbackSecondary_, cS3DVector3{previewX_, previewY_, previewZ_});
-                    return true;
-                }
-            }
-        }
-    }
-    return false;
+    if (!IsOnTop()) return false;
+    const int turn = TurnOfKey(key, modifiers);
+    if (std::getenv("SC4_PLOPDEBUG")) std::fprintf(stderr, "place lot: key %#x modifiers %#x -> turn %d (facing %d)\n", key, modifiers, turn, facing_);
+    if (turn == 0) return false;
+    // i386 0x002da480: the two rotate commands turn the building a quarter turn (0x6a935cd5 clockwise,
+    // 0x6a935cd1 back); the new facing is both the current and the starting one, and the preview is
+    // redone at the last pointer position without the automatic facing (0x100).
+    facing_ = initialFacing_ = (facing_ + turn) & 3;
+    OnMouseMove(mouseX_, mouseY_, 0x100);                               // vslot 0x50
+    SetVisualUserFeedback(feedbackValid_, feedbackSecondary_, cS3DVector3{previewX_, previewY_, previewZ_});
+    return true;
 }
 
 // ---------------------------------------------------------------------------------------------------

@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "platform/ToolEvents.h"
 #include "sc4/NetworkIntersectionRules.h"
 #include "sc4/NetworkTool.h"
 #include "sc4/View3DWin.h"
@@ -127,7 +128,8 @@ void cSC4ViewInputControlNetworkIntxTool::StepTypeRing(bool forward) {
 // The move again at the cursor, with the remembered position spoiled so it counts as a move.
 void cSC4ViewInputControlNetworkIntxTool::RerunAtCursor() {
     int x = 0, y = 0;
-    if (g_host) g_host->CursorPosition(x, y);
+    if (platform::OnSimThread()) x = moveX_, y = moveY_;   // the pointer when the key was pressed
+    else if (g_host) g_host->CursorPosition(x, y);
     std::memcpy(&lastPosition_.x, &kForceMoveX, sizeof lastPosition_.x);
     OnMouseMove(x, y, 0);
 }
@@ -181,6 +183,7 @@ bool cSC4ViewInputControlNetworkIntxTool::OnMouseUpL(int, int, std::uint32_t) {
 }
 
 bool cSC4ViewInputControlNetworkIntxTool::OnMouseMove(int x, int y, std::uint32_t) {
+    moveX_ = x, moveY_ = y, moved_ = true;
     cISC4View3DWin* view = View();
     float position[3] = {lastPosition_.x, lastPosition_.y, lastPosition_.z};
     const bool picked = view && view->PickTerrain(x, y, position, false);

@@ -18,6 +18,7 @@
 #include "app/NativeLighting.h"
 #include "app/NativeMods.h"
 #include "app/NativeSceneTextures.h"
+#include "app/InTurn.h"
 #include "app/NativeZoneTool.h"
 #include "app/ShownCity.h"
 #include "gz/cGZInputMessages.h"
@@ -27,6 +28,7 @@
 #include "platform/PerfLog.h"
 #include "platform/SimClock.h"
 #include "platform/ToolEvents.h"
+#include "sc4/AnimationTickManager.h"
 #include "sc4/App.h"
 #include "sc4/Render3D.h"
 #include "sc4/ServiceLocator.h"
@@ -35,6 +37,8 @@
 #include "sc4/View3DWin.h"
 
 namespace native {
+
+sc4::cSC4AnimationTickManager::Longest LongestAnimationTick();   // app/NativeAnimationTicks.cpp
 
 namespace {
 
@@ -72,7 +76,7 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
 
     void Step() override {
         const double start = platform::PerfNowMs();
-        PumpZoneTicks(static_cast<int>(std::clamp(start - std::exchange(lastStep, start), 1.0, platform::kStepMaxMs)));
+        PumpStepTicks(static_cast<int>(std::clamp(start - std::exchange(lastStep, start), 1.0, platform::kStepMaxMs)));
         TickLighting();
         const double lit = platform::PerfNowMs();
         TickAnimation(&IsMainSide);
@@ -93,11 +97,13 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
                                  (messages && messages->HoldsCall() ? platform::Bit(platform::TurnCause::Camera) : 0) |
                                  (AnimatesAny(&TicksInTurns) ? platform::Bit(platform::TurnCause::Ticks) : 0) |
                                  (render ? render->PictureCauses() : 0);
-        if (platform::PerfLogOn())
-            platform::PerfNote("simthread step: light %.2f anim %.2f sound %.2f pump %.2f effects %.2f publish %.2f wait %.2f held %zu%s", lit - start, animated - lit,
-                               heard - animated, pumped - heard, moved - pumped, platform::PerfNowMs() - moved,
+        if (platform::PerfLogOn()) {
+            const auto slowest = LongestAnimationTick();
+            platform::PerfNote("simthread step: light %.2f anim %.2f (%s %.2f of %u) sound %.2f pump %.2f effects %.2f publish %.2f wait %.2f held %zu%s",
+                               lit - start, animated - lit, slowest.type, slowest.ms, slowest.ticked, heard - animated, pumped - heard, moved - pumped, platform::PerfNowMs() - moved,
                                platform::CityLockData().workerWaitMs, messages ? messages->HeldCount() : std::size_t{0},
                                messages ? messages->HeldByType().c_str() : "");
+        }
     }
 
     std::uint32_t Tick(std::uint32_t number) override {
@@ -147,15 +153,16 @@ void HandleToolEvents() {
         if (event.kind == Call) return event.call();
         sc4::cSC4View3DWin* view = CityView3DWin();
         if (!view) return;
-        pressed = pressed || event.Pressed();
+        pressed = pressed || event.Pressed() || event.Key();
         view->ToolsHandle(event);
+        if (!event.Mouse()) return;
         // The rest of the window system's event (the host's SendCanvasMouseMessage): the application has noted it already. The view is
         // the whole screen.
         cRZAutoRefCount<gz::cGZMouseMessage> message(new gz::cGZMouseMessage());
         message->Initialize(event.kind == Move ? kGZMsgMouseMove : event.kind == DownL ? kGZMsgMouseDownL : kGZMsgMouseUpL, cRZPoint{event.x, event.y}, event.mods, 0);
         if (SL::spMS2) SL::spMS2->MessageSend(message.get());
     });
-    // What a drag marks is seen with the next step's picture: that step comes now if the last one is a picture's time ago.
+    // What a drag marks, or a key turns, is seen with the next step's picture: that step comes now if the last one is a picture's time ago.
     platform::CityLockState& city = platform::CityLockData();
     if (pressed && !platform::OnMainThread() && city.stepsAlone && platform::PerfNowMs() >= city.pace.stepAt + platform::kStepMs) city.stepAsked = true;
 }
@@ -177,6 +184,7 @@ void StartSimThread(bool rendererIsGL, void (*cityServices)()) {
         else std::printf("simthread: off (fixed step: the simulation ticks in the frame)\n");
     }
     if (auto* server = static_cast<cGZMessageServer2*>(SL::spMS2); server && mode == platform::SimThreadMode::Normal) server->HoldForWindows(&IsMainSide, &sc4::CopyAdviceForWindows);
+    platform::ToolEventQueue().hold = &InTurn;   // a tool's dialog
     static SimThreadHooks hooks;
     hooks.cityServices = cityServices;
     platform::CityStartWorker(mode, &hooks);

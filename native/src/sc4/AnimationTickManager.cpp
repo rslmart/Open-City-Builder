@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <cstring>
+#include <typeinfo>
 
 #include "gz/cIGZFrameWork.h"
 #include "gz/cIGZIStream.h"
 #include "gz/cIGZOStream.h"
 #include "platform/MainSide.h"
+#include "platform/PerfLog.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/DBSegment.h"
 
@@ -191,10 +193,17 @@ void SetDelta(cRZMessage2Standard& message, std::uint32_t delta) {
 template <class Wants>
 void cSC4AnimationTickManager::SendTick(int bucket, std::uint32_t delta, Wants wants) {
     SetDelta(*message_, delta);
+    const bool timed = platform::PerfLogOn();
     for (auto it = buckets_[bucket].begin(); it != buckets_[bucket].end();) {
         cIGZMessageTarget2* object = *it;
         ++it;   // the next node is taken before the call, as the original
-        if (wants(object) && (delayedObjects_.empty() || delayedObjects_.find(object) == delayedObjects_.end())) object->DoMessage(message_);
+        if (!wants(object) || (!delayedObjects_.empty() && delayedObjects_.find(object) != delayedObjects_.end())) continue;
+        const double start = timed ? platform::PerfNowMs() : 0;
+        const char* type = timed ? typeid(*object).name() : nullptr;   // before the call: it may be the object's last
+        object->DoMessage(message_);
+        if (!timed) continue;
+        ++longest_.ticked;
+        if (const double ms = platform::PerfNowMs() - start; ms > longest_.ms) longest_.ms = ms, longest_.type = type;
     }
 }
 
@@ -245,6 +254,7 @@ bool cSC4AnimationTickManager::HasAny(bool (*pick)(cIGZMessageTarget2*)) const {
 
 std::uint32_t cSC4AnimationTickManager::TickExcept(bool (*skip)(cIGZMessageTarget2*)) {   // DoAnimationTick 0x100365f4e
     if (inTick_) return 0;
+    longest_ = {};
     const std::uint32_t previousTime = currentTickTime_;
     const std::uint32_t count = tickCount_++;
     inTick_ = true;

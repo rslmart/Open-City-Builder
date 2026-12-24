@@ -950,6 +950,9 @@ public:
     bool Scrolls() const;
     bool HoversFree(int x, int y) const;   // the view does not scroll nor begin to at this point of the screen (the main thread, without the city)
     bool ToolsTake(const platform::ToolEvent& event) const;   // the simulation thread may hand it to its tools (the city's owner)
+    bool CommandOnSimThread(std::uint32_t command) const;   // the same of a command that changes the tools
+    bool StackOnSimThread() const;                          // ... and of the whole stack's (StacksOnSimThread)
+    bool Shortcut(std::uint32_t key, std::uint32_t modifiers, bool down);   // the accelerator's command of a key that no tool took
     void ToolsHandle(const platform::ToolEvent& event);   // the tools' part of an event (the city's owner)
     platform::ToolState ToolsNow() const;  // the same
 
@@ -1111,6 +1114,10 @@ protected:
     std::uint8_t focusState_ = 0;                       // +0x1b8
     int backgroundKind_ = 0;                            // i386 +0x170: the player's background picture, 0 not found yet, 1 2-D, 2 3-D
     std::uint32_t lastMessageModifiers_ = 0;            // +0x1bc
+    std::uint32_t toolsPress_ = 0;                      // port: the last press the tools heard of (platform::ToolEvent::press), the city's owner
+    cRZPoint toolsPointer_{0, 0};                       // port: where the mouse was at the event they hear, the same
+    void DropCapture();                                 // port: GZReleaseCapture; from the simulation thread unless a press came since
+    void ShowToolCursor(cSC4ViewInputControl* control); // port: the tool's, null: the view's own
     cIGZWinKeyAccelerator* keyAccelerator_ = nullptr;   // +0x1c0 (referenced)
     std::uint16_t unknown1c8_ = 0x0100;                 // +0x1c8 (bytes 0x00, 0x01)
     bool terrainQueryEnabled_ = false;                  // +0x1ca

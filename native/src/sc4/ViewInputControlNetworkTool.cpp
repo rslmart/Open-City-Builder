@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "platform/ToolEvents.h"
 #include "rz/cRZKeyboard.h"
 #include "sc4/NetworkTool.h"
 #include "sc4/NetworkToolUI.h"
@@ -127,6 +128,17 @@ bool cSC4ViewInputControlNetworkTool::OnMouseDownL(int x, int y, std::uint32_t m
     const bool handled = ui_->OnMouseDownL(x, y, modifiers);
     SetCursor(ui_->CursorId());
     return handled;
+}
+
+bool cSC4ViewInputControlNetworkTool::TakesKeyOnSimThread(std::uint32_t key, std::uint32_t) {
+    return key == 0x1b || (key == 0x09 && networkType_ == 5 && cSC4PowerLineTool::HasPoleStyles());
+}
+
+bool cSC4ViewInputControlNetworkTool::StacksOnSimThread() { return !tool_ || mouseDown_ || !ui_->IsActive(); }
+
+bool cSC4ViewInputControlNetworkTool::TakesOnSimThread(const platform::ToolEvent& event) {
+    using enum platform::ToolEventKind;
+    return event.kind != DownL || !ui_->IsActive();   // a press may close the bridges' window
 }
 
 bool cSC4ViewInputControlNetworkTool::OnMouseUpL(int x, int y, std::uint32_t modifiers) {

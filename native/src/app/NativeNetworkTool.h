@@ -10,6 +10,9 @@ namespace native {
 
 // Installs the hosts for the loaded city.
 void InstallNetworkTool(sc4::cSC4View3DWin& view, cISC4City* city);
+// A tool's data view (pipes, subway, power, water: SL::ViewManager() vslots 0x10 PushView / 0x14 PopView). It changes panels: from the simulation
+// thread it waits for the main thread's next turn, and what that turn itself changes comes after it.
+void SetToolDataView(std::uint32_t view, bool on);
 // cSC4View3DWin's catalog branch: new cSC4ViewInputControlNetworkTool(type), one reference.
 sc4::cSC4ViewInputControl* CreateNetworkTool(int type);
 // cSC4View3DWin's catalog branch for the items 0x6a47xxxx: new cSC4ViewInputControlNetworkIntxTool(item & 0xffff), one reference.
