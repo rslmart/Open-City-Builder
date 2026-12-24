@@ -17,6 +17,7 @@
 #include "sc4/Advice.h"
 #include "sc4/Advisor.h"
 #include "sc4/AdvisorUIAdvisorWinProc.h"
+#include "sc4/ShownAdvice.h"
 #include "sc4/AdvisorUIImageWinProc.h"
 #include "sc4/DrawContext.h"
 #include "sc4/SC4UI.h"
@@ -104,7 +105,13 @@ struct FakeAdvisor final : cISC4Advisor {
     int refs = 0, id = 0;
     cRZString name, personal;
     AdviceMap advices;
-    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t iid = 0;   // the interface it answers
+    bool QueryInterface(std::uint32_t wanted, void** out) override {
+        if (!iid || wanted != iid) return false;
+        *out = static_cast<cISC4Advisor*>(this);
+        AddRef();
+        return true;
+    }
     std::uint32_t AddRef() override { return std::uint32_t(++refs); }
     std::uint32_t Release() override { return std::uint32_t(refs > 0 ? --refs : 0); }
     int GetID() const override { return id; }
@@ -448,6 +455,21 @@ void TestWindow() {
     CHECK(!host.large->GetFlag(kWinVisible));
     CHECK(proc->Head(3) && !proc->Head(3)->Enabled());
 
+    // Port (simulation thread): hidden it takes no news and asks for no turn; shown again it reads the advisor's advices.
+    FakeAdvice later;
+    later.advisorId = 0x17;
+    later.title = "Later";
+    host.advisors[3].advices[AdviceRef(&later)] = 0;
+    cRZMessage2Standard news;
+    news.SetType(kAdvisorWindowAdviceAdded);
+    CHECK(proc->Needs(&news) == platform::TurnNeeds::Need::No);
+    const std::size_t before = host.largeList->entries.size();
+    proc->ShowWindow();
+    CHECK(proc->Needs(&news) == platform::TurnNeeds::Need::Later);
+    CHECK(proc->Messages().size() == 1 && proc->Messages().back().get() == &later);
+    CHECK(before == 0 && host.largeList->entries.size() == 1);
+    proc->HideWindow();
+
     // Shutdown destroys the three pages (the script window is the first of them) and drops everything.
     proc->Shutdown();
     for (std::uint32_t id : {kAdvisorWindowAll, kAdvisorWindowSmall, kAdvisorWindowLarge})
@@ -468,8 +490,22 @@ void TestWindow() {
 
 }  // namespace
 
+void TestAdvisorCopy() {
+    FakeAdvisor advisor;
+    advisor.id = 0x19;
+    advisor.iid = kGZIID_cISC4Advisor;
+    cRZMessage2Standard message, copy;
+    message.SetType(kAdvisorNotificationUnloaded);
+    message.SetIGZUnknown(&advisor);
+    CopyAdviceForWindows(message, copy);
+    CHECK(copy.GetHasData1() && copy.GetData1() == 0x19 && copy.GetIGZUnknown() == nullptr && advisor.refs == 1);
+    message.SetIGZUnknown(nullptr);
+    CHECK(advisor.refs == 0);
+}
+
 int main() {
     TestWindow();
+    TestAdvisorCopy();
     if (failures) {
         std::printf("sc4_advisoruiadvisorwinproc: %d FAILED\n", failures);
         return 1;

@@ -53,8 +53,9 @@ bool cGZMessageServer2::MessageSendTo(cIGZMessage2* message, const std::function
     return Deliver(message, picks, isWindow_ && !platform::OnMainThread() ? To::OthersThanWindows : To::All);
 }
 
-// The message as another thread may keep it: its type and numbers. (The sender may use its own again, and its text and object are the city's.)
-static cRZAutoRefCount<cIGZMessage2> NumbersOf(cIGZMessage2* message) {
+// The message as another thread may keep it: its type and numbers. (The sender may use its own again, and its text and object are the city's;
+// what a window shows of an object is put in by HoldForWindows' `carry`.)
+static cRZAutoRefCount<cIGZMessage2> NumbersOf(cIGZMessage2* message, cGZMessageServer2::Carry carry) {
     auto* from = static_cast<cIGZMessage2Standard*>(message);
     auto* copy = new cRZMessage2Standard;
     copy->SetType(from->GetType());
@@ -62,6 +63,7 @@ static cRZAutoRefCount<cIGZMessage2> NumbersOf(cIGZMessage2* message) {
     if (from->GetHasData2()) copy->SetData2(from->GetData2());
     if (from->GetHasData3()) copy->SetData3(from->GetData3());
     if (from->GetHasData4()) copy->SetData4(from->GetData4());
+    if (carry) carry(*from, *copy);
     return cRZAutoRefCount<cIGZMessage2>(copy);
 }
 
@@ -90,7 +92,7 @@ bool cGZMessageServer2::Deliver(cIGZMessage2* message, const std::function<bool(
             if (type == 0) break;
             type = 0;      // then the listeners of every message
         }
-        if (free) free_.push_back(NumbersOf(message));
+        if (free) free_.push_back(NumbersOf(message, carry_));
         if (need != Need::No) held_.push_back({{}, cRZAutoRefCount<cIGZMessage2>(message), {}, need});
         --walking_;
     }
@@ -147,9 +149,10 @@ void cGZMessageServer2::AddNow(cIGZMessageTarget2* target, std::uint32_t message
     list.emplace_back(target);
 }
 
-void cGZMessageServer2::HoldForWindows(bool (*isWindow)(cIGZMessageTarget2*)) {
+void cGZMessageServer2::HoldForWindows(bool (*isWindow)(cIGZMessageTarget2*), Carry carry) {
     std::lock_guard<std::recursive_mutex> guard(notificationLock_);
     isWindow_ = isWindow;
+    carry_ = carry;
 }
 
 void cGZMessageServer2::SendFree(bool all) {

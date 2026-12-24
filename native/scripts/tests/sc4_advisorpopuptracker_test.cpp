@@ -594,6 +594,29 @@ void TestTurnNeeds() {   // paused, an advice waits and its tick posts itself ag
     tracker.Pending().clear();
 }
 
+// Port (simulation thread): an advice that no popup would come of needs no turn. Without the city nothing of it is read.
+void TestNeverPops() {
+    using Need = platform::TurnNeeds::Need;
+    platform::MarkMainThread();
+    Host host;
+    SetAdvisorPopupTrackerHost(&host);
+    cSC4AdvisorPopupTrackerInTurns tracker;
+    Advice advice;
+    cRZMessage2Standard added;
+    added.SetType(kAdvisorPopupMessageAdviceActivated);
+    CHECK(tracker.Needs(&added) == Need::Later);   // no advice to judge
+    added.SetIGZUnknown(&advice);
+    host.threshold = advice.priority;
+    CHECK(tracker.Needs(&added) == Need::Later);
+    host.threshold = advice.priority + 1;
+    CHECK(tracker.Needs(&added) == Need::No);
+    host.threshold = advice.priority;
+    host.preference = false;
+    CHECK(tracker.Needs(&added) == Need::No);
+    added.SetIGZUnknown(nullptr);
+    CHECK(advice.refs == 0);
+}
+
 void TestActivationRoute() {
     Host host;
     SetAdvisorPopupTrackerHost(&host);
@@ -1067,6 +1090,7 @@ int main() {
     TestReferenceCounting();
     TestInitShutdown();
     TestTurnNeeds();
+    TestNeverPops();
     TestActivationRoute();
     TestShowTickSuppression();
     TestShowDialog();

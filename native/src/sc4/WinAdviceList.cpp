@@ -6,6 +6,7 @@
 #include "gz/cIGZMessage2.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/Advice.h"
+#include "sc4/ShownAdvice.h"
 
 namespace sc4 {
 
@@ -257,7 +258,7 @@ bool cSC4WinAdviceList::DoMessage(cGZMessage& message) {   // @ 0x1005c7c48
         auto* msg = new cRZMessage2Standard();
         msg->AddRef();
         msg->SetType(kAdviceListMsgAdviceRemoved);
-        msg->SetIGZUnknown(entry.advice);
+        msg->SetIGZUnknown(cShownAdvice::Real(entry.advice));   // port: the city's, also for an entry that shows a copy
         msg->SetData1(kAdviceListMsgAdviceRemoved);
         if (g_host) {
             if (cIGZMessageServer2* server = g_host->MessageServer()) server->MessageSend(msg);

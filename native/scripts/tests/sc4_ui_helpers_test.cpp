@@ -17,6 +17,9 @@
 #include "gz/WinText.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/Advice.h"
+#include "platform/CityLock.h"
+#include "platform/ToolEvents.h"
+#include "sc4/ShownAdvice.h"
 #include "sc4/CatalogItem.h"
 #include "sc4/Exemplar.h"
 #include "sc4/NewsTickerWinProc.h"
@@ -147,6 +150,7 @@ struct FakeAdvice final : sc4::cISC4Advice {
     std::string title = "Title";
     std::string message = "Message";
     mutable cRZString titleText, messageText;
+    mutable int offCity = 0;   // touched without the city, which the game's advice checks
 
     bool QueryInterface(std::uint32_t iid, void** out) override {
         if (iid != sc4::kGZIID_cISC4Advice) return false;
@@ -154,8 +158,14 @@ struct FakeAdvice final : sc4::cISC4Advice {
         AddRef();
         return true;
     }
-    std::uint32_t AddRef() override { return ++refs; }
-    std::uint32_t Release() override { return --refs; }   // never deletes: the test owns it
+    std::uint32_t AddRef() override {
+        offCity += platform::OwnsCityLock() ? 0 : 1;
+        return ++refs;
+    }
+    std::uint32_t Release() override {   // never deletes: the test owns it
+        offCity += platform::OwnsCityLock() ? 0 : 1;
+        return --refs;
+    }
 
     bool Init(int) override { return true; }
     bool Shutdown() override { return true; }
@@ -172,7 +182,10 @@ struct FakeAdvice final : sc4::cISC4Advice {
         flags = on ? (flags | static_cast<std::uint32_t>(f)) : (flags & ~static_cast<std::uint32_t>(f));
         return true;
     }
-    bool CheckFlags(int f) const override { return (flags & static_cast<std::uint32_t>(f)) != 0; }
+    bool CheckFlags(int f) const override {
+        offCity += platform::OwnsCityLock() ? 0 : 1;
+        return (flags & static_cast<std::uint32_t>(f)) != 0;
+    }
     int GetFrequencyInDays() const override { return 0; }
     int GetTimeOutInDays() const override { return 0; }
     const cIGZString& GetTextTitle() const override {
@@ -742,6 +755,96 @@ static void TestTicker() {
     delete tree.flipper;
 }
 
+// With the simulation thread (built-in mod "simthread") the ticker shows copies of the advices and hears the city's news without the city.
+struct WorkerHooks final : platform::CityWorkerHooks {
+    bool CanTick() override { return false; }
+    double MsUntilTick() override { return 0; }
+    void HandleToolEvents() override { Run(); }
+    static void Run() {
+        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
+    }
+    std::uint32_t Tick(std::uint32_t) override { return 0; }
+};
+
+static void TestTickerCopies() {
+    using Need = platform::TurnNeeds::Need;
+    platform::MarkMainThread();
+    static WorkerHooks hooks;
+    platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
+    {
+        TickerTree tree;
+        auto* proc = new sc4::cSC4NewsTickerWinProc();
+        proc->AddRef();
+        CHECK(proc->Init(tree.gen));
+        FakeAdvice advice, newsOnly;
+        advice.title = "Old";
+        newsOnly.flags |= sc4::kNewsTickerAdviceNewsOnly;
+        // as the message server does it: the copy is written down with the city and delivered without
+        const auto send = [&](std::uint32_t type, FakeAdvice& about) {
+            cRZAutoRefCount<cRZMessage2Standard> copy(new cRZMessage2Standard);
+            copy->SetType(type);
+            {
+                cRZMessage2Standard message;
+                message.SetType(type);
+                message.SetIGZUnknown(&about);
+                sc4::CopyAdviceForWindows(message, *copy);
+            }
+            CHECK(proc->Needs(copy.get()) == Need::Free);
+            const platform::CityReleaseWindow free;
+            proc->DoMessage(copy.get());
+            copy = nullptr;
+        };
+        send(sc4::kNewsTickerAdviceAdded, advice);
+        CHECK_EQ(proc->Messages().size(), 1u);
+        sc4::cISC4Advice* const kept = proc->Messages().front().get();
+        CHECK(kept != &advice && sc4::cShownAdvice::Real(kept) == &advice && tree.body->entries.size() == 1);
+        advice.title = "New";
+        send(sc4::kNewsTickerAdviceChanged, advice);
+        CHECK(proc->Messages().size() == 1 && proc->Messages().front().get() == kept);
+        CHECK(!tree.body->entries.empty() && tree.body->entries.front().fourth.find("New") != std::string::npos);
+        advice.title = "Newest";
+        send(sc4::kNewsTickerAdviceTextDirty, advice);   // taken, and shown with the next line
+        CHECK(!tree.body->entries.empty() && tree.body->entries.front().fourth.find("New<") != std::string::npos &&
+              tree.body->entries.front().fourth.find("Newest") == std::string::npos);
+        {
+            const platform::CityReleaseWindow free;
+            tree.flipper->entries.clear();
+            proc->DoFlipperMessage();
+            CHECK(!tree.flipper->entries.empty() && tree.flipper->entries[0].third.find("Newest") != std::string::npos);
+        }
+        send(sc4::kNewsTickerAdviceAdded, newsOnly);   // not kept: its copy ends without the city, the count goes back with it
+        CHECK_EQ(proc->Messages().size(), 1u);
+        WorkerHooks::Run();   // if the simulation thread has not yet
+        CHECK_EQ(newsOnly.refs, 0);
+        // closed in the list, in a turn: the city's advice is what is sent
+        cRZMessage2Standard removed;
+        removed.SetType(sc4::kNewsTickerAdviceRemoved);
+        removed.SetIGZUnknown(&advice);
+        proc->DoMessage(&removed);
+        CHECK(proc->Messages().empty());
+        removed.SetIGZUnknown(nullptr);
+        send(sc4::kNewsTickerAdviceAdded, advice);
+        // the advisor's list goes: a copy has its number
+        cRZMessage2Standard gone;
+        gone.SetType(sc4::kNewsTickerAdvisorRemoved);
+        gone.SetData1(static_cast<std::uint64_t>(advice.advisorId));
+        CHECK(proc->Needs(&gone) == Need::Free);
+        {
+            const platform::CityReleaseWindow free;
+            proc->DoMessage(&gone);
+        }
+        CHECK(proc->Messages().empty());
+        proc->Shutdown();
+        CHECK(proc->Release() == 0u);
+        WorkerHooks::Run();
+        CHECK(advice.refs == 0 && advice.offCity == 0 && newsOnly.offCity == 0);
+        tree.main->Release();
+        delete tree.body;
+        delete tree.flipper;
+    }
+    platform::CityShutdownRelease();
+}
+
 int main() {
     FakeWinGraphics graphics;
     SetWinGraphics(&graphics);
@@ -753,6 +856,7 @@ int main() {
     TestCatalog();
     TestDialogs();
     TestTicker();
+    TestTickerCopies();   // last: it starts the simulation thread
     SetWinGraphics(nullptr);
     if (failures == 0) std::printf("sc4_ui_helpers: ok\n");
     else std::printf("sc4_ui_helpers: %d failure(s)\n", failures);

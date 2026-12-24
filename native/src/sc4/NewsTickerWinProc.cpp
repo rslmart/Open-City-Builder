@@ -12,6 +12,7 @@
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/Advisor.h"
 #include "sc4/ServiceLocator.h"
+#include "sc4/ShownAdvice.h"
 
 namespace sc4 {
 
@@ -218,6 +219,7 @@ void cSC4NewsTickerWinProc::RegisterMessageNotification(bool on) {
         server->AddNotification(this, kNewsTickerAdvisorRemoved);
         server->AddNotification(this, kNewsTickerAdviceAdded);
         server->AddNotification(this, kNewsTickerAdviceRemoved);
+        if (cShownAdvice::Used()) server->AddNotification(this, kNewsTickerAdviceTextDirty);
     } else {
         if (!notificationsRegistered_) return;
         notificationsRegistered_ = false;
@@ -226,6 +228,7 @@ void cSC4NewsTickerWinProc::RegisterMessageNotification(bool on) {
         server->RemoveNotification(this, kNewsTickerAdvisorRemoved);
         server->RemoveNotification(this, kNewsTickerAdviceAdded);
         server->RemoveNotification(this, kNewsTickerAdviceRemoved);
+        if (cShownAdvice::Used()) server->RemoveNotification(this, kNewsTickerAdviceTextDirty);
     }
 }
 
@@ -265,36 +268,41 @@ bool cSC4NewsTickerWinProc::DoWinProcMessage(cIGZWin* window, cGZMessage& messag
 
 // @ 0x10031c2e0.
 bool cSC4NewsTickerWinProc::DoMessage(cIGZMessage2* message) {
-    // Port (OCB-P5): what is painted is text and pictures made here. The city's objects it keeps are counted and touched only in a turn,
-    // with the city lock: their count and their flags have one owner at a time (checked where they are counted).
+    // Port (OCB-P5): what is painted is text and pictures made here. With the simulation thread it keeps copies of the advices
+    // (sc4/ShownAdvice.h) and hears the city's news without the city; else the city's own advices.
     const std::uint32_t type = message->GetType();
     if (type == kNewsTickerAdviceAdded) {
         cISC4Advice* advice = nullptr;
         cIGZUnknown* unknown = static_cast<cIGZMessage2Standard*>(message)->GetIGZUnknown();
         if (unknown && unknown->QueryInterface(kGZIID_cISC4Advice, reinterpret_cast<void**>(&advice)) && advice) {
-            if (!advice->CheckFlags(kNewsTickerAdviceNewsOnly)) {
+            const cRZAutoRefCount<cISC4Advice> shown = cShownAdvice::Of(advice);
+            if (!shown->CheckFlags(kNewsTickerAdviceNewsOnly)) {
                 rebuildPending_ = 1;
-                AddMessage(advice);
+                Keep(shown);
+                AddMessage(shown);
                 updateBodyTextCtrl();
             }
             advice->Release();
         }
         return true;
     }
-    if (type == kNewsTickerAdviceChanged) {
+    if (type == kNewsTickerAdviceChanged || type == kNewsTickerAdviceTextDirty) {
         cISC4Advice* advice = nullptr;
         cIGZUnknown* unknown = static_cast<cIGZMessage2Standard*>(message)->GetIGZUnknown();
         if (unknown && unknown->QueryInterface(kGZIID_cISC4Advice, reinterpret_cast<void**>(&advice)) && advice) {
-            updateBodyTextCtrl();
+            Keep(cShownAdvice::Of(advice));
+            if (type == kNewsTickerAdviceChanged) updateBodyTextCtrl();   // a new text shows with the next rebuild, as in the original
             advice->Release();
         }
         return true;
     }
     if (type == kNewsTickerAdvisorRemoved) {
         cISC4Advisor* advisor = nullptr;
-        cIGZUnknown* unknown = static_cast<cIGZMessage2Standard*>(message)->GetIGZUnknown();
-        if (unknown && unknown->QueryInterface(kGZIID_cISC4Advisor, reinterpret_cast<void**>(&advisor)) && advisor) {
-            const int advisorId = advisor->GetID();   // cISC4Advisor vslot 0x28
+        auto* standard = static_cast<cIGZMessage2Standard*>(message);
+        cIGZUnknown* unknown = standard->GetIGZUnknown();
+        const bool here = unknown && unknown->QueryInterface(kGZIID_cISC4Advisor, reinterpret_cast<void**>(&advisor)) && advisor;
+        if (here || (!unknown && cShownAdvice::Used() && standard->GetHasData1())) {   // port: a copy carries the advisor's number
+            const int advisorId = here ? advisor->GetID() : static_cast<int>(standard->GetData1());   // cISC4Advisor vslot 0x28
             bool removed = false;
             for (auto it = messages_.begin(); it != messages_.end();) {
                 cISC4Advice* advice = it->get();
@@ -310,7 +318,7 @@ bool cSC4NewsTickerWinProc::DoMessage(cIGZMessage2* message) {
                 rebuildPending_ = 1;
                 DoFlipperMessage();
             }
-            advisor->Release();
+            if (here) advisor->Release();
         }
         return true;
     }
@@ -321,7 +329,7 @@ bool cSC4NewsTickerWinProc::DoMessage(cIGZMessage2* message) {
         }
         cIGZWin* window = flipperList_->AsIGZWin();
         const auto again = [this](std::uint32_t period) {   // port: the next line comes from the advice list, a scrolled line from none
-            timer_.SetSide(flipperScroll_ == 0 ? cRZCallbackTimer::kInTurn : cRZCallbackTimer::kWindow);
+            timer_.SetSide(flipperScroll_ == 0 && !cShownAdvice::Used() ? cRZCallbackTimer::kInTurn : cRZCallbackTimer::kWindow);
             timer_.SetPeriod(period);
         };
         if (flipperScroll_ == 0) {
@@ -391,10 +399,21 @@ void cSC4NewsTickerWinProc::HideTicker() {
     if (timer_.IsRunning()) timer_.Stop();
 }
 
+// Port: the list and the flipper's ring hold the copies themselves, so one that is taken in place keeps their order and their identity.
+void cSC4NewsTickerWinProc::Keep(cISC4Advice* later) {
+    const auto* copy = dynamic_cast<const cShownAdvice*>(later);
+    if (!copy) return;
+    const auto take = [&](cISC4Advice* kept) {
+        if (auto* held = dynamic_cast<cShownAdvice*>(kept); held && cShownAdvice::Real(held) == cShownAdvice::Real(later)) held->Take(*copy);
+    };
+    for (const auto& entry : messages_) take(entry.get());
+    for (const auto& entry : ring_) take(entry.get());
+}
+
 // @ 0x10031c7e0. Only the first entry with that advice is removed.
 void cSC4NewsTickerWinProc::RemoveMessage(cISC4Advice* advice) {
     for (auto it = messages_.begin(); it != messages_.end(); ++it) {
-        if (it->get() == advice) {
+        if (cShownAdvice::Real(it->get()) == cShownAdvice::Real(advice)) {
             messages_.erase(it);
             return;
         }
@@ -406,7 +425,7 @@ void cSC4NewsTickerWinProc::RemoveMessage(cISC4Advice* advice) {
 void cSC4NewsTickerWinProc::AddMessage(cISC4Advice* advice) {
     if (!advice) return;   // port guard: the original dereferences it when the list is not empty
     for (const auto& entry : messages_) {
-        if (entry.get() == advice) return;
+        if (cShownAdvice::Real(entry.get()) == cShownAdvice::Real(advice)) return;
     }
     const int priority = advice->GetPriority();
     for (auto it = messages_.begin(); it != messages_.end(); ++it) {
@@ -660,8 +679,8 @@ void cSC4NewsTickerWinProc::NewsTickCallback(void* context) {
     message->AddRef();
     message->SetType(kNewsTickerFlipperTick);
     auto* ticker = static_cast<cSC4NewsTickerWinProc*>(context);
-    // port, with the simulation thread: here, as the post would come back from there for another turn
-    if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal && (ticker->flipperScroll_ != 0 || platform::OwnsCityLock())) ticker->DoMessage(message);
+    // port, with the simulation thread: here, as the post would come back from there for a turn (the lines come from copies)
+    if (cShownAdvice::Used()) ticker->DoMessage(message);
     else server->GeneralMessagePostToTarget(message, ticker);
     message->Release();
 }

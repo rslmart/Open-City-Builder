@@ -1017,7 +1017,7 @@ int main() {
     message->SetType(kMySimMsgCarChosen);   // port: the player's choice asks for a turn, an advice can be a moment late
     CHECK(proc->Needs(message) == platform::TurnNeeds::Need::Now);
     message->SetType(kMySimMsgAdviceAdded);
-    CHECK(proc->Needs(message) == platform::TurnNeeds::Need::Later);
+    CHECK(!proc->Shown() && proc->Needs(message) == platform::TurnNeeds::Need::No);   // the panel has not been shown
     message->SetIGZUnknown(adviceHigh);
     body->entries.clear();
     proc->DoMessage(message);
@@ -1045,6 +1045,13 @@ int main() {
     // "my sims changed" while hidden is ignored
     proc->Hide();
     CHECK(!proc->Shown());
+    {   // port (simulation thread): hidden it takes no news and no sims, so they ask for no turn
+        cRZMessage2Standard news;
+        for (std::uint32_t type : {kMySimMsgAdviceAdded, kMySimMsgAdviceChanged, kMySimMsgAdviceRemoved, kMessageMySimsChanged}) {
+            news.SetType(type);
+            CHECK(proc->Needs(&news) == platform::TurnNeeds::Need::No);
+        }
+    }
     CHECK(controls->GetChildWindowFromIDRecursive(kMySimPanelWindow)->GetFlag(kWinVisible) == false);
     CHECK_EQ(host.agent.hides, 1);
     const std::size_t tracks = static_cast<std::size_t>(host.agent.tracks);
@@ -1056,6 +1063,13 @@ int main() {
     CHECK_EQ(host.agent.tracks, static_cast<int>(tracks));
     proc->Show();
     CHECK(proc->Shown());
+    {
+        cRZMessage2Standard news;
+        news.SetType(kMySimMsgAdviceAdded);
+        CHECK(proc->Needs(&news) == platform::TurnNeeds::Need::Later);
+        news.SetType(kMessageMySimsChanged);
+        CHECK(proc->Needs(&news) == platform::TurnNeeds::Need::Now);
+    }
     CHECK(controls->GetChildWindowFromIDRecursive(kMySimPanelWindow)->GetFlag(kWinVisible));
     CHECK_EQ(host.agent.tracks, static_cast<int>(tracks) + 2);   // GetCurrentSims + Show both track nothing
     // the two model-chosen messages feed the panel's command handler (no script service, so nothing opens)

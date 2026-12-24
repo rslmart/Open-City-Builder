@@ -1267,7 +1267,7 @@ public:
         system->Release();
         if (const char* forced = std::getenv("SC4_POPUPTHRESHOLD")) threshold = std::atoi(forced);   // debug: test the dialog on any city
         if (Debug()) std::printf("popup: show tick, threshold %d, paused %d, safe %d, enabled %d, preference %d\n", threshold, SimulatorPaused(),
-                                 PopupModalDialogsSafe(), PopupModalDialogsEnabled(), AdvisorPopupsPreferenceEnabled());
+                                 platform::OnMainThread() && PopupModalDialogsSafe(), PopupModalDialogsEnabled(), AdvisorPopupsPreferenceEnabled());   // port: the windows are the main thread's
         return true;
     }
     bool TutorialRunning() override { return native::NativeTutorialRunning(); }   // any tutorial suppresses the popups

@@ -194,6 +194,15 @@ void cSC4AdvisorUIAdvisorWinProc::ShowWindow() {
     if (static_cast<unsigned>(advisorIndex_) < kAdvisorWindowAdvisorCount) EnableSingleAdvisorWinProc(advisorId_, true);
     else EnableAllAdvisorWinProcs(true);
     visible_ = true;
+    if (missed_ && platform::OwnsCityLock()) {   // port: the news it took none of while hidden
+        missed_ = false;
+        if (advisor_) {
+            GetMessageList(advisor_.get());
+            updateBodyTextCtrl();
+        } else {
+            SetAllMoods();
+        }
+    }
 }
 
 // @ 0x001fdaee.
