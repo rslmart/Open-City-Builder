@@ -44,7 +44,7 @@ public:
     virtual bool Shutdown();
     virtual std::uint32_t GetID() { return id_; }
     virtual void SetID(std::uint32_t id) { id_ = id; }
-    virtual cIGZCursor* GetCursor() { return cursor_; }
+    virtual cIGZCursor* GetCursor();
     std::uint32_t CursorId() const { return cursorId_; }
     virtual void SetCursor(cIGZCursor* cursor);
     virtual void SetCursor(std::uint32_t cursorId);
@@ -59,10 +59,12 @@ public:
     virtual bool OnMouseUpL(int, int, std::uint32_t) { return false; }
     virtual bool OnMouseUpR(int, int, std::uint32_t) { return false; }
     virtual bool OnMouseMove(int, int, std::uint32_t) { return false; }
-    // Port (built-in mod "simthread"): OnMouseMove with no button down works on the city alone, not on windows, the cursor or the camera, so
-    // the simulation thread may call it (platform/ToolEvents.h). Asked with the city.
+    // Port (built-in mod "simthread"): OnMouseMove with no button down works on the city alone, not on windows or the camera, so the
+    // simulation thread may call it (platform/ToolEvents.h). What the tool shows at the pointer goes back by ToolReplies. Asked with the city.
     virtual bool HoverOnSimThread() { return false; }
-    virtual bool HoverOnSimThreadAt(int, int) { return true; }   // ... and at this point too; else the move waits for a turn
+    virtual bool PressOnSimThread() { return false; }   // the same of OnMouseDownL, the moves with the left button held and OnMouseUpL
+    virtual bool CapturesOnPress() { return false; }    // ... and OnMouseDownL captures the mouse
+    virtual bool HoverOnSimThreadAt(int, int) { return true; }   // ... and at this point too; else the event waits for a turn
     virtual bool OnMouseWheel(int, int, std::uint32_t, int) { return false; }
     virtual bool OnMouseExit() { return false; }
     virtual void Activate() {}
@@ -83,6 +85,7 @@ protected:
     std::uint32_t id_ = 0;           // +0x10
     std::uint32_t cursorId_ = 0;     // +0x14
     cIGZCursor* cursor_ = nullptr;   // +0x18
+    bool cursorStale_ = false;       // port: cursorId_ was set on the simulation thread, cursor_ is still the one before
     cIGZWin* window_ = nullptr;      // +0x20
     IViewInputView* view3D_ = nullptr;   // +0x28
     cIGZWinMgr* winMgr_ = nullptr;   // +0x30
