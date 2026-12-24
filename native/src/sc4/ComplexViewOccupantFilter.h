@@ -40,6 +40,7 @@ public:
     cSC4ComplexViewOccupantFilter() = default;                       // 0x0027fbf8
     ~cSC4ComplexViewOccupantFilter() override;
     bool IsOccupantIncluded(cISC4Occupant* occupant) override;        // 0x0027a246
+    bool AskAfterBox() const override { return true; }   // port: it, the water and the subway filter only look
 
     // 0x002799ac / 0x002799e4: the network manager's water / subway filter (one reference taken), or none.
     void SetForceIncludePipeOccupants(cISC4OccupantFilter* waterFilter);
