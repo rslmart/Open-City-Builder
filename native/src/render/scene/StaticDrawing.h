@@ -109,6 +109,8 @@ struct StaticRedraws : StaticResource {
 };
 struct StaticPicture {
     std::uint32_t dimension = 0;  // of the grid
+    std::uint32_t sentPages = 0, sentLists = 0;   // over the whole city up to this packet, for the perf log
+    std::uint64_t sentBytes = 0;
 };
 using StaticLink = SceneLink<StaticResource, StaticPicture>;
 

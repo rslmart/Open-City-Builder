@@ -3366,7 +3366,7 @@ void cSC43DRender::PublishPicture() {
 }
 
 scene::ViewKey cSC43DRender::KeyOf(const SC4DrawContext& view) const {
-    return {view.Zoom(), view.ViewRotation(), 0, movers_->drawing.link.Epoch()};
+    return {view.Zoom(), view.ViewRotation(), movers_->drawing.link.Epoch()};
 }
 
 void cSC43DRender::SetStepCameraView(SC4DrawContext& context, bool flat) {
@@ -4152,13 +4152,13 @@ void cSC43DRender::DrawStaticPart(bool cleanup, bool dirty) {
     }
     static const bool bsDebug = std::getenv("SC4_BSDEBUG") != nullptr;   // the backing store state per frame, when it changes
     if (platform::HeliTraceOpen() || platform::HeliTraceEveryTick())   // every frame of the helicopter trace window
-        std::fprintf(stderr, "render: frame %u backing store enabled %d valid %d restored %d, %zu model changes, %zu dirty rectangles\n",
-                     drawCounter_, int(mbBackingStoreEnabled), int(backingStoreValid_), int(restored), modelChanges_.size(),
+        std::fprintf(stderr, "render: frame %u backing store enabled %d valid %d restored %d, %zu dirty rectangles\n",
+                     drawCounter_, int(mbBackingStoreEnabled), int(backingStoreValid_), int(restored),
                      dirtyRectangles_.size());
     if (bsDebug) {
         static int lastState = -1;
         const int state = int(mbBackingStoreEnabled) | int(backingStoreValid_) << 1 | int(restored) << 2;
-        if (state != lastState) std::fprintf(stderr, "bs: frame %u enabled %d valid %d restored %d changes %zu dirty %zu\n", drawCounter_, int(mbBackingStoreEnabled), int(backingStoreValid_), int(restored), modelChanges_.size(), dirtyRectangles_.size());
+        if (state != lastState) std::fprintf(stderr, "bs: frame %u enabled %d valid %d restored %d dirty %zu\n", drawCounter_, int(mbBackingStoreEnabled), int(backingStoreValid_), int(restored), dirtyRectangles_.size());
         lastState = state;
     }
     Set3DCameraView();

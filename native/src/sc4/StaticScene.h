@@ -128,7 +128,7 @@ public:
         }
         free_.insert(free_.end(), left_.begin(), left_.end());   // not before: no list that is sent names one of them
         left_.clear();
-        drawing.link.PacketBody().dimension = dimension;
+        drawing.link.PacketBody() = {dimension, sent.pages, sent.quadrants, sent.bytes};
         drawing.link.Publish();
         return true;
     }
@@ -176,7 +176,7 @@ public:
     struct Sent {
         std::uint64_t bytes = 0;
         std::uint32_t pages = 0, quadrants = 0, models = 0, shapes = 0, cells = 0, calls = 0;
-    } sent;   // over the whole city
+    } sent;   // over the whole city; the city's side counts, a picture has its own copy (scene::StaticPicture)
     unsigned redrawsChecked = 0, differences = 0;   // SC4_SCENECHECK's: static redraws, and those whose list was not the original walk's
     unsigned drawsChecked = 0, drawDifferences = 0;   // draws from a record, and those that were not the model's own
     unsigned drawn = 0, live = 0;                     // draws from a record; of models without one (or without the drawing's light)
