@@ -1014,7 +1014,10 @@ int main() {
     // advice added for the current sim's advisor: queued and drawn
     cRZMessage2Standard* message = new cRZMessage2Standard();
     message->AddRef();
+    message->SetType(kMySimMsgCarChosen);   // port: the player's choice asks for a turn, an advice can be a moment late
+    CHECK(proc->Needs(message) == platform::TurnNeeds::Need::Now);
     message->SetType(kMySimMsgAdviceAdded);
+    CHECK(proc->Needs(message) == platform::TurnNeeds::Need::Later);
     message->SetIGZUnknown(adviceHigh);
     body->entries.clear();
     proc->DoMessage(message);

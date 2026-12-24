@@ -29,6 +29,7 @@
 #include "gz/WinGen.h"
 #include "gz/WinProc.h"
 #include "gz/cIGZMessage2.h"
+#include "platform/MainSide.h"
 #include "rz/cRZAutoRefCount.h"
 #include "sc4/Advisor.h"
 #include "sc4/AdvisorUIImageWinProc.h"
@@ -108,8 +109,9 @@ public:
 IAdvisorUIAdvisorHost* AdvisorUIAdvisorHost();
 void SetAdvisorUIAdvisorHost(IAdvisorUIAdvisorHost* host);
 
-class cSC4AdvisorUIAdvisorWinProc : public gz::cIGZWinProc, public cIGZMessageTarget2 {
+class cSC4AdvisorUIAdvisorWinProc : public gz::cIGZWinProc, public cIGZMessageTarget2, public platform::TurnNeeds {
 public:
+    Need Needs(cIGZMessage2*) const override { return Need::Later; }   // port: it keeps the city's advices, the news can be a moment late
     cSC4AdvisorUIAdvisorWinProc();             // @ 0x0020069c: reference count 0, ids -1
     virtual ~cSC4AdvisorUIAdvisorWinProc();    // @ 0x00200758
 

@@ -29,6 +29,7 @@
 #include "gz/cIGZMessage2.h"
 #include "gz/WinInterfaces.h"
 #include "gz/WinProc.h"
+#include "platform/MainSide.h"
 #include "rz/cRZAutoRefCount.h"
 #include "rz/cRZCallbackTimer.h"
 #include "sc4/Advice.h"
@@ -67,8 +68,9 @@ constexpr std::uint32_t kNewsTickerScrollMs = 0x28;      // per scrolled pixel
 // cSC4WinAdviceList as the ticker uses it: the recovered list's own interface (iid 0xca1492a2, the same ten slots).
 using IC4WinAdviceList = cIGZWinAdviceList;
 
-class cSC4NewsTickerWinProc : public cIGZMessageTarget2, public gz::cIGZWinProc {
+class cSC4NewsTickerWinProc : public cIGZMessageTarget2, public gz::cIGZWinProc, public platform::TurnNeeds {
 public:
+    Need Needs(cIGZMessage2*) const override { return Need::Later; }   // port: it keeps the city's advices, the news can be a moment late
     cSC4NewsTickerWinProc();
     virtual ~cSC4NewsTickerWinProc();
 

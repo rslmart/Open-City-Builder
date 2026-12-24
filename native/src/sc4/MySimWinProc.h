@@ -67,6 +67,7 @@
 #include "gz/WinProc.h"
 #include "gz/cIGZMessage2.h"
 #include "gz/cIGZVariant.h"
+#include "platform/MainSide.h"
 #include "rz/cRZAutoRefCount.h"
 #include "rz/cRZString.h"
 #include "rz/cRZUnknown.h"
@@ -239,8 +240,12 @@ void SetMySimWinProcHost(IMySimWinProcHost* host);
 bool s_sim_select_car(void* handle, cIGZVariant& value, bool write, cISC4GameDataRegistry* registry);        // 0x100315dda
 bool s_sim_select_pedestrian(void* handle, cIGZVariant& value, bool write, cISC4GameDataRegistry* registry); // 0x100315e46
 
-class cSC4MySimWinProc final : public gz::cIGZWinProc, public cIGZMessageTarget2, public cRZUnknown {
+class cSC4MySimWinProc final : public gz::cIGZWinProc, public cIGZMessageTarget2, public cRZUnknown, public platform::TurnNeeds {
 public:
+    Need Needs(cIGZMessage2* message) const override {   // port: it keeps the city's advices, the news can be a moment late
+        const std::uint32_t type = message->GetType();
+        return type == kMySimMsgAdviceAdded || type == kMySimMsgAdviceChanged || type == kMySimMsgAdviceRemoved ? Need::Later : Need::Now;
+    }
     explicit cSC4MySimWinProc(gz::cIGZWinGen* panel);   // @ 0x100315330
     ~cSC4MySimWinProc() override;                       // @ 0x100315536
 
