@@ -14,6 +14,7 @@
 
 #include "gz/WinProc.h"
 #include "gz/cIGZMessage2.h"
+#include "platform/MainSide.h"
 #include "rz/cRZAutoRefCount.h"
 #include "rz/cRZTimer.h"
 #include "sc4/MySim.h"
@@ -44,7 +45,7 @@ public:
 IMySimBalloonHost* MySimBalloonHost();
 void SetMySimBalloonHost(IMySimBalloonHost* host);
 
-class cSC4MySimBalloonWinProc final : public gz::cIGZWinProc, public cIGZMessageTarget2, public IMySimBalloonWinProc {
+class cSC4MySimBalloonWinProc final : public gz::cIGZWinProc, public cIGZMessageTarget2, public IMySimBalloonWinProc, public platform::TurnNeeds {
 public:
     explicit cSC4MySimBalloonWinProc(cISC4MySim* sim);                // @ 0x0047ceb8
     ~cSC4MySimBalloonWinProc();
@@ -62,6 +63,8 @@ public:
 
     bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;   // @ 0x0047c80c
     bool DoMessage(cIGZMessage2* message) override;                          // @ 0x0047cc1a
+    // Port: every tick posts the next one, so it asks for a turn only when the balloon seen moves, fades in or goes; the rest can wait.
+    Need Needs(cIGZMessage2* message) const override;
 
     int State() const { return state_; }
     cISC4MySimBalloonAdvice* CurrentAdvice() const { return advice_.get(); }
@@ -90,6 +93,7 @@ private:
     int hidden_ = 300;                                                 // +0x4c
     bool initialized_ = false;                                         // +0x50
     bool soundPlaying_ = false;                                        // +0x51
+    int atX_ = 0, atY_ = 0;                                            // port: the place on screen at the last tick (Needs)
 };
 
 }  // namespace sc4

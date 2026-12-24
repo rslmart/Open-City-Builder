@@ -1310,7 +1310,7 @@ public:
 // cSC4View3DWin's +0x4d0 slot: the recovered tracker behind the view's Init / Shutdown interface.
 class AdvisorPopupQueue final : public sc4::IAdvisorPopupQueue {
 public:
-    AdvisorPopupQueue() : tracker_(new sc4::cSC4AdvisorPopupTracker()) { tracker_->AddRef(); }
+    AdvisorPopupQueue() : tracker_(new sc4::cSC4AdvisorPopupTrackerInTurns()) { tracker_->AddRef(); }
     ~AdvisorPopupQueue() { tracker_->Release(); }
     bool QueryInterface(std::uint32_t, void**) override { return false; }
     std::uint32_t AddRef() override { return ++refs_; }
