@@ -501,6 +501,23 @@ void TestSmoothnessDuplicateKeepsMinimum() {
 // ---------------------------------------------------------------------------------------------
 // Solved-vertex enumeration (RewindSolvedVertexList / GetNextSolvedVertexAndItsHeight)
 // ---------------------------------------------------------------------------------------------
+// Two equally wide windows: the first one the to-solve map walks is solved first and keeps its hint, and a zero slope then
+// gives the other the same height. The Windows release walks the map as an SGI table of 193 buckets, key % 193 ascending
+// (PickASolution 0x0065ed80): vertex 1 comes before vertex 5. libc++'s unordered_map walks the newer vertex 5 first.
+void TestEqualWindowsPickInWindowsOrder() {
+    cSC4VertexHtConstraintSatisfier solver;
+    CHECK(solver.Init(0.0f, 100.0f));
+    solver.AddVertexToSolve(1, 80.0f);
+    solver.AddVertexToSolve(5, 20.0f);
+    solver.InsertSlopeConstraint(5, 1, 0.0f);
+    CHECK(solver.Solve());
+    float h5 = 0.0f, h1 = 0.0f;
+    CHECK(solver.GetHeight(5, h5));
+    CHECK(solver.GetHeight(1, h1));
+    CHECK(h1 == 80.0f);
+    CHECK(h5 == 80.0f);
+}
+
 void TestSolvedVertexWalk() {
     cSC4VertexHtConstraintSatisfier solver;
     CHECK(solver.Init(0.0f, 100.0f));
@@ -651,6 +668,7 @@ int main() {
     TestSmoothnessFixedEndsBoundTheMiddle();
     TestSmoothnessDuplicateKeepsMinimum();
     TestSolvedVertexWalk();
+    TestEqualWindowsPickInWindowsOrder();
     TestIsInToSolveSet();
     TestDumpConstraintsQueriesTerrain();
     TestUnknownVertexInserts();

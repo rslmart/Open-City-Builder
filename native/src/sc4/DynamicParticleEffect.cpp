@@ -3,9 +3,7 @@
 #include "sc4/DynamicParticleEffect.h"
 
 #include <cmath>
-#include <ctime>
 
-#include "rz/cRZDate.h"
 #include "rz/cRZRandom.h"
 #include "s3d/ModelInstance.h"
 #include "s3d/S3DMath.h"
@@ -23,17 +21,8 @@ constexpr float kCollideSpeed = 0.01f;           // cSC4Tank::sfBarrelVelocitySc
 constexpr float kMasslessInverse = 1000000.0f;   // 0x49742400
 constexpr const char* kDefaultSlave = "default_dynparticle_slave";
 
-// The file's generator (0x00c6cd40), seeded at load with cRZTime()'s first word (today's date as a julian day, local
-// time) ^ 0xac09c22b.
-cRZRandom& FileRandom() {
-    static cRZRandom random([] {
-        const std::time_t now = platform::CalendarNow();
-        std::tm local{};
-        localtime_r(&now, &local);
-        const cRZDate today(static_cast<std::uint32_t>(local.tm_mon + 1), static_cast<std::uint32_t>(local.tm_mday),
-                            static_cast<std::uint32_t>(local.tm_year + 1900));
-        return today.JulianDay() ^ 0xac09c22bu;
-    }());
+cRZRandom& FileRandom() {   // the file's generator (Windows 0x00b22c38, seeded at 0x00a72b5b)
+    static cRZRandom random(platform::LaunchSeed(0xac09c22bu));
     return random;
 }
 

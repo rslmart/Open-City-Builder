@@ -9,7 +9,7 @@ static int failures = 0;
 
 int main() {
     // the static-initialised dates (__GLOBAL__sub_I_RZTime.cpp)
-    CHECK(cRZTime::mRefDate.JulianDay() == 249522);
+    CHECK(cRZTime::mRefDate == cRZDate(1, 1, 1901));
     CHECK(cRZTime::MaxDate.JulianDay() == cRZDate::FromDayOfYear(0xc22d, 0).JulianDay());
 
     // the clock helper: monotonic, and bit-identical to the assembly's (clock() >> 3) / 1000

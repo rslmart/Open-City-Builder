@@ -32,15 +32,13 @@
 #include "gz/DrawContext.h"
 #include "gz/Win.h"
 #include "gz/cGZPersistResourceKey.h"
+#include "platform/SimClock.h"
 
 namespace native {
 namespace {
 
 bool Debug() { static const bool on = std::getenv("SC4_INTRODEBUG") != nullptr; return on; }
-double NowMs() {
-    using namespace std::chrono;
-    return duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
-}
+double NowMs() { return std::chrono::duration<double, std::milli>(platform::ClockNow().time_since_epoch()).count(); }
 
 constexpr std::uint32_t kMovieType = 0x0a8b0e70, kMovieGroup = 1;
 constexpr std::uint32_t kMainIntroVideo = 1, kCopyrightVideo = 2, kMainIntroVideoReal2 = 3;   // the statics at 0x00c00140..

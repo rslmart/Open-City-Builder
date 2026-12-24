@@ -10,7 +10,7 @@
 
 #include "platform/SimClock.h"
 #include "platform/SimProfile.h"
-#include "sc4/ClassicSort.h"
+#include "sc4/StlportSort.h"
 #include "sc4/TractDeveloper.h"
 #include "platform/Unwired.h"
 
@@ -936,7 +936,7 @@ int cSC4TractDeveloper::Grow(const GrowthProfile& profile, std::list<int>& outco
                 RecordBuildAttempt();
             } else {
                 ScoreCandidateLots();
-                sc4::ClassicSort(candidates_.begin(), candidates_.end(), CompareCandidateLots);   // the Mac original's classic sort: its order of ties
+                StlportSort(candidates_.begin(), candidates_.end(), CompareCandidateLots);   // GOG 0x0070d130: STLport's order of ties
                 for (CandidateLot* candidate : candidates_) {
                     const int result = developer->GetPurpose() == 5 ? BuildFarm(candidate) : Build(candidate);
                     outcome = result;
@@ -1010,13 +1010,16 @@ void cSC4TractDeveloper::UpdatePopulation(const GrowthProfile& profile) {   // @
     ITractValueMap* map = developer->GetDesirabilityMap();                         // vslot 0x68
     if (!map) return;
     const int shift = map->GetTractShift();                                        // map vslot 0x58
-    std::vector<cRZAutoRefCount<cSC4Lot>> lots = std::move(spareLots_);
+    static std::vector<cRZAutoRefCount<cSC4Lot>> memory;   // kept from tract to tract; taken out while in use
+    std::vector<cRZAutoRefCount<cSC4Lot>> lots;
+    lots.swap(memory);
+    struct GiveBack {
+        std::vector<cRZAutoRefCount<cSC4Lot>>& lots;
+        ~GiveBack() { lots.clear(); lots.swap(memory); }
+    } const giveBack{lots};
     lotManager_->GetLotsInCellRect(lots, profile.tractX << shift, profile.tractZ << shift,
                                    ((profile.tractX + 1) << shift) - 1, ((profile.tractZ + 1) << shift) - 1);   // vslot 0x38
-    if (lots.empty()) {
-        spareLots_ = std::move(lots);
-        return;
-    }
+    if (lots.empty()) return;
     const auto desirability = static_cast<std::int16_t>(map->GetCellValue(profile.tractX, profile.tractZ));   // map vslot 0xb0
     const float scale = static_cast<float>(desirability) * 0.01f;
     const auto developerType = static_cast<std::uint32_t>(developer->GetDeveloperType());   // vslot 0x30
@@ -1043,7 +1046,6 @@ void cSC4TractDeveloper::UpdatePopulation(const GrowthProfile& profile) {   // @
         lot->SetPopulation(developerType, population);                             // lot vslot 0x1b8
     }
     lots.clear();
-    spareLots_ = std::move(lots);
 }
 
 //==================================================================================================
@@ -1624,7 +1626,7 @@ int cSC4TractDeveloper::TakeOverAbandoned() {
     if (!candidates_.empty()) {
         if (static_cast<int>(static_cast<float>(maximumBuilds - built) * declineFactor_) < total) {
             ScoreCandidateLots();
-            sc4::ClassicSort(candidates_.begin(), candidates_.end(), CompareCandidateLots);   // SortCandidateLots
+            StlportSort(candidates_.begin(), candidates_.end(), CompareCandidateLots);   // SortCandidateLots
             int reoccupied = 0;
             for (CandidateLot* candidate : candidates_) {
                 cSC4Lot* lot = candidate->lot;

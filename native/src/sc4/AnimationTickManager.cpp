@@ -7,6 +7,7 @@
 #include "gz/cIGZFrameWork.h"
 #include "gz/cIGZIStream.h"
 #include "gz/cIGZOStream.h"
+#include "platform/CityLock.h"
 #include "platform/MainSide.h"
 #include "platform/PerfLog.h"
 #include "rz/cRZMessage2Standard.h"
@@ -193,7 +194,7 @@ void SetDelta(cRZMessage2Standard& message, std::uint32_t delta) {
 template <class Wants>
 void cSC4AnimationTickManager::SendTick(int bucket, std::uint32_t delta, Wants wants) {
     SetDelta(*message_, delta);
-    const bool timed = platform::PerfLogOn();
+    const bool timed = platform::PerfLogOn() && platform::CityWorkerExists();   // the simulation thread's step reports it
     for (auto it = buckets_[bucket].begin(); it != buckets_[bucket].end();) {
         cIGZMessageTarget2* object = *it;
         ++it;   // the next node is taken before the call, as the original

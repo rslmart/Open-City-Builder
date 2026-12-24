@@ -234,10 +234,9 @@ bool cSC4WinMapView::windowVisible(std::uint32_t id) const {
 // made in the main thread's next frame, without a turn, in order (platform::ToolReplies). Elsewhere they are made at once.
 void cSC4WinMapView::removeWatchedNotifications() {
     if (!messages_) return;
-    platform::ToolReplyQueue().Make([messages = messages_, target = messageTarget(), types = watchedMessages_] {
+    platform::ToolReplyQueue().Make([messages = messages_, target = messageTarget(), types = std::exchange(watchedMessages_, {})] {
         for (std::uint32_t type : types) messages->RemoveNotification(target, type);   // vslot 0x30
     });
-    watchedMessages_.clear();
 }
 
 // ---------------------------------------------------------------------------------------------------------------

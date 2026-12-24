@@ -247,10 +247,10 @@ DrawObject* g_draw = nullptr;
 
 }  // namespace
 
-void AttachDecalOverlays(cSC43DRender& render, cSC4City& city, cSTETerrain& terrain) {
+void AttachDecalOverlays(cSC43DRender& render, cSC4City* city, cSTETerrain& terrain) {
     DetachDecalOverlays();
     g_terrain = &terrain;
-    g_city = &city;
+    g_city = city;
     for (int index = 0; index < 4; ++index) {
         g_managers[index] = new cSTEOverlayManager(&g_host);   // one reference (the constructor's)
         // the terrain view's Init, Windows 0x0075c6bc..0x0075c6e7: (dynamic, water) = (0,0) (0,1) (1,0) (1,1)
