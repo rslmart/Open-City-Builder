@@ -3451,9 +3451,9 @@ std::uint32_t cSC43DRender::DrawingCauses() const {
     if (!movers_) return 0;
     std::uint32_t causes = 0;
     if (!kept_ || !(keptKey_ == KeyOf(*drawContext_)) || keptStored_ != mbBackingStoreEnabled || (keptStored_ && !backingStoreValid_)) causes |= platform::Bit(Store);
-    const bool moved = FindsTranslation() ? ViewMoved() && !stepsStatics_ : viewOffsetX_ != 0 || viewOffsetY_ != 0 || viewPixelOffsetX_ != 0 || viewPixelOffsetY_ != 0;
-    if (moved || (viewCleanupPending_ && !stepsStatics_)) causes |= platform::Bit(View);
-    if (!dirtyRectangles_.empty() && !stepsStatics_) causes |= platform::Bit(Static);
+    if (stepsStatics_) return causes;   // a kept picture follows the view, and is cleaned up and redrawn, without the city
+    if (ViewMoved() || viewCleanupPending_) causes |= platform::Bit(View);
+    if (!dirtyRectangles_.empty()) causes |= platform::Bit(Static);
     return causes;
 }
 

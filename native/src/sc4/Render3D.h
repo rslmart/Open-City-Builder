@@ -610,7 +610,7 @@ public:
     // A turn writes the moving view down: what an object sets goes on the tape, with a copy of the camera. The renderer's cameras and
     // cameraView_ and viewState_, which tell what the driver has, stay.
     bool RecordsView() const { return recordContext_ && drawContext_ == recordContext_.get(); }
-    // The main thread, with or without the city: what its own state needs a turn for.
+    // The main thread, with or without the city, while its frames go by turns: what its own state needs a turn for.
     std::uint32_t DrawingCauses() const;
     // ... without the city, before it draws: true: a step's picture is there, and the next DrawKept takes it. The ground's packet is
     // taken by the caller, before, and only then.
