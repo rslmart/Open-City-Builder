@@ -2,14 +2,18 @@
 // breakpoints (including the two reversed/missing-comparison quirks), pause/resume counts, the tick loop with
 // ShouldBreak and auto-finalisation, the message protocol, the yield hook and RunScriptFile.
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <list>
 #include <string>
 #include <vector>
 
+#include "app/ScriptTick.h"
 #include "gz/GZCOM.h"
 #include "gz/LuaScriptServer.h"
 #include "lua_minilua.h"
+#include "platform/ToolEvents.h"
 
 using namespace lua5;
 
@@ -186,8 +190,24 @@ static int ChunkBody(lua_State* L) {
     return 0;
 }
 
+// A script that waits over three ticks; what it sees when it runs.
+static std::string g_order;
+static int WaitingBody(lua_State* L) {
+    g_order += platform::OwnsCityLock() ? "s" : "!";
+    L->waits = 3;
+    L->yielded = true;
+    return 0;
+}
+struct IdleHooks final : platform::CityWorkerHooks {   // the simulation thread with nothing to do
+    bool CanTick() override { return false; }
+    double MsUntilTick() override { return 0; }
+    std::uint32_t Tick(std::uint32_t) override { return 0; }
+};
+static int g_takes = 0;
 // ---------------------------------------------------------------------------------------------------------
 int main() {
+    const std::filesystem::path perf = std::filesystem::temp_directory_path() / "gz_luascriptserver_perf.txt";
+    setenv("SC4_PERFLOG", perf.c_str(), 1);
     MiniLua api;
     SetLuaApi(&api);
     LuaCompat compat(AlertFn);
@@ -532,6 +552,59 @@ int main() {
     host.hookLine = 99;
     cGZLuaScriptServer::LuaYieldHook(isolated, &debug);
     CHECK(host.yields == 2);
+
+    // ---- frames that go by turns and have none (app/ScriptTick.h) -----------------------------------------
+    {
+        IdleHooks hooks;
+        platform::MarkMainThread();
+        platform::SetCityReacquireHook([] { ++g_takes; });
+        platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
+        {
+            const platform::CityLoop loop;
+            const platform::NestScope nest;
+            platform::CityBeginFrame(true, false);   // the first frame has the city still
+            platform::CityEndFrame();
+            const auto frame = [&](bool wanted = false, bool held = false) {
+                CHECK(!platform::CityBeginFrame(true, false));
+                native::TickScriptsWithoutTurn(wanted, held, [&] { return server->HasScriptToGoOn(); },
+                    [] { platform::ToolEventQueue().Drain([](const auto&) { return true; }, [](const auto& event) { event.call(); }); },
+                    [&] { server->OnTick(16); });
+                CHECK(!platform::OwnsCityLock());
+                platform::CityEndFrame();
+            };
+            for (int i = 0; i < 100; ++i) frame(true);
+            CHECK(g_takes == 0 && !platform::CityLockWanted());   // no script: nothing is taken or asked
+
+            api.chunkBody = WaitingBody;
+            const int id = server->RunScriptString(cRZString("wait"), cRZString("wait"), cRZString(""));
+            cGZLua5Thread* waiting = nullptr;
+            server->GetScriptInfo(id, &waiting, nullptr, nullptr, nullptr, nullptr, nullptr);
+            server->PauseScript(static_cast<std::uint32_t>(id));
+            frame();
+            server->ResumeScript(static_cast<std::uint32_t>(id));
+            frame(false, true);   // held input first: the turn it asks for ticks
+            CHECK(g_takes == 0 && g_order.empty());
+            platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [] { g_order += "q"; }});
+            frame();
+            CHECK(g_order == "qs" && g_takes == 1 && !platform::CityLockWanted());   // what was queued, then the script; no ask
+            frame(true);
+            CHECK(g_takes == 2 && platform::CityLockWanted());   // a turn the frame wanted stays asked for
+            platform::CityLockData().asking = true;   // a tool's dialog waits: no tick
+            for (int i = 0; i < 5; ++i) frame();
+            platform::CityLockData().asking = false;
+            CHECK(g_takes == 7 && server->HasScriptToGoOn());
+            for (int i = 0; i < 3; ++i) frame();
+            CHECK(g_takes == 10 && !server->HasScriptToGoOn());   // two more waits, then the end
+            if (waiting) waiting->Release();   // GetScriptInfo's: the server destroyed the finished script's own
+        }
+        platform::CityShutdownRelease();
+        platform::SetCityReacquireHook(nullptr);
+        std::ifstream log(perf);
+        int named = 0;
+        for (std::string line; std::getline(log, line);) named += line.find("excl=script") != std::string::npos;
+        CHECK(named == 10);
+        std::filesystem::remove(perf);
+    }
 
     // ---- Shutdown and deletion ----------------------------------------------------------------------------
     server->Release();   // FinalRelease: Shutdown, then delete

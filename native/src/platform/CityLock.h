@@ -453,10 +453,11 @@ struct ParkScope {
 };
 
 // The one way for the main thread to have the whole city with the simulation stopped, for what cannot be done beside it: a save,
-// a load, leaving the city, quit, obliterate, a dialog, a typed cheat, a test script's city verb. It is the blocking take (the
-// tick under way ends at its next budget check) and a park scope, nothing else. It lasts for the scope, however that is left, and
-// gives back what it took; inside another one, or where this thread has the city already, it only parks. SC4_PERFLOG: excl=name
-// with its duration, once a use. Main thread (lockstep: a dialog of a tick runs on the worker, which has the city then).
+// a load, leaving the city, quit, obliterate, a dialog, a typed cheat, a test script's city verb, a running Lua script's tick
+// (app/ScriptTick.h). It is the blocking take (the tick under way ends at its next budget check) and a park scope, nothing else. It
+// lasts for the scope, however that is left, and gives back what it took; inside another one, or where this thread has the city already,
+// it only parks. SC4_PERFLOG: excl=name with its duration, once a use. Main thread (lockstep: a dialog of a tick runs on the worker,
+// which has the city then).
 class CityExclusive {
 public:
     explicit CityExclusive(const char* name) : name_(name) {
