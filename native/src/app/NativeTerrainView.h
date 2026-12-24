@@ -42,7 +42,7 @@ bool TerrainViewCullingInfo(int& rowBegin, int& rowEnd, const std::int32_t*& col
 scene::ViewRows NextTerrainViewRows(sc4::cSC43DRender& render, SC4DrawContext* context);
 // Built-in mod "simthread": the city's half of the terrain view for the next picture (cSTETerrainView3D::CityState), with the city lock;
 // a plain one: there is no view of the ground scene's terrain.
-scene::TerrainState TerrainViewCityState(sc4::cSC43DRender& render, const scene::ViewRows& rows);   // rows: in view
+scene::TerrainState TerrainViewCityState(sc4::cSC43DRender& render);
 // ... the drawing's half: what came into its copy goes into the view's arrays. No lock.
 void PrepareTerrainView();
 // ... with the lock, before a picture that draws the terrain without the city; false: it has to be drawn with it.

@@ -746,7 +746,7 @@ std::uint8_t cSTETerrainView3D::PlumbingCell(std::int32_t x, std::int32_t z, boo
     return static_cast<std::uint8_t>(kPlumbDrawn | (flipped ? kPlumbFlipped : 0) | (evenHidden ? kPlumbEvenHidden : 0) | (oddHidden ? kPlumbOddHidden : 0) | pick << 4);
 }
 
-void cSTETerrainView3D::TakePipes(const scene::ViewRows& rows) {
+void cSTETerrainView3D::TakePipes() {
     Shared& s = S();
     if (!s.feed) return;
     std::vector<std::uint8_t>& cells = s.feed->pipes;
@@ -755,14 +755,15 @@ void cSTETerrainView3D::TakePipes(const scene::ViewRows& rows) {
     ReadPlumbingTuningData(tuning.colors, tuning.showAll);
     const int cellsX = static_cast<int>(terrain_->CellCountX()), cellsZ = static_cast<int>(terrain_->CellCountZ());
     const std::size_t size = static_cast<std::size_t>(cellsX + 1) * static_cast<std::size_t>(cellsZ + 1);
-    // All cells the first time. Then those around the rows in view (the others stay as they were: each asks the city's occupants).
+    // All cells the first time. Then those around what was drawn last (the others stay as they were: each asks the city's occupants).
     int left = 0, top = 0, right = cellsX, bottom = cellsZ;
-    if (cells.size() == size && rows.known && rows.rowBegin < rows.rowEnd) {
-        constexpr int kMargin = 16;   // a view that scrolls on until the next packet
-        left = std::max(0, *std::min_element(rows.colStart + rows.rowBegin, rows.colStart + rows.rowEnd) - kMargin);
-        right = std::min(cellsX, *std::max_element(rows.colEnd + rows.rowBegin, rows.colEnd + rows.rowEnd) + kMargin);
-        top = std::max(0, rows.rowBegin - kMargin);
-        bottom = std::min(cellsZ, rows.rowEnd + kMargin);
+    if (const std::uint64_t shown = s.feed->shown.load(std::memory_order_relaxed); cells.size() == size && shown != 0) {
+        constexpr int kMargin = 16;   // a view that moves on before the next packet
+        const auto part = [shown](int n) { return static_cast<int>(shown >> (16 * n) & 0xffff); };
+        left = std::max(0, part(0) - kMargin);
+        top = std::max(0, part(1) - kMargin);
+        right = std::min(cellsX, part(2) + kMargin);
+        bottom = std::min(cellsZ, part(3) + kMargin);
     }
     cells.resize(size);
     for (int z = top; z < bottom; ++z)

@@ -295,7 +295,7 @@ int main() {
             const bool part = picture % 2 == 0;
             ++host.laid;
             const scene::TerrainState state = view.CityState(zoom, rotation);
-            view.TakePipes({});
+            view.TakePipes();
             ground->Extract({}, {}, nullptr, state);
             ground->drawing.Prepare();
             view.TakeGround();
@@ -310,13 +310,14 @@ int main() {
             }
             changed += host.laid != laid;
         }
-        {   // once all are taken, only the cells around the rows in view are asked for again
+        {   // once all are taken, only the cells around what was drawn last are asked for again
             const platform::NestScope frame;
             const std::int32_t start[4] = {0, 0, 0, 0}, end[4] = {4, 4, 4, 4};
             const std::size_t all = ground->feed.pipes.size();
             std::vector<std::uint8_t> before = ground->feed.pipes;
             host.laid += 7;
-            view.TakePipes({true, 0, 4, start, end});
+            ground->feed.NoteShown({true, 0, 4, start, end});
+            view.TakePipes();
             const std::size_t far = all - 2 * static_cast<std::size_t>(kCells + 1);   // a row outside them
             CHECK(all == static_cast<std::size_t>(kCells + 1) * (kCells + 1) && std::memcmp(before.data(), ground->feed.pipes.data(), 8) != 0);
             CHECK(std::memcmp(before.data() + far, ground->feed.pipes.data() + far, kCells) == 0);

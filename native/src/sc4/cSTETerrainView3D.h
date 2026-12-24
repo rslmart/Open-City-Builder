@@ -309,7 +309,7 @@ public:
     // The drawing's half, under the city lock: draw from this copy from now on, or (null) from the live terrain.
     void Follow(scene::GroundDrawing* ground);
     void TakeGround();                             // without the lock: what came into the copy goes into the arrays
-    void TakePipes(const scene::ViewRows& rows);   // with it, before a packet: while the pipes are shown, what they look like around the rows in view
+    void TakePipes();   // with it, before a packet: while the pipes are shown, what they look like around what was drawn last
     static bool Follows() { return S().ground != nullptr; }
     static bool Flipped(const cSTETerrain* terrain, std::uint32_t x, std::uint32_t z);   // the cell's diagonal, for the drawing
     // SC4_SCENECHECK: vertices and cells that are not the live terrain's; the first of them.

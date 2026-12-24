@@ -617,11 +617,11 @@ ViewHost g_viewHost;
 
 }  // namespace
 
-scene::TerrainState TerrainViewCityState(sc4::cSC43DRender& render, const scene::ViewRows& rows) {
+scene::TerrainState TerrainViewCityState(sc4::cSC43DRender& render) {
     SC4ViewUtilities* utilities = render.GetViewUtilities();
     if (!g_terrainView || !utilities || !g_groundScene || g_terrainView->Terrain() != &g_groundScene->Terrain()) return {};
     const scene::TerrainState state = g_terrainView->CityState(utilities->Zoom(), utilities->Rotation());
-    g_terrainView->TakePipes(rows);
+    g_terrainView->TakePipes();
     return state;
 }
 // Before a picture whose static view is drawn without the city. The shadows and decals are
@@ -644,6 +644,7 @@ void FollowDrawnView(sc4::cSC43DRender& render) {
     rows.known = TerrainViewCullingInfo(rows.rowBegin, rows.rowEnd, rows.colStart, rows.colEnd);
     rows.rowBegin = std::max(0, rows.rowBegin);
     rows.rowEnd = std::min(static_cast<int>(g_terrainView->Terrain()->CellCountZ()), rows.rowEnd);
+    g_groundScene->feed.NoteShown(rows);
     g_groundScene->drawing.Build(&rows);
 }
 void PrepareTerrainView() {
