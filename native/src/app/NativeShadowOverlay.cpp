@@ -174,7 +174,7 @@ struct ShadowArrays : scene::ShadowArrays {
 // Everything the arrays are built from. The managers, the terrain and the lighting stand for themselves by a revision that is never
 // given out twice (sc4/Revision.h); the texture numbers are asked anew in every picture.
 struct ShadowInputs {
-    std::uint64_t managers[3] = {}, terrain = 0, lighting = 0;
+    std::uint64_t managers[3] = {}, terrain = 0, splits = 0, lighting = 0;
     float nightFade = 0;
     scene::ShadowView view;   // its row tables are the terrain view's, which change in place: the kept arrays have a copy
 };
@@ -222,6 +222,7 @@ ShadowInputs ReadInputs(const ShadowColour& light) {
     for (int layer = 0; layer < 3; ++layer)
         if (const cSTEOverlayManager* manager = LayerManager(layer)) in.managers[layer] = manager->ShadowRevision();
     in.terrain = g_terrain->AltitudeRevision();
+    in.splits = g_terrain->SplitRevision();
     if (const cSC4LightingManager* lighting = LightingManager()) {
         in.lighting = lighting->ShadowRevision();
         in.nightFade = lighting->NightShadowFade();
@@ -249,6 +250,7 @@ struct LiveShadows {
         return id;
     }
     float Height(int x, int z) const { return g_terrain->GetAltitudeAtVertex(x, z); }
+    bool Flipped(int x, int z) const { return g_terrain->IsTriangulationFlipped(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z)); }
     float Falloff(const cS3DVector2& centre) const { return g_host.ShadowService()->ShadowFalloff(centre); }
 };
 
@@ -273,7 +275,7 @@ const char* WhyRebuild(const ShadowInputs& in) {
     const scene::ViewRows& wasRows = was.view.rows;
     if (!g_kept.valid) return "first";
     if (!std::equal(in.managers, in.managers + 3, was.managers)) return "shadows";
-    if (in.terrain != was.terrain || in.view.maxX != was.view.maxX || in.view.maxZ != was.view.maxZ) return "terrain";
+    if (in.terrain != was.terrain || in.splits != was.splits || in.view.maxX != was.view.maxX || in.view.maxZ != was.view.maxZ) return "terrain";
     if (in.lighting != was.lighting) return "hill shadow";
     if (in.nightFade != was.nightFade) return "night";
     if (in.view.strength != was.view.strength || !std::equal(in.view.rgb, in.view.rgb + 3, was.view.rgb)) return "colour";

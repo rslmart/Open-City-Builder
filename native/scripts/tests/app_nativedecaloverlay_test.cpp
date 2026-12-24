@@ -247,6 +247,51 @@ void TestWaterCells() {
     render->Release();
 }
 
+// A land decal lies on the terrain's own triangles: each of its triangles is one of those the terrain view's index table has for the cell
+// (SetTriangleIndicesForCell 0x10074f376), with the usual diagonal and with the flipped one. (The meteor's crater had half of every
+// uneven cell under the ground.)
+void TestLandTriangles() {
+    using namespace sc4;
+    cSTETerrain terrain;
+    CHECK(terrain.Init(16, 16));
+    terrain.SetAltitudeAtVertex(5, 5, terrain.GetAltitudeAtVertex(5, 5) - 8.0f);   // a crater
+    terrain.FlipInternalTriangulation(4, 5, true);
+    terrain.FlipExternalTriangulation(5, 4, true);
+    alignas(cSC4City) static std::byte city[sizeof(cSC4City)] = {};
+    auto* render = new cSC43DRender();
+    render->AddRef();
+    native::AttachDecalOverlays(*render, reinterpret_cast<cSC4City&>(city), terrain);
+    native::DecalOverlayManager(0)->AddDecal(100u, cS3DVector2{80.0f, 80.0f}, 64.0f, 0.0f);
+    cISC4ViewObject3D* object = nullptr;
+    for (int list = 0; list < 4; ++list)
+        for (const auto& info : render->ViewObjects(list)) object = info.object;
+    CellDriver driver;
+    SC4DrawContext context;
+    context.SetDriver(&driver);
+    context.Init();
+    CHECK(object != nullptr);
+    if (object) object->DrawViewObject(context);
+    CHECK(driver.positions.size() >= 6 * 16);
+    int flippedCells = 0;
+    for (std::size_t n = 0; n + 6 <= driver.positions.size(); n += 6) {
+        const int x = driver.cells[n / 6].x, z = driver.cells[n / 6].z;
+        const bool flipped = (x == 4 && z == 5) || (x == 5 && z == 4);
+        flippedCells += flipped;
+        // corners as bits: 1 (x, z), 2 (x + 1, z), 4 (x, z + 1), 8 (x + 1, z + 1)
+        unsigned triangles[2] = {};
+        for (std::size_t k = 0; k < 6; ++k) {
+            const auto& p = driver.positions[n + k];
+            const int dx = static_cast<int>(p[0] / 16.0f) - x, dz = static_cast<int>(p[2] / 16.0f) - z;
+            triangles[k / 3] |= 1u << (dx + 2 * dz);
+            CHECK(p[1] == terrain.GetAltitudeAtVertex(x + dx, z + dz));
+        }
+        CHECK(std::min(triangles[0], triangles[1]) == (flipped ? 7u : 11u) && std::max(triangles[0], triangles[1]) == (flipped ? 14u : 13u));
+    }
+    CHECK(flippedCells == 2);
+    native::DetachDecalOverlays();
+    render->Release();
+}
+
 // A label's rendered text: the texture is made when it is asked for (sc4/GlyphTextureManager.h), here a new number each time it was dropped.
 struct Label final : sc4::IOverlayStringTexture {
     mutable int id = 0, asked = 0;
@@ -347,6 +392,7 @@ void TestPrepared() {
         }
         CHECK(change("overlays", [&](int k) { managers[2]->MoveDecal(ring, to[k]); }));
         CHECK(change("terrain", [&](int k) { terrain.SetAltitudeAtVertex(20 + k, 20, sea + 9.0f); }));
+        CHECK(change("terrain", [&](int k) { terrain.FlipInternalTriangulation(20 + static_cast<std::uint32_t>(k), 20, true); }));
         CHECK(change("view", [&](int k) { native::viewColEnd[20] = k ? 30 : 20; }));
         // a label's texture was dropped and is made anew with another number
         label.id = 0;
@@ -460,6 +506,7 @@ int main() {
     properties.SetBoolValue(native::kRenderUseOverlayCulling, true);
     TestCellsInView();
     TestWaterCells();
+    TestLandTriangles();
     TestPrepared();
     TestStreamSize();
     SL::spRenderProperties = nullptr;
