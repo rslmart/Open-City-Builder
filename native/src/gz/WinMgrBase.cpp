@@ -296,11 +296,13 @@ bool cGZWinMgrBase::ProcessKeyboardMessage(cGZMessage& message) {
     if (target->DoMessage(message)) return true;                   // the key itself
     // Nobody wanted it: offer the "unhandled" form from the target upwards, stopping at the modal window.
     preview.type = kWinMgrMsgKeyUnhandled;
-    cIGZWin* w = target;
-    do {
-        if (w->DoMessage(preview)) return true;
-    } while (w != modal_.get() && (w = w->GetParentWin()) != nullptr);
-    return RunKeyFilters(preview);
+    return target->DoMessage(preview) || PassUnhandledKey(target, preview);
+}
+
+bool cGZWinMgrBase::PassUnhandledKey(cIGZWin* from, cGZMessage& unhandled) {
+    for (cIGZWin* w = from; w != modal_.get() && (w = w->GetParentWin()) != nullptr;)
+        if (w->DoMessage(unhandled)) return true;
+    return RunKeyFilters(unhandled);
 }
 
 void cGZWinMgrBase::PostMessageToTarget(cIGZWin* target, const cGZMessage& message) {

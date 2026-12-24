@@ -8,6 +8,7 @@
 
 #include "gz/WinMgrBase.h"
 #include "gz/cGZMessageServer.h"
+#include "platform/InputKeys.h"
 #include "platform/Painting.h"
 
 namespace native {
@@ -34,10 +35,13 @@ public:
     bool ProcessInputMouse(std::uint32_t type, int x, int y, std::uint32_t flags);
     bool ProcessInputKeyboard(std::uint32_t type, std::uint32_t key, std::uint32_t modifiers);
     static cGZMessage InputMouse(std::uint32_t type, int x, int y, std::uint32_t flags);
+    // The one gate of input (built-in mod "simthread", platform/ToolEvents.h), the window system's and the posted: whether what is before it is
+    // finished. Under an open dialog all is its input, for the event that opened it is still running.
+    bool InputMayGo(bool move);
     // The posted mouse messages that need no city (built-in mod "simthread"), the first ones: a button that lets the capture go posts a move.
-    // False: one waits for a turn, with those behind it.
+    // False: one waits for a turn, or for its place in the line, with those behind it.
     bool PumpFreeMouse() {
-        while (!postedMouse_.empty() && IsMouseInput(postedMouse_.front().type) && !NeedsCity(postedMouse_.front())) DispatchPosted();
+        while (PostedMayGo() && IsMouseInput(postedMouse_.front().message.type) && !NeedsCity(postedMouse_.front().message)) DispatchPosted();
         return postedMouse_.empty();
     }
     // ... and the posted commands. What a free click posted goes on before the next event.
@@ -49,6 +53,7 @@ public:
     // a move a handler posts (GZReleaseCapture re-posts the pointer) is seen after that handler returns, not inside it.
     void Pump() { DispatchPostedMouse(); ProcessPostedMessages(); }
     bool MessagesWait() const { return PostedMessageCount() != 0 || !postedMouse_.empty(); }   // Pump has something to do
+    bool MessagesWantCity() const { return PostedMessageCount() != 0 || (!postedMouse_.empty() && !waits_); }
     std::function<void()> modalPump;   // keeps the host painting and pumping events while a modal window is up
     int modalCount = -1;               // the 0-based number of the dialog running now (RunModalLoop entries; test kits)
     bool modalDialogs = false;         // SC4GetPopupModalDialogsEnabled / Safe: true once modalPump can run a dialog
@@ -60,12 +65,17 @@ private:
     int GraphicSystemShowCursor(bool) override { return 0; }
 
     static bool IsMouseInput(std::uint32_t type) { return type >= kGZMsgMouseDownL && type <= kGZMsgMouseWheel; }
+    bool PostedMayGo() { return !postedMouse_.empty() && InputMayGo(postedMouse_.front().message.type == kGZMsgMouseMove); }
+    struct Posted {
+        cGZMessage message;
+        platform::InputKeys keys = platform::KeysToSend();
+    };
     void DispatchPosted();        // the first of the posted mouse and keyboard messages
-    void DispatchPostedMouse();   // all of them
+    void DispatchPostedMouse();   // all of them that may go
 
     cGZMessageServer messages_;
-    bool plotting_ = false;
-    std::vector<cGZMessage> postedMouse_;   // posted mouse and keyboard messages, in posting order (one queue, as the window system's)
+    bool plotting_ = false, waits_ = false;   // waits_: the last answer was no, which is no reason to take the city
+    std::vector<Posted> postedMouse_;   // posted mouse and keyboard messages, in posting order (one queue, as the window system's)
     // One frame per running modal loop, innermost last: EndModal ends the loop of its window (null = the innermost), so a
     // dialog's own popup (a combo's list) ending does not end the dialog under it.
     struct ModalFrame { cIGZWin* window = nullptr; bool done = false; std::uint64_t result = 0; };

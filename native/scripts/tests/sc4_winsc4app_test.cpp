@@ -582,6 +582,9 @@ int main() {
     keyDown = KeyMessage(kGZMsgKeyUp, 0x41, 0);
     unhandled.param2 = kGZMsgKeyUp;
     CHECK(!window->DoMessage(unhandled));
+    // the city view asks, without the city, whether this window has a command for a release
+    auto* commands = dynamic_cast<platform::KeyCommands*>(static_cast<cIGZWin*>(static_cast<cGZWin*>(window)));
+    CHECK(commands && commands->HasCommand(0x41, 0, true) && !commands->HasCommand(0x41, 0, false));
     // only key down / key up qualify; another type falls through to cGZWin::DoMessage
     unhandled.param2 = kGZMsgMouseDownL;
     CHECK(!window->DoMessage(unhandled));

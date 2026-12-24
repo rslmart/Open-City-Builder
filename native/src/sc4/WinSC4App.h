@@ -41,11 +41,11 @@
 #include "gz/Win.h"
 #include "gz/WinInterfaces.h"
 #include "gz/cIGZMessage2.h"
+#include "platform/MainSide.h"
 #include "rz/cRZAutoRefCount.h"
 #include "rz/cRZString.h"
 #include "rz/cRZTimer.h"
 #include "sc4/ServiceLocator.h"
-#include "platform/MainSide.h"
 
 class cIGZString;
 class cIGZMessageServer2;
@@ -112,7 +112,7 @@ public:
     virtual cIGZWin* CreateIntroVideoScreen(cIGZWinMgr* mgr) { (void)mgr; return nullptr; }
 };
 
-class cWinSC4App final : public cGZWin, public cIGZMessageTarget2, public platform::TurnNeeds {
+class cWinSC4App final : public cGZWin, public cIGZMessageTarget2, public platform::TurnNeeds, public platform::KeyCommands {
 public:
     cWinSC4App(cSC4App* app, cIGZWinMgr* mgr, IWinSC4AppHost* host);   // @ 0x1006cbd30
     ~cWinSC4App() override;                                            // @ 0x1006cbe76 (+0x1006cbf5e / 0x1006cbf68)
@@ -126,6 +126,10 @@ public:
     using cGZWin::DoMessage;
     bool DoMessage(cGZMessage& message) override;                      // @ 0x1006cc584
     bool InputFree(const cGZMessage& message) const override { return IsMouse(message); }   // port: it has no handler for the mouse
+    bool HasCommand(std::uint32_t key, std::uint32_t modifiers, bool down) override {   // port: of DoMessage's accelerator
+        std::uint32_t command = 0;
+        return accelerator_ && accelerator_->TestForAccelerator(key, modifiers, down, command);
+    }
     bool DoMessage(cIGZMessage2* message) override;                    // @ 0x1006cc700
     Need Needs(cIGZMessage2*) const override { return Need::Free; }    // port: it reads the type only, and its cheat box takes the city
     bool GZPaint() override;                                           // @ 0x1006cc81a

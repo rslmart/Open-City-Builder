@@ -162,9 +162,10 @@ void DialogOnSimThread() {
         const int ticks = g_hooks.ticks;
         { const platform::CityReleaseWindow free; std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
         CHECK(g_log == "made/step down1-/step " && g_hooks.ticks == ticks);   // it stands, and the second click waits
+        CHECK(platform::ToolEventQueue().HurriesTurn());   // nothing else asks for the turn that shows it
         g_held.front()();
         g_held.pop_front();
-        CHECK(g_log == "made/step down1-/step window/turn dialog/turn ");
+        CHECK(g_log == "made/step down1-/step window/turn dialog/turn " && !platform::ToolEventQueue().HurriesTurn());
         CHECK(until([] { return !g_held.empty(); }));
         const std::string first = "made/step down1-/step window/turn dialog/turn ";
         CHECK(g_log == first + (answer == kLabelDialogOk ? "up2+/step made/step down3+/step " : "removed/step up2-/step made/step down3-/step "));

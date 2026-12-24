@@ -15,6 +15,7 @@
 #include "app/NativeCitySystems.h"
 #include "app/NativeEffects.h"
 #include "app/NativeGroundScene.h"
+#include "app/NativeInput.h"
 #include "app/NativeLighting.h"
 #include "app/NativeModelMaker.h"
 #include "app/NativeMods.h"
@@ -163,6 +164,7 @@ void StartSimThread(bool rendererIsGL, void (*cityServices)()) {
     }
     if (auto* server = static_cast<cGZMessageServer2*>(SL::spMS2); server && mode == platform::SimThreadMode::Normal) server->HoldForWindows(&IsMainSide, &sc4::CopyAdviceForWindows);
     platform::ToolEventQueue().hold = &InTurn;   // a tool's dialog
+    if (mode == platform::SimThreadMode::Normal) platform::ToolEventQueue().dropInput = &DropHeldInput;
     static SimThreadHooks hooks;
     hooks.cityServices = cityServices;
     platform::CityStartWorker(mode, &hooks);

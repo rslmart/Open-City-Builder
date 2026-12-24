@@ -7,7 +7,7 @@
 #include "app/NativeCitySystems.h"
 #include "app/NativeCityView.h"
 #include "app/NativeEffects.h"
-#include "app/NativeGamePause.h"
+#include "app/NativeInput.h"
 #include "app/NativeWinMgr.h"
 #include "app/NativeZoneTool.h"
 #include "gz/cGZPersistResourceManager.h"

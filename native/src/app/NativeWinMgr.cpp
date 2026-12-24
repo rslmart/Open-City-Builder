@@ -39,11 +39,11 @@ void WinMgr::PostWinMessage(std::uint32_t type, std::uint64_t p1, std::uint64_t 
         // The wheel posts the Windows wParam shape (delta in the high word, key state in the low one); the window reads
         // the key state from param3's high half and the signed delta from its low half.
         if (type == kGZMsgMouseWheel) message.param3 = ((std::uint64_t(p1) & 0xffffu) << 16) | ((std::uint64_t(p1) >> 16) & 0xffffu);
-        postedMouse_.push_back(message);   // the window system's queue: seen at the next pump
+        postedMouse_.push_back({message});   // the window system's queue: seen at the next pump
         return;
     }
     message.param1 = p1; message.param2 = p2; message.param3 = p3;
-    if (type == kGZMsgKeyDown || type == kGZMsgKeyUp || type == kGZMsgCharacter) { postedMouse_.push_back(message); return; }   // same queue
+    if (type == kGZMsgKeyDown || type == kGZMsgKeyUp || type == kGZMsgCharacter) { postedMouse_.push_back({message}); return; }   // same queue
     PostMessageToTarget(GetMainWindow(), message);
 }
 
@@ -83,12 +83,22 @@ bool WinMgr::ProcessInputKeyboard(std::uint32_t type, std::uint32_t key, std::ui
 void WinMgr::DispatchPostedMouse() {
     // Messages posted while these are processed join the end and are seen in the same pump; the cap stops a handler that
     // posts on every message from spinning the frame.
-    for (std::size_t i = 0, limit = 256; !postedMouse_.empty() && i < limit; ++i) DispatchPosted();
+    for (std::size_t i = 0, limit = 256; PostedMayGo() && i < limit; ++i) DispatchPosted();
+}
+
+bool WinMgr::InputMayGo(bool move) {
+    waits_ = false;
+    if (!platform::CityWorkerExists() || ModalWindow()) return true;
+    waits_ = platform::ToolEventQueue().Unfinished(move);
+    platform::ToolReplyQueue().Run();   // what a finished one left for the windows (the capture's end) comes before the next
+    return !waits_;
 }
 
 void WinMgr::DispatchPosted() {
-    cGZMessage message = postedMouse_.front();
+    Posted posted = postedMouse_.front();
     postedMouse_.erase(postedMouse_.begin());
+    const platform::InputScope keys(platform::CitySimThreadMode() == platform::SimThreadMode::Normal ? &posted.keys : platform::tInputKeys);   // it may have waited
+    cGZMessage& message = posted.message;
     if (message.type == kGZMsgKeyDown || message.type == kGZMsgKeyUp || message.type == kGZMsgCharacter) ProcessKeyboardMessage(message);
     else ProcessMouseMessage(message);
 }
@@ -99,7 +109,6 @@ std::uint64_t WinMgr::RunModalLoop(cIGZWin* window, cIGZFrameWork*, std::uint32_
     // No tick under a dialog (the original holds a game pause around every one), and its pump naps and presents without releasing
     // the city lock.
     const platform::CityExclusive whole("dialog");
-    const platform::EventMods keys(-1);   // live keys in the dialog, not those of a tool's event that opened it
     const platform::PaintScope live(false);   // the dialog's frames are not part of a paint or a handler that opened it
     const platform::ShowScope turns(false);
     ++modalCount;

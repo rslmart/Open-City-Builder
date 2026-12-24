@@ -158,6 +158,7 @@ public:
     bool Init() override;                                                         // 0x004b72f4
     bool Shutdown() override;                                                     // 0x004b446e
     bool IsSelfScrollingView() override { return true; }                          // 0x00801932
+    const char* LeftName() const override { return "tool:drive"; }   // platform/LeftAllowed.h
     bool OnKeyDown(std::uint32_t key, std::uint32_t modifiers) override;          // 0x004b5fb2
     bool OnKeyUp(std::uint32_t key, std::uint32_t modifiers) override;            // 0x004b6344
     bool OnMouseDownL(int x, int y, std::uint32_t modifiers) override;            // 0x004b5dc4
