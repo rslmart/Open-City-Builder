@@ -7,6 +7,7 @@
 #include "gz/CheatCodeManager.h"
 #include "gz/WinMgrBase.h"
 #include "gz/cGZMessageServer2.h"
+#include "platform/ToolEvents.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/View3DWin.h"
 #include "sc4/WinRegionScreen.h"
@@ -227,7 +228,9 @@ bool cWinSC4App::DoMessage(cGZMessage& message) {   // @ 0x1006cc584
                 accelerator_->TestForAccelerator(static_cast<std::uint32_t>(keyMessage->param1),
                                                  static_cast<std::uint32_t>(keyMessage->param2),
                                                  message.param2 == kGZMsgKeyDown, command)) {
-                if (host_) host_->ExecuteCommand(command);   // the command server's vslot 0x98
+                const auto execute = [this, command] { if (host_) host_->ExecuteCommand(command); };   // the command server's vslot 0x98
+                if (platform::CityWorkerExists() && !platform::OwnsCityLock()) platform::ToolEventQueue().hold(execute);   // port: a key handled without a turn
+                else execute();
                 return true;
             }
             return false;

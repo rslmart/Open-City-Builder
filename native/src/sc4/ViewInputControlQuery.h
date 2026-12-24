@@ -680,6 +680,7 @@ public:
     bool OnMouseMove(int x, int y, std::uint32_t mods) override;      // @ 0x1002d4862
     bool HoverOnSimThread() override { return true; }
     bool PressOnSimThread() override { return true; }   // the dialogs: platform::AskInTurn
+    bool KeysOnSimThread() override { return true; }
     bool TakesOnSimThread(const platform::ToolEvent& event) override;   // not a press with Shift or Control (automata, the debug query), nor the routes'
     bool OnMouseExit() override;                                      // @ 0x1002d4e2a
 

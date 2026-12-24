@@ -528,7 +528,11 @@ bool cSC4View3DWin::CommandOnSimThread(std::uint32_t command) const {
     const bool here = network != std::end(kNetworkCommands) ? network->type != 4 && network->type != 7   // the pipes, the subway: their view changes panels
                                                             : std::any_of(std::begin(kZoneCommands), std::end(kZoneCommands), is) ||
                                                                   (command == 0x6a935cf1u && !tools_.empty());   // escape: else it closes a menu
-    return here && std::all_of(tools_.begin(), tools_.end(), [](cSC4ViewInputControl* tool) { return !tool || tool->StacksOnSimThread(); });
+    return here && StackOnSimThread();
+}
+
+bool cSC4View3DWin::StackOnSimThread() const {
+    return std::all_of(tools_.begin(), tools_.end(), [](cSC4ViewInputControl* tool) { return !tool || tool->StacksOnSimThread(); });
 }
 
 // ProcessCommand's body (0x10078e2e0). The original's binary-search tree of compares is a flat switch here; every command returns 0.
@@ -1074,7 +1078,12 @@ bool cSC4View3DWin::RemoveAllPersistentViewInputControls() {                // 0
 
 // ==================================================================================================== dispatch
 
+// Port (built-in mod "simthread"): the mouse and the keys are handled without a turn (the host's HoverNow said so), the tools hear of them from
+// the simulation thread.
+static bool WithoutTurn() { return platform::CityWorkerExists() && !platform::OwnsCityLock(); }
+
 bool cSC4View3DWin::GZOnCharacter(char c) {                                 // 0x1007829f8
+    if (WithoutTurn()) return false;   // no tool there hears them (ToolState::keys)
     for (std::size_t i = tools_.size(); i-- > 0;) {
         cSC4ViewInputControl* control = tools_[i];
         if (control) control->AddRef();
@@ -1099,7 +1108,7 @@ bool cSC4View3DWin::GZOnCharacter(char c) {                                 // 0
 }
 
 bool cSC4View3DWin::ProcessKeyDown(std::uint32_t key, std::uint32_t modifiers) {   // 0x100782ba2
-    lastMessageModifiers_ = modifiers;
+    if (!platform::OnSimThread()) lastMessageModifiers_ = modifiers;
     bool result = false;
     for (std::size_t i = tools_.size(); i-- > 0;) {
         cSC4ViewInputControl* control = tools_[i];
@@ -1122,7 +1131,7 @@ bool cSC4View3DWin::ProcessKeyDown(std::uint32_t key, std::uint32_t modifiers) {
 }
 
 bool cSC4View3DWin::ProcessKeyUp(std::uint32_t key, std::uint32_t modifiers) {   // 0x100782d20
-    lastMessageModifiers_ = modifiers;
+    if (!platform::OnSimThread()) lastMessageModifiers_ = modifiers;
     bool result = false;
     for (std::size_t i = tools_.size(); i-- > 0;) {
         cSC4ViewInputControl* control = tools_[i];
@@ -1193,10 +1202,6 @@ bool cSC4View3DWin::GZOnMouseExit(cIGZWin*) {                               // 0
 // The four button handlers and the move handler route the point through the city's mouse router
 // (SL::spCity vslot 0x290) first, then offer it to the persistent tools and the input-tool stack, and
 // finally do the window's own work (scrolling, cursor text, camera target).
-
-// Port (built-in mod "simthread"): the mouse is handled without a turn (the host's HoverNow said so), the tools hear of it from the simulation
-// thread.
-static bool WithoutTurn() { return platform::CityWorkerExists() && !platform::OwnsCityLock(); }
 
 bool cSC4View3DWin::GZOnMouseDownL(int x, int y, std::uint32_t modifiers) {   // 0x100782e9e
     lastMessageModifiers_ = modifiers;
@@ -1407,19 +1412,27 @@ platform::ToolState cSC4View3DWin::ToolsNow() const {
     ICityMouseRouter* router = host_ ? host_->CityMouseRouter() : nullptr;
     state.router = router && router->IsActive();
     // An event goes down the whole stack (ToolsTake asks it again, with the point).
-    state.hover = state.press = !state.router;
+    state.hover = state.press = state.keys = !state.router;
     for (const auto* list : {&persistentTools_, &tools_})
         for (cSC4ViewInputControl* control : *list) {
             if (!control) continue;
             state.hover = state.hover && control->HoverOnSimThread();
             state.press = state.press && control->PressOnSimThread();
             state.captures = state.captures || control->CapturesOnPress();
+            state.keys = state.keys && control->KeysOnSimThread();
         }
     return state;
 }
 
 bool cSC4View3DWin::ToolsTake(const platform::ToolEvent& event) const {
     if (event.kind == platform::ToolEventKind::Command) return CommandOnSimThread(event.id);
+    if (event.Key()) {   // one that no tool takes is a shortcut's, or a window's: a turn. Escape ends the tool.
+        if (!ToolsNow().keys) return false;
+        if (event.ModifierKey()) return true;
+        cGZMessage shortcut;
+        if (event.kind == platform::ToolEventKind::KeyUp) return !keyAccelerator_ || !keyAccelerator_->TestForAccelerator(event.id, event.mods, false, shortcut);
+        return !tools_.empty() && tools_.back() && tools_.back()->TakesKeyOnSimThread(event.id, event.mods) && (event.id != 0x1b || StackOnSimThread());
+    }
     const auto takes = [&](cSC4ViewInputControl* control) { return !control || control->TakesOnSimThread(event); };
     const platform::ToolState now = ToolsNow();
     return (event.Pressed() ? now.press : now.hover) && std::all_of(persistentTools_.begin(), persistentTools_.end(), takes) &&
@@ -1432,6 +1445,20 @@ void cSC4View3DWin::ToolsHandle(const platform::ToolEvent& event) {
     if (event.kind == Move) return ToolsMove(event.x, event.y, event.mods);
     if (event.kind == UpL) return ToolsUpL(event.x, event.y, event.mods);
     if (event.kind == Command) return (void)ProcessViewCommand(event.id, false);
+    if (event.Key()) {
+        const bool down = event.kind == KeyDown;
+        if ((down ? ProcessKeyDown(event.id, event.mods) : ProcessKeyUp(event.id, event.mods)) || platform::OnSimThread()) return;
+        if (Shortcut(event.id, event.mods, down) || !down) return;   // a key that goes up went on to the windows at once
+        cGZMessage key, unhandled;   // the rest of the window manager's ProcessKeyboardMessage
+        key.type = kGZMsgKeyDown;
+        key.param1 = event.id;
+        key.param2 = event.mods;
+        unhandled.type = kMsgViewKey;
+        unhandled.param2 = key.type;
+        unhandled.param3 = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(&key));
+        for (cIGZWin* window = GetParentWin(); window && !window->DoMessage(unhandled);) window = window->GetParentWin();
+        return;
+    }
     toolsPress_ = event.press;
     events.SetCaptured(false);
     ToolsDownL(event.x, event.y, event.mods);
@@ -1440,6 +1467,14 @@ void cSC4View3DWin::ToolsHandle(const platform::ToolEvent& event) {
     platform::ToolReplyQueue().Make([this, press = event.press] {
         if (press == platform::ToolEventQueue().LastPress() && GZAmCapturing()) GZReleaseCapture();
     });
+}
+
+bool cSC4View3DWin::Shortcut(std::uint32_t key, std::uint32_t modifiers, bool down) {
+    cGZMessage accelerator;   // the command id and its three parameters (Windows: the message overload, vslot 0x24)
+    if (!keyAccelerator_ || !keyAccelerator_->TestForAccelerator(key, modifiers, down, accelerator)) return false;
+    if (host_) host_->ExecuteAcceleratorCommand(accelerator.type, static_cast<std::uint32_t>(accelerator.param1),
+                                                static_cast<std::uint32_t>(accelerator.param2), static_cast<std::uint32_t>(accelerator.param3));
+    return true;
 }
 
 void cSC4View3DWin::WindowMove(int x, int y) {
@@ -3827,18 +3862,13 @@ bool cSC4View3DWin::DoMessage(cGZMessage& message) {                         // 
                 key = keyInfo[2];                            // +0x8
                 modifiers = keyInfo[4];                      // +0x10
             }
-            bool handled = true;
-            if (sub == 5) {
-                if (ProcessKeyDown(key, modifiers)) return true;
-            } else {
-                if (ProcessKeyUp(key, modifiers)) return true;
-                handled = false;
+            const bool down = sub == 5;
+            if (WithoutTurn()) {   // a key that goes up is no tool's and goes on
+                lastMessageModifiers_ = modifiers;
+                platform::ToolEventQueue().Push({.kind = down ? platform::ToolEventKind::KeyDown : platform::ToolEventKind::KeyUp, .mods = modifiers, .id = key});
+                return down;
             }
-            cGZMessage accelerator;   // the command id and its three parameters (Windows: the message overload, vslot 0x24)
-            if (!keyAccelerator_ || !keyAccelerator_->TestForAccelerator(key, modifiers, handled, accelerator)) return false;
-            if (host_) host_->ExecuteAcceleratorCommand(accelerator.type, static_cast<std::uint32_t>(accelerator.param1),
-                                                        static_cast<std::uint32_t>(accelerator.param2), static_cast<std::uint32_t>(accelerator.param3));
-            return true;
+            return (down ? ProcessKeyDown(key, modifiers) : ProcessKeyUp(key, modifiers)) || Shortcut(key, modifiers, down);
         }
     } else if (message.type == kMsgViewCheatCode) {          // 0x230e27ac
         // vslot 0x38 of the object in param2 is cIGZString::ToChar (0x100784d5e); the line is split into a command line

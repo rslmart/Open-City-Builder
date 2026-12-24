@@ -2219,9 +2219,16 @@ void HoldEvent(const SDL_Event& e) {
 
 // A move over the city, or a press or release of the left button there, while the tools there can hear of it from the simulation thread, is
 // handled at once and asks for no turn (platform/ToolEvents.h). The mouse was over the view and stays there, or the view has captured it, no
-// other button is down, and nothing held came before it. A press that gives the view the keyboard as well is a turn's.
+// other button is down, and nothing held came before it. A press that gives the view the keyboard as well is a turn's. The keys go the same way
+// while the view has the keyboard. A character is no tool's then; one that follows a shortcut's key does not go to what the shortcut opens.
 bool HoverNow(const SDL_Event& e) {
     sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
+    if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP || e.type == SDL_EVENT_TEXT_INPUT) {
+        if (!view || !native::HeldInput().Empty() || !platform::ToolEventQueue().State().keys || gMgr->GZGetFocus() != view->AsIGZWin()) return false;
+        platform::ToolEventQueue().keys = native::InputMods();
+        HandleEvent(e);
+        return true;
+    }
     const bool move = e.type == SDL_EVENT_MOUSE_MOTION, down = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
     if (!view || (!move && ((!down && e.type != SDL_EVENT_MOUSE_BUTTON_UP) || e.button.button != SDL_BUTTON_LEFT))) return false;
     const std::uint32_t buttons = move ? e.motion.state : gButtons;

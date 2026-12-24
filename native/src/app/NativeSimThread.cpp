@@ -145,7 +145,7 @@ void HandleToolEvents() {
     platform::ToolEventQueue().Drain(takes, [&](const platform::ToolEvent& event) {
         sc4::cSC4View3DWin* view = CityView3DWin();
         if (!view) return;
-        pressed = pressed || event.Pressed();
+        pressed = pressed || event.Pressed() || event.Key();
         view->ToolsHandle(event);
         if (!event.Mouse()) return;
         // The rest of the window system's event (the host's SendCanvasMouseMessage): the application has noted it already. The view is
@@ -154,7 +154,7 @@ void HandleToolEvents() {
         message->Initialize(event.kind == Move ? kGZMsgMouseMove : event.kind == DownL ? kGZMsgMouseDownL : kGZMsgMouseUpL, cRZPoint{event.x, event.y}, event.mods, 0);
         if (SL::spMS2) SL::spMS2->MessageSend(message.get());
     });
-    // What a drag marks is seen with the next step's picture: that step comes now if the last one is a picture's time ago.
+    // What a drag marks, or a key turns, is seen with the next step's picture: that step comes now if the last one is a picture's time ago.
     platform::CityLockState& city = platform::CityLockData();
     if (pressed && !platform::OnMainThread() && city.stepsAlone && platform::PerfNowMs() >= city.pace.stepAt + platform::kStepMs) city.stepAsked = true;
 }

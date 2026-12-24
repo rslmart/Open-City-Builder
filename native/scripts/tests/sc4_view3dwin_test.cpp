@@ -1173,7 +1173,7 @@ struct ControlLog {
     bool handleDownL = false, handleDownR = false, handleUpL = false, handleUpR = false, handleMove = false;
     bool selfScrolling = false;
     bool initResult = true;
-    bool hovers = false, presses = false, captures = false, stacks = false;
+    bool hovers = false, presses = false, captures = false, stacks = false, hearsKeys = false;
     int refusedX = -1;
     std::string heard;   // of the left button, and from which thread
     void Hear(const char* what) { heard += std::string(platform::OnMainThread() ? "m:" : "s:") + what + ' '; }
@@ -1191,10 +1191,10 @@ struct TestControl final : cSC4ViewInputControl {
     void Deactivate() override { ++log_.deactivations; }
     bool OnCharacter(char) override { ++log_.characters; return log_.handleCharacter; }
     bool OnKeyDown(std::uint32_t key, std::uint32_t) override {
-        ++log_.keysDown; log_.keys.push_back(key); return log_.handleKeyDown;
+        ++log_.keysDown; log_.keys.push_back(key); log_.Hear("key"); return log_.handleKeyDown;
     }
     bool OnKeyUp(std::uint32_t key, std::uint32_t) override {
-        ++log_.keysUp; log_.keys.push_back(key); return log_.handleKeyUp;
+        ++log_.keysUp; log_.keys.push_back(key); log_.Hear("keyup"); return log_.handleKeyUp;
     }
     bool OnMouseWheel(int, int, std::uint32_t, int) override { ++log_.wheels; return log_.handleWheel; }
     bool OnMouseDownL(int x, int, std::uint32_t) override {
@@ -1217,6 +1217,8 @@ struct TestControl final : cSC4ViewInputControl {
     bool PressOnSimThread() override { return log_.presses; }
     bool CapturesOnPress() override { return log_.captures; }
     bool StacksOnSimThread() override { return log_.stacks; }
+    bool KeysOnSimThread() override { return log_.hearsKeys; }
+    bool TakesKeyOnSimThread(std::uint32_t key, std::uint32_t) override { return key == 0x09 || key == 0x1b; }
     bool TakesOnSimThread(const platform::ToolEvent& event) override { return event.x != log_.refusedX; }
     ControlLog& log_;
 };
@@ -1361,6 +1363,43 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     view.ClearCostIndicator(false);
     CHECK(view.RemoveCurrentViewInputControl(false));
     says->Release();
+    // keys, without a turn, in order with the mouse: the simulation thread hands on the ones the top tool takes, Shift and those that go up. The
+    // others wait for a turn, all behind them too, and there are the shortcut's.
+    const auto key = [&](std::uint32_t code, bool down) {
+        std::uint32_t record[5] = {0, 0, code, 0, 0};
+        cGZMessage message;
+        message.type = kMsgViewKey;
+        message.param2 = down ? 5 : 6;
+        message.param3 = reinterpret_cast<std::uint64_t>(record);
+        return view.DoMessage(message);
+    };
+    platform::ToolEventQueue().Publish(view.ToolsNow());
+    CHECK(platform::ToolEventQueue().State().keys && !view.GetKeyAccelerator());
+    log.heard.clear();
+    log.keys.clear();
+    log.characters = 0;
+    host.acceleratorCommands = 0;
+    view.SetKeyAccelerator(&host.accelerator);
+    {
+        const platform::CityReleaseWindow free;
+        CHECK(view.GZOnMouseMove(20, 20, 0) && key(0x09, true) && !key(0x09, false) && key(0x10, true) && view.GZOnMouseMove(21, 20, 0) && wait(done));
+        CHECK(!view.GZOnCharacter('a'));
+    }
+    CHECK(log.heard == "s:move s:key s:keyup s:key s:move " && log.keys == std::vector<std::uint32_t>({0x09, 0x09, 0x10}) && log.characters == 0);
+    host.accelerator.found = true;
+    for (const std::uint32_t code : {0x51u, 0x1bu}) {   // Escape ends the tool, which is not made for it here
+        log.heard.clear();
+        host.acceleratorCommands = 0;
+        {
+            const platform::CityReleaseWindow free;
+            CHECK(key(code, true) && view.GZOnMouseMove(22, 20, 0) && wait([] { return platform::ToolEventQueue().WaitsForTurn(); }));
+        }
+        CHECK(log.heard.empty() && host.acceleratorCommands == 0);
+        hooks.HandleToolEvents();
+        CHECK(log.heard == "m:key m:move " && host.acceleratorCommands == 1);
+    }
+    host.accelerator.found = false;
+    view.SetKeyAccelerator(nullptr);
     // a command that changes the tools, without a turn: behind the mouse's events, and those behind it are the new tool's
     ControlLog zoneLog;
     zoneLog.hovers = zoneLog.presses = zoneLog.stacks = true;
@@ -2221,6 +2260,7 @@ int main() {
         CHECK(free(50, 50) && free(60, 50) && !free(1, 50) && !free(50, view->GetH() - 1));
         CHECK(takes(50) && !takes(60) && !takes(50, 0x10));
         stackLog.presses = persistLog.presses = true;
+        stackLog.hearsKeys = persistLog.hearsKeys = true;
         CHECK(takes(50, 0x10));
         host.router.active = true;
         CHECK(!free(50, 50) && !takes(50) && !takes(50, 0x10));

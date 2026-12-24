@@ -3,7 +3,7 @@
 // turn handles overtakes them. Each event is handed on, none merged: the city situations' tool tells two moves from one (the first leaves
 // an indicator, the second takes the next).
 // Moves, the left button's press and release, and the view's commands that change the tool stack (its id: the tool is made where the command is
-// carried out). A change of the stack in a turn hands on first what waits here.
+// carried out), and the keys, while all tools hear them so (ToolState::keys). A change of the stack in a turn hands on first what waits here.
 // A dialog that a tool opens (Ask) is the main thread's, in a turn; its answer comes back through this queue, before the events behind it.
 // The tools' answers for the windows (texts at the pointer, the cost, the cursor, the capture) go the other way through ToolReplies.
 #pragma once
@@ -20,16 +20,18 @@
 
 namespace platform {
 
-enum class ToolEventKind : std::uint8_t { Move, DownL, UpL, Command };
+enum class ToolEventKind : std::uint8_t { Move, DownL, UpL, Command, KeyDown, KeyUp };
 
 struct ToolEvent {
     ToolEventKind kind = ToolEventKind::Move;
     int x = 0, y = 0;         // of the view
-    std::uint32_t mods = 0;   // Shift 1, Control 2, Alt 4, the left, right and middle button 0x10, 0x20, 0x40
+    std::uint32_t mods = 0;   // Shift 1, Control 2, Alt 4, the left, right and middle button 0x10, 0x20, 0x40; a key's as its message has them
     std::uint32_t press = 0;  // DownL: its number (ToolEvents::NextPress)
-    std::uint32_t id = 0;     // Command: which
+    std::uint32_t id = 0;     // Command: which; the key
     double at = 0;            // when it was sent
     bool Mouse() const { return kind <= ToolEventKind::UpL; }
+    bool Key() const { return kind >= ToolEventKind::KeyDown; }
+    bool ModifierKey() const { return Key() && id - 0x10u < 3u; }   // Shift, Control, Alt: no shortcut is one alone
     bool Pressed() const { return Mouse() && (kind != ToolEventKind::Move || (mods & 0x10) != 0); }   // a part of a drag or a click
 };
 
@@ -41,6 +43,7 @@ struct ToolState {
     bool captures = false;        // one of them captures the mouse at a press
     bool selfScrolling = false;   // the top tool scrolls the view itself
     bool router = false;          // a tutorial filters the mouse
+    bool keys = false;            // the tools hear the keys through the queue (KeysOnSimThread), and none hears characters
     bool operator==(const ToolState&) const = default;
 };
 
@@ -164,13 +167,14 @@ public:
     // One word, so what is read is of one moment. Published by the city's owner before it lets the city go.
     void Publish(const ToolState& s) {
         state_.store(std::uint64_t{s.top} | std::uint64_t{s.depth} << 32 | std::uint64_t{s.hover} << 40 | std::uint64_t{s.selfScrolling} << 41 |
-                         std::uint64_t{s.router} << 42 | std::uint64_t{s.press} << 43 | std::uint64_t{s.captures} << 44, std::memory_order_relaxed);
+                         std::uint64_t{s.router} << 42 | std::uint64_t{s.press} << 43 | std::uint64_t{s.captures} << 44 |
+                         std::uint64_t{s.keys} << 45, std::memory_order_relaxed);
     }
     ToolState State() const {
         const std::uint64_t word = state_.load(std::memory_order_relaxed);
         const auto bit = [word](int at) { return (word >> at & 1) != 0; };
         return {.top = static_cast<std::uint32_t>(word), .depth = static_cast<std::uint8_t>(word >> 32), .hover = bit(40), .press = bit(43), .captures = bit(44),
-                .selfScrolling = bit(41), .router = bit(42)};
+                .selfScrolling = bit(41), .router = bit(42), .keys = bit(45)};
     }
 
 private:
