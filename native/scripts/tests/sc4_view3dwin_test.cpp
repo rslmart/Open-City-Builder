@@ -1405,12 +1405,18 @@ void TestToolEventEntry(cSC4View3DWin& view, ToolThread& hooks) {
         native::PublishToolState();
         CHECK(platform::ToolEventQueue().State().tick == on);
     }
-    // the view has scrolled while this thread had no city: what a turn handles picks with the camera there
-    float picked = 0;
+    // the view has scrolled while this thread had no city: the caller finds the camera there
     g_mailed = 640;
-    call([&] { picked = g_camera; });
     native::HandleToolEvents();
-    CHECK(picked == 640);
+    CHECK(g_camera == 640);
+    // ... and so does a click that comes, with its scroll, while the events are handed on
+    float picked = 0;
+    call([&] {
+        g_mailed = 1280;
+        call([&] { picked = g_camera; });
+    });
+    native::HandleToolEvents();
+    CHECK(picked == 1280);
     hooks.app = false;
     g_toolView = nullptr;
 }
