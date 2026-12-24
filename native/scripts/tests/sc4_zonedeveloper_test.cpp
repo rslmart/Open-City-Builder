@@ -12,6 +12,7 @@
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <set>
@@ -117,6 +118,10 @@ struct FakeNetwork : IZoneDeveloperNetworkApi {
     bool PlaceNetworkOccupants(int x0, int z0, int x1, int z1, std::uint32_t flags, bool nullTool,
                                bool arg7, int arg8) override {
         placements.push_back({x0, z0, x1, z1, flags, nullTool, arg7, arg8});
+        if (placements.size() > 1000) {
+            std::fprintf(stderr, "FAIL: a street is placed for ever\n");
+            std::exit(1);
+        }
         return false;
     }
     bool GetCellFlags(int x, int z, std::uint32_t flag, std::uint32_t& out) override {
@@ -1522,6 +1527,14 @@ void TestStreetDrawingAndJogStreets() {
     developer->DrawStreet(3, 3, 3, 3, false);
     CHECK(host.street.placements.size() == 1);
     developer->DrawStreet(9, 9, 9, 9, false);
+    CHECK(host.street.placements.size() == 1);
+
+    // A street that extends its run cell by cell: a run of one cell before the line's end is placed once, then the walk goes on.
+    SC4CellRegion<int> gaps = SC4CellRegion<int>::Make({1, 1, 5, 1}, false);
+    gaps.SetBit(2, 1);
+    developer->SetCurrentRegion(&gaps);
+    host.street.placements.clear();
+    developer->DrawStreet(1, 1, 5, 1, true);
     CHECK(host.street.placements.size() == 1);
 
     developer->SetCurrentRegion(nullptr);
