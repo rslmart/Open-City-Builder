@@ -124,6 +124,7 @@
 #include "sc4/CameraControl.h"
 #include "sc4/ISC4WinCalloutBox.h"
 #include "sc4/RenderProperties.h"
+#include "sc4/Submenus.h"
 #include "sc4/ViewInputControl.h"
 
 class cIGZCommandParameterSet;
@@ -771,7 +772,9 @@ public:
     virtual cIGZUnknown* VehicleCatalogManager(int which) { (void)which; return nullptr; }
     // AddBuildingsToItemList (0x100791d86) / AddAutomataToItemList (0x100790e52): the native host builds both lists.
     virtual void AddBuildingsToItemList(std::uint32_t menuId, const std::set<std::uint32_t>& include, const std::set<std::uint32_t>& exclude,
-                                        std::multimap<int, cISC4CatalogItem*>& items) { (void)menuId; (void)include; (void)exclude; (void)items; }
+                                        const submenus::Request& request, std::multimap<int, cISC4CatalogItem*>& items) {
+        (void)menuId; (void)include; (void)exclude; (void)request; (void)items;
+    }
     virtual void AddAutomataToItemList(cIGZUnknown* manager, std::multimap<int, cISC4CatalogItem*>& items) { (void)manager; (void)items; }
     // cSC4View3DWin::DoEstablishCityDialog @ 0x10078ff30: the modal city dialog (the native host builds it).
     virtual bool ShowEstablishCityDialog() = 0;
@@ -1025,7 +1028,8 @@ public:
                             CatalogState* state);                           // @ 0x100790b98
     void DoEarnedVehicleCatalogView(cIGZWin* sender, std::uint32_t button, cIGZUnknown* manager, CatalogState* state);   // @ 0x100790cfc
     class cSC4WinCatalogView* CreateBuildingMenu(std::uint32_t menuId, const std::set<std::uint32_t>& include,
-                                                 const std::set<std::uint32_t>& exclude, std::uint32_t lotItemType, int zoneItemType);   // @ 0x10078d074
+                                                 const std::set<std::uint32_t>& exclude, std::uint32_t lotItemType, int zoneItemType,
+                                                 const submenus::Request& request);   // @ 0x10078d074
     void InvokeCatalogItemCommand(std::uint32_t itemType, std::uint32_t id, bool closeMenu);   // @ 0x10078410a
     void SetCursorTextPosition3D(const cS3DVector3& position) override;   // @ 0x100791cc4
 

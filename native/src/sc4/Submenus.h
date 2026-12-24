@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cstdint>
+#include <set>
 
 #include "sc4/DllMods.h"
 
@@ -52,6 +53,17 @@ inline State& Current() {
 }
 inline bool Nested() { return Current().lastVirtualButton == kVirtualSubmenuButton; }   // the menu being built is a submenu
 
+// What a building menu's list needs of the state, by value, as it stands at the click: the list of buildings may be made elsewhere and later
+// (built-in mod "simthread"), and reads none of the state then.
+struct Request {
+    std::uint32_t menu = 0;     // the menu the buildings are asked about: the open submenu, else the menu's button
+    bool nested = false;        // it is a submenu
+    std::uint32_t group = 0;    // the open submenu, whose flora and network items a submenu's list has
+    std::uint32_t button = 0;   // the toolbar button it was opened from
+    std::uint32_t parent = 0;   // the menu whose submenu buttons the list gets; 0: none
+};
+Request TakeRequest();   // takes State::buttonForCreateMenu; empty with the mod off
+
 // HandleButtonActivated's reopen: a toolbar button press is turned into the submenu it last showed (or its parent while that
 // submenu is open). Returns the submenu to open, or 0 to keep the press as it is.
 std::uint32_t ReopenLayer(std::uint32_t openMenu, std::uint32_t button);
@@ -63,16 +75,15 @@ std::uint32_t FrameImageFor(std::uint32_t physicalButton);
 bool IsTransportButton(std::uint32_t button);
 
 // AddBuildingsToItemList: 0 = not in this menu, 1 = in it, 2 = the menu's own occupant-group rules decide.
-int BuildingInMenu(cISCPropertyHolder* building);
+int BuildingInMenu(cISCPropertyHolder* building, const Request& request);
 // A locked reward building marked Item Button Class 8 is shown in a submenu.
-bool UnhideInSubmenu(cISCPropertyHolder* building);
+bool UnhideInSubmenu(cISCPropertyHolder* building, const Request& request);
 // The building's icon, or the missing-thumb icon when the icon image does not exist.
 std::uint32_t IconOrMissing(std::uint32_t icon);
 
-// CreateCatalogItemList: forget the item ids of the previous list; whether this exemplar instance is left out (a duplicate,
-// or an empty submenu's button); whether a flora item sits in a submenu no toolbar button reaches (it stays in the top menu).
-void ClearItemIds();
-bool DiscardItem(std::uint32_t instance);
+// CreateCatalogItemList: whether this exemplar instance is left out (a duplicate of one the list has seen, or an empty submenu's
+// button); whether a flora item sits in a submenu no toolbar button reaches (it stays in the top menu).
+bool DiscardItem(std::uint32_t instance, std::set<std::uint32_t>& seen);
 bool NonReachableFlora(cISCPropertyHolder* item);
 
 }  // namespace submenus

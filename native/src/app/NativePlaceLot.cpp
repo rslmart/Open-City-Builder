@@ -110,7 +110,7 @@ bool AnyIn(const std::vector<std::uint32_t>& values, const std::set<std::uint32_
 }  // namespace
 
 void AddBuildingsToItemList(const std::set<std::uint32_t>& include, const std::set<std::uint32_t>& exclude, bool rewardsUnlocked,
-                            std::multimap<int, cISC4CatalogItem*>& items) {
+                            const sc4::submenus::Request& request, std::multimap<int, cISC4CatalogItem*>& items) {
     auto* civic = Component<cSC4CivicBuildingSimulator>(CityComponent::CivicBuildingSimulator, kGZCLSID_cSC4CivicBuildingSimulator);
     auto* lots = Plain<cSC4LotConfigurationManager>(CityComponent::LotConfigurationManager);
     auto* traffic = Component<cSC4TrafficSimulator>(CityComponent::TrafficSimulator, kGZCLSID_cSC4TrafficSimulator);
@@ -135,7 +135,7 @@ void AddBuildingsToItemList(const std::set<std::uint32_t>& include, const std::s
         // Shown when one occupant group is included and none is excluded. memo.submenus.dll (Windows 007f0073) decides first
         // where its submenus and rules place the building, the occupant groups only when they leave it open.
         std::vector<std::uint32_t> groups;
-        const int inMenu = sc4::submenus::On() ? sc4::submenus::BuildingInMenu(holder) : 2;
+        const int inMenu = sc4::submenus::On() ? sc4::submenus::BuildingInMenu(holder, request) : 2;
         const bool listed = inMenu == 1 || (inMenu == 2 && cSCPropertyHelp::GetPropertyValue(holder, kPropOccupantGroups, groups) &&
                                             AnyIn(groups, include) && !AnyIn(groups, exclude));
         std::uint32_t lot = 0;
@@ -189,7 +189,7 @@ void AddBuildingsToItemList(const std::set<std::uint32_t>& include, const std::s
                 description.AppendString(status->text);
                 enabled = false;
             }
-            shown = !status || (status->state & 1) == 0 || (sc4::submenus::On() && sc4::submenus::UnhideInSubmenu(holder));   // 007f0493
+            shown = !status || (status->state & 1) == 0 || (sc4::submenus::On() && sc4::submenus::UnhideInSubmenu(holder, request));   // 007f0493
             ferryCheck = enabled;
             if (rewardsUnlocked) shown = ferryCheck = true;
         } else if (conditional) {

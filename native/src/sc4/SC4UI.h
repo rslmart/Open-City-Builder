@@ -109,9 +109,10 @@ sc4::cSC4CatalogItem* CreateCatalogItemFromExemplar(sc4::cISCResExemplar* exempl
                                                     std::uint32_t itemType,
                                                     sc4::cSCStringDetokenizer* detokenizer);     // @ 0x100309e70
 // itemType (param_3) is the exemplar group the items come from (the Mac i386 build at 0x244284 filters on type 0x6534284a and it).
+// `nested`: the list is a submenu's (memo.submenus, submenus::Request).
 void CreateCatalogItemList(std::multimap<int, sc4::cISC4CatalogItem*>& items, sc4::cISC4WinCatalogView* view,
                            std::uint32_t itemType, std::uint32_t id, std::uint32_t typeFilter,
-                           std::uint32_t propertyFilter);                                       // @ 0x10030a37b
+                           std::uint32_t propertyFilter, bool nested);                                       // @ 0x10030a37b
 sc4::cSC4WinCatalogView* CreateCatalogView(std::uint32_t itemType, std::uint32_t id, std::uint32_t typeFilter,
                                            std::uint32_t propertyFilter);                       // @ 0x10030a6f4
 

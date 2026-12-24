@@ -2386,7 +2386,7 @@ void cSC4View3DWin::DoTransportMenu(cIGZWin* sender, std::uint32_t button, std::
         return;
     }
     if (submenusOn) sm::Current().lastVirtualButton = sm::Current().buttonForCreateMenu = button;   // 007f3d68
-    cSC4WinCatalogView* catalog = CreateBuildingMenu(0x07bddf1cu, include, exclude, lotItemType, -1);
+    cSC4WinCatalogView* catalog = CreateBuildingMenu(0x07bddf1cu, include, exclude, lotItemType, -1, sm::TakeRequest());
     // 007f3d86: a submenu opens beside its toolbar button, in that menu's frame, and is known by its submenu id (two clicks on
     // submenu buttons would otherwise read as the same menu and close it).
     if (submenusOn && button == sm::kVirtualSubmenuButton)
@@ -2432,7 +2432,7 @@ void cSC4View3DWin::DoUtilitiesMenu(cIGZWin* sender, std::uint32_t button) {
         return;
     }
     if (submenus::On()) submenus::Current().lastVirtualButton = submenus::Current().buttonForCreateMenu = button;   // 007f3b5d
-    cSC4WinCatalogView* catalog = CreateBuildingMenu(0xc8dbccbau, include, exclude, lotItemType, zoneItemType);
+    cSC4WinCatalogView* catalog = CreateBuildingMenu(0xc8dbccbau, include, exclude, lotItemType, zoneItemType, submenus::TakeRequest());
     InvokeTertiaryMenu(button, sender, button, catalog, 0x14215ed3u, state);
     if (catalog) catalog->Release();
 }
@@ -2476,29 +2476,27 @@ void cSC4View3DWin::DoEarnedVehicleCatalogView(cIGZWin* sender, std::uint32_t bu
 // CreateBuildingMenu (0x10078d074): a catalog of the lot (0x4a2b2467) and zone (0x4a2b2466) items of the given types plus the buildings
 // AddBuildingsToItemList picks; the items are added in the multimap's order and the list's references dropped.
 cSC4WinCatalogView* cSC4View3DWin::CreateBuildingMenu(std::uint32_t menuId, const std::set<std::uint32_t>& include,
-                                                      const std::set<std::uint32_t>& exclude, std::uint32_t lotItemType, int zoneItemType) {
+                                                      const std::set<std::uint32_t>& exclude, std::uint32_t lotItemType, int zoneItemType,
+                                                      const submenus::Request& request) {
     std::multimap<int, cISC4CatalogItem*> items;
     auto* catalog = new cSC4WinCatalogView(GetWindowManager());   // WinCatalogViewConstructThunk: the global window manager
     catalog->AddRef();
-    if (lotItemType != 0) nSC4UI::CreateCatalogItemList(items, catalog, 0x2a3858e4u, 0x4a2b2467u, 0, lotItemType);
-    if (0 < zoneItemType) nSC4UI::CreateCatalogItemList(items, catalog, 0x2a3858e4u, 0x4a2b2466u, 0, static_cast<std::uint32_t>(zoneItemType));
+    if (lotItemType != 0) nSC4UI::CreateCatalogItemList(items, catalog, 0x2a3858e4u, 0x4a2b2467u, 0, lotItemType, request.nested);
+    if (0 < zoneItemType) nSC4UI::CreateCatalogItemList(items, catalog, 0x2a3858e4u, 0x4a2b2466u, 0, static_cast<std::uint32_t>(zoneItemType), request.nested);
     // memo.submenus.dll (Windows 007f074e): the menu's submenu buttons, then in a submenu its flora and (from a transport toolbar
     // button) its network items.
     namespace sm = submenus;
     if (sm::On()) {
-        sm::State& st = sm::Current();
-        if (st.buttonForCreateMenu != 0) {
-            const std::uint32_t parent = st.buttonForCreateMenu == sm::kVirtualSubmenuButton ? st.occupantGroup : st.buttonForCreateMenu;
-            st.buttonForCreateMenu = 0;
-            nSC4UI::CreateCatalogItemList(items, catalog, sm::kMiscCatalogGroup, sm::kSubmenuItemType, parent, sm::kClassSubmenu);
-        }
-        if (sm::Nested()) {
-            nSC4UI::CreateCatalogItemList(items, catalog, sm::kFloraGroup, sm::kToolPlopFlora, st.occupantGroup, sm::kItemButtonIdProp);
-            if (sm::IsTransportButton(st.lastPhysicalButton))
-                nSC4UI::CreateCatalogItemList(items, catalog, sm::kMiscCatalogGroup, sm::kToolPlopNetwork, st.occupantGroup, sm::kClassNetwork);
+        const auto add = [&](std::uint32_t group, std::uint32_t id, std::uint32_t parent, std::uint32_t filter) {
+            nSC4UI::CreateCatalogItemList(items, catalog, group, id, parent, filter, request.nested);
+        };
+        if (request.parent != 0) add(sm::kMiscCatalogGroup, sm::kSubmenuItemType, request.parent, sm::kClassSubmenu);
+        if (request.nested) {
+            add(sm::kFloraGroup, sm::kToolPlopFlora, request.group, sm::kItemButtonIdProp);
+            if (sm::IsTransportButton(request.button)) add(sm::kMiscCatalogGroup, sm::kToolPlopNetwork, request.group, sm::kClassNetwork);
         }
     }
-    if (host_) host_->AddBuildingsToItemList(menuId, include, exclude, items);
+    if (host_) host_->AddBuildingsToItemList(menuId, include, exclude, request, items);
     for (auto& entry : items) {
         catalog->AddItem(entry.second);
         entry.second->Release();
@@ -3686,7 +3684,7 @@ void cSC4View3DWin::HandleButtonActivated(cIGZWin* sender, cGZMessage& message) 
             CloseTertiaryMenu();
         } else {
             if (sm::On()) sm::Current().lastVirtualButton = sm::Current().buttonForCreateMenu = button;   // 007f4eb5
-            cSC4WinCatalogView* catalog = CreateBuildingMenu(0xc8dbccbau, include, exclude, 0, -1);
+            cSC4WinCatalogView* catalog = CreateBuildingMenu(0xc8dbccbau, include, exclude, 0, -1, sm::TakeRequest());
             InvokeTertiaryMenu(button, sender, button, catalog, 0x14215ed4u, state);
             if (catalog) catalog->Release();
         }
