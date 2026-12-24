@@ -147,6 +147,7 @@ void HandleToolEvents() {
         if (!view) return;
         pressed = pressed || event.Pressed();
         view->ToolsHandle(event);
+        if (!event.Mouse()) return;
         // The rest of the window system's event (the host's SendCanvasMouseMessage): the application has noted it already. The view is
         // the whole screen.
         cRZAutoRefCount<gz::cGZMouseMessage> message(new gz::cGZMouseMessage());

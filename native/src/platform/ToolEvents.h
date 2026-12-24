@@ -2,8 +2,8 @@
 // simulation thread hands the events on between two ticks, also while the simulation is paused; a turn does it first, so that nothing the
 // turn handles overtakes them. Each event is handed on, none merged: the city situations' tool tells two moves from one (the first leaves
 // an indicator, the second takes the next).
-// Today: moves, the left button's press and release. Keys and changes of the tool stack will be kinds of their own in the same queue (a stack
-// change brings its tool as a counted member), with the same order; until then a change of the stack hands on first what waits here.
+// Moves, the left button's press and release, and the view's commands that change the tool stack (its id: the tool is made where the command is
+// carried out). A change of the stack in a turn hands on first what waits here.
 // A dialog that a tool opens (Ask) is the main thread's, in a turn; its answer comes back through this queue, before the events behind it.
 // The tools' answers for the windows (texts at the pointer, the cost, the cursor, the capture) go the other way through ToolReplies.
 #pragma once
@@ -20,15 +20,17 @@
 
 namespace platform {
 
-enum class ToolEventKind : std::uint8_t { Move, DownL, UpL };
+enum class ToolEventKind : std::uint8_t { Move, DownL, UpL, Command };
 
 struct ToolEvent {
     ToolEventKind kind = ToolEventKind::Move;
     int x = 0, y = 0;         // of the view
     std::uint32_t mods = 0;   // Shift 1, Control 2, Alt 4, the left, right and middle button 0x10, 0x20, 0x40
     std::uint32_t press = 0;  // DownL: its number (ToolEvents::NextPress)
+    std::uint32_t id = 0;     // Command: which
     double at = 0;            // when it was sent
-    bool Pressed() const { return kind != ToolEventKind::Move || (mods & 0x10) != 0; }   // a part of a drag or a click
+    bool Mouse() const { return kind <= ToolEventKind::UpL; }
+    bool Pressed() const { return Mouse() && (kind != ToolEventKind::Move || (mods & 0x10) != 0); }   // a part of a drag or a click
 };
 
 struct ToolState {

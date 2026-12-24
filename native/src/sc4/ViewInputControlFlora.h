@@ -51,6 +51,7 @@ public:
     bool OnMouseMove(int x, int y, std::uint32_t modifiers) override;       // 0x2d024c
     bool HoverOnSimThread() override { return true; }
     bool PressOnSimThread() override { return true; }
+    bool StacksOnSimThread() override { return true; }
 
 private:
     void Plant(const float xyz[3], bool countOnlyWhenPaid);

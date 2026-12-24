@@ -1173,7 +1173,7 @@ struct ControlLog {
     bool handleDownL = false, handleDownR = false, handleUpL = false, handleUpR = false, handleMove = false;
     bool selfScrolling = false;
     bool initResult = true;
-    bool hovers = false, presses = false, captures = false;
+    bool hovers = false, presses = false, captures = false, stacks = false;
     int refusedX = -1;
     std::string heard;   // of the left button, and from which thread
     void Hear(const char* what) { heard += std::string(platform::OnMainThread() ? "m:" : "s:") + what + ' '; }
@@ -1216,6 +1216,7 @@ struct TestControl final : cSC4ViewInputControl {
     bool HoverOnSimThread() override { return log_.hovers; }
     bool PressOnSimThread() override { return log_.presses; }
     bool CapturesOnPress() override { return log_.captures; }
+    bool StacksOnSimThread() override { return log_.stacks; }
     bool TakesOnSimThread(const platform::ToolEvent& event) override { return event.x != log_.refusedX; }
     ControlLog& log_;
 };
@@ -1360,6 +1361,33 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     view.ClearCostIndicator(false);
     CHECK(view.RemoveCurrentViewInputControl(false));
     says->Release();
+    // a command that changes the tools, without a turn: behind the mouse's events, and those behind it are the new tool's
+    ControlLog zoneLog;
+    zoneLog.hovers = zoneLog.presses = zoneLog.stacks = true;
+    host.toolToCreate = new TestControl(zoneLog);
+    host.toolToCreate->AddRef();
+    const bool zones = std::exchange(host.canZone, true);
+    log.heard.clear();
+    {
+        const platform::CityReleaseWindow free;
+        CHECK(view.GZOnMouseMove(20, 20, 0) && !view.ProcessViewCommand(0x6a935d0b, false) && view.GZOnMouseMove(21, 20, 0));
+        CHECK(wait([] { return platform::ToolEventQueue().WaitsForTurn(); }));   // a tool of the stack is not made for it
+    }
+    CHECK(log.heard == "s:move " && zoneLog.inits == 0);
+    hooks.HandleToolEvents();
+    CHECK(log.heard == "s:move " && zoneLog.heard == "m:move " && view.GetCurrentViewInputControl() == host.toolToCreate);
+    mgr.cursors.lastLoaded = 0;
+    {
+        const platform::CityReleaseWindow free;
+        CHECK(!view.ProcessViewCommand(0x6a935d0b, false) && view.GZOnMouseMove(22, 20, 0) && !view.ProcessViewCommand(0x6a935cf1, false) && wait(done));
+    }
+    CHECK(zoneLog.heard == "m:move s:move " && zoneLog.inits == 2 && zoneLog.shutdowns == 2 && !view.GetCurrentViewInputControl());
+    CHECK(mgr.cursors.lastLoaded == 0);   // the cursors are the main thread's
+    platform::ToolReplyQueue().Run();
+    CHECK(mgr.cursors.lastLoaded == kView3DCursorId);
+    host.toolToCreate->Release();
+    host.toolToCreate = nullptr;
+    host.canZone = zones;
     platform::ToolEventQueue().Drop();
     platform::CityShutdownRelease();
     host.router.active = routed;
@@ -2200,6 +2228,10 @@ int main() {
         host.router.active = routed;
         host.preferences[kPrefsEdgeScrollEnabled] = edges;
         TestToolsOnSimThread(*view, mgr, host, stackLog);
+        stacked = new TestControl(stackLog);   // that emptied the stack
+        stacked->AddRef();
+        CHECK(view->SetCurrentViewInputControl(stacked, 0));
+        stacked->Release();
         stackLog = {};
         persistLog = {};
 

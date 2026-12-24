@@ -77,6 +77,7 @@ public:
     bool OnMouseExit() override;                                          // 0x002aecae
     bool HoverOnSimThread() override { return true; }
     bool PressOnSimThread() override { return true; }
+    bool StacksOnSimThread() override { return true; }
     bool CapturesOnPress() override { return true; }
 
     // The part of OnMouseMove after the cursor's cell is known: find the rule of the ring that fits at the cell (or a
