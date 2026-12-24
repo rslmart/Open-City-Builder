@@ -1205,6 +1205,7 @@ struct ControlLog {
     int refusedX = -1;
     std::string heard;   // of the left button, and from which thread
     void Hear(const char* what) { heard += std::string(platform::OnMainThread() ? "m:" : "s:") + what + ' '; }
+    std::function<bool()> pick;   // asked at the release
     int held = 0;   // activations and deactivations while the data view was held
 };
 struct TestControl final : cSC4ViewInputControl {
@@ -1236,6 +1237,7 @@ struct TestControl final : cSC4ViewInputControl {
     bool OnMouseUpL(int, int, std::uint32_t) override {
         ++log_.upL;
         log_.Hear("up");
+        if (log_.pick) log_.Hear(log_.pick() ? "hit" : "miss");
         if (log_.captures) ReleaseCapture();
         return log_.handleUpL;
     }
@@ -1776,6 +1778,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         // press from before still does, and the view's own move after the change
         ControlLog zoomLog;
         zoomLog.hovers = zoomLog.presses = zoomLog.captures = true;
+        zoomLog.pick = [&view] { float at[3]; return view.PickTerrain(12, 10, at, false); };
         auto* const tool = new TestControl(zoomLog);
         tool->AddRef();
         view.SetCurrentViewInputControl(tool, 2);
@@ -1792,7 +1795,15 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
             host.showsCityView = false;
             CHECK(view.GZOnMouseMove(12, 10, 0x10) && view.GZOnMouseUpL(12, 10, 0) && mgr.capture == nullptr && wait(done));
         }
-        CHECK(zoomLog.heard == "s:down s:up ");
+        CHECK(zoomLog.heard == "s:down s:up s:miss ");   // let go on the picture of the earlier view: nothing is there, the tool takes what it showed last
+        zoomLog.heard.clear();
+        {
+            const platform::CityReleaseWindow free;
+            host.showsCityView = true;
+            CHECK(view.GZOnMouseDownL(11, 10, 0x10) && view.GZOnMouseUpL(12, 10, 0) && wait(done));
+            host.showsCityView = false;
+        }
+        CHECK(zoomLog.heard == "s:down s:up s:hit ");
         zoomLog.heard.clear();
         CHECK(view.GZOnMouseDownL(10, 10, 0x10) && view.GZOnMouseMove(20, 10, 0x10) && view.GZOnMouseUpL(20, 10, 0) && zoomLog.heard.empty());   // in a turn
         const std::uint8_t focus = std::exchange(View3DWinTestAccess::FocusState(view), 1);

@@ -589,6 +589,7 @@ int main() {
             {
                 const NestScope nest;
                 for (int i = 0; i < 100 && !CityBeginFrame(true, true); ++i) Sleep(2);
+                CHECK(OwnsCityLock());
                 CityHandStep(true);
                 CityEndFrame();
             }
@@ -597,6 +598,7 @@ int main() {
             s.beforeHook = [] { before = CityLockData().stepsAlone; };   // the thread is about to go for the city
             fake.busy.store(false, std::memory_order_relaxed);
             for (const double limit = Now() + 5000; !fake.busy.load(std::memory_order_relaxed) && Now() < limit;) Sleep(0.5);
+            CHECK(fake.busy.load(std::memory_order_relaxed));
             {
                 const CityExclusive save("busy");
                 CHECK(before && !s.stepsAlone);

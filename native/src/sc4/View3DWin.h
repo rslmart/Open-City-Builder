@@ -1060,7 +1060,7 @@ public:
     void RenderCostIndicator();                                    // Mac i386 0x0051fbee
     void ToolsMove(int x, int y, std::uint32_t modifiers);   // the tools' parts of GZOnMouseMove, GZOnMouseDownL and GZOnMouseUpL
     void ToolsDownL(int x, int y, std::uint32_t modifiers);
-    void ToolsUpL(int x, int y, std::uint32_t modifiers);
+    void ToolsUpL(int x, int y, std::uint32_t modifiers, bool late);
     void ToolsExit();
     void ShowCostIndicator(std::uint32_t cost, std::uint32_t color);   // the windows' part of SetCostIndicator (main thread)
     void SetCostIndicatorAlpha(std::uint8_t alpha);                // Mac i386 0x0051c988
@@ -1138,6 +1138,7 @@ protected:
     std::uint32_t lastMessageModifiers_ = 0;            // +0x1bc
     std::uint32_t toolsPress_ = 0;                      // port: the last press the tools heard of (platform::ToolEvent::press), the city's owner
     bool pressLost_ = false;                            // port: the left button's press was no tool's (SeesCityView), nor is its drag
+    bool picksNothing_ = false;                         // port: the tools hear a release made on a picture of an earlier view, the city's owner
     bool refreshesView_ = false;                        // port: the move is the view's own, after it changed (DoMessage)
     cRZPoint toolsPointer_{0, 0};                       // port: where the mouse was at the event they hear, the same
     void DropCapture();                                 // port: GZReleaseCapture; from the simulation thread unless a press came since
