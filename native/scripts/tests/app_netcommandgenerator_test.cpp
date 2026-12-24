@@ -12,8 +12,11 @@
 
 #include "app/NativeKeyboard.h"
 #include "platform/CityLock.h"
+#include "city_owner.h"
+#include "gz/cGZMessageServer2.h"
 #include "platform/MainSide.h"
-#include "rz/cRZMessage2Standard.h"
+#include "platform/ToolEvents.h"
+#include "sc4/ServiceLocator.h"
 
 namespace native {
 cIGZUnknown* NativeCreateNetCommandGenerator();
@@ -23,6 +26,9 @@ cIGZCommandServer* GameCommandServer() { return nullptr; }   // the command answ
 using namespace platform;
 
 struct Idle final : CityWorkerHooks {
+    void HandleToolEvents() override {
+        ToolEventQueue().Drain([](const ToolEvent&) { return true; }, [](const ToolEvent& event) { event.call(); });
+    }
     bool CanTick() override { return false; }
     double MsUntilTick() override { return 100; }
     std::uint32_t Tick(std::uint32_t) override { return 0; }
@@ -32,13 +38,21 @@ int main() {
     const std::string log = std::string(std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp") + "/netcommandgenerator.perf";
     setenv("SC4_PERFLOG", log.c_str(), 1);
     MarkMainThread();
+    auto* server = new cGZMessageServer2();
+    server->AddRef();
+    server->HoldForWindows([](cIGZMessageTarget2* target) { return dynamic_cast<MainSide*>(target) != nullptr; });
+    SL::spMS2 = server;
     cIGZUnknown* made = native::NativeCreateNetCommandGenerator();
     made->AddRef();
-    auto* target = dynamic_cast<cIGZMessageTarget2*>(made);
-    cRZMessage2Standard tick;
-    tick.SetType(0x0bbd947b);
-    const bool asksNothing = dynamic_cast<TurnNeeds&>(*target).Needs(&tick) == TurnNeeds::Need::Free;
-    const auto poll = [&] { g_ticks += 300; target->DoMessage(&tick); };   // past its 250 ms
+    bool asksNothing = true;
+    // past its 250 ms: the simulation thread pumps the message that it has posted to itself, and a frame without the city hears it
+    const auto poll = [&] {
+        g_ticks += 300;
+        std::atomic<bool> pumped{false};
+        CityCall([&] { server->OnTick(16), server->ReleaseFree(), pumped = true; });
+        asksNothing = LetTheOwner([&] { return pumped.load(); }) && server->HeldCount() == 0 && asksNothing;
+        server->SendFree();
+    };
     const auto taken = [&] { std::ifstream in(log); return std::string(std::istreambuf_iterator<char>(in), {}).find("excl=command") != std::string::npos; };
     CityStartWorker(SimThreadMode::Normal, &idle);
     bool quiet = false, took = false;
@@ -57,7 +71,11 @@ int main() {
         close(client);
     }
     CityShutdownRelease();
+    server->RemoveNotification(dynamic_cast<cIGZMessageTarget2*>(made), 0x0bbd947b);
     made->Release();
+    server->OnTick(16);   // its last message, which nobody hears
+    SL::spMS2 = nullptr;
+    server->Release();
     if (asksNothing && quiet && took) return 0;
     std::printf("FAIL asksNothing=%d quiet=%d took=%d\n", asksNothing, quiet, took);
     return 1;

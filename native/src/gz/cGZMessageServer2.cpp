@@ -26,6 +26,8 @@ cGZMessageServer2::~cGZMessageServer2() {
     delayed.swap(delayed_);
     std::vector<cRZAutoRefCount<cIGZMessageTarget2>> retired;
     retired.swap(retired_);
+    std::vector<cRZAutoRefCount<cIGZMessageTarget2>> retiredCity;
+    retiredCity.swap(retiredCity_);
     table.clear();
     delayed.clear();
     retired.clear();
@@ -133,7 +135,7 @@ bool cGZMessageServer2::Deliver(cIGZMessage2* message, const std::function<bool(
         for (Heard& one : heard)
             if (one.here)   // the reference taken above goes on; a bare one is still there, in the table or in retired_
                 targets.push_back(one.kept ? std::move(one.kept) : cRZAutoRefCount<cIGZMessageTarget2>(one.target));
-        if (free) free_.push_back(copy);
+        if (free) free_.push_back({{}, copy, {}, Need::Free, picks});
         if (need != Need::No) held_.push_back({{}, cRZAutoRefCount<cIGZMessage2>(message), {}, need, picks});
         if (asking) --asking_;
     }
@@ -203,6 +205,13 @@ void cGZMessageServer2::HoldForWindows(bool (*isWindow)(cIGZMessageTarget2*), Ca
         for (Listener& listener : list) Side(listener);
 }
 
+void cGZMessageServer2::ReleaseFree() {
+    std::vector<cRZAutoRefCount<cIGZMessageTarget2>> gone;   // let go without the lock
+    std::lock_guard guard(notificationLock_);
+    released_ = free_.size();
+    if (asking_ == 0) gone.swap(retiredCity_);
+}
+
 void cGZMessageServer2::SendFree(bool all) {
     std::vector<cRZAutoRefCount<cIGZMessageTarget2>> gone;   // removed while another thread asked them: they go here, without the lock
     std::unique_lock lock(notificationLock_);
@@ -211,11 +220,11 @@ void cGZMessageServer2::SendFree(bool all) {
     gone.clear();
     lock.lock();
     while (!free_.empty() && (all || released_ != 0)) {
-        const cRZAutoRefCount<cIGZMessage2> message = std::move(free_.front());
+        const GeneralMessageTargetInfo free = std::move(free_.front());
         free_.pop_front();
         if (released_ != 0) --released_;
         lock.unlock();
-        Deliver(message.get(), nullptr, To::Free);
+        Deliver(free.message.get(), free.picks, To::Free);
         lock.lock();
     }
 }
@@ -253,6 +262,7 @@ std::string cGZMessageServer2::HeldByType() const {
 void cGZMessageServer2::DropHeld() {
     std::unique_lock lock(notificationLock_);
     const std::deque<GeneralMessageTargetInfo> gone = std::exchange(held_, {});
+    const std::vector<cRZAutoRefCount<cIGZMessageTarget2>> tools = std::exchange(retiredCity_, {});   // the city is here, and nobody asks them
     free_.clear();   // numbers only
     released_ = 0;
     lock.unlock();   // what they held may cancel its own messages as it goes
@@ -289,7 +299,7 @@ void cGZMessageServer2::RemoveNow(cIGZMessageTarget2* target, std::uint32_t mess
     TargetList& list = found->second;
     for (auto it = list.begin(); it != list.end(); ++it) {
         if (it->target.get() == target) {
-            if (it->window && asking_ != 0) retired_.push_back(std::move(it->target));
+            if (it->window && asking_ != 0) (platform::OnMainThread() ? retired_ : retiredCity_).push_back(std::move(it->target));
             list.erase(it);
             if (list.empty()) table_.erase(found);
             return;

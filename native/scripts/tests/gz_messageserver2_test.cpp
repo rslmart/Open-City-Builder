@@ -349,6 +349,39 @@ int main() {
         message->Release();
     }
 
+    // port: a tool that the simulation thread removes while the main thread asks it, without the city: the city's owner lets it go
+    {
+        static Slow tool;
+        static Bar window;
+        window.need = platform::TurnNeeds::Need::Free;
+        server->HoldForWindows([](cIGZMessageTarget2* target) { return target == &tool || target == &window; });
+        CHECK(server->AddNotification(&tool, 33) && server->AddNotification(&window, 33));
+        auto* message = Msg(33);
+        tool.go = true;
+        for (const bool viewGoes : {false, true}) {
+            std::thread([&] { server->MessageSend(message); server->ReleaseFree(); }).join();
+            tool.asked = tool.go = false;
+            std::thread owner([&] {
+                while (!tool.asked) std::this_thread::yield();
+                server->RemoveNotification(&tool, 33);
+                server->ReleaseFree();   // still asked
+                tool.go = true;
+            });
+            server->SendFree();
+            owner.join();
+            CHECK(!tool.gaveUp && tool.refs == 2);
+            server->SendFree();
+            CHECK(tool.refs == 2);
+            if (viewGoes) server->DropHeld();
+            else std::thread([&] { server->ReleaseFree(); }).join();
+            CHECK(tool.refs == 1);
+            if (!viewGoes) CHECK(server->AddNotification(&tool, 33));
+        }
+        CHECK(server->RemoveNotification(&window, 33));
+        server->HoldForWindows(nullptr);
+        message->Release();
+    }
+
     // port: the free replay, without the city, takes no reference on a listener of the city's, nor on a window that takes this one as the city does
     {
         struct Counted final : cIGZMessageTarget2, platform::TurnNeeds {

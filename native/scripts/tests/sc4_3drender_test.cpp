@@ -978,7 +978,11 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         // a turn comes between the city's zoom and its picture: that one is the turn's
         render->AskView({2, 1});
         step([&] { render->TakeViewMail(); });
+        int heading = -1;   // the compass's, told of it here too
+        host.viewChanged = [&] { heading = render->GetCameraControl()->Rotation(); };
         const std::vector<std::string> turned = frame(true);
+        host.viewChanged = nullptr;
+        CHECK(heading == 1);
         CHECK(render->GetCameraControl()->Zoom() == 2 && frame(false) == turned && render->DrawingCauses() == 0);
         step(publish);
         CHECK(takes() && frame(false) == turned);

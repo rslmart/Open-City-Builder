@@ -378,6 +378,16 @@ int main() {
         CHECK(app->FindTestScript(existing) && !app->FindTestScript(missing));
     }
 
+    {   // port (simthread): both threads send the application messages, and each send counts it
+        const std::uint32_t count = app->RefCount();
+        const auto send = [&] { for (int i = 0; i < 200000; ++i) app->AddRef(), app->Release(); };
+        app->AddRef();
+        std::thread other(send);
+        send();
+        other.join();
+        CHECK(app->Release() == count);
+    }
+
     // plug-in libraries and shutdown
     CHECK(!app->AddDynamicLibraryByPath(cRZString("/nonexistent/lib.so"), true));
     CHECK(![&] { cRZString dir("/nonexistent/"); return app->AddDynamicLibraryByName(cRZString("nothing"), &dir, false); }());

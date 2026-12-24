@@ -3,23 +3,26 @@
 // script waits to go on. In a turn, and in every other frame, the script server ticks in its old place.
 #pragma once
 
+#include "gz/cGZMessageServer2.h"
 #include "platform/CityLock.h"
 
 namespace native {
 
 // waits: a script waits to go on. held: input still waits for a turn, which handles it and ticks behind it. wanted: the frame asked for the
-// city in vain; the take clears that ask, so it is made again. first: what the main thread queued for the city, ahead of the tick.
-// True: the city was taken.
-template <class Waits, class First, class Tick>
-bool TickScriptsWithoutTurn(bool wanted, bool held, Waits&& waits, First&& first, Tick&& tick) {
-    if (!waits() || held) return false;
+// city in vain; the take clears that ask, so it is made again. Ahead of the tick, as in a turn: events (what the main thread queued for the
+// city) and what `messages` holds for a turn (the camera's moves, a tool's dialog). over: the last of it with the city; true if the city's view
+// went, and then this thread keeps the city, as after such a turn (platform::CityKeepTurn).
+template <class Waits, class Events, class Tick, class Over>
+void TickScriptsWithoutTurn(bool wanted, bool held, Waits&& waits, Events&& events, cGZMessageServer2* messages, Tick&& tick, Over&& over) {
+    if (!waits() || held) return;
     {
-        const platform::CityExclusive city("script");
-        first();
-        if (!platform::CityLockData().asking) tick();   // a tool's dialog comes first: the turn that shows it ticks
+        platform::CityExclusive city("script");
+        events();
+        if (messages) messages->SendHeld();
+        if (!platform::CityLockData().asking) tick();   // a tool's dialog comes first
+        if (over()) return city.Keep();   // decided in here: the simulation thread does not have it in between
     }
     if (wanted) platform::CityAskTurn();
-    return true;
 }
 
 }  // namespace native

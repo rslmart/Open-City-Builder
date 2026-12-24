@@ -63,7 +63,7 @@ public:
     void SendHeld();
     // What the windows need no city for (TurnNeeds::Need::Free): kept apart as copies. The simulation thread lets them go when the figures that
     // they show are published, the main thread delivers those in every frame. SendHeld begins with all of them.
-    void ReleaseFree() { std::lock_guard guard(notificationLock_); released_ = free_.size(); }
+    void ReleaseFree();
     void SendFree() { SendFree(false); }
     bool HoldsCall() const {   // HoldCall's: they move the camera or a window
         std::lock_guard guard(notificationLock_);
@@ -124,7 +124,7 @@ private:
         cRZAutoRefCount<cIGZMessage2> message;
         std::function<void()> call = {};   // held_ only: this, and no message
         Need need = Need::Now;             // held_ only: what it asks for
-        std::function<bool(cIGZMessageTarget2*)> picks = {};   // held_ only: MessageSendTo's
+        std::function<bool(cIGZMessageTarget2*)> picks = {};   // held_ and free_: MessageSendTo's
         Need Asks() const {
             return target && need != Need::Now ? AskNeed(dynamic_cast<const platform::TurnNeeds*>(target.get()), target.get(), message.get()) : need;
         }
@@ -156,14 +156,15 @@ private:
     std::list<DelayedAddOrRemove> delayed_;
     std::unordered_map<std::uint32_t, TargetList> table_;
     // A send from another thread, or a free one, asks windows what they need without the lock and with no reference: one that is removed
-    // meanwhile is kept until the main thread lets it go.
+    // meanwhile is kept until the side that removed it, whose counter it has, lets it go: the main thread its windows (SendFree), the city's
+    // owner its tools (ReleaseFree).
     int asking_ = 0;
-    std::vector<cRZAutoRefCount<cIGZMessageTarget2>> retired_;
+    std::vector<cRZAutoRefCount<cIGZMessageTarget2>> retired_, retiredCity_;
     std::deque<GeneralMessageTargetInfo> general_;
     int generalCounter_ = 0;
     bool (*isWindow_)(cIGZMessageTarget2*) = nullptr;
     Carry carry_ = nullptr;
     std::deque<GeneralMessageTargetInfo> held_;   // no target: the listeners of its type. Under notificationLock_
-    std::deque<cRZAutoRefCount<cIGZMessage2>> free_;   // the same; the first released_ may be delivered
+    std::deque<GeneralMessageTargetInfo> free_;        // the same; the first released_ may be delivered
     std::size_t released_ = 0;
 };

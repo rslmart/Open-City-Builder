@@ -8,6 +8,7 @@
 //
 // The data directories are cached strings; the ones that are empty are derived from another directory on first use.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <list>
@@ -234,6 +235,7 @@ public:
     bool QueryInterface(std::uint32_t iid, void** out) override;   // @ 0x10000afb8
     std::uint32_t AddRef() override;                               // @ 0x10000b06c
     std::uint32_t Release() override;                              // @ 0x10000b0ca
+    std::uint32_t RefCount() const override { return references_; }
 
     // --- cISC4App accessors
     void GetAppName(cIGZString& out) const override;               // @ 0x1000122b2
@@ -432,6 +434,7 @@ private:
     SL::IWinSC4App* winSC4App_ = nullptr;                // +0x88 (the application window object, bound by Init)
     cIGZWin* applicationWindow_ = nullptr;               // the same object as a window (a child of the main window)
     cISC4Nation* nation_ = nullptr;                      // +0x90
+    std::atomic<std::uint32_t> references_{0};   // port: for the base's, as both threads send it messages (Needs: Free and City)
     cRZAutoRefCount<cISC4RegionalCity>* regionalCity_ = nullptr;   // +0x98 (set by RequestNewCity / LoadCity)
     cISC4City* city_ = nullptr;                          // +0xa0
     bool iniFilesChecked_ = false;                       // +0xa8

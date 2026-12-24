@@ -775,6 +775,7 @@ void cSC43DRender::TakeCityView() {
     sentView_ = cityView_;
     shownView_ = sentView_;
     scrolledTo_.reset();
+    if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal) Render3DHost()->DrawnViewChanged();   // as in ShowStepView
 }
 
 // The step's picture that waits is the first one of a view that was asked for, and whole: from here on the drawing has that view.

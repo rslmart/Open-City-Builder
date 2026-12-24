@@ -1575,12 +1575,11 @@ void Frame() {
     if (byTurns && !platform::CityWorkerHidden()) TickAutoSave();   // behind this frame's input
     if (turn) FrameTurn(byTurns);
     if (!turn) {   // the city view's picture and the windows over it, without the city (a running script takes it for its tick first)
-        const bool script = native::TickScriptsWithoutTurn(wants, !native::HeldInput().Empty(), &native::ScriptsRun, &native::HandleToolEvents, [] {
-            native::TickScriptServer();
+        native::TickScriptsWithoutTurn(wants, !native::HeldInput().Empty(), &native::ScriptsRun, &native::HandleToolEvents, gMessages2, &native::TickScriptServer, [] {
             native::PublishToolState();   // as a turn does before it lets the city go
             if (sc4::cSC43DRender* render = native::CityRenderer()) render->LeaveView();
+            return !gAppWindow->View3D();
         });
-        if (script && !gAppWindow->View3D()) platform::CityNeed(platform::CityNeedReason::Frame), platform::CityKeepTurn();   // it left the city
         native::TickWindows(false);
         InvalidateTree(gMgr->GetMainWindow());
     }

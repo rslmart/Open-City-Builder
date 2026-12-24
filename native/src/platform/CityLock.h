@@ -522,6 +522,8 @@ public:
         s.stepsAlone = alone_;
         citylock::GiveMain(s);
     }
+    // The city's view went in it: this thread keeps the city after the scope, which has ended the turns already (CityKeepTurn).
+    void Keep() { took_ = false; }
     CityExclusive(const CityExclusive&) = delete;
     CityExclusive& operator=(const CityExclusive&) = delete;
 
