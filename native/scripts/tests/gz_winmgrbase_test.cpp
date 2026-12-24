@@ -659,6 +659,18 @@ int main() {
         send(at(kGZMsgMouseUpL, 130, 30));
         CHECK(m->GZGetCapture() == nullptr && right.count(kGZMsgCommand) >= 3);
         right.RemoveMessageFilter(&clicks);
+        // the posted commands that need no city go on at once, in order; one that does stays for the turn, with those behind it
+        const int lefts = left.count(kGZMsgCommand), rights = right.count(kGZMsgCommand);
+        const cGZMessage command{kGZMsgCommand, 1, 0, 0};
+        m->PostMessageToTarget(&left, command);
+        CHECK(m->PumpFreeCommands() && left.count(kGZMsgCommand) == lefts + 1);
+        left.city = kGZMsgCommand;
+        m->PostMessageToTarget(&left, command);
+        m->PostMessageToTarget(&right, command);
+        CHECK(!m->PumpFreeCommands() && left.count(kGZMsgCommand) == lefts + 1 && right.count(kGZMsgCommand) == rights);
+        m->ProcessPostedMessages();
+        CHECK(left.count(kGZMsgCommand) == lefts + 2 && right.count(kGZMsgCommand) == rights + 1 && m->PumpFreeCommands());
+        left.city = 0;
         right.ChildRemove(&button);
         for (Probe* w : {&left, &right}) top->ChildRemove(w);
         m->Shutdown();

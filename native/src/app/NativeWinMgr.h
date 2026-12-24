@@ -40,6 +40,11 @@ public:
         while (!postedMouse_.empty() && IsMouseInput(postedMouse_.front().type) && !NeedsCity(postedMouse_.front())) DispatchPosted();
         return postedMouse_.empty();
     }
+    // ... and the posted commands. What a free click posted goes on before the next event.
+    bool PumpFree() {
+        const bool mouse = PumpFreeMouse();
+        return PumpFreeCommands() && mouse;
+    }
     // Posted messages, the mouse ones first: GZWinMsgPost_Mouse goes through the window system's queue in the original, so
     // a move a handler posts (GZReleaseCapture re-posts the pointer) is seen after that handler returns, not inside it.
     void Pump() { DispatchPostedMouse(); ProcessPostedMessages(); }

@@ -1547,6 +1547,46 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     view.SetKeyAccelerator(nullptr);
     host.toolToCreate->Release();
     host.toolToCreate = nullptr;
+    // a catalog's click and a tool's button, without a turn: the tool is made with the city, and a press behind the click is that tool's
+    ControlLog lotLog;
+    lotLog.hovers = lotLog.presses = lotLog.captures = lotLog.stacks = true;
+    host.toolToCreate = new TestControl(lotLog);
+    host.toolToCreate->AddRef();
+    const auto button = [&](std::uint32_t id) { return view.HearsFree(cGZMessage{kGZMsgCommand, gz::kBtnCmdActivated, id, 0}); };
+    CHECK(button(0xe999c820) && !button(0x8b96b73e));   // the bulldozer, not the routes' query
+    cGZMessage lot{kMsgViewCommand, kCmdViewCatalogItem, 0x6a2b245f, 5};
+    CHECK(view.InputFree(lot) && !view.InputFree(cGZMessage{kMsgViewCommand, kCmdViewCatalogItem, 0x6a5ac478, 5}));   // not a global terrain tool
+    platform::ToolEventQueue().Publish(view.ToolsNow());
+    CHECK(!platform::ToolEventQueue().State().captures && !platform::ToolEventQueue().Changing());
+    hooks.stops = true;
+    mgr.capture = nullptr;
+    {
+        const platform::CityReleaseWindow free;
+        CHECK(view.DoMessage(lot) && platform::ToolEventQueue().Changing());
+        CHECK(view.GZOnMouseDownL(310, 10, 0x10) && mgr.capture == self);   // though the tools there are say nothing of a capture
+        CHECK(wait([] { return platform::ToolEventQueue().WaitsForTurn(); }));
+    }
+    CHECK(!view.GetCurrentViewInputControl() && lotLog.inits == 0);
+    hooks.HandleToolEvents();
+    CHECK(view.GetCurrentViewInputControl() == host.toolToCreate && host.lastPlaceLot == 5 && lotLog.heard == "m:move m:down ");
+    platform::ToolReplyQueue().Run();
+    CHECK(mgr.capture == nullptr);   // beyond x 300 the tool took nothing
+    platform::ToolEventQueue().Publish(view.ToolsNow());
+    CHECK(!platform::ToolEventQueue().Changing());
+    hooks.stops = false;
+    CHECK(view.RemoveCurrentViewInputControl(false));
+    platform::ToolEventQueue().Publish(view.ToolsNow());
+    lotLog.heard.clear();
+    {   // ... and on the simulation thread
+        const platform::CityReleaseWindow free;
+        CHECK(view.DoMessage(lot) && view.GZOnMouseDownL(11, 10, 0x10) && wait(done));
+    }
+    CHECK(view.GetCurrentViewInputControl() == host.toolToCreate && lotLog.heard == "s:move s:down ");
+    platform::ToolReplyQueue().Run();
+    CHECK(view.RemoveCurrentViewInputControl(false));
+    mgr.capture = nullptr;
+    host.toolToCreate->Release();
+    host.toolToCreate = nullptr;
     host.canZone = zones;
     TestDragOverPanel(hooks, &host);
     platform::ToolEventQueue().Drop();

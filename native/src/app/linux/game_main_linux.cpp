@@ -1411,7 +1411,7 @@ void TickAutoSave() { native::TickAutoSave(ScriptNowMs(), (gButtons & SDL_BUTTON
 void FrameFree() {
     TickDrawSystem();
     if (gMessages2) gMessages2->SendFree();   // the figures that the windows show
-    if (native::HeldInput().Empty() && !platform::ToolEventQueue().State().router) gMgr->PumpFreeMouse();
+    if (native::HeldInput().Empty() && !platform::ToolEventQueue().State().router) gMgr->PumpFree();
     const bool posted = gMgr->MessagesWait(), messages = SL::spMS->GetMessageQueueSize() != 0;
     PumpTimers(cRZCallbackTimer::kWindow);
     cSC4App* app = native::BootApplication();
@@ -2231,7 +2231,7 @@ void HoldEvent(const SDL_Event& e) {
 bool HandleNow(const SDL_Event& e) {
     sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
     if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP || e.type == SDL_EVENT_TEXT_INPUT) {
-        if (!view || !native::HeldInput().Empty() || !platform::ToolEventQueue().State().keys || !gMgr->PumpFreeMouse() || gMgr->GZGetFocus() != view->AsIGZWin()) return false;
+        if (!view || !native::HeldInput().Empty() || !platform::ToolEventQueue().State().keys || !gMgr->PumpFree() || gMgr->GZGetFocus() != view->AsIGZWin()) return false;
         platform::ToolEventQueue().keys = native::InputMods();
         HandleEvent(e);
         return true;
@@ -2255,7 +2255,7 @@ bool HandleNow(const SDL_Event& e) {
     std::string why;
     if (!native::HeldInput().Empty()) why = "queue";
     else if (platform::ToolEventQueue().State().router) why = "tutorial";
-    else if (!gMgr->PumpFreeMouse()) why = "posted";
+    else if (!gMgr->PumpFree()) why = "posted";
     else if (const cIGZWin* window = gMgr->NeedsCity(native::WinMgr::InputMouse(type, at.x, at.y, ButtonFlags(buttons)))) {
         char id[24];
         std::snprintf(id, sizeof id, "window:%08x", window->GetID());
