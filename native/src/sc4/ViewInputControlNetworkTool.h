@@ -64,6 +64,11 @@ public:
     bool OnMouseUpL(int x, int y, std::uint32_t modifiers) override;      // @ 0x002ae4ba
     bool OnMouseMove(int x, int y, std::uint32_t modifiers) override;     // @ 0x002ae76c
     bool OnMouseExit() override;                                          // @ 0x002ae25a
+    bool HoverOnSimThread() override { return true; }
+    bool PressOnSimThread() override { return true; }
+    bool CapturesOnPress() override { return true; }
+    // Not the release, which may ask (the bridges, a neighbour city, an intersection), nor a press while the bridges are asked for.
+    bool TakesOnSimThread(const platform::ToolEvent& event) override;
 
     cISC4NetworkTool* Tool() const { return tool_; }
     cISC4NetworkToolUI* UI() const { return ui_; }
