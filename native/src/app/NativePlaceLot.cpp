@@ -18,7 +18,6 @@
 #include "sc4/BuildingOccupant.h"
 #include "sc4/LocalGridHelper.h"
 #include "sc4/CitySituationManager.h"
-#include "sc4/CatalogItem.h"
 #include "sc4/CivicBuildingSimulator.h"
 #include "sc4/CommonIIDs.h"
 #include "sc4/Demolition.h"
@@ -26,7 +25,6 @@
 #include "sc4/LotConfigurationManager.h"
 #include "sc4/SC4UI.h"
 #include "sc4/SCPropertyHelp.h"
-#include "sc4/SLBuffer.h"
 #include "sc4/SLString.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4/AuraSimulator.h"
@@ -87,69 +85,8 @@ template <class T> T* Plain(CityComponent c) {
 }
 
 constexpr std::uint32_t kPropOccupantGroups = 0xaa1dd396;
-constexpr std::uint32_t kPropUserVisibleName = 0x8a416a99;
-constexpr std::uint32_t kPropItemName = 0x899afbad;
-constexpr std::uint32_t kPropItemDescriptionKey = 0xca416ab5;
-constexpr std::uint32_t kPropItemDescription = 0x8a2602a9;
-constexpr std::uint32_t kPropExemplarName = 0x20;
-constexpr std::uint32_t kPropItemIcon = 0x8a2602b8;
-constexpr std::uint32_t kPropItemOrder = 0x8a2602b9;
 
 }  // namespace
-
-// i386 0x0052108e. Per record of the manager's GetExemplarData (vslot 0x70, 100-byte i386 records: +0x28 the exemplar, +0x60 the
-// default group): the exemplar's holder must have 0x8bbd735e; name = SC4LoadExemplarString(0x8a416a99) else 0x899afbad else 0x20,
-// description = SC4LoadExemplarString(0xca416ab5) else 0x8a2602a9 else 0x20 (no detokenizer); a record without a name is skipped.
-// Icon: property 0xabe1af70 when the situation manager's IsSituationAvailable(group) (vslot 0x50), else 0x8a2602b8 (default
-// 0x144161ec), PNG {0x856ddbac, 0x6a386d26, icon} with magenta transparent; order 0x8a2602b9 (default 0) is the map key.
-// GetSourceBuildingCountForAutomataGroup(group) (vslot 0x94) != 0 enables the item and clears its description.
-void AddAutomataToItemList(cIGZUnknown* managerUnknown, std::multimap<int, cISC4CatalogItem*>& items) {
-    cSC4CitySituationManager* situations = HostCitySituations();
-    std::vector<NativeAutomataRecord> records;
-    if (!situations || !NativeAutomataRecordsOf(managerUnknown, records)) return;
-    cSC4View3DWin* view = CityView3DWin();
-    cIGZWin* window = view ? static_cast<cIGZWin*>(static_cast<cGZWin*>(view)) : nullptr;
-    static const bool trace = std::getenv("SC4_CATALOGDEBUG") != nullptr;
-    for (const NativeAutomataRecord& record : records) {
-        if (!record.exemplar) continue;
-        cISCPropertyHolder* holder = record.exemplar->AsISCPropertyHolder();
-        cGZPersistResourceKey own{};
-        record.exemplar->GetKey(own);
-        if (!holder || !holder->HasProperty(0x8bbd735e)) continue;
-        cRZString name, description;
-        if (!nSC4UI::Host()->LoadExemplarString(name, holder, kPropUserVisibleName, nullptr) &&
-            !cSCPropertyHelp::GetPropertyValue(holder, kPropItemName, name))
-            cSCPropertyHelp::GetPropertyValue(holder, kPropExemplarName, name);
-        if (!nSC4UI::Host()->LoadExemplarString(description, holder, kPropItemDescriptionKey, nullptr) &&
-            !cSCPropertyHelp::GetPropertyValue(holder, kPropItemDescription, description))
-            cSCPropertyHelp::GetPropertyValue(holder, kPropExemplarName, description);
-        if (name.Strlen() == 0) continue;
-        std::uint32_t icon = 0x144161ec;
-        const bool available = situations->IsSituationAvailable(record.defaultGroup);
-        cSCPropertyHelp::GetPropertyValue(holder, available ? 0xabe1af70u : kPropItemIcon, icon);
-        const std::uint32_t sources = record.sourceBuildings;
-        auto* item = new cSC4CatalogItem();
-        item->AddRef();
-        bool picture = false;
-        cSLBuffer bitmap(cGZPersistResourceKey{0x856ddbac, 0x6a386d26, icon}, 1, false);
-        if (cIGZBuffer* buffer = bitmap.GetBuffer()) {
-            buffer->SetTransparency(window ? window->MakeFillColor(0xff, 0, 0xff) : 0);
-            item->SetIcon(buffer);
-            picture = true;
-        }
-        std::uint32_t order = 0;
-        cSCPropertyHelp::GetPropertyValue(holder, kPropItemOrder, order);
-        item->SetName(name);
-        item->SetDescription(sources != 0 ? cRZString() : description);
-        item->SetItemID(own.instance);
-        item->SetItemType(0x0bb2e43e);
-        item->SetEnabled(sources != 0);
-        if (trace)
-            std::printf("catalog: earned vehicle %08x group %08x \"%s\" available %d sources %u icon %08x%s order %u\n", own.instance,
-                        record.defaultGroup, name.ToChar(), available ? 1 : 0, sources, icon, picture ? "" : " (no picture)", order);
-        items.emplace(static_cast<int>(order), item);
-    }
-}
 
 // ---- the place-lot tool's host -----------------------------------------------------------------------------------------------
 namespace {

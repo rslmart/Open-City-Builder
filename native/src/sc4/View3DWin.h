@@ -557,10 +557,11 @@ public:
     virtual bool IsAdvisorWindowVisible() = 0;          // @ 0x100297618
 };
 
-// One building of a catalog menu as plain values: the city's owner reads them, the windows' thread makes the item (built-in mod "simthread").
+// One building or earned vehicle of a catalog menu as plain values: the city's owner reads them, the windows' thread makes the item
+// (built-in mod "simthread").
 struct BuildingRow {
     int order = 0;                                   // the list's key
-    std::uint32_t lot = 0, icon = 0, cost = 0;
+    std::uint32_t id = 0, icon = 0, cost = 0;        // the item's: a lot, or a vehicle's exemplar
     std::string name, description;
     bool enabled = false;
 };
@@ -777,16 +778,16 @@ public:
     // true while a tutorial runs (it takes the palette: no remembered item is run again)
     virtual bool TutorialCatalogOpened(cISC4WinCatalogView* catalog) { (void)catalog; return false; }
     // SL::spVehicleManager / spAircraftManager / spWatercraftManager (0 / 1 / 2): the earned-vehicle catalogs' source
-    virtual cIGZUnknown* VehicleCatalogManager(int which) { (void)which; return nullptr; }
-    // AddBuildingsToItemList (0x100791d86) / AddAutomataToItemList (0x100790e52): the native host reads the buildings and builds the
-    // vehicles' list. BuildingRows is the city's owner's; RewardsUnlocked, the view's +0x456 byte or the mod that does the same, is asked at the click.
+    // (AddAutomataToItemList 0x100790e52, which makes the items; here their values). The city's owner's; nothing without the manager.
+    virtual std::optional<std::vector<BuildingRow>> VehicleRows(int which) { (void)which; return {}; }
+    // AddBuildingsToItemList (0x100791d86): the native host reads the buildings. BuildingRows is the city's owner's;
+    // RewardsUnlocked, the view's +0x456 byte or the mod that does the same, is asked at the click.
     virtual bool RewardsUnlocked() { return false; }
     virtual std::vector<BuildingRow> BuildingRows(const std::set<std::uint32_t>& include, const std::set<std::uint32_t>& exclude,
                                                   bool rewardsUnlocked, const submenus::Request& request) {
         (void)include; (void)exclude; (void)rewardsUnlocked; (void)request;
         return {};
     }
-    virtual void AddAutomataToItemList(cIGZUnknown* manager, std::multimap<int, cISC4CatalogItem*>& items) { (void)manager; (void)items; }
     // cSC4View3DWin::DoEstablishCityDialog @ 0x10078ff30: the modal city dialog (the native host builds it).
     virtual bool ShowEstablishCityDialog() = 0;
     // SL::spCity vslot 0x240 (cSC4City::GetDisasterLayer) -> the disaster layer's vslot 0x50 (IsADisasterOngoing).
@@ -1041,7 +1042,7 @@ public:
                                 CatalogState* state);                       // @ 0x100790aa0
     void DoFloraCatalogView(cIGZWin* sender, std::uint32_t alignId, std::uint32_t menuId, std::uint32_t catalogId,
                             CatalogState* state);                           // @ 0x100790b98
-    void DoEarnedVehicleCatalogView(cIGZWin* sender, std::uint32_t button, cIGZUnknown* manager, CatalogState* state);   // @ 0x100790cfc
+    void DoEarnedVehicleCatalogView(cIGZWin* sender, std::uint32_t button, int which, CatalogState* state);   // @ 0x100790cfc
     struct BuildingList {   // which buildings a palette lists
         std::set<std::uint32_t> include, exclude;
         std::uint32_t lotItemType = 0;                                  // ... after the lot items of this type
@@ -1051,8 +1052,11 @@ public:
     // Port: a palette of buildings beside `sender`'s button (civic, transport, utilities, submenus), listed by the city's owner.
     void OpenBuildingMenu(std::uint32_t menuId, cIGZWin* sender, std::uint32_t alignId, BuildingList list, std::uint32_t backgroundImage,
                           CatalogState* state);
-    class cSC4WinCatalogView* CreateBuildingMenu(const BuildingList& list, const submenus::Request& request,
-                                                 const std::function<std::vector<BuildingRow>()>& rows);   // @ 0x10078d074
+    using CatalogRows = std::function<std::optional<std::vector<BuildingRow>>()>;
+    void OpenListedMenu(std::uint32_t menuId, cIGZWin* sender, std::uint32_t alignId, std::uint32_t backgroundImage, CatalogState* state,
+                        const CatalogRows& work, const std::function<class cSC4WinCatalogView*(const CatalogRows&)>& make);
+    void AddRowsToItemList(const std::vector<BuildingRow>& rows, std::uint32_t itemType, std::multimap<int, cISC4CatalogItem*>& items);
+    class cSC4WinCatalogView* CreateBuildingMenu(const BuildingList& list, const submenus::Request& request, const CatalogRows& rows);   // @ 0x10078d074
     void CancelPendingMenu();
     void InvokeCatalogItemCommand(std::uint32_t itemType, std::uint32_t id, bool closeMenu);   // @ 0x10078410a
     void SetCursorTextPosition3D(const cS3DVector3& position) override;   // @ 0x100791cc4
@@ -1278,7 +1282,8 @@ protected:
     CatalogState* tertiaryState_ = nullptr;             // +0x370
     cIGZWin* tertiaryMenu_ = nullptr;                   // +0x360 (referenced)
     std::uint32_t tertiaryMenuState_ = 0;               // +0x36c
-    platform::CityToken menuToken_;                     // port: the palette whose buildings the city has yet to list
+    platform::CityToken menuToken_;                     // port: the palette whose items the city has yet to list
+    bool vehicleAsked_ = false;                         // ... or that waits for a chosen vehicle's answer
     bool menuPending_ = false;                          // ... tertiaryMenuState_ has its id meanwhile
     std::uint32_t toolChoices_ = 0;                     // port: the player's choices of a tool, each counted where it is made or sent
     bool contourDisplay_ = false;                       // +0x628

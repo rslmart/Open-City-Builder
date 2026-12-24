@@ -1,4 +1,4 @@
-// The rows of the building palettes.
+// The rows of the palettes of buildings and earned vehicles.
 #include "app/NativePlaceLot.h"
 
 #include <algorithm>
@@ -11,6 +11,7 @@
 #include "app/NativeCity.h"
 #include "gz/cGZPersistResourceKey.h"
 #include "platform/PerfLog.h"
+#include "sc4/CitySituationManager.h"
 #include "sc4/CivicBuildingSimulator.h"
 #include "sc4/CommonIIDs.h"
 #include "sc4/Exemplar.h"
@@ -163,7 +164,7 @@ std::vector<BuildingRow> BuildingRows(const std::set<std::uint32_t>& include, co
             std::uint32_t order = 0;
             cSCPropertyHelp::GetPropertyValue(holder, kPropItemOrder, order);
             if (conditional) { ++rewardsListed; if (enabled) ++rewardsEnabled; }
-            rows.push_back({.order = static_cast<int>(order * 0x10000 + cost), .lot = lot, .icon = icon, .cost = cost,
+            rows.push_back({.order = static_cast<int>(order * 0x10000 + cost), .id = lot, .icon = icon, .cost = cost,
                             .name = std::string(name.Data(), name.Strlen()), .description = std::string(description.Data(), description.Strlen()),
                             .enabled = enabled});
         }
@@ -172,6 +173,47 @@ std::vector<BuildingRow> BuildingRows(const std::set<std::uint32_t>& include, co
     detokenizer->Release();
     platform::PerfNote("building menu: %.1f ms, %zu types, %zu rows", platform::PerfNowMs() - began, types.size(), rows.size());
     if (rewardsListed && std::getenv("SC4_DEBUG")) std::fprintf(stderr, "building menu: %d rewards listed, %d enabled\n", rewardsListed, rewardsEnabled);
+    return rows;
+}
+
+// i386 0x0052108e. Per record of the manager's GetExemplarData (vslot 0x70, 100-byte i386 records: +0x28 the exemplar, +0x60 the
+// default group): the exemplar's holder must have 0x8bbd735e; name = SC4LoadExemplarString(0x8a416a99) else 0x899afbad else 0x20,
+// description = SC4LoadExemplarString(0xca416ab5) else 0x8a2602a9 else 0x20 (no detokenizer); a record without a name is skipped.
+// Icon: property 0xabe1af70 when the situation manager's IsSituationAvailable(group) (vslot 0x50), else 0x8a2602b8 (default
+// 0x144161ec), PNG {0x856ddbac, 0x6a386d26, icon} with magenta transparent; order 0x8a2602b9 (default 0) is the map key.
+// GetSourceBuildingCountForAutomataGroup(group) (vslot 0x94) != 0 enables the item and clears its description.
+std::vector<BuildingRow> VehicleRows(cIGZUnknown* manager) {
+    std::vector<BuildingRow> rows;
+    cSC4CitySituationManager* situations = HostCitySituations();
+    std::vector<NativeAutomataRecord> records;
+    if (!situations || !NativeAutomataRecordsOf(manager, records)) return rows;
+    static const bool trace = std::getenv("SC4_CATALOGDEBUG") != nullptr;
+    for (const NativeAutomataRecord& record : records) {
+        if (!record.exemplar) continue;
+        cISCPropertyHolder* holder = record.exemplar->AsISCPropertyHolder();
+        cGZPersistResourceKey own{};
+        record.exemplar->GetKey(own);
+        if (!holder || !holder->HasProperty(0x8bbd735e)) continue;
+        cRZString name, description;
+        if (!nSC4UI::Host()->LoadExemplarString(name, holder, kPropUserVisibleName, nullptr) &&
+            !cSCPropertyHelp::GetPropertyValue(holder, kPropItemName, name))
+            cSCPropertyHelp::GetPropertyValue(holder, kPropExemplarName, name);
+        if (!nSC4UI::Host()->LoadExemplarString(description, holder, kPropItemDescriptionKey, nullptr) &&
+            !cSCPropertyHelp::GetPropertyValue(holder, kPropItemDescription, description))
+            cSCPropertyHelp::GetPropertyValue(holder, kPropExemplarName, description);
+        if (name.Strlen() == 0) continue;
+        std::uint32_t icon = 0x144161ec;
+        const bool available = situations->IsSituationAvailable(record.defaultGroup);
+        cSCPropertyHelp::GetPropertyValue(holder, available ? 0xabe1af70u : kPropItemIcon, icon);
+        const std::uint32_t sources = record.sourceBuildings;
+        std::uint32_t order = 0;
+        cSCPropertyHelp::GetPropertyValue(holder, kPropItemOrder, order);
+        if (trace)
+            std::printf("catalog: earned vehicle %08x group %08x \"%s\" available %d sources %u icon %08x order %u\n", own.instance,
+                        record.defaultGroup, name.ToChar(), available ? 1 : 0, sources, icon, order);
+        rows.push_back({.order = static_cast<int>(order), .id = own.instance, .icon = icon, .name = std::string(name.Data(), name.Strlen()),
+                        .description = std::string(description.Data(), sources != 0 ? 0 : description.Strlen()), .enabled = sources != 0});
+    }
     return rows;
 }
 

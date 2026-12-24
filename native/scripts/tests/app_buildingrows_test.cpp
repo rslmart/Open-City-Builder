@@ -1,5 +1,5 @@
-// The rows of the building palettes (app/NativeBuildingRows.cpp), from the real exemplar, civic simulator and text: a unique building that
-// already stands is greyed out, and the reason's finished text comes with its row.
+// The rows of the building and vehicle palettes (app/NativeBuildingRows.cpp), from the real exemplar, civic simulator and text: a unique building that
+// already stands is greyed out, and the reason's finished text comes with its row; a vehicle is greyed out until its building stands.
 #include <cstdio>
 
 #include "app/NativeBuildingDevelopment.h"
@@ -7,6 +7,7 @@
 #include "app/NativePlaceLot.h"
 #include "gz/cGZPersistResourceManager.h"
 #include "rz/PortMemoryStreams.h"
+#include "sc4/CitySituationManager.h"
 #include "sc4/CivicBuildingSimulator.h"
 #include "sc4/CommonIIDs.h"
 #include "sc4/Exemplar.h"
@@ -77,10 +78,19 @@ std::uint32_t submenus::IconOrMissing(std::uint32_t icon) { return icon; }
 bool submenus::UnhideInSubmenu(cISCPropertyHolder*, const Request&) { return false; }
 namespace native {
 cSC4City* HostCity() { return g_city; }
+bool g_available = false;   // a mission for the vehicle's group
+std::uint32_t g_sources = 0;
+cISCResExemplar* g_vehicle = nullptr;
+cSC4CitySituationManager* HostCitySituations() { return reinterpret_cast<cSC4CitySituationManager*>(g_lots); }   // only asked what is below
+bool NativeAutomataRecordsOf(cIGZUnknown*, std::vector<NativeAutomataRecord>& out) {
+    out = {{.exemplar = g_vehicle, .defaultGroup = 7, .sourceBuildings = g_sources}, {}};
+    return true;
+}
 const BuildingProfile* NativeBuildingProfile(std::uint32_t) { return &g_profile; }
 void NativeAllBuildingTypes(std::vector<std::uint32_t>& out) { out = {kSchool.instance}; }
 bool NativeBuildingKeyFromType(std::uint32_t, cGZPersistResourceKey& key) { key = kSchool; return true; }
 }  // namespace native
+bool cSC4CitySituationManager::IsSituationAvailable(std::uint32_t group) const { return group == 7 && native::g_available; }
 
 int main() {
     Texts texts;
@@ -116,7 +126,23 @@ int main() {
     CHECK(civic->Read(in) && civic->IsBuildingExcluded(0xbeef));
     {
         const std::vector<BuildingRow> found = rows();
-        CHECK(found.size() == 1 && !found[0].enabled && found[0].lot == 0x77 && found[0].description == "Teaches.\n\nOne in Oakville only.");
+        CHECK(found.size() == 1 && !found[0].enabled && found[0].id == 0x77 && found[0].description == "Teaches.\n\nOne in Oakville only.");
+    }
+    // a vehicle: its exemplar is the item; the picture says whether there is a mission, a standing building enables it and takes its text
+    cSCPropertyHelp::SetPropertyValue(holder, 0x8bbd735e, std::uint32_t{1});
+    cSCPropertyHelp::SetPropertyValue(holder, 0x8a2602b8, std::uint32_t{0x11});
+    cSCPropertyHelp::SetPropertyValue(holder, 0xabe1af70, std::uint32_t{0x22});
+    cSCPropertyHelp::SetPropertyValue(holder, 0x8a2602b9, std::uint32_t{3});
+    native::g_vehicle = school;
+    {
+        const std::vector<BuildingRow> found = native::VehicleRows(nullptr);
+        CHECK(found.size() == 1 && !found[0].enabled && found[0].description == "Teaches." && found[0].icon == 0x11 && found[0].order == 3);
+    }
+    native::g_sources = 2;
+    native::g_available = true;
+    {
+        const std::vector<BuildingRow> found = native::VehicleRows(nullptr);
+        CHECK(found.size() == 1 && found[0].enabled && found[0].description.empty() && found[0].icon == 0x22 && found[0].id == kSchool.instance);
     }
     g_city->SetComponent(CityComponent::CivicBuildingSimulator, nullptr);
     g_city->SetComponent(CityComponent::LotConfigurationManager, nullptr);

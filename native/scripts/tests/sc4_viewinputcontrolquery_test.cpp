@@ -2835,7 +2835,7 @@ int main() {
         // waits for them
         static std::atomic<int> gone{0};   // 1 on the main thread, 2 on the other
         struct Tool final : cSC4ViewInputControlQuery {
-            Tool() : cSC4ViewInputControlQuery(kQueryBuilding, 60000) {}
+            explicit Tool(EQueryType type = kQueryBuilding) : cSC4ViewInputControlQuery(type, 60000) {}
             ~Tool() override { gone = platform::OnMainThread() ? 1 : 2; }
         };
         struct Hooks final : platform::CityWorkerHooks {
@@ -2852,7 +2852,7 @@ int main() {
         } hooks;
         hooks.tool = new Tool;
         hooks.tool->AddRef();
-        CHECK(hooks.tool->StacksOnSimThread() && !cSC4ViewInputControlQuery(cSC4ViewInputControlQuery::kQueryNetwork, 1).StacksOnSimThread());
+        CHECK(hooks.tool->StacksOnSimThread());
         Callout box;
         host.callout = &box;
         host.view.window = viewWin;
@@ -2881,6 +2881,54 @@ int main() {
             const platform::CityReleaseWindow free;
             platform::ToolReplyQueue().Run();
             CHECK(box.refs == 0 && wait([] { return gone != 0; }) && gone == 2);
+        }
+        // the routes' query: its legend's windows too are made and removed by the main thread's answers
+        host.callout = nullptr;
+        cIGZWin* panels[2];
+        const auto start = [&] {   // the tool, and the window that the script gives
+            auto* parent = new cGZWin(&host.mgr);
+            for (int i = 0; i < 2; ++i) {
+                panels[i] = new cGZWin(&host.mgr);
+                panels[i]->SetID(i ? cSC4ViewInputControlQuery::kLegendExpandedChild : cSC4ViewInputControlQuery::kLegendMinimizedChild);
+                CHECK(parent->ChildAdd(panels[i]));
+            }
+            parent->AddRef();
+            host.legendParent = parent;
+            host.legendInstances.clear();
+            host.attached = host.detached = 0;
+            hooks.tool = new Tool(cSC4ViewInputControlQuery::kQueryNetwork);
+            hooks.tool->AddRef();
+            hand(1);
+            CHECK(hooks.tool->StacksOnSimThread() && host.legendInstances.empty());
+            return parent;
+        };
+        const auto answers = [] {
+            const platform::CityReleaseWindow free;
+            platform::ToolReplyQueue().Run();
+        };
+        start();
+        answers();
+        CHECK(host.legendInstances.size() == 1 && host.attached == 2 && panels[0]->GetParentWin() == viewWin);
+        hand(2);
+        CHECK(host.detached == 0 && panels[0]->GetParentWin() == viewWin);
+        answers();
+        CHECK(host.detached == 2);
+        {   // ended before the answer that makes them: none are made
+            cGZWin* const parent = start();
+            hand(2);
+            answers();
+            CHECK(host.legendInstances.empty() && host.attached == 0);
+            host.legendParent = nullptr;
+            parent->Release();
+        }
+        {   // the same with the city left
+            cGZWin* const parent = start();
+            platform::ToolReplyQueue().Drop();
+            answers();
+            CHECK(host.legendInstances.empty() && host.attached == 0 && hooks.tool->Shutdown());
+            hooks.tool->Release();
+            host.legendParent = nullptr;
+            parent->Release();
         }
         platform::CityShutdownRelease();
     }
