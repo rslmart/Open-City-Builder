@@ -2006,6 +2006,19 @@ int main() {
         loader->comesFrom = 1000;
         change(two);
         CHECK(host.wallModelCalls == 4 && far->placeable->zooms != 0);
+        // a save photographs the whole city: nothing is left to the load until its pictures are taken
+        const auto unmade = [far] { far->placeable->zooms = far->placeable->rotations = 0; };
+        loader->comesFrom = 40;
+        unmade();
+        FakeMessage picture;
+        picture.type = sc4::kMessageRegionPictureBegin;
+        maker->DoMessage(&picture);
+        change(one);
+        CHECK(host.wallModelCalls == 5 && far->placeable->zooms != 0);
+        maker->EndWholeCityLoads();
+        unmade();
+        change(two);
+        CHECK(host.wallModelCalls == 5 && far->placeable->zooms == 0);
         maker->Release();
         for (cISC4Occupant* occupant : occupants.occupants) {
             static_cast<FakeOccupant*>(occupant)->placeable->Release();

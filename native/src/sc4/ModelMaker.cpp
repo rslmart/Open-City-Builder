@@ -525,6 +525,8 @@ bool cSC4ModelMaker::DoMessage(cIGZMessage2* message) {
         const int level = g_host ? g_host->RenderDetailLevel() : 0;
         nModelLODOffset = level < 3 ? level : 2;
         if (level < 1) nModelLODOffset = 0;
+    } else if (type == kMessageRegionPictureBegin) {
+        wholeCityNow_ = true;   // port: until EndWholeCityLoads
     } else if (type == kMessageSuspendLoading) {
         loadingSuspended_ = true;
         if (backgroundLoading_ && backgroundLoader_) backgroundLoader_->SuspendLoading();
@@ -1128,7 +1130,7 @@ bool cSC4ModelMaker::OccupantFilterIterationFunction(cISC4Occupant* occupant) {
 bool cSC4ModelMaker::NeedsModelsNow(cISC4Occupant* occupant, cISC43DPlaceableObject* placeable, std::uint32_t type) const {
     if (type != kModelOccupantTypeNetwork && (placeable->GetZoomLevelsCreatedFor() >> (zoom_ & 0x1f) & 1) != 0 &&
         (placeable->GetRotationsCreatedFor() >> (rotation_ & 0x1f) & 1) != 0) return false;
-    if (!backgroundLoading_ || !backgroundLoader_ || !loadTaskActive_) return true;
+    if (wholeCityNow_ || !backgroundLoading_ || !backgroundLoader_ || !loadTaskActive_) return true;
     SC4CellRect cells{};
     occupant->GetBoundingCityCells(cells);
     const bool inView = groundRect_.x0 <= cells.x1 && cells.x0 <= groundRect_.x1 && groundRect_.z0 <= cells.z1 && cells.z0 <= groundRect_.z1;

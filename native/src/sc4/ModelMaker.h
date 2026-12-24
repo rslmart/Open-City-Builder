@@ -150,6 +150,7 @@ constexpr std::uint32_t kMessageBuildingCompletionChanged = 0x2977ae2f;
 constexpr std::uint32_t kMessageDeferredOccupantOperations = 0x49d968c4;
 constexpr std::uint32_t kMessageUnloadModels = 0xba44eb51;
 constexpr std::uint32_t kMessageSuspendLoading = 0xcad61e00;
+constexpr std::uint32_t kMessageRegionPictureBegin = 0x4ab04cbe;   // a save is about to photograph the whole city (RegionViewThumbnail.h)
 constexpr std::uint32_t kMessageResumeLoading = 0xead61e16;
 constexpr std::uint32_t kMessageBackgroundLoaderCommunication = 0x86ad10ee;
 
@@ -492,7 +493,7 @@ public:
     // Port: a save loads whole zooms at once from its start to its end (+0xc0, messages 0x26c63343 / 0x26c63345) because
     // its thumbnail pass photographs the whole city. Once the pictures are taken the pass calls this, so the player's own
     // zoom comes back through the background loader (the view first) instead of as one more whole-city load.
-    void EndWholeCityLoads() { cityLoaded_ = false; }
+    void EndWholeCityLoads() { cityLoaded_ = false; wholeCityNow_ = false; }
     // Port: while held (+0x5c) a new view filter is taken but the city is not
     // walked for it. For a filter another one replaces before anything is drawn: that one's walk sets every occupant and
     // terrain cell anew. A zoom or rotation change must not come while it is held.
@@ -568,6 +569,7 @@ private:
     std::uint8_t padF9_[7] = {};
     IModelBackgroundLoader* backgroundLoader_ = nullptr;   // +0x100
     bool cityLoaded_ = false;                       // +0x108
+    bool wholeCityNow_ = false;                     // port: the whole city is photographed, no model is left to the running load
     bool ignoreMissingModels_ = false;              // +0x109
     bool unloadPending_ = false;                    // +0x10a
     bool loadingSuspended_ = false;                 // +0x10b
