@@ -103,27 +103,33 @@ public:
         const Handled scope(handling_);
         for (;;) {
             ToolEvent event;
-            if (const Answer answer = NextAnswer()) {
-                answer();
-                continue;
-            }
+            Answer answer;
             {
                 const std::lock_guard<std::mutex> lock(mutex_);
-                CityLockData().toolEvents.store(false, std::memory_order_relaxed);
-                turn_.store(false, std::memory_order_relaxed);
-                if (waiting_.empty() || CityLockData().asking) return;
-                event = waiting_.front();
+                if (!answers_.empty()) {   // looked for under the lock that clears the flag: one that comes now sets it again
+                    answer = std::move(answers_.front());
+                    answers_.pop_front();
+                } else {
+                    CityLockData().toolEvents.store(false, std::memory_order_relaxed);
+                    turn_.store(false, std::memory_order_relaxed);
+                    if (waiting_.empty() || CityLockData().asking) return;
+                    event = waiting_.front();
+                }
+            }
+            if (answer) {
+                answer();
+                continue;
             }
             const bool taken = takes(std::as_const(event));
             {
                 const std::lock_guard<std::mutex> lock(mutex_);
                 if (!taken) {
                     turn_.store(true, std::memory_order_relaxed);
-                    CityLockData().toolEvents.store(false, std::memory_order_relaxed);   // one may have come meanwhile
+                    CityLockData().toolEvents.store(!answers_.empty(), std::memory_order_relaxed);   // an event may have come meanwhile, or an answer
                     return;
                 }
                 waiting_.pop_front();
-                CityLockData().toolEvents.store(!waiting_.empty(), std::memory_order_relaxed);
+                CityLockData().toolEvents.store(!waiting_.empty() || !answers_.empty(), std::memory_order_relaxed);
                 waits_.longestMs = std::max(waits_.longestMs, PerfNowMs() - event.at);
                 ++waits_.count;
             }
@@ -146,7 +152,7 @@ public:
                 if (next == waiting_.end()) return;
                 event = std::move(*next);
                 waiting_.erase(next);
-                if (waiting_.empty()) CityLockData().toolEvents.store(false, std::memory_order_relaxed);
+                if (waiting_.empty() && answers_.empty()) CityLockData().toolEvents.store(false, std::memory_order_relaxed);
             }
             AssertCityOwner("a call for the city");
             const EventMods held(-1);
@@ -260,13 +266,6 @@ private:
         explicit Handled(int& d) : depth(d) { ++depth; }
         ~Handled() { --depth; }
     };
-    Answer NextAnswer() {
-        const std::lock_guard<std::mutex> lock(mutex_);
-        if (answers_.empty()) return {};
-        Answer answer = std::move(answers_.front());
-        answers_.pop_front();
-        return answer;
-    }
 
     std::mutex mutex_;   // the queue and its waits; the last of the lock order
     std::deque<ToolEvent> waiting_;
@@ -311,9 +310,9 @@ void AskInTurn(Show show, After after) {
 }
 template <class Show>
 auto AskInTurn(Show show) {   // where it waits nothing has a use for what it returns
-    decltype(show()) result{};
-    AskInTurn(std::move(show), [&result, here = !OnSimThread() && !tAheadOfSave](auto got) { if (here) result = got; });
-    return result;
+    if (!OnSimThread() && !tAheadOfSave) return show();
+    AskInTurn(std::move(show), [](const auto&) {});
+    return decltype(show()){};
 }
 
 // What a tool on the simulation thread wants of the windows. The main thread makes these calls in its next frame, in order, without the city
