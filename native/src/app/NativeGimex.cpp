@@ -24,6 +24,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "gz/Buffer.h"
@@ -395,19 +396,13 @@ bool DecodeGif(const std::vector<std::uint8_t>& data, Stream& s) {
             }
             return true;
         };
-        // rows in file order, or the four interlaced passes; the passes count from the image's own top, as the original does
-        int y = top, step = 8;
-        for (int line = 0; line < height; ++line) {
-            if (!row(s.bgra.data() + static_cast<std::size_t>(y) * screenWidth + left, width)) return false;
-            if (!(flags & 0x40)) {
-                ++y;
-            } else {
-                y += step;
-                if (y >= height) {
-                    if ((step - 1) & y) step >>= 1;
-                    y = step >> 1;
-                }
-            }
+        // Rows in file order, or the four interlaced passes, counted from the image's own top. A picture under
+        // 5 rows has passes without a row.
+        const bool interlaced = flags & 0x40;
+        for (const auto [begin, step] : {std::pair{0, 8}, {4, 8}, {2, 4}, {1, 2}}) {
+            for (int y = interlaced ? begin : 0; y < height; y += interlaced ? step : 1)
+                if (!row(s.bgra.data() + static_cast<std::size_t>(top + y) * screenWidth + left, width)) return false;
+            if (!interlaced) break;
         }
         if (blockLeft > size - at) return false;
         at += blockLeft;
