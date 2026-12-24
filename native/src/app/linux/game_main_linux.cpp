@@ -1193,13 +1193,6 @@ struct FrameLaps {
             std::snprintf(lock, sizeof lock, " lockwait=%.2f lockhold=%.1f ticks=%u rel=%.1f lockheld=%.1f lockparts=%u stood=%.1f", city.waitMs, city.holdMs, city.ticks,
                           city.releasedMs, city.heldMs, city.heldParts, city.stoodMs);
         }
-        std::string waits;   // platform/WaitProbe.h; and the thread check's frames that had the city by no name, so far
-        if (platform::CityWorkerExists()) {
-            waits = platform::TakeLockWaitFields();
-#if defined(OCB_THREADCHECK)
-            waits += " unnamed=" + std::to_string(platform::CityLockData().unnamedFrames);
-#endif
-        }
         char turns[200] = "";   // the frame goes by turns: whether it had one; so far such frames, turns, tries that failed, waits and why
         if (const platform::CityLockState& city = platform::CityLockData(); city.loop)
             std::snprintf(turns, sizeof turns, " byturns=%d turn=%d pictures=%llu turns=%llu refused=%llu waits=%llu store=%llu frame=%llu", int(city.turns), int(turn),
@@ -1214,6 +1207,7 @@ struct FrameLaps {
         }
         if (!gMoveHeld.empty()) scene += " moveheld=" + std::exchange(gMoveHeld, {});
         if (turn && platform::CityLockData().loop) scene += " turncause=" + platform::TurnCauseNames(gTurnCauses);
+        const std::string waits = platform::CityWaitFields();   // last: the fields above take locks that are counted
         platform::PerfNote("frame %6.1f ms%s |%s draws %u%s rbutton %d%s%s%s%s", interval, interval > 25 ? " SLOW" : "", line.c_str(),
                            total - draws, state, int(rightButton), lock, waits.c_str(), turns, scene.c_str());
         scene.clear();
@@ -1222,7 +1216,7 @@ struct FrameLaps {
 } gLaps;
 
 double ScriptNowMs() { return platform::FixedStep() ? platform::ClockPeekMs() : NowMs(); }
-void Frame();
+void Frame(bool ordinary = false);
 // A scenario's camera change (zoom, rotation, look): frames until the background model loader has the view's models in, so
 // the scenario's next step sees the city the player would see a moment later (SC4_NOMODELWAIT: no wait, the load is watched).
 void WaitForViewModels() {
@@ -1549,9 +1543,18 @@ bool FrameGoesByTurns() {
     return render && render->Movers() && native::g_groundScene && native::g_groundScene->HasSurface();
 }
 
-void Frame() {
+// A script plays live input in the ordinary loop (PlayInput, the verb `stall`): the frames that its pumps run (SdlClick and its like) are
+// that loop's too. Not a frame inside something else (a dialog's).
+bool gLoopInput = false;
+struct LoopInput {
+    const bool was = std::exchange(gLoopInput, true);
+    ~LoopInput() { gLoopInput = was; }
+};
+
+void Frame(bool ordinary) {   // ordinary: one of the game's own loop, or of a script's that stands for it (platform::CityFrameCheck)
+    ordinary = ordinary || (gLoopInput && platform::CityLockData().nest == 0);
     platform::NestScope nest;   // nothing inside a frame opens a release window of the city lock
-    platform::CityCheckFrameBegins(gAppWindow && gAppWindow->View3D());
+    const platform::CityFrameCheck check(ordinary, gAppWindow && gAppWindow->View3D());
     const bool byTurns = FrameGoesByTurns();
     if (byTurns) FrameFree();
     const std::uint32_t causes = byTurns ? MainCauses() : 0;   // before the input is handled
@@ -1607,7 +1610,7 @@ void Frame() {
     }
     gLaps.Lap("gfx");
     native::NoteTextureMemory();
-    platform::CityCheckFrameEnds();
+    check.Ends();
     gLaps.End(gDriver ? gDriver->DrawCalls() : 0, gAppWindow ? gAppWindow->View3D() : nullptr, (gButtons & SDL_BUTTON_RMASK) != 0);
 }
 
@@ -2347,7 +2350,7 @@ void PumpEvents() {
 
 // A script's input verbs with the simulation thread (app/ScriptView.h): what they push, pump or command arrives as a player's input does.
 void PlayInput(const std::function<void()>& input) {
-    const auto frame = [] { PumpEvents(); Frame(); Nap(); };
+    const auto frame = [] { PumpEvents(); Frame(true); Nap(); };
     const auto waits = [] {
         sc4::cSC43DRender* render = native::CityRenderer();
         // (keys, commands and catalog clicks reach the tools through their queue: the next verb comes after them)
@@ -2355,6 +2358,7 @@ void PlayInput(const std::function<void()>& input) {
         return !native::HeldInput().Empty() || !platform::ToolEventQueue().Empty() || platform::ToolEventQueue().Changing() ||
                (render && !native::GraphicsDrawPaused() && render->ViewWaits(false));
     };
+    const LoopInput mark;
     native::PlayScriptInput(frame, waits, input);
 }
 
@@ -2591,7 +2595,7 @@ bool MoveViewAsAPlayer(std::function<void()> move, std::function<void()> held, b
         native::HandleToolEvents();
         held();
     };
-    return native::MoveScriptView({[] { Frame(); Nap(); }, free, std::move(move), fetched, waits}, times);
+    return native::MoveScriptView({[] { Frame(true); Nap(); }, free, std::move(move), fetched, waits}, times);
 }
 
 // The script's verbs that change the city and run no frame of their own: each is one exclusive use of it (excl=script). A verb that
@@ -2633,10 +2637,44 @@ int RunScenario(const std::string& path) {
             int n = 0; words >> n;
             for (int i = 0; i < n; ++i) { Frame(); Nap(); }
 #if defined(OCB_THREADCHECK)
-        } else if (command == "stall") {   // stall sim|draw MS: once, the next step (with the city) or the next draw of a step's picture sleeps MS (platform/WaitProbe.h)
-            std::string where; int ms = 0; words >> where >> ms;
-            if ((where != "sim" && where != "draw") || ms <= 0) { std::printf("scenario %d: stall sim|draw MS\n", number); return 4; }
-            platform::StallArmed(where == "sim" ? platform::StallAt::Sim : platform::StallAt::Draw) = ms;
+        } else if (command == "stall") {   // stall sim|draw MS [X Y PANEL]: the game's own loop for MS ms as it is; then the next step (with the city) or the
+            // next draw of a step's picture stands for MS ms (platform/WaitProbe.h). Printed for both, under the same frame cap: the frames and
+            // the longest one. X Y PANEL: a real left click there (window points) once a step stands; it is answered when the window PANEL
+            // (hex id), not shown before, is shown. The log's frame lines from "stall sim begins" to "ends" have the waits.
+            std::string where, panelHex; int ms = 0; words >> where >> ms;
+            float x = 0, y = 0;
+            const bool click = bool(words >> x >> y >> panelHex);
+            const auto shown = [panel = std::uint32_t(std::strtoul(panelHex.c_str(), nullptr, 16))] { return FindShownWindow(gMgr->GetMainWindow(), panel) != nullptr; };
+            if ((where != "sim" && where != "draw") || ms <= 0 || (click && shown())) { std::printf("scenario %d: stall sim|draw MS [X Y PANEL], PANEL not shown yet\n", number); return 4; }
+            static std::atomic<int> state;   // 1: it stands, 2: it is over
+            state = 0;
+            const LoopInput mark;
+            const platform::CityLoop loop;
+            int frames[2] = {};
+            double longest[2] = {}, clicked = 0, answered = 0;
+            const auto frame = [&] {
+                const int before = state;
+                const double began = NowMs();
+                PumpEvents(); Frame(true); Nap();
+                const int run = before != 2 && state != 0;   // it stood in this frame
+                ++frames[run];
+                longest[run] = std::max(longest[run], NowMs() - began);
+            };
+            for (const double end = NowMs() + ms; NowMs() < end;) frame();
+            platform::StallArm(where == "sim" ? platform::StallAt::Sim : platform::StallAt::Draw, [ms] {
+                state = 1;
+                std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+                state = 2;
+            });
+            for (const double end = NowMs() + ms + 20000; NowMs() < end && (state != 2 || (clicked > 0 && answered == 0));) {
+                if (click && clicked == 0 && state == 1) clicked = NowMs(), SdlClick(x, y);
+                frame();
+                if (clicked == 0 || answered > 0 || !shown()) continue;
+                answered = NowMs();
+                std::printf("stall %s: the click's panel is shown after %.0f ms, %s\n", where.c_str(), answered - clicked, state == 1 ? "during it" : "when it is over");
+            }
+            std::printf("stall %s: %d frames, the longest %.1f ms, as it is; %d frames, the longest %.1f ms, while it stood\n", where.c_str(), frames[0], longest[0], frames[1], longest[1]);
+            if (state != 2 || (click && answered == 0)) { std::printf("scenario %d: no stall, or the panel is not shown\n", number); return 4; }
 #endif
         } else if (command == "tapat") {   // tapat X Y: a real SDL left click at a game point (in window points, where the frame shows it)
             int gx = 0, gy = 0; words >> gx >> gy;
@@ -2692,11 +2730,11 @@ int RunScenario(const std::string& path) {
                 if (drag && n == 0) button(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y);
                 if (!half.empty() && !held && ScriptNowMs() >= start + ms / 2) key(held = true);
                 if (held && ScriptNowMs() >= start + ms / 2 + 100) { key(held = false); half.clear(); }
-                PumpEvents(); Frame(); Nap();
+                PumpEvents(); Frame(true); Nap();
             }
             if (held) key(false);
             if (drag) button(SDL_EVENT_MOUSE_BUTTON_UP, x, y);
-            for (int i = 0; i < 5; ++i) { PumpEvents(); Frame(); Nap(); }
+            for (int i = 0; i < 5; ++i) { PumpEvents(); Frame(true); Nap(); }
         } else if (command == "sdlclick") {   // sdlclick X Y: a real SDL left click in window points, through the live event path
             float x = 0, y = 0; words >> x >> y;
             PlayInput([x, y] { SdlClick(x, y); });
@@ -3604,7 +3642,7 @@ int RunScenario(const std::string& path) {
             int ms = 0; words >> ms;
             const double end = ScriptNowMs() + ms;
             const platform::CityLoop loop;   // as the game's own loop
-            while (ScriptNowMs() < end) { Frame(); Nap(); }
+            while (ScriptNowMs() < end) { Frame(true); Nap(); }
         } else if (command == "simdays") {   // simdays N [FRAMES]: frames without naps until the simulator is N days further (at most FRAMES frames); the frame count and the machine's time say how the run went
             int days = 0, limit = 0; words >> days >> limit;
             if (limit <= 0) limit = days * 600 + 2000;
@@ -3665,7 +3703,7 @@ int RunScenario(const std::string& path) {
             {
                 const platform::CityLoop loop;   // as the game's own loop: between two pictures the day is that of the last tick's end
                 const auto day = [] { return FreeOfCity() ? native::g_shownCity.Now().dateNumber : native::NativeSimDayNumber(); };
-                while (day() - start < static_cast<std::uint32_t>(days) && ScriptNowMs() < end) { Frame(); Nap(); }
+                while (day() - start < static_cast<std::uint32_t>(days) && ScriptNowMs() < end) { Frame(true); Nap(); }
             }
             native::NativeSimCounters("wait-days");
             const std::uint32_t passed = native::NativeSimDayNumber() - start;
@@ -5282,7 +5320,7 @@ int main(int argc, char** argv) {
         int n = 0;
         while (!gQuit) {
             PumpEvents();
-            Frame();
+            Frame(true);
             Present();
             if (frames > 0 && ++n >= frames) break;
         }

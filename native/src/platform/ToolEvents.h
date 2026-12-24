@@ -298,19 +298,19 @@ public:
     template <class Call>
     void Make(Call&& call) {   // at once where this is not the simulation thread
         if (!OnSimThread()) return call();
-        const std::lock_guard<std::mutex> lock(mutex_);
+        const std::lock_guard lock(mutex_);
         waiting_.push_back(std::forward<Call>(call));
     }
     void Run() {   // main thread
         std::deque<std::function<void()>> calls;
         {
-            const std::lock_guard<std::mutex> lock(mutex_);
+            const std::lock_guard lock(mutex_);
             calls.swap(waiting_);
         }
         for (const auto& call : calls) call();
     }
     void Drop() {   // the city view goes
-        const std::lock_guard<std::mutex> lock(mutex_);
+        const std::lock_guard lock(mutex_);
         waiting_.clear();
     }
 

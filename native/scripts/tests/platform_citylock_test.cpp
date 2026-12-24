@@ -250,7 +250,7 @@ int main() {
     }
     // a day the worker passes right after the release, before the wait starts, still ends the wait at once
     {
-        const auto daysPassed = [&s] { std::lock_guard<std::mutex> lock(s.wakeMutex); return s.days; };
+        const auto daysPassed = [&s] { std::lock_guard lock(s.wakeMutex); return s.days; };
         const std::uint64_t daysBefore = daysPassed();
         fake.once = true;                           // one tick, one day, then no more
         fake.tickMs = 200.0;
@@ -258,7 +258,7 @@ int main() {
         CityReleaseWindow window;
         const double limit = Now() + 5000;
         {   // the count is held up: the worker keeps the city lock until its day is counted, or the day would fall to a later window
-            std::unique_lock<std::mutex> lock(s.wakeMutex);
+            std::unique_lock lock(s.wakeMutex);
             while (fake.ticks == ticks0 && Now() < limit) {   // the worker needs it too on its way to the tick
                 lock.unlock();
                 Sleep(0.5);
