@@ -832,35 +832,39 @@ void cSC4View3DWin::RecalcScrollVelocity() {                                // 0
 
 void cSC4View3DWin::DoScrollBegin() {                                       // 0x100781b86
     platform::PerfNote("view: scroll begin");
-    if (host_) host_->PostGameMessage(kMsgViewScrollBegin);
-    cSC4RenderProperties* global = host_ ? host_->GlobalRenderProperties() : nullptr;
-    if (!global || !global->BoolValue(kPropNoPartialBackingStoreCopies)) return;
-    cSC4RenderProperties* app = host_ ? host_->AppRenderProperties() : nullptr;
-    if (app && app != &renderProperties_) {
-        renderProperties_ = *app;   // +0x540 := the live properties (the snapshot DoScrollEnd restores)
-        renderPropertiesAux_ = 0;   // the dword at the source's +0x10 is not modelled by the port's class
-    }
-    // The switches are turned off on the *live* object (0x100781bf4 onwards), not on the snapshot.
-    if (app) {
-        app->SetBoolValue(kPropRenderShadows, false);
-        app->SetBoolValue(kPropRenderDecals, false);
-        app->SetBoolValue(kPropRenderAutomata, false);
-        app->SetBoolValue(kPropRenderParticleEffects, false);
-        app->SetFloatValue(kPropRenderModelThreshold, app->FloatValue(kPropRenderModelThresholdScroll));
-    }
-    if (host_) host_->SetScrollLightingHighlight();
+    if (!host_) return;
+    host_->PostGameMessage(kMsgViewScrollBegin);
+    host_->AskCity([this] {   // port: the render properties and the light are the city's, whose step draws with them
+        cSC4RenderProperties* global = host_->GlobalRenderProperties();
+        if (!global || !global->BoolValue(kPropNoPartialBackingStoreCopies)) return;
+        cSC4RenderProperties* app = host_->AppRenderProperties();
+        if (app && app != &renderProperties_) {
+            renderProperties_ = *app;   // +0x540 := the live properties (the snapshot DoScrollEnd restores)
+            renderPropertiesAux_ = 0;   // the dword at the source's +0x10 is not modelled by the port's class
+        }
+        // The switches are turned off on the *live* object (0x100781bf4 onwards), not on the snapshot.
+        if (app) {
+            app->SetBoolValue(kPropRenderShadows, false);
+            app->SetBoolValue(kPropRenderDecals, false);
+            app->SetBoolValue(kPropRenderAutomata, false);
+            app->SetBoolValue(kPropRenderParticleEffects, false);
+            app->SetFloatValue(kPropRenderModelThreshold, app->FloatValue(kPropRenderModelThresholdScroll));
+        }
+        host_->SetScrollLightingHighlight();
+    });
 }
 
 void cSC4View3DWin::DoScrollEnd() {                                         // 0x100781908
     platform::PerfNote("view: scroll end");
-    if (host_) host_->PostGameMessage(kMsgViewScrollEnd);
-    cSC4RenderProperties* global = host_ ? host_->GlobalRenderProperties() : nullptr;
-    if (!global || !global->BoolValue(kPropNoPartialBackingStoreCopies)) return;
-    if (global != &renderProperties_) {   // port: at once, as DoScrollBegin changes them
-        renderPropertiesAux_ = 0;
-        *global = renderProperties_;
-    }
-    host_->AskCity([this] {   // port: the light and what the renderer draws again are the city's
+    if (!host_) return;
+    host_->PostGameMessage(kMsgViewScrollEnd);
+    host_->AskCity([this] {   // port: the city's as at the begin, and after it in the order asked
+        cSC4RenderProperties* global = host_->GlobalRenderProperties();
+        if (!global || !global->BoolValue(kPropNoPartialBackingStoreCopies)) return;
+        if (global != &renderProperties_) {
+            renderPropertiesAux_ = 0;
+            *global = renderProperties_;
+        }
         host_->RestoreLighting();
         if (renderer_) renderer_->ForceFullRedraw();
     });

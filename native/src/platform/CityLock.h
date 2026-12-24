@@ -143,7 +143,9 @@ struct CityLockState {
     std::uint32_t switches = 0;                // main thread only: how often the worker was hidden or shown again
     int nest = 0;                              // the main thread's nesting depth (main thread only)
     int parkDepth = 0;                         // park scopes; read and written with the lock held
-    bool asking = false;                       // the same: a tool has asked for a dialog and has no answer yet (platform/ToolEvents.h): no tick, no step
+    // A tool has asked for a dialog and has no answer yet (platform/ToolEvents.h): no tick, no step. Written with the lock held; the main thread
+    // reads it without too, before it takes the city for a save.
+    std::atomic<bool> asking{false};
     bool quit = false;                         // persistent once set; with the lock held
     bool stepsAlone = false;                   // with the lock held: ... and come without a turn too (the frames go by turns)
     bool stepsHere = false, stepAsked = false; // with the lock held: the steps are the simulation thread's; one is due (CityHandStep)

@@ -1,5 +1,4 @@
 #include <atomic>
-#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -10,6 +9,7 @@
 #include "gz/cGZDBSegmentPackedFile.h"
 #include "gz/cGZPersistResourceKeyList.h"
 #include "gz/cGZPersistResourceManager.h"
+#include "city_owner.h"
 #include "platform/ToolEvents.h"
 #include "render/scene/SceneLink.h"
 #include "rz/cRZString.h"
@@ -252,10 +252,7 @@ int main() {
         diedOn = {};
         CHECK(cache->CacheResource(keyA, *new Probe(&diedOn)));
         platform::CityCall([&] { CHECK(!platform::OnMainThread() && cache->ForceGarbageCollection()); }, true);
-        {
-            platform::CityReleaseWindow window;
-            for (int i = 0; i < 2000 && !platform::ToolEventQueue().Empty(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
+        CHECK(LetTheOwner([] { return platform::ToolEventQueue().Empty(); }));
         CHECK(!cache->HasCachedResource(keyA) && diedOn == std::thread::id{});
         platform::ToolReplyQueue().Run();   // the main thread's next frame
         CHECK(diedOn == std::this_thread::get_id());

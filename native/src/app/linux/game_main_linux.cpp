@@ -1447,7 +1447,7 @@ void FrameFree() {
     if (!posted) gMgr->Pump();
     if (!app) return;
     if (IdlePass() && app->IdleWorkDue()) app->OnIdle(0);   // without the city: what it has for the city it calls there
-    TickAutoSave();
+    if (platform::CityWorkerHidden()) TickAutoSave();       // a tutorial city: here, as before
 }
 
 // A frame's work on the city and on everything that is not the picture alone. In a frame that goes by turns: only when it has one, and
@@ -1559,10 +1559,9 @@ void Frame() {
     platform::FixedStepFrame();
     if (platform::DetTraceOn()) { static std::uint64_t frame = 0; platform::DetTrace("frame", ++frame); }
     gLaps.Start();
-    if (turn) {
-        if (byTurns) DrainInput();   // else PumpEvents did
-        FrameTurn(byTurns);
-    }
+    if (turn && byTurns) DrainInput();   // else PumpEvents did
+    if (byTurns && !platform::CityWorkerHidden()) TickAutoSave();   // behind this frame's input
+    if (turn) FrameTurn(byTurns);
     if (!turn) {   // the city view's picture and the windows over it, without the city
         native::TickWindows(false);
         InvalidateTree(gMgr->GetMainWindow());

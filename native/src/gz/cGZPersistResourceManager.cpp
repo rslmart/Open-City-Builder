@@ -283,8 +283,9 @@ bool cGZPersistCacheStrategyBasic::GarbageCollect() {
         cIGZPersistResource* resource = it->second;
         if (resource && resource->GetRefCount() < 2) {
             // port (simthread): the cache's reference is let go on the main thread. An image's buffers hold driver textures and a cursor
-            // is the window system's: the simulation thread may free neither. (At once on the main thread.)
-            platform::ToolReplyQueue().Make([held = std::shared_ptr<cIGZPersistResource>(resource, [](cIGZPersistResource* r) { r->Release(); })] {});
+            // is the window system's: the simulation thread may free neither.
+            if (!platform::OnSimThread()) resource->Release();
+            else platform::ToolReplyQueue().Make([held = std::shared_ptr<cIGZPersistResource>(resource, [](cIGZPersistResource* r) { r->Release(); })] {});
             ++released;
             it = cache_.erase(it);
         } else {

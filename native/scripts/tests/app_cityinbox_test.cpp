@@ -5,12 +5,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
-#include <thread>
 
 #include "app/CameraMail.h"
 #include "app/CityInbox.h"
 #include "app/NativeWinMgr.h"
 #include "app/ShownCity.h"
+#include "city_owner.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -28,6 +28,7 @@ struct Listener final : cIGZMessageTarget2 {
     int refs = 0, touched = 0;
     std::vector<std::uint32_t> got;
     sc4::CameraZoomRotation before, now;
+    std::string heard;   // each message's before and after
     bool QueryInterface(std::uint32_t, void**) override { return false; }
     std::uint32_t AddRef() override { ++touched; return std::uint32_t(++refs); }
     std::uint32_t Release() override { ++touched; return std::uint32_t(--refs); }
@@ -36,13 +37,13 @@ struct Listener final : cIGZMessageTarget2 {
         got.push_back(m->GetType());
         before = *static_cast<const sc4::CameraZoomRotation*>(m->GetVoid1());
         now = *static_cast<const sc4::CameraZoomRotation*>(m->GetVoid2());
+        for (int n : {before.zoom, before.rotation, now.zoom, now.rotation}) heard += std::to_string(n);
         return true;
     }
 };
 // The simulation thread has the city until it has taken every call that waits.
 void LetTheOwnerRun() {
-    platform::CityReleaseWindow window;
-    for (int i = 0; i < 2000 && !platform::ToolEventQueue().Empty(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    LetTheOwner([] { return platform::ToolEventQueue().Empty(); });
 }
 }  // namespace
 
@@ -92,7 +93,7 @@ int main() {
     {
         platform::CityReleaseWindow window;   // ... without the city: its owner's
         native::AskCity([&] { note(), done += 'e'; });
-        for (int i = 0; i < 2000 && !platform::ToolEventQueue().Empty(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        LetTheOwnerRun();
     }
     CHECK(done == "b.-c.-de" && made == 7 && onSim == 7);
     paint("f");
@@ -107,7 +108,9 @@ int main() {
         server->AddRef();
         Listener drawing, city, later;
         window = &later;
-        server->HoldForWindows([](cIGZMessageTarget2* target) { return target == window; }, nullptr);
+        static Listener* drawn = nullptr;   // the renderer is the main thread's to the server too
+        drawn = &drawing;
+        server->HoldForWindows([](cIGZMessageTarget2* target) { return target == window || target == drawn; }, nullptr);
         server->AddNotification(&drawing, sc4::kMsgCameraTargetDone);
         server->AddNotification(&city, sc4::kMsgCameraTargetDone);
         server->AddNotification(&later, sc4::kMsgCameraTargetDone);
@@ -122,14 +125,21 @@ int main() {
             const platform::PaintScope painting(true);
             native::MailCameraMessage(message, server, {&drawing, nullptr});
         }
-        message->Release();
         before = now = {};   // the camera goes on
         CHECK(drawing.got.size() == 1 && city.got.empty() && city.touched == 0 && drawing.touched == 0);
         LetTheOwnerRun();
         CHECK(drawing.got.size() == 1 && city.got.size() == 1 && later.got.empty());
         CHECK(city.before.zoom == 1 && city.before.rotation == 2 && city.now.zoom == 3 && city.now.rotation == 0);
-        server->SendHeld();   // a window hears it in a turn, after the call is gone: what it reads is still there
-        CHECK(later.got.size() == 1 && later.before.zoom == 1 && later.before.rotation == 2 && later.now.zoom == 3 && later.now.rotation == 0);
+        before = {3, 0}, now = {4, 1};   // and moves once more before a window has heard of the first move
+        {
+            const platform::PaintScope painting(true);
+            native::MailCameraMessage(message, server, {&drawing, nullptr});
+        }
+        message->Release();
+        LetTheOwnerRun();
+        server->SendHeld();   // a window hears them in a turn, after the calls are gone: each with its own views
+        CHECK(later.heard == "12303041");
+        CHECK(drawing.got.size() == 2);   // and the drawing, which heard both at once, not again
         server->RemoveNotification(&drawing, sc4::kMsgCameraTargetDone);
         server->RemoveNotification(&city, sc4::kMsgCameraTargetDone);
         server->RemoveNotification(&later, sc4::kMsgCameraTargetDone);

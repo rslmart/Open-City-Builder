@@ -17,6 +17,12 @@ namespace native {
 // listener, the city's too, and apply waiting subscriptions. They ignore the types they did not subscribe to. Everybody else, windows
 // too (the city view hands a camera move on to its tools as a mouse move), hears a copy from the city's owner (app/CityInbox.h). Several
 // moves are not merged: a move ends camera following and loads models along its way.
+
+// The copy keeps its own before / after views: a window hears it later, in a turn, and reads them then.
+struct CameraMessageCopy final : cRZMessage2Standard {
+    sc4::CameraZoomRotation before, now;
+};
+
 inline void MailCameraMessage(cIGZMessage2Standard* message, cGZMessageServer2* server, std::initializer_list<cIGZMessageTarget2*> drawing) {
     using View = sc4::CameraZoomRotation;
     for (cIGZMessageTarget2* target : drawing)
@@ -26,15 +32,14 @@ inline void MailCameraMessage(cIGZMessage2Standard* message, cGZMessageServer2* 
     const auto copy = [](const void* view) { return view ? *static_cast<const View*>(view) : View{}; };
     AskCity([server, type, listeners = std::vector<cIGZMessageTarget2*>(drawing), before = copy(message->GetVoid1()),
              now = copy(message->GetVoid2())] {
-        auto* later = new cRZMessage2Standard();
+        auto* later = new CameraMessageCopy();
         later->AddRef();
         later->SetType(type);
-        // A window hears it later, in a turn, and reads these then: they stay, as the camera control's own do.
-        static View kept[2];
-        kept[0] = before, kept[1] = now;
-        later->SetVoid1(&kept[0]);
-        later->SetVoid2(&kept[1]);
-        server->MessageSendTo(later, [&](cIGZMessageTarget2* target) { return std::find(listeners.begin(), listeners.end(), target) == listeners.end(); });
+        later->before = before;
+        later->now = now;
+        later->SetVoid1(&later->before);
+        later->SetVoid2(&later->now);
+        server->MessageSendTo(later, [listeners](cIGZMessageTarget2* target) { return std::find(listeners.begin(), listeners.end(), target) == listeners.end(); });
         later->Release();
     });
 }

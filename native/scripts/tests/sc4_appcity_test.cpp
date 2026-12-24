@@ -11,7 +11,9 @@
 #include <SDL.h>
 
 #include "app/NativeAutoSave.h"
+#include "city_owner.h"
 #include "app/ShownCity.h"
+#include "gz/cGZMessageServer2.h"
 #include "gz/cGZPersistResourceManager.h"
 #include "platform/ToolEvents.h"
 #include "rz/cRZMessage2Standard.h"
@@ -61,7 +63,8 @@ struct City final : cISC4City {
     bool Init() override { ++inits; return true; }
     bool Shutdown() override { ++shutdowns; return true; }
     void SetCitySerialNumber(std::uint32_t) override {}
-    void GetCitySaveFilePath(cIGZString& out) const override { out.AssignFromCString(path.c_str()); }
+    mutable int saves = 0;   // asked for its path: a save was started
+    void GetCitySaveFilePath(cIGZString& out) const override { ++saves; out.AssignFromCString(path.c_str()); }
     void SetCitySaveFilePath(const cIGZString& p) override { path = p.ToChar(); }
     void SetCityNameChanged(bool) override {}
     bool IsSaveDisabled() const override { return saveDisabled; }
@@ -97,9 +100,17 @@ struct Simulation final : platform::CityWorkerHooks {
     }
     bool CanTick() override { return true; }
     double MsUntilTick() override { return 0.0; }
-    std::uint32_t Tick(std::uint32_t) override { std::this_thread::sleep_for(std::chrono::microseconds(200)); return 0; }
+    std::uint32_t Tick(std::uint32_t) override {
+        if (cGZMessageServer2* server = messages) server->OnTick(0);
+        ++ticks;
+        std::this_thread::sleep_for(std::chrono::microseconds(200));
+        return 0;
+    }
+    std::atomic<cGZMessageServer2*> messages{nullptr};
+    std::atomic<int> ticks{0};
 };
 int g_takes = 0;   // of the city by the main thread
+bool g_asks = false;   // the next tool event drained asks for a dialog
 }  // namespace
 
 // What app/NativeAutoSave.cpp takes from the rest of the game.
@@ -108,7 +119,11 @@ namespace native {
 cSC4App* BootApplication() { return g_app; }
 std::string SettingsDirectory() { return g_settings; }
 sc4::cSC4Simulator* CitySimulatorObject() { return nullptr; }
-void HandleToolEvents() {}
+void HandleToolEvents() {
+    if (std::exchange(g_asks, false)) platform::CityLockData().asking = true;
+}
+bool g_inputHeld = false;
+bool InputHeld() { return g_inputHeld; }
 void CityStateReport(const std::string&) {}
 ShownCity g_shownCity([](CityFigures& out) { out.city = out.simulator = true; });
 }  // namespace native
@@ -181,11 +196,46 @@ int main() {
         CHECK(server.announcedOn != std::thread::id{} && server.announcedOn != std::this_thread::get_id());
         CHECK(!cache->HasCachedResource(unused));
         platform::ToolReplyQueue().Run();
-        {
+        const auto save = [](double now) {
             platform::CityReleaseWindow scrolling;
-            native::TickAutoSave(1000, false);
-            native::TickAutoSave(2000, false);
+            native::TickAutoSave(now, false);
             CHECK(!platform::OwnsCityLock());
+        };
+        // A due save comes behind earlier input: held for the city, or a tool's dialog that waits for its answer.
+        native::g_inputHeld = true;
+        save(1000);
+        save(2000);
+        CHECK(city->saves == 0);   // due
+        native::g_inputHeld = false;
+        g_asks = true;   // by the events that the save drains first
+        save(2001);
+        save(2002);
+        CHECK(city->saves == 0 && platform::CityLockData().asking);
+        platform::CityLockData().asking = false;
+        save(2003);
+        CHECK(city->saves == 1);
+        {   // the announcement as the game's own server delivers it: the application hears it on the city's owner, not in a turn
+            auto* messages = new cGZMessageServer2();
+            messages->AddRef();
+            messages->HoldForWindows([](cIGZMessageTarget2* target) { return dynamic_cast<platform::MainSide*>(target) != nullptr; });
+            messages->AddNotification(app, 0xba44eb51);
+            SL::spMS2 = messages;
+            CHECK(cache->CacheResource(unused, *new Unused));
+            simulation.messages = messages;
+            g_ticksNS += 35ull * 1'000'000'000;   // the announcement is due again, the collection is not
+            {
+                platform::CityReleaseWindow scrolling;
+                app->OnIdle(0);
+            }
+            CHECK(LetTheOwner([&] { return platform::ToolEventQueue().Empty(); }));
+            const int from = simulation.ticks;
+            CHECK(LetTheOwner([&] { return simulation.ticks >= from + 2; }));
+            CHECK(!cache->HasCachedResource(unused) && messages->HeldCount() == 0);
+            simulation.messages = nullptr;
+            SL::spMS2 = &server;
+            messages->RemoveNotification(app, 0xba44eb51);
+            messages->Release();
+            platform::ToolReplyQueue().Run();
         }
         platform::CityLockData().beforeHook = nullptr;
         platform::CityShutdownRelease();
@@ -193,7 +243,7 @@ int main() {
         std::ifstream notes(log);
         int saves = 0;
         for (std::string line; std::getline(notes, line);) saves += line.find("excl=save") != std::string::npos;
-        CHECK(saves == 1);
+        CHECK(saves == 2);   // the save that asked, and the save: none while input was held or the dialog was open
         SL::spRM = nullptr;
         resources->Release();
         cache->Release();

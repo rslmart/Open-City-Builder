@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "app/NativeZoneTool.h"
+#include "city_owner.h"
 #include "gz/Win.h"
 #include "gz/WinInterfaces.h"
 #include "gz/WinSlider.h"
@@ -347,10 +348,7 @@ void BridgePreview() {
     const auto steps = [&](int count) {   // the city is the simulation thread's until it has made so many: this thread never takes it
         const int from = g_hooks.steps;
         city.stepsAlone = true;
-        const platform::CityReleaseWindow free;
-        for (const double limit = platform::PerfNowMs() + 5000; g_hooks.steps < from + count && platform::PerfNowMs() < limit;)
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        CHECK(!platform::OwnsCityLock() && g_hooks.steps >= from + count);
+        CHECK(LetTheOwner([&] { return g_hooks.steps >= from + count; }));
     };
     const auto preview = [&] {   // the slider moves: the next steps make the preview
         tool->previews = tool->inTurn = 0;

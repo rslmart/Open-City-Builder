@@ -19,6 +19,7 @@
 
 #include "gz/cGZMessageServer2.h"
 #include "platform/MainThread.h"
+#include "city_owner.h"
 #include "app/InTurn.h"
 #include "app/NativeAnimationTicks.h"
 #include "app/NativeBoot.h"
@@ -1430,10 +1431,7 @@ void TestToolTicks(ToolThread& hooks) {
     const auto steps = [&](int count) {   // the city is the simulation thread's until it has made so many: this thread never takes it
         const int from = hooks.steps;
         city.stepsAlone = true;
-        const platform::CityReleaseWindow free;
-        for (const double limit = platform::PerfNowMs() + 5000; hooks.steps < from + count && platform::PerfNowMs() < limit;)
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        CHECK(!platform::OwnsCityLock() && hooks.steps >= from + count);
+        CHECK(LetTheOwner([&] { return hooks.steps >= from + count; }));
     };
     hooks.ticking = true;
     steps(3);
@@ -2137,6 +2135,19 @@ int main() {
     CHECK(host.lightingHighlights == 1 && host.globalProperties.BoolValue(kPropRenderShadows));
     view->SetScrolling(false, 0.0f, 0.0f);
     CHECK(host.lightingRestores == 1);
+    // Port: begin and end both wait for the city's owner, whose step reads these properties, and are made there in order.
+    host.globalProperties.SetBoolValue(kPropNoPartialBackingStoreCopies, true);
+    host.holdCityWork = true;
+    view->SetScrolling(true, 0.0f, 0.0f);
+    view->SetScrolling(false, 0.0f, 0.0f);
+    CHECK(host.globalProperties.BoolValue(kPropRenderShadows) && host.lightingHighlights == 1 && host.cityWork.size() == 2);
+    host.cityWork.front()();
+    CHECK(!host.globalProperties.BoolValue(kPropRenderShadows) && host.lightingHighlights == 2);
+    host.cityWork.back()();
+    CHECK(host.globalProperties.BoolValue(kPropRenderShadows) && host.lightingRestores == 2);
+    host.cityWork.clear();
+    host.holdCityWork = false;
+    host.globalProperties.SetBoolValue(kPropNoPartialBackingStoreCopies, false);
 
     // ------------------------------------------------------------------ the tool stack
     {
@@ -2690,8 +2701,8 @@ int main() {
         CHECK(view->GZPaint());
         CHECK(!View3DWinTestAccess::Scrolling(*view));              // the stop speed caught up
         CHECK(host.gameMessages.size() == 1 && host.gameMessages[0] == kMsgViewScrollEnd);
-        // Port: what a paint changes in the city waits for its owner: here the light at the scroll's end. The view's own part is done at once:
-        // the render properties, and the mod "moderncamera" going off (back to a shipped zoom level).
+        // Port: what a paint changes in the city waits for its owner: here the render properties and the light
+        // at the scroll's end. The view's own part is done at once: the mod "moderncamera" going off (back to a shipped zoom level).
         host.globalProperties.SetBoolValue(kPropNoPartialBackingStoreCopies, true);
         View3DWinTestAccess::Scrolling(*view) = true;
         const float shippedPitch = camera->PitchAngle();

@@ -46,6 +46,8 @@ public:
     // DemolishOccupant(commit, occupant, 1, 1, cost, false, null).
     virtual bool DemolishRegion(bool commit, const DemolitionRegion& region, std::int64_t* cost, cISC4Occupant* clicked, int x, int y) = 0;
     virtual bool DemolishOccupant(bool commit, cISC4Occupant* occupant, std::int64_t* cost) = 0;
+    // Port: after a demolition, before the next pick (app/NativeDemolishTool.cpp).
+    virtual void ShowDemolished() {}
     virtual void PayFromFunds(std::int64_t cost) = 0;                                  // budget vslot 0x14 (total - cost)
     virtual void SetCostIndicator(std::int64_t cost) = 0;                              // spView3D vslot 0xac (cost, 0)
     virtual void ClearCostIndicator(bool force) = 0;                                   // vslot 0xb0
