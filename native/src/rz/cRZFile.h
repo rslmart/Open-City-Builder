@@ -16,6 +16,7 @@
 //    converts from the current locale code page, which is UTF-8 on macOS).
 #pragma once
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -90,12 +91,19 @@ public:
     static bool FileCreate(const cIGZString& path, bool truncate);
     static bool FileExists(const cIGZString& path);
     static bool Copy(const cIGZString& source, const cIGZString& dest, bool overwrite);
+    // Port: the file's bytes, or the folder's names, reach the disk before this returns, for what is deleted next.
+    static bool FlushToDisk(const std::filesystem::path& path);
     static bool GetAttribute(const cIGZString& path, int attributes);
     static bool SetAttribute(const cIGZString& path, int attributes, bool set);
     static std::uint32_t GetTime(const cIGZString& path, TimeType type);
     static bool IsFileWritable(const cIGZString& path);
     static bool Remove(const cIGZString& path);
     static bool Rename(const cIGZString& from, const cIGZString& to);
+    // Port: `from` takes the name `to` only while no file has it; a file that appears there (another copy of the game, a sync
+    // client) is never replaced. Same folder only.
+    static bool RenameNoReplace(const cIGZString& from, const cIGZString& to);
+    // Port: `from` replaces the file `to` in one step, on Windows too (where rename never replaces). Same folder only.
+    static bool RenameReplacing(const cIGZString& from, const cIGZString& to);
     static std::uint32_t GetLength(const cIGZString& path);
     static bool GetTempDirectory(cIGZString& out);
     // `inOutPrefix` is the file-name prefix on entry (default "RZ_") and the full path on success.

@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <climits>
+#include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <set>
 
 #include "gz/Buffer.h"
@@ -440,13 +442,20 @@ void cSC4Region::MoveOverflowCitiesToDownloadDirectory() {
 //---------------------------------------------------------------------------------------------------------------------
 
 // @ 0x1002a4c28: moves `city` to this region's (x, z). Both regions are shut down, the save file is
-// renamed, its region record is updated and this region is initialised again.
+// renamed, its region record is updated and this region is initialised again. Port: the original renames the save, over a
+// file that has the new name, edits its record in place, ignores the write and deletes the city on the tile first. Here, as
+// the city save does, the record is written into a copy under a name of its own beside the new path, which then takes the
+// new name: one that no file has (never replacing one that appears meanwhile), or the old save's own name in one replace.
+// Only once it is on the disk are the old save and the tile's former city deleted, so a stop at any point leaves each city
+// a complete save; a refused delete of the old save takes the new one back.
 bool cSC4Region::MoveCity(cISC4Region* source, cISC4RegionalCity* city, int x, int z) {
     cISC4Region* other = this != source ? source : nullptr;
     cRZAutoRefCount<cISC4RegionalCity>* occupant = GetCity(x, z);
+    cRZString occupantPath;
     if (occupant) {
         if (occupant->get() == city) return true;
-        DeleteCity(occupant);
+        RegionHost()->GetCitySaveFilePath(occupant->get(), occupantPath);
+        RemoveCity(occupant);   // (DeleteCity, its file kept until the move is done)
     }
 
     cRZString savePath, cityName;
@@ -474,22 +483,39 @@ bool cSC4Region::MoveCity(cISC4Region* source, cISC4RegionalCity* city, int x, i
     if (other) other->Shutdown();
     Shutdown();
 
-    bool ok;
     cRZString newPath;
     RegionHost()->CreateSavePathForCity(cityName, serial, newPath);
-    ok = cRZFile::Rename(savePath, newPath);
+    if (std::strcmp(newPath.ToChar(), savePath.ToChar()) != 0 && cRZFile::FileExists(newPath))
+        RegionHost()->CreateSavePathForCity(cityName, 0, newPath);   // 0: a free name
+    cRZString temp;   // created exclusively: two imports never share it
+    for (int n = 1; n < 100 && temp.Strlen() == 0; ++n) {
+        char tail[32];
+        std::snprintf(tail, sizeof tail, ".%d.new", n);   // (not a .sc4: a leftover is never read as a city)
+        cRZString name(newPath);
+        name.AppendChars(tail, std::strlen(tail));
+        if (cRZFile::Copy(savePath, name, false)) temp = name;
+        else if (!cRZFile::FileExists(name)) break;
+    }
+    bool ok = temp.Strlen() != 0;
     if (ok) {
-        cRZFile::SetAttribute(newPath, cRZFile::kAttrWritable, true);
         cISC4RegionalCity* moved = nullptr;
-        ok = RegionHost()->ReadRegionalCity(newPath, &moved);
+        ok = RegionHost()->ReadRegionalCity(temp, &moved);
         if (ok) {
             RegionHost()->SetCitySerialNumber(moved, serial);
             RegionHost()->SetCityPosition(moved, x, z, true);
-            RegionHost()->WriteRegionalCity(newPath, moved);
+            ok = RegionHost()->WriteRegionalCity(temp, moved) && cRZFile::FlushToDisk(temp.ToChar());
             moved->Shutdown();
             moved->Release();
         }
     }
+    const bool ownName = std::strcmp(newPath.ToChar(), savePath.ToChar()) == 0;
+    const bool published = ok && (ownName ? cRZFile::RenameReplacing(temp, newPath) : cRZFile::RenameNoReplace(temp, newPath));
+    if (!published && temp.Strlen() != 0) cRZFile::Remove(temp);
+    ok = published && cRZFile::FlushToDisk(std::filesystem::path(newPath.ToChar()).parent_path());
+    // the old save refused (or the flush failed): the new one goes again, all as before. The tile's former city refused: both
+    // stay on the tile; the region keeps the first it reads there and moves the other to Downloads (LoadCities).
+    if (published && !ownName && !(ok = ok && cRZFile::Remove(savePath))) cRZFile::Remove(newPath);
+    if (ok && occupantPath.Strlen() != 0) ok = cRZFile::Remove(occupantPath);
     Init();
     return ok;
 }

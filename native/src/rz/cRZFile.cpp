@@ -553,6 +553,29 @@ bool cRZFile::Copy(const cIGZString& source, const cIGZString& dest, bool overwr
     return ok;
 }
 
+bool cRZFile::FlushToDisk(const std::filesystem::path& path) {
+#if defined(_WIN32)
+    const DWORD attributes = GetFileAttributesW(path.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES) return false;
+    if (attributes & FILE_ATTRIBUTE_DIRECTORY) return true;   // (no such call for a folder: renames there write through)
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    const bool ok = FlushFileBuffers(file) != 0;
+    CloseHandle(file);
+#else
+    const int fd = ::open(path.c_str(), O_RDONLY);
+    if (fd == -1) return false;
+#if defined(F_FULLFSYNC)   // macOS: fsync leaves the bytes in the drive's own cache
+    const bool full = ::fcntl(fd, F_FULLFSYNC) != -1;
+#else
+    const bool full = false;
+#endif
+    const bool ok = full || ::fsync(fd) == 0 || errno == EINVAL || errno == ENOTSUP;   // (a file system without it, as some network ones)
+    ::close(fd);
+#endif
+    return ok;
+}
+
 bool cRZFile::GetAttribute(const cIGZString& path, int a) {
     struct stat st;
     if (::stat(NativePath(path), &st) != 0) return false;
@@ -614,6 +637,30 @@ bool cRZFile::Remove(const cIGZString& path) { return ::remove(NativePath(path))
 
 bool cRZFile::Rename(const cIGZString& from, const cIGZString& to) {
     return MovePath(NativePath(from), NativePath(to));
+}
+
+bool cRZFile::RenameNoReplace(const cIGZString& from, const cIGZString& to) {
+#if defined(_WIN32)
+    return MoveFileExA(NativePath(from), NativePath(to), MOVEFILE_WRITE_THROUGH) != 0;   // (without REPLACE_EXISTING: never over a file)
+#else
+    // a hard link fails when the name is taken; a file system without links (FAT, some network shares) checks, then renames
+    // (known limit there: a file that appears between the check and the rename is replaced)
+    if (::link(NativePath(from), NativePath(to)) != 0) {
+        if ((errno != EPERM && errno != ENOTSUP && errno != EOPNOTSUPP) || FileExists(to)) return false;
+        return ::rename(NativePath(from), NativePath(to)) == 0;
+    }
+    if (::unlink(NativePath(from)) == 0) return true;
+    ::unlink(NativePath(to));
+    return false;
+#endif
+}
+
+bool cRZFile::RenameReplacing(const cIGZString& from, const cIGZString& to) {
+#if defined(_WIN32)
+    return MoveFileExA(NativePath(from), NativePath(to), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+    return ::rename(NativePath(from), NativePath(to)) == 0;
+#endif
 }
 
 std::uint32_t cRZFile::GetLength(const cIGZString& path) {
