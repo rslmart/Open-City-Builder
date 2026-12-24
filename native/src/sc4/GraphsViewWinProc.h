@@ -60,6 +60,7 @@
 #include "gz/WinProc.h"
 #include "gz/cGZDate.h"
 #include "gz/cIGZMessage2.h"
+#include "platform/MainSide.h"
 #include "rz/cRZString.h"
 
 class cIGZBuffer;
@@ -126,8 +127,9 @@ public:
 IGraphsViewHost* GraphsViewHost();
 void SetGraphsViewHost(IGraphsViewHost* host);
 
-class cSC4GraphsViewWinProc final : public cIGZMessageTarget2, public gz::cIGZWinProc {
+class cSC4GraphsViewWinProc final : public cIGZMessageTarget2, public gz::cIGZWinProc, public platform::TurnNeeds {
 public:
+    Need Needs(cIGZMessage2*) const override { return graph_ ? Need::Later : Need::No; }   // port: an open graph copies the month's samples from the city
     explicit cSC4GraphsViewWinProc(cIGZWin* window);   // @ 0x1002dfbf6
     ~cSC4GraphsViewWinProc();                          // @ 0x1002dfca6
 
