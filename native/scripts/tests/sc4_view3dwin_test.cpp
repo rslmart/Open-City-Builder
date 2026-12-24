@@ -1392,10 +1392,10 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         CHECK(view.GZOnMouseMove(20, 20, 0x10) && view.GZOnMouseExit(nullptr) && wait(done));
     }
     CHECK(log.heard == "s:move s:exit ");
-    {   // the toolbar's clicks: the speed and the pause go to the simulation thread, the menus wait for a turn
+    {   // the toolbar's clicks: the speed and the pause go to the simulation thread, the building menus wait for a turn
         const auto hears = [&](std::uint64_t command, std::uint32_t button) { return view.HearsFree(cGZMessage{kGZMsgCommand, command, button, 0}); };
         CHECK(hears(gz::kBtnCmdActivated, 0x4a4fbb60) && hears(gz::kBtnCmdActivated, 0xc998bb81) && hears(gz::kBtnCmdHoverChanged, 0xa994824d));
-        CHECK(!hears(gz::kBtnCmdActivated, 0xa994824d) && !hears(gz::kBtnCmdActivated, 0x4992046a) && !hears(gz::kBtnCmdOnChanged, 0x2988bc85));
+        CHECK(!hears(gz::kBtnCmdActivated, 0x37) && !hears(gz::kBtnCmdActivated, 0x4992046a) && !hears(gz::kBtnCmdOnChanged, 0x2988bc85));
         // the speed selector's arrows and the mission panel's less / more
         CHECK(hears(gz::kBtnCmdActivated, 0x0cbc4f11) && hears(gz::kBtnCmdActivated, 0x0cbc4f13));
         CHECK(hears(gz::kBtnCmdActivated, 0x4bb92c20) && hears(gz::kBtnCmdActivated, 0x4bb92c21));
@@ -1588,6 +1588,35 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     host.toolToCreate->Release();
     host.toolToCreate = nullptr;
     host.canZone = zones;
+    {   // a menu made of a script shows at once: the tool goes with the city, and a press behind the button is not that tool's
+        ControlLog menuLog;
+        menuLog.hovers = menuLog.presses = menuLog.stacks = true;
+        auto* const tool = new TestControl(menuLog);
+        tool->AddRef();
+        view.SetCurrentViewInputControl(tool, 2);
+        auto* const menu = new cGZWin(&mgr);
+        menu->AddRef();
+        menu->SetArea(0, 0, 10, 10);
+        host.scriptWindows[0xc99237a0] = menu;
+        platform::ToolEventQueue().Publish(view.ToolsNow());
+        CHECK(button(0xa994824d) && button(0x8991ee08));   // a mayor menu, a landscape one
+        menuLog.heard.clear();
+        {
+            const platform::CityReleaseWindow free;
+            cGZMessage click{kGZMsgCommand, gz::kBtnCmdActivated, 0xa994824d, 0};
+            CHECK(view.DoMessage(self, click));
+            CHECK(View3DWinTestAccess::SecondaryMenuState(view) == 0xc99237a0 && platform::ToolEventQueue().Changing());
+            CHECK(view.GZOnMouseDownL(11, 10, 0x10) && wait(done));
+        }
+        CHECK(!view.GetCurrentViewInputControl() && menuLog.heard.empty());
+        platform::ToolReplyQueue().Run();
+        platform::ToolEventQueue().Publish(view.ToolsNow());
+        view.CloseSecondaryMenu();
+        host.scriptWindows.erase(0xc99237a0);
+        menu->Release();
+        tool->Release();
+        mgr.capture = nullptr;
+    }
     TestDragOverPanel(hooks, &host);
     platform::ToolEventQueue().Drop();
     platform::CityShutdownRelease();

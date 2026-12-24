@@ -517,11 +517,13 @@ constexpr PanelToggleCommand kPanelToggleCommands[] = {
 };
 }  // namespace
 
+constexpr std::uint32_t kRemoveToolsCommand = 0x0cbc4f03u;   // ours: what opening a menu does first
+
 // Port (built-in mod "simthread"): the commands that change the tools. Without a turn they go behind the mouse's events (platform/ToolEvents.h).
 static bool ChangesTools(std::uint32_t command) {
     const auto is = [command](const auto& entry) { return entry.command == command; };
     constexpr std::uint32_t kOthers[] = {0x6a935cf1u, 0x6a935cf3u, 0x6a935cf4u, 0x6a935d36u, 0xca935dbdu, 0x6a935d39u, 0x8c0b0e46u, 0xec0b0e6au,
-                                         0x0b980581u, 0x0b980587u, 0xabcdee11u, 0x6b98058au};
+                                         0x0b980581u, 0x0b980587u, 0xabcdee11u, 0x6b98058au, kRemoveToolsCommand};
     return std::any_of(std::begin(kPlaceLotCommands), std::end(kPlaceLotCommands), is) || std::any_of(std::begin(kNetworkCommands), std::end(kNetworkCommands), is) ||
            std::any_of(std::begin(kZoneCommands), std::end(kZoneCommands), is) || std::find(std::begin(kOthers), std::end(kOthers), command) != std::end(kOthers);
 }
@@ -676,6 +678,9 @@ bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool 
             if (current && current->GetID() == 0x46ddb5f1u) return false;
             return stack(host_->CreateDemolishTool(), 0);
         }
+        case kRemoveToolsCommand:
+            RemoveAllViewInputControls(false);
+            return false;
         case 0x6a935cf1:                                                // escape: the tool, else the tertiary then the secondary menu
             if (!tools_.empty()) RemoveAllViewInputControls(false);
             else if (tertiaryMenu_) CloseTertiaryMenu();
@@ -2441,7 +2446,8 @@ cSC4WinCatalogView* cSC4View3DWin::CreateBuildingMenu(std::uint32_t menuId, cons
 // The two menu invokers build a script window (group 0x96a006b0) as a child of the view, route its commands to the
 // view, align it to the toolbar button and show it. The tertiary one is the same with the other slot.
 void cSC4View3DWin::InvokeSecondaryMenu(std::uint32_t script, std::uint32_t windowId, std::uint32_t alignTo) {
-    RemoveAllViewInputControls(false);                                  // vslot 0xd8
+    if (WithoutTurn()) PushCommand(kRemoveToolsCommand, 0);             // port: the menu shows now, the tools go with the city
+    else RemoveAllViewInputControls(false);                             // vslot 0xd8
     const std::uint32_t current = secondaryMenuState_;
     if (current != 0) {
         CloseSecondaryMenu();
@@ -3552,13 +3558,17 @@ bool In(std::uint32_t value, std::initializer_list<std::uint32_t> list) {
 // The windows whose messages the view filters (the toolbar, the panels, the menus): their buttons' clicks need the city, but for the speed and
 // the pause, which the simulation thread is asked for (ISimulatorPauseSink, the host for the speed selector's arrows), the buttons that choose
 // a tool (their command goes to the simulation thread; not the routes' query, whose legend has windows), the mission panel's two that only
-// show and hide its parts, and the buttons that nothing here acts on.
+// show and hide its parts, the buttons that open a menu made of a script alone (nothing in it is read from the city), and the buttons that nothing
+// here acts on. With memo.submenus on, a toolbar button may reopen a catalog instead.
 bool cSC4View3DWin::HearsFree(const cGZMessage& m) const {
     if (gz::IsNoClick(m)) return true;
     const auto button = static_cast<std::uint32_t>(m.param2);
     if (m.param1 == gz::kBtnCmdOnChanged) return !In(button, {0x2988bc85u, 0x4988bc6au, 0xc988bc79u, 0x8988bc94u});
     if (m.param1 == gz::kBtnCmdRightClicked) return true;
     if (m.param1 == gz::kBtnCmdActivated && In(button, {0x4bb92c20u, 0x4bb92c21u})) return true;   // the mission panel: less, more
+    const bool menu = std::any_of(std::begin(kSecondaryMenus), std::end(kSecondaryMenus), [&](const SecondaryMenu& e) { return e.button == button; }) ||
+                      In(button, {0x8991ee08u, 0x49e95d2bu, 0x8a32dddbu, 0x36u});   // the landscape palette's
+    if (menu) return m.param1 == gz::kBtnCmdActivated && !submenus::On();
     for (const ButtonCommand& entry : kButtonCommands)
         if (entry.button == button)
             return m.param1 == gz::kBtnCmdActivated && ((ChangesTools(entry.command) && entry.command != 0x6a935cf4u) ||
