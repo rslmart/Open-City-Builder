@@ -133,6 +133,16 @@ public:
         CityLockData().asking = false;
         citylock::Wake(CityLockData());
     }
+    // A reply (ToolReplies) hands a call back to the city's owner. Also what it holds is let go there.
+    void Return(Answer call) {
+        if (!CityWorkerExists() || OwnsCityLock()) return call();
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            answers_.push_back(std::move(call));
+            CityLockData().toolEvents.store(true, std::memory_order_relaxed);
+        }
+        citylock::Wake(CityLockData());
+    }
     bool Empty() {   // tests
         const std::lock_guard<std::mutex> lock(mutex_);
         return waiting_.empty();

@@ -681,6 +681,7 @@ public:
     bool HoverOnSimThread() override { return true; }
     bool PressOnSimThread() override { return true; }   // the dialogs: platform::AskInTurn
     bool KeysOnSimThread() override { return true; }
+    bool StacksOnSimThread() override { return queryType_ != kQueryNetwork; }   // the routes' has its legend's windows
     bool TakesOnSimThread(const platform::ToolEvent& event) override;   // not a press with Shift or Control (automata, the debug query), nor the routes'
     bool OnMouseExit() override;                                      // @ 0x1002d4e2a
 
@@ -689,6 +690,8 @@ public:
     void SetLegendMinimized(bool minimized);                       // @ 0x1002c1dfe
     void SetHighlightState(int state);                             // @ 0x1002c28f6
     void HideTip();
+    void CreateCallout();   // Init's and Shutdown's part with the windows, the main thread's
+    void EndTip();
     void SetTip(const cIGZString* title, const cIGZString* text);  // @ 0x1002c5b68
     bool IsDebugQueryEnabled();                                    // @ 0x1002cf312
     void PlayOccupantQuerySound(cISC4Occupant* occupant);           // @ 0x1002cde0c

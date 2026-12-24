@@ -11,6 +11,7 @@
 #include "gz/Win.h"
 #include "gz/WinInterfaces.h"
 #include "platform/ToolEvents.h"
+#include "sc4/DllMods.h"
 #include "sc4/NetworkToolUI.h"
 #include "sc4/ResourceAsFile.h"
 #include "sc4/ServiceLocator.h"
@@ -239,6 +240,15 @@ void DragOnSimThread() {
     platform::MarkMainThread();
     sc4::SetViewInputHost(&g_input);
     sc4::SetNetworkInputToolHost(&g_controlHost);
+    {   // Tab is the power lines' alone, and only where it changes the poles
+        static native::DllMods mods;
+        mods.sim = true;
+        const cRZAutoRefCount<sc4::cSC4ViewInputControl> road(new sc4::cSC4ViewInputControlNetworkTool(0)), power(new sc4::cSC4ViewInputControlNetworkTool(5));
+        CHECK(!power->TakesKeyOnSimThread(0x09, 0));
+        native::g_dllModsHook = [] { return static_cast<const native::DllMods*>(&mods); };
+        CHECK(power->TakesKeyOnSimThread(0x09, 0) && !road->TakesKeyOnSimThread(0x09, 0));
+        native::g_dllModsHook = nullptr;
+    }
     cGZWin window(&g_input.manager);
     auto* control = new sc4::cSC4ViewInputControlNetworkTool(0);
     control->AddRef();

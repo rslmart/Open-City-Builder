@@ -263,9 +263,11 @@ bool cSC4PowerLineTool::DrawNetworkLine(SC4PointU& start, SC4PointU& end, bool a
     return true;
 }
 
+bool cSC4PowerLineTool::HasPoleStyles() { return native::DllModsOn().sim && native::DllModsOn().simSettings.powerPoles; }
+
 bool cSC4PowerLineTool::CyclePoleStyle(bool backward) {
     const native::DllMods& mods = native::DllModsOn();
-    if (!mods.sim || !mods.simSettings.powerPoles) return false;
+    if (!HasPoleStyles()) return false;
     const std::size_t count = mods.simSettings.styles.size() + 1;   // + vanilla
     g_activePoleStyle = count == 1 ? 0 : (g_activePoleStyle + (backward ? count - 1 : 1)) % count;
     std::fprintf(stderr, "SC4SIM: active pole style -> \"%s\" (%zu of %zu): applies to newly placed poles\n",
