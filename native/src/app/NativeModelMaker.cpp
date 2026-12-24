@@ -1368,7 +1368,7 @@ void AttachModelMakerOverlays(sc4::cSC43DRender& render, sc4::cSC4City& city) {
 
 static void ExtractGround(sc4::cSC43DRender& render, const scene::ViewRows& rows) {   // the first part of a picture
     platform::PictureBegins();
-    g_groundScene->Extract(NextShadowView(rows), NextDecalView(rows), LightingManager(), TerrainViewCityState(render));
+    g_groundScene->Extract(NextShadowView(rows), NextDecalView(rows), LightingManager(), TerrainViewCityState(render, rows));
 }
 void ExtractGroundScene(sc4::cSC43DRender& render) {
     if (Terrain() != &g_groundScene->Terrain()) return g_groundScene->Outdated();   // the city goes, its view still stands

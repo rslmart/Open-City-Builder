@@ -231,8 +231,6 @@ public:
     virtual float TerrainAltitudeAtVertex(int x, int z) { (void)x; (void)z; return 0.0f; }
     // Port (built-in mod "simthread"), with the city: makes the terrain view ready to be drawn without it. False: it cannot be.
     virtual bool ReadyTerrainForPicture(sc4::cSC43DRender&) { return true; }
-    virtual void ReadyTerrainPlace(sc4::cSC43DRender&) {}   // then for each place that is redrawn, with its draw frustum
-    virtual bool PlacesNeedCity() { return false; }          // that has something to do now
     // Before a turn draws a view that no step has brought: a new load's first models, where they are still coming in pieces.
     virtual void FinishViewModels() {}
     // Without the city, before every picture: what is drawn in it within the rows in view goes by the drawing's own view as it is now.

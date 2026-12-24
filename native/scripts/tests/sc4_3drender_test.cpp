@@ -403,8 +403,6 @@ struct FakeHost final : IRender3DHost {
         return lighting;
     }
     std::function<void()> ready;
-    bool placesNeedCity = false;
-    bool PlacesNeedCity() override { return placesNeedCity; }
     bool ReadyTerrainForPicture(cSC43DRender&) override { if (ready) std::exchange(ready, nullptr)(); return true; }
     std::function<void()> finishViews;
     void FinishViewModels() override { if (finishViews) finishViews(); }
@@ -3525,11 +3523,6 @@ int main() {
                     CHECK(render->Statics()->missing == 0 && render->Statics()->stepped >= 4);
                     CHECK(platform::CityLockData().needs[static_cast<int>(platform::CityNeedReason::Store)] == neededBefore);
                     std::printf("static view by steps: %u pictures, %llu waits\n", render->Statics()->stepped, static_cast<unsigned long long>(platform::CityLockData().waits - waitsBefore));
-                    // where the city is needed at every place the steps bring nothing, and a turn is asked for
-                    host.placesNeedCity = true;
-                    step([&] { build(11); publish(); causes = render->PictureCauses(); });
-                    CHECK(causes == platform::Bit(platform::TurnCause::Static));
-                    host.placesNeedCity = false;
                     platform::CityNeed(platform::CityNeedReason::Frame);
                     for (FakeModel& m : built)
                         if (m.customData) CHECK(render->RemoveModel(&m));

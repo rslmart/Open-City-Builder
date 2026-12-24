@@ -27,7 +27,7 @@ constexpr int kTileShift = 5, kTileSide = 1 << kTileShift;   // vertices
 
 struct GroundResource : Returnable {
     // The tiles of one number a vertex are those from Heights to Water.
-    enum class Kind : std::uint8_t { Overlay, Heights, Crests, CrestLevels, NormalsX, NormalsY, NormalsZ, Splits, Water, Flags, Layers, Colours, Light, Terrain, Level };
+    enum class Kind : std::uint8_t { Overlay, Heights, Crests, CrestLevels, NormalsX, NormalsY, NormalsZ, Splits, Water, Flags, Layers, Colours, Light, Terrain, Level, Pipes };
     explicit GroundResource(Kind k) : kind(k) {}
     const Kind kind;
 };
@@ -57,6 +57,7 @@ using SurfaceLayers = std::array<std::uint8_t, 12>;   // cSTETerrain::Vertex::su
 using LayerTile = TileOf<SurfaceLayers>;
 using SurfaceColours = std::array<std::uint8_t, 6>;   // the surface's first six bytes: the two light colours
 using ColourTile = TileOf<SurfaceColours>;
+using PipeTile = TileOf<std::uint8_t>;   // what the view of the pipes draws in the cell that the vertex starts
 constexpr std::uint16_t kDrawnFlags = 0x3260;    // the hidden triangles, their winding and the cell's diagonal
 
 // What the terrain view draws with besides the vertices.
@@ -65,6 +66,7 @@ struct TerrainState {
     float sea = 0.0f, lowest = 0.0f, highest = 0.0f, night = 0.0f;
     float side[4][3] = {};                          // the light of the city's four edges
     bool grid = false, plumbing = false, water = true;   // what is shown
+    std::uint32_t pipeColours[4] = {};                  // of the view of the pipes, while it is shown
     std::uint32_t lightings = 0, waterColours = 0;   // move when the surface was lit / the water is to be coloured anew
     friend bool operator==(const TerrainState&, const TerrainState&) = default;
 };
@@ -203,6 +205,10 @@ public:
     std::uint16_t Flags(int x, int z) const { return flags_.At(x, z); }
     const SurfaceLayers& Layers(int x, int z) const { return layers_.At(x, z); }
     const SurfaceColours& Colours(int x, int z) const { return colours_.At(x, z); }
+    std::uint8_t Pipe(int x, int z) const {   // 0: nothing, also where none was sent
+        const auto tile = static_cast<std::size_t>((z >> kTileShift) * pipes_.tilesX + (x >> kTileShift));
+        return tile < pipes_.tiles.size() && pipes_.tiles[tile] ? pipes_.At(x, z) : 0;
+    }
     // Changes sent after the packet, read on while the caller holds the city lock. What Prepare built stays as it is.
     void ReadOn() {
         link.ReadOn(picture_, [this](const GroundResource* before, const GroundResource* now) { Apply(before, now); });
@@ -251,6 +257,7 @@ public:
         flags_ = {};
         layers_ = {};
         colours_ = {};
+        pipes_ = {};
         terrain_ = nullptr;
         news = {};
         light_ = nullptr;
@@ -353,6 +360,8 @@ private:
                 Apply(layers_, *static_cast<const LayerTile*>(r), r == now, kPartLayers);
             } else if (r->kind == GroundResource::Kind::Colours) {
                 Apply(colours_, *static_cast<const ColourTile*>(r), r == now, kPartColours);
+            } else if (r->kind == GroundResource::Kind::Pipes) {
+                Apply(pipes_, *static_cast<const PipeTile*>(r), r == now, 0);   // read where it is drawn
             } else {
                 const int grid = static_cast<int>(r->kind) - static_cast<int>(GroundResource::Kind::Heights);
                 Apply(grids_[grid], *static_cast<const TileResource*>(r), r == now, grid == kHeights ? kPartHeights : grid == kWater ? kPartWater : 0);
@@ -383,6 +392,7 @@ private:
     GridOf<std::uint16_t> flags_;
     GridOf<SurfaceLayers> layers_;
     GridOf<SurfaceColours> colours_;
+    GridOf<std::uint8_t> pipes_;
     const TerrainResource* terrain_ = nullptr;
     const LightResource* light_ = nullptr;
     std::uint64_t lightRevision_ = 0;

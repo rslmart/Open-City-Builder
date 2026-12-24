@@ -298,8 +298,6 @@ public:
         scene::TerrainState taken;                 // of the copy, as the arrays have it
         std::vector<std::vector<int>> drawnTextures;   // by texture, for drawnType and drawnZoom
         int drawnType = -1, drawnZoom = -1;
-        PlumbingTuning plumbing;                   // the view of the pipes for a picture without the city (TakePlumbing) ...
-        std::vector<std::uint8_t> plumbingCells;   // ... and its cells, where that picture draws them
         bool refill = false;                       // the arrays are to be filled from the live terrain again
     };
     static Shared& S();
@@ -311,7 +309,7 @@ public:
     // The drawing's half, under the city lock: draw from this copy from now on, or (null) from the live terrain.
     void Follow(scene::GroundDrawing* ground);
     void TakeGround();                             // without the lock: what came into the copy goes into the arrays
-    void TakePlumbing(const ITerrainDrawContext& dc);   // with it: while the pipes are shown, what they look like in the draw frustum
+    void TakePipes(const scene::ViewRows& rows);   // with it, before a packet: while the pipes are shown, what they look like around the rows in view
     static bool Follows() { return S().ground != nullptr; }
     static bool Flipped(const cSTETerrain* terrain, std::uint32_t x, std::uint32_t z);   // the cell's diagonal, for the drawing
     // SC4_SCENECHECK: vertices and cells that are not the live terrain's; the first of them.

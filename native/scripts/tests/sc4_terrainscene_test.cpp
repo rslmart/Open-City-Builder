@@ -286,22 +286,22 @@ int main() {
             }
             if (failures > 10) break;
         }
-        // The pipes: drawn without the city, while it changes, as they are with it.
+        // The pipes: drawn without the city, while it changes, as they are with it, from the cells that went with the packet.
         host.pipes = true;
         int changed = 0;
         for (int picture = 0; picture < 40; ++picture) {
             const platform::NestScope frame;
             zoom = picture / 4 % 5;
             const bool part = picture % 2 == 0;
+            ++host.laid;
             const scene::TerrainState state = view.CityState(zoom, rotation);
+            view.TakePipes({});
             ground->Extract({}, {}, nullptr, state);
             ground->drawing.Prepare();
             view.TakeGround();
             CHECK(ground->CatchUp(view.CityState(zoom, rotation)));
             view.Follow(&ground->drawing);
             const std::uint64_t locked = Draw(zoom, rotation, part);
-            const Recorder place(zoom, rotation, part);
-            view.TakePlumbing(place);
             const std::uint32_t laid = host.laid;
             {
                 platform::CityFreePart open(true);
@@ -309,6 +309,17 @@ int main() {
                 CHECK(Draw(zoom, rotation, part) == locked);
             }
             changed += host.laid != laid;
+        }
+        {   // once all are taken, only the cells around the rows in view are asked for again
+            const platform::NestScope frame;
+            const std::int32_t start[4] = {0, 0, 0, 0}, end[4] = {4, 4, 4, 4};
+            const std::size_t all = ground->feed.pipes.size();
+            std::vector<std::uint8_t> before = ground->feed.pipes;
+            host.laid += 7;
+            view.TakePipes({true, 0, 4, start, end});
+            const std::size_t far = all - 2 * static_cast<std::size_t>(kCells + 1);   // a row outside them
+            CHECK(all == static_cast<std::size_t>(kCells + 1) * (kCells + 1) && std::memcmp(before.data(), ground->feed.pipes.data(), 8) != 0);
+            CHECK(std::memcmp(before.data() + far, ground->feed.pipes.data() + far, kCells) == 0);
         }
         host.pipes = false;
         CHECK(changed > 10);

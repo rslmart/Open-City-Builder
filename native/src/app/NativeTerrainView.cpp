@@ -617,10 +617,12 @@ ViewHost g_viewHost;
 
 }  // namespace
 
-scene::TerrainState TerrainViewCityState(sc4::cSC43DRender& render) {
+scene::TerrainState TerrainViewCityState(sc4::cSC43DRender& render, const scene::ViewRows& rows) {
     SC4ViewUtilities* utilities = render.GetViewUtilities();
     if (!g_terrainView || !utilities || !g_groundScene || g_terrainView->Terrain() != &g_groundScene->Terrain()) return {};
-    return g_terrainView->CityState(utilities->Zoom(), utilities->Rotation());
+    const scene::TerrainState state = g_terrainView->CityState(utilities->Zoom(), utilities->Rotation());
+    g_terrainView->TakePipes(rows);
+    return state;
 }
 // Before a picture whose static view is drawn without the city. The shadows and decals are
 // drawn within the rows that are in view, which the terrain's own draw would only work out later.
@@ -643,9 +645,6 @@ void FollowDrawnView(sc4::cSC43DRender& render) {
     rows.rowBegin = std::max(0, rows.rowBegin);
     rows.rowEnd = std::min(static_cast<int>(g_terrainView->Terrain()->CellCountZ()), rows.rowEnd);
     g_groundScene->drawing.Build(&rows);
-}
-void ReadyTerrainViewPlace(sc4::cSC43DRender& render) {
-    if (g_terrainView && g_groundScene->drawing.Terrain().plumbing) g_terrainView->TakePlumbing(DrawContext(*render.GetDrawContext(), *render.DrawnView(), 0));
 }
 void PrepareTerrainView() {
     if (g_terrainView) g_terrainView->TakeGround();

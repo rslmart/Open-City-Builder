@@ -3064,7 +3064,7 @@ void cSC43DRender::LetCityGo(std::optional<platform::CityFreePart>& part, const 
         LoadCells(places);
     }
     CopyMovingView(nullptr);
-    stepsStatics_ = !Render3DHost()->PlacesNeedCity();
+    stepsStatics_ = true;
     if (settlesShake) SettleShake();
     drawContext_->KeepLight(true);
     drawsFree_ = true;
@@ -3089,7 +3089,6 @@ void cSC43DRender::LoadCells(const std::vector<cRZRect>& places) {
     for (const cRZRect& rect : places) {
         DrawnView()->BuildDrawFrustumDataFromViewportRect(&rect.left, &rect.right);
         drawContainerRectValid_ = false;
-        Render3DHost()->ReadyTerrainPlace(*this);
         SC4RectFloat visible;
         GetVisibleContainerRect(visible, static_cast<FrustumType>(1));
         int x0 = 0, z0 = 0, x1 = -1, z1 = -1;
@@ -3422,7 +3421,7 @@ std::uint32_t cSC43DRender::DrawingCauses() const {
 
 // The steps' pictures bring the static view's changes: the last turn drew it without the city, and nothing came since that needs one.
 bool cSC43DRender::StepsStatics() const {
-    return stepsStatics_ && turnView_ && quadGrid_ && platform::CityLockData().stepsAlone && !stepContext_->ShowsBoundingBoxes() && !Render3DHost()->PlacesNeedCity();
+    return stepsStatics_ && turnView_ && quadGrid_ && platform::CityLockData().stepsAlone && !stepContext_->ShowsBoundingBoxes();
 }
 
 SC4DrawContext* cSC43DRender::StepContext() {

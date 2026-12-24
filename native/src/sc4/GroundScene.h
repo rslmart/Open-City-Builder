@@ -221,6 +221,7 @@ private:
         flags_.assign(heights_.size(), {});
         surfaceLayers_.assign(heights_.size(), {});
         colours_.assign(heights_.size(), {});
+        pipes_.assign(heights_.size(), {});
         stateHandle_ = {};
         levels_.clear();
         feed.Resize(vertsX, vertsZ);
@@ -278,6 +279,8 @@ private:
         }
         const std::vector<cSTETerrain::Vertex>& vertices = terrain_.Vertices();
         const std::vector<float>& depths = terrain_.WaterDepth();
+        if (state.plumbing && feed.pipes.size() == vertices.size())   // as the view took them last (TakePipes)
+            for (std::size_t n = 0; n < pipes_.size(); ++n) SendTile(pipes_, Kind::Pipes, static_cast<int>(n), [&](int x, int z) { return feed.pipes[Index(x, z)]; });
         for (std::size_t n = 0; feed.any && n < feed.tiles.size(); ++n) {
             const std::uint8_t parts = std::exchange(feed.tiles[n], std::uint8_t{0});
             const int tile = static_cast<int>(n);
@@ -441,6 +444,7 @@ private:
             case Kind::Flags: delete static_cast<scene::FlagTile*>(resource); return;
             case Kind::Layers: delete static_cast<scene::LayerTile*>(resource); return;
             case Kind::Colours: delete static_cast<scene::ColourTile*>(resource); return;
+            case Kind::Pipes: delete static_cast<scene::PipeTile*>(resource); return;
             default: delete static_cast<scene::TileResource*>(resource); return;
             }
             auto* overlay = static_cast<scene::OverlayResource*>(resource);
@@ -487,6 +491,7 @@ private:
     std::vector<SentOf<std::uint16_t>> flags_;
     std::vector<SentOf<scene::SurfaceLayers>> surfaceLayers_;
     std::vector<SentOf<scene::SurfaceColours>> colours_;
+    std::vector<SentOf<std::uint8_t>> pipes_;
     scene::TerrainState state_;   // sent last
     scene::Handle stateHandle_;
     std::map<std::pair<int, int>, scene::Handle> levels_;

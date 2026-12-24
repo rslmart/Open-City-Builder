@@ -20,6 +20,7 @@ struct TerrainFeed {
     bool any = false;
     std::map<std::pair<int, int>, scene::LevelCell> levelled;   // by z, x
     std::set<std::pair<int, int>> levelChanged;
+    std::vector<std::uint8_t> pipes;   // while the pipes are shown: what their view draws, by the vertex a cell starts at
 
     void Resize(int x, int z) {
         vertsX = x;
