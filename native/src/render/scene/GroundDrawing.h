@@ -134,18 +134,34 @@ public:
 
     // Takes the newest packet, if there is one, and builds what no longer fits it. The picture before is drawn by now.
     void Prepare() {
+        if (Take()) Build();
+    }
+    // The first half: reads the link. True: there was a packet and it is whole.
+    bool Take() {
         link.FinishPicture(picture_);
-        if (!link.Acquire(++picture_, [this](const GroundResource* before, const GroundResource* now) { Apply(before, now); })) return;
+        if (!link.Acquire(++picture_, [this](const GroundResource* before, const GroundResource* now) { Apply(before, now); })) return false;
+        built_ = false;
         ready_ = link.Current().complete;
         whole_ = ready_ && grids_[kHeights].Whole(link.Current().body) && grids_[kSplits].Whole(link.Current().body) && grids_[kWater].Whole(link.Current().body);
         lightRevision_ = 0;
-        if (!ready_) return;
+        if (!ready_) return false;
         const GroundPicture& in = link.Current().body;
         if (light_) lightRevision_ = in.light;
         vertsX_ = in.vertsX;
         vertsZ_ = in.vertsZ;
-        if (shadowsStale_ || !(in.hill == hill_) || !SameView(in.shadows.view, shadowView_.view)) {
-            shadowView_.Set(in.shadows.view);
+        return true;
+    }
+    // The second: the arrays, which hold only what is within the rows in view. They read no link, so this may be done for every picture
+    // while the drawing's own view moves; drawn: its rows, in place of the packet's.
+    void Build(const ViewRows* drawn = nullptr) {
+        if (!ready_) return;
+        built_ = !drawn;
+        const GroundPicture& in = link.Current().body;
+        ShadowView shadowView = in.shadows.view;
+        DecalView decalView = in.decals.view;
+        if (drawn) shadowView.rows = decalView.rows = *drawn;
+        if (shadowsStale_ || !(in.hill == hill_) || !SameView(shadowView, shadowView_.view)) {
+            shadowView_.Set(shadowView);
             hill_ = in.hill;
             shadows = {};
             shadowsUsed.clear();
@@ -154,8 +170,8 @@ public:
             shadowsStale_ = false;
             ++shadowBuilds;
         }
-        if (decalsStale_ || !SameView(in.decals.view, decalView_.view)) {
-            decalView_.Set(in.decals.view);
+        if (decalsStale_ || !SameView(decalView, decalView_.view)) {
+            decalView_.Set(decalView);
             decals.draws.clear();
             decals.vertices.clear();
             decalsUsed.clear();
@@ -165,8 +181,8 @@ public:
             ++decalBuilds;
         }
     }
-    // The arrays are those of the packet with this number.
-    bool Ready(std::uint64_t serial) { return ready_ && link.Current().body.serial == serial; }
+    // The arrays are those of the packet with this number, and for its own view.
+    bool Ready(std::uint64_t serial) { return built_ && ready_ && link.Current().body.serial == serial; }
 
     // ---- the terrain view's part ----
     // What came since the view last looked. It takes them out; the cells only while it follows this copy.
@@ -350,7 +366,7 @@ private:
     }
 
     std::uint64_t picture_ = 0;
-    bool ready_ = false, whole_ = false, shadowsStale_ = true, decalsStale_ = true;
+    bool ready_ = false, built_ = false, whole_ = false, shadowsStale_ = true, decalsStale_ = true;
     KeptView<ShadowView> shadowView_;   // what the arrays were built for
     KeptView<DecalView> decalView_;
     HillShade hill_;
