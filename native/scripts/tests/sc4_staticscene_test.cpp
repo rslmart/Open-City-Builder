@@ -230,6 +230,25 @@ void ManyGo() {
     for (SC43DGridElement* e : city.elements) delete dynamic_cast<Look*>(e->model);
 }
 
+// Everything changes at once, as the kept draws do at another zoom: what is replaced is freed with the packet, not with the next change.
+void Replaced() {
+    auto owned = std::make_unique<cStaticScene>(models);
+    cStaticScene& scene = *owned;
+    City city(64, scene);
+    for (int i = 0; i < 2000; ++i) city.Add(i % 64, i / 64, 0);
+    CHECK(scene.Extract(*city.grid, nullptr, false) && scene.drawing.Acquire());
+    scene.FreeReplaced();
+    const std::size_t once = scene.KeptBytes();
+    for (SC43DGridElement* e : city.elements) city.Raise(*e);
+    CHECK(scene.Extract(*city.grid, nullptr, false) && scene.drawing.Acquire());
+    CHECK(once > 200000 && scene.KeptBytes() > once * 3 / 2);
+    scene.FreeReplaced();
+    CHECK(scene.KeptBytes() == once && Same(Read(scene.drawing), city.Walk()) && wrongRecords == 0);
+    owned.reset();
+    CHECK(models.out == 0);
+    for (SC43DGridElement* e : city.elements) delete dynamic_cast<Look*>(e->model);
+}
+
 // 520,000 ground textures (95 % of a 512 city's things), each in 2.6 quadrants of 512 x 512.
 void Big() {
     using Clock = std::chrono::steady_clock;
@@ -290,6 +309,7 @@ int main(int argc, char** argv) {
     else {
         Threads();
         ManyGo();
+        Replaced();
     }
     if (failures == 0) std::printf("sc4_staticscene: all checks passed\n");
     return failures == 0 ? 0 : 1;

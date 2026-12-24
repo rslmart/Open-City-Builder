@@ -107,6 +107,8 @@ public:
         link.FinishPicture(picture_);
         return link.Acquire(++picture_, [this](const StaticResource* before, const StaticResource* now) { Apply(before, now); });
     }
+    // The redraws up to the last packet are drawn: what it replaced goes back. The driver copies the vertices in each draw call.
+    void Finish() { link.FinishPicture(picture_); }
     // The static view's walk (0x100764c54): each thing of the quadrants x0..x1, z0..z1 once, at the first of its quadrants there.
     template <class Fn>
     void Walk(int x0, int z0, int x1, int z1, Fn&& fn) {

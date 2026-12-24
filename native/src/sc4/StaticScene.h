@@ -116,6 +116,14 @@ public:
         return true;
     }
 
+    // Right after the drawing took a packet, on its own thread: what the packet replaced is freed now, not when the next change is sent.
+    // After another zoom those are all the kept draws there were.
+    void FreeReplaced() {
+        platform::AssertMainSide("cStaticScene::FreeReplaced");
+        drawing.Finish();
+        FreeReturned();
+    }
+
     // SC4_SCENECHECK: the thing's plain model against its record.
     bool SameModel(std::uint32_t thing, IS4LightingManager* lighting) const {
         const scene::StaticModel* kept = drawing.Model(thing);

@@ -2756,7 +2756,9 @@ void cSC43DRender::SceneModelChanged(s3d::cIS3DModelInstance* model) {
 }
 
 void cSC43DRender::SyncStatics() {
-    if (quadGrid_ && statics_->Extract(*quadGrid_, drawContext_->LightingManager(), sceneCheck, StaticRecorder())) statics_->drawing.Acquire();
+    if (!quadGrid_ || !statics_->Extract(*quadGrid_, drawContext_->LightingManager(), sceneCheck, StaticRecorder()) || !statics_->drawing.Acquire()) return;
+    // Only here is decided when the replaced ones go. At once is right in a turn that draws its whole picture itself: no other picture has them.
+    statics_->FreeReplaced();
 }
 
 // Stands in for the renderer's context while calls are written down that are kept; null: they cannot be now.
