@@ -4,6 +4,7 @@
 #include "sc4/ViewInputControlQuery.h"
 #include "sc4/NamSettings.h"
 #include "platform/CityLock.h"
+#include "platform/ToolEvents.h"
 #include "platform/Unwired.h"
 
 #include <algorithm>
@@ -767,20 +768,23 @@ bool cSC4ViewInputControlQuery::OnMouseMove(int x, int y, std::uint32_t modifier
     } else if (picked) {
         picked->Release();
     }
-    if (!mouseDown_) {
-        tipTimer_.Stop();
-        tipEnabled_ = true;
-        tipTimer_.StartOneShot(tipPeriod_, static_cast<cIGZUnknown*>(static_cast<cSC4ViewInputControl*>(this)));
-    }
-    if (callout_) {
-        cIGZWin* win = callout_->AsIGZWin();
-        if (win && win->IsVisible()) {
-            cRZPoint point;
-            point.x = x;
-            point.y = y;
-            callout_->SetPointOfInterest(point);
+    platform::ToolReplyQueue().Make([this, x, y, restartTip = !mouseDown_] {   // port: the timer and the callout are the main thread's
+        if (restartTip) {
+            tipTimer_.Stop();
+            tipEnabled_ = true;
+            // With the simulation thread the timer holds no reference, whose count is the city's: Shutdown stops it.
+            tipTimer_.StartOneShot(tipPeriod_, platform::CityWorkerExists() ? nullptr : static_cast<cIGZUnknown*>(static_cast<cSC4ViewInputControl*>(this)));
         }
-    }
+        if (callout_) {
+            cIGZWin* win = callout_->AsIGZWin();
+            if (win && win->IsVisible()) {
+                cRZPoint point;
+                point.x = x;
+                point.y = y;
+                callout_->SetPointOfInterest(point);
+            }
+        }
+    });
     if (filter) filter->Release();
     return true;
 }
