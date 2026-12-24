@@ -1858,6 +1858,20 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     TestDragOverPanel(hooks, &host);
     TestToolEventEntry(view, hooks);
     TestToolTicks(hooks);
+    {   // beside the simulation thread a scroll switches nothing off: its step draws with the render properties
+        host.globalProperties.SetBoolValue(kPropNoPartialBackingStoreCopies, true);
+        host.globalProperties.SetBoolValue(kPropRenderShadows, true);
+        host.holdCityWork = true;
+        host.cityWork.clear();
+        const int highlights = host.lightingHighlights, restores = host.lightingRestores;
+        const std::size_t told = host.gameMessages.size();
+        view.SetScrolling(true, 0.0f, 1.0f);
+        CHECK(host.globalProperties.BoolValue(kPropRenderShadows) && host.lightingHighlights == highlights);
+        view.SetScrolling(false, 0.0f, 0.0f);
+        CHECK(host.cityWork.empty() && host.lightingRestores == restores && host.gameMessages.size() == told + 2);
+        host.holdCityWork = false;
+        host.globalProperties.SetBoolValue(kPropNoPartialBackingStoreCopies, false);
+    }
     platform::ToolEventQueue().Drop();
     platform::CityShutdownRelease();
     host.router.active = routed;
@@ -2135,19 +2149,6 @@ int main() {
     CHECK(host.lightingHighlights == 1 && host.globalProperties.BoolValue(kPropRenderShadows));
     view->SetScrolling(false, 0.0f, 0.0f);
     CHECK(host.lightingRestores == 1);
-    // Port: begin and end both wait for the city's owner, whose step reads these properties, and are made there in order.
-    host.globalProperties.SetBoolValue(kPropNoPartialBackingStoreCopies, true);
-    host.holdCityWork = true;
-    view->SetScrolling(true, 0.0f, 0.0f);
-    view->SetScrolling(false, 0.0f, 0.0f);
-    CHECK(host.globalProperties.BoolValue(kPropRenderShadows) && host.lightingHighlights == 1 && host.cityWork.size() == 2);
-    host.cityWork.front()();
-    CHECK(!host.globalProperties.BoolValue(kPropRenderShadows) && host.lightingHighlights == 2);
-    host.cityWork.back()();
-    CHECK(host.globalProperties.BoolValue(kPropRenderShadows) && host.lightingRestores == 2);
-    host.cityWork.clear();
-    host.holdCityWork = false;
-    host.globalProperties.SetBoolValue(kPropNoPartialBackingStoreCopies, false);
 
     // ------------------------------------------------------------------ the tool stack
     {

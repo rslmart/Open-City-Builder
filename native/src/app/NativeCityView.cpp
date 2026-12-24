@@ -261,7 +261,7 @@ public:
         }
         if (!platform::OnMainThread()) {   // the city's camera follows the drawing's (cSC43DRender::TakeCameraMail), which the terrain view goes by
             if (message->GetType() != sc4::kMsgCameraChangedBy) {
-                static_cast<cGZMessageServer2*>(SL::spMS2)->MessageSendTo(message, [](cIGZMessageTarget2* target) { return target != TerrainViewListener(); });
+                SendCameraMessage(message, static_cast<cGZMessageServer2*>(SL::spMS2), TerrainViewListener());
             } else if (render) {   // its picks are not the pointer's
                 const bool marks = g_terrainView && g_terrainView->SetAutomaticCellCursorUpdateStatus(false);
                 render->UpdateVisibleTerrainMetrics();

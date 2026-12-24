@@ -19,6 +19,7 @@
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/App.h"
 #include "sc4/SC4UI.h"
+#include "sc4/Simulator.h"
 #include "sc4/CellKey.h"
 #include "sc4/DBSegment.h"
 #include "sc4/cSC4City.h"
@@ -114,13 +115,15 @@ bool g_asks = false;   // the next tool event drained asks for a dialog
 }  // namespace
 
 // What app/NativeAutoSave.cpp takes from the rest of the game.
-namespace sc4 { class cSC4Simulator; }
 namespace native {
 cSC4App* BootApplication() { return g_app; }
 std::string SettingsDirectory() { return g_settings; }
-sc4::cSC4Simulator* CitySimulatorObject() { return nullptr; }
+sc4::cSC4Simulator* g_simulator = nullptr;
+bool g_pauses = false;   // the next tool event drained pauses the game
+sc4::cSC4Simulator* CitySimulatorObject() { return g_simulator; }
 void HandleToolEvents() {
     if (std::exchange(g_asks, false)) platform::CityLockData().asking = true;
+    if (std::exchange(g_pauses, false)) g_simulator->Pause();
 }
 bool g_inputHeld = false;
 bool InputHeld() { return g_inputHeld; }
@@ -181,6 +184,7 @@ int main() {
         CHECK(resources->AddCacheStrategy(cache));
         const cGZPersistResourceKey unused{1, 2, 3};
         CHECK(cache->CacheResource(unused, *new Unused));
+        native::g_simulator = new sc4::cSC4Simulator();   // never started: paused by nobody
         Simulation simulation;
         platform::CityStartWorker(platform::SimThreadMode::Normal, &simulation);
         native::g_shownCity.Publish();
@@ -214,6 +218,13 @@ int main() {
         platform::CityLockData().asking = false;
         save(2003);
         CHECK(city->saves == 1);
+        native::g_pauses = true;   // a pause among what the save drains first: it stays due, and the game is saved when it goes on
+        save(3000);
+        save(3001);
+        CHECK(city->saves == 1 && native::g_simulator->IsAnyPaused());
+        native::g_simulator->Resume();
+        save(3002);
+        CHECK(city->saves == 2);
         {   // the announcement as the game's own server delivers it: the application hears it on the city's owner, not in a turn
             auto* messages = new cGZMessageServer2();
             messages->AddRef();
@@ -243,7 +254,9 @@ int main() {
         std::ifstream notes(log);
         int saves = 0;
         for (std::string line; std::getline(notes, line);) saves += line.find("excl=save") != std::string::npos;
-        CHECK(saves == 2);   // the save that asked, and the save: none while input was held or the dialog was open
+        CHECK(saves == 5);   // the two saves, and the three that found a dialog or a pause: none while input was held or the dialog was open
+        delete native::g_simulator;
+        native::g_simulator = nullptr;
         SL::spRM = nullptr;
         resources->Release();
         cache->Release();

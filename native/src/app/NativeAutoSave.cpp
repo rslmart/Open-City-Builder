@@ -223,15 +223,18 @@ void TickAutoSave(double nowMs, bool mouseHeld) {
                         std::getenv("SC4_AUTOSAVEMS") ? std::atof(std::getenv("SC4_AUTOSAVEMS")) : Settings().minutes * 60000.0);
     }
     bool disabled = false, counts = false;   // counts: not in the player's pause, a dialog's, or the loader's hidden one
-    if (platform::OwnsCityLock()) {
-        const sc4::cSC4Simulator* simulator = CitySimulatorObject();
-        disabled = current && current->IsSaveDisabled();
-        counts = simulator && !simulator->IsAnyPaused();
-    } else {
-        const CityFigures shown = g_shownCity.Now();
-        disabled = shown.saveDisabled;
-        counts = shown.simulator && !shown.held;
-    }
+    const auto look = [&] {
+        if (platform::OwnsCityLock()) {
+            const sc4::cSC4Simulator* simulator = CitySimulatorObject();
+            disabled = current && current->IsSaveDisabled();
+            counts = simulator && !simulator->IsAnyPaused();
+        } else {
+            const CityFigures shown = g_shownCity.Now();
+            disabled = shown.saveDisabled;
+            counts = shown.simulator && !shown.held;
+        }
+    };
+    look();
     if (!Settings().on || !current || disabled) {
         played = 0;
         return;
@@ -249,9 +252,10 @@ void TickAutoSave(double nowMs, bool mouseHeld) {
     if (saving) return;
     const platform::CityExclusive whole("save");   // port (simthread): this is the frame's input boundary; the city is taken for the save
     HandleToolEvents();   // what waits for the city comes first: the tools' events and where the drawing's camera went
-    if (lock.asking) return;   // asked before the city was this thread's
+    if (app->GetCity() != current) return;
+    look();   // again, as the city is now: what was just handled may have paused it, or opened a tool's dialog. The save then stays due.
+    if (lock.asking || disabled || !counts) return;
     played = 0;
-    if (app->GetCity() != current || current->IsSaveDisabled()) return;
     saving = true;
     if (std::getenv("SC4_DEBUG")) CityStateReport("autosave");   // the state the file holds (the reload kit compares)
     SaveAutoSave(app, current);

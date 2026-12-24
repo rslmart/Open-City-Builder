@@ -1444,7 +1444,8 @@ void FrameFree() {
     const bool queued = platform::CityWorkerHidden() && SL::spMS->GetMessageQueueSize() != 0;   // a tutorial city: left to the turn, as before
     PumpTimers(cRZCallbackTimer::kWindow);
     cSC4App* app = native::BootApplication();
-    // The first message server is the main thread's (tool tips, the clipboard, dialogs that open and close): no turn for what it has queued.
+    // The first message server is the main thread's, and only the tool-tip timer posts to it (tips and dialogs are sent, not posted): no turn
+    // for what it has queued.
     if (app && !queued) app->RunMessageServerPump(0, 64, 4);
     if (!posted) gMgr->Pump();
     if (!app) return;
@@ -1486,7 +1487,8 @@ void FrameTurn(bool byTurns) {
     gLaps.Lap("jobs+audio");
     cSC4App* app = native::BootApplication();
     if (app) {
-        app->RunMessageServerPump(0, 64, 4);
+        // (a frame that goes by turns has pumped it in FrameFree, but for a tutorial city's)
+        if (!byTurns || platform::CityWorkerHidden()) app->RunMessageServerPump(0, 64, 4);
         gLaps.Lap("ms");
         if (!handed) app->RunMessageServer2Pump(0, 64, 4);
         gLaps.Lap("ms2");

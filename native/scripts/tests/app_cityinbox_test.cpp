@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <thread>
 
 #include "app/CameraMail.h"
 #include "app/CityInbox.h"
@@ -140,6 +141,28 @@ int main() {
         server->SendHeld();   // a window hears them in a turn, after the calls are gone: each with its own views
         CHECK(later.heard == "12303041");
         CHECK(drawing.got.size() == 2);   // and the drawing, which heard both at once, not again
+        later.heard.clear();
+        city.heard.clear();
+        server->AddNotification(&later, sc4::kMsgCameraTargetChanged);
+        std::thread([&] {   // the simulation thread's camera moves twice, with one message and one pair of views as the controller has
+            auto* reused = new cRZMessage2Standard();
+            reused->AddRef();
+            reused->SetVoid1(&before);
+            reused->SetVoid2(&now);
+            before = {1, 1}, now = {2, 2};
+            reused->SetType(sc4::kMsgCameraTargetChanged);
+            native::SendCameraMessage(reused, server, &drawing);
+            before = {2, 2}, now = {3, 3};
+            reused->SetType(sc4::kMsgCameraTargetDone);
+            native::SendCameraMessage(reused, server, &drawing);
+            reused->Release();
+        }).join();
+        before = now = {};
+        CHECK(city.heard == "2233" && later.heard.empty() && drawing.got.size() == 2);   // the city at once, a window in a turn
+        later.got.clear();
+        server->SendHeld();
+        CHECK(later.heard == "11222233" && (later.got == std::vector<std::uint32_t>{sc4::kMsgCameraTargetChanged, sc4::kMsgCameraTargetDone}));
+        server->RemoveNotification(&later, sc4::kMsgCameraTargetChanged);
         server->RemoveNotification(&drawing, sc4::kMsgCameraTargetDone);
         server->RemoveNotification(&city, sc4::kMsgCameraTargetDone);
         server->RemoveNotification(&later, sc4::kMsgCameraTargetDone);

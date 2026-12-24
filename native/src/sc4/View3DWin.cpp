@@ -148,6 +148,9 @@ void SetView3DWinHost(IView3DWinHost* host) { g_host = host; }
 // Port (built-in mod "simthread"): the mouse and the keys are handled without a turn (the host's HandleNow said so), the tools hear of them from
 // the simulation thread.
 static bool WithoutTurn() { return platform::CityWorkerExists() && !platform::OwnsCityLock(); }
+// Port (built-in mod "simthread"): beside the simulation thread a scroll switches no render properties off. The switches spare a graphics card
+// of 1999 (the option is off as shipped); the thread's step draws with these properties, and a player who leaves in mid scroll would leave them off.
+static bool BesideSimThread() { return platform::CityWorkerExists() && platform::CitySimThreadMode() == platform::SimThreadMode::Normal; }
 
 cSC4View3DWin::cSC4View3DWin(cIGZWinMgr* mgr) : cGZWin(mgr) {
     host_ = g_host;
@@ -832,35 +835,33 @@ void cSC4View3DWin::RecalcScrollVelocity() {                                // 0
 
 void cSC4View3DWin::DoScrollBegin() {                                       // 0x100781b86
     platform::PerfNote("view: scroll begin");
-    if (!host_) return;
-    host_->PostGameMessage(kMsgViewScrollBegin);
-    host_->AskCity([this] {   // port: the render properties and the light are the city's, whose step draws with them
-        cSC4RenderProperties* global = host_->GlobalRenderProperties();
-        if (!global || !global->BoolValue(kPropNoPartialBackingStoreCopies)) return;
-        cSC4RenderProperties* app = host_->AppRenderProperties();
-        if (app && app != &renderProperties_) {
-            renderProperties_ = *app;   // +0x540 := the live properties (the snapshot DoScrollEnd restores)
-            renderPropertiesAux_ = 0;   // the dword at the source's +0x10 is not modelled by the port's class
-        }
-        // The switches are turned off on the *live* object (0x100781bf4 onwards), not on the snapshot.
-        if (app) {
-            app->SetBoolValue(kPropRenderShadows, false);
-            app->SetBoolValue(kPropRenderDecals, false);
-            app->SetBoolValue(kPropRenderAutomata, false);
-            app->SetBoolValue(kPropRenderParticleEffects, false);
-            app->SetFloatValue(kPropRenderModelThreshold, app->FloatValue(kPropRenderModelThresholdScroll));
-        }
-        host_->SetScrollLightingHighlight();
-    });
+    if (host_) host_->PostGameMessage(kMsgViewScrollBegin);
+    if (BesideSimThread()) return;   // port: no switches (at BesideSimThread)
+    cSC4RenderProperties* global = host_ ? host_->GlobalRenderProperties() : nullptr;
+    if (!global || !global->BoolValue(kPropNoPartialBackingStoreCopies)) return;
+    cSC4RenderProperties* app = host_ ? host_->AppRenderProperties() : nullptr;
+    if (app && app != &renderProperties_) {
+        renderProperties_ = *app;   // +0x540 := the live properties (the snapshot DoScrollEnd restores)
+        renderPropertiesAux_ = 0;   // the dword at the source's +0x10 is not modelled by the port's class
+    }
+    // The switches are turned off on the *live* object (0x100781bf4 onwards), not on the snapshot.
+    if (app) {
+        app->SetBoolValue(kPropRenderShadows, false);
+        app->SetBoolValue(kPropRenderDecals, false);
+        app->SetBoolValue(kPropRenderAutomata, false);
+        app->SetBoolValue(kPropRenderParticleEffects, false);
+        app->SetFloatValue(kPropRenderModelThreshold, app->FloatValue(kPropRenderModelThresholdScroll));
+    }
+    if (host_) host_->SetScrollLightingHighlight();
 }
 
 void cSC4View3DWin::DoScrollEnd() {                                         // 0x100781908
     platform::PerfNote("view: scroll end");
-    if (!host_) return;
-    host_->PostGameMessage(kMsgViewScrollEnd);
-    host_->AskCity([this] {   // port: the city's as at the begin, and after it in the order asked
-        cSC4RenderProperties* global = host_->GlobalRenderProperties();
-        if (!global || !global->BoolValue(kPropNoPartialBackingStoreCopies)) return;
+    if (host_) host_->PostGameMessage(kMsgViewScrollEnd);
+    if (BesideSimThread()) return;
+    cSC4RenderProperties* global = host_ ? host_->GlobalRenderProperties() : nullptr;
+    if (!global || !global->BoolValue(kPropNoPartialBackingStoreCopies)) return;
+    host_->AskCity([this, global] {
         if (global != &renderProperties_) {
             renderPropertiesAux_ = 0;
             *global = renderProperties_;
