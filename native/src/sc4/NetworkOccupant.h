@@ -209,6 +209,7 @@ public:
     // cISC4NetworkOccupant i386 vslot 0x80 (0x100 here): whether the piece's models differ by zoom and rotation (the pre-built
     // model pieces); a plain tile is drawn the same at every view, so the model maker keeps its models for all of them.
     virtual bool HasViewDependentModel() const { return false; }
+    virtual void RefreshShadow() {}   // port: what the pre-built piece's Draw does first (0x1001ba316)
     void SetLit(bool lit);
     virtual bool IsSupportPylonPresent() const { return HasNetworkFlag(kNetworkFlagSupportPylon); }   // vslot 0x124 (Windows)
     bool IsIntersection() const;
