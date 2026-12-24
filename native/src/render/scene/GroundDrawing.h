@@ -217,6 +217,11 @@ public:
     bool HasSurface(std::uint64_t serial) { return whole_ && ready_ && link.Current().body.serial >= serial; }   // false: only older packets, or a tile is missing
     Surface CurrentSurface() { return {*this, link.Current().body}; }
 
+    std::size_t ArrayBytes() const {   // of the prepared shadows and decals
+        std::size_t vertices = decals.vertices.capacity();
+        for (const auto& [look, triangles] : shadows.batches) vertices += triangles.capacity();
+        return vertices * sizeof(GroundVertex);
+    }
     // Nothing is kept: everything goes to the return list (the caller holds the city).
     void Drop() {
         ready_ = whole_ = false;

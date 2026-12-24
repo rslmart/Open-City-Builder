@@ -153,6 +153,11 @@ public:
     }
 
     const cSTETerrain& Terrain() const { return terrain_; }
+    std::size_t OverlayBytes() const {
+        std::size_t slots = 0;
+        for (const Layer& layer : layers_) slots += layer.sent.size();
+        return slots * (sizeof(Sent) + sizeof(scene::OverlayResource));
+    }
     void Outdated() {   // what is prepared is not used: the city goes
         ++serial_;
         drawing.sentLight = 0;
