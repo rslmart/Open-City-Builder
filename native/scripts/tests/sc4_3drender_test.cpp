@@ -3115,6 +3115,7 @@ int main() {
                         const auto same = [](const cS3DVector3& a, const cS3DVector3& b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
                         const auto back = [&] {
                             put(target);
+                            platform::CityNeed(platform::CityNeedReason::Frame);   // the end of that turn woke the simulation thread, which may have the city
                             CHECK(frame(true));
                             step(publish);
                             CHECK(render->TakesStep() && !frame(false));
@@ -3157,6 +3158,7 @@ int main() {
                             CHECK(render->DrawingCauses() == 0);
                             back();
                             put(to);
+                            platform::CityNeed(platform::CityNeedReason::Frame);
                             CHECK(frame(true));
                             CHECK(things() == freely);
                             drawnAnew += freely.size();
