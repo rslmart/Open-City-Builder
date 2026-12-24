@@ -57,6 +57,10 @@ public:
     // once, as before, and what the main thread delivers reaches everybody at once. Null (the mod off, lockstep): everybody at once.
     void HoldForWindows(bool (*isWindow)(cIGZMessageTarget2*));
     void SendHeld();
+    // What the windows need no city for (TurnNeeds::Need::Free): kept apart as copies. The simulation thread lets them go when the figures that
+    // they show are published, the main thread delivers those in every frame. SendHeld begins with all of them.
+    void ReleaseFree() { std::lock_guard<std::recursive_mutex> guard(notificationLock_); released_ = free_.size(); }
+    void SendFree() { SendFree(false); }
     bool HoldsCall() const {   // HoldCall's: they move the camera or a window
         std::lock_guard<std::recursive_mutex> guard(notificationLock_);
         return std::any_of(held_.begin(), held_.end(), [](const GeneralMessageTargetInfo& held) { return static_cast<bool>(held.call); });
@@ -67,7 +71,10 @@ public:
     }
     bool HoldsLater() const {   // something that has a turn at some time, or now
         std::lock_guard<std::recursive_mutex> guard(notificationLock_);
-        return std::any_of(held_.begin(), held_.end(), [](const GeneralMessageTargetInfo& held) { return held.Asks() >= Need::Later; });
+        return std::any_of(held_.begin(), held_.end(), [](const GeneralMessageTargetInfo& held) {
+            const Need need = held.Asks();
+            return need >= Need::Later || need == Need::Free;   // Free: posted to the window itself, so it waits here
+        });
     }
     std::string HeldByType() const;   // for the perf log: " 66956814x2 a6b79621x1! callx1!", with a mark at what asks for a turn
     std::size_t HeldCount() const { std::lock_guard<std::recursive_mutex> guard(notificationLock_); return held_.size(); }
@@ -115,9 +122,10 @@ private:
         Need Asks() const { return target && need != Need::Now ? platform::NeedOf(target.get(), message.get()) : need; }
     };
     using TargetList = std::list<cRZAutoRefCount<cIGZMessageTarget2>>;
-    enum class To { All, OthersThanWindows, Windows };
+    enum class To { All, OthersThanWindows, Windows, Free };   // Free: the windows that need no city for it, which Windows leaves out
 
     bool Waits(cIGZMessageTarget2* target) const;   // what this thread has for it is the main thread's to deliver
+    void SendFree(bool all);
     bool Deliver(cIGZMessage2* message, const std::function<bool(cIGZMessageTarget2*)>& picks, To to);
 
     void AddNow(cIGZMessageTarget2* target, std::uint32_t messageType);
@@ -135,4 +143,6 @@ private:
     int generalCounter_ = 0;
     bool (*isWindow_)(cIGZMessageTarget2*) = nullptr;
     std::deque<GeneralMessageTargetInfo> held_;   // no target: the listeners of its type. Under notificationLock_
+    std::deque<cRZAutoRefCount<cIGZMessage2>> free_;   // the same; the first released_ may be delivered
+    std::size_t released_ = 0;
 };

@@ -1,5 +1,6 @@
 // cSC4WinRCI: the demand-channel sums, the change notification and the bar rectangles. The expected rectangles are the
 // original's arithmetic (single-precision log ratio, double-precision scaling, truncation) worked out by hand below.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -95,6 +96,12 @@ struct Host final : IWinRCIHost {
     Server* server = nullptr;
     cISC4DemandSimulator* DemandSimulator() override { return sim; }
     cIGZMessageServer2* MessageServer() override { return server; }
+    const WinRCIDemand* copy = nullptr;   // port: what is published, in place of the simulator
+    bool ReadDemands(const std::int32_t* ids, int count, WinRCIDemand* out) override {
+        if (!copy) return IWinRCIHost::ReadDemands(ids, count, out);
+        std::copy(copy, copy + count, out);
+        return true;
+    }
 };
 
 void MakeDemand(cSC4Demand& d, float min, float max, float value) {
@@ -218,9 +225,15 @@ int main() {
     a.SetDemandValue(400);
     a.CalculateActiveDemand(false);
     using Need = platform::TurnNeeds::Need;
-    CHECK(bar->Needs(&message) == Need::Later);
+    CHECK(bar->Needs(&message) == Need::Free);
     CHECK(!bar->DoMessage(&message));
     CHECK(bar->ValueSum() == 550);
+    const WinRCIDemand published[] = {{-10, 20, 5}, {-1, 2, 1}};
+    const std::size_t asked = sim.asked.size();
+    host.copy = published;
+    CHECK(!bar->DoMessage(&message) && bar->MinimumSum() == -11 && bar->MaximumSum() == 22 && bar->ValueSum() == 6 && sim.asked.size() == asked);
+    host.copy = nullptr;
+    CHECK(!bar->DoMessage(&message) && bar->ValueSum() == 550);
     message.SetData1(0x7777);   // not one of ours: nothing is recomputed
     b.SetDemandValue(0);
     b.CalculateActiveDemand(false);

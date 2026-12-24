@@ -132,7 +132,7 @@ int main() {
     using Need = platform::TurnNeeds::Need;
     CHECK(!bar->DoMessage(&message) && bar->Target() == 0.0f && bar->Needs(&message) == Need::No);
     message.SetData1(0x20);
-    CHECK(bar->Needs(&message) == Need::Later);
+    CHECK(bar->Needs(&message) == Need::Free);
     CHECK(!bar->DoMessage(&message));
     CHECK(bar->Target() > 0.7999f && bar->Target() < 0.8001f);
     CHECK(bar->Current() > 0.3049f && bar->Current() < 0.3051f);   // 0.3 + 0.01 * 0.5
@@ -147,7 +147,7 @@ int main() {
     // ---- the day tick glides 1% of the delta, and snaps to the target when it is within one step
     float before = bar->Current();
     message.SetType(kTrendBarDayMessage);
-    CHECK(!bar->DoMessage(&message) && bar->Needs(&message) == Need::Later);
+    CHECK(!bar->DoMessage(&message) && bar->Needs(&message) == Need::Free);
     CHECK(bar->Current() > before + 0.0049f && bar->Current() < before + 0.0051f);
     bar->InterpolateValue(1.0f);
     CHECK(bar->Current() == bar->Target());

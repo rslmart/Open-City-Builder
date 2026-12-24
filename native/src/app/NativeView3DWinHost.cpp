@@ -26,6 +26,8 @@
 #include "app/NativeAutoSave.h"
 #include "app/NativeCheetahSpeed.h"
 #include "app/ShownCity.h"
+#include "sc4/DemandSimulator.h"
+#include "sc4/cSC4Demand.h"
 #include "app/NativeMods.h"
 #include "app/NativeSnapshot.h"
 #include "app/NativeTutorial.h"
@@ -280,6 +282,12 @@ void CopyCityFigures(native::CityFigures& out) {
     }
     if (auto* r = CityComponentAs<cSC4ResidentialSimulator>(CityComponent::ResidentialSimulator, kGZCLSID_cSC4ResidentialSimulator)) out.population = r->GetPopulation();
     if (auto* b = CityComponentAs<cSC4BudgetSimulator>(CityComponent::BudgetSimulator, kGZCLSID_cSC4BudgetSimulator)) out.funds = b->GetTotalFunds();
+    if (platform::CityWorkerExists()) {   // only what is published is shown: with the city at hand a bar asks the simulator
+        const auto* simulator = CityComponentAs<cSC4DemandSimulator>(CityComponent::DemandSimulator, kGZCLSID_cSC4DemandSimulator);
+        for (std::size_t i = 0; simulator && i < std::size(native::kShownDemands); ++i)
+            if (const cSC4Demand* demand = simulator->CityDemand(native::kShownDemands[i]))
+                out.demands[i] = {demand->QueryActiveDemandMin(), demand->QueryActiveDemandMax(), demand->QueryActiveDemandValue()};
+    }
     void* raw = nullptr;
     cIGZUnknown* aura = city->GetComponent(CityComponent::AuraSimulator);
     if (aura && aura->QueryInterface(kGZIID_cISC4AuraSimulator, &raw) && raw) {

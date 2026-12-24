@@ -34,6 +34,7 @@
 #include "gz/GZFont.h"
 #include "gz/WinHTML.h"
 #include "gz/cIGZMessage2.h"
+#include "platform/CityLock.h"
 #include "platform/MainSide.h"
 #include "rz/COMDirectors.h"
 #include "rz/cRZMessage2Standard.h"
@@ -290,8 +291,9 @@ public:
 
 // ---- the web system ----------------------------------------------------------------------------------------------------------
 
-class WebSystem final : public html::IHtmlWebSystem, public cIGZMessageTarget2, public platform::MainSide {
+class WebSystem final : public html::IHtmlWebSystem, public cIGZMessageTarget2, public platform::MainSide, public platform::TurnNeeds {
 public:
+    Need Needs(cIGZMessage2*) const override { return Need::Free; }   // pages and pictures: its own queue, the resource manager and HTML windows
     std::uint32_t StartJob(const std::string&) override { return 0; }   // nothing to report to
     std::uint32_t StartJob(const std::string& url, html::IHtmlDownloadTarget* target) override {
         if (!target) return 0;
@@ -355,7 +357,9 @@ private:
     };
     void Wake() {
         cIGZMessageServer2* server = SL::spMS2;
-        if (!server || posted_) return;
+        if (!server) return;
+        // With the simulation thread the message can go with the city view (DropHeld): a first job always posts one.
+        if (posted_ && (queue_.size() > 1 || !platform::CityWorkerExists())) return;
         if (!registered_) { server->AddNotification(this, kWebDeliverMessage); registered_ = true; }
         auto* message = new cRZMessage2Standard();
         message->AddRef();

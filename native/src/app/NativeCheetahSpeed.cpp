@@ -27,7 +27,10 @@ public:
     }
     std::uint32_t AddRef() override { return 2; }
     std::uint32_t Release() override { return 1; }
-    Need Needs(cIGZMessage2* message) const override { return message->GetType() == kMsgDay ? Need::Later : Need::Now; }
+    Need Needs(cIGZMessage2* message) const override {
+        const std::uint32_t type = message->GetType();
+        return type == kMsgCityInitDone || type == kCommandCheetahFaster || type == kCommandCheetahSlower ? Need::Now : Need::Free;   // the rest shows published figures
+    }
     bool DoMessage(cIGZMessage2* message) override {
         const std::uint32_t type = message->GetType();
         // the toolbar is patched when a city opens, so the mod's state is taken then too and holds until the next city

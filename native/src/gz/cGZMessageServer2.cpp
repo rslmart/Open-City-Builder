@@ -53,6 +53,18 @@ bool cGZMessageServer2::MessageSendTo(cIGZMessage2* message, const std::function
     return Deliver(message, picks, isWindow_ && !platform::OnMainThread() ? To::OthersThanWindows : To::All);
 }
 
+// The message as another thread may keep it: its type and numbers. (The sender may use its own again, and its text and object are the city's.)
+static cRZAutoRefCount<cIGZMessage2> NumbersOf(cIGZMessage2* message) {
+    auto* from = static_cast<cIGZMessage2Standard*>(message);
+    auto* copy = new cRZMessage2Standard;
+    copy->SetType(from->GetType());
+    if (from->GetHasData1()) copy->SetData1(from->GetData1());
+    if (from->GetHasData2()) copy->SetData2(from->GetData2());
+    if (from->GetHasData3()) copy->SetData3(from->GetData3());
+    if (from->GetHasData4()) copy->SetData4(from->GetData4());
+    return cRZAutoRefCount<cIGZMessage2>(copy);
+}
+
 bool cGZMessageServer2::Deliver(cIGZMessage2* message, const std::function<bool(cIGZMessageTarget2*)>& picks, To to) {
     std::vector<cRZAutoRefCount<cIGZMessageTarget2>> targets;
     {
@@ -61,18 +73,23 @@ bool cGZMessageServer2::Deliver(cIGZMessage2* message, const std::function<bool(
         ++walking_;
         std::uint32_t type = message->GetType();
         Need need = Need::No;
+        bool free = false;
         for (;;) {
             auto found = table_.find(type);
             if (found != table_.end())
                 for (const auto& listener : found->second) {
                     // (no reference to a window is taken here on another thread)
                     const bool window = to != To::All && isWindow_(listener.get());
-                    if (to == To::All || window == (to == To::Windows)) targets.push_back(listener);
-                    else if (window && need != Need::Now) need = std::max(need, platform::NeedOf(listener.get(), message));
+                    const Need asks = window ? platform::NeedOf(listener.get(), message) : Need::No;
+                    if (to == To::All || (to == To::OthersThanWindows ? !window : window && (asks == Need::Free) == (to == To::Free))) targets.push_back(listener);
+                    else if (to != To::OthersThanWindows) continue;
+                    else if (asks == Need::Free) free = true;
+                    else need = std::max(need, asks);
                 }
             if (type == 0) break;
             type = 0;      // then the listeners of every message
         }
+        if (free) free_.push_back(NumbersOf(message));
         if (need != Need::No) held_.push_back({{}, cRZAutoRefCount<cIGZMessage2>(message), {}, need});
         --walking_;
     }
@@ -134,7 +151,20 @@ void cGZMessageServer2::HoldForWindows(bool (*isWindow)(cIGZMessageTarget2*)) {
     isWindow_ = isWindow;
 }
 
+void cGZMessageServer2::SendFree(bool all) {
+    std::unique_lock<std::recursive_mutex> lock(notificationLock_);
+    while (!free_.empty() && (all || released_ != 0)) {
+        const cRZAutoRefCount<cIGZMessage2> message = std::move(free_.front());
+        free_.pop_front();
+        if (released_ != 0) --released_;
+        lock.unlock();
+        Deliver(message.get(), nullptr, To::Free);
+        lock.lock();
+    }
+}
+
 void cGZMessageServer2::SendHeld() {
+    SendFree(true);   // the city is here: they show it as it stands
     std::unique_lock<std::recursive_mutex> lock(notificationLock_);
     while (!held_.empty()) {   // one at a time: a dialog that one opens goes on with those behind it
         const GeneralMessageTargetInfo held = std::move(held_.front());
@@ -166,6 +196,8 @@ std::string cGZMessageServer2::HeldByType() const {
 void cGZMessageServer2::DropHeld() {
     std::unique_lock<std::recursive_mutex> lock(notificationLock_);
     const std::deque<GeneralMessageTargetInfo> gone = std::exchange(held_, {});
+    free_.clear();   // numbers only
+    released_ = 0;
     lock.unlock();   // what they held may cancel its own messages as it goes
 }
 

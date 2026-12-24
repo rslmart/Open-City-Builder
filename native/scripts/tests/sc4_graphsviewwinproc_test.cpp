@@ -555,10 +555,11 @@ int main() {
         FakeMessage month;
         month.type = kMonthly;
         const int before = host.historyCalls;
-        CHECK(proc->DoMessage(&month) && host.historyCalls == before);
+        using Need = platform::TurnNeeds::Need;
+        CHECK(proc->Needs(&month) == Need::No && proc->DoMessage(&month) && host.historyCalls == before);
         proc->ShowWindow();
         const int shown = host.historyCalls;
-        CHECK(proc->DoMessage(&month) && host.historyCalls > shown);
+        CHECK(proc->Needs(&month) == Need::Later && proc->DoMessage(&month) && host.historyCalls > shown);
         proc->HideWindow();
     }
     CHECK(!tree.frame->IsVisible() && !tree.expanded->IsVisible() && !tree.collapsed->IsVisible());

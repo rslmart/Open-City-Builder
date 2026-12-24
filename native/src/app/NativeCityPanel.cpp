@@ -61,6 +61,16 @@ public:
         return simulator;
     }
     cIGZMessageServer2* MessageServer() override { return SL::spMS2; }
+    bool ReadDemands(const std::int32_t* ids, int count, sc4::WinRCIDemand* out) override {
+        if (platform::OwnsCityLock()) return IWinRCIHost::ReadDemands(ids, count, out);
+        const CityFigures city = g_shownCity.Now();
+        for (int i = 0; i < count; ++i) {
+            const auto* found = std::find(std::begin(kShownDemands), std::end(kShownDemands), static_cast<std::uint32_t>(ids[i]));
+            const CityFigures::Demand shown = found != std::end(kShownDemands) ? city.demands[found - std::begin(kShownDemands)] : CityFigures::Demand{};
+            out[i] = {shown.min, shown.max, shown.value};
+        }
+        return city.city;
+    }
 };
 RCIHost g_rci;
 
@@ -103,6 +113,9 @@ constexpr RCIBar kRCIBars[] = {
     {0x29d27ec0, 5, {0x3110, 0x3120, 0x3320, 0x3130, 0x3330}, 0x00, 0x00, 0xc8},   // commercial: blue
     {0x49d27ed0, 3, {0x4200, 0x4300, 0x4400}, 0xc8, 0xc8, 0x00},                   // industrial: yellow
 };
+static_assert(std::ranges::all_of(kRCIBars, [](const RCIBar& bar) {   // each is published
+    return std::all_of(bar.ids, bar.ids + bar.count, [](std::uint32_t id) { return std::ranges::find(kShownDemands, id) != std::end(kShownDemands); });
+}));
 // trendBarIDs (i386 0x00abcd4c): environment, health, safety, traffic, education, land value.
 constexpr std::uint32_t kTrendBars[] = {0x6a5e6edc, 0x6a5e6edd, 0x6a5e6ede, 0x6a5e6edf, 0x6a5e6ee0, 0x6a5e6ee1};
 constexpr std::uint32_t kTrendFillImage = 0x14015580, kTrendMarkerImage = 0x14015584, kUiImageGroup = 0x46a006b0;

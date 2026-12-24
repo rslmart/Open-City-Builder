@@ -81,7 +81,7 @@ public:
     void SetDataSource(std::uint32_t series, float low, float high) override;          // @ 0x100465852
     void SetDataSource(std::uint32_t series, const cSC4ResponseCurve& curve) override; // @ 0x100465a4e
     bool DoMessage(cIGZMessage2* message) override;                                     // @ 0x100465b18
-    // Port: every store and every day counts, in their order (the glide runs between them), but the bar may show them late.
+    // Port: every store and every day counts, in their order (the glide runs between them); the value is in the message.
     Need Needs(cIGZMessage2* message) const override;
     bool GZPaint() override;                                                            // @ 0x100465d38
 

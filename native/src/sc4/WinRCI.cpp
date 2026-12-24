@@ -18,6 +18,16 @@ IWinRCIHost* g_host = nullptr;
 }
 void SetWinRCIHost(IWinRCIHost* host) { g_host = host; }
 
+bool IWinRCIHost::ReadDemands(const std::int32_t* ids, int count, WinRCIDemand* out) {
+    cISC4DemandSimulator* simulator = DemandSimulator();
+    if (!simulator) return false;
+    for (int i = 0; i < count; ++i) {
+        const cSC4Demand* demand = ids[i] > 0 ? simulator->GetDemand(static_cast<std::uint32_t>(ids[i]), kWinRCIDemandKeyOffset) : nullptr;
+        out[i] = demand ? WinRCIDemand{demand->QueryActiveDemandMin(), demand->QueryActiveDemandMax(), demand->QueryActiveDemandValue()} : WinRCIDemand{};
+    }
+    return true;
+}
+
 cSC4WinRCI::cSC4WinRCI(cIGZWinMgr* mgr) : cGZWin(mgr) {}
 
 cSC4WinRCI::~cSC4WinRCI() = default;
@@ -68,19 +78,16 @@ void cSC4WinRCI::SetDemandType(const std::uint32_t* ids, int count) {   // @ 0x1
 
 bool cSC4WinRCI::RethinkBar() {   // @ 0x100464f14
     const platform::ShowScope city(false);   // port: the sums are the bar's copy
-    cISC4DemandSimulator* simulator = g_host ? g_host->DemandSimulator() : nullptr;
-    if (!simulator) return false;
+    WinRCIDemand demands[kWinRCIMaxChannels];
+    if (!g_host || !g_host->ReadDemands(demandIds_, count_, demands)) return false;
     const int oldMinimum = minimumSum_, oldMaximum = maximumSum_, oldValue = valueSum_;
     minimumSum_ = 0;
     maximumSum_ = 0;
     valueSum_ = 0;
     for (int i = 0; i < count_; ++i) {
-        if (demandIds_[i] <= 0) continue;
-        cSC4Demand* demand = simulator->GetDemand(static_cast<std::uint32_t>(demandIds_[i]), kWinRCIDemandKeyOffset);
-        if (!demand) continue;
-        minimumSum_ = static_cast<int>(static_cast<float>(minimumSum_) + demand->QueryActiveDemandMin());
-        maximumSum_ = static_cast<int>(static_cast<float>(maximumSum_) + demand->QueryActiveDemandMax());
-        valueSum_ = static_cast<int>(static_cast<float>(valueSum_) + demand->QueryActiveDemandValue());
+        minimumSum_ = static_cast<int>(static_cast<float>(minimumSum_) + demands[i].min);
+        maximumSum_ = static_cast<int>(static_cast<float>(maximumSum_) + demands[i].max);
+        valueSum_ = static_cast<int>(static_cast<float>(valueSum_) + demands[i].value);
     }
     const bool changed = !(oldMinimum == minimumSum_ && oldMaximum == maximumSum_) || oldValue != valueSum_;
     if (changed && std::getenv("SC4_DEBUG"))
