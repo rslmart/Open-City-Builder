@@ -9,6 +9,7 @@
 // rotation) sends all the lists, not the boxes. A kept draw is written down for one view: another zoom or rotation marks them all.
 #pragma once
 
+#include <atomic>
 #include <bit>
 #include <cstdint>
 #include <cstring>
@@ -83,7 +84,9 @@ public:
         grid_ = nullptr;
     }
 
-    // Sends what is marked and publishes it. False: nothing new, or the drawing has too much to read still.
+    // The drawing has much to read still and has not taken the last packet.
+    bool Waits() const { return drawing.link.Unread() && drawing.link.WaitingBytes() > kWaitingLimit; }
+    // Sends what is marked and publishes it. False: nothing new, or it Waits.
     // step: for a picture that is drawn without a turn: what it is to draw anew goes along (null: nothing), and what its draws need.
     // liveToo: the models go on drawing themselves (SC4_SCENECHECK). recorder: stands in for the drawing's context while the kept draws
     // are written down; null: there is no light of the drawing's own, and they stay marked.
@@ -100,7 +103,7 @@ public:
         FreeReturned();
         // Only a packet that the drawing has not taken yet may hold back the next one: what else waits (the removals since) is read with
         // this one, however much it is. A camera turn after a data view takes hundreds of thousands of models out at once.
-        if (drawing.link.Unread() && drawing.link.WaitingBytes() > kWaitingLimit) return false;
+        if (Waits()) return false;
         const auto dimension = static_cast<std::uint32_t>(grid.Dimension());
         if (all) {
             for (const scene::StaticQuadrant*& last : quadrants_)
@@ -164,6 +167,7 @@ public:
     unsigned drawn = 0, live = 0;                     // draws from a record; of models without one (or without the drawing's light)
     unsigned missing = 0;                             // things without a record in a picture without the city (none)
     unsigned broken = 0;                              // steps' pictures whose parts were not of one step (none)
+    std::atomic<unsigned> deferred{0}, deferredMs{0};   // steps that made no picture, as a part of it was not whole; the longest time without one
     unsigned moved = 0;                               // pictures that shifted the store for a view that moved without a turn
     unsigned stepped = 0;                             // pictures that drew places anew for a step, without a turn
     std::vector<scene::StaticDrawing::Entry> order, again;   // the redraw's things as they are drawn, and those with a further pass

@@ -243,6 +243,10 @@ public:
     // Reads what waits without applying it, the last baseline too, so that the city may send the next one at once (WantsBaseline):
     // where both sides are one thread.
     void HoldBack() { HoldTo(stream_.Written()); }
+    // The same up to the packet that waits, which is not taken: its picture is not whole, or not drawn.
+    void HoldNext() {
+        if (slots_.Waiting()) HoldTo(slots_.Next().mark);
+    }
     Packet& Current() { return shown_; }
     const Packet& Current() const { return shown_; }
     const Packet& Next() const { return slots_.Next(); }   // the one that waits. Only while the city's side publishes no other

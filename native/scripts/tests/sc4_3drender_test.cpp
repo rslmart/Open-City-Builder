@@ -586,11 +586,16 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
     cS3DVector3 lightGlobal;
     const auto shine = [&] {   // the ground's packet
         ++lit;
+        const bool anew = ground.link.WantsBaseline();   // as cGroundScene::Extract
+        if (anew) ground.link.BeginBaseline(), lightHandle = {};
         auto* light = new scene::LightResource;
         light->light.global = lightGlobal = {1.0f, 1.0f / static_cast<float>(scenes), 0.5f};
         if (lightHandle) ground.link.Change(lightHandle, light, sizeof *light);
         else lightHandle = ground.link.Insert(light, sizeof *light);
-        ground.link.PacketBody().light = ground.link.PacketBody().serial = ground.sentLight = ground.sent = lit;
+        if (anew) ground.link.EndBaseline();
+        ground.link.PacketBody().light = ground.link.PacketBody().serial = lit;
+        ground.sentLight = ground.link.Lost() ? 0 : lit;
+        if (!ground.link.Lost()) ground.sent = lit;
         ground.link.Publish();
     };
     FakeCells cellHost;
@@ -731,8 +736,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             shine();
             host.lighting->revision = lit;
             host.lighting->global = lightGlobal;
-            render->PublishStaticView();
-            render->PublishMovingView();
+            render->PublishPicture();
             CHECK(render->StepContext() == nullptr);
         };
         frame(true);
@@ -744,9 +748,33 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         CHECK(fixed.draws + moving.draws == draws);
         step([&] { change(); publish(); });
         CHECK(frame(false) == pictures[0] && frame(false) == pictures[0]);   // it is there and not taken
-        CHECK(takes());
+        step([&] { CHECK(render->RemoveModel(&fixed) && render->StepContext() == nullptr); });   // nor is there another one
+        CHECK(frame(false) == pictures[0] && takes());
         pictures.push_back(frame(false));
         CHECK(frame(false) == pictures[1] && render->DrawingCauses() == 0);
+        // The ground's link runs over: no picture is made, and what changed goes with the next one that is whole, a step after the drawing
+        // has read on.
+        std::vector<std::string> without = pictures[1];
+        std::erase_if(without, [&](const std::string& call) { return call.starts_with("texture " + std::to_string(10000 + fixed.id * 20) + " "); });
+        CHECK(without.size() + 1 == pictures[1].size());
+        const auto redraws = [&] { render->ForceFullRedraw(); publish(); };
+        step([&] {
+            for (const std::size_t bytes : {1u, 2u << 20}) ground.link.Remove(ground.link.Insert(new scene::LightResource, bytes));   // one that is not read yet, and one too many
+            redraws();
+            CHECK(ground.link.Lost() && render->PictureCauses() == 0);
+        });
+        CHECK(!takes() && frame(false) == pictures[1] && frame(false) == pictures[1] && render->Statics()->deferred == 1);
+        step(publish);
+        CHECK(!ground.link.Lost() && takes() && frame(false) == without && render->Statics()->deferred == 1);
+        // a thing with neither records nor kept calls is written down for each picture
+        step([&] { CHECK(render->InsertModel(&fixed)); redraws(); });
+        for (int i = 0; i < 3; ++i) {
+            CHECK(takes() && frame(false) == pictures[1]);
+            const int written = fixed.draws;
+            step(redraws);
+            CHECK(fixed.draws == written + 1);
+        }
+        CHECK(takes() && frame(false) == pictures[1]);
         CHECK(lock.waits == waits);
         // a zoom is asked for while a step's picture of the old view waits: that one is left out, the kept one stays
         step([&] { moving.id = 5; CHECK(render->ChangeModel(&moving, 5)); publish(); moving.id = 4; });
@@ -2868,8 +2896,7 @@ int main() {
                     const auto publish = [&] {
                         for (int i = 0; i < 2; ++i) {
                             if (!render->StepContext()) continue;
-                            render->PublishStaticView();
-                            render->PublishMovingView();
+                            render->PublishPicture();
                             ++published;
                         }
                     };
@@ -2894,7 +2921,7 @@ int main() {
                         for (std::size_t i = 5; i < models.size(); i += 6) models[i].texture += 1000;
                         publish();
                     });
-                    CHECK(link.Lost() && render->TakesStep() && !frame(false) && shown() == stepped);
+                    CHECK(link.Lost() && !render->TakesStep() && !frame(false) && shown() == stepped);
                     step(publish);
                     CHECK(!link.Lost() && render->TakesStep() && !frame(false));
                     const std::string recovered = shown();

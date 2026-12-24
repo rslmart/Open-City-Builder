@@ -131,6 +131,7 @@
 #include "gz/StreamOps.h"
 #include "gz/cIGZMessage2.h"
 #include "platform/MainSide.h"
+#include "platform/PictureCount.h"
 #include "platform/TurnCause.h"
 #include "gz/cIGZSerializable.h"
 #include "gz/cIGZString.h"
@@ -590,12 +591,11 @@ public:
     bool DrawKept();                                                // port: the last picture again, without the city
     // Port (built-in mod "simthread"), with the city. PictureCauses: what the next picture needs the city on the main thread for
     // (platform::TurnCause; 0, and DrawingCauses too: DrawKept will do). StepContext: the view as the last turn drew it, for a picture
-    // that the simulation thread makes; null: none is wanted. It makes the ground's packet first, then these two, the moving view's
-    // last: once that one is there, all are.
+    // that the simulation thread makes; null: none is wanted. It makes the ground's packet first, then PublishPicture the static view's
+    // and the moving view's: once that last one is there, all are. A part that is not whole makes no picture: it is told again with a next step.
     std::uint32_t PictureCauses() const;
     SC4DrawContext* StepContext();
-    void PublishStaticView();
-    void PublishMovingView();
+    void PublishPicture();
     void SetStepCameraView(SC4DrawContext& context, bool flat);   // Set2DCameraView (flat) and Set3DCameraView for a view object in that picture
     // A turn writes the moving view down: what an object sets goes on the tape, with a copy of the camera. The renderer's cameras and
     // cameraView_ and viewState_, which tell what the driver has, stay.
@@ -683,10 +683,12 @@ public:
     cMoverScene* Movers() const { return movers_.get(); }
     cStaticScene* Statics() const { return statics_.get(); }   // the static view's, with it
     static inline bool sceneCheck = std::getenv("SC4_SCENECHECK") != nullptr;   // =1: the scenes' lists against the original walks'
-    void SetSceneLight(const scene::GroundDrawing* ground) {   // null: the manager is asked, and no picture that needs that light is drawn again
+    void SetSceneLight(scene::GroundDrawing* ground) {   // null: the manager is asked, and no picture that needs that light is drawn again
         if (drawContext_) drawContext_->SetSceneLight(ground);
         ground_ = ground;
-        if (!ground) turnView_ = kept_ = stepsStatics_ = takesStep_ = false;
+        if (ground) return;
+        turnView_ = kept_ = stepsStatics_ = takesStep_ = false;
+        platform::PictureTaken(false);
     }
     // A model whose look changed without a change for the renderer: today's picture shows it when something else redraws the place.
     void SceneModelChanged(s3d::cIS3DModelInstance* model);
@@ -884,7 +886,7 @@ private:
     // The static view without the city (port, built-in mod "simthread"): in Frame()'s own picture everything that needs the city is done
     // first (LetCityGo): the drawing's copies are brought up to date and the moving view is copied out. Then the turn ends, and the
     // redraws are made as ever, with a view of their own, since the simulation asks the renderer's. From then on the steps bring what
-    // changes (PublishStaticView, TakeStep).
+    // changes (PublishPicture, TakeStep).
     bool LetsCityGo() const;
     void LetCityGo(std::optional<platform::CityFreePart>& part, const std::vector<cRZRect>& places, bool settlesShake);
     void LoadCells(const std::vector<cRZRect>& places);
@@ -960,7 +962,11 @@ private:
     // One picture at a time is on its way: the city's side counts those it has published, the drawing those it is through with. While
     // they differ the simulation thread publishes none, so nothing of the one that waits is replaced while it is taken.
     std::atomic<std::uint64_t> made_{0}, taken_{0};
-    const scene::GroundDrawing* ground_ = nullptr;   // SetSceneLight's
+    bool drains_ = false;          // the one that was made last is none: its parts are only read on, for those a link needs to be whole again
+    double deferredSince_ = 0.0;   // the city's: the first step in a row that made none
+    bool PublishStatics();
+    void LeaveOut();
+    scene::GroundDrawing* ground_ = nullptr;   // SetSceneLight's
 
     // ---- port-only helpers (the original inlines these at every call site) -----------------------
     void DrawViewObjects(int list, int pass, SC4DrawContext& context);

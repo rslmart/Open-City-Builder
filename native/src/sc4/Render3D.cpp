@@ -2884,7 +2884,11 @@ bool cSC43DRender::DrawStaticThing(std::uint32_t thing) {
         return pass + 1 < calls->passes.size();
     }
     if (NeedsCity(thing)) {
-        if (drawsFree_) return ++statics_->missing, false;
+        if (drawsFree_) {   // no way back to the city: it is left out
+            ++statics_->missing;
+            platform::ThreadCheckFail("a thing of the static view without a record");
+            return false;
+        }
         ++statics_->live;
         statics_->DrewItself(thing);
         return statics_->Model(thing)->Draw(drawContext_, false) == 2;
@@ -3064,6 +3068,7 @@ bool cSC43DRender::DrawMovingView(bool settlesShake) {
         keptStored_ = mbBackingStoreEnabled && backingStoreValid_;
         kept_ = keptStored_ || (!mbBackingStoreEnabled && stepsStatics_);
         keptKey_ = KeyOf(*drawContext_);
+        platform::PictureTaken(kept_);
         ShowShake();
         DrawCopiedView();
         drawContext_->KeepLight(false);
@@ -3074,6 +3079,7 @@ bool cSC43DRender::DrawMovingView(bool settlesShake) {
     CopyMovingView(sceneCheck ? &serial : nullptr);
     kept_ = keptStored_ = turnView_ && mbBackingStoreEnabled && backingStoreValid_;
     keptKey_ = KeyOf(*drawContext_);
+    platform::PictureTaken(kept_);
     ShowShake();
     const bool endsTurn = freeDraw_ && !sceneCheck && platform::CityLockData().turns;
     if (endsTurn && settlesShake) SettleShake();
@@ -3216,7 +3222,10 @@ bool cSC43DRender::DrawKept() {
     if (!(asked == keptKey_)) drawContext_->SetZoomAndRotation(keptKey_.zoom, keptKey_.rotation);
     Render3DHost()->FollowDrawnView(*this);
     const bool level = DrawKeptStatics(takes);
-    if (takes) taken_ = made_.load();   // the city may make the next one
+    if (takes) {
+        platform::PictureTaken(true);
+        taken_ = made_.load();   // the city may make the next one
+    }
     scene::MoverPicture& picture = movers_->drawing.link.Current().body;
     movingStats.extractMs = 0;
     movingStats.models = movingStats.recorded = movingStats.kept = 0;
@@ -3286,10 +3295,10 @@ SC4DrawContext* cSC43DRender::StepContext() {
 }
 
 // After the ground's packet, whose light the calls go by, and before the moving view's: what comes into the static view leaves that one.
-// All that has changed goes in one packet, so no picture has a thing gone and its successor missing.
-void cSC43DRender::PublishStaticView() {
-    platform::AssertCityOwner("cSC43DRender::PublishStaticView");
-    if (!StepsStatics() || !stepContext_->LightSent()) return;
+// All that has changed goes in one packet, so no picture has a thing gone and its successor missing. False: that packet is not there.
+bool cSC43DRender::PublishStatics() {
+    if (!StepsStatics()) return modelChanges_.empty() && redraws_.empty() && !redrawAll_;   // else a turn is asked for (PictureCauses)
+    if (!stepContext_->LightSent() || statics_->Waits()) return false;
     if (!modelChanges_.empty()) ProcessModelChangeQueue();
     std::unique_ptr<scene::StaticRedraws> news;
     if (redrawAll_ || !redraws_.empty()) {
@@ -3301,13 +3310,27 @@ void cSC43DRender::PublishStaticView() {
     inStep_ = true;   // no queue is worked off meanwhile
     statics_->Extract(*quadGrid_, stepContext_->LightingManager(), false, &Recorder(*stepContext_, turnCamera_), true, std::move(news));
     inStep_ = false;
+    return true;
 }
 
-void cSC43DRender::PublishMovingView() {
-    platform::AssertCityOwner("cSC43DRender::PublishMovingView");
-    inStep_ = true;
-    ExtractMovingView(*stepContext_, turnCamera_, true, nullptr);
-    inStep_ = false;
+void cSC43DRender::PublishPicture() {
+    platform::AssertCityOwner("cSC43DRender::PublishPicture");
+    if ((!ground_ || !ground_->link.Lost()) && PublishStatics()) {
+        inStep_ = true;
+        ExtractMovingView(*stepContext_, turnCamera_, true, nullptr);
+        inStep_ = false;
+    } else {
+        drains_ = true;
+        ++made_;
+    }
+    if (!drains_) {
+        deferredSince_ = 0.0;
+        return;
+    }
+    const double now = platform::PerfNowMs();
+    if (deferredSince_ == 0.0) deferredSince_ = now;
+    ++statics_->deferred;
+    statics_->deferredMs = std::max(statics_->deferredMs.load(), static_cast<unsigned>(now - deferredSince_));
 }
 
 scene::ViewKey cSC43DRender::KeyOf(const SC4DrawContext& view) const {
@@ -3322,11 +3345,22 @@ void cSC43DRender::SetStepCameraView(SC4DrawContext& context, bool flat) {
 
 bool cSC43DRender::TakesStep() {
     takesStep_ = false;
-    if (!kept_ || made_ == taken_) return false;
+    if (made_ == taken_) return false;
+    if (drains_) return LeaveOut(), false;
+    if (!kept_) return false;
     // One for another view than the kept picture's cannot be drawn over it, nor one for a view that is given up already: it is left out.
     if (keptKey_ == KeyOf(*drawContext_) && movers_->drawing.link.Next().body.key == keptKey_) return takesStep_ = true;
-    taken_ = made_.load();
+    LeaveOut();
     return false;
+}
+
+// What was sent for it is read all the same, and applied when a picture is taken: so the city's side never waits for room in a link, and
+// sends one that was over its limit anew.
+void cSC43DRender::LeaveOut() {
+    if (ground_) ground_->link.HoldNext();
+    statics_->drawing.link.HoldNext();
+    movers_->drawing.link.HoldNext();
+    taken_ = made_.load();
 }
 
 void cSC43DRender::DrawViewObjects(int list, int pass, SC4DrawContext& context) {
@@ -3460,6 +3494,7 @@ void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3D
     context.RecordOn(nullptr);
     const std::size_t tapeBytes = picture.tape.Bytes();
     movers_->Publish();
+    drains_ = movers_->drawing.link.Lost();   // a step's only
     ++made_;
     if (!platform::OnMainThread()) return;
     movingStats.tapeBytes = tapeBytes;
