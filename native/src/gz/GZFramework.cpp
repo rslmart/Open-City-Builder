@@ -22,13 +22,6 @@ cGZFramework::WarningBoxFn cGZFramework::sWarningBox = nullptr;
 cIGZCOMDirector* cGZFramework::sProcessDirector = nullptr;
 
 namespace {
-// RAII for the framework's recursive lock
-struct Locked {
-    explicit Locked(cRZCriticalSection& s) : section(s) { section.Lock(); }
-    ~Locked() { section.Unlock(); }
-    cRZCriticalSection& section;
-};
-
 constexpr std::uint32_t kStdInIid = 0x051b11bd;
 constexpr std::uint32_t kStdOutIid = 0xc51b11cb;
 }  // namespace
@@ -114,20 +107,20 @@ bool cGZFramework::QueryInterface(std::uint32_t iid, void** out) {
 }
 
 std::uint32_t cGZFramework::AddRef() {
-    Locked guard(lock_);
+    const std::lock_guard guard(lock_);
     return ++refCount_;
 }
 
 // The count never drops below 1 and the object is never destroyed.
 std::uint32_t cGZFramework::Release() {
-    Locked guard(lock_);
+    const std::lock_guard guard(lock_);
     std::uint32_t result = 0;
     if (refCount_ > 1) result = --refCount_;
     return result;
 }
 
 void cGZFramework::MakeSystemServiceListCopy(ServiceList& out, bool ascending) {
-    Locked guard(lock_);
+    const std::lock_guard guard(lock_);
     servicesLocked_ = true;
     if (ascending) {
         for (auto it = services_.begin(); it != services_.end(); ++it) out.push_back(it->second);
@@ -228,12 +221,12 @@ bool cGZFramework::PostAppShutdown() {
 }
 
 void cGZFramework::SetApplication(cIGZApp* app) {
-    Locked guard(lock_);
+    const std::lock_guard guard(lock_);
     sApp = app;
 }
 
 void cGZFramework::SetCommandLine(const cRZCmdLine& commandLine) {
-    Locked guard(lock_);
+    const std::lock_guard guard(lock_);
     commandLine_ = commandLine;
 }
 
@@ -241,7 +234,7 @@ bool cGZFramework::AddSystemService(cIGZSystemService* service) {
     if (servicesLocked_) return false;
     if (!service) return false;
     if (idMapLocked_) return false;
-    Locked guard(lock_);
+    const std::lock_guard guard(lock_);
     int priority = service->GetServicePriority();
     std::uint32_t id = service->GetServiceID();
     if (servicesById_.find(id) != servicesById_.end()) return false;
@@ -251,7 +244,7 @@ bool cGZFramework::AddSystemService(cIGZSystemService* service) {
 }
 
 bool cGZFramework::RemoveSystemService(cIGZSystemService* service) {
-    Locked guard(lock_);
+    const std::lock_guard guard(lock_);
     if (servicesLocked_ || idMapLocked_) return false;
     cRZAutoRefCount<cIGZSystemService> keep(service);   // the removals below may drop the last reference
     for (auto it = idleList_.begin(); it != idleList_.end(); ++it) {
@@ -274,7 +267,7 @@ bool cGZFramework::RemoveSystemService(cIGZSystemService* service) {
 }
 
 bool cGZFramework::GetSystemService(std::uint32_t serviceId, std::uint32_t iid, void** out) {
-    Locked guard(lock_);
+    const std::lock_guard guard(lock_);
     auto it = servicesById_.find(serviceId);
     idMapLocked_ = true;
     bool found = it != servicesById_.end() && it->second->QueryInterface(iid, out);
@@ -298,7 +291,7 @@ bool cGZFramework::EnumSystemServices(cIGZUnknownEnumerator& enumerator, cIGZUnk
 // Shared body of AddToTick / AddToOnIdle: ids are unique within a list; ordered by descending tick priority
 // (the interface answers 0 for everyone, so this appends).
 bool cGZFramework::AddToServiceList(ServiceList& list, ServiceList&, bool& locked, int&, cIGZSystemService* service) {
-    Locked guard(lock_);
+    const std::lock_guard guard(lock_);
     if (locked) return false;
     int priority = service->GetServiceTickPriority();
     std::uint32_t id = service->GetServiceID();
@@ -320,7 +313,7 @@ bool cGZFramework::AddToOnIdle(cIGZSystemService* service) {
 }
 
 bool cGZFramework::RemoveFromTick(cIGZSystemService* service) {
-    Locked guard(lock_);
+    const std::lock_guard guard(lock_);
     if (tickLocked_) return false;
     if (tickDepth_ > 0) tickPending_.push_back(cRZAutoRefCount<cIGZSystemService>(service));   // keep alive for the pass
     for (auto it = tickList_.begin(); it != tickList_.end(); ++it) {
@@ -330,7 +323,7 @@ bool cGZFramework::RemoveFromTick(cIGZSystemService* service) {
 }
 
 bool cGZFramework::RemoveFromOnIdle(cIGZSystemService* service) {
-    Locked guard(lock_);
+    const std::lock_guard guard(lock_);
     if (idleLocked_) return false;
     if (idleDepth_ > 0) idlePending_.push_back(cRZAutoRefCount<cIGZSystemService>(service));
     for (auto it = idleList_.begin(); it != idleList_.end(); ++it) {
@@ -340,13 +333,13 @@ bool cGZFramework::RemoveFromOnIdle(cIGZSystemService* service) {
 }
 
 void cGZFramework::OnTick(std::uint32_t tickNumber) {
-    lock_.Lock();
+    lock_.lock();
     ++tickDepth_;
     std::vector<cIGZSystemService*> snapshot;
     tickLocked_ = true;
     for (auto& service : tickList_) snapshot.push_back(service.get());
     tickLocked_ = false;
-    lock_.Unlock();
+    lock_.unlock();
     for (cIGZSystemService* service : snapshot) service->OnTick(tickNumber);
     if (tickDepth_ == 1) tickPending_.clear();
     --tickDepth_;
@@ -354,7 +347,7 @@ void cGZFramework::OnTick(std::uint32_t tickNumber) {
 
 void cGZFramework::OnIdle() {
     OnTick(++idleCounter_);
-    lock_.Lock();
+    lock_.lock();
     ++idleDepth_;
     if (idleCounter_ % static_cast<std::uint32_t>(idleInterval_) == 0) {
         std::uint32_t serviceTick = ++idleServiceCounter_;
@@ -362,10 +355,10 @@ void cGZFramework::OnIdle() {
         idleLocked_ = true;
         for (auto& service : idleList_) snapshot.push_back(service.get());
         idleLocked_ = false;
-        lock_.Unlock();
+        lock_.unlock();
         for (cIGZSystemService* service : snapshot) service->OnIdle(serviceTick);
     } else {
-        lock_.Unlock();
+        lock_.unlock();
     }
     if (idleDepth_ == 1) idlePending_.clear();
     --idleDepth_;
@@ -379,34 +372,34 @@ void cGZFramework::TickServices(const std::uint32_t* serviceIds, std::size_t cou
     };
     // The snapshots hold a reference each: a service may leave the list (or be released) from inside a call.
     std::vector<cRZAutoRefCount<cIGZSystemService>> tick, idle;
-    lock_.Lock();
+    lock_.lock();
     const std::uint32_t tickNumber = ++partialTickCounter_;
     for (auto& service : tickList_) if (listed(service.get())) tick.push_back(service);
     const bool idleNow = tickNumber % static_cast<std::uint32_t>(idleInterval_) == 0;
     if (idleNow) for (auto& service : idleList_) if (listed(service.get())) idle.push_back(service);
-    lock_.Unlock();
+    lock_.unlock();
     for (auto& service : tick) service->OnTick(tickNumber);
     for (auto& service : idle) service->OnIdle(tickNumber / static_cast<std::uint32_t>(idleInterval_));
 }
 
 void cGZFramework::TickService(std::uint32_t serviceId) {
     cRZAutoRefCount<cIGZSystemService> found;
-    lock_.Lock();
+    lock_.lock();
     const std::uint32_t tickNumber = partialTickCounter_;
     for (auto& service : tickList_) if (service->GetServiceID() == serviceId) found = service;
-    lock_.Unlock();
+    lock_.unlock();
     if (found) found->OnTick(tickNumber);
 }
 
 void cGZFramework::MakeHookListCopy(HookList& out) {
-    Locked guard(lock_);
+    const std::lock_guard guard(lock_);
     hooksLocked_ = true;
     for (auto& hook : hooks_) out.push_back(hook);
     hooksLocked_ = false;
 }
 
 bool cGZFramework::AddHook(cIGZFrameWorkHooks* hooks) {
-    Locked guard(lock_);
+    const std::lock_guard guard(lock_);
     if (hooksLocked_) return false;
     for (auto& existing : hooks_) {
         if (existing.get() == hooks) return false;
@@ -416,7 +409,7 @@ bool cGZFramework::AddHook(cIGZFrameWorkHooks* hooks) {
 }
 
 bool cGZFramework::RemoveHook(cIGZFrameWorkHooks* hooks) {
-    Locked guard(lock_);
+    const std::lock_guard guard(lock_);
     if (hooksLocked_) return false;
     for (auto it = hooks_.begin(); it != hooks_.end(); ++it) {
         if (it->get() == hooks) { hooks_.erase(it); return true; }
@@ -450,7 +443,7 @@ bool cGZFramework::HookPostSystemServiceShutdown() { return RunHooks(5); }
 bool cGZFramework::HookAbortiveQuit() { return RunHooks(6); }
 
 bool cGZFramework::ReleaseServiceList() {
-    Locked guard(lock_);
+    const std::lock_guard guard(lock_);
     idleList_.clear();
     idlePending_.clear();
     tickList_.clear();
@@ -461,13 +454,13 @@ bool cGZFramework::ReleaseServiceList() {
 }
 
 bool cGZFramework::ReleaseHooks() {
-    Locked guard(lock_);
+    const std::lock_guard guard(lock_);
     hooks_.clear();
     return true;
 }
 
 void cGZFramework::ShutdownCOM() {
-    Locked guard(lock_);
+    const std::lock_guard guard(lock_);
     com_.RealShutdown();
 }
 
@@ -510,25 +503,25 @@ void cGZFramework::SetDebugLevel(int level) {
 cIGZUnknown* cGZFramework::ExceptionNotificationObj() const { return exceptionNotification_.get(); }
 
 cIGZOStream* cGZFramework::StdOut() {
-    Locked guard(lock_);
+    const std::lock_guard guard(lock_);
     if (!stdOut_) stdOut_ = static_cast<cIGZOStream*>(new cRZNullOStream());
     return stdOut_.get();
 }
 
 cIGZOStream* cGZFramework::StdErr() {
-    Locked guard(lock_);
+    const std::lock_guard guard(lock_);
     if (!stdErr_) stdErr_ = static_cast<cIGZOStream*>(new cRZNullOStream());
     return stdErr_.get();
 }
 
 cIGZIStream* cGZFramework::StdIn() {
-    Locked guard(lock_);
+    const std::lock_guard guard(lock_);
     if (!stdIn_) stdIn_ = static_cast<cIGZIStream*>(new cRZNullIStream());
     return stdIn_.get();
 }
 
 bool cGZFramework::GetStream(int which, std::uint32_t iid, void** out) {
-    Locked guard(lock_);
+    const std::lock_guard guard(lock_);
     if (!out) return false;
     if (which == 0) return static_cast<cIGZUnknown*>(StdOut())->QueryInterface(iid, out);
     if (which == 1) return static_cast<cIGZUnknown*>(StdErr())->QueryInterface(iid, out);
@@ -537,7 +530,7 @@ bool cGZFramework::GetStream(int which, std::uint32_t iid, void** out) {
 }
 
 bool cGZFramework::SetStream(int which, cIGZUnknown* stream) {
-    Locked guard(lock_);
+    const std::lock_guard guard(lock_);
     void** slot;
     std::uint32_t iid;
     if (which == 2) { stdIn_ = nullptr; slot = stdIn_.AsOutParam(); iid = kStdInIid; }

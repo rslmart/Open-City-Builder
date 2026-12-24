@@ -1,4 +1,4 @@
-// The small locks that both sides take (platform/WaitProbe.h), each in the place where it is: another thread holds it until it has seen this
+// The small locks that both sides take (platform/PerfLog.h), each in the place where it is: another thread holds it until it has seen this
 // one's wait for it under its own name. The driver's texture table also where it takes its lock again after an upload.
 #include <atomic>
 #include <chrono>
@@ -8,9 +8,14 @@
 #include <optional>
 #include <thread>
 
+#include "app/DispatchShownWindows.h"
+#include "app/NativeFonts.h"
+#include "app/TextureCounts.h"
+#include "gz/GZFramework.h"
 #include "gz/cGZMessageServer2.h"
 #include "platform/CityLock.h"
 #include "platform/ToolEvents.h"
+#include "platform/WaitProbe.h"
 #include "render/gd/TextureTable.h"
 #include "render/scene/TextureRequests.h"
 #include "sc4/EffectsRecord.h"
@@ -23,6 +28,7 @@ struct platform::CountedLocksTest {
     static auto& Posts(cGZMessageServer2& server) { return server.queueLock_; }
     static auto& General(cGZMessageServer2& server) { return server.generalLock_; }
     static auto& Of(auto& owner) { return owner.mutex_; }
+    static auto& Lock(auto& owner) { return owner.lock_; }
 };
 
 namespace {
@@ -74,6 +80,31 @@ int main() {
     std::thread([&] { CHECK(Counts(Locks::Of(requests), CountedLockId::TextureKeys, [&] { requests.Set({1, 2}, {}); })); }).join();   // the simulation's side
     sc4::cSC4EffectsRecords records;
     CHECK(Counts(Locks::Of(records), CountedLockId::Effects, [&] { records.Take(); }));
+
+    native::DispatchShownWindows shown;
+    std::vector<sc4::DispatchViewChildWindow> windows(2), seen;
+    shown.Publish(true, cRZRect{1, 2, 3, 4}, windows);
+    cRZRect area{};
+    CHECK(windows.empty() && shown.Area(area) && area.right == 3);
+    shown.Windows(seen);
+    CHECK(seen.size() == 2);
+    CHECK(Counts(Locks::Of(shown), CountedLockId::Shown, [&] { shown.Area(area); }));
+    native::TextureCounts textures;
+    native::TextureCounts::Rows rows{};
+    CHECK(!textures.Take(rows));
+    textures.Add(1, 7, {s3d::FshLevel{2, 2, std::vector<std::uint8_t>(16)}});
+    CHECK(textures.Take(rows) && rows[1][7].count == 1 && rows[1][7].bytes == 16 && rows[1][7].bytes32 == 16 && !textures.Take(rows));
+    CHECK(Counts(Locks::Of(textures), CountedLockId::TextureCounts, [&] { textures.Take(rows); }));
+    native::FreeTypeFontHost fonts;
+    CHECK(fonts.Ok() && Counts(native::g_freeType, CountedLockId::Fonts, [&] { CHECK(!fonts.NewFace("/no/such/font.ttf")); }));
+    CHECK(Counts(PerfLogMutex(), CountedLockId::PerfLog, [] { PerfNote("counted"); }));
+    {
+        cGZFramework framework;
+        void* service = nullptr;
+        CHECK(Counts(Locks::Lock(framework), CountedLockId::Services, [&] { framework.GetSystemService(1, 1, &service); }));
+        cGZCOM com(nullptr);
+        CHECK(Counts(Locks::Lock(com), CountedLockId::Com, [&] { com.FreeUnusedLibraries(); }));
+    }
 
     Backend backend;
     gd::cTextureTable table(&backend);

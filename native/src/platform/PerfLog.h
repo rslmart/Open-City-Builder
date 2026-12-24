@@ -1,10 +1,18 @@
 // SC4_PERFLOG=<file>: a timing log for chasing stalls on a player's machine. The frame loop writes one line per frame; anything
-// else can add a note with PerfNote (stamped with the same clock). Off (one cached getenv) when the variable is not set.
+// else can add a note with PerfNote (stamped with the same clock). Off (one cached getenv) when the variable is not set. Here too: the locks
+// whose waits are counted for that log (built-in mod "simthread"), of which the log's own is one.
 #pragma once
+#include <algorithm>
 #include <chrono>
 #include <cstdarg>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
+#include <mutex>
+#include <string>
+
+#include "platform/MainThread.h"
 
 namespace platform {
 
@@ -27,15 +35,129 @@ inline double PerfNowMs() {
     return duration<double, std::milli>(steady_clock::now() - start).count();
 }
 
+// What is waited for. City: the other side's hold of the city, by no name. The four behind it are accepted (platform/CityLock.h): the main
+// thread has the city by a name (CityExclusive), the game's end, lockstep, a test script's wait for a day. Then the small locks. A new one: an entry at the end
+// and its name below, the mutex declared as CountedMutex<std::mutex, CountedLockId::X> and taken with `std::lock_guard lock(mutex)`.
+enum class CountedLockId { City, Exclusive, Quit, Lockstep, Script, Mail, Messages, Tools, Timers, Wake, Replies, Posts, General, Textures, TextureKeys, Effects,
+                          Shown, TextureCounts, Fonts, PerfLog, Services, Com, Count };
+inline constexpr const char* kCountedLockNames[] = {"city", "excl", "quit", "lockstep", "script", "mail", "msg", "tools", "timers", "wake",
+                                                  "replies", "posts", "general", "textures", "texkeys", "effects",
+                                                  "shown", "texcount", "fonts", "perflog", "services", "com"};
+static_assert(std::size(kCountedLockNames) == static_cast<std::size_t>(CountedLockId::Count));
+
+struct CountedLocksTest;   // holds one of them (scripts/tests/platform_countedlocks_test.cpp, platform_waitprobe_test.cpp)
+
+struct LockWait {
+    std::uint64_t count = 0;
+    double longestMs = 0;
+};
+// The waits of one side (the main thread; any other) for one of those: how many, how many go on, when the oldest of these began and the
+// longest that is over, all under the tally's own lock. That lock is the innermost one, held for a few instructions and never while its
+// thread blocks; it is taken only with SC4_PERFLOG, when a wait begins or ends and when a line is written. A wait counts from before it
+// blocks: one that goes on is in every line until it is over, with its time so far. Several at once: the time so far is the oldest one's
+// and stays that until none waits, so a wait that goes on is never shown shorter than it is (longer it may be).
+class LockTally {
+public:
+    double Begin(double now = PerfNowMs()) {
+        const std::lock_guard lock(mutex_);
+        ++count_;
+        oldest_ = waiting_++ == 0 ? now : std::min(oldest_, now);   // one that began earlier may come here later
+        return now;
+    }
+    void End(double began, double now = PerfNowMs()) {
+        const std::lock_guard lock(mutex_);
+        --waiting_;
+        longestMs_ = std::max(longestMs_, now - began);
+    }
+    template <class Clock = double (*)()>
+    LockWait Take(const Clock& clock = PerfNowMs) {   // since the last call
+        const std::lock_guard lock(mutex_);
+        const double now = clock();   // in here: no wait that is counted began after it
+        const LockWait was{count_, std::max(longestMs_, waiting_ ? now - oldest_ : 0.0)};
+        count_ = waiting_;   // those that wait now are in the next line too
+        longestMs_ = 0;
+        return was;
+    }
+
+private:
+    friend struct CountedLocksTest;
+    std::mutex mutex_;
+    std::uint64_t count_ = 0, waiting_ = 0;
+    double oldest_ = 0, longestMs_ = 0;
+};
+inline LockTally& LockTallyOf(CountedLockId id, bool mainSide) {
+    static LockTally tallies[static_cast<int>(CountedLockId::Count)][2];
+    return tallies[static_cast<int>(id)][mainSide ? 0 : 1];
+}
+inline LockWait TakeLockWait(CountedLockId id, bool mainSide) { return LockTallyOf(id, mainSide).Take(); }
+
+// One wait of this thread, from where it begins to the end of the scope; none: nothing is counted. Begin: for what is no mutex, when the
+// condition is not true yet. Lock: a mutex that is not free at the first try. Counted with SC4_PERFLOG only: without it, a test or two of the
+// cached log pointer and the plain lock.
+class CountedWait {
+public:
+    CountedWait() = default;
+    explicit CountedWait(CountedLockId id) { Begin(id); }
+    ~CountedWait() { if (tally_) tally_->End(began_); }
+    CountedWait(const CountedWait&) = delete;
+    CountedWait& operator=(const CountedWait&) = delete;
+    void Begin(CountedLockId id) {
+        if (tally_ || !PerfLogOn()) return;
+        tally_ = &LockTallyOf(id, OnMainThread());
+        began_ = tally_->Begin();
+    }
+    template <class Mutex, class Which>
+    void Lock(Mutex& mutex, Which&& which) {   // which(): the id, asked once it is not free
+        if (PerfLogOn()) {
+            if (mutex.try_lock()) return;
+            Begin(which());
+        }
+        mutex.lock();
+    }
+
+private:
+    LockTally* tally_ = nullptr;
+    double began_ = 0;
+};
+
+// A condition variable on one is a std::condition_variable_any on the CountedMutex itself: taking it again after the sleep counts as any
+// other take, the sleep does not.
+template <class Mutex, CountedLockId Id>
+class CountedMutex {
+public:
+    void lock() { CountedWait().Lock(mutex_, [] { return Id; }); }
+    void unlock() { mutex_.unlock(); }
+    bool try_lock() { return mutex_.try_lock(); }
+
+private:
+    Mutex mutex_;
+};
+
+// The log's own lock: one record, one write. Never destroyed: notes come while the process exits too.
+inline CountedMutex<std::mutex, CountedLockId::PerfLog>& PerfLogMutex() {
+    static auto& mutex = *new CountedMutex<std::mutex, CountedLockId::PerfLog>;
+    return mutex;
+}
+
+// Both threads write notes: each record is made whole first and written under the lock, so none is split by another. A wait for the lock is
+// counted like any other; the frame line's own wait for it comes after its fields were taken and counts in the next line.
 inline void PerfNote(const char* format, ...) {
     std::FILE* f = PerfLogFile();
     if (!f) return;
-    std::fprintf(f, "%10.1f  ", PerfNowMs());
-    va_list args;
+    char stamp[32];
+    const int head = std::snprintf(stamp, sizeof stamp, "%10.1f  ", PerfNowMs());
+    va_list args, again;
     va_start(args, format);
-    std::vfprintf(f, format, args);
+    va_copy(again, args);
+    const int body = std::max(0, std::vsnprintf(nullptr, 0, format, args));
+    std::string record(stamp, static_cast<std::size_t>(head));
+    record.resize(static_cast<std::size_t>(head + body) + 1);
+    std::vsnprintf(record.data() + head, static_cast<std::size_t>(body) + 1, format, again);
+    record.back() = '\n';   // over the terminating zero
+    va_end(again);
     va_end(args);
-    std::fputc('\n', f);
+    const std::lock_guard lock(PerfLogMutex());
+    std::fwrite(record.data(), 1, record.size(), f);
 }
 
 // Notes "<name> took N ms" at its end when the log is on and the scope lasted at least `threshold` ms.

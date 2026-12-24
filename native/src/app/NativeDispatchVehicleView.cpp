@@ -10,7 +10,6 @@
 #include <cstdint>
 #include <fstream>
 #include <iterator>
-#include <mutex>
 #include <vector>
 
 #include "platform/CityLock.h"
@@ -19,6 +18,7 @@
 #include "app/NativeCity.h"
 #include "app/NativeCitySystems.h"
 #include "app/NativeCityView.h"
+#include "app/DispatchShownWindows.h"
 #include "app/NativeFonts.h"
 #include "app/NativeGraphics.h"
 #include "app/NativeSimThread.h"
@@ -240,9 +240,7 @@ public:
     bool SimulatorEmergencyPaused() override { cSC4Simulator* s = CitySimulatorObject(); return s && s->IsEmergencyPaused(); }
     bool View3DWinArea(cRZRect& out) override {
         if (!platform::OnMainThread()) {
-            const std::lock_guard<std::mutex> lock(shownMutex_);
-            out = shownArea_;
-            return shown_;
+            return shownWindows_.Area(out);
         }
         cSC4View3DWin* view = CityView3DWin();
         if (!view) return false;
@@ -252,8 +250,7 @@ public:
     void View3DChildWindows(std::vector<DispatchViewChildWindow>& out) override {
         out.clear();
         if (!platform::OnMainThread()) {
-            const std::lock_guard<std::mutex> lock(shownMutex_);
-            out = shownWindows_;
+            shownWindows_.Windows(out);
             return;
         }
         cSC4View3DWin* view = CityView3DWin();
@@ -300,19 +297,13 @@ public:
         cRZRect area{};
         const bool shown = View3DWinArea(area);
         View3DChildWindows(newWindows_);
-        const std::lock_guard<std::mutex> lock(shownMutex_);
-        shown_ = shown;
-        shownArea_ = area;
-        shownWindows_.swap(newWindows_);
+        shownWindows_.Publish(shown, area, newWindows_);
     }
 
 private:
     cRZTimer timer_{cRZTimer::kMilliseconds};
     std::vector<DispatchViewChildWindow> newWindows_;   // the main thread's
-    std::mutex shownMutex_;                             // the rest
-    bool shown_ = false;
-    cRZRect shownArea_{};
-    std::vector<DispatchViewChildWindow> shownWindows_;
+    DispatchShownWindows shownWindows_;                 // for the simulation thread
 } g_host;
 
 // The city situations' view of the indicators (sc4::ISituationDispatchView): the situation occupant views turn back into the
