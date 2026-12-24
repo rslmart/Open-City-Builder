@@ -429,7 +429,9 @@ bool cSC43DRender::Init() {
 SC4QuadGrid* cSC43DRender::CreateQuadGrid() {
     // 0x1007604c2 (cityContainerScale_ is the port's, 1 for every retail city)
     const float size = static_cast<float>(mapScaleFactor_ * cityContainerScale_) * 8192.0f;
-    unknown190_ = size;   // +0x190, the same value the original caches
+    // +0x190, the same value the original caches. Port (built-in mod "simthread"): a step makes a grid of the same size anew while a picture
+    // reads it, so only another size is written.
+    if (unknown190_ != size) unknown190_ = size;
     SC4QuadGrid* grid = new SC4QuadGrid(1.0f, 1.0f);
     grid->SetSize(size, static_cast<float>(mapScaleFactor_) * 32.0f);
     return grid;

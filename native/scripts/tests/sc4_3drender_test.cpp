@@ -629,6 +629,7 @@ struct PictureDriver final : sc4test::FakeGDriver {
 // takes that step it shows the scene before, whole, and then the new one, whole: as the original's own draw shows them. step: runs its
 // argument on the simulation thread; none: that original, the mod off. Returns the pictures: the scene before, after, three of a
 // shake that ends, and at another zoom; then in each of kAskedViews, which the steps bring while the simulation thread has the city.
+std::function<void()> g_besideStep;   // the main thread, again and again while a step runs
 constexpr sc4::CameraZoomRotation kAskedViews[] = {{2, 0}, {2, 1}, {5, 1}, {4, 1}, {0, 3}, {1, 0}};   // 5 is 4, magnified
 std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withStore, const std::function<void(std::function<void()>)>& step) {
     scene::GroundDrawing ground(1u << 20);
@@ -957,16 +958,30 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         for (const bool on : {true, false}) {   // another pitch is another view: the old picture until the step's whole one of it
             const std::vector<std::string> old = frame(false);
             const float offset = render->FixedViewToContainerY(0);
+            // The step makes the grid of what stands still anew while the main thread draws the picture before it (for SAN=thread).
+            std::atomic<bool> tilted{false};
+            std::atomic<int> beside{0};
+            g_besideStep = [&] {
+                if (!tilted) return;
+                CHECK(frame(false) == old);
+                beside.fetch_add(1, std::memory_order_relaxed);
+            };
             step([&] {
                 tilt(on);
                 const bool alone = std::exchange(platform::CityLockData().stepsAlone, false);   // where no step brings it, a turn takes it up
                 CHECK((render->PictureCauses() & platform::Bit(platform::TurnCause::View)) != 0);
                 platform::CityLockData().stepsAlone = alone;
+                tilted = true;
                 render->TakeViewMail();
+                const int drawn = beside.load(std::memory_order_relaxed);
+                for (int i = 0; i < 5000 && beside.load(std::memory_order_relaxed) < drawn + 2; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                tilted = false;
                 CHECK(render->FixedViewToContainerY(0) != offset);
                 publish();
                 CHECK(render->PictureCauses() == 0);
             });
+            g_besideStep = nullptr;
+            CHECK(beside >= 2);
             render->GetCameraControl()->UpdateCameraPosition(sc4::kCameraUpdateTweak);   // worked out again meanwhile, it keeps its own pitch
             CHECK(render->GetCameraControl()->PitchAngle() != control->PitchAngle() && render->DrawingCauses() == 0);
             CHECK(frame(false) == old && takes());
@@ -3503,7 +3518,10 @@ int main() {
                         tick.work = std::move(work);
                         tick.done = false;
                         platform::citylock::Wake(platform::CityLockData());
-                        for (int i = 0; i < 5000 && !tick.done; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                        for (int i = 0; i < 5000 && !tick.done; ++i) {
+                            if (g_besideStep) g_besideStep();
+                            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                        }
                         CHECK(tick.done);
                         std::this_thread::sleep_for(std::chrono::milliseconds(20));
                     };
