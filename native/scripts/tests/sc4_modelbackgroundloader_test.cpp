@@ -1,8 +1,10 @@
 // cSC4ModelBackgroundLoader: the scheduling of a load (Windows 0x0048dae0 start, 0x0048e460 the thread's pass, 0x0048dcd0 its
 // work on a task, 0x0048e170 / 0x0048d800 the main thread's side), with the defaults ReadTunableValues sets when the
 // exemplar is missing (0x0048cf10) and a city without occupants: every cell is an empty cell.
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <list>
 #include <vector>
 
 #include "sc4/ModelBackgroundLoader.h"
@@ -36,7 +38,62 @@ struct Host final : sc4::IModelBackgroundLoaderHost {
     void PreloadOccupantModels(sc4::cISC4Occupant*, int, int) override {}
     void ReleasePreloadedModels() override { ++released; }
     std::uint64_t NowMicroseconds() override { clock += step; return clock; }
+    // for the slices in pieces: `objects` occupants in every cell, `longObjects` in the cell `longCell`; making one's models
+    // takes `cost` microseconds
+    std::uint64_t piece = 0, cost = 0;
+    bool input = false;
+    std::uint32_t objects = 0, longObjects = 0, longCell = 0;
+    std::vector<std::uint32_t> made;   // cell * 16 + object, in the order the models were made
+    std::uint64_t PieceMicroseconds() override { return piece; }
+    bool InputWaiting() override { return input; }
+    void CellOccupants(sc4::cSC4ModelMaker*, const int* cell, sc4::cISC4OccupantFilter*, std::list<sc4::cISC4Occupant*>& out) override {
+        const std::uint32_t number = static_cast<std::uint32_t>(cell[0] * 100 + cell[1]);
+        for (std::uint32_t i = 0; i < (number == longCell && longObjects ? longObjects : objects); ++i)
+            out.push_back(reinterpret_cast<sc4::cISC4Occupant*>(static_cast<std::uintptr_t>(number * 16 + i + 16)));
+    }
+    void ReleaseCellOccupants(sc4::cSC4ModelMaker*, std::list<sc4::cISC4Occupant*>& list) override { list.clear(); }
+    void LoadOccupantModels(sc4::cSC4ModelMaker*, sc4::cISC4Occupant* occupant, int, int) override {
+        clock += cost;
+        made.push_back(static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(occupant)) - 16);
+    }
 };
+
+// A 20 x 20 load with 2 ms a cell, a call a step (the thread's sleep over) unless a slice in pieces waits, as the game runs it.
+struct Load {
+    std::vector<std::uint32_t> made;
+    std::uint64_t longest = 0, longestHeld = 0;
+    int calls = 0, pauses = 0, resumes = 0;
+    std::size_t firstSlice = 0;   // the cells that were made when the first slice ended
+    bool heldAfterFirst = false, heldInFirst = true;
+};
+Load Drive(Host& host, std::uint64_t piece, std::uint32_t longCell = 0, std::uint32_t longObjects = 0) {
+    host = Host();
+    host.step = 0;
+    host.piece = piece;
+    host.objects = 1;
+    host.cost = 2000;
+    host.longCell = longCell;
+    host.longObjects = longObjects;
+    auto* loader = new sc4::cSC4ModelBackgroundLoader();
+    loader->AddRef();
+    loader->Init(nullptr);
+    loader->StartLoadingForZoomAndRotation(4, 1, sc4::SC4RectT<int>{0, 0, 19, 19}, sc4::SC4Point<int>{10, 10});
+    Load load;
+    for (; !loader->Idle() && load.calls < 100000; ++load.calls) {
+        const std::uint64_t before = host.clock;
+        loader->ProcessBackgroundThreadToMainThreadCommunications();
+        load.longest = std::max(load.longest, host.clock - before);
+        if (load.firstSlice == 0 && loader->PiecesWaiting()) load.heldInFirst = load.heldInFirst && loader->HoldsPicture();
+        else if (load.firstSlice == 0) load.firstSlice = host.made.size();
+        else load.heldAfterFirst = load.heldAfterFirst || loader->HoldsPicture();
+        if (!loader->PiecesWaiting()) host.clock += 70000;
+    }
+    load.made = host.made;
+    load.pauses = host.pauses;
+    load.resumes = host.resumes;
+    loader->Release();
+    return load;
+}
 }  // namespace
 
 int main() {
@@ -174,6 +231,53 @@ int main() {
         CHECK(320 - left <= 200);
         CHECK(loader->SimulatorPaused());
         loader->Release();
+    }
+
+    {   // port: in pieces of 5 ms the same load makes the same models in the same order, in the same slices; no call takes
+        // longer than the piece and one cell, where a whole slice takes 400 ms
+        const Load whole = Drive(host, 0), pieces = Drive(host, 5000);
+        std::printf("loader: longest call %llu us whole, %llu us in pieces of 5000 (%d and %d calls)\n",
+                    static_cast<unsigned long long>(whole.longest), static_cast<unsigned long long>(pieces.longest), whole.calls, pieces.calls);
+        CHECK(whole.made.size() == 400 && pieces.made == whole.made);
+        CHECK(whole.longest >= 400000 && pieces.longest <= 5000 + 2000);
+        CHECK(whole.firstSlice == 201 && pieces.firstSlice == whole.firstSlice);
+        CHECK(pieces.pauses == 1 && pieces.resumes == 1);
+        // the picture is held while the first slice is in pieces, and not beyond it
+        CHECK(pieces.heldInFirst && !pieces.heldAfterFirst && !whole.heldAfterFirst);
+
+        // a cell of 8 objects at 2 ms each is cut between two of them, and held while it is; each gets its models once
+        const std::uint32_t last = whole.made.back() / 16;
+        const Load longWhole = Drive(host, 0, last, 8), longPieces = Drive(host, 5000, last, 8);
+        CHECK(longWhole.made.size() == 407 && longPieces.made == longWhole.made);
+        CHECK(longPieces.longest <= 5000 + 2000 && longPieces.heldAfterFirst && !longWhole.heldAfterFirst);
+    }
+
+    {   // port: input that waits ends a call after one cell; CoverViewNow finishes a slice in pieces in one go; a cancel drops it
+        host = Host();
+        host.step = 0;
+        host.piece = 5000;
+        host.objects = 1;
+        auto* loader = new cSC4ModelBackgroundLoader();
+        loader->AddRef();
+        loader->Init(nullptr);
+        loader->StartLoadingForZoomAndRotation(4, 1, SC4RectT<int>{0, 0, 19, 19}, Point{10, 10});
+        host.input = true;
+        loader->ProcessBackgroundThreadToMainThreadCommunications();   // the thread's pass ends after one refill of work
+        CHECK(host.made.empty() && loader->PiecesWaiting() && loader->PendingCellCount() > 0 && loader->PendingCellCount() < 400);
+        for (int i = 0; i < 20 && host.made.empty(); ++i) loader->ProcessBackgroundThreadToMainThreadCommunications();
+        CHECK(host.made.size() == 1 && loader->PendingCellCount() == 399 && loader->PiecesWaiting());
+        loader->ProcessBackgroundThreadToMainThreadCommunications();
+        CHECK(host.made.size() == 2);
+        CHECK(loader->TakePieceStats().cells == 2 && loader->TakePieceStats().cells == 0);
+        loader->CoverViewNow();
+        CHECK(host.made.size() == 400 && loader->Idle() && !loader->PiecesWaiting() && !loader->HoldsPicture());
+        loader->StartLoadingForZoomAndRotation(4, 1, SC4RectT<int>{0, 0, 19, 19}, Point{10, 10});
+        loader->ProcessBackgroundThreadToMainThreadCommunications();
+        CHECK(loader->PiecesWaiting() && loader->HoldsPicture());
+        loader->CancelAllLoadTasks();
+        CHECK(!loader->PiecesWaiting() && !loader->HoldsPicture());
+        loader->Release();
+        host = Host();
     }
 
     {   // suspended: no cell leaves the spiral; a new focus starts the spiral again; cancelling drops the task

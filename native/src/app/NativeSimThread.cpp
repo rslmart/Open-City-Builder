@@ -16,6 +16,7 @@
 #include "app/NativeEffects.h"
 #include "app/NativeGroundScene.h"
 #include "app/NativeLighting.h"
+#include "app/NativeModelMaker.h"
 #include "app/NativeMods.h"
 #include "app/NativeSceneTextures.h"
 #include "app/InTurn.h"
@@ -73,6 +74,11 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         if (SL::spMS2) SL::spMS2->OnTick(16);   // posted to one target
     }
 
+    // The model loader's slice, cut into pieces (sc4/ModelBackgroundLoader.h).
+    bool HasWork() override { return NativeModelLoaderPiecesWaiting(); }
+    void Work() override { NativeModelLoaderPiece(); }
+    bool HoldsSteps() override { return NativeModelLoaderHoldsPicture(); }
+
     void Step() override {
         const double start = platform::PerfNowMs();
         PumpStepTicks(static_cast<int>(std::clamp(start - std::exchange(lastStep, start), 1.0, platform::kStepMaxMs)));
@@ -88,20 +94,22 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         RecordEffects();
         const double moved = platform::PerfNowMs();
         LoadWantedTextures();   // what the drawing asked for in vain
-        PublishStepPicture();
+        const bool held = NativeModelLoaderHoldsPicture();   // a load's first slice is half made: the picture from before stays
+        if (!held) PublishStepPicture();
         const auto* messages = static_cast<const cGZMessageServer2*>(SL::spMS2);
         const sc4::cSC43DRender* render = CityRenderer();
         platform::CityCauses() = (messages && messages->HoldsNow() ? platform::Bit(platform::TurnCause::Held) : 0) |
                                  (messages && messages->HeldCount() != 0 ? platform::Bit(platform::TurnCause::Later) : 0) |
                                  (messages && messages->HoldsCall() ? platform::Bit(platform::TurnCause::Camera) : 0) |
                                  (AnimatesAny(&TicksInTurns) ? platform::Bit(platform::TurnCause::Ticks) : 0) |
-                                 (render ? render->PictureCauses() : 0);
+                                 (render ? render->PictureCauses() & ~(held ? platform::kLoadCauses : 0u) : 0);
         if (platform::PerfLogOn()) {
             const auto slowest = LongestAnimationTick();
-            platform::PerfNote("simthread step: light %.2f anim %.2f (%s %.2f of %u) sound %.2f pump %.2f effects %.2f publish %.2f wait %.2f held %zu%s",
+            const auto [loaderMs, loaderCells] = NativeModelLoaderTakePieceStats();
+            platform::PerfNote("simthread step: light %.2f anim %.2f (%s %.2f of %u) sound %.2f pump %.2f effects %.2f publish %.2f wait %.2f held %zu%s loader %.2f of %u",
                                lit - start, animated - lit, slowest.type, slowest.ms, slowest.ticked, heard - animated, pumped - heard, moved - pumped, platform::PerfNowMs() - moved,
                                platform::CityLockData().workerWaitMs, messages ? messages->HeldCount() : std::size_t{0},
-                               messages ? messages->HeldByType().c_str() : "");
+                               messages ? messages->HeldByType().c_str() : "", loaderMs, loaderCells);
         }
     }
 

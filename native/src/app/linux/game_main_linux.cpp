@@ -1317,6 +1317,7 @@ void PrepareScene(bool mayRelease) {
     if (platform::CityLockData().turns && platform::CityLockData().stepsHere) {   // a turn that the picture does not need ends here: it is the last step's
         static std::uint64_t freed = 0;
         gTurnCauses |= render->PictureCauses();
+        if (native::NativeModelLoaderHoldsPicture()) gTurnCauses &= ~platform::kLoadCauses;
         if (gDriver && std::exchange(freed, gDriver->TexturesFreed()) != gDriver->TexturesFreed()) gTurnCauses |= platform::Bit(platform::TurnCause::Textures);
         if (!(gTurnCauses & platform::kPictureCauses)) return platform::CityEndFrame();
     }

@@ -705,6 +705,11 @@ public:
     void PreloadOccupantModels(sc4::cISC4Occupant*, int, int) override {}
     void ReleasePreloadedModels() override {}
     std::uint64_t NowMicroseconds() override { return platform::ClockMicroseconds(); }
+    // Built-in mod "simthread": on the simulation thread a slice comes in pieces of 5 ms; the main thread's calls stay whole.
+    std::uint64_t PieceMicroseconds() override {
+        return platform::CitySimThreadMode() == platform::SimThreadMode::Normal && !platform::OnMainThread() ? 5000 : 0;
+    }
+    bool InputWaiting() override { return platform::CityLockWanted(); }
 };
 LoaderHost& BackgroundLoaderHost() {
     static LoaderHost host;
@@ -1200,6 +1205,23 @@ void NativeModelLoaderCoverView() {
 }
 void NativeModelLoaderResume() {
     if (sc4::cSC4ModelBackgroundLoader* loader = CityModelLoader()) loader->ResumeLoading();
+}
+bool NativeModelLoaderPiecesWaiting() {
+    sc4::cSC4ModelBackgroundLoader* loader = CityModelLoader();
+    return loader && loader->PiecesWaiting();
+}
+void NativeModelLoaderPiece() {
+    if (sc4::cSC4ModelBackgroundLoader* loader = CityModelLoader()) loader->ProcessBackgroundThreadToMainThreadCommunications();
+}
+bool NativeModelLoaderHoldsPicture() {
+    sc4::cSC4ModelBackgroundLoader* loader = CityModelLoader();
+    return loader && loader->HoldsPicture();
+}
+std::pair<double, std::uint32_t> NativeModelLoaderTakePieceStats() {
+    sc4::cSC4ModelBackgroundLoader* loader = CityModelLoader();
+    if (!loader) return {};
+    const auto stats = loader->TakePieceStats();
+    return {stats.longestMicros / 1000.0, stats.cells};
 }
 bool NativeModelLoaderIdle() {
     sc4::cSC4ModelBackgroundLoader* loader = CityModelLoader();
