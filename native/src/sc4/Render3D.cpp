@@ -3069,7 +3069,9 @@ void cSC43DRender::CopyMovingView(std::vector<cSC4ModelSortElement> (*serial)[2]
         stepContext_->AdoptCamera(&turnCamera_);
     }
     SC4DrawContext* const own = std::exchange(drawContext_, recordContext_.get());   // for objects that ask the renderer for it
+    const int view = cameraView_;   // the driver's: a camera that such an object sets goes on the tape
     ExtractMovingView(*own, *camera_, turnView_, serial);
+    cameraView_ = view;
     drawContext_ = own;
     movingStats.lit = SC4DrawContext::lightCount.ahead - lit;
     movingStats.written = movers_->keptWritten - written;
