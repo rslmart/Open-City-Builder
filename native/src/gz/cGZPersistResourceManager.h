@@ -224,7 +224,9 @@ private:
     // other two are held together (Shutdown takes all three of the manager's at once), and nobody loads while holding one: whoever waits
     // for a lock here waits for a look-up, a change of a list or one record's bytes, never for a parse or for the records that it asks for
     // in turn (an exemplar's parent cohort, its patches). There is no mark "is being loaded" to wait for either: two threads that want one
-    // key at once both load it, and the first one's object stays.
+    // key at once both load it, and the first one's object stays. Known limits: a record that asks for itself while it is read (a cohort
+    // that names itself as its parent) is not noticed; segments are closed and the manager is shut down only by the city's owner, with
+    // nobody loading.
     std::recursive_mutex factoryMutex_, segmentMutex_, cacheMutex_, counterMutex_;
     std::unordered_map<std::uint32_t, std::uint32_t> typeToClass_;           // resource type -> class id
     std::map<std::uint32_t, cRZAutoRefCount<cIGZPersistResourceFactory>> factories_;   // class id -> factory

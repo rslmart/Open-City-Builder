@@ -172,14 +172,23 @@ static void LoadsSideBySide(const std::string& path, const std::string& log, con
     };
     SlowFilter filter(pause);
     holds([&] { cIGZPersistResourceKeyList* list = nullptr; mgr->GetResourceList(&list, &filter); if (list) list->Release(); }, hit);
-    holds([&] { cIGZPersistResourceKeyList* list = nullptr; mgr->GetAvailableResourceList(&list, &filter); if (list) list->Release(); }, outerA);
+    {   // a listing of the files' keys asks its filter without the lock: a look-up goes on meanwhile
+        std::atomic<bool> go{false};
+        SlowFilter waits([&] { ++held; if (!WaitUntil([&] { return go.load(); })) late = true; });
+        held = 0;
+        std::thread lister([&] { cIGZPersistResourceKeyList* list = nullptr; mgr->GetAvailableResourceList(&list, &waits); if (list) list->Release(); });
+        CHECK(WaitUntil([&] { return held > 0; }));
+        if (cIGZUnknown* r = Load(mgr, outerA)) r->Release();
+        CHECK(!late);
+        go = true;
+        lister.join();
+    }
     holds([&] { seg->Lock(); pause(); seg->Unlock(); }, outerB);
     std::ifstream file(log);
     std::stringstream text;
     text << file.rdbuf();
     const std::string lines = text.str();
     CHECK(lines.find("for the resource cache, 57a17000/00000001/00000003") != std::string::npos);
-    CHECK(lines.find("for the segments, 57a17000/00000001/00000004") != std::string::npos);
     CHECK(lines.find("for a segment, 57a17000/00000001/00000005") != std::string::npos);
 
     kept->Release();

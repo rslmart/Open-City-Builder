@@ -618,15 +618,7 @@ bool cGZPersistResourceManager::GetNewResource(std::uint32_t type, std::uint32_t
         std::lock_guard<std::recursive_mutex> counterGuard(counterMutex_);
         key = {type, newResourceGroup_, newResourceCounter_++};
     }
-    void* raw = nullptr;
-    if (!CreateNewResource(key, kGZIID_cIGZPersistResource, &raw, flags, owner)) return false;
-    auto* resource = static_cast<cIGZPersistResource*>(raw);
-    resource->SetKey(key);
-    std::lock_guard<std::recursive_mutex> guard(cacheMutex_);
-    bool ok = resource->QueryInterface(iid, out);
-    if (ok) AddResourceToCache(key, resource);
-    resource->Release();
-    return ok;
+    return GetNewResource(key, iid, out, flags, owner);
 }
 
 void cGZPersistResourceManager::RegisterResource(const cGZPersistResourceKey& key, cIGZPersistResource& resource) {
@@ -723,12 +715,16 @@ std::uint32_t cGZPersistResourceManager::GetResourceListForType(cIGZPersistResou
 
 std::uint32_t cGZPersistResourceManager::GetAvailableResourceList(cIGZPersistResourceKeyList** list,
                                                                   cIGZPersistResourceKeyFilter* filter) {
-    std::lock_guard<std::recursive_mutex> guard(segmentMutex_);
+    std::vector<cRZAutoRefCount<cIGZPersistDBSegment>> segments;   // the filter is asked without the lock
+    {
+        std::lock_guard<std::recursive_mutex> guard(segmentMutex_);
+        segments.assign(segments_.begin(), segments_.end());
+    }
     auto* keys = new cGZPersistResourceKeyList();
     keys->AddRef();
     *list = keys;
     std::uint32_t total = 0;
-    for (cIGZPersistDBSegment* segment : segments_) total += segment->GetResourceKeyList(keys, filter);
+    for (auto& segment : segments) total += segment->GetResourceKeyList(keys, filter);
     return total;
 }
 

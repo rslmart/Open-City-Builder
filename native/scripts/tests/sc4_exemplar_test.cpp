@@ -210,7 +210,44 @@ static void TwoThreads() {
     unlink(path.c_str());
 }
 
+// A cohort that counts how often it is compacted.
+struct CountedCohort final : cISCResExemplarCohort {
+    cSCPropertyHolder properties;
+    int compacted = 0;
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 2; }
+    std::uint32_t Release() override { return 1; }
+    bool Write(cIGZOStream&) const override { return false; }
+    bool Read(cIGZIStream&) override { return false; }
+    std::uint32_t GetGZCLSID() const override { return 0; }
+    cISCResExemplarCohort* GetParent() override { return nullptr; }
+    void SetParent(cISCResExemplarCohort*, bool) override {}
+    cISCPropertyHolder* AsISCPropertyHolder() override { return &properties; }
+    bool IsPropertyLocal(std::uint32_t) override { return false; }
+    bool GetKey(cGZPersistResourceKey&) override { return false; }
+    bool SetKey(const cGZPersistResourceKey&) override { return false; }
+    void CompactProperties() override { ++compacted; }
+    void GenerateCachedMap() override {}
+};
+
+// A load finishes its own object and leaves the shared parent alone: another thread may be reading it.
+static void ParentsStay() {
+    CountedCohort cohort;
+    auto* exemplar = new cSCResExemplar();
+    exemplar->AddRef();
+    exemplar->SetCohort(&cohort, false);
+    exemplar->CompactProperties();
+    auto* child = new cSCResExemplarCohort();
+    child->AddRef();
+    child->SetParent(&cohort, false);
+    child->CompactProperties();
+    CHECK(cohort.compacted == 0);
+    exemplar->Release();
+    child->Release();
+}
+
 int main() {
+    ParentsStay();
     TwoThreads();
     RoundTrip(false);
     RoundTrip(true);

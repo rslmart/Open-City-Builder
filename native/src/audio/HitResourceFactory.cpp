@@ -81,9 +81,8 @@ bool cHitResourceFactory::CreateInstance(cIGZPersistDBRecord& record, std::uint3
     bool ok = false;
     resource->SetKey(key);
     cIGZIStream* stream = nullptr;
-    if (record.QueryInterface(kGZIID_cIGZIStream, reinterpret_cast<void**>(&stream)) && resource->QueryInterface(iid, out)) {
-        ok = resource->Read(*stream, flags, owner);
-    }
+    if (record.QueryInterface(kGZIID_cIGZIStream, reinterpret_cast<void**>(&stream)))
+        ok = resource->Read(*stream, flags, owner) && resource->QueryInterface(iid, out);   // a failed read leaves the caller nothing to release
     if (stream) stream->Release();
     resource->Release();
     return ok;
