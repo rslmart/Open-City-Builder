@@ -20,7 +20,6 @@
 #include <map>
 #include <utility>
 
-#include "platform/RandomSeed.h"
 #include "rz/cRZRandom.h"
 
 #include "app/NativeCity.h"
@@ -334,8 +333,8 @@ public:
 
 class BuildingDevelopmentHost final : public IBuildingDevelopmentSimHost {
 public:
-    bool NoPlumbingNeeded() override { return NoWaterCheatOn(); }   // the Cheats rows (native)
-    bool NoPowerNeeded() override { return NoPowerCheatOn(); }
+    bool NoPlumbingNeeded() override { return ChosenBuildingCheats().noWater; }   // the Cheats rows (native)
+    bool NoPowerNeeded() override { return ChosenBuildingCheats().noPower; }
     void ForEachExemplarKey(const std::function<void(const cGZPersistResourceKey&)>& fn) override {
         if (!SL::spRM) return;
         cIGZPersistResourceKeyList* list = nullptr;
@@ -442,7 +441,7 @@ public:
     }
     IBuildingPlacementServices* PlacementServices() override { return &g_placement; }
     ITractDeveloperRef* TractDeveloper() override { return &g_tract; }
-    std::uint32_t RandomBelow(std::uint32_t range) override { static cRZRandom random(platform::LaunchSeed(0x0c09c0b8u, 0x5eedu)); return range ? random.RandomUint32Uniform(range) : 0; }   // 0x100155fee
+    std::uint32_t RandomBelow(std::uint32_t range) override { static cRZRandom random(platform::LaunchSeed(0x0c09c0b8u)); return range ? random.RandomUint32Uniform(range) : 0; }   // Windows 0x00a74b4b
     std::uint64_t BeginGrowSlice(std::uint32_t scale) override { return NowMicros() + 3000ull * scale; }   // cSC4DynamicLimitTimer: 3 ms (x k)
     // the hugegrowth mod's k, from this city's size; the simulator takes it at Init, as the city opens
     std::uint32_t GrowthScale() override {

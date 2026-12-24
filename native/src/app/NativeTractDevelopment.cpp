@@ -21,10 +21,10 @@
 #include "app/NativePlumbing.h"
 #include "app/NativePower.h"
 #include "app/NativeTraffic.h"
+#include "platform/SimClock.h"
 #include "platform/Unwired.h"
 #include "app/NativeZoneDeveloperHost.h"
 #include "gz/cGZPersistResourceManager.h"
-#include "platform/RandomSeed.h"
 #include "rz/cRZRandom.h"
 #include "sc4/AuraSimulator.h"
 #include "sc4/CommonIIDs.h"
@@ -166,9 +166,10 @@ struct LotManagerApi final : ITractLotManagerApi {   // SL::spLotManager: the po
         cSC4ZoneDeveloper* d = ZoneDeveloper();
         return d ? d->GetLotsInCellRect(out, x0, z0, x1, z1, unique) : 0;
     }
-    void GetLotsInCellRect(std::vector<cRZAutoRefCount<cSC4Lot>>& out, int x0, int z0, int x1, int z1) override {
+    int GetLotsInCellRect(std::vector<cRZAutoRefCount<cSC4Lot>>& out, int x0, int z0, int x1, int z1) override {
         out.clear();
-        if (cSC4ZoneDeveloper* d = ZoneDeveloper()) d->GetLotsInCellRect(out, x0, z0, x1, z1);
+        cSC4ZoneDeveloper* d = ZoneDeveloper();
+        return d ? d->GetLotsAtOwnCells(out, x0, z0, x1, z1) : 0;
     }
     int CanCreateLot(int x, int z, int sizeX, int sizeZ, bool param5, bool param6, cSC4LotConfiguration* configuration) override {
         cSC4ZoneDeveloper* d = ZoneDeveloper();
@@ -366,7 +367,7 @@ struct TractHost final : ITractDeveloperHost {
         auto* simulator = Com<cSC4Simulator>(sc4::CityComponent::Simulator, kGZCLSID_cSC4Simulator);
         return simulator ? static_cast<std::int32_t>(simulator->GetSimDateNumber()) : 0;
     }
-    std::uint32_t RandomBelow(std::uint32_t range) override { static cRZRandom random(platform::LaunchSeed(0x4c09c113u, 0x7a3cu)); return range ? random.RandomUint32Uniform(range) : 0; }   // 0x10013eaa8
+    std::uint32_t RandomBelow(std::uint32_t range) override { static cRZRandom random(platform::LaunchSeed(0x4c09c113u)); return range ? random.RandomUint32Uniform(range) : 0; }   // Windows 0x00a74e8b
     void ForEachCellInTract(int tractX, int tractZ, int shift, const std::function<void(int, int)>& fn) override {
         for (int x = tractX << shift; x < ((tractX + 1) << shift); ++x)
             for (int z = tractZ << shift; z < ((tractZ + 1) << shift); ++z) fn(x, z);

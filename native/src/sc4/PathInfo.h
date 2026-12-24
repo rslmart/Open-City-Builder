@@ -3,8 +3,7 @@
 // owns one; the traffic simulator and the automata walk it to find where a car can enter, leave and stop.
 //
 // Original layout (the object is allocated from sSC4PathInfoAllocator): +0 cISC4PathInfo vtable, +8 cGZPersistResource
-// sub-object (its own vtable, refcount and key), +0x28 std::unordered_map<uint32_t, tPath> (libc++; the iteration order of
-// that table is observable - random picks index into it - so this port uses the same std::unordered_map), +0x50 flags byte
+// sub-object (its own vtable, refcount and key), +0x28 std::unordered_map<uint32_t, tPath> (libc++), +0x50 flags byte
 // (bit 0 "use elevation", bit 1 "has stop points"), +0x51..0x58 one byte per path type (1 when stop points of that type exist).
 //
 // Path key (uint32_t): bits 0..7 exit edge, 8..15 entry edge (edges 0..3 are the cell sides, 0xff is a wildcard in queries),
@@ -25,13 +24,13 @@
 // entry/exit edge bytes with indeterminate stack values in the original (0 here).
 #pragma once
 #include <cstdint>
-#include <unordered_map>
 #include <vector>
 
 #include "gz/StreamOps.h"
 #include "gz/cGZPersistResourceManager.h"
 #include "rz/cRZRandomSuper.h"
 #include "sc4/MiscTypes.h"
+#include "sc4/SgiHashMap.h"
 
 namespace sc4 {
 
@@ -49,7 +48,11 @@ struct tPath {
 
 constexpr std::uint8_t kPathFlagJunction = 1, kPathFlagBadEdge = 2;
 
-using PathMap = std::unordered_map<std::uint32_t, tPath>;
+// The order the table walks its paths is observable: random picks index into the matching paths, and near ties keep the first
+// one found. The Windows release (1.1.641) keeps it in STLport's hash_map, an SGI table of 193 buckets at first (constructor
+// 0x005407d0 at +0x1c, hint 100; GetRandomPathWildcard 0x0053fa40 steps to the next bucket by key % buckets at 0x0053fb00);
+// the Mac build's libc++ unordered_map walks in another order. This port follows Windows.
+using PathMap = sc4::SgiUnorderedMap<std::uint32_t, tPath>;
 
 constexpr std::uint32_t MakePathKey(std::uint32_t type, std::uint32_t entry, std::uint32_t exit, std::uint32_t lane = 0) {
     return (type << 24) | ((lane & 0xff) << 16) | ((entry & 0xff) << 8) | (exit & 0xff);

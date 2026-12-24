@@ -6,7 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 
-#include "platform/RandomSeed.h"
+#include "platform/SimClock.h"
 #include "rz/cRZRandom.h"
 
 static int failures = 0;
@@ -23,19 +23,21 @@ int main() {
         if (bits != expected) std::printf("got %016llx, Windows %016llx\n", static_cast<unsigned long long>(bits), static_cast<unsigned long long>(expected));
         CHECK(bits == expected);
     }
-    // LaunchSeed: a fixed-step run keeps the port's constant; SC4_RANDOMSEED repeats a run and differs from another value
-    auto draw = [](const char* value) {
-        setenv("SC4_RANDOMSEED", value, 1);
-        cRZRandom launch(platform::LaunchSeed(0x0c09c0b8u, 0x5eedu));
+    // LaunchSeed: SC4_LAUNCHSEED repeats a run and differs from another value, two generators differ in one launch, and a
+    // fixed-step run needs no variable to repeat
+    auto draw = [](const char* value, std::uint32_t constant) {
+        if (value) setenv("SC4_LAUNCHSEED", value, 1);
+        else unsetenv("SC4_LAUNCHSEED");
+        cRZRandom launch(platform::LaunchSeed(constant));
         std::array<std::uint32_t, 8> numbers{};
         for (std::uint32_t& number : numbers) number = launch.RandomUint32Uniform(1000);
         return numbers;
     };
-    CHECK(draw("7") == draw("7"));
-    CHECK(draw("7") != draw("8"));
-    CHECK(platform::LaunchSeed(8, 0x5eedu) == 8 && platform::LaunchSeed(~8u, 0x5eedu) == ~8u);   // never 0 or 0xffffffff
+    CHECK(draw("7", 0x0c09c0b8u) == draw("7", 0x0c09c0b8u));
+    CHECK(draw("7", 0x0c09c0b8u) != draw("8", 0x0c09c0b8u));
+    CHECK(draw("7", 0x0c09c0b8u) != draw("7", 0x4c09c543u));
     platform::FixedStepState().on = true;
-    CHECK(platform::LaunchSeed(0x0c09c0b8u, 0x5eedu) == 0x5eedu);
+    CHECK(draw(nullptr, 0x0c09c0b8u) == draw(nullptr, 0x0c09c0b8u));
     platform::FixedStepState().on = false;
     std::printf(failures ? "rz_random: FAILED\n" : "rz_random: all passed\n");
     return failures ? 1 : 0;

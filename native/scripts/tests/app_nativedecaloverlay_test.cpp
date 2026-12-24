@@ -21,7 +21,6 @@
 #include "sc4/DrawContext.h"
 #include "sc4/OverlayManager.h"
 #include "sc4/Render3D.h"
-#include "sc4/cSC4City.h"
 #include "sc4/cSTETerrain.h"
 
 static int failures = 0;
@@ -113,10 +112,9 @@ void TestCellsInView() {
     CHECK(terrain.Init(64, 64));
     for (int z = 0; z <= 64; ++z)
         for (int x = 0; x <= 64; ++x) terrain.SetAltitudeAtVertex(x, z, terrain.GetSeaLevel() - 10.0f);
-    alignas(cSC4City) static std::byte city[sizeof(cSC4City)] = {};
     auto* render = new cSC43DRender();
     render->AddRef();
-    native::AttachDecalOverlays(*render, reinterpret_cast<cSC4City&>(city), terrain);
+    native::AttachDecalOverlays(*render, nullptr, terrain);
     cISC4ViewObject3D* object = nullptr;
     for (int list = 0; list < 4; ++list)
         for (const auto& info : render->ViewObjects(list)) object = info.object;
@@ -180,10 +178,9 @@ void TestWaterCells() {
     for (int z = 0; z <= 16; ++z)   // land to the left, a slanted shore, water to the right; rows 12.. are land, but for a pond of one vertex
         for (int x = 0; x <= 16; ++x) terrain.SetAltitudeAtVertex(x, z, z >= 12 ? sea : sea + 4.0f * static_cast<float>(4 + z / 2 - x));
     terrain.SetAltitudeAtVertex(3, 14, sea - 1.0f);
-    alignas(cSC4City) static std::byte city[sizeof(cSC4City)] = {};
     auto* render = new cSC43DRender();
     render->AddRef();
-    native::AttachDecalOverlays(*render, reinterpret_cast<cSC4City&>(city), terrain);
+    native::AttachDecalOverlays(*render, nullptr, terrain);
     cISC4ViewObject3D* object = nullptr;
     for (int list = 0; list < 4; ++list)
         for (const auto& info : render->ViewObjects(list)) object = info.object;
@@ -260,10 +257,9 @@ void TestLandTriangles() {
     terrain.SetAltitudeAtVertex(5, 5, terrain.GetAltitudeAtVertex(5, 5) - 8.0f);   // a crater
     terrain.FlipInternalTriangulation(4, 5, true);
     terrain.FlipExternalTriangulation(5, 4, true);
-    alignas(cSC4City) static std::byte city[sizeof(cSC4City)] = {};
     auto* render = new cSC43DRender();
     render->AddRef();
-    native::AttachDecalOverlays(*render, reinterpret_cast<cSC4City&>(city), terrain);
+    native::AttachDecalOverlays(*render, nullptr, terrain);
     native::DecalOverlayManager(0)->AddDecal(100u, cS3DVector2{80.0f, 80.0f}, 64.0f, 0.0f);
     cISC4ViewObject3D* object = nullptr;
     for (int list = 0; list < 4; ++list)
@@ -322,10 +318,9 @@ void TestPrepared() {
     const float sea = terrain.GetSeaLevel();
     for (int z = 0; z <= 64; ++z)
         for (int x = 0; x <= 64; ++x) terrain.SetAltitudeAtVertex(x, z, sea + (x % 7 < 3 ? -3.0f : 2.0f));
-    alignas(cSC4City) static std::byte city[sizeof(cSC4City)] = {};
     auto* render = new cSC43DRender();
     render->AddRef();
-    native::AttachDecalOverlays(*render, reinterpret_cast<cSC4City&>(city), terrain);
+    native::AttachDecalOverlays(*render, nullptr, terrain);
     cISC4ViewObject3D* object = nullptr;
     for (int list = 0; list < 4; ++list)
         for (const auto& info : render->ViewObjects(list)) object = info.object;
@@ -567,10 +562,9 @@ int main() {
     SL::spRenderProperties = &properties;
     cSTETerrain terrain;
     CHECK(terrain.Init(16, 16));
-    alignas(cSC4City) static std::byte city[sizeof(cSC4City)] = {};   // only its address is kept: no decal effect runs here
     auto* render = new cSC43DRender();
     render->AddRef();
-    native::AttachDecalOverlays(*render, reinterpret_cast<cSC4City&>(city), terrain);
+    native::AttachDecalOverlays(*render, nullptr, terrain);
 
     for (int index = 0; index < 4; ++index) {
         cSTEOverlayManager* manager = native::DecalOverlayManager(index);

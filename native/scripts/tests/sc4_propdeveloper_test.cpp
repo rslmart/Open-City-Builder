@@ -555,7 +555,6 @@ struct FakeHost final : IPropDeveloperHost {
         agentIntervals.push_back(interval);
     }
     IWealthHost* WealthRequesterHost() override { return &wealthHost; }
-    std::uint32_t TimeReferenceJulianDay() override { return kPropTimeReferenceJulianDay; }
     cRZRandom* RequesterRandom() override { return &requesterRandom; }
     const std::vector<cSC4LotConfigurationObject>* LotConfigurationObjects(cSC4Lot* lot) override {
         const auto it = lotObjects.find(lot);
@@ -880,6 +879,7 @@ void TestOccupantInsertAndRemove() {
     CHECK(dated->prop.dateSpan == 9);
     CHECK(dated->prop.dateMonth == 7 && dated->prop.dateDay == 14);
     CHECK((dated->prop.timerBits & kPropTimerBitDate) == 0);
+    CHECK(dated->prop.timerBits == (kPropTimerBitTimeOfDay | kPropTimerBitEffect | kPropTimerBitPower));   // only its date is waited for
 
     // A prop without the date property gets timer bit 2 set.
     FakeOccupant* noDate = fixture.MakeProp(0x2977aa47, 0.0f, 0.0f, 0.0f);

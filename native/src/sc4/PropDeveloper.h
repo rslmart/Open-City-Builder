@@ -46,9 +46,7 @@
 // (list node payload): the cell (two bytes), the configuration object array, the object index and the occupant.
 //
 // Quirks kept on purpose (each is asserted by the test, the address in the comment):
-//  * The constructor seeds the generator with ((seconds of day) + (today - cRZTime::mRefDate.julianDay) * 86400) * 28
-//    in 32-bit arithmetic; the reference date is the *binary's* static-initialised value 249522, not the 1970
-//    epoch the date code uses (0x10012188c). The host supplies it.
+//  * The constructor seeds the generator with the time word (seconds since January 1, 1901) * 28 in 32-bit arithmetic.
 //  * Init computes the walk cursor byte at +0x24 as 2 when a city dimension's top bit is set, but clamps the
 //    dimension to 0 first, so the byte is always 0 (0x100121d7a). Kept as a zero write.
 //  * The tract walk starts by calling UpdateTract(cursorX, cursorZ) and only advances the cursor on the *next*
@@ -171,10 +169,6 @@ constexpr std::uint32_t kPropPropertyLotState = 0x6a5e0727;         // u8 compar
 // Prop properties that make HandleInsertOccupant take the prop into its lists at all.
 constexpr std::uint32_t kPropPropertyLotStateValue = 1;             // the value of kPropPropertyNightState wanted
 
-// cRZTime::mRefDate.julianDay as static-initialised in the binary (0x100b73888).
-constexpr std::uint32_t kPropTimeReferenceJulianDay = 249522;
-constexpr std::uint32_t kSecondsPerDay = 0x15180;
-constexpr std::uint32_t kPropSeedMultiplier = 0x1c;
 constexpr float kPropMinutesPerHour = 60.0f;
 constexpr float kPropCellSizeReciprocal = 0.0625f;    // 1/16: metres -> city cells (0x100a158b0)
 constexpr float kPropMinuteThreshold = 0.4f;          // 0x3ecccccd, +0xa84
@@ -340,8 +334,6 @@ public:
                                    std::uint32_t flags) = 0;
     // The wealth requester Init creates (cSC4WealthRequester takes its host in the port).
     virtual IWealthHost* WealthRequesterHost() = 0;
-    // cRZTime::mRefDate.julianDay @ 0x100b73888 (249522 in the shipped binary).
-    virtual std::uint32_t TimeReferenceJulianDay() = 0;
     // The generator the wealth requester Init creates uses (cSC4WealthRequester takes a cRZRandom*; the
     // original requester draws from the process-wide generator).
     virtual cRZRandom* RequesterRandom() = 0;

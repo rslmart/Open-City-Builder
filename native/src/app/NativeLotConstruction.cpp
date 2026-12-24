@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "app/NativeDemolition.h"
+#include "platform/SimClock.h"
 #include "sc4/NetworkManager.h"
 #include "app/NativeBuildingDevelopment.h"
 #include "app/NativeCity.h"
@@ -30,7 +31,6 @@
 #include "app/NativeZoneDeveloperHost.h"
 #include "gz/SimHostRegistry.h"
 #include "gz/cGZPersistResourceManager.h"
-#include "platform/RandomSeed.h"
 #include "rz/cRZRandom.h"
 #include "sc4/cSC4Demand.h"
 #include "sc4/SCPropertyHelp.h"
@@ -217,7 +217,9 @@ public:
         return profile ? profile->wealth : 0;
     }
     cSC4Lot* LotAt(int x, int z) override { return NativeLotAtCell(x, z, true); }
-    std::uint32_t RandomBelow(std::uint32_t range) override { static cRZRandom random(platform::LaunchSeed(0x6c09c0f4u, 0x10fu)); return range ? random.RandomUint32Uniform(range) : 0; }   // 0x10014b4e6
+    // cSC4LotDeveloper's one generator (Windows 0x00b49af0, seeded at 0x00a74e0b): the picks and the rubble's places.
+    static cRZRandom& Random() { static cRZRandom random(platform::LaunchSeed(0x6c09c0f4u)); return random; }
+    std::uint32_t RandomBelow(std::uint32_t range) override { return range ? Random().RandomUint32Uniform(range) : 0; }
     bool LotTextureExists(std::uint32_t instance) override {
         if (!SL::spRM) return false;
         cGZPersistResourceKey key{0x7ab50e44, 0x0986135e, instance};
@@ -290,10 +292,7 @@ public:
     }
     void RemoveBuildingProps(cISC4Occupant* building) override { if (cSC4PropManager* p = Props()) p->RemoveBuildingProps(building); }
     void RemoveLotProps(cSC4Lot* lot) override { if (cSC4PropManager* p = Props()) p->RemoveLotProps(lot); }
-    double RandomGaussianRange(double lo, double hi) override {
-        static cRZRandom random(platform::LaunchSeed(0x6c09c0f4u, 0x2f1u));   // the same generator in the original; whole numbers and fractions keep separate states, so two objects draw what one would
-        return random.RandomDoubleRangeGaussian(lo, hi);
-    }
+    double RandomGaussianRange(double lo, double hi) override { return Random().RandomDoubleRangeGaussian(lo, hi); }
     void AddRubbleProp(cSC4Lot* lot, std::uint32_t type, std::uint32_t rotation, const float position[3], const float* boxMin,
                        const float* boxMax) override {
         cSC4PropManager* props = Props();

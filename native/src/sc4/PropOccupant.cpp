@@ -280,11 +280,12 @@ void cSC4PropOccupant::SetPropTimerState(std::uint32_t mask, bool on) {
     timerBits_ = static_cast<std::uint8_t>(on ? (before | mask) : (before & ~mask));
     const bool wasAll = (before & 0xf) == 0xf, isAll = (timerBits_ & 0xf) == 0xf;
     if (wasAll == isAll) return;
+    // Windows 0x005eca50 (Mac 0x10015f646): the prop's state follows the timers, 0 (its model or effect, the chimney smoke)
+    // once all four allow it and the chance, drawn once for that change, agrees; 1 (off) when one no longer does.
     if (isAll) {
-        // all timers allow it: show the prop, subject to its random chance
-        if (g_host && g_host->RandomPercent() < randomChance_) PlaceInRenderer(true);
+        if (g_host && g_host->RandomPercent() < randomChance_) SetState(0);
     } else {
-        PlaceInRenderer(false);
+        SetState(1);
     }
 }
 

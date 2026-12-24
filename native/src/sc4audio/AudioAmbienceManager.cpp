@@ -7,6 +7,7 @@
 
 #include "sc4/Lot.h"
 #include "sc4/OccupantFilters2.h"
+#include "sc4/OccupantFilters3.h"
 #include "sc4/SCPropertyHelp.h"
 #include "sc4audio/Listener.h"
 #include "sc4audio/SoundManager.h"
@@ -419,19 +420,10 @@ bool cSC4AudioAmbienceManager::HandleInitMessage() {
     cityRectValid_ = true;
     UpdateAttentionRect();
 
-    // The original allocates this filter with new; see the deviation note in the header.
-    void* created = nullptr;
-    if (host && host->CreateInstance(kCLSID_cSC4AudioAmbienceManagerFilter, kIID_cSC4AmbienceOccupantFilterAlt,
-                                     &created) &&
-        created) {
-        auto* filter = static_cast<sc4::cISC4OccupantFilter*>(created);
-        if (sc4::cISC4OccupantFilter* previous = tickFilter_) {
-            tickFilter_ = filter;
-            previous->Release();
-        } else {
-            tickFilter_ = filter;
-        }
-    }
+    auto* filter = new sc4::cSC4AudioAmbienceManagerOccupantFilter();
+    filter->AddRef();
+    if (sc4::cISC4OccupantFilter* previous = tickFilter_) previous->Release();
+    tickFilter_ = filter;
 
     if (!iterator_.IsModular()) iterator_.SetModular(true);
     iterator_.Reset(true);

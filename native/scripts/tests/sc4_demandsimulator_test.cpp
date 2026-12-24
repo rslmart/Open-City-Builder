@@ -480,8 +480,27 @@ int main() {
     CHECK_NEAR(sim->CensusForTest().at(0x1011), 200.0);   // 2 cells * 100: the wealth total takes no workforce share (i386 0x00192b0c)
     CHECK_NEAR(sim->GetDemand(0x1011, 0)->QueryNewDemand(), 200.0);
     CHECK_NEAR(sim->GetDemand(0x2112, 0)->QueryNewDemand(), 100.0);
+    // the histories read the supply: residents, jobs and the salary average, whose last key is 0x2134
+    cSC4Demand* const residents = sim->GetDemand(0x1011, 0);
+    cSC4Demand* const topSalary = sim->GetDemand(0x2134, 0);
+    CHECK(residents && topSalary);
+    const float supplyBefore = residents->QuerySupplyValue(), demandBefore = residents->QueryDemandValue();
+    const float topSalaryBefore = topSalary->QuerySupplyValue();
+    residents->SetSupplyValue(70.0f);
+    residents->SetDemandValue(-900.0f);
+    topSalary->SetSupplyValue(10.0f);
     sim->DoIdle(5);                                // state 2 -> 3, records the history
     CHECK(sim->State() == 3);
+    const auto recorded = [&](std::uint32_t series) {
+        std::int32_t value = -12345;
+        for (const auto& r : host.records) if (r.first == series) value = r.second;
+        return value;
+    };
+    CHECK(recorded(0x4a5e9485) == 70);
+    CHECK(recorded(kDemandHistorySalary) > 0);
+    residents->SetSupplyValue(supplyBefore);
+    residents->SetDemandValue(demandBefore);
+    topSalary->SetSupplyValue(topSalaryBefore);
     sim->DoDemandIndexLinks();                     // fold the pending supply/demand into the channels
     CHECK_NEAR(sim->GetDemand(0x1011, 0)->QueryDemandValue(), 200.0);
     CHECK_NEAR(sim->GetDemand(0x2112, 0)->QueryDemandValue(), 100.0);
@@ -708,7 +727,7 @@ int main() {
     CHECK(sim->GetJobsBySensus(0x3111) == 175);                              // 100 * (1.0 + 0.5 + 0.25)
     setChannel(0x1011, 400.0f, 0.0f);
     setChannel(0x2000, 0.0f, 1000.0f);
-    // the salary average takes all 12 groups, and a product above 32 bits: 20,000 residents each at 17,000 and 300,000
+    // the salary average takes all 12 groups, and a product above 32 bits wraps, as in the original (Windows 0x006a732b): 20,000 residents each at 17,000 and 300,000
     std::vector<std::uint32_t> salaries(12, 0u);
     salaries[0] = 17000u;
     salaries[11] = 300000u;
@@ -723,7 +742,7 @@ int main() {
     CHECK(history[0x4a5e9485] == 400);                                       // R$ residents
     CHECK(history[0x8a5e950e] == 175 && history[0x0a4e2056] == 175);         // CS$ jobs, all commercial jobs
     CHECK(history[kDemandHistoryEmployment] == 825);                         // workforce 1000 - 175 jobs
-    CHECK(history[kDemandHistorySalary] == 158500);
+    CHECK(history[kDemandHistorySalary] == 51125);                           // (340,000,000 + (6,000,000,000 mod 2^32)) / 40,000
 
     // ---- persistence -------------------------------------------------------------------------------
     PortMemoryOStream out;

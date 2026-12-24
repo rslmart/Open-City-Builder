@@ -120,6 +120,32 @@ int main() {
     CHECK(m->GetOccupantsByBBox(typed, lo, hi, std::uint32_t{8}, 100) && typed.size() == 1 && typed.front() == b);
     m->ReleaseOccupantList(typed);
 
+    {   // a filter is asked once per occupant however many cells the occupant covers; one that names its type is asked only about
+        // the occupants of that type, and gives the same answer
+        struct Counting final : cSC4OccupantFilter {
+            std::uint32_t only = 0, required = 0;
+            int asked = 0;
+            bool IsOccupantIncluded(cISC4Occupant* o) override { ++asked; return only == 0 || o->GetType() == only; }
+            std::uint32_t RequiredOccupantType() const override { return required; }
+        } any, eight, seven;
+        any.AddRef(); eight.AddRef(); seven.AddRef();
+        OccupantList found;
+        CHECK(m->GetOccupantsByBBox(found, lo, hi, &any, 100) && found.size() == 2 && any.asked == 2);
+        CHECK(found.front() == a && found.back() == b);                                    // in the order of insertion
+        m->ReleaseOccupantList(found);
+        eight.only = 8;
+        CHECK(m->GetOccupantsByBBox(found, lo, hi, &eight, 100) && found.size() == 1 && found.front() == b && eight.asked == 2);
+        m->ReleaseOccupantList(found);
+        seven.only = seven.required = 7;
+        CHECK(m->GetOccupantsByBBox(found, lo, hi, &seven, 100) && found.size() == 1 && found.front() == a && seven.asked == 1);
+        m->ReleaseOccupantList(found);
+        const int cellA[2] = {0, 0}, cellB[2] = {100, 100};
+        CHECK(m->GetOccupantsByOccupantManagerCells(found, cellA, cellB, std::uint32_t{8}, 100) && found.size() == 1 && found.front() == b);
+        m->ReleaseOccupantList(found);
+        int count = 0;
+        CHECK(m->IterateOccupants(&CountCb, &count, nullptr, nullptr, std::uint32_t{8}) && count == 1);
+    }
+
     cISC4Occupant* hit = nullptr;
     CHECK(m->GetFirstOccupantByPosition(hit, 12.0f, 12.0f, static_cast<cISC4OccupantFilter*>(nullptr)) && (hit == a || hit == b));
     hit->Release();
@@ -300,7 +326,7 @@ int main() {
         const auto entries = [&](int x, int z, cISC4Occupant* o) {
             int k = 0;
             if (auto* list = big->GetOccupantListNoClip(x, z, false))
-                for (std::uintptr_t node : *list) k += (node & ~std::uintptr_t{1}) == reinterpret_cast<std::uintptr_t>(o);
+                for (const auto& entry : *list) k += entry.Occupant() == o;
             return k;
         };
         auto* edge = new Box(100, 8150, 110, 8200, 7);
@@ -385,10 +411,11 @@ int main() {
         const auto entries = [&](int x, int z) {
             int k = 0;
             if (auto* list = loaded->GetOccupantListNoClip(x, z, false))
-                for (std::uintptr_t node : *list) k += (node & ~std::uintptr_t{1}) == reinterpret_cast<std::uintptr_t>(saved);
+                for (const auto& entry : *list) k += entry.Occupant() == saved;
             return k;
         };
         CHECK(side == 256 && entries(65, 191) == 1 && entries(65, 192) == 1);
+        CHECK(loaded->GetOccupantListNoClip(65, 191, false)->front().type == 7);   // known once the city is set up
         saved->SetFlag(1);                                         // in the manager (what the occupant's own record restores)
         CHECK(loaded->RemoveOccupants(static_cast<cISC4OccupantFilter*>(nullptr), true, 0));
         CHECK(entries(65, 191) == 0 && entries(65, 192) == 0);
@@ -424,7 +451,7 @@ int main() {
         const auto at = [&](int x, int z) {
             int k = 0;
             if (auto* list = later->GetOccupantListNoClip(x, z, false))
-                for (std::uintptr_t node : *list) k += (node & ~std::uintptr_t{1}) == reinterpret_cast<std::uintptr_t>(wide);
+                for (const auto& entry : *list) k += entry.Occupant() == wide;
             return k;
         };
         CHECK(at(142, 142) == 1 && at(142, 143) == 1 && at(143, 142) == 1 && at(143, 143) == 1);
@@ -526,7 +553,7 @@ int main() {
             one->AddRef(); two->AddRef();
             auto* city = load(128, {{142, 142, {two}}, {143, 142, {one, two}}}, {{one, {143, 142, 143, 142}}, {two, {142, 142, 143, 142}}});
             const auto* list = city->GetOccupantListNoClip(143, 142, false);
-            CHECK(list && list->size() == 2 && (list->front() & ~std::uintptr_t{1}) == reinterpret_cast<std::uintptr_t>(one));
+            CHECK(list && list->size() == 2 && list->front().Occupant() == one);
             CHECK(refs(one) == 2 && refs(two) == 2);
             city->Release();
             CHECK(refs(one) == 1 && refs(two) == 1);
@@ -625,7 +652,7 @@ int main() {
             for (int i = 0; i < kMany; ++i) {
                 for (int x = 70; x < 72; ++x) {
                     const auto* list = city->GetOccupantListNoClip(x, 70 + i / kPerCell, false);
-                    misplaced += !list || list->size() != std::size_t(kPerCell) || *std::next(list->begin(), i % kPerCell) != reinterpret_cast<std::uintptr_t>(static_cast<cISC4Occupant*>(many[std::size_t(i)]));
+                    misplaced += !list || list->size() != std::size_t(kPerCell) || (*list)[std::size_t(i % kPerCell)].Occupant() != many[std::size_t(i)];
                 }
                 wrongRefs += refs(many[std::size_t(i)]) != 2;   // ours and the manager's
             }

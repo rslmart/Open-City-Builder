@@ -41,25 +41,6 @@ struct Choices {
 Choices ParseChoices(const std::string& text);
 std::string FormatChoices(const Choices& choices);
 
-// The choices as the running game asks for them: read at the first question, kept until Drop (the Mods window's save). The two
-// cheats asked about for every lot are looked up once per read.
-class ChoicesCache {
-public:
-    explicit ChoicesCache(Choices (*load)()) : load_(load) {}
-    bool On(const char* key) { Fill(); return Lookup(key); }
-    bool NoWater() { Fill(); return noWater_; }
-    bool NoPower() { Fill(); return noPower_; }
-    void Drop() { filled_ = false; }
-
-private:
-    void Fill() { if (!filled_) Load(); }
-    void Load();
-    bool Lookup(const char* key) const;
-    Choices (*load_)();
-    Choices choices_;
-    bool filled_ = false, noWater_ = false, noPower_ = false;
-};
-
 // The records the mods that are on change, patched in the list's order.
 std::map<Key, Record> BuildRecords(const Choices& choices, const RecordSource& source, std::vector<std::string>* log = nullptr);
 

@@ -99,6 +99,11 @@ public:
     static bool IsFileWritable(const cIGZString& path);
     static bool Remove(const cIGZString& path);
     static bool Rename(const cIGZString& from, const cIGZString& to);
+    // Port: `from` takes the name `to` only while no file has it; a file that appears there (another copy of the game, a sync
+    // client) is never replaced. Same folder only.
+    static bool RenameNoReplace(const cIGZString& from, const cIGZString& to);
+    // Port: `from` replaces the file `to` in one step, on Windows too (where rename never replaces). Same folder only.
+    static bool RenameReplacing(const cIGZString& from, const cIGZString& to);
     static std::uint32_t GetLength(const cIGZString& path);
     static bool GetTempDirectory(cIGZString& out);
     // `inOutPrefix` is the file-name prefix on entry (default "RZ_") and the full path on success.
