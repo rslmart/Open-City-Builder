@@ -437,7 +437,7 @@ public:
     bool PressOnSimThread() override { return true; }
     bool KeysOnSimThread() override { return true; }
     bool TakesKeyOnSimThread(std::uint32_t key, std::uint32_t modifiers) override { return TurnOfKey(key, modifiers) != 0; }
-    bool TakesOnSimThread(const platform::ToolEvent& event) override;         // not the press that ends the input
+    bool StacksOnSimThread() override { return true; }                        // also for the press that ends the input
 
     // Preview / feedback state machine.
     void GetBuildingPreviewModel();                                           // @ 0x1003bc9ac

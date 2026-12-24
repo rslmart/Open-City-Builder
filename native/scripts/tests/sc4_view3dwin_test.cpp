@@ -253,7 +253,7 @@ struct FakeAccelerator final : cIGZWinKeyAccelerator {
         lastModifiers = modifiers;
         lastDown = keyDown;
         ++tests;
-        if (found) result = cGZMessage{0x4242, 7, 8, 9};
+        if (found) result = cGZMessage{command, 7, 8, 9};
         return found;
     }
     int GetKeysForAccelerator(std::uint32_t, std::uint32_t*, std::uint32_t&) override { return 0; }
@@ -261,6 +261,7 @@ struct FakeAccelerator final : cIGZWinKeyAccelerator {
     int tests = 0;
     std::uint32_t lastKey = 0, lastModifiers = 0;
     bool lastDown = false, found = false;
+    std::uint32_t command = 0x4242;
 };
 struct FakeCoverage final : ICoverageHelper3D {
     int inits = 0, shutdowns = 0;
@@ -1149,10 +1150,17 @@ struct FakeHost final : IView3DWinHost {
     }
     int placeLots = 0;
     std::uint32_t lastPlaceLot = 0;
-    cSC4ViewInputControl* CreatePlaceLotTool(std::uint32_t lot) override { ++placeLots; lastPlaceLot = lot; return nullptr; }
+    cSC4ViewInputControl* CreatePlaceLotTool(std::uint32_t lot) override { ++placeLots; lastPlaceLot = lot; return toolToCreate; }
+    cSC4ViewInputControl* CreateDemolishTool() override { return toolToCreate; }
+    cSC4ViewInputControl* CreateNetworkTool(int) override { return toolToCreate; }
+    cSC4ViewInputControl* CreateQueryTool(int, std::uint32_t) override { return toolToCreate; }
+    cSC4ViewInputControl* CreateDispatchTool(int) override { return toolToCreate; }
+    cSC4ViewInputControl* CreateLabelTool() override { return toolToCreate; }
+    cSC4ViewInputControl* CreateSignLabelDemolishTool() override { return toolToCreate; }
+    bool CursorOverView(cIGZWin*, int& x, int& y) override { x = 33; y = 44; return true; }
     int signTools = 0, saves = 0, regionRequests = 0;
     bool lastSaveAnnounce = false, lastSaveAlternate = false;
-    cSC4ViewInputControl* CreateSignTool() override { ++signTools; return nullptr; }
+    cSC4ViewInputControl* CreateSignTool() override { ++signTools; return toolToCreate; }
     void RequestSaveCity(bool announce, bool alternate) override { ++saves; lastSaveAnnounce = announce; lastSaveAlternate = alternate; }
     bool lastRegionAsk = true;
     void RequestGoToRegionView(bool ask) override { ++regionRequests; lastRegionAsk = ask; }
@@ -1177,7 +1185,7 @@ struct FakeHost final : IView3DWinHost {
 struct ControlLog {
     int inits = 0, shutdowns = 0, activations = 0, deactivations = 0, mouseExits = 0;
     int characters = 0, keysDown = 0, keysUp = 0, wheels = 0;
-    int downL = 0, downR = 0, upL = 0, upR = 0, moves = 0;
+    int downL = 0, downR = 0, upL = 0, upR = 0, moves = 0, lastX = 0;
     std::vector<std::uint32_t> keys;
     bool handleCharacter = false, handleKeyDown = false, handleKeyUp = false, handleWheel = false;
     bool handleDownL = false, handleDownR = false, handleUpL = false, handleUpR = false, handleMove = false;
@@ -1222,7 +1230,7 @@ struct TestControl final : cSC4ViewInputControl {
         return log_.handleUpL;
     }
     bool OnMouseUpR(int, int, std::uint32_t) override { ++log_.upR; return log_.handleUpR; }
-    bool OnMouseMove(int, int, std::uint32_t) override { ++log_.moves; log_.Hear("move"); return log_.handleMove; }
+    bool OnMouseMove(int x, int, std::uint32_t) override { ++log_.moves; log_.lastX = x; log_.Hear("move"); return log_.handleMove; }
     bool OnMouseExit() override { if (!platform::OnMainThread()) log_.Hear("exit"); ++log_.mouseExits; return true; }
     bool HoverOnSimThread() override { return log_.hovers; }
     bool PressOnSimThread() override { return log_.presses; }
@@ -1509,6 +1517,41 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     CHECK(mgr.cursors.lastLoaded == 0);   // the cursors are the main thread's
     platform::ToolReplyQueue().Run();
     CHECK(mgr.cursors.lastLoaded == kView3DCursorId);
+    // the bulldozer, the pipes, the subway, the query, a dispatch, a sign, a label, their bulldozer and a lot (at once where the mouse is), as
+    // commands and as shortcut keys
+    zoneLog.hearsKeys = true;
+    view.SetKeyAccelerator(&host.accelerator);
+    host.accelerator.found = true;
+    host.acceleratorCommands = 0;
+    for (const std::uint32_t command : {0x6a935d36u, 0x6a935deeu, 0x6a935de3u, 0x6a935cf3u, 0x6a935d39u, 0x0b980581u, 0x0b980587u, 0xabcdee11u, 0x6a935dfdu})
+        for (const bool shortcut : {false, true}) {
+            const bool lot = command == 0x6a935dfdu;
+            host.accelerator.command = command;
+            zoneLog.heard.clear();
+            zoneLog.lastX = zoneLog.inits = 0;
+            platform::ToolEventQueue().Publish(view.ToolsNow());
+            {
+                const platform::CityReleaseWindow free;
+                CHECK(view.GZOnMouseMove(50, 20, 0) && (shortcut ? key(0x42, true) : !view.ProcessViewCommand(command, false)) && wait(done));
+            }
+            CHECK(zoneLog.inits == 1 && zoneLog.lastX == (lot ? 33 : 0) && zoneLog.heard == (lot ? "s:move " : ""));
+            {
+                const platform::CityReleaseWindow free;
+                CHECK(view.GZOnMouseMove(51, 20, 0) && !view.ProcessViewCommand(0x6a935cf1, false) && wait(done));
+            }
+            CHECK(zoneLog.lastX == 51 && !view.GetCurrentViewInputControl());
+        }
+    CHECK(host.acceleratorCommands == 0);
+    {   // the routes' query, whose legend has windows, and Escape without a tool, which closes a menu
+        const platform::CityReleaseWindow free;
+        for (const std::uint32_t command : {0x6a935cf4u, 0x6a935cf1u}) CHECK(!view.ProcessViewCommand(command, false));
+        CHECK(wait([] { return platform::ToolEventQueue().WaitsForTurn(); }) && !done());
+    }
+    hooks.HandleToolEvents();
+    CHECK(done() && !view.GetCurrentViewInputControl());
+    host.accelerator.found = false;
+    host.accelerator.command = 0x4242;
+    view.SetKeyAccelerator(nullptr);
     host.toolToCreate->Release();
     host.toolToCreate = nullptr;
     host.canZone = zones;

@@ -8,8 +8,11 @@
 #include <cstdlib>
 #include <map>
 #include <cstring>
+#include <deque>
+#include <utility>
 #include <vector>
 
+#include "app/InTurn.h"
 #include "app/NativeAudio.h"
 #include "app/NativeCityView.h"
 #include "app/NativeZoneTool.h"
@@ -645,14 +648,7 @@ public:
 
 };
 
-// The 3D view's view manager (the map view, iid 0x67c5bede), for one call.
-template <typename Fn>
-void WithViewManager(Fn&& fn) {
-    cIGZUnknown* unknown = g_view ? g_view->GetViewManager() : nullptr;
-    if (!unknown) return;
-    fn(static_cast<sc4::cISC4ViewManager*>(unknown));
-    unknown->Release();
-}
+std::deque<std::pair<std::uint32_t, bool>> g_dataViews;   // SetToolDataView's: with the city
 
 class UIHost final : public sc4::INetworkToolUIHost {
 public:
@@ -662,8 +658,8 @@ public:
     }
     void StopTick(cIGZMessageTarget2* target) override { StopToolTick(target); }
     // SL::ViewManager() vslot 0x10 / 0x14: the map view's PushView / PopView (the pipe tool's view 0xf0 is the pipe view).
-    void EnterToolView(std::uint32_t view) override { WithViewManager([view](sc4::cISC4ViewManager* m) { m->PushView(view); }); }
-    void LeaveToolView(std::uint32_t view) override { WithViewManager([view](sc4::cISC4ViewManager* m) { m->PopView(view); }); }
+    void EnterToolView(std::uint32_t view) override { SetToolDataView(view, true); }
+    void LeaveToolView(std::uint32_t view) override { SetToolDataView(view, false); }
     // Windows cSC4NetworkToolUI::AbortPlacement 0x00645570: SL::TerrainView() slot 0x28 SetAutomaticCellCursorUpdateStatus (the
     // previous state back) and slot 0x24 ClearCurrentSelections; SL::spCity slots 0x1a8 / 0x1ac UIIncreaseLockCount /
     // UIDecreaseLockCount around a drag.
@@ -750,8 +746,25 @@ InputHost g_inputHost;
 
 }  // namespace
 
+void SetToolDataView(std::uint32_t view, bool on) {
+    g_dataViews.emplace_back(view, on);
+    InTurn([] {
+        if (g_dataViews.empty()) return;   // an earlier call made them
+        cIGZUnknown* unknown = g_view ? g_view->GetViewManager() : nullptr;   // the map view, iid 0x67c5bede
+        if (!unknown) return g_dataViews.clear();
+        auto* manager = static_cast<sc4::cISC4ViewManager*>(unknown);
+        manager->HoldView(true);   // from one tool's data view to the next one's without the normal view between them
+        for (const auto [id, enter] : std::exchange(g_dataViews, {}))
+            if (enter) manager->PushView(id);
+            else manager->PopView(id);
+        manager->HoldView(false);
+        unknown->Release();
+    });
+}
+
 void InstallNetworkTool(sc4::cSC4View3DWin& view, cISC4City* city) {
     g_view = &view;
+    g_dataViews.clear();
     sc4::SetNetworkToolHost(&g_toolHost);
     // The tile rules (RUL files) the solver matches drags against, once.
     static bool rulesLoaded = false;

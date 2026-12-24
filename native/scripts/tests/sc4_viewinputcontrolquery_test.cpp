@@ -1,6 +1,8 @@
 // cSC4ViewInputControlQuery: lifecycle / message plumbing, the query state machine, the dialog control helpers,
 // picking, and the SetOrGet rows that do not need an unrecovered simulator.
 #include <SDL.h>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <unistd.h>
@@ -15,6 +17,7 @@
 
 #include "app/CalloutView.h"
 #include "app/NativeSimThread.h"
+#include "platform/ToolEvents.h"
 #include "sc4/AdvisorPopupTracker.h"
 #include "sc4/PickSimWinProc.h"
 #include "sc4/AdvisorUIAdvisorWinProc.h"
@@ -2813,6 +2816,60 @@ int main() {
         CHECK(box.refs == 0);
         city.worker = false;
         city.mode = mode;
+    }
+
+    {   // the tool made and ended there: its callout and timer wait for the main thread's next frame, which does not have the city, and the tool
+        // waits for them
+        static std::atomic<int> gone{0};   // 1 on the main thread, 2 on the other
+        struct Tool final : cSC4ViewInputControlQuery {
+            Tool() : cSC4ViewInputControlQuery(kQueryBuilding, 60000) {}
+            ~Tool() override { gone = platform::OnMainThread() ? 1 : 2; }
+        };
+        struct Hooks final : platform::CityWorkerHooks {
+            Tool* tool = nullptr;
+            bool CanTick() override { return false; }
+            double MsUntilTick() override { return 0; }
+            std::uint32_t Tick(std::uint32_t) override { return 0; }
+            void HandleToolEvents() override {
+                platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [this](const platform::ToolEvent& e) {
+                    if (e.id == 1) CHECK(tool->Init() && tool->OnMouseMove(5, 6, 0));
+                    else if (tool->Shutdown()) tool->Release();
+                });
+            }
+        } hooks;
+        hooks.tool = new Tool;
+        hooks.tool->AddRef();
+        CHECK(hooks.tool->StacksOnSimThread() && !cSC4ViewInputControlQuery(cSC4ViewInputControlQuery::kQueryNetwork, 1).StacksOnSimThread());
+        Callout box;
+        host.callout = &box;
+        host.view.window = viewWin;
+        box.win = new cGZWin(&host.mgr);
+        const auto wait = [](auto&& until) {
+            for (const double limit = platform::PerfNowMs() + 5000; !until() && platform::PerfNowMs() < limit;) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            return until();
+        };
+        const auto done = [] { return platform::ToolEventQueue().Empty(); };
+        platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
+        const auto hand = [&](std::uint32_t id) {   // handled when this thread has the city again
+            const platform::CityReleaseWindow free;
+            platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Command, .id = id});
+            CHECK(wait(done));
+        };
+        hand(1);
+        CHECK(!hooks.tool->CalloutBox());
+        {
+            const platform::CityReleaseWindow free;
+            platform::ToolReplyQueue().Run();
+            CHECK(hooks.tool->CalloutBox() == &box && hooks.tool->TipTimer().IsRunning() && box.win->GetParentWin() == viewWin);
+        }
+        hand(2);
+        CHECK(gone == 0 && hooks.tool->CalloutBox() == &box);
+        {
+            const platform::CityReleaseWindow free;
+            platform::ToolReplyQueue().Run();
+            CHECK(box.refs == 0 && wait([] { return gone != 0; }) && gone == 2);
+        }
+        platform::CityShutdownRelease();
     }
 
     // the host fake owns the view windows the tools only borrowed

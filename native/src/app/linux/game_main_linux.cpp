@@ -2566,7 +2566,7 @@ int RunScenario(const std::string& path) {
             SDL_PushEvent(&e); PumpEvents(); Frame(); Nap();
         } else if (command == "sdlsweep") {   // sdlsweep X0 Y0 X1 Y1 MS [1 [KEY]]: real SDL pointer motions to and fro between two game points, one a frame
             // and a second each way, for MS ms, in the game's own loop (its frames go by turns, mod "simthread"); 1: with the left button held;
-            // KEY (SDL's name) is pressed and released half way
+            // KEY (SDL's name) is pressed half way and released 100 ms later: the lot tool's move drops a press and release that both still wait
             float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
             int ms = 0, drag = 0;
             std::string half;
@@ -2577,6 +2577,13 @@ int RunScenario(const std::string& path) {
                 b.type = type; b.button.windowID = SDL_GetWindowID(gWindow); b.button.button = SDL_BUTTON_LEFT;
                 b.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN; b.button.clicks = 1; b.button.x = x; b.button.y = y;
                 SDL_PushEvent(&b);
+            };
+            bool held = false;
+            const auto key = [&](bool down) {
+                SDL_Event k{};
+                k.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+                k.key.windowID = SDL_GetWindowID(gWindow); k.key.key = SDL_GetKeyFromName(half.c_str()); k.key.down = down;
+                SDL_PushEvent(&k);
             };
             const platform::CityLoop loop;
             const double start = ScriptNowMs();
@@ -2589,17 +2596,11 @@ int RunScenario(const std::string& path) {
                 e.motion.state = drag && n > 0 ? SDL_BUTTON_LMASK : 0;
                 SDL_PushEvent(&e);
                 if (drag && n == 0) button(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y);
-                if (!half.empty() && ScriptNowMs() >= start + ms / 2) {
-                    for (const bool down : {true, false}) {
-                        SDL_Event k{};
-                        k.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
-                        k.key.windowID = SDL_GetWindowID(gWindow); k.key.key = SDL_GetKeyFromName(half.c_str()); k.key.down = down;
-                        SDL_PushEvent(&k);
-                    }
-                    half.clear();
-                }
+                if (!half.empty() && !held && ScriptNowMs() >= start + ms / 2) key(held = true);
+                if (held && ScriptNowMs() >= start + ms / 2 + 100) { key(held = false); half.clear(); }
                 PumpEvents(); Frame(); Nap();
             }
+            if (held) key(false);
             if (drag) button(SDL_EVENT_MOUSE_BUTTON_UP, x, y);
             for (int i = 0; i < 5; ++i) { PumpEvents(); Frame(); Nap(); }
         } else if (command == "sdlclick") {   // sdlclick X Y: a real SDL left click in window points, through the live event path

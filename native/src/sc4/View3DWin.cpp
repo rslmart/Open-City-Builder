@@ -527,12 +527,9 @@ static bool ChangesTools(std::uint32_t command) {
 }
 
 bool cSC4View3DWin::CommandOnSimThread(std::uint32_t command) const {
-    const auto is = [command](const auto& entry) { return entry.command == command; };
-    const auto* network = std::find_if(std::begin(kNetworkCommands), std::end(kNetworkCommands), is);
-    const bool here = network != std::end(kNetworkCommands) ? network->type != 4 && network->type != 7   // the pipes, the subway: their view changes panels
-                                                            : std::any_of(std::begin(kZoneCommands), std::end(kZoneCommands), is) ||
-                                                                  (command == 0x6a935cf1u && !tools_.empty());   // escape: else it closes a menu
-    return here && StackOnSimThread();
+    return ChangesTools(command) && command != 0x6a935cf4u &&   // the routes' query makes its legend's windows
+           (command != 0x6a935cf1u || !tools_.empty()) &&       // escape without a tool closes a menu
+           StackOnSimThread();
 }
 
 bool cSC4View3DWin::StackOnSimThread() const {
@@ -542,7 +539,9 @@ bool cSC4View3DWin::StackOnSimThread() const {
 // ProcessCommand's body (0x10078e2e0). The original's binary-search tree of compares is a flat switch here; every command returns 0.
 bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool param1, std::uint32_t item) {
     if (platform::CityWorkerExists() && !platform::OwnsCityLock() && ChangesTools(command)) {
-        platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Command, .id = command});
+        platform::ToolEvent event{.kind = platform::ToolEventKind::Command, .id = command};
+        if (host_) host_->CursorOverView(this, event.x, event.y);
+        platform::ToolEventQueue().Push(event);
         return false;
     }
     const bool keyboardIdle = keyboardScrollX_ == 0 && keyboardScrollY_ == 0;   // +0x504 / +0x508
@@ -970,8 +969,8 @@ bool cSC4View3DWin::SetCurrentViewInputControl(cSC4ViewInputControl* control, in
     if (previous) previous->AddRef();
     SendViewInputControlChangeMessage(previous, control);
     // port: from one tool's data view to the next one's (subways to pipes) without the normal view between them, which is a change of
-    // the view's filter over the whole city that nobody sees. (The view manager is a window. No tool that changes on the simulation thread has
-    // a data view of its own: StacksOnSimThread, CommandOnSimThread.)
+    // the view's filter over the whole city that nobody sees. (The view manager is a window: a change on the simulation thread leaves it
+    // alone, and the tools' data views are told it in one call, which holds it itself: SetToolDataView.)
     IView3DWinHost* const holds = platform::OnSimThread() ? nullptr : host_;
     if (holds) holds->HoldDataView(true);
     if (operation == 2) RemoveAllViewInputControls(false);
@@ -1454,12 +1453,13 @@ platform::ToolState cSC4View3DWin::ToolsNow() const {
 
 bool cSC4View3DWin::ToolsTake(const platform::ToolEvent& event) const {
     if (event.kind == platform::ToolEventKind::Command) return CommandOnSimThread(event.id);
-    if (event.Key()) {   // one that no tool takes is a shortcut's, or a window's: a turn. Escape ends the tool.
+    if (event.Key()) {   // one that no tool takes is a shortcut's, or a window's: a turn, but for a shortcut that changes the tools. Escape ends the tool.
         if (!ToolsNow().keys) return false;
         if (event.ModifierKey()) return true;
         cGZMessage shortcut;
         if (event.kind == platform::ToolEventKind::KeyUp) return !keyAccelerator_ || !keyAccelerator_->TestForAccelerator(event.id, event.mods, false, shortcut);
-        return !tools_.empty() && tools_.back() && tools_.back()->TakesKeyOnSimThread(event.id, event.mods) && (event.id != 0x1b || StackOnSimThread());
+        if (!tools_.empty() && tools_.back() && tools_.back()->TakesKeyOnSimThread(event.id, event.mods)) return event.id != 0x1b || StackOnSimThread();
+        return keyAccelerator_ && keyAccelerator_->TestForAccelerator(event.id, event.mods, true, shortcut) && CommandOnSimThread(shortcut.type);
     }
     const auto takes = [&](cSC4ViewInputControl* control) { return !control || control->TakesOnSimThread(event); };
     const platform::ToolState now = ToolsNow();
@@ -1471,14 +1471,16 @@ bool cSC4View3DWin::ToolsTake(const platform::ToolEvent& event) const {
 void cSC4View3DWin::ToolsHandle(const platform::ToolEvent& event) {
     using enum platform::ToolEventKind;
     platform::ToolEvents& events = platform::ToolEventQueue();
+    toolsPointer_ = {event.x, event.y};
     if (event.kind == Move) return ToolsMove(event.x, event.y, event.mods);
     if (event.kind == Exit) return ToolsExit();
     if (event.kind == UpL) return ToolsUpL(event.x, event.y, event.mods);
     if (event.kind == Command) return (void)ProcessViewCommand(event.id, false);
     if (event.Key()) {
         const bool down = event.kind == KeyDown;
-        if ((down ? ProcessKeyDown(event.id, event.mods) : ProcessKeyUp(event.id, event.mods)) || platform::OnSimThread()) return;
-        if (Shortcut(event.id, event.mods, down) || !down) return;   // a key that goes up went on to the windows at once
+        if (down ? ProcessKeyDown(event.id, event.mods) : ProcessKeyUp(event.id, event.mods)) return;
+        if (platform::OnSimThread() && (!down || event.ModifierKey())) return;
+        if (Shortcut(event.id, event.mods, down) || !down || platform::OnSimThread()) return;   // a key that goes up went on to the windows at once
         cGZMessage key, unhandled;   // the rest of the window manager's ProcessKeyboardMessage
         key.type = kGZMsgKeyDown;
         key.param1 = event.id;
@@ -1502,7 +1504,8 @@ void cSC4View3DWin::ToolsHandle(const platform::ToolEvent& event) {
 bool cSC4View3DWin::Shortcut(std::uint32_t key, std::uint32_t modifiers, bool down) {
     cGZMessage accelerator;   // the command id and its three parameters (Windows: the message overload, vslot 0x24)
     if (!keyAccelerator_ || !keyAccelerator_->TestForAccelerator(key, modifiers, down, accelerator)) return false;
-    if (host_) host_->ExecuteAcceleratorCommand(accelerator.type, static_cast<std::uint32_t>(accelerator.param1),
+    if (platform::OnSimThread()) ProcessViewCommand(accelerator.type, false);   // ToolsTake: one of the view's own
+    else if (host_) host_->ExecuteAcceleratorCommand(accelerator.type, static_cast<std::uint32_t>(accelerator.param1),
                                                 static_cast<std::uint32_t>(accelerator.param2), static_cast<std::uint32_t>(accelerator.param3));
     return true;
 }
@@ -2149,7 +2152,8 @@ void cSC4View3DWin::InvokeCatalogItemCommand(std::uint32_t itemType, std::uint32
             tool->AddRef();
             SetCurrentViewInputControl(tool, 2);
             int x = 0, y = 0;
-            if (host_->CursorOverView(this, x, y)) tool->OnMouseMove(x, y, 0);   // vslot 0xa0
+            const bool over = platform::OnSimThread() ? (x = toolsPointer_.x, y = toolsPointer_.y, true) : host_->CursorOverView(this, x, y);
+            if (over) tool->OnMouseMove(x, y, 0);                         // vslot 0xa0
             tool->Release();
             break;
         }
@@ -3936,7 +3940,9 @@ bool cSC4View3DWin::DoMessage(cGZMessage& message) {                         // 
             const bool down = sub == 5;
             if (WithoutTurn()) {   // a key that goes up is no tool's and goes on
                 lastMessageModifiers_ = modifiers;
-                platform::ToolEventQueue().Push({.kind = down ? platform::ToolEventKind::KeyDown : platform::ToolEventKind::KeyUp, .mods = modifiers, .id = key});
+                platform::ToolEvent event{.kind = down ? platform::ToolEventKind::KeyDown : platform::ToolEventKind::KeyUp, .mods = modifiers, .id = key};
+                if (host_) host_->CursorOverView(this, event.x, event.y);
+                platform::ToolEventQueue().Push(event);
                 return down;
             }
             return (down ? ProcessKeyDown(key, modifiers) : ProcessKeyUp(key, modifiers)) || Shortcut(key, modifiers, down);

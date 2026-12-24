@@ -25,7 +25,7 @@ enum class ToolEventKind : std::uint8_t { Move, DownL, UpL, Exit, Command, Call,
 
 struct ToolEvent {
     ToolEventKind kind = ToolEventKind::Move;
-    int x = 0, y = 0;         // of the view
+    int x = 0, y = 0;         // of the view; a command's or a key's: where the mouse was
     std::uint32_t mods = 0;   // Shift 1, Control 2, Alt 4, the left, right and middle button 0x10, 0x20, 0x40; a key's as its message has them
     std::uint32_t press = 0;  // DownL: its number (ToolEvents::NextPress)
     std::uint32_t id = 0;     // Command: which; the key
@@ -133,6 +133,18 @@ public:
         }
         showing_ = false;
         CityLockData().asking = false;
+        citylock::Wake(CityLockData());
+    }
+    // A reply (ToolReplies) hands a call back to the city's owner. Also what it holds is let go there: the call is made in its place in the
+    // queue, for a moved std::function may copy what it holds, and the copy would be let go here.
+    template <class Call>
+    void Return(Call call) {
+        if (!CityWorkerExists() || OwnsCityLock()) return call();
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            answers_.emplace_back(std::move(call));
+            CityLockData().toolEvents.store(true, std::memory_order_relaxed);
+        }
         citylock::Wake(CityLockData());
     }
     bool Empty() {   // tests

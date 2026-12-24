@@ -262,8 +262,6 @@ public:
     void LockIndicator(std::uint32_t handle, bool lock);           // 0x0019c7fc
     void SetActiveIndicator(std::uint32_t handle, std::uint32_t buttonState);   // 0x0019c848
     std::uint32_t FindIndicatorHandle(std::int32_t x, std::int32_t y);   // 0x0019c66e
-    // Port: the city situations' tool, with the mouse here, changes an indicator: the one under it, or the active one, which ends.
-    bool HoverTouchesIndicator(std::int32_t x, std::int32_t y) { return active_ != 0 || FindIndicatorHandle(x, y) != 0; }
     const DispatchViewRect* GetLastScreenIconRect(std::uint32_t handle);  // 0x0019c712
     cISC4Occupant* GetActiveOccupant();                            // 0x0019c758
     bool UseAlternateModel(std::uint32_t handle, bool alternate);  // 0x00801bfc
