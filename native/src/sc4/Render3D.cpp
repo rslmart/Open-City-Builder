@@ -963,8 +963,11 @@ bool cSC43DRender::AttemptTranslatedViewUpdate(int dx, int dy) {
     const int limitY = (viewportHeight_ * 14) / 16;
     const int distanceX = dx < 0 ? -dx : dx;
     const int distanceY = dy < 0 ? -dy : dy;
+    // A picture tiled over the screen (Background2D) is not drawn into the uncovered strips (Windows 0x007c4553 neither). The original
+    // does not clear the frame and shows there what an earlier picture had; the port clears it (NativeCityView::Draw): all is drawn again.
+    const bool screenPicture = backgroundPictureEnabled_ && backgroundTexture_ != 0 && !backgroundPictureVisible_;
     // The original tests sMacBackingStoreFBO (the GL frame buffer object) here; the port's equivalent is the store.
-    if (distanceX < limitX && distanceY < limitY && partialWritesAllowed_ && mbBackingStoreEnabled &&
+    if (!screenPicture && distanceX < limitX && distanceY < limitY && partialWritesAllowed_ && mbBackingStoreEnabled &&
         backingStoreValid_ && mpBackingStoreExtension) {
         for (DirtyRectangleQueueItem& item : dirtyRectangles_) {
             // The original blends the shifted and the unshifted rectangle (pblendw 0x33): x moves by -dx, y by +dy.

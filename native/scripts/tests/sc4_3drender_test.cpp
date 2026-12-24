@@ -883,6 +883,14 @@ int main() {
         CHECK(render->DirtyRectangleCount() == 1);
         CHECK(render->DirtyRectangles().front().rect.left == 96);
         CHECK(render->DirtyRectangles().front().rect.top == 106);
+        // A picture tiled over the screen is missing in the strips: the whole view is drawn again. One on the ground is drawn there.
+        CHECK(render->SetBackgroundPicture(0x1234, 64, 64, true));
+        CHECK(render->AttemptTranslatedViewUpdate(4, 6));
+        CHECK(render->SetBackgroundPicture(0x1234, 64, 64, false));
+        CHECK(!render->AttemptTranslatedViewUpdate(4, 6));
+        CHECK(!render->BackingStoreValid());
+        render->Draw();
+        CHECK(render->BackingStoreValid());
         // A translation of more than 14/16 of the viewport gives up and forces a full redraw.
         CHECK(!render->AttemptTranslatedViewUpdate(400, 0));
         CHECK(render->DirtyRectangleCount() == 0);
