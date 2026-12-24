@@ -5,6 +5,7 @@
 #include <utility>
 #include <vector>
 
+#include "render/scene/DrawOrder.h"
 #include "s3d/FSH.h"
 
 namespace native {
@@ -25,6 +26,7 @@ template <class Driver>
 std::uint32_t CreateFshTexture(Driver& driver, std::vector<s3d::FshLevel>& levels) {
     const std::uint32_t id = driver.CreateTexture(4, static_cast<std::uint32_t>(levels[0].width), static_cast<std::uint32_t>(levels[0].height),
                                                   static_cast<std::uint32_t>(levels.size()), 1);
+    scene::NumberByContent(id, levels[0].rgba.data(), levels[0].rgba.size());
     LoadFshLevels(driver, id, levels);
     return id;
 }
