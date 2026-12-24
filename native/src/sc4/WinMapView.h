@@ -402,6 +402,46 @@ struct WinMapHighlightInfoLess {
     bool operator()(const WinMapHighlightInfo& a, const WinMapHighlightInfo& b) const { return a.occupant < b.occupant; }
 };
 
+using WinMapHighlightSet = std::set<WinMapHighlightInfo, WinMapHighlightInfoLess>;
+
+// Port: what the data view highlights in the city, apart from the window. All but TakeChanged and Changed is the city's owner's. With the
+// simulation thread on it takes the animation tick itself while a view wants highlights: it is no window, so its tick is a part of the
+// city's step. Elsewhere the window's tick calls Update, as the original's does.
+class cWinMapHighlights final : public cIGZMessageTarget2 {
+public:
+    bool QueryInterface(std::uint32_t iid, void** out) override;
+    std::uint32_t AddRef() override { return ++refs_; }
+    std::uint32_t Release() override;
+    bool DoMessage(cIGZMessage2* message) override;                // the tick
+
+    void SetView(std::uint32_t view, const cRZString& effectName);   // Update follows
+    void End();                                                    // the city or the window goes
+    bool Update();                                                 // UpdateHighlights 0x100349f5c
+    bool Any() const { return view_ != 0 || !active_.empty(); }
+    bool Ticks() const { return ticks_; }                          // it hears the tick itself
+    bool Changed() const { return changed_; }                      // any thread: a tick changed the set; the window has yet to draw it
+    bool TakeChanged() { return changed_.exchange(false); }
+
+    std::uint32_t View() const { return view_; }
+    const cRZString& EffectName() const { return effectName_; }
+    const WinMapHighlightSet& Active() const { return active_; }
+    const WinMapHighlightSet& New() const { return new_; }
+
+private:
+    ~cWinMapHighlights() = default;
+    void AddNewHighlight(cISC4Occupant* occupant, float scale);    // 0x1003507c4
+    bool MergeNewHighlights();                                     // 0x100350a1c
+    void ActivateHighlight(WinMapHighlightInfo& info);             // 0x100350fa4
+
+    std::atomic<std::uint32_t> refs_{1};
+    WinMapHighlightSet new_;                   // the window's +0xa18
+    WinMapHighlightSet active_;                // +0xa30
+    std::uint32_t view_ = 0;                   // +0xa48
+    cRZString effectName_;                     // +0xa50
+    bool ticks_ = false;
+    std::atomic<bool> changed_{false};
+};
+
 class cSC4WinMapView final : public gz::cGZWinGen,
                             public cIGZMessageTarget2,
                             public cISC4ViewManager,
@@ -459,12 +499,8 @@ public:
     void DisplayStandardUint16GridScaled(const std::vector<std::vector<std::uint16_t>>& grid, cIGZBuffer* buffer,
                                          float cellSizeX, float cellSizeZ);   // 0x10034ff26
     void UpdateOccupancyMap(const cISC4GrowthDeveloper* developer);   // 0x1003503fa
-    bool Highlights() const { return highlightView_ != 0 || !activeHighlights_.empty(); }   // port
     bool UpdateDue(bool traffic) const;                            // port: the tick's Update interval is over
     void NoteTickNeeds();                                          // port: what TickNeedsCity goes by
-    void AddNewHighlight(cISC4Occupant* occupant, float scale);    // 0x1003507c4
-    bool MergeNewHighlights();                                     // 0x100350a1c
-    void ActivateHighlight(WinMapHighlightInfo& info);             // 0x100350fa4
     bool SetDataView(std::uint32_t view);                          // 0x100351858 (PARTIAL)
     void InitWindow();                                             // 0x10035266e
 
@@ -478,14 +514,14 @@ public:
     IWinMapViewMarkedCells* markedCells() const { return markedCells_; }
     bool markedCellsRegistered() const { return markedCellsRegistered_; }
     const std::vector<std::uint32_t>& watchedMessages() const { return watchedMessages_; }
-    const std::set<WinMapHighlightInfo, WinMapHighlightInfoLess>& activeHighlights() const { return activeHighlights_; }
-    const std::set<WinMapHighlightInfo, WinMapHighlightInfoLess>& newHighlights() const { return newHighlights_; }
-    std::uint32_t highlightView() const { return highlightView_; }
+    const WinMapHighlightSet& activeHighlights() const { return highlights_->Active(); }
+    const WinMapHighlightSet& newHighlights() const { return highlights_->New(); }
+    std::uint32_t highlightView() const { return highlights_->View(); }
     std::uint32_t desirabilityView() const { return desirabilityView_; }
     std::uint32_t trafficView() const { return trafficView_; }
     std::uint32_t viewView() const { return viewView_; }
     bool showTrafficLegend() const { return showTrafficLegend_; }
-    const cRZString& effectName() const { return effectName_; }
+    const cRZString& effectName() const { return highlights_->EffectName(); }
     const std::uint32_t* paletteA() const { return paletteA_; }
     std::uint32_t paletteSteps() const { return paletteSteps_; }
     cSC4SimGrid<std::int16_t>* occupancyGrid() const { return occupancyGrid_; }
@@ -519,10 +555,7 @@ private:
     std::uint32_t paletteSteps_ = 0x100;       // +0xa04 (i386 0x96c: 0x4a0b47ec; the scales below are 0xffff00 / 0x7fff00 over it)
     std::int64_t u16GridScale_ = 0x100;        // +0xa08
     std::int64_t s16GridScale_ = 0x100;        // +0xa10
-    std::set<WinMapHighlightInfo, WinMapHighlightInfoLess> newHighlights_;      // +0xa18
-    std::set<WinMapHighlightInfo, WinMapHighlightInfoLess> activeHighlights_;   // +0xa30
-    std::uint32_t highlightView_ = 0;          // +0xa48
-    cRZString effectName_;                     // +0xa50
+    cWinMapHighlights* const highlights_ = new cWinMapHighlights();   // +0xa18 .. +0xa50
     std::uint32_t unknownA70_ = 0;             // +0xa70 (only cleared by the constructor)
     std::uint32_t lotShadeColor_ = 0;          // i386 0x9c0 (0x4a0b47ef): Update shades lots in this colour
     std::uint32_t circleColor_ = 0;            // i386 0x9c4 (0x4a0b47ee): Update circles the highlights in this colour

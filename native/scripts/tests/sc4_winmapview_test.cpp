@@ -68,6 +68,9 @@ struct FakeMessageServer final : cIGZMessageServer2 {
 };
 
 struct FakeEffect final : IWinMapViewEffect {
+    static inline int alive = 0;
+    FakeEffect() { ++alive; }
+    ~FakeEffect() { --alive; }
     std::uint32_t refs = 1;
     int places = 0, activates = 0;
     float position[3] = {0, 0, 0};
@@ -183,13 +186,23 @@ struct FakeHost final : IWinMapViewHost {
 
     std::uint32_t NowMilliseconds() override { return now; }
     cIGZMessageServer2* MessageServer2() override { return noServer ? nullptr : &server; }
-    void AddAnimationTarget(cIGZMessageTarget2*) override { ++animationAdds; }
-    void RemoveAnimationTarget(cIGZMessageTarget2*) override { ++animationRemoves; }
+    std::set<cIGZMessageTarget2*> cityTicks;   // the tick's targets that are no windows: the simulation thread's step ticks them
+    void AddAnimationTarget(cIGZMessageTarget2* target) override {
+        ++animationAdds;
+        if (!dynamic_cast<cIGZWin*>(target)) cityTicks.insert(target);
+    }
+    void RemoveAnimationTarget(cIGZMessageTarget2* target) override {
+        ++animationRemoves;
+        cityTicks.erase(target);
+    }
     void SetAnimationNotifications(cIGZMessageTarget2*, std::uint32_t flags) override {
         ++notificationCalls;
         animationFlags = flags;
     }
-    void CollectHighlights(std::uint32_t, std::vector<WinMapHighlight>& out) override { out = highlights; }
+    void CollectHighlights(std::uint32_t, std::vector<WinMapHighlight>& out) override {
+        CHECK(platform::OwnsCityLock());
+        out = highlights;
+    }
     IWinMapViewMarkedCells* CreateMarkedCells() override { return marked; }
     bool AddMarkedCells(IWinMapViewMarkedCells*) override { ++addMarked; return true; }
     bool RemoveMarkedCells(IWinMapViewMarkedCells*) override { ++removeMarked; return true; }
@@ -795,6 +808,67 @@ void TestViewSwitchOnSimThread() {
     platform::CityShutdownRelease();
 }
 
+// The highlights are the city's: its step keeps them while the main thread's frames need no turn for them, and none is left behind.
+void TestHighlightsInStep() {
+    FakeOccupant first, second;
+    Fixture f;
+    f.view->Init();
+    cRZMessage2Standard activate, tick;
+    activate.SetType(kWinMapMsgViewActivate);
+    tick.SetType(kWinMapMsgAnimationTick);
+    f.view->DoMessage(static_cast<cIGZMessage2*>(&activate));
+    f.host.cityX = f.host.cityZ = 4;
+    f.host.sink.width = f.host.sink.height = 16;
+    f.host.hasExemplar = true;
+    f.host.exemplar.hasDataView = true;
+    f.host.exemplar.dataView = 7;
+    f.host.exemplar.hasHighlightView = true;
+    f.host.exemplar.highlightView = 7;
+    f.host.exemplar.hasEffectName = true;
+    f.host.exemplar.effectName = cRZString("PlopMode_Education_Existing");
+    f.host.grid8.assign(4, std::vector<std::uint8_t>(4, 0));
+    f.host.highlights = {WinMapHighlight{&first, 10.0f}};
+    const int effects = FakeEffect::alive;
+    SimThread hooks;
+    platform::CityLockData().quit = false;   // the first thread's end
+    platform::CityLockData().parkDepth = 0;
+    platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
+    CHECK(f.view->SetDataView(7) && f.host.cityTicks.size() == 1 && first.refs == 2);
+    const auto frames = [&](int count) {   // of 100 ms, each beside a step; how many of them want the city
+        int wants = 0;
+        const platform::CityReleaseWindow free;
+        for (int i = 0; i < count; ++i) {
+            f.host.now += 100;
+            platform::ToolEvent step{platform::ToolEventKind::Call};
+            step.call = [&] { for (cIGZMessageTarget2* target : f.host.cityTicks) target->DoMessage(&tick); };
+            platform::ToolEventQueue().Push(std::move(step));
+            for (const double limit = platform::PerfNowMs() + 5000; !platform::ToolEventQueue().Empty() && platform::PerfNowMs() < limit;) std::this_thread::yield();
+            wants += f.view->TickNeedsCity(0.1f);
+            f.view->DoMessage(static_cast<cIGZMessage2*>(&tick));
+        }
+        return wants;
+    };
+    CHECK(frames(50) == 0);
+    CHECK(first.highlight == 1 && first.refs == 2 && FakeEffect::alive == effects + 1);
+    // Another plant: the step marks it, and the window wants a turn to draw it.
+    f.host.highlights = {WinMapHighlight{&second, 10.0f}};
+    CHECK(frames(2) > 0);
+    CHECK(first.highlight == 0 && first.refs == 1 && second.highlight == 1);
+    const int overlays = f.host.sink.overlays;
+    f.view->DoMessage(static_cast<cIGZMessage2*>(&tick));   // that turn
+    CHECK(f.host.sink.overlays == overlays + 1 && !f.view->TickNeedsCity(0.1f));
+    // The panel is hidden.
+    f.host.highlights.clear();
+    CHECK(f.view->SetDataView(0));
+    CHECK(f.host.cityTicks.empty() && second.highlight == 0 && second.refs == 1 && FakeEffect::alive == effects);
+    // The window goes with a view open.
+    f.host.highlights = {WinMapHighlight{&first, 10.0f}};
+    CHECK(f.view->SetDataView(7) && first.refs == 2);
+    f.view->Shutdown();
+    CHECK(f.host.cityTicks.empty() && first.highlight == 0 && first.refs == 1 && FakeEffect::alive == effects);
+    platform::CityShutdownRelease();
+}
+
 void TestCommandRouting() {
     Fixture f;
     f.view->Init();
@@ -1287,6 +1361,7 @@ int main() {
     TestWindowSwitching();
     TestViewStack();
     TestViewSwitchOnSimThread();
+    TestHighlightsInStep();
     TestCommandRouting();
     TestHighlights();
     TestOccupancyMap();

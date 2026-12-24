@@ -192,6 +192,7 @@ cSC4WinMapView::~cSC4WinMapView() {   // 0x100349726
         customView_->Release();
         customView_ = nullptr;
     }
+    highlights_->Release();
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -273,6 +274,7 @@ bool cSC4WinMapView::Init() {
 bool cSC4WinMapView::Shutdown() {
     if (started_) {
         started_ = false;
+        highlights_->End();
         if (cIGZWinMgr* manager = GetWindowManager()) {
             if (cIGZWin* parent = parentWin()) {
                 // The seven map panels the view owns in the parent window.
@@ -324,7 +326,8 @@ bool cSC4WinMapView::DoMessage(cIGZMessage2* message) {   // 0x100349df6
     // first branch and only the 0x26d31ec1/0x26d31ec2 activate pair takes the second.
     if (static_cast<std::int32_t>(type) < static_cast<std::int32_t>(kWinMapMsgViewActivate)) {
         if (type == kWinMapMsgAnimationTick) {
-            if (Highlights() && UpdateHighlights()) dirty_ = true;   // port: a view without any does not reach for the city
+            // Port: a view without any does not reach for the city, and with the simulation thread on the city's step has looked already.
+            if (highlights_->TakeChanged() || (highlights_->Any() && !highlights_->Ticks() && UpdateHighlights())) dirty_ = true;
             if (dataView_ == kWinMapViewTraffic) dirty_ = true;   // the traffic route view always redraws
             if (!dirty_) return true;
             if (UpdateDue(dataView_ == kWinMapViewTraffic)) Update();   // it stores the new timestamp
@@ -343,6 +346,7 @@ bool cSC4WinMapView::DoMessage(cIGZMessage2* message) {   // 0x100349df6
     } else if (type == kWinMapMsgViewDeactivate) {
         g_host->RemoveAnimationTarget(messageTarget());   // ATM vslot 0x30
         viewActive_ = false;
+        highlights_->End();
     }
     return true;
 }
@@ -355,13 +359,13 @@ bool cSC4WinMapView::UpdateDue(bool traffic) const { return (traffic ? 0xfau : 1
 void cSC4WinMapView::NoteTickNeeds() {
     const bool traffic = dataView_ == kWinMapViewTraffic;
     const bool redraws = traffic || std::binary_search(watchedMessages_.begin(), watchedMessages_.end(), kWinMapMsgAnimationTick);
-    tickNeeds_ = static_cast<std::uint8_t>((Highlights() ? kTickAlways : 0) | (redraws ? kTickRedraws : 0) | (traffic ? kTickTraffic : 0));
+    tickNeeds_ = static_cast<std::uint8_t>((highlights_->Any() && !highlights_->Ticks() ? kTickAlways : 0) | (redraws ? kTickRedraws : 0) | (traffic ? kTickTraffic : 0));
 }
 
 bool cSC4WinMapView::TickNeedsCity(float) const {
     const std::uint8_t needs = tickNeeds_;
     if (needs & kTickAlways) return true;
-    return (dirty_ || (needs & kTickRedraws)) && UpdateDue((needs & kTickTraffic) != 0);
+    return (dirty_ || highlights_->Changed() || (needs & kTickRedraws)) && UpdateDue((needs & kTickTraffic) != 0);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -370,11 +374,54 @@ bool cSC4WinMapView::TickNeedsCity(float) const {
 // CollectHighlights (see IWinMapViewHost).
 // ---------------------------------------------------------------------------------------------------------------
 bool cSC4WinMapView::UpdateHighlights() {
+    const bool changed = highlights_->Update();
+    NoteTickNeeds();
+    return changed;
+}
+
+bool cWinMapHighlights::QueryInterface(std::uint32_t iid, void** out) {
+    if (!out || iid != kGZIID_cIGZMessageTarget2_) return false;
+    *out = static_cast<cIGZMessageTarget2*>(this);
+    AddRef();
+    return true;
+}
+std::uint32_t cWinMapHighlights::Release() {
+    const std::uint32_t left = --refs_;
+    if (left == 0) delete this;
+    return left;
+}
+
+void cWinMapHighlights::SetView(std::uint32_t view, const cRZString& effectName) {
+    platform::AssertCityOwner("the map view's highlights");
+    view_ = view;
+    effectName_ = effectName;
+    const bool ticks = view != 0 && platform::CityWorkerExists() && platform::CitySimThreadMode() == platform::SimThreadMode::Normal;
+    if (ticks == ticks_) return;
+    ticks_ = ticks;
+    if (ticks) g_host->AddAnimationTarget(this);
+    else g_host->RemoveAnimationTarget(this);
+}
+
+// The original keeps the marks until the window is deleted, which without the simulation thread they still are.
+void cWinMapHighlights::End() {
+    if (!ticks_) return;
+    SetView(0, cRZString());
+    new_.clear();
+    MergeNewHighlights();
+    changed_ = false;
+}
+
+bool cWinMapHighlights::DoMessage(cIGZMessage2* message) {
+    if (message && message->GetType() == kWinMapMsgAnimationTick && ticks_ && Update()) changed_ = true;
+    return true;
+}
+
+bool cWinMapHighlights::Update() {
     // Port: it marks the city's occupants and keeps them counted while they are marked, in a turn and with the city lock only.
     platform::AssertCityOwner("the map view's highlights");
     const platform::ShowScope city(false);
     std::vector<WinMapHighlight> highlights;
-    g_host->CollectHighlights(highlightView_, highlights);
+    g_host->CollectHighlights(view_, highlights);
     for (const WinMapHighlight& highlight : highlights) {
         if (highlight.occupant) {
             AddNewHighlight(highlight.occupant, highlight.scale);
@@ -389,30 +436,28 @@ bool cSC4WinMapView::UpdateHighlights() {
                 effect->Activate(false);
             }
         }
-        newHighlights_.insert(WinMapHighlightInfo(nullptr, effect, highlight.scale, position));
+        new_.insert(WinMapHighlightInfo(nullptr, effect, highlight.scale, position));
         if (effect) effect->Release();
     }
-    const bool changed = MergeNewHighlights();
-    NoteTickNeeds();
-    return changed;
+    return MergeNewHighlights();
 }
 
 // ---------------------------------------------------------------------------------------------------------------
 // AddNewHighlight (0x1003507c4): the occupant's lot position (or its own) becomes the effect position; the
 // occupant is told it is highlighted and the record joins the new-highlight set.
 // ---------------------------------------------------------------------------------------------------------------
-void cSC4WinMapView::AddNewHighlight(cISC4Occupant* occupant, float scale) {
+void cWinMapHighlights::AddNewHighlight(cISC4Occupant* occupant, float scale) {
     float position[3] = {0.0f, 0.0f, 0.0f};
     if (!g_host->OccupantLotPosition(occupant, position)) occupant->GetPosition(position);   // vslot 0x40
     occupant->SetHighlight(1, false);                                                         // vslot 0x88
-    newHighlights_.insert(WinMapHighlightInfo(occupant, nullptr, scale, position));
+    new_.insert(WinMapHighlightInfo(occupant, nullptr, scale, position));
 }
 
 // ---------------------------------------------------------------------------------------------------------------
 // ActivateHighlight (0x100350fa4): create the named effect at the record's position (the original doubles the
 // scale) and store it in the record.
 // ---------------------------------------------------------------------------------------------------------------
-void cSC4WinMapView::ActivateHighlight(WinMapHighlightInfo& info) {
+void cWinMapHighlights::ActivateHighlight(WinMapHighlightInfo& info) {
     if (effectName_.Strlen() == 0) return;
     IWinMapViewEffect* effect = nullptr;
     if (!g_host->CreateEffect(effectName_, &effect) || !effect) return;
@@ -428,20 +473,20 @@ void cSC4WinMapView::ActivateHighlight(WinMapHighlightInfo& info) {
 // are cleared, and the null-occupant (crime spot) record is refreshed in place. The original answers a changed bit;
 // the port answers "the sets differed".
 // ---------------------------------------------------------------------------------------------------------------
-bool cSC4WinMapView::MergeNewHighlights() {
+bool cWinMapHighlights::MergeNewHighlights() {
     bool changed = false;
-    auto active = activeHighlights_.begin();
-    auto fresh = newHighlights_.begin();
-    while (active != activeHighlights_.end() && fresh != newHighlights_.end()) {
+    auto active = active_.begin();
+    auto fresh = new_.begin();
+    while (active != active_.end() && fresh != new_.end()) {
         if (fresh->occupant < active->occupant) {
             WinMapHighlightInfo info = *fresh;
             ActivateHighlight(info);
-            activeHighlights_.insert(info);
+            active_.insert(info);
             changed = true;
             ++fresh;
         } else if (active->occupant < fresh->occupant) {
             if (active->occupant) active->occupant->SetHighlight(0, false);
-            active = activeHighlights_.erase(active);
+            active = active_.erase(active);
             changed = true;
         } else {
             if (active->occupant == nullptr) {
@@ -449,8 +494,8 @@ bool cSC4WinMapView::MergeNewHighlights() {
                 WinMapHighlightInfo info = *fresh;
                 ActivateHighlight(info);
                 auto next = std::next(active);
-                activeHighlights_.erase(active);
-                activeHighlights_.insert(info);
+                active_.erase(active);
+                active_.insert(info);
                 active = next;
                 changed = true;
             } else {
@@ -459,19 +504,19 @@ bool cSC4WinMapView::MergeNewHighlights() {
             ++fresh;
         }
     }
-    while (fresh != newHighlights_.end()) {
+    while (fresh != new_.end()) {
         WinMapHighlightInfo info = *fresh;
         ActivateHighlight(info);
-        activeHighlights_.insert(info);
+        active_.insert(info);
         changed = true;
         ++fresh;
     }
-    while (active != activeHighlights_.end()) {
+    while (active != active_.end()) {
         if (active->occupant) active->occupant->SetHighlight(0, false);
-        active = activeHighlights_.erase(active);
+        active = active_.erase(active);
         changed = true;
     }
-    newHighlights_.clear();
+    new_.clear();
     return changed;
 }
 
@@ -641,7 +686,7 @@ void cSC4WinMapView::Update() {
             const int cityX = g_host->CitySizeXInCells(), cityZ = g_host->CitySizeZInCells();
             const auto lock = static_cast<cIGZBuffer::eLockFlags>(0x8040);
             if (lotShadeColor_ != 0 && cityX > 0 && cityZ > 0 && buffer->Lock(lock)) {
-                for (const WinMapHighlightInfo& info : activeHighlights_) {
+                for (const WinMapHighlightInfo& info : highlights_->Active()) {
                     if (!info.occupant) continue;
                     SC4CellRect cells;
                     info.occupant->GetBoundingCityCells(cells);   // vslot 0x2c
@@ -653,7 +698,7 @@ void cSC4WinMapView::Update() {
             }
             if (circleColor_ != 0 && cityX > 0) {
                 const float pixelsPerMeter = static_cast<float>(width) / (static_cast<float>(cityX) * 16.0f);   // spCity 0x164 (size in m)
-                for (const WinMapHighlightInfo& info : activeHighlights_) {
+                for (const WinMapHighlightInfo& info : highlights_->Active()) {
                     if (info.scale > 0.0f)
                         DrawAntialiasedCircle(buffer, pixelsPerMeter * info.x, pixelsPerMeter * info.z, info.scale * pixelsPerMeter, circleColor_);
                 }
@@ -1524,8 +1569,7 @@ bool cSC4WinMapView::SetDataView(std::uint32_t view) {
         dataView_ = 0;
         clampGridToCity_ = false;
         averageGridByLots_ = false;
-        highlightView_ = 0;
-        effectName_ = cRZString();
+        highlights_->SetView(0, cRZString());
         UpdateHighlights();
         Update();
         ShowMap(false);
@@ -1615,8 +1659,7 @@ bool cSC4WinMapView::SetDataView(std::uint32_t view) {
         }
         paletteSteps_ = steps;
     }
-    highlightView_ = exemplar.hasHighlightView ? exemplar.highlightView : 0;
-    effectName_ = exemplar.hasEffectName ? exemplar.effectName : cRZString();
+    highlights_->SetView(exemplar.hasHighlightView ? exemplar.highlightView : 0, exemplar.hasEffectName ? exemplar.effectName : cRZString());
     lotShadeColor_ = exemplar.hasLotShadeColor ? exemplar.lotShadeColor : 0;
     circleColor_ = exemplar.hasCircleColor ? exemplar.circleColor : 0;
     if (exemplar.hasCustomView) {   // GZCOM()->CreateInstance(class, 0x8a175d6b), then InitCustomView (vslot 0xc)
