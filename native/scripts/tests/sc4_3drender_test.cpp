@@ -3114,6 +3114,25 @@ int main() {
                 for (const std::size_t i : {1u, 2u, 3u}) CHECK(render->RemoveModel(&fixed[i]));
                 render->Draw();   // they are not in its lists any more
             }
+            // moving things inserted again while a change of theirs waits: each is in the view twice, until others go
+            std::vector<FakeModel> twice(8);
+            for (std::size_t i = 0; i < twice.size(); ++i) {
+                FakeModel& m = twice[i];
+                m.id = 950 + static_cast<int>(i);
+                m.SetLook(FakeModel::kCalls);
+                place(m);
+                CHECK(render->InsertModel(&m));
+            }
+            draw();
+            for (FakeModel& m : twice) {
+                CHECK(render->ChangeModel(&m, 5));
+                CHECK(render->InsertModel(&m));
+            }
+            draw();
+            for (std::size_t i = 0; i < 6; ++i) {
+                CHECK(render->RemoveModel(&twice[i]));
+                draw();
+            }
             CHECK(render->Shutdown());
             CHECK(render->Release() == 0);
             CHECK(movers.out == 0);
@@ -3129,7 +3148,7 @@ int main() {
         const std::vector<std::string> off = run(false, false);
         for (const int kind : {0, 1, 2}) {
             const std::vector<std::string> on = run(true, kind == 1, kind == 2);
-            CHECK(off.size() == 124 && off[0].size() > 5000 && on.size() == off.size());
+            CHECK(off.size() == 132 && off[0].size() > 5000 && on.size() == off.size());
             for (std::size_t i = 0; i < off.size(); ++i) {
                 if (on[i] == off[i]) continue;
                 ++failures;

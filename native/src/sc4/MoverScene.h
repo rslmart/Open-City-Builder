@@ -25,14 +25,18 @@ public:
     explicit cMoverScene(IMoverModels& models) : drawing(kByteLimit), models_(models) { BeginEpoch(); }
     ~cMoverScene() { Drop(); }
 
-    // Returns the model whose element now has the place `mover` (null: none).
-    s3d::cIS3DModelInstance* Remove(std::uint32_t mover) {
+    // The element with this number left. The last one takes the free place.
+    void Remove(std::uint32_t mover) {
         platform::AssertCityOwner("cMoverScene::Remove");
-        if (mover == 0 || mover > entries_.size()) return nullptr;
+        if (mover == 0 || mover > entries_.size()) return;
         if (entries_[mover - 1].handle) drawing.link.Remove(entries_[mover - 1].handle);
+        *entries_[mover - 1].number = 0;
         entries_[mover - 1] = entries_.back();
         entries_.pop_back();
-        return mover <= entries_.size() ? entries_[mover - 1].model : nullptr;
+        if (mover <= entries_.size()) *entries_[mover - 1].number = mover;
+    }
+    void Replaced(std::uint32_t& mover) {   // another element took over the number
+        if (mover != 0) entries_[mover - 1].number = &mover;
     }
     // Another city, or the end of this one: nothing sent before is drawn again, and no reference of it stays.
     void BeginEpoch() {
@@ -42,13 +46,13 @@ public:
     }
     void Drop() {
         platform::AssertCityOwner("cMoverScene::Drop");
+        for (Entry& entry : entries_) *entry.number = 0;
         entries_.clear();
         drawing.Drop();
         FreeReturned();
     }
 
     std::size_t Count() const { return entries_.size(); }
-    s3d::cIS3DModelInstance* Model(std::size_t i) const { return entries_[i].model; }
 
     // ---- one picture: Begin, Meet for each model of the dynamic view, ReadMet, Publish ----
     // allRecorded: no model has its usual draw (the debug view of the bounding boxes).
@@ -69,7 +73,7 @@ public:
     // whether it is met for the first time in this picture (then ReadMet fills the rest; inView: some of it is in the view).
     std::uint32_t Meet(std::uint32_t& mover, s3d::cIS3DModelInstance* model, bool inView, scene::MoverPicture& picture, bool& first) {
         if (mover == 0) {
-            entries_.push_back({model, nullptr, {}, nullptr, models_.IsSprite(model), dynamic_cast<IKeptDraw*>(model)});
+            entries_.push_back({&mover, model, nullptr, {}, nullptr, models_.IsSprite(model), dynamic_cast<IKeptDraw*>(model)});
             mover = static_cast<std::uint32_t>(entries_.size());
         }
         Entry& entry = entries_[mover - 1];
@@ -215,6 +219,7 @@ public:
 private:
     static constexpr std::size_t kByteLimit = 8u << 20;   // tens of thousands of changes that nobody has read
     struct Entry {
+        std::uint32_t* number;                     // the element's `mover`: a model can have two elements (cSC43DRender::InsertModel)
         s3d::cIS3DModelInstance* model;
         const s3d::cS3DMeshAndMaterial* records;   // the model's own, live; null while it is not drawn from a resource
         scene::Handle handle;

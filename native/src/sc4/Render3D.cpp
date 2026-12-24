@@ -1532,7 +1532,7 @@ bool cSC43DRender::InsertModel(s3d::cIS3DModelInstance* model) {
     }
     if (create) {
         element = static_cast<SC43DGridElement*>(model->GetCustomData());   // port: the drained queue may have freed the old one
-        if (element) ForgetMover(std::exchange(element->mover, 0));
+        if (element) ForgetMover(element->mover);
         element = CreateGridElement();
         model->SetCustomData(element);
         OrientIcon(model, viewUtilities_->Rotation());   // port
@@ -1575,7 +1575,7 @@ bool cSC43DRender::RemoveModel(s3d::cIS3DModelInstance* model) {
     } else if ((element->flags & 0x8) == 0) {
         // A dynamic element leaves the grid immediately; RemoveElement deletes it when the last quadrant lets go.
         if ((element->flags & 0x10) != 0) ProcessModelChangeQueue();
-        ForgetMover(std::exchange(element->mover, 0));   // port
+        ForgetMover(element->mover);   // port
         ForgetThing(std::exchange(element->thing, 0));
         if (quadGrid_ && quadGrid_->RemoveElement(element)) {
             model->Release();   // the reference InsertModel took for the grid
@@ -1926,20 +1926,21 @@ bool cSC43DRender::MoveGridElement(SC43DGridElement* element, s3d::cIS3DModelIns
     const std::uint16_t flags = element->flags;
     const std::uint32_t gridFlags = ((flags >> 7) | ~(flags >> 3)) & 1u;
     const std::int32_t cells[4] = {element->x0, element->z0, element->x1, element->z1};
-    const std::uint32_t mover = element->mover, thing = element->thing;   // port
     if (statics_) statics_->Moved(*element);
+    ++element->refCount;   // port: until its numbers are given back
     const bool moved = quadGrid_->MoveElement(element, cellRect, gridFlags);
     if (!moved) {
         model->SetCustomData(nullptr);
-        ForgetMover(mover);
-        ForgetThing(thing);
+        ForgetMover(element->mover);
+        ForgetThing(std::exchange(element->thing, 0));
     }
-    // port: other cells append the element to its new quadrants (ReplaceQuadGrid). A failed move may have freed the element.
+    // port: other cells append the element to its new quadrants (ReplaceQuadGrid). A failed move may free the element.
     // Known limit: the quad grid's removal swaps the last entry into the removed slot, so one saved rank per element cannot
     // reproduce every classic-grid order after removals or moves while tilted (demolition, simulation updates with the mod
     // on). Turning the mod off restores the order of the last table-pitch grid, later elements appended.
     if (moved && (cells[0] != element->x0 || cells[1] != element->z0 || cells[2] != element->x1 || cells[3] != element->z1))
         element->order = nextGridOrder_++;
+    if (--element->refCount == 0) delete element;
     return moved;
 }
 
@@ -2032,6 +2033,7 @@ void cSC43DRender::ReplaceQuadGrid(int newRotation) {
         model->GetWorldBounds(worldBox);
         SetElementBox(element, turned ? worldBox : ElementBox(old));   // a turned icon's old box has its old shape
         if (statics_) {
+            movers_->Replaced(element->mover);
             statics_->Replaced(*element);
             if (turned) statics_->Moved(*element);
         }
@@ -2048,7 +2050,7 @@ void cSC43DRender::ReplaceQuadGrid(int newRotation) {
             element->z1 = 1;
             if (!newGrid->AddElement(element, gridFlags)) {
                 model->SetCustomData(nullptr);
-                ForgetMover(std::exchange(element->mover, 0));
+                ForgetMover(element->mover);
                 ForgetThing(std::exchange(element->thing, 0));
             }
         }
@@ -2986,16 +2988,11 @@ void cSC43DRender::EndMoverEpoch() {
     SetSceneLight(nullptr);
     DropRedraws();
     statics_->BeginEpoch();
-    for (std::size_t i = 0; i < movers_->Count(); ++i)
-        if (auto* element = static_cast<SC43DGridElement*>(movers_->Model(i)->GetCustomData())) element->mover = 0;
     movers_->BeginEpoch();
 }
 
 void cSC43DRender::ForgetMover(std::uint32_t mover) {
-    if (mover == 0 || !movers_) return;
-    s3d::cIS3DModelInstance* moved = movers_->Remove(mover);   // the last one took the free place
-    if (!moved) return;
-    if (auto* element = static_cast<SC43DGridElement*>(moved->GetCustomData())) element->mover = mover;
+    if (movers_) movers_->Remove(mover);
 }
 
 // The two view-object lists and the dynamic view between them. With the mod on (movers_) all of it is copied out first, with the
@@ -3250,9 +3247,7 @@ void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3D
         recorded[picture.moving[place].back ? 1 : 0].push_back({model, place, 0});
     });
     for (std::size_t i = movers_->Count(); i-- > 0;) {   // what is in the dynamic view no more
-        if (movers_->Met(i)) continue;
-        if (auto* element = static_cast<SC43DGridElement*>(movers_->Model(i)->GetCustomData())) element->mover = 0;
-        ForgetMover(static_cast<std::uint32_t>(i) + 1);
+        if (!movers_->Met(i)) movers_->Remove(static_cast<std::uint32_t>(i) + 1);
     }
     // The render passes count on from the front list to the back list (DrawDynamicView).
     int pass = 0;
