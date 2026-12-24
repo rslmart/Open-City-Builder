@@ -153,7 +153,8 @@ private:
     int walking_ = 0;
     std::list<DelayedAddOrRemove> delayed_;
     std::unordered_map<std::uint32_t, TargetList> table_;
-    // Another thread asks windows what they need without the lock: one that is removed meanwhile is kept until the main thread lets it go.
+    // A send from another thread, or a free one, asks windows what they need without the lock and with no reference: one that is removed
+    // meanwhile is kept until the main thread lets it go.
     int asking_ = 0;
     std::vector<cRZAutoRefCount<cIGZMessageTarget2>> retired_;
     std::deque<GeneralMessageTargetInfo> general_;

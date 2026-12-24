@@ -100,8 +100,16 @@ public:
     bool HearsFree(const cGZMessage& message) const override { return gz::IsNoClick(message); }   // port
     bool DoMessage(cIGZMessage2* message) override;
     void UpdateRotation();
+    // Port (simulation thread): the drawing turns after the message of a rotation is heard, so it asks the compass to read the view again.
+    static void RefreshShown() {
+        if (shown_) shown_->UpdateRotation();
+    }
+    ~cSC4CompassWinProc() override {
+        if (shown_ == this) shown_ = nullptr;
+    }
 
 private:
+    inline static cSC4CompassWinProc* shown_ = nullptr;   // the one in the city view's window
     ICompassHost* host_;
     cIGZWin* window_ = nullptr;   // +0x20
 };

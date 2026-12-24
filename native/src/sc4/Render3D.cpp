@@ -794,6 +794,7 @@ void cSC43DRender::ShowStepView() {
     keptStored_ = mbBackingStoreEnabled;
     keptKey_ = KeyOf(*drawContext_);
     shownView_ = madeView_;
+    Render3DHost()->DrawnViewChanged();   // its message came before: it was answered with the old view (app/NativeRender3DHost.cpp)
 }
 
 void cSC43DRender::SetCameraControl(cSC4CameraControl* control) {

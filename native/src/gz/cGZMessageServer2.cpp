@@ -77,7 +77,8 @@ cGZMessageServer2::Need cGZMessageServer2::AskNeed(const platform::TurnNeeds* ne
 }
 
 // Port (OCB-P5 slice 8 N6): the lock is held to copy the listeners and to note what was found, not while their windows are asked what
-// they need or anyone is called: the main thread's free frames take it too (SendFree).
+// they need or anyone is called: the main thread's free frames take it too (SendFree). A send that asks nothing (to all: the mod off,
+// and the main thread's own) holds it once and copies the listeners once, as the original does.
 bool cGZMessageServer2::Deliver(cIGZMessage2* message, const std::function<bool(cIGZMessageTarget2*)>& picks, To to) {
     struct Heard {
         cIGZMessageTarget2* target;
@@ -85,6 +86,7 @@ bool cGZMessageServer2::Deliver(cIGZMessage2* message, const std::function<bool(
         const platform::TurnNeeds* needs;
         bool window, here = false;
     };
+    std::vector<cRZAutoRefCount<cIGZMessageTarget2>> targets;
     std::vector<Heard> heard;
     bool asking = false;
     {
@@ -95,10 +97,16 @@ bool cGZMessageServer2::Deliver(cIGZMessage2* message, const std::function<bool(
             auto found = table_.find(type);
             if (found != table_.end())
                 for (const Listener& listener : found->second) {
-                    // (one that hears it here, in the send, is as the city's own: not a window for this message)
-                    const bool window = to != To::All && listener.window;
-                    const bool bare = window && to == To::OthersThanWindows;   // no reference to a window is taken here on another thread
-                    heard.push_back({listener.target.get(), cRZAutoRefCount<cIGZMessageTarget2>(bare ? nullptr : listener.target.get()), listener.needs, window});
+                    if (to == To::All) {
+                        targets.push_back(listener.target);
+                        continue;
+                    }
+                    // the main thread's deliveries are for its windows alone (filtered first: the city's counters are not touched)
+                    if (!listener.window && to != To::OthersThanWindows) continue;
+                    // No reference yet where a counter may be another's: a window seen from another thread, and without the city one
+                    // that turns out to be the city's (Need::City)
+                    const bool bare = listener.window && to != To::Windows;
+                    heard.push_back({listener.target.get(), cRZAutoRefCount<cIGZMessageTarget2>(bare ? nullptr : listener.target.get()), listener.needs, listener.window});
                     asking |= bare;
                 }
             if (type == 0) break;
@@ -106,23 +114,24 @@ bool cGZMessageServer2::Deliver(cIGZMessage2* message, const std::function<bool(
         }
         if (asking) ++asking_;
     }
-    Need need = Need::No;
-    bool free = false;
-    for (Heard& one : heard) {
-        bool window = one.window;
-        const Need asks = window ? AskNeed(one.needs, one.target, message) : Need::No;
-        if (asks == Need::City) window = false;   // heard as the city's listeners hear it
-        if (to == To::All || (to == To::OthersThanWindows ? !window : window && (asks == Need::Free) == (to == To::Free))) one.here = true;
-        else if (to != To::OthersThanWindows) continue;
-        else if (asks == Need::Free) free = true;
-        else need = std::max(need, asks);
-    }
-    const cRZAutoRefCount<cIGZMessage2> copy = free ? NumbersOf(message, carry_) : cRZAutoRefCount<cIGZMessage2>();
-    std::vector<cRZAutoRefCount<cIGZMessageTarget2>> targets;
-    {
+    if (!heard.empty()) {
+        Need need = Need::No;
+        bool free = false;
+        for (Heard& one : heard) {
+            bool window = one.window;
+            const Need asks = window ? AskNeed(one.needs, one.target, message) : Need::No;
+            if (asks == Need::City) window = false;   // heard as the city's listeners hear it
+            // (one that hears it here, in the send, is as the city's own: not a window for this message)
+            if (to == To::OthersThanWindows ? !window : window && (asks == Need::Free) == (to == To::Free)) one.here = true;
+            else if (to != To::OthersThanWindows) continue;
+            else if (asks == Need::Free) free = true;
+            else need = std::max(need, asks);
+        }
+        const cRZAutoRefCount<cIGZMessage2> copy = free ? NumbersOf(message, carry_) : cRZAutoRefCount<cIGZMessage2>();
         std::lock_guard guard(notificationLock_);
         for (Heard& one : heard)
-            if (one.here) targets.emplace_back(one.target);   // still there: kept above, or in retired_
+            if (one.here)   // the reference taken above goes on; a bare one is still there, in the table or in retired_
+                targets.push_back(one.kept ? std::move(one.kept) : cRZAutoRefCount<cIGZMessageTarget2>(one.target));
         if (free) free_.push_back(copy);
         if (need != Need::No) held_.push_back({{}, cRZAutoRefCount<cIGZMessage2>(message), {}, need});
         if (asking) --asking_;

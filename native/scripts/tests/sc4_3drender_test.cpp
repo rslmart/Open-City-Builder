@@ -408,6 +408,8 @@ struct FakeHost final : IRender3DHost {
     bool ReadyTerrainForPicture(cSC43DRender&) override { if (ready) std::exchange(ready, nullptr)(); return true; }
     std::function<void()> finishViews;
     void FinishViewModels() override { if (finishViews) finishViews(); }
+    std::function<void()> viewChanged;
+    void DrawnViewChanged() override { if (viewChanged) viewChanged(); }
     IRender3DSettings* Settings() override { return &settings; }
     cSC4RenderProperties* RenderProperties() override { return nullptr; }
     float citySize = 0.0f;   // 0: no city
@@ -892,6 +894,8 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         const auto ask = [&](const sc4::CameraZoomRotation& view, const std::function<void()>& meanwhile = {}) {
             const std::vector<std::string> old = frame(false);
             CHECK(render->ZoomsFreely());
+            int heading = -1;   // the compass's: what a query without the city finds when it is told of another view
+            host.viewChanged = [&] { heading = render->GetCameraControl()->Rotation(); };
             render->AskView(view);
             const auto asked = [&] { return render->AskedView().zoom == view.zoom && render->AskedView().rotation == view.rotation; };
             CHECK(asked() && frame(false) == old && render->ViewWaits(false));
@@ -904,7 +908,8 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             });
             CHECK(asked() && render->DrawingCauses() == 0 && frame(false) == old);
             if (meanwhile) meanwhile();
-            CHECK(takes());
+            CHECK(heading == -1 && takes() && heading == view.rotation);
+            host.viewChanged = nullptr;
             const std::vector<std::string> now = frame(false);
             CHECK(asked() && render->DrawingCauses() == 0 && frame(false) == now && !render->ViewWaits(false));
             return now;

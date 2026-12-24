@@ -349,6 +349,36 @@ int main() {
         message->Release();
     }
 
+    // port: the free replay, without the city, takes no reference on a listener of the city's, nor on a window that takes this one as the city does
+    {
+        struct Counted final : cIGZMessageTarget2, platform::TurnNeeds {
+            Need need = Need::Free;
+            int added = 0, heard = 0;
+            bool QueryInterface(std::uint32_t, void**) override { return false; }
+            std::uint32_t AddRef() override { ++added; return 2; }
+            std::uint32_t Release() override { return 1; }
+            bool DoMessage(cIGZMessage2*) override { ++heard; return true; }
+            Need Needs(cIGZMessage2*) const override { return need; }
+        };
+        static Counted city, asCity, window;
+        asCity.need = platform::TurnNeeds::Need::City;
+        CHECK(server->AddNotification(&city, 32) && server->AddNotification(&asCity, 32) && server->AddNotification(&window, 32));
+        auto* message = Msg(32);
+        const int added = city.added;
+        server->MessageSend(message);
+        CHECK(city.added == added + 1);   // the mod off: each listener is noted once, as the original does
+        server->HoldForWindows([](cIGZMessageTarget2* target) { return target == &asCity || target == &window; });
+        window.heard = 0;
+        std::thread([&] { server->MessageSend(message); }).join();
+        server->ReleaseFree();
+        const int cityAdded = city.added, asCityAdded = asCity.added;
+        server->SendFree();
+        CHECK(window.heard == 1 && city.added == cityAdded && asCity.added == asCityAdded);
+        CHECK(server->RemoveNotification(&city, 32) && server->RemoveNotification(&asCity, 32) && server->RemoveNotification(&window, 32));
+        server->HoldForWindows(nullptr);
+        message->Release();
+    }
+
     // port: a window that does not say what it needs fails the thread check when another thread has something for it
     {
         static Mute mute;

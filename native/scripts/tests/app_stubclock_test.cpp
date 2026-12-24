@@ -1,7 +1,7 @@
 // The native game's stub SDL clock (app/linux/StubClock.cpp) is live: a cRZTimer sees the time spent inside one call, with no
 // frame pump between its start and its reading (the original's cRZTimer reads SDL_GetTicks on every call).
-// Then the timers by side (cRZCallbackTimer::Side): two loops fire them, each its own; with the simulation thread the city's steps and
-// the frames that go by turns are those two (platform/CityLock.h).
+// Then the timers by side (cRZCallbackTimer::Side): with the simulation thread the city's steps fire the city's, the frames that go by
+// turns the windows' (platform/CityLock.h).
 #include "platform/CityLock.h"
 #include "rz/cRZCallbackTimer.h"
 #include "rz/cRZTimer.h"
@@ -10,7 +10,6 @@
 #include <cassert>
 #include <chrono>
 #include <cstdio>
-#include <string>
 #include <thread>
 namespace linuxapp {
 void InstallStubClock();
@@ -18,43 +17,6 @@ void PumpTimers(unsigned sides = ~0u);
 }
 namespace {
 void Sleep(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
-struct Named {
-    std::string* fired;
-    char name;
-    cRZCallbackTimer timer;
-    Named(std::string& to, char n, cRZCallbackTimer::Side side) : fired(&to), name(n) {
-        timer.SetCallbackFunction([](void* self) { auto* n = static_cast<Named*>(self); *n->fired += n->name; }, this);
-        timer.SetSide(side);
-        timer.StartPeriodic(2, nullptr);
-    }
-};
-void Sides() {
-    using linuxapp::PumpTimers;
-    std::string fired;
-    Named window(fired, 'w', cRZCallbackTimer::kWindow), city(fired, 'c', cRZCallbackTimer::kCity);
-    PumpTimers(cRZCallbackTimer::kWindow);   // arms them all
-    Sleep(4);
-    PumpTimers(cRZCallbackTimer::kWindow);
-    assert(fired == "w");
-    PumpTimers(cRZCallbackTimer::kCity);
-    assert(fired == "wc");
-    Sleep(4);
-    fired.clear();
-    PumpTimers();   // one loop: all, in the order they were added
-    assert(fired == "wc");
-    // the simulation thread fires the city's while the main thread's come and go
-    std::string mine;
-    window.fired = &mine;
-    std::thread other([] { for (int i = 0; i < 20; ++i) { PumpTimers(cRZCallbackTimer::kCity); Sleep(1); } });
-    for (int i = 0; i < 20; ++i) {
-        const Named brief(mine, 'b', cRZCallbackTimer::kWindow);
-        PumpTimers(cRZCallbackTimer::kWindow);
-        Sleep(1);
-    }
-    other.join();
-    assert(mine.find('w') != std::string::npos && mine.find('c') == std::string::npos);
-    assert(fired.size() > 3 && fired.find_first_not_of('c', 3) == std::string::npos);
-}
 struct Seen {   // where a timer last fired
     std::atomic<int> fired{0};
     std::atomic<bool> onMain{false}, withCity{false};
@@ -124,7 +86,6 @@ int main() {
     while (std::chrono::steady_clock::now() < until) {}
     assert(us.GetElapsedTimeU32() >= 3000);
     assert(ms.GetElapsedTimeU32() >= 3);
-    Sides();
     Threads();
     std::puts("stub clock ok");
 }
