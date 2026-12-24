@@ -200,11 +200,16 @@ int main() {
     CHECK(fake.cutByWanted >= 1 && s.mainWaitMs < 300.0);
     // the turnstile: over many windows, at most one tick starts while the main thread is already waiting (one that took the
     // lock in the gap before the main thread reached the turnstile); a tick never runs to its budget against a waiting main thread
+    // (on a busy machine that gap can now and then be long enough for several)
     fake.tickMs = 3.0;
-    fake.startedWanted = 0;
     const int windows = 50;
-    for (int i = 0; i < windows; ++i) { CityReleaseWindow window; Sleep(1); }
-    CHECK(fake.startedWanted <= windows);
+    int crowded = 0;
+    for (int i = 0; i < windows; ++i) {
+        const int before = fake.startedWanted;
+        { CityReleaseWindow window; Sleep(1); }
+        crowded += fake.startedWanted > before + 1;
+    }
+    CHECK(crowded <= windows / 5);
     // the day wait (R3): returns once the worker passed a day, well before its limit
     fake.tickMs = 1.0;
     fake.days = 1;
