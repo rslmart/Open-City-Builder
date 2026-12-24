@@ -58,8 +58,19 @@ struct Quadrant {
     std::uint32_t begin = 0, end = 0;   // in `order`
 };
 
+// What a picture is made for besides the place of the view: a picture with another key cannot be drawn by shifting it.
+struct ViewKey {
+    std::int32_t zoom = -1, rotation = 0;
+    std::uint32_t filter = 0, epoch = 0;   // the data view, and the city's number (SceneLink's epoch)
+    friend bool operator==(const ViewKey&, const ViewKey&) = default;
+};
+
 struct MoverPicture {
-    float at[2] = {};                                // where its view stands (cSC4CameraControl::LevelOffset)
+    // The city's camera when the picture was made.
+    ViewKey key;                    // (OCB-P5 batch 3.1 fills and compares it)
+    float at[2] = {};               // where its view stands (cSC4CameraControl::LevelOffset)
+    float target[3] = {};           // its target,
+    std::uint64_t mail = 0;         // and the last camera mail in it: the main thread moves the view and mails the target to the city
     ModelView view;
     ViewProjection viewProjection;
     float projection[4] = {};                        // DepthKey's
