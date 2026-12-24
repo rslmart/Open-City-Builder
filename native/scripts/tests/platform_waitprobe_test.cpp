@@ -1,5 +1,6 @@
 // The counted waits (platform/WaitProbe.h) on a mutex and for the city with the real simulation thread, seen while they go on: whoever is
-// waited for goes on only when it has seen the other one's wait. And the count of frames that had the city (platform/CityLock.h).
+// waited for goes on only when it has seen the other one's wait. And the count of frames that had the city (platform/CityLock.h), the log's
+// records from two threads and the verb `stall`'s count of frames.
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -18,6 +19,16 @@
 using namespace platform;
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
+
+struct platform::CountedLocksTest {
+    static bool Free(LockTally& tally) {   // another thread would get the tally's lock now
+        bool free = false;
+        std::thread([&] {
+            if ((free = tally.mutex_.try_lock())) tally.mutex_.unlock();
+        }).join();
+        return free;
+    }
+};
 
 namespace {
 bool Until(const std::function<bool()>& there) {   // false: it never came (the limit only ends a test that fails)
@@ -68,8 +79,7 @@ void SmallLocks() {
     std::atomic<bool> begun{false};   // the clock is read in the tally's lock: a wait that begins meanwhile is not in this line
     CHECK(tally.Take([&] {
         other = std::thread([&] { tally.Begin(120.0); begun = true; });
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        CHECK(!begun);
+        CHECK(!CountedLocksTest::Free(tally) && !begun);
         return 112.0;
     }).count == 0);
     other.join();
@@ -81,6 +91,48 @@ void SmallLocks() {
     messages.End(messages.Begin(0.0), 0.1004), tools.End(tools.Begin(0.0), 0.10001);   // the line: nothing cut off, the rest rounded up
     CHECK(TakeLockWaitFields() == " mainwait=0/0.0000 simwait=0/0.0000 waitnamed=- contend=msg.main:1/0.1004,tools.sim:1/0.1001");
     CHECK(TakeLockWaitFields() == " mainwait=0/0.0000 simwait=0/0.0000 waitnamed=- contend=-");
+}
+
+// Two threads write notes at once: every record is in the file, whole and on its own line.
+void Notes() {
+    constexpr int kNotes = 3000;
+    const std::string filler(300, 'x');
+    std::atomic<int> here{0};
+    const auto write = [&](char who) {
+        for (++here; here < 2;) std::this_thread::yield();
+        for (int i = 0; i < kNotes; ++i) PerfNote("note %c %04d %s end", who, i, filler.c_str());
+    };
+    std::thread other(write, 'b');
+    write('a');
+    other.join();
+    std::ifstream log(std::getenv("SC4_PERFLOG"));
+    std::string line;
+    int next[2] = {}, broken = 0;
+    while (std::getline(log, line)) {
+        const std::size_t at = line.find("note ");
+        if (at == std::string::npos && line.find('x') == std::string::npos && line.find(" end") == std::string::npos) continue;
+        const char who = at == 12 && line.size() > at + 5 ? line[at + 5] : '?';
+        if (who != 'a' && who != 'b') { ++broken; continue; }
+        char record[400];
+        std::snprintf(record, sizeof record, "note %c %04d %s end", who, next[who - 'a'], filler.c_str());
+        if (line.compare(at, std::string::npos, record) == 0) ++next[who - 'a'];
+        else ++broken;
+    }
+    CHECK(broken == 0 && next[0] == kNotes && next[1] == kNotes);
+}
+
+void StallScript() {
+    StallFrames seen;
+    seen.Add(false, false, 5.0);   // as it is
+    seen.armed = true;
+    seen.Add(false, false, 100.0);   // the stall has not begun: not one of either
+    seen.Add(true, false, 20.0);
+    seen.Add(true, true, 10.0);
+    seen.Add(false, true, 30.0);   // the click's, after it is over
+    CHECK(seen.frames[0] == 1 && seen.longest[0] == 5.0 && seen.frames[1] == 3 && seen.longest[1] == 30.0);
+    CHECK(!StallRefusal("sim", 100, false, false) && !StallRefusal("draw", 100, false, false) && !StallRefusal("sim", 100, true, false));
+    CHECK(Has(StallRefusal("draw", 100, true, false), "stall draw takes no click"));
+    CHECK(StallRefusal("sim", 100, true, true) && StallRefusal("sim", 0, false, false) && StallRefusal("both", 100, false, false));
 }
 
 struct Fake final : CityWorkerHooks {   // one tick, which keeps the city until it has seen the main thread wait (Count: at once)
@@ -221,6 +273,8 @@ int main() {
     setenv("SC4_PERFLOG", log.c_str(), 1);   // waits are counted with the log on only
     MarkMainThread();
     SmallLocks();
+    Notes();
+    StallScript();
     City();
     Lockstep();
     CityShutdownRelease();

@@ -2493,17 +2493,18 @@ void RunInputScript(const std::string& all) {
 }
 
 // A real SDL left click in window points through the live event path: the pointer moved there, pressed, released.
-void SdlClick(float x, float y) {
+// pumpFrame: how each of its frames is run (the verb `stall` times them).
+void SdlClick(float x, float y, const std::function<void()>& pumpFrame = [] { PumpEvents(); Frame(); Nap(); }) {
     SDL_Event e{};
     e.type = SDL_EVENT_MOUSE_MOTION; e.motion.windowID = SDL_GetWindowID(gWindow); e.motion.x = x; e.motion.y = y;
-    SDL_PushEvent(&e); PumpEvents(); Frame(); Nap();
+    SDL_PushEvent(&e); pumpFrame();
     for (const SDL_EventType type : {SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP}) {
         SDL_Event b{};
         b.type = type; b.button.windowID = SDL_GetWindowID(gWindow); b.button.button = SDL_BUTTON_LEFT;
         b.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN; b.button.clicks = 1; b.button.x = x; b.button.y = y;
-        SDL_PushEvent(&b); PumpEvents(); Frame(); Nap();
+        SDL_PushEvent(&b); pumpFrame();
     }
-    for (int i = 0; i < 5; ++i) { PumpEvents(); Frame(); Nap(); }
+    for (int i = 0; i < 5; ++i) pumpFrame();
 }
 
 // A synthetic double click (the SC4_CLICK variable and the scenario `click` command).
@@ -2680,41 +2681,44 @@ int RunScenario(const std::string& path) {
 #if defined(OCB_THREADCHECK)
         } else if (command == "stall") {   // stall sim|draw MS [X Y PANEL]: the game's own loop for MS ms as it is; then the next step (with the city) or the
             // next draw of a step's picture stands for MS ms (platform/WaitProbe.h). Printed for both, under the same frame cap: the frames and
-            // the longest one. X Y PANEL: a real left click there (window points) once a step stands; it is answered when the window PANEL
+            // the longest one. X Y PANEL (sim only): a real left click there (window points) once a step stands; it is answered when the window PANEL
             // (hex id), not shown before, is shown. The log's frame lines from "stall sim begins" to "ends" have the waits.
             std::string where, panelHex; int ms = 0; words >> where >> ms;
             float x = 0, y = 0;
             const bool click = bool(words >> x >> y >> panelHex);
             const auto shown = [panel = std::uint32_t(std::strtoul(panelHex.c_str(), nullptr, 16))] { return FindShownWindow(gMgr->GetMainWindow(), panel) != nullptr; };
-            if ((where != "sim" && where != "draw") || ms <= 0 || (click && shown())) { std::printf("scenario %d: stall sim|draw MS [X Y PANEL], PANEL not shown yet\n", number); return 4; }
+            if (const char* why = platform::StallRefusal(where, ms, click, click && shown())) { std::printf("scenario %d: %s\n", number, why); return 4; }
             static std::atomic<int> state;   // 1: it stands, 2: it is over
             state = 0;
             const LoopInput mark;
             const platform::CityLoop loop;
-            int frames[2] = {};
-            double longest[2] = {}, clicked = 0, answered = 0;
-            const auto frame = [&] {
+            platform::StallFrames seen;
+            double clicked = 0, answered = 0;
+            const std::function<void()> frame = [&] {
                 const int before = state;
                 const double began = NowMs();
-                PumpEvents(); Frame(true); Nap();
-                const int run = before != 2 && state != 0;   // it stood in this frame
-                ++frames[run];
-                longest[run] = std::max(longest[run], NowMs() - began);
+                PumpEvents(); Frame(true);
+                if (clicked > 0 && answered == 0 && shown()) {   // before the nap, in which the stall may end
+                    const bool during = state == 1;
+                    answered = NowMs();
+                    std::printf("stall %s: the click's panel is shown after %.0f ms, %s\n", where.c_str(), answered - clicked, during ? "during it" : "when it is over");
+                }
+                Nap();
+                seen.Add(before != 2 && state != 0, clicked > 0, NowMs() - began);
             };
             for (const double end = NowMs() + ms; NowMs() < end;) frame();
+            seen.armed = true;
             platform::StallArm(where == "sim" ? platform::StallAt::Sim : platform::StallAt::Draw, [ms] {
                 state = 1;
                 std::this_thread::sleep_for(std::chrono::milliseconds(ms));
                 state = 2;
             });
             for (const double end = NowMs() + ms + 20000; NowMs() < end && (state != 2 || (clicked > 0 && answered == 0));) {
-                if (click && clicked == 0 && state == 1) clicked = NowMs(), SdlClick(x, y);
+                if (click && clicked == 0 && state == 1) clicked = NowMs(), SdlClick(x, y, frame);
                 frame();
-                if (clicked == 0 || answered > 0 || !shown()) continue;
-                answered = NowMs();
-                std::printf("stall %s: the click's panel is shown after %.0f ms, %s\n", where.c_str(), answered - clicked, state == 1 ? "during it" : "when it is over");
             }
-            std::printf("stall %s: %d frames, the longest %.1f ms, as it is; %d frames, the longest %.1f ms, while it stood\n", where.c_str(), frames[0], longest[0], frames[1], longest[1]);
+            std::printf("stall %s: %d frames, the longest %.1f ms, as it is; %d frames, the longest %.1f ms, while it stood%s\n", where.c_str(), seen.frames[0], seen.longest[0],
+                        seen.frames[1], seen.longest[1], click ? " or from the click on" : "");
             if (state != 2 || (click && answered == 0)) { std::printf("scenario %d: no stall, or the panel is not shown\n", number); return 4; }
 #endif
         } else if (command == "tapat") {   // tapat X Y: a real SDL left click at a game point (in window points, where the frame shows it)

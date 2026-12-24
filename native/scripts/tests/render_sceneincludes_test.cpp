@@ -1,5 +1,6 @@
 // A source check: the drawing's own files (src/render/scene/) may include only each other, plain data types and the standard
-// library, so that nothing in them can reach the city (platform/WaitProbe.h, the counted mutexes, knows no more). Runs in native/ (scripts/run_tests.sh).
+// library, so that nothing in them can reach the city (platform/WaitProbe.h and behind it platform/PerfLog.h, the counted mutexes, know no more).
+// Runs in native/ (scripts/run_tests.sh).
 #include <cstdio>
 #include <filesystem>
 #include <fstream>

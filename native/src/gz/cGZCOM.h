@@ -17,6 +17,7 @@
 #include <string>
 
 #include "gz/COMLibrary.h"
+#include "platform/PerfLog.h"
 #include "rz/cRZCOMDllDirector.h"
 #include "rz/cRZRandom.h"
 #include "rz/cRZSystemService.h"
@@ -83,7 +84,8 @@ private:
     struct ClassEntry { std::uint32_t version; cGZCOMLibrary* library; };
 
     IGZCOMHost* host_;
-    std::recursive_mutex lock_;
+    friend struct platform::CountedLocksTest;
+    platform::CountedMutex<std::recursive_mutex, platform::CountedLockId::Com> lock_;
     bool initialised_ = false;                    // +0x41
     std::map<std::uint32_t, ClassEntry> classes_; // +0x48
     std::map<std::string, std::unique_ptr<cGZCOMLibrary>> libraries_;   // +0x60 (path order)

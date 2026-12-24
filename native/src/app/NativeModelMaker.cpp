@@ -20,6 +20,7 @@
 #include "sc4/View3DWin.h"
 #include "sc4/UndergroundOccupant.h"
 #include "app/NativeModelMaker.h"
+#include "app/TextureCounts.h"
 #include "app/NativeMoverModels.h"
 #include "app/NativeLighting.h"
 #include "sc4/LightingManager.h"
@@ -1424,34 +1425,24 @@ bool FshTextureSize(unsigned int group, unsigned int instance, int& width, int& 
     return record->id != 0;
 }
 namespace {
-struct TextureCount { long count = 0, bytes = 0, bytes32 = 0; };
-std::mutex g_textureCountMutex;   // textures are made on the simulation thread too
-TextureCount g_textureCounts[5][8];   // TextureKind; zoom 0..6, 7 = no city view
-bool g_textureCountsChanged = false;
+TextureCounts g_textureCounts;
 }  // namespace
 void CountTexture(TextureKind kind, const std::vector<s3d::FshLevel>& levels) {
     if (!platform::PerfLogOn()) return;
     sc4::cSC4CameraControl* camera = g_render ? g_render->GetCameraControl() : nullptr;
-    const std::lock_guard<std::mutex> lock(g_textureCountMutex);
-    TextureCount& c = g_textureCounts[static_cast<int>(kind)][camera ? std::clamp(camera->Zoom(), 0, 6) : 7];
-    ++c.count;
-    for (const s3d::FshLevel& level : levels) {
-        c.bytes += static_cast<long>(level.Bytes());
-        c.bytes32 += long(level.width) * level.height * 4;
-    }
-    g_textureCountsChanged = true;
+    g_textureCounts.Add(static_cast<int>(kind), camera ? std::clamp(camera->Zoom(), 0, 6) : 7, levels);
 }
 void NoteTextureMemory() {
     static double last = -1000.0;
     if (!platform::PerfLogOn() || platform::PerfNowMs() - last < 1000.0) return;
-    const std::lock_guard<std::mutex> lock(g_textureCountMutex);
-    if (!std::exchange(g_textureCountsChanged, false)) return;
+    TextureCounts::Rows counts;
+    if (!g_textureCounts.Take(counts)) return;
     last = platform::PerfNowMs();
     static const char* const kNames[5] = {"model", "lot", "network", "terrain", "other"};
     std::string line;
     for (int kind = 0; kind < 5; ++kind)
         for (int zoom = 0; zoom < 8; ++zoom) {
-            const TextureCount& c = g_textureCounts[kind][zoom];
+            const TextureCount& c = counts[kind][zoom];
             if (c.count == 0) continue;
             char part[96];
             std::snprintf(part, sizeof part, " %s/%s %ld %.2f %.2f", kNames[kind], zoom == 7 ? "-" : std::to_string(zoom).c_str(), c.count,

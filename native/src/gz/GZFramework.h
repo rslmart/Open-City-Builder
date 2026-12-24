@@ -26,6 +26,7 @@
 #include <functional>
 #include <list>
 #include <map>
+#include <mutex>
 #include <unordered_map>
 
 #include "gz/GZApp.h"
@@ -34,7 +35,7 @@
 #include "rz/cRZAutoRefCount.h"
 #include "rz/cRZCOMDllDirector.h"
 #include "rz/cRZCmdLine.h"
-#include "rz/cRZCriticalSection.h"
+#include "platform/PerfLog.h"
 
 // What Run needs from the platform (SDL on the Mac build).
 class IFrameworkPlatform {
@@ -53,6 +54,7 @@ void FixCommandLine(cIGZCmdLine& commandLine, const cIGZString* extra);
 }
 
 class cGZFramework final : public cIGZFrameWork, public cIGZFrameWorkWindow, private IGZCOMHost {
+    friend struct platform::CountedLocksTest;
 public:
     enum State { kStateNew = 0, kStatePreInit = 1, kStatePreAppInit = 3, kStateAppInit = 4, kStatePostAppInit = 5,
                  kStateRunning = 6, kStateRun = 7,
@@ -204,7 +206,7 @@ private:
     int state_ = 0;                                                      // +0x194
     bool servicesLocked_ = false, idMapLocked_ = false, idleLocked_ = false, tickLocked_ = false, hooksLocked_ = false;   // +0x198..0x19c
     int idleDepth_ = 0, tickDepth_ = 0;                                  // +0x1a0, +0x1a4
-    cRZCriticalSection lock_;                                            // +0x1a8
+    platform::CountedMutex<std::recursive_mutex, platform::CountedLockId::Services> lock_;   // +0x1a8 (a critical section)
     cRZCmdLine commandLine_{"X"};                                        // +0x1b8
     bool installArgument_ = false;                                       // +0x230
     cIGZDebugStream* debugStream_ = nullptr;                             // +0x238
