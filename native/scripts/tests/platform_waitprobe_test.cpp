@@ -130,6 +130,8 @@ void CityAndNames() {
             const CityExclusive whole("dialog");
             frame(true, [] {});
         }) == 1);
+        { const CityExclusive load("load"); SetCityUp(true); }   // the frame after a load: the city is kept until its first picture
+        CHECK(OwnsCityLock() && counted(true, [&] { CHECK(CityBeginFrame(true, true)); }) == 0 && OwnsCityLock());
     }
     CityShutdownRelease();
 }

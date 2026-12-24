@@ -658,6 +658,7 @@ void cSC43DRender::MirrorView() {
     drawnControl_->Mirror(*cameraControl_, pictureCamera_);
     drawnView_ = *viewUtilities_;
     drawnView_.SetHost(&pictureCameraHost_);
+    std::copy_n(fixedViewToContainerY_, 4, drawnContainerY_);
 }
 
 // A turn ends without a picture. After a zoom or a rotation in it the kept picture stays, with the view it was made for.
@@ -690,12 +691,12 @@ void cSC43DRender::LookFreely(const cS3DVector3& target) {
 void cSC43DRender::MailTarget() {
     const std::lock_guard lock(mailMutex_);
     mailed_ = drawnControl_->ViewTarget();
-    if (mailedView_ || cityView_ != shownView_) scrolledTo_ = mailed_;
+    if (ViewMailed() || cityView_ != shownView_) scrolledTo_ = mailed_;
     else scrolledTo_.reset();
 }
 bool cSC43DRender::ViewWaits(bool scroll) {
     const std::lock_guard lock(mailMutex_);
-    return (scroll && mailed_) || mailedView_ || cityView_ != shownView_;
+    return (scroll && mailed_) || ViewMailed() || cityView_ != shownView_;
 }
 bool cSC43DRender::ScrollsFreely() const { return drawnControl_ && stepsStatics_ && kept_ && platform::CityLockData().turns; }
 
@@ -709,11 +710,6 @@ void cSC43DRender::TakeCameraMail() {
     if (target && cameraControl_) cameraControl_->SetViewTargetPosition(*target);
 }
 
-// The tilt of the mod "moderncamera" is one state for both sides, and its zoom is not one of levels: that has its turns.
-bool cSC43DRender::ZoomsFreely() const {
-    return ScrollsFreely() && !moderncamera::On() && moderncamera::PitchGeneration() == 0;
-}
-bool cSC43DRender::StepZooms() const { return StepsStatics() && !moderncamera::On() && moderncamera::PitchGeneration() == 0; }
 CameraZoomRotation cSC43DRender::AskedView() {
     const std::lock_guard lock(mailMutex_);
     if (mailedView_) return *mailedView_;
@@ -722,11 +718,20 @@ CameraZoomRotation cSC43DRender::AskedView() {
     const cSC4CameraControl& control = city ? *cameraControl_ : *drawnControl_;
     return {control.GetVirtualZoom(), control.Rotation()};
 }
+// scrolledTo_ is still of an ask that came to nothing (the drawing's own: the simulation thread leaves it). With mailMutex_.
+void cSC43DRender::NoteAsk() {
+    if (platform::OnMainThread() && !ViewMailed() && cityView_ == shownView_) scrolledTo_.reset();
+}
 void cSC43DRender::AskView(const CameraZoomRotation& view) {
     const std::lock_guard lock(mailMutex_);
-    // of one that came to nothing (the drawing's own: the simulation thread leaves it)
-    if (platform::OnMainThread() && !mailedView_ && cityView_ == shownView_) scrolledTo_.reset();
+    NoteAsk();
     mailedView_ = view;
+}
+void cSC43DRender::AskCamera(const moderncamera::Ask& ask) {
+    const std::lock_guard lock(mailMutex_);
+    NoteAsk();
+    if (!mailedCamera_) mailedCamera_.emplace();
+    mailedCamera_->Add(ask);
 }
 
 // The drawing has taken the last step's picture: nothing of its view's is read while this one becomes another (DoMessage).
@@ -735,24 +740,55 @@ void cSC43DRender::TakeViewMail() {
     if (!movers_ || !cameraControl_ || made_ != taken_) return;
     const int zoom = cameraControl_->GetVirtualZoom(), rotation = cameraControl_->Rotation();
     CameraZoomRotation view{zoom, rotation};
+    std::optional<moderncamera::Ask> ask;
     platform::ToolEventQueue().WhileNoMouseWaits([&] {   // else the mail stays for a later step
         const std::lock_guard lock(mailMutex_);
-        if (!mailedView_) return;
-        view = *std::exchange(mailedView_, std::nullopt);
-        if (view.zoom == zoom && view.rotation == rotation) return;
+        view = std::exchange(mailedView_, std::nullopt).value_or(view);
+        ask = std::exchange(mailedCamera_, std::nullopt);
+        if (!moderncamera::On()) ask.reset();   // it went off meanwhile
+        if (view.zoom == zoom && view.rotation == rotation && !ask) return;
         takenView_ = view;
         ++cityView_;
     });
-    if (view.zoom == zoom && view.rotation == rotation) return;
-    if (view.rotation == rotation) cameraControl_->SetZoom(static_cast<float>(view.zoom));
-    else if (view.zoom == zoom) cameraControl_->SetRotation(view.rotation);
-    else cameraControl_->SetZoomAndRotation(view.zoom, view.rotation);
+    if (view.zoom != zoom && view.rotation != rotation) cameraControl_->SetZoomAndRotation(view.zoom, view.rotation);
+    else if (view.zoom != zoom) cameraControl_->SetZoom(static_cast<float>(view.zoom));
+    else if (view.rotation != rotation) cameraControl_->SetRotation(view.rotation);
+    if (ask) {   // as cSC4View3DWin::ModernCameraZoom and UpdateModernCamera do in a turn
+        if (ask->level) cameraControl_->SetZoom(static_cast<float>(cameraControl_->GetVirtualZoom()));
+        moderncamera::AddPitch(cameraControl_->PitchAngle(), ask->tilt);
+        if (ask->notches != 0.0f) {
+            const moderncamera::ZoomTarget to = moderncamera::ZoomInView(cameraControl_->Zoom(), cameraControl_->GetCustomMagnification(), ask->notches, ask->zoomMin, ask->zoomMax);
+            if (to.zoom != cameraControl_->Zoom()) cameraControl_->SetZoom(static_cast<float>(to.zoom));
+            cameraControl_->SetCustomMagnification(to.magnification);
+        }
+        float low = 0.0f, high = 0.0f;
+        if (Render3DHost()->TerrainHeights(low, high)) moderncamera::SetTerrainHeights(low, high);
+        cameraControl_->SettleModernCamera();
+    }
+    const bool turnedPitch = PitchTurned();
+    if (!ask && !turnedPitch) return;
+    {   // a pitch or a magnification is another view, as a zoom is
+        const std::lock_guard lock(mailMutex_);
+        takenView_ = {cameraControl_->GetVirtualZoom(), cameraControl_->Rotation()};
+        ++cityView_;
+    }
+    if (!turnedPitch) return;   // else DoViewPitchChange's part that is the city's; the drawing's is ShowStepView's
+    if (!modelChanges_.empty()) ProcessModelChangeQueue();
+    const int stage = viewUtilities_->Zoom(), turned = viewUtilities_->Rotation();
+    RebuildQuadGrid(stage, (turned + 1) & 3, stage, turned);
+    viewUtilities_->BuildDrawFrustumDataFromViewportRect(drawFrustumRect_, drawFrustumRect_ + 2);
+}
+
+bool cSC43DRender::PitchTurned() const {
+    return moderncamera::PitchGeneration() != 0 && viewUtilities_ &&
+           (viewUtilities_->PitchAngle() != gridPitch_ || (gridTilted_ && !moderncamera::On()));
 }
 
 struct cSC43DRender::StepView {
     s3d::cS3DCamera camera;
     cSC4CameraControl control;   // its camera is that one
     SC4ViewUtilities utilities;
+    float containerY[4] = {};    // the grid's offsets, which go with its pitch
     std::uint32_t number = 0;
 };
 
@@ -782,6 +818,7 @@ void cSC43DRender::TakeCityView() {
 void cSC43DRender::ShowStepView() {
     drawnControl_->Mirror(stepView_->control, pictureCamera_);
     drawnView_ = stepView_->utilities;
+    std::copy_n(stepView_->containerY, 4, drawnContainerY_);
     drawnView_.SetHost(&pictureCameraHost_);
     TurnTo(drawnView_.Zoom(), drawnView_.Rotation());
     if (DrawsLevel()) drawnControl_->SetCameraPositionTweakAdd(subpixelImageBiasX_, subpixelImageBiasY_);
@@ -789,7 +826,7 @@ void cSC43DRender::ShowStepView() {
         drawnControl_->SetViewTargetPosition(*scrolledTo_);
         const std::lock_guard lock(mailMutex_);
         mailed_ = drawnControl_->ViewTarget();
-        if (!mailedView_) scrolledTo_.reset();
+        if (!ViewMailed()) scrolledTo_.reset();
     }
     storeAt_ = ViewAt();
     keptStored_ = mbBackingStoreEnabled;
@@ -2592,12 +2629,12 @@ void cSC43DRender::GetViewFrustumContainerRect(SC4RectFloat& out) {
     const std::int32_t rotation = DrawnView()->Rotation();
     float origin[3] = {0.0f, 0.0f, 0.0f};
     DrawnView()->ProjectPointFromViewportCoordinatesToFixedViewCoordinates(origin);
-    origin[1] = fixedViewToContainerY_[rotation] - origin[1];
+    origin[1] = ContainerY()[rotation] - origin[1];
     origin[0] = fixedViewToContainerX_[rotation] + origin[0];
     float farCorner[3] = {static_cast<float>(viewportWidth_), static_cast<float>(viewportHeight_), 0.0f};
     DrawnView()->ProjectPointFromViewportCoordinatesToFixedViewCoordinates(farCorner);
     farCorner[0] = fixedViewToContainerX_[DrawnView()->Rotation()] + farCorner[0];
-    const float offsetY = fixedViewToContainerY_[DrawnView()->Rotation()];
+    const float offsetY = ContainerY()[DrawnView()->Rotation()];
     out.x0 = origin[0];
     out.z0 = origin[1];
     out.x1 = farCorner[0];
@@ -2614,9 +2651,9 @@ void cSC43DRender::GetDrawFrustumContainerRect(SC4RectFloat& out) {
     DrawnView()->ProjectPointFromViewportCoordinatesToFixedViewCoordinates(farCorner);
     const std::int32_t rotation = DrawnView()->Rotation();
     out.x0 = fixedViewToContainerX_[rotation] + origin[0];
-    out.z0 = fixedViewToContainerY_[rotation] - origin[1];
+    out.z0 = ContainerY()[rotation] - origin[1];
     out.x1 = fixedViewToContainerX_[DrawnView()->Rotation()] + farCorner[0];
-    out.z1 = fixedViewToContainerY_[DrawnView()->Rotation()] - farCorner[1];
+    out.z1 = ContainerY()[DrawnView()->Rotation()] - farCorner[1];
 }
 
 void cSC43DRender::GetViewportRayContainerRect(int x, int y, SC4RectFloat& out) {
@@ -3058,8 +3095,9 @@ bool cSC43DRender::NeedsCity(std::uint32_t thing) {
 }
 
 bool cSC43DRender::LetsCityGo() const {
-    return movers_ && camera_ && quadGrid_ && freeDraw_ && !sceneCheck && !DrawsRegionPicture() && platform::CityLockData().turns && RendererSettings().DrawDynamicViewEnabled();
+    return movers_ && camera_ && quadGrid_ && freeDraw_ && !DrawsRegionPicture() && platform::CityPictureStays() && KeepsPictures();
 }
+bool cSC43DRender::KeepsPictures() const { return !sceneCheck && RendererSettings().DrawDynamicViewEnabled(); }
 
 // places: at least those that the picture redraws. Nothing happens where a redraw
 // needs the city after all: then all of them are made with it, as ever, and DrawMovingView lets it go.
@@ -3085,7 +3123,7 @@ void cSC43DRender::LetCityGo(std::optional<platform::CityFreePart>& part, const 
         LoadCells(places);
     }
     CopyMovingView(nullptr);
-    stepsStatics_ = !Render3DHost()->PlacesNeedCity();
+    stepsStatics_ = true;
     if (settlesShake) SettleShake();
     drawContext_->KeepLight(true);
     drawsFree_ = true;
@@ -3110,7 +3148,6 @@ void cSC43DRender::LoadCells(const std::vector<cRZRect>& places) {
     for (const cRZRect& rect : places) {
         DrawnView()->BuildDrawFrustumDataFromViewportRect(&rect.left, &rect.right);
         drawContainerRectValid_ = false;
-        Render3DHost()->ReadyTerrainPlace(*this);
         SC4RectFloat visible;
         GetVisibleContainerRect(visible, static_cast<FrustumType>(1));
         int x0 = 0, z0 = 0, x1 = -1, z1 = -1;
@@ -3188,6 +3225,7 @@ void cSC43DRender::EndMoverEpoch() {
     const std::lock_guard lock(mailMutex_);
     mailed_.reset();
     mailedView_.reset();
+    mailedCamera_.reset();
     scrolledTo_.reset();
     sentView_ = cityView_;
     shownView_ = sentView_;
@@ -3275,7 +3313,7 @@ void cSC43DRender::CopyMovingView(std::vector<cSC4ModelSortElement> (*serial)[2]
     keptShakeY_ = shakeY_;
     if (DrawsLevel()) ShakeCamera(shakeX_, shakeY_);
     const unsigned lit = SC4DrawContext::lightCount.ahead, written = movers_->keptWritten;
-    turnView_ = freeDraw_ && platform::CityLockData().turns;   // it may be drawn again, and the steps go on from its view
+    turnView_ = freeDraw_ && platform::CityPictureStays();   // it may be drawn again, and the steps go on from its view
     if (turnView_) {
         *stepContext_ = *drawContext_;
         stepContext_->SetRenderer(nullptr);
@@ -3295,6 +3333,8 @@ void cSC43DRender::CopyMovingView(std::vector<cSC4ModelSortElement> (*serial)[2]
     movingStats.models = movingStats.recorded = movingStats.kept = 0;
 }
 
+// Vertices are borrowed (SC4DrawContext::LendVertices) only for a picture that is drawn once. One that may be drawn again (turnView_,
+// DrawKept) records copies, from RecordStart on: the drawing builds its shadows and decals anew when its view moves.
 void cSC43DRender::DrawCopiedView() {
     const double begin = platform::PerfNowMs();
     drawContext_->SetViewPass(5);
@@ -3421,6 +3461,7 @@ std::uint32_t cSC43DRender::PictureCauses() const {
     if (!StepsStatics()) {
         if (!modelChanges_.empty() || !redraws_.empty()) causes |= platform::Bit(Static);
         if (redrawAll_) causes |= platform::Bit(Redraw);
+        if (PitchTurned()) causes |= platform::Bit(View);   // else the next step makes the grid again (TakeViewMail)
     }
     if (cityView_ != shownView_ && !StepsStatics()) causes |= platform::Bit(Store);   // no step can bring the new view
     if (Shakes() && !(turnView_ && platform::CityLockData().stepsAlone)) causes |= platform::Bit(Shake);   // else StepContext goes on with it
@@ -3432,17 +3473,15 @@ std::uint32_t cSC43DRender::DrawingCauses() const {
     if (!movers_) return 0;
     std::uint32_t causes = 0;
     if (!kept_ || !(keptKey_ == KeyOf(*drawContext_)) || keptStored_ != mbBackingStoreEnabled || (keptStored_ && !backingStoreValid_)) causes |= platform::Bit(Store);
-    const bool moved = FindsTranslation() ? ViewMoved() && !stepsStatics_ : viewOffsetX_ != 0 || viewOffsetY_ != 0 || viewPixelOffsetX_ != 0 || viewPixelOffsetY_ != 0;
-    if (moved || (viewCleanupPending_ && !stepsStatics_) ||
-        (moderncamera::PitchGeneration() != 0 && GetViewUtilities() && GetViewUtilities()->PitchAngle() != gridPitch_))
-        causes |= platform::Bit(View);
-    if (!dirtyRectangles_.empty() && !stepsStatics_) causes |= platform::Bit(Static);
+    if (stepsStatics_) return causes;   // a kept picture follows the view, and is cleaned up and redrawn, without the city
+    if (ViewMoved() || viewCleanupPending_) causes |= platform::Bit(View);
+    if (!dirtyRectangles_.empty()) causes |= platform::Bit(Static);
     return causes;
 }
 
 // The steps' pictures bring the static view's changes: the last turn drew it without the city, and nothing came since that needs one.
 bool cSC43DRender::StepsStatics() const {
-    return stepsStatics_ && turnView_ && quadGrid_ && platform::CityLockData().stepsAlone && !stepContext_->ShowsBoundingBoxes() && !Render3DHost()->PlacesNeedCity();
+    return stepsStatics_ && turnView_ && quadGrid_ && platform::CityLockData().stepsAlone && !stepContext_->ShowsBoundingBoxes();
 }
 
 SC4DrawContext* cSC43DRender::StepContext() {
@@ -3502,6 +3541,7 @@ void cSC43DRender::PublishPicture() {
         if (madeView_ != shownView_ && sentView_ == madeView_) {   // the city's camera, for the drawing when it takes this one
             stepView_->control.Mirror(*cameraControl_, stepView_->camera);
             stepView_->utilities = *viewUtilities_;
+            std::copy_n(fixedViewToContainerY_, 4, stepView_->containerY);
             stepView_->number = madeView_;
         }
         inStep_ = true;
@@ -4249,9 +4289,7 @@ void cSC43DRender::Draw() {
     // Port (built-in mod "moderncamera"): once the mod has tilted the view (never while it is off), a camera pitch other than
     // the grid's is taken up here, before the frame's translated update and its queries of the grid. So is the mod turned off
     // over a grid still in a tilted one's order, whatever its pitch: the rebuild restores the classic order (ReplaceQuadGrid).
-    if (!inDraw_ && moderncamera::PitchGeneration() != 0 && viewUtilities_ &&
-        (viewUtilities_->PitchAngle() != gridPitch_ || (gridTilted_ && !moderncamera::On())))
-        DoViewPitchChange();
+    if (!inDraw_ && PitchTurned()) DoViewPitchChange();
     if (TranslateView()) {   // Port: settled first. The update may let the city go, and a step asks for it from then on (PictureCauses).
         ApplyViewEffects();
         return;

@@ -9,6 +9,9 @@
 //    drawing side has. A turn ends inside the frame, in the picture's free part or at the latest at the frame's end, and is not taken
 //    back. Only CityNeed waits: a picture that cannot be drawn without the city, counted by reason. A dialog, a load, a save and a
 //    close run inside a turn and keep it until they end.
+//  - nocity (start-up, the region screen; SetCityUp): the main thread keeps the city: no release window, no turns, no steps for the
+//    thread. A load hands the city over at the end of the loop's top-level frame (CityHandOver), and until then nothing else lets it
+//    go; when a city goes the main thread keeps it.
 //  - Rule H: the simulation thread holds the lock for one whole tick (cSC4Simulator::OnTick). While the main thread waits for
 //    the lock or has asked for a turn, CityLockWanted() is true and the tick ends at its next budget check, through its ordinary exit.
 //  - Fairness: a turnstile, so the waiting main thread gets the lock at the very next tick end. After a tick that ended because a turn
@@ -150,6 +153,7 @@ struct CityLockState {
     bool quit = false;                         // persistent once set; with the lock held
     bool stepsAlone = false;                   // with the lock held: ... and come without a turn too (the frames go by turns)
     bool stepsHere = false, stepAsked = false; // with the lock held: the steps are the simulation thread's; one is due (CityHandStep)
+    bool cityUp = false, handOver = false;     // the main thread's: a city is up (else nocity; CityStartWorker); its load has yet to give the city back
     std::uint64_t lockstepAsked = 0;           // lockstep requests (with the lock held) ...
     std::uint32_t lockstepTick = 0;            // ... and the tick number each carries
     // the worker's sleep, and what the main thread waits for while it is released (under wakeMutex)
@@ -255,8 +259,8 @@ inline void AssertCityParked(const char*) {}
 // The thread check's count (OCB-P5 slice 8, section 4; counted now, a failure once the turns are deleted): frames of the ordinary loop (in a
 // CityLoop, not nested in a frame) with a city view up in which the main thread had the city by no name.
 #if defined(OCB_THREADCHECK)
-// The named states in which the main thread may have the city. The state "nocity" (start-up, the region screen) joins here.
-inline bool CityStateNamed(const CityLockState& s) { return s.mode == SimThreadMode::Lockstep || s.exclusive > 0; }
+// The named states in which the main thread may have the city: a named scope, nocity, and a load that the loop has yet to hand over.
+inline bool CityStateNamed(const CityLockState& s) { return s.mode == SimThreadMode::Lockstep || s.exclusive > 0 || !s.cityUp || s.handOver; }
 inline void NoteMainOwner(CityLockState& s) {   // every way the main thread becomes owner (MainHasIt), and a frame that begins with the city
     if (!CityStateNamed(s)) s.unnamed = true;
 }
@@ -334,6 +338,7 @@ inline void Wake(CityLockState& s) {
     s.wake.notify_all();
 }
 inline void GiveMain(CityLockState& s) {   // a turn is over: nobody takes the lock back
+    s.handOver = false;   // given: a load owes it no longer
     EndMainPart(s);
     Give(s);
     Wake(s);
@@ -446,9 +451,12 @@ inline void RunWorker() {
 }  // namespace citylock
 
 // The main thread starts the simulation thread once, after the renderer is chosen; it takes the city lock first and keeps it.
-inline void CityStartWorker(SimThreadMode mode, CityWorkerHooks* hooks) {
+// cityUp false: it starts in nocity, as the game does on its start-up screens (SetCityUp).
+inline void CityStartWorker(SimThreadMode mode, CityWorkerHooks* hooks, bool cityUp = true) {
     CityLockState& s = CityLockData();
     if (mode == SimThreadMode::Off || s.worker.load() || !hooks) return;
+    s.cityUp = cityUp;
+    s.handOver = false;
     s.mode = mode;
     s.hooks = hooks;
     s.mainId = std::this_thread::get_id();
@@ -518,12 +526,12 @@ public:
         // Quit inside it: the lock is gone for good. The worker hidden inside it (CityHideWorker), shown again or not: the city stays with
         // this thread, and what was saved is of the city before.
         if (!took_ || !s.worker.load(std::memory_order_acquire) || s.switches != switches_) return;
+        // nocity (a leave, a load that failed), and a load that the frame has yet to hand over: this thread keeps the lock.
+        if (!s.cityUp || s.handOver) return;
         s.turns = turns_;
         s.stepsAlone = alone_;
         citylock::GiveMain(s);
     }
-    // The city's view went in it: this thread keeps the city after the scope, which has ended the turns already (CityKeepTurn).
-    void Keep() { took_ = false; }
     CityExclusive(const CityExclusive&) = delete;
     CityExclusive& operator=(const CityExclusive&) = delete;
 
@@ -536,13 +544,26 @@ private:
     CityNamedScope named_;
 };
 
+// The app says when a city comes (a load that succeeded) and when it goes (sc4/AppCity.cpp), inside its CityExclusive scope. In
+// nocity, the state on the start-up screens and the region screen, the main thread keeps the lock. Main thread.
+inline bool NoCity() { return !CityLockData().cityUp; }
+// A load that the loop has yet to hand over: until then the main thread keeps the city, with no window and no step for the simulation thread.
+inline bool HandOverDue() { return CityLockData().handOver && CityLockData().loop; }
+inline void SetCityUp(bool up) {
+    CityLockState& s = CityLockData();
+    s.cityUp = s.handOver = up;
+    if (up) return;
+    s.turns = s.stepsAlone = s.stepsHere = s.stepAsked = false;   // nothing of the city that went is left to draw or to step
+    s.pace.SetBehind(false);
+}
+
 // A release window (R1 to R3): the main thread gives up the city lock for the scope, in normal mode, at depth 0, before quit;
 // otherwise it does nothing. Leaving it the main thread takes the lock back (the turnstile) and runs the reacquire hook.
 class CityReleaseWindow {
 public:
     explicit CityReleaseWindow(int depth = 0) {   // depth 1: CityFreePart
         CityLockState& s = CityLockData();
-        open_ = OwnsCityLock() && s.worker.load(std::memory_order_acquire) && s.mode == SimThreadMode::Normal && s.nest == depth && !s.quit &&
+        open_ = OwnsCityLock() && s.worker.load(std::memory_order_acquire) && s.cityUp && s.mode == SimThreadMode::Normal && s.nest == depth && !s.quit && !HandOverDue() &&
                 (depth == 0 || s.parkDepth == 0) && std::this_thread::get_id() == s.mainId;
         if (!open_) return;
         {   // the day wait's baseline, before the worker can run: a day it passes right after the release counts
@@ -634,8 +655,9 @@ inline void CityNeed(CityNeedReason reason) {
 // what this turn does, so its ask is taken back and the next frame's stands instead, kPatientTries - 1 times in a row.
 inline bool CityBeginFrame(bool byTurns, bool wantsTurn, bool patient = false) {
     CityLockState& s = CityLockData();
-    // Not with a hidden worker (CityHideWorker), though byTurns may have been decided before the switch.
-    const bool turns = s.loop && byTurns && s.nest == 1 && s.parkDepth == 0 && s.worker.load(std::memory_order_acquire);
+    // Not with a hidden worker (CityHideWorker) or in nocity, though byTurns may have been decided before the switch; nor before a
+    // load's hand-over.
+    const bool turns = s.loop && byTurns && s.nest == 1 && s.parkDepth == 0 && s.worker.load(std::memory_order_acquire) && s.cityUp && !s.handOver;
     if (!turns) CityNeed(CityNeedReason::Frame);
     s.turns = turns;
     if (!turns) {
@@ -663,14 +685,12 @@ inline bool CityBeginFrame(bool byTurns, bool wantsTurn, bool patient = false) {
 // something else, the mod off, lockstep): this thread makes it now.
 inline bool CityHandStep(bool cityView) {
     CityLockState& s = CityLockData();
-    s.stepsHere = cityView && CityWorkerExists() && s.mode == SimThreadMode::Normal && s.nest == 1 && s.parkDepth == 0;
+    s.stepsHere = cityView && CityWorkerExists() && s.cityUp && !HandOverDue() && s.mode == SimThreadMode::Normal && s.nest == 1 && s.parkDepth == 0;
     s.stepAsked = s.stepsHere && (s.stepAsked || s.pace.StepDue(PerfNowMs()));
     s.stepsAlone = s.stepsHere && s.turns;
     if (!s.stepsHere) s.pace.SetBehind(false);
     return s.stepsHere;
 }
-// The city view went in this turn (a close, another city): the main thread keeps the city, as outside the loop.
-inline void CityKeepTurn() { CityLockData().turns = CityLockData().stepsAlone = false; }
 inline void CityEndFrame() {
     CityLockState& s = CityLockData();
     if (s.turns && s.nest == 1 && s.worker.load(std::memory_order_acquire) && OwnsCityLock()) citylock::GiveMain(s);
@@ -694,6 +714,23 @@ inline void CityHideWorker(bool hide) {
     s.mainHoldSince = s.mainPartSince = PerfNowMs();   // the perf log's: no hold of a whole tutorial
     s.hidden = s.mode.exchange(s.hidden, std::memory_order_relaxed);
     s.worker.store(!hide, std::memory_order_release);
+}
+// Whether the picture that is drawn now may be drawn again without the city: in a frame that goes by turns, and in a frame of the
+// loop whose hand-over is due, which makes the first such picture while it has the city. (handOver first: it is set only while the
+// main thread has the city, and the ones after it are the main thread's.)
+inline bool CityPictureStays() {
+    const CityLockState& s = CityLockData();
+    return s.turns || (s.handOver && s.loop && s.nest == 1 && s.worker.load(std::memory_order_acquire));
+}
+// The hand-over after a load, at the end of a frame of the ordinary loop, where nothing of the main thread's is left in the city: it
+// gives the city back, and the frames go by turns from here on. Outside the loop (and in lockstep) it keeps it, as ever.
+// pictureStands false: there is no picture yet that those frames could start from, and a later frame hands over.
+inline void CityHandOver(bool pictureStands = true) {
+    CityLockState& s = CityLockData();
+    // loop: a worker, normal mode. A hidden worker (CityHideWorker) is given nothing: a tutorial city keeps the city with the main thread.
+    if (!pictureStands || !s.handOver || !s.loop || !s.worker.load(std::memory_order_acquire) || s.nest != 1 || s.parkDepth != 0 || !OwnsCityLock()) return;
+    s.turns = s.stepsHere = s.stepsAlone = true;   // the steps come without a turn: a paused city gets its picture too
+    citylock::GiveMain(s);
 }
 // Quit (R4): once, from the main thread while it owns the lock. Quit and a permanent park are set, the lock is let go for good,
 // the worker is woken and joined; afterwards no worker exists (the owner checks take the main-thread path) and the reacquire

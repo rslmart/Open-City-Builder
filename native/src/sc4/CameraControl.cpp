@@ -239,6 +239,15 @@ bool cSC4CameraControl::ClampTargetToCity() {
     return true;
 }
 
+// The camera is worked out again without messages (the pitch is only read there) and the target is kept over the city. Then one target
+// update tells the terrain view, the model maker and the renderer (its visible terrain) that the visible area changed, as a scroll
+// does; the mod sends the camera-updated message for this.
+void cSC4CameraControl::SettleModernCamera() {
+    UpdateCameraPosition(kCameraUpdateCitySize);
+    ClampTargetToScrollBounds();
+    UpdateCameraPosition(kCameraUpdateTarget);
+}
+
 void cSC4CameraControl::ConvertWorldPointToCameraPlanePoint(const cS3DVector3& world, cS3DVector2& out) {
     const float x = world.x, y = world.y, z = world.z;
     const cS3DTransform& v = camera_->ViewXform();
@@ -502,20 +511,22 @@ void cSC4CameraControl::UpdateCameraZoomAndRotationParams() {
     pixelPerWorld_ = pixelMag / cityWidth;
     const float yaw = yaw_;
     const int rotation = rotation_;
-    const float pitch = moderncamera::EffectivePitch(kPitchViewAngle[zoom]);   // the table's angle; the player's with the mod "moderncamera"
+    const float pitch = drawn_ ? pitch_ : moderncamera::EffectivePitch(kPitchViewAngle[zoom]);   // the table's angle; the player's with the mod "moderncamera"
     const float a = citySizeX_ > 4096.0f ? citySizeX_ : 4096.0f;
     const float b = citySizeZ_ > 4096.0f ? citySizeZ_ : 4096.0f;
     const float diagonal = std::sqrt(b * b + a * a);
     const float sinPitch = std::sin(pitch), cosPitch = std::cos(pitch);
     const float reach = distance_ / cosPitch;
     pitch_ = pitch;
-    near_ = float(double(reach - diagonal / cosPitch) * 0.95);
-    far_ = 1.5f * reach;
+    if (!drawn_) {
+        near_ = float(double(reach - diagonal / cosPitch) * 0.95);
+        far_ = 1.5f * reach;
+    }
     const float halfW = float(double(viewportW_) * 0.5 * double(worldPerPixel_));
     const float halfH = float(double(viewportH_) * 0.5 * double(worldPerPixel_));
     const float angle = float(rotation) * kHalfPi + (yaw + kHalfPi);
     const float s = std::sin(angle), c = std::cos(angle);
-    if (moderncamera::Tilted()) {
+    if (!drawn_ && moderncamera::Tilted()) {
         // Port (built-in mod "moderncamera"; the original planes remain where they suffice): a ground point's depth is
         // reach less its offset from the base target (the city corner farthest from the camera) along the view. With the
         // target at height t, a point at height y on the view row `row` above the centre lies at depth
@@ -594,7 +605,7 @@ void cSC4CameraControl::UpdateCameraPositionParams() {
     ConvertWorldPointToCameraPlanePoint(cameraPos_, planePoint_);
     screenOffset_.x = planePoint_.x * pixelPerWorld_ + offset.x;
     screenOffset_.y = pixelPerWorld_ * planePoint_.y + offset.y;
-    moderncamera::LogCameraState(zoom_, magnification_, pitch_, rotation_, near_, far_, target_.x, target_.z);   // SC4_CAMLOG
+    if (!drawn_) moderncamera::LogCameraState(zoom_, magnification_, pitch_, rotation_, near_, far_, target_.x, target_.z);   // SC4_CAMLOG
 }
 
 void cSC4CameraControl::UpdateScrollBounds() {

@@ -49,6 +49,7 @@ public:
     // a move a handler posts (GZReleaseCapture re-posts the pointer) is seen after that handler returns, not inside it.
     void Pump() { DispatchPostedMouse(); ProcessPostedMessages(); }
     bool MessagesWait() const { return PostedMessageCount() != 0 || !postedMouse_.empty(); }   // Pump has something to do
+    bool InputWaits() const { return !postedMouse_.empty(); }   // ... and some of it is posted input
     std::function<void()> modalPump;   // keeps the host painting and pumping events while a modal window is up
     int modalCount = -1;               // the 0-based number of the dialog running now (RunModalLoop entries; test kits)
     bool modalDialogs = false;         // SC4GetPopupModalDialogsEnabled / Safe: true once modalPump can run a dialog

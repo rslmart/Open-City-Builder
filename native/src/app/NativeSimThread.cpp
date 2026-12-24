@@ -165,7 +165,7 @@ void StartSimThread(bool rendererIsGL, void (*cityServices)()) {
     platform::ToolEventQueue().hold = &InTurn;   // a tool's dialog
     static SimThreadHooks hooks;
     hooks.cityServices = cityServices;
-    platform::CityStartWorker(mode, &hooks);
+    platform::CityStartWorker(mode, &hooks, false);   // the start-up screens have no city
 }
 
 }  // namespace native

@@ -580,7 +580,11 @@ int main() {
                 CHECK(!platform::CityBeginFrame(true, false));
                 native::TickScriptsWithoutTurn(wanted, held, [&] { return server->HasScriptToGoOn(); },
                     [] { platform::ToolEventQueue().Drain([](const auto&) { return true; }, [](const auto& event) { event.call(); }); },
-                    g_messages, [&] { CHECK(!open); server->OnTick(16); }, [&] { return hooks.runs = leaves; });
+                    g_messages, [&] { CHECK(!open); server->OnTick(16); }, [&] {
+                        if (!leaves) return;
+                        platform::SetCityUp(false);   // the script left the city
+                        hooks.runs = true;
+                    });
                 CHECK(platform::OwnsCityLock() == leaves);
                 platform::CityEndFrame();
             };

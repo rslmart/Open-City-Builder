@@ -904,13 +904,19 @@ struct StubView3DWin final : IView3DWinHost {
     int DrawnZoom() override { return native::CityRenderer()->GetCameraControl()->Zoom(); }
     bool AskedView(int& zoom, int& rotation) override {
         sc4::cSC43DRender* render = native::CityRenderer();
-        if (!render || !(platform::OnSimThread() ? render->StepZooms() : render->ZoomsFreely())) return false;   // (a tool's thread: a key)
+        if (!render || !render->AsksFreely()) return false;
         const sc4::CameraZoomRotation view = render->AskedView();
         zoom = view.zoom;
         rotation = view.rotation;
         return true;
     }
     void AskView(int zoom, int rotation) override { native::CityRenderer()->AskView({zoom, rotation}); }
+    bool AskCamera(const sc4::moderncamera::Ask& ask) override {
+        sc4::cSC43DRender* render = native::CityRenderer();
+        if (!render || !render->AsksFreely()) return false;
+        render->AskCamera(ask);
+        return true;
+    }
     bool ShowsCityView() override {
         const sc4::cSC43DRender* render = native::CityRenderer();
         return !render || render->ShowsCityView();

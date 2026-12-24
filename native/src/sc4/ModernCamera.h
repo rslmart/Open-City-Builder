@@ -35,6 +35,8 @@ constexpr float kZoomRangeMagnificationMax = 2.0f;
 constexpr float kMinimumMagnification = 0.001f;             // safety bounds of any magnification
 constexpr float kMaximumMagnification = 10.0f;
 
+// The city's owner's: with the built-in mod "simthread" the drawing goes by its own camera (cSC4CameraControl::Mirror) and reads none
+// of it but `on`, which changes on the main thread only.
 struct State {
     bool on = false;            // the mod is on (the city view asks its host every frame)
     bool synced = false;        // `pitch` is the player's (the mod's anglesInitialized); until then the table angle shows
@@ -149,6 +151,27 @@ inline ZoomTarget ZoomByNotches(int zoom, float magnification, float wheelNotche
     targetMagnification = std::pow(2.0f, targetContinuousZoom - static_cast<float>(targetZoom));
     return {targetZoom, targetMagnification};
 }
+
+// ... inside the view's own limits. The upper one is a virtual zoom (4 at the lowest texture quality): above 1.5 the top stage counts as the next.
+inline ZoomTarget ZoomInView(int zoom, float magnification, float wheelNotches, int zoomMin, int zoomMax) {
+    ZoomTarget target = ZoomByNotches(zoom, magnification, wheelNotches, std::max(zoomMin, 0), std::min(zoomMax, 4));
+    if (target.zoom >= zoomMax && target.magnification > 1.5f) target.magnification = 1.5f;
+    return target;
+}
+
+// Port (built-in mod "simthread"): what the player asks of the camera without a turn; the next step does it (cSC43DRender::TakeViewMail).
+struct Ask {
+    float tilt = 0.0f, notches = 0.0f;   // both add up
+    int zoomMin = 0, zoomMax = 5;        // the view's limits
+    bool level = false;                  // a key asked for a shipped zoom level: the magnification inside the stage goes first
+    void Add(const Ask& more) {
+        notches = (more.level ? 0.0f : notches) + more.notches;
+        level = level || more.level;
+        tilt += more.tilt;
+        zoomMin = more.zoomMin;
+        zoomMax = more.zoomMax;
+    }
+};
 
 // GetOnScreenZoomLevel: the doublings of on-screen size from stage 0 at magnification 1. `stagePixels` is
 // kViewportCellPixelWidth (the mod's kZoomStageLevels are the same ratios, measured). The mod also subtracts its ortho

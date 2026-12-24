@@ -1,6 +1,7 @@
 #include "app/FshTexture.h"
 #include <algorithm>
 #include <array>
+#include <cfloat>
 #include "app/NativeCity.h"
 #include "app/NativeGroundScene.h"
 #include "app/NativeSceneTextures.h"
@@ -594,10 +595,10 @@ bool TerrainViewCullingInfo(int& rowBegin, int& rowEnd, const std::int32_t*& col
 // Built-in mod "simthread": the camera that the caller goes by may have moved without a message to the terrain view (the drawing has one
 // of its own; the city's follows it in a step). Main thread.
 static void NoteView(sc4::cSC43DRender& render) {
-    static std::array<float, 4> before{};
+    static std::array<float, 5> before{};
     const sc4::cSC4CameraControl* control = render.GetCameraControl();
     if (!g_terrainView || !control) return;
-    const std::array<float, 4> now{control->LevelOffset().x, control->LevelOffset().y, control->PixelPerWorld(), static_cast<float>(control->Rotation())};
+    const std::array<float, 5> now{control->LevelOffset().x, control->LevelOffset().y, control->PixelPerWorld(), static_cast<float>(control->Rotation()), control->PitchAngle()};
     if (now == before) return;
     before = now;
     g_terrainView->ViewMoved();
@@ -620,7 +621,28 @@ ViewHost g_viewHost;
 scene::TerrainState TerrainViewCityState(sc4::cSC43DRender& render) {
     SC4ViewUtilities* utilities = render.GetViewUtilities();
     if (!g_terrainView || !utilities || !g_groundScene || g_terrainView->Terrain() != &g_groundScene->Terrain()) return {};
-    return g_terrainView->CityState(utilities->Zoom(), utilities->Rotation());
+    const scene::TerrainState state = g_terrainView->CityState(utilities->Zoom(), utilities->Rotation());
+    if (!state.plumbing) return g_terrainView->TakePipes({}), state;
+    // The cells that this view shows, between the lowest and the highest ground, and not those that were drawn last: it may have jumped.
+    const auto& corner = utilities->ViewFrustumBounds().corner;   // four near ones, then the far ones
+    float low[2] = {FLT_MAX, FLT_MAX}, high[2] = {-FLT_MAX, -FLT_MAX};
+    for (int i = 0; i < 4; ++i)
+        for (const float height : {state.lowest, state.highest}) {
+            const float along = (height - corner[i][1]) / (corner[i + 4][1] - corner[i][1]);
+            for (int axis = 0; axis < 2; ++axis) {
+                const float at = corner[i][axis * 2] + along * (corner[i + 4][axis * 2] - corner[i][axis * 2]);
+                low[axis] = std::min(low[axis], at);
+                high[axis] = std::max(high[axis], at);
+            }
+        }
+    constexpr float kCell = 16.0f, kMost = 100000.0f;
+    const auto cell = [&](float at) { return static_cast<std::int32_t>(std::clamp(at, -kMost, kMost) / kCell); };
+    const auto changed = g_terrainView->TakePipes({cell(low[0]), cell(low[1]), cell(high[0]), cell(high[1])});
+    if (platform::CitySimThreadMode() != platform::SimThreadMode::Normal) return state;   // lockstep draws them when something else redraws the place
+    for (const sc4::TerrainRect& r : changed)
+        render.RedrawPlace({{static_cast<float>(r.left) * kCell, state.lowest, static_cast<float>(r.top) * kCell},
+                            {static_cast<float>(r.right + 1) * kCell, state.highest, static_cast<float>(r.bottom + 1) * kCell}});
+    return state;
 }
 // Before a picture whose static view is drawn without the city. The shadows and decals are
 // drawn within the rows that are in view, which the terrain's own draw would only work out later.
@@ -643,9 +665,6 @@ void FollowDrawnView(sc4::cSC43DRender& render) {
     rows.rowBegin = std::max(0, rows.rowBegin);
     rows.rowEnd = std::min(static_cast<int>(g_terrainView->Terrain()->CellCountZ()), rows.rowEnd);
     g_groundScene->drawing.Build(&rows);
-}
-void ReadyTerrainViewPlace(sc4::cSC43DRender& render) {
-    if (g_terrainView && g_groundScene->drawing.Terrain().plumbing) g_terrainView->TakePlumbing(DrawContext(*render.GetDrawContext(), *render.DrawnView(), 0));
 }
 void PrepareTerrainView() {
     if (g_terrainView) g_terrainView->TakeGround();
