@@ -204,8 +204,9 @@ void cSC4AdvisorUIAdvisorWinProc::ShowWindow() {
     else EnableAllAdvisorWinProcs(true);
     if (ask) {
         chosen_ = true;
+        AskMoods();
         if (advisor_) AskList();
-        return AskMoods();   // its answer shows the window
+        return;   // the last answer shows the window
     }
     visible_ = true;
     chosen_ = false;
@@ -350,7 +351,7 @@ void cSC4AdvisorUIAdvisorWinProc::SetAllMoods() {
         cISC4Advisor* advisor = g_host ? g_host->Advisor(kAdvisorWindowAdvisorIds[i]) : nullptr;
         heads_[i]->SetMood(get_advisor_mood(advisor));
     }
-    if (chosen_) Appear();   // port: what it waited for has been read
+    if (chosen_ && !advisor_) Appear();   // port: what it waited for has been read
 }
 
 void cSC4AdvisorUIAdvisorWinProc::Appear() {
@@ -368,8 +369,8 @@ void cSC4AdvisorUIAdvisorWinProc::AskMoods() {
     }, [this](const auto& moods) {
         for (int i = 0; i < kAdvisorWindowAdvisorCount; ++i)
             if (heads_[i]) heads_[i]->SetMood(moods[i]);
-        if (!chosen_) return;
-        if (!advisor_) missed_ = false;
+        if (!chosen_ || advisor_) return;   // an advisor's list is what its window waits for
+        missed_ = false;
         Appear();
     });
 }
@@ -388,10 +389,11 @@ void cSC4AdvisorUIAdvisorWinProc::AskList() {
         }
         return listed;
     }, [this](const auto& listed) {
+        if (news_) return AskList();   // what the window has heard since may not be in it
         messages_ = listed;
         updateBodyTextCtrl();
-        missed_ = news_;          // news that came since it was asked may not be in it
-        if (news_) AskList();
+        missed_ = false;
+        if (chosen_) Appear();
     });
 }
 
@@ -408,6 +410,7 @@ void cSC4AdvisorUIAdvisorWinProc::GetMessageList(cISC4Advisor* advisor) {
     for (auto it = advices_.rbegin(); it != advices_.rend(); ++it) AddMessage(it->first.get());
     if (cShownAdvice::Used()) advices_.clear();   // port: the copies are what is kept
     SetAllMoods();
+    if (chosen_) Appear();
 }
 
 // @ 0x001ff590.
@@ -416,6 +419,8 @@ void cSC4AdvisorUIAdvisorWinProc::SetAllAdvisorsWindow() {
     SetVisible(Child(kAdvisorWindowLarge), false);
     SetVisible(Child(kAdvisorWindowAll), true);
     RemoveSingleAdvisorWinProc(advisorId_);
+    listToken_.Cancel();   // port: an answer under way is of the advisor that was shown, and the window waits for it no more
+    if (chosen_.exchange(false)) visible_ = true;
     advisor_ = nullptr;
     advisorIndex_ = -1;
     advisorId_ = -1;

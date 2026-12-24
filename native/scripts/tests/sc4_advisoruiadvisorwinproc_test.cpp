@@ -579,7 +579,10 @@ void TestWithoutCity() {
         CHECK(proc->IsVisible() && !host.small->GetFlag(kWinVisible));
         message = sent(kAdvisorWindowAdviceAdded, late, [&] { advices[AdviceRef(&late)] = 2; });   // after the list was read
         proc->DoMessage(message.get());
-        wait([&] { return host.small->GetFlag(kWinVisible) && list.entries.size() == 3; });
+        platform::ToolReplyQueue().Run();   // the older list: thrown away, and the window waits for the one with all of them
+        CHECK(!host.small->GetFlag(kWinVisible) && list.entries.size() == 2);
+        wait([&] { return host.small->GetFlag(kWinVisible); });
+        CHECK(list.entries.size() == 3);
 
         // Hidden again before the answer: it stays hidden.
         proc->HideWindow();
@@ -590,6 +593,19 @@ void TestWithoutCity() {
         platform::ToolReplyQueue().Run();
         CHECK(!proc->IsVisible() && !host.small->GetFlag(kWinVisible));
         CHECK_EQ(g_taken, 0);
+        // A list under way, and the player goes back to all advisors: it is not shown, and the window opens without it.
+        proc->ShowWindow();
+        sent(kAdvisorWindowAdviceChanged, first, [] {});
+    }
+    const int cleared = list.clears;
+    Click(proc, host.all, kAdvisorWindowToAll[0]);
+    CHECK(proc->IsVisible() && host.all->GetFlag(kWinVisible) && proc->Head(1) && proc->Head(1)->Enabled());
+    platform::ToolReplyQueue().Run();
+    CHECK(list.clears == cleared && proc->Needs(&news) == platform::TurnNeeds::Need::Free);
+    {
+        const platform::CityReleaseWindow window;   // shown, not only chosen: nothing is asked again
+        proc->HideWindow();
+        CHECK(!host.all->GetFlag(kWinVisible));
     }
     proc->Shutdown();
     proc->Release();
