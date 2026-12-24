@@ -1,8 +1,10 @@
 // A test script's verbs with the simulation thread (built-in mod "simthread", port) go the way a player's input goes, in the game's own
 // loop and while the city is free, so that a scripted play measures what a player gets. MoveScriptView: the camera verbs camscroll, zoom,
-// rotate and look, on the main thread's camera. PlayScriptInput: the verbs that push input or run what a key runs.
+// rotate and look, on the main thread's camera. PlayScriptInput: the verbs that push input or run what a key runs. WaitForModels: the wait
+// after a view change.
 #pragma once
 
+#include <atomic>
 #include <functional>
 
 #include "app/CityInbox.h"
@@ -40,6 +42,22 @@ inline void PlayScriptInput(const std::function<void()>& frame, const std::funct
     if (loop.Open()) frame();   // from here on the city is free between frames
     input();
     for (int i = 0; loop.Open() && i < 2000 && waits(); ++i) frame();
+}
+
+// The view has its models (app/NativeModelMaker.h), as the city's owner saw it with its last picture: what the script reads without the city.
+inline std::atomic<bool> g_modelsIn{true};
+
+// The script's wait for them, in the game's own loop. `now` asks the loader: with the city only. Returns the frames waited, at most `most`.
+inline int WaitForModels(const std::function<void()>& frame, const std::function<bool()>& now, int most) {
+    int frames = 0;
+    bool turns = false;
+    {
+        const platform::CityLoop loop;
+        turns = loop.Open();
+        for (; frames < most && !(platform::OwnsCityLock() ? now() : g_modelsIn.load(std::memory_order_acquire)); ++frames) frame();
+    }
+    if (turns && frames) frame();   // with the city again: the script's picture has them
+    return frames;
 }
 
 }  // namespace native

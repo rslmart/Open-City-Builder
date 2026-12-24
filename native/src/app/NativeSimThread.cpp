@@ -21,6 +21,7 @@
 #include "app/NativeMods.h"
 #include "app/NativeSceneTextures.h"
 #include "app/InTurn.h"
+#include "app/ScriptView.h"
 #include "app/NativeZoneTool.h"
 #include "app/ShownCity.h"
 #include "gz/cGZMessageServer2.h"
@@ -98,6 +99,7 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         const double moved = platform::PerfNowMs();
         LoadWantedTextures();   // what the drawing asked for in vain
         const bool held = NativeModelLoaderHoldsPicture();   // a load's first slice is half made: the picture from before stays
+        g_modelsIn = NativeModelLoaderViewCovered();   // before the picture: who waits for both reads this with it (app/ScriptView.h)
         if (!held) PublishStepPicture();
         const auto* messages = static_cast<const cGZMessageServer2*>(SL::spMS2);
         const sc4::cSC43DRender* render = CityRenderer();

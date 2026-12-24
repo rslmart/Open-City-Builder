@@ -1227,8 +1227,7 @@ void Frame();
 void WaitForViewModels() {
     static const bool off = std::getenv("SC4_NOMODELWAIT") != nullptr;
     if (off) return;
-    int frames = 0;
-    for (; frames < 2000 && !native::NativeModelLoaderViewCovered(); ++frames) { Frame(); Nap(); }
+    const int frames = native::WaitForModels([] { Frame(); Nap(); }, &native::NativeModelLoaderViewCovered, 2000);
     if (frames) std::printf("models: the view was covered after %d frames\n", frames);
 }
 
@@ -1329,6 +1328,7 @@ void NoteSceneMemory(sc4::cSC43DRender& render, const sc4::cGroundScene& ground)
 void PrepareScene(bool mayRelease) {
     if (!platform::CityWorkerExists()) return;
     native::g_shownCity.Publish();   // what the main thread's turn changed
+    native::g_modelsIn = native::NativeModelLoaderViewCovered();
     native::PublishToolState();
     sc4::cSC43DRender* render = native::CityRenderer();
     sc4::cGroundScene* ground = render && render->Movers() ? native::g_groundScene : nullptr;
@@ -2841,29 +2841,33 @@ int RunScenario(const std::string& path) {
             float x = 0, y = 0, dx = 0, dy = 0;
             int ms = 0;
             words >> x >> y >> dx >> dy >> ms;
+            bool pressed = false;   // not gButtons: with the simulation thread a press may wait in the line
             const auto push = [&](SDL_EventType type, float px, float py) {
                 SDL_Event e{};
                 e.type = type;
                 if (type == SDL_EVENT_MOUSE_MOTION) {
                     e.motion.windowID = SDL_GetWindowID(gWindow); e.motion.x = px; e.motion.y = py;
-                    e.motion.state = type == SDL_EVENT_MOUSE_MOTION && (gButtons & SDL_BUTTON_RMASK) ? SDL_BUTTON_RMASK : 0;
+                    e.motion.state = pressed ? SDL_BUTTON_RMASK : 0;
                 } else {
+                    pressed = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
                     e.button.windowID = SDL_GetWindowID(gWindow); e.button.button = SDL_BUTTON_RIGHT;
                     e.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN; e.button.clicks = 1; e.button.x = px; e.button.y = py;
                 }
                 SDL_PushEvent(&e);
             };
-            push(SDL_EVENT_MOUSE_MOTION, x, y); PumpEvents(); Frame(); Nap();
-            push(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y); PumpEvents(); Frame(); Nap();
-            for (int step = 1; step <= 10; ++step) { push(SDL_EVENT_MOUSE_MOTION, x + dx * step / 10, y + dy * step / 10); PumpEvents(); Frame(); Nap(); }
-            const double end = ScriptNowMs() + ms;
-            for (int n = 0; ScriptNowMs() < end; ++n) {   // the hand is never quite still: a pixel either way
-                push(SDL_EVENT_MOUSE_MOTION, x + dx + float(n % 3 - 1), y + dy);
-                PumpEvents(); Frame(); Nap();
-            }
-            if (const char* held = std::getenv("SC4_VIEWDRAG_SHOT")) WritePng(held);   // the drag's picture while still held
-            push(SDL_EVENT_MOUSE_BUTTON_UP, x + dx, y + dy); PumpEvents(); Frame(); Nap();
-            for (int i = 0; i < 5; ++i) { PumpEvents(); Frame(); Nap(); }
+            PlayInput([&] {
+                push(SDL_EVENT_MOUSE_MOTION, x, y); PumpEvents(); Frame(); Nap();
+                push(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y); PumpEvents(); Frame(); Nap();
+                for (int step = 1; step <= 10; ++step) { push(SDL_EVENT_MOUSE_MOTION, x + dx * step / 10, y + dy * step / 10); PumpEvents(); Frame(); Nap(); }
+                const double end = ScriptNowMs() + ms;
+                for (int n = 0; ScriptNowMs() < end; ++n) {   // the hand is never quite still: a pixel either way
+                    push(SDL_EVENT_MOUSE_MOTION, x + dx + float(n % 3 - 1), y + dy);
+                    PumpEvents(); Frame(); Nap();
+                }
+                if (const char* held = std::getenv("SC4_VIEWDRAG_SHOT")) WritePng(held);   // the drag's picture while still held
+                push(SDL_EVENT_MOUSE_BUTTON_UP, x + dx, y + dy); PumpEvents(); Frame(); Nap();
+                for (int i = 0; i < 5; ++i) { PumpEvents(); Frame(); Nap(); }
+            });
         } else if (command == "audit") {   // audit: renderer models made for another zoom (stale models drawing over new ones)
             native::AuditRendererModels();
         } else if (command == "probe") {   // probe X Y: the buildings around the ground under a logical view point

@@ -630,6 +630,20 @@ int main() {
         native::PlayScriptInput(view.frame, [&] { return waited-- > 0; }, [&] { CHECK(!OwnsCityLock()); ++pressed; });
         CHECK(pressed == 1 && waited < 0 && OwnsCityLock() && !s.loop);
     }
+    {   // a script's wait for the view's models: the game's own loop, so the city is free between its frames, and the loader is asked with the
+        // city only; after the wait one more frame, which has it
+        native::g_modelsIn = false;
+        int frames = 0, asked = 0;
+        const auto frame = [&] {
+            const NestScope nest;
+            CityBeginFrame(true, false);
+            CityEndFrame();
+            if (++frames == 3) native::g_modelsIn = true;
+        };
+        CHECK(native::WaitForModels(frame, [&] { CHECK(OwnsCityLock()); ++asked; return false; }, 10) == 3);
+        CHECK(frames == 4 && asked == 1 && OwnsCityLock() && !CityLockData().loop);
+        native::g_modelsIn = true;
+    }
     // quit after a cut tick: the main thread got the lock back mid-tick, then quits; the worker exits and is joined
     fake.tickMs = 400.0;
     { CityReleaseWindow window; Sleep(10); }
