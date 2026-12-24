@@ -586,7 +586,8 @@ public:
     SC4QuadGrid* CreateQuadGrid();                                  // @ 0x1007604c2
     void UpdateViewportRect(const cRZRect& rect);                   // @ 0x100764096
     void TurnOnLighting(bool enable);                               // @ 0x100764062
-    void RedrawPlace(const cS3DBoundingBox& box) { QueueDirtyRectangleForBox(kViewUpdateDirtyRectPartial, box.min, box.max, nullptr, 0); }   // port
+    // port: at once, in the frame that hears of it: as if it had waited for longer than any place does (DirtyIsDue)
+    void RedrawPlace(const cS3DBoundingBox& box) { QueueDirtyRectangleForBox(kViewUpdateDirtyRectPartial, box.min, box.max, nullptr, 1000); }
     void AddDirtyRectangle(int kind, const cRZRect& rect, s3d::cIS3DModelInstance* model, int extra, std::uint32_t thing = 0);   // @ 0x100769c44
     void DoViewTranslationChange3();                                // @ i386 0x00504c0c
     // The view's centre on the terrain, its reach and the visible terrain rectangle, kept in the view utilities.
