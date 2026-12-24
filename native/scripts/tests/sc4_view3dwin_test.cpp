@@ -1464,10 +1464,10 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         CHECK(view.GZOnMouseMove(20, 20, 0x10) && view.GZOnMouseExit(nullptr) && wait(done));
     }
     CHECK(log.heard == "s:move s:exit ");
-    {   // the toolbar's clicks: the speed and the pause go to the simulation thread, the menus wait for a turn
+    {   // the toolbar's clicks: the speed and the pause go to the simulation thread, the building menus wait for a turn
         const auto hears = [&](std::uint64_t command, std::uint32_t button) { return view.HearsFree(cGZMessage{kGZMsgCommand, command, button, 0}); };
         CHECK(hears(gz::kBtnCmdActivated, 0x4a4fbb60) && hears(gz::kBtnCmdActivated, 0xc998bb81) && hears(gz::kBtnCmdHoverChanged, 0xa994824d));
-        CHECK(!hears(gz::kBtnCmdActivated, 0xa994824d) && !hears(gz::kBtnCmdActivated, 0x4992046a) && !hears(gz::kBtnCmdOnChanged, 0x2988bc85));
+        CHECK(!hears(gz::kBtnCmdActivated, 0x37) && !hears(gz::kBtnCmdActivated, 0x4992046a) && !hears(gz::kBtnCmdOnChanged, 0x2988bc85));
         // the speed selector's arrows and the mission panel's less / more
         CHECK(hears(gz::kBtnCmdActivated, 0x0cbc4f11) && hears(gz::kBtnCmdActivated, 0x0cbc4f13));
         CHECK(hears(gz::kBtnCmdActivated, 0x4bb92c20) && hears(gz::kBtnCmdActivated, 0x4bb92c21));
@@ -1619,7 +1619,101 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     view.SetKeyAccelerator(nullptr);
     host.toolToCreate->Release();
     host.toolToCreate = nullptr;
+    // a catalog's click and a tool's button, without a turn: the tool is made with the city, and a press behind the click is that tool's
+    ControlLog lotLog;
+    lotLog.hovers = lotLog.presses = lotLog.captures = lotLog.stacks = true;
+    host.toolToCreate = new TestControl(lotLog);
+    host.toolToCreate->AddRef();
+    const auto button = [&](std::uint32_t id) { return view.HearsFree(cGZMessage{kGZMsgCommand, gz::kBtnCmdActivated, id, 0}); };
+    CHECK(button(0xe999c820) && !button(0x8b96b73e));   // the bulldozer, not the routes' query
+    cGZMessage lot{kMsgViewCommand, kCmdViewCatalogItem, 0x6a2b245f, 5};
+    CHECK(view.InputFree(lot) && !view.InputFree(cGZMessage{kMsgViewCommand, kCmdViewCatalogItem, 0x6a5ac478, 5}));   // not a global terrain tool
+    CHECK(view.InputFree(cGZMessage{kMsgViewCommand, kCmdViewCatalogItem, 0x6a5ac478, 7}));   // but level terrain, a terrain brush, a disaster
+    CHECK(view.InputFree(cGZMessage{kMsgViewCommand, kCmdViewCatalogItem, 0x4a2b2462, 5}) && view.InputFree(cGZMessage{kMsgViewCommand, kCmdViewCatalogItem, 0x4a2b2464, 5}));
+    platform::ToolEventQueue().Publish(view.ToolsNow());
+    CHECK(!platform::ToolEventQueue().State().captures && !platform::ToolEventQueue().Changing());
+    hooks.stops = true;
+    mgr.capture = nullptr;
+    {
+        const platform::CityReleaseWindow free;
+        CHECK(view.DoMessage(lot) && platform::ToolEventQueue().Changing());
+        CHECK(view.GZOnMouseDownL(310, 10, 0x10) && mgr.capture == self);   // though the tools there are say nothing of a capture
+        CHECK(wait([] { return platform::ToolEventQueue().WaitsForTurn(); }));
+    }
+    CHECK(!view.GetCurrentViewInputControl() && lotLog.inits == 0);
+    hooks.HandleToolEvents();
+    CHECK(view.GetCurrentViewInputControl() == host.toolToCreate && host.lastPlaceLot == 5 && lotLog.heard == "m:move m:down ");
+    platform::ToolReplyQueue().Run();
+    CHECK(mgr.capture == nullptr);   // beyond x 300 the tool took nothing
+    platform::ToolEventQueue().Publish(view.ToolsNow());
+    CHECK(!platform::ToolEventQueue().Changing());
+    hooks.stops = false;
+    CHECK(view.RemoveCurrentViewInputControl(false));
+    platform::ToolEventQueue().Publish(view.ToolsNow());
+    lotLog.heard.clear();
+    {   // ... and on the simulation thread
+        const platform::CityReleaseWindow free;
+        CHECK(view.DoMessage(lot) && view.GZOnMouseDownL(11, 10, 0x10) && wait(done));
+    }
+    CHECK(view.GetCurrentViewInputControl() == host.toolToCreate && lotLog.heard == "s:move s:down ");
+    platform::ToolReplyQueue().Run();
+    CHECK(view.RemoveCurrentViewInputControl(false));
+    mgr.capture = nullptr;
+    host.toolToCreate->Release();
+    host.toolToCreate = nullptr;
     host.canZone = zones;
+    {   // a menu made of a script shows at once: the tool goes with the city, and a press behind the button is not that tool's
+        ControlLog menuLog;
+        menuLog.hovers = menuLog.presses = menuLog.stacks = true;
+        auto* const tool = new TestControl(menuLog);
+        tool->AddRef();
+        view.SetCurrentViewInputControl(tool, 2);
+        auto* const menu = new cGZWin(&mgr);
+        menu->AddRef();
+        menu->SetArea(0, 0, 10, 10);
+        host.scriptWindows[0xc99237a0] = menu;
+        platform::ToolEventQueue().Publish(view.ToolsNow());
+        CHECK(button(0xa994824d) && button(0x8991ee08));   // a mayor menu, a landscape one
+        menuLog.heard.clear();
+        {
+            const platform::CityReleaseWindow free;
+            cGZMessage click{kGZMsgCommand, gz::kBtnCmdActivated, 0xa994824d, 0};
+            CHECK(view.DoMessage(self, click));
+            CHECK(View3DWinTestAccess::SecondaryMenuState(view) == 0xc99237a0 && platform::ToolEventQueue().Changing());
+            CHECK(view.GZOnMouseDownL(11, 10, 0x10) && wait(done));
+        }
+        CHECK(!view.GetCurrentViewInputControl() && menuLog.heard.empty());
+        platform::ToolReplyQueue().Run();
+        platform::ToolEventQueue().Publish(view.ToolsNow());
+        view.CloseSecondaryMenu();
+        host.scriptWindows.erase(0xc99237a0);
+        menu->Release();
+        tool->Release();
+        mgr.capture = nullptr;
+    }
+    {   // the landscape palette's brushes: the simulation thread looks the default one up, and makes the tool
+        ControlLog brushLog;
+        brushLog.stacks = true;
+        host.toolToCreate = new TestControl(brushLog);
+        host.toolToCreate->AddRef();
+        host.toolTypes.clear();
+        host.terrain.brushCalls = 0;
+        CHECK(button(0xea32ddbb) && button(0x899231e6));
+        for (const std::uint32_t id : {0xea32ddbbu, 0x899231e6u}) {
+            {
+                const platform::CityReleaseWindow free;
+                cGZMessage click{kGZMsgCommand, gz::kBtnCmdActivated, id, 0};
+                CHECK(view.DoMessage(self, click) && wait(done));
+            }
+            CHECK(view.GetCurrentViewInputControl() == host.toolToCreate);
+            platform::ToolReplyQueue().Run();
+            CHECK(view.RemoveCurrentViewInputControl(false));
+        }
+        CHECK((host.toolTypes == std::vector<std::uint32_t>{0xea33e2fdu, 0x77u}) && host.terrain.brushCalls == 1 && host.terrain.brush == 6);
+        host.toolToCreate->Release();
+        host.toolToCreate = nullptr;
+        mgr.capture = nullptr;
+    }
     TestDragOverPanel(hooks, &host);
     TestToolEventEntry(view, hooks);
     platform::ToolEventQueue().Drop();

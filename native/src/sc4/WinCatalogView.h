@@ -79,7 +79,7 @@ public:
     bool GZOnMouseUpL(int x, int y, std::uint32_t modifiers) override;    // @ 0x1002fdf96 (+ thunk 0x1002fe092)
     bool GZOnMouseWheel(int x, int y, std::uint32_t modifiers, int delta) override;   // @ 0x1002fe0a4 (+ thunk 0x1002fe0f8)
 
-    bool InputFree(const cGZMessage& m) const override { return IsMouse(m) && m.type != kGZMsgMouseUpL; }   // port: the list and its texts are its own; a click takes a tool
+    bool InputFree(const cGZMessage& message) const override;   // port: the list and its texts are its own; a click is as free as its tool
 
     void AddItem(cISC4CatalogItem* item) override;     // @ 0x1002fd518
     cISC4CatalogItem* GetItem(int) override { return nullptr; }   // @ 0x1002fd574: quirk, always null

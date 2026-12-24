@@ -1437,7 +1437,7 @@ void TickAutoSave() { native::TickAutoSave(ScriptNowMs(), (gButtons & SDL_BUTTON
 void FrameFree() {
     TickDrawSystem();
     if (gMessages2) gMessages2->SendFree();   // the figures that the windows show
-    if (native::HeldInput().Empty() && !platform::ToolEventQueue().State().router) gMgr->PumpFreeMouse();
+    if (native::HeldInput().Empty() && !platform::ToolEventQueue().State().router) gMgr->PumpFree();
     const bool posted = gMgr->MessagesWait(), messages = SL::spMS->GetMessageQueueSize() != 0;
     PumpTimers(cRZCallbackTimer::kWindow);
     cSC4App* app = native::BootApplication();
@@ -2253,14 +2253,13 @@ void HoldEvent(const SDL_Event& e) {
 // A mouse event that nobody who hears of it needs the city for is handled at once and asks for no turn: the window under the mouse (or the one
 // that has captured it), its procedure and filters, the window that the mouse leaves and those that a press gives and takes the keyboard
 // (cGZWinMgrBase::NeedsCity). The city view says so for the moves and the left button while its tools can hear of them from the simulation
-// thread (platform/ToolEvents.h). Nothing held may have come before it: the order is the events' own. The keys go the same way while the view
-// has the keyboard and its tools take them so. A character is no tool's then; one that follows a shortcut's key does not go to what the shortcut
-// opens. While a tutorial runs all waits, it filters the clicks.
+// thread (platform/ToolEvents.h). Nothing held may have come before it: the order is the events' own. While a tutorial runs all waits, it
+// filters the clicks. The keys go the same way while the view has the keyboard and its tools hear them through the queue. A character is no
+// tool's then; one that follows a shortcut's key does not go to what the shortcut opens.
 bool HandleNow(const SDL_Event& e) {
     sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
     if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP || e.type == SDL_EVENT_TEXT_INPUT) {
-        if (!view || !native::HeldInput().Empty() || !platform::ToolEventQueue().State().keys || gMgr->GZGetFocus() != view->AsIGZWin()) return false;
-        if (!gMgr->PumpFreeMouse()) return false;   // what was posted before comes first, and wants a turn
+        if (!view || !native::HeldInput().Empty() || !platform::ToolEventQueue().State().keys || !gMgr->PumpFree() || gMgr->GZGetFocus() != view->AsIGZWin()) return false;
         platform::ToolEventQueue().keys = native::InputMods();
         HandleEvent(e);
         return true;
@@ -2284,7 +2283,7 @@ bool HandleNow(const SDL_Event& e) {
     std::string why;
     if (!native::HeldInput().Empty()) why = "queue";
     else if (platform::ToolEventQueue().State().router) why = "tutorial";
-    else if (!gMgr->PumpFreeMouse()) why = "posted";
+    else if (!gMgr->PumpFree()) why = "posted";
     else if (const cIGZWin* window = gMgr->NeedsCity(native::WinMgr::InputMouse(type, at.x, at.y, ButtonFlags(buttons)))) {
         char id[24];
         std::snprintf(id, sizeof id, "window:%08x", window->GetID());

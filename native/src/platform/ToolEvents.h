@@ -2,10 +2,11 @@
 // simulation thread hands the events on between two ticks, also while the simulation is paused; a turn does it first, so that nothing the
 // turn handles overtakes them. Each event is handed on, none merged: the city situations' tool tells two moves from one (the first leaves
 // an indicator, the second takes the next).
-// Moves, the left button's press and release, the mouse that leaves the view (Exit), the view's commands that change the tool stack (its id: the
-// tool is made where the command is carried out), calls for the city that a window or a sound makes without a turn (Call: the speed, a pause), and
-// the keys, while all tools hear them so (ToolState::keys), all in the same order. A change of the stack in a turn hands on first what waits here.
-// A dialog that a tool opens (Ask) is the main thread's, in a turn; its answer comes back through this queue, before the events behind it.
+// Moves, the left button's press and release, the mouse that leaves the view (Exit), calls for the city that a window or a sound makes
+// without a turn (Call: the speed, a pause), the view's commands that change the tool stack (its id: the tool is made where the command is
+// carried out), and the keys, while all tools hear them so (ToolState::keys): all in the same order. A change of the stack in a turn hands
+// on first what waits here. A dialog that a tool opens (Ask) is the main thread's, in a turn; its answer comes back through this queue,
+// before the events behind it.
 // The tools' answers for the windows (texts at the pointer, the cost, the cursor, the capture) go the other way through ToolReplies.
 #pragma once
 
@@ -31,10 +32,12 @@ struct ToolEvent {
     std::uint32_t id = 0;     // Command: which; the key
     double at = 0;            // when it was sent
     std::function<void()> call = {};   // Call: made with the city, by whoever has it next
+    std::uint32_t item = 0;   // Command: 0, the view's command `id`; else the catalog item `id` of this type
     bool Mouse() const { return kind <= ToolEventKind::UpL; }
     bool Key() const { return kind >= ToolEventKind::KeyDown; }
     bool ModifierKey() const { return Key() && id - 0x10u < 3u; }   // Shift, Control, Alt: no shortcut is one alone
     bool Pressed() const { return Mouse() && (kind != ToolEventKind::Move || (mods & 0x10) != 0); }   // a part of a drag or a click
+    bool MayChangeTools() const { return kind == ToolEventKind::Command || (kind == ToolEventKind::KeyDown && !ModifierKey()); }
 };
 
 struct ToolState {
@@ -71,6 +74,7 @@ public:
     // The main thread, which does not have the city.
     void Push(ToolEvent event) {
         event.at = PerfNowMs();
+        if (event.MayChangeTools()) changing_.fetch_add(1, std::memory_order_relaxed);
         {
             const std::lock_guard<std::mutex> lock(mutex_);
             waiting_.push_back(std::move(event));
@@ -116,6 +120,7 @@ public:
             AssertCityOwner("the tools' events");
             const EventMods held(event.Mouse() || event.Key() ? static_cast<int>(event.mods & 7) : -1);
             handle(std::as_const(event));
+            if (event.MayChangeTools()) ++changed_;
         }
     }
     // A dialog. The simulation thread asks; the main thread makes `show` in its next turn, all of it: the windows, the loop, what they say. What
@@ -192,6 +197,8 @@ public:
         CityLockData().asking = false;
         turn_.store(false, std::memory_order_relaxed);
         CityLockData().toolEvents.store(false, std::memory_order_relaxed);
+        changing_.store(0, std::memory_order_relaxed);
+        changed_ = 0;
         Publish({});
     }
     Waits TakeWaits() {   // since the last call
@@ -204,7 +211,10 @@ public:
         state_.store(std::uint64_t{s.top} | std::uint64_t{s.depth} << 32 | std::uint64_t{s.hover} << 40 | std::uint64_t{s.selfScrolling} << 41 |
                          std::uint64_t{s.router} << 42 | std::uint64_t{s.press} << 43 | std::uint64_t{s.captures} << 44 |
                          std::uint64_t{s.keys} << 45 | std::uint64_t{s.tick} << 46, std::memory_order_relaxed);
+        if (const std::uint32_t changed = std::exchange(changed_, 0)) changing_.fetch_sub(changed, std::memory_order_release);
     }
+    // The main thread: the published state may be of a stack that a command or a key still on its way changes.
+    bool Changing() const { return changing_.load(std::memory_order_acquire) != 0; }
     ToolState State() const {
         const std::uint64_t word = state_.load(std::memory_order_relaxed);
         const auto bit = [word](int at) { return (word >> at & 1) != 0; };
@@ -232,6 +242,8 @@ private:
     std::atomic<std::uint64_t> state_{0};
     int handling_ = 0;         // with the city lock
     bool captured_ = false;    // the same
+    std::uint32_t changed_ = 0;   // the same: those handled since the last Publish
+    std::atomic<std::uint32_t> changing_{0};   // ... and all that the published state may not show
     std::uint32_t press_ = 0;  // main thread only
 };
 

@@ -249,6 +249,21 @@ cIGZWin* cGZWinMgrBase::NeedsCity(cGZMessage message) const {
     return cGZWin::TakesFree(target, message) ? nullptr : target;
 }
 
+bool cGZWinMgrBase::PumpFreeCommands() {
+    for (;;) {
+        postLock_.Lock();
+        const bool command = std::any_of(posted_.begin(), posted_.end(), [](const MessageTargetInfo& info) { return info.message.type == kGZMsgCommand; });
+        MessageTargetInfo front = command ? posted_.front() : MessageTargetInfo{};
+        postLock_.Unlock();
+        if (!command) return true;
+        if (front.message.type != kGZMsgCommand || !IsWindowValid(front.target) || !cGZWin::TakesFree(front.target, front.message)) return false;
+        postLock_.Lock();
+        posted_.pop_front();   // only this thread takes from it
+        postLock_.Unlock();
+        front.target->DoMessage(front.message);
+    }
+}
+
 bool cGZWinMgrBase::ProcessKeyboardMessage(cGZMessage& message) {
     if (message.type == kGZMsgKeyUp) keyboard_.ProcessKeyUp(std::uint32_t(message.param1));
     else if (message.type == kGZMsgKeyDown) keyboard_.ProcessKeyDown(std::uint32_t(message.param1));

@@ -517,11 +517,13 @@ constexpr PanelToggleCommand kPanelToggleCommands[] = {
 };
 }  // namespace
 
+constexpr std::uint32_t kRemoveToolsCommand = 0x0cbc4f03u;   // ours: what opening a menu does first
+
 // Port (built-in mod "simthread"): the commands that change the tools. Without a turn they go behind the mouse's events (platform/ToolEvents.h).
 static bool ChangesTools(std::uint32_t command) {
     const auto is = [command](const auto& entry) { return entry.command == command; };
     constexpr std::uint32_t kOthers[] = {0x6a935cf1u, 0x6a935cf3u, 0x6a935cf4u, 0x6a935d36u, 0xca935dbdu, 0x6a935d39u, 0x8c0b0e46u, 0xec0b0e6au,
-                                         0x0b980581u, 0x0b980587u, 0xabcdee11u, 0x6b98058au};
+                                         0x0b980581u, 0x0b980587u, 0xabcdee11u, 0x6b98058au, kRemoveToolsCommand};
     return std::any_of(std::begin(kPlaceLotCommands), std::end(kPlaceLotCommands), is) || std::any_of(std::begin(kNetworkCommands), std::end(kNetworkCommands), is) ||
            std::any_of(std::begin(kZoneCommands), std::end(kZoneCommands), is) || std::find(std::begin(kOthers), std::end(kOthers), command) != std::end(kOthers);
 }
@@ -531,6 +533,22 @@ static bool ZoomsOrTurns(std::uint32_t command) {
     constexpr std::uint32_t kCommands[] = {0x6a935cb7u, 0x6a935cbau, 0x6a935cbdu, 0x6a935cbfu, 0x6a935cc2u, 0x6a935cc4u, 0x6a935cc7u, 0x2bcbd5f1u,
                                            0x6a935cc9u, 0x6a935cccu};
     return std::find(std::begin(kCommands), std::end(kCommands), command) != std::end(kCommands);
+}
+
+constexpr std::uint32_t kDefaultBrushItem = 0x0cbc4f04u;   // ours: the default terrain brush, its id brush * 2 + flag
+
+// The catalog items whose tool the simulation thread makes: flora, a zone, a network or an intersection, a lot, a terrain brush, a
+// disaster, and the global terrain tool that is a tool (7, level terrain).
+static bool CatalogToolOnSimThread(std::uint32_t itemType, std::uint32_t id) {
+    constexpr std::uint32_t kTypes[] = {0xea5ad08du, 0x4a2b2466u, 0x4a2b2467u, 0x6a2b245fu, 0x8a313c52u, 0x4a2b2462u, 0x4a2b2464u, kDefaultBrushItem};
+    return std::find(std::begin(kTypes), std::end(kTypes), itemType) != std::end(kTypes) || (itemType == 0x6a5ac478u && id == 7);
+}
+
+// Without a turn: behind the mouse's events (platform/ToolEvents.h), with where the mouse is.
+void cSC4View3DWin::PushCommand(std::uint32_t id, std::uint32_t item) {
+    platform::ToolEvent event{.kind = platform::ToolEventKind::Command, .id = id, .item = item};
+    if (host_) host_->CursorOverView(this, event.x, event.y);
+    platform::ToolEventQueue().Push(event);
 }
 
 bool cSC4View3DWin::CommandOnSimThread(std::uint32_t command) const {
@@ -545,10 +563,8 @@ bool cSC4View3DWin::StackOnSimThread() const {
 
 // ProcessCommand's body (0x10078e2e0). The original's binary-search tree of compares is a flat switch here; every command returns 0.
 bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool param1, std::uint32_t item) {
-    if (platform::CityWorkerExists() && !platform::OwnsCityLock() && ChangesTools(command)) {
-        platform::ToolEvent event{.kind = platform::ToolEventKind::Command, .id = command};
-        if (host_) host_->CursorOverView(this, event.x, event.y);
-        platform::ToolEventQueue().Push(event);
+    if (WithoutTurn() && ChangesTools(command)) {
+        PushCommand(command, 0);
         return false;
     }
     const bool keyboardIdle = keyboardScrollX_ == 0 && keyboardScrollY_ == 0;   // +0x504 / +0x508
@@ -672,6 +688,9 @@ bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool 
             if (current && current->GetID() == 0x46ddb5f1u) return false;
             return stack(host_->CreateDemolishTool(), 0);
         }
+        case kRemoveToolsCommand:
+            RemoveAllViewInputControls(false);
+            return false;
         case 0x6a935cf1:                                                // escape: the tool, else the tertiary then the secondary menu
             if (!tools_.empty()) RemoveAllViewInputControls(false);
             else if (tertiaryMenu_) CloseTertiaryMenu();
@@ -1228,7 +1247,8 @@ bool cSC4View3DWin::GZOnMouseDownL(int x, int y, std::uint32_t modifiers) {   //
     lastMessageModifiers_ = modifiers;
     if (WithoutTurn()) {
         platform::ToolEvents& events = platform::ToolEventQueue();
-        if (events.State().captures) GZSetCapture();
+        // Before the tools say (a command of a button or the catalog is on its way) the capture is taken: they give it back if none wants it.
+        if (events.Changing() || events.State().captures) GZSetCapture();
         events.Push({platform::ToolEventKind::DownL, x, y, modifiers, events.NextPress()});
         return true;
     }
@@ -1431,9 +1451,16 @@ bool cSC4View3DWin::HoversFree(int x, int y) const {
     return !host_ || !host_->Preferences()[kPrefsEdgeScrollEnabled] || (x > 1 && y > 1 && x < GetW() - 1 && y < GetH() - 1);
 }
 
-// The moves and the left button go to the tools through the queue, if all of them take that; the right one scrolls. The wheel zooms: without a
-// turn where a step can make the view.
+// The moves and the left button go to the tools through the queue, if all of them take that; the right one scrolls. The wheel zooms:
+// without a turn where a step can make the view. A catalog's click goes to the queue too if its tool is one the simulation thread
+// makes; the keyboard comes to the view with it.
 bool cSC4View3DWin::InputFree(const cGZMessage& m) const {
+    if (m.type == kMsgViewCommand) {
+        if (m.param1 != kCmdViewCatalogItem || !CatalogToolOnSimThread(static_cast<std::uint32_t>(m.param2), static_cast<std::uint32_t>(m.param3))) return false;
+        cIGZWin* focus = mgr_ ? mgr_->GZGetFocus() : nullptr;
+        return !focus || focus == static_cast<const cIGZWin*>(static_cast<const cGZWin*>(this)) ||
+               cGZWin::TakesFree(focus, cGZMessage{kGZMsgKillFocus, 0, 0, 0});
+    }
     const platform::ToolState tools = platform::ToolEventQueue().State();
     const std::uint32_t buttons = static_cast<std::uint32_t>(m.param3 >> 16) & 0x70;
     const bool move = m.type == kGZMsgMouseMove, pressed = !move || buttons != 0;
@@ -1473,7 +1500,7 @@ platform::ToolState cSC4View3DWin::ToolsNow() const {
 }
 
 bool cSC4View3DWin::ToolsTake(const platform::ToolEvent& event) const {
-    if (event.kind == platform::ToolEventKind::Command) return CommandOnSimThread(event.id);
+    if (event.kind == platform::ToolEventKind::Command) return event.item ? StackOnSimThread() : CommandOnSimThread(event.id);
     if (event.Key()) {   // one that no tool takes is a shortcut's, or a window's: a turn, but for a shortcut that changes the tools. Escape ends the tool.
         if (!ToolsNow().keys) return false;
         if (event.ModifierKey()) return true;
@@ -1499,7 +1526,7 @@ void cSC4View3DWin::ToolsHandle(const platform::ToolEvent& event) {
     if (event.kind == Move) return ToolsMove(event.x, event.y, event.mods);
     if (event.kind == Exit) return ToolsExit();
     if (event.kind == UpL) return ToolsUpL(event.x, event.y, event.mods);
-    if (event.kind == Command) return (void)ProcessViewCommand(event.id, false);
+    if (event.kind == Command) return event.item ? InvokeCatalogItemCommand(event.item, event.id, false) : (void)ProcessViewCommand(event.id, false);
     if (event.Key()) {
         const bool down = event.kind == KeyDown;
         if (down ? ProcessKeyDown(event.id, event.mods) : ProcessKeyUp(event.id, event.mods)) return;
@@ -2124,6 +2151,11 @@ void cSC4View3DWin::InvokeCatalogItemCommand(std::uint32_t itemType, std::uint32
         SetCurrentViewInputControl(tool, 2);
         tool->Release();
     };
+    if (WithoutTurn() && CatalogToolOnSimThread(itemType, id)) {   // port: the menu closes here, the tool is made with the city
+        if (closeMenu) itemType == 0x6a5ac478u ? CloseSecondaryMenu() : CloseTertiaryMenu();
+        PushCommand(id, itemType);
+        return;
+    }
     const bool cityAllowsTools = host_ && host_->CanInvokeZoningTool();   // SL::spCity vslot 0xb0
     if (getenv("SC4_DEBUG")) fprintf(stderr, "city view: catalog item %#x type %#x\n", id, itemType);
     switch (itemType) {
@@ -2164,6 +2196,9 @@ void cSC4View3DWin::InvokeCatalogItemCommand(std::uint32_t itemType, std::uint32
             if ((id & 0xffff0000u) == 0x6a470000u) stack(host_->CreateNetworkIntxTool(id & 0xffffu));
             break;
         }
+        case kDefaultBrushItem:
+            ApplyDefaultTerrainBrush(static_cast<int>(id / 2), (id & 1) != 0);
+            break;
         case 0x6a5ac478u:                                               // a global terrain tool
             if (closeMenu) CloseSecondaryMenu();
             RunGlobalTerrainTool(static_cast<int>(id));
@@ -2448,7 +2483,8 @@ cSC4WinCatalogView* cSC4View3DWin::CreateBuildingMenu(std::uint32_t menuId, cons
 // The two menu invokers build a script window (group 0x96a006b0) as a child of the view, route its commands to the
 // view, align it to the toolbar button and show it. The tertiary one is the same with the other slot.
 void cSC4View3DWin::InvokeSecondaryMenu(std::uint32_t script, std::uint32_t windowId, std::uint32_t alignTo) {
-    RemoveAllViewInputControls(false);                                  // vslot 0xd8
+    if (WithoutTurn()) PushCommand(kRemoveToolsCommand, 0);             // port: the menu shows now, the tools go with the city
+    else RemoveAllViewInputControls(false);                             // vslot 0xd8
     const std::uint32_t current = secondaryMenuState_;
     if (current != 0) {
         CloseSecondaryMenu();
@@ -3557,17 +3593,24 @@ bool In(std::uint32_t value, std::initializer_list<std::uint32_t> list) {
 }  // namespace
 
 // The windows whose messages the view filters (the toolbar, the panels, the menus): their buttons' clicks need the city, but for the speed and
-// the pause, which the simulation thread is asked for (ISimulatorPauseSink, the host for the speed selector's arrows), the mission panel's two
-// that only show and hide its parts, and the buttons that nothing here acts on.
+// the pause, which the simulation thread is asked for (ISimulatorPauseSink, the host for the speed selector's arrows), the buttons that choose
+// a tool (their command goes to the simulation thread; not the routes' query, whose legend has windows), the mission panel's two that only
+// show and hide its parts, the buttons that open a menu made of a script alone (nothing in it is read from the city), the landscape palette's
+// brushes, and the buttons that nothing here acts on. With memo.submenus on, a toolbar button may reopen a catalog instead.
 bool cSC4View3DWin::HearsFree(const cGZMessage& m) const {
     if (gz::IsNoClick(m)) return true;
     const auto button = static_cast<std::uint32_t>(m.param2);
     if (m.param1 == gz::kBtnCmdOnChanged) return !In(button, {0x2988bc85u, 0x4988bc6au, 0xc988bc79u, 0x8988bc94u});
     if (m.param1 == gz::kBtnCmdRightClicked) return true;
     if (m.param1 == gz::kBtnCmdActivated && In(button, {0x4bb92c20u, 0x4bb92c21u})) return true;   // the mission panel: less, more
+    const bool menu = std::any_of(std::begin(kSecondaryMenus), std::end(kSecondaryMenus), [&](const SecondaryMenu& e) { return e.button == button; }) ||
+                      // the landscape palette's menus and brushes
+                      In(button, {0x8991ee08u, 0x49e95d2bu, 0x8a32dddbu, 0x36u, 0xea32ddbbu, 0xea32dde5u, 0x4a32ddc7u, 0x899231e6u, 0x0a32ddd2u});
+    if (menu) return m.param1 == gz::kBtnCmdActivated && !submenus::On();
     for (const ButtonCommand& entry : kButtonCommands)
         if (entry.button == button)
-            return m.param1 == gz::kBtnCmdActivated && In(entry.command, {0x6a935cadu, 0x6a935cb0u, 0x6a935cb2u, 0x6a935cb5u, 0x0cbc4f01u, 0x0cbc4f02u});
+            return m.param1 == gz::kBtnCmdActivated && ((ChangesTools(entry.command) && entry.command != 0x6a935cf4u) ||
+                       In(entry.command, {0x6a935cadu, 0x6a935cb0u, 0x6a935cb2u, 0x6a935cb5u, 0x0cbc4f01u, 0x0cbc4f02u}));
     return false;
 }
 
@@ -3705,6 +3748,7 @@ void cSC4View3DWin::InvokeZoningTool(std::uint32_t type) {                  // 0
 
 void cSC4View3DWin::InvokeLandscapeTool(std::uint32_t type, bool flag) {    // 0x10078408e
     if (!host_) return;
+    if (WithoutTurn()) return PushCommand(type, flag ? 0x4a2b2462u : 0x8a313c52u);   // port: the catalog's two brush items
     if (cSC4ViewInputControl* tool = host_->CreateTerrainScrubberTool(type, flag)) {
         tool->AddRef();
         SetCurrentViewInputControl(tool, 2);
@@ -3714,6 +3758,7 @@ void cSC4View3DWin::InvokeLandscapeTool(std::uint32_t type, bool flag) {    // 0
 
 void cSC4View3DWin::ApplyDefaultTerrainBrush(int brush, bool flag) {        // 0x100790b4a
     if (brush == 7 || !host_) return;                           // 7 = no default brush
+    if (WithoutTurn()) return PushCommand(static_cast<std::uint32_t>(brush) * 2 + (flag ? 1 : 0), kDefaultBrushItem);   // port: the brush is the city's
     ITerrainEditor* terrain = host_->TerrainEditor();
     if (!terrain) return;
     std::uint32_t landscapeType = 0;
