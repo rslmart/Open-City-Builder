@@ -504,6 +504,7 @@ public:
     }
     bool HasSoundSystem() override { return SoundSystemAvailable(); }
     void OnMainThread(std::function<void()> call) override { InTurn(call); }   // the shakes need none: the renderer reads its list in a turn
+    bool CameraWaits() override { return WaitsForTurn(); }
 } g_componentsHost;
 
 // ---- the particle systems' terrain (SL::spTerrainMap) ----

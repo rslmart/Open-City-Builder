@@ -15,4 +15,7 @@ inline void InTurn(const std::function<void()>& call) {
     if (!SL::spMS2 || !static_cast<cGZMessageServer2*>(SL::spMS2)->HoldCall(call)) call();
 }
 
+// Whether a call made here would wait.
+inline bool WaitsForTurn() { return SL::spMS2 && static_cast<cGZMessageServer2*>(SL::spMS2)->HoldsCallsHere(); }
+
 }  // namespace native

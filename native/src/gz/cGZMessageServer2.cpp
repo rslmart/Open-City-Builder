@@ -178,8 +178,10 @@ bool cGZMessageServer2::Hold(cIGZMessageTarget2* target, cIGZMessage2* message, 
     return true;
 }
 
+bool cGZMessageServer2::HoldsCallsHere() const { return isWindow_ && !platform::OnMainThread(); }
+
 bool cGZMessageServer2::HoldCall(const std::function<void()>& call) {
-    if (!isWindow_ || platform::OnMainThread()) return false;
+    if (!HoldsCallsHere()) return false;
     std::lock_guard<std::recursive_mutex> guard(notificationLock_);
     held_.push_back({{}, {}, call});
     return true;
