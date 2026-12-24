@@ -1,4 +1,4 @@
-// The tick of the city view's tools and of the budget window (app/NativeZoneTool.h): one list, pumped once a frame, and that of the tools that need no turn.
+// The ticks that the port pumps itself (app/NativeZoneTool.h): one list of the budget window's, pumped in a turn, and one of the city view's tools', in the city's step.
 #include <algorithm>
 #include <bit>
 #include <vector>
@@ -12,7 +12,7 @@ namespace {
 struct Tick { cIGZMessageTarget2* target; std::uint32_t interval; bool (*wants)(cIGZMessageTarget2*); };
 std::vector<Tick> g_ticks, g_stepTicks;
 
-// The lists and their targets are the city owner's. The main thread asks ToolTicks' last answer (platform::ToolState::tick).
+// The lists and their targets are the city owner's.
 void Stop(std::vector<Tick>& ticks, cIGZMessageTarget2* target, std::uint32_t interval) {
     platform::AssertCityOwner("the tools' ticks");
     std::erase_if(ticks, [&](const Tick& t) { return t.target == target && (interval == 0xffffffffu || t.interval == interval); });

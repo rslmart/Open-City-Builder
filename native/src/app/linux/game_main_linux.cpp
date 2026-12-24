@@ -1262,7 +1262,7 @@ std::uint32_t MainCauses() {
     const sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
     const sc4::cSC43DRender* render = native::CityRenderer();
     const auto bit = [](bool on, platform::TurnCause cause) { return on ? platform::Bit(cause) : 0u; };
-    return bit(!native::HeldInput().Empty() || platform::ToolEventQueue().WaitsForTurn(), Input) | bit(platform::ToolEventQueue().State().tick, Tool) |
+    return bit(!native::HeldInput().Empty() || platform::ToolEventQueue().WaitsForTurn(), Input) |
            bit(view && view->NeedsTurn(), Scroll) |
            bit(native::g_cityInbox.Waiting() != 0 || gMgr->MessagesWait() || SL::spMS->GetMessageQueueSize() != 0 || native::ScriptsRun(), Asked) |
            bit(linuxapp::TimerDue(cRZCallbackTimer::kInTurn), Timer) | bit(native::WindowTickWaits(), Ticks) | (render ? render->DrawingCauses() : 0);

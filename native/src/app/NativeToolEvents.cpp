@@ -4,7 +4,6 @@
 
 #include "app/NativeCityView.h"
 #include "app/NativeCitySystems.h"
-#include "app/NativeZoneTool.h"
 #include "gz/cGZInputMessages.h"
 #include "platform/CityLock.h"
 #include "platform/PerfLog.h"
@@ -49,9 +48,7 @@ void HandleToolEvents() {
 
 void PublishToolState() {
     const sc4::cSC4View3DWin* view = CityView3DWin();
-    platform::ToolState state = view ? view->ToolsNow() : platform::ToolState{};
-    state.tick = ToolTicks();
-    platform::ToolEventQueue().Publish(state);
+    platform::ToolEventQueue().Publish(view ? view->ToolsNow() : platform::ToolState{});
 }
 
 }  // namespace native

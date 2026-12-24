@@ -49,7 +49,6 @@ struct ToolState {
     bool selfScrolling = false;   // the top tool scrolls the view itself
     bool router = false;          // a tutorial filters the mouse
     bool keys = false;            // the tools hear the keys through the queue (KeysOnSimThread), and none hears characters
-    bool tick = false;            // a tool's tick has something to do (app/ToolTicks.cpp): only a turn pumps it
     bool operator==(const ToolState&) const = default;
 };
 
@@ -210,7 +209,7 @@ public:
     void Publish(const ToolState& s) {
         state_.store(std::uint64_t{s.top} | std::uint64_t{s.depth} << 32 | std::uint64_t{s.hover} << 40 | std::uint64_t{s.selfScrolling} << 41 |
                          std::uint64_t{s.router} << 42 | std::uint64_t{s.press} << 43 | std::uint64_t{s.captures} << 44 |
-                         std::uint64_t{s.keys} << 45 | std::uint64_t{s.tick} << 46, std::memory_order_relaxed);
+                         std::uint64_t{s.keys} << 45, std::memory_order_relaxed);
         if (const std::uint32_t changed = std::exchange(changed_, 0)) changing_.fetch_sub(changed, std::memory_order_release);
     }
     // The main thread: the published state may be of a stack that a command or a key still on its way changes.
@@ -219,7 +218,7 @@ public:
         const std::uint64_t word = state_.load(std::memory_order_relaxed);
         const auto bit = [word](int at) { return (word >> at & 1) != 0; };
         return {.top = static_cast<std::uint32_t>(word), .depth = static_cast<std::uint8_t>(word >> 32), .hover = bit(40), .press = bit(43), .captures = bit(44),
-                .selfScrolling = bit(41), .router = bit(42), .keys = bit(45), .tick = bit(46)};
+                .selfScrolling = bit(41), .router = bit(42), .keys = bit(45)};
     }
 
 private:

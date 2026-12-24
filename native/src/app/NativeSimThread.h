@@ -20,7 +20,10 @@ void PublishToolState();
 // the city view's tools and what platform/MainSide.h marks. All others are the city's,
 // and the window procedures that it marks so.
 bool IsMainSide(cIGZMessageTarget2* target);
-// Those of them that are ticked in turns only: not the windows that need no city for it (platform/MainSide.h, TicksWithoutCity).
+// Those of them whose animation tick is the main thread's too: not the tools', which are ticked in the city's step (all but one that draws windows
+// there, cSC4ViewInputControl::TicksInStep). The messages to a tool wait for the main thread all the same.
+bool TicksOnMain(cIGZMessageTarget2* target);
+// ... and those of these that are ticked in turns only: not the windows that need no city for it (platform/MainSide.h, TicksWithoutCity).
 bool TicksInTurns(cIGZMessageTarget2* target);
 // The main thread, once a frame: where the city view's windows are, for the dispatch and mission arrows in the next step's picture, which
 // avoid them (app/NativeDispatchVehicleView.cpp).

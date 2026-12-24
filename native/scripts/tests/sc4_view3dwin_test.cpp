@@ -1319,6 +1319,14 @@ struct ToolThread final : platform::CityWorkerHooks {
     cSC4View3DWin* view = nullptr;
     std::atomic<bool> stops{false};   // the simulation thread takes nothing: all waits for a turn
     std::atomic<bool> app{false};     // the app's own entry for them (TestToolEventEntry)
+    std::atomic<int> steps{0};        // TestToolTicks: the tools' part of a step (app/NativeSimThread.cpp), and how many were made
+    std::atomic<bool> ticking{false};
+    void Step() override {
+        if (!ticking) return;
+        native::PumpStepTicks(16);
+        native::TickAnimation(&native::TicksOnMain);
+        ++steps;
+    }
     bool CanTick() override { return false; }
     double MsUntilTick() override { return 0; }
     std::uint32_t Tick(std::uint32_t) override { return 0; }
@@ -1390,35 +1398,56 @@ void TestDragOverPanel(ToolThread& hooks, IView3DWinHost* host) {
     log.heard.clear();
     CHECK(mgr.Shutdown() && log.heard == "m:gone ");
 }
+// The tools' ticks with the simulation thread: in its step, so a tool that ticks takes no turn. All but a tool that draws windows in its tick.
+struct TickTool final : cSC4ViewInputControl, cIGZMessageTarget2 {
+    bool windows = false;
+    std::atomic<int> ticks{0}, inTurn{0};
+    bool TicksInStep() override { return !windows; }
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 2; }
+    std::uint32_t Release() override { return 1; }
+    bool DoMessage(cIGZMessage2*) override {
+        ++ticks;
+        if (platform::OnMainThread()) ++inTurn;
+        return true;
+    }
+};
+void TestToolTicks(ToolThread& hooks) {
+    native::StopAnimationTicks();   // a manager of this test's own
+    CHECK(native::StartAnimationTicks());
+    static TickTool tool, listed, hud;   // on the manager; on the list the port pumps; on the manager, drawing windows
+    hud.windows = true;
+    native::AnimationTickManager()->AddTickableObject(&tool, 0xc0);
+    native::AnimationTickManager()->AddTickableObject(&hud, 0xc0);
+    native::StartStepTick(&listed, 0xff);
+    CHECK(!native::TicksOnMain(&tool) && !native::TicksInTurns(&tool) && native::TicksOnMain(&hud) && native::TicksInTurns(&hud));
+    auto& city = platform::CityLockData();
+    const auto steps = [&](int count) {   // the city is the simulation thread's until it has made so many: this thread never takes it
+        const int from = hooks.steps;
+        city.stepsAlone = true;
+        const platform::CityReleaseWindow free;
+        for (const double limit = platform::PerfNowMs() + 5000; hooks.steps < from + count && platform::PerfNowMs() < limit;)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        CHECK(!platform::OwnsCityLock() && hooks.steps >= from + count);
+    };
+    hooks.ticking = true;
+    steps(3);
+    city.stepsAlone = false;
+    CHECK(tool.ticks >= 3 && listed.ticks >= 3 && hud.ticks == 0 && tool.inTurn == 0 && listed.inTurn == 0);
+    native::AnimationTickManager()->RemoveTickableObject(&tool, 0xffffffffu);   // removed between two ticks: not ticked again
+    native::StopStepTick(&listed);
+    const int last = tool.ticks, lastListed = listed.ticks;
+    steps(3);
+    city.stepsAlone = false;
+    hooks.ticking = false;
+    CHECK(tool.ticks == last && listed.ticks == lastListed);
+    native::StopAnimationTicks();
+}
 // The one entry for the tools' events as the app has it (app/NativeToolEvents.cpp), over this view.
 void TestToolEventEntry(cSC4View3DWin& view, ToolThread& hooks) {
-    struct Ticked final : cIGZMessageTarget2 {
-        bool QueryInterface(std::uint32_t, void**) override { return false; }
-        std::uint32_t AddRef() override { return 1; }
-        std::uint32_t Release() override { return 1; }
-        bool DoMessage(cIGZMessage2*) override { return true; }
-    } target;
-    const auto ticks = [](bool wanted) {
-        for (const double limit = platform::PerfNowMs() + 5000; platform::ToolEventQueue().State().tick != wanted && platform::PerfNowMs() < limit;)
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        return platform::ToolEventQueue().State().tick == wanted;
-    };
     const auto call = [](std::function<void()> what) { platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = std::move(what)}); };
     g_toolView = &view;
     hooks.app = true;
-    // a tool's tick (the network tool's preview), started and stopped on either thread: the main thread knows without the city
-    {
-        const platform::CityReleaseWindow free;
-        call([&] { native::StartToolTick(&target, 0xff); });
-        CHECK(ticks(true));
-        call([&] { native::StopToolTick(&target); });
-        CHECK(ticks(false));
-    }
-    for (const bool on : {true, false}) {   // in a turn, which publishes before it ends
-        on ? native::StartToolTick(&target, 0xff) : native::StopToolTick(&target);
-        native::PublishToolState();
-        CHECK(platform::ToolEventQueue().State().tick == on);
-    }
     // the view has scrolled while this thread had no city: the caller finds the camera there
     g_mailed = 640;
     native::HandleToolEvents();
@@ -1744,6 +1773,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     }
     TestDragOverPanel(hooks, &host);
     TestToolEventEntry(view, hooks);
+    TestToolTicks(hooks);
     platform::ToolEventQueue().Drop();
     platform::CityShutdownRelease();
     host.router.active = routed;

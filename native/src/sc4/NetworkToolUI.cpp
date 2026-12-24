@@ -43,6 +43,18 @@ constexpr std::uint32_t kBridgeRowScript = 0xebd0d36d, kBridgeRowId = 0xa0000, k
 // The sender classes of the command messages: a button, a slider or scroll bar.
 constexpr std::uint64_t kSenderButton = 0x287259f6, kSenderSlider = 0x887113a3;
 
+// The bridge chooser is a window, and the preview that fills it may be the simulation thread's (the tool's tick): the main thread then
+// makes the change in its next frame, on the chooser that the view has by then (none: it was closed).
+template <class Change>
+void OnChooser(cIGZWin* chooser, cISC4View3DWin* view, Change change) {
+    if (!chooser) return;
+    if (!platform::OnSimThread()) return change(*chooser);
+    platform::ToolReplyQueue().Make([view, change = std::move(change)] {
+        cIGZWin* window = view ? view->AsIGZWin() : nullptr;
+        if (cIGZWin* found = window ? window->GetChildWindowFromID(kChooserId) : nullptr) change(*found);
+    });
+}
+
 void Play(const std::uint32_t* table, std::uint32_t type) {
     if (g_host && type < 13 && table[type] != 0) g_host->PlaySound(table[type]);
 }
@@ -245,9 +257,9 @@ bool cSC4NetworkToolUI::UpdatePreview() {
         affordable = !(funds < 0x100000000LL && (funds < 0 || static_cast<std::uint32_t>(funds) < cost));
         SC4MakeMoneyString(static_cast<std::int64_t>(cost), costText);
     }
-    if (bridgeChooser_) {
-        if (cIGZWin* text = bridgeChooser_->GetChildWindowFromID(kCostText)) text->SetCaption(costText);
-    }
+    OnChooser(bridgeChooser_, view_, [costText](cIGZWin& chooser) {
+        if (cIGZWin* text = chooser.GetChildWindowFromID(kCostText)) text->SetCaption(costText);
+    });
     return affordable;
 }
 
@@ -258,9 +270,11 @@ void cSC4NetworkToolUI::UpdateIndicators(bool affordable) {
     const native::NamSettings* nam = native::NamOn();
     const float clearance = nam && nam->reduceFerryBridgeHeight ? 20.0f : kBridgeIndicatorClearance;
     const bool high = tool_->GetMajorBridgeAltitude(altitude) && g_host && !(altitude < g_host->SeaLevel() + clearance);
-    if (cIGZWin* w = bridgeChooser_->GetChildWindowFromID(kIndicatorAbove)) w->SetFlag(1, !majorLandBridge_ && high);
-    if (cIGZWin* w = bridgeChooser_->GetChildWindowFromID(kIndicatorBelow)) w->SetFlag(1, !majorLandBridge_ && !high);
-    if (cIGZWin* w = bridgeChooser_->GetChildWindowFromID(kButtonPlace)) w->SetFlag(2, affordable);
+    OnChooser(bridgeChooser_, view_, [above = !majorLandBridge_ && high, below = !majorLandBridge_ && !high, affordable](cIGZWin& chooser) {
+        if (cIGZWin* w = chooser.GetChildWindowFromID(kIndicatorAbove)) w->SetFlag(1, above);
+        if (cIGZWin* w = chooser.GetChildWindowFromID(kIndicatorBelow)) w->SetFlag(1, below);
+        if (cIGZWin* w = chooser.GetChildWindowFromID(kButtonPlace)) w->SetFlag(2, affordable);
+    });
 }
 
 void cSC4NetworkToolUI::OnButtonActivated(std::uint32_t id) {

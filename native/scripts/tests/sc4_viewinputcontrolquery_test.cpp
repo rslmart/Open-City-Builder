@@ -2779,7 +2779,7 @@ int main() {
         server->HoldForWindows(&native::IsMainSide);
         auto* tip = new cSC4ViewInputControlQuery(cSC4ViewInputControlQuery::kQueryBuilding, 250);
         tip->AddRef();
-        CHECK(native::TicksInTurns(tip));
+        CHECK(native::IsMainSide(tip) && !native::TicksInTurns(tip));   // a tool: its messages wait, its animation tick is the step's
         std::thread([&] {
             const cRZAutoRefCount<cRZMessage2Standard> tick(new cRZMessage2Standard);
             tick->SetType(0xa456d95);

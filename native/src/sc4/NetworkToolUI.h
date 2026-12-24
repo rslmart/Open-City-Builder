@@ -166,7 +166,6 @@ public:
     // Inspection for the tests / the owner.
     const std::vector<SC4PointU>& Anchors() const { return anchors_; }
     bool MouseDown() const { return mouseDown_; }
-    bool TickWanted() const { return previewDirty_; }   // the next tick has a preview to do
 
 private:
     void CloseBridgeChooser();
