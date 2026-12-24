@@ -686,13 +686,13 @@ void cSC43DRender::LookFreely(const cS3DVector3& target) {
     MailTarget();
 }
 void cSC43DRender::MailTarget() {
-    const std::lock_guard<std::mutex> lock(mailMutex_);
+    const std::lock_guard lock(mailMutex_);
     mailed_ = drawnControl_->ViewTarget();
     if (mailedView_ || cityView_ != shownView_) scrolledTo_ = mailed_;
     else scrolledTo_.reset();
 }
 bool cSC43DRender::ViewWaits(bool scroll) {
-    const std::lock_guard<std::mutex> lock(mailMutex_);
+    const std::lock_guard lock(mailMutex_);
     return (scroll && mailed_) || mailedView_ || cityView_ != shownView_;
 }
 bool cSC43DRender::ScrollsFreely() const { return drawnControl_ && stepsStatics_ && kept_ && platform::CityLockData().turns; }
@@ -701,7 +701,7 @@ void cSC43DRender::TakeCameraMail() {
     platform::AssertCityOwner("cSC43DRender::TakeCameraMail");
     std::optional<cS3DVector3> target;
     {
-        const std::lock_guard<std::mutex> lock(mailMutex_);
+        const std::lock_guard lock(mailMutex_);
         target = std::exchange(mailed_, std::nullopt);
     }
     if (target && cameraControl_) cameraControl_->SetViewTargetPosition(*target);
@@ -713,7 +713,7 @@ bool cSC43DRender::ZoomsFreely() const {
 }
 bool cSC43DRender::StepZooms() const { return StepsStatics() && !moderncamera::On() && moderncamera::PitchGeneration() == 0; }
 CameraZoomRotation cSC43DRender::AskedView() {
-    const std::lock_guard<std::mutex> lock(mailMutex_);
+    const std::lock_guard lock(mailMutex_);
     if (mailedView_) return *mailedView_;
     const bool city = platform::OwnsCityLock();
     if (!city && cityView_ != shownView_) return takenView_;
@@ -721,7 +721,7 @@ CameraZoomRotation cSC43DRender::AskedView() {
     return {control.GetVirtualZoom(), control.Rotation()};
 }
 void cSC43DRender::AskView(const CameraZoomRotation& view) {
-    const std::lock_guard<std::mutex> lock(mailMutex_);
+    const std::lock_guard lock(mailMutex_);
     // of one that came to nothing (the drawing's own: the simulation thread leaves it)
     if (platform::OnMainThread() && !mailedView_ && cityView_ == shownView_) scrolledTo_.reset();
     mailedView_ = view;
@@ -734,7 +734,7 @@ void cSC43DRender::TakeViewMail() {
     const int zoom = cameraControl_->GetVirtualZoom(), rotation = cameraControl_->Rotation();
     CameraZoomRotation view;
     {
-        const std::lock_guard<std::mutex> lock(mailMutex_);
+        const std::lock_guard lock(mailMutex_);
         if (!mailedView_) return;
         view = *std::exchange(mailedView_, std::nullopt);
         if (view.zoom == zoom && view.rotation == rotation) return;
@@ -783,7 +783,7 @@ void cSC43DRender::ShowStepView() {
     if (DrawsLevel()) drawnControl_->SetCameraPositionTweakAdd(subpixelImageBiasX_, subpixelImageBiasY_);
     if (scrolledTo_) {
         drawnControl_->SetViewTargetPosition(*scrolledTo_);
-        const std::lock_guard<std::mutex> lock(mailMutex_);
+        const std::lock_guard lock(mailMutex_);
         mailed_ = drawnControl_->ViewTarget();
         if (!mailedView_) scrolledTo_.reset();
     }
@@ -3162,7 +3162,7 @@ void cSC43DRender::EndMoverEpoch() {
     movers_->BeginEpoch();
     statics_->late.clear();
     drawnControl_.reset();
-    const std::lock_guard<std::mutex> lock(mailMutex_);
+    const std::lock_guard lock(mailMutex_);
     mailed_.reset();
     mailedView_.reset();
     scrolledTo_.reset();
@@ -3346,6 +3346,7 @@ bool cSC43DRender::DrawKept() {
     ++drawCounter_;
     if (takes) {
         TakeStep();
+        platform::StallPoint(platform::StallAt::Draw);   // before the city may make the next one (below)
         const scene::MoverPicture& taken = movers_->drawing.link.Current().body;
         keptShakeX_ = taken.shake[0];
         keptShakeY_ = taken.shake[1];
@@ -4800,7 +4801,7 @@ bool cSC43DRender::DoMessage(cIGZMessage2* message) {
             if (!modelChanges_.empty()) ProcessModelChangeQueue();
             const bool zoomed = type == 0xa6b79602;
             if (zoomed) {
-                const std::lock_guard<std::mutex> lock(mailMutex_);
+                const std::lock_guard lock(mailMutex_);
                 takenView_ = {cameraControl_->GetVirtualZoom(), cameraControl_->Rotation()};
                 ++cityView_;
             }

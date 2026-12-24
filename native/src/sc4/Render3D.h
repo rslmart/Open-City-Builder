@@ -922,7 +922,7 @@ private:
     ViewUtilitiesCameraHost pictureCameraHost_;
     s3d::cS3DCamera* DrawnCamera() { return GetCamera(); }
     void MirrorView();
-    std::mutex mailMutex_;                          // of the next
+    platform::CountedMutex<std::mutex, platform::CountedLockId::Mail> mailMutex_;   // of the next
     std::optional<cS3DVector3> mailed_;
     std::optional<sc4::CameraZoomRotation> mailedView_;
     sc4::CameraZoomRotation takenView_;             // (its last)

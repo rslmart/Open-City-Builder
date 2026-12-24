@@ -22,6 +22,7 @@
 #include "gz/cGZMessageQueue2.h"
 #include "gz/cIGZMessage2.h"
 #include "platform/MainSide.h"
+#include "platform/WaitProbe.h"
 #include "rz/cRZAutoRefCount.h"
 #include "rz/cRZSystemService.h"
 
@@ -61,25 +62,25 @@ public:
     void SendHeld();
     // What the windows need no city for (TurnNeeds::Need::Free): kept apart as copies. The simulation thread lets them go when the figures that
     // they show are published, the main thread delivers those in every frame. SendHeld begins with all of them.
-    void ReleaseFree() { std::lock_guard<std::recursive_mutex> guard(notificationLock_); released_ = free_.size(); }
+    void ReleaseFree() { std::lock_guard guard(notificationLock_); released_ = free_.size(); }
     void SendFree() { SendFree(false); }
     bool HoldsCall() const {   // HoldCall's: they move the camera or a window
-        std::lock_guard<std::recursive_mutex> guard(notificationLock_);
+        std::lock_guard guard(notificationLock_);
         return std::any_of(held_.begin(), held_.end(), [](const GeneralMessageTargetInfo& held) { return static_cast<bool>(held.call); });
     }
     bool HoldsNow() const {   // something that does not ride along with the next turn (platform/MainSide.h, TurnNeeds)
-        std::lock_guard<std::recursive_mutex> guard(notificationLock_);
+        std::lock_guard guard(notificationLock_);
         return std::any_of(held_.begin(), held_.end(), [](const GeneralMessageTargetInfo& held) { return held.Asks() == Need::Now; });
     }
     bool HoldsLater() const {   // something that has a turn at some time, or now
-        std::lock_guard<std::recursive_mutex> guard(notificationLock_);
+        std::lock_guard guard(notificationLock_);
         return std::any_of(held_.begin(), held_.end(), [](const GeneralMessageTargetInfo& held) {
             const Need need = held.Asks();
             return need >= Need::Later || need == Need::Free;   // Free: posted to the window itself, so it waits here
         });
     }
     std::string HeldByType() const;   // for the perf log: " 66956814x2 a6b79621x1! callx1!", with a mark at what asks for a turn
-    std::size_t HeldCount() const { std::lock_guard<std::recursive_mutex> guard(notificationLock_); return held_.size(); }
+    std::size_t HeldCount() const { std::lock_guard guard(notificationLock_); return held_.size(); }
     void DropHeld();   // the city view goes: what it would have heard goes with it
     // A call past the server: on another thread it waits for SendHeld like the rest (true), if the target is the main thread's or if
     // `always`. False: the caller makes it. CancelHeld: the target no longer listens to the message's subject (void 1).
@@ -134,7 +135,7 @@ private:
     void AddNow(cIGZMessageTarget2* target, std::uint32_t messageType);
     void RemoveNow(cIGZMessageTarget2* target, std::uint32_t messageType);
 
-    mutable std::recursive_mutex notificationLock_;
+    mutable platform::CountedMutex<std::recursive_mutex, platform::CountedLockId::Messages> notificationLock_;
     std::recursive_mutex queueLock_, generalLock_;
     cGZMessageQueue2 queue_;
     std::uint64_t delivered_ = 0;

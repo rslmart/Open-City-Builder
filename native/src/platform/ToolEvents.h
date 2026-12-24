@@ -76,7 +76,7 @@ public:
         event.at = PerfNowMs();
         if (event.MayChangeTools()) changing_.fetch_add(1, std::memory_order_relaxed);
         {
-            const std::lock_guard<std::mutex> lock(mutex_);
+            const std::lock_guard lock(mutex_);
             waiting_.push_back(std::move(event));
             if (WaitsForTurn()) return;   // behind one that does
             CityLockData().toolEvents.store(true, std::memory_order_relaxed);
@@ -98,7 +98,7 @@ public:
                 continue;
             }
             {
-                const std::lock_guard<std::mutex> lock(mutex_);
+                const std::lock_guard lock(mutex_);
                 CityLockData().toolEvents.store(false, std::memory_order_relaxed);
                 turn_.store(false, std::memory_order_relaxed);
                 if (waiting_.empty() || CityLockData().asking) return;
@@ -106,7 +106,7 @@ public:
             }
             const bool taken = takes(std::as_const(event));
             {
-                const std::lock_guard<std::mutex> lock(mutex_);
+                const std::lock_guard lock(mutex_);
                 if (!taken) {
                     turn_.store(true, std::memory_order_relaxed);
                     CityLockData().toolEvents.store(false, std::memory_order_relaxed);   // one may have come meanwhile
@@ -129,7 +129,7 @@ public:
     void (*hold)(const std::function<void()>&) = nullptr;   // makes a call in the main thread's next turn (app/InTurn.h)
     void Ask(std::function<Answer()> show) {
         {
-            const std::lock_guard<std::mutex> lock(mutex_);
+            const std::lock_guard lock(mutex_);
             asked_.push_back(std::move(show));
         }
         CityLockData().asking = true;
@@ -142,13 +142,13 @@ public:
         while (view == drops_) {
             std::function<Answer()> show;
             {
-                const std::lock_guard<std::mutex> lock(mutex_);
+                const std::lock_guard lock(mutex_);
                 if (asked_.empty()) break;
                 show = std::move(asked_.front());
                 asked_.pop_front();
             }
             Answer answer = show();
-            const std::lock_guard<std::mutex> lock(mutex_);
+            const std::lock_guard lock(mutex_);
             if (view == drops_) answers_.push_back(std::move(answer));   // else the city view went under the dialog
             CityLockData().toolEvents.store(true, std::memory_order_relaxed);
         }
@@ -162,14 +162,14 @@ public:
     void Return(Call call) {
         if (!CityWorkerExists() || OwnsCityLock()) return call();
         {
-            const std::lock_guard<std::mutex> lock(mutex_);
+            const std::lock_guard lock(mutex_);
             answers_.emplace_back(std::move(call));
             CityLockData().toolEvents.store(true, std::memory_order_relaxed);
         }
         citylock::Wake(CityLockData());
     }
     bool Empty() {   // tests and a test script's input verbs
-        const std::lock_guard<std::mutex> lock(mutex_);
+        const std::lock_guard lock(mutex_);
         return waiting_.empty();
     }
     bool Handling() const { return handling_ != 0; }   // the city's owner: inside Drain
@@ -183,13 +183,13 @@ public:
     bool WaitsForTurn() const { return turn_.load(std::memory_order_relaxed); }   // the simulation thread did not take one
     bool HurriesTurn() {   // ... and a click waits for it, no move only
         if (!WaitsForTurn()) return false;
-        const std::lock_guard<std::mutex> lock(mutex_);
+        const std::lock_guard lock(mutex_);
         return std::any_of(waiting_.begin(), waiting_.end(), [](const ToolEvent& e) { return e.kind != ToolEventKind::Move; });
     }
     void Drop() {   // the city view goes (with the city)
         std::deque<std::function<Answer()>> asked;   // they hold tools: gone after the lock
         std::deque<Answer> answers;
-        const std::lock_guard<std::mutex> lock(mutex_);
+        const std::lock_guard lock(mutex_);
         waiting_.clear();
         asked.swap(asked_);
         answers.swap(answers_);
@@ -202,7 +202,7 @@ public:
         Publish({});
     }
     Waits TakeWaits() {   // since the last call
-        const std::lock_guard<std::mutex> lock(mutex_);
+        const std::lock_guard lock(mutex_);
         return std::exchange(waits_, {});
     }
 
@@ -224,14 +224,14 @@ public:
 
 private:
     Answer NextAnswer() {
-        const std::lock_guard<std::mutex> lock(mutex_);
+        const std::lock_guard lock(mutex_);
         if (answers_.empty()) return {};
         Answer answer = std::move(answers_.front());
         answers_.pop_front();
         return answer;
     }
 
-    std::mutex mutex_;   // the queue and its waits; the last of the lock order
+    CountedMutex<std::mutex, CountedLockId::Tools> mutex_;   // the queue and its waits; the last of the lock order
     std::deque<ToolEvent> waiting_;
     std::deque<std::function<Answer()>> asked_;
     std::deque<Answer> answers_;

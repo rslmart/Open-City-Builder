@@ -23,11 +23,13 @@ inline std::uint64_t SDL_GetPerformanceFrequency() { return 1'000'000'000ull; }
 // so the list has a lock.
 #include <mutex>
 #include <vector>
+
+#include "platform/WaitProbe.h"
 using SDL_TimerID = int;
 using SDL_TimerCallback = std::uint32_t (*)(std::uint32_t, void*);
 struct StubSDLTimer { SDL_TimerID id; SDL_TimerCallback callback; void* param; std::uint32_t interval; double armedAt; unsigned side = 1; };
 inline std::vector<StubSDLTimer> g_timers;
-inline std::mutex g_timersMutex;
+inline platform::CountedMutex<std::mutex, platform::CountedLockId::Timers> g_timersMutex;
 inline thread_local unsigned g_timerSide = 1;
 inline SDL_TimerCallback g_timerCallback = nullptr;
 inline void* g_timerParam = nullptr;
@@ -37,14 +39,14 @@ inline SDL_TimerID g_activeTimerId = 0;
 inline bool g_timerCreationFails = false;
 inline SDL_TimerID SDL_AddTimer(std::uint32_t interval, SDL_TimerCallback cb, void* param) {
     if (g_timerCreationFails) return 0;
-    const std::lock_guard<std::mutex> lock(g_timersMutex);
+    const std::lock_guard lock(g_timersMutex);
     g_timerCallback = cb; g_timerParam = param; g_timerInterval = interval;
     g_activeTimerId = g_nextTimerId++;
     g_timers.push_back({g_activeTimerId, cb, param, interval, -1.0, g_timerSide});
     return g_activeTimerId;
 }
 inline bool SDL_RemoveTimer(SDL_TimerID id) {
-    const std::lock_guard<std::mutex> lock(g_timersMutex);
+    const std::lock_guard lock(g_timersMutex);
     bool found = false;
     for (auto it = g_timers.begin(); it != g_timers.end(); ++it) {
         if (it->id == id) { g_timers.erase(it); found = true; break; }

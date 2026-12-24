@@ -16,7 +16,7 @@ void SetMessageServerFramework(IMessageServerFramework* framework) { g_framework
 IMessageServerFramework* GetMessageServerFramework() { return g_framework; }
 
 cGZMessageServer2::~cGZMessageServer2() {
-    std::lock_guard<std::recursive_mutex> guard(notificationLock_);
+    std::lock_guard guard(notificationLock_);
     walking_ = 0;
     // Releases every listener reference. The table is moved out first: a listener whose last reference goes here can shut down
     // and remove its own notifications, which must find an empty table, not the one being destroyed. Same for delayed_.
@@ -70,7 +70,7 @@ static cRZAutoRefCount<cIGZMessage2> NumbersOf(cIGZMessage2* message, cGZMessage
 bool cGZMessageServer2::Deliver(cIGZMessage2* message, const std::function<bool(cIGZMessageTarget2*)>& picks, To to) {
     std::vector<cRZAutoRefCount<cIGZMessageTarget2>> targets;
     {
-        std::lock_guard<std::recursive_mutex> guard(notificationLock_);
+        std::lock_guard guard(notificationLock_);
         DoDelayedNotificationAdditionsAndRemovalsImmediately();
         ++walking_;
         std::uint32_t type = message->GetType();
@@ -151,13 +151,13 @@ void cGZMessageServer2::AddNow(cIGZMessageTarget2* target, std::uint32_t message
 }
 
 void cGZMessageServer2::HoldForWindows(bool (*isWindow)(cIGZMessageTarget2*), Carry carry) {
-    std::lock_guard<std::recursive_mutex> guard(notificationLock_);
+    std::lock_guard guard(notificationLock_);
     isWindow_ = isWindow;
     carry_ = carry;
 }
 
 void cGZMessageServer2::SendFree(bool all) {
-    std::unique_lock<std::recursive_mutex> lock(notificationLock_);
+    std::unique_lock lock(notificationLock_);
     while (!free_.empty() && (all || released_ != 0)) {
         const cRZAutoRefCount<cIGZMessage2> message = std::move(free_.front());
         free_.pop_front();
@@ -170,7 +170,7 @@ void cGZMessageServer2::SendFree(bool all) {
 
 void cGZMessageServer2::SendHeld() {
     SendFree(true);   // the city is here: they show it as it stands
-    std::unique_lock<std::recursive_mutex> lock(notificationLock_);
+    std::unique_lock lock(notificationLock_);
     while (!held_.empty()) {   // one at a time: a dialog that one opens goes on with those behind it
         const GeneralMessageTargetInfo held = std::move(held_.front());
         held_.pop_front();
@@ -185,7 +185,7 @@ void cGZMessageServer2::SendHeld() {
 std::string cGZMessageServer2::HeldByType() const {
     std::map<std::pair<std::uint32_t, bool>, unsigned> counts;   // type 0: calls
     {
-        std::lock_guard<std::recursive_mutex> guard(notificationLock_);
+        std::lock_guard guard(notificationLock_);
         for (const GeneralMessageTargetInfo& held : held_) ++counts[{held.call ? 0u : held.message.get()->GetType(), held.Asks() == Need::Now}];
     }
     std::string out;
@@ -199,7 +199,7 @@ std::string cGZMessageServer2::HeldByType() const {
 }
 
 void cGZMessageServer2::DropHeld() {
-    std::unique_lock<std::recursive_mutex> lock(notificationLock_);
+    std::unique_lock lock(notificationLock_);
     const std::deque<GeneralMessageTargetInfo> gone = std::exchange(held_, {});
     free_.clear();   // numbers only
     released_ = 0;
@@ -210,7 +210,7 @@ bool cGZMessageServer2::Waits(cIGZMessageTarget2* target) const { return isWindo
 
 bool cGZMessageServer2::Hold(cIGZMessageTarget2* target, cIGZMessage2* message, bool always) {
     if (!Waits(target) && !(always && isWindow_ && !platform::OnMainThread())) return false;
-    std::lock_guard<std::recursive_mutex> guard(notificationLock_);
+    std::lock_guard guard(notificationLock_);
     held_.push_back({cRZAutoRefCount<cIGZMessageTarget2>(target), cRZAutoRefCount<cIGZMessage2>(message)});
     return true;
 }
@@ -219,13 +219,13 @@ bool cGZMessageServer2::HoldsCallsHere() const { return isWindow_ && !platform::
 
 bool cGZMessageServer2::HoldCall(const std::function<void()>& call) {
     if (!HoldsCallsHere()) return false;
-    std::lock_guard<std::recursive_mutex> guard(notificationLock_);
+    std::lock_guard guard(notificationLock_);
     held_.push_back({{}, {}, call});
     return true;
 }
 
 void cGZMessageServer2::CancelHeld(cIGZMessageTarget2* target, const void* subject) {
-    std::lock_guard<std::recursive_mutex> guard(notificationLock_);
+    std::lock_guard guard(notificationLock_);
     std::erase_if(held_, [&](const GeneralMessageTargetInfo& held) {
         return held.target.get() == target && static_cast<cIGZMessage2Standard*>(held.message.get())->GetVoid1() == subject;
     });
@@ -245,7 +245,7 @@ void cGZMessageServer2::RemoveNow(cIGZMessageTarget2* target, std::uint32_t mess
 }
 
 bool cGZMessageServer2::AddNotification(cIGZMessageTarget2* target, std::uint32_t messageType) {
-    std::lock_guard<std::recursive_mutex> guard(notificationLock_);   // (the original defers the lock to the table walk)
+    std::lock_guard guard(notificationLock_);   // (the original defers the lock to the table walk)
     if (walking_ != 0) {
         delayed_.push_back({true, cRZAutoRefCount<cIGZMessageTarget2>(target), messageType});
         return true;
@@ -258,7 +258,7 @@ bool cGZMessageServer2::AddNotification(cIGZMessageTarget2* target, std::uint32_
 }
 
 bool cGZMessageServer2::RemoveNotification(cIGZMessageTarget2* target, std::uint32_t messageType) {
-    std::lock_guard<std::recursive_mutex> guard(notificationLock_);
+    std::lock_guard guard(notificationLock_);
     if (walking_ == 0) {
         walking_ = 1;
         RemoveNow(target, messageType);
@@ -271,7 +271,7 @@ bool cGZMessageServer2::RemoveNotification(cIGZMessageTarget2* target, std::uint
 }
 
 void cGZMessageServer2::DoDelayedNotificationAdditionsAndRemovals() {
-    std::lock_guard<std::recursive_mutex> guard(notificationLock_);
+    std::lock_guard guard(notificationLock_);
     static bool alreadyHere = false;
     if (alreadyHere) return;
     alreadyHere = true;
@@ -307,7 +307,7 @@ bool cGZMessageServer2::CancelGeneralMessagePostsToTarget(cIGZMessageTarget2* ta
         std::lock_guard<std::recursive_mutex> guard(generalLock_);
         std::erase_if(general_, toTarget);
     }
-    std::lock_guard<std::recursive_mutex> guard(notificationLock_);
+    std::lock_guard guard(notificationLock_);
     std::erase_if(held_, toTarget);
     return true;
 }
@@ -330,7 +330,7 @@ void cGZMessageServer2::SendGeneralMessages() {
             general_.pop_front();
             lock.unlock();
             if (Waits(info.target.get())) {
-                std::lock_guard<std::recursive_mutex> guard(notificationLock_);
+                std::lock_guard guard(notificationLock_);
                 info.need = platform::NeedOf(info.target.get(), info.message.get());
                 if (info.need != Need::No) held_.push_back(std::move(info));   // the post's own reference
             } else {
