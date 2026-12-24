@@ -163,6 +163,8 @@ int main() {
         CHECK(!native::MoveScriptView({never, [] { return true; }, never, never, [] { return false; }}, 3));
         native::PlayScriptInput(never, [] { return true; }, [&] { ++ran; });
         CHECK(ran == 1);
+        int seen = 0;   // ... and its wait for models asks the loader before each frame, with none added
+        CHECK(native::WaitForModels([&] { ++seen; }, [&] { return seen == 2; }, 10) == 2 && seen == 2);
     }
 
     // ---- normal mode ----
