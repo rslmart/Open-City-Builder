@@ -1561,6 +1561,7 @@ void TestViewMovesUnderMouse(cSC4View3DWin& view, ToolThread& hooks) {
         const std::uint32_t before = references();
         queue.Push({.kind = platform::ToolEventKind::Call, .call = [&] {   // a step's send, and its end
             cRZMessage2Standard moved;
+            moved.SetVoid1(&log);   // as the camera sends it (cSC4CameraControl)
             moved.SetType(0xa6b79612);
             server->MessageSend(&moved);
             server->ReleaseFree();
@@ -1578,7 +1579,7 @@ void TestViewMovesUnderMouse(cSC4View3DWin& view, ToolThread& hooks) {
         log.heard.clear();   // several while the city is busy: the tools hear the last
         queue.Push({.kind = platform::ToolEventKind::Call, .call = [] {}});
         for (int x = 0; x < 3; ++x) queue.Push({.x = x, .resting = true});
-        CHECK(LetTheOwner([&] { return queue.Empty(); }) && log.heard == "s:move ");
+        CHECK(LetTheOwner([&] { return queue.Empty(); }) && log.heard == "s:move " && log.lastX == 2);
     }
     view.DoTemporarySimHiddenResume();
     View3DWinTestAccess::FocusState(view) = focus;

@@ -4180,7 +4180,7 @@ platform::TurnNeeds::Need cSC4View3DWin::Needs(cIGZMessage2* message) const {
         case 0x4a7fb7e9u: case 0xaa7fb7e0u: case 0x4a7fb7e2u:   // the speed, a pause
             return Need::Free;   // the published figures, or the message's
         case 0xa6b79612u:                                       // the view moved: the pause and the mouse's move go to the city by themselves
-            return static_cast<cIGZMessage2Standard*>(message)->GetHasData1() ? Need::Now : Need::Free;   // ... but for a tool that needs a turn (HandleToolEvents)
+            return static_cast<cIGZMessage2Standard*>(message)->GetData1() == 1 ? Need::Now : Need::Free;   // ... but for a tool that needs a turn (HandleToolEvents; the camera's own have a pointer there)
         case 0xa6b79602u: case 0xa6b79621u:                     // a step has zoomed or turned the view: the zoom buttons, the pause, what is under the mouse
             return Need::Later;
         case 0x06cdb65bu: return Need::No;   // the view's filter, switched on the simulation thread (SetCurrentViewFilterInfo)
