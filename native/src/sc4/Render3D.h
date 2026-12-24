@@ -401,8 +401,13 @@ namespace sc4 {
 class cSC43DRender final : public cISC43DRender,
                            public cIGZMessageTarget2,
                            public cIGZSerializable,
-                           public platform::MainSide {
+                           public platform::MainSide,
+                           public platform::TurnNeeds {
 public:
+    // Port (built-in mod "simthread"): a terrain redraw is only a place for the next picture, which the city's side keeps (redraws_) while
+    // the statics have a scene. The other messages move or rebuild the view.
+    Need Needs(cIGZMessage2* message) const override { return statics_ && message->GetType() == 0x870bc918 ? Need::City : Need::Now; }
+
     // The view utilities reach the camera through their host pointer (+8); the original stores the renderer itself
     // and calls its vslot 0x70. The port keeps the renderer's three base vtables (primary / message target /
     // serializable) exactly as the binary has them, so the one-method host is a small adapter instead.
