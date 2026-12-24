@@ -28,6 +28,7 @@
 #include "platform/PerfLog.h"
 #include "platform/SimClock.h"
 #include "platform/ToolEvents.h"
+#include "sc4/AnimationTickManager.h"
 #include "sc4/App.h"
 #include "sc4/Render3D.h"
 #include "sc4/ServiceLocator.h"
@@ -35,6 +36,8 @@
 #include "sc4/View3DWin.h"
 
 namespace native {
+
+sc4::cSC4AnimationTickManager::Longest LongestAnimationTick();   // app/NativeAnimationTicks.cpp
 
 namespace {
 
@@ -93,11 +96,13 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
                                  (messages && messages->HoldsCall() ? platform::Bit(platform::TurnCause::Camera) : 0) |
                                  (AnimatesAny(&TicksInTurns) ? platform::Bit(platform::TurnCause::Ticks) : 0) |
                                  (render ? render->PictureCauses() : 0);
-        if (platform::PerfLogOn())
-            platform::PerfNote("simthread step: light %.2f anim %.2f sound %.2f pump %.2f effects %.2f publish %.2f wait %.2f held %zu%s", lit - start, animated - lit,
-                               heard - animated, pumped - heard, moved - pumped, platform::PerfNowMs() - moved,
+        if (platform::PerfLogOn()) {
+            const auto slowest = LongestAnimationTick();
+            platform::PerfNote("simthread step: light %.2f anim %.2f (%s %.2f of %u) sound %.2f pump %.2f effects %.2f publish %.2f wait %.2f held %zu%s",
+                               lit - start, animated - lit, slowest.type, slowest.ms, slowest.ticked, heard - animated, pumped - heard, moved - pumped, platform::PerfNowMs() - moved,
                                platform::CityLockData().workerWaitMs, messages ? messages->HeldCount() : std::size_t{0},
                                messages ? messages->HeldByType().c_str() : "");
+        }
     }
 
     std::uint32_t Tick(std::uint32_t number) override {
