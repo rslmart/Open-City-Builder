@@ -216,6 +216,7 @@ namespace native { sc4::cSC4ViewInputControl* NativeViewCurrentControl(); }   //
 #include "app/NativeRegionExtras.h"
 #include "app/NativeAudio.h"
 #include "app/NativeAudioDirector.h"
+#include "app/ScriptTick.h"
 #include "sc4/AudioPreferencesWinProc.h"
 #include "app/NativeDemolition.h"
 #include "app/NativePower.h"
@@ -1269,7 +1270,7 @@ std::uint32_t MainCauses() {
     const auto bit = [](bool on, platform::TurnCause cause) { return on ? platform::Bit(cause) : 0u; };
     return bit(!native::HeldInput().Empty() || platform::ToolEventQueue().WaitsForTurn(), Input) |
            bit(view && view->NeedsTurn(), Scroll) |
-           bit(gMgr->MessagesWait() || native::ScriptsRun(), Asked) |
+           bit(gMgr->MessagesWait(), Asked) |
            bit(native::WindowTickWaits(), Ticks) | (render ? render->DrawingCauses() : 0);
 }
 // patient: only messages for windows want it (CityBeginFrame). mine: MainCauses().
@@ -1487,7 +1488,7 @@ void FrameTurn(bool byTurns) {
     native::EndFrameJobs();
     if (!handed) native::TickAudio();   // the framework's tick of the radio and the soundscape and ambience managers
     // The framework's tick of the script server. Its scripts run here, with the simulation thread too: all they can do is to run commands,
-    // which are the turn's, and each hands its result back to the script.
+    // which are the turn's, and each hands its result back to the script. (A frame without a turn: Frame().)
     native::TickScriptServer();
     PumpTimers((byTurns ? 0u : cRZCallbackTimer::kWindow) | (handed ? 0u : cRZCallbackTimer::kCity));
     gLaps.Lap("jobs+audio");
@@ -1573,7 +1574,13 @@ void Frame() {
     if (turn && byTurns) DrainInput();   // else PumpEvents did
     if (byTurns && !platform::CityWorkerHidden()) TickAutoSave();   // behind this frame's input
     if (turn) FrameTurn(byTurns);
-    if (!turn) {   // the city view's picture and the windows over it, without the city
+    if (!turn) {   // the city view's picture and the windows over it, without the city (a running script takes it for its tick first)
+        const bool script = native::TickScriptsWithoutTurn(wants, !native::HeldInput().Empty(), &native::ScriptsRun, &native::HandleToolEvents, [] {
+            native::TickScriptServer();
+            native::PublishToolState();   // as a turn does before it lets the city go
+            if (sc4::cSC43DRender* render = native::CityRenderer()) render->LeaveView();
+        });
+        if (script && !gAppWindow->View3D()) platform::CityNeed(platform::CityNeedReason::Frame), platform::CityKeepTurn();   // it left the city
         native::TickWindows(false);
         InvalidateTree(gMgr->GetMainWindow());
     }

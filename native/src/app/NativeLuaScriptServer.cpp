@@ -106,10 +106,9 @@ bool ScriptsRun() {
     void* found = nullptr;
     if (!framework || !framework->GetSystemService(kGZSID_cGZLuaScriptServer, kGZIID_cIGZLuaScriptServer, &found) || !found) return false;
     auto* server = static_cast<cIGZLuaScriptServer*>(found);
-    std::vector<int> scripts;
-    server->EnumerateScriptIDs(scripts);
+    const bool waits = static_cast<cGZLuaScriptServer*>(server)->HasScriptToGoOn();
     server->Release();
-    return !scripts.empty();
+    return waits;
 }
 
 // Kit: a Lua string run by the script server (RunScriptString, chunk "kit"); its script id, -1 when it was not taken.

@@ -1,5 +1,6 @@
 #include "gz/LuaScriptServer.h"
 
+#include <algorithm>
 #include <string>
 
 #include "gz/GZCOM.h"
@@ -619,6 +620,13 @@ bool cGZLuaScriptServer::OnTick(std::uint32_t /*elapsedMs*/) {
     }
     --tickDepth_;
     return true;
+}
+
+bool cGZLuaScriptServer::HasScriptToGoOn() const {
+    return std::any_of(threads_.begin(), threads_.end(), [](const auto& entry) {
+        const LuaThreadData* data = entry.second;
+        return data && data->pauseCount < 1 && data->started && data->thread;
+    });
 }
 
 // @ 0x100647684
