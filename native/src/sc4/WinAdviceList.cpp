@@ -255,15 +255,19 @@ bool cSC4WinAdviceList::DoMessage(cGZMessage& message) {   // @ 0x1005c7c48
 
     if (entry.advice) {
         entry.advice->SetFlags(kAdviceListNoLinksAdviceFlag, true);
-        auto* msg = new cRZMessage2Standard();
-        msg->AddRef();
-        msg->SetType(kAdviceListMsgAdviceRemoved);
-        msg->SetIGZUnknown(cShownAdvice::Real(entry.advice));   // port: the city's, also for an entry that shows a copy
-        msg->SetData1(kAdviceListMsgAdviceRemoved);
-        if (g_host) {
-            if (cIGZMessageServer2* server = g_host->MessageServer()) server->MessageSend(msg);
-        }
-        msg->Release();
+        // Port (simulation thread): the send is a write. `shown`, a copy, keeps the city's advice until what is queued here has run.
+        const auto shown = cShownAdvice::Of(entry.advice);
+        platform::CityCall([advice = cShownAdvice::Real(shown.get())] {
+            auto* msg = new cRZMessage2Standard();
+            msg->AddRef();
+            msg->SetType(kAdviceListMsgAdviceRemoved);
+            msg->SetIGZUnknown(advice);
+            msg->SetData1(kAdviceListMsgAdviceRemoved);
+            if (g_host) {
+                if (cIGZMessageServer2* server = g_host->MessageServer()) server->MessageSend(msg);
+            }
+            msg->Release();
+        });
     }
     RebuildHTML(true);
     return false;

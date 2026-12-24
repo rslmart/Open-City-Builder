@@ -112,10 +112,10 @@ void SetAdvisorUIAdvisorHost(IAdvisorUIAdvisorHost* host);
 
 class cSC4AdvisorUIAdvisorWinProc : public gz::cIGZWinProc, public cIGZMessageTarget2, public platform::TurnNeeds, public platform::HearsInput {
 public:
-    // Port: it keeps the city's advices, the news can be a moment late. Hidden it shows nothing: it takes none, and reads them again when it
-    // is shown.
+    // Port (simulation thread): shown, it needs no city: it lists copies of the advices (sc4/ShownAdvice.h) and asks by call for what else
+    // it shows. Hidden it shows nothing: it takes no news, and reads again when it is shown.
     Need Needs(cIGZMessage2*) const override {
-        if (visible_) return Need::Later;
+        if (IsVisible()) return Need::Free;
         missed_ = true;
         return Need::No;
     }
@@ -133,7 +133,7 @@ public:
     void Shutdown();                                               // @ 0x001fd886
     void ShowWindow();                                             // @ 0x001fdbe4
     void HideWindow();                                             // @ 0x001fdaee
-    bool IsVisible() const { return visible_; }                    // @ 0x001fd664
+    bool IsVisible() const { return visible_ || chosen_; }         // @ 0x001fd664 (port: or chosen, to be shown when filled)
 
     void SetAllAdvisorsWindow();                                   // @ 0x001ff590
     void SetIndividualAdvisorWindow(int advisorId);                // @ 0x001ffd78
@@ -142,7 +142,7 @@ public:
     void updateBodyTextCtrl();                                     // @ 0x001fdc9a
     void RemoveMessage(cISC4Advice* advice);                       // @ 0x001fef02
     void AddMessage(cISC4Advice* advice);                          // @ 0x001fef32
-    int get_advisor_mood(cISC4Advisor* advisor);                   // @ 0x001fef90
+    static int get_advisor_mood(cISC4Advisor* advisor);            // @ 0x001fef90
     void SetAllMoods();                                            // @ 0x001ff036
     void GetMessageList(cISC4Advisor* advisor);                    // @ 0x001ff9e2
 
@@ -169,6 +169,11 @@ private:
     cIGZWin* Parent() const;                                       // window_->AsIGZWin()->GetParentWin()
     cIGZWin* Child(std::uint32_t id) const;                        // Parent()->GetChildWindowFromIDRecursive(id)
     void FindAdviceList(cIGZWin* page, std::uint32_t listId);
+    void ShowPage();                                               // the layout's page made visible
+    void AskList();                                                // port: the shown advisor's advices, by call
+    void AskMoods();                                               // port: all heads' moods, by call; then a chosen window shows
+    void Appear();                                                 // port: a chosen window is shown
+    bool Listed(cISC4Advice* advice);                              // port: the listed copy of this advice takes what it says
 
     std::uint32_t refCount_ = 0;                                   // +0x08
     cRZAutoRefCount<cISC4Advisor> advisor_;                        // +0x0c the advisor shown
@@ -181,6 +186,9 @@ private:
     bool large_ = false;                                           // +0x55 the large single-advisor layout was chosen
     std::atomic<bool> visible_{false};                             // +0x56 (port: asked from the simulation thread)
     mutable std::atomic<bool> missed_{false};                      // port: news was left out since it was last read
+    std::atomic<bool> chosen_{false};                              // port: ShowWindow without the city, not filled yet
+    bool news_ = false;                                            // port: news came since the list was asked for
+    platform::CityToken listToken_, moodToken_;                    // port
     int layout_ = 0;                                               // +0x58 0 all, 1 small, 2 large
     cRZAutoRefCount<cIGZWinAdviceList> adviceList_;                // +0x5c
     std::list<cRZAutoRefCount<cISC4Advice>> messages_;             // +0x60

@@ -11,9 +11,12 @@
 // 0x1005c828a, ScrollToAnchor 0x1005c8848 and DisableVerticalScrollbar 0x1005c8870 forwarding, and DoMessage
 // 0x1005c7c48 (the click sound, the toggle / close / foreign-URL branches, the messages they post, the advice flag
 // bits, and the quirk that both handled links report false).
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "sc4/WinAdviceList.h"
@@ -21,6 +24,7 @@
 #include "fake_winmgr.h"
 #include "gz/cIGZMessage2.h"
 #include "sc4/Advice.h"
+#include "sc4/ShownAdvice.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -80,6 +84,7 @@ struct FakeServer final : cIGZMessageServer2 {
         std::uint64_t data1;
         std::uint64_t data2;
         cIGZUnknown* unknown;
+        bool onSim = false;   // made with the city, off the main thread
     };
     std::vector<Sent> sent;
     std::uint32_t refCount = 1;
@@ -89,7 +94,8 @@ struct FakeServer final : cIGZMessageServer2 {
     bool MessageSend(cIGZMessage2* message) override {
         auto* standard = static_cast<cIGZMessage2Standard*>(message);
         sent.push_back({false, standard->GetType(), standard->GetData1(), standard->GetData2(),
-                        standard->GetHasIGZUnknown() ? standard->GetIGZUnknown() : nullptr});
+                        standard->GetHasIGZUnknown() ? standard->GetIGZUnknown() : nullptr,
+                        !platform::OnMainThread() && platform::OwnsCityLock()});
         return true;
     }
     bool MessagePost(cIGZMessage2* message, bool) override {
@@ -208,6 +214,14 @@ std::string Entry1() {
            "ToggleB</SPAN></A></TD><TD WIDTH=\"18\"><A NAME=\"item1\" "
            "HREF=\"sc4://action/close?item=1\">CloseB</A></TD></TR>";
 }
+
+// Makes the calls for the city, as the simulation thread does between two ticks.
+struct SimHooks final : platform::CityWorkerHooks {
+    bool CanTick() override { return false; }
+    double MsUntilTick() override { return 1.0; }
+    std::uint32_t Tick(std::uint32_t) override { return 1; }
+    void HandleToolEvents() override { platform::ToolEventQueue().DrainCalls(); }
+};
 
 }  // namespace
 
@@ -517,6 +531,48 @@ int main() {
         CHECK(!list->get_init_flag());
         advice.Release();
         list->Release();
+        sc4::SetWinAdviceListHost(nullptr);
+    }
+
+    // ---- port (simulation thread): without the city a close is sent by call, and a link answers by its parse ----------
+    {
+        FakeHost host;
+        sc4::SetWinAdviceListHost(&host);
+        platform::MarkMainThread();
+        SimHooks sim;
+        platform::CityStartWorker(platform::SimThreadMode::Normal, &sim);
+        auto* list = new sc4::cSC4WinAdviceList(&host.mgr);
+        list->AddRef();
+        FakeAdvice advice;
+        advice.AddRef();   // owned by the test
+        const cRZString a("A"), b("B"), c("C"), d("D"), e("E");
+        list->AddEntry(a, b, c, d, true, sc4::cShownAdvice::Of(&advice).get(), e, false, 0);
+        std::atomic<int> followed{0};
+        bool followedOnSim = false;
+        const auto follow = [&](const std::string&) {
+            followedOnSim = !platform::OnMainThread() && platform::OwnsCityLock();
+            ++followed;
+            return false;
+        };
+        {
+            const platform::CityReleaseWindow window;
+            const cRZString close("sc4://action/close?item=0");
+            cGZMessage message = LinkMessage(close);
+            list->DoMessage(message);
+            CHECK(sc4::FollowAdviceLink("0000001d00000000camera()", follow));   // two hex words: taken, whatever comes of it
+            CHECK(!sc4::FollowAdviceLink("camera()", follow));
+            std::atomic<bool> done{false};
+            platform::CityCall([&] { done = true; });   // behind them
+            const double limit = platform::PerfNowMs() + 5000;
+            while (!done && platform::PerfNowMs() < limit) std::this_thread::sleep_for(std::chrono::microseconds(200));
+            CHECK(done && followed == 1 && followedOnSim);
+            CHECK(host.server.sent.size() == 1 && host.server.sent[0].onSim && host.server.sent[0].unknown == &advice);
+        }
+        CHECK(!sc4::FollowAdviceLink("0000001d00000000x", follow));   // with the city: the advisor system's own answer
+        list->Release();
+        platform::FinishCityCalls();
+        platform::CityShutdownRelease();
+        CHECK(advice.refCount == 1);
         sc4::SetWinAdviceListHost(nullptr);
     }
 

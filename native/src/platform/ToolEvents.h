@@ -392,6 +392,17 @@ inline bool CityCallsAtOnce() {
            (OwnsCityLock() && !ToolEventQueue().Handling() && ToolEventQueue().Empty());
 }
 
+// A write that nothing is shown of: at once, else behind what waits.
+inline void CityCall(std::function<void()> call) {
+    if (CityCallsAtOnce()) return call();
+    ToolEventQueue().Push({.kind = ToolEventKind::Call, .call = std::move(call)});
+}
+// Gives up one count of a city object; also when the city is left and what waits is dropped.
+template <class T>
+void LetGoWithCity(T* object) {
+    CityCall([held = std::shared_ptr<T>(object, [](T* o) { o->Release(); })] {});
+}
+
 // The answers that waited for the city since the perf log last took them: how many, and the longest wait (main thread).
 struct CityCallWaits {
     std::uint32_t count = 0;

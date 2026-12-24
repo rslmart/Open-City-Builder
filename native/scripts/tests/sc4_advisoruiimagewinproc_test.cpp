@@ -1,8 +1,11 @@
 // cSC4AdvisorUIImageWinProc: the mood mapping, the head models chosen by mood (and the llama fallback), the tick
 // registration, the loop / switch rule of the animation tick and the head placement. The paint path needs the renderer
 // and the driver; the host answers null for both, so only its placement half runs here.
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <set>
+#include <thread>
 #include <vector>
 
 #include "s3d/ModelInstance.h"
@@ -31,13 +34,17 @@ struct FakeModel final : s3d::cIS3DModelInstanceAnimated {
     std::uint32_t id;
     int frames;
     int frame = 5;
-    int refs = 1;
+    std::atomic<int> refs{1};
+    bool endedWithoutCity = false;   // its last count, under which the resource is let go
     bool selfLit = false;
     cS3DVector3 position{};
     cS3DTransform transform{};
     bool QueryInterface(std::uint32_t, void**) override { return false; }
     std::uint32_t AddRef() override { return std::uint32_t(++refs); }
-    std::uint32_t Release() override { return std::uint32_t(refs > 0 ? --refs : 0); }   // the test owns the objects
+    std::uint32_t Release() override {   // the test owns the objects
+        if (refs == 1 && !platform::OwnsCityLock()) endedWithoutCity = true;
+        return std::uint32_t(refs > 0 ? --refs : 0);
+    }
     cIGZUnknown* GetOwner() override { return nullptr; }
     void SetOwner(cIGZUnknown*) override {}
     void* GetCustomData() override { return nullptr; }
@@ -232,12 +239,62 @@ void TestLlama() {
     SetAdvisorUIImageHost(nullptr);
 }
 
+// Makes the calls for the city, as the simulation thread does between two ticks.
+struct SimHooks final : platform::CityWorkerHooks {
+    bool CanTick() override { return false; }
+    double MsUntilTick() override { return 1.0; }
+    std::uint32_t Tick(std::uint32_t) override { return 1; }
+    void HandleToolEvents() override { platform::ToolEventQueue().DrainCalls(); }
+};
+
+// Port (simulation thread): without the city a head asks for its models by call and keeps the old ones until they are there.
+void TestWithoutCity() {
+    Host host;
+    SetAdvisorUIImageHost(&host);
+    auto* proc = new cSC4AdvisorUIImageWinProc(7);
+    proc->AddRef();
+    platform::MarkMainThread();
+    SimHooks sim;
+    platform::CityStartWorker(platform::SimThreadMode::Normal, &sim);
+    const auto wait = [](const auto& done) {
+        const double limit = platform::PerfNowMs() + 5000;
+        while (!done() && platform::PerfNowMs() < limit) {
+            platform::ToolReplyQueue().Run();
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+        CHECK(done());
+    };
+    {
+        const platform::CityReleaseWindow window;
+        proc->ForceMood(1);   // -> mood 2
+        proc->Enable(true);
+        CHECK(proc->Current() == nullptr);   // nothing was read on this thread
+        wait([&] { return proc->Current() != nullptr; });
+        CHECK_EQ(proc->ModelIdA(), 0x1002u);
+        CHECK(proc->Current() == proc->ModelA() && proc->ModelB());
+        auto* first = static_cast<FakeModel*>(proc->ModelA());
+        proc->ForceMood(0);   // -> mood 3
+        CHECK(proc->Current() == static_cast<s3d::cIS3DModelInstanceAnimated*>(first));
+        wait([&] { return proc->ModelIdA() == 0x1003u && first->refs == 0; });
+        auto* second = static_cast<FakeModel*>(proc->ModelA());
+        CHECK(second && second->selfLit && second->frame == 0);
+        wait([&] { return second && second->refs == 2; });   // the slot and the current one
+        proc->Enable(false);
+        CHECK(second && second->refs == 2);
+    }
+    proc->Release();
+    platform::CityShutdownRelease();
+    for (FakeModel* model : host.made) CHECK(model->refs == 0 && !model->endedWithoutCity);
+    SetAdvisorUIImageHost(nullptr);
+}
+
 }  // namespace
 
 int main() {
     TestMoods();
     TestModelsAndTicks();
     TestLlama();
+    TestWithoutCity();
     std::printf(failures ? "FAILED\n" : "sc4_advisoruiimagewinproc: all passed\n");
     return failures ? 1 : 0;
 }
