@@ -105,8 +105,8 @@ private:
 
 class LotManagerApi final : public IAuraLotManagerApi {
 public:
-    cSC4ZoneDeveloper* developer = nullptr;   // looked up by the host's LotManager(), which each pass asks once before its cells
-    cSC4Lot* LotAtCell(int cellX, int cellZ, int) override { return developer->GetLot(cellX, cellZ, false); }   // vslot 0x28
+    cSC4ZoneDeveloper* developer = nullptr;   // set by AuraHost::LotManager(), which a pass over the cells calls once at its start
+    cSC4Lot* LotAtCell(int cellX, int cellZ, int) override { return developer ? developer->GetLot(cellX, cellZ, false) : nullptr; }   // vslot 0x28
     IAuraLotIterator* LotIterator() override {
         auto* iterator = new SafeLotIterator();
         iterator->Restart();

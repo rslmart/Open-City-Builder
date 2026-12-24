@@ -676,13 +676,13 @@ int cSC4PathFinder::FindPath() {
     expanded_ = 0;
     std::uint32_t counter = 0;
     auto inCity = [&](int cx, int cz) { return unsigned(cx) < unsigned(cityWidth_) && unsigned(cz) < unsigned(cityDepth_); };
-    // The step cost onto cell (bx, bz) for type t on network n (§4.8.2 a); false when the cell has no such network. `wanted` false:
-    // only that answer, the cost stays unset (the lookups below have no side effects).
-    auto stepCost = [&](int t, int bx, int bz, float& cost, bool wanted) {
+    // The step cost onto cell (bx, bz) for type t on network n (§4.8.2 a); false when the cell has no such network. A step that
+    // the caller will not make (`allowed` false) only gets that answer.
+    auto stepCost = [&](int t, int bx, int bz, float& cost, bool allowed = true) {
         float inverse = 0, extra = 0;
         std::uint8_t type = 0;
         if (!host_->CellNetwork(kNetworkOfType[t], bx, bz, inverse, type, extra)) return false;
-        if (!wanted) return true;
+        if (!allowed) return true;
         const float v = host_->InverseMaxSpeed(t, type);
         if (host_->AffectedByTraffic(t)) {
             const float q = host_->Volume(kNetworkOfType[t], bx, bz) * inverse;
@@ -746,7 +746,7 @@ int cSC4PathFinder::FindPath() {
                     AddTripNode(bx, bz, entry, std::uint8_t(t2), host_->TransitSwitchCost(id), c, costLimit_[t2], false);
                 } else {
                     float cost = 0;
-                    if (stepCost(t2, bx, bz, cost, true)) AddTripNode(bx, bz, entry, std::uint8_t(t2), cost, c, costLimit_[t2], false);
+                    if (stepCost(t2, bx, bz, cost)) AddTripNode(bx, bz, entry, std::uint8_t(t2), cost, c, costLimit_[t2], false);
                 }
             }
             // §4.8.3 wormholes. A tunnel portal (bit 2) leads to the other portal, entered from the same side, at the tunnel's cost

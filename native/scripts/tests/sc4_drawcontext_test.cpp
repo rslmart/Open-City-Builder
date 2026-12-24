@@ -1194,6 +1194,31 @@ int main() {
             break;
         }
 
+        // a picture that may be drawn again has copies of what is lent, too: the drawing builds the lent arrays anew for another view
+        for (const bool replayed : {false, true}) {
+            Driver driver;
+            driver.stride = 4;
+            FakeLighting lighting;
+            SC4DrawContext dc;
+            dc.SetDriver(&driver);
+            dc.SetLightingManager(&lighting);
+            dc.Init();
+            s3d::cS3DCamera camera;
+            dc.SetCamera(&camera);
+            SC4DrawContext recorder = dc;
+            char lent[13] = "of the first";
+            SC4DrawContext::Tape tape;
+            recorder.RecordOn(&tape);
+            if (replayed) recorder.RecordStart();
+            recorder.LendVertices(lent, 12);
+            recorder.DrawPrims(0, 10, 3, lent);
+            recorder.RecordOn(nullptr);
+            std::memcpy(lent, "of a new one", 12);
+            driver.interleaved.clear();
+            tape.Play(dc, {0, tape.End()});
+            CHECK(driver.interleaved.size() == 1 && std::memcmp(driver.interleaved[0].data, replayed ? "of the first" : "of a new one", 12) == 0);
+        }
+
         // the check's sum (SC4_SCENECHECK) moves with every argument, not with a record's count of references or a transform's of changes
         {
             struct Arguments {

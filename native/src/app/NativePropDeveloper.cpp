@@ -16,8 +16,8 @@
 #include "app/NativeLotConstruction.h"
 #include "app/NativePower.h"
 #include "app/NativeZoneDeveloperHost.h"
+#include "platform/SimClock.h"
 #include "rz/cRZMessage2Standard.h"
-#include "platform/RandomSeed.h"
 #include "rz/cRZRandom.h"
 #include "sc4/CommonIIDs.h"
 #include "sc4/DBSegment.h"
@@ -286,8 +286,7 @@ public:
         if (Trace()) std::fprintf(stderr, "prop developer: agent %s interval %d -> %s\n", name ? name : "", interval, added ? "added" : "FAILED");
     }
     IWealthHost* WealthRequesterHost() override { return &g_wealth; }
-    std::uint32_t TimeReferenceJulianDay() override { return kPropTimeReferenceJulianDay; }
-    cRZRandom* RequesterRandom() override { static cRZRandom random(platform::LaunchSeed(0x4c09c51fu, 0x89c4u)); return &random; }   // 0x10012787d
+    cRZRandom* RequesterRandom() override { static cRZRandom random(platform::LaunchSeed(0x4c09c51fu)); return &random; }   // Windows 0x00a74e5b
 
 private:
     static cIGZUnknown* ComponentOf(IPropDeveloperService* service) {

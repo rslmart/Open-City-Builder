@@ -43,6 +43,7 @@ public:
     }
     bool IsOccupantTypeIncluded(std::uint32_t type) override { return type == kOccupantTypeProp; }
     bool IsPropertyHolderIncluded(cISCPropertyHolder*) override { return true; }
+    std::uint32_t RequiredOccupantType() const override { return kOccupantTypeProp; }
 
 private:
     std::uint32_t usage_;

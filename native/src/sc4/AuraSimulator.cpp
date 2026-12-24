@@ -901,7 +901,7 @@ void cSC4AuraSimulator::DoIdle(std::uint32_t budgetMilliseconds) {
                                    : idleState_ == 9  ? residentialCurve140_
                                    : idleState_ == 11 ? trafficTripCurve_
                                                       : trafficCurve_;
-        IAuraLotManagerApi* lotManager = g_host ? g_host->LotManager() : nullptr;
+        IAuraLotManagerApi* const lotManager = g_host ? g_host->LotManager() : nullptr;
         auto zoneTypeOfLotAt = [lotManager](int x, int z) -> int {
             cSC4Lot* lot = lotManager ? lotManager->LotAtCell(x, z, 0) : nullptr;
             return lot ? static_cast<int>(lot->GetZoneType()) : 0;

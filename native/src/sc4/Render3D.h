@@ -710,6 +710,7 @@ public:
     bool ScrollView(float angle, float distance);       // ScrollByViewportAngle
     void LookFreely(const cS3DVector3& target);         // SetViewTargetPosition, the same way (a test script's `look`)
     bool ViewWaits(bool scroll = true);                 // what was asked of the view is not the city's yet, or not the picture's
+    bool ShowsCityView() const { return cityView_ == shownView_; }   // the picture's zoom and rotation are the city's
     SC4ViewUtilities* ViewUtilitiesOf(const cSC4CameraControl* control) { return control && control == drawnControl_.get() ? &drawnView_ : viewUtilities_; }
     void TakeCameraMail();                              // the city's side: before what goes by the camera
     bool ZoomsFreely() const;                           // main thread, for the next two

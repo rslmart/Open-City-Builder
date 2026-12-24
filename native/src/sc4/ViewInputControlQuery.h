@@ -693,6 +693,7 @@ public:
     void HideTip();
     void CreateCallout();   // Init's and Shutdown's part with the windows, the main thread's
     void EndTip();
+    void DeleteCallout();
     void SetTip(const cIGZString* title, const cIGZString* text);  // @ 0x1002c5b68
     bool IsDebugQueryEnabled();                                    // @ 0x1002cf312
     void PlayOccupantQuerySound(cISC4Occupant* occupant);           // @ 0x1002cde0c

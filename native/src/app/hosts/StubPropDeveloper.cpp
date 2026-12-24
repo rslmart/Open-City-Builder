@@ -30,7 +30,6 @@ struct StubPropDeveloper final : IPropDeveloperHost {
     void RemoveTickNotification(cIGZMessageTarget2* target, int channel) override { SC4_UNWIRED("StubPropDeveloper::RemoveTickNotification"); }
     void AddSimulatorAgent(cIGZMessageTarget2* target, int interval, const char* name, std::uint32_t flags) override { SC4_UNWIRED("StubPropDeveloper::AddSimulatorAgent"); }
     IWealthHost* WealthRequesterHost() override { SC4_UNWIRED("StubPropDeveloper::WealthRequesterHost"); return {}; }
-    std::uint32_t TimeReferenceJulianDay() override { SC4_UNWIRED("StubPropDeveloper::TimeReferenceJulianDay"); return {}; }
     cRZRandom* RequesterRandom() override { SC4_UNWIRED("StubPropDeveloper::RequesterRandom"); return {}; }
 };
 }  // namespace

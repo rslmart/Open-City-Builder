@@ -1273,10 +1273,10 @@ std::uint32_t MainCauses() {
            bit(native::g_cityInbox.Waiting() != 0 || gMgr->MessagesWait() || SL::spMS->GetMessageQueueSize() != 0 || native::ScriptsRun(), Asked) |
            bit(native::WindowTickWaits(), Ticks) | (render ? render->DrawingCauses() : 0);
 }
-// patient: only messages for windows want it (CityBeginFrame).
-bool TurnDue(double at, bool* patient = nullptr) {
+// patient: only messages for windows want it (CityBeginFrame). mine: MainCauses().
+bool TurnDue(double at, std::uint32_t mine, bool* patient = nullptr) {
     const bool share = !native::HeldInput().Any([](const SDL_Event& e) { return e.type == SDL_EVENT_MOUSE_MOTION && e.motion.state != 0; });
-    const std::uint32_t causes = MainCauses() | platform::CityCauses();
+    const std::uint32_t causes = mine | platform::CityCauses();
     const bool urgent = platform::CityLockData().asked != 0 || (causes & platform::Bit(platform::TurnCause::Scroll)) ||
                         platform::ToolEventQueue().HurriesTurn() ||
                         native::HeldInput().Any([](const SDL_Event& e) { return e.type != SDL_EVENT_MOUSE_MOTION; });
@@ -1290,7 +1290,7 @@ void AskTurnAhead() {
     constexpr double kAheadMs = 3.0;
     const double start = gPacedMs + gRefreshMs;
     RunUploads();
-    if (!TurnDue(start)) return;
+    if (!TurnDue(start, MainCauses())) return;
     const double left = start - kAheadMs - NowMs();
     if (left > 0) std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(left));
     RunUploads();   // what came in meanwhile
@@ -1419,8 +1419,10 @@ void PlotFrame() {
 
 void DrainInput();
 
-// The framework tick of the draw system (priority 1500000, ahead of the others): its clock ages the GL buffer caches.
+// The framework tick of the draw system (priority 1500000, ahead of the others): its clock ages the GL buffer caches. They are the windows'
+// own textures, which it gives back without the city as a paint does.
 void TickDrawSystem() {
+    const platform::PaintScope windows(true);
     static const std::uint32_t kIds[] = {kGZSID_cGZDrawSystem};
     if (cGZFramework* framework = cGZFramework::FrameWork()) framework->TickServices(kIds, 1);
 }
@@ -1477,16 +1479,9 @@ void FrameTurn(bool byTurns) {
         }
     }
     gLaps.Lap("sim");
-    // In a city the animation tick manager is ticked here (the region screen ticks it from its GZPaint; the city view's per-frame call is
-    // not recovered). Init is idempotent: the view's DoPreCityInit did it.
     // With the simulation thread the city's objects and the messages below are its work, after this turn (platform/CityLock.h); the
     // windows' and tools' objects stay here.
-    const bool animates = gAppWindow && gAppWindow->View3D() && native::StartAnimationTicks(), handed = platform::CityHandStep(animates);
-    if (handed) {
-        native::TickWindows(true);
-        native::TickAnimationOnly(&native::TicksInTurns);
-    } else if (animates) native::TickAnimation();
-    gLaps.Lap("anim");
+    const bool handed = platform::CityHandStep(gAppWindow && gAppWindow->View3D() && native::StartAnimationTicks());
     native::EndFrameJobs();
     if (!handed) native::TickAudio();   // the framework's tick of the radio and the soundscape and ambience managers
     // The framework's tick of the script server. Its scripts run here, with the simulation thread too: all they can do is to run commands,
@@ -1525,6 +1520,16 @@ void FrameTurn(bool byTurns) {
         gDriver->Clear(gd::kClearColor);
         InvalidateTree(gMgr->GetMainWindow());
     }
+    // The city view's GZPaint (Windows 0x007f6200) ticks the animations (0x007f6367) right before it draws (0x007f6388), so the messages
+    // above come after a draw and before the next tick: each tick tracks a My Sim anew, and only a draw gives the new track the place
+    // on screen that the Sim's balloon asks for. Here and not in GZPaint: the scene is prepared before the paint. Init is idempotent.
+    // With the simulation thread its step ticks the city's objects and then pumps, and what that pump has for the windows waits for
+    // the next turn, after the step's picture: the same order. Only the windows' and tools' objects are ticked here then.
+    if (handed) {
+        native::TickWindows(true);
+        native::TickAnimationOnly(&native::TicksInTurns);
+    } else if (gAppWindow && gAppWindow->View3D() && native::StartAnimationTicks()) native::TickAnimation();
+    gLaps.Lap("anim");
     gMgr->Pump();
     gLaps.Lap("pump");
     if (!(gAppWindow && gAppWindow->View3D())) platform::CityKeepTurn();
@@ -1547,7 +1552,7 @@ void Frame() {
     if (byTurns) FrameFree();
     const std::uint32_t causes = byTurns ? MainCauses() : 0;   // before the input is handled
     bool patient = false;
-    const bool wants = byTurns && TurnDue(NowMs(), &patient), turn = platform::CityBeginFrame(byTurns, wants, patient);
+    const bool wants = byTurns && TurnDue(NowMs(), causes, &patient), turn = platform::CityBeginFrame(byTurns, wants, patient);
     gLaps.turn = turn;
     if (turn) {
         gTurnCauses = causes | platform::CityCauses().exchange(0);
@@ -2340,7 +2345,9 @@ void PlayInput(const std::function<void()>& input) {
     const auto waits = [] {
         sc4::cSC43DRender* render = native::CityRenderer();
         // (keys, commands and catalog clicks reach the tools through their queue: the next verb comes after them)
-        return !native::HeldInput().Empty() || !platform::ToolEventQueue().Empty() || (render && !native::GraphicsDrawPaused() && render->ViewWaits(false));
+        // (Changing: a command or a key has left the queue and its handler has not ended)
+        return !native::HeldInput().Empty() || !platform::ToolEventQueue().Empty() || platform::ToolEventQueue().Changing() ||
+               (render && !native::GraphicsDrawPaused() && render->ViewWaits(false));
     };
     native::PlayScriptInput(frame, waits, input);
 }
@@ -2639,6 +2646,7 @@ int RunScenario(const std::string& path) {
         } else if (command == "sdlsweep") {   // sdlsweep X0 Y0 X1 Y1 MS [1 [KEY]]: real SDL pointer motions to and fro between two game points, one a frame
             // and a second each way, for MS ms, in the game's own loop (its frames go by turns, mod "simthread"); 1: with the left button held;
             // KEY (SDL's name) is pressed half way and released 100 ms later: the lot tool's move drops a press and release that both still wait
+            // (saves and timings of a script with a key do not compare with builds before that)
             float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
             int ms = 0, drag = 0;
             std::string half;
