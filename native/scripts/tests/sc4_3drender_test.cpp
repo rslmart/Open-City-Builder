@@ -409,7 +409,8 @@ struct FakeHost final : IRender3DHost {
     std::function<void()> ready;
     bool placesNeedCity = false;
     bool PlacesNeedCity() override { return placesNeedCity; }
-    bool ReadyTerrainForPicture(cSC43DRender&) override { if (ready) std::exchange(ready, nullptr)(); return true; }
+    bool terrainReady = true;   // false: a turn's picture keeps the city
+    bool ReadyTerrainForPicture(cSC43DRender&) override { if (ready) std::exchange(ready, nullptr)(); return terrainReady; }
     std::function<void()> finishViews;
     void FinishViewModels() override { if (finishViews) finishViews(); }
     std::function<void()> viewChanged;
@@ -3220,7 +3221,12 @@ int main() {
                         host.lighting->revision = ground.sentLight = 7;
                         render->SetSceneLight(&ground);
                     }
-                    CHECK(frame(true));
+                    // A kept picture names its textures by number, and the queue frees none that it may name (platform/PictureCount.h):
+                    // the renderer says which picture is kept. The app begins one where it copies the ground.
+                    const auto& counts = platform::Pictures();
+                    const auto keptIsLast = [&] { return counts.taken == counts.begun; };
+                    platform::PictureBegins();
+                    CHECK(frame(true) && keptIsLast());   // a turn's picture, drawn without the city
                     const std::string before = shown();
                     const int asked = host.lighting->asked;
                     std::uint32_t causes = ~0u;
@@ -3228,6 +3234,7 @@ int main() {
                     const auto publish = [&] {
                         for (int i = 0; i < 2; ++i) {
                             if (!render->StepContext()) continue;
+                            platform::PictureBegins();
                             render->PublishPicture();
                             ++published;
                         }
@@ -3239,9 +3246,15 @@ int main() {
                     });
                     CHECK((host.lighting->asked == asked) == ownLight);
                     CHECK(causes == 0 && published == 1 && !frame(false) && shown() == before);   // not taken yet
-                    CHECK(render->TakesStep() && !frame(false));
+                    CHECK(counts.taken + 1 == counts.begun);
+                    CHECK(render->TakesStep() && !frame(false) && keptIsLast());
                     const std::string stepped = shown();
                     CHECK(stepped != before && frame(true) && shown() == stepped);
+                    host.terrainReady = false;
+                    platform::CityNeed(platform::CityNeedReason::Frame);
+                    platform::PictureBegins();
+                    CHECK(frame(true) && keptIsLast() && shown() == stepped);   // ... and one that keeps the city for its static view
+                    host.terrainReady = true;
                     // More waits than the stream holds: calls written down then come back unread, and the next step must not go by them.
                     auto& link = render->Movers()->drawing.link;
                     step([&] {
@@ -3270,6 +3283,7 @@ int main() {
                         shutdown.SetType(0x26d31ec2);
                         render->DoMessage(&shutdown);
                         CHECK(published == 3 && !render->TakesStep() && movers.out == 0 && !render->StepContext());
+                        CHECK(counts.taken == platform::PictureCounts::kNone);   // the city's go: nothing is kept
                         CHECK(render->DrawingCauses() == platform::Bit(platform::TurnCause::Store));
                         platform::CityEndFrame();
                     }
