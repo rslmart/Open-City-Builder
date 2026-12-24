@@ -414,24 +414,6 @@ struct FakeOccupantManager : sc4::cISC4OccupantManager {
     }
 };
 
-// The occupant filter of the tick walk (+0x48): the recovered cSC4AudioAmbienceManagerOccupantFilter accepts everything
-// and so does this fake. The industrial-population filter (+0x190) is an ambience filter, a FakeFilter.
-struct FakeOccupantFilter final : sc4::cISC4OccupantFilter {
-    int refs = 0;
-    bool QueryInterface(std::uint32_t iid, void** out) override {
-        if (iid == 1 || iid == 0x46a80026) { *out = static_cast<sc4::cISC4OccupantFilter*>(this); AddRef(); return true; }
-        return false;
-    }
-    std::uint32_t AddRef() override { return static_cast<std::uint32_t>(++refs); }
-    std::uint32_t Release() override {
-        if (--refs <= 0) { delete this; return 0; }
-        return static_cast<std::uint32_t>(refs);
-    }
-    bool IsOccupantIncluded(sc4::cISC4Occupant*) override { return true; }
-    bool IsOccupantTypeIncluded(std::uint32_t) override { return true; }
-    bool IsPropertyHolderIncluded(sc4::cISCPropertyHolder*) override { return true; }
-};
-
 // ---------------------------------------------------------------- ambience filters (for the layers)
 struct FakeFilter final : sc4::cIAmbienceFilter, sc4::cIAmbienceCellFilter, sc4::cIAmbienceOccupantFilter {
     int refs = 0;
@@ -529,7 +511,6 @@ struct FakeManagerHost final : IAmbienceManagerHost {
     std::vector<cIGZSystemService*> untickServices;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> createCalls;
     bool createResult = true;
-    bool industrialNext = false;             // Init asks for its filter, the init message for another of the same class and iid
     FakeFilter* industrial = nullptr;
     std::vector<IAmbienceLot*> lots;
     bool hasTuning = true;
@@ -542,7 +523,7 @@ struct FakeManagerHost final : IAmbienceManagerHost {
     std::vector<std::string> errors;
 
     bool HasFramework() override { return framework; }
-    void AddSystemService(cIGZSystemService* service) override { systemServices.push_back(service); industrialNext = true; }
+    void AddSystemService(cIGZSystemService* service) override { systemServices.push_back(service); }
     void RemoveSystemService(cIGZSystemService* service) override { removedServices.push_back(service); }
     void AddToTick(cIGZSystemService* service) override { tickServices.push_back(service); }
     void RemoveFromTick(cIGZSystemService* service) override { untickServices.push_back(service); }
@@ -555,16 +536,9 @@ struct FakeManagerHost final : IAmbienceManagerHost {
     bool CreateInstance(std::uint32_t classId, std::uint32_t iid, void** out) override {
         createCalls.push_back({classId, iid});
         if (!createResult) return false;
-        if (industrialNext) {
-            industrialNext = false;
-            industrial = new FakeFilter();
-            g_ownedFilters.push_back(industrial);
-            return industrial->QueryInterface(iid, out);
-        }
-        auto* filter = new FakeOccupantFilter();
-        filter->AddRef();
-        *out = filter;
-        return true;
+        industrial = new FakeFilter();
+        g_ownedFilters.push_back(industrial);
+        return industrial->QueryInterface(iid, out);
     }
     bool HasTuning() override { return hasTuning; }
     bool GetTuningFloats(std::uint32_t propertyId, std::vector<float>& out) override {
@@ -890,10 +864,13 @@ void TestTuningAndLayers() {
     CHECK(f.layerHost.exemplarInstances[0] == 0x111 && f.layerHost.exemplarInstances[1] == 0x222);
     CHECK(f.server.added.size() == 12 + 2);           // the two layers registered for the reload message
     CHECK(f.host.tickServices.size() == 1);
-    // Init creates the industrial filter (+0x190); the init message creates the tick filter (+0x48)
-    // through the same factory (the original allocates that one with new, see the header)
-    CHECK(f.host.createCalls.size() == 2);
-    CHECK(manager->TickFilter() != nullptr);
+    // Init asks the host for the industrial filter (+0x190) only: the tick filter (+0x48) is the manager's own, of seven
+    // occupant types, and no ambience filter behind another interface
+    CHECK(f.host.createCalls.size() == 1);
+    sc4::cISC4OccupantFilter* tick = manager->TickFilter();
+    CHECK(tick != nullptr);
+    CHECK(tick && tick->RequiredOccupantType() == 0 && tick->IsOccupantTypeIncluded(0xa823821e) &&   // props
+          tick->IsOccupantTypeIncluded(0x278128a0) && !tick->IsOccupantTypeIncluded(0x2890d4de));    // buildings; not every type
     CHECK(manager->Stage() == 0);
     // this is the first attention-rect update of the process: the previous rect is seeded with it
     CHECK_EQ(manager->PreviousCells()[0], manager->CurrentCells()[0]);
@@ -1070,6 +1047,20 @@ void TestOccupantMessages() {
     CHECK(manager->DoMessage(&insertMarked));
     CHECK(manager->GetIndustrialPopulation() == 1u);    // unchanged
     CHECK(f.host.sound.posted.empty());
+
+    // One the filter turns down does not count either.
+    FakeOccupant shop;
+    g_keepAlive.push_back(&shop);
+    f.host.industrial->occupantAnswer = false;
+    const int asked = f.host.industrial->occupantQueries;
+    FakeMessage insertShop;
+    insertShop.type = sc4::kMessageOccupantInserted;
+    insertShop.unknown = &shop;
+    shop.AddRef();
+    CHECK(manager->DoMessage(&insertShop));
+    CHECK(f.host.industrial->occupantQueries == asked + 1);
+    CHECK(manager->GetIndustrialPopulation() == 1u);
+    f.host.industrial->occupantAnswer = true;
 
     // Move: the position event uses (int)occupant (without the sound id) and the second sound id triggers
     // _MoveOccupantSndInstance, which posts the position a second time.

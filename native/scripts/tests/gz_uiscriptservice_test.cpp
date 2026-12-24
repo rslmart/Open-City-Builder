@@ -234,7 +234,7 @@ struct FakeControl final : cIGZScriptableControl, cIGZLegacyControl {
         }
         return true;
     }
-    IVocabulary* GetControlVocabulary() override { return reinterpret_cast<IVocabulary*>(vocabulary); }
+    IVocabulary* GetControlVocabulary() override { return vocabulary; }
     std::uint32_t GetID() override { return id; }
     void SetID(std::uint32_t value) override { id = value; }
     void SetOwnControl(bool own) override { ownControl = own; }
