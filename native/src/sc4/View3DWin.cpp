@@ -1450,7 +1450,7 @@ bool cSC4View3DWin::GZOnMouseMove(int x, int y, std::uint32_t modifiers) {   // 
     if (WithoutTurn()) {
         WindowMove(x, y);
         EdgeScrollMove(x, y, true, platform::ToolEventQueue().State().selfScrolling);
-        if (!lost) platform::ToolEventQueue().Push({platform::ToolEventKind::Move, x, y, modifiers}, [this] { return SeesCityView(); });
+        if (!lost) platform::ToolEventQueue().Push({.x = x, .y = y, .mods = modifiers, .resting = restingMove_}, [this] { return SeesCityView(); });
         return true;
     }
     bool allowEdgeScroll = true;
@@ -4179,6 +4179,7 @@ platform::TurnNeeds::Need cSC4View3DWin::Needs(cIGZMessage2* message) const {
         case 0x44778233u:                                       // the clock's light: the simulation thread sets it itself (TickLighting)
         case 0x4a7fb7e9u: case 0xaa7fb7e0u: case 0x4a7fb7e2u:   // the speed, a pause
             return Need::Free;   // the published figures, or the message's
+        case 0xa6b79612u: return Need::Free;                    // the view moved: the pause and the mouse's move go to the city by themselves
         case 0xa6b79602u: case 0xa6b79621u:                     // a step has zoomed or turned the view: the zoom buttons, the pause, what is under the mouse
             return Need::Later;
         case 0x06cdb65bu: return Need::No;   // the view's filter, switched on the simulation thread (SetCurrentViewFilterInfo)
@@ -4251,8 +4252,9 @@ bool cSC4View3DWin::DoMessage(cIGZMessage2* message) {
             int x = 0, y = 0;
             if (cIGZWinMgr* mgr = GetWindowManager()) mgr->GetMousePosition(x, y);
             refreshesView_ = (lastMessageModifiers_ & 0x10) == 0;   // port: for the picture to come; a drag keeps what the player sees (ToolsUpL)
+            restingMove_ = true;
             GZOnMouseMove(x, y, lastMessageModifiers_);
-            refreshesView_ = false;
+            refreshesView_ = restingMove_ = false;
             return true;
         }
         case 0xa6b79621u:

@@ -35,6 +35,7 @@ struct ToolEvent {
     std::function<void()> call = {};   // Call: made with the city, by whoever has it next
     bool late = false;        // UpL: made on a picture of a view that the city has left (cSC4View3DWin::PickTerrain)
     std::uint32_t item = 0;   // Command: 0, the view's command `id`; else the catalog item `id` of this type
+    bool resting = false;     // Move: the view moved under a mouse that rests (kMsgCameraTargetDone). It never waits here for a turn
     bool Mouse() const { return kind <= ToolEventKind::UpL; }
     bool Key() const { return kind >= ToolEventKind::KeyDown; }
     bool ModifierKey() const { return Key() && id - 0x10u < 3u; }   // Shift, Control, Alt: no shortcut is one alone

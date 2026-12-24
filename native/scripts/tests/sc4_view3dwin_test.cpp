@@ -1536,6 +1536,55 @@ void TestHiddenPauseEnds(cSC4View3DWin& view, ToolThread& hooks, FakeHost& host)
     View3DWinTestAccess::PaintEnabled(view) = painted;
     View3DWinTestAccess::PauseSink(view) = before;
 }
+// The camera moves on in the city's step while the mouse rests: the tools hear of the mouse from the simulation thread and no turn is asked for.
+// One that needs a turn has it as before: the view's message waits for the patient one, and nothing in the tools' queue waits behind it.
+void TestViewMovesUnderMouse(cSC4View3DWin& view, ToolThread& hooks) {
+    ControlLog log;
+    log.presses = true;
+    auto* const tool = new TestControl(log);
+    tool->AddRef();
+    view.SetCurrentViewInputControl(tool, 2);
+    auto* const server = new cGZMessageServer2();
+    server->AddRef();
+    server->HoldForWindows(&native::IsMainSide);
+    server->AddNotification(&view, 0xa6b79612);
+    SL::spMS2 = server;
+    g_toolView = &view;
+    hooks.app = true;
+    platform::ToolEvents& queue = platform::ToolEventQueue();
+    const std::uint8_t focus = std::exchange(View3DWinTestAccess::FocusState(view), 1);
+    for (const bool hovers : {true, false}) {
+        log.hovers = hovers;
+        log.heard.clear();
+        queue.Publish(view.ToolsNow());
+        queue.Push({.kind = platform::ToolEventKind::Call, .call = [&] {   // a step's send, and its end
+            cRZMessage2Standard moved;
+            moved.SetType(0xa6b79612);
+            server->MessageSend(&moved);
+            server->ReleaseFree();
+        }});
+        CHECK(LetTheOwner([&] { return queue.Empty(); }) && server->HeldCount() == 0);
+        {
+            const platform::CityReleaseWindow free;
+            server->SendFree();
+        }
+        CHECK(LetTheOwner([&] { return queue.Empty(); }) && !queue.WaitsForTurn());
+        CHECK(log.heard == (hovers ? "s:move " : "") && server->HeldCount() == (hovers ? 0u : 1u) && server->HoldsNow() == !hovers && !server->HoldsCall());
+        server->SendHeld();
+        CHECK(log.heard == (hovers ? "s:move " : "m:move "));
+    }
+    view.DoTemporarySimHiddenResume();
+    View3DWinTestAccess::FocusState(view) = focus;
+    hooks.app = false;
+    g_toolView = nullptr;
+    SL::spMS2 = nullptr;
+    server->RemoveNotification(&view, 0xa6b79612);
+    server->Release();
+    CHECK(view.RemoveCurrentViewInputControl(false));
+    tool->Release();
+    platform::ToolReplyQueue().Run();
+    queue.Publish(view.ToolsNow());
+}
 void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, ControlLog& log) {
     const auto wait = [](auto&& until) {
         for (const double limit = platform::PerfNowMs() + 5000; !until() && platform::PerfNowMs() < limit;) std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -1957,6 +2006,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     TestDragOverPanel(hooks, &host);
     TestToolEventEntry(view, hooks);
     TestHiddenPauseEnds(view, hooks, host);
+    TestViewMovesUnderMouse(view, hooks);
     TestToolTicks(hooks);
     {   // beside the simulation thread a scroll switches nothing off: its step draws with the render properties
         host.globalProperties.SetBoolValue(kPropNoPartialBackingStoreCopies, true);

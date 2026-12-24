@@ -1143,6 +1143,7 @@ protected:
     bool pressLost_ = false;                            // port: the left button's press was no tool's (SeesCityView), nor is its drag
     bool picksNothing_ = false;                         // port: the tools hear a release made on a picture of an earlier view, the city's owner
     bool refreshesView_ = false;                        // port: the move is the view's own, after it changed (DoMessage)
+    bool restingMove_ = false;                          // port: the same, in a drag too
     cRZPoint toolsPointer_{0, 0};                       // port: where the mouse was at the event they hear, the same
     void DropCapture();                                 // port: GZReleaseCapture; from the simulation thread unless a press came since
     void ShowToolCursor(cSC4ViewInputControl* control); // port: the tool's, null: the view's own
