@@ -81,7 +81,7 @@ void cSCStringDetokenizer::MakeHTMLClean(cIGZString& text) {
     text.AssignFromIGZString(cleaned);
 }
 
-bool cSCStringDetokenizer::ConvertToken(const cRZString& token, cRZString& out) {
+bool cSCStringDetokenizer::ConvertToken(const cRZString& token, cRZString& out, bool htmlClean) {
     bool converted = false;
     if (auto value = values_.find(token); value != values_.end()) {
         out.AssignFromIGZString(value->second);
@@ -99,11 +99,11 @@ bool cSCStringDetokenizer::ConvertToken(const cRZString& token, cRZString& out) 
         }
     }
     if (!converted) out.AssignFromIGZString(token);
-    if (htmlClean_) MakeHTMLClean(out);
+    if (htmlClean) MakeHTMLClean(out);
     return converted;
 }
 
-bool cSCStringDetokenizer::PerformDetokenize(const cIGZString& in, cIGZString& out) {
+bool cSCStringDetokenizer::PerformDetokenize(const cIGZString& in, cIGZString& out, bool htmlClean) {
     std::string text = Text(in);
     std::string result;
     bool ok = true;
@@ -132,7 +132,7 @@ bool cSCStringDetokenizer::PerformDetokenize(const cIGZString& in, cIGZString& o
             cRZString token(text.substr(consumed, close - consumed).c_str());
             token.Trim();
             cRZString replacement;
-            if (!ConvertToken(token, replacement)) ok = false;
+            if (!ConvertToken(token, replacement, htmlClean)) ok = false;
             result.append(replacement.Data(), replacement.Strlen());
             consumed = close + 1;
             open = text.find('#', consumed);

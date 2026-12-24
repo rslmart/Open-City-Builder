@@ -1,6 +1,7 @@
 #include <cstdio>
 #include <map>
 #include <string>
+#include <thread>
 
 #include "fake_resourcemanager.h"
 #include "rz/cRZSysServPtr.h"
@@ -87,11 +88,26 @@ int main() {
         host.detokenizer = detokenizer;
         cSLString tokens(100, 9, true);
         CHECK(Text(tokens) == "Hello <Town>");
-        CHECK(!detokenizer->GetHTMLCleanMode());
         cSLString raw(100, 9, false);
         CHECK(Text(raw) == "Hello #City#");
         raw.ConvertTokens(nullptr, true);
-        CHECK(Text(raw) == "Hello &lt;Town&gt;" && !detokenizer->GetHTMLCleanMode());   // clean mode only during the call
+        CHECK(Text(raw) == "Hello &lt;Town&gt;");
+        // two threads with the game's one detokenizer: one's clean mode is not the other's
+        const auto converts = [](bool clean, const char* expected) {
+            int wrong = 0;
+            for (int i = 0; i < 20000; ++i) {
+                cSLString text;
+                text.AssignFromCString("Hello #City#");
+                text.ConvertTokens(nullptr, clean);
+                wrong += Text(text) != expected;
+            }
+            return wrong;
+        };
+        int wrong = 0;
+        std::thread other([&] { wrong = converts(true, "Hello &lt;Town&gt;"); });
+        CHECK(converts(false, "Hello <Town>") == 0);
+        other.join();
+        CHECK(wrong == 0);
         CHECK(!raw.ConvertTokens(detokenizer, false));
         host.detokenizer = nullptr;
         raw.AssignFromCString("#City#");
