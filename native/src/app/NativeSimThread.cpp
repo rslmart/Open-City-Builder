@@ -1,10 +1,12 @@
 #include "app/NativeCityView.h"
 #include "app/NativeSimThread.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 #include "app/NativeAnimationTicks.h"
 #include "app/NativeAudioDirector.h"
@@ -16,6 +18,7 @@
 #include "app/NativeLighting.h"
 #include "app/NativeMods.h"
 #include "app/NativeSceneTextures.h"
+#include "app/NativeZoneTool.h"
 #include "app/ShownCity.h"
 #include "gz/cGZInputMessages.h"
 #include "gz/cGZMessageServer2.h"
@@ -38,6 +41,7 @@ namespace {
 struct SimThreadHooks final : platform::CityWorkerHooks {
     std::uint32_t lastTickStart = 0;   // the simulator's clock (normal mode only: lockstep reads no clock of its own)
     bool ticked = false;
+    double lastStep = 0;
     void (*cityServices)() = nullptr;
 
     bool CanTick() override {
@@ -68,6 +72,7 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
     void Step() override {
         const double start = platform::PerfNowMs();
         TakeCameraMail();
+        PumpZoneTicks(static_cast<int>(std::clamp(start - std::exchange(lastStep, start), 1.0, platform::kStepMaxMs)));
         TickLighting();
         const double lit = platform::PerfNowMs();
         TickAnimation(&IsMainSide);
@@ -134,20 +139,27 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
 }  // namespace
 
 void HandleToolEvents() {
+    using enum platform::ToolEventKind;
+    if (platform::OnMainThread()) platform::ToolReplyQueue().Run();   // a turn: what the tools said before comes first
     const auto takes = [](const platform::ToolEvent& event) {
         const sc4::cSC4View3DWin* view = platform::OnMainThread() ? nullptr : CityView3DWin();
-        return !view || view->ToolsTakeMove(event.x, event.y);
+        return !view || view->ToolsTake(event);
     };
-    platform::ToolEventQueue().Drain(takes, [](const platform::ToolEvent& event) {
+    bool pressed = false;
+    platform::ToolEventQueue().Drain(takes, [&](const platform::ToolEvent& event) {
         sc4::cSC4View3DWin* view = CityView3DWin();
         if (!view) return;
-        view->ToolsMove(event.x, event.y, event.mods);
-        // The rest of the window system's move (the host's SendCanvasMouseMessage): the application has noted it already. The view is
+        pressed = pressed || event.Pressed();
+        view->ToolsHandle(event);
+        // The rest of the window system's event (the host's SendCanvasMouseMessage): the application has noted it already. The view is
         // the whole screen.
         cRZAutoRefCount<gz::cGZMouseMessage> message(new gz::cGZMouseMessage());
-        message->Initialize(kGZMsgMouseMove, cRZPoint{event.x, event.y}, event.mods, 0);
+        message->Initialize(event.kind == Move ? kGZMsgMouseMove : event.kind == DownL ? kGZMsgMouseDownL : kGZMsgMouseUpL, cRZPoint{event.x, event.y}, event.mods, 0);
         if (SL::spMS2) SL::spMS2->MessageSend(message.get());
     });
+    // What a drag marks is seen with the next step's picture: that step comes now if the last one is a picture's time ago.
+    platform::CityLockState& city = platform::CityLockData();
+    if (pressed && !platform::OnMainThread() && city.stepsAlone && platform::PerfNowMs() >= city.pace.stepAt + platform::kStepMs) city.stepAsked = true;
 }
 
 void PublishToolState() {

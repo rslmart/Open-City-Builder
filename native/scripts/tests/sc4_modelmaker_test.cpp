@@ -1627,6 +1627,25 @@ int main() {
             manager.occupants.resize(manager.occupants.size() - 3);
             for (sc4::cSC4NetworkOccupant* piece : pieces) piece->Release();
         }
+        // new render properties: the pre-built pieces' shadows are made anew once, after every target has had the message
+        {
+            struct Piece final : sc4::cSC4NetworkOccupant {
+                int refreshed = 0;
+                void RefreshShadow() override { ++refreshed; }
+            };
+            auto* piece = new Piece();
+            piece->AddRef();
+            manager.occupants.push_back(piece);
+            message.type = sc4::kMessageRenderDetailLevelChanged;
+            maker->DoMessage(&message);
+            CHECK(piece->refreshed == 0);
+            message.type = sc4::kMessageBackgroundLoaderCommunication;
+            maker->DoMessage(&message);
+            maker->DoMessage(&message);
+            CHECK(piece->refreshed == 1);
+            manager.occupants.pop_back();
+            piece->Release();
+        }
         // the unload path keeps the models while more than 32 MB is free (0x100310c73) and unloads below that
         platform.memoryMB = 0x400;   // 512 MB available
         const int cancelsBefore = loader->cancelCalls;

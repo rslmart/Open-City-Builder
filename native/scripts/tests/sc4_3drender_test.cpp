@@ -3075,6 +3075,13 @@ int main() {
             FakeMovers movers;
             if (on) render->EnableMovers(movers);
             render->SetFreeDraw(free);
+            FakeViewObject pictures2D;   // over everything, with the flat camera, as the dispatch view: it sets the cameras by way of the renderer
+            pictures2D.draw = [](SC4DrawContext& context) {
+                context.Renderer()->Set2DCameraView();
+                context.SetTexture(903, 0);
+                context.Renderer()->Set3DCameraView();
+            };
+            render->AddViewObject(&pictures2D, 5, 1);
             cuts.clear();
             saves.clear();
             shine(1);
@@ -3373,6 +3380,7 @@ int main() {
                 for (const std::size_t i : {1u, 2u, 3u}) CHECK(render->RemoveModel(&fixed[i]));
                 render->Draw();   // they are not in its lists any more
             }
+            render->RemoveViewObject(&pictures2D);
             CHECK(render->Shutdown());
             CHECK(render->Release() == 0);
             CHECK(movers.out == 0);

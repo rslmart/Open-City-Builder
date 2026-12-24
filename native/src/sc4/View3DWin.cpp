@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <utility>
 
 #include "gz/CommandParameterSet.h"
@@ -743,6 +744,7 @@ bool cSC4View3DWin::ScrollStop() {                                          // 0
 }
 
 void cSC4View3DWin::KillKeyboardScrolling() {                               // 0x100781cee
+    if (platform::OnSimThread()) return;   // none runs: a press comes here only while the view does not scroll (HoversFree)
     keyboardScrollX_ = 0;
     keyboardScrollY_ = 0;
     RecalcScrollVelocity();
@@ -901,8 +903,16 @@ cSC4ViewInputControl* cSC4View3DWin::GetCurrentViewInputControl() {         // 0
     return tools_.empty() ? nullptr : tools_.back();
 }
 
+// Port (built-in mod "simthread"): what the mouse did before a change of the tools belongs to those that there are now.
+static void FinishToolEvents() {
+    const platform::CityLockState& city = platform::CityLockData();
+    if (city.mode == platform::SimThreadMode::Normal && platform::CityWorkerExists() && platform::OwnsCityLock() && !platform::ToolEventQueue().Handling())
+        city.hooks->HandleToolEvents();
+}
+
 bool cSC4View3DWin::SetCurrentViewInputControl(cSC4ViewInputControl* control, int operation) {   // 0x1007823ae
     platform::AssertMainSide("the view's tools");
+    FinishToolEvents();
     platform::Breadcrumb("view: set tool %#x (operation %d)", control ? control->GetID() : 0u, operation);
     if (control) control->SetWindow(static_cast<cIGZWin*>(static_cast<cGZWin*>(this)));
     cSC4ViewInputControl* previous = GetCurrentViewInputControl();
@@ -948,6 +958,7 @@ void cSC4View3DWin::SendViewInputControlChangeMessage(cSC4ViewInputControl* prev
 
 bool cSC4View3DWin::RemoveCurrentViewInputControl(bool keepCursor) {        // 0x100782660
     platform::AssertMainSide("the view's tools");
+    FinishToolEvents();
     cSC4ViewInputControl* control = GetCurrentViewInputControl();
     if (!control) return false;
     platform::Breadcrumb("view: remove tool %#x", control->GetID());
@@ -1142,29 +1153,43 @@ bool cSC4View3DWin::GZOnMouseExit(cIGZWin*) {                               // 0
 // (SL::spCity vslot 0x290) first, then offer it to the persistent tools and the input-tool stack, and
 // finally do the window's own work (scrolling, cursor text, camera target).
 
+// Port (built-in mod "simthread"): the mouse is handled without a turn (the host's HoverNow said so), the tools hear of it from the simulation
+// thread.
+static bool WithoutTurn() { return platform::CityWorkerExists() && !platform::OwnsCityLock(); }
+
 bool cSC4View3DWin::GZOnMouseDownL(int x, int y, std::uint32_t modifiers) {   // 0x100782e9e
     lastMessageModifiers_ = modifiers;
+    if (WithoutTurn()) {
+        platform::ToolEvents& events = platform::ToolEventQueue();
+        if (events.State().captures) GZSetCapture();
+        events.Push({platform::ToolEventKind::DownL, x, y, modifiers, events.NextPress()});
+        return true;
+    }
     if (host_) {
         if (ICityMouseRouter* router = host_->CityMouseRouter()) {
             if (router->IsActive() && !router->ProcessMouse(x, y, 0xffffffffu)) return true;
         }
     }
+    ToolsDownL(x, y, modifiers);
+    return true;
+}
+
+void cSC4View3DWin::ToolsDownL(int x, int y, std::uint32_t modifiers) {
     for (std::size_t i = persistentTools_.size(); i-- > 0;) {
         cSC4ViewInputControl* control = persistentTools_[i];
         if (control) control->AddRef();
         const bool handled = control && control->OnMouseDownL(x, y, modifiers);
         if (control) control->Release();
-        if (handled) return true;
+        if (handled) return;
     }
     for (std::size_t i = tools_.size(); i-- > 0;) {
         cSC4ViewInputControl* control = tools_[i];
         if (control) control->AddRef();
         const bool handled = control && control->OnMouseDownL(x, y, modifiers);
         if (control) control->Release();
-        if (i < 1) return true;           // quirk (0x100783022): the bottom tool's answer is ignored
-        if (handled) return true;
+        if (i < 1) return;           // quirk (0x100783022): the bottom tool's answer is ignored
+        if (handled) return;
     }
-    return true;
 }
 
 bool cSC4View3DWin::GZOnMouseDownR(int x, int y, std::uint32_t modifiers) {   // 0x100783068
@@ -1201,6 +1226,18 @@ bool cSC4View3DWin::GZOnMouseDownR(int x, int y, std::uint32_t modifiers) {   //
 
 bool cSC4View3DWin::GZOnMouseUpL(int x, int y, std::uint32_t modifiers) {   // 0x100783268
     lastMessageModifiers_ = modifiers;
+    if (WithoutTurn()) {
+        platform::ToolEventQueue().Push({platform::ToolEventKind::UpL, x, y, modifiers});
+        cIGZWinMgr* manager = GetWindowManager();
+        if (!GZAmCapturing()) return true;
+        cIGZWin* main = manager->GetMainWindow();
+        if (!main || main->GetChildWindowFromCursorPoint(x, y) != AsIGZWin()) {   // over a panel: it hears of the mouse in a turn
+            GZReleaseCapture();
+            return true;
+        }
+        manager->GZSetCapture(nullptr);   // the move that GZReleaseCapture posts would come back here
+        return GZOnMouseMove(x, y, modifiers);
+    }
     cSC4ViewInputControl* current = GetCurrentViewInputControl();
     if (GZAmCapturing() && current && !current->IsSelfScrollingView() && current->AmCapturing())
         RecalcScrollVelocity();
@@ -1209,22 +1246,26 @@ bool cSC4View3DWin::GZOnMouseUpL(int x, int y, std::uint32_t modifiers) {   // 0
             if (router->IsActive() && !router->ProcessMouse(x, y, 1)) return true;
         }
     }
+    ToolsUpL(x, y, modifiers);
+    return true;
+}
+
+void cSC4View3DWin::ToolsUpL(int x, int y, std::uint32_t modifiers) {
     for (std::size_t i = persistentTools_.size(); i-- > 0;) {
         cSC4ViewInputControl* control = persistentTools_[i];
         if (control) control->AddRef();
         const bool handled = control && control->OnMouseUpL(x, y, modifiers);
         if (control) control->Release();
-        if (handled) return true;
+        if (handled) return;
     }
     for (std::size_t i = tools_.size(); i-- > 0;) {
         cSC4ViewInputControl* control = tools_[i];
         if (control) control->AddRef();
         const bool handled = control && control->OnMouseUpL(x, y, modifiers);
         if (control) control->Release();
-        if (i < 1) return true;           // quirk (0x1007833f8): the bottom tool's answer is ignored
-        if (handled) return true;
+        if (i < 1) return;           // quirk (0x1007833f8): the bottom tool's answer is ignored
+        if (handled) return;
     }
-    return true;
 }
 
 bool cSC4View3DWin::GZOnMouseUpR(int x, int y, std::uint32_t modifiers) {   // 0x100783474
@@ -1287,7 +1328,7 @@ bool cSC4View3DWin::GZOnMouseMove(int x, int y, std::uint32_t modifiers) {   // 
         }
         modernCameraDragging_ = false;
     }
-    if (platform::CityWorkerExists() && !platform::OwnsCityLock()) {   // HoversFree said so: the tools hear of it from the simulation thread
+    if (WithoutTurn()) {
         WindowMove(x, y);
         EdgeScrollMove(x, y, true, platform::ToolEventQueue().State().selfScrolling);
         platform::ToolEventQueue().Push({platform::ToolEventKind::Move, x, y, modifiers});
@@ -1311,7 +1352,7 @@ bool cSC4View3DWin::GZOnMouseMove(int x, int y, std::uint32_t modifiers) {   // 
 
 bool cSC4View3DWin::HoversFree(int x, int y) const {
     // A scroll that runs, begins or ends has its turns.
-    if (!platform::ToolEventQueue().State().hover || scrolling_ || edgeScrollX_ != 0 || edgeScrollY_ != 0 || keyboardScrollX_ != 0 || keyboardScrollY_ != 0) return false;
+    if (scrolling_ || edgeScrollX_ != 0 || edgeScrollY_ != 0 || keyboardScrollX_ != 0 || keyboardScrollY_ != 0) return false;
     ScreenToWindowCoordinates(x, y);
     return !host_ || !host_->Preferences()[kPrefsEdgeScrollEnabled] || (x > 1 && y > 1 && x < GetW() - 1 && y < GetH() - 1);
 }
@@ -1324,15 +1365,37 @@ platform::ToolState cSC4View3DWin::ToolsNow() const {
     state.selfScrolling = top && top->IsSelfScrollingView();
     ICityMouseRouter* router = host_ ? host_->CityMouseRouter() : nullptr;
     state.router = router && router->IsActive();
-    // A move goes down the whole stack (ToolsTakeMove asks it again, with the point).
-    const auto hovers = [](cSC4ViewInputControl* control) { return !control || control->HoverOnSimThread(); };
-    state.hover = !state.router && std::all_of(persistentTools_.begin(), persistentTools_.end(), hovers) && std::all_of(tools_.begin(), tools_.end(), hovers);
+    // An event goes down the whole stack (ToolsTake asks it again, with the point).
+    state.hover = state.press = !state.router;
+    for (const auto* list : {&persistentTools_, &tools_})
+        for (cSC4ViewInputControl* control : *list) {
+            if (!control) continue;
+            state.hover = state.hover && control->HoverOnSimThread();
+            state.press = state.press && control->PressOnSimThread();
+            state.captures = state.captures || control->CapturesOnPress();
+        }
     return state;
 }
 
-bool cSC4View3DWin::ToolsTakeMove(int x, int y) const {
-    const auto takes = [=](cSC4ViewInputControl* control) { return !control || control->HoverOnSimThreadAt(x, y); };
-    return ToolsNow().hover && std::all_of(persistentTools_.begin(), persistentTools_.end(), takes) && std::all_of(tools_.begin(), tools_.end(), takes);
+bool cSC4View3DWin::ToolsTake(const platform::ToolEvent& event) const {
+    const auto takes = [&](cSC4ViewInputControl* control) { return !control || control->HoverOnSimThreadAt(event.x, event.y); };
+    const platform::ToolState now = ToolsNow();
+    return (event.Pressed() ? now.press : now.hover) && std::all_of(persistentTools_.begin(), persistentTools_.end(), takes) &&
+           std::all_of(tools_.begin(), tools_.end(), takes);
+}
+
+void cSC4View3DWin::ToolsHandle(const platform::ToolEvent& event) {
+    using enum platform::ToolEventKind;
+    platform::ToolEvents& events = platform::ToolEventQueue();
+    if (event.kind == Move) return ToolsMove(event.x, event.y, event.mods);
+    if (event.kind == UpL) return ToolsUpL(event.x, event.y, event.mods);
+    events.SetCaptured(false);
+    ToolsDownL(event.x, event.y, event.mods);
+    if (events.Captured()) return;
+    // No tool captured the mouse (nothing was picked, or another took the press): the capture that the main thread took for it ends.
+    platform::ToolReplyQueue().Make([this, press = event.press] {
+        if (press == platform::ToolEventQueue().LastPress() && GZAmCapturing()) GZReleaseCapture();
+    });
 }
 
 void cSC4View3DWin::WindowMove(int x, int y) {
@@ -1472,7 +1535,10 @@ void cSC4View3DWin::SetCostIndicator(std::uint32_t cost) { SetCostIndicator(cost
 void cSC4View3DWin::SetCostIndicator(std::uint32_t cost, std::uint32_t required) {
     const std::int64_t funds = host_ && host_->CityExists() ? host_->CityFunds() : 0;
     const bool affordable = required == 0 || funds > 0xffffffffll || (funds >= 0 && required <= static_cast<std::uint32_t>(funds));
-    const std::uint32_t color = affordable ? 0u : 1u;
+    platform::ToolReplyQueue().Make([this, cost, color = affordable ? 0u : 1u] { ShowCostIndicator(cost, color); });
+}
+
+void cSC4View3DWin::ShowCostIndicator(std::uint32_t cost, std::uint32_t color) {
     costTimer_ = 0.0f;
     if (costState_ == 1 && color == costColorState_ && cost == costValue_) return;
     costState_ = 1;
@@ -1486,6 +1552,7 @@ void cSC4View3DWin::SetCostIndicator(std::uint32_t cost, std::uint32_t required)
 
 // ClearCostIndicator: a paid cost turns white and starts its 1.5 s rise from the cursor; otherwise the indicator goes away.
 void cSC4View3DWin::ClearCostIndicator(bool paid) {
+    if (platform::OnSimThread()) return platform::ToolReplyQueue().Make([this, paid] { ClearCostIndicator(paid); });
     costState_ = 1;
     if (paid) {
         costColorState_ = 2;
@@ -1571,6 +1638,7 @@ void cSC4View3DWin::CursorTextChanged() {                                   // 0
 }
 
 void cSC4View3DWin::ClearCursorText(std::uint32_t id) {                     // 0x100791772
+    if (platform::OnSimThread()) return platform::ToolReplyQueue().Make([this, id] { ClearCursorText(id); });
     for (auto it = cursorText_.rbegin(); it != cursorText_.rend(); ++it) {
         if (it->key != id) continue;
         cursorText_.erase(std::next(it).base());
@@ -1588,6 +1656,12 @@ void cSC4View3DWin::SetCursorTextPosition3D(const cS3DVector3& position) {  // 0
 
 void cSC4View3DWin::SetCursorText(std::uint32_t id, std::uint32_t order, const cIGZString* line1,
                                   const cIGZString* line2, int icon) {    // 0x10079132c
+    if (platform::OnSimThread()) {
+        const auto copy = [](const cIGZString* line) { return line ? std::optional<cRZString>(*line) : std::nullopt; };
+        return platform::ToolReplyQueue().Make([this, id, order, line1 = copy(line1), line2 = copy(line2), icon] {
+            SetCursorText(id, order, line1 ? &*line1 : nullptr, line2 ? &*line2 : nullptr, icon);
+        });
+    }
     const bool hasLine1 = line1 && line1->Strlen() != 0;
     const bool hasLine2 = line2 && line2->Strlen() != 0;
     if (!hasLine1 && !hasLine2) {

@@ -117,7 +117,9 @@ public:
     void EndInput() override;                                      // @ 0x1003c4fa6
     bool OnMouseDownL(int x, int y, std::uint32_t modifiers) override;     // @ 0x1003c50d6
     bool OnMouseMove(int x, int y, std::uint32_t modifiers) override;      // @ 0x1003c52ba
-    bool HoverOnSimThread() override { return !dragging_; }
+    bool HoverOnSimThread() override { return true; }
+    bool PressOnSimThread() override { return true; }
+    bool CapturesOnPress() override { return true; }
     bool OnMouseUpL(int x, int y, std::uint32_t modifiers) override;       // @ 0x1003c54e6
     bool OnMouseExit() override;                                   // @ 0x1003c5a7c
 

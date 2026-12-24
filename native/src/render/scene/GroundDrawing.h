@@ -294,6 +294,7 @@ private:
         const OverlayResource* Overlay(int layer, std::uint32_t slot) const { return ground.overlays_[layer][slot]; }
         int TextureId(const OverlayResource& overlay) { used.push_back(&overlay); return overlay.textureId; }
         float Height(int x, int z) const { return ground.grids_[kHeights].At(x, z); }
+        bool Flipped(int x, int z) const { return ground.grids_[kSplits].At(x, z) != 0.0f; }
         float Falloff(const cS3DVector2& position) const {   // a centre off the map: 0; the city would read a crest beside the array
             if (!in.hill.known) return 1.0f;
             const int x = static_cast<int>(std::floor(position.x * 0.0625f)), z = static_cast<int>(std::floor(position.y * 0.0625f));
@@ -349,8 +350,8 @@ private:
             } else {
                 const int grid = static_cast<int>(r->kind) - static_cast<int>(GroundResource::Kind::Heights);
                 Apply(grids_[grid], *static_cast<const TileResource*>(r), r == now, grid == kHeights ? kPartHeights : grid == kWater ? kPartWater : 0);
-                if (r->kind <= GroundResource::Kind::Crests) shadowsStale_ = true;
-                if (r->kind == GroundResource::Kind::Heights) decalsStale_ = true;
+                if (r->kind <= GroundResource::Kind::Crests || grid == kSplits) shadowsStale_ = true;
+                if (grid == kHeights || grid == kSplits) decalsStale_ = true;
             }
         }
     }
