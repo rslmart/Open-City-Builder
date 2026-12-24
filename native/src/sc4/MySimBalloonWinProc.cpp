@@ -5,6 +5,7 @@
 #include "gz/WinGen.h"
 #include "rz/cRZMessage2Standard.h"
 #include "platform/LiveCount.h"
+#include "platform/ToolEvents.h"
 
 namespace sc4 {
 
@@ -48,12 +49,20 @@ bool cSC4MySimBalloonWinProc::QueryInterface(std::uint32_t iid, void** out) {
 }
 
 std::uint32_t cSC4MySimBalloonWinProc::Release() {
-    if (refs_ > 1) return --refs_;
-    delete this;
-    return 0;
+    const std::uint32_t left = refs_ == 0 ? 0 : --refs_;
+    if (left == 0) delete this;
+    return left;
 }
 
 cIGZWin* cSC4MySimBalloonWinProc::Win() const { return window_ ? window_->AsIGZWin() : nullptr; }
+
+// A balloon that was shut down has no window; what was still on its way then does nothing.
+template <class Call>
+void cSC4MySimBalloonWinProc::OnWindow(Call call) {
+    platform::ToolReplyQueue().Make([self = cRZAutoRefCount<cSC4MySimBalloonWinProc>(this), call = std::move(call)] {
+        if (cIGZWin* window = self->Win()) call(*self.get(), *window);
+    });
+}
 
 // tick_self: posts the tick message (the one just handled, or a new one) back to this target; the message server
 // delivers it on its next tick, so the balloon runs once per frame.
@@ -96,8 +105,7 @@ bool cSC4MySimBalloonWinProc::check_enabled() {
     if (sim_) {
         if (!sim_->IsActive()) {                                          // 0x50
             if (state_ != 5) {
-                cIGZWin* window = Win();
-                if (window && window->IsVisible()) window->HideWindow();   // 0x11c / 0x118
+                OnWindow([](auto&, cIGZWin& window) { if (window.IsVisible()) window.HideWindow(); });   // 0x11c / 0x118
                 state_ = 5;
                 timer_.Stop();
             }
@@ -210,16 +218,19 @@ bool cSC4MySimBalloonWinProc::set_new_balloon() {
         advice_->SetStatusFlags(kBalloonAdviceShown, true);                // 0x34
         advice_->SetStatusFlags(kBalloonAdviceShowing, false);
         advice_ = nullptr;
-        icons_.clear();
+        iconCount_ = 0;
     }
-    auto takeIcons = [this](cISC4MySimBalloonAdvice* advice) {
+    Icons icons;
+    bool taken = iconCount_ == 0;   // else what is there stays unless an advice has others
+    auto takeIcons = [&](cISC4MySimBalloonAdvice* advice) {
         const int count = advice->GetIconBalloonCount();                  // 0x1c
-        icons_.resize(count > 0 ? static_cast<std::size_t>(count) : 0);
+        icons.assign(count > 0 ? static_cast<std::size_t>(count) : 0, {});
+        taken = true;
         bool any = false;
         for (int i = 0; i < count; ++i) {
-            icons_[static_cast<std::size_t>(i)] = nullptr;
             if (cIGZBuffer* icon = advice->GetIconBalloon(i)) {            // 0x20
-                icons_[static_cast<std::size_t>(i)] = cRZAutoRefCount<cIGZBuffer>(icon);
+                if (platform::OnSimThread()) icons[static_cast<std::size_t>(i)].second = advice->GetIconBalloonID(i);
+                else icons[static_cast<std::size_t>(i)].first = icon;
                 any = true;
             }
         }
@@ -239,30 +250,27 @@ bool cSC4MySimBalloonWinProc::set_new_balloon() {
         advice_ = cRZAutoRefCount<cISC4MySimBalloonAdvice>(regular);
         advice_->SetStatusFlags(kBalloonAdviceShowing, true);
     }
+    if (taken) {
+        iconCount_ = icons.size();
+        OnWindow([icons = std::move(icons)](cSC4MySimBalloonWinProc& self, cIGZWin&) { self.SetIcons(icons); });
+        resend_ = true;
+    }
+    return iconCount_ != 0;
+}
+
+void cSC4MySimBalloonWinProc::SetIcons(const Icons& icons) {
+    icons_.clear();
     int width = 0, height = 0;
-    for (const auto& icon : icons_) {
+    for (const auto& [buffer, id] : icons) {
+        icons_.push_back(buffer);
+        if (id != 0) *icons_.back().AsOutParam() = g_host ? g_host->LoadIcon(id) : nullptr;
+        const cIGZBuffer* icon = icons_.back().get();
         if (!icon) continue;
         width = std::max(width, static_cast<int>(icon->Width()));          // 0x24
         height = std::max(height, static_cast<int>(icon->Height()));       // 0x28
     }
-    if (cIGZWin* window = Win()) {
-        if (window->GetW() < width || window->GetH() < height) window->SetSize(width, height);   // 0xa4 / 0xa8 / 0xd4
-    }
-    return !icons_.empty();
-}
-
-platform::TurnNeeds::Need cSC4MySimBalloonWinProc::Needs(cIGZMessage2*) const {
-    const auto over = [this](int period) { return timer_.GetElapsedTimeU32() > static_cast<std::uint32_t>(period); };
-    const bool active = !sim_ || sim_->IsActive();
-    if (state_ == 5) return active ? Need::Later : Need::Idle;
-    if (state_ == 2) return over(fade_) || !active ? Need::Later : Need::Idle;
-    if (state_ == 4) {   // hidden: until there is something to say, or the last advice to put away
-        const bool advice = advice_ || (sim_ && (sim_->GetCurrentBalloonAdvice() || sim_->GetCurrentBalloonEventAdvice()));
-        return (advice && over(hidden_)) || !active ? Need::Later : Need::Idle;
-    }
-    int x = atX_, y = atY_;
-    if (sim_ && sim_->GetCurrentScreenLocationXY(&x, &y) && (x != atX_ || y != atY_)) return Need::Now;
-    return over(state_ == 1 ? fade_ : shown_) || !active ? Need::Now : Need::Idle;
+    cIGZWin* window = Win();
+    if (window->GetW() < width || window->GetH() < height) window->SetSize(width, height);   // 0xa4 / 0xa8 / 0xd4
 }
 
 bool cSC4MySimBalloonWinProc::DoMessage(cIGZMessage2* message) {
@@ -277,15 +285,16 @@ bool cSC4MySimBalloonWinProc::DoMessage(cIGZMessage2* message) {
     }
     tick_self(message);
     if (check_enabled()) {
-        cIGZWin* window = Win();
-        int x = -window->GetW();
-        int y = -window->GetH();
-        if (sim_->GetCurrentScreenLocationXY(&x, &y)) {                   // 0xd8
-            x -= window->GetW() / 2;
-            y = y - window->GetH() - 8;
+        int x = 0, y = 0;
+        const bool onScreen = sim_->GetCurrentScreenLocationXY(&x, &y);    // 0xd8
+        const std::pair<bool, std::pair<int, int>> place{onScreen, {x, y}};
+        if (std::exchange(resend_, false) || place != sent_ || !platform::OnSimThread()) {
+            sent_ = place;
+            OnWindow([onScreen, x, y](auto&, cIGZWin& window) {
+                const int w = window.GetW(), h = window.GetH();
+                window.GZWinMoveTo(onScreen ? x - w / 2 : -w, onScreen ? y - h - 8 : -h);   // 0xe0
+            });
         }
-        window->GZWinMoveTo(x, y);                                         // 0xe0
-        sim_->GetCurrentScreenLocationXY(&atX_, &atY_);
         switch (state_) {
             case 1:                                                        // fading in
                 if (timer_.GetElapsedTimeU32() > static_cast<std::uint32_t>(fade_)) {
@@ -303,7 +312,7 @@ bool cSC4MySimBalloonWinProc::DoMessage(cIGZMessage2* message) {
                 break;
             case 3:                                                        // shown
                 if (timer_.GetElapsedTimeU32() > static_cast<std::uint32_t>(shown_)) {
-                    window->HideWindow();
+                    OnWindow([](auto&, cIGZWin& window) { window.HideWindow(); });
                     state_ = 2;
                     timer_.Restart();
                 }
@@ -311,10 +320,12 @@ bool cSC4MySimBalloonWinProc::DoMessage(cIGZMessage2* message) {
             case 4:                                                        // hidden: the next balloon when there is one
                 if (timer_.GetElapsedTimeU32() > static_cast<std::uint32_t>(hidden_) && set_new_balloon()) {
                     stop_balloon_sound(false);
-                    window->ShowWindow();                                  // 0x114
                     state_ = 1;
                     timer_.Restart();
-                    window->InvalidateSelfAndParents();                    // 0x170
+                    OnWindow([](auto&, cIGZWin& window) {
+                        window.ShowWindow();                               // 0x114
+                        window.InvalidateSelfAndParents();                 // 0x170
+                    });
                 }
                 break;
             default:

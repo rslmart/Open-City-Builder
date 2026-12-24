@@ -9,7 +9,9 @@
 // +0x2c icons need painting, +0x30 cRZTimer (milliseconds), +0x44 fade, +0x48 shown, +0x4c hidden durations,
 // +0x50 initialized, +0x51 a balloon sound plays.
 #pragma once
+#include <atomic>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "gz/WinProc.h"
@@ -34,6 +36,7 @@ public:
     virtual gz::cIGZWinGen* CreateWinGen() = 0;                      // GZCOM 0x4386d516 / 0x5386d516 (one reference)
     virtual cIGZWin* View3DWin() = 0;                                // SL::spView3DWin (borrowed)
     virtual cIGZMessageServer2* Messages() = 0;                      // SL::spMS2
+    virtual cIGZBuffer* LoadIcon(std::uint32_t id) { (void)id; return nullptr; }   // port: an icon of kBalloonIconGroup (one reference)
     virtual double RandomPercent() = 0;                              // spCity 0x144 -> 0x24 RandomDoubleRangeUniform(0, 100)
     // The sound system (cRZSysServPtr<cIGZSndSys>); its event 1 starts the balloon sound for the sim, 0xca45190f
     // places it, 2 stops it.
@@ -45,7 +48,10 @@ public:
 IMySimBalloonHost* MySimBalloonHost();
 void SetMySimBalloonHost(IMySimBalloonHost* host);
 
-class cSC4MySimBalloonWinProc final : public gz::cIGZWinProc, public cIGZMessageTarget2, public IMySimBalloonWinProc, public platform::TurnNeeds {
+// Port (built-in mod "simthread"): it follows its sim, so its tick, its state and its advice are the city's side (CitySide): no turn is asked for.
+// The window and the icons that it paints are the main thread's, which makes what the tick wants of them in its next frame, without the city
+// (platform/ToolEvents.h, ToolReplies). The calls hold the balloon, so the count is both threads'.
+class cSC4MySimBalloonWinProc final : public gz::cIGZWinProc, public cIGZMessageTarget2, public IMySimBalloonWinProc, public platform::CitySide {
 public:
     explicit cSC4MySimBalloonWinProc(cISC4MySim* sim);                // @ 0x0047ceb8
     ~cSC4MySimBalloonWinProc();
@@ -63,9 +69,6 @@ public:
 
     bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;   // @ 0x0047c80c
     bool DoMessage(cIGZMessage2* message) override;                          // @ 0x0047cc1a
-    // Port: every tick posts the next one, so it asks for a turn only when the balloon seen moves, fades in or goes; the rest can wait.
-    Need Needs(cIGZMessage2* message) const override;
-
     int State() const { return state_; }
     cISC4MySimBalloonAdvice* CurrentAdvice() const { return advice_.get(); }
     std::size_t IconCount() const { return icons_.size(); }
@@ -80,19 +83,26 @@ private:
     bool set_new_balloon();                                            // @ 0x0047c93c
     cIGZWin* Win() const;
 
-    std::uint32_t refs_ = 0;
+    using Icons = std::vector<std::pair<cRZAutoRefCount<cIGZBuffer>, std::uint32_t>>;   // from the simulation thread the ids alone
+    template <class Call>
+    void OnWindow(Call call);                                          // port: with the window, on the main thread
+    void SetIcons(const Icons& icons);                                 // port: the same
+
+    std::atomic<std::uint32_t> refs_{0};
     int state_ = 5;                                                    // +0x10
     cRZAutoRefCount<cISC4MySimBalloonAdvice> advice_;                  // +0x14
     cISC4MySim* sim_ = nullptr;                                        // +0x18 (counted)
     gz::cIGZWinGen* window_ = nullptr;                                 // +0x1c (counted)
-    std::vector<cRZAutoRefCount<cIGZBuffer>> icons_;                   // +0x20
+    std::vector<cRZAutoRefCount<cIGZBuffer>> icons_;                   // +0x20 (port: the main thread's)
+    std::size_t iconCount_ = 0;                                        // port: how many, for the tick
     cRZTimer timer_{cRZTimer::kMilliseconds};                          // +0x30
     int fade_ = 300;                                                   // +0x44
     int shown_ = 0x9c4;                                                // +0x48
     int hidden_ = 300;                                                 // +0x4c
     bool initialized_ = false;                                         // +0x50
     bool soundPlaying_ = false;                                        // +0x51
-    int atX_ = 0, atY_ = 0;                                            // port: the place on screen at the last tick (Needs)
+    std::pair<bool, std::pair<int, int>> sent_{};                      // port: the sim's place on screen that the window was last sent
+    bool resend_ = true;                                               // ... which may have another size since
 };
 
 }  // namespace sc4

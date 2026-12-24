@@ -1188,6 +1188,7 @@ public:
         return native::NativeCityView3DWindow();
     }
     cIGZMessageServer2* Messages() override { return SL::spMS2; }
+    cIGZBuffer* LoadIcon(std::uint32_t id) override { return native::LoadBitmapResource(kBalloonIconGroup, id); }
     double RandomPercent() override {   // spCity GetAdvisorSystem (0x144) -> GetRandom (0x24)
         cSC4AdvisorSystem* system = cSC4AdvisorSystem::Instance();
         cRZRandom* random = system ? system->GetRandom() : nullptr;

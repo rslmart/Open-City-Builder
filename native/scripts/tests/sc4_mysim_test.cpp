@@ -7,6 +7,8 @@
 // object and the pylon are fakes; the Lua context is a fake cISCLua (with an IScriptLua adapter for the advisor base)
 // and the advisor host is a fake too. The building occupants and the lot are local fakes as well.
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -17,11 +19,13 @@
 #include <vector>
 
 #include <SDL.h>
+#include "app/NativeSimThread.h"
 #include "fake_winmgr.h"
 #include "gz/Buffer.h"
 #include "gz/WinGen.h"
 #include "gz/cGZMessageServer2.h"
 #include "platform/MainThread.h"
+#include "platform/ToolEvents.h"
 #include "rz/PortMemoryStreams.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/AdviceSubject.h"
@@ -977,7 +981,7 @@ struct FakeBalloonAdvice final : cISC4MySimBalloonAdvice {
     cIGZBuffer* icon = nullptr;
     int GetIconBalloonCount() const override { return icon ? 1 : 0; }
     cIGZBuffer* GetIconBalloon(int) const override { return icon; }
-    std::uint32_t GetIconBalloonID(int) const override { return 0; }
+    std::uint32_t GetIconBalloonID(int) const override { return 7; }
     int GetSoundID(bool) const override { return 0; }
     int GetSoundChance() const override { return 100; }
     bool GetRawTrigger() override { return trigger; }
@@ -992,11 +996,27 @@ struct FakeBalloonHost final : IMySimBalloonHost {
     cIGZWin* View3DWin() override { return &view; }
     cRZAutoRefCount<cGZMessageServer2> server{new cGZMessageServer2};
     cIGZMessageServer2* Messages() override { return server.get(); }
+    cIGZBuffer* icon = nullptr;
+    int loads = 0;
+    cIGZBuffer* LoadIcon(std::uint32_t id) override {   // the main thread's own picture of it, without the city
+        CHECK(platform::OnMainThread() && !platform::OwnsCityLock() && id == 7);
+        ++loads;
+        icon->AddRef();
+        return icon;
+    }
     double RandomPercent() override { return 0.0; }
     bool SoundSystemPresent() override { return false; }
     void StartBalloonSound(std::uint32_t, cISC4MySim*) override {}
     void PlaceBalloonSound(cISC4MySim*, int, int, int) override {}
     void StopBalloonSound(cISC4MySim*, bool) override {}
+};
+
+// Makes the calls for the city, as the simulation thread does between two ticks.
+struct SimHooks final : platform::CityWorkerHooks {
+    bool CanTick() override { return false; }
+    double MsUntilTick() override { return 1.0; }
+    std::uint32_t Tick(std::uint32_t) override { return 1; }
+    void HandleToolEvents() override { platform::ToolEventQueue().DrainCalls(); }
 };
 
 static void BuildAdvisorTables(FakeLua& lua) {
@@ -1252,54 +1272,83 @@ int main() {
         CHECK(advice->flags & 1);                                        // shown
         CHECK(sim->GetCurrentBalloonAdvice() == advice);
         CHECK(sim->GetNextBalloonAdvice() == advice);
-        {   // the balloon's own window: its tick asks for a turn only when what is seen of it changes (platform/MainSide.h, TurnNeeds)
-            using Need = platform::TurnNeeds::Need;
+        for (const bool threaded : {false, true}) {   // the balloon's own window: with the simulation thread it follows its sim without a turn
             FakeWinGraphics graphics;
             SetWinGraphics(&graphics);
             FakeBalloonHost balloonHost;
             balloonHost.view.Init();
             SetMySimBalloonHost(&balloonHost);
-            cGZBuffer icon;
-            CHECK(icon.Init(8, 8, cGZBufferColorType{kBufferColorARGB8888, 32}));
+            cGZBuffer icon, own;
+            CHECK(icon.Init(8, 8, cGZBufferColorType{kBufferColorARGB8888, 32}) && own.Init(120, 8, cGZBufferColorType{kBufferColorARGB8888, 32}));
             advice->icon = &icon;
             icon.AddRef();
+            own.AddRef();
+            balloonHost.icon = &own;
             cRZAutoRefCount<cSC4MySimBalloonWinProc> balloon(new cSC4MySimBalloonWinProc(sim));
-            // the tick goes its real way: posted to this one target, held for a turn on another thread, posted again by the turn
+            // the tick goes its real way: posted to this one target, heard at the end of a step by the city's side, posted again
             platform::MarkMainThread();
             cGZMessageServer2* server = balloonHost.server.get();
-            server->HoldForWindows([](cIGZMessageTarget2* target) { return dynamic_cast<gz::cIGZWinProc*>(target) != nullptr; });
-            const auto step = [&] {
-                std::thread([&] { server->OnTick(0); }).join();
-                return server->HoldsNow() ? Need::Now : server->HoldsLater() ? Need::Later : server->HeldCount() ? Need::Idle : Need::No;
-            };
-            const auto pause = [] { g_ticks += 3; };
+            SimHooks simThread;
+            static int taken;
+            if (threaded) {
+                server->HoldForWindows(&native::IsMainSide);
+                platform::CityStartWorker(platform::SimThreadMode::Normal, &simThread);
+                platform::SetCityReacquireHook([] { ++taken; });
+            }
             balloon->SetHiddenDuration(0);
             balloon->SetFadeDuration(100000);
             balloon->Init();
-            CHECK(step() == Need::Later);                                // disabled, and the sim is there
-            server->SendHeld();
-            CHECK(balloon->State() == 4 && step() == Need::Idle);        // hidden
-            pause();
-            CHECK(step() == Need::Later);                                // an advice waits
-            server->SendHeld();
-            CHECK(balloon->State() == 1);
-            step();
-            server->SendHeld();
-            CHECK(step() == Need::Idle);                                 // seen, at rest
-            host.iconRect[1] += 5;
-            CHECK(step() == Need::Now);                                  // the sim walks
-            server->SendHeld();
-            CHECK(step() == Need::Idle);
-            balloon->SetFadeDuration(0);
-            pause();
-            CHECK(step() == Need::Now);                                  // faded in
-            server->SendHeld();
-            CHECK(balloon->State() == 3 && step() == Need::Idle);
-            host.iconRect[1] -= 5;
+            cIGZWin* const window = balloon->Window()->AsIGZWin();
+            {
+                const auto away = threaded ? std::make_unique<platform::CityReleaseWindow>() : nullptr;
+                taken = 0;
+                const auto step = [&](int walked = 0) {   // of the city, some time later; its thread touches no window
+                    std::atomic<bool> done{false};
+                    platform::CityCall([&] {
+                        host.iconRect[1] += walked;
+                        g_ticks += 3;
+                        server->OnTick(0);
+                        done = true;
+                    });
+                    for (int i = 0; i < 25000 && !done; ++i) std::this_thread::sleep_for(std::chrono::microseconds(200));
+                    CHECK(done && server->HeldCount() == 0);
+                };
+                const auto frame = [] { platform::ToolReplyQueue().Run(); };
+                step();                                                  // disabled, and the sim is there: hidden
+                step();                                                  // an advice waits
+                CHECK(threaded || window->IsVisible());
+                CHECK(!threaded || (!window->IsVisible() && window->GetT() == 0 && balloon->IconCount() == 0));
+                frame();
+                CHECK(balloon->State() == 1 && window->IsVisible() && balloon->IconCount() == 1);
+                CHECK(balloonHost.loads == (threaded ? 1 : 0) && window->GetW() == (threaded ? 120 : 100));
+                step();                                                  // the place for the new size
+                frame();
+                const int left = window->GetL(), top = window->GetT();
+                CHECK(left == 20 - window->GetW() / 2);
+                step(5);                                                 // the sim walks
+                CHECK(window->GetT() == (threaded ? top : top + 5));
+                frame();
+                CHECK(window->GetL() == left && window->GetT() == top + 5);
+                window->GZWinMoveTo(0, 0);
+                step();                                                  // it stands: with the thread nothing is sent
+                frame();
+                CHECK(window->GetT() == (threaded ? 0 : top + 5));
+                platform::CityCall([&] { balloon->SetFadeDuration(0); balloon->SetShownDuration(0); });
+                step();                                                  // faded in
+                step(-5);                                                // it goes, and the balloon ends before the window hears of it
+                CHECK(balloon->State() == 2 && window->IsVisible() == threaded);
+                CHECK(taken == 0);
+            }
             balloon->Shutdown();
+            platform::ToolReplyQueue().Run();
             CHECK(server->HeldCount() == 0);
-            CHECK(balloon->AddRef() == 2 && balloon->Release() == 1);    // its window has let go of it
+            CHECK(balloon->AddRef() == 2 && balloon->Release() == 1);    // its window and the calls have let go of it
             balloon = nullptr;
+            if (threaded) {
+                platform::FinishCityCalls();
+                platform::CityShutdownRelease();
+            }
+            CHECK(own.AddRef() == 2 && own.Release() == 1 && icon.AddRef() == 2 && icon.Release() == 1);
             balloonHost.view.Shutdown();
             CHECK(balloonHost.windows.valid.size() == 1);                // the balloon's window went with the view
             SetWinGraphics(nullptr);
