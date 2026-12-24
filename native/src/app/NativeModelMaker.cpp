@@ -1238,7 +1238,7 @@ std::pair<double, std::uint32_t> NativeModelLoaderTakePieceStats() {
 }
 bool NativeModelLoaderIdle() {
     sc4::cSC4ModelBackgroundLoader* loader = CityModelLoader();
-    return !loader || loader->Idle();
+    return (!loader || loader->Idle()) && !(g_maker && g_maker->FilterWalkWaiting());
 }
 void NativeModelLoaderReport() {
     sc4::cSC4ModelBackgroundLoader* loader = CityModelLoader();
