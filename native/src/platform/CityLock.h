@@ -9,6 +9,8 @@
 //    drawing side has. A turn ends inside the frame, in the picture's free part or at the latest at the frame's end, and is not taken
 //    back. Only CityNeed waits: a picture that cannot be drawn without the city, counted by reason. A dialog, a load, a save and a
 //    close run inside a turn and keep it until they end.
+//  - nocity (start-up, the region screen; SetCityUp): the main thread keeps the city and no frame is a turn. After a load it gives
+//    the city back at the end of the loop's frame (CityHandOver); when a city goes it keeps it.
 //  - Rule H: the simulation thread holds the lock for one whole tick (cSC4Simulator::OnTick). While the main thread waits for
 //    the lock or has asked for a turn, CityLockWanted() is true and the tick ends at its next budget check, through its ordinary exit.
 //  - Fairness: a turnstile, so the waiting main thread gets the lock at the very next tick end. After a tick that ended because a turn
@@ -144,6 +146,7 @@ struct CityLockState {
     bool quit = false;                         // persistent once set; with the lock held
     bool stepsAlone = false;                   // with the lock held: ... and come without a turn too (the frames go by turns)
     bool stepsHere = false, stepAsked = false; // with the lock held: the steps are the simulation thread's; one is due (CityHandStep)
+    bool cityUp = false, handOver = false;     // the main thread's: a city is up (else nocity); its load has yet to give the city back
     std::uint64_t lockstepAsked = 0;           // lockstep requests (with the lock held) ...
     std::uint32_t lockstepTick = 0;            // ... and the tick number each carries
     // the worker's sleep, and what the main thread waits for while it is released (under wakeMutex)
@@ -299,6 +302,7 @@ inline void Wake(CityLockState& s) {
     s.wake.notify_all();
 }
 inline void GiveMain(CityLockState& s) {   // a turn is over: nobody takes the lock back
+    s.handOver = false;   // given: a load owes it no longer
     EndMainPart(s);
     Give(s);
     Wake(s);
@@ -470,6 +474,7 @@ public:
         park_.reset();
         CityLockState& s = CityLockData();
         if (!took_ || !s.worker.load(std::memory_order_acquire)) return;   // quit inside it: the lock is gone for good
+        if (!s.cityUp) return;   // the city went inside it (a leave, a load that failed): nocity, this thread keeps the lock
         s.turns = turns_;
         s.stepsAlone = alone_;
         citylock::GiveMain(s);
@@ -483,6 +488,17 @@ private:
     double began_ = 0;
     std::optional<ParkScope> park_;
 };
+
+// The app says when a city comes (a load that succeeded) and when it goes (sc4/AppCity.cpp), inside its CityExclusive scope. nocity,
+// the state from the start: the main thread keeps the lock. Main thread.
+inline bool NoCity() { return !CityLockData().cityUp; }
+inline void SetCityUp(bool up) {
+    CityLockState& s = CityLockData();
+    s.cityUp = s.handOver = up;
+    if (up) return;
+    s.turns = s.stepsAlone = s.stepsHere = s.stepAsked = false;   // nothing of the city that went is left to draw or to step
+    s.pace.SetBehind(false);
+}
 
 // A release window (R1 to R3): the main thread gives up the city lock for the scope, in normal mode, at depth 0, before quit;
 // otherwise it does nothing. Leaving it the main thread takes the lock back (the turnstile) and runs the reacquire hook.
@@ -621,6 +637,14 @@ inline void CityKeepTurn() { CityLockData().turns = CityLockData().stepsAlone = 
 inline void CityEndFrame() {
     CityLockState& s = CityLockData();
     if (s.turns && s.nest == 1 && OwnsCityLock()) citylock::GiveMain(s);
+}
+// The hand-over after a load, at the end of a frame of the ordinary loop, where nothing of the main thread's is left in the city: it
+// gives the city back, and the frames go by turns from here on. Outside the loop (and in lockstep) it keeps it, as ever.
+inline void CityHandOver() {
+    CityLockState& s = CityLockData();
+    if (!s.handOver || !s.loop || s.nest != 1 || s.parkDepth != 0 || !OwnsCityLock()) return;   // loop: a worker, normal mode
+    s.turns = s.stepsHere = s.stepsAlone = true;   // the steps come without a turn: a paused city gets its picture too
+    citylock::GiveMain(s);
 }
 // Quit (R4): once, from the main thread while it owns the lock. Quit and a permanent park are set, the lock is let go for good,
 // the worker is woken and joined; afterwards no worker exists (the owner checks take the main-thread path) and the reacquire

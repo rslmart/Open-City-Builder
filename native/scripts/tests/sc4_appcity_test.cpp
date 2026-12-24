@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "platform/CityLock.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/App.h"
 #include "sc4/CellKey.h"
@@ -97,7 +98,9 @@ int main() {
     hooks.loadText = [](std::uint32_t, std::uint32_t) { return std::string("text"); };
 
     // a new city: screens first, then the city comes up with its notification sequence
+    CHECK(platform::NoCity());
     CHECK(app->RequestNewCity(&holder));
+    CHECK(!platform::NoCity());   // the lock hears of the city that came (platform/CityLock.h nocity)
     CHECK(city && app->GetCity() == city && city->inits == 1 && regional.setups == 1);
     CHECK(screens.size() == 2 && screens[0] == "destroy" && screens[1] == "city");
     CHECK(g_events.size() == 5 && g_events[0].how == "send" && g_events[0].type == 0x26d31ec0 && g_events[1].how == "post" &&
@@ -139,7 +142,7 @@ int main() {
     cRZMessage2Standard quit;
     quit.SetType(0x29a89b05);
     CHECK(app->DoMessage(&quit));
-    CHECK(quits == 1 && app->GetCity() == nullptr);
+    CHECK(quits == 1 && app->GetCity() == nullptr && platform::NoCity());
     CHECK(!app->Quit());
 
     // port (load validation): a record that cannot belong to a city of the save's size sets CityLoadRefused while the class
@@ -196,6 +199,17 @@ int main() {
         CHECK(screens.size() == screensBefore);   // the region screen stays
         version = 0x43;   // (the application record's stand-in makes no city, so this load ends there: it was reached)
         CHECK(!app->LoadCity(cRZString(file), &holder) && cityRead && appRecords == 1 && !sc4::CityLoadRefused() && sc4::CityTableSide() == 512);
+        CHECK(platform::NoCity());   // neither load brought a city
+        // a load that succeeds brings one (its stand-in for the application record makes it as a new city does, which says so too:
+        // taken back here, so that it is the load that says it), and closing it takes it away
+        hooks.readAppRecord = [&](cIGZPersistDBSegment*, std::uint32_t, const std::function<bool(cIGZIStream&)>&) {
+            const bool made = app->RequestNewCity(&holder);
+            platform::SetCityUp(false);
+            return made;
+        };
+        CHECK(app->LoadCity(cRZString(file), &holder) && !platform::NoCity());
+        app->CloseCity();
+        CHECK(platform::NoCity());
         sc4::SetCellsForSaveVersion(0x41);
         CHECK(!sc4::WideCells() && sc4::CityTableSide() == 256);
         std::remove(file);
