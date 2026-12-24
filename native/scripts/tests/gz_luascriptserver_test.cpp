@@ -575,11 +575,12 @@ int main() {
             const platform::NestScope nest;
             platform::CityBeginFrame(true, false);   // the first frame has the city still
             platform::CityEndFrame();
+            bool open = false;   // a dialog's answer has not reached the city yet
             const auto frame = [&](bool wanted = false, bool held = false, bool leaves = false) {
                 CHECK(!platform::CityBeginFrame(true, false));
                 native::TickScriptsWithoutTurn(wanted, held, [&] { return server->HasScriptToGoOn(); },
                     [] { platform::ToolEventQueue().Drain([](const auto&) { return true; }, [](const auto& event) { event.call(); }); },
-                    g_messages, [&] { server->OnTick(16); }, [&] { return hooks.runs = leaves; });
+                    g_messages, [&] { CHECK(!open); server->OnTick(16); }, [&] { return hooks.runs = leaves; });
                 CHECK(platform::OwnsCityLock() == leaves);
                 platform::CityEndFrame();
             };
@@ -606,9 +607,9 @@ int main() {
             platform::CityLockData().asking = false;
             CHECK(g_takes == 5 && server->HasScriptToGoOn());
             // one that waits for a turn is shown, and the script goes on behind it
-            std::thread([] { platform::AskInTurn([] { g_order += "d"; return true; }, [](bool) {}); }).join();
+            std::thread([&] { platform::AskInTurn([&] { g_order += "d"; return open = true; }, [&](bool) { open = false; }); }).join();
             frame();
-            CHECK(g_order == "qcsd" && !platform::CityLockData().asking);
+            CHECK(g_order == "qcsd" && !open && !platform::CityLockData().asking);
             frame();
             CHECK(g_takes == 7 && server->HasScriptToGoOn());
             frame(true, false, true);   // two more waits, then the end; it leaves the city, which stays here: no tick, no ask

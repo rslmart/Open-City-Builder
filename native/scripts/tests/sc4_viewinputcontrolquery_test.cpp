@@ -2845,7 +2845,10 @@ int main() {
             std::uint32_t Tick(std::uint32_t) override { return 0; }
             void HandleToolEvents() override {
                 platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [this](const platform::ToolEvent& e) {
+                    cRZMessage2Standard off;
+                    off.SetType(0x26d31ec2);
                     if (e.id == 1) CHECK(tool->Init() && tool->OnMouseMove(5, 6, 0));
+                    else if (e.id == 3) CHECK(!tool->DoMessage(&off));
                     else if (tool->Shutdown()) tool->Release();
                 });
             }
@@ -2871,9 +2874,11 @@ int main() {
         hand(1);
         // the tip timer is armed there, on the city's side; the callout waits
         CHECK(!hooks.tool->CalloutBox() && hooks.tool->TipTimer().IsRunning() && g_timers.back().side == cRZCallbackTimer::kCity);
+        hand(3);
         {
             const platform::CityReleaseWindow free;
             platform::ToolReplyQueue().Run();
+            CHECK(!hooks.tool->TipEnabled());   // turned off on the city's side meanwhile: making the callout leaves it
             CHECK(hooks.tool->CalloutBox() == &box && hooks.tool->TipTimer().IsRunning() && box.win->GetParentWin() == viewWin);
         }
         hand(2);
