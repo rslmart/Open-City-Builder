@@ -1250,7 +1250,7 @@ void RunUploads() { if (gDriver) gDriver->RunUploads(); }   // the simulation th
 
 // Turns (platform/CityLock.h): the frames of a city view come at the display's rate, and the interval above is the turns' instead:
 // one in it if something needs one (platform/TurnCause.h; none does: no turn), and one in each frame while a click, a key or the wheel
-// waits, the view scrolls or the simulation is held for it. A mouse
+// waits, the view scrolls or the simulation goes on after it. A mouse
 // that only moves does not count: it would take a turn from every frame. A turn is long where much moves (the animation of a large city
 // takes 30 ms): while the simulation is behind, the interval's turns also leave it as much time as the last one and a step took
 // (platform::CityPace), unless a drag waits (a mouse that moves with a button down).
@@ -1260,11 +1260,12 @@ double gPacedMs = 0, gRefreshMs = 1000.0 / 60.0;   // when the last frame was pr
 std::uint32_t MainCauses() {
     using enum platform::TurnCause;
     const sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
+    const sc4::cSC43DRender* render = native::CityRenderer();
     const auto bit = [](bool on, platform::TurnCause cause) { return on ? platform::Bit(cause) : 0u; };
     return bit(!native::HeldInput().Empty() || platform::ToolEventQueue().WaitsForTurn(), Input) | bit(native::ToolTicks(), Tool) |
-           bit(view && (view->IsScrolling() || view->IsSimHiddenPaused()), Scroll) |
+           bit(view && view->NeedsTurn(), Scroll) |
            bit(native::g_cityInbox.Waiting() != 0 || gMgr->MessagesWait() || SL::spMS->GetMessageQueueSize() != 0 || native::ScriptsRun(), Asked) |
-           bit(linuxapp::TimerDue(cRZCallbackTimer::kInTurn), Timer) | bit(native::WindowTickWaits(), Ticks);
+           bit(linuxapp::TimerDue(cRZCallbackTimer::kInTurn), Timer) | bit(native::WindowTickWaits(), Ticks) | (render ? render->DrawingCauses() : 0);
 }
 // patient: only messages for windows want it (CityBeginFrame).
 bool TurnDue(double at, bool* patient = nullptr) {
@@ -1309,8 +1310,8 @@ void NoteSceneMemory(sc4::cSC43DRender& render, const sc4::cGroundScene& ground)
         movers += picture.moving.capacity() * sizeof(scene::Moving) + picture.movers.capacity() * sizeof(scene::Mover) + picture.sprites.capacity() * sizeof(scene::Sprite);
     });
     const cStaticScene& statics = *render.Statics();
-    platform::PerfNote("scene memory: tapes %zu statictape %zu movers %zu static %zu statictables %zu things %zu groundarrays %zu overlays %zu waiting %zu", tapes, statics.tape.Held(),
-                       movers, statics.KeptBytes(), statics.TableBytes(), statics.Count(), ground.drawing.ArrayBytes(), ground.OverlayBytes(),
+    platform::PerfNote("scene memory: tapes %zu movers %zu static %zu statictables %zu things %zu groundarrays %zu overlays %zu waiting %zu", tapes, movers,
+                       statics.KeptBytes(), statics.TableBytes(), statics.Count(), ground.drawing.ArrayBytes(), ground.OverlayBytes(),
                        render.Movers()->drawing.link.WaitingBytes() + statics.drawing.link.WaitingBytes() + ground.drawing.link.WaitingBytes());
 }
 
@@ -1332,9 +1333,12 @@ void PrepareScene(bool mayRelease) {
     }
     if (platform::CityLockData().turns && platform::CityLockData().stepsHere) {   // a turn that the picture does not need ends here: it is the last step's
         static std::uint64_t freed = 0;
-        gTurnCauses |= render->PictureCauses();
+        gTurnCauses |= render->PictureCauses() | render->DrawingCauses();
         if (gDriver && std::exchange(freed, gDriver->TexturesFreed()) != gDriver->TexturesFreed()) gTurnCauses |= platform::Bit(platform::TurnCause::Textures);
-        if (!(gTurnCauses & platform::kPictureCauses)) return platform::CityEndFrame();
+        if (!(gTurnCauses & platform::kPictureCauses)) {
+            render->LeaveView();
+            return platform::CityEndFrame();
+        }
     }
     native::ExtractGroundScene(*render);
     NoteSceneMemory(*render, *ground);
@@ -1372,8 +1376,10 @@ void PlotFrame() {
     const bool movers = render && render->Movers();
     if (movers) render->SetFreeDraw(SceneFree());
     bool newer = movers && native::TakeEffectsRecord();
-    if (movers && native::g_groundScene && !platform::OwnsCityLock() && render->TakeMovingView()) {   // the simulation thread's picture, with its ground
-        native::g_groundScene->drawing.Prepare();
+    if (movers && native::g_groundScene && !platform::OwnsCityLock() && render->TakesStep()) {   // the simulation thread's picture, with its ground
+        native::g_groundScene->drawing.Take();   // built for the view that is drawn (FollowDrawnView)
+        native::PrepareTerrainView();
+        native::g_sceneTextures.Acquire([](const scene::Handle&) {});
         newer = true;
     }
     if (newer) RunUploads();   // the textures it is the first to use, before it is drawn
@@ -1394,9 +1400,10 @@ void PlotFrame() {
     std::snprintf(text, sizeof text, " statics=%zu sentbytes=%llu sentpages=%u sentlists=%u staticdiff=%u", stats.statics, static_cast<unsigned long long>(statics.sent.bytes),
                   statics.sent.pages, statics.sent.quadrants, statics.differences);
     gLaps.scene += text;
-    // Pictures whose static view was drawn without the city, and those that held it: for the terrain, the light or a shaking view.
-    std::snprintf(text, sizeof text, " staticfree=%u staticheld=%u/%u staticmissing=%u", statics.free, statics.held[cStaticScene::kTerrain],
-                  statics.held[cStaticScene::kLight], statics.missing);
+    // Turns whose static view was drawn without the city, and those that held it: for the terrain or the light; pictures without a turn that
+    // drew what a step brought.
+    std::snprintf(text, sizeof text, " staticfree=%u staticheld=%u/%u staticmissing=%u staticsteps=%u moved=%u beyond=%llu", statics.free, statics.held[cStaticScene::kTerrain],
+                  statics.held[cStaticScene::kLight], statics.missing, statics.stepped, statics.moved, static_cast<unsigned long long>(stats.beyond));
     gLaps.scene += text;
 }
 
@@ -1534,6 +1541,7 @@ void Frame() {
         native::HandleToolEvents();   // the mouse's events of before this turn
         if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal) {
             PlanFrameStart();
+            if (sc4::cSC43DRender* render = native::CityRenderer()) render->TakeCameraMail();   // the view scrolled since the last step
             if (gMessages2) gMessages2->SendHeld();   // what the simulation thread's ticks sent to the windows
         }
         native::g_cityInbox.Run();   // the turn begins: what the last paint asked for
@@ -1553,6 +1561,7 @@ void Frame() {
     }
     if (platform::CityWorkerExists() && gAppWindow && gAppWindow->View3D()) native::PublishDispatchWindows();   // the arrows of the next step's picture avoid them
     if (!native::GraphicsDrawPaused()) PlotFrame();   // cGZGraphicSystem::Draw returns at once while the draw is paused
+    if (sc4::cSC43DRender* render = byTurns && platform::OwnsCityLock() ? native::CityRenderer() : nullptr) render->LeaveView();
     platform::CityEndFrame();   // a turn that the draw did not end
     gLaps.Lap("plot");
     // SC4_FLASHPROBE (kits): the top-left 120x80 of the drawn frame, its mean luminance, with the lit flash alpha of the frame

@@ -6,6 +6,7 @@
 #include "app/NativeWaterRipple.h"
 #include "app/NativeVolcanoLava.h"
 #include "app/NativeLighting.h"
+#include "sc4/CameraControl.h"
 #include "sc4/cSC4City.h"
 #include "sc4/LightingManager.h"
 #include "app/NativeTerrainView.h"
@@ -589,7 +590,19 @@ bool TerrainViewCullingInfo(int& rowBegin, int& rowEnd, const std::int32_t*& col
     g_terrainView->GetViewCullingInfo(&rowBegin, &rowEnd, &colStart, &colEnd);
     return colStart && colEnd;
 }
+// Built-in mod "simthread": the camera that the caller goes by may have moved without a message to the terrain view (the drawing has one
+// of its own; the city's follows it in a step). Main thread.
+static void NoteView(sc4::cSC43DRender& render) {
+    static cS3DVector2 before{0.0f, 0.0f};
+    const sc4::cSC4CameraControl* control = render.GetCameraControl();
+    if (!g_terrainView || !control) return;
+    const cS3DVector2 now = control->LevelOffset();
+    if (now.x == before.x && now.y == before.y) return;
+    before = now;
+    g_terrainView->ViewMoved();
+}
 scene::ViewRows NextTerrainViewRows(sc4::cSC43DRender& render, SC4DrawContext* context) {
+    NoteView(render);
     scene::ViewRows rows;
     rows.known = TerrainViewCullingInfo(rows.rowBegin, rows.rowEnd, rows.colStart, rows.colEnd);
     SC4ViewUtilities* utilities = render.GetViewUtilities();
@@ -615,8 +628,20 @@ bool ReadyTerrainView(sc4::cSC43DRender& render) {
     const DrawContext draw(*render.GetDrawContext(), *render.GetViewUtilities(), 0);
     if (!FollowGround(*g_terrainView, draw.Zoom(), draw.Rotation())) return false;
     if (const sc4::cSC4LightingManager* lighting = LightingManager()) g_groundScene->CatchUpLight(*lighting);
+    NoteView(render);
     g_terrainView->ComputeViewFrustumOptimizationInfo(draw);
     return true;
+}
+void FollowDrawnView(sc4::cSC43DRender& render) {
+    if (!g_groundScene) return;
+    if (!g_terrainView || !g_terrainView->Follows() || g_terrainView->Terrain() != &g_groundScene->Terrain()) return g_groundScene->drawing.Build();
+    NoteView(render);
+    g_terrainView->ComputeViewFrustumOptimizationInfo(DrawContext(*render.GetDrawContext(), *render.GetViewUtilities(), 0));
+    scene::ViewRows rows;
+    rows.known = TerrainViewCullingInfo(rows.rowBegin, rows.rowEnd, rows.colStart, rows.colEnd);
+    rows.rowBegin = std::max(0, rows.rowBegin);
+    rows.rowEnd = std::min(static_cast<int>(g_terrainView->Terrain()->CellCountZ()), rows.rowEnd);
+    g_groundScene->drawing.Build(&rows);
 }
 void ReadyTerrainViewPlace(sc4::cSC43DRender& render) {
     if (g_terrainView && g_groundScene->drawing.Terrain().plumbing) g_terrainView->TakePlumbing(DrawContext(*render.GetDrawContext(), *render.DrawnView(), 0));

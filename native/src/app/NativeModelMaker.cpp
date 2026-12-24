@@ -827,6 +827,7 @@ public:
     bool DrawnTexture(std::uint32_t instance, sc4::CellTextureBinding& out) override {
         scene::TextureKey none;
         const scene::Texture* texture = native::SceneTexture({kLotTextureGroup, instance}, none, {});
+        out.late = !texture;
         if (!texture || texture->ids.empty()) return false;
         out = {texture->ids.data(), static_cast<std::uint32_t>(texture->ids.size()), texture->hasAlpha};
         return true;
@@ -1350,10 +1351,9 @@ void ExtractGroundScene(sc4::cSC43DRender& render) {
 void PublishStepPicture() {
     sc4::cSC43DRender* render = CityRenderer();
     if (!platform::CityLockData().stepsAlone || !render || !g_groundScene || Terrain() != &g_groundScene->Terrain()) return;
-    SC4DrawContext* view = render->StepContext();
-    if (!view) return;
-    ExtractGround(*render, NextTerrainViewRows(*render, view));
-    // The static view's changes are not sent here: a turn brings its records up to date (the causes "static" and "redraw").
+    if (!render->StepContext()) return;
+    ExtractGround(*render, {});   // the rows are the drawing's: FollowDrawnView
+    render->PublishStaticView();
     render->PublishMovingView();
 }
 

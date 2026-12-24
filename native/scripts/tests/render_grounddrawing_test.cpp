@@ -245,6 +245,12 @@ int main() {
     city.Publish();
     drawing.Prepare();
     CHECK(drawing.shadowBuilds + drawing.decalBuilds == builds && drawing.Ready(city.serial));
+    // The drawing's own view moves without a packet: the arrays go by its rows, and are the packet's again with that one's.
+    const scene::ViewRows none{true, 0, 0, nullptr, nullptr};
+    drawing.Build(&none);
+    CHECK(!drawing.Ready(city.serial) && Sum(drawing.shadows, drawing.decals) != city.sums.at(city.serial));
+    drawing.Build();
+    CHECK(drawing.Ready(city.serial) && Sum(drawing.shadows, drawing.decals) == city.sums.at(city.serial));
     CHECK(!drawing.HasSurface(city.serial));   // this city never sends the water: no picks on the copy
 
     drawing.Drop();

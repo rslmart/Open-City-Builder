@@ -35,6 +35,9 @@ float sCamVelocity[3] = {0.0f, 0.0f, 0.0f};          // 0x100b21850
 float sCamFollowLastPosition[3] = {0.0f, 0.0f, 0.0f};   // 0x100b2185c
 int sCamFollowLastRotation = 0;                      // 0x100b21870
 bool sbCameraChanging = false;                       // 0x100b21874
+// port (built-in mod "simthread"): the follow is worked out in the simulation thread's step, and only the camera's target waits for a turn
+cS3DVector3 sCamFollowTarget{}, sCamFollowSet{};     // where the camera shall be, and where the follow last saw or put it
+enum class FollowCall { None, Start, Move } sCamFollowCall = FollowCall::None;   // what waits
 bool sbSimSpeedPaused = false;                       // 0x100b21b10
 float sfSimSpeedModifier = 1.0f;                     // 0x100b21b0c
 IAutomataPathView* spRoadPathView = nullptr;         // file static (__ZL14spRoadPathView)
@@ -1090,10 +1093,12 @@ void cSC4AutomataManager::ResetCameraFollowState() {
     sCamFollowLastPosition[0] = sCamFollowLastPosition[1] = sCamFollowLastPosition[2] = 0.0f;
     sCamFollowLastRotation = 0;
     sbCameraChanging = false;
+    sCamFollowCall = FollowCall::None;
 }
 
 static void StartCameraFollow();
 static void StepCameraFollow(float deltaMilliseconds);
+static void MoveCameraToFollow();
 
 void cSC4AutomataManager::SetCameraFollow(IAutomataAutomaton* automaton) {
     if (spCamFollow == automaton) return;
@@ -1101,10 +1106,13 @@ void cSC4AutomataManager::SetCameraFollow(IAutomataAutomaton* automaton) {
     spCamFollow = automaton;
     if (!automaton) return;
     automaton->AddRef();
-    if (g_host) g_host->InTurn(StartCameraFollow);
+    if (!g_host) return;
+    sCamFollowCall = FollowCall::Start;
+    g_host->InTurn(StartCameraFollow);
 }
 
 static void StartCameraFollow() {
+    sCamFollowCall = FollowCall::None;
     if (!spCamFollow || !g_host) return;   // it ended before the turn came
     IAutomataAutomaton* const automaton = spCamFollow;
     IAutomataCameraControl* camera = g_host->CameraControl();
@@ -1122,7 +1130,32 @@ static void StartCameraFollow() {
 }
 
 void cSC4AutomataManager::UpdateCameraFollow(float deltaMilliseconds) {
-    if (spCamFollow && g_host) g_host->InTurn([deltaMilliseconds] { StepCameraFollow(deltaMilliseconds); });
+    if (sCamFollowCall != FollowCall::Start) StepCameraFollow(deltaMilliseconds);
+}
+
+// The newest target: a turn may come after several steps.
+static void MoveCameraToFollow() {
+    if (sCamFollowCall == FollowCall::Start) return;   // of a follow before
+    sCamFollowCall = FollowCall::None;
+    IAutomataCameraControl* camera = spCamFollow && g_host ? g_host->CameraControl() : nullptr;
+    if (!camera) return;
+    sbCameraChanging = true;   // the camera's messages are not the player's
+    camera->SetViewTargetPosition(sCamFollowTarget);
+    camera->SetViewTargetVelocity(cS3DVector3{sCamVelocity[0], sCamVelocity[1], sCamVelocity[2]});
+    float set[3] = {0.0f, 0.0f, 0.0f};
+    camera->TargetVelocity(set);
+    sCamFollowSet = cS3DVector3{set[0], set[1], set[2]};
+    sbCameraChanging = false;
+}
+
+// By half a pixel or more: the view moves by whole ones.
+static bool MovesOnScreen(IAutomataViewUtilities& view, const cS3DVector3& from, const cS3DVector3& to) {
+    float a[3] = {from.x, from.y, from.z}, b[3] = {to.x, to.y, to.z};
+    for (float* point : {a, b}) {
+        view.ProjectPointToViewCoordinates(point);
+        view.ProjectPointFromViewCoordinatesToViewportCoordinates(point);
+    }
+    return std::fabs(a[0] - b[0]) >= 0.5f || std::fabs(a[1] - b[1]) >= 0.5f;
 }
 
 static void StepCameraFollow(float deltaMilliseconds) {
@@ -1217,6 +1250,14 @@ static void StepCameraFollow(float deltaMilliseconds) {
     if (blend < 0.0f) blend = 0.0f;
     float target[3] = {0.0f, 0.0f, 0.0f};
     camera->TargetVelocity(target);
+    const bool waits = g_host->CameraWaits();
+    const cS3DVector3 shown{target[0], target[1], target[2]};
+    if (waits) {   // it goes on from where it wants the camera, unless something else has moved the camera
+        if (sCamFollowCall == FollowCall::None && (shown.x != sCamFollowSet.x || shown.y != sCamFollowSet.y || shown.z != sCamFollowSet.z)) sCamFollowTarget = sCamFollowSet = shown;
+        target[0] = sCamFollowTarget.x;
+        target[1] = sCamFollowTarget.y;
+        target[2] = sCamFollowTarget.z;
+    }
     const float inverse = 1.0f - blend;
     sCamVelocity[0] = sCamVelocity[0] * inverse + (deltaX + (viewPosition[0] - target[0]) * 0.825f) * blend;
     sCamVelocity[1] = sCamVelocity[1] * inverse + (deltaY + (viewPosition[1] - target[1]) * 0.825f) * blend;
@@ -1224,8 +1265,12 @@ static void StepCameraFollow(float deltaMilliseconds) {
     for (int i = 0; i < 3; ++i) sCamFollowLastPosition[i] = position[i];
     const cS3DVector3 newTarget{target[0] + sCamVelocity[0] * seconds, target[1] + sCamVelocity[1] * seconds,
                                 target[2] + sCamVelocity[2] * seconds};
-    camera->SetViewTargetPosition(newTarget);
-    camera->SetViewTargetVelocity(cS3DVector3{sCamVelocity[0], sCamVelocity[1], sCamVelocity[2]});
+    sCamFollowTarget = newTarget;
+    if (!waits) MoveCameraToFollow();
+    else if (sCamFollowCall == FollowCall::None && MovesOnScreen(*view, shown, newTarget)) {
+        sCamFollowCall = FollowCall::Move;
+        g_host->InTurn(MoveCameraToFollow);
+    }
     if (platform::HeliTraceEveryTick())
         std::fprintf(stderr, "camfollow: dir (%.3f, %.3f) nose %x aim (%.2f, %.2f, %.2f) target (%.2f, %.2f, %.2f) velocity (%.2f, %.2f, %.2f)\n",
                      dirX, dirY, sCamFollowLastRotation, viewPosition[0], viewPosition[1], viewPosition[2], newTarget.x, newTarget.y,
