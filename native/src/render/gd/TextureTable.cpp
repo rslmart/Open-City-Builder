@@ -353,7 +353,8 @@ std::uint32_t cTextureQueue::RunQueued() {
     std::uint32_t failed = 0;
     auto lock = Lock();
     running_.swap(queue_);
-    for (const std::uint32_t id : std::exchange(freeLater_, {})) Delete(id, lock);
+    if (platform::OwnsCityLock())
+        for (const std::uint32_t id : std::exchange(freeLater_, {})) Delete(id, lock);
     for (Command& c : running_) {   // the table lets the lock go for the work of each
         switch (c.kind) {
         case Command::kFree: Delete(c.id, lock); break;
