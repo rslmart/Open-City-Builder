@@ -62,13 +62,11 @@ void DoSoundSystemEvent(std::uint32_t event, std::uint32_t a, std::uint32_t b, s
 void PostSoundSystemEventObject(std::uint32_t event, std::uint32_t a, std::uint32_t b, std::uint32_t c) {
     if (!SoundSystemAvailable()) return;
     auto* system = static_cast<cIGZSndSys*>(RZ::SS());
-    system->AddRef();
     void* made = nullptr;
     system->EventCreateWithData(event, 0x5b523ba4, &made, a, b, c, 0);
     auto* object = static_cast<cIGZSndEventStd*>(made);
     system->PostEvent(object);
     if (object) object->Release();
-    system->Release();
     if (std::getenv("SC4_AUDIODEBUG")) std::fprintf(stderr, "audio: event object %08x (%08x %08x %08x)\n", event, a, b, c);
 }
 std::uint32_t NewSoundInstanceId() { return cSC4AudioSoundManager::GenerateNewInstanceId(); }

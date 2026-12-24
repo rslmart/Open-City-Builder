@@ -116,6 +116,7 @@ bool cSC4ViewInputControl::ReleaseCapture() {
 }
 
 bool cSC4ViewInputControl::AmCapturing() {
+    if (platform::OnSimThread() || platform::ToolEventQueue().Handling()) return platform::ToolEventQueue().Captured();   // the window manager may be past this event
     return window_ ? winMgr_->GZGetCapture() == window_ : false;
 }
 

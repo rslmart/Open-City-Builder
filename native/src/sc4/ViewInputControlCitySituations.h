@@ -53,7 +53,7 @@ public:
     bool OnMouseMove(int x, int y, std::uint32_t modifiers) override;    // i386 0x00490f90
     bool HoverOnSimThread() override { return true; }
     bool PressOnSimThread() override { return true; }
-    bool HoverOnSimThreadAt(int x, int y) override;   // not where an indicator changes: it is drawn again with a window font
+    bool TakesOnSimThread(const platform::ToolEvent& event) override;   // not where an indicator changes: it is drawn again with a window font
 
 private:
     std::uint32_t hovered_ = 0;   // +0x34

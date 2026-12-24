@@ -18,6 +18,7 @@
 #include "app/NativeBoot.h"
 #include "app/NativeCity.h"
 #include "gz/GZFramework.h"
+#include "platform/ToolEvents.h"
 #include "sc4/AnimationTickManager.h"
 #include "sc4/AutoHelpers.h"
 #include "sc4/CommonIIDs.h"
@@ -74,6 +75,7 @@ InputQueue<SDL_Event>& HeldInput() {
 }
 
 std::uint16_t InputMods() {
+    if (platform::OnSimThread()) return platform::ToolEventQueue().keys;
     const auto* held = HeldInput().Current();
     return held ? static_cast<std::uint16_t>(held->mods) : SDL_GetModState();
 }
@@ -138,7 +140,7 @@ void InstallGamePauseServices() {
         if (cSC424HourClock* clock = CityClock()) clock->HiddenPause(pause);
         Report("clock", pause);
     };
-    s.flushInput = [] { FlushInputMessageQueue(); };
+    s.flushInput = [] { platform::ToolReplyQueue().Make([] { FlushInputMessageQueue(); }); };
 }
 
 }  // namespace native

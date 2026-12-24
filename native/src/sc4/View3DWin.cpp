@@ -964,6 +964,7 @@ bool cSC4View3DWin::RemoveCurrentViewInputControl(bool keepCursor) {        // 0
     platform::Breadcrumb("view: remove tool %#x", control->GetID());
     control->AddRef();
     GZReleaseCapture();
+    platform::ToolEventQueue().SetCaptured(false);
     tools_.pop_back();                  // the reference the vector held is released by the two Releases below
     control->Deactivate();
     control->Shutdown();
@@ -1378,7 +1379,7 @@ platform::ToolState cSC4View3DWin::ToolsNow() const {
 }
 
 bool cSC4View3DWin::ToolsTake(const platform::ToolEvent& event) const {
-    const auto takes = [&](cSC4ViewInputControl* control) { return !control || control->HoverOnSimThreadAt(event.x, event.y); };
+    const auto takes = [&](cSC4ViewInputControl* control) { return !control || control->TakesOnSimThread(event); };
     const platform::ToolState now = ToolsNow();
     return (event.Pressed() ? now.press : now.hover) && std::all_of(persistentTools_.begin(), persistentTools_.end(), takes) &&
            std::all_of(tools_.begin(), tools_.end(), takes);

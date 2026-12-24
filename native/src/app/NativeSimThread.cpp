@@ -71,7 +71,7 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
 
     void Step() override {
         const double start = platform::PerfNowMs();
-        PumpZoneTicks(static_cast<int>(std::clamp(start - std::exchange(lastStep, start), 1.0, platform::kStepMaxMs)));
+        PumpStepTicks(static_cast<int>(std::clamp(start - std::exchange(lastStep, start), 1.0, platform::kStepMaxMs)));
         TickLighting();
         const double lit = platform::PerfNowMs();
         TickAnimation(&IsMainSide);
