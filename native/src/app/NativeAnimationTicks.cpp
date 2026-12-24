@@ -1,8 +1,8 @@
 // The animation tick manager on the native application (cSC4AnimationTickManager, SL::ATM()). The original creates it through GZCOM in
 // cSC4WinRegionScreen::InitApplicationServices (0x100238972) and, when none exists, in the city view's start-up (cSC4View3DWin::DoMessage
 // @ 0x1007865fe); Init adds it to the framework, which is where SL::ATM() finds it. The region screen ticks it from GZPaint (its "frame
-// service" EndFrame, vslot 0x48 = DoAnimationTick); the city view's per-frame call is not recovered, so in a city the native frame loop
-// ticks it.
+// service" EndFrame, vslot 0x48 = DoAnimationTick), and so does the city view (Windows 0x007f6367, right before it draws); in a city
+// the native frame loop makes that call, at the end of its turn.
 #include "app/NativeAnimationTicks.h"
 
 #include <atomic>

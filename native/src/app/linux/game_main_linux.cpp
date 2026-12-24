@@ -1468,16 +1468,9 @@ void FrameTurn(bool byTurns) {
         }
     }
     gLaps.Lap("sim");
-    // In a city the animation tick manager is ticked here (the region screen ticks it from its GZPaint; the city view's per-frame call is
-    // not recovered). Init is idempotent: the view's DoPreCityInit did it.
     // With the simulation thread the city's objects and the messages below are its work, after this turn (platform/CityLock.h); the
     // windows' and tools' objects stay here.
-    const bool animates = gAppWindow && gAppWindow->View3D() && native::StartAnimationTicks(), handed = platform::CityHandStep(animates);
-    if (handed) {
-        native::TickWindows(true);
-        native::TickAnimationOnly(&native::TicksInTurns);
-    } else if (animates) native::TickAnimation();
-    gLaps.Lap("anim");
+    const bool handed = platform::CityHandStep(gAppWindow && gAppWindow->View3D() && native::StartAnimationTicks());
     native::EndFrameJobs();
     if (!handed) native::TickAudio();   // the framework's tick of the radio and the soundscape and ambience managers
     // The framework's tick of the script server. Its scripts run here, with the simulation thread too: all they can do is to run commands,
@@ -1516,6 +1509,16 @@ void FrameTurn(bool byTurns) {
         gDriver->Clear(gd::kClearColor);
         InvalidateTree(gMgr->GetMainWindow());
     }
+    // The city view's GZPaint (Windows 0x007f6200) ticks the animations (0x007f6367) right before it draws (0x007f6388), so the messages
+    // above come after a draw and before the next tick: each tick tracks a My Sim anew, and only a draw gives the new track the place
+    // on screen that the Sim's balloon asks for. Here and not in GZPaint: the scene is prepared before the paint. Init is idempotent.
+    // With the simulation thread its step ticks the city's objects and then pumps, and what that pump has for the windows waits for
+    // the next turn, after the step's picture: the same order. Only the windows' and tools' objects are ticked here then.
+    if (handed) {
+        native::TickWindows(true);
+        native::TickAnimationOnly(&native::TicksInTurns);
+    } else if (gAppWindow && gAppWindow->View3D() && native::StartAnimationTicks()) native::TickAnimation();
+    gLaps.Lap("anim");
     gMgr->Pump();
     gLaps.Lap("pump");
     if (!(gAppWindow && gAppWindow->View3D())) platform::CityKeepTurn();

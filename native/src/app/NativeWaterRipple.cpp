@@ -153,7 +153,7 @@ struct Shore {                        // tShore (0x3c)
 
 class WaterRipple final : public cISC4ViewObject3D {
 public:
-    explicit WaterRipple(sc4::cSTETerrain& terrain) : terrain_(terrain), random_(static_cast<std::uint32_t>(platform::CalendarNow()) ^ 0x8c09c57au) {
+    explicit WaterRipple(sc4::cSTETerrain& terrain) : terrain_(terrain), random_(platform::LaunchSeed(0x8c09c57au)) {
         target_.owner = this;
     }
 

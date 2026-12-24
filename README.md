@@ -7,7 +7,7 @@ macOS at any resolution and is easy to mod. Packages for Linux (including the St
 [Releases](https://github.com/codingncaffeine/Open-City-Builder/releases) page. The Mac app is universal: the same app
 runs natively on Apple Silicon (M1 and later) and on Intel Macs, macOS 13 and newer.
 
-The current version, 0.1.8, is a pre-release: expect bugs, and expect things to change between versions, including the
+The current version, 0.1.9, is a pre-release: expect bugs, and expect things to change between versions, including the
 save folder, the options and the built-in mods. Keep copies of any city you care about.
 
 ## Status
@@ -62,6 +62,9 @@ Open City Builder contains no game data, art, sound, text or executable code fro
 your own legally purchased copy of the game (the PC release, version 1.1.641, the current digital edition). The build
 reads that copy's data folder and never changes it. Nothing from that copy may ever be added to this repository.
 The Mac edition's data is not supported: on a Mac, use the Windows release from Steam or GOG.
+
+The Windows release (version 1.1.641) is also the reference for how the game behaves on every platform, including macOS.
+If you report a difference from the original, please compare against that version. You can examine its files on any system.
 
 ## Installing
 

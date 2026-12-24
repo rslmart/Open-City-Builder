@@ -25,11 +25,14 @@
 //   +0xe0 std::vector<tSolvedVert> solvedVertList           (0x18, the "potentially solved" marks)
 //   +0xf8 iterator/node pointer into solvedHeights          (the Rewind/GetNext cursor)
 //
-// The container types are the original's (libc++): the code walks the bucket chains of both hash maps
-// directly (DoInitialConstraintPropagation and PickASolution start at the first node; Rewind /
-// GetNextSolvedVertexAndItsHeight park a pointer in solvedHeights' own node chain), which is why the
-// solved-vertex enumeration order is the hash-map iteration order, not insertion order. The port keeps
-// the same traversal through std::unordered_map's iterator so the order still comes from libc++.
+// The code walks both hash maps directly (DoInitialConstraintPropagation and PickASolution start at the
+// first node; Rewind / GetNextSolvedVertexAndItsHeight park a cursor in solvedHeights), so the solved-vertex
+// order is the hash-map iteration order, not insertion order, and PickASolution's first of two equally
+// narrow windows wins. The Windows release 1.1.641 keeps both maps in STLport's hash_map, an SGI table:
+// its constructor (0x00660810) sets them up at +0x14 and +0x28 with the hint 100 (193 buckets), and
+// PickASolution (0x0065ed80) and GetNextSolvedVertexAndItsHeight (0x0065eb50) step to the next bucket by
+// key % buckets (0x0053dcf0). The Mac build's libc++ unordered_map walks in another order. The port follows
+// Windows with sc4::SgiUnorderedMap.
 //
 // Known quirks kept on purpose:
 //  * Init() writes 0x0101 to +8, so a fresh object already reports "solved" before Solve runs.
@@ -51,8 +54,9 @@
 #include <cstdint>
 #include <list>
 #include <set>
-#include <unordered_map>
 #include <vector>
+
+#include "sc4/SgiHashMap.h"
 
 namespace sc4 {
 
@@ -256,17 +260,16 @@ private:
     float initialHeightLow_ = 0.0f;       // +0x0c
     float initialHeightHigh_ = 0.0f;      // +0x10
     std::int32_t failedVertex_ = 0;       // +0x14 (uninitialized in the original constructor)
-    std::unordered_map<std::int32_t, float> solvedHeights_;             // +0x18
-    std::unordered_map<std::int32_t, tToSolveVertInfo> toSolve_;        // +0x40
+    SgiUnorderedMap<std::int32_t, float> solvedHeights_;                // +0x18 (Windows +0x14)
+    SgiUnorderedMap<std::int32_t, tToSolveVertInfo> toSolve_;           // +0x40 (Windows +0x28)
     std::list<std::set<int>*> equalitySets_;                            // +0x68
     std::list<tSlopeConstraint> slopeConstraints_;                      // +0x80
     std::list<tSmoothnessConstraint> smoothnessConstraints_;            // +0x98
     std::list<tSmoothConstrMidFixed> midFixedSmoothnessConstraints_;    // +0xb0
     std::list<tSmoothConstrEndFixed> endFixedSmoothnessConstraints_;    // +0xc8
     std::vector<tSolvedVert> solvedVertList_;                           // +0xe0
-    // +0xf8: the original's node pointer into solvedHeights_' bucket chain. An iterator compares and
-    // advances exactly like that pointer on libc++ (begin() is the first node, end() is null).
-    std::unordered_map<std::int32_t, float>::const_iterator solvedCursor_ = solvedHeights_.end();
+    // +0xf8: the cursor into solvedHeights_ (Windows +0x5c: an iterator, node and table).
+    SgiUnorderedMap<std::int32_t, float>::const_iterator solvedCursor_ = solvedHeights_.end();
 };
 
 }  // namespace sc4

@@ -1,6 +1,8 @@
 // sc4::StlportSort against the GOG build's own growth-list sort (0x006b5ec0 with comparator 0x006b4b50). The expected hashes
 // and first indexes were printed by tools/sortcheck/gogsort.c, which runs the original's machine code on the same generated
 // lists; the lists are mostly ties, so only the original's algorithm gives these orders.
+#include <algorithm>
+#include <limits>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -56,9 +58,19 @@ void Run(const Case& c) {
     CHECK(hash == c.hash);
     CHECK(first);
 }
+
+// NaN keys (a damaged save's tax rates) have no order; the sort must still stay inside its range (address sanitizer) and lose nothing.
+void RunNaN() {
+    std::vector<float> keys(33, 1.0f);
+    keys[3] = keys[13] = 0.0f;
+    keys[8] = keys[16] = std::numeric_limits<float>::quiet_NaN();
+    sc4::StlportSort(keys.begin(), keys.end(), [](float a, float b) { return a < b; });
+    CHECK(std::count(keys.begin(), keys.end(), 0.0f) == 2 && std::count(keys.begin(), keys.end(), 1.0f) == 29);
+}
 }  // namespace
 
 int main() {
+    RunNaN();
     const Case cases[] = {
         {40, 7, 3, false, 0x4208a235u, {21, 1, 2, 20, 4, 23, 37, 7, 8, 10, 17, 12, 25, 27, 24, 26, 28, 29, 30, 31, 32, 33, 19, 16}},
         {200, 11, 4, false, 0x9bc44d95u, {30, 100, 99, 97, 180, 37, 95, 94, 174, 42, 44, 46, 47, 171, 139, 51, 169, 83, 166, 163, 78, 156, 76, 155}},

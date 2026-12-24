@@ -14,7 +14,7 @@
 #include "app/NativeLotSerial.h"
 #include "app/NativeModelMaker.h"
 #include "gz/cGZPersistResourceManager.h"
-#include "platform/RandomSeed.h"
+#include "platform/SimClock.h"
 #include "rz/cRZRandom.h"
 #include "sc4/BuildingDevelopmentSimulator.h"
 #include "sc4/DBSegment.h"
@@ -141,7 +141,7 @@ public:
         cSC4LotConfiguration* configuration = lot ? NativeLotConfiguration(lot->GetLotConfiguration()) : nullptr;
         return configuration ? configuration->GetRetainingWallIDArray() : none;
     }
-    std::uint32_t RandomBelow(std::uint32_t range) override { static cRZRandom random(platform::LaunchSeed(0x0c09c347u, 0x5eed)); return range ? random.RandomUint32Uniform(range) : 0; }   // 0x10015e3e3
+    std::uint32_t RandomBelow(std::uint32_t range) override { static cRZRandom random(platform::LaunchSeed(0x0c09c347u)); return range ? random.RandomUint32Uniform(range) : 0; }   // Windows 0x00a735ab
     bool WriteLotReference(cIGZOStream& stream, cSC4Lot* lot) override { return SC4WriteGZSerializable(stream, LotSerializable(lot)); }
     // SC4ReadGZSerializable(stream, 0xe818fced): the lot of the city file; one reference on the plain lot behind it. The plain lot's
     // adapter answers its serializable view (0xe4fda3d4) and the plain object, not the cISC4Lot id, so the read asks for the former.
