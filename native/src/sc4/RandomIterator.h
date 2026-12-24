@@ -37,6 +37,12 @@ public:
     bool IsDone() const { return state_ == kDone; }
     int Index() const { return index_; }   // positions taken since the last Reset
 
+    // native: true when no position of this (modular) walk can fall outside [0, sizeA) x [0, sizeB).
+    bool StaysWithin(int sizeA, int sizeB) const {
+        return modular_ && minA_ >= 0 && minB_ >= 0 && minA_ <= maxA_ && minB_ <= maxB_ && maxA_ < sizeA && maxB_ < sizeB &&
+               count_ <= (maxA_ + 1 - minA_) * (maxB_ + 1 - minB_) && current_ >= 0 && stride_ >= 0;
+    }
+
     // Rewinds; with `randomize` the starting point (modular) or the order (list) is re-randomised.
     void Reset(bool randomize);
     // Next position; false (and the iterator is done) when the rectangle is exhausted.
