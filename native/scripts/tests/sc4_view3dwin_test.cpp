@@ -2377,6 +2377,17 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
             CHECK(host.signsToggles == 2 && toggle->IsOn());
             platform::ToolReplyQueue().Run();
             CHECK(!toggle->IsOn());
+            // changed by another and not published yet: the palette opens with the old value, and the city's owner says the new one
+            view.CloseTertiaryMenu();
+            const FakePanelButton* const reopened = put(signs, 0xeb9541eb);
+            host.signsToggles = 1;
+            {
+                const platform::CityReleaseWindow free;
+                click(0xab9537b7);
+                CHECK(view.TertiaryMenu() == signs && !reopened->IsOn() && wait(done));
+            }
+            platform::ToolReplyQueue().Run();
+            CHECK(reopened->IsOn());
             host.accelerator.found = false;
             host.accelerator.command = 0x4242;
             host.acceleratorView = nullptr;
