@@ -7,6 +7,7 @@
 #pragma once
 
 #include <atomic>
+#include <memory>
 
 #include "platform/CityLock.h"
 #include "platform/ToolEvents.h"
@@ -22,7 +23,9 @@ void NativeViewAddChildWindow(cIGZWin* window);   // app/NativeView3DWinHost.cpp
 class CalloutView final : public sc4::IMySimCallout {
 public:
     explicit CalloutView(sc4::cISC4WinCalloutBox* box) : box_(box) {}   // takes the box's reference
-    ~CalloutView() { if (box_) box_->Release(); }
+    ~CalloutView() {   // a window ends on the main thread, whoever lets go last
+        if (box_) platform::ToolReplyQueue().Make([box = std::shared_ptr<sc4::cISC4WinCalloutBox>(box_, [](auto* b) { b->Release(); })] {});
+    }
     bool QueryInterface(std::uint32_t iid, void** out) override { return box_->QueryInterface(iid, out); }
     std::uint32_t AddRef() override { return ++refs_; }
     std::uint32_t Release() override { const std::uint32_t left = --refs_; if (left == 0) delete this; return left; }
