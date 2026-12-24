@@ -246,6 +246,27 @@ int main() {
             CHECK(server->HoldsNow());
             server->SendHeld();
             CHECK(bar.got.size() == 5 && !server->HoldsNow());
+            // what a window needs no city for: a copy, once it is released, without a turn; the other window hears its own in the turn, each once
+            window.got.clear();
+            bar.got.clear();
+            bar.need = platform::TurnNeeds::Need::Free;
+            send(twelve);
+            CHECK(server->HeldCount() == 0);
+            server->SendFree();
+            CHECK(bar.got.empty());   // its figures are not published yet
+            server->ReleaseFree();
+            twelve->SetType(99);   // the sender uses its message again
+            send(thirteen);
+            server->SendFree();
+            CHECK((bar.got == std::vector<std::uint32_t>{12}) && window.got.empty() && server->HeldCount() == 1);
+            twelve->SetType(12);
+            server->SendHeld();   // in a turn all of it
+            CHECK((bar.got == std::vector<std::uint32_t>{12, 13}) && window.got.size() == 1);
+            send(twelve);
+            server->DropHeld();
+            server->ReleaseFree();
+            server->SendFree();
+            CHECK(bar.got.size() == 2);
             for (std::uint32_t type : {12u, 13u}) CHECK(server->RemoveNotification(&bar, type));
             CHECK(server->RemoveNotification(&late, 12) && server->RemoveNotification(&window, 13));
             twelve->Release();

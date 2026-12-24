@@ -1409,6 +1409,7 @@ void TickAutoSave() { native::TickAutoSave(ScriptNowMs(), (gButtons & SDL_BUTTON
 // frames FrameTurn does them, in the original's order.) The timers of the windows post to them; what else is posted waits for a turn.
 void FrameFree() {
     TickDrawSystem();
+    if (gMessages2) gMessages2->SendFree();   // the figures that the windows show
     const bool posted = gMgr->MessagesWait(), messages = SL::spMS->GetMessageQueueSize() != 0;
     PumpTimers(cRZCallbackTimer::kWindow);
     cSC4App* app = native::BootApplication();
