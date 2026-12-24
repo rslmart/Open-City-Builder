@@ -797,8 +797,11 @@ public:
     virtual bool PopupModalDialogsSafe() = 0;                         // SC4GetPopupModalDialogsSafe
     // Port: work on the city that a paint asks for: made at once, or (built-in mod "simthread") in the city's next turn.
     virtual void AskCity(std::function<void()> call) { call(); }
-    // Port (built-in mod "simthread"): this paint has no turn with the city, so nothing of the view may move in it.
+    // Port (built-in mod "simthread"): this paint has no turn with the city, so nothing of the view may move in it but what ScrollView moves:
+    // the drawing's own view (cSC43DRender::ScrollView), while ScrollsWithoutTurn.
     virtual bool PaintsWithoutTurn() { return false; }
+    virtual bool ScrollsWithoutTurn() { return false; }
+    virtual bool ScrollView(float, float) { return false; }
     // Port: the built-in mod "viewmovesim" is on: a scroll or a camera move leaves the simulator running (zooming and
     // rotating still pause it).
     virtual bool KeepSimulatorRunningWhileViewMoves() { return false; }
@@ -1019,8 +1022,10 @@ public:
     bool IsSimHiddenPaused() const { return simHiddenPaused_; }
     // Port (built-in mod "simthread"): the next paint moves the view, or lets the simulation go on again. While the simulation is only
     // held the paints need no city.
-    bool NeedsTurn() const { return scrolling_ || SimHiddenOver(); }
+    bool NeedsTurn() const { return (scrolling_ && !(host_ && host_->ScrollsWithoutTurn())) || SimHiddenOver() || modernCameraRefresh_; }
     void DoTemporarySimHiddenResume();                             // @ 0x100781a20
+    void ScrollStep(float dt, bool turn);                          // GZPaint's
+    float untoldSeconds_ = 0.0f;                                   // port: of paints without a turn, for the cost indicator
     bool ProcessKeyDown(std::uint32_t key, std::uint32_t modifiers);   // @ 0x100782ba2
     bool ProcessKeyUp(std::uint32_t key, std::uint32_t modifiers);     // @ 0x100782d20
     void SendViewInputControlChangeMessage(cSC4ViewInputControl* previous, cSC4ViewInputControl* next);   // @ 0x100782556

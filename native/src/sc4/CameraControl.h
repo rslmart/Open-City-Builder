@@ -125,6 +125,9 @@ public:
     // zoom); the previous pair the general view change carries is kept.
     void SendCurrentZoomRotationMessage();
     void AttachToCamera(s3d::cS3DCamera* camera);                    // 0x10076b2a6
+    // Port (built-in mod "simthread"): this control becomes the drawing's own copy of the city's, with `camera` (which outlives it) as a
+    // copy of that one's camera. It moves on the main thread without the city and tells nobody.
+    void Mirror(const cSC4CameraControl& city, s3d::cS3DCamera& camera);
     bool UpdateCameraPosition(std::uint32_t kind);                   // 0x10076b30e
     void Shutdown();                                                 // 0x10076b3be
 
@@ -196,6 +199,7 @@ public:
 private:
     bool initialised_ = false;                 // +8
     bool loadedFromStream_ = false;            // +9
+    bool drawn_ = false;                       // +0xa, port: Mirror
     std::uint32_t refCount_ = 0;               // +0xc
     s3d::cS3DCamera* camera_ = nullptr;        // +0x10
     cS3DVector3 anchor_;                       // +0x18

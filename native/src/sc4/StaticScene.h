@@ -164,8 +164,10 @@ public:
     unsigned drawn = 0, live = 0;                     // draws from a record; of models without one (or without the drawing's light)
     unsigned missing = 0;                             // things without a record in a picture without the city (none)
     unsigned broken = 0;                              // steps' pictures whose parts were not of one step (none)
+    unsigned moved = 0;                               // pictures that shifted the store for a view that moved without a turn
     unsigned stepped = 0;                             // pictures that drew places anew for a step, without a turn
     std::vector<scene::StaticDrawing::Entry> order, again;   // the redraw's things as they are drawn, and those with a further pass
+    std::vector<cS3DBoundingBox> late;   // places of ground textures that were not there yet: they are drawn anew with a next step
     scene::StaticDrawing drawing;
 
     enum Hold { kTerrain, kLight, kHolds };

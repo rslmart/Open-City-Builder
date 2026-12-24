@@ -72,6 +72,7 @@ struct GroundCell {
     std::uint8_t zoom = kNoView, rotation = kNoView;
     std::uint8_t corners[4][3] = {};                // a locked lot's light
     std::uint32_t texture = 0;                      // 0: none
+    bool late = false;                              // it was not there: the last draw did nothing, and is to be made again
     std::uint32_t sortValue = 0;
     // A step's: the texture at the picture's zoom, for a first draw at it without the city.
     struct {
@@ -141,6 +142,7 @@ public:
                 }
             }
     }
+    const cS3DBoundingBox& Box(std::uint32_t thing) const { return pages_[thing / kThingsPerPage]->boxes[thing % kThingsPerPage]; }
     // The thing's record, if it has one.
     const StaticModel* Model(std::uint32_t thing) const { return thing < models_.size() ? models_[thing] : nullptr; }
     const StaticCalls* Calls(std::uint32_t thing) const { return thing < calls_.size() ? calls_[thing] : nullptr; }

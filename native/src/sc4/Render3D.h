@@ -123,6 +123,7 @@
 #include <cstdlib>
 #include <list>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -230,6 +231,8 @@ public:
     virtual bool ReadyTerrainForPicture(sc4::cSC43DRender&) { return true; }
     virtual void ReadyTerrainPlace(sc4::cSC43DRender&) {}   // then for each place that is redrawn, with its draw frustum
     virtual bool PlacesNeedCity() { return false; }          // that has something to do now
+    // Without the city, before every picture: what is drawn in it within the rows in view goes by the drawing's own view as it is now.
+    virtual void FollowDrawnView(sc4::cSC43DRender&) {}
 };
 namespace sc4 {
 IRender3DHost* Render3DHost();
@@ -411,6 +414,7 @@ public:
     struct ViewUtilitiesCameraHost final : IViewUtilitiesHost {
         cSC43DRender* owner = nullptr;
         bool pictures = false;                    // port: the camera of a picture whose static view is drawn without the city
+        bool Drawing() const override { return pictures; }
         s3d::cS3DCamera* GetCamera() override { return !owner ? nullptr : pictures ? &owner->pictureCamera_ : owner->camera_; }
     };
 
@@ -686,7 +690,15 @@ public:
     }
     // A model whose look changed without a change for the renderer: today's picture shows it when something else redraws the place.
     void SceneModelChanged(s3d::cIS3DModelInstance* model);
-    SC4ViewUtilities* DrawnView() { return pictureView_ ? &*pictureView_ : viewUtilities_; }   // for the static view's draw
+    SC4ViewUtilities* DrawnView() { return GetViewUtilities(); }   // for the static view's draw
+    // The drawing has a view of its own (built-in mod "simthread"), and GetViewUtilities, GetCamera and GetCameraControl give it to the main
+    // thread while that has not the city: the picture and the windows over it go by it. It scrolls without the city; a zoom, a rotation and
+    // every other move is made in a turn or a step, and comes to it from there.
+    void LeaveView();                                   // with the city: the turn ends without a picture
+    bool ScrollsFreely() const;                         // main thread, for the next
+    bool ScrollView(float angle, float distance);       // ScrollByViewportAngle
+    SC4ViewUtilities* ViewUtilitiesOf(const cSC4CameraControl* control) { return control && control == drawnControl_.get() ? &drawnView_ : viewUtilities_; }
+    void TakeCameraMail();                              // the city's side: before what goes by the camera
     void SetFreeDraw(bool allowed) { freeDraw_ = allowed; }   // Frame()'s own picture: the simulation thread may tick while it is drawn
     struct MovingStats {   // of the last dynamic view
         std::uint32_t models = 0, recorded = 0;   // drawn from their records; draws of calls written down for this picture
@@ -697,6 +709,7 @@ public:
         std::size_t tapeBytes = 0, count = 0, statics = 0;   // count: all moving models; statics: all things of the static view
         std::uint64_t resets = 0, skipped = 0;    // of the link to the drawing, so far
         std::uint64_t again = 0;                  // pictures drawn again (DrawKept), so far
+        std::uint64_t beyond = 0;                 // ... whose view reached beyond what the step had looked at: something that moves may be missing at the edge
         bool open = false;                        // drawn with the city lock released
     } movingStats;
     float FixedViewToContainerY(int rotation) const { return fixedViewToContainerY_[rotation]; }   // port: for the tests
@@ -877,17 +890,21 @@ private:
     void LoadCells(const std::vector<cRZRect>& places);
     std::uint32_t StaticNumber(s3d::cIS3DModelInstance* model);   // plus one; 0: it is not in the static view
     void TakeStep();
-    bool DrawKeptStatic(bool takes);
-    void KeepView();
+    bool DrawKeptStatics(bool takes);
     void DrawStaticPart(bool cleanup, bool dirty);
     bool CleanupIsDue();
     bool DirtyIsDue() const;
     bool NeedsCity(std::uint32_t thing);          // it is not drawn from a record
-    std::optional<SC4ViewUtilities> pictureView_;   // while the static view is drawn without the city; with it:
+    bool drawsFree_ = false;                        // the static view is drawn without the city
+    bool Drawing() const;                           // the caller is the drawing side and has not the city; then the view is:
     s3d::cS3DCamera pictureCamera_;                 // (a depth offset and a clip are written to it)
+    std::unique_ptr<cSC4CameraControl> drawnControl_;   // null until the first picture
+    SC4ViewUtilities drawnView_;
     ViewUtilitiesCameraHost pictureCameraHost_;
-    s3d::cS3DCamera* DrawnCamera() { return pictureView_ ? &pictureCamera_ : camera_; }
-    std::optional<SC4ViewUtilities> keptView_;      // pictureView_ after it, for the pictures without a turn
+    s3d::cS3DCamera* DrawnCamera() { return GetCamera(); }
+    void MirrorView();
+    std::mutex mailMutex_;                          // of the next
+    std::optional<cS3DVector3> mailed_;
     bool stepsStatics_ = false;                     // it is there. Written with the city by the main thread, so both sides may read it
     bool StepsStatics() const;                      // the city's side
     bool takesStep_ = false;
@@ -915,7 +932,10 @@ private:
     int RecordPasses(std::vector<RecordedModel>& models, int pass, scene::MoverPicture& picture);
     void DrawFromPacket();
     void ShiftToStore(const scene::MoverPicture& picture);
-    cS3DVector2 ViewAt();
+    cS3DVector2 ViewAt() const;                       // LevelOffset of the caller's view
+    bool ViewMoved() const;                           // against storeAt_
+    bool FindsTranslation() const;
+    bool TranslateView();
     static cS3DVector2 Pixels(const cS3DVector2& from, const cS3DVector2& to);
     cS3DVector2 storeAt_{0.0f, 0.0f}, turnAt_{0.0f, 0.0f};   // the view that the static view was last drawn for; that of turnCamera_
     bool DrawMovingModel(scene::MoverDrawing::Entry& entry, scene::MoverPicture& picture);
@@ -925,11 +945,12 @@ private:
     std::unique_ptr<SC4DrawContext> stepContext_;     // drawContext_ as the last turn's picture had it, for the steps' pictures, with a camera of its own
     s3d::cS3DCamera turnCamera_, turnFlatCamera_;     // the flat one: uiCamera_
     bool turnView_ = false;                           // they are there
+    bool stepMoves_ = false;                          // the city's: the camera moves from step to step
     std::vector<std::vector<SC43DGridElement*>> dynamicElements_;   // by quadrant: at least those of the dynamic view, in its order
     std::vector<RecordedModel> recordedModels_[2];    // scratch
     bool freeDraw_ = false;
     // The kept picture: the last one that was drawn, whole. Its parts are what the drawing's sides of the ground, the static view and the
-    // moving view (movers_, statics_) have taken, with keptView_ and pictureCamera_. It is drawn again, without the city, until the next
+    // moving view (movers_, statics_) have taken, with the drawing's own view. It is drawn again, without the city, until the next
     // one is taken: all three packets of a step together, or a turn's own.
     bool kept_ = false;
     bool keptStored_ = false;               // the backing store holds its static view; else that is drawn from its records each time
