@@ -86,7 +86,6 @@ private:
     cISC4MySim* sim_ = nullptr;                                        // +0x18 (counted)
     gz::cIGZWinGen* window_ = nullptr;                                 // +0x1c (counted)
     std::vector<cRZAutoRefCount<cIGZBuffer>> icons_;                   // +0x20
-    bool dirty_ = false;                                               // +0x2c
     cRZTimer timer_{cRZTimer::kMilliseconds};                          // +0x30
     int fade_ = 300;                                                   // +0x44
     int shown_ = 0x9c4;                                                // +0x48
