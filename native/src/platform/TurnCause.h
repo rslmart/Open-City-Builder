@@ -9,7 +9,7 @@
 namespace platform {
 
 enum class TurnCause : std::uint8_t {
-    Input, Tool, Scroll,        // events, a tool that ticks, the view scrolls or the simulation is held for it: seen in the turn's own picture
+    Input, Tool, Scroll,        // events, a tool that ticks, the view scrolls or the simulation goes on after it (while it is only held for it: none): seen in the turn's own picture
     Asked, Timer,               // what a paint or a frame's services asked for (a posted window message, a script and the housekeeping too), a timer that needs the city
     Held, Later, Camera, Ticks, // the city's: messages for windows, those that ride along with another turn (platform/MainSide.h), what moves the camera (app/InTurn.h), what is animated in turns only (or a window's tick that needs the city)
     Store, View, Static, Redraw, Shake, Textures,   // the next picture's: no kept static view, a new view, changes of the static

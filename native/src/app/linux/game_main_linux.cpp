@@ -1250,7 +1250,7 @@ void RunUploads() { if (gDriver) gDriver->RunUploads(); }   // the simulation th
 
 // Turns (platform/CityLock.h): the frames of a city view come at the display's rate, and the interval above is the turns' instead:
 // one in it if something needs one (platform/TurnCause.h; none does: no turn), and one in each frame while a click, a key or the wheel
-// waits, the view scrolls or the simulation is held for it. A mouse
+// waits, the view scrolls or the simulation goes on after it. A mouse
 // that only moves does not count: it would take a turn from every frame. A turn is long where much moves (the animation of a large city
 // takes 30 ms): while the simulation is behind, the interval's turns also leave it as much time as the last one and a step took
 // (platform::CityPace), unless a drag waits (a mouse that moves with a button down).
@@ -1262,7 +1262,7 @@ std::uint32_t MainCauses() {
     const sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
     const auto bit = [](bool on, platform::TurnCause cause) { return on ? platform::Bit(cause) : 0u; };
     return bit(!native::HeldInput().Empty() || platform::ToolEventQueue().WaitsForTurn(), Input) | bit(native::ToolTicks(), Tool) |
-           bit(view && (view->IsScrolling() || view->IsSimHiddenPaused()), Scroll) |
+           bit(view && view->NeedsTurn(), Scroll) |
            bit(native::g_cityInbox.Waiting() != 0 || gMgr->MessagesWait() || SL::spMS->GetMessageQueueSize() != 0 || native::ScriptsRun(), Asked) |
            bit(linuxapp::TimerDue(cRZCallbackTimer::kInTurn), Timer) | bit(native::WindowTickWaits(), Ticks);
 }
