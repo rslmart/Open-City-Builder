@@ -701,6 +701,8 @@ public:
     void LeaveView();                                   // with the city: the turn ends without a picture
     bool ScrollsFreely() const;                         // main thread, for the next
     bool ScrollView(float angle, float distance);       // ScrollByViewportAngle
+    void LookFreely(const cS3DVector3& target);         // SetViewTargetPosition, the same way (a test script's `look`)
+    bool ViewWaits(bool scroll = true);                 // what was asked of the view is not the city's yet, or not the picture's
     SC4ViewUtilities* ViewUtilitiesOf(const cSC4CameraControl* control) { return control && control == drawnControl_.get() ? &drawnView_ : viewUtilities_; }
     void TakeCameraMail();                              // the city's side: before what goes by the camera
     bool ZoomsFreely() const;                           // main thread, for the next two
@@ -924,6 +926,7 @@ private:
     std::unique_ptr<StepView> stepView_;            // the city's camera as that picture has it
     std::optional<cS3DVector3> scrolledTo_;         // the drawing's: since a view was asked for
     void ShowStepView();
+    void MailTarget();                              // the drawing's camera has moved
     void TurnTo(int zoom, int rotation);            // the drawing's part of a zoom or a rotation
     bool stepsStatics_ = false;                     // it is there. Written with the city by the main thread, so both sides may read it
     bool StepsStatics() const;                      // the city's side

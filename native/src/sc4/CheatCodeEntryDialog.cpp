@@ -5,6 +5,7 @@
 
 #include "gz/CheatCodeManager.h"
 #include "gz/WinMgrBase.h"
+#include "platform/CityLock.h"
 #include "rz/cRZKeyboard.h"
 
 namespace sc4 {
@@ -105,6 +106,7 @@ bool cSC4CheatCodeEntryDialog::DoMessage(cGZMessage& message) {
         EndDialog(0);
         return true;
     }
+    const platform::CityExclusive whole("cheat");   // port: a cheat may change anything in the city
     std::uint32_t id = 0;
     cheats->DoDefaultCheatCodeProcessing(line, id);
     if (id == 0) {

@@ -803,7 +803,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             CHECK(render->ZoomsFreely());
             render->AskView(view);
             const auto asked = [&] { return render->AskedView().zoom == view.zoom && render->AskedView().rotation == view.rotation; };
-            CHECK(asked() && frame(false) == old);
+            CHECK(asked() && frame(false) == old && render->ViewWaits(false));
             step([&] {
                 render->TakeCameraMail();
                 render->TakeViewMail();
@@ -815,7 +815,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             if (meanwhile) meanwhile();
             CHECK(takes());
             const std::vector<std::string> now = frame(false);
-            CHECK(asked() && render->DrawingCauses() == 0 && frame(false) == now);
+            CHECK(asked() && render->DrawingCauses() == 0 && frame(false) == now && !render->ViewWaits(false));
             return now;
         };
         for (const sc4::CameraZoomRotation& view : kAskedViews) pictures.push_back(ask(view));
@@ -825,9 +825,15 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             render->ScrollView(0.0f, 3.0f);
             target = render->GetCameraControl()->ViewTarget();
             CHECK(target.x != control->ViewTarget().x);
+            // a script's `look` goes the same way: the drawing's camera has the target at once, the city's by mail
+            target.x += 64.0f;
+            render->LookFreely(target);
+            CHECK(render->GetCameraControl()->ViewTarget().x == target.x);
         });
         CHECK(render->GetCameraControl()->ViewTarget().x == target.x && render->GetCameraControl()->Zoom() == 2);
+        CHECK(render->ViewWaits() && !render->ViewWaits(false));   // the zoom is there; the place is in the mail
         step([&] { render->TakeCameraMail(); publish(); });
+        CHECK(!render->ViewWaits());
         CHECK(takes() && control->ViewTarget().x == target.x && control->ViewTarget().z == target.z);
         frame(false);
         // the simulation zooms by itself
