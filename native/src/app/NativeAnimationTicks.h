@@ -17,6 +17,10 @@ void NoteFramePresented();                               // one frame went to th
 std::uint32_t TickAnimation(bool (*skip)(cIGZMessageTarget2*) = nullptr);
 void TickAnimationOnly(bool (*pick)(cIGZMessageTarget2*));
 bool AnimatesAny(bool (*pick)(cIGZMessageTarget2*));   // TickAnimationOnly would tick one
+// The windows that need no city for it (platform/MainSide.h, TicksWithoutCity), once in each frame of the simulation thread's mode; city:
+// this frame has a turn. WindowTickWaits: one that is due does need the city this time, and the last pass had none.
+void TickWindows(bool city);
+bool WindowTickWaits();
 cIGZMessageServer2* AnimationTickServerView();            // the manager seen as a message server (AddNotification = AddTickableObject)
 
 }  // namespace native

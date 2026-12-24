@@ -96,6 +96,7 @@
 // Compile without FMA contraction: the results follow the original single-precision operation order.
 #pragma once
 #include <memory>
+#include "platform/MainSide.h"
 #include "sc4/CommonIIDs.h"
 #include "platform/ToolEvents.h"
 #include "platform/Unwired.h"
@@ -867,7 +868,7 @@ struct CursorTextInfo {
     int icon = 0;                   // +0x68 (1 = the +0x5f0 image)
 };
 
-class cSC4View3DWin : public cISC4View3DWin, public cIGZMessageTarget2, public cIGZWinMessageFilter, public cGZWin {
+class cSC4View3DWin : public cISC4View3DWin, public cIGZMessageTarget2, public cIGZWinMessageFilter, public cGZWin, public platform::TurnNeeds {
 public:
     explicit cSC4View3DWin(cIGZWinMgr* mgr);             // @ 0x10077efc2
     const std::list<CursorTextInfo>& CursorTextEntries() const { return cursorText_; }   // read-only view for kit reports
@@ -880,6 +881,7 @@ public:
     bool DoMessage(cGZMessage& message) override;                  // @ 0x100784ca4
     bool DoMessage(cIGZWin* window, cGZMessage& message) override; // @ 0x10078af10
     bool DoMessage(cIGZMessage2* message) override;                // @ 0x100785a5e (PARTIAL)
+    Need Needs(cIGZMessage2* message) const override;              // port: the toolbar's figures may come late
     bool Init() override;                                          // @ 0x10077fbe2
     bool Shutdown() override;                                      // @ 0x100780992
     bool GZPaint() override;                                       // @ 0x100781590

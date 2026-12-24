@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "gz/cGZMessageServer2.h"
+#include "platform/MainSide.h"
 #include "platform/MainThread.h"
 #include "rz/cRZMessage2Standard.h"
 
@@ -22,6 +23,17 @@ struct Target final : cIGZMessageTarget2 {
         if (onMessage) onMessage();
         return true;
     }
+};
+
+// A window that says what it needs a turn for.
+struct Bar final : cIGZMessageTarget2, platform::TurnNeeds {
+    Need need = Need::Later;
+    std::vector<std::uint32_t> got;
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 2; }
+    std::uint32_t Release() override { return 1; }
+    bool DoMessage(cIGZMessage2* m) override { got.push_back(m->GetType()); return true; }
+    Need Needs(cIGZMessage2*) const override { return need; }
 };
 
 // A listener that, on its last reference, removes its own notifications from the server (as cSC4NetworkTool::Shutdown from its
@@ -201,6 +213,44 @@ int main() {
         server->DropHeld();
         server->SendHeld();
         CHECK(heardBefore.size() == 2 && subject.refs == 0);
+        // what a window can show late asks for no turn, what it ignores is not kept; the city's listener hears all of it inside the send
+        {
+            static Bar bar;
+            server->HoldForWindows([](cIGZMessageTarget2* target) { return target == &window || target == &bar; });
+            CHECK(server->AddNotification(&bar, 12) && server->AddNotification(&bar, 13) && server->AddNotification(&late, 12) && server->AddNotification(&window, 13));
+            auto *twelve = Msg(12), *thirteen = Msg(13);
+            const auto send = [&](cIGZMessage2* message) { std::thread([&] { server->MessageSend(message); }).join(); };
+            late.got.clear();
+            window.got.clear();
+            bar.need = platform::TurnNeeds::Need::No;
+            send(twelve);
+            CHECK(late.got.size() == 1 && server->HeldCount() == 0);
+            bar.need = platform::TurnNeeds::Need::Later;
+            send(twelve);
+            send(twelve);
+            CHECK(late.got.size() == 3 && server->HeldCount() == 2 && !server->HoldsNow() && server->HeldByType() == " 0000000cx2");
+            send(thirteen);   // the other window did not say: now
+            CHECK(server->HoldsNow() && server->HeldByType() == " 0000000cx2 0000000dx1!");
+            send(twelve);
+            server->SendHeld();   // in the order they were sent
+            CHECK((bar.got == std::vector<std::uint32_t>{12, 12, 13, 12}) && window.got.size() == 1 && late.got.size() == 4 && !server->HoldsNow());
+            // the same for a post to it alone (a tick that posts itself again), which is asked again while it waits
+            const auto post = [&] { std::thread([&] { server->GeneralMessagePostToTarget(twelve, &bar); server->OnTick(0); }).join(); };
+            bar.need = platform::TurnNeeds::Need::No;
+            post();
+            CHECK(server->HeldCount() == 0);
+            bar.need = platform::TurnNeeds::Need::Later;
+            post();
+            CHECK(server->HeldCount() == 1 && !server->HoldsNow());
+            bar.need = platform::TurnNeeds::Need::Now;
+            CHECK(server->HoldsNow());
+            server->SendHeld();
+            CHECK(bar.got.size() == 5 && !server->HoldsNow());
+            for (std::uint32_t type : {12u, 13u}) CHECK(server->RemoveNotification(&bar, type));
+            CHECK(server->RemoveNotification(&late, 12) && server->RemoveNotification(&window, 13));
+            twelve->Release();
+            thirteen->Release();
+        }
         server->HoldForWindows(nullptr);
         late.onMessage = nullptr;
         CHECK(server->RemoveNotification(&window, 10));

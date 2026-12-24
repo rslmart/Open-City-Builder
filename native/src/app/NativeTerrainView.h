@@ -47,6 +47,7 @@ scene::TerrainState TerrainViewCityState(sc4::cSC43DRender& render);
 void PrepareTerrainView();
 // ... with the lock, before a picture that draws the terrain without the city; false: it has to be drawn with it.
 bool ReadyTerrainView(sc4::cSC43DRender& render);
+void ReadyTerrainViewPlace(sc4::cSC43DRender& render);   // then for each place that is redrawn: the pipes there, while they are shown
 // A texture of the terrain view, told to the drawing's table (app/NativeSceneTextures.h).
 void LoadTerrainSceneTexture(std::uint32_t instance);
 

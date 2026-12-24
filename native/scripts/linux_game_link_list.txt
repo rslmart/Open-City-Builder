@@ -724,6 +724,7 @@ src/app/NativePlaceLotChooser.cpp
 src/app/NativeAnimationRecorder.cpp
 src/app/NativeTollBooth.cpp
 src/app/NativeZoneTool.cpp
+src/app/ToolTicks.cpp
 src/app/NativeZoneOverlay.cpp
 src/app/NativeZoneDeveloperHost.cpp
 src/app/NativeBuildingDevelopment.cpp

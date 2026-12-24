@@ -9,7 +9,8 @@ namespace native {
 
 // Once, after the renderer is chosen (rendererIsGL: the OpenGL driver runs, after any Vulkan fallback): decides whether the
 // thread runs (platform::SimThreadModeFor), says so in the session log when the mod is on, and starts it.
-void StartSimThread(bool rendererIsGL);
+// cityServices: the main loop's services that go with the city's step, beside the sound.
+void StartSimThread(bool rendererIsGL, void (*cityServices)());
 
 // The city view's tools (platform/ToolEvents.h), by the city's owner: what waits for them, and what the main thread may know of them.
 void HandleToolEvents();
@@ -19,5 +20,10 @@ void PublishToolState();
 // the city view's tools and what platform/MainSide.h marks. All others are the city's,
 // and the window procedures that it marks so.
 bool IsMainSide(cIGZMessageTarget2* target);
+// Those of them that are ticked in turns only: not the windows that need no city for it (platform/MainSide.h, TicksWithoutCity).
+bool TicksInTurns(cIGZMessageTarget2* target);
+// The main thread, once a frame: where the city view's windows are, for the dispatch and mission arrows in the next step's picture, which
+// avoid them (app/NativeDispatchVehicleView.cpp).
+void PublishDispatchWindows();
 
 }  // namespace native

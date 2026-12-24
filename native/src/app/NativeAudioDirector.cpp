@@ -537,15 +537,10 @@ bool AudioPostAppInit(cGZFramework& framework) {
     return ok;
 }
 
-void TickAudio(bool ambience) {
+void TickAudio() {
     if (!g_running) return;
-    if (cGZFramework* framework = cGZFramework::FrameWork()) framework->TickServices(kTickedServices, std::size(kTickedServices) - (ambience ? 0 : 1));
-}
-
-void TickAmbience() {
-    if (!g_running) return;
-    platform::AssertCityOwner("TickAmbience");
-    if (cGZFramework* framework = cGZFramework::FrameWork()) framework->TickService(kAmbienceManager);
+    platform::AssertCityOwner("TickAudio");
+    if (cGZFramework* framework = cGZFramework::FrameWork()) framework->TickServices(kTickedServices, std::size(kTickedServices));
 }
 
 // The directors' PreAppShutdown, then the framework's shutdown of the services they added (rising priority), and the

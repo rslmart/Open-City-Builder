@@ -18,6 +18,7 @@
 #include "s3d/ModelInstance.h"
 #include "sc4/DrawContext.h"
 #include "sc4/KeptDraw.h"
+#include "sc4/StepCopy.h"
 
 class cMoverScene {
 public:
@@ -49,20 +50,21 @@ public:
     std::size_t Count() const { return entries_.size(); }
     s3d::cIS3DModelInstance* Model(std::size_t i) const { return entries_[i].model; }
 
-    // ---- one picture: Begin, Meet for each model of the dynamic view, Publish ----
+    // ---- one picture: Begin, Meet for each model of the dynamic view, ReadMet, Publish ----
     // allRecorded: no model has its usual draw (the debug view of the bounding boxes).
     scene::MoverPicture& Begin(bool allRecorded) {
         platform::AssertCityOwner("cMoverScene::Begin");
         FreeReturned();
         ++picture_;
         allRecorded_ = allRecorded;
+        asks_.clear();
         scene::MoverPicture& picture = drawing.link.PacketBody();
         picture.Clear();
         return picture;
     }
     // The model of the element whose `mover` this is; a new one gets its place there. Returns its place in picture.moving, and
-    // whether it is met for the first time in this picture (then Read fills the rest).
-    std::uint32_t Meet(std::uint32_t& mover, s3d::cIS3DModelInstance* model, scene::MoverPicture& picture, bool& first) {
+    // whether it is met for the first time in this picture (then ReadMet fills the rest; inView: some of it is in the view).
+    std::uint32_t Meet(std::uint32_t& mover, s3d::cIS3DModelInstance* model, bool inView, scene::MoverPicture& picture, bool& first) {
         if (mover == 0) {
             entries_.push_back({model, nullptr, {}, nullptr, models_.IsSprite(model), dynamic_cast<IKeptDraw*>(model)});
             mover = static_cast<std::uint32_t>(entries_.size());
@@ -73,48 +75,75 @@ public:
             entry.picture = picture_;
             entry.place = static_cast<std::uint32_t>(picture.moving.size());
             picture.moving.emplace_back();
+            asks_.push_back({mover, inView});
         }
         return entry.place;
     }
-    // What the model draws. Recorded: the caller writes its calls down.
-    void Read(std::uint32_t mover, SC4DrawContext& context, bool inView, scene::MoverPicture& picture) {
-        Entry& entry = entries_[mover - 1];
-        scene::Moving& moving = picture.moving[entry.place];
-        using Kind = scene::Moving::Kind;
-        const s3d::cS3DMeshAndMaterial* records = allRecorded_ || entry.sprite ? nullptr : models_.PlainRecords(entry.model);
-        if (entry.records && !records) {
-            drawing.link.Remove(entry.handle);
-            entry.handle = {};
-            entry.sent = nullptr;
-        }
-        const bool joins = records && !entry.records;
-        entry.records = records;
-        if (records) {
-            if (joins || (!drawing.link.Lost() && !SameRecords(*records, *entry.sent))) Send(entry, joins);   // lost: `sent` may be freed by now
-            moving.kind = Kind::Plain;
-            moving.at = static_cast<std::uint32_t>(picture.movers.size());
-            scene::Mover& out = picture.movers.emplace_back();
-            out.handle = entry.handle;
-            entry.model->GetTransform(out.transform);
-            out.attributes = entry.model->GetDrawAttributes();
-            if (picture.view.cullSmall) {
-                cS3DBoundingBox box;
-                entry.model->GetWorldBounds(box);
-                out.largestExtent = scene::LargestExtent(box);
+    // What the models met draw. Those of the plain classes (nearly all: the traffic) are looked at on several threads (sc4/StepCopy.h), then
+    // all are taken in the order they were met. record(model, place): it is Recorded,
+    // the caller writes its calls down.
+    template <class Record>
+    void ReadMet(SC4DrawContext& context, scene::MoverPicture& picture, Record&& record) {
+        const bool lost = drawing.link.Lost();   // then `sent` may be freed by now
+        const bool lightAhead = context.LightAhead() && !SC4DrawContext::LightChecked();
+        picture.movers.resize(asks_.size());
+        sc4::CopyInParts(asks_.size(), [&](std::size_t begin, std::size_t end) {
+            for (std::size_t n = begin; n < end; ++n) {
+                Ask& ask = asks_[n];
+                const Entry& entry = entries_[ask.mover - 1];
+                ask.records = allRecorded_ || entry.sprite ? nullptr : models_.PlainRecords(entry.model);
+                if (!ask.records) continue;
+                ask.same = entry.records && !lost && SameRecords(*ask.records, *entry.sent);
+                entry.model->GetSortValue(picture.moving[entry.place].sortValue);
+                scene::Mover& out = picture.movers[n];
+                entry.model->GetTransform(out.transform);
+                out.attributes = entry.model->GetDrawAttributes();
+                if (picture.view.cullSmall) {
+                    cS3DBoundingBox box;
+                    entry.model->GetWorldBounds(box);
+                    out.largestExtent = scene::LargestExtent(box);
+                }
+                if (!ask.inView || (out.attributes.flags & 4u) != 0) continue;
+                ask.owner = entry.model->GetOwner();
+                if (lightAhead) out.light = SC4DrawContext::PlacedLight(*entry.model);
             }
-            if (inView) out.light = Light(entry, context, out.attributes);
-        } else if (entry.sprite && !allRecorded_) {
-            scene::Sprite sprite;
-            if (!models_.ReadSprite(entry.model, context, inView, sprite)) return;
-            if (inView) sprite.light = Light(entry, context, sprite.attributes);
-            moving.kind = Kind::Sprite;
-            moving.at = static_cast<std::uint32_t>(picture.sprites.size());
-            picture.sprites.push_back(sprite);
-        } else if (inView) {
-            moving.kind = Kind::Recorded;
+        });
+        std::size_t plain = 0;
+        for (std::size_t n = 0; n < asks_.size(); ++n) {
+            const Ask& ask = asks_[n];
+            Entry& entry = entries_[ask.mover - 1];
+            if (entry.records && !ask.records) {
+                drawing.link.Remove(entry.handle);
+                entry.handle = {};
+                entry.sent = nullptr;
+            }
+            const bool joins = ask.records && !entry.records;
+            entry.records = ask.records;
+            if (!ask.records) {
+                ReadOther(entry, context, ask.inView, picture);
+                if (picture.moving[entry.place].kind == scene::Moving::Kind::Recorded) record(entry.model, entry.place);
+            } else {
+                if (joins || (!drawing.link.Lost() && !ask.same)) Send(entry, joins);
+                if (plain != n) picture.movers[plain] = picture.movers[n];   // no gaps
+                scene::Mover& out = picture.movers[plain];
+                out.handle = entry.handle;
+                if (ask.inView && (out.attributes.flags & 4u) == 0) {
+                    if (lightAhead) {
+                        out.light.shadow = Shadow(entry, context, ask.owner);
+                        ++SC4DrawContext::lightCount.ahead;
+                    } else {
+                        out.light = Light(entry, context, out.attributes);
+                    }
+                }
+                scene::Moving& moving = picture.moving[entry.place];
+                moving.kind = scene::Moving::Kind::Plain;
+                moving.at = static_cast<std::uint32_t>(plain++);
+            }
         }
+        picture.movers.resize(plain);
+        asks_.clear();
     }
-    // The calls of a model Read left to the caller, of all its render passes from `first` on: kept by the drawing, and written down
+    // The calls of a model ReadMet left to the caller, of all its render passes from `first` on: kept by the drawing, and written down
     // again (its draw run) only when what it draws from has changed. Returns the number of passes; 0: the caller writes them down for
     // this picture. The context records on the picture's tape.
     int Keep(std::uint32_t mover, SC4DrawContext& context, int first, bool check, scene::MoverPicture& picture) {
@@ -196,14 +225,38 @@ private:
         scene::ModelShadow shadow = scene::ModelShadow::Model;
     };
 
-    static scene::TakenLight Light(Entry& entry, const SC4DrawContext& context, const s3d::SC4DrawAttributes& attributes) {
-        if ((attributes.flags & 4u) != 0) return {};   // self-lit
-        cIGZUnknown* owner = entry.model->GetOwner();
+    struct Ask {   // a model met in this picture, and what the threads saw of it
+        std::uint32_t mover;
+        bool inView;
+        bool same = false;                                     // its records are those in `sent`
+        const s3d::cS3DMeshAndMaterial* records = nullptr;     // null: not of a plain class
+        cIGZUnknown* owner = nullptr;                          // of those that are lit
+    };
+
+    void ReadOther(Entry& entry, SC4DrawContext& context, bool inView, scene::MoverPicture& picture) {
+        scene::Moving& moving = picture.moving[entry.place];
+        entry.model->GetSortValue(moving.sortValue);   // before a sprite's refresh
+        if (entry.sprite && !allRecorded_) {
+            scene::Sprite sprite;
+            if (!models_.ReadSprite(entry.model, context, inView, sprite)) return;
+            if (inView) sprite.light = Light(entry, context, sprite.attributes);
+            moving.kind = scene::Moving::Kind::Sprite;
+            moving.at = static_cast<std::uint32_t>(picture.sprites.size());
+            picture.sprites.push_back(sprite);
+        } else if (inView) {
+            moving.kind = scene::Moving::Kind::Recorded;
+        }
+    }
+    static const scene::ModelShadow& Shadow(Entry& entry, const SC4DrawContext& context, cIGZUnknown* owner) {
         if (owner != entry.owner && context.LightingManager()) {   // which shadow it takes is its owner's for good
             entry.owner = owner;
             entry.shadow = context.LightingManager()->ShadowOf(owner);
         }
-        return context.LightOf(entry.model, &entry.shadow);
+        return entry.shadow;
+    }
+    static scene::TakenLight Light(Entry& entry, const SC4DrawContext& context, const s3d::SC4DrawAttributes& attributes) {
+        if ((attributes.flags & 4u) != 0) return {};   // self-lit
+        return context.LightOf(entry.model, &Shadow(entry, context, entry.model->GetOwner()));
     }
 public:   // the static view's scene has such records too
     static std::size_t Bytes(const scene::MoverResource& r) {
@@ -263,6 +316,7 @@ private:
 
     IMoverModels& models_;
     std::vector<Entry> entries_;
+    std::vector<Ask> asks_;   // this picture's, in the order they were met
     std::uint64_t picture_ = 0;
     bool allRecorded_ = false;
     scene::DrawTape<SC4DrawContext> scratch_;

@@ -302,21 +302,13 @@ public:
     // SL::spCitySituationManager: the active situation (vslot 0x30) and its current target's position (0x48 -> occupant 0x40)
     struct Situations final : IMiniMapSituation {
         bool HasActiveSituation() override { return g_shownCity.Take().situation; }
-        // A paint gets the place of the turn before (mod "simthread"; else the place now), and asks for the next.
         bool CurrentTargetPosition(float xyz[3]) override {
-            native::AskCity([this] {
-                sc4::cSC4CitySituationManager* manager = HostCitySituations();
-                sc4::ISituationOccupant* target = manager ? manager->GetCurrentTarget() : nullptr;
-                kept.found = target != nullptr;
-                if (target) target->Position(kept.at);
-            });
-            std::copy(kept.at, kept.at + 3, xyz);
-            return kept.found;
+            const CityFigures shown = g_shownCity.Take();
+            std::copy(shown.targetAt, shown.targetAt + 3, xyz);
+            return shown.target;
         }
-        struct { bool found = false; float at[3] = {}; } kept;
     } situations;
     IMiniMapSituation* CitySituationManager() override { return HostCity() ? &situations : nullptr; }   // both answer no without a manager
-    void CityGone() override { situations.kept = {}; }
     IMiniMapTerrain* Terrain() override { return native::Terrain() ? &g_terrain : nullptr; }
     IMiniMapZoneGrid* ZoneGrid() override { return HostCity() ? &g_zones : nullptr; }
     IMiniMapOccupantQuery* CreateSurfaceNetworkOccupantQuery() override { return Occupants() ? new OccupantQuery() : nullptr; }

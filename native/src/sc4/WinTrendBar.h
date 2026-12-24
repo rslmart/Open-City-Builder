@@ -30,6 +30,7 @@
 #include "gz/Win.h"
 #include "gz/cGZDate.h"
 #include "gz/cIGZMessage2.h"
+#include "platform/MainSide.h"
 #include "sc4/cSC4ResponseCurve.h"
 
 class cIGZBuffer;
@@ -65,7 +66,7 @@ public:
 };
 void SetTrendBarHost(ITrendBarHost* host);
 
-class cSC4WinTrendBar : public cGZWin, public cISC4WinTrendBar, public cIGZMessageTarget2 {
+class cSC4WinTrendBar : public cGZWin, public cISC4WinTrendBar, public cIGZMessageTarget2, public platform::TurnNeeds {
 public:
     explicit cSC4WinTrendBar(cIGZWinMgr* mgr);                                          // @ 0x1004653c0
     ~cSC4WinTrendBar() override;                                                       // @ 0x1004654a6 / 0x10046557e
@@ -80,6 +81,8 @@ public:
     void SetDataSource(std::uint32_t series, float low, float high) override;          // @ 0x100465852
     void SetDataSource(std::uint32_t series, const cSC4ResponseCurve& curve) override; // @ 0x100465a4e
     bool DoMessage(cIGZMessage2* message) override;                                     // @ 0x100465b18
+    // Port: every store and every day counts, in their order (the glide runs between them), but the bar may show them late.
+    Need Needs(cIGZMessage2* message) const override;
     bool GZPaint() override;                                                            // @ 0x100465d38
 
     void UpdateValue(float value);        // @ 0x1004659b6: takes the series value now, no glide

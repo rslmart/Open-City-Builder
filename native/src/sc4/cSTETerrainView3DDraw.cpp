@@ -6,6 +6,7 @@
 #include <cstring>
 #include <set>
 
+#include "platform/CityLock.h"
 #include "sc4/GeometryUtilities.h"
 #include "sc4/PackedRenderState.h"
 #include "sc4/cSTETerrainView3D.h"
@@ -681,6 +682,83 @@ const std::uint16_t* cSTETerrainView3D::TexturedTerrainQuad(std::uint32_t x, std
 // ===============================================================================================================
 // Plumbing overlay
 // ===============================================================================================================
+namespace {
+// 0x10074c58c's walk over the cells in view.
+template <class Fn>
+void EachPlumbingCell(const TerrainFrustumCull& c, Fn&& fn) {
+    for (std::int32_t z = c.rowBegin; z < c.rowLast; ++z) {
+        if (!c.terrainVisible[static_cast<std::size_t>(z)] && !c.terrainVisible[static_cast<std::size_t>(z) + 1]) continue;
+        const std::int32_t xEnd = c.colEnd[static_cast<std::size_t>(z)] - 1;
+        for (std::int32_t x = c.colStart[static_cast<std::size_t>(z)]; x < xEnd; ++x) fn(x, z);
+    }
+}
+enum : std::uint8_t { kPlumbDrawn = 1, kPlumbFlipped = 2, kPlumbEvenHidden = 4, kPlumbOddHidden = 8 };   // and the colour's number << 4
+}  // namespace
+
+// What DrawPlumbingInfo draws for a cell; 0: nothing. All that it asks of the city.
+std::uint8_t cSTETerrainView3D::PlumbingCell(std::int32_t x, std::int32_t z, bool showAll) const {
+    if (terrain_->IsWholeCellHidden(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z))) return 0;
+    bool flipped = terrain_->IsTriangulationFlipped(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z));
+    bool evenHidden = false, oddHidden = false, bVar17 = false;
+    const std::uint8_t flags = host_->PlumbingCellFlags(x, z);
+    int colorIndex = -1;
+    bool drawOk = true;
+    if (flags & 8) {
+        bool found = host_->NetworkHiddenTriangles(x, z, flipped, evenHidden, oddHidden);
+        bool local_f9 = true;
+        if (found) {
+            local_f9 = !evenHidden || !oddHidden ? true : false;
+            local_f9 = (!evenHidden) || (!oddHidden);
+            bVar17 = oddHidden && evenHidden;
+        }
+        if (evenHidden != oddHidden) {
+            bool listOk = false;
+            const bool hasPipe = host_->CellHasOccupantType(x, z, kPipeOccupantType, listOk);
+            int tableRow;
+            int tableCol;
+            if (!listOk || !hasPipe) {
+                if (!host_->PlumbingQuery58(x, z)) {
+                    local_f9 = showAll ? local_f9 : false;
+                    tableRow = 0; tableCol = 0;
+                } else {
+                    tableRow = 0; tableCol = 1;
+                }
+            } else {
+                tableRow = 1;
+                tableCol = host_->PlumbingQuery40(x, z) ? 1 : 0;
+            }
+            colorIndex = kHighlightColorTable[tableRow * 2 + tableCol];
+            bVar17 = true;
+        }
+        drawOk = local_f9;
+    }
+    if ((flags & 1) && !bVar17) {
+        colorIndex = 2 - ((flags >> 1) & 1);
+        bVar17 = true;
+    }
+    const bool notYet = !bVar17;
+    const bool wire = (flags & 2) != 0;
+    if (wire && notYet) bVar17 = true;
+    if (!drawOk || !(bVar17 || showAll)) return 0;
+    int pick = (wire && notYet) ? 0 : colorIndex;
+    if (!bVar17 && showAll) pick = 3;
+    pick = std::clamp(pick, 0, 3);
+    return static_cast<std::uint8_t>(kPlumbDrawn | (flipped ? kPlumbFlipped : 0) | (evenHidden ? kPlumbEvenHidden : 0) | (oddHidden ? kPlumbOddHidden : 0) | pick << 4);
+}
+
+void cSTETerrainView3D::TakePlumbing(const ITerrainDrawContext& dc) {
+    Shared& s = S();
+    if (!host_ || !s.ground || !s.ground->Terrain().plumbing) return;
+    static TerrainFrustumCull cull;
+    ComputeCull(dc.DrawFrustum(), cull);
+    s.plumbing = {};
+    ReadPlumbingTuningData(s.plumbing.colors, s.plumbing.showAll);
+    s.plumbingCells.resize(s.points.size());
+    EachPlumbingCell(cull, [&](std::int32_t x, std::int32_t z) {
+        s.plumbingCells[static_cast<std::size_t>(z) * s.vertexCountX + static_cast<std::size_t>(x)] = PlumbingCell(x, z, s.plumbing.showAll);
+    });
+}
+
 void cSTETerrainView3D::DrawPlumbingInfo(ITerrainDrawContext& dc) {                                  // 0x10074c58c
     Shared& s = S();
     if (!host_) return;
@@ -695,73 +773,26 @@ void cSTETerrainView3D::DrawPlumbingInfo(ITerrainDrawContext& dc) {             
     dc.EnableTextureStateFlag(false, 0);
     const int savedOffset = dc.DepthOffset();
     dc.SetDepthOffset(-2);
-    std::uint32_t colors[4] = {0x66002fb6, 0x66ffffa7, 0x66ff837d, 0x667477b6};
-    bool showAll = true;
-    ReadPlumbingTuningData(colors, showAll);
-    const TerrainFrustumCull& c = s.draw;
-    for (std::int32_t z = c.rowBegin; z < c.rowLast; ++z) {
-        if (!c.terrainVisible[static_cast<std::size_t>(z)] && !c.terrainVisible[static_cast<std::size_t>(z) + 1]) continue;
-        const std::int32_t xEnd = c.colEnd[static_cast<std::size_t>(z)] - 1;
-        for (std::int32_t x = c.colStart[static_cast<std::size_t>(z)]; x < xEnd; ++x) {
-            if (terrain_->IsWholeCellHidden(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z))) continue;
-            bool flipped = terrain_->IsTriangulationFlipped(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z));
-            bool evenHidden = false, oddHidden = false, bVar17 = false;
-            const std::uint8_t flags = host_->PlumbingCellFlags(x, z);
-            int colorIndex = -1;
-            bool drawOk = true;
-            if (flags & 8) {
-                bool found = host_->NetworkHiddenTriangles(x, z, flipped, evenHidden, oddHidden);
-                bool local_f9 = true;
-                if (found) {
-                    local_f9 = !evenHidden || !oddHidden ? true : false;
-                    local_f9 = (!evenHidden) || (!oddHidden);
-                    bVar17 = oddHidden && evenHidden;
-                }
-                if (evenHidden != oddHidden) {
-                    bool listOk = false;
-                    const bool hasPipe = host_->CellHasOccupantType(x, z, kPipeOccupantType, listOk);
-                    int tableRow;
-                    int tableCol;
-                    if (!listOk || !hasPipe) {
-                        if (!host_->PlumbingQuery58(x, z)) {
-                            local_f9 = showAll ? local_f9 : false;
-                            tableRow = 0; tableCol = 0;
-                        } else {
-                            tableRow = 0; tableCol = 1;
-                        }
-                    } else {
-                        tableRow = 1;
-                        tableCol = host_->PlumbingQuery40(x, z) ? 1 : 0;
-                    }
-                    colorIndex = kHighlightColorTable[tableRow * 2 + tableCol];
-                    bVar17 = true;
-                }
-                drawOk = local_f9;
-            }
-            if ((flags & 1) && !bVar17) {
-                colorIndex = 2 - ((flags >> 1) & 1);
-                bVar17 = true;
-            }
-            const bool notYet = !bVar17;
-            const bool wire = (flags & 2) != 0;
-            if (wire && notYet) bVar17 = true;
-            if (!drawOk || !(bVar17 || showAll)) continue;
-            const int* table = flipped ? tableFlipped : tableNormal;
-            int pick = (wire && notYet) ? 0 : colorIndex;
-            if (!bVar17 && showAll) pick = 3;
-            pick = std::clamp(pick, 0, 3);
-            const int tableOffset = evenHidden ? 3 : 0;
-            const int count = (!oddHidden && !evenHidden) ? 6 : 3;
-            struct PlumbVertex { float x, y, z; std::uint8_t color[4]; } verts[6];
-            const std::size_t base = static_cast<std::size_t>(vx) * static_cast<std::size_t>(z) + static_cast<std::size_t>(x);
-            for (int k = 0; k < count; ++k) {
-                const TerrainSurfacePoint& p = s.points[base + static_cast<std::size_t>(cornerOffset[table[tableOffset + k]])];
-                verts[k].x = p.x; verts[k].y = p.y + 0.2f; verts[k].z = p.z;
-                std::memcpy(verts[k].color, &colors[pick], 4);
-            }
-            dc.DrawPrims(0, 1, count, verts);
+    const bool taken = platform::tPreparingPicture;   // port: without the city, from what TakePlumbing left
+    PlumbingTuning tuning;
+    if (taken) tuning = s.plumbing;
+    else ReadPlumbingTuningData(tuning.colors, tuning.showAll);
+    EachPlumbingCell(s.draw, [&](std::int32_t x, std::int32_t z) {
+        const std::size_t base = static_cast<std::size_t>(vx) * static_cast<std::size_t>(z) + static_cast<std::size_t>(x);
+        const std::uint8_t cell = taken ? base < s.plumbingCells.size() ? s.plumbingCells[base] : 0 : PlumbingCell(x, z, tuning.showAll);
+        if (cell == 0) return;
+        const int* table = (cell & kPlumbFlipped) != 0 ? tableFlipped : tableNormal;
+        const bool evenHidden = (cell & kPlumbEvenHidden) != 0, oddHidden = (cell & kPlumbOddHidden) != 0;
+        const int tableOffset = evenHidden ? 3 : 0;
+        const int count = (!oddHidden && !evenHidden) ? 6 : 3;
+        struct PlumbVertex { float x, y, z; std::uint8_t color[4]; } verts[6];
+        for (int k = 0; k < count; ++k) {
+            const TerrainSurfacePoint& p = s.points[base + static_cast<std::size_t>(cornerOffset[table[tableOffset + k]])];
+            verts[k].x = p.x; verts[k].y = p.y + 0.2f; verts[k].z = p.z;
+            std::memcpy(verts[k].color, &tuning.colors[cell >> 4], 4);
         }
-    }
+        dc.DrawPrims(0, 1, count, verts);
+    });
     dc.SetDepthOffset(savedOffset);
     dc.EnableBlendStateFlag(false);
     dc.EnableDepthMaskFlag(true);

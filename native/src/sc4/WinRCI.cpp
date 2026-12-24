@@ -88,16 +88,15 @@ bool cSC4WinRCI::RethinkBar() {   // @ 0x100464f14
     return changed;
 }
 
+bool cSC4WinRCI::Follows(cIGZMessage2* message) const {
+    if (message->GetType() != kWinRCIDemandChangedMessage) return false;
+    const int id = static_cast<int>(static_cast<cIGZMessage2Standard*>(message)->GetData1());   // vslot 0x48
+    return std::find(demandIds_, demandIds_ + count_, id) != demandIds_ + count_;
+}
+
 bool cSC4WinRCI::DoMessage(cIGZMessage2* message) {   // @ 0x100465056
     const platform::ShowScope shown(true);
-    if (message->GetType() == kWinRCIDemandChangedMessage) {
-        const int id = static_cast<int>(static_cast<cIGZMessage2Standard*>(message)->GetData1());   // vslot 0x48
-        for (int i = 0; i < count_; ++i) {
-            if (demandIds_[i] != id) continue;
-            if (RethinkBar()) InvalidateSelfAndParents();
-            return false;
-        }
-    }
+    if (Follows(message) && RethinkBar()) InvalidateSelfAndParents();
     return false;
 }
 

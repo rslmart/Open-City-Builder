@@ -1,5 +1,5 @@
 #include "platform/PerfLog.h"
-#include <algorithm>
+#include <cstdio>
 #include <map>
 #include <typeinfo>
 #include "gz/cGZMessageServer2.h"
@@ -8,6 +8,7 @@
 
 #include "gz/GZCOM.h"
 #include "platform/CityLock.h"
+#include "platform/MainSide.h"
 #include "rz/cRZMessage2Standard.h"
 
 static IMessageServerFramework* g_framework = nullptr;
@@ -59,7 +60,8 @@ bool cGZMessageServer2::Deliver(cIGZMessage2* message, const std::function<bool(
         DoDelayedNotificationAdditionsAndRemovalsImmediately();
         ++walking_;
         std::uint32_t type = message->GetType();
-        bool held = false;
+        using Need = platform::TurnNeeds::Need;
+        Need need = Need::No;
         for (;;) {
             auto found = table_.find(type);
             if (found != table_.end())
@@ -67,12 +69,12 @@ bool cGZMessageServer2::Deliver(cIGZMessage2* message, const std::function<bool(
                     // (no reference to a window is taken here on another thread)
                     const bool window = to != To::All && isWindow_(listener.get());
                     if (to == To::All || window == (to == To::Windows)) targets.push_back(listener);
-                    else if (window) held = true;
+                    else if (window && need != Need::Now) need = std::max(need, platform::NeedOf(listener.get(), message));
                 }
             if (type == 0) break;
             type = 0;      // then the listeners of every message
         }
-        if (held) held_.push_back({{}, cRZAutoRefCount<cIGZMessage2>(message)});
+        if (need != Need::No) held_.push_back({{}, cRZAutoRefCount<cIGZMessage2>(message), {}, need == Need::Now});
         --walking_;
     }
     if (picks) std::erase_if(targets, [&](auto& target) { return !picks(target.get()); });
@@ -144,6 +146,22 @@ void cGZMessageServer2::SendHeld() {
         else Deliver(held.message.get(), nullptr, To::Windows);
         lock.lock();
     }
+}
+
+std::string cGZMessageServer2::HeldByType() const {
+    std::map<std::pair<std::uint32_t, bool>, unsigned> counts;   // type 0: calls
+    {
+        std::lock_guard<std::recursive_mutex> guard(notificationLock_);
+        for (const GeneralMessageTargetInfo& held : held_) ++counts[{held.call ? 0u : held.message.get()->GetType(), held.AsksNow()}];
+    }
+    std::string out;
+    for (const auto& [kind, count] : counts) {
+        char text[40];
+        if (kind.first) std::snprintf(text, sizeof text, " %08xx%u%s", kind.first, count, kind.second ? "!" : "");
+        else std::snprintf(text, sizeof text, " callx%u%s", count, kind.second ? "!" : "");
+        out += text;
+    }
+    return out;
 }
 
 void cGZMessageServer2::DropHeld() {
@@ -275,7 +293,9 @@ void cGZMessageServer2::SendGeneralMessages() {
             lock.unlock();
             if (Waits(info.target.get())) {
                 std::lock_guard<std::recursive_mutex> guard(notificationLock_);
-                held_.push_back(std::move(info));   // the post's own reference
+                const auto need = platform::NeedOf(info.target.get(), info.message.get());
+                info.now = need == platform::TurnNeeds::Need::Now;
+                if (need != platform::TurnNeeds::Need::No) held_.push_back(std::move(info));   // the post's own reference
             } else {
                 const double start = platform::PerfLogOn() ? platform::PerfNowMs() : 0.0;
                 cIGZMessageTarget2* const raw = &*info.target;

@@ -217,12 +217,14 @@ int main() {
     message.SetData1(0x1101);
     a.SetDemandValue(400);
     a.CalculateActiveDemand(false);
+    using Need = platform::TurnNeeds::Need;
+    CHECK(bar->Needs(&message) == Need::Later);
     CHECK(!bar->DoMessage(&message));
     CHECK(bar->ValueSum() == 550);
     message.SetData1(0x7777);   // not one of ours: nothing is recomputed
     b.SetDemandValue(0);
     b.CalculateActiveDemand(false);
-    CHECK(!bar->DoMessage(&message) && bar->ValueSum() == 550);
+    CHECK(!bar->DoMessage(&message) && bar->ValueSum() == 550 && bar->Needs(&message) == Need::No);
     message.SetType(0x1);
     message.SetData1(0x1102);
     CHECK(!bar->DoMessage(&message) && bar->ValueSum() == 550);

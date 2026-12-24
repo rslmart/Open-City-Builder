@@ -5,9 +5,12 @@
 #include <map>
 #include <vector>
 
+#include "gz/cIGZMessage2.h"
 #include "sc4/ComplexViewOccupantFilter.h"
+#include "sc4/DBSegment.h"
 #include "sc4/LotBaseTextureOccupant.h"
 #include "sc4/NetworkOccupant.h"
+#include "sc4/OccupantManager.h"
 #include "sc4/PipeOccupant.h"
 #include "sc4/UndergroundCustomView.h"
 
@@ -155,6 +158,135 @@ void TestUndergroundCustomView() {
     for (cSC4NetworkOccupant* piece : {road, building, node, pipe}) piece->Release();
 }
 
+// Counts the messages each occupant posts.
+struct CountingServer final : cIGZMessageServer2 {
+    std::map<void*, int> changed;
+    int other = 0;
+    bool MessageSend(cIGZMessage2* message) override { return MessagePost(message, false); }
+    bool MessagePost(cIGZMessage2* message, bool) override {
+        if (message->GetType() == kMessageOccupantChanged) ++changed[static_cast<cIGZMessage2Standard*>(message)->GetVoid1()];
+        else ++other;
+        return true;
+    }
+    bool AddNotification(cIGZMessageTarget2*, std::uint32_t) override { return true; }
+    bool RemoveNotification(cIGZMessageTarget2*, std::uint32_t) override { return true; }
+    bool GeneralMessagePostToTarget(cIGZMessage2*, cIGZMessageTarget2*) override { return true; }
+    bool CancelGeneralMessagePostsToTarget(cIGZMessageTarget2*) override { return true; }
+    bool OnTick(std::uint32_t) override { return true; }
+    std::uint32_t GetMessageQueueSize() override { return 0; }
+    void SetAlwaysClearQueueOnTick(bool) override {}
+    std::uint32_t GetRefCount() const override { return 1; }
+    bool CreateMessage(std::uint32_t, std::uint32_t, void**) override { return false; }
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 1; }
+    std::uint32_t Release() override { return 1; }
+};
+
+// The view's switch, both ways: the model maker builds a piece's model again for each changed message, so a piece posts one. The piece
+// ends as the original's three steps leave it.
+void TestSwitchWork() {
+    CountingServer server;
+    ViewHost host;
+    SetUndergroundCustomViewHost(&host);
+    std::vector<cSC4NetworkOccupant*> pieces;
+    for (int i = 0; i < 8; ++i) {
+        pieces.push_back(MakePiece(kRoadFlag | 0x10000000));
+        host.cells[{i & 1, (i >> 1) & 1}].push_back(pieces.back());
+    }
+    cSC4NetworkOccupant* original = MakePiece(kRoadFlag | 0x10000000);
+    original->SetNetworkFlag(0x4000);
+    original->SetTranslucency(true, 0x40);
+    SetDBSegmentMessageServer(&server);
+    cISC4CustomView* view = CreateCustomView(kGZCLSID_cSC4PipeCustomView);
+    view->InitCustomView();
+    CHECK(server.changed.size() == pieces.size() && server.other == 0);
+    for (const auto& [occupant, count] : server.changed) CHECK(count == 1);
+    for (cSC4NetworkOccupant* piece : pieces) {
+        CHECK(piece->GetNetworkFlag() == original->GetNetworkFlag());
+        CHECK(piece->ModelDrawAttributes().flags == original->ModelDrawAttributes().flags);
+        CHECK(piece->ModelDrawAttributes().shade[3] == original->ModelDrawAttributes().shade[3]);
+        for (int corner = 0; corner < 4; ++corner) CHECK(piece->Corner(corner).color[3] == 0x40);
+    }
+    server.changed.clear();
+    view->ShutdownCustomView();
+    CHECK(server.changed.size() == pieces.size() && server.other == 0);
+    for (const auto& [occupant, count] : server.changed) CHECK(count == 1);
+    for (cSC4NetworkOccupant* piece : pieces) CHECK(!piece->HasNetworkFlag(0x4000) && piece->Corner(0).color[3] == 0xff);
+    view->Release();
+    SetDBSegmentMessageServer(nullptr);
+    SetUndergroundCustomViewHost(nullptr);
+    original->Release();
+    for (cSC4NetworkOccupant* piece : pieces) piece->Release();
+}
+
+// The model maker asks for one city cell at a time through the view's filter: the filter (three property look-ups for a building it
+// leaves out) is asked about the occupants on that cell, not about all of the 64 m square, and the list is the one the original's order gives.
+void TestFilterWork() {
+    struct Building final : cSC4Occupant {
+        Building(float x, float z) : x_(x), z_(z) { type_ = 0x278128a0; }
+        void GetBoundingBox(float* lo, float* hi) override {
+            lo[0] = x_ + 1; lo[1] = 0; lo[2] = z_ + 1;
+            hi[0] = x_ + 15; hi[1] = 10; hi[2] = z_ + 15;
+        }
+        float x_, z_;
+    };
+    struct Water final : cSC4OccupantFilter {   // stands in for the water filter: every second building
+        int asked = 0;
+        bool IsOccupantIncluded(cISC4Occupant* occupant) override {
+            ++asked;
+            return (static_cast<int>(static_cast<Building*>(occupant)->x_ / 16) & 1) == 0;
+        }
+    };
+    struct OriginalOrder final : cSC4OccupantFilter {   // the same filter, asked before the box
+        cISC4OccupantFilter* inner = nullptr;
+        bool IsOccupantIncluded(cISC4Occupant* occupant) override { return inner->IsOccupantIncluded(occupant); }
+    };
+    auto* manager = new cSC4OccupantManager();
+    manager->AddRef();
+    CHECK(manager->SetCitySize(1024, 1024));
+    CHECK(manager->Init());
+    std::vector<Building*> buildings;
+    for (int i = 0; i < 16; ++i) {
+        auto* building = new Building(static_cast<float>(i % 4) * 16, static_cast<float>(i / 4) * 16);
+        building->AddRef();
+        building->Init();
+        manager->InsertOccupant(building, 0);
+        buildings.push_back(building);
+    }
+    Water water;
+    water.AddRef();
+    cSC4ComplexViewOccupantFilter filter;   // a view that lists no building
+    filter.AddRef();
+    filter.OccupantTypes().push_back(0xc772bf98);
+    filter.SetForceIncludePipeOccupants(&water);
+    OriginalOrder before;
+    before.AddRef();
+    before.inner = &filter;
+    const auto ask = [&](cISC4OccupantFilter* by, const int* low, const int* high) {
+        OccupantList list;
+        manager->GetOccupantsByStandardCityCells(list, low, high, by, 0xffffffff);
+        std::vector<cISC4Occupant*> found(list.begin(), list.end());
+        manager->ReleaseOccupantList(list);
+        return found;
+    };
+    for (int x = 0; x < 4; ++x) {
+        const int cell[2] = {x, 2};
+        water.asked = 0;
+        const auto found = ask(&filter, cell, cell);
+        CHECK(water.asked == 1);
+        CHECK(found.size() == ((x & 1) == 0 ? 1u : 0u));
+        water.asked = 0;
+        CHECK(ask(&before, cell, cell) == found);
+        CHECK(water.asked == 16);
+    }
+    CHECK(ask(&filter, nullptr, nullptr).size() == 8);
+    CHECK(ask(&filter, nullptr, nullptr) == ask(&before, nullptr, nullptr));
+    filter.SetForceIncludePipeOccupants(nullptr);
+    manager->Shutdown();
+    manager->Release();
+    for (Building* building : buildings) building->Release();
+}
+
 void TestPipeTables() {
     cSC4PipeOccupant::StaticInit();
     const float* piece = cSC4PipeOccupant::sDiagonalPieceEdgeDistancePercentages;
@@ -257,6 +389,8 @@ void TestCreateUndergroundModel() {
 int main() {
     TestComplexFilter();
     TestUndergroundCustomView();
+    TestSwitchWork();
+    TestFilterWork();
     TestPipeTables();
     TestCreateUndergroundModel();
     if (g_failures) {

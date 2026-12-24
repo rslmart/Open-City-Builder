@@ -3,10 +3,21 @@
 // (gz/cGZMessageServer2.h, app/NativeSimThread.cpp).
 #pragma once
 
+class cIGZMessage2;
+
 namespace platform {
 struct MainSide {
 protected:
     virtual ~MainSide() = default;
+};
+// A window whose animation tick needs no city: with the simulation thread on it is ticked in every frame, without a turn. Where a tick
+// now and then does read the city, TickNeedsCity says so for the next one (milliseconds: the time that it would be given), and that tick
+// waits for a turn (sc4/AnimationTickManager.h, TickFree). Asked on the main thread without the city: it reads the window's own state only.
+struct TicksWithoutCity {
+    virtual bool TickNeedsCity(float milliseconds) const { (void)milliseconds; return false; }
+
+protected:
+    virtual ~TicksWithoutCity() = default;
 };
 // The other way round: a listener of the city's that has a window procedure too (the situation manager). It hears the simulation thread at
 // once and is ticked in the city's step; what it has for windows it hands on to the turn itself.
@@ -14,4 +25,21 @@ struct CitySide {
 protected:
     virtual ~CitySide() = default;
 };
+// What a listener on the main thread's side needs a turn for (platform/TurnCause.h), as it says itself. The rule: what the simulation thread
+// sends it asks for a turn only if it changes something the player must see now (Now: also what every listener without this gets). A
+// figure, a bar or a map that follows the simulation is Later: the message rides along with the next turn, which comes after 250 ms if
+// nothing else asks for one (TurnCause::Later), in the order it was sent. What the listener would ignore is No and is not kept. The city's own listeners are not
+// asked: they hear every message inside the send. Needs is called on the simulation thread, with the city lock held; for a
+// message posted to one target again at the end of each step while it waits: a Later may become Now.
+struct TurnNeeds {
+    enum class Need { No, Later, Now };
+    virtual Need Needs(cIGZMessage2* message) const = 0;
+protected:
+    virtual ~TurnNeeds() = default;
+};
+template <class Target>
+TurnNeeds::Need NeedOf(Target* target, cIGZMessage2* message) {
+    const auto* needs = dynamic_cast<const TurnNeeds*>(target);
+    return needs ? needs->Needs(message) : TurnNeeds::Need::Now;
+}
 }  // namespace platform

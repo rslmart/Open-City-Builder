@@ -73,6 +73,7 @@
 #include "gz/StreamOps.h"
 #include "gz/cIGZMessage2.h"
 #include "gz/Win.h"
+#include "platform/MainSide.h"
 #include "rz/cRZPoint.h"
 
 class cIGZBuffer;
@@ -194,7 +195,6 @@ public:
     virtual float CitySizeZ() = 0;                                 // city 0x2d0
     // Port: work on the city that a paint asks for: made at once, or (built-in mod "simthread") in the city's next turn.
     virtual void AskCity(std::function<void()> call) { call(); }
-    virtual void CityGone() {}                                     // port: what is kept of the city goes with it
     virtual IMiniMapSituation* CitySituationManager() = 0;         // city 0x188 (borrowed), may be null
     virtual IMiniMapTerrain* Terrain() = 0;                        // SL::spTerrain (borrowed), may be null
     virtual IMiniMapZoneGrid* ZoneGrid() = 0;                      // SL::spZoneManager -> grid (borrowed), may be null
@@ -241,7 +241,7 @@ public:
 // ---------------------------------------------------------------------------------------------------------------
 // The window.
 // ---------------------------------------------------------------------------------------------------------------
-class cSC4WinMiniMap : public cGZWin, public cISC4WinMiniMap, public cIGZMessageTarget2 {
+class cSC4WinMiniMap : public cGZWin, public cISC4WinMiniMap, public cIGZMessageTarget2, public platform::TicksWithoutCity, public platform::TurnNeeds {
 public:
     // The original's default constructor takes the window manager from the class manager; the port takes it
     // from the caller (the GZCOM factory passes the global window manager).
@@ -276,6 +276,10 @@ public:
     // --- cIGZMessageTarget2 (the view at +0x158)
     using cGZWin::DoMessage;   // the original's vslot 0x18 is cGZWin::DoMessage(cGZMessage&)
     bool DoMessage(cIGZMessage2* message) override;              // 0x1005c5260 (+0x1005c577c thunk)
+    // Port: the tick that would make the picture again (Update).
+    bool TickNeedsCity(float milliseconds) const override { return map_.pixels && needsUpdate_ && tickAccumulator_ + milliseconds > kMiniMapTickPeriodMs; }
+    // Port: what changes in the city is drawn into the map once a second, by a tick; the camera's frame moves at once.
+    Need Needs(cIGZMessage2* message) const override;
 
     // --- the class's own work
     void LoadTunableValues();                                    // 0x1005c4c5c

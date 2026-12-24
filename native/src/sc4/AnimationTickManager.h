@@ -19,9 +19,11 @@
 // original's); Read inserts the read objects without an extra reference and does not clear the buckets first.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <list>
 #include <unordered_set>
+#include <vector>
 
 #include "platform/StableOrder.h"
 
@@ -32,6 +34,7 @@
 
 class cIGZFrameWork;
 class cRZMessage2Standard;
+namespace platform { struct TicksWithoutCity; }
 
 namespace sc4 {
 
@@ -89,6 +92,10 @@ public:
     std::uint32_t TickExcept(bool (*skip)(cIGZMessageTarget2*));
     void TickOnly(bool (*pick)(cIGZMessageTarget2*));
     bool HasAny(bool (*pick)(cIGZMessageTarget2*)) const;   // TickOnly would tick one
+    // The windows that need no city for their tick (platform/MainSide.h), from the main thread at the machine's time nowMs, each at its
+    // bucket's rate. Without the city it reaches only their own list, which changes in a turn alone, never the buckets: the simulation
+    // thread may be in them. True: one is due that needs the city, and there is none (city: this thread has it).
+    bool TickFree(double nowMs, bool city);
     std::uint32_t GetCurrentTickTime() const override { return currentTickTime_; }            // 0x1003662dc
     void SetMinAndMaxTickTimeDeltas(std::uint32_t minimum, std::uint32_t maximum) override;   // 0x1003662e6
     void PauseAnimationSystem(bool pause) override;                       // 0x100366280
@@ -142,7 +149,7 @@ private:
     std::uint32_t tickCount_ = 0;               // +0x74
     float ticksPerSecond_ = 0.0f;               // +0x78
     std::uint32_t schedule_[8] = {3, 5, 3, 9, 3, 5, 3, 1};   // +0x7c
-    std::int32_t pauseCount_ = 0;               // +0x9c
+    std::atomic<std::int32_t> pauseCount_{0};   // +0x9c (TickFree reads it without the city)
     std::uint32_t stepDelta_ = 100000;          // +0xa0
     bool stepPending_ = false;                  // +0xa4
     bool autoStep_ = false;                     // +0xa5
@@ -156,6 +163,9 @@ private:
                           Bucket(0, TickEntryHash{&bucketRanks_})};              // +0x108
     std::uint32_t lastBucketTime_[4] = {0, 0, 0, 0};                                 // +0x1a8
     std::uint32_t onlyCount_ = 0, onlyBucketTime_[4] = {0, 0, 0, 0};                 // TickOnly's
+    struct FreeTick { cIGZMessageTarget2* object; const platform::TicksWithoutCity* window; int every, passes; double last; };
+    std::vector<FreeTick> free_;                   // TickFree's: objects of the buckets, which keep the reference
+    cRZMessage2Standard* freeMessage_ = nullptr;   // the other pass may be using message_
 };
 
 }  // namespace sc4

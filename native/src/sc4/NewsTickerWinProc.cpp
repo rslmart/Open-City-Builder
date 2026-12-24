@@ -7,6 +7,7 @@
 #include "gz/Font.h"
 #include "gz/RZServices.h"
 #include "gz/WinCtrlMgr.h"
+#include "platform/CityLock.h"
 #include "rz/LanguageManager.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/Advisor.h"
@@ -319,6 +320,10 @@ bool cSC4NewsTickerWinProc::DoMessage(cIGZMessage2* message) {
             return true;
         }
         cIGZWin* window = flipperList_->AsIGZWin();
+        const auto again = [this](std::uint32_t period) {   // port: the next line comes from the advice list, a scrolled line from none
+            timer_.SetSide(flipperScroll_ == 0 ? cRZCallbackTimer::kInTurn : cRZCallbackTimer::kWindow);
+            timer_.SetPeriod(period);
+        };
         if (flipperScroll_ == 0) {
             window->SetArea(flipperArea_);   // cIGZWin vslot 0x1b8
             rebuildPending_ = 1;
@@ -333,14 +338,14 @@ bool cSC4NewsTickerWinProc::DoMessage(cIGZMessage2* message) {
             window->SetArea(area);
             if (flipperScroll_ < static_cast<std::uint32_t>(lineHeight_)) {
                 ++flipperScroll_;
-                timer_.SetPeriod(kNewsTickerScrollMs);
+                again(kNewsTickerScrollMs);
             } else {
                 flipperScroll_ = 0;
-                timer_.SetPeriod(kNewsTickerLineDelayMs);
+                again(kNewsTickerLineDelayMs);
             }
             return true;
         }
-        timer_.SetPeriod(kNewsTickerLineDelayMs);
+        again(kNewsTickerLineDelayMs);
         return true;
     }
     if (type == kNewsTickerAdviceRemoved) {
@@ -654,7 +659,10 @@ void cSC4NewsTickerWinProc::NewsTickCallback(void* context) {
     auto* message = new cRZMessage2Standard();
     message->AddRef();
     message->SetType(kNewsTickerFlipperTick);
-    server->GeneralMessagePostToTarget(message, static_cast<cIGZMessageTarget2*>(context));
+    auto* ticker = static_cast<cSC4NewsTickerWinProc*>(context);
+    // port, with the simulation thread: here, as the post would come back from there for another turn
+    if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal && (ticker->flipperScroll_ != 0 || platform::OwnsCityLock())) ticker->DoMessage(message);
+    else server->GeneralMessagePostToTarget(message, ticker);
     message->Release();
 }
 

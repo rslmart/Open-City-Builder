@@ -64,7 +64,7 @@ public:
     void Left(const SC43DGridElement& element) {   // the static view, not the grid: it draws itself from now on. In a turn: it asks the drawing's side
         platform::AssertMainSide("cStaticScene::Left");
         const scene::GroundCell* cell = element.thing != 0 && things_[element.thing - 1].cell ? drawing.Cell(element.thing - 1) : nullptr;
-        if (cell) models_.CellDrawn(element.model, things_[element.thing - 1].cellChanges, *cell);
+        if (cell) models_.CellDrawn(element.model, *cell);
     }
     void Replaced(SC43DGridElement& element) {   // it took over the number of the one before
         if (element.thing != 0) things_[element.thing - 1].element = &element;
@@ -135,7 +135,10 @@ public:
         if (things_[thing].keeps) Changed(*things_[thing].element);
     }
 
-    std::size_t Count() const { return things_.size() - free_.size() - left_.size(); }
+    std::size_t Count() const {
+        platform::AssertCityOwner("cStaticScene::Count");
+        return things_.size() - free_.size() - left_.size();
+    }
     struct Sent {
         std::uint64_t bytes = 0;
         std::uint32_t pages = 0, quadrants = 0, models = 0, shapes = 0, cells = 0, calls = 0;
@@ -153,7 +156,7 @@ public:
     scene::DrawTape<SC4DrawContext> tape;
     std::vector<scene::DrawTape<SC4DrawContext>::Range> passes;
     std::unordered_map<std::uint32_t, Written> written;   // by thing
-    enum Hold { kTerrain, kLight, kShake, kHolds };
+    enum Hold { kTerrain, kLight, kHolds };
     unsigned free = 0, held[kHolds] = {}, missing = 0;    // pictures whose static redraws were made without the city, and with it: why.
                                                           // missing: things that were met there and not foreseen (none)
 

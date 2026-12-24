@@ -56,6 +56,7 @@ void RunParallel(std::size_t chunks, void (*run)(void*, std::size_t), void* cont
 
 void SetParallelPool(JobSystem* pool) {
     g_pool = pool;
+    ParallelWidth() = pool ? pool->ThreadCount() : 0;
     SetParallelRunner(pool ? &RunParallel : nullptr);
 }
 

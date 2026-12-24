@@ -575,6 +575,23 @@ void TestInitShutdown() {
 // ---------------------------------------------------------------------------------------------------------------
 // The clear and activation routes.
 // ---------------------------------------------------------------------------------------------------------------
+void TestTurnNeeds() {   // paused, an advice waits and its tick posts itself again each time: no turn for that
+    using Need = platform::TurnNeeds::Need;
+    Host host;
+    SetAdvisorPopupTrackerHost(&host);
+    host.simulatorPaused = true;
+    cSC4AdvisorPopupTrackerInTurns tracker;
+    Advice advice;
+    cRZMessage2Standard tick;
+    tick.SetType(kAdvisorPopupMessageShow);
+    CHECK(tracker.Needs(&tick) == Need::No);
+    tracker.Pending().emplace_back(&advice);
+    CHECK(tracker.Needs(&tick) == Need::Later);
+    CHECK(tracker.DoMessage(&tick));
+    CHECK(host.server.posts.size() == 1 && tracker.Needs(&tick) == Need::Later);
+    tracker.Pending().clear();
+}
+
 void TestActivationRoute() {
     Host host;
     SetAdvisorPopupTrackerHost(&host);
@@ -1047,6 +1064,7 @@ int main() {
     TestLayout();
     TestReferenceCounting();
     TestInitShutdown();
+    TestTurnNeeds();
     TestActivationRoute();
     TestShowTickSuppression();
     TestShowDialog();

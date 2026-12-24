@@ -227,6 +227,7 @@ public:
     virtual float TerrainAltitudeAtVertex(int x, int z) { (void)x; (void)z; return 0.0f; }
     // Port (built-in mod "simthread"), with the city: makes the terrain view ready to be drawn without it. False: it cannot be.
     virtual bool ReadyTerrainForPicture(sc4::cSC43DRender&) { return true; }
+    virtual void ReadyTerrainPlace(sc4::cSC43DRender&) {}   // then for each place that is redrawn, with its draw frustum
 };
 namespace sc4 {
 IRender3DHost* Render3DHost();
@@ -257,8 +258,6 @@ void SetGraphicSystemService(IRender3DGraphicSystem* system);
 class cISC4ViewObject3D : public cIGZUnknown {
 public:
     virtual void DrawViewObject(SC4DrawContext& context) = 0;   // [3] +0x18, called at 0x100764096 / 0x100764c54
-    // Port (built-in mod "simthread"): now it needs the renderer or the windows to draw, so only the main thread can, in a turn.
-    virtual bool DrawsInTurnsOnly() const { return false; }
 };
 
 // SC43DGridElement: the SC4GridElement the renderer inserts into the quad grid for one model. The original derives it
@@ -589,6 +588,7 @@ public:
     std::uint32_t PictureCauses() const;
     SC4DrawContext* StepContext();
     void PublishMovingView();
+    void SetStepCameraView(SC4DrawContext& context, bool flat);   // Set2DCameraView (flat) and Set3DCameraView for a view object in that picture
     bool TakeMovingView();   // the main thread without the city, before it draws: true: a newer picture
     void SettleShake();                                             // port: Draw's tail, the next picture's shake
     void DoSingleModelStaticDrawAddition(s3d::cIS3DModelInstance* model, const cRZRect& rect, std::uint32_t thing = 0);   // @ 0x1007650d0
@@ -606,7 +606,7 @@ public:
     bool SaveBackingStore();                                        // @ 0x1007641b4
     bool SaveBackingStore(int x, int y, int width, int height);     // @ 0x100764aec
     bool RestoreBackingStore() { return RestoreShaken(shakeX_, shakeY_); }   // @ 0x10076605c
-    bool RestoreShaken(int shakeX, int shakeY);
+    bool RestoreShaken(int shakeX, int shakeY);   // port: also for a picture that is drawn again
     bool RestoreBackingStore(int dstX, int dstY, int width, int height, int srcX, int srcY);   // @ 0x100769b1c
     void SetShakeOffsets();                                         // @ 0x1007663a8
     // SetShakeOffsets' work at the shake clock reading `now` (the tests drive it with fixed readings).
@@ -682,7 +682,7 @@ public:
         std::uint32_t lit = 0;                    // models whose light the drawing worked out, the manager not asked
         std::uint32_t differences = 0;            // SC4_SCENECHECK's, over all pictures
         double extractMs = 0, drawMs = 0;
-        std::size_t tapeBytes = 0, count = 0;     // count: all moving models
+        std::size_t tapeBytes = 0, count = 0, statics = 0;   // count: all moving models; statics: all things of the static view
         std::uint64_t resets = 0, skipped = 0;    // of the link to the drawing, so far
         std::uint64_t again = 0;                  // pictures drawn again (DrawKept), so far
         bool open = false;                        // drawn with the city lock released
@@ -868,6 +868,9 @@ private:
     ViewUtilitiesCameraHost pictureCameraHost_;
     s3d::cS3DCamera* DrawnCamera() { return pictureView_ ? &pictureCamera_ : camera_; }
     bool letGo_ = false;                            // the city's: the last turn's picture drew its static view so
+    bool DrawsLevel() const;
+    void ShakeCamera(int shakeX, int shakeY);
+    void ShowShake();
     void SyncStatics();                           // the drawing's copy of the static view is brought up to date
     SC4DrawContext* StaticRecorder();
     void DrawStaticThings(int x0, int z0, int x1, int z1, const float* projection);
@@ -891,7 +894,7 @@ private:
     std::unique_ptr<SC4DrawContext> recordContext_;   // stands in for drawContext_ while a picture is copied out
     s3d::cS3DCamera recordCamera_;                    // ... with a camera of its own: a depth offset is written to it, not to the city's
     std::unique_ptr<SC4DrawContext> stepContext_;     // drawContext_ and its camera as the last turn's picture had them: the steps' pictures
-    s3d::cS3DCamera turnCamera_;
+    s3d::cS3DCamera turnCamera_, turnFlatCamera_;     // the flat one: uiCamera_
     bool turnView_ = false;                           // they are there
     std::vector<std::vector<SC43DGridElement*>> dynamicElements_;   // by quadrant: at least those of the dynamic view, in its order
     std::vector<RecordedModel> recordedModels_[2];    // scratch

@@ -681,7 +681,18 @@ int main() {
     CHECK_NEAR(Info(view, csi).numberQuad[0].u, 0.5f);   // the third column
     CHECK(view->GetActiveOccupant() == &csiOccupant);
     CHECK(view->HoverTouchesIndicator(10, 10));   // the active one would end
-    view->SetActiveIndicator(0, 0);
+    {   // port: with the simulation thread the last picture may be drawn again: its textures go when the next but one is made
+        const std::uint32_t shown = Info(view, csi).texture;
+        const std::size_t released = host.released.size();
+        platform::CityLockData().mode = platform::SimThreadMode::Normal;
+        view->SetActiveIndicator(0, 0);
+        CHECK(Info(view, csi).texture != shown);
+        view->Update(&context);
+        CHECK(host.released.size() == released);
+        view->Update(&context);
+        CHECK(host.released.size() == released + 1 && host.released.back() == shown);
+        platform::CityLockData().mode = platform::SimThreadMode::Off;
+    }
     CHECK(view->ActiveHandle() == 0 && Info(view, csi).buttonState == 1);
     CHECK_NEAR(Info(view, csi).numberQuad[0].u, 0.25f);
     CHECK(view->GetActiveOccupant() == nullptr);

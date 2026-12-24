@@ -21,6 +21,9 @@ struct CityFigures {   // as it stands: no city
     int speed = 0, cheetahFactor = 0;
     std::uint32_t paceMs = 0;
     bool paused = false, disaster = false, situation = false;
+    bool held = false, saveDisabled = false;   // paused by anybody, a dialog or the view too; no save now
+    bool target = false;   // the active situation has one, there
+    float targetAt[3] = {};
     bool missions = false;   // there is a situation manager; the seconds are its active situation's
     float missionLimit = 0.0f, missionRemaining = 0.0f;
 };

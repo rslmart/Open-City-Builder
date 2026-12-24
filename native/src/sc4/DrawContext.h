@@ -271,6 +271,9 @@ public:
     // The light of a model (shadow: ShadowOf its owner, when it is known). While this context records and the drawing's light is the
     // manager's, it is worked out when the calls are made; else the manager is asked here.
     scene::TakenLight LightOf(s3d::cIS3DModelInstance* instance, const scene::ModelShadow* shadow = nullptr) const;
+    // LightOf's answer while LightAhead, but for the shadow; reads the model only, on any thread (sc4/StepCopy.h). Not with the check on.
+    static scene::TakenLight PlacedLight(s3d::cIS3DModelInstance& instance);
+    static bool LightChecked();   // SC4_SCENECHECK: LightOf compares each with the manager's
     void SetModelShade(const scene::TakenLight& light, const cS3DVector3& shade);
     void DrawBoundingBox(const cS3DBoundingBox& box, const cS3DVector4& color);   // @ 0x100774e5c
 

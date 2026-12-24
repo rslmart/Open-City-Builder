@@ -15,11 +15,14 @@ void InstallZoneTool(sc4::cSC4View3DWin& view, cISC4City* city, sc4::cSC43DRende
 sc4::cSC4ViewInputControl* CreateZoneTool(int type);
 // The animation timer the tool registers with: call once a frame with the elapsed milliseconds.
 void PumpToolTicks(int elapsedMs);
-// The zone tool's own, which needs the city alone: in the turn, or with the simulation thread in the city's step.
+bool ToolTicks();   // one has something to do in the next pump
+// wants: whether the target's next tick would do anything (null: always). The pump itself reaches every target.
+void StartToolTick(cIGZMessageTarget2* target, std::uint32_t interval, bool (*wants)(cIGZMessageTarget2*) = nullptr);
+void StopToolTick(cIGZMessageTarget2* target, std::uint32_t interval = 0xffffffffu);   // 0xffffffff: whatever its interval
+// The zone tool's own, which needs the city alone: pumped in the turn, or with the simulation thread in the city's step.
+void StartZoneTick(cIGZMessageTarget2* target, std::uint32_t interval);
+void StopZoneTick(cIGZMessageTarget2* target, std::uint32_t interval);
 void PumpZoneTicks(int elapsedMs);
-bool ToolTicks();   // one waits for the next pump
-void StartToolTick(cIGZMessageTarget2* target, std::uint32_t interval);
-void StopToolTick(cIGZMessageTarget2* target);
 // Kit verb `zonerect TYPE X0 Z0 X1 Z1`: a zoning tool of that type places the inclusive cell rectangle as its mouse-up does
 // (cSC4ViewInputControlZone::PlaceZone on the selected area; no input events, no sound).
 void NativeZoneRect(int type, int x0, int z0, int x1, int z1);

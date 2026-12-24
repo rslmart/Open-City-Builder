@@ -68,7 +68,9 @@ void cGZWinTextEdit::InitializeMemberVariables(int flags) {   // 0x10025f872
     doubleClickMs_ = 500;
     caretPeriod_ = 1000;
     caretTimer_.SetCallbackFunction(&CaretTimerCallback, this);
+    caretTimer_.SetSide(cRZCallbackTimer::kWindow);
     scrollTimer_.SetCallbackFunction(&ScrollTimerCallback, this);
+    scrollTimer_.SetSide(cRZCallbackTimer::kWindow);
     SetFlags(static_cast<std::uint32_t>(flags));
 }
 

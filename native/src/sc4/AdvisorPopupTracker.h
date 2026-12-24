@@ -83,6 +83,7 @@
 #include "gz/cIGZMessage2.h"
 #include "gz/cIGZString.h"
 #include "gz/cIGZVariant.h"
+#include "platform/MainSide.h"
 #include "rz/cRZAutoRefCount.h"
 #include "sc4/Advice.h"
 
@@ -228,6 +229,7 @@ public:
 
     // test / glue accessors
     std::list<cRZAutoRefCount<cISC4Advice>>& Pending() { return pending_; }        // +0x18
+    bool HasPending() const { return !pending_.empty(); }
     std::uint32_t RefCount() const { return refCount_; }                           // +0x10
     bool Initialized() const { return initialized_; }                              // +0x14
     IAdvisorUIImageWinProc* ImageWinProc() const { return imageWinProc_; }         // +0x30
@@ -241,6 +243,17 @@ private:
     IAdvisorUIImageWinProc* imageWinProc_ = nullptr;             // +0x30 (one reference while set)
 
     friend struct AdvisorPopupTrackerTestAccess;                 // the layout assertions of the unit test
+};
+
+// Port: the one the game makes. A waiting advice posts itself the next tick with every tick while the game is paused: neither it nor a
+// new advice asks for a turn, a popup opens in the next one, and the tick of an empty queue is not kept. (Apart, for the layout above.)
+class cSC4AdvisorPopupTrackerInTurns final : public cSC4AdvisorPopupTracker, public platform::TurnNeeds {
+public:
+    Need Needs(cIGZMessage2* message) const override {
+        const std::uint32_t type = message->GetType();
+        if (type == kAdvisorPopupMessageShow) return HasPending() ? Need::Later : Need::No;
+        return type == kAdvisorPopupMessageAdviceActivated ? Need::Later : Need::Now;
+    }
 };
 
 }  // namespace sc4

@@ -142,6 +142,7 @@ bool cGZSndSys::Init() {
         callbackTimer_ = new cRZCallbackTimer();
         callbackTimer_->SetResolution(kFastIntervalMs);
         callbackTimer_->SetCallbackFunction(&TimerCallback, this);
+        callbackTimer_->SetSide(cRZCallbackTimer::kCity);
         SetInitFlag(callbackTimer_->StartPeriodic(kFastIntervalMs, nullptr));
     }
     return true;

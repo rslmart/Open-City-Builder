@@ -78,6 +78,19 @@ int main() {
     native::g_cityInbox.Run();
     CHECK(done == "b.-c.-d" && paused == 0);
 
+    {   // a frame's services: with the city at once, without it at the start of the next turn
+        std::string made;
+        native::AskTurn([&] { made += 'a'; });
+        {
+            platform::CityReleaseWindow window;
+            CHECK(!platform::OwnsCityLock());
+            native::AskTurn([&] { made += platform::OwnsCityLock() ? 'b' : '?'; });
+            CHECK(made == "a" && native::g_cityInbox.Waiting() == 1);
+        }
+        native::g_cityInbox.Run();
+        CHECK(made == "ab" && native::g_cityInbox.Waiting() == 0);
+    }
+
     {   // a camera message sent by a paint: the drawing hears it at once, and no listener of the city's is so much as referenced
         auto* server = new cGZMessageServer2();
         server->AddRef();

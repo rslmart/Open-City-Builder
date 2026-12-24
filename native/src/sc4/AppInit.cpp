@@ -321,6 +321,23 @@ bool cSC4App::OnIdle(std::uint32_t) {
     return false;
 }
 
+bool cSC4App::IdleWorkDue() {
+    const std::uint32_t told = timer440_.GetElapsedTimeU32();   // seconds since
+    const bool announce = told >= 300 || (told >= static_cast<std::uint32_t>(interval45c_) && static_cast<std::uint32_t>(interval458_) < timer428_.GetElapsedTimeU32());
+    const bool rare = interval3e8_ < static_cast<int>(timer3d0_.GetElapsedTimeU32()) || interval408_ < static_cast<int>(timer3f0_.GetElapsedTimeU32());
+    if (timer410_.GetElapsedTimeU32() >= 1001 && (announce || rare)) return true;
+    if (gamePaused_) cRZThread::SleepCurrentThread(250000);
+    return false;
+}
+
+platform::TurnNeeds::Need cSC4App::Needs(cIGZMessage2* message) const {
+    switch (message->GetType()) {
+        case 0xfa0c6390: return Need::No;      // the mouse: NoteInput was called when it moved
+        case 0xba44eb51: return Need::Later;   // what is unused may go
+        default: return Need::Now;
+    }
+}
+
 bool cSC4App::OnTick(std::uint32_t) { return true; }
 
 

@@ -66,12 +66,23 @@ struct GroundCell {
     bool present = false;                           // false: the thing has no such record (any more)
     bool locked = false;
     bool keeps = false;                             // the view it was last drawn in is the drawing's own, not this one's
+    bool keepsTexture = false;                      // so is its texture: only its place or light changed
     // ---- as of its last draw ----
     bool hasAlpha = false;
     std::uint8_t zoom = kNoView, rotation = kNoView;
     std::uint8_t corners[4][3] = {};                // a locked lot's light
     std::uint32_t texture = 0;                      // 0: none
     std::uint32_t sortValue = 0;
+
+    void KeepOf(const GroundCell& last) {
+        if (!keeps) return;
+        zoom = last.zoom;
+        rotation = last.rotation;
+        if (!keepsTexture) return;
+        hasAlpha = last.hasAlpha;
+        texture = last.texture;
+        sortValue = last.sortValue;
+    }
 };
 struct StaticCells : StaticResource {   // read once: it is taken out again by the same packet
     StaticCells() : StaticResource(Kind::Cells, 0) {}
@@ -142,11 +153,8 @@ private:
         for (const auto& [thing, cell] : static_cast<const StaticCells*>(now)->cells) {
             if (thing >= cells_.size()) cells_.resize(thing + 1);
             GroundCell& own = cells_[thing];
-            const std::uint8_t zoom = own.zoom, rotation = own.rotation;
-            own = cell;
-            if (!cell.keeps) continue;
-            own.zoom = zoom;
-            own.rotation = rotation;
+            const GroundCell last = std::exchange(own, cell);
+            own.KeepOf(last);
         }
     }
     template <class T>

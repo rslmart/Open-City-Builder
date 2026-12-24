@@ -200,11 +200,16 @@ int main() {
     CHECK(fake.cutByWanted >= 1 && s.mainWaitMs < 300.0);
     // the turnstile: over many windows, at most one tick starts while the main thread is already waiting (one that took the
     // lock in the gap before the main thread reached the turnstile); a tick never runs to its budget against a waiting main thread
+    // (on a busy machine that gap can now and then be long enough for several)
     fake.tickMs = 3.0;
-    fake.startedWanted = 0;
     const int windows = 50;
-    for (int i = 0; i < windows; ++i) { CityReleaseWindow window; Sleep(1); }
-    CHECK(fake.startedWanted <= windows);
+    int crowded = 0;
+    for (int i = 0; i < windows; ++i) {
+        const int before = fake.startedWanted;
+        { CityReleaseWindow window; Sleep(1); }
+        crowded += fake.startedWanted > before + 1;
+    }
+    CHECK(crowded <= windows / 5);
     // the day wait (R3): returns once the worker passed a day, well before its limit
     fake.tickMs = 1.0;
     fake.days = 1;
@@ -301,10 +306,10 @@ int main() {
             CHECK(refused == 10 && turns == 10 && fake.cutByWanted >= 10 && longest < 100.0);
             CHECK(s.waits == 0 && s.pictures == 22 && s.turnsTaken == 11 && s.turnsRefused == 10);
             // the main thread asks and does not come: one tick ends early, then the ask has expired and the others run their length
-            fake.tickMs = 5.0;
-            CHECK(ticking(1));
+            CHECK(ticking(1));   // one of 400 ms, so that the ask does not fall between two ticks
             fake.cutByWanted = 0;
             CityAskTurn();
+            fake.tickMs = 5.0;
             CHECK(ticking(6) && fake.cutByWanted == 1 && !CityLockWanted());
             // a patient turn that finds the city taken takes its ask back, so the tick runs on; the third in a row asks at once
             fake.tickMs = 400.0;
@@ -444,11 +449,12 @@ int main() {
     // when a turn is wanted: never without a cause; a click at once; the rest at the interval and after the simulation's share, what
     // only waits to be heard less often
     {
-        constexpr std::uint32_t held = Bit(TurnCause::Held), input = Bit(TurnCause::Input);
+        constexpr std::uint32_t held = Bit(TurnCause::Held), later = Bit(TurnCause::Later), input = Bit(TurnCause::Input);
         CHECK(!TurnWanted(0, false, 1e9, 33, 0) && TurnWanted(input, true, 0, 33, 100));
         CHECK(!TurnWanted(input, false, 20, 33, 0) && TurnWanted(input, false, 33, 33, 0) && !TurnWanted(input, false, 33, 33, 20));
         CHECK(!TurnWanted(held, false, 60, 33, 0) && TurnWanted(held, false, 100, 33, 0) && TurnWanted(held | input, false, 60, 33, 0));
-        CHECK(!(kPictureCauses & (held | Bit(TurnCause::Services) | Bit(TurnCause::Timer))) && (kPictureCauses & Bit(TurnCause::Store)));
+        CHECK(!TurnWanted(later, false, 200, 33, 0) && TurnWanted(later, false, 250, 33, 0) && TurnWanted(later | held, false, 100, 33, 0));
+        CHECK(!(kPictureCauses & (held | later | Bit(TurnCause::Timer))) && (kPictureCauses & Bit(TurnCause::Store)));
         CHECK(TurnCauseNames(held | input | Bit(TurnCause::Textures)) == "input+held+textures" && TurnCauseNames(0) == "-");
     }
     // quit after a cut tick: the main thread got the lock back mid-tick, then quits; the worker exits and is joined

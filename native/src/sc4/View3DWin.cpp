@@ -3905,6 +3905,16 @@ bool cSC4View3DWin::ProcessCheatCode(std::uint32_t id, const cRZCmdLine& line) {
     }
 }
 
+platform::TurnNeeds::Need cSC4View3DWin::Needs(cIGZMessage2* message) const {
+    switch (message->GetType()) {
+        case 0x0772fad4u: case 0x08dac3e7u: case 0x08dac3e8u:   // the budget
+        case 0x44778231u: case 0x66956814u: case 0x66956816u:   // the clock, the day with the population, the mayor's rating
+        case 0x44778233u:                                       // the clock's light: the simulation thread sets it itself (TickLighting)
+            return Need::Later;
+        default: return Need::Now;
+    }
+}
+
 bool cSC4View3DWin::DoMessage(cIGZMessage2* message) {
     auto* standard = static_cast<cIGZMessage2Standard*>(message);
     const std::uint32_t type = message->GetType();

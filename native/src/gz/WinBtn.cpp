@@ -547,6 +547,7 @@ void cGZWinBtn::Flash(std::uint32_t count, std::uint32_t periodMs) {
     flashCount_ = static_cast<int>(count);
     OnLayout(GetW(), GetH());
     flashTimer_.SetCallbackFunction(&FlashTimerCallback, this);
+    flashTimer_.SetSide(cRZCallbackTimer::kWindow);
     flashTimer_.StartPeriodic(periodMs, nullptr);
 }
 

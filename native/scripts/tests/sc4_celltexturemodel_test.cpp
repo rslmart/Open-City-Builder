@@ -4,6 +4,7 @@
 // the lighting manager (straight up) with the spec's
 // alpha; the combine colour is the spec colour times the global light's red, and combine mode 3 under kNoAddSigned (29)
 // draws as mode 1 at half alpha. And the drawing's record of a cell (built-in mod "simthread") makes the calls its own draw makes.
+#include <utility>
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
@@ -164,8 +165,8 @@ void RecordDraws(bool locked, std::uint8_t alpha, std::uint8_t combineMode, bool
     context.SetLightingManager(&lighting);
     context.SetRenderProperties(&properties);
     std::uint64_t first = 0;
-    const int views[5][2] = {{0, 0}, {1, 0}, {1, 2}, {1, 2}, {0, 2}};
-    for (int step = 0; step < 5; ++step) {
+    const int views[6][2] = {{0, 0}, {1, 0}, {1, 2}, {1, 2}, {0, 2}, {0, 2}};
+    for (int step = 0; step < 6; ++step) {
         light(0.5f + 0.1f * static_cast<float>(step), static_cast<std::uint64_t>(step) + 1);
         context.SetZoomAndRotation(views[step][0], views[step][1]);
         context.SetViewUpdateReason(step == 2 ? 8 : 0);
@@ -178,10 +179,16 @@ void RecordDraws(bool locked, std::uint8_t alpha, std::uint8_t combineMode, bool
             }
             scene::GroundCell now;
             CHECK(told.ReadRecord(true, changes, false, now) && now.keeps);
-            now.zoom = cell.zoom;
-            now.rotation = cell.rotation;
-            cell = now;
+            const scene::GroundCell last = std::exchange(cell, now);
+            cell.KeepOf(last);
             CHECK(!told.ReadRecord(true, changes, false, now));   // nothing more to tell
+        }
+        if (step == 5) {   // its lot was locked (LotCellLocked): the texture stays that of the zoom it was drawn in, not the one of step 3
+            for (sc4::cSC4CellTextureModel* model : {&live, &told}) model->SetupVertices(true, true, nullptr, nullptr);
+            scene::GroundCell now;
+            CHECK(told.ReadRecord(true, changes, false, now) && now.keepsTexture && now.texture != cell.texture);
+            const scene::GroundCell last = std::exchange(cell, now);
+            cell.KeepOf(last);
         }
         std::uint32_t sort = 0;
         live.GetSortValue(sort);

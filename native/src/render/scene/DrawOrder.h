@@ -2,14 +2,26 @@
 // passes, sc4/Render3D.cpp, and for the drawing without the city lock, render/scene/MoverDrawing.h).
 #pragma once
 
+#include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <utility>
 
 #include "s3d/S3DMath.h"
 
 namespace scene {
+
+// dev, SC4_STABLEORDER: a texture counts in the sort by its content. Its driver number depends on the order in which the textures were
+// made, so two runs whose pictures are compared may draw overlapping models of different textures in another order.
+inline std::atomic<std::uint16_t>* const contentNumbers = std::getenv("SC4_STABLEORDER") ? new std::atomic<std::uint16_t>[0x10000]() : nullptr;   // by driver number
+inline void NumberByContent(std::uint32_t texture, const std::uint8_t* pixels, std::size_t bytes) {
+    if (!contentNumbers || texture >= 0x10000) return;
+    std::uint32_t hash = 2166136261u;
+    for (std::size_t i = 0; i < bytes; ++i) hash = (hash ^ pixels[i]) * 16777619u;
+    contentNumbers[texture].store(static_cast<std::uint16_t>(((hash ^ (hash >> 16)) & 0x3fff) + 1), std::memory_order_relaxed);
+}
 
 // (0x100764240 / 0x100764c54): the projected half extent plus the projected centre, rounded to 1/65535, mixed with the model's own
 // sort value: key = round(value * 65535) + (sortValue & 0xffff0000) + sortValue * 0x10000. projection: the gradient of the viewport
@@ -23,6 +35,8 @@ inline std::uint32_t DepthKey(const cS3DBoundingBox& box, const float projection
     const float centreZ = (box.min[2] + box.max[2]) * 0.5f * projection[2];
     const float value = (extentX + extentY + extentZ) * 0.5f + (centreX + centreY) + centreZ + projection[3];
     const float added = value * 65535.0f + 12582912.0f;   // 1.5 * 2^23: the original's float to int
+    if (contentNumbers && sortValue < 0x10000)
+        if (const std::uint32_t number = contentNumbers[sortValue].load(std::memory_order_relaxed)) sortValue = number;
     std::uint32_t bits = 0;
     std::memcpy(&bits, &added, sizeof bits);
     return bits - 0x4b400000u + (sortValue & 0xffff0000u) + (sortValue << 16);

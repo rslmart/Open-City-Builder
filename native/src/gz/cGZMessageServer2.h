@@ -15,11 +15,13 @@
 #include <functional>
 #include <list>
 #include <mutex>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
 #include "gz/cGZMessageQueue2.h"
 #include "gz/cIGZMessage2.h"
+#include "platform/MainSide.h"
 #include "rz/cRZAutoRefCount.h"
 #include "rz/cRZSystemService.h"
 
@@ -59,6 +61,11 @@ public:
         std::lock_guard<std::recursive_mutex> guard(notificationLock_);
         return std::any_of(held_.begin(), held_.end(), [](const GeneralMessageTargetInfo& held) { return static_cast<bool>(held.call); });
     }
+    bool HoldsNow() const {   // something that does not ride along with the next turn (platform/MainSide.h, TurnNeeds)
+        std::lock_guard<std::recursive_mutex> guard(notificationLock_);
+        return std::any_of(held_.begin(), held_.end(), [](const GeneralMessageTargetInfo& held) { return held.AsksNow(); });
+    }
+    std::string HeldByType() const;   // for the perf log: " 66956814x2 a6b79621x1! callx1!", with a mark at what asks for a turn
     std::size_t HeldCount() const { std::lock_guard<std::recursive_mutex> guard(notificationLock_); return held_.size(); }
     void DropHeld();   // the city view goes: what it would have heard goes with it
     // A call past the server: on another thread it waits for SendHeld like the rest (true), if the target is the main thread's or if
@@ -99,6 +106,8 @@ private:
         cRZAutoRefCount<cIGZMessageTarget2> target;
         cRZAutoRefCount<cIGZMessage2> message;
         std::function<void()> call = {};   // held_ only: this, and no message
+        bool now = true;                   // held_ only: it asks for a turn
+        bool AsksNow() const { return now || (target && platform::NeedOf(target.get(), message.get()) == platform::TurnNeeds::Need::Now); }
     };
     using TargetList = std::list<cRZAutoRefCount<cIGZMessageTarget2>>;
     enum class To { All, OthersThanWindows, Windows };

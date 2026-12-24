@@ -13,11 +13,13 @@
 #include "app/NativeBoot.h"
 #include "gz/GZCOM.h"
 #include "gz/GZFramework.h"
+#include "platform/PerfLog.h"
 #include "sc4/AnimationTickManager.h"
 
 namespace native {
 namespace {
 sc4::cSC4AnimationTickManager* g_atm = nullptr;
+bool g_windowWaits = false;   // the main thread's
 }  // namespace
 
 sc4::cSC4AnimationTickManager* AnimationTickManager() {
@@ -45,6 +47,7 @@ void StopAnimationTicks() {
     g_atm->Shutdown();
     g_atm->Release();
     g_atm = nullptr;
+    g_windowWaits = false;
 }
 
 namespace { std::atomic<std::uint64_t> g_presented{0}; }   // the main thread counts, the ticks' thread reports
@@ -52,6 +55,8 @@ void NoteFramePresented() { g_presented.fetch_add(1, std::memory_order_relaxed);
 
 void TickAnimationOnly(bool (*pick)(cIGZMessageTarget2*)) { if (g_atm) g_atm->TickOnly(pick); }
 bool AnimatesAny(bool (*pick)(cIGZMessageTarget2*)) { return g_atm && g_atm->HasAny(pick); }
+void TickWindows(bool city) { g_windowWaits = g_atm && g_atm->TickFree(platform::PerfNowMs(), city); }
+bool WindowTickWaits() { return g_windowWaits; }
 
 std::uint32_t TickAnimation(bool (*skip)(cIGZMessageTarget2*)) {
     if (!g_atm) return 0;

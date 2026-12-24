@@ -102,6 +102,7 @@ Answers Compare(cSTETerrain& terrain, cSTETerrainView3D& view, cGroundScene& gro
 int main() {
     platform::MarkMainThread();
     cSTETerrain terrain;
+    terrain.AddRef();
     CHECK(terrain.Init(70, 70));   // 71 x 71 vertices: three tiles a side, the last ones not full
     for (int z = 0; z <= 70; ++z)
         for (int x = 0; x <= 70; ++x) {

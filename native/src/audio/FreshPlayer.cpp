@@ -346,6 +346,7 @@ bool cFreshPlayer::FadeVolume(std::int32_t durationMs, std::int32_t targetVolume
             fadeTimer_ = std::make_unique<cRZCallbackTimer>();
             fadeTimer_->SetCallbackFunction(&cFreshPlayer::FadeTimerThunk, this);
             fadeTimer_->SetResolution(100);
+            fadeTimer_->SetSide(cRZCallbackTimer::kCity);
             fadeTimer_->StartPeriodic(static_cast<std::uint32_t>(durationMs / 20), nullptr);
             fading_ = true;
         }

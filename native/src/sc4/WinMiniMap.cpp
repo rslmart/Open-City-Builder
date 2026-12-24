@@ -406,10 +406,7 @@ void cSC4WinMiniMap::OnCityInit() {   // 0x1005c4dbc
 void cSC4WinMiniMap::OnCityShutdown() {   // 0x1005c568a
     if (!cityInitialised_) return;
     UnhookOccupantMessages();
-    if (IMiniMapHost* host = MiniMapHost()) {
-        host->RemoveTickNotification(static_cast<cIGZMessageTarget2*>(this));
-        host->CityGone();
-    }
+    if (IMiniMapHost* host = MiniMapHost()) host->RemoveTickNotification(static_cast<cIGZMessageTarget2*>(this));
     delete[] map_.pixels;
     map_.pixels = nullptr;
     cityInitialised_ = false;
@@ -620,6 +617,17 @@ void cSC4WinMiniMap::SetOverlay(cIGZBuffer* overlay) {   // 0x1005c57a6
 // ---------------------------------------------------------------------------------------------------------------
 // Messages
 // ---------------------------------------------------------------------------------------------------------------
+platform::TurnNeeds::Need cSC4WinMiniMap::Needs(cIGZMessage2* message) const {
+    switch (message->GetType()) {
+        case kMiniMapMsgOccupantInserted: case kMiniMapMsgOccupantRemoved:
+            if (static_cast<std::uint32_t>(static_cast<cIGZMessage2Standard*>(message)->GetData3()) != kMiniMapNetworkOccupantType) return Need::No;
+            [[fallthrough]];
+        case kMiniMapMsgTerrainChanged1: case kMiniMapMsgTerrainChanged2: case kMiniMapMsgTerrainChanged3: case kMiniMapMsgRectInvalid:
+            return Need::Later;
+        default: return Need::Now;
+    }
+}
+
 bool cSC4WinMiniMap::DoMessage(cIGZMessage2* message) {   // 0x1005c5260
     const std::uint32_t type = message->GetType();
     const platform::ShowScope shown(type != kMiniMapMsgCityInit);   // Update is the step that copies

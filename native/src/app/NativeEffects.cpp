@@ -228,7 +228,7 @@ public:
         if (context.RenderBool(kRenderSnapshot)) return MoveEffects(context);
         if (!platform::OnMainThread() && platform::CitySimThreadMode() == platform::SimThreadMode::Normal) return g_records.DrawLater(context);
         const bool steps = platform::CityLockData().stepsHere;
-        g_records.Draw(context, EffectsView(context), steps, !g_manager->ScreenFlashRuns(context), MoveEffects);
+        g_records.Draw(context, EffectsView(context), steps, MoveEffects);
     }
 private:
     std::uint32_t refs_ = 1;
@@ -902,17 +902,13 @@ void DetachEffects() {
     g_records.Clear();
 }
 
-// The end of the city's step (built-in mod "simthread"), also while the simulation is paused. While a screen flash runs the turn moves them:
-// the flash is drawn by the renderer itself.
+// The end of the city's step (built-in mod "simthread"), also while the simulation is paused.
 void RecordEffects() {
-    if (!g_manager || !g_render || !g_records.Wanted() || g_manager->ScreenFlashRuns(g_records.Context())) return;
+    if (!g_manager || !g_render || !g_records.Wanted()) return;
     platform::AssertCityOwner("RecordEffects");
     g_records.Record(EffectsView(g_records.Context()), MoveEffects);
 }
 bool TakeEffectsRecord() { return g_records.Take(); }
-std::uint32_t EffectsCauses() {
-    return g_manager && g_render && g_manager->ScreenFlashRuns(g_records.Context()) ? platform::Bit(platform::TurnCause::Flash) : 0;
-}
 
 sc4::ITerrainEffect* CreateTerrainEffect(std::uint32_t group, std::uint32_t type) {
     if (!g_manager) {

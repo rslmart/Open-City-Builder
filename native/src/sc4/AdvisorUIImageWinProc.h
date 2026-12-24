@@ -22,6 +22,7 @@
 
 #include "gz/WinProc.h"
 #include "gz/cIGZMessage2.h"
+#include "platform/MainSide.h"
 #include "rz/cRZAutoRefCount.h"
 #include "rz/cRZRandom.h"
 #include "rz/cRZTimer.h"
@@ -70,7 +71,7 @@ public:
 IAdvisorUIImageHost* AdvisorUIImageHost();
 void SetAdvisorUIImageHost(IAdvisorUIImageHost* host);
 
-class cSC4AdvisorUIImageWinProc : public IAdvisorUIImageWinProc, public cIGZMessageTarget2 {
+class cSC4AdvisorUIImageWinProc : public IAdvisorUIImageWinProc, public cIGZMessageTarget2, public platform::TicksWithoutCity {
 public:
     explicit cSC4AdvisorUIImageWinProc(int advisorId);   // @ 0x0021f65e: reference count 0
     virtual ~cSC4AdvisorUIImageWinProc();                // @ 0x0021f97a

@@ -6,7 +6,7 @@
 // Rules for the function a pass hands in (it runs on worker threads):
 //  - it reads data nothing changes during the pass and writes only its own chunk's output;
 //  - it draws no random numbers and reads no clock (platform/SimClock.h counts reads on the main thread only);
-//  - it touches no live game object, not even to AddRef it.
+//  - it touches no live game object, not even to AddRef it (sc4/StepCopy.h reads them: its caller has the city stand still).
 //
 // The pool is installed by the application (app/NativeJobs.cpp). Without one (unit tests, SC4_THREADS=0) the chunks run in
 // order on the calling thread.
@@ -23,6 +23,11 @@ inline ParallelRunner& ParallelRunnerSlot() {
     return runner;
 }
 inline void SetParallelRunner(ParallelRunner runner) { ParallelRunnerSlot() = runner; }
+// The workers that share a pass with its caller; 0 without a pool.
+inline std::size_t& ParallelWidth() {
+    static std::size_t width = 0;
+    return width;
+}
 inline bool ParallelOn() { return ParallelRunnerSlot() != nullptr; }
 
 // True on a thread that is running a chunk for a runner (the calling thread included while it helps).
