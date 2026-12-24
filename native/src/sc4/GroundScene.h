@@ -279,8 +279,6 @@ private:
         }
         const std::vector<cSTETerrain::Vertex>& vertices = terrain_.Vertices();
         const std::vector<float>& depths = terrain_.WaterDepth();
-        if (state.plumbing && feed.pipes.size() == vertices.size())   // as the view took them last (TakePipes)
-            for (std::size_t n = 0; n < pipes_.size(); ++n) SendTile(pipes_, Kind::Pipes, static_cast<int>(n), [&](int x, int z) { return feed.pipes[Index(x, z)]; });
         for (std::size_t n = 0; feed.any && n < feed.tiles.size(); ++n) {
             const std::uint8_t parts = std::exchange(feed.tiles[n], std::uint8_t{0});
             const int tile = static_cast<int>(n);
@@ -288,6 +286,7 @@ private:
             if (parts & scene::kPartFlags)
                 SendTile(flags_, Kind::Flags, tile, [&](int x, int z) { return static_cast<std::uint16_t>(vertices[Index(x, z)].flags & scene::kDrawnFlags); });
             if (parts & scene::kPartLayers) SendTile(surfaceLayers_, Kind::Layers, tile, [&](int x, int z) { return Bytes<scene::SurfaceLayers>(vertices[Index(x, z)].surface + 6); });
+            if ((parts & scene::kPartPipes) && feed.pipes.size() == vertices.size()) SendTile(pipes_, Kind::Pipes, tile, [&](int x, int z) { return feed.pipes[Index(x, z)]; });
             if (parts & scene::kPartColours) SendTile(colours_, Kind::Colours, tile, [&](int x, int z) { return Bytes<scene::SurfaceColours>(vertices[Index(x, z)].surface); });
         }
         feed.any = false;

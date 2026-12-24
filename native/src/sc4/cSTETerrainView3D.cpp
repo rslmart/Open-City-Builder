@@ -1228,9 +1228,9 @@ scene::TerrainState cSTETerrainView3D::CityState(int zoom, int rotation) {
     state.grid = s.displayGrid;
     state.plumbing = host_ && host_->GetBoolPlumbingDisplay();
     if (state.plumbing) {
-        PlumbingTuning tuning;
-        ReadPlumbingTuningData(tuning.colors, tuning.showAll);
-        std::copy(std::begin(tuning.colors), std::end(tuning.colors), state.pipeColours);
+        s.pipes = {};
+        ReadPlumbingTuningData(s.pipes.colors, s.pipes.showAll);
+        std::copy(std::begin(s.pipes.colors), std::end(s.pipes.colors), state.pipeColours);
     }
     state.water = !host_ || host_->WaterSurfaceDisplayState();
     return state;

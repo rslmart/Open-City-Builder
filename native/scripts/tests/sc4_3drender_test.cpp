@@ -862,6 +862,18 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             CHECK(fixed.draws == written + 1);
         }
         CHECK(takes() && frame(false) == pictures[1]);
+        {   // a place whose look the ground's packet changed (the pipes) is drawn again without a turn
+            const unsigned drawn = render->Statics()->stepped;
+            const int age = std::exchange(host.settings.dirtyMaxAge, 4);   // the game's
+            step([&] { render->RedrawPlace({{2030.0f, 0.0f, 2040.0f}, {2060.0f, 8.0f, 2060.0f}}); publish(); });
+            for (int i = 0; i < 8; ++i) takes(), frame(false), step(publish);   // a few pictures later, as every changed place
+            CHECK((!withStore || render->Statics()->stepped > drawn) && render->DrawingCauses() == 0);
+            CHECK(takes());
+            frame(false);
+            host.settings.dirtyMaxAge = age;
+            step(redraws);
+            CHECK(takes() && frame(false) == pictures[1]);
+        }
         // the screen shakes: each step's picture has its own shake, and the last stands still again
         for (int i = 0; i < 3; ++i) {
             step([&] { shake(i); publish(); CHECK(render->PictureCauses() == 0); });

@@ -2,6 +2,7 @@
 // a simulation thread changes heights, water, flags, texture layers, levelled cells, night, sea, terrain type and the grid under the
 // city lock while the drawing prepares its picture without it. Every draw must equal the live terrain, and give what the same view
 // gives drawn live. City reads in the free part abort (OCB_THREADCHECK). Run it with SAN=thread too.
+#include <climits>
 #include <cstdio>
 #include <cstring>
 
@@ -295,7 +296,7 @@ int main() {
             const bool part = picture % 2 == 0;
             ++host.laid;
             const scene::TerrainState state = view.CityState(zoom, rotation);
-            view.TakePipes();
+            view.TakePipes(all);
             ground->Extract({}, {}, nullptr, state);
             ground->drawing.Prepare();
             view.TakeGround();
@@ -310,17 +311,32 @@ int main() {
             }
             changed += host.laid != laid;
         }
-        {   // once all are taken, only the cells around what was drawn last are asked for again
+        {   // Paused, all are taken and then all change. Only the cells in view and a few around them are asked for; a view that has jumped shows
+            // what changed there with the next packet, and hears which places that is.
             const platform::NestScope frame;
-            const std::int32_t start[4] = {0, 0, 0, 0}, end[4] = {4, 4, 4, 4};
-            const std::size_t all = ground->feed.pipes.size();
-            std::vector<std::uint8_t> before = ground->feed.pipes;
+            const auto packet = [&](const TerrainRect& seen) {
+                const scene::TerrainState state = view.CityState(zoom, rotation);
+                const std::vector<TerrainRect> places = view.TakePipes(seen);
+                ground->Extract({}, {}, nullptr, state);
+                ground->drawing.Prepare();
+                view.TakeGround();
+                return places;
+            };
+            const auto copied = [&] { const platform::CityFreePart part(false); return Draw(zoom, rotation, true); };   // rows 12 to 44, from column 19
+            packet(all);
+            view.Follow(&ground->drawing);
+            const std::uint64_t old = copied();
             host.laid += 7;
-            ground->feed.NoteShown({true, 0, 4, start, end});
-            view.TakePipes();
-            const std::size_t far = all - 2 * static_cast<std::size_t>(kCells + 1);   // a row outside them
-            CHECK(all == static_cast<std::size_t>(kCells + 1) * (kCells + 1) && std::memcmp(before.data(), ground->feed.pipes.data(), 8) != 0);
-            CHECK(std::memcmp(before.data() + far, ground->feed.pipes.data() + far, kCells) == 0);
+            const std::uint64_t now = Draw(zoom, rotation, true);   // with the city
+            for (const TerrainRect& place : packet({0, 50, 1, 60})) CHECK(place.right < 18 && place.top >= 34 && place.left <= place.right && place.right / 32 == place.left / 32);
+            const std::uint64_t before = copied();
+            CHECK(old != now && before != now);
+            const std::vector<TerrainRect> places = packet({19, 12, kCells, 44});
+            CHECK(copied() == now);
+            TerrainRect whole{INT_MAX, INT_MAX, INT_MIN, INT_MIN};
+            for (const TerrainRect& r : places) whole = {std::min(whole.left, r.left), std::min(whole.top, r.top), std::max(whole.right, r.right), std::max(whole.bottom, r.bottom)};
+            CHECK(places.size() == 6 && whole.left <= 19 && whole.top <= 12 && whole.right >= kCells - 2 && whole.bottom >= 44);
+            CHECK(packet(all).size() > 0 && packet(all).empty() && !ground->feed.any);
         }
         host.pipes = false;
         CHECK(changed > 10);

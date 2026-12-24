@@ -83,7 +83,7 @@ struct LevelResource : GroundResource {
     LevelResource() : GroundResource(Kind::Level) {}
     LevelCell cell;
 };
-enum TerrainPart : std::uint8_t { kPartHeights = 1, kPartWater = 2, kPartFlags = 4, kPartLayers = 8, kPartColours = 16, kPartAll = 31 };   // of a tile
+enum TerrainPart : std::uint8_t { kPartHeights = 1, kPartWater = 2, kPartFlags = 4, kPartLayers = 8, kPartColours = 16, kPartPipes = 32, kPartAll = 63 };   // of a tile
 
 struct LightResource : GroundResource {
     LightResource() : GroundResource(Kind::Light) {}

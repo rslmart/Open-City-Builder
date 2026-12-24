@@ -746,28 +746,37 @@ std::uint8_t cSTETerrainView3D::PlumbingCell(std::int32_t x, std::int32_t z, boo
     return static_cast<std::uint8_t>(kPlumbDrawn | (flipped ? kPlumbFlipped : 0) | (evenHidden ? kPlumbEvenHidden : 0) | (oddHidden ? kPlumbOddHidden : 0) | pick << 4);
 }
 
-void cSTETerrainView3D::TakePipes() {
+std::vector<TerrainRect> cSTETerrainView3D::TakePipes(TerrainRect view) {
     Shared& s = S();
-    if (!s.feed) return;
+    std::vector<TerrainRect> changed;
+    if (!s.feed) return changed;
     std::vector<std::uint8_t>& cells = s.feed->pipes;
-    if (!host_ || !host_->GetBoolPlumbingDisplay()) return cells.clear();
-    PlumbingTuning tuning;
-    ReadPlumbingTuningData(tuning.colors, tuning.showAll);
-    const int cellsX = static_cast<int>(terrain_->CellCountX()), cellsZ = static_cast<int>(terrain_->CellCountZ());
-    const std::size_t size = static_cast<std::size_t>(cellsX + 1) * static_cast<std::size_t>(cellsZ + 1);
-    // All cells the first time. Then those around what was drawn last (the others stay as they were: each asks the city's occupants).
-    int left = 0, top = 0, right = cellsX, bottom = cellsZ;
-    if (const std::uint64_t shown = s.feed->shown.load(std::memory_order_relaxed); cells.size() == size && shown != 0) {
-        constexpr int kMargin = 16;   // a view that moves on before the next packet
-        const auto part = [shown](int n) { return static_cast<int>(shown >> (16 * n) & 0xffff); };
-        left = std::max(0, part(0) - kMargin);
-        top = std::max(0, part(1) - kMargin);
-        right = std::min(cellsX, part(2) + kMargin);
-        bottom = std::min(cellsZ, part(3) + kMargin);
+    if (!host_ || !host_->GetBoolPlumbingDisplay()) return cells.clear(), changed;
+    constexpr int kMargin = 16;   // a view that moves on before the next packet
+    const int cellsX = static_cast<int>(terrain_->CellCountX()), cellsZ = static_cast<int>(terrain_->CellCountZ()), row = cellsX + 1;
+    // All cells the first time. Then those in view (the others stay as they were: each asks the city's occupants).
+    const std::size_t size = static_cast<std::size_t>(row) * static_cast<std::size_t>(cellsZ + 1);
+    const bool all = cells.size() != size;
+    if (all) {
+        cells.assign(size, 0);
+        s.feed->Note(scene::kPartPipes, 0, 0, cellsX, cellsZ);   // the drawing may have those of an earlier time
     }
-    cells.resize(size);
-    for (int z = top; z < bottom; ++z)
-        for (int x = left; x < right; ++x) cells[static_cast<std::size_t>(z) * static_cast<std::size_t>(cellsX + 1) + static_cast<std::size_t>(x)] = PlumbingCell(x, z, tuning.showAll);
+    const int left = all ? 0 : std::max(0, view.left - kMargin), top = all ? 0 : std::max(0, view.top - kMargin);
+    const int right = all ? cellsX : std::min(cellsX, view.right + 1 + kMargin), bottom = all ? cellsZ : std::min(cellsZ, view.bottom + 1 + kMargin);
+    const auto next = [](int cell, int end) { return std::min(end, (cell | (scene::kTileSide - 1)) + 1); };   // tile by tile
+    for (int z0 = top; z0 < bottom; z0 = next(z0, bottom))
+        for (int x0 = left; x0 < right; x0 = next(x0, right)) {
+            TerrainRect place{INT_MAX, INT_MAX, INT_MIN, INT_MIN};
+            for (int z = z0; z < next(z0, bottom); ++z)
+                for (int x = x0; x < next(x0, right); ++x) {
+                    const std::uint8_t cell = PlumbingCell(x, z, s.pipes.showAll);
+                    if (std::exchange(cells[static_cast<std::size_t>(z * row + x)], cell) != cell) UnionRect(place, {x, z, x, z});
+                }
+            if (place.left > place.right) continue;
+            s.feed->Note(scene::kPartPipes, place.left, place.top, place.right, place.bottom);
+            changed.push_back(place);
+        }
+    return changed;
 }
 
 void cSTETerrainView3D::DrawPlumbingInfo(ITerrainDrawContext& dc) {                                  // 0x10074c58c
