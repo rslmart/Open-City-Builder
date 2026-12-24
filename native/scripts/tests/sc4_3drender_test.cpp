@@ -138,6 +138,7 @@ struct FakeModel final : s3d::cIS3DModelInstance, IKeptDraw {
     int draws = 0;
     int highlightDraws = 0;
     int drawResult = 1;
+    std::vector<const FakeModel*>* order = nullptr;   // where each draw is written down
     // what its draw does with the context (the moving models' test)
     enum Look { kSilent, kPlain, kSprite, kCalls, kKept } look = kSilent;
     int id = 0, passes = 1;
@@ -188,6 +189,7 @@ struct FakeModel final : s3d::cIS3DModelInstance, IKeptDraw {
     int Draw(SC4DrawContext* context, bool highlight) override {
         ++draws;
         if (highlight) ++highlightDraws;
+        if (order) order->push_back(this);
         if (look == kPlain) {
             context->RenderModelInstance(this, &records, &attributes, highlight);
             return 1;
@@ -2289,6 +2291,75 @@ int main() {
         CHECK(dynamicModel.draws == 4 && filled && (filled->flags & 1) != 0);
         CHECK(render->Shutdown());
         CHECK(render->Release() == 0);
+    }
+
+    // ---- the dynamic view's third list (Windows 0x007c7830): a self-lit model that was hidden and shown again, as the traffic
+    // lights are at every save, is drawn, after the two other lists and back to front by depth alone -----------------------
+    {
+        FakeHost host;
+        host.citySize = 4096.0f;
+        SetRender3DHost(&host);
+        auto* render = new cSC43DRender();
+        render->AddRef();
+        render->SetViewportSize(640, 480);
+        CHECK(render->Init());
+        auto* camera = new s3d::cS3DCamera();
+        auto* control = new sc4::cSC4CameraControl();
+        control->AddRef();
+        control->Init(cS3DVector3{2048.0f, 0.0f, 2048.0f}, camera);
+        control->SetViewportSize(640, 480);
+        control->SetCitySize(4096.0f, 4096.0f);
+        render->SetCamera(camera);
+        render->SetCameraControl(control);
+        std::vector<const FakeModel*> order;
+        FakeModel plain, glass, lights[4];
+        const auto place = [&](FakeModel& model, float z) {
+            model.order = &order;
+            for (int i = 0; i < 3; ++i) {
+                const float at = i == 1 ? 0.0f : (i == 0 ? 2048.0f : z);
+                model.worldBox.min[i] = at;
+                model.worldBox.max[i] = at + 4.0f;
+            }
+            CHECK(render->InsertModel(&model));
+        };
+        place(plain, 2048.0f);
+        glass.attributes.flags = 2;                        // translucent: the second list
+        place(glass, 2048.0f);
+        const float depths[4] = {2060.0f, 2040.0f, 2070.0f, 2050.0f};
+        for (int i = 0; i < 4; ++i) place(lights[i], depths[i]);
+        const auto flagsOf = [](const FakeModel& model) { return static_cast<SC43DGridElement*>(model.customData)->flags; };
+        for (FakeModel& light : lights) {
+            CHECK((flagsOf(light) & 0x101) == 0);
+            light.attributes.flags = 4;                    // LoadModelsCommon: the exemplar's 0xe9f0fa86, after the insertion
+            light.sortValue = static_cast<std::uint32_t>(3 - (&light - lights));   // it would turn the order round
+            CHECK(render->RemoveModel(&light));            // hidden
+        }
+        render->DrawDynamicView();
+        CHECK((order == std::vector<const FakeModel*>{&plain, &glass}));   // what is hidden is in no list
+        for (FakeModel& light : lights) {
+            CHECK(render->InsertModel(&light));            // and shown again
+            CHECK((flagsOf(light) & 0x101) == 0x101);
+        }
+        order.clear();
+        lights[1].drawResult = 2;                          // asks for all twelve passes: only the highlighted ones come after them
+        render->DrawDynamicView();
+        const auto depth = [&](const FakeModel& model) { return render->GetViewUtilities()->ProjectPointToViewportZ(model.worldBox.min); };
+        std::vector<const FakeModel*> expected{&lights[0], &lights[1], &lights[2], &lights[3]};
+        std::sort(expected.begin(), expected.end(), [&](const FakeModel* a, const FakeModel* b) { return depth(*a) < depth(*b); });
+        CHECK(depth(*expected[0]) < depth(*expected[3]));
+        expected.insert(expected.begin(), {&plain, &glass});
+        CHECK(order.size() == 6 + 9);                      // the passes count on from the lists before: two, and ten for this one
+        order.resize(6);
+        CHECK(order == expected);
+        lights[1].drawResult = 1;
+        render->DrawDynamicView();
+        CHECK(render->ModelSortCount(2) == 0);
+        for (FakeModel* model : {&plain, &glass, &lights[0], &lights[1], &lights[2], &lights[3]}) CHECK(render->RemoveModel(model));
+        render->SetCameraControl(nullptr);
+        CHECK(render->Shutdown());
+        CHECK(render->Release() == 0);
+        control->Shutdown();
+        control->Release();
     }
 
     // ---- the world -> container rectangle (0x1007620c4) -------------------------------------------------------
