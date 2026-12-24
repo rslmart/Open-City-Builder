@@ -30,6 +30,7 @@ struct Fake final : CityWorkerHooks {
     void Hand() {
         ToolEventQueue().Drain([&](const ToolEvent&) { return OnMainThread() || !refuses; }, [&](const ToolEvent& event) {
             CHECK(OwnsCityLock());
+            if (event.kind == ToolEventKind::Call) return event.call();
             seen.push_back(event.x);
             onWorker += !OnMainThread();
             ++handled;
@@ -91,11 +92,23 @@ int main() {
     fake.Hand();
     CHECK(fake.handled == 55 && fake.onWorker == 51 && fake.seen.back() == 61 && !ToolEventQueue().WaitsForTurn());
 
+    // a call (the speed, a pause) keeps its place between the events, also behind one that waits for a turn, and hurries that turn
+    {
+        const CityReleaseWindow window;
+        Push(70);
+        CHECK(Wait([&] { return ToolEventQueue().WaitsForTurn(); }) && !ToolEventQueue().HurriesTurn());
+        ToolEventQueue().Push({.kind = ToolEventKind::Call, .call = [&] { fake.seen.push_back(-70); }});
+        Push(71);
+        CHECK(ToolEventQueue().HurriesTurn() && fake.handled == 55);
+    }
+    fake.Hand();
+    CHECK((std::vector<int>(fake.seen.end() - 3, fake.seen.end()) == std::vector<int>{70, -70, 71}));
+
     // the view goes: nothing is handed on, and the tools are not known to take anything
     Push(54);
     ToolEventQueue().Drop();
     { const CityReleaseWindow window; Sleep(20); }
-    CHECK(fake.handled == 55 && !CityLockWanted() && ToolEventQueue().State() == ToolState{});
+    CHECK(fake.handled == 57 && !CityLockWanted() && ToolEventQueue().State() == ToolState{});
 
     CityShutdownRelease();
     std::printf("%s (%d failures)\n", failures ? "FAILED" : "all tool events tests passed", failures);

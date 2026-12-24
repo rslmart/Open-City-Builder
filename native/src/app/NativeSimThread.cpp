@@ -144,11 +144,12 @@ void HandleToolEvents() {
     using enum platform::ToolEventKind;
     if (platform::OnMainThread()) platform::ToolReplyQueue().Run();   // a turn: what the tools said before comes first
     const auto takes = [](const platform::ToolEvent& event) {
-        const sc4::cSC4View3DWin* view = platform::OnMainThread() ? nullptr : CityView3DWin();
+        const sc4::cSC4View3DWin* view = platform::OnMainThread() || event.kind == Call ? nullptr : CityView3DWin();
         return !view || view->ToolsTake(event);
     };
     bool pressed = false;
     platform::ToolEventQueue().Drain(takes, [&](const platform::ToolEvent& event) {
+        if (event.kind == Call) return event.call();
         sc4::cSC4View3DWin* view = CityView3DWin();
         if (!view) return;
         pressed = pressed || event.Pressed() || event.Key();

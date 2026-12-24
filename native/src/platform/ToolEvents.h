@@ -2,8 +2,9 @@
 // simulation thread hands the events on between two ticks, also while the simulation is paused; a turn does it first, so that nothing the
 // turn handles overtakes them. Each event is handed on, none merged: the city situations' tool tells two moves from one (the first leaves
 // an indicator, the second takes the next).
-// Moves, the left button's press and release, and the view's commands that change the tool stack (its id: the tool is made where the command is
-// carried out), and the keys, while all tools hear them so (ToolState::keys). A change of the stack in a turn hands on first what waits here.
+// Moves, the left button's press and release, the mouse that leaves the view (Exit), the view's commands that change the tool stack (its id: the
+// tool is made where the command is carried out), calls for the city that a window or a sound makes without a turn (Call: the speed, a pause), and
+// the keys, while all tools hear them so (ToolState::keys), all in the same order. A change of the stack in a turn hands on first what waits here.
 // A dialog that a tool opens (Ask) is the main thread's, in a turn; its answer comes back through this queue, before the events behind it.
 // The tools' answers for the windows (texts at the pointer, the cost, the cursor, the capture) go the other way through ToolReplies.
 #pragma once
@@ -20,7 +21,7 @@
 
 namespace platform {
 
-enum class ToolEventKind : std::uint8_t { Move, DownL, UpL, Command, KeyDown, KeyUp };
+enum class ToolEventKind : std::uint8_t { Move, DownL, UpL, Exit, Command, Call, KeyDown, KeyUp };
 
 struct ToolEvent {
     ToolEventKind kind = ToolEventKind::Move;
@@ -29,6 +30,7 @@ struct ToolEvent {
     std::uint32_t press = 0;  // DownL: its number (ToolEvents::NextPress)
     std::uint32_t id = 0;     // Command: which; the key
     double at = 0;            // when it was sent
+    std::function<void()> call = {};   // Call: made with the city, by whoever has it next
     bool Mouse() const { return kind <= ToolEventKind::UpL; }
     bool Key() const { return kind >= ToolEventKind::KeyDown; }
     bool ModifierKey() const { return Key() && id - 0x10u < 3u; }   // Shift, Control, Alt: no shortcut is one alone
@@ -56,7 +58,7 @@ public:
         event.at = PerfNowMs();
         {
             const std::lock_guard<std::mutex> lock(mutex_);
-            waiting_.push_back(event);
+            waiting_.push_back(std::move(event));
             if (WaitsForTurn()) return;   // behind one that does
             CityLockData().toolEvents.store(true, std::memory_order_relaxed);
         }
@@ -146,6 +148,11 @@ public:
     std::uint32_t LastPress() const { return press_; }
     std::atomic<std::uint16_t> keys{0};   // SDL's modifier keys as the main thread last handled an event without a turn, for the simulation thread
     bool WaitsForTurn() const { return turn_.load(std::memory_order_relaxed); }   // the simulation thread did not take one
+    bool HurriesTurn() {   // ... and a click waits for it, no move only
+        if (!WaitsForTurn()) return false;
+        const std::lock_guard<std::mutex> lock(mutex_);
+        return std::any_of(waiting_.begin(), waiting_.end(), [](const ToolEvent& e) { return e.kind != ToolEventKind::Move; });
+    }
     void Drop() {   // the city view goes (with the city)
         std::deque<std::function<Answer()>> asked;   // they hold tools: gone after the lock
         std::deque<Answer> answers;

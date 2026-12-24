@@ -12,6 +12,7 @@
 #include "gz/WinProc.h"
 #include "gz/cIGZMessage2.h"
 #include "rz/cRZRefCount.h"
+#include "platform/MainSide.h"
 
 namespace sc4 {
 
@@ -86,7 +87,7 @@ public:
 
 constexpr std::uint32_t kMessageCameraRotated = 0x26d31ec1, kMessageCameraViewChanged = 0xa6b79602;
 
-class cSC4CompassWinProc final : public cRZRefCount, public gz::cIGZWinProc, public cIGZMessageTarget2 {
+class cSC4CompassWinProc final : public cRZRefCount, public gz::cIGZWinProc, public cIGZMessageTarget2, public platform::HearsInput {
 public:
     explicit cSC4CompassWinProc(ICompassHost* host) : host_(host) {}
 
@@ -94,6 +95,7 @@ public:
     std::uint32_t AddRef() override { cRZRefCount::AddRef(); return RefCount(); }
     std::uint32_t Release() override { return static_cast<std::uint32_t>(cRZRefCount::Release()); }
     bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;
+    bool HearsFree(const cGZMessage& message) const override { return gz::IsNoClick(message); }   // port
     bool DoMessage(cIGZMessage2* message) override;
     void UpdateRotation();
 

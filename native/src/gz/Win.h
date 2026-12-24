@@ -258,6 +258,14 @@ public:
     bool GZOnCaptureChanged(cIGZWin*, cIGZWin*) override { return false; }
     bool GZOnMouseEnter(cIGZWin*) override { return false; }
     bool GZOnMouseExit(cIGZWin*) override { return false; }
+    // Port (built-in mod "simthread"): whether this window handles an input message without the city. A window that does not say so gets it in a
+    // turn. TakesFree: ... and so do its message filters.
+    virtual bool InputFree(const cGZMessage&) const { return false; }
+    bool TakesFree(const cGZMessage& message) const;
+    static bool TakesFree(cIGZWin* window, const cGZMessage& message);
+    static bool IsMouse(const cGZMessage& m) { return (m.type >= kGZMsgMouseDownL && m.type <= kGZMsgMouseWheel) || (m.type >= kGZMsgKillFocus && m.type <= kGZMsgMouseExit); }
+    // The window that ProcessCursorMessage would give a mouse message at this point of the screen (null: none).
+    cGZWin* CursorTarget(bool move, int x, int y);
     // Windows 0x00682230: a button command (0x287259f6) with the id 0x24c93018 (Done) or 0x24c93019 (Cancel) ends the
     // dialog through the window manager (EndDialog(0xf, this, 0 / 1)); anything else is not handled.
     bool GZOnCommand(std::uint32_t command, std::uint64_t param) override;

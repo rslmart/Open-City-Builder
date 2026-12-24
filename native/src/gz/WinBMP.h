@@ -46,6 +46,7 @@ public:
     bool Init() override;
     bool Shutdown() override;
     bool DoMessage(cGZMessage& message) override;
+    bool InputFree(const cGZMessage& message) const override;
     bool GZPaint() override;
     void SetArea(int l, int t, int r, int b) override { cGZWin::SetArea(l, t, r, b); }
     void SetArea(const cRZRect& area) override { cGZWin::SetArea(area); }

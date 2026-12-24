@@ -138,6 +138,8 @@ public:
     std::uint32_t AddRef() override { return cGZWin::AddRef(); }
     std::uint32_t Release() override { return cGZWin::Release(); }
     bool DoMessage(cGZMessage& message) override;                  // @ 0x10024f01c
+    bool InputFree(const cGZMessage& message) const override;      // port: a derived class speaks for itself ...
+    bool GenInputFree(const cGZMessage& message) const;            // ... this class's own part, that moves or sizes the window, and the procedure's
     bool Init() override;                                          // @ 0x10024de48
     bool Shutdown() override;                                      // @ 0x10024e74a
     void SetArea(int l, int t, int r, int b) override;             // @ 0x10024e902

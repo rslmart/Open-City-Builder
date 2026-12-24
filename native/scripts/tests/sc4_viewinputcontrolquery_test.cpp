@@ -10,6 +10,7 @@
 #include <string>
 #include <thread>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "app/CalloutView.h"
@@ -2768,38 +2769,50 @@ int main() {
         dialog->Release();
     }
 
-    {   // the simulation thread (built-in mod "simthread"): what it posts to the tool, and what a sim does to its callout, waits for the turn
+    {   // the simulation thread (built-in mod "simthread"): what it posts to the tool waits for the turn
         platform::MarkMainThread();
         auto* server = new cGZMessageServer2();
         server->AddRef();
         server->HoldForWindows(&native::IsMainSide);
-        SL::spMS2 = server;
         auto* tip = new cSC4ViewInputControlQuery(cSC4ViewInputControlQuery::kQueryBuilding, 250);
         tip->AddRef();
         CHECK(native::TicksInTurns(tip));
+        std::thread([&] {
+            const cRZAutoRefCount<cRZMessage2Standard> tick(new cRZMessage2Standard);
+            tick->SetType(0xa456d95);
+            server->GeneralMessagePostToTarget(tick, static_cast<cIGZMessageTarget2*>(tip));
+            server->OnTick(0);   // delivered here, the tool's own check would stop the test
+        }).join();
+        CHECK(server->HeldCount() == 1);
+        server->SendHeld();
+        CHECK(server->HeldCount() == 0);
+        CHECK(tip->Release() == 0);
+        server->Release();
+    }
+
+    {   // what a sim does to its callout there, and the end of the window, is the main thread's next frame's
         Callout box;
         cGZWin boxWindow(&host.mgr);
         box.win = &boxWindow;
         boxWindow.ShowWindow();
-        {
-            cRZAutoRefCount<IMySimCallout> callout(new native::CalloutView(&box));
-            std::thread([&] {
-                const cRZAutoRefCount<cRZMessage2Standard> tick(new cRZMessage2Standard);
-                tick->SetType(0xa456d95);
-                server->GeneralMessagePostToTarget(tick, static_cast<cIGZMessageTarget2*>(tip));
-                server->OnTick(0);   // delivered here, the tool's own check would stop the test
-                const float at[2] = {30.0f, -5.0f};
-                callout->SetScreenPosition(at);
-                callout->Hide();
-                callout = nullptr;   // the sim lets go of it
-            }).join();
-        }
-        CHECK(server->HeldCount() == 3 && box.point.x == 0 && boxWindow.IsVisible() && box.refs == 1);
-        server->SendHeld();
-        CHECK(server->HeldCount() == 0 && box.point.x == 30 && box.point.y == -5 && !boxWindow.IsVisible() && box.refs == 0);
-        CHECK(tip->Release() == 0);
-        SL::spMS2 = nullptr;
-        server->Release();
+        auto& city = platform::CityLockData();
+        const auto mode = std::exchange(city.mode, platform::SimThreadMode::Normal);
+        city.worker = true;
+        cRZAutoRefCount<IMySimCallout> callout(new native::CalloutView(&box));
+        std::thread([&] {
+            const float at[2] = {30.0f, -5.0f};
+            callout->SetScreenPosition(at);
+            callout->Hide();
+        }).join();
+        CHECK(box.point.x == 0 && boxWindow.IsVisible());
+        platform::ToolReplyQueue().Run();
+        CHECK(box.point.x == 30 && box.point.y == -5 && !boxWindow.IsVisible() && box.refs == 1);
+        std::thread([&] { callout = nullptr; }).join();   // the sim lets go of it last
+        CHECK(box.refs == 1);
+        platform::ToolReplyQueue().Run();
+        CHECK(box.refs == 0);
+        city.worker = false;
+        city.mode = mode;
     }
 
     // the host fake owns the view windows the tools only borrowed

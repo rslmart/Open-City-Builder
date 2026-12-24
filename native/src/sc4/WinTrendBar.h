@@ -75,6 +75,7 @@ public:
     std::uint32_t AddRef() override { return cGZWin::AddRef(); }                       // @ 0x100465624
     std::uint32_t Release() override { return cGZWin::Release(); }                     // @ 0x10046564e
     cIGZWin* AsIGZWin() override { return this; }                                       // @ 0x100465678
+    bool InputFree(const cGZMessage& m) const override { return IsMouse(m); }   // port: it has no handler for the mouse
     bool Init() override;                                                               // @ 0x100465682
     bool Shutdown() override;                                                           // @ 0x100465704
     void SetArtwork(cIGZBuffer* fill, cIGZBuffer* marker) override;                    // @ 0x100465786

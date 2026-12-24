@@ -4,6 +4,7 @@
 #pragma once
 
 class cIGZMessage2;
+struct cGZMessage;
 
 namespace platform {
 struct MainSide {
@@ -18,6 +19,15 @@ struct TicksWithoutCity {
 
 protected:
     virtual ~TicksWithoutCity() = default;
+};
+// The player's input (a window's mouse messages, a button's commands, the focus) for a window's procedure or message filter that hears of it:
+// whether what it does with this one needs no city. One without this gets all input in a turn (gz/Win.h, TakesFree). Asked before the
+// message is sent, on the main thread without the city.
+struct HearsInput {
+    virtual bool HearsFree(const cGZMessage& message) const = 0;
+
+protected:
+    virtual ~HearsInput() = default;
 };
 // The other way round: a listener of the city's that has a window procedure too (the situation manager). It hears the simulation thread at
 // once and is ticked in the city's step; what it has for windows it hands on to the turn itself.

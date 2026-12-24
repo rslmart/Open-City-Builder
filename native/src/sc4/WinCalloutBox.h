@@ -80,6 +80,7 @@ public:
     std::uint32_t Release() override;                         // @ 0x1003c61ae (+ thunk 0x1003c61bc)
 
     cIGZWin* AsIGZWin() override;                             // @ 0x1003c620e: the cGZWin subobject at +8
+    bool InputFree(const cGZMessage& m) const override { return IsMouse(m); }   // port: it has no handler for the mouse
 
     bool Init() override;                                     // @ 0x1003c6218 (+ thunk 0x1003c6384)
     bool Shutdown() override;                                 // @ 0x1003c6396 (+ thunk 0x1003c6476)

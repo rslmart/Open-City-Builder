@@ -109,7 +109,7 @@ public:
 IAdvisorUIAdvisorHost* AdvisorUIAdvisorHost();
 void SetAdvisorUIAdvisorHost(IAdvisorUIAdvisorHost* host);
 
-class cSC4AdvisorUIAdvisorWinProc : public gz::cIGZWinProc, public cIGZMessageTarget2, public platform::TurnNeeds {
+class cSC4AdvisorUIAdvisorWinProc : public gz::cIGZWinProc, public cIGZMessageTarget2, public platform::TurnNeeds, public platform::HearsInput {
 public:
     Need Needs(cIGZMessage2*) const override { return Need::Later; }   // port: it keeps the city's advices, the news can be a moment late
     cSC4AdvisorUIAdvisorWinProc();             // @ 0x0020069c: reference count 0, ids -1
@@ -119,6 +119,7 @@ public:
     std::uint32_t AddRef() override;                               // @ 0x001fd46a
     std::uint32_t Release() override;                              // @ 0x001fd47c
     bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;   // @ 0x002000ba
+    bool HearsFree(const cGZMessage& message) const override { return gz::IsNoClick(message); }   // port
     bool DoMessage(cIGZMessage2* message) override;                // @ 0x001ff0b8
 
     void Init();                                                   // @ 0x001ff692

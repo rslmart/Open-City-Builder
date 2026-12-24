@@ -1,11 +1,13 @@
 #include "gz/WinGen.h"
 
 #include <algorithm>
+#include <typeinfo>
 
 #include "gz/DrawContext.h"
 #include "gz/RZDraw.h"
 #include "gz/WinCtrlFactory.h"
 #include "gz/WinStyle.h"
+#include "platform/MainSide.h"
 
 namespace gz {
 
@@ -484,6 +486,14 @@ bool cGZWinGen::DoMessage(cGZMessage& message) {   // 0x10024f01c
         Release();
     }
     return cGZWin::DoMessage(message);
+}
+
+bool cGZWinGen::InputFree(const cGZMessage& message) const { return typeid(*this) == typeid(cGZWinGen) && GenInputFree(message); }
+
+bool cGZWinGen::GenInputFree(const cGZMessage& message) const {
+    const auto* hears = dynamic_cast<const platform::HearsInput*>(proc_);
+    return (!proc_ || (hears && hears->HearsFree(message))) &&
+           (message.type != kGZMsgCommand || (message.param2 != kWinGenCloseCommand && message.param2 != kWinGenCloseId));
 }
 
 bool cGZWinGen::kill_self(int code) {   // 0x10024f1da

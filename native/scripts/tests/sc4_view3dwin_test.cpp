@@ -1223,7 +1223,7 @@ struct TestControl final : cSC4ViewInputControl {
     }
     bool OnMouseUpR(int, int, std::uint32_t) override { ++log_.upR; return log_.handleUpR; }
     bool OnMouseMove(int, int, std::uint32_t) override { ++log_.moves; log_.Hear("move"); return log_.handleMove; }
-    bool OnMouseExit() override { ++log_.mouseExits; return true; }
+    bool OnMouseExit() override { if (!platform::OnMainThread()) log_.Hear("exit"); ++log_.mouseExits; return true; }
     bool HoverOnSimThread() override { return log_.hovers; }
     bool PressOnSimThread() override { return log_.presses; }
     bool CapturesOnPress() override { return log_.captures; }
@@ -1386,6 +1386,19 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         CHECK(view.GZOnMouseDownL(310, 10, 0x10) && mgr.capture == self && wait(done));
     }
     CHECK(log.heard == "s:down s:move s:up s:down ");
+    {   // the mouse leaves the view: the tools hear of it there too, after the move before it
+        const auto takes = [&](std::uint32_t type, std::uint32_t flags) { return view.InputFree(cGZMessage{type, 20, 20, std::uint64_t{flags} << 16}); };
+        CHECK(takes(kGZMsgMouseExit, 0) && takes(kGZMsgMouseMove, 0x10) && !takes(kGZMsgMouseMove, 0x20) && !takes(kGZMsgMouseWheel, 0) && !takes(kGZMsgMouseDownR, 0));
+        const platform::CityReleaseWindow free;
+        log.heard.clear();
+        CHECK(view.GZOnMouseMove(20, 20, 0x10) && view.GZOnMouseExit(nullptr) && wait(done));
+    }
+    CHECK(log.heard == "s:move s:exit ");
+    {   // the toolbar's clicks: the speed and the pause go to the simulation thread, the menus wait for a turn
+        const auto hears = [&](std::uint64_t command, std::uint32_t button) { return view.HearsFree(cGZMessage{kGZMsgCommand, command, button, 0}); };
+        CHECK(hears(gz::kBtnCmdActivated, 0x4a4fbb60) && hears(gz::kBtnCmdActivated, 0xc998bb81) && hears(gz::kBtnCmdHoverChanged, 0xa994824d));
+        CHECK(!hears(gz::kBtnCmdActivated, 0xa994824d) && !hears(gz::kBtnCmdActivated, 0x4992046a) && !hears(gz::kBtnCmdOnChanged, 0x2988bc85));
+    }
     platform::ToolReplyQueue().Run();
     CHECK(mgr.capture == nullptr);
     // the answer to an earlier press does not end the capture of a later one

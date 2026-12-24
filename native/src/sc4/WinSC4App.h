@@ -124,6 +124,7 @@ public:
     bool Shutdown() override;                                          // @ 0x1006cc446
     using cGZWin::DoMessage;
     bool DoMessage(cGZMessage& message) override;                      // @ 0x1006cc584
+    bool InputFree(const cGZMessage& message) const override { return IsMouse(message); }   // port: it has no handler for the mouse
     bool DoMessage(cIGZMessage2* message) override;                    // @ 0x1006cc700
     bool GZPaint() override;                                           // @ 0x1006cc81a
     bool GZOnKeyDown(std::uint32_t key, std::uint32_t modifiers) override;   // @ 0x1006cc7f0

@@ -1,5 +1,7 @@
 #include "gz/WinBMP.h"
 
+#include <typeinfo>
+
 namespace gz {
 
 cGZWinBMP::~cGZWinBMP() {
@@ -122,6 +124,13 @@ bool cGZWinBMP::DoMessage(cGZMessage& message) {
         return parent_->DoMessage(message);
     }
     return false;
+}
+
+bool cGZWinBMP::InputFree(const cGZMessage& m) const {   // a move, a press and a release are told to the notification target
+    if (typeid(*this) != typeid(cGZWinBMP) || !IsMouse(m)) return false;
+    const std::uint32_t told = m.type == kGZMsgMouseMove ? kGZMsgBMPMouseMove : m.type == kGZMsgMouseDownL ? kGZMsgBMPMouseDownL : m.type == kGZMsgMouseUpL ? kGZMsgBMPMouseUpL : 0;
+    if (told && notify_ && mgr_->IsWindowValid(notify_) && !TakesFree(notify_, cGZMessage{told, m.param1, m.param2, GetID()})) return false;
+    return !GetWinBMPFlag(kWinBMPPassMessages) || !parent_ || TakesFree(parent_, m);
 }
 
 bool cGZWinBMP::GZOnKeyDown(std::uint32_t key, std::uint32_t flags) {

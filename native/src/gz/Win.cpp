@@ -8,6 +8,7 @@
 #include "gz/Buffer.h"
 #include "gz/DrawContext.h"
 #include "gz/SmallObjects.h"   // kDialogEndCode
+#include "platform/MainSide.h"
 #include "rz/cRZVariant.h"
 #include "platform/CityLock.h"
 #include "platform/LiveCount.h"
@@ -721,6 +722,35 @@ bool cGZWin::ProcessCursorMessage(cGZMessage& m) {
     m.param2 = static_cast<std::uint32_t>(y);
     mgr_->SetCurrentMouseWin(this);
     return DoMessage(m);
+}
+
+bool cGZWin::TakesFree(const cGZMessage& message) const {
+    for (cIGZWinMessageFilter* filter : filters_) {
+        const auto* hears = dynamic_cast<const platform::HearsInput*>(filter);
+        if (!hears || !hears->HearsFree(message)) return false;
+    }
+    return InputFree(message);
+}
+
+bool cGZWin::TakesFree(cIGZWin* window, const cGZMessage& message) {
+    const auto* win = dynamic_cast<const cGZWin*>(window);
+    return win && win->TakesFree(message);
+}
+
+cGZWin* cGZWin::CursorTarget(bool move, int x, int y) {
+    cIGZWin* over = nullptr;
+    ChildList* list = LockChildListRead();
+    for (cIGZWin* child : list->items)
+        if (child->IsVisible() && !child->GetFlag(kWinIgnoreCursor) && child->IsPointInWindowScreenCoordinates(x, y) && (move || child->IsEnabled())) {
+            over = child;
+            break;
+        }
+    UnlockChildListRead(list);
+    if (over) {
+        auto* window = dynamic_cast<cGZWin*>(over);
+        return window ? window->CursorTarget(move, x, y) : nullptr;
+    }
+    return GetFlag(kWinIgnoreCursor) || !IsVisible() || (!move && !IsEnabled()) ? nullptr : this;
 }
 
 // ---- parameters ----------------------------------------------------------------------------------------------------
