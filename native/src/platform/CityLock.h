@@ -458,9 +458,9 @@ public:
         const bool threaded = s.worker.load(std::memory_order_acquire);
         took_ = threaded && !OwnsCityLock();
         if (took_) {   // it is this thread's as outside the loop: no picture waits for it (waits=)
-            turns_ = std::exchange(s.turns, false);
-            alone_ = std::exchange(s.stepsAlone, false);
+            turns_ = std::exchange(s.turns, false);   // the main thread's own
             citylock::AcquireMain(s);
+            alone_ = std::exchange(s.stepsAlone, false);   // the simulation thread reads it while it has the city
         }
         park_.emplace();
         if (threaded && PerfLogOn()) began_ = PerfNowMs();

@@ -7,6 +7,7 @@
 #include "render/gd/ViewEffects.h"
 #include "sc4/WinAnimationRecorder.h"
 #include "platform/CityLock.h"
+#include "platform/ToolEvents.h"
 #include "platform/LiveCount.h"
 #if defined(__GLIBC__)
 #include "platform/Backtrace.h"
@@ -732,15 +733,16 @@ void cSC43DRender::TakeViewMail() {
     platform::AssertCityOwner("cSC43DRender::TakeViewMail");
     if (!movers_ || !cameraControl_ || made_ != taken_) return;
     const int zoom = cameraControl_->GetVirtualZoom(), rotation = cameraControl_->Rotation();
-    CameraZoomRotation view;
-    {
+    CameraZoomRotation view{zoom, rotation};
+    platform::ToolEventQueue().WhileNoMouseWaits([&] {   // else the mail stays for a later step
         const std::lock_guard<std::mutex> lock(mailMutex_);
         if (!mailedView_) return;
         view = *std::exchange(mailedView_, std::nullopt);
         if (view.zoom == zoom && view.rotation == rotation) return;
         takenView_ = view;
         ++cityView_;
-    }
+    });
+    if (view.zoom == zoom && view.rotation == rotation) return;
     if (view.rotation == rotation) cameraControl_->SetZoom(static_cast<float>(view.zoom));
     else if (view.zoom == zoom) cameraControl_->SetRotation(view.rotation);
     else cameraControl_->SetZoomAndRotation(view.zoom, view.rotation);
@@ -3318,8 +3320,8 @@ bool cSC43DRender::DrawKeptStatics(bool takes) {
         drawn = TranslateView();
         if (drawn) ++statics_->moved;
         if (takes) TakeStepRedraws();
-        if (!drawn || DirtyIsDue()) {   // (a view that scrolls on shows what changes, too)
-            const bool cleanup = !drawn && CleanupIsDue(), dirty = DirtyIsDue();
+        if (const bool dirty = DirtyIsDue(); !drawn || dirty) {   // (a view that scrolls on shows what changes, too)
+            const bool cleanup = !drawn && CleanupIsDue();
             if (cleanup || dirty || !backingStoreValid_) {
                 drawn = true;
                 ++statics_->stepped;
@@ -4212,7 +4214,7 @@ void cSC43DRender::Draw() {
     if (movers_) TakeCameraMail(), TakeCityView();
     kept_ = stepsStatics_ = takesStep_ = false;   // until this picture is one
     if (statics_) AcquireStatics();   // what a step sent and no picture took
-    taken_ = made_.load();            // this one is newer than that
+    if (movers_) taken_ = made_.load();   // this one is newer than that
     if (DrawsLevel()) ShakeCamera(0, 0);   // before anything asks where a place is on the screen
     IRender3DSettings& settings = RendererSettings();
     if (redrawAll_ || (statics_ && statics_->drawing.redrawAll)) RedrawWholeView(kViewUpdateForceFullRedraw);   // port: before the view is moved; TakeRedraws ends it

@@ -1267,10 +1267,10 @@ std::uint32_t MainCauses() {
            bit(native::g_cityInbox.Waiting() != 0 || gMgr->MessagesWait() || SL::spMS->GetMessageQueueSize() != 0 || native::ScriptsRun(), Asked) |
            bit(linuxapp::TimerDue(cRZCallbackTimer::kInTurn), Timer) | bit(native::WindowTickWaits(), Ticks) | (render ? render->DrawingCauses() : 0);
 }
-// patient: only messages for windows want it (CityBeginFrame).
-bool TurnDue(double at, bool* patient = nullptr) {
+// patient: only messages for windows want it (CityBeginFrame). mine: MainCauses().
+bool TurnDue(double at, std::uint32_t mine, bool* patient = nullptr) {
     const bool share = !native::HeldInput().Any([](const SDL_Event& e) { return e.type == SDL_EVENT_MOUSE_MOTION && e.motion.state != 0; });
-    const std::uint32_t causes = MainCauses() | platform::CityCauses();
+    const std::uint32_t causes = mine | platform::CityCauses();
     const bool urgent = platform::CityLockData().asked != 0 || (causes & platform::Bit(platform::TurnCause::Scroll)) ||
                         platform::ToolEventQueue().HurriesTurn() ||
                         native::HeldInput().Any([](const SDL_Event& e) { return e.type != SDL_EVENT_MOUSE_MOTION; });
@@ -1284,7 +1284,7 @@ void AskTurnAhead() {
     constexpr double kAheadMs = 3.0;
     const double start = gPacedMs + gRefreshMs;
     RunUploads();
-    if (!TurnDue(start)) return;
+    if (!TurnDue(start, MainCauses())) return;
     const double left = start - kAheadMs - NowMs();
     if (left > 0) std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(left));
     RunUploads();   // what came in meanwhile
@@ -1540,7 +1540,7 @@ void Frame() {
     if (byTurns) FrameFree();
     const std::uint32_t causes = byTurns ? MainCauses() : 0;   // before the input is handled
     bool patient = false;
-    const bool wants = byTurns && TurnDue(NowMs(), &patient), turn = platform::CityBeginFrame(byTurns, wants, patient);
+    const bool wants = byTurns && TurnDue(NowMs(), causes, &patient), turn = platform::CityBeginFrame(byTurns, wants, patient);
     gLaps.turn = turn;
     if (turn) {
         gTurnCauses = causes | platform::CityCauses().exchange(0);
@@ -2332,7 +2332,9 @@ void PlayInput(const std::function<void()>& input) {
     const auto waits = [] {
         sc4::cSC43DRender* render = native::CityRenderer();
         // (keys, commands and catalog clicks reach the tools through their queue: the next verb comes after them)
-        return !native::HeldInput().Empty() || !platform::ToolEventQueue().Empty() || (render && !native::GraphicsDrawPaused() && render->ViewWaits(false));
+        // (Changing: a command or a key has left the queue and its handler has not ended)
+        return !native::HeldInput().Empty() || !platform::ToolEventQueue().Empty() || platform::ToolEventQueue().Changing() ||
+               (render && !native::GraphicsDrawPaused() && render->ViewWaits(false));
     };
     native::PlayScriptInput(frame, waits, input);
 }
@@ -2625,6 +2627,7 @@ int RunScenario(const std::string& path) {
         } else if (command == "sdlsweep") {   // sdlsweep X0 Y0 X1 Y1 MS [1 [KEY]]: real SDL pointer motions to and fro between two game points, one a frame
             // and a second each way, for MS ms, in the game's own loop (its frames go by turns, mod "simthread"); 1: with the left button held;
             // KEY (SDL's name) is pressed half way and released 100 ms later: the lot tool's move drops a press and release that both still wait
+            // (saves and timings of a script with a key do not compare with builds before that)
             float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
             int ms = 0, drag = 0;
             std::string half;

@@ -29,6 +29,7 @@ struct Fake final : CityWorkerHooks {
     std::atomic<std::uint32_t> days{0};
     std::atomic<int> ticks{0}, cutByWanted{0}, startedWanted{0}, ownedInTick{0}, clockInTick{0};
     std::atomic<std::uint32_t> lastNumber{0};
+    std::atomic<bool> busy{false};   // a tick has begun; read and written relaxed: it tells the thread sanitizer nothing about the order
     std::atomic<int> drawn{-1};   // a random draw made in the tick (the shared rand state)
     bool CanTick() override { return can; }
     double MsUntilTick() override { return untilMs; }
@@ -60,6 +61,7 @@ struct Fake final : CityWorkerHooks {
     }
     std::uint32_t Tick(std::uint32_t number) override {
         ++ticks;
+        busy.store(true, std::memory_order_relaxed);
         if (once) can = false;
         lastNumber = number;
         if (OwnsCityLock()) ++ownedInTick;
@@ -581,6 +583,26 @@ int main() {
             CHECK(OwnsCityLock());   // the turn's, not the scope's to give
             CityEndFrame();
             CHECK(!OwnsCityLock());
+        }
+        {   // the steps come without a turn: the scope takes that away once it has the city, which the simulation thread reads it with
+            fake.tickMs = 20.0;
+            {
+                const NestScope nest;
+                for (int i = 0; i < 100 && !CityBeginFrame(true, true); ++i) Sleep(2);
+                CityHandStep(true);
+                CityEndFrame();
+            }
+            static bool before;
+            before = false;
+            s.beforeHook = [] { before = CityLockData().stepsAlone; };   // the thread is about to go for the city
+            fake.busy.store(false, std::memory_order_relaxed);
+            for (const double limit = Now() + 5000; !fake.busy.load(std::memory_order_relaxed) && Now() < limit;) Sleep(0.5);
+            {
+                const CityExclusive save("busy");
+                CHECK(before && !s.stepsAlone);
+            }
+            CHECK(s.stepsAlone);
+            s.beforeHook = nullptr;
         }
     }
     // a test script's ways (app/ScriptView.h): its moves and its input come between two pictures, while the city is free; where the view

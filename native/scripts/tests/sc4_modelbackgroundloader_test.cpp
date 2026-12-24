@@ -68,11 +68,11 @@ struct Load {
     std::size_t firstSlice = 0;   // the cells that were made when the first slice ended
     bool heldAfterFirst = false, heldInFirst = true;
 };
-Load Drive(Host& host, std::uint64_t piece, std::uint32_t longCell = 0, std::uint32_t longObjects = 0) {
+Load Drive(Host& host, std::uint64_t piece, std::uint32_t longCell = 0, std::uint32_t longObjects = 0, std::uint32_t objects = 1) {
     host = Host();
     host.step = 0;
     host.piece = piece;
-    host.objects = 1;
+    host.objects = objects;
     host.cost = 2000;
     host.longCell = longCell;
     host.longObjects = longObjects;
@@ -252,6 +252,9 @@ int main() {
         const Load longWhole = Drive(host, 0, last, 8), longPieces = Drive(host, 5000, last, 8);
         CHECK(longWhole.made.size() == 407 && longPieces.made == longWhole.made);
         CHECK(longPieces.longest <= 5000 + 2000 && longPieces.heldAfterFirst && !longWhole.heldAfterFirst);
+        // the piece's time does not start anew in each cell: cells of two objects, 4 ms each, one and a half to a call
+        const Load two = Drive(host, 0, 0, 0, 2), twoPieces = Drive(host, 5000, 0, 0, 2);
+        CHECK(two.made.size() == 800 && twoPieces.made == two.made && twoPieces.longest <= 5000 + 2000);
     }
 
     {   // port: input that waits ends a call after one cell; CoverViewNow finishes a slice in pieces in one go; a cancel drops it

@@ -1,5 +1,6 @@
 // cSC4ViewInputControlQuery: lifecycle / message plumbing, the query state machine, the dialog control helpers,
 // picking, and the SetOrGet rows that do not need an unrecovered simulator.
+#include <functional>
 #include <SDL.h>
 #include <atomic>
 #include <chrono>
@@ -673,7 +674,12 @@ struct MsgServer final : cIGZMessageServer2 {
     bool MessageSend(cIGZMessage2* m) override { sent.push_back(m->GetType()); return true; }
     bool MessagePost(cIGZMessage2* m, bool) override { posted.push_back(m->GetType()); return true; }
     bool AddNotification(cIGZMessageTarget2*, std::uint32_t type) override { added.push_back(type); return true; }
-    bool RemoveNotification(cIGZMessageTarget2*, std::uint32_t type) override { removed.push_back(type); return true; }
+    std::function<void()> onRemove;
+    bool RemoveNotification(cIGZMessageTarget2*, std::uint32_t type) override {
+        removed.push_back(type);
+        if (onRemove) onRemove();
+        return true;
+    }
     bool GeneralMessagePostToTarget(cIGZMessage2* m, cIGZMessageTarget2*) override {
         targeted.push_back(m->GetType());
         return true;
@@ -1309,7 +1315,14 @@ int main() {
     }
 
     // --- K: Shutdown --------------------------------------------------------------------------------------
+    // off the simulation thread in the original's order: the tip and the callout first, then the rest, the running timer last
+    tool->TipTimer().StartOneShot(60000, nullptr);
+    const int tipClears = host.view.clears;
+    int ordered = 0;
+    host.messages.onRemove = [&] { ordered += host.view.clears == tipClears + 1 && !tool->CalloutBox() && tool->TipTimer().IsRunning(); };
     CHECK(tool->Shutdown());
+    host.messages.onRemove = nullptr;
+    CHECK(ordered == 6 && !tool->TipTimer().IsRunning() && !tool->TipEnabled());
     CHECK(host.messages.removed.size() == 6);
     CHECK(host.view.refs == 1 && host.mgr.refs == 0);
     CHECK(tool->GetCursor() == nullptr);

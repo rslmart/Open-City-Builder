@@ -1132,6 +1132,8 @@ struct FakeHost final : IView3DWinHost {
     void StopAnimationTicks() override { native::StopAnimationTicks(); }
     bool PopupModalDialogsSafe() override { return popupSafe; }
     std::optional<std::pair<int, int>> freeView;   // zoom, rotation
+    bool showsCityView = true;
+    bool ShowsCityView() override { return showsCityView; }
     bool AskedView(int& zoom, int& rotation) override {
         if (freeView) zoom = freeView->first, rotation = freeView->second;
         return freeView.has_value();
@@ -1741,6 +1743,68 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
             CHECK(wait(done));
         }
         CHECK(renderer->redraws == redraws + 1);
+    }
+    {   // a zoom key on its way, then the wheel: the wheel goes behind it, and the player's order stands
+        view.RemoveAllViewInputControls(false);
+        platform::ToolEventQueue().Publish(view.ToolsNow());
+        CHECK(!platform::ToolEventQueue().Changing() && platform::ToolEventQueue().State().keys);
+        view.SetKeyAccelerator(&host.accelerator);
+        host.accelerator.found = true;
+        host.accelerator.command = 0x6a935cc7;   // zoom 4
+        host.freeView = {2, 0};
+        std::atomic<bool> go{false};
+        {
+            const platform::CityReleaseWindow free;
+            platform::ToolEvent stall{platform::ToolEventKind::Call};
+            stall.call = [&] { while (!go) std::this_thread::sleep_for(std::chrono::milliseconds(1)); };
+            platform::ToolEventQueue().Push(std::move(stall));
+            std::uint32_t record[5] = {0, 0, 0x42, 0, 0};
+            cGZMessage key{kMsgViewKey, 0, 5, reinterpret_cast<std::uint64_t>(record)};
+            CHECK(view.DoMessage(key) && view.GZOnMouseWheel(10, 20, 0, -120));
+            go = true;
+            CHECK(wait(done));
+        }
+        CHECK(host.freeView == (std::pair<int, int>{3, 0}));
+        host.accelerator.found = false;
+        host.accelerator.command = 0x4242;
+        view.SetKeyAccelerator(nullptr);
+        host.freeView.reset();
+        platform::ToolEventQueue().Publish(view.ToolsNow());
+    }
+    {   // the city has a zoomed or turned view and the picture not yet: what the mouse points at is elsewhere, no tool hears it. The release of a
+        // press from before still does, and the view's own move after the change
+        ControlLog zoomLog;
+        zoomLog.hovers = zoomLog.presses = zoomLog.captures = true;
+        auto* const tool = new TestControl(zoomLog);
+        tool->AddRef();
+        view.SetCurrentViewInputControl(tool, 2);
+        platform::ToolEventQueue().Publish(view.ToolsNow());
+        mgr.capture = nullptr;
+        {
+            const platform::CityReleaseWindow free;
+            host.showsCityView = false;
+            CHECK(view.GZOnMouseDownL(10, 10, 0x10) && mgr.capture == nullptr);
+            CHECK(view.GZOnMouseMove(20, 10, 0x10) && view.GZOnMouseMove(21, 10, 0) && platform::ToolEventQueue().Empty());
+            host.showsCityView = true;
+            CHECK(view.GZOnMouseMove(22, 10, 0x10) && view.GZOnMouseUpL(22, 10, 0) && platform::ToolEventQueue().Empty());   // the lost press's drag
+            CHECK(view.GZOnMouseDownL(11, 10, 0x10) && mgr.capture == self);
+            host.showsCityView = false;
+            CHECK(view.GZOnMouseMove(12, 10, 0x10) && view.GZOnMouseUpL(12, 10, 0) && mgr.capture == nullptr && wait(done));
+        }
+        CHECK(zoomLog.heard == "s:down s:up ");
+        zoomLog.heard.clear();
+        CHECK(view.GZOnMouseDownL(10, 10, 0x10) && view.GZOnMouseMove(20, 10, 0x10) && view.GZOnMouseUpL(20, 10, 0) && zoomLog.heard.empty());   // in a turn
+        const std::uint8_t focus = std::exchange(View3DWinTestAccess::FocusState(view), 1);
+        cRZMessage2Standard moved;
+        moved.SetType(0xa6b79612);
+        CHECK(view.DoMessage(&moved) && zoomLog.heard == "m:move ");
+        View3DWinTestAccess::FocusState(view) = focus;
+        host.showsCityView = true;
+        CHECK(view.RemoveCurrentViewInputControl(false));
+        tool->Release();
+        platform::ToolReplyQueue().Run();
+        platform::ToolEventQueue().Publish(view.ToolsNow());
+        mgr.capture = nullptr;
     }
     TestDragOverPanel(hooks, &host);
     TestToolEventEntry(view, hooks);
