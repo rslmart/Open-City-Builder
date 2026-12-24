@@ -693,6 +693,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
     };
     std::vector<std::vector<std::string>> pictures;
     const auto frame = [&](bool wants) {
+        if (step && wants) platform::CityNeed(platform::CityNeedReason::Frame);   // the simulation thread may have the city
         const platform::NestScope nest;
         const bool turn = step && platform::CityBeginFrame(true, wants);
         if (turn) turnGround();
@@ -770,6 +771,8 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
     control->Shutdown();
     control->Release();
     store.copied = nullptr;
+    cSC43DRender::StaticSetGDriver(nullptr);   // it and the host end here
+    SetRender3DHost(nullptr);
     sc4::SetCellTextureModelHost(nullptr);
     ground.Drop();
     ground.link.FreeReturned([](scene::GroundResource* r) { delete static_cast<scene::LightResource*>(r); });
