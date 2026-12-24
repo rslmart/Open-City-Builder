@@ -6,9 +6,12 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "gz/Buffer.h"
 #include "sc4/Region.h"
@@ -62,6 +65,8 @@ struct FakeHost final : IRegionHost {
     std::uint32_t serialSeed = 0;
     int recordResult = 0;
     bool writeFails = false;
+    std::map<std::string, FakeCity*> byContent;              // a file not in byPath is read by its contents up to '|'
+    std::function<void(const std::string&)> onWrite;         // runs before a record is written (another program's file)
 
     void GetRegionDirectory(cRZString& out) override { out = regionDirectory; }
     void GetRegionDownloadDirectory(cRZString& out) override { out = downloadDirectory; }
@@ -69,14 +74,24 @@ struct FakeHost final : IRegionHost {
     bool ReadRegionalCity(const cIGZString& path, cISC4RegionalCity** out) override {
         readPaths.push_back(path.ToChar());
         auto it = byPath.find(path.ToChar());
-        if (it == byPath.end()) return false;
+        if (it == byPath.end()) {
+            std::ifstream file(path.ToChar());
+            std::string key;
+            std::getline(file, key, '|');
+            it = byContent.find(key);
+            if (it == byContent.end()) return false;
+        }
         it->second->AddRef();
         *out = it->second;
         return true;
     }
+    // as SC4WriteRegionalCity into the file: the record ("|x,z") is appended, unless the write (its close) fails
     bool WriteRegionalCity(const cIGZString& path, cISC4RegionalCity* city) override {
         writtenCities.push_back(std::string(path.ToChar()) + "|" + static_cast<FakeCity*>(city)->name.ToChar());
-        return !writeFails;
+        if (onWrite) onWrite(path.ToChar());
+        if (writeFails) return false;
+        std::ofstream(path.ToChar(), std::ios::app) << '|' << City(city)->x << ',' << City(city)->z;
+        return true;
     }
     void CreateSavePathForCity(const cIGZString& directory, const cIGZString& cityName, std::uint32_t serial,
                                cRZString& out) override {
@@ -530,6 +545,16 @@ int main() {
         city->Release();
     }
 
+    // no staged copy (.new) or set-aside file (.old) is left in the folders a move uses
+    auto noLeftovers = [&]() {
+        for (const auto& folder : {downloads, regions})
+            for (const auto& entry : fs::recursive_directory_iterator(folder)) {
+                const std::string ext = entry.path().extension().string();
+                if (ext == ".new" || ext == ".old") return false;
+            }
+        return true;
+    };
+
     // ---- MoveCity ----------------------------------------------------------------------------------------------
     {
         fs::create_directories(regions / "MoveDst");
@@ -538,7 +563,7 @@ int main() {
         region->SetDirectoryName(cRZString("MoveDst"));
         auto* occupant = new FakeCity(2, 2, 1, 1);
         occupant->savePath = cRZString((regions / "MoveDst" / "O.sc4").string().c_str());
-        Touch(occupant->savePath.ToChar());
+        std::ofstream(occupant->savePath.ToChar()) << "occupant";
         region->InsertCity(occupant);
 
         // A second city in the destination whose serial equals the moving city's old serial: the old
@@ -551,23 +576,21 @@ int main() {
         mover->serial = 500;
         mover->name = cRZString("Mover");
         mover->savePath = cRZString((regions / "MoveDst" / "M.sc4").string().c_str());
-        Touch(mover->savePath.ToChar());
+        std::ofstream(mover->savePath.ToChar()) << "mover";
+        host.byContent["mover"] = mover;
 
         host.serialSeed = 0xabc;
         host.writtenCities.clear();
-        host.readPaths.clear();
         const std::string expectedPath = downloadsDir + "Mover-00000abc.sc4";
-        host.byPath[expectedPath + ".new"] = mover;   // port: the record is written into a copy beside the new path
 
         CHECK(region->MoveCity(nullptr, mover, 2, 2));
         CHECK(occupant->shutdowns == 1);
         CHECK(!fs::exists(occupant->savePath.ToChar()));
         CHECK(!fs::exists((regions / "MoveDst" / "M.sc4").string()));
-        CHECK(fs::exists(expectedPath));
+        CHECK(ReadFile(expectedPath) == "mover|2,2");   // port: the record, written into the copy that took the new name
         CHECK(mover->serial == 0xabc && mover->x == 2 && mover->z == 2);
-        CHECK(host.writtenCities.size() == 1 && host.writtenCities[0] == expectedPath + ".new|Mover");
-        CHECK(!fs::exists(expectedPath + ".new"));
-        CHECK(mover->shutdowns == 1);   // shut down after the region record was written
+        CHECK(host.writtenCities.size() == 1 && mover->shutdowns == 1);   // shut down after the region record was written
+        CHECK(noLeftovers());
 
         // Same city already at the target cell: immediate success, nothing else happens.
         auto* again = new FakeCity(2, 2, 1, 1);
@@ -596,41 +619,57 @@ int main() {
         mover->serial = 777;
         mover->name = cRZString("Mover2");
         mover->savePath = cRZString((regions / "Move2" / "N.sc4").string().c_str());
-        Touch(mover->savePath.ToChar());
+        std::ofstream(mover->savePath.ToChar()) << "mover2";
+        host.byContent["mover2"] = mover;
         host.serialSeed = 0x1234;
         const std::string expectedPath = downloadsDir + "Mover2-00000309.sc4";
-        host.byPath[expectedPath + ".new"] = mover;
         host.writtenCities.clear();
         CHECK(region->MoveCity(nullptr, mover, 1, 1));
         CHECK(mover->serial == 777 && mover->x == 1 && mover->z == 1);
-        CHECK(fs::exists(expectedPath));
+        CHECK(ReadFile(expectedPath) == "mover2|1,1");
         CHECK(host.writtenCities.size() == 1);   // the generated 0x1234 was never needed
 
-        // port: another save has the name: it stays, the imported one takes a free name. Onto an occupied tile, with the
-        // record's write (the close) failing, every file keeps its bytes and name; when it works the tile's city goes
+        // port: an import onto an occupied tile, while two files have names the city could take. Each failure leaves every
+        // file with its name and bytes and nothing staged; only the finished move deletes the tile's former city.
         const std::string import = (regions / "Import.sc4").string(), freePath = downloadsDir + "Mover2 (2).sc4";
-        const std::string third = downloadsDir + "Mover2-00000000.sc4", residentPath = (regions / "Move2" / "R.sc4").string();
-        std::ofstream(expectedPath) << "another save";
+        const std::string third = downloadsDir + "Mover2-00000000.sc4";
         std::ofstream(third) << "a third";
         std::ofstream(import) << "imported";
-        std::ofstream(residentPath) << "resident";
-        auto* resident = new FakeCity(3, 3, 1, 1);
-        resident->savePath = cRZString(residentPath.c_str());
         auto* imported = new FakeCity(5, 5, 1, 1);
         imported->serial = 777;
         imported->name = cRZString("Mover2");
         imported->savePath = cRZString(import.c_str());
-        host.byPath[freePath + ".new"] = imported;
-        for (const bool fails : {true, false}) {
-            host.writeFails = fails;
+        host.byContent["imported"] = imported;
+        auto* resident = new FakeCity(3, 3, 1, 1);
+        auto attempt = [&](const fs::path& residentPath) {
+            std::ofstream(residentPath) << "resident";
+            resident->savePath = cRZString(residentPath.string().c_str());
             region->InsertCity(resident);
-            CHECK(region->MoveCity(nullptr, imported, 3, 3) == !fails);
-            CHECK(ReadFile(expectedPath) == "another save" && ReadFile(third) == "a third");
-            CHECK(ReadFile(fails ? import : freePath) == "imported" && fs::exists(import) == fails && fs::exists(freePath) == !fails);
-            CHECK(fs::exists(residentPath) == fails && (!fails || ReadFile(residentPath) == "resident"));
-            CHECK(!fs::exists(freePath + ".new"));
-        }
+            const bool moved = region->MoveCity(nullptr, imported, 3, 3);
+            CHECK(ReadFile(expectedPath) == "mover2|1,1" && ReadFile(third) == "a third" && noLeftovers());
+            CHECK(fs::exists(residentPath) == !moved && fs::exists(import) == !moved);
+            if (!moved) CHECK(ReadFile(residentPath.string()) == "resident" && ReadFile(import) == "imported");
+            return moved;
+        };
+        // a file that appears under the new name while the copy is staged (another copy of the game, a sync client) stays
+        host.onWrite = [&](const std::string&) { std::ofstream(freePath) << "arrived"; };
+        CHECK(!attempt(regions / "Move2" / "R.sc4") && ReadFile(freePath) == "arrived");
+        host.onWrite = nullptr;
+        fs::remove(freePath);
+        // the record's write (its close) fails
+        host.writeFails = true;
+        CHECK(!attempt(regions / "Move2" / "R.sc4") && !fs::exists(freePath));
         host.writeFails = false;
+        // the tile's city cannot be moved aside (its folder is read-only): nothing is published
+        if (geteuid() != 0) {
+            fs::create_directories(regions / "Move2" / "locked");
+            std::ofstream(regions / "Move2" / "locked" / "R.sc4") << "resident";
+            chmod((regions / "Move2" / "locked").c_str(), 0555);
+            CHECK(!attempt(regions / "Move2" / "locked" / "R.sc4") && !fs::exists(freePath));
+            chmod((regions / "Move2" / "locked").c_str(), 0755);
+        }
+        // and the move that works
+        CHECK(attempt(regions / "Move2" / "R.sc4") && ReadFile(freePath) == "imported|3,3");
         resident->Release();
         imported->Release();
         region->Release();

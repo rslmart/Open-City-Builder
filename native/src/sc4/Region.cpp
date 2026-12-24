@@ -2,7 +2,11 @@
 
 #include <algorithm>
 #include <climits>
+#include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <utility>
+#include <vector>
 #include <set>
 
 #include "gz/Buffer.h"
@@ -446,12 +450,28 @@ void cSC4Region::MoveOverflowCitiesToDownloadDirectory() {
 // moving, reloading and tutorial cities
 //---------------------------------------------------------------------------------------------------------------------
 
+// Port: `path` + ".1" + `suffix`, ".2" ... the first name for which `make` succeeds; `make` creates or renames exclusively, so
+// two moves, or a file that appears meanwhile, never share or replace a name. Empty when none did.
+template <class Make>
+static cRZString MakeUniqueName(const cRZString& path, const char* suffix, Make make) {
+    for (int n = 1; n < 100; ++n) {
+        char tail[32];
+        std::snprintf(tail, sizeof tail, ".%d%s", n, suffix);
+        cRZString name(path);
+        name.AppendChars(tail, std::strlen(tail));
+        if (make(name)) return name;
+        if (!cRZFile::FileExists(name)) break;   // failed for another reason than the name
+    }
+    return cRZString();
+}
+
 // @ 0x1002a4c28: moves `city` to this region's (x, z). Both regions are shut down, the save file is
 // renamed, its region record is updated and this region is initialised again. Port: the original renames the save, over a
 // file that has the new name, edits its record in place, ignores the write and deletes the city on the tile first. Here, as
-// the city save does, the record is written into a copy beside the new path, which takes a name no other file has; the copy
-// takes its place once it is closed and on the disk, and only then are the old save and the tile's former city's save
-// deleted. A failed move leaves every file as it was.
+// the city save does, the record is written into a copy made under a name of its own beside the new path. The move is then
+// a set of renames that never replace a file: the old save and the tile's former city's save aside, the copy to a name no
+// file has, both folders flushed. A failed step undoes the ones before it, so the region opens as before; only a finished
+// move deletes the files set aside.
 bool cSC4Region::MoveCity(cISC4Region* source, cISC4RegionalCity* city, int x, int z) {
     cISC4Region* other = this != source ? source : nullptr;
     cRZAutoRefCount<cISC4RegionalCity>* occupant = GetCity(x, z);
@@ -489,13 +509,10 @@ bool cSC4Region::MoveCity(cISC4Region* source, cISC4RegionalCity* city, int x, i
 
     cRZString newPath;
     RegionHost()->CreateSavePathForCity(cityName, serial, newPath);
-    const bool inPlace = std::strcmp(newPath.ToChar(), savePath.ToChar()) == 0;
-    if (!inPlace && cRZFile::FileExists(newPath)) RegionHost()->CreateSavePathForCity(cityName, 0, newPath);   // 0: a free name
-    cRZString temp(newPath), backup(savePath);
-    temp.AppendChars(".new", 4);   // (not a .sc4: a leftover is never read as a city)
-    backup.AppendChars("_", 1);
-    if (cRZFile::FileExists(temp)) cRZFile::Remove(temp);
-    bool ok = cRZFile::Copy(savePath, temp, false);
+    if (std::strcmp(newPath.ToChar(), savePath.ToChar()) != 0 && cRZFile::FileExists(newPath))
+        RegionHost()->CreateSavePathForCity(cityName, 0, newPath);   // 0: a free name (its own name is free once set aside)
+    cRZString temp = MakeUniqueName(newPath, ".new", [&](const cRZString& name) { return cRZFile::Copy(savePath, name, false); });
+    bool ok = temp.Strlen() != 0;
     if (ok) {
         cRZFile::SetAttribute(temp, cRZFile::kAttrWritable, true);
         cISC4RegionalCity* moved = nullptr;
@@ -508,15 +525,23 @@ bool cSC4Region::MoveCity(cISC4Region* source, cISC4RegionalCity* city, int x, i
             moved->Release();
         }
     }
-    // its own name: the old save is kept beside it until the copy is in place (a rename onto a file fails on Windows)
-    if (ok && inPlace) ok = (!cRZFile::FileExists(backup) || cRZFile::Remove(backup)) && cRZFile::Rename(savePath, backup);
+    std::vector<std::pair<cRZString, cRZString>> renamed;   // (from, to), undone in reverse when a later step fails
+    auto setAside = [&](const cRZString& path) {
+        const cRZString name = MakeUniqueName(path, ".old", [&](const cRZString& n) { return cRZFile::RenameNoReplace(path, n); });
+        if (name.Strlen() != 0) renamed.emplace_back(path, name);
+        return name.Strlen() != 0;
+    };
+    ok = ok && setAside(savePath) && (occupantPath.Strlen() == 0 || setAside(occupantPath));
+    const std::size_t asides = renamed.size();
+    if (ok && (ok = cRZFile::RenameNoReplace(temp, newPath))) renamed.emplace_back(temp, newPath);
+    ok = ok && cRZFile::FlushToDisk(std::filesystem::path(newPath.ToChar()).parent_path()) &&
+         cRZFile::FlushToDisk(std::filesystem::path(savePath.ToChar()).parent_path());
     if (ok) {
-        ok = cRZFile::Rename(temp, newPath) && cRZFile::FlushToDisk(RegionDirectoryPath().ToChar());
-        if (inPlace) ok ? cRZFile::Remove(backup) : cRZFile::Rename(backup, savePath);
-        else if (ok) cRZFile::Remove(savePath);
+        for (std::size_t i = 0; i < asides; ++i) cRZFile::Remove(renamed[i].second);   // (a leftover is not a .sc4)
+    } else {
+        for (auto it = renamed.rbegin(); it != renamed.rend(); ++it) cRZFile::RenameNoReplace(it->second, it->first);
+        if (temp.Strlen() != 0) cRZFile::Remove(temp);
     }
-    if (!ok) cRZFile::Remove(temp);
-    if (ok && occupantPath.Strlen() != 0) cRZFile::Remove(occupantPath);
     Init();
     return ok;
 }

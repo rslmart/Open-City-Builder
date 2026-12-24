@@ -657,6 +657,21 @@ bool cRZFile::Rename(const cIGZString& from, const cIGZString& to) {
     return MovePath(NativePath(from), NativePath(to));
 }
 
+bool cRZFile::RenameNoReplace(const cIGZString& from, const cIGZString& to) {
+#if defined(_WIN32)
+    return ::rename(NativePath(from), NativePath(to)) == 0;   // the CRT's rename never replaces a file
+#else
+    // a hard link fails when the name is taken; a file system without links (FAT, some network shares) checks, then renames
+    if (::link(NativePath(from), NativePath(to)) != 0) {
+        if ((errno != EPERM && errno != ENOTSUP && errno != EOPNOTSUPP) || FileExists(to)) return false;
+        return ::rename(NativePath(from), NativePath(to)) == 0;
+    }
+    if (::unlink(NativePath(from)) == 0) return true;
+    ::unlink(NativePath(to));
+    return false;
+#endif
+}
+
 std::uint32_t cRZFile::GetLength(const cIGZString& path) {
     cRZFile file(path);
     if (!file.Open(1, 2, 1)) return 0xffffffffu;
