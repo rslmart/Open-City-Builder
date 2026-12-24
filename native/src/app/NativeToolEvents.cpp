@@ -14,14 +14,16 @@
 
 namespace native {
 
-// Every caller has the city. With the simulation thread the view may have scrolled without it: the city's camera follows first, so that nothing
-// here picks with the old one. (Only turns scroll so, and only normal mode takes turns: in lockstep there is never any mail.)
+// Every caller has the city. With the simulation thread the view may have scrolled without it: the city's camera follows for the caller's own work,
+// and before each event, so that nothing picks with the old one (the main thread posts where it scrolled to before it queues a click behind it).
+// (Only turns scroll so, and only normal mode takes turns: in lockstep there is never any mail.)
 void HandleToolEvents() {
     using enum platform::ToolEventKind;
     const bool threaded = platform::CityWorkerExists();   // else there is nothing to fetch and nobody to tell
-    if (threaded) TakeCameraMail();
     if (platform::OnMainThread()) platform::ToolReplyQueue().Run();   // a turn: what the tools said before comes first
-    const auto takes = [](const platform::ToolEvent& event) {
+    if (threaded) TakeCameraMail();
+    const auto takes = [threaded](const platform::ToolEvent& event) {
+        if (threaded) TakeCameraMail();   // it may have come with this event, since the last one
         const sc4::cSC4View3DWin* view = platform::OnMainThread() || event.kind == Call ? nullptr : CityView3DWin();
         return !view || view->ToolsTake(event);
     };

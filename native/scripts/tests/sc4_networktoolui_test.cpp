@@ -237,7 +237,7 @@ void ReleaseAsks() {
         },
         nullptr);
     platform::ToolEventQueue().keys = 0;
-    CHECK(Finish({{DownL, 1, 1, 0x11}, {Move, 9, 1, 0x11}, {UpL, 9, 1, 1}}) && !tool->diagonals);
+    CHECK(Finish({{DownL, 1, 1, 0x11}, {Move, 9, 1, 0x10}, {UpL, 9, 1}}) && !tool->diagonals);
     ui->AbortPlacement();
     cRZKeyboard::SetKeyStateFunctions(nullptr, nullptr);
     g_hooks.tool = before;
