@@ -565,6 +565,7 @@ public:
     // Port: a message whose handler shows the city's figures begins / ends: the getters answer from one copy, made at the beginning.
     virtual void FiguresNotice(bool begin) { (void)begin; }
     virtual bool CityExists() = 0;                                    // SL::spCity != nullptr
+    virtual void HoldDataView(bool hold) { (void)hold; }              // port: the view manager's HoldView
     virtual void PostGameMessage(std::uint32_t type) = 0;             // SC4PostMessage2(type,0,0,0,0,null)
     // --- the notification helper at +0x1d0
     virtual INotificationHelper3D* NotificationHelper() = 0;

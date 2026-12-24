@@ -207,6 +207,23 @@ void TestSwitchWork() {
         CHECK(piece->ModelDrawAttributes().shade[3] == original->ModelDrawAttributes().shade[3]);
         for (int corner = 0; corner < 4; ++corner) CHECK(piece->Corner(corner).color[3] == 0x40);
     }
+    // On to the subway view: the pieces stay as they are, without a message; one that left the city's cells goes back, one that turned
+    // to the flag's own alpha (put in while the view was up) gets the view's. A view of another kind goes on from nothing.
+    server.changed.clear();
+    cSC4NetworkOccupant* gone = pieces[0];
+    host.cells[{0, 0}].erase(host.cells[{0, 0}].begin());
+    pieces[1]->SetNetworkFlag(0x4000);
+    server.changed.clear();
+    cISC4CustomView* subways = CreateCustomView(kGZCLSID_cSC4SubwayCustomView);
+    CHECK(!subways->ContinueFrom(nullptr));
+    CHECK(subways->ContinueFrom(view));
+    CHECK(server.changed.size() == 2 && !gone->HasNetworkFlag(0x4000) && gone->Corner(0).color[3] == 0xff);
+    for (cSC4NetworkOccupant* piece : pieces) CHECK(piece == gone || (piece->HasNetworkFlag(0x4000) && piece->Corner(0).color[3] == 0x40));
+    CHECK(static_cast<cSC4UndergroundCustomView*>(view)->TranslucentCount() == 0);
+    view->Release();
+    view = subways;
+    pieces.erase(pieces.begin());
+    gone->Release();
     server.changed.clear();
     view->ShutdownCustomView();
     CHECK(server.changed.size() == pieces.size() && server.other == 0);

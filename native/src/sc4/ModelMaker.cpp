@@ -543,6 +543,8 @@ bool cSC4ModelMaker::DoMessage(cIGZMessage2* message) {
         nModelLODOffset = level < 3 ? level : 2;
         if (level < 1) nModelLODOffset = 0;
         shadowsStale_ = true;
+    } else if (type == kMessageRegionPictureBegin) {
+        wholeCityNow_ = true;   // port: until EndWholeCityLoads
     } else if (type == kMessageSuspendLoading) {
         loadingSuspended_ = true;
         if (backgroundLoading_ && backgroundLoader_) backgroundLoader_->SuspendLoading();
@@ -868,6 +870,7 @@ void cSC4ModelMaker::UpdateModelLoadRect() {
     loadRect_.z1 = RoundUpMagic(rect[3] * 0.0625f);
     focusX_ = RoundMagic(focusX * 0.0625f);
     focusZ_ = RoundMagic(focusZ * 0.0625f);
+    groundRect_ = loadRect_;
     // the original reads the zoom straight out of the view utilities (+0x14), not the cached +0x38
     const int viewZoom = g_host->ViewZoom();
     const int radius = loadRadius_[viewZoom < 0 ? 0 : (viewZoom > 4 ? 4 : viewZoom)];
@@ -1033,14 +1036,21 @@ void cSC4ModelMaker::DoViewFilterChange(void* oldInfo, void* newInfo) {
     viewFilter_ = filter;
     if (deferViewUpdate_ || !occupantManager_) return;
     OccupantList list;
+    const double start = platform::PerfLogOn() ? platform::PerfNowMs() : 0.0;
     occupantManager_->GetOccupantsByOccupantManagerCells(list, nullptr, nullptr, modelFilter_, 0xffffffff);
     if (!list.empty()) {
+        const std::size_t count = list.size();
+        const double listed = platform::PerfLogOn() ? platform::PerfNowMs() : 0.0;
         inViewIteration_ = true;
         for (cISC4Occupant* occupant : list) OccupantFilterIterationFunction(occupant);
         occupantManager_->ReleaseOccupantList(list);
         inViewIteration_ = false;
+        const double shown = platform::PerfLogOn() ? platform::PerfNowMs() : 0.0;
         const SC4RectT<int> city{0, 0, citySizeX_ - 1, citySizeZ_ - 1};
         DoTerrainHidingForCells(city, false);
+        if (platform::PerfLogOn())
+            platform::PerfNote("model maker: view filter changed, %zu occupants listed in %.1f ms, shown or hidden in %.1f ms, terrain hiding %.1f ms", count,
+                               listed - start, shown - listed, platform::PerfNowMs() - shown);
     }
     (void)oldInfo;
 }
@@ -1109,6 +1119,8 @@ void cSC4ModelMaker::RemoveModelsInappropriateForRotation(int rotation) {
 bool cSC4ModelMaker::OccupantFilterIterationFunction(cISC4Occupant* occupant) {
     if (!occupant) return true;
     const bool included = viewFilter_ && viewFilter_->IsOccupantIncluded(occupant);
+    // port: an occupant that was hidden and stays hidden has nothing to take back below (0x20: it animates)
+    bool changes = included || occupant->IsFlagSet(2) || occupant->IsFlagSet(0x20);
     if (included) {
         occupant->SetFlag(2);
     } else {
@@ -1120,12 +1132,27 @@ bool cSC4ModelMaker::OccupantFilterIterationFunction(cISC4Occupant* occupant) {
     }
     if (cISC43DPlaceableObject* placeable = Placeable(occupant)) {
         placeable->AddRef();
-        if (included && placeable->GetModelCount() == 0) AddModels(occupant, zoom_, rotation_, type, false);
+        changes = changes || placeable->IsVisible();
+        if (included && placeable->GetModelCount() == 0 && NeedsModelsNow(occupant, placeable, type)) AddModels(occupant, zoom_, rotation_, type, false);
         placeable->SetVisibility(included);
         placeable->Release();
     }
-    if (animationCoordinator_) animationCoordinator_->SetOccupantAnimation(occupant, included);
+    if (animationCoordinator_ && changes) animationCoordinator_->SetOccupantAnimation(occupant, included);
     return true;
+}
+
+// Port: the original tries again, at every change of the view's filter, to make the models of every shown occupant that has none.
+// Two kinds need no try. One was tried for this zoom and rotation and has none there (too small to see, or none in its exemplar);
+// whatever changes that takes the marks away (RemoveAll). A network piece keeps the marks of every zoom, so it is tried again. The
+// other stands outside the view on cells the running load has yet to come to: the load makes its models in its own time.
+bool cSC4ModelMaker::NeedsModelsNow(cISC4Occupant* occupant, cISC43DPlaceableObject* placeable, std::uint32_t type) const {
+    if (type != kModelOccupantTypeNetwork && (placeable->GetZoomLevelsCreatedFor() >> (zoom_ & 0x1f) & 1) != 0 &&
+        (placeable->GetRotationsCreatedFor() >> (rotation_ & 0x1f) & 1) != 0) return false;
+    if (wholeCityNow_ || !backgroundLoading_ || !backgroundLoader_ || !loadTaskActive_) return true;
+    SC4CellRect cells{};
+    occupant->GetBoundingCityCells(cells);
+    const bool inView = groundRect_.x0 <= cells.x1 && cells.x0 <= groundRect_.x1 && groundRect_.z0 <= cells.z1 && cells.z0 <= groundRect_.z1;
+    return inView || !backgroundLoader_->StillComesTo(cells);
 }
 
 bool cSC4ModelMaker::AddModels(cISC4Occupant* occupant, int zoom, int rotation, std::uint32_t type, bool visible) {
@@ -1685,7 +1712,23 @@ bool cSC4ModelMaker::DoTerrainHidingForCells(const SC4RectT<int>& rect, bool hid
         const int low[2] = {rect.x0, rect.z0}, high[2] = {rect.x1, rect.z1};
         // the current view's filter (+0x58 on i386): the normal view leaves the underground pieces out, the pipe and
         // subway views let them hide the ground above them
-        occupantManager_->GetOccupantsByStandardCityCells(occupants, low, high, viewFilter_, 0xffffffffu);
+        // port: only the types that hide anything (terrainHidingFilter_) are asked of the view's filter; the loop below skips the rest.
+        // Over the whole city the box leaves nothing out, so the type comes first there.
+        struct HidingFilter final : cSC4OccupantFilter {
+            cISC4OccupantFilter* types = nullptr;
+            cISC4OccupantFilter* view = nullptr;
+            bool boxFirst = false;
+            bool IsOccupantIncluded(cISC4Occupant* occupant) override {
+                return (!types || types->IsOccupantTypeIncluded(occupant->GetType())) && (!view || view->IsOccupantIncluded(occupant));
+            }
+            bool AskAfterBox() const override { return boxFirst; }
+        } filter;
+        filter.AddRef();
+        filter.types = terrainHidingFilter_;
+        filter.view = viewFilter_;
+        const bool wholeCity = sizeX == citySizeX_ && sizeZ == citySizeZ_;
+        filter.boxFirst = !wholeCity && viewFilter_ && viewFilter_->AskAfterBox();
+        occupantManager_->GetOccupantsByStandardCityCells(occupants, low, high, &filter, 0xffffffffu);
         for (cISC4Occupant* occupant : occupants) {
             if (!occupant) continue;
             const std::uint32_t type = occupant->GetType();

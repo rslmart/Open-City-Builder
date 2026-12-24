@@ -3,6 +3,8 @@
 // exemplar is missing (0x0048cf10) and a city without occupants: every cell is an empty cell.
 #include <cstdint>
 #include <cstdio>
+#include <set>
+#include <utility>
 #include <vector>
 
 #include "sc4/ModelBackgroundLoader.h"
@@ -194,6 +196,36 @@ int main() {
         CHECK(loader->PendingCellCount() == 400 && loader->Tasks().empty());   // the smaller rectangle, whole
         loader->CancelAllLoadTasks();
         CHECK(loader->PendingCellCount() == 0 && loader->Tasks().empty());
+        loader->Release();
+    }
+
+    {   // StillComesTo: every cell it names is one the spiral has not handed out, at every point of a load off the city's middle
+        host = Host();
+        auto* loader = new cSC4ModelBackgroundLoader();
+        loader->AddRef();
+        loader->Init(nullptr);
+        const SC4RectT<int> rect{2, 0, 31, 29};
+        const Point focus{7, 20};
+        CHECK(!loader->StillComesTo({30, 5, 30, 5}));         // nothing loads
+        loader->StartLoadingForZoomAndRotation(0, 0, rect, focus);
+        auto walk = sc4::SpiralIterator::Unbounded();
+        walk.SetClipRect(rect.x0, rect.z0, rect.x1, rect.z1);
+        walk.Reset(focus.x, focus.z);
+        std::set<std::pair<int, int>> gone;
+        host.step = 20000;                                     // one refill of work (80 empty cells) a pass
+        int named = 0, wrong = 0;
+        for (int pass = 0; pass < 100 && !loader->Tasks().empty(); ++pass) {
+            for (int x = rect.x0; x <= rect.x1; ++x)
+                for (int z = rect.z0; z <= rect.z1; ++z)
+                    if (loader->StillComesTo({x, z, x, z})) { ++named; wrong += static_cast<int>(gone.count({x, z})); }
+            loader->RunLoadThreadSlice();
+            for (int x = 0, z = 0; gone.size() < loader->PendingCellCount() && walk.GetNext(x, z);) gone.insert({x, z});
+        }
+        CHECK(named > 2000 && wrong == 0 && gone.size() == 900);
+        loader->StartLoadingForZoomAndRotation(0, 0, rect, focus);
+        CHECK(loader->StillComesTo({30, 5, 30, 5}) && !loader->StillComesTo({42, 5, 42, 5}) && !loader->StillComesTo({7, 5, 7, 20}));
+        loader->SuspendLoading();
+        CHECK(!loader->StillComesTo({30, 5, 30, 5}));
         loader->Release();
     }
 

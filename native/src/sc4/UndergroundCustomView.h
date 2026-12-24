@@ -32,6 +32,8 @@ public:
     virtual bool InitCustomView() = 0;
     virtual bool ShutdownCustomView() = 0;
     virtual void RefreshCustomView() = 0;
+    // Port: this view starts and `previous` ends, both at once, for less than the two cost apart. False: nothing was done.
+    virtual bool ContinueFrom(cISC4CustomView* previous) { (void)previous; return false; }
 };
 
 class IUndergroundCustomViewHost {
@@ -58,6 +60,7 @@ public:
     bool InitCustomView() override;                                   // 0x0013ae90
     bool ShutdownCustomView() override;                               // 0x0013b474
     void RefreshCustomView() override {}                              // 0x0067880c (empty)
+    bool ContinueFrom(cISC4CustomView* previous) override;
 
     void SetRoadsTranslucent(int x, int z);                           // 0x0013ad46
     void DoOccupantInserted(cISC4Occupant* occupant);                 // 0x0013aa7a
@@ -69,6 +72,7 @@ private:
     std::uint32_t refs_ = 0;
     std::list<cSC4NetworkOccupant*> pieces_;   // +0x10
     std::uint32_t networkGziid_;               // +0x18
+    bool continues_ = false;                   // port: in ContinueFrom
 };
 
 // The data views' custom view by class id (GZCOM CreateInstance(clsid, 0x8a175d6b)): the pipe or subway view, or null for a class

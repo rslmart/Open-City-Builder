@@ -134,8 +134,9 @@ struct FakeHost final : IWinMapViewHost {
     std::vector<std::uint32_t> levels;
     std::vector<std::pair<bool, bool>> terrainDisplays;
     cISC4OccupantFilter* viewFilter = nullptr;   // the last one set (one reference)
-    int waterFilterAsks = 0;
+    int waterFilterAsks = 0, filtersSet = 0;
     void SetViewFilter(cISC4OccupantFilter* filter) override {
+        ++filtersSet;
         if (filter) filter->AddRef();
         if (viewFilter) viewFilter->Release();
         viewFilter = filter;
@@ -695,6 +696,31 @@ void TestViewStack() {
     CHECK(f.view->viewStack().size() == 1);
     f.view->PopView(7);
     CHECK(f.view->viewStack().empty());
+
+    // From one tool's view to the next one's: under a hold the filter changes once, to the last view; an empty change changes nothing.
+    auto* activate = new cRZMessage2Standard();
+    activate->SetType(kWinMapMsgViewActivate);
+    f.view->DoMessage(static_cast<cIGZMessage2*>(activate));
+    activate->Release();
+    f.host.cityX = f.host.cityZ = 4;
+    f.host.sink.width = f.host.sink.height = 16;
+    f.host.hasExemplar = true;
+    f.view->PushView(5);
+    f.host.filtersSet = 0;
+    f.view->HoldView(true);
+    f.view->PopView(5);
+    f.view->HoldView(true);
+    f.view->PushView(7);
+    f.view->HoldView(false);
+    CHECK(f.host.filtersSet == 0);
+    f.view->HoldView(false);
+    CHECK(f.host.filtersSet == 1 && f.view->viewStack().back() == 7);
+    f.view->HoldView(true);
+    f.view->HoldView(false);
+    f.view->HoldView(false);   // one too many does nothing
+    CHECK(f.host.filtersSet == 1);
+    f.view->PopView(7);
+    CHECK(f.host.filtersSet == 2);
 }
 
 void TestCommandRouting() {

@@ -212,6 +212,20 @@ void cSC4ModelBackgroundLoader::DropSimulatorPause() {
     commandsPending_ = !commands_.empty();
 }
 
+// Port: the spiral hands out rings around the focus, so a cell further out than the ring it is on is still to come. The margin of one
+// covers the step from ring to ring. The middle cell must be one of the load's own.
+bool cSC4ModelBackgroundLoader::StillComesTo(const SC4CellRect& cells) const {
+    if (tasks_.empty() || suspended_ || tasks_.front().kind != 0) return false;
+    const Task& task = tasks_.front();
+    const int x = (cells.x0 + cells.x1) >> 1, z = (cells.z0 + cells.z1) >> 1;
+    if (x < task.rect.x0 || x > task.rect.x1 || z < task.rect.z0 || z > task.rect.z1) return false;
+    if (task.focus.x < task.rect.x0 || task.focus.x > task.rect.x1 || task.focus.z < task.rect.z0 || task.focus.z > task.rect.z1) return false;
+    const int ring = task.state == 0 ? 0 : std::max(std::abs(spiral_.x - task.focus.x), std::abs(spiral_.z - task.focus.z));
+    const int outX = std::max({cells.x0 - task.focus.x, task.focus.x - cells.x1, 0});
+    const int outZ = std::max({cells.z0 - task.focus.z, task.focus.z - cells.z1, 0});
+    return std::max(outX, outZ) > ring + 1;
+}
+
 void cSC4ModelBackgroundLoader::CancelAllLoadTasks() {   // 0x0048cd60
     tasks_.clear();
     pendingCells_.clear();
