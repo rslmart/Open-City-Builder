@@ -1017,6 +1017,9 @@ public:
     bool IsScrolling() const { return scrolling_; }
     bool IsScrollStopping() const { return scrollStopping_; }
     bool IsSimHiddenPaused() const { return simHiddenPaused_; }
+    // Port (built-in mod "simthread"): the next paint moves the view, or lets the simulation go on again. While the simulation is only
+    // held the paints need no city.
+    bool NeedsTurn() const { return scrolling_ || SimHiddenOver(); }
     void DoTemporarySimHiddenResume();                             // @ 0x100781a20
     bool ProcessKeyDown(std::uint32_t key, std::uint32_t modifiers);   // @ 0x100782ba2
     bool ProcessKeyUp(std::uint32_t key, std::uint32_t modifiers);     // @ 0x100782d20
@@ -1113,6 +1116,7 @@ protected:
     ISimulatorPauseSink* simulatorToPause_ = nullptr;   // +0x238 (borrowed; vslots 0x50 / 0x68)
     cRZTimer simHiddenTimer_{cRZTimer::kMilliseconds};  // +0x248
     bool simHiddenPaused_ = false;                      // +0x260
+    bool SimHiddenOver() const { return simHiddenPaused_ && simHiddenTimeoutMs_ < simHiddenTimer_.GetElapsedTimeU32(); }
     std::uint32_t simHiddenTimeoutMs_ = 2000;           // +0x264
     bool paintEnabled_ = false;                         // +0x244 (Init and Shutdown clear it; GZPaint needs it)
     cIGZWin* viewManagerSource_ = nullptr;              // +0x498 (set by AddGUI; GetViewManager queries it, RemoveGUI shuts it down)

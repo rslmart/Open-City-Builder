@@ -191,7 +191,8 @@ int main() {
                 held->blob = static_cast<cIGZPersistBinaryResource*>(raw);
                 held->length = held->blob->GetDataLength();
                 const scene::Handle handle = link.Insert(held, 100);
-                link.PacketBody() = {handle};
+                link.PacketBody().clear();
+                if (!link.Lost()) link.PacketBody().push_back(handle);   // else it was not sent: the drawing may start this late on a busy machine
                 link.Publish();
                 link.Remove(handle);
                 link.PacketBody().clear();

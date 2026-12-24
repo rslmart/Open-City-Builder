@@ -419,6 +419,7 @@ public:
     void SetGhostModels(bool enabled) override { sc4::cSC4Automaton::sGhostModelsEnabled = enabled; }   // cSC4Automaton::SetGhostModelsEnabled
     bool CurrentInputControlIsPlayerDrive() override { return NativeCurrentInputControlIsPlayerDrive(); }
     void InTurn(const std::function<void()>& call) override { native::InTurn(call); }
+    bool CameraWaits() override { return native::WaitsForTurn(); }
     IAutomataCameraControl* CameraControl() override { return NativeAutomataCameraControl(); }
     // kDoAutoZoomAndRotationChanges (bool 37, SL::spRenderProperties +0x18 -> +0x978): following an automaton zooms in
     bool CameraFollowFast() override { cSC4RenderProperties* p = RenderProperties(); return p && p->BoolValue(37); }

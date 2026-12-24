@@ -5,6 +5,8 @@
 // the mission-panel / secondary-menu teardown, the progress screen, the animation recorder, the tool
 // invokers, the two picks, the global effect triggers, the frame (GZPaint) and DoMessage(cGZMessage&).
 // See src/sc4/View3DWin.h for the offsets, the seams and the quirks.
+#include "SDL.h"
+
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -1958,6 +1960,18 @@ int main() {
         CHECK(View3DWinTestAccess::SimHidden(*view));
         CHECK(view->GZPaint());
         CHECK(View3DWinTestAccess::SimHidden(*view));
+        // port: held after a jump, the view asks for no turn; it does when the time is over, for the paint that ends the hold
+        CHECK(!view->NeedsTurn());
+        const int resumes = host.pauseSink.resumes;
+        g_ticks += 1900;   // the timers' clock here
+        CHECK(!view->NeedsTurn());
+        g_ticks += 200;
+        CHECK(view->NeedsTurn() && View3DWinTestAccess::SimHidden(*view));
+        CHECK(view->GZPaint());
+        CHECK(!View3DWinTestAccess::SimHidden(*view) && host.pauseSink.resumes == resumes + 1 && !view->NeedsTurn());
+        View3DWinTestAccess::Scrolling(*view) = true;
+        CHECK(view->NeedsTurn());
+        View3DWinTestAccess::Scrolling(*view) = false;
         // A deferred message is drained only when popups are safe.
         auto* deferred = new cRZMessage2Standard();
         deferred->SetType(0x5150);

@@ -586,9 +586,11 @@ void TestTurnNeeds() {   // paused, an advice waits and its tick posts itself ag
     tick.SetType(kAdvisorPopupMessageShow);
     CHECK(tracker.Needs(&tick) == Need::No);
     tracker.Pending().emplace_back(&advice);
-    CHECK(tracker.Needs(&tick) == Need::Later);
+    CHECK(tracker.Needs(&tick) == Need::Idle);
     CHECK(tracker.DoMessage(&tick));
-    CHECK(host.server.posts.size() == 1 && tracker.Needs(&tick) == Need::Later);
+    CHECK(host.server.posts.size() == 1 && tracker.Needs(&tick) == Need::Idle);
+    host.simulatorPaused = false;
+    CHECK(tracker.Needs(&tick) == Need::Later);
     tracker.Pending().clear();
 }
 

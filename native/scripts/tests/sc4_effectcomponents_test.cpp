@@ -46,6 +46,7 @@ struct Host final : IEffectsHost {
     bool HasSoundSystem() override { return sound; }
     bool later = false;   // as on the simulation thread
     std::vector<std::function<void()>> calls;
+    bool CameraWaits() override { return later; }
     void OnMainThread(std::function<void()> call) override { later ? calls.push_back(std::move(call)) : call(); }
     void Run() { for (const auto& call : std::exchange(calls, {})) call(); }
 };
@@ -143,7 +144,12 @@ int main() {
     CHECK(host.camera.targets == 1);
     host.Run();
     CHECK(host.camera.targets == 2 && effect->Following());
+    effect->ApplyEffect(0.1f);                     // it has not moved: no turn for it
+    CHECK(host.calls.empty());
+    local.translation[0] = 101;
+    effect->SetTransforms(parent, local);
     effect->ApplyEffect(0.1f);
+    CHECK(host.calls.size() == 1);
     effect->DoMessage(moved);                      // the user took the camera before that turn
     host.Run();
     CHECK(host.camera.targets == 2);

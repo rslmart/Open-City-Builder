@@ -536,6 +536,7 @@ public:
     virtual bool CurrentInputControlIsPlayerDrive() = 0;                              // SL::spView3D 0xc0 -> 0x28 == 0x2b709676
     // Port (built-in mod "simthread"): the camera is the main thread's. On the simulation thread the call waits for its next turn.
     virtual void InTurn(const std::function<void()>& call) { call(); }
+    virtual bool CameraWaits() { return false; }   // ... and here it would
     virtual IAutomataCameraControl* CameraControl() = 0;                              // SL::spRenderer vslot 0x80
     virtual bool CameraFollowFast() = 0;                                              // SL::spRenderProperties +0x18 -> +0x978
     virtual float TerrainHeight(float x, float z) = 0;                                // SL::spTerrain vslot 0x60

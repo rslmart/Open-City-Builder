@@ -251,10 +251,17 @@ bool cSC4MySimBalloonWinProc::set_new_balloon() {
 }
 
 platform::TurnNeeds::Need cSC4MySimBalloonWinProc::Needs(cIGZMessage2*) const {
-    if (state_ != 1 && state_ != 3) return Need::Later;
+    const auto over = [this](int period) { return timer_.GetElapsedTimeU32() > static_cast<std::uint32_t>(period); };
+    const bool active = !sim_ || sim_->IsActive();
+    if (state_ == 5) return active ? Need::Later : Need::Idle;
+    if (state_ == 2) return over(fade_) || !active ? Need::Later : Need::Idle;
+    if (state_ == 4) {   // hidden: until there is something to say, or the last advice to put away
+        const bool advice = advice_ || (sim_ && (sim_->GetCurrentBalloonAdvice() || sim_->GetCurrentBalloonEventAdvice()));
+        return (advice && over(hidden_)) || !active ? Need::Later : Need::Idle;
+    }
     int x = atX_, y = atY_;
     if (sim_ && sim_->GetCurrentScreenLocationXY(&x, &y) && (x != atX_ || y != atY_)) return Need::Now;
-    return timer_.GetElapsedTimeU32() > static_cast<std::uint32_t>(state_ == 1 ? fade_ : shown_) || (sim_ && !sim_->IsActive()) ? Need::Now : Need::Later;
+    return over(state_ == 1 ? fade_ : shown_) || !active ? Need::Now : Need::Idle;
 }
 
 bool cSC4MySimBalloonWinProc::DoMessage(cIGZMessage2* message) {

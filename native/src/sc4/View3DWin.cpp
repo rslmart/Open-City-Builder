@@ -3623,8 +3623,7 @@ bool cSC4View3DWin::GZPaint() {                                             // 0
                 }
                 if (scrolled && !(host_ && host_->KeepSimulatorRunningWhileViewMoves())) DoTemporarySimHiddenPause();
             }
-            if (simHiddenPaused_ && simHiddenTimeoutMs_ < simHiddenTimer_.GetElapsedTimeU32())
-                DoTemporarySimHiddenResume();
+            if (SimHiddenOver()) DoTemporarySimHiddenResume();
             std::uint32_t frame = 0;
             if (!deferredPumpEnabled_ && host_) frame = host_->SimulationFrameCounter();
             if (renderer_) {
