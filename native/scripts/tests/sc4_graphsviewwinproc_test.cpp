@@ -1,10 +1,13 @@
 // cSC4GraphsViewWinProc — the graphs window procedure: window wiring, option / expand handling and the exemplar ->
 // graph -> history-warehouse data feed. Uses fake windows (fake_winmgr.h), a fake graph host (fake_graph.h) and a fake
 // history / exemplar host, so no game data is needed.
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <map>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "fake_graph.h"
@@ -217,6 +220,7 @@ struct Host final : IGraphsViewHost {
     }
     bool HistoryPoint(std::uint32_t series, const cIGZDate& date, float& value) override {
         CHECK(!platform::tShowing);   // copied, not read while the graph is built
+        CHECK(platform::OwnsCityLock());   // and with the city
         ++historyCalls;
         value = static_cast<float>(series) * 10.0f + static_cast<float>(date.DayNumber() % 7);
         return true;
@@ -324,6 +328,91 @@ std::vector<float> ExpectedLineSeries(const std::vector<std::uint32_t>& valueIds
 }
 
 }  // namespace
+
+// Makes the calls for the city, as the simulation thread does between two ticks.
+struct SimHooks final : platform::CityWorkerHooks {
+    bool CanTick() override { return false; }
+    double MsUntilTick() override { return 1.0; }
+    std::uint32_t Tick(std::uint32_t) override { return 1; }
+    void HandleToolEvents() override { platform::ToolEventQueue().DrainCalls(); }
+};
+int g_taken = 0;   // the times this thread got the city
+
+// What the shown graph holds.
+std::vector<std::vector<float>> Data(cSC4GraphsViewWinProc* proc) {
+    std::vector<std::vector<float>> data;
+    if (auto* line = dynamic_cast<gz::cGZLineGraph*>(proc->Graph()))
+        for (std::size_t i = 0; i < line->SeriesCount(); ++i) data.push_back(line->Series(i));
+    else if (auto* bar = dynamic_cast<gz::cGZBarGraph*>(proc->Graph()))
+        for (std::size_t i = 0; i < bar->SeriesCount(); ++i) data.push_back(bar->Series(i));
+    return data;
+}
+
+// Port (simulation thread): open, the graph follows the months without the city; shown without it, the panel appears filled.
+void TestWithoutCity(cSC4GraphsViewWinProc* proc, Host& host, Tree& tree) {
+    using Need = platform::TurnNeeds::Need;
+    FakeMessage month;
+    month.type = kMonthly;
+    // What this thread reads with the city, which is what is to be shown without it too.
+    const std::uint32_t day = host.simDay;
+    host.simDay = day + 800;
+    proc->ShowGraphType(2);
+    const auto bars = Data(proc);
+    host.simDay = day + 400;
+    proc->ShowGraphType(1);
+    const auto later = Data(proc);
+    host.simDay = day;
+    proc->RefreshGraph();
+    CHECK(!bars.empty() && !later.empty() && Data(proc) != later);
+
+    platform::MarkMainThread();
+    SimHooks sim;
+    platform::CityStartWorker(platform::SimThreadMode::Normal, &sim);
+    platform::SetCityReacquireHook([] { ++g_taken; });
+    // Waits for the calls made so far and shows their answers.
+    const auto settle = [] {
+        std::atomic<bool> done{false};
+        platform::CityCall([&] { done = true; });
+        const double limit = platform::PerfNowMs() + 5000;
+        while (!done && platform::PerfNowMs() < limit) std::this_thread::sleep_for(std::chrono::microseconds(200));
+        CHECK(done);
+        platform::ToolReplyQueue().Run();
+    };
+    {
+        const platform::CityReleaseWindow window;
+        g_taken = 0;
+        platform::CityCall([&] { host.simDay = day + 400; });
+        CHECK(proc->Needs(&month) == Need::Free && proc->DoMessage(&month));
+        settle();
+        CHECK(Data(proc) == later);
+
+        // Another option while the month's samples are under way: the new graph only.
+        platform::CityCall([&] { host.simDay = day + 800; });
+        proc->DoMessage(&month);
+        proc->ShowGraphType(2);
+        settle();
+        CHECK(proc->GraphStyle() == 2 && Data(proc) == bars);
+
+        proc->HideWindow();
+        CHECK(proc->Needs(&month) == Need::No);
+        proc->ShowWindow();
+        CHECK(proc->IsVisible() && !tree.frame->IsVisible() && !tree.expanded->IsVisible());
+        settle();
+        CHECK(tree.frame->IsVisible() && tree.expanded->IsVisible() && Data(proc) == bars);
+
+        // Hidden again before the answer: it stays hidden.
+        proc->HideWindow();
+        proc->ShowWindow();
+        proc->HideWindow();
+        settle();
+        CHECK(!proc->IsVisible() && !tree.frame->IsVisible());
+        CHECK(g_taken == 0);
+    }
+    platform::FinishCityCalls();
+    platform::CityShutdownRelease();
+    host.simDay = day;
+    proc->ShowWindow();
+}
 
 int main() {
     Host host;
@@ -559,12 +648,14 @@ int main() {
         CHECK(proc->Needs(&month) == Need::No && proc->DoMessage(&month) && host.historyCalls == before);
         proc->ShowWindow();
         const int shown = host.historyCalls;
-        CHECK(proc->Needs(&month) == Need::Later && proc->DoMessage(&month) && host.historyCalls > shown);
+        CHECK(proc->Needs(&month) == Need::Free && proc->DoMessage(&month) && host.historyCalls > shown);
         proc->HideWindow();
     }
     CHECK(!tree.frame->IsVisible() && !tree.expanded->IsVisible() && !tree.collapsed->IsVisible());
     proc->ShowWindow();
     CHECK(proc->IsVisible() && proc->Graph() != nullptr);
+
+    TestWithoutCity(proc, host, tree);
 
     // ---- Shutdown -------------------------------------------------------------------------------------------
     CHECK(proc->Shutdown());

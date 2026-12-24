@@ -741,11 +741,12 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
         out.timeRemainingSeconds = now.missionRemaining;
         return now.missions;
     }
-    void MissionPanelTexts(MissionPanelState& out) override {   // a message of the manager's asks, in the turn
+    void MissionPanelTexts(MissionPanelState& out) override {   // asked with the city: in a turn, or by call
         const platform::ShowScope city(false);
         platform::AssertCityOwner("the mission panel's texts");
         auto* m = SituationManager();
         const cISC4CitySituationAdvice* situation = m ? m->GetActiveSituation() : nullptr;
+        out.active = situation != nullptr;
         out.hasCondition = situation && situation->GetSuccessConditionText(out.condition);
         if (out.hasCondition) out.progress = situation->GetProgressText(static_cast<std::uint16_t>(m->GetCurrentTargetIndex()));
     }

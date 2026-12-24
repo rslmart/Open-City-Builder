@@ -1895,6 +1895,7 @@ void cSC4View3DWin::SetCursorText(std::uint32_t id, std::uint32_t order, const c
 
 void cSC4View3DWin::HideMissionStatusPanel() {                              // 0x100792e7e
     if (!missionPanel_) return;
+    missionToken_.Cancel();
     ChildDelete(missionPanel_);
     cIGZWin* panel = missionPanel_;
     missionPanel_ = nullptr;
@@ -4163,6 +4164,7 @@ platform::TurnNeeds::Need cSC4View3DWin::Needs(cIGZMessage2* message) const {
         case 0x44778231u: case 0x66956814u: case 0x66956816u:   // the clock, the day with the population, the mayor's rating
         case 0x44778233u:                                       // the clock's light: the simulation thread sets it itself (TickLighting)
         case 0x4a7fb7e9u: case 0xaa7fb7e0u: case 0x4a7fb7e2u:   // the speed, a pause
+        case 0xabbbca64u: case 0xac083d7du:                     // a mission begins, ends, moves on: its texts are asked by call
             return Need::Free;   // the published figures, or the message's
         case 0xa6b79602u: case 0xa6b79621u:                     // a step has zoomed or turned the view: the zoom buttons, the pause, what is under the mouse
             return Need::Later;
@@ -4453,8 +4455,25 @@ void cSC4View3DWin::UpdateMayorRatingBar() { if (host_) host_->MayorRatingChange
 // the progress line (shown only when it has text).
 void cSC4View3DWin::UpdateMissionProgress(cIGZUnknown* mission, std::uint32_t state) {
     if (!missionPanel_ || !host_) return;
+    missionToken_.Cancel();
     IView3DWinHost::MissionPanelState now;
     if (!host_->MissionPanelStateNow(now)) return;
+    // Port (simulation thread): a message may be a copy, without its situation, and the texts are the city's (one runs a script).
+    const bool copied = platform::CityWorkerExists() && platform::CitySimThreadMode() == platform::SimThreadMode::Normal;
+    if (copied && state != 0) {
+        return platform::CityCall(missionToken_, [host = host_] {
+            IView3DWinHost::MissionPanelState texts;
+            host->MissionPanelTexts(texts);
+            return texts;
+        }, [this](const IView3DWinHost::MissionPanelState& texts) { ShowMissionProgress(texts.active, texts.active && texts.hasCondition, texts); });
+    }
+    const bool named = mission || copied;   // copied: state 0, which only fits the box
+    const bool texts = named && state != 0 && now.active && (host_->MissionPanelTexts(now), now.hasCondition);
+    ShowMissionProgress(named, texts, now);
+}
+
+void cSC4View3DWin::ShowMissionProgress(bool mission, bool texts, const IView3DWinHost::MissionPanelState& now) {
+    if (!missionPanel_) return;
     cIGZWin* summary = missionPanel_->GetChildWindowFromID(kMissionSummaryId);
     cIGZWin* progressText = summary ? summary->GetChildWindowFromID(kMissionProgressTextId) : nullptr;
     cRZString progress;
@@ -4462,7 +4481,7 @@ void cSC4View3DWin::UpdateMissionProgress(cIGZUnknown* mission, std::uint32_t st
         cRZString none;
         host_->LocalisedString(0x6a231ea4u, 0xac2bd618u, none);
         nsGZWinUtils::SetWindowCaption(missionPanel_, kMissionConditionId, none);
-    } else if (state != 0 && now.active && (host_->MissionPanelTexts(now), now.hasCondition)) {
+    } else if (texts) {
         nsGZWinUtils::SetWindowCaption(missionPanel_, kMissionConditionId, now.condition);
         progress = now.progress;
         nsGZWinUtils::SetWindowCaption(missionPanel_, kMissionProgressId, progress);

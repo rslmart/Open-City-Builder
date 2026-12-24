@@ -1107,6 +1107,8 @@ public:
     void UpdateAmbientLightLevel();                                // @ 0x100788bfc (PARTIAL: host)
     void UpdateMayorRatingBar();                                   // @ 0x100788084 (PARTIAL: host)
     void UpdateMissionProgress(cIGZUnknown* mission, std::uint32_t state);   // @ 0x100787b66 (i386 0x005285e6)
+    void ShowMissionProgress(bool mission, bool texts, const IView3DWinHost::MissionPanelState& now);   // port: its windows' half
+    platform::CityToken missionToken_;                                        // port
     bool AddBackgroundImageToRenderer();                           // @ 0x100787334 (i386 0x005232b4)
     // --- the panel commands (PARTIAL: the menu builders behind HandleButtonActivated / DoPanelCommandGUI)
     void HandleButtonActivated(cIGZWin* window, cGZMessage& message);   // @ 0x10078afde (PARTIAL)
