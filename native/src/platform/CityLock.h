@@ -150,7 +150,7 @@ struct CityLockState {
     bool quit = false;                         // persistent once set; with the lock held
     bool stepsAlone = false;                   // with the lock held: ... and come without a turn too (the frames go by turns)
     bool stepsHere = false, stepAsked = false; // with the lock held: the steps are the simulation thread's; one is due (CityHandStep)
-    bool cityUp = true, handOver = false;      // the main thread's: a city is up (else nocity; CityStartWorker); its load has yet to give the city back
+    bool cityUp = false, handOver = false;     // the main thread's: a city is up (else nocity; CityStartWorker); its load has yet to give the city back
     std::uint64_t lockstepAsked = 0;           // lockstep requests (with the lock held) ...
     std::uint32_t lockstepTick = 0;            // ... and the tick number each carries
     // the worker's sleep, and what the main thread waits for while it is released (under wakeMutex)
