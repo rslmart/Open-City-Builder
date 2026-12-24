@@ -140,6 +140,7 @@
 #include "rz/cRZTimer.h"
 #include "s3d/Camera.h"
 #include "s3d/S3DMath.h"
+#include "sc4/CameraControl.h"
 #include "sc4/MoverScene.h"
 #include "sc4/DrawContext.h"
 #include "sc4/EffectDescriptions.h"
@@ -407,8 +408,10 @@ namespace sc4 {
 class cSC43DRender final : public cISC43DRender,
                            public cIGZMessageTarget2,
                            public cIGZSerializable,
-                           public platform::MainSide {
+                           public platform::MainSide,
+                           public platform::TurnNeeds {
 public:
+    Need Needs(cIGZMessage2* message) const override;   // port: a zoom and a rotation that a step makes are heard in it
     // The view utilities reach the camera through their host pointer (+8); the original stores the renderer itself
     // and calls its vslot 0x70. The port keeps the renderer's three base vtables (primary / message target /
     // serializable) exactly as the binary has them, so the one-method host is a small adapter instead.
@@ -694,13 +697,20 @@ public:
     void SceneModelChanged(s3d::cIS3DModelInstance* model);
     SC4ViewUtilities* DrawnView() { return GetViewUtilities(); }   // for the static view's draw
     // The drawing has a view of its own (built-in mod "simthread"), and GetViewUtilities, GetCamera and GetCameraControl give it to the main
-    // thread while that has not the city: the picture and the windows over it go by it. It scrolls without the city; a zoom, a rotation and
-    // every other move is made in a turn or a step, and comes to it from there.
+    // thread while that has not the city: the picture and the windows over it go by it. It scrolls without the city. A zoom or a rotation
+    // is asked for and made by the next step; the view that it had stays, with its picture, until that step's whole picture of the new
+    // one is taken. Every other move is made in a turn or a step, and comes to it from there.
     void LeaveView();                                   // with the city: the turn ends without a picture
     bool ScrollsFreely() const;                         // main thread, for the next
     bool ScrollView(float angle, float distance);       // ScrollByViewportAngle
     SC4ViewUtilities* ViewUtilitiesOf(const cSC4CameraControl* control) { return control && control == drawnControl_.get() ? &drawnView_ : viewUtilities_; }
     void TakeCameraMail();                              // the city's side: before what goes by the camera
+    bool ZoomsFreely() const;                           // main thread, for the next two
+    bool StepZooms() const;                             // ... and the simulation thread
+    sc4::CameraZoomRotation AskedView();                // the newest view asked for, else the one there is; the zoom is the virtual one
+    void AskView(const sc4::CameraZoomRotation& view);
+    void TakeViewMail();                                // the simulation thread's: at the start of a step
+    void TakeCityView();                                // with the city, before a turn's picture: a step has made a view that was not shown yet
     void SetFreeDraw(bool allowed) { freeDraw_ = allowed; }   // Frame()'s own picture: the simulation thread may tick while it is drawn
     struct MovingStats {   // of the last dynamic view
         std::uint32_t models = 0, recorded = 0;   // drawn from their records; draws of calls written down for this picture
@@ -907,6 +917,17 @@ private:
     void MirrorView();
     std::mutex mailMutex_;                          // of the next
     std::optional<cS3DVector3> mailed_;
+    std::optional<sc4::CameraZoomRotation> mailedView_;
+    sc4::CameraZoomRotation takenView_;             // (its last)
+    // The views that were asked for, counted: the city's camera has the first of these, the drawing shows the second.
+    std::atomic<std::uint32_t> cityView_{0}, shownView_{0};
+    std::uint32_t sentView_ = 0;                    // the city's: the static view was sent for it
+    std::uint32_t madeView_ = 0;                    // the step's picture that waits is of it; read once that is there (made_), as the next
+    struct StepView;
+    std::unique_ptr<StepView> stepView_;            // the city's camera as that picture has it
+    std::optional<cS3DVector3> scrolledTo_;         // the drawing's: since a view was asked for
+    void ShowStepView();
+    void TurnTo(int zoom, int rotation);            // the drawing's part of a zoom or a rotation
     bool stepsStatics_ = false;                     // it is there. Written with the city by the main thread, so both sides may read it
     bool StepsStatics() const;                      // the city's side
     bool takesStep_ = false;

@@ -623,6 +623,7 @@ platform::TurnNeeds::Need cSC4WinMiniMap::Needs(cIGZMessage2* message) const {
             if (static_cast<std::uint32_t>(static_cast<cIGZMessage2Standard*>(message)->GetData3()) != kMiniMapNetworkOccupantType) return Need::No;
             [[fallthrough]];
         case kMiniMapMsgTerrainChanged1: case kMiniMapMsgTerrainChanged2: case kMiniMapMsgTerrainChanged3: case kMiniMapMsgRectInvalid:
+        case kMiniMapMsgCameraZoomRotationDone:   // the frame of the view
             return Need::Later;
         default: return Need::Now;
     }

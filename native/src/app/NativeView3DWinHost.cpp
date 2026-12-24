@@ -54,6 +54,7 @@
 #include "app/CityInbox.h"
 #include "app/HiddenPause.h"
 #include "platform/Unwired.h"
+#include "platform/ToolEvents.h"
 #include "app/NativeLighting.h"
 #include "app/NativeCitySystems.h"
 #include "sc4/AuraSimulator.h"
@@ -888,6 +889,15 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
         return render && render->ScrollsFreely();
     }
     bool ScrollView(float angle, float distance) override { return native::CityRenderer()->ScrollView(angle, distance); }
+    bool AskedView(int& zoom, int& rotation) override {
+        sc4::cSC43DRender* render = native::CityRenderer();
+        if (!render || !(platform::OnSimThread() ? render->StepZooms() : render->ZoomsFreely())) return false;   // (a tool's thread: a key)
+        const sc4::CameraZoomRotation view = render->AskedView();
+        zoom = view.zoom;
+        rotation = view.rotation;
+        return true;
+    }
+    void AskView(int zoom, int rotation) override { native::CityRenderer()->AskView({zoom, rotation}); }
     bool KeepSimulatorRunningWhileViewMoves() override { return native::BuiltinModOn("viewmovesim"); }
     bool MayorModeTerraforming() override { return native::BuiltinModOn("mayorterraform"); }
     bool ModernCameraOn() override { return native::BuiltinModOn("moderncamera"); }

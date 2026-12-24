@@ -79,8 +79,10 @@ bool cGZMessageServer2::Deliver(cIGZMessage2* message, const std::function<bool(
             if (found != table_.end())
                 for (const auto& listener : found->second) {
                     // (no reference to a window is taken here on another thread)
-                    const bool window = to != To::All && isWindow_(listener.get());
-                    const Need asks = window ? platform::NeedOf(listener.get(), message) : Need::No;
+                    // (one that hears it here, in the send, is as the city's own: not a window for this message)
+                    const bool isWindow = to != To::All && isWindow_(listener.get());
+                    const Need asks = isWindow ? platform::NeedOf(listener.get(), message) : Need::No;
+                    const bool window = isWindow && asks != Need::Here;
                     if (to == To::All || (to == To::OthersThanWindows ? !window : window && (asks == Need::Free) == (to == To::Free))) targets.push_back(listener);
                     else if (to != To::OthersThanWindows) continue;
                     else if (asks == Need::Free) free = true;

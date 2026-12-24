@@ -105,6 +105,7 @@
 #include <functional>
 #include <list>
 #include <map>
+#include <optional>
 #include <set>
 #include <unordered_map>
 #include <vector>
@@ -803,6 +804,11 @@ public:
     virtual bool PaintsWithoutTurn() { return false; }
     virtual bool ScrollsWithoutTurn() { return false; }
     virtual bool ScrollView(float, float) { return false; }
+    // A zoom or a rotation that the player asks for is made by the simulation thread's next step, and no picture waits for it
+    // (cSC43DRender::AskView). AskedView: the newest view, its zoom the virtual one; false: it is made at once. Also asked by the simulation
+    // thread, for a key that it got with the tools' events.
+    virtual bool AskedView(int&, int&) { return false; }
+    virtual void AskView(int, int) {}
     // Port: the built-in mod "viewmovesim" is on: a scroll or a camera move leaves the simulator running (zooming and
     // rotating still pause it).
     virtual bool KeepSimulatorRunningWhileViewMoves() { return false; }
@@ -1020,6 +1026,7 @@ public:
     void RecalcScrollVelocity();                                   // @ 0x100781d04
     // Port: the built-in mod "moderncamera" (sc4/ModernCamera.h). UpdateModernCamera runs once per frame before the draw.
     void UpdateModernCamera();
+    bool AskView(std::optional<int> zoom, int zoomBy, int turnBy);   // port: false: not now, the caller does it
     void SwitchModernCamera(bool on);   // may change the zoom
     void ModernCameraZoom(float wheelNotches);
     void DoTemporarySimHiddenPause();                              // @ 0x1007819e0

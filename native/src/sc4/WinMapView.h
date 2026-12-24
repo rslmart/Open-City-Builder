@@ -404,8 +404,10 @@ struct WinMapHighlightInfoLess {
 class cSC4WinMapView final : public gz::cGZWinGen,
                             public cIGZMessageTarget2,
                             public cISC4ViewManager,
-                            public platform::TicksWithoutCity {
+                            public platform::TicksWithoutCity,
+                            public platform::TurnNeeds {
 public:
+    Need Needs(cIGZMessage2* message) const override { return message->GetType() == kWinMapMsgViewMoved ? Need::Later : Need::Now; }   // port: marks it
     explicit cSC4WinMapView(cIGZWinMgr* mgr);          // 0x1003494a6 (the 0x10034971c redirect)
     ~cSC4WinMapView() override;                        // 0x100349726 (0x100349874 / 0x10034988c)
 

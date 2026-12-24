@@ -1131,6 +1131,12 @@ struct FakeHost final : IView3DWinHost {
     void StartAnimationTicks() override { native::StartAnimationTicks(); }   // the game's own
     void StopAnimationTicks() override { native::StopAnimationTicks(); }
     bool PopupModalDialogsSafe() override { return popupSafe; }
+    std::optional<std::pair<int, int>> freeView;   // zoom, rotation
+    bool AskedView(int& zoom, int& rotation) override {
+        if (freeView) zoom = freeView->first, rotation = freeView->second;
+        return freeView.has_value();
+    }
+    void AskView(int zoom, int rotation) override { freeView = {zoom, rotation}; }
     bool withoutTurn = false, freeScroll = false;
     std::vector<float> freeScrolls;
     bool PaintsWithoutTurn() override { return withoutTurn; }
@@ -1450,6 +1456,9 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     {   // the mouse leaves the view: the tools hear of it there too, after the move before it
         const auto takes = [&](std::uint32_t type, std::uint32_t flags) { return view.InputFree(cGZMessage{type, 20, 20, std::uint64_t{flags} << 16}); };
         CHECK(takes(kGZMsgMouseExit, 0) && takes(kGZMsgMouseMove, 0x10) && !takes(kGZMsgMouseMove, 0x20) && !takes(kGZMsgMouseWheel, 0) && !takes(kGZMsgMouseDownR, 0));
+        host.freeView = {2, 0};   // a step can make the view: the wheel needs no turn
+        CHECK(takes(kGZMsgMouseWheel, 0));
+        host.freeView.reset();
         const platform::CityReleaseWindow free;
         log.heard.clear();
         CHECK(view.GZOnMouseMove(20, 20, 0x10) && view.GZOnMouseExit(nullptr) && wait(done));
@@ -2035,7 +2044,36 @@ int main() {
         CHECK(renderer.zoomOut == zoomOuts + 1);
         CHECK(view->GZOnMouseWheel(10, 20, 0, 1));
         CHECK(renderer.zoomIn == zoomIns + 1);
+        // Port: where a step makes the view it is only asked for, from the newest one on and within the limits.
+        using View = std::pair<int, int>;
+        host.freeView = {4, 0};
+        const auto asks = [&](std::uint32_t command, View wanted) { return !view->ProcessViewCommand(command) && host.freeView == wanted; };
+        CHECK(view->GZOnMouseWheel(10, 20, 0, 1) && host.freeView == View(5, 0));
+        CHECK(asks(0x6a935cb7, {5, 0}) && asks(0x6a935cc9, {5, 1}) && asks(0x6a935ccc, {5, 0}) && asks(0x6a935ccc, {5, 3}) && asks(0x6a935cba, {4, 3}));
+        CHECK(asks(0x6a935cbd, {0, 3}) && view->GZOnMouseWheel(10, 20, 0, -1) && host.freeView == View(0, 3) && asks(0x2bcbd5f1, {5, 3}));
+        CHECK(renderer.zoomIn == zoomIns + 1 && renderer.zoomOut == zoomOuts + 1);
+        // Port: a key that only zooms or turns the view goes to the simulation thread where a step can make the view, behind the tools;
+        // another shortcut waits for a turn. A modifier key is only the tools'.
+        const auto takes = [&](std::uint32_t key, std::uint32_t mods = 0) {
+            return view->ToolsTake({.kind = platform::ToolEventKind::KeyDown, .mods = mods, .id = key});
+        };
+        view->SetKeyAccelerator(&host.accelerator);
+        host.accelerator.found = true;
+        host.accelerator.command = 0x6a935cb7;
+        CHECK(!takes(0x51) && !takes(0x10, 1));   // the tool hears no keys there
+        stackLog.hearsKeys = true;
+        CHECK(takes(0x51) && takes(0x10, 1));
+        CHECK(takes(0x09));   // one that the tool takes itself
+        host.accelerator.command = 0x4242;
+        CHECK(!takes(0x51));
+        host.accelerator.command = 0x6a935cb7;
+        host.freeView.reset();
+        CHECK(!takes(0x51));   // no step can make the view now
+        stackLog.hearsKeys = false;
+        host.accelerator.command = 0x4242;
+        host.accelerator.found = false;
         CHECK(!view->RemoveAllViewInputControls(true));
+        view->SetKeyAccelerator(nullptr);
     }
 
     // GZOnMouseExit: stops the edge scroll, updates the cursor text, tells the top tools.

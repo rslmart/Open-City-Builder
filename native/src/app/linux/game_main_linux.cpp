@@ -1339,6 +1339,7 @@ void PrepareScene(bool mayRelease) {
             return platform::CityEndFrame();
         }
     }
+    render->TakeCityView();
     native::ExtractGroundScene(*render);
     NoteSceneMemory(*render, *ground);
     const std::size_t groundBytes = ground->drawing.link.WaitingBytes();   // what this picture sent
