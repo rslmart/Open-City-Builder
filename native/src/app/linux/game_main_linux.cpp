@@ -229,7 +229,6 @@ double NowMs();
 std::uint32_t GameTicks();   // SDL_GetTicks as the recovered code reads it
 void InstallStubClock();
 void PumpTimers(unsigned sides = ~0u);   // cRZCallbackTimer::Side
-bool TimerDue(unsigned sides);
 }  // namespace linuxapp
 
 namespace {
@@ -1272,7 +1271,7 @@ std::uint32_t MainCauses() {
     return bit(!native::HeldInput().Empty() || platform::ToolEventQueue().WaitsForTurn(), Input) | bit(platform::ToolEventQueue().State().tick, Tool) |
            bit(view && view->NeedsTurn(), Scroll) |
            bit(native::g_cityInbox.Waiting() != 0 || gMgr->MessagesWait() || SL::spMS->GetMessageQueueSize() != 0 || native::ScriptsRun(), Asked) |
-           bit(linuxapp::TimerDue(cRZCallbackTimer::kInTurn), Timer) | bit(native::WindowTickWaits(), Ticks) | (render ? render->DrawingCauses() : 0);
+           bit(native::WindowTickWaits(), Ticks) | (render ? render->DrawingCauses() : 0);
 }
 // patient: only messages for windows want it (CityBeginFrame).
 bool TurnDue(double at, bool* patient = nullptr) {
@@ -1493,7 +1492,7 @@ void FrameTurn(bool byTurns) {
     // The framework's tick of the script server. Its scripts run here, with the simulation thread too: all they can do is to run commands,
     // which are the turn's, and each hands its result back to the script.
     native::TickScriptServer();
-    PumpTimers(cRZCallbackTimer::kInTurn | (byTurns ? 0u : cRZCallbackTimer::kWindow) | (handed ? 0u : cRZCallbackTimer::kCity));
+    PumpTimers((byTurns ? 0u : cRZCallbackTimer::kWindow) | (handed ? 0u : cRZCallbackTimer::kCity));
     gLaps.Lap("jobs+audio");
     cSC4App* app = native::BootApplication();
     if (app) {

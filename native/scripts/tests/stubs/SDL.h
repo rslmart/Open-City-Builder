@@ -27,10 +27,10 @@ inline std::uint64_t SDL_GetPerformanceFrequency() { return 1'000'000'000ull; }
 #include "platform/WaitProbe.h"
 using SDL_TimerID = int;
 using SDL_TimerCallback = std::uint32_t (*)(std::uint32_t, void*);
-struct StubSDLTimer { SDL_TimerID id; SDL_TimerCallback callback; void* param; std::uint32_t interval; double armedAt; unsigned side = 1; };
+struct StubSDLTimer { SDL_TimerID id; SDL_TimerCallback callback; void* param; std::uint32_t interval; double armedAt; unsigned side = 2; };
 inline std::vector<StubSDLTimer> g_timers;
 inline platform::CountedMutex<std::mutex, platform::CountedLockId::Timers> g_timersMutex;
-inline thread_local unsigned g_timerSide = 1;
+inline thread_local unsigned g_timerSide = 2;
 inline SDL_TimerCallback g_timerCallback = nullptr;
 inline void* g_timerParam = nullptr;
 inline std::uint32_t g_timerInterval = 0;

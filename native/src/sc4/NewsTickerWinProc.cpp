@@ -336,10 +336,7 @@ bool cSC4NewsTickerWinProc::DoMessage(cIGZMessage2* message) {
             return true;
         }
         cIGZWin* window = flipperList_->AsIGZWin();
-        const auto again = [this](std::uint32_t period) {   // port: the next line comes from the advice list, a scrolled line from none
-            timer_.SetSide(flipperScroll_ == 0 && !cShownAdvice::Used() ? cRZCallbackTimer::kInTurn : cRZCallbackTimer::kWindow);
-            timer_.SetPeriod(period);
-        };
+        const auto again = [this](std::uint32_t period) { timer_.SetPeriod(period); };
         if (flipperScroll_ == 0) {
             window->SetArea(flipperArea_);   // cIGZWin vslot 0x1b8
             rebuildPending_ = 1;

@@ -60,7 +60,7 @@ bool cRZCallbackTimer::Start(std::uint32_t period, cIGZUnknown* holdWhileRunning
     oneShot_ = oneShot;
     g_timerSide = side_;
     timerId_ = static_cast<std::int32_t>(SDL_AddTimer(period_, &cRZCallbackTimer::InternalCallbackFunction, this));
-    g_timerSide = kInTurn;
+    g_timerSide = kWindow;
     if (timerId_ != 0) return true;
     running_ = false;
     oneShot_ = false;
