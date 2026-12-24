@@ -1155,7 +1155,7 @@ std::uint32_t gTurnCauses = 0;   // of the last turn (platform/TurnCause.h)
 
 // SC4_FRAMEPROF (stderr) / SC4_PERFLOG=<file>: milliseconds spent in each part of every frame, the time since the previous
 // frame began (it includes presenting and the window events), the draw count and the city view's scroll state.
-const char* gMoveHeld = nullptr;   // why the last event of the mouse over the city waits for a turn (HoverNow)
+std::string gMoveHeld;   // why the last event of the mouse waits for a turn (HandleNow)
 struct FrameLaps {
     bool toStderr = std::getenv("SC4_FRAMEPROF") != nullptr;
     bool on = toStderr || platform::PerfLogOn();
@@ -1205,7 +1205,7 @@ struct FrameLaps {
             std::snprintf(text, sizeof text, " evwait=%.2f events=%u", waits.longestMs, waits.count);
             scene += text;
         }
-        if (const char* why = std::exchange(gMoveHeld, nullptr)) scene += std::string(" moveheld=") + why;
+        if (!gMoveHeld.empty()) scene += " moveheld=" + std::exchange(gMoveHeld, {});
         if (turn && platform::CityLockData().loop) scene += " turncause=" + platform::TurnCauseNames(gTurnCauses);
         platform::PerfNote("frame %6.1f ms%s |%s draws %u%s rbutton %d%s%s%s", interval, interval > 25 ? " SLOW" : "", line.c_str(),
                            total - draws, state, int(rightButton), lock, turns, scene.c_str());
@@ -1271,6 +1271,7 @@ bool TurnDue(double at, bool* patient = nullptr) {
     const bool share = !native::HeldInput().Any([](const SDL_Event& e) { return e.type == SDL_EVENT_MOUSE_MOTION && e.motion.state != 0; });
     const std::uint32_t causes = MainCauses() | platform::CityCauses();
     const bool urgent = gScriptTurn || platform::CityLockData().asked != 0 || (causes & platform::Bit(platform::TurnCause::Scroll)) ||
+                        platform::ToolEventQueue().HurriesTurn() ||
                         native::HeldInput().Any([](const SDL_Event& e) { return e.type != SDL_EVENT_MOUSE_MOTION; });
     if (patient) *patient = !gScriptTurn && !(causes & ~platform::kPatientCauses);
     return platform::TurnWanted(causes, urgent, at - gFrameStartMs, FrameCapMs(), share ? NowMs() + platform::CityShareLeftMs() - at : 0.0);
@@ -1410,6 +1411,7 @@ void TickAutoSave() { native::TickAutoSave(ScriptNowMs(), (gButtons & SDL_BUTTON
 void FrameFree() {
     TickDrawSystem();
     if (gMessages2) gMessages2->SendFree();   // the figures that the windows show
+    if (native::HeldInput().Empty() && !platform::ToolEventQueue().State().router) gMgr->PumpFreeMouse();
     const bool posted = gMgr->MessagesWait(), messages = SL::spMS->GetMessageQueueSize() != 0;
     PumpTimers(cRZCallbackTimer::kWindow);
     cSC4App* app = native::BootApplication();
@@ -2029,13 +2031,15 @@ std::int16_t ToggleKeyState(std::uint32_t vk) {
 
 // ---- input ------------------------------------------------------------------------------------------------------------------
 
+std::uint32_t ButtonFlags(std::uint32_t buttons) {
+    return ((buttons & SDL_BUTTON_LMASK) ? 0x10u : 0u) | ((buttons & SDL_BUTTON_RMASK) ? 0x20u : 0u) | ((buttons & SDL_BUTTON_MMASK) ? 0x40u : 0u);
+}
 std::uint32_t Flags() {
     const SDL_Keymod mod = native::InputMods();
     // Windows 0x0098b750: Shift 1, Control 2, Alt 4, then the left / right / middle buttons 0x10 / 0x20 / 0x40 (the same
     // modifier bits as the keyboard's). The zone tool reads Shift as "no streets".
     return ((mod & SDL_KMOD_SHIFT) ? 1u : 0u) | ((mod & SDL_KMOD_CTRL) ? 2u : 0u) | ((mod & SDL_KMOD_ALT) ? 4u : 0u) |
-           ((gButtons & SDL_BUTTON_LMASK) ? 0x10u : 0u) | ((gButtons & SDL_BUTTON_RMASK) ? 0x20u : 0u) |
-           ((gButtons & SDL_BUTTON_MMASK) ? 0x40u : 0u);
+           ButtonFlags(gButtons);
 }
 // The app destroys its current screen (city -> region, a failed city load). The city view goes with the city screen: it stops being
 // the city's view at once, as SL::spView3DWin does when the original's view is destroyed (a city's managers can still tick from the
@@ -2218,23 +2222,40 @@ void HoldEvent(const SDL_Event& e) {
     }
 }
 
-// A move over the city, or a press or release of the left button there, while the tools there can hear of it from the simulation thread, is
-// handled at once and asks for no turn (platform/ToolEvents.h). The mouse was over the view and stays there, or the view has captured it, no
-// other button is down, and nothing held came before it. A press that gives the view the keyboard as well is a turn's.
-bool HoverNow(const SDL_Event& e) {
+// A mouse event that nobody who hears of it needs the city for is handled at once and asks for no turn: the window under the mouse (or the one
+// that has captured it), its procedure and filters, the window that the mouse leaves and those that a press gives and takes the keyboard
+// (cGZWinMgrBase::NeedsCity). The city view says so for the moves and the left button while its tools can hear of them from the simulation
+// thread (platform/ToolEvents.h). Nothing held may have come before it: the order is the events' own. Keys always wait: the view's tools and
+// the key tables hear of each. While a tutorial runs all waits, it filters the clicks.
+bool HandleNow(const SDL_Event& e) {
     sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
-    const bool move = e.type == SDL_EVENT_MOUSE_MOTION, down = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
-    if (!view || (!move && ((!down && e.type != SDL_EVENT_MOUSE_BUTTON_UP) || e.button.button != SDL_BUTTON_LEFT))) return false;
-    const std::uint32_t buttons = move ? e.motion.state : gButtons;
-    if (buttons & ~SDL_BUTTON_LMASK) return false;
-    const bool button = !move || buttons != 0;
-    const cRZPoint at = GamePoint(FramePlacement(), move ? e.motion.x : e.button.x, move ? e.motion.y : e.button.y);
-    const platform::ToolState tools = platform::ToolEventQueue().State();
-    const char* why = !native::HeldInput().Empty() ? "queue" : !(button ? tools.press : tools.hover) ? "tools" : !view->HoversFree(at.x, at.y) ? "scroll"
-                      : !gMgr->MouseStaysOver(view->AsIGZWin(), at.x, at.y, button) ? "window"
-                      : down && gMgr->GZGetFocus() != view->AsIGZWin() ? "focus" : nullptr;
-    if (why) {
-        if (!gMoveHeld || std::strcmp(why, "queue") != 0) gMoveHeld = why;   // "queue" only follows another
+    std::uint32_t type = 0, buttons = gButtons;
+    float x = 0, y = 0;
+    switch (e.type) {
+    case SDL_EVENT_MOUSE_MOTION: type = kGZMsgMouseMove; buttons = e.motion.state; x = e.motion.x; y = e.motion.y; break;
+    case SDL_EVENT_MOUSE_WHEEL: type = kGZMsgMouseWheel; x = e.wheel.mouse_x; y = e.wheel.mouse_y; break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: {
+        const bool down = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+        if (e.button.button == SDL_BUTTON_LEFT) type = down ? kGZMsgMouseDownL : kGZMsgMouseUpL;
+        else if (e.button.button == SDL_BUTTON_RIGHT) type = down ? kGZMsgMouseDownR : kGZMsgMouseUpR;
+        x = e.button.x, y = e.button.y;
+        break;
+    }
+    default: break;
+    }
+    if (!view || !type) return false;
+    const cRZPoint at = GamePoint(FramePlacement(), x, y);
+    std::string why;
+    if (!native::HeldInput().Empty()) why = "queue";
+    else if (platform::ToolEventQueue().State().router) why = "tutorial";
+    else if (!gMgr->PumpFreeMouse()) why = "posted";
+    else if (const cIGZWin* window = gMgr->NeedsCity(native::WinMgr::InputMouse(type, at.x, at.y, ButtonFlags(buttons)))) {
+        char id[24];
+        std::snprintf(id, sizeof id, "window:%08x", window->GetID());
+        why = window != view->AsIGZWin() ? id : view->HoversFree(at.x, at.y) ? "tools" : "scroll";
+    }
+    if (!why.empty()) {
+        if (gMoveHeld.empty() || why != "queue") gMoveHeld = why;   // "queue" only follows another
         return false;
     }
     HandleEvent(e);
@@ -2253,7 +2274,7 @@ void PumpEvents() {
     SDL_Event e;
     if (FreeOfCity()) {   // handled in the next turn (Frame)
         while (SDL_PollEvent(&e))
-            if (!HoverNow(e)) HoldEvent(e);
+            if (!HandleNow(e)) HoldEvent(e);
         return;
     }
     native::HandleToolEvents();

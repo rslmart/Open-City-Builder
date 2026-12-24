@@ -66,6 +66,7 @@ public:
     std::uint32_t AddRef() override { return cGZWin::AddRef(); }         // @ 0x100464db6
     std::uint32_t Release() override { return cGZWin::Release(); }       // @ 0x100464de0
     cIGZWin* AsIGZWin() override { return this; }                         // @ 0x100464e0a
+    bool InputFree(const cGZMessage& m) const override { return IsMouse(m); }   // port: it has no handler for the mouse
     bool Init() override;                                                 // @ 0x100464e14
     bool Shutdown() override;                                             // @ 0x100464e78
     void SetColor(std::uint32_t rgb) override { color_ = rgb; }          // @ 0x100464ed8

@@ -10,6 +10,7 @@
 #include <functional>
 
 #include "gz/WinProc.h"
+#include "platform/MainSide.h"
 
 namespace sc4 {
 
@@ -20,12 +21,13 @@ struct PanelServices {
 };
 PanelServices& GetPanelServices();
 
-class cSC4PanelUIWinProc final : public gz::cIGZWinProc {
+class cSC4PanelUIWinProc final : public gz::cIGZWinProc, public platform::HearsInput {
 public:
     bool QueryInterface(std::uint32_t iid, void** out) override;
     std::uint32_t AddRef() override { return ++refCount_; }
     std::uint32_t Release() override;
     bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;
+    bool HearsFree(const cGZMessage& message) const override { return gz::IsNoClick(message); }   // port
 private:
     std::uint32_t refCount_ = 0;
 };

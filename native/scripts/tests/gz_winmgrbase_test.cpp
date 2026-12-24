@@ -7,7 +7,9 @@
 
 #include "gz/Cursor.h"
 #include "rz/cRZString.h"
+#include "gz/WinBtn.h"
 #include "gz/WinMgrBase.h"
+#include "platform/MainSide.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -113,6 +115,8 @@ struct Probe final : cGZWin {
     bool answer = false;
     explicit Probe(cIGZWinMgr* m) : cGZWin(m, m->GetKeyboard()) {}
     bool DoMessage(cGZMessage& m) override { got.push_back(m); return answer; }
+    bool InputFree(const cGZMessage& m) const override { return m.type != city; }
+    std::uint32_t city = 0;   // the type that it needs the city for
     int count(std::uint32_t type) const { int n = 0; for (auto& m : got) if (m.type == type) ++n; return n; }
 };
 
@@ -123,6 +127,16 @@ struct CountFilter final : cIGZWinMessageFilter {
     std::uint32_t AddRef() override { return ++refs; }
     std::uint32_t Release() override { return --refs; }
     bool DoMessage(cIGZWin* w, cGZMessage&) override { ++calls; return eat && w == nullptr; }
+};
+
+// A filter that hears of a click with one button's id only in a turn.
+struct ClickFilter final : cIGZWinMessageFilter, platform::HearsInput {
+    std::uint32_t slow = 0;
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 1; }
+    std::uint32_t Release() override { return 1; }
+    bool DoMessage(cIGZWin*, cGZMessage&) override { return false; }
+    bool HearsFree(const cGZMessage& m) const override { return m.type != kGZMsgCommand || m.param1 != kBtnCmdActivated || m.param2 != slow; }
 };
 
 std::uint64_t P(const void* p) { return std::uint64_t(reinterpret_cast<std::uintptr_t>(p)); }
@@ -599,6 +613,56 @@ int main() {
         mgr->ProcessPostedMessages();
         for (Probe* w : pool) { mgr->GetMainWindow()->ChildRemove(w); w->Release(); }
         mgr->ProcessPostedMessages();
+    }
+
+    // ---- port: which mouse messages need the city (built-in mod "simthread") ----------------------------------------
+    {
+        auto* m = new TestMgr(&host);
+        m->AddRef();
+        CHECK(m->Init());
+        Probe left(m), right(m);   // two halves of the screen
+        cGZWinBtn button(m);
+        left.AddRef(); right.AddRef(); button.AddRef(); button.AddRef();
+        cIGZWin* top = m->GetMainWindow();
+        top->SetArea(0, 0, 200, 100);
+        left.SetArea(0, 0, 100, 100);
+        right.SetArea(100, 0, 200, 100);
+        for (Probe* w : {&left, &right}) { w->SetFlag(kWinVisible, true); w->SetFlag(kWinEnabled, true); top->ChildAdd(w); }
+        button.SetArea(20, 20, 60, 60);
+        button.SetFlag(kWinVisible, true);
+        button.SetFlag(kWinEnabled, true);
+        button.SetID(7);
+        right.ChildAdd(&button);
+        button.SetNotificationTarget(&right);
+        const auto at = [](std::uint32_t type, int x, int y) { return cGZMessage{type, std::uint64_t(x), std::uint64_t(y), 0}; };
+        const auto send = [&](cGZMessage message) { m->ProcessMouseMessage(message); };
+        send(at(kGZMsgMouseMove, 10, 10));
+        CHECK(m->MouseWindow() == &left && !m->NeedsCity(at(kGZMsgMouseMove, 11, 10)));
+        left.city = kGZMsgMouseMove;
+        CHECK(m->NeedsCity(at(kGZMsgMouseMove, 11, 10)) == &left && !m->NeedsCity(at(kGZMsgMouseMove, 110, 10)));
+        left.city = kGZMsgMouseExit;   // the window that the mouse leaves counts too
+        CHECK(!m->NeedsCity(at(kGZMsgMouseMove, 11, 10)) && m->NeedsCity(at(kGZMsgMouseMove, 110, 10)) == &left);
+        left.city = 0;
+        CountFilter dumb;   // it does not say, so the city it is
+        right.AddMessageFilter(&dumb);
+        CHECK(m->NeedsCity(at(kGZMsgMouseMove, 110, 10)) == &right);
+        right.RemoveMessageFilter(&dumb);
+        // a button: the press is its own, the release does what the target's filter says
+        ClickFilter clicks;
+        clicks.slow = 7;
+        right.AddMessageFilter(&clicks);
+        CHECK(!m->NeedsCity(at(kGZMsgMouseMove, 130, 30)) && !m->NeedsCity(at(kGZMsgMouseDownL, 130, 30)));
+        send(at(kGZMsgMouseDownL, 130, 30));
+        CHECK(m->GZGetCapture() == &button && m->NeedsCity(at(kGZMsgMouseUpL, 130, 30)) == &button && !m->NeedsCity(at(kGZMsgMouseMove, 10, 10)));
+        clicks.slow = 8;
+        CHECK(!m->NeedsCity(at(kGZMsgMouseUpL, 130, 30)));
+        send(at(kGZMsgMouseUpL, 130, 30));
+        CHECK(m->GZGetCapture() == nullptr && right.count(kGZMsgCommand) >= 3);
+        right.RemoveMessageFilter(&clicks);
+        right.ChildRemove(&button);
+        for (Probe* w : {&left, &right}) top->ChildRemove(w);
+        m->Shutdown();
+        // the windows are the stack's, the manager leaks with the test
     }
 
     // ---- RunPopup is DoModalWin ----------------------------------------------------------------------------------------------------------------------

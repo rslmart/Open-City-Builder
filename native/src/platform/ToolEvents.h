@@ -2,7 +2,8 @@
 // simulation thread hands the events on between two ticks, also while the simulation is paused; a turn does it first, so that nothing the
 // turn handles overtakes them. Each event is handed on, none merged: the city situations' tool tells two moves from one (the first leaves
 // an indicator, the second takes the next).
-// Today: moves, the left button's press and release. Keys and changes of the tool stack will be kinds of their own in the same queue (a stack
+// Today: moves, the left button's press and release, the mouse that leaves the view (Exit), and calls for the city that a window or a sound
+// makes without a turn (Call: the speed, a pause), in the same order. Keys and changes of the tool stack will be kinds of their own in the same queue (a stack
 // change brings its tool as a counted member), with the same order; until then a change of the stack hands on first what waits here.
 // The tools' answers for the windows (texts at the pointer, the cost, the cursor, the capture) go the other way through ToolReplies.
 #pragma once
@@ -19,7 +20,7 @@
 
 namespace platform {
 
-enum class ToolEventKind : std::uint8_t { Move, DownL, UpL };
+enum class ToolEventKind : std::uint8_t { Move, DownL, UpL, Exit, Call };
 
 struct ToolEvent {
     ToolEventKind kind = ToolEventKind::Move;
@@ -27,7 +28,8 @@ struct ToolEvent {
     std::uint32_t mods = 0;   // Shift 1, Control 2, Alt 4, the left, right and middle button 0x10, 0x20, 0x40
     std::uint32_t press = 0;  // DownL: its number (ToolEvents::NextPress)
     double at = 0;            // when it was sent
-    bool Pressed() const { return kind != ToolEventKind::Move || (mods & 0x10) != 0; }   // a part of a drag or a click
+    std::function<void()> call = {};   // Call: made with the city, by whoever has it next
+    bool Pressed() const { return kind == ToolEventKind::DownL || kind == ToolEventKind::UpL || (kind == ToolEventKind::Move && (mods & 0x10) != 0); }   // a part of a drag or a click
 };
 
 struct ToolState {
@@ -50,7 +52,7 @@ public:
         event.at = PerfNowMs();
         {
             const std::lock_guard<std::mutex> lock(mutex_);
-            waiting_.push_back(event);
+            waiting_.push_back(std::move(event));
             if (WaitsForTurn()) return;   // behind one that does
             CityLockData().toolEvents.store(true, std::memory_order_relaxed);
         }
@@ -102,6 +104,11 @@ public:
     std::uint32_t NextPress() { return ++press_; }   // main thread only
     std::uint32_t LastPress() const { return press_; }
     bool WaitsForTurn() const { return turn_.load(std::memory_order_relaxed); }   // the simulation thread did not take one
+    bool HurriesTurn() {   // ... and a click waits for it, no move only
+        if (!WaitsForTurn()) return false;
+        const std::lock_guard<std::mutex> lock(mutex_);
+        return std::any_of(waiting_.begin(), waiting_.end(), [](const ToolEvent& e) { return e.kind != ToolEventKind::Move; });
+    }
     void Drop() {   // the city view goes (with the city)
         const std::lock_guard<std::mutex> lock(mutex_);
         waiting_.clear();

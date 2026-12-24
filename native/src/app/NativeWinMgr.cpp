@@ -53,14 +53,19 @@ cIGZMessageServer* WinMgr::MessageServer() {
     return framework ? framework : &messages_;
 }
 
-bool WinMgr::ProcessInputMouse(std::uint32_t type, int x, int y, std::uint32_t flags) {
-    DispatchPostedMouse();   // what was posted before this input comes first, as in the window system's queue
+cGZMessage WinMgr::InputMouse(std::uint32_t type, int x, int y, std::uint32_t flags) {
     cGZMessage message;
     message.type = type;
     message.param1 = std::uint64_t(std::int64_t(std::int16_t(x & 0xffff)));
     message.param2 = std::uint64_t(std::int64_t(std::int16_t(y & 0xffff)));
     message.param3 = std::uint64_t(flags) << 16;
     if (type == kGZMsgMouseWheel) message.param3 = ((std::uint64_t(flags) & 0xffffu) << 16) | ((std::uint64_t(flags) >> 16) & 0xffffu);
+    return message;
+}
+
+bool WinMgr::ProcessInputMouse(std::uint32_t type, int x, int y, std::uint32_t flags) {
+    DispatchPostedMouse();   // what was posted before this input comes first, as in the window system's queue
+    cGZMessage message = InputMouse(type, x, y, flags);
     return ProcessMouseMessage(message);
 }
 
@@ -77,12 +82,14 @@ bool WinMgr::ProcessInputKeyboard(std::uint32_t type, std::uint32_t key, std::ui
 void WinMgr::DispatchPostedMouse() {
     // Messages posted while these are processed join the end and are seen in the same pump; the cap stops a handler that
     // posts on every message from spinning the frame.
-    for (std::size_t i = 0, limit = 256; !postedMouse_.empty() && i < limit; ++i) {
-        cGZMessage message = postedMouse_.front();
-        postedMouse_.erase(postedMouse_.begin());
-        if (message.type == kGZMsgKeyDown || message.type == kGZMsgKeyUp || message.type == kGZMsgCharacter) ProcessKeyboardMessage(message);
-        else ProcessMouseMessage(message);
-    }
+    for (std::size_t i = 0, limit = 256; !postedMouse_.empty() && i < limit; ++i) DispatchPosted();
+}
+
+void WinMgr::DispatchPosted() {
+    cGZMessage message = postedMouse_.front();
+    postedMouse_.erase(postedMouse_.begin());
+    if (message.type == kGZMsgKeyDown || message.type == kGZMsgKeyUp || message.type == kGZMsgCharacter) ProcessKeyboardMessage(message);
+    else ProcessMouseMessage(message);
 }
 
 std::uint64_t WinMgr::RunModalLoop(cIGZWin* window, cIGZFrameWork*, std::uint32_t noResult, std::uint32_t abortCode) {

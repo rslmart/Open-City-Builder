@@ -315,12 +315,42 @@ public:
     std::uint32_t Release() override { return 1; }
     void Pause() override { native::AskHiddenPause(Sim, true); }
     void Resume() override { native::AskHiddenPause(Sim, false); }
-    int Speed() override { return native::g_shownCity.Now().speed; }
-    bool IsPaused() override { const auto now = native::g_shownCity.Now(); return !now.simulator || now.paused; }
-    void UserPause() override { if (auto* s = Sim()) s->Pause(); }
-    void UserResume() override { if (auto* s = Sim()) s->Resume(); }
-    void SetSpeed(int speed) override { if (auto* s = Sim()) s->SetSimSpeed(speed); }
+    int Speed() override { return speed_ >= 0 ? speed_ : native::g_shownCity.Now().speed; }
+    bool IsPaused() override {
+        if (paused_ >= 0) return paused_ != 0;
+        const auto now = native::g_shownCity.Now();
+        return !now.simulator || now.paused;
+    }
+    void UserPause() override {
+        if (platform::OwnsCityLock()) { if (auto* s = Sim()) s->Pause(); return; }
+        Wish(paused_, 1, [](cSC4Simulator& s) { if (!s.IsPaused()) s.Pause(); });
+    }
+    void UserResume() override {
+        if (platform::OwnsCityLock()) { if (auto* s = Sim()) s->Resume(); return; }
+        Wish(paused_, 0, [](cSC4Simulator& s) { if (s.IsPaused()) s.Resume(); });
+    }
+    void SetSpeed(int speed) override {
+        if (platform::OwnsCityLock()) { if (auto* s = Sim()) s->SetSimSpeed(speed); return; }
+        Wish(speed_, speed, [speed](cSC4Simulator& s) { s.SetSimSpeed(speed); });
+    }
+    void Forget() { speed_ = paused_ = -1; ++wish_; }   // what is shown is the simulator's own again
 private:
+    // A click that has no turn (built-in mod "simthread"): the buttons show what it asks for at once, the simulation thread does it between two
+    // ticks, and in the next frame they show what the simulator then has (an emergency refuses a change of the speed).
+    void Wish(int& shown, int value, std::function<void(cSC4Simulator&)> call) {
+        shown = value;
+        platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [this, wish = ++wish_, call = std::move(call)] {
+            if (auto* s = Sim()) call(*s);
+            native::g_shownCity.Publish();
+            platform::ToolReplyQueue().Make([this, wish] {
+                if (wish != wish_) return;   // a later click
+                Forget();
+                if (sc4::cSC4View3DWin* view = CityView3DWin()) view->ShowSpeedAndPause();
+            });
+        }});
+    }
+    int speed_ = -1, paused_ = -1;   // asked for and not done yet; main thread only
+    std::uint32_t wish_ = 0;
     static cSC4Simulator* Sim() { return CityComponentAs<cSC4Simulator>(CityComponent::Simulator, kGZCLSID_cSC4Simulator); }
 };
 
@@ -726,7 +756,8 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
         street->Release();
     }
     void MayorRatingChanged() override { if (sc4::cSC4View3DWin* view = CityView3DWin()) native::UpdateMayorRatingBar(*view); }
-    ISimulatorPauseSink* Simulator() override { static SimulatorView view; return CityExists() ? &view : nullptr; }
+    SimulatorView simulator_;
+    ISimulatorPauseSink* Simulator() override { return CityExists() ? &simulator_ : nullptr; }
     void PreCityInit() override { native::PrepareCityRenderStack(native::BootApplication() ? native::BootApplication()->GetCity() : nullptr); }
     void PostCityInit() override {
         native::FinishCityRenderStack(native::BootApplication() ? native::BootApplication()->GetCity() : nullptr);
@@ -924,6 +955,7 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
         native::g_cityInbox.Drop();
         platform::ToolEventQueue().Drop();
         platform::ToolReplyQueue().Drop();
+        simulator_.Forget();
         platform::CityHandStep(false);
         if (SL::spMS2) static_cast<cGZMessageServer2*>(SL::spMS2)->DropHeld();
         SL::OnView3DShutdown();

@@ -33,12 +33,12 @@ public:
     // The window system's own input (the original's window procedure path): processed now.
     bool ProcessInputMouse(std::uint32_t type, int x, int y, std::uint32_t flags);
     bool ProcessInputKeyboard(std::uint32_t type, std::uint32_t key, std::uint32_t modifiers);
-    // An event at this point of the screen goes to the window that has the mouse already, and nothing posted waits before it. button: the left
-    // one is held, pressed or released, so the window may have captured the mouse.
-    bool MouseStaysOver(cIGZWin* window, int x, int y, bool button) {
-        if (!postedMouse_.empty() || ModalWindow() || MouseWindow() != window || !GetMainWindow()) return false;
-        if (cIGZWin* captured = GZGetCapture()) return button && captured == window && window->IsEnabled();
-        return GetMainWindow()->GetChildWindowFromCursorPoint(x, y) == window;
+    static cGZMessage InputMouse(std::uint32_t type, int x, int y, std::uint32_t flags);
+    // The posted mouse messages that need no city (built-in mod "simthread"), the first ones: a button that lets the capture go posts a move.
+    // False: one waits for a turn, with those behind it.
+    bool PumpFreeMouse() {
+        while (!postedMouse_.empty() && IsMouseInput(postedMouse_.front().type) && !NeedsCity(postedMouse_.front())) DispatchPosted();
+        return postedMouse_.empty();
     }
     // Posted messages, the mouse ones first: GZWinMsgPost_Mouse goes through the window system's queue in the original, so
     // a move a handler posts (GZReleaseCapture re-posts the pointer) is seen after that handler returns, not inside it.
@@ -54,7 +54,9 @@ private:
     cIGZMessageServer* MessageServer() override;   // RZ::MS(); the manager's own server only before the framework has one
     int GraphicSystemShowCursor(bool) override { return 0; }
 
-    void DispatchPostedMouse();   // the posted mouse and keyboard messages
+    static bool IsMouseInput(std::uint32_t type) { return type >= kGZMsgMouseDownL && type <= kGZMsgMouseWheel; }
+    void DispatchPosted();        // the first of the posted mouse and keyboard messages
+    void DispatchPostedMouse();   // all of them
 
     cGZMessageServer messages_;
     bool plotting_ = false;

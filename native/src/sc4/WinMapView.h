@@ -414,6 +414,7 @@ public:
 
     // ---- cGZWin / cIGZWinGen
     bool DoMessage(cGZMessage& message) override;                  // 0x10034d7ee
+    bool InputFree(const cGZMessage& message) const override { return gz::IsNoClick(message) && GenInputFree(message); }   // port
     bool DoMessage(cIGZMessage2* message) override;                // 0x100349df6
     bool TickNeedsCity(float milliseconds) const override;         // port: it would mark the city's occupants or draw a grid
     bool Init() override;                                          // 0x1003499a4

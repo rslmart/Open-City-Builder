@@ -39,6 +39,7 @@ public:
     explicit cSC4WinGenTransparent(cIGZWinMgr* mgr) : gz::cGZWinGen(mgr) {}   // @ 0x1004640a6
     ~cSC4WinGenTransparent() override = default;                           // @ 0x1004640d4 / 0x1004640f6
     bool IsPointInWindowWindowCoordinates(int x, int y) const override;    // @ 0x10046413c
+    bool InputFree(const cGZMessage& message) const override { return GenInputFree(message); }   // port
 };
 
 }  // namespace sc4

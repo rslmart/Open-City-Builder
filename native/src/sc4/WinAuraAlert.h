@@ -48,6 +48,7 @@ public:
     void SetImage(cIGZBuffer* image) override;                            // @ 0x1005c4516
     void SetValue(double value) override;                                 // @ 0x1005c457e
     double GetValue() override { return value_; }                         // @ 0x1005c45ee
+    bool InputFree(const cGZMessage& m) const override { return IsMouse(m); }   // port: it has no handler for the mouse
 
 private:
     double value_ = 0.5;                     // +0x168
@@ -64,6 +65,7 @@ public:
     std::uint32_t Release() override { return cGZWin::Release(); }       // @ 0x1005c3f3a
     bool GZPaint() override;                                              // @ 0x1005c3fac
     cIGZWin* AsIGZWin() override { return this; }                         // @ 0x1005c411c
+    bool InputFree(const cGZMessage& m) const override { return IsMouse(m); }   // port: it has no handler for the mouse
     void SetImage(cIGZBuffer* image) override;                            // @ 0x1005c4078
 
 private:

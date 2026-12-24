@@ -240,7 +240,7 @@ void SetMySimWinProcHost(IMySimWinProcHost* host);
 bool s_sim_select_car(void* handle, cIGZVariant& value, bool write, cISC4GameDataRegistry* registry);        // 0x100315dda
 bool s_sim_select_pedestrian(void* handle, cIGZVariant& value, bool write, cISC4GameDataRegistry* registry); // 0x100315e46
 
-class cSC4MySimWinProc final : public gz::cIGZWinProc, public cIGZMessageTarget2, public cRZUnknown, public platform::TurnNeeds {
+class cSC4MySimWinProc final : public gz::cIGZWinProc, public cIGZMessageTarget2, public cRZUnknown, public platform::TurnNeeds, public platform::HearsInput {
 public:
     Need Needs(cIGZMessage2* message) const override {   // port: it keeps the city's advices, the news can be a moment late
         const std::uint32_t type = message->GetType();
@@ -256,6 +256,7 @@ public:
 
     // gz::cIGZWinProc
     bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;   // @ 0x100316192
+    bool HearsFree(const cGZMessage& message) const override { return gz::IsNoClick(message); }   // port
 
     // cIGZMessageTarget2
     bool DoMessage(cIGZMessage2* message) override;                         // @ 0x1003184ac

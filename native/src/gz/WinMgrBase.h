@@ -195,6 +195,9 @@ public:
     // State the tests and platform managers read.
     cIGZWin* ModalWindow() const { return modal_.get(); }
     cIGZWin* MouseWindow() const { return mouse_.get(); }
+    // Port (built-in mod "simthread"): a mouse message in ProcessMouseMessage's form, not sent yet. Null: all windows that would hear of it, or of
+    // what it brings about, handle it without the city (cGZWin::TakesFree); else the first that does not.
+    cIGZWin* NeedsCity(cGZMessage message) const;
     cIGZFrameWork* FrameworkPtr() const { return framework_; }
     bool IsInitialised() const { return initialised_; }
     // The behaviour switches at +0x270..+0x276 (constructor values: 1,0,1,1,1,0,1).

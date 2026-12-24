@@ -14,6 +14,7 @@
 #include "sc4audio/SoundManager.h"
 #include "gz/WinBtn.h"
 #include "gz/WinCtrlFactory.h"
+#include "platform/ToolEvents.h"
 #include "sc4/AudioPreferencesWinProc.h"
 #include "gz/WinFont.h"
 
@@ -73,7 +74,10 @@ void PostSoundSystemEventObject(std::uint32_t event, std::uint32_t a, std::uint3
 }
 std::uint32_t NewSoundInstanceId() { return cSC4AudioSoundManager::GenerateNewInstanceId(); }
 void PlayGameSound(std::uint32_t soundId) {
-    if (soundId) PostSoundSystemEvent(1, soundId, 0, 0, 0);
+    if (soundId == 0) return;
+    const auto play = [soundId] { PostSoundSystemEvent(1, soundId, 0, 0, 0); };
+    if (!platform::CityWorkerExists() || platform::OwnsCityLock()) return play();
+    platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = play});   // a button without a turn: the sounds run with the city's steps
 }
 float EffectsGain() {
     return AudioRunning() ? sc4::cSC4AudioPreferencesWinProc::SoundGain(SL::spPreferences) : 0.0f;

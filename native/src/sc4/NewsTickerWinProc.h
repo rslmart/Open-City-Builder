@@ -68,7 +68,7 @@ constexpr std::uint32_t kNewsTickerScrollMs = 0x28;      // per scrolled pixel
 // cSC4WinAdviceList as the ticker uses it: the recovered list's own interface (iid 0xca1492a2, the same ten slots).
 using IC4WinAdviceList = cIGZWinAdviceList;
 
-class cSC4NewsTickerWinProc : public cIGZMessageTarget2, public gz::cIGZWinProc, public platform::TurnNeeds {
+class cSC4NewsTickerWinProc : public cIGZMessageTarget2, public gz::cIGZWinProc, public platform::TurnNeeds, public platform::HearsInput {
 public:
     Need Needs(cIGZMessage2*) const override { return Need::Later; }   // port: it keeps the city's advices, the news can be a moment late
     cSC4NewsTickerWinProc();
@@ -80,6 +80,7 @@ public:
     std::uint32_t Release() override;
     bool DoMessage(cIGZMessage2* message) override;
     bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;
+    bool HearsFree(const cGZMessage& message) const override { return gz::IsNoClick(message); }   // port
 
     // The original's class virtuals (primary vtable slots 7..13).
     virtual void ShowTicker();                          // @ 0x10031c644

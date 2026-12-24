@@ -54,6 +54,7 @@ public:
     std::uint32_t Release() override { return cGZWin::Release(); }
 
     bool DoMessage(cGZMessage& message) override;
+    bool InputFree(const cGZMessage& m) const override { return IsMouse(m) && (!parent_ || TakesFree(parent_, m)); }
     bool GZPaint() override;
     bool GZOnKeyDown(std::uint32_t key, std::uint32_t flags) override;
     bool GZOnKeyUp(std::uint32_t key, std::uint32_t flags) override;

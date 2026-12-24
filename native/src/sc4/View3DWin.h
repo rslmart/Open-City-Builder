@@ -868,7 +868,7 @@ struct CursorTextInfo {
     int icon = 0;                   // +0x68 (1 = the +0x5f0 image)
 };
 
-class cSC4View3DWin : public cISC4View3DWin, public cIGZMessageTarget2, public cIGZWinMessageFilter, public cGZWin, public platform::TurnNeeds {
+class cSC4View3DWin : public cISC4View3DWin, public cIGZMessageTarget2, public cIGZWinMessageFilter, public cGZWin, public platform::TurnNeeds, public platform::HearsInput {
 public:
     explicit cSC4View3DWin(cIGZWinMgr* mgr);             // @ 0x10077efc2
     const std::list<CursorTextInfo>& CursorTextEntries() const { return cursorText_; }   // read-only view for kit reports
@@ -945,6 +945,9 @@ public:
     void SetLastSelectedLot(std::uint32_t lot) override;           // @ 0x100793b28
 
     // --- port (built-in mod "simthread", platform/ToolEvents.h): the mouse over the city, no button down or the left one
+    bool InputFree(const cGZMessage& message) const override;   // its own mouse messages (gz/Win.h)
+    bool HearsFree(const cGZMessage& message) const override;   // those it filters
+    bool Scrolls() const;
     bool HoversFree(int x, int y) const;   // the view does not scroll nor begin to at this point of the screen (the main thread, without the city)
     bool ToolsTake(const platform::ToolEvent& event) const;   // the simulation thread may hand it to its tools (the city's owner)
     void ToolsHandle(const platform::ToolEvent& event);   // the tools' part of an event (the city's owner)
@@ -1033,6 +1036,7 @@ public:
     void ToolsMove(int x, int y, std::uint32_t modifiers);   // the tools' parts of GZOnMouseMove, GZOnMouseDownL and GZOnMouseUpL
     void ToolsDownL(int x, int y, std::uint32_t modifiers);
     void ToolsUpL(int x, int y, std::uint32_t modifiers);
+    void ToolsExit();
     void ShowCostIndicator(std::uint32_t cost, std::uint32_t color);   // the windows' part of SetCostIndicator (main thread)
     void SetCostIndicatorAlpha(std::uint8_t alpha);                // Mac i386 0x0051c988
     void CreateProgressScreen(bool flag);                          // @ 0x100780910
@@ -1060,6 +1064,7 @@ public:
     void UpdateZoomButtons();                                      // @ 0x1007872e8
     void UpdateSpeedButtons();                                     // @ 0x100787896
     void UpdateAlertBorder();                                      // @ 0x100787a1c
+    void ShowSpeedAndPause();                                      // the pause and speed buttons and the border, as the simulator is
     void DoCityEstablished();                                      // @ 0x100786f3e
     void DoCityObliterated();                                      // @ 0x100786fbe
     void UpdateCityName();

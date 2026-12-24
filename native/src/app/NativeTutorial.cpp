@@ -316,6 +316,7 @@ struct UIHost final : ITutorialUIHost {
 
 bool NativeTutorialFilterUiCommand(cGZMessage& message) {
     if (message.type != kGZMsgCommand) return true;   // the filter lets all else through; a paint may come without the city (mod "simthread")
+    if (!platform::OwnsCityLock()) return true;       // the same mod: input without a turn, never while a tutorial runs (the host's HandleNow)
     sc4::SetTutorialFilterSystem(System());   // cSC4City vslot 0x290, looked up per call (the city changes)
     return sc4::FilterUICommandMessage(message);
 }
@@ -448,6 +449,7 @@ bool NativeTutorialCatalogOpened(sc4::cISC4WinCatalogView* catalog) {   // Windo
 }
 
 void NativeTutorialAfterButton() {   // SL::spCity vslot 0x148 -> vslot 0x20 IsTutorial -> vslot 0x38 ShowUIHintsForUsers
+    if (!platform::OwnsCityLock()) return;   // as above
     cSC4TutorialSystem* tutorial = System();
     if (tutorial && tutorial->IsTutorial()) tutorial->ShowUIHintsForUsers();
 }

@@ -223,6 +223,32 @@ bool cGZWinMgrBase::ProcessMouseMessage(cGZMessage& message) {
     return false;
 }
 
+// As ProcessMouseMessage, cGZWin::ProcessCursorMessage, SetCurrentMouseWinEx and GZSetFocusEx send them: the focus, the mouse that leaves
+// and enters, the message itself.
+cIGZWin* cGZWinMgrBase::NeedsCity(cGZMessage message) const {
+    if (modal_) return modal_.get();
+    const bool move = message.type == kGZMsgMouseMove;
+    cIGZWin* target = capture_.get();
+    if (target) {
+        if (!move && !target->IsEnabled()) return target;
+    } else {
+        auto* main = dynamic_cast<cGZWin*>(mainWindow_.get());
+        target = main ? main->CursorTarget(move, Low32(message.param1), Low32(message.param2)) : nullptr;
+        if (!target) return nullptr;   // nobody hears of it
+    }
+    const auto takes = [](cIGZWin* window, std::uint32_t type) { return cGZWin::TakesFree(window, cGZMessage{type, 0, 0, 0}); };
+    if (message.type - 7u < 3u && focus_.get() != target && target->GetFlag(kWinFlagCanFocus)) {
+        if (focus_ && !takes(focus_.get(), kGZMsgKillFocus)) return focus_.get();
+        if (!takes(target, kGZMsgSetFocus)) return target;
+    }
+    if (mouse_.get() != target) {
+        if (mouse_ && !takes(mouse_.get(), kGZMsgMouseExit)) return mouse_.get();
+        if (!takes(target, kGZMsgMouseEnter)) return target;
+    }
+    ScreenToWindowInMessage(target, message);
+    return cGZWin::TakesFree(target, message) ? nullptr : target;
+}
+
 bool cGZWinMgrBase::ProcessKeyboardMessage(cGZMessage& message) {
     if (message.type == kGZMsgKeyUp) keyboard_.ProcessKeyUp(std::uint32_t(message.param1));
     else if (message.type == kGZMsgKeyDown) keyboard_.ProcessKeyDown(std::uint32_t(message.param1));

@@ -127,7 +127,7 @@ public:
 IGraphsViewHost* GraphsViewHost();
 void SetGraphsViewHost(IGraphsViewHost* host);
 
-class cSC4GraphsViewWinProc final : public cIGZMessageTarget2, public gz::cIGZWinProc, public platform::TurnNeeds {
+class cSC4GraphsViewWinProc final : public cIGZMessageTarget2, public gz::cIGZWinProc, public platform::TurnNeeds, public platform::HearsInput {
 public:
     Need Needs(cIGZMessage2*) const override { return graph_ ? Need::Later : Need::No; }   // port: an open graph copies the month's samples from the city
     explicit cSC4GraphsViewWinProc(cIGZWin* window);   // @ 0x1002dfbf6
@@ -140,6 +140,7 @@ public:
 
     // cIGZWinProc
     bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;   // @ 0x1002e0358
+    bool HearsFree(const cGZMessage& message) const override { return gz::IsNoClick(message); }   // port
     // cIGZMessageTarget2
     bool DoMessage(cIGZMessage2* message) override;                         // @ 0x1002e29b2
 

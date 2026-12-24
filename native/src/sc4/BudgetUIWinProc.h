@@ -280,7 +280,7 @@ IBudgetUIWinProcHost* BudgetUIWinProcHost();
 void SetBudgetUIWinProcHost(IBudgetUIWinProcHost* host);
 
 // ---- the window procedure ------------------------------------------------------------------------------
-class cSC4BudgetUIWinProc final : public gz::cIGZWinProc, public cIGZMessageTarget2, public cRZUnknown, public platform::TurnNeeds {
+class cSC4BudgetUIWinProc final : public gz::cIGZWinProc, public cIGZMessageTarget2, public cRZUnknown, public platform::TurnNeeds, public platform::HearsInput {
 public:
     cSC4BudgetUIWinProc();                   // @ 0x1002e3966
     ~cSC4BudgetUIWinProc() override;         // @ 0x1002e4776
@@ -292,9 +292,10 @@ public:
 
     // gz::cIGZWinProc
     bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;   // @ 0x1002e4b80
+    bool HearsFree(const cGZMessage& message) const override { return gz::IsNoClick(message); }   // port
     // cIGZMessageTarget2
     bool DoMessage(cIGZMessage2* message) override;                        // @ 0x1002e7eb8
-    Need Needs(cIGZMessage2*) const override { return Need::Later; }       // port: a message only marks the panel, the next tick refreshes it
+    Need Needs(cIGZMessage2*) const override { return visible_ ? Need::Later : Need::No; }   // port: a message only marks the panel, the next tick refreshes it; a closed one is filled when it opens
 
     // the class's own virtuals (primary vtable slots 7..10 of the original)
     void ShowWindow();                       // @ 0x1002e84a8

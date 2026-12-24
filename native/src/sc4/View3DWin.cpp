@@ -144,6 +144,10 @@ void SetView3DWinHost(IView3DWinHost* host) { g_host = host; }
 
 // ==================================================================================================== lifecycle
 
+// Port (built-in mod "simthread"): the mouse is handled without a turn (the host's HandleNow said so), the tools hear of it from the simulation
+// thread.
+static bool WithoutTurn() { return platform::CityWorkerExists() && !platform::OwnsCityLock(); }
+
 cSC4View3DWin::cSC4View3DWin(cIGZWinMgr* mgr) : cGZWin(mgr) {
     host_ = g_host;
     ownedCoverageHelper_ = std::make_unique<cSC4CoverageRadiusEffectHelper>();   // the embedded helper's constructor
@@ -611,6 +615,7 @@ bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool 
             if (simulatorToPause_) {
                 if (!simulatorToPause_->IsPaused()) simulatorToPause_->UserPause();   // vslot 0x78 -> 0x48
                 else simulatorToPause_->UserResume();                                 // -> 0x60
+                if (WithoutTurn()) UpdateSpeedButtons();   // port: at once; with a turn the simulator's message does it
             }
             return false;
         case 0x6a935cb0: return speed(0);
@@ -1134,6 +1139,12 @@ bool cSC4View3DWin::GZOnMouseExit(cIGZWin*) {                               // 0
     edgeScrollY_ = 0;
     RecalcScrollVelocity();
     UpdateCursorTextPositions(-10000, -10000);   // the view's own (i386 0x00529c5e)
+    if (WithoutTurn()) platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Exit});
+    else ToolsExit();
+    return true;
+}
+
+void cSC4View3DWin::ToolsExit() {
     if (!tools_.empty()) {
         cSC4ViewInputControl* control = tools_.back();
         if (control) { control->AddRef(); control->OnMouseExit(); control->Release(); }
@@ -1145,17 +1156,12 @@ bool cSC4View3DWin::GZOnMouseExit(cIGZWin*) {                               // 0
         if (control) control->Release();
         if (i == 0) break;
     }
-    return true;
 }
 
 // ---------------------------------------------------------------------------------------------------- the mouse
 // The four button handlers and the move handler route the point through the city's mouse router
 // (SL::spCity vslot 0x290) first, then offer it to the persistent tools and the input-tool stack, and
 // finally do the window's own work (scrolling, cursor text, camera target).
-
-// Port (built-in mod "simthread"): the mouse is handled without a turn (the host's HoverNow said so), the tools hear of it from the simulation
-// thread.
-static bool WithoutTurn() { return platform::CityWorkerExists() && !platform::OwnsCityLock(); }
 
 bool cSC4View3DWin::GZOnMouseDownL(int x, int y, std::uint32_t modifiers) {   // 0x100782e9e
     lastMessageModifiers_ = modifiers;
@@ -1350,11 +1356,27 @@ bool cSC4View3DWin::GZOnMouseMove(int x, int y, std::uint32_t modifiers) {   // 
     return true;
 }
 
+bool cSC4View3DWin::Scrolls() const { return scrolling_ || edgeScrollX_ != 0 || edgeScrollY_ != 0 || keyboardScrollX_ != 0 || keyboardScrollY_ != 0; }
+
 bool cSC4View3DWin::HoversFree(int x, int y) const {
-    // A scroll that runs, begins or ends has its turns.
-    if (scrolling_ || edgeScrollX_ != 0 || edgeScrollY_ != 0 || keyboardScrollX_ != 0 || keyboardScrollY_ != 0) return false;
+    if (Scrolls()) return false;   // a scroll that runs, begins or ends has its turns
     ScreenToWindowCoordinates(x, y);
     return !host_ || !host_->Preferences()[kPrefsEdgeScrollEnabled] || (x > 1 && y > 1 && x < GetW() - 1 && y < GetH() - 1);
+}
+
+// The moves and the left button go to the tools through the queue, if all of them take that; the right one scrolls, the wheel zooms.
+bool cSC4View3DWin::InputFree(const cGZMessage& m) const {
+    const platform::ToolState tools = platform::ToolEventQueue().State();
+    const std::uint32_t buttons = static_cast<std::uint32_t>(m.param3 >> 16) & 0x70;
+    const bool move = m.type == kGZMsgMouseMove, pressed = !move || buttons != 0;
+    switch (m.type) {
+        case kGZMsgMouseMove: case kGZMsgMouseDownL: case kGZMsgMouseUpL:
+            if (move && !pressed && const_cast<cSC4View3DWin*>(this)->GZAmCapturing()) return false;
+            return !(buttons & ~0x10u) && (pressed ? tools.press : tools.hover) && HoversFree(static_cast<int>(m.param1), static_cast<int>(m.param2));
+        case kGZMsgMouseExit: case kGZMsgKillFocus: return tools.hover && !Scrolls();   // the tools hear that the mouse leaves
+        case kGZMsgMouseEnter: case kGZMsgSetFocus: return true;
+        default: return false;
+    }
 }
 
 platform::ToolState cSC4View3DWin::ToolsNow() const {
@@ -1380,6 +1402,7 @@ platform::ToolState cSC4View3DWin::ToolsNow() const {
 bool cSC4View3DWin::ToolsTake(const platform::ToolEvent& event) const {
     const auto takes = [&](cSC4ViewInputControl* control) { return !control || control->HoverOnSimThreadAt(event.x, event.y); };
     const platform::ToolState now = ToolsNow();
+    if (event.kind == platform::ToolEventKind::Exit) return now.hover;
     return (event.Pressed() ? now.press : now.hover) && std::all_of(persistentTools_.begin(), persistentTools_.end(), takes) &&
            std::all_of(tools_.begin(), tools_.end(), takes);
 }
@@ -1388,6 +1411,7 @@ void cSC4View3DWin::ToolsHandle(const platform::ToolEvent& event) {
     using enum platform::ToolEventKind;
     platform::ToolEvents& events = platform::ToolEventQueue();
     if (event.kind == Move) return ToolsMove(event.x, event.y, event.mods);
+    if (event.kind == Exit) return ToolsExit();
     if (event.kind == UpL) return ToolsUpL(event.x, event.y, event.mods);
     events.SetCaptured(false);
     ToolsDownL(event.x, event.y, event.mods);
@@ -2975,6 +2999,23 @@ void cSC4View3DWin::UpdateSpeedButtons() {
     }
 }
 
+// A part of the message handler (0x100785a5e): the pause button follows the simulator (SetBtnFlag 1, and a flash while paused), then the
+// speed buttons and the border.
+void cSC4View3DWin::ShowSpeedAndPause() {
+    if (simulatorToPause_ && panelWindow_) {
+        void* raw = nullptr;
+        if (panelWindow_->GetChildAs(0xc998bb81u, gz::kGZIID_cIGZWinBtn, &raw) && raw) {
+            auto* button = static_cast<gz::cIGZWinBtn*>(raw);
+            const bool paused = simulatorToPause_->IsPaused();
+            button->SetBtnFlag(1, paused);
+            button->Flash(paused ? 0xfffffff0u : 0u, 1000);
+            button->Release();
+        }
+    }
+    UpdateSpeedButtons();
+    UpdateAlertBorder();
+}
+
 // UpdateAlertBorder (0x100787a1c): the compass window's alert border shows one of three images - the disaster
 // layer (0x14315e60), the city situation manager (0x14315e62) or the simulator being paused (0x14315e61) - in
 // that order, and no image at all when none applies.
@@ -3401,6 +3442,18 @@ bool In(std::uint32_t value, std::initializer_list<std::uint32_t> list) {
     return false;
 }
 }  // namespace
+
+// The windows whose messages the view filters (the toolbar, the panels, the menus): their buttons' clicks need the city, but for the speed and
+// the pause, which the simulation thread is asked for (ISimulatorPauseSink), and the buttons that nothing here acts on.
+bool cSC4View3DWin::HearsFree(const cGZMessage& m) const {
+    if (gz::IsNoClick(m)) return true;
+    const auto button = static_cast<std::uint32_t>(m.param2);
+    if (m.param1 == gz::kBtnCmdOnChanged) return !In(button, {0x2988bc85u, 0x4988bc6au, 0xc988bc79u, 0x8988bc94u});
+    if (m.param1 == gz::kBtnCmdRightClicked) return true;
+    for (const ButtonCommand& entry : kButtonCommands)
+        if (entry.button == button) return m.param1 == gz::kBtnCmdActivated && In(entry.command, {0x6a935cadu, 0x6a935cb0u, 0x6a935cb2u, 0x6a935cb5u});
+    return false;
+}
 
 void cSC4View3DWin::HandleButtonActivated(cIGZWin* sender, cGZMessage& message) {
     auto button = static_cast<std::uint32_t>(message.param2);
@@ -3929,19 +3982,7 @@ bool cSC4View3DWin::DoMessage(cIGZMessage2* message) {
         return true;
     }
     auto updateSpeedAndAlerts = [&]() {
-        // the pause button follows the simulator (SetBtnFlag 1, and a flash while paused)
-        if (simulatorToPause_ && panelWindow_) {
-            void* raw = nullptr;
-            if (panelWindow_->GetChildAs(0xc998bb81u, gz::kGZIID_cIGZWinBtn, &raw) && raw) {
-                auto* button = static_cast<gz::cIGZWinBtn*>(raw);
-                const bool paused = simulatorToPause_->IsPaused();
-                button->SetBtnFlag(1, paused);
-                button->Flash(simulatorToPause_->IsPaused() ? 0xfffffff0u : 0u, 1000);
-                button->Release();
-            }
-        }
-        UpdateSpeedButtons();
-        UpdateAlertBorder();
+        ShowSpeedAndPause();
         if (type == 0xabbbca64u) UpdateMissionProgress(standard->GetIGZUnknown(), static_cast<std::uint32_t>(standard->GetData1()));
     };
     auto alertButton = [&]() {

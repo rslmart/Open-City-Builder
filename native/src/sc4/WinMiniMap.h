@@ -263,6 +263,7 @@ public:
     bool GZOnMouseMove(int x, int y, std::uint32_t modifiers) override;    // 0x1005c5222
     bool GZOnMouseEnter(cIGZWin* from) override;                 // 0x1005c5238
     bool GZOnMouseExit(cIGZWin* to) override;                    // 0x1005c5248
+    bool InputFree(const cGZMessage& m) const override { return IsMouse(m) && !dragging_ && m.type != kGZMsgMouseDownL; }   // port: a press moves the camera
 
     // --- cISC4WinMiniMap (the view at +0x150)
     cIGZWin* AsIGZWin() override { return this; }                // 0x1005c578e (+0x1005c5798 thunk)
