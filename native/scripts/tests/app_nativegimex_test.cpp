@@ -343,6 +343,18 @@ int main() {
         CHECK(gray->Width() == 4 && gray->Height() == 2 && bits[0] == 3 && bits[3] == 3 && bits[stride] == 3 && bits[stride + 1] == 3);
         CHECK(bits[stride + 2] == 1 && bits[stride + 3] == 3);
     }
+    // GIF: an interlaced image of three rows, one down from the screen's top. Its passes hold rows 0, none, 2 and 1.
+    {
+        const std::uint8_t file[] = {'G', 'I', 'F', '8', '9', 'a', 1, 0, 4, 0, 0x81, 0, 0, 10, 10, 10, 20, 20, 20, 30, 30, 30, 40, 40, 40,
+                                     0x2c, 0, 0, 1, 0, 1, 0, 3, 0, 0x40, 2, 3, 0x0c, 0xc5, 0x15, 0, 0x3b};   // codes 4 1 4 2 4 3 5
+        std::FILE* f = std::fopen((base + "_r.gif").c_str(), "wb");
+        std::fwrite(file, 1, sizeof file, f);
+        std::fclose(f);
+        CHECK(factory.LoadFromFile(cRZString((base + "_r.gif").c_str()), gray, 2));
+        const auto* bits = static_cast<std::uint8_t*>(gray->GetColorSurfaceBits());
+        const std::uint32_t stride = gray->GetColorSurfaceStride();
+        CHECK(gray->Width() == 1 && gray->Height() == 4 && bits[0] == 0 && bits[stride] == 1 && bits[2 * stride] == 3 && bits[3 * stride] == 2);
+    }
 
     // Not an image: the load fails.
     {
@@ -353,7 +365,7 @@ int main() {
     }
 
     for (cGZBuffer* b : {source, back, opaque, rgb565, load565, load1555, load555, gray, smooth}) b->Release();
-    for (const char* s : {"_a.png", "_b.png", "_c.bmp", "_d.png", "_e.png", "_f.png", "_g.bmp", "_h.jpg", "_i.jpeg", "_j.jpg", "_k.jpg", "_l.bmp", "_m.tga", "_n.tga", "_o.gif", "_p.gif"}) std::remove((base + s).c_str());
+    for (const char* s : {"_a.png", "_b.png", "_c.bmp", "_d.png", "_e.png", "_f.png", "_g.bmp", "_h.jpg", "_i.jpeg", "_j.jpg", "_k.jpg", "_l.bmp", "_m.tga", "_n.tga", "_o.gif", "_p.gif", "_r.gif"}) std::remove((base + s).c_str());
     if (failures) std::printf("%d failure(s)\n", failures);
     else std::printf("app_nativegimex: all checks passed\n");
     return failures ? 1 : 0;
