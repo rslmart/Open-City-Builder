@@ -118,7 +118,7 @@ void InputPump::Poll(bool free) const {
 // The oldest event is handled as soon as the one before it is finished. With the city that is all; without it (native::WhyHeld) only one that nobody
 // who hears of it needs the city for, and it asks for no turn: the windows of a mouse message (cGZWinMgrBase::NeedsCity; the city view says free for
 // the moves and the left button while its tools can hear of them from the simulation thread), and the keys while the view has the keyboard and its
-// tools hear them through their queue. A character is no tool's then. While a tutorial runs all waits, it filters the clicks.
+// tools hear them through their queue. A character is no tool's then.
 void InputPump::Release() const {
     HeldInput().Release([this](const SDL_Event& e) {
         g_heldFor = WhyHeld(*ActiveWinMgr(), view(), message(e));
@@ -126,9 +126,11 @@ void InputPump::Release() const {
         return g_heldFor.empty();
     }, [this](auto& held) {
         if (held.event.type == SDL_EVENT_TEXT_INPUT) held.event.text.text = held.text.c_str();   // the window system frees its own at the next pump
+        if (timed) timed(&held.event);   // the ones before it are finished (the gate)
         handle(held.event);
     });
-    if (FreeOfCity() && HeldInput().Empty() && !platform::ToolEventQueue().State().router) ActiveWinMgr()->PumpFree();   // what the last one posted
+    if (timed) timed(nullptr);
+    if (FreeOfCity() && HeldInput().Empty()) ActiveWinMgr()->PumpFree();   // what the last one posted
 }
 
 void InputPump::Drain() const {

@@ -1514,9 +1514,9 @@ platform::ToolState cSC4View3DWin::ToolsNow() const {
     state.depth = static_cast<std::uint8_t>(std::min<std::size_t>(tools_.size(), 0xff));
     state.selfScrolling = top && top->IsSelfScrollingView();
     ICityMouseRouter* router = host_ ? host_->CityMouseRouter() : nullptr;
-    state.router = router && router->IsActive();
+    // A tutorial filters the mouse. Its city has no simulation thread, but a cheat can start one in a running city.
     // An event goes down the whole stack (ToolsTake asks it again, with the point). The first tool that lacks something gives its name.
-    state.hover = state.press = state.keys = !state.router;
+    state.hover = state.press = state.keys = !(router && router->IsActive());
     for (const auto* list : {&tools_, &persistentTools_})
         for (auto tool = list->rbegin(); tool != list->rend(); ++tool) {
             if (!*tool) continue;
@@ -1603,7 +1603,6 @@ bool cSC4View3DWin::CommandAbove(std::uint32_t key, std::uint32_t modifiers) {
 }
 
 const char* cSC4View3DWin::LeftName(const platform::ToolEvent& event) const {
-    if (ToolsNow().router) return "tutorial";
     const auto takes = [&](cSC4ViewInputControl& tool) {   // what ToolsTake asks of each for this event
         if (event.Key() || event.kind == platform::ToolEventKind::Command) return tool.StacksOnSimThread();
         return (event.Pressed() ? tool.PressOnSimThread() : tool.HoverOnSimThread()) && tool.TakesOnSimThread(event);

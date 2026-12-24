@@ -57,7 +57,6 @@ struct ToolState {
     bool press = false;           // ... and the left button's press, the moves with it held and its release (PressOnSimThread)
     bool captures = false;        // one of them captures the mouse at a press
     bool selfScrolling = false;   // the top tool scrolls the view itself
-    bool router = false;          // a tutorial filters the mouse
     bool keys = false;            // the tools hear the keys through the queue (KeysOnSimThread), and none hears characters
     // platform/LeftAllowed.h's name of the first tool on the stack that lacks hover, press or keys; null: none, or it has none.
     const char *noHover = nullptr, *noPress = nullptr, *noKeys = nullptr;
@@ -198,6 +197,7 @@ public:
     bool Unfinished(bool move = false) const {
         return (open_.load(std::memory_order_acquire) & (move ? ToolEvent::kDragMove - 1 : ~0u)) != 0 || WaitsForTurn();
     }
+    double FinishedAt() const { return finishedAt_.load(std::memory_order_relaxed); }   // SC4_PERFLOG: when something here last became finished
     bool Empty() {   // tests and a test script's input verbs
         const std::lock_guard lock(mutex_);
         return waiting_.empty();
@@ -245,18 +245,18 @@ public:
     // One word, so what is read is of one moment. Published by the city's owner before it lets the city go.
     void Publish(const ToolState& s) {
         state_.store(std::uint64_t{s.top} | std::uint64_t{s.depth} << 32 | std::uint64_t{s.hover} << 40 | std::uint64_t{s.selfScrolling} << 41 |
-                         std::uint64_t{s.router} << 42 | std::uint64_t{s.press} << 43 | std::uint64_t{s.captures} << 44 |
-                         std::uint64_t{s.keys} << 45, std::memory_order_relaxed);
+                         std::uint64_t{s.press} << 42 | std::uint64_t{s.captures} << 43 | std::uint64_t{s.keys} << 44, std::memory_order_relaxed);
         noHover_.store(s.noHover, std::memory_order_relaxed);   // names only: of another moment than the word, they are a tool's still
         noPress_.store(s.noPress, std::memory_order_relaxed);
         noKeys_.store(s.noKeys, std::memory_order_relaxed);
+        if (handled_ && PerfLogOn()) finishedAt_.store(PerfNowMs(), std::memory_order_relaxed);   // before the release below: who sees it finished sees this
         open_.fetch_sub(std::exchange(handled_, 0), std::memory_order_release);   // after what they set (AwaitMain, asking, the state)
     }
     ToolState State() const {
         const std::uint64_t word = state_.load(std::memory_order_relaxed);
         const auto bit = [word](int at) { return (word >> at & 1) != 0; };
-        return {.top = static_cast<std::uint32_t>(word), .depth = static_cast<std::uint8_t>(word >> 32), .hover = bit(40), .press = bit(43), .captures = bit(44),
-                .selfScrolling = bit(41), .router = bit(42), .keys = bit(45), .noHover = noHover_.load(std::memory_order_relaxed),
+        return {.top = static_cast<std::uint32_t>(word), .depth = static_cast<std::uint8_t>(word >> 32), .hover = bit(40), .press = bit(42), .captures = bit(43),
+                .selfScrolling = bit(41), .keys = bit(44), .noHover = noHover_.load(std::memory_order_relaxed),
                 .noPress = noPress_.load(std::memory_order_relaxed), .noKeys = noKeys_.load(std::memory_order_relaxed)};
     }
 
@@ -294,6 +294,7 @@ private:
     std::atomic<std::uint32_t> open_{0};   // the weights of the events that are not finished, 1 for each Rest ...
     std::atomic<const char*> refusedBy_{"tools"}, noHover_{nullptr}, noPress_{nullptr}, noKeys_{nullptr};
     std::atomic<std::uint64_t> state_{0};
+    std::atomic<double> finishedAt_{0};
     int handling_ = 0;         // with the city lock
     bool captured_ = false;    // the same
     std::uint32_t handled_ = 0;   // the same: ... of those handled since the last Publish

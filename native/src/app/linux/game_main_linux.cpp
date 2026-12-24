@@ -221,6 +221,7 @@ namespace native { sc4::cSC4ViewInputControl* NativeViewCurrentControl(); }   //
 #include "sc4/AudioPreferencesWinProc.h"
 #include "app/NativeDemolition.h"
 #include "app/NativePower.h"
+#include "app/InputTimes.h"
 #include "app/ScriptView.h"
 #include "app/ShownCity.h"
 #include "sc4/Demolition.h"
@@ -1223,8 +1224,7 @@ void Frame(bool ordinary = false);
 void WaitForViewModels() {
     static const bool off = std::getenv("SC4_NOMODELWAIT") != nullptr;
     if (off) return;
-    int frames = 0;
-    for (; frames < 2000 && !native::NativeModelLoaderViewCovered(); ++frames) { Frame(); Nap(); }
+    const int frames = native::WaitForModels([] { Frame(); Nap(); }, &native::NativeModelLoaderViewCovered, 2000);
     if (frames) std::printf("models: the view was covered after %d frames\n", frames);
 }
 
@@ -1325,6 +1325,7 @@ void NoteSceneMemory(sc4::cSC43DRender& render, const sc4::cGroundScene& ground)
 void PrepareScene(bool mayRelease) {
     if (!platform::CityWorkerExists()) return;
     native::g_shownCity.Publish();   // what the main thread's turn changed
+    native::g_modelsIn = native::NativeModelLoaderViewCovered();
     native::PublishToolState();
     sc4::cSC43DRender* render = native::CityRenderer();
     sc4::cGroundScene* ground = render && render->Movers() ? native::g_groundScene : nullptr;
@@ -2312,8 +2313,47 @@ cGZMessage InputMessage(const SDL_Event& e) {
     return native::WinMgr::InputMouse(type, at.x, at.y, ButtonFlags(buttons));
 }
 
+// SC4_PERFLOG: the times of input (app/InputTimes.h). With the log off nothing is timed or kept.
+native::InputTimes gInputTimes;
+// taken: the event that leaves the line now (a focus change and a mouse that only moves are not timed); null: the line's oldest, if any, stays.
+void TimeInput(const SDL_Event* taken) {
+    using Times = native::InputTimes;
+    if (!platform::PerfLogOn()) return;
+    const double now = platform::PerfNowMs();
+    for (const std::string& line : gInputTimes.Look(platform::ToolEventQueue(), gMgr->ModalWindow() != nullptr, now, gRefreshMs)) platform::PerfNote("%s", line.c_str());
+    if (!taken) {
+        if (native::InputHeld()) gInputTimes.Kept(native::g_heldFor, now);
+        return;
+    }
+    const SDL_Event& e = *taken;
+    Times::Kind kind;
+    std::string name;
+    switch (e.type) {
+    case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP:
+        kind = Times::Key, name = std::string(SDL_GetKeyName(e.key.key)) + (e.type == SDL_EVENT_KEY_DOWN ? " down" : " up");
+        break;
+    case SDL_EVENT_TEXT_INPUT: kind = Times::Key, name = "text"; break;   // (what was typed is not logged)
+    case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP:
+        kind = Times::Click, name = e.button.button == SDL_BUTTON_LEFT ? "left" : e.button.button == SDL_BUTTON_RIGHT ? "right" : "other";
+        name += e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? " down" : " up";
+        break;
+    case SDL_EVENT_MOUSE_WHEEL: kind = Times::Wheel, name = e.wheel.y > 0 ? "up" : "down"; break;
+    case SDL_EVENT_MOUSE_MOTION:
+        if (!e.motion.state) return;
+        kind = Times::Drag, name = "move";
+        break;
+    default: return;
+    }
+    gInputTimes.Taken(kind, std::move(name), now - double(SDL_GetTicksNS() - e.common.timestamp) / 1e6, now);
+}
+struct InputTimesAtEnd {
+    ~InputTimesAtEnd() {
+        for (const std::string& line : gInputTimes.Summary()) platform::PerfNote("%s", line.c_str());
+    }
+};
+
 // (gButtons and the wheel's sum follow the handled events, so a handler sees the buttons of its own event.)
-constexpr native::InputPump kInput{[]() -> sc4::cSC4View3DWin* { return gAppWindow ? gAppWindow->View3D() : nullptr; }, &InputMessage, &HandleEvent};
+constexpr native::InputPump kInput{[]() -> sc4::cSC4View3DWin* { return gAppWindow ? gAppWindow->View3D() : nullptr; }, &InputMessage, &HandleEvent, &TimeInput};
 void ReleaseHeld() { kInput.Release(); }
 void DrainInput() { kInput.Drain(); }
 void PumpEvents() { kInput.Pump(); }
@@ -2328,6 +2368,39 @@ void PlayInput(const std::function<void()>& input) {
     };
     const LoopInput mark;
     native::PlayScriptInput(frame, waits, input);
+}
+
+// The verb inputburst's event (app/ScriptView.h) as the window system would send it. A wheel is at the middle of the screen.
+SDL_Event BurstSdlEvent(const native::BurstEvent& step) {
+    using B = native::BurstEvent;
+    static constexpr SDL_Keycode kKeys[] = {SDLK_Q, SDLK_LEFT, SDLK_RIGHT, SDLK_EQUALS, SDLK_MINUS, SDLK_ESCAPE};
+    SDL_Event e{};
+    switch (step.type) {
+    case B::KeyDown: case B::KeyRepeat: case B::KeyUp:
+        e.type = step.type == B::KeyUp ? SDL_EVENT_KEY_UP : SDL_EVENT_KEY_DOWN;
+        e.key.windowID = SDL_GetWindowID(gWindow);
+        e.key.key = kKeys[static_cast<int>(step.key)];
+        e.key.scancode = SDL_GetScancodeFromKey(e.key.key, nullptr);   // PumpEvents tells a held key's repeats by it
+        e.key.down = step.type != B::KeyUp;
+        e.key.repeat = step.type == B::KeyRepeat;
+        break;
+    case B::Move: case B::Drag:
+        e.type = SDL_EVENT_MOUSE_MOTION;
+        e.motion.windowID = SDL_GetWindowID(gWindow); e.motion.x = GameToWindowX(step.x); e.motion.y = GameToWindowY(step.y);
+        e.motion.state = step.type == B::Drag ? SDL_BUTTON_LMASK : 0;
+        break;
+    case B::Down: case B::Up:
+        e.type = step.type == B::Down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+        e.button.windowID = SDL_GetWindowID(gWindow); e.button.button = SDL_BUTTON_LEFT; e.button.down = step.type == B::Down;
+        e.button.clicks = 1; e.button.x = GameToWindowX(step.x); e.button.y = GameToWindowY(step.y);
+        break;
+    case B::Wheel:
+        e.type = SDL_EVENT_MOUSE_WHEEL;
+        e.wheel.windowID = SDL_GetWindowID(gWindow); e.wheel.y = step.y;
+        e.wheel.mouse_x = GameToWindowX(float(gW) / 2); e.wheel.mouse_y = GameToWindowY(float(gH) / 2);
+        break;
+    }
+    return e;
 }
 
 // "token:frames,..." city view input (the SC4_INPUT variable and the scenario `input` command).
@@ -2757,6 +2830,26 @@ int RunScenario(const std::string& path) {
                 push(SDL_EVENT_MOUSE_BUTTON_UP, x1, y1);
                 for (int i = 0; i < 5; ++i) { PumpEvents(); Frame(); Nap(); }
             });
+        } else if (command == "inputburst") {   // inputburst N MSGAP [PANELX PANELY [ZONEX ZONEY]]: N rounds of ordinary input (app/ScriptView.h's
+            // BurstRound: tool key, panel click, held arrow, zoom keys, wheel, a zoning drag undone), an event each MSGAP ms while the game's loop
+            // goes on; ends when the line of input is empty. Game points; the panel's default is the top speed's button, which a city
+            // that runs at another speed or is paused takes.
+            int rounds = 0, gap = 0;
+            words >> rounds >> gap;
+            float at[4] = {174.0f, float(gH - 43), float(gW) / 2, float(gH) * 0.4f};
+            for (float& value : at)
+                if (float given = 0; words >> given) value = given;
+            PlayInput([&] {
+                for (int round = 0; round < rounds; ++round)
+                    for (const native::BurstEvent& step : native::BurstRound(round, at[0], at[1], at[2], at[3])) {
+                        SDL_Event e = BurstSdlEvent(step);
+                        SDL_PushEvent(&e);
+                        const double end = ScriptNowMs() + gap;
+                        do { PumpEvents(); Frame(); Nap(); } while (ScriptNowMs() < end);
+                    }
+                for (int i = 0; i < 5; ++i) { PumpEvents(); Frame(); Nap(); }
+            });
+            std::printf("inputburst: %d rounds, %d ms apart\n", rounds, gap);
         } else if (command == "focuswin") {   // focuswin: the window with the keyboard focus (id, class) and its parents
             cIGZWin* w = gMgr ? gMgr->GZGetFocus() : nullptr;
             std::printf("focuswin:");
@@ -2794,29 +2887,33 @@ int RunScenario(const std::string& path) {
             float x = 0, y = 0, dx = 0, dy = 0;
             int ms = 0;
             words >> x >> y >> dx >> dy >> ms;
+            bool pressed = false;   // not gButtons: with the simulation thread a press may wait in the line
             const auto push = [&](SDL_EventType type, float px, float py) {
                 SDL_Event e{};
                 e.type = type;
                 if (type == SDL_EVENT_MOUSE_MOTION) {
                     e.motion.windowID = SDL_GetWindowID(gWindow); e.motion.x = px; e.motion.y = py;
-                    e.motion.state = type == SDL_EVENT_MOUSE_MOTION && (gButtons & SDL_BUTTON_RMASK) ? SDL_BUTTON_RMASK : 0;
+                    e.motion.state = pressed ? SDL_BUTTON_RMASK : 0;
                 } else {
+                    pressed = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
                     e.button.windowID = SDL_GetWindowID(gWindow); e.button.button = SDL_BUTTON_RIGHT;
                     e.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN; e.button.clicks = 1; e.button.x = px; e.button.y = py;
                 }
                 SDL_PushEvent(&e);
             };
-            push(SDL_EVENT_MOUSE_MOTION, x, y); PumpEvents(); Frame(); Nap();
-            push(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y); PumpEvents(); Frame(); Nap();
-            for (int step = 1; step <= 10; ++step) { push(SDL_EVENT_MOUSE_MOTION, x + dx * step / 10, y + dy * step / 10); PumpEvents(); Frame(); Nap(); }
-            const double end = ScriptNowMs() + ms;
-            for (int n = 0; ScriptNowMs() < end; ++n) {   // the hand is never quite still: a pixel either way
-                push(SDL_EVENT_MOUSE_MOTION, x + dx + float(n % 3 - 1), y + dy);
-                PumpEvents(); Frame(); Nap();
-            }
-            if (const char* held = std::getenv("SC4_VIEWDRAG_SHOT")) WritePng(held);   // the drag's picture while still held
-            push(SDL_EVENT_MOUSE_BUTTON_UP, x + dx, y + dy); PumpEvents(); Frame(); Nap();
-            for (int i = 0; i < 5; ++i) { PumpEvents(); Frame(); Nap(); }
+            PlayInput([&] {
+                push(SDL_EVENT_MOUSE_MOTION, x, y); PumpEvents(); Frame(); Nap();
+                push(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y); PumpEvents(); Frame(); Nap();
+                for (int step = 1; step <= 10; ++step) { push(SDL_EVENT_MOUSE_MOTION, x + dx * step / 10, y + dy * step / 10); PumpEvents(); Frame(); Nap(); }
+                const double end = ScriptNowMs() + ms;
+                for (int n = 0; ScriptNowMs() < end; ++n) {   // the hand is never quite still: a pixel either way
+                    push(SDL_EVENT_MOUSE_MOTION, x + dx + float(n % 3 - 1), y + dy);
+                    PumpEvents(); Frame(); Nap();
+                }
+                if (const char* held = std::getenv("SC4_VIEWDRAG_SHOT")) WritePng(held);   // the drag's picture while still held
+                push(SDL_EVENT_MOUSE_BUTTON_UP, x + dx, y + dy); PumpEvents(); Frame(); Nap();
+                for (int i = 0; i < 5; ++i) { PumpEvents(); Frame(); Nap(); }
+            });
         } else if (command == "audit") {   // audit: renderer models made for another zoom (stale models drawing over new ones)
             native::AuditRendererModels();
         } else if (command == "probe") {   // probe X Y: the buildings around the ground under a logical view point
@@ -4174,6 +4271,7 @@ int RunScenario(const std::string& path) {
                         if (autoRepeat && i >= 15 && i % 2 == 1) {
                             SDL_Event r = k;
                             r.key.repeat = true;
+                            r.common.timestamp = 0;   // made now, not when the key went down (SC4_PERFLOG's times)
                             SDL_PushEvent(&r);
                         }
                         PumpEvents(); Frame(); Nap();
@@ -5209,7 +5307,7 @@ int main(int argc, char** argv) {
                 b.type = SDL_EVENT_MOUSE_BUTTON_DOWN; b.button.windowID = SDL_GetWindowID(gWindow); b.button.button = SDL_BUTTON_LEFT;
                 b.button.down = true; b.button.clicks = 1; b.button.x = px; b.button.y = py;
                 SDL_PushEvent(&b);
-                b.type = SDL_EVENT_MOUSE_BUTTON_UP; b.button.down = false;
+                b.type = SDL_EVENT_MOUSE_BUTTON_UP; b.button.down = false; b.common.timestamp = 0;
                 gModalCloseRelease = b;
                 gModalCloseReleasePending = true;
             } else {
@@ -5239,6 +5337,7 @@ int main(int argc, char** argv) {
         TickGlyphs();
     });
     struct StopSimThreadAtReturn { ~StopSimThreadAtReturn() { platform::CityShutdownRelease(); } } stopSimThreadAtReturn;
+    const InputTimesAtEnd inputTimes;   // SC4_PERFLOG: the summary, when the loop or the script has ended
     if (!native::VerifyRuntimeWiring(gDriver.get(), native::AudioRunning())) { std::fprintf(stderr, "boot halted: a required dependency is not wired\n"); return 3; }
     if (!scenario.empty()) {
         const int result = RunScenario(scenario);

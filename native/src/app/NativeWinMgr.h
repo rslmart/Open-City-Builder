@@ -38,15 +38,12 @@ public:
     // The one gate of input (built-in mod "simthread", platform/ToolEvents.h), the window system's and the posted: whether what is before it is
     // finished. Under an open dialog all is its input, for the event that opened it is still running.
     bool InputMayGo(bool move);
-    // The posted mouse messages that need no city (built-in mod "simthread"), the first ones: a button that lets the capture go posts a move.
-    // False: one waits for a turn, or for its place in the line, with those behind it.
-    bool PumpFreeMouse() {
-        while (PostedMayGo() && IsMouseInput(postedMouse_.front().message.type) && !NeedsCity(postedMouse_.front().message)) DispatchPosted();
-        return postedMouse_.empty();
-    }
-    // ... and the posted commands. What a free click posted goes on before the next event.
+    // The posted messages that need no city (built-in mod "simthread"), the first ones of the mouse (a button that lets the capture go posts a move)
+    // and the first commands: what a free click posted goes on before the next event. False: one waits for the city, or for its place in the line,
+    // with those behind it.
     bool PumpFree() {
-        const bool mouse = PumpFreeMouse();
+        while (PostedMayGo() && IsMouseInput(postedMouse_.front().message.type) && !NeedsCity(postedMouse_.front().message)) DispatchPosted();
+        const bool mouse = postedMouse_.empty();
         return PumpFreeCommands() && mouse;
     }
     // Posted messages, the mouse ones first: GZWinMsgPost_Mouse goes through the window system's queue in the original, so

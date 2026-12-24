@@ -36,6 +36,7 @@ struct InputPump {
     sc4::cSC4View3DWin* (*view)();
     cGZMessage (*message)(const SDL_Event&);   // in ProcessMouseMessage's form; type 0: another event
     void (*handle)(const SDL_Event&);
+    void (*timed)(const SDL_Event*) = nullptr;   // SC4_PERFLOG: an event leaves the line; null, what may go has gone
 
     void Pump() const;      // the window system's events, and what may go of the line
     void Drain() const;     // with the city: what the tools have waiting, then the line
