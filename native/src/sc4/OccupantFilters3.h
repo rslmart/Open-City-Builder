@@ -37,11 +37,28 @@ public:
 // (count at +8, interface 0x46a80026), not serializable.
 class cSC4AudioAmbienceManagerOccupantFilter final : public cISC4OccupantFilter {
 public:
-    bool QueryInterface(std::uint32_t iid, void** out) override;
+    bool QueryInterface(std::uint32_t iid, void** out) override {
+        if (iid != 1 && iid != 0x46a80026) return false;
+        *out = this;
+        AddRef();
+        return true;
+    }
     std::uint32_t AddRef() override { return ++refCount_; }
-    std::uint32_t Release() override;
+    std::uint32_t Release() override {
+        if (refCount_ > 1) return --refCount_;
+        delete this;
+        return 0;
+    }
     bool IsOccupantIncluded(cISC4Occupant* occupant) override { return IsOccupantTypeIncluded(occupant->GetType()); }
-    bool IsOccupantTypeIncluded(std::uint32_t type) override;
+    bool IsOccupantTypeIncluded(std::uint32_t type) override {
+        switch (type) {
+            case 0x897f7ec2: case kOccupantTypeProp: case kOccupantTypeNetwork: case 0xc7cc75f1:
+            case 0x278128a0: case 0x480e6151: case 0x74758926:
+                return true;
+            default:
+                return false;
+        }
+    }
     bool IsPropertyHolderIncluded(cISCPropertyHolder*) override { return true; }
 private:
     std::uint32_t refCount_ = 0;

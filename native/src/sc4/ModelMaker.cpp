@@ -2196,7 +2196,8 @@ void cSC4ModelMaker::UnloadUnnecessaryModels() {
         }
         occupantManager_->ReleaseOccupantList(list);
     }
-    if (backgroundLoader_) backgroundLoader_->CancelAllLoadTasks();
+    // Windows 0x00492706 (vslot 0xac of the manager at +0x10): the resources of the unloaded models go. A running load goes on.
+    if (resourceManager_) resourceManager_->ForceGarbageCollection();
 }
 
 s3d::cIS3DModelInstance* cSC4ModelMaker::CreatePlaceHolderModelInstance(cISC4Occupant* occupant, int zoom,

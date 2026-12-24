@@ -10,8 +10,8 @@
 #include "app/NativeCity.h"
 #include "app/NativeCityView.h"
 #include "app/NativeEffects.h"
+#include "platform/SimClock.h"
 #include "sc4/ModelRegEffects.h"
-#include "platform/RandomSeed.h"
 #include "rz/cRZRandom.h"
 #include "sc4/AutomataManager.h"
 #include "sc4/Automaton.h"
@@ -123,7 +123,7 @@ public:
         if (sc4::cSC4City* city = HostCity()) city->PositionToCell(x, z, cellX, cellZ);
     }
 private:
-    cRZRandom random_{platform::LaunchSeed(0x4c09c170u, 0x5f1cu)};   // cSC4Automaton::sRandom, 0x100111b54
+    cRZRandom random_{platform::LaunchSeed(0x4c09c170u)};   // Windows 0x00a727cb
 } g_crewHost;
 
 cSC4SimFireCrew* CrewOf(cIGZUnknown* crew) { return crew ? dynamic_cast<cSC4SimFireCrew*>(crew) : nullptr; }

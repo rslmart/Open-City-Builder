@@ -1320,7 +1320,11 @@ bool cSC4View3DWin::GZOnMouseUpL(int x, int y, std::uint32_t modifiers) {   // 0
     lastMessageModifiers_ = modifiers;
     if (std::exchange(pressLost_, false)) return true;
     if (WithoutTurn()) {
-        platform::ToolEventQueue().Push({platform::ToolEventKind::UpL, x, y, modifiers});
+        platform::ToolEvent up{platform::ToolEventKind::UpL, x, y, modifiers};
+        if (!platform::ToolEventQueue().Push(up, [this] { return SeesCityView(); })) {
+            up.late = true;
+            platform::ToolEventQueue().Push(std::move(up));
+        }
         cIGZWinMgr* manager = GetWindowManager();
         if (!GZAmCapturing()) return true;
         cIGZWin* main = manager->GetMainWindow();
@@ -1339,11 +1343,18 @@ bool cSC4View3DWin::GZOnMouseUpL(int x, int y, std::uint32_t modifiers) {   // 0
             if (router->IsActive() && !router->ProcessMouse(x, y, 1)) return true;
         }
     }
-    ToolsUpL(x, y, modifiers);
+    ToolsUpL(x, y, modifiers, !SeesCityView());
     return true;
 }
 
-void cSC4View3DWin::ToolsUpL(int x, int y, std::uint32_t modifiers) {
+// Port: `late`, the picture that the player let go on is of a view that the city has left. The tools that pick at the release (bulldozer, zones,
+// level terrain) find nothing there then, and take what they showed last.
+void cSC4View3DWin::ToolsUpL(int x, int y, std::uint32_t modifiers, bool late) {
+    struct Late {
+        bool& on;
+        const bool before;
+        ~Late() { on = before; }
+    } const scope{picksNothing_, std::exchange(picksNothing_, late)};
     for (std::size_t i = persistentTools_.size(); i-- > 0;) {
         cSC4ViewInputControl* control = persistentTools_[i];
         if (control) control->AddRef();
@@ -1539,7 +1550,7 @@ void cSC4View3DWin::ToolsHandle(const platform::ToolEvent& event) {
     toolsPointer_ = {event.x, event.y};
     if (event.kind == Move) return ToolsMove(event.x, event.y, event.mods);
     if (event.kind == Exit) return ToolsExit();
-    if (event.kind == UpL) return ToolsUpL(event.x, event.y, event.mods);
+    if (event.kind == UpL) return ToolsUpL(event.x, event.y, event.mods, event.late);
     if (event.kind == Command) return event.item ? InvokeCatalogItemCommand(event.item, event.id, false) : (void)ProcessViewCommand(event.id, false);
     if (event.Key()) {
         const bool down = event.kind == KeyDown;
@@ -1635,6 +1646,7 @@ bool cSC4View3DWin::GZOnCommand(std::uint32_t command, std::uint64_t param) {   
 // ==================================================================================================== picking
 
 bool cSC4View3DWin::PickTerrain(int x, int y, float* out, bool arg4) {      // 0x10078292c
+    if (picksNothing_) return false;
     if (!renderer_) {
         // Quirk (0x100782952): two words, not three.
         out[0] = 0.0f;
@@ -3706,6 +3718,9 @@ void cSC4View3DWin::HandleButtonActivated(cIGZWin* sender, cGZMessage& message) 
                     InvokeSecondaryMenu(0xaa356502u, 0xca35cbedu, 0xa9ed5617u);
                     UpdateDayNightButtons();
                     break;
+                case 0xca35cb74u: case 0xca35cb76u: case 0xca35cb78u:   // its three choices (Windows 0x007f5160)
+                    DoDayNightMenu(button);
+                    break;
                 case 0xab9537b7u:                                       // the signs palette, its toggle following the prop developer
                     if (!sender) break;
                     InvokeTertiaryMenu(0xcb95403eu, 0xab954023u, 0xab9537b7u);
@@ -4220,7 +4235,7 @@ bool cSC4View3DWin::DoMessage(cIGZMessage2* message) {
             if (focusState_ == 0) return true;
             int x = 0, y = 0;
             if (cIGZWinMgr* mgr = GetWindowManager()) mgr->GetMousePosition(x, y);
-            refreshesView_ = true;   // port: for the picture to come
+            refreshesView_ = (lastMessageModifiers_ & 0x10) == 0;   // port: for the picture to come; a drag keeps what the player sees (ToolsUpL)
             GZOnMouseMove(x, y, lastMessageModifiers_);
             refreshesView_ = false;
             return true;

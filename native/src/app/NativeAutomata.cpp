@@ -1,6 +1,6 @@
 #include "app/NativeCity.h"
 #include "gz/cGZMessageServer2.h"
-#include "platform/RandomSeed.h"
+#include "platform/SimClock.h"
 #include "sc4/Simulator.h"
 #include "app/NativeZoneDeveloperHost.h"
 #include "app/NativeAudio.h"
@@ -410,7 +410,7 @@ public:
     double RandomUnit() override { return static_cast<double>(rng_()) / 4294967296.0; }
 
 private:
-    std::mt19937 rng_{platform::LaunchSeed(0x4c09c170u, 12345)};   // cSC4Automaton::sRandom, 0x100111b54
+    std::mt19937 rng_{platform::LaunchSeed(0x4c09c170u)};   // cSC4Automaton::sRandom, 0x100111b54
 };
 
 }  // namespace

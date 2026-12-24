@@ -33,6 +33,7 @@ struct ToolEvent {
     std::uint32_t id = 0;     // Command: which; the key
     double at = 0;            // when it was sent
     std::function<void()> call = {};   // Call: made with the city, by whoever has it next
+    bool late = false;        // UpL: made on a picture of a view that the city has left (cSC4View3DWin::PickTerrain)
     std::uint32_t item = 0;   // Command: 0, the view's command `id`; else the catalog item `id` of this type
     bool Mouse() const { return kind <= ToolEventKind::UpL; }
     bool Key() const { return kind >= ToolEventKind::KeyDown; }

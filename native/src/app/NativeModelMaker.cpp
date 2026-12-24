@@ -1269,6 +1269,7 @@ void DetachModelMaker() {   // after DetachEffects stopped the decal effects
 
 void InstallModelMakerHosts(sc4::cSC43DRender& render) {
     g_render = &render;
+    s3d::lookListener = nullptr;   // a tutorial city after another: the thread is hidden, the listener would be the last city's
     if (platform::SimThreadActive()) {
         static MoverModels moverModels;
         render.EnableMovers(moverModels);
@@ -1357,7 +1358,7 @@ void AttachModelMakerOverlays(sc4::cSC43DRender& render, sc4::cSC4City& city) {
     if (sc4::cSTETerrain* terrain = Terrain()) {
         DetachGroundScene();
         AttachShadowOverlay(render, *terrain);
-        AttachDecalOverlays(render, city, *terrain);
+        AttachDecalOverlays(render, &city, *terrain);
         if (platform::SimThreadActive()) {
             g_groundScene = new sc4::cGroundScene(*terrain, {ShadowOverlayManager(), DecalOverlayManager(0), DecalOverlayManager(1), DecalOverlayManager(2), DecalOverlayManager(3)});
             sc4::cSTETerrainView3D::SetFeed(&g_groundScene->feed);

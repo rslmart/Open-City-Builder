@@ -29,29 +29,6 @@ bool cSC4ActiveFireOccupantFilter::IsOccupantIncluded(cISC4Occupant* occupant) {
     return attached;
 }
 
-bool cSC4AudioAmbienceManagerOccupantFilter::QueryInterface(std::uint32_t iid, void** out) {
-    if (iid != 1 && iid != 0x46a80026) return false;
-    *out = this;
-    AddRef();
-    return true;
-}
-
-std::uint32_t cSC4AudioAmbienceManagerOccupantFilter::Release() {
-    if (refCount_ > 1) return --refCount_;
-    delete this;
-    return 0;
-}
-
-bool cSC4AudioAmbienceManagerOccupantFilter::IsOccupantTypeIncluded(std::uint32_t type) {
-    switch (type) {
-        case 0x897f7ec2: case kOccupantTypeProp: case kOccupantTypeNetwork: case 0xc7cc75f1:
-        case 0x278128a0: case 0x480e6151: case 0x74758926:
-            return true;
-        default:
-            return false;
-    }
-}
-
 bool cSC4FloraBlockingOccupantFilter::IsOccupantIncluded(cISC4Occupant* occupant) {   // Windows 0x006afd10 (same set)
     switch (occupant->GetType()) {
         case kOccupantTypeProp: case 0x278128a0: case 0x6a11bd2b: case 0x74758926:

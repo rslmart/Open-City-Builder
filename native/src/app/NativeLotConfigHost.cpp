@@ -8,15 +8,16 @@
 #include <cstdio>
 #include <cstdlib>
 #include <map>
-#include <random>
 #include <vector>
 
 #include "app/NativeBoot.h"
 #include "app/NativeBuildingDevelopment.h"
 #include "app/NativeCity.h"
 #include "app/NativeFlora.h"
+#include "gz/GZCOMDirector.h"
+#include "gz/cGZCOM.h"
 #include "gz/cGZPersistResourceManager.h"
-#include "platform/RandomSeed.h"
+#include "platform/SimClock.h"
 #include "sc4/App.h"
 #include "gz/cIGZPersistResourceKeyList.h"
 #include "sc4/BuildingOccupant.h"
@@ -76,9 +77,16 @@ cSC4PropManager* Props() {
     return object && object->QueryInterface(kGZIID_PlainObject, &raw) ? static_cast<cSC4PropManager*>(raw) : nullptr;
 }
 
+// GZCOM()->CreateGuid (Windows 0x0048bdcf, 0x00479e45): an id made of the calendar time. The generator hands out one id per second
+// and waits for the next one, so only the first id comes from it and the others count on from there, as Windows does for the
+// objects of a configuration (0x00479e50). Placing every building asks for hundreds of ids in a row.
 std::uint32_t NewId() {
-    static std::mt19937 random(platform::LaunchSeed(0, 0x10c0));   // cGZCOM::CreateGuid (0x10003c23c) makes ids from the clock
-    return random() | 1u;
+    static std::uint32_t id = 0;
+    if (id == 0) {
+        if (cIGZCOM* com = GZCOM()) static_cast<cIGZCOMLibraryManager*>(com)->CreateGuid(&id);
+        return id;
+    }
+    return ++id;
 }
 
 class ManagerHost final : public ILotConfigurationManagerHost {

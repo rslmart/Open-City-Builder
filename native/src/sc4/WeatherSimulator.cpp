@@ -817,6 +817,11 @@ void ReflectTails(T* buffer, int count, int pad) {
 void cSC4WeatherSimulator::SimulateMoisture(const WeatherRect& rect) {
     IWeatherTerrain* terrain = terrain_;
     if (!terrain) return;
+    struct Pass {
+        IWeatherTerrain& terrain;
+        explicit Pass(IWeatherTerrain& t) : terrain(t) { terrain.BeginPass(); }
+        ~Pass() { terrain.EndPass(); }
+    } const pass(*terrain);
     (void)terrain->CellCountX();   // the original asks both counts first and drops the answers
     (void)terrain->CellCountZ();
     const int rows = static_cast<int>(moistureMap_.size());
@@ -845,7 +850,6 @@ void cSC4WeatherSimulator::SimulateMoisture(const WeatherRect& rect) {
     std::vector<float> smoothed(size, 0.0f);
     std::vector<std::uint8_t> work(size, 0);
 
-    terrain->BeginPass();
     // ---- sample the terrain ---------------------------------------------------------------------------
     if (standardCells == 1) {
         for (int x = xs; x < xe; ++x) terrain->GetAltitudes(x, zs, x, ze - 1, &heights[index(x, zs)], 1, 1);
@@ -947,8 +951,6 @@ void cSC4WeatherSimulator::SimulateMoisture(const WeatherRect& rect) {
             cell = static_cast<std::uint8_t>(updated < 0x100 ? updated : 0xff);
         }
     }
-
-    terrain->EndPass();
 
     // ---- 1-4-6-4-1 blur through one byte buffer ----------------------------------------------------
     {

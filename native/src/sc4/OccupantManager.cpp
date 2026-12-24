@@ -5,10 +5,8 @@
 #include <cfloat>
 #include <cmath>
 #include <cstring>
-#include <iterator>
 #include <unordered_map>
 
-#include "sc4/BuildingOccupant.h"   // kOccupantTypeBuilding
 #include "sc4/CellKey.h"
 #include "sc4/FloraOccupant.h"   // kOccupantTypeFlora
 #include "sc4/SCPropertyHelp.h"
@@ -134,6 +132,10 @@ bool cSC4OccupantManager::Init() {
             grid_.assign(std::size_t(side), std::vector<Cell*>(std::size_t(side), nullptr));
         } else {   // grid came from a save: let every occupant (re)initialise
             if (SideFor(cellsX_, cellsZ_) > kWorldCells && !ListsMatchBoxes()) RefileGrid();
+            for (auto& column : grid_)
+                for (Cell* cell : column)
+                    if (cell)
+                        for (Entry& entry : *cell) entry.type = entry.Occupant()->GetType();
             IterateOccupants(&InitOccupantCallback, this, nullptr, nullptr, std::uint32_t{0});
         }
     }
@@ -250,36 +252,12 @@ bool cSC4OccupantManager::IsCellEmpty(int x, int z) const {
     return !cell || cell->empty();
 }
 
-// An occupant's type is set by its class's constructor and by its own record, read before Init lets any query through: it is
-// the same for as long as a cell lists the occupant.
-static bool IsBuildingNode(std::uintptr_t node) {
-    return reinterpret_cast<cISC4Occupant*>(node & ~std::uintptr_t{1})->GetType() == kOccupantTypeBuilding;
-}
-
-void cSC4OccupantManager::AddToCell(Cell& cell, std::uintptr_t tagged) {
-    cell.push_back(tagged);
-    if (cell.buildingsListed && IsBuildingNode(tagged)) cell.buildings.push_back(tagged);
-}
-
-const cSC4OccupantManager::Nodes& cSC4OccupantManager::NodesFor(Cell& cell, const cISC4OccupantFilter* f) const {
-    if (!f || f != filter_ || filter_->GetTypeFilter() != kOccupantTypeBuilding) return cell;
-    if (!cell.buildingsListed) {
-        std::copy_if(cell.begin(), cell.end(), std::back_inserter(cell.buildings), IsBuildingNode);
-        cell.buildingsListed = true;
-    }
-    return cell.buildings;
-}
-
 bool cSC4OccupantManager::EraseFromCell(int x, int z, cISC4Occupant* occupant) {
     Cell* cell = CellAt(x, z);
     if (!cell) return false;
     for (auto it = cell->begin(); it != cell->end(); ++it) {
-        if ((*it & ~std::uintptr_t{1}) == reinterpret_cast<std::uintptr_t>(occupant)) {
+        if (it->Occupant() == occupant) {
             cell->erase(it);
-            const auto building = std::find_if(cell->buildings.begin(), cell->buildings.end(), [occupant](std::uintptr_t node) {
-                return (node & ~std::uintptr_t{1}) == reinterpret_cast<std::uintptr_t>(occupant);
-            });
-            if (building != cell->buildings.end()) cell->buildings.erase(building);
             if (cell->empty()) {
                 delete cell;
                 grid_[x][z] = nullptr;
@@ -318,6 +296,10 @@ void cSC4OccupantManager::StoreCells(cISC4Occupant* occupant, const std::uint16_
     occupant->SetOccupantManagerBBox(stored);
 }
 
+namespace {
+std::uint32_t RequiredType(const cISC4OccupantFilter* f) { return f ? f->RequiredOccupantType() : 0; }
+}  // namespace
+
 static std::uintptr_t Tagged(cISC4Occupant* o, const std::uint16_t c[4]) {
     const bool single = c[0] >= c[2] && c[3] <= c[1];
     return reinterpret_cast<std::uintptr_t>(o) + (single ? 1 : 0);
@@ -345,8 +327,8 @@ bool cSC4OccupantManager::InsertOccupant(cISC4Occupant* occupant, std::uint32_t 
             Cell* cell = GetOccupantListNoClip(x, z, true);   // Windows 0x0049ef60 indexes the grid unclamped (null only off the grid)
             if (!cell) continue;
             if (checkDuplicate) {
-                for (std::uintptr_t node : *cell) {
-                    if ((node & ~std::uintptr_t{1}) == reinterpret_cast<std::uintptr_t>(occupant)) {
+                for (const Entry& entry : *cell) {
+                    if (entry.Occupant() == occupant) {
                         lock.unlock();
                         occupant->Release();
                         return false;     // already inserted
@@ -354,7 +336,7 @@ bool cSC4OccupantManager::InsertOccupant(cISC4Occupant* occupant, std::uint32_t 
                 }
                 checkDuplicate = false;
             }
-            AddToCell(*cell, tagged);
+            cell->push_back({tagged, occupant->GetType()});
         }
     }
     // Port: an occupant no cell took (a box off the grid) is not inserted. Flag 1 must mean "listed in the grid": RemoveOccupant
@@ -414,6 +396,7 @@ cSC4OccupantTypeFilter* cSC4OccupantManager::TypeFilter(std::uint32_t type) {
 }
 
 bool cSC4OccupantManager::RemoveOccupants(cISC4OccupantFilter* filter, bool shutdown, std::uint32_t data) {
+    const std::uint32_t required = RequiredType(filter);
     std::vector<cISC4Occupant*> removed;
     {
         std::lock_guard<std::recursive_mutex> lock(mutex_);
@@ -422,8 +405,9 @@ bool cSC4OccupantManager::RemoveOccupants(cISC4OccupantFilter* filter, bool shut
                 Cell* cell = grid_[x][z];
                 if (!cell) continue;
                 std::vector<cISC4Occupant*> matches;
-                for (std::uintptr_t node : *cell) {
-                    auto* o = reinterpret_cast<cISC4Occupant*>(node & ~std::uintptr_t{1});
+                for (const Entry& entry : *cell) {
+                    if (entry.Excluded(required)) continue;
+                    cISC4Occupant* o = entry.Occupant();
                     if (PassesFilter(filter, o)) matches.push_back(o);
                 }
                 for (cISC4Occupant* o : matches) {
@@ -470,13 +454,12 @@ bool cSC4OccupantManager::MoveOccupant(cISC4Occupant* occupant, bool post) {
             for (int x = std::max(old[0], now[0]); x <= std::min(old[2], now[2]); ++x)
                 for (int z = std::max(old[1], now[1]); z <= std::min(old[3], now[3]); ++z)
                     if (Cell* cell = CellAt(x, z))
-                        for (Nodes* nodes : {static_cast<Nodes*>(cell), &cell->buildings})
-                            for (std::uintptr_t& node : *nodes)
-                                if ((node & ~std::uintptr_t{1}) == reinterpret_cast<std::uintptr_t>(occupant)) { node = tagged; listed = true; break; }
+                        for (Entry& entry : *cell)
+                            if (entry.Occupant() == occupant) { entry.node = tagged; listed = true; break; }
             for (int x = now[0]; x <= now[2]; ++x)
                 for (int z = now[1]; z <= now[3]; ++z)
                     if (!listed || !inside(x, z, old))
-                        if (Cell* cell = CellAtClamped(x, z, true)) AddToCell(*cell, tagged);
+                        if (Cell* cell = CellAtClamped(x, z, true)) cell->push_back({tagged, occupant->GetType()});
             if (!listed) occupant->AddRef();
         }
     }
@@ -524,16 +507,16 @@ bool cSC4OccupantManager::FindOccupant(cISC4Occupant* occupant, bool searchAll, 
         }
     }
     if (Cell* cell = CellAtClamped(x, z, false)) {
-        for (std::uintptr_t node : *cell)
-            if ((node & ~std::uintptr_t{1}) == reinterpret_cast<std::uintptr_t>(occupant)) return true;
+        for (const Entry& entry : *cell)
+            if (entry.Occupant() == occupant) return true;
     }
     if (!searchAll) return false;
     for (int cx = 0; cx < static_cast<int>(grid_.size()); ++cx) {
         for (int cz = 0; cz < Side(); ++cz) {
             const Cell* cell = grid_[cx][cz];
             if (!cell) continue;
-            for (std::uintptr_t node : *cell) {
-                if ((node & ~std::uintptr_t{1}) == reinterpret_cast<std::uintptr_t>(occupant)) {
+            for (const Entry& entry : *cell) {
+                if (entry.Occupant() == occupant) {
                     if (outX) *outX = cx;
                     if (outZ) *outZ = cz;
                     return true;
@@ -551,14 +534,16 @@ bool cSC4OccupantManager::GetFirstOccupantByPosition(cISC4Occupant*& out, float 
 }
 
 bool cSC4OccupantManager::GetFirstOccupantByPosition(cISC4Occupant*& out, float x, float z, cISC4OccupantFilter* f) {
+    const std::uint32_t required = RequiredType(f);
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (!initialized_) return false;
     int cx, cz;
     PositionToWorldCell(x, z, cx, cz);
     const Cell* cell = CellAt(cx, cz);
     if (!cell) return false;
-    for (std::uintptr_t node : *cell) {
-        auto* o = reinterpret_cast<cISC4Occupant*>(node & ~std::uintptr_t{1});
+    for (const Entry& entry : *cell) {
+        if (entry.Excluded(required)) continue;
+        cISC4Occupant* o = entry.Occupant();
         if (!PassesFilter(f, o)) continue;
         float lo[3], hi[3];
         o->GetBoundingBox(lo, hi);
@@ -577,12 +562,14 @@ bool cSC4OccupantManager::GetFirstOccupant(cISC4Occupant*& out, int x, int z, st
 }
 
 bool cSC4OccupantManager::GetFirstOccupant(cISC4Occupant*& out, int x, int z, cISC4OccupantFilter* f) {
+    const std::uint32_t required = RequiredType(f);
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (!initialized_ || static_cast<unsigned>(x) >= unsigned(Side()) || static_cast<unsigned>(z) >= unsigned(Side())) return false;
     const Cell* cell = CellAt(x, z);
     if (!cell) return false;
-    for (std::uintptr_t node : *cell) {
-        auto* o = reinterpret_cast<cISC4Occupant*>(node & ~std::uintptr_t{1});
+    for (const Entry& entry : *cell) {
+        if (entry.Excluded(required)) continue;
+        cISC4Occupant* o = entry.Occupant();
         if (PassesFilter(f, o)) {
             out = o;
             o->AddRef();
@@ -598,17 +585,19 @@ bool cSC4OccupantManager::GetFirstOccupantByStandardCityCell(cISC4Occupant*& out
 }
 
 bool cSC4OccupantManager::GetFirstOccupantByStandardCityCell(cISC4Occupant*& out, int x, int z, cISC4OccupantFilter* f) {
+    const std::uint32_t required = RequiredType(f);
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (!initialized_) return false;
     const float px = static_cast<float>(x << 4), pz = static_cast<float>(z << 4);
     const float minX = px + 0.1f, minZ = pz + 0.1f;
     int cx, cz;
     PositionToWorldCell(minX, minZ, cx, cz);
-    Cell* cell = CellAt(cx, cz);
+    const Cell* cell = CellAt(cx, cz);
     if (!cell) return false;
     const float maxX = px + 16.0f + -0.1f, maxZ = pz + 16.0f + -0.1f;
-    for (std::uintptr_t node : NodesFor(*cell, f)) {
-        auto* o = reinterpret_cast<cISC4Occupant*>(node & ~std::uintptr_t{1});
+    for (const Entry& entry : *cell) {
+        if (entry.Excluded(required)) continue;
+        cISC4Occupant* o = entry.Occupant();
         if (!PassesFilter(f, o)) continue;
         float lo[3], hi[3];
         o->GetBoundingBox(lo, hi);
@@ -627,6 +616,7 @@ bool cSC4OccupantManager::GetFirstOccupantByStandardCityCells(cISC4Occupant*& ou
 }
 
 bool cSC4OccupantManager::GetFirstOccupantByStandardCityCells(cISC4Occupant*& out, const int* a, const int* b, cISC4OccupantFilter* f) {
+    const std::uint32_t required = RequiredType(f);
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (!initialized_) return false;
     auto clampTo = [&](int v, int count) { return std::min(std::max(v, 0), count - 1); };
@@ -642,8 +632,9 @@ bool cSC4OccupantManager::GetFirstOccupantByStandardCityCells(cISC4Occupant*& ou
         for (int cz = cz0; cz <= cz1; ++cz) {
             const Cell* cell = CellAt(cx, cz);
             if (!cell) continue;
-            for (std::uintptr_t node : *cell) {
-                auto* o = reinterpret_cast<cISC4Occupant*>(node & ~std::uintptr_t{1});
+            for (const Entry& entry : *cell) {
+                if (entry.Excluded(required)) continue;
+                cISC4Occupant* o = entry.Occupant();
                 if (!PassesFilter(f, o)) continue;
                 float lo[3], hi[3];
                 o->GetBoundingBox(lo, hi);
@@ -677,6 +668,8 @@ bool cSC4OccupantManager::CollectByBBox(OccupantList& out, const float* min, con
     PositionToWorldCell(minX, minZ, x0, z0);
     PositionToWorldCell(maxX, maxZ, x1, z1);
     x0 = ClampCell(x0); z0 = ClampCell(z0); x1 = ClampCell(x1); z1 = ClampCell(z1);
+    const bool single = x0 == x1 && z0 == z1;
+    const std::uint32_t required = RequiredType(f);
     InternalOccupantHashSet seen;   // the walk's own: a filter or callback may query again
     std::uint32_t count = 0;
     auto overlaps = [&](cISC4Occupant* o) {
@@ -690,13 +683,16 @@ bool cSC4OccupantManager::CollectByBBox(OccupantList& out, const float* min, con
     const bool boxFirst = f && f->AskAfterBox();
     for (int x = x0; x <= x1; ++x) {
         for (int z = z0; z <= z1; ++z) {
-            Cell* cell = CellAt(x, z);
+            const Cell* cell = CellAt(x, z);
             if (!cell) continue;
-            for (std::uintptr_t node : NodesFor(*cell, f)) {
-                auto* o = reinterpret_cast<cISC4Occupant*>(node & ~std::uintptr_t{1});
-                const bool first = (x0 == x1 && z0 == z1) || (node & 1) != 0 || seen.insert(o);
-                if (!first) continue;
-                if (boxFirst && o->GetType() != kOccupantTypeFlora ? overlaps(o) && PassesFilter(f, o) : PassesFilter(f, o) && overlaps(o)) {
+            for (const Entry& entry : *cell) {
+                if (entry.Excluded(required)) continue;
+                cISC4Occupant* o = entry.Occupant();
+                const auto first = [&] { return single || entry.Single() || seen.insert(o); };
+                // One result per occupant either way: a filter for one type can be asked again, so the set of the occupants
+                // already met holds the results only; any other filter is asked once per occupant, as in the original.
+                if (required != 0 ? PassesFilter(f, o) && overlaps(o) && first()
+                                  : first() && (boxFirst && o->GetType() != kOccupantTypeFlora ? overlaps(o) && PassesFilter(f, o) : PassesFilter(f, o) && overlaps(o))) {
                     o->AddRef();
                     out.push_back(o);
                     if (++count >= maxCount) return true;
@@ -729,15 +725,17 @@ bool cSC4OccupantManager::GetOccupantsByOccupantManagerCells(OccupantList& out, 
     if (b) { x1 = ClampCell(b[0]); z1 = ClampCell(b[1]); }
     InternalOccupantHashSet seen;   // the walk's own: a filter or callback may query again
     const bool single = x0 == x1 && z0 == z1;
+    const std::uint32_t required = RequiredType(f);
     std::uint32_t count = 0;
     for (int x = x0; x <= x1; ++x) {
         for (int z = z0; z <= z1; ++z) {
             const Cell* cell = CellAt(x, z);
             if (!cell) continue;
-            for (std::uintptr_t node : *cell) {
-                auto* o = reinterpret_cast<cISC4Occupant*>(node & ~std::uintptr_t{1});
-                if (!(single || (node & 1) != 0 || seen.insert(o))) continue;
-                if (!PassesFilter(f, o)) continue;
+            for (const Entry& entry : *cell) {
+                if (entry.Excluded(required)) continue;
+                cISC4Occupant* o = entry.Occupant();
+                const auto first = [&] { return single || entry.Single() || seen.insert(o); };
+                if (!(required != 0 ? PassesFilter(f, o) && first() : first() && PassesFilter(f, o))) continue;
                 o->AddRef();
                 out.push_back(o);
                 if (++count >= maxCount) return true;
@@ -812,6 +810,7 @@ bool cSC4OccupantManager::IterateOccupantsByBBox(OccupantCallback cb, void* ctx,
 bool cSC4OccupantManager::IterateCells(int x0, int z0, int x1, int z1, OccupantCallback cb, void* ctx, cISC4OccupantFilter* f) {
     InternalOccupantHashSet seen;   // the walk's own: a filter or callback may query again
     const bool single = x0 == x1 && z0 == z1;
+    const std::uint32_t required = RequiredType(f);
     bool go = true;
     for (int x = x0; x <= x1 && go; ++x) {
         for (int z = z0; z <= z1 && go; ++z) {
@@ -819,10 +818,11 @@ bool cSC4OccupantManager::IterateCells(int x0, int z0, int x1, int z1, OccupantC
             {
                 std::lock_guard<std::recursive_mutex> lock(mutex_);
                 if (const Cell* cell = CellAt(x, z)) {
-                    for (std::uintptr_t node : *cell) {
-                        auto* o = reinterpret_cast<cISC4Occupant*>(node & ~std::uintptr_t{1});
-                        if (!(single || (node & 1) != 0 || seen.insert(o))) continue;
-                        if (!PassesFilter(f, o)) continue;
+                    for (const Entry& entry : *cell) {
+                        if (entry.Excluded(required)) continue;
+                        cISC4Occupant* o = entry.Occupant();
+                        const auto first = [&] { return single || entry.Single() || seen.insert(o); };
+                        if (!(required != 0 ? PassesFilter(f, o) && first() : first() && PassesFilter(f, o))) continue;
                         o->AddRef();
                         batch.push_back(o);
                     }
@@ -890,8 +890,8 @@ bool cSC4OccupantManager::Write(cIGZOStream& stream) const {
                 continue;
             }
             stream.SetUint32(static_cast<std::uint32_t>(cell->size()));
-            for (std::uintptr_t node : *cell)
-                SC4WriteGZSerializable(stream, reinterpret_cast<cIGZUnknown*>(node & ~std::uintptr_t{1}));
+            for (const Entry& entry : *cell)   // the pointer's bits as they are, not converted to another base
+                SC4WriteGZSerializable(stream, reinterpret_cast<cIGZUnknown*>(entry.node & ~std::uintptr_t{1}));
         }
     }
     return !stream.GetError();
@@ -907,8 +907,8 @@ bool cSC4OccupantManager::ListsMatchBoxes() const {
         for (int z = 0; z < static_cast<int>(grid_[x].size()); ++z) {
             if (!grid_[x][z]) continue;
             sorted.clear();
-            for (std::uintptr_t node : *grid_[x][z]) {
-                auto* o = reinterpret_cast<cISC4Occupant*>(node & ~std::uintptr_t{1});
+            for (const Entry& entry : *grid_[x][z]) {
+                cISC4Occupant* o = entry.Occupant();
                 std::uint16_t c[4];
                 if (!o->GetOccupantManagerBBox(c)) continue;
                 if (x < c[0] || x > c[2] || z < c[1] || z > c[3]) return false;
@@ -940,8 +940,8 @@ void cSC4OccupantManager::RefileGrid() {
         for (int z = 0; z < static_cast<int>(grid_[x].size()); ++z) {
             Cell*& cell = grid_[x][z];
             if (!cell) continue;
-            for (std::uintptr_t node : *cell) {
-                auto* o = reinterpret_cast<cISC4Occupant*>(node & ~std::uintptr_t{1});
+            for (const Entry& entry : *cell) {
+                cISC4Occupant* o = entry.Occupant();
                 if (listed.insert(o).second) order.push_back({o, x, z});
             }
             delete cell;
@@ -952,12 +952,12 @@ void cSC4OccupantManager::RefileGrid() {
         cISC4Occupant* o = f.o;
         std::uint16_t c[4];
         if (!o->GetOccupantManagerBBox(c)) {   // no saved box: back where the save had it
-            if (Cell* cell = GetOccupantListNoClip(f.x, f.z, true)) cell->push_back(reinterpret_cast<std::uintptr_t>(o) + 1);
+            if (Cell* cell = GetOccupantListNoClip(f.x, f.z, true)) cell->push_back({reinterpret_cast<std::uintptr_t>(o) + 1, 0});
             continue;
         }
         for (int x = c[0]; x <= c[2]; ++x)
             for (int z = c[1]; z <= c[3]; ++z)
-                if (Cell* cell = GetOccupantListNoClip(x, z, true)) cell->push_back(Tagged(o, c));
+                if (Cell* cell = GetOccupantListNoClip(x, z, true)) cell->push_back({Tagged(o, c), 0});
     }
 }
 
@@ -1019,7 +1019,7 @@ bool cSC4OccupantManager::Read(cIGZIStream& stream) {
                 auto* o = static_cast<cISC4Occupant*>(raw);
                 std::uint16_t c[4];
                 const bool single = o->GetOccupantManagerBBox(c) && c[0] >= c[2] && c[3] <= c[1];
-                cell->push_back(reinterpret_cast<std::uintptr_t>(o) + (single ? 1 : 0));
+                cell->push_back({reinterpret_cast<std::uintptr_t>(o) + (single ? 1 : 0), 0});   // its own record may not be read yet
                 if ((holdOnce || !single) && !seen.insert(o)) o->Release();   // already loaded from another cell
             }
         }
