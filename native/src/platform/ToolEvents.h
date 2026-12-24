@@ -83,6 +83,7 @@ public:
             const std::lock_guard<std::mutex> lock(mutex_);
             if (seen && !seen()) return false;
             waiting_.push_back(std::move(event));
+            event.call = nullptr;   // moved, it may be a copy (Return): gone before the city's owner can let go of the other
             if (WaitsForTurn()) return true;   // behind one that does
             CityLockData().toolEvents.store(true, std::memory_order_relaxed);
         }
@@ -400,12 +401,13 @@ inline bool CityCallsAtOnce() {
 }
 
 // A write that nothing is shown of: at once, else behind what waits. later: a paint asks, which may not reach the city even if this thread has it.
-inline void CityCall(std::function<void()> call, bool later = false) {
+// Nothing of `call` is left with the caller, so what it holds is let go by the city's owner.
+inline void CityCall(std::function<void()>&& call, bool later = false) {
     if (!later && CityCallsAtOnce()) {
         const PaintScope city(false);
         return call();
     }
-    ToolEventQueue().Push({.kind = ToolEventKind::Call, .call = std::move(call), .paint = later});
+    ToolEventQueue().Push({.kind = ToolEventKind::Call, .call = std::exchange(call, nullptr), .paint = later});
 }
 // Gives up one count of a city object; also when the city is left and what waits is dropped.
 template <class T>

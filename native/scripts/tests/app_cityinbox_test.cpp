@@ -97,6 +97,18 @@ int main() {
         LetTheOwnerRun();
     }
     CHECK(done == "b-c-..de" && made == 7 && onSim == 7);
+    {   // a save makes a window's call that waits, not a paint's: that one comes after it
+        std::string order;
+        {
+            const platform::PaintScope painting(true);
+            native::AskCity([&] { order += 'p'; });
+        }
+        native::AskCity([&] { order += 'w'; });
+        platform::FinishCityCalls();
+        CHECK(order == "w");
+        LetTheOwnerRun();
+        CHECK(order == "wp");
+    }
     paint("f");
     platform::ToolEventQueue().Drop();   // the city goes with its pause count: nothing is made on the next one, nothing stays paused
     paint("g");

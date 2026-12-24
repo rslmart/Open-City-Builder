@@ -561,7 +561,7 @@ int main() {
             const CityReleaseWindow window;
             refresh();
             refresh();
-            refresh();
+            CityRefresh(panel.token, work, [&](int n) { ++panel.shown; panel.last = 10 * n; });
         }
         --s.parkDepth;
         made(1);
@@ -571,7 +571,7 @@ int main() {
         made(2);
         answers();
         { const CityReleaseWindow window; Sleep(10); }
-        CHECK(works == 2 && panel.shown == 2 && panel.last == 2);
+        CHECK(works == 2 && panel.shown == 2 && panel.last == 20);   // as it was wanted last
         // another choice: what is under way is not shown, and the next is asked at once
         ++s.parkDepth;
         {
@@ -671,6 +671,18 @@ int main() {
         answers();
         { const CityReleaseWindow window; Sleep(10); }
         CHECK(works == 1 && !last);
+        // what a call holds is let go with the city, never by the thread that asked: no copy of the call is left there
+        struct Thing {
+            std::atomic<int> gone{0}, without{0};
+            void Release() { without += !OwnsCityLock(), ++gone; }
+        } thing;
+        {
+            const CityReleaseWindow window;
+            for (int i = 0; i < 20000; ++i) LetGoWithCity(&thing);
+            const double limit = Now() + 5000;
+            while (thing.gone < 20000 && Now() < limit) Sleep(0.5);
+        }
+        CHECK(thing.gone == 20000 && thing.without == 0);
         CityCallsWaited() = {};
         fake.can = true;
     }
