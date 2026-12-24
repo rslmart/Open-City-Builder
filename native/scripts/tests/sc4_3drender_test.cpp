@@ -3487,53 +3487,77 @@ int main() {
                                 return true;
                             };
                             const auto picture = [&] { render->TakesStep(); return frame(false); };   // a step's, if there is a new one
-                            const std::string none = " mainwait=0/0.000 simwait=0/0.000 waitnamed=- contend=-";
-                            std::atomic<int> steps{0}, sent{0}, answers{0};
-                            std::atomic<bool> stands{false}, drawn{false}, wentOn{false};
-                            step([&] {
-                                tick.everyStep = [&] {
-                                    ++steps;
+                            const auto quiet = [] {   // since the last call: no wait for the city by any name, none for a small lock above section 4's bound
+                                bool is = true;
+                                for (int id = 0; id < static_cast<int>(platform::CountedLockId::Count); ++id)
+                                    for (const bool mainSide : {true, false}) {
+                                        const platform::LockWait wait = platform::TakeLockWait(static_cast<platform::CountedLockId>(id), mainSide);
+                                        is = is && (id < static_cast<int>(platform::CountedLockId::Mail) ? wait.count == 0 : wait.longestMs <= 0.1);
+                                    }
+                                return is;
+                            };
+                            struct Seen {   // what the simulation thread's calls use: theirs too, so it is there whenever they come
+                                std::atomic<int> steps{0}, sent{0}, answers{0};
+                                std::atomic<bool> stands{false}, drawn{false}, wentOn{false};
+                            };
+                            const auto seen = std::make_shared<Seen>();
+                            step([seen, render, &tick] {
+                                tick.everyStep = [seen, render] {
+                                    ++seen->steps;
                                     render->TakeCameraMail();
-                                    if (render->StepContext()) ++sent, render->PublishPicture();   // else the drawing has not confirmed the last one
+                                    if (render->StepContext()) ++seen->sent, render->PublishPicture();   // else the drawing has not confirmed the last one
                                 };
                                 tick.goesOn = true;
                             });
                             const platform::CityLockState& city = platform::CityLockData();
-                            const std::uint64_t taken = city.turnsTaken, refused = city.turnsRefused, takes = city.unnamedTakes;
+                            const std::uint64_t taken = city.turnsTaken, refused = city.turnsRefused, takes = city.mainTakes;
                             // 1. The simulation stands in a step, with the city: whole pictures and a scroll go on, a click waits in the tool queue.
-                            platform::StallArm(platform::StallAt::Sim, [&] {
-                                stands = true;
-                                wentOn = until([&] { return drawn.load(); });
+                            // Compared with the run before it, which does not stand, under the same frame cap: the same picture, in no more time.
+                            std::string whole;
+                            int others = 0;
+                            const auto run = [&](bool stands) {   // 60 pictures, 2 ms from one to the next: the time they took
+                                const double began = platform::PerfNowMs();
+                                for (int i = 0; i < 60; ++i) {
+                                    picture();
+                                    if (!stands) whole = log.log;
+                                    else others += log.log != whole || render->DrawingCauses() != 0;
+                                    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                                }
+                                return platform::PerfNowMs() - began;
+                            };
+                            const double freeMs = run(false);
+                            platform::StallArm(platform::StallAt::Sim, [seen, until] {
+                                seen->stands = true;
+                                seen->wentOn = until([&] { return seen->drawn.load(); });
                             });
-                            CHECK(until([&] { picture(); return stands.load(); }));
+                            CHECK(until([&] { picture(); return seen->stands.load(); }));
                             picture(), picture();   // what was sent before is taken
-                            const std::string still = log.log;
                             const int ticks = tick.ticks;
-                            platform::TakeLockWaitFields();
+                            quiet();
                             platform::ToolEvent click;
                             click.kind = platform::ToolEventKind::Call;
-                            click.call = [&] { ++answers; };
+                            click.call = [seen] { ++seen->answers; };
                             platform::ToolEventQueue().Push(click);
-                            int others = 0;
-                            for (int i = 0; i < 180; ++i) picture(), others += log.log != still || render->DrawingCauses() != 0;
-                            CHECK(others == 0 && !still.empty() && render->ScrollsFreely());
+                            const double stoodMs = run(true);
+                            CHECK(others == 0 && !whole.empty() && stoodMs <= 2 * freeMs + 20 && render->ScrollsFreely());
                             render->ScrollView(0.0f, 3.0f);
-                            CHECK(!picture() && log.log != still && tick.ticks == ticks && answers == 0);
-                            CHECK(platform::TakeLockWaitFields() == none);
-                            drawn = true;
-                            CHECK(until([&] { picture(); return answers == 1; }) && wentOn);
+                            CHECK(!picture() && log.log != whole && tick.ticks == ticks && seen->answers == 0);
+                            CHECK(quiet());
+                            seen->drawn = true;
+                            CHECK(until([&] { picture(); return seen->answers == 1; }) && seen->wentOn);
                             // 2. The drawing stands between taking a step's picture and confirming it: ticks and steps go on and send nothing (C1).
-                            std::string waits;
-                            platform::StallArm(platform::StallAt::Draw, [&] {
-                                platform::TakeLockWaitFields();
-                                const int tick0 = tick.ticks, step0 = steps, sent0 = sent;
-                                CHECK(until([&] { return tick.ticks >= tick0 + 100 && steps >= step0 + 10; }) && sent == sent0);
-                                waits = platform::TakeLockWaitFields();
+                            bool stood = false;
+                            platform::StallArm(platform::StallAt::Draw, [&] {   // on this thread, inside picture()
+                                quiet();
+                                const int tick0 = tick.ticks, step0 = seen->steps, sent0 = seen->sent;
+                                CHECK(until([&] { return tick.ticks >= tick0 + 100 && seen->steps >= step0 + 10; }) && seen->sent == sent0);
+                                CHECK(quiet());
+                                stood = true;
                             });
-                            CHECK(until([&] { picture(); return !waits.empty(); }) && waits == none);
-                            const int sent1 = sent;
-                            CHECK(until([&] { picture(); return sent > sent1; }));
-                            CHECK(city.turnsTaken == taken && city.turnsRefused == refused && city.unnamedTakes == takes);   // nor was a take tried
+                            CHECK(until([&] { picture(); return stood; }));
+                            const int sent1 = seen->sent;
+                            CHECK(until([&] { picture(); return seen->sent > sent1; }));
+                            CHECK(city.turnsTaken == taken && city.turnsRefused == refused && city.mainTakes == takes);   // nor was a take tried
                             step([&] { tick.goesOn = false, tick.everyStep = nullptr; });
                             picture();   // the last one that was sent
                             back();

@@ -136,7 +136,6 @@ struct CityLockState {
     double standsSince = 0;                    // with the lock held: the simulation left the city for a turn (0: it did not) ...
     std::atomic<std::uint32_t> stoodUs{0};     // ... and how long nobody had it then, since the last frame line
     bool loop = false, turns = false;          // main thread only: inside a CityLoop; this frame, and up to the next, goes by turns
-    bool fresh = false;                        // the same: no frame of the loop yet, the city is still its caller's
     std::uint64_t pictures = 0, turnsTaken = 0, turnsRefused = 0;       // frames that go by turns, those with one, and tries that failed
     std::uint64_t waits = 0, needs[static_cast<int>(CityNeedReason::Count)] = {};   // blocking takes while frames go by turns, and why
     std::atomic<bool> worker{false};           // a simulation thread exists (from its start to the join at quit) and is not hidden
@@ -152,9 +151,9 @@ struct CityLockState {
     bool stepsHere = false, stepAsked = false; // with the lock held: the steps are the simulation thread's; one is due (CityHandStep)
     std::uint64_t lockstepAsked = 0;           // lockstep requests (with the lock held) ...
     std::uint32_t lockstepTick = 0;            // ... and the tick number each carries
-    // the worker's sleep, and what the main thread waits for while it is released (under wakeMutex)
+    // the worker's sleep, and what the main thread waits for while it is released (under wakeMutex, which is counted after a sleep too)
     CountedMutex<std::mutex, CountedLockId::Wake> wakeMutex;
-    std::condition_variable wake, progress;
+    std::condition_variable_any wake, progress;
     bool woken = false;
     std::uint64_t days = 0, lockstepDone = 0;
     std::thread thread;
@@ -171,8 +170,9 @@ struct CityLockState {
     std::uint64_t acquisitions = 0;            // a sequence number per acquisition (the turnstile's order)
     std::atomic<std::uint32_t> ticksDone{0};   // worker ticks since the last frame line
     int exclusive = 0;                         // CityExclusive scopes alive (the main thread's; lockstep: of the thread that has the city)
-    std::atomic<bool> named{false};            // the main thread's hold, or the one it goes for, is by a name (CityStateNamed)
-    std::uint64_t unnamedTakes = 0, unnamedFrames = 0;   // main thread only: its other holds; CityFrameCheck's count
+    std::atomic<bool> named{false};            // the main thread's hold, or the one it goes for, is by a name (MainGoes, CityNamedScope)
+    std::uint64_t mainTakes = 0, unnamedTakes = 0, unnamedFrames = 0;   // main thread only: its takes, those by no name with a city up; CityFrameCheck's count
+    bool cityUp = false;                       // main thread only: its last frame had a city view (CityFrameCheck)
     int frames = 0;                            // main thread only: frames under way, one in the other
 };
 
@@ -283,7 +283,8 @@ inline void Give(CityLockState& s) {
 // Every way by which the main thread becomes owner: MainGoes before its take, MainCame after it.
 inline void MainGoes(CityLockState& s) { s.named = CityStateNamed(s); }
 inline void MainCame(CityLockState& s) {
-    if (!s.named) ++s.unnamedTakes;
+    ++s.mainTakes;
+    if (!s.named && s.cityUp) ++s.unnamedTakes;   // not the take at start-up; "nocity" replaces cityUp here
     s.mainHoldSince = s.mainPartSince = PerfNowMs();
 }
 inline void MainHasIt(CityLockState& s) {
@@ -337,7 +338,7 @@ inline void GiveMain(CityLockState& s) {   // a turn is over: nobody takes the l
 inline void HoldForTurn(CityLockState& s) {
     std::uint64_t ask = s.asked.load(std::memory_order_relaxed);
     if (ask == 0) return;
-    std::unique_lock<std::mutex> lock = s.wakeMutex.Hold();
+    std::unique_lock lock(s.wakeMutex);
     const auto over = [&] { return s.asked.load(std::memory_order_relaxed) == 0; };
     if (over()) return;
     const CountedWait wait(CountedLockId::City);   // for the main thread, which does not have it
@@ -435,7 +436,7 @@ inline void RunWorker() {
             if (sleepMs < 0.0 || step < sleepMs) sleepMs = step;
         }
         Give(s);
-        std::unique_lock<std::mutex> lock = s.wakeMutex.Hold();
+        std::unique_lock lock(s.wakeMutex);
         if (sleepMs < 0.0) s.wake.wait(lock, [&] { return s.woken; });
         else s.wake.wait_for(lock, std::chrono::duration<double, std::milli>(sleepMs), [&] { return s.woken; });
     }
@@ -480,12 +481,19 @@ struct ParkScope {
     ParkScope& operator=(const ParkScope&) = delete;
 };
 
-// A named scope is alive (CityStateNamed): from before its take to after its release.
+// A named scope is alive (CityStateNamed): from before its take to after its release. The hold's label goes with it, also where this
+// thread has the city already: whoever comes for the city in that time waits for a named hold, and afterwards it is what it was.
 struct CityNamedScope {
-    CityNamedScope() { ++CityLockData().exclusive; }
-    ~CityNamedScope() { --CityLockData().exclusive; }
+    CityNamedScope() : was_(CityLockData().named.exchange(true, std::memory_order_relaxed)) { ++CityLockData().exclusive; }
+    ~CityNamedScope() {
+        --CityLockData().exclusive;
+        CityLockData().named.store(was_, std::memory_order_relaxed);
+    }
     CityNamedScope(const CityNamedScope&) = delete;
     CityNamedScope& operator=(const CityNamedScope&) = delete;
+
+private:
+    const bool was_;
 };
 
 // The one way for the main thread to have the whole city with the simulation stopped, for what cannot be done beside it: a save,
@@ -560,7 +568,7 @@ public:
     void WaitForDay(double ms) {
         if (!open_) return;
         CityLockState& s = CityLockData();
-        std::unique_lock<std::mutex> lock = s.wakeMutex.Hold();
+        std::unique_lock lock(s.wakeMutex);
         if (s.days != days_) return;
         const CountedWait wait(CountedLockId::Script);
         s.progress.wait_for(lock, std::chrono::duration<double, std::milli>(ms), [&] { return s.days != days_; });
@@ -596,7 +604,7 @@ public:
     CityLoop() {
         CityLockState& s = CityLockData();
         open_ = s.worker.load(std::memory_order_acquire) && s.mode == SimThreadMode::Normal && OwnsCityLock() && s.nest == 0 && s.parkDepth == 0 && !s.loop;
-        if (open_) s.loop = s.fresh = true;
+        if (open_) s.loop = true;
     }
     bool Open() const { return open_; }
     ~CityLoop() {
@@ -693,22 +701,22 @@ inline void CityHideWorker(bool hide) {
     s.worker.store(!hide, std::memory_order_release);
 }
 // One frame. `ordinary`, its caller says it: one of the game's own loop, not a dialog's or a script verb's. It is counted (counted now, a
-// failure once the turns are deleted) if with a city up the main thread had the city in it: when it began, by whatever name, but for the
-// loop's first; by a take of no name; or still at its end.
+// failure once the turns are deleted) if with a city up the main thread had the city in it, by whatever name: when it began (the loop's
+// first frame too), by a take at any time, or still at its end.
 class CityFrameCheck {
 public:
     CityFrameCheck(bool ordinary, bool cityUp) {
         CityLockState& s = CityLockData();
         ++s.frames;
+        s.cityUp = cityUp;
         counts_ = ordinary && cityUp && CityWorkerExists() && s.mode == SimThreadMode::Normal;
-        const bool first = ordinary && std::exchange(s.fresh, false);
-        had_ = !first && OwnsCityLock();
-        takes_ = s.unnamedTakes;
+        had_ = OwnsCityLock();
+        takes_ = s.mainTakes;
     }
     ~CityFrameCheck() { --CityLockData().frames; }
     void Ends() const {
         CityLockState& s = CityLockData();
-        if (counts_ && (had_ || s.unnamedTakes != takes_ || OwnsCityLock())) ++s.unnamedFrames;
+        if (counts_ && (had_ || s.mainTakes != takes_ || OwnsCityLock())) ++s.unnamedFrames;
     }
     CityFrameCheck(const CityFrameCheck&) = delete;
     CityFrameCheck& operator=(const CityFrameCheck&) = delete;
@@ -761,7 +769,7 @@ inline bool CityLockstepTick(std::uint32_t number, bool simulatorRegistered) {
     citylock::Give(s);
     citylock::Wake(s);
     {
-        std::unique_lock<std::mutex> lock = s.wakeMutex.Hold();
+        std::unique_lock lock(s.wakeMutex);
         CountedWait wait;
         if (s.lockstepDone < request) wait.Begin(CountedLockId::Lockstep);
         s.progress.wait(lock, [&] { return s.lockstepDone >= request; });

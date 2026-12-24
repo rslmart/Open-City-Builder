@@ -52,10 +52,18 @@ void SmallLocks() {
     other.join();
     const LockWait over = TakeLockWait(kMail, false);
     CHECK(over.count == 1 && over.longestMs >= 5 && Waits(kMail, false) == 0 && Waits(kMail, true) == 0);
-    LockTallyOf(CountedLockId::Messages, true).End(LockTallyOf(CountedLockId::Messages, true).Begin() - 0.1004);   // the line's form, to the microsecond
-    const std::string line = TakeLockWaitFields();
-    CHECK(line.rfind(" mainwait=0/0.000 simwait=0/0.000 waitnamed=- contend=msg.main:1/0.", 0) == 0 && line.rfind('.') == line.size() - 4);
-    CHECK(TakeLockWaitFields() == " mainwait=0/0.000 simwait=0/0.000 waitnamed=- contend=-");
+    LockTally tally;   // two at once, the older one ends first: what goes on is never shown shorter than it is
+    tally.Begin(100.0), tally.Begin(105.0), tally.End(100.0, 106.0);
+    LockWait wait = tally.Take(107.0);
+    CHECK(wait.count == 2 && wait.longestMs == 7.0);
+    wait = tally.Take(108.0);
+    CHECK(wait.count == 1 && wait.longestMs == 8.0);   // the younger one's 3 ms would be too short
+    tally.End(105.0, 109.0);
+    CHECK(tally.Take(110.0).longestMs == 4.0 && tally.Take(111.0).count == 0);
+    LockTally& messages = LockTallyOf(CountedLockId::Messages, true), &tools = LockTallyOf(CountedLockId::Tools, false);
+    messages.End(messages.Begin(0.0), 0.1004), tools.End(tools.Begin(0.0), 0.10001);   // the line: nothing cut off, the rest rounded up
+    CHECK(TakeLockWaitFields() == " mainwait=0/0.0000 simwait=0/0.0000 waitnamed=- contend=msg.main:1/0.1004,tools.sim:1/0.1001");
+    CHECK(TakeLockWaitFields() == " mainwait=0/0.0000 simwait=0/0.0000 waitnamed=- contend=-");
 }
 
 struct Fake final : CityWorkerHooks {   // one tick, which keeps the city until it has seen the main thread wait (Count: at once)
@@ -83,7 +91,8 @@ void City() {
     CityLockState& s = CityLockData();
     Fake fake;
     CityStartWorker(SimThreadMode::Normal, &fake);
-    CHECK(Until([] { return Waits(City, false) == 1; }) && s.unnamedTakes == 1);   // the worker stands at the lock, which the main thread took by no name
+    CHECK(Until([] { return Waits(City, false) == 1; }));   // the worker stands at the lock, which the main thread took by no name
+    CHECK(s.mainTakes == 1 && s.unnamedTakes == 0);   // ... before a city was up: not one of T
     {
         CityReleaseWindow window;
         CHECK(Until([] { return Waits(City, false) == 0; }));   // it sleeps: no wait
@@ -96,13 +105,28 @@ void City() {
         CityAskTurn();   // a tick leaves the city free for a turn, and nobody comes
         fake.Start(Count);
         CHECK(Until([&] { return s.asked == 0; }) && Waits(City, false) == 1 && Until([] { return Waits(City, false) == 0; }));
-        std::thread waker;
-        {
-            const auto lock = s.wakeMutex.Hold();
-            waker = std::thread([&] { citylock::Wake(s); });
-            CHECK(Until([] { return Waits(Wake, false) >= 1; }));
-        }
+    }
+    // the label of the hold follows a named scope where this thread has the city already, and is afterwards what it was
+    CHECK(CityWaitId(s) == City);
+    {
+        const CityExclusive whole("save");
+        { const CityExclusive inner("dialog"); }
+        CHECK(CityWaitId(s) == Exclusive);
+    }
+    CHECK(CityWaitId(s) == City);
+    {   // the wake mutex counts when a sleep ends and takes it again: the day wait, woken by one who keeps the mutex until that is seen
+        CityReleaseWindow window;
+        std::atomic<bool> seen{false};
+        std::thread waker([&] {
+            Until([] { return Waits(Script, true) == 1; });   // the day wait has begun: the mutex is free once it sleeps
+            const std::lock_guard lock(s.wakeMutex);
+            ++s.days;
+            s.progress.notify_all();
+            seen = Until([] { return Waits(Wake, true) == 1; });
+        });
+        window.WaitForDay(20000);
         waker.join();
+        CHECK(seen);
     }
     {
         CityReleaseWindow window;
@@ -123,13 +147,14 @@ void City() {
     };
     const auto free = [] { CityBeginFrame(true, false); };
     const auto turn = [] { CHECK(Until([] { return CityBeginFrame(true, true); })); };
-    CHECK(OwnsCityLock() && counted(true, true, free) == 0);   // the loop's first: the city is its caller's
+    CHECK(OwnsCityLock() && counted(true, true, free) == 1);   // the loop's first too: it began with the city
     CHECK(!OwnsCityLock() && counted(true, true, free) == 0 && counted(true, true, turn) == 1);
     CHECK(counted(false, true, turn) == 0 && counted(true, false, turn) == 0);   // a dialog's or a verb's; no city
     { const CityExclusive whole("dialog"); CHECK(counted(true, true, [] {}) == 1); }   // a name that lasts over the frame
     std::optional<CityExclusive> stays;
     CHECK(counted(true, true, [&] { free(); stays.emplace("dialog"); }) == 1);
     CHECK(counted(true, true, [&] { stays.reset(); }) == 1);   // it had the city when it began
+    CHECK(counted(true, true, [] { const CityExclusive whole("dialog"); }) == 1);   // ... or only in between, by a name
     // an ordinary wait, then a named one and a frame inside it, whose line has no waits: they are the outer one's
     TakeLockWaitFields();
     const std::uint64_t takes = s.unnamedTakes;
@@ -158,7 +183,7 @@ void Lockstep() {   // both sides wait, and no wait is an ordinary one
     CityStartWorker(SimThreadMode::Lockstep, &fake);
     CHECK(Until([] { return Waits(CountedLockId::Lockstep, false) == 1; }));
     CHECK(CityLockstepTick(1, true) && fake.seen);
-    CHECK(Has(TakeLockWaitFields(), " mainwait=0/0.000 simwait=0/0.000 waitnamed=lockstep.main:"));
+    CHECK(Has(TakeLockWaitFields(), " mainwait=0/0.0000 simwait=0/0.0000 waitnamed=lockstep.main:"));
 }
 }  // namespace
 

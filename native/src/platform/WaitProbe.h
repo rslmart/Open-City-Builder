@@ -2,6 +2,7 @@
 #pragma once
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
@@ -22,44 +23,39 @@ inline constexpr const char* kCountedLockNames[] = {"city", "excl", "lockstep", 
 static_assert(std::size(kCountedLockNames) == static_cast<std::size_t>(CountedLockId::Count));
 
 struct LockWait {
-    std::uint32_t count = 0;
+    std::uint64_t count = 0;
     double longestMs = 0;
 };
-// The waits of one side (the main thread; any other) for one of those. One word, so that a line has the number, the longest and what still
-// goes on of one moment. A wait counts from before it blocks: one that goes on is in every line until it is over, with its time so far.
+// The waits of one side (the main thread; any other) for one of those: how many, how many go on, when the oldest of these began and the
+// longest that is over, all under the tally's own lock. That lock is the innermost one, held for a few instructions and never while its
+// thread blocks; it is taken only with SC4_PERFLOG, when a wait begins or ends and when a line is written. A wait counts from before it
+// blocks: one that goes on is in every line until it is over, with its time so far. Several at once: the time so far is the oldest one's
+// and stays that until none waits, so a wait that goes on is never shown shorter than it is (longer it may be).
 class LockTally {
 public:
-    double Begin() {
-        const double now = PerfNowMs();
-        Change([&](Word& word) {
-            if (word.waiting++ == 0) since_.store(now, std::memory_order_relaxed);   // several wait: the first one's
-            word.count += word.count != 0xffff;
-        });
+    double Begin(double now = PerfNowMs()) {
+        const std::lock_guard lock(mutex_);
+        ++count_;
+        if (waiting_++ == 0) oldest_ = now;
         return now;
     }
-    void End(double began) {
-        const auto us = static_cast<std::uint32_t>((PerfNowMs() - began) * 1000);
-        Change([&](Word& word) {
-            --word.waiting;
-            word.longestUs = std::max(word.longestUs, us);
-        });
+    void End(double began, double now = PerfNowMs()) {
+        const std::lock_guard lock(mutex_);
+        --waiting_;
+        longestMs_ = std::max(longestMs_, now - began);
     }
-    LockWait Take() {   // since the last call
-        const Word was = Change([](Word& word) { word = {0, word.waiting, word.waiting}; });
-        const double going = was.waiting ? PerfNowMs() - since_.load(std::memory_order_relaxed) : 0;
-        return {was.count, std::max(was.longestUs / 1000.0, going)};
+    LockWait Take(double now = PerfNowMs()) {   // since the last call
+        const std::lock_guard lock(mutex_);
+        const LockWait was{count_, std::max(longestMs_, waiting_ ? now - oldest_ : 0.0)};
+        count_ = waiting_;   // those that wait now are in the next line too
+        longestMs_ = 0;
+        return was;
     }
 
 private:
-    struct Word { std::uint32_t longestUs; std::uint16_t count, waiting; };   // count: those that wait now too
-    template <class To>
-    Word Change(To&& to) {
-        Word was = word_.load(), next;
-        do to(next = was); while (!word_.compare_exchange_weak(was, next));
-        return was;
-    }
-    std::atomic<Word> word_{};
-    std::atomic<double> since_{0};
+    std::mutex mutex_;
+    std::uint64_t count_ = 0, waiting_ = 0;
+    double oldest_ = 0, longestMs_ = 0;
 };
 inline LockTally& LockTallyOf(CountedLockId id, bool mainSide) {
     static LockTally tallies[static_cast<int>(CountedLockId::Count)][2];
@@ -96,27 +92,25 @@ private:
     double began_ = 0;
 };
 
+// A condition variable on one is a std::condition_variable_any on the CountedMutex itself: taking it again after the sleep counts as any
+// other take, the sleep does not.
 template <class Mutex, CountedLockId Id>
 class CountedMutex {
 public:
     void lock() { CountedWait().Lock(mutex_, [] { return Id; }); }
     void unlock() { mutex_.unlock(); }
     bool try_lock() { return mutex_.try_lock(); }
-    std::unique_lock<Mutex> Hold() {   // for a condition variable (its sleep's end takes the mutex uncounted)
-        lock();
-        return std::unique_lock<Mutex>(mutex_, std::adopt_lock);
-    }
 
 private:
     Mutex mutex_;
 };
 
 // The frame line's fields: " mainwait=N/MS simwait=N/MS waitnamed=excl.main:N/MS,... contend=mail.main:N/MS,msg.sim:N/MS": the city by side,
-// the accepted waits and the small locks by side ("-": none).
+// the accepted waits and the small locks by side ("-": none). MS to a tenth of a microsecond, rounded up: never less than it was.
 inline std::string TakeLockWaitFields() {
     const auto text = [](const LockWait& wait) {
-        char chars[48];
-        std::snprintf(chars, sizeof chars, "%u/%.3f", wait.count, wait.longestMs);
+        char chars[64];
+        std::snprintf(chars, sizeof chars, "%llu/%.4f", static_cast<unsigned long long>(wait.count), std::ceil(wait.longestMs * 1e4) / 1e4);
         return std::string(chars);
     };
     std::string out = " mainwait=" + text(TakeLockWait(CountedLockId::City, true)) + " simwait=" + text(TakeLockWait(CountedLockId::City, false));
