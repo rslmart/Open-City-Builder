@@ -1143,9 +1143,9 @@ struct FakeHost final : IView3DWinHost {
     }
     void AskView(int zoom, int rotation) override { freeView = {zoom, rotation}; }
     bool modernCamera = false;
-    moderncamera::Ask freeCamera;
+    std::vector<moderncamera::Ask> freeCameras;   // as the renderer keeps them
     bool ModernCameraOn() override { return modernCamera; }
-    bool AskCamera(const moderncamera::Ask& ask) override { return freeView && (freeCamera.Add(ask), true); }
+    bool AskCamera(const moderncamera::Ask& ask) override { return freeView && (moderncamera::AddAsk(freeCameras, ask), true); }
     bool withoutTurn = false, freeScroll = false;
     std::vector<float> freeScrolls;
     bool PaintsWithoutTurn() override { return withoutTurn; }
@@ -1632,10 +1632,25 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
                 const platform::CityReleaseWindow free;
                 CHECK(view.GZOnMouseMove(20, 20, 0x40) && view.GZOnMouseMove(20, 60, 0x40) && view.GZOnMouseWheel(20, 60, 0, 240));
             }
-            CHECK(std::fabs(host.freeCamera.tilt - 40.0f * moderncamera::kMouseRotationSensitivity) < 1e-6f && host.freeCamera.notches == 2.0f);
-            CHECK(host.freeView == (std::pair<int, int>{2, 0}) && moderncamera::g_state.pitch == pitch && !host.freeCamera.level);
-            CHECK(!view.ProcessViewCommand(0x6a935cbf) && host.freeView == (std::pair<int, int>{1, 0}) && host.freeCamera.level && host.freeCamera.notches == 0.0f);
+            const std::vector<moderncamera::Ask>& asks = host.freeCameras;
+            CHECK(asks.size() == 1 && std::fabs(asks[0].tilt - 40.0f * moderncamera::kMouseRotationSensitivity) < 1e-6f && asks[0].notches == 2.0f);
+            CHECK(host.freeView == (std::pair<int, int>{2, 0}) && moderncamera::g_state.pitch == pitch && !asks[0].Key());
+            // The keys go behind the wheel's notches, each as one ask: a level with its magnification, a step from the zoom there is then.
+            const auto key = [&](std::uint32_t command, int level, int zoomBy, int turnBy) {
+                const std::size_t before = asks.size();
+                return !view.ProcessViewCommand(command) && asks.size() == before + 1 && asks.back().level == level && asks.back().zoomBy == zoomBy &&
+                       asks.back().turnBy == turnBy && asks.back().notches == 0.0f && host.freeView == (std::pair<int, int>{2, 0});
+            };
+            CHECK(key(0x6a935cbf, 1, 0, 0) && key(0x6a935cb7, -1, 1, 0) && key(0x6a935cba, -1, -1, 0) && key(0x6a935cc9, -1, 0, 1) && key(0x6a935ccc, -1, 0, -1));
+            {
+                const platform::CityReleaseWindow free;
+                CHECK(view.GZOnMouseWheel(20, 60, 0, 120) && view.GZOnMouseWheel(20, 60, 0, 120) && view.GZOnMouseWheel(20, 60, 0, -120));
+            }
+            CHECK(asks.size() == 7 && asks[5].notches == 2.0f && asks[6].notches == -1.0f);   // behind the last key; notches one way add up
+            const std::uint32_t switched = moderncamera::g_state.switched;
             moderncamera::SetOn(false);
+            CHECK(moderncamera::g_state.switched == switched + 1);   // by which the renderer drops what was asked before
+            host.freeCameras.clear();
             host.freeView = {2, 0};
         }
         host.freeView.reset();

@@ -1474,8 +1474,9 @@ bool cSC4View3DWin::Scrolls() const { return scrolling_ || edgeScrollX_ != 0 || 
 bool cSC4View3DWin::AskView(std::optional<int> zoom, int zoomBy, int turnBy) {
     int asked = 0, rotation = 0;
     if (!host_ || !host_->AskedView(asked, rotation)) return false;
+    // With the mod "moderncamera" a key goes behind the wheel's notches that wait, which change the zoom it steps from, in one piece.
+    if (moderncamera::On() && AskCamera({.zoomBy = zoomBy, .turnBy = turnBy, .level = zoom.value_or(-1)})) return true;
     host_->AskView(std::max(zoomMin_, std::min(zoom.value_or(asked) + zoomBy, zoomMax_)), (rotation + turnBy) & 3);
-    if (zoom && moderncamera::On()) AskCamera({.level = true});
     return true;
 }
 // Port (built-in mod "simthread"): from the moment the city has a zoomed or turned view until its picture is there, what the mouse points at on

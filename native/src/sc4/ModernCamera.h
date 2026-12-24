@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <vector>
 
 namespace sc4::moderncamera {
 
@@ -44,6 +45,7 @@ struct State {
     float pitch = kDefaultPitch;
     std::uint32_t generation = 0;   // counts the changes of what EffectivePitch answers
     float terrainLow = 0.0f, terrainHigh = 0.0f;   // the city's lowest and highest terrain (the tilted clip planes)
+    std::uint32_t switched = 0;     // counts the times it went on or off: what was asked of it before is not done after (Ask)
 };
 inline State g_state;
 
@@ -82,6 +84,7 @@ inline void SetOn(bool on) {
     if (on == g_state.on) return;
     const bool was = Tilted();
     g_state.on = on;
+    ++g_state.switched;
     PitchChanged(was);
     if (on) Reset();
 }
@@ -160,18 +163,24 @@ inline ZoomTarget ZoomInView(int zoom, float magnification, float wheelNotches, 
 }
 
 // Port (built-in mod "simthread"): what the player asks of the camera without a turn; the next step does it (cSC43DRender::TakeViewMail).
+// A key's part is done first, as a turn does it: `level` (a shipped zoom level, which puts the magnification back to 1) or `zoomBy`
+// steps from the virtual zoom there is then, and `turnBy` quarter turns. Then the tilt and the wheel's notches.
 struct Ask {
-    float tilt = 0.0f, notches = 0.0f;   // both add up
+    int zoomBy = 0, turnBy = 0, level = -1;
+    float tilt = 0.0f, notches = 0.0f;
     int zoomMin = 0, zoomMax = 5;        // the view's limits
-    bool level = false;                  // a key asked for a shipped zoom level: the magnification inside the stage goes first
-    void Add(const Ask& more) {
-        notches = (more.level ? 0.0f : notches) + more.notches;
-        level = level || more.level;
-        tilt += more.tilt;
-        zoomMin = more.zoomMin;
-        zoomMax = more.zoomMax;
-    }
+    std::uint32_t switched = 0;          // g_state.switched when it was asked (cSC43DRender::AskCamera)
+    bool Key() const { return zoomBy != 0 || turnBy != 0 || level >= 0; }
 };
+// The asks that wait, in the order they came in, so that a step that takes several ends where steps that take one each do. Only what
+// adds up to the same joins the last one: a tilt, and notches the same way (two ways are held at the range's end differently).
+inline void AddAsk(std::vector<Ask>& asks, const Ask& more) {
+    if (asks.empty() || more.Key() || asks.back().notches * more.notches < 0.0f) return asks.push_back(more);
+    asks.back().tilt += more.tilt;
+    asks.back().notches += more.notches;
+    asks.back().zoomMin = more.zoomMin;
+    asks.back().zoomMax = more.zoomMax;
+}
 
 // GetOnScreenZoomLevel: the doublings of on-screen size from stage 0 at magnification 1. `stagePixels` is
 // kViewportCellPixelWidth (the mod's kZoomStageLevels are the same ratios, measured). The mod also subtracts its ortho

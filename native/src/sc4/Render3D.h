@@ -942,8 +942,8 @@ private:
     platform::CountedMutex<std::mutex, platform::CountedLockId::Mail> mailMutex_;   // of the next
     std::optional<cS3DVector3> mailed_;
     std::optional<sc4::CameraZoomRotation> mailedView_;
-    std::optional<sc4::moderncamera::Ask> mailedCamera_;
-    bool ViewMailed() const { return mailedView_ || mailedCamera_; }
+    std::vector<sc4::moderncamera::Ask> mailedCamera_;   // in their order (moderncamera::AddAsk)
+    bool ViewMailed() const { return mailedView_ || !mailedCamera_.empty(); }
     void NoteAsk();
     sc4::CameraZoomRotation takenView_;             // (its last)
     // The views that were asked for, counted: the city's camera has the first of these, the drawing shows the second.
@@ -953,6 +953,12 @@ private:
     struct StepView;
     std::unique_ptr<StepView> stepView_;            // the city's camera as that picture has it
     std::optional<cS3DVector3> scrolledTo_;         // the drawing's: since a view was asked for
+    // The drawing's: where the view had scrolled to when the first picture of an asked view came, made for another place that does not
+    // reach it. That picture is shown where it was made; one of the next few steps' pictures, made there, is shown there (TakesStep).
+    std::optional<cS3DVector3> owedTarget_;
+    int owedTries_ = 0;
+    bool ReachesView(const scene::MoverPicture& picture);   // the step looked at every quadrant that the drawing's view shows
+    void ShowOwedTarget();
     void ShowStepView();
     void MailTarget();                              // the drawing's camera has moved
     void TurnTo(int zoom, int rotation);            // the drawing's part of a zoom or a rotation
