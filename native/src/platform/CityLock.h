@@ -140,6 +140,7 @@ struct CityLockState {
     std::atomic<std::thread::id> owner{};      // who holds the city lock (empty while nobody does)
     std::atomic<SimThreadMode> mode{SimThreadMode::Off};   // changed by the lock's owner (start, CityHideWorker); any thread reads it
     SimThreadMode hidden = SimThreadMode::Off; // the mode of a hidden worker (CityHideWorker); Off: none is
+    std::uint32_t switches = 0;                // main thread only: how often the worker was hidden or shown again
     int nest = 0;                              // the main thread's nesting depth (main thread only)
     int parkDepth = 0;                         // park scopes; read and written with the lock held
     bool asking = false;                       // the same: a tool has asked for a dialog and has no answer yet (platform/ToolEvents.h): no tick, no step
@@ -464,6 +465,7 @@ public:
             turns_ = std::exchange(s.turns, false);   // the main thread's own
             citylock::AcquireMain(s);
             alone_ = std::exchange(s.stepsAlone, false);   // the simulation thread reads it while it has the city
+            switches_ = s.switches;
         }
         park_.emplace();
         if (threaded && PerfLogOn()) began_ = PerfNowMs();
@@ -472,7 +474,9 @@ public:
         if (began_ > 0) PerfNote("excl=%s ms=%.2f", name_, PerfNowMs() - began_);
         park_.reset();
         CityLockState& s = CityLockData();
-        if (!took_ || !s.worker.load(std::memory_order_acquire)) return;   // quit inside it: the lock is gone for good
+        // Quit inside it: the lock is gone for good. The worker hidden inside it (CityHideWorker), shown again or not: the city stays with
+        // this thread, and what was saved is of the city before.
+        if (!took_ || !s.worker.load(std::memory_order_acquire) || s.switches != switches_) return;
         s.turns = turns_;
         s.stepsAlone = alone_;
         citylock::GiveMain(s);
@@ -483,6 +487,7 @@ public:
 private:
     const char* name_;
     bool took_ = false, turns_ = false, alone_ = false;
+    std::uint32_t switches_ = 0;
     double began_ = 0;
     std::optional<ParkScope> park_;
 };
@@ -585,7 +590,8 @@ inline void CityNeed(CityNeedReason reason) {
 // what this turn does, so its ask is taken back and the next frame's stands instead, kPatientTries - 1 times in a row.
 inline bool CityBeginFrame(bool byTurns, bool wantsTurn, bool patient = false) {
     CityLockState& s = CityLockData();
-    const bool turns = s.loop && byTurns && s.nest == 1 && s.parkDepth == 0;
+    // Not with a hidden worker (CityHideWorker), though byTurns may have been decided before the switch.
+    const bool turns = s.loop && byTurns && s.nest == 1 && s.parkDepth == 0 && s.worker.load(std::memory_order_acquire);
     if (!turns) CityNeed(CityNeedReason::Frame);
     s.turns = turns;
     if (!turns) {
@@ -623,16 +629,19 @@ inline bool CityHandStep(bool cityView) {
 inline void CityKeepTurn() { CityLockData().turns = CityLockData().stepsAlone = false; }
 inline void CityEndFrame() {
     CityLockState& s = CityLockData();
-    if (s.turns && s.nest == 1 && OwnsCityLock()) citylock::GiveMain(s);
+    if (s.turns && s.nest == 1 && s.worker.load(std::memory_order_acquire) && OwnsCityLock()) citylock::GiveMain(s);
 }
 // A tutorial city runs the old way, for its windows and tasks touch the city on nearly every event: while hidden, every question here
 // answers as with the mod off (no worker, mode Off), and the thread stays as it is, out of the lock that the main thread keeps: it has
 // no way to it until a release. Undone by another city, the region screen and quit. The main thread, with the city; what the turns
-// left behind goes at both switches. Without a thread, or a second time, nothing.
+// left behind goes at both switches. No turn is made or ended while hidden. Without a thread, or a second time, nothing.
 inline void CityHideWorker(bool hide) {
     CityLockState& s = CityLockData();
     if (hide == CityWorkerHidden() || (hide && !CityWorkerExists())) return;
-    AssertCityOwner("CityHideWorker");
+    // Both ways: the lock itself is the main thread's. Hidden, the owner checks no longer look at it.
+    if (std::this_thread::get_id() != s.mainId || s.owner.load(std::memory_order_relaxed) != std::this_thread::get_id())
+        ThreadCheckFail("CityHideWorker without the city");
+    ++s.switches;
     s.turns = s.stepsAlone = s.stepsHere = s.stepAsked = false;   // turns left set would let the city go at the frame's end
     s.patientTries = 0;
     s.asked.store(0, std::memory_order_relaxed);   // an ask or an event left over would cut every tick short

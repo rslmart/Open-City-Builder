@@ -691,6 +691,22 @@ int main() {
         }
         CityHideWorker(true);   // a second tutorial city
         CHECK(!released(30) && tutorial.ticks == 0 && tutorial.steps == 0);
+        {   // a turn decision made before the switch: no turn, and nothing lets the city go
+            const NestScope frame;
+            CHECK(CityBeginFrame(true, true) && !s.turns);
+            CityEndFrame();
+            CHECK(s.owner.load() == std::this_thread::get_id());
+            s.turns = true;   // ... nor does the frame's end, whatever was left
+            CityEndFrame();
+            CHECK(s.owner.load() == std::this_thread::get_id());
+            s.turns = false;
+            // a window's or a panel's call: at once, from a paint too
+            const PaintScope paint(true);
+            bool asked = false, answered = false;
+            native::AskCity([&] { asked = true; });
+            ToolEventQueue().Return([&] { answered = true; });
+            CHECK(asked && answered && native::g_cityInbox.Waiting() == 0);
+        }
         CityHideWorker(false);
         CHECK(CityWorkerExists() && !CityWorkerHidden() && CitySimThreadMode() == SimThreadMode::Normal && OwnsCityLock());
         const double limit = Now() + 5000;
@@ -701,6 +717,22 @@ int main() {
         CHECK(tutorial.ticks > 0);
         done = true;
         other.join();
+        // CityExclusive across a switch: the city stays with the main thread, and what the scope saved of the turns is dropped
+        for (const bool again : {false, true}) {   // hidden in the scope; hidden and shown again in it
+            {
+                const NestScope frame;
+                while (!CityBeginFrame(true, true)) Sleep(0.5);
+                CityEndFrame();
+            }
+            CHECK(s.turns && !OwnsCityLock());   // between two frames that go by turns
+            {
+                const CityExclusive whole("load");
+                CityHideWorker(true);
+                if (again) CityHideWorker(false);
+            }
+            CHECK(s.owner.load() == std::this_thread::get_id() && !s.turns && !s.stepsAlone);
+            CityHideWorker(false);
+        }
     }
     CityHideWorker(true);   // quit from a tutorial city
     CityShutdownRelease();
