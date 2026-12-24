@@ -146,7 +146,8 @@ private:
     // Port (built-in mod "simthread"): the buckets are the city's owner's, free_ is the main thread's, and a window that needs no city for its
     // tick is in both. A change of one is noted for both, in one order, and each owner makes it in its own list: at once if it is the caller,
     // else before it next walks the list. The windows' counters are the main thread's: the reference that the buckets have is taken there with
-    // the change and let go there, once no noted change is left. The simulation thread changes a priority only.
+    // the change and let go there, once no noted change is left. The simulation thread changes a priority only,
+    // and that of a window that is in no list goes nowhere (the original would put it in one): it may be a window that went meanwhile.
     enum class Change : std::uint8_t { Add, Remove, Move };
     struct Noted { Change change; cIGZMessageTarget2* object; std::uint32_t priority; };
     bool NoteChange(Change change, cIGZMessageTarget2* object, std::uint32_t priority);   // false: no such window, or one thread has both lists

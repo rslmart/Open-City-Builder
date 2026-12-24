@@ -16,7 +16,6 @@
 #include "gz/WinMgrBase.h"
 #include "gz/WinCtrlFactory.h"
 #include "gz/WinKeyAccelerator.h"
-#include "platform/ToolEvents.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/View3DWin.h"
 #include "sc4/WinRegionScreen.h"
@@ -576,20 +575,6 @@ int main() {
     unhandled.param3 = reinterpret_cast<std::uint64_t>(&keyDown);
     CHECK(window->DoMessage(unhandled));
     CHECK(f.host.executed.size() == 1 && f.host.executed[0] == 0x1234);
-    // port, the simulation thread: a key heard without the city. Its command may do anything with it, so it waits for the frame that takes it.
-    platform::CityLockData().mode = platform::SimThreadMode::Normal;
-    platform::CityLockData().worker = true;
-    CHECK(window->DoMessage(unhandled) && f.host.executed.size() == 1 && platform::CityLockData().asking);
-    {
-        const platform::CityExclusive city("dialog");
-        platform::ToolEventQueue().ShowAsked();
-        CHECK(f.host.executed.size() == 2 && f.host.executed[1] == 0x1234 && !platform::CityLockData().asking);
-        CHECK(window->DoMessage(unhandled) && f.host.executed.size() == 3);   // with the city, at once
-    }
-    platform::ToolEventQueue().Drop();
-    platform::CityLockData().worker = false;
-    platform::CityLockData().mode = platform::SimThreadMode::Off;
-    f.host.executed.resize(1);
     keyDown = KeyMessage(kGZMsgKeyDown, 0x42, 0);   // no accelerator
     CHECK(!window->DoMessage(unhandled));
     CHECK(f.host.executed.size() == 1);

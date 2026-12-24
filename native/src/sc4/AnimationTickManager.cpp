@@ -140,12 +140,17 @@ bool cSC4AnimationTickManager::NoteChange(Change change, cIGZMessageTarget2* obj
 
 void cSC4AnimationTickManager::ChangeBuckets() {
     if (!noted_) return;
-    const std::lock_guard<std::mutex> lock(notedLock_);
-    for (const Noted& noted : std::exchange(forBuckets_, {})) {
+    std::vector<Noted> changes;
+    std::vector<cIGZMessageTarget2*> gone;
+    {
+        const std::lock_guard<std::mutex> lock(notedLock_);
+        changes.swap(forBuckets_);
+    }
+    for (const Noted& noted : changes) {   // without the lock: the main thread asks for it in every frame
         Bucket& bucket = buckets_[BucketFor(noted.priority)];
         if (noted.change == Change::Add ? bucket.count(noted.object) != 0 : EraseFromBuckets(noted.object, noted.change == Change::Move ? 0xffffffffu : noted.priority)) {
             if (noted.change != Change::Move) {
-                gone_.push_back(noted.object);
+                gone.push_back(noted.object);
                 continue;
             }
         } else if (noted.change != Change::Add) {
@@ -154,6 +159,9 @@ void cSC4AnimationTickManager::ChangeBuckets() {
         bucketRanks_.Add(noted.object);
         bucket.insert(noted.object);
     }
+    if (gone.empty()) return;
+    const std::lock_guard<std::mutex> lock(notedLock_);
+    gone_.insert(gone_.end(), gone.begin(), gone.end());
 }
 
 void cSC4AnimationTickManager::ChangeFree() {

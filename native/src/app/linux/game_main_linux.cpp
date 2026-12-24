@@ -1574,7 +1574,7 @@ void Frame() {
         if (sc4::cSC43DRender* render = native::CityRenderer()) render->LeaveView();
         return !gAppWindow->View3D();
     };
-    native::ShowAskedDialogs(wants, &native::HandleToolEvents, gMessages2, leaves);   // before what is held of the input
+    if (!gQuit) native::ShowAskedDialogs(wants, &native::HandleToolEvents, gMessages2, leaves);   // before what is held of the input
     platform::FixedStepFrame();
     if (platform::DetTraceOn()) { static std::uint64_t frame = 0; platform::DetTrace("frame", ++frame); }
     gLaps.Start();

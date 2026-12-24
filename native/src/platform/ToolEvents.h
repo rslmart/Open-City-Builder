@@ -135,8 +135,7 @@ public:
     }
     // A dialog. The simulation thread asks and goes on to the end of what it does; the main thread looks at `asking` in every frame and makes
     // `show` there (app/ToolDialog.h), all of it: the windows, the loop, what they say. What `show` returns is called by the next Drain, ahead of
-    // the events. The simulation stands from the question to the answer, outside of any call and without the city. The main thread asks itself
-    // for a shortcut's command that it heard without the city (sc4/WinSC4App.cpp).
+    // the events. The simulation stands from the question to the answer, outside of any call and without the city.
     using Answer = std::function<void()>;
     void Ask(std::function<Answer()> show) {
         {
