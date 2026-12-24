@@ -31,13 +31,7 @@ public:
     template <class Move>
     void Draw(SC4DrawContext& context, const View& view, bool steps, const Move& move) {
         asked_ = steps;
-        if (steps) {   // what the next step records with: the live context and camera are the drawing's by then
-            context_ = context;
-            context_.RecordOn(nullptr);
-            context_.SetRenderer(nullptr);
-            hasCamera_ = context.Camera() != nullptr;
-            if (hasCamera_) camera_ = *context.Camera();
-        }
+        if (steps) RecordWith(context);
         if (steps && shown_->valid && shown_->view == view) {
             context.CallLater([this](SC4DrawContext& playing) { Play(playing); });
             return;
@@ -48,6 +42,7 @@ public:
     // Their place in a picture that the simulation thread makes: it plays the record that is shown by then, and asks for the next one.
     void DrawLater(SC4DrawContext& context) {
         asked_ = true;
+        RecordWith(context);   // after a load the steps' pictures come first: no turn has given one
         context.CallLater([this](SC4DrawContext& playing) { Play(playing); });
     }
 
@@ -89,6 +84,14 @@ public:
     }
 
 private:
+    // What the next step records with: the live context and camera are the drawing's by then.
+    void RecordWith(SC4DrawContext& context) {
+        context_ = context;
+        context_.RecordOn(nullptr);
+        context_.SetRenderer(nullptr);
+        hasCamera_ = context.Camera() != nullptr;
+        if (hasCamera_) camera_ = *context.Camera();
+    }
     struct Tape_ {
         SC4DrawContext::Tape tape;
         SC4DrawContext::Tape::Range calls;

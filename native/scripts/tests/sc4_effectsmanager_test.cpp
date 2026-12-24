@@ -1360,6 +1360,20 @@ void TestRecordAndReplay() {
         e.context.AdoptCamera(&e.camera);
         CHECK(e.Calls().empty() && !e.records.Wanted());
     }
+    {   // after a load the first pictures are the steps' own: no turn has drawn the effects, and the record is made all the same
+        RecordedEffects e;
+        SC4DrawContext::Tape tape;
+        SC4DrawContext recorder = e.context;
+        recorder.RecordOn(&tape);
+        e.records.DrawLater(recorder);
+        recorder.RecordOn(nullptr);
+        e.manager.DoAnimationTick(500000);
+        e.records.Record(e.view, e.Move());
+        CHECK(e.moves == 1 && e.driver.calls.empty() && e.records.Take());
+        tape.Play(e.context, {0, tape.End()});
+        e.context.AdoptCamera(&e.camera);
+        CHECK(e.Calls().size() >= 4);
+    }
     {   // the view turned: this turn does it, and the record of before is not shown again
         RecordedEffects e;
         e.Turn(true);
