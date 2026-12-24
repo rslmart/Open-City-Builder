@@ -137,8 +137,8 @@ void HandleToolEvents() {
         sc4::cSC4View3DWin* view = CityView3DWin();
         if (!view) return;
         view->ToolsMove(event.x, event.y, event.mods);
-        // The rest of the window system's move (the host's SendCanvasMouseMessage): its one listener, the application, is the city's. The view
-        // is the whole screen.
+        // The rest of the window system's move (the host's SendCanvasMouseMessage): the application has noted it already. The view is
+        // the whole screen.
         cRZAutoRefCount<gz::cGZMouseMessage> message(new gz::cGZMouseMessage());
         message->Initialize(kGZMsgMouseMove, cRZPoint{event.x, event.y}, event.mods, 0);
         if (SL::spMS2) SL::spMS2->MessageSend(message.get());

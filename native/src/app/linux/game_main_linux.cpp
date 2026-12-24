@@ -2082,7 +2082,8 @@ void PostMouse(std::uint32_t type, float x, float y, std::uint32_t extra = 0) {
     }
     if (type != kGZMsgMouseMove) platform::Breadcrumb("mouse %#x at game %d,%d", type, gx, gy);
     gMgr->ProcessInputMouse(type, gx, gy, extra | Flags());   // the window system's input: the original's window procedure path
-    if (platform::OwnsCityLock()) SendCanvasMouseMessage(type, gx, gy, extra);   // else with the tools' part (HandleToolEvents)
+    if (platform::OwnsCityLock()) SendCanvasMouseMessage(type, gx, gy, extra);
+    else if (cSC4App* app = native::BootApplication()) app->NoteInput();   // the rest with the tools' part (HandleToolEvents)
 }
 
 // The Windows virtual-key code the game's windows test (VK_ESCAPE 0x1b, VK_RETURN 0x0d, letters and digits as upper-case ASCII).

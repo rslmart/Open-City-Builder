@@ -223,7 +223,7 @@ extern bool gbUsingPackedExemplars;
 extern bool gbUsingPackedTextures;
 
 class cSC4App final : public SL::IApplicationWindowSource, public cIGZMessageTarget, public cIGZMessageTarget2, public cIGZWinMessageFilter,
-                      public cISC4App, public cGZApp, public platform::MainSide {
+                      public cISC4App, public cGZApp, public platform::MainSide, public platform::TurnNeeds {
 public:
     using SC4VideoPreferences = sc4::SC4VideoPreferences;
 
@@ -346,7 +346,12 @@ public:
 
     // --- remaining virtuals of cISC4App / cGZApp (see AppPending.cpp until they are recovered)
     bool OnIdle(std::uint32_t elapsed) override;
-    bool IdleWorkDue();   // port: OnIdle would do more than look at its clocks; false: the full pause's sleep is done here, without the city
+    // Port: OnIdle would do more than look at its clocks; false: the full pause's sleep is done here, without the city. After 30 s without
+    // input OnIdle tells every second to let go of what is unused: setting a timer that runs (+0x428) to 25 s does not take its running time
+    // back. Here that is due every 5 s, as those numbers mean.
+    bool IdleWorkDue();
+    void NoteInput() { timer428_.Restart(); }   // port: the main thread's part of a mouse message that the simulation thread sends on
+    Need Needs(cIGZMessage2* message) const override;
     void RunMessageServerPump(std::uint32_t minimum, std::uint32_t maximum, std::uint32_t timeLimitMs) override;     // @ 0x10000efc0
     void RunMessageServer2Pump(std::uint32_t minimum, std::uint32_t maximum, std::uint32_t timeLimitMs) override;   // @ 0x10000f07e
     bool RequestNewCity(cRZAutoRefCount<cISC4RegionalCity>* city) override;
