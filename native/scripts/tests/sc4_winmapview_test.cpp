@@ -122,6 +122,7 @@ struct FakeColorSink final : IWinMapViewColorSink {
     void ResetColors() override { ++resets; colors.clear(); }
     void SetColor(int index, std::uint32_t rgb) override { colors[index] = rgb; }
     cIGZBuffer* overlay = nullptr;   // one reference while held
+    ~FakeColorSink() { if (overlay) overlay->Release(); }
     int overlays = 0, refreshes = 0, width = 0, height = 0;
     void SetOverlay(cIGZBuffer* buffer) override {
         CHECK(platform::OnMainThread());

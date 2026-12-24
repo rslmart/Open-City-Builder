@@ -1728,7 +1728,8 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         changed.SetType(kMsgViewFilterInfoDone);
         CHECK(platform::NeedOf(&view, &changed) == platform::TurnNeeds::Need::No);
         auto* renderer = static_cast<FakeRenderer*>(view.GetRenderer());
-        auto* filter = new FakeOccupant();   // any counted object
+        static FakeOccupant counted;   // any counted object; the view holds it to its own end
+        auto* filter = &counted;
         filter->AddRef();
         const int redraws = renderer->redraws;
         {

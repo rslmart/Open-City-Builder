@@ -1327,7 +1327,7 @@ int main() {
     CHECK(host.view.refs == 1 && host.mgr.refs == 0);
     CHECK(tool->GetCursor() == nullptr);
     CHECK(tool->Shutdown() && host.messages.removed.size() == 6);   // already shut down: no second removal
-    tool->Release();
+    while (tool->Release()) {}   // ... and the references that QueryInterface took in A
 
     // --- L: the network flavour -----------------------------------------------------------------------------
     {
