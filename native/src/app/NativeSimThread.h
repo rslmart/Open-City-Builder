@@ -12,6 +12,10 @@ namespace native {
 // cityServices: the main loop's services that go with the city's step, beside the sound.
 void StartSimThread(bool rendererIsGL, void (*cityServices)());
 
+// The city view's tools (platform/ToolEvents.h), by the city's owner: what waits for them, and what the main thread may know of them.
+void HandleToolEvents();
+void PublishToolState();
+
 // A listener or animation object of the main thread, also while the simulation thread does the city's work: the windows, their procedures,
 // the city view's tools and what platform/MainSide.h marks. All others are the city's,
 // and the window procedures that it marks so.

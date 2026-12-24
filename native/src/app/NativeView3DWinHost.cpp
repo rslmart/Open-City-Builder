@@ -890,9 +890,6 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
         cIGZWin* win = view ? view->AsIGZWin() : nullptr;
         cIGZWin* root = win && win->GetWindowManager() ? win->GetWindowManager()->GetMainWindow() : win;
         if (!root) return;
-        cRZString time;
-        if (cIGZLanguageUtility* utility = GameLanguageUtility())
-            utility->MakeTimeString(std::max(0, native::NativeClockHour()), -1, -1, time);
         cIGZWin* buttonWin = root->GetChildWindowFromIDRecursive(0xaa75ca06);
         gz::cIGZWinBtn* button = nullptr;
         if (!buttonWin || !buttonWin->QueryInterface(gz::kGZIID_cIGZWinBtn, reinterpret_cast<void**>(&button)) || !button) return;
@@ -900,7 +897,10 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
         if (tip) {
             if (!button->GetBtnFlag(0x2000)) {
                 nsGZWinUtils::SetWindowVisible(root, 0xaa771fd7, false, false);
-            } else {
+            } else {   // the hour is read only here: a mouse over the view may move without the city (mod "simthread")
+                cRZString time;
+                if (cIGZLanguageUtility* utility = GameLanguageUtility())
+                    utility->MakeTimeString(std::max(0, native::NativeClockHour()), -1, -1, time);
                 tip->SetFlag(0x800, true);
                 tip->PullToFront();
                 tip->SetFlag(0x800, false);
@@ -914,6 +914,7 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
     void OnView3DCreate(cISC4View3DWin* view) override {}
     void OnView3DShutdown() override {
         native::g_cityInbox.Drop();
+        platform::ToolEventQueue().Drop();
         platform::CityHandStep(false);
         if (SL::spMS2) static_cast<cGZMessageServer2*>(SL::spMS2)->DropHeld();
         SL::OnView3DShutdown();

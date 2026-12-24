@@ -550,6 +550,10 @@ public:
     bool InSurfaceView() override { return CityView3DWin() != nullptr && CityViewLevel() == 1; }   // spView3D vslot 0x58
     bool HasManagers() override { return HostCitySituations() != nullptr; }   // the dispatch view is asked for each time
     bool HasDispatchView() override { return NativeDispatchVehicleView() != nullptr; }
+    bool HoverTouchesIndicator(int x, int y) override {
+        sc4::cSC4DispatchVehicleView* v = NativeDispatchVehicleView();
+        return v && v->HoverTouchesIndicator(x, y);
+    }
     std::uint32_t FindIndicatorHandle(int x, int y) override {
         sc4::cSC4DispatchVehicleView* v = NativeDispatchVehicleView();
         return v ? v->FindIndicatorHandle(x, y) : 0u;

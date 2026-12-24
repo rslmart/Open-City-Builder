@@ -10,21 +10,25 @@
 #include "app/NativeAudioDirector.h"
 #include "app/NativeBoot.h"
 #include "app/NativeCity.h"
+#include "app/NativeCitySystems.h"
 #include "app/NativeEffects.h"
 #include "app/NativeGroundScene.h"
 #include "app/NativeLighting.h"
 #include "app/NativeMods.h"
 #include "app/NativeSceneTextures.h"
 #include "app/ShownCity.h"
+#include "gz/cGZInputMessages.h"
 #include "gz/cGZMessageServer2.h"
 #include "platform/CityLock.h"
 #include "platform/MainSide.h"
 #include "platform/PerfLog.h"
 #include "platform/SimClock.h"
+#include "platform/ToolEvents.h"
 #include "sc4/App.h"
 #include "sc4/Render3D.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4/Simulator.h"
+#include "sc4/View3DWin.h"
 
 namespace native {
 
@@ -114,10 +118,36 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         return days;
     }
 
-    void EndTurn() override { g_shownCity.Publish(); }   // a message of a step changes the figures as well, also while the game is paused
+    void HandleToolEvents() override { native::HandleToolEvents(); }
+    void EndTurn() override {
+        PublishToolState();
+        g_shownCity.Publish();   // a message of a step changes the figures as well, also while the game is paused
+    }
 };
 
 }  // namespace
+
+void HandleToolEvents() {
+    const auto takes = [](const platform::ToolEvent& event) {
+        const sc4::cSC4View3DWin* view = platform::OnMainThread() ? nullptr : CityView3DWin();
+        return !view || view->ToolsTakeMove(event.x, event.y);
+    };
+    platform::ToolEventQueue().Drain(takes, [](const platform::ToolEvent& event) {
+        sc4::cSC4View3DWin* view = CityView3DWin();
+        if (!view) return;
+        view->ToolsMove(event.x, event.y, event.mods);
+        // The rest of the window system's move (the host's SendCanvasMouseMessage): its one listener, the application, is the city's. The view
+        // is the whole screen.
+        cRZAutoRefCount<gz::cGZMouseMessage> message(new gz::cGZMouseMessage());
+        message->Initialize(kGZMsgMouseMove, cRZPoint{event.x, event.y}, event.mods, 0);
+        if (SL::spMS2) SL::spMS2->MessageSend(message.get());
+    });
+}
+
+void PublishToolState() {
+    const sc4::cSC4View3DWin* view = CityView3DWin();
+    platform::ToolEventQueue().Publish(view ? view->ToolsNow() : platform::ToolState{});
+}
 
 void StartSimThread(bool rendererIsGL, void (*cityServices)()) {
     const bool modOn = BuiltinModOn("simthread");

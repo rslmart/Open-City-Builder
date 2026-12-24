@@ -98,6 +98,7 @@
 #include <memory>
 #include "platform/MainSide.h"
 #include "sc4/CommonIIDs.h"
+#include "platform/ToolEvents.h"
 #include "platform/Unwired.h"
 #include <cstddef>
 #include <cstdint>
@@ -943,6 +944,12 @@ public:
     void SetLastSelectedBuilding(std::uint32_t building) override; // @ 0x100793b14
     void SetLastSelectedLot(std::uint32_t lot) override;           // @ 0x100793b28
 
+    // --- port (built-in mod "simthread", platform/ToolEvents.h): the mouse over the city with no button down
+    bool HoversFree(int x, int y) const;   // a move to this point of the screen needs no turn (the main thread, without the city)
+    bool ToolsTakeMove(int x, int y) const;   // the simulation thread may hand its tools' part on (the city's owner)
+    void ToolsMove(int x, int y, std::uint32_t modifiers);   // the tools' part of a move (the city's owner)
+    platform::ToolState ToolsNow() const;  // the same
+
     // --- cGZWin overrides
     bool GZOnCharacter(char c) override;                           // @ 0x1007829f8
     bool GZOnKeyDown(std::uint32_t key, std::uint32_t modifiers) override;   // @ 0x100782b82
@@ -1084,6 +1091,8 @@ protected:
     // ---- original members (offsets are the original's; the port's cGZWin is at +0x18 like the original's)
     bool initialized_ = false;                          // +0x168
     bool deferredPumpEnabled_ = false;                  // +0x169 (i386 +0xf1: DoPreCityInit sets it; GZPaint then skips the frame counter)
+    void WindowMove(int x, int y);                      // the window's own parts of a move, before and after the tools'
+    void EdgeScrollMove(int x, int y, bool allowed, bool selfScrolling);
     cIGZUnknown* cameraObject_ = nullptr;               // +0x178 (cS3DCamera, referenced)
     cSC4CameraControl* cameraControl_ = nullptr;        // +0x180 (referenced)
     IRenderer3D* renderer_ = nullptr;                   // +0x188 (referenced)

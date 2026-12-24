@@ -59,6 +59,10 @@ public:
     virtual bool OnMouseUpL(int, int, std::uint32_t) { return false; }
     virtual bool OnMouseUpR(int, int, std::uint32_t) { return false; }
     virtual bool OnMouseMove(int, int, std::uint32_t) { return false; }
+    // Port (built-in mod "simthread"): OnMouseMove with no button down works on the city alone, not on windows, the cursor or the camera, so
+    // the simulation thread may call it (platform/ToolEvents.h). Asked with the city.
+    virtual bool HoverOnSimThread() { return false; }
+    virtual bool HoverOnSimThreadAt(int, int) { return true; }   // ... and at this point too; else the move waits for a turn
     virtual bool OnMouseWheel(int, int, std::uint32_t, int) { return false; }
     virtual bool OnMouseExit() { return false; }
     virtual void Activate() {}
