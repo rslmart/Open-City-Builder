@@ -3014,6 +3014,25 @@ int main() {
                 std::printf("static records: %u draws from them, %u live, %u checked; %u models, %u shapes, %u cells sent\n", statics.drawn, statics.live,
                             statics.drawsChecked, statics.sent.models, statics.sent.shapes, statics.sent.cells);
             }
+            // moving things inserted again while a change of theirs waits: each is in the view twice, until others go
+            std::vector<FakeModel> twice(8);
+            for (std::size_t i = 0; i < twice.size(); ++i) {
+                FakeModel& m = twice[i];
+                m.id = 950 + static_cast<int>(i);
+                m.SetLook(FakeModel::kCalls);
+                place(m);
+                CHECK(render->InsertModel(&m));
+            }
+            draw();
+            for (FakeModel& m : twice) {
+                CHECK(render->ChangeModel(&m, 5));
+                CHECK(render->InsertModel(&m));
+            }
+            draw();
+            for (std::size_t i = 0; i < 6; ++i) {
+                CHECK(render->RemoveModel(&twice[i]));
+                draw();
+            }
             if (check) {
                 cStaticScene& statics = *render->Statics();
                 CHECK(statics.redrawsChecked > 60 && statics.differences == 0);
@@ -3129,7 +3148,7 @@ int main() {
         const std::vector<std::string> off = run(false, false);
         for (const int kind : {0, 1, 2}) {
             const std::vector<std::string> on = run(true, kind == 1, kind == 2);
-            CHECK(off.size() == 124 && off[0].size() > 5000 && on.size() == off.size());
+            CHECK(off.size() == 132 && off[0].size() > 5000 && on.size() == off.size());
             for (std::size_t i = 0; i < off.size(); ++i) {
                 if (on[i] == off[i]) continue;
                 ++failures;
