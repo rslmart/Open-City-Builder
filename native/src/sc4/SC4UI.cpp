@@ -227,7 +227,7 @@ sc4::cSC4CatalogItem* CreateCatalogItemFromExemplar(sc4::cISCResExemplar* exempl
 // into `items` under their sort property (0x8a2602b9, default 1000). Quirk kept: itemType is never read.
 void CreateCatalogItemList(std::multimap<int, sc4::cISC4CatalogItem*>& items, sc4::cISC4WinCatalogView* view,
                            std::uint32_t itemType, std::uint32_t id, std::uint32_t typeFilter,
-                           std::uint32_t propertyFilter) {
+                           std::uint32_t propertyFilter, bool nested) {
     auto* detokenizer = new sc4::cSCStringDetokenizer();
     detokenizer->AddRef();
 
@@ -237,7 +237,7 @@ void CreateCatalogItemList(std::multimap<int, sc4::cISC4CatalogItem*>& items, sc
     // the DLL's rules (Windows 0078efac / 0078eff1 / 0078f028).
     namespace sm = sc4::submenus;
     const bool submenus = sm::On();
-    if (submenus) sm::ClearItemIds();
+    std::set<std::uint32_t> seen;
     if (manager) {
         // The exemplars (0x6534284a) of the catalog's group (cGZPersistResourceKeyFilterByTypeAndGroup on the stack).
         cGZPersistResourceKeyFilterByTypeAndGroup filter(0x6534284a, itemType);
@@ -248,7 +248,7 @@ void CreateCatalogItemList(std::multimap<int, sc4::cISC4CatalogItem*>& items, sc
             for (std::uint32_t i = 0; i < count; ++i) {
                 const cGZPersistResourceKey* key = keys->GetKey(i);
                 if (!key) continue;
-                const bool discard = submenus && sm::DiscardItem(key->instance);
+                const bool discard = submenus && sm::DiscardItem(key->instance, seen);
                 sc4::cISCResExemplar* exemplar = nullptr;
                 if (!manager->GetResource(*key, sc4::kGZIID_cISCResExemplar,
                                           reinterpret_cast<void**>(&exemplar), 0, nullptr))
@@ -262,11 +262,11 @@ void CreateCatalogItemList(std::multimap<int, sc4::cISC4CatalogItem*>& items, sc
                 if (submenus) {
                     if (discard) {
                         add = false;
-                    } else if (id == sm::kToolPlopFlora && !sm::Nested() && sm::NonReachableFlora(holder)) {
+                    } else if (id == sm::kToolPlopFlora && !nested && sm::NonReachableFlora(holder)) {
                         add = true;
                     } else if (type != typeFilter) {
                         add = false;
-                    } else if (id == sm::kSubmenuItemType || (sm::Nested() && id == sm::kToolPlopNetwork)) {
+                    } else if (id == sm::kSubmenuItemType || (nested && id == sm::kToolPlopNetwork)) {
                         std::uint32_t buttonClass = 0;
                         if (!holder->HasProperty(sm::kItemButtonClassProp)) {
                             add = false;
@@ -298,9 +298,9 @@ sc4::cSC4WinCatalogView* CreateCatalogView(std::uint32_t itemType, std::uint32_t
                                            std::uint32_t propertyFilter) {
     auto* view = new sc4::cSC4WinCatalogView(Host()->WindowManager());
     std::multimap<int, sc4::cISC4CatalogItem*> items;
-    CreateCatalogItemList(items, view, itemType, id, typeFilter, propertyFilter);
-    // memo.submenus.dll (Windows 0078f16a): the flora palette and a zone list get their submenu buttons.
     namespace sm = sc4::submenus;
+    CreateCatalogItemList(items, view, itemType, id, typeFilter, propertyFilter, sm::Nested());
+    // memo.submenus.dll (Windows 0078f16a): the flora palette and a zone list get their submenu buttons.
     if (sm::On()) {
         std::uint32_t parent = 0;
         if (id == sm::kToolPlopFlora) {
@@ -309,7 +309,7 @@ sc4::cSC4WinCatalogView* CreateCatalogView(std::uint32_t itemType, std::uint32_t
             parent = sm::Current().buttonForCreateMenu;
             sm::Current().buttonForCreateMenu = 0;
         }
-        if (parent != 0) CreateCatalogItemList(items, view, sm::kMiscCatalogGroup, sm::kSubmenuItemType, parent, sm::kClassSubmenu);
+        if (parent != 0) CreateCatalogItemList(items, view, sm::kMiscCatalogGroup, sm::kSubmenuItemType, parent, sm::kClassSubmenu, sm::Nested());
     }
     for (auto& entry : items) {
         view->AddItem(entry.second);   // original vslot 0x20

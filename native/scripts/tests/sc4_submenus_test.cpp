@@ -1,6 +1,7 @@
 // memo.submenus.dll written natively (sc4/Submenus.cpp): a toolbar button's submenu layers, the duplicate / hidden item filter
 // and the building sorting of the top-level menus.
 #include <cstdio>
+#include <set>
 #include <vector>
 
 #include "sc4/DllMods.h"
@@ -43,32 +44,44 @@ int main() {
     CHECK(submenus::ReopenLayer(0x35, 0x40) == 0x40);              // another tree: the button as pressed
 
     // ---- the item filter: a second exemplar with the same instance is left out, except NAM's controller marker -------------
-    submenus::ClearItemIds();
-    CHECK(!submenus::DiscardItem(0x1234));
-    CHECK(submenus::DiscardItem(0x1234));
-    CHECK(!submenus::DiscardItem(0x6a47ffff) && !submenus::DiscardItem(0x6a47ffff));
-    submenus::ClearItemIds();
-    CHECK(!submenus::DiscardItem(0x1234));                         // each list starts empty
+    std::set<std::uint32_t> seen, next;
+    CHECK(!submenus::DiscardItem(0x1234, seen));
+    CHECK(submenus::DiscardItem(0x1234, seen));
+    CHECK(!submenus::DiscardItem(0x6a47ffff, seen) && !submenus::DiscardItem(0x6a47ffff, seen));
+    CHECK(!submenus::DiscardItem(0x1234, next));                   // each list starts empty
 
     // ---- the top-level sorting (no submenus installed): power and reward by rule, garbage by the occupant groups ----------
     cSCResExemplar* plant = Building({0x1400});
     cSCResExemplar* park = Building({0x1006});
+    const auto inMenu = [](cSCResExemplar* b) { return submenus::BuildingInMenu(b->AsISCPropertyHolder(), submenus::TakeRequest()); };
+    const auto unhidden = [&] { return submenus::UnhideInSubmenu(park->AsISCPropertyHolder(), submenus::TakeRequest()); };
     submenus::Current().lastVirtualButton = 0x35;
-    CHECK(submenus::BuildingInMenu(plant->AsISCPropertyHolder()) == 1);
-    CHECK(submenus::BuildingInMenu(park->AsISCPropertyHolder()) == 0);
+    CHECK(inMenu(plant) == 1);
+    CHECK(inMenu(park) == 0);
     submenus::Current().lastVirtualButton = 0x40;
-    CHECK(submenus::BuildingInMenu(plant->AsISCPropertyHolder()) == 2);
+    CHECK(inMenu(plant) == 2);
     submenus::Current().lastVirtualButton = 0x3;
-    CHECK(submenus::BuildingInMenu(park->AsISCPropertyHolder()) == 1);
+    CHECK(inMenu(park) == 1);
     // a submenu no toolbar button reaches holds nothing
     submenus::Current().lastVirtualButton = submenus::kVirtualSubmenuButton;
     submenus::Current().occupantGroup = 0x4b465151;   // dirty energy
-    CHECK(submenus::BuildingInMenu(plant->AsISCPropertyHolder()) == 0);
+    CHECK(inMenu(plant) == 0);
     // a locked reward marked Item Button Class 8 is shown inside a submenu only
     cSCPropertyHelp::SetPropertyValue(park->AsISCPropertyHolder(), submenus::kItemButtonClassProp, submenus::kClassBuildingUnhide);
-    CHECK(submenus::UnhideInSubmenu(park->AsISCPropertyHolder()));
+    CHECK(unhidden());
     submenus::Current().lastVirtualButton = 0x3;
-    CHECK(!submenus::UnhideInSubmenu(park->AsISCPropertyHolder()));
+    CHECK(!unhidden());
+    // a list made later answers for the state at the click: a later click's is not read, and its submenu buttons are its own
+    submenus::Current().lastVirtualButton = 0x35;
+    submenus::Current().buttonForCreateMenu = 0x35;
+    const submenus::Request asked = submenus::TakeRequest();
+    CHECK(asked.parent == 0x35 && submenus::Current().buttonForCreateMenu == 0);
+    submenus::Current().lastVirtualButton = submenus::kVirtualSubmenuButton;
+    submenus::Current().occupantGroup = 0x3;
+    CHECK(submenus::BuildingInMenu(plant->AsISCPropertyHolder(), asked) == 1 && !submenus::UnhideInSubmenu(park->AsISCPropertyHolder(), asked));
+    submenus::Current().buttonForCreateMenu = submenus::kVirtualSubmenuButton;
+    const submenus::Request nested = submenus::TakeRequest();   // a submenu's: the open one is its menu, group and buttons' parent
+    CHECK(nested.nested && nested.menu == 0x3 && nested.group == 0x3 && nested.parent == 0x3);
     plant->Release();
     park->Release();
 

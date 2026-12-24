@@ -3,6 +3,8 @@
 #include <vector>
 
 #include "fake_winmgr2.h"
+#include "sc4/DllMods.h"
+#include "sc4/Submenus.h"
 #include "sc4/WinCatalogView.h"
 #include "sc4/WinTertiaryMenuFrame.h"
 
@@ -96,6 +98,10 @@ struct Host final : ICatalogViewHost {
 struct Chooser final : cGZWin {
     using cGZWin::cGZWin;
     bool InputFree(const cGZMessage& c) const override { return c.type == kGZMsgCommand && c.param1 == 0x49d993d4 && c.param3 == 101; }
+};
+struct Toolbar final : cGZWin {
+    using cGZWin::cGZWin;
+    bool InputFree(const cGZMessage& c) const override { return c.param1 == 0x287259f6 && c.param2 == submenus::kVirtualSubmenuButton && c.param3 == 100; }
 };
 struct View final : cSC4WinCatalogView {
     using cSC4WinCatalogView::cSC4WinCatalogView;
@@ -202,6 +208,20 @@ int main() {
     v->GZOnMouseMove(5, 60, 0); CHECK(v->InputFree(up));    // item 102, disabled
     v->SetNotificationTarget(parent);
     chooser->Release();
+    {   // ... and a submenu's button as free as its toolbar window takes it
+        static native::DllMods mods;
+        mods.submenus = true;
+        native::g_dllModsHook = [] { return static_cast<const native::DllMods*>(&mods); };
+        items[0]->SetItemType(submenus::kSubmenuItemType);
+        auto* toolbar = new Toolbar(&m); toolbar->AddRef();
+        submenus::Current().lastTarget = toolbar;
+        v->GZOnMouseMove(5, 4, 0); CHECK(v->InputFree(up));
+        submenus::Current().lastTarget = parent; CHECK(!v->InputFree(up));
+        submenus::Current().lastTarget = nullptr;
+        native::g_dllModsHook = nullptr;
+        items[0]->SetItemType(7);
+        toolbar->Release();
+    }
 
     // paint: frames 0 disabled, 1 normal, 2 selected, 3 highlighted
     Target target; v->SetDraw(&target, cRZRect{10, 5, 42, 105});

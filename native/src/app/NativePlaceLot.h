@@ -8,14 +8,16 @@
 #include <vector>
 
 class cIGZUnknown;
-namespace sc4 { class cISCResExemplar; class cISC4CatalogItem; class cSC4View3DWin; class IPlaceLotChooser; class IPlaceLotFilter; }
+namespace sc4 { class cISCResExemplar; class cISC4CatalogItem; class cSC4View3DWin; class IPlaceLotChooser; class IPlaceLotFilter; struct BuildingRow; }
+namespace sc4::submenus { struct Request; }
 
 namespace native {
 
 // cSC4View3DWin::AddBuildingsToItemList (Mac i386 0x5228aa): one catalog item per plopped building type whose occupant groups
-// meet `include` and miss `exclude`. `rewardsUnlocked` is the view's +0x456 byte (the reward cheat).
-void AddBuildingsToItemList(const std::set<std::uint32_t>& include, const std::set<std::uint32_t>& exclude, bool rewardsUnlocked,
-                            std::multimap<int, sc4::cISC4CatalogItem*>& items);
+// meet `include` and miss `exclude`, here as its values (the view makes the items). `rewardsUnlocked` is the view's +0x456 byte (the reward
+// cheat). With the city.
+std::vector<sc4::BuildingRow> BuildingRows(const std::set<std::uint32_t>& include, const std::set<std::uint32_t>& exclude, bool rewardsUnlocked,
+                                           const sc4::submenus::Request& request);
 
 // cSC4View3DWin::AddAutomataToItemList (Mac i386 0x0052108e): one catalog item (type 0x0bb2e43e, id = exemplar instance) per
 // exemplar record of `manager` (a city's vehicle / aircraft / watercraft manager component) that carries property 0x8bbd735e
