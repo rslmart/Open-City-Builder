@@ -9,7 +9,6 @@
 
 #include "gz/WinUtils.h"
 #include "rz/LanguageManager.h"
-#include "platform/Painting.h"
 #include "sc4/SC4UI.h"
 #include "sc4/SC4Utilities.h"
 #include "sc4/SLString.h"
@@ -365,7 +364,7 @@ bool cSC4BudgetUIWinProc::DoMessage(cIGZMessage2* message) {
     if (!message) return true;
     const std::uint32_t type = message->GetType();
     if (type - kBudgetUIMsgFundsChanged < 2u) {
-        pendingUpdate_ = true;
+        Stale();
     } else if (type == kBudgetUIMsgAnimationTick && pendingUpdate_) {
         pendingUpdate_ = false;
         if (visible_) UpdateBalanceSheetInfo();   // port: a closed panel copies nothing (ShowWindow fills it)
@@ -375,7 +374,14 @@ bool cSC4BudgetUIWinProc::DoMessage(cIGZMessage2* message) {
 
 // @ 0x1002e8ba2.
 void cSC4BudgetUIWinProc::Update() {
-    if (visible_) pendingUpdate_ = true;
+    if (IsVisible()) Stale();
+}
+
+// The figures have changed. With the city (the mod off) the next animation tick refreshes the sheet. Without it (mod "simthread") an open
+// sheet asks at once: a tick that wants the city would be a turn.
+void cSC4BudgetUIWinProc::Stale() {
+    if (platform::CityCallsAtOnce()) pendingUpdate_ = true;
+    else if (IsVisible()) UpdateBalanceSheetInfo();
 }
 
 // @ 0x1002e489c: subscribe / unsubscribe the three message types and the animation tick channel.
@@ -413,6 +419,8 @@ void cSC4BudgetUIWinProc::Shutdown() {
 // Release drops the caller's reference, so the object frees itself.
 void cSC4BudgetUIWinProc::EndDialog() {
     AddRef();
+    sheet_.Cancel();   // port: the windows go
+    chosen_ = false;
     if (window_) window_->SetWinProc(nullptr);
     cIGZWin* root = window_ ? window_->AsIGZWin()->GetParentWin() : nullptr;
     cIGZWinMgr* manager = window_ ? window_->AsIGZWin()->GetWindowManager() : nullptr;
@@ -527,33 +535,33 @@ void cSC4BudgetUIWinProc::PrintPercentageString(int whole, int fraction, cRZStri
 
 // ============================================================================================== calculation
 
-// @ 0x1002e8674.
-void cSC4BudgetUIWinProc::CalculateValues() {
+// @ 0x1002e8674. Port: into the caller's record, with no panel: with the mod "simthread" the simulation thread makes it, with the city.
+void cSC4BudgetUIWinProc::ReadValues(Values& values) {
     cSC4BudgetSimulator* const budget = CityBudget();
     if (!budget) {
-        values_ = Values{};
+        values = Values{};
         return;
     }
-    values_.funds = budget->GetTotalFunds();
-    values_.monthlyIncome = budget->GetTotalMonthlyIncome();
-    values_.estimatedIncome = budget->GetEstIncome();
-    values_.monthlyExpense = budget->GetTotalMonthlyExpense();
-    values_.estimatedExpense = budget->GetEstExpenses();
+    values.funds = budget->GetTotalFunds();
+    values.monthlyIncome = budget->GetTotalMonthlyIncome();
+    values.estimatedIncome = budget->GetEstIncome();
+    values.monthlyExpense = budget->GetTotalMonthlyExpense();
+    values.estimatedExpense = budget->GetEstExpenses();
 
     const std::int64_t tax1 = budget->GetTaxIncome(0) + budget->GetTaxIncome(1) + budget->GetTaxIncome(2);
-    values_.taxGroup1 = tax1;
-    values_.taxGroup1Yearly = tax1 * 12;
+    values.taxGroup1 = tax1;
+    values.taxGroup1Yearly = tax1 * 12;
     const std::int64_t tax2 = budget->GetTaxIncome(3) + budget->GetTaxIncome(4) + budget->GetTaxIncome(5) +
                               budget->GetTaxIncome(6) + budget->GetTaxIncome(7);
-    values_.taxGroup2 = tax2;
-    values_.taxGroup2Yearly = tax2 * 12;
+    values.taxGroup2 = tax2;
+    values.taxGroup2Yearly = tax2 * 12;
     const std::int64_t tax3 = budget->GetTaxIncome(8) + budget->GetTaxIncome(9) + budget->GetTaxIncome(10) +
                               budget->GetTaxIncome(11);
-    values_.taxGroup3 = tax3;
-    values_.taxGroup3Yearly = tax3 * 12;
+    values.taxGroup3 = tax3;
+    values.taxGroup3Yearly = tax3 * 12;
 
-    values_.ordinanceIncome = 0;
-    values_.ordinanceExpense = 0;
+    values.ordinanceIncome = 0;
+    values.ordinanceExpense = 0;
     if (IOrdinanceBudgetApi* ordinances = g_host ? g_host->Ordinances() : nullptr) {
         std::uint32_t count = ordinances->AvailableCount();
         std::vector<std::uint32_t> ids(count);
@@ -562,63 +570,65 @@ void cSC4BudgetUIWinProc::CalculateValues() {
             IOrdinanceBudgetItem* ordinance = ordinances->OrdinanceById(ids[i]);
             const int income = ordinance ? static_cast<int>(ordinance->CurrentMonthlyIncome()) : 0;
             if (!ordinances->IsOrdinanceOn(ids[i])) continue;
-            if (income < 0) values_.ordinanceExpense += -static_cast<std::int64_t>(income);
-            else values_.ordinanceIncome += income;
+            if (income < 0) values.ordinanceExpense += -static_cast<std::int64_t>(income);
+            else values.ordinanceIncome += income;
         }
     }
-    values_.ordinanceIncomeYearly = values_.ordinanceIncome * 12;
-    values_.ordinanceExpenseYearly = values_.ordinanceExpense * 12;
+    values.ordinanceIncomeYearly = values.ordinanceIncome * 12;
+    values.ordinanceExpenseYearly = values.ordinanceExpense * 12;
 
     if (INeighborsBudgetApi* neighbors = g_host ? g_host->Neighbors() : nullptr) {
-        values_.neighborsIncome = neighbors->MonthlyDealIncome();
-        values_.neighborsExpense = neighbors->MonthlyDealExpense();
+        values.neighborsIncome = neighbors->MonthlyDealIncome();
+        values.neighborsExpense = neighbors->MonthlyDealExpense();
     }
-    values_.neighborsIncomeYearly = values_.neighborsIncome * 12;
-    values_.neighborsExpenseYearly = values_.neighborsExpense * 12;
+    values.neighborsIncomeYearly = values.neighborsIncome * 12;
+    values.neighborsExpenseYearly = values.neighborsExpense * 12;
 
     std::vector<cSC4BudgetSimulator::BudgetGroupInfo> groups;
     budget->GetAllGroups(groups);
     for (const cSC4BudgetSimulator::BudgetGroupInfo& group : groups) {
         switch (group.id) {
             case kBudgetGroupUtilities:
-                values_.groupIncome1 = group.income;
-                values_.groupIncome1Yearly = group.income * 12;
+                values.groupIncome1 = group.income;
+                values.groupIncome1Yearly = group.income * 12;
                 break;
             case kBudgetGroupTransport:
-                values_.groupIncome2 = group.income;
-                values_.groupIncome2Yearly = group.income * 12;
-                values_.groupExpense2 = group.expense;
-                values_.groupExpense2Yearly = group.expense * 12;
+                values.groupIncome2 = group.income;
+                values.groupIncome2Yearly = group.income * 12;
+                values.groupExpense2 = group.expense;
+                values.groupExpense2Yearly = group.expense * 12;
                 break;
             case kBudgetGroupGroup3:
-                values_.groupExpense3 = group.expense;
-                values_.groupExpense3Yearly = group.expense * 12;
+                values.groupExpense3 = group.expense;
+                values.groupExpense3Yearly = group.expense * 12;
                 break;
             case kBudgetGroupGroup4:
-                values_.groupExpense4 = group.expense;
-                values_.groupExpense4Yearly = group.expense * 12;
+                values.groupExpense4 = group.expense;
+                values.groupExpense4Yearly = group.expense * 12;
                 break;
             case kBudgetGroupGroup5:
-                values_.groupExpense5 = group.expense;
-                values_.groupExpense5Yearly = group.expense * 12;
+                values.groupExpense5 = group.expense;
+                values.groupExpense5Yearly = group.expense * 12;
                 break;
             case kBudgetGroupParks:
-                values_.groupExpense6 = group.expense;
-                values_.groupExpense6Yearly = group.expense * 12;
+                values.groupExpense6 = group.expense;
+                values.groupExpense6Yearly = group.expense * 12;
                 break;
             case kBudgetGroupCivic2:
             case kBudgetGroupCivic2Alt:
-                values_.groupExpense7 = group.expense;
-                values_.groupExpense7Yearly = group.expense * 12;
+                values.groupExpense7 = group.expense;
+                values.groupExpense7Yearly = group.expense * 12;
                 break;
             default:
                 break;
         }
     }
 
-    values_.bondPayments = budget->GetTotalMonthlyBondPayments();
-    values_.bondPaymentsYearly = values_.bondPayments * 12;
+    values.bondPayments = budget->GetTotalMonthlyBondPayments();
+    values.bondPaymentsYearly = values.bondPayments * 12;
 }
+
+void cSC4BudgetUIWinProc::CalculateValues() { ReadValues(values_); }
 
 // @ 0x1002e5a70: the twelve per-type tax incomes into 0x300 + type and the three group totals.
 void cSC4BudgetUIWinProc::SetTaxes() {
@@ -649,9 +659,24 @@ void cSC4BudgetUIWinProc::SetTaxes() {
     SetFormattedAmountInTextControl(0x502, total);
 }
 
-// @ 0x1002e5b7e.
+// @ 0x1002e5b7e. Port (mod "simthread"): without the city the figures are asked for and shown when they come, and a sheet that was only
+// chosen appears with them.
 void cSC4BudgetUIWinProc::UpdateBalanceSheetInfo() {
-    platform::CopyFromCity([this] { CalculateValues(); }, [this] { ShowBalanceSheet(); });
+    platform::CityRefresh(
+        sheet_,
+        [values = values_]() mutable {
+            ReadValues(values);
+            return values;
+        },
+        [this](const Values& values) {
+            values_ = values;
+            if (chosen_) {
+                ShowPage();
+                visible_ = true;   // before chosen_ goes: Needs is asked on the simulation thread
+                chosen_ = false;
+            }
+            ShowBalanceSheet();
+        });
 }
 
 void cSC4BudgetUIWinProc::ShowBalanceSheet() {
@@ -737,8 +762,7 @@ void cSC4BudgetUIWinProc::ShowBalanceSheet() {
 
 // ============================================================================================== the two pages
 
-// @ 0x1002e84a8.
-void cSC4BudgetUIWinProc::ShowWindow() {
+void cSC4BudgetUIWinProc::ShowPage() {
     cIGZWin* root = Controls();
     if (!root) return;
     const std::uint32_t shownId = expenseView_ ? kBudgetUIYearlyPageId : kBudgetUIWindowId;
@@ -750,16 +774,30 @@ void cSC4BudgetUIWinProc::ShowWindow() {
         SetVisibleById(kBudgetUIWindowId, true);
     }
     if (cIGZWin* shown = root->GetChildWindowFromIDRecursive(shownId)) shown->SetFlag(0x800, false);
+}
+
+// @ 0x1002e84a8. Port (mod "simthread"): a closed sheet that is asked for without the city is only chosen: filled or not shown. An open one
+// turns its page at once, with the figures it has.
+void cSC4BudgetUIWinProc::ShowWindow() {
+    if (!Controls()) return;
+    const bool atOnce = platform::CityCallsAtOnce();
+    chosen_ = !atOnce && !visible_;
+    if (!chosen_) {
+        ShowPage();
+        if (!atOnce) ShowBalanceSheet();
+    }
     UpdateBalanceSheetInfo();
     if (cIGZWinMgr* manager = g_host ? g_host->WindowManager() : nullptr) {
         cIGZWin* view = g_host->ViewWindow();
         if (view) manager->GZSetFocus(view);
     }
-    visible_ = true;
+    if (!chosen_) visible_ = true;
 }
 
 // @ 0x1002e85aa.
 void cSC4BudgetUIWinProc::HideWindow() {
+    sheet_.Cancel();   // port: an answer on its way must not open a sheet that was closed
+    chosen_ = false;
     SetVisibleById(kBudgetUIYearlyPageId, false);
     SetVisibleById(kBudgetUIWindowId, false);
     SetVisibleById(kBudgetUITaxesWindowId, false);
@@ -767,9 +805,9 @@ void cSC4BudgetUIWinProc::HideWindow() {
     visible_ = false;
 }
 
-// @ 0x1002e8668.
+// @ 0x1002e8668. Port: shown, or chosen and waiting for its figures: the view's switches hide either.
 bool cSC4BudgetUIWinProc::IsVisible() const {
-    return visible_;
+    return visible_ || chosen_;
 }
 
 // The monthly button pair + period 0 (0x1002e53d9).

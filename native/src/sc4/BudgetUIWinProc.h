@@ -67,6 +67,7 @@
 // part of this class's own data (the ordinance simulator, the neighbours simulator and cSC4SubBudgetWindow) are the
 // small I* seams below. The budget data itself uses the recovered cSC4BudgetSimulator directly.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <vector>
 
@@ -80,6 +81,7 @@
 #include "gz/cGZPersistResourceKey.h"
 #include "gz/cIGZMessage2.h"
 #include "platform/MainSide.h"
+#include "platform/ToolEvents.h"
 #include "rz/cRZString.h"
 #include "rz/cRZUnknown.h"
 #include "sc4/BudgetSimulator.h"
@@ -295,7 +297,7 @@ public:
     bool HearsFree(const cGZMessage& message) const override { return gz::IsNoClick(message); }   // port
     // cIGZMessageTarget2
     bool DoMessage(cIGZMessage2* message) override;                        // @ 0x1002e7eb8
-    Need Needs(cIGZMessage2*) const override { return visible_ ? Need::Later : Need::No; }   // port: a message only marks the panel, the next tick refreshes it; a closed one is filled when it opens
+    Need Needs(cIGZMessage2*) const override { return IsVisible() ? Need::Free : Need::No; }   // port: a shown sheet asks for its figures (CityRefresh); a closed one is filled when it opens
 
     // the class's own virtuals (primary vtable slots 7..10 of the original)
     void ShowWindow();                       // @ 0x1002e84a8
@@ -374,6 +376,9 @@ private:
     cIGZWin* Controls() const;     // window->AsIGZWin()->GetParentWin()
     cIGZWin* Control(std::uint32_t id) const;               // Controls()->GetChildWindowFromIDRecursive(id)
     void ShowBalanceSheet();                                // UpdateBalanceSheetInfo's second half: from values_ only
+    static void ReadValues(Values& values);                 // CalculateValues into any record (port)
+    void ShowPage();                                        // ShowWindow's first half: the page of expenseView_
+    void Stale();                                           // the figures have changed
     void SetCaptionById(std::uint32_t id, const cIGZString& caption);
     void SetVisibleById(std::uint32_t id, bool visible);
     void SetEnabledById(std::uint32_t id, bool enabled);
@@ -403,8 +408,10 @@ private:
     bool expenseView_ = false;                     // +0x1bc
     std::int32_t period_ = 0;                      // +0x1c0
     bool notificationsRegistered_ = false;         // +0x1c4
-    bool visible_ = false;                         // +0x1c5
+    std::atomic<bool> visible_{false};             // +0x1c5 (Needs reads it, and chosen_, on the simulation thread)
     bool pendingUpdate_ = false;                   // +0x1c6
+    std::atomic<bool> chosen_{false};              // port: to be shown when its figures come
+    platform::CityToken sheet_;                    // port: the figures that are asked for
 };
 
 }  // namespace sc4
