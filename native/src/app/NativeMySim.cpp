@@ -674,11 +674,7 @@ public:
     }
     bool CityName(cIGZString& out) override { cSC4City* c = HostCity(); if (!c) return false; c->GetCityName(out); return true; }
     IMySimCallout* CreateCallout() override {   // operator new cSC4WinCalloutBox; one reference for the caller
-        cISC4WinCalloutBox* box = native::CreateCalloutBox();
-        if (!box) return nullptr;
-        auto* view = new CalloutView(box);
-        view->AddRef();
-        return view;
+        return new CalloutView(&native::CreateCalloutBox);
     }
     // cSC4MySim::GetBitmapBuffer (i386 0x00543daa): the portrait {0x856ddbac, 0x46a006b0, id}, or without an id the image file
     // the sim names (the image loader 0xa2ffb5d3 at color type 8); one reference for the caller.

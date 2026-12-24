@@ -9,10 +9,13 @@
 // window manager, neither of which can be built headless; the parts before/after the script window are exercised through
 // the panel's command handler and SetCurrentSim) and the bitmap loads (cSLBuffer has no host, so every load answers null
 // and the SetBMP calls are skipped - the lookups and flags around them are asserted).
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <map>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <SDL.h>
@@ -20,6 +23,8 @@
 #include "fake_winmgr2.h"
 #include "gz/WinBMP.h"
 #include "gz/WinUtils.h"
+#include "platform/MainThread.h"
+#include "platform/ToolEvents.h"
 #include "rz/cRZMessage2Standard.h"
 #include "rz/cRZVariant.h"
 #include "sc4/GameDataRegistry.h"
@@ -235,7 +240,7 @@ struct FakeAdviceWin final : cGZWin, IWinAdviceList {
                            std::string(c.Data(), c.Strlen()), std::string(d.Data(), d.Strlen()),
                            std::string(e.Data(), e.Strlen()), enabled, advice, f, image});
     }
-    void RebuildHTML(bool force) override { ++rebuilds; lastRebuild = force; }
+    void RebuildHTML(bool force) override { platform::AssertMainSide("a double"); ++rebuilds; lastRebuild = force; }
     void SetbgImage(std::uint32_t image) override { ++background; bgImage = image; }
     void ClearList() override { ++clears; entries.clear(); }
     bool DoMessage(cGZMessage& message) override { ++messages; lastMessage = message; return true; }
@@ -295,12 +300,12 @@ struct FakeAdvice final : cISC4Advice {
         AddRef();
         return true;
     }
-    std::uint32_t AddRef() override { return static_cast<std::uint32_t>(++refs); }
-    std::uint32_t Release() override { return static_cast<std::uint32_t>(refs > 0 ? --refs : 0); }
+    std::uint32_t AddRef() override { platform::AssertCityOwner("a double"); return static_cast<std::uint32_t>(++refs); }
+    std::uint32_t Release() override { platform::AssertCityOwner("a double"); return static_cast<std::uint32_t>(refs > 0 ? --refs : 0); }
     int GetPriority() const override { return priority; }
     int GetAdvisorID() const override { return advisorId; }
     bool CheckFlags(int flags) const override { return (flags == 2) ? current : shown; }
-    bool SetFlags(int flags, bool on) override { if (flags == 0x20) shown = on; return true; }
+    bool SetFlags(int flags, bool on) override { platform::AssertCityOwner("a double"); if (flags == 0x20) shown = on; return true; }
     const cIGZString& GetTextTitle() const override { return title; }
     const cIGZString& GetTextMessage() const override { return message; }
     bool Init(int adviceId) override { return {}; }
@@ -345,8 +350,8 @@ struct FakeMySim final : cISC4MySim {
         if (iid == kGZIID_cISC4MySimLink) { *out = static_cast<cISC4MySim*>(this); AddRef(); return true; }
         return false;
     }
-    std::uint32_t AddRef() override { return static_cast<std::uint32_t>(++refs); }
-    std::uint32_t Release() override { return static_cast<std::uint32_t>(refs > 0 ? --refs : 0); }
+    std::uint32_t AddRef() override { platform::AssertCityOwner("a double"); return static_cast<std::uint32_t>(++refs); }
+    std::uint32_t Release() override { platform::AssertCityOwner("a double"); return static_cast<std::uint32_t>(refs > 0 ? --refs : 0); }
     cISC4Advisor* AsAdvisor() override { return &advisor; }
     std::uint8_t GetSlot() const override { return slot; }
     bool IsActive() const override { return active; }
@@ -555,7 +560,7 @@ struct FakeAgentSimulator final : IMySimAgentSimulator {
     void GetActiveMySims(std::vector<cRZAutoRefCount<cISC4MySim>>& out) override {
         for (cISC4MySim* sim : sims) out.emplace_back(sim);
     }
-    void TrackLocation(cISC4MySim* sim) override { tracked = sim; ++tracks; }
+    void TrackLocation(cISC4MySim* sim) override { platform::AssertCityOwner("a double"); tracked = sim; ++tracks; }
     void HideLocation() override { ++hides; }
     bool MySimLivesHere(cISC4BuildingOccupant*) override { return false; }
     void CancelMoveIn() override { ++cancels; }
@@ -812,6 +817,171 @@ struct DummyUnknown final : cIGZUnknown {
     std::uint32_t AddRef() override { return static_cast<std::uint32_t>(++refs); }
     std::uint32_t Release() override { return static_cast<std::uint32_t>(refs > 0 ? --refs : 0); }
 };
+
+// Makes the calls for the city, as the simulation thread does between two ticks.
+struct SimHooks final : platform::CityWorkerHooks {
+    std::atomic<bool> busy{false};   // in a long step: they wait
+    bool CanTick() override { return false; }
+    double MsUntilTick() override { return 1.0; }
+    std::uint32_t Tick(std::uint32_t) override { return 1; }
+    void HandleToolEvents() override { if (!busy) platform::ToolEventQueue().DrainCalls(); }
+};
+int g_taken = 0;   // the times this thread got the city
+
+void Reached() {   // the calls made so far are made; nothing is shown
+    std::atomic<bool> done{false};
+    platform::CityCall([&] { done = true; });
+    for (int i = 0; i < 25000 && !done; ++i) std::this_thread::sleep_for(std::chrono::microseconds(200));
+    CHECK(done);
+}
+void Settle() {   // ... and shown, with what that asks for
+    for (int i = 0; i < 4; ++i) {
+        Reached();
+        platform::ToolReplyQueue().Run();
+    }
+}
+
+std::string Caption(cIGZWin* controls, std::uint32_t id) { return controls->GetChildWindowFromIDRecursive(id)->GetCaption().ToChar(); }
+
+// With the simulation thread: no click, page or news takes the city, and nothing of it stays with the panel (the doubles stop the test).
+// An answer is on its way when it returns, for the panel's shutdown.
+void TestWithThread(cSC4MySimWinProc* proc, HostImpl& host, SimHooks& sim, FakeWindow* controls, FakeMySim& alice, FakeMySim& carol, FakeAdvice* advice,
+                    FakeAdvice* late) {
+    const auto visible = [&](std::uint32_t id) { return controls->GetChildWindowFromIDRecursive(id)->GetFlag(kWinVisible); };
+    const auto hear = [&](std::uint32_t type, cISC4Advice* object = nullptr) {
+        cRZMessage2Standard message;
+        message.SetType(type);
+        if (object) message.SetIGZUnknown(object);
+        CHECK(proc->Needs(&message) == platform::TurnNeeds::Need::Free);
+        proc->DoMessage(&message);
+    };
+    const int bootedBefore = carol.deleted;
+    FakeMySim bob, dave;
+    bob.slot = 1;
+    bob.advisor.personalName = cRZString("Bob");
+    dave.slot = 2;
+    dave.advisor.personalName = cRZString("Dave");
+    proc->Show();   // in a turn: at once
+    proc->SetCurrentSim(2, false, false);
+    proc->SetMySimLargeWindow();
+    CHECK(proc->Shown() && proc->SimCount() == 2 && proc->Sim(2) == nullptr);
+    auto* body = static_cast<FakeAdviceWin*>(controls->GetChildWindowFromIDRecursive(kMySimBodyLarge));
+    {
+        const platform::CityReleaseWindow window;
+        g_taken = 0;
+        // a sim moves in while the panel is open
+        platform::CityCall([&] { host.agent.sims = {&alice, &bob, &carol}; });
+        hear(kMessageMySimsChanged);
+        CHECK(proc->SimCount() == 2);
+        Settle();
+        CHECK(proc->SimCount() == 3 && Caption(controls, kMySimNameTexts[1]) == "Bob" && visible(kMySimNameButtons[1]));
+
+        // the list, and news of it: one that came after the list was read and before it is shown stays
+        platform::CityCall([&] { advice->shown = false; });
+        proc->SetMySimLargeWindow();
+        Settle();
+        CHECK(body->entries.size() == 3 && proc->Messages().size() == 3);
+        CHECK(advice->shown);
+        late->title = cRZString("Late");
+        cRZAutoRefCount<cISC4Advice> copy;
+        platform::CityCall([&] { advice->title = cRZString("Renamed"); copy = cShownAdvice::Of(advice); });
+        Reached();
+        hear(kMySimMsgAdviceChanged, copy.get());
+        CHECK(body->entries.size() == 3 && std::any_of(body->entries.begin(), body->entries.end(), [](const auto& e) { return e.d.find("Renamed") != std::string::npos; }));
+        proc->SetMySimLargeWindow();
+        Reached();
+        platform::CityCall([&] { carol.advisor.advices[cRZAutoRefCount<cISC4Advice>(late)] = 3; copy = cShownAdvice::Of(late); });
+        Reached();
+        hear(kMySimMsgAdviceAdded, copy.get());
+        Settle();
+        CHECK(body->entries.size() == 4 && late->shown);
+        hear(kMySimMsgAdviceRemoved, copy.get());
+        CHECK(body->entries.size() == 3);
+
+        // the stats page; a sim that is gone when its page is read leaves the window as it is
+        platform::CityCall([&] { carol.age = 43; });
+        proc->SetMySimStatWindow();
+        Settle();
+        CHECK(proc->Mode() == 2 && Caption(controls, kMySimStatAge) == "43" && Caption(controls, kMySimNameCaption4) == "Carol");
+        platform::CityCall([&] { carol.age = 44; host.agent.sims = {&alice, &bob, &dave}; });
+        proc->SetMySimStatWindow();
+        Settle();
+        CHECK(Caption(controls, kMySimStatAge) == "43");
+        // the page that goes before its answer shows nothing any more
+        platform::CityCall([&] { host.agent.sims = {&alice, &bob, &carol}; });
+        proc->SetMySimStatWindow();
+        proc->SetDialogState(kMySimDialogMain);
+        Settle();
+        CHECK(Caption(controls, kMySimStatAge) == "43");
+
+        // a boot: made once, behind what waits, and not to the one who has the slot since; the panel then shows that one
+        platform::CityCall([&] { host.agent.sims = {&alice, &bob, &dave}; });
+        proc->BootSim();
+        Settle();
+        CHECK(carol.deleted == bootedBefore && dave.deleted == 0 && Caption(controls, kMySimNameCaption) == "Dave");
+        // the same without a click: the panel hears once of a sim gone and another come
+        platform::CityCall([&] { host.agent.sims = {&alice, &bob, &carol}; });
+        hear(kMessageMySimsChanged);
+        Settle();
+        CHECK(Caption(controls, kMySimNameCaption) == "Carol" && host.agent.activePanel.back() == 2);
+        // the last one goes: the main page
+        platform::CityCall([&] { host.agent.sims = {&alice}; });
+        proc->SetMySimStatWindow();
+        hear(kMessageMySimsChanged);
+        Settle();
+        CHECK(proc->SimCount() == 1 && visible(kMySimDialogMain) && !visible(kMySimDialogStatAlt));
+
+        // shown when it is filled; hidden before that it stays hidden, and tracks nobody
+        platform::CityCall([&] { host.agent.sims = {&alice, &carol}; });
+        proc->Hide();
+        proc->Show();
+        CHECK(!proc->Shown() && !visible(kMySimPanelWindow));
+        proc->Hide();
+        const int tracks = host.agent.tracks;
+        Settle();
+        CHECK(!proc->Shown() && !visible(kMySimPanelWindow) && host.agent.tracks == tracks);
+        proc->Show();
+        Settle();
+        CHECK(proc->Shown() && visible(kMySimPanelWindow) && proc->SimCount() == 2 && host.agent.tracks == tracks + 2);
+
+        // a click that waits when the city is saved
+        sim.busy = true;
+        proc->BootSim();
+        CHECK(g_taken == 0);
+        copy = nullptr;
+    }
+    CHECK(carol.deleted == bootedBefore);
+    platform::FinishCityCalls();
+    CHECK(carol.deleted == bootedBefore + 1);
+    sim.busy = false;
+
+    // one that moved in unseen is not replaced
+    host.agent.sims = {&alice, &bob, &carol};
+    const std::size_t picks = host.picks.size();
+    proc->SetCurrentSim(1, true, true);
+    CHECK(host.picks.size() == picks && proc->SimCount() == 3 && host.agent.activePanel.back() == 1);
+    // a button whose tool is the main thread's: for the sim that is there once what waited is made
+    cGZMessage house;
+    house.type = kGZMsgCommand;
+    house.param1 = kMySimCommandSender;
+    house.param2 = 0x2bbaaa79;
+    proc->DoWinProcMessage(proc->Panel()->AsIGZWin(), house);
+    CHECK(host.houseTools == 1);
+    {
+        const platform::CityReleaseWindow window;
+        sim.busy = true;
+        platform::CityCall([&] { host.agent.sims = {&alice, &carol}; });
+    }
+    sim.busy = false;
+    proc->DoWinProcMessage(proc->Panel()->AsIGZWin(), house);
+    CHECK(host.houseTools == 1);
+    {
+        const platform::CityReleaseWindow window;
+        proc->GetCurrentSims();
+        proc->SetMySimStatWindow();
+        Reached();
+    }
+}
 
 }  // namespace
 
@@ -1163,9 +1333,9 @@ int main() {
     {
         cRZMessage2Standard news;
         news.SetType(kMySimMsgAdviceAdded);
-        CHECK(proc->Needs(&news) == platform::TurnNeeds::Need::Later);
+        CHECK(proc->Needs(&news) == platform::TurnNeeds::Need::Free);
         news.SetType(kMessageMySimsChanged);
-        CHECK(proc->Needs(&news) == platform::TurnNeeds::Need::Now);
+        CHECK(proc->Needs(&news) == platform::TurnNeeds::Need::Free);
     }
     CHECK(controls->GetChildWindowFromIDRecursive(kMySimPanelWindow)->GetFlag(kWinVisible));
     CHECK_EQ(host.agent.tracks, static_cast<int>(tracks) + 2);   // GetCurrentSims + Show both track nothing
@@ -1218,12 +1388,23 @@ int main() {
     CHECK(s_sim_select_car(&callbackContext, value, false, nullptr));          // no registry: still true
 
     // ---- Shutdown: unsubscribes, removes the registry node, destroys the panel and frees the object ----
+    platform::MarkMainThread();
+    SimHooks sim;
+    platform::CityStartWorker(platform::SimThreadMode::Normal, &sim);
+    platform::SetCityReacquireHook([] { ++g_taken; });
+    auto* late = new FakeAdvice();
+    TestWithThread(proc, host, sim, controls, sim0, sim2, adviceHigh, late);
     const std::size_t windowCount = mgr.destroyed.size();
     proc->Shutdown();   // drops the reference it took; the handler's own reference keeps the object alive
     CHECK_EQ(host.server.removed.size(), std::size_t(6));
     CHECK_EQ(mgr.destroyed.size(), windowCount + 1);
     CHECK(panel->AsIGZWin()->GetParentWin() == nullptr);
+    const int tracksThen = host.agent.tracks;
+    platform::ToolReplyQueue().Run();   // the answers that were on their way have no panel
+    platform::FinishCityCalls();
+    CHECK(proc->SimCount() == 3 && host.agent.tracks == tracksThen);
     proc->Release();    // destroys the panel procedure (the transport exemplar reference goes here)
+    platform::CityShutdownRelease();
 
     SetMySimWinProcHost(nullptr);
     registry->Release();
@@ -1236,7 +1417,10 @@ int main() {
     dialogGen.window_ = nullptr;
     for (FakeExemplar* model : {car1, car2, car3, ped1, ped2}) delete model;
     sim2.advisor.advices.clear();   // the advisor's map holds references to them
-    for (FakeAdvice* advice : {adviceHigh, adviceExpired, adviceSpecial, foreign}) delete advice;
+    for (FakeAdvice* advice : {adviceHigh, adviceExpired, adviceSpecial, foreign, late}) {
+        CHECK(advice->refs == 0);   // no copy of it is left either
+        delete advice;
+    }
     if (failures == 0) std::puts("sc4_mysimwinproc: all passed");
     return failures ? 1 : 0;
 }

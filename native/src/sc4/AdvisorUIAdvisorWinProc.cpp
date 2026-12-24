@@ -313,17 +313,6 @@ void cSC4AdvisorUIAdvisorWinProc::AddMessage(cISC4Advice* advice) {
     messages_.push_back(cShownAdvice::Of(advice));   // port: with the thread a copy, which needs no city
 }
 
-bool cSC4AdvisorUIAdvisorWinProc::Listed(cISC4Advice* advice) {
-    if (!cShownAdvice::Used()) return false;   // the city's own object says what it says
-    const auto later = cShownAdvice::Of(advice);
-    for (const auto& entry : messages_) {
-        if (cShownAdvice::Real(entry.get()) != cShownAdvice::Real(later.get())) continue;
-        static_cast<cShownAdvice*>(entry.get())->Take(*static_cast<const cShownAdvice*>(later.get()));
-        return true;
-    }
-    return false;
-}
-
 // @ 0x001fef90.
 int cSC4AdvisorUIAdvisorWinProc::get_advisor_mood(cISC4Advisor* advisor) {
     if (!advisor) return kMoodNeutral;
@@ -593,11 +582,11 @@ bool cSC4AdvisorUIAdvisorWinProc::DoMessage(cIGZMessage2* message) {
     if (shownAdvisor) {
         news_ = true;
         if (type == kAdvisorWindowAdviceAdded) {
-            if (!Listed(advice)) AddMessage(advice);
+            if (!TakeLater(messages_, advice)) AddMessage(advice);
         } else if (type == kAdvisorWindowAdviceRemoved) {
             RemoveMessage(advice);
         } else {   // changed, and the advisor-removed path (its payload is an advisor, so the query fails there)
-            Listed(advice);
+            TakeLater(messages_, advice);
             for (std::uint32_t id : {kAdvisorWindowButtonA, kAdvisorWindowButtonB}) {
                 if (cIGZWin* button = Child(id)) button->SetFlag(kWinEnabled, true);
             }

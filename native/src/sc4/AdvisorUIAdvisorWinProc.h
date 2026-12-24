@@ -174,7 +174,6 @@ private:
     void AskList();                                                // port: the shown advisor's advices, by call
     void AskMoods();                                               // port: all heads' moods, by call; then a chosen window shows
     void Appear();                                                 // port: a chosen window is shown
-    bool Listed(cISC4Advice* advice);                              // port: the listed copy of this advice takes what it says
 
     std::uint32_t refCount_ = 0;                                   // +0x08
     cRZAutoRefCount<cISC4Advisor> advisor_;                        // +0x0c the advisor shown
