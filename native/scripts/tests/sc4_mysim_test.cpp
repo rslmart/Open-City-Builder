@@ -985,7 +985,8 @@ struct FakeBalloonAdvice final : cISC4MySimBalloonAdvice {
 struct FakeBalloonHost final : IMySimBalloonHost {
     FakeMgr windows;
     gz::cIGZWinGen* CreateWinGen() override { auto* window = new gz::cGZWinGen(&windows); static_cast<cGZWin*>(window)->AddRef(); return window; }
-    cIGZWin* View3DWin() override { return nullptr; }
+    cGZWin view{&windows};   // the balloon's window is its child, as in the game: that initialises it
+    cIGZWin* View3DWin() override { return &view; }
     cIGZMessageServer2* Messages() override { return nullptr; }
     double RandomPercent() override { return 0.0; }
     bool SoundSystemPresent() override { return false; }
@@ -1249,7 +1250,10 @@ int main() {
         CHECK(sim->GetNextBalloonAdvice() == advice);
         {   // the balloon's own window: its tick asks for a turn only when what is seen of it changes (platform/MainSide.h, TurnNeeds)
             using Need = platform::TurnNeeds::Need;
+            FakeWinGraphics graphics;
+            SetWinGraphics(&graphics);
             FakeBalloonHost balloonHost;
+            balloonHost.view.Init();
             SetMySimBalloonHost(&balloonHost);
             cGZBuffer icon;
             CHECK(icon.Init(8, 8, cGZBufferColorType{kBufferColorARGB8888, 32}));
@@ -1281,7 +1285,11 @@ int main() {
             CHECK(balloon->State() == 3 && balloon->Needs(tick.get()) == Need::Later);
             host.iconRect[1] -= 5;
             balloon->Shutdown();
+            CHECK(balloon->AddRef() == 2 && balloon->Release() == 1);    // its window has let go of it
             balloon = nullptr;
+            balloonHost.view.Shutdown();
+            CHECK(balloonHost.windows.valid.size() == 1);                // the balloon's window went with the view
+            SetWinGraphics(nullptr);
             advice->icon = nullptr;
             SetMySimBalloonHost(nullptr);
         }
