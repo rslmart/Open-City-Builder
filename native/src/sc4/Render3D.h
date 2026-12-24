@@ -869,6 +869,7 @@ private:
     s3d::cS3DCamera* DrawnCamera() { return pictureView_ ? &pictureCamera_ : camera_; }
     bool letGo_ = false;                            // the city's: the last turn's picture drew its static view so
     bool DrawsLevel() const;
+    bool DrawsRegionPicture() const;
     void ShakeCamera(int shakeX, int shakeY);
     void ShowShake();
     void SyncStatics();                           // the drawing's copy of the static view is brought up to date

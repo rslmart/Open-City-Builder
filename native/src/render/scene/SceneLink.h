@@ -65,6 +65,10 @@ public:
         return true;
     }
     Packet& Front() { return slots_[front_]; }
+    template <class Fn>
+    void Each(Fn&& fn) {   // neither side is at work
+        for (Packet& packet : slots_) fn(packet);
+    }
     bool Waiting() const { return (middle_.load(std::memory_order_acquire) & kNew) != 0; }   // the newest one was not taken yet
 
 private:
@@ -202,6 +206,12 @@ public:
     std::size_t WaitingBytes() const { return stream_.WaitingBytes(); }
     std::uint64_t Resets() const { return resets_; }
     std::uint64_t Skipped() const { return skipped_; }
+    // Every packet there is, drawn or not. For measuring: the caller holds the city lock and is the drawing side.
+    template <class Fn>
+    void EachBody(Fn&& fn) {
+        slots_.Each([&](Packet& packet) { fn(packet.body); });
+        fn(shown_.body);
+    }
     // Frees what the reader gave back.
     template <class Fn>
     void FreeReturned(Fn&& release) {

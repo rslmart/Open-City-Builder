@@ -107,6 +107,8 @@ public:
         link.FinishPicture(picture_);
         return link.Acquire(++picture_, [this](const StaticResource* before, const StaticResource* now) { Apply(before, now); });
     }
+    // The redraws up to the last packet are drawn: what it replaced goes back. The driver copies the vertices in each draw call.
+    void Finish() { link.FinishPicture(picture_); }
     // The static view's walk (0x100764c54): each thing of the quadrants x0..x1, z0..z1 once, at the first of its quadrants there.
     template <class Fn>
     void Walk(int x0, int z0, int x1, int z1, Fn&& fn) {
@@ -127,6 +129,10 @@ public:
     const StaticModel* Model(std::uint32_t thing) const { return thing < models_.size() ? models_[thing] : nullptr; }
     const StaticCalls* Calls(std::uint32_t thing) const { return thing < calls_.size() ? calls_[thing] : nullptr; }
     GroundCell* Cell(std::uint32_t thing) { return thing < cells_.size() && cells_[thing].present ? &cells_[thing] : nullptr; }
+    std::size_t TableBytes() const {
+        return pages_.capacity() * sizeof pages_[0] + quadrants_.capacity() * sizeof quadrants_[0] + models_.capacity() * sizeof models_[0] +
+               calls_.capacity() * sizeof calls_[0] + cells_.capacity() * sizeof cells_[0];
+    }
     // Nothing is kept: everything goes to the return list (the caller holds the city).
     void Drop() {
         link.Drop();

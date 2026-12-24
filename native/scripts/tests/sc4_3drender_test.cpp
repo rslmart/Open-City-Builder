@@ -3040,6 +3040,30 @@ int main() {
                 CHECK(render->RemoveModel(&twice[i]));
                 draw();
             }
+            // a save's region pictures: the calls of the mod off, no packet, and the ordinary pictures after them are right again
+            cRZAutoRefCount<sc4::cSC4RenderProperties> properties(new sc4::cSC4RenderProperties);
+            render->GetDrawContext()->SetRenderProperties(&*properties);
+            draw();
+            const auto packet = [&] { return on ? render->Movers()->drawing.link.Current().mark + 1 : 0; };
+            const void* const moving = on ? render->Movers()->drawing.link.Current().body.moving.data() : nullptr;
+            const std::uint64_t before = packet();
+            properties->SetBoolValue(28, true);
+            view(0, 0);
+            for (int step = 121; step < 125; ++step) {
+                change(step);
+                render->ForceFullRedraw();
+                draw();
+            }
+            if (on) CHECK(render->Movers()->drawing.link.Current().body.moving.data() == moving && packet() == before && !render->StepContext());
+            properties->SetBoolValue(28, false);
+            view(1, 1);
+            draw();
+            if (on) CHECK(render->Movers()->drawing.link.Current().body.moving.data() != moving);
+            for (int step = 125; step < 130; ++step) {
+                change(step);
+                draw();
+            }
+            render->GetDrawContext()->SetRenderProperties(nullptr);
             if (check) {
                 cStaticScene& statics = *render->Statics();
                 CHECK(statics.redrawsChecked > 60 && statics.differences == 0);
@@ -3156,7 +3180,7 @@ int main() {
         const std::vector<std::string> off = run(false, false);
         for (const int kind : {0, 1, 2}) {
             const std::vector<std::string> on = run(true, kind == 1, kind == 2);
-            CHECK(off.size() == 132 && off[0].size() > 5000 && on.size() == off.size());
+            CHECK(off.size() == 143 && off[0].size() > 5000 && on.size() == off.size());
             for (std::size_t i = 0; i < off.size(); ++i) {
                 if (on[i] == off[i]) continue;
                 ++failures;
@@ -3172,8 +3196,9 @@ int main() {
         run(false, false);
         const std::vector<std::string> stillSaves = saves;
         const std::vector<std::string> shaken = run(true, false, true, true);
-        CHECK(shaken.size() == off.size() && saves == stillSaves);
-        for (std::size_t i = 0; i < saves.size(); ++i)
+        constexpr std::size_t kOrdinary = 133;   // the region pictures that follow shake as without the mod
+        CHECK(shaken.size() == off.size() && std::equal(saves.begin(), saves.begin() + kOrdinary, stillSaves.begin()));
+        for (std::size_t i = 0; i < kOrdinary; ++i)
             if (saves[i] != stillSaves[i]) { std::printf("saves %zu: %s, %s\n", i, saves[i].c_str(), stillSaves[i].c_str()); break; }
         int shown = 0, wrong = 0;
         for (std::size_t i = 1; i < 122; ++i) {   // the first is not shaken yet; the last ones are not kept

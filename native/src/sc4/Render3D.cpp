@@ -2756,7 +2756,9 @@ void cSC43DRender::SceneModelChanged(s3d::cIS3DModelInstance* model) {
 }
 
 void cSC43DRender::SyncStatics() {
-    if (quadGrid_ && statics_->Extract(*quadGrid_, drawContext_->LightingManager(), sceneCheck, StaticRecorder())) statics_->drawing.Acquire();
+    if (!quadGrid_ || !statics_->Extract(*quadGrid_, drawContext_->LightingManager(), sceneCheck, StaticRecorder()) || !statics_->drawing.Acquire()) return;
+    // Only here is decided when the replaced ones go. At once is right in a turn that draws its whole picture itself: no other picture has them.
+    statics_->FreeReplaced();
 }
 
 // Stands in for the renderer's context while calls are written down that are kept; null: they cannot be now.
@@ -2850,7 +2852,7 @@ bool cSC43DRender::NeedsCity(std::uint32_t thing) {
 }
 
 bool cSC43DRender::LetsCityGo() const {
-    return movers_ && camera_ && quadGrid_ && freeDraw_ && !sceneCheck && platform::CityLockData().turns && RendererSettings().DrawDynamicViewEnabled();
+    return movers_ && camera_ && quadGrid_ && freeDraw_ && !sceneCheck && !DrawsRegionPicture() && platform::CityLockData().turns && RendererSettings().DrawDynamicViewEnabled();
 }
 
 // places: at least those that the picture redraws; dirty: the queue is among them, and is drawn now. Nothing happens where a redraw
@@ -2999,7 +3001,8 @@ void cSC43DRender::ForgetMover(std::uint32_t mover) {
 // city lock held (ExtractMovingView), and then drawn from the copy; in Frame()'s own picture the simulation thread ticks meanwhile.
 // Where the frame goes by turns (platform/CityLock.h) that ends the turn: what Draw still does to the city's side is done before.
 bool cSC43DRender::DrawMovingView(bool settlesShake) {
-    if (!movers_ || !camera_) {
+    if (!movers_ || !camera_ || DrawsRegionPicture()) {
+        turnView_ = false;   // no step makes a picture for the view before this one: the next ordinary picture starts anew
         DrawViewObjects(0, 3, *drawContext_);
         DrawDynamicView();
         DrawViewObjects(1, 5, *drawContext_);
@@ -3042,7 +3045,14 @@ SC4DrawContext& cSC43DRender::Recorder(const SC4DrawContext& view, const s3d::cS
 
 // With the mod's thread the static view is drawn and kept as it is without a shake: nothing of it is lost at the edges, and the picture's
 // shake is only in how it is shown. What moves over it is drawn by the shaken camera, as ever.
-bool cSC43DRender::DrawsLevel() const { return movers_ && platform::CityLockData().turns && mbBackingStoreEnabled; }
+bool cSC43DRender::DrawsLevel() const { return movers_ && platform::CityLockData().turns && mbBackingStoreEnabled && !DrawsRegionPicture(); }
+
+// A save's region pictures (sc4/RegionViewThumbnail.h) show the whole city eight times in one turn, which has the city all through: they
+// are drawn as without the mod. A packet of one holds the shadows of the whole city, hundreds of megabytes, and there are four packets.
+bool cSC43DRender::DrawsRegionPicture() const {
+    constexpr std::uint32_t kRenderSnapshot = 28;
+    return drawContext_->RenderBool(kRenderSnapshot);
+}
 
 void cSC43DRender::ShakeCamera(int shakeX, int shakeY) {
     if (!cameraControl_) return;
