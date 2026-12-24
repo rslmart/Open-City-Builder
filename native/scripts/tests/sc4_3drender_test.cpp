@@ -3141,8 +3141,8 @@ int main() {
                     cSC43DRender::CreateBackingStore();
                     CHECK(!frame(false) && platform::CityLockData().waits == waited + 1 &&
                           platform::CityLockData().needs[static_cast<int>(platform::CityNeedReason::Store)] == stores + 1);
-                    platform::CityLockData().stepsAlone = true;
                     platform::CityNeed(platform::CityNeedReason::Frame);   // the renderers come and go with the city
+                    platform::CityLockData().stepsAlone = true;
                     for (const bool withStore : {true, false}) {
                         const auto original = KeptPictures(store, withStore, nullptr), shown = KeptPictures(store, withStore, step);
                         const char* const names[] = {"before", "after", "zoomed"};
