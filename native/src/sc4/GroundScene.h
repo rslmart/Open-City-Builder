@@ -70,7 +70,7 @@ public:
         SendHeights(everything);
         SendTerrain(terrain, everything);
         if (lighting) SendLighting(*lighting, everything);
-        if (everything || terrain_.SplitRevision() != splitsAt_) {   // the cells' diagonals, for the picks
+        if (everything || terrain_.SplitRevision() != splitsAt_) {   // the cells' diagonals
             const std::vector<cSTETerrain::Vertex>& vertices = terrain_.Vertices();
             SendTiles(splits_, scene::GroundResource::Kind::Splits, 0, vertsZ - 1,
                       [&](int x, int z) { return (vertices[Index(x, z)].flags & (kVertexFlipInternal | kVertexFlipExternal)) != 0 ? 1.0f : 0.0f; });
@@ -153,13 +153,19 @@ public:
     }
 
     const cSTETerrain& Terrain() const { return terrain_; }
+    std::size_t OverlayBytes() const {
+        std::size_t slots = 0;
+        for (const Layer& layer : layers_) slots += layer.sent.size();
+        return slots * (sizeof(Sent) + sizeof(scene::OverlayResource));
+    }
     void Outdated() {   // what is prepared is not used: the city goes
         ++serial_;
         drawing.sentLight = 0;
         if (platform::OnMainThread()) least_ = serial_;
     }
-    // Main thread, with or without the city: the drawing has the ground of the last turn's packet or a newer one.
-    bool HasSurface() { return drawing.HasSurface(least_); }
+    // Main thread: the drawing has a whole ground. With the city it has to be that of the last turn's packet or a newer one; without, that
+    // of the picture that is kept.
+    bool HasSurface() { return drawing.HasSurface(platform::OwnsCityLock() ? least_ : 0); }
 
     struct Count {
         unsigned prepared = 0, live = 0;   // pictures drawn from the prepared arrays / from the live city after all
@@ -196,6 +202,7 @@ private:
     void Publish() {
         drawing.link.PacketBody().serial = ++serial_;
         drawing.sentLight = drawing.link.Lost() ? 0 : drawing.link.PacketBody().light;
+        if (!drawing.link.Lost()) drawing.sent = serial_;
         if (platform::OnMainThread()) least_ = serial_;
         drawing.link.Publish();
     }
@@ -445,7 +452,7 @@ private:
 
     // Why arrays of overlays with this flag no longer show the city, or null.
     const char* Moved(std::uint64_t flag, const std::vector<const scene::OverlayResource*>& used) {
-        if (terrain_.AltitudeRevision() != heightsAt_) return "terrain";
+        if (terrain_.AltitudeRevision() != heightsAt_ || terrain_.SplitRevision() != splitsAt_) return "terrain";
         for (int index = 0; index < scene::kGroundLayers; ++index) {
             const Layer& layer = layers_[index];
             if (layer.changes.all) return "overlays";

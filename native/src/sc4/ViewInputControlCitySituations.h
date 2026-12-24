@@ -10,6 +10,7 @@
 #include <cstdint>
 
 #include "gz/cIGZMessage2.h"
+#include "platform/MainSide.h"
 #include "sc4/ViewInputControl.h"
 
 namespace sc4 {
@@ -36,8 +37,9 @@ public:
 ICitySituationsToolHost* CitySituationsToolHost();
 void SetCitySituationsToolHost(ICitySituationsToolHost* host);
 
-class cSC4ViewInputControlCitySituations final : public cSC4ViewInputControl, public cIGZMessageTarget2 {
+class cSC4ViewInputControlCitySituations final : public cSC4ViewInputControl, public cIGZMessageTarget2, public platform::TurnNeeds {
 public:
+    Need Needs(cIGZMessage2* message) const override { return message->GetType() == 0xa6b79602 ? Need::Later : Need::Now; }   // port: a new view only ends the hover
     cSC4ViewInputControlCitySituations();                                // i386 0x004910b2
     bool QueryInterface(std::uint32_t iid, void** out) override;         // i386 0x00490d00
     std::uint32_t AddRef() override { return ++refCount_; }

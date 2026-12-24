@@ -237,15 +237,18 @@ void cSC4ViewInputControlQuery::EndTip() {
     HideTip();
     // The call may wait there: it holds the tool. Made at once it must not: letting go of a tool that nobody counts would delete it.
     platform::ToolReplyQueue().Make([this, kept = cRZAutoRefCount<cSC4ViewInputControl>(platform::OnSimThread() ? this : nullptr)]() mutable {
-        if (callout_) {
-            if (cIGZWin* viewWin = ViewWindow()) viewWin->ChildDelete(callout_->AsIGZWin());
-            callout_->Release();
-            callout_ = nullptr;
-        }
+        DeleteCallout();
         tipEnabled_ = false;
         // Without the city its count is not this thread's: the city's owner lets the tool go.
         platform::ToolEventQueue().Return([kept = std::move(kept)] {});
     });
+}
+
+void cSC4ViewInputControlQuery::DeleteCallout() {
+    if (!callout_) return;
+    if (cIGZWin* viewWin = ViewWindow()) viewWin->ChildDelete(callout_->AsIGZWin());
+    callout_->Release();
+    callout_ = nullptr;
 }
 
 cIGZWin* cSC4ViewInputControlQuery::ViewWindow() {
@@ -305,7 +308,14 @@ void cSC4ViewInputControlQuery::LegendView::SetButtonToggleState(cIGZWin* dialog
 bool cSC4ViewInputControlQuery::Shutdown() {
     if (!initialized_) return true;
     IQueryHost* host = QueryHost();
-    EndTip();
+    // Port: on the simulation thread the callout and the timer are the main thread's, later. Elsewhere the original's order.
+    const bool later = platform::OnSimThread();
+    if (later) {
+        EndTip();
+    } else {
+        if (IQueryView* view = host ? host->QueryView() : nullptr) view->ClearTip(kTipOwner);
+        DeleteCallout();
+    }
     if (legendMinimized_) {
         if (host) host->DetachWinProc(legendMinimized_);
         if (cIGZWin* viewWin = ViewWindow()) viewWin->ChildDelete(legendMinimized_);
@@ -339,6 +349,10 @@ bool cSC4ViewInputControlQuery::Shutdown() {
         messages->RemoveNotification(target, kMsgMouseMove);
         messages->RemoveNotification(target, kMsgDialogTick);
         messages->RemoveNotification(target, kMsgUpdatePaths);
+    }
+    if (!later && tipTimer_.IsRunning()) {
+        tipEnabled_ = false;
+        tipTimer_.Stop();
     }
     cSC4ViewInputControl::Shutdown();
     return true;

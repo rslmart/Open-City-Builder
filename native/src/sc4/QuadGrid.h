@@ -8,6 +8,7 @@
 // Layout: +0 element count, +4 size, +8 cell size, +0xc inverse cell size, +0x10 n, +0x18 vector (x) of vector (z) of quadrants.
 #pragma once
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 struct SC4RectFloat {
@@ -41,6 +42,7 @@ public:
     bool SetSize(float size, float cellSize);       // @ 0x100366ed8
 
     void RemoveAllElements();                       // @ 0x100366fd4
+    void Trade(SC4QuadGrid& other) { std::swap(count_, other.count_); grid_.swap(other.grid_); }   // port: the elements, with a grid of this size
     bool AddElement(SC4GridElement* element, std::uint32_t flags);    // @ 0x100367038
     bool RemoveElement(SC4GridElement* element);                      // @ 0x100367146
     bool MoveElement(SC4GridElement* element, const SC4RectFloat& rect, std::uint32_t flags);   // @ 0x10036722a

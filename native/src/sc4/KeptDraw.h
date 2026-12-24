@@ -40,6 +40,7 @@ public:
     virtual bool ReadCell(s3d::cIS3DModelInstance*, bool /*again*/, std::uint32_t& /*told*/, bool /*drawnLiveToo*/, scene::GroundCell&) { return false; }
     virtual void CellDrawn(s3d::cIS3DModelInstance*, const scene::GroundCell&) {}   // it leaves the static view: what its record came to
     virtual int DrawCell(SC4DrawContext&, scene::GroundCell&) { return 1; }
+    virtual void ReadyCell(scene::GroundCell&, int /*zoom*/) {}   // with the city: its texture at that zoom
 };
 
 // All the values a draw depends on, as one number: two pictures with the same one get the same calls.

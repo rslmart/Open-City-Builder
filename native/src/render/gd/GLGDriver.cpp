@@ -978,7 +978,6 @@ void cGLGDriver::DeleteTextures(int count, const std::uint32_t* ids) {
         if (ids[i] != 0) impl_->texQueue.FreeTexture(ids[i], queue);
 }
 bool cGLGDriver::IsTexture(std::uint32_t id) { return impl_->texQueue.IsValid(id); }
-std::uint64_t cGLGDriver::TexturesFreed() const { return impl_->texQueue.Freed(); }
 void cGLGDriver::RunUploads() { GL_ON_MAIN();
     if (impl_->texQueue.Run()) impl_->error = 3;
 }

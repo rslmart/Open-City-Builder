@@ -86,6 +86,7 @@
 #include "rz/cRZString.h"
 #include "rz/cRZVariant.h"
 #include "sc4/AutomataTuningParams.h"
+#include "sc4/CameraControl.h"   // kMsgCameraTargetDone
 #include "sc4/Exemplar.h"
 #include "sc4/SCProperty.h"
 #include "sc4/cSC4ResponseCurve.h"
@@ -114,7 +115,7 @@ constexpr std::uint32_t kMessageCheatCode = 0x230e27ac;
 #endif
 
 // Messages (the first 14 are registered by Init).
-constexpr std::uint32_t kMsgCameraMoved = 0xa6b79602, kMsgCameraTargetDone = 0xa6b79612, kMsgViewFilterChanged = 0x06cdb65a,
+constexpr std::uint32_t kMsgCameraMoved = 0xa6b79602, kMsgViewFilterChanged = 0x06cdb65a,
                         kMsgPostCityInit = 0x26d31ec1, kMsgCityShutdown = 0x26d31ec2, kMsgOccupantInserted = 0x99ef1142,
                         kMsgOccupantRemoved = 0x99ef1143, kMsgBuildingCompleted = 0x2977ae2f, kMsgAutomataEnabled = 0x4a7fb807,
                         kMsgControllerRemoved = 0xea298d50, kMsgRenderPropertiesChanged = 0xc9f775bb, kMsgScrollStart = 0xcad61e00,
@@ -536,6 +537,7 @@ public:
     virtual bool CurrentInputControlIsPlayerDrive() = 0;                              // SL::spView3D 0xc0 -> 0x28 == 0x2b709676
     // Port (built-in mod "simthread"): the camera is the main thread's. On the simulation thread the call waits for its next turn.
     virtual void InTurn(const std::function<void()>& call) { call(); }
+    virtual bool CameraWaits() { return false; }   // ... and here it would
     virtual IAutomataCameraControl* CameraControl() = 0;                              // SL::spRenderer vslot 0x80
     virtual bool CameraFollowFast() = 0;                                              // SL::spRenderProperties +0x18 -> +0x978
     virtual float TerrainHeight(float x, float z) = 0;                                // SL::spTerrain vslot 0x60

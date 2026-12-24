@@ -267,7 +267,15 @@ void cSC4CameraEffect::SetTransforms(const cS3DTransform& parent, const cS3DTran
 
 // While following, every update puts the camera back on the effect.
 void cSC4CameraEffect::ApplyEffect(float) {
-    if (follow_) OnMainThread(&cSC4CameraEffect::Follow);
+    if (!follow_) {
+        asked_.reset();
+        return;
+    }
+    if (g_host && g_host->CameraWaits()) {   // port: an effect that stays where it is asks for no turn
+        if (asked_ && asked_->x == position_.x && asked_->y == position_.y && asked_->z == position_.z) return;
+        asked_ = position_;
+    }
+    OnMainThread(&cSC4CameraEffect::Follow);
 }
 
 void cSC4CameraEffect::Follow() {

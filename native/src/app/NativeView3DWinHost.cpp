@@ -16,6 +16,7 @@
 #include "sc4/cSTETerrainView3D.h"
 #include "sc4/ViewInputControlLevelTerrain.h"
 #include "sc4/View3DWin.h"
+#include "sc4/WinMapView.h"
 #include "sc4/MyStreetSim.h"
 #include "app/NativeObliterate.h"
 #include "app/NativeViewHostParts.h"
@@ -53,6 +54,7 @@
 #include "app/CityInbox.h"
 #include "app/HiddenPause.h"
 #include "platform/Unwired.h"
+#include "platform/ToolEvents.h"
 #include "app/NativeLighting.h"
 #include "app/NativeCitySystems.h"
 #include "sc4/AuraSimulator.h"
@@ -702,6 +704,10 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
         bmp->AddRef();
         return static_cast<gz::cIGZWinBMP*>(bmp);
     }
+    void HoldDataView(bool hold) override {
+        sc4::cSC4View3DWin* view = CityView3DWin();
+        if (sc4::cISC4ViewManager* manager = view ? view->DataViews() : nullptr) manager->HoldView(hold);
+    }
     void InitMapView(cIGZWin* window) override { native::NativeInitMapView(window); }   // cSC4WinMapView::InitWindow
     bool IsKeyDownNow(std::uint32_t key) override { return cRZKeyboard::IsKeyDownNowStatic(key); }
     // SL::spCommandServer vslot 0x98(command, 0, 0). The command server is not set up natively: a command goes to the city view, the
@@ -871,9 +877,11 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
         if (sc4::cSTEOverlayManager* overlays = native::DecalOverlayManager(0)) overlays->RemoveOverlay(static_cast<std::uint32_t>(handle));
     }
     bool ProjectPointToViewport(cS3DVector3& point) override {
-        if (!SL::spViewUtilities) return false;
+        const sc4::cSC43DRender* render = native::CityRenderer();   // its view: the drawing's in a paint without the city
+        SC4ViewUtilities* view = render ? render->GetViewUtilities() : nullptr;
+        if (!view) return false;
         float xyz[3] = {point.x, point.y, point.z};
-        SL::spViewUtilities->ProjectPointToViewportCoordinates2D(xyz);
+        view->ProjectPointToViewportCoordinates2D(xyz);
         point.x = xyz[0];
         point.y = xyz[1];
         point.z = xyz[2];
@@ -881,6 +889,24 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
     }
     void AskCity(std::function<void()> call) override { native::AskCity(std::move(call)); }
     bool PaintsWithoutTurn() override { return native::PaintsWithoutTurn(); }
+    bool ScrollsWithoutTurn() override {
+        const sc4::cSC43DRender* render = native::CityRenderer();
+        return render && render->ScrollsFreely();
+    }
+    bool ScrollView(float angle, float distance) override { return native::CityRenderer()->ScrollView(angle, distance); }
+    bool AskedView(int& zoom, int& rotation) override {
+        sc4::cSC43DRender* render = native::CityRenderer();
+        if (!render || !(platform::OnSimThread() ? render->StepZooms() : render->ZoomsFreely())) return false;   // (a tool's thread: a key)
+        const sc4::CameraZoomRotation view = render->AskedView();
+        zoom = view.zoom;
+        rotation = view.rotation;
+        return true;
+    }
+    void AskView(int zoom, int rotation) override { native::CityRenderer()->AskView({zoom, rotation}); }
+    bool ShowsCityView() override {
+        const sc4::cSC43DRender* render = native::CityRenderer();
+        return !render || render->ShowsCityView();
+    }
     bool KeepSimulatorRunningWhileViewMoves() override { return native::BuiltinModOn("viewmovesim"); }
     bool MayorModeTerraforming() override { return native::BuiltinModOn("mayorterraform"); }
     bool ModernCameraOn() override { return native::BuiltinModOn("moderncamera"); }

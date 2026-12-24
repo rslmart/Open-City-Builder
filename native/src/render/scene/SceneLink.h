@@ -65,6 +65,11 @@ public:
         return true;
     }
     Packet& Front() { return slots_[front_]; }
+    template <class Fn>
+    void Each(Fn&& fn) {   // neither side is at work
+        for (Packet& packet : slots_) fn(packet);
+    }
+    const Packet& Next() const { return slots_[middle_.load(std::memory_order_acquire) & kIndex]; }
     bool Waiting() const { return (middle_.load(std::memory_order_acquire) & kNew) != 0; }   // the newest one was not taken yet
 
 private:
@@ -194,14 +199,22 @@ public:
         packet.mark = stream_.Written();
         packet.epoch = epoch_;
         packet.complete = !lost_;
+        published_ = packet.mark;
         if (slots_.Publish()) ++skipped_;
     }
+    std::uint64_t Published() const { return published_; }   // the newest packet's mark
     bool Lost() const { return lost_; }
     bool Unread() const { return slots_.Waiting(); }   // the drawing has not come for the last packet
     std::uint32_t Epoch() const { return epoch_; }
     std::size_t WaitingBytes() const { return stream_.WaitingBytes(); }
     std::uint64_t Resets() const { return resets_; }
     std::uint64_t Skipped() const { return skipped_; }
+    // Every packet there is, drawn or not. For measuring: the caller holds the city lock and is the drawing side.
+    template <class Fn>
+    void EachBody(Fn&& fn) {
+        slots_.Each([&](Packet& packet) { fn(packet.body); });
+        fn(shown_.body);
+    }
     // Frees what the reader gave back.
     template <class Fn>
     void FreeReturned(Fn&& release) {
@@ -240,7 +253,13 @@ public:
     // Reads what waits without applying it, the last baseline too, so that the city may send the next one at once (WantsBaseline):
     // where both sides are one thread.
     void HoldBack() { HoldTo(stream_.Written()); }
+    // The same up to the packet that waits, which is not taken: its picture is not whole, or not drawn.
+    void HoldNext() {
+        if (slots_.Waiting()) HoldTo(slots_.Next().mark);
+    }
     Packet& Current() { return shown_; }
+    const Packet& Current() const { return shown_; }
+    const Packet& Next() const { return slots_.Next(); }   // the one that waits. Only while the city's side publishes no other
     std::size_t HeldBack() const { return held_.size(); }
     Resource* Find(const Handle& handle) const {
         if (!handle || handle.index >= proxies_.size() || proxies_[handle.index].handle != handle) return nullptr;
@@ -328,7 +347,7 @@ private:
     const std::size_t byteLimit_;
     std::vector<std::uint32_t> generations_, free_;
     std::uint32_t epoch_ = 0;
-    std::uint64_t resets_ = 0, skipped_ = 0;
+    std::uint64_t resets_ = 0, skipped_ = 0, published_ = 0;
     std::uint64_t baselineMark_ = 0, epochMark_ = 0;   // the stream's length after the last baseline / the last epoch's reset
     std::size_t baselineBytes_ = 0;
     bool lost_ = false, inBaseline_ = false;

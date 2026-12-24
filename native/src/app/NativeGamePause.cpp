@@ -75,9 +75,10 @@ InputQueue<SDL_Event>& HeldInput() {
 }
 
 std::uint16_t InputMods() {
-    if (platform::OnSimThread()) return platform::ToolEventQueue().keys;
+    static_assert(SDL_KMOD_SHIFT == 0x3 && SDL_KMOD_CTRL == 0xc0 && SDL_KMOD_ALT == 0x300);   // platform::HandledKeys
+    if (platform::OnSimThread()) return platform::HandledKeys(platform::ToolEventQueue().keys);
     const auto* held = HeldInput().Current();
-    return held ? static_cast<std::uint16_t>(held->mods) : SDL_GetModState();
+    return platform::HandledKeys(held ? static_cast<std::uint16_t>(held->mods) : SDL_GetModState());
 }
 
 bool GraphicsDrawPaused() { return g_drawPauseCount != 0; }

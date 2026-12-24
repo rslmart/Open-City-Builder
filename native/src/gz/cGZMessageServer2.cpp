@@ -81,6 +81,7 @@ bool cGZMessageServer2::Deliver(cIGZMessage2* message, const std::function<bool(
             if (found != table_.end())
                 for (const auto& listener : found->second) {
                     // (no reference to a window is taken here on another thread)
+                    // (one that hears it here, in the send, is as the city's own: not a window for this message)
                     bool window = to != To::All && isWindow_(listener.get());
                     const Need asks = window ? platform::NeedOf(listener.get(), message) : Need::No;
                     if (asks == Need::City) window = false;   // heard as the city's listeners hear it
@@ -214,8 +215,10 @@ bool cGZMessageServer2::Hold(cIGZMessageTarget2* target, cIGZMessage2* message, 
     return true;
 }
 
+bool cGZMessageServer2::HoldsCallsHere() const { return isWindow_ && !platform::OnMainThread(); }
+
 bool cGZMessageServer2::HoldCall(const std::function<void()>& call) {
-    if (!isWindow_ || platform::OnMainThread()) return false;
+    if (!HoldsCallsHere()) return false;
     std::lock_guard<std::recursive_mutex> guard(notificationLock_);
     held_.push_back({{}, {}, call});
     return true;

@@ -135,6 +135,7 @@ struct LiveDecals {
         return overlay.texture ? overlay.texture->GlTextureId() : overlay.stringTexture ? overlay.stringTexture->GlTextureId() : 0;
     }
     float Height(int x, int z) const { return g_terrain->GetAltitudeAtVertex(x, z); }
+    bool Flipped(int x, int z) const { return g_terrain->IsTriangulationFlipped(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z)); }
     void OutOfView(const cOverlay& overlay) {
         ++culled;
         static int shown = 0;

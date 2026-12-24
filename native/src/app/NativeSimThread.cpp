@@ -16,12 +16,12 @@
 #include "app/NativeEffects.h"
 #include "app/NativeGroundScene.h"
 #include "app/NativeLighting.h"
+#include "app/NativeModelMaker.h"
 #include "app/NativeMods.h"
 #include "app/NativeSceneTextures.h"
 #include "app/InTurn.h"
 #include "app/NativeZoneTool.h"
 #include "app/ShownCity.h"
-#include "gz/cGZInputMessages.h"
 #include "gz/cGZMessageServer2.h"
 #include "platform/CityLock.h"
 #include "platform/MainSide.h"
@@ -74,8 +74,15 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         if (SL::spMS2) SL::spMS2->OnTick(16);   // posted to one target
     }
 
+    // The model loader's slice, cut into pieces (sc4/ModelBackgroundLoader.h).
+    bool HasWork() override { return NativeModelLoaderPiecesWaiting(); }
+    void Work() override { NativeModelLoaderPiece(); }
+    bool HoldsSteps() override { return NativeModelLoaderHoldsPicture(); }
+
     void Step() override {
         const double start = platform::PerfNowMs();
+        TakeCameraMail();
+        if (sc4::cSC43DRender* render = CityRenderer()) render->TakeViewMail();
         PumpStepTicks(static_cast<int>(std::clamp(start - std::exchange(lastStep, start), 1.0, platform::kStepMaxMs)));
         TickLighting();
         const double lit = platform::PerfNowMs();
@@ -89,20 +96,22 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         RecordEffects();
         const double moved = platform::PerfNowMs();
         LoadWantedTextures();   // what the drawing asked for in vain
-        PublishStepPicture();
+        const bool held = NativeModelLoaderHoldsPicture();   // a load's first slice is half made: the picture from before stays
+        if (!held) PublishStepPicture();
         const auto* messages = static_cast<const cGZMessageServer2*>(SL::spMS2);
         const sc4::cSC43DRender* render = CityRenderer();
         platform::CityCauses() = (messages && messages->HoldsNow() ? platform::Bit(platform::TurnCause::Held) : 0) |
                                  (messages && messages->HoldsLater() ? platform::Bit(platform::TurnCause::Later) : 0) |
                                  (messages && messages->HoldsCall() ? platform::Bit(platform::TurnCause::Camera) : 0) |
                                  (AnimatesAny(&TicksInTurns) ? platform::Bit(platform::TurnCause::Ticks) : 0) |
-                                 (render ? render->PictureCauses() : 0);
+                                 (render ? render->PictureCauses() & ~(held ? platform::kLoadCauses : 0u) : 0);
         if (platform::PerfLogOn()) {
             const auto slowest = LongestAnimationTick();
-            platform::PerfNote("simthread step: light %.2f anim %.2f (%s %.2f of %u) sound %.2f pump %.2f effects %.2f publish %.2f wait %.2f held %zu%s",
+            const auto [loaderMs, loaderCells] = NativeModelLoaderTakePieceStats();
+            platform::PerfNote("simthread step: light %.2f anim %.2f (%s %.2f of %u) sound %.2f pump %.2f effects %.2f publish %.2f wait %.2f held %zu%s loader %.2f of %u",
                                lit - start, animated - lit, slowest.type, slowest.ms, slowest.ticked, heard - animated, pumped - heard, moved - pumped, platform::PerfNowMs() - moved,
                                platform::CityLockData().workerWaitMs, messages ? messages->HeldCount() : std::size_t{0},
-                               messages ? messages->HeldByType().c_str() : "");
+                               messages ? messages->HeldByType().c_str() : "", loaderMs, loaderCells);
         }
     }
 
@@ -140,37 +149,6 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
 };
 
 }  // namespace
-
-void HandleToolEvents() {
-    using enum platform::ToolEventKind;
-    if (platform::OnMainThread()) platform::ToolReplyQueue().Run();   // a turn: what the tools said before comes first
-    const auto takes = [](const platform::ToolEvent& event) {
-        const sc4::cSC4View3DWin* view = platform::OnMainThread() || event.kind == Call ? nullptr : CityView3DWin();
-        return !view || view->ToolsTake(event);
-    };
-    bool pressed = false;
-    platform::ToolEventQueue().Drain(takes, [&](const platform::ToolEvent& event) {
-        if (event.kind == Call) return event.call();
-        sc4::cSC4View3DWin* view = CityView3DWin();
-        if (!view) return;
-        pressed = pressed || event.Pressed() || event.Key();
-        view->ToolsHandle(event);
-        if (!event.Mouse()) return;
-        // The rest of the window system's event (the host's SendCanvasMouseMessage): the application has noted it already. The view is
-        // the whole screen.
-        cRZAutoRefCount<gz::cGZMouseMessage> message(new gz::cGZMouseMessage());
-        message->Initialize(event.kind == Move ? kGZMsgMouseMove : event.kind == DownL ? kGZMsgMouseDownL : kGZMsgMouseUpL, cRZPoint{event.x, event.y}, event.mods, 0);
-        if (SL::spMS2) SL::spMS2->MessageSend(message.get());
-    });
-    // What a drag marks, or a key turns, is seen with the next step's picture: that step comes now if the last one is a picture's time ago.
-    platform::CityLockState& city = platform::CityLockData();
-    if (pressed && !platform::OnMainThread() && city.stepsAlone && platform::PerfNowMs() >= city.pace.stepAt + platform::kStepMs) city.stepAsked = true;
-}
-
-void PublishToolState() {
-    const sc4::cSC4View3DWin* view = CityView3DWin();
-    platform::ToolEventQueue().Publish(view ? view->ToolsNow() : platform::ToolState{});
-}
 
 void StartSimThread(bool rendererIsGL, void (*cityServices)()) {
     const bool modOn = BuiltinModOn("simthread");

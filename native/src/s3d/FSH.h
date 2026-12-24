@@ -24,6 +24,10 @@ struct FshFrameInfo {
 struct FshLevel {
     int width = 0, height = 0;
     std::vector<std::uint8_t> rgba;       // tightly packed, R first
+    // or, asked for the blocks of a DXT frame, those as the file holds them (inside the FshFile: gone when it goes), and the code
+    const std::uint8_t* blocks = nullptr;
+    std::uint32_t code = 0;
+    std::size_t Bytes() const { return blocks ? std::size_t((width + 3) / 4) * ((height + 3) / 4) * (code == 0x60 ? 8 : 16) : rgba.size(); }
 };
 
 class FshFile {
@@ -42,7 +46,8 @@ public:
     // Decode a frame's top mip level to tightly packed RGBA8 (R first). False for unsupported codes.
     bool DecodeRgba8(std::uint32_t index, std::vector<std::uint8_t>& rgba, int& width, int& height) const;
     // Decode a frame's levels, the full size first: all the file holds, or `most`. False when not even the first decodes.
-    bool DecodeLevels(std::uint32_t index, std::vector<FshLevel>& levels, std::uint32_t most = 0xffffffffu) const;
+    // `blocks`: a DXT frame's levels are not decoded, they point at their blocks.
+    bool DecodeLevels(std::uint32_t index, std::vector<FshLevel>& levels, std::uint32_t most = 0xffffffffu, bool blocks = false) const;
 
 private:
     std::vector<std::uint8_t> data_;
@@ -54,6 +59,10 @@ private:
 // bytes per pixel x 2 of a frame code (cS3DShapeFile::PixelWidthMul2): 1 = DXT1 (4 bpp), 2 = 8 bpp, 4 = 16 bpp,
 // 6 = 24 bpp, 8 = 32 bpp, 0 = unsupported
 std::uint32_t PixelWidthMul2(std::uint32_t code);
+
+// Whether the original's texture binding of such a frame has alpha bits (cS3DFSHTextureFactory::SerialRead @ 0x10046638e with
+// nRZSimGL::FindBitCounts @ 0x10032b348): a DXT1 frame says so with a centre x other than 0.
+bool HasAlphaBits(const FshFrameInfo& frame);
 
 void DecodeDxt1(const std::uint8_t* src, int w, int h, std::uint8_t* rgba);
 void DecodeDxt3(const std::uint8_t* src, int w, int h, std::uint8_t* rgba);

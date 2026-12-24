@@ -4,10 +4,11 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace gd { class cIGZGDriver; }
-namespace s3d { class cIS3DModelInstance; }
+namespace s3d { class cIS3DModelInstance; struct FshLevel; }
 class cIGZUnknown;
 namespace sc4 { class cSC43DRender; class cSC4City; class cISC4Occupant; class cSC4ModelMaker; class INetworkOccupantLighting; }
 
@@ -23,6 +24,11 @@ bool FshTextureSize(unsigned int group, unsigned int instance, int& width, int& 
 const std::vector<std::uint32_t>& FshFrameTextureIds(std::uint32_t group, std::uint32_t instance);
 // The pixels of an FSH image's first frame, four bytes each (red, green, blue, alpha), top row first.
 bool FshPixelsRgba(std::uint32_t group, std::uint32_t instance, std::vector<std::uint8_t>& rgba, int& width, int& height);
+// SC4_PERFLOG: the textures made from FSH frames, by kind and by the camera's zoom when they were made (they are kept): the
+// number, the size uploaded and the size at 32 bits. The frame loop notes them, once a second at most, when they changed.
+enum class TextureKind { Model, Lot, Network, Terrain, Other };
+void CountTexture(TextureKind kind, const std::vector<s3d::FshLevel>& levels);
+void NoteTextureMemory();
 // A driver texture from 32-bit BGRA pixels (one level), and its deletion; 0 without a driver.
 unsigned int CreateBgraTexture(int width, int height, const void* pixels);
 void DeleteDriverTexture(unsigned int id);
@@ -35,6 +41,12 @@ sc4::cSC4ModelMaker* CityModelMaker();
 bool NativeModelLoaderViewCovered();   // the background loader has the view's models in (or there is no loader / no load)
 void NativeModelLoaderCoverView();     // the loader makes the view's models now (sc4::cSC4ModelBackgroundLoader::CoverViewNow)
 bool NativeModelLoaderIdle();          // nothing left to load
+// Built-in mod "simthread", with the city: a slice in pieces waits to be gone on with; one more piece; a picture now would show
+// it half done; and the longest call in milliseconds and the cells made since the last time it was asked.
+bool NativeModelLoaderPiecesWaiting();
+void NativeModelLoaderPiece();
+bool NativeModelLoaderHoldsPicture();
+std::pair<double, std::uint32_t> NativeModelLoaderTakePieceStats();
 void NativeModelLoaderReport();        // kit verb `modelloader`
 void NativeModelLoaderResume();        // kit verb `modelloader`: a held loader (SC4_SAVECOVER=off) goes on
 // The model maker's hosts and factories, and the renderer its models go into: before the view makes the model maker

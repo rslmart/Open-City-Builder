@@ -7,6 +7,7 @@
 #include "app/NativeCity.h"
 #include "app/NativeGroundScene.h"
 #include "app/NativeLighting.h"
+#include "app/NativeModelMaker.h"
 #include "app/NativeTerrainView.h"
 #include "sc4/Exemplar.h"
 #include "sc4/Render3D.h"
@@ -53,6 +54,9 @@ struct StubRender3D final : IRender3DHost {
     }
     bool ReadyTerrainForPicture(sc4::cSC43DRender& render) override { return ReadyTerrainView(render); }
     void ReadyTerrainPlace(sc4::cSC43DRender& render) override { ReadyTerrainViewPlace(render); }
+    void FollowDrawnView(sc4::cSC43DRender& render) override { native::FollowDrawnView(render); }
+    bool PlacesNeedCity() override { return NativeTerrainViewHost()->GetBoolPlumbingDisplay(); }
+    void FinishViewModels() override { if (NativeModelLoaderHoldsPicture()) NativeModelLoaderPiece(); }   // the main thread's call is whole
     bool CityCellCounts(int& x, int& z) override {
         if (const auto painted = PaintedGround()) {
             x = painted->CellsX();

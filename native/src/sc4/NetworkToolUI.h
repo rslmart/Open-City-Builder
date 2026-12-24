@@ -25,7 +25,6 @@
 //  * LastDragDirection rounds with the 12582912.0f trick: (atan2(dx, -dz) * 4 / pi) + 1.5 * 2^23, low 3 bits.
 //
 #pragma once
-#include <atomic>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -179,7 +178,7 @@ private:
     bool inited_ = false;                       // +0x24
     bool placing_ = false;                      // +0x25
     bool mouseDown_ = false;                    // +0x26
-    std::atomic<bool> previewDirty_{false};     // +0x27; port: the main thread reads it without the city
+    bool previewDirty_ = false;                 // +0x27
     bool majorLandBridge_ = false;              // +0x28
     bool cellCursorWasAuto_ = false;                 // +0x29
     bool multiAnchor_ = false;                  // +0x2a

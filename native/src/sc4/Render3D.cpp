@@ -7,6 +7,7 @@
 #include "render/gd/ViewEffects.h"
 #include "sc4/WinAnimationRecorder.h"
 #include "platform/CityLock.h"
+#include "platform/ToolEvents.h"
 #include "platform/LiveCount.h"
 #if defined(__GLIBC__)
 #include "platform/Backtrace.h"
@@ -83,27 +84,28 @@ constexpr int kHighlightPropertyCount = 11;
 // adapter inverts ViewportUnitsToWorldUnits(1). UpdateCameraPosition writes +0x15c = PixelPerWorld.
 class ViewUtilitiesSeam final : public IS4ViewUtilities {
 public:
-    explicit ViewUtilitiesSeam(SC4ViewUtilities* utilities) : utilities_(utilities) {}
+    explicit ViewUtilitiesSeam(const cSC43DRender& render) : render_(render) {}
     float ViewportUnitsPerWorld() const override {
-        const float worldPerUnit = utilities_ ? utilities_->ViewportUnitsToWorldUnits(1.0f) : 0.0f;
+        const float worldPerUnit = Utilities() ? Utilities()->ViewportUnitsToWorldUnits(1.0f) : 0.0f;
         return worldPerUnit != 0.0f ? 1.0f / worldPerUnit : 0.0f;
     }
-    float WorldUnitsPerViewportUnit() const override { return utilities_ ? utilities_->ViewportUnitsToWorldUnits(1.0f) : 0.0f; }
+    float WorldUnitsPerViewportUnit() const override { return Utilities() ? Utilities()->ViewportUnitsToWorldUnits(1.0f) : 0.0f; }
     void GetViewportTerrainCenter(float* out) const override {
-        if (utilities_) utilities_->GetViewportTerrainCenter(out);
+        if (Utilities()) Utilities()->GetViewportTerrainCenter(out);
         else out[0] = out[1] = out[2] = 0.0f;
     }
     bool GetCameraFrame(cS3DVector3& eye, cS3DVector3& direction, cS3DVector3& right, cS3DVector3& up) const override {
-        if (!utilities_) return false;
-        eye = utilities_->EyePosition();
-        direction = utilities_->ViewDirection();
-        right = utilities_->RightVector();
-        up = utilities_->UpVector();
+        if (!Utilities()) return false;
+        eye = Utilities()->EyePosition();
+        direction = Utilities()->ViewDirection();
+        right = Utilities()->RightVector();
+        up = Utilities()->UpVector();
         return true;
     }
 
 private:
-    SC4ViewUtilities* utilities_;
+    const SC4ViewUtilities* Utilities() const { return render_.GetViewUtilities(); }   // port: the drawing's own, or the city's
+    const cSC43DRender& render_;
 };
 
 // The settings seam over the port's cSC4RenderProperties. The original reads fields of the inner cProperties object
@@ -336,7 +338,7 @@ bool cSC43DRender::CreateBackingStore() {
     const bool ok = mpBackingStoreExtension->Create(viewport[2] - viewport[0], viewport[3] - viewport[1]);
     if (spInstance) {
         spInstance->backingStoreValid_ = ok;
-        spInstance->storeKept_ = false;
+        spInstance->kept_ = false;
     }
     return ok;
 }
@@ -410,7 +412,7 @@ bool cSC43DRender::Init() {
     drawContext_->SetRenderer(this);
     drawContext_->SetLightingManager(lightingManager_);
     drawContext_->SetViewportSize(viewportWidth_, viewportHeight_);
-    viewUtilitiesSeam_ = std::make_unique<ViewUtilitiesSeam>(viewUtilities_);
+    viewUtilitiesSeam_ = std::make_unique<ViewUtilitiesSeam>(*this);
     drawContext_->SetViewUtilities(viewUtilitiesSeam_.get());
     drawContext_->SetGraphicSystem(graphicSystem_);   // +0x28 (GOG Windows 0x007c6410)
     drawContext_->SetZoomAndRotation(viewUtilities_->Zoom(), viewUtilities_->Rotation());
@@ -470,6 +472,7 @@ bool cSC43DRender::Shutdown() {
     if (movers_) {     // port: the references it holds go before the models do
         movers_.reset();
         statics_.reset();
+        drawnControl_.reset();
         if (cIGZMessageServer2* server = host_ ? host_->MessageServer() : nullptr) server->RemoveNotification(this, kCityShutdownMessage);
     }
     ClearModelChangeQueue();
@@ -606,7 +609,8 @@ void cSC43DRender::SetGDriver(gd::cIGZGDriver* driver) {
 // ---------------------------------------------------------------------------------------------
 // Camera / viewport / clip
 // ---------------------------------------------------------------------------------------------
-SC4ViewUtilities* cSC43DRender::GetViewUtilities() const { return viewUtilities_; }
+bool cSC43DRender::Drawing() const { return drawnControl_ && platform::OnMainThread() && (drawsFree_ || !platform::OwnsCityLock()); }
+SC4ViewUtilities* cSC43DRender::GetViewUtilities() const { return Drawing() ? const_cast<SC4ViewUtilities*>(&drawnView_) : viewUtilities_; }
 IS4LightingManager* cSC43DRender::GetLightingManager() const { return lightingManager_; }
 SC4DrawContext* cSC43DRender::GetDrawContext() const { return drawContext_; }
 
@@ -627,7 +631,7 @@ void cSC43DRender::SetSubpixelImageBias(float x, float y) {
     subpixelImageBiasY_ = y;
 }
 
-s3d::cS3DCamera* cSC43DRender::GetCamera() { return camera_; }
+s3d::cS3DCamera* cSC43DRender::GetCamera() { return Drawing() ? &pictureCamera_ : camera_; }
 
 void cSC43DRender::SetCamera(s3d::cS3DCamera* camera) {
     // 0x100761720
@@ -643,7 +647,153 @@ void cSC43DRender::SetCamera(s3d::cS3DCamera* camera) {
     }
 }
 
-cSC4CameraControl* cSC43DRender::GetCameraControl() { return cameraControl_; }
+cSC4CameraControl* cSC43DRender::GetCameraControl() { return Drawing() ? drawnControl_.get() : cameraControl_; }
+
+// The drawing's own view becomes the city's: whoever has the city may change that one, and the main thread is about to give it up. What the
+// main thread moved is in the city's by then (TakeCameraMail).
+void cSC43DRender::MirrorView() {
+    if (!movers_ || !camera_ || !cameraControl_ || !viewUtilities_) return;
+    if (!drawnControl_) drawnControl_ = std::make_unique<cSC4CameraControl>();
+    drawnControl_->Mirror(*cameraControl_, pictureCamera_);
+    drawnView_ = *viewUtilities_;
+    drawnView_.SetHost(&pictureCameraHost_);
+}
+
+// A turn ends without a picture. After a zoom or a rotation in it the kept picture stays, with the view it was made for.
+void cSC43DRender::LeaveView() {
+    if (cityView_ != shownView_) return;   // the same after a step's
+    if (kept_ && !(keptKey_ == KeyOf(*drawContext_))) return;
+    MirrorView();
+    if (drawnControl_) ShakeDrawnView();   // the city's goes on to the shake of the next picture
+}
+
+// Without a store the kept picture's static view is drawn anew, by a camera that shakes with it; else what is stored is shown shaken.
+void cSC43DRender::ShakeDrawnView() {
+    const bool level = !kept_ || keptStored_;
+    drawnControl_->SetCameraPositionTweakAdd(static_cast<float>(level ? 0 : -keptShakeX_) + subpixelImageBiasX_, static_cast<float>(level ? 0 : keptShakeY_) + subpixelImageBiasY_);
+    drawnView_.UpdateCameraPosition(drawnControl_.get());
+}
+
+// The view scrolls without the city (ScrollsFreely), and the city's camera follows by mail: the newest target, with the next step or turn.
+bool cSC43DRender::ScrollView(float angle, float distance) {
+    const cS3DVector3 before = drawnControl_->ViewTarget();
+    const bool scrolled = drawnControl_->ScrollByViewportAngle(angle, distance);
+    const cS3DVector3& now = drawnControl_->ViewTarget();
+    if (now.x != before.x || now.y != before.y || now.z != before.z) MailTarget();
+    return scrolled;
+}
+void cSC43DRender::LookFreely(const cS3DVector3& target) {
+    drawnControl_->SetViewTargetPosition(target);
+    MailTarget();
+}
+void cSC43DRender::MailTarget() {
+    const std::lock_guard<std::mutex> lock(mailMutex_);
+    mailed_ = drawnControl_->ViewTarget();
+    if (mailedView_ || cityView_ != shownView_) scrolledTo_ = mailed_;
+    else scrolledTo_.reset();
+}
+bool cSC43DRender::ViewWaits(bool scroll) {
+    const std::lock_guard<std::mutex> lock(mailMutex_);
+    return (scroll && mailed_) || mailedView_ || cityView_ != shownView_;
+}
+bool cSC43DRender::ScrollsFreely() const { return drawnControl_ && stepsStatics_ && kept_ && platform::CityLockData().turns; }
+
+void cSC43DRender::TakeCameraMail() {
+    platform::AssertCityOwner("cSC43DRender::TakeCameraMail");
+    std::optional<cS3DVector3> target;
+    {
+        const std::lock_guard<std::mutex> lock(mailMutex_);
+        target = std::exchange(mailed_, std::nullopt);
+    }
+    if (target && cameraControl_) cameraControl_->SetViewTargetPosition(*target);
+}
+
+// The tilt of the mod "moderncamera" is one state for both sides, and its zoom is not one of levels: that has its turns.
+bool cSC43DRender::ZoomsFreely() const {
+    return ScrollsFreely() && !moderncamera::On() && moderncamera::PitchGeneration() == 0;
+}
+bool cSC43DRender::StepZooms() const { return StepsStatics() && !moderncamera::On() && moderncamera::PitchGeneration() == 0; }
+CameraZoomRotation cSC43DRender::AskedView() {
+    const std::lock_guard<std::mutex> lock(mailMutex_);
+    if (mailedView_) return *mailedView_;
+    const bool city = platform::OwnsCityLock();
+    if (!city && cityView_ != shownView_) return takenView_;
+    const cSC4CameraControl& control = city ? *cameraControl_ : *drawnControl_;
+    return {control.GetVirtualZoom(), control.Rotation()};
+}
+void cSC43DRender::AskView(const CameraZoomRotation& view) {
+    const std::lock_guard<std::mutex> lock(mailMutex_);
+    // of one that came to nothing (the drawing's own: the simulation thread leaves it)
+    if (platform::OnMainThread() && !mailedView_ && cityView_ == shownView_) scrolledTo_.reset();
+    mailedView_ = view;
+}
+
+// The drawing has taken the last step's picture: nothing of its view's is read while this one becomes another (DoMessage).
+void cSC43DRender::TakeViewMail() {
+    platform::AssertCityOwner("cSC43DRender::TakeViewMail");
+    if (!movers_ || !cameraControl_ || made_ != taken_) return;
+    const int zoom = cameraControl_->GetVirtualZoom(), rotation = cameraControl_->Rotation();
+    CameraZoomRotation view{zoom, rotation};
+    platform::ToolEventQueue().WhileNoMouseWaits([&] {   // else the mail stays for a later step
+        const std::lock_guard<std::mutex> lock(mailMutex_);
+        if (!mailedView_) return;
+        view = *std::exchange(mailedView_, std::nullopt);
+        if (view.zoom == zoom && view.rotation == rotation) return;
+        takenView_ = view;
+        ++cityView_;
+    });
+    if (view.zoom == zoom && view.rotation == rotation) return;
+    if (view.rotation == rotation) cameraControl_->SetZoom(static_cast<float>(view.zoom));
+    else if (view.zoom == zoom) cameraControl_->SetRotation(view.rotation);
+    else cameraControl_->SetZoomAndRotation(view.zoom, view.rotation);
+}
+
+struct cSC43DRender::StepView {
+    s3d::cS3DCamera camera;
+    cSC4CameraControl control;   // its camera is that one
+    SC4ViewUtilities utilities;
+    std::uint32_t number = 0;
+};
+
+void cSC43DRender::TurnTo(int zoom, int rotation) {
+    UpdateBackingStoreForZoom(zoom);
+    captureDirtyRectangles_ = true;
+    backingStoreValid_ = viewContainerRectValid_ = drawContainerRectValid_ = false;
+    viewOffsetX_ = viewOffsetY_ = viewPixelOffsetX_ = viewPixelOffsetY_ = 0;
+    drawContext_->SetZoomAndRotation(zoom, rotation);
+    ++changeCounter_;
+    ClearDirtyRectangleQueue();
+}
+
+void cSC43DRender::TakeCityView() {
+    platform::AssertCityOwner("cSC43DRender::TakeCityView");
+    if (cityView_ == shownView_) return;
+    Render3DHost()->FinishViewModels();   // a new view is not shown half loaded
+    TurnTo(viewUtilities_->Zoom(), viewUtilities_->Rotation());
+    stepsStatics_ = turnView_ = false;
+    sentView_ = cityView_;
+    shownView_ = sentView_;
+    scrolledTo_.reset();
+}
+
+// The step's picture that waits is the first one of a view that was asked for, and whole: from here on the drawing has that view.
+void cSC43DRender::ShowStepView() {
+    drawnControl_->Mirror(stepView_->control, pictureCamera_);
+    drawnView_ = stepView_->utilities;
+    drawnView_.SetHost(&pictureCameraHost_);
+    TurnTo(drawnView_.Zoom(), drawnView_.Rotation());
+    if (DrawsLevel()) drawnControl_->SetCameraPositionTweakAdd(subpixelImageBiasX_, subpixelImageBiasY_);
+    if (scrolledTo_) {
+        drawnControl_->SetViewTargetPosition(*scrolledTo_);
+        const std::lock_guard<std::mutex> lock(mailMutex_);
+        mailed_ = drawnControl_->ViewTarget();
+        if (!mailedView_) scrolledTo_.reset();
+    }
+    storeAt_ = ViewAt();
+    keptStored_ = mbBackingStoreEnabled;
+    keptKey_ = KeyOf(*drawContext_);
+    shownView_ = madeView_;
+}
 
 void cSC43DRender::SetCameraControl(cSC4CameraControl* control) {
     // 0x1007617b0
@@ -690,6 +840,7 @@ void cSC43DRender::UnsetClipRect() {
 
 void cSC43DRender::Set3DCameraView() {
     // 0x100766a22
+    if (RecordsView()) return SetStepCameraView(*drawContext_, false);   // port
     if (cameraView_ == 2) return;
     if (drawContext_) drawContext_->SetCamera(DrawnCamera());
     cameraView_ = 2;
@@ -698,6 +849,7 @@ void cSC43DRender::Set3DCameraView() {
 
 void cSC43DRender::Set2DCameraView() {
     // 0x100766a6a
+    if (RecordsView()) return SetStepCameraView(*drawContext_, true);   // port
     if (cameraView_ == 1) return;
     if (drawContext_) drawContext_->SetCamera(uiCamera_);
     cameraView_ = 1;
@@ -861,15 +1013,25 @@ void cSC43DRender::DropRedraws() {
 // After the view was moved (AttemptTranslatedViewUpdate shifts the rectangles of the pictures before) and with the camera that moved
 // it: a place that was reported before the move is found where it is now, and only what is queued is shifted.
 void cSC43DRender::TakeRedraws() {
+    TakeStepRedraws();   // they are older
     for (const Redraw& redraw : redraws_) QueueDirtyRectangleForBox(redraw.kind, redraw.box.min, redraw.box.max, redraw.model, redraw.extra);
     DropRedraws();
+}
+void cSC43DRender::TakeStepRedraws() {
+    if (!statics_) return;
+    scene::StaticDrawing& drawing = statics_->drawing;
+    for (const scene::StaticRedraw& redraw : drawing.redraws)
+        QueueDirtyRectangleForBox(redraw.thing == 0 && redraw.kind == 0 ? kViewUpdateDirtyRectPartial : redraw.kind, redraw.box.min, redraw.box.max, nullptr, redraw.extra, redraw.thing);
+    for (const cS3DBoundingBox& box : std::exchange(statics_->late, {})) QueueDirtyRectangleForBox(kViewUpdateDirtyRectPartial, box.min, box.max, nullptr, 0);
+    drawing.redraws.clear();
+    drawing.redrawAll = false;
 }
 
 void cSC43DRender::RedrawWholeView(ViewUpdateReason reason) {
     // 0x1007625c0. The original also stores the reason in draw-context +0x20, a field nothing in the port reads yet.
     if (platform::HeliTraceOpen() || platform::HeliTraceEveryTick()) std::fprintf(stderr, "render: full view update, reason %d%s\n", int(reason), captureDirtyRectangles_ ? " (already full)" : "");
     if (captureDirtyRectangles_) return;
-    if (moderncamera::LogOn()) {   // SC4_CAMLOG: why the whole view is drawn again, and the light it will be drawn with
+    if (moderncamera::LogOn() && platform::OwnsCityLock()) {   // SC4_CAMLOG: why the whole view is drawn again, and the light it will be drawn with
         cS3DVector3 light{0.0f, 0.0f, 0.0f};
         if (lightingManager_) lightingManager_->GetGlobalLight(light);
         std::fprintf(stderr, "render: full view update, reason %d, frame %d, light %.4f %.4f %.4f\n", int(reason), changeCounter_,
@@ -877,7 +1039,7 @@ void cSC43DRender::RedrawWholeView(ViewUpdateReason reason) {
     }
     captureDirtyRectangles_ = true;
     backingStoreValid_ = false;
-    if (viewUtilities_) viewUtilities_->BuildDrawFrustumDataFromViewportRect(drawFrustumRect_, drawFrustumRect_ + 2);
+    if (viewUtilities_) DrawnView()->BuildDrawFrustumDataFromViewportRect(drawFrustumRect_, drawFrustumRect_ + 2);
     viewContainerRectValid_ = false;
     drawContainerRectValid_ = false;
     ClearDirtyRectangleQueue();
@@ -891,7 +1053,7 @@ void cSC43DRender::ForceFullRedraw() {   // 0x1007658ae
 // pixels (AttemptTranslatedViewUpdate) and redraws only the uncovered strips. The original rounds with the 1.5 * 2^23 trick
 // (round to nearest, ties to even).
 void cSC43DRender::DoViewTranslationChange3() {
-    if (!cameraControl_) return;
+    if (!cameraControl_ || FindsTranslation()) return;
     const cS3DVector2 now = cameraControl_->ScreenOffset(), before = cameraControl_->PreviousScreenOffset();
     viewOffsetX_ += static_cast<int>(std::nearbyint(now.x - before.x));
     viewOffsetY_ += static_cast<int>(std::nearbyint(now.y - before.y));
@@ -914,7 +1076,7 @@ void cSC43DRender::ClearDirtyRectangleQueue() {
     dirtyAccumulatedArea_ = 0;
 }
 
-void cSC43DRender::AddDirtyRectangle(int kind, const cRZRect& rect, s3d::cIS3DModelInstance* model, int extra) {
+void cSC43DRender::AddDirtyRectangle(int kind, const cRZRect& rect, s3d::cIS3DModelInstance* model, int extra, std::uint32_t thing) {
     // 0x100769c44
     if (platform::HeliTraceOpen())
         std::fprintf(stderr, "render: dirty kind %d (%d,%d)-(%d,%d) model %p%s\n", kind, rect.left, rect.top, rect.right, rect.bottom,
@@ -927,11 +1089,11 @@ void cSC43DRender::AddDirtyRectangle(int kind, const cRZRect& rect, s3d::cIS3DMo
     if (clipped.top < 0) clipped.top = 0;
     if (clipped.right > viewportWidth_) clipped.right = viewportWidth_;
     if (clipped.bottom > viewportHeight_) clipped.bottom = viewportHeight_;
-    AddDirtyRectangleInternal(kind, clipped, model, extra);
+    AddDirtyRectangleInternal(kind, clipped, model, extra, thing);
 }
 
 void cSC43DRender::AddDirtyRectangleInternal(int kind, const cRZRect& rect, s3d::cIS3DModelInstance* model,
-                                             int extra) {
+                                             int extra, std::uint32_t thing) {
     // 0x100769cca. The merge heuristic is kept as decompiled: among the queued rectangles pick the one with the best
     // (negative) cost of merging, merge when the cost is above -2501 or when the queue is already 16 long, and fall
     // back to a full update once the accumulated area passes +0x304.
@@ -1000,6 +1162,7 @@ void cSC43DRender::AddDirtyRectangleInternal(int kind, const cRZRect& rect, s3d:
         item.kind = kind;
         item.rect = rect;
         item.model = model;
+        item.thing = thing;
         item.stamp = static_cast<std::uint32_t>(changeCounter_);
         dirtyRectangles_.push_back(item);   // Windows 0x007c8f30 links it at the tail: merges and the drain go oldest first
         ++dirtyCount_;
@@ -1032,7 +1195,7 @@ bool cSC43DRender::AttemptTranslatedViewUpdate(int dx, int dy) {
     drawContext_->SetViewUpdateReason(kViewUpdateTranslated);
     captureDirtyRectangles_ = true;
     backingStoreValid_ = false;
-    viewUtilities_->BuildDrawFrustumDataFromViewportRect(drawFrustumRect_, drawFrustumRect_ + 2);
+    DrawnView()->BuildDrawFrustumDataFromViewportRect(drawFrustumRect_, drawFrustumRect_ + 2);
     viewContainerRectValid_ = false;
     drawContainerRectValid_ = false;
     ClearDirtyRectangleQueue();
@@ -1253,11 +1416,12 @@ bool cSC43DRender::GetModelsInVolume(const cS3DBoundingBox&, s3d::cIS3DModelInst
 
 bool cSC43DRender::IsModelVisible(s3d::cIS3DModelInstance* model, FrustumType frustum) {
     // 0x100768d64: GetWorldBounds then the matching frustum test (the third argument is the frustum type; 2 = view).
-    if (!model || !viewUtilities_) return false;
+    const SC4ViewUtilities* view = GetViewUtilities();
+    if (!model || !view) return false;
     cS3DBoundingBox box;
     model->GetWorldBounds(box);
-    if (frustum == kFrustumView) return viewUtilities_->IsBoundingBoxInViewFrustum(box.min, box.max);
-    return viewUtilities_->IsBoundingBoxInDrawFrustum(box.min, box.max);
+    if (frustum == kFrustumView) return view->IsBoundingBoxInViewFrustum(box.min, box.max);
+    return view->IsBoundingBoxInDrawFrustum(box.min, box.max);
 }
 
 bool cSC43DRender::IsModelVisible(SC43DGridElement* element, FrustumType frustum) {
@@ -1410,7 +1574,7 @@ void cSC43DRender::SetElementBox(SC43DGridElement* element, const cS3DBoundingBo
 }
 
 void cSC43DRender::QueueDirtyRectangleForBox(int kind, const float* boxMin, const float* boxMax,
-                                             s3d::cIS3DModelInstance* model, int extra) {
+                                             s3d::cIS3DModelInstance* model, int extra, std::uint32_t thing) {
     // 0x100761a4e: ProjectBoundingBoxToViewportRectangle writes the rectangle's top-left and bottom-right corners into
     // two adjacent pairs, which is exactly a cRZRect.
     if (HoldsRedraws()) {   // port
@@ -1426,8 +1590,8 @@ void cSC43DRender::QueueDirtyRectangleForBox(int kind, const float* boxMin, cons
     }
     int rectMin[2] = {0, 0};
     int rectMax[2] = {0, 0};
-    viewUtilities_->ProjectBoundingBoxToViewportRectangle(boxMin, boxMax, rectMin, rectMax);
-    AddDirtyRectangle(kind, cRZRect{rectMin[0], rectMin[1], rectMax[0], rectMax[1]}, model, extra);
+    DrawnView()->ProjectBoundingBoxToViewportRectangle(boxMin, boxMax, rectMin, rectMax);
+    AddDirtyRectangle(kind, cRZRect{rectMin[0], rectMin[1], rectMax[0], rectMax[1]}, model, extra, thing);
 }
 
 void cSC43DRender::QueueModelChange(SC43DGridElement* element, s3d::cIS3DModelInstance* model, std::uint8_t change,
@@ -1449,7 +1613,7 @@ void cSC43DRender::QueueModelChange(SC43DGridElement* element, s3d::cIS3DModelIn
     if (modelChanges_.size() != kMaxQueuedModelChanges) return;
     // OCB-only departure, for cities the original cannot load (over 4096 m on a side): drain the queue into dirty
     // rectangles instead of redrawing the whole view. Never while a queue walk or a Draw is running.
-    if ((citySizeX_ > 4096.0f || citySizeZ_ > 4096.0f) && !walkingModelChanges_ && !inDraw_) {
+    if ((citySizeX_ > 4096.0f || citySizeZ_ > 4096.0f) && !walkingModelChanges_ && !inDraw_ && !inStep_) {
         if (platform::HeliTraceOpen() || platform::HeliTraceEveryTick()) std::fprintf(stderr, "render: model-change queue drained at cap\n");
         ProcessModelChangeQueue();
         return;
@@ -1904,7 +2068,8 @@ bool cSC43DRender::ModelShouldGoIntoBackingStore(const SC43DGridElement* element
     // the zoom is under the limit of one of its groups: terrain (0x400), buildings and props (0x1800), flora (0x2000).
     // The zoom is the draw context's +0x14.
     const std::uint16_t flags = element->flags;
-    const int zoom = drawContext_ ? drawContext_->Zoom() : 0;
+    // Port (built-in mod "simthread"): the city's, which may be ahead of the drawing's.
+    const int zoom = statics_ && viewUtilities_ ? viewUtilities_->Zoom() : drawContext_ ? drawContext_->Zoom() : 0;
     IRender3DSettings& settings = RendererSettings();
     if ((flags & 0x100) != 0) return false;
     if ((flags & 0x60) != 0x40) return false;
@@ -2058,7 +2223,12 @@ void cSC43DRender::ReplaceQuadGrid(int newRotation) {
     }
     if (!gridTilted_) nextGridOrder_ = static_cast<std::uint32_t>(count);
     gridTilted_ = moderncamera::Tilted() || (gridTilted_ && !restoreOrder);   // a grid in a tilted one's order
-    if (statics_) statics_->AllLists();
+    if (statics_) {   // the drawing asks this one for its cells, also while a step is here
+        statics_->AllLists();
+        quadGrid_->Trade(*newGrid);
+        delete newGrid;
+        return;
+    }
     delete quadGrid_;
     quadGrid_ = newGrid;
 }
@@ -2077,6 +2247,7 @@ void cSC43DRender::DoViewRotationChange2(int oldZoom, int oldRotation, int newZo
     drawContainerRectValid_ = false;
     ++changeCounter_;
     ClearDirtyRectangleQueue();
+    stepsStatics_ = turnView_ = false;   // port: a turn draws the new view first
 }
 
 void cSC43DRender::DoViewZoomChange3(int oldZoom, int oldRotation, int newZoom, int newRotation) {
@@ -2087,6 +2258,7 @@ void cSC43DRender::DoViewZoomChange3(int oldZoom, int oldRotation, int newZoom, 
     UpdateBackingStoreForZoom(newZoom);
     captureDirtyRectangles_ = true;
     backingStoreValid_ = false;
+    stepsStatics_ = turnView_ = false;   // port
     drawContext_->SetZoomAndRotation(newZoom, newRotation);
     RebuildQuadGrid(oldZoom, oldRotation, newZoom, newRotation);
     viewUtilities_->BuildDrawFrustumDataFromViewportRect(drawFrustumRect_, drawFrustumRect_ + 2);
@@ -2133,7 +2305,7 @@ void cSC43DRender::ReevaluateBackingStoreObjectFlags() {
             if (statics_ && ((element->flags ^ flags) & 0x8) != 0) {   // port: its quadrants' lists changed, and it may have drawn itself meanwhile
                 quadGrid_->SetQuadrantFlagsForElement(element, 0);
                 if ((element->flags & 0x8) != 0) statics_->Changed(*element);
-                else statics_->Left(*element);
+                else if (platform::OnMainThread()) statics_->Left(*element);
             }
         }
     }
@@ -2356,7 +2528,12 @@ void cSC43DRender::GetVisibleContainerRect(SC4RectFloat& out, FrustumType frustu
     // it only happens once per invalidation.
     float* cached = nullptr;
     SC4RectFloat computed;
-    if (frustum < kFrustumView) {
+    float own[4];
+    if (!platform::OnMainThread()) {   // port: a step's picture; the kept ones are the drawing's
+        GetViewFrustumContainerRect(computed);
+        own[0] = computed.x0, own[1] = computed.z0, own[2] = computed.x1, own[3] = computed.z1;
+        cached = own;
+    } else if (frustum < kFrustumView) {
         if (!drawContainerRectValid_) {
             GetDrawFrustumContainerRect(computed);
             drawContainerRect_[0] = computed.x0;
@@ -2756,7 +2933,18 @@ void cSC43DRender::SceneModelChanged(s3d::cIS3DModelInstance* model) {
 }
 
 void cSC43DRender::SyncStatics() {
-    if (quadGrid_ && statics_->Extract(*quadGrid_, drawContext_->LightingManager(), sceneCheck, StaticRecorder())) statics_->drawing.Acquire();
+    if (!quadGrid_ || !statics_->Extract(*quadGrid_, drawContext_->LightingManager(), sceneCheck, StaticRecorder()) || !AcquireStatics()) return;
+    // Only here is decided when the replaced ones go. At once is right in a turn that draws its whole picture itself: no other picture has them.
+    statics_->FreeReplaced();
+}
+
+// A thing that waits to be drawn alone and is gone: its place is drawn without it. False: there was no new packet.
+bool cSC43DRender::AcquireStatics() {
+    const bool taken = statics_->drawing.Acquire();
+    for (const std::uint32_t thing : std::exchange(statics_->drawing.gone, {}))
+        for (DirtyRectangleQueueItem& item : dirtyRectangles_)
+            if (item.thing == thing + 1) item.thing = 0, item.kind = kViewUpdateDirtyRectPartial;
+    return taken;
 }
 
 // Stands in for the renderer's context while calls are written down that are kept; null: they cannot be now.
@@ -2767,7 +2955,7 @@ SC4DrawContext* cSC43DRender::StaticRecorder() {
 
 // DrawStaticView from the drawing's own lists and boxes, still with the city lock held.
 void cSC43DRender::DrawStaticThings(int x0, int z0, int x1, int z1, const float* projection) {
-    if (!pictureView_) SyncStatics();
+    if (!drawsFree_) SyncStatics();
     std::vector<scene::StaticDrawing::Entry>& order = statics_->order;
     order.clear();
     statics_->again.clear();
@@ -2777,8 +2965,7 @@ void cSC43DRender::DrawStaticThings(int x0, int z0, int x1, int z1, const float*
         if (const scene::StaticModel* model = statics_->drawing.Model(thing)) sortValue = model->sortValue;
         else if (const scene::GroundCell* cell = statics_->drawing.Cell(thing)) sortValue = cell->sortValue;
         else if (const scene::StaticCalls* calls = statics_->drawing.Calls(thing)) sortValue = calls->sortValue;
-        else if (pictureView_) sortValue = statics_->written[thing].sortValue;
-        else statics_->Model(thing)->GetSortValue(sortValue);
+        else if (!drawsFree_) statics_->Model(thing)->GetSortValue(sortValue);
         order.push_back({thing, scene::DepthKey(box, projection, sortValue)});
     });
     scene::SortByKey(order.data(), static_cast<int>(order.size()), true);
@@ -2799,7 +2986,9 @@ bool cSC43DRender::DrawStaticThing(std::uint32_t thing) {
     if (scene::GroundCell* cell = statics_->drawing.Cell(thing)) {
         if (sceneCheck) CheckStaticCell(thing, *cell);
         ++statics_->drawn;
-        return moverModels_->DrawCell(*drawContext_, *cell) == 2;
+        const bool again = moverModels_->DrawCell(*drawContext_, *cell) == 2;
+        if (std::exchange(cell->late, false)) statics_->late.push_back(statics_->drawing.Box(thing));
+        return again;
     }
     const scene::StaticModel* model = statics_->drawing.Model(thing);
     const scene::GroundDrawing* light = drawContext_->SceneLight();
@@ -2812,14 +3001,12 @@ bool cSC43DRender::DrawStaticThing(std::uint32_t thing) {
         return pass + 1 < calls->passes.size();
     }
     if (NeedsCity(thing)) {
-        ++statics_->live;
-        if (pictureView_) {
-            const cStaticScene::Written calls = statics_->written[thing];
-            const auto pass = static_cast<std::uint32_t>(drawContext_->RenderPass());
-            if (pass < calls.passes) statics_->tape.Play(*drawContext_, statics_->passes[calls.first + pass]);
-            else ++statics_->missing;
-            return pass + 1 < calls.passes;
+        if (drawsFree_) {   // no way back to the city: it is left out
+            ++statics_->missing;
+            platform::ThreadCheckFail("a thing of the static view without a record");
+            return false;
         }
+        ++statics_->live;
         statics_->DrewItself(thing);
         return statics_->Model(thing)->Draw(drawContext_, false) == 2;
     }
@@ -2850,12 +3037,12 @@ bool cSC43DRender::NeedsCity(std::uint32_t thing) {
 }
 
 bool cSC43DRender::LetsCityGo() const {
-    return movers_ && camera_ && quadGrid_ && freeDraw_ && !sceneCheck && platform::CityLockData().turns && RendererSettings().DrawDynamicViewEnabled();
+    return movers_ && camera_ && quadGrid_ && freeDraw_ && !sceneCheck && !DrawsRegionPicture() && platform::CityLockData().turns && RendererSettings().DrawDynamicViewEnabled();
 }
 
-// places: at least those that the picture redraws; dirty: the queue is among them, and is drawn now. Nothing happens where a redraw
+// places: at least those that the picture redraws. Nothing happens where a redraw
 // needs the city after all: then all of them are made with it, as ever, and DrawMovingView lets it go.
-void cSC43DRender::LetCityGo(std::optional<platform::CityFreePart>& part, const std::vector<cRZRect>& places, bool dirty, bool settlesShake) {
+void cSC43DRender::LetCityGo(std::optional<platform::CityFreePart>& part, const std::vector<cRZRect>& places, bool settlesShake) {
     // The first brings the drawing's light up to date as well. What is left: no whole copy of the terrain, or no lighting, for a picture.
     const int hold = !Render3DHost()->ReadyTerrainForPicture(*this) ? cStaticScene::kTerrain
                      : !drawContext_->SceneLight() ? cStaticScene::kLight : cStaticScene::kHolds;
@@ -2864,39 +3051,41 @@ void cSC43DRender::LetCityGo(std::optional<platform::CityFreePart>& part, const 
         return;
     }
     if (!places.empty()) ++statics_->free;
-    pictureView_ = *viewUtilities_;
-    pictureView_->SetHost(&pictureCameraHost_);
-    pictureCamera_ = *camera_;   // this picture's: the city's goes on to the shake of the next one
+    MirrorView();   // this picture's: the city's goes on to the shake of the next one
     if (cameraView_ == 2) drawContext_->AdoptCamera(&pictureCamera_);
-    statics_->tape.Clear();
-    statics_->passes.clear();
-    statics_->written.clear();
+    for (DirtyRectangleQueueItem& item : dirtyRectangles_) {   // also those that are not due: a picture without a turn may draw them
+        if (!item.model) continue;
+        item.thing = StaticNumber(item.model);
+        if (item.thing == 0) item.kind = kViewUpdateDirtyRectPartial;   // it left the static view: the place is redrawn without it
+        std::exchange(item.model, nullptr)->Release();
+    }
     if (!places.empty()) {
         SyncStatics();
-        drawContext_->SetViewProjection(pictureView_->Projection());
-        Recorder(*drawContext_, *camera_).RecordOn(&statics_->tape, false);
-        recordContext_->SetCamera(&recordCamera_);
-        recordContext_->SetLighting(lightingEnabled_);
-        WriteDownStatics(places);
-        for (DirtyRectangleQueueItem& item : dirtyRectangles_) {
-            if (!dirty || !item.model) continue;
-            const auto* element = static_cast<SC43DGridElement*>(item.model->GetCustomData());
-            if (element && (element->flags & 0x8) != 0 && element->thing != 0) WriteDownStatic((item.thing = element->thing) - 1);
-            else item.kind = kViewUpdateDirtyRectPartial;   // it left the static view: the place is redrawn without it
-            std::exchange(item.model, nullptr)->Release();
-        }
-        recordContext_->RecordOn(nullptr);
+        LoadCells(places);
     }
     CopyMovingView(nullptr);
+    stepsStatics_ = !Render3DHost()->PlacesNeedCity();
     if (settlesShake) SettleShake();
     drawContext_->KeepLight(true);
-    letGo_ = true;
+    drawsFree_ = true;
     inDraw_ = false;   // the simulation thread's model changes are those between two pictures
     part.emplace(true);
     movingStats.open = part->Open();
 }
 
-void cSC43DRender::WriteDownStatics(const std::vector<cRZRect>& places) {
+std::uint32_t cSC43DRender::StaticNumber(s3d::cIS3DModelInstance* model) {
+    auto* element = static_cast<SC43DGridElement*>(model->GetCustomData());
+    return element && (element->flags & 0x8) != 0 ? statics_->Number(*element) : 0;
+}
+
+// With the city: a record needs nothing but a ground texture's image at this zoom, which its draw loads: so one is made here, on a
+// copy, for a tape that nobody plays.
+void cSC43DRender::LoadCells(const std::vector<cRZRect>& places) {
+    drawContext_->SetViewProjection(viewUtilities_->Projection());
+    scene::DrawTape<SC4DrawContext> unplayed;
+    Recorder(*drawContext_, *camera_).RecordOn(&unplayed, false);
+    recordContext_->SetCamera(&recordCamera_);
+    recordContext_->SetLighting(lightingEnabled_);
     for (const cRZRect& rect : places) {
         DrawnView()->BuildDrawFrustumDataFromViewportRect(&rect.left, &rect.right);
         drawContainerRectValid_ = false;
@@ -2905,34 +3094,16 @@ void cSC43DRender::WriteDownStatics(const std::vector<cRZRect>& places) {
         GetVisibleContainerRect(visible, static_cast<FrustumType>(1));
         int x0 = 0, z0 = 0, x1 = -1, z1 = -1;
         quadGrid_->GetQuadrantsOfScreenRect(visible, x0, z0, x1, z1);
-        statics_->drawing.Walk(x0, z0, x1, z1, [this](std::uint32_t thing, const cS3DBoundingBox&) { WriteDownStatic(thing); });
+        statics_->drawing.Walk(x0, z0, x1, z1, [this](std::uint32_t thing, const cS3DBoundingBox&) {
+            const scene::GroundCell* cell = statics_->drawing.Cell(thing);
+            if (!cell || cell->zoom == static_cast<std::uint8_t>(drawContext_->Zoom())) return;
+            scene::GroundCell copy = *cell;
+            moverModels_->DrawCell(*recordContext_, copy);
+        });
     }
+    recordContext_->RecordOn(nullptr);
     DrawnView()->BuildDrawFrustumDataFromViewportRect(drawFrustumRect_, drawFrustumRect_ + 2);
     drawContainerRectValid_ = false;
-}
-
-// With the city: what the thing's draw will need. A record needs nothing but a ground texture's image at this zoom, which its draw
-// loads: so one is made here, on a copy, for the tape's end that nobody plays.
-void cSC43DRender::WriteDownStatic(std::uint32_t thing) {
-    if (const scene::GroundCell* cell = statics_->drawing.Cell(thing)) {
-        scene::GroundCell copy = *cell;
-        if (cell->zoom != static_cast<std::uint8_t>(drawContext_->Zoom())) moverModels_->DrawCell(*recordContext_, copy);
-        return;
-    }
-    if (!NeedsCity(thing)) return;
-    const auto [at, first] = statics_->written.try_emplace(thing);
-    if (!first) return;
-    cStaticScene::Written& calls = at->second;
-    s3d::cIS3DModelInstance* model = statics_->Model(thing);
-    model->GetSortValue(calls.sortValue);
-    statics_->DrewItself(thing);
-    calls.first = static_cast<std::uint32_t>(statics_->passes.size());
-    for (bool again = true; again && calls.passes < 12; ++calls.passes) {
-        recordContext_->SetRenderPass(static_cast<int>(calls.passes));
-        const std::size_t begin = statics_->tape.End();
-        again = model->Draw(recordContext_.get(), false) == 2;
-        statics_->passes.push_back({begin, statics_->tape.End()});
-    }
 }
 
 void cSC43DRender::NoteStaticCheck(std::uint32_t thing, bool same) {
@@ -2967,6 +3138,7 @@ void cSC43DRender::EnableMovers(IMoverModels& models) {
     moverModels_ = &models;
     recordContext_ = std::make_unique<SC4DrawContext>();
     stepContext_ = std::make_unique<SC4DrawContext>();
+    stepView_ = std::make_unique<StepView>();
     if (cIGZMessageServer2* server = host_ ? host_->MessageServer() : nullptr) server->AddNotification(this, kCityShutdownMessage);
 }
 
@@ -2986,9 +3158,18 @@ void cSC43DRender::EndMoverEpoch() {
                      std::exchange(statics_->differences, 0), static_cast<unsigned long long>(statics_->sent.bytes), statics_->sent.pages, statics_->sent.quadrants);
     SC4DrawContext::lightCount = {};
     SetSceneLight(nullptr);
+    taken_ = made_.load();   // what waits is of the city that goes
     DropRedraws();
     statics_->BeginEpoch();
     movers_->BeginEpoch();
+    statics_->late.clear();
+    drawnControl_.reset();
+    const std::lock_guard<std::mutex> lock(mailMutex_);
+    mailed_.reset();
+    mailedView_.reset();
+    scrolledTo_.reset();
+    sentView_ = cityView_;
+    shownView_ = sentView_;
 }
 
 void cSC43DRender::ForgetMover(std::uint32_t mover) {
@@ -2999,23 +3180,29 @@ void cSC43DRender::ForgetMover(std::uint32_t mover) {
 // city lock held (ExtractMovingView), and then drawn from the copy; in Frame()'s own picture the simulation thread ticks meanwhile.
 // Where the frame goes by turns (platform/CityLock.h) that ends the turn: what Draw still does to the city's side is done before.
 bool cSC43DRender::DrawMovingView(bool settlesShake) {
-    if (!movers_ || !camera_) {
+    if (!movers_ || !camera_ || DrawsRegionPicture()) {
+        turnView_ = false;   // no step makes a picture for the view before this one: the next ordinary picture starts anew
         DrawViewObjects(0, 3, *drawContext_);
         DrawDynamicView();
         DrawViewObjects(1, 5, *drawContext_);
         return false;
     }
-    if (pictureView_) {   // LetCityGo has done the city's part; the static view is finished
-        storeKept_ = mbBackingStoreEnabled && backingStoreValid_;
+    if (std::exchange(drawsFree_, false)) {   // LetCityGo has done the city's part; the static view is finished
+        keptStored_ = mbBackingStoreEnabled && backingStoreValid_;
+        kept_ = keptStored_ || (!mbBackingStoreEnabled && stepsStatics_);
+        keptKey_ = KeyOf(*drawContext_);
+        platform::PictureTaken(kept_);
         ShowShake();
-        pictureView_.reset();   // before the packet is taken: from then on the simulation thread may make the next one
         DrawCopiedView();
         drawContext_->KeepLight(false);
         return true;
     }
     std::vector<cSC4ModelSortElement> serial[2];
+    MirrorView();
     CopyMovingView(sceneCheck ? &serial : nullptr);
-    storeKept_ = turnView_ && mbBackingStoreEnabled && backingStoreValid_;
+    kept_ = keptStored_ = turnView_ && mbBackingStoreEnabled && backingStoreValid_;
+    keptKey_ = KeyOf(*drawContext_);
+    platform::PictureTaken(kept_);
     ShowShake();
     const bool endsTurn = freeDraw_ && !sceneCheck && platform::CityLockData().turns;
     if (endsTurn && settlesShake) SettleShake();
@@ -3042,7 +3229,14 @@ SC4DrawContext& cSC43DRender::Recorder(const SC4DrawContext& view, const s3d::cS
 
 // With the mod's thread the static view is drawn and kept as it is without a shake: nothing of it is lost at the edges, and the picture's
 // shake is only in how it is shown. What moves over it is drawn by the shaken camera, as ever.
-bool cSC43DRender::DrawsLevel() const { return movers_ && platform::CityLockData().turns && mbBackingStoreEnabled; }
+bool cSC43DRender::DrawsLevel() const { return movers_ && platform::CityLockData().turns && mbBackingStoreEnabled && !DrawsRegionPicture(); }
+
+// A save's region pictures (sc4/RegionViewThumbnail.h) show the whole city eight times in one turn, which has the city all through: they
+// are drawn as without the mod. A packet of one holds the shadows of the whole city, hundreds of megabytes, and there are four packets.
+bool cSC43DRender::DrawsRegionPicture() const {
+    constexpr std::uint32_t kRenderSnapshot = 28;
+    return drawContext_->RenderBool(kRenderSnapshot);
+}
 
 void cSC43DRender::ShakeCamera(int shakeX, int shakeY) {
     if (!cameraControl_) return;
@@ -3065,6 +3259,9 @@ void cSC43DRender::CopyMovingView(std::vector<cSC4ModelSortElement> (*serial)[2]
         *stepContext_ = *drawContext_;
         stepContext_->SetRenderer(nullptr);
         turnCamera_ = *camera_;
+        turnAt_ = ViewAt();
+        turnShakeX_ = shakeX_;
+        turnShakeY_ = shakeY_;
         if (uiCamera_) turnFlatCamera_ = *uiCamera_;
         stepContext_->AdoptCamera(&turnCamera_);
     }
@@ -3082,32 +3279,111 @@ void cSC43DRender::DrawCopiedView() {
     drawContext_->SetViewPass(5);
     scene::MoverDrawing& drawing = movers_->drawing;
     // The tape plays from the ground's prepared arrays, not from copies: they are rebuilt only once a step's picture is taken
-    // (TakeMovingView), and that one asks for them when it is drawn.
+    // (TakesStep), and that one asks for them when it is drawn.
     [[maybe_unused]] const bool fresh = drawing.Acquire();
     assert(fresh);   // published just now on this thread, and whole (cMoverScene::Publish)
+    taken_ = made_.load();
     drawing.Walk();
     DrawFromPacket();
     movingStats.drawMs = platform::PerfNowMs() - begin;
-    drawContext_->AdoptCamera(camera_);   // it drew with the packet's copies
+    drawContext_->AdoptCamera(GetCamera());   // it drew with the packet's copies
 }
 
-// A picture without a turn (built-in mod "simthread"): the static view out of the backing store and the last packet over it. It reads
-// nothing that the simulation thread writes. False: there is no such picture.
+// A step's packets, the ground's being taken (PlotFrame). They name each other: a picture is of one step or is not taken.
+void cSC43DRender::TakeStep() {
+    AcquireStatics();
+    const scene::MoverPicture& next = movers_->drawing.link.Next().body;
+    if (next.statics == statics_->drawing.link.Current().mark && (!ground_ || next.ground == ground_->link.Current().body.serial)) {
+        movers_->drawing.Acquire();
+    } else {
+        ++statics_->broken;
+        platform::ThreadCheckFail("the parts of a step's picture are not of one step");
+    }
+}
+
+// The kept picture's static view where the drawing's view is by now: into the store what a step changed (takes) and what the view has moved,
+// as a turn does it, or without a store all of it. True: the frame shows it, without a shake; else the store has it.
+bool cSC43DRender::DrawKeptStatics(bool takes) {
+    if (keptStored_ && !(stepsStatics_ && (takes || ViewMoved()) && drawContext_->KeepDrawnLight())) return false;   // what is to be drawn waits
+    drawsFree_ = true;
+    cameraView_ = 0;   // whatever was drawn before
+    bool drawn = !keptStored_;
+    if (drawn) {
+        statics_->drawing.redraws.clear();
+        statics_->drawing.redrawAll = false;
+        statics_->late.clear();
+        storeAt_ = ViewAt();
+        statics_->stepped += takes;
+        DrawStaticPart(false, false);
+    } else {
+        if (statics_->drawing.redrawAll) RedrawWholeView(kViewUpdateForceFullRedraw);
+        drawn = TranslateView();
+        if (drawn) ++statics_->moved;
+        if (takes) TakeStepRedraws();
+        if (const bool dirty = DirtyIsDue(); !drawn || dirty) {   // (a view that scrolls on shows what changes, too)
+            const bool cleanup = !drawn && CleanupIsDue();
+            if (cleanup || dirty || !backingStoreValid_) {
+                drawn = true;
+                ++statics_->stepped;
+                DrawStaticPart(cleanup, dirty);
+            }
+        }
+        kept_ = backingStoreValid_;
+    }
+    drawsFree_ = false;
+    drawContext_->KeepLight(false);
+    return drawn;
+}
+
+// A picture without a turn (built-in mod "simthread"): the kept static view and the last packet over it, both where the drawing's own view
+// is by now. It reads nothing that the simulation thread writes. While the packet of the moving view waits that one makes no other; so all
+// that is taken here is of one step, and what it reads of the ground's and the static view's drawing stands still up to the last line.
+// False: there is no such picture.
 bool cSC43DRender::DrawKept() {
-    if (!storeKept_) return false;
+    const bool takes = std::exchange(takesStep_, false);
+    if (!kept_ || !movers_->drawing.link.Current().body.again) return false;
+    if (!keptStored_ && !(drawnControl_ && drawContext_->KeepDrawnLight())) return false;
     const double begin = platform::PerfNowMs();
     const platform::CityFreePart part(false);   // the thread check's mark
+    ++drawCounter_;
+    if (takes) {
+        TakeStep();
+        const scene::MoverPicture& taken = movers_->drawing.link.Current().body;
+        keptShakeX_ = taken.shake[0];
+        keptShakeY_ = taken.shake[1];
+        if (!keptStored_) ShakeDrawnView();
+    }
+    // The next view may be asked for already (a zoom): the store's switch and the context's zoom are that one's.
+    const bool enabled = mbBackingStoreEnabled;
+    const scene::ViewKey asked = KeyOf(*drawContext_);
+    if (enabled != keptStored_) mbBackingStoreEnabled = keptStored_;
+    if (!(asked == keptKey_)) drawContext_->SetZoomAndRotation(keptKey_.zoom, keptKey_.rotation);
+    Render3DHost()->FollowDrawnView(*this);
+    const bool level = DrawKeptStatics(takes);
+    if (takes) {
+        statics_->drawing.Finish();   // what this step's picture replaced: the next Extract frees it (cStaticScene::FreeReplaced)
+        platform::PictureTaken(true);
+        taken_ = made_.load();   // the city may make the next one
+    }
     scene::MoverPicture& picture = movers_->drawing.link.Current().body;
-    if (!picture.again) return false;
     movingStats.extractMs = 0;
     movingStats.models = movingStats.recorded = movingStats.kept = 0;
     movingStats.open = true;
     ++movingStats.again;
+    ShiftToStore(picture);
     picture.tape.Play(*drawContext_, picture.again);
-    RestoreShaken(keptShakeX_, keptShakeY_);
+    if (keptStored_ && (!level || keptShakeX_ != 0 || keptShakeY_ != 0)) RestoreShaken(keptShakeX_, keptShakeY_);
+    if (SC4RectFloat visible; quadGrid_) {   // the view may have moved since the packet was made
+        GetVisibleContainerRect(visible, kFrustumView);
+        const cRZRect made{picture.madeX0, picture.madeZ0, picture.madeX1, picture.madeZ1};
+        quadGrid_->GetQuadrantsOfScreenRect(visible, picture.x0, picture.z0, picture.x1, picture.z1);
+        if (picture.x0 < made.left || picture.z0 < made.top || picture.x1 > made.right || picture.z1 > made.bottom) ++movingStats.beyond;
+    }
     movers_->drawing.Walk();
     DrawFromPacket();
-    drawContext_->AdoptCamera(camera_);
+    if (!(asked == keptKey_)) drawContext_->SetZoomAndRotation(asked.zoom, asked.rotation);
+    if (enabled != keptStored_) mbBackingStoreEnabled = enabled;
+    drawContext_->AdoptCamera(&pictureCamera_);
     drawContext_->SetLighting(false);
     drawContext_->SetFog(false, nullptr, 3.4028235e38f, 3.4028235e38f);
     cameraView_ = 2;
@@ -3120,38 +3396,144 @@ bool cSC43DRender::DrawKept() {
 std::uint32_t cSC43DRender::PictureCauses() const {
     using enum platform::TurnCause;
     std::uint32_t causes = 0;
-    if (!modelChanges_.empty() || !redraws_.empty()) causes |= platform::Bit(Static);
-    if (redrawAll_) causes |= platform::Bit(Redraw);
-    if (!shakes_.empty() || shakeX_ != 0 || shakeY_ != 0) causes |= platform::Bit(Shake);
-    // The rest is the drawing's. While it draws the static view without the city, up to when it takes the packet, a step does not ask.
-    if (letGo_ && !platform::OnMainThread() && movers_->drawing.link.Unread()) return causes;
-    if (!storeKept_ || !backingStoreValid_) causes |= platform::Bit(Store);
-    if (viewOffsetX_ != 0 || viewOffsetY_ != 0 || viewPixelOffsetX_ != 0 || viewPixelOffsetY_ != 0 || viewCleanupPending_ ||
-        (moderncamera::PitchGeneration() != 0 && viewUtilities_ && viewUtilities_->PitchAngle() != gridPitch_))
-        causes |= platform::Bit(View);
-    if (!dirtyRectangles_.empty()) causes |= platform::Bit(Static);
+    if (!StepsStatics()) {
+        if (!modelChanges_.empty() || !redraws_.empty()) causes |= platform::Bit(Static);
+        if (redrawAll_) causes |= platform::Bit(Redraw);
+    }
+    if (cityView_ != shownView_ && !StepsStatics()) causes |= platform::Bit(Store);   // no step can bring the new view
+    if (Shakes() && !(turnView_ && platform::CityLockData().stepsAlone)) causes |= platform::Bit(Shake);   // else StepContext goes on with it
     return causes;
 }
 
+std::uint32_t cSC43DRender::DrawingCauses() const {
+    using enum platform::TurnCause;
+    if (!movers_) return 0;
+    std::uint32_t causes = 0;
+    if (!kept_ || !(keptKey_ == KeyOf(*drawContext_)) || keptStored_ != mbBackingStoreEnabled || (keptStored_ && !backingStoreValid_)) causes |= platform::Bit(Store);
+    const bool moved = FindsTranslation() ? ViewMoved() && !stepsStatics_ : viewOffsetX_ != 0 || viewOffsetY_ != 0 || viewPixelOffsetX_ != 0 || viewPixelOffsetY_ != 0;
+    if (moved || (viewCleanupPending_ && !stepsStatics_) ||
+        (moderncamera::PitchGeneration() != 0 && GetViewUtilities() && GetViewUtilities()->PitchAngle() != gridPitch_))
+        causes |= platform::Bit(View);
+    if (!dirtyRectangles_.empty() && !stepsStatics_) causes |= platform::Bit(Static);
+    return causes;
+}
+
+// The steps' pictures bring the static view's changes: the last turn drew it without the city, and nothing came since that needs one.
+bool cSC43DRender::StepsStatics() const {
+    return stepsStatics_ && turnView_ && quadGrid_ && platform::CityLockData().stepsAlone && !stepContext_->ShowsBoundingBoxes() && !Render3DHost()->PlacesNeedCity();
+}
+
 SC4DrawContext* cSC43DRender::StepContext() {
-    if (!turnView_ || !movers_ || movers_->drawing.link.Unread()) return nullptr;
+    if (!turnView_ || !movers_ || made_ != taken_) return nullptr;
+    if (Shakes()) SettleShake();   // its last picture stands still again
+    // A view that was asked for, and whose static view is not sent yet: all of the step's picture is of it. (A distance between two
+    // zooms means nothing.)
+    const bool another = sentView_ != cityView_;
+    if (another) stepContext_->SetZoomAndRotation(viewUtilities_->Zoom(), viewUtilities_->Rotation());
+    const cS3DVector2 at = ViewAt(), moved = another ? cS3DVector2{0.0f, 0.0f} : Pixels(turnAt_, at);
+    stepMoves_ = moved.x != 0.0f || moved.y != 0.0f;
+    const bool shaken = shakeX_ != turnShakeX_ || shakeY_ != turnShakeY_;
+    if (shaken && viewUtilities_ && cameraControl_) viewUtilities_->UpdateCameraPosition(cameraControl_);
+    if (another || stepMoves_ || shaken) {   // since the last picture: all of the step's is of the view as it is now
+        turnCamera_ = *camera_;
+        turnAt_ = at;
+        turnShakeX_ = shakeX_;
+        turnShakeY_ = shakeY_;
+    }
     return stepContext_.get();
 }
 
-void cSC43DRender::PublishMovingView() {
-    platform::AssertCityOwner("cSC43DRender::PublishMovingView");
-    letGo_ = false;   // the last packet was taken
-    inDraw_ = true;   // as in Draw: no queue is worked off meanwhile
-    ExtractMovingView(*stepContext_, turnCamera_, true, nullptr);
-    inDraw_ = false;
+// After the ground's packet, whose light the calls go by, and before the moving view's: what comes into the static view leaves that one.
+// All that has changed goes in one packet, so no picture has a thing gone and its successor missing. False: that packet is not there.
+bool cSC43DRender::PublishStatics() {
+    if (!StepsStatics()) return modelChanges_.empty() && redraws_.empty() && !redrawAll_;   // else a turn is asked for (PictureCauses)
+    if (!stepContext_->LightSent() || statics_->Waits()) return false;
+    if (!modelChanges_.empty()) ProcessModelChangeQueue();
+    const bool another = sentView_ != cityView_;
+    if (another) {   // all of it is drawn: a texture that is not there would leave a hole
+        redrawAll_ = true;
+        SC4RectFloat visible;
+        GetVisibleContainerRect(visible, kFrustumView);
+        int x0 = 0, z0 = 0, x1 = 0, z1 = 0;
+        quadGrid_->GetQuadrantsOfScreenRect(visible, x0, z0, x1, z1);
+        for (int x = x0; x <= x1; ++x)
+            for (int z = z0; z <= z1; ++z)
+                for (const SC4GridElement* element : quadGrid_->Quadrant(x, z).elements) statics_->Anew(static_cast<const SC43DGridElement&>(*element));
+    }
+    std::unique_ptr<scene::StaticRedraws> news;
+    if (redrawAll_ || !redraws_.empty()) {
+        news = std::make_unique<scene::StaticRedraws>();
+        news->all = redrawAll_;
+        for (const Redraw& redraw : redraws_) news->places.push_back({redraw.kind, redraw.extra, redraw.model && redraw.kind == 0 ? StaticNumber(redraw.model) : 0, redraw.box});
+        DropRedraws();
+    }
+    inStep_ = true;   // no queue is worked off meanwhile
+    if (statics_->Extract(*quadGrid_, stepContext_->LightingManager(), false, &Recorder(*stepContext_, turnCamera_), true, std::move(news))) sentView_ = cityView_;
+    inStep_ = false;
+    return true;
+}
+
+void cSC43DRender::PublishPicture() {
+    platform::AssertCityOwner("cSC43DRender::PublishPicture");
+    if ((!ground_ || !ground_->link.Lost()) && PublishStatics()) {
+        madeView_ = cityView_;
+        if (madeView_ != shownView_ && sentView_ == madeView_) {   // the city's camera, for the drawing when it takes this one
+            stepView_->control.Mirror(*cameraControl_, stepView_->camera);
+            stepView_->utilities = *viewUtilities_;
+            stepView_->number = madeView_;
+        }
+        inStep_ = true;
+        ExtractMovingView(*stepContext_, turnCamera_, true, nullptr);
+        inStep_ = false;
+    } else {   // nothing is made: a view that was asked for stays asked for, and the old one and its picture stay
+        drains_ = true;
+        ++made_;
+    }
+    if (!drains_) {
+        deferredSince_ = 0.0;
+        return;
+    }
+    const double now = platform::PerfNowMs();
+    if (deferredSince_ == 0.0) deferredSince_ = now;
+    ++statics_->deferred;
+    statics_->deferredMs = std::max(statics_->deferredMs.load(), static_cast<unsigned>(now - deferredSince_));
+}
+
+scene::ViewKey cSC43DRender::KeyOf(const SC4DrawContext& view) const {
+    return {view.Zoom(), view.ViewRotation(), movers_->drawing.link.Epoch()};
 }
 
 void cSC43DRender::SetStepCameraView(SC4DrawContext& context, bool flat) {
-    recordCamera_ = flat ? turnFlatCamera_ : turnCamera_;
+    if (!RecordsView()) recordCamera_ = flat ? turnFlatCamera_ : turnCamera_;
+    else if (const s3d::cS3DCamera* camera = flat ? uiCamera_ : camera_) recordCamera_ = *camera;
     context.SetCamera(&recordCamera_);
 }
 
-bool cSC43DRender::TakeMovingView() { return storeKept_ && movers_->drawing.Acquire(); }
+bool cSC43DRender::TakesStep() {
+    takesStep_ = false;
+    if (made_ == taken_) return false;
+    if (drains_) return LeaveOut(), false;
+    if (!kept_) return false;
+    // One for another view than the kept picture's cannot be drawn over it, nor one for a view that is given up already: it is left out.
+    // But a whole one of a view that was asked for takes its place.
+    if (madeView_ != shownView_) {
+        if (stepsStatics_ && stepView_->number == madeView_ && movers_->drawing.link.Next().complete) {
+            ShowStepView();
+            return takesStep_ = true;
+        }
+    } else if (keptKey_ == KeyOf(*drawContext_) && movers_->drawing.link.Next().body.key == keptKey_) return takesStep_ = true;
+    LeaveOut();
+    return false;
+}
+
+// What was sent for it is read all the same, and applied when a picture is taken: so the city's side never waits for room in a link, and
+// sends one that was over its limit anew.
+void cSC43DRender::LeaveOut() {
+    if (ground_) ground_->link.HoldNext();
+    statics_->drawing.link.HoldNext();
+    movers_->drawing.link.HoldNext();
+    taken_ = made_.load();
+}
 
 void cSC43DRender::DrawViewObjects(int list, int pass, SC4DrawContext& context) {
     context.SetViewPass(pass);
@@ -3183,11 +3565,22 @@ void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3D
     }
 
     context.SetViewPass(4);
+    picture.key = KeyOf(view);
+    picture.statics = statics_->drawing.link.Published();
+    picture.ground = ground_ ? ground_->sent : 0;
+    picture.at[0] = ViewAt().x;
+    picture.at[1] = ViewAt().y;
+    picture.shake[0] = shakeX_;
+    picture.shake[1] = shakeY_;
     picture.view = context.ModelDrawView();
     picture.view.transform = context.Camera()->ViewXform();
     picture.viewProjection = viewUtilities_->Projection();
     SC4RectFloat visible;
     GetVisibleContainerRect(visible, kFrustumView);
+    if (!platform::OnMainThread()) {   // the drawing's view goes on before the picture is shown: more than the fastest scroll does in 100 ms
+        const float part = stepMoves_ ? 0.125f : 0.03125f, x = (visible.x1 - visible.x0) * part, z = (visible.z1 - visible.z0) * part;
+        visible = {visible.x0 - x, visible.z0 - z, visible.x1 + x, visible.z1 + z};
+    }
     ComputeViewportZProjection(picture.projection, *viewUtilities_);
     highlightElements_.clear();
     std::vector<RecordedModel>(&recorded)[2] = recordedModels_;
@@ -3197,10 +3590,10 @@ void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3D
     if (quadGrid_) {
         int x0 = 0, z0 = 0, x1 = 0, z1 = 0;
         quadGrid_->GetQuadrantsOfScreenRect(visible, x0, z0, x1, z1);
-        picture.x0 = x0;
-        picture.z0 = z0;
-        picture.x1 = x1;
-        picture.z1 = z1;
+        picture.x0 = picture.madeX0 = x0;
+        picture.z0 = picture.madeZ0 = z0;
+        picture.x1 = picture.madeX1 = x1;
+        picture.z1 = picture.madeZ1 = z1;
         // the whole grid: a picture may be drawn again for a view that has moved
         const int dimension = quadGrid_->Dimension();
         dynamicElements_.resize(static_cast<std::size_t>(dimension) * static_cast<std::size_t>(dimension));
@@ -3275,6 +3668,8 @@ void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3D
     context.RecordOn(nullptr);
     const std::size_t tapeBytes = picture.tape.Bytes();
     movers_->Publish();
+    drains_ = movers_->drawing.link.Lost();   // a step's only
+    ++made_;
     if (!platform::OnMainThread()) return;
     movingStats.tapeBytes = tapeBytes;
     movingStats.count = movers_->Count();
@@ -3307,6 +3702,7 @@ int cSC43DRender::RecordPasses(std::vector<RecordedModel>& models, int pass, sce
 void cSC43DRender::DrawFromPacket() {
     scene::MoverDrawing& drawing = movers_->drawing;
     scene::MoverPicture& picture = drawing.link.Current().body;
+    ShiftToStore(picture);
     drawContext_->SetViewProjection(picture.viewProjection);
     picture.tape.Play(*drawContext_, picture.before);
     std::vector<scene::MoverDrawing::Entry>* lists[2] = {&drawing.front, &drawing.back};
@@ -3322,6 +3718,28 @@ void cSC43DRender::DrawFromPacket() {
     }
     picture.tape.Play(*drawContext_, picture.highlights);
     picture.tape.Play(*drawContext_, picture.after);
+    drawContext_->ShiftView(0.0f, 0.0f);
+}
+
+// The packet may be of another view than the kept static view: it is drawn where that one shows its places.
+void cSC43DRender::ShiftToStore(const scene::MoverPicture& picture) {
+    const float scale = cSC4CameraControl::DevicePixelScale();
+    const cS3DVector2 moved = Pixels({picture.at[0], picture.at[1]}, storeAt_);
+    drawContext_->ShiftView(-2.0f * moved.x / (scale * static_cast<float>(viewportWidth_)), -2.0f * moved.y / (scale * static_cast<float>(viewportHeight_)));
+}
+
+cS3DVector2 cSC43DRender::ViewAt() const {
+    const cSC4CameraControl* control = const_cast<cSC43DRender*>(this)->GetCameraControl();
+    return control ? control->LevelOffset() : cS3DVector2{0.0f, 0.0f};
+}
+bool cSC43DRender::ViewMoved() const {
+    const cS3DVector2 moved = Pixels(storeAt_, ViewAt());
+    return moved.x != 0.0f || moved.y != 0.0f;
+}
+// From one LevelOffset to another in whole window pixels.
+cS3DVector2 cSC43DRender::Pixels(const cS3DVector2& from, const cS3DVector2& to) {
+    const float scale = cSC4CameraControl::DevicePixelScale();
+    return {std::nearbyint((to.x - from.x) * scale), std::nearbyint((to.y - from.y) * scale)};
 }
 
 // True: the model wants another render pass.
@@ -3480,9 +3898,9 @@ void cSC43DRender::DoSingleModelStaticDrawAddition(s3d::cIS3DModelInstance* mode
     drawContext_->SetViewUpdateReason(kViewUpdateDirtyRectModel);
     Set3DCameraView();
     drawContext_->SetRenderPass(0);
-    if (statics_ && thing == 0) {   // port: with the static view's scene, its number plus one
+    if (statics_ && !drawsFree_) {   // port: with the static view's scene, its number plus one
         SyncStatics();
-        if (const auto* element = static_cast<SC43DGridElement*>(model->GetCustomData()); element && (element->flags & 0x8) != 0) thing = element->thing;
+        if (const auto* element = model ? static_cast<SC43DGridElement*>(model->GetCustomData()) : nullptr; element && (element->flags & 0x8) != 0) thing = element->thing;
         // It left the static view since: the place is redrawn without it. (In lockstep as without the mod: it draws itself.)
         if (thing == 0 && platform::CitySimThreadMode() == platform::SimThreadMode::Normal) return DoPartialViewUpdate(rect, kViewUpdateDirtyRectPartial);
     }
@@ -3516,8 +3934,9 @@ void cSC43DRender::DoPartialViewUpdate(const cRZRect& rect, ViewUpdateReason rea
 void cSC43DRender::DoTranslatedViewUpdate(int dx, int dy) {
     // 0x100763ac6: restore the stored frame shifted by (dx, dy), redraw the two strips the shift uncovers, then save
     // the shifted region again. The eight cases are the sign combination of the two offsets.
-    if (inDraw_) return;
-    inDraw_ = true;
+    const bool picture = !drawsFree_;   // port: else the store's part alone, without the city (DrawKeptStatics)
+    if (picture && inDraw_) return;
+    if (picture) inDraw_ = true;
     // The blit: source rectangle in the store, destination in the frame, plus the two uncovered strips and the
     // region the store now describes.
     int sourceX = 0, sourceY = 0, destinationX = 0, destinationY = 0, width = 0, height = 0;
@@ -3529,9 +3948,11 @@ void cSC43DRender::DoTranslatedViewUpdate(int dx, int dy) {
     const bool down = dy > 0;
     const bool up = dy < 0;
     drawContext_->SetViewUpdateReason(kViewUpdateTranslated);
-    shakeX_ = 0;
-    shakeY_ = 0;
-    if (cameraControl_) cameraControl_->SetCameraPositionTweakAdd(subpixelImageBiasX_, subpixelImageBiasY_);
+    if (picture) {
+        shakeX_ = 0;
+        shakeY_ = 0;
+        if (cameraControl_) cameraControl_->SetCameraPositionTweakAdd(subpixelImageBiasX_, subpixelImageBiasY_);
+    }
     drawContext_->SetDefaultRenderStateUnilaterally();
     Set3DCameraView();
     if (fogEnabled_) drawContext_->SetFog(true, lightLevels_, fogStart_, fogEnd_);
@@ -3639,12 +4060,12 @@ void cSC43DRender::DoTranslatedViewUpdate(int dx, int dy) {
         }
     }
     std::optional<platform::CityFreePart> free;   // port
-    if (LetsCityGo()) {
+    if (picture && LetsCityGo()) {
         std::vector<cRZRect> places;
         for (const cRZRect& strip : {first, second})
             if (strip.right > strip.left && strip.bottom > strip.top)   // with the pixel that is added below
                 places.push_back({std::max(0, strip.left - 1), std::max(0, strip.top - 1), std::min(viewportWidth_, strip.right + 1), std::min(viewportHeight_, strip.bottom + 1)});
-        LetCityGo(free, places, false, false);
+        LetCityGo(free, places, false);
     }
     if (translationByPixels_) {
         // Port: the store moves by the exact frame pixels; the strips it uncovers are the logical ones above (the pixel movement
@@ -3678,6 +4099,7 @@ void cSC43DRender::DoTranslatedViewUpdate(int dx, int dy) {
         drawContainerRectValid_ = false;
     }
     Set3DCameraView();
+    if (!picture) return drawContext_->SetViewUpdateReason(kViewUpdateNone);
     IRender3DSettings& settings = RendererSettings();
     const bool turnOver = settings.DrawDynamicViewEnabled() && DrawMovingView();
     drawContext_->SetLighting(false);
@@ -3716,6 +4138,7 @@ void cSC43DRender::ProcessDirtyRectangleQueue() {
     // redraws the rectangle (kind 1 with reason 8, the rest with 7), then the store is refreshed if it went stale.
     processingDirtyRectangles_ = true;
     if (!dirtyRectangles_.empty()) {
+        if (statics_ && !drawsFree_) SyncStatics();   // port: a thing that is to be drawn alone may be gone
         for (DirtyRectangleQueueItem& item : dirtyRectangles_) {
             cRZRect rect = item.rect;
             const bool visible = rect.right > 0 && rect.left < viewportWidth_ && rect.bottom > 0 &&
@@ -3743,27 +4166,20 @@ void cSC43DRender::ProcessDirtyRectangleQueue() {
     processingDirtyRectangles_ = false;
 }
 
-// ---------------------------------------------------------------------------------------------
-// Draw
-// ---------------------------------------------------------------------------------------------
-void cSC43DRender::Draw() {
-    // 0x1007659f6: one frame. A pending translated update is tried first; the static view is restored from (or saved
-    // into) the backing store, the dynamic view and the two view-object lists follow, then the UI camera is restored.
-    // Port (built-in mod "simthread"): without the city the last picture is drawn again; where there is none this one waits.
-    if (movers_ && !platform::OwnsCityLock()) {
-        if (DrawKept()) return;
-        platform::CityNeed(platform::CityNeedReason::Store);
+// What the view has moved since the static view was drawn: the store is shifted, the rest drawn anew. False: it has not, or all of it is
+// to be drawn. (Port: Draw's own lines, for pictures without the city too. While the city's camera moves in steps, the way is measured
+// between the two places; else the messages add it up, as in the original.)
+bool cSC43DRender::FindsTranslation() const { return movers_ && platform::CityWorkerExists() && platform::CitySimThreadMode() == platform::SimThreadMode::Normal; }
+bool cSC43DRender::TranslateView() {
+    const cS3DVector2 at = ViewAt();
+    if (FindsTranslation()) {
+        const cS3DVector2 pixels = Pixels(storeAt_, at);
+        viewPixelOffsetX_ = static_cast<int>(pixels.x);
+        viewPixelOffsetY_ = static_cast<int>(pixels.y);
+        viewOffsetX_ = static_cast<int>(std::nearbyint(at.x - storeAt_.x));
+        viewOffsetY_ = static_cast<int>(std::nearbyint(at.y - storeAt_.y));
     }
-    storeKept_ = false;   // until this picture is one
-    if (DrawsLevel()) ShakeCamera(0, 0);   // before anything asks where a place is on the screen
-    IRender3DSettings& settings = RendererSettings();
-    if (redrawAll_) RedrawWholeView(kViewUpdateForceFullRedraw);   // port: before the view is moved; TakeRedraws ends it
-    // Port (built-in mod "moderncamera"): once the mod has tilted the view (never while it is off), a camera pitch other than
-    // the grid's is taken up here, before the frame's translated update and its queries of the grid. So is the mod turned off
-    // over a grid still in a tilted one's order, whatever its pitch: the rebuild restores the classic order (ReplaceQuadGrid).
-    if (!inDraw_ && moderncamera::PitchGeneration() != 0 && viewUtilities_ &&
-        (viewUtilities_->PitchAngle() != gridPitch_ || (gridTilted_ && !moderncamera::On())))
-        DoViewPitchChange();
+    storeAt_ = at;
     // Port: at a UI scale other than 1 the frame is finer than the logical viewport; the store then moves by the exact frame pixels
     // and the logical offset (for the uncovered strips and the dirty rectangles) is the pixel movement rounded away from zero.
     const float pixelScale = cSC4CameraControl::DevicePixelScale();
@@ -3780,12 +4196,37 @@ void cSC43DRender::Draw() {
     translationPixelY_ = viewPixelOffsetY_;
     viewPixelOffsetX_ = 0;
     viewPixelOffsetY_ = 0;
-    if (viewOffsetX_ != 0 || viewOffsetY_ != 0) {
-        // Port: settled first. The update may let the city go, and a step asks for it from then on (PictureCauses).
-        if (AttemptTranslatedViewUpdate(std::exchange(viewOffsetX_, 0), std::exchange(viewOffsetY_, 0))) {
-            ApplyViewEffects();
-            return;
-        }
+    if (viewOffsetX_ == 0 && viewOffsetY_ == 0) return false;
+    return AttemptTranslatedViewUpdate(std::exchange(viewOffsetX_, 0), std::exchange(viewOffsetY_, 0));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Draw
+// ---------------------------------------------------------------------------------------------
+void cSC43DRender::Draw() {
+    // 0x1007659f6: one frame. A pending translated update is tried first; the static view is restored from (or saved
+    // into) the backing store, the dynamic view and the two view-object lists follow, then the UI camera is restored.
+    // Port (built-in mod "simthread"): without the city the last picture is drawn again; where there is none this one waits.
+    if (movers_ && !platform::OwnsCityLock()) {
+        if (DrawKept()) return;
+        platform::CityNeed(platform::CityNeedReason::Store);
+    }
+    if (movers_) TakeCameraMail(), TakeCityView();
+    kept_ = stepsStatics_ = takesStep_ = false;   // until this picture is one
+    if (statics_) AcquireStatics();   // what a step sent and no picture took
+    if (movers_) taken_ = made_.load();   // this one is newer than that
+    if (DrawsLevel()) ShakeCamera(0, 0);   // before anything asks where a place is on the screen
+    IRender3DSettings& settings = RendererSettings();
+    if (redrawAll_ || (statics_ && statics_->drawing.redrawAll)) RedrawWholeView(kViewUpdateForceFullRedraw);   // port: before the view is moved; TakeRedraws ends it
+    // Port (built-in mod "moderncamera"): once the mod has tilted the view (never while it is off), a camera pitch other than
+    // the grid's is taken up here, before the frame's translated update and its queries of the grid. So is the mod turned off
+    // over a grid still in a tilted one's order, whatever its pitch: the rebuild restores the classic order (ReplaceQuadGrid).
+    if (!inDraw_ && moderncamera::PitchGeneration() != 0 && viewUtilities_ &&
+        (viewUtilities_->PitchAngle() != gridPitch_ || (gridTilted_ && !moderncamera::On())))
+        DoViewPitchChange();
+    if (TranslateView()) {   // Port: settled first. The update may let the city go, and a step asks for it from then on (PictureCauses).
+        ApplyViewEffects();
+        return;
     }
     if (inDraw_) return;
     inDraw_ = true;
@@ -3795,9 +4236,7 @@ void cSC43DRender::Draw() {
     // 0x100765a93: the model changes queued since the last frame are applied before the static view pass.
     if (!modelChanges_.empty()) ProcessModelChangeQueue();
     // Port: what is redrawn is settled here, while the picture has the city.
-    const bool cleanup = mbBackingStoreEnabled && viewCleanupPending_ && settings.ViewCleanupEnabled() && ViewCleanupDue();
-    const bool dirty = mbBackingStoreEnabled && !dirtyRectangles_.empty() &&
-                       (drawCounter_ < dirtyAgeBase_ || dirtyAgeBase_ + settings.DirtyRectangleMaxAgeFrames() < drawCounter_);
+    const bool cleanup = CleanupIsDue(), dirty = DirtyIsDue();
     std::optional<platform::CityFreePart> free;
     if (LetsCityGo()) {
         std::vector<cRZRect> places;
@@ -3806,8 +4245,28 @@ void cSC43DRender::Draw() {
         for (const DirtyRectangleQueueItem& item : dirtyRectangles_)
             if (dirty) places.push_back(item.rect);
         if (!mbBackingStoreEnabled) ClearDirtyRectangleQueue();   // as below
-        LetCityGo(free, places, dirty, true);
+        LetCityGo(free, places, true);
     }
+    DrawStaticPart(cleanup, dirty);
+    const bool turnOver = settings.DrawDynamicViewEnabled() && DrawMovingView(true);
+    drawContext_->SetLighting(false);
+    drawContext_->SetFog(false, nullptr, 3.4028235e38f, 3.4028235e38f);
+    SetUICameraView();
+    if (!turnOver) SettleShake();
+    drawContext_->SetViewUpdateReason(kViewUpdateNone);
+    if (!turnOver) inDraw_ = false;
+    ApplyViewEffects();
+}
+
+bool cSC43DRender::CleanupIsDue() { return mbBackingStoreEnabled && viewCleanupPending_ && RendererSettings().ViewCleanupEnabled() && ViewCleanupDue(); }
+bool cSC43DRender::DirtyIsDue() const {
+    return mbBackingStoreEnabled && !dirtyRectangles_.empty() &&
+           (drawCounter_ < dirtyAgeBase_ || dirtyAgeBase_ + RendererSettings().DirtyRectangleMaxAgeFrames() < drawCounter_);
+}
+
+// Draw's static view: out of the store, with what is due drawn anew, or all of it. Without the city it is drawn with the drawing's own view.
+void cSC43DRender::DrawStaticPart(bool cleanup, bool dirty) {
+    IRender3DSettings& settings = RendererSettings();
     drawContext_->SetDefaultRenderStateUnilaterally();
     drawContext_->SetLighting(false);
     bool restored = false;
@@ -3833,13 +4292,13 @@ void cSC43DRender::Draw() {
     }
     static const bool bsDebug = std::getenv("SC4_BSDEBUG") != nullptr;   // the backing store state per frame, when it changes
     if (platform::HeliTraceOpen() || platform::HeliTraceEveryTick())   // every frame of the helicopter trace window
-        std::fprintf(stderr, "render: frame %u backing store enabled %d valid %d restored %d, %zu model changes, %zu dirty rectangles\n",
-                     drawCounter_, int(mbBackingStoreEnabled), int(backingStoreValid_), int(restored), modelChanges_.size(),
+        std::fprintf(stderr, "render: frame %u backing store enabled %d valid %d restored %d, %zu dirty rectangles\n",
+                     drawCounter_, int(mbBackingStoreEnabled), int(backingStoreValid_), int(restored),
                      dirtyRectangles_.size());
     if (bsDebug) {
         static int lastState = -1;
         const int state = int(mbBackingStoreEnabled) | int(backingStoreValid_) << 1 | int(restored) << 2;
-        if (state != lastState) std::fprintf(stderr, "bs: frame %u enabled %d valid %d restored %d changes %zu dirty %zu\n", drawCounter_, int(mbBackingStoreEnabled), int(backingStoreValid_), int(restored), modelChanges_.size(), dirtyRectangles_.size());
+        if (state != lastState) std::fprintf(stderr, "bs: frame %u enabled %d valid %d restored %d dirty %zu\n", drawCounter_, int(mbBackingStoreEnabled), int(backingStoreValid_), int(restored), dirtyRectangles_.size());
         lastState = state;
     }
     Set3DCameraView();
@@ -3893,14 +4352,6 @@ void cSC43DRender::Draw() {
         captureDirtyRectangles_ = false;
         Set3DCameraView();
     }
-    const bool turnOver = settings.DrawDynamicViewEnabled() && DrawMovingView(true);
-    drawContext_->SetLighting(false);
-    drawContext_->SetFog(false, nullptr, 3.4028235e38f, 3.4028235e38f);
-    SetUICameraView();
-    if (!turnOver) SettleShake();
-    drawContext_->SetViewUpdateReason(kViewUpdateNone);
-    if (!turnOver) inDraw_ = false;
-    ApplyViewEffects();
 }
 
 void cSC43DRender::SettleShake() {
@@ -3929,7 +4380,7 @@ void cSC43DRender::ApplyViewEffects() {
     if (!mpGDriver || !camera_ || !gd::CurrentViewEffectSettings().Any()) return;
     gd::IViewEffects* effects = nullptr;
     if (!mpGDriver->Punt(gd::kViewEffectsExtension, &effects) || !effects) return;
-    effects->ApplyToView(0, 0, static_cast<int>(viewportWidth_), static_cast<int>(viewportHeight_), camera_->ProjectionMatrix());
+    effects->ApplyToView(0, 0, static_cast<int>(viewportWidth_), static_cast<int>(viewportHeight_), GetCamera()->ProjectionMatrix());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -4075,7 +4526,7 @@ bool cSC43DRender::PickTerrain(int x, int y, float* out, bool groundPlane, bool 
     IRender3DHost* host = Render3DHost();
     if (!camera_ || !host) return false;
     cS3DVector3 origin, direction;
-    if (!camera_->GetEyeRay(cS3DVector2{static_cast<float>(x), static_cast<float>(y)}, origin, direction)) return false;
+    if (!GetCamera()->GetEyeRay(cS3DVector2{static_cast<float>(x), static_cast<float>(y)}, origin, direction)) return false;
     const float length = std::sqrt(direction.x * direction.x + direction.y * direction.y + direction.z * direction.z);
     if (length > 0.0f) { direction.x /= length; direction.y /= length; direction.z /= length; }
     return PickTerrain(&origin.x, &direction.x, out, groundPlane, includeWater);
@@ -4163,7 +4614,7 @@ bool cSC43DRender::PickTerrainAlways(int x, int y, float* out, bool includeWater
     IRender3DHost* host = Render3DHost();
     if (!camera_ || !host) return false;
     cS3DVector3 origin, direction;
-    if (!camera_->GetEyeRay(cS3DVector2{static_cast<float>(x), static_cast<float>(y)}, origin, direction)) return false;
+    if (!GetCamera()->GetEyeRay(cS3DVector2{static_cast<float>(x), static_cast<float>(y)}, origin, direction)) return false;
     const float length = std::sqrt(direction.x * direction.x + direction.y * direction.y + direction.z * direction.z);
     if (length > 0.0f) { direction.x /= length; direction.y /= length; direction.z /= length; }
     return PickTerrainAlways(&origin.x, &direction.x, out, includeWater);
@@ -4172,7 +4623,7 @@ bool cSC43DRender::PickTerrainAlways(int x, int y, float* out, bool includeWater
 bool cSC43DRender::Pick(int x, int y, cISC4OccupantFilter* filter, s3d::cIS3DModelInstance*& out) {   // i386 0x00504220
     if (!camera_) return false;
     cS3DVector3 origin, direction;
-    camera_->GetEyeRay(cS3DVector2{static_cast<float>(x), static_cast<float>(y)}, origin, direction);
+    GetCamera()->GetEyeRay(cS3DVector2{static_cast<float>(x), static_cast<float>(y)}, origin, direction);
     return Pick(x, y, &origin.x, &direction.x, filter, out);
 }
 
@@ -4327,6 +4778,12 @@ void cSC43DRender::UpdateVisibleTerrainMetrics() {
                      centre[1], centre[2], reach, rect[0], rect[1], rect[2], rect[3], citySizeX_, citySizeZ_);
 }
 
+platform::TurnNeeds::Need cSC43DRender::Needs(cIGZMessage2* message) const {
+    const std::uint32_t type = message->GetType();
+    const bool zoomed = movers_ && (type == kMsgCameraZoomRotationChanged || type == kMsgCameraZoomRotationDone || type == kMsgCameraMagnificationChanged);
+    return zoomed || (statics_ && type == 0x870bc918) ? Need::City : Need::Now;
+}
+
 bool cSC43DRender::DoMessage(cIGZMessage2* message) {
     // 0x100762b36 (i386 0x0050be0e). PARTIAL: the camera zoom / rotation, the view translation, the terrain dirty
     // rectangles, the full redraws, the property reload, the city size and the visible terrain metrics (0x26d31ec1 /
@@ -4341,6 +4798,20 @@ bool cSC43DRender::DoMessage(cIGZMessage2* message) {
         const auto* oldView = static_cast<const int*>(standard->GetVoid1());   // {zoom, rotation}
         const auto* newView = static_cast<const int*>(standard->GetVoid2());
         if (!oldView || !newView) return true;
+        if (movers_ && !platform::OnMainThread()) {   // port: a step or a tick has a new view: the city's part of what follows (ShowStepView)
+            if (!modelChanges_.empty()) ProcessModelChangeQueue();
+            const bool zoomed = type == 0xa6b79602;
+            if (zoomed) {
+                const std::lock_guard<std::mutex> lock(mailMutex_);
+                takenView_ = {cameraControl_->GetVirtualZoom(), cameraControl_->Rotation()};
+                ++cityView_;
+            }
+            if (zoomed ? oldView[0] == newView[0] : oldView[1] == newView[1]) return true;
+            RebuildQuadGrid(oldView[0], oldView[1], newView[0], newView[1]);
+            viewUtilities_->BuildDrawFrustumDataFromViewportRect(drawFrustumRect_, drawFrustumRect_ + 2);
+            if (zoomed) ReevaluateBackingStoreObjectFlags();
+            return true;
+        }
         if (type == 0xa6b79601) {   // the rotation changed
             if (oldView[1] != newView[1]) DoViewRotationChange2(oldView[0], oldView[1], newView[0], newView[1]);
             return true;

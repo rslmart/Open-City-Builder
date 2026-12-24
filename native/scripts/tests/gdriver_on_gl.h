@@ -116,7 +116,7 @@ private:
         gl_->TexParameteri(sgl::gl::TEXTURE_2D, 0x2801, minMap[min_[0] & 7]);
         gl_->TexParameteri(sgl::gl::TEXTURE_2D, 0x2802, wrapS_[0] == 2 ? 0x2900 : 0x2901);
         gl_->TexParameteri(sgl::gl::TEXTURE_2D, 0x2803, wrapT_[0] == 2 ? 0x2900 : 0x2901);
-        const bool hasAlpha = nSGLDX7::GetFormatInfoNumAlphaBits(static_cast<int>(t.format)) > 1;
+        const bool hasAlpha = t.format > 1;   // as cTextureManager::HasAlpha @ 0x10060bd20
         if (env_[0] == 0) {   // replace
             gl_->TexEnvi(0x2300, 0x8571, 0x1e01); gl_->TexEnvi(0x2300, 0x8580, 0x1702);
             gl_->TexEnvi(0x2300, 0x8572, 0x1e01); gl_->TexEnvi(0x2300, 0x8588, 0x1702);

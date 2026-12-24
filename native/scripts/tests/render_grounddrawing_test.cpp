@@ -47,8 +47,9 @@ struct City {
     struct Overlay { OverlayResource value; bool alive = false; Handle handle; };
     struct Tile { Handle handle; };
     std::vector<Overlay> overlays[kGroundLayers];
-    std::vector<float> heights, crests;
-    std::vector<Tile> heightTiles, crestTiles;
+    std::vector<float> values[3];   // heights, crests, splits
+    std::vector<float>&heights = values[0], &crests = values[1], &splits = values[2];
+    std::vector<Tile> tilesSent[3];
     std::vector<std::int32_t> colStart, colEnd;
     ShadowView shadows;
     DecalView decals;
@@ -64,6 +65,7 @@ struct City {
     const OverlayResource* Overlay(int layer, std::uint32_t slot) const { return overlays[layer][slot].alive ? &overlays[layer][slot].value : nullptr; }
     int TextureId(const OverlayResource& o) const { return o.textureId; }
     float Height(int x, int z) const { return heights[static_cast<std::size_t>(z * verts + x)]; }
+    bool Flipped(int x, int z) const { return splits[static_cast<std::size_t>(z * verts + x)] != 0.0f; }
     float Falloff(const cS3DVector2& p) const { return hill.Strength(crests[static_cast<std::size_t>(static_cast<int>(p.y / 16.0f) * verts + static_cast<int>(p.x / 16.0f))]); }
     void Visiting(int, std::uint32_t, const OverlayResource&, int) const {}
     void OutOfView(const OverlayResource&) const {}
@@ -77,25 +79,26 @@ struct City {
         if (o.handle) link.Change(o.handle, copy, sizeof *copy);
         else o.handle = link.Insert(copy, sizeof *copy);
     }
-    void SendTile(int tile, bool height) {
-        auto* copy = new TileResource(height ? GroundResource::Kind::Heights : GroundResource::Kind::Crests);
+    void SendTile(int tile, std::size_t which) {
+        constexpr GroundResource::Kind kinds[3] = {GroundResource::Kind::Heights, GroundResource::Kind::Crests, GroundResource::Kind::Splits};
+        auto* copy = new TileResource(kinds[which]);
         ++made;
         copy->tilesX = copy->tilesZ = tiles;
         copy->tile = tile;
         const int left = tile % tiles * kTileSide, top = tile / tiles * kTileSide;
         for (int z = top; z < std::min(verts, top + kTileSide); ++z)
             for (int x = left; x < std::min(verts, left + kTileSide); ++x)
-                copy->values[(z - top) * kTileSide + x - left] = (height ? heights : crests)[static_cast<std::size_t>(z * verts + x)];
-        Tile& t = (height ? heightTiles : crestTiles)[static_cast<std::size_t>(tile)];
+                copy->values[(z - top) * kTileSide + x - left] = values[which][static_cast<std::size_t>(z * verts + x)];
+        Tile& t = tilesSent[which][static_cast<std::size_t>(tile)];
         if (t.handle) link.Change(t.handle, copy, sizeof *copy);
         else t.handle = link.Insert(copy, sizeof *copy);
     }
     void Everything() {
         link.BeginEpoch(++epoch);
         link.BeginBaseline();
-        heightTiles.assign(static_cast<std::size_t>(tiles * tiles), {});
-        crestTiles = heightTiles;
-        for (int t = 0; t < tiles * tiles; ++t) { SendTile(t, true); SendTile(t, false); }
+        for (auto& sent : tilesSent) sent.assign(static_cast<std::size_t>(tiles * tiles), {});
+        for (int t = 0; t < tiles * tiles; ++t)
+            for (std::size_t which = 0; which < 3; ++which) SendTile(t, which);
         for (auto& layer : overlays)
             for (auto& o : layer) { o.handle = {}; if (o.alive) SendOverlay(o); }
         link.EndBaseline();
@@ -103,7 +106,7 @@ struct City {
     void Load(int size) {
         cells = size; verts = size + 1; tiles = (verts + kTileSide - 1) / kTileSide;
         heights.assign(static_cast<std::size_t>(verts * verts), 0.0f);
-        crests = heights;
+        crests = splits = heights;
         for (float& h : heights) h = 240.0f + Real(20.0f);
         for (auto& layer : overlays) layer.clear();
         colStart.assign(static_cast<std::size_t>(size), 0);
@@ -148,10 +151,11 @@ struct City {
             }
         } else if (kind < 16) {
             const std::size_t vertex = Random(static_cast<std::uint32_t>(heights.size()));
-            const bool height = Random(2);
-            (height ? heights : crests)[vertex] += height ? 3.0f : 20.0f;
+            const std::size_t which = Random(3);
+            if (which == 2) splits[vertex] = 1.0f - splits[vertex];
+            else values[which][vertex] += which == 0 ? 3.0f : 20.0f;
             const int x = static_cast<int>(vertex) % verts, z = static_cast<int>(vertex) / verts;
-            SendTile(z / kTileSide * tiles + x / kTileSide, height);
+            SendTile(z / kTileSide * tiles + x / kTileSide, which);
         } else if (kind == 16) hill.nightFade = Real(1.0f);
         else if (kind == 17) shadows.rgb[0] = static_cast<std::uint8_t>(Random(255));
         else if (kind == 18) colEnd[Random(static_cast<std::uint32_t>(cells))] = static_cast<std::int32_t>(Random(static_cast<std::uint32_t>(cells)));
@@ -241,6 +245,12 @@ int main() {
     city.Publish();
     drawing.Prepare();
     CHECK(drawing.shadowBuilds + drawing.decalBuilds == builds && drawing.Ready(city.serial));
+    // The drawing's own view moves without a packet: the arrays go by its rows, and are the packet's again with that one's.
+    const scene::ViewRows none{true, 0, 0, nullptr, nullptr};
+    drawing.Build(&none);
+    CHECK(!drawing.Ready(city.serial) && Sum(drawing.shadows, drawing.decals) != city.sums.at(city.serial));
+    drawing.Build();
+    CHECK(drawing.Ready(city.serial) && Sum(drawing.shadows, drawing.decals) == city.sums.at(city.serial));
     CHECK(!drawing.HasSurface(city.serial));   // this city never sends the water: no picks on the copy
 
     drawing.Drop();

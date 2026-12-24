@@ -134,18 +134,34 @@ public:
 
     // Takes the newest packet, if there is one, and builds what no longer fits it. The picture before is drawn by now.
     void Prepare() {
+        if (Take()) Build();
+    }
+    // The first half: reads the link. True: there was a packet and it is whole.
+    bool Take() {
         link.FinishPicture(picture_);
-        if (!link.Acquire(++picture_, [this](const GroundResource* before, const GroundResource* now) { Apply(before, now); })) return;
+        if (!link.Acquire(++picture_, [this](const GroundResource* before, const GroundResource* now) { Apply(before, now); })) return false;
+        built_ = false;
         ready_ = link.Current().complete;
         whole_ = ready_ && grids_[kHeights].Whole(link.Current().body) && grids_[kSplits].Whole(link.Current().body) && grids_[kWater].Whole(link.Current().body);
         lightRevision_ = 0;
-        if (!ready_) return;
+        if (!ready_) return false;
         const GroundPicture& in = link.Current().body;
         if (light_) lightRevision_ = in.light;
         vertsX_ = in.vertsX;
         vertsZ_ = in.vertsZ;
-        if (shadowsStale_ || !(in.hill == hill_) || !SameView(in.shadows.view, shadowView_.view)) {
-            shadowView_.Set(in.shadows.view);
+        return true;
+    }
+    // The second: the arrays, which hold only what is within the rows in view. They read no link, so this may be done for every picture
+    // while the drawing's own view moves; drawn: its rows, in place of the packet's.
+    void Build(const ViewRows* drawn = nullptr) {
+        if (!ready_) return;
+        built_ = !drawn;
+        const GroundPicture& in = link.Current().body;
+        ShadowView shadowView = in.shadows.view;
+        DecalView decalView = in.decals.view;
+        if (drawn) shadowView.rows = decalView.rows = *drawn;
+        if (shadowsStale_ || !(in.hill == hill_) || !SameView(shadowView, shadowView_.view)) {
+            shadowView_.Set(shadowView);
             hill_ = in.hill;
             shadows = {};
             shadowsUsed.clear();
@@ -154,8 +170,8 @@ public:
             shadowsStale_ = false;
             ++shadowBuilds;
         }
-        if (decalsStale_ || !SameView(in.decals.view, decalView_.view)) {
-            decalView_.Set(in.decals.view);
+        if (decalsStale_ || !SameView(decalView, decalView_.view)) {
+            decalView_.Set(decalView);
             decals.draws.clear();
             decals.vertices.clear();
             decalsUsed.clear();
@@ -165,8 +181,8 @@ public:
             ++decalBuilds;
         }
     }
-    // The arrays are those of the packet with this number.
-    bool Ready(std::uint64_t serial) { return ready_ && link.Current().body.serial == serial; }
+    // The arrays are those of the packet with this number, and for its own view.
+    bool Ready(std::uint64_t serial) { return built_ && ready_ && link.Current().body.serial == serial; }
 
     // ---- the terrain view's part ----
     // What came since the view last looked. It takes them out; the cells only while it follows this copy.
@@ -217,6 +233,11 @@ public:
     bool HasSurface(std::uint64_t serial) { return whole_ && ready_ && link.Current().body.serial >= serial; }   // false: only older packets, or a tile is missing
     Surface CurrentSurface() { return {*this, link.Current().body}; }
 
+    std::size_t ArrayBytes() const {   // of the prepared shadows and decals
+        std::size_t vertices = decals.vertices.capacity();
+        for (const auto& [look, triangles] : shadows.batches) vertices += triangles.capacity();
+        return vertices * sizeof(GroundVertex);
+    }
     // Nothing is kept: everything goes to the return list (the caller holds the city).
     void Drop() {
         ready_ = whole_ = false;
@@ -243,6 +264,7 @@ public:
     std::vector<const OverlayResource*> shadowsUsed, decalsUsed;   // whose textures the arrays name; alive as long as the arrays stand
     unsigned shadowBuilds = 0, decalBuilds = 0;
     std::uint64_t sentLight = 0;   // the city's: the light revision of its last packet; 0: that packet is not whole
+    std::uint64_t sent = 0;        // the city's: the serial of the last whole one
 
 private:
     template <class Value>
@@ -278,6 +300,7 @@ private:
         const OverlayResource* Overlay(int layer, std::uint32_t slot) const { return ground.overlays_[layer][slot]; }
         int TextureId(const OverlayResource& overlay) { used.push_back(&overlay); return overlay.textureId; }
         float Height(int x, int z) const { return ground.grids_[kHeights].At(x, z); }
+        bool Flipped(int x, int z) const { return ground.grids_[kSplits].At(x, z) != 0.0f; }
         float Falloff(const cS3DVector2& position) const {   // a centre off the map: 0; the city would read a crest beside the array
             if (!in.hill.known) return 1.0f;
             const int x = static_cast<int>(std::floor(position.x * 0.0625f)), z = static_cast<int>(std::floor(position.y * 0.0625f));
@@ -333,8 +356,8 @@ private:
             } else {
                 const int grid = static_cast<int>(r->kind) - static_cast<int>(GroundResource::Kind::Heights);
                 Apply(grids_[grid], *static_cast<const TileResource*>(r), r == now, grid == kHeights ? kPartHeights : grid == kWater ? kPartWater : 0);
-                if (r->kind <= GroundResource::Kind::Crests) shadowsStale_ = true;
-                if (r->kind == GroundResource::Kind::Heights) decalsStale_ = true;
+                if (r->kind <= GroundResource::Kind::Crests || grid == kSplits) shadowsStale_ = true;
+                if (grid == kHeights || grid == kSplits) decalsStale_ = true;
             }
         }
     }
@@ -350,7 +373,7 @@ private:
     }
 
     std::uint64_t picture_ = 0;
-    bool ready_ = false, whole_ = false, shadowsStale_ = true, decalsStale_ = true;
+    bool ready_ = false, built_ = false, whole_ = false, shadowsStale_ = true, decalsStale_ = true;
     KeptView<ShadowView> shadowView_;   // what the arrays were built for
     KeptView<DecalView> decalView_;
     HillShade hill_;

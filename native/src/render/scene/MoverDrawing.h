@@ -58,11 +58,26 @@ struct Quadrant {
     std::uint32_t begin = 0, end = 0;   // in `order`
 };
 
+// What a picture is made for besides the place of the view: a picture with another key cannot be drawn by shifting it.
+struct ViewKey {
+    std::int32_t zoom = -1, rotation = 0;
+    std::uint32_t epoch = 0;   // the city's number (SceneLink's epoch). The data view is not asked for: a picture shows the one it was made
+                               // with, and what it hides or shows comes as changes of things
+    friend bool operator==(const ViewKey&, const ViewKey&) = default;
+};
+
 struct MoverPicture {
+    // The packets that this picture is made of besides this one, which is published last: the static view's mark, the ground's serial.
+    std::uint64_t statics = 0, ground = 0;
+    // The city's camera when the picture was made.
+    ViewKey key;
+    float at[2] = {};               // where its view stands (cSC4CameraControl::LevelOffset), without
+    std::int32_t shake[2] = {};     // the screen's shake, in pixels
     ModelView view;
     ViewProjection viewProjection;
     float projection[4] = {};                        // DepthKey's
-    std::int32_t x0 = 0, z0 = 0, x1 = -1, z1 = -1;   // the quadrants in view
+    std::int32_t x0 = 0, z0 = 0, x1 = -1, z1 = -1;   // the quadrants in view of the picture that is drawn,
+    std::int32_t madeX0 = 0, madeZ0 = 0, madeX1 = -1, madeZ1 = -1;   // and those that the city's side looked at
     std::vector<Quadrant> quadrants;                 // by x, then z
     std::vector<std::uint32_t> order;                // places in `moving`, in the quadrants' own order (equal keys depend on it)
     std::vector<Moving> moving;

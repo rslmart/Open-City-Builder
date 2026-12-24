@@ -8,11 +8,9 @@
 #include <cstdlib>
 #include <map>
 #include <cstring>
-#include <deque>
 #include <utility>
 #include <vector>
 
-#include "app/InTurn.h"
 #include "app/NativeAudio.h"
 #include "app/NativeCityView.h"
 #include "app/NativeZoneTool.h"
@@ -648,8 +646,6 @@ public:
 
 };
 
-std::deque<std::pair<std::uint32_t, bool>> g_dataViews;   // SetToolDataView's: with the city
-
 class UIHost final : public sc4::INetworkToolUIHost {
 public:
     void PlaySound(std::uint32_t id) override { PlayGameSound(id); }
@@ -746,25 +742,16 @@ InputHost g_inputHost;
 
 }  // namespace
 
+// Where the tool runs: on the simulation thread (mod "simthread") the data view changes there, and its windows are told (cSC4WinMapView).
 void SetToolDataView(std::uint32_t view, bool on) {
-    g_dataViews.emplace_back(view, on);
-    InTurn([] {
-        while (!g_dataViews.empty()) {
-            const auto [id, enter] = g_dataViews.front();
-            g_dataViews.pop_front();
-            cIGZUnknown* unknown = g_view ? g_view->GetViewManager() : nullptr;   // the map view, iid 0x67c5bede
-            if (!unknown) continue;
-            auto* manager = static_cast<sc4::cISC4ViewManager*>(unknown);
-            if (enter) manager->PushView(id);
-            else manager->PopView(id);
-            unknown->Release();
-        }
-    });
+    sc4::cISC4ViewManager* manager = g_view ? g_view->DataViews() : nullptr;   // the map view
+    if (!manager) return;
+    if (on) manager->PushView(view);
+    else manager->PopView(view);
 }
 
 void InstallNetworkTool(sc4::cSC4View3DWin& view, cISC4City* city) {
     g_view = &view;
-    g_dataViews.clear();
     sc4::SetNetworkToolHost(&g_toolHost);
     // The tile rules (RUL files) the solver matches drags against, once.
     static bool rulesLoaded = false;

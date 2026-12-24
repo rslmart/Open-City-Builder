@@ -89,6 +89,7 @@ static_assert(offsetof(cSC4PickContext, maxDistance) == 0x30, "pick context layo
 class IViewUtilitiesHost {
 public:
     virtual ~IViewUtilitiesHost() = default;
+    virtual bool Drawing() const { return false; }   // port: the view is the drawing's own
     virtual s3d::cS3DCamera* GetCamera() = 0;   // cSC43DRender vslot 0x70, called at 0x1001745da / 0x100175444 / 0x1001762f0
 };
 

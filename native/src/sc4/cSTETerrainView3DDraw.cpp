@@ -707,7 +707,6 @@ std::uint8_t cSTETerrainView3D::PlumbingCell(std::int32_t x, std::int32_t z, boo
         bool found = host_->NetworkHiddenTriangles(x, z, flipped, evenHidden, oddHidden);
         bool local_f9 = true;
         if (found) {
-            local_f9 = !evenHidden || !oddHidden ? true : false;
             local_f9 = (!evenHidden) || (!oddHidden);
             bVar17 = oddHidden && evenHidden;
         }

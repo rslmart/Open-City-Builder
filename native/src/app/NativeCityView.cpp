@@ -53,6 +53,7 @@
 #include "sc4/cSC4City.h"
 #include "sc4/cSTETerrain.h"
 #include "sc4/TerrainWalks.h"
+#include "sc4/cSTETerrainView3D.h"
 #include "sc4/ISC4City.h"
 #include "sc4/OccupantManager.h"
 #include "sc4/SCPropertyHelp.h"
@@ -71,6 +72,7 @@
 #include <map>
 
 namespace native {
+extern sc4::cSTETerrainView3D* g_terrainView;   // NativeTerrainView.cpp
 void InstallRender3DStub();   // NativeRender3DHost.cpp: the city's renderer host
 namespace {
 
@@ -257,11 +259,21 @@ public:
             MailCameraMessage(message, static_cast<cGZMessageServer2*>(SL::spMS2), {TerrainViewListener(), render});
             return;
         }
+        if (!platform::OnMainThread()) {   // the city's camera follows the drawing's (cSC43DRender::TakeCameraMail), which the terrain view goes by
+            if (message->GetType() != sc4::kMsgCameraChangedBy) {
+                static_cast<cGZMessageServer2*>(SL::spMS2)->MessageSendTo(message, [](cIGZMessageTarget2* target) { return target != TerrainViewListener(); });
+            } else if (render) {   // its picks are not the pointer's
+                const bool marks = g_terrainView && g_terrainView->SetAutomaticCellCursorUpdateStatus(false);
+                render->UpdateVisibleTerrainMetrics();
+                if (g_terrainView) g_terrainView->SetAutomaticCellCursorUpdateStatus(marks);
+            }
+            return;
+        }
         g_cityInbox.First();
         SL::spMS2->MessageSend(message);
     }
     bool HasViewUtilities() override { return render && render->GetViewUtilities(); }
-    void UpdateViewUtilities(sc4::cSC4CameraControl* control) override { render->GetViewUtilities()->UpdateCameraPosition(control); }
+    void UpdateViewUtilities(sc4::cSC4CameraControl* control) override { render->ViewUtilitiesOf(control)->UpdateCameraPosition(control); }
     void GetCityCornerPosition(int corner, cS3DVector3& out) override {
         if (HasViewUtilities()) render->GetViewUtilities()->GetCityCornerPosition(corner, &out.x);
     }
@@ -331,6 +343,7 @@ void ProbeBuildingsAt(float x, float z, float radius) {
 
 sc4::cSC43DRender* g_cityRender = nullptr;
 sc4::cSC43DRender* CityRenderer() { return g_cityRender; }
+void TakeCameraMail() { if (g_cityRender) g_cityRender->TakeCameraMail(); }
 
 void PickOccupantAt(int x, int y, int kind) {
     s3d::cIS3DModelInstance* model = nullptr;

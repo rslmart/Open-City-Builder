@@ -110,6 +110,11 @@ struct RecordHost final : sc4::ICellTextureModelHost {
     const sc4::CellTextureBinding* TextureBinding(std::uint32_t instance) override {   // zoom 1 has one of its own
         return instance == 0x2500 ? &bindings[0] : instance == 0x2501 ? &bindings[1] : nullptr;
     }
+    bool late = false;
+    bool DrawnTexture(std::uint32_t instance, sc4::CellTextureBinding& out) override {
+        if (late) out.late = true;
+        return !late && ICellTextureModelHost::DrawnTexture(instance, out);
+    }
     bool LightColor(const cS3DVector3& position, const cS3DVector3& normal, std::uint8_t rgb[3]) override {
         const cS3DVector3 colour = ground.LightColorAt(normal, position);
         rgb[0] = scene::LightByte(colour.x); rgb[1] = scene::LightByte(colour.y); rgb[2] = scene::LightByte(colour.z);
@@ -193,6 +198,19 @@ void RecordDraws(bool locked, std::uint8_t alpha, std::uint8_t combineMode, bool
         std::uint32_t sort = 0;
         live.GetSortValue(sort);
         CHECK(sort == cell.sortValue);
+        if (cell.zoom != views[step][0]) {   // its texture is not there yet: nothing is drawn, and the next draw is a first one still
+            SC4DrawContext::Tape tape;
+            tape.summing = true;
+            const std::uint64_t none = tape.sum;
+            const std::uint8_t zoom = cell.zoom;
+            host.late = true;
+            context.SetSceneLight(&ground);
+            context.RecordOn(&tape);
+            CHECK(sc4::cSC4CellTextureModel::DrawRecord(context, cell) == 1);
+            context.RecordOn(nullptr);
+            host.late = false;
+            CHECK(tape.sum == none && cell.zoom == zoom && std::exchange(cell.late, false));
+        }
         for (int pass = 0; pass < 2; ++pass) {
             context.SetRenderPass(pass);
             std::uint64_t sums[2];

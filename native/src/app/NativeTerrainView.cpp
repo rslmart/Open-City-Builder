@@ -1,11 +1,13 @@
 #include "app/FshTexture.h"
 #include <algorithm>
+#include <array>
 #include "app/NativeCity.h"
 #include "app/NativeGroundScene.h"
 #include "app/NativeSceneTextures.h"
 #include "app/NativeWaterRipple.h"
 #include "app/NativeVolcanoLava.h"
 #include "app/NativeLighting.h"
+#include "sc4/CameraControl.h"
 #include "sc4/cSC4City.h"
 #include "sc4/LightingManager.h"
 #include "app/NativeTerrainView.h"
@@ -20,6 +22,7 @@
 #include <set>
 #include <vector>
 
+#include "app/NativeModelMaker.h"
 #include "app/NativeRenderProperties.h"
 #include "app/NativeUi.h"
 #include "render/gd/IGZGDriver.h"
@@ -75,7 +78,7 @@ public:
 
 gd::cIGZGDriver* g_driver = nullptr;
 
-// FSH frames -> driver textures (RGBA8, every level), one binding per resource.
+// FSH frames -> driver textures (every level), one binding per resource.
 std::shared_ptr<sc4::TerrainTextureBinding> LoadFsh(std::uint32_t instance, std::uint32_t group = kFshGroup) {
     std::vector<std::uint8_t> bytes;
     if (!LoadResourceBytes(kFshType, group, instance, bytes)) return nullptr;
@@ -85,18 +88,21 @@ std::shared_ptr<sc4::TerrainTextureBinding> LoadFsh(std::uint32_t instance, std:
     for (std::uint32_t i = 0; i < file.FrameCount(); ++i) {
         std::vector<s3d::FshLevel> levels;
         if (std::getenv("SC4_DUMPFSH")) { s3d::FshFrameInfo info; if (file.GetFrame(i, info)) std::fprintf(stderr, "fsh %08x frame %u code %#x %dx%d mips %u tag %08x\n", instance, i, info.code, info.width, info.height, info.mipCount, info.tag); }
-        if (!file.DecodeLevels(i, levels)) { binding->ids.push_back(0); continue; }
+        if (!ReadFshLevels(file, i, levels)) { binding->ids.push_back(0); continue; }
         if (std::getenv("SC4_DUMPFSH")) {
-            const std::vector<std::uint8_t>& rgba = levels[0].rgba;
+            std::vector<std::uint8_t> rgba;
+            int width = 0, height = 0;
+            file.DecodeRgba8(i, rgba, width, height);
             char name[96];
             std::snprintf(name, sizeof name, "/tmp/fsh_%08x_%u.ppm", instance, i);
             if (FILE* f = std::fopen(name, "wb")) {
-                std::fprintf(f, "P6 %d %d 255\n", levels[0].width, levels[0].height);
+                std::fprintf(f, "P6 %d %d 255\n", width, height);
                 for (std::size_t q = 0; q + 3 < rgba.size(); q += 4) std::fwrite(&rgba[q], 1, 3, f);
                 std::fclose(f);
             }
         }
         binding->ids.push_back(static_cast<int>(CreateFshTexture(*g_driver, levels)));
+        CountTexture(TextureKind::Terrain, levels);
     }
     return binding;
 }
@@ -585,7 +591,19 @@ bool TerrainViewCullingInfo(int& rowBegin, int& rowEnd, const std::int32_t*& col
     g_terrainView->GetViewCullingInfo(&rowBegin, &rowEnd, &colStart, &colEnd);
     return colStart && colEnd;
 }
+// Built-in mod "simthread": the camera that the caller goes by may have moved without a message to the terrain view (the drawing has one
+// of its own; the city's follows it in a step). Main thread.
+static void NoteView(sc4::cSC43DRender& render) {
+    static std::array<float, 4> before{};
+    const sc4::cSC4CameraControl* control = render.GetCameraControl();
+    if (!g_terrainView || !control) return;
+    const std::array<float, 4> now{control->LevelOffset().x, control->LevelOffset().y, control->PixelPerWorld(), static_cast<float>(control->Rotation())};
+    if (now == before) return;
+    before = now;
+    g_terrainView->ViewMoved();
+}
 scene::ViewRows NextTerrainViewRows(sc4::cSC43DRender& render, SC4DrawContext* context) {
+    NoteView(render);
     scene::ViewRows rows;
     rows.known = TerrainViewCullingInfo(rows.rowBegin, rows.rowEnd, rows.colStart, rows.colEnd);
     SC4ViewUtilities* utilities = render.GetViewUtilities();
@@ -611,8 +629,20 @@ bool ReadyTerrainView(sc4::cSC43DRender& render) {
     const DrawContext draw(*render.GetDrawContext(), *render.GetViewUtilities(), 0);
     if (!FollowGround(*g_terrainView, draw.Zoom(), draw.Rotation())) return false;
     if (const sc4::cSC4LightingManager* lighting = LightingManager()) g_groundScene->CatchUpLight(*lighting);
+    NoteView(render);
     g_terrainView->ComputeViewFrustumOptimizationInfo(draw);
     return true;
+}
+void FollowDrawnView(sc4::cSC43DRender& render) {
+    if (!g_groundScene) return;
+    if (!g_terrainView || !g_terrainView->Follows() || g_terrainView->Terrain() != &g_groundScene->Terrain()) return g_groundScene->drawing.Build();
+    NoteView(render);
+    g_terrainView->ComputeViewFrustumOptimizationInfo(DrawContext(*render.GetDrawContext(), *render.GetViewUtilities(), 0));
+    scene::ViewRows rows;
+    rows.known = TerrainViewCullingInfo(rows.rowBegin, rows.rowEnd, rows.colStart, rows.colEnd);
+    rows.rowBegin = std::max(0, rows.rowBegin);
+    rows.rowEnd = std::min(static_cast<int>(g_terrainView->Terrain()->CellCountZ()), rows.rowEnd);
+    g_groundScene->drawing.Build(&rows);
 }
 void ReadyTerrainViewPlace(sc4::cSC43DRender& render) {
     if (g_terrainView && g_groundScene->drawing.Terrain().plumbing) g_terrainView->TakePlumbing(DrawContext(*render.GetDrawContext(), *render.DrawnView(), 0));

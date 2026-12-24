@@ -619,6 +619,8 @@ int main() {
     {
         auto* m = new TestMgr(&host);
         m->AddRef();
+        // released after the windows below, which tell their manager when they go
+        const struct Released { TestMgr* mgr; ~Released() { mgr->Release(); } } released{m};
         CHECK(m->Init());
         Probe left(m), right(m);   // two halves of the screen
         cGZWinBtn button(m);
@@ -674,7 +676,6 @@ int main() {
         right.ChildRemove(&button);
         for (Probe* w : {&left, &right}) top->ChildRemove(w);
         m->Shutdown();
-        // the windows are the stack's, the manager leaks with the test
     }
 
     // ---- RunPopup is DoModalWin ----------------------------------------------------------------------------------------------------------------------

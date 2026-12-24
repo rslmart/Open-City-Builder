@@ -150,6 +150,7 @@ constexpr std::uint32_t kMessageBuildingCompletionChanged = 0x2977ae2f;
 constexpr std::uint32_t kMessageDeferredOccupantOperations = 0x49d968c4;
 constexpr std::uint32_t kMessageUnloadModels = 0xba44eb51;
 constexpr std::uint32_t kMessageSuspendLoading = 0xcad61e00;
+constexpr std::uint32_t kMessageRegionPictureBegin = 0x4ab04cbe;   // a save is about to photograph the whole city (RegionViewThumbnail.h)
 constexpr std::uint32_t kMessageResumeLoading = 0xead61e16;
 constexpr std::uint32_t kMessageBackgroundLoaderCommunication = 0x86ad10ee;
 
@@ -209,6 +210,8 @@ public:
     virtual void ProcessBackgroundThreadToMainThreadCommunications() = 0;            // 0x1003639ee
     // Port (built-in mod "viewmovesim"): the load just started keeps the simulator running (its queued hidden pause goes).
     virtual void DropSimulatorPause() {}
+    // Port: the running load has yet to come to all of these cells, so it will make the models of what stands there.
+    virtual bool StillComesTo(const SC4CellRect& cells) const { (void)cells; return false; }
 };
 
 // ---- seam: cSC4AnimationCoordinator (unrecovered owner of the occupant animations) --------------------------
@@ -459,6 +462,7 @@ public:
     void PushDeferredForTest(cISC4Occupant* occupant, DeferredOccupantOperation::OperationType type) { PushDeferred(occupant, type); }
     void ClearDeferredForTest() { deferred_.clear(); }
     bool OccupantFilterIterationFunction(cISC4Occupant* occupant);       // 0x100311ee4
+    bool NeedsModelsNow(cISC4Occupant* occupant, cISC43DPlaceableObject* placeable, std::uint32_t type) const;   // port
     bool DoTerrainHidingForCells(const SC4RectT<int>& rect, bool hide);  // 0x10031200e
     void RemoveModelsInappropriateForRotation(int rotation);             // 0x1003127ec
     void LoadOccupantModelsForZoomAndRotation(cISC4Occupant* occupant, int zoom, int rotation);   // 0x1003128c2
@@ -491,7 +495,7 @@ public:
     // Port: a save loads whole zooms at once from its start to its end (+0xc0, messages 0x26c63343 / 0x26c63345) because
     // its thumbnail pass photographs the whole city. Once the pictures are taken the pass calls this, so the player's own
     // zoom comes back through the background loader (the view first) instead of as one more whole-city load.
-    void EndWholeCityLoads() { cityLoaded_ = false; }
+    void EndWholeCityLoads() { cityLoaded_ = false; wholeCityNow_ = false; }
     // Port: while held (+0x5c) a new view filter is taken but the city is not
     // walked for it. For a filter another one replaces before anything is drawn: that one's walk sets every occupant and
     // terrain cell anew. A zoom or rotation change must not come while it is held.
@@ -538,6 +542,7 @@ private:
     SC4RectT<int> cityRect_;                        // +0x48
     std::uint32_t stream58_ = 0;                    // +0x58
     bool deferViewUpdate_ = false;                  // +0x5c
+    bool shadowsStale_ = false;                     // port: the render properties changed since the last tick
     std::uint8_t pad5d_[3] = {};                    // +0x5d..+0x5f
     int pendingZoom_ = 0;                           // +0x60
     int pendingRotation_ = 0;                       // +0x64
@@ -554,6 +559,7 @@ private:
     IModelAnimationCoordinator* animationCoordinator_ = nullptr;    // +0xb0
     int loadRadius_[5] = {};                        // +0xb8
     SC4RectT<int> loadRect_;                        // +0xcc
+    SC4RectT<int> groundRect_;                      // port: the cells in view, loadRect_ before it grows
     int focusX_ = 0;                                // +0xdc
     int focusZ_ = 0;                                // +0xe0
     bool loadTaskActive_ = false;                   // +0xe4
@@ -566,6 +572,7 @@ private:
     std::uint8_t padF9_[7] = {};
     IModelBackgroundLoader* backgroundLoader_ = nullptr;   // +0x100
     bool cityLoaded_ = false;                       // +0x108
+    bool wholeCityNow_ = false;                     // port: the whole city is photographed, no model is left to the running load
     bool ignoreMissingModels_ = false;              // +0x109
     bool unloadPending_ = false;                    // +0x10a
     bool loadingSuspended_ = false;                 // +0x10b

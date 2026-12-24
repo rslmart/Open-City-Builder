@@ -23,7 +23,7 @@
 
 namespace platform {
 
-enum class ToolEventKind : std::uint8_t { Move, DownL, UpL, Exit, Call, Command, KeyDown, KeyUp };
+enum class ToolEventKind : std::uint8_t { Move, DownL, UpL, Exit, Command, Call, KeyDown, KeyUp };
 
 struct ToolEvent {
     ToolEventKind kind = ToolEventKind::Move;
@@ -50,24 +50,48 @@ struct ToolState {
     bool selfScrolling = false;   // the top tool scrolls the view itself
     bool router = false;          // a tutorial filters the mouse
     bool keys = false;            // the tools hear the keys through the queue (KeysOnSimThread), and none hears characters
+    bool tick = false;            // a tool's tick has something to do (app/ToolTicks.cpp): only a turn pumps it
     bool operator==(const ToolState&) const = default;
 };
+
+// The GZ modifier word (Shift 1, Control 2, Alt 4) of the queued mouse or key event that this thread hands on; -1: none.
+inline thread_local int tEventMods = -1;
+struct EventMods {
+    const int before;
+    explicit EventMods(int mods) : before(std::exchange(tEventMods, mods)) {}
+    ~EventMods() { tEventMods = before; }
+};
+// The modifier keys (SDL's mask) for a live key query (app/NativeGamePause.cpp InputMods), `latest` being those of now: while an event is handed
+// on they are the event's own, which a later one may have replaced by now.
+inline std::uint16_t HandledKeys(std::uint16_t latest) {
+    if (tEventMods < 0) return latest;
+    return static_cast<std::uint16_t>((latest & ~0x3c3) | (tEventMods & 1 ? 0x3 : 0) | (tEventMods & 2 ? 0xc0 : 0) | (tEventMods & 4 ? 0x300 : 0));
+}
 
 class ToolEvents {
 public:
     struct Waits { double longestMs = 0; std::uint32_t count = 0; };
 
-    // The main thread, which does not have the city.
-    void Push(ToolEvent event) {
+    // The main thread, which does not have the city. `seen`, a mouse event's: false, it is not sent. Asked under the queue's lock, so that
+    // the city's view cannot change between the answer and the event's place in the queue (WhileNoMouseWaits).
+    bool Push(ToolEvent event, const std::function<bool()>& seen = {}) {
         event.at = PerfNowMs();
         if (event.MayChangeTools()) changing_.fetch_add(1, std::memory_order_relaxed);
         {
             const std::lock_guard<std::mutex> lock(mutex_);
+            if (seen && !seen()) return false;
             waiting_.push_back(std::move(event));
-            if (WaitsForTurn()) return;   // behind one that does
+            if (WaitsForTurn()) return true;   // behind one that does
             CityLockData().toolEvents.store(true, std::memory_order_relaxed);
         }
         citylock::Wake(CityLockData());
+        return true;
+    }
+    // The city's owner: `change` changes the view that the tools pick with. Not while a mouse event waits: that was made on the view there is.
+    template <class Change>
+    void WhileNoMouseWaits(Change&& change) {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        if (std::none_of(waiting_.begin(), waiting_.end(), [](const ToolEvent& e) { return e.Mouse(); })) change();
     }
     // The city's owner. Each event leaves the queue before it is handled, and may be handled by a call that drains in turn. One that `takes`
     // refuses stays, with all behind it, for the main thread's next turn.
@@ -104,6 +128,7 @@ public:
                 ++waits_.count;
             }
             AssertCityOwner("the tools' events");
+            const EventMods held(event.Mouse() || event.Key() ? static_cast<int>(event.mods & 7) : -1);
             handle(std::as_const(event));
             if (event.MayChangeTools()) ++changed_;
         }
@@ -153,7 +178,7 @@ public:
         }
         citylock::Wake(CityLockData());
     }
-    bool Empty() {   // tests
+    bool Empty() {   // tests and a test script's input verbs
         const std::lock_guard<std::mutex> lock(mutex_);
         return waiting_.empty();
     }
@@ -195,7 +220,7 @@ public:
     void Publish(const ToolState& s) {
         state_.store(std::uint64_t{s.top} | std::uint64_t{s.depth} << 32 | std::uint64_t{s.hover} << 40 | std::uint64_t{s.selfScrolling} << 41 |
                          std::uint64_t{s.router} << 42 | std::uint64_t{s.press} << 43 | std::uint64_t{s.captures} << 44 |
-                         std::uint64_t{s.keys} << 45, std::memory_order_relaxed);
+                         std::uint64_t{s.keys} << 45 | std::uint64_t{s.tick} << 46, std::memory_order_relaxed);
         if (const std::uint32_t changed = std::exchange(changed_, 0)) changing_.fetch_sub(changed, std::memory_order_release);
     }
     // The main thread: the published state may be of a stack that a command or a key still on its way changes.
@@ -204,7 +229,7 @@ public:
         const std::uint64_t word = state_.load(std::memory_order_relaxed);
         const auto bit = [word](int at) { return (word >> at & 1) != 0; };
         return {.top = static_cast<std::uint32_t>(word), .depth = static_cast<std::uint8_t>(word >> 32), .hover = bit(40), .press = bit(43), .captures = bit(44),
-                .selfScrolling = bit(41), .router = bit(42), .keys = bit(45)};
+                .selfScrolling = bit(41), .router = bit(42), .keys = bit(45), .tick = bit(46)};
     }
 
 private:

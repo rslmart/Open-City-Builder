@@ -33,6 +33,7 @@ struct CellTextureBinding {
     const std::uint32_t* frames = nullptr;
     std::uint32_t frameCount = 0;
     bool hasAlpha = false;   // the binding factory's texture info (vslot 0x40) flag
+    bool late = false;       // port: DrawnTexture's: it was asked for and comes with a later picture
 };
 
 class ICellTextureModelHost {
@@ -99,6 +100,7 @@ public:
     bool ReadRecord(bool again, std::uint32_t& told, bool drawnLiveToo, scene::GroundCell& out);
     void DrawnFromRecord(const scene::GroundCell& cell);   // it draws itself again from here on
     static int DrawRecord(SC4DrawContext& context, scene::GroundCell& cell);
+    static void ReadyRecord(scene::GroundCell& cell, int zoom);
 
 private:
     struct Vertex {   // V3F_C4UB_T2F
