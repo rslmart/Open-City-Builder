@@ -3589,9 +3589,40 @@ void cSC4View3DWin::RetractGlobalEffectTrigger(std::uint32_t effectId) {    // 0
 
 // ==================================================================================================== the frame
 
+// The scrolling view goes on. turn: with the city, whose camera moves (as ever); else the drawing's own.
+void cSC4View3DWin::ScrollStep(float dt, bool turn) {
+    if (!scrolling_ || !cameraControl_) return;
+    const float distance = dt * scrollSpeed_ * kScrollSpeedPerFrame;
+    const bool scrolled = turn ? cameraControl_->ScrollByViewportAngle(scrollAngle_, distance) : host_->ScrollView(scrollAngle_, distance);
+    static const bool trace = std::getenv("SC4_SCROLLDEBUG") != nullptr;
+    if (trace && turn) {
+        const cS3DVector3& t = cameraControl_->ViewTarget();
+        std::fprintf(stderr, "scroll: elapsed %.0f us, step %.4f, target %.3f %.3f %.3f\n", static_cast<double>(dt) * 1e6, distance, t.x, t.y, t.z);
+    }
+    if (scrollStopping_) {
+        const float previous = scrollSpeed_;
+        scrollSpeed_ = previous - scrollStopSpeed_;
+        if (previous - scrollStopSpeed_ <= 0.0f) {
+            if (scrolling_) DoScrollEnd();
+            scrolling_ = false;
+        }
+    }
+    if (!scrolled || (host_ && host_->KeepSimulatorRunningWhileViewMoves())) return;
+    if (turn) DoTemporarySimHiddenPause();
+    else if (simHiddenPaused_) simHiddenTimer_.Restart();   // the pause goes on
+    else host_->AskCity([this] { DoTemporarySimHiddenPause(); });
+}
+
 bool cSC4View3DWin::GZPaint() {                                             // 0x100781590
     if (host_ && host_->PaintsWithoutTurn()) {   // port: the frame timer runs on, so the next turn's paint makes up for the time
-        if (paintEnabled_ && renderer_) renderer_->Draw();
+        if (!paintEnabled_) return true;
+        if (scrolling_ && host_->ScrollsWithoutTurn()) {
+            const float dt = std::min(static_cast<float>(static_cast<double>(static_cast<float>(frameTimer_.GetElapsedTimeU32())) * 1e-6), 0.5f);
+            frameTimer_.Restart();
+            untoldSeconds_ += dt;
+            ScrollStep(dt, false);
+        }
+        if (renderer_) renderer_->Draw();
         return true;
     }
     if (paintEnabled_) {
@@ -3602,27 +3633,9 @@ bool cSC4View3DWin::GZPaint() {                                             // 0
             // Windows 0x007f6276: the microseconds as a float times the double 1e-6
             float dt = static_cast<float>(static_cast<double>(static_cast<float>(elapsed)) * 1e-6);
             if (dt >= 0.5f) dt = 0.5f;
-            UpdateCostIndicator(dt);
+            UpdateCostIndicator(dt + std::exchange(untoldSeconds_, 0.0f));
             UpdateModernCamera();   // port: the built-in mod "moderncamera" (nothing while it is off)
-            if (scrolling_ && cameraControl_) {
-                const bool scrolled = cameraControl_->ScrollByViewportAngle(scrollAngle_,
-                                                                            dt * scrollSpeed_ * kScrollSpeedPerFrame);
-                static const bool trace = std::getenv("SC4_SCROLLDEBUG") != nullptr;
-                if (trace) {
-                    const cS3DVector3& t = cameraControl_->ViewTarget();
-                    std::fprintf(stderr, "scroll: elapsed %u us, step %.4f, target %.3f %.3f %.3f\n", elapsed,
-                                 dt * scrollSpeed_ * kScrollSpeedPerFrame, t.x, t.y, t.z);
-                }
-                if (scrollStopping_) {
-                    const float previous = scrollSpeed_;
-                    scrollSpeed_ = previous - scrollStopSpeed_;
-                    if (previous - scrollStopSpeed_ <= 0.0f) {
-                        if (scrolling_) DoScrollEnd();
-                        scrolling_ = false;
-                    }
-                }
-                if (scrolled && !(host_ && host_->KeepSimulatorRunningWhileViewMoves())) DoTemporarySimHiddenPause();
-            }
+            ScrollStep(dt, true);
             if (SimHiddenOver()) DoTemporarySimHiddenResume();
             std::uint32_t frame = 0;
             if (!deferredPumpEnabled_ && host_) frame = host_->SimulationFrameCounter();

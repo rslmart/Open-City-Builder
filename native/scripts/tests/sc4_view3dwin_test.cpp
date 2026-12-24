@@ -1123,6 +1123,11 @@ struct FakeHost final : IView3DWinHost {
     void StartAnimationTicks() override { native::StartAnimationTicks(); }   // the game's own
     void StopAnimationTicks() override { native::StopAnimationTicks(); }
     bool PopupModalDialogsSafe() override { return popupSafe; }
+    bool withoutTurn = false, freeScroll = false;
+    std::vector<float> freeScrolls;
+    bool PaintsWithoutTurn() override { return withoutTurn; }
+    bool ScrollsWithoutTurn() override { return freeScroll; }
+    bool ScrollView(float, float distance) override { freeScrolls.push_back(distance); return true; }
     bool holdCityWork = false;
     std::vector<std::function<void()>> cityWork;
     void AskCity(std::function<void()> call) override { holdCityWork ? cityWork.push_back(std::move(call)) : call(); }
@@ -2068,6 +2073,27 @@ int main() {
         CHECK(!moderncamera::On() && host.lightingRestores == restores + 1 && renderer.zoomCalls == zooms + 1);
         CHECK(view->GZPaint() && camera->PitchAngle() == shippedPitch);   // no zoom changed: the next paint settles the shipped view
         host.globalProperties.SetBoolValue(kPropNoPartialBackingStoreCopies, false);
+        // Port: a paint without the city scrolls the drawing's own view by the time that has passed, and asks the city for the pause once.
+        const cS3DVector3 stands = camera->ViewTarget();
+        view->DoTemporarySimHiddenResume();
+        view->SetScrolling(true, 0.0f, 2.0f);
+        host.withoutTurn = host.freeScroll = host.holdCityWork = true;
+        host.cityWork.clear();
+        CHECK(!view->NeedsTurn() && view->GZPaint());
+        host.freeScrolls.clear();
+        g_ticks += 100;
+        CHECK(view->GZPaint() && host.freeScrolls.size() == 1 && std::fabs(host.freeScrolls[0] - 5.0f) < 0.1f && camera->ViewTarget().x == stands.x);
+        CHECK(!View3DWinTestAccess::SimHidden(*view) && host.cityWork.size() == 2);
+        for (auto& call : host.cityWork) call();
+        host.cityWork.clear();
+        g_ticks += 1900;
+        CHECK(View3DWinTestAccess::SimHidden(*view) && view->GZPaint() && host.cityWork.empty());
+        g_ticks += 1900;
+        CHECK(!view->NeedsTurn());   // that paint scrolled: the two seconds began again
+        host.freeScroll = false;
+        CHECK(view->NeedsTurn() && view->GZPaint() && host.freeScrolls.size() == 2);   // stays, for the turn
+        host.withoutTurn = host.holdCityWork = false;
+        View3DWinTestAccess::Scrolling(*view) = false;
         View3DWinTestAccess::Stopping(*view) = false;
         View3DWinTestAccess::PaintEnabled(*view) = false;
         View3DWinTestAccess::SimHidden(*view) = false;              // do not carry it into Shutdown

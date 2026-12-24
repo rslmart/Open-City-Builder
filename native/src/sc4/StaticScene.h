@@ -163,6 +163,7 @@ public:
     unsigned drawsChecked = 0, drawDifferences = 0;   // draws from a record, and those that were not the model's own
     unsigned drawn = 0, live = 0;                     // draws from a record; of models without one (or without the drawing's light)
     unsigned missing = 0;                             // things without a record in a picture without the city (none)
+    unsigned moved = 0;                               // pictures that shifted the store for a view that moved without a turn
     unsigned stepped = 0;                             // pictures that drew places anew for a step, without a turn
     std::vector<scene::StaticDrawing::Entry> order, again;   // the redraw's things as they are drawn, and those with a further pass
     scene::StaticDrawing drawing;

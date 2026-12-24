@@ -2836,8 +2836,8 @@ int main() {
                         CHECK(body.at[0] == control->LevelOffset().x && body.at[1] == control->LevelOffset().y);
                         CHECK(std::memcmp(&body.view.transform, &now.ViewXform(), offsetof(cS3DTransform, changeCounter)) == 0);
                         cS3DVector3 before, after;
-                        const cS3DVector3 place{2300.0f, 20.0f, 2210.0f};
-                        CHECK(old.Project(place, before) && now.Project(place, after) && std::fabs(before.x - after.x) > 5.0f);
+                        const cS3DVector3 spot{2300.0f, 20.0f, 2210.0f};
+                        CHECK(old.Project(spot, before) && now.Project(spot, after) && std::fabs(before.x - after.x) > 5.0f);
                         float matrix[16];
                         for (int i = 0; i < 16; ++i) matrix[i] = now.ProjectionMatrix()[(i % 4) * 4 + i / 4];
                         matrix[12] += 2.0f * std::nearbyint(before.x - after.x) / now.ViewportWidth();
@@ -2847,6 +2847,78 @@ int main() {
                         CHECK(log.log.find(wanted.log) != std::string::npos);
                         put(target);
                         go(1);
+                        // The drawing scrolls its own view without the city: the store's shift, the uncovered strips and the whole of a far
+                        // jump are those of a turn, and the city's camera is there with its next step.
+                        struct CameraHost final : sc4::ICameraControlHost {
+                            cSC43DRender* render;
+                            explicit CameraHost(cSC43DRender* of) : render(of) {}
+                            cIGZMessageServer2* MessageServer() override { return nullptr; }
+                            cIGZMessage2Standard* CreateMessage() override { return nullptr; }
+                            bool HasViewUtilities() override { return true; }
+                            void UpdateViewUtilities(sc4::cSC4CameraControl* moved) override { render->ViewUtilitiesOf(moved)->UpdateCameraPosition(moved); }
+                            void GetCityCornerPosition(int corner, cS3DVector3& out) override { render->GetViewUtilities()->GetCityCornerPosition(corner, &out.x); }
+                            bool PickTerrain(const cS3DVector3&, const cS3DVector3&, cS3DVector3&) override { return false; }
+                        } cameraHost(render);
+                        sc4::ICameraControlHost* const hostBefore = sc4::CameraControlHost();
+                        sc4::SetCameraControlHost(&cameraHost);
+                        const auto same = [](const cS3DVector3& a, const cS3DVector3& b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
+                        const auto back = [&] {
+                            put(target);
+                            CHECK(frame(true));
+                            step(publish);
+                            CHECK(render->TakesStep() && !frame(false));
+                        };
+                        std::vector<FakeModel> wide(200);   // all over the view
+                        {
+                            const platform::NestScope nest;
+                            platform::CityNeed(platform::CityNeedReason::Frame);
+                            for (std::size_t i = 0; i < wide.size(); ++i) {
+                                wide[i].id = 800;
+                                wide[i].texture = 5000 + static_cast<std::uint32_t>(i);
+                                wide[i].properties = 2;
+                                wide[i].SetLook(FakeModel::kPlain);
+                                place(wide[i], target.x + 90.0f * (static_cast<float>(i % 20) - 9.5f), target.z + 180.0f * (static_cast<float>(i / 20) - 4.5f));
+                                CHECK(render->InsertModel(&wide[i]));
+                            }
+                            render->ForceFullRedraw();
+                            platform::CityEndFrame();
+                        }
+                        back();
+                        const std::uint64_t stood = platform::CityLockData().needs[static_cast<int>(platform::CityNeedReason::Store)];
+                        const unsigned missing = render->Statics()->missing;
+                        const auto things = [&] {   // without the moving view's camera, which another picture's packet sets
+                            const std::string part = staticPart();
+                            const std::size_t last = part.rfind("texture 800");
+                            return part.substr(0, std::min(part.find("draw", last), part.find("texmatrix", last)));
+                        };
+                        std::size_t drawnAnew = 0;
+                        for (int way = 0; way < 9; ++way) {
+                            const unsigned moved = render->Statics()->moved;
+                            CHECK(render->ScrollsFreely());
+                            render->ScrollView(static_cast<float>(way) * 0.7853982f, way == 8 ? 40.0f : 1.5f);
+                            const cS3DVector3 to = render->GetCameraControl()->ViewTarget();
+                            CHECK(!same(to, target) && same(control->ViewTarget(), target) && render->GetCamera() != control->Camera());
+                            CHECK(!frame(false) && render->DrawingCauses() == 0 && render->Statics()->moved == moved + (way < 8));
+                            const std::string freely = things();
+                            CHECK(!frame(false) && render->Statics()->moved == moved + (way < 8));   // it stands
+                            step([&] { render->TakeCameraMail(); publish(); });
+                            CHECK(same(control->ViewTarget(), to) && render->TakesStep() && !frame(false));
+                            CHECK(render->DrawingCauses() == 0);
+                            back();
+                            put(to);
+                            CHECK(frame(true));
+                            CHECK(things() == freely);
+                            drawnAnew += freely.size();
+                            back();
+                        }
+                        CHECK(drawnAnew > 1000 && render->Statics()->missing == missing);
+                        CHECK(platform::CityLockData().needs[static_cast<int>(platform::CityNeedReason::Store)] == stood);
+                        sc4::SetCameraControlHost(hostBefore);
+                        const platform::NestScope nest;
+                        platform::CityNeed(platform::CityNeedReason::Frame);
+                        for (FakeModel& m : wide) CHECK(render->RemoveModel(&m));
+                        render->ProcessModelChangeQueue();   // the queue holds them
+                        platform::CityEndFrame();
                     }
                     // all of it again, by a step and by a turn: the same calls
                     step([&] { render->ForceFullRedraw(); publish(); });
@@ -2888,7 +2960,12 @@ int main() {
                     for (FakeModel& m : built)
                         if (m.customData) CHECK(render->RemoveModel(&m));
                     CHECK(frame(true));
-                    platform::CityLockData().stepsAlone = false;
+                    {
+                        const platform::NestScope nest;
+                        platform::CityNeed(platform::CityNeedReason::Frame);
+                        platform::CityLockData().stepsAlone = false;
+                        platform::CityEndFrame();
+                    }
                     host.settings.dirtyMaxAge = 10000;
                     // without a kept static view the picture waits for the city, and is counted
                     const std::uint64_t waited = platform::CityLockData().waits, stores = platform::CityLockData().needs[static_cast<int>(platform::CityNeedReason::Store)];

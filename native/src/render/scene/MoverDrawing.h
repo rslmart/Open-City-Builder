@@ -69,12 +69,11 @@ struct MoverPicture {
     // The city's camera when the picture was made.
     ViewKey key;                    // (OCB-P5 batch 3.1 fills and compares it)
     float at[2] = {};               // where its view stands (cSC4CameraControl::LevelOffset)
-    float target[3] = {};           // its target,
-    std::uint64_t mail = 0;         // and the last camera mail in it: the main thread moves the view and mails the target to the city
     ModelView view;
     ViewProjection viewProjection;
     float projection[4] = {};                        // DepthKey's
-    std::int32_t x0 = 0, z0 = 0, x1 = -1, z1 = -1;   // the quadrants in view
+    std::int32_t x0 = 0, z0 = 0, x1 = -1, z1 = -1;   // the quadrants in view of the picture that is drawn,
+    std::int32_t madeX0 = 0, madeZ0 = 0, madeX1 = -1, madeZ1 = -1;   // and those that the city's side looked at
     std::vector<Quadrant> quadrants;                 // by x, then z
     std::vector<std::uint32_t> order;                // places in `moving`, in the quadrants' own order (equal keys depend on it)
     std::vector<Moving> moving;

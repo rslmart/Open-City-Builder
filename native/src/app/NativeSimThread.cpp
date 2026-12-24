@@ -67,6 +67,7 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
 
     void Step() override {
         const double start = platform::PerfNowMs();
+        TakeCameraMail();
         TickLighting();
         const double lit = platform::PerfNowMs();
         TickAnimation(&IsMainSide);
@@ -119,7 +120,11 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         return days;
     }
 
-    void HandleToolEvents() override { native::HandleToolEvents(); }
+    static void TakeCameraMail() { if (sc4::cSC43DRender* render = CityRenderer()) render->TakeCameraMail(); }
+    void HandleToolEvents() override {
+        TakeCameraMail();   // they point into the view that is shown
+        native::HandleToolEvents();
+    }
     void EndTurn() override {
         PublishToolState();
         g_shownCity.Publish();   // a message of a step changes the figures as well, also while the game is paused

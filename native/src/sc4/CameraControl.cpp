@@ -134,9 +134,21 @@ void cSC4CameraControl::AttachToCamera(s3d::cS3DCamera* camera) {
     if (initialised_) UpdateCameraPosition(kCameraUpdateGeneral);
 }
 
+void cSC4CameraControl::Mirror(const cSC4CameraControl& city, s3d::cS3DCamera& camera) {
+    if (!city.camera_) return;
+    const std::uint32_t references = refCount_;
+    *this = city;
+    refCount_ = references;
+    drawn_ = true;
+    camera = *city.camera_;
+    camera.AddRef();   // never the last one
+    camera_ = &camera;
+}
+
 bool cSC4CameraControl::UpdateCameraPosition(std::uint32_t kind) {
     if (!camera_) return false;
-    platform::AssertMainSide("the camera's move");   // the city's work asks through app/InTurn.h
+    if (drawn_) platform::AssertMainSide("the move of the drawing's camera");
+    else platform::AssertCityOwner("the camera's move");
     SendPreViewChangeMessage(kind);
     if (kind != kCameraUpdateTarget) UpdateCameraZoomAndRotationParams();
     UpdateCameraPositionParams();
@@ -614,7 +626,7 @@ void cSC4CameraControl::UpdateScrollBounds() {
 }
 
 void cSC4CameraControl::SendPostViewChangeMessage(std::uint32_t kind) {
-    if (!(kind < 5 && kind != kCameraUpdateCitySize)) return;
+    if (drawn_ || !(kind < 5 && kind != kCameraUpdateCitySize)) return;
     ICameraControlHost* host = CameraControlHost();
     if (!host) return;
     cIGZMessage2Standard* message = host->CreateMessage();

@@ -383,6 +383,7 @@ public:
     // Port: the view frustum's tables as the next draw will work them out. False: they stay as they are.
     bool NextViewCull(const ITerrainDrawContext& dc, TerrainFrustumCull& out) const;
     void ComputeCull(const TerrainFrustumPlanes& frustum, TerrainFrustumCull& out) const;
+    void ViewMoved() { viewDirty_ = true; }   // port: without a message
 
     // ---- lighting ----------------------------------------------------------------------------------------
     void DoLighting();
