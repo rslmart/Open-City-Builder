@@ -37,7 +37,6 @@
 #include "sc4/SC4UI.h"
 #include "sc4/SLBuffer.h"
 #include "sc4/CatalogItem.h"
-#include "sc4/SLString.h"
 #include "sc4/WinCatalogView.h"
 #include "sc4/WinTertiaryMenuFrame.h"
 #include "rz/cRZCmdLine.h"
@@ -543,6 +542,7 @@ static bool ZoomsOrTurns(std::uint32_t command) {
     return std::find(std::begin(kCommands), std::end(kCommands), command) != std::end(kCommands);
 }
 
+constexpr std::uint32_t kSignsToggle = 0xeb9541ebu;        // the signs palette's button
 constexpr std::uint32_t kDefaultBrushItem = 0x0cbc4f04u;   // ours: the default terrain brush, its id brush * 2 + flag
 constexpr std::uint32_t kButtonToolItem = 0x0cbc4f05u;     // ours: the tool of a dispatch or power-line button, its id the button
 
@@ -575,7 +575,7 @@ bool cSC4View3DWin::StackOnSimThread() const {
 bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool param1, std::uint32_t item) {
     if (WithoutTurn() && ChangesTools(command)) {
         PushCommand(command, 0);
-        if (command == 0x6b98058au && host_) host_->SignsToggleSent();
+        if (command == 0x6b98058au) AskMenuToggle(kSignsToggle);
         return false;
     }
     const bool keyboardIdle = keyboardScrollX_ == 0 && keyboardScrollY_ == 0;   // +0x504 / +0x508
@@ -992,10 +992,16 @@ void cSC4View3DWin::ShowToolCursor(cSC4ViewInputControl* control) {
     else load(kView3DCursorId);
 }
 
+// Port (built-in mod "simthread"): a choice made here and now. What the queue makes was counted when it was sent, and a tool that ends itself on
+// the simulation thread is no choice.
+void cSC4View3DWin::CountToolChoice() {
+    if (platform::OnMainThread() && !platform::ToolEventQueue().Handling()) ++toolChoices_;
+}
+
 bool cSC4View3DWin::SetCurrentViewInputControl(cSC4ViewInputControl* control, int operation) {   // 0x1007823ae
     if (!platform::ToolEventQueue().Handling()) platform::AssertMainSide("the view's tools");
     platform::FinishToolEvents();   // port (mod "simthread"): what the mouse did before belongs to the tools there are now
-    if (platform::OnMainThread()) ++toolChoices_;
+    CountToolChoice();
     platform::Breadcrumb("view: set tool %#x (operation %d)", control ? control->GetID() : 0u, operation);
     if (control) control->SetWindow(static_cast<cIGZWin*>(static_cast<cGZWin*>(this)));
     cSC4ViewInputControl* previous = GetCurrentViewInputControl();
@@ -1048,7 +1054,7 @@ bool cSC4View3DWin::RemoveCurrentViewInputControl(bool keepCursor) {        // 0
     platform::FinishToolEvents();   // port (mod "simthread"): what the mouse did before belongs to the tools there are now
     cSC4ViewInputControl* control = GetCurrentViewInputControl();
     if (!control) return false;
-    if (platform::OnMainThread()) ++toolChoices_;
+    CountToolChoice();
     platform::Breadcrumb("view: remove tool %#x", control->GetID());
     control->AddRef();
     DropCapture();
@@ -2352,6 +2358,20 @@ void cSC4View3DWin::InvokeButtonTool(std::uint32_t button) {
     tool->Release();
 }
 
+// Port (built-in mod "simthread"): what a palette's toggle shows is read again behind the clicks and keys that wait, which may change it (a
+// shortcut's key does that where the simulation thread hears it). At its opening and at its own click, which an older answer must not undo.
+void cSC4View3DWin::AskMenuToggle(std::uint32_t button) {
+    if (!host_ || platform::CityCallsAtOnce()) return;   // it was read from the city
+    const bool signs = button == kSignsToggle;
+    toggleTokens_[signs].Cancel();
+    platform::CityCall(
+        toggleTokens_[signs], [host = host_, signs] { return signs ? host->SignsAndLabelsVisible() : host->CitySituationIndicatorVisible(); },
+        [this, signs, button](bool on) {
+            if (cIGZWin* menu = signs ? tertiaryMenu_ : secondaryMenu_) nsGZWinUtils::SetButtonToggleState(menu, button, on);
+        },
+        true);
+}
+
 // DoVehicleMenu (0x10078e108): the vehicle palette (0xabb27a7a, with the city-situation indicator toggle 0xebfac720 set from the
 // manager), the earned-vehicle catalogs (cars / aircraft / boats), the indicator toggle itself, and the My Street sim button.
 void cSC4View3DWin::DoVehicleMenu(cIGZWin* sender, std::uint32_t button) {
@@ -2361,12 +2381,14 @@ void cSC4View3DWin::DoVehicleMenu(cIGZWin* sender, std::uint32_t button) {
         case 0xebfac719u: DoEarnedVehicleCatalogView(sender, 0xebfac719u, host_ ? host_->VehicleCatalogManager(2) : nullptr, nullptr); return;
         case 0xebfac720u:
             if (host_) host_->SetCitySituationIndicatorVisible(nsGZWinUtils::GetButtonToggleState(secondaryMenu_, 0xebfac720u));
+            AskMenuToggle(0xebfac720u);
             return;
         case 0xebf9e342u: if (host_) host_->ShowMyStreetSim(); return;
         case 0xabb27a7au:
             if (!sender) return;
             InvokeSecondaryMenu(0x6bb27447u, 0x8bb27c12u, 0xabb27a7au);
             if (secondaryMenu_ && host_) nsGZWinUtils::SetButtonToggleState(secondaryMenu_, 0xebfac720u, host_->CitySituationIndicatorVisible());
+            AskMenuToggle(0xebfac720u);
             return;
         default: return;
     }
@@ -2518,10 +2540,6 @@ cSC4WinCatalogView* cSC4View3DWin::CreateBuildingMenu(const BuildingList& list, 
         cRZString name, description;
         name.AssignFromChars(row.name.data(), static_cast<std::uint32_t>(row.name.size()));
         description.AssignFromChars(row.description.data(), static_cast<std::uint32_t>(row.description.size()));
-        if (row.excluded) {
-            description.AppendChars("\n\n", 2);
-            description.AppendString(cSLString(cGZPersistResourceKey{0x2026960b, 0x6a231eaa, 0x0a765619}, true));   // it has no tokens
-        }
         item->SetName(name);
         item->SetDescription(description);
         item->SetCost(row.cost);
@@ -2575,7 +2593,8 @@ void cSC4View3DWin::OpenBuildingMenu(std::uint32_t menuId, cIGZWin* sender, std:
             cSC4WinCatalogView* catalog = CreateBuildingMenu(list, request, rows);
             InvokeTertiaryMenu(menuId, sender, alignId, catalog, backgroundImage, state, later ? &choices : nullptr);
             catalog->Release();
-        });
+        },
+        true);
 }
 
 // The two menu invokers build a script window (group 0x96a006b0) as a child of the view, route its commands to the
@@ -3805,7 +3824,8 @@ void cSC4View3DWin::HandleButtonActivated(cIGZWin* sender, cGZMessage& message) 
                 case 0xab9537b7u:                                       // the signs palette, its toggle following the prop developer
                     if (!sender) break;
                     InvokeTertiaryMenu(0xcb95403eu, 0xab954023u, 0xab9537b7u);
-                    if (tertiaryMenu_ && host_) nsGZWinUtils::SetButtonToggleState(tertiaryMenu_, 0xeb9541ebu, host_->SignsAndLabelsVisible());
+                    if (tertiaryMenu_ && host_) nsGZWinUtils::SetButtonToggleState(tertiaryMenu_, kSignsToggle, host_->SignsAndLabelsVisible());
+                    AskMenuToggle(kSignsToggle);
                     break;
                 case 0x69b9324au:                                       // the earned-items catalog
                     if (sender) InvokeSecondaryMenu(0x4a2b2fe2u, sender, 0x69b9324au,
@@ -4122,7 +4142,9 @@ bool cSC4View3DWin::DoMessage(cGZMessage& message) {                         // 
                 lastMessageModifiers_ = modifiers;
                 platform::ToolEvent event{.kind = down ? platform::ToolEventKind::KeyDown : platform::ToolEventKind::KeyUp, .mods = modifiers, .id = key};
                 if (host_) host_->CursorOverView(this, event.x, event.y);
-                if (event.MayChangeTools()) ++toolChoices_;
+                cGZMessage shortcut;   // a scroll's key, say, chooses nothing
+                if (down && (key == 0x1b || (keyAccelerator_ && keyAccelerator_->TestForAccelerator(key, modifiers, true, shortcut) && ChangesTools(shortcut.type))))
+                    ++toolChoices_;
                 platform::ToolEventQueue().Push(event);
                 return down;
             }
@@ -4298,6 +4320,7 @@ bool cSC4View3DWin::DoMessage(cIGZMessage2* message) {
         case 0x26d31ec0u: DoPreCityInit(); return true;
         case 0x26d31ec1u: DoPostCityInit(); return true;
         case 0x26d31ec2u:                                               // the city shuts down
+            CancelPendingMenu();                                        // port: first; removing the tools runs the answers that wait
             deferredMessages_.clear();
             RemoveAllViewInputControls(true);
             RemoveAllPersistentViewInputControls();

@@ -19,6 +19,7 @@
 #include "sc4/WinMapView.h"
 #include "sc4/MyStreetSim.h"
 #include "app/NativeObliterate.h"
+#include "app/MenuFlagsHost.h"
 #include "app/NativeViewHostParts.h"
 #include "app/NativeSignLabel.h"
 #include "app/NativeTips.h"

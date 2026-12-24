@@ -3,6 +3,7 @@
 #include "app/NativePlaceLot.h"
 #include "sc4/AutoHelpers.h"
 #include "sc4/Submenus.h"
+#include "platform/PerfLog.h"
 #include "platform/Unwired.h"
 #include "app/NativeTutorial.h"
 
@@ -110,6 +111,7 @@ bool AnyIn(const std::vector<std::uint32_t>& values, const std::set<std::uint32_
 
 std::vector<BuildingRow> BuildingRows(const std::set<std::uint32_t>& include, const std::set<std::uint32_t>& exclude, bool rewardsUnlocked,
                                       const sc4::submenus::Request& request) {
+    const double began = platform::PerfNowMs();   // the city's owner makes no step meanwhile
     std::vector<BuildingRow> rows;
     auto* civic = Component<cSC4CivicBuildingSimulator>(CityComponent::CivicBuildingSimulator, kGZCLSID_cSC4CivicBuildingSimulator);
     auto* lots = Plain<cSC4LotConfigurationManager>(CityComponent::LotConfigurationManager);
@@ -166,9 +168,13 @@ std::vector<BuildingRow> BuildingRows(const std::set<std::uint32_t>& include, co
         if (sc4::submenus::On()) icon = sc4::submenus::IconOrMissing(icon);   // 007f036a: a missing icon shows the missing thumb
 
         // A unique building that already stands is greyed out with the reason in its tooltip.
-        const bool excluded =
-            cSCPropertyHelp::GetPropertyValue(holder, kCivicPropertyExclusionId, exclusion) && civic && civic->IsBuildingExcluded(exclusion);
-        bool enabled = !excluded;
+        bool enabled = true;
+        if (cSCPropertyHelp::GetPropertyValue(holder, kCivicPropertyExclusionId, exclusion) && civic && civic->IsBuildingExcluded(exclusion)) {
+            description.AppendChars("\n\n", 2);
+            cSLString reason(cGZPersistResourceKey{0x2026960b, 0x6a231eaa, 0x0a765619}, true);
+            description.AppendString(reason);
+            enabled = false;
+        }
         bool shown = true;
         bool ferryCheck = enabled;
         if (conditional && enabled) {
@@ -201,11 +207,12 @@ std::vector<BuildingRow> BuildingRows(const std::set<std::uint32_t>& include, co
             if (conditional) { ++rewardsListed; if (enabled) ++rewardsEnabled; }
             rows.push_back({.order = static_cast<int>(order * 0x10000 + cost), .lot = lot, .icon = icon, .cost = cost,
                             .name = std::string(name.Data(), name.Strlen()), .description = std::string(description.Data(), description.Strlen()),
-                            .enabled = enabled, .excluded = excluded});
+                            .enabled = enabled});
         }
         exemplar->Release();
     }
     detokenizer->Release();
+    platform::PerfNote("building menu: %.1f ms, %zu types, %zu rows", platform::PerfNowMs() - began, types.size(), rows.size());
     if (rewardsListed && std::getenv("SC4_DEBUG")) std::fprintf(stderr, "building menu: %d rewards listed, %d enabled\n", rewardsListed, rewardsEnabled);
     return rows;
 }

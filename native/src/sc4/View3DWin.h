@@ -562,7 +562,7 @@ struct BuildingRow {
     int order = 0;                                   // the list's key
     std::uint32_t lot = 0, icon = 0, cost = 0;
     std::string name, description;
-    bool enabled = false, excluded = false;          // excluded: a unique building that stands; the reason follows the description
+    bool enabled = false;
 };
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -722,7 +722,6 @@ public:
     virtual void PauseAnimationSystem(bool pause) { (void)pause; }                     // SL::ATM() vslot 0x60
     virtual void StepAnimationSystem() {}                                              // SL::ATM() vslot 0x80
     virtual void ToggleSignsAndLabels() {}                                             // SL::spPropDeveloper vslot 0x48
-    virtual void SignsToggleSent() {}   // port: the toggle's command went to the city (simulation thread), which has not made it yet
     virtual bool CitySituationIndicatorVisible() { return false; }     // SL::spCity vslot 0x188 -> GetCSIVisible (vslot 0xf0)
     virtual void SetCitySituationIndicatorVisible(bool visible) { (void)visible; }   // -> SetCSIVisible (vslot 0xe8)
     virtual void ShowMyStreetSim() {}                                  // SL::spAdvisorSystem GetAdvisor(0x1e) as cISC4MyStreetSim -> vslot 0x28
@@ -1031,6 +1030,8 @@ public:
     void DoLandscapeMenu(cIGZWin* sender, std::uint32_t button);            // @ 0x10078c690
     void DoDisasterCopingMenu(cIGZWin* sender, std::uint32_t button);       // @ 0x10078dbb0
     void InvokeButtonTool(std::uint32_t button);                            // port: a dispatch or power-line button's tool
+    void CountToolChoice();                                                 // port: toolChoices_
+    void AskMenuToggle(std::uint32_t button);                               // port: the signs palette's or the vehicle palette's
     void DoVehicleMenu(cIGZWin* sender, std::uint32_t button);              // @ 0x10078e108
     // data3: the message's third word (memo.submenus.dll's submenu id for its submenu buttons)
     void DoTransportMenu(cIGZWin* sender, std::uint32_t button, std::uint32_t data3 = 0);   // @ 0x10078dd12
@@ -1278,7 +1279,8 @@ protected:
     std::uint32_t tertiaryMenuState_ = 0;               // +0x36c
     platform::CityToken menuToken_;                     // port: the palette whose buildings the city has yet to list
     bool menuPending_ = false;                          // ... tertiaryMenuState_ has its id meanwhile
-    std::uint32_t toolChoices_ = 0;                     // port: the windows' thread's changes of the tools, and its keys to them
+    platform::CityToken toggleTokens_[2];               // port: what a palette's toggle shows (AskMenuToggle), the vehicles', the signs'
+    std::uint32_t toolChoices_ = 0;                     // port: the player's choices of a tool, each counted where it is made or sent
     bool contourDisplay_ = false;                       // +0x628
     int contourCallback_ = -1;                          // +0x62c (the contour layer's callback handle)
     std::unordered_map<std::uint32_t, std::uint32_t> globalEffects_;   // +0x678
