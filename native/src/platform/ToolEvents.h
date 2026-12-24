@@ -298,20 +298,20 @@ inline void FinishToolEvents() {
 
 inline bool OnSimThread() { return CityWorkerExists() && CitySimThreadMode() == SimThreadMode::Normal && !OnMainThread(); }
 
-// A tool's dialog: `after` gets what `show` returns. Both at once where this is not the simulation thread. There the
+// A tool's dialog: `after` gets what `show` returns. Both at once where this is neither the simulation thread nor ahead of a save. There the
 // caller returns before either, and both hold by value what they work on. The tool itself stays: a change of the tools waits for the answer, and
 // when the city view goes neither is called.
 template <class Show, class After>
 void AskInTurn(Show show, After after) {
-    if (!OnSimThread()) return after(show());
+    if (!OnSimThread() && !tAheadOfSave) return after(show());
     ToolEventQueue().Ask([show = std::move(show), after = std::move(after)]() mutable -> ToolEvents::Answer {
         return [after = std::move(after), result = show()]() mutable { after(result); };
     });
 }
 template <class Show>
-auto AskInTurn(Show show) {   // the simulation thread has no use for what it returns
+auto AskInTurn(Show show) {   // where it waits nothing has a use for what it returns
     decltype(show()) result{};
-    AskInTurn(std::move(show), [&result, here = !OnSimThread()](auto got) { if (here) result = got; });
+    AskInTurn(std::move(show), [&result, here = !OnSimThread() && !tAheadOfSave](auto got) { if (here) result = got; });
     return result;
 }
 
@@ -349,12 +349,15 @@ inline ToolReplies& ToolReplyQueue() {
 }
 
 // Before a save is written, also one that an event being handled has asked for: the calls for the city that wait are made now, by this
-// thread, which has it. Clicks and keys stay, and count as made after the save. No dialog is opened.
+// thread, which has it. Clicks and keys stay, and count as made after the save. What a call does to the city is in the file; a dialog or a
+// window that it opens comes in the next turn (AskInTurn, native::InTurn).
 inline void FinishCityCalls() {
     const CityLockState& city = CityLockData();
     if (city.mode != SimThreadMode::Normal || !CityWorkerExists() || !OwnsCityLock()) return;
     if (OnMainThread()) ToolReplyQueue().Run();   // what was answered before is shown first
+    const bool outer = std::exchange(tAheadOfSave, true);
     ToolEventQueue().DrainCalls();
+    tAheadOfSave = outer;
 }
 
 // ---- what a panel wants of the city ----------------------------------------------------------------------------------------

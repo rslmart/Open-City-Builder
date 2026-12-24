@@ -215,7 +215,7 @@ bool cGZMessageServer2::Hold(cIGZMessageTarget2* target, cIGZMessage2* message, 
     return true;
 }
 
-bool cGZMessageServer2::HoldsCallsHere() const { return isWindow_ && !platform::OnMainThread(); }
+bool cGZMessageServer2::HoldsCallsHere() const { return isWindow_ && (!platform::OnMainThread() || platform::tAheadOfSave); }
 
 bool cGZMessageServer2::HoldCall(const std::function<void()>& call) {
     if (!HoldsCallsHere()) return false;
