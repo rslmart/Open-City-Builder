@@ -15,6 +15,7 @@
 
 #include "rz/cRZVersion.h"
 #include "sc4/Lot.h"
+#include "sc4/ModelBackgroundLoader.h"
 #include "sc4/ModelMaker.h"
 #include "sc4/SCPropertyHelp.h"
 #include "sc4/SCProperty.h"
@@ -363,7 +364,8 @@ struct FakeResourceManager final : cIGZPersistResourceManager {
     bool RemoveCacheStrategy(cIGZPersistCacheStrategy*) override { return false; }
     bool IsGarbageCollectionActive() override { return false; }
     void SetGarbageCollectionActive(bool) override {}
-    bool ForceGarbageCollection() override { return false; }
+    int collections = 0;
+    bool ForceGarbageCollection() override { ++collections; return true; }
 };
 
 // The occupant manager: every query returns the scripted occupant list.
@@ -639,6 +641,7 @@ struct FakeHost final : sc4::IModelMakerHost {
     FakeOccupantManager* occupantManager = nullptr;
     FakeLotManager* lotManager = nullptr;
     FakeLoader* loader = nullptr;
+    sc4::cSC4ModelBackgroundLoader* cityLoader = nullptr;   // the real one, instead of the fake
     FakeCoordinator* coordinator = nullptr;
     FakeFilter* viewFilter = nullptr;
     FakeFilter* zoomFilter = nullptr;
@@ -826,7 +829,10 @@ struct FakeHost final : sc4::IModelMakerHost {
         }
         return false;
     }
-    sc4::IModelBackgroundLoader* CreateBackgroundLoader() override { return loader; }
+    sc4::IModelBackgroundLoader* CreateBackgroundLoader() override {
+        if (cityLoader) return cityLoader;
+        return loader;
+    }
     sc4::IModelAnimationCoordinator* CreateAnimationCoordinator() override { return coordinator; }
     cISC4OccupantFilter* CreateZoomRotationModelChangeOccupantFilter() override {
         // returned like the other Create calls: the maker adds the reference it keeps
@@ -912,6 +918,22 @@ struct FakeVersionPlatform final : IRZVersionPlatform {
     }
     bool UserName(std::string&) override { return false; }
     bool ComputerName(std::string&) override { return false; }
+};
+
+// The real background loader's host: a city of 128 x 128 cells, the loader's default tunables.
+struct FakeLoaderHost final : sc4::IModelBackgroundLoaderHost {
+    std::uint64_t clock = 0;
+    int HardwareLevel() override { return 0; }
+    sc4::cISCPropertyHolder* TunablesExemplar(int) override { return nullptr; }
+    bool PhysicalMemoryMegabytes(std::uint32_t&, std::uint32_t&) override { return false; }
+    std::uint32_t ViewWidth() override { return 1024; }
+    bool HasViewUtilities() override { return true; }
+    void CitySize(int& x, int& z) override { x = z = 128; }
+    void SimulatorHiddenPause() override {}
+    void SimulatorHiddenResume() override {}
+    void PreloadOccupantModels(sc4::cISC4Occupant*, int, int) override {}
+    void ReleasePreloadedModels() override {}
+    std::uint64_t NowMicroseconds() override { return clock += 10; }
 };
 
 // ---- a fake message --------------------------------------------------------------------------------------------
@@ -1584,6 +1606,58 @@ int main() {
         zoomFilter->Release();
         viewFilter->Release();   // the test's own references (the maker took its own)
         loader->Release();
+    }
+
+    // ---- 8b. the app's idle message while a zoom's load runs (Windows 0x00492530), with the real background loader -----------
+    {
+        FakeHost host;
+        FakeResourceManager resources;
+        FakeOccupantManager manager;
+        FakeLoaderHost loaderHost;
+        sc4::SetModelBackgroundLoaderHost(&loaderHost);
+        sc4::SetModelMakerHost(&host);
+        SL::spRM = &resources;
+        auto* loader = new sc4::cSC4ModelBackgroundLoader();
+        loader->AddRef();
+        host.cityLoader = loader;
+        host.occupantManager = &manager;
+        host.viewZoom = 3;
+        host.focusX = 60 * 16, host.focusZ = 70 * 16;   // inside the fake city of 100 x 100 cells
+        host.groundRect[0] = 44 * 16, host.groundRect[1] = 54 * 16, host.groundRect[2] = 77 * 16, host.groundRect[3] = 87 * 16;
+        auto* maker = new sc4::cSC4ModelMaker();
+        maker->AddRef();   // the loader holds a reference too
+        maker->Init();
+        maker->DoPostCityInit();
+        FakeMessage tick, unload;
+        tick.type = sc4::kMessageBackgroundLoaderCommunication;
+        unload.type = sc4::kMessageUnloadModels;
+        const auto load = [&] {   // the loader's ticks, far enough apart for its thread's sleep
+            for (int i = 0; i < 100 && !loader->Idle(); ++i) {
+                loaderHost.clock += 100000;
+                maker->DoMessage(&tick);
+            }
+        };
+        maker->UpdateModelLoadRect();
+        maker->DoZoomAndRotationChange(2, 0, 3, 0);
+        maker->DoMessage(&tick);
+        CHECK(loader->Tasks().size() == 1);   // 2,116 cells, 1,000 may wait at once: a load takes ticks
+        platform.memoryMB = 64;               // 32 MB free, the most at which the models outside the view are unloaded
+        maker->DoMessage(&unload);
+        CHECK(resources.collections == 1);
+        CHECK(loader->Tasks().size() == 1);   // the load goes on
+        load();
+        CHECK(loader->Idle());
+        // the load has ended for the model maker too: the next view move, however small, starts a new one
+        host.focusX += 32.0f;
+        maker->UpdateModelLoadRect();
+        maker->DoViewTranslationChange();
+        CHECK(loader->Tasks().size() == 1);
+        maker->Shutdown();
+        maker->Release();
+        loader->Release();
+        SL::spRM = nullptr;
+        sc4::SetModelMakerHost(nullptr);
+        sc4::SetModelBackgroundLoaderHost(nullptr);
     }
 
     // ---- 9. FindModelTransform ------------------------------------------------------------------------------
