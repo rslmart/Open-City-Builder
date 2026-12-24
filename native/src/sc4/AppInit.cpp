@@ -321,6 +321,14 @@ bool cSC4App::OnIdle(std::uint32_t) {
     return false;
 }
 
+bool cSC4App::IdleWorkDue() {
+    const bool announce = timer440_.GetElapsedTimeU32() >= 300 || static_cast<std::uint32_t>(interval458_) < timer428_.GetElapsedTimeU32();
+    const bool rare = interval3e8_ < static_cast<int>(timer3d0_.GetElapsedTimeU32()) || interval408_ < static_cast<int>(timer3f0_.GetElapsedTimeU32());
+    if (timer410_.GetElapsedTimeU32() >= 1001 && (announce || rare)) return true;
+    if (gamePaused_) cRZThread::SleepCurrentThread(250000);
+    return false;
+}
+
 bool cSC4App::OnTick(std::uint32_t) { return true; }
 
 

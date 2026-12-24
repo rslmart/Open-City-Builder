@@ -448,7 +448,7 @@ int main() {
         CHECK(!TurnWanted(0, false, 1e9, 33, 0) && TurnWanted(input, true, 0, 33, 100));
         CHECK(!TurnWanted(input, false, 20, 33, 0) && TurnWanted(input, false, 33, 33, 0) && !TurnWanted(input, false, 33, 33, 20));
         CHECK(!TurnWanted(held, false, 60, 33, 0) && TurnWanted(held, false, 100, 33, 0) && TurnWanted(held | input, false, 60, 33, 0));
-        CHECK(!(kPictureCauses & (held | Bit(TurnCause::Services) | Bit(TurnCause::Timer))) && (kPictureCauses & Bit(TurnCause::Store)));
+        CHECK(!(kPictureCauses & (held | Bit(TurnCause::Timer))) && (kPictureCauses & Bit(TurnCause::Store)));
         CHECK(TurnCauseNames(held | input | Bit(TurnCause::Textures)) == "input+held+textures" && TurnCauseNames(0) == "-");
     }
     // quit after a cut tick: the main thread got the lock back mid-tick, then quits; the worker exits and is joined

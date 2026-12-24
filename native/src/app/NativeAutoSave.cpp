@@ -9,8 +9,10 @@
 #include <fstream>
 #include <sstream>
 
+#include "app/CityInbox.h"
 #include "app/NativeBoot.h"
 #include "app/NativeCity.h"
+#include "app/ShownCity.h"
 #include "gz/WinBtn.h"
 #include "gz/WinSlider.h"
 #include "gz/WinText.h"
@@ -219,23 +221,34 @@ void TickAutoSave(double nowMs, bool mouseHeld) {
             std::printf("autosave: a new city: count from 0, every %.0f ms\n",
                         std::getenv("SC4_AUTOSAVEMS") ? std::atof(std::getenv("SC4_AUTOSAVEMS")) : Settings().minutes * 60000.0);
     }
-    if (!Settings().on || !current || current->IsSaveDisabled()) {
+    bool disabled = false, counts = false;   // counts: not in the player's pause, a dialog's, or the loader's hidden one
+    if (platform::OwnsCityLock()) {
+        const sc4::cSC4Simulator* simulator = CitySimulatorObject();
+        disabled = current && current->IsSaveDisabled();
+        counts = simulator && !simulator->IsAnyPaused();
+    } else {
+        const CityFigures shown = g_shownCity.Now();
+        disabled = shown.saveDisabled;
+        counts = shown.simulator && !shown.held;
+    }
+    if (!Settings().on || !current || disabled) {
         played = 0;
         return;
     }
-    const sc4::cSC4Simulator* simulator = CitySimulatorObject();
-    if (!simulator || simulator->IsAnyPaused()) return;   // the player's pause, a dialog's, or the loader's hidden one
+    if (!counts) return;
     played += step;
     static const char* testInterval = std::getenv("SC4_AUTOSAVEMS");
     const double interval = testInterval ? std::atof(testInterval) : Settings().minutes * 60000.0;
     if (played < interval || mouseHeld) return;
     played = 0;
-    static bool saving = false;   // the failure message runs a modal loop: no second autosave from inside it
-    if (saving) return;
-    saving = true;
-    if (std::getenv("SC4_DEBUG")) CityStateReport("autosave");   // the state the file holds (the reload kit compares)
-    SaveAutoSave(app, current);
-    saving = false;
+    AskTurn([app, current] {
+        static bool saving = false;   // the failure message runs a modal loop: no second autosave from inside it
+        if (saving || app->GetCity() != current || current->IsSaveDisabled()) return;
+        saving = true;
+        if (std::getenv("SC4_DEBUG")) CityStateReport("autosave");   // the state the file holds (the reload kit compares)
+        SaveAutoSave(app, current);
+        saving = false;
+    });
 }
 
 }  // namespace native

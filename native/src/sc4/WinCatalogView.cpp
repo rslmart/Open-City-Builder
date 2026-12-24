@@ -144,6 +144,7 @@ bool cSC4WinCatalogView::FlashItemByID(std::uint32_t id, std::uint32_t count, st
             flashIndex_ = index;
             flashCount_ = static_cast<int>(count);
             flashTimer_.SetCallbackFunction(&FlashTimerCallback, this);
+            flashTimer_.SetSide(cRZCallbackTimer::kWindow);
             flashTimer_.StartPeriodic(period, nullptr);
             return true;
         }

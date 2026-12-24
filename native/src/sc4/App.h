@@ -346,6 +346,7 @@ public:
 
     // --- remaining virtuals of cISC4App / cGZApp (see AppPending.cpp until they are recovered)
     bool OnIdle(std::uint32_t elapsed) override;
+    bool IdleWorkDue();   // port: OnIdle would do more than look at its clocks; false: the full pause's sleep is done here, without the city
     void RunMessageServerPump(std::uint32_t minimum, std::uint32_t maximum, std::uint32_t timeLimitMs) override;     // @ 0x10000efc0
     void RunMessageServer2Pump(std::uint32_t minimum, std::uint32_t maximum, std::uint32_t timeLimitMs) override;   // @ 0x10000f07e
     bool RequestNewCity(cRZAutoRefCount<cISC4RegionalCity>* city) override;

@@ -75,6 +75,7 @@ __declspec(dllexport) unsigned long AmdPowerXpressRequestHighPerformance = 1;
 #include "gz/CheatCodeManager.h"
 #include "gz/GZCOMDirector.h"
 #include "rz/cRZCOMDllDirector.h"
+#include "rz/cRZCallbackTimer.h"
 #include "platform/GameDataPath.h"
 #include "platform/PointerState.h"
 #include "platform/RefreshWait.h"
@@ -225,8 +226,8 @@ namespace linuxapp {   // StubClock.cpp: the game's stub SDL clock and timer
 double NowMs();
 std::uint32_t GameTicks();   // SDL_GetTicks as the recovered code reads it
 void InstallStubClock();
-void PumpTimers();
-bool TimerDue();
+void PumpTimers(unsigned sides = ~0u);   // cRZCallbackTimer::Side
+bool TimerDue(unsigned sides);
 }  // namespace linuxapp
 
 namespace {
@@ -1247,19 +1248,20 @@ void RunUploads() { if (gDriver) gDriver->RunUploads(); }   // the simulation th
 // (platform::CityPace), unless a drag waits (a mouse that moves with a button down).
 bool gScriptTurn = false;   // a script's step waits for a turn, as a scrolling view does
 double gPacedMs = 0, gRefreshMs = 1000.0 / 60.0;   // when the last frame was presented; the display's period
-// What the main thread itself needs a turn for at that time.
-std::uint32_t MainCauses(double at) {
+// What the main thread itself needs a turn for.
+std::uint32_t MainCauses() {
     using enum platform::TurnCause;
     const sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
     const auto bit = [](bool on, platform::TurnCause cause) { return on ? platform::Bit(cause) : 0u; };
     return bit(native::HeldInput().Any([](const SDL_Event&) { return true; }), Input) | bit(native::ToolTicks(), Tool) |
-           bit(view && (view->IsScrolling() || view->IsSimHiddenPaused()), Scroll) | bit(native::g_cityInbox.Waiting() != 0, Asked) |
-           bit(linuxapp::TimerDue(), Timer) | bit(native::WindowTickWaits(), Ticks) | bit(at - gFrameStartMs >= platform::kServicesMs, Services);
+           bit(view && (view->IsScrolling() || view->IsSimHiddenPaused()), Scroll) |
+           bit(native::g_cityInbox.Waiting() != 0 || gMgr->MessagesWait() || SL::spMS->GetMessageQueueSize() != 0 || native::ScriptsRun(), Asked) |
+           bit(linuxapp::TimerDue(cRZCallbackTimer::kInTurn), Timer) | bit(native::WindowTickWaits(), Ticks);
 }
-// patient: only messages for windows or the services want it (CityBeginFrame).
+// patient: only messages for windows want it (CityBeginFrame).
 bool TurnDue(double at, bool* patient = nullptr) {
     const bool share = !native::HeldInput().Any([](const SDL_Event& e) { return e.type == SDL_EVENT_MOUSE_MOTION && e.motion.state != 0; });
-    const std::uint32_t causes = MainCauses(at) | platform::CityCauses();
+    const std::uint32_t causes = MainCauses() | platform::CityCauses();
     const bool urgent = gScriptTurn || platform::CityLockData().asked != 0 || (causes & platform::Bit(platform::TurnCause::Scroll)) ||
                         native::HeldInput().Any([](const SDL_Event& e) { return e.type != SDL_EVENT_MOUSE_MOTION; });
     if (patient) *patient = !gScriptTurn && !(causes & ~platform::kPatientCauses);
@@ -1374,12 +1376,44 @@ void PlotFrame() {
 
 void DrainInput();
 
-// A frame's work on the city and on everything that is not the picture alone. In a frame that goes by turns: only when it has one.
-void FrameTurn() {
-    {   // the framework tick of the draw system (priority 1500000, ahead of the others): its clock ages the GL buffer caches
-        static const std::uint32_t kIds[] = {kGZSID_cGZDrawSystem};
-        if (cGZFramework* framework = cGZFramework::FrameWork()) framework->TickServices(kIds, 1);
-    }
+// The framework tick of the draw system (priority 1500000, ahead of the others): its clock ages the GL buffer caches.
+void TickDrawSystem() {
+    static const std::uint32_t kIds[] = {kGZSID_cGZDrawSystem};
+    if (cGZFramework* framework = cGZFramework::FrameWork()) framework->TickServices(kIds, 1);
+}
+
+// GOG's framework loop (cGZFramework::Run 0x008795bd) calls the framework's OnIdle (0x0087a812) on every pass, and that runs the idle
+// list every GetOnIdleInterval() passes: this is one.
+bool IdlePass() {
+    static std::uint32_t passes = 0;
+    const cGZFramework* framework = cGZFramework::FrameWork();
+    const std::uint32_t interval = framework ? static_cast<std::uint32_t>(framework->GetOnIdleInterval()) : 4u;
+    return ++passes % (interval ? interval : 1u) == 0;
+}
+
+// The framework's tick of the glyph texture service. The texts are made where the city's messages are heard.
+void TickGlyphs() { native::TickGlyphTextures(static_cast<std::uint32_t>(SDL_GetTicks())); }
+
+void TickAutoSave() { native::TickAutoSave(ScriptNowMs(), (gButtons & SDL_BUTTON_LMASK) != 0); }   // Play Options' Auto Save (native)
+
+// A frame that goes by turns: the services that need no city, in every one and before it says whether it wants a turn. (In other
+// frames FrameTurn does them, in the original's order.) The timers of the windows post to them; what else is posted waits for a turn.
+void FrameFree() {
+    TickDrawSystem();
+    const bool posted = gMgr->MessagesWait(), messages = SL::spMS->GetMessageQueueSize() != 0;
+    PumpTimers(cRZCallbackTimer::kWindow);
+    cSC4App* app = native::BootApplication();
+    if (app && !messages) app->RunMessageServerPump(0, 64, 4);
+    if (!posted) gMgr->Pump();
+    if (!app) return;
+    if (IdlePass() && app->IdleWorkDue()) native::AskTurn([app] { app->OnIdle(0); });
+    TickAutoSave();
+}
+
+// A frame's work on the city and on everything that is not the picture alone. In a frame that goes by turns: only when it has one, and
+// without what FrameFree did.
+void FrameTurn(bool byTurns) {
+    if (!byTurns) TickDrawSystem();
     native::PumpToolTicks(16);
     if (!platform::CityLockData().stepsHere) native::TickLighting();   // else in the city's step
     native::TickAutomata();
@@ -1406,11 +1440,11 @@ void FrameTurn() {
     } else if (animates) native::TickAnimation();
     gLaps.Lap("anim");
     native::EndFrameJobs();
-    native::TickAudio(!handed);   // the framework's tick of the radio and the soundscape and ambience managers
+    if (!handed) native::TickAudio();   // the framework's tick of the radio and the soundscape and ambience managers
     // The framework's tick of the script server. Its scripts run here, with the simulation thread too: all they can do is to run commands,
     // which are the turn's, and each hands its result back to the script.
     native::TickScriptServer();
-    PumpTimers();
+    PumpTimers(cRZCallbackTimer::kInTurn | (byTurns ? 0u : cRZCallbackTimer::kWindow) | (handed ? 0u : cRZCallbackTimer::kCity));
     gLaps.Lap("jobs+audio");
     cSC4App* app = native::BootApplication();
     if (app) {
@@ -1421,20 +1455,14 @@ void FrameTurn() {
         if (gMessages2 && !handed) gMessages2->OnTick(16);   // posted and general messages (the splash timer, screen swaps)
         gLaps.Lap("posted");
         app->OnTick(16);
-        // GOG's framework loop (cGZFramework::Run 0x008795bd) calls the framework's OnIdle (0x0087a812) on every pass, and that
-        // runs the idle list every GetOnIdleInterval() passes. The app's housekeeping (cSC4App::OnIdle 0x00449c70: the unload
+        // The app's housekeeping (cSC4App::OnIdle 0x00449c70: the unload
         // announcement, the preferences save, the resource collection, the full-pause sleep) is on the list; the other idle
         // service, the radio, gets its idle with the audio services' tick.
-        {
-            static std::uint32_t idlePasses = 0, idleRuns = 0;
-            const cGZFramework* framework = cGZFramework::FrameWork();
-            const std::uint32_t interval = framework ? static_cast<std::uint32_t>(framework->GetOnIdleInterval()) : 4u;
-            if (++idlePasses % (interval ? interval : 1u) == 0) app->OnIdle(++idleRuns);
-        }
+        if (!byTurns && IdlePass()) app->OnIdle(0);
         gLaps.Lap("app");
-        native::TickAutoSave(ScriptNowMs(), (gButtons & SDL_BUTTON_LMASK) != 0);   // Play Options' Auto Save (native)
+        if (!byTurns) TickAutoSave();
     }
-    native::TickGlyphTextures(static_cast<std::uint32_t>(SDL_GetTicks()));   // the framework's tick of the glyph texture service
+    if (!handed) TickGlyphs();
     gLaps.Lap("glyphs");
     const bool regionScreen = gAppWindow && gAppWindow->CurrentScreen() && gAppWindow->CurrentScreen()->GetID() == 0xea659793;
     // The region screen's backdrop draws its renderer (the map tiles) every frame and the clouds drift over it: the whole tree repaints.
@@ -1466,7 +1494,8 @@ bool FrameGoesByTurns() {
 void Frame() {
     platform::NestScope nest;   // nothing inside a frame opens a release window of the city lock
     const bool byTurns = FrameGoesByTurns();
-    const std::uint32_t causes = byTurns ? MainCauses(NowMs()) : 0;   // before the input is handled
+    if (byTurns) FrameFree();
+    const std::uint32_t causes = byTurns ? MainCauses() : 0;   // before the input is handled
     bool patient = false;
     const bool wants = byTurns && TurnDue(NowMs(), &patient), turn = platform::CityBeginFrame(byTurns, wants, patient);
     gLaps.turn = turn;
@@ -1483,7 +1512,7 @@ void Frame() {
     gLaps.Start();
     if (turn) {
         if (byTurns) DrainInput();   // else PumpEvents did
-        FrameTurn();
+        FrameTurn(byTurns);
     }
     if (!turn) {   // the city view's picture and the windows over it, without the city
         native::TickWindows(false);
@@ -4934,7 +4963,10 @@ int main(int argc, char** argv) {
     // frame). Each time the main thread takes the city lock the GL driver runs the texture work the thread queued: before it, and what
     // is left right after. However main returns, the worker is joined first (quit, platform::CityShutdownRelease; a second call does nothing).
     platform::SetCityReacquireHook(&CityLockReacquired, &RunUploads);
-    native::StartSimThread(gUsingGL);
+    native::StartSimThread(gUsingGL, [] {
+        PumpTimers(cRZCallbackTimer::kCity);
+        TickGlyphs();
+    });
     struct StopSimThreadAtReturn { ~StopSimThreadAtReturn() { platform::CityShutdownRelease(); } } stopSimThreadAtReturn;
     if (!native::VerifyRuntimeWiring(gDriver.get(), native::AudioRunning())) { std::fprintf(stderr, "boot halted: a required dependency is not wired\n"); return 3; }
     if (!scenario.empty()) {

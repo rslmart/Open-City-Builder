@@ -263,6 +263,7 @@ void CopyCityFigures(native::CityFigures& out) {
     cRZString name;
     city->GetCityName(name);
     out.name = name.ToChar();
+    out.saveDisabled = city->IsSaveDisabled();
     if (auto* s = CityComponentAs<cSC4Simulator>(CityComponent::Simulator, kGZCLSID_cSC4Simulator)) {
         out.simulator = true;
         s->GetSimDate(&out.year, &out.month, &out.day, nullptr, nullptr);
@@ -274,6 +275,7 @@ void CopyCityFigures(native::CityFigures& out) {
         out.cheetahFactor = s->GetCheetahFactor();
         out.paceMs = s->GetPaceMilliseconds();
         out.paused = s->IsPaused();
+        out.held = s->IsAnyPaused();
     }
     if (auto* r = CityComponentAs<cSC4ResidentialSimulator>(CityComponent::ResidentialSimulator, kGZCLSID_cSC4ResidentialSimulator)) out.population = r->GetPopulation();
     if (auto* b = CityComponentAs<cSC4BudgetSimulator>(CityComponent::BudgetSimulator, kGZCLSID_cSC4BudgetSimulator)) out.funds = b->GetTotalFunds();
@@ -291,6 +293,10 @@ void CopyCityFigures(native::CityFigures& out) {
     out.situation = situations->GetActiveSituation() != nullptr;
     out.missionLimit = situations->GetCurrentTimeLimitSeconds();
     out.missionRemaining = situations->GetCurrentTimeRemainingSeconds();
+    if (ISituationOccupant* target = situations->GetCurrentTarget()) {
+        out.target = true;
+        target->Position(out.targetAt);
+    }
 }
 // SL::spSimulator as the view sees it (+0x238): the city's cSC4Simulator. The view's hidden pause is the simulator's HiddenPause
 // (vslots 0x50 / 0x68), the speed buttons its Pause / Resume / SetSimSpeed.

@@ -4,6 +4,7 @@
 #include <SDL.h>
 
 #include "platform/SimClock.h"
+#include "rz/cRZCallbackTimer.h"
 
 #include <chrono>
 #include <cstdio>
@@ -35,30 +36,35 @@ void InstallStubClock() { g_clockNS = &GameClockNs; }
 
 std::uint32_t GameTicks() { return SDL_GetTicks(); }
 
-// PumpTimers would fire or arm one now.
-bool TimerDue() {
+// PumpTimers would fire one of these sides (cRZCallbackTimer::Side) now.
+bool TimerDue(unsigned sides) {
     const double now = GameNowMs();
+    const std::lock_guard<std::mutex> lock(g_timersMutex);
     for (const StubSDLTimer& t : g_timers)
-        if (t.armedAt < 0 || now - t.armedAt >= t.interval) return true;
+        if ((t.side & sides) && t.armedAt >= 0 && now - t.armedAt >= t.interval) return true;
     return false;
 }
 
-// Fires every armed timer whose interval has passed (a timer is armed from the first pump after it was added). The callback
-// answers the next interval; 0 ends the timer. Callbacks may add or remove timers, so each one is looked up again by id.
-void PumpTimers() {
+// Fires every armed timer of these sides whose interval has passed (a timer is armed from the first pump after it was added, of any
+// side). The callback answers the next interval; 0 ends the timer. Callbacks may add or remove timers, so each one is looked up again
+// by id. A side's timers are pumped and removed by one thread at a time: the main thread, or who has the city.
+void PumpTimers(unsigned sides) {
     const double now = GameNowMs();
     std::vector<SDL_TimerID> due;
+    std::unique_lock<std::mutex> lock(g_timersMutex);
     for (StubSDLTimer& t : g_timers) {
         if (t.armedAt < 0) t.armedAt = now;
-        else if (now - t.armedAt >= t.interval) due.push_back(t.id);
+        else if ((t.side & sides) && now - t.armedAt >= t.interval) due.push_back(t.id);
     }
     for (SDL_TimerID id : due) {
         StubSDLTimer timer{};
         bool live = false;
         for (const StubSDLTimer& t : g_timers) if (t.id == id) { timer = t; live = true; break; }
         if (!live) continue;   // removed by an earlier callback of this pump
+        lock.unlock();
         if (std::getenv("SC4_DEBUG")) std::printf("debug: timer %d fires\n", id);
         const std::uint32_t next = timer.callback(timer.interval, timer.param);
+        lock.lock();
         for (auto it = g_timers.begin(); it != g_timers.end(); ++it) {
             if (it->id != id) continue;
             if (next == 0) {
@@ -73,10 +79,13 @@ void PumpTimers() {
     }
 }
 
-// The sound output's timers (AudioPlatform::IBackend::AddTimer: a fading sound's 20 ms update) are the same pumped timers, so a
-// fade runs on the loop's thread like the rest of the sound code.
+// The sound output's timers (AudioPlatform::IBackend::AddTimer: a fading sound's 20 ms update) are the same pumped timers, and
+// the city's (cRZCallbackTimer::kCity): a fade runs where the rest of the sound code does.
 std::uint32_t AddPumpedTimer(std::uint32_t intervalMs, std::uint32_t (*callback)(std::uint32_t, void*), void* context) {
-    return static_cast<std::uint32_t>(SDL_AddTimer(intervalMs, callback, context));
+    g_timerSide = cRZCallbackTimer::kCity;
+    const SDL_TimerID id = SDL_AddTimer(intervalMs, callback, context);
+    g_timerSide = cRZCallbackTimer::kInTurn;
+    return static_cast<std::uint32_t>(id);
 }
 void RemovePumpedTimer(std::uint32_t id) { SDL_RemoveTimer(static_cast<SDL_TimerID>(id)); }
 

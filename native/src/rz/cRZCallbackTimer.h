@@ -12,6 +12,14 @@ class cRZCallbackTimer {
 public:
     using CallbackFunction = void (*)(void*);
 
+    // Port (built-in mod "simthread"): what the callback works on, so which loop fires it from the next start on. Without the simulation
+    // thread one loop fires them all, in their order.
+    enum Side : std::uint8_t {
+        kInTurn = 1,   // windows and the city: the main thread, in a turn
+        kWindow = 2,   // a window's own state: the main thread, without the city
+        kCity = 4,     // the city, its sounds: the simulation thread's step
+    };
+
     cRZCallbackTimer() = default;
     virtual ~cRZCallbackTimer();
 
@@ -32,6 +40,7 @@ public:
         userData_ = userData;
         return true;
     }
+    void SetSide(Side side) { side_ = side; }
     virtual void EnableSharedTimerUse(bool) {}  // no-op in this build
 
     static std::uint32_t GetCurrentSystemMillisecondTime();  // clock() as the original does
@@ -47,6 +56,7 @@ private:
     std::uint32_t period_ = 1000;
     bool running_ = false;
     bool oneShot_ = false;
+    Side side_ = kInTurn;
     std::int32_t timerId_ = 0;
     cIGZUnknown* held_ = nullptr;
 };
