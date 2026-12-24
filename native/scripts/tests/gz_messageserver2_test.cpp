@@ -234,6 +234,18 @@ int main() {
             send(twelve);
             server->SendHeld();   // in the order they were sent
             CHECK((bar.got == std::vector<std::uint32_t>{12, 12, 13, 12}) && window.got.size() == 1 && late.got.size() == 4 && !server->HoldsNow());
+            // the same for a post to it alone (a tick that posts itself again), which is asked again while it waits
+            const auto post = [&] { std::thread([&] { server->GeneralMessagePostToTarget(twelve, &bar); server->OnTick(0); }).join(); };
+            bar.need = platform::TurnNeeds::Need::No;
+            post();
+            CHECK(server->HeldCount() == 0);
+            bar.need = platform::TurnNeeds::Need::Later;
+            post();
+            CHECK(server->HeldCount() == 1 && !server->HoldsNow());
+            bar.need = platform::TurnNeeds::Need::Now;
+            CHECK(server->HoldsNow());
+            server->SendHeld();
+            CHECK(bar.got.size() == 5 && !server->HoldsNow());
             for (std::uint32_t type : {12u, 13u}) CHECK(server->RemoveNotification(&bar, type));
             CHECK(server->RemoveNotification(&late, 12) && server->RemoveNotification(&window, 13));
             twelve->Release();

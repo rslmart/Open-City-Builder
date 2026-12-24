@@ -152,7 +152,7 @@ std::string cGZMessageServer2::HeldByType() const {
     std::map<std::pair<std::uint32_t, bool>, unsigned> counts;   // type 0: calls
     {
         std::lock_guard<std::recursive_mutex> guard(notificationLock_);
-        for (const GeneralMessageTargetInfo& held : held_) ++counts[{held.call ? 0u : held.message.get()->GetType(), held.now}];
+        for (const GeneralMessageTargetInfo& held : held_) ++counts[{held.call ? 0u : held.message.get()->GetType(), held.AsksNow()}];
     }
     std::string out;
     for (const auto& [kind, count] : counts) {
@@ -293,7 +293,9 @@ void cGZMessageServer2::SendGeneralMessages() {
             lock.unlock();
             if (Waits(info.target.get())) {
                 std::lock_guard<std::recursive_mutex> guard(notificationLock_);
-                held_.push_back(std::move(info));   // the post's own reference
+                const auto need = platform::NeedOf(info.target.get(), info.message.get());
+                info.now = need == platform::TurnNeeds::Need::Now;
+                if (need != platform::TurnNeeds::Need::No) held_.push_back(std::move(info));   // the post's own reference
             } else {
                 const double start = platform::PerfLogOn() ? platform::PerfNowMs() : 0.0;
                 cIGZMessageTarget2* const raw = &*info.target;

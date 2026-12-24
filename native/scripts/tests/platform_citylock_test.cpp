@@ -449,11 +449,12 @@ int main() {
     // when a turn is wanted: never without a cause; a click at once; the rest at the interval and after the simulation's share, what
     // only waits to be heard less often
     {
-        constexpr std::uint32_t held = Bit(TurnCause::Held), input = Bit(TurnCause::Input);
+        constexpr std::uint32_t held = Bit(TurnCause::Held), later = Bit(TurnCause::Later), input = Bit(TurnCause::Input);
         CHECK(!TurnWanted(0, false, 1e9, 33, 0) && TurnWanted(input, true, 0, 33, 100));
         CHECK(!TurnWanted(input, false, 20, 33, 0) && TurnWanted(input, false, 33, 33, 0) && !TurnWanted(input, false, 33, 33, 20));
         CHECK(!TurnWanted(held, false, 60, 33, 0) && TurnWanted(held, false, 100, 33, 0) && TurnWanted(held | input, false, 60, 33, 0));
-        CHECK(!(kPictureCauses & (held | Bit(TurnCause::Timer))) && (kPictureCauses & Bit(TurnCause::Store)));
+        CHECK(!TurnWanted(later, false, 200, 33, 0) && TurnWanted(later, false, 250, 33, 0) && TurnWanted(later | held, false, 100, 33, 0));
+        CHECK(!(kPictureCauses & (held | later | Bit(TurnCause::Timer))) && (kPictureCauses & Bit(TurnCause::Store)));
         CHECK(TurnCauseNames(held | input | Bit(TurnCause::Textures)) == "input+held+textures" && TurnCauseNames(0) == "-");
     }
     // quit after a cut tick: the main thread got the lock back mid-tick, then quits; the worker exits and is joined

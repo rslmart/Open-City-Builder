@@ -83,6 +83,7 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         const auto* messages = static_cast<const cGZMessageServer2*>(SL::spMS2);
         const sc4::cSC43DRender* render = CityRenderer();
         platform::CityCauses() = (messages && messages->HoldsNow() ? platform::Bit(platform::TurnCause::Held) : 0) |
+                                 (messages && messages->HeldCount() != 0 ? platform::Bit(platform::TurnCause::Later) : 0) |
                                  (messages && messages->HoldsCall() ? platform::Bit(platform::TurnCause::Camera) : 0) |
                                  (AnimatesAny(&TicksInTurns) ? platform::Bit(platform::TurnCause::Ticks) : 0) |
                                  (render ? render->PictureCauses() : 0);
