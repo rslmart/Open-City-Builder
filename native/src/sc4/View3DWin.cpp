@@ -4241,7 +4241,7 @@ bool cSC4View3DWin::DoMessage(cIGZMessage2* message) {
             if (focusState_ == 0) return true;
             int x = 0, y = 0;
             if (cIGZWinMgr* mgr = GetWindowManager()) mgr->GetMousePosition(x, y);
-            refreshesView_ = true;   // port: for the picture to come
+            refreshesView_ = (lastMessageModifiers_ & 0x10) == 0;   // port: for the picture to come; a drag keeps what the player sees (ToolsUpL)
             GZOnMouseMove(x, y, lastMessageModifiers_);
             refreshesView_ = false;
             return true;
