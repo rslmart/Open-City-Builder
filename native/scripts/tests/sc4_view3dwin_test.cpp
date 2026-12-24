@@ -2979,6 +2979,17 @@ int main() {
         CHECK(view->GZOnMouseUpR(9, 9, 0));
         CHECK(camera->ViewTarget().x == 0.0f && camera->ViewTarget().y == 0.0f);
         View3DWinTestAccess::DraggedPastDeadZone(*view) = false;
+        // Port: on a picture whose view the city has left, neither the click nor the command centres on what is elsewhere by now. The capture
+        // goes and the tools hear of the release all the same.
+        renderer.pickTerrainResult = true;
+        host.showsCityView = false;
+        mgr.capture = view->AsIGZWin();
+        const int ups = persistLog.upR;
+        CHECK(view->GZOnMouseUpR(1, 2, 0) && mgr.capture == nullptr && persistLog.upR == ups + 1 && camera->ViewTarget().x == 0.0f);
+        CHECK(!view->ProcessViewCommand(0x6a935ce5, false) && camera->ViewTarget().x == 0.0f);
+        host.showsCityView = true;
+        CHECK(!view->ProcessViewCommand(0x6a935ce5, false) && camera->ViewTarget().x == 1.5f);
+        renderer.pickTerrainResult = false;
 
         // GZOnMouseMove: dead zone, cursor text and the edge-scroll inputs. RecalcScrollVelocity clears the
         // two edge inputs when the preference at 0xf09 is set, so the direction is observed on the scroll.

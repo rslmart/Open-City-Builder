@@ -635,7 +635,7 @@ bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool 
         case 0x2a94850b: return stepScroll(1.5707964f);
         case 0x6a935ce5: {                                              // centre the view on the terrain under the cursor
             int x = 0, y = 0;
-            if (!host_ || !renderer_ || !cameraControl_) return false;
+            if (!host_ || !renderer_ || !cameraControl_ || !SeesCityView()) return false;
             host_->CursorOverView(this, x, y);                          // RZ::WM() vslot 0x110 (screen to window)
             cS3DVector3 target;                                         // nS3D::k_zero x3
             if (!renderer_->PickTerrain(x, y, &target.x, false, true)) return false;   // vslot 0x1e8
@@ -1389,7 +1389,7 @@ void cSC4View3DWin::ToolsUpL(int x, int y, std::uint32_t modifiers, bool late) {
 bool cSC4View3DWin::GZOnMouseUpR(int x, int y, std::uint32_t modifiers) {   // 0x100783474
     lastMessageModifiers_ = modifiers;
     if (GZAmCapturing()) GZReleaseCapture();
-    if ((modifiers & 7) == 0 && !draggedPastDeadZone_) {
+    if ((modifiers & 7) == 0 && !draggedPastDeadZone_ && SeesCityView()) {
         cS3DVector3 terrainPoint;                       // nS3D::k_zero, k_zero, k_zero
         s3d::cIS3DModelInstance* model = nullptr;
         if (renderer_ && renderer_->Pick(x, y, nullptr, model)) {
