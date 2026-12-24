@@ -320,8 +320,8 @@ auto AskInTurn(Show show) {   // where it waits nothing has a use for what it re
 class ToolReplies {
 public:
     template <class Call>
-    void Make(Call&& call, bool stays = false) {   // at once where this is not the simulation thread. stays: no save runs it (Run)
-        if (!OnSimThread()) return call();
+    void Make(Call&& call, bool stays = false) {   // at once where this is not the simulation thread. stays: no save runs it (Run), nor is it made there
+        if (!OnSimThread() && !(stays && tAheadOfSave)) return call();
         const std::lock_guard<std::mutex> lock(mutex_);
         waiting_.push_back({std::forward<Call>(call), stays});
     }

@@ -1112,6 +1112,10 @@ struct FakeHost final : IView3DWinHost {
     bool CanInvokeZoningTool() override { ++zoningAsks; return canZone; }
     void ToggleSignsAndLabels() override { ++signsToggles; }
     bool SignsAndLabelsVisible() override { return platform::OwnsCityLock() && signsToggles % 2 != 0; }   // the published value: off, an old one
+    bool indicator = false;
+    bool CitySituationIndicatorVisible() override { return !platform::OwnsCityLock() || indicator; }     // ... on
+    void SetCitySituationIndicatorVisible(bool visible) override { platform::AssertCityOwner("the indicator"); indicator = visible; }
+    cSC4View3DWin* acceleratorView = nullptr;   // the window that the signs' key goes to
     ITerrainEditor* TerrainEditor() override { return &terrain; }
     bool GraphicsSystemAllowsSelfScroll() override { return gsSelfScroll; }
     void RunChangeTerrainDialog(int& type) override {
@@ -1200,7 +1204,7 @@ struct FakeHost final : IView3DWinHost {
     std::uint32_t lastAcceleratorParams[3] = {};
     void ExecuteAcceleratorCommand(std::uint32_t command, std::uint32_t p1, std::uint32_t p2, std::uint32_t p3) override {
         ++acceleratorCommands; lastAcceleratorCommand = command;
-        if (command == 0x6b98058a) ToggleSignsAndLabels();   // as the window it goes to
+        if (acceleratorView) acceleratorView->ProcessViewCommand(command, false);
         lastAcceleratorParams[0] = p1; lastAcceleratorParams[1] = p2; lastAcceleratorParams[2] = p3;
     }
     void Update24HourClockHover() override { ++hoverUpdates; }
@@ -2218,31 +2222,74 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
             CHECK(view.GetCurrentViewInputControl() == host.toolToCreate && host.signsToggles == toggles + 1);
             platform::ToolEventQueue().Publish(view.ToolsNow());
             CHECK(view.RemoveCurrentViewInputControl(false));
-            // the toggle's key, and the palette opened before the city has made it: the button follows it, a save between changes nothing
-            auto* const toggle = new FakePanelButton(&mgr);
-            toggle->SetID(0xeb9541eb);
-            signs->ChildAdd(toggle);
+            // the toggle's key with the palette open, whose opening read waits ahead of it; a save between changes nothing
+            const auto put = [&](cIGZWin* palette, std::uint32_t id) {
+                auto* const toggle = new FakePanelButton(&mgr);
+                toggle->SetID(id);
+                palette->ChildAdd(toggle);
+                return toggle;
+            };
+            const FakePanelButton* const toggle = put(signs, 0xeb9541eb);
             host.signsToggles = 0;
+            host.acceleratorView = &view;
             view.SetKeyAccelerator(&host.accelerator);
             host.accelerator.found = true;
             host.accelerator.command = 0x6b98058a;
             hooks.stops = true;
             {
                 const platform::CityReleaseWindow free;
-                std::uint32_t record[5] = {0, 0, 0x42, 0, 0};
-                cGZMessage key{kMsgViewKey, 0, 5, reinterpret_cast<std::uint64_t>(record)};
-                CHECK(view.DoMessage(key));
                 click(0xab9537b7);
-                CHECK(view.TertiaryMenu() == signs && !toggle->IsOn());
+                CHECK(view.TertiaryMenu() == signs && !toggle->IsOn() && key(0x42, true));
             }
             platform::FinishCityCalls();
             CHECK(host.signsToggles == 0 && !toggle->IsOn());
             hooks.HandleToolEvents();
             CHECK(host.signsToggles == 1 && toggle->IsOn());
             hooks.stops = false;
+            platform::ToolEventQueue().Publish(view.ToolsNow());
+            {
+                const platform::CityReleaseWindow free;
+                CHECK(key(0x42, true) && wait(done));
+            }
+            CHECK(host.signsToggles == 2 && toggle->IsOn());
+            platform::ToolReplyQueue().Run();
+            CHECK(!toggle->IsOn());
             host.accelerator.found = false;
             host.accelerator.command = 0x4242;
+            host.acceleratorView = nullptr;
             view.SetKeyAccelerator(nullptr);
+            // the vehicles' toggle clicked, the palette closed, opened with the old value and the toggle clicked again: two changes of the city's
+            // value. A save makes them, and shows nothing
+            auto* const cars = new cGZWin(&mgr);
+            cars->AddRef();
+            host.scriptWindows[0x8bb27c12] = cars;
+            const auto press = [&](FakePanelButton* b) { b->SetChecked(!b->IsOn()); click(0xebfac720); };
+            host.indicator = true;
+            hooks.stops = true;
+            FakePanelButton* shown = put(cars, 0xebfac720);
+            {
+                const platform::CityReleaseWindow free;
+                click(0xabb27a7a);
+                CHECK(shown->IsOn());
+                press(shown);
+                click(0xabb27a7a);
+                CHECK(!View3DWinTestAccess::SecondaryMenu(view));
+                shown = put(cars, 0xebfac720);
+                click(0xabb27a7a);
+                CHECK(shown->IsOn());
+                press(shown);
+            }
+            platform::FinishCityCalls();
+            CHECK(host.indicator && !shown->IsOn());
+            hooks.HandleToolEvents();
+            platform::ToolReplyQueue().Run();
+            CHECK(host.indicator && shown->IsOn());
+            press(shown);   // with the city: at once
+            CHECK(!host.indicator && !shown->IsOn() && platform::ToolEventQueue().Empty());
+            hooks.stops = false;
+            view.CloseSecondaryMenu();
+            host.scriptWindows.erase(0x8bb27c12);
+            cars->Release();
             view.CloseTertiaryMenu();
             platform::ToolEventQueue().Publish(view.ToolsNow());
             host.scriptWindows.erase(0xab954023);

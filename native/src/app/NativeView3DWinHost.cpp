@@ -759,7 +759,7 @@ struct StubView3DWin final : ViewTextHost<MenuFlagsHost<PopupDialogsHost<IView3D
         auto* m = SituationManager();
         return m && m->GetVisible();   // GetCSIVisible (vslot 0xf0)
     }
-    void SetLiveIndicator(bool visible) override {
+    void SetCitySituationIndicatorVisible(bool visible) override {
         if (auto* m = SituationManager()) m->SetVisible(visible);   // SetCSIVisible (vslot 0xe8)
     }
     void GoToNextDisaster() override { native::GoToNextDisaster(); }

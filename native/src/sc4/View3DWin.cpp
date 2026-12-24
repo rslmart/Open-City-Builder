@@ -575,7 +575,6 @@ bool cSC4View3DWin::StackOnSimThread() const {
 bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool param1, std::uint32_t item) {
     if (WithoutTurn() && ChangesTools(command)) {
         PushCommand(command, 0);
-        if (command == 0x6b98058au) AskMenuToggle(kSignsToggle);
         return false;
     }
     const bool keyboardIdle = keyboardScrollX_ == 0 && keyboardScrollY_ == 0;   // +0x504 / +0x508
@@ -725,6 +724,7 @@ bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool 
                     RemoveAllViewInputControls(false);                  // a sign / label tool goes with them
             }
             host_->ToggleSignsAndLabels();
+            SendMenuToggle(kSignsToggle);
             return false;
         }
 
@@ -2358,18 +2358,18 @@ void cSC4View3DWin::InvokeButtonTool(std::uint32_t button) {
     tool->Release();
 }
 
-// Port (built-in mod "simthread"): what a palette's toggle shows is read again behind the clicks and keys that wait, which may change it (a
-// shortcut's key does that where the simulation thread hears it). At its opening and at its own click, which an older answer must not undo.
-void cSC4View3DWin::AskMenuToggle(std::uint32_t button) {
-    if (!host_ || platform::CityCallsAtOnce()) return;   // it was read from the city
+// Port (built-in mod "simthread"): whoever has the city says what a palette's toggle is now, after each change and behind what waited when the
+// palette opened. The palette open by then shows it. In the order of the changes, so the last one stands; not inside a save.
+void cSC4View3DWin::SendMenuToggle(std::uint32_t button) {
+    if (!host_ || !platform::CityWorkerExists() || platform::CitySimThreadMode() != platform::SimThreadMode::Normal) return;
     const bool signs = button == kSignsToggle;
-    toggleTokens_[signs].Cancel();
-    platform::CityCall(
-        toggleTokens_[signs], [host = host_, signs] { return signs ? host->SignsAndLabelsVisible() : host->CitySituationIndicatorVisible(); },
-        [this, signs, button](bool on) {
-            if (cIGZWin* menu = signs ? tertiaryMenu_ : secondaryMenu_) nsGZWinUtils::SetButtonToggleState(menu, button, on);
-        },
-        true);
+    platform::ToolReplyQueue().Make([this, signs, button, on = signs ? host_->SignsAndLabelsVisible() : host_->CitySituationIndicatorVisible()] {
+        if (cIGZWin* menu = signs ? tertiaryMenu_ : secondaryMenu_) nsGZWinUtils::SetButtonToggleState(menu, button, on);
+    }, true);
+}
+
+void cSC4View3DWin::AskMenuToggle(std::uint32_t button) {   // the palette opens with the published value, which may be an old one
+    if (!platform::CityCallsAtOnce()) platform::CityCall([this, button] { SendMenuToggle(button); }, true);
 }
 
 // DoVehicleMenu (0x10078e108): the vehicle palette (0xabb27a7a, with the city-situation indicator toggle 0xebfac720 set from the
@@ -2380,8 +2380,12 @@ void cSC4View3DWin::DoVehicleMenu(cIGZWin* sender, std::uint32_t button) {
         case 0xebfac718u: DoEarnedVehicleCatalogView(sender, 0xebfac718u, host_ ? host_->VehicleCatalogManager(1) : nullptr, nullptr); return;
         case 0xebfac719u: DoEarnedVehicleCatalogView(sender, 0xebfac719u, host_ ? host_->VehicleCatalogManager(2) : nullptr, nullptr); return;
         case 0xebfac720u:
-            if (host_) host_->SetCitySituationIndicatorVisible(nsGZWinUtils::GetButtonToggleState(secondaryMenu_, 0xebfac720u));
-            AskMenuToggle(0xebfac720u);
+            if (!host_) return;
+            if (platform::CityCallsAtOnce()) return host_->SetCitySituationIndicatorVisible(nsGZWinUtils::GetButtonToggleState(secondaryMenu_, 0xebfac720u));
+            platform::CityCall([this] {   // port: the button may show an old value
+                host_->SetCitySituationIndicatorVisible(!host_->CitySituationIndicatorVisible());
+                SendMenuToggle(0xebfac720u);
+            });
             return;
         case 0xebf9e342u: if (host_) host_->ShowMyStreetSim(); return;
         case 0xabb27a7au:
@@ -2507,9 +2511,9 @@ void cSC4View3DWin::DoEarnedVehicleCatalogView(cIGZWin* sender, std::uint32_t bu
 }
 
 // CreateBuildingMenu (0x10078d074): a catalog of the lot (0x4a2b2467) and zone (0x4a2b2466) items of the given types plus the buildings
-// AddBuildingsToItemList picks (`rows`); the items are added in the multimap's order and the list's references dropped.
+// AddBuildingsToItemList picks (`rows`, asked after the others); the items are added in the multimap's order and the list's references dropped.
 cSC4WinCatalogView* cSC4View3DWin::CreateBuildingMenu(const BuildingList& list, const submenus::Request& request,
-                                                      const std::vector<BuildingRow>& rows) {
+                                                      const std::function<std::vector<BuildingRow>()>& rows) {
     std::multimap<int, cISC4CatalogItem*> items;
     auto* catalog = new cSC4WinCatalogView(GetWindowManager());   // WinCatalogViewConstructThunk: the global window manager
     catalog->AddRef();
@@ -2529,7 +2533,7 @@ cSC4WinCatalogView* cSC4View3DWin::CreateBuildingMenu(const BuildingList& list, 
             if (sm::IsTransportButton(request.button)) add(sm::kMiscCatalogGroup, sm::kToolPlopNetwork, request.group, sm::kClassNetwork);
         }
     }
-    for (const BuildingRow& row : rows) {
+    for (const BuildingRow& row : rows()) {
         auto* item = new cSC4CatalogItem();
         item->AddRef();
         cSLBuffer bitmap(cGZPersistResourceKey{0x856ddbac, 0x6a386d26, row.icon}, 1, false);
@@ -2578,23 +2582,22 @@ void cSC4View3DWin::OpenBuildingMenu(std::uint32_t menuId, cIGZWin* sender, std:
         menuPending_ = true;
         choices = toolChoices_;
     }
-    platform::CityCall(
-        menuToken_,
-        [host = host_, list, request, rewards = host_->RewardsUnlocked()] {
-            std::set<std::uint32_t> exclude = list.exclude;
-            if (list.ordinance != 0 && host->OrdinanceOn(list.ordinance)) exclude.insert(list.ordinanceExclude);
-            return host->BuildingRows(list.include, exclude, rewards, request);
-        },
-        [this, menuId, sender, alignId, list, request, backgroundImage, state, later, choices](const std::vector<BuildingRow>& rows) {
-            if (later) {
-                menuPending_ = false;
-                tertiaryMenuState_ = 0;
-            }
-            cSC4WinCatalogView* catalog = CreateBuildingMenu(list, request, rows);
-            InvokeTertiaryMenu(menuId, sender, alignId, catalog, backgroundImage, state, later ? &choices : nullptr);
-            catalog->Release();
-        },
-        true);
+    const auto work = [host = host_, list, request, rewards = host_->RewardsUnlocked()] {
+        std::set<std::uint32_t> exclude = list.exclude;
+        if (list.ordinance != 0 && host->OrdinanceOn(list.ordinance)) exclude.insert(list.ordinanceExclude);
+        return host->BuildingRows(list.include, exclude, rewards, request);
+    };
+    const auto show = [=, this](const std::function<std::vector<BuildingRow>()>& rows) {
+        cSC4WinCatalogView* catalog = CreateBuildingMenu(list, request, rows);
+        InvokeTertiaryMenu(menuId, sender, alignId, catalog, backgroundImage, state, later ? &choices : nullptr);
+        catalog->Release();
+    };
+    if (!later) return show(work);
+    platform::CityCall(menuToken_, work, [this, show](const std::vector<BuildingRow>& rows) {
+        menuPending_ = false;
+        tertiaryMenuState_ = 0;
+        show([&rows] { return rows; });
+    }, true);
 }
 
 // The two menu invokers build a script window (group 0x96a006b0) as a child of the view, route its commands to the

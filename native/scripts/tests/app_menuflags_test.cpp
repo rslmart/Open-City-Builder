@@ -1,5 +1,5 @@
-// What the vehicle, day / night and signs menus show and change (app/MenuFlagsHost.h): the city's owner asks the city; the main thread without
-// it (built-in mod "simthread") gets the published values, and its change is queued for the city.
+// What the vehicle, day / night and signs menus show (app/MenuFlagsHost.h): the city's owner asks the city; the main thread without
+// it (built-in mod "simthread") gets the published values.
 #include <cstdio>
 
 #include "app/MenuFlagsHost.h"
@@ -15,23 +15,18 @@ struct City {
 struct Seam {   // the slots of IView3DWinHost that it fills
     virtual ~Seam() = default;
     virtual bool CitySituationIndicatorVisible() = 0;
-    virtual void SetCitySituationIndicatorVisible(bool visible) = 0;
     virtual int VisualTimeMode() = 0;
     virtual bool SignsAndLabelsVisible() = 0;
 };
 struct Flags final : native::MenuFlagsHost<Seam> {
     bool LiveIndicator() override { return g_city.indicator; }
-    void SetLiveIndicator(bool visible) override { g_city.indicator = visible; }
     int LiveVisualTimeMode() override { return g_city.timeMode; }
     bool LiveSignsAndLabels() override { return g_city.signs; }
 };
-struct Worker final : platform::CityWorkerHooks {   // it takes none of the main thread's events: they stay until a turn
+struct Worker final : platform::CityWorkerHooks {
     bool CanTick() override { return false; }
     double MsUntilTick() override { return 0; }
     std::uint32_t Tick(std::uint32_t) override { return 0; }
-    void HandleToolEvents() override {
-        if (platform::OnMainThread()) platform::ToolEventQueue().Drain([](const auto&) { return true; }, [](const platform::ToolEvent& e) { e.call(); });
-    }
 };
 }  // namespace
 native::ShownCity native::g_shownCity([](native::CityFigures& out) {
@@ -52,13 +47,7 @@ int main() {
     {
         const platform::CityReleaseWindow free;
         CHECK(flags.CitySituationIndicatorVisible() && !flags.SignsAndLabelsVisible() && flags.VisualTimeMode() == 2);
-        flags.SetCitySituationIndicatorVisible(true);
-        CHECK(!g_city.indicator && !platform::ToolEventQueue().Empty());
     }
-    worker.HandleToolEvents();
-    CHECK(g_city.indicator);
-    flags.SetCitySituationIndicatorVisible(false);   // with the city: at once
-    CHECK(!g_city.indicator && platform::ToolEventQueue().Empty());
     platform::CityShutdownRelease();
     std::printf("%s\n", failures ? "FAILED" : "menu flags: all checks passed");
     return failures ? 1 : 0;

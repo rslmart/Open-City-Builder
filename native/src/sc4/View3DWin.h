@@ -1032,6 +1032,7 @@ public:
     void InvokeButtonTool(std::uint32_t button);                            // port: a dispatch or power-line button's tool
     void CountToolChoice();                                                 // port: toolChoices_
     void AskMenuToggle(std::uint32_t button);                               // port: the signs palette's or the vehicle palette's
+    void SendMenuToggle(std::uint32_t button);                              // ... its value from the city
     void DoVehicleMenu(cIGZWin* sender, std::uint32_t button);              // @ 0x10078e108
     // data3: the message's third word (memo.submenus.dll's submenu id for its submenu buttons)
     void DoTransportMenu(cIGZWin* sender, std::uint32_t button, std::uint32_t data3 = 0);   // @ 0x10078dd12
@@ -1051,7 +1052,7 @@ public:
     void OpenBuildingMenu(std::uint32_t menuId, cIGZWin* sender, std::uint32_t alignId, BuildingList list, std::uint32_t backgroundImage,
                           CatalogState* state);
     class cSC4WinCatalogView* CreateBuildingMenu(const BuildingList& list, const submenus::Request& request,
-                                                 const std::vector<BuildingRow>& rows);   // @ 0x10078d074
+                                                 const std::function<std::vector<BuildingRow>()>& rows);   // @ 0x10078d074
     void CancelPendingMenu();
     void InvokeCatalogItemCommand(std::uint32_t itemType, std::uint32_t id, bool closeMenu);   // @ 0x10078410a
     void SetCursorTextPosition3D(const cS3DVector3& position) override;   // @ 0x100791cc4
@@ -1279,7 +1280,6 @@ protected:
     std::uint32_t tertiaryMenuState_ = 0;               // +0x36c
     platform::CityToken menuToken_;                     // port: the palette whose buildings the city has yet to list
     bool menuPending_ = false;                          // ... tertiaryMenuState_ has its id meanwhile
-    platform::CityToken toggleTokens_[2];               // port: what a palette's toggle shows (AskMenuToggle), the vehicles', the signs'
     std::uint32_t toolChoices_ = 0;                     // port: the player's choices of a tool, each counted where it is made or sent
     bool contourDisplay_ = false;                       // +0x628
     int contourCallback_ = -1;                          // +0x62c (the contour layer's callback handle)
