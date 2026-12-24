@@ -299,7 +299,8 @@ inline ToolReplies& ToolReplyQueue() {
 //    is made only while the token it was asked with is alive and not cancelled.
 //  - Every `work` is made, in the order of the calls: a change of the city is not lost with its token, only its `show`. (The end of the city
 //    view drops both, as it drops the tools' events.)
-//  - A panel that reads again and again asks by CityRefresh: one call under way for a token, and one more after it if any was wanted since.
+//  - A panel that reads again and again asks by CityRefresh: one call under way for a token, and after it one more if any was wanted since,
+//    the last one that was wanted.
 
 // A panel keeps one for each thing that it shows of the city, apart from what a call holds. All of it is the main thread's.
 class CityToken {
@@ -314,7 +315,8 @@ public:
 private:
     struct State {
         std::uint32_t serial = 0;
-        bool asked = false, again = false;   // a CityRefresh is under way; another one is wanted
+        bool asked = false;            // a CityRefresh is under way
+        std::function<void()> again = {};   // ... and the last one that was wanted since
     };
     const std::shared_ptr<State> state_ = std::make_shared<State>();
     template <class Work, class Show>
@@ -361,17 +363,17 @@ template <class Work, class Show>
 void CityRefresh(CityToken& token, Work work, Show show) {
     if (CityCallsAtOnce()) return CityCall(token, std::move(work), std::move(show));
     if (token.state_->asked) {
-        token.state_->again = true;
+        token.state_->again = [&token, work = std::move(work), show = std::move(show)] { CityRefresh(token, work, show); };
         return;
     }
     token.state_->asked = true;
-    CityCall(token, work, [&token, work, show](const auto& value) mutable {
+    CityCall(token, std::move(work), [&token, show = std::move(show)](const auto& value) mutable {
         const auto state = token.state_;   // the token lives: its serial has just said so
         const std::uint32_t serial = state->serial;
-        const bool again = state->again;
-        state->asked = state->again = false;
+        const auto again = std::exchange(state->again, {});
+        state->asked = false;
         show(value);   // it may cancel, or end the panel
-        if (again && state->serial == serial) CityRefresh(token, std::move(work), std::move(show));
+        if (again && state->serial == serial) again();
     });
 }
 

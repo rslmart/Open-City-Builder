@@ -525,15 +525,18 @@ int main() {
         CHECK(changes == 1 && panel.shown == 0);
         answers();
         CHECK(panel.shown == 1 && !second && CityCallsWaited().count == 1 && CityCallsWaited().longestMs >= 20.0);
-        // a refresh: one under way, and one more after it for all that was wanted meanwhile
+        // a refresh: one under way, and one more after it for all that was wanted meanwhile, the last of it
         panel.shown = works = 0;
         const auto refresh = [&] { CityRefresh(panel.token, work, show(&panel)); };
         ++s.parkDepth;
         {
             const CityReleaseWindow window;
             refresh();
-            refresh();
-            refresh();
+            CityRefresh(panel.token, work, [&](int) { panel.shown += 100; });   // not this one: a later one came
+            CityRefresh(panel.token, work, [&](int n) {
+                panel.shown += 10;
+                panel.last = n;
+            });
         }
         --s.parkDepth;
         made(1);
@@ -543,7 +546,7 @@ int main() {
         made(2);
         answers();
         { const CityReleaseWindow window; Sleep(10); }
-        CHECK(works == 2 && panel.shown == 2 && panel.last == 2);
+        CHECK(works == 2 && panel.shown == 11 && panel.last == 2);
         // another choice: what is under way is not shown, and the next is asked at once
         ++s.parkDepth;
         {
@@ -556,7 +559,7 @@ int main() {
         made(4);
         answers();
         { const CityReleaseWindow window; Sleep(10); }
-        CHECK(works == 4 && panel.shown == 3 && panel.last == 4);
+        CHECK(works == 4 && panel.shown == 12 && panel.last == 4);
         CHECK(wrong == 0 && fake.ticks == ticks);
         // with the city a refresh is made at once, whatever is under way
         panel.shown = works = 0;
