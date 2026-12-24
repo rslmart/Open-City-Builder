@@ -391,7 +391,7 @@ void SC4ViewUtilities::UpdateCameraPosition(sc4::cSC4CameraControl* control) {  
 
     const float yaw = kSC4YViewAngle[zoom_] + static_cast<float>(rotation_) * kPiOver2;
     yaw_ = yaw;
-    pitch_ = sc4::moderncamera::EffectivePitch(kSC4PitchViewAngle[zoom_]);   // as the camera control: the table's angle or the player's
+    pitch_ = control->Drawn() ? control->PitchAngle() : sc4::moderncamera::EffectivePitch(kSC4PitchViewAngle[zoom_]);   // as the camera control: the table's angle or the player's
     rotationAngle_ = static_cast<float>(rotation_) * kPiOver2;
     sinYaw_ = std::sin(-yaw);     // the original negates the angle before sinf (0x10017488d)
     cosYaw_ = std::cos(yaw);

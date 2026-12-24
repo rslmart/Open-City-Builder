@@ -767,6 +767,15 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         bool PickTerrain(const cS3DVector3&, const cS3DVector3&, cS3DVector3&) override { return false; }
     } viewHost;
     viewHost.render = render;
+    const auto tilt = [&](bool on) {   // the mod "moderncamera" goes on and the player tilts the view to a steep pitch; and it goes off
+        cRZMessage2Standard ready;   // the city's size, by which a steep grid is laid out
+        ready.SetType(0x26d31ec1);
+        render->DoMessage(&ready);
+        sc4::moderncamera::SetOn(on);
+        if (on) sc4::moderncamera::AddPitch(control->PitchAngle(), 0.8f);
+        control->UpdateCameraPosition(sc4::kCameraUpdateCitySize);
+        control->UpdateCameraPosition(sc4::kCameraUpdateTarget);
+    };
     sc4::ICameraControlHost* const hostBefore = sc4::CameraControlHost();
     std::vector<std::vector<std::string>> pictures;
     std::uint32_t shaking = 0;
@@ -813,6 +822,11 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         sc4::SetCameraControlHost(&viewHost);
         for (const sc4::CameraZoomRotation& view : kAskedViews) {
             control->SetZoomAndRotation(view.zoom, view.rotation);
+            turnGround();
+            pictures.push_back(frame(false));
+        }
+        for (const bool on : {true, false}) {
+            tilt(on);
             turnGround();
             pictures.push_back(frame(false));
         }
@@ -920,6 +934,25 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             return now;
         };
         for (const sc4::CameraZoomRotation& view : kAskedViews) pictures.push_back(ask(view));
+        for (const bool on : {true, false}) {   // another pitch is another view: the old picture until the step's whole one of it
+            const std::vector<std::string> old = pictures.back();
+            const float offset = render->FixedViewToContainerY(0);
+            step([&] {
+                tilt(on);
+                const bool alone = std::exchange(platform::CityLockData().stepsAlone, false);   // where no step brings it, a turn takes it up
+                CHECK((render->PictureCauses() & platform::Bit(platform::TurnCause::View)) != 0);
+                platform::CityLockData().stepsAlone = alone;
+                render->TakeViewMail();
+                CHECK(render->FixedViewToContainerY(0) != offset);
+                publish();
+                CHECK(render->PictureCauses() == 0);
+            });
+            render->GetCameraControl()->UpdateCameraPosition(sc4::kCameraUpdateTweak);   // worked out again meanwhile, it keeps its own pitch
+            CHECK(render->GetCameraControl()->PitchAngle() != control->PitchAngle() && render->DrawingCauses() == 0);
+            CHECK(frame(false) == old && takes());
+            pictures.push_back(frame(false));
+            CHECK(render->GetCameraControl()->PitchAngle() == control->PitchAngle() && render->DrawingCauses() == 0 && frame(false) == pictures.back());
+        }
         // The view scrolls while the other one is on its way: that one shows the place where the scroll has come to, and so does the city.
         cS3DVector3 target;
         ask({2, 0}, [&] {
@@ -3561,7 +3594,7 @@ int main() {
                     platform::CityLockData().stepsAlone = true;
                     for (const bool withStore : {true, false}) {
                         const auto original = KeptPictures(store, withStore, nullptr), shown = KeptPictures(store, withStore, step);
-                        const char* const names[] = {"before", "after", "shaken", "shaken on", "after the shake", "zoomed", "2/0", "2/1", "5/1", "4/1", "0/3", "1/0"};
+                        const char* const names[] = {"before", "after", "shaken", "shaken on", "after the shake", "zoomed", "2/0", "2/1", "5/1", "4/1", "0/3", "1/0", "tilted", "level again"};
                         CHECK(original.size() == std::size(names) && shown.size() == std::size(names));
                         for (std::size_t i = 0; i < std::size(names); ++i) {
                             CHECK(original[i].size() >= 5 && (i == 0 || original[i] != original[i - 1]));

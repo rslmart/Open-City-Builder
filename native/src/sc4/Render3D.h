@@ -660,6 +660,7 @@ public:
     void DoViewZoomChange3(int oldZoom, int oldRotation, int newZoom, int newRotation);       // @ 0x100763936
     // Port (built-in mod "moderncamera"): the camera's pitch differs from the one the grid's cells were projected with.
     void DoViewPitchChange();
+    bool PitchTurned() const;   // ... it does, or the mod went off over a grid in a tilted one's order. With the city
 
     // ---- inspection for the tests / the host ----------------------------------------------------
     bool IsInitialized() const { return initialized_; }
@@ -873,6 +874,8 @@ private:
     // +0x3a8..+0x425 fixed-view offsets and performance counters
     float fixedViewToContainerX_[4] = {};         // +0x3a8
     float fixedViewToContainerY_[4] = {};         // +0x3b8
+    float drawnContainerY_[4] = {};               // port: the same for the drawing's own view (a tilted grid's differ)
+    const float* ContainerY() const { return Drawing() ? drawnContainerY_ : fixedViewToContainerY_; }
     float gridPitch_ = 0.0f;                      // port: the pitch of the last grid rebuild (the mod "moderncamera")
     bool gridTilted_ = false;                     // port: the grid lists its elements in a tilted grid's order (ReplaceQuadGrid)
     std::uint32_t nextGridOrder_ = 0;             // port: the next SC43DGridElement::order

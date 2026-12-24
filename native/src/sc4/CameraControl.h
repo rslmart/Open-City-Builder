@@ -128,6 +128,7 @@ public:
     // Port (built-in mod "simthread"): this control becomes the drawing's own copy of the city's, with `camera` (which outlives it) as a
     // copy of that one's camera. It moves on the main thread without the city and tells nobody.
     void Mirror(const cSC4CameraControl& city, s3d::cS3DCamera& camera);
+    bool Drawn() const { return drawn_; }   // it is such a copy: its pitch and its clip planes stay those it was given
     bool UpdateCameraPosition(std::uint32_t kind);                   // 0x10076b30e
     void Shutdown();                                                 // 0x10076b3be
 

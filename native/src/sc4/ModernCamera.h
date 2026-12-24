@@ -35,6 +35,8 @@ constexpr float kZoomRangeMagnificationMax = 2.0f;
 constexpr float kMinimumMagnification = 0.001f;             // safety bounds of any magnification
 constexpr float kMaximumMagnification = 10.0f;
 
+// The city's owner's: with the built-in mod "simthread" the drawing goes by its own camera (cSC4CameraControl::Mirror) and reads none
+// of it but `on`, which changes on the main thread only.
 struct State {
     bool on = false;            // the mod is on (the city view asks its host every frame)
     bool synced = false;        // `pitch` is the player's (the mod's anglesInitialized); until then the table angle shows
