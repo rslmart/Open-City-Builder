@@ -24,10 +24,11 @@ struct Fake final : CityWorkerHooks {
     std::vector<int> seen;   // with the city lock
     std::atomic<int> handled{0}, onWorker{0}, ticks{0}, cut{0};
     std::atomic<bool> runs{false};
+    std::atomic<bool> refuses{false};
     bool CanTick() override { return runs; }
     double MsUntilTick() override { return 0; }
     void Hand() {
-        ToolEventQueue().Drain([&](const ToolEvent& event) {
+        ToolEventQueue().Drain([&](const ToolEvent&) { return OnMainThread() || !refuses; }, [&](const ToolEvent& event) {
             CHECK(OwnsCityLock());
             seen.push_back(event.x);
             onWorker += !OnMainThread();
@@ -78,11 +79,23 @@ int main() {
     CHECK(fake.onWorker == 51 && !CityLockWanted());
     CHECK((std::vector<int>(fake.seen.begin() + 51, fake.seen.end()) == std::vector<int>{52, 53, -1}));
 
+    // one that the simulation thread does not take waits for a turn, with those behind it, and cuts no tick
+    fake.refuses = true;
+    {
+        const CityReleaseWindow window;
+        Push(60);
+        CHECK(Wait([&] { return ToolEventQueue().WaitsForTurn(); }));
+        Push(61);
+        CHECK(!CityLockWanted() && fake.handled == 53);
+    }
+    fake.Hand();
+    CHECK(fake.handled == 55 && fake.onWorker == 51 && fake.seen.back() == 61 && !ToolEventQueue().WaitsForTurn());
+
     // the view goes: nothing is handed on, and the tools are not known to take anything
     Push(54);
     ToolEventQueue().Drop();
     { const CityReleaseWindow window; Sleep(20); }
-    CHECK(fake.handled == 53 && !CityLockWanted() && ToolEventQueue().State() == ToolState{});
+    CHECK(fake.handled == 55 && !CityLockWanted() && ToolEventQueue().State() == ToolState{});
 
     CityShutdownRelease();
     std::printf("%s (%d failures)\n", failures ? "FAILED" : "all tool events tests passed", failures);

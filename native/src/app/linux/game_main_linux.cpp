@@ -1154,6 +1154,7 @@ std::uint32_t gTurnCauses = 0;   // of the last turn (platform/TurnCause.h)
 
 // SC4_FRAMEPROF (stderr) / SC4_PERFLOG=<file>: milliseconds spent in each part of every frame, the time since the previous
 // frame began (it includes presenting and the window events), the draw count and the city view's scroll state.
+const char* gMoveHeld = nullptr;   // why the last move with no button down waits for a turn (HoverNow)
 struct FrameLaps {
     bool toStderr = std::getenv("SC4_FRAMEPROF") != nullptr;
     bool on = toStderr || platform::PerfLogOn();
@@ -1203,6 +1204,7 @@ struct FrameLaps {
             std::snprintf(text, sizeof text, " evwait=%.2f events=%u", waits.longestMs, waits.count);
             scene += text;
         }
+        if (const char* why = std::exchange(gMoveHeld, nullptr)) scene += std::string(" moveheld=") + why;
         if (turn && platform::CityLockData().loop) scene += " turncause=" + platform::TurnCauseNames(gTurnCauses);
         platform::PerfNote("frame %6.1f ms%s |%s draws %u%s rbutton %d%s%s%s", interval, interval > 25 ? " SLOW" : "", line.c_str(),
                            total - draws, state, int(rightButton), lock, turns, scene.c_str());
@@ -1258,7 +1260,7 @@ std::uint32_t MainCauses(double at) {
     using enum platform::TurnCause;
     const sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
     const auto bit = [](bool on, platform::TurnCause cause) { return on ? platform::Bit(cause) : 0u; };
-    return bit(native::HeldInput().Any([](const SDL_Event&) { return true; }), Input) | bit(native::ToolTicks(), Tool) |
+    return bit(!native::HeldInput().Empty() || platform::ToolEventQueue().WaitsForTurn(), Input) | bit(native::ToolTicks(), Tool) |
            bit(view && (view->IsScrolling() || view->IsSimHiddenPaused()), Scroll) | bit(native::g_cityInbox.Waiting() != 0, Asked) |
            bit(linuxapp::TimerDue(), Timer) | bit(at - gFrameStartMs >= platform::kServicesMs, Services);
 }
@@ -2176,10 +2178,15 @@ void HoldEvent(const SDL_Event& e) {
 // A move over the city with no button down, while the tools there can hear of it from the simulation thread, is handled at once and asks for
 // no turn (platform/ToolEvents.h). The mouse was over the view and stays there, and nothing held came before it.
 bool HoverNow(const SDL_Event& e) {
-    if (e.type != SDL_EVENT_MOUSE_MOTION || e.motion.state != 0 || !native::HeldInput().Empty()) return false;
     sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
+    if (e.type != SDL_EVENT_MOUSE_MOTION || e.motion.state != 0 || !view) return false;
     const cRZPoint at = GamePoint(FramePlacement(), e.motion.x, e.motion.y);
-    if (!view || !view->HoversFree(at.x, at.y) || !gMgr->MouseStaysOver(view->AsIGZWin(), at.x, at.y)) return false;
+    const char* why = !native::HeldInput().Empty() ? "queue" : !platform::ToolEventQueue().State().hover ? "tools" : !view->HoversFree(at.x, at.y) ? "scroll"
+                      : !gMgr->MouseStaysOver(view->AsIGZWin(), at.x, at.y) ? "window" : nullptr;
+    if (why) {
+        if (!gMoveHeld || std::strcmp(why, "queue") != 0) gMoveHeld = why;   // "queue" only follows another
+        return false;
+    }
     HandleEvent(e);
     return true;
 }
@@ -2425,11 +2432,12 @@ int RunScenario(const std::string& path) {
             SDL_Event e{};
             e.type = SDL_EVENT_MOUSE_MOTION; e.motion.windowID = SDL_GetWindowID(gWindow); e.motion.x = x; e.motion.y = y;
             SDL_PushEvent(&e); PumpEvents(); Frame(); Nap();
-        } else if (command == "sdlsweep") {   // sdlsweep X0 Y0 X1 Y1 MS [1]: real SDL pointer motions to and fro between two window points, one a frame
+        } else if (command == "sdlsweep") {   // sdlsweep X0 Y0 X1 Y1 MS [1]: real SDL pointer motions to and fro between two game points, one a frame
             // and a second each way, for MS ms, in the game's own loop (its frames go by turns, mod "simthread"); 1: with the left button held
             float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
             int ms = 0, drag = 0;
             words >> x0 >> y0 >> x1 >> y1 >> ms >> drag;
+            x0 = GameToWindowX(x0), y0 = GameToWindowY(y0), x1 = GameToWindowX(x1), y1 = GameToWindowY(y1);   // the window may have fewer points
             const auto button = [&](SDL_EventType type, float x, float y) {
                 SDL_Event b{};
                 b.type = type; b.button.windowID = SDL_GetWindowID(gWindow); b.button.button = SDL_BUTTON_LEFT;

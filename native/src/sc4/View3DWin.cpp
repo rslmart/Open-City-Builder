@@ -1324,10 +1324,15 @@ platform::ToolState cSC4View3DWin::ToolsNow() const {
     state.selfScrolling = top && top->IsSelfScrollingView();
     ICityMouseRouter* router = host_ ? host_->CityMouseRouter() : nullptr;
     state.router = router && router->IsActive();
-    // A move goes down the whole stack.
+    // A move goes down the whole stack (ToolsTakeMove asks it again, with the point).
     const auto hovers = [](cSC4ViewInputControl* control) { return !control || control->HoverOnSimThread(); };
     state.hover = !state.router && std::all_of(persistentTools_.begin(), persistentTools_.end(), hovers) && std::all_of(tools_.begin(), tools_.end(), hovers);
     return state;
+}
+
+bool cSC4View3DWin::ToolsTakeMove(int x, int y) const {
+    const auto takes = [=](cSC4ViewInputControl* control) { return !control || control->HoverOnSimThreadAt(x, y); };
+    return ToolsNow().hover && std::all_of(persistentTools_.begin(), persistentTools_.end(), takes) && std::all_of(tools_.begin(), tools_.end(), takes);
 }
 
 void cSC4View3DWin::WindowMove(int x, int y) {

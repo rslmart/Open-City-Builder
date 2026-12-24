@@ -1171,6 +1171,8 @@ struct ControlLog {
     bool handleDownL = false, handleDownR = false, handleUpL = false, handleUpR = false, handleMove = false;
     bool selfScrolling = false;
     bool initResult = true;
+    bool hovers = false;
+    int refusedX = -1;
 };
 struct TestControl final : cSC4ViewInputControl {
     explicit TestControl(ControlLog& log) : log_(log) {}
@@ -1197,6 +1199,8 @@ struct TestControl final : cSC4ViewInputControl {
     bool OnMouseUpR(int, int, std::uint32_t) override { ++log_.upR; return log_.handleUpR; }
     bool OnMouseMove(int, int, std::uint32_t) override { ++log_.moves; return log_.handleMove; }
     bool OnMouseExit() override { ++log_.mouseExits; return true; }
+    bool HoverOnSimThread() override { return log_.hovers; }
+    bool HoverOnSimThreadAt(int x, int) override { return x != log_.refusedX; }
     ControlLog& log_;
 };
 
@@ -2063,6 +2067,23 @@ int main() {
         persistent->Release();
         CHECK(view->SetCurrentViewInputControl(stacked, 0));
         stacked->Release();
+
+        // Port (built-in mod "simthread"): a move needs no turn when every tool that hears it says so, away from the edges and with no
+        // tutorial; the simulation thread asks them again for the point.
+        const auto free = [&](int x, int y) { platform::ToolEventQueue().Publish(view->ToolsNow()); return view->HoversFree(x, y); };
+        const std::uint8_t edges = std::exchange(host.preferences[kPrefsEdgeScrollEnabled], std::uint8_t{1});
+        const bool routed = std::exchange(host.router.active, false);
+        stackLog.hovers = true;
+        CHECK(!free(50, 50));
+        persistLog.hovers = true;
+        persistLog.refusedX = 60;
+        CHECK(free(50, 50) && free(60, 50) && !free(1, 50) && !free(50, view->GetH() - 1));
+        CHECK(view->ToolsTakeMove(50, 50) && !view->ToolsTakeMove(60, 50));
+        host.router.active = true;
+        CHECK(!free(50, 50) && !view->ToolsTakeMove(50, 50));
+        platform::ToolEventQueue().Drop();
+        host.router.active = routed;
+        host.preferences[kPrefsEdgeScrollEnabled] = edges;
 
         // The router (SL::spCity vslot 0x290) sees every button first; while it is active and refuses the
         // point the view consumes the event and the tools never see it.

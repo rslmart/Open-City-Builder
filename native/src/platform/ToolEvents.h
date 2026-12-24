@@ -45,19 +45,32 @@ public:
         {
             const std::lock_guard<std::mutex> lock(mutex_);
             waiting_.push_back(event);
+            if (WaitsForTurn()) return;   // behind one that does
             CityLockData().toolEvents.store(true, std::memory_order_relaxed);
         }
         citylock::Wake(CityLockData());
     }
-    // The city's owner. Each event leaves the queue before it is handled, and may be handled by a call that drains in turn.
-    template <class Handle>
-    void Drain(Handle&& handle) {
-        while (CityLockData().toolEvents.load(std::memory_order_relaxed)) {
+    // The city's owner. Each event leaves the queue before it is handled, and may be handled by a call that drains in turn. One that `takes`
+    // refuses stays, with all behind it, for the main thread's next turn.
+    template <class Takes, class Handle>
+    void Drain(Takes&& takes, Handle&& handle) {
+        for (;;) {
             ToolEvent event;
             {
                 const std::lock_guard<std::mutex> lock(mutex_);
+                CityLockData().toolEvents.store(false, std::memory_order_relaxed);
+                turn_.store(false, std::memory_order_relaxed);
                 if (waiting_.empty()) return;
                 event = waiting_.front();
+            }
+            const bool taken = takes(std::as_const(event));
+            {
+                const std::lock_guard<std::mutex> lock(mutex_);
+                if (!taken) {
+                    turn_.store(true, std::memory_order_relaxed);
+                    CityLockData().toolEvents.store(false, std::memory_order_relaxed);   // one may have come meanwhile
+                    return;
+                }
                 waiting_.pop_front();
                 CityLockData().toolEvents.store(!waiting_.empty(), std::memory_order_relaxed);
                 waits_.longestMs = std::max(waits_.longestMs, PerfNowMs() - event.at);
@@ -67,9 +80,11 @@ public:
             handle(std::as_const(event));
         }
     }
+    bool WaitsForTurn() const { return turn_.load(std::memory_order_relaxed); }   // the simulation thread did not take one
     void Drop() {   // the city view goes (with the city)
         const std::lock_guard<std::mutex> lock(mutex_);
         waiting_.clear();
+        turn_.store(false, std::memory_order_relaxed);
         CityLockData().toolEvents.store(false, std::memory_order_relaxed);
         Publish({});
     }
@@ -92,6 +107,7 @@ private:
     std::mutex mutex_;   // the queue and its waits; the last of the lock order
     std::deque<ToolEvent> waiting_;
     Waits waits_;
+    std::atomic<bool> turn_{false};   // changed under mutex_
     std::atomic<std::uint64_t> state_{0};
 };
 

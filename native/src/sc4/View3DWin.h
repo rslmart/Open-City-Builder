@@ -944,6 +944,7 @@ public:
 
     // --- port (built-in mod "simthread", platform/ToolEvents.h): the mouse over the city with no button down
     bool HoversFree(int x, int y) const;   // a move to this point of the screen needs no turn (the main thread, without the city)
+    bool ToolsTakeMove(int x, int y) const;   // the simulation thread may hand its tools' part on (the city's owner)
     void ToolsMove(int x, int y, std::uint32_t modifiers);   // the tools' part of a move (the city's owner)
     platform::ToolState ToolsNow() const;  // the same
 

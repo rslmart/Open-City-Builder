@@ -124,7 +124,11 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
 }  // namespace
 
 void HandleToolEvents() {
-    platform::ToolEventQueue().Drain([](const platform::ToolEvent& event) {
+    const auto takes = [](const platform::ToolEvent& event) {
+        const sc4::cSC4View3DWin* view = platform::OnMainThread() ? nullptr : CityView3DWin();
+        return !view || view->ToolsTakeMove(event.x, event.y);
+    };
+    platform::ToolEventQueue().Drain(takes, [](const platform::ToolEvent& event) {
         sc4::cSC4View3DWin* view = CityView3DWin();
         if (!view) return;
         view->ToolsMove(event.x, event.y, event.mods);

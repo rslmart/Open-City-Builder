@@ -674,11 +674,13 @@ int main() {
     CHECK(view->FindIndicatorHandle(384, 243) == static_cast<std::uint32_t>(csi));   // the rect is inclusive
     CHECK(view->FindIndicatorHandle(10, 10) == 0);
     CHECK(view->FindIndicatorHandle(200, 230) == 0);   // the target is not a selectable kind
+    CHECK(view->HoverTouchesIndicator(405, 222) && !view->HoverTouchesIndicator(10, 10));   // port: indicators elsewhere do not matter
     view->SetActiveIndicator(static_cast<std::uint32_t>(csi), 2);
     CHECK(view->ActiveHandle() == static_cast<std::uint32_t>(csi));
     CHECK(Info(view, csi).buttonState == 2);
     CHECK_NEAR(Info(view, csi).numberQuad[0].u, 0.5f);   // the third column
     CHECK(view->GetActiveOccupant() == &csiOccupant);
+    CHECK(view->HoverTouchesIndicator(10, 10));   // the active one would end
     view->SetActiveIndicator(0, 0);
     CHECK(view->ActiveHandle() == 0 && Info(view, csi).buttonState == 1);
     CHECK_NEAR(Info(view, csi).numberQuad[0].u, 0.25f);
