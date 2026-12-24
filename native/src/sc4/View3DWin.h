@@ -141,6 +141,8 @@ class cIGZVariant;
 class cIGZFont;
 
 namespace sc4 {
+
+class cISC4ViewManager;   // sc4/WinMapView.h: the map view
 class cISCPropertyHolder;
 
 class cSC4View3DWin;
@@ -906,6 +908,8 @@ public:
     void* GetRenderer() override;                                  // @ 0x100781548
     cIGZUnknown* GetModelMaker() override;                         // @ 0x100793ab0
     cIGZUnknown* GetViewManager() override;                        // @ 0x100781556
+    // Port: the same, borrowed and without counting a reference, for a tool on the simulation thread (mod "simthread").
+    cISC4ViewManager* DataViews() const;
     bool SetZoom(int zoom) override;                               // @ 0x100781e1a
     bool ZoomIn() override;                                        // @ 0x100781fce
     bool ZoomOut() override;                                       // @ 0x100782014

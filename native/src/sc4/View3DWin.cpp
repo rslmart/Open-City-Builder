@@ -4,6 +4,7 @@
 #include "sc4/ViewInputControlCitySituations.h"
 #include "sc4/View3DWin.h"
 #include "sc4/Submenus.h"
+#include "sc4/WinMapView.h"
 #include "sc4/NamSettings.h"
 #include "rz/cRZFile.h"
 #include "rz/cRZDirectory.h"
@@ -308,6 +309,8 @@ void cSC4View3DWin::AttachRenderStack(IRenderer3D* renderer, cIGZUnknown* camera
 void* cSC4View3DWin::GetRenderer() { return renderer_; }                    // +0x188
 cIGZUnknown* cSC4View3DWin::GetModelMaker() { return modelMaker_; }         // +0x190 (400 decimal)
 cIGZUnknown* cSC4View3DWin::GetCoverageHelper() { return coverageHelper_; } // +0x5f8
+
+cISC4ViewManager* cSC4View3DWin::DataViews() const { return dynamic_cast<cISC4ViewManager*>(viewManagerSource_); }
 
 cIGZUnknown* cSC4View3DWin::GetViewManager() {
     if (!viewManagerSource_) return nullptr;
@@ -916,6 +919,9 @@ bool cSC4View3DWin::SetCurrentViewFilterInfo(cSC4ViewFilterInformation& info) { 
         server->MessageSend(message);
         message->Release();
     }
+    // Port (mod "simthread"): a tool's data view switches the filter on the simulation thread. This window does not wait for a turn to hear
+    // of it (Needs): the next picture, which the step brings whole, draws all of the view with the new filter.
+    if (platform::OnSimThread() && renderer_) renderer_->ForceFullRedraw();
     if (saved) saved->Release();
     return true;
 }
@@ -994,10 +1000,8 @@ bool cSC4View3DWin::SetCurrentViewInputControl(cSC4ViewInputControl* control, in
     if (previous) previous->AddRef();
     SendViewInputControlChangeMessage(previous, control);
     // port: from one tool's data view to the next one's (subways to pipes) without the normal view between them, which is a change of
-    // the view's filter over the whole city that nobody sees. (The view manager is a window: a change on the simulation thread leaves it
-    // alone, and the tools' data views are told it in one call, which holds it itself: SetToolDataView.)
-    IView3DWinHost* const holds = platform::OnSimThread() ? nullptr : host_;
-    if (holds) holds->HoldDataView(true);
+    // the view's filter over the whole city that nobody sees.
+    if (host_) host_->HoldDataView(true);
     if (operation == 2) RemoveAllViewInputControls(false);
     else if (operation == 1) RemoveCurrentViewInputControl(false);
     cSC4ViewInputControl* current = GetCurrentViewInputControl();
@@ -1017,7 +1021,7 @@ bool cSC4View3DWin::SetCurrentViewInputControl(cSC4ViewInputControl* control, in
         control->Activate();            // 0xb8
         if (platform::OnSimThread() || control->GetCursor()) ShowToolCursor(control);
     }
-    if (holds) holds->HoldDataView(false);
+    if (host_) host_->HoldDataView(false);
     if (displaced) displaced->Release();
     return true;
 }
@@ -4137,6 +4141,7 @@ platform::TurnNeeds::Need cSC4View3DWin::Needs(cIGZMessage2* message) const {
             return Need::Free;   // the published figures, or the message's
         case 0xa6b79602u: case 0xa6b79621u:                     // a step has zoomed or turned the view: the zoom buttons, the pause, what is under the mouse
             return Need::Later;
+        case 0x06cdb65bu: return Need::No;   // the view's filter, switched on the simulation thread (SetCurrentViewFilterInfo)
         default: return Need::Now;
     }
 }
