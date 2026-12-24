@@ -15,6 +15,8 @@
 #include <mutex>
 #include <vector>
 
+#include "platform/WaitProbe.h"
+
 namespace gd {
 
 // eGDInternalTextureFormat
@@ -39,7 +41,8 @@ struct TextureParams {   // cTextureInfo
 // Only one thread makes these calls; meanwhile others may take handles and ask.
 class cTextureTable {
 public:
-    using Lock = std::unique_lock<std::mutex>;
+    using Mutex = platform::CountedMutex<std::mutex, platform::CountedLockId::Textures>;   // a lock that is taken again after the work counts too
+    using Lock = std::unique_lock<Mutex>;
     explicit cTextureTable(ITextureBackend* backend) : backend_(backend) {}
 
     void Init();                                                        // CreateDefaultTextures
@@ -114,7 +117,8 @@ private:
     void Delete(std::uint32_t id, std::uint64_t picture, cTextureTable::Lock& lock);
     cTextureTable::Lock Lock() const;   // the mutex, or nothing without a simulation thread
     cTextureTable& table_;
-    mutable std::mutex mutex_;
+    friend struct platform::CountedLocksTest;
+    mutable cTextureTable::Mutex mutex_;
     std::vector<Command> queue_;
     std::vector<Command> running_;   // the run under way (main thread only); empty between runs, keeps its storage
     struct Waiting { std::uint32_t id; std::uint64_t picture; };

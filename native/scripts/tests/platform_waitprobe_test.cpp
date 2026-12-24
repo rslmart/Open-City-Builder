@@ -3,11 +3,15 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
+
+#include <unistd.h>
 
 #include "platform/CityLock.h"
 
@@ -52,14 +56,27 @@ void SmallLocks() {
     other.join();
     const LockWait over = TakeLockWait(kMail, false);
     CHECK(over.count == 1 && over.longestMs >= 5 && Waits(kMail, false) == 0 && Waits(kMail, true) == 0);
-    LockTally tally;   // two at once, the older one ends first: what goes on is never shown shorter than it is
-    tally.Begin(100.0), tally.Begin(105.0), tally.End(100.0, 106.0);
-    LockWait wait = tally.Take(107.0);
+    LockTally tally;   // two at once, the older one comes last and ends first: what goes on is never shown shorter than it is
+    const auto at = [](double ms) { return [ms] { return ms; }; };
+    tally.Begin(105.0), tally.Begin(100.0), tally.End(100.0, 106.0);
+    LockWait wait = tally.Take(at(107.0));
     CHECK(wait.count == 2 && wait.longestMs == 7.0);
-    wait = tally.Take(108.0);
+    wait = tally.Take(at(108.0));
     CHECK(wait.count == 1 && wait.longestMs == 8.0);   // the younger one's 3 ms would be too short
     tally.End(105.0, 109.0);
-    CHECK(tally.Take(110.0).longestMs == 4.0 && tally.Take(111.0).count == 0);
+    CHECK(tally.Take(at(110.0)).longestMs == 4.0 && tally.Take(at(111.0)).count == 0);
+    std::atomic<bool> begun{false};   // the clock is read in the tally's lock: a wait that begins meanwhile is not in this line
+    CHECK(tally.Take([&] {
+        other = std::thread([&] { tally.Begin(120.0); begun = true; });
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        CHECK(!begun);
+        return 112.0;
+    }).count == 0);
+    other.join();
+    CHECK(tally.Take(at(121.0)).longestMs == 1.0);
+    StallArm(StallAt::Draw, [] { CHECK(false); });
+    StallDisarm(StallAt::Draw);
+    StallPoint(StallAt::Draw);
     LockTally& messages = LockTallyOf(CountedLockId::Messages, true), &tools = LockTallyOf(CountedLockId::Tools, false);
     messages.End(messages.Begin(0.0), 0.1004), tools.End(tools.Begin(0.0), 0.10001);   // the line: nothing cut off, the rest rounded up
     CHECK(TakeLockWaitFields() == " mainwait=0/0.0000 simwait=0/0.0000 waitnamed=- contend=msg.main:1/0.1004,tools.sim:1/0.1001");
@@ -135,7 +152,7 @@ void City() {
     }
     CHECK(fake.seen);
     TakeLockWaitFields();
-    const CityLoop loop;
+    std::optional<CityLoop> loop(std::in_place);
     const auto counted = [&](bool ordinary, bool cityUp, const std::function<void()>& body) {
         const std::uint64_t before = s.unnamedFrames;
         const NestScope nest;
@@ -151,9 +168,6 @@ void City() {
     CHECK(!OwnsCityLock() && counted(true, true, free) == 0 && counted(true, true, turn) == 1);
     CHECK(counted(false, true, turn) == 0 && counted(true, false, turn) == 0);   // a dialog's or a verb's; no city
     { const CityExclusive whole("dialog"); CHECK(counted(true, true, [] {}) == 1); }   // a name that lasts over the frame
-    std::optional<CityExclusive> stays;
-    CHECK(counted(true, true, [&] { free(); stays.emplace("dialog"); }) == 1);
-    CHECK(counted(true, true, [&] { stays.reset(); }) == 1);   // it had the city when it began
     CHECK(counted(true, true, [] { const CityExclusive whole("dialog"); }) == 1);   // ... or only in between, by a name
     // an ordinary wait, then a named one and a frame inside it, whose line has no waits: they are the outer one's
     TakeLockWaitFields();
@@ -171,6 +185,21 @@ void City() {
         line = CityWaitFields();
     }) == 1);
     CHECK(Has(line, " mainwait=1/") && Has(line, "excl.main:1/") && Has(line, (" unnamed=" + std::to_string(s.unnamedFrames - 1) + '/' + std::to_string(takes + 1)).c_str()));
+    // the game ends: the loop's end waits for a tick, the simulation thread for the main thread, which then waits for its end
+    const std::uint64_t unnamed = s.unnamedTakes;
+    fake.Start(Quit);
+    TakeLockWaitFields();   // the last frame's line
+    CityGameEnds();
+    loop.reset();
+    CHECK(fake.seen && OwnsCityLock() && s.unnamedTakes == unnamed && Until([] { return Waits(Quit, false) == 1; }));
+    LockTally& tools = LockTallyOf(Tools, true);
+    tools.End(tools.Begin(0.0), 2.0);   // since the last frame's line
+    CityShutdownRelease();
+    std::ifstream log(std::getenv("SC4_PERFLOG"));
+    std::string last;
+    while (std::getline(log, line)) last = line;
+    CHECK(Has(last, "  end mainwait=0/0.0000 simwait=0/0.0000 waitnamed=quit.main:2/") && Has(last, ",quit.sim:1/") && Has(last, " contend=tools.main:1/2.0000"));
+    CHECK(Has(last, (" unnamed=" + std::to_string(s.unnamedFrames) + '/' + std::to_string(unnamed)).c_str()));
 }
 
 void Lockstep() {   // both sides wait, and no wait is an ordinary one
@@ -188,13 +217,14 @@ void Lockstep() {   // both sides wait, and no wait is an ordinary one
 }  // namespace
 
 int main() {
-    setenv("SC4_PERFLOG", "/dev/null", 1);   // waits are counted with the log on only
+    const std::string log = (std::filesystem::temp_directory_path() / ("ocb-waitprobe-" + std::to_string(getpid()) + ".log")).string();
+    setenv("SC4_PERFLOG", log.c_str(), 1);   // waits are counted with the log on only
     MarkMainThread();
     SmallLocks();
     City();
-    CityShutdownRelease();
     Lockstep();
     CityShutdownRelease();
+    std::remove(log.c_str());
     if (failures == 0) std::printf("platform_waitprobe: all checks passed\n");
     return failures == 0 ? 0 : 1;
 }

@@ -15,11 +15,12 @@
 
 namespace platform {
 
-// What is waited for. City: the other side's hold of the city, by no name. The three behind it are accepted (platform/CityLock.h): the main
-// thread has the city by a name (CityExclusive), lockstep, a test script's wait for a day. Then the small locks. A new one: an entry at the end
+// What is waited for. City: the other side's hold of the city, by no name. The four behind it are accepted (platform/CityLock.h): the main
+// thread has the city by a name (CityExclusive), the game's end, lockstep, a test script's wait for a day. Then the small locks. A new one: an entry at the end
 // and its name below, the mutex declared as CountedMutex<std::mutex, CountedLockId::X> and taken with `std::lock_guard lock(mutex)`.
-enum class CountedLockId { City, Exclusive, Lockstep, Script, Mail, Messages, Tools, Timers, Wake, Count };
-inline constexpr const char* kCountedLockNames[] = {"city", "excl", "lockstep", "script", "mail", "msg", "tools", "timers", "wake"};
+enum class CountedLockId { City, Exclusive, Quit, Lockstep, Script, Mail, Messages, Tools, Timers, Wake, Replies, Posts, General, Textures, TextureKeys, Effects, Count };
+inline constexpr const char* kCountedLockNames[] = {"city", "excl", "quit", "lockstep", "script", "mail", "msg", "tools", "timers", "wake",
+                                                  "replies", "posts", "general", "textures", "texkeys", "effects"};
 static_assert(std::size(kCountedLockNames) == static_cast<std::size_t>(CountedLockId::Count));
 
 struct LockWait {
@@ -36,7 +37,7 @@ public:
     double Begin(double now = PerfNowMs()) {
         const std::lock_guard lock(mutex_);
         ++count_;
-        if (waiting_++ == 0) oldest_ = now;
+        oldest_ = waiting_++ == 0 ? now : std::min(oldest_, now);   // one that began earlier may come here later
         return now;
     }
     void End(double began, double now = PerfNowMs()) {
@@ -44,8 +45,10 @@ public:
         --waiting_;
         longestMs_ = std::max(longestMs_, now - began);
     }
-    LockWait Take(double now = PerfNowMs()) {   // since the last call
+    template <class Clock = double (*)()>
+    LockWait Take(const Clock& clock = PerfNowMs) {   // since the last call
         const std::lock_guard lock(mutex_);
+        const double now = clock();   // in here: no wait that is counted began after it
         const LockWait was{count_, std::max(longestMs_, waiting_ ? now - oldest_ : 0.0)};
         count_ = waiting_;   // those that wait now are in the next line too
         longestMs_ = 0;
@@ -105,6 +108,8 @@ private:
     Mutex mutex_;
 };
 
+struct CountedLocksTest;   // holds one of them (scripts/tests/platform_countedlocks_test.cpp)
+
 // The frame line's fields: " mainwait=N/MS simwait=N/MS waitnamed=excl.main:N/MS,... contend=mail.main:N/MS,msg.sim:N/MS": the city by side,
 // the accepted waits and the small locks by side ("-": none). MS to a tenth of a microsecond, rounded up: never less than it was.
 inline std::string TakeLockWaitFields() {
@@ -144,6 +149,7 @@ inline void StallArm(StallAt at, std::function<void()> body) {
     StallOf(at).body = std::move(body);
     StallOf(at).armed.store(true, std::memory_order_release);
 }
+inline void StallDisarm(StallAt at) { StallOf(at).armed.store(false, std::memory_order_relaxed); }   // it did not get there, and must not any more
 inline void StallPoint(StallAt at) {
     if (!StallOf(at).armed.exchange(false, std::memory_order_acquire)) return;
     const char* const name = at == StallAt::Sim ? "sim" : "draw";

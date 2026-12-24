@@ -172,7 +172,8 @@ struct CityLockState {
     std::uint64_t acquisitions = 0;            // a sequence number per acquisition (the turnstile's order)
     std::atomic<std::uint32_t> ticksDone{0};   // worker ticks since the last frame line
     int exclusive = 0;                         // CityExclusive scopes alive (the main thread's; lockstep: of the thread that has the city)
-    std::atomic<bool> named{false};            // the main thread's hold, or the one it goes for, is by a name (MainGoes, CityNamedScope)
+    bool ends = false;                         // main thread only: the game ends (CityGameEnds)
+    std::atomic<CountedLockId> label{CountedLockId::City};   // what a wait for the main thread's hold, or the one it goes for, counts as (MainGoes, CityNamedScope)
     std::uint64_t mainTakes = 0, unnamedTakes = 0, unnamedFrames = 0;   // main thread only: its takes, those by no name with a city up; CityFrameCheck's count
     bool cityUp = false;                       // main thread only: its last frame had a city view (CityFrameCheck)
     int frames = 0;                            // main thread only: frames under way, one in the other
@@ -256,11 +257,12 @@ inline void AssertCityParked(const char*) {}
 #endif
 
 // The named states in which the main thread may have the city (OCB-P5 slice 8, section 4). "nocity" (start-up, the region screen) joins here.
-inline bool CityStateNamed(const CityLockState& s) { return s.mode == SimThreadMode::Lockstep || s.exclusive > 0; }
+inline CountedLockId CityStateLabel(const CityLockState& s) {
+    return s.ends ? CountedLockId::Quit : s.mode == SimThreadMode::Lockstep || s.exclusive > 0 ? CountedLockId::Exclusive : CountedLockId::City;
+}
 // Which wait for the city it is that begins now, on either side: the main thread has it, or goes for it, by a name or by none.
 inline CountedLockId CityWaitId(const CityLockState& s) {
-    if (s.mode == SimThreadMode::Lockstep) return CountedLockId::Lockstep;
-    return s.named ? CountedLockId::Exclusive : CountedLockId::City;
+    return s.mode == SimThreadMode::Lockstep ? CountedLockId::Lockstep : s.label.load(std::memory_order_relaxed);
 }
 
 namespace citylock {
@@ -283,10 +285,10 @@ inline void Give(CityLockState& s) {
     s.city.unlock();
 }
 // Every way by which the main thread becomes owner: MainGoes before its take, MainCame after it.
-inline void MainGoes(CityLockState& s) { s.named = CityStateNamed(s); }
+inline void MainGoes(CityLockState& s) { s.label.store(CityStateLabel(s), std::memory_order_relaxed); }
 inline void MainCame(CityLockState& s) {
     ++s.mainTakes;
-    if (!s.named && s.cityUp) ++s.unnamedTakes;   // not the take at start-up; "nocity" replaces cityUp here
+    if (s.label == CountedLockId::City && s.cityUp) ++s.unnamedTakes;   // not the take at start-up; "nocity" replaces cityUp here
     s.mainHoldSince = s.mainPartSince = PerfNowMs();
 }
 inline void MainHasIt(CityLockState& s) {
@@ -483,19 +485,19 @@ struct ParkScope {
     ParkScope& operator=(const ParkScope&) = delete;
 };
 
-// A named scope is alive (CityStateNamed): from before its take to after its release. The hold's label goes with it, also where this
+// A named scope is alive (CityStateLabel): from before its take to after its release. The hold's label goes with it, also where this
 // thread has the city already: whoever comes for the city in that time waits for a named hold, and afterwards it is what it was.
 struct CityNamedScope {
-    CityNamedScope() : was_(CityLockData().named.exchange(true, std::memory_order_relaxed)) { ++CityLockData().exclusive; }
+    CityNamedScope() : was_(CityLockData().label.exchange(CountedLockId::Exclusive, std::memory_order_relaxed)) { ++CityLockData().exclusive; }
     ~CityNamedScope() {
         --CityLockData().exclusive;
-        CityLockData().named.store(was_, std::memory_order_relaxed);
+        CityLockData().label.store(was_, std::memory_order_relaxed);
     }
     CityNamedScope(const CityNamedScope&) = delete;
     CityNamedScope& operator=(const CityNamedScope&) = delete;
 
 private:
-    const bool was_;
+    const CountedLockId was_;
 };
 
 // The one way for the main thread to have the whole city with the simulation stopped, for what cannot be done beside it: a save,
@@ -731,10 +733,16 @@ private:
     std::uint64_t takes_ = 0;
 };
 // The frame line's last fields: the waits, and " unnamed=FRAMES/TAKES" so far. None in a frame inside another: they stay the outer one's.
-inline std::string CityWaitFields() {
+inline std::string CityAllWaitFields() {
     const CityLockState& s = CityLockData();
-    if (!CityWorkerExists() || s.frames > 1) return {};
     return TakeLockWaitFields() + " unnamed=" + std::to_string(s.unnamedFrames) + '/' + std::to_string(s.unnamedTakes);
+}
+inline std::string CityWaitFields() { return CityWorkerExists() && CityLockData().frames <= 1 ? CityAllWaitFields() : std::string(); }
+
+// The game's loop is over: what either side waits for the city from here on is the shutdown's (quit).
+inline void CityGameEnds() {
+    CityLockData().ends = true;
+    if (OwnsCityLock()) citylock::MainGoes(CityLockData());
 }
 
 // Quit (R4): once, from the main thread while it owns the lock. Quit and a permanent park are set, the lock is let go for good,
@@ -745,15 +753,22 @@ inline void CityShutdownRelease() {
     CityHideWorker(false);   // first: a hidden thread is joined too
     if (!s.worker.load(std::memory_order_acquire)) return;
     const double began = PerfNowMs();
+    CityGameEnds();
     s.quit = true;
     s.parkDepth += 1 << 20;
     s.loop = s.turns = false;
     s.asked.store(0, std::memory_order_relaxed);
     citylock::Give(s);
     citylock::Wake(s);
-    s.thread.join();
+    {
+        const CountedWait wait(CountedLockId::Quit);
+        s.thread.join();
+    }
     s.worker.store(false, std::memory_order_release);
-    if (PerfLogOn()) PerfNote("excl=quit ms=%.2f", PerfNowMs() - began);   // the exclusive use that never ends
+    if (PerfLogOn()) {
+        PerfNote("excl=quit ms=%.2f", PerfNowMs() - began);   // the exclusive use that never ends
+        PerfNote("end%s", CityAllWaitFields().c_str());       // what was waited for since the last frame's line
+    }
     if (s.reacquireHook) s.reacquireHook();
 }
 

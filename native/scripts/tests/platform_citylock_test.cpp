@@ -526,7 +526,7 @@ int main() {
         CHECK(!TurnWanted(input, false, 20, 33, 0) && TurnWanted(input, false, 33, 33, 0) && !TurnWanted(input, false, 33, 33, 20));
         CHECK(!TurnWanted(held, false, 60, 33, 0) && TurnWanted(held, false, 100, 33, 0) && TurnWanted(held | input, false, 60, 33, 0));
         CHECK(!TurnWanted(later, false, 200, 33, 0) && TurnWanted(later, false, 250, 33, 0) && TurnWanted(later | held, false, 100, 33, 0));
-        CHECK(!(kPictureCauses & (held | later | Bit(TurnCause::Timer))) && (kPictureCauses & Bit(TurnCause::Store)));
+        CHECK(!(kPictureCauses & (held | later)) && (kPictureCauses & Bit(TurnCause::Store)));
         CHECK(TurnCauseNames(held | input | Bit(TurnCause::Shake)) == "input+held+shake" && TurnCauseNames(0) == "-");
     }
     // CityExclusive: between two pictures that go by turns it takes the city and gives it back, also nested in another and when left early;

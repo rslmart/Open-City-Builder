@@ -22,16 +22,13 @@
 #include "gz/Buffer.h"
 #include "jobs/ParallelRunner.h"
 #include "platform/ToolEvents.h"
-#include "platform/ToolEvents.h"
 #include "rz/cRZMessage2Standard.h"
 #include "s3d/Camera.h"
 #include "sc4/CameraControl.h"
 #include "sc4/CellTextureModel.h"
 #include "sc4/WinAnimationRecorder.h"
-#include "sc4/CameraControl.h"
 #include "sc4/ModelBackgroundLoader.h"
 #include "sc4/ModernCamera.h"
-#include "s3d/Camera.h"
 #include "sc4/OccupantManager.h"
 #include "render/scene/GroundDrawing.h"
 #include "sc4/Render3D.h"
@@ -3608,15 +3605,25 @@ int main() {
                             seen->drawn = true;
                             CHECK(until([&] { picture(); return seen->answers == 1; }) && seen->wentOn);
                             // 2. The drawing stands between taking a step's picture and confirming it: ticks and steps go on and send nothing (C1).
+                            // Compared with the same time before it, in which the drawing goes on.
+                            constexpr double kMs = 400;
+                            const auto progress = [&](const auto& meanwhile) {
+                                const int tick0 = tick.ticks, step0 = seen->steps;
+                                for (const double end = platform::PerfNowMs() + kMs; platform::PerfNowMs() < end; std::this_thread::sleep_for(std::chrono::milliseconds(2))) meanwhile();
+                                return std::pair{tick.ticks - tick0, seen->steps - step0};
+                            };
+                            const auto goes = progress(picture);
                             bool stood = false;
                             platform::StallArm(platform::StallAt::Draw, [&] {   // on this thread, inside picture()
                                 quiet();
-                                const int tick0 = tick.ticks, step0 = seen->steps, sent0 = seen->sent;
-                                CHECK(until([&] { return tick.ticks >= tick0 + 100 && seen->steps >= step0 + 10; }) && seen->sent == sent0);
+                                const int sent0 = seen->sent;
+                                const auto [ticks, steps] = progress([] {});
+                                CHECK(goes.first > 0 && goes.second > 0 && 2 * ticks >= goes.first && 2 * steps >= goes.second && seen->sent == sent0);
                                 CHECK(quiet());
                                 stood = true;
                             });
                             CHECK(until([&] { picture(); return stood; }));
+                            platform::StallDisarm(platform::StallAt::Draw);   // it uses what is here
                             const int sent1 = seen->sent;
                             CHECK(until([&] { picture(); return seen->sent > sent1; }));
                             CHECK(city.turnsTaken == taken && city.turnsRefused == refused && city.mainTakes == takes);   // nor was a take tried

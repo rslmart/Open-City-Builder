@@ -2678,17 +2678,7 @@ int RunScenario(const std::string& path) {
 #endif
         } else if (command == "tapat") {   // tapat X Y: a real SDL left click at a game point (in window points, where the frame shows it)
             int gx = 0, gy = 0; words >> gx >> gy;
-            const float x = GameToWindowX(float(gx)), y = GameToWindowY(float(gy));
-            SDL_Event e{};
-            e.type = SDL_EVENT_MOUSE_MOTION; e.motion.windowID = SDL_GetWindowID(gWindow); e.motion.x = x; e.motion.y = y;
-            SDL_PushEvent(&e); PumpEvents(); Frame(); Nap();
-            for (const SDL_EventType type : {SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP}) {
-                SDL_Event b{};
-                b.type = type; b.button.windowID = SDL_GetWindowID(gWindow); b.button.button = SDL_BUTTON_LEFT;
-                b.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN; b.button.clicks = 1; b.button.x = x; b.button.y = y;
-                SDL_PushEvent(&b); PumpEvents(); Frame(); Nap();
-            }
-            for (int i = 0; i < 5; ++i) { PumpEvents(); Frame(); Nap(); }
+            PlayInput([x = GameToWindowX(float(gx)), y = GameToWindowY(float(gy))] { SdlClick(x, y); });
             std::printf("tapat %d,%d\n", gx, gy);
         } else if (command == "sdlmotion") {   // sdlmotion X Y: a real SDL pointer motion with no button held (window points), then a frame
             float x = 0, y = 0; words >> x >> y;
@@ -5324,6 +5314,7 @@ int main(int argc, char** argv) {
             Present();
             if (frames > 0 && ++n >= frames) break;
         }
+        platform::CityGameEnds();   // before the loop's end takes the city
     }
     ReportUnsupportedDriverCalls();
     platform::CityShutdownRelease();

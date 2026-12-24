@@ -315,7 +315,8 @@ public:
     }
 
 private:
-    std::mutex mutex_;   // as the events'
+    friend struct CountedLocksTest;
+    CountedMutex<std::mutex, CountedLockId::Replies> mutex_;   // as the events'
     std::deque<std::function<void()>> waiting_;
 };
 
