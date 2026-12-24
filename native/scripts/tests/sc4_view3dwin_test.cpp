@@ -1144,10 +1144,14 @@ struct FakeHost final : IView3DWinHost {
     cSC4ViewInputControl* CreatePlaceLotTool(std::uint32_t lot) override { ++placeLots; lastPlaceLot = lot; return toolToCreate; }
     cSC4ViewInputControl* CreateDemolishTool() override { return toolToCreate; }
     cSC4ViewInputControl* CreateNetworkTool(int) override { return toolToCreate; }
+    cSC4ViewInputControl* CreateQueryTool(int, std::uint32_t) override { return toolToCreate; }
+    cSC4ViewInputControl* CreateDispatchTool(int) override { return toolToCreate; }
+    cSC4ViewInputControl* CreateLabelTool() override { return toolToCreate; }
+    cSC4ViewInputControl* CreateSignLabelDemolishTool() override { return toolToCreate; }
     bool CursorOverView(cIGZWin*, int& x, int& y) override { x = 33; y = 44; return true; }
     int signTools = 0, saves = 0, regionRequests = 0;
     bool lastSaveAnnounce = false, lastSaveAlternate = false;
-    cSC4ViewInputControl* CreateSignTool() override { ++signTools; return nullptr; }
+    cSC4ViewInputControl* CreateSignTool() override { ++signTools; return toolToCreate; }
     void RequestSaveCity(bool announce, bool alternate) override { ++saves; lastSaveAnnounce = announce; lastSaveAlternate = alternate; }
     bool lastRegionAsk = true;
     void RequestGoToRegionView(bool ask) override { ++regionRequests; lastRegionAsk = ask; }
@@ -1490,24 +1494,38 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     CHECK(mgr.cursors.lastLoaded == 0);   // the cursors are the main thread's
     platform::ToolReplyQueue().Run();
     CHECK(mgr.cursors.lastLoaded == kView3DCursorId);
-    // the bulldozer, the pipes, the subway and a lot (at once where the mouse is), as commands and as shortcut keys
+    // the bulldozer, the pipes, the subway, the query, a dispatch, a sign, a label, their bulldozer and a lot (at once where the mouse is), as
+    // commands and as shortcut keys
     zoneLog.hearsKeys = true;
     view.SetKeyAccelerator(&host.accelerator);
     host.accelerator.found = true;
     host.acceleratorCommands = 0;
-    for (const std::uint32_t command : {0x6a935d36u, 0x6a935deeu, 0x6a935de3u, 0x6a935dfdu})
+    for (const std::uint32_t command : {0x6a935d36u, 0x6a935deeu, 0x6a935de3u, 0x6a935cf3u, 0x6a935d39u, 0x0b980581u, 0x0b980587u, 0xabcdee11u, 0x6a935dfdu})
         for (const bool shortcut : {false, true}) {
             const bool lot = command == 0x6a935dfdu;
             host.accelerator.command = command;
             zoneLog.heard.clear();
             zoneLog.lastX = zoneLog.inits = 0;
             platform::ToolEventQueue().Publish(view.ToolsNow());
-            const platform::CityReleaseWindow free;
-            CHECK(view.GZOnMouseMove(50, 20, 0) && (shortcut ? key(0x42, true) : !view.ProcessViewCommand(command, false)) && wait(done));
+            {
+                const platform::CityReleaseWindow free;
+                CHECK(view.GZOnMouseMove(50, 20, 0) && (shortcut ? key(0x42, true) : !view.ProcessViewCommand(command, false)) && wait(done));
+            }
             CHECK(zoneLog.inits == 1 && zoneLog.lastX == (lot ? 33 : 0) && zoneLog.heard == (lot ? "s:move " : ""));
-            CHECK(view.GZOnMouseMove(51, 20, 0) && !view.ProcessViewCommand(0x6a935cf1, false) && wait(done) && zoneLog.lastX == 51);
+            {
+                const platform::CityReleaseWindow free;
+                CHECK(view.GZOnMouseMove(51, 20, 0) && !view.ProcessViewCommand(0x6a935cf1, false) && wait(done));
+            }
+            CHECK(zoneLog.lastX == 51 && !view.GetCurrentViewInputControl());
         }
     CHECK(host.acceleratorCommands == 0);
+    {   // the routes' query, whose legend has windows, and Escape without a tool, which closes a menu
+        const platform::CityReleaseWindow free;
+        for (const std::uint32_t command : {0x6a935cf4u, 0x6a935cf1u}) CHECK(!view.ProcessViewCommand(command, false));
+        CHECK(wait([] { return platform::ToolEventQueue().WaitsForTurn(); }) && !done());
+    }
+    hooks.HandleToolEvents();
+    CHECK(done() && !view.GetCurrentViewInputControl());
     host.accelerator.found = false;
     host.accelerator.command = 0x4242;
     view.SetKeyAccelerator(nullptr);

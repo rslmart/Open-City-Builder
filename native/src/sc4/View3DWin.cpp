@@ -523,11 +523,9 @@ static bool ChangesTools(std::uint32_t command) {
 }
 
 bool cSC4View3DWin::CommandOnSimThread(std::uint32_t command) const {
-    const auto is = [command](const auto& entry) { return entry.command == command; };
-    const bool here = std::any_of(std::begin(kPlaceLotCommands), std::end(kPlaceLotCommands), is) || std::any_of(std::begin(kNetworkCommands), std::end(kNetworkCommands), is) ||
-                      std::any_of(std::begin(kZoneCommands), std::end(kZoneCommands), is) || command == 0x6a935d36u ||   // the bulldozer
-                      (command == 0x6a935cf1u && !tools_.empty());   // escape: else it closes a menu
-    return here && StackOnSimThread();
+    return ChangesTools(command) && command != 0x6a935cf4u &&   // the routes' query makes its legend's windows
+           (command != 0x6a935cf1u || !tools_.empty()) &&       // escape without a tool closes a menu
+           StackOnSimThread();
 }
 
 bool cSC4View3DWin::StackOnSimThread() const {

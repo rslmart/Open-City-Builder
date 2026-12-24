@@ -301,7 +301,9 @@ int main() {
     CHECK(tool->GetState() == cSC4ViewInputControlLabelTool::kIdle && !label->Dynamic());
 
     // ---- Delete while idle removes the selection without touching its alpha
+    CHECK(tool->TakesKeyOnSimThread(0x2e, 0) && !tool->TakesKeyOnSimThread(0x24, 0));   // Home also goes on to the windows
     CHECK(tool->OnKeyDown(0x2e, 0));
+    CHECK(!tool->TakesKeyOnSimThread(0x2e, 0));
     CHECK(host.removed == 1 && tool->Selection() == nullptr);
     CHECK(Near(label->Alpha(), 0.7f));
 

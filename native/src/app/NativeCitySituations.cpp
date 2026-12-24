@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "app/InTurn.h"
 #include "app/NativeAnimationTicks.h"
 #include "app/NativeCheats.h"
 #include "app/NativeCity.h"
@@ -550,10 +551,6 @@ public:
     bool InSurfaceView() override { return CityView3DWin() != nullptr && CityViewLevel() == 1; }   // spView3D vslot 0x58
     bool HasManagers() override { return HostCitySituations() != nullptr; }   // the dispatch view is asked for each time
     bool HasDispatchView() override { return NativeDispatchVehicleView() != nullptr; }
-    bool HoverTouchesIndicator(int x, int y) override {
-        sc4::cSC4DispatchVehicleView* v = NativeDispatchVehicleView();
-        return v && v->HoverTouchesIndicator(x, y);
-    }
     std::uint32_t FindIndicatorHandle(int x, int y) override {
         sc4::cSC4DispatchVehicleView* v = NativeDispatchVehicleView();
         return v ? v->FindIndicatorHandle(x, y) : 0u;
@@ -569,8 +566,10 @@ public:
         return v ? v->GetActiveOccupant() : nullptr;
     }
     void InitiateSituation(sc4::cISC4Occupant* occupant) override {
-        if (sc4::cSC4CitySituationManager* manager = HostCitySituations())
-            manager->InitiateSituationForOccupant(SituationViewOfOccupant(occupant), nullptr);
+        InTurn([kept = cRZAutoRefCount<sc4::cISC4Occupant>(occupant)] {   // port: it opens windows
+            if (sc4::cSC4CitySituationManager* manager = HostCitySituations())
+                manager->InitiateSituationForOccupant(SituationViewOfOccupant(kept.get()), nullptr);
+        });
     }
     void Listen(cIGZMessageTarget2* target, std::uint32_t type, bool on) override {
         if (!SL::spMS2) return;

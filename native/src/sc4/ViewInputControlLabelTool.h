@@ -85,6 +85,9 @@ public:
     bool OnMouseMove(int x, int y, std::uint32_t mods) override;            // 0x00492224
     bool HoverOnSimThread() override { return true; }
     bool PressOnSimThread() override { return true; }   // the dialog: platform::AskInTurn
+    bool KeysOnSimThread() override { return true; }
+    bool TakesKeyOnSimThread(std::uint32_t key, std::uint32_t) override { return key == 0x2e && selection_ && state_ == kIdle; }   // not Home and End: they go on
+    bool StacksOnSimThread() override { return true; }
     bool DoMessage(cIGZWin* window, cGZMessage& message) override;          // 0x00491154: the edit dialog's filter
 
     void SetSelection(cISC4TextDecalOccupant* label);                       // 0x0049126e
