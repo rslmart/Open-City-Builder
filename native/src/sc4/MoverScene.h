@@ -54,6 +54,9 @@ public:
     // allRecorded: no model has its usual draw (the debug view of the bounding boxes).
     scene::MoverPicture& Begin(bool allRecorded) {
         platform::AssertCityOwner("cMoverScene::Begin");
+        if (drawing.link.Lost())   // calls that came back unread are freed now: they are written down again
+            for (Entry& entry : entries_)
+                if (std::exchange(entry.refused, false)) entry.sent = nullptr;
         FreeReturned();
         ++picture_;
         allRecorded_ = allRecorded;
@@ -218,6 +221,7 @@ private:
         const scene::MoverResource* sent;          // what the drawing has or will read; alive until it is replaced or removed
         bool sprite;
         IKeptDraw* keeps;                          // null: its calls are written down for every picture
+        bool refused = false;                      // `sent` are calls that the stream over its limit did not take: they live until the next Begin
         std::uint64_t state = 0;                   // the DrawState `sent` was written down with
         std::uint64_t picture = 0;                 // the last one it was met in,
         std::uint32_t place = 0;                   // and its place there
@@ -290,7 +294,7 @@ public:   // the static view's scene has such records too
 private:
     void Send(Entry& entry, bool joins) {
         scene::MoverResource* resource = Take(models_, entry.model, *entry.records);
-        entry.sent = resource;   // over the limit it is on its way back, but freed only after the baseline sent another
+        entry.sent = resource;   // over the limit it is on its way back: not looked at until the baseline sent another
         if (joins) entry.handle = drawing.link.Insert(resource, Bytes(*resource));
         else drawing.link.Change(entry.handle, resource, Bytes(*resource));
     }
@@ -303,9 +307,10 @@ private:
     }
     void SendCalls(Entry& entry, scene::MoverResource* resource) {
         const std::size_t bytes = sizeof *resource + resource->calls.Bytes();
-        entry.sent = resource;   // as in Send
+        entry.sent = resource;
         if (entry.handle) drawing.link.Change(entry.handle, resource, bytes);
         else entry.handle = drawing.link.Insert(resource, bytes);
+        entry.refused = drawing.link.Lost();
     }
     void FreeReturned() {
         drawing.link.FreeReturned([this](scene::MoverResource* resource) {

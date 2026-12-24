@@ -2629,6 +2629,23 @@ int main() {
                     CHECK(render->TakeMovingView() && !render->TakeMovingView() && !frame(false));
                     const std::string stepped = shown();
                     CHECK(stepped != before && frame(true) && shown() == stepped);
+                    // More waits than the stream holds: calls written down then come back unread, and the next step must not go by them.
+                    auto& link = render->Movers()->drawing.link;
+                    step([&] {
+                        for (const std::size_t bytes : {1u, 9u << 20}) {   // one that is taken and not read yet, and one too many
+                            auto* resource = new scene::MoverResource;
+                            resource->passes.emplace_back();
+                            link.Insert(resource, bytes);
+                        }
+                        for (std::size_t i = 5; i < models.size(); i += 6) models[i].texture += 1000;
+                        publish();
+                    });
+                    CHECK(link.Lost() && !render->TakeMovingView() && !frame(false) && shown() == stepped);
+                    step(publish);
+                    CHECK(!link.Lost() && render->TakeMovingView() && !frame(false));
+                    const std::string recovered = shown();
+                    CHECK(recovered != stepped && frame(true) && shown() == recovered);
+                    published = 1;
                     // ... and the city closes before it is taken
                     step(publish);
                     CHECK(published == 2 && render->TakeMovingView());
