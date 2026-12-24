@@ -3727,6 +3727,9 @@ void cSC4View3DWin::HandleButtonActivated(cIGZWin* sender, cGZMessage& message) 
                     InvokeSecondaryMenu(0xaa356502u, 0xca35cbedu, 0xa9ed5617u);
                     UpdateDayNightButtons();
                     break;
+                case 0xca35cb74u: case 0xca35cb76u: case 0xca35cb78u:   // its three choices (Windows 0x007f5160)
+                    DoDayNightMenu(button);
+                    break;
                 case 0xab9537b7u:                                       // the signs palette, its toggle following the prop developer
                     if (!sender) break;
                     InvokeTertiaryMenu(0xcb95403eu, 0xab954023u, 0xab9537b7u);
