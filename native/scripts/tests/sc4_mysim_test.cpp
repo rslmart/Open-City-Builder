@@ -13,12 +13,15 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <SDL.h>
 #include "fake_winmgr.h"
 #include "gz/Buffer.h"
 #include "gz/WinGen.h"
+#include "gz/cGZMessageServer2.h"
+#include "platform/MainThread.h"
 #include "rz/PortMemoryStreams.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/AdviceSubject.h"
@@ -987,7 +990,8 @@ struct FakeBalloonHost final : IMySimBalloonHost {
     gz::cIGZWinGen* CreateWinGen() override { auto* window = new gz::cGZWinGen(&windows); static_cast<cGZWin*>(window)->AddRef(); return window; }
     cGZWin view{&windows};   // the balloon's window is its child, as in the game: that initialises it
     cIGZWin* View3DWin() override { return &view; }
-    cIGZMessageServer2* Messages() override { return nullptr; }
+    cRZAutoRefCount<cGZMessageServer2> server{new cGZMessageServer2};
+    cIGZMessageServer2* Messages() override { return server.get(); }
     double RandomPercent() override { return 0.0; }
     bool SoundSystemPresent() override { return false; }
     void StartBalloonSound(std::uint32_t, cISC4MySim*) override {}
@@ -1260,31 +1264,40 @@ int main() {
             advice->icon = &icon;
             icon.AddRef();
             cRZAutoRefCount<cSC4MySimBalloonWinProc> balloon(new cSC4MySimBalloonWinProc(sim));
-            cRZAutoRefCount<cRZMessage2Standard> tick(new cRZMessage2Standard());
-            tick->SetType(kMessageMySimBalloonTick);
+            // the tick goes its real way: posted to this one target, held for a turn on another thread, posted again by the turn
+            platform::MarkMainThread();
+            cGZMessageServer2* server = balloonHost.server.get();
+            server->HoldForWindows([](cIGZMessageTarget2* target) { return dynamic_cast<gz::cIGZWinProc*>(target) != nullptr; });
+            const auto step = [&] {
+                std::thread([&] { server->OnTick(0); }).join();
+                return server->HoldsNow() ? Need::Now : server->HoldsLater() ? Need::Later : server->HeldCount() ? Need::Idle : Need::No;
+            };
             const auto pause = [] { g_ticks += 3; };
             balloon->SetHiddenDuration(0);
             balloon->SetFadeDuration(100000);
             balloon->Init();
-            CHECK(balloon->Needs(tick.get()) == Need::Later);            // disabled
-            balloon->DoMessage(tick.get());
-            CHECK(balloon->State() == 4 && balloon->Needs(tick.get()) == Need::Later);   // hidden
+            CHECK(step() == Need::Later);                                // disabled, and the sim is there
+            server->SendHeld();
+            CHECK(balloon->State() == 4 && step() == Need::Idle);        // hidden
             pause();
-            balloon->DoMessage(tick.get());
+            CHECK(step() == Need::Later);                                // an advice waits
+            server->SendHeld();
             CHECK(balloon->State() == 1);
-            balloon->DoMessage(tick.get());
-            CHECK(balloon->Needs(tick.get()) == Need::Later);            // seen, at rest
+            step();
+            server->SendHeld();
+            CHECK(step() == Need::Idle);                                 // seen, at rest
             host.iconRect[1] += 5;
-            CHECK(balloon->Needs(tick.get()) == Need::Now);              // the sim walks
-            balloon->DoMessage(tick.get());
-            CHECK(balloon->Needs(tick.get()) == Need::Later);
+            CHECK(step() == Need::Now);                                  // the sim walks
+            server->SendHeld();
+            CHECK(step() == Need::Idle);
             balloon->SetFadeDuration(0);
             pause();
-            CHECK(balloon->Needs(tick.get()) == Need::Now);              // faded in
-            balloon->DoMessage(tick.get());
-            CHECK(balloon->State() == 3 && balloon->Needs(tick.get()) == Need::Later);
+            CHECK(step() == Need::Now);                                  // faded in
+            server->SendHeld();
+            CHECK(balloon->State() == 3 && step() == Need::Idle);
             host.iconRect[1] -= 5;
             balloon->Shutdown();
+            CHECK(server->HeldCount() == 0);
             CHECK(balloon->AddRef() == 2 && balloon->Release() == 1);    // its window has let go of it
             balloon = nullptr;
             balloonHost.view.Shutdown();

@@ -60,7 +60,6 @@ bool cGZMessageServer2::Deliver(cIGZMessage2* message, const std::function<bool(
         DoDelayedNotificationAdditionsAndRemovalsImmediately();
         ++walking_;
         std::uint32_t type = message->GetType();
-        using Need = platform::TurnNeeds::Need;
         Need need = Need::No;
         for (;;) {
             auto found = table_.find(type);
@@ -74,7 +73,7 @@ bool cGZMessageServer2::Deliver(cIGZMessage2* message, const std::function<bool(
             if (type == 0) break;
             type = 0;      // then the listeners of every message
         }
-        if (need != Need::No) held_.push_back({{}, cRZAutoRefCount<cIGZMessage2>(message), {}, need == Need::Now});
+        if (need != Need::No) held_.push_back({{}, cRZAutoRefCount<cIGZMessage2>(message), {}, need});
         --walking_;
     }
     if (picks) std::erase_if(targets, [&](auto& target) { return !picks(target.get()); });
@@ -152,7 +151,7 @@ std::string cGZMessageServer2::HeldByType() const {
     std::map<std::pair<std::uint32_t, bool>, unsigned> counts;   // type 0: calls
     {
         std::lock_guard<std::recursive_mutex> guard(notificationLock_);
-        for (const GeneralMessageTargetInfo& held : held_) ++counts[{held.call ? 0u : held.message.get()->GetType(), held.AsksNow()}];
+        for (const GeneralMessageTargetInfo& held : held_) ++counts[{held.call ? 0u : held.message.get()->GetType(), held.Asks() == Need::Now}];
     }
     std::string out;
     for (const auto& [kind, count] : counts) {
@@ -293,9 +292,8 @@ void cGZMessageServer2::SendGeneralMessages() {
             lock.unlock();
             if (Waits(info.target.get())) {
                 std::lock_guard<std::recursive_mutex> guard(notificationLock_);
-                const auto need = platform::NeedOf(info.target.get(), info.message.get());
-                info.now = need == platform::TurnNeeds::Need::Now;
-                if (need != platform::TurnNeeds::Need::No) held_.push_back(std::move(info));   // the post's own reference
+                info.need = platform::NeedOf(info.target.get(), info.message.get());
+                if (info.need != Need::No) held_.push_back(std::move(info));   // the post's own reference
             } else {
                 const double start = platform::PerfLogOn() ? platform::PerfNowMs() : 0.0;
                 cIGZMessageTarget2* const raw = &*info.target;
