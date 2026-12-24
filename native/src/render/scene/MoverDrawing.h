@@ -70,7 +70,8 @@ struct MoverPicture {
     std::uint64_t statics = 0, ground = 0;
     // The city's camera when the picture was made.
     ViewKey key;
-    float at[2] = {};               // where its view stands (cSC4CameraControl::LevelOffset)
+    float at[2] = {};               // where its view stands (cSC4CameraControl::LevelOffset), without
+    std::int32_t shake[2] = {};     // the screen's shake, in pixels
     ModelView view;
     ViewProjection viewProjection;
     float projection[4] = {};                        // DepthKey's

@@ -576,7 +576,8 @@ struct PictureDriver final : sc4test::FakeGDriver {
 
 // One picture is one step's (OCB-P5): a thing of the static view, a moving one and a terrain cell all change in one step. Until the drawing
 // takes that step it shows the scene before, whole, and then the new one, whole: as the original's own draw shows them. step: runs its
-// argument on the simulation thread; none: that original, the mod off. Returns the pictures: the scene before, after, and at another zoom.
+// argument on the simulation thread; none: that original, the mod off. Returns the pictures: the scene before, after, three of a
+// shake that ends, and at another zoom.
 std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withStore, const std::function<void(std::function<void()>)>& step) {
     scene::GroundDrawing ground(1u << 20);
     ground.link.BeginEpoch(1);
@@ -702,6 +703,13 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         render->DoViewZoomChange3(0, 0, 1, 0);
     };
     std::vector<std::vector<std::string>> pictures;
+    std::uint32_t shaking = 0;
+    const auto shake = [&](int i) {   // a shake of two pictures, by these many pixels, and the first one after it
+        if (i == 0) shaking = render->StartScreenShake(0.0f, 1000.0f);
+        if (i == 2) render->StopScreenShake(shaking);
+        host.settings.shakeOffsetX = i == 0 ? -4 : i == 1 ? 6 : 0;
+        host.settings.shakeOffsetY = i == 0 ? 37 : i == 1 ? -5 : 0;
+    };
     const auto frame = [&](bool wants) {
         if (step && wants) platform::CityNeed(platform::CityNeedReason::Frame);   // the simulation thread may have the city
         const platform::NestScope nest;
@@ -726,6 +734,13 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         change();
         turnGround();
         pictures.push_back(frame(false));
+        for (int i = 0; i < 3; ++i) {
+            shake(i);
+            frame(false);   // the next one has it
+            render->GetViewUtilities()->UpdateCameraPosition(control);
+            pictures.push_back(frame(false));
+        }
+        driver.parts = 0;
         zoom();
         turnGround();
         pictures.push_back(frame(false));
@@ -775,16 +790,26 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             CHECK(fixed.draws == written + 1);
         }
         CHECK(takes() && frame(false) == pictures[1]);
+        // the screen shakes: each step's picture has its own shake, and the last stands still again
+        for (int i = 0; i < 3; ++i) {
+            step([&] { shake(i); publish(); CHECK(render->PictureCauses() == 0); });
+            CHECK(frame(false) == pictures.back() && takes());
+            driver.parts = 0;
+            pictures.push_back(frame(false));
+            CHECK((driver.parts != 0) == (withStore && i < 2) && frame(false) == pictures.back() && render->DrawingCauses() == 0);
+            if (withStore) CHECK(store.lastRestoreDstX - store.lastRestoreSrcX == host.settings.shakeOffsetX && store.lastRestoreDstY - store.lastRestoreSrcY == host.settings.shakeOffsetY);
+        }
+        driver.parts = 0;
         CHECK(lock.waits == waits);
         // a zoom is asked for while a step's picture of the old view waits: that one is left out, the kept one stays
         step([&] { moving.id = 5; CHECK(render->ChangeModel(&moving, 5)); publish(); moving.id = 4; });
         city(zoom);
-        CHECK(!takes() && frame(false) == pictures[1] && frame(false) == pictures[1]);
+        CHECK(!takes() && frame(false) == pictures[4] && frame(false) == pictures[4]);
         CHECK(render->DrawingCauses() == platform::Bit(platform::TurnCause::Store));
         step([&] { CHECK(render->StepContext() == nullptr); });   // the new view's first picture is a turn's
         CHECK(lock.needs[static_cast<int>(platform::CityNeedReason::Store)] == taken);
         pictures.push_back(frame(true));
-        CHECK(frame(false) == pictures[2] && render->DrawingCauses() == 0);
+        CHECK(frame(false) == pictures[5] && render->DrawingCauses() == 0);
         CHECK(render->Statics()->missing == 0 && render->Statics()->broken == 0 && render->Statics()->stepped > 0);
         // the city goes while one waits: nothing of it is drawn again
         step(publish);
@@ -3256,8 +3281,8 @@ int main() {
                     platform::CityLockData().stepsAlone = true;
                     for (const bool withStore : {true, false}) {
                         const auto original = KeptPictures(store, withStore, nullptr), shown = KeptPictures(store, withStore, step);
-                        const char* const names[] = {"before", "after", "zoomed"};
-                        for (std::size_t i = 0; i < 3; ++i) {
+                        const char* const names[] = {"before", "after", "shaken", "shaken on", "after the shake", "zoomed"};
+                        for (std::size_t i = 0; i < 6; ++i) {
                             CHECK(original[i].size() >= 5 && (i == 0 || original[i] != original[i - 1]));
                             if (shown[i] == original[i]) continue;
                             ++failures;

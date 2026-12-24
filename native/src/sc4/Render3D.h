@@ -914,6 +914,8 @@ private:
     bool DrawsLevel() const;
     void ShakeCamera(int shakeX, int shakeY);
     void ShowShake();
+    void ShakeDrawnView();
+    bool Shakes() const { return !shakes_.empty() || shakeX_ != 0 || shakeY_ != 0; }
     void SyncStatics();                           // the drawing's copy of the static view is brought up to date
     void AcquireStatics();
     SC4DrawContext* StaticRecorder();
@@ -940,6 +942,7 @@ private:
     bool TranslateView();
     static cS3DVector2 Pixels(const cS3DVector2& from, const cS3DVector2& to);
     cS3DVector2 storeAt_{0.0f, 0.0f}, turnAt_{0.0f, 0.0f};   // the view that the static view was last drawn for; that of turnCamera_
+    int turnShakeX_ = 0, turnShakeY_ = 0;             // ... and its shake
     bool DrawMovingModel(scene::MoverDrawing::Entry& entry, scene::MoverPicture& picture);
     void CheckMovingView(const std::vector<cSC4ModelSortElement> (&serial)[2]);
     std::unique_ptr<SC4DrawContext> recordContext_;   // stands in for drawContext_ while a picture is copied out

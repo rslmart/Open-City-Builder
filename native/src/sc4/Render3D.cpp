@@ -662,7 +662,14 @@ void cSC43DRender::MirrorView() {
 void cSC43DRender::LeaveView() {
     if (kept_ && !(keptKey_ == KeyOf(*drawContext_))) return;
     MirrorView();
-    if (drawnControl_ && DrawsLevel()) drawnControl_->SetCameraPositionTweakAdd(subpixelImageBiasX_, subpixelImageBiasY_);
+    if (drawnControl_) ShakeDrawnView();   // the city's goes on to the shake of the next picture
+}
+
+// Without a store the kept picture's static view is drawn anew, by a camera that shakes with it; else what is stored is shown shaken.
+void cSC43DRender::ShakeDrawnView() {
+    const bool level = !kept_ || keptStored_;
+    drawnControl_->SetCameraPositionTweakAdd(static_cast<float>(level ? 0 : -keptShakeX_) + subpixelImageBiasX_, static_cast<float>(level ? 0 : keptShakeY_) + subpixelImageBiasY_);
+    drawnView_.UpdateCameraPosition(drawnControl_.get());
 }
 
 // The view scrolls without the city (ScrollsFreely), and the city's camera follows by mail: the newest target, with the next step or turn.
@@ -3130,6 +3137,8 @@ void cSC43DRender::CopyMovingView(std::vector<cSC4ModelSortElement> (*serial)[2]
         stepContext_->SetRenderer(nullptr);
         turnCamera_ = *camera_;
         turnAt_ = ViewAt();
+        turnShakeX_ = shakeX_;
+        turnShakeY_ = shakeY_;
         if (uiCamera_) turnFlatCamera_ = *uiCamera_;
         stepContext_->AdoptCamera(&turnCamera_);
     }
@@ -3214,7 +3223,13 @@ bool cSC43DRender::DrawKept() {
     const double begin = platform::PerfNowMs();
     const platform::CityFreePart part(false);   // the thread check's mark
     ++drawCounter_;
-    if (takes) TakeStep();
+    if (takes) {
+        TakeStep();
+        const scene::MoverPicture& taken = movers_->drawing.link.Current().body;
+        keptShakeX_ = taken.shake[0];
+        keptShakeY_ = taken.shake[1];
+        if (!keptStored_) ShakeDrawnView();
+    }
     // The next view may be asked for already (a zoom): the store's switch and the context's zoom are that one's.
     const bool enabled = mbBackingStoreEnabled;
     const scene::ViewKey asked = KeyOf(*drawContext_);
@@ -3261,7 +3276,7 @@ std::uint32_t cSC43DRender::PictureCauses() const {
         if (!modelChanges_.empty() || !redraws_.empty()) causes |= platform::Bit(Static);
         if (redrawAll_) causes |= platform::Bit(Redraw);
     }
-    if (!shakes_.empty() || shakeX_ != 0 || shakeY_ != 0) causes |= platform::Bit(Shake);
+    if (Shakes() && !(turnView_ && platform::CityLockData().stepsAlone)) causes |= platform::Bit(Shake);   // else StepContext goes on with it
     return causes;
 }
 
@@ -3285,11 +3300,16 @@ bool cSC43DRender::StepsStatics() const {
 
 SC4DrawContext* cSC43DRender::StepContext() {
     if (!turnView_ || !movers_ || made_ != taken_) return nullptr;
-    stepMoves_ = false;
-    if (const cS3DVector2 at = ViewAt(), moved = Pixels(turnAt_, at); moved.x != 0.0f || moved.y != 0.0f) {   // it has moved since: all of the step's picture is of the view as it is now
+    if (Shakes()) SettleShake();   // its last picture stands still again
+    const cS3DVector2 at = ViewAt(), moved = Pixels(turnAt_, at);
+    stepMoves_ = moved.x != 0.0f || moved.y != 0.0f;
+    const bool shaken = shakeX_ != turnShakeX_ || shakeY_ != turnShakeY_;
+    if (shaken && viewUtilities_ && cameraControl_) viewUtilities_->UpdateCameraPosition(cameraControl_);
+    if (stepMoves_ || shaken) {   // since the last picture: all of the step's is of the view as it is now
         turnCamera_ = *camera_;
         turnAt_ = at;
-        stepMoves_ = true;
+        turnShakeX_ = shakeX_;
+        turnShakeY_ = shakeY_;
     }
     return stepContext_.get();
 }
@@ -3398,6 +3418,8 @@ void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3D
     picture.ground = ground_ ? ground_->sent : 0;
     picture.at[0] = ViewAt().x;
     picture.at[1] = ViewAt().y;
+    picture.shake[0] = shakeX_;
+    picture.shake[1] = shakeY_;
     picture.view = context.ModelDrawView();
     picture.view.transform = context.Camera()->ViewXform();
     picture.viewProjection = viewUtilities_->Projection();
