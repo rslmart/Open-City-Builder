@@ -798,7 +798,7 @@ struct FakePanelButton final : cGZWin, gz::cIGZWinBtn {
 // ------------------------------------------------------------------------------------------------ the host
 int gDataViewHolds = 0;   // HoldDataView's balance
 struct FakeHost final : IView3DWinHost {
-    void HoldDataView(bool hold) override { gDataViewHolds += hold ? 1 : -1; }
+    void HoldDataView(bool hold) override { CHECK(platform::OnMainThread()); gDataViewHolds += hold ? 1 : -1; }
     FakeMessageServer server;
     FakeNotification notifications;
     FakeAccelerator accelerator;

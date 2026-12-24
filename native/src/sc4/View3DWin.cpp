@@ -965,8 +965,10 @@ bool cSC4View3DWin::SetCurrentViewInputControl(cSC4ViewInputControl* control, in
     if (previous) previous->AddRef();
     SendViewInputControlChangeMessage(previous, control);
     // port: from one tool's data view to the next one's (subways to pipes) without the normal view between them, which is a change of
-    // the view's filter over the whole city that nobody sees
-    if (host_) host_->HoldDataView(true);
+    // the view's filter over the whole city that nobody sees. (The view manager is a window. No tool that changes on the simulation thread has
+    // a data view of its own: StacksOnSimThread, CommandOnSimThread.)
+    IView3DWinHost* const holds = platform::OnSimThread() ? nullptr : host_;
+    if (holds) holds->HoldDataView(true);
     if (operation == 2) RemoveAllViewInputControls(false);
     else if (operation == 1) RemoveCurrentViewInputControl(false);
     cSC4ViewInputControl* current = GetCurrentViewInputControl();
@@ -986,7 +988,7 @@ bool cSC4View3DWin::SetCurrentViewInputControl(cSC4ViewInputControl* control, in
         control->Activate();            // 0xb8
         if (platform::OnSimThread() || control->GetCursor()) ShowToolCursor(control);
     }
-    if (host_) host_->HoldDataView(false);
+    if (holds) holds->HoldDataView(false);
     if (displaced) displaced->Release();
     return true;
 }
