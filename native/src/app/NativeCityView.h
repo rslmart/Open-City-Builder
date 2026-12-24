@@ -18,6 +18,8 @@ namespace native {
 
 // The city view's renderer (null before the city view exists).
 sc4::cSC43DRender* CityRenderer();
+// The city's camera follows the drawing's (cSC43DRender::TakeCameraMail), by the city's owner; nothing without a city view.
+void TakeCameraMail();
 // The city camera sends its zoom / rotation messages (cSC4CameraControl::SendPostViewChangeMessage, kind 2) as after a zoom change.
 void AnnounceCameraZoomRotation();
 // The renderer's ChangeModel(model, change) (vslot 0xf8); false without a city view.

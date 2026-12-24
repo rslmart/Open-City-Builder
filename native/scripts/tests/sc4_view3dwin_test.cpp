@@ -22,6 +22,8 @@
 #include "app/InTurn.h"
 #include "app/NativeAnimationTicks.h"
 #include "app/NativeBoot.h"
+#include "app/NativeSimThread.h"
+#include "app/NativeZoneTool.h"
 #include "gz/WinGen.h"
 #include "gz/WinMgrBase.h"
 #include "rz/cRZMessage2Standard.h"
@@ -1293,16 +1295,29 @@ struct FakeTextControl final : cGZWin, gz::cIGZWinText {
 
 }  // namespace
 cGZFramework* native::BootFramework() { return nullptr; }
+// What app/NativeToolEvents.cpp asks of the app. The renderer is not linked: its camera mail is these two (cSC43DRender::TakeCameraMail).
+namespace native {
+cSC4View3DWin* CityView3DWin();   // app/NativeCitySystems.h and NativeCityView.h
+void TakeCameraMail();
+}
+cSC4View3DWin* g_toolView = nullptr;
+float g_camera = 0, g_mailed = 0;   // the city's camera, and where the drawing's has scrolled to meanwhile (0: nowhere)
+cSC4View3DWin* native::CityView3DWin() { return g_toolView; }
+void native::TakeCameraMail() {
+    if (g_mailed != 0) g_camera = std::exchange(g_mailed, 0.0f);
+}
 
 // The left button over the city with the simulation thread (built-in mod "simthread"): the tools hear of it there, in order; the main thread
 // has the capture from the press to the release, and what the tools show reaches the windows without a turn.
 struct ToolThread final : platform::CityWorkerHooks {
     cSC4View3DWin* view = nullptr;
     std::atomic<bool> stops{false};   // the simulation thread takes nothing: all waits for a turn
+    std::atomic<bool> app{false};     // the app's own entry for them (TestToolEventEntry)
     bool CanTick() override { return false; }
     double MsUntilTick() override { return 0; }
     std::uint32_t Tick(std::uint32_t) override { return 0; }
     void HandleToolEvents() override {
+        if (app) return native::HandleToolEvents();
         if (platform::OnMainThread()) platform::ToolReplyQueue().Run();
         platform::ToolEventQueue().Drain([&](const platform::ToolEvent& e) { return platform::OnMainThread() || (!stops && view->ToolsTake(e)); },
                                          [&](const platform::ToolEvent& e) { view->ToolsHandle(e); });
@@ -1368,6 +1383,44 @@ void TestDragOverPanel(ToolThread& hooks, IView3DWinHost* host) {
     platform::ToolReplyQueue().Drop();
     log.heard.clear();
     CHECK(mgr.Shutdown() && log.heard == "m:gone ");
+}
+// The one entry for the tools' events as the app has it (app/NativeToolEvents.cpp), over this view.
+void TestToolEventEntry(cSC4View3DWin& view, ToolThread& hooks) {
+    struct Ticked final : cIGZMessageTarget2 {
+        bool QueryInterface(std::uint32_t, void**) override { return false; }
+        std::uint32_t AddRef() override { return 1; }
+        std::uint32_t Release() override { return 1; }
+        bool DoMessage(cIGZMessage2*) override { return true; }
+    } target;
+    const auto ticks = [](bool wanted) {
+        for (const double limit = platform::PerfNowMs() + 5000; platform::ToolEventQueue().State().tick != wanted && platform::PerfNowMs() < limit;)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return platform::ToolEventQueue().State().tick == wanted;
+    };
+    const auto call = [](std::function<void()> what) { platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = std::move(what)}); };
+    g_toolView = &view;
+    hooks.app = true;
+    // a tool's tick (the network tool's preview), started and stopped on either thread: the main thread knows without the city
+    {
+        const platform::CityReleaseWindow free;
+        call([&] { native::StartToolTick(&target, 0xff); });
+        CHECK(ticks(true));
+        call([&] { native::StopToolTick(&target); });
+        CHECK(ticks(false));
+    }
+    for (const bool on : {true, false}) {   // in a turn, which publishes before it ends
+        on ? native::StartToolTick(&target, 0xff) : native::StopToolTick(&target);
+        native::PublishToolState();
+        CHECK(platform::ToolEventQueue().State().tick == on);
+    }
+    // the view has scrolled while this thread had no city: what a turn handles picks with the camera there
+    float picked = 0;
+    g_mailed = 640;
+    call([&] { picked = g_camera; });
+    native::HandleToolEvents();
+    CHECK(picked == 640);
+    hooks.app = false;
+    g_toolView = nullptr;
 }
 void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, ControlLog& log) {
     const auto wait = [](auto&& until) {
@@ -1556,6 +1609,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     host.toolToCreate = nullptr;
     host.canZone = zones;
     TestDragOverPanel(hooks, &host);
+    TestToolEventEntry(view, hooks);
     platform::ToolEventQueue().Drop();
     platform::CityShutdownRelease();
     host.router.active = routed;

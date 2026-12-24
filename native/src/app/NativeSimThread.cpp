@@ -21,7 +21,6 @@
 #include "app/InTurn.h"
 #include "app/NativeZoneTool.h"
 #include "app/ShownCity.h"
-#include "gz/cGZInputMessages.h"
 #include "gz/cGZMessageServer2.h"
 #include "platform/CityLock.h"
 #include "platform/MainSide.h"
@@ -131,11 +130,7 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         return days;
     }
 
-    static void TakeCameraMail() { if (sc4::cSC43DRender* render = CityRenderer()) render->TakeCameraMail(); }
-    void HandleToolEvents() override {
-        TakeCameraMail();   // they point into the view that is shown
-        native::HandleToolEvents();
-    }
+    void HandleToolEvents() override { native::HandleToolEvents(); }
     void EndTurn() override {
         PublishToolState();
         g_shownCity.Publish();   // a message of a step changes the figures as well, also while the game is paused
@@ -144,37 +139,6 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
 };
 
 }  // namespace
-
-void HandleToolEvents() {
-    using enum platform::ToolEventKind;
-    if (platform::OnMainThread()) platform::ToolReplyQueue().Run();   // a turn: what the tools said before comes first
-    const auto takes = [](const platform::ToolEvent& event) {
-        const sc4::cSC4View3DWin* view = platform::OnMainThread() || event.kind == Call ? nullptr : CityView3DWin();
-        return !view || view->ToolsTake(event);
-    };
-    bool pressed = false;
-    platform::ToolEventQueue().Drain(takes, [&](const platform::ToolEvent& event) {
-        if (event.kind == Call) return event.call();
-        sc4::cSC4View3DWin* view = CityView3DWin();
-        if (!view) return;
-        pressed = pressed || event.Pressed() || event.Key();
-        view->ToolsHandle(event);
-        if (!event.Mouse()) return;
-        // The rest of the window system's event (the host's SendCanvasMouseMessage): the application has noted it already. The view is
-        // the whole screen.
-        cRZAutoRefCount<gz::cGZMouseMessage> message(new gz::cGZMouseMessage());
-        message->Initialize(event.kind == Move ? kGZMsgMouseMove : event.kind == DownL ? kGZMsgMouseDownL : kGZMsgMouseUpL, cRZPoint{event.x, event.y}, event.mods, 0);
-        if (SL::spMS2) SL::spMS2->MessageSend(message.get());
-    });
-    // What a drag marks, or a key turns, is seen with the next step's picture: that step comes now if the last one is a picture's time ago.
-    platform::CityLockState& city = platform::CityLockData();
-    if (pressed && !platform::OnMainThread() && city.stepsAlone && platform::PerfNowMs() >= city.pace.stepAt + platform::kStepMs) city.stepAsked = true;
-}
-
-void PublishToolState() {
-    const sc4::cSC4View3DWin* view = CityView3DWin();
-    platform::ToolEventQueue().Publish(view ? view->ToolsNow() : platform::ToolState{});
-}
 
 void StartSimThread(bool rendererIsGL, void (*cityServices)()) {
     const bool modOn = BuiltinModOn("simthread");

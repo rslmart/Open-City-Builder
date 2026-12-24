@@ -46,8 +46,23 @@ struct ToolState {
     bool selfScrolling = false;   // the top tool scrolls the view itself
     bool router = false;          // a tutorial filters the mouse
     bool keys = false;            // the tools hear the keys through the queue (KeysOnSimThread), and none hears characters
+    bool tick = false;            // a tool's tick has something to do (app/ToolTicks.cpp): only a turn pumps it
     bool operator==(const ToolState&) const = default;
 };
+
+// The GZ modifier word (Shift 1, Control 2, Alt 4) of the queued mouse or key event that this thread hands on; -1: none.
+inline thread_local int tEventMods = -1;
+struct EventMods {
+    const int before;
+    explicit EventMods(int mods) : before(std::exchange(tEventMods, mods)) {}
+    ~EventMods() { tEventMods = before; }
+};
+// The modifier keys (SDL's mask) for a live key query (app/NativeGamePause.cpp InputMods), `latest` being those of now: while an event is handed
+// on they are the event's own, which a later one may have replaced by now.
+inline std::uint16_t HandledKeys(std::uint16_t latest) {
+    if (tEventMods < 0) return latest;
+    return static_cast<std::uint16_t>((latest & ~0x3c3) | (tEventMods & 1 ? 0x3 : 0) | (tEventMods & 2 ? 0xc0 : 0) | (tEventMods & 4 ? 0x300 : 0));
+}
 
 class ToolEvents {
 public:
@@ -99,6 +114,7 @@ public:
                 ++waits_.count;
             }
             AssertCityOwner("the tools' events");
+            const EventMods held(event.Mouse() || event.Key() ? static_cast<int>(event.mods & 7) : -1);
             handle(std::as_const(event));
         }
     }
@@ -187,13 +203,13 @@ public:
     void Publish(const ToolState& s) {
         state_.store(std::uint64_t{s.top} | std::uint64_t{s.depth} << 32 | std::uint64_t{s.hover} << 40 | std::uint64_t{s.selfScrolling} << 41 |
                          std::uint64_t{s.router} << 42 | std::uint64_t{s.press} << 43 | std::uint64_t{s.captures} << 44 |
-                         std::uint64_t{s.keys} << 45, std::memory_order_relaxed);
+                         std::uint64_t{s.keys} << 45 | std::uint64_t{s.tick} << 46, std::memory_order_relaxed);
     }
     ToolState State() const {
         const std::uint64_t word = state_.load(std::memory_order_relaxed);
         const auto bit = [word](int at) { return (word >> at & 1) != 0; };
         return {.top = static_cast<std::uint32_t>(word), .depth = static_cast<std::uint8_t>(word >> 32), .hover = bit(40), .press = bit(43), .captures = bit(44),
-                .selfScrolling = bit(41), .router = bit(42), .keys = bit(45)};
+                .selfScrolling = bit(41), .router = bit(42), .keys = bit(45), .tick = bit(46)};
     }
 
 private:

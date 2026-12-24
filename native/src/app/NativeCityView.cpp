@@ -343,6 +343,7 @@ void ProbeBuildingsAt(float x, float z, float radius) {
 
 sc4::cSC43DRender* g_cityRender = nullptr;
 sc4::cSC43DRender* CityRenderer() { return g_cityRender; }
+void TakeCameraMail() { if (g_cityRender) g_cityRender->TakeCameraMail(); }
 
 void PickOccupantAt(int x, int y, int kind) {
     s3d::cIS3DModelInstance* model = nullptr;
