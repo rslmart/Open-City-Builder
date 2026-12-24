@@ -3158,7 +3158,8 @@ int main() {
                     }
                     // A load: its last frame has the city and makes the picture that the frames by turns start from, so the first one after
                     // the hand-over waits for no step, and the view scrolls on from it.
-                    {
+                    for (const bool keeps : {false, true}) {   // (or without one, where the drawing of what moves is switched off: none is kept)
+                        host.settings.dynamicView = keeps;
                         tick.work = [] {};
                         platform::SetCityUp(false);
                         platform::SetCityUp(true);
@@ -3173,7 +3174,12 @@ int main() {
                             CHECK(platform::OwnsCityLock());
                             loaded = shown();
                             platform::CityEndFrame();
-                            platform::CityHandOver(render->HasKeptPicture());
+                            platform::CityHandOver(render->MayHandOver());
+                        }
+                        if (!keeps) {
+                            CHECK(!platform::OwnsCityLock());
+                            platform::CityNeed(platform::CityNeedReason::Frame);
+                            continue;
                         }
                         CHECK(!platform::OwnsCityLock() && !loaded.empty());
                         const std::uint64_t waits = platform::CityLockData().waits;

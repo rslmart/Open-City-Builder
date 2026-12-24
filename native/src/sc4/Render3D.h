@@ -704,7 +704,8 @@ public:
     // is asked for and made by the next step; the view that it had stays, with its picture, until that step's whole picture of the new
     // one is taken. Every other move is made in a turn or a step, and comes to it from there.
     void LeaveView();                                   // with the city: the turn ends without a picture
-    bool HasKeptPicture() const { return kept_; }       // one that can be drawn again without the city
+    bool KeepsPictures() const;                         // that can be drawn again without the city; else (a debugging switch) each one has it
+    bool MayHandOver() const { return kept_ || !KeepsPictures(); }   // after a load: there is one, or there never will be
     bool ScrollsFreely() const;                         // main thread, for the next
     bool ScrollView(float angle, float distance);       // ScrollByViewportAngle
     void LookFreely(const cS3DVector3& target);         // SetViewTargetPosition, the same way (a test script's `look`)

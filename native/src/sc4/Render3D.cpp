@@ -3037,8 +3037,9 @@ bool cSC43DRender::NeedsCity(std::uint32_t thing) {
 }
 
 bool cSC43DRender::LetsCityGo() const {
-    return movers_ && camera_ && quadGrid_ && freeDraw_ && !sceneCheck && !DrawsRegionPicture() && platform::CityPictureStays() && RendererSettings().DrawDynamicViewEnabled();
+    return movers_ && camera_ && quadGrid_ && freeDraw_ && !DrawsRegionPicture() && platform::CityPictureStays() && KeepsPictures();
 }
+bool cSC43DRender::KeepsPictures() const { return !sceneCheck && RendererSettings().DrawDynamicViewEnabled(); }
 
 // places: at least those that the picture redraws. Nothing happens where a redraw
 // needs the city after all: then all of them are made with it, as ever, and DrawMovingView lets it go.

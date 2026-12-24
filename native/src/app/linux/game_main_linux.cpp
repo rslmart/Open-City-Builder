@@ -1598,9 +1598,10 @@ void Frame() {
     native::NoteTextureMemory();
     gLaps.End(gDriver ? gDriver->DrawCalls() : 0, gAppWindow ? gAppWindow->View3D() : nullptr, (gButtons & SDL_BUTTON_RMASK) != 0);
     // Last: the frame that followed a load is done with the city. It keeps it until a city view on screen has a picture of its own,
-    // which the frames after it draw again while the simulation thread makes the next one: the first picture waits for no step.
+    // which the frames after it draw again while the simulation thread makes the next one: the first picture waits for no step. Where
+    // none can be kept there is nothing to wait for.
     const sc4::cSC43DRender* render = gAppWindow && gAppWindow->View3D() ? native::CityRenderer() : nullptr;
-    platform::CityHandOver(!render || !render->Movers() || render->HasKeptPicture());
+    platform::CityHandOver(!render || !render->Movers() || !SceneFree() || render->MayHandOver());
 }
 
 // The city lock's reacquire (simulation thread, platform/CityLock.h): the main thread has the city back. A tick never runs now
