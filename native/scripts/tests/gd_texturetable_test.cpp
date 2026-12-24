@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include "platform/CityLock.h"
+#include "platform/PictureCount.h"
 #include "render/gd/TextureTable.h"
 #include "app/FshTexture.h"
 #include "s3d/FSH.h"
@@ -284,6 +285,20 @@ void TestUploadOrder() {
     queue.Run();   // the turn: a new picture comes
     CHECK(std::count(rec.events.begin(), rec.events.end(), gone) == 1 && !queue.IsValid(tick.y));
     CHECK(rec.surfaces.count(own) == 0 && queue.NewTexture() == own);
+    // while a picture is kept a texture stays until one is taken that was begun after its delete, with the city or without
+    const auto lives = [&](std::uint32_t id) { return queue.Run() == 0 && queue.IsValid(id); };
+    platform::PictureBegins();
+    platform::PictureTaken(true);
+    queue.FreeTexture(own, false);
+    CHECK(lives(own));
+    platform::PictureBegins();
+    CHECK(lives(own));   // that one is not taken yet
+    platform::PictureTaken(true);
+    CHECK(!lives(own) && queue.NewTexture() == own);
+    queue.FreeTexture(own, true);
+    CHECK(lives(own));
+    platform::PictureTaken(false);
+    CHECK(!lives(own) && queue.NewTexture() == own);
     TestCallsDuringRun(rec, queue);
     TestCityFreeDuringUpload(rec, queue, tick);
     platform::CityShutdownRelease();

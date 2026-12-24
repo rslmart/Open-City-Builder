@@ -1341,7 +1341,8 @@ void AttachModelMakerOverlays(sc4::cSC43DRender& render, sc4::cSC4City& city) {
     }
 }
 
-static void ExtractGround(sc4::cSC43DRender& render, const scene::ViewRows& rows) {
+static void ExtractGround(sc4::cSC43DRender& render, const scene::ViewRows& rows) {   // the first part of a picture
+    platform::PictureBegins();
     g_groundScene->Extract(NextShadowView(rows), NextDecalView(rows), LightingManager(), TerrainViewCityState(render));
 }
 void ExtractGroundScene(sc4::cSC43DRender& render) {
@@ -1353,8 +1354,7 @@ void PublishStepPicture() {
     if (!platform::CityLockData().stepsAlone || !render || !g_groundScene || Terrain() != &g_groundScene->Terrain()) return;
     if (!render->StepContext()) return;
     ExtractGround(*render, {});   // the rows are the drawing's: FollowDrawnView
-    render->PublishStaticView();
-    render->PublishMovingView();
+    render->PublishPicture();
 }
 
 std::optional<scene::GroundDrawing::Surface> PaintedGround() {

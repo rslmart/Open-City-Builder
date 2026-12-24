@@ -455,7 +455,7 @@ int main() {
         CHECK(!TurnWanted(held, false, 60, 33, 0) && TurnWanted(held, false, 100, 33, 0) && TurnWanted(held | input, false, 60, 33, 0));
         CHECK(!TurnWanted(later, false, 200, 33, 0) && TurnWanted(later, false, 250, 33, 0) && TurnWanted(later | held, false, 100, 33, 0));
         CHECK(!(kPictureCauses & (held | later | Bit(TurnCause::Timer))) && (kPictureCauses & Bit(TurnCause::Store)));
-        CHECK(TurnCauseNames(held | input | Bit(TurnCause::Textures)) == "input+held+textures" && TurnCauseNames(0) == "-");
+        CHECK(TurnCauseNames(held | input | Bit(TurnCause::Shake)) == "input+held+shake" && TurnCauseNames(0) == "-");
     }
     // quit after a cut tick: the main thread got the lock back mid-tick, then quits; the worker exits and is joined
     fake.tickMs = 400.0;

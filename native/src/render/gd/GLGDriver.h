@@ -30,7 +30,6 @@ public:
     void PresentFrame(int x, int y, int w, int h, int windowWidth, int windowHeight) override;
     void FrameSwapped() override;
     void RunUploads() override;
-    std::uint64_t TexturesFreed() const override;
     bool ReadBack(std::vector<std::uint8_t>& bgra, std::uint32_t& width, std::uint32_t& height) override;
     IBackingStore* BackingStore() override;
     std::uint32_t DrawCalls() const override;

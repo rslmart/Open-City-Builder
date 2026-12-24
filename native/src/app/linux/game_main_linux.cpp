@@ -1333,9 +1333,7 @@ void PrepareScene(bool mayRelease) {
         return;
     }
     if (platform::CityLockData().turns && platform::CityLockData().stepsHere) {   // a turn that the picture does not need ends here: it is the last step's
-        static std::uint64_t freed = 0;
         gTurnCauses |= render->PictureCauses() | render->DrawingCauses();
-        if (gDriver && std::exchange(freed, gDriver->TexturesFreed()) != gDriver->TexturesFreed()) gTurnCauses |= platform::Bit(platform::TurnCause::Textures);
         if (!(gTurnCauses & platform::kPictureCauses)) {
             render->LeaveView();
             return platform::CityEndFrame();
@@ -1402,9 +1400,10 @@ void PlotFrame() {
                   statics.sent.pages, statics.sent.quadrants, statics.differences);
     gLaps.scene += text;
     // Turns whose static view was drawn without the city, and those that held it: for the terrain or the light; pictures without a turn that
-    // drew what a step brought.
-    std::snprintf(text, sizeof text, " staticfree=%u staticheld=%u/%u staticmissing=%u staticsteps=%u moved=%u beyond=%llu", statics.free, statics.held[cStaticScene::kTerrain],
-                  statics.held[cStaticScene::kLight], statics.missing, statics.stepped, statics.moved, static_cast<unsigned long long>(stats.beyond));
+    // drew what a step brought. deferred: steps that made no picture, as a part of it was not whole, and the longest time of that in ms.
+    std::snprintf(text, sizeof text, " staticfree=%u staticheld=%u/%u staticmissing=%u commitbroken=%u deferred=%u/%u staticsteps=%u moved=%u beyond=%llu", statics.free,
+                  statics.held[cStaticScene::kTerrain], statics.held[cStaticScene::kLight], statics.missing, statics.broken, statics.deferred.load(), statics.deferredMs.load(), statics.stepped, statics.moved,
+                  static_cast<unsigned long long>(stats.beyond));
     gLaps.scene += text;
 }
 
