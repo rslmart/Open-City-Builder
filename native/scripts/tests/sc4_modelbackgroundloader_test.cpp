@@ -253,6 +253,7 @@ int main() {
     }
 
     {   // port: input that waits ends a call after one cell; CoverViewNow finishes a slice in pieces in one go; a cancel drops it
+        const std::vector<std::uint32_t> order = Drive(host, 0).made;
         host = Host();
         host.step = 0;
         host.piece = 5000;
@@ -270,7 +271,7 @@ int main() {
         CHECK(host.made.size() == 2);
         CHECK(loader->TakePieceStats().cells == 2 && loader->TakePieceStats().cells == 0);
         loader->CoverViewNow();
-        CHECK(host.made.size() == 400 && loader->Idle() && !loader->PiecesWaiting() && !loader->HoldsPicture());
+        CHECK(host.made == order && loader->Idle() && !loader->PiecesWaiting() && !loader->HoldsPicture());   // the cut pass's order too
         loader->StartLoadingForZoomAndRotation(4, 1, SC4RectT<int>{0, 0, 19, 19}, Point{10, 10});
         loader->ProcessBackgroundThreadToMainThreadCommunications();
         CHECK(loader->PiecesWaiting() && loader->HoldsPicture());
