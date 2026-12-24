@@ -1307,6 +1307,8 @@ void cSC4PropDeveloper::HandleInsertOccupant(cISC4Occupant* occupant) {
         prop->SetPropTimerState(kPropTimerBitPower, powered);   // slot 0xa8
         powerProps_.push_back(prop);
         prop->AddRef();
+    } else {
+        prop->SetPropTimerState(kPropTimerBitPower, true);   // Windows 0x006f4013: no power timer, no wait for power
     }
 
     }
