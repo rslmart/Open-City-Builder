@@ -86,7 +86,7 @@ public:
     std::uint32_t Release() override;
     bool DoMessage(cIGZMessage2* message) override;
     bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;
-    bool HearsFree(const cGZMessage& message) const override { return gz::IsNoClick(message); }   // port
+    bool HearsFree(const cGZMessage& message) const override;   // port
 
     // The original's class virtuals (primary vtable slots 7..13).
     virtual void ShowTicker();                          // @ 0x10031c644

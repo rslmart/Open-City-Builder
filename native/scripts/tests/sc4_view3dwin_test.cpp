@@ -1323,6 +1323,9 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         const auto hears = [&](std::uint64_t command, std::uint32_t button) { return view.HearsFree(cGZMessage{kGZMsgCommand, command, button, 0}); };
         CHECK(hears(gz::kBtnCmdActivated, 0x4a4fbb60) && hears(gz::kBtnCmdActivated, 0xc998bb81) && hears(gz::kBtnCmdHoverChanged, 0xa994824d));
         CHECK(!hears(gz::kBtnCmdActivated, 0xa994824d) && !hears(gz::kBtnCmdActivated, 0x4992046a) && !hears(gz::kBtnCmdOnChanged, 0x2988bc85));
+        // the speed selector's arrows and the mission panel's less / more
+        CHECK(hears(gz::kBtnCmdActivated, 0x0cbc4f11) && hears(gz::kBtnCmdActivated, 0x0cbc4f13));
+        CHECK(hears(gz::kBtnCmdActivated, 0x4bb92c20) && hears(gz::kBtnCmdActivated, 0x4bb92c21));
     }
     platform::ToolReplyQueue().Run();
     CHECK(mgr.capture == nullptr);

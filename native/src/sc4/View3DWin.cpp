@@ -3444,14 +3444,17 @@ bool In(std::uint32_t value, std::initializer_list<std::uint32_t> list) {
 }  // namespace
 
 // The windows whose messages the view filters (the toolbar, the panels, the menus): their buttons' clicks need the city, but for the speed and
-// the pause, which the simulation thread is asked for (ISimulatorPauseSink), and the buttons that nothing here acts on.
+// the pause, which the simulation thread is asked for (ISimulatorPauseSink, the host for the speed selector's arrows), the mission panel's two
+// that only show and hide its parts, and the buttons that nothing here acts on.
 bool cSC4View3DWin::HearsFree(const cGZMessage& m) const {
     if (gz::IsNoClick(m)) return true;
     const auto button = static_cast<std::uint32_t>(m.param2);
     if (m.param1 == gz::kBtnCmdOnChanged) return !In(button, {0x2988bc85u, 0x4988bc6au, 0xc988bc79u, 0x8988bc94u});
     if (m.param1 == gz::kBtnCmdRightClicked) return true;
+    if (m.param1 == gz::kBtnCmdActivated && In(button, {0x4bb92c20u, 0x4bb92c21u})) return true;   // the mission panel: less, more
     for (const ButtonCommand& entry : kButtonCommands)
-        if (entry.button == button) return m.param1 == gz::kBtnCmdActivated && In(entry.command, {0x6a935cadu, 0x6a935cb0u, 0x6a935cb2u, 0x6a935cb5u});
+        if (entry.button == button)
+            return m.param1 == gz::kBtnCmdActivated && In(entry.command, {0x6a935cadu, 0x6a935cb0u, 0x6a935cb2u, 0x6a935cb5u, 0x0cbc4f01u, 0x0cbc4f02u});
     return false;
 }
 

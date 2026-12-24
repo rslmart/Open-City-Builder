@@ -776,6 +776,8 @@ static void TestTickerCopies() {
         auto* proc = new sc4::cSC4NewsTickerWinProc();
         proc->AddRef();
         CHECK(proc->Init(tree.gen));
+        const auto pressed = [&](std::uint32_t button) { return proc->HearsFree(cGZMessage{kGZMsgCommand, gz::kBtnCmdActivated, button, 0}); };
+        CHECK(pressed(sc4::kNewsTickerButtonToggle) && pressed(sc4::kNewsTickerButtonStop) && !pressed(sc4::kNewsTickerAdviceListBody));
         FakeAdvice advice, newsOnly;
         advice.title = "Old";
         newsOnly.flags |= sc4::kNewsTickerAdviceNewsOnly;

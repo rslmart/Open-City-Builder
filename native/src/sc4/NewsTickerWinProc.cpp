@@ -234,6 +234,14 @@ void cSC4NewsTickerWinProc::RegisterMessageNotification(bool on) {
 
 // @ 0x10031c1c0. Only messages from the ticker's own script window are handled: command 0x287259f6 with a
 // button id toggles the ticker, and the attach / detach notifications register or drop the message listeners.
+// Port (OCB-P5): with copies of the advices, showing and hiding the ticker needs no city.
+bool cSC4NewsTickerWinProc::HearsFree(const cGZMessage& message) const {
+    if (gz::IsNoClick(message)) return true;
+    const std::uint64_t id = message.param2;
+    return cShownAdvice::Used() && message.type == kGZMsgCommand &&
+           (id == kNewsTickerButtonToggle || id == kNewsTickerButtonToggleAlt || id == kNewsTickerButtonStop);
+}
+
 bool cSC4NewsTickerWinProc::DoWinProcMessage(cIGZWin* window, cGZMessage& message) {
     if (!window_ || !window_->AsIGZWin()) return false;   // port guard
     if (window != window_->AsIGZWin()) return false;
