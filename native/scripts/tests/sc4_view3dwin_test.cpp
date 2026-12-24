@@ -21,6 +21,7 @@
 #include "app/NativeAnimationTicks.h"
 #include "app/NativeBoot.h"
 #include "gz/WinGen.h"
+#include "gz/WinMgrBase.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/AnimationTickManager.h"
 #include "sc4/WinAuraAlert.h"
@@ -1289,6 +1290,67 @@ struct ToolThread final : platform::CityWorkerHooks {
                                          [&](const platform::ToolEvent& e) { view->ToolsHandle(e); });
     }
 };
+// The same through the real window manager: a drag that began in the city and ends over a panel. The tool has the release before the panel hears
+// of the mouse, and a tool that the drag's middle replaced hears nothing more.
+struct RealMgr final : gz::cGZWinMgrBase {
+    std::vector<int> posted;   // the mouse's, for a turn, as the native manager keeps them
+    void PostWinMessage(std::uint32_t, std::uint64_t, std::uint64_t, std::uint64_t) override {}
+    void GZWinMsgPost_Mouse(std::uint32_t, int x, int, std::uint32_t) override { posted.push_back(x); }
+    std::uint64_t RunModalLoop(cIGZWin*, cIGZFrameWork*, std::uint32_t, std::uint32_t) override { return 0; }
+    void Mouse(std::uint32_t type, int x) { cGZMessage m{type, std::uint64_t(x), 10, 0}; ProcessMouseMessage(m); }
+};
+struct HoverPanel final : cGZWin {
+    ControlLog& log;
+    ~HoverPanel() override { log.Hear("gone"); }
+    HoverPanel(cIGZWinMgr* mgr, ControlLog& l) : cGZWin(mgr), log(l) {}
+    bool GZOnMouseMove(int, int, std::uint32_t) override { log.Hear("panel"); return true; }
+};
+void TestDragOverPanel(ToolThread& hooks, IView3DWinHost* host) {
+    RealMgr mgr;
+    CHECK(mgr.Init());
+    mgr.GetMainWindow()->SetArea(0, 0, 800, 600);
+    SetView3DWinHost(nullptr);
+    auto* city = new cSC4View3DWin(&mgr);
+    SetView3DWinHost(host);
+    ControlLog log;
+    auto* panel = new HoverPanel(&mgr, log);
+    CHECK(city->Init() && panel->Init());
+    city->SetArea(0, 0, 800, 600);
+    panel->SetArea(600, 0, 800, 600);
+    CHECK(mgr.GetMainWindow()->ChildAdd(city->AsIGZWin()) && city->ChildAdd(panel));
+    auto* const before = std::exchange(hooks.view, city);
+    hooks.stops = true;   // so that the release still waits when the turn comes
+    log.hovers = log.presses = log.captures = true;
+    CHECK(city->SetCurrentViewInputControl(new TestControl(log), 0));
+    platform::ToolEventQueue().Publish(city->ToolsNow());
+    {
+        const platform::CityReleaseWindow free;
+        mgr.Mouse(kGZMsgMouseDownL, 10);
+        mgr.Mouse(kGZMsgMouseMove, 700);
+        CHECK(mgr.GZGetCapture() == city->AsIGZWin());
+        mgr.Mouse(kGZMsgMouseUpL, 700);
+        CHECK(!mgr.GZGetCapture() && mgr.posted.size() == 1 && log.heard.empty());   // the panel's move is posted, for a turn
+    }
+    hooks.HandleToolEvents();
+    for (const int x : std::exchange(mgr.posted, {})) mgr.Mouse(kGZMsgMouseMove, x);
+    CHECK(log.heard == "m:down m:move m:up m:panel ");
+    {
+        const platform::CityReleaseWindow free;
+        mgr.Mouse(kGZMsgMouseDownL, 10);
+    }
+    ControlLog nextLog;
+    log.heard.clear();
+    CHECK(city->SetCurrentViewInputControl(new TestControl(nextLog), 2) && log.heard == "m:down ");
+    mgr.Mouse(kGZMsgMouseUpL, 700);
+    hooks.HandleToolEvents();
+    CHECK(log.heard == "m:down " && nextLog.downL == 0);
+    CHECK(city->RemoveCurrentViewInputControl(false));
+    hooks.stops = false;
+    hooks.view = before;
+    platform::ToolReplyQueue().Drop();
+    log.heard.clear();
+    CHECK(mgr.Shutdown() && log.heard == "m:gone ");
+}
 void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, ControlLog& log) {
     const auto wait = [](auto&& until) {
         for (const double limit = platform::PerfNowMs() + 5000; !until() && platform::PerfNowMs() < limit;) std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -1427,6 +1489,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     host.toolToCreate->Release();
     host.toolToCreate = nullptr;
     host.canZone = zones;
+    TestDragOverPanel(hooks, &host);
     platform::ToolEventQueue().Drop();
     platform::CityShutdownRelease();
     host.router.active = routed;
