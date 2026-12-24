@@ -673,12 +673,20 @@ inline void CityHideWorker(bool hide) {
     s.hidden = s.mode.exchange(s.hidden, std::memory_order_relaxed);
     s.worker.store(!hide, std::memory_order_release);
 }
+// Whether the picture that is drawn now may be drawn again without the city: in a frame that goes by turns, and in a frame of the
+// loop whose hand-over is due, which makes the first such picture while it has the city. (handOver first: it is set only while the
+// main thread has the city, and the ones after it are the main thread's.)
+inline bool CityPictureStays() {
+    const CityLockState& s = CityLockData();
+    return s.turns || (s.handOver && s.loop && s.nest == 1 && s.worker.load(std::memory_order_acquire));
+}
 // The hand-over after a load, at the end of a frame of the ordinary loop, where nothing of the main thread's is left in the city: it
 // gives the city back, and the frames go by turns from here on. Outside the loop (and in lockstep) it keeps it, as ever.
-inline void CityHandOver() {
+// pictureStands false: there is no picture yet that those frames could start from, and a later frame hands over.
+inline void CityHandOver(bool pictureStands = true) {
     CityLockState& s = CityLockData();
     // loop: a worker, normal mode. A hidden worker (CityHideWorker) is given nothing: a tutorial city keeps the city with the main thread.
-    if (!s.handOver || !s.loop || !s.worker.load(std::memory_order_acquire) || s.nest != 1 || s.parkDepth != 0 || !OwnsCityLock()) return;
+    if (!pictureStands || !s.handOver || !s.loop || !s.worker.load(std::memory_order_acquire) || s.nest != 1 || s.parkDepth != 0 || !OwnsCityLock()) return;
     s.turns = s.stepsHere = s.stepsAlone = true;   // the steps come without a turn: a paused city gets its picture too
     citylock::GiveMain(s);
 }

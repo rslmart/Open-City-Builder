@@ -3037,7 +3037,7 @@ bool cSC43DRender::NeedsCity(std::uint32_t thing) {
 }
 
 bool cSC43DRender::LetsCityGo() const {
-    return movers_ && camera_ && quadGrid_ && freeDraw_ && !sceneCheck && !DrawsRegionPicture() && platform::CityLockData().turns && RendererSettings().DrawDynamicViewEnabled();
+    return movers_ && camera_ && quadGrid_ && freeDraw_ && !sceneCheck && !DrawsRegionPicture() && platform::CityPictureStays() && RendererSettings().DrawDynamicViewEnabled();
 }
 
 // places: at least those that the picture redraws. Nothing happens where a redraw
@@ -3254,7 +3254,7 @@ void cSC43DRender::CopyMovingView(std::vector<cSC4ModelSortElement> (*serial)[2]
     keptShakeY_ = shakeY_;
     if (DrawsLevel()) ShakeCamera(shakeX_, shakeY_);
     const unsigned lit = SC4DrawContext::lightCount.ahead, written = movers_->keptWritten;
-    turnView_ = freeDraw_ && platform::CityLockData().turns;   // it may be drawn again, and the steps go on from its view
+    turnView_ = freeDraw_ && platform::CityPictureStays();   // it may be drawn again, and the steps go on from its view
     if (turnView_) {
         *stepContext_ = *drawContext_;
         stepContext_->SetRenderer(nullptr);

@@ -689,8 +689,8 @@ int main() {
             Sleep(50);
             CHECK(NoCity() && !present() && s.owner.load() == std::this_thread::get_id() && loads.steps == 0 && s.pictures == pictures);
             frame(false, [&] {
-                { const NestScope handler; load(true); CityHandOver(); }
-                CHECK(OwnsCityLock());   // not under the feet of what loaded it
+                { const NestScope handler; load(true); CityHandOver(); CHECK(!CityPictureStays()); }
+                CHECK(OwnsCityLock() && CityPictureStays());   // not under the feet of what loaded it; its own picture is kept
             });
             CHECK(!NoCity() && !OwnsCityLock());
             const double limit = Now() + 5000;
@@ -704,6 +704,7 @@ int main() {
             CHECK(!OwnsCityLock());
             load(true);   // another city, from the city: kept until the next frame's end
             CHECK(OwnsCityLock() && !NoCity() && !s.turns);
+            { const NestScope nest; CityHandOver(false); CHECK(OwnsCityLock()); }   // ... and while no picture stands to start from
             frame(true, [&] { CHECK(!s.turns); });
             CHECK(!OwnsCityLock());
             {   // a load in a frame that went by turns: an early end of the turn and the picture's free part that follow leave the lock here
@@ -754,7 +755,7 @@ int main() {
                 CityHideWorker(tutorial);
                 SetCityUp(true);
             };
-            frame(false, [&] { screen(true); });
+            frame(false, [&] { screen(true); CHECK(!CityPictureStays()); });
             CHECK(s.owner.load() == std::this_thread::get_id() && !s.turns && CityWorkerHidden());
             frame(false, [] {
                 { const CityExclusive leave("leave"); SetCityUp(false); }
@@ -772,7 +773,7 @@ int main() {
         {
             const NestScope nest;
             CityHandOver();   // outside the loop (a script's frames): kept, as ever
-            CHECK(OwnsCityLock());
+            CHECK(OwnsCityLock() && !CityPictureStays());
         }
         // a verb that is played (app/ScriptView.h): from its start to its end its frames are the loop's, so its input comes while the
         // city is free; its call on the city is one exclusive use that gives it back; its end waits for what it did

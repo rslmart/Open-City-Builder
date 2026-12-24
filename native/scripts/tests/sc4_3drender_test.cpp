@@ -3158,6 +3158,30 @@ int main() {
                         host.lighting->revision = ground.sentLight = 7;
                         render->SetSceneLight(&ground);
                     }
+                    // A load: its last frame has the city and makes the picture that the frames by turns start from, so the first one after
+                    // the hand-over waits for no step, and the view scrolls on from it.
+                    {
+                        tick.work = [] {};
+                        platform::SetCityUp(false);
+                        platform::SetCityUp(true);
+                        std::string loaded;
+                        {
+                            const platform::NestScope nest;
+                            CHECK(platform::CityBeginFrame(true, true) && platform::OwnsCityLock());
+                            render->SetFreeDraw(true);
+                            log.log.clear();
+                            render->Draw();
+                            render->SetFreeDraw(false);
+                            CHECK(platform::OwnsCityLock());
+                            loaded = shown();
+                            platform::CityEndFrame();
+                            platform::CityHandOver(render->HasKeptPicture());
+                        }
+                        CHECK(!platform::OwnsCityLock() && !loaded.empty());
+                        const std::uint64_t waits = platform::CityLockData().waits;
+                        CHECK(!frame(false) && shown() == loaded && platform::CityLockData().waits == waits);
+                        CHECK(render->ScrollsFreely() == ownLight);
+                    }
                     CHECK(frame(true));
                     const std::string before = shown();
                     const int asked = host.lighting->asked;
