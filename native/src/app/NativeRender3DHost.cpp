@@ -53,6 +53,7 @@ struct StubRender3D final : IRender3DHost {
     }
     bool ReadyTerrainForPicture(sc4::cSC43DRender& render) override { return ReadyTerrainView(render); }
     void ReadyTerrainPlace(sc4::cSC43DRender& render) override { ReadyTerrainViewPlace(render); }
+    bool PlacesNeedCity() override { return NativeTerrainViewHost()->GetBoolPlumbingDisplay(); }
     bool CityCellCounts(int& x, int& z) override {
         if (const auto painted = PaintedGround()) {
             x = painted->CellsX();

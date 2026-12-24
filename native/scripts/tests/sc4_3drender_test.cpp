@@ -385,6 +385,8 @@ struct FakeHost final : IRender3DHost {
         return lighting;
     }
     std::function<void()> ready;
+    bool placesNeedCity = false;
+    bool PlacesNeedCity() override { return placesNeedCity; }
     bool ReadyTerrainForPicture(cSC43DRender&) override { if (ready) std::exchange(ready, nullptr)(); return true; }
     IRender3DSettings* Settings() override { return &settings; }
     cSC4RenderProperties* RenderProperties() override { return nullptr; }
@@ -2615,6 +2617,7 @@ int main() {
                     const auto publish = [&] {
                         for (int i = 0; i < 2; ++i) {
                             if (!render->StepContext()) continue;
+                            render->PublishStaticView();
                             render->PublishMovingView();
                             ++published;
                         }
@@ -2626,7 +2629,7 @@ int main() {
                     });
                     CHECK((host.lighting->asked == asked) == ownLight);
                     CHECK(causes == 0 && published == 1 && !frame(false) && shown() == before);   // not taken yet
-                    CHECK(render->TakeMovingView() && !render->TakeMovingView() && !frame(false));
+                    CHECK(render->TakesStep() && !frame(false));
                     const std::string stepped = shown();
                     CHECK(stepped != before && frame(true) && shown() == stepped);
                     // More waits than the stream holds: calls written down then come back unread, and the next step must not go by them.
@@ -2640,15 +2643,15 @@ int main() {
                         for (std::size_t i = 5; i < models.size(); i += 6) models[i].texture += 1000;
                         publish();
                     });
-                    CHECK(link.Lost() && !render->TakeMovingView() && !frame(false) && shown() == stepped);
+                    CHECK(link.Lost() && render->TakesStep() && !frame(false) && shown() == stepped);
                     step(publish);
-                    CHECK(!link.Lost() && render->TakeMovingView() && !frame(false));
+                    CHECK(!link.Lost() && render->TakesStep() && !frame(false));
                     const std::string recovered = shown();
                     CHECK(recovered != stepped && frame(true) && shown() == recovered);
                     published = 1;
                     // ... and the city closes before it is taken
                     step(publish);
-                    CHECK(published == 2 && render->TakeMovingView());
+                    CHECK(published == 2 && render->TakesStep() && !frame(false));
                     step(publish);
                     {
                         const platform::NestScope nest;
@@ -2656,8 +2659,8 @@ int main() {
                         cRZMessage2Standard shutdown;
                         shutdown.SetType(0x26d31ec2);
                         render->DoMessage(&shutdown);
-                        CHECK(published == 3 && !render->TakeMovingView() && movers.out == 0 && !render->StepContext());
-                        CHECK(render->PictureCauses() == platform::Bit(platform::TurnCause::Store));
+                        CHECK(published == 3 && !render->TakesStep() && movers.out == 0 && !render->StepContext());
+                        CHECK(render->DrawingCauses() == platform::Bit(platform::TurnCause::Store));
                         platform::CityEndFrame();
                     }
                     const std::uint64_t kept = render->movingStats.again;
@@ -2737,11 +2740,125 @@ int main() {
                     tick.done = false;
                     const unsigned scrolls = render->Statics()->free;
                     CHECK(frame(true) && render->Statics()->free == scrolls + 1);
-                    CHECK(tick.done && causes == platform::Bit(platform::TurnCause::View));   // the band to clean up
+                    CHECK(tick.done && causes == 0);   // the band to clean up is the drawing's own affair
                     log.done = nullptr;
                     platform::CityNeed(platform::CityNeedReason::Frame);
                     for (std::size_t i = 10; i < 20; ++i) CHECK(render->RemoveModel(&fixed[i]));
                     CHECK(frame(true));
+                    // a step brings the static view's changes, and the pictures without a turn draw them
+                    step([] {});
+                    platform::CityNeed(platform::CityNeedReason::Frame);
+                    platform::CityLockData().stepsAlone = true;
+                    ground.sentLight = 7;
+                    render->SetSceneLight(&ground);
+                    std::vector<FakeModel> built(12);
+                    const auto build = [&](std::size_t i) {
+                        built[i].id = 700 + static_cast<int>(i);
+                        built[i].properties = 2;
+                        built[i].SetLook(i % 3 == 0 ? FakeModel::kPlain : i % 3 == 1 ? FakeModel::kCalls : FakeModel::kKept);
+                        place(built[i], 2280.0f + 4.0f * static_cast<float>(i), 2205.0f);
+                        CHECK(render->InsertModel(&built[i]));
+                    };
+                    for (std::size_t i = 0; i < 6; ++i) build(i);
+                    render->ForceFullRedraw();
+                    CHECK(frame(true) && frame(true));
+                    const auto go = [&](int count) {   // steps and pictures without a turn
+                        std::string all;
+                        for (int i = 0; i < count; ++i) {
+                            step(publish);
+                            CHECK(render->TakesStep() && !frame(false));
+                            all += log.log;
+                        }
+                        return all;
+                    };
+                    const auto drawnTimes = [&](const std::string& text, std::size_t i) {
+                        const FakeModel& m = built[i];
+                        const std::uint32_t texture = m.look == FakeModel::kPlain ? m.texture : m.look == FakeModel::kCalls ? 10000u + static_cast<std::uint32_t>(m.id) * 20 : 30000 + m.texture * 20;
+                        const std::string call = "texture " + std::to_string(texture) + "\n";
+                        int times = 0;
+                        for (std::size_t at = text.find(call); at != std::string::npos; at = text.find(call, at + 1)) ++times;
+                        return times;
+                    };
+                    const auto staticPart = [&] {   // from its first texture (the camera may be loaded before that already) to its last draw
+                        const std::size_t from = log.log.find("texture "), to = log.log.find("texture 901");
+                        const std::string part = from < to ? log.log.substr(from, to - from) : std::string();
+                        return part.substr(0, part.rfind("draw"));
+                    };
+                    const std::uint64_t waitsBefore = platform::CityLockData().waits, neededBefore = platform::CityLockData().needs[static_cast<int>(platform::CityNeedReason::Store)];
+                    host.settings.dirtyMaxAge = 2;
+                    const int settled = host.settings.dirtyMaxAge + 3;
+                    const std::string quiet = go(settled);
+                    for (std::size_t i = 0; i < 6; ++i) CHECK(drawnTimes(quiet, i) == 0);   // nothing of them is drawn anew
+                    // one goes, its successors come; one that came goes before its turn to be drawn, and its number is another's
+                    std::uint32_t asks = ~0u, stillAsks = ~0u;
+                    step([&] {
+                        CHECK(render->RemoveModel(&built[1]));
+                        build(6), build(7), build(8), build(9);
+                        asks = render->PictureCauses();
+                        publish();
+                        stillAsks = render->PictureCauses();
+                    });
+                    CHECK(asks == 0 && stillAsks == 0 && render->TakesStep() && !frame(false) && render->DrawingCauses() == 0);
+                    std::string all = log.log;
+                    std::uint32_t number = 0;
+                    step([&] {
+                        number = static_cast<SC43DGridElement*>(built[7].customData)->thing;
+                        CHECK(number != 0 && render->RemoveModel(&built[7]));
+                        publish();
+                    });
+                    CHECK(render->TakesStep() && !frame(false));
+                    all += log.log;
+                    step([&] {
+                        build(10);
+                        publish();
+                        CHECK(static_cast<SC43DGridElement*>(built[10].customData)->thing == number);
+                    });
+                    CHECK(render->TakesStep() && !frame(false));
+                    all += log.log + go(settled);
+                    CHECK(drawnTimes(all, 1) == 0 && drawnTimes(all, 7) == 0);
+                    for (const std::size_t i : {6u, 8u, 9u, 10u}) CHECK(drawnTimes(all, i) > 0);
+                    // all of it again, by a step and by a turn: the same calls
+                    step([&] { render->ForceFullRedraw(); publish(); });
+                    CHECK(render->TakesStep() && !frame(false));
+                    const std::string bySteps = staticPart();
+                    platform::CityNeed(platform::CityNeedReason::Frame);
+                    render->ForceFullRedraw();
+                    CHECK(frame(true) && staticPart() == bySteps && bySteps.size() > 1000);
+                    // the city changes in the middle of such a picture, held by the simulation thread all the time: the picture is that of the step
+                    step([&] { render->ForceFullRedraw(); publish(); });
+                    CHECK(render->TakesStep());
+                    std::atomic<bool> inPicture{false};
+                    bool offered = true;
+                    tick.work = [&] {
+                        for (int i = 0; i < 5000 && !inPicture; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                        CHECK(render->RemoveModel(&built[0]) && render->RemoveModel(&built[6]));
+                        place(built[3], 2300.0f, 2210.0f);
+                        CHECK(render->MoveModel(&built[3]));
+                        render->ProcessModelChangeQueue();
+                        offered = render->StepContext() != nullptr;   // the packet of this picture is not taken yet: no other one
+                    };
+                    log.waitTexture = static_cast<int>(built[0].texture);
+                    log.done = [&] { inPicture = true; return tick.done.load(); };
+                    tick.done = false;
+                    platform::citylock::Wake(platform::CityLockData());
+                    CHECK(!frame(false) && inPicture && tick.done && !offered && staticPart() == bySteps);
+                    log.done = nullptr;
+                    all = go(settled);
+                    CHECK(drawnTimes(all, 0) == 0 && drawnTimes(all, 6) == 0 && drawnTimes(all, 3) > 0);
+                    CHECK(render->Statics()->missing == 0 && render->Statics()->stepped >= 4);
+                    CHECK(platform::CityLockData().needs[static_cast<int>(platform::CityNeedReason::Store)] == neededBefore);
+                    std::printf("static view by steps: %u pictures, %llu waits\n", render->Statics()->stepped, static_cast<unsigned long long>(platform::CityLockData().waits - waitsBefore));
+                    // where the city is needed at every place the steps bring nothing, and a turn is asked for
+                    host.placesNeedCity = true;
+                    step([&] { build(11); publish(); causes = render->PictureCauses(); });
+                    CHECK(causes == platform::Bit(platform::TurnCause::Static));
+                    host.placesNeedCity = false;
+                    platform::CityNeed(platform::CityNeedReason::Frame);
+                    for (FakeModel& m : built)
+                        if (m.customData) CHECK(render->RemoveModel(&m));
+                    CHECK(frame(true));
+                    platform::CityLockData().stepsAlone = false;
+                    host.settings.dirtyMaxAge = 10000;
                     // without a kept static view the picture waits for the city, and is counted
                     const std::uint64_t waited = platform::CityLockData().waits, stores = platform::CityLockData().needs[static_cast<int>(platform::CityNeedReason::Store)];
                     cSC43DRender::CreateBackingStore();
@@ -3009,10 +3126,10 @@ int main() {
             draw();
             if (on) {
                 const cStaticScene& statics = *render->Statics();
-                CHECK(statics.drawn > 1000 && statics.live > 0 && movers.out > 0);
+                CHECK(statics.drawn > 1000 && statics.live == 0 && movers.out > 0);
                 CHECK(statics.sent.cells > 120 && statics.sent.cells < 400 && statics.sent.models > 100 && statics.sent.models < 1000);   // not all of them at a zoom
-                std::printf("static records: %u draws from them, %u live, %u checked; %u models, %u shapes, %u cells sent\n", statics.drawn, statics.live,
-                            statics.drawsChecked, statics.sent.models, statics.sent.shapes, statics.sent.cells);
+                std::printf("static records: %u draws from them, %u live, %u checked; %u models, %u shapes, %u cells, %u calls sent\n", statics.drawn, statics.live,
+                            statics.drawsChecked, statics.sent.models, statics.sent.shapes, statics.sent.cells, statics.sent.calls);
             }
             // moving things inserted again while a change of theirs waits: each is in the view twice, until others go
             std::vector<FakeModel> twice(8);
@@ -3038,7 +3155,7 @@ int main() {
                 CHECK(statics.redrawsChecked > 60 && statics.differences == 0);
                 CHECK(statics.drawsChecked > 1000 && statics.drawDifferences == 0);
                 std::printf("static view: %u redraws checked, %u pages and %u lists sent for %zu things\n", statics.redrawsChecked, statics.sent.pages, statics.sent.quadrants, statics.Count());
-                CHECK(statics.sent.calls > 100 && statics.sent.calls < 200);   // not at every zoom: these draws do not depend on it
+                CHECK(statics.sent.calls > 100 && statics.sent.calls < 400);   // not at every zoom: these draws do not depend on it
                 // a change that nobody reports shows as a difference; a reported one does not
                 auto shown = std::find_if(models.begin(), models.end(), [&](const FakeModel& m) {
                     const auto* element = static_cast<const SC43DGridElement*>(m.customData);

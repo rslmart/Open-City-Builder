@@ -73,6 +73,7 @@ public:
         platform::AssertCityOwner("cStaticScene::Gone");
         if (thing == 0) return;
         things_[thing - 1].element = nullptr;
+        things_[thing - 1].bare = false;
         ForgetModel(things_[thing - 1]);
         left_.push_back(thing - 1);
     }
@@ -83,13 +84,19 @@ public:
     }
 
     // Sends what is marked and publishes it. False: nothing new, or the drawing has too much to read still.
+    // step: for a picture that is drawn without a turn: what it is to draw anew goes along (null: nothing), and what its draws need.
     // liveToo: the models go on drawing themselves (SC4_SCENECHECK). recorder: stands in for the drawing's context while the kept draws
     // are written down; null: there is no light of the drawing's own, and they stay marked.
-    bool Extract(SC4QuadGrid& grid, IS4LightingManager* lighting, bool liveToo, SC4DrawContext* recorder = nullptr) {
+    bool Extract(SC4QuadGrid& grid, IS4LightingManager* lighting, bool liveToo, SC4DrawContext* recorder = nullptr, bool step = false,
+                 std::unique_ptr<scene::StaticRedraws> redraws = nullptr) {
         platform::AssertCityOwner("cStaticScene::Extract");
         const bool all = grid_ == nullptr;
-        if (recorder) MarkKept(*recorder);
-        if (!all && marked_.empty() && markedPages_.empty() && changed_.empty()) return false;
+        if (recorder) {
+            MarkKept(*recorder);
+            for (const std::uint32_t at : std::exchange(bare_, {}))
+                if (std::exchange(things_[at].bare, false)) Changed(*things_[at].element);
+        }
+        if (!all && !redraws && marked_.empty() && markedPages_.empty() && changed_.empty()) return false;
         FreeReturned();
         // Only a packet that the drawing has not taken yet may hold back the next one: what else waits (the removals since) is read with
         // this one, however much it is. A camera turn after a data view takes hundreds of thousands of models out at once.
@@ -108,7 +115,14 @@ public:
         marked_.clear();
         for (const std::uint32_t page : markedPages_) SendPage(page);
         markedPages_.clear();
-        SendRecords(lighting, liveToo, recorder);
+        SendRecords(lighting, liveToo, recorder, step);
+        if (!left_.empty() && !redraws) redraws = std::make_unique<scene::StaticRedraws>();
+        if (redraws) {
+            redraws->gone = left_;
+            const std::size_t bytes = sizeof *redraws + redraws->places.size() * sizeof(scene::StaticRedraw) + left_.size() * sizeof left_[0];
+            sent.bytes += bytes;
+            drawing.link.Remove(drawing.link.Insert(redraws.release(), bytes));
+        }
         free_.insert(free_.end(), left_.begin(), left_.end());   // not before: no list that is sent names one of them
         left_.clear();
         drawing.link.PacketBody().dimension = dimension;
@@ -130,7 +144,7 @@ public:
         Record(*Model(thing), recorder, true, passes);
         std::uint32_t sortValue = 0;
         Model(thing)->GetSortValue(sortValue);
-        return scratch_.sum == kept.calls.sum && passes.size() == kept.passes.size() && sortValue == kept.sortValue;
+        return SameCalls(kept, passes.size(), sortValue);
     }
     // It drew itself. If its calls can be kept, the next Extract tries again.
     void DrewItself(std::uint32_t thing) {
@@ -148,19 +162,13 @@ public:
     unsigned redrawsChecked = 0, differences = 0;   // SC4_SCENECHECK's: static redraws, and those whose list was not the original walk's
     unsigned drawsChecked = 0, drawDifferences = 0;   // draws from a record, and those that were not the model's own
     unsigned drawn = 0, live = 0;                     // draws from a record; of models without one (or without the drawing's light)
+    unsigned missing = 0;                             // things without a record in a picture without the city (none)
+    unsigned stepped = 0;                             // pictures that drew places anew for a step, without a turn
     std::vector<scene::StaticDrawing::Entry> order, again;   // the redraw's things as they are drawn, and those with a further pass
     scene::StaticDrawing drawing;
 
-    // The draws of the things that have no record, written down for one picture that is drawn without the city.
-    struct Written {
-        std::uint32_t first = 0, passes = 0, sortValue = 0;   // in `passes`
-    };
-    scene::DrawTape<SC4DrawContext> tape;
-    std::vector<scene::DrawTape<SC4DrawContext>::Range> passes;
-    std::unordered_map<std::uint32_t, Written> written;   // by thing
     enum Hold { kTerrain, kLight, kHolds };
-    unsigned free = 0, held[kHolds] = {}, missing = 0;    // pictures whose static redraws were made without the city, and with it: why.
-                                                          // missing: things that were met there and not foreseen (none)
+    unsigned free = 0, held[kHolds] = {};   // turns whose static redraws were made without the city, and with it: why
 
 private:
     static constexpr std::size_t kWaitingLimit = 8u << 20;
@@ -176,6 +184,7 @@ private:
         bool cell = false;                         // the drawing has a ground texture under this number
         bool told = false;                         // of this very model
         bool keeps = false;                        // the element's model has a kept draw
+        bool bare = false;                         // nobody can tell when its calls change: they are written down at every Extract
     };
     template <class T>
     static const T* As(const scene::StaticResource* record, scene::StaticResource::Kind kind) {
@@ -189,6 +198,7 @@ private:
         AllLists();
         things_.clear();
         changed_.clear();
+        bare_.clear();
         free_.clear();
         left_.clear();
         pages_.clear();
@@ -197,7 +207,6 @@ private:
         quadrants_.clear();
         order.clear();
         again.clear();
-        written.clear();
         drawing.Drop();
         FreeReturned();
         sent = {};
@@ -276,26 +285,34 @@ private:
         out = state.Value();
         return true;
     }
-    // The calls are written down again (the model's draw runs) only when what they are made from has changed.
-    void SendCalls(std::uint32_t at, IKeptDraw& keeps, SC4DrawContext& recorder, bool summing) {
+    bool SameCalls(const scene::StaticCalls& kept, std::size_t passes, std::uint32_t sortValue) const {   // as those written down last
+        return scratch_.sum == kept.calls.sum && passes == kept.passes.size() && sortValue == kept.sortValue;
+    }
+    // The calls are written down again (the model's draw runs) only when what they are made from has changed; at once where nobody can
+    // tell (keeps: null, or it does not say), and then they are sent when they are others.
+    void SendCalls(std::uint32_t at, IKeptDraw* keeps, SC4DrawContext& recorder, bool summing) {
         using Kind = scene::StaticResource::Kind;
         s3d::cIS3DModelInstance* model = Model(at);
         const auto* last = As<scene::StaticCalls>(things_[at].record, Kind::Calls);
         std::uint64_t state = 0;
-        if (last && StateOf(*model, keeps, recorder, state) && state == last->state) return;
+        const bool known = keeps && StateOf(*model, *keeps, recorder, state);
+        if (last && known && state == last->state) return;
         auto copy = std::make_unique<scene::StaticCalls>(at);
-        Record(*model, recorder, summing, copy->passes);
+        Record(*model, recorder, summing || !known, copy->passes);
         if (Model(at) != model) return;   // its draw took it out
         Thing& thing = things_[at];
-        if (!StateOf(*model, keeps, recorder, copy->state)) return ForgetModel(thing);   // as the draw left it: it may bring the model up to date
-        copy->calls = scratch_.Trimmed();
         model->GetSortValue(copy->sortValue);
+        if (!keeps || !StateOf(*model, *keeps, recorder, copy->state)) {   // as the draw left it: it may bring the model up to date
+            if (!std::exchange(thing.bare, true)) bare_.push_back(at);
+            if (last && SameCalls(*last, copy->passes.size(), copy->sortValue)) return;
+        }
+        copy->calls = scratch_.Trimmed();
         if (!As<scene::StaticCalls>(thing.record, Kind::Calls)) ForgetModel(thing);
         ++sent.calls;
         const std::size_t bytes = sizeof *copy + copy->calls.Bytes();
         Send(thing.record, copy.release(), bytes);
     }
-    void SendRecords(IS4LightingManager* lighting, bool liveToo, SC4DrawContext* recorder) {
+    void SendRecords(IS4LightingManager* lighting, bool liveToo, SC4DrawContext* recorder, bool step) {
         std::unique_ptr<scene::StaticCells> cells;
         const auto add = [&](std::uint32_t at, const scene::GroundCell& cell) {
             if (!cells) {
@@ -313,7 +330,10 @@ private:
             const bool again = std::exchange(thing.told, true);
             if (models_.IsCell(model)) {
                 scene::GroundCell cell;
-                if (models_.ReadCell(model, again, thing.cellChanges, liveToo, cell)) add(at, cell);
+                if (models_.ReadCell(model, again, thing.cellChanges, liveToo, cell)) {
+                    if (step) models_.ReadyCell(cell, recorder->Zoom());
+                    add(at, cell);
+                }
                 thing.cell = true;
                 continue;
             }
@@ -323,13 +343,11 @@ private:
             thing.keeps = keeps != nullptr;
             if (records) {
                 SendModel(thing, Look(at, lighting), *records);
-            } else if (keeps) {
+            } else {
                 thing.marked = true;
-                if (recorder) SendCalls(at, *keeps, *recorder, liveToo);
+                if (recorder) SendCalls(at, keeps, *recorder, liveToo);
                 else changed_.push_back(at);
                 things_[at].marked = recorder == nullptr;
-            } else {
-                ForgetModel(thing);
             }
         }
         work_.clear();
@@ -397,6 +415,7 @@ private:
                 case Kind::Model: FreeModel(static_cast<scene::StaticModel*>(resource)); break;
                 case Kind::Calls: delete static_cast<scene::StaticCalls*>(resource); break;
                 case Kind::Cells: delete static_cast<scene::StaticCells*>(resource); break;
+                case Kind::Redraws: delete static_cast<scene::StaticRedraws*>(resource); break;
             }
         });
     }
@@ -404,7 +423,7 @@ private:
     SC4QuadGrid* grid_ = nullptr;                  // whose lists were sent; null: all are to be sent
     IMoverModels& models_;
     std::vector<Thing> things_;                    // by number
-    std::vector<std::uint32_t> changed_, work_;
+    std::vector<std::uint32_t> changed_, work_, bare_;
     float keptView_[5] = {-1.0f};                  // the view the kept draws are written down for (MarkKept)
     scene::DrawTape<SC4DrawContext> scratch_;
     std::unordered_multimap<const void*, std::unique_ptr<scene::StaticShape>> shapes_;   // by model resource

@@ -293,9 +293,11 @@ public:
     void KeepLight(bool keep) {
         if ((lightKept_ = keep)) lightingManager_->GetGlobalLight(keptLight_);
     }
+    bool KeepDrawnLight();     // the same without the city, with the light that the drawing has; false: it has none
     void SetSceneLight(const scene::GroundDrawing* ground) { sceneLight_ = ground; }   // the drawing's own light; null: there is none
     const scene::GroundDrawing* SceneLight() const;   // that light while it is the manager's as it is now; else null
     bool LightAhead() const;   // it will be when the calls are made, and this context records
+    bool LightSent() const;    // the simulation thread: the manager's light as it is now went with the last ground packet
     struct LightCount {        // of what was recorded: worked out ahead, asked of the manager; SC4_SCENECHECK's differences
         unsigned ahead, asked, differences;
     };

@@ -18,7 +18,7 @@ namespace scene {
 constexpr std::uint32_t kThingsPerPage = 64;
 
 struct StaticResource : Returnable {
-    enum class Kind : std::uint8_t { Page, Quadrant, Model, Calls, Cells };
+    enum class Kind : std::uint8_t { Page, Quadrant, Model, Calls, Cells, Redraws };
     StaticResource(Kind k, std::uint32_t place) : kind(k), at(place) {}
     const Kind kind;
     const std::uint32_t at;   // the page's, the quadrant's or the thing's number
@@ -73,6 +73,12 @@ struct GroundCell {
     std::uint8_t corners[4][3] = {};                // a locked lot's light
     std::uint32_t texture = 0;                      // 0: none
     std::uint32_t sortValue = 0;
+    // A step's: the texture at the picture's zoom, for a first draw at it without the city.
+    struct {
+        std::uint8_t zoom = kNoView;
+        bool hasAlpha = false;
+        std::uint32_t texture = 0, sortValue = 0;
+    } ready;
 
     void KeepOf(const GroundCell& last) {
         if (!keeps) return;
@@ -87,6 +93,18 @@ struct GroundCell {
 struct StaticCells : StaticResource {   // read once: it is taken out again by the same packet
     StaticCells() : StaticResource(Kind::Cells, 0) {}
     std::vector<std::pair<std::uint32_t, GroundCell>> cells;   // by thing
+};
+// What a step's picture is to draw anew of the static view, its packet's changes being there: read once, as StaticCells.
+struct StaticRedraw {
+    int kind = 0, extra = 0;   // as in the renderer's queue of rectangles (cSC43DRender::QueueDirtyRectangleForBox)
+    std::uint32_t thing = 0;   // that is drawn alone: its number plus one; 0: the whole place
+    cS3DBoundingBox box;
+};
+struct StaticRedraws : StaticResource {
+    StaticRedraws() : StaticResource(Kind::Redraws, 0) {}
+    bool all = false;
+    std::vector<StaticRedraw> places;
+    std::vector<std::uint32_t> gone;   // the numbers that lost their thing: they may be another's from the next packet on
 };
 struct StaticPicture {
     std::uint32_t dimension = 0;  // of the grid
@@ -135,9 +153,16 @@ public:
         cells_.clear();
         pages_.clear();
         quadrants_.clear();
+        redraws.clear();
+        gone.clear();
+        redrawAll = false;
     }
 
     StaticLink link;
+    // Taken with the packets and not drawn yet.
+    std::vector<StaticRedraw> redraws;
+    bool redrawAll = false;
+    std::vector<std::uint32_t> gone;   // since the renderer last looked
 
 private:
     void Apply(const StaticResource* before, const StaticResource* now) {
@@ -147,6 +172,7 @@ private:
             case StaticResource::Kind::Quadrant: return Put(quadrants_, any.at, static_cast<const StaticQuadrant*>(now));
             case StaticResource::Kind::Model: return Put(models_, any.at, static_cast<const StaticModel*>(now));
             case StaticResource::Kind::Calls: return Put(calls_, any.at, static_cast<const StaticCalls*>(now));
+            case StaticResource::Kind::Redraws: return now ? Take(*static_cast<const StaticRedraws*>(now)) : void();
             case StaticResource::Kind::Cells: break;
         }
         if (!now) return;
@@ -156,6 +182,16 @@ private:
             const GroundCell last = std::exchange(own, cell);
             own.KeepOf(last);
         }
+    }
+    void Take(const StaticRedraws& news) {
+        for (const std::uint32_t thing : news.gone)
+            for (StaticRedraw& redraw : redraws)
+                if (redraw.thing == thing + 1) redraw.thing = 0;
+        gone.insert(gone.end(), news.gone.begin(), news.gone.end());
+        constexpr std::size_t kMost = 4096;   // the view moves on for long
+        redrawAll |= news.all || redraws.size() + news.places.size() > kMost;
+        if (redrawAll) redraws.clear();
+        else redraws.insert(redraws.end(), news.places.begin(), news.places.end());
     }
     template <class T>
     static void Put(std::vector<const T*>& list, std::uint32_t at, const T* now) {

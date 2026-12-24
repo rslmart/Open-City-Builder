@@ -620,7 +620,15 @@ const scene::GroundDrawing* SC4DrawContext::SceneLight() const {
 bool SC4DrawContext::LightAhead() const {
     if (!tape_) return false;
     if (platform::OnMainThread() || platform::CitySimThreadMode() != platform::SimThreadMode::Normal) return SceneLight() != nullptr;
+    return LightSent();
+}
+bool SC4DrawContext::LightSent() const {
     return sceneLight_ && lightingManager_ && sceneLight_->sentLight != 0 && sceneLight_->sentLight == lightingManager_->ModelLightRevision();
+}
+bool SC4DrawContext::KeepDrawnLight() {
+    if (!sceneLight_ || sceneLight_->LightRevision() == 0) return false;
+    keptLight_ = sceneLight_->GlobalLight();
+    return lightKept_ = true;
 }
 
 bool SC4DrawContext::LightChecked() {

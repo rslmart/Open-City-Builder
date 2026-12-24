@@ -288,6 +288,20 @@ void cSC4CellTextureModel::DrawnFromRecord(const scene::GroundCell& cell) {
     if (!texturesLoaded_) sortValue_ = cell.sortValue;
 }
 
+void cSC4CellTextureModel::ReadyRecord(scene::GroundCell& cell, int zoom) {
+    LotBaseTextureSpecification spec;
+    std::memcpy(&spec, cell.specification, sizeof spec);
+    const CellTextureBinding* binding = nullptr;
+    if (spec.textureId != 0 && g_host) {
+        binding = g_host->TextureBinding(spec.textureId + static_cast<std::uint32_t>(zoom));
+        if (!binding) binding = g_host->TextureBinding(spec.textureId);
+    }
+    cell.ready.zoom = static_cast<std::uint8_t>(zoom);
+    cell.ready.hasAlpha = binding && binding->hasAlpha;
+    cell.ready.texture = binding ? FrameOf(*binding, spec) : 0;
+    cell.ready.sortValue = binding && binding->frames ? binding->frames[0] : spec.textureId;
+}
+
 // Draw, from the record: the same calls.
 int cSC4CellTextureModel::DrawRecord(SC4DrawContext& context, scene::GroundCell& cell) {
     if (Hidden()) return 1;
@@ -318,7 +332,11 @@ int cSC4CellTextureModel::DrawRecord(SC4DrawContext& context, scene::GroundCell&
             }
         }
     }
-    if (zoom != cell.zoom) {
+    if (zoom != cell.zoom && zoom == cell.ready.zoom) {
+        cell.hasAlpha = cell.ready.hasAlpha;
+        cell.texture = cell.ready.texture;
+        cell.sortValue = cell.ready.sortValue;
+    } else if (zoom != cell.zoom) {
         CellTextureBinding binding;
         const bool found = spec.textureId != 0 && g_host && (g_host->DrawnTexture(spec.textureId + zoom, binding) || g_host->DrawnTexture(spec.textureId, binding));
         cell.hasAlpha = found && binding.hasAlpha;

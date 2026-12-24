@@ -1346,7 +1346,7 @@ void PublishStepPicture() {
     SC4DrawContext* view = render->StepContext();
     if (!view) return;
     ExtractGround(*render, NextTerrainViewRows(*render, view));
-    // The static view's changes are not sent here: a turn brings its records up to date (the causes "static" and "redraw").
+    render->PublishStaticView();
     render->PublishMovingView();
 }
 

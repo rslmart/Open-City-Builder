@@ -99,6 +99,7 @@ public:
     bool ReadRecord(bool again, std::uint32_t& told, bool drawnLiveToo, scene::GroundCell& out);
     void DrawnFromRecord(const scene::GroundCell& cell);   // it draws itself again from here on
     static int DrawRecord(SC4DrawContext& context, scene::GroundCell& cell);
+    static void ReadyRecord(scene::GroundCell& cell, int zoom);
 
 private:
     struct Vertex {   // V3F_C4UB_T2F
