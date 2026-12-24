@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <utility>
 
@@ -286,6 +287,92 @@ private:
 inline ToolReplies& ToolReplyQueue() {
     static ToolReplies replies;
     return replies;
+}
+
+// ---- what a panel wants of the city ----------------------------------------------------------------------------------------
+// The mirror of AskInTurn, for a window's procedure on the main thread. CityCall(token, work, show): `work` is made with the city and
+// returns a value, `show(value)` is made on the main thread and reads nothing but that value and the panel.
+//  - Both at once, inside the call, with the mod off, in lockstep or when the caller has the city (CityCallsAtOnce).
+//  - Else `work` waits among the tools' events for the city's next owner (the simulation thread between two ticks, also under a pause) and
+//    `show` comes with the tools' replies, in a later frame, without the city.
+//  - `work` never touches the panel, which may be gone by then: it holds by value what it works with. `show` may hold the panel's `this`: it
+//    is made only while the token it was asked with is alive and not cancelled.
+//  - Every `work` is made, in the order of the calls: a change of the city is not lost with its token, only its `show`. (The end of the city
+//    view drops both, as it drops the tools' events.)
+//  - A panel that reads again and again asks by CityRefresh: one call under way for a token, and one more after it if any was wanted since.
+
+// A panel keeps one for each thing that it shows of the city, apart from what a call holds. All of it is the main thread's.
+class CityToken {
+public:
+    CityToken() = default;
+    CityToken(const CityToken&) = delete;
+    CityToken& operator=(const CityToken&) = delete;
+    ~CityToken() { Cancel(); }
+    // No answer on its way is shown any more: a hide, another view or choice, the panel's shutdown.
+    void Cancel() { *state_ = {state_->serial + 1}; }
+
+private:
+    struct State {
+        std::uint32_t serial = 0;
+        bool asked = false, again = false;   // a CityRefresh is under way; another one is wanted
+    };
+    const std::shared_ptr<State> state_ = std::make_shared<State>();
+    template <class Work, class Show>
+    friend void CityCall(const CityToken&, Work, Show);
+    template <class Work, class Show>
+    friend void CityRefresh(CityToken&, Work, Show);
+};
+
+inline bool CityCallsAtOnce() { return !CityWorkerExists() || CitySimThreadMode() != SimThreadMode::Normal || OwnsCityLock(); }
+
+// The answers that waited for the city since the perf log last took them: how many, and the longest wait (main thread).
+struct CityCallWaits {
+    std::uint32_t count = 0;
+    double longestMs = 0;
+};
+inline CityCallWaits& CityCallsWaited() {
+    static CityCallWaits waits;
+    return waits;
+}
+
+template <class Work, class Show>
+void CityCall(const CityToken& token, Work work, Show show) {
+    AssertMainSide("a panel's call to the city");
+    if (CityCallsAtOnce()) {
+        const auto value = [&] { const ShowScope city(false); return work(); }();
+        const ShowScope window(true);
+        return show(value);
+    }
+    ToolEventQueue().Push({.kind = ToolEventKind::Call, .call = [state = token.state_, serial = token.state_->serial, at = PerfNowMs(),
+                                                                work = std::move(work), show = std::move(show)]() mutable {
+        auto value = [&] { const ShowScope city(false); return work(); }();
+        ToolReplyQueue().Make([state = std::move(state), serial, at, show = std::move(show), value = std::move(value)]() mutable {
+            if (state->serial != serial) return;   // before the panel is touched
+            CityCallWaits& waits = CityCallsWaited();
+            ++waits.count;
+            waits.longestMs = std::max(waits.longestMs, PerfNowMs() - at);
+            const ShowScope window(true);
+            show(std::as_const(value));
+        });
+    }});
+}
+
+template <class Work, class Show>
+void CityRefresh(CityToken& token, Work work, Show show) {
+    if (CityCallsAtOnce()) return CityCall(token, std::move(work), std::move(show));
+    if (token.state_->asked) {
+        token.state_->again = true;
+        return;
+    }
+    token.state_->asked = true;
+    CityCall(token, work, [&token, work, show](const auto& value) mutable {
+        const auto state = token.state_;   // the token lives: its serial has just said so
+        const std::uint32_t serial = state->serial;
+        const bool again = state->again;
+        state->asked = state->again = false;
+        show(value);   // it may cancel, or end the panel
+        if (again && state->serial == serial) CityRefresh(token, std::move(work), std::move(show));
+    });
 }
 
 }  // namespace platform

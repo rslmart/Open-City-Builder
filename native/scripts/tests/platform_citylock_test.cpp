@@ -1,14 +1,18 @@
 // The city lock (platform/CityLock.h) with a fake simulator: release windows only at depth 0, rule H (a tick ends when the main
 // thread asks), the turnstile, park, the day wait, quit (worker asleep, after a cut tick, parked), lockstep (one tick per
-// request, the counted clock handed over, refused when parked) and the owner checks.
+// request, the counted clock handed over, refused when parked) and the owner checks. A panel's calls to the city (platform/ToolEvents.h,
+// CityCall and CityRefresh): at once with the city, else made by the simulation thread and answered on the main one, and a token that is
+// cancelled or gone.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <memory>
 #include <thread>
 
 #include "platform/CityLock.h"
 #include "platform/CrtRand.h"
+#include "platform/ToolEvents.h"
 #include "platform/TurnCause.h"
 
 using namespace platform;
@@ -35,6 +39,9 @@ struct Fake final : CityWorkerHooks {
     bool Behind() override { return behind; }
     std::atomic<int> turnsEnded{0};
     void EndTurn() override { if (OwnsCityLock()) ++turnsEnded; }
+    void HandleToolEvents() override {
+        ToolEventQueue().Drain([](const ToolEvent&) { return true; }, [](const ToolEvent& event) { event.call(); });
+    }
     void Step() override {
         if (OwnsCityLock()) ++steps;
         if (pauses) can = false;   // an effect that the step starts pauses the simulation
@@ -136,6 +143,18 @@ int main() {
     }
     CityShutdownRelease();   // no worker: nothing
     CHECK(!CityLockstepTick(1, true));
+    {   // the mod off: a panel's call is made and shown inside the call, a refresh as well
+        CityToken token;
+        int step = 0, worked = 0, shown = 0;
+        const auto work = [&] { return worked = ++step; };
+        const auto show = [&](int n) { shown = ++step; CHECK(n == worked); };
+        CHECK(CityCallsAtOnce());
+        CityCall(token, work, show);
+        CHECK(worked == 1 && shown == 2);
+        CityRefresh(token, work, show);
+        CityRefresh(token, work, show);
+        CHECK(worked == 5 && shown == 6 && CityCallsWaited().count == 0);
+    }
 
     // ---- normal mode ----
     Fake fake;
@@ -444,6 +463,129 @@ int main() {
         const int steps = fake.steps;
         { CityReleaseWindow open; Sleep(80); }
         CHECK(fake.steps == steps);
+        fake.can = true;
+    }
+    // a panel's calls to the city. Without it: `work` on the simulation thread with the city, also while it does not tick (a hidden pause),
+    // `show` on this thread without the city, in a later run of the replies
+    {
+        fake.can = false;
+        const std::thread::id main = std::this_thread::get_id();
+        struct Panel {
+            CityToken token;
+            int shown = 0, last = 0;
+        };
+        std::atomic<int> works{0}, wrong{0};
+        const auto work = [&] {
+            wrong += !OwnsCityLock() || std::this_thread::get_id() == main;
+            return ++works;
+        };
+        const auto show = [main](Panel* panel) {
+            return [panel, main](int n) {
+                CHECK(std::this_thread::get_id() == main && !OwnsCityLock());
+                ++panel->shown;
+                panel->last = n;
+            };
+        };
+        // the window closes once `n` calls are made: this thread has the city again, so the drain that made them is over
+        const auto made = [&](int n) {
+            {
+                const CityReleaseWindow window;
+                const double limit = Now() + 5000;
+                while (works < n && Now() < limit) Sleep(0.5);
+            }
+            CHECK(works == n);
+        };
+        const auto answers = [] {
+            const CityReleaseWindow window;
+            ToolReplyQueue().Run();
+        };
+        // a turn: this thread has the city, so both at once
+        const int ticks = fake.ticks;
+        Panel panel;
+        CityCall(panel.token, [] { return 5; }, [&](int n) { panel.last = n; });
+        CityRefresh(panel.token, [] { return 6; }, [&](int n) { panel.shown = n; });
+        CHECK(panel.last == 5 && panel.shown == 6 && CityCallsWaited().count == 0);
+        panel.shown = 0;
+        // Two panels. A change is made though its token died before the city came to it, and nothing is shown of it. The second panel goes
+        // while its answer is already in the list that the replies run from: nothing of it is touched.
+        auto second = std::make_unique<Panel>(), gone = std::make_unique<Panel>();
+        std::atomic<int> changes{0};
+        ++s.parkDepth;   // the simulation thread takes nothing yet
+        {
+            const CityReleaseWindow window;
+            CityCall(panel.token, work, [&](int) { second.reset(); ++panel.shown; });
+            CityCall(second->token, work, show(second.get()));
+            CityCall(gone->token, [&] { ++changes; return ++works; }, show(gone.get()));
+            gone.reset();
+            Sleep(20);
+            CHECK(works == 0 && panel.shown == 0);
+        }
+        --s.parkDepth;
+        made(3);
+        CHECK(changes == 1 && panel.shown == 0);
+        answers();
+        CHECK(panel.shown == 1 && !second && CityCallsWaited().count == 1 && CityCallsWaited().longestMs >= 20.0);
+        // a refresh: one under way, and one more after it for all that was wanted meanwhile
+        panel.shown = works = 0;
+        const auto refresh = [&] { CityRefresh(panel.token, work, show(&panel)); };
+        ++s.parkDepth;
+        {
+            const CityReleaseWindow window;
+            refresh();
+            refresh();
+            refresh();
+        }
+        --s.parkDepth;
+        made(1);
+        { const CityReleaseWindow window; Sleep(10); }
+        CHECK(works == 1);
+        answers();
+        made(2);
+        answers();
+        { const CityReleaseWindow window; Sleep(10); }
+        CHECK(works == 2 && panel.shown == 2 && panel.last == 2);
+        // another choice: what is under way is not shown, and the next is asked at once
+        ++s.parkDepth;
+        {
+            const CityReleaseWindow window;
+            refresh();
+            panel.token.Cancel();
+            refresh();
+        }
+        --s.parkDepth;
+        made(4);
+        answers();
+        { const CityReleaseWindow window; Sleep(10); }
+        CHECK(works == 4 && panel.shown == 3 && panel.last == 4);
+        CHECK(wrong == 0 && fake.ticks == ticks);
+        // with the city a refresh is made at once, whatever is under way
+        panel.shown = works = 0;
+        ++s.parkDepth;
+        {
+            const CityReleaseWindow window;
+            refresh();
+        }
+        CityRefresh(panel.token, [&] { return ++works; }, [&](int) { ++panel.shown; });
+        CHECK(works == 1 && panel.shown == 1);
+        --s.parkDepth;
+        made(2);
+        answers();
+        CHECK(panel.shown == 2);
+        // an answer that ends its panel: what was wanted meanwhile is not asked
+        auto last = std::make_unique<Panel>();
+        works = 0;
+        ++s.parkDepth;
+        {
+            const CityReleaseWindow window;
+            CityRefresh(last->token, work, [&](int) { last.reset(); });
+            CityRefresh(last->token, work, [](int) {});
+        }
+        --s.parkDepth;
+        made(1);
+        answers();
+        { const CityReleaseWindow window; Sleep(10); }
+        CHECK(works == 1 && !last);
+        CityCallsWaited() = {};
         fake.can = true;
     }
     // when a turn is wanted: never without a cause; a click at once; the rest at the interval and after the simulation's share, what
