@@ -1,7 +1,6 @@
 #include "sc4/AdvisorUIImageWinProc.h"
 
 #include <bit>
-#include <memory>
 
 #include "gz/WinGen.h"
 #include "gz/WinInterfaces.h"
@@ -14,16 +13,9 @@
 
 namespace sc4 {
 
-struct HeadModels {
-    struct Made {   // the two counts they were made with, until a head takes them over
-        s3d::cIS3DModelInstanceAnimated *a = nullptr, *b = nullptr;
-        ~Made() {
-            for (s3d::cIS3DModelInstanceAnimated* model : {a, b})
-                if (model) platform::LetGoWithCity(model);
-        }
-    };
-    std::uint32_t idA = 0, idB = 0;
-    std::shared_ptr<Made> made;   // null: nothing new
+struct HeadIds {
+    bool found = false, llama = false;
+    std::uint32_t a = 0, b = 0;
 };
 
 namespace {
@@ -36,38 +28,13 @@ constexpr int kMoodToModelB[4] = {4, 5, 6, 7};
 
 int MoodSlot(int mood) { return mood >= 0 && mood < 4 ? mood : 0; }   // port guard: the original indexes unchecked
 
-// With the city: one head model, self-illuminated, with one count for the caller; null when the resource is missing.
-s3d::cIS3DModelInstanceAnimated* CreateHead(std::uint32_t id, bool llama) {
-    s3d::cIS3DModelInstanceAnimated* model = nullptr;
-    if (llama) model = g_host->CreateModel(cGZPersistResourceKey{kAdvisorHeadModelType, kAdvisorHeadModelGroup, id + kAdvisorHeadLlamaOffset});
-    if (!model) model = g_host->CreateModel(cGZPersistResourceKey{kAdvisorHeadModelType, kAdvisorHeadModelGroup, id});
-    if (model) model->SetSelfIlluminated(true);
-    return model;
-}
-
-// With the city, for a head that asked without it (port). `have`: the model A that it holds.
-HeadModels ReadModels(int advisorId, int mood, std::uint32_t have) {
-    HeadModels models;
+// With the city: which models its advisor's mood has.
+HeadIds ReadIds(int advisorId, int mood) {
     cISC4Advisor* advisor = g_host ? g_host->Advisor(advisorId) : nullptr;
-    if (!advisor) return models;
-    const std::uint32_t idA = static_cast<std::uint32_t>(advisor->GetHeadAnimID(kMoodToModelA[MoodSlot(mood)]));
-    if (idA == have) return models;
-    models.idA = idA;
-    models.idB = static_cast<std::uint32_t>(advisor->GetHeadAnimID(kMoodToModelB[MoodSlot(mood)]));
-    const bool llama = g_host->LlamaCheatActive();
-    models.made = std::make_shared<HeadModels::Made>();
-    models.made->a = CreateHead(models.idA, llama);
-    models.made->b = CreateHead(models.idB, llama);
-    return models;
-}
-
-// One more count of a model, which the city's side gives up when this goes: under its last one the model's resource is let go. So the
-// counts of a head's old models go there once this thread has emptied the slots, and it touches them no more.
-std::shared_ptr<s3d::cIS3DModelInstanceAnimated> ForCity(s3d::cIS3DModelInstanceAnimated* model) {
-    if (model) model->AddRef();
-    return {model, [](s3d::cIS3DModelInstanceAnimated* held) {
-                if (held) platform::LetGoWithCity(held);
-            }};
+    if (!advisor) return {};
+    const int slot = MoodSlot(mood);
+    return {true, g_host->LlamaCheatActive(), static_cast<std::uint32_t>(advisor->GetHeadAnimID(kMoodToModelA[slot])),
+            static_cast<std::uint32_t>(advisor->GetHeadAnimID(kMoodToModelB[slot]))};
 }
 
 }  // namespace
@@ -204,36 +171,34 @@ void cSC4AdvisorUIImageWinProc::PlaceHead(float x, float y, float z, float scale
 }
 
 // @ 0x0021f2f8: the two head models of the advisor for the current mood (nothing changes while A stays the same).
+// Port (simulation thread): without the city only their ids come from it, and the old head stays until they are there.
 void cSC4AdvisorUIImageWinProc::LoadModels(bool load) {
-    token_.Cancel();   // port: newer than an answer under way
-    const bool here = platform::OwnsCityLock();
+    token_.Cancel();   // newer than an answer under way
     if (!load) {
         modelIdA_ = 0;
-        if (!here) return;   // port (simulation thread): held until the next answer, or until the head goes (with the city)
         modelA_ = nullptr;
         modelIdB_ = 0;
         modelB_ = nullptr;
         return;
     }
-    if (!here) {   // port (simulation thread): the old head stays until its models are there
-        return platform::CityCall(token_, [id = advisorId_, mood = mood_, have = modelIdA_] { return ReadModels(id, mood, have); },
-                                  [this](const HeadModels& models) { Take(models); });
-    }
-    cISC4Advisor* advisor = g_host ? g_host->Advisor(advisorId_) : nullptr;
-    if (!advisor) return;
-    const int slot = MoodSlot(mood_);
-    const std::uint32_t idA = static_cast<std::uint32_t>(advisor->GetHeadAnimID(kMoodToModelA[slot]));
-    const std::uint32_t idB = static_cast<std::uint32_t>(advisor->GetHeadAnimID(kMoodToModelB[slot]));
-    if (idA == modelIdA_) return;
-    modelIdA_ = idA;
+    if (platform::OwnsCityLock()) return MakeModels(ReadIds(advisorId_, mood_));
+    platform::CityCall(token_, [id = advisorId_, mood = mood_] { return ReadIds(id, mood); }, [this](const HeadIds& ids) { MakeModels(ids); });
+}
+
+// Port: the models are the main thread's, made, stepped and let go. Their vertex arrays are counted without a lock.
+void cSC4AdvisorUIImageWinProc::MakeModels(const HeadIds& ids) {
+    if (!ids.found || ids.a == modelIdA_) return;
+    modelIdA_ = ids.a;
     modelA_ = nullptr;
-    modelIdB_ = idB;
+    modelIdB_ = ids.b;
     modelB_ = nullptr;
 
-    const bool llama = g_host->LlamaCheatActive();
     auto load1 = [&](std::uint32_t id, cRZAutoRefCount<s3d::cIS3DModelInstanceAnimated>& slotRef) {
-        s3d::cIS3DModelInstanceAnimated* model = CreateHead(id, llama);
+        s3d::cIS3DModelInstanceAnimated* model = nullptr;
+        if (ids.llama) model = g_host->CreateModel(cGZPersistResourceKey{kAdvisorHeadModelType, kAdvisorHeadModelGroup, id + kAdvisorHeadLlamaOffset});
+        if (!model) model = g_host->CreateModel(cGZPersistResourceKey{kAdvisorHeadModelType, kAdvisorHeadModelGroup, id});
         if (!model) return;
+        model->SetSelfIlluminated(true);
         slotRef = model;
         model->Release();   // the slot holds its own reference
     };
@@ -241,22 +206,6 @@ void cSC4AdvisorUIImageWinProc::LoadModels(bool load) {
     load1(modelIdB_, modelB_);
     current_ = modelA_.get();
     if (current_) current_->SetFrame(0);
-}
-
-// Port: the answer of ReadModels, without the city.
-void cSC4AdvisorUIImageWinProc::Take(const HeadModels& models) {
-    if (!models.made) return;
-    const auto oldA = ForCity(modelA_.get()), oldB = ForCity(modelB_.get()), oldCurrent = ForCity(current_.get());
-    modelIdA_ = models.idA;
-    modelIdB_ = models.idB;
-    modelA_ = models.made->a;
-    modelB_ = models.made->b;
-    current_ = modelA_.get();
-    if (current_) current_->SetFrame(0);
-    for (s3d::cIS3DModelInstanceAnimated** made : {&models.made->a, &models.made->b}) {
-        if (*made) (*made)->Release();   // the slots hold their own
-        *made = nullptr;
-    }
 }
 
 // @ 0x0021effc: the head over the window, with this camera, on a cleared depth buffer.

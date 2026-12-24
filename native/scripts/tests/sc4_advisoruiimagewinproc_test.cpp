@@ -35,14 +35,15 @@ struct FakeModel final : s3d::cIS3DModelInstanceAnimated {
     int frames;
     int frame = 5;
     std::atomic<int> refs{1};
-    bool endedWithoutCity = false;   // its last count, under which the resource is let go
+    bool offMain = false;   // stepped or counted there: a mesh's arrays are counted without a lock
     bool selfLit = false;
     cS3DVector3 position{};
     cS3DTransform transform{};
     bool QueryInterface(std::uint32_t, void**) override { return false; }
-    std::uint32_t AddRef() override { return std::uint32_t(++refs); }
+    std::uint32_t AddRef() override { Touch(); return std::uint32_t(++refs); }
+    void Touch() { offMain |= !platform::OnMainThread(); }
     std::uint32_t Release() override {   // the test owns the objects
-        if (refs == 1 && !platform::OwnsCityLock()) endedWithoutCity = true;
+        Touch();
         return std::uint32_t(refs > 0 ? --refs : 0);
     }
     cIGZUnknown* GetOwner() override { return nullptr; }
@@ -71,7 +72,7 @@ struct FakeModel final : s3d::cIS3DModelInstanceAnimated {
     void ModelVectorToWorldVector(float*) override {}
     int SetZoomAndRotation(int, int) override { return 1; }
     int SetFrameset(int) override { return 1; }
-    int SetFrame(int f) override { frame = f; return 1; }
+    int SetFrame(int f) override { Touch(); frame = f; return 1; }
     int GetFrame() const override { return frame; }
     int GetFrameCount() const override { return frames; }
     int IncrementFrame() override { frame = (frame + 1) % frames; return 1; }
@@ -81,7 +82,7 @@ struct FakeModel final : s3d::cIS3DModelInstanceAnimated {
     const void* GetAnimInfo() const override { return nullptr; }
     int SetOpacity(bool, float) override { return 1; }
     int SetHighlight(int) override { return 1; }
-    int SetSelfIlluminated(bool on) override { selfLit = on; return 1; }
+    int SetSelfIlluminated(bool on) override { Touch(); selfLit = on; return 1; }
 };
 
 struct FakeAdvisor final : cISC4Advisor {
@@ -126,6 +127,7 @@ struct Host final : IAdvisorUIImageHost {
         asked.push_back(key);
         if (missing.count(key.instance)) return nullptr;
         auto* m = new FakeModel(key.instance, 3);
+        m->Touch();
         made.push_back(m);
         return m;
     }
@@ -247,7 +249,8 @@ struct SimHooks final : platform::CityWorkerHooks {
     void HandleToolEvents() override { platform::ToolEventQueue().DrainCalls(); }
 };
 
-// Port (simulation thread): without the city a head asks for its models by call and keeps the old ones until they are there.
+// Port (simulation thread): without the city a head asks for its models' ids by call and keeps the old models until they are there. The models
+// are this thread's from their making to their end.
 void TestWithoutCity() {
     Host host;
     SetAdvisorUIImageHost(&host);
@@ -280,11 +283,16 @@ void TestWithoutCity() {
         CHECK(second && second->selfLit && second->frame == 0);
         wait([&] { return second && second->refs == 2; });   // the slot and the current one
         proc->Enable(false);
-        CHECK(second && second->refs == 2);
+        CHECK(second && second->refs == 1 && proc->ModelA() == nullptr);   // the current one, until the next models or the head's end
+        proc->Enable(true);
+        proc->ForceMood(1);   // the answer of the mood before is not taken
+        wait([&] { return proc->ModelIdA() == 0x1002u; });
+        CHECK(host.made.size() == 6);
+        proc->Release();
+        for (FakeModel* model : host.made) CHECK(model->refs == 0);
     }
-    proc->Release();
     platform::CityShutdownRelease();
-    for (FakeModel* model : host.made) CHECK(model->refs == 0 && !model->endedWithoutCity);
+    for (FakeModel* model : host.made) CHECK(!model->offMain);
     SetAdvisorUIImageHost(nullptr);
 }
 

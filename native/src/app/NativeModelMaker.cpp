@@ -24,6 +24,7 @@
 #include "app/NativeLighting.h"
 #include "sc4/LightingManager.h"
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 
@@ -105,7 +106,8 @@ constexpr std::uint32_t kGZIID_cIS3DResModel = 0x9ad0e7e3;
 constexpr std::uint32_t kGZCLSID_cS3DResModelFactory = 0x5ad0e81d;
 
 gd::cIGZGDriver* g_driver = nullptr;
-int g_modelsLoaded = 0, g_modelsFailed = 0, g_instances = 0, g_inserted = 0;
+std::atomic<int> g_modelsLoaded = 0, g_modelsFailed = 0, g_instances = 0;   // an advisor's head is made without the city
+int g_inserted = 0;
 
 // ---- texture bindings -------------------------------------------------------------------------------------------
 // A material layer points at a texture binding whose first word points at the texture record that starts with the
@@ -156,15 +158,16 @@ void TellScene(TextureBinding& b) {
     g_sceneTextures.Set({b.group, b.instance}, {b.id ? std::vector<std::uint32_t>{b.id} : std::vector<std::uint32_t>{}, false});
 }
 const TextureBinding* TextureRecord(std::uint32_t group, std::uint32_t instance, TextureKind kind = TextureKind::Other) {
-    static std::map<std::pair<std::uint32_t, std::uint32_t>, std::unique_ptr<TextureBinding>> cache;
-    auto& slot = cache[{group, instance}];
+    static std::map<std::pair<std::uint32_t, std::uint32_t>, std::unique_ptr<TextureBinding>> caches[2];
+    const bool own = platform::OnMainThread() && !platform::OwnsCityLock();   // the main thread's: an advisor's head, in no picture of the city
+    auto& slot = caches[own][{group, instance}];
     if (!slot) {
         slot = std::make_unique<TextureBinding>();
         slot->group = group;
         slot->instance = instance;
         LoadTextureRecord(*slot, kind);
     }
-    TellScene(*slot);
+    if (!own) TellScene(*slot);
     return slot.get();
 }
 
@@ -1391,7 +1394,7 @@ std::optional<scene::GroundDrawing::Surface> PaintedGround() {
 }
 
 void ReportModelMaker() {
-    std::printf("city view: model maker %s: %d models loaded, %d failed, %d instances, %d inserted\n", g_maker ? "up" : "MISSING", g_modelsLoaded, g_modelsFailed, g_instances, g_inserted);
+    std::printf("city view: model maker %s: %d models loaded, %d failed, %d instances, %d inserted\n", g_maker ? "up" : "MISSING", g_modelsLoaded.load(), g_modelsFailed.load(), g_instances.load(), g_inserted);
 }
 
 }  // namespace native
@@ -1431,7 +1434,7 @@ bool g_textureCountsChanged = false;
 }  // namespace
 void CountTexture(TextureKind kind, const std::vector<s3d::FshLevel>& levels) {
     if (!platform::PerfLogOn()) return;
-    sc4::cSC4CameraControl* camera = g_render ? g_render->GetCameraControl() : nullptr;
+    sc4::cSC4CameraControl* camera = g_render && !(platform::OnMainThread() && !platform::OwnsCityLock()) ? g_render->GetCameraControl() : nullptr;
     const std::lock_guard<std::mutex> lock(g_textureCountMutex);
     TextureCount& c = g_textureCounts[static_cast<int>(kind)][camera ? std::clamp(camera->Zoom(), 0, 6) : 7];
     ++c.count;
