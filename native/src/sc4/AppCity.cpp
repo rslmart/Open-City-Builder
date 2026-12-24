@@ -165,10 +165,10 @@ bool cSC4App::Read(cIGZIStream& stream, cIGZPersistDBSegment* segment) {
 
 // ---- life cycle -----------------------------------------------------------------------------------------------
 
-// The city's lifecycle sites park the simulation thread (built-in mod "simthread", platform/CityLock.h): it does not tick until
-// they end.
+// The city's lifecycle sites have the whole city with the simulation thread stopped (built-in mod "simthread",
+// platform/CityLock.h CityExclusive): it does not tick until they end.
 bool cSC4App::RequestNewCity(cRZAutoRefCount<cISC4RegionalCity>* holder) {
-    platform::ParkScope park;
+    const platform::CityExclusive whole("load");
     if (city_) {
         RequestCloseCity(true);
         if (city_) return false;
@@ -185,6 +185,7 @@ bool cSC4App::DoLoadCityUI(cRZString& path) {
 }
 
 bool cSC4App::RequestLoadCity() {
+    const platform::CityExclusive whole("load");
     if (city_) {
         RequestCloseCity(true);
         if (city_) return false;
@@ -197,6 +198,7 @@ bool cSC4App::RequestLoadCity() {
 }
 
 bool cSC4App::RequestCloseCity(bool confirmFirst) {
+    const platform::CityExclusive whole("leave");
     sc4::cSC4AutoGamePause pause(false, true, true, true);
     if (!city_) return false;
     if (confirmFirst) {
@@ -210,6 +212,7 @@ bool cSC4App::RequestCloseCity(bool confirmFirst) {
 }
 
 bool cSC4App::RequestSaveCity(bool announce, bool alternate) {
+    const platform::CityExclusive whole("save");
     sc4::cSC4AutoGamePause pause(false, true, true, true);
     if (!city_) return false;
     if (city_->IsSaveDisabled()) {
@@ -239,6 +242,7 @@ bool cSC4App::SaveCity(bool alternate) {
 
 // The dialogs of RequestQuit and RequestGoToRegionView. Returns true when the request goes on.
 bool cSC4App::RequestQuit(bool askPlayer, bool saveFirst) {
+    const platform::CityExclusive whole("quit");
     sc4::cSC4AutoGamePause pause(false, true, true, true);
     auto scripted = [&](std::uint32_t script, std::uint32_t window) { return cityHooks_.scriptedModal ? cityHooks_.scriptedModal(script, window) : 0; };
     if (!city_ || !city_->IsSaveDisabled()) {
@@ -282,6 +286,7 @@ bool cSC4App::RequestQuitFromRegion(bool askPlayer) {
 }
 
 bool cSC4App::RequestGoToRegionView(bool askPlayer) {
+    const platform::CityExclusive whole("leave");
     if (askPlayer) {
         sc4::cSC4AutoGamePause pause(false, true, true, true);
         auto scripted = [&](std::uint32_t script, std::uint32_t window) { return static_cast<std::uint32_t>(cityHooks_.scriptedModal ? cityHooks_.scriptedModal(script, window) : 0); };
@@ -307,6 +312,7 @@ bool cSC4App::RequestGoToRegionView(bool askPlayer) {
 }
 
 bool cSC4App::Quit() {
+    const platform::CityExclusive whole("quit");
     const bool alreadyQuitting = field7c_;
     if (!alreadyQuitting) {
         field7c_ = true;
@@ -319,7 +325,7 @@ bool cSC4App::Quit() {
 }
 
 bool cSC4App::NewCity() {
-    platform::ParkScope park;
+    const platform::CityExclusive whole("load");
     if (city_) return false;
     BusyScope busy(cityHooks_);
     sc4::cSC4AutoFlushInputMessageQueue flush(1000);
@@ -347,7 +353,7 @@ bool cSC4App::NewCity() {
 // Opens the city file as a database segment, registers it with the resource manager, reads the application record (which
 // creates the city) and brings the city up; the "city loading" / "city loaded" messages carry the segment and the path.
 bool cSC4App::LoadCity(const cRZString& path, cRZAutoRefCount<cISC4RegionalCity>* holder) {
-    platform::ParkScope park;
+    const platform::CityExclusive whole("load");
     struct Lap {   // SC4_PERFLOG: the whole load, start to end
         double start = platform::PerfNowMs();
         ~Lap() { platform::PerfNote("city: LoadCity took %.1f ms", platform::PerfNowMs() - start); }
@@ -486,7 +492,7 @@ void cSC4App::UnregisterCityDBSegment() {
 }
 
 bool cSC4App::PartialCloseCity() {
-    platform::ParkScope park;
+    const platform::CityExclusive whole("leave");
     bool result = false;
     if (city_) {
         sc4::SC4GamePause(true, false, true, true, true);
@@ -636,6 +642,7 @@ bool cSC4App::SaveCityTo(const cRZString& path, bool alternate, const cRZString*
         ~Lap() { platform::PerfNote("city: SaveCity took %.1f ms", platform::PerfNowMs() - start); }
     } lap;
     platform::PerfNote("city: SaveCity begins");
+    const platform::CityExclusive whole("save");
     // Port (simulation thread): what the tools of this turn posted has not reached the city yet, as it has when a frame pumps
     if (platform::CityLockData().stepsHere) RunMessageServer2Pump(0, 64, 4);
     sc4::cSC4AutoGamePause pause(false, true, true, true);
@@ -800,7 +807,7 @@ void cSC4App::RegisterCityDBSegment(const cRZString& path) {
 // partially closed, the old file is removed, a new empty city is created with a temporary segment parked in +0x670,
 // saved to the old path and the segment is dropped. Returns false only when no temporary path could be made.
 bool cSC4App::DoCityObliteration() {
-    platform::ParkScope park;
+    const platform::CityExclusive whole("obliterate");
     BusyScope busy(cityHooks_);
     bool result = false;
     cRZString tempPath;

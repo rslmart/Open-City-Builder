@@ -678,12 +678,22 @@ bool cSC43DRender::ScrollView(float angle, float distance) {
     const cS3DVector3 before = drawnControl_->ViewTarget();
     const bool scrolled = drawnControl_->ScrollByViewportAngle(angle, distance);
     const cS3DVector3& now = drawnControl_->ViewTarget();
-    if (now.x == before.x && now.y == before.y && now.z == before.z) return scrolled;
-    const std::lock_guard<std::mutex> lock(mailMutex_);
-    mailed_ = now;
-    if (mailedView_ || cityView_ != shownView_) scrolledTo_ = now;
-    else scrolledTo_.reset();
+    if (now.x != before.x || now.y != before.y || now.z != before.z) MailTarget();
     return scrolled;
+}
+void cSC43DRender::LookFreely(const cS3DVector3& target) {
+    drawnControl_->SetViewTargetPosition(target);
+    MailTarget();
+}
+void cSC43DRender::MailTarget() {
+    const std::lock_guard<std::mutex> lock(mailMutex_);
+    mailed_ = drawnControl_->ViewTarget();
+    if (mailedView_ || cityView_ != shownView_) scrolledTo_ = mailed_;
+    else scrolledTo_.reset();
+}
+bool cSC43DRender::ViewWaits(bool scroll) {
+    const std::lock_guard<std::mutex> lock(mailMutex_);
+    return (scroll && mailed_) || mailedView_ || cityView_ != shownView_;
 }
 bool cSC43DRender::ScrollsFreely() const { return drawnControl_ && stepsStatics_ && kept_ && platform::CityLockData().turns; }
 

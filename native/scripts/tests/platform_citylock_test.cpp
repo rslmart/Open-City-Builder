@@ -1,14 +1,17 @@
 // The city lock (platform/CityLock.h) with a fake simulator: release windows only at depth 0, rule H (a tick ends when the main
 // thread asks), the turnstile, park, the day wait, quit (worker asleep, after a cut tick, parked), lockstep (one tick per
-// request, the counted clock handed over, refused when parked) and the owner checks.
+// request, the counted clock handed over, refused when parked), the one way to have the whole city with the simulation stopped
+// (CityExclusive), a test script's ways with the thread (app/ScriptView.h) and the owner checks.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <thread>
 
+#include "app/ScriptView.h"
 #include "platform/CityLock.h"
 #include "platform/CrtRand.h"
+#include "platform/ToolEvents.h"
 #include "platform/TurnCause.h"
 
 using namespace platform;
@@ -50,6 +53,10 @@ struct Fake final : CityWorkerHooks {
         if (OwnsCityLock()) ++steps;
         if (pauses) can = false;   // an effect that the step starts pauses the simulation
         ticksBeforeStep = ticks.load();
+    }
+    std::atomic<int> events{0};
+    void HandleToolEvents() override {
+        ToolEventQueue().Drain([](const ToolEvent&) { return true; }, [this](const ToolEvent&) { ++events; });
     }
     std::uint32_t Tick(std::uint32_t number) override {
         ++ticks;
@@ -147,6 +154,13 @@ int main() {
     }
     CityShutdownRelease();   // no worker: nothing
     CHECK(!CityLockstepTick(1, true));
+    {   // no worker (the mod off): a script's verbs run no frame of their own and move nothing; its input is just run
+        int ran = 0;
+        const auto never = [] { CHECK(false); };
+        CHECK(!native::MoveScriptView({never, [] { return true; }, never, never, [] { return false; }}, 3));
+        native::PlayScriptInput(never, [] { return true; }, [&] { ++ran; });
+        CHECK(ran == 1);
+    }
 
     // ---- normal mode ----
     Fake fake;
@@ -510,6 +524,86 @@ int main() {
         CHECK(!TurnWanted(later, false, 200, 33, 0) && TurnWanted(later, false, 250, 33, 0) && TurnWanted(later | held, false, 100, 33, 0));
         CHECK(!(kPictureCauses & (held | later | Bit(TurnCause::Timer))) && (kPictureCauses & Bit(TurnCause::Store)));
         CHECK(TurnCauseNames(held | input | Bit(TurnCause::Shake)) == "input+held+shake" && TurnCauseNames(0) == "-");
+    }
+    // CityExclusive: between two pictures that go by turns it takes the city and gives it back, also nested in another and when left early;
+    // in a turn it keeps the turn's end from letting the simulation in; what the mouse sends meanwhile is handled after it
+    {
+        fake.tickMs = 1.0;
+        fake.can = true;
+        fake.days = 0;
+        const CityLoop loop;
+        const auto frame = [](bool wants) {
+            const NestScope nest;
+            CityBeginFrame(true, wants);
+            CityEndFrame();
+        };
+        frame(false);   // the first has the city still
+        CHECK(!OwnsCityLock());
+        const auto ticking = [&] {
+            const int from = fake.ticks;
+            const double limit = Now() + 5000;
+            while (fake.ticks < from + 3 && Now() < limit) Sleep(0.5);
+            return fake.ticks >= from + 3;
+        };
+        CHECK(ticking());
+        const std::uint64_t waits = s.waits;
+        {
+            const CityExclusive save("save");
+            CHECK(OwnsCityLock());
+            const int ticks = fake.ticks, events = fake.events;
+            ToolEventQueue().Push({});
+            {
+                const CityExclusive inner("cheat");
+                CHECK(OwnsCityLock());
+            }
+            CHECK(OwnsCityLock());
+            Sleep(30);
+            CHECK(fake.ticks == ticks && fake.events == events);
+        }
+        CHECK(!OwnsCityLock() && s.turns && s.parkDepth == 0 && s.nest == 0 && s.waits == waits);
+        CHECK(ticking() && fake.events == 1);
+        [] {
+            const CityExclusive load("load");
+            if (OwnsCityLock()) return;
+            std::printf("FAIL line %d: the scope took nothing\n", __LINE__);
+            ++failures;
+        }();
+        CHECK(!OwnsCityLock() && s.parkDepth == 0);
+        {   // inside a turn: the picture's free part and the frame's end leave the city where it is
+            const NestScope nest;
+            for (int i = 0; i < 100 && !CityBeginFrame(true, true); ++i) Sleep(2);
+            CHECK(OwnsCityLock());
+            {
+                const CityExclusive dialog("dialog");
+                { const CityFreePart part(true); CHECK(!part.Open()); }
+                CHECK(OwnsCityLock());
+            }
+            CHECK(OwnsCityLock());   // the turn's, not the scope's to give
+            CityEndFrame();
+            CHECK(!OwnsCityLock());
+        }
+    }
+    // a test script's ways (app/ScriptView.h): its moves and its input come between two pictures, while the city is free; where the view
+    // cannot be moved so, the move waits for a turn
+    {
+        int moved = 0, held = 0, pressed = 0, waited = 2;
+        bool free = true;
+        const native::ScriptView view{[] {
+                                          Sleep(1);   // the display
+                                          const NestScope nest;
+                                          if (CityBeginFrame(true, native::g_cityInbox.Waiting() != 0)) native::g_cityInbox.Run();
+                                          CityEndFrame();
+                                      },
+                                      [&] { return free; },
+                                      [&] { CHECK(!OwnsCityLock()); ++moved; },
+                                      [&] { CHECK(OwnsCityLock()); ++held; },
+                                      [] { return false; }};
+        CHECK(native::MoveScriptView(view, 3) && moved == 3 && held == 0);
+        CHECK(OwnsCityLock() && !s.loop);
+        free = false;
+        CHECK(native::MoveScriptView(view) && moved == 3 && held == 1);
+        native::PlayScriptInput(view.frame, [&] { return waited-- > 0; }, [&] { CHECK(!OwnsCityLock()); ++pressed; });
+        CHECK(pressed == 1 && waited < 0 && OwnsCityLock() && !s.loop);
     }
     // quit after a cut tick: the main thread got the lock back mid-tick, then quits; the worker exits and is joined
     fake.tickMs = 400.0;

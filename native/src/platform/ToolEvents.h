@@ -168,7 +168,7 @@ public:
         }
         citylock::Wake(CityLockData());
     }
-    bool Empty() {   // tests
+    bool Empty() {   // tests and a test script's input verbs
         const std::lock_guard<std::mutex> lock(mutex_);
         return waiting_.empty();
     }

@@ -22,7 +22,8 @@
 //    animation, messages. A step ends with the next picture's data, so an ordinary picture needs no turn (platform/TurnCause.h).
 //    What a step sends to windows waits for the next turn (gz/cGZMessageServer2.h).
 //  - Park (city load, close, region switch, quit): a park scope raises the park depth while the main thread owns the lock; the
-//    worker reads it each time it gets the lock and does not tick.
+//    worker reads it each time it gets the lock and does not tick. What needs the whole city with the simulation stopped goes
+//    one named way, CityExclusive: the blocking take and a park.
 //  - Quit: CityShutdownRelease (once, never reacquires) and the test-only lockstep hand-off CityLockstepTick are the only other
 //    ways the main thread lets go of the lock.
 // With the thread off (the mod off, the Vulkan renderer, SC4_FIXEDSTEP without SC4_SIMTHREAD_LOCKSTEP) no worker exists, the lock
@@ -39,7 +40,9 @@
 #include <cstdlib>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <thread>
+#include <utility>
 
 #include "platform/DetTrace.h"
 #include "platform/MainThread.h"
@@ -443,6 +446,44 @@ struct ParkScope {
     ParkScope& operator=(const ParkScope&) = delete;
 };
 
+// The one way for the main thread to have the whole city with the simulation stopped, for what cannot be done beside it: a save,
+// a load, leaving the city, quit, obliterate, a dialog, a typed cheat, a test script's city verb. It is the blocking take (the
+// tick under way ends at its next budget check) and a park scope, nothing else. It lasts for the scope, however that is left, and
+// gives back what it took; inside another one, or where this thread has the city already, it only parks. SC4_PERFLOG: excl=name
+// with its duration, once a use. Main thread (lockstep: a dialog of a tick runs on the worker, which has the city then).
+class CityExclusive {
+public:
+    explicit CityExclusive(const char* name) : name_(name) {
+        CityLockState& s = CityLockData();
+        const bool threaded = s.worker.load(std::memory_order_acquire);
+        took_ = threaded && !OwnsCityLock();
+        if (took_) {   // it is this thread's as outside the loop: no picture waits for it (waits=)
+            turns_ = std::exchange(s.turns, false);
+            alone_ = std::exchange(s.stepsAlone, false);
+            citylock::AcquireMain(s);
+        }
+        park_.emplace();
+        if (threaded && PerfLogOn()) began_ = PerfNowMs();
+    }
+    ~CityExclusive() {
+        if (began_ > 0) PerfNote("excl=%s ms=%.2f", name_, PerfNowMs() - began_);
+        park_.reset();
+        CityLockState& s = CityLockData();
+        if (!took_ || !s.worker.load(std::memory_order_acquire)) return;   // quit inside it: the lock is gone for good
+        s.turns = turns_;
+        s.stepsAlone = alone_;
+        citylock::GiveMain(s);
+    }
+    CityExclusive(const CityExclusive&) = delete;
+    CityExclusive& operator=(const CityExclusive&) = delete;
+
+private:
+    const char* name_;
+    bool took_ = false, turns_ = false, alone_ = false;
+    double began_ = 0;
+    std::optional<ParkScope> park_;
+};
+
 // A release window (R1 to R3): the main thread gives up the city lock for the scope, in normal mode, at depth 0, before quit;
 // otherwise it does nothing. Leaving it the main thread takes the lock back (the turnstile) and runs the reacquire hook.
 class CityReleaseWindow {
@@ -508,6 +549,7 @@ public:
         open_ = s.worker.load(std::memory_order_acquire) && s.mode == SimThreadMode::Normal && OwnsCityLock() && s.nest == 0 && s.parkDepth == 0 && !s.loop;
         if (open_) s.loop = true;
     }
+    bool Open() const { return open_; }
     ~CityLoop() {
         if (!open_) return;
         CityLockState& s = CityLockData();
@@ -586,6 +628,7 @@ inline void CityEndFrame() {
 inline void CityShutdownRelease() {
     CityLockState& s = CityLockData();
     if (!s.worker.load(std::memory_order_acquire)) return;
+    const double began = PerfNowMs();
     s.quit = true;
     s.parkDepth += 1 << 20;
     s.loop = s.turns = false;
@@ -594,6 +637,7 @@ inline void CityShutdownRelease() {
     citylock::Wake(s);
     s.thread.join();
     s.worker.store(false, std::memory_order_release);
+    if (PerfLogOn()) PerfNote("excl=quit ms=%.2f", PerfNowMs() - began);   // the exclusive use that never ends
     if (s.reacquireHook) s.reacquireHook();
 }
 
