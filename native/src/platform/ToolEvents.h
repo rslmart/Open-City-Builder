@@ -7,6 +7,8 @@
 // carried out), and the keys, while all tools hear them so (ToolState::keys): all in the same order. A change of the stack in a turn hands
 // on first what waits here. A dialog that a tool opens (Ask) is the main thread's, in a turn; its answer comes back through this queue,
 // before the events behind it. A key that ends at a shortcut or the windows goes on to the main thread (AwaitMain), before those behind it.
+// The order of input has one rule (port): an input waits while an earlier one is not finished. What is sent here keeps its place in the queue;
+// what is not waits for the queue (Unfinished), but for the input of an open dialog, whose answer finishes what is earlier.
 // The tools' answers for the windows (texts at the pointer, the cost, the cursor, the capture) go the other way through ToolReplies.
 #pragma once
 
@@ -33,12 +35,14 @@ struct ToolEvent {
     double at = 0;            // when it was sent
     std::function<void()> call = {};   // Call: made with the city, by whoever has it next
     bool late = false;        // UpL: made on a picture of a view that the city has left (cSC4View3DWin::PickTerrain)
+    bool above = false;       // KeyUp: a window above the view has a command for it (platform::KeyCommands), asked at the send
     std::uint32_t item = 0;   // Command: 0, the view's command `id`; else the catalog item `id` of this type
     bool Mouse() const { return kind <= ToolEventKind::UpL; }
     bool Key() const { return kind >= ToolEventKind::KeyDown; }
     bool ModifierKey() const { return Key() && id - 0x10u < 3u; }   // Shift, Control, Alt: no shortcut is one alone
     bool Pressed() const { return Mouse() && (kind != ToolEventKind::Move || (mods & 0x10) != 0); }   // a part of a drag or a click
     bool MayChangeTools() const { return kind == ToolEventKind::Command || (kind == ToolEventKind::KeyDown && !ModifierKey()); }
+    bool HoldsBack() const { return Pressed() || Key() || kind == ToolEventKind::Command; }   // ToolEvents::Unfinished
 };
 
 struct ToolState {
@@ -51,6 +55,8 @@ struct ToolState {
     bool router = false;          // a tutorial filters the mouse
     bool keys = false;            // the tools hear the keys through the queue (KeysOnSimThread), and none hears characters
     bool tick = false;            // a tool's tick has something to do (app/ToolTicks.cpp): only a turn pumps it
+    // platform/LeftAllowed.h's name of the first tool on the stack that lacks hover, press or keys; null: none, or it has none.
+    const char *noHover = nullptr, *noPress = nullptr, *noKeys = nullptr;
     bool operator==(const ToolState&) const = default;
 };
 
@@ -80,6 +86,7 @@ public:
         {
             const std::lock_guard<std::mutex> lock(mutex_);
             if (seen && !seen()) return false;
+            if (event.HoldsBack()) open_.fetch_add(1, std::memory_order_relaxed);
             waiting_.push_back(std::move(event));
             if (WaitsForTurn()) return true;   // behind one that does
             CityLockData().toolEvents.store(true, std::memory_order_relaxed);
@@ -129,7 +136,9 @@ public:
             }
             AssertCityOwner("the tools' events");
             const EventMods held(event.Mouse() || event.Key() ? static_cast<int>(event.mods & 7) : -1);
+            const std::uint32_t view = drops_;
             handle(std::as_const(event));
+            if (event.HoldsBack()) Finished(view);
             if (event.MayChangeTools()) ++changed_;
         }
     }
@@ -140,6 +149,7 @@ public:
     void Ask(std::function<Answer()> show) {
         {
             const std::lock_guard<std::mutex> lock(mutex_);
+            open_.fetch_add(1, std::memory_order_relaxed);
             asked_.push_back(std::move(show));
         }
         CityLockData().asking = true;
@@ -159,7 +169,11 @@ public:
             }
             Answer answer = show();
             const std::lock_guard<std::mutex> lock(mutex_);
-            if (view == drops_) answers_.push_back(std::move(answer));   // else the city view went under the dialog
+            if (view == drops_)   // else the city view went under the dialog
+                answers_.push_back([this, view, answer = std::move(answer)] {
+                    if (answer) answer();
+                    Finished(view);
+                });
             CityLockData().toolEvents.store(true, std::memory_order_relaxed);
         }
         showing_ = false;
@@ -192,6 +206,9 @@ public:
     // Who did not take the event that waits for the main thread (platform/LeftAllowed.h's names). Set by `takes`.
     void Refused(const char* name) { refusedBy_.store(name, std::memory_order_relaxed); }
     const char* RefusedBy() const { return refusedBy_.load(std::memory_order_relaxed); }
+    // The main thread: is something here not finished? A button, a key, a command, a drag's move or a tool's question, from the send until it is
+    // handled (and, gone on to the main thread, until MainDone); any event once it is refused. A plain move holds nothing back.
+    bool Unfinished() const { return open_.load(std::memory_order_acquire) != 0 || AwaitsMain() || WaitsForTurn(); }
     bool Empty() {   // tests and a test script's input verbs
         const std::lock_guard<std::mutex> lock(mutex_);
         return waiting_.empty() && !AwaitsMain();
@@ -221,6 +238,7 @@ public:
         CityLockData().asking = false;
         turn_.store(false, std::memory_order_relaxed);
         awaitsMain_.store(false, std::memory_order_relaxed);
+        open_.store(0, std::memory_order_relaxed);
         CityLockData().toolEvents.store(false, std::memory_order_relaxed);
         changing_.store(0, std::memory_order_relaxed);
         changed_ = 0;
@@ -236,6 +254,9 @@ public:
         state_.store(std::uint64_t{s.top} | std::uint64_t{s.depth} << 32 | std::uint64_t{s.hover} << 40 | std::uint64_t{s.selfScrolling} << 41 |
                          std::uint64_t{s.router} << 42 | std::uint64_t{s.press} << 43 | std::uint64_t{s.captures} << 44 |
                          std::uint64_t{s.keys} << 45 | std::uint64_t{s.tick} << 46, std::memory_order_relaxed);
+        noHover_.store(s.noHover, std::memory_order_relaxed);   // names only: of another moment than the word, they are a tool's still
+        noPress_.store(s.noPress, std::memory_order_relaxed);
+        noKeys_.store(s.noKeys, std::memory_order_relaxed);
         if (const std::uint32_t changed = std::exchange(changed_, 0)) changing_.fetch_sub(changed, std::memory_order_release);
     }
     // The main thread: the published state may be of a stack that a command or a key still on its way changes.
@@ -244,10 +265,14 @@ public:
         const std::uint64_t word = state_.load(std::memory_order_relaxed);
         const auto bit = [word](int at) { return (word >> at & 1) != 0; };
         return {.top = static_cast<std::uint32_t>(word), .depth = static_cast<std::uint8_t>(word >> 32), .hover = bit(40), .press = bit(43), .captures = bit(44),
-                .selfScrolling = bit(41), .router = bit(42), .keys = bit(45), .tick = bit(46)};
+                .selfScrolling = bit(41), .router = bit(42), .keys = bit(45), .tick = bit(46), .noHover = noHover_.load(std::memory_order_relaxed),
+                .noPress = noPress_.load(std::memory_order_relaxed), .noKeys = noKeys_.load(std::memory_order_relaxed)};
     }
 
 private:
+    void Finished(std::uint32_t view) {   // one of open_, unless its city view went meanwhile (Drop counts none)
+        if (view == drops_) open_.fetch_sub(1, std::memory_order_release);   // after what it set (AwaitMain, asking)
+    }
     Answer NextAnswer() {
         const std::lock_guard<std::mutex> lock(mutex_);
         if (answers_.empty()) return {};
@@ -265,7 +290,8 @@ private:
     Waits waits_;
     std::atomic<bool> turn_{false};   // changed under mutex_
     std::atomic<bool> awaitsMain_{false};
-    std::atomic<const char*> refusedBy_{"tools"};
+    std::atomic<std::uint32_t> open_{0};   // events that hold others back and dialogs, until handled
+    std::atomic<const char*> refusedBy_{"tools"}, noHover_{nullptr}, noPress_{nullptr}, noKeys_{nullptr};
     std::atomic<std::uint64_t> state_{0};
     int handling_ = 0;         // with the city lock
     bool captured_ = false;    // the same

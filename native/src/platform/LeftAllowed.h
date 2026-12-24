@@ -16,6 +16,9 @@ inline constexpr Leftover kLeftAllowed[] = {
     {"posted", "N5b"},         // a posted window message that needs the city waits before it
     {"tool:network", "N7"},    // a press while the bridges' window is up
     {"tool:query", "N7"},
+    // the view's own input. A tool that lacks what is asked for names itself (cSC4ViewInputControl::LeftName); else the generic name
+    {"tool:drive", "N9"}, {"tool:pan", "N10a"}, {"tool:sign", "N10a"}, {"tool:life", "N10a"},
+    {"tools", "N10a"}, {"scroll", "N10a"}, {"keys", "N10a"}, {"event", "N10a"},
     // window:<id>, the window that needs the city: the buttons that P7 and M1 to M6 own
     {"window:2988bc85", "P7"}, {"window:c988bc79", "P7"}, {"window:4988bc6a", "P7"}, {"window:8988bc94", "P7"},   // the panel buttons
     {"window:99887755", "P7"}, {"window:abc54125", "P7"}, {"window:49edf9b7", "P7"}, {"window:00000041", "P7"},   // ... and sub-panels

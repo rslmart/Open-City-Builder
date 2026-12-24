@@ -18,6 +18,7 @@
 #include <thread>
 
 #include "gz/cGZMessageServer2.h"
+#include "platform/MainSide.h"
 #include "platform/MainThread.h"
 #include "app/CityInbox.h"
 #include "app/InTurn.h"
@@ -1345,7 +1346,11 @@ struct RealMgr final : gz::cGZWinMgrBase {
     std::vector<int> posted;   // the mouse's, for a turn, as the native manager keeps them
     void PostWinMessage(std::uint32_t, std::uint64_t, std::uint64_t, std::uint64_t) override {}
     void GZWinMsgPost_Mouse(std::uint32_t, int x, int, std::uint32_t) override { posted.push_back(x); }
-    std::uint64_t RunModalLoop(cIGZWin*, cIGZFrameWork*, std::uint32_t, std::uint32_t) override { return 0; }
+    std::function<void()> modal;
+    std::uint64_t RunModalLoop(cIGZWin*, cIGZFrameWork*, std::uint32_t, std::uint32_t) override {
+        if (modal) modal();
+        return 0;
+    }
     void Mouse(std::uint32_t type, int x) { cGZMessage m{type, std::uint64_t(x), 10, 0}; ProcessMouseMessage(m); }
 };
 struct HoverPanel final : cGZWin {
@@ -1443,6 +1448,121 @@ void TestToolEventEntry(cSC4View3DWin& view, ToolThread& hooks) {
     CHECK(picked == 1280);
     hooks.app = false;
     g_toolView = nullptr;
+}
+// The order of input (platform/ToolEvents.h) through the real window manager and view, with what the app asks (native::WhyHeld, HeldMayGo):
+// what is not the tools' waits for what is in their queue, a key's release is theirs until they have had it, and the windows above hear what
+// no tool took, once, with the event's modifier keys.
+void TestOrderOfInput(ToolThread& hooks, FakeHost& host) {
+    struct App final : cGZWin, platform::KeyCommands {
+        std::vector<std::uint64_t> heard;   // down or up, the key, the modifier keys
+        explicit App(cIGZWinMgr* mgr) : cGZWin(mgr) {}
+        bool InputFree(const cGZMessage&) const override { return true; }
+        bool HasCommand(std::uint32_t key, std::uint32_t, bool down) override { return key == 0x51 && !down; }
+        bool DoMessage(cGZMessage& m) override {
+            if (m.type != kMsgViewKey) return cGZWin::DoMessage(m);
+            CHECK(platform::OnMainThread() && platform::OwnsCityLock());
+            heard.push_back(m.param2 << 16 | reinterpret_cast<const cGZMessage*>(m.param3)->param1 << 4 | (platform::tEventMods & 0xf));
+            return true;
+        }
+    };
+    struct Server final : cIGZMessageServer {
+        bool QueryInterface(std::uint32_t, void**) override { return false; }
+        std::uint32_t AddRef() override { return 1; }
+        std::uint32_t Release() override { return 1; }
+        bool MessageSend(const cGZMessage&) override { return true; }
+        bool MessagePost(const cGZMessage&, bool) override { return true; }
+        bool AddNotification(cIGZMessageTarget*, std::uint32_t) override { return true; }
+        bool RemoveNotification(cIGZMessageTarget*, std::uint32_t) override { return true; }
+        bool GeneralMessagePostToTarget(const cGZMessage&, cIGZMessageTarget*) override { return true; }
+        bool CancelGeneralMessagePostsToTarget(cIGZMessageTarget*) override { return true; }
+        bool OnTick(std::uint32_t) override { return true; }
+        std::uint32_t GetMessageQueueSize() override { return 0; }
+        void SetAlwaysClearQueueOnTick(bool) override {}
+    };
+    struct MgrHost final : gz::IWinMgrBaseHost {
+        Server server;
+        cIGZFrameWork* Framework() override { return nullptr; }
+        bool GetCOMObject(std::uint32_t, std::uint32_t, void**) override { return false; }
+        cIGZMessageServer* MessageServer() override { return &server; }
+        int GraphicSystemShowCursor(bool) override { return 0; }
+    } mgrHost;
+    const auto wait = [](auto&& until) {
+        for (const double limit = platform::PerfNowMs() + 5000; !until() && platform::PerfNowMs() < limit;) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return until();
+    };
+    const auto awaits = [] { return platform::ToolEventQueue().AwaitsMain(); };
+    const auto finished = [] { return !platform::ToolEventQueue().Unfinished(); };
+    RealMgr mgr;
+    CHECK(mgr.Init());
+    mgr.SetHost(&mgrHost);
+    mgr.GetMainWindow()->SetArea(0, 0, 800, 600);
+    auto* city = new cSC4View3DWin(&mgr);
+    auto* app = new App(&mgr);
+    CHECK(city->Init() && app->Init());
+    app->SetArea(0, 0, 800, 600);
+    city->SetArea(0, 0, 600, 600);
+    CHECK(mgr.GetMainWindow()->ChildAdd(app) && app->ChildAdd(city->AsIGZWin()));
+    mgr.GZSetFocus(city->AsIGZWin());
+    ControlLog log;
+    log.hovers = log.hearsKeys = true;   // not the press
+    log.leftName = "tool:pan";
+    auto* tool = new TestControl(log);
+    tool->AddRef();   // the change's message lets go of it
+    CHECK(city->SetCurrentViewInputControl(tool, 0));
+    g_toolView = city;
+    hooks.app = true;   // it publishes the tools after the events, as the app does
+    platform::ToolEventQueue().Publish(city->ToolsNow());
+    const auto key = [&](std::uint32_t type, std::uint32_t code, std::uint32_t mods = 0) {
+        cGZMessage m{type, code, mods, 0};
+        return mgr.ProcessKeyboardMessage(m);
+    };
+    const auto why = [&](std::uint32_t type, std::uint64_t x) { return native::WhyHeld(mgr, *city, cGZMessage{type, x, 10, 0}, [] { return true; }); };
+    // named: the tool that lacks what is asked for, not one that has it
+    CHECK(why(kGZMsgMouseMove, 700).empty() && why(kGZMsgMouseDownL, 20) == "tool:pan" && !platform::ToolEventQueue().State().noHover);
+    {
+        const platform::CityReleaseWindow free;
+        std::atomic<bool> stall{true};
+        platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [&] { while (stall) std::this_thread::yield(); }});
+        CHECK(key(kGZMsgKeyDown, 0x52, 4));   // no tool takes it and no shortcut: it will go to the windows above
+        // ... until then the windows wait, and the view's input goes behind it
+        CHECK(why(kGZMsgMouseMove, 700) == native::kWaitsForEarlier && why(kGZMsgMouseMove, 20).empty() && !native::HeldMayGo(mgr));
+        CHECK(key(kGZMsgKeyUp, 0x51) && app->heard.empty());   // the view's: whether a tool takes it is not known yet
+        stall = false;
+        CHECK(wait(awaits));
+        host.freeView = {2, 0};   // the wheel goes behind it too, as a command
+        CHECK(city->GZOnMouseWheel(20, 10, 0, 1) && host.freeView == std::pair(2, 0));
+        platform::ToolReplyQueue().Run();   // a frame without the city: the step is for when this thread has it
+    }
+    hooks.HandleToolEvents();   // a dialog's pump before that: nothing overtakes
+    CHECK(app->heard.empty() && native::g_cityInbox.Waiting() == 1);
+    native::g_cityInbox.Run();
+    {
+        const platform::CityReleaseWindow free;
+        CHECK(wait(awaits));
+    }
+    platform::ToolReplyQueue().Run();   // with the city: at once
+    {
+        const platform::CityReleaseWindow free;
+        CHECK(wait(finished));
+        log.handleKeyUp = true;   // a release that the tool takes, and one with no command above: nothing for the main thread
+        CHECK(key(kGZMsgKeyUp, 0x51) && wait(finished));
+        log.handleKeyUp = false;
+        CHECK(key(kGZMsgKeyUp, 0x52) && wait(finished));
+    }
+    CHECK((app->heard == std::vector<std::uint64_t>{5 << 16 | 0x524, 6 << 16 | 0x510}) && host.freeView == std::pair(3, 0));
+    // under a dialog all that is held is its input, also while something earlier is not finished
+    platform::ToolEventQueue().Push({platform::ToolEventKind::DownL, 20, 10, 0x10});
+    auto* dialog = new cGZWin(&mgr);
+    dialog->AddRef();
+    mgr.modal = [&] { CHECK(!finished() && native::HeldMayGo(mgr)); };
+    CHECK(dialog->Init() && mgr.DoModalWin(dialog) == 0);
+    platform::ToolEventQueue().Drop();
+    mgr.GetMainWindow()->ChildRemove(dialog);
+    dialog->Release();
+    hooks.app = false;
+    g_toolView = nullptr;
+    CHECK(city->RemoveCurrentViewInputControl(false) && mgr.Shutdown());
+    tool->Release();
 }
 void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, ControlLog& log) {
     const auto wait = [](auto&& until) {
@@ -1557,7 +1677,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     log.handleKeyDown = true;   // the tool takes what it is given
     {
         const platform::CityReleaseWindow free;
-        CHECK(view.GZOnMouseMove(20, 20, 0) && key(0x09, true) && !key(0x09, false) && key(0x10, true) && view.GZOnMouseMove(21, 20, 0) && wait(done));
+        CHECK(view.GZOnMouseMove(20, 20, 0) && key(0x09, true) && key(0x09, false) && key(0x10, true) && view.GZOnMouseMove(21, 20, 0) && wait(done));
         CHECK(!view.GZOnCharacter('a'));
     }
     CHECK(log.heard == "s:move s:key s:keyup s:key s:move " && log.keys == std::vector<std::uint32_t>({0x09, 0x09, 0x10}) && log.characters == 0);
@@ -1580,53 +1700,8 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         g_toolView = nullptr;
         log.leftName = nullptr;
     }
-    {   // a key with the view focused that no tool takes and has no shortcut, then a shortcut: each goes to the main thread in its place
-        struct Parent final : cGZWin {
-            std::vector<std::pair<std::uint64_t, int>> heard;   // the key, and the shortcuts made before it
-            const int& made;
-            Parent(cIGZWinMgr* m, const int& count) : cGZWin(m), made(count) {}
-            bool DoMessage(cGZMessage& m) override {
-                if (m.type != kMsgViewKey) return cGZWin::DoMessage(m);
-                CHECK(platform::OnMainThread() && platform::OwnsCityLock());
-                heard.emplace_back(reinterpret_cast<const cGZMessage*>(m.param3)->param1, made);
-                return true;
-            }
-        };
-        const std::vector<std::pair<std::uint64_t, int>> first{{0x51, 0}};
-        auto* const parent = new Parent(&mgr, host.acceleratorCommands);
-        parent->AddRef();
-        cIGZWin* const home = self->GetParentWin();
-        view.AddRef();
-        if (home) home->ChildRemove(self);
-        CHECK(parent->ChildAdd(self));
+    {
         host.accelerator.only = 0x53;
-        host.acceleratorCommands = 0;
-        log.heard.clear();
-        {
-            const platform::CityReleaseWindow free;
-            CHECK(key(0x51, true) && key(0x53, true) && view.GZOnMouseMove(23, 20, 0));
-            CHECK(wait([] { return platform::ToolEventQueue().AwaitsMain(); }));
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
-            CHECK(log.heard == "s:key " && parent->heard.empty() && !platform::ToolEventQueue().WaitsForTurn());
-            platform::ToolReplyQueue().Run();   // a frame without the city: the step is for when this thread has it
-            CHECK(native::g_cityInbox.Waiting() == 1 && parent->heard.empty() && !done());
-        }
-        hooks.HandleToolEvents();   // a dialog's pump before that: nothing overtakes
-        CHECK(log.heard == "s:key " && parent->heard.empty());
-        native::g_cityInbox.Run();
-        CHECK(parent->heard == first && !platform::ToolEventQueue().AwaitsMain());
-        {
-            const platform::CityReleaseWindow free;
-            CHECK(wait([] { return platform::ToolEventQueue().AwaitsMain(); }));
-            CHECK(log.heard == "s:key s:key " && host.acceleratorCommands == 0);
-        }
-        platform::ToolReplyQueue().Run();   // with the city: at once
-        CHECK(host.acceleratorCommands == 1 && parent->heard == first);
-        {
-            const platform::CityReleaseWindow free;
-            CHECK(wait(done));
-        }
-        CHECK(log.heard == "s:key s:key s:move ");
         // a shortcut that only zooms is the simulation thread's where a step can make the view
         host.accelerator.command = 0x6a935cb7;
         host.freeView = {4, 0};
@@ -1648,10 +1723,6 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         platform::ToolReplyQueue().Run();
         CHECK(log.heard == "m:key " && done());
         log.hearsKeys = true;
-        CHECK(parent->ChildRemove(self));
-        if (home) home->ChildAdd(self);
-        view.Release();
-        parent->Release();
         host.accelerator.only = 0;
     }
     host.accelerator.found = false;
@@ -1916,6 +1987,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         mgr.capture = nullptr;
     }
     TestDragOverPanel(hooks, &host);
+    TestOrderOfInput(hooks, host);
     TestToolEventEntry(view, hooks);
     platform::ToolEventQueue().Drop();
     platform::CityShutdownRelease();
@@ -2350,8 +2422,6 @@ int main() {
         CHECK(asks(0x6a935cb7, {5, 0}) && asks(0x6a935cc9, {5, 1}) && asks(0x6a935ccc, {5, 0}) && asks(0x6a935ccc, {5, 3}) && asks(0x6a935cba, {4, 3}));
         CHECK(asks(0x6a935cbd, {0, 3}) && view->GZOnMouseWheel(10, 20, 0, -1) && host.freeView == View(0, 3) && asks(0x2bcbd5f1, {5, 3}));
         CHECK(renderer.zoomIn == zoomIns + 1 && renderer.zoomOut == zoomOuts + 1);
-        // Port: the simulation thread takes every key, for its tools and what is the main thread's (TestToolsOnSimThread).
-        CHECK(view->ToolsTake({.kind = platform::ToolEventKind::KeyDown, .id = 0x51}));
         host.freeView.reset();
         CHECK(!view->RemoveAllViewInputControls(true));
         view->SetKeyAccelerator(nullptr);

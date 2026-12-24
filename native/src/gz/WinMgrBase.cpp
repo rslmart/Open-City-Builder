@@ -228,14 +228,9 @@ bool cGZWinMgrBase::ProcessMouseMessage(cGZMessage& message) {
 cIGZWin* cGZWinMgrBase::NeedsCity(cGZMessage message) const {
     if (modal_) return modal_.get();
     const bool move = message.type == kGZMsgMouseMove;
-    cIGZWin* target = capture_.get();
-    if (target) {
-        if (!move && !target->IsEnabled()) return target;
-    } else {
-        auto* main = dynamic_cast<cGZWin*>(mainWindow_.get());
-        target = main ? main->CursorTarget(move, Low32(message.param1), Low32(message.param2)) : nullptr;
-        if (!target) return nullptr;   // nobody hears of it
-    }
+    cIGZWin* target = CursorWindow(message);
+    if (!target) return nullptr;   // nobody hears of it
+    if (capture_ && !move && !target->IsEnabled()) return target;
     const auto takes = [](cIGZWin* window, std::uint32_t type) { return cGZWin::TakesFree(window, cGZMessage{type, 0, 0, 0}); };
     if (message.type - 7u < 3u && focus_.get() != target && target->GetFlag(kWinFlagCanFocus)) {
         if (focus_ && !takes(focus_.get(), kGZMsgKillFocus)) return focus_.get();
@@ -247,6 +242,12 @@ cIGZWin* cGZWinMgrBase::NeedsCity(cGZMessage message) const {
     }
     ScreenToWindowInMessage(target, message);
     return cGZWin::TakesFree(target, message) ? nullptr : target;
+}
+
+cIGZWin* cGZWinMgrBase::CursorWindow(const cGZMessage& message) const {
+    if (cIGZWin* captured = capture_.get()) return captured;
+    auto* main = dynamic_cast<cGZWin*>(mainWindow_.get());
+    return main ? main->CursorTarget(message.type == kGZMsgMouseMove, Low32(message.param1), Low32(message.param2)) : nullptr;
 }
 
 bool cGZWinMgrBase::PumpFreeCommands() {
@@ -296,11 +297,13 @@ bool cGZWinMgrBase::ProcessKeyboardMessage(cGZMessage& message) {
     if (target->DoMessage(message)) return true;                   // the key itself
     // Nobody wanted it: offer the "unhandled" form from the target upwards, stopping at the modal window.
     preview.type = kWinMgrMsgKeyUnhandled;
-    cIGZWin* w = target;
-    do {
-        if (w->DoMessage(preview)) return true;
-    } while (w != modal_.get() && (w = w->GetParentWin()) != nullptr);
-    return RunKeyFilters(preview);
+    return target->DoMessage(preview) || PassUnhandledKey(target, preview);
+}
+
+bool cGZWinMgrBase::PassUnhandledKey(cIGZWin* from, cGZMessage& unhandled) {
+    for (cIGZWin* w = from; w != modal_.get() && (w = w->GetParentWin()) != nullptr;)
+        if (w->DoMessage(unhandled)) return true;
+    return RunKeyFilters(unhandled);
 }
 
 void cGZWinMgrBase::PostMessageToTarget(cIGZWin* target, const cGZMessage& message) {

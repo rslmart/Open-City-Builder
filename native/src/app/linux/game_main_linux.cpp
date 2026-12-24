@@ -1159,6 +1159,9 @@ std::uint32_t gTurnCauses = 0;   // of the last turn (platform/TurnCause.h)
 // frame began (it includes presenting and the window events), the draw count and the city view's scroll state.
 std::string gMoveHeld;   // why the last event of the mouse waits for the city (HandleNow)
 std::string gHeldFor;    // why the oldest event that is held does (empty: a kind that HandleNow does not know)
+bool gHeldBehind = false;   // ... or it only waits for an earlier input: no reason to take the city
+// Held input that the city must be taken for.
+bool HeldWantsCity() { return !native::HeldInput().Empty() && !gHeldBehind; }
 struct FrameLaps {
     bool toStderr = std::getenv("SC4_FRAMEPROF") != nullptr;
     bool on = toStderr || platform::PerfLogOn();
@@ -1264,7 +1267,7 @@ std::uint32_t MainCauses() {
     const sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
     const sc4::cSC43DRender* render = native::CityRenderer();
     const auto bit = [](bool on, platform::TurnCause cause) { return on ? platform::Bit(cause) : 0u; };
-    return bit(!native::HeldInput().Empty() || platform::ToolEventQueue().WaitsForTurn(), Input) | bit(platform::ToolEventQueue().State().tick, Tool) |
+    return bit(HeldWantsCity() || platform::ToolEventQueue().WaitsForTurn(), Input) | bit(platform::ToolEventQueue().State().tick, Tool) |
            bit(view && view->NeedsTurn(), Scroll) |
            bit(native::g_cityInbox.Waiting() != 0 || gMgr->MessagesWait() || SL::spMS->GetMessageQueueSize() != 0 || native::ScriptsRun(), Asked) |
            bit(linuxapp::TimerDue(cRZCallbackTimer::kInTurn), Timer) | bit(native::WindowTickWaits(), Ticks) | (render ? render->DrawingCauses() : 0);
@@ -1275,7 +1278,7 @@ bool TurnDue(double at, std::uint32_t mine, bool* patient = nullptr) {
     const std::uint32_t causes = mine | platform::CityCauses();
     const bool urgent = platform::CityLockData().asked != 0 || (causes & platform::Bit(platform::TurnCause::Scroll)) ||
                         platform::ToolEventQueue().HurriesTurn() || (platform::ToolEventQueue().AwaitsMain() && native::g_cityInbox.Waiting() != 0) ||
-                        native::HeldInput().Any([](const SDL_Event& e) { return e.type != SDL_EVENT_MOUSE_MOTION; });
+                        (HeldWantsCity() && native::HeldInput().Any([](const SDL_Event& e) { return e.type != SDL_EVENT_MOUSE_MOTION; }));
     if (patient) *patient = !(causes & ~platform::kPatientCauses);
     return platform::TurnWanted(causes, urgent, at - gFrameStartMs, FrameCapMs(), share ? NowMs() + platform::CityShareLeftMs() - at : 0.0);
 }
@@ -1414,6 +1417,7 @@ void PlotFrame() {
 }
 
 void DrainInput();
+void ReleaseHeld();
 
 // The framework tick of the draw system (priority 1500000, ahead of the others): its clock ages the GL buffer caches. They are the windows'
 // own textures, which it gives back without the city as a paint does.
@@ -1564,7 +1568,10 @@ void TakeLeft() {
 void Frame() {
     platform::NestScope nest;   // nothing inside a frame opens a release window of the city lock
     bool byTurns = FrameGoesByTurns();
-    if (byTurns) FrameFree();
+    if (byTurns) {
+        FrameFree();
+        ReleaseHeld();
+    }
     std::uint32_t causes = byTurns ? MainCauses() : 0;   // before the input is handled
     bool patient = false, wants = byTurns && TurnDue(NowMs(), causes, &patient);
     if (wants && (causes & platform::Bit(platform::TurnCause::Input)) && !platform::OwnsCityLock()) {
@@ -2285,38 +2292,22 @@ void HoldEvent(const SDL_Event& e) {
     }
 }
 
-// A mouse event that nobody who hears of it needs the city for is handled at once and asks for no turn: the window under the mouse (or the one
-// that has captured it), its procedure and filters, the window that the mouse leaves and those that a press gives and takes the keyboard
-// (cGZWinMgrBase::NeedsCity). The city view says so for the moves and the left button while its tools can hear of them from the simulation
-// thread (platform/ToolEvents.h). Nothing held may have come before it: the order is the events' own. While a tutorial runs all waits, it
-// filters the clicks. The keys go the same way while the view has the keyboard and its tools hear them through the queue. A character is no
-// tool's then; one that follows a shortcut's key does not go to what the shortcut opens.
-bool HandleNow(const SDL_Event& e) {
+// An input event that nobody who hears of it needs the city for is handled at once and asks for no turn (native::WhyHeld): the windows of a
+// mouse message (cGZWinMgrBase::NeedsCity; the city view says free for the moves and the left button while its tools can hear of them from the
+// simulation thread, platform/ToolEvents.h), and the keys while the view has the keyboard and its tools hear them through that queue. A
+// character is no tool's then; one that follows a shortcut's key does not go to what the shortcut opens. Nothing held may have come before it,
+// and what does not go into the tools' queue waits for what is there: the order is the events' own. While a tutorial runs all waits, it
+// filters the clicks. TryNow is for the oldest event; not free, what it waits for is noted (gHeldFor, gHeldBehind).
+bool TryNow(const SDL_Event& e) {
     sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
-    if (native::HeldInput().Empty()) gHeldFor.clear();
-    const auto held = [](const std::string& why) {
-        if (gMoveHeld.empty() || why != "queue") gMoveHeld = why;   // "queue" only follows another
-        if (why != "queue") gHeldFor = why;
-        return false;
-    };
-    const auto windowName = [](const cIGZWin* window) {
-        char name[24];
-        std::snprintf(name, sizeof name, "window:%08x", window ? window->GetID() : 0u);
-        return std::string(name);
-    };
-    if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP || e.type == SDL_EVENT_TEXT_INPUT) {
-        if (!view || !native::HeldInput().Empty()) return false;
-        const platform::ToolState tools = platform::ToolEventQueue().State();
-        if (!tools.keys) return held(tools.router ? "tutorial" : "keys");
-        if (!gMgr->PumpFree()) return held("posted");
-        if (const cIGZWin* focus = gMgr->GZGetFocus(); focus != view->AsIGZWin()) return held(windowName(focus));
-        platform::ToolEventQueue().keys = native::InputMods();
-        HandleEvent(e);
-        return true;
-    }
+    gHeldFor.clear();
+    gHeldBehind = false;
     std::uint32_t type = 0, buttons = gButtons;
     float x = 0, y = 0;
     switch (e.type) {
+    case SDL_EVENT_KEY_DOWN: type = kGZMsgKeyDown; break;
+    case SDL_EVENT_KEY_UP: type = kGZMsgKeyUp; break;
+    case SDL_EVENT_TEXT_INPUT: type = kGZMsgCharacter; break;
     case SDL_EVENT_MOUSE_MOTION: type = kGZMsgMouseMove; buttons = e.motion.state; x = e.motion.x; y = e.motion.y; break;
     case SDL_EVENT_MOUSE_WHEEL: type = kGZMsgMouseWheel; x = e.wheel.mouse_x; y = e.wheel.mouse_y; break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: {
@@ -2330,25 +2321,44 @@ bool HandleNow(const SDL_Event& e) {
     }
     if (!view || !type) return false;
     const cRZPoint at = GamePoint(FramePlacement(), x, y);
-    std::string why;
-    if (!native::HeldInput().Empty()) why = "queue";
-    else if (platform::ToolEventQueue().State().router) why = "tutorial";
-    else if (!gMgr->PumpFree()) why = "posted";
-    else if (const cIGZWin* window = gMgr->NeedsCity(native::WinMgr::InputMouse(type, at.x, at.y, ButtonFlags(buttons)))) {
-        why = window != view->AsIGZWin() ? windowName(window) : view->HoversFree(at.x, at.y) ? "tools" : "scroll";
+    const std::string why = native::WhyHeld(*gMgr, *view, native::WinMgr::InputMouse(type, at.x, at.y, ButtonFlags(buttons)),
+                                            [] { return gMgr->PumpFree(); });
+    if (!why.empty()) {
+        gMoveHeld = why;
+        gHeldBehind = why == native::kWaitsForEarlier;
+        if (!gHeldBehind) gHeldFor = why;
+        return false;
     }
-    if (!why.empty()) return held(why);
     platform::ToolEventQueue().keys = native::InputMods();
     HandleEvent(e);
     return true;
 }
 
+bool HandleNow(const SDL_Event& e) {
+    if (native::HeldInput().Empty()) return TryNow(e);
+    if (gMoveHeld.empty()) gMoveHeld = "queue";
+    return false;
+}
+
+// The held text event's own copy: the window system frees its text at the next pump.
+const SDL_Event& HeldEvent(native::InputQueue<SDL_Event>::Held& held) {
+    if (held.event.type == SDL_EVENT_TEXT_INPUT) held.event.text.text = held.text.c_str();
+    return held.event;
+}
+
+// What waited only for an earlier input goes on without the city once that is finished, and so does all behind it that needs none.
+void ReleaseHeld() {
+    if (gHeldBehind) native::HeldInput().Release([](auto& held) { return TryNow(HeldEvent(held)); });
+}
+
 void DrainInput() {
     native::HandleToolEvents();   // these came before what is held
-    native::HeldInput().Drain([](auto& held) {
-        if (held.event.type == SDL_EVENT_TEXT_INPUT) held.event.text.text = held.text.c_str();
-        HandleEvent(held.event);
+    native::HeldInput().Release([](auto& held) {
+        if (!native::HeldMayGo(*gMgr)) return false;
+        HandleEvent(HeldEvent(held));
+        return true;
     });
+    gHeldBehind = !native::HeldInput().Empty();
 }
 
 void PumpEvents() {

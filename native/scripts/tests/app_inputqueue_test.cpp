@@ -1,5 +1,5 @@
 // The city view's input queue (app/InputQueue.h): order, the keys and buttons each event had, the text's own copy, a dialog opened
-// by a handler, and the keyboard events taken out by a flush.
+// by a handler, the keyboard events taken out by a flush, and what may not go yet.
 #include <cstdio>
 #include <string>
 
@@ -55,6 +55,16 @@ int main() {
         queue.Hold(std::move(taken[1]));
     });
     CHECK(seen == "fmMnL");
+
+    seen.clear();                // what may not go yet stays at the front, with all behind it
+    for (const char event : {'g', 'h', 'i'}) queue.Hold(event, 0, 0);
+    queue.Release([&](auto& held) {
+        if (held.event == 'h') return false;
+        seen += held.event;
+        return true;
+    });
+    queue.Drain([&](auto& held) { seen += held.event; });
+    CHECK(seen == "ghi");
 
     if (!failures) std::printf("input queue: ok\n");
     return failures != 0;

@@ -43,6 +43,7 @@ public:
     bool OnMouseUpR(int, int, std::uint32_t) override { EndInput(); return true; }   // @ 0x1002c15b6
     bool OnMouseMove(int x, int y, std::uint32_t modifiers) override;       // @ 0x1002c15c8
     bool IsSelfScrollingView() override { return true; }                    // @ 0x1002c1b6c
+    const char* LeftName() const override { return "tool:pan"; }   // platform/LeftAllowed.h
     void SetMouseScroll(int x, int y) {                                     // @ 0x1002c1930
         pressX_ = x;
         pressY_ = y;

@@ -28,11 +28,19 @@ public:
     // the events behind its own, as it does with the window system's queue.
     template <class Handle>
     void Drain(Handle&& handle) {
+        Release([&handle](Held& held) {
+            handle(held);
+            return true;
+        });
+    }
+    // Hands the oldest events to `take` for as long as it takes them; the first that it does not take stays where it was.
+    template <class Take>
+    void Release(Take&& take) {
         while (!held_.empty()) {
             Held held = std::move(held_.front());
             held_.pop_front();
             const Handling scope(*this, &held);
-            handle(held);
+            if (!take(held)) return held_.push_front(std::move(held));
         }
     }
     bool Empty() const { return held_.empty(); }

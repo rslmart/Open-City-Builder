@@ -97,6 +97,7 @@ public:
     bool HoverOnSimThread() override { return true; }   // not the keys: it hears characters
     bool PressOnSimThread() override { return true; }
     bool StacksOnSimThread() override { return true; }
+    const char* LeftName() const override { return "tool:sign"; }   // platform/LeftAllowed.h
     bool DoMessage(cGZMessage& message) override;               // @ 0x1006cacb4 (thunk 0x1006cadda)
 
     void SetSelection(cISC4SignpostOccupant* sign);             // @ 0x1006ca466
