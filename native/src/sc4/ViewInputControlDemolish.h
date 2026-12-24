@@ -75,6 +75,9 @@ public:
     bool OnMouseMove(int x, int y, std::uint32_t modifiers) override;     // 0x002e4748
     bool OnMouseExit() override;                                          // 0x002e3654
     void EndInput() override;                                             // 0x002e3614
+    bool HoverOnSimThread() override { return true; }
+    bool PressOnSimThread() override { return true; }
+    bool CapturesOnPress() override { return true; }
 
     bool Dragging() const { return dragging_; }
     bool Verdict() const { return verdict_; }

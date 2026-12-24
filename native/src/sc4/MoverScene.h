@@ -25,14 +25,18 @@ public:
     explicit cMoverScene(IMoverModels& models) : drawing(kByteLimit), models_(models) { BeginEpoch(); }
     ~cMoverScene() { Drop(); }
 
-    // Returns the model whose element now has the place `mover` (null: none).
-    s3d::cIS3DModelInstance* Remove(std::uint32_t mover) {
+    // The element with this number left. The last one takes the free place.
+    void Remove(std::uint32_t mover) {
         platform::AssertCityOwner("cMoverScene::Remove");
-        if (mover == 0 || mover > entries_.size()) return nullptr;
+        if (mover == 0 || mover > entries_.size()) return;
         if (entries_[mover - 1].handle) drawing.link.Remove(entries_[mover - 1].handle);
+        *entries_[mover - 1].number = 0;
         entries_[mover - 1] = entries_.back();
         entries_.pop_back();
-        return mover <= entries_.size() ? entries_[mover - 1].model : nullptr;
+        if (mover <= entries_.size()) *entries_[mover - 1].number = mover;
+    }
+    void Replaced(std::uint32_t& mover) {   // another element took over the number
+        if (mover != 0) entries_[mover - 1].number = &mover;
     }
     // Another city, or the end of this one: nothing sent before is drawn again, and no reference of it stays.
     void BeginEpoch() {
@@ -42,18 +46,21 @@ public:
     }
     void Drop() {
         platform::AssertCityOwner("cMoverScene::Drop");
+        for (Entry& entry : entries_) *entry.number = 0;
         entries_.clear();
         drawing.Drop();
         FreeReturned();
     }
 
     std::size_t Count() const { return entries_.size(); }
-    s3d::cIS3DModelInstance* Model(std::size_t i) const { return entries_[i].model; }
 
     // ---- one picture: Begin, Meet for each model of the dynamic view, ReadMet, Publish ----
     // allRecorded: no model has its usual draw (the debug view of the bounding boxes).
     scene::MoverPicture& Begin(bool allRecorded) {
         platform::AssertCityOwner("cMoverScene::Begin");
+        if (drawing.link.Lost())   // calls that came back unread are freed now: they are written down again
+            for (Entry& entry : entries_)
+                if (std::exchange(entry.refused, false)) entry.sent = nullptr;
         FreeReturned();
         ++picture_;
         allRecorded_ = allRecorded;
@@ -66,7 +73,7 @@ public:
     // whether it is met for the first time in this picture (then ReadMet fills the rest; inView: some of it is in the view).
     std::uint32_t Meet(std::uint32_t& mover, s3d::cIS3DModelInstance* model, bool inView, scene::MoverPicture& picture, bool& first) {
         if (mover == 0) {
-            entries_.push_back({model, nullptr, {}, nullptr, models_.IsSprite(model), dynamic_cast<IKeptDraw*>(model)});
+            entries_.push_back({&mover, model, nullptr, {}, nullptr, models_.IsSprite(model), dynamic_cast<IKeptDraw*>(model)});
             mover = static_cast<std::uint32_t>(entries_.size());
         }
         Entry& entry = entries_[mover - 1];
@@ -212,12 +219,14 @@ public:
 private:
     static constexpr std::size_t kByteLimit = 8u << 20;   // tens of thousands of changes that nobody has read
     struct Entry {
+        std::uint32_t* number;                     // the element's `mover`: a model can have two elements (cSC43DRender::InsertModel)
         s3d::cIS3DModelInstance* model;
         const s3d::cS3DMeshAndMaterial* records;   // the model's own, live; null while it is not drawn from a resource
         scene::Handle handle;
         const scene::MoverResource* sent;          // what the drawing has or will read; alive until it is replaced or removed
         bool sprite;
         IKeptDraw* keeps;                          // null: its calls are written down for every picture
+        bool refused = false;                      // `sent` are calls that the stream over its limit did not take: they live until the next Begin
         std::uint64_t state = 0;                   // the DrawState `sent` was written down with
         std::uint64_t picture = 0;                 // the last one it was met in,
         std::uint32_t place = 0;                   // and its place there
@@ -290,7 +299,7 @@ public:   // the static view's scene has such records too
 private:
     void Send(Entry& entry, bool joins) {
         scene::MoverResource* resource = Take(models_, entry.model, *entry.records);
-        entry.sent = resource;   // over the limit it is on its way back, but freed only after the baseline sent another
+        entry.sent = resource;   // over the limit it is on its way back: not looked at until the baseline sent another
         if (joins) entry.handle = drawing.link.Insert(resource, Bytes(*resource));
         else drawing.link.Change(entry.handle, resource, Bytes(*resource));
     }
@@ -303,9 +312,10 @@ private:
     }
     void SendCalls(Entry& entry, scene::MoverResource* resource) {
         const std::size_t bytes = sizeof *resource + resource->calls.Bytes();
-        entry.sent = resource;   // as in Send
+        entry.sent = resource;
         if (entry.handle) drawing.link.Change(entry.handle, resource, bytes);
         else entry.handle = drawing.link.Insert(resource, bytes);
+        entry.refused = drawing.link.Lost();
     }
     void FreeReturned() {
         drawing.link.FreeReturned([this](scene::MoverResource* resource) {

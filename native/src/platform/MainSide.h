@@ -28,14 +28,15 @@ protected:
 // What a listener on the main thread's side needs a turn for (platform/TurnCause.h), as it says itself. The rule: what the simulation thread
 // sends it asks for a turn only if it changes something the player must see now (Now: also what every listener without this gets). A
 // figure, a bar or a map that follows the simulation is Later: the message rides along with the next turn, which comes after 250 ms if
-// nothing else asks for one (TurnCause::Later), in the order it was sent. What the listener would ignore is No and is not kept. The city's own listeners are not
-// asked: they hear every message inside the send. Needs is called on the simulation thread, with the city lock held; for a
-// message posted to one target again at the end of each step while it waits: a Later may become Now.
+// nothing else asks for one (TurnCause::Later), in the order it was sent. Idle rides along too, but asks for no turn of its own: a tick
+// that posts itself again and has nothing to do yet. What the listener would ignore is No and is not kept. The city's own listeners are
+// not asked: they hear every message inside the send. Needs is called on the simulation thread, with the city lock held; for a
+// message posted to one target again at the end of each step while it waits: an Idle or a Later may become Now.
 // Free: the handler uses the message's numbers (data 1 to 4) and the figures of app/ShownCity.h, and nothing else of the city. It gets a copy of the
 // message, without text or object, in the main thread's next frame, turn or none, once the figures of that moment are published; before what
 // waits for a turn. Whether a message is Free may depend on the message alone: the main thread asks again, without the city.
 struct TurnNeeds {
-    enum class Need { No, Free, Later, Now };
+    enum class Need { No, Free, Idle, Later, Now };
     virtual Need Needs(cIGZMessage2* message) const = 0;
 protected:
     virtual ~TurnNeeds() = default;
