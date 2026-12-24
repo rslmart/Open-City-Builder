@@ -238,6 +238,8 @@ int main() {
         CHECK(rebuilds("shadows"));
         second.SetAltitude(second.GetVertIndex(8, 8), second.GetAltitudeAtVertex(8, 8) + 4.0f);
         CHECK(rebuilds("terrain"));
+        second.FlipInternalTriangulation(8, 8, city == 0);
+        CHECK(rebuilds("terrain"));
         CHECK(second.SetSeaLevel(second.GetSeaLevel() - 1.0f));
         CHECK(rebuilds("sea level"));
         lighting.DoZoomAndRotationChange(0, city + 1);
