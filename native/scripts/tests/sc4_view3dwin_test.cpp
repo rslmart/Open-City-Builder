@@ -2003,9 +2003,12 @@ int main() {
                 server->SendHeld();
                 CHECK(host.regionRequests == requests + 2 && server->HeldCount() == 0);
                 host.popupSafe = false;
-                cRZMessage2Standard day;   // the toolbar's figures wait for the next turn, a dialog asks for one
-                day.SetType(0x66956814);
-                CHECK(view->Needs(&day) == platform::TurnNeeds::Need::Later && view->Needs(failed) == platform::TurnNeeds::Need::Now);
+                cRZMessage2Standard figure;   // the toolbar's figures need no turn, a dialog asks for one
+                for (std::uint32_t type : {0x0772fad4u, 0x08dac3e7u, 0x08dac3e8u, 0x44778231u, 0x44778233u, 0x66956814u, 0x66956816u, 0x4a7fb7e9u, 0xaa7fb7e0u, 0x4a7fb7e2u}) {
+                    figure.SetType(type);
+                    CHECK(view->Needs(&figure) == platform::TurnNeeds::Need::Free);
+                }
+                CHECK(view->Needs(failed) == platform::TurnNeeds::Need::Now);
                 SL::spMS2 = server;   // the real camera, moved by the city's work: it stays until the turn
                 auto* moved = View3DWinTestAccess::Camera(*view);
                 const cS3DVector3 from = moved->ViewTarget();

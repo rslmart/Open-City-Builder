@@ -3836,7 +3836,8 @@ platform::TurnNeeds::Need cSC4View3DWin::Needs(cIGZMessage2* message) const {
         case 0x0772fad4u: case 0x08dac3e7u: case 0x08dac3e8u:   // the budget
         case 0x44778231u: case 0x66956814u: case 0x66956816u:   // the clock, the day with the population, the mayor's rating
         case 0x44778233u:                                       // the clock's light: the simulation thread sets it itself (TickLighting)
-            return Need::Later;
+        case 0x4a7fb7e9u: case 0xaa7fb7e0u: case 0x4a7fb7e2u:   // the speed, a pause
+            return Need::Free;   // the published figures, or the message's
         default: return Need::Now;
     }
 }
