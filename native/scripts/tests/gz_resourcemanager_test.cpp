@@ -2,10 +2,14 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <functional>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "app/NativeAnimationCoordinator.h"
 #include "gz/cGZDBSegmentPackedFile.h"
 #include "gz/cGZPersistResourceKeyList.h"
 #include "gz/cGZPersistResourceManager.h"
@@ -13,6 +17,7 @@
 #include "platform/ToolEvents.h"
 #include "render/scene/SceneLink.h"
 #include "rz/cRZString.h"
+#include "waiting_factory.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -28,10 +33,170 @@ static cGZDBSegmentPackedFile* OpenSegment(const std::string& path, bool write, 
     return seg;
 }
 
+static cIGZUnknown* Load(cGZPersistResourceManager* mgr, const cGZPersistResourceKey& key) {
+    void* raw = nullptr;
+    return mgr->GetResource(key, kGZIID_cIGZPersistResource, &raw, 0, nullptr) ? static_cast<cIGZUnknown*>(raw) : nullptr;
+}
+
+// A key filter that is asked with a lock held.
+struct SlowFilter final : cIGZPersistResourceKeyFilter {
+    std::function<void()> asked;
+    explicit SlowFilter(std::function<void()> f) : asked(std::move(f)) {}
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 2; }
+    std::uint32_t Release() override { return 1; }
+    bool IsKeyIncluded(const cGZPersistResourceKey&) override { asked(); return false; }
+};
+
+// A load holds no lock that another load waits for (OCB-P5 N11). Leaves the simulation thread running that `startWorker` starts.
+static void LoadsSideBySide(const std::string& path, const std::string& log, const std::function<void()>& startWorker) {
+    const cGZPersistResourceKey stuck{kWaitingType, 1, 1}, other{kWaitingType, 1, 2}, hit{kWaitingType, 1, 3}, outerA{kWaitingType, 1, 4},
+        outerB{kWaitingType, 1, 5}, inner{kWaitingType, 1, 6};
+    auto* mgr = new cGZPersistResourceManager();
+    mgr->AddRef();
+    auto* factory = new WaitingFactory();
+    factory->AddRef();
+    mgr->RegisterObjectFactory(0x4321, kWaitingType, factory);
+    {
+        auto* seg = OpenSegment(path, true, 33);
+        mgr->RegisterDBSegment(*seg);
+        for (const auto& key : {stuck, other, hit, outerA, outerB, inner}) {
+            void* raw = nullptr;
+            CHECK(mgr->GetNewResource(key, kGZIID_cIGZPersistResource, &raw, 0, nullptr) && mgr->Save(key, *seg));
+            static_cast<cIGZUnknown*>(raw)->Release();
+        }
+        mgr->ForceGarbageCollection();
+        CHECK(WaitingBlob::alive == 0);
+        mgr->UnregisterDBSegment(*seg);
+        seg->Close();
+        seg->Release();
+    }
+    auto* seg = OpenSegment(path, false, 33);
+    mgr->RegisterDBSegment(*seg);
+
+    // one load is stuck in its factory: a hit, a load of another key and a second load of the same key go on
+    std::atomic<int> reading{0};
+    std::atomic<bool> open{false}, late{false};
+    std::atomic<std::thread::id> stuckThread{};
+    factory->onRead = [&](const cGZPersistResourceKey& key) {
+        if (!(key == stuck) || reading++ != 0) return;
+        stuckThread = std::this_thread::get_id();
+        if (!WaitUntil([&] { return open.load(); })) late = true;
+    };
+    cIGZUnknown* kept = Load(mgr, hit);
+    {
+        cIGZUnknown* theirs = nullptr;
+        std::thread loader([&] { theirs = Load(mgr, stuck); });
+        CHECK(WaitUntil([&] { return reading == 1; }));
+        cIGZUnknown* again = Load(mgr, hit);
+        cIGZUnknown* second = Load(mgr, other);
+        cIGZUnknown* mine = Load(mgr, stuck);
+        CHECK(!late && again == kept && second && mine && WaitingBlob::alive == 4);
+        open = true;
+        loader.join();
+        CHECK(theirs == mine && WaitingBlob::alive == 3);   // one object; the later copy is gone
+        for (cIGZUnknown* one : {again, second, mine, theirs})
+            if (one) one->Release();
+        mgr->ForceGarbageCollection();
+    }
+
+    // two loads that both ask for a third record while they are read
+    std::atomic<int> outer{0};
+    std::atomic<bool> together{true};
+    factory->onRead = [&](const cGZPersistResourceKey& key) {
+        if (key == inner) return;
+        ++outer;
+        if (!WaitUntil([&] { return outer == 2; })) together = false;
+        if (cIGZUnknown* nested = Load(mgr, inner)) nested->Release();
+        else together = false;
+    };
+    std::thread a([&] { if (cIGZUnknown* r = Load(mgr, outerA)) r->Release(); });
+    std::thread b([&] { if (cIGZUnknown* r = Load(mgr, outerB)) r->Release(); });
+    a.join();
+    b.join();
+    CHECK(together);
+    mgr->ForceGarbageCollection();
+    factory->onRead = nullptr;
+
+    // the model of an advisor's head
+    const auto model = [&] {
+        void* raw = nullptr;
+        CHECK(native::ModelResourceForThisThread(*mgr, hit, kGZIID_cIGZPersistResource, &raw));
+        auto* resource = static_cast<cIGZUnknown*>(raw);
+        const bool shared = resource == kept;
+        if (resource) resource->Release();
+        return shared;
+    };
+    CHECK(model());   // the mod off: the cache's own
+    startWorker();
+    CHECK(model());   // with the city too
+
+    // the simulation thread's copy that came too late dies on the main thread
+    reading = 0;
+    open = false;
+    factory->onRead = [&](const cGZPersistResourceKey& key) {
+        if (key == stuck && reading++ == 0 && !WaitUntil([&] { return open.load(); })) late = true;
+    };
+    std::atomic<int> done{0};
+    platform::CityCall([&] {
+        CHECK(model());
+        if (cIGZUnknown* r = Load(mgr, stuck)) r->Release();
+        ++done;
+    }, true);
+    {
+        platform::CityReleaseWindow window;
+        CHECK(WaitUntil([&] { return reading == 1; }));
+        CHECK(!model());   // an advisor's head: a copy of its own
+        if (cIGZUnknown* r = Load(mgr, stuck)) r->Release();
+        CHECK(!late);
+        open = true;
+        CHECK(WaitUntil([&] { return done == 1; }));
+    }
+    const int before = WaitingBlob::alive;
+    platform::ToolReplyQueue().Run();
+    CHECK(WaitingBlob::alive == before - 1 && WaitingBlob::lastDiedOn.load() == std::this_thread::get_id());
+
+    // each lock that the main thread waits for without the city is in the perf log, with the key
+    std::atomic<int> held{0};
+    const auto pause = [&] { ++held; std::this_thread::sleep_for(std::chrono::milliseconds(20)); };
+    const auto holds = [&](const std::function<void()>& hold, const cGZPersistResourceKey& key) {
+        held = 0;
+        done = 0;
+        platform::CityCall([&] { hold(); ++done; }, true);
+        platform::CityReleaseWindow window;
+        CHECK(WaitUntil([&] { return held > 0; }));
+        void* raw = nullptr;
+        CHECK(mgr->GetResource(key, kGZIID_cIGZPersistResource, &raw, 0, nullptr));
+        if (raw) static_cast<cIGZUnknown*>(raw)->Release();
+        CHECK(WaitUntil([&] { return done == 1; }));
+    };
+    SlowFilter filter(pause);
+    holds([&] { cIGZPersistResourceKeyList* list = nullptr; mgr->GetResourceList(&list, &filter); if (list) list->Release(); }, hit);
+    holds([&] { cIGZPersistResourceKeyList* list = nullptr; mgr->GetAvailableResourceList(&list, &filter); if (list) list->Release(); }, outerA);
+    holds([&] { seg->Lock(); pause(); seg->Unlock(); }, outerB);
+    std::ifstream file(log);
+    std::stringstream text;
+    text << file.rdbuf();
+    const std::string lines = text.str();
+    CHECK(lines.find("for the resource cache, 57a17000/00000001/00000003") != std::string::npos);
+    CHECK(lines.find("for the segments, 57a17000/00000001/00000004") != std::string::npos);
+    CHECK(lines.find("for a segment, 57a17000/00000001/00000005") != std::string::npos);
+
+    kept->Release();
+    mgr->Shutdown();
+    seg->Close();
+    seg->Release();
+    factory->Release();
+    mgr->Release();
+    CHECK(WaitingBlob::alive == 0);
+}
+
 int main() {
     std::filesystem::path dir = std::filesystem::temp_directory_path() / "sc4_manager_test";
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);
+    const std::string log = (dir / "perf.log").string();
+    setenv("SC4_PERFLOG", log.c_str(), 1);
     const std::string pathA = (dir / "a.dat").string(), pathB = (dir / "b.dat").string();
     const cGZPersistResourceKey keyA{kGZResourceTypeBinary, 1, 100}, keyB{kGZResourceTypeBinary, 2, 200};
 
@@ -248,7 +413,7 @@ int main() {
         std::thread::id diedOn;
         CHECK(cache->CacheResource(keyA, *new Probe(&diedOn)));
         CHECK(cache->ForceGarbageCollection() && diedOn == std::this_thread::get_id());   // the mod off: at once
-        platform::CityStartWorker(platform::SimThreadMode::Normal, &owner);
+        LoadsSideBySide((dir / "c.dat").string(), log, [&] { platform::CityStartWorker(platform::SimThreadMode::Normal, &owner); });
         diedOn = {};
         CHECK(cache->CacheResource(keyA, *new Probe(&diedOn)));
         platform::CityCall([&] { CHECK(!platform::OnMainThread() && cache->ForceGarbageCollection()); }, true);

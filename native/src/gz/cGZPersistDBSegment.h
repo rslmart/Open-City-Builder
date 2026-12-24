@@ -2,6 +2,7 @@
 // segment's recursive lock and forwards to a protected Do* hook, exactly like the original
 // (vtable 0x100aa0ce0); concrete segments implement the hooks.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <mutex>
 
@@ -48,5 +49,5 @@ protected:
     std::recursive_mutex mutex_;
 
 private:
-    std::uint32_t refCount_ = 0;
+    std::atomic<std::uint32_t> refCount_{0};
 };

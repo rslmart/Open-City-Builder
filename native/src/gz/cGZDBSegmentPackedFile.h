@@ -77,8 +77,9 @@ public:
 
     // --- raw access ---
     bool SeekAbsolute(int position);
-    bool ReadFileSpan(void* destination, std::uint32_t offset, std::uint32_t byteCount);
-    bool ReadFileSpanWithCount(void* destination, std::uint32_t offset, std::uint32_t& byteCount);
+    // `key`: the open record that reads on, for the perf log
+    bool ReadFileSpan(void* destination, std::uint32_t offset, std::uint32_t byteCount, const cGZPersistResourceKey& key = {});
+    bool ReadFileSpanWithCount(void* destination, std::uint32_t offset, std::uint32_t& byteCount, const cGZPersistResourceKey& key = {});
     // port: changes whenever the file is opened, closed, written or cut; a reader's read-ahead window is only good while
     // it is the value the window was filled under (cGZDBReadRecordPackedFile)
     std::uint32_t FileGeneration() const { return fileGeneration_.load(std::memory_order_acquire); }

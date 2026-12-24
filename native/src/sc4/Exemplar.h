@@ -21,6 +21,7 @@
 // type; Uint64/Sint64/UintPtr array elements are printed without the "0x" prefix.
 #pragma once
 #include "platform/RefTrace.h"
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <set>
@@ -84,7 +85,7 @@ private:
     cRZVariant value_;
     cGZPersistResourceKey key_;
     std::uint32_t id_ = 0;
-    std::uint32_t refCount_ = 0;
+    std::atomic<std::uint32_t> refCount_{0};   // as cSCProperty's
 };
 
 // Properties of exemplars/cohorts, with the parent-chain merge.

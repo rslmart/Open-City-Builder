@@ -38,7 +38,7 @@ bool cHitResourceFactory::QueryInterface(std::uint32_t iid, void** out) {
 }
 
 std::uint32_t cHitResourceFactory::Release() {
-    if (--refCount_ != 0) return static_cast<std::uint32_t>(refCount_);
+    if (const std::int32_t now = --refCount_; now != 0) return static_cast<std::uint32_t>(now);
     delete this;
     return 0;
 }

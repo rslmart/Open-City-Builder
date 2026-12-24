@@ -41,11 +41,13 @@ bool cSCResProperty::QueryInterface(std::uint32_t iid, void** out) {
 }
 
 std::uint32_t cSCResProperty::Release() {
-    if (refCount_ > 1) return --refCount_;
+    if (const std::uint32_t before = refCount_.fetch_sub(1); before > 1) return before - 1;
     delete this;
     return 0;
 }
 
+// Two threads may ask a cached exemplar's property: nothing is written then. SerialRead gives the value before anybody else has the
+// exemplar, and a property without one does not get in; only one made by hand, with a key alone, is filled in here.
 cIGZVariant* cSCResProperty::GetPropertyValue() {
     if (value_.RefIGZUnknown() == nullptr) {
         cIGZPersistResourceManager* manager = PersistResourceManagerService();

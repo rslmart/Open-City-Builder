@@ -1,10 +1,14 @@
-#include <vector>
+#include <atomic>
 #include <cstdio>
 #include <string>
+#include <thread>
+#include <vector>
 #include <unistd.h>
 
 #include "gz/cGZDBSegmentPackedFile.h"
+#include "gz/cGZPersistResourceManager.h"
 #include "rz/cRZString.h"
+#include "sc4/DBSegment.h"
 #include "sc4/Exemplar.h"
 
 static int failures = 0;
@@ -113,7 +117,101 @@ static void RoundTrip(bool text) {
     unlink(path.c_str());
 }
 
+// Two threads load exemplars that inherit one cached cohort's properties, one of them a resource (OCB-P5 N11): each thread counts the
+// cohort's properties, which the thread check watches.
+static void TwoThreads() {
+    const std::string path = "/tmp/sc4_exemplar_test_" + std::to_string(getpid()) + "_2.sc4";
+    const cGZPersistResourceKey cohortKey{kResourceTypeCohort, 1, 1}, blobKey{kGZResourceTypeBinary, 1, 2}, first{kResourceTypeExemplar, 1, 16};
+    constexpr std::uint32_t kExemplars = 40;
+    auto* manager = new cGZPersistResourceManager();
+    manager->AddRef();
+    SetPersistResourceManagerService(manager);
+    auto* exemplars = new cSCResExemplarFactory();
+    auto* cohorts = new cSCResExemplarCohortFactory();
+    exemplars->SetWriteMode(false);
+    cohorts->SetWriteMode(false);
+    manager->RegisterObjectFactory(1, kResourceTypeExemplar, exemplars);
+    manager->RegisterObjectFactory(2, kResourceTypeCohort, cohorts);
+    manager->RegisterObjectFactory(3, kGZResourceTypeBinary, new cGZPersistBinaryResourceFactory());
+    const auto open = [&](bool write) {
+        auto* seg = new cGZDBSegmentPackedFile();
+        seg->AddRef();
+        seg->Init();
+        cRZString p(path.c_str());
+        seg->SetPath(p);
+        CHECK(seg->Open(!write, write));
+        manager->RegisterDBSegment(*seg);
+        return seg;
+    };
+    const auto close = [&](cGZDBSegmentPackedFile* seg) {
+        manager->ForceGarbageCollection();
+        manager->UnregisterDBSegment(*seg);
+        CHECK(seg->Close());
+        seg->Release();
+    };
+    {
+        auto* seg = open(true);
+        void* raw = nullptr;
+        CHECK(manager->GetNewResource(blobKey, kGZIID_cIGZPersistResource, &raw, 0, nullptr));
+        auto* blob = static_cast<cIGZPersistResource*>(raw);
+        CHECK(blob->QueryInterface(kGZIID_cIGZPersistBinaryResource, &raw));
+        CHECK(static_cast<cIGZPersistBinaryResource*>(raw)->SetData("blob", 4));   // an empty record would not read
+        static_cast<cIGZPersistBinaryResource*>(raw)->Release();
+        CHECK(manager->GetNewResource(cohortKey, kGZIID_cISCResExemplarCohort, &raw, 0, nullptr));
+        auto* cohort = static_cast<cISCResExemplarCohort*>(raw);
+        auto* number = new cSCProperty(0x10);
+        number->AddRef();
+        number->GetPropertyValue()->SetValUint32(0x21);
+        auto* object = new cSCResProperty();
+        object->AddRef();
+        object->SetPropertyID(0x20);
+        object->SetPropertyKey(blobKey);
+        CHECK(object->SetPropertyValue(blob));
+        cohort->AsISCPropertyHolder()->AddProperty(number, false);
+        cohort->AsISCPropertyHolder()->AddProperty(object, false);
+        CHECK(manager->Save(blobKey, *seg) && manager->Save(cohortKey, *seg));
+        for (std::uint32_t i = 0; i < kExemplars; ++i) {
+            const cGZPersistResourceKey key{first.type, first.group, first.instance + i};
+            CHECK(manager->GetNewResource(key, kGZIID_cISCResExemplar, &raw, 0, nullptr));
+            auto* exemplar = static_cast<cISCResExemplar*>(raw);
+            exemplar->SetCohort(cohort, false);
+            CHECK(manager->Save(key, *seg));
+            exemplar->Release();
+        }
+        number->Release();
+        object->Release();
+        cohort->Release();
+        blob->Release();
+        close(seg);
+    }
+    auto* seg = open(false);
+    std::atomic<int> bad{0};
+    const auto load = [&](std::uint32_t from) {
+        for (std::uint32_t n = 0; n < 4 * kExemplars; ++n) {
+            void* raw = nullptr;
+            if (!manager->GetResource({first.type, first.group, first.instance + (from + n) % kExemplars}, kGZIID_cISCResExemplar, &raw, 0, nullptr)) { ++bad; continue; }
+            auto* exemplar = static_cast<cISCResExemplar*>(raw);
+            std::uint32_t number = 0;
+            cISCProperty* a = exemplar->AsISCPropertyHolder()->GetProperty(0x10);
+            cISCProperty* b = exemplar->AsISCPropertyHolder()->GetProperty(0x20);
+            if (!a || !a->GetPropertyValue()->GetValUint32(number) || number != 0x21 || !b || !b->GetPropertyValue()->RefIGZUnknown()) ++bad;
+            exemplar->Release();
+            if (from == 0 && n % 16 == 15) manager->ForceGarbageCollection();   // the city's owner collects
+        }
+    };
+    std::thread other(load, kExemplars / 2);
+    load(0);
+    other.join();
+    CHECK(bad == 0);
+    close(seg);
+    manager->Shutdown();
+    SetPersistResourceManagerService(nullptr);
+    manager->Release();
+    unlink(path.c_str());
+}
+
 int main() {
+    TwoThreads();
     RoundTrip(false);
     RoundTrip(true);
     std::puts(failures ? "sc4_exemplar: FAILED" : "sc4_exemplar: ok");
