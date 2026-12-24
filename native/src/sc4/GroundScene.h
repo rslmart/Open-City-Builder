@@ -158,8 +158,9 @@ public:
         drawing.sentLight = 0;
         if (platform::OnMainThread()) least_ = serial_;
     }
-    // Main thread, with or without the city: the drawing has the ground of the last turn's packet or a newer one.
-    bool HasSurface() { return drawing.HasSurface(least_); }
+    // Main thread: the drawing has a whole ground. With the city it has to be that of the last turn's packet or a newer one; without, that
+    // of the picture that is kept.
+    bool HasSurface() { return drawing.HasSurface(platform::OwnsCityLock() ? least_ : 0); }
 
     struct Count {
         unsigned prepared = 0, live = 0;   // pictures drawn from the prepared arrays / from the live city after all
@@ -196,6 +197,7 @@ private:
     void Publish() {
         drawing.link.PacketBody().serial = ++serial_;
         drawing.sentLight = drawing.link.Lost() ? 0 : drawing.link.PacketBody().light;
+        if (!drawing.link.Lost()) drawing.sent = serial_;
         if (platform::OnMainThread()) least_ = serial_;
         drawing.link.Publish();
     }

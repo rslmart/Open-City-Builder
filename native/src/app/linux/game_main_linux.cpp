@@ -1381,8 +1381,8 @@ void PlotFrame() {
     gLaps.scene += text;
     // Turns whose static view was drawn without the city, and those that held it: for the terrain or the light; pictures without a turn that
     // drew what a step brought.
-    std::snprintf(text, sizeof text, " staticfree=%u staticheld=%u/%u staticmissing=%u staticsteps=%u", statics.free, statics.held[cStaticScene::kTerrain],
-                  statics.held[cStaticScene::kLight], statics.missing, statics.stepped);
+    std::snprintf(text, sizeof text, " staticfree=%u staticheld=%u/%u staticmissing=%u commitbroken=%u staticsteps=%u", statics.free, statics.held[cStaticScene::kTerrain],
+                  statics.held[cStaticScene::kLight], statics.missing, statics.broken, statics.stepped);
     gLaps.scene += text;
 }
 

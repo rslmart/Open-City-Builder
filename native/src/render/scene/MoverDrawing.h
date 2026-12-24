@@ -66,8 +66,10 @@ struct ViewKey {
 };
 
 struct MoverPicture {
+    // The packets that this picture is made of besides this one, which is published last: the static view's mark, the ground's serial.
+    std::uint64_t statics = 0, ground = 0;
     // The city's camera when the picture was made.
-    ViewKey key;                    // (OCB-P5 batch 3.1 fills and compares it)
+    ViewKey key;
     float at[2] = {};               // where its view stands (cSC4CameraControl::LevelOffset)
     float target[3] = {};           // its target,
     std::uint64_t mail = 0;         // and the last camera mail in it: the main thread moves the view and mails the target to the city
