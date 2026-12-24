@@ -5065,7 +5065,7 @@ int main(int argc, char** argv) {
         // dialog: what a dialog posts is delivered while it is open (the Audio Options dialog's switches, sliders, Preview
         // and Stop reach the radio at once) and the radio goes on to its next song.
         native::TickAudio();
-        native::TickScriptServer();
+        if (!platform::CityLockData().asking) native::TickScriptServer();   // port: a tool of the simulation thread asks; a script goes on behind the answer
         if (gModalCloseReleasePending) { gModalCloseReleasePending = false; SDL_PushEvent(&gModalCloseRelease); }   // SC4_MODALCLOSE
         if (cSC4App* app = native::BootApplication()) {
             app->RunMessageServerPump(0, 64, 4);

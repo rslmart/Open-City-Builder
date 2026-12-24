@@ -212,13 +212,13 @@ bool cSC4ViewInputControlQuery::Init() {
     tipTimer_.SetCallbackFunction(&cSC4ViewInputControlQuery::MouseTipCallback, this);
     tipTimer_.SetSide(cRZCallbackTimer::kCity);   // port: its callback posts to the tool; armed and stopped with the city too
     if (IQueryView* view = host->QueryView()) showCoordinates_ = view->ShowCoordinates();
+    tipEnabled_ = true;   // the city's owner's, as all of the tip but the callout
     platform::ToolReplyQueue().Make([this] { CreateCallout(); });   // port: the callout is the main thread's
     if (network) CreateLegendWindows();
     return true;
 }
 
 void cSC4ViewInputControlQuery::CreateCallout() {
-    tipEnabled_ = true;
     if (cISC4WinCalloutBox* callout = QueryHost()->CreateCalloutBox()) {
         callout->SetTextFontStyle(0xa85f1a83);
         callout->SetTitleFontStyle(0x0a52f5c6);
@@ -236,10 +236,10 @@ void cSC4ViewInputControlQuery::CreateCallout() {
 
 void cSC4ViewInputControlQuery::EndTip() {
     HideTip();
+    tipEnabled_ = false;
     // The call may wait there: it holds the tool. Made at once it must not: letting go of a tool that nobody counts would delete it.
     platform::ToolReplyQueue().Make([this, kept = cRZAutoRefCount<cSC4ViewInputControl>(platform::OnSimThread() ? this : nullptr)]() mutable {
         DeleteCallout();
-        tipEnabled_ = false;
         // Without the city its count is not this thread's: the city's owner lets the tool go.
         platform::ToolEventQueue().Return([kept = std::move(kept)] {});
     });
