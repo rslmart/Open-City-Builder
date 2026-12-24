@@ -239,9 +239,11 @@ int main() {
             bar.need = platform::TurnNeeds::Need::No;
             post();
             CHECK(server->HeldCount() == 0);
-            bar.need = platform::TurnNeeds::Need::Later;
+            bar.need = platform::TurnNeeds::Need::Idle;
             post();
-            CHECK(server->HeldCount() == 1 && !server->HoldsNow());
+            CHECK(server->HeldCount() == 1 && !server->HoldsNow() && !server->HoldsLater());
+            bar.need = platform::TurnNeeds::Need::Later;
+            CHECK(!server->HoldsNow() && server->HoldsLater());
             bar.need = platform::TurnNeeds::Need::Now;
             CHECK(server->HoldsNow());
             server->SendHeld();

@@ -63,7 +63,11 @@ public:
     }
     bool HoldsNow() const {   // something that does not ride along with the next turn (platform/MainSide.h, TurnNeeds)
         std::lock_guard<std::recursive_mutex> guard(notificationLock_);
-        return std::any_of(held_.begin(), held_.end(), [](const GeneralMessageTargetInfo& held) { return held.AsksNow(); });
+        return std::any_of(held_.begin(), held_.end(), [](const GeneralMessageTargetInfo& held) { return held.Asks() == Need::Now; });
+    }
+    bool HoldsLater() const {   // something that has a turn at some time, or now
+        std::lock_guard<std::recursive_mutex> guard(notificationLock_);
+        return std::any_of(held_.begin(), held_.end(), [](const GeneralMessageTargetInfo& held) { return held.Asks() >= Need::Later; });
     }
     std::string HeldByType() const;   // for the perf log: " 66956814x2 a6b79621x1! callx1!", with a mark at what asks for a turn
     std::size_t HeldCount() const { std::lock_guard<std::recursive_mutex> guard(notificationLock_); return held_.size(); }
@@ -97,6 +101,7 @@ public:
     void NotePerfTotals(double tickMs);
 
 private:
+    using Need = platform::TurnNeeds::Need;
     struct DelayedAddOrRemove {
         bool add;
         cRZAutoRefCount<cIGZMessageTarget2> target;
@@ -106,8 +111,8 @@ private:
         cRZAutoRefCount<cIGZMessageTarget2> target;
         cRZAutoRefCount<cIGZMessage2> message;
         std::function<void()> call = {};   // held_ only: this, and no message
-        bool now = true;                   // held_ only: it asks for a turn
-        bool AsksNow() const { return now || (target && platform::NeedOf(target.get(), message.get()) == platform::TurnNeeds::Need::Now); }
+        Need need = Need::Now;             // held_ only: what it asks for
+        Need Asks() const { return target && need != Need::Now ? platform::NeedOf(target.get(), message.get()) : need; }
     };
     using TargetList = std::list<cRZAutoRefCount<cIGZMessageTarget2>>;
     enum class To { All, OthersThanWindows, Windows };

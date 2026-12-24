@@ -245,13 +245,16 @@ private:
     friend struct AdvisorPopupTrackerTestAccess;                 // the layout assertions of the unit test
 };
 
-// Port: the one the game makes. A waiting advice posts itself the next tick with every tick while the game is paused: neither it nor a
-// new advice asks for a turn, a popup opens in the next one, and the tick of an empty queue is not kept. (Apart, for the layout above.)
+// Port: the one the game makes. A waiting advice posts itself the next tick with every tick while the game is paused, and only then has
+// nothing to do; a popup opens in the next turn, and the tick of an empty queue is not kept. (Apart, for the layout above.)
 class cSC4AdvisorPopupTrackerInTurns final : public cSC4AdvisorPopupTracker, public platform::TurnNeeds {
 public:
     Need Needs(cIGZMessage2* message) const override {
         const std::uint32_t type = message->GetType();
-        if (type == kAdvisorPopupMessageShow) return HasPending() ? Need::Later : Need::No;
+        if (type == kAdvisorPopupMessageShow) {
+            IAdvisorPopupTrackerHost* host = AdvisorPopupTrackerHost();
+            return !HasPending() ? Need::No : host && host->SimulatorPaused() ? Need::Idle : Need::Later;
+        }
         return type == kAdvisorPopupMessageAdviceActivated ? Need::Later : Need::Now;
     }
 };
