@@ -19,6 +19,7 @@
 #include "app/NativeCity.h"
 #include "app/NativeCitySystems.h"
 #include "app/NativeCityView.h"
+#include "app/NativeFonts.h"
 #include "app/NativeGraphics.h"
 #include "app/NativeSimThread.h"
 #include "app/NativeUi.h"
@@ -151,10 +152,7 @@ public:
         target->Blt(scratch.Pixels(), area, area, nullptr);
     }
 private:
-    static gz::IWinFont* WinFont() {
-        gz::IWinFontSource* fonts = gz::WinFontSource();
-        return fonts ? fonts->Font(0x68963c4c) : nullptr;
-    }
+    static gz::IWinFont* WinFont() { return CityFont(0x68963c4c); }
     static cIGZFont* Font() { gz::IWinFont* w = WinFont(); return w ? w->AsFont() : nullptr; }
 };
 CallNumberFontAdapter g_callNumberFont;

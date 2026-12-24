@@ -105,7 +105,7 @@ bool cSC4ViewInputControlCitySituations::OnMouseMove(int x, int y, std::uint32_t
 }
 
 bool cSC4ViewInputControlCitySituations::TakesOnSimThread(const platform::ToolEvent& event) {
-    return hovered_ == 0 && (!g_host || !g_host->HoverTouchesIndicator(event.x, event.y));
+    return event.kind == platform::ToolEventKind::Move || (hovered_ == 0 && (!g_host || !g_host->HoverTouchesIndicator(event.x, event.y)));
 }
 
 }  // namespace sc4

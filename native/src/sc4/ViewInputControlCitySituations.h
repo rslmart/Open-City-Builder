@@ -26,7 +26,7 @@ public:
     // The dispatch manager's vehicle view (vslot 0x58): false without one; its indicator under a point (0 = none), the
     // indicator's button state, its lock, and the occupant of the active indicator.
     virtual bool HasDispatchView() = 0;
-    virtual bool HoverTouchesIndicator(int x, int y) = 0;   // port: a move to this point changes how one is drawn
+    virtual bool HoverTouchesIndicator(int x, int y) = 0;   // port: one is active, or is at this point
     virtual std::uint32_t FindIndicatorHandle(int x, int y) = 0;
     virtual void SetActiveIndicator(std::uint32_t handle, std::uint32_t buttonState) = 0;
     virtual void LockIndicator(std::uint32_t handle, bool lock) = 0;
@@ -54,7 +54,7 @@ public:
     bool HoverOnSimThread() override { return true; }
     bool PressOnSimThread() override { return true; }
     bool KeysOnSimThread() override { return true; }
-    bool TakesOnSimThread(const platform::ToolEvent& event) override;   // not where an indicator changes: it is drawn again with a window font
+    bool TakesOnSimThread(const platform::ToolEvent& event) override;   // not a press or release at an indicator: it opens the situation's windows
 
 private:
     std::uint32_t hovered_ = 0;   // +0x34

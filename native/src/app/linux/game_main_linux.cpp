@@ -2395,6 +2395,23 @@ cGZFont* HtmlFont(const std::string& faces, std::uint32_t size, bool bold, bool 
     return font;
 }
 
+// A new font of another's file, scaling, advance scaling, spacing and antialiasing, before its Init.
+cGZFont* MakeFontLike(cIGZFont* source, std::uint32_t size) {
+    cRZString path;
+    source->GetFilePath(path);
+    cGZFont* font = MakeFont(std::string(path.ToChar(), path.Strlen()), size);
+    float x = 1, y = 1;
+    source->GetScaling(x, y);
+    font->SetScaling(x, y);
+    source->GetAdvanceScaling(x, y);
+    font->SetAdvanceScaling(x, y);
+    int dx = 0, dy = 0;
+    source->GetSpacingAdjustment(dx, dy);
+    font->SetSpacingAdjustment(dx, dy);
+    font->SetAntialiasing(source->GetAntialiasing());
+    return font;
+}
+
 // A [Font Styles] entry named as an HTML face (the advisor popups name their system fonts, MessageHeader / MessageBody):
 // the style's own font file, scaling, advance scaling and line spacing at the page's pixel size, one cGZFont per
 // (style, size, decoration bits). Null when no style has that name.
@@ -2409,19 +2426,27 @@ cGZFont* HtmlStyleFont(const std::string& styleName, std::uint32_t size, std::ui
     static auto& cache = *new std::map<std::tuple<std::string, std::uint32_t, std::uint32_t>, cGZFont*>();
     cGZFont*& font = cache[{key, size, decoration & 0xc}];
     if (font) return font;
-    cRZString path;
-    source->GetFilePath(path);
-    font = MakeFont(std::string(path.ToChar(), path.Strlen()), size);
-    float x = 1, y = 1;
-    source->GetScaling(x, y);
-    font->SetScaling(x, y);
-    source->GetAdvanceScaling(x, y);
-    font->SetAdvanceScaling(x, y);
-    int dx = 0, dy = 0;
-    source->GetSpacingAdjustment(dx, dy);
-    font->SetSpacingAdjustment(dx, dy);
-    font->SetAntialiasing(source->GetAntialiasing());
+    font = MakeFontLike(source, size);
     if (!font->Init()) std::printf("font: html style %s size %u did not load\n", styleName.c_str(), size);
+    return font;
+}
+
+gz::IWinFont* CityFont(std::uint32_t styleId) {
+    gz::IWinFontSource* fonts = gz::WinFontSource();
+    gz::IWinFont* style = fonts && fonts->Available() ? fonts->Font(styleId) : nullptr;
+    cIGZFont* source = style ? style->AsFont() : nullptr;
+    if (!source || !platform::OnSimThread()) return style;
+    static auto& own = *new std::map<std::uint32_t, gz::IWinFont*>();   // the simulation thread's alone
+    gz::IWinFont*& font = own[styleId];
+    if (font) return font;
+    cGZFont* made = MakeFontLike(source, source->GetSize());
+    made->SetStyle(static_cast<int>(source->GetStyle()), true);
+    made->SetAntialiasingGammaCorrection(source->GetAntialiasingGammaCorrection());
+    made->SetAntialiasingSharpness(source->GetAntialiasingSharpness());
+    if (!made->Init()) std::printf("font: the city's copy of style %08x did not load\n", styleId);
+    made->GetStringWidth("0", 1);   // a font that has drawn keeps its size (the call boxes ask for another), as the windows' has
+    font = MakeWinFont(made);
+    made->Release();
     return font;
 }
 
