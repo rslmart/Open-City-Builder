@@ -133,6 +133,7 @@ __declspec(dllexport) unsigned long AmdPowerXpressRequestHighPerformance = 1;
 #include "app/NativeIntro.h"
 #include "platform/PerfLog.h"
 #include "platform/DetTrace.h"
+#include "platform/LeftAllowed.h"
 #include "platform/MainThread.h"
 #include "platform/SimClock.h"
 #include "platform/SimProfile.h"
@@ -1156,7 +1157,8 @@ std::uint32_t gTurnCauses = 0;   // of the last turn (platform/TurnCause.h)
 
 // SC4_FRAMEPROF (stderr) / SC4_PERFLOG=<file>: milliseconds spent in each part of every frame, the time since the previous
 // frame began (it includes presenting and the window events), the draw count and the city view's scroll state.
-std::string gMoveHeld;   // why the last event of the mouse waits for a turn (HandleNow)
+std::string gMoveHeld;   // why the last event of the mouse waits for the city (HandleNow)
+std::string gHeldFor;    // why the oldest event that is held does (empty: a kind that HandleNow does not know)
 struct FrameLaps {
     bool toStderr = std::getenv("SC4_FRAMEPROF") != nullptr;
     bool on = toStderr || platform::PerfLogOn();
@@ -1272,7 +1274,7 @@ bool TurnDue(double at, bool* patient = nullptr) {
     const bool share = !native::HeldInput().Any([](const SDL_Event& e) { return e.type == SDL_EVENT_MOUSE_MOTION && e.motion.state != 0; });
     const std::uint32_t causes = MainCauses() | platform::CityCauses();
     const bool urgent = platform::CityLockData().asked != 0 || (causes & platform::Bit(platform::TurnCause::Scroll)) ||
-                        platform::ToolEventQueue().HurriesTurn() ||
+                        platform::ToolEventQueue().HurriesTurn() || (platform::ToolEventQueue().AwaitsMain() && native::g_cityInbox.Waiting() != 0) ||
                         native::HeldInput().Any([](const SDL_Event& e) { return e.type != SDL_EVENT_MOUSE_MOTION; });
     if (patient) *patient = !(causes & ~platform::kPatientCauses);
     return platform::TurnWanted(causes, urgent, at - gFrameStartMs, FrameCapMs(), share ? NowMs() + platform::CityShareLeftMs() - at : 0.0);
@@ -1534,13 +1536,39 @@ bool FrameGoesByTurns() {
     return render && render->Movers() && native::g_groundScene && native::g_groundScene->HasSurface();
 }
 
+// The migration's leftover (platform/LeftAllowed.h): input that no free path takes is handled at the frame's input boundary, where a turn
+// would be tried for it, with the city taken by name and in no turn. The order is a turn's: the tools' events, what the ticks sent to the
+// windows and the paints asked of the city, then what is held.
+void TakeLeft() {
+    platform::ToolEvents& tools = platform::ToolEventQueue();
+    const std::string why = tools.WaitsForTurn() ? tools.RefusedBy() : gHeldFor.empty() ? "event" : gHeldFor;
+    platform::AssertLeftAllowed(why);
+    const std::string name = "left:" + why;
+    const platform::CityExclusive city(name.c_str());
+    native::HandleToolEvents();
+    if (gMessages2 && platform::CitySimThreadMode() == platform::SimThreadMode::Normal) gMessages2->SendHeld();
+    native::g_cityInbox.Run();
+    DrainInput();
+    if (!gAppWindow || !gAppWindow->View3D()) return;   // the input left the city
+    // As at a turn's end: what the pictures and the free paths read, and the view is the copies' again.
+    native::g_shownCity.Publish();
+    native::PublishToolState();
+    if (sc4::cSC43DRender* render = native::CityRenderer(); render && render->Movers()) render->LeaveView();
+}
+
 void Frame() {
     platform::NestScope nest;   // nothing inside a frame opens a release window of the city lock
-    const bool byTurns = FrameGoesByTurns();
+    bool byTurns = FrameGoesByTurns();
     if (byTurns) FrameFree();
-    const std::uint32_t causes = byTurns ? MainCauses() : 0;   // before the input is handled
-    bool patient = false;
-    const bool wants = byTurns && TurnDue(NowMs(), &patient), turn = platform::CityBeginFrame(byTurns, wants, patient);
+    std::uint32_t causes = byTurns ? MainCauses() : 0;   // before the input is handled
+    bool patient = false, wants = byTurns && TurnDue(NowMs(), &patient);
+    if (wants && (causes & platform::Bit(platform::TurnCause::Input)) && !platform::OwnsCityLock()) {
+        TakeLeft();
+        byTurns = FrameGoesByTurns();   // the input may have left the city
+        causes = byTurns ? MainCauses() : 0;
+        wants = byTurns && TurnDue(NowMs(), &patient);
+    }
+    const bool turn = platform::CityBeginFrame(byTurns, wants, patient);
     gLaps.turn = turn;
     if (turn) {
         gTurnCauses = causes | platform::CityCauses().exchange(0);
@@ -2260,8 +2288,23 @@ void HoldEvent(const SDL_Event& e) {
 // tool's then; one that follows a shortcut's key does not go to what the shortcut opens.
 bool HandleNow(const SDL_Event& e) {
     sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
+    if (native::HeldInput().Empty()) gHeldFor.clear();
+    const auto held = [](const std::string& why) {
+        if (gMoveHeld.empty() || why != "queue") gMoveHeld = why;   // "queue" only follows another
+        if (why != "queue") gHeldFor = why;
+        return false;
+    };
+    const auto windowName = [](const cIGZWin* window) {
+        char name[24];
+        std::snprintf(name, sizeof name, "window:%08x", window ? window->GetID() : 0u);
+        return std::string(name);
+    };
     if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP || e.type == SDL_EVENT_TEXT_INPUT) {
-        if (!view || !native::HeldInput().Empty() || !platform::ToolEventQueue().State().keys || !gMgr->PumpFree() || gMgr->GZGetFocus() != view->AsIGZWin()) return false;
+        if (!view || !native::HeldInput().Empty()) return false;
+        const platform::ToolState tools = platform::ToolEventQueue().State();
+        if (!tools.keys) return held(tools.router ? "tutorial" : "keys");
+        if (!gMgr->PumpFree()) return held("posted");
+        if (const cIGZWin* focus = gMgr->GZGetFocus(); focus != view->AsIGZWin()) return held(windowName(focus));
         platform::ToolEventQueue().keys = native::InputMods();
         HandleEvent(e);
         return true;
@@ -2287,14 +2330,9 @@ bool HandleNow(const SDL_Event& e) {
     else if (platform::ToolEventQueue().State().router) why = "tutorial";
     else if (!gMgr->PumpFree()) why = "posted";
     else if (const cIGZWin* window = gMgr->NeedsCity(native::WinMgr::InputMouse(type, at.x, at.y, ButtonFlags(buttons)))) {
-        char id[24];
-        std::snprintf(id, sizeof id, "window:%08x", window->GetID());
-        why = window != view->AsIGZWin() ? id : view->HoversFree(at.x, at.y) ? "tools" : "scroll";
+        why = window != view->AsIGZWin() ? windowName(window) : view->HoversFree(at.x, at.y) ? "tools" : "scroll";
     }
-    if (!why.empty()) {
-        if (gMoveHeld.empty() || why != "queue") gMoveHeld = why;   // "queue" only follows another
-        return false;
-    }
+    if (!why.empty()) return held(why);
     platform::ToolEventQueue().keys = native::InputMods();
     HandleEvent(e);
     return true;

@@ -801,6 +801,8 @@ public:
     virtual bool PopupModalDialogsSafe() = 0;                         // SC4GetPopupModalDialogsSafe
     // Port: work on the city that a paint asks for: made at once, or (built-in mod "simthread") in the city's next turn.
     virtual void AskCity(std::function<void()> call) { call(); }
+    // The same for work that is no paint's: at once if this thread has the city, else in its next turn.
+    virtual void AskTurn(std::function<void()> call) { call(); }
     // Port (built-in mod "simthread"): this paint has no turn with the city, so nothing of the view may move in it but what ScrollView moves:
     // the drawing's own view (cSC43DRender::ScrollView), while ScrollsWithoutTurn.
     virtual bool PaintsWithoutTurn() { return false; }
@@ -968,6 +970,9 @@ public:
     void PushCommand(std::uint32_t id, std::uint32_t item);   // the main thread's, without the city (platform::ToolEvent::item)
     bool StackOnSimThread() const;                          // ... and of the whole stack's (StacksOnSimThread)
     bool Shortcut(std::uint32_t key, std::uint32_t modifiers, bool down);   // the accelerator's command of a key that no tool took
+    void PassKeyOn(std::uint32_t key, std::uint32_t modifiers, bool down);  // ... and, unbound and down, the parent windows (the main thread)
+    void ToMain(std::function<void()> step);   // the rest of the event now handled is made on the main thread, with the city
+    const char* LeftName() const;              // platform/LeftAllowed.h: why an event waits for the main thread
     void ToolsHandle(const platform::ToolEvent& event);   // the tools' part of an event (the city's owner)
     platform::ToolState ToolsNow() const;  // the same
 

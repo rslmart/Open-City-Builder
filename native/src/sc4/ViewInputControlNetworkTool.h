@@ -68,6 +68,7 @@ public:
     bool PressOnSimThread() override { return true; }
     bool KeysOnSimThread() override { return true; }
     bool TakesKeyOnSimThread(std::uint32_t key, std::uint32_t) override;   // Escape, and Tab where it changes the power poles
+    const char* LeftName() const override { return "tool:network"; }
     bool StacksOnSimThread() override;   // not while the bridges are asked for
     bool CapturesOnPress() override { return true; }
     // Not a press while the bridges are asked for: it closes their window. What a release asks: platform::AskInTurn.

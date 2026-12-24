@@ -1505,16 +1505,9 @@ platform::ToolState cSC4View3DWin::ToolsNow() const {
 
 bool cSC4View3DWin::ToolsTake(const platform::ToolEvent& event) const {
     if (event.kind == platform::ToolEventKind::Command) return event.item ? StackOnSimThread() : CommandOnSimThread(event.id);
-    if (event.Key()) {   // one that no tool takes is a shortcut's, or a window's: a turn, but for a shortcut that changes the tools. Escape ends the tool.
-        if (!ToolsNow().keys) return false;
-        if (event.ModifierKey()) return true;
-        cGZMessage shortcut;
-        if (event.kind == platform::ToolEventKind::KeyUp) return !keyAccelerator_ || !keyAccelerator_->TestForAccelerator(event.id, event.mods, false, shortcut);
-        if (!tools_.empty() && tools_.back() && tools_.back()->TakesKeyOnSimThread(event.id, event.mods)) return event.id != 0x1b || StackOnSimThread();
-        if (!keyAccelerator_ || !keyAccelerator_->TestForAccelerator(event.id, event.mods, true, shortcut)) return false;
-        if (CommandOnSimThread(shortcut.type)) return true;
-        int zoom = 0, rotation = 0;   // one that only zooms or turns the view: the next step makes it
-        return ZoomsOrTurns(shortcut.type) && host_ && host_->AskedView(zoom, rotation);
+    if (event.Key()) {   // all are taken (ToolsHandle), but an Escape that would end a tool which cannot go here
+        if (event.kind != platform::ToolEventKind::KeyDown || event.id != 0x1b || tools_.empty()) return true;
+        return !tools_.back() || !tools_.back()->TakesKeyOnSimThread(event.id, event.mods) || StackOnSimThread();
     }
     const auto takes = [&](cSC4ViewInputControl* control) { return !control || control->TakesOnSimThread(event); };
     const platform::ToolState now = ToolsNow();
@@ -1532,18 +1525,19 @@ void cSC4View3DWin::ToolsHandle(const platform::ToolEvent& event) {
     if (event.kind == UpL) return ToolsUpL(event.x, event.y, event.mods);
     if (event.kind == Command) return event.item ? InvokeCatalogItemCommand(event.item, event.id, false) : (void)ProcessViewCommand(event.id, false);
     if (event.Key()) {
-        const bool down = event.kind == KeyDown;
+        const bool down = event.kind == KeyDown, simThread = platform::OnSimThread();
+        // A tool that came after the event was queued may hear keys or characters with the main thread only: all of it goes there.
+        if (simThread && !ToolsNow().keys) return ToMain([this, event] { ToolsHandle(event); });
         if (down ? ProcessKeyDown(event.id, event.mods) : ProcessKeyUp(event.id, event.mods)) return;
-        if (platform::OnSimThread() && (!down || event.ModifierKey())) return;
-        if (Shortcut(event.id, event.mods, down) || !down || platform::OnSimThread()) return;   // a key that goes up went on to the windows at once
-        cGZMessage key, unhandled;   // the rest of the window manager's ProcessKeyboardMessage
-        key.type = kGZMsgKeyDown;
-        key.param1 = event.id;
-        key.param2 = event.mods;
-        unhandled.type = kMsgViewKey;
-        unhandled.param2 = key.type;
-        unhandled.param3 = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(&key));
-        for (cIGZWin* window = GetParentWin(); window && !window->DoMessage(unhandled);) window = window->GetParentWin();
+        if (!simThread) return PassKeyOn(event.id, event.mods, down);
+        if (event.ModifierKey()) return;
+        cGZMessage bound;
+        const bool shortcut = keyAccelerator_ && keyAccelerator_->TestForAccelerator(event.id, event.mods, down, bound);
+        int zoom = 0, rotation = 0;   // one that changes the tools is made here, one that only zooms or turns the view by the next step
+        if (shortcut && (CommandOnSimThread(bound.type) || (ZoomsOrTurns(bound.type) && host_ && host_->AskedView(zoom, rotation))))
+            return (void)Shortcut(event.id, event.mods, down);
+        // A key that goes up with no shortcut went on to the windows at once (DoMessage).
+        if (shortcut || down) ToMain([this, id = event.id, mods = event.mods, down] { PassKeyOn(id, mods, down); });
         return;
     }
     toolsPress_ = event.press;
@@ -1554,6 +1548,40 @@ void cSC4View3DWin::ToolsHandle(const platform::ToolEvent& event) {
     platform::ToolReplyQueue().Make([this, press = event.press] {
         if (press == platform::ToolEventQueue().LastPress() && GZAmCapturing()) GZReleaseCapture();
     });
+}
+
+// What the window manager's ProcessKeyboardMessage does with a key that the view did not take.
+void cSC4View3DWin::PassKeyOn(std::uint32_t key, std::uint32_t modifiers, bool down) {
+    if (Shortcut(key, modifiers, down) || !down) return;
+    cGZMessage message, unhandled;
+    message.type = kGZMsgKeyDown;
+    message.param1 = key;
+    message.param2 = modifiers;
+    unhandled.type = kMsgViewKey;
+    unhandled.param2 = message.type;
+    unhandled.param3 = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(&message));
+    for (cIGZWin* window = GetParentWin(); window && !window->DoMessage(unhandled);) window = window->GetParentWin();
+}
+
+// The simulation thread hands over: the events behind wait in the queue until `step` is made (platform/ToolEvents.h). A city view that goes
+// drops the reply, the call and the queue together.
+void cSC4View3DWin::ToMain(std::function<void()> step) {
+    platform::ToolEventQueue().AwaitMain();
+    platform::ToolReplyQueue().Make([this, step = std::move(step)] {
+        const auto run = [step] {
+            step();
+            platform::ToolEventQueue().MainDone();
+        };
+        if (host_) host_->AskTurn(run);
+        else run();
+    });
+}
+
+const char* cSC4View3DWin::LeftName() const {
+    if (ToolsNow().router) return "tutorial";
+    for (auto tool = tools_.rbegin(); tool != tools_.rend(); ++tool)
+        if (const char* name = *tool ? (*tool)->LeftName() : nullptr) return name;
+    return "tools";
 }
 
 bool cSC4View3DWin::Shortcut(std::uint32_t key, std::uint32_t modifiers, bool down) {

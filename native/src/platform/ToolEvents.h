@@ -6,7 +6,7 @@
 // without a turn (Call: the speed, a pause), the view's commands that change the tool stack (its id: the tool is made where the command is
 // carried out), and the keys, while all tools hear them so (ToolState::keys): all in the same order. A change of the stack in a turn hands
 // on first what waits here. A dialog that a tool opens (Ask) is the main thread's, in a turn; its answer comes back through this queue,
-// before the events behind it.
+// before the events behind it. A key that ends at a shortcut or the windows goes on to the main thread (AwaitMain), before those behind it.
 // The tools' answers for the windows (texts at the pointer, the cost, the cursor, the capture) go the other way through ToolReplies.
 #pragma once
 
@@ -101,7 +101,7 @@ public:
                 const std::lock_guard<std::mutex> lock(mutex_);
                 CityLockData().toolEvents.store(false, std::memory_order_relaxed);
                 turn_.store(false, std::memory_order_relaxed);
-                if (waiting_.empty() || CityLockData().asking) return;
+                if (waiting_.empty() || CityLockData().asking || AwaitsMain()) return;
                 event = waiting_.front();
             }
             const bool taken = takes(std::as_const(event));
@@ -168,9 +168,23 @@ public:
         }
         citylock::Wake(CityLockData());
     }
+    // The rest of the event now handled is the main thread's (a key's shortcut or parent windows): those behind it wait until it says so.
+    void AwaitMain() { awaitsMain_.store(true, std::memory_order_relaxed); }   // the city's owner, in Drain's handle
+    bool AwaitsMain() const { return awaitsMain_.load(std::memory_order_relaxed); }
+    void MainDone() {
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            awaitsMain_.store(false, std::memory_order_relaxed);
+            CityLockData().toolEvents.store(!waiting_.empty() || !answers_.empty(), std::memory_order_relaxed);
+        }
+        citylock::Wake(CityLockData());
+    }
+    // Who did not take the event that waits for the main thread (platform/LeftAllowed.h's names). Set by `takes`.
+    void Refused(const char* name) { refusedBy_.store(name, std::memory_order_relaxed); }
+    const char* RefusedBy() const { return refusedBy_.load(std::memory_order_relaxed); }
     bool Empty() {   // tests and a test script's input verbs
         const std::lock_guard<std::mutex> lock(mutex_);
-        return waiting_.empty();
+        return waiting_.empty() && !AwaitsMain();
     }
     bool Handling() const { return handling_ != 0; }   // the city's owner: inside Drain
     // The mouse's capture. The window manager has it, on the main thread, which takes it at a press if the tools will and gives it back at the
@@ -196,6 +210,7 @@ public:
         ++drops_;
         CityLockData().asking = false;
         turn_.store(false, std::memory_order_relaxed);
+        awaitsMain_.store(false, std::memory_order_relaxed);
         CityLockData().toolEvents.store(false, std::memory_order_relaxed);
         changing_.store(0, std::memory_order_relaxed);
         changed_ = 0;
@@ -239,6 +254,8 @@ private:
     std::uint32_t drops_ = 0;   // with the city lock
     Waits waits_;
     std::atomic<bool> turn_{false};   // changed under mutex_
+    std::atomic<bool> awaitsMain_{false};
+    std::atomic<const char*> refusedBy_{"tools"};
     std::atomic<std::uint64_t> state_{0};
     int handling_ = 0;         // with the city lock
     bool captured_ = false;    // the same

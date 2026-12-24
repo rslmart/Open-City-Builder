@@ -25,7 +25,9 @@ void HandleToolEvents() {
     const auto takes = [threaded](const platform::ToolEvent& event) {
         if (threaded) TakeCameraMail();   // it may have come with this event, since the last one
         const sc4::cSC4View3DWin* view = platform::OnMainThread() || event.kind == Call ? nullptr : CityView3DWin();
-        return !view || view->ToolsTake(event);
+        if (!view || view->ToolsTake(event)) return true;
+        platform::ToolEventQueue().Refused(view->LeftName());
+        return false;
     };
     bool pressed = false;
     platform::ToolEventQueue().Drain(takes, [&](const platform::ToolEvent& event) {

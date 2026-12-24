@@ -888,6 +888,7 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
         return true;
     }
     void AskCity(std::function<void()> call) override { native::AskCity(std::move(call)); }
+    void AskTurn(std::function<void()> call) override { native::AskTurn(std::move(call)); }
     bool PaintsWithoutTurn() override { return native::PaintsWithoutTurn(); }
     bool ScrollsWithoutTurn() override {
         const sc4::cSC43DRender* render = native::CityRenderer();

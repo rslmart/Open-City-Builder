@@ -1,11 +1,16 @@
 // The events for the city view's tools (platform/ToolEvents.h) with a fake simulation: they are handed on in order between two ticks and
-// while the simulation is paused, a turn takes them first, and they go with the view.
+// while the simulation is paused, a turn takes them first, and they go with the view. So does the migration's take by name
+// (platform/LeftAllowed.h), and a key whose end is the main thread's keeps its place.
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <thread>
 #include <vector>
 
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "platform/LeftAllowed.h"
 #include "platform/ToolEvents.h"
 
 using namespace platform;
@@ -32,6 +37,7 @@ struct Fake final : CityWorkerHooks {
             CHECK(OwnsCityLock());
             if (event.kind == ToolEventKind::Call) return event.call();
             seen.push_back(event.x);
+            if (event.x == 90 && !OnMainThread()) ToolEventQueue().AwaitMain();   // a key whose shortcut is the main thread's
             onWorker += !OnMainThread();
             ++handled;
         });
@@ -52,6 +58,19 @@ int main() {
     const ToolState state{0xa766c101, 3, true, false, true, false, true};
     ToolEventQueue().Publish(state);
     CHECK(ToolEventQueue().State() == state);
+
+    // the closed list: a name on it passes the thread check, another stops the program
+    CHECK(LeftAllowed("tool:network") && LeftAllowed("window:2988bc85") && !LeftAllowed("keys") && !LeftAllowed("window:00000000"));
+    const auto passes = [](const char* name) {
+        const pid_t child = fork();
+        if (child == 0) {
+            AssertLeftAllowed(name);
+            _exit(0);
+        }
+        int status = 0;
+        return waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    };
+    CHECK(passes("posted") && !passes("keys"));
 
     Fake fake;
     CityStartWorker(SimThreadMode::Normal, &fake);
@@ -104,11 +123,67 @@ int main() {
     fake.Hand();
     CHECK((std::vector<int>(fake.seen.end() - 3, fake.seen.end()) == std::vector<int>{70, -70, 71}));
 
+    // the take by name, at the frame's boundary: a queued answer, then the refused event and the two behind it
+    ToolEventQueue().hold = [](const std::function<void()>&) {};   // the dialog is shown here
+    {
+        const CityReleaseWindow window;
+        Push(80);
+        CHECK(Wait([&] { return ToolEventQueue().WaitsForTurn(); }));
+        Push(81);
+        Push(82);
+        {
+            const CityExclusive left("left:tool:query");
+            ToolEventQueue().Ask([&] { return ToolEvents::Answer([&] { fake.seen.push_back(-80); }); });
+            fake.Hand();
+            CHECK(fake.handled == 57);   // not while the dialog is asked
+            ToolEventQueue().ShowAsked();
+            fake.Hand();
+        }
+        CHECK(!OwnsCityLock() && !ToolEventQueue().WaitsForTurn() && ToolEventQueue().Empty());
+    }
+    CHECK(fake.handled == 60 && (std::vector<int>(fake.seen.end() - 4, fake.seen.end()) == std::vector<int>{-80, 80, 81, 82}));
+
+    // one whose end is the main thread's: those behind wait for it, also in a dialog's pump, and follow it
+    fake.refuses = false;
+    {
+        const CityReleaseWindow window;
+        Push(90);
+        Push(91);
+        Push(92);
+        CHECK(Wait([&] { return ToolEventQueue().AwaitsMain(); }));
+        Sleep(20);
+        CHECK(fake.handled == 61 && !CityLockWanted() && !ToolEventQueue().Empty());
+    }
+    fake.Hand();
+    CHECK(fake.handled == 61 && !ToolEventQueue().WaitsForTurn());
+    {
+        const CityReleaseWindow window;
+        ToolEventQueue().MainDone();
+        CHECK(Wait([&] { return fake.handled == 63; }));
+    }
+    CHECK((std::vector<int>(fake.seen.end() - 3, fake.seen.end()) == std::vector<int>{90, 91, 92}));
+
+    // the city is left with events held so: none of them runs, and the next city's do
+    {
+        const CityReleaseWindow window;
+        Push(90);
+        Push(93);
+        CHECK(Wait([&] { return ToolEventQueue().AwaitsMain(); }));
+        {
+            const CityExclusive leaving("leave");   // the view goes with the city, which the main thread has for it
+            ToolEventQueue().Drop();
+            CHECK(!ToolEventQueue().AwaitsMain() && ToolEventQueue().Empty());
+        }
+        Push(94);
+        CHECK(Wait([&] { return fake.handled == 65; }));
+    }
+    CHECK((std::vector<int>(fake.seen.end() - 2, fake.seen.end()) == std::vector<int>{90, 94}));
+
     // the view goes: nothing is handed on, and the tools are not known to take anything
     Push(54);
     ToolEventQueue().Drop();
     { const CityReleaseWindow window; Sleep(20); }
-    CHECK(fake.handled == 57 && !CityLockWanted() && ToolEventQueue().State() == ToolState{});
+    CHECK(fake.handled == 65 && !CityLockWanted() && ToolEventQueue().State() == ToolState{});
 
     CityShutdownRelease();
     std::printf("%s (%d failures)\n", failures ? "FAILED" : "all tool events tests passed", failures);
