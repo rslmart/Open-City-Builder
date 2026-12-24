@@ -124,20 +124,27 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
 }  // namespace
 
 void HandleToolEvents() {
+    using enum platform::ToolEventKind;
+    if (platform::OnMainThread()) platform::ToolReplyQueue().Run();   // a turn: what the tools said before comes first
     const auto takes = [](const platform::ToolEvent& event) {
         const sc4::cSC4View3DWin* view = platform::OnMainThread() ? nullptr : CityView3DWin();
-        return !view || view->ToolsTakeMove(event.x, event.y);
+        return !view || view->ToolsTake(event);
     };
-    platform::ToolEventQueue().Drain(takes, [](const platform::ToolEvent& event) {
+    bool pressed = false;
+    platform::ToolEventQueue().Drain(takes, [&](const platform::ToolEvent& event) {
         sc4::cSC4View3DWin* view = CityView3DWin();
         if (!view) return;
-        view->ToolsMove(event.x, event.y, event.mods);
-        // The rest of the window system's move (the host's SendCanvasMouseMessage): its one listener, the application, is the city's. The view
+        pressed = pressed || event.Pressed();
+        view->ToolsHandle(event);
+        // The rest of the window system's event (the host's SendCanvasMouseMessage): its one listener, the application, is the city's. The view
         // is the whole screen.
         cRZAutoRefCount<gz::cGZMouseMessage> message(new gz::cGZMouseMessage());
-        message->Initialize(kGZMsgMouseMove, cRZPoint{event.x, event.y}, event.mods, 0);
+        message->Initialize(event.kind == Move ? kGZMsgMouseMove : event.kind == DownL ? kGZMsgMouseDownL : kGZMsgMouseUpL, cRZPoint{event.x, event.y}, event.mods, 0);
         if (SL::spMS2) SL::spMS2->MessageSend(message.get());
     });
+    // What a drag marks is seen with the next step's picture: that step comes now if the last one is a picture's time ago.
+    platform::CityLockState& city = platform::CityLockData();
+    if (pressed && !platform::OnMainThread() && city.stepsAlone && platform::PerfNowMs() >= city.pace.stepAt + platform::kStepMs) city.stepAsked = true;
 }
 
 void PublishToolState() {

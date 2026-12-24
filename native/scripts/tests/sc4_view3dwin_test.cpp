@@ -5,6 +5,8 @@
 // the mission-panel / secondary-menu teardown, the progress screen, the animation recorder, the tool
 // invokers, the two picks, the global effect triggers, the frame (GZPaint) and DoMessage(cGZMessage&).
 // See src/sc4/View3DWin.h for the offsets, the seams and the quirks.
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -1171,8 +1173,10 @@ struct ControlLog {
     bool handleDownL = false, handleDownR = false, handleUpL = false, handleUpR = false, handleMove = false;
     bool selfScrolling = false;
     bool initResult = true;
-    bool hovers = false;
+    bool hovers = false, presses = false, captures = false;
     int refusedX = -1;
+    std::string heard;   // of the left button, and from which thread
+    void Hear(const char* what) { heard += std::string(platform::OnMainThread() ? "m:" : "s:") + what + ' '; }
 };
 struct TestControl final : cSC4ViewInputControl {
     explicit TestControl(ControlLog& log) : log_(log) {}
@@ -1193,13 +1197,25 @@ struct TestControl final : cSC4ViewInputControl {
         ++log_.keysUp; log_.keys.push_back(key); return log_.handleKeyUp;
     }
     bool OnMouseWheel(int, int, std::uint32_t, int) override { ++log_.wheels; return log_.handleWheel; }
-    bool OnMouseDownL(int, int, std::uint32_t) override { ++log_.downL; return log_.handleDownL; }
+    bool OnMouseDownL(int x, int, std::uint32_t) override {
+        ++log_.downL;
+        log_.Hear("down");
+        if (log_.captures && x < 300) SetCapture();   // beyond: nothing picked
+        return log_.handleDownL;
+    }
     bool OnMouseDownR(int, int, std::uint32_t) override { ++log_.downR; return log_.handleDownR; }
-    bool OnMouseUpL(int, int, std::uint32_t) override { ++log_.upL; return log_.handleUpL; }
+    bool OnMouseUpL(int, int, std::uint32_t) override {
+        ++log_.upL;
+        log_.Hear("up");
+        if (log_.captures) ReleaseCapture();
+        return log_.handleUpL;
+    }
     bool OnMouseUpR(int, int, std::uint32_t) override { ++log_.upR; return log_.handleUpR; }
-    bool OnMouseMove(int, int, std::uint32_t) override { ++log_.moves; return log_.handleMove; }
+    bool OnMouseMove(int, int, std::uint32_t) override { ++log_.moves; log_.Hear("move"); return log_.handleMove; }
     bool OnMouseExit() override { ++log_.mouseExits; return true; }
     bool HoverOnSimThread() override { return log_.hovers; }
+    bool PressOnSimThread() override { return log_.presses; }
+    bool CapturesOnPress() override { return log_.captures; }
     bool HoverOnSimThreadAt(int x, int) override { return x != log_.refusedX; }
     ControlLog& log_;
 };
@@ -1255,6 +1271,99 @@ struct FakeTextControl final : cGZWin, gz::cIGZWinText {
 
 }  // namespace
 cGZFramework* native::BootFramework() { return nullptr; }
+
+// The left button over the city with the simulation thread (built-in mod "simthread"): the tools hear of it there, in order; the main thread
+// has the capture from the press to the release, and what the tools show reaches the windows without a turn.
+struct ToolThread final : platform::CityWorkerHooks {
+    cSC4View3DWin* view = nullptr;
+    std::atomic<bool> stops{false};   // the simulation thread takes nothing: all waits for a turn
+    bool CanTick() override { return false; }
+    double MsUntilTick() override { return 0; }
+    std::uint32_t Tick(std::uint32_t) override { return 0; }
+    void HandleToolEvents() override {
+        if (platform::OnMainThread()) platform::ToolReplyQueue().Run();
+        platform::ToolEventQueue().Drain([&](const platform::ToolEvent& e) { return platform::OnMainThread() || (!stops && view->ToolsTake(e)); },
+                                         [&](const platform::ToolEvent& e) { view->ToolsHandle(e); });
+    }
+};
+void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, ControlLog& log) {
+    const auto wait = [](auto&& until) {
+        for (const double limit = platform::PerfNowMs() + 5000; !until() && platform::PerfNowMs() < limit;) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return until();
+    };
+    const auto done = [&] { return platform::ToolEventQueue().Empty(); };
+    auto* const self = view.AsIGZWin();
+    const bool routed = std::exchange(host.router.active, false);
+    log.captures = true;
+    platform::ToolEventQueue().Publish(view.ToolsNow());
+    CHECK(platform::ToolEventQueue().State().press && platform::ToolEventQueue().State().captures);
+    ToolThread hooks;
+    hooks.view = &view;
+    platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
+    log.heard.clear();
+    mgr.capture = nullptr;
+    {
+        const platform::CityReleaseWindow free;
+        CHECK(view.GZOnMouseDownL(10, 10, 0x10) && mgr.capture == self);   // at once: the moves after it are the view's
+        CHECK(view.GZOnMouseMove(900, 10, 0x10) && view.GZOnMouseUpL(900, 10, 0) && mgr.capture == nullptr);
+        CHECK(wait(done));
+        // nothing picked: the tool did not capture, so the main thread lets go
+        CHECK(view.GZOnMouseDownL(310, 10, 0x10) && mgr.capture == self && wait(done));
+    }
+    CHECK(log.heard == "s:down s:move s:up s:down ");
+    platform::ToolReplyQueue().Run();
+    CHECK(mgr.capture == nullptr);
+    // the answer to an earlier press does not end the capture of a later one
+    log.heard.clear();
+    hooks.stops = true;
+    {
+        const platform::CityReleaseWindow free;
+        CHECK(view.GZOnMouseDownL(310, 10, 0x10) && view.GZOnMouseUpL(310, 10, 0) && view.GZOnMouseDownL(11, 10, 0x10));
+        CHECK(wait([] { return platform::ToolEventQueue().WaitsForTurn(); }) && log.heard.empty());
+    }
+    // a change of the tools: what waits is the old tool's
+    ControlLog nextLog;
+    auto* next = new TestControl(nextLog);
+    next->AddRef();
+    CHECK(view.SetCurrentViewInputControl(next, 0));
+    CHECK(log.heard == "m:down m:up m:down " && nextLog.heard.empty() && done());
+    CHECK(view.RemoveCurrentViewInputControl(false) && mgr.capture == nullptr);
+    next->Release();
+    hooks.stops = false;
+    // the cost and the text at the pointer, from the simulation thread: nothing until the main thread's next frame
+    host.funds = 100;
+    std::atomic<bool> said{false};
+    struct Says final : cSC4ViewInputControl {
+        cSC4View3DWin& view;
+        std::atomic<bool>& said;
+        Says(cSC4View3DWin& v, std::atomic<bool>& s) : view(v), said(s) {}
+        bool HoverOnSimThread() override { return true; }
+        bool OnMouseMove(int, int, std::uint32_t) override {
+            const cRZString text("12 buildings");
+            view.SetCursorText(77, 0, nullptr, &text, 0);
+            view.SetCostIndicator(400);
+            said = true;
+            return true;
+        }
+    };
+    auto* says = new Says(view, said);
+    says->AddRef();
+    CHECK(view.SetCurrentViewInputControl(says, 0));
+    {
+        const platform::CityReleaseWindow free;
+        CHECK(view.GZOnMouseMove(20, 20, 0) && wait([&] { return said.load(); }));
+        CHECK(View3DWinTestAccess::CostState(view) == 0);
+        platform::ToolReplyQueue().Run();
+        CHECK(View3DWinTestAccess::CostState(view) == 1 && View3DWinTestAccess::CostColorState(view) == 1 && View3DWinTestAccess::CursorText(view).size() == 1);
+    }
+    view.ClearCursorText(77);
+    view.ClearCostIndicator(false);
+    CHECK(view.RemoveCurrentViewInputControl(false));
+    says->Release();
+    platform::ToolEventQueue().Drop();
+    platform::CityShutdownRelease();
+    host.router.active = routed;
+}
 
 int main() {
     FakeHost host;
@@ -2070,7 +2179,8 @@ int main() {
 
         // Port (built-in mod "simthread"): a move needs no turn when every tool that hears it says so, away from the edges and with no
         // tutorial; the simulation thread asks them again for the point.
-        const auto free = [&](int x, int y) { platform::ToolEventQueue().Publish(view->ToolsNow()); return view->HoversFree(x, y); };
+        const auto free = [&](int x, int y) { platform::ToolEventQueue().Publish(view->ToolsNow()); return view->HoversFree(x, y) && platform::ToolEventQueue().State().hover; };
+        const auto takes = [&](int x, std::uint32_t mods = 0) { return view->ToolsTake({platform::ToolEventKind::Move, x, 50, mods}); };
         const std::uint8_t edges = std::exchange(host.preferences[kPrefsEdgeScrollEnabled], std::uint8_t{1});
         const bool routed = std::exchange(host.router.active, false);
         stackLog.hovers = true;
@@ -2078,12 +2188,17 @@ int main() {
         persistLog.hovers = true;
         persistLog.refusedX = 60;
         CHECK(free(50, 50) && free(60, 50) && !free(1, 50) && !free(50, view->GetH() - 1));
-        CHECK(view->ToolsTakeMove(50, 50) && !view->ToolsTakeMove(60, 50));
+        CHECK(takes(50) && !takes(60) && !takes(50, 0x10));
+        stackLog.presses = persistLog.presses = true;
+        CHECK(takes(50, 0x10));
         host.router.active = true;
-        CHECK(!free(50, 50) && !view->ToolsTakeMove(50, 50));
+        CHECK(!free(50, 50) && !takes(50) && !takes(50, 0x10));
         platform::ToolEventQueue().Drop();
         host.router.active = routed;
         host.preferences[kPrefsEdgeScrollEnabled] = edges;
+        TestToolsOnSimThread(*view, mgr, host, stackLog);
+        stackLog = {};
+        persistLog = {};
 
         // The router (SL::spCity vslot 0x290) sees every button first; while it is active and refuses the
         // point the view consumes the event and the tools never see it.

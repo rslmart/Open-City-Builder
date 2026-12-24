@@ -942,10 +942,10 @@ public:
     void SetLastSelectedBuilding(std::uint32_t building) override; // @ 0x100793b14
     void SetLastSelectedLot(std::uint32_t lot) override;           // @ 0x100793b28
 
-    // --- port (built-in mod "simthread", platform/ToolEvents.h): the mouse over the city with no button down
-    bool HoversFree(int x, int y) const;   // a move to this point of the screen needs no turn (the main thread, without the city)
-    bool ToolsTakeMove(int x, int y) const;   // the simulation thread may hand its tools' part on (the city's owner)
-    void ToolsMove(int x, int y, std::uint32_t modifiers);   // the tools' part of a move (the city's owner)
+    // --- port (built-in mod "simthread", platform/ToolEvents.h): the mouse over the city, no button down or the left one
+    bool HoversFree(int x, int y) const;   // the view does not scroll nor begin to at this point of the screen (the main thread, without the city)
+    bool ToolsTake(const platform::ToolEvent& event) const;   // the simulation thread may hand it to its tools (the city's owner)
+    void ToolsHandle(const platform::ToolEvent& event);   // the tools' part of an event (the city's owner)
     platform::ToolState ToolsNow() const;  // the same
 
     // --- cGZWin overrides
@@ -1028,6 +1028,10 @@ public:
     void SetCostIndicator(std::uint32_t cost, std::uint32_t required) override;   // Mac i386 0x0051ff7a
     void ClearCostIndicator(bool paid) override;                   // Mac i386 0x0051fef2
     void RenderCostIndicator();                                    // Mac i386 0x0051fbee
+    void ToolsMove(int x, int y, std::uint32_t modifiers);   // the tools' parts of GZOnMouseMove, GZOnMouseDownL and GZOnMouseUpL
+    void ToolsDownL(int x, int y, std::uint32_t modifiers);
+    void ToolsUpL(int x, int y, std::uint32_t modifiers);
+    void ShowCostIndicator(std::uint32_t cost, std::uint32_t color);   // the windows' part of SetCostIndicator (main thread)
     void SetCostIndicatorAlpha(std::uint8_t alpha);                // Mac i386 0x0051c988
     void CreateProgressScreen(bool flag);                          // @ 0x100780910
     void UpdateProgressMessage();                                  // @ 0x100788d98
