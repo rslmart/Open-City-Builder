@@ -239,6 +239,15 @@ bool cSC4CameraControl::ClampTargetToCity() {
     return true;
 }
 
+// The camera is worked out again without messages (the pitch is only read there) and the target is kept over the city. Then one target
+// update tells the terrain view, the model maker and the renderer (its visible terrain) that the visible area changed, as a scroll
+// does; the mod sends the camera-updated message for this.
+void cSC4CameraControl::SettleModernCamera() {
+    UpdateCameraPosition(kCameraUpdateCitySize);
+    ClampTargetToScrollBounds();
+    UpdateCameraPosition(kCameraUpdateTarget);
+}
+
 void cSC4CameraControl::ConvertWorldPointToCameraPlanePoint(const cS3DVector3& world, cS3DVector2& out) {
     const float x = world.x, y = world.y, z = world.z;
     const cS3DTransform& v = camera_->ViewXform();

@@ -123,6 +123,7 @@
 #include "rz/cRZTimer.h"
 #include "sc4/CameraControl.h"
 #include "sc4/ISC4WinCalloutBox.h"
+#include "sc4/ModernCamera.h"
 #include "sc4/RenderProperties.h"
 #include "sc4/ViewInputControl.h"
 
@@ -821,6 +822,7 @@ public:
     // Port: the built-in mod "moderncamera" is on: the wheel zooms smoothly and a middle-button drag tilts the view
     // (sc4/ModernCamera.h).
     virtual bool ModernCameraOn() { return false; }
+    virtual bool AskCamera(const sc4::moderncamera::Ask& ask) { (void)ask; return false; }   // with "simthread", as AskView: true: the next step does it
     // The city terrain's lowest and highest altitude (cSTETerrain +0x90 / +0x94); false without a terrain.
     virtual bool TerrainHeightRange(float& low, float& high) { (void)low; (void)high; return false; }
     virtual bool PopupModalDialogsEnabled() = 0;                      // SC4GetPopupModalDialogsEnabled
@@ -1035,6 +1037,7 @@ public:
     void UpdateModernCamera();
     bool AskView(std::optional<int> zoom, int zoomBy, int turnBy);   // port: false: not now, the caller does it
     void SwitchModernCamera(bool on);   // may change the zoom
+    bool AskCamera(moderncamera::Ask ask);
     void ModernCameraZoom(float wheelNotches);
     void DoTemporarySimHiddenPause();                              // @ 0x1007819e0
     // the frame log's view state (SC4_PERFLOG)

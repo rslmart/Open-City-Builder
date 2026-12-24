@@ -172,6 +172,7 @@ public:
     void ClampTargetToScrollBounds();                                // 0x10076ccca
     // Port (built-in mod "moderncamera"): moves a view target outside the city onto its edge; true when it moved.
     bool ClampTargetToCity();
+    void SettleModernCamera();   // ... after its pitch, its magnification or the terrain's heights changed
     void SendViewChangeMessage() { SendPostViewChangeMessage(kCameraUpdateGeneral); }   // 0x10076ce08
 
     // state the other view classes read

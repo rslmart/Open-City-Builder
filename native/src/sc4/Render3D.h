@@ -144,6 +144,7 @@
 #include "sc4/MoverScene.h"
 #include "sc4/DrawContext.h"
 #include "sc4/EffectDescriptions.h"
+#include "sc4/ModernCamera.h"
 #include "sc4/QuadGrid.h"
 #include "sc4/SCProperty.h"
 #include "sc4/ViewUtilities.h"
@@ -221,6 +222,8 @@ public:
         (void)origin; (void)direction; (void)out; (void)includeWater;
         return false;
     }
+    // Port (built-in mod "moderncamera"): the terrain's lowest and highest point. False without a terrain.
+    virtual bool TerrainHeights(float& low, float& high) { (void)low; (void)high; return false; }
     // The city's cell counts (i386 +0x19c vslots 0x1c / 0x20, PickTerrainAlways's clip box). False without a city.
     virtual bool CityCellCounts(int& x, int& z) { (void)x; (void)z; return false; }
     // SL::spCity vslots 0x164 / 0x168 (the city's size in metres; DoMessage 0x26d31ec1). False without a city.
@@ -715,10 +718,10 @@ public:
     bool ShowsCityView() const { return cityView_ == shownView_; }   // the picture's zoom and rotation are the city's
     SC4ViewUtilities* ViewUtilitiesOf(const cSC4CameraControl* control) { return control && control == drawnControl_.get() ? &drawnView_ : viewUtilities_; }
     void TakeCameraMail();                              // the city's side: before what goes by the camera
-    bool ZoomsFreely() const;                           // main thread, for the next two
-    bool StepZooms() const;                             // ... and the simulation thread
+    bool AsksFreely() const { return platform::OnMainThread() ? ScrollsFreely() : StepsStatics(); }   // for the next three
     sc4::CameraZoomRotation AskedView();                // the newest view asked for, else the one there is; the zoom is the virtual one
     void AskView(const sc4::CameraZoomRotation& view);
+    void AskCamera(const sc4::moderncamera::Ask& ask);  // the same for the tilt and the wheel of the mod "moderncamera"
     void TakeViewMail();                                // the simulation thread's: at the start of a step
     void TakeCityView();                                // with the city, before a turn's picture: a step has made a view that was not shown yet
     void SetFreeDraw(bool allowed) { freeDraw_ = allowed; }   // Frame()'s own picture: the simulation thread may tick while it is drawn
@@ -930,6 +933,9 @@ private:
     std::mutex mailMutex_;                          // of the next
     std::optional<cS3DVector3> mailed_;
     std::optional<sc4::CameraZoomRotation> mailedView_;
+    std::optional<sc4::moderncamera::Ask> mailedCamera_;
+    bool ViewMailed() const { return mailedView_ || mailedCamera_; }
+    void NoteAsk();
     sc4::CameraZoomRotation takenView_;             // (its last)
     // The views that were asked for, counted: the city's camera has the first of these, the drawing shows the second.
     std::atomic<std::uint32_t> cityView_{0}, shownView_{0};

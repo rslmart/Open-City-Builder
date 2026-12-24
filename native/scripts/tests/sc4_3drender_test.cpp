@@ -767,6 +767,13 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         bool PickTerrain(const cS3DVector3&, const cS3DVector3&, cS3DVector3&) override { return false; }
     } viewHost;
     viewHost.render = render;
+    const auto magnify = [&](float tilted, float notches) {   // a middle-button drag and the wheel, as the window has them in a turn
+        sc4::moderncamera::AddPitch(control->PitchAngle(), tilted);
+        const sc4::moderncamera::ZoomTarget to = sc4::moderncamera::ZoomInView(control->Zoom(), control->GetCustomMagnification(), notches, 0, 5);
+        control->SetZoom(static_cast<float>(to.zoom));
+        control->SetCustomMagnification(to.magnification);
+        control->SettleModernCamera();
+    };
     const auto tilt = [&](bool on) {   // the mod "moderncamera" goes on and the player tilts the view to a steep pitch; and it goes off
         cRZMessage2Standard ready;   // the city's size, by which a steep grid is laid out
         ready.SetType(0x26d31ec1);
@@ -829,6 +836,11 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             tilt(on);
             turnGround();
             pictures.push_back(frame(false));
+            if (!on) break;
+            magnify(-0.3f, 24.0f);
+            turnGround();
+            pictures.push_back(frame(false));
+            control->SetZoomAndRotation(1, 0);
         }
     } else {
         const auto takes = [&] { return render->TakesStep() && (ground.Prepare(), true); };   // PlotFrame
@@ -915,7 +927,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         const auto needed = lock.needs[static_cast<int>(platform::CityNeedReason::Store)];
         const auto ask = [&](const sc4::CameraZoomRotation& view, const std::function<void()>& meanwhile = {}) {
             const std::vector<std::string> old = frame(false);
-            CHECK(render->ZoomsFreely());
+            CHECK(render->AsksFreely());
             render->AskView(view);
             const auto asked = [&] { return render->AskedView().zoom == view.zoom && render->AskedView().rotation == view.rotation; };
             CHECK(asked() && frame(false) == old && render->ViewWaits(false));
@@ -935,7 +947,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         };
         for (const sc4::CameraZoomRotation& view : kAskedViews) pictures.push_back(ask(view));
         for (const bool on : {true, false}) {   // another pitch is another view: the old picture until the step's whole one of it
-            const std::vector<std::string> old = pictures.back();
+            const std::vector<std::string> old = frame(false);
             const float offset = render->FixedViewToContainerY(0);
             step([&] {
                 tilt(on);
@@ -952,6 +964,22 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             CHECK(frame(false) == old && takes());
             pictures.push_back(frame(false));
             CHECK(render->GetCameraControl()->PitchAngle() == control->PitchAngle() && render->DrawingCauses() == 0 && frame(false) == pictures.back());
+            if (!on) break;
+            // the player tilts and zooms on without a turn: what was asked for by the next step adds up, across a zoom stage too
+            render->AskCamera({.tilt = -0.1f, .notches = 11.0f});
+            render->AskCamera({.tilt = -0.2f, .notches = 13.0f});
+            CHECK(render->ViewWaits(false) && render->AsksFreely() && frame(false) == pictures.back());
+            step([&] { render->TakeViewMail(); publish(); CHECK(render->PictureCauses() == 0 && render->AsksFreely()); });
+            CHECK(control->Zoom() == 2 && control->GetCustomMagnification() > 1.2f && control->GetCustomMagnification() < 1.4f && render->DrawingCauses() == 0);
+            CHECK(frame(false) == pictures.back() && takes());
+            pictures.push_back(frame(false));
+            CHECK(!render->ViewWaits(false) && render->AskedView().zoom == control->GetVirtualZoom());
+            render->AskCamera({.notches = 2.0f});   // before a key for a shipped zoom level: that has the last word
+            render->AskCamera({.level = true});
+            step([&] { render->TakeViewMail(); CHECK(control->GetCustomMagnification() == 1.0f && control->Zoom() == 2); });
+            render->AskView({1, 0});
+            step([&] { render->TakeViewMail(); publish(); });
+            CHECK(takes() && !frame(false).empty());
         }
         // The view scrolls while the other one is on its way: that one shows the place where the scroll has come to, and so does the city.
         cS3DVector3 target;
@@ -972,7 +1000,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         frame(false);
         // the simulation thread asks for one itself (a key that came with the tools' events)
         step([&] {
-            CHECK(render->StepZooms());
+            CHECK(render->AsksFreely());
             render->AskView({3, 1});
             CHECK(render->AskedView().zoom == 3 && render->AskedView().rotation == 1);
             render->TakeViewMail();
@@ -3594,7 +3622,7 @@ int main() {
                     platform::CityLockData().stepsAlone = true;
                     for (const bool withStore : {true, false}) {
                         const auto original = KeptPictures(store, withStore, nullptr), shown = KeptPictures(store, withStore, step);
-                        const char* const names[] = {"before", "after", "shaken", "shaken on", "after the shake", "zoomed", "2/0", "2/1", "5/1", "4/1", "0/3", "1/0", "tilted", "level again"};
+                        const char* const names[] = {"before", "after", "shaken", "shaken on", "after the shake", "zoomed", "2/0", "2/1", "5/1", "4/1", "0/3", "1/0", "tilted", "tilted and magnified", "level again"};
                         CHECK(original.size() == std::size(names) && shown.size() == std::size(names));
                         for (std::size_t i = 0; i < std::size(names); ++i) {
                             CHECK(original[i].size() >= 5 && (i == 0 || original[i] != original[i - 1]));

@@ -1140,6 +1140,10 @@ struct FakeHost final : IView3DWinHost {
         return freeView.has_value();
     }
     void AskView(int zoom, int rotation) override { freeView = {zoom, rotation}; }
+    bool modernCamera = false;
+    moderncamera::Ask freeCamera;
+    bool ModernCameraOn() override { return modernCamera; }
+    bool AskCamera(const moderncamera::Ask& ask) override { return freeView && (freeCamera.Add(ask), true); }
     bool withoutTurn = false, freeScroll = false;
     std::vector<float> freeScrolls;
     bool PaintsWithoutTurn() override { return withoutTurn; }
@@ -1469,6 +1473,21 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         CHECK(takes(kGZMsgMouseExit, 0) && takes(kGZMsgMouseMove, 0x10) && !takes(kGZMsgMouseMove, 0x20) && !takes(kGZMsgMouseWheel, 0) && !takes(kGZMsgMouseDownR, 0));
         host.freeView = {2, 0};   // a step can make the view: the wheel needs no turn
         CHECK(takes(kGZMsgMouseWheel, 0));
+        {   // so do the tilt and the wheel of the mod "moderncamera": they are asked for, and the city's camera is not touched
+            CHECK(!takes(kGZMsgMouseMove, 0x40));
+            moderncamera::SetOn(true);
+            CHECK(takes(kGZMsgMouseMove, 0x40) && !takes(kGZMsgMouseMove, 0x20));
+            const float pitch = moderncamera::g_state.pitch;
+            {
+                const platform::CityReleaseWindow free;
+                CHECK(view.GZOnMouseMove(20, 20, 0x40) && view.GZOnMouseMove(20, 60, 0x40) && view.GZOnMouseWheel(20, 60, 0, 240));
+            }
+            CHECK(std::fabs(host.freeCamera.tilt - 40.0f * moderncamera::kMouseRotationSensitivity) < 1e-6f && host.freeCamera.notches == 2.0f);
+            CHECK(host.freeView == (std::pair<int, int>{2, 0}) && moderncamera::g_state.pitch == pitch && !host.freeCamera.level);
+            CHECK(!view.ProcessViewCommand(0x6a935cbf) && host.freeView == (std::pair<int, int>{1, 0}) && host.freeCamera.level && host.freeCamera.notches == 0.0f);
+            moderncamera::SetOn(false);
+            host.freeView = {2, 0};
+        }
         host.freeView.reset();
         const platform::CityReleaseWindow free;
         log.heard.clear();
@@ -2704,8 +2723,14 @@ int main() {
         CHECK(!view->NeedsTurn());   // that paint scrolled: the two seconds began again
         host.freeScroll = false;
         CHECK(view->NeedsTurn() && view->GZPaint() && host.freeScrolls.size() == 2);   // stays, for the turn
-        host.withoutTurn = host.holdCityWork = false;
         View3DWinTestAccess::Scrolling(*view) = false;
+        CHECK(view->GZPaint() && !view->NeedsTurn());
+        host.modernCamera = true;   // the Mods window: a paint without the city asks for the turn that turns the camera over
+        CHECK(view->GZPaint() && view->NeedsTurn() && !moderncamera::On());
+        host.withoutTurn = host.holdCityWork = false;
+        CHECK(view->GZPaint() && moderncamera::On() && !view->NeedsTurn());
+        host.modernCamera = false;
+        CHECK(view->GZPaint() && !moderncamera::On() && !view->NeedsTurn());
         View3DWinTestAccess::Stopping(*view) = false;
         View3DWinTestAccess::PaintEnabled(*view) = false;
         View3DWinTestAccess::SimHidden(*view) = false;              // do not carry it into Shutdown

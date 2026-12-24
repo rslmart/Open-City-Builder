@@ -152,6 +152,27 @@ inline ZoomTarget ZoomByNotches(int zoom, float magnification, float wheelNotche
     return {targetZoom, targetMagnification};
 }
 
+// ... inside the view's own limits. The upper one is a virtual zoom (4 at the lowest texture quality): above 1.5 the top stage counts as the next.
+inline ZoomTarget ZoomInView(int zoom, float magnification, float wheelNotches, int zoomMin, int zoomMax) {
+    ZoomTarget target = ZoomByNotches(zoom, magnification, wheelNotches, std::max(zoomMin, 0), std::min(zoomMax, 4));
+    if (target.zoom >= zoomMax && target.magnification > 1.5f) target.magnification = 1.5f;
+    return target;
+}
+
+// Port (built-in mod "simthread"): what the player asks of the camera without a turn; the next step does it (cSC43DRender::TakeViewMail).
+struct Ask {
+    float tilt = 0.0f, notches = 0.0f;   // both add up
+    int zoomMin = 0, zoomMax = 5;        // the view's limits
+    bool level = false;                  // a key asked for a shipped zoom level: the magnification inside the stage goes first
+    void Add(const Ask& more) {
+        notches = (more.level ? 0.0f : notches) + more.notches;
+        level = level || more.level;
+        tilt += more.tilt;
+        zoomMin = more.zoomMin;
+        zoomMax = more.zoomMax;
+    }
+};
+
 // GetOnScreenZoomLevel: the doublings of on-screen size from stage 0 at magnification 1. `stagePixels` is
 // kViewportCellPixelWidth (the mod's kZoomStageLevels are the same ratios, measured). The mod also subtracts its ortho
 // fit factor, cos|yaw| + sin|yaw| (CityWidthFromOrthoView here); the yaw is the table's in every view until free

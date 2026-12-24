@@ -2373,7 +2373,7 @@ void RunInputScript(const std::string& all) {
             PlayInput([v, command = it->second.first, hold] {
                 const auto run = [v, command] { v->ProcessViewCommand(command); };
                 const sc4::cSC43DRender* render = native::CityRenderer();
-                if (!FreeOfCity() || (render && render->ZoomsFreely() && native::HeldInput().Empty() && platform::ToolEventQueue().State().depth == 0))
+                if (!FreeOfCity() || (render && render->AsksFreely() && native::HeldInput().Empty() && platform::ToolEventQueue().State().depth == 0))
                     run();
                 else native::AskTurn(run);
                 for (int i = 0; i < hold; ++i) { Frame(); Nap(); }
@@ -2572,11 +2572,11 @@ void ReportUnsupportedDriverCalls() {
 }
 
 // The script's camera verbs with the simulation thread (app/ScriptView.h): `move` on the drawing's camera, `held` on the city's where the
-// view cannot (zooms: the wheel's and the keys' way, else the scroll's). False: no simulation thread.
-bool MoveViewAsAPlayer(std::function<void()> move, std::function<void()> held, bool zooms = false, int times = 1) {
-    const auto free = [zooms] {
+// view cannot. False: no simulation thread.
+bool MoveViewAsAPlayer(std::function<void()> move, std::function<void()> held, int times = 1) {
+    const auto free = [] {
         const sc4::cSC43DRender* render = native::CityRenderer();
-        return gAppWindow && gAppWindow->View3D() && !native::GraphicsDrawPaused() && render && (zooms ? render->ZoomsFreely() : render->ScrollsFreely());
+        return gAppWindow && gAppWindow->View3D() && !native::GraphicsDrawPaused() && render && render->ScrollsFreely();
     };
     const auto waits = [] {
         sc4::cSC43DRender* render = native::CityRenderer();
@@ -3474,8 +3474,8 @@ int RunScenario(const std::string& path) {
                 const int wanted = rotation & 3, before = camera->Rotation();
                 const auto held = [camera, wanted] { camera->SetZoomAndRotation(camera->Zoom(), wanted); };
                 const auto asked = [wanted] { gAppWindow->View3D()->AskView({}, 0, (wanted - native::CityRenderer()->AskedView().rotation) & 3); };
-                const bool ok = MoveViewAsAPlayer(asked, held, true) ? before != wanted && camera->Rotation() == wanted
-                                                                     : camera->SetZoomAndRotation(camera->Zoom(), wanted);
+                const bool ok = MoveViewAsAPlayer(asked, held) ? before != wanted && camera->Rotation() == wanted
+                                                               : camera->SetZoomAndRotation(camera->Zoom(), wanted);
                 std::printf("rotate %d: %s\n", wanted, ok ? "set" : "refused");
                 WaitForViewModels();
             }
@@ -3488,8 +3488,8 @@ int RunScenario(const std::string& path) {
                 const auto held = [camera, zoom] { camera->SetZoomAndRotation(zoom, camera->Rotation()); };
                 const auto asked = [zoom] { gAppWindow->View3D()->AskView(zoom, 0, 0); };
                 // (the view clamps a level that it does not have; the camera refuses it)
-                const bool ok = zoom >= 0 && zoom <= 4 && MoveViewAsAPlayer(asked, held, true) ? before != zoom && camera->Zoom() == zoom
-                                                                                             : camera->SetZoomAndRotation(zoom, camera->Rotation());
+                const bool ok = zoom >= 0 && zoom <= 4 && MoveViewAsAPlayer(asked, held) ? before != zoom && camera->Zoom() == zoom
+                                                                                       : camera->SetZoomAndRotation(zoom, camera->Rotation());
                 std::printf("zoom %d: %s (now %d)\n", zoom, ok ? "ok" : "refused", camera->Zoom());
                 WaitForViewModels();
             }
@@ -3508,7 +3508,7 @@ int RunScenario(const std::string& path) {
             sc4::cSC4CameraControl* camera = gAppWindow && gAppWindow->View3D() ? gAppWindow->View3D()->CameraControl() : nullptr;
             const float angle = degrees * 3.14159265f / 180.0f;
             const auto held = [camera, angle, distance] { camera->ScrollByViewportAngle(angle, distance); };
-            if (camera && !MoveViewAsAPlayer([angle, distance] { native::CityRenderer()->ScrollView(angle, distance); }, held, false, count))
+            if (camera && !MoveViewAsAPlayer([angle, distance] { native::CityRenderer()->ScrollView(angle, distance); }, held, count))
                 for (int i = 0; i < count; ++i) { held(); Frame(); }
             if (camera) std::printf("camscroll: target %.0f,%.0f\n", camera->ViewTarget().x, camera->ViewTarget().z);
             if (camera && sc4::CameraControlHost()) {   // the city corners its scroll bounds are made from

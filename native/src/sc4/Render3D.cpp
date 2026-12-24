@@ -690,12 +690,12 @@ void cSC43DRender::LookFreely(const cS3DVector3& target) {
 void cSC43DRender::MailTarget() {
     const std::lock_guard<std::mutex> lock(mailMutex_);
     mailed_ = drawnControl_->ViewTarget();
-    if (mailedView_ || cityView_ != shownView_) scrolledTo_ = mailed_;
+    if (ViewMailed() || cityView_ != shownView_) scrolledTo_ = mailed_;
     else scrolledTo_.reset();
 }
 bool cSC43DRender::ViewWaits(bool scroll) {
     const std::lock_guard<std::mutex> lock(mailMutex_);
-    return (scroll && mailed_) || mailedView_ || cityView_ != shownView_;
+    return (scroll && mailed_) || ViewMailed() || cityView_ != shownView_;
 }
 bool cSC43DRender::ScrollsFreely() const { return drawnControl_ && stepsStatics_ && kept_ && platform::CityLockData().turns; }
 
@@ -709,11 +709,6 @@ void cSC43DRender::TakeCameraMail() {
     if (target && cameraControl_) cameraControl_->SetViewTargetPosition(*target);
 }
 
-// The tilt of the mod "moderncamera" is one state for both sides, and its zoom is not one of levels: that has its turns.
-bool cSC43DRender::ZoomsFreely() const {
-    return ScrollsFreely() && !moderncamera::On() && moderncamera::PitchGeneration() == 0;
-}
-bool cSC43DRender::StepZooms() const { return StepsStatics() && !moderncamera::On() && moderncamera::PitchGeneration() == 0; }
 CameraZoomRotation cSC43DRender::AskedView() {
     const std::lock_guard<std::mutex> lock(mailMutex_);
     if (mailedView_) return *mailedView_;
@@ -722,11 +717,20 @@ CameraZoomRotation cSC43DRender::AskedView() {
     const cSC4CameraControl& control = city ? *cameraControl_ : *drawnControl_;
     return {control.GetVirtualZoom(), control.Rotation()};
 }
+// scrolledTo_ is still of an ask that came to nothing (the drawing's own: the simulation thread leaves it). With mailMutex_.
+void cSC43DRender::NoteAsk() {
+    if (platform::OnMainThread() && !ViewMailed() && cityView_ == shownView_) scrolledTo_.reset();
+}
 void cSC43DRender::AskView(const CameraZoomRotation& view) {
     const std::lock_guard<std::mutex> lock(mailMutex_);
-    // of one that came to nothing (the drawing's own: the simulation thread leaves it)
-    if (platform::OnMainThread() && !mailedView_ && cityView_ == shownView_) scrolledTo_.reset();
+    NoteAsk();
     mailedView_ = view;
+}
+void cSC43DRender::AskCamera(const moderncamera::Ask& ask) {
+    const std::lock_guard<std::mutex> lock(mailMutex_);
+    NoteAsk();
+    if (!mailedCamera_) mailedCamera_.emplace();
+    mailedCamera_->Add(ask);
 }
 
 // The drawing has taken the last step's picture: nothing of its view's is read while this one becomes another (DoMessage).
@@ -735,24 +739,39 @@ void cSC43DRender::TakeViewMail() {
     if (!movers_ || !cameraControl_ || made_ != taken_) return;
     const int zoom = cameraControl_->GetVirtualZoom(), rotation = cameraControl_->Rotation();
     CameraZoomRotation view{zoom, rotation};
+    std::optional<moderncamera::Ask> ask;
     platform::ToolEventQueue().WhileNoMouseWaits([&] {   // else the mail stays for a later step
         const std::lock_guard<std::mutex> lock(mailMutex_);
-        if (!mailedView_) return;
-        view = *std::exchange(mailedView_, std::nullopt);
-        if (view.zoom == zoom && view.rotation == rotation) return;
+        view = std::exchange(mailedView_, std::nullopt).value_or(view);
+        ask = std::exchange(mailedCamera_, std::nullopt);
+        if (!moderncamera::On()) ask.reset();   // it went off meanwhile
+        if (view.zoom == zoom && view.rotation == rotation && !ask) return;
         takenView_ = view;
         ++cityView_;
     });
     if (view.zoom != zoom && view.rotation != rotation) cameraControl_->SetZoomAndRotation(view.zoom, view.rotation);
     else if (view.zoom != zoom) cameraControl_->SetZoom(static_cast<float>(view.zoom));
     else if (view.rotation != rotation) cameraControl_->SetRotation(view.rotation);
-    if (!PitchTurned()) return;
-    // Another pitch is another view: DoViewPitchChange's part that is the city's. The drawing's is ShowStepView's.
-    {
+    if (ask) {   // as cSC4View3DWin::ModernCameraZoom and UpdateModernCamera do in a turn
+        if (ask->level) cameraControl_->SetZoom(static_cast<float>(cameraControl_->GetVirtualZoom()));
+        moderncamera::AddPitch(cameraControl_->PitchAngle(), ask->tilt);
+        if (ask->notches != 0.0f) {
+            const moderncamera::ZoomTarget to = moderncamera::ZoomInView(cameraControl_->Zoom(), cameraControl_->GetCustomMagnification(), ask->notches, ask->zoomMin, ask->zoomMax);
+            if (to.zoom != cameraControl_->Zoom()) cameraControl_->SetZoom(static_cast<float>(to.zoom));
+            cameraControl_->SetCustomMagnification(to.magnification);
+        }
+        float low = 0.0f, high = 0.0f;
+        if (Render3DHost()->TerrainHeights(low, high)) moderncamera::SetTerrainHeights(low, high);
+        cameraControl_->SettleModernCamera();
+    }
+    const bool turnedPitch = PitchTurned();
+    if (!ask && !turnedPitch) return;
+    {   // a pitch or a magnification is another view, as a zoom is
         const std::lock_guard<std::mutex> lock(mailMutex_);
         takenView_ = {cameraControl_->GetVirtualZoom(), cameraControl_->Rotation()};
         ++cityView_;
     }
+    if (!turnedPitch) return;   // else DoViewPitchChange's part that is the city's; the drawing's is ShowStepView's
     if (!modelChanges_.empty()) ProcessModelChangeQueue();
     const int stage = viewUtilities_->Zoom(), turned = viewUtilities_->Rotation();
     RebuildQuadGrid(stage, (turned + 1) & 3, stage, turned);
@@ -805,7 +824,7 @@ void cSC43DRender::ShowStepView() {
         drawnControl_->SetViewTargetPosition(*scrolledTo_);
         const std::lock_guard<std::mutex> lock(mailMutex_);
         mailed_ = drawnControl_->ViewTarget();
-        if (!mailedView_) scrolledTo_.reset();
+        if (!ViewMailed()) scrolledTo_.reset();
     }
     storeAt_ = ViewAt();
     keptStored_ = mbBackingStoreEnabled;
@@ -3185,6 +3204,7 @@ void cSC43DRender::EndMoverEpoch() {
     const std::lock_guard<std::mutex> lock(mailMutex_);
     mailed_.reset();
     mailedView_.reset();
+    mailedCamera_.reset();
     scrolledTo_.reset();
     sentView_ = cityView_;
     shownView_ = sentView_;
