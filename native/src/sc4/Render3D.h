@@ -59,7 +59,7 @@
 // and, when the model belongs in the backing store, appends a change-0 item. RemoveModel / MoveModel / ChangeModel only
 // queue an item for an element that is in the backing store (flag 0x8); a dynamic element is changed in place. Draw
 // drains the queue before the static view pass (0x100765a93), and the drain sets the 0x8 / 0x10 flags and queues the
-// dirty rectangles the redraw needs. The element flags the queue maintains: 0x1 never drawn dynamically, 0x4 set by
+// dirty rectangles the redraw needs. The element flags the queue maintains: 0x1 self-lit, 0x4 set by
 // InsertModel once the element is in the grid, 0x8 static (backing store), 0x10 in the change queue, 0x20 / 0x40 / 0x80
 // the model-property and draw-attribute bits, 0x100 draw behind the dynamic models, 0x200 the dirty rectangle is a
 // partial update, 0x400 / 0x800 / 0x1000 / 0x2000 the zoom-threshold groups.
@@ -627,7 +627,7 @@ public:
     SC4QuadGrid* QuadGrid() const { return quadGrid_; }
     std::size_t ModelSortCount(int list) const {
         const std::vector<cSC4ModelSortElement>& v =
-            list == 0 ? modelSortFront_ : (list == 1 ? modelSortBack_ : modelSortUnused_);
+            list == 0 ? modelSortFront_ : (list == 1 ? modelSortBack_ : modelSortLit_);
         return v.size();
     }
     const std::vector<SC43DGridElement*>& HighlightElements() const { return highlightElements_; }
@@ -716,7 +716,7 @@ private:
     std::vector<SC43DGridElement*> pickCandidates_;      // i386 +0x118: the elements one Pick collects from the quad grid
     std::vector<cSC4ModelSortElement> modelSortFront_;    // +0x1b0 (sorted front-to-back, drawn first)
     std::vector<cSC4ModelSortElement> modelSortBack_;     // +0x1c8 (sorted back-to-front, drawn second)
-    std::vector<cSC4ModelSortElement> modelSortUnused_;   // +0x1e0 (filled by DrawDynamicView, never drawn — quirk)
+    std::vector<cSC4ModelSortElement> modelSortLit_;      // +0x1e0 (the self-lit models, sorted back-to-front, drawn last)
     int drawCounter_ = 0;                         // +0x1f8 (frames drawn; the age of the dirty rectangles is counted in these)
     int changeCounter_ = 0;                       // +0x1fc (camera moves, turns and zooms; stamped on every dirty rectangle)
     bool viewContainerRectValid_ = false;         // +0x200 (the cached view-frustum container rect is valid)
