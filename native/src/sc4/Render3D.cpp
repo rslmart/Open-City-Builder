@@ -4768,7 +4768,8 @@ void cSC43DRender::UpdateVisibleTerrainMetrics() {
 
 platform::TurnNeeds::Need cSC43DRender::Needs(cIGZMessage2* message) const {
     const std::uint32_t type = message->GetType();
-    return movers_ && (type == kMsgCameraZoomRotationChanged || type == kMsgCameraZoomRotationDone || type == kMsgCameraMagnificationChanged) ? Need::Here : Need::Now;
+    const bool zoomed = movers_ && (type == kMsgCameraZoomRotationChanged || type == kMsgCameraZoomRotationDone || type == kMsgCameraMagnificationChanged);
+    return zoomed || (statics_ && type == 0x870bc918) ? Need::City : Need::Now;
 }
 
 bool cSC43DRender::DoMessage(cIGZMessage2* message) {

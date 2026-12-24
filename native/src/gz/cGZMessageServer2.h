@@ -55,7 +55,9 @@ public:
     // Port (built-in mod "simthread"): the main thread's listeners (windows, tools and the like, by this test) hear what another thread
     // delivers (the simulation's) when the main thread calls SendHeld in its turn: they paint without the city lock. The others hear it at
     // once, as before, and what the main thread delivers reaches everybody at once. Null (the mod off, lockstep): everybody at once.
-    void HoldForWindows(bool (*isWindow)(cIGZMessageTarget2*));
+    // `carry` (may be null) puts what the windows show of a message's object into the copy that a Free listener gets.
+    using Carry = void (*)(cIGZMessage2Standard& from, cIGZMessage2Standard& copy);
+    void HoldForWindows(bool (*isWindow)(cIGZMessageTarget2*), Carry carry = nullptr);
     void SendHeld();
     // What the windows need no city for (TurnNeeds::Need::Free): kept apart as copies. The simulation thread lets them go when the figures that
     // they show are published, the main thread delivers those in every frame. SendHeld begins with all of them.
@@ -143,6 +145,7 @@ private:
     std::deque<GeneralMessageTargetInfo> general_;
     int generalCounter_ = 0;
     bool (*isWindow_)(cIGZMessageTarget2*) = nullptr;
+    Carry carry_ = nullptr;
     std::deque<GeneralMessageTargetInfo> held_;   // no target: the listeners of its type. Under notificationLock_
     std::deque<cRZAutoRefCount<cIGZMessage2>> free_;   // the same; the first released_ may be delivered
     std::size_t released_ = 0;

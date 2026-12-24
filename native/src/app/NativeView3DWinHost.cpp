@@ -717,7 +717,15 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
     // handler of every command its buttons send (ProcessCommand via its DoMessage in the original). COMMAND-1.
     void ExecuteCommand(std::uint32_t command) override {
         // the speed selector's arrows send our own commands, which the mod hears on the message server
-        if (command == native::kCommandCheetahFaster || command == native::kCommandCheetahSlower) { native::ExecuteGameCommand(command); return; }
+        if (command == native::kCommandCheetahFaster || command == native::kCommandCheetahSlower) {
+            if (platform::OwnsCityLock()) { native::ExecuteGameCommand(command); return; }
+            // port (built-in mod "simthread"): a click without a turn; the step is the simulation thread's, the mod shows what it hears of it
+            const int step = command == native::kCommandCheetahFaster ? 1 : -1;
+            platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [step] {
+                if (native::StepSelector(native::CitySimulatorObject(), step)) native::g_shownCity.Publish();
+            }});
+            return;
+        }
         if (sc4::cSC4View3DWin* view = CityView3DWin()) view->ProcessViewCommand(command);
     }
     void SetDayNightMode(int mode) override { native::SetCityDayNightMode(mode); }
@@ -1292,7 +1300,7 @@ public:
         system->Release();
         if (const char* forced = std::getenv("SC4_POPUPTHRESHOLD")) threshold = std::atoi(forced);   // debug: test the dialog on any city
         if (Debug()) std::printf("popup: show tick, threshold %d, paused %d, safe %d, enabled %d, preference %d\n", threshold, SimulatorPaused(),
-                                 PopupModalDialogsSafe(), PopupModalDialogsEnabled(), AdvisorPopupsPreferenceEnabled());
+                                 platform::OnMainThread() && PopupModalDialogsSafe(), PopupModalDialogsEnabled(), AdvisorPopupsPreferenceEnabled());   // port: the windows are the main thread's
         return true;
     }
     bool TutorialRunning() override { return native::NativeTutorialRunning(); }   // any tutorial suppresses the popups

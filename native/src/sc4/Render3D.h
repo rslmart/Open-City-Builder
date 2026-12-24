@@ -413,7 +413,10 @@ class cSC43DRender final : public cISC43DRender,
                            public platform::MainSide,
                            public platform::TurnNeeds {
 public:
-    Need Needs(cIGZMessage2* message) const override;   // port: a zoom and a rotation that a step makes are heard in it
+    // Port (built-in mod "simthread"): a zoom and a rotation that a step makes are heard in it, and a terrain redraw, which is only a
+    // place for the next picture that the city's side keeps (redraws_), while the statics have a scene. The rest moves or rebuilds the view.
+    Need Needs(cIGZMessage2* message) const override;
+
     // The view utilities reach the camera through their host pointer (+8); the original stores the renderer itself
     // and calls its vslot 0x70. The port keeps the renderer's three base vtables (primary / message target /
     // serializable) exactly as the binary has them, so the one-method host is a small adapter instead.

@@ -3699,6 +3699,12 @@ int main() {
                     terrain.SetData2(126 << 16 | 129);
                     terrain.SetData3(20);
                     terrain.SetData4(1);
+                    // with the statics' scene it is noted on the simulation thread; nothing else of the renderer's is
+                    CHECK(platform::NeedOf(static_cast<cIGZMessageTarget2*>(render), &terrain) ==
+                          (render->Statics() ? platform::TurnNeeds::Need::City : platform::TurnNeeds::Need::Now));
+                    cRZMessage2Standard other;
+                    other.SetType(0x6acb92a9);   // a full redraw (0xa6b79621 is also the magnification's: heard in the send)
+                    CHECK(platform::NeedOf(static_cast<cIGZMessageTarget2*>(render), &other) == platform::TurnNeeds::Need::Now);
                     render->DoMessage(&terrain);
                 }
                 if (step % 5 == 2) {   // a cell gets another texture (UpdateExistingModels); a building another material, a highlight

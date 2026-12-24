@@ -249,7 +249,7 @@ int main() {
             server->SendHeld();
             CHECK(bar.got.size() == 5 && !server->HoldsNow());
             // one that hears it inside the send does not hear the copy for the others again
-            bar.need = platform::TurnNeeds::Need::Here;
+            bar.need = platform::TurnNeeds::Need::City;
             send(twelve);
             CHECK(bar.got.size() == 6 && server->HeldCount() == 0);
             send(thirteen);
@@ -277,6 +277,16 @@ int main() {
             server->ReleaseFree();
             server->SendFree();
             CHECK(bar.got.size() == 2);
+            // what a main side listener only notes for the city: at once on the sending thread, and not again in the turn
+            window.got.clear();
+            bar.got.clear();
+            bar.need = platform::TurnNeeds::Need::City;
+            send(twelve);
+            CHECK(bar.got.size() == 1 && server->HeldCount() == 0);
+            send(thirteen);   // the other window's waits, and the turn brings it to that one only
+            CHECK(bar.got.size() == 2 && window.got.empty() && server->HeldCount() == 1);
+            server->SendHeld();
+            CHECK(bar.got.size() == 2 && window.got.size() == 1);
             for (std::uint32_t type : {12u, 13u}) CHECK(server->RemoveNotification(&bar, type));
             CHECK(server->RemoveNotification(&late, 12) && server->RemoveNotification(&window, 13));
             twelve->Release();
