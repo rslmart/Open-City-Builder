@@ -14,7 +14,6 @@ struct Leftover { std::string_view name, remover; };
 
 inline constexpr Leftover kLeftAllowed[] = {
     {"photo", "stays"}, {"save", "stays"}, {"leave", "stays"}, {"quit", "stays"}, {"cheat", "stays"},   // a key's (cSC4View3DWin::TakesCityAs), the options bar's
-    {"view", "N12"},           // a zoom or a turn while the drawing keeps no picture (cSC43DRender::AsksFreely): only a turn makes the next one
 };
 
 constexpr bool LeftAllowed(std::string_view name) {

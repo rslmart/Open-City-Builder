@@ -1862,21 +1862,26 @@ void TestToolKeys(cSC4View3DWin& city, TestControl& tool, ControlLog& log, FakeH
     Key(true, 0x43); Pump();
     CHECK(waits([&] { return queue.AwaitsMain() != nullptr; }) && std::string(queue.AwaitsMain()) == "tool:drive" && takes == 0);
     CHECK(frames(done) && takes == 1 && host.acceleratorCommands == 1);
-    // a zoom where no step can make its picture: by a name of its own, by key, by wheel and by command; the contours by command need none
+    // a zoom by wheel, command and key: asked for, whatever the drawing keeps (cSC43DRender::AsksFreely), and where there is no renderer nothing
     host.accelerator.command = kZoomIn;
-    Key(true, 0x43); Pump();
-    CHECK(waits([&] { return queue.AwaitsMain() != nullptr; }) && std::string(queue.AwaitsMain()) == "view" && platform::LeftAllowed("view") && frames(done));
-    CHECK(native::WhyHeld(*native::ActiveWinMgr(), &city, cGZMessage{kGZMsgMouseWheel, 20, 10, 0}) == "view");
+    host.acceleratorCommands = takes = 0;
+    for (const bool render : {true, false}) {
+        if (render) host.freeView = {1, 0};
+        stalls();
+        CHECK(native::WhyHeld(*native::ActiveWinMgr(), &city, cGZMessage{kGZMsgMouseWheel, 20, 10, 0}).empty() && city.GZOnMouseWheel(20, 10, 0, 120));
+        CHECK(!city.ProcessViewCommand(kZoomIn, false) && (!render || host.freeView == std::pair(3, 0)));
+        Key(true, 0x43); Pump();
+        CHECK(goesOn() && waits([&] { return queue.Empty(); }) && frames(done) && takes == 0 && host.acceleratorCommands == 0);
+        CHECK(render ? host.freeView == std::pair(4, 0) : !host.freeView);
+        host.freeView.reset();
+    }
+    // ... and the contours need none
     host.contourAdds = takes = 0;
     const int removed = host.contourRemoves;
     stalls();
     city.ProcessViewCommand(kContours, false);
     CHECK(host.contourAdds + host.contourRemoves == removed);   // the city's owner makes it
     CHECK(goesOn() && waits([&] { return queue.Empty(); }) && frames(done) && host.contourAdds + host.contourRemoves - removed == 1 && takes == 0);
-    city.ProcessViewCommand(kZoomIn, false);
-    CHECK(waits([&] { return queue.WaitsForTurn(); }) && std::string(queue.RefusedBy()) == "view");
-    own([] { native::HandleToolEvents(); });
-    CHECK(frames(done));
     host.canZone = zones;
     host.toolToCreate->Release();
     host.toolToCreate = nullptr;
@@ -2584,13 +2589,7 @@ void TestLeftoverButtons(cSC4View3DWin& view, FakeMgr& mgr, ToolThread& hooks, F
         return platform::ToolEventQueue().Empty();
     };
     platform::ToolEventQueue().Publish(view.ToolsNow());
-    host.freeView.reset();
-    for (const std::uint32_t id : {0x4992046au, 0xe9920494u, 0x2a4fbb08u, 0x8a4fbaeau}) {   // zoom and turn, where a step can make the view
-        CHECK(!view.HearsFree(button(id)));
-        host.freeView = {2, 0};
-        CHECK(view.HearsFree(button(id)));
-        host.freeView.reset();
-    }
+    for (const std::uint32_t id : {0x4992046au, 0xe9920494u, 0x2a4fbb08u, 0x8a4fbaeau}) CHECK(view.HearsFree(button(id)));   // zoom and turn
     // the toolbar away and back, the date, which nothing hears
     for (const std::uint32_t id : {0x44u, 0x43u, 0xaa75ca06u}) CHECK(view.HearsFree(button(id)));
 
@@ -2805,9 +2804,8 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         moderncamera::SetOn(true);   // the tilt adds up in the view until a picture is kept
         CHECK(takes(kGZMsgMouseMove, 0x40));
         moderncamera::SetOn(false);
-        CHECK(takes(kGZMsgMouseExit, 0) && takes(kGZMsgMouseMove, 0x10) && takes(kGZMsgMouseMove, 0x20) && !takes(kGZMsgMouseWheel, 0) && takes(kGZMsgMouseDownR, 0));
-        host.freeView = {2, 0};   // a step can make the view: the wheel needs no turn
-        CHECK(takes(kGZMsgMouseWheel, 0));
+        CHECK(takes(kGZMsgMouseExit, 0) && takes(kGZMsgMouseMove, 0x10) && takes(kGZMsgMouseMove, 0x20) && takes(kGZMsgMouseWheel, 0) && takes(kGZMsgMouseDownR, 0));
+        host.freeView = {2, 0};
         {   // so do the tilt and the wheel of the mod "moderncamera": they are asked for, and the city's camera is not touched
             CHECK(takes(kGZMsgMouseMove, 0x40));
             moderncamera::SetOn(true);
@@ -2844,10 +2842,10 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         CHECK(view.GZOnMouseMove(20, 20, 0x10) && view.GZOnMouseExit(nullptr) && wait(done));
     }
     CHECK(log.heard == "s:move s:exit ");
-    {   // the toolbar's clicks: the speed and the pause go to the simulation thread, a zoom waits for a turn where no step can make it
+    {   // the toolbar's clicks: the speed and the pause go to the simulation thread, a zoom is asked for
         const auto hears = [&](std::uint64_t command, std::uint32_t button) { return view.HearsFree(cGZMessage{kGZMsgCommand, command, button, 0}); };
         CHECK(hears(gz::kBtnCmdActivated, 0x4a4fbb60) && hears(gz::kBtnCmdActivated, 0xc998bb81) && hears(gz::kBtnCmdHoverChanged, 0xa994824d));
-        CHECK(!hears(gz::kBtnCmdActivated, 0x4992046a));
+        CHECK(hears(gz::kBtnCmdActivated, 0x4992046a));
         // the speed selector's arrows and the mission panel's less / more
         CHECK(hears(gz::kBtnCmdActivated, 0x0cbc4f11) && hears(gz::kBtnCmdActivated, 0x0cbc4f13));
         CHECK(hears(gz::kBtnCmdActivated, 0x4bb92c20) && hears(gz::kBtnCmdActivated, 0x4bb92c21));

@@ -67,7 +67,7 @@ int main() {
     CHECK(ToolEventQueue().State() == state);
 
     // the closed list: a name on it passes the thread check, another stops the program
-    CHECK(!LeftAllowed("tool:network") && !LeftAllowed("window:0992fd36") && !LeftAllowed("window:2988bc85") && !LeftAllowed("keys") && LeftAllowed("view") && !LeftAllowed("scroll") && LeftAllowed("photo") && !LeftAllowed("command") && !LeftAllowed("window:00000000") && !LeftAllowed("tool:query"));
+    CHECK(!LeftAllowed("tool:network") && !LeftAllowed("window:0992fd36") && !LeftAllowed("window:2988bc85") && !LeftAllowed("keys") && !LeftAllowed("view") && !LeftAllowed("scroll") && LeftAllowed("photo") && !LeftAllowed("command") && !LeftAllowed("window:00000000") && !LeftAllowed("tool:query"));
     CHECK(LeftStays("photo") && !LeftAllowed("focus") && !LeftAllowed("event") && !LeftAllowed("tutorial") && !LeftAllowed("tools") && !LeftStays("scroll"));   // those that stay go by the name alone
     const auto passes = [](const char* name) {
         const pid_t child = fork();
@@ -78,7 +78,7 @@ int main() {
         int status = 0;
         return waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0;
     };
-    CHECK(passes("view") && !LeftAllowed("posted") && !passes("scroll"));
+    CHECK(passes("photo") && !LeftAllowed("posted") && !passes("scroll"));
 
     Fake fake;
     CityStartWorker(SimThreadMode::Normal, &fake);

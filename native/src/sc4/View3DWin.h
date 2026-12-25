@@ -1093,7 +1093,7 @@ public:
     void RecalcScrollVelocity();                                   // @ 0x100781d04
     // Port: the built-in mod "moderncamera" (sc4/ModernCamera.h). UpdateModernCamera runs once per frame before the draw.
     void UpdateModernCamera();
-    bool AskView(std::optional<int> zoom, int zoomBy, int turnBy);   // port: false: not now, the caller does it
+    bool AskView(std::optional<int> zoom, int zoomBy, int turnBy);   // port: false: this turn's, the caller does it
     void SwitchModernCamera(bool on);   // may change the zoom
     bool AskCamera(moderncamera::Ask ask);
     void ModernCameraZoom(float wheelNotches);

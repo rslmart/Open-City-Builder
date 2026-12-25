@@ -613,8 +613,7 @@ bool cSC4View3DWin::StackOnSimThread() const {
 
 // ProcessCommand's body (0x10078e2e0). The original's binary-search tree of compares is a flat switch here; every command returns 0.
 bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool param1, std::uint32_t item) {
-    int asked = 0, turned = 0;
-    if (WithoutTurn() && (ChangesTools(command) || ForCitysOwner(command) || (ZoomsOrTurns(command) && !(host_ && host_->AskedView(asked, turned))))) {
+    if (WithoutTurn() && (ChangesTools(command) || ForCitysOwner(command))) {
         PushCommand(command, 0);
         return false;
     }
@@ -1617,7 +1616,7 @@ bool cSC4View3DWin::GZOnMouseMove(int x, int y, std::uint32_t modifiers) {   // 
 
 bool cSC4View3DWin::AskView(std::optional<int> zoom, int zoomBy, int turnBy) {
     int asked = 0, rotation = 0;
-    if (!host_ || !host_->AskedView(asked, rotation)) return false;
+    if (!host_ || !host_->AskedView(asked, rotation)) return WithoutTurn();   // without the city there is no view to change then
     // With the mod "moderncamera" a key goes behind the wheel's notches that wait, which change the zoom it steps from, in one piece.
     if (moderncamera::On() && AskCamera({.zoomBy = zoomBy, .turnBy = turnBy, .level = zoom.value_or(-1)})) return true;
     host_->AskView(std::max(zoomMin_.load(), std::min(zoom.value_or(asked) + zoomBy, zoomMax_.load())), (rotation + turnBy) & 3);
@@ -1665,8 +1664,8 @@ void cSC4View3DWin::PushRelease(platform::ToolEvent up) const {
 bool cSC4View3DWin::KeyFree(const cGZMessage& m) const { return m.type == gz::kWinMgrMsgKeyPreview || platform::ToolEventQueue().State().keys; }
 
 // The moves and the left button go to the tools through the queue, if all of them take that. The right one scrolls, which is the view's own while
-// no tool takes it (the driving tool does: it goes to that one by the queue); let go where it went down it centres the view, by the queue too. The wheel zooms:
-// without a turn where a step can make the view. A catalog's click goes to the queue too if its tool is one the simulation thread
+// no tool takes it (the driving tool does: it goes to that one by the queue); let go where it went down it centres the view, by the queue too. The wheel
+// zooms, by the next step. A catalog's click goes to the queue too if its tool is one the simulation thread
 // makes, or if it is a vehicle; a global terrain tool takes the city for itself.
 bool cSC4View3DWin::InputFree(const cGZMessage& m) const {
     if (m.type == kMsgViewCommand) {
@@ -1680,15 +1679,13 @@ bool cSC4View3DWin::InputFree(const cGZMessage& m) const {
     const platform::ToolState tools = platform::ToolEventQueue().State();
     const std::uint32_t flags = static_cast<std::uint32_t>(m.param3 >> 16);
     const bool move = m.type == kGZMsgMouseMove, pressed = !move || (flags & 0x10) != 0;   // as platform::ToolEvent::Pressed
-    int zoom = 0, rotation = 0;
     switch (m.type) {
         case kGZMsgMouseMove: case kGZMsgMouseDownL: case kGZMsgMouseUpL:
             if (move && (flags & 0x40) != 0 && moderncamera::On()) return true;   // it tilts the view: asked for, now or with the next picture kept (GZPaint)
             return pressed ? tools.press : tools.hover;
         case kGZMsgMouseDownR: case kGZMsgMouseUpR: return tools.hover;
         case kGZMsgMouseExit: case kGZMsgKillFocus: return tools.hover;   // the tools hear that the mouse leaves
-        case kGZMsgMouseEnter: case kGZMsgSetFocus: return true;
-        case kGZMsgMouseWheel: return host_ && host_->AskedView(zoom, rotation);
+        case kGZMsgMouseEnter: case kGZMsgSetFocus: case kGZMsgMouseWheel: return true;
         default: return false;
     }
 }
@@ -1720,11 +1717,7 @@ platform::ToolState cSC4View3DWin::ToolsNow() const {
 
 bool cSC4View3DWin::ToolsTake(const platform::ToolEvent& event) const {
     if (event.kind == platform::ToolEventKind::Centre) return true;   // the view's own
-    const auto zooms = [this](std::uint32_t command) {   // one that only zooms or turns the view: the next step makes it
-        int zoom = 0, rotation = 0;
-        return ZoomsOrTurns(command) && host_ && host_->AskedView(zoom, rotation);
-    };
-    if (event.kind == platform::ToolEventKind::Command) return event.item ? StackOnSimThread() : CommandOnSimThread(event.id) || ForCitysOwner(event.id) || zooms(event.id);
+    if (event.kind == platform::ToolEventKind::Command) return event.item ? StackOnSimThread() : CommandOnSimThread(event.id) || ForCitysOwner(event.id);
     if (event.Key()) {   // all are taken (ToolsHandle), but an Escape that would end a tool which cannot go here
         if (event.kind != platform::ToolEventKind::KeyDown || event.id != 0x1b || tools_.empty()) return true;
         return !tools_.back() || !tools_.back()->TakesKeyOnSimThread(event.id, event.mods) || StackOnSimThread();
@@ -1770,14 +1763,13 @@ void cSC4View3DWin::ToolsHandle(const platform::ToolEvent& event) {
         cGZMessage bound;
         const bool shortcut = keyAccelerator_ && keyAccelerator_->TestForAccelerator(event.id, event.mods, down, bound);
         const std::uint32_t command = shortcut ? bound.type : event.above;   // the view's, or that of a window above: made here if it is the city's
-        int zoom = 0, rotation = 0;   // (one that only zooms or turns the view: by the next step)
-        const bool views = ZoomsOrTurns(command), dialog = OpensDialog(command);
+        const bool dialog = OpensDialog(command);
         if (command == kCentreOnCursor) return gone ? void() : CentreOnGround(x, y);
-        if (CommandOnSimThread(command) || ForCitysOwner(command) || (views && host_ && host_->AskedView(zoom, rotation))) return (void)ProcessViewCommand(command, false);
+        if (CommandOnSimThread(command) || ForCitysOwner(command) || ZoomsOrTurns(command)) return (void)ProcessViewCommand(command, false);
         if (!command) return;   // the windows above have nothing for it either
         // The rest is the main thread's, before the next input (native::WinMgr::InputMayGo) or with the city.
         const auto step = [this, id = event.id, mods = event.mods, down] { PassKeyOn(id, mods, down); };
-        if (views || ChangesTools(command)) return events.AwaitMain(step, views ? "view" : LeftName(event));   // as its button's click
+        if (ChangesTools(command)) return events.AwaitMain(step, LeftName(event));   // as its button's click
         if (dialog) return events.Ask([step] { step(); return platform::ToolEvents::Answer(); });
         if (const char* city = TakesCityAs(command)) return events.AwaitMain(step, city);
         platform::ToolReplyQueue().Make([step, keys = platform::KeysToSend()] {
@@ -1825,7 +1817,6 @@ const char* cSC4View3DWin::LeftName(const platform::ToolEvent& event) const {
         if (event.Key() || event.kind == platform::ToolEventKind::Command) return tool.StacksOnSimThread();
         return (event.Pressed() ? tool.PressOnSimThread() : tool.HoverOnSimThread()) && tool.TakesOnSimThread(event);
     };
-    if (event.kind == platform::ToolEventKind::Command && !event.item && ZoomsOrTurns(event.id)) return "view";
     for (const auto* list : {&tools_, &persistentTools_})
         for (auto tool = list->rbegin(); tool != list->rend(); ++tool)
             if (*tool && !takes(**tool)) return (*tool)->LeftName() ? (*tool)->LeftName() : "tools";
@@ -4025,10 +4016,9 @@ bool cSC4View3DWin::HearsFree(const cGZMessage& m) const {
                       In(button, {0x2988bc85u, 0x4988bc6au, 0xc988bc79u, 0x8988bc94u, 0x99887755u, 0xabc54125u, 0x49edf9b7u, 0x41u, 0x15200002u,
                                   0x15200003u, 0x29d27ec0u, 0x49d27ed0u, 0x09d27eb0u, 0xaa9211b3u, 0xea6fa936u});
     if (menu) return m.param1 == gz::kBtnCmdActivated;
-    int zoom = 0, rotation = 0;
     for (const ButtonCommand& entry : kButtonCommands)
         if (entry.button == button)
-            return m.param1 == gz::kBtnCmdActivated && (ChangesTools(entry.command) || (ZoomsOrTurns(entry.command) && host_ && host_->AskedView(zoom, rotation)) ||
+            return m.param1 == gz::kBtnCmdActivated && (ChangesTools(entry.command) || ZoomsOrTurns(entry.command) ||
                        In(entry.command, {0x6a935cadu, 0x6a935cb0u, 0x6a935cb2u, 0x6a935cb5u, 0x0cbc4f01u, 0x0cbc4f02u, 0x6a935e3fu,
                                           0x6a935e2au, 0x6a935e2du, 0x6a935e34u, 0x2a94a5b6u}));
     return m.param1 == gz::kBtnCmdActivated && (MySimSlotOf(button) >= 0 || MySimTransportCommand(button) || MySimPageCommand(button));   // the My Sims panel's own: it says which

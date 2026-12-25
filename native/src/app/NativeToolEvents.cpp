@@ -95,7 +95,6 @@ std::string WhyHeld(WinMgr& mgr, sc4::cSC4View3DWin* view, const cGZMessage& mes
     if (!view || window != view->AsIGZWin()) return windowName(window);
     if (!pumped && !before) return "tools";
     if (key) return named(tools.noKeys, "tools");
-    if (m.type == kGZMsgMouseWheel) return "view";
     const bool pressed = m.type == kGZMsgMouseDownL || m.type == kGZMsgMouseUpL || (m.param3 >> 16 & 0x10) != 0;
     return named(pressed ? tools.noPress : tools.noHover, "tools");
 }
