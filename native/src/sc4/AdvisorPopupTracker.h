@@ -246,20 +246,12 @@ private:
     friend struct AdvisorPopupTrackerTestAccess;                 // the layout assertions of the unit test
 };
 
-// Port: the one the game makes. A waiting advice posts itself the next tick with every tick while the game is paused, and only then has
-// nothing to do; a popup opens in the next turn, and the tick of an empty queue is not kept. (Apart, for the layout above.)
-class cSC4AdvisorPopupTrackerInTurns final : public cSC4AdvisorPopupTracker, public platform::TurnNeeds {
+// Port: the one the game makes. With the simulation thread it is the city's (CitySide): the queue is kept and the tick posts itself again
+// there, also while the game is paused, and only a popup that can open now is the main thread's (AskInTurn), the whole tick with it. On the
+// main thread, and with the mod off, it is the class above. (Apart, for the layout above.)
+class cSC4AdvisorPopupTrackerInTurns final : public cSC4AdvisorPopupTracker, public platform::CitySide {
 public:
-    Need Needs(cIGZMessage2* message) const override {
-        const std::uint32_t type = message->GetType();
-        if (type == kAdvisorPopupMessageShow) {
-            IAdvisorPopupTrackerHost* host = AdvisorPopupTrackerHost();
-            return !HasPending() ? Need::No : host && host->SimulatorPaused() ? Need::Idle : Need::Later;
-        }
-        if (type != kAdvisorPopupMessageAdviceActivated) return Need::Now;
-        // Port: one that no popup would come of (popups off, or below the difficulty's threshold) needs no turn. Without the city: later.
-        return platform::OwnsCityLock() && NeverPops(message) ? Need::No : Need::Later;
-    }
+    bool DoMessage(cIGZMessage2* message) override;
 
 private:
     static bool NeverPops(cIGZMessage2* message) {
@@ -273,6 +265,8 @@ private:
         advice->Release();
         return never;
     }
+
+    double askAt_ = 0;   // no popup is asked for before: each time the simulation stands until the main thread has answered
 };
 
 }  // namespace sc4
