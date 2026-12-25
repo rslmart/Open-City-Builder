@@ -1044,7 +1044,7 @@ public:
                             CatalogState* state);                           // @ 0x100790b98
     void DoEarnedVehicleCatalogView(cIGZWin* sender, std::uint32_t button, int which, CatalogState* state);   // @ 0x100790cfc
     struct BuildingList {   // which buildings a palette lists
-        std::set<std::uint32_t> include, exclude;
+        std::set<std::uint32_t> include{}, exclude{};
         std::uint32_t lotItemType = 0;                                  // ... after the lot items of this type
         int zoneItemType = -1;                                          // ... and the zone items
         std::uint32_t ordinance = 0, ordinanceExclude = 0;              // the group also left out while this ordinance is on
