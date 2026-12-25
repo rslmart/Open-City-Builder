@@ -3284,10 +3284,8 @@ void cSC43DRender::LetCityGo(std::optional<platform::CityFreePart>& part, const 
         if (item.thing == 0) item.kind = kViewUpdateDirtyRectPartial;   // it left the static view: the place is redrawn without it
         std::exchange(item.model, nullptr)->Release();
     }
-    if (!places.empty()) {
-        SyncStatics();
-        LoadCells(places);
-    }
+    SyncStatics();   // also where this picture draws none of the static view: the next ones scroll on without the city
+    if (!places.empty()) LoadCells(places);
     CopyMovingView(nullptr);
     stepsStatics_ = true;
     if (settlesShake) SettleShake();

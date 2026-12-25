@@ -4374,6 +4374,24 @@ int main() {
                             back();
                         }
                         CHECK(drawnAnew > 1000 && render->Statics()->missing == missing);
+                        {   // The city changes what is outside the view, and a picture with it finds the stored static view whole, as after a save:
+                            // it draws nothing of that anew, and a scroll there, before any step's picture, shows what changed.
+                            const auto shows = [&] { return log.log.find("texture 900\n") != std::string::npos; };
+                            platform::CityNeed(platform::CityNeedReason::Frame);
+                            for (FakeModel& m : wide) {
+                                cS3DVector3 at;
+                                CHECK(control->Camera()->Project({m.worldBox.min[0], 0.0f, m.worldBox.min[2]}, at));
+                                if (at.x > -80.0f && at.x < 720.0f && at.y > -80.0f && at.y < 560.0f) continue;
+                                CHECK(render->RemoveModel(&m));
+                                m.id = 900;
+                                m.SetLook(FakeModel::kPlain);
+                                CHECK(render->InsertModel(&m));
+                            }
+                            CHECK(frame(true) && !shows());
+                            render->ScrollView(0.0f, 12.0f);
+                            CHECK(!frame(false) && shows() && render->Statics()->missing == missing);
+                            back();
+                        }
                         CHECK(platform::CityLockData().needs[static_cast<int>(platform::CityNeedReason::Store)] == stood);
                         // The two stall tests (OCB-P5 slice 8, section 4), with the real simulation thread, tool queue, links and pictures from
                         // copies. One side stands until the other has done its part and the waits have been read. One that waits for it never
