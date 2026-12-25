@@ -173,6 +173,7 @@ public:
     void Walk(double now = kNewest) {
         for (std::vector<Entry>& list : lists) list.clear();
         const MoverPicture& in = link.Current().body;
+        at = now;
         fraction = places.Fraction(now);
         const int further = QuadrantsFurther(places.Shifts(fraction, shifts_), in.pitch);
         const auto looks = [&](const Quadrant& q, int by) {
@@ -213,7 +214,8 @@ public:
     MoverLink link;
     std::vector<Entry> lists[3];   // in the order they are drawn in
     MovingPlaces places;           // of the packet's automata
-    float fraction = 1.0f;         // of their way, in the picture that was walked last
+    double at = kNewest;           // the time of the picture that was walked last,
+    float fraction = 1.0f;         // and how much of their way is drawn in it
 
 private:
     std::uint64_t picture_ = 0;

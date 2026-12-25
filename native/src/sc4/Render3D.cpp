@@ -3532,7 +3532,7 @@ void cSC43DRender::DrawCopiedView() {
     // (TakesStep), and that one asks for them when it is drawn.
     [[maybe_unused]] const bool fresh = drawing.Acquire(begin);
     assert(fresh);   // published just now on this thread, and whole (cMoverScene::Publish)
-    sc4::motionLog.Taken(drawing.link.Current().body);
+    sc4::motionLog.Taken(drawing.link.Current().body, begin);
     taken_ = made_.load();
     drawing.Walk(begin);
     DrawFromPacket();
@@ -3546,7 +3546,7 @@ void cSC43DRender::TakeStep(double now) {
     const scene::MoverPicture& next = movers_->drawing.link.Next().body;
     if (next.statics == statics_->drawing.link.Current().mark && (!ground_ || next.ground == ground_->link.Current().body.serial)) {
         movers_->drawing.Acquire(now);
-        sc4::motionLog.Taken(movers_->drawing.link.Current().body);
+        sc4::motionLog.Taken(movers_->drawing.link.Current().body, now);
     } else {
         ++statics_->broken;
         platform::ThreadCheckFail("the parts of a step's picture are not of one step");
@@ -3775,7 +3775,7 @@ bool cSC43DRender::TakesStep() {
 // What was sent for it is read all the same, and applied when a picture is taken: so the city's side never waits for room in a link, and
 // sends one that was over its limit anew.
 void cSC43DRender::LeaveOut() {
-    sc4::motionLog.Taken(movers_->drawing.link.Next().body, true);
+    sc4::motionLog.Taken(movers_->drawing.link.Next().body, platform::PerfNowMs(), true);
     if (ground_) ground_->link.HoldNext();
     statics_->drawing.link.HoldNext();
     movers_->drawing.link.HoldNext();
@@ -3958,7 +3958,7 @@ int cSC43DRender::RecordPasses(std::vector<RecordedModel>& models, int pass, sce
 // Without the city: DrawDynamicView's draws, and the view objects' around them.
 void cSC43DRender::DrawFromPacket() {
     scene::MoverPicture& picture = movers_->drawing.link.Current().body;
-    const bool logs = sc4::motionLog.Draws(movers_->drawing.fraction, movers_->drawing.places.Delay());
+    const bool logs = sc4::motionLog.Draws(movers_->drawing.at, movers_->drawing.fraction, movers_->drawing.places.Delay());
     ShiftToStore(picture);
     drawContext_->SetViewProjection(picture.viewProjection);
     picture.tape.Play(*drawContext_, picture.before);

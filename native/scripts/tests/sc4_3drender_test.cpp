@@ -352,6 +352,7 @@ void CheckMotionFile(const sc4::MotionLog& log, std::size_t inView, const std::v
         for (int i = 0; i < 5; ++i) CHECK(packets[i].kind == kinds[i] && packets[i].rows == 80 && (i == 0 || packets[i].number > packets[i - 1].number));
         const std::uint32_t from[5] = {0, 0, 1, 1, 3};   // the packet each picture was drawn from: not the one that was left out
         for (int i = 0; i < 5; ++i) CHECK(pictures[i].packet == from[i] && (i == 0 || pictures[i].at > pictures[i - 1].at));
+        for (int i = 0; i < 5; i += 2) CHECK(pictures[i].at == packets[from[i]].taken);   // it took that one, and says the time it is drawn for
         const Log::Picture& first = pictures[0];
         CHECK(first.first == 0 && first.count > 0 && first.others > 0 && pictures[1].first == first.count);
         std::set<int> looks;

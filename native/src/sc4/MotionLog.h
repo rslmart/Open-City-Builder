@@ -21,7 +21,7 @@ class MotionLog {
 public:
     // As they are in the file, which starts with "OCBMOTN2" and the number of each (three uint32, and one that is 1 when it ran full).
     struct Packet {
-        double taken = 0.0, stamp = 0.0;   // ms: when the drawing took it (or left it out); when its last animation tick was
+        double taken = 0.0, stamp = 0.0;   // ms: the time of the picture that took it, or when it was left out; when its last animation tick was
         std::uint32_t number = 0, ticks = 0, rows = 0;
         enum : std::uint32_t { kStep = 1, kLeftOut = 2 };   // without kStep: made for the view alone, no animation tick since the last one taken
         std::uint32_t kind = 0;
@@ -29,7 +29,7 @@ public:
         std::uint32_t spare = 0;
     };
     struct Picture {
-        double at = 0.0;
+        double at = 0.0;                      // the time it is drawn for (MoverDrawing::Walk), not when its drawing came to the models: that may be long after
         std::uint32_t packet = 0;             // its place in the list of packets
         std::uint32_t first = 0, count = 0;   // its things
         std::uint32_t others = 0;             // models drawn that belong to no automaton
@@ -67,14 +67,14 @@ public:
     std::size_t Things() const { return thingCount_; }
     bool Full() const { return full_; }
 
-    void Taken(const scene::MoverPicture& packet, bool leftOut = false) {
+    void Taken(const scene::MoverPicture& packet, double now, bool leftOut = false) {
         if (!On() || full_) return;
         if (packetCount_ == packets_.size()) {   // no picture without its packet
             full_ = true;
             return;
         }
         Packet& out = packets_[packetCount_];
-        out = {platform::PerfNowMs(), packet.ticks.at, static_cast<std::uint32_t>(packet.number), packet.ticks.count, static_cast<std::uint32_t>(packet.places.size()),
+        out = {now, packet.ticks.at, static_cast<std::uint32_t>(packet.number), packet.ticks.count, static_cast<std::uint32_t>(packet.places.size()),
                (!any_ || ticks_ != packet.ticks.count ? Packet::kStep : 0u) | (leftOut ? Packet::kLeftOut : 0u), packet.rowsMs};
         if (!leftOut) {
             any_ = true;
@@ -84,9 +84,9 @@ public:
         ++packetCount_;
     }
     // A picture is drawn from the packet that was taken last. Whether its models are to be told of (Drawn).
-    bool Draws(float fraction = 1.0f, double delay = 0.0) {
+    bool Draws(double now, float fraction = 1.0f, double delay = 0.0) {
         if (!On() || full_ || !any_ || pictureCount_ == pictures_.size()) return false;
-        pictures_[pictureCount_++] = {platform::PerfNowMs(), taken_, static_cast<std::uint32_t>(thingCount_), 0, 0, fraction, static_cast<float>(delay)};
+        pictures_[pictureCount_++] = {now, taken_, static_cast<std::uint32_t>(thingCount_), 0, 0, fraction, static_cast<float>(delay)};
         return true;
     }
     // One of them was handed to the graphics card, with something to draw; at: there; from: where the packet has it (null, both: unknown).
