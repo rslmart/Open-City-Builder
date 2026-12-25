@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -255,6 +256,7 @@ struct FakeAccelerator final : cIGZWinKeyAccelerator {
     }
     // The view asks the message overload (Windows 0x007f3f4d): the command and its three parameters.
     bool TestForAccelerator(std::uint32_t key, std::uint32_t modifiers, bool keyDown, cGZMessage& result) override {
+        const std::lock_guard<std::mutex> lock(mutex);   // both threads may ask; the real one only reads
         lastKey = key;
         lastModifiers = modifiers;
         lastDown = keyDown;
@@ -264,6 +266,7 @@ struct FakeAccelerator final : cIGZWinKeyAccelerator {
     }
     int GetKeysForAccelerator(std::uint32_t, std::uint32_t*, std::uint32_t&) override { return 0; }
     bool ProcessAccelerator(const cGZMessage&) override { return false; }
+    std::mutex mutex;
     int tests = 0;
     std::uint32_t lastKey = 0, lastModifiers = 0;
     bool lastDown = false, found = false;
