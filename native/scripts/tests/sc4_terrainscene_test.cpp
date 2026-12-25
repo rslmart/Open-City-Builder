@@ -248,6 +248,24 @@ int main() {
         auto* ground = new cGroundScene(terrain, none);
         cSTETerrainView3D::SetFeed(&ground->feed);
         int zoom = 0, rotation = 0;
+        {   // A load: the view draws from the copy from its end on, before anything is in that; until then what else asks it is told by the
+            // terrain. The first packet has it all.
+            const platform::NestScope frame;
+            view.Follow(&ground->drawing);
+            bool same = true;
+            for (std::uint32_t z = 0; z < 8; ++z)
+                for (std::uint32_t x = 0; x < 8; ++x) same &= cSTETerrainView3D::Flipped(&terrain, x, z) == terrain.IsTriangulationFlipped(x, z);
+            CHECK(same && !ground->drawing.HasTerrain());
+            ground->Extract({}, {}, nullptr, view.CityState(zoom, rotation));
+            ground->drawing.Prepare();
+            view.TakeGround();
+            const char* what = "";
+            int x = 0, z = 0;
+            CHECK(ground->drawing.HasTerrain() && view.DifferencesFromTerrain(what, x, z) == 0);
+            const std::uint64_t first = Draw(zoom, rotation, false);
+            view.Follow(nullptr);
+            CHECK(Draw(zoom, rotation, false) == first);
+        }
         for (int picture = 0; picture < 220; ++picture) {
             if (random(12) == 0) zoom = random(5);
             if (random(12) == 0) rotation = random(4);

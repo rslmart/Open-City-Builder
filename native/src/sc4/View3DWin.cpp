@@ -1640,6 +1640,7 @@ bool cSC4View3DWin::SeesCityView() const { return refreshesView_ || !host_ || ho
 bool cSC4View3DWin::PressWaits(const cGZMessage& message, double waitedMs) {
     constexpr double kLongestMs = 5000.0;
     givenUp_ = false;
+    if (waitedMs <= kLongestMs && host_ && host_->AwaitsPicture()) return true;   // after a load all input waits
     const bool centres = message.type == kGZMsgMouseUpR && Centres(static_cast<std::uint32_t>(message.param3 >> 16)) && !platform::ToolEventQueue().State().right;
     if ((message.type != kGZMsgMouseDownL && !centres) || !host_ || !host_->ViewWaits()) return false;
     cIGZWin* target = GetWindowManager()->GZGetCapture();

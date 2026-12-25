@@ -906,6 +906,9 @@ void RecordEffects() {
     platform::AssertCityOwner("RecordEffects");
     g_records.Record(EffectsView(g_records.Context()), MoveEffects);
 }
+void AskEffectsRecord() {
+    if (g_manager && g_render) g_records.Ask(*g_render->GetDrawContext());
+}
 bool TakeEffectsRecord() { return g_records.Take(); }
 std::size_t EffectsRecordBytes() { return g_records.HeldBytes(); }
 

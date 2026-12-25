@@ -1360,15 +1360,20 @@ void TestRecordAndReplay() {
         e.context.AdoptCamera(&e.camera);
         CHECK(e.Calls().empty() && !e.records.Wanted());
     }
-    {   // after a load the first pictures are the steps' own: no turn has drawn the effects, and the record is made all the same
+    for (const bool asked : {false, true}) {   // after a load the first pictures are the steps' own: no turn has drawn the effects, and the record
+        // is made all the same; asked for at the load's end, it is there for the first of them
         RecordedEffects e;
         SC4DrawContext::Tape tape;
         SC4DrawContext recorder = e.context;
+        const auto records = [&] {
+            e.manager.DoAnimationTick(500000);
+            e.records.Record(e.view, e.Move());
+        };
+        if (asked) e.records.Ask(e.context), records();
         recorder.RecordOn(&tape);
         e.records.DrawLater(recorder);
         recorder.RecordOn(nullptr);
-        e.manager.DoAnimationTick(500000);
-        e.records.Record(e.view, e.Move());
+        if (!asked) records();
         CHECK(e.moves == 1 && e.driver.calls.empty() && e.records.Take());
         tape.Play(e.context, {0, tape.End()});
         e.context.AdoptCamera(&e.camera);

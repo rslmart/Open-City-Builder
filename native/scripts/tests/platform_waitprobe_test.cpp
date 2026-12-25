@@ -170,13 +170,23 @@ void City() {
     };
     CityStartWorker(SimThreadMode::Normal, &fake, false);
     CHECK(Until([] { return Waits(Exclusive, false) == 1; }));   // the worker stands at the lock, which the main thread has as there is no city
-    {   // that is a name, and so is a load until its hand-over: no frame of these is counted, nor any take
+    {   // that is a name, and so is a load until its hand-over: no take of these is counted. A frame that has the loaded city is, and one after
+        // the hand-over is not, nor the one that the city was loaded and handed over in
         const CityLoop loop;
         const auto stays = [&] { return counted(true, [] { CHECK(CityBeginFrame(true, true)); }) == 0 && OwnsCityLock() && CityWaitId(s) == Exclusive; };
         CHECK(stays());
         for (int i = 0; i < 2; ++i) {
-            { const CityExclusive load("load"); SetCityUp(true); }
-            CHECK(stays() && counted(true, [] { CityHandOver(); }) == 0 && !OwnsCityLock());
+            const auto load = [] { const CityExclusive whole("load"); SetCityUp(true); };
+            const auto gives = [] { CHECK(CityHandOver([] {})); };
+            if (i == 0) {
+                load();
+                CHECK(counted(true, [] { CHECK(CityBeginFrame(true, true)); }) == 1 && OwnsCityLock() && CityWaitId(s) == Exclusive);
+                const NestScope nest;
+                gives();
+            } else {
+                CHECK(counted(true, [&] { CHECK(CityBeginFrame(false, false)); load(); gives(); }) == 0);
+            }
+            CHECK(!OwnsCityLock() && counted(true, [] { CHECK(!CityBeginFrame(true, false)); }) == 0);
             if (i == 0) { const CityExclusive leave("leave"); SetCityUp(false); }
             CHECK(i == 1 || stays());
         }

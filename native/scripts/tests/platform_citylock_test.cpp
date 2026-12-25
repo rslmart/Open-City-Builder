@@ -994,8 +994,8 @@ int main() {
     CHECK(!CityWorkerExists() && parked.ticks == 0);
 
     // nocity and the hand-over, with a paused city: the region screen has the city, lets no release window open and takes no turns or
-    // steps; a load that failed keeps it, over an open city too; a load gives it back at the end of its top-level frame, whatever else
-    // in that frame would let it go, and the worker makes the first picture; a leave keeps it
+    // steps; a load that failed keeps it, over an open city too; a load gives it back at the next boundary of the loop's frame, whatever
+    // else would let it go before that, and the worker makes the first picture; a leave keeps it
     Reset();
     Fake loads;
     loads.can = false;
@@ -1004,10 +1004,10 @@ int main() {
         const auto present = [] { const CityReleaseWindow window; return window.Open(); };   // as Present and the nap
         const auto frame = [](bool byTurns, const auto& in) {
             const NestScope nest;
+            CityHandOver([] {});
             CityBeginFrame(byTurns, true);
             in();
             CityEndFrame();
-            CityHandOver();
         };
         const auto load = [](bool good) {   // as cSC4App::LoadCity: what was open goes first
             const CityExclusive whole("load");
@@ -1021,11 +1021,13 @@ int main() {
             frame(false, [] {});
             CHECK(!present());
             frame(false, [&] { load(false); });
+            { const NestScope nest; CHECK(!CityHandOver([] {}) && OwnsCityLock()); }
             Sleep(50);
             CHECK(NoCity() && !present() && s.owner.load() == std::this_thread::get_id() && loads.steps == 0 && s.pictures == pictures);
             frame(false, [&] {
-                { const NestScope handler; load(true); CityHandOver(); CHECK(!CityPictureStays()); }
-                CHECK(OwnsCityLock() && CityPictureStays());   // not under the feet of what loaded it; its own picture is kept
+                { const NestScope handler; load(true); CHECK(!CityHandOver([] { CHECK(false); })); }   // not under the feet of what loaded it
+                bool ready = false;
+                CHECK(CityHandOver([&] { ready = OwnsCityLock() && !s.turns; }) && ready && s.turns && !CityHandOver([] {}));
             });
             CHECK(!NoCity() && !OwnsCityLock());
             const double limit = Now() + 5000;
@@ -1037,10 +1039,9 @@ int main() {
             CHECK(OwnsCityLock());
             frame(true, [] {});
             CHECK(!OwnsCityLock());
-            load(true);   // another city, from the city: kept until the next frame's end
+            load(true);   // another city, from the city: kept until the next frame
             CHECK(OwnsCityLock() && !NoCity() && !s.turns);
-            { const NestScope nest; CityHandOver(false); CHECK(OwnsCityLock()); }   // ... and while no picture stands to start from
-            frame(true, [&] { CHECK(!s.turns); });
+            frame(true, [&] { CHECK(s.turns); });
             CHECK(!OwnsCityLock());
             {   // a load in a frame that went by turns: an early end of the turn and the picture's free part that follow leave the lock here
                 const NestScope nest;
@@ -1049,15 +1050,11 @@ int main() {
                 CityEndFrame();
                 { const CityFreePart part(true); }
                 CHECK(s.owner.load() == std::this_thread::get_id());
-                CityHandOver();
-                CHECK(!OwnsCityLock());
+                CHECK(CityHandOver([] {}) && !OwnsCityLock());
             }
             { const CityExclusive dialog("dialog"); load(true); }   // ... inside another exclusive use, whose end does not give it back
             CHECK(OwnsCityLock() && !s.turns);
-            frame(true, [] {
-                { const CityFreePart part(true); }
-                CHECK(OwnsCityLock());
-            });
+            frame(true, [] {});
             CHECK(!OwnsCityLock());
             load(false);   // back to the region screen
             CHECK(!present() && s.owner.load() == std::this_thread::get_id() && NoCity() && !s.turns && !s.stepsAlone);
@@ -1072,14 +1069,13 @@ int main() {
                 CHECK(loads.steps == steps);
             }
             load(true);
-            for (const bool byTurns : {true, false}) {   // no picture yet: neither what the frame asks for nor the wait after it lets the worker in
+            for (const bool byTurns : {true, false}) {   // neither what a frame asks for nor the wait after it lets the worker in before that
                 const int steps = loads.steps, worked = loads.ticks;
                 loads.can = true;
                 {
                     const NestScope nest;
                     CHECK(CityBeginFrame(byTurns, true) && !CityHandStep(true));
                     CityEndFrame();
-                    CityHandOver(false);
                 }
                 { const CityReleaseWindow window; Sleep(30); }
                 CHECK(OwnsCityLock() && loads.steps == steps && loads.ticks == worked && !NoCity());
@@ -1104,7 +1100,7 @@ int main() {
                 CityHideWorker(tutorial);
                 SetCityUp(true);
             };
-            frame(false, [&] { screen(true); CHECK(!CityPictureStays()); });
+            frame(false, [&] { screen(true); CHECK(!CityHandOver([] {})); });
             CHECK(s.owner.load() == std::this_thread::get_id() && !s.turns && CityWorkerHidden());
             frame(false, [] {
                 { const CityExclusive leave("leave"); SetCityUp(false); }
@@ -1112,7 +1108,7 @@ int main() {
             });
             CHECK(s.owner.load() == std::this_thread::get_id() && !s.turns && NoCity() && CityWorkerExists());
             const int steps = loads.steps;
-            frame(false, [&] { screen(false); });
+            frame(false, [&] { screen(false); CHECK(CityHandOver([] {})); });
             CHECK(!OwnsCityLock());
             const double limit = Now() + 5000;
             while (loads.steps == steps && Now() < limit) Sleep(0.5);
@@ -1121,8 +1117,7 @@ int main() {
         load(true);
         {
             const NestScope nest;
-            CityHandOver();   // outside the loop (a script's frames): kept, as ever
-            CHECK(OwnsCityLock() && !CityPictureStays());
+            CHECK(!CityHandOver([] {}) && OwnsCityLock());   // outside the loop (a script's frames): kept, as ever
         }
         // a verb that is played (app/ScriptView.h): from its start to its end its frames are the loop's, so its input comes while the
         // city is free; its call on the city is one exclusive use that gives it back; its end waits for what it did

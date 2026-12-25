@@ -720,7 +720,10 @@ public:
     // one is taken. Every other move is made in a turn or a step, and comes to it from there.
     void LeaveView();                                   // with the city: the turn ends without a picture
     bool KeepsPictures() const;                         // that can be drawn again without the city; else (a debugging switch) each one has it
-    bool MayHandOver() const { return kept_ || !KeepsPictures(); }   // after a load: there is one, or there never will be
+    // The end of a load, with the city: the next step makes the first picture, whole, as it does one of a view that was asked for, and until the
+    // drawing takes that there is nothing to draw (AwaitsStep). False: no step can (a debugging switch, no lighting yet).
+    bool AwaitStep(scene::GroundDrawing& ground);
+    bool AwaitsStep() const { return awaitsStep_ && stepsStatics_ && turnView_; }   // (a picture with the city, or the city's end, ends it)
     bool ScrollsFreely() const;                         // main thread, for the next
     bool ScrollView(float angle, float distance);       // ScrollByViewportAngle
     void LookFreely(const cS3DVector3& target);         // SetViewTargetPosition, the same way (a test script's `look`)
@@ -982,6 +985,7 @@ private:
     bool stepsStatics_ = false;                     // it is there. Written with the city by the main thread, so both sides may read it
     bool StepsStatics() const;                      // the city's side
     bool takesStep_ = false;
+    bool awaitsStep_ = false;                       // the main thread's
     bool inStep_ = false;                           // the city's: a step's picture is written down
     bool DrawsLevel() const;
     bool DrawsRegionPicture() const;
@@ -1004,6 +1008,7 @@ private:
     };
     void ExtractMovingView(const SC4DrawContext& view, const s3d::cS3DCamera& camera, bool again, std::vector<cSC4ModelSortElement> (*serial)[3]);
     void CopyMovingView(std::vector<cSC4ModelSortElement> (*serial)[3]);   // it, in a turn, with its figures
+    void KeepTurnView();                                                               // ... and the view that the steps go on from
     void DrawCopiedView();
     SC4DrawContext& Recorder(const SC4DrawContext& view, const s3d::cS3DCamera& camera);
     int RecordPasses(std::vector<RecordedModel>& models, int pass, scene::MoverPicture& picture);

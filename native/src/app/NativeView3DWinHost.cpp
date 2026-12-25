@@ -904,6 +904,10 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
         sc4::cSC43DRender* render = native::CityRenderer();
         return render && !native::GraphicsDrawPaused() && render->ViewWaits(false);
     }
+    bool AwaitsPicture() override {
+        const sc4::cSC43DRender* render = native::CityRenderer();
+        return render && !native::GraphicsDrawPaused() && render->AwaitsStep();
+    }
     bool PopupModalDialogsSafe() override { return native::PopupDialogsSafe(); }
     bool PopupModalDialogsEnabled() override { return native::PopupDialogsEnabled(); }
     bool KeepSimulatorRunningWhileViewMoves() override { return native::BuiltinModOn("viewmovesim"); }
