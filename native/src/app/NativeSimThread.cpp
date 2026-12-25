@@ -81,16 +81,18 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
     // A pass of the loader that has only come due does not follow another before a tick that is due: with a slice as long as the
     // load thread's sleep the loader would else have the thread until the load is over.
     bool walked = false, passed = false;   // since the last tick
+    bool loads = false;                    // HasWork's choice for Work: a tick may come due between the two
     bool LoaderHasWork() {
         return NativeModelLoaderPiecesWaiting() && !(passed && NativeModelLoaderMsUntilPass() == 0.0 && CanTick() && MsUntilTick() <= 0.0);
     }
     bool HasWork() override {
         const sc4::cSC4ModelMaker* maker = CityModelMaker();
-        return LoaderHasWork() || (maker && maker->FilterWalkWaiting() && !(walked && CanTick() && MsUntilTick() <= 0.0));
+        loads = LoaderHasWork();
+        return loads || (maker && maker->FilterWalkWaiting() && !(walked && CanTick() && MsUntilTick() <= 0.0));
     }
     double MsUntilWork() override { return NativeModelLoaderMsUntilPass(); }
     void Work() override {
-        if (LoaderHasWork()) {
+        if (loads) {
             passed = passed || NativeModelLoaderMsUntilPass() == 0.0;
             return NativeModelLoaderPiece();
         }
