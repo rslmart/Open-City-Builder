@@ -734,6 +734,7 @@ bool cGZWin::TakesFree(const cGZMessage& message) const {
     return IsKey(message) ? !accelerator_ && KeyFree(message) : message.type == kGZMsgDeleteChild || InputFree(message);   // a child that closes: windows only
 }
 
+bool cGZWin::InputFree(const cGZMessage& m) const { return typeid(*this) == typeid(cGZWin) && IsMouse(m); }
 bool cGZWin::KeyFree(const cGZMessage&) const { return typeid(*this) == typeid(cGZWin); }
 
 bool cGZWin::IsKey(const cGZMessage& m) {
