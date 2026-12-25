@@ -417,7 +417,9 @@ private:
             const float a = static_cast<float>(batch.first.second) / 255.0f;
             if (threshold > 0.0f) context.SetAlphaFunc(6, threshold * a * a);
             context.SetTexture(batch.first.first, 0);
-            context.SetTexWrapModes(3, 3, 0);   // DrawShadows: (flags & 10) != 0 ? 3 : 2; every shadow has flag 8, so 3: repeat (GD 2 is clamp, 3 repeat)
+            // Windows DrawShadows (0x00736dbb): 3 with flag 2, else 2 (GD 2 is clamp, 3 repeat). No shadow has flag 2 here: AddShadow
+            // gives 8 alone, and AddShadowDecal's decal is neither turned in scale nor repeated.
+            context.SetTexWrapModes(2, 2, 0);
             if (prepared) context.LendVertices(batch.second.data(), batch.second.size() * sizeof batch.second[0]);
             for (std::size_t n = 0; n < batch.second.size(); n += 3000)
                 context.DrawPrims(0, 11, static_cast<int>(std::min<std::size_t>(3000, batch.second.size() - n)), batch.second.data() + n);
