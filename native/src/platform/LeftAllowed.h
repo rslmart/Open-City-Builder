@@ -18,10 +18,12 @@ inline constexpr Leftover kLeftAllowed[] = {
     {"tool:query", "N7"},
     {"window:0c525b9e", "N7"},   // the bridges' window itself
     // the view's own input. A tool that lacks what is asked for names itself (cSC4ViewInputControl::LeftName); else the generic name
-    {"tool:drive", "N9"}, {"tool:pan", "N10a"}, {"tool:sign", "N10a"}, {"tool:life", "N10a"},
-    {"tutorial", "N10a"},      // all input, while one that a cheat started runs in a city with a simulation thread
-    {"tools", "N10a"}, {"scroll", "N10a"}, {"event", "N10a"},
-    {"keys", "N10a"},          // also what a key that no tool took leaves for the main thread (ToolEvents::AwaitMain)
+    {"tool:drive", "N9"},
+    {"tutorial", "N10b"},      // all input, while one that a cheat started runs in a city with a simulation thread
+    {"tools", "N10b"},         // the street and building tools of the My Sims; the wheel and the tilt while the drawing keeps no picture (cSC43DRender::AsksFreely)
+    {"event", "N10b"},         // there is no view
+    {"focus", "stays"},        // the window's, where it pauses the game or lets it go on
+    {"keys", "N10b"},          // also what a key that no tool took leaves for the main thread (ToolEvents::AwaitMain)
     // window:<id>, the window that needs the city: the buttons that P7 and M1 to M6 own
     {"window:2988bc85", "P7"}, {"window:c988bc79", "P7"}, {"window:4988bc6a", "P7"}, {"window:8988bc94", "P7"},   // the panel buttons
     {"window:99887755", "P7"}, {"window:abc54125", "P7"}, {"window:49edf9b7", "P7"}, {"window:00000041", "P7"},   // ... and sub-panels

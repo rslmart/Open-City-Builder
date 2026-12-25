@@ -2293,6 +2293,9 @@ cGZMessage InputMessage(const SDL_Event& e) {
     std::uint32_t type = 0, buttons = native::g_buttons;
     float x = 0, y = 0;
     switch (e.type) {
+    case SDL_EVENT_WINDOW_FOCUS_GAINED: case SDL_EVENT_WINDOW_FOCUS_LOST:
+        if (const cSC4App* app = native::BootApplication(); app && app->PausesOnFocus(e.type == SDL_EVENT_WINDOW_FOCUS_GAINED)) type = 0x4348b111;
+        break;
     case SDL_EVENT_KEY_DOWN: type = kGZMsgKeyDown; break;
     case SDL_EVENT_KEY_UP: type = kGZMsgKeyUp; break;
     case SDL_EVENT_TEXT_INPUT: type = kGZMsgCharacter; break;

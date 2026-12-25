@@ -68,7 +68,8 @@ public:
     virtual bool CapturesOnPress() { return false; }    // ... and OnMouseDownL captures the mouse
     virtual bool TakesOnSimThread(const platform::ToolEvent&) { return true; }   // ... and this event too; else it waits for a turn
     virtual bool StacksOnSimThread() { return false; }   // the same of Init, Shutdown, Activate, Deactivate and OnMouseExit
-    virtual bool KeysOnSimThread() { return false; }   // the same of OnKeyDown and OnKeyUp for the keys below; the tool hears no characters
+    virtual bool KeysOnSimThread() { return false; }   // the same of OnKeyDown and OnKeyUp for the keys below, and of OnCharacter
+    virtual bool HearsCharacters() { return false; }   // there is an OnCharacter
     virtual bool TakesKeyOnSimThread(std::uint32_t, std::uint32_t) { return false; }   // OnKeyDown takes this one, as the top tool; not asked of Shift, Control, Alt
     virtual bool TicksInStep() { return true; }   // the animation tick, of a tool that registers for it, works on the city alone, as the step runs it
     virtual const char* LeftName() const { return nullptr; }   // platform/LeftAllowed.h, for what it refuses above

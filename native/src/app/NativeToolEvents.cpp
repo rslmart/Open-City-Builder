@@ -14,6 +14,7 @@
 #include "sc4/CameraControl.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4/View3DWin.h"
+#include "sc4/WinSC4App.h"
 
 #include <cstdio>
 
@@ -48,7 +49,7 @@ void HandleToolEvents() {
         }
         pressed = pressed || (event.Pressed() && !event.resting) || event.Key();
         view->ToolsHandle(event);
-        if (!event.Mouse() || event.resting) return;
+        if (!event.Mouse() || event.resting || event.kind == Centre) return;   // (no right button's is sent without the city)
         // The rest of the window system's event (the host's SendCanvasMouseMessage): the application has noted it already. The view is
         // the whole screen.
         cRZAutoRefCount<gz::cGZMouseMessage> message(new gz::cGZMouseMessage());
@@ -79,7 +80,9 @@ std::string WhyHeld(WinMgr& mgr, sc4::cSC4View3DWin* view, const cGZMessage& mes
         mgr.Pump();   // while this one is still in the line
         return mgr.InputMayGo(move) ? "" : kWaitsForEarlier;
     }
-    if (!view || !message.type) return "event";
+    if (!message.type) return {};   // a middle button: only noted (NoteButtons), in its place
+    if (message.type == sc4::kWinSC4AppMsgFocusChange) return "focus";   // one that pauses the game
+    if (!view) return "event";
     const platform::ToolState tools = platform::ToolEventQueue().State();
     if (tools.tutorial) return "tutorial";
     if (key && !tools.keys) return named(tools.noKeys, "keys");
@@ -90,8 +93,8 @@ std::string WhyHeld(WinMgr& mgr, sc4::cSC4View3DWin* view, const cGZMessage& mes
     const cIGZWin* window = mgr.NeedsCity(message);
     if (!window) return {};
     if (window != view->AsIGZWin()) return windowName(window);
-    if (!view->HoversFree(static_cast<int>(message.param1), static_cast<int>(message.param2))) return "scroll";
-    return named(move && (message.param3 >> 16 & 0x70) == 0 ? tools.noHover : tools.noPress, "tools");
+    const bool pressed = message.type == kGZMsgMouseDownL || message.type == kGZMsgMouseUpL || (message.param3 >> 16 & 0x10) != 0;
+    return named(pressed ? tools.noPress : tools.noHover, "tools");
 }
 
 void PublishToolState() {

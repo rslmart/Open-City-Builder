@@ -16,8 +16,12 @@
 #include "sc4/SCPropertyHelp.h"
 #include "sc4/ViewInputControlDemolish.h"
 #include "sc4/ViewInputControlFlora.h"
+#include "sc4/ViewInputControlGameOfLife.h"
 #include "sc4/ViewInputControlLevelTerrain.h"
 #include "sc4/ViewInputControlTerrainScrubber.h"
+#include "sc4/ViewInputControlSignTool.h"
+#include "sc4/SignpostOccupant.h"
+#include "sc4/WinMapView.h"
 #include "sc4/ViewInputControlZone.h"
 #include "sc4/VisualEffect.h"
 #include "sc4/cSC4ZoneManager.h"
@@ -99,9 +103,10 @@ struct Mgr final : cIGZWinMgr {
     bool IsWindowValid(cIGZWin*) override { return true; }
     cIGZWin* GetWindowFromPoint(int, int) override { return nullptr; }
     void SetCurrentMouseWin(cIGZWin*) override {}
-    cIGZWin* GZGetCapture() override { return nullptr; }
-    void GZSetCapture(cIGZWin*) override {}
-    void GZReleaseCapture(cIGZWin*) override {}
+    cIGZWin* capture = nullptr;
+    cIGZWin* GZGetCapture() override { return capture; }
+    void GZSetCapture(cIGZWin* window) override { capture = window; }
+    void GZReleaseCapture(cIGZWin*) override { capture = nullptr; }
     cIGZCursorManager* GetCursorManager() override { return nullptr; }
     cIGZWin* GZGetFocus() override { return nullptr; }
     void GZSetFocus(cIGZWin*) override {}
@@ -225,11 +230,70 @@ struct FloraHost final : IFloraToolHost {
     void PlayPlantSound(const float*) override {}
 } g_floraHost;
 
+struct Cells final : IWinMapViewMarkedCells {
+    void Init() override {}
+    void Shutdown() override {}
+    void SetShouldIgnoreDepthBuffer(bool) override {}
+    void SetShouldUseWaterAltitude(bool) override {}
+    void SetShouldUseNetworkAltitude(bool) override {}
+    void ClearMarkedCells() override { Log("%s", "no cells"); }
+    void AddMarkedCells(const std::vector<WinMapCell>& cells) override { Log("cells %zu", cells.size()); }
+    void SetCellColors(const std::vector<std::uint32_t>&) override {}
+    void SetCellColor(const float[4]) override {}
+    void SetCellSize(float, float) override {}
+};
+struct LifeHost final : IGameOfLifeHost {
+    Cells cells;
+    float TerrainCellWidth() override { return 16.0f; }
+    std::uint32_t TerrainCellCountX() override { return 64; }
+    std::uint32_t TerrainCellCountZ() override { return 64; }
+    void SetAutomaticCellCursorUpdate(bool on) override { Log("cursor %d", int(on)); }
+    IWinMapViewMarkedCells* CreateMarkedCells() override { return &cells; }
+    void AddMarkedCellsView(IWinMapViewMarkedCells*) override { Log("%s", "view"); }
+    void RemoveMarkedCellsView(IWinMapViewMarkedCells*) override { Log("%s", "view off"); }
+    void ReleaseMarkedCells(IWinMapViewMarkedCells*) override {}
+    void AddTickTarget(cIGZMessageTarget2*, std::uint32_t) override { Log("%s", "ticks"); }
+    void RemoveTickTarget(cIGZMessageTarget2*, std::uint32_t) override { Log("%s", "ticks end"); }
+    bool PickTerrain(int x, int y, float out[3], bool) override { return g_view.PickTerrain(x, y, out, false); }
+    void ClearCursorText(std::uint32_t) override {}
+    void LoadString(std::uint32_t, std::uint32_t, cRZString&) override {}
+} g_lifeHost;
+struct Sign final : cISC4SignpostOccupant {
+    FakeOccupant occupant;
+    int count = 0;
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return ++count; }
+    std::uint32_t Release() override { if (count > 1) return --count; delete this; return 0; }
+    sc4::cISC4Occupant* AsOccupant() override { return &occupant; }
+    std::string text;
+    void SetText(const cIGZString& t) override { text = t.ToChar(); Log("text %s", text.c_str()); }
+    void GetText(cIGZString& t) override { t.AssignFromCString(text.c_str()); }
+    void SetDynamic(bool) override {}
+    void SetEditMode(bool on) override { Log("edits %d", int(on)); }
+};
+struct SignHost final : ISignToolHost, ISignToolRenderer {
+    ISignToolRenderer* Renderer() override { return this; }
+    bool PickObject(int, int, cISC4OccupantFilter*, IPickedObject**) override { return false; }
+    bool PickTerrain(int x, int y, float out[3], bool, bool) override { return g_view.PickTerrain(x, y, out, false); }
+    float TerrainAltitude(float, float) override { return 0; }
+    float SeaLevel() override { return 0; }
+    void AddProp(sc4::cISC4Occupant*) override { Log("%s", "sign"); }
+    void RemoveProp(sc4::cISC4Occupant*) override { Log("%s", "sign off"); }
+    void SetPropDeveloperMode(int) override {}
+    cISC4SignpostOccupant* CreateSignpost() override { return new Sign(); }
+    void ProjectToViewport(float*) override {}
+    void PlaySound(std::uint32_t, std::uint32_t id) override { Log("sound %08x", id); }
+    cIGZMessageServer* MessageServer() override { return nullptr; }
+    bool ClipboardText(cIGZString&) override { return false; }
+} g_signHost;
+
 using platform::ToolEvent;
 using enum platform::ToolEventKind;
 void Hand(cSC4ViewInputControl& tool, const ToolEvent& e) {
     if (e.kind == Move) tool.OnMouseMove(e.x, e.y, e.mods);
     else if (e.kind == DownL) tool.OnMouseDownL(e.x, e.y, e.mods);
+    else if (e.kind == KeyDown) tool.OnKeyDown(e.id, e.mods);
+    else if (e.kind == Char) tool.OnCharacter(static_cast<char>(e.id));
     else tool.OnMouseUpL(e.x, e.y, e.mods);
 }
 struct Hooks final : platform::CityWorkerHooks {
@@ -252,6 +316,10 @@ std::vector<ToolEvent> Events() {
 }
 const std::vector<ToolEvent> kAfterEscape{{Move, 262, 215, 0x10}, {UpL, 262, 215}, {DownL, 305, 305, 0x10}, {UpL, 305, 305}};
 
+// Keys and characters as Windows sends them: a sign's text with a letter of two bytes, taken back whole, and Enter; the game of life's clear key.
+const std::vector<ToolEvent> kTyped{{DownL, 405, 405, 0x10}, {UpL, 405, 405}, {DownL, 425, 425, 0x10}, {UpL, 425, 425}, {.kind = KeyDown, .id = 0x43}, {.kind = Char, .id = 'c'}, {.kind = Char, .id = 0xc3}, {.kind = Char, .id = 0xa9},
+                                    {.kind = KeyDown, .id = 8}, {.kind = Char, .id = 8}, {.kind = Char, .id = 'd'}, {.kind = KeyDown, .id = 0x0d}, {.kind = Char, .id = 0x0d}, {.kind = Char, .id = 'e'}};
+
 struct Outcome { std::vector<std::string> log; std::int64_t funds = 0; std::vector<int> zones; };
 template <class Run>
 Outcome Try(const std::function<cSC4ViewInputControl*()>& make, Run&& run) {
@@ -262,8 +330,11 @@ Outcome Try(const std::function<cSC4ViewInputControl*()>& make, Run&& run) {
     zones.SetPlacementHost(&g_placement);
     g_zoneHost.zones = &zones;
     cSC4ViewInputControl* tool = make();
+    static cGZWin window(&g_input.manager);
     tool->AddRef();
+    if (dynamic_cast<cSC4ViewInputControlGameOfLife*>(tool)) tool->SetWindow(&window);   // it draws while it has the mouse
     tool->Init();
+    if (tool->GetID() == kGameOfLifeToolId) tool->OnKeyDown(0x43, 0), g_log.clear();   // its first cells are random
     g_input.view.top = g_hooks.tool = tool;
     run(*tool, Events());
     CHECK(tool->StacksOnSimThread() && tool->KeysOnSimThread());
@@ -271,6 +342,8 @@ Outcome Try(const std::function<cSC4ViewInputControl*()>& make, Run&& run) {
     tool->OnKeyDown(0x1b, 0);
     CHECK(!tool->TakesKeyOnSimThread(0x1b, 0));
     run(*tool, kAfterEscape);
+    if (tool->GetID() == kGameOfLifeToolId) CHECK(tool->CapturesOnPress() && tool->TakesKeyOnSimThread(0x43, 0));
+    if (tool->HearsCharacters() || tool->GetID() == kGameOfLifeToolId) run(*tool, kTyped);
     tool->Shutdown();
     tool->Release();
     Outcome out{g_log, g_funds, {}};
@@ -292,10 +365,13 @@ int main() {
     SetDemolishToolHost(&g_demolishHost);
     SetFloraToolHost(&g_floraHost);
     SetLevelTerrainHost(&g_levelHost);
+    SetGameOfLifeHost(&g_lifeHost);
+    SetSignToolHost(&g_signHost);
 
     const std::function<cSC4ViewInputControl*()> tools[] = {[] { return new cSC4ViewInputControlZone(1); }, [] { return new cSC4ViewInputControlDemolish(); },
                                                              [] { return new cSC4ViewInputControlFlora(7); },   // its money ends in the drag: a tree for every move
-                                                             [] { return new cSC4ViewInputControlLevelTerrain(); }};
+                                                             [] { return new cSC4ViewInputControlLevelTerrain(); }, [] { return new cSC4ViewInputControlGameOfLife(); },
+                                                             [] { return new cSC4ViewInputControlSignTool(); }};
     const auto direct = [](cSC4ViewInputControl& tool, const std::vector<ToolEvent>& events) {
         for (const ToolEvent& e : events) Hand(tool, e);
     };
@@ -311,11 +387,14 @@ int main() {
     for (std::size_t i = 0; i < std::size(tools); ++i) {
         g_hooks.here = 0;
         const Outcome got = Try(tools[i], threaded);
-        CHECK(g_hooks.here == static_cast<int>(Events().size() + kAfterEscape.size()));
+        CHECK(g_hooks.here == static_cast<int>(Events().size() + kAfterEscape.size() + (i > 3 ? kTyped.size() : 0)));
         CHECK(got.log == expected[i].log && got.funds == expected[i].funds && got.zones == expected[i].zones);
-        CHECK(i == 3 ? got.log.size() > 5 : got.funds < 100000 && got.log.size() > 20);
+        CHECK(i >= 3 ? got.log.size() > 5 : got.funds < 100000 && got.log.size() > 20);
         std::printf("tool %zu: %zu calls, funds %lld\n", i, got.log.size(), static_cast<long long>(got.funds));
     }
+    const auto& typed = expected[5].log;   // the sign: the text as it grew
+    const auto wrote = [&](const char* text) { return std::find(typed.begin(), typed.end(), std::string("text ") + text) != typed.end(); };
+    CHECK(wrote("c\xc3\xa9") && wrote("cd") && !wrote("cde") && typed.back() != "text cd");
     {   // the bulldozer's mark under a resting pointer: the move behind the release finds what is there now
         FakeOccupant gone, behind;
         g_demolishHost.under = &gone;

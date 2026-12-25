@@ -374,6 +374,7 @@ public:
     void SavePreferences() override;                               // @ 0x10000f670
     void ReadPreferences();                                        // @ 0x10000f35c
     void EnableFullGamePauseOnAppFocusLoss(bool enable) override;   // @ 0x10000f2ba
+    bool PausesOnFocus(bool gained) const { return pauseOnFocusLoss_ && gamePaused_ != !gained; }   // port: else the city does not hear of it
     void GainLoseFocus(bool gained);                               // @ 0x10000f2f2
     void FullGamePause(bool pause);                                // @ 0x10000f322
     bool AddDynamicLibraryByName(const cIGZString& name, cRZString* resolvedPath, bool required) override;

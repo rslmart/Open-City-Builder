@@ -19,15 +19,19 @@ std::deque<SDL_Event> events;
 SDL_Keymod liveMods = 0;
 SDL_MouseButtonFlags liveButtons = 0;
 
-std::uint32_t Flags(const SDL_Event& e) { return (e.type == SDL_EVENT_MOUSE_MOTION ? e.motion.state & SDL_BUTTON_LMASK : e.button.down) ? 0x10 : 0; }
+std::uint32_t Flags(const SDL_Event& e) {
+    const std::uint32_t down = e.type == SDL_EVENT_MOUSE_MOTION ? e.motion.state : native::g_buttons;
+    return (down & SDL_BUTTON_LMASK ? 0x10 : 0) | (down & SDL_BUTTON_RMASK ? 0x20 : 0) | (down & SDL_BUTTON_MMASK ? 0x40 : 0);
+}
 std::uint32_t Type(const SDL_Event& e) {
     switch (e.type) {
     case SDL_EVENT_KEY_DOWN: return kGZMsgKeyDown;
     case SDL_EVENT_KEY_UP: return kGZMsgKeyUp;
     case SDL_EVENT_TEXT_INPUT: return kGZMsgCharacter;
     case SDL_EVENT_MOUSE_MOTION: return kGZMsgMouseMove;
-    case SDL_EVENT_MOUSE_BUTTON_DOWN: return kGZMsgMouseDownL;
-    default: return kGZMsgMouseUpL;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN: return e.button.button == SDL_BUTTON_LEFT ? kGZMsgMouseDownL : e.button.button == SDL_BUTTON_RIGHT ? kGZMsgMouseDownR : 0;
+    case SDL_EVENT_WINDOW_FOCUS_LOST: return e.window.data1 ? 0x4348b111 : 0;
+    default: return e.button.button == SDL_BUTTON_LEFT ? kGZMsgMouseUpL : e.button.button == SDL_BUTTON_RIGHT ? kGZMsgMouseUpR : 0;
     }
 }
 int X(const SDL_Event& e) { return static_cast<int>(e.type == SDL_EVENT_MOUSE_MOTION ? e.motion.x : e.button.x); }
@@ -36,7 +40,11 @@ bool IsMouse(const SDL_Event& e) { return e.type >= SDL_EVENT_MOUSE_MOTION; }
 cGZMessage Message(const SDL_Event& e) { return native::WinMgr::InputMouse(Type(e), IsMouse(e) ? X(e) : 0, 10, IsMouse(e) ? Flags(e) : 0); }
 void Handle(const SDL_Event& e) {
     native::WinMgr& mgr = *native::ActiveWinMgr();
-    if (IsMouse(e)) native::NoteButtons(e), mgr.ProcessInputMouse(Type(e), X(e), 10, Flags(e));
+    if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST) return;
+    if (IsMouse(e)) {
+        native::NoteButtons(e);
+        if (Type(e)) mgr.ProcessInputMouse(Type(e), X(e), 10, Flags(e));
+    }
     else if (e.type != SDL_EVENT_TEXT_INPUT) mgr.ProcessInputKeyboard(Type(e), e.key.key, e.key.mod);
     else for (const char* c = e.text.text; *c; ++c) mgr.ProcessInputKeyboard(kGZMsgCharacter, std::uint32_t(*c), 0);
 }
@@ -83,16 +91,26 @@ void Move(int x, std::uint32_t buttons) {
     e.motion.state = liveButtons = buttons;
     events.push_back(e);
 }
-void Left(bool down, int x) {
+static void Button(std::uint8_t which, bool down, int x) {
     SDL_Event e{};
     e.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
-    e.button.button = SDL_BUTTON_LEFT;
+    e.button.button = which;
     e.button.down = down;
     e.button.x = static_cast<float>(x);
-    liveButtons = down ? SDL_BUTTON_LMASK : 0;
+    liveButtons = down ? liveButtons | SDL_BUTTON_MASK(which) : liveButtons & ~SDL_BUTTON_MASK(which);
+    events.push_back(e);
+}
+void Left(bool down, int x) { Button(SDL_BUTTON_LEFT, down, x); }
+void Right(bool down, int x) { Button(SDL_BUTTON_RIGHT, down, x); }
+void Middle(bool down, int x) { Button(SDL_BUTTON_MIDDLE, down, x); }
+void Focus(bool pauses) {
+    SDL_Event e{};
+    e.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+    e.window.data1 = pauses;
     events.push_back(e);
 }
 void Live(std::uint16_t mods) { liveMods = mods; }
+void Reset() { events.clear(), liveMods = 0, liveButtons = 0; }
 void Pump() { kInput.Pump(); }
 void Drain() { kInput.Drain(); }
 void Release() { kInput.Release(); }

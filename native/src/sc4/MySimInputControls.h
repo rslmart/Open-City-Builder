@@ -167,6 +167,10 @@ public:
     bool OnKeyDown(std::uint32_t key, std::uint32_t modifiers) override;   // i386 0x00485ace
     bool OnMouseDownL(int x, int y, std::uint32_t modifiers) override;     // i386 0x00486510
     bool OnMouseMove(int x, int y, std::uint32_t modifiers) override;      // i386 0x00486986
+    bool HoverOnSimThread() override { return true; }
+    bool PressOnSimThread() override { return true; }
+    bool KeysOnSimThread() override { return true; }
+    bool StacksOnSimThread() override { return true; }
 
 private:
     bool PickPylonOccupant(int x, int y, cISC4PylonOccupant*& out);        // i386 0x00485c34 (out counted)

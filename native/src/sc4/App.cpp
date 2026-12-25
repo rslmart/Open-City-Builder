@@ -506,7 +506,7 @@ void cSC4App::EnableFullGamePauseOnAppFocusLoss(bool enable) {
 }
 
 void cSC4App::GainLoseFocus(bool gained) {
-    if (pauseOnFocusLoss_ && gamePaused_ != !gained) FullGamePause(!gained);
+    if (PausesOnFocus(gained)) FullGamePause(!gained);
 }
 
 void cSC4App::FullGamePause(bool pause) {

@@ -862,6 +862,7 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
         return render && render->ScrollsFreely();
     }
     bool ScrollView(float angle, float distance) override { return native::CityRenderer()->ScrollView(angle, distance); }
+    void BringClipboard() override { native::BringClipboard(); }
     int DrawnZoom() override { return native::CityRenderer()->GetCameraControl()->Zoom(); }
     bool AskedView(int& zoom, int& rotation) override {
         sc4::cSC43DRender* render = native::CityRenderer();
