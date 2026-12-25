@@ -102,8 +102,20 @@ int main() {
         CHECK((named == std::multiset<std::uint32_t>{30, 32, 40}));   // the one a step made ready for this zoom too
         CHECK(drawing.Cell(0)->ready.texture == 40 && drawing.Cell(1)->ready.texture == 0 && drawing.Cell(1)->ready.zoom == scene::GroundCell::kNoView);
         CHECK(drawing.Cell(1)->texture == 0 && drawing.Cell(1)->zoom == scene::GroundCell::kNoView && drawing.Cell(0)->texture == 30);
+        auto* news = new scene::StaticRedraws;
+        news->gone = {0};   // bulldozed: nothing at this zoom names its textures
+        drawing.link.Remove(drawing.link.Insert(news, 1));
+        drawing.link.Publish();
+        CHECK(drawing.Acquire());
+        named.clear();
+        drawing.KeepZoom(4, [&](std::uint32_t id) { named.insert(id); });
+        CHECK(!drawing.Cell(0) && named == std::multiset<std::uint32_t>{32});
+        drawing.Finish();
         drawing.Drop();
-        freeReturned();
+        drawing.link.FreeReturned([](scene::StaticResource* r) {
+            if (r->kind == scene::StaticResource::Kind::Redraws) delete static_cast<scene::StaticRedraws*>(r);
+            else delete static_cast<scene::StaticCells*>(r);
+        });
     }
     std::printf("%s\n", failures ? "FAILED" : "texture hold: all checks passed");
     return failures ? 1 : 0;

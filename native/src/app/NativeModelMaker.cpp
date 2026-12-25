@@ -1493,7 +1493,7 @@ void ReleaseUnusedTextures() {
     TexturePiece piece;
     const int zoom = TextureZoom();
     cStaticScene* statics = CityRenderer() ? CityRenderer()->Statics() : nullptr;
-    if (statics) statics->FreeFinished();
+    if (statics) statics->FreeReplaced();
     const auto drop = [&](const std::uint32_t* ids, std::size_t count, std::size_t bytes) {
         g_driver->DeleteTextures(static_cast<int>(count), ids);
         for (std::size_t i = 0; i < count; ++i) OCB_LIVE_DEC("gltex_cached");

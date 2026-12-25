@@ -214,9 +214,11 @@ private:
         }
     }
     void Take(const StaticRedraws& news) {
-        for (const std::uint32_t thing : news.gone)
+        for (const std::uint32_t thing : news.gone) {
+            if (thing < cells_.size()) cells_[thing] = {};   // it names no texture any more
             for (StaticRedraw& redraw : redraws)
                 if (redraw.thing == thing + 1) redraw.thing = 0;
+        }
         gone.insert(gone.end(), news.gone.begin(), news.gone.end());
         constexpr std::size_t kMost = 4096;   // the view moves on for long
         redrawAll |= news.all || redraws.size() + news.places.size() > kMost;
