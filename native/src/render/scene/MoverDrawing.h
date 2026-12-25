@@ -11,6 +11,7 @@
 #include "render/scene/DrawOrder.h"
 #include "render/scene/DrawTape.h"
 #include "render/scene/ModelDraw.h"
+#include "render/scene/MovingRow.h"
 #include "render/scene/SceneLink.h"
 #include "s3d/MeshAndMaterial.h"
 
@@ -47,6 +48,7 @@ struct Moving {
     std::uint32_t at = 0;            // in the packet's list of its kind
     std::int32_t x0 = 0, z0 = 0;     // its first quadrant
     std::uint32_t sortValue = 0;
+    std::uint32_t row = 0;           // 1 + its automaton's place in the packet's `places`; 0: of no automaton
     cS3DBoundingBox box;
 };
 struct RecordedPass {   // a recorded model's calls of one render pass
@@ -85,6 +87,10 @@ struct MoverPicture {
     std::vector<Sprite> sprites;
     std::vector<Handle> kept;
     std::vector<RecordedPass> passes;
+    std::vector<MovingPlace> places;   // the automata of `moving`
+    std::uint64_t number = 0;          // of the packet, from 1 on
+    MovingTicks ticks;                 // when it was made
+    double rowsMs = 0.0;               // what writing `places` took
     DrawTape<SC4DrawContext> tape;
     DrawTape<SC4DrawContext>::Range again;   // the state it starts with: only played when the picture is drawn again
     DrawTape<SC4DrawContext>::Range before, highlights, after;   // the view objects under the models, the highlighted models, the view objects over them
@@ -98,6 +104,10 @@ struct MoverPicture {
         sprites.clear();
         kept.clear();
         passes.clear();
+        places.clear();
+        number = 0;
+        ticks = {};
+        rowsMs = 0.0;
         tape.Clear();
         again = before = highlights = after = {};
     }

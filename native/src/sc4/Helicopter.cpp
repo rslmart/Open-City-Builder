@@ -1657,6 +1657,7 @@ void cSC4Helicopter::AI_PursueGoal(float delta) {
             if (opacity == 0.0f) {
                 const float y = position_.y;
                 position_ = cS3DVector3{aim.x - 128.0f * unit.x, y, aim.z - 128.0f * unit.z};   // kTeleportDistance
+                ++mark_.relocations;
                 physics_->rotors[1]->position = cS3DVector3{position_.x * kInvModelScale, position_.y * kInvModelScale,
                                                             position_.z * kInvModelScale};
                 SetOpacity(1.0f, fade);

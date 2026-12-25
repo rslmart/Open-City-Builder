@@ -1026,6 +1026,33 @@ int main() {
         CHECK(helicopter->Release() == 0);
     }
 
+    // ---- AI_PursueGoal: a hidden pursuer is put behind its target, and its mark says so (render/scene/MovingRow.h) -------
+    {
+        Fixture f;
+        cSC4Helicopter* helicopter = f.Make();
+        cSC4Helicopter* target = f.Make();
+        CHECK(helicopter->Init() && target->Init());
+        const float far[3] = {1000.0f, 0.0f, 0.0f};
+        target->SetPosition(far);
+        CHECK(target->PushState(0x10, nullptr, 0.0f, false, 0, 0, nullptr));
+        CHECK(helicopter->PushState(kHeliBehaviorPursue, nullptr, 0.0f, false, 0, 0, nullptr));
+        auto* chase = dynamic_cast<tAutomataStateChase*>(helicopter->GetState());
+        CHECK(chase != nullptr);
+        if (chase) {
+            chase->target = static_cast<cISC4Occupant*>(target);
+            helicopter->OpacityTween() = AutomatonTween{1.0f, 1.0f, 0.0f, 0.0f};
+            const std::uint8_t before = helicopter->Mark().relocations;
+            const float x = helicopter->Position().x;
+            helicopter->AI_PursueGoal(0.1f);   // it fades out first
+            CHECK(helicopter->Position().x == x && helicopter->Mark().relocations == before);
+            helicopter->OpacityTween() = AutomatonTween{0.0f, 0.0f, 0.0f, 0.0f};
+            helicopter->AI_PursueGoal(0.1f);
+            CHECK(helicopter->Position().x > 800.0f && helicopter->Mark().relocations == before + 1);
+        }
+        CHECK(helicopter->Shutdown() && helicopter->Release() == 0);
+        CHECK(target->Shutdown() && target->Release() == 0);
+    }
+
     // ---- UpdateSpotlight: copter_spotlight / searchlight start-stop ------------------------------------------
     {
         Fixture f;

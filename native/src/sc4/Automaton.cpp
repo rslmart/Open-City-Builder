@@ -747,6 +747,7 @@ void cSC4Automaton::GetPosition(float* xyz) {
 
 void cSC4Automaton::SetPosition(const float* xyz) {
     if (!xyz) return;
+    ++mark_.relocations;   // it is put there; what drives there goes through MoveTo
     // Occupant flags bits 0 and 1 set means "placed": the move then goes through MoveTo so the models follow.
     if ((flags_ & 3) == 3) {
         MoveTo(xyz, nullptr);

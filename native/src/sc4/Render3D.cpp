@@ -51,6 +51,7 @@ static inline int RenderRefBacktrace(void**, int) { return 0; }
 #include "sc4/ServiceLocator.h"
 #include "sc4/SimStreamOps.h"
 #include "render/scene/GroundDrawing.h"
+#include "sc4/MotionLog.h"
 #include "sc4/StaticScene.h"
 
 namespace sc4 {
@@ -3450,6 +3451,7 @@ void cSC43DRender::DrawCopiedView() {
     // (TakesStep), and that one asks for them when it is drawn.
     [[maybe_unused]] const bool fresh = drawing.Acquire();
     assert(fresh);   // published just now on this thread, and whole (cMoverScene::Publish)
+    sc4::motionLog.Taken(drawing.link.Current().body);
     taken_ = made_.load();
     drawing.Walk();
     DrawFromPacket();
@@ -3463,6 +3465,7 @@ void cSC43DRender::TakeStep() {
     const scene::MoverPicture& next = movers_->drawing.link.Next().body;
     if (next.statics == statics_->drawing.link.Current().mark && (!ground_ || next.ground == ground_->link.Current().body.serial)) {
         movers_->drawing.Acquire();
+        sc4::motionLog.Taken(movers_->drawing.link.Current().body);
     } else {
         ++statics_->broken;
         platform::ThreadCheckFail("the parts of a step's picture are not of one step");
@@ -3708,6 +3711,7 @@ bool cSC43DRender::TakesStep() {
 // What was sent for it is read all the same, and applied when a picture is taken: so the city's side never waits for room in a link, and
 // sends one that was over its limit anew.
 void cSC43DRender::LeaveOut() {
+    sc4::motionLog.LeftOut(movers_->drawing.link.Next().body);
     if (ground_) ground_->link.HoldNext();
     statics_->drawing.link.HoldNext();
     movers_->drawing.link.HoldNext();
@@ -3883,6 +3887,7 @@ int cSC43DRender::RecordPasses(std::vector<RecordedModel>& models, int pass, sce
 void cSC43DRender::DrawFromPacket() {
     scene::MoverDrawing& drawing = movers_->drawing;
     scene::MoverPicture& picture = drawing.link.Current().body;
+    sc4::motionLog.Draws();
     ShiftToStore(picture);
     drawContext_->SetViewProjection(picture.viewProjection);
     picture.tape.Play(*drawContext_, picture.before);
@@ -3934,23 +3939,27 @@ bool cSC43DRender::DrawMovingModel(scene::MoverDrawing::Entry& entry, scene::Mov
             scene::PrepareModel(picture.view, mover.transform, mover.largestExtent, prepared);
             drawContext_->SubmitModel(prepared, mover.transform, nullptr, resource->meshes.data(), resource->materials.data(),
                                       static_cast<int>(resource->meshes.size()), mover.attributes, false, &mover.light, resource->textures.data());
+            if (prepared.drawn) sc4::motionLog.Drawn(picture, *entry.model, &mover.transform);
             ++movingStats.models;
             break;
         }
         case Kind::Sprite:
             drawContext_->SubmitSprite(picture.sprites[entry.model->at]);
+            sc4::motionLog.Drawn(picture, *entry.model, nullptr);
             ++movingStats.models;
             break;
         case Kind::Kept: {
             scene::MoverResource* resource = movers_->drawing.link.Find(picture.kept[entry.model->at]);
             if (!resource || entry.pass >= resource->passes.size()) break;
             resource->calls.Play(*drawContext_, resource->passes[entry.pass]);
+            if (entry.pass == 0) sc4::motionLog.Drawn(picture, *entry.model, nullptr);
             ++movingStats.kept;
             return ++entry.pass < resource->passes.size();
         }
         case Kind::Recorded: {
             const scene::RecordedPass& calls = picture.passes[entry.pass - 1];
             picture.tape.Play(*drawContext_, calls.calls);
+            if (entry.pass == entry.model->at + 1) sc4::motionLog.Drawn(picture, *entry.model, nullptr);   // its first pass
             ++movingStats.recorded;
             entry.pass = calls.next;
             return calls.next != 0;

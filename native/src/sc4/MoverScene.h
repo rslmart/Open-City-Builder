@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "platform/CityLock.h"
+#include "platform/PerfLog.h"
 #include "render/scene/MoverDrawing.h"
 #include "s3d/ModelInstance.h"
 #include "sc4/DrawContext.h"
@@ -67,6 +68,7 @@ public:
         asks_.clear();
         scene::MoverPicture& picture = drawing.link.PacketBody();
         picture.Clear();
+        picture.number = picture_;
         return picture;
     }
     // The model of the element whose `mover` this is; a new one gets its place there. Returns its place in picture.moving, and
@@ -148,6 +150,7 @@ public:
             }
         }
         picture.movers.resize(plain);
+        WritePlaces(picture);
         asks_.clear();
     }
     // The calls of a model ReadMet left to the caller, of all its render passes from `first` on: kept by the drawing, and written down
@@ -232,6 +235,7 @@ private:
         std::uint32_t place = 0;                   // and its place there
         cIGZUnknown* owner = nullptr;              // when its shadow was asked for; only compared
         scene::ModelShadow shadow = scene::ModelShadow::Model;
+        const cIGZUnknown* noAutomaton = nullptr;  // an owner that was found to be none; only compared
     };
 
     struct Ask {   // a model met in this picture, and what the threads saw of it
@@ -242,6 +246,36 @@ private:
         cIGZUnknown* owner = nullptr;                          // of those that are lit
     };
 
+    // One row per automaton met, whose models name it; an automaton gets its number here, when it is met for the first time. Only where the
+    // simulation has its own thread: in lockstep nothing is drawn between two steps, and in a tutorial city there are none.
+    void WritePlaces(scene::MoverPicture& picture) {
+        if (platform::CitySimThreadMode() != platform::SimThreadMode::Normal) return;
+        const double begin = platform::PerfNowMs();
+        for (const Ask& ask : asks_) {
+            Entry& entry = entries_[ask.mover - 1];
+            cIGZUnknown* owner = entry.model->GetOwner();
+            if (!owner || owner == entry.noAutomaton) continue;
+            scene::MovingPlace place;
+            scene::MovingMark* mark = models_.ReadPlace(owner, place);
+            if (!mark) {
+                entry.noAutomaton = owner;
+                continue;
+            }
+            if (mark->number == 0) {
+                static std::uint32_t numbers = 0;   // over all renderers and cities
+                mark->number = ++numbers;
+            }
+            if (mark->row >= picture.places.size() || picture.places[mark->row].number != mark->number) {   // its first model here
+                mark->row = static_cast<std::uint32_t>(picture.places.size());
+                place.number = mark->number;
+                place.relocations = mark->relocations;
+                picture.places.push_back(place);
+            }
+            picture.moving[entry.place].row = mark->row + 1;
+        }
+        picture.ticks = scene::movingTicks;
+        picture.rowsMs = platform::PerfNowMs() - begin;
+    }
     void ReadOther(Entry& entry, SC4DrawContext& context, bool inView, scene::MoverPicture& picture) {
         scene::Moving& moving = picture.moving[entry.place];
         entry.model->GetSortValue(moving.sortValue);   // before a sprite's refresh

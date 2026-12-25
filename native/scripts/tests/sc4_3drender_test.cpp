@@ -9,14 +9,20 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <list>
 #include <map>
+#include <set>
 #include <string>
 #include <thread>
 #include <typeinfo>
 #include <utility>
 #include <vector>
+
+#include <unistd.h>
 
 #include "app/PlotWindows.h"
 #include "app/ToolDialog.h"
@@ -34,6 +40,7 @@
 #include "sc4/ModernCamera.h"
 #include "sc4/OccupantManager.h"
 #include "render/scene/GroundDrawing.h"
+#include "sc4/MotionLog.h"
 #include "sc4/Render3D.h"
 #include "sc4/StaticScene.h"
 #include "sc4/SCProperty.h"
@@ -168,7 +175,8 @@ struct FakeModel final : s3d::cIS3DModelInstance, IKeptDraw {
     bool QueryInterface(std::uint32_t, void**) override { return false; }
     std::uint32_t AddRef() override { return ++refs; }
     std::uint32_t Release() override { return refs > 1 ? --refs : 0; }
-    cIGZUnknown* GetOwner() override { return nullptr; }
+    cIGZUnknown* owner = nullptr;
+    cIGZUnknown* GetOwner() override { return owner; }
     void SetOwner(cIGZUnknown*) override {}
     void* GetCustomData() override { return customData; }
     void SetCustomData(void* data) override { customData = data; }
@@ -242,6 +250,14 @@ struct FakeModel final : s3d::cIS3DModelInstance, IKeptDraw {
     }
 };
 
+struct FakeCar final : cIGZUnknown {   // an automaton
+    scene::MovingMark mark;
+    FakeModel* model = nullptr;
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 2; }
+    std::uint32_t Release() override { return 1; }
+};
+
 // The model maker's part of the dynamic view's scene: the records of the fake models, and how many copies are out.
 struct FakeMovers final : IMoverModels {
     int out = 0;
@@ -257,6 +273,12 @@ struct FakeMovers final : IMoverModels {
         return copy;
     }
     void Free(scene::MoverResource* copy) override { --out; delete copy; }
+    scene::MovingMark* ReadPlace(cIGZUnknown* owner, scene::MovingPlace& out) override {
+        FakeCar& car = *dynamic_cast<FakeCar*>(owner);
+        out.type = static_cast<std::uint32_t>(car.model->id);
+        std::copy_n(car.model->transform.translation, 3, out.place);
+        return &car.mark;
+    }
     bool IsSprite(s3d::cIS3DModelInstance* model) override { return !IsCell(model) && Model(model).look == FakeModel::kSprite; }
     bool ReadSprite(s3d::cIS3DModelInstance* model, SC4DrawContext&, bool, scene::Sprite& out) override {
         out = Model(model).SpriteNow();
@@ -270,6 +292,53 @@ struct FakeMovers final : IMoverModels {
     void ReadyCell(scene::GroundCell& cell, int zoom) override { sc4::cSC4CellTextureModel::ReadyRecord(cell, zoom); }
     int DrawCell(SC4DrawContext& context, scene::GroundCell& cell) override { return sc4::cSC4CellTextureModel::DrawRecord(context, cell); }
 };
+
+// What the motion log holds after the moving view's test: read back from its file.
+void CheckMotionFile(const sc4::MotionLog& log, std::size_t inView, const std::vector<FakeCar>& cars) {
+    using Log = sc4::MotionLog;
+    const std::string path = (std::filesystem::temp_directory_path() / ("motionlog-" + std::to_string(getpid()))).string();
+    const auto read = [&] {
+        std::ifstream in(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    CHECK(log.Write(path));
+    const std::string bytes = read();
+    std::uint32_t counts[4] = {};
+    CHECK(bytes.size() > 24 && bytes.starts_with("OCBMOTN1"));
+    std::memcpy(counts, bytes.data() + 8, 16);
+    std::vector<Log::Packet> packets(counts[0]);
+    std::vector<Log::Picture> pictures(counts[1]);
+    std::vector<Log::Thing> things(counts[2]);
+    const std::size_t sizes[3] = {counts[0] * sizeof(Log::Packet), counts[1] * sizeof(Log::Picture), counts[2] * sizeof(Log::Thing)};
+    CHECK(bytes.size() == 24 + sizes[0] + sizes[1] + sizes[2] && counts[3] == 0 && counts[0] == 5 && counts[1] == 5);
+    if (bytes.size() == 24 + sizes[0] + sizes[1] + sizes[2] && counts[0] == 5 && counts[1] == 5) {
+        std::memcpy(packets.data(), bytes.data() + 24, sizes[0]);
+        std::memcpy(pictures.data(), bytes.data() + 24 + sizes[0], sizes[1]);
+        std::memcpy(things.data(), bytes.data() + 24 + sizes[0] + sizes[1], sizes[2]);
+        const std::uint32_t kinds[5] = {Log::Packet::kStep, 0, Log::Packet::kStep | Log::Packet::kLeftOut, Log::Packet::kStep, 0};
+        for (int i = 0; i < 5; ++i) CHECK(packets[i].kind == kinds[i] && packets[i].rows == 80 && (i == 0 || packets[i].number > packets[i - 1].number));
+        const std::uint32_t from[5] = {0, 0, 1, 1, 3};   // the packet each picture was drawn from: not the one that was left out
+        for (int i = 0; i < 5; ++i) CHECK(pictures[i].packet == from[i] && (i == 0 || pictures[i].at > pictures[i - 1].at));
+        const Log::Picture& first = pictures[0];
+        CHECK(first.first == 0 && first.count > 0 && first.others > 0 && first.count + first.others == inView && pictures[1].first == first.count);
+        std::set<std::uint32_t> models;
+        std::set<int> looks;
+        for (std::uint32_t i = 0; i < first.count; ++i) {
+            const Log::Thing& thing = things[i];
+            const FakeCar& car = cars[thing.type - 1];
+            CHECK(models.insert(thing.type).second && thing.number == car.mark.number);   // once a picture, however many passes it has
+            CHECK(std::equal(thing.drawn, thing.drawn + 3, car.model->transform.translation) && std::equal(thing.newest, thing.newest + 3, thing.drawn));
+            CHECK((thing.handed == 1) == (car.model->look == FakeModel::kPlain));
+            looks.insert(car.model->look);
+        }
+        CHECK(looks == std::set<int>({FakeModel::kPlain, FakeModel::kSprite, FakeModel::kCalls, FakeModel::kKept}));
+    }
+    CHECK(log.WriteTimes(path));
+    const std::string text = read();
+    CHECK(std::count(text.begin(), text.end(), '\n') == 6 && text.find(" left 80 ") != std::string::npos && text.find(" view 80 ") != std::string::npos);
+    std::filesystem::remove(path);
+    CHECK(!log.Write(path + "-no/such") && !log.WriteTimes(path + "-no/such"));
+}
 
 // The ground textures' city: a texture per zoom for some, every third lot locked, the light of the drawing's own copy.
 struct FakeCells final : sc4::ICellTextureModelHost {
@@ -3737,6 +3806,34 @@ int main() {
                     platform::PictureBegins();
                     CHECK(frame(true) && keptIsLast() && shown() == stepped);   // ... and one that keeps the city for its static view
                     host.terrainReady = true;
+                    // The motion log: which packets were taken, and every automaton that was drawn from them, once a picture.
+                    sc4::MotionLog& motion = sc4::motionLog;
+                    std::vector<FakeCar> cars(models.size());
+                    const auto drawnNow = [&] {   // the models of the last picture, by the walk over its packet
+                        scene::MoverDrawing& drawing = render->Movers()->drawing;
+                        drawing.Walk();
+                        std::size_t count = 0;
+                        for (const auto& list : drawing.lists)
+                            for (const auto& entry : list) count += entry.model->kind != scene::Moving::Kind::Nothing;
+                        return count;
+                    };
+                    const auto tickAndPublish = [&] {
+                        ++scene::movingTicks.count;
+                        publish();
+                    };
+                    motion.Start(5, 1000);
+                    CHECK(!frame(false) && motion.Pictures() == 0);   // its packet was taken before
+                    step([&] {
+                        for (std::size_t i = 0; i < models.size(); ++i)
+                            if (i % 5 != 0) cars[i].model = &models[i], models[i].owner = &cars[i];
+                        tickAndPublish();
+                    });
+                    CHECK(motion.Packets() == 0 && render->TakesStep() && !frame(false) && motion.Packets() == 1 && motion.Pictures() == 1);
+                    CHECK(shown() == stepped);   // nothing is drawn otherwise
+                    CHECK(!frame(false) && motion.Packets() == 1 && motion.Pictures() == 2);
+                    const std::size_t inView = drawnNow();
+                    step(publish);   // no tick: for the view alone
+                    CHECK(render->TakesStep() && !frame(false) && motion.Packets() == 2);
                     // More waits than the stream holds: calls written down then come back unread, and the next step must not go by them.
                     auto& link = render->Movers()->drawing.link;
                     step([&] {
@@ -3746,13 +3843,18 @@ int main() {
                             link.Insert(resource, bytes);
                         }
                         for (std::size_t i = 5; i < models.size(); i += 6) models[i].texture += 1000;
-                        publish();
+                        tickAndPublish();
                     });
                     CHECK(link.Lost() && !render->TakesStep() && !frame(false) && shown() == stepped);
                     step(publish);
                     CHECK(!link.Lost() && render->TakesStep() && !frame(false));
                     const std::string recovered = shown();
                     CHECK(recovered != stepped && frame(true) && shown() == recovered);
+                    CHECK(motion.Packets() == 5 && motion.Pictures() == 5 && motion.Things() > 50 && !motion.Full());   // the one left out, the next, the turn's own
+                    CheckMotionFile(motion, inView, cars);
+                    motion.Stop();
+                    CHECK(!motion.On() && motion.Packets() == 0);
+                    for (FakeModel& m : models) m.owner = nullptr;
                     published = 1;
                     // ... and the city closes before it is taken
                     step(publish);

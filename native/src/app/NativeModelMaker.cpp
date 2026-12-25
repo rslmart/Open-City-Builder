@@ -10,6 +10,7 @@
 #include "gz/Cursor.h"
 #include "app/NativeMods.h"
 #include "app/NativeAnimationTicks.h"
+#include "app/NativeAutomataViews.h"
 #include "app/NativeCity.h"
 #include "rz/cRZVersion.h"
 #include "sc4/Exemplar.h"
@@ -1290,6 +1291,7 @@ void InstallModelMakerHosts(sc4::cSC43DRender& render) {
     s3d::lookListener = nullptr;   // a tutorial city after another: the thread is hidden, the listener would be the last city's
     if (platform::SimThreadActive()) {
         static MoverModels moverModels;
+        MoverModels::followed = &FollowedAutomaton;
         render.EnableMovers(moverModels);
         s3d::lookListener = [](s3d::cIS3DModelInstance* model) { if (g_render) g_render->SceneModelChanged(model); };
     }

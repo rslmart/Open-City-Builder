@@ -60,6 +60,7 @@
 #include "gz/cIGZMessage2.h"
 #include "gz/cIGZIStream.h"
 #include "gz/cIGZOStream.h"
+#include "render/scene/MovingRow.h"
 #include "rz/cRZAutoRefCount.h"
 #include "rz/cRZString.h"
 #include "s3d/AnimatedInstance.h"
@@ -604,6 +605,8 @@ public:
     // Port seam: the object another layer attached (the automata managers' view); the automaton deletes it with itself.
     cSC4AutomatonExtension* Extension() const { return extension_; }
     void SetExtension(cSC4AutomatonExtension* extension) { extension_ = extension; }   // takes ownership
+    // Port (built-in mod "simthread"): its number in the pictures of the dynamic view.
+    scene::MovingMark& Mark() { return mark_; }
 
 protected:
     // The adapter the automaton hands to cSC4AutomataController (the original passes `this`).
@@ -662,6 +665,7 @@ protected:
     float activeSoundTimer_ = 0.0f;                              // +0x304 milliseconds since the last update
     ControllerLink* controllerLink_ = nullptr;                    // port seam: the IControllerAutomaton adapter
     cSC4AutomatonExtension* extension_ = nullptr;                 // port seam: the automata managers' view (owned)
+    scene::MovingMark mark_;                                      // port: never saved, and nothing of the city asks for it
 };
 
 }  // namespace sc4

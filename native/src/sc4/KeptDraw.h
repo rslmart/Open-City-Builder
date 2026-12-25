@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "render/scene/DrawTape.h"
+#include "render/scene/MovingRow.h"
 #include "s3d/MaterialManager.h"
 #include "s3d/ModelInstance.h"
 #include "sc4/DrawContext.h"
@@ -33,6 +34,8 @@ public:
     virtual bool ReadSprite(s3d::cIS3DModelInstance* model, SC4DrawContext& context, bool inView, scene::Sprite& out) = 0;
     // An animation: its records change without a report to the renderer.
     virtual bool IsAnimated(s3d::cIS3DModelInstance*) { return false; }
+    // Whether a model's owner is an automaton: its mark, and in `out` its row but for the number. Null: it is something else.
+    virtual scene::MovingMark* ReadPlace(cIGZUnknown* /*owner*/, scene::MovingPlace& /*out*/) { return nullptr; }
     // A ground texture (sc4::cSC4CellTextureModel). ReadCell: its record; false: `again`, and nothing that `told` does not cover has
     // changed. drawnLiveToo: SC4_SCENECHECK, where the model goes on drawing itself beside its record. DrawCell needs no city; 2: it
     // wants another pass.
