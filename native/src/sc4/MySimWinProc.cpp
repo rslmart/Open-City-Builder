@@ -690,7 +690,7 @@ void cSC4MySimWinProc::SetMySimStatWindow() {
 void cSC4MySimWinProc::ShowChooseTransportDialog(bool pedestrian) {
     if (transportExemplar_) { transportExemplar_->Release(); transportExemplar_ = nullptr; }
     pedestrianFilter_ = pedestrian;
-    const platform::CityExclusive whole("transport", true);   // port; what waits comes first in SimInTurn
+    const platform::CityExclusive whole("transport");   // port; what waits comes first in SimInTurn
     cISC4MySim* sim = SimInTurn();
     if (!sim) return;
     sim->AddRef();

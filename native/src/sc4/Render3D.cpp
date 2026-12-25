@@ -804,10 +804,10 @@ void cSC43DRender::TurnTo(int zoom, int rotation) {
     ClearDirtyRectangleQueue();
 }
 
-void cSC43DRender::TakeCityView() {
+void cSC43DRender::TakeCityView(bool whole) {
     platform::AssertCityOwner("cSC43DRender::TakeCityView");
+    if (whole || cityView_ != shownView_) Render3DHost()->FinishViewModels();   // a new view is not shown half loaded
     if (cityView_ == shownView_) return;
-    Render3DHost()->FinishViewModels();   // a new view is not shown half loaded
     TurnTo(viewUtilities_->Zoom(), viewUtilities_->Rotation());
     stepsStatics_ = turnView_ = false;
     sentView_ = cityView_;

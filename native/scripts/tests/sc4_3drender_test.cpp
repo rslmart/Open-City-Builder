@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "app/PlotWindows.h"
 #include "fake_gdriver.h"
 #include "gz/Buffer.h"
 #include "jobs/ParallelRunner.h"
@@ -1126,6 +1127,19 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             zoomTo({2, 1});
             CHECK(loader->HoldsPicture());
             CHECK(shows(frame(true)) == 4 && !loader->HoldsPicture());
+            // the view that is shown, as the maker loads it anew: a turn's picture leaves that to the steps; a dialog's has all of it at once
+            step([&] {
+                for (FakeModel& m : built) CHECK(render->RemoveModel(&m));
+                loader->StartLoadingForZoomAndRotation(2, 1, sc4::SC4RectT<int>{0, 0, 3, 0}, sc4::SC4Point<int>{0, 0});
+            });
+            city([&] {
+                render->TakeCityView();
+                CHECK(loader->HoldsPicture());
+                render->TakeCityView(true);
+                CHECK(!loader->HoldsPicture());
+                render->ForceFullRedraw();
+            });
+            CHECK(shows(frame(true)) == 4);
             host.finishViews = nullptr;
             step(publish);
             CHECK(takes() && shows(frame(false)) == 4);
@@ -1381,6 +1395,25 @@ void StallTests(FakeStore& store) {
         CHECK(noWaits() && lock.turnsTaken == takenBefore && lock.waits == waits);   // the simulation never waited for the drawing
         run(platform::PerfNowMs() + 300);
         CHECK(sim.published > published1);
+
+        // 3. A dialog's loop draws as a frame does (app/PlotWindows.h): the first frame after it has its last picture and needs no city.
+        std::string shown;
+        {
+            const platform::CityExclusive dialog("dialog", true);
+            for (int i = 0; i < 2; ++i) {
+                const platform::NestScope nest;
+                shine();
+                ground.Prepare();
+                log.log.clear();
+                CHECK(native::PlotWindows([&] { return render; }, true, [&](cSC43DRender& r) { CHECK(&r == render); }, [&] { render->Draw(); }) == render);
+                CHECK(platform::OwnsCityLock());
+            }
+            shown = log.log;
+        }
+        CHECK(!shown.empty() && render->DrawingCauses() == 0);
+        const std::uint64_t needed = lock.needs[static_cast<int>(platform::CityNeedReason::Store)], waited = lock.waits;
+        CHECK(!frame(false) && log.log == shown && lock.waits == waited);
+        CHECK(lock.needs[static_cast<int>(platform::CityNeedReason::Store)] == needed);
     }
     platform::CityShutdownRelease();
     platform::ToolEventQueue().Drop();

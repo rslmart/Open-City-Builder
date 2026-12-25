@@ -111,6 +111,7 @@ std::uint64_t WinMgr::RunModalLoop(cIGZWin* window, cIGZFrameWork*, std::uint32_
     // framework's loop. A dialog that has its answer keeps it.
     while (!frame.done && !(quitting && quitting())) modalPump();
     modalStack_.pop_back();
+    // Known limit: the My Sims vehicle chooser and the label editor take this code for an answer, as in the original; the game ends unsaved then.
     return frame.done ? frame.result : abortCode;
 }
 
