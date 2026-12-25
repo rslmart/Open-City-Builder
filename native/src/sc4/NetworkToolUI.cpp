@@ -127,6 +127,7 @@ void cSC4NetworkToolUI::AttachToView(cISC4View3DWin* view) {
 // The view window's ChildDelete (vslot 0x40) on the chooser, then its reference goes.
 void cSC4NetworkToolUI::CloseBridgeChooser() {
     if (!bridgeChooser_) return;
+    platform::AssertMainSide("the bridges' window");   // no tool comes or goes on the simulation thread under it (StacksOnSimThread)
     if (view_) {
         if (cIGZWin* window = view_->AsIGZWin()) window->ChildDelete(bridgeChooser_);
     }

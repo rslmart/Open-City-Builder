@@ -13,6 +13,7 @@
 #include "gz/WinInterfaces.h"
 #include "gz/WinSlider.h"
 #include "platform/ToolEvents.h"
+#include "rz/cRZMessage2Standard.h"
 #include "sc4/DllMods.h"
 #include "sc4/NetworkToolUI.h"
 #include "sc4/ResourceAsFile.h"
@@ -133,7 +134,8 @@ struct Hooks final : platform::CityWorkerHooks {
     }
     void HandleToolEvents() override {
         platform::ToolEventQueue().Drain([&](const ToolEvent& e) { return platform::OnMainThread() || tool->TakesOnSimThread(e); }, [&](const ToolEvent& e) {
-            if (e.kind == Move) tool->OnMouseMove(e.x, e.y, e.mods);
+            if (e.call) e.call();
+            else if (e.kind == Move) tool->OnMouseMove(e.x, e.y, e.mods);
             else if (e.kind == DownL) tool->OnMouseDownL(e.x, e.y, e.mods);
             else tool->OnMouseUpL(e.x, e.y, e.mods);
         });
@@ -403,6 +405,24 @@ void DragOnSimThread() {
     g_ui.log.clear();
     CHECK(Finish({{Move, 1, 1}, {DownL, 1, 1, 0x10}, {Move, 9, 1, 0x10}, {UpL, 9, 1}, {Move, 9, 2}}));
     CHECK(g_ui.log == "move/step down/step+ move/step+ up/step move/step ");
+    {   // a pan has ended over a drag (Windows 0x00662010): the capture comes back if the events the tool heard have the button down. The
+        // keyboard may be ahead of them: here it says that the button is up all the time
+        const auto back = [&](std::initializer_list<ToolEvent> events) {
+            CHECK(Finish(events));
+            bool captured = false;
+            Finish({{.kind = platform::ToolEventKind::Call, .call = [&] {
+                platform::ToolEventQueue().SetCaptured(false);   // the pan's marker went
+                cRZMessage2Standard top;
+                top.AddRef();
+                top.SetType(0x09c8b8ea);
+                top.SetVoid2(static_cast<sc4::cSC4ViewInputControl*>(control));
+                control->DoMessage(&top);
+                captured = platform::ToolEventQueue().Captured();
+            }}});
+            return captured;
+        };
+        CHECK(back({{DownL, 1, 1, 0x10}}) && !back({{UpL, 1, 1}}));
+    }
     ReleaseAsks();
     BridgePreview();
     platform::CityShutdownRelease();

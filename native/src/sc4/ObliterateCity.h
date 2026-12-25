@@ -15,7 +15,6 @@
 #include "gz/cIGZMessage2.h"
 #include "sc4/OccupantManager.h"
 #include "sc4/ViewInputControl.h"
-#include "platform/MainSide.h"
 
 namespace sc4 {
 
@@ -70,7 +69,7 @@ public:
 IObliterateCityHost* ObliterateCityHost();
 void SetObliterateCityHost(IObliterateCityHost* host);
 
-class cSC4ObliterateCity : public cSC4ViewInputControl, public cIGZMessageTarget2, public platform::HeardInTurn {
+class cSC4ObliterateCity : public cSC4ViewInputControl, public cIGZMessageTarget2 {
 public:
     enum State : int { kIdle = 0, kIsolatedRemoval = 1, kSmokeForming = 2, kFinale = 3, kEnded = 4 };
 

@@ -100,7 +100,7 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         if (const double ms = platform::PerfNowMs() - mailed; ms > 0.05 && platform::PerfLogOn()) platform::PerfNote("stepwork ms=%.2f", ms);
         TickLighting();
         const double lit = platform::PerfNowMs();
-        TickAnimation(&TicksOnMain);
+        TickAnimation(&IsMainSide);
         const double animated = platform::PerfNowMs();
         TickAudio();
         cityServices();
