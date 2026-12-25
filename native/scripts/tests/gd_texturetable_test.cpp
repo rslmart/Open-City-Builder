@@ -102,6 +102,44 @@ cTextureQueue* g_queue = nullptr;
 void RunQueue() { if (g_queue) g_queue->Run(); }   // the reacquire hook (the driver's RunUploads)
 }  // namespace
 
+// While a picture is kept, what waited is deleted some at a time for each picture that is taken, in order, whoever asked for it.
+void TestDeletesInPieces(Recorder& rec, cTextureQueue& queue) {
+    constexpr std::size_t kMost = cTextureQueue::kDeletesPerPicture;
+    std::vector<std::uint32_t> ids(kMost * 2 + 5);
+    for (std::uint32_t& id : ids) {
+        id = queue.NewTexture();
+        CHECK(queue.CreateTexture(id, 0, kFmtARGB8888, 1, 1, 1, false));
+    }
+    const auto gone = [&] {   // the first ones, and no other
+        std::size_t n = 0;
+        while (n < ids.size() && rec.surfaces.count(ids[n]) == 0) ++n;
+        for (std::size_t i = n; i < ids.size(); ++i) CHECK(rec.surfaces.count(ids[i]) == 1 && queue.IsValid(ids[i]));
+        return n;
+    };
+    const auto take = [&] {
+        platform::PictureBegins();
+        platform::PictureTaken(true);
+    };
+    take();
+    for (std::size_t i = 0; i < ids.size(); ++i) queue.FreeTexture(ids[i], i >= kMost);   // a part of them through the queue
+    queue.Run();
+    CHECK(gone() == 0);
+    cTextureQueue::longestDeletes = 0.0;
+    take();
+    for (int run = 0; run < 3; ++run) {   // a turn runs the queue more than once
+        queue.Run();
+        CHECK(gone() == kMost);
+    }
+    CHECK(cTextureQueue::longestDeletes > 0.0);
+    take();
+    queue.Run();
+    CHECK(gone() == 2 * kMost);
+    take();
+    queue.Run();
+    CHECK(gone() == ids.size());
+    platform::PictureTaken(false);
+}
+
 // While the backend works on a run's operation (the main thread is inside it), a second thread's queries and queued calls finish; it
 // sees each texture as it was before the operation or after it; what it queues runs next, in its order; a handle whose delete is
 // queued or under way is not handed out. The caller has a worker running that does not tick, and an empty queue.
@@ -299,6 +337,7 @@ void TestUploadOrder() {
     CHECK(lives(own));
     platform::PictureTaken(false);
     CHECK(!lives(own) && queue.NewTexture() == own);
+    TestDeletesInPieces(rec, queue);
     TestCallsDuringRun(rec, queue);
     TestCityFreeDuringUpload(rec, queue, tick);
     platform::CityShutdownRelease();
@@ -342,6 +381,18 @@ void TestUnlockedMutationAborts(bool freePartWithLock) {
 }
 
 int main() {
+    {   // the check for freed numbers (on in this build): none is given out again, and a bind of one is told
+        Recorder rec;
+        cTextureTable t(&rec);
+        t.Init();
+        CHECK(cTextureTable::checkFreed && t.NewTexture() == 1 && !t.HasAlpha(1));
+        t.FreeTexture(1);
+        CHECK(t.NewTexture() == 2 && cTextureTable::freedBinds == 0);
+        t.HasAlpha(1);
+        t.HasAlpha(2);
+        CHECK(cTextureTable::freedBinds == 1);
+    }
+    cTextureTable::checkFreed = false;   // from here on the game's own rule
     TestUnlockedMutationAborts(false);
     TestUnlockedMutationAborts(true);
     TestUploadOrder();

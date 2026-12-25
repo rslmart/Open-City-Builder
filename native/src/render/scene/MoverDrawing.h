@@ -12,6 +12,7 @@
 #include "render/scene/DrawTape.h"
 #include "render/scene/ModelDraw.h"
 #include "render/scene/SceneLink.h"
+#include "render/scene/TextureUses.h"
 #include "s3d/MeshAndMaterial.h"
 
 class SC4DrawContext;   // the tapes are played on it; nothing here looks inside
@@ -22,6 +23,7 @@ struct MoverResource : Returnable {
     std::vector<s3d::MeshRecord> meshes;
     std::vector<s3d::MaterialRecord> materials;
     std::vector<MaterialTextures> textures;   // by material, as they were when it was sent
+    TextureUses uses;                         // of these
     void* cityReference = nullptr;            // the city's: what keeps the records' pointers alive (only its side looks at it)
     // Instead of all these, the calls of a draw of its own (sc4/KeptDraw.h), by render pass from its first one on: values only.
     DrawTape<SC4DrawContext> calls;

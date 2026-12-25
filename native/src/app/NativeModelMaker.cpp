@@ -14,6 +14,7 @@
 #include "rz/cRZVersion.h"
 #include "sc4/Exemplar.h"
 #include "sc4/Simulator.h"
+#include "sc4/StaticScene.h"
 #include "sc4/ModelBackgroundLoader.h"
 #include "app/NativeCitySystems.h"
 #include "app/NativeViewFilterSet.h"
@@ -46,12 +47,14 @@
 #include "app/NativeGroundScene.h"
 #include "app/NativeSceneTextures.h"
 #include "app/NativeShadowOverlay.h"
+#include "app/TextureHold.h"
 #include "app/NativeTerrainView.h"
 #include "app/NativeUi.h"
 #include "gz/cGZPersistResourceManager.h"
 #include "gz/cIGZPersistDBSerialRecord.h"
 #include "render/gd/IGZGDriver.h"
 #include "render/gd/GLGDriver.h"
+#include "render/gd/TextureTable.h"
 #include "s3d/FSH.h"
 #include "sc4/CameraControl.h"
 #include "sc4/QuadGrid.h"
@@ -111,16 +114,27 @@ gd::cIGZGDriver* g_driver = nullptr;
 std::atomic<int> g_modelsLoaded = 0, g_modelsFailed = 0, g_instances = 0;   // an advisor's head is made without the city
 int g_inserted = 0;
 
+int TextureZoom() {   // -1 without a city view
+    const SC4ViewUtilities* view = CityRenderer() ? CityRenderer()->GetViewUtilities() : nullptr;
+    return view ? view->Zoom() : -1;
+}
+
 // ---- texture bindings -------------------------------------------------------------------------------------------
 // A material layer points at a texture binding whose first word points at the texture record that starts with the
-// driver texture id; one binding per FSH, kept for the life of the process like the binding factory's cache.
+// driver texture id; one binding per FSH, kept while something uses it (app/TextureHold.h).
 struct TextureBinding {
     const std::uint32_t* record = &id;
     std::uint32_t id = 0;
     int width = 0, height = 0;   // SC4_TEXDEBUG
     std::uint32_t group = 0, instance = 0;   // the key it was asked for (the binding factory's GetTextureKey)
-    bool told = false;   // the drawing's table has it (app/NativeSceneTextures.h)
+    TextureBinding* lit = nullptr;   // its lit twin (SwappedTexture), which it holds
+    TextureHold hold;
+    std::size_t bytes = 0;   // of its texture
+    bool own = false;        // the main thread's cache, not the city's
 };
+using TextureRecords = std::map<std::pair<std::uint32_t, std::uint32_t>, std::unique_ptr<TextureBinding>>;
+TextureRecords& g_textureRecords = *new TextureRecords;   // never destroyed: a model resource may end after the statics
+TextureRecords& g_ownRecords = *new TextureRecords;       // the main thread's: an advisor's head, in no picture of the city; never released
 void LoadTextureRecord(TextureBinding& slot, TextureKind kind) {
     const std::uint32_t group = slot.group, instance = slot.instance;
     std::vector<std::uint8_t> bytes;
@@ -144,6 +158,7 @@ void LoadTextureRecord(TextureBinding& slot, TextureKind kind) {
     platform::SimProfileScope lap("model texture: upload");
     const std::uint32_t id = CreateFshTexture(*g_driver, levels);
     CountTexture(kind, levels);
+    for (const s3d::FshLevel& level : levels) slot.bytes += level.Bytes();
     OCB_LIVE_INC("gltex_cached");   // a keyed cache's texture: the leak kits judge gltex less these
     static const char* only = std::getenv("SC4_GDONLYTEX");   // debug: draw only the meshes of this FSH instance
     if (only && std::strtoul(only, nullptr, 16) == instance) gd::cGLGDriver::SetDebugOnlyTexture(id);
@@ -152,25 +167,25 @@ void LoadTextureRecord(TextureBinding& slot, TextureKind kind) {
     slot.height = levels[0].height;
 }
 constexpr std::uint32_t kLotTextureGroup = 0x0986135e;
-// Tells the drawing's table once, at the first use with the simulation thread on. The driver has the texture's work, done or queued.
-void TellScene(TextureBinding& b) {
-    if (b.told || !platform::SimThreadActive()) return;
-    b.told = true;
-    if (b.group == kLotTextureGroup || b.group == kTerrainTextureGroup) return;   // the table's are LotTextureBinding's and the terrain view's, with every frame
-    g_sceneTextures.Set({b.group, b.instance}, {b.id ? std::vector<std::uint32_t>{b.id} : std::vector<std::uint32_t>{}, false});
-}
-const TextureBinding* TextureRecord(std::uint32_t group, std::uint32_t instance, TextureKind kind = TextureKind::Other) {
-    static std::map<std::pair<std::uint32_t, std::uint32_t>, std::unique_ptr<TextureBinding>> caches[2];
+// Whoever keeps the binding counts it in hold.uses; who only looks has it for a while.
+TextureBinding* TextureRecord(std::uint32_t group, std::uint32_t instance, TextureKind kind = TextureKind::Other) {
     const bool own = platform::OnMainThread() && !platform::OwnsCityLock();   // the main thread's: an advisor's head, in no picture of the city
-    auto& slot = caches[own][{group, instance}];
+    auto& slot = (own ? g_ownRecords : g_textureRecords)[{group, instance}];
     if (!slot) {
         slot = std::make_unique<TextureBinding>();
         slot->group = group;
         slot->instance = instance;
+        slot->own = own;
         LoadTextureRecord(*slot, kind);
     }
-    if (!own) TellScene(*slot);
+    slot->hold.used = true;
     return slot.get();
+}
+// For who keeps the number alone (walls, foundations, signs, pylons, decals, effects, the region's clouds, previews): it stays good.
+const TextureBinding* PinnedTextureRecord(std::uint32_t group, std::uint32_t instance) {
+    TextureBinding* binding = TextureRecord(group, instance);
+    binding->hold.pinned = true;
+    return binding;
 }
 
 // RebuildDynamicTexture's tinted texture (model-maker.md 11.2): the FSH `instance` of the model texture group, every texel's
@@ -225,11 +240,13 @@ const TextureBinding* TintedTextureRecord(std::uint32_t instance, std::uint32_t 
 struct LotTexture {
     std::vector<std::uint32_t> ids;
     sc4::CellTextureBinding binding;
-    bool told = false;   // as TextureBinding's
+    bool told = false;   // the drawing's table has it (app/NativeSceneTextures.h)
+    TextureHold hold;    // uses: the binding's own count
+    std::size_t bytes = 0;
 };
+std::map<std::uint32_t, std::unique_ptr<LotTexture>>& g_lotTextures = *new std::map<std::uint32_t, std::unique_ptr<LotTexture>>;   // as g_textureRecords
 const sc4::CellTextureBinding* LotTextureBinding(std::uint32_t instance) {
-    static std::map<std::uint32_t, std::unique_ptr<LotTexture>> cache;
-    auto& slot = cache[instance];
+    auto& slot = g_lotTextures[instance];
     if (!slot) {
         slot = std::make_unique<LotTexture>();
         std::vector<std::uint8_t> bytes;
@@ -242,6 +259,7 @@ const sc4::CellTextureBinding* LotTextureBinding(std::uint32_t instance) {
                 if (s3d::HasAlphaBits(info)) slot->binding.hasAlpha = true;
                 const std::uint32_t id = CreateFshTexture(*g_driver, levels);
                 CountTexture(TextureKind::Lot, levels);
+                for (const s3d::FshLevel& level : levels) slot->bytes += level.Bytes();
                 OCB_LIVE_INC("gltex_cached");   // a keyed cache's texture: the leak kits judge gltex less these
                 slot->ids.push_back(id);
             }
@@ -249,6 +267,7 @@ const sc4::CellTextureBinding* LotTextureBinding(std::uint32_t instance) {
         slot->binding.frames = slot->ids.empty() ? nullptr : slot->ids.data();
         slot->binding.frameCount = static_cast<std::uint32_t>(slot->ids.size());
     }
+    slot->hold.used = true;
     if (!slot->told && platform::SimThreadActive()) {
         slot->told = true;
         g_sceneTextures.Set({kLotTextureGroup, instance}, {slot->ids, slot->binding.hasAlpha});
@@ -256,15 +275,14 @@ const sc4::CellTextureBinding* LotTextureBinding(std::uint32_t instance) {
     return slot->ids.empty() ? nullptr : &slot->binding;
 }
 
-// The caches tell the drawing's table.
+// The caches tell the drawing's table. It asks for lot and terrain textures only.
 void LoadSceneTexture(const scene::TextureKey& key) {
     if (key.group == kLotTextureGroup) LotTextureBinding(key.instance);
     else if (key.group == kTerrainTextureGroup) LoadTerrainSceneTexture(key.instance);
-    else TextureRecord(key.group, key.instance, key.group == kModelTextureGroup ? TextureKind::Model : TextureKind::Other);
 }
 
 // Every frame of an FSH {0x7ab50e44, group, instance} as a driver texture, in file order (an animated texture binding: the
-// water ripples cycle through them). Cached for the process; empty when the resource is missing.
+// water ripples cycle through them). Kept for the process: few, and their users keep the numbers; empty when the resource is missing.
 const std::vector<std::uint32_t>& FrameTextureIds(std::uint32_t group, std::uint32_t instance) {
     platform::AssertCityOwner("FrameTextureIds");   // the cache: the lava's and the ripples' ticks, and their drawing before a turn ends
     static std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<std::uint32_t>> cache;
@@ -497,6 +515,9 @@ public:
 private:
     ~ResModel() override {
         for (s3d::cS3DVertexArray* array : vertexArrays_) array->Release();
+        for (const std::vector<s3d::cS3DMaterial>& frame : frameMaterials_)
+            for (const s3d::cS3DMaterial& material : frame)
+                for (const s3d::S3DMaterialLayer& layer : material.layers) HoldModelTexture(layer.texture, -1);   // BuildMaterial's
     }
 
     // Position first, then (by the stride of the standard formats) a colour and the first uv pair.
@@ -538,6 +559,7 @@ private:
             s3d::S3DMaterialLayer& layer = material.layers[i];
             layer.textureId = m.textures[i].instance;
             layer.texture = reinterpret_cast<std::uint64_t>(TextureRecord(group, m.textures[i].instance, TextureKind::Model));
+            HoldModelTexture(layer.texture, 1);
         }
         for (std::size_t i = layers; i < 2; ++i) material.layers[i].used = 0xff;
         if (layers == 0) material.flags &= static_cast<std::uint16_t>(~0x20u);
@@ -788,7 +810,12 @@ namespace {
 // GetTexture's binding factory: the network textures live in the S3D texture group.
 class NetworkModelHost final : public sc4::INetworkModelHost {
 public:
-    std::uint32_t NetworkTexture(std::uint32_t instance) override { return TextureRecord(kModelTextureGroup, instance, TextureKind::Network)->id; }
+    std::uint32_t NetworkTexture(std::uint32_t instance) override {
+        TextureBinding* binding = TextureRecord(kModelTextureGroup, instance, TextureKind::Network);
+        binding->hold.zoom = TextureZoom();
+        if ((instance & 0xf) == 0) binding->hold.pinned = true;   // the smallest zoom's: its number is the pieces' sort value
+        return binding->id;
+    }
     bool WaterShown() override {
         sc4::cSTETerrain* terrain = native::Terrain();
         return terrain && terrain->GetWaterSurfaceDisplayState();
@@ -1006,10 +1033,13 @@ public:
     float ModelSizeThreshold() override { return RenderFloat(kRenderModelThreshold); }
     float TextureTintAlpha() override { return 0.5f; }
     std::uint64_t SwappedTexture(std::uint64_t binding, std::uint32_t delta) override {
-        const auto* base = reinterpret_cast<const TextureBinding*>(binding);
+        auto* base = reinterpret_cast<TextureBinding*>(binding);
         if (!base || !base->instance) return 0;
-        const TextureBinding* swapped = TextureRecord(base->group, base->instance + delta, TextureKind::Model);
-        return swapped && swapped->id ? reinterpret_cast<std::uint64_t>(swapped) : 0;
+        if (!base->lit) {   // the material that shows it has the base too: it is held with it (delta is always the same)
+            base->lit = TextureRecord(base->group, base->instance + delta, TextureKind::Model);
+            ++base->lit->hold.uses;
+        }
+        return base->lit->id ? reinterpret_cast<std::uint64_t>(base->lit) : 0;
     }
     std::uint64_t DynamicTexture(std::uint32_t instance, std::uint32_t argb) override {
         const TextureBinding* tinted = TintedTextureRecord(instance, argb);
@@ -1132,8 +1162,7 @@ private:
 
 // An FSH texture {0x7ab50e44, group, instance} as a driver texture (frame 0, cached for the process); 0 when it is missing.
 std::uint32_t NativeFshTexture(std::uint32_t group, std::uint32_t instance) {
-    const TextureBinding* binding = TextureRecord(group, instance);
-    return binding ? binding->id : 0;
+    return PinnedTextureRecord(group, instance)->id;
 }
 
 // Every frame of an FSH {0x7ab50e44, group, instance} as a driver texture, in frame order (what a texture binding holds;
@@ -1435,6 +1464,82 @@ void LoadWantedTextures() {
     platform::AssertCityOwner("LoadWantedTextures");
     for (const scene::TextureKey& key : g_sceneTextures.TakeWanted()) LoadSceneTexture(key);
 }
+void HoldModelTexture(std::uint64_t binding, int by) {
+    auto* texture = reinterpret_cast<TextureBinding*>(binding);
+    if (!texture) return;
+    if (!texture->own) platform::AssertCityOwner("HoldModelTexture");
+    texture->hold.uses += by;
+}
+namespace {
+struct CachePass : TexturePass {   // app/TextureHold.h; the city's
+    std::pair<std::uint32_t, std::uint32_t> model = {};  // where the next piece of the part goes on
+    std::size_t cell = 0;
+    std::uint32_t lot = 0;
+    std::size_t count = 0, bytes = 0;   // that went
+    double longestPiece = 0.0, longestDeletes = 0.0;   // ms
+} g_texturePass;
+}  // namespace
+// Message 0xba44eb51, on the city's owner. With the simulation thread that is not the thread that draws: it only starts the pass.
+void AskTextureRelease() {
+    platform::AssertCityOwner("AskTextureRelease");
+    if (g_texturePass.part != TexturePass::kParts) return;
+    g_texturePass = {};
+    g_texturePass.part = TexturePass::kRecords;
+}
+// In each turn of the main thread, which draws and owns the textures: a piece of the pass, before the turn's picture (a picture that
+// names a deleted texture is made anew in the same turn: cTextureQueue::Freed).
+void ReleaseUnusedTextures() {
+    platform::AssertCityOwner("ReleaseUnusedTextures");
+    platform::AssertMainSide("ReleaseUnusedTextures");
+    CachePass& pass = g_texturePass;
+    if (!g_driver || pass.part == TexturePass::kParts) return;
+    TexturePiece piece;
+    const int zoom = TextureZoom();
+    cStaticScene* statics = CityRenderer() ? CityRenderer()->Statics() : nullptr;
+    const auto more = [&] { return !piece.Over(); };
+    double deletes = 0.0;
+    const auto drop = [&](const std::uint32_t* ids, std::size_t count, std::size_t bytes) {
+        const double begin = piece.Ms();
+        g_driver->DeleteTextures(static_cast<int>(count), ids);
+        deletes += piece.Ms() - begin;
+        for (std::size_t i = 0; i < count; ++i) OCB_LIVE_DEC("gltex_cached");
+        piece.Took(count);
+        pass.count += count;
+        pass.bytes += bytes;
+    };
+    pass.Go(TexturePass::kRecords, piece, [&] { return !statics || statics->FreeReplaced(more); });
+    pass.Go(TexturePass::kModels, piece, [&] {
+        return SweepTextures(g_textureRecords, pass.model, piece, [&](const auto&, TextureBinding& binding) {
+            if (binding.id == 0 || !binding.hold.Gone(scene::TextureUses::Named(binding.id), zoom)) return false;   // a missing one costs nothing
+            if (binding.lit) --binding.lit->hold.uses;
+            drop(&binding.id, 1, binding.bytes);
+            return true;
+        });
+    });
+    pass.Go(TexturePass::kCells, piece, [&] { return !statics || statics->drawing.KeepZoom(zoom, pass.cell, more); });
+    pass.Go(TexturePass::kLots, piece, [&] {
+        return SweepTextures(g_lotTextures, pass.lot, piece, [&](std::uint32_t instance, LotTexture& lot) {
+            lot.hold.uses = lot.binding.uses;
+            const bool named = std::any_of(lot.ids.begin(), lot.ids.end(), [&](std::uint32_t id) {
+                return scene::TextureUses::Named(id) || (statics && statics->drawing.Names(id));
+            });
+            if (lot.ids.empty() || !lot.hold.Gone(named, zoom)) return false;
+            drop(lot.ids.data(), lot.ids.size(), lot.bytes);   // the game's have 8 frames at most
+            if (lot.told) g_sceneTextures.Forget({kLotTextureGroup, instance});
+            return true;
+        });
+    });
+    pass.longestPiece = std::max(pass.longestPiece, piece.Ms());
+    pass.longestDeletes = std::max(pass.longestDeletes, deletes);
+    if (pass.part != TexturePass::kParts) return;
+    // Those that waited for a picture (TextureTable.h) since the last line, so the pass's last ones are in the next line.
+    pass.longestDeletes = std::max(pass.longestDeletes, std::exchange(gd::cTextureQueue::longestDeletes, 0.0));
+    if (platform::PerfLogOn())
+        platform::PerfNote("textures released: %zu, %.1f MB; longest piece %.2f ms (records %.2f, models %.2f, cells %.2f, lots %.2f), deletes %.2f ms; kept %zu of models and networks, %zu of lots",
+                           pass.count, static_cast<double>(pass.bytes) / 1048576.0, pass.longestPiece, pass.longest[TexturePass::kRecords],
+                           pass.longest[TexturePass::kModels], pass.longest[TexturePass::kCells], pass.longest[TexturePass::kLots], pass.longestDeletes,
+                           g_textureRecords.size(), g_lotTextures.size());
+}
 const scene::Texture* SceneTexture(const scene::TextureKey& wanted, scene::TextureKey& drawn, const scene::Handle& asker) {
     return g_sceneTextures.Ask(wanted, drawn, asker, [](const scene::TextureKey& key) {
         if (!platform::OwnsCityLock()) return false;
@@ -1444,7 +1549,7 @@ const scene::Texture* SceneTexture(const scene::TextureKey& wanted, scene::Textu
         return true;
     });
 }
-unsigned int FshTextureId(unsigned int group, unsigned int instance) { return TextureRecord(group, instance)->id; }
+unsigned int FshTextureId(unsigned int group, unsigned int instance) { return PinnedTextureRecord(group, instance)->id; }
 const std::vector<std::uint32_t>& FshFrameTextureIds(std::uint32_t group, std::uint32_t instance) { return FrameTextureIds(group, instance); }
 bool FshPixelsRgba(std::uint32_t group, std::uint32_t instance, std::vector<std::uint8_t>& rgba, int& width, int& height) {
     std::vector<std::uint8_t> bytes;
@@ -1452,7 +1557,7 @@ bool FshPixelsRgba(std::uint32_t group, std::uint32_t instance, std::vector<std:
     return LoadResourceBytes(kFshType, group, instance, bytes) && file.Open(bytes.data(), bytes.size()) && file.DecodeRgba8(0, rgba, width, height);
 }
 bool FshTextureSize(unsigned int group, unsigned int instance, int& width, int& height) {
-    const TextureBinding* record = TextureRecord(group, instance);
+    const TextureBinding* record = PinnedTextureRecord(group, instance);
     width = record->width;
     height = record->height;
     return record->id != 0;

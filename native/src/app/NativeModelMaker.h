@@ -32,6 +32,12 @@ void NoteTextureMemory();
 // A driver texture from 32-bit BGRA pixels (one level), and its deletion; 0 without a driver.
 unsigned int CreateBgraTexture(int width, int height, const void* pixels);
 void DeleteDriverTexture(unsigned int id);
+// A material layer's texture binding, kept by someone (by 1) or let go (-1), with the city; 0: none.
+void HoldModelTexture(std::uint64_t binding, int by);
+// The textures of models, networks and lots that nothing uses any more (app/TextureHold.h): the city's owner asks for a pass over
+// them, and the turns of the main thread delete them, piece by piece.
+void AskTextureRelease();
+void ReleaseUnusedTextures();   // in a turn, before its picture
 // "zooms Z models N: [group/instance tex instance:WxH ...] ..." of an occupant's placeable models (debug probes).
 std::string DescribeOccupantModels(sc4::cISC4Occupant* occupant);
 // Debug: building models in the renderer made for another zoom, and whether their owners still hold them (scenario `audit`).

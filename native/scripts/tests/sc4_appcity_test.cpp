@@ -263,6 +263,8 @@ int main() {
             messages->AddNotification(app, 0xba44eb51);
             SL::spMS2 = messages;
             CHECK(cache->CacheResource(unused, *new Unused));
+            std::atomic<int> released{0};   // port: the pass over the textures is asked for there too, with the city
+            app->StartupHooks().releaseUnusedTextures = [&] { released += platform::OwnsCityLock() && !platform::OnMainThread() ? 1 : 100; };
             simulation.messages = messages;
             g_ticksNS += 35ull * 1'000'000'000;   // the announcement is due again, the collection is not
             {
@@ -273,6 +275,8 @@ int main() {
             const int from = simulation.ticks;
             CHECK(LetTheOwner([&] { return simulation.ticks >= from + 2; }));
             CHECK(!cache->HasCachedResource(unused) && messages->HeldCount() == 0);
+            CHECK(released == 1);
+            app->StartupHooks().releaseUnusedTextures = nullptr;
             simulation.messages = nullptr;
             SL::spMS2 = &server;
             messages->RemoveNotification(app, 0xba44eb51);

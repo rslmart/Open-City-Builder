@@ -1,10 +1,12 @@
 #include "render/gd/TextureTable.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <utility>
 
 #include "platform/CityLock.h"
+#include "platform/PerfLog.h"
 #include "platform/PictureCount.h"
 #include "render/GDIndexOps.h"
 #include "render/TexelOps.h"
@@ -109,7 +111,7 @@ void cTextureTable::Init() {
 
 std::uint32_t cTextureTable::NewTexture() {
     std::uint32_t id;
-    if (!freeList_.empty()) {
+    if (!freeList_.empty() && !checkFreed) {
         id = freeList_.back();
         freeList_.pop_back();
     } else {
@@ -136,7 +138,11 @@ void cTextureTable::FreeTexture(std::uint32_t id, Lock* lock) {
 bool cTextureTable::IsValid(std::uint32_t id) const { return id < entries_.size() && entries_[id].valid; }
 bool cTextureTable::HasTexture(std::uint32_t id) const { return IsValid(id) && entries_[id].hasSurface; }
 // The original compares the format's number (+0x14, stored by CreateTexture), not its alpha bits: DXT1 and ARGB1555 have alpha.
-bool cTextureTable::HasAlpha(std::uint32_t id) const { return IsValid(id) && entries_[id].format > kFmtRGB888; }
+bool cTextureTable::HasAlpha(std::uint32_t id) const {
+    if (checkFreed && id < entries_.size() && !entries_[id].valid && ++freedBinds <= 20)
+        std::fprintf(stderr, "texture check: texture %u is drawn with after it was deleted\n", id);
+    return IsValid(id) && entries_[id].format > kFmtRGB888;
+}
 
 bool cTextureTable::CreateTexture(std::uint32_t id, std::uint32_t hint, std::uint32_t format, std::uint32_t width,
                                   std::uint32_t height, std::uint32_t mipLevels, Lock* lock) {
@@ -344,11 +350,16 @@ std::uint32_t cTextureQueue::Run() {
 
 // The one rule for every delete, whoever asked for it. The picture that is kept, and one the simulation thread has published, name
 // textures by number only: it is made once a picture is taken that was begun after it was asked for (platform/PictureCount.h). Where none
-// is kept the main thread makes it while it has the city. Until then the number is not given out again.
+// is kept the main thread makes it while it has the city. Until then the number is not given out again. No more than
+// kDeletesPerPicture are made for each picture that is kept, in the order they were asked for: a driver takes its time over them.
 void cTextureQueue::Delete(std::uint32_t id, std::uint64_t picture, cTextureTable::Lock& lock) {
     const std::uint64_t taken = platform::Pictures().taken;
-    if (taken == platform::PictureCounts::kNone ? !platform::OwnsCityLock() : picture >= taken) return freeLater_.push_back({id, picture});
+    if (std::exchange(deletesAt_, taken) != taken) deletes_ = 0;
+    if (taken == platform::PictureCounts::kNone ? !platform::OwnsCityLock() : picture >= taken || deletes_ >= kDeletesPerPicture)
+        return freeLater_.push_back({id, picture});
+    ++deletes_;
     table_.FreeTexture(id, &lock);
+    ++freed_;
 }
 
 std::uint32_t cTextureQueue::RunQueued() {
@@ -356,8 +367,11 @@ std::uint32_t cTextureQueue::RunQueued() {
     std::uint32_t failed = 0;
     auto lock = Lock();
     running_.swap(queue_);
-    if (!freeLater_.empty())
+    if (!freeLater_.empty()) {
+        const double begin = platform::PerfNowMs();
         for (const Waiting& waiting : std::exchange(freeLater_, {})) Delete(waiting.id, waiting.picture, lock);
+        longestDeletes = std::max(longestDeletes, platform::PerfNowMs() - begin);
+    }
     for (Command& c : running_) {   // the table lets the lock go for the work of each
         switch (c.kind) {
         case Command::kFree: Delete(c.id, c.picture, lock); break;

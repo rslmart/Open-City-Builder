@@ -13,6 +13,8 @@
 #include <utility>
 #include <vector>
 
+#include "render/scene/TextureUses.h"
+
 namespace scene {
 
 // A sum over values, for telling whether they are what they were.
@@ -56,6 +58,7 @@ public:
     void Clear() {
         ops_.Clear();
         data_.Clear();
+        textures.Clear();
         lentBegin = lentEnd = nullptr;
         replayed = false;
         sum = 0;
@@ -64,6 +67,7 @@ public:
         DrawTape copy;
         copy.ops_ = ops_.Trimmed();
         copy.data_ = data_.Trimmed();
+        copy.textures = textures;
         copy.sum = sum;
         return copy;
     }
@@ -115,6 +119,8 @@ public:
             }
         }
     }
+
+    TextureUses textures;   // that the calls name
 
     // The recorder's own: the vertex array that is set, and memory that outlives the picture's drawing and needs no copy.
     const void* vertices = nullptr;

@@ -10,6 +10,7 @@
 #include <map>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "render/GDIndexOps.h"
@@ -649,6 +650,7 @@ struct cGLGDriver::Impl {
     sGDMode currentMode{};
     std::unordered_map<std::uint32_t, Texture> textures;
     nSGLDX7::cTextureStageData records[2];
+    std::uint64_t freedSeen[2] = {};   // by stage, at its last SetTexture: the textures deleted so far
     StageCfg cfg[2];
     bool anyStageDirty = false, bindMode = false;
     std::uint32_t stageCount = 2;
@@ -1006,7 +1008,8 @@ void cGLGDriver::BindTexture(eGDTextureTarget target, std::uint32_t id) { GL_ON_
 void cGLGDriver::SetTexture(std::uint32_t id, std::uint32_t stage) { GL_ON_MAIN();
     Impl& m = *impl_;
     auto& r = m.records[stage & 1];
-    if (r.textureId == id) return;
+    // port: a deleted texture's number may be another texture by now
+    if (std::exchange(m.freedSeen[stage & 1], m.texQueue.Freed()) == m.texQueue.Freed() && r.textureId == id) return;
     m.bindMode = false;
     m.anyStageDirty = true;
     r.dirty = 1;

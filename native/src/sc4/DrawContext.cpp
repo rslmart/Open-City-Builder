@@ -373,7 +373,10 @@ void SC4DrawContext::EnableTextureStateFlag(bool enable, int stage) {
 // Texture state
 // ---------------------------------------------------------------------------------------------------------
 void SC4DrawContext::SetTexture(int texture, int stage) {
-    if (tape_) return tape_->Put([=](SC4DrawContext& c, Tape::Data) { c.SetTexture(texture, stage); }, texture, stage);
+    if (tape_) {
+        tape_->textures.Add(static_cast<std::uint32_t>(texture));
+        return tape_->Put([=](SC4DrawContext& c, Tape::Data) { c.SetTexture(texture, stage); }, texture, stage);
+    }
     if (stage == 0 || DeviceSecondStage()) driver_->SetTexture(static_cast<std::uint32_t>(texture), static_cast<std::uint32_t>(stage));
     stages_[static_cast<std::size_t>(stage)].texture = texture;   // no bounds check in the original
 }
@@ -804,6 +807,7 @@ void SC4DrawContext::ApplyMaterial(const s3d::cS3DMaterial& material, const s3d:
                                    const scene::MaterialTextures& textures) {
     if (tape_) {
         NoteMaterial(material);
+        for (const std::uint32_t id : textures.id) tape_->textures.Add(id);
         return tape_->Put([=](SC4DrawContext& c, Tape::Data) { c.ApplyMaterial(material, attributes, highlight, textures); }, attributes, highlight, textures);
     }
     if (highlight) return ApplyHighlight(material, attributes, textures);
@@ -1286,6 +1290,7 @@ void SC4DrawContext::RecordModel(const cS3DTransform& transform, s3d::cIS3DModel
         std::memcpy(&material, materials[i].data(), sizeof material);
         textures[i] = s3d::BoundTextures(material, highlight);
         NoteMaterial(material);
+        for (const std::uint32_t id : textures[i].id) tape_->textures.Add(id);
         if (tape_->summing) tape_->Note(&textures[i], sizeof textures[i]);
     }
     const std::size_t meshesAt = tape_->Keep(kept.data(), n * sizeof(TapeMesh));

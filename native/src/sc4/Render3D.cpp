@@ -3207,12 +3207,14 @@ void cSC43DRender::DrawStaticThings(int x0, int z0, int x1, int z1, const float*
 
 // A thing that has a record is drawn from it, the others draw themselves. True: it wants another render pass.
 bool cSC43DRender::DrawStaticThing(std::uint32_t thing) {
-    if (scene::GroundCell* cell = statics_->drawing.Cell(thing)) {
-        if (sceneCheck) CheckStaticCell(thing, *cell);
+    if (const scene::GroundCell* record = statics_->drawing.Cell(thing)) {
+        if (sceneCheck) CheckStaticCell(thing, *record);
         ++statics_->drawn;
-        const bool again = moverModels_->DrawCell(*drawContext_, *cell) == 2;
-        if (std::exchange(cell->late, false)) statics_->late.push_back(statics_->drawing.Box(thing));
-        return again;
+        return statics_->drawing.DrawCell(thing, [&](scene::GroundCell& cell) {
+            const bool again = moverModels_->DrawCell(*drawContext_, cell) == 2;
+            if (std::exchange(cell.late, false)) statics_->late.push_back(statics_->drawing.Box(thing));
+            return again;
+        });
     }
     const scene::StaticModel* model = statics_->drawing.Model(thing);
     const scene::GroundDrawing* light = drawContext_->SceneLight();

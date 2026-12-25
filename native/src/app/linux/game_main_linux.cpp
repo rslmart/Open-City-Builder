@@ -1523,6 +1523,7 @@ bool FrameTurn(bool byTurns) {
         // announcement, the preferences save, the resource collection, the full-pause sleep) is on the list; the other idle
         // service, the radio, gets its idle with the audio services' tick.
         if (!byTurns && IdlePass()) app->OnIdle(0);
+        native::ReleaseUnusedTextures();
         gLaps.Lap("app");
         if (!byTurns) TickAutoSave();
     }

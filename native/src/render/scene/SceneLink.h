@@ -229,15 +229,16 @@ public:
     // For measuring: the resources that are not freed yet (what the drawing has, what it has replaced, what waits), and this side's tables.
     std::size_t KeptBytes() const { return kept_; }
     std::size_t CityTableBytes() const { return (generations_.capacity() + free_.capacity()) * sizeof(std::uint32_t); }
-    // Frees what the reader gave back.
-    template <class Fn>
-    void FreeReturned(Fn&& release) {
-        for (Returnable* node = returned_.TakeAll(); node;) {
-            Returnable* next = node->nextReturned;
+    // Frees what the reader gave back. more() is asked before each one; false: the rest waits for the next call. True: nothing is left.
+    template <class Fn, class More = bool (*)()>
+    bool FreeReturned(Fn&& release, More more = [] { return true; }) {
+        while (freeing_ || (freeing_ = returned_.TakeAll())) {
+            if (!more()) return false;
+            Returnable* node = std::exchange(freeing_, freeing_->nextReturned);
             kept_ -= node->linkBytes;
             release(static_cast<Resource*>(node));
-            node = next;
         }
+        return true;
     }
 
     // ---- the drawing side ----
@@ -378,6 +379,7 @@ private:
     std::uint64_t resets_ = 0, skipped_ = 0, published_ = 0;
     std::uint64_t baselineMark_ = 0, epochMark_ = 0;   // the stream's length after the last baseline / the last epoch's reset
     std::size_t baselineBytes_ = 0, kept_ = 0;
+    Returnable* freeing_ = nullptr;   // given back, and left over by a call that was not to free all
     bool lost_ = false, inBaseline_ = false;
     // the drawing thread's
     Packet shown_;                 // the picture it draws

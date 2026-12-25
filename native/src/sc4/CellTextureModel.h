@@ -34,6 +34,7 @@ struct CellTextureBinding {
     std::uint32_t frameCount = 0;
     bool hasAlpha = false;   // the binding factory's texture info (vslot 0x40) flag
     bool late = false;       // port: DrawnTexture's: it was asked for and comes with a later picture
+    mutable int uses = 0;    // port: the models that hold it
 };
 
 class ICellTextureModelHost {
@@ -71,7 +72,7 @@ void SetCellTextureModelHost(ICellTextureModelHost* host);
 class cSC4CellTextureModel final : public s3d::cS3DModelInstanceBasic, public ILotCellTextureModel {
 public:
     cSC4CellTextureModel() = default;   // @ 0x1000b5146
-    ~cSC4CellTextureModel() override = default;
+    ~cSC4CellTextureModel() override { SetBinding(nullptr); }
 
     bool QueryInterface(std::uint32_t iid, void** out) override;   // @ 0x1000b5408
     std::uint32_t AddRef() override { return s3d::cS3DModelInstanceBasic::AddRef(); }     // @ 0x1000b5f26
@@ -111,6 +112,11 @@ private:
     static_assert(sizeof(Vertex) == 0x18, "vertex stride");
 
     void DoZoomChange(int zoom);                                    // @ 0x1000b579e
+    void SetBinding(const CellTextureBinding* binding) {            // the old one is released
+        if (binding) ++binding->uses;
+        if (binding_) --binding_->uses;
+        binding_ = binding;
+    }
     bool LoadTextures(int zoom);                                    // @ 0x1000b5994
     void UpdateTextureRotation();                                   // @ 0x1000b5a7e
     // Draw's second half, the calls; `light`: the global one, null: the context's manager is asked.

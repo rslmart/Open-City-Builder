@@ -18,6 +18,7 @@
 #include "platform/GameDataPath.h"
 #include "app/NativeGameData.h"
 #include "app/NativeGlyphTextures.h"
+#include "app/NativeModelMaker.h"
 #include "app/NativeBoot.h"
 #include "app/NativeAudioDirector.h"
 #include "gz/FileSystem.h"
@@ -261,6 +262,7 @@ bool RunBoot(bool verbose, bool keepAlive, gd::cIGZGDriver* driver, const std::f
         if (cGZCheatCodeManager* cheats = native::GameCheatCodeManager()) cheats->DoDefaultCheatCodeProcessing(code, id);
     };
     app->StartupHooks().messageBox = [](const std::string& text, const std::string&) { std::printf("  alert: %s\n", text.c_str()); };
+    app->StartupHooks().releaseUnusedTextures = [] { native::AskTextureRelease(); };
     app->StartupHooks().initializeManager = [](const char* name, cIGZUnknown*) { std::printf("  init %s\n", name); };
     app->StartupHooks().fileSystemDirectories = [&](sc4::FileSystemDirectories& d) {
         d.appDirectory = platform::GameAppDir(); d.dataDirectory = platform::GameDataDir();

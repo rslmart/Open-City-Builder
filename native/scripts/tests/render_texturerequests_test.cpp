@@ -94,6 +94,20 @@ int main() {
         table.Acquire([&](const Handle& h) { ++told; CHECK(h == before && !link.Find(h)); });
         CHECK(told == 1 && before.index == after.index && link.Find(after) == &now);
     }
+    {   // a deleted texture: gone from the table, also one whose news waits; who asks again is a new asker
+        TextureRequests table;
+        TextureKey drawn;
+        table.Set(a, {{10}, false});
+        table.Acquire([](const Handle&) {});
+        table.Set({1, 77}, {{11}, false});
+        table.Forget(a);
+        table.Forget({1, 77});
+        CHECK(!table.Ask(a, drawn, {}, later) && !table.Ask({1, 77}, drawn, {}, later) && table.TakeWanted().size() == 2);
+        table.Set(a, {{12}, false});
+        CHECK(!table.Acquire([](const Handle&) {}));   // a new one, not one in another's place
+        const Texture* again = table.Ask(a, drawn, {}, later);
+        CHECK(again && again->ids == std::vector<std::uint32_t>{12});
+    }
     {   // two threads: every id that is drawn with was uploaded before, and nobody who asked is forgotten or told twice
         constexpr std::uint32_t kKeys = 3000;
         TextureRequests table;

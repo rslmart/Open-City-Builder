@@ -9,6 +9,7 @@
 // rotation) sends all the lists, not the boxes. A kept draw is written down for one view: another zoom or rotation marks them all.
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <bit>
 #include <cstdint>
@@ -144,10 +145,12 @@ public:
     // rule: platform/PictureCount.h). A step's picture gives it back then (cSC43DRender::DrawKept) and the next Extract frees it. A turn's,
     // drawn from the city by the same thread, calls this right after it took the packet, so that it is freed now, not when the next change
     // is sent: after another zoom that is all the kept draws there were.
-    void FreeReplaced() {
+    // more, and the result: SceneLink::FreeReturned.
+    template <class More = bool (*)()>
+    bool FreeReplaced(More more = [] { return true; }) {
         platform::AssertMainSide("cStaticScene::FreeReplaced");
         drawing.Finish();
-        FreeReturned();
+        return FreeReturned(more);
     }
 
     // SC4_SCENECHECK: the thing's plain model against its record.
@@ -344,11 +347,15 @@ private:
     void SendRecords(IS4LightingManager* lighting, bool liveToo, SC4DrawContext* recorder, bool step) {
         std::unique_ptr<scene::StaticCells> cells;
         const auto add = [&](std::uint32_t at, const scene::GroundCell& cell) {
+            constexpr std::size_t kMost = 4096;   // in one, so that each is freed in a moment (FreeReplaced)
+            if (cells && cells->cells.size() == kMost) SendCells(std::move(cells));
             if (!cells) {
                 cells = std::make_unique<scene::StaticCells>();
-                cells->cells.reserve(work_.size());   // nearly all of a city that is just loaded
+                cells->cells.reserve(std::min(work_.size(), kMost));   // nearly all of a city that is just loaded
             }
             cells->cells.emplace_back(at, cell);
+            cells->uses.Add(cell.texture);
+            cells->uses.Add(cell.ready.texture);
         };
         work_.swap(changed_);   // a draw may report changes, also of its own model: that one is still marked
         for (const std::uint32_t at : work_) {
@@ -380,7 +387,9 @@ private:
             }
         }
         work_.clear();
-        if (!cells) return;
+        if (cells) SendCells(std::move(cells));
+    }
+    void SendCells(std::unique_ptr<scene::StaticCells> cells) {
         sent.cells += static_cast<std::uint32_t>(cells->cells.size());
         const std::size_t bytes = sizeof *cells + cells->cells.size() * sizeof cells->cells[0];
         sent.bytes += bytes;
@@ -436,8 +445,9 @@ private:
         while (at->second.get() != shape) ++at;
         shapes_.erase(at);
     }
-    void FreeReturned() {
-        drawing.link.FreeReturned([this](scene::StaticResource* resource) {
+    template <class More = bool (*)()>
+    bool FreeReturned(More more = [] { return true; }) {
+        return drawing.link.FreeReturned([this](scene::StaticResource* resource) {
             using Kind = scene::StaticResource::Kind;
             switch (resource->kind) {
                 case Kind::Page: delete static_cast<scene::StaticPage*>(resource); break;
@@ -447,7 +457,7 @@ private:
                 case Kind::Cells: delete static_cast<scene::StaticCells*>(resource); break;
                 case Kind::Redraws: delete static_cast<scene::StaticRedraws*>(resource); break;
             }
-        });
+        }, more);
     }
 
     SC4QuadGrid* grid_ = nullptr;                  // whose lists were sent; null: all are to be sent

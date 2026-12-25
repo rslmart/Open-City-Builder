@@ -36,7 +36,9 @@ static cSC4LightingManager* g_lighting = nullptr;
 static bool g_keptShadows = false, g_culled = false;
 static std::int32_t g_colStart[16] = {}, g_colEnd[16] = {};   // the terrain view's tables
 static cSTEOverlayManager *g_landDecals = nullptr, *g_waterDecals = nullptr;
+static int g_held = 0;   // the model textures that shadows hold
 namespace native {
+void HoldModelTexture(std::uint64_t, int by) { g_held += by; }
 cSC4LightingManager* LightingManager();
 cSC4LightingManager* LightingManager() { return g_lighting; }
 static int g_masksLoaded = 0;
@@ -388,7 +390,9 @@ int main() {
         platform::CityShutdownRelease();
     }
 
+    CHECK(g_held > 0);   // a removed shadow's too: its slot keeps it until it is used again, as the original's
     native::DetachShadowOverlay();
+    CHECK(g_held == 0);
     render->Release();
     g_lighting = nullptr;
     CHECK(lighting.Shutdown());

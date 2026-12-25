@@ -8,6 +8,7 @@
 #include <cstring>
 #include <map>
 #include <unordered_map>
+#include <utility>
 
 #include "platform/LiveCount.h"
 #include "render/GDIndexOps.h"
@@ -369,6 +370,7 @@ struct cVKGDriver::Impl {
     std::unique_ptr<cVideoModeList> modeList;
     std::unordered_map<std::uint32_t, Texture> textures;
     nSGLDX7::cTextureStageData records[2];
+    std::uint64_t freed = 0, freedSeen[2] = {};   // the textures deleted so far, and that by stage at its last SetTexture
     StageCfg cfg[2];
     bool anyStageDirty = false, bindMode = false;
     std::uint32_t stageCount = 2;
@@ -1932,7 +1934,7 @@ void cVKGDriver::GenTextures(int count, std::uint32_t* ids) {
 }
 void cVKGDriver::DeleteTextures(int count, const std::uint32_t* ids) {
     for (int i = 0; i < count; ++i)
-        if (ids[i] != 0) impl_->table.FreeTexture(ids[i]);
+        if (ids[i] != 0) impl_->table.FreeTexture(ids[i]), ++impl_->freed;
 }
 bool cVKGDriver::IsTexture(std::uint32_t id) { return impl_->table.IsValid(id); }
 void cVKGDriver::BindTexture(eGDTextureTarget target, std::uint32_t id) {
@@ -1958,7 +1960,8 @@ void cVKGDriver::BindTexture(eGDTextureTarget target, std::uint32_t id) {
 void cVKGDriver::SetTexture(std::uint32_t id, std::uint32_t stage) {
     Impl& m = *impl_;
     auto& r = m.records[stage & 1];
-    if (r.textureId == id) return;
+    // port: a deleted texture's number may be another texture by now
+    if (std::exchange(m.freedSeen[stage & 1], m.freed) == m.freed && r.textureId == id) return;
     m.bindMode = false;
     m.anyStageDirty = true;
     r.dirty = 1;
