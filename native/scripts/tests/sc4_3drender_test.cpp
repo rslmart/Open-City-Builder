@@ -1272,7 +1272,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             // a press and its drag and release behind the zoom's key are held (native::InputQueue) until the new view is shown: they have its ground
             native::InputQueue<platform::ToolEvent> line;
             const auto pump = [&] {
-                line.Release([&](const platform::ToolEvent& e) { return e.kind != platform::ToolEventKind::DownL || !render->ViewWaits(false); },
+                line.Release([&](const auto& held) { return held.event.kind != platform::ToolEventKind::DownL || !render->ViewWaits(false); },
                              [&](auto& held) { CHECK(events.Push(held.event, [&] { return render->ShowsCityView(); })); });
                 return line.Empty();
             };
