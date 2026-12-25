@@ -93,6 +93,7 @@ public:
     virtual void ShowMissionStatusPanel(std::uint32_t id) = 0;                               // view vslot 0xe0
     virtual void HideMissionStatusPanel() = 0;                                               // view vslot 0xe4
     virtual void UpdateMissionStatusPanel(const PlayerDriveRecord::MissionClock& clock) = 0;   // view vslot 0xe8
+    virtual bool HasMissionPanel() = 0;                                                      // the view shows it (main thread)
     virtual PlayerDriveRecord::MissionClock MissionClock() = 0;                              // ... and what it reads of the situation manager
     virtual void HideDriveWindow() = 0;                                                      // nsGZWinUtils::SetWindowVisible(view, 0x43, false)
     // Init: the view's accelerator (vslot 0x7c) is kept and the tool's own one (resource {0xa2e3d533, 0x6a231eaa, 0x0c0eaad0},

@@ -294,10 +294,10 @@ public:
         buffer->AddRef();
         return buffer;
     }
-    int CityCellCountX() override { cSC4City* c = HostCity(); return c ? c->CellCountX() : 0; }
-    int CityCellCountZ() override { cSC4City* c = HostCity(); return c ? c->CellCountZ() : 0; }
-    float CitySizeX() override { cSC4City* c = HostCity(); return c ? c->SizeX() : 0.0f; }
-    float CitySizeZ() override { cSC4City* c = HostCity(); return c ? c->SizeZ() : 0.0f; }
+    int CityCellCountX() override { return Size(&cSC4City::CellCountX, &CityFigures::cellsX); }
+    int CityCellCountZ() override { return Size(&cSC4City::CellCountZ, &CityFigures::cellsZ); }
+    float CitySizeX() override { return Size(&cSC4City::SizeX, &CityFigures::sizeX); }
+    float CitySizeZ() override { return Size(&cSC4City::SizeZ, &CityFigures::sizeZ); }
     // SL::spCitySituationManager: the active situation (vslot 0x30) and its current target's position (0x48 -> occupant 0x40)
     struct Situations final : IMiniMapSituation {
         bool HasActiveSituation() override { return g_shownCity.Take().situation; }
@@ -361,6 +361,12 @@ public:
     }
 
 private:
+    // Who has the city asks it. A map that a script makes without it (the drive's dashboard, by a reply) takes the shown one's.
+    template <class T> static T Size(T (cSC4City::*live)() const, T CityFigures::*shown) {
+        if (!platform::OwnsCityLock()) return g_shownCity.Now().*shown;
+        cSC4City* c = HostCity();
+        return c ? (c->*live)() : T{};
+    }
     Ramp terrain_, water_;
 };
 
