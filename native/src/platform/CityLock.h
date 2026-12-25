@@ -81,6 +81,7 @@ struct CityWorkerHooks {
     virtual void Step() {}                                 // the city's animation pass, its messages and its effects (CityHandStep)
     virtual bool HasWork() { return false; }               // work that a step left over in pieces (the model loader's slice) ...
     virtual void Work() {}                                 // ... one piece of it
+    virtual double MsUntilWork() { return -1.0; }          // ... and when the clock alone brings more: the longest sleep; negative: never
     virtual bool HoldsSteps() { return false; }            // ... and no step of its own is wanted until it is done
     virtual void EndTurn() {}                              // once after each Tick, Step and Work, before the lock goes
 };
@@ -449,6 +450,9 @@ inline void RunWorker() {
         if (s.stepsAlone && !stands) {
             const double step = std::max(s.pace.Next() - PerfNowMs(), 0.1);
             if (sleepMs < 0.0 || step < sleepMs) sleepMs = step;
+        }
+        if (s.mode == SimThreadMode::Normal && !stands) {   // work that comes due by the clock wakes nobody
+            if (const double due = s.hooks->MsUntilWork(); due >= 0.0 && (sleepMs < 0.0 || due < sleepMs)) sleepMs = std::max(due, 0.1);
         }
         Give(s);
         std::unique_lock lock(s.wakeMutex);

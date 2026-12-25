@@ -18,7 +18,8 @@
 //
 // Port (built-in mod "simthread"): on the simulation thread a slice is cut into pieces of a few milliseconds
 // (PieceMicroseconds), so that input and the main thread's turns get between them. The host runs the pieces left over with
-// further calls (PiecesWaiting); the slice, its limits and the order of the cells stay the original's.
+// further calls (PiecesWaiting); the slice, its limits and the order of the cells stay the original's. The load thread's next pass
+// is such a call too once its sleep is over (MsUntilPass says when), so the loader goes at its own rate, not at the steps'.
 //
 // Tunables: exemplar {0x6534284a, 0x7a4a8458, 0x0b579c20 + hardware level}, properties 0x0b579c20..0x0b579c2b.
 #pragma once
@@ -115,11 +116,21 @@ public:
     // after a view change do the same work a slice per tick; a caller that must draw the view before the next tick (the
     // save's thumbnail pass, when it puts the player's view back) runs it here.
     void CoverViewNow();
-    // Port: a slice in pieces is not through, or a new load waits for its first call; another call goes on with it.
-    bool PiecesWaiting() const { return passOpen_ || sliceOpen_ || NewLoad(); }
+    // Port: a slice in pieces is not through, or the load thread's next pass is due: another call goes on.
+    bool PiecesWaiting() const { return passOpen_ || sliceOpen_ || MsUntilPass() == 0.0; }
+    // ... the time until that pass, in milliseconds; 0: due; negative: none comes by the clock (a slice is in pieces, nothing loads,
+    // loading is suspended, or no caller's calls are in pieces: then the game's own ticks call).
+    double MsUntilPass() const {
+        IModelBackgroundLoaderHost* host = ModelBackgroundLoaderHost();
+        if (passOpen_ || sliceOpen_ || threadState_ != 1 || suspended_ || tasks_.empty() || !host || !host->CutsSlices()) return -1.0;
+        if (nextSliceAt_ == 0) return 0.0;   // at once: no look at the clock
+        const std::uint64_t now = host->NowMicroseconds();
+        return nextSliceAt_ > now ? static_cast<double>(nextSliceAt_ - now) / 1000.0 : 0.0;
+    }
     // ... and a picture now would show it half done: the first slice of a load, which fills the view, or a cell that is cut
-    // between its objects. The picture from before stays meanwhile, as it did while the slice was one call.
-    bool HoldsPicture() const { return !cellMade_.empty() || (firstSlice_ && PiecesWaiting()); }
+    // between its objects. The picture from before stays meanwhile, as it did while the slice was one call. A pass that is only
+    // due holds nothing.
+    bool HoldsPicture() const { return !cellMade_.empty() || (firstSlice_ && (passOpen_ || sliceOpen_ || NewLoad())); }
     // ... before a step's picture: the rest of a cut cell, and nothing after it. A turn that is waited for comes first; then the picture stays.
     void FinishCell() {
         if (cellMade_.empty() || firstSlice_) return;
@@ -145,8 +156,7 @@ private:
     }
     void DropPieces() { passOpen_ = sliceOpen_ = false; cellMade_.clear(); }
     bool NewLoad() const {   // started, and no pass of the thread since: the next call runs one (port)
-        return firstSlice_ && nextSliceAt_ == 0 && threadState_ == 1 && !suspended_ && !tasks_.empty() && ModelBackgroundLoaderHost() &&
-               ModelBackgroundLoaderHost()->CutsSlices();
+        return firstSlice_ && nextSliceAt_ == 0 && MsUntilPass() == 0.0;
     }
     void PushCommand(Command command);            // 0x0048da50
 

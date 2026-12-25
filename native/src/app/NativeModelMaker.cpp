@@ -1225,6 +1225,10 @@ bool NativeModelLoaderPiecesWaiting() {
     sc4::cSC4ModelBackgroundLoader* loader = CityModelLoader();
     return loader && loader->PiecesWaiting();
 }
+double NativeModelLoaderMsUntilPass() {
+    sc4::cSC4ModelBackgroundLoader* loader = CityModelLoader();
+    return loader ? loader->MsUntilPass() : -1.0;
+}
 void NativeModelLoaderPiece() {
     if (sc4::cSC4ModelBackgroundLoader* loader = CityModelLoader()) loader->ProcessBackgroundThreadToMainThreadCommunications();
 }

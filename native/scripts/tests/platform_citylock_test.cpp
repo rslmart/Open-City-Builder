@@ -45,8 +45,14 @@ struct Fake final : CityWorkerHooks {
     bool Behind() override { return behind; }
     std::atomic<int> work{0}, works{0}, worksAfterTick{0};   // pieces left, pieces made (by the owner), ticks among them
     std::atomic<bool> holds{false};
-    bool HasWork() override { return work > 0; }
+    std::atomic<double> dueAt{-1.0};   // one piece that the clock brings
+    double MsUntilWork() override { return dueAt < 0.0 ? -1.0 : std::max(dueAt - Now(), 0.0); }
+    bool HasWork() override { return work > 0 || (dueAt >= 0.0 && Now() >= dueAt); }
     void Work() override {
+        if (dueAt >= 0.0 && Now() >= dueAt) {
+            dueAt = -1.0;
+            ++work;
+        }
         if (OwnsCityLock()) ++works;
         if (ticks > 0) ++worksAfterTick;
         const double end = Now() + 2;
@@ -937,6 +943,20 @@ int main() {
     { CityReleaseWindow window; Sleep(10); }
     CityShutdownRelease();
     CHECK(!CityWorkerExists() && sleeper.ticks == 0);
+
+    // work that comes due by the clock: the worker, asleep with no other deadline, wakes for it
+    Reset();
+    Fake timed;
+    timed.can = false;
+    const double due = Now() + 100.0;
+    timed.dueAt = due;
+    CityStartWorker(SimThreadMode::Normal, &timed);
+    {
+        CityReleaseWindow window;
+        while (timed.works == 0 && Now() < due + 3000.0) Sleep(0.5);
+        CHECK(timed.works == 1 && Now() >= due);
+    }
+    CityShutdownRelease();
 
     // quit while parked
     Reset();
