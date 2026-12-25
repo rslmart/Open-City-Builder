@@ -2917,7 +2917,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
             child->SetArea(0, 0, 10, 10);
             sender->ChildAdd(child);
         }
-        host.rows = {{.order = 20, .id = 5, .name = "a", .enabled = true}, {.order = 10, .id = 6, .name = "b"}};
+        host.rows = {{.order = 20, .id = 5, .name = "a", .description = {}, .enabled = true}, {.order = 10, .id = 6, .name = "b", .description = {}}};
         host.ordinance = true;
         const auto click = [&](cSC4View3DWin& on, std::uint32_t id) {
             cGZMessage message{kGZMsgCommand, gz::kBtnCmdActivated, id, 0};
