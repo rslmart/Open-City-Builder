@@ -1123,7 +1123,7 @@ int main() {
         {
             const platform::CityReleaseWindow window;
             const auto free = [&](std::uint32_t id) { return proc->HearsFree(Command(id)); };
-            CHECK(!free(0xaa3ac40e) && !free(0xaa3ac40f) && !free(0x4a8879cc) && !free(0xaa4c33e6));
+            CHECK(free(0xaa3ac40e) && free(0xaa3ac40f) && free(0x4a8879cc) && free(0xaa4c33e6));   // the sheets, which are read by call (above)
             g_taken = 0;
             int loops = 0;
             rig.mgr.inPopup = [&] {

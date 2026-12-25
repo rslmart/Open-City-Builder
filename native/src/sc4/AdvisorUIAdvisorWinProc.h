@@ -25,6 +25,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <list>
 #include <map>
 
@@ -127,7 +128,7 @@ public:
     std::uint32_t AddRef() override;                               // @ 0x001fd46a
     std::uint32_t Release() override;                              // @ 0x001fd47c
     bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;   // @ 0x002000ba
-    bool HearsFree(const cGZMessage& message) const override { return gz::IsNoClick(message); }   // port
+    bool HearsFree(const cGZMessage&) const override { return true; }   // port: a page is turned to when the city's owner has read it (TurnPage)
     bool DoMessage(cIGZMessage2* message) override;                // @ 0x001ff0b8
 
     void Init();                                                   // @ 0x001ff692
@@ -171,12 +172,29 @@ private:
     cIGZWin* Child(std::uint32_t id) const;                        // Parent()->GetChildWindowFromIDRecursive(id)
     void FindAdviceList(cIGZWin* page, std::uint32_t listId);
     void ShowPage();                                               // the layout's page made visible
+    void DropLinks();                                              // the listed advices that are no longer current lose their link
     void AskList();                                                // port: the shown advisor's advices, by call
     void AskMoods();                                               // port: all heads' moods, by call; then a chosen window shows
     void Appear();                                                 // port: a chosen window is shown
+    // Port: `turn`, one of the three Set*Window functions, once what it asks of the city has been read (advisorId: whose list it shows, or -1);
+    // with the city at once. The page before stays until then.
+    struct PageRead {
+        bool here = false;
+        cRZString caption;
+        std::array<int, kAdvisorWindowAdvisorCount> moods{};
+        std::list<cRZAutoRefCount<cISC4Advice>> listed;
+    };
+    void TurnPage(int advisorId, std::function<void()> turn);
+    static std::array<int, kAdvisorWindowAdvisorCount> ReadMoods();   // with the city, as the two below
+    static std::list<cRZAutoRefCount<cISC4Advice>> ReadList(int advisorId);
+    static cRZString CaptionOf(cISC4Advisor& advisor);
+    cISC4Advisor* Shown() const;
 
     std::uint32_t refCount_ = 0;                                   // +0x08
-    cRZAutoRefCount<cISC4Advisor> advisor_;                        // +0x0c the advisor shown
+    cRZAutoRefCount<cISC4Advisor> advisor_;                        // +0x0c the advisor shown (port: with the thread its number alone, advisorId_)
+    bool hasAdvisor_ = false;                                      // port: there is one
+    const PageRead* read_ = nullptr;                               // port: in TurnPage's answer
+    std::uint32_t notices_ = 0;                                    // port: the messages heard
     int advisorId_ = -1;                                           // +0x10
     int advisorIndex_ = -1;                                        // +0x14 (< 7: one advisor shown)
     cRZAutoRefCount<gz::cIGZWinGen> window_;                       // +0x18 the script window
@@ -188,7 +206,7 @@ private:
     mutable std::atomic<bool> missed_{false};                      // port: news was left out since it was last read
     std::atomic<bool> chosen_{false};                              // port: ShowWindow without the city, not filled yet
     bool news_ = false;                                            // port: news came since the list was asked for
-    platform::CityToken listToken_, moodToken_;                    // port
+    platform::CityToken listToken_, moodToken_, pageToken_;        // port
     std::array<std::uint32_t, kAdvisorWindowAdvisorCount> moodNotices_{};   // port: how many mood notices each head has had
     int layout_ = 0;                                               // +0x58 0 all, 1 small, 2 large
     cRZAutoRefCount<cIGZWinAdviceList> adviceList_;                // +0x5c

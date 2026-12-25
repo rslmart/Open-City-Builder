@@ -58,6 +58,7 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <list>
 #include <map>
 #include <vector>
@@ -254,6 +255,14 @@ constexpr int MySimSlotOf(std::uint32_t command) {
     }
 }
 constexpr bool MySimTransportCommand(std::uint32_t command) { return command == 0x2bbaaa68 || command == 0xebbaaa70; }
+// Port: those that turn to another page of the panel, and the one that sends the sim away. The other commands start a tool.
+constexpr bool MySimPageCommand(std::uint32_t command) {
+    switch (command) {
+        case 0x2a1f1f24: case 0xaa1f1e85: case 0x4bba8aa1: case 0x6a57da68: case 0xaa1f2ea: case 0xaa1f2eb: case 0xea628abc: case 0x8a1f1e93:
+        case 0xaa90b2c9: case 0xaa1d9734: case 0xaa90b2ca: case 0xaa1f1e96: case 0xaa1f1ea3: case 0xea57da69: case 0xea628abd: case 0xea628abe: return true;
+        default: return false;
+    }
+}
 
 class cSC4MySimWinProc final : public gz::cIGZWinProc, public cIGZMessageTarget2, public cRZUnknown, public platform::TurnNeeds, public platform::HearsInput {
 public:
@@ -291,11 +300,11 @@ public:
 
     // gz::cIGZWinProc
     bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;   // @ 0x100316192
-    // port: the buttons that open a dialog too, which takes the city itself (platform/CityDialog.h): the two vehicles, a slot without a sim
+    // port: the sims, the pages (the city's owner reads them; the old one stays until then), and the buttons that open a dialog, which takes the
+    // city itself (platform/CityDialog.h): the two vehicles, a slot without a sim. The tools' buttons need the city.
     bool HearsFree(const cGZMessage& message) const override {
         const auto command = static_cast<std::uint32_t>(message.param2);
-        const int slot = MySimSlotOf(command);
-        return gz::IsNoClick(message) || message.param1 != kMySimCommandSender || MySimTransportCommand(command) || (slot >= 0 && !sims_[slot].here);
+        return gz::IsNoClick(message) || message.param1 != kMySimCommandSender || MySimSlotOf(command) >= 0 || MySimTransportCommand(command) || MySimPageCommand(command);
     }
 
     // cIGZMessageTarget2
@@ -347,7 +356,8 @@ private:
     // The control container: the panel window's parent (the original calls GetParentWin() before every lookup).
     cIGZWin* Controls() const;
     void ShowSims(bool agent, const std::vector<ShownSim>& sims);
-    void ReadMessageList();
+    void ReadMessageList(std::function<void()> open = {});   // open: what the answer does first
+    void ShowListPage(std::uint32_t page, std::uint32_t body, std::uint32_t large);
     void WithAgent(void (*call)(IMySimAgentSimulator&));
     cISC4MySim* SimInTurn() const;
     gz::cIGZWinGen* panel_ = nullptr;         // +0x20 (referenced)
@@ -366,6 +376,7 @@ private:
     std::atomic<bool> chosen_{false};         // port: to be shown when the sims have been read; asked as shown_ is
     bool mainPage_ = false;                   // port: the main page waits for its captions
     bool news_ = false;                       // port: heard of an advice since the list was asked for
+    std::function<void()> head_;              // port: the name and the portrait over a page on its way: shown with it
     platform::CityToken simsToken_, pageToken_, buttonsToken_;   // port: the five slots, the shown page, the transport buttons
     std::uint32_t totalIcons_ = 0;            // +0xb4
     std::uint32_t iconsPerPage_ = kMySimIconsPerPageVehicles;   // +0xb8

@@ -1804,12 +1804,18 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     {   // the toolbar's clicks: the speed and the pause go to the simulation thread, the day / night choice waits for a turn
         const auto hears = [&](std::uint64_t command, std::uint32_t button) { return view.HearsFree(cGZMessage{kGZMsgCommand, command, button, 0}); };
         CHECK(hears(gz::kBtnCmdActivated, 0x4a4fbb60) && hears(gz::kBtnCmdActivated, 0xc998bb81) && hears(gz::kBtnCmdHoverChanged, 0xa994824d));
-        CHECK(!hears(gz::kBtnCmdActivated, 0xca35cb74) && !hears(gz::kBtnCmdActivated, 0x4992046a) && !hears(gz::kBtnCmdOnChanged, 0x2988bc85));
+        CHECK(!hears(gz::kBtnCmdActivated, 0xca35cb74) && !hears(gz::kBtnCmdActivated, 0x4992046a));
         // the speed selector's arrows and the mission panel's less / more
         CHECK(hears(gz::kBtnCmdActivated, 0x0cbc4f11) && hears(gz::kBtnCmdActivated, 0x0cbc4f13));
         CHECK(hears(gz::kBtnCmdActivated, 0x4bb92c20) && hears(gz::kBtnCmdActivated, 0x4bb92c21));
-        // the My Sims panel's dialogs, which its own procedure judges; not its tools
-        CHECK(hears(gz::kBtnCmdActivated, 0x2bbaaa68) && hears(gz::kBtnCmdActivated, 0x8a1f1dcc) && !hears(gz::kBtnCmdActivated, 0x2bbaaa79));
+        // the four panel toggles, which are at work in the change of their state (a button is free if all its commands are); the mayor's sub-panels,
+        // the graphs' buttons, the mayor panel's close
+        for (const std::uint32_t id : {0x2988bc85u, 0x4988bc6au, 0xc988bc79u, 0x8988bc94u}) CHECK(hears(gz::kBtnCmdOnChanged, id) && hears(gz::kBtnCmdActivated, id));
+        for (const std::uint32_t id : {0x99887755u, 0xabc54125u, 0x49edf9b7u, 0x41u, 0x15200002u, 0x15200003u, 0x29d27ec0u, 0x49d27ed0u, 0x09d27eb0u, 0xaa9211b3u, 0xea6fa936u})
+            CHECK(hears(gz::kBtnCmdActivated, id));
+        // the My Sims panel's sims, pages and dialogs, which its own procedure judges; not its tools
+        for (const std::uint32_t id : {0x2bbaaa68u, 0x8a1f1dccu, 0xaa1f1e85u, 0x6a57da68u, 0xea57da69u}) CHECK(hears(gz::kBtnCmdActivated, id));
+        for (const std::uint32_t id : {0x2bbaaa79u, 0x4bbaaa50u, 0x6bbaaa5du, 0x8bbaaa80u, 0xca1f1e9bu}) CHECK(!hears(gz::kBtnCmdActivated, id));
     }
     platform::ToolReplyQueue().Run();
     CHECK(mgr.capture == nullptr);

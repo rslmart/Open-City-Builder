@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 #include "gz/BarGraph.h"
 #include "gz/Buffer.h"
@@ -307,6 +308,7 @@ cSC4GraphsViewWinProc::~cSC4GraphsViewWinProc() {   // @ 0x1002dfca6
     }
     // Shutdown already released the graph and the two panels; the original's destructor repeats the three releases.
     if (graph_) { graph_->Release(); graph_ = nullptr; }
+    if (last_) { last_->Release(); last_ = nullptr; }
     if (expandedPanel_) { expandedPanel_->Release(); expandedPanel_ = nullptr; }
     if (collapsedPanel_) { collapsedPanel_->Release(); collapsedPanel_ = nullptr; }
 }
@@ -374,12 +376,8 @@ bool cSC4GraphsViewWinProc::Shutdown() {   // @ 0x1002dfdc0
         initialised_ = false;
         if (cIGZMessageServer2* server = HostOrDefault()->MessageServer())
             server->RemoveNotification(this, kMonthlyMessage);
-        if (expandedPanel_ && graph_) expandedPanel_->ChildRemove(graph_);
-        if (graph_) {
-            gz::cGZGraph* graph = graph_;
-            graph_ = nullptr;
-            graph->Release();
-        }
+        Drop(graph_);
+        Drop(last_);
         SetWindowProc(window_, nullptr);
         SetWindowProc(collapsedPanel_, nullptr);
         SetWindowProc(expandedPanel_, nullptr);
@@ -524,17 +522,21 @@ void cSC4GraphsViewWinProc::AddLegendEntry(std::uint32_t index, const cRZRect& a
     text->fontColor = textColor;
 }
 
+void cSC4GraphsViewWinProc::Drop(gz::cGZGraph*& graph) {
+    gz::cGZGraph* const old = std::exchange(graph, nullptr);
+    if (!old) return;
+    if (expandedPanel_) expandedPanel_->ChildRemove(old);
+    old->Release();
+}
+
 void cSC4GraphsViewWinProc::ShowGraph(std::uint32_t option) {   // @ 0x1002e0688
     if (!expandedPanel_) return;
     hasGraph_ = false;
-    if (graph_) {   // drop the old control first, whatever happens to the exemplar lookup below
-        expandedPanel_->ChildRemove(graph_);
-        gz::cGZGraph* old = graph_;
-        graph_ = nullptr;
-        old->Release();
-    }
+    // Drop the old control first, whatever happens to the exemplar lookup below. Port: without the city it stays until the new one is filled.
+    if (visible_ && !last_ && !platform::CityCallsAtOnce()) last_ = std::exchange(graph_, nullptr);
+    Drop(graph_);
     cISCResExemplar* exemplar = HostOrDefault()->LoadGraphExemplar(option);
-    if (!exemplar) return;
+    if (!exemplar) return Drop(last_);
     cISCPropertyHolder* holder = exemplar->AsISCPropertyHolder();
     std::uint32_t style = 0;
     cSCPropertyHelp::GetPropertyValue(holder, kPropertyStyle, style);
@@ -569,6 +571,7 @@ void cSC4GraphsViewWinProc::ShowGraph(std::uint32_t option) {   // @ 0x1002e0688
         break;
     }
     if (!graph_) {   // an unknown style builds no graph and does not touch the panel
+        Drop(last_);
         exemplar->Release();
         return;
     }
@@ -710,7 +713,8 @@ void cSC4GraphsViewWinProc::ShowGraph(std::uint32_t option) {   // @ 0x1002e0688
             bar->Release();
         }
     }
-    graph_->ShowWindow();
+    if (graphStyle_ == 3) Drop(last_);
+    if (last_) graph_->HideWindow(); else graph_->ShowWindow();
     exemplar->Release();
 }
 
@@ -740,6 +744,10 @@ void cSC4GraphsViewWinProc::FillGraph(const std::vector<GraphSample>& samples) {
             RefreshLineGraph(line, samples);
             line->Release();
         }
+    }
+    if (graph_ && last_) {
+        Drop(last_);
+        graph_->ShowWindow();
     }
     if (graph_ && !platform::OwnsCityLock()) graph_->InvalidateSelfAndParents();   // port: the caller has done so already
     if (chosen_) Appear();

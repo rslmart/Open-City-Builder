@@ -848,6 +848,54 @@ void TestViewSwitchOnSimThread() {
     platform::CityShutdownRelease();
 }
 
+// The panel's own buttons without the city: the city's owner switches the view, and the legend stays the old map's until the new one is there.
+void TestClicksWithoutCity() {
+    Fixture f;
+    f.view->Init();
+    f.view->ShowWindow();
+    cRZMessage2Standard activate;
+    activate.SetType(kWinMapMsgViewActivate);
+    f.host.cityX = f.host.cityZ = 4;
+    f.host.sink.width = f.host.sink.height = 16;
+    f.host.hasExemplar = f.host.exemplar.hasDataView = f.host.legend = true;
+    f.host.exemplar.dataView = 1;
+    f.child(kWinMapIdLegendPanel)->SetFlag(kWinVisible, true);
+    SimThread hooks;
+    platform::CityLockData().quit = false;   // the thread's end of before
+    platform::CityLockData().parkDepth = platform::CityLockData().nest = 0;
+    platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
+    f.view->DoMessage(static_cast<cIGZMessage2*>(&activate));
+    f.view->SetBaseView(0x18);
+    const auto button = [](std::uint32_t id) { return cGZMessage{kGZMsgCommand, 0x287259f6, id, 0}; };
+    CHECK(f.view->InputFree(button(0x500b)) && f.view->InputFree(button(0x8101)) && !f.view->InputFree(button(kWinMapIdRefresh)));   // the last ends the tool
+    {
+        const platform::CityReleaseWindow free;
+        std::atomic<bool> hold{true}, done{false};
+        // `clicks` while the simulation thread is busy, then what they asked for made, and shown in the next frame
+        const auto asked = [&](const std::function<void()>& clicks, const std::function<void()>& meanwhile) {
+            hold = true;
+            done = false;
+            platform::CityCall([&] { while (hold) std::this_thread::yield(); });
+            clicks();
+            meanwhile();
+            platform::CityCall([&] { done = true; });
+            hold = false;
+            for (const double limit = platform::PerfNowMs() + 5000; !done && platform::PerfNowMs() < limit;) std::this_thread::yield();
+            CHECK(done);
+            platform::ToolReplyQueue().Run();
+        };
+        const auto click = [&](std::uint32_t id) { cGZMessage message = button(id); f.view->DoMessage(message); };
+        const int overlays = f.host.sink.overlays;
+        const std::size_t legends = f.host.legendViews.size();
+        asked([&] { click(0x500b); }, [&] { CHECK(f.view->baseView() == 0x18 && f.host.sink.overlays == overlays && f.host.legendViews.size() == legends); });
+        CHECK(f.view->baseView() == 1 && f.host.sink.overlays == overlays + 1 && f.host.legendViews.back() == 1);
+        const int filters = f.host.filtersSet;
+        asked([&] { f.view->HideWindow(); }, [&] { CHECK(!f.view->IsVisible() && f.view->dataView() != 0 && f.host.filtersSet == filters); });
+        CHECK(f.view->dataView() == 0 && f.host.filtersSet == filters + 1 && f.host.sink.overlay == nullptr);
+    }
+    platform::CityShutdownRelease();
+}
+
 // An open view with the simulation thread, through the real step, the real manager and the window's real tick: the step keeps the highlights and
 // draws the overlay, no frame of the main thread wants a turn for it, and no mark is left behind.
 void TestViewInStep() {
@@ -1478,6 +1526,7 @@ int main() {
     TestWindowSwitching();
     TestViewStack();
     TestViewSwitchOnSimThread();
+    TestClicksWithoutCity();
     TestViewInStep();
     TestLateOverlay();
     TestCommandRouting();

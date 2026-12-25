@@ -277,6 +277,7 @@ void cSC4MySimWinProc::Init() {
 // @ 0x100315b20: shows only the page whose id matches, every other page is hidden.
 void cSC4MySimWinProc::SetDialogState(std::uint32_t state) {
     pageToken_.Cancel();   // port: what is on its way is of the page that goes
+    if (const auto head = std::exchange(head_, {})) head();
     cIGZWin* controls = ControlsOf(panel_);
     if (!controls) return;
     nsGZWinUtils::SetWindowVisible(controls, kMySimDialogMain, state == kMySimDialogMain, false);
@@ -586,6 +587,17 @@ void cSC4MySimWinProc::SetMySimMainWindow() {
 void cSC4MySimWinProc::SetMySimModeWindow() {
     cIGZWin* controls = ControlsOf(panel_);
     if (!controls) return;
+    if (!platform::CityCallsAtOnce() && sims_[currentSim_].here && mode_ - 1 < 2u) {   // port: the page before stays as it is until the new one is read
+        head_ = [this, sim = sims_[currentSim_].Now()] {
+            cIGZWin* window = ControlsOf(panel_);
+            if (!window) return;
+            nsGZWinUtils::SetWindowVisible(window, kMySimMainWindow, true, false);
+            SetNameCaptions(window, sim.name);
+            ShowPortrait(window, kMySimPortrait, sim);
+        };
+        if (mode_ == 2) SetMySimStatWindow(); else if (large_ == 0) SetMySimSmallWindow(); else SetMySimLargeWindow();
+        return;
+    }
     nsGZWinUtils::SetWindowVisible(controls, kMySimMainWindow, true, false);
     if (!sims_[currentSim_].here) return;
     const ShownSim sim = sims_[currentSim_].Now();
@@ -604,32 +616,30 @@ void cSC4MySimWinProc::SetMySimModeWindow() {
 
 // @ 0x1003176de: the large page. Its advice list sits under the 0xaa1f1ec5 page; the current sim's advisor supplies the
 // message list and the body text is rebuilt from it.
-void cSC4MySimWinProc::SetMySimLargeWindow() {
-    cIGZWin* controls = ControlsOf(panel_);
-    if (!controls) return;
-    SetDialogState(kMySimDialogLarge);
-    if (cIGZWin* page = controls->GetChildWindowFromIDRecursive(kMySimDialogLarge)) {
-        if (adviceList_) { adviceList_->Release(); adviceList_ = nullptr; }
-        page->GetChildAsRecursive(kMySimBodyLarge, kGZIID_cIGZWinAdviceList, reinterpret_cast<void**>(&adviceList_));
+void cSC4MySimWinProc::SetMySimLargeWindow() { ShowListPage(kMySimDialogLarge, kMySimBodyLarge, 1); }
+void cSC4MySimWinProc::ShowListPage(std::uint32_t page, std::uint32_t body, std::uint32_t large) {
+    if (!ControlsOf(panel_)) return;
+    const auto open = [this, page, body] {
+        SetDialogState(page);
+        cIGZWin* controls = ControlsOf(panel_);
+        if (cIGZWin* window = controls ? controls->GetChildWindowFromIDRecursive(page) : nullptr) {
+            if (adviceList_) { adviceList_->Release(); adviceList_ = nullptr; }
+            window->GetChildAsRecursive(body, kGZIID_cIGZWinAdviceList, reinterpret_cast<void**>(&adviceList_));
+        }
+    };
+    if (platform::CityCallsAtOnce()) {
+        open();
+        ReadMessageList();
+    } else {   // port: the page before stays until the list is there
+        pageToken_.Cancel();
+        ReadMessageList(open);
     }
-    ReadMessageList();
     mode_ = 1;
-    large_ = 1;
+    large_ = large;
 }
 
 // @ 0x1003177ec: the small page, same body handling as the large one (the list control id differs).
-void cSC4MySimWinProc::SetMySimSmallWindow() {
-    cIGZWin* controls = ControlsOf(panel_);
-    if (!controls) return;
-    SetDialogState(kMySimDialogSmall);
-    if (cIGZWin* page = controls->GetChildWindowFromIDRecursive(kMySimDialogSmall)) {
-        if (adviceList_) { adviceList_->Release(); adviceList_ = nullptr; }
-        page->GetChildAsRecursive(kMySimBodySmall, kGZIID_cIGZWinAdviceList, reinterpret_cast<void**>(&adviceList_));
-    }
-    ReadMessageList();
-    mode_ = 1;
-    large_ = 0;
-}
+void cSC4MySimWinProc::SetMySimSmallWindow() { ShowListPage(kMySimDialogSmall, kMySimBodySmall, 0); }
 
 // @ 0x1003178f4: enables the "boot" button, removes the current sim from the city and returns to the main page.
 void cSC4MySimWinProc::BootSim() {
@@ -647,7 +657,8 @@ void cSC4MySimWinProc::BootSim() {
 // @ 0x100317956: the stats page: wealth as one § per level, zodiac sign, age, home, job title, job, EQ/HQ and the bio.
 void cSC4MySimWinProc::SetMySimStatWindow() {
     if (!ControlsOf(panel_)) return;
-    SetDialogState(kMySimDialogStatAlt);
+    const bool later = !platform::CityCallsAtOnce();   // port: the page before stays until the texts are there
+    if (later) pageToken_.Cancel(); else SetDialogState(kMySimDialogStatAlt);
     platform::CityCall(pageToken_, [shown = sims_[currentSim_]] {
         StatTexts texts;
         cISC4MySim* sim = shown.Find();
@@ -664,9 +675,10 @@ void cSC4MySimWinProc::SetMySimStatWindow() {
         texts.hasHQ = sim->GetHQAsText(texts.hq);  // 0xe8
         texts.bio = sim->GetBio();                 // 0xa8
         return texts;
-    }, [this](const StatTexts& texts) {
+    }, [this, later](const StatTexts& texts) {
         cIGZWin* controls = ControlsOf(panel_);
         if (!texts.here || !controls) return;
+        if (later) SetDialogState(kMySimDialogStatAlt);
         nsGZWinUtils::SetWindowCaption(controls, kMySimNameCaption4, texts.name);
         // The wealth pips: one § for wealth 1, two for 2 and three for 3 (none for 0).
         std::string pips;
@@ -1030,7 +1042,7 @@ void cSC4MySimWinProc::GetMessageList(cISC4Advisor* advisor) {
 }
 
 // Port: the page's list, of the current sim; with the thread its copies, made by the city's owner.
-void cSC4MySimWinProc::ReadMessageList() {
+void cSC4MySimWinProc::ReadMessageList(std::function<void()> open) {
     if (!cShownAdvice::Used()) {
         const cRZAutoRefCount<cISC4Advisor> advisor(sims_[currentSim_].live ? sims_[currentSim_].live->AsAdvisor() : nullptr);
         GetMessageList(advisor);
@@ -1048,8 +1060,9 @@ void cSC4MySimWinProc::ReadMessageList() {
             }
         }
         return listed;
-    }, [this](const auto& listed) {
-        if (news_) return ReadMessageList();   // what the panel has heard since may not be in it
+    }, [this, open = std::move(open)](const auto& listed) {
+        if (news_) return ReadMessageList(open);   // what the panel has heard since may not be in it
+        if (open) open();
         messages_ = listed;
         updateBodyTextCtrl();
     });

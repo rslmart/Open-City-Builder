@@ -448,7 +448,11 @@ public:
 
     // ---- cGZWin / cIGZWinGen
     bool DoMessage(cGZMessage& message) override;                  // 0x10034d7ee
-    bool InputFree(const cGZMessage& message) const override { return gz::IsNoClick(message) && GenInputFree(message); }   // port
+    // port: a button's switch of the view is made by the city's owner (WithCity); the one that ends the tool needs the city
+    bool InputFree(const cGZMessage& message) const override {
+        const bool tool = !gz::IsNoClick(message) && message.param1 == kWinMapMsgTrafficRoutes && static_cast<std::uint32_t>(message.param2) == kWinMapIdRefresh;
+        return !tool && GenInputFree(message);
+    }
     bool DoMessage(cIGZMessage2* message) override;                // 0x100349df6
     bool Init() override;                                          // 0x1003499a4
     bool Shutdown() override;                                      // 0x100349b3a
@@ -525,6 +529,8 @@ private:
     void DrawTrafficRoutes(cIGZBuffer* buffer);   // Update case 0x4c (i386 0x0027db2e + ..)
     void ShowOverlay(cIGZBuffer* overlay, bool refresh);   // port: to the mini map; it releases the caller's reference
     void DropOverlays();                                   // port: no overlay of a step that is on its way is shown any more
+    void ChooseView(std::uint32_t view);                   // a button's: the base view and its legend
+    void ShowBase(bool shown);                             // port: shown_, and the data view after it
     bool AskMapSize();                                     // port: the main thread, of the mini map
     void ShowMap(bool zones);                              // port: the mini map's side of a data view switch
 
@@ -534,7 +540,7 @@ private:
     bool useMarkedCells_ = true;               // +0x1f0
     bool markedCellsRegistered_ = false;       // +0x1f1
     bool viewActive_ = false;                  // +0x1f2
-    std::uint32_t dataView_ = 0;               // +0x1f4
+    std::atomic<std::uint32_t> dataView_{0};   // +0x1f4 (port: a button's click reads it without the city)
     std::uint32_t layerStyle_ = 3;             // +0x1f8
     std::uint32_t paletteA_[256] = {};         // +0x1fc
     std::uint32_t paletteB_[256] = {};         // +0x5fc

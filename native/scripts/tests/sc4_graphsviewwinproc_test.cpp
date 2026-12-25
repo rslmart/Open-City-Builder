@@ -400,6 +400,20 @@ void TestWithoutCity(cSC4GraphsViewWinProc* proc, Host& host, Tree& tree) {
         settle();
         CHECK(tree.frame->IsVisible() && tree.expanded->IsVisible() && Data(proc) == bars);
 
+        // Another graph in the open panel: the one before stays in its place until the new one is filled.
+        CHECK(proc->HearsFree(cGZMessage{kGZMsgCommand, gz::kWinCommandSender, 0x4001, 0}));
+        gz::cGZGraph* const before = proc->Graph();
+        before->AddRef();
+        for (int i = 0; i < 2; ++i) proc->ShowGraphType(1);   // the second as a click on the same button
+        CHECK(proc->Graph() != before && before->GetParentWin() == tree.expanded && before->GetFlag(kWinVisible) && !proc->Graph()->GetFlag(kWinVisible));
+        settle();
+        CHECK(before->GetParentWin() == nullptr && proc->Graph()->GetFlag(kWinVisible) && proc->GraphStyle() == 1 && !Data(proc).empty());
+        before->Release();
+        proc->ShowGraphType(3);   // a pie needs no samples
+        CHECK(proc->Graph()->GetFlag(kWinVisible) && proc->GraphStyle() == 3);
+        proc->ShowGraphType(2);
+        settle();
+
         // Hidden again before the answer: it stays hidden.
         proc->HideWindow();
         proc->ShowWindow();

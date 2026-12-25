@@ -1045,7 +1045,7 @@ void TestWithThread(cSC4MySimWinProc* proc, HostImpl& host, SimHooks& sim, FakeW
         Settle();
         const auto command = [](std::uint32_t id) { return cGZMessage{kGZMsgCommand, kMySimCommandSender, id, 0}; };
         const auto free = [&](std::uint32_t id) { return proc->HearsFree(command(id)); };
-        CHECK(!free(0x8a1f1dc3) && !free(0x2bbaaa79));   // a sim that is there, a tool
+        CHECK(free(0x8a1f1dc3) && free(0x6a57da68) && !free(0x2bbaaa79) && !free(0x4bbaaa50));   // a sim that is there, a page; tools
         int loops = 0;
         FakePickSim::inInit = host.mgr->inPopup = [&] {
             CHECK(platform::OwnsCityLock() && platform::CityLockData().parkDepth == 1);
@@ -1061,6 +1061,37 @@ void TestWithThread(cSC4MySimWinProc* proc, HostImpl& host, SimHooks& sim, FakeW
         CHECK(loops == 3 && g_taken == 3);
         FakePickSim::inInit = host.mgr->inPopup = nullptr;
         proc->SetCurrentSim(0, false, false);
+        Settle();
+        // Another sim and another page: the one before stays whole, its name and list, until the new one is read.
+        const auto click = [&](std::uint32_t id) {
+            cGZMessage message = command(id);
+            proc->DoWinProcMessage(proc->Panel()->AsIGZWin(), message);
+        };
+        g_taken = 0;
+        platform::CityCall([&] { host.agent.sims = {&alice, &carol}; });
+        proc->GetCurrentSims();
+        Settle();
+        click(0xaa1f1dd6);   // carol
+        click(0x8a1f1e93);   // the large page
+        Settle();
+        const std::size_t listed = body->entries.size();
+        CHECK(listed > 0 && visible(kMySimDialogLarge) && Caption(controls, kMySimNameCaption) == "Carol");
+        click(0x8a1f1dc3);   // alice
+        CHECK(visible(kMySimDialogLarge) && body->entries.size() == listed && Caption(controls, kMySimNameCaption) == "Carol");
+        Settle();
+        CHECK(visible(kMySimDialogLarge) && body->entries.size() != listed && Caption(controls, kMySimNameCaption) == "Alice");
+        click(0x6a57da68);   // the stats
+        CHECK(visible(kMySimDialogLarge) && !visible(kMySimDialogStatAlt));
+        Settle();
+        CHECK(!visible(kMySimDialogLarge) && visible(kMySimDialogStatAlt) && Caption(controls, kMySimNameCaption4) == "Alice");
+        click(0x8a1f1e93);   // large, and at once small: the last
+        click(0xaa1d9734);
+        CHECK(visible(kMySimDialogStatAlt));
+        Settle();
+        CHECK(visible(kMySimDialogSmall) && !visible(kMySimDialogLarge) && !visible(kMySimDialogStatAlt));
+        click(0xaa1f1dd6);   // a sim on its way, and the page goes before: its name comes with the next one
+        click(0xaa1f1e96);
+        CHECK(visible(kMySimDialogMain) && Caption(controls, kMySimNameCaption) == "Carol" && g_taken == 0);
         Settle();
     }
     {
