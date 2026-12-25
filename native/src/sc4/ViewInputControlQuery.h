@@ -24,9 +24,11 @@
 // (cSC4FireProtectionSimulator, cSC4PoliceSimulator, cSC4BudgetSimulator, cSC4NeighborsSimulator) is recovered — are
 // ported, as are the school, hospital, library, landfill, incinerator, recycling, waste-to-energy, power plant, water building, landmark and transit station rows, the airport and seaport rows (usage, capacity, traffic meter, maintenance), the dialog enumeration callbacks (EnumFunc*) and the recovered control-id -> row handler table.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <list>
 #include <map>
+#include <memory>
 #include <vector>
 
 #include "gz/WinInterfaces.h"
@@ -682,7 +684,7 @@ public:
     bool HoverOnSimThread() override { return true; }
     bool PressOnSimThread() override { return true; }   // the dialogs: platform::AskInTurn
     bool KeysOnSimThread() override { return true; }
-    bool StacksOnSimThread() override { return queryType_ != kQueryNetwork; }   // the routes' has its legend's windows
+    bool StacksOnSimThread() override { return true; }
     bool TakesOnSimThread(const platform::ToolEvent& event) override;   // not a press with Shift or Control (automata, the debug query), nor the routes'
     bool OnMouseExit() override;                                      // @ 0x1002d4e2a
 
@@ -974,6 +976,9 @@ protected:
     static constexpr std::uint32_t kLegendWindowId = 0x6bb92bcb;
 
     void CreateLegendWindows();
+    void DeleteLegendWindows();
+    // Port: which use of the tool (Init to Shutdown) a legend is asked for: one of an earlier use is not made.
+    const std::shared_ptr<std::atomic<std::uint32_t>> legendUse_ = std::make_shared<std::atomic<std::uint32_t>>(0);
     cIGZWin* ViewWindow();
 
 public:

@@ -685,6 +685,41 @@ int main() {
             while (thing.gone < 20000 && Now() < limit) Sleep(0.5);
         }
         CHECK(thing.gone == 20000 && thing.without == 0);
+        // an answer that comes while the queue is gone through keeps the worker's flag set until it is made, whatever cleared it
+        {
+            ToolEvents& queue = ToolEventQueue();
+            std::atomic<int> back{0};
+            const auto returns = [&] { std::thread([&] { queue.Return([&] { ++back; }); }).join(); };
+            const auto none = [](const ToolEvent&) {};
+            queue.Push({.kind = ToolEventKind::Move});
+            queue.Drain([&](const ToolEvent&) { returns(); return false; }, none);   // refused: it waits for a turn
+            CHECK(back == 0 && s.toolEvents);
+            queue.Drain([](const ToolEvent&) { return true; }, none);
+            CHECK(back == 1 && !s.toolEvents && queue.Empty());
+            queue.Push({.kind = ToolEventKind::Call, .call = [] {}});
+            returns();
+            queue.DrainCalls();   // a save's: the last call goes, the answer stays
+            CHECK(back == 1 && s.toolEvents);
+            queue.Drain([](const ToolEvent&) { return true; }, none);
+            CHECK(back == 2 && !s.toolEvents);
+            // ... and at any moment of a drain's last look: the next answer comes from another thread as soon as one is made, and this
+            // one drains when the flag says so, as the worker does
+            constexpr int kAnswers = 100000;
+            std::atomic<bool> lost{false};
+            std::thread other([&] {
+                for (int i = 0; i < kAnswers && !lost; ++i) {
+                    queue.Return([&] { ++back; });
+                    while (back < i + 3 && !lost) {}
+                }
+            });
+            for (double limit = Now() + 2000; back < kAnswers + 2 && !lost;) {
+                if (s.toolEvents) queue.Drain([](const ToolEvent&) { return true; }, none), limit = Now() + 2000;
+                else if (Now() > limit) lost = true;
+            }
+            other.join();
+            CHECK(!lost && queue.Empty());
+            queue.Drain([](const ToolEvent&) { return true; }, none);
+        }
         CityCallsWaited() = {};
         fake.can = true;
     }

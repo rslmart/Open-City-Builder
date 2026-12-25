@@ -467,6 +467,7 @@ public:
     cGZMessageServer2* server = nullptr;   // the real one, for the simulation thread's test
     cIGZMessageServer2* MessageServer() override { return server ? static_cast<cIGZMessageServer2*>(server) : &messages; }
     bool WaitForTurn(cIGZMessageTarget2* target, cIGZMessage2* message) override { return server && server->Hold(target, message, true); }
+    void InTurn(const std::function<void()>& call) override { if (!server || !server->HoldCall(call)) call(); }
     std::vector<std::uint32_t> dialogs;   // their scripts
     bool CreateSituationWindow(std::uint32_t instance, std::uint32_t, cIGZWin** out) override {
         CHECK(platform::OnMainThread());
@@ -515,7 +516,10 @@ public:
     ISituationAuraSim* AuraSim() override { return aura; }
     ISituationBudgetSim* BudgetSim() override { return budget; }
     ISituationLandfillDeveloper* LandfillDeveloper() override { return nullptr; }
-    void EnterPlayerDriveView(ISituationAutomaton* automaton, cIGZMessageTarget2* target) override { drives.emplace_back(automaton, target); }
+    void EnterPlayerDriveView(ISituationAutomaton* automaton, cIGZMessageTarget2* target) override {
+        CHECK(platform::OnMainThread());
+        drives.emplace_back(automaton, target);
+    }
     cISC4CitySituationAdvice* AdvisorSituationByGuid(std::uint32_t guid) override {
         if (!situationByGuid || guid != situationGuid) return nullptr;
         situationByGuid->AddRef();
@@ -1710,6 +1714,38 @@ int main() {
         advice->Release();
         occupant->Release();
         targetOccupant->Release();
+        platform::CityLockData().mode = platform::SimThreadMode::Off;
+    }
+
+    // --- port, the simulation thread: a vehicle chosen in the menu without a mission: its drive opens windows, in the main thread's turn; one
+    // that left the city meanwhile is not driven
+    for (const bool leaves : {false, true}) {
+        platform::CityLockData().mode = platform::SimThreadMode::Normal;
+        auto* server = new cGZMessageServer2();
+        server->AddRef();
+        server->HoldForWindows([](cIGZMessageTarget2* target) { return dynamic_cast<platform::CitySide*>(target) == nullptr; });
+        FakeHost host;
+        FakeAutomataManager vehicles;
+        FakeAutomaton automaton;
+        automaton.firstIndicator = 3;
+        vehicles.instances = {&automaton};
+        host.server = server;
+        host.managers = {&vehicles};
+        SetCitySituationManagerHost(&host);
+        auto* manager = new cSC4CitySituationManager();
+        manager->AddRef();
+        CHECK(manager->Init());
+        const std::uint32_t refs = automaton.refs;
+        std::thread([&] { CHECK(manager->InitiateSituationByAutomataGroup(1, true, true)); }).join();
+        CHECK(host.drives.empty() && server->HeldCount() == 1 && automaton.refs == refs + 1);
+        if (leaves) automaton.SetFlag(1, true);
+        server->SendHeld();
+        CHECK(host.drives.size() == (leaves ? 0u : 1u) && automaton.refs == refs);
+        if (!leaves) CHECK(manager->InitiateSituationByAutomataGroup(1, true, true) && host.drives.size() == 2);   // at once here
+        CHECK(manager->Shutdown());
+        host.server = nullptr;
+        server->Release();
+        manager->Release();
         platform::CityLockData().mode = platform::SimThreadMode::Off;
     }
 

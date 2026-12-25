@@ -35,7 +35,7 @@ struct ToolEvent {
     double at = 0;            // when it was sent
     std::function<void()> call = {};   // Call: made with the city, by whoever has it next
     bool late = false;        // UpL: made on a picture of a view that the city has left (cSC4View3DWin::PickTerrain)
-    bool paint = false;       // Call: a paint's (CityCall's `later`); it only follows what was drawn, and a save leaves it waiting
+    bool stays = false;       // Call: a save leaves it waiting, being a paint's (CityCall's `later`) or a read that keeps its place behind the clicks
     std::uint32_t item = 0;   // Command: 0, the view's command `id`; else the catalog item `id` of this type
     bool resting = false;     // Move: the view moved under a mouse that rests (kMsgCameraTargetDone). It never waits here for a turn
     bool Mouse() const { return kind <= ToolEventKind::UpL; }
@@ -105,27 +105,33 @@ public:
         const Handled scope(handling_);
         for (;;) {
             ToolEvent event;
-            if (const Answer answer = NextAnswer()) {
-                answer();
-                continue;
-            }
+            Answer answer;
             {
                 const std::lock_guard lock(mutex_);
-                CityLockData().toolEvents.store(false, std::memory_order_relaxed);
-                turn_.store(false, std::memory_order_relaxed);
-                if (waiting_.empty() || CityLockData().asking) return;
-                event = waiting_.front();
+                if (!answers_.empty()) {   // looked for under the lock that clears the flag: one that comes now sets it again
+                    answer = std::move(answers_.front());
+                    answers_.pop_front();
+                } else {
+                    CityLockData().toolEvents.store(false, std::memory_order_relaxed);
+                    turn_.store(false, std::memory_order_relaxed);
+                    if (waiting_.empty() || CityLockData().asking) return;
+                    event = waiting_.front();
+                }
+            }
+            if (answer) {
+                answer();
+                continue;
             }
             const bool taken = takes(std::as_const(event));
             {
                 const std::lock_guard lock(mutex_);
                 if (!taken) {
                     turn_.store(true, std::memory_order_relaxed);
-                    CityLockData().toolEvents.store(false, std::memory_order_relaxed);   // one may have come meanwhile
+                    CityLockData().toolEvents.store(!answers_.empty(), std::memory_order_relaxed);   // an event may have come meanwhile, or an answer
                     return;
                 }
                 waiting_.pop_front();
-                CityLockData().toolEvents.store(!waiting_.empty(), std::memory_order_relaxed);
+                CityLockData().toolEvents.store(!waiting_.empty() || !answers_.empty(), std::memory_order_relaxed);
                 waits_.longestMs = std::max(waits_.longestMs, PerfNowMs() - event.at);
                 ++waits_.count;
             }
@@ -137,18 +143,18 @@ public:
         }
     }
     // The city's owner, for a save: the calls for the city that wait, and those that they make, now and in their order. All else stays where it
-    // is, a paint's calls too.
+    // is, a call that `stays` too.
     void DrainCalls() {
         const Handled scope(handling_);
         for (;;) {
             ToolEvent event;
             {
                 const std::lock_guard lock(mutex_);
-                const auto next = std::find_if(waiting_.begin(), waiting_.end(), [](const ToolEvent& e) { return e.kind == ToolEventKind::Call && !e.paint; });
+                const auto next = std::find_if(waiting_.begin(), waiting_.end(), [](const ToolEvent& e) { return e.kind == ToolEventKind::Call && !e.stays; });
                 if (next == waiting_.end()) return;
                 event = std::move(*next);
                 waiting_.erase(next);
-                if (waiting_.empty()) CityLockData().toolEvents.store(false, std::memory_order_relaxed);
+                if (waiting_.empty() && answers_.empty()) CityLockData().toolEvents.store(false, std::memory_order_relaxed);
             }
             AssertCityOwner("a call for the city");
             const EventMods held(-1);
@@ -262,13 +268,6 @@ private:
         explicit Handled(int& d) : depth(d) { ++depth; }
         ~Handled() { --depth; }
     };
-    Answer NextAnswer() {
-        const std::lock_guard lock(mutex_);
-        if (answers_.empty()) return {};
-        Answer answer = std::move(answers_.front());
-        answers_.pop_front();
-        return answer;
-    }
 
     CountedMutex<std::mutex, CountedLockId::Tools> mutex_;   // the queue and its waits; the last of the lock order
     std::deque<ToolEvent> waiting_;
@@ -313,9 +312,9 @@ void AskInTurn(Show show, After after) {
 }
 template <class Show>
 auto AskInTurn(Show show) {   // where it waits nothing has a use for what it returns
-    decltype(show()) result{};
-    AskInTurn(std::move(show), [&result, here = !OnSimThread() && !tAheadOfSave](auto got) { if (here) result = got; });
-    return result;
+    if (!OnSimThread() && !tAheadOfSave) return show();
+    AskInTurn(std::move(show), [](const auto&) {});
+    return decltype(show()){};
 }
 
 // What a tool on the simulation thread wants of the windows. The main thread makes these calls in its next frame, in order, without the city
@@ -323,18 +322,23 @@ auto AskInTurn(Show show) {   // where it waits nothing has a use for what it re
 class ToolReplies {
 public:
     template <class Call>
-    void Make(Call&& call) {   // at once where this is not the simulation thread
-        if (!OnSimThread()) return call();
+    void Make(Call&& call, bool stays = false) {   // at once where this is not the simulation thread. stays: no save runs it (Run), nor is it made there
+        if (!OnSimThread() && !(stays && tAheadOfSave)) return call();
         const std::lock_guard<std::mutex> lock(mutex_);
-        waiting_.push_back(std::forward<Call>(call));
+        waiting_.push_back({std::forward<Call>(call), stays});
     }
-    void Run() {   // main thread
-        std::deque<std::function<void()>> calls;
+    void Run(bool aheadOfSave = false) {   // main thread
+        std::deque<Reply> calls;
         {
             const std::lock_guard<std::mutex> lock(mutex_);
             calls.swap(waiting_);
+            if (aheadOfSave) {   // those that stay go back, in their order
+                const auto kept = std::stable_partition(calls.begin(), calls.end(), [](const Reply& r) { return !r.stays; });
+                waiting_.assign(std::make_move_iterator(kept), std::make_move_iterator(calls.end()));
+                calls.erase(kept, calls.end());
+            }
         }
-        for (const auto& call : calls) call();
+        for (const Reply& reply : calls) reply.call();
     }
     void Drop() {   // the city view goes
         const std::lock_guard<std::mutex> lock(mutex_);
@@ -342,8 +346,12 @@ public:
     }
 
 private:
+    struct Reply {
+        std::function<void()> call;
+        bool stays;
+    };
     std::mutex mutex_;   // as the events'
-    std::deque<std::function<void()>> waiting_;
+    std::deque<Reply> waiting_;
 };
 
 inline ToolReplies& ToolReplyQueue() {
@@ -352,12 +360,12 @@ inline ToolReplies& ToolReplyQueue() {
 }
 
 // Before a save is written, also one that an event being handled has asked for: the calls for the city that wait are made now, by this
-// thread, which has it. Clicks and keys stay, and count as made after the save. What a call does to the city is in the file; a dialog or a
-// window that it opens comes in the next turn (AskInTurn, native::InTurn).
+// thread, which has it. Clicks and keys stay, and count as made after the save, with the reads that wait for them (`stays`) and the answers
+// of those. What a call does to the city is in the file; a dialog or a window that it opens comes in the next turn (AskInTurn, native::InTurn).
 inline void FinishCityCalls() {
     const CityLockState& city = CityLockData();
     if (city.mode != SimThreadMode::Normal || !CityWorkerExists() || !OwnsCityLock()) return;
-    if (OnMainThread()) ToolReplyQueue().Run();   // what was answered before is shown first
+    if (OnMainThread()) ToolReplyQueue().Run(true);   // what was answered before is shown first
     const bool outer = std::exchange(tAheadOfSave, true);
     ToolEventQueue().DrainCalls();
     tAheadOfSave = outer;
@@ -368,10 +376,15 @@ inline void FinishCityCalls() {
 // Both at once with the mod off, in lockstep, or with the city in hand, no event being handled and nothing waiting; else behind what waits,
 // `show` in a later frame (made by the main thread's own drain: at once, after what was before).
 // `work` holds by value what it needs and looks the city's things up itself: the panel may be gone. A change is made though its token died;
-// a save makes those that wait first (FinishCityCalls), a city that is left drops them.
+// a save makes those that wait first (FinishCityCalls), a city that is left drops them. `stays`: a read whose place behind the clicks and keys
+// matters, or whose answer changes the tools: it writes nothing, and a save leaves it and its answer where they are.
 // `show` only shows, from the value and the panel: it runs only while its token lives. One token for each thing shown; Cancel() at a hide or
 // another choice; a CityRefresh made at once cancels it too, being newer than every answer under way.
 // CityRefresh is "read again": one call under way for a token, and one more after it if wanted meanwhile, with the latest `work` and `show`.
+
+class CityToken;
+template <class Work, class Show>
+void CityCall(const CityToken& token, Work work, Show show, bool stays = false);
 
 // A panel keeps one for each thing that it shows of the city, apart from what a call holds. All of it is the main thread's.
 class CityToken {
@@ -391,7 +404,7 @@ private:
     };
     const std::shared_ptr<State> state_ = std::make_shared<State>();
     template <class Work, class Show>
-    friend void CityCall(const CityToken&, Work, Show);
+    friend void CityCall(const CityToken&, Work, Show, bool);
     template <class Work, class Show>
     friend void CityRefresh(CityToken&, Work, Show);
 };
@@ -409,7 +422,7 @@ inline void CityCall(std::function<void()>&& call, bool later = false) {
         const PaintScope city(false);
         return call();
     }
-    ToolEventQueue().Push({.kind = ToolEventKind::Call, .call = std::exchange(call, nullptr), .paint = later});
+    ToolEventQueue().Push({.kind = ToolEventKind::Call, .call = std::exchange(call, nullptr), .stays = later});
 }
 // Gives up one count of a city object; also when the city is left and what waits is dropped.
 template <class T>
@@ -428,7 +441,7 @@ inline CityCallWaits& CityCallsWaited() {
 }
 
 template <class Work, class Show>
-void CityCall(const CityToken& token, Work work, Show show) {
+void CityCall(const CityToken& token, Work work, Show show, bool stays) {
     AssertMainSide("a panel's call to the city");
     if (CityCallsAtOnce()) {
         const auto value = [&] { const PaintScope city(false); const ShowScope copy(false); return work(); }();
@@ -436,7 +449,7 @@ void CityCall(const CityToken& token, Work work, Show show) {
         return show(value);
     }
     ToolEventQueue().Push({.kind = ToolEventKind::Call, .call = [state = token.state_, serial = token.state_->serial, at = PerfNowMs(),
-                                                                work = std::move(work), show = std::move(show)]() mutable {
+                                                                work = std::move(work), show = std::move(show), stays]() mutable {
         auto value = [&] { const ShowScope city(false); return work(); }();
         ToolReplyQueue().Make([state = std::move(state), serial, at, show = std::move(show), value = std::move(value)]() mutable {
             if (state->serial != serial) return;   // before the panel is touched
@@ -445,8 +458,8 @@ void CityCall(const CityToken& token, Work work, Show show) {
             waits.longestMs = std::max(waits.longestMs, PerfNowMs() - at);
             const ShowScope window(true);
             show(std::as_const(value));
-        });
-    }});
+        }, stays);
+    }, .stays = stays});
 }
 
 template <class Work, class Show>

@@ -65,11 +65,9 @@ int main() {
         d->AddUnknownTokenReplacementMethod(Catch, &calls, false);
         Run(*d, "#mystery#");
         CHECK(calls == 2);
-        d->SetHTMLCleanMode(true);
-        CHECK(d->GetHTMLCleanMode());
         d->SetTokenReplacementValue(cRZString("tag"), cRZString("<b>\"a\" & b</b>"));
-        CHECK(Run(*d, "#tag#") == "&lt;b&gt;&quot;a&quot; &amp; b&lt;/b&gt;");
-        d->SetHTMLCleanMode(false);
+        cRZString clean("#tag#");
+        CHECK(d->Detokenize(clean, clean, true) && std::string(clean.Data()) == "&lt;b&gt;&quot;a&quot; &amp; b&lt;/b&gt;");
         // output may be the input
         cRZString both("#Name#!");
         CHECK(d->Detokenize(both, both) && std::string(both.Data()) == "Bob!");

@@ -249,6 +249,7 @@ bool cSC4CitySituationManager::InitiateSituationByAutomataGroup(std::uint32_t gr
         return InitiateSituationByGuid(situation->GetAdviceGuid(), forOccupant, group);
     }
     if (!joyride) return false;
+    ICitySituationManagerHost* host = CitySituationManagerHost();
     cRZAutoRefCount<ISituationAutomaton> automaton;
     std::unordered_set<ISituationAutomaton*> instances;
     if (GetInstancesOfGroup(groups, instances)) {
@@ -258,12 +259,15 @@ bool cSC4CitySituationManager::InitiateSituationByAutomataGroup(std::uint32_t gr
                 break;
             }
         }
-        ICitySituationManagerHost* host = CitySituationManagerHost();
         if (ISituationAutomataManager* vehicles = host ? host->VehicleManager() : nullptr) vehicles->ReleaseInstances(instances);
     }
     if (!automaton) automaton = CreateAutomatonForPlayerDrive(groups);
     if (!automaton) return false;
-    StartJoyride(automaton.get(), true, nullptr);
+    const auto drive = [this, automaton] {   // port: it opens the drive's windows; an automaton that left the city meanwhile is not driven
+        if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal && automaton->CheckFlag(1)) return;
+        StartJoyride(automaton.get(), true, nullptr);
+    };
+    host ? host->InTurn(drive) : drive();
     return true;
 }
 
