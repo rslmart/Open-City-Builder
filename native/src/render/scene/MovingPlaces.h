@@ -12,7 +12,8 @@
 // - A packet for the camera alone (a scroll, a zoom, a turn: no animation tick since the last one): everything goes on as it was.
 // - A picture without a new packet: the main loop draws the view in every frame, and the fraction goes on with the clock. At 1 all stand, and the
 //   pictures are again what the packet has.
-// - A new automaton, one that was put somewhere else (MovingPlace::relocations), a way over kJump, a driven or followed one (kNow): there at once.
+// - A new automaton, one that was put somewhere else (MovingPlace::relocations), a way over kJump, a driven one: there at once.
+//   So is a followed one, and the view with it, in a picture that the main thread makes with the city: that shows the city's own camera.
 // Known limit: a model that an automaton gets while it is just outside the view and moves (its headlights) has its light one picture later.
 #pragma once
 
@@ -90,7 +91,8 @@ public:
 
     // A packet is taken. `ticks` is its count of animation ticks (MovingTicks): one with the count of the packet before is the same step seen by
     // another view, so everything goes on as it was.
-    void Take(const std::vector<MovingPlace>& rows, double now, double stamp, std::uint32_t ticks) {
+    // atOnce: the flags (MovingPlace) of those that are drawn at their newest place.
+    void Take(const std::vector<MovingPlace>& rows, double now, double stamp, std::uint32_t ticks, std::uint8_t atOnce = MovingPlace::kDriven) {
         if (rows.empty()) return Clear();
         const bool step = !any_ || ticks != ticks_;
         const float fraction = time_.Fraction(now);   // the way so far
@@ -109,7 +111,7 @@ public:
             Unit(thing.to.heading);
             thing.from = thing.to;
             thing.end = end;
-            const Thing* was = (row.flags & MovingPlace::kNow) != 0 ? nullptr : Find(before_, row.number);
+            const Thing* was = (row.flags & atOnce) != 0 ? nullptr : Find(before_, row.number);
             if (was && was->relocations == row.relocations) {
                 const bool stays = Same(was->to, thing.to);
                 if (!step) {

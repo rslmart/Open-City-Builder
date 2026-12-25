@@ -662,10 +662,15 @@ void cSC43DRender::MirrorView() {
     drawnView_ = *viewUtilities_;
     drawnView_.SetHost(&pictureCameraHost_);
     std::copy_n(fixedViewToContainerY_, 4, drawnContainerY_);
-    toldTarget_ = cameraControl_->ViewTarget();
     glide_.reset();
-    const std::lock_guard lock(mailMutex_);
-    cityMove_.reset();
+    {
+        const bool jumped = CityJumped();
+        const std::lock_guard lock(mailMutex_);
+        if (jumped || (cityMove_ && !cityMove_->Follows())) along_ = false;
+        if (!along_) cityMove_.reset();
+    }
+    if (along_) return GoAlong(movers_->drawing.at);   // it stays where the last picture has it, and goes on from there
+    toldTarget_ = cameraControl_->ViewTarget();
 }
 
 // A named take ends without a picture. After a zoom or a rotation in it the kept picture stays, with the view it was made for.
@@ -697,6 +702,7 @@ void cSC43DRender::LookFreely(const cS3DVector3& target) {
 }
 void cSC43DRender::MailTarget() {
     glide_.reset();
+    along_ = false;
     const std::lock_guard lock(mailMutex_);
     ++scrolls_;
     mailed_ = drawnControl_->ViewTarget();
@@ -727,7 +733,8 @@ bool cSC43DRender::CityJumped() const {
 }
 
 // The city moves its camera itself: it follows a car, or jumps to a disaster, a Sim, what an advice is about. The drawing goes along with
-// the step's picture of it, and at a follow's speed until the next. A scroll that the city had not heard of then ends a follow (its message
+// the step's picture of it: in a follow on the line to the new place, with what is followed (GoAlong), or, while the player drives that, at
+// once and on at its speed until the next. A scroll that the city had not heard of then ends a follow (its message
 // does that in the city), and goes on from where a jump came to: the original scrolls from the target there is (Windows 0x7cd330).
 void cSC43DRender::TakeCityMove() {
     std::optional<CityMove> move;
@@ -738,6 +745,8 @@ void cSC43DRender::TakeCityMove() {
         scrolled = move && move->heard != scrolls_;
     }
     if (move ? scrolled && move->Follows() : !glide_) return;
+    along_ = move && move->Follows() && movers_->drawing.link.Next().body.ViewRow();
+    if (along_) return glide_.reset();
     drawnControl_->SetViewTargetPosition(move ? move->target : glide_->target);   // (a follow that ended rests where the city's camera does)
     glide_.reset();
     if (scrolled) return MailTarget();
@@ -748,6 +757,25 @@ void cSC43DRender::Glide() {
     const float seconds = static_cast<float>(std::min(platform::PerfNowMs() - glideSince_, platform::kStepMaxMs)) * 0.001f;
     const cS3DVector3 &at = glide_->target, &by = glide_->velocity;
     drawnControl_->SetViewTargetPosition({at.x + by.x * seconds, at.y + by.y * seconds, at.z + by.z * seconds});
+}
+// The view's row is written while the city's camera has a speed: in a follow, and after one until something else moves it. So the view arrives.
+void cSC43DRender::WriteViewRow(scene::MoverPicture& picture) {
+    if (!platform::CitySimBeside() || !cameraControl_ || !Differ(cameraControl_->ViewTargetVelocity(), {}) || movers_->Drives()) return;
+    const cS3DVector3& at = cameraControl_->ViewTarget();
+    scene::MovingPlace& row = picture.places.emplace_back();
+    row.number = scene::kTheView;
+    row.place[0] = at.x, row.place[1] = at.y, row.place[2] = at.z;
+    row.flags = scene::MovingPlace::kFollowed;
+    row.relocations = static_cast<std::uint8_t>(heardScroll_);   // a follow that comes after a scroll starts anew
+}
+// The same part of the way as of the automata of the picture, or the followed one would not stand still in it.
+void cSC43DRender::GoAlong(double now) {
+    const scene::MoverDrawing& drawing = movers_->drawing;
+    const scene::MoverPicture& picture = drawing.link.Current().body;
+    if (!picture.ViewRow()) return;
+    const auto pose = drawing.places.At(picture.places.size() - 1, drawing.places.Fraction(now));
+    const cS3DVector3 at{pose.place[0], pose.place[1], pose.place[2]};
+    if (Differ(drawnControl_->ViewTarget(), at)) drawnControl_->SetViewTargetPosition(at);
 }
 bool cSC43DRender::CityMove::Follows() const { return Differ(velocity, {}); }
 
@@ -3391,6 +3419,7 @@ void cSC43DRender::EndMoverEpoch() {
     statics_->late.clear();
     drawnControl_.reset();
     glide_.reset();
+    along_ = false;
     const std::lock_guard lock(mailMutex_);
     cityMove_.reset();
     mailed_.reset();
@@ -3534,7 +3563,7 @@ void cSC43DRender::DrawCopiedView() {
     scene::MoverDrawing& drawing = movers_->drawing;
     // The tape plays from the ground's prepared arrays, not from copies: they are rebuilt only once a step's picture is taken
     // (TakesStep), and that one asks for them when it is drawn.
-    [[maybe_unused]] const bool fresh = drawing.Acquire(begin);
+    [[maybe_unused]] const bool fresh = drawing.Acquire(begin, scene::MovingPlace::kNow);
     assert(fresh);   // published just now on this thread, and whole (cMoverScene::Publish)
     sc4::motionLog.Taken(drawing.link.Current().body, begin);
     taken_ = made_.load();
@@ -3610,6 +3639,7 @@ bool cSC43DRender::DrawKept() {
         keptShakeY_ = taken.shake[1];
         if (!keptStored_) ShakeDrawnView();
     }
+    if (along_) GoAlong(begin);
     // The next view may be asked for already (a zoom): the store's switch and the context's zoom are that one's.
     const bool enabled = mbBackingStoreEnabled;
     const scene::ViewKey asked = KeyOf(*drawContext_);
@@ -3898,6 +3928,7 @@ void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3D
     movers_->ReadMet(context, picture, [&](s3d::cIS3DModelInstance* model, std::uint32_t place) {
         recorded[picture.moving[place].list].push_back({model, place, 0});
     });
+    WriteViewRow(picture);
     for (std::size_t i = movers_->Count(); i-- > 0;) {   // what is in the dynamic view no more
         if (!movers_->Met(i)) movers_->Remove(static_cast<std::uint32_t>(i) + 1);
     }
@@ -3963,6 +3994,17 @@ int cSC43DRender::RecordPasses(std::vector<RecordedModel>& models, int pass, sce
 void cSC43DRender::DrawFromPacket() {
     scene::MoverPicture& picture = movers_->drawing.link.Current().body;
     const bool logs = sc4::motionLog.Draws(movers_->drawing.at, movers_->drawing.fraction, movers_->drawing.places.Delay());
+    if (const scene::MovingPlace* const row = logs ? picture.ViewRow() : nullptr) {
+        const cS3DVector3 target = GetCameraControl()->ViewTarget();
+        float at[4][3], right[3], down[3];
+        for (int i = 0; i < 4; ++i) {
+            at[i][0] = target.x, at[i][1] = target.y, at[i][2] = target.z;
+            if (i > 0) at[i][i - 1] += 64.0f;
+            ViewUtilitiesOf(GetCameraControl())->ProjectPointToViewportCoordinates2D(at[i]);
+            if (i > 0) right[i - 1] = (at[i][0] - at[0][0]) / 64.0f, down[i - 1] = (at[i][1] - at[0][1]) / 64.0f;
+        }
+        sc4::motionLog.View(*row, target, right, down);
+    }
     bool tells = false;   // the motion log of the rides: the highlights are told of below
     SC4DrawContext::Rides rides{[&](const scene::MovingRide& ride) {
         const scene::MovingShift shift = movers_->drawing.ShiftOf(ride);

@@ -37,6 +37,7 @@ public:
     // Whether a model's owner is an automaton: its mark, and in `out` its row but for the number; copy: its see-through copy, which has no
     // owner, if there is one. Null: it is something else.
     virtual scene::MovingMark* ReadPlace(cIGZUnknown* /*owner*/, scene::MovingPlace& /*out*/, const s3d::cIS3DModelInstance*& /*copy*/) { return nullptr; }
+    virtual bool Drives() { return false; }   // the player drives the one that the view follows
     // A ground texture (sc4::cSC4CellTextureModel). ReadCell: its record; false: `again`, and nothing that `told` does not cover has
     // changed. drawnLiveToo: SC4_SCENECHECK, where the model goes on drawing itself beside its record. DrawCell needs no city; 2: it
     // wants another pass.

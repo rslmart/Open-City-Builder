@@ -274,6 +274,8 @@ struct FakeCar final : cIGZUnknown {   // an automaton
 // The model maker's part of the dynamic view's scene: the records of the fake models, and how many copies are out.
 struct FakeMovers final : IMoverModels {
     int out = 0;
+    bool drives = false;
+    bool Drives() override { return drives; }
     static FakeModel& Model(s3d::cIS3DModelInstance* model) { return *dynamic_cast<FakeModel*>(model); }
     const s3d::cS3DMeshAndMaterial* PlainRecords(s3d::cIS3DModelInstance* model) override {
         return !IsCell(model) && Model(model).look == FakeModel::kPlain ? &Model(model).records : nullptr;
@@ -311,24 +313,27 @@ struct FakeMovers final : IMoverModels {
 // What the motion log holds after the moving view's test: read back from its file. In the last two pictures `silent` draws nothing, and
 // `copy`, which has no owner, is the see-through copy of the last car.
 // How far along x from its packet's place the last picture drew each type.
-std::map<std::uint32_t, float> DrawnMoves(const sc4::MotionLog& log) {
+std::vector<std::vector<sc4::MotionLog::Thing>> LoggedThings(const sc4::MotionLog& log) {   // by picture
     using Log = sc4::MotionLog;
     const std::string path = (std::filesystem::temp_directory_path() / ("motionlog-" + std::to_string(getpid()))).string();
     CHECK(log.Write(path));
     std::ifstream in(path, std::ios::binary);
     const std::string bytes(std::istreambuf_iterator<char>(in), {});
     std::filesystem::remove(path);
-    std::uint32_t counts[3] = {};
-    std::memcpy(counts, bytes.data() + 8, 12);
-    Log::Picture last;
-    const std::size_t pictures = 24 + counts[0] * sizeof(Log::Packet), things = pictures + counts[1] * sizeof last;
-    std::memcpy(&last, bytes.data() + things - sizeof last, sizeof last);
-    std::map<std::uint32_t, float> moves;
-    for (std::uint32_t i = 0; i < last.count; ++i) {
-        Log::Thing thing;
-        std::memcpy(&thing, bytes.data() + things + (last.first + i) * sizeof thing, sizeof thing);
-        moves[thing.type] = thing.drawn[0] - thing.packet[0];
+    std::vector<std::vector<Log::Thing>> out(log.Pictures());
+    const std::size_t pictures = 24 + log.Packets() * sizeof(Log::Packet), things = pictures + log.Pictures() * sizeof(Log::Picture);
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        Log::Picture picture;
+        std::memcpy(&picture, bytes.data() + pictures + i * sizeof picture, sizeof picture);
+        out[i].resize(picture.count);
+        if (picture.count != 0) std::memcpy(out[i].data(), bytes.data() + things + picture.first * sizeof(Log::Thing), picture.count * sizeof(Log::Thing));
     }
+    return out;
+}
+std::map<std::uint32_t, float> DrawnMoves(const sc4::MotionLog& log) {   // of the last picture
+    std::map<std::uint32_t, float> moves;
+    const auto things = LoggedThings(log);
+    for (const sc4::MotionLog::Thing& thing : things.back()) moves[thing.type] = thing.drawn[0] - thing.packet[0];
     return moves;
 }
 
@@ -1348,7 +1353,8 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             const auto near = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
             const auto draws = [&] { return takes() && !frame(false).empty(); };
             const auto waits = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
-            // it follows a car: on with its speed between two pictures, no longer than a step may last
+            // it follows what the player drives: on with its speed between two pictures, no longer than a step may last
+            movers.drives = true;
             step([&] { moves(8.0f, 40.0f); render->TakeCameraMail(); render->TakeViewMail(); publish(); });
             CHECK(shown() == 0.0f && draws() && near(shown(), 8.0f));
             waits(20);
@@ -1434,6 +1440,178 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             step(publish);
             CHECK(draws() && near(shown(), 0.0f) && near(there(), 0.0f) && render->GetCameraControl()->Zoom() == was.zoom);
             CHECK(render->ShowsCityView() && render->PictureKept() && render->Statics()->missing == 0);
+            movers.drives = false;
+            {   // It follows a car on a straight road, 10 m ahead of the view: both go the same way in the same time, so the car stands on the screen.
+                const cS3DVector3 start = control->ViewTarget();
+                FakeCar car;
+                float way = 0.0f;
+                car.model = &moving;
+                car.flags = scene::MovingPlace::kFollowed;
+                sc4::MotionLog& motion = sc4::motionLog;
+                const auto drive = [&](float metres, const std::function<void()>& more = {}) {
+                    step([&] {
+                        moving.owner = &car;
+                        way += metres;
+                        moving.transform.translation[0] = start.x + way + 10.0f, moving.transform.translation[1] = start.y, moving.transform.translation[2] = start.z;
+                        put(moving, start.x + way + 10.0f);
+                        render->MoveModel(&moving);
+                        if (metres != 0.0f) control->SetViewTargetPosition({start.x + way, start.y, start.z}), control->SetViewTargetVelocity({40.0f, 0.0f, 0.0f});
+                        scene::movingTicks = {scene::movingTicks.count + 1, platform::PerfNowMs()};
+                        if (more) more();
+                        render->TakeCameraMail();
+                        render->TakeViewMail();
+                        publish();
+                    });
+                };
+                const auto carAt = [&] {   // where the last picture has it
+                    const scene::MoverDrawing& drawing = render->Movers()->drawing;
+                    const auto& rows = drawing.link.Current().body.places;
+                    CHECK(!rows.empty() && rows[0].number == car.mark.number);
+                    const auto pose = drawing.places.At(0, drawing.fraction);
+                    return cS3DVector3{pose.place[0], pose.place[1], pose.place[2]};
+                };
+                const auto view = [&] { return render->GetCameraControl()->ViewTarget().x - start.x; };
+                const auto onScreen = [&] {
+                    cS3DVector3 out;
+                    CHECK(render->GetCamera()->Project(carAt(), out));
+                    return out;
+                };
+                int between = 0;
+                float most = 0.0f, was = 0.0f;   // the car's longest way on the screen from picture to picture; the view's place
+                std::set<float> places;
+                std::optional<cS3DVector3> before;
+                const auto shows = [&](int pictures) {
+                    for (int i = 0; i < pictures; ++i) {
+                        CHECK(!frame(false).empty());
+                        const cS3DVector3 now = onScreen();
+                        if (before) most = std::max({most, std::fabs(now.x - before->x), std::fabs(now.y - before->y)});
+                        before = now;
+                        CHECK(near(carAt().x - start.x - view(), 10.0f) && view() >= was - 0.01f && view() <= way + 0.01f);   // and the view goes on, never back
+                        was = view();
+                        places.insert(was);
+                        between += render->Movers()->drawing.fraction < 1.0f;
+                        waits(4);
+                    }
+                };
+                drive(4.0f);
+                CHECK(takes() && !frame(false).empty() && near(view(), way));   // it begins: there at once, as the original
+                was = view();
+                shows(2);
+                for (int k = 0; k < 6; ++k) {
+                    drive(8.0f);
+                    CHECK(takes());
+                    if (k == 5) motion.Start(8, 1000);
+                    shows(8);
+                    CHECK(near(view(), way) || render->Movers()->drawing.fraction < 1.0f);
+                }
+                std::printf("a followed car: at most %.2f pixels on the screen from picture to picture, %d of them between two steps, %zu places of the view\n", static_cast<double>(most), between, places.size());
+                CHECK(most <= 1.01f && between > 24 && places.size() > 24);
+                {   // the log says the same: once a picture the view, and what a metre is on the screen
+                    const auto things = LoggedThings(motion);
+                    int views = 0;
+                    for (const auto& picture : things)
+                        for (const auto& thing : picture) {
+                            if (thing.extra != sc4::MotionLog::Thing::kView) continue;
+                            ++views;
+                            CHECK(&thing == &picture.front() && thing.number == scene::kTheView && near(thing.newest[0] - start.x, way));
+                            const float metre = std::hypot(thing.heading[0], thing.packet[0]);
+                            cS3DVector3 one, two;
+                            CHECK(render->GetCamera()->Project(cS3DVector3{start.x, start.y, start.z}, one) && render->GetCamera()->Project(cS3DVector3{start.x + 64.0f, start.y, start.z}, two));
+                            CHECK(std::fabs(metre * 64.0f - std::hypot(two.x - one.x, two.y - one.y)) < 0.5f);
+                        }
+                    CHECK(views == 8 && things.size() == 8 && near(things.back().front().drawn[0] - start.x, view()));
+                    motion.Stop();
+                }
+                {   // what was put over a place in the city's view (a callout) is drawn over it, by what is between the two views
+                    cS3DVector3 there, drawn;
+                    std::pair<cS3DVector2, std::uint32_t> city;
+                    const cS3DVector3 house{start.x + 20.0f, start.y, start.z + 30.0f};
+                    drive(8.0f, [&] { city = render->ViewPlace(); CHECK(render->GetCamera()->Project(house, there)); });
+                    CHECK(takes());
+                    float apart = 0.0f;
+                    for (int i = 0; i < 6; ++i) {
+                        shows(1);
+                        const auto now = render->ViewPlace();
+                        CHECK(now.second == city.second && render->GetCamera()->Project(house, drawn));
+                        const float dx = std::round(now.first.x - city.first.x), dy = std::round(now.first.y - city.first.y);
+                        CHECK(std::fabs(there.x - dx - drawn.x) <= 1.0f && std::fabs(there.y + dy - drawn.y) <= 1.0f);
+                        apart = std::max(apart, std::fabs(dx) + std::fabs(dy));
+                    }
+                    CHECK(apart > 1.0f);
+                }
+                {   // a named take without a picture leaves the view where it is, and one with a picture has both at their newest place
+                    drive(8.0f);
+                    CHECK(takes());
+                    shows(2);
+                    const float at = view();
+                    city([&] { render->LeaveView(); });
+                    CHECK(near(view(), at));
+                    shows(1);
+                    drive(8.0f);
+                    CHECK(takes());
+                    shows(1);
+                    frame(true);
+                    city([&] { render->LeaveView(); });
+                    CHECK(near(view(), way) && near(carAt().x - start.x, way + 10.0f));
+                    shows(2);
+                }
+                // a zoom in the middle: the new view has both on their way, too
+                const sc4::CameraZoomRotation zoomed = render->AskedView();
+                for (const int to : {4, zoomed.zoom}) {
+                    drive(8.0f);
+                    CHECK(takes());
+                    shows(2);
+                    render->AskView({to, zoomed.rotation});
+                    drive(8.0f);
+                    CHECK(takes() && render->GetCameraControl()->GetVirtualZoom() == to);
+                    before.reset();
+                    shows(3);
+                }
+                // The follow ends as the car goes, or in a pause: the view comes to where the city's stands, and stays.
+                drive(8.0f);
+                CHECK(takes());
+                shows(1);
+                drive(0.0f);
+                CHECK(takes());
+                shows(1);
+                CHECK(view() < way - 0.5f);
+                waits(260);
+                shows(2);
+                CHECK(near(view(), way) && near(there() + from.x - start.x, way));
+                // A scroll in the middle ends it: the view stays where the player has it while the car goes on, before the city hears of it and after.
+                drive(8.0f);
+                CHECK(takes());
+                shows(2);
+                render->LookFreely({start.x - 30.0f, start.y, start.z});
+                waits(5);
+                CHECK(!frame(false).empty() && near(view(), -30.0f));
+                step([&] { way += 8.0f; control->SetViewTargetPosition({start.x + way, start.y, start.z}); control->SetViewTargetVelocity({40.0f, 0.0f, 0.0f}); publish(); });   // it has not
+                CHECK(takes() && !frame(false).empty() && near(view(), -30.0f));
+                step([&] { render->TakeCameraMail(); publish(); });
+                CHECK(takes() && !frame(false).empty() && near(view(), -30.0f) && near(there() + from.x - start.x, -30.0f));
+                CHECK(!render->Movers()->drawing.link.Current().body.ViewRow());
+                was = way = -30.0f;
+                for (int k = 0; k < 2; ++k) {
+                    drive(8.0f);
+                    CHECK(takes());
+                    shows(1);
+                }
+                // a scroll and another follow in one step: the view starts there, not from where the last follow had it
+                render->LookFreely({start.x + way - 12.0f, start.y, start.z});
+                step([&] {
+                    render->TakeCameraMail();
+                    way += 8.0f;
+                    control->SetViewTargetPosition({start.x + way, start.y, start.z}), control->SetViewTargetVelocity({40.0f, 0.0f, 0.0f});
+                    scene::movingTicks = {scene::movingTicks.count + 1, platform::PerfNowMs()};
+                    publish();
+                });
+                CHECK(takes() && !frame(false).empty() && near(view(), way));
+                // a jump out of a follow is made at once
+                step([&] { control->SetViewTargetPosition({start.x + 40.0f, start.y, start.z}); publish(); });
+                CHECK(takes() && near(view(), 40.0f) && !frame(false).empty() && near(view(), 40.0f));
+                step([&] { control->SetViewTargetPosition(start); moving.owner = nullptr; put(moving, 2070.0f); render->MoveModel(&moving); publish(); });
+                CHECK(takes() && !frame(false).empty() && near(view(), 0.0f));
+            }
             driver.parts = 0;
         }
         // the simulation thread asks for one itself (a key that came with the tools' events)
@@ -4149,7 +4327,9 @@ int main() {
                     CHECK(first > 0 && keptDraws() == first && render->movingStats.kept > 0 && render->movingStats.written == 0);
                 }
                 change();
+                control->SetViewTargetVelocity({40.0f, 0.0f, 0.0f});   // a follow: the view has a row where the simulation has its own thread, and nowhere else
                 draw();
+                if (mode != kOff) CHECK((render->Movers()->drawing.link.Current().body.ViewRow() != nullptr) == platform::CitySimBeside());
                 if (mode == kOn && ownLight) CHECK(keptDraws() > first && render->movingStats.written > 0);
                 if (mode == kOn) {   // the three lists against DrawDynamicView's own (SC4_SCENECHECK)
                     cSC43DRender::sceneCheck = true;

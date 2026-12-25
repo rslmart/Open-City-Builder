@@ -4,6 +4,7 @@
 #include "platform/PerfLog.h"
 #include "platform/SimClock.h"
 #include "platform/SimProfile.h"
+#include "app/CalloutView.h"
 #include "app/FshTexture.h"
 #include "app/NativeCityView.h"
 #include "app/NativeWinMgr.h"
@@ -1323,6 +1324,7 @@ void InstallModelMakerHosts(sc4::cSC43DRender& render) {
     if (platform::SimThreadActive()) {
         static MoverModels moverModels;
         MoverModels::followed = &FollowedAutomaton;
+        CalloutView::viewPlace = [] { return g_render ? g_render->ViewPlace() : CalloutView::Place{}; };
         render.EnableMovers(moverModels);
         s3d::lookListener = [](s3d::cIS3DModelInstance* model) { if (g_render) g_render->SceneModelChanged(model); };
     }

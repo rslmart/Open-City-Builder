@@ -97,7 +97,15 @@ void Relocated() {
     for (const std::uint8_t flag : {MovingPlace::kDriven, MovingPlace::kFollowed}) {
         row.flags = flag;
         row.place[0] += 10.0f;
-        CHECK(take(row) == row.place[0]);
+        if (flag == MovingPlace::kFollowed) {   // that goes its way as any other, but in a picture that the main thread makes with the city
+            CHECK(take(row) == row.place[0] - 10.0f);
+            row.place[0] += 10.0f;
+            now += 100.0;
+            places.Take({row}, now, now, ++ticks, MovingPlace::kNow);
+            CHECK(X(places, now) == row.place[0]);
+        } else {
+            CHECK(take(row) == row.place[0]);
+        }
     }
 }
 

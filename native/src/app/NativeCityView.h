@@ -86,6 +86,7 @@ bool NativeQueryOpenUi(std::uint32_t ui);   // the query dialog of the first bui
 bool NativeMySimQueryHome(int slot);        // the query dialog of a MySim's residence (querymysim kit command; app/NativeMySim.cpp)
 void NativeTrailerReport(int limit);  // the trailer vehicles on screen and the cars they pull (app/NativeAutomataGenerator.cpp)
 void NativeCarReport(int samples);  // the vehicle manager's traffic automata: paths, states, samples over time (app/NativeTrafficReport.cpp)
+void NativeFollowCar(const float* at);   // kit command `follow`: the view follows the nearest driving car (app/NativeTrafficReport.cpp); null: none
 void NativeMySimReport();                  // kit command `mysims`: the MySims of the city and their state (app/NativeMySim.cpp)
 void NativeMySimChangeHouse();   // kit command `mysimchangehouse`: the panel's move button for the first sim living in the city
 void NativeMySimStartMoveIn(const char* name);   // kit command `mysimtool NAME`: MoveIn as the pick-sim window does, the move-in tool on the view

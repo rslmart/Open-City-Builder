@@ -27,6 +27,22 @@ std::vector<cSC4TrafficAutomaton*> g_samples;   // followed across calls; only d
 bool OnPath(cSC4TrafficAutomaton* a) { return a->CurrentPath() && !a->CurrentPath()->empty() && a->GetNetworkOccupant(); }
 }  // namespace
 
+void NativeFollowCar(const float* at) {
+    cSC4AutomataManager* const manager = NativeAutomataManagerForGroup(0x4000);
+    IAutomataAutomaton* nearest = nullptr;
+    float least = 1e9f;
+    if (at && manager)
+        for (IAutomataAutomaton* view : manager->Automata()) {
+            const auto* a = view ? dynamic_cast<cSC4TrafficAutomaton*>(AutomatonOf(view)) : nullptr;
+            if (!a || !(a->GetCurrentSpeed() > 0.0f) || a->CheckAutomataFlag(kAutomataFlagMarkedForRemove)) continue;
+            const float away = std::hypot(a->Position().x - at[0], a->Position().z - at[2]);
+            if (away < least) least = away, nearest = view;
+        }
+    if (manager) manager->SetCameraFollow(nearest);
+    if (nearest) std::printf("follow: a car %.0f m away\n", static_cast<double>(least));
+    else std::printf("follow: none\n");
+}
+
 void NativeCarReport(int samples) {
     cSC4AutomataManager* manager = NativeAutomataManagerForGroup(0x4000);   // the vehicles' base group
     if (!manager) {

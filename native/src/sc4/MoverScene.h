@@ -161,6 +161,7 @@ public:
         WritePlaces(picture);
         asks_.clear();
     }
+    bool Drives() { return models_.Drives(); }   // the player, the one that the view follows
     // The calls of a model ReadMet left to the caller, of all its render passes from `first` on: kept by the drawing, and written down
     // again (its draw run) only when what it draws from has changed. Returns the number of passes; 0: the caller writes them down for
     // this picture. The context records on the picture's tape.

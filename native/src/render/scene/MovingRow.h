@@ -1,6 +1,7 @@
 // The automata of a picture of the dynamic view (built-in mod "simthread", port): one row per automaton with its number, where it is and
 // where it looks to. The drawing can so follow one from packet to packet, whatever models it has at the moment (its headlights are others).
-// Values only; the rows are written by the city's side (cMoverScene::WritePlaces).
+// Values only; the rows are written by the city's side (cMoverScene::WritePlaces). While the view follows one, the last row is the view's own
+// (kTheView, cSC43DRender::WriteViewRow): its target goes the same way in the same time.
 #pragma once
 
 #include <atomic>
@@ -14,13 +15,15 @@ struct MovingPlace {
     std::uint32_t type = 0;      // its class id
     float place[3] = {};
     float heading[3] = {};
-    enum : std::uint8_t { kDriven = 1, kFollowed = 2, kNow = kDriven | kFollowed };   // kNow: to be drawn at its newest place
+    // A driven one is drawn at its newest place. A followed one only in a picture that the main thread makes with the city (kNow).
+    enum : std::uint8_t { kDriven = 1, kFollowed = 2, kNow = kDriven | kFollowed };
     std::uint8_t flags = 0;
     // How often it was put somewhere else, as far as that is known: another count, and it did not drive there. Known limit: 256 times
     // between two pictures are none.
     std::uint8_t relocations = 0;
     std::uint16_t spare = 0;
 };
+inline constexpr std::uint32_t kTheView = ~0u;   // a row's number: where the camera looks
 
 // What an automaton has for its row. The number is given when it is first met in a picture, is never used again and is not saved; nothing is
 // ordered by it. An address would not do: the next automaton can have the same. Known limit: after 2^32 automata they start again.

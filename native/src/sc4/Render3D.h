@@ -979,8 +979,11 @@ private:
     std::uint32_t heardScroll_ = 0;                 // the city's: the last that it knows of
     cS3DVector3 toldTarget_{};                      // the city's: where the drawing knows its camera to be, or is told
     bool CityJumped() const;                        // ... and no picture is made of that yet
-    std::optional<CityMove> glide_;                 // the drawing's, between two pictures of a follow
+    std::optional<CityMove> glide_;                 // the drawing's, between two pictures while the player drives
     double glideSince_ = 0.0;
+    bool along_ = false;                            // the drawing's: its view goes the way of the packet's view row, as the followed one its own (GoAlong)
+    void WriteViewRow(scene::MoverPicture& picture);
+    void GoAlong(double now);
     void TakeCityMove();
     void Glide();
     bool ReachesScroll();

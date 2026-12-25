@@ -66,6 +66,11 @@ public:
         if (const sc4::IAutomatonModel* ghost = automaton->GhostModel()) copy = ghost->Instance();
         return &automaton->Mark();
     }
+    bool Drives() override {
+        sc4::cSC4Automaton* const target = followed ? followed() : nullptr;
+        const sc4::cSC4Automaton* const leads = target ? target->FindDrivingAutomaton() : nullptr;
+        return leads && (leads->AutomataFlags() & sc4::kAutomataFlagPlayerDrive) != 0;
+    }
     bool IsCell(s3d::cIS3DModelInstance* model) override { return typeid(*model) == typeid(sc4::cSC4CellTextureModel); }
     bool ReadCell(s3d::cIS3DModelInstance* model, bool again, std::uint32_t& told, bool drawnLiveToo, scene::GroundCell& out) override {
         return dynamic_cast<sc4::cSC4CellTextureModel*>(model)->ReadRecord(again, told, drawnLiveToo, out);

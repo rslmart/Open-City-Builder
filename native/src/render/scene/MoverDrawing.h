@@ -95,7 +95,7 @@ struct MoverPicture {
     std::vector<Handle> kept;
     std::vector<RecordedPass> passes;
     std::vector<std::uint32_t> highlighted;   // places in `moving`: what `highlights` draws once more
-    std::vector<MovingPlace> places;          // the automata of `moving`
+    std::vector<MovingPlace> places;          // the automata of `moving`, and the view's row
     std::uint64_t number = 0;                 // of the packet, from 1 on
     MovingTicks ticks;                        // when it was made
     float rowsMs = 0.0f;                      // what writing `places` took, while it is measured (movingMeasured)
@@ -103,6 +103,7 @@ struct MoverPicture {
     DrawTape<SC4DrawContext>::Range again;   // the state it starts with: only played when the picture is drawn again
     DrawTape<SC4DrawContext>::Range before, highlights, after;   // the view objects under the models, the highlighted models, the view objects over them
 
+    const MovingPlace* ViewRow() const { return !places.empty() && places.back().number == kTheView ? &places.back() : nullptr; }
     // For calls that draw this model once more.
     MovingRide RideOf(const Moving& m) const {
         MovingRide ride;
@@ -174,11 +175,11 @@ public:
     explicit MoverDrawing(std::size_t byteLimit) : link(byteLimit) {}
 
     // Takes the newest packet at `now` (platform::PerfNowMs), if there is one. The picture before is drawn by now.
-    bool Acquire(double now) {
+    bool Acquire(double now, std::uint8_t atOnce = MovingPlace::kDriven) {
         link.FinishPicture(picture_);
         if (!link.Acquire(++picture_)) return false;
         const MoverPicture& in = link.Current().body;
-        places.Take(in.places, now, in.ticks.at, in.ticks.count);
+        places.Take(in.places, now, in.ticks.at, in.ticks.count, atOnce);
         return true;
     }
     static constexpr double kNewest = std::numeric_limits<double>::infinity();

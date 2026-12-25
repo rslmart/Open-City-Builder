@@ -42,8 +42,10 @@ public:
         float newest[3] = {}, heading[3] = {};     // the automaton's row
         std::uint8_t flags = 0, relocations = 0;   // MovingPlace's
         std::uint8_t kind = 0;                     // scene::Moving::Kind
-        enum : std::uint8_t { kCopy = 1, kHighlight = 2, kRider = 4 };   // its see-through copy; drawn once more, highlighted; an effect or an
-                                                   // icon of it: `drawn` and `packet` are its anchor's, `newest` where the automaton was with that
+        enum : std::uint8_t { kCopy = 1, kHighlight = 2, kRider = 4, kView = 8 };   // its see-through copy; drawn once more, highlighted; an effect or an
+                                                   // icon of it: `drawn` and `packet` are its anchor's, `newest` where the automaton was with that;
+                                                   // the view (number kTheView, first of its picture): `drawn` and `newest` are its target,
+                                                   // `heading` and `packet` the points right and down on the screen of a metre along x, y, z
         std::uint8_t extra = 0;
         float packet[3] = {};                      // as `drawn`, but where the packet has it: the difference is what the drawing moved it by
     };
@@ -119,6 +121,13 @@ public:
             thing.drawn[i] = at ? at[i] : std::numeric_limits<float>::quiet_NaN();
             thing.packet[i] = from ? from[i] : std::numeric_limits<float>::quiet_NaN();
         }
+    }
+    void View(const scene::MovingPlace& row, const cS3DVector3& target, const float (&right)[3], const float (&down)[3]) {
+        if (full_ || thingCount_ == things_.size()) return;
+        Thing& thing = things_[thingCount_++];
+        ++pictures_[pictureCount_ - 1].count;
+        thing = {row.number, 0, {target.x, target.y, target.z}, {row.place[0], row.place[1], row.place[2]}, {right[0], right[1], right[2]},
+                 row.flags, row.relocations, 0, Thing::kView, {down[0], down[1], down[2]}};
     }
     void Rides(const scene::MovingRide& ride, const scene::MovingShift& by) {
         if (full_ || thingCount_ == things_.size()) return;

@@ -2543,7 +2543,7 @@ bool MoveViewAsAPlayer(std::function<void()> move, std::function<void()> held, i
 bool ScriptCityVerb(const std::string& command) {
     static const std::set<std::string> kVerbs = {
         "accidentcheck", "adlink", "advisorpopups", "alua", "bridgechoose", "brushtool", "cheat", "citydetail", "cmdtext", "command", "dataview",
-        "daynight", "defaultbrush", "demolish", "disaster", "disasterat", "dispatch", "dispatchat", "dispatchfigure", "establish", "floratool",
+        "daynight", "defaultbrush", "demolish", "disaster", "disasterat", "dispatch", "dispatchat", "dispatchfigure", "establish", "floratool", "follow",
         "funding", "globaleffect", "growtract", "hour", "hover", "ignite", "levelcells", "lua", "mysimchangehouse", "mysimmovein", "mysimpanel",
         "mysimtool", "netline", "netlotpothole", "netlotsverify", "netpreview", "open-city", "open-region", "pipeburst", "placelot",
         "plantwear", "polestyle", "powerfunding", "powerline", "puzzle", "querydump", "querymysim", "queryui", "redraw", "redrawcheck",
@@ -2875,6 +2875,9 @@ int RunScenario(const std::string& path) {
             int samples = 6;
             words >> samples;
             native::NativeCarReport(samples);
+        } else if (command == "follow") {   // follow [stop]: the view follows the driving car that is nearest to where it looks, as after a shift-click with the query tool
+            std::string what; words >> what;
+            if (sc4::cSC43DRender* render = native::CityRenderer()) native::NativeFollowCar(what == "stop" ? nullptr : &render->GetCameraControl()->ViewTarget().x);
         } else if (command == "mysims") {   // mysims: every MySim of the city, its state, residence, job and dispatch
             native::NativeMySimReport();
         } else if (command == "mysimtool") {   // mysimtool NAME: a MySim moves in as the pick-sim window does it (MoveIn): the move-in tool waits on the view

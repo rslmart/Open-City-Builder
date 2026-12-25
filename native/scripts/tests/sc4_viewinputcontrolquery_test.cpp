@@ -2966,10 +2966,31 @@ int main() {
         CHECK(box.point.x == 0 && boxWindow.IsVisible());
         platform::ToolReplyQueue().Run();
         CHECK(box.point.x == 30 && box.point.y == -5 && !boxWindow.IsVisible() && box.refs == 1);
+        {   // The drawing's view is behind the city's, or a scroll ahead of it: the box keeps its place over the house that is drawn there.
+            using Place = native::CalloutView::Place;
+            native::CalloutView::viewPlace = [] { return Place{{100.0f, 50.0f}, 7u}; };
+            std::thread([&] {
+                const float at[2] = {40.0f, 60.0f};
+                callout->SetScreenPosition(at);
+            }).join();
+            platform::ToolReplyQueue().Run();
+            const auto shows = [&](float x, float y, std::uint32_t view, int boxX, int boxY) {
+                native::CalloutView::FollowView({{x, y}, view});
+                CHECK(box.point.x == boxX && box.point.y == boxY);
+            };
+            shows(91.6f, 53.0f, 7, 48, 63);
+            shows(96.0f, 51.0f, 7, 44, 61);
+            shows(10.0f, 10.0f, 8, 44, 61);   // another zoom: that says nothing
+            shows(100.0f, 50.0f, 7, 40, 60);
+            native::CalloutView::viewPlace = nullptr;
+        }
         std::thread([&] { callout = nullptr; }).join();   // the sim lets go of it last
         CHECK(box.refs == 1);
         platform::ToolReplyQueue().Run();
         CHECK(box.refs == 0);
+        box.point = {};
+        native::CalloutView::FollowView({{0.0f, 0.0f}, 7});   // the window is gone, and nothing is kept of it
+        CHECK(box.point.x == 0 && box.point.y == 0);
         city.worker = false;
         city.mode = mode;
     }

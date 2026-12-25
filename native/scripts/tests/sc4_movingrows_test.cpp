@@ -202,12 +202,17 @@ int main() {
         target = car;
         picture = &scene.Picture();
         CHECK(picture->places[0].flags == MovingPlace::kDriven && picture->places[1].flags == MovingPlace::kDriven && picture->places[2].flags == MovingPlace::kFollowed);
+        CHECK(!scene.movers.Drives());   // somebody drives, but not the followed one
+        target = other;
+        CHECK(scene.movers.Drives());
         other->SetAutomataFlag(sc4::kAutomataFlagPlayerDrive, false);
         target = other;
         picture = &scene.Picture();
         CHECK(picture->places[0].flags == MovingPlace::kFollowed && picture->places[1].flags == MovingPlace::kFollowed && picture->places[2].flags == 0);
         wagon->pulled = false;
+        CHECK(!scene.movers.Drives());
         target = nullptr;
+        CHECK(!scene.movers.Drives());
         for (const MovingPlace& place : scene.Picture().places) CHECK(place.flags == 0);
 
         // Another renderer goes on with them.
