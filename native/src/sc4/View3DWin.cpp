@@ -261,7 +261,7 @@ bool cSC4View3DWin::Shutdown() {
     }
     RemoveAllViewInputControls(true);   // a pan ends with its mark
     RemoveAllPersistentViewInputControls();
-    if (keyAccelerator_) { keyAccelerator_->Release(); keyAccelerator_ = nullptr; }
+    if (cIGZWinKeyAccelerator* old = keyAccelerator_.exchange(nullptr)) old->Release();
     if (cIGZWin* recorder = GetChildWindowFromID(kView3DAnimationRecorderId)) ChildRemove(recorder);
     if (host_) host_->ShutdownLotConfigurationEditors();                    // +0x270 / +0x278
     if (coverageHelper_) coverageHelper_->Shutdown();
@@ -821,8 +821,8 @@ void cSC4View3DWin::SetKeyAccelerator(cIGZWinKeyAccelerator* accelerator) {   //
     cIGZWinKeyAccelerator* old = keyAccelerator_;
     if (old == accelerator) return;
     if (accelerator) accelerator->AddRef();
-    if (old) old->Release();
     keyAccelerator_ = accelerator;
+    if (old) old->Release();
 }
 
 // ==================================================================================================== scrolling
@@ -1150,7 +1150,19 @@ void cSC4View3DWin::TakePanMark() {
     ShowToolCursor(tools_.back());
 }
 
+// Port (built-in mod "simthread"): a tool ends in the city's step (a scene is over, a sim has gone). That is made behind the step, in the line of the
+// tools' events: what waits there was meant for the tools there are now, and a question of theirs is answered first. If it changes the tool on
+// top, nothing is left to take away.
+bool cSC4View3DWin::BehindStep(bool (cSC4View3DWin::*remove)(bool), bool keepCursor) {
+    if (!platform::OnSimThread() || platform::ToolEventQueue().Handling()) return false;
+    platform::CityCall([this, remove, keepCursor, top = cRZAutoRefCount<cSC4ViewInputControl>(GetCurrentViewInputControl())] {
+        if (top && top == GetCurrentViewInputControl()) (this->*remove)(keepCursor);
+    }, true);
+    return true;
+}
+
 bool cSC4View3DWin::RemoveCurrentViewInputControl(bool keepCursor) {        // 0x100782660
+    if (BehindStep(&cSC4View3DWin::RemoveCurrentViewInputControl, keepCursor)) return false;
     if (!platform::ToolEventQueue().Handling()) platform::AssertMainSide("the view's tools");
     platform::FinishToolEvents();   // port (mod "simthread"): what the mouse did before belongs to the tools there are now
     cSC4ViewInputControl* control = GetCurrentViewInputControl();
@@ -1180,6 +1192,7 @@ bool cSC4View3DWin::RemoveCurrentViewInputControl(bool keepCursor) {        // 0
 }
 
 bool cSC4View3DWin::RemoveAllViewInputControls(bool keepCursor) {           // 0x100782790
+    if (BehindStep(&cSC4View3DWin::RemoveAllViewInputControls, keepCursor)) return false;
     while (RemoveCurrentViewInputControl(keepCursor)) {}
     return false;                       // the original returns 0
 }
@@ -1342,8 +1355,13 @@ bool cSC4View3DWin::GZOnMouseExit(cIGZWin*) {                               // 0
     edgeScrollY_ = 0;
     RecalcScrollVelocity();
     UpdateCursorTextPositions(-10000, -10000);   // the view's own (i386 0x00529c5e)
-    if (WithoutTurn()) platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Exit});
-    else ToolsExit();
+    if (WithoutTurn()) {
+        platform::ToolEvent event{.kind = platform::ToolEventKind::Exit};
+        if (host_) host_->CursorOverView(this, event.x, event.y);   // ToolsPointer: a tool may ask where the mouse is
+        platform::ToolEventQueue().Push(event);
+    } else {
+        ToolsExit();
+    }
     return true;
 }
 
@@ -1597,6 +1615,7 @@ bool cSC4View3DWin::GZOnMouseMove(int x, int y, std::uint32_t modifiers) {   // 
     }
     WindowMove(x, y);
     if (pan_ && pan_->OnMouseMove(x, y, modifiers)) EndPan();
+    toolsPointer_ = {x, y};
     if (!lost && SeesCityView()) ToolsMove(x, y, modifiers);
     cSC4ViewInputControl* current = GetCurrentViewInputControl();
     EdgeScrollMove(x, y, allowEdgeScroll, current && current->IsSelfScrollingView());
@@ -1754,7 +1773,8 @@ void cSC4View3DWin::ToolsHandle(const platform::ToolEvent& event) {
         if (!simThread) return PassKeyOn(event.id, event.mods, down);
         if (event.ModifierKey()) return;   // no command is bound to one
         cGZMessage bound;
-        const bool shortcut = keyAccelerator_ && keyAccelerator_->TestForAccelerator(event.id, event.mods, down, bound);
+        cIGZWinKeyAccelerator* const keys = keyAccelerator_;
+        const bool shortcut = keys && keys->TestForAccelerator(event.id, event.mods, down, bound);
         int zoom = 0, rotation = 0;   // one that changes the tools is made here, one that only zooms or turns the view by the next step
         if (shortcut && bound.type == kCentreOnCursor) return gone ? void() : CentreOnGround(x, y);
         if (shortcut && (CommandOnSimThread(bound.type) || ForCitysOwner(bound.type) || (ZoomsOrTurns(bound.type) && host_ && host_->AskedView(zoom, rotation))))
@@ -1816,7 +1836,8 @@ const char* cSC4View3DWin::LeftName(const platform::ToolEvent& event) const {
 
 bool cSC4View3DWin::Shortcut(std::uint32_t key, std::uint32_t modifiers, bool down) {
     cGZMessage accelerator;   // the command id and its three parameters (Windows: the message overload, vslot 0x24)
-    if (!keyAccelerator_ || !keyAccelerator_->TestForAccelerator(key, modifiers, down, accelerator)) return false;
+    cIGZWinKeyAccelerator* const keys = keyAccelerator_;
+    if (!keys || !keys->TestForAccelerator(key, modifiers, down, accelerator)) return false;
     if (platform::OnSimThread()) ProcessViewCommand(accelerator.type, false);   // ToolsTake: one of the view's own
     else if (host_ && WithoutTurn()) host_->ExecuteCommand(accelerator.type);   // TakesCityAs: as a button's
     else if (host_) host_->ExecuteAcceleratorCommand(accelerator.type, static_cast<std::uint32_t>(accelerator.param1),
@@ -3409,6 +3430,16 @@ void cSC4View3DWin::HandleAdviceLinkMessage(cGZMessage& message) {
     mayor->Release();
 }
 
+// Port (built-in mod "simthread"): the script runs with the city, its window is the main thread's: heard in that one's next frame, without a turn (a
+// tool goes on through the tools' queue, as the menu's), and after a save that waits for the link. A tool takes the focus: from a window that lets
+// go of it only with the city it is posted, and waits as such a click does.
+void cSC4View3DWin::HearLink(cGZMessage message) {
+    platform::ToolReplyQueue().Make([this, message]() mutable {
+        if (message.param1 == kCmdViewCatalogItem && WithoutTurn() && !InputFree(message)) PostMsg(AsIGZWin(), message);
+        else DoMessage(message);
+    }, true);
+}
+
 // HidePanel (0x10078aade): disconnect the current secondary menu, hide every window of the panel that is not
 // flagged 0x1000, then run the panel's close step and hide the ticker when no sub-panel is left.
 void cSC4View3DWin::HidePanel(std::uint32_t panel) {
@@ -4413,7 +4444,8 @@ bool cSC4View3DWin::DoMessage(cGZMessage& message) {                         // 
                 if (host_ && down) host_->ViewPlace(event);   // of the picture that it was made on, as a click's
                 event.above = CommandAbove(key, modifiers, down);
                 cGZMessage shortcut;   // a scroll's key, say, chooses nothing
-                if (down && (key == 0x1b || (keyAccelerator_ && keyAccelerator_->TestForAccelerator(key, modifiers, true, shortcut) && ChangesTools(shortcut.type))))
+                cIGZWinKeyAccelerator* const keys = GetKeyAccelerator();
+                if (down && (key == 0x1b || (keys && keys->TestForAccelerator(key, modifiers, true, shortcut) && ChangesTools(shortcut.type))))
                     ++toolChoices_;
                 if (host_ && down && key == 0x56 && (modifiers & 7) == 2 && platform::ToolEventQueue().State().chars) host_->BringClipboard();
                 platform::ToolEventQueue().Push(event);

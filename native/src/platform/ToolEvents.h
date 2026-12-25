@@ -428,8 +428,8 @@ inline ToolReplies& ToolReplyQueue() {
 
 // Before a save is written, also one that an event being handled has asked for: the calls for the city that wait are made now, by this
 // thread, which has it. Clicks and keys stay, and count as made after the save, with the reads that wait for them (`stays`) and the answers
-// of those. What a call does to the city is in the file; a dialog that it opens comes in the next frame (AskInTurn), a window in the next turn
-// (native::InTurn).
+// of those. What a call does to the city is in the file; a dialog that it opens comes in the next frame (AskInTurn), and a window
+// (cSC4View3DWin::HearLink).
 inline void FinishCityCalls() {
     const CityLockState& city = CityLockData();
     if (city.mode != SimThreadMode::Normal || !CityWorkerExists() || !OwnsCityLock()) return;

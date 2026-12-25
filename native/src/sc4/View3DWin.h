@@ -1031,6 +1031,7 @@ public:
     void HideMissionStatusPanel() override;                        // @ 0x100792e7e
     void ShowMissionStatusPanel(std::uint32_t id) override;        // i386 @ 0x00528864
     void UpdateMissionStatusPanel() override;                      // i386 @ 0x0051ef18 (the countdown)
+    bool HasMissionPanel() const { return missionPanel_ != nullptr; }                 // port
     void ShowMissionClock(bool active, std::int32_t limit, std::int32_t remaining);   // port: its windows' part, with the seconds
     void SetCursorText(std::uint32_t id, std::uint32_t order, const cIGZString* line1,
                        const cIGZString* line2, int icon) override;   // @ 0x10079132c
@@ -1179,6 +1180,7 @@ public:
     void HidePanel(std::uint32_t panel);                           // @ 0x10078aade
     void ShowMayorSubPanel(std::uint32_t panel);                   // @ 0x10078ad68
     void HandleAdviceLinkMessage(cGZMessage& message);             // i386 0x0051e5f0 (64-bit 0x100785070)
+    void HearLink(cGZMessage message);   // port: an advice link's message to this window, from the script that a page's link runs
 
 protected:
     void ApplyScrollSpeed();                                       // the shared tail of RecalcScrollVelocity
@@ -1206,6 +1208,7 @@ protected:
     bool refreshesView_ = false;                        // port: the move is the view's own, after it changed (DoMessage)
     bool restingMove_ = false;                          // port: the same, in a drag too
     cRZPoint toolsPointer_{0, 0};                       // port: where the mouse was at the event they hear, the same
+    bool BehindStep(bool (cSC4View3DWin::*remove)(bool), bool keepCursor);
     void DropCapture();                                 // port: GZReleaseCapture; from the simulation thread unless a press came since
     // Port (built-in mod "simthread"): the right button's scroll control is the main thread's, beside the stack: it moves the view, no tool. On
     // the stack a mark stands for it (PanMark), put there and taken away by the city's owner in the events' order: so the tool in hand and Escape
@@ -1219,7 +1222,7 @@ protected:
     bool pressCapture_ = false;                         // the capture is that of a press, and ends with its release
     bool dragUnderPan_ = false;                         // it was when the pan began: a drag still held goes on with it after the pan
     void ShowToolCursor(cSC4ViewInputControl* control); // port: the tool's, null: the view's own
-    cIGZWinKeyAccelerator* keyAccelerator_ = nullptr;   // +0x1c0 (referenced)
+    std::atomic<cIGZWinKeyAccelerator*> keyAccelerator_{nullptr};   // +0x1c0 (referenced); port: a tool changes it with the city, on either thread
     std::uint16_t unknown1c8_ = 0x0100;                 // +0x1c8 (bytes 0x00, 0x01)
     bool terrainQueryEnabled_ = false;                  // +0x1ca
     INotificationHelper3D* notifications_ = nullptr;    // +0x1d0 (borrowed from the host, like the inline object)

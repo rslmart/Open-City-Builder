@@ -1286,7 +1286,6 @@ void cSC4Automaton::AddCallback(cIGZMessageTarget2* target) {
 void cSC4Automaton::RemoveCallback(cIGZMessageTarget2* target) {
     for (auto it = callbacks_.begin(); it != callbacks_.end(); ++it) {
         if (it->get() == target) {
-            if (Host()) Host()->CancelCallbacks(target, this);
             callbacks_.erase(it);
             return;
         }
@@ -1299,14 +1298,13 @@ void cSC4Automaton::SendCallbackMessage(std::uint32_t event, std::uint32_t data)
     message->AddRef();
     message->SetType(kAutomatonMsgAutomaton);
     message->SetVoid1(this);
-    if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal) message->SetIGZUnknown(static_cast<cIGZMessageTarget2*>(this));   // port: it may wait (HoldCallback)
     message->SetData2(event);
     message->SetData3(data);
     // The next node is taken before the call (as the original does): a callback may remove itself from the list.
     for (auto it = callbacks_.begin(); it != callbacks_.end();) {
         cIGZMessageTarget2* callback = it->get();
         ++it;
-        if (callback && !(Host() && Host()->HoldCallback(callback, message))) callback->DoMessage(message);
+        if (callback) callback->DoMessage(message);
     }
     message->Release();
 }

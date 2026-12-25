@@ -205,6 +205,10 @@ sc4::cSC4ViewInputControl* NativeViewCurrentControl() {
     sc4::cISC4View3DWin* view = CityView3DWin();
     return view ? view->GetCurrentViewInputControl() : nullptr;
 }
+bool NativeViewStacksOnSimThread() {
+    const sc4::cSC4View3DWin* view = CityView3DWin();
+    return !view || view->StackOnSimThread();
+}
 void NativeViewSetControl(sc4::cSC4ViewInputControl* control, int operation) {
     if (sc4::cISC4View3DWin* view = CityView3DWin()) view->SetCurrentViewInputControl(control, operation);
 }
@@ -275,6 +279,10 @@ void CopyCityFigures(native::CityFigures& out) {
     out.mayor = name.ToChar();
     out.saveDisabled = city->IsSaveDisabled();
     out.established = city->GetEstablished();
+    out.cellsX = city->CellCountX();
+    out.cellsZ = city->CellCountZ();
+    out.sizeX = city->SizeX();
+    out.sizeZ = city->SizeZ();
     if (auto* s = CityComponentAs<cSC4Simulator>(CityComponent::Simulator, kGZCLSID_cSC4Simulator)) {
         out.simulator = true;
         s->GetSimDate(&out.year, &out.month, &out.day, nullptr, nullptr);

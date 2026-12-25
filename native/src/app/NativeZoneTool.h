@@ -13,11 +13,10 @@ namespace native {
 void InstallZoneTool(sc4::cSC4View3DWin& view, cISC4City* city, sc4::cSC43DRender& render);
 // A zoning tool for zone type `type` (0 = de-zone, 1..9 R/C/I, 14 = landfill), one reference.
 sc4::cSC4ViewInputControl* CreateZoneTool(int type);
-// A window's animation timer that the port pumps itself (the budget panel's): call once a turn with the elapsed milliseconds.
+// A window's animation timer that the port pumps itself (the budget panel's), all of it the main thread's and without the city: call once a frame with the
+// elapsed milliseconds.
 void PumpToolTicks(int elapsedMs);
-bool ToolTicks();   // one has something to do in the next pump; the city's owner
-// wants: whether the target's next tick would do anything (null: always). The pump itself reaches every target.
-void StartToolTick(cIGZMessageTarget2* target, std::uint32_t interval, bool (*wants)(cIGZMessageTarget2*) = nullptr);
+void StartToolTick(cIGZMessageTarget2* target, std::uint32_t interval);
 void StopToolTick(cIGZMessageTarget2* target, std::uint32_t interval = 0xffffffffu);   // 0xffffffff: whatever its interval
 // The same for the tools, which need the city alone: pumped in the frame, or with the simulation thread in the city's step. With that thread
 // also for the data view and the mini map, which make there of the city what their windows show, without a turn.

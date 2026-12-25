@@ -308,12 +308,64 @@ int main() {
             server->ReleaseFree();
             server->SendFree();
             CHECK(bar.got.size() == 2);
+            // posted to one window alone: with the other free ones, in order and once released, to that window and to no other listener of its type
+            bar.got.clear();
+            window.got.clear();
+            static Bar other;   // free for it as well
+            other.need = platform::TurnNeeds::Need::Free;
+            server->HoldForWindows([](cIGZMessageTarget2* target) { return target == &window || target == &bar || target == &other; });
+            CHECK(server->AddNotification(&other, 12));
+            send(thirteen);
+            post();
+            CHECK(server->HeldCount() == 1);   // the 13 of the other window, which did not say
+            server->SendFree();
+            CHECK(bar.got.empty());
+            server->ReleaseFree();
+            post();   // not released
+            server->SendFree();
+            CHECK((bar.got == std::vector<std::uint32_t>{13, 12}) && other.got.empty() && window.got.empty() && server->HeldCount() == 1);
+            server->SendHeld();
+            CHECK(server->RemoveNotification(&other, 12));
+            CHECK((bar.got == std::vector<std::uint32_t>{13, 12, 12}) && other.got.empty() && (window.got == std::vector<std::uint32_t>{13}));
+            // one that goes away first: with its cancelled posts nothing of it is left, the others' stay released; one that cancels nothing is kept until it has heard
+            struct Gone final : cIGZMessageTarget2, platform::TurnNeeds {
+                int refs = 1, heard = 0;
+                bool QueryInterface(std::uint32_t, void**) override { return false; }
+                std::uint32_t AddRef() override { return ++refs; }
+                std::uint32_t Release() override { return --refs; }
+                bool DoMessage(cIGZMessage2*) override { ++heard; return true; }
+                Need Needs(cIGZMessage2*) const override { return Need::Free; }
+            };
+            static Gone gone;
+            server->HoldForWindows([](cIGZMessageTarget2* target) { return target == &window || target == &bar || target == &gone; });
+            const auto postGone = [&] { std::thread([&] { server->GeneralMessagePostToTarget(twelve, &gone); server->OnTick(0); }).join(); };
+            bar.got.clear();
+            postGone();
+            post();
+            server->ReleaseFree();
+            post();
+            CHECK(gone.refs == 2 && !server->HoldsLater() && server->HeldCount() == 0);
+            server->CancelGeneralMessagePostsToTarget(&gone);
+            CHECK(gone.refs == 1);
+            server->SendFree();
+            CHECK(gone.heard == 0 && bar.got.size() == 1);   // the second one is not released by it
+            postGone();
+            --gone.refs;   // its owner lets it go
+            server->ReleaseFree();
+            server->SendFree();
+            CHECK(gone.heard == 1 && gone.refs == 0);
+            postGone();
+            server->DropHeld();
+            CHECK(gone.heard == 1 && gone.refs == 0);
             // what a main side listener only notes for the city: at once on the sending thread, and not again in the turn
             window.got.clear();
             bar.got.clear();
             bar.need = platform::TurnNeeds::Need::City;
             send(twelve);
             CHECK(bar.got.size() == 1 && server->HeldCount() == 0);
+            post();
+            CHECK(bar.got.size() == 2 && server->HeldCount() == 0);
+            bar.got.pop_back();
             send(thirteen);   // the other window's waits, and the turn brings it to that one only
             CHECK(bar.got.size() == 2 && window.got.empty() && server->HeldCount() == 1);
             server->SendHeld();

@@ -176,7 +176,8 @@ bool cSC4ViewInputControlNetworkTool::DoMessage(cIGZMessage2* message) {
     if (next == this) {
         // Windows 0x00662010: the control is current again (the scroll control had taken over in the middle of a drag) and
         // the mouse button is still held: the drag goes on, so the mouse capture comes back.
-        if (mouseDown_ && cRZKeyboard::IsKeyDownNowStatic(1)) SetCapture();   // GetAsyncKeyState(VK_LBUTTON)
+        // Port: with the simulation thread the tools' events say whether it is (mouseDown_): the keyboard is ahead of those that wait.
+        if (mouseDown_ && (platform::CityHasSteps() || cRZKeyboard::IsKeyDownNowStatic(1))) SetCapture();   // GetAsyncKeyState(VK_LBUTTON)
     } else if (next && next->GetID() != kCityScrollControlId) {
         if (ui_) ui_->CancelInput();
         OnMouseExit();
@@ -232,6 +233,7 @@ bool cSC4ViewInputControlNetworkTool::OnMouseMove(int x, int y, std::uint32_t mo
             if (Trace()) std::fprintf(stderr, "network input: move without the button (modifiers %x): cancel\n", modifiers);
             // The button went up outside the window.
             if (ui_ && ui_->IsActive()) ui_->CancelInput();
+            if (platform::CityHasSteps()) mouseDown_ = false;   // port: there DoMessage goes by it alone, and no release comes
             handled = true;
         } else if (base != 0) {
             const int direction = ui_->LastDragDirection();

@@ -126,7 +126,7 @@ public:
     sc4::INeighborsBudgetApi* Neighbors() override { return CityNeighborsSimulator() ? &neighbors_ : nullptr; }
     cIGZMessageServer2* Messages() override { return SL::spMS2; }
     void AddTickNotification(cIGZMessageTarget2* target, std::uint32_t channel) override {
-        StartToolTick(target, channel, [](cIGZMessageTarget2* window) { return static_cast<sc4::cSC4BudgetUIWinProc*>(window)->WantsTick(); });
+        StartToolTick(target, channel);
     }
     void RemoveTickNotification(cIGZMessageTarget2* target) override { StopToolTick(target); }
     void HiddenPause() override { if (auto* s = Component<sc4::cSC4Simulator>(sc4::CityComponent::Simulator, sc4::kGZCLSID_cSC4Simulator)) s->HiddenPause(); }

@@ -1,6 +1,7 @@
 #include "sc4/ViewInputControlPlayerDrive.h"
 
 #include "sc4/TrainJunctionView.h"
+#include "platform/MainSide.h"
 #include "platform/Unwired.h"
 #include "platform/ToolEvents.h"
 
@@ -355,7 +356,8 @@ void cSC4ViewInputControlPlayerDrive::EndInput() {
     if (!platform::OnSimThread() || platform::ToolEventQueue().Handling()) return cSC4ViewInputControl::EndInput();
     ending_ = true;
     platform::CityCall([self = cRZAutoRefCount<cSC4ViewInputControlPlayerDrive>(this)] {
-        if (self->initialized_) self->cSC4ViewInputControl::EndInput();   // else another tool has taken its place
+        self->ending_ = false;   // with another tool above it, this one is asked again, as in EndInput without the thread
+        if (self->initialized_ && self->IsOnTop()) self->cSC4ViewInputControl::EndInput();   // the view drops its top tool
     }, true);
 }
 
@@ -742,6 +744,8 @@ bool DashboardWindows::DoWinProcMessage(cIGZWin*, cGZMessage& message) {
 // then, with or without a state, the view's mission status panel. Port: read here, shown by the windows; from the simulation thread only what changed.
 void cSC4ViewInputControlPlayerDrive::UpdateDashboard() {
     if (!drive_ || !g_host) return;
+    const bool simThread = platform::OnSimThread();   // else the windows are at hand: nothing is read for one that is not there
+    if (!simThread && !g_dashboard.window) return;
     PlayerDriveRecord now;
     if (tAutomataStatePlayerDrive* state = DriveState(automaton_)) {
         const auto knob = [](const float (&v)[3]) { return PlayerDriveRecord::Knob{v[0], v[1], v[2]}; };
@@ -765,8 +769,8 @@ void cSC4ViewInputControlPlayerDrive::UpdateDashboard() {
         now.rounds = state->limit[tAutomataStatePlayerDrive::kFireCommand] - state->used[tAutomataStatePlayerDrive::kFireCommand];
         now.armed = state->ready[tAutomataStatePlayerDrive::kFireCommand] != 0;
     }
-    now.mission = g_host->MissionClock();
-    if (platform::OnSimThread() && now == sent_) return;
+    if (simThread || g_host->HasMissionPanel()) now.mission = g_host->MissionClock();
+    if (simThread && now == sent_) return;
     sent_ = now;
     TellWindows([drive = drive_, now] { g_dashboard.Show(drive, now); });
 }
@@ -830,8 +834,8 @@ void cSC4ViewInputControlPlayerDrive::Update() {
         // The drive state's cursor while command 8 is held, else the tool's default.
         if (tAutomataStatePlayerDrive* state = DriveState(automaton_)) {
             const std::uint32_t cursor = (state->history[8] == -1.0f || state->cursor == 0) ? kPlayerDriveDefaultCursor : state->cursor;
+            SetCursor(cursor);   // first: from the simulation thread it shows only another one
             cursorId_ = cursor;
-            SetCursor(cursor);
         }
         UpdateDashboard();
         if (tAutomataStatePlayerDrive* state = DriveState(automaton_)) {
