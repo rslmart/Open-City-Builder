@@ -60,6 +60,7 @@
 #include "sc4/AdvisorSystem.h"
 #include "sc4/BuildingOccupant.h"
 #include "sc4/DBSegment.h"
+#include "sc4/FittedName.h"
 #include "sc4/GameDataRegistryHelpers.h"
 #include "sc4/Lot.h"
 #include "sc4/MySim.h"
@@ -639,19 +640,8 @@ public:
         unknown->Release();
         return regional != nullptr;
     }
-    // The job building's name ellipsized to the width in the system font 0x68963c4c (RZ::WCM() SystemFont, its line height,
-    // DefaultText(0x5377be31) as the ellipsis, FormatForEllipsis(text, ellipsis, {0, 0, width, height}, false)).
-    void FitTextToWidth(cIGZString& text, int width) override {
-        gz::cIGZWinCtrlMgr* controls = gz::WinCtrlMgr();
-        gz::IWinFont* font = controls ? controls->SystemFont(0x68963c4c) : nullptr;
-        if (!font) return;
-        const cRZRect area{0, 0, width, font->GlyphHeight()};
-        cRZString ellipsis;
-        if (const cIGZString* e = controls->DefaultText(0x5377be31)) ellipsis.Copy(*e);
-        cRZString fitted(text);
-        font->FormatForEllipsis(fitted, ellipsis, area, false);
-        text.Copy(fitted);
-    }
+    // The job building's name ellipsized to the width, as an adviser's name is (sc4/FittedName.h).
+    void FitTextToWidth(cIGZString& text, int width) override { sc4::FitName(text, width); }
     bool GamePaused() override { cSC4Simulator* s = Simulator(); return s && s->IsAnyPaused(); }
     // --- UI / effects ---
     bool CameraLookAt(const float pos[3], bool zoomIfFar) override { return NativeCameraLookAt(pos, zoomIfFar); }

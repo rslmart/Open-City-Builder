@@ -7,9 +7,12 @@
 // the unknown text); its four out-of-line methods are defined here only to link.
 #include <cstdio>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "gz/RZServices.h"
+#include "gz/WinCtrlMgr.h"
+#include "gz/WinFont.h"
 #include "lua/ISCLua.h"
 #include "rz/cRZString.h"
 #include "sc4/Advice.h"
@@ -19,6 +22,7 @@
 #include "sc4/Advisor.h"
 #include "sc4/AdvisorSystem.h"
 #include "sc4/CitySituationManager.h"
+#include "sc4/FittedName.h"
 #include "sc4/SC4Utilities.h"
 
 static int failures = 0;
@@ -436,10 +440,66 @@ void TestTokens() {
     SetAdviceDetokenizerHost(nullptr);
 }
 
+// A font as a name's cut asks it: it keeps 3 characters and counts the cuts.
+struct CutFont final : gz::IWinFont {
+    int cuts = 0;
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 2; }
+    std::uint32_t Release() override { return 1; }
+    std::uint32_t DefaultTextColor() override { return 0; }
+    std::uint32_t DefaultShadowColor() override { return 0; }
+    std::int16_t LineHeight(int, int) override { return 16; }
+    int CountLines(const char*, std::uint32_t, int) override { return 1; }
+    int WrappedWidth(const char*, std::uint32_t, int) override { return 0; }
+    void MeasureText(const char*, std::uint32_t, cRZRect&) override {}
+    int TextWidth(const char*, std::uint32_t) override { return 0; }
+    void DrawText(IWinBuffer*, int, int, const char*, std::uint32_t, std::uint32_t, std::uint32_t, const cRZRect*, int) override {}
+    void DrawTextBox(IWinBuffer*, const cRZRect&, const char*, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, const cRZRect*, int) override {}
+    bool FormatForEllipsis(cIGZString& text, const cIGZString& ellipsis, const cRZRect& area, bool) override {
+        CHECK(area.right == 200 && area.bottom == 16);
+        ++cuts;
+        text.AssignFromCString((std::string(text.ToChar(), 3) + ellipsis.ToChar()).c_str());
+        return true;
+    }
+};
+CutFont* cityFont = nullptr;
+
+// Port (simulation thread): a name that the simulation thread writes is cut with that thread's font, the windows' font is not asked.
+void TestNameFonts() {
+    CutFont windows, city;
+    cityFont = &city;
+    gz::cGZWinCtrlMgr controls;
+    controls.SetSystemFont(0x68963c4c, &windows);
+    controls.SetDefaultText(0x5377be31, new cRZString("..."));
+    gz::SetWinCtrlMgr(&controls);
+    gCityNameFont = [](std::uint32_t style) -> gz::IWinFont* { return style == 0x68963c4c ? cityFont : nullptr; };
+    Host host;
+    SetAdviceDetokenizerHost(&host);
+    FakeSystem system;
+    FakeAdvice advice;
+    advice.advisorId = system.advisor.id = 0x15;
+    system.context = &advice;
+
+    platform::MarkMainThread();
+    platform::CityLockData().mode = platform::SimThreadMode::Normal;
+    platform::CityLockData().worker = true;
+    std::thread([&] { CHECK_EQ(Run(system, "advisor"), std::string("Ben...")); }).join();
+    CHECK(city.cuts == 1 && windows.cuts == 0);
+    CHECK_EQ(Run(system, "advisor"), std::string("Ben..."));   // the main thread
+    CHECK(city.cuts == 1 && windows.cuts == 1);
+    platform::CityLockData().worker = false;
+    platform::CityLockData().mode = platform::SimThreadMode::Off;
+
+    gCityNameFont = nullptr;
+    gz::SetWinCtrlMgr(nullptr);
+    SetAdviceDetokenizerHost(nullptr);
+}
+
 }  // namespace
 
 int main() {
     TestTokens();
+    TestNameFonts();
     TestNeighborDealTokens();
     if (failures) {
         std::printf("sc4_advicedetokenizer: %d FAILED\n", failures);

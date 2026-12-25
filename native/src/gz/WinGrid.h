@@ -336,7 +336,7 @@ public:
     ~cGZWinGrid() override;                                       // 0x100250c06 (+ deleting form 0x100250dd8)
 
     bool QueryInterface(std::uint32_t iid, void** out) override;  // 0x100250e14
-    std::uint32_t AddRef() override { return ++refCount_; }        // 0x100250e5c
+    std::uint32_t AddRef() override { return cGZWin::AddRef(); }        // 0x100250e5c
     std::uint32_t Release() override;                              // 0x100250e78
     bool Init() override;                                          // 0x100250f00
     bool Shutdown() override;                                      // 0x10025151e

@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "gz/BufferFontRenderer.h"
+#include "platform/ToolEvents.h"
 #include "rz/CharLength.h"
 #include "rz/StringConversion.h"
 #include "rz/TextEncoding.h"
@@ -76,7 +77,19 @@ void cGZFont::CachedBitmapData::Clear() {   // 0x1002bab66
 // ---------------------------------------------------------------------------------------------------------------
 // Construction, reference counting, life cycle
 // ---------------------------------------------------------------------------------------------------------------
-cGZFont::cGZFont(IFontHost* host) : host_(host) {}   // 0x1002bab9c: the field defaults are the constructor's stores
+cGZFont::cGZFont(IFontHost* host) : host_(host) {   // 0x1002bab9c: the field defaults are the constructor's stores
+#if defined(OCB_THREADCHECK)
+    citys_ = platform::OnSimThread();
+#endif
+}
+
+// A font has no lock: its code page, text buffers and glyph atlas change as it measures. The windows' fonts are the main thread's; the simulation
+// thread has copies that it made itself (app/NativeFonts.h, CityFont).
+inline void cGZFont::AssertThread() const {
+#if defined(OCB_THREADCHECK)
+    if (!citys_) platform::AssertMainSide("a window's font");
+#endif
+}
 
 cGZFont::~cGZFont() { Shutdown(); }   // 0x1002bae80
 
@@ -193,6 +206,7 @@ bool GlyphCoverage(IFontFace& face, std::uint32_t glyphIndex, bool mono, std::ve
 }  // namespace
 
 bool cGZFont::RasterizeScaled(std::uint32_t character, float scale, ScaledGlyph& out) {
+    AssertThread();
     if (!face_ || (style_ & 0xc) != 0 || !(scale > 1.001f || scale < 0.999f)) return false;
     if ((face_->FaceFlags() & 1) == 0) return false;   // FT_FACE_FLAG_SCALABLE: a bitmap font has no larger drawing
     const std::uint32_t size = static_cast<std::uint32_t>(std::lround(static_cast<double>(size_) * scale));
@@ -564,6 +578,7 @@ std::uint32_t cGZFont::ConvertStringToUnicode(const void* text, std::uint32_t le
 // 0x1002bba50: the text as UTF-16 (shaped when Thai presentation forms are needed) in one of five scratch buffers.
 void cGZFont::GetTextAsUnicode(const void* text, std::uint32_t length, const std::uint16_t*& out, std::uint32_t& outLength,
                                int buffer, bool recordMapping) {
+    AssertThread();
     if (recordMapping) substitutionMap_.clear();
     std::vector<std::uint16_t>& scratch = textBuffers_[buffer];
     std::uint16_t* shapeTarget;
@@ -727,6 +742,7 @@ cGZFont::CachedBitmapData* cGZFont::GetAppropriateCachedBitmapData() {   // 0x10
 
 // 0x1002bc1f2: the cached glyph for `character`, rendering it into the atlas on first use.
 cGZFont::CachedBitmapDataDetail* cGZFont::GetCharData(std::uint32_t character) {
+    AssertThread();
     CachedBitmapData* cache = GetAppropriateCachedBitmapData();
     if (cache == nullptr) return nullptr;
     auto it = cache->glyphs.find(character);

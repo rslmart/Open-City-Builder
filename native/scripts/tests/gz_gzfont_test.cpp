@@ -1,14 +1,20 @@
 // cGZFont + cGZBufferFontRenderer: fake FreeType face (every glyph a 4x6 gray bitmap), real cGZBuffer surfaces.
+#include <sys/wait.h>
+#include <unistd.h>
+
 #include <cmath>
+#include <csignal>
 #include <functional>
 #include <cstdio>
 #include <cstring>
 #include <map>
 #include <set>
+#include <thread>
 
 #include "gz/BufferFontRenderer.h"
 #include "gz/Buffer.h"
 #include "gz/GZFont.h"
+#include "platform/ToolEvents.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -679,6 +685,39 @@ int main() {
         f->UnlockSurfaceForFontUse(nullptr);
         f->Shutdown();
         CHECK(r2.rc == 0 && f->GetRenderer() == nullptr);
+        f->Release();
+    }
+
+    // port: the thread check: a window's font refuses the simulation thread as it measures, loads a glyph or draws; one that this thread made does not
+    {
+        platform::MarkMainThread();
+        FakeHost host;
+        auto* f = MakeFont(host);
+        f->Init();
+        const std::function<void(cGZFont&)> uses[] = {
+            [](cGZFont& font) { font.GetStringWidth("text", 4); }, [](cGZFont& font) { font.GetCharData('a'); },
+            [](cGZFont& font) { cGZFont::ScaledGlyph glyph; font.RasterizeScaled('a', 2.0f, glyph); },
+            [](cGZFont& font) { font.DrawTextLine(nullptr, 0, 0, "text", 4, 0, 0, nullptr, nullptr); }};
+        std::fflush(nullptr);
+        for (const auto& use : uses) {
+            for (const bool own : {false, true}) {
+                const pid_t child = fork();
+                if (child == 0) {
+                    platform::CityLockData().mode = platform::SimThreadMode::Normal;
+                    platform::CityLockData().worker = true;
+                    use(*f);   // the main thread's own
+                    std::thread([&] {
+                        cGZFont* font = own ? MakeFont(host) : f;
+                        if (own) font->Init();
+                        use(*font);
+                    }).join();
+                    _exit(0);
+                }
+                int status = 0;
+                CHECK(child > 0 && waitpid(child, &status, 0) == child);
+                CHECK(own ? WIFEXITED(status) && WEXITSTATUS(status) == 0 : WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT);
+            }
+        }
         f->Release();
     }
 

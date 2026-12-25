@@ -140,6 +140,7 @@ __declspec(dllexport) unsigned long AmdPowerXpressRequestHighPerformance = 1;
 #include "platform/SimProfile.h"
 #include "platform/ToolEvents.h"
 #include "sc4/CameraControl.h"
+#include "sc4/FittedName.h"
 #include "sc4/FloraSimulator.h"
 #include "sc4/Render3D.h"
 #include "app/NativeCityView.h"
@@ -1930,6 +1931,7 @@ bool Boot() {
     if (!InitFont()) std::printf("font: FAILED to initialise\n");
     gz::SetWinFontSource(&gFontSource);
     gz::SetWinFontMaker(&MakeWinFont);
+    sc4::gCityNameFont = &native::CityFont;
     gz::SetCursorPlatform(&gCursorPlatform);
     gz::SetWinStyleManager(&gStyleManager);
     native::InstallButtonSounds();   // the window buttons' host: caption fonts (and sounds, once there is audio output)
