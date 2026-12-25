@@ -935,6 +935,11 @@ struct FakeHost final : IView3DWinHost {
     void ClockChanged(std::uint32_t hour, std::uint32_t minute) override { ++clockChanges; shownHour = hour; shownMinute = minute; }
     void PostCityInit() override { ++postCityInits; }
     void SetDayNightMode(int mode) override { visualTimeMode = mode; }
+    std::string cityWorks;   // what the leftover buttons ask of the city, and on which thread (TestLeftoverButtons)
+    void CityWork(const char* what) { cityWorks += platform::OnSimThread() ? "s:" : platform::OwnsCityLock() ? "m:" : "no city:"; cityWorks += what; }
+    void GoToNextDisaster() override { CityWork("disaster "); }
+    void ShowMyStreetSim() override { CityWork("street "); }
+    void RunPreferencesDialog(int which) override { CityWork(which == 0 ? "game " : which == 1 ? "video " : "audio "); }
     int CityPopulation() override { return population; }
     std::int64_t CityFunds() override { heldReads += notices == 1; return funds; }
     void FiguresNotice(bool begin) override { notices += begin ? 1 : -1; }
@@ -1422,7 +1427,7 @@ struct FrameImageHost final : ISLBufferHost {
     cIGZBuffer* CreateBuffer() override { return nullptr; }
 };
 // What the catalog builder asks of nSC4UI: the window manager.
-struct CatalogUiHost final : nSC4UI::INSC4UIHost {
+struct CatalogUiHost : nSC4UI::INSC4UIHost {
     cIGZWinMgr* mgr;
     explicit CatalogUiHost(cIGZWinMgr* m) : mgr(m) {}
     bool PopupModalDialogsEnabled() override { return false; }
@@ -2459,6 +2464,99 @@ void TestViewMovesUnderMouse(cSC4View3DWin& view, ToolThread& hooks, std::uint32
     platform::ToolReplyQueue().Run();
     queue.Publish(view.ToolsNow());
 }
+// The leftover buttons (P5 slice 12), each without a turn. The day / night palette shows the choice at once, before the city has it.
+void TestLeftoverButtons(cSC4View3DWin& view, FakeMgr& mgr, ToolThread& hooks, FakeHost& host) {
+    const auto button = [](std::uint32_t id) { return cGZMessage{kGZMsgCommand, gz::kBtnCmdActivated, id, 0}; };
+    const auto settle = [] {
+        for (const double limit = platform::PerfNowMs() + 5000; !platform::ToolEventQueue().Empty() && platform::PerfNowMs() < limit;) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return platform::ToolEventQueue().Empty();
+    };
+    platform::ToolEventQueue().Publish(view.ToolsNow());
+    host.freeView.reset();
+    for (const std::uint32_t id : {0x4992046au, 0xe9920494u, 0x2a4fbb08u, 0x8a4fbaeau}) {   // zoom and turn, where a step can make the view
+        CHECK(!view.HearsFree(button(id)));
+        host.freeView = {2, 0};
+        CHECK(view.HearsFree(button(id)));
+        host.freeView.reset();
+    }
+    // the toolbar away and back, the date, which nothing hears
+    for (const std::uint32_t id : {0x44u, 0x43u, 0xaa75ca06u}) CHECK(view.HearsFree(button(id)));
+
+    auto* const palette = new cGZWin(&mgr);
+    palette->AddRef();
+    host.scriptWindows[0xca35cbed] = palette;
+    FakePanelButton* choices[3];
+    constexpr std::uint32_t kChoices[3] = {0xca35cb74, 0xca35cb76, 0xca35cb78};
+    for (int i = 0; i < 3; ++i) {
+        choices[i] = new FakePanelButton(&mgr);
+        choices[i]->SetID(kChoices[i]);
+        palette->ChildAdd(choices[i]);
+    }
+    const auto shown = [&](int mode) { return choices[0]->IsOn() == (mode == 0) && choices[1]->IsOn() == (mode == 1) && choices[2]->IsOn() == (mode == 2); };
+    const auto click = [&](std::uint32_t id) {
+        cGZMessage message = button(id);
+        CHECK(view.HearsFree(message));
+        view.DoMessage(palette, message);
+    };
+    host.visualTimeMode = 0;
+    hooks.stops = true;
+    {
+        const platform::CityReleaseWindow free;
+        click(0xa9ed5617);
+        CHECK(View3DWinTestAccess::SecondaryMenu(view) == palette && shown(0));
+        for (const int mode : {2, 1}) {
+            click(kChoices[mode]);
+            CHECK(host.visualTimeMode == 0 && shown(mode));
+        }
+    }
+    hooks.stops = false;
+    hooks.HandleToolEvents();
+    CHECK(host.visualTimeMode == 1 && shown(1));
+    click(kChoices[2]);   // with the city: at once
+    CHECK(host.visualTimeMode == 2 && shown(2) && platform::ToolEventQueue().Empty());
+    host.visualTimeMode = 0;
+    view.CloseSecondaryMenu();
+
+    host.cityWorks.clear();
+    {
+        const platform::CityReleaseWindow free;
+        click(0x0992fd36);
+        click(0xebf9e342);
+        CHECK(settle());
+    }
+    CHECK(host.cityWorks == "s:disaster s:street ");
+    click(0x0992fd36);
+    click(0xebf9e342);
+    CHECK(host.cityWorks == "s:disaster s:street m:disaster m:street ");
+    host.scriptWindows.erase(0xca35cbed);
+    palette->Release();
+    platform::ToolReplyQueue().Run();
+
+    // the options and the obliterate dialog: the click takes the city for them, behind what waits, and the simulation stands
+    struct AskingUi final : CatalogUiHost {
+        FakeHost& host;
+        AskingUi(cIGZWinMgr* m, FakeHost& h) : CatalogUiHost(m), host(h) {}
+        bool PopupModalDialogsEnabled() override { host.CityWork("obliterate "); return false; }
+    } ui(&mgr, host);
+    nSC4UI::INSC4UIHost* const before = nSC4UI::Host();
+    nSC4UI::SetHost(&ui);
+    const bool allowed = std::exchange(host.canZone, true);
+    constexpr std::pair<std::uint32_t, std::uint32_t> kDialogs[] = {{0xca58ebb7, 0x6a935e2a}, {0x098f4f6c, 0x6a935e2d}, {0xa98f4f88, 0x6a935e34}, {0xaa5543a1, 0x2a94a5b6}};
+    host.cityWorks.clear();
+    hooks.stops = true;
+    const int parked = platform::CityLockData().parkDepth;
+    for (const auto& [id, command] : kDialogs) {
+        CHECK(view.HearsFree(button(id)));
+        const platform::CityReleaseWindow free;
+        platform::CityCall([&host] { host.CityWork("before "); });
+        view.ProcessViewCommand(command, false);
+        CHECK(!platform::OwnsCityLock());
+    }
+    hooks.stops = false;
+    CHECK(host.cityWorks == "m:before m:game m:before m:video m:before m:audio m:before m:obliterate " && platform::CityLockData().parkDepth == parked);
+    host.canZone = allowed;
+    nSC4UI::SetHost(before);
+}
 // The global terrain tools and the edges' work: the click takes the city for them, behind what waits. The mission panel's Escape: a call.
 void TestPlayersWork(cSC4View3DWin& view, ToolThread& hooks, FakeHost& host) {
     const auto button = [&](std::uint32_t id) { return cGZMessage{kGZMsgCommand, gz::kBtnCmdActivated, id, 0}; };
@@ -2621,10 +2719,10 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         CHECK(view.GZOnMouseMove(20, 20, 0x10) && view.GZOnMouseExit(nullptr) && wait(done));
     }
     CHECK(log.heard == "s:move s:exit ");
-    {   // the toolbar's clicks: the speed and the pause go to the simulation thread, the day / night choice waits for a turn
+    {   // the toolbar's clicks: the speed and the pause go to the simulation thread, a zoom waits for a turn where no step can make it
         const auto hears = [&](std::uint64_t command, std::uint32_t button) { return view.HearsFree(cGZMessage{kGZMsgCommand, command, button, 0}); };
         CHECK(hears(gz::kBtnCmdActivated, 0x4a4fbb60) && hears(gz::kBtnCmdActivated, 0xc998bb81) && hears(gz::kBtnCmdHoverChanged, 0xa994824d));
-        CHECK(!hears(gz::kBtnCmdActivated, 0xca35cb74) && !hears(gz::kBtnCmdActivated, 0x4992046a));
+        CHECK(!hears(gz::kBtnCmdActivated, 0x4992046a));
         // the speed selector's arrows and the mission panel's less / more
         CHECK(hears(gz::kBtnCmdActivated, 0x0cbc4f11) && hears(gz::kBtnCmdActivated, 0x0cbc4f13));
         CHECK(hears(gz::kBtnCmdActivated, 0x4bb92c20) && hears(gz::kBtnCmdActivated, 0x4bb92c21));
@@ -3607,6 +3705,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     host.freeView.reset();
     TestMissionTexts(view, mgr, host);
     TestPlayersWork(view, hooks, host);
+    TestLeftoverButtons(view, mgr, hooks, host);
     TestToolTicks(view, hooks);
     {   // beside the simulation thread a scroll switches nothing off: its step draws with the render properties
         host.globalProperties.SetBoolValue(kPropNoPartialBackingStoreCopies, true);

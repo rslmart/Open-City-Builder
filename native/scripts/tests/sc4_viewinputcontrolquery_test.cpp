@@ -35,6 +35,7 @@
 #include "fake_occupant.h"
 #include "sc4/DllMods.h"
 #include "sc4/BuildingOccupant.h"
+#include "sc4/Lot.h"
 #include "gz/Win.h"
 #include "gz/WinBMP.h"
 #include "gz/WinBtn.h"
@@ -848,7 +849,10 @@ struct Host final : IViewInputHost, IQueryHost {
     IQueryBudgetSim* BudgetSim() override { return &budgetSim; }
     IQueryNeighborsSim* NeighborsSim() override { return &neighborsSim; }
     IQueryTrafficSim* TrafficSim() override { return &trafficSim; }
-    IQueryPathView* CreatePathView() override { return nullptr; }
+    IQueryRoutes* routes = nullptr;
+    IQueryPathView* pathView = nullptr;
+    IQueryRoutes* Routes() override { return routes; }
+    IQueryPathView* CreatePathView() override { if (pathView) pathView->AddRef(); return pathView; }
     cISC4WinCalloutBox* CreateCalloutBox() override { return callout; }
     cIGZWin* CreateWindowFromScript(std::uint32_t instance, cIGZWin*, std::uint32_t) override {
         legendInstances.push_back(instance);
@@ -2854,6 +2858,7 @@ int main() {
         };
         struct Hooks final : platform::CityWorkerHooks {
             Tool* tool = nullptr;
+            std::atomic<bool> held{false};
             bool CanTick() override { return false; }
             double MsUntilTick() override { return 0; }
             std::uint32_t Tick(std::uint32_t) override { return 0; }
@@ -2861,8 +2866,12 @@ int main() {
                 platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [this](const platform::ToolEvent& e) {
                     cRZMessage2Standard off;
                     off.SetType(0x26d31ec2);
-                    if (e.id == 1) CHECK(tool->Init() && tool->OnMouseMove(5, 6, 0));
+                    if (e.call) e.call();
+                    else if (e.id == 1) CHECK(tool->Init() && tool->OnMouseMove(5, 6, 0));
                     else if (e.id == 3) CHECK(!tool->DoMessage(&off));
+                    else if (e.id == 5) tool->ShowAllRoutesThatIntersectCityRect(SC4CellRect{0, 0, 3, 3});
+                    else if (e.id == 6) for (held = true; held;) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    else if (e.id == 4) for (const std::uint32_t keys : {0u, 1u, 2u}) CHECK(tool->TakesOnSimThread({.kind = platform::ToolEventKind::DownL, .mods = keys}) && tool->OnMouseDownL(3, 4, keys));
                     else if (tool->Shutdown()) tool->Release();
                 });
             }
@@ -2894,6 +2903,12 @@ int main() {
             platform::ToolReplyQueue().Run();
             CHECK(!hooks.tool->TipEnabled());   // turned off on the city's side meanwhile: making the callout leaves it
             CHECK(hooks.tool->CalloutBox() == &box && hooks.tool->TipTimer().IsRunning() && box.win->GetParentWin() == viewWin);
+        }
+        {   // a press, also with Shift or Control: the city's work alone
+            const std::size_t sent = host.messages.sent.size();
+            const int cells = host.residential.calls;
+            hand(4);
+            CHECK(host.messages.sent.size() == sent + 1 && host.residential.calls == cells + 1);
         }
         hand(2);
         CHECK(gone == 0 && hooks.tool->CalloutBox() == &box);
@@ -2949,6 +2964,73 @@ int main() {
             hooks.tool->Release();
             host.legendParent = nullptr;
             parent->Release();
+        }
+        {   // the routes are drawn there by the legend as the main thread last saw it; a legend made after the press, or clicked, draws them again
+            struct Paths final : IQueryPathView {
+                int shown = 0;
+                bool QueryInterface(std::uint32_t, void**) override { return false; }
+                std::uint32_t AddRef() override { return 1; }
+                std::uint32_t Release() override { return 1; }
+                void ClearPaths() override { shown = 0; }
+                bool ShutdownView() override { shown = 0; return true; }
+                void SetThickness(float) override {}
+                void NewPath(std::uint32_t, float, std::uint32_t) override { CHECK(platform::OnSimThread()); ++shown; }
+                void AddPathVertex(const float*) override {}
+            } paths;
+            struct RoutesFake final : IQueryRoutes {   // one trip of one cell, by a travel type that the legend's first button shows
+                std::list<cSC4TripData> trips = std::list<cSC4TripData>(1);
+                bool walks = true;
+                void Sources(std::vector<QueryRouteSource>& lots, std::vector<QueryRouteSource>&) override { lots.push_back({.trips = &trips, .rect = {1, 1, 1, 1}}); }
+                void CellCenter(int, int, float& x, float& z) override { x = z = 0; }
+                float Altitude(float, float) override { return 0; }
+                float SeaLevel() override { return 0; }
+                int Zoom() override { return 0; }
+                bool ButtonToggled(cIGZWin* window, std::uint32_t id) override { CHECK(!platform::OnSimThread()); return window && id == 0x2bb0f616 && walks; }
+                const std::vector<std::uint8_t>* FerryRoute(int, int, int, int) override { return nullptr; }
+                bool Describe(cISC4Occupant*, QueryRouteOccupant&) override { return false; }
+                const cISC4PathInfo* CellLanes(int, int, std::uint32_t) override { return nullptr; }
+            } routes;
+            routes.trips.front().route = {0, 1, 1};
+            routes.trips.front().flags = 8;
+            host.routes = &routes;
+            host.pathView = &paths;
+            const auto click = [&] {
+                cGZMessage message{kGZMsgCommand, gz::kWinCommandSender, 0x2bb0f616, 0};
+                const auto* hears = dynamic_cast<const platform::HearsInput*>(host.lastLegendProc);
+                CHECK(hears && hears->HearsFree(message));
+                host.lastLegendProc->DoWinProcMessage(panels[0], message);
+            };
+            start();
+            CHECK(hooks.tool->TakesOnSimThread({.kind = platform::ToolEventKind::DownL}));
+            hand(5);
+            CHECK(paths.shown == 0);
+            const auto settle = [&](auto&& work) {
+                const platform::CityReleaseWindow free;
+                work();
+                CHECK(wait(done));
+            };
+            settle([] { platform::ToolReplyQueue().Run(); });
+            CHECK(paths.shown > 0);
+            routes.walks = false;
+            settle(click);
+            CHECK(paths.shown == 0);
+            routes.walks = true;
+            settle(click);
+            CHECK(paths.shown > 0);
+            // clicked when the tool has been put away, whose last hold goes before the click's call
+            hand(2);
+            gone = 0;
+            settle([&] {
+                platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Command, .id = 6});
+                CHECK(wait([&] { return hooks.held.load(); }));
+                click();
+                platform::ToolReplyQueue().Run();
+                hooks.held = false;
+            });
+            CHECK(gone == 2 && paths.shown == 0);
+            host.routes = nullptr;
+            host.pathView = nullptr;
+            host.legendParent = nullptr;
         }
         // the same by calls made ahead of a save: the callout waits for them all, and the tool for the callout
         gone = 0;

@@ -1,4 +1,5 @@
 // cSC4View3DWin — see View3DWin.h for the layout, the vtable groups, the seams and the quirks.
+#include "platform/CityDialog.h"
 #include "platform/CityLock.h"
 #include "platform/CrashLog.h"
 #include "platform/MainSide.h"
@@ -641,6 +642,11 @@ bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool 
         return false;
     };
 
+    auto options = [&](int which) {
+        const platform::CityDialog city("options");   // port
+        if (host_) host_->RunPreferencesDialog(which);
+    };
+
     for (const PlaceLotCommand& entry : kPlaceLotCommands)
         if (entry.command == command) { InvokeCatalogItemCommand(0x6a2b245fu, entry.lot, false); return false; }
     for (const NetworkCommand& entry : kNetworkCommands)
@@ -765,7 +771,9 @@ bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool 
         }
 
         // --- the city
-        case 0x2a94a5b6: if (cityAllowsTools()) ObliterateCity(); return false;
+        case 0x2a94a5b6:                                                // port: from the question on it has the city, as the options below
+            if (const platform::CityDialog city("obliterate"); cityAllowsTools()) ObliterateCity();
+            return false;
         case 0x2a94a04b: ToggleContourDisplay(); return false;
         case 0xcab22c64: AddWinAnimationRecorder(true); return false;
         case 0xec3e82f8: if (item != 0) InvokeCatalogItemCommand(0x6a2b245fu, item, false); return false;
@@ -786,9 +794,9 @@ bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool 
             return false;
 
         // --- dialogs and the app
-        case 0x6a935e2a: if (host_) host_->RunPreferencesDialog(0); return false;   // game
-        case 0x6a935e2d: if (host_) host_->RunPreferencesDialog(1); return false;   // video
-        case 0x6a935e34: if (host_) host_->RunPreferencesDialog(2); return false;   // audio
+        case 0x6a935e2a: options(0); return false;   // game
+        case 0x6a935e2d: options(1); return false;   // video
+        case 0x6a935e34: options(2); return false;   // audio
         case 0x6a935e45: if (host_) host_->ShowSnapshotAlbum(this); return false;
         case 0x6a935e4b: if (host_) host_->CreateSnapshotTaker(this); return false;
         case 0x6a935e36: case 0x6a935e37:                               // save (0x37: the alternate save without the key)
@@ -2529,8 +2537,9 @@ void cSC4View3DWin::DoDayNightMenu(std::uint32_t button) {
     if (button == 0xca35cb78u) mode = 2;
     else if (button == 0xca35cb76u) mode = 1;
     else if (button == 0xca35cb74u) mode = 0;
-    if (host_) host_->SetDayNightMode(mode);
-    UpdateDayNightButtons();
+    const bool now = platform::CityCallsAtOnce();
+    if (host_) platform::CityCall([host = host_, mode] { host->SetDayNightMode(mode); });
+    now ? UpdateDayNightButtons() : ShowDayNightMode(mode);   // port: the published mode is still the one of before
 }
 
 // DoLandscapeMenu (0x10078c690): the terraform palette. Buttons open the terrain-tool, flora and secondary menus, pick a brush, run a
@@ -2571,14 +2580,14 @@ void cSC4View3DWin::DoDisasterCopingMenu(cIGZWin* sender, std::uint32_t button) 
     (void)sender;
     switch (button) {
         case 0x1u: InvokeTertiaryMenu(0x09de3002u, 0x09de8798u, 0x1u); return;
-        case 0x992fd36u: if (host_) host_->GoToNextDisaster(); return;
+        case 0x992fd36u: if (host_) platform::CityCall([host = host_] { host->GoToNextDisaster(); }); return;
         case 0x33u: case 0x69a30679u: case 0x4bfc8c2fu: case 0x6bfc8c55u: InvokeButtonTool(button); return;
         default: return;
     }
 }
 
 // The dispatch buttons (0x33 -> type 0, 0x69a30679 -> 1, 0x4bfc8c2f -> 6, 0x6bfc8c55 -> 5) and the power-line one (0x32, network type 5) make
-// their tool without asking whether the city allows tools, which the commands for the same tools ask.
+// their tool without asking whether the city allows tools, which the commands for the same tools ask; so does My Street sim's (0xebf9e342).
 // The mission panel's button (kMissionEscape) gives the drive's tool Escape, which ends it and its windows: never on the simulation thread
 // (StacksOnSimThread), where it does nothing without that tool.
 void cSC4View3DWin::InvokeButtonTool(std::uint32_t button) {
@@ -2589,6 +2598,7 @@ void cSC4View3DWin::InvokeButtonTool(std::uint32_t button) {
         return;
     }
     if (!host_) return;
+    if (button == 0xebf9e342u) return host_->ShowMyStreetSim();
     cSC4ViewInputControl* tool = button == 0x32u ? host_->CreateNetworkTool(5)
         : host_->CreateDispatchTool(button == 0x33u ? 0 : button == 0x69a30679u ? 1 : button == 0x4bfc8c2fu ? 6 : 5);
     if (!tool) return;
@@ -2626,7 +2636,7 @@ void cSC4View3DWin::DoVehicleMenu(cIGZWin* sender, std::uint32_t button) {
                 SendMenuToggle(0xebfac720u);
             });
             return;
-        case 0xebf9e342u: if (host_) host_->ShowMyStreetSim(); return;
+        case 0xebf9e342u: InvokeButtonTool(button); return;
         case 0xabb27a7au:
             if (!sender) return;
             InvokeSecondaryMenu(0x6bb27447u, 0x8bb27c12u, 0xabb27a7au);
@@ -3639,7 +3649,10 @@ void cSC4View3DWin::UpdateSimulationClock() {                               // 0
 }
 
 void cSC4View3DWin::UpdateDayNightButtons() {                               // 0x10078aa58
-    const int mode = host_ ? host_->VisualTimeMode() : 0;    // SL::sp24HourClock vslot 0x30: 0 real, 1 noon, 2 midnight
+    ShowDayNightMode(host_ ? host_->VisualTimeMode() : 0);   // SL::sp24HourClock vslot 0x30: 0 real, 1 noon, 2 midnight
+}
+
+void cSC4View3DWin::ShowDayNightMode(int mode) {
     if (!secondaryMenu_) return;
     nsGZWinUtils::SetButtonToggleState(secondaryMenu_, kPanelRealTimeButtonId, mode == 0);
     for (int i = 0; i < 2; ++i)
@@ -3965,7 +3978,9 @@ bool In(std::uint32_t value, std::initializer_list<std::uint32_t> list) {
 }  // namespace
 
 // The windows whose messages the view filters (the toolbar, the panels, the menus): their buttons' clicks need the city, but for the panels'
-// own (what they show the city's owner reads, and the establish city dialog takes the city itself: platform/CityDialog.h), the speed
+// own (what they show the city's owner reads, and the establish city dialog takes the city itself: platform/CityDialog.h), the options and the
+// obliterate button, whose dialogs do so too, those that zoom
+// or turn the view where a step can make it (as the wheel: InputFree), the speed
 // and the pause, which the simulation thread is asked for (ISimulatorPauseSink, the host for the speed selector's arrows), the buttons that
 // choose a tool (their command goes to the simulation thread), the mission panel's that show and hide its parts or end the drive, the
 // buttons that open a menu made of a script alone or a catalog made of resources alone (nothing in either is read from the city; catalog
@@ -3993,14 +4008,18 @@ bool cSC4View3DWin::HearsFree(const cGZMessage& m) const {
                       // button, the dispatch and power-line tools' buttons; the vehicles' lists, which the city's owner makes
                       In(button, {0xebfac717u, 0xebfac718u, 0xebfac719u, 0xabb27a7au, 0xebfac720u, 0xa9ed5617u, 0xab9537b7u, 0x2992f72cu, 0x32u, 0x33u,
                                   0x69a30679u, 0x4bfc8c2fu, 0x6bfc8c55u}) ||
+                      // day / night's choices, the next disaster, My Street sim, the toolbar's restore button, the date (nothing hears it)
+                      In(button, {0xca35cb74u, 0xca35cb76u, 0xca35cb78u, 0x0992fd36u, 0xebf9e342u, 0x43u, 0xaa75ca06u}) ||
                       // the four panel toggles (at work in OnChanged), the mayor's sub-panels, the graphs' other buttons, the mayor panel's close
                       In(button, {0x2988bc85u, 0x4988bc6au, 0xc988bc79u, 0x8988bc94u, 0x99887755u, 0xabc54125u, 0x49edf9b7u, 0x41u, 0x15200002u,
                                   0x15200003u, 0x29d27ec0u, 0x49d27ed0u, 0x09d27eb0u, 0xaa9211b3u, 0xea6fa936u});
     if (menu) return m.param1 == gz::kBtnCmdActivated;
+    int zoom = 0, rotation = 0;
     for (const ButtonCommand& entry : kButtonCommands)
         if (entry.button == button)
-            return m.param1 == gz::kBtnCmdActivated && (ChangesTools(entry.command) ||
-                       In(entry.command, {0x6a935cadu, 0x6a935cb0u, 0x6a935cb2u, 0x6a935cb5u, 0x0cbc4f01u, 0x0cbc4f02u}));
+            return m.param1 == gz::kBtnCmdActivated && (ChangesTools(entry.command) || (ZoomsOrTurns(entry.command) && host_ && host_->AskedView(zoom, rotation)) ||
+                       In(entry.command, {0x6a935cadu, 0x6a935cb0u, 0x6a935cb2u, 0x6a935cb5u, 0x0cbc4f01u, 0x0cbc4f02u, 0x6a935e3fu,
+                                          0x6a935e2au, 0x6a935e2du, 0x6a935e34u, 0x2a94a5b6u}));
     return m.param1 == gz::kBtnCmdActivated && (MySimSlotOf(button) >= 0 || MySimTransportCommand(button) || MySimPageCommand(button));   // the My Sims panel's own: it says which
 }
 

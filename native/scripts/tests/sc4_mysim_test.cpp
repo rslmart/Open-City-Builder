@@ -2082,6 +2082,8 @@ int main() {
             CHECK(street->CreateMyStreetSimTool());
             auto* tool = static_cast<cSC4MyStreetSimInputControl*>(toolHost.view.pushed);
             CHECK(tool && toolHost.view.pushOp == 2 && tool->GetID() == kMyStreetSimToolId && !tool->ShouldStack());
+            // with the mod "simthread" all of it is the simulation thread's: it is made there by its button, and Escape ends it there
+            CHECK(tool && tool->StacksOnSimThread() && tool->HoverOnSimThread() && tool->PressOnSimThread() && tool->KeysOnSimThread() && tool->TakesKeyOnSimThread(0x1b, 0));
             if (tool) {
                 // a bus under the pointer is marked; a flagged one (automata flag 1) is not
                 walker->group = 0x4200;
