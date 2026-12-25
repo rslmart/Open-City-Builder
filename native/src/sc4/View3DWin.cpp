@@ -3768,7 +3768,10 @@ bool cSC4View3DWin::DoMessage(cIGZMessage2* message) {
             GZOnMouseMove(x, y, lastMessageModifiers_);
             return true;
         }
-        case 0xa6b79621u: DoTemporarySimHiddenPause(); return true;
+        case 0xa6b79621u:                                               // the magnification changed
+            DoTemporarySimHiddenPause();
+            UpdateZoomButtons();   // port: a save puts the closest step back with this message alone (RegionViewThumbnail.h)
+            return true;
         case 0xaa5cf1e3u: {                                             // the budget failed: a dialog now, or once dialogs are safe
             if (host_ && host_->PopupModalDialogsSafe()) {
                 DoBudgetFailure();

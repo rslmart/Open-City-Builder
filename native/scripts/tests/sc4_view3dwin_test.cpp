@@ -2491,6 +2491,17 @@ int main() {
         view->UpdateZoomButtons();
         CHECK(!zoomIn->GetFlag(kWinEnabled) && zoomOut->GetFlag(kWinEnabled));
         View3DWinTestAccess::ZoomMax(*view) = 5;
+        // the magnification message alone refreshes them: at the closest step "zoom in" goes off
+        camera->SetZoom(4.0f);
+        view->UpdateZoomButtons();
+        camera->SetCustomMagnification(2.0f);
+        auto* magnified = new cRZMessage2Standard();
+        magnified->AddRef();
+        magnified->SetType(0xa6b79621u);
+        view->DoMessage(static_cast<cIGZMessage2*>(magnified));
+        magnified->Release();
+        CHECK(!zoomIn->GetFlag(kWinEnabled));
+        camera->SetZoom(2.0f);
 
         // UpdateCityName copies the city's name into the toolbar's text 2.
         host.cityName = "Testville";

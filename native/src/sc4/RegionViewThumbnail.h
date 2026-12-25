@@ -24,6 +24,7 @@
 #include "gz/Buffer.h"
 #include "gz/cIGZPersistDBSegment.h"
 #include "gz/cIGZString.h"
+#include "sc4/CameraControl.h"
 #include "sc4/RegionViewImages.h"
 
 class cISC4App;
@@ -81,6 +82,15 @@ bool SC4WriteCityRegionViewThumbnails(cIGZPersistDBSegment* segment, cIGZBuffer*
                                       cIGZBuffer* mask2);
 // SC4WriteDefaultCityRegionViewThumbnail (i386 0x001578a4); `citySizeType` is SL::spCity vslot 0x15c GetCitySizeType (0..2).
 bool SC4WriteDefaultCityRegionViewThumbnail(cIGZPersistDBSegment* segment, int citySizeType);
+// Puts the player's zoom step back after the pictures. The magnification goes last: SetZoomAndRotation sets it to 1.0 itself,
+// and the closest step is zoom 4 with magnification 2.0. Port: the original has the other order (Windows 1.1.641 0x5de8e0,
+// then 0x5de922), so there every save leaves the closest step one step further out. A template for the test's fake view.
+template <class View>
+void SC4RestoreThumbnailZoom(View& view, cSC4CameraControl& camera, int zoom, int rotation, float magnification) {
+    view.SetZoomAndRotation(zoom, rotation);
+    camera.SetCustomMagnification(magnification);
+    camera.UpdateScrollBounds();   // SetZoomAndRotation built the scroll limits before the magnification was back
+}
 // SC4WriteCityRegionViewThumbnail (i386 0x0015856e).
 bool SC4WriteCityRegionViewThumbnail(cIGZPersistDBSegment* segment, IRegionViewThumbnailHost& host);
 
