@@ -111,6 +111,7 @@ public:
     void ForceFullRedraw() override { render_->ForceFullRedraw(); }
     bool SetBackgroundPicture(cIGZBuffer* picture, bool visible) override { return render_->SetBackgroundPicture(picture, visible); }
     void Draw() override {
+        if (render_->AsksWhole()) return;   // port: nothing to draw yet: the last frame stays, not the clear below
         // The window manager's 2-D drawing leaves its clip as the driver viewport and its own state on the device: hand the
         // device to the 3-D renderer for the frame (full viewport) and give it back afterwards.
         if (screen_) screen_->Suspend();

@@ -25,9 +25,8 @@ inline constexpr CityUse kCityUses[] = {
     {"terrain", "a tool on the whole terrain (erosion, weather and the like): every cell changes in one piece"},
     {"command", "a line sent to the game's command port, a debugging way: it may do anything, and its answer is sent back at once"},
     {"script", "a Lua script or a test script runs: each of its commands has its result at once"},
-    // No ordinary picture: those are drawn from what the steps copied. A debugging switch (SC4_SCENECHECK, the dynamic view off, bounding boxes), or a
-    // tile of the ground that is missing (cSC43DRender::PictureKept). Counted apart: pictures= in the frame line.
-    {"picture", "a picture that no copy has: it is drawn from the city itself"},
+    // No ordinary picture: those are drawn from what the steps copied (cSC43DRender::AsksWhole). Counted apart: pictures= in the frame line.
+    {"picture", "a debugging switch (SC4_SCENECHECK, the dynamic view off, bounding boxes): each picture is drawn from the city itself"},
 };
 
 // One of them, or none. A name that is not there has no value for the compiler.

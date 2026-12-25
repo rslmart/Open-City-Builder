@@ -613,6 +613,10 @@ public:
     bool RecordsView() const { return recordContext_ && drawContext_ == recordContext_.get(); }
     // The main thread, with or without the city: DrawKept will do for the next picture.
     bool PictureKept() const;
+    bool WantsCity() const;   // ... a debugging switch: every picture is drawn from the city itself
+    // ... without the city, before it draws: a whole picture is asked for while PictureKept is false. True: there is none to draw: what is on the
+    // screen stays, under the windows, until a step's comes.
+    bool AsksWhole();
     // ... without the city, before it draws: true: a step's picture is there, and the next DrawKept takes it. The ground's packet is
     // taken by the caller, before, and only then.
     bool TakesStep();
@@ -707,7 +711,7 @@ public:
         if (drawContext_) drawContext_->SetSceneLight(ground);
         ground_ = ground;
         if (ground) return;
-        turnView_ = kept_ = stepsStatics_ = takesStep_ = false;
+        turnView_ = kept_ = stepsStatics_ = takesStep_ = asksWhole_ = false;
         platform::PictureTaken(false);
     }
     // A model whose look changed without a change for the renderer: today's picture shows it when something else redraws the place.
@@ -990,7 +994,9 @@ private:
     void ShowStepView();
     void MailTarget();                              // the drawing's camera has moved
     void TurnTo(int zoom, int rotation);            // the drawing's part of a zoom or a rotation
-    bool stepsStatics_ = false;                     // it is there. Written with the city by the main thread, so both sides may read it
+    // It is there. Written with the city, by the main thread, or by a step that was asked for a whole picture; the drawing reads it without.
+    std::atomic<bool> stepsStatics_{false};
+    std::atomic<bool> asksWhole_{false};            // the main thread's, for the next step
     bool StepsStatics() const;                      // the city's side
     bool takesStep_ = false;
     bool awaitsStep_ = false;                       // the main thread's
@@ -1036,7 +1042,7 @@ private:
     s3d::cS3DCamera recordCamera_;                    // ... with a camera of its own: a depth offset is written to it, not to the city's
     std::unique_ptr<SC4DrawContext> stepContext_;     // drawContext_ as the last picture drawn with the city had it, for the steps' pictures, with a camera of its own
     s3d::cS3DCamera turnCamera_, turnFlatCamera_;     // the flat one: uiCamera_
-    bool turnView_ = false;                           // they are there
+    std::atomic<bool> turnView_{false};               // they are there; as stepsStatics_
     bool stepMoves_ = false;                          // the city's: the camera moves from step to step
     std::vector<std::vector<SC43DGridElement*>> dynamicElements_;   // by quadrant: at least those of the dynamic view, in its order
     std::vector<RecordedModel> recordedModels_[3];    // scratch

@@ -41,6 +41,9 @@ public:
     }
     std::uint32_t GetResourceKeyList(cIGZPersistResourceKeyList* list, cIGZPersistResourceKeyFilter* filter) override;
     using cGZPersistDBSegment::GetResourceKeyList;
+    // port: the package that has the key is looked up with this segment's lock and reads without it
+    bool OpenRecord(const cGZPersistResourceKey& key, cIGZPersistDBRecord** record, std::uint32_t flags) override;
+    std::uint32_t ReadRecord(const cGZPersistResourceKey& key, void* buffer, std::uint32_t& size) override;
 
     // cIGZPersistDBSegmentMultiPackedFiles
     void SetPathFilter(const cIGZString& pattern) override { filter_.AssignFromChars(pattern.Data(), pattern.Strlen()); }
@@ -56,12 +59,12 @@ protected:
     ~cGZPersistDBSegmentMultiPackedFiles() override = default;
     bool DoTestForRecord(const cGZPersistResourceKey& key) override;
     std::uint32_t DoGetRecordSize(const cGZPersistResourceKey& key) override;
-    bool DoOpenRecord(const cGZPersistResourceKey& key, cIGZPersistDBRecord** record, std::uint32_t flags) override;
+    bool DoOpenRecord(const cGZPersistResourceKey&, cIGZPersistDBRecord**, std::uint32_t) override { return false; }   // (OpenRecord does not come here)
     bool DoCreateNewRecord(const cGZPersistResourceKey&, cIGZPersistDBRecord**) override { return false; }
     bool DoCloseRecord(cIGZPersistDBRecord* record) override;
     bool DoAbortRecord(cIGZPersistDBRecord* record) override;
     bool DoDeleteRecord(const cGZPersistResourceKey&) override { return false; }
-    std::uint32_t DoReadRecord(const cGZPersistResourceKey& key, void* buffer, std::uint32_t& size) override;
+    std::uint32_t DoReadRecord(const cGZPersistResourceKey&, void*, std::uint32_t&) override { return 0; }   // (nor ReadRecord)
     bool DoWriteRecord(const cGZPersistResourceKey&, void*, std::uint32_t) override { return false; }
 
 private:

@@ -4,7 +4,9 @@
 #include <cctype>
 #include <filesystem>
 
+#include "gz/NotedLock.h"
 #include "gz/cGZPersistResourceKeyList.h"
+#include "rz/cRZAutoRefCount.h"
 
 namespace {
 
@@ -160,10 +162,13 @@ std::uint32_t cGZPersistDBSegmentMultiPackedFiles::DoGetRecordSize(const cGZPers
     return s ? s->GetRecordSize(key) : 0;   // (sic) 0, not 0xffffffff, for unknown keys
 }
 
-bool cGZPersistDBSegmentMultiPackedFiles::DoOpenRecord(const cGZPersistResourceKey& key,
-                                                       cIGZPersistDBRecord** record, std::uint32_t flags) {
-    cIGZPersistDBSegment* s = SegmentFor(key);
-    return s && s->OpenRecord(key, record, flags);
+bool cGZPersistDBSegmentMultiPackedFiles::OpenRecord(const cGZPersistResourceKey& key,
+                                                     cIGZPersistDBRecord** record, std::uint32_t flags) {
+    cIGZPersistDBSegment* s = nullptr;
+    if (!FindDBSegment(key, &s)) return false;
+    const bool ok = s->OpenRecord(key, record, flags);
+    s->Release();
+    return ok;
 }
 
 bool cGZPersistDBSegmentMultiPackedFiles::DoCloseRecord(cIGZPersistDBRecord* record) {
@@ -178,15 +183,18 @@ bool cGZPersistDBSegmentMultiPackedFiles::DoAbortRecord(cIGZPersistDBRecord* rec
     return s && s->AbortRecord(record);
 }
 
-std::uint32_t cGZPersistDBSegmentMultiPackedFiles::DoReadRecord(const cGZPersistResourceKey& key, void* buffer,
-                                                                std::uint32_t& size) {
-    cIGZPersistDBSegment* s = SegmentFor(key);
-    return s ? s->ReadRecord(key, buffer, size) : 0;
+std::uint32_t cGZPersistDBSegmentMultiPackedFiles::ReadRecord(const cGZPersistResourceKey& key, void* buffer,
+                                                              std::uint32_t& size) {
+    cIGZPersistDBSegment* s = nullptr;
+    if (!FindDBSegment(key, &s)) return 0;
+    const std::uint32_t result = s->ReadRecord(key, buffer, size);
+    s->Release();
+    return result;
 }
 
 bool cGZPersistDBSegmentMultiPackedFiles::FindDBSegment(const cGZPersistResourceKey& key,
                                                         cIGZPersistDBSegment** segment) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const NotedLock guard(mutex_, "a segment", key);
     cIGZPersistDBSegment* s = SegmentFor(key);
     if (!s) return false;
     *segment = s;
@@ -196,9 +204,14 @@ bool cGZPersistDBSegmentMultiPackedFiles::FindDBSegment(const cGZPersistResource
 
 std::uint32_t cGZPersistDBSegmentMultiPackedFiles::GetResourceKeyList(cIGZPersistResourceKeyList* list,
                                                                       cIGZPersistResourceKeyFilter* filter) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    std::vector<cRZAutoRefCount<cIGZPersistDBSegment>> segments;   // port: the filter is asked for every key without the lock (nobody closes a
+                                                                   // package meanwhile: the main thread alone does, with the city taken)
+    {
+        std::lock_guard<std::recursive_mutex> guard(mutex_);
+        segments.assign(segments_.begin(), segments_.end());
+    }
     std::uint32_t total = 0;
-    for (cIGZPersistDBSegment* s : segments_) total += s->GetResourceKeyList(list, filter);
+    for (const auto& s : segments) total += s->GetResourceKeyList(list, filter);
     return total;
 }
 

@@ -16,7 +16,8 @@
 //    load, and the owner checks are the main-thread checks of platform/MainThread.h.
 //  - Quit: CityShutdownRelease, once. The lock goes for good and the thread is joined.
 // Lock order: the city lock, then any other (the queues', the textures' ...). Nobody waits for the city, or for the other thread, with one of those
-// in hand; the longest holds are a glyph drawn and a record read from its file. Timing reads the machine's clock (PerfNowMs), never the counted one.
+// in hand; no file is read, no record unpacked and no glyph drawn with one that both sides take. Timing reads the machine's clock (PerfNowMs),
+// never the counted one.
 #pragma once
 #include <algorithm>
 #include <atomic>
