@@ -30,6 +30,7 @@
 #include "platform/ToolEvents.h"
 #include "sc4/AnimationTickManager.h"
 #include "sc4/App.h"
+#include "sc4/ModelMaker.h"
 #include "sc4/Render3D.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4/ShownAdvice.h"
@@ -74,16 +75,27 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         if (SL::spMS2) SL::spMS2->OnTick(16);   // posted to one target
     }
 
-    // The model loader's slice, cut into pieces (sc4/ModelBackgroundLoader.h).
-    bool HasWork() override { return NativeModelLoaderPiecesWaiting(); }
-    void Work() override { NativeModelLoaderPiece(); }
+    // The model loader's slice, cut into pieces (sc4/ModelBackgroundLoader.h), then the walk for a changed view filter
+    // (sc4/ModelMaker.h): between two of its pieces a tick that is due goes first.
+    bool walked = false;
+    bool HasWork() override {
+        const sc4::cSC4ModelMaker* maker = CityModelMaker();
+        return NativeModelLoaderPiecesWaiting() || (maker && maker->FilterWalkWaiting() && !(walked && CanTick() && MsUntilTick() <= 0.0));
+    }
+    void Work() override {
+        if (NativeModelLoaderPiecesWaiting()) return NativeModelLoaderPiece();
+        walked = true;
+        if (CityModelMaker()->FilterWalkPiece(20.0) && CityRenderer()) CityRenderer()->ForceFullRedraw();   // as when the walk was one
+    }
     bool HoldsSteps() override { return NativeModelLoaderHoldsPicture(); }
 
     void Step() override {
         const double start = platform::PerfNowMs();
         TakeCameraMail();
         if (sc4::cSC43DRender* render = CityRenderer()) render->TakeViewMail();
+        const double mailed = platform::PerfNowMs();
         PumpStepTicks(static_cast<int>(std::clamp(start - std::exchange(lastStep, start), 1.0, platform::kStepMaxMs)));
+        if (const double ms = platform::PerfNowMs() - mailed; ms > 0.05 && platform::PerfLogOn()) platform::PerfNote("stepwork ms=%.2f", ms);
         TickLighting();
         const double lit = platform::PerfNowMs();
         TickAnimation(&TicksOnMain);
@@ -123,6 +135,7 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
             lastTickStart = simulator->ClockMs();
             ticked = true;
         }
+        walked = false;
         const double start = platform::PerfNowMs();
         TickSimulatorServices(number);
         simulator = CitySimulatorObject();

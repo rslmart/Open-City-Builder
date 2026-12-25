@@ -606,6 +606,25 @@ void TestWithoutCity() {
         const platform::CityReleaseWindow window;   // shown, not only chosen: nothing is asked again
         proc->HideWindow();
         CHECK(!host.all->GetFlag(kWinVisible));
+
+        // A mood notice is newer than moods that were asked for before it, and older than those asked for after it.
+        sent(kAdvisorWindowAdviceChanged, first, [&] { first.mood = 0; });
+        proc->ShowWindow();
+        proc->SetAllMoods();
+        Post(proc, kAdvisorWindowMoodToggled, nullptr, 0x19, 5);
+        sent(kAdvisorWindowAdviceChanged, first, [] {});   // the moods have been read
+        platform::ToolReplyQueue().Run();
+        CHECK(proc->Head(0)->Mood() == 1);
+        proc->SetAllMoods();
+        wait([&] { return proc->Head(0)->Mood() == 3; });
+        // The answer whose mood is not taken opens the waiting window all the same.
+        proc->HideWindow();
+        CHECK(proc->Needs(&news) == platform::TurnNeeds::Need::No);
+        proc->ShowWindow();
+        CHECK(!host.all->GetFlag(kWinVisible));
+        Post(proc, kAdvisorWindowMoodToggled, nullptr, 0x19, 5);
+        wait([&] { return host.all->GetFlag(kWinVisible); });
+        CHECK(proc->Head(0)->Mood() == 1);
     }
     proc->Shutdown();
     proc->Release();

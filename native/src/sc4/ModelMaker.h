@@ -500,6 +500,9 @@ public:
     // walked for it. For a filter another one replaces before anything is drawn: that one's walk sets every occupant and
     // terrain cell anew. A zoom or rotation change must not come while it is held.
     void HoldViewUpdates(bool hold) { deferViewUpdate_ = hold; }
+    // Port (mod "simthread"): the walk for a changed view filter in pieces, for the simulation thread between its ticks. True: the last one.
+    bool FilterWalkWaiting() const { return !filterWalk_.empty(); }
+    bool FilterWalkPiece(double maxMs);
     IModelAnimationCoordinator* AnimationCoordinator() const { return animationCoordinator_; }
     bool IsInitialized() const { return initialized_; }
     bool BackgroundLoadingEnabled() const { return backgroundLoading_; }
@@ -542,6 +545,7 @@ private:
     SC4RectT<int> cityRect_;                        // +0x48
     std::uint32_t stream58_ = 0;                    // +0x58
     bool deferViewUpdate_ = false;                  // +0x5c
+    std::vector<char> filterWalk_;                  // port: the occupant manager's cells, by x and z: 1, its occupants wait for the new view filter
     bool shadowsStale_ = false;                     // port: the render properties changed since the last tick
     std::uint8_t pad5d_[3] = {};                    // +0x5d..+0x5f
     int pendingZoom_ = 0;                           // +0x60

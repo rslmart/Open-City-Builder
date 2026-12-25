@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "platform/CityLock.h"
 #include "rz/cRZVersion.h"
 #include "sc4/Lot.h"
 #include "sc4/ModelBackgroundLoader.h"
@@ -419,7 +420,8 @@ struct FakeOccupantManager final : cISC4OccupantManager {
     bool SetCitySize(float, float) override { return true; }
     void GetOccupantManagerCellSizes(float& x, float& z) const override { x = z = 64.0f; }
     void GetWorldCellCount(int& x, int& z) const override { x = z = 192; }
-    void GetOccupantManagerCellCount(int& x, int& z) const override { x = z = 192; }
+    int managerCells = 192;     // a side; the query for one of them hands out what lies on it
+    void GetOccupantManagerCellCount(int& x, int& z) const override { x = z = managerCells; }
     void GetOccupantManagerCellBounds(int& x0, int& z0, int& x1, int& z1) const override {
         x0 = z0 = 0;
         x1 = z1 = 191;
@@ -468,8 +470,8 @@ struct FakeOccupantManager final : cISC4OccupantManager {
     bool GetOccupantsByBBox(OccupantList&, const float*, const float*, std::uint32_t, std::uint32_t) override { return false; }
     bool GetOccupantsByBBox(OccupantList&, const float*, const float*, cISC4OccupantFilter*, std::uint32_t) override { return false; }
     bool GetOccupantsByOccupantManagerCells(OccupantList&, const int*, const int*, std::uint32_t, std::uint32_t) override { return false; }
-    bool GetOccupantsByOccupantManagerCells(OccupantList& out, const int*, const int*, cISC4OccupantFilter* filter, std::uint32_t) override {
-        return Fill(out, filter);
+    bool GetOccupantsByOccupantManagerCells(OccupantList& out, const int* cell, const int*, cISC4OccupantFilter* filter, std::uint32_t) override {
+        return Fill(out, filter, cell);
     }
     bool GetOccupantsByStandardCityCells(OccupantList&, const int*, const int*, std::uint32_t, std::uint32_t) override { return false; }
     bool GetOccupantsByStandardCityCells(OccupantList& out, const int*, const int*, cISC4OccupantFilter* filter, std::uint32_t) override {
@@ -485,10 +487,16 @@ struct FakeOccupantManager final : cISC4OccupantManager {
         for (cISC4Occupant* occupant : list) occupant->Release();
         list.clear();
     }
-    bool Fill(OccupantList& out, cISC4OccupantFilter* filter) {
+    bool Fill(OccupantList& out, cISC4OccupantFilter* filter, const int* cell = nullptr) {
         ++queries;
         lastFilter = filter;
         for (cISC4Occupant* occupant : occupants) {
+            if (cell) {   // 4 city cells a side, counted from 0x40
+                SC4CellRect on{};
+                occupant->GetBoundingCityCells(on);
+                const int x = cell[0] - 0x40, z = cell[1] - 0x40;
+                if (x < on.x0 >> 2 || on.x1 >> 2 < x || z < on.z0 >> 2 || on.z1 >> 2 < z) continue;
+            }
             if (applyFilter && filter && !filter->IsOccupantIncluded(occupant)) continue;
             occupant->AddRef();
             out.push_back(occupant);
@@ -2179,6 +2187,89 @@ int main() {
         loader->Release();
         coordinator->Release();
         sc4::SetModelMakerHost(nullptr);
+    }
+
+    // ---- 10d. with the simulation thread on a changed view filter's walk goes in pieces, the view first, and ends as the whole one does ----
+    {
+        struct NoTicks final : platform::CityWorkerHooks {
+            bool CanTick() override { return false; }
+            double MsUntilTick() override { return 0; }
+            std::uint32_t Tick(std::uint32_t) override { return 0; }
+        } hooks;
+        const auto run = [](bool pieces) {
+            FakeHost host;
+            FakeOccupantManager occupants;
+            occupants.applyFilter = true;
+            occupants.managerCells = 25;   // the host's 100 city cells
+            auto* first = new FakeFilter();
+            host.occupantManager = &occupants;
+            host.viewFilter = first;
+            host.defaultCellFlags = 0;
+            sc4::SetModelMakerHost(&host);
+            auto* maker = new sc4::cSC4ModelMaker();
+            maker->Init();
+            maker->DoPostCityInit();   // in view: the cells 20..40 by 30..50
+            // in view, out of view, one that goes during the walk, a street that is shown, a building on two of the manager's cells
+            std::vector<FakeOccupant*> made;
+            const SC4CellRect places[5] = {{30, 40, 30, 40}, {2, 2, 2, 2}, {98, 98, 98, 98}, {60, 60, 60, 60}, {71, 70, 72, 70}};
+            for (int i = 0; i < 5; ++i) {
+                auto* occupant = new FakeOccupant();
+                occupant->type = i == 3 ? sc4::kModelOccupantTypeNetwork : sc4::kModelOccupantTypeBuilding;
+                occupant->cells = places[i];
+                occupant->placeable = new FakePlaceable();
+                occupant->placeable->models.push_back(new FakeModel());
+                occupants.occupants.push_back(occupant);
+                made.push_back(occupant);
+            }
+            host.networkFlags[made[3]] = 0;
+            const auto change = [maker](FakeFilter* filter) {
+                cISC4OccupantFilter* information = filter;
+                FakeMessage message;
+                message.type = sc4::kMessageViewFilterChange;
+                message.void2 = &information;
+                maker->DoMessage(&message);
+            };
+            const auto shown = [&made](int i) { return made[static_cast<std::size_t>(i)]->placeable->visible; };
+            auto* all = new FakeFilter();
+            auto* none = new FakeFilter();
+            none->leftOut = {made[0], made[1], made[2], made[4]};
+            change(all);
+            while (maker->FilterWalkWaiting()) maker->FilterWalkPiece(1000.0);
+            CHECK(shown(0) && shown(1) && shown(2) && shown(3) && host.TerrainCellFlags(60, 60) == 3);
+            host.networkFlags[made[3]] = 0x4000;   // it hides no ground any more
+            change(none);
+            CHECK(maker->FilterWalkWaiting() == pieces && shown(0) == pieces);
+            if (pieces) {
+                int count = 0;
+                while (shown(0) && ++count < 1000) CHECK(!maker->FilterWalkPiece(0.0));   // no time: a cell each
+                CHECK(count > 1 && count <= 36 && shown(1) && host.TerrainCellFlags(60, 60) == 3);   // the view's 6 by 6 cells come first
+                occupants.occupants.erase(occupants.occupants.begin() + 2);
+                CHECK(made[2]->refCount == 1);
+                while (!maker->FilterWalkPiece(0.0) && ++count < 1000) {}
+                CHECK(count >= 624 && count <= 626 && !maker->FilterWalkWaiting() && shown(2));
+                change(all);
+                FakeMessage picture;
+                picture.type = sc4::kMessageRegionPictureBegin;
+                maker->DoMessage(&picture);
+                change(none);   // a save's picture has the whole city, whatever waited
+                CHECK(!maker->FilterWalkWaiting() && !shown(1));
+            }
+            std::vector<std::uint32_t> result;
+            for (int i : {0, 1, 3, 4}) result.push_back(made[static_cast<std::size_t>(i)]->flags << 1 | (shown(i) ? 1u : 0u));
+            result.push_back(host.TerrainCellFlags(60, 60));
+            maker->Release();
+            for (FakeOccupant* occupant : made) {
+                occupant->placeable->Release();
+                occupant->Release();
+            }
+            for (FakeFilter* filter : {first, all, none}) filter->Release();
+            sc4::SetModelMakerHost(nullptr);
+            return result;
+        };
+        const std::vector<std::uint32_t> whole = run(false);
+        platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
+        CHECK(run(true) == whole && whole.back() == 0);
+        platform::CityShutdownRelease();
     }
 
     // ---- 11. ApplyStateEffectToModels dispatch --------------------------------------------------------------

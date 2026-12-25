@@ -22,6 +22,7 @@
 // Moods per head: get_advisor_mood = the lowest mood of the advisor's current advices, starting from 7 and stopping
 // at 0; an advisor without advices is 3 (neutral).
 #pragma once
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <list>
@@ -189,6 +190,7 @@ private:
     std::atomic<bool> chosen_{false};                              // port: ShowWindow without the city, not filled yet
     bool news_ = false;                                            // port: news came since the list was asked for
     platform::CityToken listToken_, moodToken_;                    // port
+    std::array<std::uint32_t, kAdvisorWindowAdvisorCount> moodNotices_{};   // port: how many mood notices each head has had
     int layout_ = 0;                                               // +0x58 0 all, 1 small, 2 large
     cRZAutoRefCount<cIGZWinAdviceList> adviceList_;                // +0x5c
     std::list<cRZAutoRefCount<cISC4Advice>> messages_;             // +0x60

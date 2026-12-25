@@ -1,9 +1,11 @@
 #include "gz/DrawContext.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <bit>
@@ -13,6 +15,7 @@
 #include <vector>
 
 #include "gz/Buffer.h"
+#include "platform/MainThread.h"
 #include "rz/SpanList.h"
 
 
@@ -1086,6 +1089,29 @@ struct FilterCache {
     std::size_t bytes = 0;
     bool busy = false;   // releasing a picture calls the gone hook again
     static constexpr std::size_t kBudget = std::size_t(64) << 20;
+    // Port (built-in mod "simthread"): the main thread draws and has all of the above; a buffer that goes away on another thread is noted
+    // before its memory is free again, and what was made of it goes at the next picture, before anything is looked up.
+    std::atomic<bool> holds{false}, noted{false};   // a picture was ever kept; `elsewhere` is not empty
+    std::mutex mutex;
+    std::vector<const void*> elsewhere;
+
+    void Gone(const void* source) {
+        if (platform::OnMainThread()) return Forget(source);
+        if (!holds.load(std::memory_order_acquire)) return;
+        const std::lock_guard lock(mutex);
+        elsewhere.push_back(source);
+        noted.store(true, std::memory_order_release);
+    }
+    void ForgetNoted() {
+        if (!noted.load(std::memory_order_acquire)) return;
+        std::vector<const void*> sources;
+        {
+            const std::lock_guard lock(mutex);
+            sources.swap(elsewhere);
+            noted.store(false, std::memory_order_relaxed);
+        }
+        for (const void* source : sources) Forget(source);
+    }
 
     void Drop(const std::string& key) {
         auto it = entries.find(key);
@@ -1119,16 +1145,18 @@ struct FilterCache {
     }
 };
 FilterCache& Cache() {
-    static FilterCache* cache = [] {
-        g_pictureHooks.gone = [](const void* buffer) { Cache().Forget(buffer); };
-        return new FilterCache;   // never destroyed: buffers still go away during the program's exit
-    }();
+    static FilterCache* cache = new FilterCache;   // never destroyed: buffers still go away during the program's exit
     return *cache;
 }
+const bool g_goneHookSet = [] {   // before any thread starts
+    g_pictureHooks.gone = [](const void* buffer) { Cache().Gone(buffer); };
+    return true;
+}();
 }  // namespace
 
 bool cGZDrawContext::FilteredBlt(IDrawTargetBuffer* sourceTarget, float x, float y, float sx, float sy, const cRZRect& destRect,
                                  const cRZRect* tile) {
+    Cache().ForgetNoted();
     const float dsx = sx * scaleX_, dsy = sy * scaleY_;
     if (NearWhole(dsx) && NearWhole(dsy)) return false;
     static const bool off = [] { const char* v = std::getenv("SC4_UIFILTER"); return v && v[0] == '0'; }();   // debugging: nearest only
@@ -1251,6 +1279,7 @@ bool cGZDrawContext::FilteredBlt(IDrawTargetBuffer* sourceTarget, float x, float
             cache.entries.emplace(cacheKey, entry);
             cache.bySource[plain].push_back(cacheKey);
             cache.bytes += entry.bytes;
+            cache.holds.store(true, std::memory_order_release);
         }
     }
     source->Release();

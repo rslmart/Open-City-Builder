@@ -66,6 +66,7 @@
 #include "gz/WinFont.h"
 #include "gz/WinGen.h"
 #include "platform/MainSide.h"
+#include "platform/ToolEvents.h"
 #include "rz/cRZString.h"
 #include "sc4/Occupant.h"
 #include "sc4/cSC4SimGrid.h"
@@ -219,6 +220,7 @@ public:
     virtual void AddAnimationTarget(cIGZMessageTarget2* target) = 0;
     virtual void RemoveAnimationTarget(cIGZMessageTarget2* target) = 0;
     virtual void SetAnimationNotifications(cIGZMessageTarget2* target, std::uint32_t flags) = 0;
+    virtual void SetStepTick(cIGZMessageTarget2* target, bool on) { (void)target; (void)on; }   // port: the tick message in the city's steps
     // UpdateHighlights' simulator switch: the occupants (and the one crime hot spot) a data view highlights. The
     // original queries spResidentialSim 0x178/0x188, spFireProtectionSim 0xb0, spPoliceSim 0xa8, spCrimeSim 0x40,
     // spPollutionSim 0x170, the zone manager's 0x42 occupant scan, spPowerSim 0xc8, spPlumbingSim 0xe0,
@@ -402,13 +404,40 @@ struct WinMapHighlightInfoLess {
     bool operator()(const WinMapHighlightInfo& a, const WinMapHighlightInfo& b) const { return a.occupant < b.occupant; }
 };
 
+using WinMapHighlightSet = std::set<WinMapHighlightInfo, WinMapHighlightInfoLess>;
+
+// Port: what the data view highlights in the city, apart from the window; all of it is the city's owner's.
+class cWinMapHighlights {
+public:
+    void SetView(std::uint32_t view, const cRZString& effectName);   // Update follows
+    void End();                                                    // the city or the window goes
+    bool Update();                                                 // UpdateHighlights 0x100349f5c
+    bool Any() const { return view_ != 0 || !active_.empty(); }
+
+    std::uint32_t View() const { return view_; }
+    const cRZString& EffectName() const { return effectName_; }
+    const WinMapHighlightSet& Active() const { return active_; }
+    const WinMapHighlightSet& New() const { return new_; }
+
+private:
+    void AddNewHighlight(cISC4Occupant* occupant, float scale);    // 0x1003507c4
+    bool MergeNewHighlights();                                     // 0x100350a1c
+    void ActivateHighlight(WinMapHighlightInfo& info);             // 0x100350fa4
+
+    WinMapHighlightSet new_;                   // the window's +0xa18
+    WinMapHighlightSet active_;                // +0xa30
+    std::uint32_t view_ = 0;                   // +0xa48
+    cRZString effectName_;                     // +0xa50
+};
+
 class cSC4WinMapView final : public gz::cGZWinGen,
                             public cIGZMessageTarget2,
                             public cISC4ViewManager,
                             public platform::TicksWithoutCity,
                             public platform::TurnNeeds {
 public:
-    Need Needs(cIGZMessage2* message) const override { return message->GetType() == kWinMapMsgViewMoved ? Need::Later : Need::Now; }   // port: marks it
+    // Port: what the view watches only marks it, by its type; a turned map is seen by the step.
+    Need Needs(cIGZMessage2* message) const override;
     explicit cSC4WinMapView(cIGZWinMgr* mgr);          // 0x1003494a6 (the 0x10034971c redirect)
     ~cSC4WinMapView() override;                        // 0x100349726 (0x100349874 / 0x10034988c)
 
@@ -421,7 +450,6 @@ public:
     bool DoMessage(cGZMessage& message) override;                  // 0x10034d7ee
     bool InputFree(const cGZMessage& message) const override { return gz::IsNoClick(message) && GenInputFree(message); }   // port
     bool DoMessage(cIGZMessage2* message) override;                // 0x100349df6
-    bool TickNeedsCity(float milliseconds) const override;         // port: it would mark the city's occupants or draw a grid
     bool Init() override;                                          // 0x1003499a4
     bool Shutdown() override;                                      // 0x100349b3a
     bool IsVisible() const override;                               // 0x10035261c
@@ -459,12 +487,7 @@ public:
     void DisplayStandardUint16GridScaled(const std::vector<std::vector<std::uint16_t>>& grid, cIGZBuffer* buffer,
                                          float cellSizeX, float cellSizeZ);   // 0x10034ff26
     void UpdateOccupancyMap(const cISC4GrowthDeveloper* developer);   // 0x1003503fa
-    bool Highlights() const { return highlightView_ != 0 || !activeHighlights_.empty(); }   // port
-    bool UpdateDue(bool traffic) const;                            // port: the tick's Update interval is over
-    void NoteTickNeeds();                                          // port: what TickNeedsCity goes by
-    void AddNewHighlight(cISC4Occupant* occupant, float scale);    // 0x1003507c4
-    bool MergeNewHighlights();                                     // 0x100350a1c
-    void ActivateHighlight(WinMapHighlightInfo& info);             // 0x100350fa4
+    void Tick();                                                   // port: the animation tick's part of DoMessage
     bool SetDataView(std::uint32_t view);                          // 0x100351858 (PARTIAL)
     void InitWindow();                                             // 0x10035266e
 
@@ -478,14 +501,14 @@ public:
     IWinMapViewMarkedCells* markedCells() const { return markedCells_; }
     bool markedCellsRegistered() const { return markedCellsRegistered_; }
     const std::vector<std::uint32_t>& watchedMessages() const { return watchedMessages_; }
-    const std::set<WinMapHighlightInfo, WinMapHighlightInfoLess>& activeHighlights() const { return activeHighlights_; }
-    const std::set<WinMapHighlightInfo, WinMapHighlightInfoLess>& newHighlights() const { return newHighlights_; }
-    std::uint32_t highlightView() const { return highlightView_; }
+    const WinMapHighlightSet& activeHighlights() const { return highlights_.Active(); }
+    const WinMapHighlightSet& newHighlights() const { return highlights_.New(); }
+    std::uint32_t highlightView() const { return highlights_.View(); }
     std::uint32_t desirabilityView() const { return desirabilityView_; }
     std::uint32_t trafficView() const { return trafficView_; }
     std::uint32_t viewView() const { return viewView_; }
     bool showTrafficLegend() const { return showTrafficLegend_; }
-    const cRZString& effectName() const { return effectName_; }
+    const cRZString& effectName() const { return highlights_.EffectName(); }
     const std::uint32_t* paletteA() const { return paletteA_; }
     std::uint32_t paletteSteps() const { return paletteSteps_; }
     cSC4SimGrid<std::int16_t>* occupancyGrid() const { return occupancyGrid_; }
@@ -501,6 +524,8 @@ private:
     void fillPaletteFromGridEdges();
     void DrawTrafficRoutes(cIGZBuffer* buffer);   // Update case 0x4c (i386 0x0027db2e + ..)
     void ShowOverlay(cIGZBuffer* overlay, bool refresh);   // port: to the mini map; it releases the caller's reference
+    void DropOverlays();                                   // port: no overlay of a step that is on its way is shown any more
+    bool AskMapSize();                                     // port: the main thread, of the mini map
     void ShowMap(bool zones);                              // port: the mini map's side of a data view switch
 
     bool started_ = false;                     // +0x1d8
@@ -519,10 +544,7 @@ private:
     std::uint32_t paletteSteps_ = 0x100;       // +0xa04 (i386 0x96c: 0x4a0b47ec; the scales below are 0xffff00 / 0x7fff00 over it)
     std::int64_t u16GridScale_ = 0x100;        // +0xa08
     std::int64_t s16GridScale_ = 0x100;        // +0xa10
-    std::set<WinMapHighlightInfo, WinMapHighlightInfoLess> newHighlights_;      // +0xa18
-    std::set<WinMapHighlightInfo, WinMapHighlightInfoLess> activeHighlights_;   // +0xa30
-    std::uint32_t highlightView_ = 0;          // +0xa48
-    cRZString effectName_;                     // +0xa50
+    cWinMapHighlights highlights_;             // +0xa18 .. +0xa50
     std::uint32_t unknownA70_ = 0;             // +0xa70 (only cleared by the constructor)
     std::uint32_t lotShadeColor_ = 0;          // i386 0x9c0 (0x4a0b47ef): Update shades lots in this colour
     std::uint32_t circleColor_ = 0;            // i386 0x9c4 (0x4a0b47ee): Update circles the highlights in this colour
@@ -544,11 +566,14 @@ private:
     bool viewWaits_ = false;                   // port: ResetDataView was asked for while the view was held
     bool shown_ = false;                       // +0xae4
     std::atomic<bool> dirty_{false};           // +0xae5
-    std::atomic<std::uint32_t> lastUpdateMs_{0};   // +0xae8
-    // port (mod "simthread"): a tool switches its data view on the simulation thread, while the main thread's tick asks TickNeedsCity
-    // without the city: it goes by these and by the two above.
-    std::atomic<std::uint8_t> tickNeeds_{0};
-    int mapWidth_ = 0, mapHeight_ = 0;         // port: the mini map's size, as the window last said on the main thread
+    std::uint32_t lastUpdateMs_ = 0;           // +0xae8
+    // port (mod "simthread"): the overlay is drawn on the simulation thread. The mini map's size, as the main thread last asked it; the
+    // map rotation of the last step; the overlay that the last step sent (its pixels' hash, 0: none).
+    std::atomic<int> mapWidth_{0}, mapHeight_{0};
+    int stepRotation_ = 0;
+    std::size_t sentOverlay_ = 0;
+    platform::CityToken overlays_;             // the main thread's; what it is for now the steps' overlays take along
+    platform::CityToken::Ask overlayAsk_ = overlays_.Now();
     std::uint32_t tickFlags_ = 0;              // port: what SetAnimationNotifications was told
     bool keepGridWhileUpdating_ = false;       // +0xaec
 };

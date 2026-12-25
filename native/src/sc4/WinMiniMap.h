@@ -66,7 +66,7 @@
 // (0x100390498). The message server (cIGZMessageServer2) and the buffers (cIGZBuffer) are recovered classes.
 #pragma once
 #include <cstdint>
-#include <functional>
+#include <memory>
 #include <vector>
 
 #include "gz/Buffer.h"
@@ -74,6 +74,8 @@
 #include "gz/cIGZMessage2.h"
 #include "gz/Win.h"
 #include "platform/MainSide.h"
+#include "platform/ToolEvents.h"
+#include "rz/cRZAutoRefCount.h"
 #include "rz/cRZPoint.h"
 
 class cIGZBuffer;
@@ -193,8 +195,6 @@ public:
     virtual int CityCellCountZ() = 0;                              // city 0x2f0
     virtual float CitySizeX() = 0;                                 // city 0x2c8 (float)
     virtual float CitySizeZ() = 0;                                 // city 0x2d0
-    // Port: work on the city that a paint asks for: made at once, or (built-in mod "simthread") later, in a turn of the main thread.
-    virtual void AskCity(std::function<void()> call) { call(); }
     virtual IMiniMapSituation* CitySituationManager() = 0;         // city 0x188 (borrowed), may be null
     virtual IMiniMapTerrain* Terrain() = 0;                        // SL::spTerrain (borrowed), may be null
     virtual IMiniMapZoneGrid* ZoneGrid() = 0;                      // SL::spZoneManager -> grid (borrowed), may be null
@@ -209,6 +209,7 @@ public:
     virtual IMiniMapView3D* View3DWindow() = 0;                   // SL::spView3DWin, may be null
     virtual void AddTickNotification(cIGZMessageTarget2* target) = 0;      // SL::ATM() 0x28(target, 0)
     virtual void RemoveTickNotification(cIGZMessageTarget2* target) = 0;   // SL::ATM() 0x30(target, 0)
+    virtual void SetStepTick(cIGZMessageTarget2* target, bool on) { (void)target; (void)on; }   // port: the tick message in the city's steps
     // SL::spRM 0x18({0x6534284a, 0x690f693f, 0x8a356f2c}, 0xa52160f5) -> exemplar 0x30 (holder) ->
     // 0x28 (property) -> 0x30 (variant) -> 0x358 RefUint32 / 0x20 GetCount. Null when the exemplar or the
     // property is missing.
@@ -236,6 +237,70 @@ public:
     virtual void SetZoneColor(std::uint32_t index, std::uint32_t color) = 0;   // 0x38
     virtual std::uint32_t SetFlags(std::uint32_t mask, std::uint32_t value) = 0;   // 0x40
     virtual void Update() = 0;                                     // 0x48
+};
+
+// ---------------------------------------------------------------------------------------------------------------
+// Port: the picture of the city (the ground, its zones and networks) that the window shows, apart from the window. All of it is the city's
+// owner's but `window`. It hears what changes in the city inside the send. With the simulation thread on the step makes the
+// picture and sends the window a copy; elsewhere the window's tick makes it, as the original's does.
+// ---------------------------------------------------------------------------------------------------------------
+class cSC4WinMiniMap;
+class cMiniMapCity final : public cIGZMessageTarget2 {
+public:
+    struct Picture {   // a copy
+        std::vector<std::uint32_t> pixels;
+        int size = 0, rotation = 0;
+    };
+    // The 16-byte terrain/zone map the picture is built in (cSC4WinMiniMap::cTZMap).
+    struct cTZMap {
+        bool Init(int width, int height);                        // 0x1005c5b3a
+        std::uint32_t* pixels = nullptr;                         // +0
+        int width = 0;                                           // +8
+        int height = 0;                                          // +0xc
+    };
+
+    bool QueryInterface(std::uint32_t iid, void** out) override;
+    std::uint32_t AddRef() override { return ++refs_; }
+    std::uint32_t Release() override;
+    bool DoMessage(cIGZMessage2* message) override;              // the terrain, zone and occupant messages of 0x1005c5260
+    void Step(float elapsedMs);
+    void Want(int mapSize, const platform::CityToken::Ask& ask);
+
+    void SetFlags(std::uint32_t mask, std::uint32_t value);
+    void HookOccupantMessages();                                 // 0x1005c5acc
+    void UnhookOccupantMessages();                               // 0x1005c4f76
+    void InvalidateTZMap();                                      // Windows 0x007a66c0: every block dirty
+    void InvalidateTZMapRect(const cRZRect& rect);               // 0x1005c56ea
+    void InitTZMap(int mapSize);                                 // 0x1005c5a08
+    void UpdateTerrainAndZoneMap(int mapSize);                   // 0x1005c637a
+    void Build(int mapSize, int rotation);                       // the city's part of Update
+    void DropPicture();
+    std::shared_ptr<const Picture> Copy() const;
+
+    int wanted = 0;                            // the map size that the window shows, 0: it is hidden
+    cSC4WinMiniMap* window = nullptr;          // the main thread's, while ask_ lives
+
+    std::uint32_t flags = 7;                   // the window's, for the city's part
+    bool started = false;                      // the window's cityInitialised_
+    int cityCellsX = 0;                        // +0x168
+    int cityCellsZ = 0;                        // +0x16c
+    bool terrainDirty = false;                 // +0x185
+    bool needsUpdate = false;                  // +0x186
+    bool occupantMessagesHooked = false;       // +0x189
+    int zoomShift = 0;                         // +0x18c
+    std::vector<std::uint32_t> zoneColors = std::vector<std::uint32_t>(kMiniMapZoneColorCount, 0);   // +0x190
+    cTZMap map;                                // +0x1a8
+    std::uint64_t dirtyBlocks[64] = {};        // +0x1b8: 16 rows of 16 16-cell blocks (32 bits a row) in the original; port: 64 x 64 for 1024-cell cities
+    std::uint32_t terrainRamp[256] = {};       // +0x1f8
+    std::uint32_t waterRamp[256] = {};         // +0x5f8
+    std::vector<std::uint32_t> cellFlags;      // +0x9f8
+
+private:
+    ~cMiniMapCity() { delete[] map.pixels; }
+    std::atomic<std::uint32_t> refs_{0};
+    int rotation_ = 0;                         // of the picture
+    float sinceMs_ = 0;                        // the steps' time since the last picture
+    platform::CityToken::Ask ask_;             // what the window's request came with: a picture for another one is not shown
 };
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -277,79 +342,62 @@ public:
     // --- cIGZMessageTarget2 (the view at +0x158)
     using cGZWin::DoMessage;   // the original's vslot 0x18 is cGZWin::DoMessage(cGZMessage&)
     bool DoMessage(cIGZMessage2* message) override;              // 0x1005c5260 (+0x1005c577c thunk)
-    // Port: the tick that would make the picture again (Update).
-    bool TickNeedsCity(float milliseconds) const override { return map_.pixels && needsUpdate_ && tickAccumulator_ + milliseconds > kMiniMapTickPeriodMs; }
-    // Port: what changes in the city is drawn into the map once a second, by a tick; the camera's frame moves at once.
+    // Port: the camera's frame follows the camera without the city.
     Need Needs(cIGZMessage2* message) const override;
 
     // --- the class's own work
     void LoadTunableValues();                                    // 0x1005c4c5c
     void OnCityInit();                                           // 0x1005c4dbc
     void OnCityShutdown();                                       // 0x1005c568a
-    void HookOccupantMessages();                                 // 0x1005c5acc
-    void UnhookOccupantMessages();                               // 0x1005c4f76
-    void InvalidateTZMap();                                      // Windows 0x007a66c0: every block dirty
-    void InvalidateTZMapRect(const cRZRect& rect);               // 0x1005c56ea
-    void InitTZMap();                                            // 0x1005c5a08
-    void UpdateTerrainAndZoneMap();                              // 0x1005c637a
     void CenterOnMapPoint(int x, int y);                         // 0x1005c506e
-
-    // The 16-byte terrain/zone map the picture is built in (cSC4WinMiniMap::cTZMap).
-    struct cTZMap {
-        bool Init(int width, int height);                        // 0x1005c5b3a
-        std::uint32_t* pixels = nullptr;                         // +0
-        int width = 0;                                           // +8
-        int height = 0;                                          // +0xc
-    };
+    void Show(std::shared_ptr<const cMiniMapCity::Picture> picture);   // port: a step's copy
+    cMiniMapCity& City() const { return *city_; }                // port
 
     // --- test access (not part of the original API)
     std::uint32_t Flags() const { return flags_; }
     int MapSize() const { return mapSize_; }
-    int ZoomShift() const { return zoomShift_; }
+    int ZoomShift() const { return city_->zoomShift; }
     bool CityInitialised() const { return cityInitialised_; }
-    bool TerrainDirty() const { return terrainDirty_; }
-    bool NeedsUpdate() const { return needsUpdate_; }
+    bool TerrainDirty() const { return city_->terrainDirty; }
+    bool NeedsUpdate() const { return city_->needsUpdate || composes_; }
     bool Dragging() const { return dragging_; }
-    bool OccupantMessagesHooked() const { return occupantMessagesHooked_; }
+    bool OccupantMessagesHooked() const { return city_->occupantMessagesHooked; }
     bool MarkerBlink() const { return markerBlink_; }
     float TickAccumulator() const { return tickAccumulator_; }
-    unsigned DirtyBlock(int block) const { return dirtyBlocks_[block & 31]; }
-    std::uint32_t ZoneColor(int index) const { return zoneColors_[static_cast<std::size_t>(index)]; }
-    std::uint32_t TerrainRampEntry(int index) const { return terrainRamp_[index & 0xff]; }
-    std::uint32_t WaterRampEntry(int index) const { return waterRamp_[index & 0xff]; }
+    unsigned DirtyBlock(int block) const { return city_->dirtyBlocks[block & 31]; }
+    std::uint32_t ZoneColor(int index) const { return city_->zoneColors[static_cast<std::size_t>(index)]; }
+    std::uint32_t TerrainRampEntry(int index) const { return city_->terrainRamp[index & 0xff]; }
+    std::uint32_t WaterRampEntry(int index) const { return city_->waterRamp[index & 0xff]; }
     cIGZBuffer* MapBuffer() const { return mapBuffer_; }
     cIGZBuffer* OverlayBuffer() const { return overlayBuffer_; }
-    cTZMap& Map() { return map_; }
-    const cTZMap& Map() const { return map_; }
-    int CityCellsX() const { return cityCellsX_; }
-    int CityCellsZ() const { return cityCellsZ_; }
-    const std::vector<std::uint32_t>& CellFlags() const { return cellFlags_; }
+    const cMiniMapCity::cTZMap& Map() const { return city_->map; }
+    int CityCellsX() const { return city_->cityCellsX; }
+    int CityCellsZ() const { return city_->cityCellsZ; }
+    const std::vector<std::uint32_t>& CellFlags() const { return city_->cellFlags; }
     void SetDrawContextForTest(gz::cIGZDrawContext* context) { drawContext_ = context; }
     void SetDrawBufferForTest(IWinBuffer* buffer) { drawBuffer_ = buffer; }
 
 private:
+    template <class Call> void WithCity(Call call);              // port: a change of the picture's city part: at once, else in order after the turn's
+    void Want(int mapSize, bool paint = false);                  // port: asks the steps for the picture (0: none); those on their way are not shown
+    bool DropHidden();                                           // port: the window or one above it is hidden: no picture is kept
+    void Compose(const std::uint32_t* pixels, int width, int rotation);   // port: the window's part of Update
+
+    const cRZAutoRefCount<cMiniMapCity> city_;                   // port: with the offsets that are missing here
+    std::shared_ptr<const cMiniMapCity::Picture> shown_;         // port: the last step's
+    platform::CityToken pictures_;                               // port
+    int wanted_ = 0;                                             // port: what Want last asked for
     std::uint32_t flags_ = 7;                  // +0x160
     int mapSize_ = 0;                          // +0x164
-    int cityCellsX_ = 0;                       // +0x168
-    int cityCellsZ_ = 0;                       // +0x16c
     float citySizeX_ = 0, citySizeZ_ = 0;      // port: kept for the paint
     cIGZBuffer* mapBuffer_ = nullptr;          // +0x170
     cIGZBuffer* overlayBuffer_ = nullptr;      // +0x178
     float tickAccumulator_ = 0.0f;             // +0x180
     bool cityInitialised_ = false;             // +0x184
-    bool terrainDirty_ = false;                // +0x185
-    bool needsUpdate_ = false;                 // +0x186
+    bool composes_ = false;                    // +0x186, the window's share: the overlay or the flags changed
     bool repaintRequested_ = false;            // +0x187
     bool dragging_ = false;                    // +0x188
-    bool occupantMessagesHooked_ = false;      // +0x189
     bool markerBlink_ = false;                 // +0x18a
-    int zoomShift_ = 0;                        // +0x18c
-    std::vector<std::uint32_t> zoneColors_;    // +0x190 (16)
-    cTZMap map_;                               // +0x1a8
-    std::uint64_t dirtyBlocks_[64] = {};       // +0x1b8: 16 rows of 16 16-cell blocks (32 bits a row) in the original; port: 64 x 64 for 1024-cell cities
-    std::uint32_t terrainRamp_[256] = {};      // +0x1f8
-    std::uint32_t waterRamp_[256] = {};        // +0x5f8
-    std::vector<std::uint32_t> cellFlags_;     // +0x9f8
 };
 
 }  // namespace sc4

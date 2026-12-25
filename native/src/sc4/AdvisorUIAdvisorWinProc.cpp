@@ -366,9 +366,9 @@ void cSC4AdvisorUIAdvisorWinProc::AskMoods() {
         for (int i = 0; i < kAdvisorWindowAdvisorCount; ++i)
             moods[i] = get_advisor_mood(g_host ? g_host->Advisor(kAdvisorWindowAdvisorIds[i]) : nullptr);
         return moods;
-    }, [this](const auto& moods) {
+    }, [this, heard = moodNotices_](const auto& moods) {
         for (int i = 0; i < kAdvisorWindowAdvisorCount; ++i)
-            if (heads_[i]) heads_[i]->SetMood(moods[i]);
+            if (heads_[i] && heard[i] == moodNotices_[i]) heads_[i]->SetMood(moods[i]);   // else a notice since it was asked for is newer
         if (!chosen_ || advisor_) return;   // an advisor's list is what its window waits for
         missed_ = false;
         Appear();
@@ -578,6 +578,7 @@ bool cSC4AdvisorUIAdvisorWinProc::DoMessage(cIGZMessage2* message) {
     auto* standard = static_cast<cIGZMessage2Standard*>(message);
     if (type == kAdvisorWindowMoodToggled) {
         const int index = IndexOf(static_cast<int>(standard->GetData1()));
+        if (index >= 0) ++moodNotices_[index];
         if (index >= 0 && heads_[index]) heads_[index]->SetMood(static_cast<int>(standard->GetData2()));
         return true;
     }
