@@ -355,6 +355,7 @@ void CheckMotionFile(const sc4::MotionLog& log, std::size_t inView, const std::v
         for (int i = 0; i < 5; ++i) CHECK(packets[i].kind == kinds[i] && packets[i].rows == 80 && (i == 0 || packets[i].number > packets[i - 1].number));
         const std::uint32_t from[5] = {0, 0, 1, 1, 3};   // the packet each picture was drawn from: not the one that was left out
         for (int i = 0; i < 5; ++i) CHECK(pictures[i].packet == from[i] && (i == 0 || pictures[i].at > pictures[i - 1].at));
+        for (int i = 0; i < 5; i += 2) CHECK(pictures[i].at == packets[from[i]].taken);   // it took that one, and says the time it is drawn for
         const Log::Picture& first = pictures[0];
         CHECK(first.first == 0 && first.count > 0 && first.others > 0 && pictures[1].first == first.count);
         std::set<int> looks;
@@ -4429,7 +4430,8 @@ int main() {
                         cars[static_cast<std::size_t>(car - models.data())].flags = scene::MovingPlace::kDriven;
                         step([&] { drive(-8.0f), tickAndPublish(); });
                         CHECK(render->TakesStep() && !frame(false) && edge(*car) == car->transform.translation[0] && edge(*walker) != walker->transform.translation[0]);
-                        // One that has just left the view is lit: it is drawn on its way out. Further out none is.
+                        // One that has just left the view is lit: it is drawn on its way out. So is one as far out as the longest way
+                        // may bring it, 64 m: three quadrants of 32 m, begun ones counted. Further out none is.
                         step([&] {
                             std::size_t n = 0;
                             for (std::size_t i = 60; i < 100; ++i)
@@ -4438,16 +4440,17 @@ int main() {
                         });
                         CHECK(render->TakesStep() && !frame(false));
                         const scene::MoverPicture& in = render->Movers()->drawing.link.Current().body;
-                        int near = 0, far = 0, wrong = 0;
+                        constexpr int kFurther = 3;
+                        int near = 0, second = 0, far = 0, wrong = 0;
                         for (const scene::Moving& m : in.moving) {
                             const auto* element = m.kind == scene::Moving::Kind::Plain && m.row != 0 ? cars[in.places[m.row - 1].type - 1].model->customData : nullptr;
                             if (!element || (in.movers[m.at].attributes.flags & 4u) != 0) continue;
                             const auto& e = *static_cast<const SC43DGridElement*>(element);
                             const auto within = [&](int by) { return e.x0 <= in.madeX1 + by && e.x1 >= in.madeX0 - by && e.z0 <= in.madeZ1 + by && e.z1 >= in.madeZ0 - by; };
                             const bool isLit = in.movers[m.at].light.from != scene::TakenLight::From::Global;
-                            near += !within(0) && within(1), far += !within(1), wrong += isLit != within(1);
+                            near += !within(0) && within(1), second += !within(1) && within(2), far += !within(kFurther), wrong += isLit != within(kFurther);
                         }
-                        CHECK(near > 0 && far > 0 && wrong == 0);
+                        CHECK(near > 0 && second > 0 && far > 0 && wrong == 0 && in.pitch == 32.0f);
                     }
                     for (FakeModel& m : models) m.owner = nullptr;
                     published = 1;

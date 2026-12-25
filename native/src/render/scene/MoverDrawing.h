@@ -84,6 +84,7 @@ struct MoverPicture {
     float projection[4] = {};                        // DepthKey's
     std::int32_t x0 = 0, z0 = 0, x1 = -1, z1 = -1;   // the quadrants in view of the picture that is drawn,
     std::int32_t madeX0 = 0, madeZ0 = 0, madeX1 = -1, madeZ1 = -1;   // and those that the city's side looked at
+    float pitch = 1.0f;                              // a quadrant's side
     std::vector<Quadrant> quadrants;                 // by x, then z
     std::vector<std::uint32_t> order;                // places in `moving`, in the quadrants' own order (equal keys depend on it)
     std::vector<Moving> moving;
@@ -156,6 +157,10 @@ inline cS3DBoundingBox Shifted(const cS3DBoundingBox& from, const MovingShift& b
     return out;
 }
 
+// How many quadrants from its own ones a model may be in view that is drawn `metres` from where its packet has it. The grid lies in the view's plane
+// (cSC43DRender::WorldToContainerRect): no way is longer there. At least one: a model that turns on its place reaches a little further, too.
+inline int QuadrantsFurther(float metres, float pitch) { return static_cast<int>(metres / pitch) + 1; }
+
 class MoverDrawing {
 public:
     struct Entry {
@@ -176,24 +181,25 @@ public:
     }
     static constexpr double kNewest = std::numeric_limits<double>::infinity();
     // The dynamic view's walk (0x100764240): the models of the quadrants in view, each once, in its three lists. The picture is of `now`: what is
-    // on its way then is put in order where it is drawn (ShiftOf), and looked for a quadrant further out: its newest place may be there.
+    // on its way then is put in order where it is drawn (ShiftOf), and looked for further out, as far as its newest place may be.
     void Walk(double now = kNewest) {
         for (std::vector<Entry>& list : lists) list.clear();
         const MoverPicture& in = link.Current().body;
+        at = now;
         fraction = places.Fraction(now);
-        places.Shifts(fraction, shifts_);
-        const auto looks = [&](const Quadrant& q, int further) {
-            return q.x >= in.x0 - further && q.x <= in.x1 + further && q.z >= in.z0 - further && q.z <= in.z1 + further;
+        const int further = QuadrantsFurther(places.Shifts(fraction, shifts_), in.pitch);
+        const auto looks = [&](const Quadrant& q, int by) {
+            return q.x >= in.x0 - by && q.x <= in.x1 + by && q.z >= in.z0 - by && q.z <= in.z1 + by;
         };
         for (const Quadrant& q : in.quadrants) {
             const bool inView = looks(q, 0);
-            if (!inView && (shifts_.empty() || !looks(q, 1))) continue;
+            if (!inView && (shifts_.empty() || !looks(q, further))) continue;
             for (std::uint32_t n = q.begin; n < q.end; ++n) {
                 const Moving& m = in.moving[in.order[n]];
                 const MovingShift* const shift = ShiftOf(m);
                 if (!inView && !shift) continue;
                 // drawn from the first of its quadrants that is looked at
-                const int x0 = in.x0 - (shift ? 1 : 0), z0 = in.z0 - (shift ? 1 : 0);
+                const int x0 = in.x0 - (shift ? further : 0), z0 = in.z0 - (shift ? further : 0);
                 if (q.x > (m.x0 > x0 ? m.x0 : x0) || q.z > (m.z0 > z0 ? m.z0 : z0)) continue;
                 lists[m.list].push_back({&m, DepthKey(shift ? Shifted(m.box, *shift) : m.box, in.projection, m.list != 0 ? 0 : m.sortValue),
                                          m.kind == Moving::Kind::Recorded ? m.at + 1 : 0});
@@ -220,7 +226,8 @@ public:
     MoverLink link;
     std::vector<Entry> lists[3];   // in the order they are drawn in
     MovingPlaces places;           // of the packet's automata
-    float fraction = 1.0f;         // of their way, in the picture that was walked last
+    double at = kNewest;           // the time of the picture that was walked last,
+    float fraction = 1.0f;         // and how much of their way is drawn in it
 
 private:
     std::uint64_t picture_ = 0;

@@ -13,6 +13,7 @@
 // - A picture without a new packet: the main loop draws the view in every frame, and the fraction goes on with the clock. At 1 all stand, and the
 //   pictures are again what the packet has.
 // - A new automaton, one that was put somewhere else (MovingPlace::relocations), a way over kJump, a driven or followed one (kNow): there at once.
+// Known limit: a model that an automaton gets while it is just outside the view and moves (its headlights) has its light one picture later.
 #pragma once
 
 #include <algorithm>
@@ -115,10 +116,14 @@ public:
                     if (stays) thing = *was;
                 } else if (const Pose drawn = Between(*was, fraction); Near(drawn.place, row.place)) {
                     thing.from = drawn;
-                    if (stays && was->end < end) {   // it arrives when it would have
-                        thing.end = was->end;
-                        if (now < was->end) thing.hurry = static_cast<float>((end - now) / (was->end - now));
-                        else thing.from = thing.to;
+                    if (was->end < end && std::equal(row.place, row.place + 3, was->to.place)) {   // it arrives when it would have, though it may turn on
+                        if (now >= was->end) {
+                            std::copy(row.place, row.place + 3, thing.from.place);
+                            if (stays) thing.from = thing.to;
+                        } else if (stays || !std::equal(row.place, row.place + 3, drawn.place)) {
+                            thing.end = was->end;
+                            thing.hurry = static_cast<float>((end - now) / (was->end - now));
+                        }
                     }
                 }
             }
@@ -167,13 +172,21 @@ public:
         }
         return shift;
     }
-    // Every row's for one picture; none while all stand.
-    void Shifts(float fraction, std::vector<MovingShift>& out) const {
+    // Every row's for one picture; none while all stand. Returns how far the furthest is drawn from where its packet has it, in metres.
+    float Shifts(float fraction, std::vector<MovingShift>& out) const {
         out.clear();
-        if (fraction >= 1.0f) return;
+        if (fraction >= 1.0f) return 0.0f;
         bool moves = false;
-        for (std::size_t i = 0; i < things_.size(); ++i) moves |= out.emplace_back(Shift(i, fraction)).moves;
+        float most = 0.0f;   // squared
+        for (std::size_t i = 0; i < things_.size(); ++i) {
+            const MovingShift& shift = out.emplace_back(Shift(i, fraction));
+            if (!shift.moves) continue;
+            const float way[3] = {shift.to[0] - shift.pivot[0], shift.to[1] - shift.pivot[1], shift.to[2] - shift.pivot[2]};
+            moves = true;
+            most = std::max(most, Dot(way, way));
+        }
         if (!moves) out.clear();
+        return std::sqrt(most);
     }
 
 private:

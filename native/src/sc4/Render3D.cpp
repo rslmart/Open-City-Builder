@@ -3532,7 +3532,7 @@ void cSC43DRender::DrawCopiedView() {
     // (TakesStep), and that one asks for them when it is drawn.
     [[maybe_unused]] const bool fresh = drawing.Acquire(begin);
     assert(fresh);   // published just now on this thread, and whole (cMoverScene::Publish)
-    sc4::motionLog.Taken(drawing.link.Current().body);
+    sc4::motionLog.Taken(drawing.link.Current().body, begin);
     taken_ = made_.load();
     drawing.Walk(begin);
     DrawFromPacket();
@@ -3546,7 +3546,7 @@ void cSC43DRender::TakeStep(double now) {
     const scene::MoverPicture& next = movers_->drawing.link.Next().body;
     if (next.statics == statics_->drawing.link.Current().mark && (!ground_ || next.ground == ground_->link.Current().body.serial)) {
         movers_->drawing.Acquire(now);
-        sc4::motionLog.Taken(movers_->drawing.link.Current().body);
+        sc4::motionLog.Taken(movers_->drawing.link.Current().body, now);
     } else {
         ++statics_->broken;
         platform::ThreadCheckFail("the parts of a step's picture are not of one step");
@@ -3775,7 +3775,7 @@ bool cSC43DRender::TakesStep() {
 // What was sent for it is read all the same, and applied when a picture is taken: so the city's side never waits for room in a link, and
 // sends one that was over its limit anew.
 void cSC43DRender::LeaveOut() {
-    sc4::motionLog.Taken(movers_->drawing.link.Next().body, true);
+    sc4::motionLog.Taken(movers_->drawing.link.Next().body, platform::PerfNowMs(), true);
     if (ground_) ground_->link.HoldNext();
     statics_->drawing.link.HoldNext();
     movers_->drawing.link.HoldNext();
@@ -3843,6 +3843,8 @@ void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3D
         picture.z0 = picture.madeZ0 = z0;
         picture.x1 = picture.madeX1 = x1;
         picture.z1 = picture.madeZ1 = z1;
+        picture.pitch = quadGrid_->CellSize();
+        const int further = scene::QuadrantsFurther(scene::MovingPlaces::kJump, picture.pitch);
         // the whole grid: a picture may be drawn again for a view that has moved
         const int dimension = quadGrid_->Dimension();
         dynamicElements_.resize(static_cast<std::size_t>(dimension) * static_cast<std::size_t>(dimension));
@@ -3874,7 +3876,8 @@ void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3D
                     picture.order.push_back(place);
                     if (!first) continue;
                     // an automaton that has left the view by now is still drawn on its way out of it (MoverDrawing::Walk): it gets its light
-                    if (!shown && movers_->MetAutomaton() && element->x0 <= x1 + 1 && element->x1 >= x0 - 1 && element->z0 <= z1 + 1 && element->z1 >= z0 - 1)
+                    if (!shown && movers_->MetAutomaton() && element->x0 <= x1 + further && element->x1 >= x0 - further && element->z0 <= z1 + further &&
+                        element->z1 >= z0 - further)
                         movers_->MetInView();
                     scene::Moving& moving = picture.moving[place];
                     moving.list = (flags & 0x1) != 0 ? 2 : (flags & 0x100) != 0 ? 1 : 0;
@@ -3955,7 +3958,7 @@ int cSC43DRender::RecordPasses(std::vector<RecordedModel>& models, int pass, sce
 // Without the city: DrawDynamicView's draws, and the view objects' around them.
 void cSC43DRender::DrawFromPacket() {
     scene::MoverPicture& picture = movers_->drawing.link.Current().body;
-    const bool logs = sc4::motionLog.Draws(movers_->drawing.fraction, movers_->drawing.places.Delay());
+    const bool logs = sc4::motionLog.Draws(movers_->drawing.at, movers_->drawing.fraction, movers_->drawing.places.Delay());
     bool tells = false;   // the motion log of the rides: the highlights are told of below
     SC4DrawContext::Rides rides{[&](const scene::MovingRide& ride) {
         const scene::MovingShift shift = movers_->drawing.ShiftOf(ride);
