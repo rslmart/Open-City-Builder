@@ -382,6 +382,7 @@ cISC4Advisor* cSC4AdvisorUIAdvisorWinProc::Shown() const { return !read_ && g_ho
 void cSC4AdvisorUIAdvisorWinProc::TurnPage(int advisorId, std::function<void()> turn) {
     if (platform::CityCallsAtOnce()) return turn();
     if (advisorId >= 0) DropLinks();   // queued ahead of the read
+    pageToken_.Cancel();               // the page chosen before is not shown any more
     platform::CityRefresh(pageToken_, [advisorId] {
         PageRead read;
         cISC4Advisor* advisor = advisorId >= 0 && g_host ? g_host->Advisor(advisorId) : nullptr;

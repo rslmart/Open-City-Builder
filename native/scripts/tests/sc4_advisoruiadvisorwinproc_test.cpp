@@ -646,6 +646,13 @@ void TestWithoutCity() {
         Click(proc, host.all, kAdvisorWindowToAll[0]);
         wait([&] { return host.all->GetFlag(kWinVisible); });
         CHECK(proc->AdvisorId() == -1 && proc->Head(1) && proc->Head(0)->Mood() == 3);
+        Click(proc, host.all, kAdvisorWindowHeadButtons[0]);   // another choice before the answer: the first is never shown
+        Click(proc, host.all, kAdvisorWindowHeadButtons[1]);
+        sent(kAdvisorWindowAdviceChanged, first, [] {});       // both have been read
+        platform::ToolReplyQueue().Run();
+        CHECK(proc->AdvisorId() == kAdvisorWindowAdvisorIds[1] && S(host.caption1->GetCaption()) == "Advisor1 - Person1");
+        Click(proc, host.all, kAdvisorWindowToAll[0]);
+        wait([&] { return host.all->GetFlag(kWinVisible); });
         Click(proc, host.all, kAdvisorWindowHeadButtons[0]);   // and the window closes before the answer
         Click(proc, host.all, kAdvisorWindowClose[0]);
         sent(kAdvisorWindowAdviceChanged, first, [] {});

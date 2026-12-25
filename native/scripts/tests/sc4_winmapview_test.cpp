@@ -291,6 +291,8 @@ struct FakeHost final : IWinMapViewHost {
         buffer->AddRef();
         return buffer;
     }
+    std::atomic<int> ferries{0};   // overlays that asked for the ferry lines
+    void FerryRoutesInUse(std::vector<FerryRoute>& out) override { out.clear(); ++ferries; }
     bool SimulatorGrid(int source, int, WinMapGrid& out) override {
         gridRequests.push_back(source);
         if (source != kGridPower || grid8.empty()) return false;
@@ -889,6 +891,15 @@ void TestClicksWithoutCity() {
         const std::size_t legends = f.host.legendViews.size();
         asked([&] { click(0x500b); }, [&] { CHECK(f.view->baseView() == 0x18 && f.host.sink.overlays == overlays && f.host.legendViews.size() == legends); });
         CHECK(f.view->baseView() == 1 && f.host.sink.overlays == overlays + 1 && f.host.legendViews.back() == 1);
+        // the ferry mode is the overlay's with the view, not before: an overlay drawn meanwhile is still the old mode's
+        f.host.exemplar.dataView = 0x4c;
+        const auto draw = [&] { platform::CityCall([&] { f.view->Update(); }); };
+        asked([&] { click(0x8003); draw(); }, [] {});
+        CHECK(f.view->dataView() == 0x4c && f.host.ferries == 0);
+        asked([&] { draw(); click(0x800b); }, [&] { CHECK(f.view->trafficView() == 0x54 && f.host.ferries == 0); });
+        const int ferries = f.host.ferries;
+        asked(draw, [] {});
+        CHECK(f.host.ferries == ferries + 1);
         const int filters = f.host.filtersSet;
         asked([&] { f.view->HideWindow(); }, [&] { CHECK(!f.view->IsVisible() && f.view->dataView() != 0 && f.host.filtersSet == filters); });
         CHECK(f.view->dataView() == 0 && f.host.filtersSet == filters + 1 && f.host.sink.overlay == nullptr);

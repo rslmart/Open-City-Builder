@@ -728,7 +728,7 @@ void cSC4WinMapView::DrawTrafficRoutes(cIGZBuffer* buffer) {
     const bool rushHour = trafficRoutes_;
     s = s + 1 < 0x10 ? s + 1 : 0;
     auto clamp16 = [](int v) { return static_cast<std::int16_t>(v < -0x8000 ? -0x8000 : (v > 0x7fff ? 0x7fff : v)); };
-    if (trafficView_ == 0x54) {   // the ferry lines: each route's cells get its volume, their sides the direction
+    if (drawnTraffic_ == 0x54) {   // the ferry lines: each route's cells get its volume, their sides the direction
         std::vector<IWinMapViewHost::FerryRoute> routes;
         g_host->FerryRoutesInUse(routes);
         for (const IWinMapViewHost::FerryRoute& route : routes) {
@@ -915,6 +915,7 @@ void cSC4WinMapView::OnTrafficModeButtonSelected(std::uint32_t id, int view) {
     SC4DoButtonExclusion(parent, 0x8003, 10, id);
     ChooseView(static_cast<std::uint32_t>(view));
     trafficView_ = static_cast<std::uint32_t>(view);
+    WithCity([this, view] { drawnTraffic_ = static_cast<std::uint32_t>(view); });
 }
 
 // ---------------------------------------------------------------------------------------------------------------

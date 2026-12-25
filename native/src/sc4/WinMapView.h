@@ -556,6 +556,7 @@ private:
     std::uint32_t circleColor_ = 0;            // i386 0x9c4 (0x4a0b47ee): Update circles the highlights in this colour
     std::uint32_t desirabilityView_ = 99;      // +0xa80
     std::uint32_t trafficView_ = kWinMapViewTraffic;   // +0xa84
+    std::uint32_t drawnTraffic_ = kWinMapViewTraffic;  // port: the same for the overlay: the city's owner's
     std::uint32_t viewView_ = 0;               // +0xa88
     bool trafficRoutes_ = false;               // +0xa8c
     std::uint8_t networkTypes_[8] = {};        // +0xa8d
