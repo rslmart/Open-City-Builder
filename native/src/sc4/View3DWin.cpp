@@ -2518,7 +2518,7 @@ void cSC4View3DWin::DoZoningMenu(cIGZWin* sender, std::uint32_t button) {
         case 0xa998af42u: DoZoneCatalogView(sender, button, 0x8a3f14dcu, 0x4a2b2466u, &catalogStates_[1]); break;
         case 0xc998af00u: DoZoneCatalogView(sender, button, 0x8a3f1502u, 0x4a2b2466u, &catalogStates_[2]); break;
         case 0x29920899u: DoZoneCatalogView(sender, button, 0x8a3f1505u, 0x4a2b2466u, &catalogStates_[0]); break;
-        case 0x30u: InvokeZoningTool(0); break;                                                                       // de-zone
+        case 0x30u: ProcessViewCommand(0x6a935d2eu, false); break;   // de-zone: InvokeZoningTool(0), by the command that makes the same tool
         case 0x991ee13u: InvokeSecondaryMenu(0xe9949936u, 0x69923479u, 0x991ee13u); break;
         default: break;
     }
@@ -3995,6 +3995,8 @@ bool cSC4View3DWin::HearsFree(const cGZMessage& m) const {
                       // button, the dispatch and power-line tools' buttons; the vehicles' lists, which the city's owner makes
                       In(button, {0xebfac717u, 0xebfac718u, 0xebfac719u, 0xabb27a7au, 0xebfac720u, 0xa9ed5617u, 0xab9537b7u, 0x2992f72cu, 0x32u, 0x33u,
                                   0x69a30679u, 0x4bfc8c2fu, 0x6bfc8c55u}) ||
+                      // the de-zone button (a tool's command), the emergency palette's menu of a script alone, three buttons without any work
+                      In(button, {0x30u, 0x1u, 0x09de87aeu, 0xe9de87a7u, 0xabb27b91u}) ||
                       // the four panel toggles (at work in OnChanged), the mayor's sub-panels, the graphs' other buttons, the mayor panel's close
                       In(button, {0x2988bc85u, 0x4988bc6au, 0xc988bc79u, 0x8988bc94u, 0x99887755u, 0xabc54125u, 0x49edf9b7u, 0x41u, 0x15200002u,
                                   0x15200003u, 0x29d27ec0u, 0x49d27ed0u, 0x09d27eb0u, 0xaa9211b3u, 0xea6fa936u});

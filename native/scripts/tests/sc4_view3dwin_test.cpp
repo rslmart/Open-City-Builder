@@ -2898,6 +2898,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         host.scriptWindows[0xc99237a0] = menu;
         platform::ToolEventQueue().Publish(view.ToolsNow());
         CHECK(button(0xa994824d) && button(0x8991ee08));   // a mayor menu, a landscape one
+        CHECK(button(0x1) && button(0x09de87ae) && button(0xe9de87a7) && button(0xabb27b91));   // the emergency palette's menu; no work at all
         menuLog.heard.clear();
         {
             const platform::CityReleaseWindow free;
@@ -2940,6 +2941,17 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
             CHECK(view.RemoveCurrentViewInputControl(false));
         }
         CHECK((host.toolTypes == std::vector<std::uint32_t>{0xea33e2fdu, 0x77u}) && host.terrain.brushCalls == 1 && host.terrain.brush == 6);
+        // the de-zone button: its tool too is made there, and it is one more choice of the player's
+        const std::uint32_t chosen = View3DWinTestAccess::ToolChoices(view);
+        CHECK(button(0x30));
+        {
+            const platform::CityReleaseWindow free;
+            cGZMessage click{kGZMsgCommand, gz::kBtnCmdActivated, 0x30, 0};
+            CHECK(view.DoMessage(self, click) && wait(done));
+        }
+        CHECK(view.GetCurrentViewInputControl() == host.toolToCreate && host.toolTypes.back() == 0 && View3DWinTestAccess::ToolChoices(view) == chosen + 1);
+        platform::ToolReplyQueue().Run();
+        CHECK(view.RemoveCurrentViewInputControl(false));
         host.toolToCreate->Release();
         host.toolToCreate = nullptr;
         mgr.capture = nullptr;

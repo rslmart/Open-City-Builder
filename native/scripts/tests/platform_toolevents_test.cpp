@@ -67,7 +67,7 @@ int main() {
     CHECK(ToolEventQueue().State() == state);
 
     // the closed list: a name on it passes the thread check, another stops the program
-    CHECK(!LeftAllowed("tool:network") && LeftAllowed("window:2988bc85") && !LeftAllowed("window:0c525b9e") && LeftAllowed("keys") && !LeftAllowed("scroll") && LeftAllowed("command") && !LeftAllowed("window:00000000"));
+    CHECK(!LeftAllowed("tool:network") && LeftAllowed("window:0992fd36") && !LeftAllowed("window:2988bc85") && !LeftAllowed("window:0c525b9e") && LeftAllowed("keys") && !LeftAllowed("scroll") && LeftAllowed("command") && !LeftAllowed("window:00000000"));
     CHECK(LeftStays("command") && LeftStays("focus") && !LeftStays("keys") && !LeftStays("scroll"));   // those that stay go by the name alone
     const auto passes = [](const char* name) {
         const pid_t child = fork();
