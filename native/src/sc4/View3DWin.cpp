@@ -572,7 +572,7 @@ const char* cSC4View3DWin::TakesCityAs(std::uint32_t command) {
 #if defined(OCB_THREADCHECK)
     if (platform::CityWorkerExists() && !in({0x6a935e45u, 0x6a935e4bu})) platform::ThreadCheckFail("a key's command that is not on cSC4View3DWin::TakesCityAs' list");
 #endif
-    return "command";   // the photos: what they save is of one moment of the city
+    return "photo";   // what it saves is of one moment of the city
 }
 
 constexpr std::uint32_t kSignsToggle = 0xeb9541ebu;        // the signs palette's button

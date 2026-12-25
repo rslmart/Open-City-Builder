@@ -651,7 +651,7 @@ int main() {
         f.host.onCommand = nullptr;
         std::ifstream in(log);
         int named = 0;
-        for (std::string line; std::getline(in, line);) named += line.find("excl=command") != std::string::npos;
+        for (std::string line; std::getline(in, line);) named += line.find("excl=photo") != std::string::npos;
         CHECK(named == 1);
         platform::CityShutdownRelease();
     }

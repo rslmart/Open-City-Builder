@@ -2063,7 +2063,7 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
             host.accelerator.command = 0x6a935e45;
             Key(true, 0x43); pump();
             for (const double limit = platform::PerfNowMs() + 5000; !queue.AwaitsMain() && platform::PerfNowMs() < limit;) std::this_thread::yield();
-            CHECK(queue.AwaitsMain() && std::string(queue.AwaitsMain()) == "command" && takes == 0);
+            CHECK(queue.AwaitsMain() && std::string(queue.AwaitsMain()) == "photo" && takes == 0);
             CHECK(frames(done) && takes == 1 && host.acceleratorCommands == 1);
             host.onCommand = nullptr;
             TestToolKeys(*city, *tool, log, host, app->command, takes, stalls, goesOn, frames);
@@ -2421,7 +2421,7 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
     const std::string dragged = took(log.heard);
     CHECK(dragged.starts_with("s:move/1.0 s:down/1.0 s:move/1.0 s:up/1.0 ") || Same(dragged, "s:move/1.0 s:down/1.0 s:move/1.0 s:up/1.0 ..."));
     // also with the city: while the end of the one before is still to come
-    queue.AwaitMain([&] { heard += "step "; });
+    queue.AwaitMain([&] { heard += "step "; }, "photo");
     CHECK(native::WhyHeld(mgr, city, cGZMessage{kGZMsgKeyDown, 0x41, 0, 0}) == native::kWaitsForEarlier);
     native::HandleToolEvents();
     CHECK(took(heard) == "step ");
