@@ -1385,9 +1385,10 @@ bool cSC4View3DWin::GZOnMouseDownL(int x, int y, std::uint32_t modifiers) {   //
             if (router->IsActive() && !router->ProcessMouse(x, y, 0xffffffffu)) return true;
         }
     }
+    const bool had = GZAmCapturing();   // a pan's, or a tool's that has the mouse from its start
     ToolsDownL(x, y, modifiers);
-    // The tool took the mouse itself, but the release may come without a turn, where the main thread gives it back.
-    if (platform::CityHasSteps() && platform::ToolEventQueue().State().captures && GZAmCapturing()) pressCapture_ = true;
+    // This press took the mouse, but the release may come without a turn, where the main thread gives it back.
+    if (platform::CityHasSteps() && !had && GZAmCapturing()) pressCapture_ = true;
     return true;
 }
 

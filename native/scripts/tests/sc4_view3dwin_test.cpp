@@ -1510,6 +1510,9 @@ void TestDragOverPanel(ToolThread& hooks, IView3DWinHost* host) {
     CHECK(log.heard == "m:down m:move m:up m:panel ");
     log.heard.clear();
     log.pressed = [&] { city->GZSetCapture(); };
+    log.captures = false;
+    platform::ToolEventQueue().Publish(city->ToolsNow());
+    log.captures = true;   // a tool of this turn: not published yet
     mgr.Mouse(kGZMsgMouseDownL, 10);   // heard with the city: the tool takes the mouse itself ...
     CHECK(log.heard == "m:down " && mgr.GZGetCapture() == city->AsIGZWin());
     {
@@ -1517,8 +1520,18 @@ void TestDragOverPanel(ToolThread& hooks, IView3DWinHost* host) {
         mgr.Mouse(kGZMsgMouseUpL, 20);   // ... and is let go without it
         CHECK(!mgr.GZGetCapture());
     }
+    hooks.HandleToolEvents();
+    city->GZSetCapture();   // a pan's: the left button's press and release leave it
+    mgr.Mouse(kGZMsgMouseDownL, 10);
+    {
+        const platform::CityReleaseWindow free;
+        mgr.Mouse(kGZMsgMouseUpL, 20);
+        CHECK(mgr.GZGetCapture() == city->AsIGZWin());
+    }
     log.pressed = nullptr;
     hooks.HandleToolEvents();
+    city->GZReleaseCapture();
+    platform::ToolEventQueue().Publish(city->ToolsNow());
     mgr.posted.clear();
     {
         const platform::CityReleaseWindow free;
