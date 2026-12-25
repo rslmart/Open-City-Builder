@@ -349,6 +349,7 @@ void cSC4View3DWin::SetLastSelectedLot(std::uint32_t lot) {
 
 bool cSC4View3DWin::SetZoom(int zoom) {
     // 0x100781e1a: clamp to +0x520 / +0x524, then ask the renderer.
+    if (platform::OnSimThread() && AskView(zoom, 0, 0)) return true;   // port: the next step makes it, as a zoom of the player's
     int clamped = zoom;
     if (zoomMin_ > zoom) clamped = zoomMin_;
     else if (zoomMax_ <= zoom) clamped = zoomMax_;
@@ -1470,7 +1471,7 @@ bool cSC4View3DWin::Scrolls() const { return scrolling_ || edgeScrollX_ != 0 || 
 bool cSC4View3DWin::AskView(std::optional<int> zoom, int zoomBy, int turnBy) {
     int asked = 0, rotation = 0;
     if (!host_ || !host_->AskedView(asked, rotation)) return false;
-    host_->AskView(std::max(zoomMin_, std::min(zoom.value_or(asked) + zoomBy, zoomMax_)), (rotation + turnBy) & 3);
+    host_->AskView(std::max(zoomMin_.load(), std::min(zoom.value_or(asked) + zoomBy, zoomMax_.load())), (rotation + turnBy) & 3);
     if (zoom && moderncamera::On()) AskCamera({.level = true});
     return true;
 }
@@ -1987,13 +1988,20 @@ void cSC4View3DWin::ShowMissionStatusPanel(std::uint32_t id) {
 // i386 0x0051ef18: the countdown "MM:SS" (hours dropped) in text 0x4c081a8e while the active situation has a time limit;
 // red in the last minute, then from 20 s down blinking (red on odd seconds). Empty with no limit or no situation.
 void cSC4View3DWin::UpdateMissionStatusPanel() {
+    IView3DWinHost::MissionPanelState state;
+    if (!missionPanel_) return;
+    if (host_ && host_->MissionPanelStateNow(state) && state.active)
+        ShowMissionClock(true, static_cast<std::int32_t>(state.timeLimitSeconds),
+                         static_cast<std::int32_t>(static_cast<std::uint32_t>(static_cast<std::int64_t>(state.timeRemainingSeconds))));
+    else ShowMissionClock(false, 0, 0);
+}
+
+void cSC4View3DWin::ShowMissionClock(bool active, std::int32_t limit, std::int32_t remaining) {
     if (!missionPanel_) return;
     cRZString text;
     std::uint32_t color = kMissionTimerDefault;
-    IView3DWinHost::MissionPanelState state;
-    if (host_ && host_->MissionPanelStateNow(state) && state.active) {
-        const auto remaining = static_cast<std::int32_t>(static_cast<std::uint32_t>(static_cast<std::int64_t>(state.timeRemainingSeconds)));
-        if (static_cast<std::int32_t>(state.timeLimitSeconds) > 0) {
+    if (active) {
+        if (limit > 0) {
             const std::int32_t clamped = remaining < 0 ? 0 : remaining;
             const std::int32_t inHour = clamped - (clamped / 3600) * 3600;
             text.Sprintf("%02.2d:%02.2d", inHour / 60, inHour % 60);

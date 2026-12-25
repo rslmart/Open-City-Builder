@@ -96,6 +96,7 @@
 #include "sc4/SC4UI.h"
 #include "sc4/ViewInputControlQuery.h"
 #include "sc4/ViewInputControlPlaceLot.h"
+#include "sc4/ViewInputControlPlayerDrive.h"
 #include "sc4/ViewInputControlSignTool.h"
 #include "sc4/GamePreferencesWinProc.h"
 #include "platform/GameDataPath.h"
@@ -957,6 +958,7 @@ struct StubView3DWin final : IView3DWinHost {
     void OnView3DShutdown() override {
         platform::ToolEventQueue().Drop();
         platform::ToolReplyQueue().Drop();
+        sc4::ClosePlayerDriveDashboard();
         simulator_.Forget();
         platform::CityHandStep(false);
         if (SL::spMS2) static_cast<cGZMessageServer2*>(SL::spMS2)->DropHeld();

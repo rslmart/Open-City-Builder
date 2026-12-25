@@ -21,11 +21,7 @@ bool IsMainSide(cIGZMessageTarget2* target) {
     return entry->second;
 }
 
-bool TicksOnMain(cIGZMessageTarget2* target) {
-    if (!IsMainSide(target)) return false;
-    auto* tool = dynamic_cast<sc4::cSC4ViewInputControl*>(target);
-    return !tool || !tool->TicksInStep();
-}
+bool TicksOnMain(cIGZMessageTarget2* target) { return IsMainSide(target) && !dynamic_cast<sc4::cSC4ViewInputControl*>(target); }
 
 bool TicksInTurns(cIGZMessageTarget2* target) { return TicksOnMain(target) && !dynamic_cast<platform::TicksWithoutCity*>(target); }
 

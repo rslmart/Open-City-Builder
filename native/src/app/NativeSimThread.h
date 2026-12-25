@@ -31,8 +31,8 @@ std::string WhyHeld(WinMgr& mgr, sc4::cSC4View3DWin* view, const cGZMessage& mes
 // the city view's tools and what platform/MainSide.h marks. All others are the city's,
 // and the window procedures that it marks so.
 bool IsMainSide(cIGZMessageTarget2* target);
-// Those of them whose animation tick is the main thread's too: not the tools', which are ticked in the city's step (all but one that draws windows
-// there, cSC4ViewInputControl::TicksInStep). The messages to a tool wait for the main thread all the same.
+// Those of them whose animation tick is the main thread's too: not the tools', which are ticked in the city's step. The messages to a tool
+// wait for the main thread all the same.
 bool TicksOnMain(cIGZMessageTarget2* target);
 // ... and those of these that are ticked in turns only: not the windows that need no city for it (platform/MainSide.h, TicksWithoutCity).
 bool TicksInTurns(cIGZMessageTarget2* target);

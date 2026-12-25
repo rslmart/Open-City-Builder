@@ -2,13 +2,16 @@
 
 #include "sc4/TrainJunctionView.h"
 #include "platform/Unwired.h"
+#include "platform/ToolEvents.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
+#include "rz/cRZAutoRefCount.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/AutomataDriveParams.h"
 #include "sc4/AutomataStates.h"
@@ -20,6 +23,7 @@
 #include "gz/WinGen.h"
 #include "gz/WinInterfaces.h"
 #include "gz/WinKnob.h"
+#include "gz/WinProc.h"
 #include "gz/WinText.h"
 #include "gz/WinUtils.h"
 #include "gz/cGZPersistResourceKey.h"
@@ -64,11 +68,11 @@ template <class T> T* DashboardChild(cIGZWin* dashboard, std::uint32_t id, std::
     const bool ok = recursive ? dashboard->GetChildAsRecursive(id, iid, &out) : dashboard->GetChildAs(id, iid, &out);
     return ok ? static_cast<T*>(out) : nullptr;
 }
-void SetKnob(cIGZWin* dashboard, std::uint32_t id, float minimum, float maximum, float value) {
+void SetKnob(cIGZWin* dashboard, std::uint32_t id, const PlayerDriveRecord::Knob& shown) {
     if (auto* knob = DashboardChild<gz::cIGZWinKnob>(dashboard, id, gz::kGZIID_cIGZWinKnob)) {
-        knob->SetMinValue(minimum);
-        knob->SetMaxValue(maximum);
-        knob->SetValue(value);
+        knob->SetMinValue(shown.minimum);
+        knob->SetMaxValue(shown.maximum);
+        knob->SetValue(shown.value);
         knob->Release();
     }
 }
@@ -99,10 +103,41 @@ void AemsEnd(std::uint32_t event) { if (cISC4AEMSEvents* a = Aems()) a->EndSound
 tAutomataStatePlayerDrive* DriveState(cSC4Automaton* automaton) {
     return automaton ? static_cast<tAutomataStatePlayerDrive*>(automaton->FindState(kStatePlayerDrive)) : nullptr;
 }
+// The dashboard and the key help (+0xa4 / +0xa8) with their procedure (+0x2c in the original: the tool itself). Port: the main thread's alone.
+// Each call says for which drive; one for another than the windows show comes too late and does nothing.
+struct DashboardWindows final : gz::cIGZWinProc, platform::HearsInput {
+    std::uint32_t drive = 0;
+    cIGZWin* window = nullptr;   // both counted
+    cIGZWin* help = nullptr;     // the key help panel 0xec1a5cbf
+    PlayerDriveRecord shown;
+
+    bool QueryInterface(std::uint32_t iid, void** out) override {
+        if (iid != gz::kGZIID_cIGZWinProc && iid != 1) return false;
+        *out = static_cast<gz::cIGZWinProc*>(this);
+        return true;
+    }
+    std::uint32_t AddRef() override { return 1; }
+    std::uint32_t Release() override { return 1; }
+    bool HearsFree(const cGZMessage&) const override { return true; }
+    bool DoWinProcMessage(cIGZWin*, cGZMessage& message) override;
+    void Open(std::uint32_t number, const IPlayerDriveHost::Dashboard& spec);
+    void Remove();
+    void Close(std::uint32_t number);
+    void Show(std::uint32_t number, const PlayerDriveRecord& record);
+    void Toggle(std::uint32_t number, std::uint32_t command);
+} g_dashboard;
+
+template <class Call> void TellWindows(Call&& call) { platform::ToolReplyQueue().Make(std::forward<Call>(call)); }
+void CheckSteeringButton(std::uint32_t drive, std::uint32_t command, bool checked) {
+    TellWindows([=] { if (drive == g_dashboard.drive) SetDashboardButtonChecked(g_dashboard.window, command == 2 ? kDashboardLeftButton : kDashboardRightButton, checked); });
+}
 }  // namespace
 
 IPlayerDriveHost* PlayerDriveHost() { return g_host; }
 void SetPlayerDriveHost(IPlayerDriveHost* host) { g_host = host; }
+void ClosePlayerDriveDashboard() { g_dashboard.Remove(); }
+cIGZWin* cSC4ViewInputControlPlayerDrive::DashboardWindow() { return g_dashboard.window; }
+cIGZWin* cSC4ViewInputControlPlayerDrive::DashboardHelpWindow() { return g_dashboard.help; }
 
 // 0x004b70fa: the tool id 0x2b709676 and the default cursor; everything else starts empty.
 cSC4ViewInputControlPlayerDrive::cSC4ViewInputControlPlayerDrive() {
@@ -111,8 +146,6 @@ cSC4ViewInputControlPlayerDrive::cSC4ViewInputControlPlayerDrive() {
 }
 
 cSC4ViewInputControlPlayerDrive::~cSC4ViewInputControlPlayerDrive() {
-    if (dashboard_) dashboard_->Release();
-    if (dashboardHelp_) dashboardHelp_->Release();
     if (automaton_) automaton_->Release();
     if (rollover_) rollover_->Release();
     for (cIGZMessageTarget2* target : callbacks_)
@@ -311,14 +344,19 @@ void cSC4ViewInputControlPlayerDrive::EnterChoosingMode() {
 }
 
 // 0x004b3f32: the exit callback, a disabled automaton is removed, the tracking ends, the disaster layer comes back and the
-// view drops the tool.
+// view drops the tool. Port: a step (the vehicle went, the 9 s are over) does not change the view's tools: that goes behind it, with the tools' events.
 void cSC4ViewInputControlPlayerDrive::EndInput() {
+    if (ending_) return;
     SendCallbackMessage(static_cast<std::uint32_t>(ePlayerDriveCallback::kExit), 0);
     if (automaton_ && automaton_->GetDisabled()) automaton_->Remove(false);
     StopTracking();
     StopRollover();
     if (g_host) g_host->SetDisasterLayerActive(true);
-    cSC4ViewInputControl::EndInput();
+    if (!platform::OnSimThread() || platform::ToolEventQueue().Handling()) return cSC4ViewInputControl::EndInput();
+    ending_ = true;
+    platform::CityCall([self = cRZAutoRefCount<cSC4ViewInputControlPlayerDrive>(this)] {
+        if (self->initialized_) self->cSC4ViewInputControl::EndInput();   // else another tool has taken its place
+    }, true);
 }
 
 // 0x004b5184: takes over the driving automaton of `automaton` (FindDrivingAutomaton: the engine of a train): the disaster
@@ -377,74 +415,77 @@ void cSC4ViewInputControlPlayerDrive::EnterDrivingMode(cSC4Automaton* automaton,
 // view's bottom center. The key help panel (instance 0x8c1a5c9f, window 0xec1a5cbf) starts hidden at the same place. Then
 // the view shows the mission status panel.
 void cSC4ViewInputControlPlayerDrive::ShowUI(std::uint32_t id) {
-    if (!g_host) return;
-    std::uint32_t missionPanel = 0;
+    if (!g_host || (drive_ && (platform::OnSimThread() || g_dashboard.window))) return;
     IPlayerDriveHost::Dashboard spec;
-    if (!dashboard_ && g_host->DashboardExemplar(id, spec)) {
-        missionPanel = spec.missionPanel;
-        cIGZWin* view = g_host->ViewWindow();
-        dashboard_ = g_host->CreateWindowFromScript(cGZPersistResourceKey{0, kDashboardGroup, spec.windowInstance}, view, kDashboardWindowId);
-        if (dashboard_) {
-            for (std::size_t i = 0; i < spec.dialIds.size() && i < spec.dialImages.size() && i < spec.dialFrames.size(); ++i) {
-                auto* dial = DashboardChild<gz::cIGZWinKnob>(dashboard_, spec.dialIds[i], gz::kGZIID_cIGZWinKnob);
-                if (!dial) continue;
-                cIGZBuffer* image = g_host->DashboardImage(spec.dialImages[i]);
-                dial->SetKnobImage(image);
-                if (image) image->Release();
-                dial->SetFrameCount(spec.dialFrames[i]);
-                dial->Release();
-            }
-            void* gen = nullptr;
-            if (dashboard_->QueryInterface(gz::kGZIID_cIGZWinGen, &gen) && gen) {
-                static_cast<gz::cIGZWinGen*>(gen)->SetWinProc(&dashboardProc_);
+    if (!g_host->DashboardExemplar(id, spec)) return;
+    static std::uint32_t drives = 0;   // with the city
+    drive_ = ++drives;
+    sent_ = {};
+    TellWindows([drive = drive_, spec] { g_dashboard.Open(drive, spec); });
+}
+
+void DashboardWindows::Open(std::uint32_t number, const IPlayerDriveHost::Dashboard& spec) {
+    Remove();   // what another drive left
+    drive = number;
+    shown = {};
+    cIGZWin* view = g_host->ViewWindow();
+    window = g_host->CreateWindowFromScript(cGZPersistResourceKey{0, kDashboardGroup, spec.windowInstance}, view, kDashboardWindowId);
+    if (window) {
+        for (std::size_t i = 0; i < spec.dialIds.size() && i < spec.dialImages.size() && i < spec.dialFrames.size(); ++i) {
+            auto* dial = DashboardChild<gz::cIGZWinKnob>(window, spec.dialIds[i], gz::kGZIID_cIGZWinKnob);
+            if (!dial) continue;
+            cIGZBuffer* image = g_host->DashboardImage(spec.dialImages[i]);
+            dial->SetKnobImage(image);
+            if (image) image->Release();
+            dial->SetFrameCount(spec.dialFrames[i]);
+            dial->Release();
+        }
+        void* gen = nullptr;
+        if (window->QueryInterface(gz::kGZIID_cIGZWinGen, &gen) && gen) {
+            static_cast<gz::cIGZWinGen*>(gen)->SetWinProc(this);
+            static_cast<gz::cIGZWinGen*>(gen)->Release();
+        }
+        if (auto* map = DashboardChild<cISC4WinMiniMap>(window, kDashboardMiniMapId, kMiniMapIID)) {
+            map->SetFlags(0x11, 0x10);
+            map->Release();
+        }
+        PlaceAtBottomCenter(window, view);
+        help = g_host->CreateWindowFromScript(cGZPersistResourceKey{0, kDashboardGroup, kDashboardHelpInstance}, view, kDashboardHelpWindowId);
+        if (help) {
+            help->HideWindow();
+            PlaceAtBottomCenter(help, view);
+            if (help->QueryInterface(gz::kGZIID_cIGZWinGen, &gen) && gen) {
+                static_cast<gz::cIGZWinGen*>(gen)->SetWinProc(this);
                 static_cast<gz::cIGZWinGen*>(gen)->Release();
-            }
-            if (auto* map = DashboardChild<cISC4WinMiniMap>(dashboard_, kDashboardMiniMapId, kMiniMapIID)) {
-                map->SetFlags(0x11, 0x10);
-                map->Release();
-            }
-            PlaceAtBottomCenter(dashboard_, view);
-            dashboardHelp_ = g_host->CreateWindowFromScript(cGZPersistResourceKey{0, kDashboardGroup, kDashboardHelpInstance}, view,
-                                                            kDashboardHelpWindowId);
-            if (dashboardHelp_) {
-                dashboardHelp_->HideWindow();
-                PlaceAtBottomCenter(dashboardHelp_, view);
-                if (dashboardHelp_->QueryInterface(gz::kGZIID_cIGZWinGen, &gen) && gen) {
-                    static_cast<gz::cIGZWinGen*>(gen)->SetWinProc(&dashboardProc_);
-                    static_cast<gz::cIGZWinGen*>(gen)->Release();
-                }
             }
         }
     }
-    if (missionPanel != 0) g_host->ShowMissionStatusPanel(missionPanel);
+    if (spec.missionPanel != 0) g_host->ShowMissionStatusPanel(spec.missionPanel);
 }
 
 // 0x004b38ee: both dashboard windows leave the view; the view hides the mission status panel.
 void cSC4ViewInputControlPlayerDrive::HideUI() {
     if (!g_host) return;
-    cIGZWin* view = g_host->ViewWindow();
-    for (cIGZWin** window : {&dashboard_, &dashboardHelp_}) {
-        if (!*window) continue;
-        if (view) view->ChildRemove(*window);
-        cIGZWin* old = *window;
-        *window = nullptr;
+    TellWindows([drive = std::exchange(drive_, 0u)] { g_dashboard.Close(drive); });
+}
+
+void DashboardWindows::Remove() {
+    platform::AssertMainSide("the drive's dashboard");
+    drive = 0;
+    cIGZWin* view = g_host ? g_host->ViewWindow() : nullptr;
+    for (cIGZWin** each : {&window, &help}) {
+        if (!*each) continue;
+        if (view) view->ChildRemove(*each);
+        cIGZWin* old = *each;
+        *each = nullptr;
         old->Release();
     }
+}
+
+void DashboardWindows::Close(std::uint32_t number) {   // 0: of a tool that never drove
+    if (number != drive) return;
+    Remove();
     g_host->HideMissionStatusPanel();
-}
-
-bool cSC4ViewInputControlPlayerDrive::DashboardProc::QueryInterface(std::uint32_t iid, void** out) {
-    if (iid == gz::kGZIID_cIGZWinProc || iid == 1) {
-        *out = static_cast<gz::cIGZWinProc*>(this);
-        AddRef();
-        return true;
-    }
-    return owner_->QueryInterface(iid, out);
-}
-
-bool cSC4ViewInputControlPlayerDrive::DashboardProc::DoWinProcMessage(cIGZWin*, cGZMessage& message) {
-    if (message.type != kWinProcButtonMessage || message.param1 != kWinProcButtonSender) return false;
-    return owner_->DoWinProcMessage(static_cast<std::uint32_t>(message.param2));
 }
 
 // 0x004b5aca: commands 0, 1, 2, 3, 5, 7 reach the automaton and start their AEMS events (1, 2, 3, 3, 6, 4); 2 and 3 press
@@ -457,7 +498,7 @@ bool cSC4ViewInputControlPlayerDrive::HandleDriveCommandKeyDown(std::uint32_t co
         case 1: event = kAemsReverse; break;
         case 2:
         case 3:
-            SetDashboardButtonChecked(dashboard_, command == 2 ? kDashboardLeftButton : kDashboardRightButton, true);
+            CheckSteeringButton(drive_, command, true);
             event = kAemsTurn;
             break;
         case 4:
@@ -497,7 +538,7 @@ bool cSC4ViewInputControlPlayerDrive::HandleDriveCommandKeyUp(std::uint32_t comm
         case 1: event = kAemsReverse; break;
         case 2:
         case 3:
-            SetDashboardButtonChecked(dashboard_, command == 2 ? kDashboardLeftButton : kDashboardRightButton, false);
+            CheckSteeringButton(drive_, command, false);
             event = kAemsTurn;
             break;
         case 4:
@@ -565,6 +606,10 @@ void TraceDriveKey(std::uint32_t key, int command, bool down) {
 }
 }  // namespace
 
+bool cSC4ViewInputControlPlayerDrive::TakesKeyOnSimThread(std::uint32_t key, std::uint32_t) {
+    return key == 0x1b || (g_host && g_host->DriveCommandForKey(key) != static_cast<int>(kPlayerDriveCommandCount));
+}
+
 // 0x004b5fb2: a repeated key (bit 0x40000000) is swallowed; Escape ends the tool; outside a mission countdown the scripts'
 // key map gives the command, its key effect runs and, unless that overrides it, the command.
 bool cSC4ViewInputControlPlayerDrive::OnKeyDown(std::uint32_t key, std::uint32_t modifiers) {
@@ -607,7 +652,7 @@ bool cSC4ViewInputControlPlayerDrive::OnMouseDownL(int x, int y, std::uint32_t m
         return true;
     }
     if (!IsDriveAutoValid()) {
-        if (!automaton_ && g_host) {
+        if (!automaton_ && g_host && !ending_) {
             if (cSC4Automaton* picked = g_host->PickAutomaton(x, y)) {
                 EnterDrivingMode(picked, true);
                 picked->Release();
@@ -670,17 +715,22 @@ bool cSC4ViewInputControlPlayerDrive::OnMouseMove(int x, int y, std::uint32_t mo
     return true;
 }
 
-// 0x004b3daa: the dashboard's buttons post the zoom-in / zoom-out commands and the two panel toggles.
-bool cSC4ViewInputControlPlayerDrive::DoWinProcMessage(std::uint32_t buttonId) {
+// 0x004b3daa: the dashboard's buttons post the zoom-in / zoom-out commands and the two panel toggles. Port: without the city the zoom goes
+// with the tools' events (PostCommand), and the panels change here.
+bool DashboardWindows::DoWinProcMessage(cIGZWin*, cGZMessage& message) {
+    if (message.type != kWinProcButtonMessage || message.param1 != kWinProcButtonSender) return false;
     std::uint32_t command = 0;
-    switch (buttonId) {
-        case 0x4992046a: command = 0x6a935cb7; break;
-        case 0xe9920494: command = 0x6a935cba; break;
-        case 0x2c16c9cb: command = 0xac1f0449; break;
-        case 0x4c1a5cc9: command = 0xcc1f0457; break;
-        default: return false;
+    switch (static_cast<std::uint32_t>(message.param2)) {
+        case kDashboardZoomInButton: command = 0x6a935cb7; break;
+        case kDashboardZoomOutButton: command = 0x6a935cba; break;
+        case 0x2c16c9cb: command = kPlayerDriveShowHelp; break;
+        case 0x4c1a5cc9: command = kPlayerDriveShowDashboard; break;
+        default:   // a lamp that was clicked shows the vehicle's state again at the next tick; the simulation thread sends no record for that
+            if (shown.state && platform::CityWorkerExists() && platform::CitySimThreadMode() == platform::SimThreadMode::Normal) Show(drive, PlayerDriveRecord(shown));
+            return false;
     }
-    if (g_host) g_host->PostCommand(command);
+    if (!platform::OwnsCityLock() && (command == kPlayerDriveShowHelp || command == kPlayerDriveShowDashboard)) Toggle(drive, command);
+    else if (g_host) g_host->PostCommand(command);
     return true;
 }
 
@@ -689,49 +739,87 @@ bool cSC4ViewInputControlPlayerDrive::DoWinProcMessage(std::uint32_t buttonId) {
 // "%.0f" and a knob 0..100 on the height's last hundred), the vehicle knobs the vehicle classes fill in the drive state
 // (pitch, the tank's barrel pitch / turret / velocity, the compass), the headlight button (flag 1 = toggle 4), the city's
 // money, and where the dashboard has it the ammunition (shells - shots fired) with the fire button checked while armed;
-// then, with or without a state, the view's mission status panel.
+// then, with or without a state, the view's mission status panel. Port: read here, shown by the windows; from the simulation thread only what changed.
 void cSC4ViewInputControlPlayerDrive::UpdateDashboard() {
-    if (!dashboard_ || !g_host) return;
+    if (!drive_ || !g_host) return;
+    PlayerDriveRecord now;
     if (tAutomataStatePlayerDrive* state = DriveState(automaton_)) {
-        SetKnob(dashboard_, kGaugeSpeed, 0.0f, speedReference_, static_cast<float>(automaton_->GetCurrentSpeed()));
+        const auto knob = [](const float (&v)[3]) { return PlayerDriveRecord::Knob{v[0], v[1], v[2]}; };
+        now.state = true;
+        now.speed = {0.0f, speedReference_, static_cast<float>(automaton_->GetCurrentSpeed())};
         float minimum = 0.0f;
         std::memcpy(&minimum, &state->value40, sizeof minimum);
         const float maximum = state->groupSpeed;
         const float speed = state->value3c;
-        const float throttle = minimum <= speed ? (speed <= maximum ? speed : maximum) : minimum;
-        SetKnob(dashboard_, kGaugeThrottle, minimum, maximum, throttle);
+        now.throttle = {minimum, maximum, minimum <= speed ? (speed <= maximum ? speed : maximum) : minimum};
         float position[3] = {0.0f, 0.0f, 0.0f};                  // automaton vslot 0x1c (i386)
         automaton_->GetPosition(position);
-        float altitude = position[1] - g_host->DriveGroundHeight(automaton_, position[0], position[2]);
+        now.altitude = position[1] - g_host->DriveGroundHeight(automaton_, position[0], position[2]);
+        now.pitch = {-kPitchGaugeLimit, kPitchGaugeLimit, state->pitchGauge};
+        now.barrelPitch = knob(state->barrelPitch);
+        now.barrelTurn = knob(state->barrelTurn);
+        now.compass = {state->compassMin, state->compassMax, state->compassValue};
+        now.barrelVelocity = knob(state->barrelVelocity);
+        now.lights = toggle44_;
+        now.money = g_host->CityMoney();
+        now.rounds = state->limit[tAutomataStatePlayerDrive::kFireCommand] - state->used[tAutomataStatePlayerDrive::kFireCommand];
+        now.armed = state->ready[tAutomataStatePlayerDrive::kFireCommand] != 0;
+    }
+    now.mission = g_host->MissionClock();
+    if (platform::OnSimThread() && now == sent_) return;
+    sent_ = now;
+    TellWindows([drive = drive_, now] { g_dashboard.Show(drive, now); });
+}
+
+void DashboardWindows::Show(std::uint32_t number, const PlayerDriveRecord& now) {
+    platform::AssertMainSide("the drive's dashboard");
+    if (number != drive || !window || !g_host) return;
+    shown = now;
+    if (now.state) {
+        SetKnob(window, kGaugeSpeed, now.speed);
+        SetKnob(window, kGaugeThrottle, now.throttle);
+        float altitude = now.altitude;
         cRZString text;
         text.Sprintf("%.0f", static_cast<double>(altitude));
-        SetText(dashboard_, kAltitudeText, text);
+        SetText(window, kAltitudeText, text);
         while (100.0f < altitude) altitude -= 100.0f;
-        SetKnob(dashboard_, kGaugeAltitude, 0.0f, 100.0f, altitude);
-        SetKnob(dashboard_, kGaugePitch, -kPitchGaugeLimit, kPitchGaugeLimit, state->pitchGauge);
-        SetKnob(dashboard_, kGaugeBarrelPitch, state->barrelPitch[0], state->barrelPitch[1], state->barrelPitch[2]);
-        SetKnob(dashboard_, kGaugeBarrelTurn, state->barrelTurn[0], state->barrelTurn[1], state->barrelTurn[2]);
-        SetKnob(dashboard_, kGaugeCompass, state->compassMin, state->compassMax, state->compassValue);
-        SetKnob(dashboard_, kGaugeBarrelVelocity, state->barrelVelocity[0], state->barrelVelocity[1], state->barrelVelocity[2]);
-        if (auto* lights = DashboardChild<gz::cIGZWinBtn>(dashboard_, kHeadlightButton, gz::kGZIID_cIGZWinBtn)) {
-            lights->SetBtnFlag(1, toggle44_);
+        SetKnob(window, kGaugeAltitude, {0.0f, 100.0f, altitude});
+        SetKnob(window, kGaugePitch, now.pitch);
+        SetKnob(window, kGaugeBarrelPitch, now.barrelPitch);
+        SetKnob(window, kGaugeBarrelTurn, now.barrelTurn);
+        SetKnob(window, kGaugeCompass, now.compass);
+        SetKnob(window, kGaugeBarrelVelocity, now.barrelVelocity);
+        if (auto* lights = DashboardChild<gz::cIGZWinBtn>(window, kHeadlightButton, gz::kGZIID_cIGZWinBtn)) {
+            lights->SetBtnFlag(1, now.lights);
             lights->Release();
         }
         cRZString money;
-        SC4MakeMoneyString(g_host->CityMoney(), money);
-        SetText(dashboard_, kMoneyText, money);
-        if (auto* ammo = DashboardChild<gz::cIGZWinText>(dashboard_, kAmmoText, gz::kGZIID_cIGZWinText, true)) {
+        SC4MakeMoneyString(now.money, money);
+        SetText(window, kMoneyText, money);
+        if (auto* ammo = DashboardChild<gz::cIGZWinText>(window, kAmmoText, gz::kGZIID_cIGZWinText, true)) {
             cRZString rounds;
-            rounds.Sprintf("%d", state->limit[tAutomataStatePlayerDrive::kFireCommand] - state->used[tAutomataStatePlayerDrive::kFireCommand]);
-            if (cIGZWin* window = ammo->AsIGZWin()) window->SetCaption(rounds);
+            rounds.Sprintf("%d", now.rounds);
+            if (cIGZWin* label = ammo->AsIGZWin()) label->SetCaption(rounds);
             ammo->Release();
-            if (auto* fire = DashboardChild<gz::cIGZWinBtn>(dashboard_, kFireButton, gz::kGZIID_cIGZWinBtn, true)) {
-                fire->SetChecked(state->ready[tAutomataStatePlayerDrive::kFireCommand] != 0);
+            if (auto* fire = DashboardChild<gz::cIGZWinBtn>(window, kFireButton, gz::kGZIID_cIGZWinBtn, true)) {
+                fire->SetChecked(now.armed);
                 fire->Release();
             }
         }
     }
-    g_host->UpdateMissionStatusPanel();
+    g_host->UpdateMissionStatusPanel(now.mission);
+}
+
+void DashboardWindows::Toggle(std::uint32_t number, std::uint32_t command) {
+    if (number != drive || !window) return;
+    const bool dashboard = command == kPlayerDriveShowDashboard || (command == kPlayerDriveToggleHelp && !window->IsVisible());
+    if (dashboard) {
+        window->ShowWindow();
+        if (help) help->HideWindow();
+    } else {
+        window->HideWindow();
+        if (help) help->ShowWindow();
+    }
 }
 
 // 0x004b63ca: per animation tick while the automaton is valid: the dashboard (UpdateDashboard), the AEMS velocity
@@ -779,22 +867,17 @@ bool cSC4ViewInputControlPlayerDrive::DoMessage(cIGZMessage2* message) {
         return true;
     }
     if (type == kPlayerDriveViewChanged) {                       // the zoom buttons follow what the view can still do
-        if (dashboard_ && g_host) {
-            nsGZWinUtils::SetWindowEnabled(dashboard_, kDashboardZoomInButton, g_host->CanZoomIn());
-            nsGZWinUtils::SetWindowEnabled(dashboard_, kDashboardZoomOutButton, g_host->CanZoomOut());
+        if (drive_ && g_host) {
+            TellWindows([drive = drive_, in = g_host->CanZoomIn(), out = g_host->CanZoomOut()] {
+                if (drive != g_dashboard.drive || !g_dashboard.window) return;
+                nsGZWinUtils::SetWindowEnabled(g_dashboard.window, kDashboardZoomInButton, in);
+                nsGZWinUtils::SetWindowEnabled(g_dashboard.window, kDashboardZoomOutButton, out);
+            });
         }
         return true;
     }
     if (type == kPlayerDriveShowHelp || type == kPlayerDriveShowDashboard || type == kPlayerDriveToggleHelp) {
-        if (!dashboard_) return true;
-        const bool showDashboard = type == kPlayerDriveShowDashboard || (type == kPlayerDriveToggleHelp && !dashboard_->IsVisible());
-        if (showDashboard) {
-            dashboard_->ShowWindow();
-            if (dashboardHelp_) dashboardHelp_->HideWindow();
-        } else {
-            dashboard_->HideWindow();
-            if (dashboardHelp_) dashboardHelp_->ShowWindow();
-        }
+        TellWindows([drive = drive_, type] { g_dashboard.Toggle(drive, type); });
         return true;
     }
     auto* standard = dynamic_cast<cIGZMessage2Standard*>(message);

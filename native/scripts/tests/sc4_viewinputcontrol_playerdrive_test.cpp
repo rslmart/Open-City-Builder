@@ -4,11 +4,15 @@
 // choosing mode's pause, Escape ending the tool (the exit callback, the automaton leaving, the view dropping the tool) and the
 // automaton's removal callback. The dashboard: its windows from the exemplar (dials, bottom-center placement, the hidden key
 // help panel, the mission status panel), the tick's gauges (speed, throttle, altitude, money, headlights), the steering
-// buttons, the panel toggles, the zoom buttons after a view change, its button procedure, and HideUI.
+// buttons, the panel toggles, the zoom buttons after a view change, its button procedure, and HideUI. Last, the same with the simulation thread
+// (built-in mod "simthread"): the tool there, its windows on the main thread.
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "rz/cRZMessage2Standard.h"
@@ -27,6 +31,8 @@
 #include <map>
 #include "sc4audio/AEMSEvents.h"
 #include "vic_fakes.h"
+#include "platform/ToolEvents.h"
+#include <SDL.h>
 #include "sc4/DrawContext.h"
 #include "sc4/TrainJunctionView.h"
 
@@ -86,7 +92,13 @@ struct View final : IViewInputView {
     bool QueryInterface(std::uint32_t, void**) override { return false; }
     std::uint32_t AddRef() override { return ++refs; }
     std::uint32_t Release() override { return --refs; }
-    void EndInput(int) override { ++endInputs; }
+    cSC4ViewInputControl* drops = nullptr;                          // the tool that goes, as the real view does it
+    std::atomic<int> ended{0};                                      // ... by the simulation thread, among the tools' events
+    void EndInput(int) override {
+        ++endInputs;
+        if (drops) std::exchange(drops, nullptr)->Shutdown();
+        if (platform::OnSimThread() && platform::ToolEventQueue().Handling()) ++ended;
+    }
     cSC4ViewInputControl* TopControl() override { return nullptr; }
 };
 
@@ -206,9 +218,13 @@ struct Host final : IViewInputHost, IPlayerDriveHost {
     bool CanZoomIn() override { return true; }
     bool CanZoomOut() override { return canZoomOut; }
     void ClearCursorText(std::uint32_t) override {}
-    void ShowMissionStatusPanel(std::uint32_t id) override { missionShown.push_back(id); }
-    void HideMissionStatusPanel() override { ++missionHides; }
-    void UpdateMissionStatusPanel() override { ++missionUpdates; }
+    std::atomic<int> wrongSide{0};   // a window reached from the simulation thread
+    void Window() { if (platform::OnSimThread()) ++wrongSide; }
+    void ShowMissionStatusPanel(std::uint32_t id) override { Window(); missionShown.push_back(id); }
+    void HideMissionStatusPanel() override { Window(); ++missionHides; }
+    PlayerDriveRecord::MissionClock clock, clockShown;
+    void UpdateMissionStatusPanel(const PlayerDriveRecord::MissionClock& c) override { Window(); ++missionUpdates; clockShown = c; }
+    PlayerDriveRecord::MissionClock MissionClock() override { return clock; }
     void HideDriveWindow() override {}
     void InstallKeyAccelerator(bool install) override { accelerator += install ? 1 : -1; }
     bool AllowMaxZoom() override { return false; }
@@ -249,6 +265,7 @@ struct Host final : IViewInputHost, IPlayerDriveHost {
     cIGZWin* ViewWindow() override { return viewWin; }
     bool DashboardExemplar(std::uint32_t id, Dashboard& out) override { exemplarRequests.push_back(id); out = dashboardSpec; return true; }
     cIGZWin* CreateWindowFromScript(const cGZPersistResourceKey& key, cIGZWin* parent, std::uint32_t id) override {
+        Window();
         scriptRequests.emplace_back(key, id);
         auto it = scripts.find(id);
         if (it == scripts.end()) return nullptr;
@@ -267,6 +284,202 @@ struct Host final : IViewInputHost, IPlayerDriveHost {
 float History(cSC4Automaton* a, int command) {
     auto* state = static_cast<tAutomataStatePlayerDrive*>(a->FindState(kStatePlayerDrive));
     return state ? state->history[command] : -99.0f;
+}
+
+// ---- with the simulation thread
+struct Hooks final : platform::CityWorkerHooks {
+    cSC4ViewInputControlPlayerDrive* tool = nullptr;   // this and the next with the city
+    std::function<void(int)> before;                   // what the city does before the tool's tick of this number
+    std::atomic<int> ticks{0};
+    cRZMessage2Standard tick;
+    bool CanTick() override { return false; }
+    double MsUntilTick() override { return 0; }
+    std::uint32_t Tick(std::uint32_t) override { return 0; }
+    void Step() override {
+        for (int i = 0; i < 20; ++i) {
+            if (before) before(ticks);
+            if (tool) tool->DoMessage(&tick);
+            ++ticks;
+        }
+    }
+    void HandleToolEvents() override {
+        platform::ToolEventQueue().Drain([&](const platform::ToolEvent& e) { return e.call || tool->TakesKeyOnSimThread(e.id, e.mods); },
+                                         [&](const platform::ToolEvent& e) { if (e.call) e.call(); else tool->OnKeyDown(e.id, e.mods); });
+    }
+};
+template <class Done>
+bool Within(Done done) {   // the main thread without the city; it does nothing, not even the replies
+    for (const double limit = platform::PerfNowMs() + 20000; platform::PerfNowMs() < limit; std::this_thread::sleep_for(std::chrono::milliseconds(1)))
+        if (done()) return true;
+    return false;
+}
+
+struct Drive {   // a tool of its own, a vehicle and new windows
+    Host& host;
+    cGZWin view;
+    cSC4Automaton* car;
+    cSC4ViewInputControlPlayerDrive* tool = nullptr;
+    FakeGenWindow *dash = nullptr, *help = nullptr;
+    gz::cGZWinKnob* speed = nullptr;
+    gz::cGZWinBtn* right = nullptr;
+    Drive(Host& h, IAutomatonHost& automata) : host(h), view(&h.mgr), car(new cSC4Automaton(&automata)) {
+        car->AddRef();
+        view.AddRef();
+        host.viewWin = &view;
+    }
+    void Start(cSC4Automaton* vehicle) {
+        dash = new FakeGenWindow(&host.mgr);
+        help = new FakeGenWindow(&host.mgr);
+        speed = new gz::cGZWinKnob(&host.mgr);
+        right = new gz::cGZWinBtn(&host.mgr);
+        speed->SetID(0x2bcb940b);   // the throttle's
+        right->SetID(0x6bcb93f5);
+        dash->ChildAdd(speed);
+        dash->ChildAdd(right);
+        host.scripts = {{0x4bcb938a, dash}, {0xec1a5cbf, help}};
+        tool = new cSC4ViewInputControlPlayerDrive();
+        tool->AddRef();
+        tool->Init();
+        tool->EnterDrivingMode(vehicle, true);
+        host.view.drops = tool;
+    }
+    void End() {
+        tool->Shutdown();
+        std::exchange(tool, nullptr)->Release();
+    }
+    tAutomataStatePlayerDrive* State() { return static_cast<tAutomataStatePlayerDrive*>(car->FindState(kStatePlayerDrive)); }
+    ~Drive() { car->Release(); }
+};
+
+void DriveOnSimThread(Host& host, IAutomatonHost& automata) {
+    platform::MarkMainThread();
+    Hooks hooks;
+    hooks.tick.SetType(0x86ad10ee);
+    platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
+    platform::ToolReplies& replies = platform::ToolReplyQueue();
+    platform::ToolEvents& events = platform::ToolEventQueue();
+    const auto steps = [&](bool on) { platform::CityLockData().stepsAlone = on; };
+
+    // 200 ticks with the main thread stopped: the drive and its sound go on, and what changed waits for the windows, once each time. They show it
+    // without the city.
+    Drive one(host, automata);
+    one.Start(one.car);
+    hooks.tool = one.tool;
+    CHECK(one.tool->DashboardWindow() == one.dash && one.view.GetChildCount() == 2);
+    one.State()->groupSpeed = 1.0f;
+    host.missionUpdates = 0;
+    hooks.before = [&](int i) {
+        if (i < 200 && i % 20 == 0) one.State()->value3c = 0.05f * float(i / 20 + 1);
+        host.clock = {true, 300, i < 200 ? 120 : 90};
+    };
+    steps(true);
+    {
+        const platform::CityReleaseWindow free;
+        CHECK(Within([&] { return hooks.ticks >= 220; }) && host.missionUpdates == 0 && one.speed->GetValue() == 0.0f);
+        replies.Run();
+        CHECK(!platform::OwnsCityLock() && host.missionUpdates == 11 && one.speed->GetValue() == 0.5f && host.clockShown.remaining == 90);
+    }
+    CHECK(std::fabs(host.aems.throttle - 0.5f) < 1e-6f && host.wrongSide == 0);
+
+    // The dashboard's buttons need no city: the key help comes at once, a zoom goes on as a command, a lamp shows the vehicle's state again.
+    host.commands.clear();
+    {
+        const platform::CityReleaseWindow free;
+        const auto click = [&](std::uint32_t button) {
+            cGZMessage m{3, 0x287259f6, button, 0};
+            auto* proc = one.dash->GetWinProc();
+            const auto* hears = dynamic_cast<const platform::HearsInput*>(proc);
+            CHECK(hears && hears->HearsFree(m));
+            proc->DoWinProcMessage(one.dash, m);
+        };
+        click(0x2c16c9cb);
+        CHECK(!one.dash->IsVisible() && one.help->IsVisible() && host.commands.empty());
+        click(0x4c1a5cc9);
+        click(0x4992046a);
+        CHECK(one.dash->IsVisible() && !one.help->IsVisible() && host.commands == std::vector<std::uint32_t>{0x6a935cb7});
+        one.speed->SetValue(0.0f);
+        click(0x0c16c9b9);
+        CHECK(one.speed->GetValue() == 0.5f);
+
+        // A drive command's key and Escape: the simulation thread takes them, and the tool goes there; its windows with the next replies.
+        events.Push({.kind = platform::ToolEventKind::KeyDown, .id = 'D'});
+        events.Push({.kind = platform::ToolEventKind::KeyDown, .id = 0x1b});
+        CHECK(Within([&] { return host.view.ended == 1; }) && one.tool->DashboardWindow() == one.dash && !one.right->IsChecked());
+        one.right->AddRef();
+        replies.Run();
+        CHECK(one.right->IsChecked() && !one.tool->DashboardWindow() && one.view.GetChildCount() == 0);
+        one.right->Release();
+    }
+    steps(false);
+    hooks.tool = nullptr;
+    one.End();
+
+    // The vehicle's final crash, in a step: the drive ends when 9 s of the clock are over, however many ticks that are, and behind the step.
+    Drive two(host, automata);
+    two.Start(two.car);
+    Callback exits;
+    two.tool->AddCallbackTarget(&exits);
+    hooks.tool = two.tool;
+    g_ticks = 1000;
+    bool crashed = false;
+    hooks.before = [&](int) {
+        if (!two.tool->DrivenAutomaton()) two.tool->EndInput();   // once more before the view has dropped it: it ends once
+        if (std::exchange(crashed, true)) return;
+        cRZMessage2Standard crash;
+        crash.SetType(kAutomatonMsgAutomaton);
+        crash.SetVoid1(two.car);
+        crash.SetData2(0xb);
+        two.tool->DoMessage(&crash);
+    };
+    const auto more = [&] {
+        steps(true);
+        const platform::CityReleaseWindow free;
+        return Within([&, from = hooks.ticks.load()] { return hooks.ticks >= from + 60; });
+    };
+    CHECK(more() && two.tool->CrashTimerRunning() && host.view.ended == 1);
+    g_ticks = 9990;
+    CHECK(more() && host.view.ended == 1 && two.tool->DrivenAutomaton() == two.car);
+    g_ticks = 10010;
+    CHECK(more() && host.view.ended == 2 && !two.tool->DrivenAutomaton() && host.view.endInputs == 4 && exits.events.size() == 1);
+    steps(false);
+    replies.Run();
+    CHECK(!two.tool->DashboardWindow() && two.view.GetChildCount() == 0);
+    hooks.before = nullptr;
+    hooks.tool = nullptr;
+    two.End();
+
+    // A drive ends and the next one starts before the first one's last record is shown: it is not shown on the second one's dashboard.
+    Drive three(host, automata), four(host, automata);
+    host.viewWin = &three.view;
+    three.Start(three.car);
+    three.State()->groupSpeed = 1.0f;
+    three.State()->value3c = 0.7f;
+    hooks.tool = three.tool;
+    CHECK(more());
+    steps(false);
+    three.End();
+    host.viewWin = &four.view;
+    four.Start(four.car);
+    replies.Run();
+    CHECK(four.tool->DashboardWindow() == four.dash && four.speed->GetValue() == 0.0f && three.view.GetChildCount() == 0);
+
+    // The city is left with the dashboard open: the drive ended, the replies that say so are dropped with the view, and what was sent before finds nothing.
+    hooks.tool = four.tool;
+    {
+        const platform::CityReleaseWindow free;
+        events.Push({.kind = platform::ToolEventKind::KeyDown, .id = 0x1b});
+        CHECK(Within([&] { return host.view.ended == 3; }));
+    }
+    CHECK(four.tool->DashboardWindow() == four.dash);
+    events.Drop();
+    replies.Drop();
+    ClosePlayerDriveDashboard();
+    CHECK(!four.tool->DashboardWindow() && !four.tool->DashboardHelpWindow() && four.view.GetChildCount() == 0);
+    replies.Run();
+    hooks.tool = nullptr;
+    four.End();
+    CHECK(host.wrongSide == 0);
+    platform::CityShutdownRelease();
 }
 
 }  // namespace
@@ -531,6 +744,7 @@ int main() {
     tool->Release();
     car->Release();
     bus->Release();
+    DriveOnSimThread(host, automatonHost);
     if (failures == 0) std::printf("sc4_viewinputcontrol_playerdrive: all checks passed\n");
     return failures == 0 ? 0 : 1;
 }
