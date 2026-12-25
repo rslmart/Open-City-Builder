@@ -136,6 +136,11 @@ void CheckSteeringButton(std::uint32_t drive, std::uint32_t command, bool checke
 IPlayerDriveHost* PlayerDriveHost() { return g_host; }
 void SetPlayerDriveHost(IPlayerDriveHost* host) { g_host = host; }
 void ClosePlayerDriveDashboard() { g_dashboard.Remove(); }
+bool ShowPlayerDrivePanel(std::uint32_t command) {
+    if (std::find(std::begin(kPlayerDriveCommandTable), std::end(kPlayerDriveCommandTable), command) == std::end(kPlayerDriveCommandTable)) return false;
+    g_dashboard.Toggle(g_dashboard.drive, command);
+    return true;
+}
 cIGZWin* cSC4ViewInputControlPlayerDrive::DashboardWindow() { return g_dashboard.window; }
 cIGZWin* cSC4ViewInputControlPlayerDrive::DashboardHelpWindow() { return g_dashboard.help; }
 

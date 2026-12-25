@@ -96,7 +96,8 @@ std::string WhyHeld(WinMgr& mgr, sc4::cSC4View3DWin* view, const cGZMessage& mes
     if (key && !window && message.param3) window = mgr.KeyNeedsCity({kGZMsgCharacter, message.param3, 0, 0});   // sent behind it
     if (!window) return {};
     if (window != view->AsIGZWin()) return windowName(window);
-    if (key) return named(tools.noKeys, "keys");
+    if (key) return named(tools.noKeys, "tools");
+    if (message.type == kGZMsgMouseWheel) return "view";
     const bool pressed = message.type == kGZMsgMouseDownL || message.type == kGZMsgMouseUpL || (message.param3 >> 16 & 0x10) != 0;
     return named(pressed ? tools.noPress : tools.noHover, "tools");
 }

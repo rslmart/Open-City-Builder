@@ -31,6 +31,7 @@
 #include "app/NativeBoot.h"
 #include "app/NativeInput.h"
 #include "app/NativeSimThread.h"
+#include "app/ToolDialog.h"
 #include "app/NativeWinMgr.h"
 #include "sc4/ServiceLocator.h"
 #include "app/SimulatorView.h"
@@ -939,6 +940,9 @@ struct FakeHost final : IView3DWinHost {
     void CityWork(const char* what) { cityWorks += platform::OnSimThread() ? "s:" : platform::OwnsCityLock() ? "m:" : "no city:"; cityWorks += what; }
     void GoToNextDisaster() override { CityWork("disaster "); }
     void ShowMyStreetSim() override { CityWork("street "); }
+    bool AnimationSystemPaused() override { return cityWorks.ends_with("animation "); }
+    void PauseAnimationSystem(bool pause) override { CityWork(pause ? "animation " : "goes on "); }
+    void StepAnimationSystem() override { CityWork("picture "); }
     void RunPreferencesDialog(int which) override { CityWork(which == 0 ? "game " : which == 1 ? "video " : "audio "); }
     int CityPopulation() override { return population; }
     std::int64_t CityFunds() override { heldReads += notices == 1; return funds; }
@@ -1606,6 +1610,7 @@ void InputFrame() {
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
     fakeinput::Pump();
     const platform::NestScope nest;
+    native::ShowAskedDialogs(&native::HandleToolEvents, nullptr, &native::PublishToolState);
     if (native::FreeOfCity() && (native::HeldWantsCity() || platform::ToolEventQueue().AwaitsMain()))
         native::TakeCityFor(platform::ToolEventQueue().AwaitsMain() ? platform::ToolEventQueue().AwaitsMain() : "left:keys", &native::HandleToolEvents, nullptr, [] { fakeinput::Release(); native::ActiveWinMgr()->Pump(); },
                             &native::PublishToolState);
@@ -1800,6 +1805,71 @@ std::vector<std::string> Pans(FakeHost& host, ToolThread* hooks) {
     host.scrolls = false;
     return out;
 }
+// A key that picks a tool, right behind a click, goes the way of the tool's button: made there, and nobody takes the city. `above`: the command that a
+// window above the view has for all keys.
+template <class Stalls, class GoesOn, class Frames>
+void TestToolKeys(cSC4View3DWin& city, TestControl& tool, ControlLog& log, FakeHost& host, std::uint32_t& above, int& takes, Stalls& stalls, GoesOn& goesOn, Frames& frames) {
+    using fakeinput::Key, fakeinput::Left, fakeinput::Pump;
+    auto& queue = platform::ToolEventQueue();
+    const auto own = [&](auto&& what) {   // the test's own takes do not count
+        const int before = takes;
+        { const platform::CityExclusive whole("test"); what(); native::PublishToolState(); }
+        takes = before;
+    };
+    const auto waits = [&](auto&& until) {
+        for (const double limit = platform::PerfNowMs() + 5000; !until() && platform::PerfNowMs() < limit;) std::this_thread::yield();
+        return until();
+    };
+    const auto done = [] { return !native::InputPending(); };
+    constexpr std::uint32_t kZone = 0x6a935d0b, kZoomIn = 0x6a935cb7, kContours = 0x2a94a04b;
+    ControlLog zone;
+    zone.hovers = zone.presses = zone.hearsKeys = zone.stacks = true;
+    host.toolToCreate = new TestControl(zone);
+    host.toolToCreate->AddRef();
+    const bool zones = std::exchange(host.canZone, true);
+    host.acceleratorCommands = takes = 0;
+    host.commands.clear();
+    for (const int way : {0, 1, 2}) {   // the view's own key, one of a window above, and the same while another window has the focus (cWinSC4App)
+        own([&] { log.stacks = true, log.heard.clear(), zone.heard.clear(); });
+        host.accelerator.found = way == 0;
+        host.accelerator.command = kZone;
+        above = way == 1 ? kZone : 0;
+        stalls();
+        Left(true, 20); Left(false, 20);
+        if (way < 2) Key(true, 0x43), Key(false, 0x43);
+        Pump();
+        if (way == 2) CHECK(!cSC4View3DWin::TakesCityAs(kZone) && !city.ProcessViewCommand(kZone, false));
+        CHECK(goesOn() && takes == 0 && host.commands.empty() && host.acceleratorCommands == 0);
+        own([&] {
+            CHECK(city.GetCurrentViewInputControl() == host.toolToCreate && (way == 2 || (log.heard.ends_with("s:key/0.0 ") && zone.heard == "s:keyup ")));
+            CHECK(city.SetCurrentViewInputControl(&tool, 2));
+        });
+    }
+    // where a tool of the stack cannot go there, the main thread makes it, by the name that the button's click has
+    own([&] { log.stacks = false; });
+    host.accelerator.found = true;
+    Key(true, 0x43); Pump();
+    CHECK(waits([&] { return queue.AwaitsMain() != nullptr; }) && std::string(queue.AwaitsMain()) == "tool:drive" && takes == 0);
+    CHECK(frames(done) && takes == 1 && host.acceleratorCommands == 1);
+    // a zoom where no step can make its picture: by a name of its own, by key, by wheel and by command; the contours by command need none
+    host.accelerator.command = kZoomIn;
+    Key(true, 0x43); Pump();
+    CHECK(waits([&] { return queue.AwaitsMain() != nullptr; }) && std::string(queue.AwaitsMain()) == "view" && platform::LeftAllowed("view") && frames(done));
+    CHECK(native::WhyHeld(*native::ActiveWinMgr(), &city, cGZMessage{kGZMsgMouseWheel, 20, 10, 0}) == "view");
+    host.contourAdds = takes = 0;
+    const int removed = host.contourRemoves;
+    stalls();
+    city.ProcessViewCommand(kContours, false);
+    CHECK(host.contourAdds + host.contourRemoves == removed);   // the city's owner makes it
+    CHECK(goesOn() && waits([&] { return queue.Empty(); }) && frames(done) && host.contourAdds + host.contourRemoves - removed == 1 && takes == 0);
+    city.ProcessViewCommand(kZoomIn, false);
+    CHECK(waits([&] { return queue.WaitsForTurn(); }) && std::string(queue.RefusedBy()) == "view");
+    own([] { native::HandleToolEvents(); });
+    CHECK(frames(done));
+    host.canZone = zones;
+    host.toolToCreate->Release();
+    host.toolToCreate = nullptr;
+}
 void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
     struct App final : cGZWin, platform::KeyCommands {
         std::string& heard;
@@ -1808,7 +1878,7 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
         App(cIGZWinMgr* mgr, std::string& log) : cGZWin(mgr), heard(log) {}
         bool InputFree(const cGZMessage& m) const override { return m.type != kGZMsgCommand; }
         bool KeyFree(const cGZMessage&) const override { return true; }
-        std::uint32_t command = 0x6a935e2a;   // of all keys down, and of Q up: the graphics options, for which the city is taken
+        std::uint32_t command = 0x6a935e45;   // of all keys down, and of Q up: the photo album, for which the city is taken
         std::uint32_t Command(std::uint32_t key, std::uint32_t, bool down) override { return down || key == 0x51 ? command : 0; }
         bool GZOnMouseMove(int, int, std::uint32_t) override {
             heard += "app:move/" + std::to_string(native::InputMods()) + " ";
@@ -1960,7 +2030,7 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
             took(log.heard);
             takes = 0;
             stalls();
-            for (const std::uint32_t command : {0x6a935cd8u, 0x6a935cadu, 0x6a935cb2u}) {
+            for (const std::uint32_t command : {0x6a935cd8u, 0x6a935cadu, 0x6a935cb2u, 0x6a935e1eu, 0x6a935e3fu, 0x6a9753eau, 0xcab22c64u, 0xac1f0449u}) {
                 host.accelerator.command = command;
                 Left(true, 20); Key(true, 0x43); Left(false, 20); pump();
                 CHECK(goesOn() && takes == 0 && host.commands.back() == command);
@@ -1987,12 +2057,19 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
                 CHECK(frames(done) && takes == 0);
             }
             CHECK(host.commands.empty() && host.acceleratorCommands == 0 && host.contourAdds == 1);
-            host.accelerator.command = 0x6a935e2a;   // the options: with the city, by the name that stays
+            // the options: a dialog, for which the city is taken by its name; the photos: by theirs
+            host.accelerator.command = 0x6a935e2a;
+            Key(true, 0x43); pump();
+            for (const double limit = platform::PerfNowMs() + 5000; !queue.Asks() && platform::PerfNowMs() < limit;) std::this_thread::yield();
+            CHECK(queue.Asks() && !queue.AwaitsMain() && takes == 0 && frames(done) && takes == 1 && std::exchange(host.acceleratorCommands, 0) == 1);
+            takes = 0;
+            host.accelerator.command = 0x6a935e45;
             Key(true, 0x43); pump();
             for (const double limit = platform::PerfNowMs() + 5000; !queue.AwaitsMain() && platform::PerfNowMs() < limit;) std::this_thread::yield();
             CHECK(queue.AwaitsMain() && std::string(queue.AwaitsMain()) == "command" && takes == 0);
             CHECK(frames(done) && takes == 1 && host.acceleratorCommands == 1);
             host.onCommand = nullptr;
+            TestToolKeys(*city, *tool, log, host, app->command, takes, stalls, goesOn, frames);
             host.accelerator.found = false;
             host.accelerator.command = 0x4242;
             city->SetKeyAccelerator(nullptr);
@@ -2531,6 +2608,16 @@ void TestLeftoverButtons(cSC4View3DWin& view, FakeMgr& mgr, ToolThread& hooks, F
     host.scriptWindows.erase(0xca35cbed);
     palette->Release();
     platform::ToolReplyQueue().Run();
+    // the keys that stop the animation and take it a picture on (a cheat's): the city's work, as with the mod off in the same order
+    const std::uint16_t cheat = std::exchange(View3DWinTestAccess::Unknown1c8(view), std::uint16_t{0x0101});
+    host.cityWorks.clear();
+    {
+        const platform::CityReleaseWindow free;
+        for (const std::uint32_t command : {0x6a9753edu, 0x6a9753eau, 0x6a9753eau}) CHECK(!cSC4View3DWin::TakesCityAs(command) && !view.ProcessViewCommand(command, false));
+        CHECK(settle());
+    }
+    CHECK(host.cityWorks == "s:picture s:animation s:goes on ");
+    View3DWinTestAccess::Unknown1c8(view) = cheat;
 
     // the options and the obliterate dialog: the click takes the city for them, behind what waits, and the simulation stands
     struct AskingUi final : CatalogUiHost {

@@ -548,30 +548,31 @@ static bool ZoomsOrTurns(std::uint32_t command) {
 }
 
 constexpr std::uint32_t kCentreOnCursor = 0x6a935ce5u;
-// ... and what the city's owner makes for a key without a tool: the drawing anew, the grid, the contours.
-static bool ForCitysOwner(std::uint32_t command) { return command == 0x6a9391a0u || command == 0x6a935ce8u || command == 0x2a94a04bu; }
+static bool OneOf(std::uint32_t command, std::initializer_list<std::uint32_t> list) { return std::find(list.begin(), list.end(), command) != list.end(); }
+// ... and what the city's owner makes without a tool: the drawing anew, the grid, the contours, the centre on the cursor.
+static bool ForCitysOwner(std::uint32_t command) { return OneOf(command, {0x6a9391a0u, 0x6a935ce8u, 0x2a94a04bu, kCentreOnCursor}); }
+// ... and the dialogs that take the city themselves: the options, obliterate.
+static bool OpensDialog(std::uint32_t command) { return OneOf(command, {0x6a935e2au, 0x6a935e2du, 0x6a935e34u, 0x2a94a5b6u}); }
 
 // The rest is the main thread's. A closed list: a thread-check build stops at a command that is not on it.
 const char* cSC4View3DWin::TakesCityAs(std::uint32_t command) {
-    const auto in = [command](std::initializer_list<std::uint32_t> list) { return std::find(list.begin(), list.end(), command) != list.end(); };
-    // Without the city, as their buttons: scroll and stop, one step, pause and the speeds, the four panels, the selector's arrows, the tool tips. No
-    // command here (a tool's key, or its lot is never set): to turn or place a lot, the region's bitmap.
-    if (in({0x6a935cd8u, 0x6a935cddu, 0x6a935ce0u, 0x6a935ce2u, 0x2a94826bu, 0x2a94826eu, 0x2a948272u, 0x2a948275u, 0x2a9484dau, 0x2a9484f2u, 0x2a9484ffu,
+    const auto in = [command](std::initializer_list<std::uint32_t> list) { return OneOf(command, list); };
+    if (ChangesTools(command) || ZoomsOrTurns(command) || ForCitysOwner(command) || OpensDialog(command)) return nullptr;   // ProcessViewCommand sends them on
+    // Without the city, as their buttons: scroll and stop, one step, pause and the speeds, the four panels, the selector's arrows, the tool tips, day and
+    // night, the toolbar, the animation, its recorder's window, the dashboard's. No command here (a tool's key, or its lot is never set): to turn or
+    // place a lot, the region's bitmap.
+    if (in({0x6a935e1eu, 0x6a935e21u, 0x6a935e27u, 0x6a935e3fu, 0x6a9753eau, 0x6a9753edu, 0xcab22c64u, 0xac1f0449u, 0xcc1f0457u, 0xac1f045du,
+            0x6a935cd8u, 0x6a935cddu, 0x6a935ce0u, 0x6a935ce2u, 0x2a94826bu, 0x2a94826eu, 0x2a948272u, 0x2a948275u, 0x2a9484dau, 0x2a9484f2u, 0x2a9484ffu,
             0x2a94850bu, 0x6a935cadu, 0x6a935cb0u, 0x6a935cb2u, 0x6a935cb5u, 0x6a935c34u, 0x6a935ca4u, 0x6a935ca8u, 0x6a935cabu, 0x0cbc4f01u, 0x0cbc4f02u,
             0x6aa9fe51u, 0x6a935cd5u, 0x6a935cd1u, 0xec3e82f8u, 0x6a9757c2u})) return nullptr;
     if (in({0x6a935e36u, 0x6a935e37u})) return "save";
     if (command == 0x6a935e39u) return "leave";
     if (command == 0x6a935e3cu) return "quit";
     if (command == 0x2a9496c9u) return "cheat";
-    if (ChangesTools(command)) return "keys";   // the stack is not the simulation thread's yet
 #if defined(OCB_THREADCHECK)
-    // the options, day and night, the toolbar, obliterate, the photos, the animation, the dashboard; zoom and turn while the drawing keeps no picture
-    if (platform::CityWorkerExists() && !ZoomsOrTurns(command) && !ForCitysOwner(command) &&
-        !in({0x6a935e2au, 0x6a935e2du, 0x6a935e34u, 0x6a935e1eu, 0x6a935e21u, 0x6a935e27u, 0x6a935e3fu, 0x2a94a5b6u, 0x6a935e45u, 0x6a935e4bu, 0x6a9753eau,
-             0x6a9753edu, 0xcab22c64u, 0xac1f0449u, 0xcc1f0457u, 0xac1f045du}))
-        platform::ThreadCheckFail("a key's command that is not on cSC4View3DWin::TakesCityAs' list");
+    if (platform::CityWorkerExists() && !in({0x6a935e45u, 0x6a935e4bu})) platform::ThreadCheckFail("a key's command that is not on cSC4View3DWin::TakesCityAs' list");
 #endif
-    return "command";
+    return "command";   // the photos: what they save is of one moment of the city
 }
 
 constexpr std::uint32_t kSignsToggle = 0xeb9541ebu;        // the signs palette's button
@@ -595,7 +596,7 @@ struct TerrainWork {
 // Without a turn: behind the mouse's events (platform/ToolEvents.h), with where the mouse is.
 void cSC4View3DWin::PushCommand(std::uint32_t id, std::uint32_t item) {
     platform::ToolEvent event{.kind = platform::ToolEventKind::Command, .id = id, .item = item};
-    if (host_) host_->CursorOverView(this, event.x, event.y);
+    if (host_) host_->CursorOverView(this, event.x, event.y), host_->ViewPlace(event);
     if (item != 0 || ChangesTools(id)) ++toolChoices_;   // the wheel's zoom chooses nothing
     platform::ToolEventQueue().Push(event);
 }
@@ -610,7 +611,8 @@ bool cSC4View3DWin::StackOnSimThread() const {
 
 // ProcessCommand's body (0x10078e2e0). The original's binary-search tree of compares is a flat switch here; every command returns 0.
 bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool param1, std::uint32_t item) {
-    if (WithoutTurn() && ChangesTools(command)) {
+    int asked = 0, turned = 0;
+    if (WithoutTurn() && (ChangesTools(command) || ForCitysOwner(command) || (ZoomsOrTurns(command) && !(host_ && host_->AskedView(asked, turned))))) {
         PushCommand(command, 0);
         return false;
     }
@@ -787,10 +789,10 @@ bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool 
 
         // --- the animation system (only with byte +0x1c8 set)
         case 0x6a9753ea:
-            if ((unknown1c8_ & 0xff) && host_) host_->PauseAnimationSystem(!host_->AnimationSystemPaused());
+            if ((unknown1c8_ & 0xff) && host_) platform::CityCall([host = host_] { host->PauseAnimationSystem(!host->AnimationSystemPaused()); });
             return false;
         case 0x6a9753ed:
-            if ((unknown1c8_ & 0xff) && host_) host_->StepAnimationSystem();
+            if ((unknown1c8_ & 0xff) && host_) platform::CityCall([host = host_] { host->StepAnimationSystem(); });
             return false;
 
         // --- dialogs and the app
@@ -1720,7 +1722,7 @@ bool cSC4View3DWin::ToolsTake(const platform::ToolEvent& event) const {
         int zoom = 0, rotation = 0;
         return ZoomsOrTurns(command) && host_ && host_->AskedView(zoom, rotation);
     };
-    if (event.kind == platform::ToolEventKind::Command) return event.item ? StackOnSimThread() : CommandOnSimThread(event.id) || zooms(event.id);
+    if (event.kind == platform::ToolEventKind::Command) return event.item ? StackOnSimThread() : CommandOnSimThread(event.id) || ForCitysOwner(event.id) || zooms(event.id);
     if (event.Key()) {   // all are taken (ToolsHandle), but an Escape that would end a tool which cannot go here
         if (event.kind != platform::ToolEventKind::KeyDown || event.id != 0x1b || tools_.empty()) return true;
         return !tools_.back() || !tools_.back()->TakesKeyOnSimThread(event.id, event.mods) || StackOnSimThread();
@@ -1752,25 +1754,30 @@ void cSC4View3DWin::ToolsHandle(const platform::ToolEvent& event) {
     if (event.kind == Move) return gone ? void() : ToolsMove(x, y, event.mods);
     if (event.kind == Exit) return ToolsExit();
     if (event.kind == UpL) return ToolsUpL(x, y, event.mods, event.late || gone);
+    if (event.kind == Command && event.id == kCentreOnCursor && !event.item) return gone ? void() : CentreOnGround(x, y);
     if (event.kind == Command) return event.item ? InvokeCatalogItemCommand(event.item, event.id, false) : (void)ProcessViewCommand(event.id, false);
     if (event.Key()) {
         const bool down = event.kind == KeyDown, simThread = platform::OnSimThread();
         // A tool that came after the event was queued may hear keys or characters with the main thread only: all of it goes there.
-        if (simThread && !ToolsNow().keys) return platform::ToolEventQueue().AwaitMain([this, event] { ToolsHandle(event); });
+        if (const platform::ToolState now = simThread ? ToolsNow() : platform::ToolState{.keys = true}; !now.keys)
+            return events.AwaitMain([this, event] { ToolsHandle(event); }, now.tutorial ? "tutorial" : now.noKeys ? now.noKeys : "tools");
         if (event.kind == Char) return (void)GZOnCharacter(static_cast<char>(event.id));
         if (down ? ProcessKeyDown(event.id, event.mods) : ProcessKeyUp(event.id, event.mods)) return;
         if (!simThread) return PassKeyOn(event.id, event.mods, down);
         if (event.ModifierKey()) return;   // no command is bound to one
         cGZMessage bound;
         const bool shortcut = keyAccelerator_ && keyAccelerator_->TestForAccelerator(event.id, event.mods, down, bound);
-        int zoom = 0, rotation = 0;   // one that changes the tools is made here, one that only zooms or turns the view by the next step
-        if (shortcut && bound.type == kCentreOnCursor) return gone ? void() : CentreOnGround(x, y);
-        if (shortcut && (CommandOnSimThread(bound.type) || ForCitysOwner(bound.type) || (ZoomsOrTurns(bound.type) && host_ && host_->AskedView(zoom, rotation))))
-            return (void)Shortcut(event.id, event.mods, down);
-        if (!shortcut && !event.above) return;   // the windows above have nothing for it either
+        const std::uint32_t command = shortcut ? bound.type : event.above;   // the view's, or that of a window above: made here if it is the city's
+        int zoom = 0, rotation = 0;   // (one that only zooms or turns the view: by the next step)
+        const bool views = ZoomsOrTurns(command), dialog = OpensDialog(command);
+        if (command == kCentreOnCursor) return gone ? void() : CentreOnGround(x, y);
+        if (CommandOnSimThread(command) || ForCitysOwner(command) || (views && host_ && host_->AskedView(zoom, rotation))) return (void)ProcessViewCommand(command, false);
+        if (!command) return;   // the windows above have nothing for it either
         // The rest is the main thread's, before the next input (native::WinMgr::InputMayGo) or with the city.
         const auto step = [this, id = event.id, mods = event.mods, down] { PassKeyOn(id, mods, down); };
-        if (const char* city = TakesCityAs(shortcut ? bound.type : event.above)) return platform::ToolEventQueue().AwaitMain(step, city);
+        if (views || ChangesTools(command)) return events.AwaitMain(step, views ? "view" : LeftName(event));   // as its button's click
+        if (dialog) return events.Ask([step] { step(); return platform::ToolEvents::Answer(); });
+        if (const char* city = TakesCityAs(command)) return events.AwaitMain(step, city);
         platform::ToolReplyQueue().Make([step, keys = platform::KeysToSend()] {
             const platform::InputScope scope(&keys);
             step();
@@ -1816,6 +1823,7 @@ const char* cSC4View3DWin::LeftName(const platform::ToolEvent& event) const {
         if (event.Key() || event.kind == platform::ToolEventKind::Command) return tool.StacksOnSimThread();
         return (event.Pressed() ? tool.PressOnSimThread() : tool.HoverOnSimThread()) && tool.TakesOnSimThread(event);
     };
+    if (event.kind == platform::ToolEventKind::Command && !event.item && ZoomsOrTurns(event.id)) return "view";
     for (const auto* list : {&tools_, &persistentTools_})
         for (auto tool = list->rbegin(); tool != list->rend(); ++tool)
             if (*tool && !takes(**tool)) return (*tool)->LeftName() ? (*tool)->LeftName() : "tools";
@@ -1825,8 +1833,7 @@ const char* cSC4View3DWin::LeftName(const platform::ToolEvent& event) const {
 bool cSC4View3DWin::Shortcut(std::uint32_t key, std::uint32_t modifiers, bool down) {
     cGZMessage accelerator;   // the command id and its three parameters (Windows: the message overload, vslot 0x24)
     if (!keyAccelerator_ || !keyAccelerator_->TestForAccelerator(key, modifiers, down, accelerator)) return false;
-    if (platform::OnSimThread()) ProcessViewCommand(accelerator.type, false);   // ToolsTake: one of the view's own
-    else if (host_ && WithoutTurn()) host_->ExecuteCommand(accelerator.type);   // TakesCityAs: as a button's
+    if (host_ && WithoutTurn()) host_->ExecuteCommand(accelerator.type);   // TakesCityAs: as a button's
     else if (host_) host_->ExecuteAcceleratorCommand(accelerator.type, static_cast<std::uint32_t>(accelerator.param1),
                                                 static_cast<std::uint32_t>(accelerator.param2), static_cast<std::uint32_t>(accelerator.param3));
     return true;
