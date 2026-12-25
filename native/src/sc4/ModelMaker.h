@@ -513,6 +513,7 @@ public:
     int DeferredDepth() const { return deferredDepth_; }
     const std::vector<DeferredOccupantOperation>& DeferredOperations() const { return deferred_; }
     const SC4RectT<int>& LoadRect() const { return loadRect_; }
+    const SC4RectT<int>& GroundRect() const { return groundRect_; }
     const SC4RectT<int>& CityRect() const { return cityRect_; }
     int LoadRadius(int zoom) const { return zoom >= 0 && zoom < 5 ? loadRadius_[zoom] : 0; }
     std::uint32_t ZoomMask() const { return zoomMask_; }

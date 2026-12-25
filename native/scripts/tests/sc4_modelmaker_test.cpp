@@ -1318,6 +1318,7 @@ int main() {
         CHECK(maker->LoadRect().z0 == 30 - 8);
         CHECK(maker->LoadRect().x1 == 40 + 8);
         CHECK(maker->LoadRect().z1 == 50 + 8);
+        CHECK(maker->GroundRect().x0 == 20 && maker->GroundRect().z0 == 30 && maker->GroundRect().x1 == 40 && maker->GroundRect().z1 == 50);   // in view
 
         auto* placeable = new FakePlaceable();
         auto* occupant = new FakeOccupant();
