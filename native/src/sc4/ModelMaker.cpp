@@ -2258,7 +2258,7 @@ void cSC4ModelMaker::UnloadUnnecessaryModels() {
         }
         occupantManager_->ReleaseOccupantList(list);
     }
-    // Windows 0x00492706 (vslot 0xac of the manager at +0x10): the resources of the unloaded models go. A running load goes on.
+    // Windows 0x00492706: the resource manager drops what nothing uses any more; a load under way goes on
     if (resourceManager_) resourceManager_->ForceGarbageCollection();
 }
 

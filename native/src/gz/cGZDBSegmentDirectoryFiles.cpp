@@ -240,6 +240,7 @@ void cGZDBSegmentDirectoryFiles::StartBackgroundThread() {
         const std::int32_t seconds = random_.RandomSint32RangeUniform(static_cast<std::int32_t>(detectionInterval_),
                                                                       static_cast<std::int32_t>(detectionInterval_) * 2);
         timer_.SetCallbackFunction(&StaticBackgroundThreadFunction, this);
+        timer_.SetSide(cRZCallbackTimer::kCity);   // port: it changes the segment's records
         timer_.StartOneShot(static_cast<std::uint32_t>(seconds) * 1000u,
                             static_cast<cIGZPersistDBSegmentDirectoryFiles*>(this));
     }

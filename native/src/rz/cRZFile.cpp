@@ -447,13 +447,30 @@ bool cRZFile::Remove() {
     return rc == 0;
 }
 
+#if !defined(_WIN32)
+// The two paths name one file (the same path, or two spellings of it on a volume that ignores case).
+static bool SameFile(const char* a, const char* b) {
+    struct stat first, second;
+    return ::stat(a, &first) == 0 && ::stat(b, &second) == 0 && first.st_dev == second.st_dev && first.st_ino == second.st_ino;
+}
+#endif
+
 // rename(2), and across filesystems (EXDEV) a copy then a remove: the original's MoveFile moves files between volumes,
 // and the temporary directory (/tmp, often a tmpfs) is rarely on the filesystem the saves live on.
+// The original's move (Windows 0x0091a225: MoveFileEx with MOVEFILE_COPY_ALLOWED alone) fails when another file has the
+// new name. rename(2) would replace that file, so the name is looked at first (the Windows rename fails by itself).
 static bool MovePath(const char* from, const char* to) {
+#if !defined(_WIN32)
+    struct stat taken;
+    if (::lstat(to, &taken) == 0 && !SameFile(from, to)) {
+        errno = EEXIST;
+        return false;
+    }
+#endif
     if (::rename(from, to) == 0) return true;
     if (errno != EXDEV) return false;
     std::error_code error;
-    std::filesystem::copy_file(from, to, std::filesystem::copy_options::overwrite_existing, error);
+    std::filesystem::copy_file(from, to, std::filesystem::copy_options::none, error);
     if (error) { std::filesystem::remove(to, error); errno = EXDEV; return false; }
     return ::unlink(from) == 0 || errno == ENOENT;
 }
@@ -546,28 +563,40 @@ bool cRZFile::FileExists(const cIGZString& path) {
     return ::stat(NativePath(path), &st) == 0;
 }
 
+// Windows 0x0091a2f9: CopyFile(source, dest, bFailIfExists = !overwrite). It copies every file it is given, and a copy it
+// cannot finish (a full disk) fails and leaves no file behind.
 bool cRZFile::Copy(const cIGZString& source, const cIGZString& dest, bool overwrite) {
-    // Finder metadata is silently skipped (port: the file's own name; the original skips any path with the text in it)
-    const std::string name = source.ToChar();
-    if (name.compare(name.rfind('/') + 1, std::string::npos, ".DS_Store") == 0) return true;
+#if !defined(_WIN32)
+    if (SameFile(NativePath(source), NativePath(dest))) return false;   // CopyFile refuses a file as its own copy
+#endif
     int in = ::open(NativePath(source), kOpenBinary);
     if (in == -1) return false;
-    // Windows 0x0091a2f9: CopyFileA(.., bFailIfExists = !overwrite)
-    int out = ::open(NativePath(dest), kOpenWriteOnly | kOpenCreate | (overwrite ? kOpenTruncate : kOpenExclusive) | kOpenBinary, kFilePermissions);   // macOS 0x601
-    bool ok = false;
-    if (out != -1) {
-        std::vector<std::uint8_t> chunk(0x40000);
-        while (true) {
-            ssize_t n = ::read(in, chunk.data(), chunk.size());
-            if (n == -1) break;
-            if (n == 0) { ok = true; break; }
-            // port: a short write (full disk) or a failed close is a failed copy; callers remove the source after a good one
-            if (::write(out, chunk.data(), static_cast<std::size_t>(n)) != n) break;
-        }
-        if (::close(out) != 0) ok = false;
-        if (!ok) Remove(dest);   // as CopyFileA: no cut-off file is left behind
+    int out = ::open(NativePath(dest), kOpenWriteOnly | kOpenCreate | kOpenBinary | (overwrite ? kOpenTruncate : kOpenExclusive), kFilePermissions);
+    if (out == -1) {
+        ::close(in);
+        return false;
     }
+    bool ok = false;
+    std::vector<std::uint8_t> chunk(0x40000);
+    for (;;) {
+        const ssize_t n = ::read(in, chunk.data(), chunk.size());
+        if (n == -1 && errno == EINTR) continue;
+        if (n <= 0) {
+            ok = n == 0;
+            break;
+        }
+        ssize_t done = 0;   // a write may take a part of the block
+        while (done < n) {
+            const ssize_t written = ::write(out, chunk.data() + done, static_cast<std::size_t>(n - done));
+            if (written == -1 && errno == EINTR) continue;
+            if (written <= 0) break;
+            done += written;
+        }
+        if (done < n) break;
+    }
+    if (::close(out) != 0) ok = false;   // a full disk can show only here
     ::close(in);
+    if (!ok) ::remove(NativePath(dest));
     return ok;
 }
 

@@ -43,6 +43,7 @@
 // sc4/CitySituationEntities.h, which the advice class already uses.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <list>
 #include <unordered_map>
 #include <unordered_set>
@@ -225,6 +226,8 @@ public:
     virtual cIGZMessageServer2* MessageServer() = 0;                        // SL::spMS2 (may be null)
     // Port (built-in mod "simthread"): on the simulation thread the message waits for the main thread's next turn (true). False: here.
     virtual bool WaitForTurn(cIGZMessageTarget2* target, cIGZMessage2* message) { (void)target; (void)message; return false; }
+    // ... and `call`: for windows, later.
+    virtual void InTurn(const std::function<void()>& call) { call(); }
     virtual ISituationApp* App() = 0;                                       // SL::spSC4 (may be null)
     virtual ISituationCheatCodes* CheatCodes() = 0;                         // SL::spCCM (may be null)
     virtual ISituationView3D* View3D() = 0;                                 // SL::spView3D (may be null)

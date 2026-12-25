@@ -980,11 +980,15 @@ public:
         cISC4Region* region = ActiveRegion();
         const std::string directory = ActiveRegionDirectory();
         if (!region || directory.empty()) return false;
-        cRZAutoRefCount<cISC4RegionalCity>* holder = region->GetCity(x, z);
+        // the big city's save goes with the split, once the region's bitmap is written (a failed write leaves the city)
         cRZString save;
-        if (holder && holder->get()) Concrete(holder->get())->GetCitySaveFilePath(save);
+        cRZAutoRefCount<cISC4RegionalCity>* holder = region->GetCity(x, z);
+        if (holder && holder->get()) {
+            Concrete(holder->get())->GetCitySaveFilePath(save);
+            g_adapters.erase(holder->get());   // the region reads its cities anew below
+        }
         region->Shutdown();
-        const bool split = native::SplitHugeTile(directory, x, z, side, save.Strlen() ? save.ToChar() : "");   // the big city's save goes with it
+        const bool split = native::SplitHugeTile(directory, x, z, side, save.Strlen() ? save.ToChar() : "");
         region->Init();
         return split;
     }

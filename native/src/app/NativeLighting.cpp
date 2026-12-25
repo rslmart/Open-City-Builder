@@ -303,6 +303,7 @@ void ShutdownCityLighting() {
     g_terrain = nullptr;
     g_render = nullptr;
     g_simulator = nullptr;
+    g_clock = nullptr;   // the city's own: it goes with it, and the next city's figures are copied before that one has its clock
     g_inited = false;
     if (g_manager && SL::spLightingManager == static_cast<cIGZUnknown*>(static_cast<sc4::cISC4LightingManager*>(g_manager))) SL::spLightingManager = nullptr;
     if (g_manager) {

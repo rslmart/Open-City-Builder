@@ -10,15 +10,21 @@
 // the terrain + water + zone picture build with every image op of the 0x100ad12e0 table, the occupant pass, the
 // overlay replacement and composite paths, the viewport-rectangle projection, the situation marker and GZPaint's
 // ARGB4444 dither and blit paths.
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <string>
+#include <thread>
 #include <vector>
 
+#include "app/NativeZoneTool.h"
+#include "gz/cGZMessageServer2.h"
 #include "fake_drawcontext.h"
 #include "fake_winmgr.h"
+#include "platform/ToolEvents.h"
 #include "rz/cRZMessage2Standard.h"
 #include "s3d/Camera.h"
 #include "sc4/WinMiniMap.h"
@@ -89,9 +95,10 @@ struct FakeSituation final : IMiniMapSituation {
 
 struct FakeCameraControl final : IMiniMapCameraControl {
     int rotation = 0;
+    mutable int asks = 0;
     int sets = 0;
     cS3DVector3 target;
-    int Rotation() const override { return rotation; }
+    int Rotation() const override { ++asks; return rotation; }
     bool SetViewTargetPosition(const cS3DVector3& position) override {
         ++sets;
         target = position;
@@ -224,7 +231,16 @@ struct FakeHost final : IMiniMapHost {
         query.host = this;
     }
 
-    cIGZMessageServer2* MessageServer() override { return &server; }
+    cIGZMessageServer2* real = nullptr;   // one that delivers
+    cIGZMessageServer2* MessageServer() override { return real ? real : &server; }
+    std::vector<cIGZMessageTarget2*> stepTicks;
+    void SetStepTick(cIGZMessageTarget2* target, bool on) override {
+        std::erase(stepTicks, target);
+        native::StopStepTick(target);
+        if (!on) return;
+        stepTicks.push_back(target);
+        native::StartStepTick(target, 0);
+    }
     cIGZBuffer* CreateBuffer() override {
         if (bufferCreateFails) return nullptr;
         auto* buffer = new cGZBuffer();
@@ -355,6 +371,277 @@ struct Fixture {
 };
 
 const std::uint32_t kDefaultBlockPixel = GreyShaded(201);   // normal (0, 1, 0): |s|+s+127.75 = 201.36
+
+std::vector<std::uint32_t> Pixels(cIGZBuffer* buffer) {
+    const auto* bits = static_cast<const std::uint32_t*>(buffer->GetColorSurfaceBits());
+    return {bits, bits + std::size_t{buffer->GetColorSurfaceStride() >> 2} * buffer->Height()};
+}
+cGZBuffer* NewOverlay(int size) {   // each pixel another, half of them see-through
+    auto* overlay = new cGZBuffer();
+    overlay->AddRef();
+    CHECK(overlay->Init(size, size, cGZBufferColorType{kBufferColorARGB8888, 32}));
+    overlay->Lock(cIGZBuffer::kLockWrite);
+    auto* bits = static_cast<std::uint32_t*>(overlay->GetColorSurfaceBits());
+    const std::uint32_t stride = overlay->GetColorSurfaceStride() >> 2;
+    for (int y = 0; y < size; ++y)
+        for (int x = 0; x < size; ++x) bits[y * stride + x] = (x & 1 ? 0xff000000u : 0u) | (std::uint32_t(x) << 8) | std::uint32_t(y);
+    overlay->Unlock(cIGZBuffer::kLockWrite);
+    return overlay;
+}
+
+// The simulation thread: a step makes the picture (app/ToolTicks.cpp), and the main thread's ticks never have the city.
+struct SimThread final : platform::CityWorkerHooks {
+    int every = 600;   // from a step to the next, ms
+    std::atomic<int> steps{0};
+    bool CanTick() override { return false; }
+    double MsUntilTick() override { return 0; }
+    std::uint32_t Tick(std::uint32_t) override { return 0; }
+    void HandleToolEvents() override {
+        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
+    }
+    void Step() override {
+        native::PumpStepTicks(every);
+        ++steps;
+    }
+    void Frames(cSC4WinMiniMap* window, int count, bool replies = true) {
+        cRZMessage2Standard tick;
+        tick.SetType(kMiniMapMsgTick);
+        tick.SetData3(std::bit_cast<std::uint32_t>(400.0f));
+        auto& city = platform::CityLockData();
+        city.stepsHere = city.stepsAlone = true;
+        {
+            const platform::CityReleaseWindow free;
+            const double limit = platform::PerfNowMs() + 20000;
+            for (const int until = steps + count; steps < until && platform::PerfNowMs() < limit;) {
+                if (window) {
+                    CHECK(!window->TickNeedsCity(400.0f) && window->DoMessage(&tick));
+                    window->GZPaint();
+                }
+                if (replies) platform::ToolReplyQueue().Run();
+                std::this_thread::yield();
+            }
+        }
+        city.stepsAlone = false;
+        if (replies) platform::ToolReplyQueue().Run();
+    }
+};
+
+// With the simulation thread the window shows the same pixels as without it, from the steps' copies, and takes the city for none of them.
+void TestPictureInStep() {
+    const auto change = [](Fixture& f, cGZBuffer* overlay) {   // what the player and the city do, in the city's order
+        f.window->SetOverlay(overlay);
+        f.window->SetFlags(1, 1);
+        f.window->SetZoneColor(2, 0x123456);
+    };
+    const auto city = [](Fixture& f) {
+        f.host.zoneGrid.zone = 2;
+        f.host.occupantX = 5;
+        f.host.occupantZ = 3;
+        f.host.cameraControl.rotation = 1;
+        f.host.waterRamp.data.assign(256, kWater);
+    };
+    cGZBuffer* overlay = NewOverlay(16);
+    std::vector<std::uint32_t> first, second, third;   // as without the thread
+    {
+        Fixture f(16, 16, 16);
+        city(f);
+        CHECK(f.Init());
+        f.Build();
+        first = Pixels(f.window->MapBuffer());
+        change(f, overlay);
+        f.Build();
+        second = Pixels(f.window->MapBuffer());
+        f.window->SetOverlay(nullptr);
+        f.host.occupantX = -1;
+        f.window->City().cellFlags.assign(f.window->City().cellFlags.size(), 0);
+        f.window->City().InvalidateTZMap();
+        f.Build();
+        third = Pixels(f.window->MapBuffer());
+        CHECK(first != second && second != third && first != third);
+    }
+    Fixture f(16, 16, 16);
+    city(f);
+    SimThread hooks;
+    platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
+    CHECK(f.Init() && f.host.stepTicks.size() == 1);
+    hooks.Frames(f.window, 2);
+    CHECK(Pixels(f.window->MapBuffer()) == first);
+    // Nothing changed: no picture is made. The choices of a data view, made without the city: the next step's.
+    int made = f.host.terrain.altitudeCalls;
+    hooks.Frames(f.window, 4);
+    CHECK(f.host.terrain.altitudeCalls == made);
+    {
+        const platform::CityReleaseWindow free;
+        change(f, overlay);
+    }
+    hooks.Frames(f.window, 2);
+    CHECK(Pixels(f.window->MapBuffer()) == second && f.host.terrain.altitudeCalls == made + 1);
+    // A road goes: the city hears it inside the send, on its own thread, and it shows within a second. One in each of ten steps of 100 ms is
+    // not ten pictures.
+    f.window->SetOverlay(nullptr);
+    f.host.networkCellX = 5;
+    f.host.networkCellZ = 3;
+    made = f.host.terrain.altitudeCalls;
+    hooks.every = 100;
+    for (int i = 0; i < 10; ++i) {
+        platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [&] {
+            f.host.occupantX = -1;
+            cRZMessage2Standard gone;
+            gone.SetType(kMiniMapMsgOccupantRemoved);
+            gone.SetVoid1(&f.host.occupant);
+            gone.SetData3(kMiniMapNetworkOccupantType);
+            CHECK(platform::OnSimThread() && f.window->City().DoMessage(&gone));
+        }});
+        hooks.Frames(f.window, 1);
+    }
+    hooks.every = 600;
+    hooks.Frames(f.window, 4);
+    CHECK(Pixels(f.window->MapBuffer()) == third && f.host.terrain.altitudeCalls > made && f.host.terrain.altitudeCalls <= made + 4);
+    // Another overlay alone: laid over the picture that is there.
+    made = f.host.terrain.altitudeCalls;
+    f.window->SetOverlay(overlay);
+    hooks.Frames(f.window, 4);
+    CHECK(Pixels(f.window->MapBuffer()) != third);
+    f.window->SetOverlay(nullptr);
+    hooks.Frames(f.window, 4);
+    CHECK(Pixels(f.window->MapBuffer()) == third && f.host.terrain.altitudeCalls == made);
+    // A turned camera: the step sees it.
+    f.host.cameraControl.rotation = 3;
+    hooks.Frames(f.window, 4);
+    CHECK(f.host.terrain.altitudeCalls == made + 1);
+    // Hidden, no picture is kept or made; shown again, it comes at once.
+    f.window->HideWindow();
+    cRZMessage2Standard tick;
+    tick.SetType(kMiniMapMsgTick);
+    CHECK(f.window->DoMessage(&tick));
+    hooks.Frames(nullptr, 2);
+    CHECK(f.window->Map().pixels == nullptr && f.host.terrain.altitudeCalls == made + 1);
+    f.window->ShowWindow();
+    CHECK(f.window->GZPaint());
+    hooks.Frames(nullptr, 1);
+    CHECK(f.host.terrain.altitudeCalls == made + 2);
+    // Lockstep and a dialog's frames, where no step comes: the window's tick makes it, as without the thread.
+    platform::CityLockData().stepsHere = false;
+    f.window->City().InvalidateTZMap();
+    native::PumpStepTicks(2000);   // the frame's own: the tools', not the mini map's
+    CHECK(f.host.terrain.altitudeCalls == made + 2);
+    f.Build();
+    CHECK(f.host.terrain.altitudeCalls == made + 3 && !f.window->NeedsUpdate());
+    platform::CityLockData().stepsHere = true;
+    // The window goes while a picture is on its way.
+    f.window->City().InvalidateTZMap();
+    hooks.Frames(nullptr, 3, false);
+    CHECK(f.host.terrain.altitudeCalls == made + 4);
+    f.window->Shutdown();
+    delete f.window;
+    f.window = nullptr;
+    CHECK(f.host.stepTicks.empty());
+    platform::ToolReplyQueue().Run();
+    platform::CityLockData().stepsHere = false;
+    platform::CityShutdownRelease();
+    overlay->Release();
+}
+
+// A road that comes or goes between a view change and the next picture, or while the map is hidden, is on the next picture; and no picture on
+// its way is shown after a view change, a hide, a show or the end, also one of the replies that are being made.
+void TestViewChangeInStep() {
+    cGZMessageServer2 server;
+    server.AddRef();
+    CHECK(server.Init());
+    {
+        Fixture f(16, 16, 16);
+        f.host.real = &server;
+        f.window->AddRef();   // the server counts its listeners
+        f.host.networkCellX = f.host.occupantX = 5;
+        f.host.networkCellZ = f.host.occupantZ = 3;
+        SimThread hooks;
+        platform::CityLockData().quit = false;   // the first thread's end
+        platform::CityLockData().parkDepth = 0;
+        platform::CityLockData().nest = 0;
+        platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
+        const auto road = [&](bool there) {
+            f.host.occupantX = there ? 5 : -1;
+            cRZMessage2Standard message;
+            message.SetType(there ? kMiniMapMsgOccupantInserted : kMiniMapMsgOccupantRemoved);
+            message.SetVoid1(&f.host.occupant);
+            message.SetData3(kMiniMapNetworkOccupantType);
+            server.MessageSend(&message);
+        };
+        const auto shown = [&] { return BufferPixel(f.window->MapBuffer(), 5, 3) == kMiniMapNetworkCellColor; };
+        cRZMessage2Standard tick;
+        tick.SetType(kMiniMapMsgTick);
+        CHECK(f.Init());
+        hooks.Frames(f.window, 4);
+        CHECK(shown());
+        f.window->SetFlags(1, 1);   // a data view
+        road(false);
+        hooks.Frames(f.window, 4);
+        CHECK(!shown());
+        f.window->HideWindow();
+        CHECK(f.window->DoMessage(&tick));
+        f.window->SetFlags(1, 0);
+        road(true);
+        hooks.Frames(nullptr, 2);
+        f.window->ShowWindow();
+        hooks.Frames(f.window, 4);
+        CHECK(shown());
+        f.window->SetFlags(2, 0);   // no networks, and no word of them
+        road(false);
+        hooks.Frames(f.window, 4);
+        f.window->SetFlags(2, 2);
+        hooks.Frames(f.window, 4);
+        CHECK(!shown());
+
+        // A picture with the road is on its way. What comes before it is shown makes it one of before.
+        const auto old = [&](const std::function<void()>& change) {
+            road(true);
+            hooks.Frames(nullptr, 4, false);
+            change();
+            platform::ToolReplyQueue().Run();
+            CHECK(!shown());
+            road(false);
+            hooks.Frames(f.window, 4);
+            CHECK(!shown());
+        };
+        old([&] { f.window->SetFlags(1, 1); });
+        old([&] { f.window->HideWindow(); CHECK(f.window->DoMessage(&tick)); f.window->ShowWindow(); });
+        platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [&] {   // a reply made before it, in the same run
+            platform::ToolReplyQueue().Make([&] { f.window->SetFlags(1, 0); });
+        }});
+        old([] {});
+        old([&] {   // another city in the same window
+            cRZMessage2Standard city;
+            city.SetType(kMiniMapMsgCityShutdown);
+            CHECK(f.window->DoMessage(&city) && f.host.stepTicks.empty());
+            city.SetType(kMiniMapMsgCityInit);
+            CHECK(f.window->DoMessage(&city) && f.host.stepTicks.size() == 1);
+        });
+        road(true);
+        hooks.Frames(f.window, 4);
+        CHECK(shown());
+        f.window->Shutdown();
+        platform::CityLockData().stepsHere = false;
+        platform::CityShutdownRelease();
+    }
+    server.Shutdown();
+}
+
+// Without the simulation thread a refresh asks for the rotation as often as it did (once, and once for the light), a view change takes the
+// network's messages away until it, and nothing is asked of the steps.
+void TestWithoutTheThread() {
+    Fixture f(16, 16, 16);
+    CHECK(f.Init());
+    f.Build();
+    const auto hooks = [&] { return std::count_if(f.host.server.added.begin(), f.host.server.added.end(), [](const auto& a) { return a.second == kMiniMapMsgOccupantInserted; }); };
+    const auto before = hooks();
+    const std::size_t gone = f.host.server.removed.size();
+    f.window->SetFlags(1, 1);
+    CHECK(hooks() == before && f.host.server.removed.size() == gone + 2 && !f.window->OccupantMessagesHooked());
+    f.host.cameraControl.asks = 0;
+    f.Build();
+    CHECK(f.host.cameraControl.asks == 2 && hooks() == before + 1 && f.window->OccupantMessagesHooked());
+    CHECK(f.host.stepTicks.empty());
+}
 
 }  // namespace
 
@@ -527,7 +814,7 @@ int main() {
         for (int i = 0; i < 9; ++i) {
             CHECK(f.host.server.added[static_cast<std::size_t>(i)].second == expected[i]);
             CHECK(f.host.server.added[static_cast<std::size_t>(i)].first ==
-                  static_cast<cIGZMessageTarget2*>(f.window));
+                  (i < 4 ? static_cast<cIGZMessageTarget2*>(&f.window->City()) : static_cast<cIGZMessageTarget2*>(f.window)));   // the ground's are the picture's
         }
         CHECK(f.host.server.added[9].second == kMiniMapMsgOccupantInserted);
         CHECK(f.host.server.added[10].second == kMiniMapMsgOccupantRemoved);
@@ -804,7 +1091,7 @@ int main() {
         tick.SetData3(std::bit_cast<std::uint32_t>(300.0f));
         CHECK(f.window->DoMessage(&tick));
         CHECK(f.window->TickAccumulator() == 700.0f);
-        f.window->InvalidateTZMapRect(cRZRect{0, 0, 255, 255});
+        f.window->City().InvalidateTZMapRect(cRZRect{0, 0, 255, 255});
         tick.SetData3(std::bit_cast<std::uint32_t>(400.0f));
         CHECK(f.window->DoMessage(&tick));
         CHECK(f.window->TickAccumulator() == 0.0f);
@@ -821,14 +1108,14 @@ int main() {
         rect.SetType(kMiniMapMsgTerrainChanged1);
         rect.SetData1((17u << 16) | 47u);
         rect.SetData2((33u << 16) | 50u);
-        CHECK(f.window->DoMessage(&rect));
+        CHECK(f.window->City().DoMessage(&rect));
         CHECK((f.window->DirtyBlock(2) & (1u << 1)) != 0);   // rows 2..3, columns 1..2
         CHECK((f.window->DirtyBlock(3) & (1u << 1)) != 0);
         CHECK(f.window->TerrainDirty());
         for (std::uint32_t type : {kMiniMapMsgTerrainChanged2, kMiniMapMsgTerrainChanged3}) {
             f.window->SetFlags(0xffffffff, 0);
             rect.SetType(type);
-            CHECK(f.window->DoMessage(&rect));
+            CHECK(f.window->City().DoMessage(&rect));
             CHECK(f.window->TerrainDirty());
         }
         cRZMessage2Standard rectMessage;
@@ -836,7 +1123,7 @@ int main() {
         cRZRect r{0x20, 0x30, 0x2f, 0x3f};
         rectMessage.SetVoid2(&r);
         f.window->SetFlags(0xffffffff, 0);
-        CHECK(f.window->DoMessage(&rectMessage));
+        CHECK(f.window->City().DoMessage(&rectMessage));
         CHECK((f.window->DirtyBlock(3) & (1u << 2)) != 0);
         cRZMessage2Standard camera;
         camera.SetType(kMiniMapMsgCameraZoomRotationDone);
@@ -852,8 +1139,7 @@ int main() {
         camera.SetVoid2(nullptr);
         camera.SetType(kMiniMapMsgCameraTargetDone);
         CHECK(f.window->DoMessage(&camera));
-        using Need = platform::TurnNeeds::Need;   // the frame moves with the camera; the ground waits for the tick of the second
-        CHECK(f.window->Needs(&camera) == Need::Now && f.window->Needs(&rectMessage) == Need::Later);
+        CHECK(f.window->Needs(&camera) == platform::TurnNeeds::Need::Free);   // the frame moves with the camera, without a turn
         cRZMessage2Standard reload;
         reload.SetType(kMiniMapMsgReloadTunables);
         reload.SetData1(0x65706069);
@@ -898,10 +1184,10 @@ int main() {
         message.SetData3(kMiniMapNetworkOccupantType);
         f.host.networkCellX = 20;   // outside the 16x16 city
         f.host.networkCellZ = 4;
-        CHECK(f.window->DoMessage(&message));
+        CHECK(f.window->City().DoMessage(&message));
         CHECK(!f.window->NeedsUpdate());
         f.host.networkCellX = 3;
-        CHECK(f.window->DoMessage(&message));
+        CHECK(f.window->City().DoMessage(&message));
         CHECK(f.window->TerrainDirty());
         CHECK((f.window->DirtyBlock(0) & 1u) != 0);
         // The query bit of the cell was cleared so the next pass asks again.
@@ -909,17 +1195,16 @@ int main() {
         CHECK((f.window->CellFlags()[cell / 16u] & (1u << ((cell * 2u) & 0x1eu))) == 0);
         message.SetType(kMiniMapMsgOccupantInserted);
         f.Build();   // clears the dirty flags
-        CHECK(f.window->DoMessage(&message));
-        CHECK(f.window->NeedsUpdate() && f.window->Needs(&message) == platform::TurnNeeds::Need::Later);
+        CHECK(f.window->City().DoMessage(&message));
+        CHECK(f.window->NeedsUpdate());
         message.SetData3(0x278128a0);
-        CHECK(f.window->Needs(&message) == platform::TurnNeeds::Need::No);
         f.Build();
-        CHECK(f.window->DoMessage(&message));
+        CHECK(f.window->City().DoMessage(&message));
         CHECK(!f.window->NeedsUpdate());
         message.SetData3(kMiniMapNetworkOccupantType);
         f.host.networkCellOk = false;
         f.Build();
-        CHECK(f.window->DoMessage(&message));
+        CHECK(f.window->City().DoMessage(&message));
         CHECK(!f.window->NeedsUpdate());
     }
 
@@ -1103,6 +1388,10 @@ int main() {
         CHECK(!f.window->OccupantMessagesHooked());
         CHECK(f.window->Shutdown());   // idempotent
     }
+
+    TestPictureInStep();
+    TestViewChangeInStep();
+    TestWithoutTheThread();
 
     if (failures == 0) std::printf("all cSC4WinMiniMap checks passed\n");
     else std::printf("%d cSC4WinMiniMap checks failed\n", failures);

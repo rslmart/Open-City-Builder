@@ -21,7 +21,7 @@ bool AudioPostAppInit(cGZFramework& framework);
 // camera. With the simulation thread the city's step does it: all sound work has the city lock, a click in a turn too.
 void TickAudio();
 void TickScriptServer();                       // app/NativeLuaScriptServer.cpp: the framework tick of the script server
-bool ScriptsRun();                             // ... has something to do; main thread, where scripts start and end
+bool ScriptsRun();                             // ... has a script that waits to go on; main thread, where scripts start and end
 int NativeRunScriptServerLua(const char* code);   // the slua kit command
 // The directors' PreAppShutdown, the sound services' Shutdown and the sound output's end (before the platform's audio closes).
 void AudioPreAppShutdown();

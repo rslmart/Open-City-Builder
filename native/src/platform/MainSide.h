@@ -35,8 +35,8 @@ struct CitySide {
 protected:
     virtual ~CitySide() = default;
 };
-// What a listener on the main thread's side needs a turn for (platform/TurnCause.h), as it says itself. The rule: what the simulation thread
-// sends it asks for a turn only if it changes something the player must see now (Now: also what every listener without this gets). A
+// What a listener on the main thread's side needs a turn for (platform/TurnCause.h), as it says itself. Every one says it: the message server
+// fails the thread check for one without. The rule: what the simulation thread sends it asks for a turn only if it changes something the player must see now (Now). A
 // figure, a bar or a map that follows the simulation is Later: the message rides along with the next turn, which comes after 250 ms if
 // nothing else asks for one (TurnCause::Later), in the order it was sent. Idle rides along too, but asks for no turn of its own: a tick
 // that posts itself again and has nothing to do yet. What the listener would ignore is No and is not kept. The city's own listeners are
@@ -46,17 +46,17 @@ protected:
 // message, without text or object, in the main thread's next frame, turn or none, once the figures of that moment are published; before what
 // waits for a turn. Whether a message is Free may depend on the message alone: the main thread asks again, without the city.
 // City: the handler only notes what the city's owner keeps for the next picture, must hear it at once for the step that runs (the
-// renderer's zoom and rotation), or works on the city alone (the application lets go of what is unused). It hears the message as the city's listeners do, at once on the thread that sends it, and not again in a
-// turn. It too depends on the message alone.
+// renderer's zoom and rotation), or works on the city alone (the application lets go of what is unused). It hears the message as the
+// city's listeners do, at once on the thread that sends it, and not again in a turn. It too depends on the message alone.
 struct TurnNeeds {
     enum class Need { No, Free, Idle, Later, Now, City };
     virtual Need Needs(cIGZMessage2* message) const = 0;
 protected:
     virtual ~TurnNeeds() = default;
 };
-template <class Target>
-TurnNeeds::Need NeedOf(Target* target, cIGZMessage2* message) {
-    const auto* needs = dynamic_cast<const TurnNeeds*>(target);
-    return needs ? needs->Needs(message) : TurnNeeds::Need::Now;
-}
+// The listeners that no slice has put on a side yet: a turn for all that another thread sends them. A closed list, each goes with the slice
+// that reads it; nothing new takes this.
+struct HeardInTurn : TurnNeeds {
+    Need Needs(cIGZMessage2*) const override { return Need::Now; }
+};
 }  // namespace platform

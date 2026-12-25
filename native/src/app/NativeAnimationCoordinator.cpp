@@ -173,7 +173,7 @@ s3d::cIS3DModelInstanceAnimated* NativeCreateAnimatedModel(const cGZPersistResou
     }
     if (key.type == 0x5ad0e817) {   // GetMeshAnimFromResourceKey (i386 0x00138656): the S3D resource's slot 5
         void* raw = nullptr;
-        if (!SL::spRM || !SL::spRM->GetResource(key, 0x9ad0e7e3, &raw, 0, nullptr) || !raw) return nullptr;
+        if (!SL::spRM || !ModelResourceForThisThread(*SL::spRM, key, 0x9ad0e7e3, &raw) || !raw) return nullptr;
         auto* resource = static_cast<s3d::cIS3DResModel*>(static_cast<cIGZUnknown*>(raw));
         s3d::cIS3DModelInstanceAnimated* animated = nullptr;
         if (!resource->CreateAnimatedModelInstance(0, &animated)) animated = nullptr;

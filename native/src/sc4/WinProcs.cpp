@@ -118,12 +118,14 @@ bool cSC4CompassWinProc::QueryInterface(std::uint32_t iid, void** out) {
 bool cSC4CompassWinProc::DoWinProcMessage(cIGZWin* window, cGZMessage& message) {
     if (message.type == gz::kWinProcShutdown) {
         window_ = nullptr;
+        if (shown_ == this) shown_ = nullptr;
         host_->RemoveNotification(this, kMessageCameraViewChanged);
         host_->RemoveNotification(this, kMessageCameraRotated);
         return true;
     }
     if (message.type != gz::kWinProcInit) return false;
     window_ = window;
+    shown_ = this;
     host_->AddNotification(this, kMessageCameraRotated);
     host_->AddNotification(this, kMessageCameraViewChanged);
     return true;
@@ -135,7 +137,7 @@ bool cSC4CompassWinProc::DoMessage(cIGZMessage2* message) {
     auto* payload = static_cast<cIGZMessage2Standard*>(message);
     const auto* before = static_cast<const int*>(payload->GetVoid1());
     const auto* after = static_cast<const int*>(payload->GetVoid2());
-    if (type == kMessageCameraRotated || before[1] != after[1]) UpdateRotation();
+    if (type == kMessageCameraRotated || !before || !after || before[1] != after[1]) UpdateRotation();   // port: a copy has no views
     return true;
 }
 

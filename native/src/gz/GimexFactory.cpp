@@ -85,9 +85,12 @@ bool cGZGimexFactory::LoadWithReader(cIGZGimexReader* reader, std::uint32_t form
         if (!info) {
             result = true;
         } else {
-            std::uint32_t bytes = static_cast<std::uint32_t>((info->bitsPerPixel / 8) * info->height * info->width);
-            pixelScratch_.resize(bytes);
-            if (reader->GetFramePixels(info, pixelScratch_.data(), static_cast<std::uint32_t>(info->bitsPerPixel / 8 * info->width))) {
+            // the byte count is a 32-bit number in the original; a frame that does not fit one is not read
+            const std::int64_t frameBytes = static_cast<std::int64_t>(info->bitsPerPixel / 8) * info->height * info->width;
+            const std::uint32_t bytes = static_cast<std::uint32_t>(frameBytes);
+            if (info->width > 0 && info->height > 0 && frameBytes > 0 && frameBytes <= 0x7fffffff) pixelScratch_.resize(bytes);
+            else pixelScratch_.clear();
+            if (!pixelScratch_.empty() && reader->GetFramePixels(info, pixelScratch_.data(), static_cast<std::uint32_t>(info->bitsPerPixel / 8 * info->width))) {
                 if (buffer->IsReady()) buffer->Shutdown();
                 std::uint64_t flags = ColorTypeFlags(colorType);
                 if (buffer->Init(info->width, info->height, cGZBufferColorType{static_cast<std::int32_t>(static_cast<std::uint32_t>(colorType) | flags), static_cast<std::uint32_t>(flags >> 32)})) {

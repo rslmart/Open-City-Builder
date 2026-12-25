@@ -313,6 +313,9 @@ private:
 }  // namespace
 
 namespace native {
+bool PopupDialogsSafe() { return ActiveWinMgr() && ActiveWinMgr()->modalDialogs && sc4::SC4GetPopupModalDialogsSafe(); }
+bool PopupDialogsEnabled() { return ActiveWinMgr() && ActiveWinMgr()->modalDialogs && SL::spSC4 && SL::spSC4->GetPopupDialogsEnabled(); }
+
 void InstallCommandSupportHosts() {
     sc4::SetCommandSystemSupportHost(&g_miscHost);
     sc4::SetToolCommandSupportHost(&g_toolHost);

@@ -5,9 +5,12 @@
 #include "app/NativeCityView.h"
 #include "app/NativeCitySystems.h"
 #include "gz/cGZInputMessages.h"
+#include "gz/cGZMessageServer2.h"
 #include "platform/CityLock.h"
 #include "platform/PerfLog.h"
 #include "platform/ToolEvents.h"
+#include "rz/cRZMessage2Standard.h"
+#include "sc4/CameraControl.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4/View3DWin.h"
 
@@ -24,16 +27,23 @@ void HandleToolEvents() {
     const auto takes = [threaded](const platform::ToolEvent& event) {
         if (threaded) TakeCameraMail();   // it may have come with this event, since the last one
         const sc4::cSC4View3DWin* view = platform::OnMainThread() || event.kind == Call ? nullptr : CityView3DWin();
-        return !view || view->ToolsTake(event);
+        return !view || event.resting || view->ToolsTake(event);
     };
     bool pressed = false;
     platform::ToolEventQueue().Drain(takes, [&](const platform::ToolEvent& event) {
         if (event.kind == Call) return event.call();
         sc4::cSC4View3DWin* view = CityView3DWin();
         if (!view) return;
-        pressed = pressed || event.Pressed() || event.Key();
+        if (event.resting && !platform::OnMainThread() && !view->ToolsTake(event)) {   // a tool that needs a turn: the view hears of its move again there
+            cRZAutoRefCount<cRZMessage2Standard> moved(new cRZMessage2Standard());
+            moved->SetType(sc4::kMsgCameraTargetDone);
+            moved->SetData1(1);   // asks for the turn (View3DWin's Needs). No reference to the window is taken here: its count is the main thread's
+            static_cast<cGZMessageServer2*>(SL::spMS2)->MessageSendTo(moved.get(), [view](cIGZMessageTarget2* target) { return target == view; });
+            return;
+        }
+        pressed = pressed || (event.Pressed() && !event.resting) || event.Key();
         view->ToolsHandle(event);
-        if (!event.Mouse()) return;
+        if (!event.Mouse() || event.resting) return;
         // The rest of the window system's event (the host's SendCanvasMouseMessage): the application has noted it already. The view is
         // the whole screen.
         cRZAutoRefCount<gz::cGZMouseMessage> message(new gz::cGZMouseMessage());

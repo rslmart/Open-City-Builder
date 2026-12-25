@@ -11,7 +11,6 @@
 #include "app/NativeCitySystems.h"
 #include "app/NativeUi.h"
 #include "app/NativeDemolition.h"
-#include "app/NativeViewHostParts.h"
 #include "app/NativeWinMgr.h"
 #include "app/NativeZoneTool.h"
 #include "gz/WinInterfaces.h"
@@ -162,13 +161,19 @@ private:
 class LanguageFormatter final : public sc4::ILanguageFormatter {
 public:
     void FormatMoney(std::int64_t value, cIGZString& out, const cRZString& symbol) override {
-        if (cIGZLanguageUtility* utility = GameLanguageUtility()) utility->MakeMoneyString(value, out, &symbol);
+        if (cIGZLanguageUtility* utility = Utility()) utility->MakeMoneyString(value, out, &symbol);
     }
     void FormatMoney(double value, cIGZString& out, const cIGZString& format, const cRZString& symbol) override {
-        if (cIGZLanguageUtility* utility = GameLanguageUtility()) utility->MakeFormattedMoneyString(value, out, format, &symbol);
+        if (cIGZLanguageUtility* utility = Utility()) utility->MakeFormattedMoneyString(value, out, format, &symbol);
     }
     void FormatNumber(std::int64_t value, cRZString& out) override {
-        if (cIGZLanguageUtility* utility = GameLanguageUtility()) utility->MakeNumberString(value, out);
+        if (cIGZLanguageUtility* utility = Utility()) utility->MakeNumberString(value, out);
+    }
+
+private:
+    static cIGZLanguageUtility* Utility() {
+        cIGZLanguageManager* manager = RZ::LM();
+        return manager ? manager->GetLanguageUtility(0) : nullptr;
     }
 };
 

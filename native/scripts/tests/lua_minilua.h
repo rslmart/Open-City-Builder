@@ -76,6 +76,7 @@ struct lua_State {
     std::shared_ptr<Closure> running;
     int ccalls = 0;
     bool suspended = false, yielded = false;
+    int waits = 0;   // resumes that leave a suspended body suspended
 };
 
 class MiniLua : public ILuaApi {
@@ -295,6 +296,7 @@ public:
         return t;
     }
     int resume(lua_State* L, int nargs) override {
+        if (L->suspended && L->waits > 0) return --L->waits, L->yielded = true, 0;
         size_t fnpos = L->stack.size() - nargs - 1;
         if (L->suspended) fnpos = L->stack.size();   // resuming a suspended body: args are the yield results
         Val f = L->suspended ? Val() : L->stack[fnpos];

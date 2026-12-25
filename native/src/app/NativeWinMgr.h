@@ -49,6 +49,7 @@ public:
     // a move a handler posts (GZReleaseCapture re-posts the pointer) is seen after that handler returns, not inside it.
     void Pump() { DispatchPostedMouse(); ProcessPostedMessages(); }
     bool MessagesWait() const { return PostedMessageCount() != 0 || !postedMouse_.empty(); }   // Pump has something to do
+    bool InputWaits() const { return !postedMouse_.empty(); }   // ... and some of it is posted input
     std::function<void()> modalPump;   // keeps the host painting and pumping events while a modal window is up
     std::function<bool()> quitting;    // the game ends: no dialog waits for its answer any more (RunModalLoop)
     int modalCount = -1;               // the 0-based number of the dialog running now (RunModalLoop entries; test kits)
@@ -75,6 +76,11 @@ private:
 
 // The game's window manager (RZ::WM()): set once by the host at boot, for the services that reach it outside the window tree.
 WinMgr* ActiveWinMgr();
+// May the game open a modal dialog (app/NativeCommandSupport.cpp): the window manager can run one (a scripted run has none),
+// and the game says yes. Safe is SC4GetPopupModalDialogsSafe (Windows 0x005f9000: no mouse button held, no modal window up,
+// the city's interface not locked); Enabled is SC4GetPopupModalDialogsEnabled (0x005f9090: the app's popup switch).
+bool PopupDialogsSafe();
+bool PopupDialogsEnabled();
 void SetActiveWinMgr(WinMgr* manager);
 
 }  // namespace native

@@ -30,6 +30,12 @@ constexpr std::uint32_t kHistoryRadiation = 0xea110137;
 constexpr std::uint32_t kHistoryTotal = 0xea110138;
 
 inline std::int32_t RoundToEven(float v) { return static_cast<std::int32_t>(std::nearbyint(v)); }
+// The amount a burner's room shrinks by (Windows 0x006e3905, 0x006e39c0): rounded down, by rounding v - 0.5 to nearest and
+// taking the next whole number when v is that number exactly.
+inline std::int32_t RoundDown(float v) {
+    const std::int32_t rounded = RoundToEven(v - 0.5f);
+    return v == static_cast<float>(rounded + 1) ? rounded + 1 : rounded;
+}
 // A float to an unsigned int the way the original converts it (0 below zero, saturating at 2^32).
 inline std::uint32_t ToUint(float v) { return v <= 0.0f ? 0u : v >= 4294967296.0f ? 0xffffffffu : static_cast<std::uint32_t>(v); }
 
@@ -687,7 +693,7 @@ float cSC4PollutionSimulator::eatGarbage(float amount, std::uint32_t& incinerato
             taken = 0.0f;
             budget = 0;
         } else {
-            budget -= static_cast<std::uint32_t>(amount);   // rounded down (Windows 0x006e3905, 0x006e39c0): 3.7 costs 3
+            budget -= static_cast<std::uint32_t>(RoundDown(amount));
             taken = amount;
             amount = 0.0f;
         }

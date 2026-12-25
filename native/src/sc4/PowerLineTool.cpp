@@ -4,7 +4,6 @@
 #include "sc4/DllMods.h"
 #include "sc4/PowerLineTool.h"
 #include "platform/Unwired.h"
-#include "rz/cRZKeyboard.h"
 
 #include <cstdio>
 #include <algorithm>
@@ -15,6 +14,7 @@
 #include <vector>
 
 #include "rz/RZConvert.h"
+#include "rz/cRZKeyboard.h"
 
 #pragma STDC FP_CONTRACT OFF
 

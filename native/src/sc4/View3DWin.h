@@ -107,6 +107,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -123,7 +124,9 @@
 #include "rz/cRZTimer.h"
 #include "sc4/CameraControl.h"
 #include "sc4/ISC4WinCalloutBox.h"
+#include "sc4/ModernCamera.h"
 #include "sc4/RenderProperties.h"
+#include "sc4/Submenus.h"
 #include "sc4/ViewInputControl.h"
 
 class cIGZCommandParameterSet;
@@ -555,6 +558,15 @@ public:
     virtual bool IsAdvisorWindowVisible() = 0;          // @ 0x100297618
 };
 
+// One building or earned vehicle of a catalog menu as plain values: the city's owner reads them, the windows' thread makes the item
+// (built-in mod "simthread").
+struct BuildingRow {
+    int order = 0;                                   // the list's key
+    std::uint32_t id = 0, icon = 0, cost = 0;        // the item's: a lot, or a vehicle's exemplar
+    std::string name, description;
+    bool enabled = false;
+};
+
 // ---------------------------------------------------------------------------------------------------------------
 // Everything the window reaches outside itself: one method per original call.
 // ---------------------------------------------------------------------------------------------------------------
@@ -767,11 +779,16 @@ public:
     // true while a tutorial runs (it takes the palette: no remembered item is run again)
     virtual bool TutorialCatalogOpened(cISC4WinCatalogView* catalog) { (void)catalog; return false; }
     // SL::spVehicleManager / spAircraftManager / spWatercraftManager (0 / 1 / 2): the earned-vehicle catalogs' source
-    virtual cIGZUnknown* VehicleCatalogManager(int which) { (void)which; return nullptr; }
-    // AddBuildingsToItemList (0x100791d86) / AddAutomataToItemList (0x100790e52): the native host builds both lists.
-    virtual void AddBuildingsToItemList(std::uint32_t menuId, const std::set<std::uint32_t>& include, const std::set<std::uint32_t>& exclude,
-                                        std::multimap<int, cISC4CatalogItem*>& items) { (void)menuId; (void)include; (void)exclude; (void)items; }
-    virtual void AddAutomataToItemList(cIGZUnknown* manager, std::multimap<int, cISC4CatalogItem*>& items) { (void)manager; (void)items; }
+    // (AddAutomataToItemList 0x100790e52, which makes the items; here their values). The city's owner's; nothing without the manager.
+    virtual std::optional<std::vector<BuildingRow>> VehicleRows(int which) { (void)which; return {}; }
+    // AddBuildingsToItemList (0x100791d86): the native host reads the buildings. BuildingRows is the city's owner's;
+    // RewardsUnlocked, the view's +0x456 byte or the mod that does the same, is asked at the click.
+    virtual bool RewardsUnlocked() { return false; }
+    virtual std::vector<BuildingRow> BuildingRows(const std::set<std::uint32_t>& include, const std::set<std::uint32_t>& exclude,
+                                                  bool rewardsUnlocked, const submenus::Request& request) {
+        (void)include; (void)exclude; (void)rewardsUnlocked; (void)request;
+        return {};
+    }
     // cSC4View3DWin::DoEstablishCityDialog @ 0x10078ff30: the modal city dialog (the native host builds it).
     virtual bool ShowEstablishCityDialog() = 0;
     // SL::spCity vslot 0x240 (cSC4City::GetDisasterLayer) -> the disaster layer's vslot 0x50 (IsADisasterOngoing).
@@ -806,6 +823,7 @@ public:
     virtual bool PaintsWithoutTurn() { return false; }
     virtual bool ScrollsWithoutTurn() { return false; }
     virtual bool ScrollView(float, float) { return false; }
+    virtual int DrawnZoom() { return 0; }   // its zoom level, without the city
     // A zoom or a rotation that the player asks for is made by the simulation thread's next step, and no picture waits for it
     // (cSC43DRender::AskView). AskedView: the newest view, its zoom the virtual one; false: it is made at once. Also asked by the simulation
     // thread, for a key that it got with the tools' events.
@@ -821,6 +839,7 @@ public:
     // Port: the built-in mod "moderncamera" is on: the wheel zooms smoothly and a middle-button drag tilts the view
     // (sc4/ModernCamera.h).
     virtual bool ModernCameraOn() { return false; }
+    virtual bool AskCamera(const sc4::moderncamera::Ask& ask) { (void)ask; return false; }   // with "simthread", as AskView: true: the next step does it
     // The city terrain's lowest and highest altitude (cSTETerrain +0x90 / +0x94); false without a terrain.
     virtual bool TerrainHeightRange(float& low, float& high) { (void)low; (void)high; return false; }
     virtual bool PopupModalDialogsEnabled() = 0;                      // SC4GetPopupModalDialogsEnabled
@@ -1001,8 +1020,9 @@ public:
     // The scroll position and selected item a catalog menu keeps while it is closed (the original's +0x378 block).
     struct CatalogState { std::int32_t scroll = 0; std::uint32_t selected = 0; };
     // @ 0x10078d1be: a tool palette beside `sender`'s button `alignId`, filled with `catalog`'s items.
+    // `late` (port): the palette the city has answered for: what the click does was done then, and `late` points at toolChoices_ as it was.
     void InvokeTertiaryMenu(std::uint32_t menuId, cIGZWin* sender, std::uint32_t alignId, class cISC4WinCatalogView* catalog,
-                            std::uint32_t backgroundImage, CatalogState* state);
+                            std::uint32_t backgroundImage, CatalogState* state, const std::uint32_t* late = nullptr);
     bool IsCatalogItemInAnotherViewLevel(std::uint32_t itemType, std::uint32_t id) const;   // Windows 0x007e5960
     // @ 0x10078d762: the same in the secondary slot (another frame image and anchor; the catalog shows at most six rows).
     void InvokeSecondaryMenu(std::uint32_t menuId, cIGZWin* sender, std::uint32_t alignId, class cISC4WinCatalogView* catalog,
@@ -1013,6 +1033,10 @@ public:
     void DoDayNightMenu(std::uint32_t button);                              // @ 0x10078ca8c
     void DoLandscapeMenu(cIGZWin* sender, std::uint32_t button);            // @ 0x10078c690
     void DoDisasterCopingMenu(cIGZWin* sender, std::uint32_t button);       // @ 0x10078dbb0
+    void InvokeButtonTool(std::uint32_t button);                            // port: a dispatch or power-line button's tool
+    void CountToolChoice();                                                 // port: toolChoices_
+    void AskMenuToggle(std::uint32_t button);                               // port: the signs palette's or the vehicle palette's
+    void SendMenuToggle(std::uint32_t button);                              // ... its value from the city
     void DoVehicleMenu(cIGZWin* sender, std::uint32_t button);              // @ 0x10078e108
     // data3: the message's third word (memo.submenus.dll's submenu id for its submenu buttons)
     void DoTransportMenu(cIGZWin* sender, std::uint32_t button, std::uint32_t data3 = 0);   // @ 0x10078dd12
@@ -1021,9 +1045,22 @@ public:
                                 CatalogState* state);                       // @ 0x100790aa0
     void DoFloraCatalogView(cIGZWin* sender, std::uint32_t alignId, std::uint32_t menuId, std::uint32_t catalogId,
                             CatalogState* state);                           // @ 0x100790b98
-    void DoEarnedVehicleCatalogView(cIGZWin* sender, std::uint32_t button, cIGZUnknown* manager, CatalogState* state);   // @ 0x100790cfc
-    class cSC4WinCatalogView* CreateBuildingMenu(std::uint32_t menuId, const std::set<std::uint32_t>& include,
-                                                 const std::set<std::uint32_t>& exclude, std::uint32_t lotItemType, int zoneItemType);   // @ 0x10078d074
+    void DoEarnedVehicleCatalogView(cIGZWin* sender, std::uint32_t button, int which, CatalogState* state);   // @ 0x100790cfc
+    struct BuildingList {   // which buildings a palette lists
+        std::set<std::uint32_t> include{}, exclude{};
+        std::uint32_t lotItemType = 0;                                  // ... after the lot items of this type
+        int zoneItemType = -1;                                          // ... and the zone items
+        std::uint32_t ordinance = 0, ordinanceExclude = 0;              // the group also left out while this ordinance is on
+    };
+    // Port: a palette of buildings beside `sender`'s button (civic, transport, utilities, submenus), listed by the city's owner.
+    void OpenBuildingMenu(std::uint32_t menuId, cIGZWin* sender, std::uint32_t alignId, BuildingList list, std::uint32_t backgroundImage,
+                          CatalogState* state);
+    using CatalogRows = std::function<std::optional<std::vector<BuildingRow>>()>;
+    void OpenListedMenu(std::uint32_t menuId, cIGZWin* sender, std::uint32_t alignId, std::uint32_t backgroundImage, CatalogState* state,
+                        const CatalogRows& work, const std::function<class cSC4WinCatalogView*(const CatalogRows&)>& make);
+    void AddRowsToItemList(const std::vector<BuildingRow>& rows, std::uint32_t itemType, std::multimap<int, cISC4CatalogItem*>& items);
+    class cSC4WinCatalogView* CreateBuildingMenu(const BuildingList& list, const submenus::Request& request, const CatalogRows& rows);   // @ 0x10078d074
+    void CancelPendingMenu();
     void InvokeCatalogItemCommand(std::uint32_t itemType, std::uint32_t id, bool closeMenu);   // @ 0x10078410a
     void SetCursorTextPosition3D(const cS3DVector3& position) override;   // @ 0x100791cc4
 
@@ -1035,15 +1072,15 @@ public:
     void UpdateModernCamera();
     bool AskView(std::optional<int> zoom, int zoomBy, int turnBy);   // port: false: not now, the caller does it
     void SwitchModernCamera(bool on);   // may change the zoom
+    bool AskCamera(moderncamera::Ask ask);
     void ModernCameraZoom(float wheelNotches);
     void DoTemporarySimHiddenPause();                              // @ 0x1007819e0
     // the frame log's view state (SC4_PERFLOG)
     bool IsScrolling() const { return scrolling_; }
     bool IsScrollStopping() const { return scrollStopping_; }
     bool IsSimHiddenPaused() const { return simHiddenPaused_; }
-    // Port (built-in mod "simthread"): the next paint moves the view, or lets the simulation go on again. While the simulation is only
-    // held the paints need no city.
-    bool NeedsTurn() const { return (scrolling_ && !(host_ && host_->ScrollsWithoutTurn())) || SimHiddenOver() || modernCameraRefresh_; }
+    // Port (built-in mod "simthread"): the next paint moves the view in a way that needs the city.
+    bool NeedsTurn() const { return (scrolling_ && !(host_ && host_->ScrollsWithoutTurn())) || modernCameraRefresh_; }
     void DoTemporarySimHiddenResume();                             // @ 0x100781a20
     void ScrollStep(float dt, bool turn);                          // GZPaint's
     bool ProcessKeyDown(std::uint32_t key, std::uint32_t modifiers);   // @ 0x100782ba2
@@ -1142,6 +1179,7 @@ protected:
     bool pressLost_ = false;                            // port: the left button's press was no tool's (SeesCityView), nor is its drag
     bool picksNothing_ = false;                         // port: the tools hear a release made on a picture of an earlier view, the city's owner
     bool refreshesView_ = false;                        // port: the move is the view's own, after it changed (DoMessage)
+    bool restingMove_ = false;                          // port: the same, in a drag too
     cRZPoint toolsPointer_{0, 0};                       // port: where the mouse was at the event they hear, the same
     void DropCapture();                                 // port: GZReleaseCapture; from the simulation thread unless a press came since
     void ShowToolCursor(cSC4ViewInputControl* control); // port: the tool's, null: the view's own
@@ -1248,6 +1286,10 @@ protected:
     CatalogState* tertiaryState_ = nullptr;             // +0x370
     cIGZWin* tertiaryMenu_ = nullptr;                   // +0x360 (referenced)
     std::uint32_t tertiaryMenuState_ = 0;               // +0x36c
+    platform::CityToken menuToken_;                     // port: the palette whose items the city has yet to list
+    bool vehicleAsked_ = false;                         // ... or that waits for a chosen vehicle's answer
+    bool menuPending_ = false;                          // ... tertiaryMenuState_ has its id meanwhile
+    std::uint32_t toolChoices_ = 0;                     // port: the player's choices of a tool, each counted where it is made or sent
     bool contourDisplay_ = false;                       // +0x628
     int contourCallback_ = -1;                          // +0x62c (the contour layer's callback handle)
     std::unordered_map<std::uint32_t, std::uint32_t> globalEffects_;   // +0x678

@@ -144,6 +144,7 @@
 #include "sc4/MoverScene.h"
 #include "sc4/DrawContext.h"
 #include "sc4/EffectDescriptions.h"
+#include "sc4/ModernCamera.h"
 #include "sc4/QuadGrid.h"
 #include "sc4/SCProperty.h"
 #include "sc4/ViewUtilities.h"
@@ -221,6 +222,8 @@ public:
         (void)origin; (void)direction; (void)out; (void)includeWater;
         return false;
     }
+    // Port (built-in mod "moderncamera"): the terrain's lowest and highest point. False without a terrain.
+    virtual bool TerrainHeights(float& low, float& high) { (void)low; (void)high; return false; }
     // The city's cell counts (i386 +0x19c vslots 0x1c / 0x20, PickTerrainAlways's clip box). False without a city.
     virtual bool CityCellCounts(int& x, int& z) { (void)x; (void)z; return false; }
     // SL::spCity vslots 0x164 / 0x168 (the city's size in metres; DoMessage 0x26d31ec1). False without a city.
@@ -231,12 +234,12 @@ public:
     virtual float TerrainAltitudeAtVertex(int x, int z) { (void)x; (void)z; return 0.0f; }
     // Port (built-in mod "simthread"), with the city: makes the terrain view ready to be drawn without it. False: it cannot be.
     virtual bool ReadyTerrainForPicture(sc4::cSC43DRender&) { return true; }
-    virtual void ReadyTerrainPlace(sc4::cSC43DRender&) {}   // then for each place that is redrawn, with its draw frustum
-    virtual bool PlacesNeedCity() { return false; }          // that has something to do now
     // Before a turn draws a view that no step has brought: a new load's first models, where they are still coming in pieces.
     virtual void FinishViewModels() {}
     // Without the city, before every picture: what is drawn in it within the rows in view goes by the drawing's own view as it is now.
     virtual void FollowDrawnView(sc4::cSC43DRender&) {}
+    // Without the city: the drawing has taken another zoom or rotation from a step. What shows the view's heading reads it again now.
+    virtual void DrawnViewChanged() {}
 };
 namespace sc4 {
 IRender3DHost* Render3DHost();
@@ -583,6 +586,8 @@ public:
     SC4QuadGrid* CreateQuadGrid();                                  // @ 0x1007604c2
     void UpdateViewportRect(const cRZRect& rect);                   // @ 0x100764096
     void TurnOnLighting(bool enable);                               // @ 0x100764062
+    // port: at once, in the frame that hears of it: as if it had waited for longer than any place does (DirtyIsDue)
+    void RedrawPlace(const cS3DBoundingBox& box) { QueueDirtyRectangleForBox(kViewUpdateDirtyRectPartial, box.min, box.max, nullptr, 1000); }
     void AddDirtyRectangle(int kind, const cRZRect& rect, s3d::cIS3DModelInstance* model, int extra, std::uint32_t thing = 0);   // @ 0x100769c44
     void DoViewTranslationChange3();                                // @ i386 0x00504c0c
     // The view's centre on the terrain, its reach and the visible terrain rectangle, kept in the view utilities.
@@ -608,7 +613,7 @@ public:
     // A turn writes the moving view down: what an object sets goes on the tape, with a copy of the camera. The renderer's cameras and
     // cameraView_ and viewState_, which tell what the driver has, stay.
     bool RecordsView() const { return recordContext_ && drawContext_ == recordContext_.get(); }
-    // The main thread, with or without the city: what its own state needs a turn for.
+    // The main thread, with or without the city, while its frames go by turns: what its own state needs a turn for.
     std::uint32_t DrawingCauses() const;
     // ... without the city, before it draws: true: a step's picture is there, and the next DrawKept takes it. The ground's packet is
     // taken by the caller, before, and only then.
@@ -631,6 +636,7 @@ public:
     bool RestoreBackingStore() { return RestoreShaken(shakeX_, shakeY_); }   // @ 0x10076605c
     bool RestoreShaken(int shakeX, int shakeY);   // port: also for a picture that is drawn again
     bool RestoreBackingStore(int dstX, int dstY, int width, int height, int srcX, int srcY);   // @ 0x100769b1c
+    void RestoreUnmovedBackingStore();                              // port: the stored view where it was
     void SetShakeOffsets();                                         // @ 0x1007663a8
     // SetShakeOffsets' work at the shake clock reading `now` (the tests drive it with fixed readings).
     void SetShakeOffsetsAt(float now);
@@ -666,6 +672,7 @@ public:
     void DoViewZoomChange3(int oldZoom, int oldRotation, int newZoom, int newRotation);       // @ 0x100763936
     // Port (built-in mod "moderncamera"): the camera's pitch differs from the one the grid's cells were projected with.
     void DoViewPitchChange();
+    bool PitchTurned() const;   // ... it does, or the mod went off over a grid in a tilted one's order. With the city
 
     // ---- inspection for the tests / the host ----------------------------------------------------
     bool IsInitialized() const { return initialized_; }
@@ -711,6 +718,8 @@ public:
     // is asked for and made by the next step; the view that it had stays, with its picture, until that step's whole picture of the new
     // one is taken. Every other move is made in a turn or a step, and comes to it from there.
     void LeaveView();                                   // with the city: the turn ends without a picture
+    bool KeepsPictures() const;                         // that can be drawn again without the city; else (a debugging switch) each one has it
+    bool MayHandOver() const { return kept_ || !KeepsPictures(); }   // after a load: there is one, or there never will be
     bool ScrollsFreely() const;                         // main thread, for the next
     bool ScrollView(float angle, float distance);       // ScrollByViewportAngle
     void LookFreely(const cS3DVector3& target);         // SetViewTargetPosition, the same way (a test script's `look`)
@@ -718,10 +727,10 @@ public:
     bool ShowsCityView() const { return cityView_ == shownView_; }   // the picture's zoom and rotation are the city's
     SC4ViewUtilities* ViewUtilitiesOf(const cSC4CameraControl* control) { return control && control == drawnControl_.get() ? &drawnView_ : viewUtilities_; }
     void TakeCameraMail();                              // the city's side: before what goes by the camera
-    bool ZoomsFreely() const;                           // main thread, for the next two
-    bool StepZooms() const;                             // ... and the simulation thread
+    bool AsksFreely() const { return platform::OnMainThread() ? ScrollsFreely() : StepsStatics(); }   // for the next three
     sc4::CameraZoomRotation AskedView();                // the newest view asked for, else the one there is; the zoom is the virtual one
     void AskView(const sc4::CameraZoomRotation& view);
+    void AskCamera(const sc4::moderncamera::Ask& ask);  // the same for the tilt and the wheel of the mod "moderncamera"
     void TakeViewMail();                                // the simulation thread's: at the start of a step
     void TakeCityView();                                // with the city, before a turn's picture: a step has made a view that was not shown yet
     void SetFreeDraw(bool allowed) { freeDraw_ = allowed; }   // Frame()'s own picture: the simulation thread may tick while it is drawn
@@ -763,7 +772,7 @@ private:
     [[maybe_unused]] std::uint32_t refCountMessageTarget_ = 0;    // +0x0c
     [[maybe_unused]] std::uint32_t refCountSerializable_ = 0;     // +0x10
     [[maybe_unused]] std::uint32_t refCount_ = 0;                 // +0x14
-    std::uint32_t refCountPrimary_ = 0;          // +0x1c
+    std::atomic<std::uint32_t> refCountPrimary_{0};   // +0x1c; port: both threads send it messages (Needs: Free and City)
     bool initialized_ = false;                   // +0x18
     [[maybe_unused]] std::uint8_t pad19_[3] = {};
 
@@ -877,6 +886,8 @@ private:
     // +0x3a8..+0x425 fixed-view offsets and performance counters
     float fixedViewToContainerX_[4] = {};         // +0x3a8
     float fixedViewToContainerY_[4] = {};         // +0x3b8
+    float drawnContainerY_[4] = {};               // port: the same for the drawing's own view (a tilted grid's differ)
+    const float* ContainerY() const { return Drawing() ? drawnContainerY_ : fixedViewToContainerY_; }
     float gridPitch_ = 0.0f;                      // port: the pitch of the last grid rebuild (the mod "moderncamera")
     bool gridTilted_ = false;                     // port: the grid lists its elements in a tilted grid's order (ReplaceQuadGrid)
     std::uint32_t nextGridOrder_ = 0;             // port: the next SC43DGridElement::order
@@ -928,9 +939,12 @@ private:
     ViewUtilitiesCameraHost pictureCameraHost_;
     s3d::cS3DCamera* DrawnCamera() { return GetCamera(); }
     void MirrorView();
-    std::mutex mailMutex_;                          // of the next
+    platform::CountedMutex<std::mutex, platform::CountedLockId::Mail> mailMutex_;   // of the next
     std::optional<cS3DVector3> mailed_;
     std::optional<sc4::CameraZoomRotation> mailedView_;
+    std::optional<sc4::moderncamera::Ask> mailedCamera_;
+    bool ViewMailed() const { return mailedView_ || mailedCamera_; }
+    void NoteAsk();
     sc4::CameraZoomRotation takenView_;             // (its last)
     // The views that were asked for, counted: the city's camera has the first of these, the drawing shows the second.
     std::atomic<std::uint32_t> cityView_{0}, shownView_{0};

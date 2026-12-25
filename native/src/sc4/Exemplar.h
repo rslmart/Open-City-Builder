@@ -21,6 +21,7 @@
 // type; Uint64/Sint64/UintPtr array elements are printed without the "0x" prefix.
 #pragma once
 #include "platform/RefTrace.h"
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <set>
@@ -84,7 +85,7 @@ private:
     cRZVariant value_;
     cGZPersistResourceKey key_;
     std::uint32_t id_ = 0;
-    std::uint32_t refCount_ = 0;
+    std::atomic<std::uint32_t> refCount_{0};   // as cSCProperty's
 };
 
 // Properties of exemplars/cohorts, with the parent-chain merge.
@@ -107,7 +108,6 @@ public:
 
 protected:
     virtual cISCPropertyHolder* ParentProperties() const = 0;     // the parent cohort's merged view
-    virtual void CompactParent() = 0;
     virtual void NotifyChanged() = 0;
 
 private:
@@ -179,7 +179,6 @@ public:
 public:
     ~cSCResExemplar() override = default;
     cISCPropertyHolder* ParentProperties() const override;
-    void CompactParent() override;
     void NotifyChanged() override;
 
 private:
@@ -215,7 +214,6 @@ public:
 public:
     ~cSCResExemplarCohort() override = default;
     cISCPropertyHolder* ParentProperties() const override;
-    void CompactParent() override;
     void NotifyChanged() override;
 
 private:

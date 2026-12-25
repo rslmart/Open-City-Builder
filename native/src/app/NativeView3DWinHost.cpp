@@ -19,7 +19,7 @@
 #include "sc4/WinMapView.h"
 #include "sc4/MyStreetSim.h"
 #include "app/NativeObliterate.h"
-#include "app/NativeViewHostParts.h"
+#include "app/MenuFlagsHost.h"
 #include "app/NativeSignLabel.h"
 #include "app/NativeTips.h"
 #include "app/NativeCredits.h"
@@ -33,6 +33,7 @@
 #include "app/NativeTutorial.h"
 #include "app/NativeCheats.h"
 #include "app/NativeKeyboard.h"
+#include "gz/RZServices.h"
 #include "gz/WinKeyAcceleratorRes.h"
 #include "sc4/StringDetokenizer.h"
 #include "sc4/AdvisorPopupTracker.h"
@@ -52,7 +53,7 @@
 #include "app/NativeCity.h"
 #include "app/NativeGroundScene.h"
 #include "app/CityInbox.h"
-#include "app/HiddenPause.h"
+#include "app/SimulatorView.h"
 #include "platform/Unwired.h"
 #include "platform/ToolEvents.h"
 #include "app/NativeLighting.h"
@@ -90,6 +91,7 @@
 #include "gz/WinUtils.h"
 #include "rz/cRZSysServPtr.h"
 #include "rz/LanguageManager.h"
+#include "sc4/SC4Utilities.h"
 #include "sc4/SLBuffer.h"
 #include "gz/WinBtn.h"
 #include "sc4/SC4UI.h"
@@ -267,6 +269,8 @@ void CopyCityFigures(native::CityFigures& out) {
     cRZString name;
     city->GetCityName(name);
     out.name = name.ToChar();
+    city->GetMayorName(name);
+    out.mayor = name.ToChar();
     out.saveDisabled = city->IsSaveDisabled();
     if (auto* s = CityComponentAs<cSC4Simulator>(CityComponent::Simulator, kGZCLSID_cSC4Simulator)) {
         out.simulator = true;
@@ -288,6 +292,8 @@ void CopyCityFigures(native::CityFigures& out) {
         for (std::size_t i = 0; simulator && i < std::size(native::kShownDemands); ++i)
             if (const cSC4Demand* demand = simulator->CityDemand(native::kShownDemands[i]))
                 out.demands[i] = {demand->QueryActiveDemandMin(), demand->QueryActiveDemandMax(), demand->QueryActiveDemandValue()};
+        out.signsVisible = native::NativeSignsAndLabelsVisible();
+        out.visualTimeMode = native::NativeVisualTimeMode();
     }
     void* raw = nullptr;
     cIGZUnknown* aura = city->GetComponent(CityComponent::AuraSimulator);
@@ -297,9 +303,10 @@ void CopyCityFigures(native::CityFigures& out) {
         ratings->Release();
     }
     out.disaster = native::NativeDisasterOngoing();
-    const cSC4CitySituationManager* situations = native::HostCitySituations();
+    cSC4CitySituationManager* situations = native::HostCitySituations();
     out.missions = situations != nullptr;
     if (!situations) return;
+    out.situationIndicator = situations->GetVisible();
     out.situation = situations->GetActiveSituation() != nullptr;
     out.missionLimit = situations->GetCurrentTimeLimitSeconds();
     out.missionRemaining = situations->GetCurrentTimeRemainingSeconds();
@@ -308,53 +315,12 @@ void CopyCityFigures(native::CityFigures& out) {
         target->Position(out.targetAt);
     }
 }
-// SL::spSimulator as the view sees it (+0x238): the city's cSC4Simulator. The view's hidden pause is the simulator's HiddenPause
-// (vslots 0x50 / 0x68), the speed buttons its Pause / Resume / SetSimSpeed.
-class SimulatorView final : public ISimulatorPauseSink {
-public:
-    bool QueryInterface(std::uint32_t, void**) override { return false; }
-    std::uint32_t AddRef() override { return 2; }   // static: the view's reference never frees it
-    std::uint32_t Release() override { return 1; }
-    void Pause() override { native::AskHiddenPause(Sim, true); }
-    void Resume() override { native::AskHiddenPause(Sim, false); }
-    int Speed() override { return speed_ >= 0 ? speed_ : native::g_shownCity.Now().speed; }
-    bool IsPaused() override {
-        if (paused_ >= 0) return paused_ != 0;
-        const auto now = native::g_shownCity.Now();
-        return !now.simulator || now.paused;
-    }
-    void UserPause() override {
-        if (platform::OwnsCityLock()) { if (auto* s = Sim()) s->Pause(); return; }
-        Wish(paused_, 1, [](cSC4Simulator& s) { if (!s.IsPaused()) s.Pause(); });
-    }
-    void UserResume() override {
-        if (platform::OwnsCityLock()) { if (auto* s = Sim()) s->Resume(); return; }
-        Wish(paused_, 0, [](cSC4Simulator& s) { if (s.IsPaused()) s.Resume(); });
-    }
-    void SetSpeed(int speed) override {
-        if (platform::OwnsCityLock()) { if (auto* s = Sim()) s->SetSimSpeed(speed); return; }
-        Wish(speed_, speed, [speed](cSC4Simulator& s) { s.SetSimSpeed(speed); });
-    }
-    void Forget() { speed_ = paused_ = -1; ++wish_; }   // what is shown is the simulator's own again
-private:
-    // A click that has no turn (built-in mod "simthread"): the buttons show what it asks for at once, the simulation thread does it between two
-    // ticks, and in the next frame they show what the simulator then has (an emergency refuses a change of the speed).
-    void Wish(int& shown, int value, std::function<void(cSC4Simulator&)> call) {
-        shown = value;
-        platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [this, wish = ++wish_, call = std::move(call)] {
-            if (auto* s = Sim()) call(*s);
-            native::g_shownCity.Publish();
-            platform::ToolReplyQueue().Make([this, wish] {
-                if (wish != wish_) return;   // a later click
-                Forget();
-                if (sc4::cSC4View3DWin* view = CityView3DWin()) view->ShowSpeedAndPause();
-            });
-        }});
-    }
-    int speed_ = -1, paused_ = -1;   // asked for and not done yet; main thread only
-    std::uint32_t wish_ = 0;
-    static cSC4Simulator* Sim() { return CityComponentAs<cSC4Simulator>(CityComponent::Simulator, kGZCLSID_cSC4Simulator); }
-};
+// The language manager's utility for the game's language (RZ::LM() -> GetLanguageUtility(0), borrowed): it writes the dates and
+// numbers the way that language does.
+cIGZLanguageUtility* LanguageUtility() {
+    cIGZLanguageManager* languages = RZ::LM();   // port: no reference is counted, the city's thread writes texts too (mod "simthread")
+    return languages ? languages->GetLanguageUtility(0) : nullptr;
+}
 
 constexpr std::uint32_t kContourHeightMapInstance = 0x07f94205;   // ToggleContourDisplay's height-map texture
 
@@ -500,7 +466,7 @@ private:
     cSC4BuildingSelectWinProc* proc_;
 };
 
-struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   // FormatDate / Number, MakeMoneyString, PopupModalDialogsSafe / Enabled
+struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the vehicle, day / night and signs menus' flags
     void PluginDirectory(cRZString& out) override {   // cISC4App vslot 0xd4
         cSC4App* app = BootApplication();
         if (app) app->GetPluginDirectory(out); else out = cRZString("");
@@ -750,7 +716,7 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
         out.hasCondition = situation && situation->GetSuccessConditionText(out.condition);
         if (out.hasCondition) out.progress = situation->GetProgressText(static_cast<std::uint16_t>(m->GetCurrentTargetIndex()));
     }
-    bool CitySituationIndicatorVisible() override {
+    bool LiveIndicator() override {
         auto* m = SituationManager();
         return m && m->GetVisible();   // GetCSIVisible (vslot 0xf0)
     }
@@ -771,7 +737,7 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
         street->Release();
     }
     void MayorRatingChanged() override { if (sc4::cSC4View3DWin* view = CityView3DWin()) native::UpdateMayorRatingBar(*view); }
-    SimulatorView simulator_;
+    native::SimulatorView simulator_{[] { return CityComponentAs<cSC4Simulator>(CityComponent::Simulator, kGZCLSID_cSC4Simulator); }};
     ISimulatorPauseSink* Simulator() override { return CityExists() ? &simulator_ : nullptr; }
     void PreCityInit() override { native::PrepareCityRenderStack(native::BootApplication() ? native::BootApplication()->GetCity() : nullptr); }
     void PostCityInit() override {
@@ -895,19 +861,28 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
         return render && render->ScrollsFreely();
     }
     bool ScrollView(float angle, float distance) override { return native::CityRenderer()->ScrollView(angle, distance); }
+    int DrawnZoom() override { return native::CityRenderer()->GetCameraControl()->Zoom(); }
     bool AskedView(int& zoom, int& rotation) override {
         sc4::cSC43DRender* render = native::CityRenderer();
-        if (!render || !(platform::OnSimThread() ? render->StepZooms() : render->ZoomsFreely())) return false;   // (a tool's thread: a key)
+        if (!render || !render->AsksFreely()) return false;
         const sc4::CameraZoomRotation view = render->AskedView();
         zoom = view.zoom;
         rotation = view.rotation;
         return true;
     }
     void AskView(int zoom, int rotation) override { native::CityRenderer()->AskView({zoom, rotation}); }
+    bool AskCamera(const sc4::moderncamera::Ask& ask) override {
+        sc4::cSC43DRender* render = native::CityRenderer();
+        if (!render || !render->AsksFreely()) return false;
+        render->AskCamera(ask);
+        return true;
+    }
     bool ShowsCityView() override {
         const sc4::cSC43DRender* render = native::CityRenderer();
         return !render || render->ShowsCityView();
     }
+    bool PopupModalDialogsSafe() override { return native::PopupDialogsSafe(); }
+    bool PopupModalDialogsEnabled() override { return native::PopupDialogsEnabled(); }
     bool KeepSimulatorRunningWhileViewMoves() override { return native::BuiltinModOn("viewmovesim"); }
     bool MayorModeTerraforming() override { return native::BuiltinModOn("mayorterraform"); }
     bool ModernCameraOn() override { return native::BuiltinModOn("moderncamera"); }
@@ -929,28 +904,27 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
     bool FilterUiCommandMessage(cGZMessage& message) override { return native::NativeTutorialFilterUiCommand(message); }
     bool TutorialCatalogOpened(cISC4WinCatalogView* catalog) override { return native::NativeTutorialCatalogOpened(catalog); }
     void AfterButtonActivated() override { native::NativeTutorialAfterButton(); }
-    bool SignsAndLabelsVisible() override { return native::NativeSignsAndLabelsVisible(); }
+    bool LiveSignsAndLabels() override { return native::NativeSignsAndLabelsVisible(); }
     bool HandleUrl(cIGZString* link) override { return link && native::NativeHtmlLinkDoURL(*link); }
     // The view's ProcessCheatCode (0x10078526a) runs its cheats itself; only the reward cheat reaches the host, which keeps the
     // view's +0x456 byte for the menus.
     void ProcessCheatCode(std::uint32_t id, const char*) override {
         if (id == 0x4a82253eu) rewardsUnlocked_ = true;   // "You don't deserve it"
     }
-    void AddBuildingsToItemList(std::uint32_t menuId, const std::set<std::uint32_t>& include, const std::set<std::uint32_t>& exclude,
-                                std::multimap<int, cISC4CatalogItem*>& items) override {
-        // the "All Rewards Available" Cheats row (native) works as the "You don't deserve it" cheat
-        native::AddBuildingsToItemList(include, exclude, rewardsUnlocked_ || native::BuiltinModOn("allrewards"), items);
+    // the "All Rewards Available" Cheats row (native) works as the "You don't deserve it" cheat
+    bool RewardsUnlocked() override { return rewardsUnlocked_ || native::BuiltinModOn("allrewards"); }
+    std::vector<sc4::BuildingRow> BuildingRows(const std::set<std::uint32_t>& include, const std::set<std::uint32_t>& exclude,
+                                               bool rewardsUnlocked, const sc4::submenus::Request& request) override {
+        return native::BuildingRows(include, exclude, rewardsUnlocked, request);
     }
     // DoVehicleMenu (i386 0x0052ad2e): 0xebfac717 SL::spVehicleManager, 0xebfac718 SL::spAircraftManager, 0xebfac719
     // SL::spWatercraftManager (borrowed city components).
-    cIGZUnknown* VehicleCatalogManager(int which) override {
+    std::optional<std::vector<BuildingRow>> VehicleRows(int which) override {
         static constexpr sc4::CityComponent kManagers[3] = {sc4::CityComponent::VehicleManager, sc4::CityComponent::AircraftManager,
                                                            sc4::CityComponent::WatercraftManager};
         sc4::cSC4City* city = HostCity();
-        return city && which >= 0 && which < 3 ? city->GetComponent(kManagers[which]) : nullptr;
-    }
-    void AddAutomataToItemList(cIGZUnknown* manager, std::multimap<int, cISC4CatalogItem*>& items) override {
-        native::AddAutomataToItemList(manager, items);
+        cIGZUnknown* manager = city && which >= 0 && which < 3 ? city->GetComponent(kManagers[which]) : nullptr;
+        return manager ? std::optional(native::VehicleRows(manager)) : std::nullopt;
     }
     void InvokeCatalogItemCommand(std::uint32_t, std::uint32_t, bool) override {}   // unused: the view's InvokeCatalogItemCommand is whole
     void ExecuteAcceleratorCommand(std::uint32_t command, std::uint32_t p1, std::uint32_t p2, std::uint32_t p3) override {
@@ -973,7 +947,7 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
                 nsGZWinUtils::SetWindowVisible(root, 0xaa771fd7, false, false);
             } else {   // the hour is read only here: a mouse over the view may move without the city (mod "simthread")
                 cRZString time;
-                if (cIGZLanguageUtility* utility = GameLanguageUtility())
+                if (cIGZLanguageUtility* utility = LanguageUtility())
                     utility->MakeTimeString(std::max(0, native::NativeClockHour()), -1, -1, time);
                 tip->SetFlag(0x800, true);
                 tip->PullToFront();
@@ -997,7 +971,7 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
     void OnView3DInit() override { native::CityViewInit(); }   // SL::OnView3DInit with the view's objects
     void GetCityName(cIGZString& out) override { if (const auto now = native::g_shownCity.Now(); now.city) out.AssignFromCString(now.name.c_str()); }
     bool CityEstablished() override { cSC4City* city = LoadedCity(); return city && city->GetEstablished(); }
-    int VisualTimeMode() override { return native::NativeVisualTimeMode(); }   // SL::sp24HourClock vslot 0x30
+    int LiveVisualTimeMode() override { return native::NativeVisualTimeMode(); }   // SL::sp24HourClock vslot 0x30
     bool ClockTime(std::uint32_t& hour, std::uint32_t& minute) override { return native::NativeClockTime(hour, minute); }
     // cSC4View3DWin::Update24HourClock (i386 0x00524274): the HUD clock. The text window 0x29ee06d8 gets the language utility's
     // time string; the clock picture 0x6a64e353 shows the hour's 37x37 frame of the sheet {0x856ddbac, 0x46a006b0, 0x13d14ca3}
@@ -1014,7 +988,7 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
         if (hour > 23) hour = static_cast<std::uint32_t>(std::max(0, native::NativeClockHour()));
         if (cIGZWin* text = find(0x29ee06d8)) {
             cRZString time;
-            if (cIGZLanguageUtility* utility = GameLanguageUtility())
+            if (cIGZLanguageUtility* utility = LanguageUtility())
                 utility->MakeTimeString(static_cast<int>(hour), static_cast<int>(minute), -1, time);
             text->SetCaption(time);
         }
@@ -1039,11 +1013,20 @@ struct StubView3DWin final : ViewTextHost<PopupDialogsHost<IView3DWinHost>> {   
     void AmbientLightChanged() override { native::UpdateAmbientLightLevel(); }
     int CityPopulation() override { return native::g_shownCity.Now().population; }
     std::int64_t CityFunds() override { return native::g_shownCity.Now().funds; }
+    // the language utility's MakeNumberString (vslot 0x90)
+    void FormatNumber(std::int64_t value, cIGZString& out) override { if (cIGZLanguageUtility* utility = LanguageUtility()) utility->MakeNumberString(value, out); }
+    void MakeMoneyString(std::int64_t value, cIGZString& out) override { sc4::SC4MakeMoneyString(value, out); }
     bool SimulationDate(int& day, int& month, int& year, int& startYear) override {
         const auto now = native::g_shownCity.Now();
         if (!now.simulator) return false;
         day = now.day, month = now.month, year = now.year, startYear = now.startYear;
         return true;
+    }
+    // Windows 0x007ea7b1: the language utility's MakeDateString with the numeric layout (format 0): "3/8/19" in English
+    void FormatDate(int day, int month, int year, cIGZString& out) override {
+        if (cIGZLanguageUtility* utility = LanguageUtility())
+            utility->MakeDateString(static_cast<std::uint32_t>(month), static_cast<std::uint32_t>(day), static_cast<std::uint32_t>(year), out,
+                                    cIGZLanguageUtility::kDateNumeric);
     }
     std::uint32_t MakeNativeColor(std::uint8_t r, std::uint8_t g, std::uint8_t b) override { return 0xff000000u | (std::uint32_t(r) << 16) | (std::uint32_t(g) << 8) | b; }
     // RZ::WCM() vslot 0x28: the window control manager's font of that style (borrowed)
@@ -1243,20 +1226,30 @@ void RunGraphicOptionsDialog(std::function<std::uint8_t*()> preferences) {
 // #City# #Mayor# #Year# #Population# #Region# for the string detokenizer (cSCStringDetokenizerDefault): the loaded city, its
 // simulator date, its residential population (numbers grouped as the game's language does) and the app's region name.
 class DetokenizerHost final : public sc4::IDetokenizerHost {
+    // Port (mod "simthread"): a window's text made without the city (a data view's legend) takes them from the last turn's figures.
+    static bool Shown() { return !platform::OwnsCityLock() && platform::OnMainThread(); }
+    static bool ShownText(bool city, const std::string& text, cIGZString& out) {
+        if (city) out.AssignFromCString(text.c_str());
+        return city;
+    }
+
 public:
     bool CityName(cIGZString& out) override {
+        if (Shown()) { const auto now = native::g_shownCity.Now(); return ShownText(now.city, now.name, out); }
         cSC4City* city = LoadedCity();
         if (!city) return false;
         city->GetCityName(out);
         return true;
     }
     bool MayorName(cIGZString& out) override {
+        if (Shown()) { const auto now = native::g_shownCity.Now(); return ShownText(now.city, now.mayor, out); }
         cSC4City* city = LoadedCity();
         if (!city) return false;
         city->GetMayorName(out);
         return true;
     }
     bool GetYear(int& year) override {
+        if (Shown()) { const auto now = native::g_shownCity.Now(); year = now.year; return now.simulator; }
         auto* simulator = CityComponentAs<cSC4Simulator>(CityComponent::Simulator, kGZCLSID_cSC4Simulator);
         if (!simulator) return false;
         int month = 0, day = 0;
@@ -1264,12 +1257,13 @@ public:
         return true;
     }
     bool GetPopulation(int& population) override {
+        if (Shown()) { const auto now = native::g_shownCity.Now(); population = now.population; return now.city; }
         auto* residential = CityComponentAs<cSC4ResidentialSimulator>(CityComponent::ResidentialSimulator, kGZCLSID_cSC4ResidentialSimulator);
         if (!residential) return false;
         population = static_cast<int>(residential->GetPopulation());
         return true;
     }
-    void FormatNumber(long value, cIGZString& out) override { FormatLanguageNumber(value, out); }   // 0x10005e8f1, 0x10005e959
+    void FormatNumber(long value, cIGZString& out) override { if (cIGZLanguageUtility* utility = LanguageUtility()) utility->MakeNumberString(value, out); }
     // #Region# (i386 0x0003ea72): SL::spSC4 vslot 0x88 GetRegion -> its name.
     bool GetRegionName(cIGZString& out) override {
         cISC4Region* region = SL::spSC4 ? SL::spSC4->GetRegion() : nullptr;
@@ -1282,10 +1276,12 @@ public:
 
 // The advisor popups (cSC4AdvisorPopupTracker): an activated advice of high enough priority opens the advisor's modal
 // page while the game pauses, with the advisor's animated head.
-class AdvisorPopupHost final : public PopupDialogsHost<sc4::IAdvisorPopupTrackerHost> {
+class AdvisorPopupHost final : public sc4::IAdvisorPopupTrackerHost {
     static bool Debug() { static const bool on = std::getenv("SC4_POPUPDEBUG") != nullptr; return on; }
 public:
     cIGZMessageServer2* Messages() override { return SL::spMS2; }
+    bool PopupModalDialogsSafe() override { return native::PopupDialogsSafe(); }
+    bool PopupModalDialogsEnabled() override { return native::PopupDialogsEnabled(); }
     bool AdvisorPopupsPreferenceEnabled() override {
         cSC4App* app = BootApplication();
         const std::uint8_t* prefs = app ? app->GetPreferences() : nullptr;

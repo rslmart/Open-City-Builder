@@ -49,7 +49,6 @@ void PrepareTerrainView();
 bool ReadyTerrainView(sc4::cSC43DRender& render);
 // ... without it, for a picture out of the copies: the shadows and decals within the rows that the drawing's own view sees by now.
 void FollowDrawnView(sc4::cSC43DRender& render);
-void ReadyTerrainViewPlace(sc4::cSC43DRender& render);   // then for each place that is redrawn: the pipes there, while they are shown
 // A texture of the terrain view, told to the drawing's table (app/NativeSceneTextures.h).
 void LoadTerrainSceneTexture(std::uint32_t instance);
 

@@ -126,10 +126,20 @@ int main() {
     CHECK(proc->DoMessage(message) && face1.IsVisible());
     message->SetType(kMessageCameraRotated);
     CHECK(proc->DoMessage(message) && face2.IsVisible() && !face1.IsVisible());
+    // With the simulation thread the message is a copy without views and comes while the drawing still has the old heading (1); the drawing
+    // turns later and asks the compass again (sc4_3drender)
+    message->SetType(kMessageCameraViewChanged);
+    message->SetVoid1(nullptr);
+    message->SetVoid2(nullptr);
+    CHECK(proc->DoMessage(message) && face2.IsVisible());
+    host.rotation = 0;
+    cSC4CompassWinProc::RefreshShown();
+    CHECK(face1.IsVisible() && !face2.IsVisible());
     message->SetType(7);
     CHECK(!proc->DoMessage(message));
     cGZMessage stop{gz::kWinProcShutdown, 0, 0, 0};
     CHECK(proc->DoWinProcMessage(&compassWindow, stop) && host.removed.size() == 2);
+    cSC4CompassWinProc::RefreshShown();   // nothing is left to ask
     CHECK(proc->QueryInterface(0x452294aa, &out) && proc->QueryInterface(0x22e85d8e, &out) && !proc->QueryInterface(9, &out));
     message->Release();
     proc->Release(); proc->Release(); proc->Release();   // the count of 1 plus the two successful queries

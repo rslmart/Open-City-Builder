@@ -337,6 +337,7 @@ public:
     bool WaitForTurn(cIGZMessageTarget2* target, cIGZMessage2* message) override {
         return SL::spMS2 && static_cast<cGZMessageServer2*>(SL::spMS2)->Hold(target, message, true);
     }
+    void InTurn(const std::function<void()>& call) override { native::InTurn(call); }
     ISituationApp* App() override { return SL::spSC4 ? &g_app : nullptr; }
     ISituationCheatCodes* CheatCodes() override { return GameCheatCodeManager() ? &g_cheats : nullptr; }
     ISituationView3D* View3D() override { return &g_view; }

@@ -9,6 +9,7 @@
 #include "platform/CityLock.h"
 #include "sc4/GeometryUtilities.h"
 #include "sc4/PackedRenderState.h"
+#include "sc4/TerrainFeed.h"
 #include "sc4/cSTETerrainView3D.h"
 
 namespace sc4 {
@@ -745,22 +746,43 @@ std::uint8_t cSTETerrainView3D::PlumbingCell(std::int32_t x, std::int32_t z, boo
     return static_cast<std::uint8_t>(kPlumbDrawn | (flipped ? kPlumbFlipped : 0) | (evenHidden ? kPlumbEvenHidden : 0) | (oddHidden ? kPlumbOddHidden : 0) | pick << 4);
 }
 
-void cSTETerrainView3D::TakePlumbing(const ITerrainDrawContext& dc) {
+std::vector<TerrainRect> cSTETerrainView3D::TakePipes(TerrainRect view) {
     Shared& s = S();
-    if (!host_ || !s.ground || !s.ground->Terrain().plumbing) return;
-    static TerrainFrustumCull cull;
-    ComputeCull(dc.DrawFrustum(), cull);
-    s.plumbing = {};
-    ReadPlumbingTuningData(s.plumbing.colors, s.plumbing.showAll);
-    s.plumbingCells.resize(s.points.size());
-    EachPlumbingCell(cull, [&](std::int32_t x, std::int32_t z) {
-        s.plumbingCells[static_cast<std::size_t>(z) * s.vertexCountX + static_cast<std::size_t>(x)] = PlumbingCell(x, z, s.plumbing.showAll);
-    });
+    std::vector<TerrainRect> changed;
+    if (!s.feed) return changed;
+    std::vector<std::uint8_t>& cells = s.feed->pipes;
+    if (!host_ || !host_->GetBoolPlumbingDisplay()) return cells.clear(), changed;
+    constexpr int kMargin = 16;   // a view that moves on before the next packet
+    const int cellsX = static_cast<int>(terrain_->CellCountX()), cellsZ = static_cast<int>(terrain_->CellCountZ()), row = cellsX + 1;
+    // All cells the first time. Then those in view (the others stay as they were: each asks the city's occupants).
+    const std::size_t size = static_cast<std::size_t>(row) * static_cast<std::size_t>(cellsZ + 1);
+    const bool all = cells.size() != size;
+    if (all) {
+        cells.assign(size, 0);
+        s.feed->Note(scene::kPartPipes, 0, 0, cellsX, cellsZ);   // the drawing may have those of an earlier time
+    }
+    const int left = all ? 0 : std::max(0, view.left - kMargin), top = all ? 0 : std::max(0, view.top - kMargin);
+    const int right = all ? cellsX : std::min(cellsX, view.right + 1 + kMargin), bottom = all ? cellsZ : std::min(cellsZ, view.bottom + 1 + kMargin);
+    const auto next = [](int cell, int end) { return std::min(end, (cell | (scene::kTileSide - 1)) + 1); };   // tile by tile
+    for (int z0 = top; z0 < bottom; z0 = next(z0, bottom))
+        for (int x0 = left; x0 < right; x0 = next(x0, right)) {
+            TerrainRect place{INT_MAX, INT_MAX, INT_MIN, INT_MIN};
+            for (int z = z0; z < next(z0, bottom); ++z)
+                for (int x = x0; x < next(x0, right); ++x) {
+                    const std::uint8_t cell = PlumbingCell(x, z, s.pipes.showAll);
+                    if (std::exchange(cells[static_cast<std::size_t>(z * row + x)], cell) != cell) UnionRect(place, {x, z, x, z});
+                }
+            if (place.left > place.right) continue;
+            s.feed->Note(scene::kPartPipes, place.left, place.top, place.right, place.bottom);
+            changed.push_back(place);
+        }
+    return changed;
 }
 
 void cSTETerrainView3D::DrawPlumbingInfo(ITerrainDrawContext& dc) {                                  // 0x10074c58c
     Shared& s = S();
-    if (!host_) return;
+    const bool taken = platform::tPreparingPicture;   // port: without the city, from the drawing's copy
+    if (!host_ || (taken && !s.ground)) return;
     const std::int32_t vx = static_cast<std::int32_t>(s.vertexCountX);
     const std::int32_t cornerOffset[4] = {0, vx, vx + 1, 1};
     // Triangle tables as laid out on the original's stack: {0,1,2 | 0,2,3} for a normal cell, {0,1,3 | 1,2,3} when flipped;
@@ -772,13 +794,12 @@ void cSTETerrainView3D::DrawPlumbingInfo(ITerrainDrawContext& dc) {             
     dc.EnableTextureStateFlag(false, 0);
     const int savedOffset = dc.DepthOffset();
     dc.SetDepthOffset(-2);
-    const bool taken = platform::tPreparingPicture;   // port: without the city, from what TakePlumbing left
     PlumbingTuning tuning;
-    if (taken) tuning = s.plumbing;
+    if (taken) std::copy(std::begin(s.ground->Terrain().pipeColours), std::end(s.ground->Terrain().pipeColours), tuning.colors);
     else ReadPlumbingTuningData(tuning.colors, tuning.showAll);
     EachPlumbingCell(s.draw, [&](std::int32_t x, std::int32_t z) {
         const std::size_t base = static_cast<std::size_t>(vx) * static_cast<std::size_t>(z) + static_cast<std::size_t>(x);
-        const std::uint8_t cell = taken ? base < s.plumbingCells.size() ? s.plumbingCells[base] : 0 : PlumbingCell(x, z, tuning.showAll);
+        const std::uint8_t cell = taken ? s.ground->Pipe(x, z) : PlumbingCell(x, z, tuning.showAll);
         if (cell == 0) return;
         const int* table = (cell & kPlumbFlipped) != 0 ? tableFlipped : tableNormal;
         const bool evenHidden = (cell & kPlumbEvenHidden) != 0, oddHidden = (cell & kPlumbOddHidden) != 0;

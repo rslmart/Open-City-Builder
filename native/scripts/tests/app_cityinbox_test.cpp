@@ -12,6 +12,7 @@
 #include "app/NativeWinMgr.h"
 #include "app/ShownCity.h"
 #include "city_owner.h"
+#include "platform/MainSide.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -25,7 +26,9 @@ struct IdleHooks final : platform::CityWorkerHooks {
     double MsUntilTick() override { return 0.0; }
     std::uint32_t Tick(std::uint32_t) override { return 0; }
 };
-struct Listener final : cIGZMessageTarget2 {
+struct Listener final : cIGZMessageTarget2, platform::TurnNeeds {   // as a window: now
+    Need need = Need::Now;
+    Need Needs(cIGZMessage2*) const override { return need; }
     int refs = 0, touched = 0;
     std::vector<std::uint32_t> got;
     sc4::CameraZoomRotation before, now;
@@ -36,6 +39,7 @@ struct Listener final : cIGZMessageTarget2 {
     bool DoMessage(cIGZMessage2* message) override {
         auto* m = static_cast<cIGZMessage2Standard*>(message);
         got.push_back(m->GetType());
+        if (need == Need::Free) return true;   // a copy for a frame without a turn has numbers alone
         before = *static_cast<const sc4::CameraZoomRotation*>(m->GetVoid1());
         now = *static_cast<const sc4::CameraZoomRotation*>(m->GetVoid2());
         for (int n : {before.zoom, before.rotation, now.zoom, now.rotation}) heard += std::to_string(n);
@@ -148,7 +152,6 @@ int main() {
             const platform::PaintScope painting(true);
             native::MailCameraMessage(message, server, {&drawing, nullptr});
         }
-        message->Release();
         LetTheOwnerRun();
         server->SendHeld();   // a window hears them in a turn, after the calls are gone: each with its own views
         CHECK(later.heard == "12303041");
@@ -174,6 +177,13 @@ int main() {
         later.got.clear();
         server->SendHeld();
         CHECK(later.heard == "11222233" && (later.got == std::vector<std::uint32_t>{sc4::kMsgCameraTargetChanged, sc4::kMsgCameraTargetDone}));
+        // the same for those that hear it without a turn
+        later.need = drawing.need = platform::TurnNeeds::Need::Free;
+        later.got.clear();
+        std::thread([&] { native::SendCameraMessage(message, server, &drawing); server->ReleaseFree(); }).join();
+        server->SendFree();
+        CHECK(later.got.size() == 1 && drawing.got.size() == 2);
+        message->Release();
         server->RemoveNotification(&later, sc4::kMsgCameraTargetChanged);
         server->RemoveNotification(&drawing, sc4::kMsgCameraTargetDone);
         server->RemoveNotification(&city, sc4::kMsgCameraTargetDone);

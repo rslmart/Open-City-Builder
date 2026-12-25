@@ -85,8 +85,14 @@ bool cSC4App::QueryInterface(std::uint32_t iid, void** out) {
     return true;
 }
 
-std::uint32_t cSC4App::AddRef() { return cGZApp::AddRef(); }
-std::uint32_t cSC4App::Release() { return cRZUnknown::Release(); }
+std::uint32_t cSC4App::AddRef() { return ++references_; }
+std::uint32_t cSC4App::Release() {   // as cRZUnknown's
+    std::uint32_t count = references_;
+    while (count > 1)
+        if (references_.compare_exchange_weak(count, count - 1)) return count - 1;
+    delete this;
+    return 0;
+}
 
 void cSC4App::SetDirectories(const char* appDirectory, const char* dataDirectory, const char* userDataDirectory) {
     appDirectory_ = appDirectory;

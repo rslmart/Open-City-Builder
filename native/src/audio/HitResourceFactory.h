@@ -10,6 +10,7 @@
 // it from the record's input stream (iid 0x051b11bd); Write streams the resource into the record's output stream
 // (iid 0xc51b11cb). The factory's own Read hook is a stub that reports failure.
 #pragma once
+#include <atomic>
 #include <cstdint>
 
 #include "gz/cIGZPersistResourceManager.h"
@@ -35,7 +36,7 @@ public:
     bool SerialWrite(cIGZPersistResource&, cIGZPersistDBSerialRecord&) override { return false; }
 
 private:
-    std::int32_t refCount_ = 0;
+    std::atomic<std::int32_t> refCount_{0};
 };
 
 }  // namespace sc4audio

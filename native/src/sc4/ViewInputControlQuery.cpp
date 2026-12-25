@@ -210,14 +210,15 @@ bool cSC4ViewInputControlQuery::Init() {
         messages->AddNotification(target, kMsgUpdatePaths);
     }
     tipTimer_.SetCallbackFunction(&cSC4ViewInputControlQuery::MouseTipCallback, this);
+    tipTimer_.SetSide(cRZCallbackTimer::kCity);   // port: its callback posts to the tool; armed and stopped with the city too
     if (IQueryView* view = host->QueryView()) showCoordinates_ = view->ShowCoordinates();
-    platform::ToolReplyQueue().Make([this] { CreateCallout(); });   // port: the callout and the timer are the main thread's
-    if (network) CreateLegendWindows();
+    tipEnabled_ = true;   // the city's owner's, as all of the tip but the callout
+    platform::ToolReplyQueue().Make([this] { CreateCallout(); });   // port: the callout is the main thread's
+    if (network) platform::ToolReplyQueue().Make([this, asked = legendUse_, use = legendUse_->load()] { if (*asked == use) CreateLegendWindows(); });
     return true;
 }
 
 void cSC4ViewInputControlQuery::CreateCallout() {
-    tipEnabled_ = true;
     if (cISC4WinCalloutBox* callout = QueryHost()->CreateCalloutBox()) {
         callout->SetTextFontStyle(0xa85f1a83);
         callout->SetTitleFontStyle(0x0a52f5c6);
@@ -235,10 +236,11 @@ void cSC4ViewInputControlQuery::CreateCallout() {
 
 void cSC4ViewInputControlQuery::EndTip() {
     HideTip();
+    tipEnabled_ = false;
     // The call waits (Shutdown): it holds the tool.
     platform::ToolReplyQueue().Make([this, kept = cRZAutoRefCount<cSC4ViewInputControl>(this)]() mutable {
         DeleteCallout();
-        tipEnabled_ = false;
+        DeleteLegendWindows();
         // Without the city its count is not this thread's: the city's owner lets the tool go.
         platform::ToolEventQueue().Return([kept = std::move(kept)] {});
     });
@@ -296,6 +298,22 @@ void cSC4ViewInputControlQuery::CreateLegendWindows() {
     created->Release();
 }
 
+void cSC4ViewInputControlQuery::DeleteLegendWindows() {   // Shutdown's part
+    IQueryHost* host = QueryHost();
+    if (legendMinimized_) {
+        if (host) host->DetachWinProc(legendMinimized_);
+        if (cIGZWin* viewWin = ViewWindow()) viewWin->ChildDelete(legendMinimized_);
+        legendMinimized_->Release();
+        legendMinimized_ = nullptr;
+    }
+    if (legendExpanded_) {
+        if (host) host->DetachWinProc(legendExpanded_);
+        if (cIGZWin* viewWin = ViewWindow()) viewWin->ChildDelete(legendExpanded_);
+        legendExpanded_->Release();
+        legendExpanded_ = nullptr;
+    }
+}
+
 cIGZWin* cSC4ViewInputControlQuery::LegendView::LegendPanel() { return tool ? tool->legendMinimized_ : nullptr; }
 cIGZWin* cSC4ViewInputControlQuery::LegendView::LegendMinimizedPanel() { return tool ? tool->legendExpanded_ : nullptr; }
 void cSC4ViewInputControlQuery::LegendView::UpdatePaths() { if (tool) tool->UpdatePaths(); }
@@ -308,25 +326,15 @@ void cSC4ViewInputControlQuery::LegendView::SetButtonToggleState(cIGZWin* dialog
 bool cSC4ViewInputControlQuery::Shutdown() {
     if (!initialized_) return true;
     IQueryHost* host = QueryHost();
-    // Port: on the simulation thread, and ahead of a save, the callout and the timer are the main thread's, later. Elsewhere the original's order.
+    ++*legendUse_;
+    // Port: on the simulation thread, and ahead of a save, the callout, the legend and the timer are the main thread's, later. Elsewhere the original's order.
     const bool later = platform::ToolReplies::Wait();
     if (later) {
         EndTip();
     } else {
         if (IQueryView* view = host ? host->QueryView() : nullptr) view->ClearTip(kTipOwner);
         DeleteCallout();
-    }
-    if (legendMinimized_) {
-        if (host) host->DetachWinProc(legendMinimized_);
-        if (cIGZWin* viewWin = ViewWindow()) viewWin->ChildDelete(legendMinimized_);
-        legendMinimized_->Release();
-        legendMinimized_ = nullptr;
-    }
-    if (legendExpanded_) {
-        if (host) host->DetachWinProc(legendExpanded_);
-        if (cIGZWin* viewWin = ViewWindow()) viewWin->ChildDelete(legendExpanded_);
-        legendExpanded_->Release();
-        legendExpanded_ = nullptr;
+        DeleteLegendWindows();
     }
     if (pathView_) {
         if (host && host->Renderer()) host->Renderer()->RemoveLayer(pathView_);
@@ -634,10 +642,10 @@ bool cSC4ViewInputControlQuery::PickStoplightProp(int x, int y, cIGZUnknown** ou
     return found;
 }
 
-void cSC4ViewInputControlQuery::HideTip() {   // what a press, the release and the exit begin with; the timer and the callout are the main thread's
+void cSC4ViewInputControlQuery::HideTip() {   // what a press, the release and the exit begin with
+    tipTimer_.Stop();   // port: the timer is the city's, the callout the main thread's
     platform::ToolReplyQueue().Make([this] {
         IQueryHost* host = QueryHost();
-        tipTimer_.Stop();
         if (IQueryView* view = host ? host->QueryView() : nullptr) view->ClearTip(kTipOwner);
         HideWindow(callout_ ? callout_->AsIGZWin() : nullptr);
     });
@@ -798,13 +806,13 @@ bool cSC4ViewInputControlQuery::OnMouseMove(int x, int y, std::uint32_t modifier
     } else if (picked) {
         picked->Release();
     }
-    platform::ToolReplyQueue().Make([this, x, y, restartTip = !mouseDown_] {   // port: the timer and the callout are the main thread's
-        if (restartTip) {
-            tipTimer_.Stop();
-            tipEnabled_ = true;
-            // With the simulation thread the timer holds no reference, whose count is the city's: Shutdown stops it.
-            tipTimer_.StartOneShot(tipPeriod_, platform::CityWorkerExists() ? nullptr : static_cast<cIGZUnknown*>(static_cast<cSC4ViewInputControl*>(this)));
-        }
+    if (!mouseDown_) {
+        tipTimer_.Stop();
+        tipEnabled_ = true;
+        // With the simulation thread the timer holds no reference, whose count is the city's: Shutdown stops it.
+        tipTimer_.StartOneShot(tipPeriod_, platform::CityWorkerExists() ? nullptr : static_cast<cIGZUnknown*>(static_cast<cSC4ViewInputControl*>(this)));
+    }
+    platform::ToolReplyQueue().Make([this, x, y] {   // port: the callout is the main thread's
         if (callout_) {
             cIGZWin* win = callout_->AsIGZWin();
             if (win && win->IsVisible()) {

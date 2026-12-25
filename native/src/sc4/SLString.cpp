@@ -67,12 +67,7 @@ bool cSLString::Load(bool convertTokens, bool htmlClean) {
 
 bool cSLString::ConvertTokens(cSCStringDetokenizer* detokenizer, bool htmlClean) {
     if (!detokenizer && g_host) detokenizer = g_host->Detokenizer();
-    if (detokenizer) {
-        const bool previous = detokenizer->GetHTMLCleanMode();
-        detokenizer->SetHTMLCleanMode(htmlClean);
-        detokenizer->Detokenize(*this, *this);
-        detokenizer->SetHTMLCleanMode(previous);
-    }
+    if (detokenizer) detokenizer->Detokenize(*this, *this, htmlClean);
     return false;
 }
 

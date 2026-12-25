@@ -1,7 +1,9 @@
 #include "app/NativeExemplarPatches.h"
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
 #include <set>
 
 #include "gz/cGZPersistResourceKeyList.h"
@@ -24,7 +26,11 @@ constexpr std::uint32_t kExemplarName = 0x20;
 
 PatchTargets g_targets;
 bool g_ready = false;     // every segment is registered (the end of the resource set-up)
-bool g_scanned = false;   // the scan ran: at the first exemplar load after that (the cohort factory is not up any sooner)
+bool g_scanned = false;   // the scan has begun: at the first exemplar load after that (the cohort factory is not up any sooner)
+std::atomic<bool> g_scanDone{false};   // ... and is done: the targets do not change any more
+// Held over the scan: a second thread waits until the targets are whole. Recursive: an exemplar that the scan itself loads sees the targets
+// so far. The outermost lock of all: a load holds none of the manager's when it gets here.
+std::recursive_mutex g_scanMutex;
 
 void Report(const char* what, const cGZPersistResourceKey& key) {
     std::fprintf(stderr, "exemplar patches: %s: %08x %08x %08x\n", what, key.type, key.group, key.instance);
@@ -88,7 +94,13 @@ void AddOne(sc4::cISCProperty* property, void* context) {
 
 void Apply(const cGZPersistResourceKey& key, void (*add)(sc4::cISCProperty*, void*), void* context) {
     if (key.type != sc4::kResourceTypeExemplar || !g_ready) return;
-    if (!g_scanned) Scan();
+    if (!g_scanDone.load(std::memory_order_acquire)) {
+        const std::lock_guard<std::recursive_mutex> guard(g_scanMutex);
+        if (!g_scanned) {
+            Scan();
+            g_scanDone.store(true, std::memory_order_release);
+        }
+    }
     if (g_targets.empty()) return;
     const auto it = g_targets.find({key.group, key.instance});
     if (it == g_targets.end()) return;
@@ -110,7 +122,7 @@ void Apply(const cGZPersistResourceKey& key, void (*add)(sc4::cISCProperty*, voi
 }  // namespace
 
 void InstallExemplarPatches() {
-    g_resourcesReadyHook = [] { g_ready = true; g_scanned = false; };
+    g_resourcesReadyHook = [] { g_ready = true; g_scanned = false; g_scanDone = false; };
     sc4::g_exemplarPatchHook = &Apply;
 }
 

@@ -199,6 +199,7 @@ public:
     bool Init() override;                                          // @ 0x100645708
     bool Shutdown() override;                                      // @ 0x100645a20
     bool OnTick(std::uint32_t elapsedMs) override;                 // @ 0x100647486
+    bool HasScriptToGoOn() const;   // port: OnTick would go on with a script (one that is started and not paused)
     lua5::cGZLua5* GetLua() override;                              // @ 0x10064cd42
     int RunScriptString(const cIGZString& source, const cIGZString& chunkName,
                         const cIGZString& arguments) override;     // @ 0x100645b56

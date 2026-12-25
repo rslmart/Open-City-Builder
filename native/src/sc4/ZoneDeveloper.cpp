@@ -1959,8 +1959,9 @@ void cSC4ZoneDeveloper::DrawStreet(int x0, int z0, int x1, int z1, bool extend) 
         }
     nextRun:
         if (extend) {
-            for (int px = inX, pz = inZ; px != endX || pz != endZ; px += xStep, pz += zStep) place(px, pz, px, pz);
-            place(endX, endZ, endX, endZ);   // the only call for a run of one cell
+            // Windows 0x0072a596: every cell before the run's end, then the end cell once (a run of one cell is its end)
+            for (int px = inX, pz = inZ; !(px == endX && pz == endZ); px += xStep, pz += zStep) place(px, pz, px, pz);
+            place(endX, endZ, endX, endZ);
         }
         if (endX == x1 && endZ == z1) return;
         currentX = endX + xStep;

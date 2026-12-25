@@ -17,7 +17,7 @@ inline constexpr std::uint32_t kShownDemands[] = {0x1010, 0x1020, 0x1030, 0x3110
 
 struct CityFigures {   // as it stands: no city
     bool city = false, simulator = false;   // there is one; the date, the speed and the pause are a simulator's
-    std::string name;
+    std::string name, mayor;
     int day = 0, month = 0, year = 0, startYear = 0;
     std::uint32_t dateNumber = 0;
     int population = 0, mayorRating = 0;
@@ -28,6 +28,9 @@ struct CityFigures {   // as it stands: no city
     bool held = false, saveDisabled = false;   // paused by anybody, a dialog or the view too; no save now
     bool target = false;   // the active situation has one, there
     float targetAt[3] = {};
+    // what the vehicle, day / night and signs menus show
+    bool situationIndicator = false, signsVisible = true;
+    int visualTimeMode = 0;
     bool missions = false;   // there is a situation manager; the seconds are its active situation's
     struct Demand { float min = 0, max = 0, value = 0; } demands[std::size(kShownDemands)];
     float missionLimit = 0.0f, missionRemaining = 0.0f;

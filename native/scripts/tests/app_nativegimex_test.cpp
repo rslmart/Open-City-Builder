@@ -169,12 +169,6 @@ int main() {
         const auto* bits = static_cast<std::uint8_t*>(gray->GetColorSurfaceBits());
         const std::uint32_t stride = gray->GetColorSurfaceStride();
         CHECK(gray->Width() == 2 && bits[0] == 100 && bits[1] == 101 && bits[stride] == 200 && bits[stride + 1] == 201);
-        // a header size that wraps the palette's place in 32 bits (14 + 0xfffffff6 = 4): refused, nothing read outside the file
-        for (int i = 0; i < 4; ++i) file[14 + i] = static_cast<std::uint8_t>(0xfffffff6u >> (8 * i));
-        f = std::fopen((base + "_r.bmp").c_str(), "wb");
-        std::fwrite(file.data(), 1, file.size(), f);
-        std::fclose(f);
-        CHECK(!factory.LoadFromFile(cRZString((base + "_r.bmp").c_str()), gray, 2));
     }
 
     // JPEG (6d). A smooth 16 x 16 picture saved as .jpg at quality 100 comes back within a few steps a channel, opaque; the
@@ -253,67 +247,127 @@ int main() {
         CHECK(!factory.LoadFromFile(cRZString((base + "_k.jpg").c_str()), back, 9));
     }
 
-    // TGA and GIF (a player's Background3D picture may be either; the original's Gimex reads both): a 3 x 2 RLE 24-bit
-    // bottom-up TGA (one run packet, one raw packet a row) and a 4 x 2 GIF whose LZW codes use a table entry and grow from
-    // 3 to 4 bits; each cut short fails.
+    // A BMP whose header size makes the palette's place wrap 32 bits: refused, nothing outside the file is read.
     {
-        auto save = [&](const std::string& name, const std::vector<std::uint8_t>& bytes) {
-            std::FILE* f = std::fopen((base + name).c_str(), "wb");
-            std::fwrite(bytes.data(), 1, bytes.size(), f);
-            std::fclose(f);
-            return cRZString((base + name).c_str());
-        };
-        std::vector<std::uint8_t> tga = {0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 2, 0, 24, 0};
-        for (std::uint8_t v : {0x81, 0x10, 0x20, 0x30, 0x00, 0x40, 0x50, 0x60,         // bottom row: 2 x (B 10 G 20 R 30), then B 40 G 50 R 60
-                               0x02, 1, 2, 3, 4, 5, 6, 7, 8, 9}) tga.push_back(v);   // top row: three raw pixels
-        CHECK(factory.LoadFromFile(save("_l.tga", tga), back, 9));
-        CHECK(back->Width() == 3 && back->Height() == 2);
-        CHECK((Pixel32(back, 0, 0) & 0xffffffu) == 0x030201u && (Pixel32(back, 2, 0) & 0xffffffu) == 0x090807u);
-        CHECK((Pixel32(back, 1, 1) & 0xffffffu) == 0x302010u && (Pixel32(back, 2, 1) & 0xffffffu) == 0x605040u);
-        tga.resize(tga.size() - 2);
-        CHECK(!factory.LoadFromFile(save("_m.tga", tga), back, 9));
+        std::vector<std::uint8_t> file(54 + 8, 0);
+        file[0] = 'B'; file[1] = 'M';
+        const auto put32 = [&file](std::size_t at, std::uint32_t v) { for (int i = 0; i < 4; ++i) file[at + i] = static_cast<std::uint8_t>(v >> (8 * i)); };
+        put32(10, 54); put32(14, 0xfffffff0u); put32(18, 2); put32(22, 2); file[26] = 1; file[28] = 8; put32(46, 2);
+        std::FILE* f = std::fopen((base + "_l.bmp").c_str(), "wb");
+        std::fwrite(file.data(), 1, file.size(), f);
+        std::fclose(f);
+        CHECK(!factory.LoadFromFile(cRZString((base + "_l.bmp").c_str()), back, 9));
+    }
 
-        std::vector<std::uint8_t> gif = {'G', 'I', 'F', '8', '9', 'a', 4, 0, 2, 0, 0x81, 0, 0,
-                                         0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255,                     // black, red, green, blue
-                                         0x2c, 0, 0, 0, 0, 4, 0, 2, 0, 0, 2};                         // the image; LZW minimum 2
-        // clear(4) 1 2 6 (= "1 2") at 3 bits, then 7 (= "2 1") 2 2 end(5) at 4 bits: 1 2 1 2 / 2 1 2 2
-        std::uint32_t packed = 0;
-        int used = 0;
-        std::vector<std::uint8_t> lzw;
-        for (auto [code, bits] : {std::pair{4, 3}, {1, 3}, {2, 3}, {6, 3}, {7, 4}, {2, 4}, {2, 4}, {5, 4}}) {
-            packed |= static_cast<std::uint32_t>(code) << used;
-            for (used += bits; used >= 8; used -= 8, packed >>= 8) lzw.push_back(static_cast<std::uint8_t>(packed));
+    // Targa, run-length packed 24-bit, rows bottom up: a run and a raw packet in one row, a raw packet in the other.
+    {
+        const std::vector<std::uint8_t> file = {0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 2, 0, 24, 0,
+                                                0x81, 10, 20, 30, 0x00, 40, 50, 60,          // the bottom row
+                                                0x02, 1, 2, 3, 4, 5, 6, 7, 8, 9};            // the top row
+        std::FILE* f = std::fopen((base + "_m.tga").c_str(), "wb");
+        std::fwrite(file.data(), 1, file.size(), f);
+        std::fclose(f);
+        CHECK(factory.LoadFromFile(cRZString((base + "_m.tga").c_str()), back, 9));
+        CHECK(back->Width() == 3 && back->Height() == 2);
+        CHECK(Pixel32(back, 0, 0) == 0xff030201u && Pixel32(back, 2, 0) == 0xff090807u);
+        CHECK(Pixel32(back, 0, 1) == 0xff1e140au && Pixel32(back, 1, 1) == 0xff1e140au && Pixel32(back, 2, 1) == 0xff3c3228u);
+        // cut short in the last packet: no picture
+        f = std::fopen((base + "_m.tga").c_str(), "wb");
+        std::fwrite(file.data(), 1, file.size() - 2, f);
+        std::fclose(f);
+        CHECK(!factory.LoadFromFile(cRZString((base + "_m.tga").c_str()), back, 9));
+    }
+    // Targa, 8-bit gray, rows top down and pixels right to left: the values into an 8-bit buffer.
+    {
+        const std::vector<std::uint8_t> file = {0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 8, 0x30, 5, 9, 7, 11};
+        std::FILE* f = std::fopen((base + "_n.tga").c_str(), "wb");
+        std::fwrite(file.data(), 1, file.size(), f);
+        std::fclose(f);
+        CHECK(factory.LoadFromFile(cRZString((base + "_n.tga").c_str()), gray, 2));
+        const auto* bits = static_cast<std::uint8_t*>(gray->GetColorSurfaceBits());
+        const std::uint32_t stride = gray->GetColorSurfaceStride();
+        CHECK(gray->Width() == 2 && gray->Height() == 2 && bits[0] == 9 && bits[1] == 5 && bits[stride] == 11 && bits[stride + 1] == 7);
+    }
+
+    // GIF: a 10 x 10 picture of four colors whose codes use table entries and grow from 3 bits (white, red, blue, black).
+    {
+        const std::vector<std::uint8_t> file = {
+            'G', 'I', 'F', '8', '9', 'a', 10, 0, 10, 0, 0x91, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0xff, 0, 0, 0,
+            0x21, 0xf9, 4, 0, 0, 0, 0, 0, 0x2c, 0, 0, 0, 0, 10, 0, 10, 0, 0, 2, 0x16,
+            0x8c, 0x2d, 0x99, 0x87, 0x2a, 0x1c, 0xdc, 0x33, 0xa0, 0x02, 0x75, 0xec, 0x95, 0xfa, 0xa8, 0xde, 0x60, 0x8c, 0x04, 0x91, 0x4c, 0x01, 0, 0x3b};
+        std::FILE* f = std::fopen((base + "_o.gif").c_str(), "wb");
+        std::fwrite(file.data(), 1, file.size(), f);
+        std::fclose(f);
+        CHECK(factory.LoadFromFile(cRZString((base + "_o.gif").c_str()), gray, 2));
+        CHECK(gray->Width() == 10 && gray->Height() == 10);
+        static const char* const rows[10] = {"1111122222", "1111122222", "1111122222", "1110000222", "1110000222",
+                                             "2220000111", "2220000111", "2222211111", "2222211111", "2222211111"};
+        const auto* bits = static_cast<std::uint8_t*>(gray->GetColorSurfaceBits());
+        const std::uint32_t stride = gray->GetColorSurfaceStride();
+        bool picture = gray->Width() == 10 && gray->Height() == 10;
+        for (int y = 0; picture && y < 10; ++y)
+            for (int x = 0; x < 10; ++x) picture = picture && bits[y * stride + x] == rows[y][x] - '0';
+        CHECK(picture);
+        // into a 32-bit buffer the global color table gives the colors
+        CHECK(factory.LoadFromFile(cRZString((base + "_o.gif").c_str()), back, 9));
+        CHECK((Pixel32(back, 0, 0) & 0xffffffu) == 0xff0000u && (Pixel32(back, 9, 0) & 0xffffffu) == 0x0000ffu && (Pixel32(back, 4, 3) & 0xffffffu) == 0xffffffu);
+        // cut short in the image's data: no picture
+        f = std::fopen((base + "_o.gif").c_str(), "wb");
+        std::fwrite(file.data(), 1, file.size() - 8, f);
+        std::fclose(f);
+        CHECK(!factory.LoadFromFile(cRZString((base + "_o.gif").c_str()), gray, 2));
+    }
+    // GIF: a transparent index and an image that reaches past the screen. The screen is filled with the transparent index, the
+    // image is moved back inside, and its transparent pixel leaves what is there. (Every index follows a clear code: 3-bit codes.)
+    {
+        std::vector<std::uint8_t> file = {'G', 'I', 'F', '8', '9', 'a', 4, 0, 2, 0, 0x81, 0, 0, 10, 10, 10, 20, 20, 20, 30, 30, 30, 40, 40, 40,
+                                          0x21, 0xf9, 4, 1, 0, 0, 3, 0, 0x2c, 3, 0, 1, 0, 2, 0, 1, 0, 0, 2};
+        std::uint32_t hold = 0;
+        int held = 0;
+        std::vector<std::uint8_t> packed;
+        for (int code : {4, 1, 4, 3, 5}) {
+            hold |= static_cast<std::uint32_t>(code) << held;
+            for (held += 3; held >= 8; held -= 8, hold >>= 8) packed.push_back(static_cast<std::uint8_t>(hold));
         }
-        if (used) lzw.push_back(static_cast<std::uint8_t>(packed));
-        gif.push_back(static_cast<std::uint8_t>(lzw.size()));
-        gif.insert(gif.end(), lzw.begin(), lzw.end());
-        for (std::uint8_t v : {0, 0x3b}) gif.push_back(v);
-        CHECK(factory.LoadFromFile(save("_n.gif", gif), back, 9));
-        CHECK(back->Width() == 4 && back->Height() == 2);
-        const std::uint32_t red = 0xff0000u, green = 0x00ff00u;
-        bool colors = true;
-        const std::uint32_t expect[8] = {red, green, red, green, green, red, green, green};
-        for (int i = 0; i < 8; ++i) colors = colors && (Pixel32(back, i % 4, i / 4) & 0xffffffu) == expect[i];
-        CHECK(colors);
-        gif.resize(gif.size() - 4);
-        CHECK(!factory.LoadFromFile(save("_o.gif", gif), back, 9));
-        // Transparency and offset: a 4 x 2 screen whose transparent index is 3 (blue), a 2 x 1 image at (3, 1) clipped to one
-        // pixel; then the same image wholly off the screen. The frame is the screen, filled with the transparent index.
-        std::vector<std::uint8_t> clip(gif.begin(), gif.begin() + 25);
-        for (std::uint8_t v : {0x21, 0xf9, 4, 1, 0, 0, 3, 0, 0x2c, 3, 0, 1, 0, 2, 0, 1, 0, 0, 2, 2, 0x8c, 0x0a, 0, 0x3b}) clip.push_back(v);
-        CHECK(factory.LoadFromFile(save("_p.gif", clip), back, 9));   // codes clear 1 2 end at 3 bits: 0x8c 0x0a
-        CHECK(back->Width() == 4 && back->Height() == 2 && (Pixel32(back, 0, 0) & 0xffffffu) == 0x0000ffu &&
-              (Pixel32(back, 2, 1) & 0xffffffu) == 0x0000ffu && (Pixel32(back, 3, 1) & 0xffffffu) == red);
-        clip[36] = 200;   // the image's top: far below the screen
-        CHECK(factory.LoadFromFile(save("_p.gif", clip), back, 9) && (Pixel32(back, 3, 1) & 0xffffffu) == 0x0000ffu);
-        // A tiny file claiming a huge picture fails before anything is allocated: the gray JPEG above made 60000 x 60000.
-        std::FILE* jf = std::fopen((base + "_j.jpg").c_str(), "rb");
+        if (held) packed.push_back(static_cast<std::uint8_t>(hold));
+        file.push_back(static_cast<std::uint8_t>(packed.size()));
+        file.insert(file.end(), packed.begin(), packed.end());
+        file.push_back(0);
+        file.push_back(0x3b);
+        std::FILE* f = std::fopen((base + "_p.gif").c_str(), "wb");
+        std::fwrite(file.data(), 1, file.size(), f);
+        std::fclose(f);
+        CHECK(factory.LoadFromFile(cRZString((base + "_p.gif").c_str()), gray, 2));
+        const auto* bits = static_cast<std::uint8_t*>(gray->GetColorSurfaceBits());
+        const std::uint32_t stride = gray->GetColorSurfaceStride();
+        CHECK(gray->Width() == 4 && gray->Height() == 2 && bits[0] == 3 && bits[3] == 3 && bits[stride] == 3 && bits[stride + 1] == 3);
+        CHECK(bits[stride + 2] == 1 && bits[stride + 3] == 3);
+    }
+    // GIF: an interlaced image of three rows, one down from the screen's top. Its passes hold rows 0, none, 2 and 1.
+    {
+        const std::uint8_t file[] = {'G', 'I', 'F', '8', '9', 'a', 1, 0, 4, 0, 0x81, 0, 0, 10, 10, 10, 20, 20, 20, 30, 30, 30, 40, 40, 40,
+                                     0x2c, 0, 0, 1, 0, 1, 0, 3, 0, 0x40, 2, 3, 0x0c, 0xc5, 0x15, 0, 0x3b};   // codes 4 1 4 2 4 3 5
+        std::FILE* f = std::fopen((base + "_r.gif").c_str(), "wb");
+        std::fwrite(file, 1, sizeof file, f);
+        std::fclose(f);
+        CHECK(factory.LoadFromFile(cRZString((base + "_r.gif").c_str()), gray, 2));
+        const auto* bits = static_cast<std::uint8_t*>(gray->GetColorSurfaceBits());
+        const std::uint32_t stride = gray->GetColorSurfaceStride();
+        CHECK(gray->Width() == 1 && gray->Height() == 4 && bits[0] == 0 && bits[stride] == 1 && bits[2 * stride] == 3 && bits[3 * stride] == 2);
+    }
+
+    // A tiny file claiming a huge picture fails before anything is allocated: the gray JPEG above made 60000 x 60000.
+    {
+        std::FILE* f = std::fopen((base + "_j.jpg").c_str(), "rb");
         std::vector<std::uint8_t> jpeg(4096);
-        jpeg.resize(std::fread(jpeg.data(), 1, jpeg.size(), jf));
-        std::fclose(jf);
+        jpeg.resize(std::fread(jpeg.data(), 1, jpeg.size(), f));
+        std::fclose(f);
         for (std::size_t i = 0; i + 9 < jpeg.size(); ++i)
             if (jpeg[i] == 0xff && jpeg[i + 1] == 0xc0) { jpeg[i + 5] = jpeg[i + 7] = 0xea; jpeg[i + 6] = jpeg[i + 8] = 0x60; break; }
-        CHECK(!factory.LoadFromFile(save("_q.jpg", jpeg), back, 9));
+        f = std::fopen((base + "_q.jpg").c_str(), "wb");
+        std::fwrite(jpeg.data(), 1, jpeg.size(), f);
+        std::fclose(f);
+        CHECK(!factory.LoadFromFile(cRZString((base + "_q.jpg").c_str()), back, 9));
     }
 
     // Not an image: the load fails.
@@ -325,7 +379,7 @@ int main() {
     }
 
     for (cGZBuffer* b : {source, back, opaque, rgb565, load565, load1555, load555, gray, smooth}) b->Release();
-    for (const char* s : {"_a.png", "_b.png", "_c.bmp", "_d.png", "_e.png", "_f.png", "_g.bmp", "_h.jpg", "_i.jpeg", "_j.jpg", "_k.jpg", "_l.tga", "_m.tga", "_n.gif", "_o.gif", "_p.gif", "_q.jpg", "_r.bmp"}) std::remove((base + s).c_str());
+    for (const char* s : {"_a.png", "_b.png", "_c.bmp", "_d.png", "_e.png", "_f.png", "_g.bmp", "_h.jpg", "_i.jpeg", "_j.jpg", "_k.jpg", "_l.bmp", "_m.tga", "_n.tga", "_o.gif", "_p.gif", "_q.jpg", "_r.gif"}) std::remove((base + s).c_str());
     if (failures) std::printf("%d failure(s)\n", failures);
     else std::printf("app_nativegimex: all checks passed\n");
     return failures ? 1 : 0;

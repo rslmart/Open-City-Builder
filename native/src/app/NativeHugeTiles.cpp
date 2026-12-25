@@ -120,6 +120,8 @@ bool PaintConfigBitmap(const std::string& regionDir, const std::function<std::ve
             out[col * 3] = at[2], out[col * 3 + 1] = at[1], out[col * 3 + 2] = at[0];
         }
     }
+    // Written beside the bitmap and renamed over it, so the region keeps a whole bitmap whatever happens. The file is the
+    // game's own: something already there under its name (a leftover, a link) is removed, not written through.
     const std::string temp = path + ".new";
     std::error_code error;
     if (WriteNew(temp, std::string(file.begin(), file.end())) && Rename(temp, path)) return true;
