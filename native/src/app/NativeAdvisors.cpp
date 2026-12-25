@@ -18,7 +18,6 @@
 #include <cstdlib>
 #include <string>
 
-#include "app/InTurn.h"
 #include "app/NativeTutorial.h"
 #include "app/NativeRegionScreen.h"
 #include "app/NativeCity.h"
@@ -540,7 +539,7 @@ void ToolPlop(lua_State* L, std::uint32_t item) {
                              static_cast<unsigned>(Trunc(lua, -1)), ViewWin() ? "yes" : "none");
     if (cIGZWin* win = ViewWin()) {
         cGZMessage message{3, 0x49d993d4, item, static_cast<std::uint32_t>(Trunc(lua, -1))};
-        native::InTurn([win, message]() mutable { win->DoMessage(message); });
+        platform::AskInTurn([win, message]() mutable { return win->DoMessage(message); });
     }
 }
 void WindowOpen(lua_State* L, std::uint32_t window) {
@@ -549,7 +548,7 @@ void WindowOpen(lua_State* L, std::uint32_t window) {
     if (lua->GetTop() == 0 || lua->Type(-1) != 3) return;
     if (cIGZWin* win = ViewWin()) {
         cGZMessage message{window, static_cast<std::uint32_t>(Trunc(lua, -1)), 0, 0};
-        native::InTurn([win, message]() mutable { win->DoMessage(message); });
+        platform::AskInTurn([win, message]() mutable { return win->DoMessage(message); });
     }
 }
 int L_tool_plop_network(lua_State* L) { ToolPlop(L, 0x4a2b2467); return 0; }
@@ -564,7 +563,7 @@ int L_tool_button(lua_State* L) {
     if (n == 0) return 0;
     if (cIGZWin* win = ViewWin()) {   // PARTIAL: the original hands it to the window's 0xc6ae7085 proc; DoMessage reaches the same commands
         cGZMessage message{3, 0x287259f6, static_cast<std::uint32_t>(n), 0};
-        native::InTurn([win, message]() mutable { win->DoMessage(message); });
+        platform::AskInTurn([win, message]() mutable { return win->DoMessage(message); });
     }
     return 0;
 }

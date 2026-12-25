@@ -1431,6 +1431,21 @@ int main() {
                 CHECK(balloon->State() == 2 && window->IsVisible() == threaded);
                 CHECK(taken == 0);
             }
+            if (threaded) {   // the cheat console's word for a sim's call box, from the simulation thread: the main thread is asked, and changes the tools
+                cRZMessage2Standard word;
+                word.AddRef();
+                word.SetType(kMessageMySimToolMessage);
+                const int made = host.toolCreates;
+                {
+                    const platform::CityReleaseWindow away;
+                    platform::CityCall([&] { sim->DoMessage(&word); });
+                    for (int i = 0; i < 25000 && !platform::ToolEventQueue().Asks(); ++i) std::this_thread::sleep_for(std::chrono::microseconds(200));
+                }
+                CHECK(platform::ToolEventQueue().Asks() && host.toolCreates == made);
+                platform::ToolEventQueue().ShowAsked();
+                CHECK(host.toolCreates == made + 1);
+                platform::ToolEventQueue().Drop();   // (this thread's hooks take no answers)
+            }
             if (threaded) {   // a dialog's loop ticks on this thread, with the city: the window still gets no picture of the city's
                 balloonHost.ticksHere = true;
                 sim->BalloonQueue().push_back(0);                        // behind the one that was shown

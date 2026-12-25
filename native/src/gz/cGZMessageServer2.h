@@ -75,10 +75,7 @@ public:
     }
     bool HoldsLater() const {   // something that has a turn at some time, or now
         std::lock_guard guard(notificationLock_);
-        return std::any_of(held_.begin(), held_.end(), [](const GeneralMessageTargetInfo& held) {
-            const Need need = held.Asks();
-            return need >= Need::Later || need == Need::Free;   // Free: posted to the window itself, so it waits here
-        });
+        return std::any_of(held_.begin(), held_.end(), [](const GeneralMessageTargetInfo& held) { return held.Asks() >= Need::Later; });
     }
     std::string HeldByType() const;   // for the perf log: " 66956814x2 a6b79621x1! callx1!", with a mark at what asks for a turn
     std::size_t HeldCount() const { std::lock_guard guard(notificationLock_); return held_.size(); }
@@ -87,7 +84,7 @@ public:
     // `always`. False: the caller makes it. CancelHeld: the target no longer listens to the message's subject (void 1).
     bool Hold(cIGZMessageTarget2* target, cIGZMessage2* message, bool always = false);
     void CancelHeld(cIGZMessageTarget2* target, const void* subject);
-    bool HoldCall(const std::function<void()>& call);   // the same for a call that is no message (app/InTurn.h)
+    bool HoldCall(const std::function<void()>& call);   // the same for a call that is no message
     bool HoldsCallsHere() const;
     bool MessagePost(cIGZMessage2* message, bool toFront) override;
     bool AddNotification(cIGZMessageTarget2* target, std::uint32_t messageType) override;
@@ -167,6 +164,6 @@ private:
     bool (*isWindow_)(cIGZMessageTarget2*) = nullptr;
     Carry carry_ = nullptr;
     std::deque<GeneralMessageTargetInfo> held_;   // no target: the listeners of its type. Under notificationLock_
-    std::deque<GeneralMessageTargetInfo> free_;        // the same; the first released_ may be delivered
+    std::deque<GeneralMessageTargetInfo> free_;   // the same; the first released_ may be delivered
     std::size_t released_ = 0;
 };

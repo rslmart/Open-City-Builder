@@ -308,6 +308,25 @@ int main() {
             server->ReleaseFree();
             server->SendFree();
             CHECK(bar.got.size() == 2);
+            // one posted to it alone: a copy too, let go with the others; cancelled, those behind it still wait for the figures
+            bar.got.clear();
+            post();
+            CHECK(server->HeldCount() == 0);
+            server->SendFree();
+            CHECK(bar.got.empty());
+            server->ReleaseFree();
+            twelve->SetType(99);
+            server->SendFree();
+            twelve->SetType(12);
+            CHECK(bar.got == std::vector<std::uint32_t>{12});
+            post();
+            server->ReleaseFree();
+            send(thirteen);
+            server->CancelGeneralMessagePostsToTarget(&bar);
+            server->SendFree();
+            CHECK(bar.got.size() == 1);
+            server->SendHeld();
+            CHECK((bar.got == std::vector<std::uint32_t>{12, 13}));
             // what a main side listener only notes for the city: at once on the sending thread, and not again in the turn
             window.got.clear();
             bar.got.clear();

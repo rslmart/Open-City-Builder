@@ -11,7 +11,6 @@
 
 #include <SDL.h>
 
-#include "app/InTurn.h"
 #include "app/NativeAutoSave.h"
 #include "city_owner.h"
 #include "app/ShownCity.h"
@@ -477,17 +476,13 @@ int main() {
         --platform::CityLockData().parkDepth;
         sim.HandleToolEvents();
         CHECK(written.size() == 3 && written.back() == 3 && sim.clicks == 1);
-        {   // an advice link among them: what it does to the city is in the file, its dialog comes in the next frame, its window in the next turn
-            auto* messages = new cGZMessageServer2();
-            messages->AddRef();
-            messages->HoldForWindows([](cIGZMessageTarget2*) { return false; });
-            SL::spMS2 = messages;
+        {   // an advice link among them: what it does to the city is in the file, its dialogs and its window come in the next frame
             std::string opened;
             const auto link = [&] {
                 funding = 4;
                 platform::AskInTurn([&] { return opened += 'd', 5; }, [&](int answer) { funding = answer; });
                 CHECK(platform::AskInTurn([&] { return opened += 'q', true; }) == false);
-                native::InTurn([&] { opened += 'w'; });
+                platform::AskInTurn([&] { return opened += 'w', true; });
             };
             ++platform::CityLockData().parkDepth;
             {
@@ -497,13 +492,10 @@ int main() {
             app->RequestSaveCity(false, false);
             CHECK(written.size() == 4 && written.back() == 4 && opened.empty() && platform::CityLockData().asking);
             platform::ToolEventQueue().ShowAsked();
-            messages->SendHeld();
             sim.HandleToolEvents();
             CHECK(opened == "dqw" && funding == 5 && !platform::CityLockData().asking);
             --platform::CityLockData().parkDepth;
             funding = 3;
-            SL::spMS2 = &server;
-            messages->Release();
         }
         CityAdvice advice;
         cRZAutoRefCount<sc4::cISC4Advice> shown = sc4::cShownAdvice::Of(&advice);

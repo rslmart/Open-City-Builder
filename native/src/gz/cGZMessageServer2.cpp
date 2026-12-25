@@ -224,7 +224,8 @@ void cGZMessageServer2::SendFree(bool all) {
         free_.pop_front();
         if (released_ != 0) --released_;
         lock.unlock();
-        Deliver(free.message.get(), free.picks, To::Free);
+        if (free.target) free.target->DoMessage(free.message.get());
+        else Deliver(free.message.get(), free.picks, To::Free);
         lock.lock();
     }
 }
@@ -372,6 +373,8 @@ bool cGZMessageServer2::CancelGeneralMessagePostsToTarget(cIGZMessageTarget2* ta
     }
     std::lock_guard guard(notificationLock_);
     std::erase_if(held_, toTarget);
+    released_ -= static_cast<std::size_t>(std::count_if(free_.begin(), free_.begin() + static_cast<std::ptrdiff_t>(released_), toTarget));
+    std::erase_if(free_, toTarget);
     return true;
 }
 
@@ -394,8 +397,9 @@ void cGZMessageServer2::SendGeneralMessages() {
             lock.unlock();
             if (Waits(info.target.get())) {
                 info.need = AskNeed(dynamic_cast<const platform::TurnNeeds*>(info.target.get()), info.target.get(), info.message.get());
+                if (info.need == Need::Free) info.message = NumbersOf(info.message.get(), carry_);   // as a sent one (Deliver)
                 std::lock_guard guard(notificationLock_);
-                if (info.need != Need::No) held_.push_back(std::move(info));   // the post's own reference
+                if (info.need != Need::No) (info.need == Need::Free ? free_ : held_).push_back(std::move(info));   // the post's own reference
             } else {
                 const double start = platform::PerfLogOn() ? platform::PerfNowMs() : 0.0;
                 cIGZMessageTarget2* const raw = &*info.target;
