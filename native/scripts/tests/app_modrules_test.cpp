@@ -289,6 +289,11 @@ int main() {
             if (mod.with) CHECK(FindBuiltinMod(mod.with) != nullptr);
         }
         for (const auto& [key, n] : keys) CHECK(n == 1);
+        const BuiltinMod* thread = FindBuiltinMod("simthread");   // its text says what is so: where it is off, and what still waits
+        const std::string told = thread ? thread->tip : "";
+        for (const char* so : {"no longer wait", "saving still stops", "fewer steps", "Smoother Frames does nothing", "tutorial cities",
+                               "Experimental", "macOS and Windows", "off with the Vulkan"})
+            CHECK(told.find(so) != std::string::npos);
         std::map<int, int> slots;   // every mod has its own fixed slot for the window's control ids
         for (const BuiltinMod& mod : BuiltinMods()) {
             CHECK(ModSlot(mod.key) >= 0);
