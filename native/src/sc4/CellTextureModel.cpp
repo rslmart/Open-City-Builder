@@ -278,10 +278,12 @@ bool cSC4CellTextureModel::ReadRecord(bool again, std::uint32_t& told, bool draw
     for (int i = 0; i < 4; ++i) std::copy(vertices_[i].rgba, vertices_[i].rgba + 3, out.corners[i]);
     out.hasAlpha = textureHasAlpha_;
     out.texture = binding_ ? FrameOf(*binding_, spec_) : 0;
+    if (!binding_) sortValue_ = scene::SortValueWithout(sortValue_, spec_.textureId);   // DrawnFromRecord's: its texture may be gone by now
     out.sortValue = sortValue_;
     if (!drawnLiveToo) {   // from here on it is drawn elsewhere
         loadedZoom_ = viewRotation_ = scene::GroundCell::kNoView;
         SetBinding(nullptr);
+        sortValue_ = scene::SortValueWithout(sortValue_, spec_.textureId);
     }
     told = changes_;
     return true;
