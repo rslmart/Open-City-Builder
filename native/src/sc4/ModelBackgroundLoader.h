@@ -28,6 +28,8 @@
 
 namespace sc4 {
 
+class cSC4ZoomRotationModelChangeOccupantFilter;
+
 // What the loader reaches outside the model maker.
 class IModelBackgroundLoaderHost {
 public:
@@ -128,7 +130,7 @@ private:
     int viewCells_ = 0;                           // +0x94 the view's width in cells
     SpiralIterator spiral_;                       // +0x98
     std::vector<SC4Point<int>> pendingCells_;     // +0xc8
-    cISC4OccupantFilter* filter_ = nullptr;       // +0xec
+    cSC4ZoomRotationModelChangeOccupantFilter* filter_ = nullptr;   // +0xec
     bool preload_ = true;                         // +0xf0
     cSC4ResponseCurve threadSliceMicros_;         // +0xf4
     cSC4ResponseCurve threadSleepMicros_;         // +0x104
