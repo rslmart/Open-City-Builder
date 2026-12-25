@@ -159,7 +159,7 @@ public:
         AssertMainSide("a tool's dialog");
         if (std::exchange(showing_, true)) return;   // a dialog's loop: the next one comes after it
         const std::uint32_t view = drops_;
-        while (view == drops_) {
+        while (!quit && view == drops_) {   // the player may close the game under a dialog
             std::function<Answer()> show;
             {
                 const std::lock_guard lock(mutex_);
@@ -173,7 +173,10 @@ public:
             CityLockData().toolEvents.store(true, std::memory_order_relaxed);
         }
         showing_ = false;
-        CityLockData().asking = false;
+        {
+            const std::lock_guard lock(mutex_);
+            CityLockData().asking = !asked_.empty();   // what is not shown after `quit` waits for Drop, as if it had come later
+        }
         citylock::Wake(CityLockData());
     }
     // A reply (ToolReplies) hands a call back to the city's owner. Also what it holds is let go there: the call is made in its place in the

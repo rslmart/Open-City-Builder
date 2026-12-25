@@ -186,7 +186,14 @@ int main() {
             const CityExclusive leaving("leave");   // the view goes with the city, which the main thread has for it
             ToolEventQueue().Ask([&] { return ToolEvents::Answer([&] { fake.seen.push_back(-93); }); });
             ToolEventQueue().ShowAsked();
+            // the player closes the game under the first of two dialogs: the second is not shown, and goes with the city
+            int shown = 0;
+            for (int i = 0; i < 2; ++i) ToolEventQueue().Ask([&] { ++shown; ToolEventQueue().quit = true; return ToolEvents::Answer(); });
+            ToolEventQueue().ShowAsked();
+            CHECK(shown == 1 && platform::CityLockData().asking && !ToolEventQueue().Asks());
+            ToolEventQueue().quit = false;
             ToolEventQueue().Drop();
+            CHECK(!platform::CityLockData().asking);
             CHECK(!ToolEventQueue().AwaitsMain() && ToolEventQueue().Empty() && !ToolEventQueue().Unfinished());
         }
         Push(94);
