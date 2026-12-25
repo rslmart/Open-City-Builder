@@ -13,8 +13,6 @@ namespace platform {
 struct Leftover { std::string_view name, remover; };
 
 inline constexpr Leftover kLeftAllowed[] = {
-    // the view's own input. A tool that lacks what is asked for names itself (cSC4ViewInputControl::LeftName); else the generic name
-    {"tools", "D3"},           // the street tool of the My Sims
     {"photo", "stays"}, {"save", "stays"}, {"leave", "stays"}, {"quit", "stays"}, {"cheat", "stays"},   // a key's (cSC4View3DWin::TakesCityAs), the options bar's
     {"view", "N12"},           // a zoom or a turn while the drawing keeps no picture (cSC43DRender::AsksFreely): only a turn makes the next one
 };
