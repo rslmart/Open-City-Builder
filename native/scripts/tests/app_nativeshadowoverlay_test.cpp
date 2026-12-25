@@ -40,6 +40,9 @@ static cSTEOverlayManager *g_landDecals = nullptr, *g_waterDecals = nullptr;
 static int g_held = 0;   // the model textures that shadows hold
 namespace native {
 void HoldModelTexture(std::uint64_t, int by) { g_held += by; }
+std::uint64_t ModelTextureKey(std::uint64_t binding) {   // against the order of the driver's numbers
+    return 1000 - reinterpret_cast<const sc4::CellTextureBinding*>(binding)->frames[0];
+}
 cSC4LightingManager* LightingManager();
 cSC4LightingManager* LightingManager() { return g_lighting; }
 static int g_masksLoaded = 0;
@@ -111,12 +114,20 @@ struct LightHost final : ILightingHost {
 // Everything a picture hands to the driver: per draw the texture, the count and every byte of the vertices.
 struct PictureDriver final : sc4test::FakeGDriver {
     std::vector<std::byte> picture;
+    std::uint32_t stage = 0, wrapS = 0, wrapT = 0;   // of stage 0, and at every draw both 2: clamp
+    unsigned unclamped = 0;
+    void TexStage(std::uint32_t at) override { stage = at; }
+    void TexParameter(gd::eGDTextureTarget, gd::eGDTextureParamType type, gd::eGDTextureParam value) override {
+        if (stage == 0 && static_cast<int>(type) == 2) wrapS = static_cast<std::uint32_t>(value);
+        if (stage == 0 && static_cast<int>(type) == 3) wrapT = static_cast<std::uint32_t>(value);
+    }
     void InterleavedArrays(gd::eGDVertexFormat format, int stride, const void* data) override {
         FakeGDriver::InterleavedArrays(format, stride, data);
         data_ = static_cast<const std::byte*>(data);
     }
     void DrawArrays(gd::eGDPrimType primitive, int first, int count) override {
         FakeGDriver::DrawArrays(primitive, first, count);
+        unclamped += wrapS != 2 || wrapT != 2;
         const std::uint32_t head[2] = {lastTexture, static_cast<std::uint32_t>(count)};
         const auto* h = reinterpret_cast<const std::byte*>(head);
         picture.insert(picture.end(), h, h + sizeof head);
@@ -367,6 +378,7 @@ int main() {
         CHECK(draw(false));
         host.properties.SetBoolValue(native::kRenderSnapshot, false);
         CHECK(draw(true));
+        CHECK(pictures.unclamped == 0);   // Windows 0x00736dbb: a shadow's texture is clamped
         delete native::g_groundScene;
         native::g_groundScene = nullptr;
         g_landDecals->Release();

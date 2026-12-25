@@ -1125,7 +1125,9 @@ void cSTEOverlayManager::DrawShadows(const cS3DMatrix4& inverseView, IOverlayDra
             dc.SetTexTransform4(transform, 0);
         } else {
             dc.SetTexture(overlay.texture ? overlay.texture->GlTextureId() : 0, 0);
-            const int wrap = (overlay.flags & 10u) != 0 ? 3 : 2;
+            // Windows 0x00736dbb..0x00736dd1 tests flag 2 only, so a shadow is clamped unless it is turned or scaled. (The Mac tests
+            // 0xa, 0x10072b121, which every shadow passes: repeat.)
+            const int wrap = (overlay.flags & kOverlayFlagTransformed) != 0 ? 3 : 2;
             dc.SetTexWrapModes(wrap, wrap, 0);
             const cS3DMatrix4 transform = inverseView * overlay.texMatrix;
             dc.SetTexTransform4(transform, 0);

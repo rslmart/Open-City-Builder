@@ -402,6 +402,7 @@ private:
         copy->alpha = live->alpha;
         std::memcpy(copy->color, live->color, sizeof copy->color);
         copy->textureId = TextureId(*live);
+        copy->resourceId = live->texture ? live->texture->ResourceId() : 0;
         copy->texture = live->texture;
         copy->text = live->stringTexture;
         return seen;

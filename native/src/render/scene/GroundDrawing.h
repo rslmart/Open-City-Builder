@@ -36,6 +36,7 @@ struct OverlayResource : GroundResource {   // a copy of a cOverlay
     std::uint8_t layer = 0, drawMode = 0;
     std::uint32_t slot = 0;
     int textureId = 0;
+    std::uint64_t resourceId = 0;   // of the texture
     std::uint64_t flags = 0;
     cRZRect rect;
     cS3DMatrix4 texMatrix, shadowMatrix;
@@ -306,6 +307,7 @@ private:
         std::uint32_t Slots(int layer) const { return static_cast<std::uint32_t>(ground.overlays_[layer].size()); }
         const OverlayResource* Overlay(int layer, std::uint32_t slot) const { return ground.overlays_[layer][slot]; }
         int TextureId(const OverlayResource& overlay) { used.push_back(&overlay); return overlay.textureId; }
+        std::uint64_t ResourceId(const OverlayResource& overlay) const { return overlay.resourceId; }
         float Height(int x, int z) const { return ground.grids_[kHeights].At(x, z); }
         bool Flipped(int x, int z) const { return ground.grids_[kSplits].At(x, z) != 0.0f; }
         float Falloff(const cS3DVector2& position) const {   // a centre off the map: 0; the city would read a crest beside the array

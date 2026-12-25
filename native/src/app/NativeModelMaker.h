@@ -34,6 +34,8 @@ unsigned int CreateBgraTexture(int width, int height, const void* pixels);
 void DeleteDriverTexture(unsigned int id);
 // A material layer's texture binding, kept by someone (by 1) or let go (-1), with the city; 0: none.
 void HoldModelTexture(std::uint64_t binding, int by);
+// Its texture's group and instance (group in the upper half), 0: none.
+std::uint64_t ModelTextureKey(std::uint64_t binding);
 // The textures of models, networks and lots that nothing uses any more (app/TextureHold.h): the city's owner asks for a pass over
 // them, which goes on piece by piece (app/TextureRelease.h).
 void AskTextureRelease();

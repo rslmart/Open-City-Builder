@@ -1003,7 +1003,7 @@ static void TestDrawPass(FakeHost& host) {
         CHECK(accurate.Has("filter1/1/0"));
         CHECK(accurate.Has("comb01030100/0"));
         CHECK(accurate.Has("texstate1/1"));
-        CHECK(accurate.Has("wrap2/2/1") && accurate.Has("wrap3/3/0"));   // the mask stage gets 2/2, the model texture 3/3
+        CHECK(accurate.Has("wrap2/2/1") && accurate.Has("wrap2/2/0") && !accurate.Has("wrap3/3/0"));   // mask and model texture clamped
         CHECK(accurate.Has("xform1/0.031,-1.500"));                   // inverseView * shadowMatrix (texture v * 0.5 + 0.25)
         CHECK(accurate.Has("afunc6/1.000"));                          // scale * falloff * intensity
         bool fadedAlpha = false;                                      // the colour's alpha carries scale * falloff (0.5)
@@ -1011,6 +1011,15 @@ static void TestDrawPass(FakeHost& host) {
         CHECK(fadedAlpha);
         CHECK(host.shadow.falloffCalls == 1);
         CHECK(manager.ShadowsDrawn() == 1);
+    }
+    {
+        struct TurnedDC : FakeDC {
+            TurnedDC() { accurateShadow = true; }
+        } turned;
+        manager.Overlays()[shadowSlot].flags |= kOverlayFlagTransformed;   // Windows 0x00736dbb: flag 2, and only it, repeats
+        manager.Update(turned);
+        CHECK(turned.Has("wrap3/3/0"));
+        manager.Overlays()[shadowSlot].flags &= ~static_cast<std::uint64_t>(kOverlayFlagTransformed);
     }
     // A falloff below 0.05 skips the overlay entirely.
     host.shadow.falloff = 0.01f;

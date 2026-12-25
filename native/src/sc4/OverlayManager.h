@@ -84,6 +84,7 @@ public:
     virtual void AddRef() = 0;                                     // cS3DTextureBinding::AddRef 0x1000d9bec
     virtual void Release() = 0;                                    // cS3DTextureBinding::Release 0x1000d9bfa
     virtual int GlTextureId() const = 0;                           // *(int*)(*(void**)binding)
+    virtual std::uint64_t ResourceId() const { return 0; }         // port: group and instance of the texture, 0: made, not loaded
 };
 
 // cISC4CachedStringTexture (the rendered text a text decal shows). vslot 0x18 GetSize, vslot 0x20 texture id.

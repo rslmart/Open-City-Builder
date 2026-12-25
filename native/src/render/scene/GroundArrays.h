@@ -2,12 +2,13 @@
 // shade. There is one body for both owners: the city itself (app/NativeShadowOverlay.cpp, app/NativeDecalOverlay.cpp, with the city
 // lock) and, with the built-in mod "simthread", the drawing's own copies (GroundDrawing.h, without it).
 //
-// A source has: Slots(layer), Overlay(layer, slot) (null: a free slot), TextureId(overlay), Height(x, z), Flipped(x, z) (the terrain
+// A source has: Slots(layer), Overlay(layer, slot) (null: a free slot), TextureId(overlay), ResourceId(overlay) (shadows), Height(x, z), Flipped(x, z) (the terrain
 // splits this cell over its other diagonal), and for the shadows Falloff(worldXZ). Its overlays have cOverlay's members (sc4/OverlayManager.h).
 #pragma once
 
 #include <algorithm>
 #include <cmath>
+#include <compare>
 #include <cstdint>
 #include <cstring>
 #include <map>
@@ -15,7 +16,6 @@
 #include <vector>
 
 #include "gz/StreamOps.h"
-#include "render/scene/DrawOrder.h"
 
 namespace scene {
 
@@ -88,15 +88,15 @@ inline bool SameView(const ShadowView& a, const ShadowView& b) {
 
 // One draw per (texture, faded strength): DrawShadows sets the alpha reference per overlay to strength * falloff * threshold.
 // Where two shadows overlap, the first one drawn wins (the pass writes the depth and tests it with "less"): a soft edge drawn first
-// stays light in the other shadow. Port: the order is that of the textures' numbers, the original's that of the overlays.
-struct ShadowOrder {
-    using Look = std::pair<int, std::uint8_t>;
-    bool operator()(const Look& a, const Look& b) const {
-        const std::uint32_t first = TextureOrder(static_cast<std::uint32_t>(a.first)), second = TextureOrder(static_cast<std::uint32_t>(b.first));
-        return first != second ? first < second : a.second < b.second;   // SC4_STABLEORDER: textures of one content are one
-    }
+// stays light in the other shadow. Port: the batches are drawn by their texture's resource id, the same in every run; inside one, by overlay slot. The original
+// draws shadow by shadow (cells row by row, a cell's newest first, Windows 0x00738390), which takes several times the draws.
+struct ShadowLook {
+    std::uint64_t resource = 0;   // the texture's group and instance
+    std::uint8_t alpha = 0;
+    int texture = 0;              // the driver's number, which is bound; it orders nothing but two textures of one resource
+    auto operator<=>(const ShadowLook&) const = default;
 };
-using ShadowBatches = std::map<ShadowOrder::Look, std::vector<GroundVertex>, ShadowOrder>;
+using ShadowBatches = std::map<ShadowLook, std::vector<GroundVertex>>;
 struct ShadowArrays {
     ShadowBatches batches;
     std::size_t live = 0;   // shadows there are, seen or not
@@ -105,13 +105,13 @@ struct ShadowArrays {
 template <class Source>
 void BuildShadows(const ShadowView& in, Source& source, ShadowArrays& out) {
     // The model shadows, then the shadow decals of the terrain view's static land and water managers (where the pre-built network
-    // pieces' UpdateShadow puts them). Those take DrawRect's inclusive cell rectangle, and the water one lies on the water surface
-    // without the land pass's falloff (DrawShadows with drawWaterPass_).
+    // pieces' UpdateShadow puts them). The water one lies on the water surface without the land pass's falloff (DrawShadows with
+    // drawWaterPass_). All take DrawRect's inclusive cell rectangle (Windows 0x00737828 -> 0x00735720, which adds one to right and
+    // bottom); an empty one is in no cell of the original's index (0x00738230) and so is never drawn.
     const int rowBegin = in.rows.known ? in.rows.rowBegin : 0, rowEnd = in.rows.known ? in.rows.rowEnd : in.maxZ;
     for (int layer = kShadowLayer; layer <= kWaterLayer; ++layer) {
         const bool decals = layer != kShadowLayer, water = IsWaterLayer(layer);
         if (decals && !in.pieces) continue;
-        const int grow = decals ? 1 : 0;
         const std::uint32_t slots = source.Slots(layer);
         for (std::uint32_t i = 0; i < slots; ++i) {
             const auto* there = source.Overlay(layer, i);
@@ -119,8 +119,9 @@ void BuildShadows(const ShadowView& in, Source& source, ShadowArrays& out) {
             const auto& overlay = *there;
             if (overlay.flags & kShadow) ++out.live;
             if ((overlay.flags & (kEnabled | kShadow)) != (kEnabled | kShadow) || !overlay.texture) continue;
+            if (overlay.rect.right <= overlay.rect.left || overlay.rect.bottom <= overlay.rect.top) continue;
             const int x0 = std::max(0, overlay.rect.left), z0 = std::max(rowBegin, overlay.rect.top);
-            const int x1 = std::min(in.maxX, overlay.rect.right + grow), z1 = std::min(rowEnd, overlay.rect.bottom + grow);
+            const int x1 = std::min(in.maxX, overlay.rect.right + 1), z1 = std::min(rowEnd, overlay.rect.bottom + 1);
             if (x1 <= x0 || z1 <= z0) continue;
             // DrawShadows: the strength falls off with the location of the rectangle's centre (land pass), and a faint shadow is skipped
             const cS3DVector2 centre{8.0f * static_cast<float>(overlay.rect.left + overlay.rect.right), 8.0f * static_cast<float>(overlay.rect.top + overlay.rect.bottom)};
@@ -128,7 +129,7 @@ void BuildShadows(const ShadowView& in, Source& source, ShadowArrays& out) {
             if (strengthHere < 0.05f) continue;
             const std::uint8_t overlayAlpha = static_cast<std::uint8_t>(strengthHere * 255.0f);
             const int textureId = source.TextureId(overlay);
-            std::vector<GroundVertex>& triangles = out.batches[{in.untextured ? 0 : textureId, overlayAlpha}];
+            std::vector<GroundVertex>& triangles = out.batches[{in.untextured ? 0 : source.ResourceId(overlay), overlayAlpha, in.untextured ? 0 : textureId}];
             // world position -> texture coordinates through a row-vector matrix (the texture transform of DrawShadows, which the
             // original applies to the camera-space position after the inverse view: the same as applying it to the world position)
             const auto project = [](const cS3DMatrix4& m, float wx, float wy, float wz, float& u, float& v) {

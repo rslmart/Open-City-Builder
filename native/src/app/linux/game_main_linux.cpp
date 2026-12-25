@@ -1263,13 +1263,13 @@ void PrepareScene() {
     // whatever the simulation thread queued meanwhile is in GL now (CityLockReacquired), before anything is drawn
     if (gLaps.on) {   // how often each was drawn as prepared / live after all (of the picture before), and how often the arrays were built
         const auto cause = [](const char* text) { return *text ? text : "-"; };
-        char text[256];
-        std::snprintf(text, sizeof text, " hold1=%.2f free=%.2f back=%.2f shadows=%u/%u/%u decals=%u/%u/%u livecause=%s,%s picks=%u/%u groundbytes=%zu groundresets=%llu",
+        char text[384];
+        std::snprintf(text, sizeof text, " hold1=%.2f free=%.2f back=%.2f shadows=%u/%u/%u decals=%u/%u/%u livecause=%s,%s picks=%u/%u groundbytes=%zu groundresets=%llu shadowbatches=%zu",
                       firstHold, prepared - extracted, platform::PerfNowMs() - prepared, ground->shadowCount.prepared, ground->shadowCount.live,
                       ground->drawing.shadowBuilds, ground->decalCount.prepared, ground->decalCount.live, ground->drawing.decalBuilds,
                       cause(ground->shadowCount.cause), cause(ground->decalCount.cause), ground->pickCount.prepared,
                       ground->pickCount.live, groundBytes,
-                      static_cast<unsigned long long>(ground->drawing.link.Resets()));
+                      static_cast<unsigned long long>(ground->drawing.link.Resets()), ground->drawing.shadows.batches.size());
         gLaps.scene = text;
         std::snprintf(text, sizeof text, " terrain=%u/%u terraincause=%s", ground->terrainCount.prepared, ground->terrainCount.live, cause(ground->terrainCount.cause));
         gLaps.scene += text;   // draws of the terrain from the copy as it was / after more came or live

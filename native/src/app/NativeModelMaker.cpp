@@ -1483,6 +1483,10 @@ void HoldModelTexture(std::uint64_t binding, int by) {
     if (by > 0 && !texture->own) platform::AssertCityOwner("HoldModelTexture");
     texture->hold.uses += by;
 }
+std::uint64_t ModelTextureKey(std::uint64_t binding) {
+    const auto* texture = reinterpret_cast<const TextureBinding*>(binding);
+    return texture ? std::uint64_t{texture->group} << 32 | texture->instance : 0;
+}
 void AskTextureRelease() { g_textureRelease.Ask(); }   // message 0xba44eb51, on the city's owner
 void ReleaseUnusedTextures() {
     if (g_driver) g_textureRelease.Here(CityStatics(), TextureZoom(), *g_driver);

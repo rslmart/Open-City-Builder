@@ -16,7 +16,7 @@ namespace scene {
 
 // dev, SC4_STABLEORDER: a texture counts in every order by its content (a hash, by driver number; 0: not known). Its driver number depends
 // on the order in which the textures were made and on which were released, so two runs whose pictures are compared may draw overlapping
-// models, or shadows, of different textures in another order. Null: not asked for.
+// models of different textures in another order. Null: not asked for.
 inline std::atomic<std::uint32_t>* const contentNumbers = std::getenv("SC4_STABLEORDER") ? new std::atomic<std::uint32_t>[0x10000]() : nullptr;
 inline void NumberByContent(std::uint32_t texture, const std::uint8_t* pixels, std::size_t bytes) {
     if (!contentNumbers || texture >= 0x10000) return;
