@@ -196,7 +196,9 @@ int main() {
         wagon->SetEffects(nullptr);
 
         // Driven and followed; a train's cars go by their engine, if they have one.
-        other->SetAutomataFlag(sc4::kAutomataFlagPlayerDrive, true);
+        other->SetAutomataFlag(sc4::kAutomataFlagPlayerDrive, true);   // a queue's or a riot's too: not driven by that
+        CHECK(scene.Picture().places[0].flags == 0 && scene.Picture().places[1].flags == 0);
+        CHECK(other->PushState(sc4::kStatePlayerDrive, nullptr, 0.0f, false, 0, 0, nullptr));
         static cSC4Automaton* target;
         native::MoverModels::followed = [] { return target; };
         target = car;
@@ -205,7 +207,7 @@ int main() {
         CHECK(!scene.movers.Drives());   // somebody drives, but not the followed one
         target = other;
         CHECK(scene.movers.Drives());
-        other->SetAutomataFlag(sc4::kAutomataFlagPlayerDrive, false);
+        CHECK(other->PopState());
         target = other;
         picture = &scene.Picture();
         CHECK(picture->places[0].flags == MovingPlace::kFollowed && picture->places[1].flags == MovingPlace::kFollowed && picture->places[2].flags == 0);
