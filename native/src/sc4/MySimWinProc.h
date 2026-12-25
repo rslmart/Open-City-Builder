@@ -271,8 +271,7 @@ public:
         const bool news = type == kMySimMsgAdviceAdded || type == kMySimMsgAdviceChanged || type == kMySimMsgAdviceRemoved;
         // Hidden it shows none of it: Show reads the sims again, and a sim's page its advices.
         const bool heard = news || type == kMessageMySimsChanged;
-        if (heard) return shown_ || chosen_ ? Need::Free : Need::No;
-        return Need::Now;   // a dialog
+        return !heard || shown_ || chosen_ ? Need::Free : Need::No;   // (the rest opens a dialog, which takes the city by name)
     }
     // Port: a slot's sim as the panel has it. Without the thread it holds the city's sim, counted, as the original does. With the thread it
     // holds what the sim said when it was last read, and a call for the city finds the sim again by its number; not one that is gone, nor one

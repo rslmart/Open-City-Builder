@@ -350,8 +350,9 @@ public:
     // --- cIGZMessageTarget2 (the view at +0x158)
     using cGZWin::DoMessage;   // the original's vslot 0x18 is cGZWin::DoMessage(cGZMessage&)
     bool DoMessage(cIGZMessage2* message) override;              // 0x1005c5260 (+0x1005c577c thunk)
-    // Port: the camera's frame follows the camera without the city.
-    Need Needs(cIGZMessage2* message) const override;
+    // Port: the camera's frame follows the camera without the city: a view's two messages come with the copy (native::CopyViewForWindows).
+    // The city's begin and end are the main thread's own to send, which asks nobody.
+    Need Needs(cIGZMessage2*) const override { return Need::Free; }
 
     // --- the class's own work
     void LoadTunableValues();

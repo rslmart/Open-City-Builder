@@ -1229,6 +1229,7 @@ int main() {
         reload.SetType(kMiniMapMsgReloadTunables);
         reload.SetData1(0x65706069);
         reload.SetData2(0x8a356f2c);
+        CHECK(f.window->Needs(&reload) == platform::TurnNeeds::Need::Free);   // no turn for any
         f.host.rampsRequested = 0;
         CHECK(f.window->DoMessage(&reload));
         CHECK(f.host.rampsRequested == 0);   // the group does not match

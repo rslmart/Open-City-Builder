@@ -368,11 +368,7 @@ void cSC4WinMapView::Tick() {
 }
 
 platform::TurnNeeds::Need cSC4WinMapView::Needs(cIGZMessage2* message) const {
-    switch (message->GetType()) {
-        case kWinMapMsgViewActivate: case kWinMapMsgViewDeactivate: return Need::Now;
-        case kWinMapMsgViewMoved: return Need::No;
-        default: return Need::Free;
-    }
+    return message->GetType() == kWinMapMsgViewMoved ? Need::No : Need::Free;   // (the main thread itself sends it that it opens and closes)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
