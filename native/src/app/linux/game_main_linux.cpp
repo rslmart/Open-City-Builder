@@ -1326,6 +1326,7 @@ bool GiveLoadedCity() {
             native::AwaitStepPicture();
         }
         native::g_modelsIn = native::NativeModelLoaderViewCovered();
+        const platform::CityExclusive load("load");
         LeaveCity();
     });
 }
@@ -1504,7 +1505,7 @@ void Frame(bool ordinary) {   // ordinary: one of the game's own loop, or of a s
     }
     if (platform::CityWorkerExists() && gAppWindow && gAppWindow->View3D()) native::PublishDispatchWindows();   // the arrows of the next step's picture avoid them
     if (!given && !native::GraphicsDrawPaused()) {   // cGZGraphicSystem::Draw returns at once while the draw is paused
-        if (!platform::OwnsCityLock() && native::WantsWhole(native::CityRenderer())) native::TakeCityFor("picture", &native::HandleToolEvents, gMessages2, [] {}, &LeaveCity);
+        if (!platform::OwnsCityLock() && native::WantsCity(native::CityRenderer())) native::TakeCityFor("picture", &native::HandleToolEvents, gMessages2, [] {}, &LeaveCity);
         else PlotFrame();
         if (!platform::OwnsCityLock()) native::ReleaseDrawnTextures();
     }

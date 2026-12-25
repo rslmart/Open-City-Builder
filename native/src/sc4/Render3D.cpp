@@ -706,7 +706,7 @@ bool cSC43DRender::ViewWaits(bool scroll) {
     const std::lock_guard lock(mailMutex_);
     return (scroll && mailed_) || ViewMailed() || cityView_ != shownView_;
 }
-bool cSC43DRender::ScrollsFreely() const { return drawnControl_ && stepsStatics_ && kept_ && platform::CityRunsAlone(); }
+bool cSC43DRender::ScrollsFreely() const { return drawnControl_ && kept_ && stepsStatics_ && platform::CityRunsAlone(); }
 
 void cSC43DRender::TakeCameraMail() {
     platform::AssertCityOwner("cSC43DRender::TakeCameraMail");
@@ -797,6 +797,7 @@ void cSC43DRender::TakeViewMail() {
     CameraZoomRotation view{zoom, rotation};
     std::vector<moderncamera::Ask> asks;
     std::optional<moderncamera::Ask> switched;
+    const bool whole = asksWhole_ && ground_;
     bool another = false;
     platform::ToolEventQueue().WhileNoMouseWaits([&] {   // else the mail stays for a later step
         const std::lock_guard lock(mailMutex_);
@@ -811,11 +812,12 @@ void cSC43DRender::TakeViewMail() {
             return ask.zoomBy != 0 && std::max(ask.zoomMin, std::min(zoom + ask.zoomBy, ask.zoomMax)) == zoom;
         };
         if (view.zoom == zoom) asks.erase(asks.begin(), std::find_if_not(asks.begin(), asks.end(), idle));
-        another = view.zoom != zoom || view.rotation != rotation || !asks.empty() || switched;
+        another = whole || view.zoom != zoom || view.rotation != rotation || !asks.empty() || switched;
         if (!another) return;
         takenView_ = view;
         ++cityView_;
     });
+    if (whole && another) stepsStatics_ = turnView_ = true;   // the view that is there, as another one: all of it is sent (PublishStatics)
     if (view.zoom != zoom && view.rotation != rotation) cameraControl_->SetZoomAndRotation(view.zoom, view.rotation);
     else if (view.zoom != zoom) cameraControl_->SetZoom(static_cast<float>(view.zoom));
     else if (view.rotation != rotation) cameraControl_->SetRotation(view.rotation);
@@ -2446,7 +2448,7 @@ void cSC43DRender::DoViewRotationChange2(int oldZoom, int oldRotation, int newZo
     drawContainerRectValid_ = false;
     ++changeCounter_;
     ClearDirtyRectangleQueue();
-    stepsStatics_ = turnView_ = false;   // port: the next picture is drawn with the city, of the new view
+    stepsStatics_ = turnView_ = false;   // port: the next picture is a whole one of the new view: with the city, or asked for (AsksWhole)
 }
 
 void cSC43DRender::DoViewZoomChange3(int oldZoom, int oldRotation, int newZoom, int newRotation) {
@@ -3411,7 +3413,7 @@ void cSC43DRender::ForgetMover(std::uint32_t mover) {
 // city's side is done.
 bool cSC43DRender::DrawMovingView(bool settlesShake) {
     if (!movers_ || !camera_ || DrawsRegionPicture()) {
-        turnView_ = false;   // no step makes a picture for the view before this one: the next ordinary picture starts anew
+        turnView_ = false;   // no step makes a picture for the view before this one, until a whole one is asked for
         DrawViewObjects(0, 3, *drawContext_);
         DrawDynamicView();
         DrawViewObjects(1, 5, *drawContext_);
@@ -3431,6 +3433,8 @@ bool cSC43DRender::DrawMovingView(bool settlesShake) {
     MirrorView();
     CopyMovingView(sceneCheck ? &serial : nullptr);
     kept_ = keptStored_ = turnView_ && mbBackingStoreEnabled && backingStoreValid_;
+    for (DirtyRectangleQueueItem& item : dirtyRectangles_)   // the city's models: the drawing may drop the queue without it (ShowStepView)
+        if (turnView_ && !WantsCity() && item.model) item.kind = kViewUpdateDirtyRectPartial, std::exchange(item.model, nullptr)->Release();
     keptKey_ = KeyOf(*drawContext_);
     platform::PictureTaken(kept_);
     ShowShake();
@@ -3647,11 +3651,20 @@ bool cSC43DRender::DrawKept() {
     return true;
 }
 
-// Else (a debugging switch, a step that found no whole copy of the terrain or no light, a tile of the ground that is missing) a picture is
-// drawn with the city.
+// Else a debugging switch wants the city (WantsCity), or a whole picture is asked for (AsksWhole). A tile of the ground that is missing is no
+// reason: a whole packet has every one (cGroundScene::Begin), and without it the rest is drawn.
 bool cSC43DRender::PictureKept() const {
-    return KeepsPictures() && kept_ && stepsStatics_ && keptKey_ == KeyOf(*drawContext_) && keptStored_ == mbBackingStoreEnabled && (!keptStored_ || backingStoreValid_) &&
-           !drawContext_->ShowsBoundingBoxes() && ground_ && ground_->HasSurface(0);
+    return !WantsCity() && kept_ && stepsStatics_ && keptKey_ == KeyOf(*drawContext_) && keptStored_ == mbBackingStoreEnabled && (!keptStored_ || backingStoreValid_) && ground_;
+}
+bool cSC43DRender::WantsCity() const { return !KeepsPictures() || drawContext_->ShowsBoundingBoxes(); }
+
+// The kept picture will not do any longer: its view or the store's switch changed in a take of the city that drew none, or the store is lost. The next
+// step makes a whole one of the present view, as it does of a view that was asked for (TakeViewMail, ShowStepView); until then the old one goes on.
+bool cSC43DRender::AsksWhole() {
+    if (!movers_ || platform::OwnsCityLock() || WantsCity()) return false;
+    if (!kept_ && platform::Pictures().taken == platform::PictureCounts::kNone) platform::PictureTaken(true);   // the textures of the one that comes stay
+    asksWhole_ = !PictureKept();
+    return !kept_;
 }
 
 // The steps' pictures bring the static view's changes: the last picture with the city left its copies, and nothing came since that ends them.
@@ -3682,7 +3695,7 @@ SC4DrawContext* cSC43DRender::StepContext() {
 // After the ground's packet, whose light the calls go by, and before the moving view's: what comes into the static view leaves that one.
 // All that has changed goes in one packet, so no picture has a thing gone and its successor missing. False: that packet is not there.
 bool cSC43DRender::PublishStatics() {
-    if (!StepsStatics()) return modelChanges_.empty() && redraws_.empty() && !redrawAll_;   // else the next picture is drawn with the city (PictureKept)
+    if (!StepsStatics()) return modelChanges_.empty() && redraws_.empty() && !redrawAll_;   // else the next picture is a whole one (AsksWhole)
     if (!stepContext_->LightSent() || statics_->Waits()) return false;
     if (!modelChanges_.empty()) ProcessModelChangeQueue();
     const bool another = sentView_ != cityView_;
@@ -3756,7 +3769,6 @@ bool cSC43DRender::TakesStep() {
     Glide();
     if (made_ == taken_) return false;
     if (drains_) return LeaveOut(), false;
-    if (!kept_ && !AwaitsStep()) return false;
     // One for another view than the kept picture's cannot be drawn over it, nor one for a view that is given up already: it is left out.
     // But a whole one of a view that was asked for takes its place.
     if (madeView_ != shownView_) {
@@ -3765,7 +3777,7 @@ bool cSC43DRender::TakesStep() {
             TakeCityMove();
             return takesStep_ = true;
         }
-    } else if (keptKey_ == KeyOf(*drawContext_) && movers_->drawing.link.Next().body.key == keptKey_) {
+    } else if (kept_ && keptKey_ == KeyOf(*drawContext_) && movers_->drawing.link.Next().body.key == keptKey_) {
         TakeCityMove();
         return takesStep_ = true;
     }
@@ -4457,10 +4469,12 @@ bool cSC43DRender::TranslateView() {
 void cSC43DRender::Draw() {
     // 0x1007659f6: one frame. A pending translated update is tried first; the static view is restored from (or saved
     // into) the backing store, the dynamic view and the two view-object lists follow, then the UI camera is restored.
-    // Port (built-in mod "simthread"): without the city the last picture is drawn again; where there is none this one takes it.
+    // Port (built-in mod "simthread"): without the city the last picture is drawn again; where there is none nothing is, until a step's comes. Only
+    // a debugging switch takes the city.
     std::optional<platform::CityExclusive> city;
     if (movers_ && !platform::OwnsCityLock()) {
-        if (DrawKept()) return;
+        if (AsksWhole() || DrawKept()) return;
+        if (!WantsCity()) return void(kept_ = false);   // no light for it: from the next frame on there is none
         city.emplace(platform::CityName("picture"));
     }
     movingStats.open = false;

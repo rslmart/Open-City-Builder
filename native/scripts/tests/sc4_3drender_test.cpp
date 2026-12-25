@@ -646,7 +646,7 @@ struct PictureDriver final : sc4test::FakeGDriver {
 // takes that step it shows the scene before, whole, and then the new one, whole: as the original's own draw shows them. step: runs its
 // argument on the simulation thread; none: that original, the mod off. Returns the pictures: the scene before, after, three of a
 // shake that ends, and at another zoom; then in each of kAskedViews, which the steps bring while the simulation thread has the city.
-// The ground's copy with its surface, one tile of each grid, as the picture that is kept needs it (cSC43DRender::PictureKept).
+// The ground's copy with its surface, one tile of each grid.
 constexpr scene::GroundResource::Kind kSurface[] = {scene::GroundResource::Kind::Heights, scene::GroundResource::Kind::Splits, scene::GroundResource::Kind::Water};
 scene::Handle InsertTile(scene::GroundDrawing& ground, scene::GroundResource::Kind kind) {
     auto* tile = new scene::TileResource(kind);
@@ -727,10 +727,11 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         render->SetSceneLight(&ground);
     };
     FakeViewObject flat[2];   // over the static view, and over everything: with the flat camera and back, as the dispatch arrows
+    bool region = false;   // a save's picture, which writes nothing down
     for (int i = 0; i < 2; ++i)
         flat[i].draw = [&, i](SC4DrawContext& context) {
             const float vertex[4] = {static_cast<float>(i)};
-            const bool here = step && i == 1 && context.Renderer();   // written down with the city
+            const bool here = step && i == 1 && context.Renderer() && !region;   // written down with the city
             const int view = here ? render->CameraView() : 0;
             context.Renderer() ? render->Set2DCameraView() : render->SetStepCameraView(context, true);
             context.SetTexture(static_cast<std::uint32_t>(801 + i), 0);
@@ -978,23 +979,20 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         step([&] { moving.id = 5; CHECK(render->ChangeModel(&moving, 5)); publish(); moving.id = 4; });
         city(zoom);
         CHECK(!takes() && frame(false) == pictures[4] && frame(false) == pictures[4]);
-        CHECK(!render->PictureKept() && native::WantsWhole(render));   // the new view's first picture is drawn with the city: no step makes it
+        CHECK(!render->PictureKept() && native::WantsWhole(render) && !native::WantsCity(render));
         step([&] { CHECK(render->StepContext() == nullptr); });
         pictures.push_back(frame(true));
         CHECK(frame(false) == pictures[5] && render->PictureKept());
         CHECK(render->Statics()->missing == 0 && render->Statics()->broken == 0 && render->Statics()->stepped > 0);
-        // A tile of the ground's copy is missing, or a debugging switch wants every picture whole: the next is drawn with the city, until that is over.
-        CHECK(!native::WantsWhole(render));
+        // A tile of the ground's copy is missing: the rest is drawn, without the city. For a debugging switch each picture is drawn with it.
         step([&] { ground.link.Remove(heights); publish(); });
-        CHECK(takes() && !ground.HasSurface(0) && !render->PictureKept() && native::WantsWhole(render));
-        frame(true);
-        CHECK(!render->PictureKept() && native::WantsWhole(render));
+        CHECK(takes() && !ground.HasSurface(0) && frame(false) == pictures[5] && render->PictureKept());
         step([&] { heights = InsertTile(ground, kSurface[0]); publish(); });
-        CHECK(takes() && ground.HasSurface(0) && frame(false) == pictures[5] && render->PictureKept() && !native::WantsWhole(render));
+        CHECK(takes() && ground.HasSurface(0) && frame(false) == pictures[5] && render->PictureKept() && !native::WantsCity(render));
         cSC43DRender::sceneCheck = true;
-        CHECK(!render->PictureKept() && native::WantsWhole(render));
+        CHECK(!render->PictureKept() && native::WantsWhole(render) && native::WantsCity(render) && !render->AsksWhole());
         cSC43DRender::sceneCheck = false;
-        CHECK(!native::WantsWhole(render));
+        CHECK(!native::WantsWhole(render) && !native::WantsCity(render));
         // A zoom and a rotation without the city: the old view's picture goes on until the step's of the new one is whole.
         sc4::SetCameraControlHost(&viewHost);
         const auto ask = [&](const sc4::CameraZoomRotation& view, const std::function<void()>& meanwhile = {}) {
@@ -1389,6 +1387,81 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         CHECK(render->GetCameraControl()->Zoom() == 2 && frame(false) == turned && render->PictureKept());
         step(publish);
         CHECK(takes() && frame(false) == turned);
+        {   // Nothing kept will do any longer, and no picture was drawn with the city: the next step makes a whole one of the view as it is, and until
+            // then the old one is drawn, or none, and what is on the screen stays (AsksWhole). Never the city (frame).
+            const auto whole = [&](const std::function<void()>& lose, bool shown) {
+                const std::vector<std::string> old = frame(false);
+                lose();
+                for (int i = 0; i < 2; ++i) CHECK(frame(false) == (shown ? old : std::vector<std::string>()) && !render->PictureKept() && render->AsksWhole() == !shown);
+                CHECK(platform::Pictures().taken != platform::PictureCounts::kNone);   // the textures of the one that comes stay
+                step([&] { render->TakeViewMail(); publish(); });
+                CHECK(takes());
+                const std::vector<std::string> now = frame(false);
+                CHECK(frame(false) == now && render->PictureKept() && render->ScrollsFreely() && !render->ViewWaits(false));
+                step([&] { const std::uint32_t view = render->ViewPlace().second; render->TakeViewMail(); CHECK(render->ViewPlace().second == view); });   // once
+                city([&] { render->ForceFullRedraw(); });
+                CHECK(frame(true) == now);   // as one with the city shows it
+                return now;
+            };
+            const auto uses = [&](bool stored) {   // the graphics options' message, which comes to the renderer without the city
+                host.settings.maxZoomAll = stored ? 3 : 0;
+                cRZMessage2Standard changed;
+                changed.SetType(0xc9f775bb);
+                render->DoMessage(&changed);
+            };
+            CHECK(whole([&] { uses(!withStore); }, true) == turned);
+            CHECK(whole([&] { uses(withStore); }, true) == turned);
+            CHECK(whole([] { cSC43DRender::CreateBackingStore(); }, false) == turned);
+            if (withStore) CHECK(whole([&] { uses(false); }, true) == turned);
+            CHECK(whole([&] {   // no light for the kept picture, which has no store: not drawn, and not from the city either
+                render->GetDrawContext()->SetSceneLight(nullptr);
+                CHECK(render->PictureKept() && frame(false).empty());
+                render->GetDrawContext()->SetSceneLight(&ground);
+            }, false) == turned);
+            if (withStore) CHECK(whole([&] { uses(true); }, true) == turned);
+            const auto looks = [&](int zoom, int rotation) { return [&, zoom, rotation] { city([&] { control->SetZoomAndRotation(zoom, rotation); }); }; };
+            CHECK(whole(looks(2, 0), true) != turned);   // a turn and a zoom by the main thread, inside a take
+            const std::vector<std::string> far = whole(looks(1, 1), true);
+            CHECK(whole(looks(2, 1), true) == turned && far != turned);
+            CHECK(whole([&] {   // a save's region pictures
+                cRZAutoRefCount<sc4::cSC4RenderProperties> properties(new sc4::cSC4RenderProperties);
+                properties->SetBoolValue(28, true);
+                city([&] {
+                    region = true;
+                    render->GetDrawContext()->SetRenderProperties(&*properties);
+                    render->ForceFullRedraw();
+                    render->Draw();
+                    render->GetDrawContext()->SetRenderProperties(nullptr);
+                    region = false;
+                });
+            }, false) == turned);
+            CHECK(whole([&] {   // a picture with the city that found no whole copy of the terrain
+                host.terrainReady = false;
+                city([&] { render->AddDirtyRectangle(0, {100, 100, 140, 140}, &fixed, 0); });
+                CHECK(frame(true) == turned);
+                const auto& places = render->DirtyRectangles();   // none keeps a model of the city's: the drawing drops them without it
+                CHECK(places.empty() != withStore && std::none_of(places.begin(), places.end(), [](const auto& place) { return place.model != nullptr; }));
+                host.terrainReady = true;
+            }, withStore) == turned);
+            // The store goes while a step's picture for the old one waits: that one is left out.
+            CHECK(frame(false) == turned);
+            step(publish);
+            CHECK(whole([&] { cSC43DRender::CreateBackingStore(); CHECK(!takes()); }, false) == turned);
+            // The step's ground is not whole: it sends nothing, and the one after it, when the drawing has read on, all of it.
+            looks(1, 1)();
+            CHECK(frame(false) == turned);
+            step([&] {
+                for (const std::size_t bytes : {1u, 2u << 20}) ground.link.Remove(ground.link.Insert(new scene::LightResource, bytes));
+                render->TakeViewMail();
+                publish();
+                CHECK(ground.link.Lost());
+            });
+            CHECK(!takes() && frame(false) == turned && !render->PictureKept());
+            step([&] { render->TakeViewMail(); publish(); });
+            CHECK(takes() && frame(false) == far && render->PictureKept());
+            CHECK(whole(looks(2, 1), true) == turned);
+            driver.parts = 0;
+        }
         CHECK(render->Statics()->missing == 0 && render->Statics()->broken == 0);
         {   // a zoom with models still to load, the loader in pieces: the old picture until the whole new one, none in between, and it does arrive
             std::vector<FakeModel> built(4);
@@ -3846,10 +3919,10 @@ int main() {
         enum Mode { kOff, kOn, kParts, kThreaded };   // kParts: the models are looked at on several threads (sc4/StepCopy.h), as with kThreaded
         struct ChangeTick final : platform::CityWorkerHooks {
             std::function<void()> work, everyStep;   // everyStep, goesOn: the stall tests', ticks at their own rate and steps as the game's
-            std::atomic<bool> done{false}, goesOn{false};
+            std::atomic<bool> done{false}, goesOn{false}, paused{false};
             std::atomic<int> ticks{0};
             double last = 0;
-            bool CanTick() override { return !done || goesOn; }
+            bool CanTick() override { return !paused && (!done || goesOn); }
             double MsUntilTick() override { return done ? std::max(0.0, last + 5.0 - platform::PerfNowMs()) : 0.0; }
             std::uint32_t Tick(std::uint32_t) override {
                 last = platform::PerfNowMs();
@@ -4423,6 +4496,7 @@ int main() {
                                 tick.everyStep = [seen, render] {
                                     ++seen->steps;
                                     render->TakeCameraMail();
+                                    render->TakeViewMail();
                                     if (render->StepContext()) ++seen->sent, render->PublishPicture();   // else the drawing has not confirmed the last one
                                 };
                                 tick.goesOn = true;
@@ -4529,6 +4603,53 @@ int main() {
                                 log.textures = nullptr;
                             }
                             CHECK(city.mainTakes == takes);
+                            {   // 3. The kept picture will not do any longer while the simulation stands in a step: the main thread draws on and takes nothing,
+                                // and the steps after it bring a whole one, also of a paused city.
+                                const int most = std::exchange(host.settings.maxZoomAll, 6);
+                                const auto uses = [&](int zooms) {
+                                    host.settings.maxZoomAll = zooms;
+                                    cRZMessage2Standard changed;
+                                    changed.SetType(0xc9f775bb);
+                                    render->DoMessage(&changed);
+                                };
+                                const int zoom = control->Zoom(), other = zoom == 1 ? 2 : 1;
+                                const auto zooms = [&](int from, int to) {
+                                    control->SetZoomAndRotation(to, 0);
+                                    control->UpdateCameraPosition(sc4::kCameraUpdateCitySize);
+                                    render->SetCameraControl(nullptr);
+                                    render->SetCameraControl(control);
+                                    render->DoViewZoomChange3(from, 0, to, 0);
+                                };
+                                struct Way { bool city; std::function<void()> lose; };   // city: in a named take, just before the step
+                                const Way ways[] = {
+                                    {false, [&] { uses(0); }}, {false, [&] { uses(6); }}, {false, [] { cSC43DRender::CreateBackingStore(); }},
+                                    {true, [&] { zooms(zoom, other); }}, {true, [&] { zooms(other, zoom); }},
+                                };
+                                tick.paused = true;
+                                for (const Way& way : ways) {
+                                    CHECK(until([&] { picture(); return render->PictureKept(); }));
+                                    seen->stands = seen->drawn = seen->wentOn = false;
+                                    {
+                                        const platform::CityExclusive whole("script");
+                                        if (way.city) way.lose();
+                                        platform::StallArm(platform::StallAt::Sim, [seen, until] {
+                                            seen->stands = true;
+                                            seen->wentOn = until([&] { return seen->drawn.load(); });
+                                        });
+                                    }
+                                    CHECK(until([&] { return seen->stands.load(); }));
+                                    if (!way.city) way.lose();
+                                    const int stood = tick.ticks;
+                                    const std::uint64_t took = city.mainTakes;
+                                    quiet();
+                                    for (int i = 0; i < 20; ++i) CHECK(!picture() && !render->PictureKept());
+                                    CHECK(quiet() && city.mainTakes == took);
+                                    seen->drawn = true;
+                                    CHECK(until([&] { picture(); return render->PictureKept(); }) && seen->wentOn && city.mainTakes == took && tick.ticks == stood);
+                                }
+                                tick.paused = false;
+                                host.settings.maxZoomAll = most;
+                            }
                             step([&] { tick.goesOn = false, tick.everyStep = nullptr; });
                             picture();   // the last one that was sent
                             // A dialog's loop draws as a frame does (app/PlotWindows.h): the first frame after it draws the last one again and needs no city.
@@ -4623,10 +4744,12 @@ int main() {
                         if (m.customData) CHECK(render->RemoveModel(&m));
                     CHECK(frame(true));
                     host.settings.dirtyMaxAge = 10000;
-                    // without a kept static view the picture takes the city, by its own name
-                    const std::uint64_t unnamed = platform::CityLockData().unnamedTakes;
+                    // for a debugging switch a picture takes the city, by its own name
+                    const std::uint64_t named = platform::CityLockData().pictures;
+                    host.settings.dynamicView = false;
                     cSC43DRender::CreateBackingStore();
-                    CHECK(frame(false) && platform::CityLockData().unnamedTakes == unnamed && !frame(false));
+                    CHECK(frame(false) && platform::CityLockData().pictures == named + 1);
+                    host.settings.dynamicView = true;
                     { const platform::CityNamedScope named; platform::citylock::AcquireMain(platform::CityLockData()); }   // the renderers come and go with the city
                     for (const bool withStore : {true, false}) {
                         const auto original = KeptPictures(store, withStore, nullptr), shown = KeptPictures(store, withStore, step);

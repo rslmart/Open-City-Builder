@@ -705,8 +705,8 @@ int main() {
         const std::string loop((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
         const std::size_t at = loop.find("\nvoid Frame(bool ordinary) {"), shown = loop.find("native::ShowAskedDialogs(", at);
         CHECK(at != std::string::npos && shown < loop.find("TakeKeysStep();", at) && shown < loop.find("\n}\n", at));
-        // ... and draws with the city, by name, what no kept picture will do for. A test script holds the city between its frames.
-        const std::size_t whole = loop.find("native::WantsWhole(native::CityRenderer())) native::TakeCityFor(\"picture\"", at);
+        // ... and draws with the city, by name, for a debugging switch alone. A test script holds the city between its frames.
+        const std::size_t whole = loop.find("native::WantsCity(native::CityRenderer())) native::TakeCityFor(\"picture\"", at);
         CHECK(whole != std::string::npos && whole < loop.find("else PlotFrame();", at) && loop.find("const native::ScriptRuns ") != std::string::npos);
     }
 
