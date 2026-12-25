@@ -1334,6 +1334,7 @@ void cSC4Helicopter::UpdatePhysics(float delta) {
         for (int column = 0; column < 3 && !invalid; ++column) invalid = !IsFinite(rotor->body.rotation[row][column]);
     }
     if (invalid) {
+        ++mark_.relocations;
         position_ = spawnPosition_;
         orientation_ = kAircraftModelFacing;
         PhysicsInit(data, position_);
@@ -1657,6 +1658,7 @@ void cSC4Helicopter::AI_PursueGoal(float delta) {
             if (opacity == 0.0f) {
                 const float y = position_.y;
                 position_ = cS3DVector3{aim.x - 128.0f * unit.x, y, aim.z - 128.0f * unit.z};   // kTeleportDistance
+                ++mark_.relocations;
                 physics_->rotors[1]->position = cS3DVector3{position_.x * kInvModelScale, position_.y * kInvModelScale,
                                                             position_.z * kInvModelScale};
                 SetOpacity(1.0f, fade);
@@ -1779,6 +1781,7 @@ void cSC4Helicopter::AI_PursueGoal(float delta) {
 
 // @ 0x1006f1756.
 void cSC4Helicopter::UpdateEffects() {
+    const scene::MovingCarrier carries(Ride());
     IHelicopterHost* heliHost = HeliHostFor(*this);
     IAircraftHost* host = HostFor(*this);
     const int zoom = host ? host->ViewZoom() : 0;

@@ -53,6 +53,7 @@
 //  * DrawBoundingBox IS3DMeshBuilder / IMeshBuilderHost — cS3DMeshBuilder (0x1001c5c4c..0x1001c6139)
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 #include "gz/StreamOps.h"
@@ -61,6 +62,7 @@
 #include "render/scene/DrawTape.h"
 #include "render/scene/Light.h"
 #include "render/scene/ModelDraw.h"
+#include "render/scene/MovingPlaces.h"
 #include "sc4/PackedRenderState.h"
 #include "sc4/RenderProperties.h"
 #include "s3d/Camera.h"
@@ -305,6 +307,18 @@ public:
     void AdoptCamera(s3d::cS3DCamera* camera) { camera_ = camera; }   // the pointer only
     // What is drawn from here on stands this much further right and up, in halves of the viewport: a picture made for another view.
     void ShiftView(float right, float up) { shift_[0] = right, shift_[1] = up; }
+    // What is drawn between these two belongs to an automaton (nothing happens for one without a number). They are written down too, and where they
+    // are played the drawing's Rides, if it has some (only a picture from a packet), say how far from there the automaton is drawn by then.
+    void Ride(const scene::MovingRide& ride);
+    void EndRide(const scene::MovingRide& ride);
+    struct Rides {
+        std::function<scene::MovingShift(const scene::MovingRide&)> shiftOf;
+        cS3DTransform view;   // the camera's without the Shift that is on
+        bool shifted = false;
+    };
+    void SetRides(Rides* rides) { rides_ = rides; }
+    // At once, with Rides: what is drawn from here on is moved so, until null takes it back. Not one within another.
+    void Shift(const scene::MovingShift* by);
     // Written down: the default render state, the camera and the light as they are now, whatever the context that plays it has.
     void RecordStart();
     // This vertex memory stays as it is until the picture is drawn: it is not copied, unless the picture may be drawn again (RecordStart).
@@ -434,7 +448,7 @@ private:
     scene::ViewProjection viewProjection_; // +0x158 (a transform the original zeroes and does not use; port)
     cS3DVector3 keptLight_{0.0f, 0.0f, 0.0f};               // +0x174 (unused by the original; port)
     float shift_[2] = {};                                   // +0x180 (unused by the original, as the next two; port: ShiftView)
-    [[maybe_unused]] float reserved188_[2] = {};            // +0x188
+    Rides* rides_ = nullptr;                                // +0x188 (port: SetRides)
     [[maybe_unused]] std::vector<std::uint8_t> rendererScratch190_;   // +0x190
     bool modelViewValid_ = false;          // +0x1a8
     cS3DTransform modelTransform_;         // +0x1ac

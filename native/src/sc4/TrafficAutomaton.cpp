@@ -753,6 +753,7 @@ bool cSC4TrafficAutomaton::SnapToPath() {
     }
     const float length = Length3(direction);
     if (length > 0.0f) direction = Scale(direction, 1.0f / length);
+    ++mark_.relocations;
     MoveTo(&snapped.x, &direction.x);
     return true;
 }
@@ -1406,6 +1407,7 @@ bool cSC4TrafficAutomaton::BeginRoute(bool onlyStart) {
         } else {
             start = found->points.front();
         }
+        ++mark_.relocations;
         MoveTo(&start.x, &direction.x);
         return true;
     }

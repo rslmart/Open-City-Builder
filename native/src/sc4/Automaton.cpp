@@ -14,6 +14,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "platform/CityLock.h"
 #include "platform/Unwired.h"
 #include "rz/cRZMessage2Standard.h"
 #include "s3d/S3DMath.h"
@@ -746,6 +747,7 @@ void cSC4Automaton::GetPosition(float* xyz) {
 
 void cSC4Automaton::SetPosition(const float* xyz) {
     if (!xyz) return;
+    ++mark_.relocations;   // it is put there; what drives there goes through MoveTo
     // Occupant flags bits 0 and 1 set means "placed": the move then goes through MoveTo so the models follow.
     if ((flags_ & 3) == 3) {
         MoveTo(xyz, nullptr);
@@ -1124,7 +1126,18 @@ void cSC4Automaton::StartAllEffects() {
     effects->StartAllEffectsByKeys(keyed);
 }
 
+scene::MovingRide cSC4Automaton::Ride() const {
+    scene::MovingRide ride;
+    if (mark_.number == 0 || !platform::CitySimBeside()) return ride;
+    ride.number = mark_.number;
+    ride.ticks = scene::movingTicks.count + 1;   // it is counted when it is over
+    ride.place[0] = position_.x, ride.place[1] = position_.y, ride.place[2] = position_.z;
+    ride.heading[0] = orientation_.x, ride.heading[1] = orientation_.y, ride.heading[2] = orientation_.z;
+    return ride;
+}
+
 void cSC4Automaton::UpdateEffects() {
+    const scene::MovingCarrier carries(Ride());
     if (IAutomatonEffects* effects = EnsureEffects()) effects->Update(position_, orientation_, actualSpeed_);   // Windows 0x00505940: +0x94 = the actual speed (0x004facf0)
 }
 

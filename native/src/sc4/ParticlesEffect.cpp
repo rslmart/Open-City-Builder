@@ -410,6 +410,8 @@ void cSC4ParticlesEffect::SetTransforms(const cS3DTransform& effect, const cS3DT
     box_.max[0] += dx;
     box_.max[1] += dy;
     box_.max[2] += dz;
+    static_cast<scene::MovingRide&>(carried_) = scene::MovingCarrier::now;   // port
+    for (int i = 0; i < 3; ++i) carried_.anchor[i] = (&attractorOrigin_.x)[i];
 }
 
 // 0x1005f3738
@@ -569,6 +571,8 @@ bool cSC4ParticlesEffect::Update(float elapsed, IParticlesDrawContext* context) 
         }
         it = RemoveDeadParticle(it, particle);
     }
+    const float* const at = sourceTransform_.translation;
+    carried_.from = at[0] != 0.0f || at[1] != 0.0f || at[2] != 0.0f ? 0 : liveCount_;
     if (!suppressEmission_) GenerateNewParticles();
     if (context == nullptr || liveCount_ < 1) {
         UpdateActiveParticles();
@@ -1813,7 +1817,21 @@ void cSC4ParticlesEffect::RenderActiveParticles(IParticlesDrawContext* context) 
     auto* vertices = static_cast<float*>(pool_.GetPrimVertices(static_cast<std::uint32_t>(liveCount_)));
     pool_.GetPrimIndices(static_cast<std::uint32_t>(liveCount_));
     const int last = static_cast<int>(description_->colorCurve.size()) - 1;
+    float* const first = vertices;
+    const bool rides = carried_.number != 0;
+    const auto drawPart = [&] {   // port: those so far, in a draw of their own
+        const auto quads = static_cast<std::uint32_t>((vertices - first) / 0x18);
+        vertices = first;
+        if (quads == 0) return;
+        pool_.RestartArrays();
+        pool_.GetPrimVertices(quads);
+        pool_.GetPrimIndices(quads);
+        context->SetTexture(static_cast<int>(textureId_), 0);
+        pool_.Draw(*context);
+    };
+    int index = 0;
     for (cSCParticle* baseParticle : particles_) {
+        if (rides && index++ == carried_.from) drawPart(), context->Ride(carried_);
         ProcessParticle(EffectsParticle(baseParticle), last, corner, right, up, colour);
         if (colour.a != 0) {
             vertices[0] = corner.x + right.x;
@@ -1835,7 +1853,10 @@ void cSC4ParticlesEffect::RenderActiveParticles(IParticlesDrawContext* context) 
             vertices += 0x18;
         }
     }
-    if (pool_.VerticesUsed() != 0) {
+    if (rides) {
+        drawPart();
+        context->EndRide(carried_);
+    } else if (pool_.VerticesUsed() != 0) {
         context->SetTexture(static_cast<int>(textureId_), 0);
         pool_.Draw(*context);
     }

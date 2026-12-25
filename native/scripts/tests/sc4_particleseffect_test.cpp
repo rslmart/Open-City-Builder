@@ -173,6 +173,7 @@ struct FakeDrawContext final : IParticlesDrawContext {
     }
     void DrawPrimsIndexed(std::uint32_t, int count, const std::uint16_t*) override {
         ++drawCalls;
+        for (int i = 0; i < count / 6; ++i) rides += std::to_string(static_cast<int>(static_cast<const float*>(vertexData)[i * 24 + 6] + 0.5f)) + " ";
         lastDrawCount = count;
     }
     void SetTexture(int texture, int) override {
@@ -186,6 +187,9 @@ struct FakeDrawContext final : IParticlesDrawContext {
     void SetSelfLitShade(const cS3DVector3&) override { ++selfLitCalls; }
     void ResetShade() override { ++resetShadeCalls; }
     void ResetModelViewTransform() override { ++resetModelViewCalls; }
+    std::string rides;   // port: the draws' quads, and which of them ride
+    void Ride(const scene::MovingRide& ride) override { rides += "(" + std::to_string(ride.number) + " at " + std::to_string(static_cast<int>(ride.anchor[0])) + ": "; }
+    void EndRide(const scene::MovingRide&) override { rides += ")"; }
     int Rotation() const override { return rotation; }
     void GetBillboardBasis(cS3DVector3& a, cS3DVector3& b) const override {
         a = basisA;
@@ -257,7 +261,7 @@ struct Fixture {
 void TestLayoutAndConstruction() {
     CHECK_EQ(sizeof(cSC4ParticlesDescription), static_cast<std::size_t>(0x2c0));
     CHECK_EQ(sizeof(cSC4EffectsParticle), static_cast<std::size_t>(0x44));
-    CHECK_EQ(sizeof(sc4::cSC4ParticlesEffect), static_cast<std::size_t>(0x280));
+    CHECK_EQ(sizeof(sc4::cSC4ParticlesEffect), static_cast<std::size_t>(0x280 + sc4::cSC4ParticlesEffect::kPortBytes));
     sc4::cSC4ParticlesEffect effect;
     CHECK(effect.Description() == nullptr);
     CHECK_NEAR(effect.Position().x, 0.0, 0);
@@ -1090,6 +1094,43 @@ void TestUpdateDraws() {
     effect.Shutdown();
 }
 
+// Port: an effect on an automaton. Its new particles are drawn where that is; those of before have left it, unless they are drawn relative to it.
+void TestRides() {
+    Hosts hosts;
+    cSC4ParticlesDescription description = MakeDescription();
+    description.textureId = 7;
+    description.opacityCurve.assign(1, 1.0f);
+    description.flags = 4;   // as many as the rate says: one more for each update here
+    description.rateCurve.assign(1, 1.0f);
+    sc4::cSC4ParticlesEffect effect;
+    effect.SetDescription(&description);
+    effect.Init();
+    effect.Start(0);
+    const auto update = [&](float x, bool relative) {
+        cS3DTransform at, none;
+        at.translation[0] = x;
+        at.flags = 1;
+        relative ? effect.SetTransforms(none, at) : effect.SetTransforms(at, none);
+        FakeDrawContext context;
+        effect.Update(1.0f, &context);
+        description.rateCurve[0] += 1.0f;
+        return context.rides;
+    };
+    scene::MovingRide car;
+    car.number = 5;
+    CHECK(update(100.0f, false) == "100 ");   // on none: one draw, as ever
+    {
+        const scene::MovingCarrier carries(car);
+        CHECK(update(200.0f, false) == "100 (5 at 200: 200 )");
+        CHECK(update(300.0f, false) == "100 200 (5 at 300: 300 )");
+        const std::string all = update(1000.0f, true);
+        CHECK(all.starts_with("(5 at 1000: 1100 1200 1300 ") && all.ends_with(" )"));
+    }
+    CHECK(scene::MovingCarrier::now.number == 0);
+    CHECK(update(400.0f, false).find('(') == std::string::npos);   // and none again: the system is another's now
+    effect.Shutdown();
+}
+
 void TestDrawModes() {
     Hosts hosts;
     for (std::uint32_t mode : {0u, 5u, 6u, 7u}) {
@@ -1246,6 +1287,7 @@ int main() {
     TestTractorForce();
     TestTerrainForcesAndCollision();
     TestUpdateDraws();
+    TestRides();
     TestDrawModes();
     TestVertexBufferPath();
     TestSuppressAndBoundingBox();

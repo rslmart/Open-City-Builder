@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "platform/CityLock.h"
 #include "rz/cRZRandom.h"
 #include "s3d/S3DMath.h"
 #include "sc4/AutomataStates.h"
@@ -816,6 +817,7 @@ bool cSC4Train::SnapToPath() {
         place = Vec(pathPos_.x - along.x * 0.5f, pathPos_.y - along.y * 0.5f, pathPos_.z - along.z * 0.5f);
         nS3D::Normalize(along);
     }
+    ++mark_.relocations;
     MoveTo(&place.x, &along.x);
     return true;
 }
@@ -833,8 +835,11 @@ bool cSC4Train::StartTrip(ITrafficAutomatonOccupant* occupant, std::uint32_t key
             vehicleHost_->PostRailAccidentMessage(static_cast<int>(cellX), static_cast<int>(cellZ));
         }
     }
+    const bool rows = platform::CitySimBeside();   // else nothing is drawn between two steps, and the old path's end is not read
+    const cS3DVector3 end = rows && path_ && !path_->empty() ? path_->back() : pathPos_;
     const bool result = cSC4TrafficAutomaton::StartTrip(occupant, key, param3);
     if (!result || !path_ || path_->empty() || CheckAutomataFlag(kAutomataFlagIgnorePaths)) return result;
+    if (rows) MarkGap(end);
     if (param3) {
         if (pathRemaining_ <= 0.0f) {
             if (pathInfo_) pathInfo_->SnapPointToPath(pathPos_, path_);
@@ -963,6 +968,7 @@ void cSC4Train::TickFollowingCars(float milliseconds) {
             }
             const cS3DVector3 place = Vec(car->pathPos_.x - 0.5f * along.x, car->pathPos_.y - along.y * 0.5f, car->pathPos_.z - along.z * 0.5f);
             nS3D::Normalize(along);
+            car->Mark().relocations = mark_.relocations;   // port: behind an engine that was put somewhere else
             car->MoveTo(&place.x, &along.x);
             car->prevOrient_ = along;
             car->SetLeader(leader);

@@ -137,6 +137,7 @@ public:
     // the group's player-drive parameters (group +0x74, else cSC4OccupantGroupTemplate::GetPlayerDriveParams of +0xc): the
     // float at +0x5c (the damage limit). False when there are none.
     virtual bool PlayerDriveParam5c(float& value) = 0;
+    virtual scene::MovingRide Ride() { return {}; }   // port: cSC4Automaton's
 };
 
 class IDispatchVehicleViewHost {

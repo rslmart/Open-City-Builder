@@ -6,11 +6,14 @@
 #pragma once
 
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include "render/scene/DrawOrder.h"
 #include "render/scene/DrawTape.h"
 #include "render/scene/ModelDraw.h"
+#include "render/scene/MovingPlaces.h"
+#include "render/scene/MovingRow.h"
 #include "render/scene/SceneLink.h"
 #include "render/scene/TextureUses.h"
 #include "s3d/MeshAndMaterial.h"
@@ -46,9 +49,12 @@ struct Moving {
     enum class Kind : std::uint8_t { Nothing, Plain, Sprite, Kept, Recorded };
     Kind kind = Kind::Nothing;
     std::uint8_t list = 0;           // of the walk's three: front to back, back to front, the self-lit ones back to front by depth alone
+    bool shapes = false;             // Kept, Recorded: its calls draw something, in whichever render pass
+    bool copy = false;               // the see-through copy of its automaton, which stands nearer to the camera
     std::uint32_t at = 0;            // in the packet's list of its kind
     std::int32_t x0 = 0, z0 = 0;     // its first quadrant
     std::uint32_t sortValue = 0;
+    std::uint32_t row = 0;           // 1 + its automaton's place in the packet's `places`; 0: of no automaton
     cS3DBoundingBox box;
 };
 struct RecordedPass {   // a recorded model's calls of one render pass
@@ -80,6 +86,7 @@ struct MoverPicture {
     float projection[4] = {};                        // DepthKey's
     std::int32_t x0 = 0, z0 = 0, x1 = -1, z1 = -1;   // the quadrants in view of the picture that is drawn,
     std::int32_t madeX0 = 0, madeZ0 = 0, madeX1 = -1, madeZ1 = -1;   // and those that the city's side looked at
+    float pitch = 1.0f;                              // a quadrant's side
     std::vector<Quadrant> quadrants;                 // by x, then z
     std::vector<std::uint32_t> order;                // places in `moving`, in the quadrants' own order (equal keys depend on it)
     std::vector<Moving> moving;
@@ -87,9 +94,26 @@ struct MoverPicture {
     std::vector<Sprite> sprites;
     std::vector<Handle> kept;
     std::vector<RecordedPass> passes;
+    std::vector<std::uint32_t> highlighted;   // places in `moving`: what `highlights` draws once more
+    std::vector<MovingPlace> places;          // the automata of `moving`
+    std::uint64_t number = 0;                 // of the packet, from 1 on
+    MovingTicks ticks;                        // when it was made
+    float rowsMs = 0.0f;                      // what writing `places` took, while it is measured (movingMeasured)
     DrawTape<SC4DrawContext> tape;
     DrawTape<SC4DrawContext>::Range again;   // the state it starts with: only played when the picture is drawn again
     DrawTape<SC4DrawContext>::Range before, highlights, after;   // the view objects under the models, the highlighted models, the view objects over them
+
+    // For calls that draw this model once more.
+    MovingRide RideOf(const Moving& m) const {
+        MovingRide ride;
+        if (m.row == 0) return ride;
+        const MovingPlace& row = places[m.row - 1];
+        ride.number = row.number;
+        ride.ticks = ticks.count;
+        for (int i = 0; i < 3; ++i) ride.place[i] = ride.anchor[i] = row.place[i], ride.heading[i] = row.heading[i];
+        ride.turns = m.kind != Moving::Kind::Sprite;
+        return ride;
+    }
 
     void Clear() {
         x1 = z1 = -1;
@@ -100,11 +124,44 @@ struct MoverPicture {
         sprites.clear();
         kept.clear();
         passes.clear();
+        highlighted.clear();
+        places.clear();
+        number = 0;
+        ticks = {};
+        rowsMs = 0.0f;
         tape.Clear();
         again = before = highlights = after = {};
     }
 };
 using MoverLink = SceneLink<MoverResource, MoverPicture>;
+
+// A model of an automaton that is on its way (MovingPlaces.h), where it is drawn: a plain one moves and turns with it, a sprite only moves.
+inline cS3DTransform Shifted(const cS3DTransform& from, const MovingShift& by) {
+    cS3DTransform out = from;
+    by.Apply(from.translation, out.translation);
+    for (int column = 0; column < 3; ++column) {
+        const float axis[3] = {from.rotation[0][column], from.rotation[1][column], from.rotation[2][column]};
+        float turned[3];
+        by.Turn(axis, turned);
+        for (int row = 0; row < 3; ++row) out.rotation[row][column] = turned[row];
+    }
+    out.flags |= nS3D::kTransformTranslation | nS3D::kTransformRotation;
+    return out;
+}
+inline Sprite Shifted(const Sprite& from, const MovingShift& by) {
+    Sprite out = from;
+    for (Sprite::Vertex& v : out.vertices) v.x += by.to[0] - by.pivot[0], v.y += by.to[1] - by.pivot[1], v.z += by.to[2] - by.pivot[2];
+    return out;
+}
+inline cS3DBoundingBox Shifted(const cS3DBoundingBox& from, const MovingShift& by) {
+    cS3DBoundingBox out = from;
+    for (int i = 0; i < 3; ++i) out.min[i] += by.to[i] - by.pivot[i], out.max[i] += by.to[i] - by.pivot[i];
+    return out;
+}
+
+// How many quadrants from its own ones a model may be in view that is drawn `metres` from where its packet has it. The grid lies in the view's plane
+// (cSC43DRender::WorldToContainerRect): no way is longer there. At least one: a model that turns on its place reaches a little further, too.
+inline int QuadrantsFurther(float metres, float pitch) { return static_cast<int>(metres / pitch) + 1; }
 
 class MoverDrawing {
 public:
@@ -116,38 +173,67 @@ public:
 
     explicit MoverDrawing(std::size_t byteLimit) : link(byteLimit) {}
 
-    // Takes the newest packet, if there is one. The picture before is drawn by now.
-    bool Acquire() {
+    // Takes the newest packet at `now` (platform::PerfNowMs), if there is one. The picture before is drawn by now.
+    bool Acquire(double now) {
         link.FinishPicture(picture_);
-        return link.Acquire(++picture_);
+        if (!link.Acquire(++picture_)) return false;
+        const MoverPicture& in = link.Current().body;
+        places.Take(in.places, now, in.ticks.at, in.ticks.count);
+        return true;
     }
-    // The dynamic view's walk (0x100764240): the models of the quadrants in view, each once, in its three lists.
-    void Walk() {
+    static constexpr double kNewest = std::numeric_limits<double>::infinity();
+    // The dynamic view's walk (0x100764240): the models of the quadrants in view, each once, in its three lists. The picture is of `now`: what is
+    // on its way then is put in order where it is drawn (ShiftOf), and looked for further out, as far as its newest place may be.
+    void Walk(double now = kNewest) {
         for (std::vector<Entry>& list : lists) list.clear();
         const MoverPicture& in = link.Current().body;
+        at = now;
+        fraction = places.Fraction(now);
+        const int further = QuadrantsFurther(places.Shifts(fraction, shifts_), in.pitch);
+        const auto looks = [&](const Quadrant& q, int by) {
+            return q.x >= in.x0 - by && q.x <= in.x1 + by && q.z >= in.z0 - by && q.z <= in.z1 + by;
+        };
         for (const Quadrant& q : in.quadrants) {
-            if (q.x < in.x0 || q.x > in.x1 || q.z < in.z0 || q.z > in.z1) continue;
+            const bool inView = looks(q, 0);
+            if (!inView && (shifts_.empty() || !looks(q, further))) continue;
             for (std::uint32_t n = q.begin; n < q.end; ++n) {
                 const Moving& m = in.moving[in.order[n]];
-                // drawn from the first of its quadrants that is in view
-                if (q.x > (m.x0 > in.x0 ? m.x0 : in.x0) || q.z > (m.z0 > in.z0 ? m.z0 : in.z0)) continue;
-                lists[m.list].push_back({&m, DepthKey(m.box, in.projection, m.list != 0 ? 0 : m.sortValue), m.kind == Moving::Kind::Recorded ? m.at + 1 : 0});
+                const MovingShift* const shift = ShiftOf(m);
+                if (!inView && !shift) continue;
+                // drawn from the first of its quadrants that is looked at
+                const int x0 = in.x0 - (shift ? further : 0), z0 = in.z0 - (shift ? further : 0);
+                if (q.x > (m.x0 > x0 ? m.x0 : x0) || q.z > (m.z0 > z0 ? m.z0 : z0)) continue;
+                lists[m.list].push_back({&m, DepthKey(shift ? Shifted(m.box, *shift) : m.box, in.projection, m.list != 0 ? 0 : m.sortValue),
+                                         m.kind == Moving::Kind::Recorded ? m.at + 1 : 0});
             }
         }
         for (std::vector<Entry>& list : lists) SortByKey(list.data(), static_cast<int>(list.size()), &list == lists);
     }
+    // How a model of the picture that was walked last is drawn elsewhere than its packet says; null: it is not.
+    const MovingShift* ShiftOf(const Moving& m) const {
+        if (shifts_.empty() || m.row == 0) return nullptr;
+        const MovingShift& shift = shifts_[m.row - 1];
+        return shift.moves ? &shift : nullptr;
+    }
+    MovingShift ShiftOf(const MovingRide& ride) const { return places.Shift(ride, fraction); }   // the same of calls on a tape
     // Nothing is kept: everything goes to the return list (the caller holds the city).
     void Drop() {
         for (std::vector<Entry>& list : lists) list.clear();
         link.Drop();
         link.Current().body.Clear();
+        places.Clear();
+        shifts_.clear();
     }
 
     MoverLink link;
     std::vector<Entry> lists[3];   // in the order they are drawn in
+    MovingPlaces places;           // of the packet's automata
+    double at = kNewest;           // the time of the picture that was walked last,
+    float fraction = 1.0f;         // and how much of their way is drawn in it
 
 private:
     std::uint64_t picture_ = 0;
+    std::vector<MovingShift> shifts_;   // by row, of the picture that was walked last
 };
 
 }  // namespace scene

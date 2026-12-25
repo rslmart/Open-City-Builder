@@ -937,7 +937,7 @@ private:
     void TakeCopies(std::optional<platform::CityFreePart>& part, const std::vector<cRZRect>& places, bool settlesShake);
     void LoadCells(const std::vector<cRZRect>& places);
     std::uint32_t StaticNumber(s3d::cIS3DModelInstance* model);   // plus one; 0: it is not in the static view
-    void TakeStep();
+    void TakeStep(double now);
     bool DrawKeptStatics(bool takes);
     void DrawStaticPart(bool cleanup, bool dirty);
     bool CleanupIsDue();
@@ -1026,7 +1026,8 @@ private:
     static cS3DVector2 Pixels(const cS3DVector2& from, const cS3DVector2& to);
     cS3DVector2 storeAt_{0.0f, 0.0f}, turnAt_{0.0f, 0.0f};   // the view that the static view was last drawn for; that of turnCamera_
     int turnShakeX_ = 0, turnShakeY_ = 0;             // ... and its shake
-    bool DrawMovingModel(scene::MoverDrawing::Entry& entry, scene::MoverPicture& picture);
+    template <bool kLogs> void DrawMovingModels(scene::MoverPicture& picture);   // kLogs: the motion log is told (sc4/MotionLog.h)
+    template <bool kLogs> bool DrawMovingModel(scene::MoverDrawing::Entry& entry, scene::MoverPicture& picture);
     void CheckMovingView(const std::vector<cSC4ModelSortElement> (&serial)[3]);
     std::unique_ptr<SC4DrawContext> recordContext_;   // stands in for drawContext_ while a picture is copied out
     s3d::cS3DCamera recordCamera_;                    // ... with a camera of its own: a depth offset is written to it, not to the city's
@@ -1057,7 +1058,7 @@ private:
     // ---- port-only helpers (the original inlines these at every call site) -----------------------
     void DrawViewObjects(int list, int pass, SC4DrawContext& context);
     void CollectDynamicView();   // DrawDynamicView's lists,
-    void DrawHighlights(SC4DrawContext& context);   // and its last part
+    void DrawHighlights(SC4DrawContext& context, scene::MoverPicture* picture = nullptr);   // and its last part; picture: it notes them
     // malloc(0x40) + the empty bounds box + reference count 1 (0x100761edf / 0x100765700 are the same seven
     // instructions).
     static SC43DGridElement* CreateGridElement();

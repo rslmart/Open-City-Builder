@@ -34,9 +34,12 @@ struct DrawCall {
     std::uint32_t state = 0;
     DispatchViewVertex vertices[4];
     cS3DTransform transform;
+    std::uint32_t riding = 0;
 };
 std::vector<DrawCall> g_calls;
-void Record(DrawCall::Kind kind) { DrawCall call{}; call.kind = kind; g_calls.push_back(call); }
+std::uint32_t g_riding = 0;   // port: the vehicle that what is drawn now keeps its place on
+float g_anchor = 0.0f;
+void Record(DrawCall::Kind kind) { DrawCall call{}; call.kind = kind; call.riding = g_riding; g_calls.push_back(call); }
 int Count(DrawCall::Kind kind) {
     int n = 0;
     for (const DrawCall& call : g_calls) n += call.kind == kind;
@@ -70,6 +73,8 @@ void SC4DrawContext::SetModelTransform(const cS3DTransform& transform) {
 }
 void SC4DrawContext::ResetModelViewTransform() { Record(DrawCall::ResetModelView); }
 void SC4DrawContext::ClearTexTransform(int) { Record(DrawCall::ClearTex); }
+void SC4DrawContext::Ride(const scene::MovingRide& ride) { g_riding = ride.number, g_anchor = ride.anchor[0]; }
+void SC4DrawContext::EndRide(const scene::MovingRide&) { g_riding = 0; }
 
 namespace {
 
@@ -177,6 +182,12 @@ public:
 
 struct FakeAutomaton final : IDispatchViewAutomaton {
     int queries = 0, releases = 0;
+    std::uint32_t number = 0;
+    scene::MovingRide Ride() override {
+        scene::MovingRide ride;
+        ride.number = number;
+        return ride;
+    }
     std::vector<std::pair<std::uint32_t, bool>> flagSets;
     bool removed = false, wrecked = false, hasState = false, hasParams = false;
     std::uint32_t stateValue = 0;
@@ -216,7 +227,8 @@ struct FakeModel final : s3d::cIS3DModelInstanceAnimated {
     void GetTransform(cS3DTransform& out) override { out = transform; }
     void SetTransform(const cS3DTransform& value) override { transform = value; }
     bool Pick(cSC4PickContext*) override { return false; }
-    int Draw(SC4DrawContext*, bool) override { ++draws; return 1; }
+    std::uint32_t riding = 0;
+    int Draw(SC4DrawContext*, bool) override { ++draws; riding = g_riding; return 1; }
     int GetProperties() override { return properties; }
     void SetProperties(int value) override { properties = value; }
     s3d::SC4DrawAttributes GetDrawAttributes() const override { return attributes; }
@@ -602,6 +614,17 @@ int main() {
         const DispatchViewRect* last = view->GetLastScreenIconRect(static_cast<std::uint32_t>(flash));
         CHECK(last == &rect);
     }
+    {   // port: over a vehicle the icon keeps its place on it, and what is drawn next does not
+        FakeAutomaton target;
+        target.number = 5;
+        host.automata[&goal] = &target;
+        host.elapsed = 0.0f;
+        g_calls.clear();
+        view->Update(&context);
+        CHECK(Count(DrawCall::Draw) == 2 && g_anchor == 200.0f && g_riding == 0);
+        for (const DrawCall& call : g_calls) CHECK(call.kind != DrawCall::Draw || call.riding == 5);
+        host.automata.erase(&goal);
+    }
     host.elapsed = 600.0f;   // past the period: the flash restarts
     view->Update(&context);
     CHECK(Info(view, flash).flashTime == 0.0f);
@@ -812,7 +835,9 @@ int main() {
         CHECK(arrow.attributes.shade[3] == 1.0f);
     }
     carAutomaton.wrecked = true;
+    carAutomaton.number = 6;
     view->Update(&context);
+    CHECK(arrow.riding == 6 && g_riding == 0 && g_anchor == 300.0f);
     CHECK(arrow.draws == 2);
     CHECK_NEAR(arrow.transform.rotation[0][0], std::cos(std::bit_cast<float>(0x3c8efa35u) * 14.0f));   // another 7 degrees
     CHECK_NEAR(arrow.attributes.shade[0], 0.921875f);

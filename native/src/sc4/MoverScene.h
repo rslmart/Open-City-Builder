@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "platform/CityLock.h"
+#include "platform/PerfLog.h"
 #include "render/scene/MoverDrawing.h"
 #include "s3d/ModelInstance.h"
 #include "sc4/DrawContext.h"
@@ -67,6 +68,7 @@ public:
         asks_.clear();
         scene::MoverPicture& picture = drawing.link.PacketBody();
         picture.Clear();
+        picture.number = picture_;
         return picture;
     }
     // The model of the element whose `mover` this is; a new one gets its place there. Returns its place in picture.moving, and
@@ -86,6 +88,9 @@ public:
         }
         return entry.place;
     }
+    // The model that was met last for the first time: whether it was an automaton's before; it counts as in the view.
+    bool MetAutomaton() const { return entries_[asks_.back().mover - 1].automaton; }
+    void MetInView() { asks_.back().inView = true; }
     // What the models met draw. Those of the plain classes (nearly all: the traffic) are looked at on several threads (sc4/StepCopy.h), then
     // all are taken in the order they were met. record(model, place): it is Recorded,
     // the caller writes its calls down.
@@ -93,11 +98,16 @@ public:
     void ReadMet(SC4DrawContext& context, scene::MoverPicture& picture, Record&& record) {
         const bool lost = drawing.link.Lost();   // then `sent` may be freed by now
         const bool lightAhead = context.LightAhead() && !SC4DrawContext::LightChecked();
+        const bool places = platform::CitySimBeside();
         picture.movers.resize(asks_.size());
         sc4::CopyInParts(asks_.size(), [&](std::size_t begin, std::size_t end) {
             for (std::size_t n = begin; n < end; ++n) {
                 Ask& ask = asks_[n];
                 const Entry& entry = entries_[ask.mover - 1];
+                if (places) {
+                    const cIGZUnknown* owner = entry.model->GetOwner();
+                    ask.placed = owner && owner != entry.noAutomaton;
+                }
                 ask.records = allRecorded_ || entry.sprite ? nullptr : models_.PlainRecords(entry.model);
                 if (!ask.records) continue;
                 ask.same = entry.records && !lost && SameRecords(*ask.records, *entry.sent);
@@ -148,6 +158,7 @@ public:
             }
         }
         picture.movers.resize(plain);
+        WritePlaces(picture);
         asks_.clear();
     }
     // The calls of a model ReadMet left to the caller, of all its render passes from `first` on: kept by the drawing, and written down
@@ -190,6 +201,7 @@ public:
         const Entry& entry = entries_[mover - 1];
         scene::Moving& moving = picture.moving[entry.place];
         moving.kind = scene::Moving::Kind::Kept;
+        moving.shapes = entry.sent->calls.shapes;
         moving.at = static_cast<std::uint32_t>(picture.kept.size());
         picture.kept.push_back(entry.handle);
         return static_cast<int>(entry.sent->passes.size());
@@ -198,6 +210,7 @@ public:
     unsigned keptWritten = 0, keptDifferences = 0;   // over all pictures; the second one SC4_SCENECHECK's
 
     bool Met(std::size_t i) const { return entries_[i].picture == picture_; }
+    std::uint32_t Place(std::uint32_t mover) const { return entries_[mover - 1].place; }   // of one that is met
     void Publish() {
         // Over the limit of what may wait: everything is sent again. With the city at once: the drawing is this same thread, so what it has not
         // read is read here, and no earlier baseline waits when this one is sent. The simulation thread sends it once the drawing has read
@@ -232,6 +245,8 @@ private:
         std::uint32_t place = 0;                   // and its place there
         cIGZUnknown* owner = nullptr;              // when its shadow was asked for; only compared
         scene::ModelShadow shadow = scene::ModelShadow::Model;
+        const cIGZUnknown* noAutomaton = nullptr;  // an owner that was found to be none; only compared
+        bool automaton = false;                    // it has had a row
     };
 
     struct Ask {   // a model met in this picture, and what the threads saw of it
@@ -240,8 +255,54 @@ private:
         bool same = false;                                     // its records are those in `sent`
         const s3d::cS3DMeshAndMaterial* records = nullptr;     // null: not of a plain class
         cIGZUnknown* owner = nullptr;                          // of those that are lit
+        bool placed = false;                                   // its owner is an automaton, or not known yet (WritePlaces)
     };
 
+    // One row per automaton met, whose models name it; an automaton gets its number here, when it is met for the first time. Only where the
+    // simulation has its own thread: in lockstep nothing is drawn between two steps, and in a tutorial city there are none.
+    void WritePlaces(scene::MoverPicture& picture) {
+        if (!platform::CitySimBeside()) return;
+        const bool measured = scene::movingMeasured.load(std::memory_order_relaxed);
+        const double begin = measured ? platform::PerfNowMs() : 0.0;
+        copies_.clear();
+        for (const Ask& ask : asks_) {
+            if (!ask.placed) continue;   // nearly all: a big city has tens of thousands of models
+            Entry& entry = entries_[ask.mover - 1];
+            cIGZUnknown* owner = entry.model->GetOwner();
+            scene::MovingPlace place;
+            const s3d::cIS3DModelInstance* copy = nullptr;
+            scene::MovingMark* mark = models_.ReadPlace(owner, place, copy);
+            if (!mark) {
+                entry.noAutomaton = owner;
+                continue;
+            }
+            if (mark->number == 0) {
+                static std::uint32_t numbers = 0;   // over all renderers and cities
+                mark->number = ++numbers;
+            }
+            if (mark->row >= picture.places.size() || picture.places[mark->row].number != mark->number) {   // its first model here
+                mark->row = static_cast<std::uint32_t>(picture.places.size());
+                place.number = mark->number;
+                place.relocations = mark->relocations;
+                picture.places.push_back(place);
+                if (copy) copies_.push_back({copy, mark->row + 1});
+            }
+            picture.moving[entry.place].row = mark->row + 1;
+            entry.automaton = true;
+        }
+        for (const Copy& copy : copies_) {   // a few, while somebody drives
+            for (const Ask& ask : asks_) {
+                const Entry& entry = entries_[ask.mover - 1];
+                if (entry.model != copy.model) continue;
+                picture.moving[entry.place].row = copy.row;
+                picture.moving[entry.place].copy = true;
+            }
+        }
+        picture.ticks = scene::movingTicks;
+        if (measured) picture.rowsMs = static_cast<float>(platform::PerfNowMs() - begin);
+    }
+    struct Copy { const s3d::cIS3DModelInstance* model; std::uint32_t row; };
+    std::vector<Copy> copies_;   // WritePlaces' own
     void ReadOther(Entry& entry, SC4DrawContext& context, bool inView, scene::MoverPicture& picture) {
         scene::Moving& moving = picture.moving[entry.place];
         entry.model->GetSortValue(moving.sortValue);   // before a sprite's refresh

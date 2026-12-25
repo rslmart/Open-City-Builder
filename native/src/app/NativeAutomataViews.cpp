@@ -304,6 +304,7 @@ cSC4Automaton* AutomatonOf(IAutomataAutomaton* view) {
     auto* impl = dynamic_cast<AutomatonViewImpl*>(view);
     return impl ? &impl->Automaton() : nullptr;
 }
+cSC4Automaton* FollowedAutomaton() { return AutomatonOf(cSC4AutomataManager::CameraFollowTarget()); }
 
 ITrafficAutomataAutomaton* TrafficAutomatonView(IAutomataAutomaton* view) {
     auto* impl = dynamic_cast<AutomatonViewImpl*>(view);

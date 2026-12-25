@@ -84,7 +84,8 @@ private:
         return text;
     }
     static std::size_t ListBytes(const scene::MoverPicture& p) {
-        return p.moving.capacity() * sizeof p.moving[0] + p.movers.capacity() * sizeof p.movers[0] + p.sprites.capacity() * sizeof p.sprites[0];
+        return p.moving.capacity() * sizeof p.moving[0] + p.movers.capacity() * sizeof p.movers[0] + p.sprites.capacity() * sizeof p.sprites[0] +
+               p.places.capacity() * sizeof p.places[0];
     }
     std::atomic<std::size_t> tapes_{0}, lists_{0}, records_{0}, static_{0}, tables_{0}, things_{0}, overlays_{0}, links_{0}, effects_{0};   // the city's side
     double next_ = 0.0;   // the main thread's

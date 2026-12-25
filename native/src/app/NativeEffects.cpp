@@ -157,6 +157,8 @@ public:
         b = view ? view->UpVector() : cS3DVector3{0, 1, 0};
     }
     SC4DrawContext* DrawContext() override { return context; }
+    void Ride(const scene::MovingRide& ride) override { if (context) context->Ride(ride); }
+    void EndRide(const scene::MovingRide& ride) override { if (context) context->EndRide(ride); }
 };
 ParticlesDraw g_draw;
 

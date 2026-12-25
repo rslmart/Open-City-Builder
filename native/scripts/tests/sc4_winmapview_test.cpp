@@ -28,6 +28,7 @@
 #include "sc4/WinMapView.h"
 #include "sc4/UndergroundCustomView.h"
 #include "gz/GZCOM.h"
+#include "render/scene/MovingRow.h"
 #include "sc4/ComplexViewOccupantFilter.h"
 #include "gz/Buffer.h"
 #include "sc4/GrowthDeveloper.h"
@@ -911,6 +912,8 @@ void TestViewInStep() {
     second.cells = SC4CellRect{2, 2, 2, 2};
     native::StopAnimationTicks();
     CHECK(native::StartAnimationTicks());
+    const std::uint32_t noted = scene::movingTicks.count;
+    CHECK(native::TickAnimation(&SimThread::IsWindow) != 0 && scene::movingTicks.count == noted);   // no thread: nothing is noted
     {
         Fixture f;
         f.host.realTicks = true;
@@ -944,8 +947,10 @@ void TestViewInStep() {
 
         // A tool opens the view before the mini map has said its size: the window's tick asks, and a step draws the overlay.
         call([&] { f.view->SetDataView(7); });
+        const double began = platform::PerfNowMs();
         hooks.Frames(1);
         CHECK(f.host.sink.overlay == nullptr);
+        CHECK(scene::movingTicks.count > noted && scene::movingTicks.at >= began && scene::movingTicks.at <= platform::PerfNowMs());   // for the automata's rows
         f.host.sink.width = f.host.sink.height = 16;
         hooks.Frames(4);
         CHECK(f.host.sink.overlays == 1 && f.host.sink.overlay != nullptr);

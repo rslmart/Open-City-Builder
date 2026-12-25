@@ -248,6 +248,7 @@ void cSC4TrailerVehicle::TickFollowingCars(float milliseconds) {
         turn.x = (turn.x + previous.x) * 0.5f;
         const float back = radius_ * 0.5f;
         const cS3DVector3 place{found.x - back * turn.x, found.y - back * turn.y, found.z - turn.z * back};
+        car->Mark().relocations = mark_.relocations;   // port: behind a lead that was put somewhere else
         car->MoveTo(&place.x, &turn.x);
         car->SetPrevOrient(turn);
         leader = car;
