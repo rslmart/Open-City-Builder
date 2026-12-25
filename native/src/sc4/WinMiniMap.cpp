@@ -469,6 +469,7 @@ void cSC4WinMiniMap::SetArea(int l, int t, int r, int b) {   // 0x1005c4fda
     if (cityInitialised_) OnCityInit();
 }
 
+// Port: the point is of the map as it is seen, with the drawing's rotation; the ground there is the city's, and so is the camera that goes to it.
 void cSC4WinMiniMap::CenterOnMapPoint(int x, int y) {   // 0x1005c506e
     IMiniMapHost* host = MiniMapHost();
     if (!host) return;
@@ -492,16 +493,22 @@ void cSC4WinMiniMap::CenterOnMapPoint(int x, int y) {   // 0x1005c506e
     u = std::max(u, 0.0f);
     v = std::min(v + 0.5f, 1.0f);
     v = std::max(v, 0.0f);
-    cS3DVector3 position;
-    position.x = host->CitySizeX() * u;
-    position.z = host->CitySizeZ() * v;
-    position.y = 0.0f;
-    if (IMiniMapTerrain* terrain = host->Terrain()) position.y = terrain->Altitude(position.x, position.z);
-    static const bool trace = std::getenv("SC4_MINIMAPDEBUG") != nullptr;   // dev switch: where a map click sends the camera
-    if (trace)
-        std::fprintf(stderr, "minimap: click %d,%d of %dx%d rotation %d -> target %.0f %.0f (city %.0f %.0f)\n", x, y, GetW(), GetH(),
-                     rotation, position.x, position.z, host->CitySizeX(), host->CitySizeZ());
-    camera->SetViewTargetPosition(position);
+    platform::CityCall([x, y, u, v, rotation, w = GetW(), h = GetH()] {
+        IMiniMapHost* host = MiniMapHost();
+        IMiniMapRenderer* renderer = host ? host->Renderer() : nullptr;
+        IMiniMapCameraControl* camera = renderer ? renderer->CameraControl() : nullptr;
+        if (!camera) return;
+        cS3DVector3 position;
+        position.x = host->CitySizeX() * u;
+        position.z = host->CitySizeZ() * v;
+        position.y = 0.0f;
+        if (IMiniMapTerrain* terrain = host->Terrain()) position.y = terrain->Altitude(position.x, position.z);
+        static const bool trace = std::getenv("SC4_MINIMAPDEBUG") != nullptr;   // dev switch: where a map click sends the camera
+        if (trace)
+            std::fprintf(stderr, "minimap: click %d,%d of %dx%d rotation %d -> target %.0f %.0f (city %.0f %.0f)\n", x, y, w, h,
+                         rotation, position.x, position.z, host->CitySizeX(), host->CitySizeZ());
+        camera->SetViewTargetPosition(position);
+    });
 }
 
 bool cSC4WinMiniMap::GZOnMouseDownL(int x, int y, std::uint32_t) {   // 0x1005c5048

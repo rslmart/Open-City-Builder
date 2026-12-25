@@ -97,10 +97,12 @@ struct FakeCameraControl final : IMiniMapCameraControl {
     int rotation = 0;
     mutable int asks = 0;
     int sets = 0;
+    bool onSim = false;
     cS3DVector3 target;
     int Rotation() const override { ++asks; return rotation; }
     bool SetViewTargetPosition(const cS3DVector3& position) override {
         ++sets;
+        onSim = platform::OnSimThread();
         target = position;
         return true;
     }
@@ -505,10 +507,30 @@ void TestPictureInStep() {
     f.window->SetOverlay(nullptr);
     hooks.Frames(f.window, 4);
     CHECK(Pixels(f.window->MapBuffer()) == third && f.host.terrain.altitudeCalls == made);
-    // A turned camera: the step sees it.
+    // A turned camera: the window hears of it without the city and leaves the picture to the step, which sees it itself.
     f.host.cameraControl.rotation = 3;
+    {
+        cRZMessage2Standard turned;
+        std::int32_t before[2] = {3, 1}, after[2] = {3, 3};
+        turned.SetType(kMiniMapMsgCameraZoomRotationDone);
+        turned.SetVoid1(before);
+        turned.SetVoid2(after);
+        const platform::CityReleaseWindow free;
+        CHECK(f.window->Needs(&turned) == platform::TurnNeeds::Need::Free && f.window->DoMessage(&turned));
+    }
     hooks.Frames(f.window, 4);
     CHECK(f.host.terrain.altitudeCalls == made + 1);
+    // A press and a drag on the map need no turn: the city's owner looks up the ground and moves its camera there.
+    {
+        const int sets = f.host.cameraControl.sets;
+        {
+            const platform::CityReleaseWindow free;
+            for (const std::uint32_t type : {kGZMsgMouseDownL, kGZMsgMouseMove, kGZMsgMouseUpL}) CHECK(f.window->InputFree(cGZMessage{type, 8, 8, 0}));
+            CHECK(f.window->GZOnMouseDownL(8, 8, 0) && f.window->GZOnMouseMove(0, 16, 0) && f.window->GZOnMouseUpL(0, 16, 0));
+        }
+        hooks.Frames(f.window, 1);
+        CHECK(f.host.cameraControl.sets == sets + 2 && f.host.cameraControl.onSim && !f.window->Dragging());
+    }
     // Hidden, no picture is kept or made; shown again, it comes at once.
     f.window->HideWindow();
     cRZMessage2Standard tick;
