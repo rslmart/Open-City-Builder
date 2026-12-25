@@ -279,7 +279,7 @@ int main() {
     CHECK(gen->GZPaint());
     CHECK(!ctx.log.empty());
 
-    {   // port: the window closes without a turn, by its button and by Escape: the parent lets it go; no key is free that its target refuses (a class that says nothing)
+    {   // port: the window closes without the city, by its button and by Escape: the parent lets it go; no key is free that its target refuses (a class that says nothing)
         const cGZMessage escape{kGZMsgKeyDown, 0x1b, 0, 0}, other{kGZMsgKeyDown, 0x41, 0, 0};
         gen->SetWinGenFlag(kGenEscapeCloses, true);
         gen->SetNotificationTarget(nullptr);

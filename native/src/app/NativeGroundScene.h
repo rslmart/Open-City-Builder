@@ -16,7 +16,7 @@ inline sc4::cGroundScene* g_groundScene = nullptr;
 
 // The next picture's packet, with the city lock (app/NativeModelMaker.cpp).
 void ExtractGroundScene(sc4::cSC43DRender& render);
-// The end of the city's step (its thread, with the city): the next picture's data, unless nobody took the last or the picture needs a turn.
+// The end of the city's step (its thread, with the city): the next picture's data, unless nobody took the last or the picture needs the city.
 void PublishStepPicture();
 // The end of a load, with the city, just before it goes: the first step's picture is the first there is (cSC43DRender::AwaitStep).
 void AwaitStepPicture();

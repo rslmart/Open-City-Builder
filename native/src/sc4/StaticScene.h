@@ -93,7 +93,7 @@ public:
     // The drawing has much to read still and has not taken the last packet.
     bool Waits() const { return drawing.link.Unread() && drawing.link.WaitingBytes() > kWaitingLimit; }
     // Sends what is marked and publishes it. False: nothing new, or it Waits.
-    // step: for a picture that is drawn without a turn: what it is to draw anew goes along (null: nothing), and what its draws need.
+    // step: for a picture that is drawn without the city: what it is to draw anew goes along (null: nothing), and what its draws need.
     // liveToo: the models go on drawing themselves (SC4_SCENECHECK). recorder: stands in for the drawing's context while the kept draws
     // are written down; null: there is no light of the drawing's own, and they stay marked.
     bool Extract(SC4QuadGrid& grid, IS4LightingManager* lighting, bool liveToo, SC4DrawContext* recorder = nullptr, bool step = false,
@@ -192,8 +192,8 @@ public:
     unsigned missing = 0;                             // things without a record in a picture without the city (none)
     unsigned broken = 0;                              // steps' pictures whose parts were not of one step (none)
     std::atomic<unsigned> deferred{0}, deferredMs{0};   // steps that made no picture, as a part of it was not whole; the longest time without one
-    unsigned moved = 0;                               // pictures that shifted the store for a view that moved without a turn
-    unsigned stepped = 0;                             // pictures that drew places anew for a step, without a turn
+    unsigned moved = 0;                               // pictures that shifted the store for a view that moved without the city
+    unsigned stepped = 0;                             // pictures that drew places anew for a step, without the city
     std::vector<scene::StaticDrawing::Entry> order, again;   // the redraw's things as they are drawn, and those with a further pass
     std::vector<cS3DBoundingBox> late;   // places of ground textures that were not there yet: they are drawn anew with a next step
     scene::StaticDrawing drawing;

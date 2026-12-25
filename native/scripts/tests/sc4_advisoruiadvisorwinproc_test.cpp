@@ -24,6 +24,7 @@
 #include "sc4/AdvisorUIImageWinProc.h"
 #include "sc4/DrawContext.h"
 #include "sc4/SC4UI.h"
+#include "city_owner.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -463,17 +464,17 @@ void TestWindow() {
     CHECK(!host.large->GetFlag(kWinVisible));
     CHECK(proc->Head(3) && !proc->Head(3)->Enabled());
 
-    // Port (simulation thread): hidden it takes no news and asks for no turn; shown again it reads the advisor's advices.
+    // Port (simulation thread): hidden it takes no news and asks for no city; shown again it reads the advisor's advices.
     FakeAdvice later;
     later.advisorId = 0x17;
     later.title = "Later";
     host.advisors[3].advices[AdviceRef(&later)] = 0;
     cRZMessage2Standard news;
     news.SetType(kAdvisorWindowAdviceAdded);
-    CHECK(proc->Needs(&news) == platform::TurnNeeds::Need::No);
+    CHECK(proc->Needs(&news) == platform::ListenerNeeds::Need::No);
     const std::size_t before = host.largeList->entries.size();
     proc->ShowWindow();
-    CHECK(proc->Needs(&news) == platform::TurnNeeds::Need::Free);
+    CHECK(proc->Needs(&news) == platform::ListenerNeeds::Need::Free);
     CHECK(proc->Messages().size() == 1 && proc->Messages().back().get() == &later);
     CHECK(before == 0 && host.largeList->entries.size() == 1);
     proc->HideWindow();
@@ -558,9 +559,9 @@ void TestWithoutCity() {
     cRZMessage2Standard news;
     news.SetType(kAdvisorWindowAdviceAdded);
     {
-        const platform::CityReleaseWindow window;
+        const WithoutCity window;
         g_taken = 0;
-        CHECK(proc->Needs(&news) == platform::TurnNeeds::Need::Free);
+        CHECK(proc->Needs(&news) == platform::ListenerNeeds::Need::Free);
         auto message = sent(kAdvisorWindowAdviceAdded, added, [&] { added.mood = 0; advices[AdviceRef(&added)] = 1; });
         proc->DoMessage(message.get());
         CHECK(proc->Messages().size() == 2 && list.entries.size() == 2);
@@ -574,7 +575,7 @@ void TestWithoutCity() {
 
         // Hidden it takes no news; shown again it appears with them read, and with what came while they were read.
         proc->HideWindow();
-        CHECK(!proc->IsVisible() && proc->Needs(&news) == platform::TurnNeeds::Need::No);
+        CHECK(!proc->IsVisible() && proc->Needs(&news) == platform::ListenerNeeds::Need::No);
         sent(kAdvisorWindowAdviceAdded, missed, [&] { advices[AdviceRef(&missed)] = 1; });
         proc->ShowWindow();
         CHECK(proc->IsVisible() && !host.small->GetFlag(kWinVisible));
@@ -587,7 +588,7 @@ void TestWithoutCity() {
 
         // Hidden again before the answer: it stays hidden.
         proc->HideWindow();
-        CHECK(proc->Needs(&news) == platform::TurnNeeds::Need::No);
+        CHECK(proc->Needs(&news) == platform::ListenerNeeds::Need::No);
         proc->ShowWindow();
         proc->HideWindow();
         sent(kAdvisorWindowAdviceChanged, first, [] {});   // behind the calls it made
@@ -604,9 +605,9 @@ void TestWithoutCity() {
     Click(proc, host.all, kAdvisorWindowToAll[0]);
     CHECK(proc->IsVisible() && host.all->GetFlag(kWinVisible) && proc->Head(1) && proc->Head(1)->Enabled());
     platform::ToolReplyQueue().Run();
-    CHECK(list.clears == cleared && proc->Needs(&news) == platform::TurnNeeds::Need::Free);
+    CHECK(list.clears == cleared && proc->Needs(&news) == platform::ListenerNeeds::Need::Free);
     {
-        const platform::CityReleaseWindow window;   // shown, not only chosen: nothing is asked again
+        const WithoutCity window;   // shown, not only chosen: nothing is asked again
         proc->HideWindow();
         CHECK(!host.all->GetFlag(kWinVisible));
 
@@ -622,7 +623,7 @@ void TestWithoutCity() {
         wait([&] { return proc->Head(0)->Mood() == 3; });
         // The answer whose mood is not taken opens the waiting window all the same.
         proc->HideWindow();
-        CHECK(proc->Needs(&news) == platform::TurnNeeds::Need::No);
+        CHECK(proc->Needs(&news) == platform::ListenerNeeds::Need::No);
         proc->ShowWindow();
         CHECK(!host.all->GetFlag(kWinVisible));
         Post(proc, kAdvisorWindowMoodToggled, nullptr, 0x19, 5);

@@ -284,7 +284,7 @@ void LoadSceneTexture(const scene::TextureKey& key) {
 // Every frame of an FSH {0x7ab50e44, group, instance} as a driver texture, in file order (an animated texture binding: the
 // water ripples cycle through them). Kept for the process: few, and their users keep the numbers; empty when the resource is missing.
 const std::vector<std::uint32_t>& FrameTextureIds(std::uint32_t group, std::uint32_t instance) {
-    platform::AssertCityOwner("FrameTextureIds");   // the cache: the lava's and the ripples' ticks, and their drawing before a turn ends
+    platform::AssertCityOwner("FrameTextureIds");   // the cache: the lava's and the ripples' ticks, and their drawing with the city
     static std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<std::uint32_t>> cache;
     auto found = cache.find({group, instance});
     if (found != cache.end()) return found->second;
@@ -1423,7 +1423,7 @@ void ExtractGroundScene(sc4::cSC43DRender& render) {
 }
 void PublishStepPicture() {
     sc4::cSC43DRender* render = CityRenderer();
-    if (!platform::CityLockData().stepsAlone || !render || !g_groundScene || Terrain() != &g_groundScene->Terrain()) return;
+    if (!platform::CityStepsNow() || !render || !g_groundScene || Terrain() != &g_groundScene->Terrain()) return;
     if (!render->StepContext()) return;
     ExtractGround(*render, {});   // the rows are the drawing's: FollowDrawnView
     render->PublishPicture();

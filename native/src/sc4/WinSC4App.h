@@ -112,7 +112,7 @@ public:
     virtual cIGZWin* CreateIntroVideoScreen(cIGZWinMgr* mgr) { (void)mgr; return nullptr; }
 };
 
-class cWinSC4App final : public cGZWin, public cIGZMessageTarget2, public platform::TurnNeeds, public platform::KeyCommands {
+class cWinSC4App final : public cGZWin, public cIGZMessageTarget2, public platform::ListenerNeeds, public platform::KeyCommands {
 public:
     cWinSC4App(cSC4App* app, cIGZWinMgr* mgr, IWinSC4AppHost* host);   // @ 0x1006cbd30
     ~cWinSC4App() override;                                            // @ 0x1006cbe76 (+0x1006cbf5e / 0x1006cbf68)

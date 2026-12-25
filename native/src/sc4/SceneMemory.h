@@ -1,6 +1,6 @@
 // What the built-in mod "simthread" keeps for the drawing, as one line of the performance log (SC4_PERFLOG), once a second at most. Bytes
 // held, not only used, from sizes that are there: nothing is walked. Each side counts what is its own, so it needs no turn: the city's
-// owner at the end of a step and in a turn (CountCity), the main thread when a picture is drawn (Note), which writes the line.
+// owner at the end of a step and of a named take (CountCity), the main thread when a picture is drawn (Note), which writes the line.
 //   tapes, movers    the moving view's packets: three of the four (the one on its way is left out)
 //   static           the static view's resources: what the drawing has, what it has replaced, what waits. statictables: both sides' tables
 //   groundarrays     the prepared shadows and decals.  overlays: the ground's resources: the overlays, the terrain's tiles, the light

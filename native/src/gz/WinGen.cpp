@@ -496,9 +496,7 @@ bool cGZWinGen::GenInputFree(const cGZMessage& message) const {
 }
 
 bool cGZWinGen::GenKeyFree(const cGZMessage& message) const {
-    const auto* hears = dynamic_cast<const platform::HearsInput*>(proc_);
-    if (proc_ && (!hears || !hears->HearsKeysFree(message))) return false;
-    return GetWinGenFlag(kGenDialog) || PassesKeyFree(message);
+    return GenInputFree(message) && (GetWinGenFlag(kGenDialog) || PassesKeyFree(message));
 }
 
 bool cGZWinGen::kill_self(int code) {   // 0x10024f1da

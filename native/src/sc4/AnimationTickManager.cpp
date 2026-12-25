@@ -177,9 +177,8 @@ void cSC4AnimationTickManager::ChangeFree() {
         const auto at = std::find_if(free_.begin(), free_.end(), [&](const FreeTick& f) { return f.object == noted.object; });
         const bool had = at != free_.end();
         if (had == (noted.change == Change::Add)) continue;
-        const auto* window = had ? at->window : dynamic_cast<const platform::TicksWithoutCity*>(noted.object);
         if (had) free_.erase(at);
-        if (noted.change != Change::Remove) free_.push_back({noted.object, window, 1 << BucketFor(noted.priority), 0, -1.0});
+        if (noted.change != Change::Remove) free_.push_back({noted.object, 1 << BucketFor(noted.priority), 0, -1.0});
     }
     for (cIGZMessageTarget2* object : gone) object->Release();
 }
@@ -195,7 +194,7 @@ bool cSC4AnimationTickManager::AddTickableObject(cIGZMessageTarget2* object, std
     object->AddRef();
     bucketRanks_.Add(object);
     bucket.insert(object);
-    if (const auto* window = dynamic_cast<const platform::TicksWithoutCity*>(object)) free_.push_back({object, window, 1 << BucketFor(priority), 0, -1.0});
+    if (dynamic_cast<const platform::TicksWithoutCity*>(object)) free_.push_back({object, 1 << BucketFor(priority), 0, -1.0});
     return true;
 }
 
@@ -280,51 +279,23 @@ void cSC4AnimationTickManager::SendTick(int bucket, std::uint32_t delta, Wants w
     }
 }
 
-void cSC4AnimationTickManager::TickOnly(bool (*pick)(cIGZMessageTarget2*)) {
-    if (inTick_ || !message_ || (pauseCount_ != 0 && !stepPending_)) return;
-    ChangeBuckets();
-    inTick_ = true;
-    const std::uint32_t slot = ++onlyCount_ & 7, now = timer_.GetElapsedTimeU32();
-    for (int b = 0; b < 4; ++b) {
-        if (((schedule_[slot] >> b) & 1u) == 0) continue;
-        const std::uint32_t time = stepPending_ ? onlyBucketTime_[b] + stepDelta_ : now;
-        SendTick(b, std::max(std::min(time - onlyBucketTime_[b], maxDelta_), minDelta_), pick);
-        onlyBucketTime_[b] = time;
-    }
-    inTick_ = false;
-    if (!delayed_.empty()) DoDelayedAdditionsAndRemovals();
-}
-
-bool cSC4AnimationTickManager::TickFree(double nowMs, bool city) {
+void cSC4AnimationTickManager::TickFree(double nowMs) {
     ChangeFree();
-    if (free_.empty() || pauseCount_ != 0) return false;
+    if (free_.empty() || pauseCount_ != 0) return;
     if (!freeMessage_) {
         freeMessage_ = new cRZMessage2Standard;
         freeMessage_->AddRef();
         freeMessage_->SetType(kAnimationTickMessage);
     }
-    bool waits = false;
-    for (std::size_t i = 0; i < free_.size(); ++i) {   // by index: a tick with the city may change the list
+    for (std::size_t i = 0; i < free_.size(); ++i) {   // by index: a tick may change the list
         FreeTick& f = free_[i];
         if (++f.passes < f.every) continue;
         const double elapsed = f.last < 0 ? 0.0 : (nowMs - f.last) * 1000.0;
-        const auto delta = static_cast<std::uint32_t>(std::clamp(elapsed, double(minDelta_), double(maxDelta_)));
-        if (!city && f.window->TickNeedsCity(static_cast<float>(delta) * 0.001f)) {
-            waits = true;
-            continue;
-        }
         f.passes = 0;
         f.last = nowMs;
-        SetDelta(*freeMessage_, delta);
+        SetDelta(*freeMessage_, static_cast<std::uint32_t>(std::clamp(elapsed, double(minDelta_), double(maxDelta_))));
         f.object->DoMessage(freeMessage_);
     }
-    return waits;
-}
-
-bool cSC4AnimationTickManager::HasAny(bool (*pick)(cIGZMessageTarget2*)) const {
-    for (const auto& bucket : buckets_)
-        if (std::any_of(bucket.begin(), bucket.end(), pick)) return true;
-    return false;
 }
 
 std::uint32_t cSC4AnimationTickManager::TickExcept(bool (*skip)(cIGZMessageTarget2*)) {   // DoAnimationTick 0x100365f4e
@@ -377,7 +348,6 @@ std::uint32_t cSC4AnimationTickManager::TickExcept(bool (*skip)(cIGZMessageTarge
                 result = minDelta_ < previousResult ? previousResult : delta;
             }
             lastBucketTime_[b] = currentTickTime_;
-            if (!skip) onlyBucketTime_[b] = currentTickTime_;
         }
         if (stepPending_) stepPending_ = false;
     }

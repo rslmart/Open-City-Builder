@@ -14,6 +14,7 @@
 #include "platform/ToolEvents.h"
 #include "sc4/TextDecalOccupant.h"
 #include "sc4/ViewInputControlLabelTool.h"
+#include "city_owner.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -121,7 +122,7 @@ struct Hooks final : platform::CityWorkerHooks {
     double MsUntilTick() override { return 0; }
     std::uint32_t Tick(std::uint32_t) override { ++ticks; return 0; }
     void HandleToolEvents() override {
-        platform::ToolEventQueue().Drain([](const ToolEvent&) { return true; }, [&](const ToolEvent& e) {
+        platform::ToolEventQueue().Drain([&](const ToolEvent& e) {
             if (e.kind == DownL) tool->OnMouseDownL(e.x, e.y, e.mods);
             else if (e.kind == UpL) tool->OnMouseUpL(e.x, e.y, e.mods);
             g_log += (e.kind == DownL ? "down" : "up") + std::to_string(e.x) + (tool->Selection() ? "+" : "-") + Where();
@@ -129,7 +130,7 @@ struct Hooks final : platform::CityWorkerHooks {
     }
 } g_hooks;
 
-// A click that opens the dialog, and a second one behind it: made on the simulation thread, the dialog on the main thread in a turn, its answer
+// A click that opens the dialog, and a second one behind it: made on the simulation thread, the dialog on the main thread, its answer
 // before the second click.
 void DialogOnSimThread() {
     platform::MarkMainThread();
@@ -145,7 +146,7 @@ void DialogOnSimThread() {
     const auto asked = [] { return platform::CityLockData().asking.load(); };
     const auto until = [](auto&& done) {   // the main thread's frames: free, then a turn
         for (const double limit = platform::PerfNowMs() + 5000; platform::PerfNowMs() < limit;) {
-            { const platform::CityReleaseWindow free; std::this_thread::sleep_for(std::chrono::milliseconds(2)); }
+            { const WithoutCity free; std::this_thread::sleep_for(std::chrono::milliseconds(2)); }
             if (done()) return true;
         }
         return false;
@@ -158,9 +159,9 @@ void DialogOnSimThread() {
         platform::ToolEventQueue().Push({DownL, 3, 1});
         CHECK(until(asked));
         const int ticks = g_hooks.ticks;
-        { const platform::CityReleaseWindow free; std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
+        { const WithoutCity free; std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
         CHECK(g_log == "made/step down1-/step " && g_hooks.ticks == ticks);   // it stands, and the second click waits
-        CHECK(!platform::ToolEventQueue().HurriesTurn());   // the frame shows it, without a turn
+        CHECK(!platform::ToolEventQueue().AwaitsMain());   // the frame shows it
         platform::ToolEventQueue().ShowAsked();
         CHECK(g_log == "made/step down1-/step window/turn dialog/turn ");
         CHECK(until(asked));
@@ -297,9 +298,7 @@ int main() {
     CHECK(tool->GetState() == cSC4ViewInputControlLabelTool::kIdle && !label->Dynamic());
 
     // ---- Delete while idle removes the selection without touching its alpha
-    CHECK(tool->TakesKeyOnSimThread(0x2e, 0) && !tool->TakesKeyOnSimThread(0x24, 0));   // Home also goes on to the windows
     CHECK(tool->OnKeyDown(0x2e, 0));
-    CHECK(!tool->TakesKeyOnSimThread(0x2e, 0));
     CHECK(host.removed == 1 && tool->Selection() == nullptr);
     CHECK(Near(label->Alpha(), 0.7f));
 

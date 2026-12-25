@@ -25,6 +25,7 @@
 #include "gz/cIGZMessage2.h"
 #include "sc4/Advice.h"
 #include "sc4/ShownAdvice.h"
+#include "city_owner.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -558,7 +559,7 @@ int main() {
             return false;
         };
         {
-            const platform::CityReleaseWindow window;
+            const WithoutCity window;
             const cRZString close("sc4://action/close?item=0");
             cGZMessage message = LinkMessage(close);
             list->DoMessage(message);

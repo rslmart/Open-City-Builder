@@ -3848,7 +3848,7 @@ bool cSC4ViewInputControlQuery::DoQueryDialog(cISC4Occupant* occupant) {
     std::uint32_t instance = 0;
     cISCPropertyHolder* holder = occupant ? occupant->AsPropertyHolder() : nullptr;
     if (!host || !holder || !cSCPropertyHelp::GetPropertyValue(holder, kPropQueryUi, instance)) return false;
-    return platform::AskInTurn([host, instance, kept = cRZAutoRefCount<cISC4Occupant>(occupant)] {
+    return platform::AskPlayer([host, instance, kept = cRZAutoRefCount<cISC4Occupant>(occupant)] {
         cISC4Occupant* occupant = kept.get();
         cIGZWin* dialog = host->CreateWindowFromScript(instance, nullptr, kQueryDialogId);
         if (!dialog) return false;
@@ -3889,7 +3889,7 @@ bool cSC4ViewInputControlQuery::DoZoneBasedQueryDialog(std::uint32_t zoneType, s
     } else if (zoneType == 0xb) {
         instance = 0x6a561b3a;
     }
-    return platform::AskInTurn([host, instance, cellX, cellZ] {
+    return platform::AskPlayer([host, instance, cellX, cellZ] {
         cIGZWin* dialog = host->CreateWindowFromScript(instance, nullptr, kQueryDialogId);
         if (!dialog) return false;
         tCellInfo info;
@@ -3960,7 +3960,7 @@ bool cSC4ViewInputControlQuery::DoNeighborConnectionQueryDialog(cISC4Occupant* o
     case 5: instance = one ? 0x4a566d6eu : 0x2a5e7490u; break;
     default: break;   // the original leaves the instance unset here
     }
-    return platform::AskInTurn([host, instance, cells]() mutable {
+    return platform::AskPlayer([host, instance, cells]() mutable {
         cIGZWin* dialog = host->CreateWindowFromScript(instance, nullptr, kQueryDialogId);
         if (!dialog) return false;
         std::vector<std::pair<cIGZWin::EnumChildFn, void*>> fills;

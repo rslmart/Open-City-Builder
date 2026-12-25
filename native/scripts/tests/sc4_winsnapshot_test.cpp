@@ -13,6 +13,7 @@
 #include "platform/ToolEvents.h"
 #include "rz/cRZFile.h"
 #include "sc4/WinSnapshot.h"
+#include "city_owner.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -232,13 +233,13 @@ int main() {
         mgr.posted.clear();
         taker->DoMessage(take);
         CHECK(host.captures == 1 && mgr.posted.empty() && taker->IsVisible());   // kept: shown again
-        // Port (built-in mod "simthread"): its input needs no turn. A message goes more than once a picture then, and only the first counts; the photo takes the city.
+        // Port (built-in mod "simthread"): its input needs no city. A message goes more than once a picture then, and only the first counts; the photo takes the city.
         for (const std::uint32_t type : {std::uint32_t{kGZMsgMouseMove}, std::uint32_t{kGZMsgKeyDown}, sc4::kSnapshotTakeMessage}) CHECK(taker->TakesFree(cGZMessage{type, 0, 0, 0}));
         platform::MarkMainThread();
         Sim sim;
         platform::CityStartWorker(platform::SimThreadMode::Normal, &sim);
         {
-            const platform::CityReleaseWindow free;
+            const WithoutCity free;
             taker->GZOnKeyDown(0x0d, 1);
             for (int picture = 0; picture < 4; ++picture) {
                 ++platform::g_windowsDrawn;

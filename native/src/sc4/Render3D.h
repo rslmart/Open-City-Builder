@@ -132,7 +132,6 @@
 #include "gz/cIGZMessage2.h"
 #include "platform/MainSide.h"
 #include "platform/PictureCount.h"
-#include "platform/TurnCause.h"
 #include "gz/cIGZSerializable.h"
 #include "gz/cIGZString.h"
 #include "render/gd/IBackingStore.h"
@@ -234,7 +233,7 @@ public:
     virtual float TerrainAltitudeAtVertex(int x, int z) { (void)x; (void)z; return 0.0f; }
     // Port (built-in mod "simthread"), with the city: makes the terrain view ready to be drawn without it. False: it cannot be.
     virtual bool ReadyTerrainForPicture(sc4::cSC43DRender&) { return true; }
-    // Before a turn draws a view that no step has brought: a new load's first models, where they are still coming in pieces.
+    // Before the main thread draws, with the city, a view that no step has brought: a new load's first models, where they are still coming in pieces.
     virtual void FinishViewModels() {}
     // Without the city, before every picture: what is drawn in it within the rows in view goes by the drawing's own view as it is now.
     virtual void FollowDrawnView(sc4::cSC43DRender&) {}
@@ -415,7 +414,7 @@ class cSC43DRender final : public cISC43DRender,
                            public cIGZMessageTarget2,
                            public cIGZSerializable,
                            public platform::MainSide,
-                           public platform::TurnNeeds {
+                           public platform::ListenerNeeds {
 public:
     // Port (built-in mod "simthread"): a zoom and a rotation that a step makes are heard in it, and a terrain redraw, which is only a
     // place for the next picture that the city's side keeps (redraws_), while the statics have a scene. The rest moves or rebuilds the view.
@@ -601,21 +600,19 @@ public:
     // ---- the per-frame draw pass (the 13 functions of RENDER3D-1) --------------------------------
     void DrawStaticView();                                          // @ 0x100764c54
     void DrawDynamicView();                                         // @ 0x100764240
-    bool DrawMovingView(bool settlesShake = false);                 // port: it and the view objects before and after it; true: the city is let go
+    bool DrawMovingView(bool settlesShake = false);                 // port: it and the view objects before and after it
     bool DrawKept();                                                // port: the last picture again, without the city
-    // Port (built-in mod "simthread"), with the city. PictureCauses: what the next picture needs the city on the main thread for
-    // (platform::TurnCause; 0, and DrawingCauses too: DrawKept will do). StepContext: the view as the last turn drew it, for a picture
+    // Port (built-in mod "simthread"), with the city. StepContext: the view as the last picture with the city drew it, for a picture
     // that the simulation thread makes; null: none is wanted. It makes the ground's packet first, then PublishPicture the static view's
     // and the moving view's: once that last one is there, all are. A part that is not whole makes no picture: it is told again with a next step.
-    std::uint32_t PictureCauses() const;
     SC4DrawContext* StepContext();
     void PublishPicture();
     void SetStepCameraView(SC4DrawContext& context, bool flat);   // Set2DCameraView (flat) and Set3DCameraView for a view object in that picture
-    // A turn writes the moving view down: what an object sets goes on the tape, with a copy of the camera. The renderer's cameras and
+    // A picture with the city writes the moving view down: what an object sets goes on the tape, with a copy of the camera. The renderer's cameras and
     // cameraView_ and viewState_, which tell what the driver has, stay.
     bool RecordsView() const { return recordContext_ && drawContext_ == recordContext_.get(); }
-    // The main thread, with or without the city, while its frames go by turns: what its own state needs a turn for.
-    std::uint32_t DrawingCauses() const;
+    // The main thread, with or without the city: DrawKept will do for the next picture.
+    bool PictureKept() const;
     // ... without the city, before it draws: true: a step's picture is there, and the next DrawKept takes it. The ground's packet is
     // taken by the caller, before, and only then.
     bool TakesStep();
@@ -646,7 +643,7 @@ public:
     // ---- the model change queue and the quad grid (RENDER3D-2) ----------------------------------
     void ProcessModelChangeQueue();                                 // @ 0x100761896
     // Port (built-in mod "simthread"): works the queue off now, on the city's owner, where the steps keep the picture: what it takes out is in
-    // no pick from here on. Where turns draw the picture it stays, for them.
+    // no pick from here on. Else it stays, for the next picture with the city.
     void RemoveBeforePick() {
         if (StepsStatics() && !modelChanges_.empty()) ProcessModelChangeQueue();
     }
@@ -719,8 +716,8 @@ public:
     // The drawing has a view of its own (built-in mod "simthread"), and GetViewUtilities, GetCamera and GetCameraControl give it to the main
     // thread while that has not the city: the picture and the windows over it go by it. It scrolls without the city. A zoom or a rotation
     // is asked for and made by the next step; the view that it had stays, with its picture, until that step's whole picture of the new
-    // one is taken. Every other move is made in a turn or a step, and comes to it from there.
-    void LeaveView();                                   // with the city: the turn ends without a picture
+    // one is taken. Every other move is made with the city, and comes to it from there.
+    void LeaveView();                                   // with the city: the main thread is about to give it back
     bool KeepsPictures() const;                         // that can be drawn again without the city; else (a debugging switch) each one has it
     // The end of a load, with the city: the next step makes the first picture, whole, as it does one of a view that was asked for, and until the
     // drawing takes that there is nothing to draw (AwaitsStep). False: no step can (a debugging switch, no lighting yet).
@@ -736,7 +733,7 @@ public:
     // Where the caller's view is on the screen (cSC4CameraControl::LevelOffset), and which one it is.
     std::pair<cS3DVector2, std::uint32_t> ViewPlace() const { return {ViewAt(), Drawing() ? shownView_ : cityView_}; }
     // For the next three. Also where no picture is kept or no step brings the static view (a load, a save's region pictures): what is asked waits
-    // for the next step all the same, and the picture that is due anyway shows it. In a turn without a kept picture it is made at once.
+    // for the next step all the same, and the picture that is due anyway shows it. With the city and no kept picture it is made at once.
     // (drawnControl_: the city is never let go before it is there, LeaveView.)
     bool AsksFreely() const {
         if (!platform::OnMainThread()) return platform::CitySimThreadMode() == platform::SimThreadMode::Normal;
@@ -746,7 +743,7 @@ public:
     void AskView(const sc4::CameraZoomRotation& view);
     void AskCamera(const sc4::moderncamera::Ask& ask);  // the same for the tilt and the wheel of the mod "moderncamera"
     void TakeViewMail();                                // the simulation thread's: at the start of a step
-    // With the city, before a turn's picture: a step has made a view that was not shown yet. whole: the same view is not shown half loaded
+    // With the city, before its picture: a step has made a view that was not shown yet. whole: the same view is not shown half loaded
     // either. The picture stays, and nothing else may load the rest: where a dialog stops the animation the model maker does not tick.
     void TakeCityView(bool whole = false);
     void SetFreeDraw(bool allowed) { freeDraw_ = allowed; }   // Frame()'s own picture: the simulation thread may tick while it is drawn
@@ -933,12 +930,11 @@ private:
     void RedrawWholeView(ViewUpdateReason reason);   // DoFullViewUpdate's work
     void ForgetMover(std::uint32_t mover);        // the model at that place leaves the scene
     void ForgetThing(std::uint32_t thing);        // the element with that number leaves the grid
-    // The static view without the city (port, built-in mod "simthread"): in Frame()'s own picture everything that needs the city is done
-    // first (LetCityGo): the drawing's copies are brought up to date and the moving view is copied out. Then the turn ends, and the
-    // redraws are made as ever, with a view of their own, since the simulation asks the renderer's. From then on the steps bring what
-    // changes (PublishPicture, TakeStep).
-    bool LetsCityGo() const;
-    void LetCityGo(std::optional<platform::CityFreePart>& part, const std::vector<cRZRect>& places, bool settlesShake);
+    // The static view from copies (port, built-in mod "simthread"): everything that needs the city is done first (TakeCopies): the drawing's
+    // copies are brought up to date and the moving view is copied out. Then the redraws are made as ever, with a view of their own, since the
+    // simulation asks the renderer's. From then on the steps bring what changes (PublishPicture, TakeStep).
+    bool DrawsFromCopies() const;
+    void TakeCopies(std::optional<platform::CityFreePart>& part, const std::vector<cRZRect>& places, bool settlesShake);
     void LoadCells(const std::vector<cRZRect>& places);
     std::uint32_t StaticNumber(s3d::cIS3DModelInstance* model);   // plus one; 0: it is not in the static view
     void TakeStep();
@@ -1016,7 +1012,7 @@ private:
         std::uint32_t place, last;   // in the picture's models; its newest pass there, plus one
     };
     void ExtractMovingView(const SC4DrawContext& view, const s3d::cS3DCamera& camera, bool again, std::vector<cSC4ModelSortElement> (*serial)[3]);
-    void CopyMovingView(std::vector<cSC4ModelSortElement> (*serial)[3]);   // it, in a turn, with its figures
+    void CopyMovingView(std::vector<cSC4ModelSortElement> (*serial)[3]);   // it, on the main thread, with its figures
     void KeepTurnView();                                                               // ... and the view that the steps go on from
     void DrawCopiedView();
     SC4DrawContext& Recorder(const SC4DrawContext& view, const s3d::cS3DCamera& camera);
@@ -1034,7 +1030,7 @@ private:
     void CheckMovingView(const std::vector<cSC4ModelSortElement> (&serial)[3]);
     std::unique_ptr<SC4DrawContext> recordContext_;   // stands in for drawContext_ while a picture is copied out
     s3d::cS3DCamera recordCamera_;                    // ... with a camera of its own: a depth offset is written to it, not to the city's
-    std::unique_ptr<SC4DrawContext> stepContext_;     // drawContext_ as the last turn's picture had it, for the steps' pictures, with a camera of its own
+    std::unique_ptr<SC4DrawContext> stepContext_;     // drawContext_ as the last picture drawn with the city had it, for the steps' pictures, with a camera of its own
     s3d::cS3DCamera turnCamera_, turnFlatCamera_;     // the flat one: uiCamera_
     bool turnView_ = false;                           // they are there
     bool stepMoves_ = false;                          // the city's: the camera moves from step to step
@@ -1043,7 +1039,7 @@ private:
     bool freeDraw_ = false;
     // The kept picture: the last one that was drawn, whole. Its parts are what the drawing's sides of the ground, the static view and the
     // moving view (movers_, statics_) have taken, with the drawing's own view. It is drawn again, without the city, until the next
-    // one is taken: all three packets of a step together, or a turn's own.
+    // one is taken: all three packets of a step together, or the main thread's own, with the city.
     bool kept_ = false;
     bool keptStored_ = false;               // the backing store holds its static view; else that is drawn from its records each time
     scene::ViewKey keptKey_;                // the view it was made for: never drawn with another one

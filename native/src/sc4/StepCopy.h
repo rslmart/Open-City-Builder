@@ -4,7 +4,7 @@
 // The caller holds the city lock and waits for the pass, so the city stands still: the threads may read live objects, against
 // ParallelFor's rule, but write only their own items' places and take no reference. What has an order or is shared (references, handles,
 // the stream to the drawing, a label's texture) the caller does afterwards, item by item; so the result is the same with any number of
-// threads. The pool's other work in a city is the compression of a save, in a turn, which is never at the same moment.
+// threads. The pool's other work in a city is the compression of a save, which is never at the same moment.
 //
 // With fewer than three workers (a machine with up to four cores: the main thread and the driver need theirs) the caller does it alone.
 #pragma once

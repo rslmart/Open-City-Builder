@@ -144,7 +144,7 @@ static void LoadsSideBySide(const std::string& path, const std::string& log, con
         ++done;
     }, true);
     {
-        platform::CityReleaseWindow window;
+        WithoutCity window;
         CHECK(WaitUntil([&] { return reading == 1; }));
         CHECK(!model());   // an advisor's head: a copy of its own
         if (cIGZUnknown* r = Load(mgr, stuck)) r->Release();
@@ -163,7 +163,7 @@ static void LoadsSideBySide(const std::string& path, const std::string& log, con
         held = 0;
         done = 0;
         platform::CityCall([&] { hold(); ++done; }, true);
-        platform::CityReleaseWindow window;
+        WithoutCity window;
         CHECK(WaitUntil([&] { return held > 0; }));
         void* raw = nullptr;
         CHECK(mgr->GetResource(key, kGZIID_cIGZPersistResource, &raw, 0, nullptr));
@@ -410,7 +410,7 @@ int main() {
         };
         struct Owner final : platform::CityWorkerHooks {
             void HandleToolEvents() override {
-                platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
+                platform::ToolEventQueue().Drain([](const platform::ToolEvent& event) { event.call(); });
             }
             bool CanTick() override { return false; }
             double MsUntilTick() override { return 0.0; }

@@ -6,6 +6,7 @@
 
 #include "platform/CityDialog.h"
 #include "sc4/SmallWinProcs.h"
+#include "city_owner.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -28,7 +29,7 @@ void TestWithoutCity(const std::string& log) {
     GetPanelServices().executeCommand = [&](std::uint32_t) { ++runs, with += platform::OwnsCityLock(); };
     {
         cSC4PanelUIWinProc panel;
-        const platform::CityReleaseWindow free;
+        const WithoutCity free;
         for (const std::uint32_t button : {0x26c10a3du, 0x26c10a3eu, 0x8a1da655u, 0xca1da670u, 0xc98f4f48u}) {
             cGZMessage m{kGZMsgCommand, 0x287259f6, button, 0};
             CHECK(panel.HearsFree(m) && panel.DoWinProcMessage(nullptr, m) && !platform::OwnsCityLock());

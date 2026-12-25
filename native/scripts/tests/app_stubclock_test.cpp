@@ -5,6 +5,7 @@
 #include "platform/CityLock.h"
 #include "rz/cRZCallbackTimer.h"
 #include "rz/cRZTimer.h"
+#include "city_owner.h"
 #include <SDL.h>
 #include <atomic>
 #include <cassert>
@@ -47,17 +48,13 @@ void Threads() {
     window.timer.StartPeriodic(2, nullptr);
     city.timer.StartPeriodic(2, nullptr);
     {
-        const platform::CityLoop loop;
-        std::uint64_t turns = 0;
-        for (int i = 0; i < 101; ++i) {   // the first frame hands the steps over; due timers ask for no turn
-            const platform::NestScope nest;
+        const WithoutCity free;
+        const std::uint64_t takes = s.mainTakes;
+        for (int i = 0; i < 100; ++i) {
             PumpTimers(cRZCallbackTimer::kWindow);   // as FrameFree
-            if (platform::CityBeginFrame(true, i == 0)) platform::CityHandStep(true);
-            platform::CityEndFrame();
-            if (i == 0) turns = s.turnsTaken;
             Sleep(2);
         }
-        assert(s.turnsTaken == turns && s.waits == 0);
+        assert(s.mainTakes == takes);   // due timers do not take the city
         assert(window.fired > 3 && window.onMain && !window.withCity);
         assert(city.fired > 3 && !city.onMain && city.withCity);
     }

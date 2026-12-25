@@ -40,6 +40,7 @@
 #include "sc4/View3DWin.h"
 #include "sc4/ViewInputControl.h"
 #include "sc4/SLString.h"
+#include "city_owner.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -1023,7 +1024,7 @@ struct SimHooks final : platform::CityWorkerHooks {
     std::atomic<std::function<void()>*> step{nullptr};   // made once, as the city's step: outside the events
     void HandleToolEvents() override {
         if (auto* const now = step.load()) (*now)(), step = nullptr;
-        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
+        platform::ToolEventQueue().Drain([](const platform::ToolEvent& event) { event.call(); });
     }
 };
 
@@ -1160,9 +1161,8 @@ static void BuildingTools(FakeBuilding* building, bool threaded) {   // threaded
     int city = 0;   // (this tool asks nothing of the agents)
     {
         const cRZAutoRefCount<BuildingTool> tool(new BuildingTool);
-        CHECK(tool->HoverOnSimThread() && tool->PressOnSimThread() && tool->StacksOnSimThread() && tool->KeysOnSimThread() && tool->TakesKeyOnSimThread(0x1b, 0) && !tool->TakesKeyOnSimThread(0x20, 0));
         {
-            const auto away = threaded ? std::make_unique<platform::CityReleaseWindow>() : nullptr;
+            const auto away = threaded ? std::make_unique<WithoutCity>() : nullptr;
             std::atomic<bool> done{false};
             platform::CityCall([&] {
                 tool->Begin(sim.get(), reinterpret_cast<cSC4MySimAgentSimulator*>(&city));
@@ -1355,7 +1355,7 @@ int main() {
         CHECK(advice->flags & 1);                                        // shown
         CHECK(sim->GetCurrentBalloonAdvice() == advice);
         CHECK(sim->GetNextBalloonAdvice() == advice);
-        for (const bool threaded : {false, true}) {   // the balloon's own window: with the simulation thread it follows its sim without a turn
+        for (const bool threaded : {false, true}) {   // the balloon's own window: with the simulation thread it follows its sim without the city
             FakeWinGraphics graphics;
             SetWinGraphics(&graphics);
             FakeBalloonHost balloonHost;
@@ -1383,7 +1383,7 @@ int main() {
             balloon->Init();
             cIGZWin* const window = balloon->Window()->AsIGZWin();
             {
-                const auto away = threaded ? std::make_unique<platform::CityReleaseWindow>() : nullptr;
+                const auto away = threaded ? std::make_unique<WithoutCity>() : nullptr;
                 taken = 0;
                 const auto step = [&](int walked = 0) {   // of the city, some time later; its thread touches no window
                     std::atomic<bool> done{false};
@@ -1394,7 +1394,7 @@ int main() {
                         done = true;
                     });
                     for (int i = 0; i < 25000 && !done; ++i) std::this_thread::sleep_for(std::chrono::microseconds(200));
-                    CHECK(done && server->HeldCount() == 0);
+                    CHECK(done);
                 };
                 const auto frame = [] { platform::ToolReplyQueue().Run(); };
                 step();                                                  // disabled, and the sim is there: hidden
@@ -1436,7 +1436,6 @@ int main() {
             }
             balloon->Shutdown();
             platform::ToolReplyQueue().Run();
-            CHECK(server->HeldCount() == 0);
             CHECK(balloon->AddRef() == 2 && balloon->Release() == 1);    // its window and the calls have let go of it
             balloon = nullptr;
             BuildingTools(residence, threaded);
@@ -1540,7 +1539,7 @@ int main() {
         CHECK(sim->DoMessage(message));
         message->Release();
         CHECK(host.toolCreates == before + 1);
-        // port (mod "simthread"): from the city's step it is heard behind it, on its thread and without a turn
+        // port (mod "simthread"): from the city's step it is heard behind it, on its thread and without the city
         {
             SimHooks simThread;
             static int taken;
@@ -1553,7 +1552,7 @@ int main() {
                 CHECK(is());
             };
             {
-                const platform::CityReleaseWindow away;
+                const WithoutCity away;
                 taken = 0;
                 int inStep = 0, behind = 0;
                 std::function<void()> step = [&] {
@@ -2196,8 +2195,6 @@ int main() {
             CHECK(street->CreateMyStreetSimTool());
             auto* tool = static_cast<cSC4MyStreetSimInputControl*>(toolHost.view.pushed);
             CHECK(tool && toolHost.view.pushOp == 2 && tool->GetID() == kMyStreetSimToolId && !tool->ShouldStack());
-            // with the mod "simthread" all of it is the simulation thread's: it is made there by its button, and Escape ends it there
-            CHECK(tool && tool->StacksOnSimThread() && tool->HoverOnSimThread() && tool->PressOnSimThread() && tool->KeysOnSimThread() && tool->TakesKeyOnSimThread(0x1b, 0));
             if (tool) {
                 // a bus under the pointer is marked; a flagged one (automata flag 1) is not
                 walker->group = 0x4200;

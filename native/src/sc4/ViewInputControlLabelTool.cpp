@@ -328,7 +328,7 @@ bool cSC4ViewInputControlLabelTool::OnMouseDownL(int x, int y, std::uint32_t) {
         g_labelHost->AddProp(made->AsOccupant());
         const cRZAutoRefCount<cISC4TextDecalOccupant> kept(made);
         made->Release();
-        platform::AskInTurn([this, kept] { return DoEditLabelUI(kept.get()); }, [this, kept, x = hit[0], y = hit[1], z = hit[2]](bool ok) {
+        platform::AskPlayer([this, kept] { return DoEditLabelUI(kept.get()); }, [this, kept, x = hit[0], y = hit[1], z = hit[2]](bool ok) {
             if (!ok) return g_labelHost->RemoveProp(kept->AsOccupant());
             const int rotation = g_labelHost->ViewRotation();
             orientation_ = (rotation == 0 || rotation == 2) ? 1 : 0;
@@ -351,7 +351,7 @@ bool cSC4ViewInputControlLabelTool::OnMouseDownL(int x, int y, std::uint32_t) {
 // 0x0049212a: a click (no drag) edits the label (a failed edit removes it); a drag ends.
 bool cSC4ViewInputControlLabelTool::OnMouseUpL(int, int, std::uint32_t) {
     if (state_ == kPressed) {
-        platform::AskInTurn([this, kept = cRZAutoRefCount<cISC4TextDecalOccupant>(selection_)] { return DoEditLabelUI(kept.get()); }, [this](bool ok) {
+        platform::AskPlayer([this, kept = cRZAutoRefCount<cISC4TextDecalOccupant>(selection_)] { return DoEditLabelUI(kept.get()); }, [this](bool ok) {
             state_ = kIdle;
             if (ok) return;
             const cRZAutoRefCount<cISC4TextDecalOccupant> label(selection_);

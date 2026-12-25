@@ -75,11 +75,6 @@ public:
     bool OnMouseUpL(int x, int y, std::uint32_t modifiers) override;      // 0x002aec00
     bool OnMouseMove(int x, int y, std::uint32_t modifiers) override;     // 0x002af252
     bool OnMouseExit() override;                                          // 0x002aecae
-    bool HoverOnSimThread() override { return true; }
-    bool PressOnSimThread() override { return true; }
-    bool KeysOnSimThread() override { return true; }
-    bool TakesKeyOnSimThread(std::uint32_t key, std::uint32_t) override { return key == 0x1b || (moved_ && (key == 0x09 || key == 0x23 || key == 0x24)); }
-    bool StacksOnSimThread() override { return true; }
     bool CapturesOnPress() override { return true; }
 
     // The part of OnMouseMove after the cursor's cell is known: find the rule of the ring that fits at the cell (or a

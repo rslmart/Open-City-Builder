@@ -375,7 +375,7 @@ bool cSC4BudgetUIWinProc::DoMessage(cIGZMessage2* message) {
 
 // @ 0x1002e8ba2.
 // Port: with the city (the mod off) the next animation tick refreshes the sheet. Without it (mod "simthread") an open sheet asks now: a tick
-// that wants the city would be a turn.
+// that wants the city would stop the game.
 void cSC4BudgetUIWinProc::Update() {
     if (!IsVisible()) return;
     if (platform::CityCallsAtOnce()) pendingUpdate_ = true;

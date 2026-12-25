@@ -108,7 +108,7 @@ struct SimHooks final : platform::CityWorkerHooks {
     std::uint32_t Tick(std::uint32_t) override { return 0; }
     int clicks = 0;   // handed to the tools
     void HandleToolEvents() override {
-        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [this](const platform::ToolEvent& e) {
+        platform::ToolEventQueue().Drain([this](const platform::ToolEvent& e) {
             if (e.call) e.call();
             else ++clicks;
         });
@@ -120,7 +120,7 @@ std::string g_settings;
 // The city's owner while the main thread draws without it: it runs flat out and takes what waits.
 struct Simulation final : platform::CityWorkerHooks {
     void HandleToolEvents() override {
-        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
+        platform::ToolEventQueue().Drain([](const platform::ToolEvent& event) { event.call(); });
     }
     bool CanTick() override { return true; }
     double MsUntilTick() override { return 0.0; }
@@ -134,6 +134,7 @@ struct Simulation final : platform::CityWorkerHooks {
     std::atomic<int> ticks{0};
 };
 int g_takes = 0;   // of the city by the main thread
+int g_pictures = 0;
 bool g_asks = false;   // a tool asks for a dialog just before the main thread has the city
 }  // namespace
 
@@ -214,7 +215,7 @@ int main() {
         platform::CityLockData().beforeHook = [] { g_takes += platform::OnMainThread(); };
         g_ticksNS += 361ull * 1'000'000'000;   // six minutes without input: the announcement and the collection are due
         {
-            platform::CityReleaseWindow scrolling;
+            WithoutCity scrolling;
             CHECK(app->IdleWorkDue());
             app->OnIdle(0);
             for (int i = 0; i < 2000 && !platform::ToolEventQueue().Empty(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -224,12 +225,12 @@ int main() {
         CHECK(!cache->HasCachedResource(unused));
         platform::ToolReplyQueue().Run();
         const auto save = [](double now) {
-            platform::CityReleaseWindow scrolling;
-            native::TickAutoSave(now, false);
+            WithoutCity scrolling;
+            native::TickAutoSave(now, false, [] { g_pictures += platform::OwnsCityLock(); });
             CHECK(!platform::OwnsCityLock());
         };
         const auto call = [](std::function<void()> work) {   // a panel's, that the thread has not come to yet
-            const platform::CityReleaseWindow scrolling;
+            const WithoutCity scrolling;
             platform::CityCall(std::move(work));
         };
         // A due save comes behind earlier input: held for the city (a click on a panel, which is in the file then), or a tool's dialog that waits
@@ -256,7 +257,7 @@ int main() {
         save(3002);
         CHECK(city->saves == 2);
         --platform::CityLockData().parkDepth;
-        {   // the announcement as the game's own server delivers it: the application hears it on the city's owner, not in a turn
+        {   // the announcement as the game's own server delivers it: the application hears it on the city's owner, not in the next frame
             auto* messages = new cGZMessageServer2();
             messages->AddRef();
             messages->HoldForWindows([](cIGZMessageTarget2* target) { return dynamic_cast<platform::MainSide*>(target) != nullptr; });
@@ -268,13 +269,13 @@ int main() {
             simulation.messages = messages;
             g_ticksNS += 35ull * 1'000'000'000;   // the announcement is due again, the collection is not
             {
-                platform::CityReleaseWindow scrolling;
+                WithoutCity scrolling;
                 app->OnIdle(0);
             }
             CHECK(LetTheOwner([&] { return platform::ToolEventQueue().Empty(); }));
             const int from = simulation.ticks;
             CHECK(LetTheOwner([&] { return simulation.ticks >= from + 2; }));
-            CHECK(!cache->HasCachedResource(unused) && messages->HeldCount() == 0);
+            CHECK(!cache->HasCachedResource(unused));
             CHECK(released == 1);
             app->StartupHooks().releaseUnusedTextures = nullptr;
             simulation.messages = nullptr;
@@ -289,6 +290,7 @@ int main() {
         std::ifstream notes(log);
         int saves = 0;
         for (std::string line; std::getline(notes, line);) saves += line.find("excl=save") != std::string::npos;
+        CHECK(g_pictures == 2);   // drawn at the end of each save, while the city is still held
         CHECK(saves == 5);   // the two saves, and the three that found a dialog or a pause: none while input was held or the dialog was open
         delete native::g_simulator;
         native::g_simulator = nullptr;
@@ -449,7 +451,7 @@ int main() {
         const auto change = [&](int to) {
             ++platform::CityLockData().parkDepth;   // the thread takes nothing yet
             {
-                const platform::CityReleaseWindow window;
+                const WithoutCity window;
                 platform::CityCall(panel, [&funding, to] { return funding = to; }, [](int) {});
             }
             --platform::CityLockData().parkDepth;
@@ -469,7 +471,7 @@ int main() {
         // a save that an event being handled asks for: the change that waits is in it, the click before the change is not made inside it
         ++platform::CityLockData().parkDepth;
         {
-            const platform::CityReleaseWindow window;
+            const WithoutCity window;
             platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [&] {
                 app->RequestSaveCity(false, false);
                 CHECK(sim.clicks == 0);
@@ -488,13 +490,13 @@ int main() {
             std::string opened;
             const auto link = [&] {
                 funding = 4;
-                platform::AskInTurn([&] { return opened += 'd', 5; }, [&](int answer) { funding = answer; });
-                CHECK(platform::AskInTurn([&] { return opened += 'q', true; }) == false);
+                platform::AskPlayer([&] { return opened += 'd', 5; }, [&](int answer) { funding = answer; });
+                CHECK(platform::AskPlayer([&] { return opened += 'q', true; }) == false);
                 platform::ToolReplyQueue().Make([&] { opened += 'w'; }, true);   // cSC4View3DWin::HearLink
             };
             ++platform::CityLockData().parkDepth;
             {
-                const platform::CityReleaseWindow window;
+                const WithoutCity window;
                 platform::CityCall(link);
             }
             app->RequestSaveCity(false, false);
@@ -502,7 +504,7 @@ int main() {
             platform::ToolEventQueue().ShowAsked();
             platform::ToolReplyQueue().Run();
             sim.HandleToolEvents();
-            CHECK(messages->HeldCount() == 0 && opened == "dqw" && funding == 5 && !platform::CityLockData().asking);
+            CHECK(opened == "dqw" && funding == 5 && !platform::CityLockData().asking);
             --platform::CityLockData().parkDepth;
             funding = 3;
             SL::spMS2 = &server;
@@ -513,14 +515,14 @@ int main() {
         change(4);   // to the region without saving: dropped, and the thread finds nothing to do on the city that went
         ++platform::CityLockData().parkDepth;
         {
-            const platform::CityReleaseWindow window;
+            const WithoutCity window;
             shown = nullptr;   // the window's copy goes: its advice is let go by a call that waits, and that call is dropped too
         }
         --platform::CityLockData().parkDepth;
         CHECK(advice.held == 1);
         CHECK(app->RequestGoToRegionView(false) && app->GetCity() == nullptr && platform::ToolEventQueue().Empty());
         {
-            const platform::CityReleaseWindow window;
+            const WithoutCity window;
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
         CHECK(funding == 3 && advice.held == 0);

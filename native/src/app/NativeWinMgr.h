@@ -41,20 +41,19 @@ public:
     // The one gate of input (built-in mod "simthread", platform/ToolEvents.h), the window system's and the posted: whether what is before it is
     // finished. Under an open dialog all is its input, for the event that opened it is still running.
     bool InputMayGo(bool move);
-    // The posted messages that need no city (built-in mod "simthread"), the first ones of the mouse (a button that lets the capture go posts a move)
-    // and the first of the windows' own: what a free click posted goes on before the next event. False: one of the mouse or a command waits for the
-    // city, or for its place in the line, with those behind it.
-    bool PumpFree() {
-        while (PostedMayGo() && IsMouseInput(postedMouse_.front().message.type) && !NeedsCity(postedMouse_.front().message)) DispatchPosted();
-        const bool mouse = postedMouse_.empty();
-        return PumpFreePosted() && mouse;
+    // What was posted before the next event of the line (built-in mod "simthread"): it goes first, and so do the commands that it posts in turn.
+    // False: one of the mouse (a button that lets the capture go posts a move) or a key waits for its own place in the line.
+    bool PumpBefore() {
+        DispatchPostedMouse();
+        const bool none = postedMouse_.empty();
+        do ProcessPostedMessages();
+        while (CommandPosted());
+        return none;
     }
     // Posted messages, the mouse ones first: GZWinMsgPost_Mouse goes through the window system's queue in the original, so
     // a move a handler posts (GZReleaseCapture re-posts the pointer) is seen after that handler returns, not inside it.
     void Pump() { DispatchPostedMouse(); ProcessPostedMessages(); }
     bool MessagesWait() const { return PostedMessageCount() != 0 || !postedMouse_.empty(); }   // Pump has something to do
-    bool MessagesWantCity() const;                          // ... for which the city is wanted
-    const cGZMessage* PostedInput() const { return postedMouse_.empty() ? nullptr : &postedMouse_.front().message; }
     std::function<void()> modalPump;   // keeps the host painting and pumping events while a modal window is up
     std::function<bool()> quitting;    // the game ends: no dialog waits for its answer any more (RunModalLoop)
     int modalCount = -1;               // the 0-based number of the dialog running now (RunModalLoop entries; test kits)
@@ -66,7 +65,6 @@ private:
     cIGZMessageServer* MessageServer() override;   // RZ::MS(); the manager's own server only before the framework has one
     int GraphicSystemShowCursor(bool) override { return 0; }
 
-    static bool IsMouseInput(std::uint32_t type) { return type >= kGZMsgMouseDownL && type <= kGZMsgMouseWheel; }
     bool PostedMayGo() { return !postedMouse_.empty() && InputMayGo(postedMouse_.front().message.type == kGZMsgMouseMove); }
     struct Posted {
         cGZMessage message;
@@ -76,7 +74,7 @@ private:
     void DispatchPostedMouse();   // all of them that may go
 
     cGZMessageServer messages_;
-    bool plotting_ = false, waits_ = false;   // waits_: the last answer was no, which is no reason to take the city
+    bool plotting_ = false;
     std::vector<Posted> postedMouse_;   // posted mouse and keyboard messages, in posting order (one queue, as the window system's)
     // One frame per running modal loop, innermost last: EndModal ends the loop of its window (null = the innermost), so a
     // dialog's own popup (a combo's list) ending does not end the dialog under it.

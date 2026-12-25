@@ -27,7 +27,7 @@ public:
         }
     };
 
-    // The effects' place in a turn's picture (the main thread, with the city). steps: the city's step is the simulation thread's.
+    // The effects' place in a picture that the main thread draws with the city. steps: the city's step is the simulation thread's.
     // move(context): the manager's Update.
     template <class Move>
     void Draw(SC4DrawContext& context, const View& view, bool steps, const Move& move) {
@@ -42,7 +42,7 @@ public:
     }
     // Their place in a picture that the simulation thread makes: it plays the record that is shown by then, and asks for the next one.
     void DrawLater(SC4DrawContext& context) {
-        Ask(context);   // after a load the steps' pictures come first: no turn has given one
+        Ask(context);   // after a load the steps' pictures come first: none has given one
         context.CallLater([this](SC4DrawContext& playing) { Play(playing); });
     }
 

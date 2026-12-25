@@ -44,10 +44,7 @@ struct Target : cIGZMessageTarget2 {
     float milliseconds = 0;
     std::function<void()> onTick;
 };
-struct Window final : Target, platform::TicksWithoutCity {   // its tick needs the city when so much time has gathered
-    bool TickNeedsCity(float ms) const override { return ms >= needsAt; }
-    float needsAt = 1000;
-};
+struct Window final : Target, platform::TicksWithoutCity {};
 }  // namespace
 cGZFramework* native::BootFramework() { return nullptr; }
 
@@ -150,7 +147,7 @@ int main() {
     native::TickAnimation();
     CHECK(prop.calls == 2 && prop.delta == 16000);
     CHECK(native::AnimationTickManager()->TickCount() == 1);
-    // Two passes at two rates: each object is in one of them, with the time since its own last tick. A whole tick starts both again.
+    // A tick without some of the objects: the others get the time since the last tick.
     static Target window;
     const auto isWindow = [](cIGZMessageTarget2* target) { return target == &window; };
     native::AnimationTickManager()->AddTickableObject(&window, 0xc0);
@@ -160,41 +157,32 @@ int main() {
     g_ticks += 10;
     native::TickAnimation(isWindow);
     CHECK(window.calls == 1 && prop.calls == 4 && prop.delta == 10000);
-    g_ticks += 10;
-    native::TickAnimationOnly(isWindow);
-    CHECK(window.calls == 2 && prop.calls == 4 && window.delta == 20000);
-    g_ticks += 10;
-    native::TickAnimation(isWindow);
-    CHECK(window.calls == 2 && prop.calls == 5 && prop.delta == 20000);
-    native::AnimationTickManager()->PauseAnimationSystem(true);
-    native::TickAnimationOnly(isWindow);
-    CHECK(window.calls == 2);
     native::StopAnimationTicks();
 
-    // A window that is marked asks for no turn while it is on the list; one that is not does. The marked one is ticked without the city, but
-    // for a tick that needs it: that one waits for a turn and gets the whole time.
+    // A window that is marked is ticked by itself in every frame, with the time since its last one; nothing else is.
     {
         CHECK(native::StartAnimationTicks());
         Window marked;
         Target other;
-        const auto inTurns = [](cIGZMessageTarget2* target) { return !dynamic_cast<platform::TicksWithoutCity*>(target); };
         cSC4AnimationTickManager& ticks = *native::AnimationTickManager();
         ticks.AddTickableObject(&marked, 0xc0);
-        CHECK(!native::AnimatesAny(inTurns));
         ticks.AddTickableObject(&other, 0xc0);
-        CHECK(native::AnimatesAny(inTurns));
-        CHECK(!ticks.TickFree(100, false) && marked.calls == 1);
-        CHECK(!ticks.TickFree(116, false) && marked.calls == 2 && marked.milliseconds == 16.0f && marked.type == kAnimationTickMessage);
-        marked.needsAt = 20;
-        CHECK(ticks.TickFree(146, false) && marked.calls == 2);
-        CHECK(!ticks.TickFree(156, true) && marked.calls == 3 && marked.milliseconds == 40.0f);
+        ticks.TickFree(100);
+        CHECK(marked.calls == 1);
+        ticks.TickFree(116);
+        CHECK(marked.calls == 2 && marked.milliseconds == 16.0f && marked.type == kAnimationTickMessage);
+        ticks.PauseAnimationSystem(true);
+        ticks.TickFree(132);
+        CHECK(marked.calls == 2);
+        ticks.PauseAnimationSystem(false);
         ticks.RemoveTickableObject(&marked, 0xffffffffu);
-        CHECK(!ticks.TickFree(200, true) && marked.calls == 3 && marked.refs == 1 && other.calls == 0);
+        ticks.TickFree(200);
+        CHECK(marked.calls == 2 && marked.refs == 1 && other.calls == 0);
         native::StopAnimationTicks();
         CHECK(other.refs == 1);
     }
 
-    // Port, the simulation thread: a window's changes come from both threads, without a turn. Each list changes on its owner's thread: free_ at
+    // Port, the simulation thread: a window's changes come from both threads, without the city. Each list changes on its owner's thread: free_ at
     // the main thread's next frame, the buckets with the city; the buckets' reference is let go on the main thread, behind the change.
     {
         platform::MarkMainThread();
@@ -220,7 +208,7 @@ int main() {
         double now = 1000;
         const auto frames = [&](Window& window, int count) {   // how often the window is ticked in so many frames
             const int before = window.calls;
-            for (int i = 0; i < count; ++i) CHECK(!ticks.TickFree(now += 16, false));
+            for (int i = 0; i < count; ++i) ticks.TickFree(now += 16);
             return window.calls - before;
         };
         Window window;
@@ -254,13 +242,13 @@ int main() {
         for (int i = 0; i < 2000; ++i) {
             if (i % 3 == 0) ticks.AddTickableObject(&window, 0xc0);
             if (i % 3 == 2) ticks.RemoveTickableObject(&window, 0xffffffffu);
-            ticks.TickFree(now += 16, false);
+            ticks.TickFree(now += 16);
         }
         done = true;
         simulation.join();
         ticks.RemoveTickableObject(&window, 0xffffffffu);
         step();
-        ticks.TickFree(now += 16, false);
+        ticks.TickFree(now += 16);
         CHECK(window.refs == 1);
 
         // the city goes with changes that nobody has made yet
@@ -312,20 +300,20 @@ int main() {
     std::stringstream text;
     text << file.rdbuf();
     const std::string loop = text.str();
-    const std::size_t turn = loop.find("bool FrameTurn("), end = loop.find("\n}\n", turn);
+    const std::size_t turn = loop.find("bool FrameWithCity("), end = loop.find("\n}\n", turn);
     const std::size_t messages = loop.find("gMessages2->OnTick(16)", turn), tick = loop.find("native::TickAnimation()", turn);
     CHECK(turn != std::string::npos && messages < tick && tick < end);
-    const std::size_t pump = loop.find("native::PumpToolTicks(16)", turn), without = loop.find("    if (!turn) {", end);   // and the budget window's, in a turn or not
+    const std::size_t pump = loop.find("native::PumpToolTicks(16)", turn), without = loop.find("    if (!has) {", end);   // and the budget window's, with the city or without
     CHECK(pump < end && without != std::string::npos && loop.find("native::PumpToolTicks(16)", without) < loop.find("\n    }\n", without));
-    // A city that the messages loaded is given away before the main thread ticks its animation, and one loaded elsewhere before a frame's turn.
+    // A city that the messages loaded is given away before the main thread ticks its animation, and one loaded elsewhere at the next frame's start.
     const std::size_t gives = loop.find("GiveLoadedCity()", messages), frame = loop.find("\nvoid Frame(bool ordinary) {");
-    CHECK(gives < tick && loop.find("GiveLoadedCity();", frame) < loop.find("CityBeginFrame(", frame));
+    CHECK(gives < tick && loop.find("GiveLoadedCity();", frame) < loop.find("FrameFree()", frame));
 
-    // The map view's host changes the priority on the thread that asks (the section with the simulation thread above): no turn. Its text too.
+    // The map view's host changes the priority on the thread that asks (the section with the simulation thread above). Its text too.
     std::ifstream host("src/app/NativeWinMapView.cpp");
     std::stringstream hostText;
     hostText << host.rdbuf();
-    CHECK(hostText.str().find("atm->SetNewPriority(target, flags)") != std::string::npos && hostText.str().find("InTurn") == std::string::npos);
+    CHECK(hostText.str().find("atm->SetNewPriority(target, flags)") != std::string::npos && hostText.str().find("AskPlayer") == std::string::npos);
 
     if (failures == 0) std::printf("sc4_animationtickmanager: all ok\n");
     return failures ? 1 : 0;

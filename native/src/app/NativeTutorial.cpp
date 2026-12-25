@@ -316,7 +316,7 @@ struct UIHost final : ITutorialUIHost {
 
 bool NativeTutorialFilterUiCommand(cGZMessage& message) {
     if (message.type != kGZMsgCommand) return true;   // the filter lets all else through; a paint may come without the city (mod "simthread")
-    if (!platform::OwnsCityLock()) return true;       // the same mod: input without a turn, no tutorial city has any
+    if (!platform::OwnsCityLock()) return true;       // the same mod: input without the city, no tutorial city has any
     sc4::SetTutorialFilterSystem(System());   // cSC4City vslot 0x290, looked up per call (the city changes)
     return sc4::FilterUICommandMessage(message);
 }

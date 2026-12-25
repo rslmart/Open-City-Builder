@@ -8,7 +8,6 @@
 #include "gz/WinHTML.h"
 #include "gz/WinProc.h"
 #include "platform/ToolEvents.h"
-#include "platform/TurnCause.h"
 #include "rz/cRZMessage2Standard.h"
 #include "rz/cRZVariant.h"
 #include "sc4/WinLocationSaver.h"
@@ -193,7 +192,7 @@ bool cSC4AdvisorPopupTracker::DoMessage(cIGZMessage2* message) {
 }
 
 // Port: on the simulation thread, with the city. The mouse, the windows and the dialog are the main thread's.
-bool cSC4AdvisorPopupTrackerInTurns::DoMessage(cIGZMessage2* message) {
+bool cSC4AdvisorPopupTrackerOfCity::DoMessage(cIGZMessage2* message) {
     if (!platform::OnSimThread()) return cSC4AdvisorPopupTracker::DoMessage(message);
     const std::uint32_t type = message->GetType();
     if (type == kAdvisorPopupMessageAdviceActivated && NeverPops(message)) return true;
@@ -205,8 +204,8 @@ bool cSC4AdvisorPopupTrackerInTurns::DoMessage(cIGZMessage2* message) {
         if (cIGZMessageServer2* messages = g_host ? g_host->Messages() : nullptr) messages->GeneralMessagePostToTarget(message, this);
         return true;
     }
-    askAt_ = now + platform::kLaterMs;
-    platform::AskInTurn([self = cRZAutoRefCount<cSC4AdvisorPopupTrackerInTurns>(this), tick = cRZAutoRefCount<cIGZMessage2>(message)] {
+    askAt_ = now + platform::kAskAgainMs;
+    platform::AskPlayer([self = cRZAutoRefCount<cSC4AdvisorPopupTrackerOfCity>(this), tick = cRZAutoRefCount<cIGZMessage2>(message)] {
         return self->Initialized() && self->cSC4AdvisorPopupTracker::DoMessage(tick.get());
     }, [](bool) {});
     return true;

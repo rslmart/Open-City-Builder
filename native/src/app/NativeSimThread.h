@@ -21,20 +21,18 @@ void StartSimThread(bool rendererIsGL, void (*cityServices)());
 void HandleToolEvents();
 void PublishToolState();
 
-// Why the oldest input cannot be handled now, the main thread: empty, it can. kWaitsForEarlier: the one before it is not finished
-// (WinMgr::InputMayGo), which is no reason to take the city. Any other answer, only without the city, is the name to take it under
-// (platform/LeftAllowed.h). `message`: the mouse's or a key's in ProcessMouseMessage's form; type 0, another. Before it goes what was posted earlier.
+// Why the oldest input cannot be handled now, the main thread: empty, it can. Neither reason has anything take the city. kWaitsForEarlier: the one
+// before it is not finished (WinMgr::InputMayGo). `message`: the mouse's or a key's in ProcessMouseMessage's form; type 0, another. Before it goes
+// what was posted earlier.
 inline constexpr const char* kWaitsForEarlier = "earlier";
 // A click for a zoomed or turned view whose picture is still to come (cSC4View3DWin::PressWaits), with the city and without it. That picture comes
-// from a step: no reason to take the city either. waitedMs: since the event came.
+// from a step. waitedMs: since the event came.
 inline constexpr const char* kWaitsForView = "view";
 std::string WhyHeld(WinMgr& mgr, sc4::cSC4View3DWin* view, const cGZMessage& message, double waitedMs = 0.0);
 
 // A listener or animation object of the main thread, also while the simulation thread does the city's work: the windows, their procedures,
 // and what platform/MainSide.h marks. All others are the city's: the city view's tools too, and the window procedures that it marks so.
 bool IsMainSide(cIGZMessageTarget2* target);
-// Those of them that are ticked in turns only: not the windows that need no city for it (platform/MainSide.h, TicksWithoutCity).
-bool TicksInTurns(cIGZMessageTarget2* target);
 // The main thread, once a frame: where the city view's windows are, for the dispatch and mission arrows in the next step's picture, which
 // avoid them (app/NativeDispatchVehicleView.cpp).
 void PublishDispatchWindows();

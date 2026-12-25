@@ -6,8 +6,8 @@
 #include <iterator>
 #include <string>
 
-#include "app/CityInbox.h"
 #include "platform/CityLock.h"
+#include "platform/ToolEvents.h"
 #include "render/scene/SceneLink.h"
 
 namespace native {
@@ -59,12 +59,12 @@ public:
     // For the windows' getters. A handler that shows without a packet reads the live city here, and the check lists it.
     CityFigures Now() {
         if (platform::tShowing && held_.depth > 0) return held_.figures;
-        if (platform::OwnsCityLock() && !PaintsWithoutCity()) return Copy();
+        if (platform::OwnsCityLock() && !platform::PaintsWithoutCity()) return Copy();
         if (!platform::OnMainThread()) platform::ThreadCheckFail("the shown city read off the main thread");
         published_.Acquire();
         return published_.Front();
     }
-    // The end of a turn of the city's, by its owner: a tick, and the main thread's own turn (a tool, a pause, another city).
+    // The end of a tick, by the city's owner, and of what the main thread does with the city (a tool, a pause, another city).
     void Publish() {
         const platform::ShowScope city(false);
         published_.Back() = Copy();

@@ -49,7 +49,6 @@ InputQueue<SDL_Event>& HeldInput() {
     return queue;
 }
 bool InputHeld() { return !HeldInput().Empty(); }
-bool HeldWantsCity() { return InputHeld() && g_heldFor != kWaitsForEarlier && g_heldFor != kWaitsForView; }
 
 void NoteButtons(const SDL_Event& e) { g_buttons = ButtonsAfter(e, g_buttons); }
 
@@ -131,10 +130,8 @@ void InputPump::Poll(bool free) const {
     KeepLiveKeys();   // all is polled: also what changed without an event
 }
 
-// The oldest event is handled as soon as the one before it is finished. With the city that is all; without it (native::WhyHeld) only one that nobody
-// who hears of it needs the city for, and it asks for no turn: the windows of a mouse message (cGZWinMgrBase::NeedsCity; the city view says free for
-// the moves and the left button while its tools can hear of them from the simulation thread), and the keys while the view has the keyboard and its
-// tools hear them through their queue. A character is no tool's then.
+// The oldest event is handled as soon as the one before it is finished (native::WhyHeld), with the city and without it: the windows handle it here,
+// and what it is for the city or the view's tools goes on to the simulation thread.
 void InputPump::Release() const {
     HeldInput().Release([this](const auto& held) {
         const auto sent = [&] { const platform::InputScope keys(&held.keys); return message(held.event); }();
@@ -150,7 +147,7 @@ void InputPump::Release() const {
         handle(held.event);
     });
     if (timed) timed(nullptr);
-    if (FreeOfCity() && HeldInput().Empty()) ActiveWinMgr()->PumpFree();   // what the last one posted
+    if (!platform::OwnsCityLock() && HeldInput().Empty()) ActiveWinMgr()->PumpBefore();   // what the last one posted
 }
 
 void InputPump::Drain() const {
@@ -172,7 +169,7 @@ void InputPump::GiveUpClicks() const {
 
 void InputPump::Pump() const {
     if (InputHeld() && g_heldFor == kWaitsForView && ActiveWinMgr()->ModalWindow()) GiveUpClicks();
-    if (FreeOfCity()) {
+    if (!platform::OwnsCityLock()) {
         Poll(true);
         return Release();
     }

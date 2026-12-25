@@ -224,7 +224,7 @@ int main() {
     message.SetData1(0x1101);
     a.SetDemandValue(400);
     a.CalculateActiveDemand(false);
-    using Need = platform::TurnNeeds::Need;
+    using Need = platform::ListenerNeeds::Need;
     CHECK(bar->Needs(&message) == Need::Free);
     CHECK(!bar->DoMessage(&message));
     CHECK(bar->ValueSum() == 550);

@@ -1,5 +1,5 @@
 // What the simulation thread asks the player (a tool's dialog, a mission's; platform/ToolEvents.h, Ask) is shown at a frame's input boundary, with
-// or without a turn (built-in mod "simthread", port): the main thread takes the city for it by name, as for any dialog.
+// or without the city (built-in mod "simthread", port): the main thread takes the city for it by name, as for any dialog.
 #pragma once
 
 #include "app/ScriptTick.h"

@@ -17,8 +17,7 @@ namespace native {
 
 // The line; empty while the mod is off.
 InputQueue<SDL_Event>& HeldInput();
-bool InputHeld();       // whether it has any
-bool HeldWantsCity();   // ... whose oldest the city must be taken for: it does not only wait for an earlier one, or for a picture
+bool InputHeld();   // whether it has any
 // The mouse buttons that are down (SDL_MouseButtonFlags) as of the last event that was handled, or dropped below. Main thread only.
 inline std::uint32_t g_buttons = 0;
 void NoteButtons(const SDL_Event& e);   // the handler's first step with a mouse event
@@ -30,8 +29,6 @@ void FlushInputMessageQueue();
 // buttons of now are the caller's, by reference: the simulation thread does not read them, its now is that of the last poll.
 std::uint16_t InputMods();
 std::uint32_t InputButtons(const std::uint32_t& now);
-
-inline bool FreeOfCity() { return platform::CityLockData().turns && !platform::OwnsCityLock(); }   // between two frames that go by turns
 
 inline std::string g_heldFor;    // why the oldest event that is held waits (native::WhyHeld)
 inline std::string g_moveHeld;   // ... in this frame, for the perf log
