@@ -125,7 +125,7 @@ public:
         // PARTIAL: the renderer's camera / city notifications (DoMessage) are not recovered; the view utilities follow the camera here.
         // A picture without the city (built-in mod "simthread") leaves them alone: the camera moves in turns only, and a tick reads them.
         if (SC4ViewUtilities* utilities = platform::OwnsCityLock() ? render_->GetViewUtilities() : nullptr) utilities->UpdateCameraPosition(control_);
-        if (std::getenv("SC4_DEBUG")) {
+        if (platform::OwnsCityLock() && std::getenv("SC4_DEBUG")) {
             static int printed = 0, lastRotation = -1, lastZoom = -1;
             if (printed++ < 2 || control_->Rotation() != lastRotation || control_->Zoom() != lastZoom) {
                 lastRotation = control_->Rotation();

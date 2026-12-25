@@ -785,7 +785,7 @@ int main() {
     message.type = 0x99ef1143;
     CHECK(!tool->DoMessage(&message));
     message.type = 0xa6b79602;
-    CHECK(!tool->DoMessage(&message));
+    CHECK(tool->Needs(&message) == platform::TurnNeeds::Need::City && !tool->DoMessage(&message));
     CHECK(tool->FootprintEffect() == nullptr && tool->DirectionEffect() == nullptr);
     message.type = 0x12345678;
     CHECK(!tool->DoMessage(&message));

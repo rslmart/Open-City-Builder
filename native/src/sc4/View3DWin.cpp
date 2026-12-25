@@ -375,11 +375,12 @@ bool cSC4View3DWin::SetZoomLimits(int minZoom, int maxZoom) {
 }
 
 bool cSC4View3DWin::CanZoomIn() {
-    return cameraControl_ && cameraControl_->GetVirtualZoom() < zoomMax_;    // 0x100781ef2
+    return cameraControl_ && NewestZoom() < zoomMax_;    // 0x100781ef2
 }
 bool cSC4View3DWin::CanZoomOut() {
-    return cameraControl_ && zoomMin_ < cameraControl_->GetVirtualZoom();    // 0x100781f18
+    return cameraControl_ && zoomMin_ < NewestZoom();    // 0x100781f18
 }
+int cSC4View3DWin::NewestZoom() const { return host_ && !platform::OwnsCityLock() ? host_->NewestZoom() : cameraControl_->GetVirtualZoom(); }
 
 bool cSC4View3DWin::SetRotation(int rotation) {
     if (!renderer_) return false;                                           // 0x100781f3e
@@ -1273,7 +1274,7 @@ bool cSC4View3DWin::GZOnMouseDownL(int x, int y, std::uint32_t modifiers) {   //
     lastMessageModifiers_ = modifiers;
     if (WithoutTurn()) {
         platform::ToolEvents& events = platform::ToolEventQueue();
-        pressLost_ = !events.Push({platform::ToolEventKind::DownL, x, y, modifiers, events.NextPress()}, [this] { return SeesCityView(); });
+        pressLost_ = !PushMouse({platform::ToolEventKind::DownL, x, y, modifiers, events.NextPress()});
         if (events.State().captures && !pressLost_) GZSetCapture();
         return true;
     }
@@ -1289,6 +1290,7 @@ bool cSC4View3DWin::GZOnMouseDownL(int x, int y, std::uint32_t modifiers) {   //
 }
 
 void cSC4View3DWin::ToolsDownL(int x, int y, std::uint32_t modifiers) {
+    pressGone_ = false;
     for (std::size_t i = persistentTools_.size(); i-- > 0;) {
         cSC4ViewInputControl* control = persistentTools_[i];
         if (control) control->AddRef();
@@ -1343,7 +1345,7 @@ bool cSC4View3DWin::GZOnMouseUpL(int x, int y, std::uint32_t modifiers) {   // 0
     if (std::exchange(pressLost_, false)) return true;
     if (WithoutTurn()) {
         platform::ToolEvent up{platform::ToolEventKind::UpL, x, y, modifiers};
-        if (!platform::ToolEventQueue().Push(up, [this] { return SeesCityView(); })) {
+        if (!PushMouse(up)) {
             up.late = true;
             platform::ToolEventQueue().Push(std::move(up));
         }
@@ -1458,7 +1460,7 @@ bool cSC4View3DWin::GZOnMouseMove(int x, int y, std::uint32_t modifiers) {   // 
     if (WithoutTurn()) {
         WindowMove(x, y);
         EdgeScrollMove(x, y, true, platform::ToolEventQueue().State().selfScrolling);
-        if (!lost) platform::ToolEventQueue().Push({.x = x, .y = y, .mods = modifiers, .resting = restingMove_}, [this] { return SeesCityView(); });
+        if (!lost) PushMouse({.x = x, .y = y, .mods = modifiers, .resting = restingMove_});
         return true;
     }
     bool allowEdgeScroll = true;
@@ -1482,14 +1484,20 @@ bool cSC4View3DWin::Scrolls() const { return scrolling_ || edgeScrollX_ != 0 || 
 bool cSC4View3DWin::AskView(std::optional<int> zoom, int zoomBy, int turnBy) {
     int asked = 0, rotation = 0;
     if (!host_ || !host_->AskedView(asked, rotation)) return false;
+    // With the mod "moderncamera" a key goes behind the wheel's notches that wait, which change the zoom it steps from, in one piece.
+    if (moderncamera::On() && AskCamera({.zoomBy = zoomBy, .turnBy = turnBy, .level = zoom.value_or(-1)})) return true;
     host_->AskView(std::max(zoomMin_, std::min(zoom.value_or(asked) + zoomBy, zoomMax_)), (rotation + turnBy) & 3);
-    if (zoom && moderncamera::On()) AskCamera({.level = true});
     return true;
 }
 // Port (built-in mod "simthread"): from the moment the city has a zoomed or turned view until its picture is there, what the mouse points at on
 // the screen is elsewhere in the city: no tool hears it. A release still goes to the tools. (Holding an event for that picture would pick the
 // same wrong place.)
 bool cSC4View3DWin::SeesCityView() const { return refreshesView_ || !host_ || host_->ShowsCityView(); }
+
+bool cSC4View3DWin::PushMouse(platform::ToolEvent event) const {
+    if (!event.resting && host_) host_->ViewPlace(event);   // (a resting move is made for the picture to come)
+    return platform::ToolEventQueue().Push(std::move(event), [this] { return SeesCityView(); });
+}
 
 bool cSC4View3DWin::HoversFree(int x, int y) const {
     if (Scrolls()) return false;   // a scroll that runs, begins or ends has its turns
@@ -1569,9 +1577,19 @@ void cSC4View3DWin::ToolsHandle(const platform::ToolEvent& event) {
     using enum platform::ToolEventKind;
     platform::ToolEvents& events = platform::ToolEventQueue();
     toolsPointer_ = {event.x, event.y};
-    if (event.kind == Move) return ToolsMove(event.x, event.y, event.mods);
+    // The city may have moved its camera since (it follows a car): the tools pick what was under the mouse on the picture. If it has zoomed or
+    // turned the view itself, that is no place on its screen: they hear of a release alone, as of a late one.
+    int x = event.x, y = event.y;
+    bool gone = false;
+    if (platform::ToolEvent now; event.view >= 0 && host_) {
+        host_->ViewPlace(now);
+        gone = now.view != event.view;
+        if (!gone) x -= static_cast<int>(std::lround(now.viewX - event.viewX)), y += static_cast<int>(std::lround(now.viewY - event.viewY));
+    }
+    if (event.kind != DownL && event.Pressed() && pressGone_) return;
+    if (event.kind == Move) return gone ? void() : ToolsMove(x, y, event.mods);
     if (event.kind == Exit) return ToolsExit();
-    if (event.kind == UpL) return ToolsUpL(event.x, event.y, event.mods, event.late);
+    if (event.kind == UpL) return ToolsUpL(x, y, event.mods, event.late || gone);
     if (event.kind == Command) return event.item ? InvokeCatalogItemCommand(event.item, event.id, false) : (void)ProcessViewCommand(event.id, false);
     if (event.Key()) {
         const bool down = event.kind == KeyDown, simThread = platform::OnSimThread();
@@ -1591,7 +1609,8 @@ void cSC4View3DWin::ToolsHandle(const platform::ToolEvent& event) {
     }
     toolsPress_ = event.press;
     events.SetCaptured(false);
-    ToolsDownL(event.x, event.y, event.mods);
+    if (gone) pressGone_ = true;
+    else ToolsDownL(x, y, event.mods);
     if (events.Captured()) return;
     // No tool captured the mouse (nothing was picked, or another took the press): the capture that the main thread took for it ends.
     platform::ToolReplyQueue().Make([this, press = event.press] {
@@ -4342,7 +4361,7 @@ platform::TurnNeeds::Need cSC4View3DWin::Needs(cIGZMessage2* message) const {
         case 0xa6b79612u:                                       // the view moved: the pause and the mouse's move go to the city by themselves
             return static_cast<cIGZMessage2Standard*>(message)->GetData1() == 1 ? Need::Now : Need::Free;   // ... but for a tool that needs a turn (HandleToolEvents; the camera's own have a pointer there)
         case 0xa6b79602u: case 0xa6b79621u:                     // a step has zoomed or turned the view: the zoom buttons, the pause, what is under the mouse
-            return Need::Later;
+            return Need::Free;
         case 0x06cdb65bu: return Need::No;   // the view's filter, switched on the simulation thread (SetCurrentViewFilterInfo)
         default: return Need::Now;
     }
@@ -4699,7 +4718,7 @@ bool cSC4View3DWin::AddBackgroundImageToRenderer() {
         if (picture && backgroundKind_ == 0) backgroundKind_ = 1;
     }
     if (backgroundKind_ != 1 && !picture) {
-        const int zoom = cameraControl_ ? cameraControl_->Zoom() : 0;   // camera control i386 +0x108
+        const int zoom = !cameraControl_ ? 0 : platform::OwnsCityLock() ? cameraControl_->Zoom() : std::min(NewestZoom(), 4);   // camera control i386 +0x108
         find(base + "Background3D" + static_cast<char>('0' + zoom));
         if (picture && backgroundKind_ == 0) backgroundKind_ = 2;
     }

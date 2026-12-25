@@ -44,6 +44,7 @@ struct State {
     float pitch = kDefaultPitch;
     std::uint32_t generation = 0;   // counts the changes of what EffectivePitch answers
     float terrainLow = 0.0f, terrainHigh = 0.0f;   // the city's lowest and highest terrain (the tilted clip planes)
+    std::uint32_t switched = 0;     // counts the times it went on or off: what was asked of it before is not done after (cSC43DRender::DropOldAsks)
 };
 inline State g_state;
 
@@ -82,6 +83,7 @@ inline void SetOn(bool on) {
     if (on == g_state.on) return;
     const bool was = Tilted();
     g_state.on = on;
+    ++g_state.switched;
     PitchChanged(was);
     if (on) Reset();
 }
@@ -160,19 +162,13 @@ inline ZoomTarget ZoomInView(int zoom, float magnification, float wheelNotches, 
 }
 
 // Port (built-in mod "simthread"): what the player asks of the camera without a turn; the next step does it (cSC43DRender::TakeViewMail).
+// Each is one of a key's (`level`, a shipped zoom level, which puts the magnification back to 1; `zoomBy` steps from the virtual zoom there
+// is then; `turnBy` quarter turns), a tilt and the wheel's notches. None joins another: each is held inside the limits by itself.
 struct Ask {
-    float tilt = 0.0f, notches = 0.0f;   // both add up
+    int zoomBy = 0, turnBy = 0, level = -1;
+    float tilt = 0.0f, notches = 0.0f;
     int zoomMin = 0, zoomMax = 5;        // the view's limits
-    bool level = false;                  // a key asked for a shipped zoom level: the magnification inside the stage goes first
-    void Add(const Ask& more) {
-        notches = (more.level ? 0.0f : notches) + more.notches;
-        level = level || more.level;
-        tilt += more.tilt;
-        zoomMin = more.zoomMin;
-        zoomMax = more.zoomMax;
-    }
 };
-
 // GetOnScreenZoomLevel: the doublings of on-screen size from stage 0 at magnification 1. `stagePixels` is
 // kViewportCellPixelWidth (the mod's kZoomStageLevels are the same ratios, measured). The mod also subtracts its ortho
 // fit factor, cos|yaw| + sin|yaw| (CityWidthFromOrthoView here); the yaw is the table's in every view until free

@@ -45,6 +45,8 @@ struct ToolEvent {
     bool above = false;       // KeyUp: a window above the view has a command for it (platform::KeyCommands), asked at the send
     std::uint32_t item = 0;   // Command: 0, the view's command `id`; else the catalog item `id` of this type
     InputKeys keys = {};      // set by Push
+    std::int64_t view = -1;   // a mouse event's: the view that it was made on, and where that was (cSC43DRender::ViewPlace); -1: not noted
+    float viewX = 0, viewY = 0;
     bool resting = false;     // Move: the view moved under a mouse that rests (kMsgCameraTargetDone). It never waits here for a turn
     bool Mouse() const { return kind <= ToolEventKind::UpL; }
     bool Key() const { return kind >= ToolEventKind::KeyDown; }

@@ -629,6 +629,7 @@ public:
     void ProcessDirtyRectangleQueue();                              // @ 0x1007661ba
     void GetVisibleContainerRect(SC4RectFloat& out, FrustumType frustum);        // @ 0x100765194
     void GetViewFrustumContainerRect(SC4RectFloat& out);            // @ 0x100766b22
+    void ContainerRectOf(const SC4ViewUtilities& view, const float* containerY, float x, float y, SC4RectFloat& out) const;
     void GetDrawFrustumContainerRect(SC4RectFloat& out);            // @ 0x100766c30
     void GetViewportRayContainerRect(int x, int y, SC4RectFloat& out);   // @ 0x1007679b4
     bool SaveBackingStore();                                        // @ 0x1007641b4
@@ -727,6 +728,8 @@ public:
     bool ShowsCityView() const { return cityView_ == shownView_; }   // the picture's zoom and rotation are the city's
     SC4ViewUtilities* ViewUtilitiesOf(const cSC4CameraControl* control) { return control && control == drawnControl_.get() ? &drawnView_ : viewUtilities_; }
     void TakeCameraMail();                              // the city's side: before what goes by the camera
+    // Where the caller's view is on the screen (cSC4CameraControl::LevelOffset), and which one it is.
+    std::pair<cS3DVector2, std::uint32_t> ViewPlace() const { return {ViewAt(), Drawing() ? shownView_ : cityView_}; }
     bool AsksFreely() const { return platform::OnMainThread() ? ScrollsFreely() : StepsStatics(); }   // for the next three
     sc4::CameraZoomRotation AskedView();                // the newest view asked for, else the one there is; the zoom is the virtual one
     void AskView(const sc4::CameraZoomRotation& view);
@@ -942,9 +945,12 @@ private:
     platform::CountedMutex<std::mutex, platform::CountedLockId::Mail> mailMutex_;   // of the next
     std::optional<cS3DVector3> mailed_;
     std::optional<sc4::CameraZoomRotation> mailedView_;
-    std::optional<sc4::moderncamera::Ask> mailedCamera_;
-    bool ViewMailed() const { return mailedView_ || mailedCamera_; }
+    std::vector<sc4::moderncamera::Ask> mailedCamera_;   // in their order: a step does all that wait
+    int mailedTurns_ = 0;                           // the sum of theirs
+    std::uint32_t mailedSwitched_ = 0;              // moderncamera::State::switched when they were asked
+    bool ViewMailed() const { return mailedView_ || !mailedCamera_.empty(); }
     void NoteAsk();
+    void DropOldAsks();
     sc4::CameraZoomRotation takenView_;             // (its last)
     // The views that were asked for, counted: the city's camera has the first of these, the drawing shows the second.
     std::atomic<std::uint32_t> cityView_{0}, shownView_{0};
@@ -953,6 +959,21 @@ private:
     struct StepView;
     std::unique_ptr<StepView> stepView_;            // the city's camera as that picture has it
     std::optional<cS3DVector3> scrolledTo_;         // the drawing's: since a view was asked for
+    struct CityMove {
+        cS3DVector3 target, velocity;
+        std::uint32_t heard = 0;                    // of scrolls_
+        bool Follows() const;                       // else it is a jump
+    };
+    std::optional<CityMove> cityMove_;              // of mailMutex_, the newest: with the step's picture that waits
+    std::uint32_t scrolls_ = 0;                     // the same: counts the mails
+    std::uint32_t heardScroll_ = 0;                 // the city's: the last that it knows of
+    cS3DVector3 toldTarget_{};                      // the city's: where the drawing knows its camera to be, or is told
+    bool CityJumped() const;                        // ... and no picture is made of that yet
+    std::optional<CityMove> glide_;                 // the drawing's, between two pictures of a follow
+    double glideSince_ = 0.0;
+    void TakeCityMove();
+    void Glide();
+    bool ReachesScroll();
     void ShowStepView();
     void MailTarget();                              // the drawing's camera has moved
     void TurnTo(int zoom, int rotation);            // the drawing's part of a zoom or a rotation

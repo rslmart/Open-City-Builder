@@ -2,6 +2,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <initializer_list>
 #include <vector>
 
@@ -31,6 +32,22 @@ inline cRZAutoRefCount<cIGZMessage2> OwnCameraMessage(cIGZMessage2Standard* mess
     copy->SetVoid1(&copy->before);
     copy->SetVoid2(&copy->now);
     return cRZAutoRefCount<cIGZMessage2>(copy);
+}
+
+// ... and for a window that hears it without the city: views that last (cGZMessageServer2's `carry`).
+inline void CopyViewForWindows(cIGZMessage2Standard& from, cIGZMessage2Standard& copy) {
+    if (from.GetType() != sc4::kMsgCameraZoomRotationDone) return;
+    static const auto views = [] {
+        std::array<sc4::CameraZoomRotation, 8 * 4> all;
+        for (int i = 0; i < 8 * 4; ++i) all[static_cast<std::size_t>(i)] = {i / 4, i % 4};
+        return all;
+    }();
+    const auto lasting = [](const void* view) {
+        const auto* at = static_cast<const sc4::CameraZoomRotation*>(view);
+        return at ? const_cast<sc4::CameraZoomRotation*>(&views[static_cast<std::size_t>((at->zoom & 7) * 4 + (at->rotation & 3))]) : nullptr;
+    };
+    copy.SetVoid1(lasting(from.GetVoid1()));
+    copy.SetVoid2(lasting(from.GetVoid2()));
 }
 
 // The simulation thread's camera message, to all but `drawn` (app/NativeCityView.cpp). The city hears it here, a window in a turn.

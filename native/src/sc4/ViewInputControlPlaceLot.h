@@ -405,6 +405,7 @@ void SetPlaceLotHost(IPlaceLotHost* host);
 
 class cSC4ViewInputControlPlaceLot final : public cSC4ViewInputControl, public cIGZMessageTarget2, public platform::HeardInTurn {
 public:
+    Need Needs(cIGZMessage2* message) const override { return message->GetType() == 0xa6b79602 ? Need::City : Need::Now; }   // port: its marks in the city are made anew for another view
     struct PreviewProp {                       // 0x18 bytes
         std::uint8_t orientation = 0;          // +0
         float x = 0, y = 0, z = 0;             // +4, +8, +0xc

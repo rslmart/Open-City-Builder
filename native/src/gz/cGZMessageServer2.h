@@ -65,7 +65,7 @@ public:
     // they show are published, the main thread delivers those in every frame. SendHeld begins with all of them.
     void ReleaseFree();
     void SendFree() { SendFree(false); }
-    bool HoldsCall() const {   // HoldCall's: they move the camera or a window
+    bool HoldsCall() const {   // HoldCall's: they move a window
         std::lock_guard guard(notificationLock_);
         return std::any_of(held_.begin(), held_.end(), [](const GeneralMessageTargetInfo& held) { return static_cast<bool>(held.call); });
     }

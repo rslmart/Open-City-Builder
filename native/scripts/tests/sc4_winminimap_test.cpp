@@ -1127,7 +1127,7 @@ int main() {
         CHECK((f.window->DirtyBlock(3) & (1u << 2)) != 0);
         cRZMessage2Standard camera;
         camera.SetType(kMiniMapMsgCameraZoomRotationDone);
-        CHECK(f.window->DoMessage(&camera));
+        CHECK(f.window->DoMessage(&camera) && f.window->Needs(&camera) == platform::TurnNeeds::Need::Free);
         // Windows 0x007a8ea0: a new rotation (second field) rebuilds the whole picture
         std::int32_t before[2] = {3, 0}, after[2] = {3, 1};
         camera.SetVoid1(before);

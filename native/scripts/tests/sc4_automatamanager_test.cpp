@@ -485,10 +485,6 @@ struct FakeHost final : IAutomataManagerHost {
     }
     bool CurrentInputControlIsPlayerDrive() override { return inputControlIsDrive; }
     IAutomataCameraControl* CameraControl() override { return &camera; }
-    bool later = false;   // as on the simulation thread
-    std::vector<std::function<void()>> calls;
-    void InTurn(const std::function<void()>& call) override { later ? calls.push_back(call) : call(); }
-    bool CameraWaits() override { return later; }
     bool CameraFollowFast() override { return cameraFast; }
     float TerrainHeight(float, float) override { return terrainHeight; }
     bool TerrainInBounds(float, float) override { return terrainShadow; }
@@ -1218,57 +1214,15 @@ int main() {
         cSC4AutomataManager::ResetCameraFollowState();
         host.terrainHeight = 3.0f;
 
-        // port: on the simulation thread the follow is worked out in the step. Only its target waits for the main thread's turn, one call for
-        // several steps, and none once the camera stands (where the same steps with the camera at hand take it). The camera stays when the
-        // automaton has left by then.
-        host.later = true;
-        const int sets = host.camera.targetSets;
+        // it moves the camera at each update, with its speed, and leaves it where it is when it ends
         manager->SetCameraFollow(&climber);
-        manager->UpdateCameraFollow(16.0f);
-        CHECK(host.camera.targetSets == sets && host.calls.size() == 1 && !manager->IsCameraFollowUpdating());
-        const auto turn = [&] {   // on the main thread
-            host.later = false;
-            for (const auto& call : std::exchange(host.calls, {})) call();
-            host.later = true;
-        };
-        turn();
-        CHECK(host.camera.targetSets == sets + 2);   // onto it, and a step
-        for (int step = 0; step < 40; ++step) manager->UpdateCameraFollow(33.0f);
-        CHECK(host.calls.size() == 1 && host.camera.targetSets == sets + 2);
-        turn();
-        CHECK(host.camera.targetSets == sets + 3);
-        const float late = host.camera.target[1];
-        int turns = 0;
-        for (int step = 0; step < 2000; ++step) {
-            manager->UpdateCameraFollow(33.0f);
-            if (!host.calls.empty()) {
-                ++turns;
-                turn();
-            }
-        }
-        CHECK(turns < 200 && std::fabs(host.camera.target[1] - 36.0f) < 1.0f);   // it stands, a nose from the automaton (100 - 64)
-        host.camera.target[0] += 50.0f;   // something else moved the camera: the follow brings it back, from half a pixel on
-        manager->UpdateCameraFollow(33.0f);
-        CHECK(host.calls.empty());
-        for (int step = 0; step < 10; ++step) manager->UpdateCameraFollow(33.0f);
-        CHECK(host.calls.size() == 1);
-        turn();
-        CHECK(host.camera.target[0] < 60.0f && host.camera.target[0] > 50.0f);
-        climber.position[1] += 200.0f;
-        manager->UpdateCameraFollow(33.0f);
-        const int before = host.camera.targetSets;
+        int sets = host.camera.targetSets;
+        for (int step = 0; step < 41; ++step) manager->UpdateCameraFollow(33.0f);
+        CHECK(host.camera.targetSets == sets + 41 && !manager->IsCameraFollowUpdating());
+        const float at = host.camera.target[1];
         manager->SetCameraFollow(nullptr);
-        turn();
-        CHECK(host.camera.targetSets == before && climber.refs == 1);
-        climber.position[1] -= 200.0f;
-        host.later = false;
-        cSC4AutomataManager::ResetCameraFollowState();
-        // the same 41 steps with the camera at hand
-        host.camera.target[0] = host.camera.target[1] = host.camera.target[2] = 0.0f;
-        manager->SetCameraFollow(&climber);
-        for (int step = 0; step < 40; ++step) manager->UpdateCameraFollow(33.0f);
-        CHECK(std::fabs(host.camera.target[1] - late) < 0.001f);
-        manager->SetCameraFollow(nullptr);
+        manager->UpdateCameraFollow(33.0f);
+        CHECK(host.camera.targetSets == sets + 41 && host.camera.target[1] == at && climber.refs == 1);
         cSC4AutomataManager::ResetCameraFollowState();
     }
 

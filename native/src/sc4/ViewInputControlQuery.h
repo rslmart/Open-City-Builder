@@ -646,6 +646,7 @@ public:
 
 class cSC4ViewInputControlQuery : public cSC4ViewInputControl, public cIGZMessageTarget2, public platform::HeardInTurn {
 public:
+    Need Needs(cIGZMessage2* message) const override { return message->GetType() == 0xa6b79602 ? Need::No : Need::Now; }   // port: the view sends its tools a move by itself then (cSC4View3DWin::DoMessage)
     enum EQueryType : std::int32_t { kQueryBuilding = 0, kQueryNetwork = 1 };
 
     // The extra data the neighbour-connection / airport / seaport / landfill rows need: the cell or connection, the

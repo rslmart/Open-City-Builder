@@ -661,7 +661,7 @@ void cSC4WinMiniMap::SetOverlay(cIGZBuffer* overlay) {   // 0x1005c57a6
 // Messages
 // ---------------------------------------------------------------------------------------------------------------
 platform::TurnNeeds::Need cSC4WinMiniMap::Needs(cIGZMessage2* message) const {
-    const std::uint32_t type = message->GetType();
+    const std::uint32_t type = message->GetType();   // a view's two come with the copy (native::CopyViewForWindows)
     return type == kMiniMapMsgCameraZoomRotationDone || type == kMiniMapMsgCameraTargetDone ? Need::Free : Need::Now;
 }
 
