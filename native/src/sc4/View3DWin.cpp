@@ -1344,17 +1344,18 @@ void cSC4View3DWin::ToolsExit() {
 
 bool cSC4View3DWin::GZOnMouseDownL(int x, int y, std::uint32_t modifiers) {   // 0x100782e9e
     lastMessageModifiers_ = modifiers;
+    const bool givenUp = std::exchange(givenUp_, false);
     if (WithoutTurn()) {
         platform::ToolEvents& events = platform::ToolEventQueue();
-        pressLost_ = !PushMouse({platform::ToolEventKind::DownL, x, y, modifiers, events.NextPress()});
-        if (events.State().captures && !pressLost_ && !GZAmCapturing()) {
+        press_ = !givenUp && PushMouse({platform::ToolEventKind::DownL, x, y, modifiers, events.NextPress()}) ? Press::Heard : Press::Lost;
+        if (events.State().captures && press_ == Press::Heard && !GZAmCapturing()) {
             pressCapture_ = true;
             GZSetCapture();
         }
         return true;
     }
-    pressLost_ = !SeesCityView();
-    if (pressLost_) return true;
+    press_ = !givenUp && SeesCityView() ? Press::Heard : Press::Lost;
+    if (press_ == Press::Lost) return true;
     if (host_) {
         if (ICityMouseRouter* router = host_->CityMouseRouter()) {
             if (router->IsActive() && !router->ProcessMouse(x, y, 0xffffffffu)) return true;
@@ -1423,13 +1424,9 @@ bool cSC4View3DWin::ToolsDownR(int x, int y, std::uint32_t modifiers) {
 
 bool cSC4View3DWin::GZOnMouseUpL(int x, int y, std::uint32_t modifiers) {   // 0x100783268
     lastMessageModifiers_ = modifiers;
-    if (std::exchange(pressLost_, false)) return true;
+    if (std::exchange(press_, Press::None) == Press::Lost) return true;
     if (WithoutTurn()) {
-        platform::ToolEvent up{platform::ToolEventKind::UpL, x, y, modifiers};
-        if (!PushMouse(up)) {
-            up.late = true;
-            platform::ToolEventQueue().Push(std::move(up));
-        }
+        PushRelease({platform::ToolEventKind::UpL, x, y, modifiers});
         cIGZWinMgr* manager = GetWindowManager();
         if (!GZAmCapturing() || !pressCapture_) return true;
         cIGZWin* main = manager->GetMainWindow();
@@ -1507,7 +1504,7 @@ bool cSC4View3DWin::GZOnMouseUpR(int x, int y, std::uint32_t modifiers) {   // 0
     lastMessageModifiers_ = modifiers;
     EndPan();
     if (GZAmCapturing() && !(pressCapture_ && (modifiers & 0x10) != 0)) GZReleaseCapture();   // else the left button's drag has it again
-    const bool centres = (modifiers & 7) == 0 && !draggedPastDeadZone_;
+    const bool centres = !std::exchange(givenUp_, false) && Centres(modifiers);
     if (WithoutTurn()) {
         if (centres) PushMouse({platform::ToolEventKind::Centre, x, y, modifiers});
         if (platform::ToolEventQueue().State().right) platform::ToolEventQueue().Push({platform::ToolEventKind::UpR, x, y, modifiers});
@@ -1550,7 +1547,7 @@ bool cSC4View3DWin::GZOnMouseMove(int x, int y, std::uint32_t modifiers) {   // 
         }
         modernCameraDragging_ = false;
     }
-    const bool lost = pressLost_ && (modifiers & 0x10) != 0;   // port: the drag of a press that no tool heard of
+    const bool lost = press_ == Press::Lost && (modifiers & 0x10) != 0;   // port: the drag of a press that no tool heard of
     if (WithoutTurn()) {
         // a release that nobody saw: no capture is left behind. (The tools find out by the move, on their side.)
         if ((modifiers & 0x10) == 0 && pressCapture_ && GZAmCapturing()) GetWindowManager()->GZSetCapture(nullptr);
@@ -1591,20 +1588,37 @@ bool cSC4View3DWin::SeesCityView() const { return refreshesView_ || !host_ || ho
 
 // A left press after a zoom or a turn was asked for is meant for the new view, as without the thread: it stays in the line of input, and all that
 // comes after it, until that is shown (native::WhyHeld). So does the right button's release that centres the view; the end of a pan does not, nor
-// what a tool has of that button. Should the picture not come, it goes on after a while, so that the rest does: nobody hears it.
+// what a tool has of that button. Should the picture not come, it goes on after a while, so that the rest does: nobody hears it (givenUp_).
 bool cSC4View3DWin::PressWaits(const cGZMessage& message, double waitedMs) {
     constexpr double kLongestMs = 5000.0;
-    const bool centres = message.type == kGZMsgMouseUpR && !draggedPastDeadZone_ && !platform::ToolEventQueue().State().right;
-    if ((message.type != kGZMsgMouseDownL && !centres) || waitedMs > kLongestMs || !host_ || !host_->ViewWaits()) return false;
-    cIGZWinMgr* manager = GetWindowManager();
-    cIGZWin *target = manager->GZGetCapture(), *main = manager->GetMainWindow();
-    if (!target && main) target = main->GetChildWindowFromCursorPoint(static_cast<int>(message.param1), static_cast<int>(message.param2));
-    return target == AsIGZWin();   // else over a panel
+    givenUp_ = false;
+    const bool centres = message.type == kGZMsgMouseUpR && Centres(static_cast<std::uint32_t>(message.param3 >> 16)) && !platform::ToolEventQueue().State().right;
+    if ((message.type != kGZMsgMouseDownL && !centres) || !host_ || !host_->ViewWaits()) return false;
+    cIGZWin* target = GetWindowManager()->GZGetCapture();
+    if (auto* main = target ? nullptr : dynamic_cast<cGZWin*>(GetWindowManager()->GetMainWindow()))
+        target = main->CursorTarget(false, static_cast<int>(message.param1), static_cast<int>(message.param2));
+    if (target != AsIGZWin()) return false;   // over a panel
+    givenUp_ = waitedMs > kLongestMs;
+    return !givenUp_;
+}
+
+// A dialog came up while this release waited behind a click that is given up. The tools that heard its press hear it all the same: with the mod off
+// it was theirs before the dialog. (A pan has ended with the capture that the dialog took.)
+void cSC4View3DWin::EndPress(const cGZMessage& up) {
+    const bool left = up.type == kGZMsgMouseUpL;
+    if (left ? std::exchange(press_, Press::None) == Press::Heard : up.type == kGZMsgMouseUpR && platform::ToolEventQueue().State().right)
+        PushRelease({left ? platform::ToolEventKind::UpL : platform::ToolEventKind::UpR, static_cast<int>(up.param1), static_cast<int>(up.param2),
+                     static_cast<std::uint32_t>(up.param3 >> 16)});
 }
 
 bool cSC4View3DWin::PushMouse(platform::ToolEvent event) const {
     if (!event.resting && host_) host_->ViewPlace(event);   // (a resting move is made for the picture to come)
     return platform::ToolEventQueue().Push(std::move(event), [this] { return SeesCityView(); });
+}
+void cSC4View3DWin::PushRelease(platform::ToolEvent up) const {
+    if (PushMouse(up)) return;
+    up.late = true;
+    platform::ToolEventQueue().Push(std::move(up));
 }
 
 // The moves and the left button go to the tools through the queue, if all of them take that. The right one scrolls, which is the view's own while

@@ -1,6 +1,7 @@
 #include "app/NativeInput.h"
 
 #include <algorithm>
+#include <limits>
 #include <vector>
 
 #include <SDL3/SDL.h>
@@ -8,6 +9,7 @@
 #include "app/NativeSimThread.h"
 #include "app/NativeWinMgr.h"
 #include "platform/ToolEvents.h"
+#include "sc4/View3DWin.h"
 
 namespace native {
 namespace {
@@ -51,10 +53,18 @@ bool HeldWantsCity() { return InputHeld() && g_heldFor != kWaitsForEarlier && g_
 
 void NoteButtons(const SDL_Event& e) { g_buttons = ButtonsAfter(e, g_buttons); }
 
-void DropHeldInput() {
-    for (const auto& held : HeldInput().Take(~std::size_t{0}, [](const SDL_Event& e) { return e.type >= SDL_EVENT_KEY_DOWN && e.type != SDL_EVENT_KEY_UP; }))
+// The buttons whose press goes, and not its release: that is still to come.
+static std::uint32_t DropPlayed() {
+    std::uint32_t pressed = 0;
+    for (const auto& held : HeldInput().Take(~std::size_t{0}, [&pressed](const SDL_Event& e) {
+             if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && !(pressed & SDL_BUTTON_MASK(e.button.button))) return false;
+             if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP) pressed = ButtonsAfter(e, pressed);
+             return e.type >= SDL_EVENT_KEY_DOWN && e.type != SDL_EVENT_KEY_UP;
+         }))
         NoteButtons(held.event);
+    return pressed;
 }
+void DropHeldInput() { DropPlayed(); }
 
 std::uint16_t InputMods() {
     return platform::tInputKeys || platform::OnSimThread() ? platform::KeysToSend().mods : SDL_GetModState();
@@ -126,9 +136,12 @@ void InputPump::Poll(bool free) const {
 // the moves and the left button while its tools can hear of them from the simulation thread), and the keys while the view has the keyboard and its
 // tools hear them through their queue. A character is no tool's then.
 void InputPump::Release() const {
-    HeldInput().Release([this](const SDL_Event& e) {
-        const auto waited = static_cast<Sint64>(SDL_GetTicksNS() - e.common.timestamp);
-        g_heldFor = WhyHeld(*ActiveWinMgr(), view(), message(e), static_cast<double>(waited) * 1e-6);
+    HeldInput().Release([this](const auto& held) {
+        const auto sent = [&] { const platform::InputScope keys(&held.keys); return message(held.event); }();
+        // The player has gone to another window since: a click waits for its picture no longer, nor does the pause.
+        const bool gone = HeldInput().Latest([](const SDL_Event& e) { return e.type == SDL_EVENT_WINDOW_FOCUS_LOST; }) != nullptr;
+        const auto waited = gone ? std::numeric_limits<Sint64>::max() : static_cast<Sint64>(SDL_GetTicksNS() - held.event.common.timestamp);
+        g_heldFor = WhyHeld(*ActiveWinMgr(), view(), sent, static_cast<double>(waited) * 1e-6);
         if (!g_heldFor.empty()) g_moveHeld = g_heldFor;
         return g_heldFor.empty();
     }, [this](auto& held) {
@@ -145,8 +158,20 @@ void InputPump::Drain() const {
     Release();
 }
 
+// A dialog came up first: those clicks are not for it, nor is a release of an earlier press.
+void InputPump::GiveUpClicks() const {
+    const std::uint32_t pressed = DropPlayed();
+    for (const auto& up : HeldInput().Take(~std::size_t{0}, [](const SDL_Event& e) { return e.type == SDL_EVENT_MOUSE_BUTTON_UP; })) {
+        const platform::InputScope keys(&up.keys);
+        NoteButtons(up.event);
+        if (view()) view()->EndPress(message(up.event));
+    }
+    g_buttons |= pressed;   // the newest of all
+    if (view() && (pressed & SDL_BUTTON_LMASK)) view()->LosePress();
+}
+
 void InputPump::Pump() const {
-    if (InputHeld() && g_heldFor == kWaitsForView && ActiveWinMgr()->ModalWindow()) DropHeldInput();   // a dialog came up first: those clicks are not for it
+    if (InputHeld() && g_heldFor == kWaitsForView && ActiveWinMgr()->ModalWindow()) GiveUpClicks();
     if (FreeOfCity()) {
         Poll(true);
         return Release();

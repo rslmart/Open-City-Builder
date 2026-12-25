@@ -26,7 +26,8 @@ void Come(SDL_Event& e) {
 
 std::uint32_t Flags(const SDL_Event& e) {
     const std::uint32_t down = e.type == SDL_EVENT_MOUSE_MOTION ? e.motion.state : native::g_buttons;
-    return (down & SDL_BUTTON_LMASK ? 0x10 : 0) | (down & SDL_BUTTON_RMASK ? 0x20 : 0) | (down & SDL_BUTTON_MMASK ? 0x40 : 0);
+    const std::uint16_t mods = native::InputMods();
+    return (mods & SDL_KMOD_SHIFT ? 1 : 0) | (mods & SDL_KMOD_CTRL ? 2 : 0) | (mods & SDL_KMOD_ALT ? 4 : 0) | (down & SDL_BUTTON_LMASK ? 0x10 : 0) | (down & SDL_BUTTON_RMASK ? 0x20 : 0) | (down & SDL_BUTTON_MMASK ? 0x40 : 0);
 }
 std::uint32_t Type(const SDL_Event& e) {
     switch (e.type) {

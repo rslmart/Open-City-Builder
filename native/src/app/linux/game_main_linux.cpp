@@ -2122,12 +2122,12 @@ std::int16_t ToggleKeyState(std::uint32_t vk) {
 std::uint32_t ButtonFlags(std::uint32_t buttons) {
     return ((buttons & SDL_BUTTON_LMASK) ? 0x10u : 0u) | ((buttons & SDL_BUTTON_RMASK) ? 0x20u : 0u) | ((buttons & SDL_BUTTON_MMASK) ? 0x40u : 0u);
 }
-std::uint32_t Flags() {
+std::uint32_t Flags(std::uint32_t buttons = native::g_buttons) {
     const SDL_Keymod mod = native::InputMods();
     // Windows 0x0098b750: Shift 1, Control 2, Alt 4, then the left / right / middle buttons 0x10 / 0x20 / 0x40 (the same
     // modifier bits as the keyboard's). The zone tool reads Shift as "no streets".
     return ((mod & SDL_KMOD_SHIFT) ? 1u : 0u) | ((mod & SDL_KMOD_CTRL) ? 2u : 0u) | ((mod & SDL_KMOD_ALT) ? 4u : 0u) |
-           ButtonFlags(native::g_buttons);
+           ButtonFlags(buttons);
 }
 // The app destroys its current screen (city -> region, a failed city load). The city view goes with the city screen: it stops being
 // the city's view at once, as SL::spView3DWin does when the original's view is destroyed (a city's managers can still tick from the
@@ -2316,7 +2316,7 @@ cGZMessage InputMessage(const SDL_Event& e) {
     default: break;
     }
     const cRZPoint at = GamePoint(FramePlacement(), x, y);
-    return native::WinMgr::InputMouse(type, at.x, at.y, ButtonFlags(buttons));
+    return native::WinMgr::InputMouse(type, at.x, at.y, Flags(buttons));
 }
 
 // SC4_PERFLOG: the times of input (app/InputTimes.h). With the log off nothing is timed or kept.

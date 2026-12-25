@@ -35,7 +35,7 @@ public:
     void Release(May&& may, Handle&& handle) {
         while (!held_.empty()) {
             const std::uint64_t number = held_.front().number;
-            const bool goes = may(std::as_const(held_.front().event));   // no longer valid once `may` has run others
+            const bool goes = may(std::as_const(held_.front()));   // no longer valid once `may` has run others
             if (held_.empty() || held_.front().number != number) continue;
             if (!goes) return;
             Held held = std::move(held_.front());

@@ -10,7 +10,7 @@ static int failures = 0;
 
 int main() {
     native::InputQueue<char> queue;
-    const auto go = [](char) { return true; };
+    const auto go = [](const auto&) { return true; };
     const auto capital = [](char event) { return event >= 'A' && event <= 'Z'; };
     std::string seen;
     const auto see = [&](auto& held) { seen += held.event; };
@@ -53,14 +53,14 @@ int main() {
 
     seen.clear();                  // what may not go yet stays at the front, with all behind it
     for (const char event : {'g', 'h', 'i'}) queue.Hold(event, {});
-    queue.Release([](char event) { return event != 'h'; }, see);
+    queue.Release([](const auto& held) { return held.event != 'h'; }, see);
     CHECK(seen == "g" && *queue.Latest([](char) { return true; }) == 'i');
     queue.Release(go, see);
     CHECK(seen == "ghi" && !queue.Latest([](char) { return true; }));
 
     seen.clear();                  // what is taken out while it is asked for is not handled, the next is asked for in its turn
     for (const char event : {'K', 'm', 'L'}) queue.Hold(event, {});
-    queue.Release([&](char event) { return event != 'K' || (queue.Take(1, capital), true); }, see);
+    queue.Release([&](const auto& held) { return held.event != 'K' || (queue.Take(1, capital), true); }, see);
     CHECK(seen == "mL" && queue.Empty());
 
     if (!failures) std::printf("input queue: ok\n");

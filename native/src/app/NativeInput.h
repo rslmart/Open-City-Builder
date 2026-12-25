@@ -22,8 +22,8 @@ bool HeldWantsCity();   // ... whose oldest the city must be taken for: it does 
 // The mouse buttons that are down (SDL_MouseButtonFlags) as of the last event that was handled, or dropped below. Main thread only.
 inline std::uint32_t g_buttons = 0;
 void NoteButtons(const SDL_Event& e);   // the handler's first step with a mouse event
-// The city view goes: what the player did in the city is not for what comes after it. The focus of the game's window and the keys' releases stay,
-// and so does which buttons are down.
+// The city view goes: what the player did in the city is not for what comes after it. The focus of the game's window, the keys' releases and a
+// button's whose press was handled stay, and so does which buttons are down.
 void DropHeldInput();
 void FlushInputMessageQueue();
 // SDL's modifier keys (SDL_Keymod) and mouse buttons for a live question: those of the input that is handled (platform/InputKeys.h), else as now. The
@@ -47,6 +47,7 @@ struct InputPump {
     void Release() const;   // the line
 private:
     void Poll(bool free) const;
+    void GiveUpClicks() const;
 };
 // Whether input is still on its way: what a test script's verbs wait for (app/ScriptView.h).
 bool InputPending();

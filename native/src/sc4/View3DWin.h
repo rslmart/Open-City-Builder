@@ -992,7 +992,11 @@ public:
     void ToolsUpR(int x, int y, std::uint32_t modifiers);
     bool SeesCityView() const;   // port: a mouse event made now picks what the player sees
     bool PressWaits(const cGZMessage& message, double waitedMs);   // ... and a click in it (InputMouse's form) is held until it does (the main thread)
+    void EndPress(const cGZMessage& up);               // ... a release behind one that is given up for a dialog
+    void LosePress() { press_ = Press::Lost; }         // ... and a press that is, whose release is still to come
+    bool Centres(std::uint32_t modifiers) const { return (modifiers & 7) == 0 && !draggedPastDeadZone_; }   // the right button's release: the view
     bool PushMouse(platform::ToolEvent event) const;   // ... if it is so, to the tools
+    void PushRelease(platform::ToolEvent up) const;    // ... in any case
     cRZPoint ToolsPointer() const { return toolsPointer_; }
     bool ToolsTake(const platform::ToolEvent& event) const;   // the simulation thread may hand it to its tools (the city's owner)
     bool CommandOnSimThread(std::uint32_t command) const;   // the same of a command that changes the tools
@@ -1191,7 +1195,9 @@ protected:
     std::uint32_t lastMessageModifiers_ = 0;            // +0x1bc
     std::uint32_t toolsPress_ = 0;                      // port: the last press the tools heard of (platform::ToolEvent::press), the city's owner
     bool pressGone_ = false;                            // port: of a press that the tools do not hear (ToolsHandle), the city's owner
-    bool pressLost_ = false;                            // port: the left button's press was no tool's (SeesCityView), nor is its drag
+    enum class Press : std::uint8_t { None, Heard, Lost };
+    Press press_ = Press::None;                         // port: the left button's. Lost: it was no tool's (SeesCityView, givenUp_), nor is its drag
+    bool givenUp_ = false;                              // port: the click that is handled next has waited for its picture in vain (PressWaits)
     bool picksNothing_ = false;                         // port: the tools hear a release made on a picture of an earlier view, the city's owner
     bool refreshesView_ = false;                        // port: the move is the view's own, after it changed (DoMessage)
     bool restingMove_ = false;                          // port: the same, in a drag too

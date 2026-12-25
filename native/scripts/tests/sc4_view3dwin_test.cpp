@@ -1741,6 +1741,23 @@ std::vector<std::string> Pans(FakeHost& host, ToolThread* hooks) {
         out.push_back(run.Now(false));
         run.Press(false, 210);
         out.push_back(run.Now());
+        // a dialog in a drag of the tool's: it takes the mouse, and the release; the tool hears that the mouse left, and by the next move that the button is up
+        fakeinput::Left(true, 20);
+        out.push_back(run.Now());
+        run.mgr.modalPump = [&, pumps = 0]() mutable {
+            if (pumps++ == 0) fakeinput::Left(false, 750);
+            native::HandleToolEvents(), fakeinput::Pump();
+            if (pumps > 2) run.mgr.EndModal(nullptr, 1);
+        };
+        auto* dialog = new cGZWin(&run.mgr);
+        CHECK(dialog->Init());
+        dialog->SetArea(700, 0, 800, 600);
+        CHECK(run.mgr.DoModalWin(dialog) == 1);
+        out.push_back(run.Now());
+        CHECK(Same(out.back(), "exit | tool free"));
+        fakeinput::Move(210);
+        out.push_back(run.Now());
+        CHECK(Same(out.back(), "lost | tool free"));
         if (hooks) {   // beside the simulation thread the pan has an end where another window takes the mouse
             fakeinput::Left(true, 20);   // and a drag of the tool's around it has the mouse again after it, to its own release
             run.Press(true, 100);
@@ -2047,12 +2064,27 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
             asked(true);
             Left(true, 700); Left(false, 700); Move(20);
             CHECK(frames(done));
+            // a pane over the view that is not enabled is none: the click goes through it (cGZWin::ProcessCursorMessage)
+            auto* pane = new cGZWin(&mgr);
+            CHECK(pane->Init() && app->ChildAdd(pane));
+            pane->SetArea(0, 0, 600, 600);
+            pane->SetFlag(kWinEnabled, false);
+            pane->PullToFront();
+            told(log.heard);
+            click();
+            CHECK(waits());
+            shown();
+            CHECK(frames(done) && app->ChildRemove(pane) && Same(told(log.heard), "s:down/0.1 s:up/0.0 s:move/0.0 "));
+            asked(true);
             // the right click that centres the view waits too; the end of a pan does not, nor that button where a tool has it (the driving tool)
             fakeinput::Right(true, 20); fakeinput::Right(false, 20);
             CHECK(waits() && mgr.GZGetCapture() == city->AsIGZWin());
             shown();
             CHECK(frames(done) && !mgr.GZGetCapture());
+            // ... nor one with Shift, which never centres it, though that key is up by now
             asked(true);
+            Key(true, 0x10, 1); fakeinput::Right(true, 20); fakeinput::Right(false, 20); Key(false, 0x10);
+            CHECK(frames(done) && !mgr.GZGetCapture());
             const auto takesRight = [&](bool on) { own([&] { log.takesRight = on; native::PublishToolState(); }); };
             takesRight(true);
             const int rights = log.upR;
@@ -2084,26 +2116,41 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
             shown();
             CHECK(frames(done) && Same(told(log.heard), "s:down/0.1 s:up/0.0 s:move/0.0 s:key/0.0 "));
             // a picture that does not come: what is behind the click goes on after five seconds
+            // (nobody hears that one, also while the city has not taken the wish, and shows the view it was not meant for)
+            for (const bool city : {true, false}) {
+                asked(city);
+                click(); Key(true, 0x43);
+                fakeinput::Later(4900);
+                CHECK(waits());
+                fakeinput::Later(200);
+                CHECK(frames(done) && Same(told(log.heard), "s:key/0.0 "));
+            }
+            // the player goes to another window: that is not kept waiting, and the click before it is nobody's; one after it waits
+            click(); fakeinput::Focus(false); Left(true, 30); Left(false, 30);
+            CHECK(waits() && told(log.heard).empty());
+            shown();
+            CHECK(frames(done) && Same(told(log.heard), "s:down/0.1 s:up/0.0 s:move/0.0 "));
             asked(true);
-            click(); Key(true, 0x43);
-            fakeinput::Later(4900);
-            CHECK(waits());
-            fakeinput::Later(200);
-            CHECK(frames(done) && Same(told(log.heard), "s:key/0.0 "));
             // the city is left: nobody hears of it
             click(); Key(true, 0x43);
             CHECK(waits());
             own([&] { queue.Drop(); native::PublishToolState(); });
             CHECK(!native::InputHeld());
-            // a dialog comes up: that one hears what the player does from then on, and at once
-            click(); Key(true, 0x41);
+            // a dialog comes up: that one hears what the player does from then on, and at once. A drag that waited to end does so, and the release
+            // of a press that is given up is nobody's either
+            shown();
+            Left(true, 20);
+            CHECK(frames(done));
+            told(log.heard);
+            asked(true);
+            fakeinput::Right(true, 20); fakeinput::Right(false, 20); Left(false, 21); Key(true, 0x41); Left(true, 22);
             CHECK(waits());
             told(heard);
             own([&] {
                 int pumps = 0;
                 const auto before = std::exchange(mgr.modalPump, [&] {
                     pump();
-                    if (pumps++ == 0) click(), Text("a");
+                    if (pumps++ == 0) Text("a");
                     if (pumps > 20) mgr.EndModal(nullptr, 1);
                 });
                 auto* dialog = new Dialog(&mgr, heard);
@@ -2116,7 +2163,9 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
                 CHECK(pumps == 2);
             });
             shown();
-            CHECK(frames(done) && Same(told(heard), "dialog:97/0 ") && told(log.heard).find("down") == std::string::npos);
+            CHECK(frames(done) && Same(told(heard), "dialog:97/0 ") && native::g_buttons == 1);
+            Move(23, 1); Left(false, 24);
+            CHECK(frames(done) && Same(told(log.heard), "m:up/0.0 ") && native::g_buttons == 0);
             // a tutorial begins: it hears of the click, once that is over the new view
             asked(true);
             click();
