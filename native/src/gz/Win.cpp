@@ -731,7 +731,7 @@ bool cGZWin::TakesFree(const cGZMessage& message) const {
         const auto* hears = dynamic_cast<const platform::HearsInput*>(filter);
         if (!hears || !(IsKey(message) ? hears->HearsKeysFree(message) : hears->HearsFree(message))) return false;
     }
-    return IsKey(message) ? !accelerator_ && KeyFree(message) : InputFree(message);
+    return IsKey(message) ? !accelerator_ && KeyFree(message) : message.type == kGZMsgDeleteChild || InputFree(message);   // a child that closes: windows only
 }
 
 bool cGZWin::KeyFree(const cGZMessage&) const { return typeid(*this) == typeid(cGZWin); }
