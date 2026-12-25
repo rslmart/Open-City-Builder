@@ -365,6 +365,8 @@ bool cGZMessageServer2::GeneralMessagePostToTarget(cIGZMessage2* message, cIGZMe
     return true;
 }
 
+// Known limit (port): SendGeneralMessages sorts a post without either lock, between general_ and held_ or free_. A cancel on another thread just
+// then misses it. The post has a reference to its target all the while, so that one hears one late message and is not gone.
 bool cGZMessageServer2::CancelGeneralMessagePostsToTarget(cIGZMessageTarget2* target) {
     const auto toTarget = [&](const GeneralMessageTargetInfo& info) { return info.target.get() == target; };
     {

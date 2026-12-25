@@ -329,34 +329,49 @@ int main() {
             CHECK((bar.got == std::vector<std::uint32_t>{13, 12, 12}) && other.got.empty() && (window.got == std::vector<std::uint32_t>{13}));
             // one that goes away first: with its cancelled posts nothing of it is left, the others' stay released; one that cancels nothing is kept until it has heard
             struct Gone final : cIGZMessageTarget2, platform::TurnNeeds {
-                int refs = 1, heard = 0;
+                struct Seen { int heard = 0, ended = 0; };
+                Seen& seen;
+                int refs = 1;
+                explicit Gone(Seen& s) : seen(s) {}
+                ~Gone() { ++seen.ended; }
                 bool QueryInterface(std::uint32_t, void**) override { return false; }
                 std::uint32_t AddRef() override { return ++refs; }
-                std::uint32_t Release() override { return --refs; }
-                bool DoMessage(cIGZMessage2*) override { ++heard; return true; }
+                std::uint32_t Release() override {
+                    const int left = --refs;
+                    if (left == 0) delete this;
+                    return left;
+                }
+                bool DoMessage(cIGZMessage2*) override { ++seen.heard; return true; }
                 Need Needs(cIGZMessage2*) const override { return Need::Free; }
             };
-            static Gone gone;
-            server->HoldForWindows([](cIGZMessageTarget2* target) { return target == &window || target == &bar || target == &gone; });
-            const auto postGone = [&] { std::thread([&] { server->GeneralMessagePostToTarget(twelve, &gone); server->OnTick(0); }).join(); };
+            server->HoldForWindows([](cIGZMessageTarget2* target) { return target == &window || target == &bar || dynamic_cast<Gone*>(target); });
+            const auto postGone = [&](Gone* gone) { std::thread([&] { server->GeneralMessagePostToTarget(twelve, gone); server->OnTick(0); }).join(); };
+            Gone::Seen cancelled, kept, dropped;
             bar.got.clear();
-            postGone();
+            auto* gone = new Gone(cancelled);
+            postGone(gone);
             post();
             server->ReleaseFree();
             post();
-            CHECK(gone.refs == 2 && !server->HoldsLater() && server->HeldCount() == 0);
-            server->CancelGeneralMessagePostsToTarget(&gone);
-            CHECK(gone.refs == 1);
+            CHECK(gone->refs == 2 && !server->HoldsLater() && server->HeldCount() == 0);
+            server->CancelGeneralMessagePostsToTarget(gone);
+            CHECK(gone->refs == 1);
+            gone->Release();   // its owner lets it go
+            CHECK(cancelled.ended == 1);
             server->SendFree();
-            CHECK(gone.heard == 0 && bar.got.size() == 1);   // the second one is not released by it
-            postGone();
-            --gone.refs;   // its owner lets it go
+            CHECK(cancelled.heard == 0 && bar.got.size() == 1);   // the second one is not released by it
+            gone = new Gone(kept);
+            postGone(gone);
+            gone->Release();
+            CHECK(kept.ended == 0);
             server->ReleaseFree();
             server->SendFree();
-            CHECK(gone.heard == 1 && gone.refs == 0);
-            postGone();
+            CHECK(kept.heard == 1 && kept.ended == 1);
+            gone = new Gone(dropped);
+            postGone(gone);
+            gone->Release();
             server->DropHeld();
-            CHECK(gone.heard == 1 && gone.refs == 0);
+            CHECK(dropped.heard == 0 && dropped.ended == 1);
             // what a main side listener only notes for the city: at once on the sending thread, and not again in the turn
             window.got.clear();
             bar.got.clear();
