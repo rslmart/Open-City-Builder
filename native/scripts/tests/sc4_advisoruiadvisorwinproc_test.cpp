@@ -597,6 +597,8 @@ void TestWithoutCity() {
         // A list under way, and the player goes back to all advisors: it is not shown, and the window opens without it.
         proc->ShowWindow();
         sent(kAdvisorWindowAdviceChanged, first, [] {});
+        message = nullptr;   // its copy lets go with the city, too
+        while (!platform::ToolEventQueue().Empty()) std::this_thread::sleep_for(std::chrono::microseconds(200));   // the click is at once, with the city
     }
     const int cleared = list.clears;
     Click(proc, host.all, kAdvisorWindowToAll[0]);
