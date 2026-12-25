@@ -1508,6 +1508,18 @@ void TestDragOverPanel(ToolThread& hooks, IView3DWinHost* host) {
     hooks.HandleToolEvents();
     for (const int x : std::exchange(mgr.posted, {})) mgr.Mouse(kGZMsgMouseMove, x);
     CHECK(log.heard == "m:down m:move m:up m:panel ");
+    log.heard.clear();
+    log.pressed = [&] { city->GZSetCapture(); };
+    mgr.Mouse(kGZMsgMouseDownL, 10);   // heard with the city: the tool takes the mouse itself ...
+    CHECK(log.heard == "m:down " && mgr.GZGetCapture() == city->AsIGZWin());
+    {
+        const platform::CityReleaseWindow free;
+        mgr.Mouse(kGZMsgMouseUpL, 20);   // ... and is let go without it
+        CHECK(!mgr.GZGetCapture());
+    }
+    log.pressed = nullptr;
+    hooks.HandleToolEvents();
+    mgr.posted.clear();
     {
         const platform::CityReleaseWindow free;
         mgr.Mouse(kGZMsgMouseDownL, 10);
