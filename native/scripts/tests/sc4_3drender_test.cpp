@@ -1072,6 +1072,31 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                     CHECK(control->Zoom() == 2 && control->GetCustomMagnification() == (asksOn ? sc4::moderncamera::kMagnificationScalePerWheelNotch : 1.0f));
                 }
             }
+            {   // the Mods window: a step switches the mod off, back to the nearest shipped zoom, and what was asked of it before counts no more
+                const sc4::moderncamera::State state = sc4::moderncamera::g_state;
+                const auto goes = [&](bool mod) {
+                    render->AskCamera({.notches = 9.0f});
+                    render->AskCamera({.on = !mod});   // the last one counts
+                    render->AskCamera({.on = mod});
+                    CHECK(sc4::moderncamera::On() != mod && render->ViewWaits(false) && render->DrawingCauses() == 0);
+                    step([&] { render->TakeViewMail(); publish(); CHECK(render->PictureCauses() == 0); });
+                    CHECK(sc4::moderncamera::On() == mod && takes() && !frame(false).empty() && !render->ViewWaits(false) && render->DrawingCauses() == 0);
+                };
+                render->AskCamera({.level = 2});
+                render->AskCamera({.notches = 6.0f});
+                step([&] { render->TakeViewMail(); });
+                const float tilted = control->PitchAngle();
+                goes(false);
+                CHECK(control->Zoom() == 2 && control->GetCustomMagnification() == 1.0f && control->PitchAngle() != tilted);
+                goes(true);
+                CHECK(control->Zoom() == 2 && control->GetCustomMagnification() == 1.0f && !sc4::moderncamera::g_state.synced);
+                render->AskCamera({.settle = true});   // the view as it is: no pitch of the player's comes of it
+                step([&] { render->TakeViewMail(); publish(); });
+                CHECK(takes() && !frame(false).empty() && !sc4::moderncamera::g_state.synced);
+                const std::uint32_t switched = sc4::moderncamera::g_state.switched;
+                sc4::moderncamera::g_state = state;
+                sc4::moderncamera::g_state.switched = switched;
+            }
             render->AskView({1, 0});
             step([&] { render->TakeViewMail(); publish(); });
             CHECK(takes() && !frame(false).empty());
