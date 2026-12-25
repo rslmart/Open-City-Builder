@@ -4,6 +4,7 @@
 //
 // The window reaches the framework through IWinHtmlHost: the recording canvas / font system / image decoder / WWW system
 // below stand in for the engine, the same way the other control tests replace the window manager.
+#include <array>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -197,6 +198,8 @@ struct Target final : cGZWin {
     using cGZWin::cGZWin;
     std::vector<cGZMessage> got;
     bool claimKeys = false;
+    std::uint32_t city = 0;   // the one message that needs the city
+    bool InputFree(const cGZMessage& message) const override { return message.type != city; }
     bool allowLinkJump = true;
     std::string linkText;
     int invalidations = 0;
@@ -824,6 +827,15 @@ int main() {
     CHECK(!win->PickElement(none, -10, -10));   // outside the window
     CHECK(win->GZOnMouseDownL(-10, -10, 0));
     CHECK(win->GZOnMouseUpL(-10, -10, 0));
+    {   // port (simulation thread): a release and the wheel are as free as what they tell the target, all else of the pointer is the window's own
+        const auto free = [&](std::uint32_t type) { return win->TakesFree(cGZMessage{type, 5, 5, 0}); };
+        const auto needs = [&](std::uint32_t told) { parent->city = told; return std::array{free(kGZMsgMouseUpL), free(kGZMsgMouseWheel)}; };
+        CHECK((needs(0) == std::array{true, true}) && (needs(kWinHtmlMsgLinkJump) == std::array{false, true}));
+        CHECK((needs(kWinHtmlMsgLoadStatus) == std::array{false, true}) && (needs(kWinHtmlMsgKeyDown) == std::array{true, false}));
+        for (const std::uint32_t type : {kGZMsgMouseMove, kGZMsgMouseDownL, kGZMsgMouseEnter, kGZMsgMouseExit, kGZMsgCommand}) CHECK(free(type));
+        CHECK(!free(kGZMsgCharacter));
+        parent->city = 0;
+    }
     CHECK(win->Shutdown());
     {
         gz::cRZSize emptySize{1, 1};
