@@ -17,6 +17,8 @@ scripts/build_linux_game.sh                  # incremental; installs ../bin/open
 scripts/run_tests.sh                         # every unit test, about three minutes
 ```
 
+On a Mac the tests need bash 5 (`brew install bash`). Test runs side by side need a `TMPDIR` each.
+
 The source layout, the tests and the rest of the technical notes are in the
 [wiki](https://github.com/codingncaffeine/Open-City-Builder/wiki).
 
