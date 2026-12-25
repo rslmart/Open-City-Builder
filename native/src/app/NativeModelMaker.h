@@ -53,6 +53,8 @@ void NativeModelLoaderResume();        // kit verb `modelloader`: a held loader 
 // The model maker's hosts and factories, and the renderer its models go into: before the view makes the model maker
 // (DoPreCityInit).
 void InstallModelMakerHosts(sc4::cSC43DRender& render);
+// The city's renderer is going away: the hosts and the models' look listener no longer reach it.
+void ForgetModelMakerRender(const sc4::cSC43DRender* render);
 // cSC4View3DWin::DoPreCityInit's model maker: made (AddRef'd), then initialized; its Shutdown when the view shuts down.
 cIGZUnknown* CreateModelMaker();
 void InitModelMaker(cIGZUnknown* modelMaker);

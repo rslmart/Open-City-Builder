@@ -1274,6 +1274,12 @@ void DetachModelMaker() {   // after DetachEffects stopped the decal effects
     DetachShadowOverlay();
 }
 
+void ForgetModelMakerRender(const sc4::cSC43DRender* render) {
+    if (g_render != render) return;
+    s3d::lookListener = nullptr;
+    g_render = nullptr;
+}
+
 void InstallModelMakerHosts(sc4::cSC43DRender& render) {
     g_render = &render;
     s3d::lookListener = nullptr;   // a tutorial city after another: the thread is hidden, the listener would be the last city's

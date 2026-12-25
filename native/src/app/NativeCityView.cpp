@@ -442,6 +442,7 @@ void ForgetCityRender(sc4::cSC43DRender* render) {
         g_target.control = nullptr;   // the renderer held the camera control
     }
     if (TheCameraHost().render == render) TheCameraHost().render = nullptr;
+    native::ForgetModelMakerRender(render);
 }
 
 sc4::cSTETerrain* CityTerrainOf(cISC4City* cityInterface) {
