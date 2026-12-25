@@ -236,6 +236,23 @@ int main() {
         second.Add(Owner(car));
         CHECK(second.Picture().places[0].number == number && car->Mark().number == number);
     }
+    {   // A click after a picture: the last entry takes the place of one that left, and its number goes with it. One whose owner is no automaton now has none.
+        Scene scene;
+        Scene::Thing& gone = scene.Add(Owner(car));
+        scene.Add(&tree);
+        s3d::cS3DModelInstance* const last = scene.Add(Owner(other)).model;
+        MovingPlace of[2] = {scene.Picture().places[0], scene.Picture().places[1]};
+        const auto models = [&](const MovingPlace& place) {
+            std::vector<s3d::cIS3DModelInstance*> found;
+            scene.movers.ModelsOf({place}, [&](s3d::cIS3DModelInstance* model) { found.push_back(model); });
+            return found;
+        };
+        scene.Remove(gone);
+        CHECK(models(of[0]).empty() && models(of[1]) == std::vector<s3d::cIS3DModelInstance*>{last});
+        last->SetOwner(&tree);
+        scene.Picture();
+        CHECK(models(of[1]).empty());
+    }
     {   // What a step pays for the rows of 2,000 automata among the models of a city of 512: 37,000.
         Scene scene;
         std::vector<cSC4Automaton*> many;
@@ -251,7 +268,17 @@ int main() {
             if (i > 1) least = std::min(least, picture.rowsMs);
         }
         scene::movingMeasured = false;
-        std::printf("2000 automata among 37000 models: writing the rows %.3f ms\n", static_cast<double>(least));
+        std::vector<MovingPlace> near(8);
+        for (std::size_t i = 0; i < near.size(); ++i) near[i].number = many[i * 200]->Mark().number;
+        std::size_t found = 0;
+        double click = 1e9;
+        for (int i = 0; i < 20; ++i) {
+            const double begin = platform::PerfNowMs();
+            scene.movers.ModelsOf(near, [&](s3d::cIS3DModelInstance*) { ++found; });
+            click = std::min(click, platform::PerfNowMs() - begin);
+        }
+        CHECK(found == 160);
+        std::printf("2000 automata among 37000 models: writing the rows %.3f ms, a click's or a mouse move's look for eight %.3f ms\n", static_cast<double>(least), click);
 #if !__has_feature(address_sanitizer) && !__has_feature(thread_sanitizer)
         CHECK(least <= 0.1f);
 #endif

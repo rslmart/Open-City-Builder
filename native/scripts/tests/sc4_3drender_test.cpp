@@ -1553,6 +1553,61 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                     }
                     CHECK(apart > 1.0f);
                 }
+                {   // A press in a follow, the ordinary way: made on the picture's view, handled on the city's, which is further on as the cars are.
+                    FakeModel other, house;
+                    FakeCar second;
+                    second.model = &other, other.owner = &second;
+                    const auto stand = [](FakeModel& m, float x, float y, float z) {
+                        const float at[3] = {x, y, z};
+                        for (int i = 0; i < 3; ++i) m.transform.translation[i] = at[i], m.worldBox.min[i] = at[i] - 4.0f, m.worldBox.max[i] = at[i] + 4.0f;
+                    };
+                    float ahead = start.x + way + 20.0f;
+                    const auto goes = [&] {
+                        drive(16.0f, [&] { stand(other, ahead += 12.0f, start.y, start.z + 30.0f), render->MoveModel(&other); });
+                        CHECK(takes());
+                        shows(1);
+                    };
+                    step([&] {
+                        for (FakeModel* m : {&other, &house}) m->id = m == &other ? 3 : 4, m->properties = m == &other ? 0 : 2, m->SetLook(FakeModel::kCalls);
+                        stand(other, ahead, start.y, start.z + 30.0f), stand(house, start.x + way + 30.0f, start.y, start.z - 30.0f);
+                        CHECK(render->InsertModel(&other) && render->InsertModel(&house));
+                    });
+                    goes(), goes();
+                    for (FakeModel* m : {&moving, &other, &house}) m->radius = 2.5f;
+                    const scene::MovingPlaces& drawn = render->Movers()->drawing.places;
+                    const auto place = [&](platform::ToolEvent& event) {   // as the window's host
+                        const auto [at, view] = render->ViewPlace();
+                        event.view = view, event.viewX = at.x, event.viewY = at.y;
+                    };
+                    for (FakeModel* m : {&moving, &other, &house}) {
+                        cS3DVector3 at{m->transform.translation[0], m->transform.translation[1], m->transform.translation[2]};
+                        for (std::size_t row = 0; row < drawn.Count(); ++row)
+                            if (m != &house && drawn.Number(row) == (m == &moving ? car : second).mark.number) at.x = drawn.At(row, render->Movers()->drawing.fraction).place[0];
+                        CHECK(m == &house || m->transform.translation[0] - at.x > 5.0f);
+                        render->GetViewUtilities()->ProjectPointToViewportCoordinates2D(&at.x);
+                        platform::ToolEvent press{.kind = platform::ToolEventKind::DownL, .x = static_cast<int>(std::lround(at.x)), .y = static_cast<int>(std::lround(at.y))};
+                        place(press);
+                        press.drawn = render->DrawnNear(press.x, press.y);
+                        platform::ToolEventQueue().Push(press);
+                    }
+                    std::vector<s3d::cIS3DModelInstance*> hits;
+                    step([&] {
+                        platform::ToolEventQueue().Drain([&](const platform::ToolEvent& press) {
+                            platform::ToolEvent now;
+                            place(now);
+                            const auto on = press.On(now);
+                            CHECK(on && *on != std::pair(press.x, press.y));
+                            s3d::cIS3DModelInstance*& hit = hits.emplace_back();
+                            if (on && render->Pick(on->first, on->second, nullptr, hit)) hit->Release();
+                        });
+                        moving.radius = 0.0f;
+                        CHECK(render->RemoveModel(&other) && render->RemoveModel(&house));
+                        publish();
+                    });
+                    CHECK((hits == std::vector<s3d::cIS3DModelInstance*>{&moving, &other, &house}));
+                    CHECK(takes());
+                    shows(1);
+                }
                 {   // a named take without a picture leaves the view where it is, and one with a picture has both at their newest place
                     drive(8.0f);
                     CHECK(takes());
@@ -4730,6 +4785,21 @@ int main() {
                             car->radius = still.radius = 0.0f, walker->radius = 4.0f, walker->behind = -30.0f;
                             CHECK((hits({sprite}, [&] { CHECK(render->InsertModel(car)); }) == Models{walker}));
                             walker->radius = walker->behind = 0.0f;
+                            {   // Another leaves after the last picture, and the car's entry, the last now, takes its place: a late click finds it all the same.
+                                car->radius = 4.0f;
+                                shows(-140.0f), shows(0.0f), shows(20.0f);
+                                const auto entry = [](const FakeModel& m) { return static_cast<const SC43DGridElement*>(m.customData)->mover; };
+                                FakeModel& leaves = models[12];
+                                CHECK((hits({click(*car, 20.0f)}, [&] {
+                                    drive(60.0f), publish(), drive(60.0f), publish();
+                                    const std::uint32_t place = entry(leaves);
+                                    CHECK(place != 0 && entry(*car) == render->Movers()->Count());
+                                    render->RemoveModel(&leaves);
+                                    CHECK(entry(*car) == place);
+                                }) == Models{car}));
+                                step([&] { CHECK(render->InsertModel(&leaves)); });
+                                car->radius = 0.0f;
+                            }
                             still.transform = stood;
                             step([&] { place(still, stood.translation[0], stood.translation[2]), render->MoveModel(&still), heading[0] = 0.0f; });
                             shows(-140.0f);

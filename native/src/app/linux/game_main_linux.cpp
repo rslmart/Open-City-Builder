@@ -3718,10 +3718,17 @@ int RunScenario(const std::string& path) {
                     render->GetViewUtilities()->ProjectPointToViewportCoordinates2D(at);
                     const int x = static_cast<int>(at[0]), y = static_cast<int>(at[1]);
                     if (x < gW / 4 || x > gW * 3 / 4 || y < gH / 4 || y > gH * 3 / 4) continue;
+                    platform::ToolEvent press{.kind = platform::ToolEventKind::Call, .x = x, .y = y};
+                    sc4::View3DWinHost()->ViewPlace(press);
                     const auto pick = [=, number = in.places[m.row - 1].number](std::atomic<int>& hits) {
-                        hits += native::PickedAutomaton(x, y) == number, ++found->asked;
+                        platform::ToolEvent now;
+                        sc4::View3DWinHost()->ViewPlace(now);
+                        const auto on = press.On(now);
+                        hits += on && native::PickedAutomaton(on->first, on->second) == number, ++found->asked;
                     };
-                    platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [=] { pick(found->hit); }, .drawn = render->DrawnNear(x, y)});
+                    press.call = [=] { pick(found->hit); };
+                    sc4::View3DWinHost()->DrawnNear(press);
+                    platform::ToolEventQueue().Push(press);
                     platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [=] { pick(found->newest); }});
                     ++clicked;
                     break;

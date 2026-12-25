@@ -137,6 +137,7 @@ public:
             }
             const bool joins = ask.records && !entry.records;
             entry.records = ask.records;
+            entry.row = 0;   // until WritePlaces
             if (!ask.records) {
                 ReadOther(entry, context, ask.inView, picture);
                 if (picture.moving[entry.place].kind == scene::Moving::Kind::Recorded) record(entry.model, entry.place);
@@ -208,13 +209,12 @@ public:
         picture.kept.push_back(entry.handle);
         return static_cast<int>(entry.sent->passes.size());
     }
-    // A click, by the city's owner (cSC43DRender::Pick). The models of these automata, as the last picture met them (one that left since may
-    // have given its place to another's);
+    // A click, by the city's owner (cSC43DRender::Pick). The models of these automata, as the last picture met them, but for those that left;
     template <class Found>
     void ModelsOf(const std::vector<scene::MovingPlace>& automata, Found&& found) const {
-        for (const Rowed& model : rowed_) {
-            const auto is = [&](const scene::MovingPlace& a) { return a.number == model.number; };
-            if (model.mover <= entries_.size() && std::any_of(automata.begin(), automata.end(), is)) found(entries_[model.mover - 1].model);
+        for (const Entry& entry : entries_) {
+            const auto is = [&](const scene::MovingPlace& a) { return a.number == entry.row; };
+            if (entry.row != 0 && std::any_of(automata.begin(), automata.end(), is)) found(entry.model);
         }
     }
     // and for one of an automaton in `drawn`, the way from where it was drawn to where it is now. As its drawing: a sprite only moves.
@@ -273,6 +273,7 @@ private:
         scene::ModelShadow shadow = scene::ModelShadow::Model;
         const cIGZUnknown* noAutomaton = nullptr;  // an owner that was found to be none; only compared
         bool automaton = false;                    // it has had a row
+        std::uint32_t row = 0;                     // the number of its automaton, which has one in the last picture; 0: none
     };
 
     struct Ask {   // a model met in this picture, and what the threads saw of it
@@ -291,7 +292,6 @@ private:
         const bool measured = scene::movingMeasured.load(std::memory_order_relaxed);
         const double begin = measured ? platform::PerfNowMs() : 0.0;
         copies_.clear();
-        rowed_.clear();
         for (const Ask& ask : asks_) {
             if (!ask.placed) continue;   // nearly all: a big city has tens of thousands of models
             Entry& entry = entries_[ask.mover - 1];
@@ -316,7 +316,7 @@ private:
             }
             picture.moving[entry.place].row = mark->row + 1;
             entry.automaton = true;
-            rowed_.push_back({mark->number, ask.mover});
+            entry.row = mark->number;
         }
         for (const Copy& copy : copies_) {   // a few, while somebody drives
             for (const Ask& ask : asks_) {
@@ -331,8 +331,6 @@ private:
     }
     struct Copy { const s3d::cIS3DModelInstance* model; std::uint32_t row; };
     std::vector<Copy> copies_;   // WritePlaces' own
-    struct Rowed { std::uint32_t number, mover; };
-    std::vector<Rowed> rowed_;   // the models that have a row in the last picture, with their automaton's number
     void ReadOther(Entry& entry, SC4DrawContext& context, bool inView, scene::MoverPicture& picture) {
         scene::Moving& moving = picture.moving[entry.place];
         entry.model->GetSortValue(moving.sortValue);   // before a sprite's refresh
