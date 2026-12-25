@@ -175,6 +175,9 @@ public:
         if (decalsStale_ || !SameView(decalView, decalView_.view)) {
             decalView_.Set(decalView);
             decals.draws.clear();
+            // What a far larger build needed goes back once one used less than an eighth of it, as a tape's does (DrawTape.h).
+            constexpr std::size_t kAlwaysKept = (4u << 20) / sizeof(GroundVertex);
+            if (decals.vertices.capacity() > kAlwaysKept && decals.vertices.size() < decals.vertices.capacity() / 8) std::vector<GroundVertex>().swap(decals.vertices);
             decals.vertices.clear();
             decalsUsed.clear();
             Source source{*this, in, decalsUsed};
