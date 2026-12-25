@@ -28,10 +28,12 @@
 #include "sc4/WinMapView.h"
 #include "sc4/UndergroundCustomView.h"
 #include "gz/GZCOM.h"
+#include "render/scene/MovingRow.h"
 #include "sc4/ComplexViewOccupantFilter.h"
 #include "gz/Buffer.h"
 #include "sc4/GrowthDeveloper.h"
 #include "sc4/cSC4SimGrid.h"
+#include "city_owner.h"
 
 using namespace sc4;
 
@@ -648,7 +650,7 @@ void TestMessageTarget() {
     CHECK(f.view->DoMessage(static_cast<cIGZMessage2*>(deactivate)));
     CHECK(!f.view->viewActive());
     CHECK(f.host.animationRemoves == 1);
-    CHECK(f.view->Needs(activate) == platform::TurnNeeds::Need::Free && f.view->Needs(deactivate) == platform::TurnNeeds::Need::Free);   // no turn for any
+    CHECK(f.view->Needs(activate) == platform::ListenerNeeds::Need::Free && f.view->Needs(deactivate) == platform::ListenerNeeds::Need::Free);   // no turn for any
 
     // The moved notification marks the view dirty when the two payload rectangles differ in their second int.
     f.view->Init();   // already started, no-op
@@ -658,7 +660,7 @@ void TestMessageTarget() {
     int rectB[4] = {0, 8, 10, 10};
     moved->SetVoid1(rectA);
     moved->SetVoid2(rectB);
-    CHECK(f.view->Needs(moved) == platform::TurnNeeds::Need::No);   // the step sees a turned map itself
+    CHECK(f.view->Needs(moved) == platform::ListenerNeeds::Need::No);   // the step sees a turned map itself
     CHECK(f.view->DoMessage(static_cast<cIGZMessage2*>(moved)));
     CHECK(f.view->isDirty());
     activate->Release();
@@ -774,32 +776,27 @@ struct SimThread final : platform::CityWorkerHooks {
     double MsUntilTick() override { return 0; }
     std::uint32_t Tick(std::uint32_t) override { return 0; }
     void HandleToolEvents() override {
-        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
+        platform::ToolEventQueue().Drain([](const platform::ToolEvent& event) { event.call(); });
     }
     void Step() override {
+        if (!now) return;   // a test without the clock wants none
         *now += 500;
         native::PumpStepTicks(500);
         native::TickAnimation(&IsWindow);
         ++steps;
     }
-    // The main thread's frames beside so many steps. It never has the city; returned: how many of the frames wait for a turn.
-    int Frames(int count, bool replies = true) {
-        auto& city = platform::CityLockData();
-        city.stepsHere = city.stepsAlone = true;
-        int waits = 0;
+    // The main thread's frames beside so many steps. It never has the city.
+    void Frames(int count, bool replies = true) {
         {
-            const platform::CityReleaseWindow free;
+            const WithoutCity free;
             const double limit = platform::PerfNowMs() + 20000;
             for (const int until = steps + count; steps < until && platform::PerfNowMs() < limit;) {
-                native::TickWindows(false);
-                waits += native::WindowTickWaits();
+                native::TickWindows();
                 if (replies) platform::ToolReplyQueue().Run();
                 std::this_thread::yield();
             }
         }
-        city.stepsHere = city.stepsAlone = false;
         if (replies) platform::ToolReplyQueue().Run();
-        return waits;
     }
 };
 void TestViewSwitchOnSimThread() {
@@ -824,7 +821,7 @@ void TestViewSwitchOnSimThread() {
     tick.SetType(kWinMapMsgAnimationTick);
     // The calls are made on the simulation thread while the main thread, without the city, goes on with its frames' ticks.
     const auto onSim = [&](std::initializer_list<std::function<void()>> works) {
-        const platform::CityReleaseWindow free;
+        const WithoutCity free;
         for (const std::function<void()>& work : works) {
             platform::ToolEvent call{platform::ToolEventKind::Call};
             call.call = work;
@@ -865,14 +862,14 @@ void TestClicksWithoutCity() {
     f.child(kWinMapIdLegendPanel)->SetFlag(kWinVisible, true);
     SimThread hooks;
     platform::CityLockData().quit = false;   // the thread's end of before
-    platform::CityLockData().parkDepth = platform::CityLockData().nest = 0;
+    platform::CityLockData().parkDepth = 0;
     platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
     f.view->DoMessage(static_cast<cIGZMessage2*>(&activate));
     f.view->SetBaseView(0x18);
     const auto button = [](std::uint32_t id) { return cGZMessage{kGZMsgCommand, 0x287259f6, id, 0}; };
-    CHECK(f.view->InputFree(button(0x500b)) && f.view->InputFree(button(0x8101)) && !f.view->InputFree(button(kWinMapIdRefresh)));   // the last ends the tool
+    CHECK(f.view->InputFree(button(0x500b)) && f.view->InputFree(button(0x8101)) && f.view->InputFree(button(kWinMapIdRefresh)));
     {
-        const platform::CityReleaseWindow free;
+        const WithoutCity free;
         std::atomic<bool> hold{true}, done{false};
         // `clicks` while the simulation thread is busy, then what they asked for made, and shown in the next frame
         const auto asked = [&](const std::function<void()>& clicks, const std::function<void()>& meanwhile) {
@@ -915,6 +912,8 @@ void TestViewInStep() {
     second.cells = SC4CellRect{2, 2, 2, 2};
     native::StopAnimationTicks();
     CHECK(native::StartAnimationTicks());
+    const std::uint32_t noted = scene::movingTicks.count;
+    CHECK(native::TickAnimation(&SimThread::IsWindow) != 0 && scene::movingTicks.count == noted);   // no thread: nothing is noted
     {
         Fixture f;
         f.host.realTicks = true;
@@ -942,39 +941,45 @@ void TestViewInStep() {
         hooks.now = &f.host.now;
         platform::CityLockData().quit = false;   // the first thread's end
         platform::CityLockData().parkDepth = 0;
-        platform::CityLockData().nest = 0;
         platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
         f.view->DoMessage(static_cast<cIGZMessage2*>(&activate));
         const auto call = [](std::function<void()> work) { platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = std::move(work)}); };
 
         // A tool opens the view before the mini map has said its size: the window's tick asks, and a step draws the overlay.
         call([&] { f.view->SetDataView(7); });
-        CHECK(hooks.Frames(1) == 0 && f.host.sink.overlay == nullptr);
+        const double began = platform::PerfNowMs();
+        hooks.Frames(1);
+        CHECK(f.host.sink.overlay == nullptr);
+        CHECK(scene::movingTicks.count > noted && scene::movingTicks.at >= began && scene::movingTicks.at <= platform::PerfNowMs());   // for the automata's rows
         f.host.sink.width = f.host.sink.height = 16;
-        CHECK(hooks.Frames(4) == 0 && f.host.sink.overlays == 1 && f.host.sink.overlay != nullptr);
+        hooks.Frames(4);
+        CHECK(f.host.sink.overlays == 1 && f.host.sink.overlay != nullptr);
         CHECK(first.highlight == 1 && first.refs == 2 && FakeEffect::alive == effects + 1);
-        // Another plant and none of the first: marked, unmarked and drawn, without a turn.
+        // Another plant and none of the first: marked, unmarked and drawn, without the city.
         f.host.highlights = {WinMapHighlight{&second, 10.0f}};
-        CHECK(hooks.Frames(4) == 0);
+        hooks.Frames(4);
         CHECK(first.highlight == 0 && first.refs == 1 && second.highlight == 1 && f.host.sink.overlays == 2);
         // Drawn again with the same pixels, for a message and a turned map: nothing is sent.
         int drawn = f.host.mapBuffers;
         f.view->DoMessage(static_cast<cIGZMessage2*>(&moved));
-        CHECK(hooks.Frames(4) == 0 && f.host.mapBuffers == drawn + 1 && f.host.sink.overlays == 2);
+        hooks.Frames(4);
+        CHECK(f.host.mapBuffers == drawn + 1 && f.host.sink.overlays == 2);
         f.host.rotation = 1;
-        CHECK(hooks.Frames(4) == 0 && f.host.mapBuffers == drawn + 2 && f.host.sink.overlays == 2);
+        hooks.Frames(4);
+        CHECK(f.host.mapBuffers == drawn + 2 && f.host.sink.overlays == 2);
         f.host.rotation = 0;
         // A tool leaves the view and comes back, again and again, while the main thread ticks its windows (the thread check).
         for (int i = 0; i < 10; ++i) {
             call([&] { f.view->SetDataView(0); });
             call([&] { f.view->SetDataView(7); });
-            CHECK(hooks.Frames(1) == 0);
+            hooks.Frames(1);
         }
         call([&] {
             f.host.highlights.clear();   // no view, no highlights
             f.view->SetDataView(0);
         });
-        CHECK(hooks.Frames(2) == 0 && f.host.sink.overlay == nullptr);
+        hooks.Frames(2);
+        CHECK(f.host.sink.overlay == nullptr);
         CHECK(second.highlight == 0 && second.refs == 1 && FakeEffect::alive == effects);
         // The window goes with a view open, and no step reaches it any more.
         f.host.highlights = {WinMapHighlight{&first, 10.0f}};
@@ -982,7 +987,8 @@ void TestViewInStep() {
         f.view->Shutdown();
         CHECK(first.highlight == 0 && first.refs == 1 && FakeEffect::alive == effects && f.host.stepTicks == 0);
         drawn = f.host.mapBuffers;
-        CHECK(hooks.Frames(3) == 0 && f.host.mapBuffers == drawn);
+        hooks.Frames(3);
+        CHECK(f.host.mapBuffers == drawn);
         native::StopAnimationTicks();
         platform::CityShutdownRelease();
     }
@@ -1006,7 +1012,6 @@ void TestLateOverlay() {
     hooks.now = &f.host.now;
     platform::CityLockData().quit = false;   // the thread's end of before
     platform::CityLockData().parkDepth = 0;
-    platform::CityLockData().nest = 0;
     platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
     const auto send = [&](std::uint32_t type) {
         cRZMessage2Standard message;

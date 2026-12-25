@@ -195,17 +195,10 @@ public:
     // State the tests and platform managers read.
     cIGZWin* ModalWindow() const { return modal_.get(); }
     cIGZWin* MouseWindow() const { return mouse_.get(); }
-    // Port (built-in mod "simthread"): a mouse message in ProcessMouseMessage's form, not sent yet. Null: all windows that would hear of it, or of
-    // what it brings about, handle it without the city (cGZWin::TakesFree); else the first that does not.
-    cIGZWin* NeedsCity(cGZMessage message) const;
-    cIGZWin* KeyNeedsCity(cGZMessage message) const;   // ... the same of a key or a character, in ProcessKeyboardMessage's form
     // Port: ProcessKeyboardMessage's end for a key that `from` has had: the unhandled form to the windows above it, up to the modal window, then
     // to the key filters.
     bool PassUnhandledKey(cIGZWin* from, cGZMessage& unhandled);
-    // The posted messages, the first ones, whose target takes them without the city (a catalog's click, a menu's scroll, a button's flash); what
-    // they post in turn waits for the next call, but for a command. False: a command waits for the city.
-    bool PumpFreePosted();
-    cIGZWin* PostedNeedsCity() const;   // whom the first of them is for, if that one needs the city (the main window: all of them)
+    bool CommandPosted();   // port: one of the posted messages is a command
     cIGZFrameWork* FrameworkPtr() const { return framework_; }
     bool IsInitialised() const { return initialised_; }
     // The behaviour switches at +0x270..+0x276 (constructor values: 1,0,1,1,1,0,1).

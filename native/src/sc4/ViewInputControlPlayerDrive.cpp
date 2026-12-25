@@ -613,10 +613,6 @@ void TraceDriveKey(std::uint32_t key, int command, bool down) {
 }
 }  // namespace
 
-bool cSC4ViewInputControlPlayerDrive::TakesKeyOnSimThread(std::uint32_t key, std::uint32_t) {
-    return key == 0x1b || (g_host && g_host->DriveCommandForKey(key) != static_cast<int>(kPlayerDriveCommandCount));
-}
-
 // 0x004b5fb2: a repeated key (bit 0x40000000) is swallowed; Escape ends the tool; outside a mission countdown the scripts'
 // key map gives the command, its key effect runs and, unless that overrides it, the command.
 bool cSC4ViewInputControlPlayerDrive::OnKeyDown(std::uint32_t key, std::uint32_t modifiers) {

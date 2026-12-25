@@ -247,9 +247,9 @@ private:
 };
 
 // Port: the one the game makes. With the simulation thread it is the city's (CitySide): the queue is kept and the tick posts itself again
-// there, also while the game is paused, and only a popup that can open now is the main thread's (AskInTurn), the whole tick with it. On the
+// there, also while the game is paused, and only a popup that can open now is the main thread's (AskPlayer), the whole tick with it. On the
 // main thread, and with the mod off, it is the class above. (Apart, for the layout above.)
-class cSC4AdvisorPopupTrackerInTurns final : public cSC4AdvisorPopupTracker, public platform::CitySide {
+class cSC4AdvisorPopupTrackerOfCity final : public cSC4AdvisorPopupTracker, public platform::CitySide {
 public:
     bool DoMessage(cIGZMessage2* message) override;
 

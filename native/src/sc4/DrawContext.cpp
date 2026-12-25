@@ -10,10 +10,12 @@
 #include <cstring>
 #include <new>
 #include <type_traits>
+#include <utility>
 
 #include "gz/GZCOMInterface.h"
 #include "platform/CityLock.h"
 #include "render/scene/GroundDrawing.h"
+#include "render/scene/MoverDrawing.h"
 #include "s3d/S3DMath.h"
 
 // cISC4Occupant is only needed for the debug bounding-box path of RenderModelInstance; its header pulls in
@@ -1189,6 +1191,31 @@ bool SC4DrawContext::ProjectAhead(const float* point, float scale) {
     return true;
 }
 
+void SC4DrawContext::Ride(const scene::MovingRide& ride) {
+    if (ride.number == 0) return;
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, Tape::Data) { c.Ride(ride); });
+    if (!rides_) return;
+    const scene::MovingShift shift = rides_->shiftOf(ride);
+    if (shift.moves) Shift(&shift);
+}
+
+void SC4DrawContext::EndRide(const scene::MovingRide& ride) {
+    if (ride.number == 0) return;
+    if (tape_) return tape_->Put([](SC4DrawContext& c, Tape::Data) { c.Shift(nullptr); });
+    Shift(nullptr);
+}
+
+// By the camera's view, which all that is drawn goes through. The driver has the view's matrix afterwards if it had it before.
+void SC4DrawContext::Shift(const scene::MovingShift* by) {
+    if (!camera_ || !rides_ || (!by && !rides_->shifted)) return;
+    if (by) rides_->view = camera_->ViewXform();
+    cS3DTransform view = rides_->view;
+    if (by) nS3D::MultiplyTransform(view, scene::Shifted(cS3DTransform{}, *by));
+    camera_->SetViewXform(view);
+    rides_->shifted = by != nullptr;
+    if (std::exchange(modelViewValid_, false)) ResetModelViewTransform();
+}
+
 void SC4DrawContext::RecordStart() {
     if (!tape_) return;
     tape_->replayed = true;
@@ -1229,6 +1256,7 @@ SC4DrawContext::Kept SC4DrawContext::Keep(const void* memory, std::size_t bytes)
 }
 SC4DrawContext::Kept SC4DrawContext::KeepVertices(std::uint32_t first, std::uint32_t count) {
     const auto stride = static_cast<std::size_t>(driver_->VertexFormatStride(static_cast<std::uint32_t>(tape_->format)));
+    tape_->shapes = true;
     return Keep(static_cast<const std::byte*>(tape_->vertices) + first * stride, count * stride);
 }
 
@@ -1266,6 +1294,7 @@ SC4DrawContext::TapeMesh SC4DrawContext::KeepMesh(const SC4Mesh& mesh) {
     if (!mesh.draws || !mesh.draws->begin) return kept;
     kept.hasDraws = true;
     kept.drawCount = static_cast<std::size_t>(mesh.draws->end - mesh.draws->begin);
+    if (kept.drawCount != 0) tape_->shapes = true;
     if (tape_->summing) tape_->Note(mesh.draws->begin, kept.drawCount * sizeof(SC4MeshDrawRecord));
     kept.draws = tape_->Keep(mesh.draws->begin, kept.drawCount * sizeof(SC4MeshDrawRecord));
     if (!mesh.indexGroup) return kept;

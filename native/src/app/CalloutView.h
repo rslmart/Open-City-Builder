@@ -2,13 +2,18 @@
 // UpdateResidence): text font style, icon, background image (-1, -1), text, point of interest, and the window's ChildAdd on
 // the city view, ShowWindow, SendToBack and HideWindow.
 // Port (built-in mod "simthread"): the box is a window, and a sim makes, moves or hides it from the simulation thread too (its panel tracks it,
-// the camera follows it, its house is demolished). There the main thread makes the call in its next frame, without a turn: it needs nothing of the city
+// the camera follows it, its house is demolished). There the main thread makes the call in its next frame, without the city: it needs nothing of the city
 // (platform/ToolEvents.h, ToolReplies). The call holds the box, so the count of references is both threads'.
+// It is placed over the sim's house in the city's view; the drawing's is on its way there in a follow or a scroll, so each picture moves the box
+// by what is between the two (FollowView).
 #pragma once
 
 #include <atomic>
+#include <cmath>
 #include <memory>
+#include <optional>
 #include <utility>
+#include <vector>
 
 #include "platform/ToolEvents.h"
 #include "rz/cRZAutoRefCount.h"
@@ -28,7 +33,10 @@ public:
         OnBox([create](CalloutView& self) { self.box_ = create(); });
     }
     ~CalloutView() {   // a window ends on the main thread, whoever lets go last
-        if (box_) platform::ToolReplyQueue().Make([box = std::shared_ptr<sc4::cISC4WinCalloutBox>(box_, [](auto* b) { b->Release(); })] {});
+        if (box_) platform::ToolReplyQueue().Make([box = std::shared_ptr<sc4::cISC4WinCalloutBox>(box_, [](auto* b) {
+            std::erase_if(placed_, [b](const Placed& placed) { return placed.box == b; });
+            b->Release();
+        })] {});
     }
     bool QueryInterface(std::uint32_t iid, void** out) override { return box_ && box_->QueryInterface(iid, out); }
     std::uint32_t AddRef() override { return ++refs_; }
@@ -46,7 +54,26 @@ public:
         cRZPoint point;
         point.x = static_cast<std::int32_t>(xy[0]);
         point.y = static_cast<std::int32_t>(xy[1]);
-        OnBox([point](CalloutView& self) { self.box_->SetPointOfInterest(point); });
+        std::optional<Place> view;
+        if (viewPlace && platform::CitySimBeside()) view = viewPlace();
+        OnBox([point, view](CalloutView& self) {
+            self.box_->SetPointOfInterest(point);
+            if (!view) return;
+            std::erase_if(placed_, [&](const Placed& placed) { return placed.box == self.box_; });
+            placed_.push_back({self.box_, point, *view});
+        });
+    }
+    // The main thread's, before what is drawn in the view `drawn`. That of another zoom or rotation says nothing: the box stays where it was put.
+    using Place = std::pair<cS3DVector2, std::uint32_t>;   // cSC43DRender::ViewPlace
+    static inline Place (*viewPlace)() = nullptr;          // the caller's (app/NativeModelMaker.cpp, with the mod on)
+    static void FollowView(const Place& drawn) {
+        for (const auto& [box, point, view] : placed_) {
+            if (view.second != drawn.second) continue;
+            cRZPoint at = point;
+            at.x -= static_cast<std::int32_t>(std::lround(drawn.first.x - view.first.x));
+            at.y += static_cast<std::int32_t>(std::lround(drawn.first.y - view.first.y));
+            box->SetPointOfInterest(at);
+        }
     }
     void AddToView() override { OnBox([](CalloutView& self) { NativeViewAddChildWindow(self.box_->AsIGZWin()); }); }
     void Show() override { OnBox([](CalloutView& self) { if (cIGZWin* w = self.box_->AsIGZWin()) w->ShowWindow(); }); }
@@ -59,6 +86,8 @@ private:
         platform::ToolReplyQueue().Make([self = cRZAutoRefCount<CalloutView>(this), call = std::move(call)] { call(*self.get()); });
     }
     sc4::cISC4WinCalloutBox* box_ = nullptr;   // the main thread's
+    struct Placed { sc4::cISC4WinCalloutBox* box; cRZPoint point; Place view; };
+    static inline std::vector<Placed> placed_;   // the main thread's: gone with the box
     std::atomic<std::uint32_t> refs_{0};
 };
 

@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <string>
 
 #include "platform/Unwired.h"
@@ -440,7 +441,16 @@ void cSC4ModelBasedParticlesEffect::UpdateActiveParticles() {
 void cSC4ModelBasedParticlesEffect::RenderActiveParticles(IParticlesDrawContext* context) {
     SC4DrawContext* draw = context ? context->DrawContext() : nullptr;
     box_ = cS3DBoundingBox{{1, 1, 1}, {0, 0, 0}};
-    for (cSCParticle* raw : particles_) DrawParticle(MB(raw), draw);
+    std::optional<scene::MovingCarrier> carries;   // port: the effects on its particles ride as those do
+    int index = 0;
+    for (cSCParticle* raw : particles_) {
+        if (carried_.number != 0 && index++ == carried_.from) {
+            carries.emplace(carried_);
+            if (context) context->Ride(carried_);
+        }
+        DrawParticle(MB(raw), draw);
+    }
+    if (carries && context) context->EndRide(carried_);
     if (context) context->ResetShade();
     if (!(box_.min[0] > box_.max[0]) && !description_->sizeCurve.empty()) {
         const float grow = static_cast<float>(static_cast<double>(modelExtent_ * description_->sizeCurve[0]) * kSizeUnit);

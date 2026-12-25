@@ -4,12 +4,14 @@
 #include "platform/PerfLog.h"
 #include "platform/SimClock.h"
 #include "platform/SimProfile.h"
+#include "app/CalloutView.h"
 #include "app/FshTexture.h"
 #include "app/NativeCityView.h"
 #include "app/NativeWinMgr.h"
 #include "gz/Cursor.h"
 #include "app/NativeMods.h"
 #include "app/NativeAnimationTicks.h"
+#include "app/NativeAutomataViews.h"
 #include "app/NativeCity.h"
 #include "rz/cRZVersion.h"
 #include "sc4/Exemplar.h"
@@ -48,6 +50,7 @@
 #include "app/NativeSceneTextures.h"
 #include "app/NativeShadowOverlay.h"
 #include "app/TextureHold.h"
+#include "app/TextureRelease.h"
 #include "app/NativeTerrainView.h"
 #include "app/NativeUi.h"
 #include "gz/cGZPersistResourceManager.h"
@@ -244,7 +247,8 @@ struct LotTexture {
     TextureHold hold;    // uses: the binding's own count
     std::size_t bytes = 0;
 };
-std::map<std::uint32_t, std::unique_ptr<LotTexture>>& g_lotTextures = *new std::map<std::uint32_t, std::unique_ptr<LotTexture>>;   // as g_textureRecords
+using LotTextures = std::map<std::uint32_t, std::unique_ptr<LotTexture>>;
+LotTextures& g_lotTextures = *new LotTextures;   // as g_textureRecords
 const sc4::CellTextureBinding* LotTextureBinding(std::uint32_t instance) {
     auto& slot = g_lotTextures[instance];
     if (!slot) {
@@ -284,7 +288,7 @@ void LoadSceneTexture(const scene::TextureKey& key) {
 // Every frame of an FSH {0x7ab50e44, group, instance} as a driver texture, in file order (an animated texture binding: the
 // water ripples cycle through them). Kept for the process: few, and their users keep the numbers; empty when the resource is missing.
 const std::vector<std::uint32_t>& FrameTextureIds(std::uint32_t group, std::uint32_t instance) {
-    platform::AssertCityOwner("FrameTextureIds");   // the cache: the lava's and the ripples' ticks, and their drawing before a turn ends
+    platform::AssertCityOwner("FrameTextureIds");   // the cache: the lava's and the ripples' ticks, and their drawing with the city
     static std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<std::uint32_t>> cache;
     auto found = cache.find({group, instance});
     if (found != cache.end()) return found->second;
@@ -1319,6 +1323,8 @@ void InstallModelMakerHosts(sc4::cSC43DRender& render) {
     s3d::lookListener = nullptr;   // a tutorial city after another: the thread is hidden, the listener would be the last city's
     if (platform::SimThreadActive()) {
         static MoverModels moverModels;
+        MoverModels::followed = &FollowedAutomaton;
+        CalloutView::viewPlace = [] { return g_render ? g_render->ViewPlace() : CalloutView::Place{}; };
         render.EnableMovers(moverModels);
         s3d::lookListener = [](s3d::cIS3DModelInstance* model) { if (g_render) g_render->SceneModelChanged(model); };
     }
@@ -1423,7 +1429,7 @@ void ExtractGroundScene(sc4::cSC43DRender& render) {
 }
 void PublishStepPicture() {
     sc4::cSC43DRender* render = CityRenderer();
-    if (!platform::CityLockData().stepsAlone || !render || !g_groundScene || Terrain() != &g_groundScene->Terrain()) return;
+    if (!platform::CityStepsNow() || !render || !g_groundScene || Terrain() != &g_groundScene->Terrain()) return;
     if (!render->StepContext()) return;
     ExtractGround(*render, {});   // the rows are the drawing's: FollowDrawnView
     render->PublishPicture();
@@ -1460,9 +1466,16 @@ void ReportModelMaker() {
 }  // namespace native
 
 namespace native {
+namespace {
+TextureRelease<TextureRecords, LotTextures> g_textureRelease(g_textureRecords, g_lotTextures, g_sceneTextures, kLotTextureGroup);
+cStaticScene* CityStatics() { return CityRenderer() ? CityRenderer()->Statics() : nullptr; }
+}  // namespace
 void LoadWantedTextures() {
     platform::AssertCityOwner("LoadWantedTextures");
-    for (const scene::TextureKey& key : g_sceneTextures.TakeWanted()) LoadSceneTexture(key);
+    for (const scene::TextureKey& key : g_sceneTextures.TakeWanted()) {
+        g_textureRelease.Missed(key);
+        LoadSceneTexture(key);
+    }
 }
 void HoldModelTexture(std::uint64_t binding, int by) {
     auto* texture = reinterpret_cast<TextureBinding*>(binding);
@@ -1470,81 +1483,18 @@ void HoldModelTexture(std::uint64_t binding, int by) {
     if (by > 0 && !texture->own) platform::AssertCityOwner("HoldModelTexture");
     texture->hold.uses += by;
 }
-
 std::uint64_t ModelTextureKey(std::uint64_t binding) {
     const auto* texture = reinterpret_cast<const TextureBinding*>(binding);
     return texture ? std::uint64_t{texture->group} << 32 | texture->instance : 0;
 }
-namespace {
-struct CachePass : TexturePass {   // app/TextureHold.h; the city's
-    std::pair<std::uint32_t, std::uint32_t> model = {};  // where the next piece of the part goes on
-    std::size_t cell = 0;
-    std::uint32_t lot = 0;
-    std::size_t count = 0, bytes = 0;   // that went
-    double longestPiece = 0.0, longestDeletes = 0.0;   // ms
-} g_texturePass;
-}  // namespace
-// Message 0xba44eb51, on the city's owner. With the simulation thread that is not the thread that draws: it only starts the pass.
-void AskTextureRelease() {
-    platform::AssertCityOwner("AskTextureRelease");
-    if (g_texturePass.part != TexturePass::kParts) return;
-    g_texturePass = {};
-    g_texturePass.part = TexturePass::kRecords;
-}
-// In each turn of the main thread, which draws and owns the textures: a piece of the pass, before the turn's picture (a picture that
-// names a deleted texture is made anew in the same turn: cTextureQueue::Freed).
+void AskTextureRelease() { g_textureRelease.Ask(); }   // message 0xba44eb51, on the city's owner
 void ReleaseUnusedTextures() {
-    platform::AssertCityOwner("ReleaseUnusedTextures");
-    platform::AssertMainSide("ReleaseUnusedTextures");
-    CachePass& pass = g_texturePass;
-    if (!g_driver || pass.part == TexturePass::kParts) return;
-    TexturePiece piece;
-    const int zoom = TextureZoom();
-    cStaticScene* statics = CityRenderer() ? CityRenderer()->Statics() : nullptr;
-    const auto more = [&] { return !piece.Over(); };
-    double deletes = 0.0;
-    const auto drop = [&](const std::uint32_t* ids, std::size_t count, std::size_t bytes) {
-        const double begin = piece.Ms();
-        g_driver->DeleteTextures(static_cast<int>(count), ids);
-        deletes += piece.Ms() - begin;
-        for (std::size_t i = 0; i < count; ++i) OCB_LIVE_DEC("gltex_cached");
-        piece.Took(count);
-        pass.count += count;
-        pass.bytes += bytes;
-    };
-    pass.Go(TexturePass::kRecords, piece, [&] { return !statics || statics->FreeReplaced(more); });
-    pass.Go(TexturePass::kModels, piece, [&] {
-        return SweepTextures(g_textureRecords, pass.model, piece, [&](const auto&, TextureBinding& binding) {
-            if (binding.id == 0 || !binding.hold.Gone(scene::TextureUses::Named(binding.id), zoom)) return false;   // a missing one costs nothing
-            if (binding.lit) --binding.lit->hold.uses;
-            drop(&binding.id, 1, binding.bytes);
-            return true;
-        });
-    });
-    pass.Go(TexturePass::kCells, piece, [&] { return !statics || statics->drawing.KeepZoom(zoom, pass.cell, more); });
-    pass.Go(TexturePass::kLots, piece, [&] {
-        return SweepTextures(g_lotTextures, pass.lot, piece, [&](std::uint32_t instance, LotTexture& lot) {
-            lot.hold.uses = lot.binding.uses;
-            const bool named = std::any_of(lot.ids.begin(), lot.ids.end(), [&](std::uint32_t id) {
-                return scene::TextureUses::Named(id) || (statics && statics->drawing.Names(id));
-            });
-            if (lot.ids.empty() || !lot.hold.Gone(named, zoom)) return false;
-            drop(lot.ids.data(), lot.ids.size(), lot.bytes);   // the game's have 8 frames at most
-            if (lot.told) g_sceneTextures.Forget({kLotTextureGroup, instance});
-            return true;
-        });
-    });
-    pass.longestPiece = std::max(pass.longestPiece, piece.Ms());
-    pass.longestDeletes = std::max(pass.longestDeletes, deletes);
-    if (pass.part != TexturePass::kParts) return;
-    // Those that waited for a picture (TextureTable.h) since the last line, so the pass's last ones are in the next line.
-    pass.longestDeletes = std::max(pass.longestDeletes, std::exchange(gd::cTextureQueue::longestDeletes, 0.0));
-    if (platform::PerfLogOn())
-        platform::PerfNote("textures released: %zu, %.1f MB; longest piece %.2f ms (records %.2f, models %.2f, cells %.2f, lots %.2f), deletes %.2f ms; kept %zu of models and networks, %zu of lots",
-                           pass.count, static_cast<double>(pass.bytes) / 1048576.0, pass.longestPiece, pass.longest[TexturePass::kRecords],
-                           pass.longest[TexturePass::kModels], pass.longest[TexturePass::kCells], pass.longest[TexturePass::kLots], pass.longestDeletes,
-                           g_textureRecords.size(), g_lotTextures.size());
+    if (g_driver) g_textureRelease.Here(CityStatics(), TextureZoom(), *g_driver);
 }
+void ReleaseTexturesInStep() {
+    if (g_driver) g_textureRelease.InStep(CityStatics(), TextureZoom(), *g_driver);
+}
+void ReleaseDrawnTextures() { ReleaseDrawn(g_sceneTextures, CityStatics(), TextureZoom()); }   // the zoom is the drawing's own here
 const scene::Texture* SceneTexture(const scene::TextureKey& wanted, scene::TextureKey& drawn, const scene::Handle& asker) {
     return g_sceneTextures.Ask(wanted, drawn, asker, [](const scene::TextureKey& key) {
         if (!platform::OwnsCityLock()) return false;

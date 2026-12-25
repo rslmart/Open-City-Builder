@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "render/scene/DrawTape.h"
+#include "render/scene/MovingRow.h"
 #include "s3d/MaterialManager.h"
 #include "s3d/ModelInstance.h"
 #include "sc4/DrawContext.h"
@@ -31,8 +32,14 @@ public:
     // when it is in view and left alone otherwise.
     virtual bool IsSprite(s3d::cIS3DModelInstance* model) = 0;
     virtual bool ReadSprite(s3d::cIS3DModelInstance* model, SC4DrawContext& context, bool inView, scene::Sprite& out) = 0;
+    // What its Pick goes by, its corners, stands where it was looked at last: how far that is from its place.
+    virtual cS3DVector3 SpriteBehind(s3d::cIS3DModelInstance*) { return {}; }
     // An animation: its records change without a report to the renderer.
     virtual bool IsAnimated(s3d::cIS3DModelInstance*) { return false; }
+    // Whether a model's owner is an automaton: its mark, and in `out` its row but for the number; copy: its see-through copy, which has no
+    // owner, if there is one. Null: it is something else.
+    virtual scene::MovingMark* ReadPlace(cIGZUnknown* /*owner*/, scene::MovingPlace& /*out*/, const s3d::cIS3DModelInstance*& /*copy*/) { return nullptr; }
+    virtual bool Drives() { return false; }   // the player drives the one that the view follows
     // A ground texture (sc4::cSC4CellTextureModel). ReadCell: its record; false: `again`, and nothing that `told` does not cover has
     // changed. drawnLiveToo: SC4_SCENECHECK, where the model goes on drawing itself beside its record. DrawCell needs no city; 2: it
     // wants another pass.

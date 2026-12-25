@@ -1219,6 +1219,66 @@ int main() {
             CHECK(driver.interleaved.size() == 1 && std::memcmp(driver.interleaved[0].data, replayed ? "of the first" : "of a new one", 12) == 0);
         }
 
+        // Port: what rides on an automaton. Without one nothing goes on the tape; where the automata's places are not known nothing is called.
+        {
+            Driver driver;
+            SC4DrawContext dc;
+            dc.SetDriver(&driver);
+            s3d::cS3DCamera camera;
+            camera.LookAt(cS3DVector3{3.0f, 0.0f, 4.0f}, cS3DVector3{0.0f, 1.0f, 0.0f});
+            const cS3DTransform view = camera.ViewXform();
+            dc.SetCamera(&camera);
+            scene::MovingRide ride;
+            SC4DrawContext::Tape tape;
+            dc.RecordOn(&tape, false);
+            dc.Ride(ride), dc.EndRide(ride);
+            CHECK(tape.End() == 0);
+            ride.number = 5;
+            dc.Ride(ride);
+            const std::size_t begun = tape.End();
+            dc.EndRide(ride);
+            dc.RecordOn(nullptr);
+            CHECK(begun != 0 && tape.End() > begun);
+            float before[16], on[16], after[16];
+            dc.GetModelViewMatrix(before);
+            driver.Reset();
+            tape.Play(dc, {0, tape.End()});
+            CHECK(driver.calls.empty());
+            SC4DrawContext::Rides rides{[](const scene::MovingRide& r) {
+                scene::MovingShift by;
+                by.moves = r.number == 5;
+                by.to[1] = 2.0f;
+                return by;
+            }, {}};
+            dc.SetRides(&rides);
+            tape.Play(dc, {0, begun});
+            dc.GetModelViewMatrix(on);
+            CHECK(std::memcmp(before, on, sizeof on) != 0 && driver.calls.size() == 1);
+            tape.Play(dc, {begun, tape.End()});
+            dc.GetModelViewMatrix(after);
+            const cS3DTransform& now = camera.ViewXform();
+            CHECK(std::memcmp(before, after, sizeof after) == 0 && std::equal(view.translation, view.translation + 3, now.translation) && now.flags == view.flags);
+        }
+
+        // whether something was drawn, or only states set
+        for (int what = 0; what < 4; ++what) {
+            Driver driver;
+            driver.stride = 4;
+            SC4DrawContext dc;
+            dc.SetDriver(&driver);
+            SC4DrawContext::Tape tape;
+            dc.RecordOn(&tape, false);
+            char vertices[9 * 4] = {};
+            MeshFixture mesh;
+            mesh.vertices.count = 9;
+            mesh.vertices.data = vertices;
+            if (what == 1) mesh.draws.end = mesh.draws.begin;
+            dc.SetDepthOffset(1);
+            if (what == 1 || what == 2) dc.RenderMesh(mesh.mesh);
+            if (what == 3) dc.DrawPrims(0, 10, 3, vertices);
+            CHECK(tape.shapes == (what >= 2) && tape.Trimmed().shapes == tape.shapes);
+        }
+
         // the check's sum (SC4_SCENECHECK) moves with every argument, not with a record's count of references or a transform's of changes
         {
             struct Arguments {

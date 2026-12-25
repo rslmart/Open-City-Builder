@@ -37,9 +37,11 @@ void HoldModelTexture(std::uint64_t binding, int by);
 // Its texture's group and instance (group in the upper half), 0: none.
 std::uint64_t ModelTextureKey(std::uint64_t binding);
 // The textures of models, networks and lots that nothing uses any more (app/TextureHold.h): the city's owner asks for a pass over
-// them, and the turns of the main thread delete them, piece by piece.
+// them, which goes on piece by piece (app/TextureRelease.h).
 void AskTextureRelease();
-void ReleaseUnusedTextures();   // in a turn, before its picture
+void ReleaseUnusedTextures();   // in a frame that has the city, before its picture: all of it, where there is no city of the simulation thread's
+void ReleaseTexturesInStep();   // a step's, after its picture: what the city knows
+void ReleaseDrawnTextures();    // a frame's without the city, after its picture: what the drawing knows
 // "zooms Z models N: [group/instance tex instance:WxH ...] ..." of an occupant's placeable models (debug probes).
 std::string DescribeOccupantModels(sc4::cISC4Occupant* occupant);
 // Debug: building models in the renderer made for another zoom, and whether their owners still hold them (scenario `audit`).

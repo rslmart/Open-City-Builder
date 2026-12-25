@@ -31,7 +31,10 @@ struct FakeModel final : s3d::cIS3DModelInstance {
     }
     void GetWorldBounds(cS3DBoundingBox& out) override { GetBounds(out); }
     void GetTransform(cS3DTransform& out) override { out = transform; }
-    void SetTransform(const cS3DTransform& t) override { transform = t; }
+    void SetTransform(const cS3DTransform& t) override {
+        transform = t;
+        if (calls) *calls += std::to_string(scene::MovingCarrier::now.number);
+    }
     bool Pick(cSC4PickContext*) override { return false; }
     int Draw(SC4DrawContext*, bool) override { return 0; }
     int GetProperties() override { return 0; }
@@ -42,6 +45,7 @@ struct FakeModel final : s3d::cIS3DModelInstance {
     s3d::cIS3DResModel* GetResModel() const override { return nullptr; }
     int refs = 1;
     cS3DTransform transform;
+    std::string* calls = nullptr;   // where it notes for whom it is drawn
 };
 
 struct Host final : IModelParticlesHost {
@@ -65,9 +69,58 @@ struct Host final : IModelParticlesHost {
     std::vector<std::string> madeEffects;
 };
 
+// Port: the models of a particle system on an automaton are drawn where that is, and the effects on its particles are told whose they are.
+struct RidingContext final : IParticlesDrawContext {
+    std::string calls;
+    void SetVertexBuffer(std::uint32_t, std::uint32_t, const void*) override {}
+    void DrawPrims(std::uint32_t, int, int) override {}
+    void DrawPrimsIndexed(std::uint32_t, int, const std::uint16_t*) override {}
+    void SetTexture(int, int) override {}
+    void SetRenderState(const cSC4PackedRenderState&) override {}
+    void SetSelfLitShade(const cS3DVector3&) override {}
+    void ResetShade() override {}
+    void ResetModelViewTransform() override {}
+    int Rotation() const override { return 0; }
+    void GetBillboardBasis(cS3DVector3&, cS3DVector3&) const override {}
+    void Ride(const scene::MovingRide&) override { calls += "("; }
+    void EndRide(const scene::MovingRide&) override { calls += ")"; }
+};
+void Rides(Host& host) {
+    RidingContext context;
+    host.fake.calls = &context.calls;
+    cSC4ParticlesDescription is;
+    is.flag10 = 1;       // model based
+    is.textureId = 78;   // its model
+    is.flags = 4;        // as many particles as the rate says: one more for each update here
+    is.lifetimeMin = is.lifetimeMax = 10.0f;
+    is.spawnPhase = 1.0f;
+    is.colorCurve.assign(1, cS3DVector3{1.0f, 1.0f, 1.0f});
+    cSC4ModelBasedParticlesEffect effect;
+    effect.SetDescription(&is);
+    effect.Start(0);
+    const auto update = [&](std::uint32_t number) {
+        scene::MovingRide car;
+        car.number = number;
+        {
+            const scene::MovingCarrier carries(car);
+            effect.SetTransforms(cS3DTransform{}, cS3DTransform{});
+        }
+        is.rateCurve.assign(1, static_cast<float>(effect.LiveParticleCount() + 1));
+        context.calls.clear();
+        effect.Update(1.0f, &context);
+        CHECK(scene::MovingCarrier::now.number == 0);
+        return context.calls;
+    };
+    CHECK(update(5) == "(5)" && update(5) == "0(5)" && update(5) == "00(5)" && update(0) == "0000");
+    host.fake.calls = nullptr;
+    host.createdModels.clear();
+    host.madeEffects.clear();
+}
+
 int main() {
     Host host;
     SetModelParticlesHost(&host);
+    Rides(host);
     cSC4DynamicParticleDescription description;
     description.name = "cone";
     description.modelId = 77;

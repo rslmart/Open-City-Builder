@@ -1,6 +1,7 @@
 #include "gz/Buffer.h"
 #include "gz/WinCtrlMgr.h"
 #include "gz/WinCtrlFactory.h"
+#include "sc4/Automaton.h"
 #include "sc4/SLBuffer.h"
 #include "app/NativeWaterRipple.h"
 #include "platform/Unwired.h"
@@ -42,7 +43,6 @@
 #include "app/NativeModelMaker.h"
 #include "app/NativeGroundScene.h"
 #include "app/CameraMail.h"
-#include "app/CityInbox.h"
 #include "gz/cGZMessageServer2.h"
 #include "app/NativeZoneTool.h"
 #include "app/NativePlaceLot.h"
@@ -112,6 +112,7 @@ public:
     void ForceFullRedraw() override { render_->ForceFullRedraw(); }
     bool SetBackgroundPicture(cIGZBuffer* picture, bool visible) override { return render_->SetBackgroundPicture(picture, visible); }
     void Draw() override {
+        if (render_->AsksWhole()) return;   // port: nothing to draw yet: the last frame stays, not the clear below
         // The window manager's 2-D drawing leaves its clip as the driver viewport and its own state on the device: hand the
         // device to the 3-D renderer for the frame (full viewport) and give it back afterwards.
         if (screen_) screen_->Suspend();
@@ -255,7 +256,7 @@ public:
     }
     void Send(cIGZMessage2Standard* message) override {
         if (!SL::spMS2) return;
-        if (PaintsWithoutCity()) {
+        if (platform::PaintsWithoutCity()) {
             MailCameraMessage(message, static_cast<cGZMessageServer2*>(SL::spMS2), {TerrainViewListener(), render});
             return;
         }
@@ -368,6 +369,20 @@ void PickOccupantAt(int x, int y, int kind) {
         std::printf("pick %d,%d: a model without an occupant owner\n", x, y);
     }
     model->Release();
+}
+std::uint32_t PickedAutomaton(int x, int y) {
+    const cRZAutoRefCount<sc4::cSC4OccupantFilter> filter(NativeQueryFilter(2));
+    s3d::cIS3DModelInstance* model = nullptr;
+    if (!g_cityRender || !g_cityRender->Pick(x, y, filter.get(), model) || !model) return 0;
+    std::uint32_t number = 0;
+    void* raw = nullptr;
+    if (cIGZUnknown* owner = model->GetOwner(); owner && owner->QueryInterface(sc4::kAutomatonIid, &raw) && raw) {
+        auto* automaton = static_cast<sc4::cSC4Automaton*>(raw);
+        number = automaton->Mark().number;
+        automaton->Release();
+    }
+    model->Release();
+    return number;
 }
 void AnnounceCameraZoomRotation() {
     // With the camera's own previous pair a loaded city's camera (whose previous pair is the save's) announced a zoom change: the

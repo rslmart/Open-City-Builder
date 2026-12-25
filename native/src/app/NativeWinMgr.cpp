@@ -93,15 +93,10 @@ void WinMgr::DispatchPostedMouse() {
 }
 
 bool WinMgr::InputMayGo(bool move) {
-    waits_ = false;
     if (!platform::CityWorkerExists() || ModalWindow()) return true;
-    waits_ = platform::ToolEventQueue().Unfinished(move);
+    const bool waits = platform::ToolEventQueue().Unfinished(move);
     platform::ToolReplyQueue().Run();   // what a finished one left for the windows (the capture's end, a key's command) comes before the next
-    return !waits_;
-}
-
-bool WinMgr::MessagesWantCity() const {   // a tutorial city's all wait for its turn
-    return (platform::CityWorkerHidden() ? PostedMessageCount() != 0 : PostedNeedsCity() != nullptr) || (!postedMouse_.empty() && !waits_);
+    return !waits;
 }
 
 void WinMgr::DispatchPosted() {
@@ -116,11 +111,10 @@ void WinMgr::DispatchPosted() {
 std::uint64_t WinMgr::RunModalLoop(cIGZWin* window, cIGZFrameWork*, std::uint32_t noResult, std::uint32_t abortCode) {
     platform::AssertMainSide("WinMgr::RunModalLoop");
     if (!modalPump) return abortCode;   // nothing can end the dialog
-    // No tick under a dialog (the original holds a game pause around every one), and its pump naps and presents without releasing
-    // the city lock.
-    const platform::CityExclusive whole("dialog", true);
+    // No tick under a dialog (the original holds a game pause around every one), and its pump keeps the city.
+    const platform::CityExclusive whole("dialog");
     const platform::PaintScope live(false);   // the dialog's frames are not part of a paint or a handler that opened it
-    const platform::ShowScope turns(false);
+    const platform::ShowScope noPicture(false);
     ++modalCount;
     ModalFrame frame;
     frame.window = window;

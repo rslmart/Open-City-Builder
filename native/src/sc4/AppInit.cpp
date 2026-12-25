@@ -333,7 +333,7 @@ bool cSC4App::IdleWorkDue() {
     return false;
 }
 
-platform::TurnNeeds::Need cSC4App::Needs(cIGZMessage2* message) const {
+platform::ListenerNeeds::Need cSC4App::Needs(cIGZMessage2* message) const {
     switch (message->GetType()) {
         case 0xfa0c6390: return Need::No;      // the mouse: NoteInput was called when it moved
         case 0xba44eb51: return Need::City;    // what is unused may go: the city's owner's work, no window hears of it

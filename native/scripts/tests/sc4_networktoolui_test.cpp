@@ -15,7 +15,6 @@
 #include "gz/WinSlider.h"
 #include "platform/ToolEvents.h"
 #include "rz/cRZMessage2Standard.h"
-#include "sc4/DllMods.h"
 #include "sc4/NetworkToolUI.h"
 #include "sc4/ResourceAsFile.h"
 #include "sc4/ServiceLocator.h"
@@ -135,7 +134,7 @@ struct Hooks final : platform::CityWorkerHooks {
         ++steps;
     }
     void HandleToolEvents() override {
-        platform::ToolEventQueue().Drain([&](const ToolEvent& e) { return platform::OnMainThread() || tool->TakesOnSimThread(e); }, [&](const ToolEvent& e) {
+        platform::ToolEventQueue().Drain([&](const ToolEvent& e) {
             if (e.kind == Call) e.call();
             else if (e.kind == Move) tool->OnMouseMove(e.x, e.y, e.mods);
             else if (e.kind == DownL) tool->OnMouseDownL(e.x, e.y, e.mods);
@@ -149,7 +148,7 @@ bool Finish(std::initializer_list<ToolEvent> events) {
     for (const ToolEvent& e : events) platform::ToolEventQueue().Push(e);
     for (const double limit = platform::PerfNowMs() + 5000; platform::PerfNowMs() < limit;) {
         {
-            const platform::CityReleaseWindow free;
+            const WithoutCity free;
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
         if (platform::ToolEventQueue().Empty() && !platform::CityLockData().asking) return true;
@@ -353,10 +352,8 @@ void BridgePreview() {
     slide.type = kGZMsgCommand;
     slide.param1 = 0x887113a3;   // the sliders' commands
     slide.param2 = 0x3000;       // the altitude's
-    auto& city = platform::CityLockData();
     const auto steps = [&](int count) {   // the city is the simulation thread's until it has made so many: this thread never takes it
         const int from = g_hooks.steps;
-        city.stepsAlone = true;
         CHECK(LetTheOwner([&] { return g_hooks.steps >= from + count; }));
     };
     const auto preview = [&] {   // the slider moves: the next steps make the preview
@@ -364,7 +361,6 @@ void BridgePreview() {
         CHECK(ui->DoWinProcMessage(nullptr, slide));
         g_hooks.stepping = true;
         steps(3);
-        city.stepsAlone = false;
         g_hooks.stepping = false;
         CHECK(tool->previews >= 1 && tool->inTurn == 0);
     };
@@ -405,7 +401,7 @@ void ChooserInFreeFrames() {
     g_calls.clear();
     g_windows.clear();
     {
-        const platform::CityReleaseWindow free;
+        const WithoutCity free;
         const auto handled = [](std::initializer_list<ToolEvent> events) {
             for (const ToolEvent& e : events) platform::ToolEventQueue().Push(e);
             std::atomic<bool> done{false};
@@ -450,15 +446,6 @@ void DragOnSimThread() {
     platform::MarkMainThread();
     sc4::SetViewInputHost(&g_input);
     sc4::SetNetworkInputToolHost(&g_controlHost);
-    {   // Tab is the power lines' alone, and only where it changes the poles
-        static native::DllMods mods;
-        mods.sim = true;
-        const cRZAutoRefCount<sc4::cSC4ViewInputControl> road(new sc4::cSC4ViewInputControlNetworkTool(0)), power(new sc4::cSC4ViewInputControlNetworkTool(5));
-        CHECK(!power->TakesKeyOnSimThread(0x09, 0));
-        native::g_dllModsHook = [] { return static_cast<const native::DllMods*>(&mods); };
-        CHECK(power->TakesKeyOnSimThread(0x09, 0) && !road->TakesKeyOnSimThread(0x09, 0));
-        native::g_dllModsHook = nullptr;
-    }
     cGZWin window(&g_input.manager);
     auto* control = new sc4::cSC4ViewInputControlNetworkTool(0);
     control->AddRef();

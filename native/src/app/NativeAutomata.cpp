@@ -93,7 +93,7 @@ public:
         }
     }
     const sc4::RegPointMap* RegPoints() const { return regPoints_.empty() ? nullptr : &regPoints_; }
-    s3d::cIS3DModelInstance* Instance() const { return instance_; }
+    s3d::cIS3DModelInstance* Instance() const override { return instance_; }
     void AddRef() override { ++refs_; }
     void Release() override { if (--refs_ <= 0) { instance_->Release(); delete this; } }
     void GetBounds(float* minXyz, float* maxXyz) override {

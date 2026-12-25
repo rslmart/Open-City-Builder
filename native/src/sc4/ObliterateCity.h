@@ -88,12 +88,6 @@ public:
     bool OnMouseMove(int, int, std::uint32_t) override { return true; }
     bool DoMessage(cIGZMessage2* message) override;                    // DoAnimationTick 0x0049D820
 
-    bool HoverOnSimThread() override { return true; }
-    bool PressOnSimThread() override { return true; }
-    bool KeysOnSimThread() override { return true; }
-    bool TakesKeyOnSimThread(std::uint32_t, std::uint32_t) override { return true; }
-    bool StacksOnSimThread() override { return true; }
-
     State GetState() const { return static_cast<State>(state_); }
     int BlocksProcessed() const { return processed_; }
     std::size_t BlocksLeft() const { return blocks_.size() - next_; }

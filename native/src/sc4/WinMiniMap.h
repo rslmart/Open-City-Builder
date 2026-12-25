@@ -314,7 +314,7 @@ private:
 // ---------------------------------------------------------------------------------------------------------------
 // The window.
 // ---------------------------------------------------------------------------------------------------------------
-class cSC4WinMiniMap : public cGZWin, public cISC4WinMiniMap, public cIGZMessageTarget2, public platform::TicksWithoutCity, public platform::TurnNeeds {
+class cSC4WinMiniMap : public cGZWin, public cISC4WinMiniMap, public cIGZMessageTarget2, public platform::TicksWithoutCity, public platform::ListenerNeeds {
 public:
     // The original's default constructor takes the window manager from the class manager; the port takes it
     // from the caller (the GZCOM factory passes the global window manager).

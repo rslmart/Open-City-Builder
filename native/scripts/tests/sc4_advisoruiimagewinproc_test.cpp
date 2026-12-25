@@ -13,6 +13,7 @@
 #include "sc4/Advisor.h"
 #include "sc4/AdvisorUIImageWinProc.h"
 #include "sc4/DrawContext.h"
+#include "city_owner.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -268,7 +269,7 @@ void TestWithoutCity() {
         CHECK(done());
     };
     {
-        const platform::CityReleaseWindow window;
+        const WithoutCity window;
         proc->ForceMood(1);   // -> mood 2
         proc->Enable(true);
         CHECK(proc->Current() == nullptr);   // nothing was read on this thread

@@ -681,10 +681,6 @@ public:
     bool OnMouseDownL(int x, int y, std::uint32_t mods) override;     // @ 0x1002d4342
     bool OnMouseUpL(int x, int y, std::uint32_t mods) override;       // @ 0x1002d4818
     bool OnMouseMove(int x, int y, std::uint32_t mods) override;      // @ 0x1002d4862
-    bool HoverOnSimThread() override { return true; }
-    bool PressOnSimThread() override { return true; }   // the dialogs: platform::AskInTurn
-    bool KeysOnSimThread() override { return true; }
-    bool StacksOnSimThread() override { return true; }
     bool OnMouseExit() override;                                      // @ 0x1002d4e2a
 
     // state machine

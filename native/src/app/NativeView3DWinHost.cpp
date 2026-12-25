@@ -53,7 +53,6 @@
 #include "app/NativeDemolishTool.h"
 #include "app/NativeCity.h"
 #include "app/NativeGroundScene.h"
-#include "app/CityInbox.h"
 #include "app/SimulatorView.h"
 #include "platform/Unwired.h"
 #include "platform/ToolEvents.h"
@@ -702,7 +701,7 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
         out.timeRemainingSeconds = now.missionRemaining;
         return now.missions;
     }
-    void MissionPanelTexts(MissionPanelState& out) override {   // asked with the city: in a turn, or by call
+    void MissionPanelTexts(MissionPanelState& out) override {   // asked with the city, or by call
         const platform::ShowScope city(false);
         platform::AssertCityOwner("the mission panel's texts");
         auto* m = SituationManager();
@@ -732,6 +731,7 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
         street->Release();
     }
     void MayorRatingChanged() override { if (sc4::cSC4View3DWin* view = CityView3DWin()) native::UpdateMayorRatingBar(*view); }
+    std::uint32_t shownHour_ = 0;   // the clock's hour as its last message had it; first at the city's entry
     native::SimulatorView simulator_{[] { return CityComponentAs<cSC4Simulator>(CityComponent::Simulator, kGZCLSID_cSC4Simulator); }};
     ISimulatorPauseSink* Simulator() override { return CityExists() ? &simulator_ : nullptr; }
     void PreCityInit() override { native::PrepareCityRenderStack(native::BootApplication() ? native::BootApplication()->GetCity() : nullptr); }
@@ -849,9 +849,9 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
         point.z = xyz[2];
         return true;
     }
-    void AskCity(std::function<void()> call) override { native::AskCity(std::move(call)); }
-    bool PaintsWithoutTurn() override { return native::PaintsWithoutTurn(); }
-    bool ScrollsWithoutTurn() override {
+    void AskCity(std::function<void()> call) override { platform::AskCity(std::move(call)); }
+    bool PaintsFreely() override { return platform::PaintsFreely(); }
+    bool ScrollsFreely() override {
         const sc4::cSC43DRender* render = native::CityRenderer();
         return render && render->ScrollsFreely();
     }
@@ -879,6 +879,9 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
         if (!render || (!platform::OwnsCityLock() && !render->ScrollsFreely())) return;
         const auto [at, view] = render->ViewPlace();
         event.view = view, event.viewX = at.x, event.viewY = at.y;
+    }
+    void DrawnNear(platform::ToolEvent& event) override {
+        if (sc4::cSC43DRender* render = native::CityRenderer()) event.drawn = render->DrawnNear(event.x, event.y);
     }
     bool ShowsCityView() override {
         const sc4::cSC43DRender* render = native::CityRenderer();
@@ -956,10 +959,10 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
         if (tip) {
             if (!button->GetBtnFlag(0x2000)) {
                 nsGZWinUtils::SetWindowVisible(root, 0xaa771fd7, false, false);
-            } else {   // the hour is read only here: a mouse over the view may move without the city (mod "simthread")
+            } else {   // port: the hour last shown, not the clock's own: a mouse over the view may move without the city (mod "simthread")
                 cRZString time;
                 if (cIGZLanguageUtility* utility = LanguageUtility())
-                    utility->MakeTimeString(std::max(0, native::NativeClockHour()), -1, -1, time);
+                    utility->MakeTimeString(static_cast<int>(shownHour_), -1, -1, time);
                 tip->SetFlag(0x800, true);
                 tip->PullToFront();
                 tip->SetFlag(0x800, false);
@@ -976,8 +979,7 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
         platform::ToolReplyQueue().Drop();
         sc4::ClosePlayerDriveDashboard();
         simulator_.Forget();
-        platform::CityHandStep(false);
-        if (SL::spMS2) static_cast<cGZMessageServer2*>(SL::spMS2)->DropHeld();
+        if (SL::spMS2) static_cast<cGZMessageServer2*>(SL::spMS2)->DropFree();
         SL::OnView3DShutdown();
     }
     void OnView3DInit() override { native::CityViewInit(); }   // SL::OnView3DInit with the view's objects
@@ -989,6 +991,8 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
     // time string; the clock picture 0x6a64e353 shows the hour's 37x37 frame of the sheet {0x856ddbac, 0x46a006b0, 0x13d14ca3}
     // (column 2 x hour + 1, one less before half past), copied into the picture's image area of a second copy of the sheet.
     void ClockChanged(std::uint32_t hour, std::uint32_t minute) override {
+        if (hour > 23) hour = shownHour_;
+        else shownHour_ = hour;
         sc4::cSC4View3DWin* view = CityView3DWin();
         cIGZWin* win = view ? view->AsIGZWin() : nullptr;
         if (!win) return;
@@ -997,7 +1001,6 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
             cIGZWin* found = win->GetChildWindowFromIDRecursive(id);
             return found ? found : (root ? root->GetChildWindowFromIDRecursive(id) : nullptr);
         };
-        if (hour > 23) hour = static_cast<std::uint32_t>(std::max(0, native::NativeClockHour()));
         if (cIGZWin* text = find(0x29ee06d8)) {
             cRZString time;
             if (cIGZLanguageUtility* utility = LanguageUtility())
@@ -1400,7 +1403,7 @@ public:
 // cSC4View3DWin's +0x4d0 slot: the recovered tracker behind the view's Init / Shutdown interface.
 class AdvisorPopupQueue final : public sc4::IAdvisorPopupQueue {
 public:
-    AdvisorPopupQueue() : tracker_(new sc4::cSC4AdvisorPopupTrackerInTurns()) { tracker_->AddRef(); }
+    AdvisorPopupQueue() : tracker_(new sc4::cSC4AdvisorPopupTrackerOfCity()) { tracker_->AddRef(); }
     ~AdvisorPopupQueue() { tracker_->Release(); }
     bool QueryInterface(std::uint32_t, void**) override { return false; }
     std::uint32_t AddRef() override { return ++refs_; }
@@ -1510,7 +1513,7 @@ void ExecuteViewCommand(std::uint32_t command) {
     // the speed selector's arrows send our own commands, which the mod hears on the message server
     if (command == native::kCommandCheetahFaster || command == native::kCommandCheetahSlower) {
         if (platform::OwnsCityLock()) { native::ExecuteGameCommand(command); return; }
-        // port (built-in mod "simthread"): a click without a turn; the step is the simulation thread's, the mod shows what it hears of it
+        // port (built-in mod "simthread"): a click without the city; the step is the simulation thread's, the mod shows what it hears of it
         const int step = command == native::kCommandCheetahFaster ? 1 : -1;
         platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [step] {
             if (native::StepSelector(native::CitySimulatorObject(), step)) native::g_shownCity.Publish();

@@ -43,6 +43,7 @@
 #include "platform/Painting.h"
 #include "sc4/BudgetUIWinProc.h"
 #include "sc4/SC4Utilities.h"
+#include "city_owner.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -410,8 +411,7 @@ struct SimHooks final : platform::CityWorkerHooks {
         return 1;
     }
     void HandleToolEvents() override {
-        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; },
-                                         [](const platform::ToolEvent& event) { event.call(); });
+        platform::ToolEventQueue().Drain([](const platform::ToolEvent& event) { event.call(); });
     }
 };
 int g_taken = 0;   // the times this thread got the city (CityLockState::reacquireHook)
@@ -1058,16 +1058,16 @@ int main() {
             static_cast<gz::cIGZWinProc*>(proc)->DoWinProcMessage(rig.budgetWindow, command);
         }
         proc->HideWindow();
-        CHECK(proc->Needs(&funds) == platform::TurnNeeds::Need::No);
+        CHECK(proc->Needs(&funds) == platform::ListenerNeeds::Need::No);
         const std::string before = sheet();
         g_taken = 0;
         {
-            const platform::CityReleaseWindow window;
+            const WithoutCity window;
             // chosen, then hidden before the answer: it stays hidden
             proc->ShowWindow();
-            CHECK(proc->IsVisible() && !rig.budgetWindow->IsVisible() && proc->Needs(&funds) == platform::TurnNeeds::Need::Free);
+            CHECK(proc->IsVisible() && !rig.budgetWindow->IsVisible() && proc->Needs(&funds) == platform::ListenerNeeds::Need::Free);
             proc->HideWindow();
-            CHECK(!proc->IsVisible() && proc->Needs(&funds) == platform::TurnNeeds::Need::No);
+            CHECK(!proc->IsVisible() && proc->Needs(&funds) == platform::ListenerNeeds::Need::No);
             platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [&sim] { sim.asked = 1; }});
             wait([&] { return sim.passed == 1; });   // the call before it was made
         }
@@ -1077,7 +1077,7 @@ int main() {
         g_taken = 0;
         std::string got;
         {
-            const platform::CityReleaseWindow window;
+            const WithoutCity window;
             proc->ShowWindow();
             CHECK(!rig.budgetWindow->IsVisible() && !rig.yearlyPage->IsVisible());
             wait([&] { return shownBy() == 1; });
@@ -1108,7 +1108,7 @@ int main() {
         CHECK(sheet() == got);
         // an open sheet turns its page at once, with the figures it has
         {
-            const platform::CityReleaseWindow window;
+            const WithoutCity window;
             cGZMessage page = Command(0xaa3ac40e);
             const std::uint32_t so = shownBy();
             CHECK(!static_cast<gz::cIGZWinProc*>(proc)->DoWinProcMessage(rig.budgetWindow, page));
@@ -1120,7 +1120,7 @@ int main() {
         }
         // the lines that open a dialog: heard without the city, which the dialog takes once, from its figures to its answer's work
         {
-            const platform::CityReleaseWindow window;
+            const WithoutCity window;
             const auto free = [&](std::uint32_t id) { return proc->HearsFree(Command(id)); };
             CHECK(free(0xaa3ac40e) && free(0xaa3ac40f) && free(0x4a8879cc) && free(0xaa4c33e6));   // the sheets, which are read by call (above)
             g_taken = 0;
@@ -1141,7 +1141,7 @@ int main() {
         }
         // a sheet that goes while its figures are under way (Shutdown below)
         {
-            const platform::CityReleaseWindow window;
+            const WithoutCity window;
             proc->Update();
         }
     }
@@ -1172,7 +1172,7 @@ int main() {
     }
 
     {   // the answer of the sheet that is gone touches nothing
-        const platform::CityReleaseWindow window;
+        const WithoutCity window;
         std::atomic<bool> behind{false};
         platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [&behind] { behind = true; }});
         wait([&] { return behind.load(); });

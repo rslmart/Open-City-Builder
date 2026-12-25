@@ -71,12 +71,6 @@ public:
     bool OnMouseDownL(int x, int y, std::uint32_t modifiers) override;            // 0x002daeb6
     bool OnMouseMove(int x, int y, std::uint32_t modifiers) override;             // 0x002dab42
 
-    bool HoverOnSimThread() override { return true; }
-    bool PressOnSimThread() override { return true; }
-    bool KeysOnSimThread() override { return true; }
-    bool TakesKeyOnSimThread(std::uint32_t key, std::uint32_t) override { return key == 9; }
-    bool StacksOnSimThread() override { return true; }
-
     std::uint32_t DispatchType() const { return type_; }
     bool LocationOK() const { return locationOK_; }
     IPylonOccupant* HoverPylon() const { return hover_; }

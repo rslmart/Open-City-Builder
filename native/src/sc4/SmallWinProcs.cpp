@@ -42,7 +42,7 @@ bool cSC4PanelUIWinProc::DoWinProcMessage(cIGZWin*, cGZMessage& message) {
     PanelServices& services = GetPanelServices();
     if (!services.hasView3D || !services.hasView3D()) return false;
     std::uint32_t command;
-    const char* city = nullptr;   // port (simthread): as cSC4View3DWin::TakesCityAs has it for the keys
+    platform::CityName city;   // port (simthread): as cSC4View3DWin::TakesCityAs has it for the keys
     switch (message.param2) {
         case 0x26c10a3d: command = 0x6a935e36; city = "save"; break;
         case 0x26c10a3e: command = 0x6a935e3c; city = "quit"; break;

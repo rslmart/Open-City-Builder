@@ -112,6 +112,7 @@ public:
         value = params->F(0x5c);
         return true;
     }
+    scene::MovingRide Ride() override { return a_->Ride(); }
 private:
     cSC4Automaton* a_;
 };

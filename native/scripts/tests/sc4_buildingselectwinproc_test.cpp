@@ -6,6 +6,7 @@
 #include "fake_winmgr.h"
 #include "gz/Win.h"
 #include "sc4/BuildingSelectWinProc.h"
+#include "city_owner.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -45,7 +46,7 @@ void TestWithoutCity(Styles& styles) {
     platform::CityStartWorker(platform::SimThreadMode::Normal, &sim);
     {
         cSC4BuildingSelectWinProc panel(window);
-        const platform::CityReleaseWindow free;
+        const WithoutCity free;
         const auto settle = [] {
             std::atomic<bool> done{false};
             platform::CityCall([&] { done = true; });

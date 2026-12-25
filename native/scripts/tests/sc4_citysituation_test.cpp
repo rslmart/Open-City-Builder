@@ -1580,14 +1580,14 @@ int main() {
     };
     const auto asked = [] { return platform::CityLockData().asking.load(); };
     const auto behindStep = [&] {   // what the simulation thread makes between two steps
-        onCityThread([] { platform::ToolEventQueue().Drain([](const auto&) { return true; }, [](const auto& event) { event.call(); }); });
+        onCityThread([] { platform::ToolEventQueue().Drain([](const auto& event) { event.call(); }); });
     };
     for (const auto& [leaves, fails] : {std::pair{false, false}, {false, true}, {true, false}}) {
         platform::MarkMainThread();
         platform::CityLockData().mode = platform::SimThreadMode::Normal;
         platform::CityLockData().worker = platform::CityLockData().cityUp = true;
-        struct Panel final : cIGZMessageTarget2, platform::TurnNeeds {
-            Need Needs(cIGZMessage2*) const override { return Need::Now; }
+        struct Panel final : cIGZMessageTarget2, platform::ListenerNeeds {
+            Need Needs(cIGZMessage2*) const override { return Need::Free; }
             bool QueryInterface(std::uint32_t, void**) override { return false; }
             std::uint32_t AddRef() override { return ++refs; }
             std::uint32_t Release() override { return --refs; }
@@ -1642,7 +1642,7 @@ int main() {
                 server->OnTick(0);
             });
         };
-        const auto show = [&] {   // the main thread's frame, without a turn
+        const auto show = [&] {   // the main thread's frame, without the city
             bool had = true;
             native::ShowAskedDialogs([] {}, server, [&] { had = false; });
             CHECK(!had && !asked() && !platform::OwnsCityLock());
@@ -1671,7 +1671,7 @@ int main() {
         server->MessagePost(initiate, false);
         initiate->Release();
         step(16.0f);
-        CHECK(manager->GetActiveSituation() == nullptr && !asked() && server->HeldCount() == 0);   // it may end a drive, a tool of the view
+        CHECK(manager->GetActiveSituation() == nullptr && !asked());   // it may end a drive, a tool of the view
         behindStep();
         CHECK(manager->GetActiveSituation() == advice && host.dialogs.empty());
         if (leaves) {
@@ -1714,7 +1714,7 @@ int main() {
             const int ended = host.view.toolsEnded;
             behindStep();
             CHECK(manager->GetActiveSituation() == nullptr && host.view.toolsEnded == ended + 1 && !asked());
-            server->SendHeld();
+            server->SendFree(true);
             CHECK(panel.heard == 1);
         }
         CHECK(manager->GetActiveSituation() == nullptr && automaton.listeners.empty());
@@ -2097,7 +2097,7 @@ int main() {
     // the tools' way to a mission (NativeCitySituations.cpp, InitiateSituation) decides on the thread that asks: no turn. Its text.
     std::ifstream file("src/app/NativeCitySituations.cpp");
     const std::string source((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    CHECK(source.find("manager->InitiateSituationForOccupant(") != std::string::npos && source.find("InTurn") == std::string::npos);
+    CHECK(source.find("manager->InitiateSituationForOccupant(") != std::string::npos && source.find("AskPlayer") == std::string::npos);
     std::printf(failures ? "citysituation: %d FAILURES\n" : "citysituation: ok\n", failures);
     return failures ? 1 : 0;
 }

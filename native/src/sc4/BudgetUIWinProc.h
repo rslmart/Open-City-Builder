@@ -282,7 +282,7 @@ IBudgetUIWinProcHost* BudgetUIWinProcHost();
 void SetBudgetUIWinProcHost(IBudgetUIWinProcHost* host);
 
 // ---- the window procedure ------------------------------------------------------------------------------
-class cSC4BudgetUIWinProc final : public gz::cIGZWinProc, public cIGZMessageTarget2, public cRZUnknown, public platform::TurnNeeds, public platform::HearsInput {
+class cSC4BudgetUIWinProc final : public gz::cIGZWinProc, public cIGZMessageTarget2, public cRZUnknown, public platform::ListenerNeeds, public platform::HearsInput {
 public:
     cSC4BudgetUIWinProc();                   // @ 0x1002e3966
     ~cSC4BudgetUIWinProc() override;         // @ 0x1002e4776
@@ -297,7 +297,6 @@ public:
     // port: a sheet is shown when the city's owner has read it (CityRefresh); a line that opens a dialog takes the city itself
     // (platform/CityDialog.h), and what is clicked in the dialog has it
     bool HearsFree(const cGZMessage&) const override { return true; }
-    bool HearsKeysFree(const cGZMessage&) const override { return true; }   // port: asks whether a dialog is open; what its text edits tell it is no key
     // cIGZMessageTarget2
     bool DoMessage(cIGZMessage2* message) override;                        // @ 0x1002e7eb8
     Need Needs(cIGZMessage2*) const override { return IsVisible() ? Need::Free : Need::No; }   // port: a shown sheet asks for its figures (CityRefresh); a closed one is filled when it opens

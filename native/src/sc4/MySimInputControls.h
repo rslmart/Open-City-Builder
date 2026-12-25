@@ -96,11 +96,6 @@ public:
     bool OnMouseMove(int x, int y, std::uint32_t modifiers) override;
     cISC4BuildingOccupant* Target() const { return target_.get(); }
     // Port (built-in mod "simthread"): the tool works on the city; its windows are the main thread's, told by replies in their order (OnUi).
-    bool HoverOnSimThread() override { return true; }
-    bool PressOnSimThread() override { return true; }
-    bool KeysOnSimThread() override { return true; }
-    bool StacksOnSimThread() override { return true; }
-    bool TakesKeyOnSimThread(std::uint32_t key, std::uint32_t) override { return key == 0x1b; }
 
 protected:
     bool IsCurrentControl();                                               // spView3D vslot 0x60 == this
@@ -180,10 +175,6 @@ public:
     bool OnKeyDown(std::uint32_t key, std::uint32_t modifiers) override;   // i386 0x00485ace
     bool OnMouseDownL(int x, int y, std::uint32_t modifiers) override;     // i386 0x00486510
     bool OnMouseMove(int x, int y, std::uint32_t modifiers) override;      // i386 0x00486986
-    bool HoverOnSimThread() override { return true; }
-    bool PressOnSimThread() override { return true; }
-    bool KeysOnSimThread() override { return true; }
-    bool StacksOnSimThread() override { return true; }
 
 private:
     bool PickPylonOccupant(int x, int y, cISC4PylonOccupant*& out);        // i386 0x00485c34 (out counted)

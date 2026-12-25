@@ -461,7 +461,7 @@ int main() {
     CHECK(window->GetFrameRate() == 1.0f);
     CHECK(window->CurrentScreen() == nullptr);
     CHECK(window->View3D() == nullptr);
-    CHECK(window->Needs(nullptr) == platform::TurnNeeds::Need::Free);   // the cheat box's message waits for no turn (OCB-P5 R4)
+    CHECK(window->Needs(nullptr) == platform::ListenerNeeds::Need::Free);   // the cheat box's message waits for no turn (OCB-P5 R4)
 
     // ---- Init happens when the application window is added to the desktop
     CHECK(f.main->ChildAdd(window));   // AddRef -> 1 and Init
@@ -622,7 +622,7 @@ int main() {
             double MsUntilTick() override { return 0; }
             std::uint32_t Tick(std::uint32_t) override { return 0; }
             void HandleToolEvents() override {
-                platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return !platform::OnMainThread(); }, [](const platform::ToolEvent& e) { e.call(); });
+                platform::ToolEventQueue().Drain([](const platform::ToolEvent& e) { e.call(); });
             }
         } hooks;
         platform::MarkMainThread();
@@ -633,7 +633,7 @@ int main() {
         platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
         platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [&] { CHECK(f.host.server.sent.size() == sent); }});
         {
-            const platform::CityReleaseWindow free;
+            const WithoutCity free;
             window->DoMessage(focus);
         }
         CHECK(LetTheOwner([] { return platform::ToolEventQueue().Empty(); }) && f.host.server.sent.size() == sent + 1);
@@ -644,7 +644,7 @@ int main() {
         const std::size_t executed = f.host.executed.size();
         f.host.onCommand = [] { CHECK(platform::OwnsCityLock()); };
         {
-            const platform::CityReleaseWindow free;
+            const WithoutCity free;
             CHECK(window->DoMessage(unhandled));
         }
         CHECK(window->DoMessage(unhandled) && f.host.executed.size() == executed + 2);

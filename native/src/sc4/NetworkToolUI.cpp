@@ -171,7 +171,7 @@ void cSC4NetworkToolUI::DoPlacement() {
         tool_->PlaceAllSegments(false, allowDiagonals_, true, networkType_);
         NeighborConnectionInfo info;
         if (tool_->GetPossibleNeighborConnection(info) && !tool_->GetFailureState())
-            return platform::AskInTurn([info] { return g_host->ConfirmNeighborConnection(info); }, [this](bool connect) {
+            return platform::AskPlayer([info] { return g_host->ConfirmNeighborConnection(info); }, [this](bool connect) {
                 FinishPlacement(true, connect);
                 if (platform::OnSimThread()) tool_->DezonePlaced();   // the release did it before there were any
             });
@@ -201,7 +201,7 @@ void cSC4NetworkToolUI::FinishPlacement(bool paid, bool connect) {
         tool_->QueryUserForPotentialIntersections();
         return true;
     };
-    if (tool_->HasPotentialIntersections()) return platform::AskInTurn(ask, end);
+    if (tool_->HasPotentialIntersections()) return platform::AskPlayer(ask, end);
     ask();   // asks nothing
     end();
 }

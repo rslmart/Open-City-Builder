@@ -129,7 +129,7 @@ int main() {
     cRZMessage2Standard message;
     message.SetType(kTrendBarStoreMessage);
     message.SetData1(0x21); message.SetData2(80);
-    using Need = platform::TurnNeeds::Need;
+    using Need = platform::ListenerNeeds::Need;
     CHECK(!bar->DoMessage(&message) && bar->Target() == 0.0f && bar->Needs(&message) == Need::No);
     message.SetData1(0x20);
     CHECK(bar->Needs(&message) == Need::Free);

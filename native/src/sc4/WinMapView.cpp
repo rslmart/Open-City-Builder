@@ -233,7 +233,7 @@ bool cSC4WinMapView::windowVisible(std::uint32_t id) const {
 }
 // Port (mod "simthread"): what a data view does to the panel's windows, and to what they alone touch (this view's registrations for
 // messages count a reference of it), is the main thread's. A tool switches its data view on the simulation thread: then these calls are
-// made in the main thread's next frame, without a turn, in order (platform::ToolReplies). Elsewhere they are made at once.
+// made in the main thread's next frame, without the city, in order (platform::ToolReplies). Elsewhere they are made at once.
 void cSC4WinMapView::removeWatchedNotifications() {
     if (!messages_) return;
     platform::ToolReplyQueue().Make([messages = messages_, target = messageTarget(), types = std::exchange(watchedMessages_, {})] {
@@ -367,7 +367,7 @@ void cSC4WinMapView::Tick() {
     if (dirty_ && (traffic ? 0xfau : 1000u) <= g_host->NowMilliseconds() - lastUpdateMs_) Update();   // it stores the new timestamp
 }
 
-platform::TurnNeeds::Need cSC4WinMapView::Needs(cIGZMessage2* message) const {
+platform::ListenerNeeds::Need cSC4WinMapView::Needs(cIGZMessage2* message) const {
     return message->GetType() == kWinMapMsgViewMoved ? Need::No : Need::Free;   // (the main thread itself sends it that it opens and closes)
 }
 
@@ -393,7 +393,7 @@ void cWinMapHighlights::End() {
 }
 
 bool cWinMapHighlights::Update() {
-    // Port: it marks the city's occupants and keeps them counted while they are marked, in a turn and with the city lock only.
+    // Port: it marks the city's occupants and keeps them counted while they are marked, with the city lock only.
     platform::AssertCityOwner("the map view's highlights");
     const platform::ShowScope city(false);
     std::vector<WinMapHighlight> highlights;

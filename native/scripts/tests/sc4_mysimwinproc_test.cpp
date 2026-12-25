@@ -33,6 +33,7 @@
 #include "sc4/MySimBalloonWinProc.h"
 #include "sc4/MySimWinProc.h"
 #include "sc4/SLBuffer.h"
+#include "city_owner.h"
 
 // The interface doubles below override whole recovered interfaces; the parameters they ignore are intentional.
 #pragma clang diagnostic ignored "-Wunused-parameter"
@@ -839,7 +840,7 @@ struct SimHooks final : platform::CityWorkerHooks {
     void HandleToolEvents() override {
         if (busy) return;
         if (platform::OnMainThread()) platform::ToolReplyQueue().Run();   // as native::HandleToolEvents
-        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
+        platform::ToolEventQueue().Drain([](const platform::ToolEvent& event) { event.call(); });
     }
 };
 // The transport button pictures asked for; there are none.
@@ -880,7 +881,7 @@ void TestWithThread(cSC4MySimWinProc* proc, HostImpl& host, SimHooks& sim, FakeW
         cRZMessage2Standard message;
         message.SetType(type);
         if (object) message.SetIGZUnknown(object);
-        CHECK(proc->Needs(&message) == platform::TurnNeeds::Need::Free);
+        CHECK(proc->Needs(&message) == platform::ListenerNeeds::Need::Free);
         proc->DoMessage(&message);
     };
     const int bootedBefore = carol.deleted;
@@ -895,13 +896,13 @@ void TestWithThread(cSC4MySimWinProc* proc, HostImpl& host, SimHooks& sim, FakeW
     bob.advisor.personalName = cRZString("Bob");
     dave.slot = 2;
     dave.advisor.personalName = cRZString("Dave");
-    proc->Show();   // in a turn: at once
+    proc->Show();   // with the city: at once
     proc->SetCurrentSim(2, false, false);
     proc->SetMySimLargeWindow();
     CHECK(proc->Shown() && proc->SimCount() == 2 && proc->Sim(2) == nullptr);
     auto* body = static_cast<FakeAdviceWin*>(controls->GetChildWindowFromIDRecursive(kMySimBodyLarge));
     {
-        const platform::CityReleaseWindow window;
+        const WithoutCity window;
         g_taken = 0;
         // a sim moves in while the panel is open
         platform::CityCall([&] { host.agent.sims = {&alice, &bob, &carol}; });
@@ -1024,7 +1025,7 @@ void TestWithThread(cSC4MySimWinProc* proc, HostImpl& host, SimHooks& sim, FakeW
     host.agent.sims = {&alice, &carol};
     SetSLBufferHost(nullptr);
     {   // the buttons that open a dialog: heard without the city, which the dialog takes once, from its figures to its answer's work
-        const platform::CityReleaseWindow window;
+        const WithoutCity window;
         proc->GetCurrentSims();   // alice in slot 0, none in slot 1
         proc->SetCurrentSim(0, false, false);
         Settle();
@@ -1172,7 +1173,7 @@ void TestWithThread(cSC4MySimWinProc* proc, HostImpl& host, SimHooks& sim, FakeW
         Settle();
     }
     {
-        const platform::CityReleaseWindow window;
+        const WithoutCity window;
         platform::CityCall([&] { host.agent.sims = {&alice}; });
         proc->GetCurrentSims();
         proc->SetMySimStatWindow();
@@ -1479,7 +1480,7 @@ int main() {
     cRZMessage2Standard* message = new cRZMessage2Standard();
     message->AddRef();
     message->SetType(kMySimMsgAdviceAdded);
-    CHECK(!proc->Shown() && proc->Needs(message) == platform::TurnNeeds::Need::No);   // the panel has not been shown
+    CHECK(!proc->Shown() && proc->Needs(message) == platform::ListenerNeeds::Need::No);   // the panel has not been shown
     message->SetIGZUnknown(adviceHigh);
     body->entries.clear();
     proc->DoMessage(message);
@@ -1511,7 +1512,7 @@ int main() {
         cRZMessage2Standard news;
         for (std::uint32_t type : {kMySimMsgAdviceAdded, kMySimMsgAdviceChanged, kMySimMsgAdviceRemoved, kMessageMySimsChanged}) {
             news.SetType(type);
-            CHECK(proc->Needs(&news) == platform::TurnNeeds::Need::No);
+            CHECK(proc->Needs(&news) == platform::ListenerNeeds::Need::No);
         }
     }
     CHECK(controls->GetChildWindowFromIDRecursive(kMySimPanelWindow)->GetFlag(kWinVisible) == false);
@@ -1528,9 +1529,9 @@ int main() {
     {
         cRZMessage2Standard news;
         news.SetType(kMySimMsgAdviceAdded);
-        CHECK(proc->Needs(&news) == platform::TurnNeeds::Need::Free);
+        CHECK(proc->Needs(&news) == platform::ListenerNeeds::Need::Free);
         news.SetType(kMessageMySimsChanged);
-        CHECK(proc->Needs(&news) == platform::TurnNeeds::Need::Free);
+        CHECK(proc->Needs(&news) == platform::ListenerNeeds::Need::Free);
     }
     CHECK(controls->GetChildWindowFromIDRecursive(kMySimPanelWindow)->GetFlag(kWinVisible));
     CHECK_EQ(host.agent.tracks, static_cast<int>(tracks) + 2);   // GetCurrentSims + Show both track nothing

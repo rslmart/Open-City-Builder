@@ -20,7 +20,7 @@ namespace {
 
 constexpr std::uint32_t kMsgCityInitDone = 0x26d31ec1, kMsgDay = 0x66956814;
 
-class CheetahTarget final : public cIGZMessageTarget2, public platform::MainSide, public platform::TurnNeeds {
+class CheetahTarget final : public cIGZMessageTarget2, public platform::MainSide, public platform::ListenerNeeds {
 public:
     bool QueryInterface(std::uint32_t iid, void** out) override {
         if (iid != 1 && iid != kGZIID_cIGZMessageTarget2) { *out = nullptr; return false; }

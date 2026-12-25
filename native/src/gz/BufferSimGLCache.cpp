@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "platform/Painting.h"
 #include "render/SimGL.h"
 
 namespace {
@@ -54,6 +55,7 @@ void cGZBufferSimGLCache::Flush() {
     if (driver != nullptr) {
         std::vector<std::uint32_t> doomed = textures_;
         textures_.clear();
+        const platform::PaintScope own(true);   // port: a window's own textures, as in its paint: one that hides frees them without the city
         driver->DeleteTextures(static_cast<int>(doomed.size()), doomed.data());
     }
 }

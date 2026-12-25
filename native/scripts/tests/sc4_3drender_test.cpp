@@ -13,16 +13,24 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <list>
 #include <map>
+#include <sstream>
+#include <set>
 #include <string>
 #include <thread>
 #include <typeinfo>
 #include <utility>
 #include <vector>
 
+#include <unistd.h>
+
 #include "app/PlotWindows.h"
+#include "city_owner.h"
 #include "app/ToolDialog.h"
 #include "fake_gdriver.h"
 #include "app/InputQueue.h"
@@ -38,6 +46,7 @@
 #include "platform/PictureCount.h"
 #include "render/gd/TextureTable.h"
 #include "render/scene/GroundDrawing.h"
+#include "sc4/MotionLog.h"
 #include "sc4/Render3D.h"
 #include "sc4/StaticScene.h"
 #include "sc4/SCProperty.h"
@@ -175,7 +184,8 @@ struct FakeModel final : s3d::cIS3DModelInstance, IKeptDraw {
     bool QueryInterface(std::uint32_t, void**) override { return false; }
     std::uint32_t AddRef() override { return ++refs; }
     std::uint32_t Release() override { return refs > 1 ? --refs : 0; }
-    cIGZUnknown* GetOwner() override { return nullptr; }
+    cIGZUnknown* owner = nullptr;
+    cIGZUnknown* GetOwner() override { return owner; }
     void SetOwner(cIGZUnknown*) override {}
     void* GetCustomData() override { return customData; }
     void SetCustomData(void* data) override { customData = data; }
@@ -189,10 +199,23 @@ struct FakeModel final : s3d::cIS3DModelInstance, IKeptDraw {
     bool pickHit = false;
     int picks = 0;
     float pickDistance = 0.0f;   // the context's distance when the renderer asked
+    float radius = 0.0f;         // over 0: a ray that comes so near to where it stands hits it
+    float behind = 0.0f;         // ... or, a sprite, so far from there along x (IMoverModels::SpriteBehind)
+    cS3DVector3 pickDirection{};
     bool Pick(cSC4PickContext* context) override {
         ++picks;
-        if (context) pickDistance = context->maxDistance;
-        return pickHit;
+        if (context) pickDistance = context->maxDistance, pickDirection = context->direction;
+        if (radius <= 0.0f) return pickHit;
+        const float *const at = transform.translation, *const from = &context->origin.x, *const to = &context->direction.x;
+        double along = 0.0, length = 0.0, far = 0.0;
+        for (int i = 0; i < 3; ++i) {
+            const double d = static_cast<double>(at[i]) + static_cast<double>(i == 0 ? behind : 0.0f) - static_cast<double>(from[i]), u = static_cast<double>(to[i]);
+            along += d * u, length += u * u, far += d * d;
+        }
+        along /= std::sqrt(length);
+        if (far - along * along > static_cast<double>(radius * radius) || along >= static_cast<double>(context->maxDistance)) return false;
+        context->maxDistance = static_cast<float>(along);
+        return true;
     }
     std::vector<const FakeModel*>* drawOrder = nullptr;   // where the draws without highlight are written down
     int Draw(SC4DrawContext* context, bool highlight) override {
@@ -212,6 +235,7 @@ struct FakeModel final : s3d::cIS3DModelInstance, IKeptDraw {
         }
         if (look == kCalls) {
             const float vertices[3][4] = {{static_cast<float>(id)}, {1.0f}, {2.0f}};   // gone when the draw is over
+            context->SetModelTransform(transform);
             context->SetTexture((highlight ? 50000 : 10000) + id * 20 + context->RenderPass(), 0);
             context->DrawPrims(0, 1, 3, vertices);
             return !highlight && ++passesDrawn % passes != 0 ? 2 : 1;
@@ -228,6 +252,7 @@ struct FakeModel final : s3d::cIS3DModelInstance, IKeptDraw {
                 project(at);
                 context->SetTexTransform4(scene::ProjectedTexture(at, 0.1f), 0);
             }
+            context->SetModelTransform(transform);
             context->SetTexture(static_cast<int>(30000 + texture * 20) + context->RenderPass(), 0);
             context->DrawPrims(0, 1, 1, transform.translation);
             context->ClearTexTransform(0);
@@ -250,9 +275,21 @@ struct FakeModel final : s3d::cIS3DModelInstance, IKeptDraw {
     }
 };
 
+struct FakeCar final : cIGZUnknown {   // an automaton
+    scene::MovingMark mark;
+    FakeModel *model = nullptr, *copy = nullptr;
+    std::uint8_t flags = 0;
+    float heading[3] = {};
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 2; }
+    std::uint32_t Release() override { return 1; }
+};
+
 // The model maker's part of the dynamic view's scene: the records of the fake models, and how many copies are out.
 struct FakeMovers final : IMoverModels {
     int out = 0;
+    bool drives = false;
+    bool Drives() override { return drives; }
     static FakeModel& Model(s3d::cIS3DModelInstance* model) { return *dynamic_cast<FakeModel*>(model); }
     const s3d::cS3DMeshAndMaterial* PlainRecords(s3d::cIS3DModelInstance* model) override {
         return !IsCell(model) && Model(model).look == FakeModel::kPlain ? &Model(model).records : nullptr;
@@ -265,7 +302,17 @@ struct FakeMovers final : IMoverModels {
         return copy;
     }
     void Free(scene::MoverResource* copy) override { --out; delete copy; }
+    scene::MovingMark* ReadPlace(cIGZUnknown* owner, scene::MovingPlace& out, const s3d::cIS3DModelInstance*& copy) override {
+        FakeCar& car = *dynamic_cast<FakeCar*>(owner);
+        out.type = static_cast<std::uint32_t>(car.model->id);
+        out.flags = car.flags;
+        std::copy_n(car.model->transform.translation, 3, out.place);
+        std::copy_n(car.heading, 3, out.heading);
+        copy = car.copy;
+        return &car.mark;
+    }
     bool IsSprite(s3d::cIS3DModelInstance* model) override { return !IsCell(model) && Model(model).look == FakeModel::kSprite; }
+    cS3DVector3 SpriteBehind(s3d::cIS3DModelInstance* model) override { return {Model(model).behind, 0.0f, 0.0f}; }
     bool ReadSprite(s3d::cIS3DModelInstance* model, SC4DrawContext&, bool, scene::Sprite& out) override {
         out = Model(model).SpriteNow();
         return true;
@@ -278,6 +325,100 @@ struct FakeMovers final : IMoverModels {
     void ReadyCell(scene::GroundCell& cell, int zoom) override { sc4::cSC4CellTextureModel::ReadyRecord(cell, zoom); }
     int DrawCell(SC4DrawContext& context, scene::GroundCell& cell) override { return sc4::cSC4CellTextureModel::DrawRecord(context, cell); }
 };
+
+// What the motion log holds after the moving view's test: read back from its file. In the last two pictures `silent` draws nothing, and
+// `copy`, which has no owner, is the see-through copy of the last car.
+// How far along x from its packet's place the last picture drew each type.
+std::vector<std::vector<sc4::MotionLog::Thing>> LoggedThings(const sc4::MotionLog& log) {   // by picture
+    using Log = sc4::MotionLog;
+    const std::string path = (std::filesystem::temp_directory_path() / ("motionlog-" + std::to_string(getpid()))).string();
+    CHECK(log.Write(path));
+    std::ifstream in(path, std::ios::binary);
+    const std::string bytes(std::istreambuf_iterator<char>(in), {});
+    std::filesystem::remove(path);
+    std::vector<std::vector<Log::Thing>> out(log.Pictures());
+    const std::size_t pictures = 24 + log.Packets() * sizeof(Log::Packet), things = pictures + log.Pictures() * sizeof(Log::Picture);
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        Log::Picture picture;
+        std::memcpy(&picture, bytes.data() + pictures + i * sizeof picture, sizeof picture);
+        out[i].resize(picture.count);
+        if (picture.count != 0) std::memcpy(out[i].data(), bytes.data() + things + picture.first * sizeof(Log::Thing), picture.count * sizeof(Log::Thing));
+    }
+    return out;
+}
+std::map<std::uint32_t, float> DrawnMoves(const sc4::MotionLog& log) {   // of the last picture
+    std::map<std::uint32_t, float> moves;
+    const auto things = LoggedThings(log);
+    for (const sc4::MotionLog::Thing& thing : things.back()) moves[thing.type] = thing.drawn[0] - thing.packet[0];
+    return moves;
+}
+
+void CheckMotionFile(const sc4::MotionLog& log, std::size_t inView, const std::vector<FakeCar>& cars, const FakeModel& silent, const FakeModel& copy) {
+    using Log = sc4::MotionLog;
+    const std::string path = (std::filesystem::temp_directory_path() / ("motionlog-" + std::to_string(getpid()))).string();
+    CHECK(log.Write(path));
+    std::ifstream in(path, std::ios::binary);
+    const std::string bytes(std::istreambuf_iterator<char>(in), {});
+    std::filesystem::remove(path);
+    std::uint32_t counts[4] = {};
+    CHECK(bytes.size() > 24 && bytes.starts_with("OCBMOTN2"));
+    std::memcpy(counts, bytes.data() + 8, 16);
+    std::vector<Log::Packet> packets(counts[0]);
+    std::vector<Log::Picture> pictures(counts[1]);
+    std::vector<Log::Thing> things(counts[2]);
+    const std::size_t sizes[3] = {counts[0] * sizeof(Log::Packet), counts[1] * sizeof(Log::Picture), counts[2] * sizeof(Log::Thing)};
+    CHECK(bytes.size() == 24 + sizes[0] + sizes[1] + sizes[2] && counts[3] == 0 && counts[0] == 5 && counts[1] == 5);
+    if (bytes.size() == 24 + sizes[0] + sizes[1] + sizes[2] && counts[0] == 5 && counts[1] == 5) {
+        std::memcpy(packets.data(), bytes.data() + 24, sizes[0]);
+        std::memcpy(pictures.data(), bytes.data() + 24 + sizes[0], sizes[1]);
+        std::memcpy(things.data(), bytes.data() + 24 + sizes[0] + sizes[1], sizes[2]);
+        const std::uint32_t kinds[5] = {Log::Packet::kStep, 0, Log::Packet::kStep | Log::Packet::kLeftOut, Log::Packet::kStep, 0};
+        for (int i = 0; i < 5; ++i) CHECK(packets[i].kind == kinds[i] && packets[i].rows == 80 && (i == 0 || packets[i].number > packets[i - 1].number));
+        const std::uint32_t from[5] = {0, 0, 1, 1, 3};   // the packet each picture was drawn from: not the one that was left out
+        for (int i = 0; i < 5; ++i) CHECK(pictures[i].packet == from[i] && (i == 0 || pictures[i].at > pictures[i - 1].at));
+        for (int i = 0; i < 5; i += 2) CHECK(pictures[i].at == packets[from[i]].taken);   // it took that one, and says the time it is drawn for
+        const Log::Picture& first = pictures[0];
+        CHECK(first.first == 0 && first.count > 0 && first.others > 0 && pictures[1].first == first.count);
+        std::set<int> looks;
+        std::set<std::uint32_t> highlighted;
+        const auto check = [&](const Log::Picture& picture) {
+            std::set<std::uint32_t> models;
+            const Log::Thing* itsCopy = nullptr;
+            for (std::uint32_t i = 0; i < picture.count; ++i) {
+                const Log::Thing& thing = things[picture.first + i];
+                const FakeCar& car = cars[thing.type - 1];
+                const float* place = car.model->transform.translation;
+                CHECK(thing.number == car.mark.number && std::equal(thing.newest, thing.newest + 3, place));
+                if (thing.extra == Log::Thing::kHighlight) {   // written down, as every highlight: where, is not known
+                    CHECK(highlighted.insert(thing.type).second && std::isnan(thing.drawn[0]) && std::isnan(thing.packet[2]));
+                    continue;
+                }
+                if (thing.extra == Log::Thing::kCopy) {
+                    CHECK(!itsCopy && &car == &cars.back());
+                    itsCopy = &thing;
+                    continue;
+                }
+                CHECK(thing.extra == 0 && models.insert(thing.type).second);   // once a picture, however many passes it has
+                if (car.model == &silent) continue;   // by now
+                const float corners[3] = {place[0], 1.5f, 0.0f};   // of SpriteNow: their middle, not the car's place
+                const auto look = car.model->look;
+                if (look == FakeModel::kPlain || look == FakeModel::kSprite) CHECK(std::equal(thing.drawn, thing.drawn + 3, look == FakeModel::kPlain ? place : corners));
+                else CHECK(std::isnan(thing.drawn[0]) && std::isnan(thing.packet[0]));
+                looks.insert(look);
+            }
+            return std::pair{models, itsCopy};
+        };
+        const auto [before, none] = check(first);
+        CHECK(looks == std::set<int>({FakeModel::kPlain, FakeModel::kSprite, FakeModel::kCalls, FakeModel::kKept}) && !none);
+        CHECK(highlighted == std::set<std::uint32_t>({3}));   // of the four one has a mesh with nothing in it, and two are sprites: not drawn highlighted
+        CHECK(first.count + first.others == inView + 1);
+        highlighted.clear();
+        const auto [after, itsCopy] = check(pictures[4]);
+        CHECK(before.contains(static_cast<std::uint32_t>(silent.id)) && !after.contains(static_cast<std::uint32_t>(silent.id)) && after.size() + 1 == before.size());
+        CHECK(itsCopy && itsCopy->drawn[0] == copy.transform.translation[0] && pictures[4].others + 1 == first.others);
+    }
+    CHECK(!log.Write(path + "-no/such"));
+}
 
 // The ground textures' city: a texture per zoom for some, every third lot locked, the light of the drawing's own copy.
 struct FakeCells final : sc4::ICellTextureModelHost {
@@ -431,7 +572,7 @@ struct FakeHost final : IRender3DHost {
         return lighting;
     }
     std::function<void()> ready;
-    bool terrainReady = true;   // false: a turn's picture keeps the city
+    bool terrainReady = true;   // false: the picture draws its static view with the city
     bool ReadyTerrainForPicture(cSC43DRender&) override { if (ready) std::exchange(ready, nullptr)(); return terrainReady; }
     std::function<void()> finishViews;
     void FinishViewModels() override { if (finishViews) finishViews(); }
@@ -609,16 +750,6 @@ bool SortsLikeOriginal(const std::vector<std::uint32_t>& keys, bool ascending) {
     return true;
 }
 
-// A turn that is wanted is had: on a busy computer the simulation thread may still be about to let the city go after its step.
-bool takesTurn(bool wants) {
-    bool turn = platform::CityBeginFrame(true, wants);
-    for (int i = 0; wants && !turn && i < 5000; ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        turn = platform::CityBeginFrame(true, true);
-    }
-    return turn;
-}
-
 // What a picture shows: every draw with the state it was made in, also of those that come out of the backing store.
 struct PictureDriver final : sc4test::FakeGDriver {
     std::vector<std::string> frame, stored;
@@ -655,12 +786,26 @@ struct PictureDriver final : sc4test::FakeGDriver {
 // takes that step it shows the scene before, whole, and then the new one, whole: as the original's own draw shows them. step: runs its
 // argument on the simulation thread; none: that original, the mod off. Returns the pictures: the scene before, after, three of a
 // shake that ends, and at another zoom; then in each of kAskedViews, which the steps bring while the simulation thread has the city.
+// The ground's copy with its surface, one tile of each grid.
+constexpr scene::GroundResource::Kind kSurface[] = {scene::GroundResource::Kind::Heights, scene::GroundResource::Kind::Splits, scene::GroundResource::Kind::Water};
+scene::Handle InsertTile(scene::GroundDrawing& ground, scene::GroundResource::Kind kind) {
+    auto* tile = new scene::TileResource(kind);
+    tile->tilesX = tile->tilesZ = 1;
+    return ground.link.Insert(tile, sizeof *tile);
+}
+void FreeGround(scene::GroundDrawing& ground) {
+    ground.Drop();
+    ground.link.FreeReturned([](scene::GroundResource* r) {
+        if (std::find(std::begin(kSurface), std::end(kSurface), r->kind) != std::end(kSurface)) delete static_cast<scene::TileResource*>(r);
+        else delete static_cast<scene::LightResource*>(r);
+    });
+}
 std::function<void()> g_besideStep;   // the main thread, again and again while a step runs
 constexpr sc4::CameraZoomRotation kAskedViews[] = {{2, 0}, {2, 1}, {5, 1}, {4, 1}, {0, 3}, {1, 0}};   // 5 is 4, magnified
 std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withStore, const std::function<void(std::function<void()>)>& step) {
     scene::GroundDrawing ground(1u << 20);
     ground.link.BeginEpoch(1);
-    scene::Handle lightHandle;
+    scene::Handle lightHandle, heights;
     std::uint64_t lit = 0;
     int scenes = 1;   // each has another light
     cS3DVector3 lightGlobal;
@@ -668,12 +813,17 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         ++lit;
         const bool anew = ground.link.WantsBaseline();   // as cGroundScene::Extract
         if (anew) ground.link.BeginBaseline(), lightHandle = {};
+        if (!lightHandle) {
+            heights = InsertTile(ground, kSurface[0]);
+            for (const int i : {1, 2}) InsertTile(ground, kSurface[i]);
+        }
         auto* light = new scene::LightResource;
         light->light.global = lightGlobal = {1.0f, 1.0f / static_cast<float>(scenes), 0.5f};
         if (lightHandle) ground.link.Change(lightHandle, light, sizeof *light);
         else lightHandle = ground.link.Insert(light, sizeof *light);
         if (anew) ground.link.EndBaseline();
         ground.link.PacketBody().light = ground.link.PacketBody().serial = lit;
+        ground.link.PacketBody().vertsX = ground.link.PacketBody().vertsZ = 2;
         ground.sentLight = ground.link.Lost() ? 0 : lit;
         if (!ground.link.Lost()) ground.sent = lit;
         ground.link.Publish();
@@ -709,7 +859,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
     FakeMovers movers;
     if (step) render->EnableMovers(movers);
     host.lighting->scene = &ground;
-    const auto turnGround = [&] {
+    const auto cityGround = [&] {
         shine();
         ground.Prepare();
         host.lighting->revision = lit;
@@ -717,10 +867,11 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         render->SetSceneLight(&ground);
     };
     FakeViewObject flat[2];   // over the static view, and over everything: with the flat camera and back, as the dispatch arrows
+    bool region = false;   // a save's picture, which writes nothing down
     for (int i = 0; i < 2; ++i)
         flat[i].draw = [&, i](SC4DrawContext& context) {
             const float vertex[4] = {static_cast<float>(i)};
-            const bool here = step && i == 1 && context.Renderer();   // written down in a turn
+            const bool here = step && i == 1 && context.Renderer() && !region;   // written down with the city
             const int view = here ? render->CameraView() : 0;
             context.Renderer() ? render->Set2DCameraView() : render->SetStepCameraView(context, true);
             context.SetTexture(static_cast<std::uint32_t>(801 + i), 0);
@@ -799,7 +950,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         bool PickTerrain(const cS3DVector3&, const cS3DVector3&, cS3DVector3&) override { return false; }
     } viewHost;
     viewHost.render = render;
-    const auto magnify = [&](float tilted, float notches) {   // a middle-button drag and the wheel, as the window has them in a turn
+    const auto magnify = [&](float tilted, float notches) {   // a middle-button drag and the wheel, as the window has them with the city
         sc4::moderncamera::AddPitch(control->PitchAngle(), tilted);
         const sc4::moderncamera::ZoomTarget to = sc4::moderncamera::ZoomInView(control->Zoom(), control->GetCustomMagnification(), notches, 0, 5);
         control->SetZoom(static_cast<float>(to.zoom));
@@ -824,29 +975,26 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         host.settings.shakeOffsetX = i == 0 ? -4 : i == 1 ? 6 : 0;
         host.settings.shakeOffsetY = i == 0 ? 37 : i == 1 ? -5 : 0;
     };
-    const auto frame = [&](bool wants) {
-        if (step && wants) platform::CityNeed(platform::CityNeedReason::Frame);   // the simulation thread may have the city
-        const platform::NestScope nest;
-        const bool turn = step && takesTurn(wants);
-        if (turn) turnGround();
+    const auto frame = [&](bool wants) {   // wants: with the city, taken by name; else without, and it takes nothing
+        std::optional<platform::CityExclusive> whole;
+        if (step && wants) whole.emplace(platform::CityName("picture")), cityGround();
+        const std::uint64_t takes = platform::CityLockData().mainTakes;
         render->SetFreeDraw(step != nullptr);
         driver.frame.clear();
         render->Draw();
         render->SetFreeDraw(false);
-        if (step) platform::CityEndFrame();
+        CHECK(!step || (platform::OwnsCityLock() == wants && platform::CityLockData().mainTakes == takes));
         return driver.frame;
     };
     const auto city = [&](const std::function<void()>& work) {   // on the main thread, no picture after it
-        const platform::NestScope nest;
-        platform::CityNeed(platform::CityNeedReason::Frame);
+        const platform::CityExclusive whole("script");
         work();
-        platform::CityEndFrame();
     };
     if (!step) {
-        turnGround();
+        cityGround();
         pictures.push_back(frame(false));
         change();
-        turnGround();
+        cityGround();
         pictures.push_back(frame(false));
         for (int i = 0; i < 3; ++i) {
             shake(i);
@@ -856,22 +1004,22 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         }
         driver.parts = 0;
         zoom();
-        turnGround();
+        cityGround();
         pictures.push_back(frame(false));
         sc4::SetCameraControlHost(&viewHost);
         for (const sc4::CameraZoomRotation& view : kAskedViews) {
             control->SetZoomAndRotation(view.zoom, view.rotation);
-            turnGround();
+            cityGround();
             pictures.push_back(frame(false));
         }
         for (const bool on : {true, false}) {
             tilt(on);
-            turnGround();
+            cityGround();
             pictures.push_back(frame(false));
             if (!on) break;
             magnify(-0.1f, 11.0f);
             magnify(-0.2f, 13.0f);
-            turnGround();
+            cityGround();
             pictures.push_back(frame(false));
             control->SetZoomAndRotation(1, 0);
         }
@@ -888,19 +1036,19 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         const auto& lock = platform::CityLockData();
         int plots = 0;
         const auto plot = [&] {   // PlotFrame
-            const platform::NestScope nest;
             const platform::CityFrameCheck check(true);
-            CHECK(!platform::CityBeginFrame(true, false));
+            CHECK(!platform::OwnsCityLock());
             driver.frame.clear();
             const bool shown = native::PlotWindows([&] { return render; }, true, [&](cSC43DRender&) { takes(); }, [&] { ++plots; render->Draw(); }) != nullptr;
             check.Ends();
             return shown;
         };
         const auto load = [&] {   // its end: the city goes, and the next step makes the first picture
-            const platform::NestScope nest;
-            platform::CityNeed(platform::CityNeedReason::Frame);
-            platform::SetCityUp(false);
-            platform::SetCityUp(true);
+            {
+                const platform::CityExclusive whole("load");
+                platform::SetCityUp(false);
+                platform::SetCityUp(true);
+            }
             CHECK(platform::CityHandOver([&] { CHECK(render->AwaitStep(ground)); }) && !platform::OwnsCityLock() && render->AwaitsStep());
         };
         // From the load's end to the first picture the main thread draws nothing and never has the city; that picture is the original's.
@@ -914,16 +1062,15 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         CHECK(plot() && driver.frame == pictures[0] && lock.mainTakes == took);
         frame(true);
         CHECK(frame(true) == pictures[0]);
-        const std::uint64_t waits = lock.waits, taken = lock.needs[static_cast<int>(platform::CityNeedReason::Store)];
         const int draws = fixed.draws + moving.draws;
-        CHECK(frame(false) == pictures[0] && render->DrawingCauses() == 0);
+        CHECK(frame(false) == pictures[0] && render->PictureKept());
         CHECK(fixed.draws + moving.draws == draws);
         step([&] { change(); publish(); });
         CHECK(frame(false) == pictures[0] && frame(false) == pictures[0]);   // it is there and not taken
         step([&] { CHECK(render->RemoveModel(&fixed) && render->StepContext() == nullptr); });   // nor is there another one
         CHECK(frame(false) == pictures[0] && takes());
         pictures.push_back(frame(false));
-        CHECK(frame(false) == pictures[1] && render->DrawingCauses() == 0);
+        CHECK(frame(false) == pictures[1] && render->PictureKept());
         // The ground's link runs over: no picture is made, and what changed goes with the next one that is whole, a step after the drawing
         // has read on.
         std::vector<std::string> without = pictures[1];
@@ -933,7 +1080,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         step([&] {
             for (const std::size_t bytes : {1u, 2u << 20}) ground.link.Remove(ground.link.Insert(new scene::LightResource, bytes));   // one that is not read yet, and one too many
             redraws();
-            CHECK(ground.link.Lost() && render->PictureCauses() == 0);
+            CHECK(ground.link.Lost());
         });
         CHECK(!takes() && frame(false) == pictures[1] && frame(false) == pictures[1] && render->Statics()->deferred == 1);
         step(publish);
@@ -947,42 +1094,47 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             CHECK(fixed.draws == written + 1);
         }
         CHECK(takes() && frame(false) == pictures[1]);
-        {   // a place whose look the ground's packet changed (the pipes) is drawn again without a turn, in the frame that takes the packet
+        {   // a place whose look the ground's packet changed (the pipes) is drawn again without the city, in the frame that takes the packet
             const unsigned drawn = render->Statics()->stepped;
             const int age = std::exchange(host.settings.dirtyMaxAge, 4);   // the game's
             step([&] { render->RedrawPlace({{2030.0f, 0.0f, 2040.0f}, {2060.0f, 8.0f, 2060.0f}}); publish(); });
             CHECK(takes());
             frame(false);
-            CHECK(render->Statics()->stepped == drawn + 1 && render->DrawingCauses() == 0);
+            CHECK(render->Statics()->stepped == drawn + 1 && render->PictureKept());
             host.settings.dirtyMaxAge = age;
             step(redraws);
             CHECK(takes() && frame(false) == pictures[1]);
         }
         // the screen shakes: each step's picture has its own shake, and the last stands still again
         for (int i = 0; i < 3; ++i) {
-            step([&] { shake(i); publish(); CHECK(render->PictureCauses() == 0); });
+            step([&] { shake(i); publish(); });
             CHECK(frame(false) == pictures.back() && takes());
             driver.parts = 0;
             pictures.push_back(frame(false));
-            CHECK((driver.parts != 0) == (withStore && i < 2) && frame(false) == pictures.back() && render->DrawingCauses() == 0);
+            CHECK((driver.parts != 0) == (withStore && i < 2) && frame(false) == pictures.back() && render->PictureKept());
             if (withStore) CHECK(store.lastRestoreDstX - store.lastRestoreSrcX == host.settings.shakeOffsetX && store.lastRestoreDstY - store.lastRestoreSrcY == host.settings.shakeOffsetY);
         }
         driver.parts = 0;
-        CHECK(lock.waits == waits);
         // a zoom is asked for while a step's picture of the old view waits: that one is left out, the kept one stays
         step([&] { moving.id = 5; CHECK(render->ChangeModel(&moving, 5)); publish(); moving.id = 4; });
         city(zoom);
         CHECK(!takes() && frame(false) == pictures[4] && frame(false) == pictures[4]);
-        CHECK(render->DrawingCauses() == platform::Bit(platform::TurnCause::Store));
-        step([&] { CHECK(render->StepContext() == nullptr); });   // the new view's first picture is a turn's
-        CHECK(lock.needs[static_cast<int>(platform::CityNeedReason::Store)] == taken);
+        CHECK(!render->PictureKept() && native::WantsWhole(render) && !native::WantsCity(render));
+        step([&] { CHECK(render->StepContext() == nullptr); });
         pictures.push_back(frame(true));
-        CHECK(frame(false) == pictures[5] && render->DrawingCauses() == 0);
+        CHECK(frame(false) == pictures[5] && render->PictureKept());
         CHECK(render->Statics()->missing == 0 && render->Statics()->broken == 0 && render->Statics()->stepped > 0);
-        // A zoom and a rotation without a turn: the old view's picture goes on until the step's of the new one is whole.
+        // A tile of the ground's copy is missing: the rest is drawn, without the city. For a debugging switch each picture is drawn with it.
+        step([&] { ground.link.Remove(heights); publish(); });
+        CHECK(takes() && !ground.HasSurface(0) && frame(false) == pictures[5] && render->PictureKept());
+        step([&] { heights = InsertTile(ground, kSurface[0]); publish(); });
+        CHECK(takes() && ground.HasSurface(0) && frame(false) == pictures[5] && render->PictureKept() && !native::WantsCity(render));
+        cSC43DRender::sceneCheck = true;
+        CHECK(!render->PictureKept() && native::WantsWhole(render) && native::WantsCity(render) && !render->AsksWhole());
+        cSC43DRender::sceneCheck = false;
+        CHECK(!native::WantsWhole(render) && !native::WantsCity(render));
+        // A zoom and a rotation without the city: the old view's picture goes on until the step's of the new one is whole.
         sc4::SetCameraControlHost(&viewHost);
-        const std::uint64_t waited = lock.waits;
-        const auto needed = lock.needs[static_cast<int>(platform::CityNeedReason::Store)];
         const auto ask = [&](const sc4::CameraZoomRotation& view, const std::function<void()>& meanwhile = {}) {
             const std::vector<std::string> old = frame(false);
             CHECK(render->AsksFreely());
@@ -996,14 +1148,13 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                 render->TakeViewMail();
                 CHECK(control->GetVirtualZoom() == view.zoom && control->Rotation() == view.rotation);
                 publish();
-                CHECK(render->PictureCauses() == 0);
             });
-            CHECK(asked() && render->DrawingCauses() == 0 && frame(false) == old);
+            CHECK(asked() && render->PictureKept() && frame(false) == old);
             if (meanwhile) meanwhile();
             CHECK(heading == -1 && takes() && heading == view.rotation);
             host.viewChanged = nullptr;
             const std::vector<std::string> now = frame(false);
-            CHECK(asked() && render->DrawingCauses() == 0 && frame(false) == now && !render->ViewWaits(false));
+            CHECK(asked() && render->PictureKept() && frame(false) == now && !render->ViewWaits(false));
             return now;
         };
         for (const sc4::CameraZoomRotation& view : kAskedViews) pictures.push_back(ask(view));
@@ -1020,9 +1171,6 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             };
             step([&] {
                 tilt(on);
-                const bool alone = std::exchange(platform::CityLockData().stepsAlone, false);   // where no step brings it, a turn takes it up
-                CHECK((render->PictureCauses() & platform::Bit(platform::TurnCause::View)) != 0);
-                platform::CityLockData().stepsAlone = alone;
                 tilted = true;
                 render->TakeViewMail();
                 const int drawn = beside.load(std::memory_order_relaxed);
@@ -1030,22 +1178,21 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                 tilted = false;
                 CHECK(render->FixedViewToContainerY(0) != offset);
                 publish();
-                CHECK(render->PictureCauses() == 0);
             });
             g_besideStep = nullptr;
             CHECK(beside >= 2);
             render->GetCameraControl()->UpdateCameraPosition(sc4::kCameraUpdateTweak);   // worked out again meanwhile, it keeps its own pitch
-            CHECK(render->GetCameraControl()->PitchAngle() != control->PitchAngle() && render->DrawingCauses() == 0);
+            CHECK(render->GetCameraControl()->PitchAngle() != control->PitchAngle() && render->PictureKept());
             CHECK(frame(false) == old && takes());
             pictures.push_back(frame(false));
-            CHECK(render->GetCameraControl()->PitchAngle() == control->PitchAngle() && render->DrawingCauses() == 0 && frame(false) == pictures.back());
+            CHECK(render->GetCameraControl()->PitchAngle() == control->PitchAngle() && render->PictureKept() && frame(false) == pictures.back());
             if (!on) break;
-            // the player tilts and zooms on without a turn: what was asked for by the next step adds up, across a zoom stage too
+            // the player tilts and zooms on without the city: what was asked for by the next step adds up, across a zoom stage too
             render->AskCamera({.tilt = -0.1f, .notches = 11.0f});
             render->AskCamera({.tilt = -0.2f, .notches = 13.0f});
             CHECK(render->ViewWaits(false) && render->AsksFreely() && frame(false) == pictures.back());
-            step([&] { render->TakeViewMail(); publish(); CHECK(render->PictureCauses() == 0 && render->AsksFreely()); });
-            CHECK(control->Zoom() == 2 && control->GetCustomMagnification() > 1.2f && control->GetCustomMagnification() < 1.4f && render->DrawingCauses() == 0);
+            step([&] { render->TakeViewMail(); publish(); CHECK(render->AsksFreely()); });
+            CHECK(control->Zoom() == 2 && control->GetCustomMagnification() > 1.2f && control->GetCustomMagnification() < 1.4f && render->PictureKept());
             CHECK(frame(false) == pictures.back() && takes());
             pictures.push_back(frame(false));
             CHECK(!render->ViewWaits(false) && render->AskedView().zoom == control->GetVirtualZoom());
@@ -1122,9 +1269,9 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                     render->AskCamera({.notches = 9.0f});
                     render->AskCamera({.on = !mod});   // the last one counts
                     render->AskCamera({.on = mod});
-                    CHECK(sc4::moderncamera::On() != mod && render->ViewWaits(false) && render->DrawingCauses() == 0);
-                    step([&] { render->TakeViewMail(); publish(); CHECK(render->PictureCauses() == 0); });
-                    CHECK(sc4::moderncamera::On() == mod && takes() && !frame(false).empty() && !render->ViewWaits(false) && render->DrawingCauses() == 0);
+                    CHECK(sc4::moderncamera::On() != mod && render->ViewWaits(false) && render->PictureKept());
+                    step([&] { render->TakeViewMail(); publish(); });
+                    CHECK(sc4::moderncamera::On() == mod && takes() && !frame(false).empty() && !render->ViewWaits(false) && render->PictureKept());
                 };
                 render->AskCamera({.level = 2});
                 render->AskCamera({.notches = 6.0f});
@@ -1191,7 +1338,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             CHECK(render->GetCameraControl()->Zoom() == 4 && render->GetCameraControl()->ViewTarget().x == far.x && click());
             step([&] {   // the ground under the click is the shown one
                 render->TakeCameraMail();
-                events.Drain([](const platform::ToolEvent&) { return true; }, [&](const platform::ToolEvent&) { CHECK(control->ViewTarget().x == far.x); });
+                events.Drain([&](const platform::ToolEvent&) { CHECK(control->ViewTarget().x == far.x); });
             });
             // It always scrolls further than a step looked: the fourth picture is shown where it was made, the rest of the scroll given up.
             zoomTo(3);
@@ -1220,7 +1367,8 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             const auto near = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
             const auto draws = [&] { return takes() && !frame(false).empty(); };
             const auto waits = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
-            // it follows a car: on with its speed between two pictures, no longer than a step may last
+            // it follows what the player drives: on with its speed between two pictures, no longer than a step may last
+            movers.drives = true;
             step([&] { moves(8.0f, 40.0f); render->TakeCameraMail(); render->TakeViewMail(); publish(); });
             CHECK(shown() == 0.0f && draws() && near(shown(), 8.0f));
             waits(20);
@@ -1269,7 +1417,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             const float on = shown();
             step([&] { render->TakeCameraMail(); publish(); });
             CHECK(on != 20.0f && near(there(), on) && draws() && near(shown(), on));
-            // ... and also when the city takes that scroll before the drawing has seen the jump (a turn comes before the next picture)
+            // ... and also when the city takes that scroll before the drawing has seen the jump (a take by name comes before the next picture)
             step([&] { moves(60.0f, 0.0f); publish(); });
             render->LookFreely({from.x - 40.0f, from.y, from.z});
             step([&] { render->TakeCameraMail(); CHECK(near(there(), 60.0f)); });
@@ -1305,7 +1453,179 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             CHECK(draws() && near(shown(), 8.0f) && render->GetCameraControl()->Zoom() == 4 && !render->ShowsCityView());
             step(publish);
             CHECK(draws() && near(shown(), 0.0f) && near(there(), 0.0f) && render->GetCameraControl()->Zoom() == was.zoom);
-            CHECK(render->ShowsCityView() && render->DrawingCauses() == 0 && render->Statics()->missing == 0);
+            CHECK(render->ShowsCityView() && render->PictureKept() && render->Statics()->missing == 0);
+            movers.drives = false;
+            {   // It follows a car on a straight road, 10 m ahead of the view: both go the same way in the same time, so the car stands on the screen.
+                const cS3DVector3 start = control->ViewTarget();
+                FakeCar car;
+                float way = 0.0f;
+                car.model = &moving;
+                car.flags = scene::MovingPlace::kFollowed;
+                sc4::MotionLog& motion = sc4::motionLog;
+                const auto drive = [&](float metres, const std::function<void()>& more = {}) {
+                    step([&] {
+                        moving.owner = &car;
+                        way += metres;
+                        moving.transform.translation[0] = start.x + way + 10.0f, moving.transform.translation[1] = start.y, moving.transform.translation[2] = start.z;
+                        put(moving, start.x + way + 10.0f);
+                        render->MoveModel(&moving);
+                        if (metres != 0.0f) control->SetViewTargetPosition({start.x + way, start.y, start.z}), control->SetViewTargetVelocity({40.0f, 0.0f, 0.0f});
+                        scene::movingTicks = {scene::movingTicks.count + 1, platform::PerfNowMs()};
+                        if (more) more();
+                        render->TakeCameraMail();
+                        render->TakeViewMail();
+                        publish();
+                    });
+                };
+                const auto carAt = [&] {   // where the last picture has it
+                    const scene::MoverDrawing& drawing = render->Movers()->drawing;
+                    const auto& rows = drawing.link.Current().body.places;
+                    CHECK(!rows.empty() && rows[0].number == car.mark.number);
+                    const auto pose = drawing.places.At(0, drawing.fraction);
+                    return cS3DVector3{pose.place[0], pose.place[1], pose.place[2]};
+                };
+                const auto view = [&] { return render->GetCameraControl()->ViewTarget().x - start.x; };
+                const auto onScreen = [&] {
+                    cS3DVector3 out;
+                    CHECK(render->GetCamera()->Project(carAt(), out));
+                    return out;
+                };
+                int between = 0;
+                float most = 0.0f, was = 0.0f;   // the car's longest way on the screen from picture to picture; the view's place
+                std::set<float> places;
+                std::optional<cS3DVector3> before;
+                const auto shows = [&](int pictures) {
+                    for (int i = 0; i < pictures; ++i) {
+                        CHECK(!frame(false).empty());
+                        const cS3DVector3 now = onScreen();
+                        if (before) most = std::max({most, std::fabs(now.x - before->x), std::fabs(now.y - before->y)});
+                        before = now;
+                        CHECK(near(carAt().x - start.x - view(), 10.0f) && view() >= was - 0.01f && view() <= way + 0.01f);   // and the view goes on, never back
+                        was = view();
+                        places.insert(was);
+                        between += render->Movers()->drawing.fraction < 1.0f;
+                        waits(4);
+                    }
+                };
+                drive(4.0f);
+                CHECK(takes() && !frame(false).empty() && near(view(), way));   // it begins: there at once, as the original
+                was = view();
+                shows(2);
+                for (int k = 0; k < 6; ++k) {
+                    drive(8.0f);
+                    CHECK(takes());
+                    if (k == 5) motion.Start(8, 1000);
+                    shows(8);
+                    CHECK(near(view(), way) || render->Movers()->drawing.fraction < 1.0f);
+                }
+                std::printf("a followed car: at most %.2f pixels on the screen from picture to picture, %d of them between two steps, %zu places of the view\n", static_cast<double>(most), between, places.size());
+                CHECK(most <= 1.01f && between > 24 && places.size() > 24);
+                {   // the log says the same: once a picture the view, and what a metre is on the screen
+                    const auto things = LoggedThings(motion);
+                    int views = 0;
+                    for (const auto& picture : things)
+                        for (const auto& thing : picture) {
+                            if (thing.extra != sc4::MotionLog::Thing::kView) continue;
+                            ++views;
+                            CHECK(&thing == &picture.front() && thing.number == scene::kTheView && near(thing.newest[0] - start.x, way));
+                            const float metre = std::hypot(thing.heading[0], thing.packet[0]);
+                            cS3DVector3 one, two;
+                            CHECK(render->GetCamera()->Project(cS3DVector3{start.x, start.y, start.z}, one) && render->GetCamera()->Project(cS3DVector3{start.x + 64.0f, start.y, start.z}, two));
+                            CHECK(std::fabs(metre * 64.0f - std::hypot(two.x - one.x, two.y - one.y)) < 0.5f);
+                        }
+                    CHECK(views == 8 && things.size() == 8 && near(things.back().front().drawn[0] - start.x, view()));
+                    motion.Stop();
+                }
+                {   // what was put over a place in the city's view (a callout) is drawn over it, by what is between the two views
+                    cS3DVector3 there, drawn;
+                    std::pair<cS3DVector2, std::uint32_t> city;
+                    const cS3DVector3 house{start.x + 20.0f, start.y, start.z + 30.0f};
+                    drive(8.0f, [&] { city = render->ViewPlace(); CHECK(render->GetCamera()->Project(house, there)); });
+                    CHECK(takes());
+                    float apart = 0.0f;
+                    for (int i = 0; i < 6; ++i) {
+                        shows(1);
+                        const auto now = render->ViewPlace();
+                        CHECK(now.second == city.second && render->GetCamera()->Project(house, drawn));
+                        const float dx = std::round(now.first.x - city.first.x), dy = std::round(now.first.y - city.first.y);
+                        CHECK(std::fabs(there.x - dx - drawn.x) <= 1.0f && std::fabs(there.y + dy - drawn.y) <= 1.0f);
+                        apart = std::max(apart, std::fabs(dx) + std::fabs(dy));
+                    }
+                    CHECK(apart > 1.0f);
+                }
+                {   // a named take without a picture leaves the view where it is, and one with a picture has both at their newest place
+                    drive(8.0f);
+                    CHECK(takes());
+                    shows(2);
+                    const float at = view();
+                    city([&] { render->LeaveView(); });
+                    CHECK(near(view(), at));
+                    shows(1);
+                    drive(8.0f);
+                    CHECK(takes());
+                    shows(1);
+                    frame(true);
+                    city([&] { render->LeaveView(); });
+                    CHECK(near(view(), way) && near(carAt().x - start.x, way + 10.0f));
+                    shows(2);
+                }
+                // a zoom in the middle: the new view has both on their way, too
+                const sc4::CameraZoomRotation zoomed = render->AskedView();
+                for (const int to : {4, zoomed.zoom}) {
+                    drive(8.0f);
+                    CHECK(takes());
+                    shows(2);
+                    render->AskView({to, zoomed.rotation});
+                    drive(8.0f);
+                    CHECK(takes() && render->GetCameraControl()->GetVirtualZoom() == to);
+                    before.reset();
+                    shows(3);
+                }
+                // The follow ends as the car goes, or in a pause: the view comes to where the city's stands, and stays.
+                drive(8.0f);
+                CHECK(takes());
+                shows(1);
+                drive(0.0f);
+                CHECK(takes());
+                shows(1);
+                CHECK(view() < way - 0.5f);
+                waits(260);
+                shows(2);
+                CHECK(near(view(), way) && near(there() + from.x - start.x, way));
+                // A scroll in the middle ends it: the view stays where the player has it while the car goes on, before the city hears of it and after.
+                drive(8.0f);
+                CHECK(takes());
+                shows(2);
+                render->LookFreely({start.x - 30.0f, start.y, start.z});
+                waits(5);
+                CHECK(!frame(false).empty() && near(view(), -30.0f));
+                step([&] { way += 8.0f; control->SetViewTargetPosition({start.x + way, start.y, start.z}); control->SetViewTargetVelocity({40.0f, 0.0f, 0.0f}); publish(); });   // it has not
+                CHECK(takes() && !frame(false).empty() && near(view(), -30.0f));
+                step([&] { render->TakeCameraMail(); publish(); });
+                CHECK(takes() && !frame(false).empty() && near(view(), -30.0f) && near(there() + from.x - start.x, -30.0f));
+                CHECK(!render->Movers()->drawing.link.Current().body.ViewRow());
+                was = way = -30.0f;
+                for (int k = 0; k < 2; ++k) {
+                    drive(8.0f);
+                    CHECK(takes());
+                    shows(1);
+                }
+                // a scroll and another follow in one step: the view starts there, not from where the last follow had it
+                render->LookFreely({start.x + way - 12.0f, start.y, start.z});
+                step([&] {
+                    render->TakeCameraMail();
+                    way += 8.0f;
+                    control->SetViewTargetPosition({start.x + way, start.y, start.z}), control->SetViewTargetVelocity({40.0f, 0.0f, 0.0f});
+                    scene::movingTicks = {scene::movingTicks.count + 1, platform::PerfNowMs()};
+                    publish();
+                });
+                CHECK(takes() && !frame(false).empty() && near(view(), way));
+                // a jump out of a follow is made at once
+                step([&] { control->SetViewTargetPosition({start.x + 40.0f, start.y, start.z}); publish(); });
+                CHECK(takes() && near(view(), 40.0f) && !frame(false).empty() && near(view(), 40.0f));
+                step([&] { control->SetViewTargetPosition(start); moving.owner = nullptr; put(moving, 2070.0f); render->MoveModel(&moving); publish(); });
+                CHECK(takes() && !frame(false).empty() && near(view(), 0.0f));
+            }
             driver.parts = 0;
         }
         // the simulation thread asks for one itself (a key that came with the tools' events)
@@ -1316,10 +1636,10 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             render->TakeViewMail();
             publish();
         });
-        CHECK(takes() && render->GetCameraControl()->Zoom() == 3 && !frame(false).empty() && render->DrawingCauses() == 0);
+        CHECK(takes() && render->GetCameraControl()->Zoom() == 3 && !frame(false).empty() && render->PictureKept());
         // the simulation zooms by itself
         step([&] { control->SetZoom(1.0f); publish(); });
-        CHECK(takes() && render->GetCameraControl()->Zoom() == 1 && !frame(false).empty() && render->DrawingCauses() == 0);
+        CHECK(takes() && render->GetCameraControl()->Zoom() == 1 && !frame(false).empty() && render->PictureKept());
         {   // the tools' clicks while a zoom is on its way: one queued before it is picked with the view it was made on, which the city keeps
             // until then; one made on the old picture after the city has the new view is not sent
             platform::ToolEvents& events = platform::ToolEventQueue();
@@ -1329,7 +1649,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             std::vector<std::pair<float, float>> picked;   // the ground under each click that the tools get
             const auto hand = [&] {
                 step([&] {
-                    events.Drain([](const platform::ToolEvent&) { return true; }, [&](const platform::ToolEvent& e) {
+                    events.Drain([&](const platform::ToolEvent& e) {
                         float point[3] = {static_cast<float>(e.x), static_cast<float>(e.y), 0.0f};
                         render->GetViewUtilities()->UnProjectPointFromViewportCoordinatesToWorldCoordinates(point);
                         picked.emplace_back(point[0], point[2]);
@@ -1369,8 +1689,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             step([&] { render->TakeViewMail(); publish(); });
             CHECK(takes() && !frame(false).empty());
         }
-        CHECK(lock.waits == waited && lock.needs[static_cast<int>(platform::CityNeedReason::Store)] == needed);
-        // a turn comes between the city's zoom and its picture: that one is the turn's
+        // a picture with the city comes between the city's zoom and the step's picture of it: it has the new view
         render->AskView({2, 1});
         step([&] { render->TakeViewMail(); });
         int heading = -1;   // the compass's, told of it here too
@@ -1378,9 +1697,84 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         const std::vector<std::string> turned = frame(true);
         host.viewChanged = nullptr;
         CHECK(heading == 1);
-        CHECK(render->GetCameraControl()->Zoom() == 2 && frame(false) == turned && render->DrawingCauses() == 0);
+        CHECK(render->GetCameraControl()->Zoom() == 2 && frame(false) == turned && render->PictureKept());
         step(publish);
         CHECK(takes() && frame(false) == turned);
+        {   // Nothing kept will do any longer, and no picture was drawn with the city: the next step makes a whole one of the view as it is, and until
+            // then the old one is drawn, or none, and what is on the screen stays (AsksWhole). Never the city (frame).
+            const auto whole = [&](const std::function<void()>& lose, bool shown) {
+                const std::vector<std::string> old = frame(false);
+                lose();
+                for (int i = 0; i < 2; ++i) CHECK(frame(false) == (shown ? old : std::vector<std::string>()) && !render->PictureKept() && render->AsksWhole() == !shown);
+                CHECK(platform::Pictures().taken != platform::PictureCounts::kNone);   // the textures of the one that comes stay
+                step([&] { render->TakeViewMail(); publish(); });
+                CHECK(takes());
+                const std::vector<std::string> now = frame(false);
+                CHECK(frame(false) == now && render->PictureKept() && render->ScrollsFreely() && !render->ViewWaits(false));
+                step([&] { const std::uint32_t view = render->ViewPlace().second; render->TakeViewMail(); CHECK(render->ViewPlace().second == view); });   // once
+                city([&] { render->ForceFullRedraw(); });
+                CHECK(frame(true) == now);   // as one with the city shows it
+                return now;
+            };
+            const auto uses = [&](bool stored) {   // the graphics options' message, which comes to the renderer without the city
+                host.settings.maxZoomAll = stored ? 3 : 0;
+                cRZMessage2Standard changed;
+                changed.SetType(0xc9f775bb);
+                render->DoMessage(&changed);
+            };
+            CHECK(whole([&] { uses(!withStore); }, true) == turned);
+            CHECK(whole([&] { uses(withStore); }, true) == turned);
+            CHECK(whole([] { cSC43DRender::CreateBackingStore(); }, false) == turned);
+            if (withStore) CHECK(whole([&] { uses(false); }, true) == turned);
+            CHECK(whole([&] {   // no light for the kept picture, which has no store: not drawn, and not from the city either
+                render->GetDrawContext()->SetSceneLight(nullptr);
+                CHECK(render->PictureKept() && frame(false).empty());
+                render->GetDrawContext()->SetSceneLight(&ground);
+            }, false) == turned);
+            if (withStore) CHECK(whole([&] { uses(true); }, true) == turned);
+            const auto looks = [&](int zoom, int rotation) { return [&, zoom, rotation] { city([&] { control->SetZoomAndRotation(zoom, rotation); }); }; };
+            CHECK(whole(looks(2, 0), true) != turned);   // a turn and a zoom by the main thread, inside a take
+            const std::vector<std::string> far = whole(looks(1, 1), true);
+            CHECK(whole(looks(2, 1), true) == turned && far != turned);
+            CHECK(whole([&] {   // a save's region pictures
+                cRZAutoRefCount<sc4::cSC4RenderProperties> properties(new sc4::cSC4RenderProperties);
+                properties->SetBoolValue(28, true);
+                city([&] {
+                    region = true;
+                    render->GetDrawContext()->SetRenderProperties(&*properties);
+                    render->ForceFullRedraw();
+                    render->Draw();
+                    render->GetDrawContext()->SetRenderProperties(nullptr);
+                    region = false;
+                });
+            }, false) == turned);
+            CHECK(whole([&] {   // a picture with the city that found no whole copy of the terrain
+                host.terrainReady = false;
+                city([&] { render->AddDirtyRectangle(0, {100, 100, 140, 140}, &fixed, 0); });
+                CHECK(frame(true) == turned);
+                const auto& places = render->DirtyRectangles();   // none keeps a model of the city's: the drawing drops them without it
+                CHECK(places.empty() != withStore && std::none_of(places.begin(), places.end(), [](const auto& place) { return place.model != nullptr; }));
+                host.terrainReady = true;
+            }, withStore) == turned);
+            // The store goes while a step's picture for the old one waits: that one is left out.
+            CHECK(frame(false) == turned);
+            step(publish);
+            CHECK(whole([&] { cSC43DRender::CreateBackingStore(); CHECK(!takes()); }, false) == turned);
+            // The step's ground is not whole: it sends nothing, and the one after it, when the drawing has read on, all of it.
+            looks(1, 1)();
+            CHECK(frame(false) == turned);
+            step([&] {
+                for (const std::size_t bytes : {1u, 2u << 20}) ground.link.Remove(ground.link.Insert(new scene::LightResource, bytes));
+                render->TakeViewMail();
+                publish();
+                CHECK(ground.link.Lost());
+            });
+            CHECK(!takes() && frame(false) == turned && !render->PictureKept());
+            step([&] { render->TakeViewMail(); publish(); });
+            CHECK(takes() && frame(false) == far && render->PictureKept());
+            CHECK(whole(looks(2, 1), true) == turned);
+            driver.parts = 0;
+        }
         CHECK(render->Statics()->missing == 0 && render->Statics()->broken == 0);
         {   // a zoom with models still to load, the loader in pieces: the old picture until the whole new one, none in between, and it does arrive
             std::vector<FakeModel> built(4);
@@ -1426,14 +1820,14 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             }
             CHECK(pieces == 4 && takes());
             const std::vector<std::string> whole = frame(false);
-            CHECK(shows(whole) == 4 && whole != old && render->DrawingCauses() == 0);
-            // a turn that draws the new view meanwhile loads the rest first
+            CHECK(shows(whole) == 4 && whole != old && render->PictureKept());
+            // a picture with the city meanwhile, of the new view, loads the rest first
             city([&] { for (FakeModel& m : built) CHECK(render->RemoveModel(&m)); });
             host.finishViews = [&] { if (loader->HoldsPicture()) loader->ProcessBackgroundThreadToMainThreadCommunications(); };
             zoomTo({2, 1});
             CHECK(loader->HoldsPicture());
             CHECK(shows(frame(true)) == 4 && !loader->HoldsPicture());
-            // the view that is shown, as the maker loads it anew: a turn's picture leaves that to the steps; a dialog's has all of it at once
+            // the view that is shown, as the maker loads it anew: a picture with the city leaves that to the steps; a dialog's has all of it at once
             step([&] {
                 for (FakeModel& m : built) CHECK(render->RemoveModel(&m));
                 loader->StartLoadingForZoomAndRotation(2, 1, sc4::SC4RectT<int>{0, 0, 3, 0}, sc4::SC4Point<int>{0, 0});
@@ -1459,13 +1853,13 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         {   // A zoom and a turn while no picture is kept and no step brings the static view (as after a save's region pictures) are asked for all the
             // same, by either thread and in their order; the picture that is due anyway shows them.
             city([&] { render->SetSceneLight(nullptr); });
-            CHECK(!render->ScrollsFreely() && render->AsksFreely() && (render->DrawingCauses() & platform::Bit(platform::TurnCause::Store)));
+            CHECK(!render->ScrollsFreely() && render->AsksFreely() && !render->PictureKept());
             render->AskView({4, 3});
             CHECK(render->AskedView().zoom == 4 && render->AskedView().rotation == 3 && render->ViewWaits(false));
             step([&] {
                 render->TakeViewMail();
                 CHECK(control->GetVirtualZoom() == 4 && control->Rotation() == 3 && render->StepContext() == nullptr);
-                CHECK(render->AsksFreely() && render->PictureCauses() == platform::Bit(platform::TurnCause::Store));
+                CHECK(render->AsksFreely());
                 render->AskView({1, 3});   // a key's, that came with the tools' events
                 CHECK(render->AskedView().zoom == 1);
                 render->TakeViewMail();
@@ -1474,7 +1868,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             CHECK(render->AskedView().zoom == 1 && render->AskedView().rotation == 3);
             const std::vector<std::string> due = frame(true);
             CHECK(!render->ViewWaits(false) && render->GetCameraControl()->Zoom() == 1 && render->GetCameraControl()->Rotation() == 3);
-            CHECK(frame(false) == due && render->DrawingCauses() == 0 && render->ScrollsFreely());
+            CHECK(frame(false) == due && render->PictureKept() && render->ScrollsFreely());
             step(publish);
             CHECK(takes() && frame(false) == due);
         }
@@ -1484,7 +1878,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             cRZMessage2Standard shutdown;
             shutdown.SetType(0x26d31ec2);
             render->DoMessage(&shutdown);
-            CHECK(!render->TakesStep() && movers.out == 0 && (render->DrawingCauses() & platform::Bit(platform::TurnCause::Store)) != 0);
+            CHECK(!render->TakesStep() && movers.out == 0 && !render->PictureKept());
         });
         for (const bool made : {false, true}) {   // ... and so it does before the first picture after a load is made, or taken
             load();
@@ -1496,7 +1890,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                 CHECK(!render->AwaitsStep() && !render->TakesStep() && !render->StepContext() && movers.out == 0);
             });
         }
-        platform::CityNeed(platform::CityNeedReason::Frame);
+        { const platform::CityNamedScope named; platform::citylock::AcquireMain(platform::CityLockData()); }   // the renderers come and go with the city
     }
     sc4::SetCameraControlHost(hostBefore);
     CHECK(driver.parts == 0);
@@ -1510,8 +1904,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
     cSC43DRender::StaticSetGDriver(nullptr);   // it and the host end here
     SetRender3DHost(nullptr);
     sc4::SetCellTextureModelHost(nullptr);
-    ground.Drop();
-    ground.link.FreeReturned([](scene::GroundResource* r) { delete static_cast<scene::LightResource*>(r); });
+    FreeGround(ground);
     return pictures;
 }
 }  // namespace
@@ -3839,10 +4232,10 @@ int main() {
         enum Mode { kOff, kOn, kParts, kThreaded };   // kParts: the models are looked at on several threads (sc4/StepCopy.h), as with kThreaded
         struct ChangeTick final : platform::CityWorkerHooks {
             std::function<void()> work, everyStep;   // everyStep, goesOn: the stall tests', ticks at their own rate and steps as the game's
-            std::atomic<bool> done{false}, goesOn{false};
+            std::atomic<bool> done{false}, goesOn{false}, paused{false};
             std::atomic<int> ticks{0};
             double last = 0;
-            bool CanTick() override { return !done || goesOn; }
+            bool CanTick() override { return !paused && (!done || goesOn); }
             double MsUntilTick() override { return done ? std::max(0.0, last + 5.0 - platform::PerfNowMs()) : 0.0; }
             std::uint32_t Tick(std::uint32_t) override {
                 last = platform::PerfNowMs();
@@ -3853,7 +4246,7 @@ int main() {
             void Step() override { if (everyStep) everyStep(); }
             void HandleToolEvents() override {
                 if (!goesOn) return;
-                platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
+                platform::ToolEventQueue().Drain([](const platform::ToolEvent& event) { event.call(); });
             }
         };
         // the drawing's own light: another colour for every place
@@ -3862,7 +4255,9 @@ int main() {
         sceneLight->tuning.testTerrainShadowing = true;
         ground.link.BeginEpoch(1);
         ground.link.Insert(sceneLight, sizeof *sceneLight);
+        for (const auto kind : kSurface) InsertTile(ground, kind);
         ground.link.PacketBody().light = 7;
+        ground.link.PacketBody().vertsX = ground.link.PacketBody().vertsZ = 2;
         ground.link.Publish();
         ground.Prepare();
         std::vector<std::string> packets;
@@ -4009,14 +4404,10 @@ int main() {
             };
             const int first = keptDraws();
             if (mode == kThreaded) {
-                platform::NestScope frame;
                 platform::CityStartWorker(platform::SimThreadMode::Normal, &tick);
-                log.waitTexture = models[0].id;
-                log.done = [&] { return tick.done.load(); };
                 render->SetFreeDraw(true);
                 draw();
-                CHECK(render->movingStats.open && tick.done);
-                log.done = nullptr;
+                CHECK(!render->movingStats.open && LetTheOwner([&] { return tick.done.load(); }));
                 draw();
                 render->SetFreeDraw(false);
             } else {
@@ -4025,7 +4416,9 @@ int main() {
                     CHECK(first > 0 && keptDraws() == first && render->movingStats.kept > 0 && render->movingStats.written == 0);
                 }
                 change();
+                control->SetViewTargetVelocity({40.0f, 0.0f, 0.0f});   // a follow: the view has a row where the simulation has its own thread, and nowhere else
                 draw();
+                if (mode != kOff) CHECK((render->Movers()->drawing.link.Current().body.ViewRow() != nullptr) == platform::CitySimBeside());
                 if (mode == kOn && ownLight) CHECK(keptDraws() > first && render->movingStats.written > 0);
                 if (mode == kOn) {   // the three lists against DrawDynamicView's own (SC4_SCENECHECK)
                     cSC43DRender::sceneCheck = true;
@@ -4061,6 +4454,7 @@ int main() {
                 render->Draw();   // the models that are still there join again
                 CHECK(render->Movers()->Count() == 100 && movers.out > 0);
             }
+            CHECK(mode == kThreaded || render->DrawnNear(320, 240).empty());   // no automaton has a row there
             if (mode == kThreaded) {
                 {   // an advisor's head painted without the city leaves the city's camera alone; the drawing gets its state back
                     cS3DVector3 before{}, after{};
@@ -4074,7 +4468,7 @@ int main() {
                         control->Camera()->GetPosition(after);
                     };
                     {
-                        const platform::CityReleaseWindow window;
+                        const WithoutCity window;
                         CHECK(!platform::OwnsCityLock());
                         borrow();
                     }
@@ -4083,19 +4477,22 @@ int main() {
                     CHECK(after.x != before.x);
                     render->Set3DCameraView();
                 }
-                // turns: a picture without one is the last one again, whatever the simulation changed since
+                // a picture without the city is the last one again, whatever the simulation changed since
                 {
-                    const platform::CityLoop loop;
-                    const auto frame = [&](bool wants) {
-                        const platform::NestScope nest;
-                        const bool turn = takesTurn(wants);
+                    const WithoutCity loop;
+                    std::optional<platform::CityExclusive> whole;   // from the work for a picture with the city to that picture's end
+                    const auto take = [&] { if (!whole) whole.emplace(platform::CityName("script")); };
+                    const auto frame = [&](bool wants) {   // true: it had the city, by `take` or as nothing that is kept will do
+                        if (wants) take();
+                        CHECK(platform::OwnsCityLock() == wants);
+                        const std::uint64_t takes = platform::CityLockData().mainTakes;
                         render->SetFreeDraw(true);
                         log.log.clear();
                         render->Draw();
                         render->SetFreeDraw(false);
-                        CHECK(!platform::OwnsCityLock());   // the draw ended the turn
-                        platform::CityEndFrame();
-                        return turn;
+                        whole.reset();
+                        CHECK(!platform::OwnsCityLock());
+                        return wants || platform::CityLockData().mainTakes != takes;
                     };
                     const auto shown = [&] {   // the calls behind the setting up, which another state may make shorter
                         const std::size_t at = log.log.find("texture 901");
@@ -4106,7 +4503,7 @@ int main() {
                         return calls;
                     };
                     render->SetBackingStoreEnabled(true);
-                    // the simulation thread publishes the next picture: the same calls as a turn's own, and none while the last one waits
+                    // the simulation thread publishes the next picture: the same calls as that of one with the city, and none while the last one waits
                     over.draw = [&](SC4DrawContext& c) {   // with the flat camera and back, as the dispatch arrows
                         const float vertices[2][4] = {{77.0f}, {78.0f}};
                         c.SetTexture(902, 0);
@@ -4132,7 +4529,7 @@ int main() {
                         render->SetSceneLight(&ground);
                     }
                     {   // where the drawing of what moves is switched off no step's picture can be the first after a load (else: KeptPictures)
-                        const platform::NestScope nest;
+                        const platform::CityExclusive load("load");
                         host.settings.dynamicView = false;
                         CHECK(!render->AwaitStep(ground) && !render->AwaitsStep());
                         host.settings.dynamicView = true;
@@ -4142,10 +4539,9 @@ int main() {
                     const auto& counts = platform::Pictures();
                     const auto keptIsLast = [&] { return counts.taken == counts.begun; };
                     platform::PictureBegins();
-                    CHECK(frame(true) && keptIsLast());   // a turn's picture, drawn without the city
+                    CHECK(frame(true) && keptIsLast());
                     const std::string before = shown();
                     const int asked = host.lighting->asked;
-                    std::uint32_t causes = ~0u;
                     int published = 0;
                     const auto publish = [&] {
                         for (int i = 0; i < 2; ++i) {
@@ -4156,21 +4552,47 @@ int main() {
                         }
                     };
                     step([&] {
-                        causes = render->PictureCauses();
                         for (std::size_t i = 10; i < 30; ++i) place(models[i], 2300.0f + static_cast<float>(i), 2200.0f), render->MoveModel(&models[i]);
                         publish();
                     });
                     CHECK((host.lighting->asked == asked) == ownLight);
-                    CHECK(causes == 0 && published == 1 && !frame(false) && shown() == before);   // not taken yet
+                    CHECK(published == 1 && !frame(false) && shown() == before);   // not taken yet
                     CHECK(counts.taken + 1 == counts.begun);
                     CHECK(render->TakesStep() && !frame(false) && keptIsLast());
                     const std::string stepped = shown();
                     CHECK(stepped != before && frame(true) && shown() == stepped);
                     host.terrainReady = false;
-                    platform::CityNeed(platform::CityNeedReason::Frame);
                     platform::PictureBegins();
-                    CHECK(frame(true) && keptIsLast() && shown() == stepped);   // ... and one that keeps the city for its static view
+                    CHECK(frame(true) && keptIsLast() && shown() == stepped && !render->PictureKept());   // no whole copy of the terrain: it draws with the city, and so does the next
                     host.terrainReady = true;
+                    // The motion log: which packets were taken, and every automaton that was drawn from them, once a picture.
+                    sc4::MotionLog& motion = sc4::motionLog;
+                    std::vector<FakeCar> cars(models.size());
+                    const auto drawnNow = [&] {   // the models of the last picture, by the walk over its packet
+                        scene::MoverDrawing& drawing = render->Movers()->drawing;
+                        drawing.Walk();
+                        std::size_t count = 0;
+                        for (const auto& list : drawing.lists)
+                            for (const auto& entry : list) count += entry.model->kind != scene::Moving::Kind::Nothing;
+                        return count;
+                    };
+                    const auto tickAndPublish = [&] {
+                        scene::movingTicks = {scene::movingTicks.count + 1, platform::PerfNowMs()};
+                        publish();
+                    };
+                    motion.Start(5, 1000);
+                    CHECK(!frame(false) && motion.Pictures() == 0);   // its packet was taken before
+                    step([&] {
+                        for (std::size_t i = 0; i < models.size(); ++i)
+                            if (i % 5 != 0) cars[i].model = &models[i], models[i].owner = &cars[i];
+                        tickAndPublish();
+                    });
+                    CHECK(motion.Packets() == 0 && render->TakesStep() && !frame(false) && motion.Packets() == 1 && motion.Pictures() == 1);
+                    CHECK(shown() == stepped);   // nothing is drawn otherwise
+                    CHECK(!frame(false) && motion.Packets() == 1 && motion.Pictures() == 2);
+                    const std::size_t inView = drawnNow();
+                    step(publish);   // no tick: for the view alone
+                    CHECK(render->TakesStep() && !frame(false) && motion.Packets() == 2);
                     // More waits than the stream holds: calls written down then come back unread, and the next step must not go by them.
                     auto& link = render->Movers()->drawing.link;
                     step([&] {
@@ -4180,34 +4602,277 @@ int main() {
                             link.Insert(resource, bytes);
                         }
                         for (std::size_t i = 5; i < models.size(); i += 6) models[i].texture += 1000;
-                        publish();
+                        models[8].SetLook(FakeModel::kSilent);
+                        cars.back().copy = &models[10];
+                        tickAndPublish();
                     });
                     CHECK(link.Lost() && !render->TakesStep() && !frame(false) && shown() == stepped);
                     step(publish);
                     CHECK(!link.Lost() && render->TakesStep() && !frame(false));
                     const std::string recovered = shown();
                     CHECK(recovered != stepped && frame(true) && shown() == recovered);
+                    CHECK(motion.Packets() == 5 && motion.Pictures() == 5 && motion.Things() > 50 && !motion.Full());   // the one left out, the next, the main thread's own
+                    CheckMotionFile(motion, inView, cars, models[8], models[10]);
+                    motion.Stop();
+                    CHECK(!motion.On() && motion.Packets() == 0);
+                    {   // between two steps: pictures without a new packet move the cars that are on their way, and stand when they are there
+                        cars.back().copy = nullptr;
+                        FakeModel *car = nullptr, *walker = nullptr;
+                        for (std::size_t i = 10; i < 30; ++i) {   // those in view
+                            if (i % 5 == 0 || !models[i].customData) continue;
+                            if (models[i].look == FakeModel::kPlain && models[i].attributes.flags == 0) car = &models[i];
+                            if (models[i].look == FakeModel::kSprite && models[i].attributes.flags == 0) walker = &models[i];
+                        }
+                        CHECK(car && walker);
+                        const auto drive = [&](float metres) {
+                            for (FakeModel* m : {car, walker}) place(*m, m->transform.translation[0] + metres, m->transform.translation[2]), render->MoveModel(m);
+                        };
+                        const auto edge = [&](const FakeModel& m) {   // the driver's place of its models (a log line has it), and whether it is what the packet has
+                            const scene::MoverDrawing& drawing = render->Movers()->drawing;
+                            const scene::MoverPicture& in = drawing.link.Current().body;
+                            for (const scene::Moving& moving : in.moving) {
+                                if (moving.row == 0 || in.places[moving.row - 1].type != static_cast<std::uint32_t>(m.id)) continue;
+                                const scene::MovingShift* shift = drawing.ShiftOf(moving);
+                                return shift ? shift->to[0] : in.places[moving.row - 1].place[0];
+                            }
+                            return -1.0f;
+                        };
+                        step([&] { drive(1.0f), tickAndPublish(); });
+                        CHECK(render->TakesStep() && !frame(false));
+                        while (render->Movers()->drawing.fraction < 1.0f) {
+                            CHECK(!frame(false));
+                            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                        }
+                        CHECK(!frame(false));
+                        const std::string stood = shown();
+                        const float from[2] = {edge(*car), edge(*walker)};
+                        motion.Start(5, 1000);
+                        step([&] { drive(8.0f), tickAndPublish(); });
+                        CHECK(render->TakesStep() && !frame(false));   // they had arrived and waited: they go on by the time since the picture before
+                        const float gone = edge(*car) - from[0];
+                        CHECK(gone > 0.1f && gone < 7.9f && std::fabs(edge(*walker) - from[1] - gone) < 1e-2f);
+                        std::map<std::uint32_t, float> moves = DrawnMoves(motion);   // what the graphics card was handed
+                        CHECK(moves.size() > 2 && std::erase_if(moves, [&](const auto& m) { return std::fabs(m.second + 8.0f - gone) < 1e-2f; }) == 2);
+                        CHECK(!moves.contains(static_cast<std::uint32_t>(car->id)) && !moves.contains(static_cast<std::uint32_t>(walker->id)));
+                        motion.Stop();
+                        std::set<std::string> on;
+                        float was = edge(*car);
+                        bool turned = false;
+                        while (render->Movers()->drawing.fraction < 1.0f) {
+                            std::this_thread::sleep_for(std::chrono::milliseconds(3));
+                            CHECK(!frame(false) && edge(*car) > was && std::fabs(edge(*car) - from[0] - (edge(*walker) - from[1])) < 1e-2f);
+                            was = edge(*car);
+                            on.insert(shown());
+                            if (!std::exchange(turned, true)) {   // a packet for the view alone in the middle: nothing starts again
+                                step(publish);
+                                CHECK(render->TakesStep());
+                            }
+                        }
+                        CHECK(on.size() >= 4 && was == car->transform.translation[0] && !on.contains(stood));   // each picture was another one
+                        const std::string there = shown();
+                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                        CHECK(!frame(false) && shown() == there);   // and no more
+                        CHECK(frame(true) && shown() == there);     // what the city itself shows
+                        {   // A click hits what the player sees (platform::ToolEvent::drawn).
+                            using Models = std::vector<s3d::cIS3DModelInstance*>;
+                            float(&heading)[3] = cars[static_cast<std::size_t>(car - models.data())].heading;
+                            FakeModel& still = models[10];   // no automaton's
+                            const cS3DTransform stood = still.transform;
+                            const auto click = [&](const FakeModel& m, float back) {   // on where it was so far back
+                                float at[3] = {m.transform.translation[0] - back, m.transform.translation[1], m.transform.translation[2]};
+                                render->GetViewUtilities()->ProjectPointToViewportCoordinates2D(at);
+                                platform::ToolEvent event{.x = static_cast<int>(std::lround(at[0])), .y = static_cast<int>(std::lround(at[1]))};
+                                event.drawn = render->DrawnNear(event.x, event.y);
+                                return event;
+                            };
+                            const auto hits = [&](const std::vector<platform::ToolEvent>& events, std::function<void()> first = {}) {   // by the simulation thread, after `first`
+                                Models out;
+                                for (const platform::ToolEvent& event : events) platform::ToolEventQueue().Push(event);
+                                step([&] {
+                                    if (first) first();
+                                    platform::ToolEventQueue().Drain([&](const platform::ToolEvent& event) {
+                                        s3d::cIS3DModelInstance*& hit = out.emplace_back();
+                                        if (render->Pick(event.x, event.y, nullptr, hit)) hit->Release();
+                                    });
+                                });
+                                return out;
+                            };
+                            const auto shows = [&](float metres) {
+                                step([&] { drive(metres), tickAndPublish(); });
+                                CHECK(render->TakesStep() && !frame(false));
+                            };
+                            heading[0] = 1.0f;
+                            shows(0.0f);
+                            shows(20.0f);   // drawn 20 m back
+                            platform::ToolEvent seen = click(*car, 20.0f), newest = click(*car, 0.0f), plain = seen, sprite = click(*walker, 20.0f);
+                            CHECK(!seen.drawn.empty() && seen.drawn.size() <= scene::MoverDrawing::kDrawnNear && !newest.drawn.empty());
+                            plain.drawn.clear();
+                            car->radius = 4.0f;
+                            CHECK((hits({seen, newest, plain}) == Models{car, nullptr, nullptr}));
+                            const cS3DVector3 straight = car->pickDirection;
+                            // It turns: so does the ray. And the press waits while it drives on, out of the quadrants there and back into them.
+                            CHECK((hits({seen}, [&] { heading[0] = 0.8f, heading[2] = 0.6f; }) == Models{car}));
+                            CHECK(std::fabs(car->pickDirection.x - (0.8f * straight.x - 0.6f * straight.z)) < 1e-3f && std::fabs(car->pickDirection.z - (0.6f * straight.x + 0.8f * straight.z)) < 1e-3f);
+                            CHECK((hits({seen}, [&] { heading[0] = 1.0f, heading[2] = 0.0f, drive(60.0f), publish(), drive(60.0f), publish(); }) == Models{car}));
+                            // What stands is hit where it is, in front of the car and behind it.
+                            still.radius = 4.0f;
+                            const auto stands = [&](float nearer) {
+                                const float length = std::hypot(straight.x, straight.y, straight.z), by = nearer / length;
+                                still.transform.translation[1] = seen.drawn[0].place[1] - by * straight.y;
+                                const float x = car->transform.translation[0] - 140.0f - by * straight.x, z = car->transform.translation[2] - by * straight.z;
+                                return hits({seen, plain}, [&] { place(still, x, z), render->MoveModel(&still); });
+                            };
+                            CHECK((stands(10.0f) == Models{&still, &still} && still.pickDirection.x == straight.x && still.pickDirection.z == straight.z));
+                            CHECK((stands(-10.0f) == Models{car, &still}));
+                            // It went away meanwhile.
+                            CHECK((hits({seen}, [&] { render->RemoveModel(car); }) == Models{&still}));
+                            // A sprite is where its last look has it.
+                            car->radius = still.radius = 0.0f, walker->radius = 4.0f, walker->behind = -30.0f;
+                            CHECK((hits({sprite}, [&] { CHECK(render->InsertModel(car)); }) == Models{walker}));
+                            walker->radius = walker->behind = 0.0f;
+                            still.transform = stood;
+                            step([&] { place(still, stood.translation[0], stood.translation[2]), render->MoveModel(&still), heading[0] = 0.0f; });
+                            shows(-140.0f);
+                        }
+                        {   // What is written down as calls goes with its car: its own draw in each pass, its outline, an effect on it. Nothing else does.
+                            const auto usual = over.draw;
+                            FakeModel &outlined = models[2], &kept = models[11], &next = models[23], &sprite = models[22];   // the last two are drawn right after a pass of `kept` and of `outlined`: that one's shift is over
+                            const auto& mark = cars[2].mark;
+                            over.draw = [&](SC4DrawContext& c) {
+                                const float vertices[2][4] = {{77.0f}, {78.0f}};
+                                scene::MovingRide ride;
+                                ride.number = mark.number;
+                                ride.ticks = scene::movingTicks.count;
+                                for (int i = 0; i < 3; ++i) ride.place[i] = ride.anchor[i] = outlined.transform.translation[i];
+                                ride.anchor[1] += 2.0f;
+                                c.ResetModelViewTransform();
+                                c.Ride(ride);
+                                c.SetTexture(903, 0);
+                                c.DrawPrims(0, 1, 2, vertices);
+                                c.EndRide(ride);
+                                c.SetTexture(904, 0);
+                                c.DrawPrims(0, 1, 2, vertices);
+                            };
+                            using Places = std::map<int, std::array<float, 3>>;
+                            const auto drawnAt = [&] {   // by texture: the place in the matrix that it is drawn with
+                                Places out;
+                                std::istringstream lines(log.log);
+                                std::array<float, 3> now{};
+                                for (std::string line; std::getline(lines, line);) {
+                                    std::istringstream words(line);
+                                    std::string name;
+                                    words >> name;
+                                    std::vector<float> values{std::istream_iterator<float>(words), {}};
+                                    if (name == "matrix") now = {values[12], values[13], values[14]};
+                                    if (name == "texture") out[static_cast<int>(values[0])] = now;
+                                }
+                                return out;
+                            };
+                            const auto go = [&](float metres) {
+                                for (FakeModel* m : {&outlined, &kept, &next, &sprite, car}) place(*m, m->transform.translation[0] + metres, m->transform.translation[2]), render->MoveModel(m);
+                                tickAndPublish();
+                            };
+                            const auto there = [&] {
+                                while (render->Movers()->drawing.fraction < 1.0f) {
+                                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                                    CHECK(!frame(false));
+                                }
+                            };
+                            place(next, kept.transform.translation[0] - 0.25f, kept.transform.translation[2] - 0.25f);
+                            place(sprite, outlined.transform.translation[0] - 0.25f, outlined.transform.translation[2] - 0.25f);
+                            step([&] { go(1.0f); });
+                            CHECK(render->TakesStep() && !frame(false));
+                            there();
+                            {
+                                scene::MoverDrawing& drawing = render->Movers()->drawing;
+                                const scene::MoverPicture& in = drawing.link.Current().body;
+                                const auto is = [&](const scene::MoverDrawing::Entry& e, const FakeModel& m) { return e.model->row != 0 && in.places[e.model->row - 1].type == static_cast<std::uint32_t>(m.id); };
+                                drawing.Walk();
+                                const auto& list = drawing.lists[0];
+                                for (const auto& [first, second] : {std::pair{&kept, &next}, std::pair{&outlined, &sprite}}) {
+                                    const auto at = std::find_if(list.begin(), list.end(), [&](const auto& e) { return is(e, *first); });
+                                    CHECK(at != list.end() && at + 1 != list.end() && is(at[1], *second));
+                                }
+                            }
+                            step([&] { go(8.0f); });
+                            motion.Start(5, 1000);
+                            CHECK(render->TakesStep() && !frame(false));
+                            std::map<std::uint32_t, float> moves = DrawnMoves(motion);   // the log has the effect's anchor: moved as the car's model
+                            CHECK(moves.contains(0) && moves[0] < -7.0f && std::fabs(moves[0] - moves[static_cast<std::uint32_t>(car->id)]) < 0.05f);
+                            motion.Stop();
+                            std::vector<Places> on;
+                            while (render->Movers()->drawing.fraction < 1.0f) {
+                                on.push_back(drawnAt());
+                                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                                CHECK(!frame(false));
+                            }
+                            const Places end = drawnAt();
+                            const int own = 10000 + outlined.id * 20, outline = 50000 + outlined.id * 20, keeps = 30000 + static_cast<int>(kept.texture) * 20, keepsNext = 30000 + static_cast<int>(next.texture) * 20;
+                            const auto ofCar = [&](int texture) { return texture == static_cast<int>(car->texture) || (texture >= keepsNext && texture < keepsNext + 20) || (texture >= own && texture < own + 20) || (texture >= outline && texture < outline + 20) || (texture >= keeps && texture < keeps + 20) || texture == 903; };
+                            const auto away = [&](const Places& at, int texture) {   // from where it stands in the end
+                                float d[3];
+                                for (int i = 0; i < 3; ++i) d[i] = at.at(texture)[static_cast<std::size_t>(i)] - end.at(texture)[static_cast<std::size_t>(i)];
+                                return std::array<float, 3>{d[0], d[1], d[2]};
+                            };
+                            int moving = 0, standing = 0;
+                            CHECK(on.size() > 3 && std::count_if(end.begin(), end.end(), [&](const auto& t) { return ofCar(t.first); }) >= 6);
+                            for (const Places& at : on) {
+                                const std::array<float, 3> effect = away(at, 903);
+                                CHECK(std::hypot(effect[0], effect[1], effect[2]) < 8.05f);
+                                for (const auto& [texture, unused] : end) {
+                                    const std::array<float, 3> d = away(at, texture);
+                                    const std::array<float, 3> goes = ofCar(texture) ? effect : std::array<float, 3>{};
+                                    CHECK(std::hypot(d[0] - goes[0], d[1] - goes[1], d[2] - goes[2]) < (ofCar(texture) ? 0.05f : 1e-6f));
+                                    ++(ofCar(texture) ? moving : standing);
+                                }
+                            }
+                            CHECK(moving > 0 && standing > 0 && std::hypot(away(on.front(), 903)[0], away(on.front(), 903)[1], away(on.front(), 903)[2]) > 7.0f);
+                            over.draw = usual;
+                        }
+                        // The driven car has no delay.
+                        cars[static_cast<std::size_t>(car - models.data())].flags = scene::MovingPlace::kDriven;
+                        step([&] { drive(-8.0f), tickAndPublish(); });
+                        CHECK(render->TakesStep() && !frame(false) && edge(*car) == car->transform.translation[0] && edge(*walker) != walker->transform.translation[0]);
+                        // One that has just left the view is lit: it is drawn on its way out. So is one as far out as the longest way
+                        // may bring it, 64 m: three quadrants of 32 m, begun ones counted. Further out none is.
+                        step([&] {
+                            std::size_t n = 0;
+                            for (std::size_t i = 60; i < 100; ++i)
+                                if (models[i].owner && models[i].customData) place(models[i], 2900.0f + 28.0f * static_cast<float>(n++), 2200.0f), render->MoveModel(&models[i]);
+                            tickAndPublish();
+                        });
+                        CHECK(render->TakesStep() && !frame(false));
+                        const scene::MoverPicture& in = render->Movers()->drawing.link.Current().body;
+                        constexpr int kFurther = 3;
+                        int near = 0, second = 0, far = 0, wrong = 0;
+                        for (const scene::Moving& m : in.moving) {
+                            const auto* element = m.kind == scene::Moving::Kind::Plain && m.row != 0 ? cars[in.places[m.row - 1].type - 1].model->customData : nullptr;
+                            if (!element || (in.movers[m.at].attributes.flags & 4u) != 0) continue;
+                            const auto& e = *static_cast<const SC43DGridElement*>(element);
+                            const auto within = [&](int by) { return e.x0 <= in.madeX1 + by && e.x1 >= in.madeX0 - by && e.z0 <= in.madeZ1 + by && e.z1 >= in.madeZ0 - by; };
+                            const bool isLit = in.movers[m.at].light.from != scene::TakenLight::From::Global;
+                            near += !within(0) && within(1), second += !within(1) && within(2), far += !within(kFurther), wrong += isLit != within(kFurther);
+                        }
+                        CHECK(near > 0 && second > 0 && far > 0 && wrong == 0 && in.pitch == 32.0f);
+                    }
+                    for (FakeModel& m : models) m.owner = nullptr;
                     published = 1;
                     // ... and the city closes before it is taken
                     step(publish);
                     CHECK(published == 2 && render->TakesStep() && !frame(false));
                     step(publish);
                     {
-                        const platform::NestScope nest;
-                        platform::CityNeed(platform::CityNeedReason::Store);
+                        const platform::CityExclusive leave("leave");
                         cRZMessage2Standard shutdown;
                         shutdown.SetType(0x26d31ec2);
                         render->DoMessage(&shutdown);
                         CHECK(published == 3 && !render->TakesStep() && movers.out == 0 && !render->StepContext());
                         CHECK(counts.taken == platform::PictureCounts::kNone);   // the city's go: nothing is kept
-                        CHECK(render->DrawingCauses() == platform::Bit(platform::TurnCause::Store));
-                        platform::CityEndFrame();
+                        CHECK(!render->PictureKept());
                     }
                     const std::uint64_t kept = render->movingStats.again;
                     const auto shake = render->StartScreenShake(20.0f, 1000.0f);
-                    platform::CityNeed(platform::CityNeedReason::Frame);   // the end of the last turn woke the simulation thread, which may have the city
                     CHECK(frame(true));
-                    const std::uint64_t waits = platform::CityLockData().waits;
                     const std::string picture = shown();
                     tick.work = [&] {
                         for (std::size_t i = 0; i < 40; ++i) render->RemoveModel(&models[i]);
@@ -4218,79 +4883,13 @@ int main() {
                     for (int i = 0; i < 5000 && !tick.done; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
                     CHECK(tick.done && !frame(false) && shown() == picture && render->movingStats.again == kept + 2);
                     std::this_thread::sleep_for(std::chrono::milliseconds(20));
-                    CHECK(frame(true) && shown() != picture && platform::CityLockData().waits == waits);
-                    // the static view is drawn anew while its things are changed: the picture is that of the things as they were
-                    std::vector<FakeModel> fixed(20);
-                    tick.work = [] {};
-                    render->StopScreenShake(shake);
-                    render->SetSceneLight(&ground);   // it went with the city
-                    host.lighting->revision = 7;
-                    CHECK(platform::CityBeginFrame(false, true));
-                    for (std::size_t i = 0; i < fixed.size(); ++i) {
-                        fixed[i].id = 500 + static_cast<int>(i);
-                        fixed[i].properties = 2;
-                        fixed[i].SetLook(i % 2 == 0 ? FakeModel::kPlain : FakeModel::kCalls);
-                        place(fixed[i], 2280.0f + 2.0f * static_cast<float>(i), 2200.0f);
-                        CHECK(render->InsertModel(&fixed[i]));
-                    }
-                    const auto redraw = [&] {
-                        platform::CityNeed(platform::CityNeedReason::Frame);
-                        render->ForceFullRedraw();
-                        CHECK(frame(true));
-                        return log.log;
-                    };
-                    redraw();
-                    const std::string whole = redraw();
-                    const unsigned freeBefore = render->Statics()->free;
-                    platform::CityNeed(platform::CityNeedReason::Frame);   // the tick has to come in the middle of the picture, not before it
-                    log.waitTexture = 10000 + fixed[1].id * 20;
-                    log.done = [&] { return tick.done.load(); };
-                    tick.work = [&] {
-                        for (std::size_t i = 0; i < 10; ++i) CHECK(render->RemoveModel(&fixed[i]));
-                        for (std::size_t i = 10; i < 20; ++i) {
-                            place(fixed[i], 2290.0f, 2210.0f);
-                            CHECK(render->MoveModel(&fixed[i]));
-                        }
-                        render->ProcessModelChangeQueue();
-                        causes = render->PictureCauses();   // a step asks while the picture is drawn: the city's part of the answer
-                    };
-                    tick.done = false;
-                    CHECK(whole.find("texture " + std::to_string(log.waitTexture)) != std::string::npos);
-                    CHECK(redraw() == whole);
-                    CHECK(tick.done && render->Statics()->free == freeBefore + 1 && render->Statics()->missing == 0);
-                    CHECK(causes == platform::Bit(platform::TurnCause::Static));
-                    log.done = nullptr;
-                    CHECK(redraw() != whole);
-                    // a scroll: a step asks while the moving things are drawn. Both waits are relaxed, so that the thread check sees
-                    // what the drawing still settles then
-                    std::atomic<bool> there = false;
-                    platform::CityNeed(platform::CityNeedReason::Frame);
-                    control->SetViewTargetPosition(cS3DVector3{2320.0f, 0.0f, 2210.0f});
-                    render->GetViewUtilities()->UpdateCameraPosition(control);
-                    render->DoViewTranslationChange3();
-                    log.waitTexture = 902;
-                    log.done = [&] {
-                        there.store(true, std::memory_order_relaxed);
-                        return tick.done.load(std::memory_order_relaxed);
-                    };
-                    tick.work = [&] {
-                        for (int i = 0; i < 5000 && !there.load(std::memory_order_relaxed); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                        causes = render->PictureCauses();
-                    };
-                    tick.done = false;
-                    const unsigned scrolls = render->Statics()->free;
-                    CHECK(frame(true) && render->Statics()->free == scrolls + 1);
-                    CHECK(tick.done && causes == 0);   // the band to clean up is the drawing's own affair
-                    log.done = nullptr;
-                    platform::CityNeed(platform::CityNeedReason::Frame);
-                    for (std::size_t i = 10; i < 20; ++i) CHECK(render->RemoveModel(&fixed[i]));
-                    CHECK(frame(true));
-                    // a step brings the static view's changes, and the pictures without a turn draw them
+                    CHECK(frame(true) && shown() != picture);
+                    // a step brings the static view's changes, and the pictures without the city draw them
                     step([] {});
-                    platform::CityNeed(platform::CityNeedReason::Frame);
-                    platform::CityLockData().stepsAlone = true;
-                    ground.sentLight = 7;
-                    render->SetSceneLight(&ground);
+                    take();
+                    render->StopScreenShake(shake);
+                    host.lighting->revision = ground.sentLight = 7;
+                    render->SetSceneLight(&ground);   // it went with the city
                     std::vector<FakeModel> built(12);
                     const auto build = [&](std::size_t i) {
                         built[i].id = 700 + static_cast<int>(i);
@@ -4302,7 +4901,7 @@ int main() {
                     for (std::size_t i = 0; i < 6; ++i) build(i);
                     render->ForceFullRedraw();
                     CHECK(frame(true) && frame(true));
-                    const auto go = [&](int count) {   // steps and pictures without a turn
+                    const auto go = [&](int count) {   // steps, and pictures without the city
                         std::string all;
                         for (int i = 0; i < count; ++i) {
                             step(publish);
@@ -4324,21 +4923,17 @@ int main() {
                         const std::string part = from < to ? log.log.substr(from, to - from) : std::string();
                         return part.substr(0, part.rfind("draw"));
                     };
-                    const std::uint64_t waitsBefore = platform::CityLockData().waits, neededBefore = platform::CityLockData().needs[static_cast<int>(platform::CityNeedReason::Store)];
                     host.settings.dirtyMaxAge = 2;
                     const int settled = host.settings.dirtyMaxAge + 3;
                     const std::string quiet = go(settled);
                     for (std::size_t i = 0; i < 6; ++i) CHECK(drawnTimes(quiet, i) == 0);   // nothing of them is drawn anew
                     // one goes, its successors come; one that came goes before its turn to be drawn, and its number is another's
-                    std::uint32_t asks = ~0u, stillAsks = ~0u;
                     step([&] {
                         CHECK(render->RemoveModel(&built[1]));
                         build(6), build(7), build(8), build(9);
-                        asks = render->PictureCauses();
                         publish();
-                        stillAsks = render->PictureCauses();
                     });
-                    CHECK(asks == 0 && stillAsks == 0 && render->TakesStep() && !frame(false) && render->DrawingCauses() == 0);
+                    CHECK(render->TakesStep() && !frame(false) && render->PictureKept());
                     std::string all = log.log;
                     std::uint32_t number = 0;
                     step([&] {
@@ -4357,17 +4952,15 @@ int main() {
                     all += log.log + go(settled);
                     CHECK(drawnTimes(all, 1) == 0 && drawnTimes(all, 7) == 0);
                     for (const std::size_t i : {6u, 8u, 9u, 10u}) CHECK(drawnTimes(all, i) > 0);
-                    // The city moves the view and no turn draws it: the next step's picture is of the new view, all of it, and the drawing's
+                    // The city moves the view and no picture with it follows: the next step's picture is of the new view, all of it, and the drawing's
                     // own view goes there with it.
                     {
                         const s3d::cS3DCamera old = *control->Camera();
                         const cS3DVector3 target = control->ViewTarget();
                         const auto put = [&](const cS3DVector3& to) {
-                            const platform::NestScope nest;
-                            platform::CityNeed(platform::CityNeedReason::Frame);
+                            const platform::CityExclusive moves("script");
                             control->SetViewTargetPosition(to);
                             render->GetViewUtilities()->UpdateCameraPosition(control);
-                            platform::CityEndFrame();
                         };
                         put({target.x + 90.0f, target.y, target.z - 40.0f});
                         go(1);
@@ -4387,7 +4980,7 @@ int main() {
                         put(target);
                         go(1);
                         // The drawing scrolls its own view without the city: the store's shift, the uncovered strips and the whole of a far
-                        // jump are those of a turn, and the city's camera is there with its next step.
+                        // jump are those of a picture with it, and the city's camera is there with its next step.
                         struct CameraHost final : sc4::ICameraControlHost {
                             cSC43DRender* render;
                             explicit CameraHost(cSC43DRender* of) : render(of) {}
@@ -4403,15 +4996,13 @@ int main() {
                         const auto same = [](const cS3DVector3& a, const cS3DVector3& b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
                         const auto back = [&] {
                             put(target);
-                            platform::CityNeed(platform::CityNeedReason::Frame);   // the end of that turn woke the simulation thread, which may have the city
                             CHECK(frame(true));
                             step(publish);
                             CHECK(render->TakesStep() && !frame(false));
                         };
                         std::vector<FakeModel> wide(200);   // all over the view
                         {
-                            const platform::NestScope nest;
-                            platform::CityNeed(platform::CityNeedReason::Frame);
+                            const platform::CityExclusive builds("script");
                             for (std::size_t i = 0; i < wide.size(); ++i) {
                                 wide[i].id = 800;
                                 wide[i].texture = 5000 + static_cast<std::uint32_t>(i);
@@ -4421,10 +5012,8 @@ int main() {
                                 CHECK(render->InsertModel(&wide[i]));
                             }
                             render->ForceFullRedraw();
-                            platform::CityEndFrame();
                         }
                         back();
-                        const std::uint64_t stood = platform::CityLockData().needs[static_cast<int>(platform::CityNeedReason::Store)];
                         const unsigned missing = render->Statics()->missing;
                         const auto things = [&] {   // without the moving view's camera, which another picture's packet sets
                             const std::string part = staticPart();
@@ -4438,22 +5027,38 @@ int main() {
                             render->ScrollView(static_cast<float>(way) * 0.7853982f, way == 8 ? 40.0f : 1.5f);
                             const cS3DVector3 to = render->GetCameraControl()->ViewTarget();
                             CHECK(!same(to, target) && same(control->ViewTarget(), target) && render->GetCamera() != control->Camera());
-                            CHECK(!frame(false) && render->DrawingCauses() == 0 && render->Statics()->moved == moved + (way < 8));
+                            CHECK(!frame(false) && render->PictureKept() && render->Statics()->moved == moved + (way < 8));
                             const std::string freely = things();
                             CHECK(!frame(false) && render->Statics()->moved == moved + (way < 8));   // it stands
                             step([&] { render->TakeCameraMail(); publish(); });
                             CHECK(same(control->ViewTarget(), to) && render->TakesStep() && !frame(false));
-                            CHECK(render->DrawingCauses() == 0);
+                            CHECK(render->PictureKept());
                             back();
                             put(to);
-                            platform::CityNeed(platform::CityNeedReason::Frame);
                             CHECK(frame(true));
                             CHECK(things() == freely);
                             drawnAnew += freely.size();
                             back();
                         }
                         CHECK(drawnAnew > 1000 && render->Statics()->missing == missing);
-                        CHECK(platform::CityLockData().needs[static_cast<int>(platform::CityNeedReason::Store)] == stood);
+                        {   // The city changes what is outside the view, and a picture with it finds the stored static view whole, as after a save:
+                            // it draws nothing of that anew, and a scroll there, before any step's picture, shows what changed.
+                            const auto shows = [&] { return log.log.find("texture 900\n") != std::string::npos; };
+                            take();
+                            for (FakeModel& m : wide) {
+                                cS3DVector3 at;
+                                CHECK(control->Camera()->Project({m.worldBox.min[0], 0.0f, m.worldBox.min[2]}, at));
+                                if (at.x > -80.0f && at.x < 720.0f && at.y > -80.0f && at.y < 560.0f) continue;
+                                CHECK(render->RemoveModel(&m));
+                                m.id = 900;
+                                m.SetLook(FakeModel::kPlain);
+                                CHECK(render->InsertModel(&m));
+                            }
+                            CHECK(frame(true) && !shows());
+                            render->ScrollView(0.0f, 12.0f);
+                            CHECK(!frame(false) && shows() && render->Statics()->missing == missing);
+                            back();
+                        }
                         // The two stall tests (OCB-P5 slice 8, section 4), with the real simulation thread, tool queue, links and pictures from
                         // copies. One side stands until the other has done its part and the waits have been read. One that waits for it never
                         // gets there: then the side goes on after 10 s, and the test fails.
@@ -4482,12 +5087,13 @@ int main() {
                                 tick.everyStep = [seen, render] {
                                     ++seen->steps;
                                     render->TakeCameraMail();
+                                    render->TakeViewMail();
                                     if (render->StepContext()) ++seen->sent, render->PublishPicture();   // else the drawing has not confirmed the last one
                                 };
                                 tick.goesOn = true;
                             });
                             const platform::CityLockState& city = platform::CityLockData();
-                            const std::uint64_t taken = city.turnsTaken, refused = city.turnsRefused, takes = city.mainTakes;
+                            const std::uint64_t takes = city.mainTakes;
                             // 1. The simulation stands in a step, with the city: whole pictures and a scroll go on, a click waits in the tool queue.
                             // The same picture each time; that they end while it stands is the proof that none waits for it. The run before it, which does not
                             // stand, is timed beside it, for the log only.
@@ -4498,7 +5104,7 @@ int main() {
                                 for (int i = 0; i < 60; ++i) {
                                     picture();
                                     if (!stands) whole = log.log;
-                                    else others += log.log != whole || render->DrawingCauses() != 0;
+                                    else others += log.log != whole || !render->PictureKept();
                                     std::this_thread::sleep_for(std::chrono::milliseconds(2));
                                 }
                                 return platform::PerfNowMs() - began;
@@ -4587,25 +5193,93 @@ int main() {
                                 CHECK(render->SetBackgroundPicture(static_cast<cIGZBuffer*>(nullptr), true) && render->BackgroundTexture() == 0);
                                 log.textures = nullptr;
                             }
-                            CHECK(city.turnsTaken == taken && city.turnsRefused == refused && city.mainTakes == takes);   // nor was a take tried
+                            CHECK(city.mainTakes == takes);
+                            {   // 3. The kept picture will not do any longer while the simulation stands in a step: the main thread draws on and takes nothing,
+                                // and the steps after it bring a whole one, also of a paused city.
+                                const int most = std::exchange(host.settings.maxZoomAll, 6);
+                                const auto uses = [&](int zooms) {
+                                    host.settings.maxZoomAll = zooms;
+                                    cRZMessage2Standard changed;
+                                    changed.SetType(0xc9f775bb);
+                                    render->DoMessage(&changed);
+                                };
+                                const int zoom = control->Zoom(), other = zoom == 1 ? 2 : 1;
+                                const auto zooms = [&](int from, int to) {
+                                    control->SetZoomAndRotation(to, 0);
+                                    control->UpdateCameraPosition(sc4::kCameraUpdateCitySize);
+                                    render->SetCameraControl(nullptr);
+                                    render->SetCameraControl(control);
+                                    render->DoViewZoomChange3(from, 0, to, 0);
+                                };
+                                struct Way { bool city; std::function<void()> lose; };   // city: in a named take, just before the step
+                                const Way ways[] = {
+                                    {false, [&] { uses(0); }}, {false, [&] { uses(6); }}, {false, [] { cSC43DRender::CreateBackingStore(); }},
+                                    {true, [&] { zooms(zoom, other); }}, {true, [&] { zooms(other, zoom); }},
+                                };
+                                tick.paused = true;
+                                for (const Way& way : ways) {
+                                    CHECK(until([&] { picture(); return render->PictureKept(); }));
+                                    seen->stands = seen->drawn = seen->wentOn = false;
+                                    {
+                                        const platform::CityExclusive whole("script");
+                                        if (way.city) way.lose();
+                                        platform::StallArm(platform::StallAt::Sim, [seen, until] {
+                                            seen->stands = true;
+                                            seen->wentOn = until([&] { return seen->drawn.load(); });
+                                        });
+                                    }
+                                    CHECK(until([&] { return seen->stands.load(); }));
+                                    if (!way.city) way.lose();
+                                    const int stood = tick.ticks;
+                                    const std::uint64_t took = city.mainTakes;
+                                    quiet();
+                                    for (int i = 0; i < 20; ++i) CHECK(!picture() && !render->PictureKept());
+                                    CHECK(quiet() && city.mainTakes == took);
+                                    seen->drawn = true;
+                                    CHECK(until([&] { picture(); return render->PictureKept(); }) && seen->wentOn && city.mainTakes == took && tick.ticks == stood);
+                                }
+                                tick.paused = false;
+                                host.settings.maxZoomAll = most;
+                            }
                             step([&] { tick.goesOn = false, tick.everyStep = nullptr; });
                             picture();   // the last one that was sent
                             // A dialog's loop draws as a frame does (app/PlotWindows.h): the first frame after it draws the last one again and needs no city.
                             {
-                                const platform::CityExclusive dialog("dialog", true);
+                                const platform::CityExclusive dialog("dialog");
                                 for (int i = 0; i < 2; ++i) {
-                                    const platform::NestScope nest;
                                     log.log.clear();
                                     CHECK(native::PlotWindows([&] { return render; }, true, [&](cSC43DRender& r) { CHECK(&r == render); }, [&] { render->Draw(); }) == render);
                                     CHECK(platform::OwnsCityLock());
                                 }
                             }
-                            CHECK(!log.log.empty() && render->DrawingCauses() == 0);
+                            CHECK(!log.log.empty() && render->PictureKept());
                             const std::uint64_t took = city.mainTakes, again = render->movingStats.again;
-                            const auto& stores = city.needs[static_cast<int>(platform::CityNeedReason::Store)];
-                            const std::uint64_t needed = stores;
                             CHECK(!frame(false) && render->movingStats.again == again + 1 && city.mainTakes == took);
-                            CHECK(stores == needed);
+                            {   // A save draws the region's pictures and leaves none to draw again: one is drawn before the city goes. Nothing else that has the city does.
+                                cRZAutoRefCount<sc4::cSC4RenderProperties> properties(new sc4::cSC4RenderProperties);
+                                int whole = 0;
+                                const auto plots = [&] {
+                                    native::PlotWhole(render, [&] {
+                                        ++whole;
+                                        native::PlotWindows([&] { return render; }, true, [](cSC43DRender&) {}, [&] { render->Draw(); });
+                                    });
+                                };
+                                {
+                                    const platform::CityExclusive save("save");
+                                    plots();
+                                    CHECK(whole == 0);
+                                    render->GetDrawContext()->SetRenderProperties(&*properties);
+                                    properties->SetBoolValue(28, true);
+                                    render->ForceFullRedraw();
+                                    render->Draw();
+                                    render->GetDrawContext()->SetRenderProperties(nullptr);
+                                    CHECK(!render->PictureKept());
+                                    plots();
+                                    CHECK(whole == 1 && platform::OwnsCityLock());
+                                }
+                                const std::uint64_t last = city.mainTakes;
+                                CHECK(render->PictureKept() && render->ScrollsFreely() && !frame(false) && city.mainTakes == last);
+                            }
                             {   // The city asks while a scroll is in the mail: the question finds the city at the place that is shown, and the drawing stays there.
                                 step([] { platform::ToolEventQueue().Ask([]() -> platform::ToolEvents::Answer { return [] {}; }); });
                                 const auto shows = [&] { return render->GetCameraControl()->ViewTarget(); };
@@ -4617,22 +5291,20 @@ int main() {
                                     render->LeaveView();
                                 }));
                                 CHECK(shows().x == shown.x && shows().z == shown.z && !render->ViewWaits());
-                                step([] { platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent&) {}); });
+                                step([] { platform::ToolEventQueue().Drain([](const platform::ToolEvent&) {}); });
                             }
                             back();
                         }
                         sc4::SetCameraControlHost(hostBefore);
-                        const platform::NestScope nest;
-                        platform::CityNeed(platform::CityNeedReason::Frame);
+                        const platform::CityExclusive goes("script");
                         for (FakeModel& m : wide) CHECK(render->RemoveModel(&m));
                         render->ProcessModelChangeQueue();   // the queue holds them
-                        platform::CityEndFrame();
                     }
-                    // all of it again, by a step and by a turn: the same calls
+                    // all of it again, by a step and with the city: the same calls
                     step([&] { render->ForceFullRedraw(); publish(); });
                     CHECK(render->TakesStep() && !frame(false));
                     const std::string bySteps = staticPart();
-                    platform::CityNeed(platform::CityNeedReason::Frame);
+                    take();
                     render->ForceFullRedraw();
                     CHECK(frame(true) && staticPart() == bySteps && bySteps.size() > 1000);
                     // the city changes in the middle of such a picture, held by the simulation thread all the time: the picture is that of the step
@@ -4657,26 +5329,19 @@ int main() {
                     all = go(settled);
                     CHECK(drawnTimes(all, 0) == 0 && drawnTimes(all, 6) == 0 && drawnTimes(all, 3) > 0);
                     CHECK(render->Statics()->missing == 0 && render->Statics()->stepped >= 4);
-                    CHECK(platform::CityLockData().needs[static_cast<int>(platform::CityNeedReason::Store)] == neededBefore);
-                    std::printf("static view by steps: %u pictures, %llu waits\n", render->Statics()->stepped, static_cast<unsigned long long>(platform::CityLockData().waits - waitsBefore));
-                    platform::CityNeed(platform::CityNeedReason::Frame);
+                    std::printf("static view by steps: %u pictures\n", render->Statics()->stepped);
+                    take();
                     for (FakeModel& m : built)
                         if (m.customData) CHECK(render->RemoveModel(&m));
                     CHECK(frame(true));
-                    {
-                        const platform::NestScope nest;
-                        platform::CityNeed(platform::CityNeedReason::Frame);
-                        platform::CityLockData().stepsAlone = false;
-                        platform::CityEndFrame();
-                    }
                     host.settings.dirtyMaxAge = 10000;
-                    // without a kept static view the picture waits for the city, and is counted
-                    const std::uint64_t waited = platform::CityLockData().waits, stores = platform::CityLockData().needs[static_cast<int>(platform::CityNeedReason::Store)];
+                    // for a debugging switch a picture takes the city, by its own name
+                    const std::uint64_t named = platform::CityLockData().pictures;
+                    host.settings.dynamicView = false;
                     cSC43DRender::CreateBackingStore();
-                    CHECK(!frame(false) && platform::CityLockData().waits == waited + 1 &&
-                          platform::CityLockData().needs[static_cast<int>(platform::CityNeedReason::Store)] == stores + 1);
-                    platform::CityNeed(platform::CityNeedReason::Frame);   // the renderers come and go with the city
-                    platform::CityLockData().stepsAlone = true;
+                    CHECK(frame(false) && platform::CityLockData().pictures == named + 1);
+                    host.settings.dynamicView = true;
+                    { const platform::CityNamedScope named; platform::citylock::AcquireMain(platform::CityLockData()); }   // the renderers come and go with the city
                     for (const bool withStore : {true, false}) {
                         const auto original = KeptPictures(store, withStore, nullptr), shown = KeptPictures(store, withStore, step);
                         const char* const names[] = {"before", "after", "shaken", "shaken on", "after the shake", "zoomed", "2/0", "2/1", "5/1", "4/1", "0/3", "1/0", "tilted", "tilted and magnified", "level again"};
@@ -4691,10 +5356,8 @@ int main() {
                                     std::printf("  %s\n  %s\n", n < shown[i].size() ? shown[i][n].c_str() : "-", n < original[i].size() ? original[i][n].c_str() : "-");
                         }
                     }
-                    platform::CityLockData().stepsAlone = false;
                     cSC43DRender::StaticSetGDriver(&log);
                     SetRender3DHost(&host);
-                    platform::CityNeed(platform::CityNeedReason::Frame);
                 }
                 platform::CityShutdownRelease();
             }
@@ -4736,8 +5399,7 @@ int main() {
                 }
             }
         }
-        ground.Drop();
-        ground.link.FreeReturned([](scene::GroundResource* r) { delete static_cast<scene::LightResource*>(r); });
+        FreeGround(ground);
     }
 
     // ---- the static view from the drawing's own lists (built-in mod "simthread"): the same calls to the driver and the store, picture by
@@ -4764,8 +5426,10 @@ int main() {
         std::vector<std::size_t> cuts;
         std::vector<std::string> saves;
         const auto run = [&](bool on, bool check, bool free = false, bool shaken = false) {
-            if (free) platform::CityLockData().mode = platform::SimThreadMode::Normal;   // no simulation thread
-            platform::CityLockData().turns = free;
+            platform::CityLockState& lock = platform::CityLockData();   // free: as with a simulation thread, and there is none
+            lock.mode = free ? platform::SimThreadMode::Normal : platform::SimThreadMode::Off;
+            lock.owner = std::this_thread::get_id();
+            lock.worker = lock.cityUp = free;
             LogDriver log;
             log.store = &store;
             store.exists = false;
@@ -4906,10 +5570,10 @@ int main() {
                     terrain.SetData3(20);
                     terrain.SetData4(1);
                     // with the statics' scene it is noted on the simulation thread; nothing else of the renderer's is
-                    CHECK(render->Needs(&terrain) == (render->Statics() ? platform::TurnNeeds::Need::City : platform::TurnNeeds::Need::Free));
+                    CHECK(render->Needs(&terrain) == (render->Statics() ? platform::ListenerNeeds::Need::City : platform::ListenerNeeds::Need::Free));
                     cRZMessage2Standard other;
                     other.SetType(0x6acb92a9);   // a full redraw (0xa6b79621 is also the magnification's: heard in the send)
-                    CHECK(render->Needs(&other) == platform::TurnNeeds::Need::Free);
+                    CHECK(render->Needs(&other) == platform::ListenerNeeds::Need::Free);
                     render->DoMessage(&terrain);
                 }
                 if (step % 5 == 2) {   // a cell gets another texture (UpdateExistingModels); a building another material, a highlight
@@ -5136,8 +5800,8 @@ int main() {
             control->Release();
             cSC43DRender::StaticSetGDriver(&driver);
             cSC43DRender::sceneCheck = false;
-            platform::CityLockData().mode = platform::SimThreadMode::Off;
-            platform::CityLockData().turns = false;
+            lock.mode = platform::SimThreadMode::Off;
+            lock.worker = lock.cityUp = false;
             return pictures;
         };
         const std::vector<std::string> off = run(false, false);
@@ -5176,8 +5840,7 @@ int main() {
         if (shown <= 80) std::printf("shaken pictures: %d\n", shown);
         CHECK(shown > 80);
         sc4::SetCellTextureModelHost(nullptr);
-        ground.Drop();
-        ground.link.FreeReturned([](scene::GroundResource* r) { delete static_cast<scene::LightResource*>(r); });
+        FreeGround(ground);
     }
 
     (void)driver;

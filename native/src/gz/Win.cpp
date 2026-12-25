@@ -718,18 +718,20 @@ bool cGZWin::ProcessCursorMessage(cGZMessage& m) {
         m.param2 = static_cast<std::uint32_t>(y);
         if (type == kGZMsgMouseMove) UpdateCursor();
         mgr_->SetCurrentMouseWin(this);
+        AssertTakesFree(this, m);
         return DoMessage(m);
     }
     m.param1 = static_cast<std::uint32_t>(x);
     m.param2 = static_cast<std::uint32_t>(y);
     mgr_->SetCurrentMouseWin(this);
+    AssertTakesFree(this, m);
     return DoMessage(m);
 }
 
 bool cGZWin::TakesFree(const cGZMessage& message) const {
     for (cIGZWinMessageFilter* filter : filters_) {
         const auto* hears = dynamic_cast<const platform::HearsInput*>(filter);
-        if (!hears || !(IsKey(message) ? hears->HearsKeysFree(message) : hears->HearsFree(message))) return false;
+        if (!hears || !hears->HearsFree(message)) return false;
     }
     return IsKey(message) ? !accelerator_ && KeyFree(message) : message.type == kGZMsgDeleteChild || InputFree(message);   // a child that closes: windows only
 }
@@ -744,6 +746,15 @@ bool cGZWin::IsKey(const cGZMessage& m) {
 bool cGZWin::TakesFree(cIGZWin* window, const cGZMessage& message) {
     const auto* win = dynamic_cast<const cGZWin*>(window);
     return win && win->TakesFree(message);
+}
+
+void cGZWin::AssertTakesFree([[maybe_unused]] cIGZWin* window, [[maybe_unused]] const cGZMessage& message) {
+#if defined(OCB_THREADCHECK)
+    if (!platform::CityRunsAlone() || platform::OwnsCityLock() || TakesFree(window, message)) return;
+    char text[160];
+    std::snprintf(text, sizeof text, "window %08x does not say that it takes message %08x without the city (cGZWin::InputFree)", window->GetID(), message.type);
+    platform::ThreadCheckFail(text);
+#endif
 }
 
 cGZWin* cGZWin::CursorTarget(bool move, int x, int y) {

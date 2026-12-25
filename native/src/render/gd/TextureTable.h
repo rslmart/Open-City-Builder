@@ -11,6 +11,7 @@
 //    silently skips the copy otherwise (still reports success, as the original does).
 //  * Sampler parameters (types 0..3: mag, min, wrap S, wrap T) default to (0, 0, 3, 3).
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <cstdlib>
 #include <mutex>
@@ -116,7 +117,7 @@ public:
     bool Empty() const;   // nothing waits for the next run
     std::uint64_t Freed() const { return freed_; }   // main thread: the textures that are gone, so far
     static constexpr unsigned kDeletesPerPicture = 32;   // while one is kept: what more there is waits for later ones
-    static inline double longestDeletes = 0.0;   // main thread: ms that the deletes that had waited took in one run, for the perf log
+    static inline std::atomic<double> longestDeletes = 0.0;   // written by the main thread: ms that the deletes that had waited took in one run, for the perf log
 
 private:
     struct Command {

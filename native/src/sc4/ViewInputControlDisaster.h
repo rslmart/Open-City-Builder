@@ -63,10 +63,6 @@ public:
     bool OnMouseDownL(int x, int y, std::uint32_t mods) override;          // @ 0x002b7554
     bool OnMouseUpL(int x, int y, std::uint32_t mods) override;            // @ 0x002b74d0
     bool OnMouseMove(int x, int y, std::uint32_t mods) override;           // @ 0x002b73ea
-    bool HoverOnSimThread() override { return true; }
-    bool PressOnSimThread() override { return true; }
-    bool KeysOnSimThread() override { return true; }
-    bool StacksOnSimThread() override { return true; }
     bool OnMouseExit() override;                                           // @ 0x002b72da
     bool DoMessage(cIGZMessage2* message) override;                        // @ 0x002b7042
 

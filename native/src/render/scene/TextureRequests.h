@@ -8,9 +8,11 @@
 // (render/gd/TextureTable.h), so the drawing acquires first and runs the uploads then.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <utility>
 #include <vector>
@@ -31,6 +33,20 @@ struct Texture {
 
 class TextureRequests {
 public:
+    // Textures that the city is about to delete (app/TextureRelease.h): copies, which go to the drawing and come back with its answer.
+    struct Released {
+        TextureKey key;
+        std::vector<std::uint32_t> ids;
+        bool goes = true;     // unless the drawing keeps it: then it is out of the table with the answer. Else the city only wants to know.
+        bool named = false;   // the answer: the drawing keeps one of the numbers
+    };
+    struct Release {
+        std::uint64_t pass = 0;   // which one: an answer that comes too late is another's
+        std::vector<Released> textures;
+        std::size_t cell = 0;     // the drawing's: how far it is, and its longest piece in ms
+        double longest = 0.0;
+    };
+
     // ---- the city's side (the caller holds the city lock) ----
     // A texture came or took another's place (nothing in the game does the second today).
     void Set(const TextureKey& key, Texture texture) {
@@ -41,8 +57,22 @@ public:
         std::lock_guard lock(mutex_);
         return std::exchange(wanted_, {});
     }
+    // In place of what was offered before, which goes after the mutex is let go: there may be thousands.
+    void Offer(Release release) {
+        std::optional<Release> offered(std::move(release)), late;
+        std::lock_guard lock(mutex_);
+        offer_.swap(offered);
+        answer_.swap(late);
+    }
+    bool TakeAnswer(Release& asked) {   // false: it is not there yet. (The caller gave its textures away with the offer.)
+        std::lock_guard lock(mutex_);
+        if (!answer_ || answer_->pass != asked.pass) return false;
+        asked = std::move(*answer_);
+        answer_.reset();
+        return true;
+    }
 
-    // Both sides (a turn, the main thread): the texture is about to be deleted. Who wants it again asks for it.
+    // Both sides (the main thread, with the city): the texture is about to be deleted. Who wants it again asks for it.
     void Forget(const TextureKey& key) {
         Exchange(Lock(mutex_));   // no news of it is on the way
         table_.erase(key);
@@ -78,6 +108,18 @@ public:
         if (!asking_.empty()) HandOver(Lock(mutex_, std::try_to_lock));
         return Find(drawn);
     }
+    // What the city offered, as of the last Acquire: so no news of these is on the way that the city told of before. Null: nothing.
+    Release* Asked() { return asked_ ? &*asked_ : nullptr; }
+    // names(id): the drawing keeps it. What goes is out of the table before the city hears of it.
+    template <class Fn>
+    void Answer(Fn&& names) {
+        for (Released& texture : asked_->textures) {
+            for (const std::uint32_t id : texture.ids) texture.named = texture.named || names(id);
+            if (texture.goes && !texture.named) table_.erase(texture.key);
+        }
+        answered_ = std::exchange(asked_, std::nullopt);
+        HandOver(Lock(mutex_, std::try_to_lock));
+    }
 
 private:
     friend struct TextureRequestsTest;   // holds the mutex
@@ -93,14 +135,18 @@ private:
         if (!lock) return;
         wanted_.insert(wanted_.end(), asking_.begin(), asking_.end());
         asking_.clear();
+        if (answered_) answer_ = std::exchange(answered_, std::nullopt);
     }
     void Exchange(Lock lock) {
         if (!lock) return;
         HandOver(lock);
         const News news = std::exchange(news_, {});
+        if (offer_) asked_ = std::exchange(offer_, std::nullopt);
         lock.unlock();
         for (const auto& [key, texture] : news) {
-            redrawAll_ |= !table_.insert_or_assign(key, texture).second;
+            const Texture* const before = Find(key);   // the same one again: it was told of twice
+            redrawAll_ |= before && before->ids != texture.ids;
+            table_.insert_or_assign(key, texture);
             if (const auto asked = askers_.find(key); asked != askers_.end()) {
                 late_.insert(asked->second.begin(), asked->second.end());
                 askers_.erase(asked);
@@ -112,12 +158,14 @@ private:
     Mutex mutex_;
     News news_;
     std::vector<TextureKey> wanted_;
+    std::optional<Release> offer_, answer_;
     // the drawing thread's
     std::map<TextureKey, Texture> table_;
     std::vector<TextureKey> asking_;                  // not handed over yet
     std::map<TextureKey, std::set<Handle>> askers_;   // by the key that is missing
     std::set<Handle> late_;
     bool redrawAll_ = false;
+    std::optional<Release> asked_, answered_;         // not handed over yet: the second
 };
 
 }  // namespace scene

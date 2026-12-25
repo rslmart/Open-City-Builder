@@ -26,6 +26,7 @@
 #include "sc4/Render3D.h"
 #include "sc4/SCPropertyHelp.h"
 #include "sc4/cSTETerrain.h"
+#include "city_owner.h"
 
 using namespace sc4;
 
@@ -153,7 +154,7 @@ struct RemoveTick final : platform::CityWorkerHooks {
 
 // As PrepareScene does it: marked as preparing a picture, so any read of the city aborts.
 void PrepareGround(sc4::cGroundScene& ground) {
-    platform::CityFreePart part(false);
+    platform::CityFreePart part;
     ground.drawing.Prepare();
 }
 
@@ -395,8 +396,8 @@ int main() {
         CHECK(rebuilds("shadows"));
         platform::CityStartWorker(platform::SimThreadMode::Normal, &tick);
         {
-            platform::CityReleaseWindow window;
-            window.WaitForDay(5000);
+            WithoutCity window;
+            platform::CityWaitForDay(0, 5000);
         }
         CHECK(tick.done && rebuilds("shadows"));
         platform::CityShutdownRelease();

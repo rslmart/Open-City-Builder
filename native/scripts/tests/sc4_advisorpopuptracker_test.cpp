@@ -30,6 +30,7 @@
 #include "rz/cRZMessage2Standard.h"
 #include "rz/cRZVariant.h"
 #include "sc4/AdvisorPopupTracker.h"
+#include "city_owner.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -1061,7 +1062,7 @@ struct SimHooks final : platform::CityWorkerHooks {
     double MsUntilTick() override { return 1.0; }
     std::uint32_t Tick(std::uint32_t) override { return 1; }
     void HandleToolEvents() override {
-        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
+        platform::ToolEventQueue().Drain([](const platform::ToolEvent& event) { event.call(); });
     }
 };
 
@@ -1073,16 +1074,16 @@ void TestWithThread() {
     host.window = &rig.scriptWindow;
     Advice advice, low;
     low.priority = host.threshold - 1;
-    auto* tracker = new cSC4AdvisorPopupTrackerInTurns();
+    auto* tracker = new cSC4AdvisorPopupTrackerOfCity();
     tracker->AddRef();
-    CHECK(!dynamic_cast<platform::TurnNeeds*>(tracker) && dynamic_cast<platform::CitySide*>(tracker));   // the server holds nothing back for it
+    CHECK(!dynamic_cast<platform::ListenerNeeds*>(tracker) && dynamic_cast<platform::CitySide*>(tracker));   // the server holds nothing back for it
     tracker->Init();
     host.server.posts.clear();
     SimHooks sim;
     platform::CityStartWorker(platform::SimThreadMode::Normal, &sim);
     const auto send = [&](std::uint32_t type, Advice* object = nullptr) {   // as the city's step does
         std::atomic<bool> done{false};
-        const platform::CityReleaseWindow window;
+        const WithoutCity window;
         platform::CityCall([&] {
             CHECK(platform::OnSimThread());
             cRZAutoRefCount<cRZMessage2Standard> message(new cRZMessage2Standard);

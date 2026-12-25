@@ -1,6 +1,6 @@
 // What the built-in mod "simthread" keeps for the drawing, as one line of the performance log (SC4_PERFLOG), once a second at most. Bytes
 // held, not only used, from sizes that are there: nothing is walked. Each side counts what is its own, so it needs no turn: the city's
-// owner at the end of a step and in a turn (CountCity), the main thread when a picture is drawn (Note), which writes the line.
+// owner at the end of a step and of a named take (CountCity), the main thread when a picture is drawn (Note), which writes the line.
 //   tapes, movers    the moving view's packets: three of the four (the one on its way is left out)
 //   static           the static view's resources: what the drawing has, what it has replaced, what waits. statictables: both sides' tables
 //   groundarrays     the prepared shadows and decals.  overlays: the ground's resources: the overlays, the terrain's tiles, the light
@@ -84,7 +84,8 @@ private:
         return text;
     }
     static std::size_t ListBytes(const scene::MoverPicture& p) {
-        return p.moving.capacity() * sizeof p.moving[0] + p.movers.capacity() * sizeof p.movers[0] + p.sprites.capacity() * sizeof p.sprites[0];
+        return p.moving.capacity() * sizeof p.moving[0] + p.movers.capacity() * sizeof p.movers[0] + p.sprites.capacity() * sizeof p.sprites[0] +
+               p.places.capacity() * sizeof p.places[0];
     }
     std::atomic<std::size_t> tapes_{0}, lists_{0}, records_{0}, static_{0}, tables_{0}, things_{0}, overlays_{0}, links_{0}, effects_{0};   // the city's side
     double next_ = 0.0;   // the main thread's

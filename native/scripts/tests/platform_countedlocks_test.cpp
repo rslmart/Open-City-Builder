@@ -5,8 +5,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <mutex>
 #include <optional>
+#include <string>
 #include <thread>
+#include <vector>
 
 #include "app/DispatchShownWindows.h"
 #include "app/NativeFonts.h"
@@ -64,6 +67,29 @@ bool Counts(auto& mutex, CountedLockId id, const std::function<void()>& call) {
     Holder holder(mutex, id);
     call();
     return holder.Seen();
+}
+
+// What a line of text is laid out and drawn with: each glyph's advance, place and picture, at the sizes of the city's signs and names.
+std::vector<int> Glyphs(IFontFace& face) {
+    std::vector<int> out;
+    CHECK(face.SelectCharmap(0x756e6963));
+    for (const std::uint32_t size : {10, 13, 16})
+        for (const char* text : {"Mayor's House", "Willow & 5th Ave", "Fjord-Quay 1024"}) {
+            CHECK(face.SetPixelSizes(size, size));
+            int width = 0;
+            for (const char* c = text; *c; ++c) {
+                const auto glyph = face.LoadGlyph(face.GetCharIndex(static_cast<unsigned char>(*c)));
+                CHECK(glyph && glyph->ConvertToBitmap(false));
+                if (!glyph) continue;
+                width += glyph->AdvanceX();
+                const FontBitmap& bitmap = glyph->Bitmap();
+                out.insert(out.end(), {static_cast<int>(glyph->AdvanceX()), static_cast<int>(bitmap.left), static_cast<int>(bitmap.top)});
+                out.insert(out.end(), bitmap.buffer, bitmap.buffer + bitmap.rows * bitmap.pitch);
+            }
+            CHECK(width > 0);
+            out.push_back(width);
+        }
+    return out;
 }
 
 struct Backend final : gd::ITextureBackend {
@@ -134,6 +160,35 @@ int main() {
     } idle;
     CityStartWorker(SimThreadMode::Normal, &idle);   // the table has a lock with a simulation thread only
     CHECK(Counts(Locks::Noted(ticks), CountedLockId::TickLists, [&] { ticks.AddTickableObject(&window, 0xc0); }));
+    {   // the simulation thread's fonts have a library of their own: it opens and draws while another thread has the windows' lock, to the same widths and pictures
+        const char* game = std::getenv("SC4_TEST_GAME_DIR");
+        const std::string file = std::string(game ? game : "") + "/Fonts/Arial MT.mxf";   // hinted otherwise by FreeType's default interpreter, in width too
+        const auto windows = fonts.NewFace(file);
+        if (!windows) std::printf("platform_countedlocks: no %s, the two libraries' glyphs are not compared\n", file.c_str());
+        const std::vector<int> theirs = windows ? Glyphs(*windows) : std::vector<int>();
+        std::vector<int> city;
+        std::atomic<bool> done{false};
+        std::unique_lock lock(native::g_freeType);
+        std::thread simulation([&] {
+            CHECK(!fonts.NewFace("/no/such/font.ttf"));
+            if (const auto face = fonts.NewFace(file)) city = Glyphs(*face);
+            done = true;
+        });
+        for (int i = 0; i < 5000 && !done; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        CHECK(done);
+        lock.unlock();
+        simulation.join();
+        CHECK(city == theirs);
+        const auto draws = [&] {   // both at once: a library has a list of its open fonts
+            for (int i = 0; windows && i < 100; ++i) {
+                const auto face = fonts.NewFace(file);
+                CHECK(face && (i % 20 || Glyphs(*face) == theirs));
+            }
+        };
+        std::thread both(draws);
+        draws();
+        both.join();
+    }
     const std::uint32_t id = queue.NewTexture();
     CHECK(Counts(Locks::Of(queue), CountedLockId::Textures, [&] { queue.CreateTexture(id, 0, gd::kFmtARGB8888, 1, 1, 1, false); }));
     std::optional<Holder<gd::cTextureTable::Mutex>> holder;   // it comes in the middle of the upload: the lock is let go for that

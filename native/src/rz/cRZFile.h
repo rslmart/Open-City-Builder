@@ -17,6 +17,7 @@
 #pragma once
 #include <filesystem>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -82,6 +83,17 @@ public:
     void GetBuffering(std::uint32_t& readSize, std::uint32_t& writeSize) const override;
     bool SetBuffering(std::uint32_t readSize, std::uint32_t writeSize) override;
 
+    // Port: what ReadAt reads a file with that is open for reading only. After Close() the last holder closes it: a read under way ends in the
+    // file it began in. Null while not open, or where Windows gives no second handle.
+#if defined(_WIN32)
+    using ReadHandle = void*;   // a HANDLE of its own, for overlapped reads: the descriptor's lets one read at a time through
+#else
+    using ReadHandle = int;   // the descriptor
+#endif
+    std::shared_ptr<const ReadHandle> ShareForReadAt();
+    // Port: `count` bytes at `offset`, fewer at the file's end; several threads at once.
+    static bool ReadAt(ReadHandle file, std::uint64_t offset, void* destination, std::uint32_t& count);
+
     int LastError() const { return lastError_; }
     // True once a write since Open failed or came up short (a full disk), including the drain and close in Close(). Close keeps
     // the original's answer (true when the file was open), so a caller that must know the bytes reached the disk asks this.
@@ -124,6 +136,8 @@ private:
     cRZString path_;
     bool open_ = false;
     int fd_ = -1;
+    std::shared_ptr<const ReadHandle> shared_;   // port: once it was asked for
+    std::weak_ptr<const ReadHandle> reading_;    // ... and while a read that began before Close() goes on
     int access_ = 0, creation_ = 0, shareFlags_ = 0;
     std::uint32_t refCount_ = 0;
     int lastError_ = 0x20000000;

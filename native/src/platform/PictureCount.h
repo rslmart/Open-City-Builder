@@ -24,7 +24,7 @@ inline void PictureBegins() { ++Pictures().begun; }   // before anything of it i
 inline void PictureTaken(bool kept) { Pictures().taken = kept ? Pictures().begun.load() : PictureCounts::kNone; }
 
 // The main thread's: how often it drew the windows. A window that posts itself a message a frame (the photo's frame, the animation recorder)
-// is due once a drawn frame: without a turn, posted messages go more than once in one.
+// is due once a drawn frame: without the city, posted messages go more than once in one.
 inline std::uint64_t g_windowsDrawn = 0;
 inline bool DrawnSince(std::uint64_t& last) { return !CityHasSteps() || std::exchange(last, g_windowsDrawn) != g_windowsDrawn; }
 

@@ -144,7 +144,6 @@ public:
     // cIGZWinProc of the bridge chooser: its buttons (0x287259f6), the altitude slider and the list's scroll bar (0x887113a3).
     bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;   // @ 0x004d1300
     bool HearsFree(const cGZMessage&) const override { return true; }
-    bool HearsKeysFree(const cGZMessage&) const override { return true; }
 
     void AbortPlacement();                                                // @ 0x004cf784
     void DoPlacement();                                                   // @ 0x004cf8f8

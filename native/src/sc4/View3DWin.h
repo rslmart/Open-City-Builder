@@ -776,7 +776,7 @@ public:
         cRZString condition;
         cRZString progress;               // GetProgressText(GetCurrentTargetIndex())
     };
-    // Port: the first three as the shown city has them; the two texts (one runs a script) are read from the city, in a turn.
+    // Port: the first three as the shown city has them; the two texts (one runs a script) are read from the city.
     virtual bool MissionPanelStateNow(MissionPanelState& out) { (void)out; return false; }
     virtual void MissionPanelTexts(MissionPanelState& out) { (void)out; }
     // AddBackgroundImageToRenderer's services: the app's plug-in folder (cISC4App vslot 0xd4 GetPluginDirectory) and a picture
@@ -827,12 +827,12 @@ public:
     virtual bool ProjectPointToViewport(cS3DVector3& point) = 0;
     // --- per frame / per message
     virtual bool PopupModalDialogsSafe() = 0;                         // SC4GetPopupModalDialogsSafe
-    // Port: work on the city that a paint asks for: made at once, or (built-in mod "simthread") later (app/CityInbox.h).
+    // Port: work on the city that a paint asks for: made at once, or (built-in mod "simthread") later (platform::AskCity).
     virtual void AskCity(std::function<void()> call) { call(); }
-    // Port (built-in mod "simthread"): this paint has no turn with the city, so nothing of the view may move in it but what ScrollView moves:
-    // the drawing's own view (cSC43DRender::ScrollView), while ScrollsWithoutTurn.
-    virtual bool PaintsWithoutTurn() { return false; }
-    virtual bool ScrollsWithoutTurn() { return false; }
+    // Port (built-in mod "simthread"): this paint has not the city, so nothing of the view may move in it but what ScrollView moves: the
+    // drawing's own view (cSC43DRender::ScrollView), while ScrollsFreely.
+    virtual bool PaintsFreely() { return false; }
+    virtual bool ScrollsFreely() { return false; }
     virtual bool ScrollView(float, float) { return false; }
     virtual int DrawnZoom() { return 0; }   // its zoom level, without the city
     virtual void BringClipboard() {}   // the main thread: the clipboard's text goes ahead of the key that pastes it
@@ -843,6 +843,7 @@ public:
     virtual void AskView(int, int) {}
     virtual int NewestZoom() { return 0; }                   // its zoom, also where a zoom is made at once: for what shows it without the city
     virtual void ViewPlace(platform::ToolEvent&) {}          // notes the caller's view in a mouse event (platform::ToolEvent::view)
+    virtual void DrawnNear(platform::ToolEvent&) {}          // what moves near a mouse event, where the picture has it (ToolEvent::drawn)
     virtual bool ShowsCityView() { return true; }   // the picture's zoom and rotation are the city's (not while an asked view is on its way)
     virtual bool ViewWaits() { return false; }      // one that was asked for is not shown yet, and its picture comes (not in a draw pause)
     virtual bool AwaitsPicture() { return false; }  // after a load: the first is not shown yet, and it comes
@@ -916,7 +917,7 @@ struct CursorTextInfo {
     int icon = 0;                   // +0x68 (1 = the +0x5f0 image)
 };
 
-class cSC4View3DWin : public cISC4View3DWin, public cIGZMessageTarget2, public cIGZWinMessageFilter, public cGZWin, public platform::TurnNeeds, public platform::HearsInput {
+class cSC4View3DWin : public cISC4View3DWin, public cIGZMessageTarget2, public cIGZWinMessageFilter, public cGZWin, public platform::ListenerNeeds, public platform::HearsInput {
 public:
     explicit cSC4View3DWin(cIGZWinMgr* mgr);             // @ 0x10077efc2
     const std::list<CursorTextInfo>& CursorTextEntries() const { return cursorText_; }   // read-only view for kit reports
@@ -929,7 +930,7 @@ public:
     bool DoMessage(cGZMessage& message) override;                  // @ 0x100784ca4
     bool DoMessage(cIGZWin* window, cGZMessage& message) override; // @ 0x10078af10
     bool DoMessage(cIGZMessage2* message) override;                // @ 0x100785a5e (PARTIAL)
-    Need Needs(cIGZMessage2* message) const override;              // port: no turn for any
+    Need Needs(cIGZMessage2* message) const override;              // port: the city for none
     bool Init() override;                                          // @ 0x10077fbe2
     bool Shutdown() override;                                      // @ 0x100780992
     bool GZPaint() override;                                       // @ 0x100781590
@@ -996,10 +997,9 @@ public:
 
     // --- port (built-in mod "simthread", platform/ToolEvents.h): the mouse over the city, no button down or the left one
     bool InputFree(const cGZMessage& message) const override;   // its own mouse messages (gz/Win.h)
-    bool KeyFree(const cGZMessage& message) const override;     // a key or a character, by the tools' queue
+    bool KeyFree(const cGZMessage&) const override { return true; }   // a key or a character, by the tools' queue
     bool HearsFree(const cGZMessage& message) const override;   // those it filters
-    bool HearsKeysFree(const cGZMessage&) const override { return true; }   // ... no key among them
-    int NewestZoom() const;      // port: the virtual zoom, in a turn or not
+    int NewestZoom() const;      // port: the virtual zoom, with the city or without
     void CentreOn(int x, int y);   // port: the right click's work
     bool ToolsDownR(int x, int y, std::uint32_t modifiers);   // ... and what the tools hear of that button; true: one took it
     void ToolsUpR(int x, int y, std::uint32_t modifiers);
@@ -1015,18 +1015,14 @@ public:
     bool PushMouse(platform::ToolEvent event) const;   // ... if it is so, to the tools
     void PushRelease(platform::ToolEvent up) const;    // ... in any case
     static cRZPoint ToolsPointer() { return {platform::ToolEventQueue().pointerX, platform::ToolEventQueue().pointerY}; }
-    bool ToolsTake(const platform::ToolEvent& event) const;   // the simulation thread may hand it to its tools (the city's owner)
-    bool CommandOnSimThread(std::uint32_t command) const;   // the same of a command that changes the tools
     void PushCommand(std::uint32_t id, std::uint32_t item, std::function<void()>&& call = {});   // the main thread's, without the city (platform::ToolEvent::item)
     void ChangeTools(std::function<void()>&& change);       // a panel's own change of them (the My Sims'): a choice in its place among the clicks
-    bool StackOnSimThread() const;                          // ... and of the whole stack's (StacksOnSimThread)
     bool Shortcut(std::uint32_t key, std::uint32_t modifiers, bool down);   // the accelerator's command of a key that no tool took
     void ScriptCommand(std::uint32_t command, bool param0, bool param1, std::uint32_t item);
     void HandOn(std::uint32_t command, std::function<void()> step);
     void PassKeyOn(std::uint32_t key, std::uint32_t modifiers, bool down);  // ... and, unbound and down, the parent windows (the main thread)
     std::uint32_t CommandAbove(std::uint32_t key, std::uint32_t modifiers, bool down);   // a window above has one for the key (platform::KeyCommands)
-    static const char* TakesCityAs(std::uint32_t command);   // the name under which the main thread has the city for a key's command; null: without it
-    const char* LeftName(const platform::ToolEvent& event) const;   // platform/LeftAllowed.h: why it waits for the main thread
+    static platform::CityName TakesCityAs(std::uint32_t command);   // the name under which the main thread has the city for a key's command; none: without it
     void ToolsHandle(const platform::ToolEvent& event);   // the tools' part of an event (the city's owner)
     platform::ToolState ToolsNow() const;  // the same
 
@@ -1110,7 +1106,7 @@ public:
     void RecalcScrollVelocity();                                   // @ 0x100781d04
     // Port: the built-in mod "moderncamera" (sc4/ModernCamera.h). UpdateModernCamera runs once per frame before the draw.
     void UpdateModernCamera();
-    bool AskView(std::optional<int> zoom, int zoomBy, int turnBy);   // port: false: this turn's, the caller does it
+    bool AskView(std::optional<int> zoom, int zoomBy, int turnBy);   // port: false: the caller has the city and does it
     void SwitchModernCamera(bool on);   // may change the zoom
     bool AskCamera(moderncamera::Ask ask);
     void ModernCameraZoom(float wheelNotches);
@@ -1119,10 +1115,8 @@ public:
     bool IsScrolling() const { return scrolling_; }
     bool IsScrollStopping() const { return scrollStopping_; }
     bool IsSimHiddenPaused() const { return simHiddenPaused_; }
-    // Port (built-in mod "simthread"): the next paint moves the view in a way that needs the city.
-    bool NeedsTurn() const { return scrolling_ && !(host_ && host_->ScrollsWithoutTurn()); }
     void DoTemporarySimHiddenResume();                             // @ 0x100781a20
-    void ScrollStep(float dt, bool turn);                          // GZPaint's
+    void ScrollStep(float dt, bool city);                          // GZPaint's
     bool ProcessKeyDown(std::uint32_t key, std::uint32_t modifiers);   // @ 0x100782ba2
     bool ProcessKeyUp(std::uint32_t key, std::uint32_t modifiers);     // @ 0x100782d20
     void SendViewInputControlChangeMessage(cSC4ViewInputControl* previous, cSC4ViewInputControl* next);   // @ 0x100782556
@@ -1248,7 +1242,7 @@ protected:
     std::vector<cSC4ViewInputControl*> tools_;           // +0x1e8 (each holds one reference)
     std::vector<cSC4ViewInputControl*> persistentTools_; // +0x200 (each holds one reference)
     std::list<cRZAutoRefCount<cIGZMessage2>> deferredMessages_;   // +0x218
-    double deferredAt_ = 0;                             // port: from then on a paint without a turn posts them again (PerfNowMs)
+    double deferredAt_ = 0;                             // port: from then on a paint without the city posts them again (PerfNowMs)
     cIGZUnknown* windowService_ = nullptr;              // +0x230 (referenced)
     ISimulatorPauseSink* simulatorToPause_ = nullptr;   // +0x238 (borrowed; vslots 0x50 / 0x68)
     cRZTimer simHiddenTimer_{cRZTimer::kMilliseconds};  // +0x248

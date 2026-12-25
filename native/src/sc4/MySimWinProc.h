@@ -266,7 +266,7 @@ constexpr bool MySimPageCommand(std::uint32_t command) {
     }
 }
 
-class cSC4MySimWinProc final : public gz::cIGZWinProc, public cIGZMessageTarget2, public cRZUnknown, public platform::TurnNeeds, public platform::HearsInput {
+class cSC4MySimWinProc final : public gz::cIGZWinProc, public cIGZMessageTarget2, public cRZUnknown, public platform::ListenerNeeds, public platform::HearsInput {
 public:
     Need Needs(cIGZMessage2* message) const override {   // port: news brings copies, and the sims are read again by a call
         const std::uint32_t type = message->GetType();
@@ -307,7 +307,6 @@ public:
         const auto command = static_cast<std::uint32_t>(message.param2);
         return gz::IsNoClick(message) || message.param1 != kMySimCommandSender || MySimSlotOf(command) >= 0 || MySimTransportCommand(command) || MySimPageCommand(command);
     }
-    bool HearsKeysFree(const cGZMessage&) const override { return true; }   // port: it does nothing with one
 
     // cIGZMessageTarget2
     bool DoMessage(cIGZMessage2* message) override;                         // @ 0x1003184ac

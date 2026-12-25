@@ -57,7 +57,7 @@ public:
 };
 void SetWinRCIHost(IWinRCIHost* host);
 
-class cSC4WinRCI : public cGZWin, public cISC4WinRCI, public cIGZMessageTarget2, public platform::TurnNeeds {
+class cSC4WinRCI : public cGZWin, public cISC4WinRCI, public cIGZMessageTarget2, public platform::ListenerNeeds {
 public:
     explicit cSC4WinRCI(cIGZWinMgr* mgr);                                 // @ 0x100464bfe
     ~cSC4WinRCI() override;                                               // @ 0x100464c68 / 0x100464cde

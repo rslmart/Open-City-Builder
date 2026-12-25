@@ -932,7 +932,7 @@ constexpr bool kMainSide = ((std::is_convertible_v<T*, cIGZMessageTarget2*> && (
                              std::is_convertible_v<T*, gz::cIGZWinProc*>)) && ...);
 static_assert(kMainSide<cSC4NewsTickerWinProc, cSC4AdvisorPopupTracker, cSC4WinMapView, cSC4WinMiniMap, cSC4BudgetUIWinProc, cSC4AdvisorUIImageWinProc,
                         cSC4AdvisorUIAdvisorWinProc, cSC4MySimBalloonWinProc, cSC4TutorialUIWinProc, cSC4PickSimWinProc>);
-// ... and the windows that native::TicksInTurns leaves out.
+// ... and the windows that are ticked in the main thread's frames.
 template <class... T> constexpr bool kTicksFree = (std::is_convertible_v<T*, platform::TicksWithoutCity*> && ...);
 static_assert(kTicksFree<cSC4WinMapView, cSC4WinMiniMap, cSC4AdvisorUIImageWinProc>);
 
@@ -2832,7 +2832,7 @@ int main() {
             double MsUntilTick() override { return 0; }
             std::uint32_t Tick(std::uint32_t) override { return 0; }
             void HandleToolEvents() override {
-                platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& e) { e.call(); });
+                platform::ToolEventQueue().Drain([](const platform::ToolEvent& e) { e.call(); });
             }
         } hooks;
         struct Routes final : IQueryRoutes {
@@ -2865,7 +2865,7 @@ int main() {
                 server->OnTick(0);
                 done = true;
             }, true);
-            return LetTheOwner([&] { return done.load(); }) && server->HeldCount() == 0;
+            return LetTheOwner([&] { return done.load(); });
         };
         host.callout = nullptr;
         host.legendParent = nullptr;
@@ -2873,7 +2873,7 @@ int main() {
         host.renderer.nextObject = nullptr;
         auto* tip = new cSC4ViewInputControlQuery(cSC4ViewInputControlQuery::kQueryBuilding, 60000);
         tip->AddRef();
-        CHECK(!native::IsMainSide(tip) && !native::TicksInTurns(tip) && tip->Init());
+        CHECK(!native::IsMainSide(tip) && tip->Init());
         host.renderer.lastX = host.renderer.lastY = 0;
         CHECK(sends(tip, 0xa6b79602));   // the city's view has moved: picked where the last event had the mouse
         CHECK(host.renderer.lastX == 31 && host.renderer.lastY == 41);
@@ -2966,10 +2966,31 @@ int main() {
         CHECK(box.point.x == 0 && boxWindow.IsVisible());
         platform::ToolReplyQueue().Run();
         CHECK(box.point.x == 30 && box.point.y == -5 && !boxWindow.IsVisible() && box.refs == 1);
+        {   // The drawing's view is behind the city's, or a scroll ahead of it: the box keeps its place over the house that is drawn there.
+            using Place = native::CalloutView::Place;
+            native::CalloutView::viewPlace = [] { return Place{{100.0f, 50.0f}, 7u}; };
+            std::thread([&] {
+                const float at[2] = {40.0f, 60.0f};
+                callout->SetScreenPosition(at);
+            }).join();
+            platform::ToolReplyQueue().Run();
+            const auto shows = [&](float x, float y, std::uint32_t view, int boxX, int boxY) {
+                native::CalloutView::FollowView({{x, y}, view});
+                CHECK(box.point.x == boxX && box.point.y == boxY);
+            };
+            shows(91.6f, 53.0f, 7, 48, 63);
+            shows(96.0f, 51.0f, 7, 44, 61);
+            shows(10.0f, 10.0f, 8, 44, 61);   // another zoom: that says nothing
+            shows(100.0f, 50.0f, 7, 40, 60);
+            native::CalloutView::viewPlace = nullptr;
+        }
         std::thread([&] { callout = nullptr; }).join();   // the sim lets go of it last
         CHECK(box.refs == 1);
         platform::ToolReplyQueue().Run();
         CHECK(box.refs == 0);
+        box.point = {};
+        native::CalloutView::FollowView({{0.0f, 0.0f}, 7});   // the window is gone, and nothing is kept of it
+        CHECK(box.point.x == 0 && box.point.y == 0);
         city.worker = false;
         city.mode = mode;
     }
@@ -2988,7 +3009,7 @@ int main() {
             double MsUntilTick() override { return 0; }
             std::uint32_t Tick(std::uint32_t) override { return 0; }
             void HandleToolEvents() override {
-                platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [this](const platform::ToolEvent& e) {
+                platform::ToolEventQueue().Drain([this](const platform::ToolEvent& e) {
                     cRZMessage2Standard off;
                     off.SetType(0x26d31ec2);
                     if (e.call) e.call();
@@ -2996,14 +3017,13 @@ int main() {
                     else if (e.id == 3) CHECK(!tool->DoMessage(&off));
                     else if (e.id == 5) tool->ShowAllRoutesThatIntersectCityRect(SC4CellRect{0, 0, 3, 3});
                     else if (e.id == 6) for (held = true; held;) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                    else if (e.id == 4) for (const std::uint32_t keys : {0u, 1u, 2u}) CHECK(tool->TakesOnSimThread({.kind = platform::ToolEventKind::DownL, .mods = keys}) && tool->OnMouseDownL(3, 4, keys));
+                    else if (e.id == 4) for (const std::uint32_t keys : {0u, 1u, 2u}) CHECK(tool->OnMouseDownL(3, 4, keys));
                     else if (tool->Shutdown()) tool->Release();
                 });
             }
         } hooks;
         hooks.tool = new Tool;
         hooks.tool->AddRef();
-        CHECK(hooks.tool->StacksOnSimThread());
         Callout box;
         host.callout = &box;
         host.view.window = viewWin;
@@ -3015,7 +3035,7 @@ int main() {
         const auto done = [] { return platform::ToolEventQueue().Empty(); };
         platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
         const auto hand = [&](std::uint32_t id) {   // handled when this thread has the city again
-            const platform::CityReleaseWindow free;
+            const WithoutCity free;
             platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Command, .id = id});
             CHECK(wait(done));
         };
@@ -3024,7 +3044,7 @@ int main() {
         CHECK(!hooks.tool->CalloutBox() && hooks.tool->TipTimer().IsRunning() && g_timers.back().side == cRZCallbackTimer::kCity);
         hand(3);
         {
-            const platform::CityReleaseWindow free;
+            const WithoutCity free;
             platform::ToolReplyQueue().Run();
             CHECK(!hooks.tool->TipEnabled());   // turned off on the city's side meanwhile: making the callout leaves it
             CHECK(hooks.tool->CalloutBox() == &box && hooks.tool->TipTimer().IsRunning() && box.win->GetParentWin() == viewWin);
@@ -3038,7 +3058,7 @@ int main() {
         hand(2);
         CHECK(gone == 0 && hooks.tool->CalloutBox() == &box);
         {
-            const platform::CityReleaseWindow free;
+            const WithoutCity free;
             platform::ToolReplyQueue().Run();
             CHECK(box.refs == 0 && wait([] { return gone != 0; }) && gone == 2);
         }
@@ -3059,11 +3079,11 @@ int main() {
             hooks.tool = new Tool(cSC4ViewInputControlQuery::kQueryNetwork);
             hooks.tool->AddRef();
             hand(1);
-            CHECK(hooks.tool->StacksOnSimThread() && host.legendInstances.empty());
+            CHECK(host.legendInstances.empty());
             return parent;
         };
         const auto answers = [] {
-            const platform::CityReleaseWindow free;
+            const WithoutCity free;
             platform::ToolReplyQueue().Run();
         };
         start();
@@ -3102,11 +3122,10 @@ int main() {
                 host.lastLegendProc->DoWinProcMessage(panels[0], message);
             };
             start();
-            CHECK(hooks.tool->TakesOnSimThread({.kind = platform::ToolEventKind::DownL}));
             hand(5);
             CHECK(paths.shown == 0);
             const auto settle = [&](auto&& work) {
-                const platform::CityReleaseWindow free;
+                const WithoutCity free;
                 work();
                 CHECK(wait(done));
             };

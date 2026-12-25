@@ -113,7 +113,7 @@ int main() {
     s->SetValue(50);
     CHECK(s->GetValue() == 10 && parent->got.size() == 2 && parent->got[1].param2 == 10);
     s->SetValue(99);
-    CHECK(!s->TakesFree(cGZMessage{kGZMsgMouseMove, 0, 0, 0}));   // port: input without a turn, if the target hears of a value without one
+    CHECK(!s->TakesFree(cGZMessage{kGZMsgMouseMove, 0, 0, 0}));   // port: input without the city, if the target hears of a value without one
     parent->free = true;
     CHECK(s->TakesFree(cGZMessage{kGZMsgMouseMove, 0, 0, 0}));
     CHECK(parent->got.size() == 2);                                                    // clamped to the same value: no message

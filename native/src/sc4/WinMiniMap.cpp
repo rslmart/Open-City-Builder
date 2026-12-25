@@ -770,7 +770,7 @@ bool cMiniMapCity::DoMessage(cIGZMessage2* message) {
     platform::AssertCityOwner("the mini map's picture");
     switch (type) {
         case kMiniMapMsgTick:   // port: SetStepTick's
-            if (platform::CityLockData().stepsHere) Step(std::bit_cast<float>(static_cast<std::uint32_t>(standard->GetData3())));
+            if (platform::CityRunsAlone()) Step(std::bit_cast<float>(static_cast<std::uint32_t>(standard->GetData3())));
             return true;
         case kMiniMapMsgTerrainChanged1:
         case kMiniMapMsgTerrainChanged2:

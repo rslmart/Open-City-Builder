@@ -1,4 +1,4 @@
-// OCB-P5 R4: the -NetCommandGenerator socket's idle tick asks for no turn and takes the city only when a command has arrived.
+// OCB-P5 R4: the -NetCommandGenerator socket's idle tick asks for no city and takes the city only when a command has arrived.
 #include <SDL.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -27,7 +27,7 @@ using namespace platform;
 
 struct Idle final : CityWorkerHooks {
     void HandleToolEvents() override {
-        ToolEventQueue().Drain([](const ToolEvent&) { return true; }, [](const ToolEvent& event) { event.call(); });
+        ToolEventQueue().Drain([](const ToolEvent& event) { event.call(); });
     }
     bool CanTick() override { return false; }
     double MsUntilTick() override { return 100; }
@@ -50,14 +50,14 @@ int main() {
         g_ticks += 300;
         std::atomic<bool> pumped{false};
         CityCall([&] { server->OnTick(16), server->ReleaseFree(), pumped = true; });
-        asksNothing = LetTheOwner([&] { return pumped.load(); }) && server->HeldCount() == 0 && asksNothing;
+        asksNothing = LetTheOwner([&] { return pumped.load(); }) && asksNothing;
         server->SendFree();
     };
     const auto taken = [&] { std::ifstream in(log); return std::string(std::istreambuf_iterator<char>(in), {}).find("excl=command") != std::string::npos; };
     CityStartWorker(SimThreadMode::Normal, &idle);
     bool quiet = false, took = false;
     {
-        CityReleaseWindow window;
+        WithoutCity window;
         poll();
         quiet = !taken();
         sockaddr_in to{};

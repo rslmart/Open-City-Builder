@@ -33,7 +33,7 @@ constexpr std::uint16_t kPort = 0x64c3;
 constexpr std::uint32_t kPollMs = 250;
 constexpr std::uint32_t kTimeoutMs = 5000;
 
-class NetCommandGenerator final : public cIGZMessageTarget2, public platform::MainSide, public platform::TurnNeeds {
+class NetCommandGenerator final : public cIGZMessageTarget2, public platform::MainSide, public platform::ListenerNeeds {
 public:
     Need Needs(cIGZMessage2*) const override { return Need::Free; }   // its own idle tick; a command takes the city
     NetCommandGenerator() : timer_(cRZTimer::kMilliseconds) {}

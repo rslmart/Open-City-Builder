@@ -1,4 +1,4 @@
-// When a cached texture of the models, networks and lots goes (app/NativeModelMaker.cpp, ReleaseUnusedTextures). The original counts the
+// When a cached texture of the models, networks and lots goes (app/TextureRelease.h). The original counts the
 // bindings: the last release deletes the texture (Windows 0x008090e0 -> 0x0080a4d0), a network texture is released by the first draw in
 // another zoom (0x0061c5f0), and a free pool of 2 to 8 MB softens it (texBindMaxFree). Port: the rule of the unused models takes the
 // pool's place. A pass goes over the caches when the application says that what is unused may go (message 0xba44eb51, cSC4App::OnIdle:
@@ -17,8 +17,8 @@ namespace native {
 struct TextureHold {
     static constexpr int kByUses = -1;
     // Material layers of model resources, lot cells, shadows, the texture this is the lit twin of. Counted up by the city's owner; a model
-    // resource that goes counts down on the main thread, without the city (cGZPersistResourceManager.cpp, ReleaseOnMainSide). A pass, which
-    // erases, runs there too.
+    // resource that goes counts down on the main thread, without the city (cGZPersistResourceManager.cpp, ReleaseOnMainSide): the count
+    // is the last thing of it that it touches, as the pass may erase it at once on the simulation thread.
     std::atomic<int> uses = 0;
     int zoom = kByUses;    // a network texture: the view's zoom when it was last looked up; it stays while that is the zoom
     bool pinned = false;   // its number was given away: it stays for the process

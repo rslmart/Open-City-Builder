@@ -713,7 +713,7 @@ void cSC4MySimWinProc::ShowChooseTransportDialog(bool pedestrian) {
     platform::CityCall([this, pedestrian, shown = sims_[currentSim_], ask = transportToken_.Now()] {
         cISC4MySim* sim = shown.Find();
         if (!sim) return;
-        platform::AskInTurn([this, pedestrian, ask, sim = cRZAutoRefCount<cISC4MySim>(sim)] {
+        platform::AskPlayer([this, pedestrian, ask, sim = cRZAutoRefCount<cISC4MySim>(sim)] {
             if (ask.Lives()) RunTransportDialog(sim.get(), pedestrian);   // else the panel may be gone
             return true;
         });

@@ -891,7 +891,7 @@ void TestDrawingLight() {
             CHECK(drawing.sentLight == manager.ModelLightRevision());
             const bool sent = scene.drawing.link.WaitingBytes() != 0;
             {
-                platform::CityFreePart part(false);   // any read of the city aborts, as in the game
+                platform::CityFreePart part;   // any read of the city aborts, as in the game
                 scene.drawing.Prepare();
             }
             CHECK(drawing.LightRevision() == manager.ModelLightRevision());

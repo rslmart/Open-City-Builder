@@ -157,6 +157,8 @@ public:
         b = view ? view->UpVector() : cS3DVector3{0, 1, 0};
     }
     SC4DrawContext* DrawContext() override { return context; }
+    void Ride(const scene::MovingRide& ride) override { if (context) context->Ride(ride); }
+    void EndRide(const scene::MovingRide& ride) override { if (context) context->EndRide(ride); }
 };
 ParticlesDraw g_draw;
 
@@ -226,8 +228,7 @@ public:
         constexpr std::uint32_t kRenderSnapshot = 28;   // a save's region picture: Update does nothing in it
         if (context.RenderBool(kRenderSnapshot)) return MoveEffects(context);
         if (!platform::OnMainThread() && platform::CitySimThreadMode() == platform::SimThreadMode::Normal) return g_records.DrawLater(context);
-        const bool steps = platform::CityLockData().stepsHere;
-        g_records.Draw(context, EffectsView(context), steps, MoveEffects);
+        g_records.Draw(context, EffectsView(context), platform::CityRunsAlone(), MoveEffects);
     }
 private:
     std::uint32_t refs_ = 1;
@@ -896,7 +897,7 @@ bool CityComponentInit_cSC4EffectsManager(cIGZUnknown* object, bool init) {
 void DetachEffects() {
     if (g_render) g_render->RemoveViewObject(&g_pass);
     g_render = nullptr;
-    if (SL::spMS2) static_cast<cGZMessageServer2*>(SL::spMS2)->DropHeld();   // the effects that wait for a turn go before their pools
+    if (SL::spMS2) static_cast<cGZMessageServer2*>(SL::spMS2)->DropFree();   // what waits for the windows goes before the pools
     g_records.Clear();
 }
 
