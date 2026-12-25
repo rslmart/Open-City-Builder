@@ -87,6 +87,7 @@ struct SimBase : cISC4MySim {
     bool ExitUDriveIt() override { return {}; }
     bool CreateDispatchTool() override { return {}; }
     bool ActivateLuaContext() override { return {}; }
+    std::uint32_t Resident() const override { return {}; }
 };
 struct Sim final : SimBase {
     std::vector<std::string> calls;

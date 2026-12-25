@@ -101,20 +101,63 @@ void SelectPriority(AdviceBody& body, int priority) {
 }
 
 // The picture a slot shows when the sim has no bitmap of its own: "<MySim directory><bitmap file>".
-cRZString PortraitPath(const cISC4MySim* sim) {
+cRZString PortraitPath(const cRZString& file) {
     cRZString path;
     std::string combined;
     if (g_host) {
         cRZString directory;
         if (g_host->MySimDirectory(directory)) combined.assign(directory.ToChar(), directory.Strlen());
     }
-    const cRZString& file = sim->GetBitmapFile();
     combined.append(file.Data(), file.Strlen());
     path.AssignFromCString(combined.c_str());
     return path;
 }
 
+void ShowPortrait(cIGZWin* controls, std::uint32_t window, const cSC4MySimWinProc::ShownSim& sim) {
+    const cSLBuffer image = sim.bitmapId == 0 ? cSLBuffer(PortraitPath(sim.bitmapFile), 8, false)
+                                              : cSLBuffer(0, kMySimPortraitImageGroup, sim.bitmapId, 1, false);
+    gz::cIGZWinBMP* portrait = nullptr;
+    if (controls->GetChildAsRecursive(window, gz::kGZIID_cIGZWinBMP, reinterpret_cast<void**>(&portrait))) {
+        portrait->SetBMP(image.GetBuffer());
+        portrait->Release();
+    }
+}
+
+void SetNameCaptions(cIGZWin* controls, const cRZString& name) {
+    for (std::uint32_t id : {kMySimNameCaption, kMySimNameCaption2, kMySimNameCaption3, kMySimNameCaption4}) nsGZWinUtils::SetWindowCaption(controls, id, name);
+}
+
+// Port: with the city.
+IMySimAgentSimulator* Agent() { return g_host ? g_host->MySimAgentSimulator() : nullptr; }
+std::vector<cRZAutoRefCount<cISC4MySim>> ActiveSims() {
+    std::vector<cRZAutoRefCount<cISC4MySim>> sims;
+    if (IMySimAgentSimulator* agent = Agent()) agent->GetActiveMySims(sims);   // 0x28
+    return sims;
+}
+
+// What the stats page says, finished.
+struct StatTexts {
+    bool here = false, hasEQ = false, hasHQ = false;
+    int wealth = 0;
+    cRZString name, sign, age, home, jobTitle, job, eq, hq, bio;
+};
+
 }  // namespace
+
+cSC4MySimWinProc::ShownSim::ShownSim(cISC4MySim* sim)
+    : here(true), active(sim->IsActive()), slot(sim->GetSlot()), advisor(sim->AsAdvisor()->GetID()), bitmapId(sim->GetBitmapID()),
+      resident(sim->Resident()), bitmapFile(sim->GetBitmapFile()) {
+    if (!cShownAdvice::Used()) live = sim;
+    Assign(name, sim->AsAdvisor()->GetPersonalName());
+}
+
+cISC4MySim* cSC4MySimWinProc::ShownSim::Find() const {
+    if (live || !here) return live.get();
+    platform::AssertCityOwner("the panel's sim");
+    for (const auto& sim : ActiveSims())
+        if (sim && sim->Resident() == resident) return sim.get();   // the city counts it
+    return nullptr;
+}
 
 IMySimWinProcHost* MySimWinProcHost() { return g_host; }
 void SetMySimWinProcHost(IMySimWinProcHost* host) { g_host = host; }
@@ -160,9 +203,6 @@ cSC4MySimWinProc::~cSC4MySimWinProc() {
     if (transportExemplar_) { transportExemplar_->Release(); transportExemplar_ = nullptr; }
     messageMap_.clear();
     messages_.clear();
-    for (int i = 4; i >= 0; --i) {
-        if (sims_[i]) { sims_[i]->Release(); sims_[i] = nullptr; }
-    }
     if (adviceList_) { adviceList_->Release(); adviceList_ = nullptr; }
     if (unknown28_) { unknown28_->Release(); unknown28_ = nullptr; }
     if (panel_) { panel_->Release(); panel_ = nullptr; }
@@ -235,6 +275,7 @@ void cSC4MySimWinProc::Init() {
 
 // @ 0x100315b20: shows only the page whose id matches, every other page is hidden.
 void cSC4MySimWinProc::SetDialogState(std::uint32_t state) {
+    pageToken_.Cancel();   // port: what is on its way is of the page that goes
     cIGZWin* controls = ControlsOf(panel_);
     if (!controls) return;
     nsGZWinUtils::SetWindowVisible(controls, kMySimDialogMain, state == kMySimDialogMain, false);
@@ -250,6 +291,8 @@ void cSC4MySimWinProc::SetDialogState(std::uint32_t state) {
 // alive, View3DWin's RemoveGUI is what releases it).
 bool cSC4MySimWinProc::Shutdown() {
     AddRef();
+    chosen_ = false;
+    for (platform::CityToken* token : {&simsToken_, &pageToken_, &buttonsToken_}) token->Cancel();
     if (adviceList_) adviceList_->ClearList();
     if (cISC4GameDataRegistry* registry = g_host ? g_host->GameDataRegistry() : nullptr) {
         cIGZUnknown* node = nullptr;
@@ -271,17 +314,31 @@ bool cSC4MySimWinProc::Shutdown() {
     if (panel_) { panel_->Release(); panel_ = nullptr; }
     if (unknown28_) { unknown28_->Release(); unknown28_ = nullptr; }
     if (adviceList_) { adviceList_->Release(); adviceList_ = nullptr; }
-    for (int i = 0; i < 5; ++i) {
-        if (sims_[i]) { sims_[i]->Release(); sims_[i] = nullptr; }
-    }
+    for (ShownSim& sim : sims_) sim = {};
     if (pickSim_) {
         pickSim_->Shutdown();
         pickSim_->Release();
         pickSim_ = nullptr;
     }
-    if (agentSim_) { agentSim_->Release(); agentSim_ = nullptr; }
+    agentSeen_ = false;
     Release();
     return true;
+}
+
+// Port: what is asked of the agent simulator, once the panel has seen that there is one.
+void cSC4MySimWinProc::WithAgent(void (*call)(IMySimAgentSimulator&)) {
+    if (!agentSeen_) return;
+    platform::CityCall([call] {
+        if (IMySimAgentSimulator* agent = Agent()) call(*agent);
+    });
+}
+
+// Port: the current sim for a tool or a dialog, which are the main thread's, in a turn. What waits for the city comes first, and may show
+// another one in its place: the click was for the one that was shown.
+cISC4MySim* cSC4MySimWinProc::SimInTurn() const {
+    const ShownSim clicked = sims_[currentSim_];
+    platform::FinishToolEvents();
+    return clicked.Find();
 }
 
 // ---- command handling ------------------------------------------------------------------------------------------------
@@ -294,7 +351,7 @@ bool cSC4MySimWinProc::DoWinProcMessage(cIGZWin* window, cGZMessage& message) {
     if (panel && window == panel) {
         if (message.type == kGZMsgCommand) {
             if (message.param1 != kMySimCommandSender) return false;
-            if (agentSim_) agentSim_->CancelMoveIn();   // 0x1003162f2: every panel command ends a pending move-in
+            WithAgent([](IMySimAgentSimulator& agent) { agent.CancelMoveIn(); });   // 0x1003162f2: every panel command ends a pending move-in
             int target = -1;
             bool select = false;
             bool stat = false;
@@ -309,7 +366,7 @@ bool cSC4MySimWinProc::DoWinProcMessage(cIGZWin* window, cGZMessage& message) {
                     ShowChooseTransportDialog(false);
                     break;
                 case 0x2bbaaa79:
-                    if (g_host && sims_[currentSim_]) g_host->CreateChangeHouseTool(sims_[currentSim_]);
+                    if (cISC4MySim* sim = SimInTurn(); sim && g_host) g_host->CreateChangeHouseTool(sim);
                     break;
                 case 0x4a1f1dea: case 0xca9df380:
                     select = true; target = 4;
@@ -317,17 +374,14 @@ bool cSC4MySimWinProc::DoWinProcMessage(cIGZWin* window, cGZMessage& message) {
                 case 0x4bba8aa1: {
                     // The original dereferences the current sim here without a check; the port skips a missing one.
                     SetDialogState(kMySimDialogTransport);
-                    cRZString name;
-                    if (cISC4MySim* sim = sims_[currentSim_]) {
-                        Assign(name, sim->AsAdvisor()->GetPersonalName());
-                        if (cIGZWin* controls = ControlsOf(panel_)) {
-                            nsGZWinUtils::SetWindowCaption(controls, kMySimTransportCaption, name);
-                        }
+                    cIGZWin* controls = ControlsOf(panel_);
+                    if (controls && sims_[currentSim_].here) {
+                        nsGZWinUtils::SetWindowCaption(controls, kMySimTransportCaption, sims_[currentSim_].Now().name);
                     }
                     break;
                 }
                 case 0x4bbaaa50:
-                    if (sims_[currentSim_]) sims_[currentSim_]->CreateDispatchTool();
+                    if (cISC4MySim* sim = SimInTurn()) sim->CreateDispatchTool();
                     break;
                 case 0x6a1f1de0: case 0xca9df381:
                     select = true; target = 3;
@@ -339,7 +393,7 @@ bool cSC4MySimWinProc::DoWinProcMessage(cIGZWin* window, cGZMessage& message) {
                     if (cIGZWinMgr* manager = g_host ? g_host->WindowManager() : nullptr) {
                         if (panel) manager->GZSetFocus(panel);
                     }
-                    if (sims_[currentSim_]) sims_[currentSim_]->EnterUDriveIt();
+                    if (cISC4MySim* sim = SimInTurn()) sim->EnterUDriveIt();
                     break;
                 case 0x8a1f1dc3: case 0x8a8f410c: case 0xca9df384:
                     select = true; target = 0;
@@ -360,7 +414,7 @@ bool cSC4MySimWinProc::DoWinProcMessage(cIGZWin* window, cGZMessage& message) {
                     select = true; target = 4;
                     break;
                 case 0x8bbaaa80:
-                    if (g_host && sims_[currentSim_]) g_host->CreateChangeJobTool(sims_[currentSim_]);
+                    if (cISC4MySim* sim = SimInTurn(); sim && g_host) g_host->CreateChangeJobTool(sim);
                     break;
                 case 0xaa1d9734: case 0xaa90b2ca:
                     small = true;
@@ -372,7 +426,7 @@ bool cSC4MySimWinProc::DoWinProcMessage(cIGZWin* window, cGZMessage& message) {
                     SetDialogState(kMySimDialogStat);
                     break;
                 case 0xca1f1e9b:
-                    if (sims_[currentSim_]) sims_[currentSim_]->Find();
+                    if (cISC4MySim* sim = SimInTurn()) sim->Find();
                     break;
                 case 0xea57da69:
                     BootSim();
@@ -442,7 +496,7 @@ void cSC4MySimWinProc::DisplayVehicleIcons(cIGZWin* dialog) {
     if (g_host) manager = pedestrianFilter_ ? g_host->PedestrianManager() : g_host->VehicleManager();
     std::map<int, cISCResExemplar*> bySortOrder;
     bool male = false;
-    if (sims_[currentSim_]) male = sims_[currentSim_]->IsMale();   // 0x90
+    if (cISC4MySim* sim = sims_[currentSim_].Find()) male = sim->IsMale();   // 0x90
     if (manager) {
         std::vector<cISCResExemplar*> models;
         manager->ModelExemplars(models);
@@ -543,22 +597,9 @@ void cSC4MySimWinProc::DisplayVehicleIcons(cIGZWin* dialog) {
 // @ 0x100317168: switches to the main page, refreshes its four captions from the current sim's personal name and, when a
 // new sim appeared, re-selects the previous index.
 void cSC4MySimWinProc::SetMySimMainWindow() {
-    cIGZWin* controls = ControlsOf(panel_);
     SetDialogState(kMySimDialogMain);
-    const int oldIndex = static_cast<int>(currentSim_);
-    const std::uint32_t oldCount = simCount_;
-    GetCurrentSims();
-    cISC4MySim* sim = sims_[currentSim_];
-    if (!sim || !sim->IsActive()) return;
-    cRZString name;
-    Assign(name, sim->AsAdvisor()->GetPersonalName());
-    if (controls) {
-        nsGZWinUtils::SetWindowCaption(controls, kMySimNameCaption, name);
-        nsGZWinUtils::SetWindowCaption(controls, kMySimNameCaption2, name);
-        nsGZWinUtils::SetWindowCaption(controls, kMySimNameCaption3, name);
-        nsGZWinUtils::SetWindowCaption(controls, kMySimNameCaption4, name);
-    }
-    if (oldCount < simCount_) SetCurrentSim(oldIndex, true, false);
+    mainPage_ = true;
+    GetCurrentSims();   // the rest is ShowSims'
 }
 
 // @ 0x100317338: shows the main frame, refreshes the captions and rebuilds whichever page the mode selects, then loads
@@ -567,14 +608,9 @@ void cSC4MySimWinProc::SetMySimModeWindow() {
     cIGZWin* controls = ControlsOf(panel_);
     if (!controls) return;
     nsGZWinUtils::SetWindowVisible(controls, kMySimMainWindow, true, false);
-    cISC4MySim* sim = sims_[currentSim_];
-    if (!sim) return;
-    cRZString name;
-    Assign(name, sim->AsAdvisor()->GetPersonalName());
-    nsGZWinUtils::SetWindowCaption(controls, kMySimNameCaption, name);
-    nsGZWinUtils::SetWindowCaption(controls, kMySimNameCaption2, name);
-    nsGZWinUtils::SetWindowCaption(controls, kMySimNameCaption3, name);
-    nsGZWinUtils::SetWindowCaption(controls, kMySimNameCaption4, name);
+    if (!sims_[currentSim_].here) return;
+    const ShownSim sim = sims_[currentSim_].Now();
+    SetNameCaptions(controls, sim.name);
 
     if (mode_ == 1) {
         if (large_ == 0) SetMySimSmallWindow(); else SetMySimLargeWindow();
@@ -584,22 +620,7 @@ void cSC4MySimWinProc::SetMySimModeWindow() {
         SetDialogState(0);
     }
 
-    const std::uint32_t bitmapId = sim->GetBitmapID();   // 0xb0
-    gz::cIGZWinBMP* portrait = nullptr;
-    if (bitmapId == 0) {
-        cRZString path = PortraitPath(sim);
-        cSLBuffer image(path, 8, false);
-        if (controls->GetChildAsRecursive(kMySimPortrait, gz::kGZIID_cIGZWinBMP, reinterpret_cast<void**>(&portrait))) {
-            portrait->SetBMP(image.GetBuffer());
-            portrait->Release();
-        }
-    } else {
-        cSLBuffer image(0, kMySimPortraitImageGroup, bitmapId, 1, false);
-        if (controls->GetChildAsRecursive(kMySimPortrait, gz::kGZIID_cIGZWinBMP, reinterpret_cast<void**>(&portrait))) {
-            portrait->SetBMP(image.GetBuffer());
-            portrait->Release();
-        }
-    }
+    ShowPortrait(controls, kMySimPortrait, sim);
 }
 
 // @ 0x1003176de: the large page. Its advice list sits under the 0xaa1f1ec5 page; the current sim's advisor supplies the
@@ -612,11 +633,7 @@ void cSC4MySimWinProc::SetMySimLargeWindow() {
         if (adviceList_) { adviceList_->Release(); adviceList_ = nullptr; }
         page->GetChildAsRecursive(kMySimBodyLarge, kGZIID_cIGZWinAdviceList, reinterpret_cast<void**>(&adviceList_));
     }
-    cISC4Advisor* advisor = sims_[currentSim_] ? sims_[currentSim_]->AsAdvisor() : nullptr;
-    if (advisor) advisor->AddRef();
-    GetMessageList(advisor);
-    if (advisor) advisor->Release();
-    updateBodyTextCtrl();
+    ReadMessageList();
     mode_ = 1;
     large_ = 1;
 }
@@ -630,11 +647,7 @@ void cSC4MySimWinProc::SetMySimSmallWindow() {
         if (adviceList_) { adviceList_->Release(); adviceList_ = nullptr; }
         page->GetChildAsRecursive(kMySimBodySmall, kGZIID_cIGZWinAdviceList, reinterpret_cast<void**>(&adviceList_));
     }
-    cISC4Advisor* advisor = sims_[currentSim_] ? sims_[currentSim_]->AsAdvisor() : nullptr;
-    if (advisor) advisor->AddRef();
-    GetMessageList(advisor);
-    if (advisor) advisor->Release();
-    updateBodyTextCtrl();
+    ReadMessageList();
     mode_ = 1;
     large_ = 0;
 }
@@ -646,51 +659,50 @@ void cSC4MySimWinProc::BootSim() {
             button->SetFlag(kWinEnabled, true);   // 0x220
         }
     }
-    if (sims_[currentSim_]) sims_[currentSim_]->DeleteFromGame();   // 0x48
+    platform::CityCall([shown = sims_[currentSim_]] {
+        if (cISC4MySim* sim = shown.Find()) sim->DeleteFromGame();   // 0x48
+    });
     SetMySimMainWindow();
 }
 
 // @ 0x100317956: the stats page: wealth as one § per level, zodiac sign, age, home, job title, job, EQ/HQ and the bio.
 void cSC4MySimWinProc::SetMySimStatWindow() {
-    cIGZWin* controls = ControlsOf(panel_);
-    if (!controls) return;
+    if (!ControlsOf(panel_)) return;
     SetDialogState(kMySimDialogStatAlt);
-    cISC4MySim* sim = sims_[currentSim_];
-    if (!sim || !sim->IsActive()) return;
-    cRZString header;
-    Assign(header, sim->AsAdvisor()->GetPersonalName());
-    nsGZWinUtils::SetWindowCaption(controls, kMySimNameCaption4, header);
-
-    // The wealth pips: one § for wealth 1, two for 2 and three for 3 (none for 0).
-    cRZString wealth;
-    wealth.AssignFromCString("\xc2\xa7");
-    std::string pips;
-    const int level = sim->GetWealth();   // 0x98
-    if (level >= 1 && level <= 3) {
-        for (int i = 0; i < level; ++i) pips.append(wealth.ToChar(), wealth.Strlen());
-    }
-    cRZString pipText;
-    pipText.AssignFromCString(pips.c_str());
-    nsGZWinUtils::SetWindowCaption(controls, kMySimStatWealth, pipText);
-
-    const std::uint8_t sign = sim->GetSign();   // 0x80
-    cSLString signName(kMySimSignGroup, kMySimSigns[sign % 12], true);
-    nsGZWinUtils::SetWindowCaption(controls, kMySimStatSign, signName);
-
-    cRZString age;
-    age.Sprintf("%d", static_cast<int>(sim->GetAge()));   // 0x88
-    nsGZWinUtils::SetWindowCaption(controls, kMySimStatAge, age);
-
-    nsGZWinUtils::SetWindowCaption(controls, kMySimStatHome, sim->GetHomeName());       // 0xc8
-    nsGZWinUtils::SetWindowCaption(controls, kMySimStatJobTitle, sim->GetJobTitle());   // 0xd8
-    nsGZWinUtils::SetWindowCaption(controls, kMySimStatJob, sim->GetJobName());         // 0xd0
-
-    cRZString text;
-    if (sim->GetEQAsText(text)) nsGZWinUtils::SetWindowCaption(controls, kMySimStatEQ, text);    // 0xe0
-    text = cRZString();
-    if (sim->GetHQAsText(text)) nsGZWinUtils::SetWindowCaption(controls, kMySimStatHQ, text);    // 0xe8
-    nsGZWinUtils::SetEditText(controls, kMySimStatBio, sim->GetBio());                        // 0xa8
-    mode_ = 2;
+    platform::CityCall(pageToken_, [shown = sims_[currentSim_]] {
+        StatTexts texts;
+        cISC4MySim* sim = shown.Find();
+        if (!sim || !sim->IsActive()) return texts;
+        texts.here = true;
+        Assign(texts.name, sim->AsAdvisor()->GetPersonalName());
+        texts.wealth = sim->GetWealth();   // 0x98
+        texts.sign = cSLString(kMySimSignGroup, kMySimSigns[sim->GetSign() % 12], true);   // 0x80
+        texts.age.Sprintf("%d", static_cast<int>(sim->GetAge()));   // 0x88
+        texts.home = sim->GetHomeName();           // 0xc8
+        texts.jobTitle = sim->GetJobTitle();       // 0xd8
+        texts.job = sim->GetJobName();             // 0xd0
+        texts.hasEQ = sim->GetEQAsText(texts.eq);  // 0xe0
+        texts.hasHQ = sim->GetHQAsText(texts.hq);  // 0xe8
+        texts.bio = sim->GetBio();                 // 0xa8
+        return texts;
+    }, [this](const StatTexts& texts) {
+        cIGZWin* controls = ControlsOf(panel_);
+        if (!texts.here || !controls) return;
+        nsGZWinUtils::SetWindowCaption(controls, kMySimNameCaption4, texts.name);
+        // The wealth pips: one § for wealth 1, two for 2 and three for 3 (none for 0).
+        std::string pips;
+        for (int i = 0; i < texts.wealth && texts.wealth <= 3; ++i) pips += "\xc2\xa7";
+        nsGZWinUtils::SetWindowCaption(controls, kMySimStatWealth, cRZString(pips.c_str()));
+        nsGZWinUtils::SetWindowCaption(controls, kMySimStatSign, texts.sign);
+        nsGZWinUtils::SetWindowCaption(controls, kMySimStatAge, texts.age);
+        nsGZWinUtils::SetWindowCaption(controls, kMySimStatHome, texts.home);
+        nsGZWinUtils::SetWindowCaption(controls, kMySimStatJobTitle, texts.jobTitle);
+        nsGZWinUtils::SetWindowCaption(controls, kMySimStatJob, texts.job);
+        if (texts.hasEQ) nsGZWinUtils::SetWindowCaption(controls, kMySimStatEQ, texts.eq);
+        if (texts.hasHQ) nsGZWinUtils::SetWindowCaption(controls, kMySimStatHQ, texts.hq);
+        nsGZWinUtils::SetEditText(controls, kMySimStatBio, texts.bio);
+        mode_ = 2;
+    });
 }
 
 // @ 0x100317eb8. Runs the model chooser dialog from the script window {0, 0x96a006b0, instance}: it sets the wealth
@@ -699,7 +711,7 @@ void cSC4MySimWinProc::SetMySimStatWindow() {
 void cSC4MySimWinProc::ShowChooseTransportDialog(bool pedestrian) {
     if (transportExemplar_) { transportExemplar_->Release(); transportExemplar_ = nullptr; }
     pedestrianFilter_ = pedestrian;
-    cISC4MySim* sim = sims_[currentSim_];
+    cISC4MySim* sim = SimInTurn();
     if (!sim) return;
     sim->AddRef();
     cSC4AutoGamePause pause(false, true, true, true);
@@ -775,70 +787,62 @@ void cSC4MySimWinProc::ShowChooseTransportDialog(bool pedestrian) {
 void cSC4MySimWinProc::SetCurrentSim(int index, bool showMode, bool addIfMissing) {
     if (static_cast<std::uint32_t>(index) >= 5) return;
     currentSim_ = static_cast<std::uint32_t>(index);
-    if (showMode && sims_[index]) {
+    buttonsToken_.Cancel();   // port: what is on its way is of the one before
+    if (showMode && sims_[index].here) {
         SetMySimModeWindow();
-    } else if (addIfMissing && !sims_[index]) {
+    } else if (addIfMissing && !sims_[index].here) {
+        const auto active = cShownAdvice::Used() ? ActiveSims() : std::vector<cRZAutoRefCount<cISC4MySim>>{};
+        // port: one that has moved in since the panel read the slots is shown, not replaced
+        if (std::any_of(active.begin(), active.end(), [index](const auto& sim) { return sim && sim->GetSlot() == index; })) return GetCurrentSims();
         AddSim(static_cast<std::uint32_t>(index));
     }
-    if (!agentSim_) {
-        agentSim_ = g_host ? g_host->MySimAgentSimulator() : nullptr;
-        if (agentSim_) agentSim_->AddRef();
-    }
-    if (!agentSim_) return;
-    cISC4MySim* sim = sims_[currentSim_];
-    if (!sim) {
-        agentSim_->SetActiveUIPanelSim(-1);   // 0x58
-        return;
-    }
-    agentSim_->SetActiveUIPanelSim(static_cast<int>(currentSim_));
-    SetTransportButtonImage(sim->GetModelButtonBitmapID(true), true);    // 0x1d8
-    SetTransportButtonImage(sim->GetModelButtonBitmapID(false), false);
+    struct Buttons { bool agent = false, here = false; std::uint32_t pedestrian = 0, car = 0; };
+    platform::CityCall(buttonsToken_, [shown = sims_[currentSim_], slot = static_cast<int>(currentSim_)] {
+        Buttons buttons;
+        IMySimAgentSimulator* agent = Agent();
+        if (!agent) return buttons;
+        buttons.agent = true;
+        cISC4MySim* sim = shown.Find();
+        agent->SetActiveUIPanelSim(sim ? slot : -1);   // 0x58
+        if (!sim) return buttons;
+        buttons.here = true;
+        buttons.pedestrian = sim->GetModelButtonBitmapID(true);   // 0x1d8
+        buttons.car = sim->GetModelButtonBitmapID(false);
+        return buttons;
+    }, [this](const Buttons& buttons) {
+        if (buttons.agent) agentSeen_ = true;
+        if (!buttons.here) return;
+        SetTransportButtonImage(buttons.pedestrian, true);
+        SetTransportButtonImage(buttons.car, false);
+    });
 }
 
 // @ 0x1003184ac. Reacts to the advisor / MySim message traffic: advice added / changed / removed refresh the body text;
 // "my sims changed" re-reads the five slots (and falls back to the main page); the two model-selection messages feed the
 // panel's own command handler.
 bool cSC4MySimWinProc::DoMessage(cIGZMessage2* message) {
-    // Port (OCB-P5): what is painted is text and pictures made here. The city's objects it keeps are counted and touched only in a turn,
-    // with the city lock: their count and their flags have one owner at a time (checked where they are counted).
+    // Port (OCB-P5): news of advices and sims is also heard without the city (Needs). The advice of the message is then a copy, and so are the
+    // listed ones.
     if (!message) return true;
     const std::uint32_t type = message->GetType();
-    if (type == kMySimMsgAdviceAdded) {
-        cISC4Advice* advice = nullptr;
+    if (type == kMessageMySimsChanged) {
+        if (shown_ || chosen_) GetCurrentSims();   // the rest is ShowSims'
+        return true;
+    }
+    if (type == kMySimMsgAdviceAdded || type == kMySimMsgAdviceChanged || type == kMySimMsgAdviceRemoved) {
+        const ShownSim& sim = sims_[currentSim_];
         cIGZUnknown* payload = static_cast<cIGZMessage2Standard*>(message)->GetIGZUnknown();   // 0x100
+        if (type == kMySimMsgAdviceRemoved && (!sim.here || !payload)) return true;
+        cISC4Advice* advice = nullptr;
         if (payload) payload->QueryInterface(kMySimAdviceIid, reinterpret_cast<void**>(&advice));
-        if (advice && sims_[currentSim_]) {
-            if (advice->GetAdvisorID() == sims_[currentSim_]->AsAdvisor()->GetID()) AddMessage(advice);
+        if (advice && sim.here && advice->GetAdvisorID() == sim.advisor) {
+            news_ = true;
+            const bool listed = type != kMySimMsgAdviceRemoved && TakeLater(messages_, advice);
+            if (type == kMySimMsgAdviceAdded && !listed) AddMessage(advice);
+            if (type == kMySimMsgAdviceRemoved) RemoveMessage(advice);
         }
         updateBodyTextCtrl();
         if (advice) advice->Release();
-        return true;
-    }
-    if (type == kMySimMsgAdviceChanged) {
-        updateBodyTextCtrl();
-        return true;
-    }
-    if (type == kMessageMySimsChanged) {
-        if (!shown_) return true;
-        const int oldIndex = static_cast<int>(currentSim_);
-        const std::uint32_t oldCount = simCount_;
-        GetCurrentSims();
-        if (oldCount < simCount_) SetCurrentSim(oldIndex, true, false);
-        if (sims_[currentSim_]) return true;
-        SetMySimMainWindow();
-        return true;
-    }
-    if (type == kMySimMsgAdviceRemoved) {
-        if (!sims_[currentSim_]) return true;
-        cIGZUnknown* payload = static_cast<cIGZMessage2Standard*>(message)->GetIGZUnknown();
-        if (!payload) return true;
-        cISC4Advice* advice = nullptr;
-        payload->QueryInterface(kMySimAdviceIid, reinterpret_cast<void**>(&advice));
-        if (advice) {
-            if (advice->GetAdvisorID() == sims_[currentSim_]->AsAdvisor()->GetID()) RemoveMessage(advice);
-            advice->Release();
-        }
-        updateBodyTextCtrl();
         return true;
     }
     if (type == kMySimMsgCarChosen || type == kMySimMsgPedestrianChosen) {
@@ -856,11 +860,20 @@ bool cSC4MySimWinProc::DoMessage(cIGZMessage2* message) {
 // sims: registers each sim by its slot, shows that slot's controls, sets its name caption and portrait, and finally
 // enables or disables the "boot" button.
 void cSC4MySimWinProc::GetCurrentSims() {
+    platform::CityRefresh(simsToken_, [] {
+        std::pair<bool, std::vector<ShownSim>> read{Agent() != nullptr, {}};
+        for (const auto& sim : ActiveSims())
+            if (sim) read.second.emplace_back(sim.get());
+        return read;
+    }, [this](const auto& read) { ShowSims(read.first, read.second); });
+}
+
+void cSC4MySimWinProc::ShowSims(bool agent, const std::vector<ShownSim>& sims) {
     cIGZWin* controls = ControlsOf(panel_);
+    const std::uint32_t oldCount = simCount_;
+    const ShownSim old = sims_[currentSim_];
     simCount_ = 0;
-    for (int i = 0; i < 5; ++i) {
-        if (sims_[i]) { sims_[i]->Release(); sims_[i] = nullptr; }
-    }
+    for (ShownSim& sim : sims_) sim = {};
     if (controls) {
         cSLBuffer placeholder(0, kMySimPortraitImageGroup, kMySimPlaceholderPortrait, 1, false);
         for (int slot = 0; slot < 5; ++slot) {
@@ -877,59 +890,46 @@ void cSC4MySimWinProc::GetCurrentSims() {
         }
     }
 
-    if (!agentSim_) {
-        agentSim_ = g_host ? g_host->MySimAgentSimulator() : nullptr;
-        if (agentSim_) agentSim_->AddRef();
-    }
-    if (!agentSim_) return;
-
-    std::vector<cRZAutoRefCount<cISC4MySim>> sims;
-    agentSim_->GetActiveMySims(sims);   // 0x28
-    for (cRZAutoRefCount<cISC4MySim>& ref : sims) {
-        cISC4MySim* sim = ref.get();
-        if (!sim) continue;
-        const std::uint8_t slot = sim->GetSlot();   // 0x50
-        if (slot >= 5) continue;
-        if (sims_[slot] != sim) {
-            sim->AddRef();
-            cISC4MySim* old = sims_[slot];
+    if (agent) {
+        for (const ShownSim& sim : sims) {
+            const std::uint8_t slot = sim.slot;   // 0x50
+            if (slot >= 5) continue;
             sims_[slot] = sim;
-            if (old) old->Release();
-        }
-        cRZString name;
-        Assign(name, sim->AsAdvisor()->GetPersonalName());
-        if (controls) {
-            if (cIGZWin* text = controls->GetChildWindowFromIDRecursive(kMySimNameTexts[slot])) {
-                text->SetCaption(name);   // 0x250
-            }
+            ++simCount_;
+            if (!controls) continue;
+            if (cIGZWin* text = controls->GetChildWindowFromIDRecursive(kMySimNameTexts[slot])) text->SetCaption(sim.name);   // 0x250
             nsGZWinUtils::SetWindowVisible(controls, kMySimNameBitmaps[slot], true, false);
             nsGZWinUtils::SetWindowVisible(controls, kMySimNameButtons[slot], true, false);
             nsGZWinUtils::SetWindowVisible(controls, kMySimNameButtonsNew[slot], true, false);
             nsGZWinUtils::SetWindowVisible(controls, kMySimNameButtonsEmpty[slot], false, false);
+            ShowPortrait(controls, kMySimNameBitmapBase + slot, sim);
         }
-        const std::uint32_t bitmapId = sim->GetBitmapID();   // 0xb0
-        gz::cIGZWinBMP* portrait = nullptr;
-        if (!controls) { /* nothing to fill */ }
-        else if (bitmapId == 0) {
-            cRZString path = PortraitPath(sim);
-            cSLBuffer image(path, 8, false);
-            if (controls->GetChildAsRecursive(kMySimNameBitmapBase + slot, gz::kGZIID_cIGZWinBMP,
-                                              reinterpret_cast<void**>(&portrait))) {
-                portrait->SetBMP(image.GetBuffer());
-                portrait->Release();
-            }
-        } else {
-            cSLBuffer image(0, kMySimPortraitImageGroup, bitmapId, 1, false);
-            if (controls->GetChildAsRecursive(kMySimNameBitmapBase + slot, gz::kGZIID_cIGZWinBMP,
-                                              reinterpret_cast<void**>(&portrait))) {
-                portrait->SetBMP(image.GetBuffer());
-                portrait->Release();
-            }
-        }
-        ++simCount_;
+        if (controls) nsGZWinUtils::SetWindowEnabled(controls, 0xea1f1dba, simCount_ < 5);
+        agentSeen_ = true;
+        WithAgent([](IMySimAgentSimulator& a) { a.TrackLocation(nullptr); });   // 0x38
     }
-    if (controls) nsGZWinUtils::SetWindowEnabled(controls, 0xea1f1dba, simCount_ < 5);
-    agentSim_->TrackLocation(nullptr);   // 0x38
+
+    // Port: what its callers do with it. The panel appears filled; the main page has its captions; else a shown panel hears that the sims changed.
+    const ShownSim& now = sims_[currentSim_];
+    const bool grew = oldCount < simCount_;
+    if (chosen_.exchange(false)) {
+        if (controls) {
+            nsGZWinUtils::SetWindowVisible(controls, kMySimPanelWindow, true, false);
+            SetDialogState(kMySimDialogMain);
+            nsGZWinUtils::SetWindowVisible(controls, kMySimMainWindow, false, false);
+        }
+        WithAgent([](IMySimAgentSimulator& a) { a.TrackLocation(nullptr); });   // 0x38
+        shown_ = true;
+    } else if (std::exchange(mainPage_, false)) {
+        if (!now.here || !now.Active()) return;
+        if (controls) SetNameCaptions(controls, now.name);
+        if (grew) SetCurrentSim(static_cast<int>(currentSim_), true, false);
+    } else if (shown_) {
+        // with the thread several changes may be read as one: another sim in the slot
+        const bool other = cShownAdvice::Used() && old.here && now.here && old.resident != now.resident;
+        if (grew || other) SetCurrentSim(static_cast<int>(currentSim_), true, false);
+        if (!sims_[currentSim_].here) SetMySimMainWindow();
+    }
 }
 
 // @ 0x100318e14. Rebuilds the advice list: one entry per shown advice, with its priority header, body, three icons and
@@ -939,8 +939,7 @@ void cSC4MySimWinProc::updateBodyTextCtrl() {
     if (!adviceList_) return;
     adviceList_->ClearList();             // 0x38
     adviceList_->SetbgImage(kMySimAdviceImage);   // 0x30
-    cISC4MySim* sim = sims_[currentSim_];
-    if (!sim || !sim->IsActive()) return;
+    if (!sims_[currentSim_].Active()) return;
     for (const cRZAutoRefCount<cISC4Advice>& ref : messages_) {
         cISC4Advice* advice = ref.get();
         if (!advice) continue;
@@ -988,7 +987,7 @@ void cSC4MySimWinProc::updateBodyTextCtrl() {
 // @ 0x10031af44: erases the first list entry that holds exactly this advice (the original compares the raw pointers).
 void cSC4MySimWinProc::RemoveMessage(cISC4Advice* advice) {
     for (auto it = messages_.begin(); it != messages_.end(); ++it) {
-        if (it->get() == advice) {
+        if (cShownAdvice::Real(it->get()) == cShownAdvice::Real(advice)) {
             messages_.erase(it);
             return;
         }
@@ -998,8 +997,8 @@ void cSC4MySimWinProc::RemoveMessage(cISC4Advice* advice) {
 // @ 0x10031afda: appends the advice (taking a reference) and flags it as shown (SetFlags(0x20, true)).
 void cSC4MySimWinProc::AddMessage(cISC4Advice* advice) {
     if (!advice) return;
-    messages_.emplace_back(advice);
-    advice->SetFlags(0x20, true);   // 0x70
+    messages_.push_back(cShownAdvice::Of(advice));   // port: with the thread a copy, which needs no city
+    messages_.back()->SetFlags(0x20, true);   // 0x70
 }
 
 // @ 0x10031b06a. Hides the large and small pages, then shows the modal pick-sim dialog: the original creates it (if it
@@ -1049,6 +1048,32 @@ void cSC4MySimWinProc::GetMessageList(cISC4Advisor* advisor) {
     for (const auto& entry : messageMap_) AddMessage(entry.first.get());
 }
 
+// Port: the page's list, of the current sim; with the thread its copies, made by the city's owner.
+void cSC4MySimWinProc::ReadMessageList() {
+    if (!cShownAdvice::Used()) {
+        const cRZAutoRefCount<cISC4Advisor> advisor(sims_[currentSim_].live ? sims_[currentSim_].live->AsAdvisor() : nullptr);
+        GetMessageList(advisor);
+        return updateBodyTextCtrl();
+    }
+    news_ = false;
+    for (const auto& advice : messages_)
+        if (!advice->CheckFlags(2)) advice->SetFlags(0x20, false);   // as GetMessageList does; queued ahead of the read
+    platform::CityRefresh(pageToken_, [shown = sims_[currentSim_]] {
+        std::list<cRZAutoRefCount<cISC4Advice>> listed;
+        if (cISC4MySim* sim = shown.Find()) {
+            for (const auto& entry : sim->AsAdvisor()->GetCurrentAdvices()) {
+                entry.first->SetFlags(0x20, true);
+                listed.push_back(cShownAdvice::Of(entry.first.get()));
+            }
+        }
+        return listed;
+    }, [this](const auto& listed) {
+        if (news_) return ReadMessageList();   // what the panel has heard since may not be in it
+        messages_ = listed;
+        updateBodyTextCtrl();
+    });
+}
+
 // @ 0x10031b4d8: hides the panel and the main frame, clears the page, and asks the agent simulator to stop tracking /
 // cancel a pending move-in.
 void cSC4MySimWinProc::Hide() {
@@ -1058,24 +1083,19 @@ void cSC4MySimWinProc::Hide() {
         SetDialogState(0);
         nsGZWinUtils::SetWindowVisible(controls, kMySimMainWindow, false, false);
     }
-    if (agentSim_) {
-        agentSim_->HideLocation();   // 0x40
-        agentSim_->CancelMoveIn();   // 0x50
-    }
-    shown_ = false;
+    WithAgent([](IMySimAgentSimulator& agent) {
+        agent.HideLocation();   // 0x40
+        agent.CancelMoveIn();   // 0x50
+    });
+    simsToken_.Cancel();
+    buttonsToken_.Cancel();
+    chosen_ = mainPage_ = shown_ = false;
 }
 
 // @ 0x10031b54a: re-reads the five slots, shows the panel, selects the main page and starts tracking no location.
 void cSC4MySimWinProc::Show() {
-    cIGZWin* controls = ControlsOf(panel_);
-    GetCurrentSims();
-    if (controls) {
-        nsGZWinUtils::SetWindowVisible(controls, kMySimPanelWindow, true, false);
-        SetDialogState(kMySimDialogMain);
-        nsGZWinUtils::SetWindowVisible(controls, kMySimMainWindow, false, false);
-    }
-    if (agentSim_) agentSim_->TrackLocation(nullptr);   // 0x38
-    shown_ = true;
+    chosen_ = true;
+    GetCurrentSims();   // the rest is ShowSims'
 }
 
 }  // namespace sc4

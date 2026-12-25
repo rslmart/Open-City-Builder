@@ -318,12 +318,14 @@ auto AskInTurn(Show show) {   // where it waits nothing has a use for what it re
 }
 
 // What a tool on the simulation thread wants of the windows. The main thread makes these calls in its next frame, in order, without the city
-// and without a turn for them; a turn makes them before anything else, so what it does itself comes after them.
+// and without a turn for them; a turn makes them before anything else, so what it does itself comes after them. What a save's calls want of the
+// windows is made once they all are (FinishCityCalls).
 class ToolReplies {
 public:
+    static bool Wait() { return OnSimThread() || tAheadOfSave; }
     template <class Call>
-    void Make(Call&& call, bool stays = false) {   // at once where this is not the simulation thread. stays: no save runs it (Run), nor is it made there
-        if (!OnSimThread() && !(stays && tAheadOfSave)) return call();
+    void Make(Call&& call, bool stays = false) {   // at once where they do not wait. stays: no save makes it (Run)
+        if (!Wait()) return call();
         const std::lock_guard<std::mutex> lock(mutex_);
         waiting_.push_back({std::forward<Call>(call), stays});
     }
@@ -341,8 +343,9 @@ public:
         for (const Reply& reply : calls) reply.call();
     }
     void Drop() {   // the city view goes
+        std::deque<Reply> calls;   // gone after the lock, as the events' (ToolEvents::Drop)
         const std::lock_guard<std::mutex> lock(mutex_);
-        waiting_.clear();
+        calls.swap(waiting_);
     }
 
 private:
@@ -365,16 +368,18 @@ inline ToolReplies& ToolReplyQueue() {
 inline void FinishCityCalls() {
     const CityLockState& city = CityLockData();
     if (city.mode != SimThreadMode::Normal || !CityWorkerExists() || !OwnsCityLock()) return;
-    if (OnMainThread()) ToolReplyQueue().Run(true);   // what was answered before is shown first
-    const bool outer = std::exchange(tAheadOfSave, true);
+    const bool outer = tAheadOfSave, shows = OnMainThread() && !outer;
+    if (shows) ToolReplyQueue().Run(true);   // what was answered before is shown first
+    tAheadOfSave = true;
     ToolEventQueue().DrainCalls();
     tAheadOfSave = outer;
+    if (shows) ToolReplyQueue().Run(true);   // now, not in the next frame: this thread goes on with the city, and its own calls come after these
 }
 
 // ---- what a panel wants of the city ----------------------------------------------------------------------------------------
 // CityCall(token, work, show), the mirror of AskInTurn: `work` is made with the city and returns a value, `show(value)` on the main thread.
 // Both at once with the mod off, in lockstep, or with the city in hand, no event being handled and nothing waiting; else behind what waits,
-// `show` in a later frame (made by the main thread's own drain: at once, after what was before).
+// `show` in a later frame (made by the main thread's own drain: at once, after what was before; ahead of a save: after all that wait).
 // `work` holds by value what it needs and looks the city's things up itself: the panel may be gone. A change is made though its token died;
 // a save makes those that wait first (FinishCityCalls), a city that is left drops them. `stays`: a read whose place behind the clicks and keys
 // matters, or whose answer changes the tools: it writes nothing, and a save leaves it and its answer where they are.

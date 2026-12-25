@@ -2814,7 +2814,21 @@ int main() {
         auto& city = platform::CityLockData();
         const auto mode = city.mode.exchange(platform::SimThreadMode::Normal);
         city.worker = true;
-        cRZAutoRefCount<IMySimCallout> callout(new native::CalloutView(&box));
+        static Callout* answered;
+        answered = &box;
+        static bool made = false;
+        cRZAutoRefCount<IMySimCallout> callout;
+        std::thread([&] {   // its sim is tracked: the box is made there no more than it is shown there
+            auto* view = new native::CalloutView([]() -> cISC4WinCalloutBox* { made = platform::OnMainThread(); return answered; });
+            callout = view;
+            view->Release();
+            callout->SetText(cRZString("Home of Alice"));
+            callout->Show();
+        }).join();
+        boxWindow.HideWindow();
+        CHECK(!made && box.text.empty());
+        platform::ToolReplyQueue().Run();
+        CHECK(made && box.text == "Home of Alice" && boxWindow.IsVisible());
         std::thread([&] {
             const float at[2] = {30.0f, -5.0f};
             callout->SetScreenPosition(at);
@@ -2936,6 +2950,19 @@ int main() {
             host.legendParent = nullptr;
             parent->Release();
         }
+        // the same by calls made ahead of a save: the callout waits for them all, and the tool for the callout
+        gone = 0;
+        box.refs = 1;
+        host.callout = &box;
+        box.win = new cGZWin(&host.mgr);
+        auto* saved = new Tool;
+        saved->AddRef();
+        platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [saved] {
+            if (saved->Init() && saved->Shutdown()) saved->Release();
+        }});
+        platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [&box] { CHECK(gone == 0 && box.refs == 1 && !box.win->GetParentWin()); }});
+        platform::FinishCityCalls();
+        CHECK(gone == 1 && box.refs == 0);
         platform::CityShutdownRelease();
     }
 

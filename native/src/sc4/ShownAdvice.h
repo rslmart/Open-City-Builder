@@ -4,6 +4,7 @@
 #pragma once
 #include <cstdio>
 #include <functional>
+#include <list>
 #include <string>
 
 #include "gz/cIGZMessage2.h"
@@ -92,6 +93,18 @@ private:
     int flags_ = 0, mood_, priority_, advisor_;
     cRZString title_, message_, none_;
 };
+
+// The listed copy of this advice takes what it says now; false: none, or without the thread, where the city's own object says it.
+inline bool TakeLater(const std::list<cRZAutoRefCount<cISC4Advice>>& listed, cISC4Advice* advice) {
+    if (!cShownAdvice::Used()) return false;
+    const auto later = cShownAdvice::Of(advice);
+    for (const auto& entry : listed) {
+        if (cShownAdvice::Real(entry.get()) != cShownAdvice::Real(later.get())) continue;
+        static_cast<cShownAdvice*>(entry.get())->Take(*static_cast<const cShownAdvice*>(later.get()));
+        return true;
+    }
+    return false;
+}
 
 // A click on "sc4://advice/REST": `follow` is the advisor system's DoLink(REST), which needs the city. Where the city must be asked for, it is
 // made as a write and the answer is the parse's (cSC4AdvisorSystem::DoLink takes a link that starts with two hex words), given at once.

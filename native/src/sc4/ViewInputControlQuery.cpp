@@ -237,8 +237,8 @@ void cSC4ViewInputControlQuery::CreateCallout() {
 void cSC4ViewInputControlQuery::EndTip() {
     HideTip();
     tipEnabled_ = false;
-    // The call may wait there: it holds the tool. Made at once it must not: letting go of a tool that nobody counts would delete it.
-    platform::ToolReplyQueue().Make([this, kept = cRZAutoRefCount<cSC4ViewInputControl>(platform::OnSimThread() ? this : nullptr)]() mutable {
+    // The call waits (Shutdown): it holds the tool.
+    platform::ToolReplyQueue().Make([this, kept = cRZAutoRefCount<cSC4ViewInputControl>(this)]() mutable {
         DeleteCallout();
         DeleteLegendWindows();
         // Without the city its count is not this thread's: the city's owner lets the tool go.
@@ -327,8 +327,8 @@ bool cSC4ViewInputControlQuery::Shutdown() {
     if (!initialized_) return true;
     IQueryHost* host = QueryHost();
     ++*legendUse_;
-    // Port: on the simulation thread the callout, the legend and the timer are the main thread's, later. Elsewhere the original's order.
-    const bool later = platform::OnSimThread();
+    // Port: on the simulation thread, and ahead of a save, the callout, the legend and the timer are the main thread's, later. Elsewhere the original's order.
+    const bool later = platform::ToolReplies::Wait();
     if (later) {
         EndTip();
     } else {
