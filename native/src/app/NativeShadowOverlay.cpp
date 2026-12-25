@@ -45,6 +45,7 @@ public:
     void AddRef() override { ++refs_; }
     void Release() override { if (--refs_ == 0) delete this; }
     int GlTextureId() const override { return binding_ && binding_->frameCount ? static_cast<int>(binding_->frames[0]) : 0; }
+    std::uint64_t ResourceId() const override { return ModelTextureKey(reinterpret_cast<std::uint64_t>(binding_)); }
 private:
     const CellTextureBinding* binding_;
     int refs_ = 1;
@@ -250,6 +251,7 @@ struct LiveShadows {
         if (g_keep) out.textures.push_back({overlay.texture, id});
         return id;
     }
+    std::uint64_t ResourceId(const cOverlay& overlay) const { return overlay.texture->ResourceId(); }
     float Height(int x, int z) const { return g_terrain->GetAltitudeAtVertex(x, z); }
     bool Flipped(int x, int z) const { return g_terrain->IsTriangulationFlipped(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z)); }
     float Falloff(const cS3DVector2& centre) const { return g_host.ShadowService()->ShadowFalloff(centre); }
@@ -301,7 +303,7 @@ unsigned CompareBatches(const char* check, const char* name, unsigned picture, c
             std::memcmp(k->second.data(), f->second.data(), k->second.size() * sizeof(Vertex)) != 0)) {
             ++differences;
             const auto text = [](bool there, const auto& at) {
-                return there ? "level " + std::to_string(at->first.level) + " texture " + std::to_string(at->first.texture) + " alpha " + std::to_string(at->first.alpha) + " count " + std::to_string(at->second.size()) : std::string("none");
+                return there ? "resource " + std::to_string(at->first.resource) + " texture " + std::to_string(at->first.texture) + " alpha " + std::to_string(at->first.alpha) + " count " + std::to_string(at->second.size()) : std::string("none");
             };
             std::fprintf(stderr, "%s: picture %u batch %zu differs: %s %s, fresh %s\n", check, picture, n, name, text(k != ahead.end(), k).c_str(), text(f != fresh.end(), f).c_str());
         }

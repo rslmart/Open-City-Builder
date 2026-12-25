@@ -25,9 +25,9 @@ std::uint64_t Hash(const void* data, std::size_t bytes, std::uint64_t h) {
 std::uint64_t Sum(const ShadowArrays& shadows, const DecalArrays& decals) {
     std::uint64_t h = 14695981039346656037ull;
     for (const auto& [key, vertices] : shadows.batches) {
-        h = Hash(&key.level, sizeof key.level, h);
-        h = Hash(&key.texture, sizeof key.texture, h);
+        h = Hash(&key.resource, sizeof key.resource, h);
         h = Hash(&key.alpha, sizeof key.alpha, h);
+        h = Hash(&key.texture, sizeof key.texture, h);
         h = Hash(vertices.data(), vertices.size() * sizeof(GroundVertex), h);
     }
     for (const DecalDraw& d : decals.draws) {
@@ -65,6 +65,7 @@ struct City {
     std::uint32_t Slots(int layer) const { return static_cast<std::uint32_t>(overlays[layer].size()); }
     const OverlayResource* Overlay(int layer, std::uint32_t slot) const { return overlays[layer][slot].alive ? &overlays[layer][slot].value : nullptr; }
     int TextureId(const OverlayResource& o) const { return o.textureId; }
+    std::uint64_t ResourceId(const OverlayResource& o) const { return o.resourceId; }
     float Height(int x, int z) const { return heights[static_cast<std::size_t>(z * verts + x)]; }
     bool Flipped(int x, int z) const { return splits[static_cast<std::size_t>(z * verts + x)] != 0.0f; }
     float Falloff(const cS3DVector2& p) const { return hill.Strength(crests[static_cast<std::size_t>(static_cast<int>(p.y / 16.0f) * verts + static_cast<int>(p.x / 16.0f))]); }

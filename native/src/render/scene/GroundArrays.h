@@ -2,7 +2,7 @@
 // shade. There is one body for both owners: the city itself (app/NativeShadowOverlay.cpp, app/NativeDecalOverlay.cpp, with the city
 // lock) and, with the built-in mod "simthread", the drawing's own copies (GroundDrawing.h, without it).
 //
-// A source has: Slots(layer), Overlay(layer, slot) (null: a free slot), TextureId(overlay), Height(x, z), Flipped(x, z) (the terrain
+// A source has: Slots(layer), Overlay(layer, slot) (null: a free slot), TextureId(overlay), ResourceId(overlay) (shadows), Height(x, z), Flipped(x, z) (the terrain
 // splits this cell over its other diagonal), and for the shadows Falloff(worldXZ). Its overlays have cOverlay's members (sc4/OverlayManager.h).
 #pragma once
 
@@ -12,7 +12,6 @@
 #include <cstdint>
 #include <cstring>
 #include <map>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -87,14 +86,14 @@ inline bool SameView(const ShadowView& a, const ShadowView& b) {
            SameRows(a.rows, b.rows);
 }
 
-// One draw per (level, texture, faded strength): DrawShadows sets the alpha reference per overlay to strength * falloff * threshold,
-// so a batch is one texture at one strength. Where two shadows overlap, the first one drawn wins (the pass writes the depth and
-// tests it with "less"): a soft edge drawn first stays light in the other shadow. The original draws shadow by shadow; a shadow's
-// level puts the batches in an order that gives its winner in every cell.
+// One draw per (texture, faded strength): DrawShadows sets the alpha reference per overlay to strength * falloff * threshold.
+// Where two shadows overlap, the first one drawn wins (the pass writes the depth and tests it with "less"): a soft edge drawn first
+// stays light in the other shadow. Port: the batches are drawn by their texture's resource id, the same in every run. The original
+// draws shadow by shadow (cells row by row, a cell's newest first, Windows 0x00738390), which takes several times the draws.
 struct ShadowLook {
-    std::uint32_t level = 0;
-    int texture = 0;
+    std::uint64_t resource = 0;   // the texture's group and instance
     std::uint8_t alpha = 0;
+    int texture = 0;              // the driver's number, which is bound; it orders nothing but two textures of one resource
     auto operator<=>(const ShadowLook&) const = default;
 };
 using ShadowBatches = std::map<ShadowLook, std::vector<GroundVertex>>;
@@ -110,13 +109,6 @@ void BuildShadows(const ShadowView& in, Source& source, ShadowArrays& out) {
     // drawWaterPass_). All take DrawRect's inclusive cell rectangle (Windows 0x00737828 -> 0x00735720, which adds one to right and
     // bottom); an empty one is in no cell of the original's index (0x00738230) and so is never drawn.
     const int rowBegin = in.rows.known ? in.rows.rowBegin : 0, rowEnd = in.rows.known ? in.rows.rowEnd : in.maxZ;
-    struct Shown {
-        const std::remove_cvref_t<decltype(*source.Overlay(0, 0))>* overlay;
-        bool water;
-        std::uint8_t alpha;
-        int texture, x0, z0, x1, z1;   // the cells, before the view's columns
-    };
-    std::vector<Shown> shown;
     for (int layer = kShadowLayer; layer <= kWaterLayer; ++layer) {
         const bool decals = layer != kShadowLayer, water = IsWaterLayer(layer);
         if (decals && !in.pieces) continue;
@@ -135,66 +127,30 @@ void BuildShadows(const ShadowView& in, Source& source, ShadowArrays& out) {
             const cS3DVector2 centre{8.0f * static_cast<float>(overlay.rect.left + overlay.rect.right), 8.0f * static_cast<float>(overlay.rect.top + overlay.rect.bottom)};
             const float strengthHere = std::clamp(water ? in.strength : in.strength * source.Falloff(centre), 0.0f, 1.0f);
             if (strengthHere < 0.05f) continue;
-            shown.push_back({there, water, static_cast<std::uint8_t>(strengthHere * 255.0f), source.TextureId(overlay), x0, z0, x1, z1});
+            const std::uint8_t overlayAlpha = static_cast<std::uint8_t>(strengthHere * 255.0f);
+            const int textureId = source.TextureId(overlay);
+            std::vector<GroundVertex>& triangles = out.batches[{in.untextured ? 0 : source.ResourceId(overlay), overlayAlpha, in.untextured ? 0 : textureId}];
+            // world position -> texture coordinates through a row-vector matrix (the texture transform of DrawShadows, which the
+            // original applies to the camera-space position after the inverse view: the same as applying it to the world position)
+            const auto project = [](const cS3DMatrix4& m, float wx, float wy, float wz, float& u, float& v) {
+                const float w = wx * m.m[0][3] + wy * m.m[1][3] + wz * m.m[2][3] + m.m[3][3];
+                const float inverseW = (w > 1e-6f || w < -1e-6f) ? 1.0f / w : 1.0f;
+                u = (wx * m.m[0][0] + wy * m.m[1][0] + wz * m.m[2][0] + m.m[3][0]) * inverseW;
+                v = (wx * m.m[0][1] + wy * m.m[1][1] + wz * m.m[2][1] + m.m[3][1]) * inverseW;
+            };
+            const auto vertex = [&](int x, int z) {
+                const float wx = x * 16.0f, wz = z * 16.0f, wy = water ? std::max(source.Height(x, z), in.sea) : source.Height(x, z);
+                GroundVertex corner{wx, wy, wz, {in.red ? std::uint8_t(255) : in.rgb[0], in.red ? std::uint8_t(0) : in.rgb[1], in.red ? std::uint8_t(0) : in.rgb[2], in.red ? std::uint8_t(255) : overlayAlpha}, 0, 0, 0, 0};
+                project(overlay.texMatrix, wx, wy, wz, corner.u, corner.v);
+                project(overlay.shadowMatrix, wx, wy, wz, corner.u1, corner.v1);
+                return corner;
+            };
+            for (int z = z0; z < z1; ++z)
+                for (int x = std::max(x0, in.rows.known ? static_cast<int>(in.rows.colStart[z]) : 0); x < std::min(x1, in.rows.known ? static_cast<int>(in.rows.colEnd[z]) : in.maxX); ++x) {
+                    const GroundVertex a = vertex(x, z), b = vertex(x + 1, z), c = vertex(x, z + 1), d = vertex(x + 1, z + 1);
+                    AddCell(triangles, a, b, c, d, source.Flipped(x, z));
+                }
         }
-    }
-    // The original's order: the land manager's cells in view row by row, then column by column (Windows 0x00738390), a cell's
-    // overlays the newest first (0x007382b1); each is drawn where it is first met, so by the top left corner of its whole rectangle,
-    // as for a view that holds it all. The water manager's come with the water, after the land.
-    std::stable_sort(shown.begin(), shown.end(), [](const Shown& a, const Shown& b) {
-        const cRZRect &p = a.overlay->rect, &q = b.overlay->rect;
-        if (a.water != b.water) return b.water;
-        if (p.top != q.top) return p.top < q.top;
-        if (p.left != q.left) return p.left < q.left;
-        return a.overlay->added > b.overlay->added;
-    });
-    const auto cells = [&](const Shown& s, auto&& cell) {
-        for (int z = s.z0; z < s.z1; ++z)
-            for (int x = std::max(s.x0, in.rows.known ? static_cast<int>(in.rows.colStart[z]) : 0); x < std::min(s.x1, in.rows.known ? static_cast<int>(in.rows.colEnd[z]) : in.maxX); ++x) cell(x, z);
-    };
-    // Per cell the level and look of what was drawn there last, 0: nothing; over the box of all that is shown.
-    int left = in.maxX, top = in.maxZ, right = 0, bottom = 0;
-    for (const Shown& s : shown) left = std::min(left, s.x0), top = std::min(top, s.z0), right = std::max(right, s.x1), bottom = std::max(bottom, s.z1);
-    const std::size_t width = static_cast<std::size_t>(std::max(0, right - left));
-    std::vector<std::uint64_t> drawn(width * static_cast<std::size_t>(std::max(0, bottom - top)));
-    const auto at = [&](int x, int z) -> std::uint64_t& { return drawn[static_cast<std::size_t>(z - top) * width + static_cast<std::size_t>(x - left)]; };
-    constexpr std::uint64_t kLookBits = 40;
-    for (const Shown& s : shown) {
-        const auto& overlay = *s.overlay;
-        const bool water = s.water;
-        const std::uint8_t overlayAlpha = s.alpha;
-        const int texture = in.untextured ? 0 : s.texture;
-        // Its level: above every other look in its cells, and not under its own.
-        const std::uint64_t look = static_cast<std::uint64_t>(static_cast<std::uint32_t>(texture)) << 8 | overlayAlpha;
-        std::uint64_t level = 0;
-        bool any = false;
-        cells(s, [&](int x, int z) {
-            const std::uint64_t there = at(x, z);
-            any = true;
-            if (there) level = std::max(level, (there >> kLookBits) - 1 + ((there & ((std::uint64_t{1} << kLookBits) - 1)) != look));
-        });
-        if (!any) continue;
-        std::vector<GroundVertex>& triangles = out.batches[{static_cast<std::uint32_t>(level), texture, overlayAlpha}];
-        // world position -> texture coordinates through a row-vector matrix (the texture transform of DrawShadows, which the
-        // original applies to the camera-space position after the inverse view: the same as applying it to the world position)
-        const auto project = [](const cS3DMatrix4& m, float wx, float wy, float wz, float& u, float& v) {
-            const float w = wx * m.m[0][3] + wy * m.m[1][3] + wz * m.m[2][3] + m.m[3][3];
-            const float inverseW = (w > 1e-6f || w < -1e-6f) ? 1.0f / w : 1.0f;
-            u = (wx * m.m[0][0] + wy * m.m[1][0] + wz * m.m[2][0] + m.m[3][0]) * inverseW;
-            v = (wx * m.m[0][1] + wy * m.m[1][1] + wz * m.m[2][1] + m.m[3][1]) * inverseW;
-        };
-        const auto vertex = [&](int x, int z) {
-            const float wx = x * 16.0f, wz = z * 16.0f, wy = water ? std::max(source.Height(x, z), in.sea) : source.Height(x, z);
-            GroundVertex corner{wx, wy, wz, {in.red ? std::uint8_t(255) : in.rgb[0], in.red ? std::uint8_t(0) : in.rgb[1], in.red ? std::uint8_t(0) : in.rgb[2], in.red ? std::uint8_t(255) : overlayAlpha}, 0, 0, 0, 0};
-            project(overlay.texMatrix, wx, wy, wz, corner.u, corner.v);
-            project(overlay.shadowMatrix, wx, wy, wz, corner.u1, corner.v1);
-            return corner;
-        };
-        cells(s, [&](int x, int z) {
-            at(x, z) = (level + 1) << kLookBits | look;
-            const GroundVertex a = vertex(x, z), b = vertex(x + 1, z), c = vertex(x, z + 1), d = vertex(x + 1, z + 1);
-            AddCell(triangles, a, b, c, d, source.Flipped(x, z));
-        });
     }
 }
 

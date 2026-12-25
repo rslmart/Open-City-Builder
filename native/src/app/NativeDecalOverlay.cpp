@@ -33,17 +33,19 @@ bool Debug() { static const bool on = std::getenv("SC4_DECALDEBUG") != nullptr; 
 // cS3DTextureBinding as the overlay manager holds it: a driver texture and its size. A generated texture owns its driver texture.
 class Texture final : public IOverlayTexture {
 public:
-    Texture(unsigned id, int width, int height, bool owned) : id_(id), width_(width), height_(height), owned_(owned) {}
+    Texture(unsigned id, int width, int height, bool owned, std::uint64_t key = 0) : id_(id), width_(width), height_(height), owned_(owned), key_(key) {}
     ~Texture() override { if (owned_) DeleteDriverTexture(id_); }
     void AddRef() override { ++refs_; }
     void Release() override { if (--refs_ == 0) delete this; }
     int GlTextureId() const override { return static_cast<int>(id_); }
+    std::uint64_t ResourceId() const override { return key_; }
     int Width() const { return width_; }
     int Height() const { return height_; }
 private:
     unsigned id_;
     int width_, height_;
     bool owned_;
+    std::uint64_t key_;
     int refs_ = 1;
 };
 
@@ -67,7 +69,7 @@ private:
             if (Debug()) std::fprintf(stderr, "decals: texture %08x/%08x missing\n", group, instance);
             return nullptr;
         }
-        return new Texture(FshTextureId(group, instance), width, height, false);
+        return new Texture(FshTextureId(group, instance), width, height, false, std::uint64_t{group} << 32 | instance);
     }
 } g_factory;
 

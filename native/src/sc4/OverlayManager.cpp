@@ -8,7 +8,6 @@
 #pragma STDC FP_CONTRACT OFF
 #include "sc4/OverlayManager.h"
 
-#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstdio>
@@ -22,10 +21,6 @@ constexpr float kRoundMagic = 12582912.0f;      // 1.5 * 2^23
 constexpr std::int32_t kRoundMagicBits = 0x4b400000;
 
 IOverlayHost* g_host = nullptr;
-
-// Port: cOverlay::added. The original heads a cell's list with the newest; the port's shadow pass reads the overlay array, so it
-// is told by this count, one for all managers as the original has one for the model shadows and the land's decals.
-std::atomic<std::uint32_t> g_added{0};
 
 // The original moves the float's *bit pattern* into an integer register (movd) and subtracts 0x4b400000, which
 // works because every value the overlays produce lands in [2^23, 2^24), where one mantissa step is exactly 1.
@@ -89,7 +84,7 @@ void SetOverlayHost(IOverlayHost* host) { g_host = host; }
 cOverlay::cOverlay() = default;   // 0x100727300: flags = 1, alpha = 1, white, identity matrices
 
 cOverlay::cOverlay(const cOverlay& other) :   // 0x10072cf78
-    freeLink(other.freeLink), added(other.added), flags(other.flags), drawMode(other.drawMode),
+    freeLink(other.freeLink), reserved4(other.reserved4), flags(other.flags), drawMode(other.drawMode),
     frameStamp(other.frameStamp), rect(other.rect), texMatrix(other.texMatrix), shadowMatrix(other.shadowMatrix),
     alpha(other.alpha), texture(other.texture), stringTexture(other.stringTexture) {
     color[0] = other.color[0];
@@ -102,7 +97,7 @@ cOverlay::cOverlay(const cOverlay& other) :   // 0x10072cf78
 cOverlay& cOverlay::operator=(const cOverlay& other) {   // 0x10072ccc8
     if (this == &other) return *this;
     freeLink = other.freeLink;
-    added = other.added;
+    reserved4 = other.reserved4;
     flags = other.flags;
     drawMode = other.drawMode;
     frameStamp = other.frameStamp;
@@ -694,7 +689,6 @@ void cSTEOverlayManager::AddOverlay(std::uint32_t slot) {   // 0x100728dda
 }
 
 void cSTEOverlayManager::SDSAdd(std::uint32_t slot, const cRZRect& rect) {   // 0x10072a852
-    overlays_[slot].added = ++g_added;
     const int shift = sdsShift_;
     const int mask = (1 << shift) - 1;
     const int left = rect.left >> shift;

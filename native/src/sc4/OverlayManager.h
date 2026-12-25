@@ -84,6 +84,7 @@ public:
     virtual void AddRef() = 0;                                     // cS3DTextureBinding::AddRef 0x1000d9bec
     virtual void Release() = 0;                                    // cS3DTextureBinding::Release 0x1000d9bfa
     virtual int GlTextureId() const = 0;                           // *(int*)(*(void**)binding)
+    virtual std::uint64_t ResourceId() const { return 0; }         // port: group and instance of the texture, 0: made, not loaded
 };
 
 // cISC4CachedStringTexture (the rendered text a text decal shows). vslot 0x18 GetSize, vslot 0x20 texture id.
@@ -219,7 +220,7 @@ enum tOverlayDrawMode : std::uint8_t {
 struct cOverlay {
     static constexpr std::size_t kSize = 0xc8;
     std::int32_t freeLink = -1;                       // +0x00 free-list link (-1 = in use)
-    std::uint32_t added = 0;                          // +0x04 the original's is never written; port: counts the puts into the index
+    std::int32_t reserved4 = 0;                       // +0x04 never written by the manager
     std::uint64_t flags = kOverlayFlagEnabled;        // +0x08
     std::uint8_t drawMode = 0;                        // +0x10
     std::uint16_t frameStamp = 0;                     // +0x12 spatial-index stamp (SDSFindOverlaysToDraw)

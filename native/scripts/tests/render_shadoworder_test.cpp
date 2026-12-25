@@ -1,8 +1,7 @@
 // What the shadow pass (render/scene/GroundArrays.h) draws of the overlay manager's shadows, against Windows 1.1.641: the cells, and
-// which of two overlapping shadows wins (the depth test is "less": the first one drawn).
-#include <chrono>
+// and, the port's own, the order of the batches, which decides which of two overlapping shadows wins (the depth test is "less": the
+// first one drawn) and how many draws there are.
 #include <cstdio>
-#include <string>
 #include <vector>
 
 #include "render/scene/GroundArrays.h"
@@ -17,10 +16,12 @@ namespace {
 
 struct Texture final : IOverlayTexture {
     int number;
-    explicit Texture(int n) : number(n) {}
+    std::uint64_t resource;
+    Texture(int n, std::uint64_t r) : number(n), resource(r) {}
     void AddRef() override {}
     void Release() override {}
     int GlTextureId() const override { return number; }
+    std::uint64_t ResourceId() const override { return resource; }
 };
 
 // One manager as the model shadows' layer.
@@ -32,6 +33,7 @@ struct Source {
         return overlay.freeLink == -1 ? &overlay : nullptr;
     }
     int TextureId(const cOverlay& overlay) const { return overlay.texture->GlTextureId(); }
+    std::uint64_t ResourceId(const cOverlay& overlay) const { return overlay.texture->ResourceId(); }
     float Height(int, int) const { return 0.0f; }
     bool Flipped(int, int) const { return false; }
     float Falloff(const cS3DVector2&) const { return 1.0f; }
@@ -59,7 +61,7 @@ std::size_t Vertices(const scene::ShadowArrays& arrays) {
 
 // Every shadow covers one more row and column than its rectangle's width and height (0x00737828 -> 0x00735720); an empty one none.
 void Cells() {
-    Texture texture(5);   // before the manager, which lets it go when it dies
+    Texture texture(5, 1);   // before the manager, which lets it go when it dies
     cSTEOverlayManager manager;
     Add(manager, texture, {1, 1, 3, 3});
     Add(manager, texture, {0, 0, 0, 0});
@@ -71,103 +73,33 @@ void Cells() {
     CHECK(right == 4 * 16.0f && bottom == 4 * 16.0f);
 }
 
-// The texture drawn first in the cell: the first batch with a triangle there.
-int Winner(const scene::ShadowArrays& arrays, int x, int z) {
-    for (const auto& [look, triangles] : arrays.batches)
-        for (std::size_t n = 0; n < triangles.size(); n += 6)
-            if (triangles[n].x == x * 16.0f && triangles[n].z == z * 16.0f) return look.texture;
-    return 0;
+std::vector<std::uint64_t> Resources(const scene::ShadowArrays& arrays) {   // as they are drawn
+    std::vector<std::uint64_t> out;
+    for (const auto& [look, triangles] : arrays.batches) out.push_back(look.resource);
+    return out;
 }
 
-// The original goes over the cells row by row, then column by column, each cell's overlays the newest first, and draws each where it
-// meets it first. Numbers of the textures say nothing.
+// The batches go by their textures' resource ids: the driver's numbers, which differ from run to run, and the order of the adds
+// say nothing.
 void Order() {
-    Texture three(3), five(5), seven(7), nine(9);
-    cSTEOverlayManager manager, land;
-    Add(manager, three, {1, 1, 3, 3});              // older, same place as the next
-    Add(manager, five, {1, 1, 3, 3});               // newer: wins
-    CHECK(Winner(Build(manager, 16), 2, 2) == 5);
-    Add(manager, nine, {0, 3, 2, 5});               // begins lower: loses though newer
-    CHECK(Winner(Build(manager, 16), 1, 3) == 5);
-    Add(manager, seven, {3, 0, 5, 2});              // begins higher: wins though further right
-    CHECK(Winner(Build(manager, 16), 3, 1) == 7);
-    CHECK(Winner(Build(manager, 16), 0, 4) == 9);
-
-    // A chain: 3 over 5 over 7, and 3 again where 3 meets only 3. Every cell keeps the winner of the order, with batches merged.
-    cSTEOverlayManager chain;
-    Add(chain, three, {0, 0, 2, 2});
-    Add(chain, five, {2, 0, 4, 2});
-    Add(chain, seven, {4, 0, 6, 2});
-    Add(chain, three, {8, 8, 9, 9});
-    const scene::ShadowArrays arrays = Build(chain, 16);
-    CHECK(Winner(arrays, 2, 0) == 3 && Winner(arrays, 4, 0) == 5 && Winner(arrays, 8, 8) == 3);
-    CHECK(arrays.batches.size() == 3);   // the lone one joins the first of its texture
-
-    // A newer shadow of the texture that lies there stays in its batch, behind the older one of the same rectangle only by order.
-    cSTEOverlayManager same;
-    Add(same, five, {1, 1, 3, 3});
-    Add(same, five, {1, 1, 3, 3});
-    CHECK(Build(same, 16).batches.size() == 1);
-}
-
-// One manager for the model shadows and the land's decals in the original: the port's two count their adds together. The water
-// manager's are drawn after them.
-struct Layers {
-    cSTEOverlayManager &model, &land, &water;
-    cSTEOverlayManager& Of(int layer) const { return layer == scene::kShadowLayer ? model : layer == scene::kLandLayer ? land : water; }
-    std::uint32_t Slots(int layer) const { return static_cast<std::uint32_t>(Of(layer).Overlays().size()); }
-    const cOverlay* Overlay(int layer, std::uint32_t slot) const { return &Of(layer).Overlays()[slot]; }
-    int TextureId(const cOverlay& overlay) const { return overlay.texture->GlTextureId(); }
-    float Height(int, int) const { return 0.0f; }
-    bool Flipped(int, int) const { return false; }
-    float Falloff(const cS3DVector2&) const { return 1.0f; }
-};
-void Managers() {
-    Texture three(3), five(5), seven(7);
-    for (int landFirst = 0; landFirst < 2; ++landFirst) {
-        cSTEOverlayManager model, land, water;
-        Add(water, seven, {0, 0, 3, 3});   // higher and older, and still after the land's
-        Add(landFirst ? land : model, three, {1, 1, 3, 3});
-        Add(landFirst ? model : land, five, {1, 1, 3, 3});
-        scene::ShadowView view;
-        view.strength = 0.5f;
-        view.maxX = view.maxZ = 8;
-        Layers source{model, land, water};
-        scene::ShadowArrays arrays;
-        scene::BuildShadows(view, source, arrays);
-        CHECK(Winner(arrays, 2, 2) == 5 && Winner(arrays, 0, 0) == 7);
+    for (int run = 0; run < 2; ++run) {
+        Texture a(run ? 9 : 5, 100), b(run ? 5 : 9, 200);
+        cSTEOverlayManager manager;
+        Add(manager, run ? a : b, {1, 1, 3, 3});
+        Add(manager, run ? b : a, {1, 1, 3, 3});
+        CHECK((Resources(Build(manager, 16)) == std::vector<std::uint64_t>{100, 200}));
     }
 }
 
-// 100,000 live shadows, about 1,000 of them in view: the time of a rebuild and its batches, for the report.
-void Cost() {
+// A dense field of lots, a shadow on each that lies over its neighbours', 32 textures: one draw for each texture.
+void Field() {
     std::vector<Texture> textures;
-    for (int n = 0; n < 20; ++n) textures.emplace_back(n + 1);
+    for (int n = 0; n < 32; ++n) textures.emplace_back(n + 1, 1000 - n);
     cSTEOverlayManager manager;
-    std::uint32_t seed = 12345;
-    const auto random = [&](int below) { return static_cast<int>((seed = seed * 1103515245u + 12345u) >> 8) % below; };
-    for (int n = 0; n < 100000; ++n) {
-        const int x = random(1000), z = random(1000);
-        Add(manager, textures[static_cast<std::size_t>(random(20))], {x, z, x + 2, z + 2});
-    }
-    static std::int32_t colStart[1024], colEnd[1024];
-    for (int z = 0; z < 1024; ++z) colStart[z] = 450, colEnd[z] = 550;
-    scene::ShadowView view;
-    view.strength = 0.5f;
-    view.maxX = view.maxZ = 1024;
-    view.rows = {true, 450, 550, colStart, colEnd};
-    double best = 1e9;
-    std::size_t batches = 0, vertices = 0;
-    for (int run = 0; run < 15; ++run) {
-        Source source{manager};
-        scene::ShadowArrays arrays;
-        const auto from = std::chrono::steady_clock::now();
-        scene::BuildShadows(view, source, arrays);
-        best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
-        batches = arrays.batches.size();
-        vertices = Vertices(arrays);
-    }
-    std::printf("cost: %.3f ms, %zu vertices in %zu batches\n", best, vertices, batches);
+    for (int z = 0; z < 50; ++z)
+        for (int x = 0; x < 50; ++x) Add(manager, textures[static_cast<std::size_t>((x * 7 + z * 13) % 32)], {x, z, x + 1, z + 1});
+    const scene::ShadowArrays arrays = Build(manager, 64);
+    CHECK(arrays.batches.size() == 32 && Vertices(arrays) == 50 * 50 * 4 * 6);
 }
 
 }  // namespace
@@ -175,8 +107,7 @@ void Cost() {
 int main() {
     Cells();
     Order();
-    Managers();
-    Cost();
+    Field();
     if (!failures) std::printf("shadow order: all checks passed\n");
     return failures ? 1 : 0;
 }

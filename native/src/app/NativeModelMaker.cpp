@@ -1470,6 +1470,11 @@ void HoldModelTexture(std::uint64_t binding, int by) {
     if (by > 0 && !texture->own) platform::AssertCityOwner("HoldModelTexture");
     texture->hold.uses += by;
 }
+
+std::uint64_t ModelTextureKey(std::uint64_t binding) {
+    const auto* texture = reinterpret_cast<const TextureBinding*>(binding);
+    return texture ? std::uint64_t{texture->group} << 32 | texture->instance : 0;
+}
 namespace {
 struct CachePass : TexturePass {   // app/TextureHold.h; the city's
     std::pair<std::uint32_t, std::uint32_t> model = {};  // where the next piece of the part goes on
