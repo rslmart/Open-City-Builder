@@ -279,6 +279,13 @@ void cSC4NetworkToolUI::UpdateIndicators(bool affordable) {
 
 void cSC4NetworkToolUI::OnButtonActivated(std::uint32_t id) {
     if (id == kButtonPlace) {
+        // Port: with the simulation thread the slider's move and this click may come in one step, before the tick that solves the new height.
+        if (previewDirty_ && platform::OnSimThread()) {
+            previewDirty_ = false;
+            const bool affordable = UpdatePreview();
+            UpdateIndicators(affordable);
+            if (!affordable) return;   // the button would have been off
+        }
         CloseBridgeChooser();
         DoPlacement();
     } else if (id == kButtonCancel) {

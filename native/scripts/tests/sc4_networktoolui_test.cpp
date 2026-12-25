@@ -255,13 +255,16 @@ void ReleaseAsks() {
 // A drag across water: the bridge chooser is open and its altitude slider marks the preview, which the tool's tick makes.
 struct BridgeTool final : AskTool {
     int cost = 40;                // with the city lock
+    float height = 0;             // a bridge that the slider raised costs 20 more, once it is solved
+    int raised = 0;
     int previews = 0, inTurn = 0;
     bool DrawNetworkLine(sc4::SC4PointU&, sc4::SC4PointU&, bool, std::uint32_t) override { return true; }
     void PlaceAllSegments(bool, bool, bool, std::uint32_t) override {
         ++previews;
         inTurn += platform::OnMainThread();
+        raised = height > 0 ? 20 : 0;
     }
-    int GetCostOfSolution() override { return cost; }
+    int GetCostOfSolution() override { return cost + raised; }
     bool GetPossibleBridges(std::vector<int>& out) override { out = {1}; return true; }
     int GetMajorBridge() override { return -1; }
     bool IsMajorBridgeLandBridge() override { return false; }
@@ -269,7 +272,7 @@ struct BridgeTool final : AskTool {
     void GetBridgeName(cIGZString&, int) override {}
     bool GetPossibleNeighborConnection(sc4::NeighborConnectionInfo&) override { return false; }
     void SetPreferredBridge(int) override {}
-    void SetBridgeAltitudeOverride(float) override {}
+    void SetBridgeAltitudeOverride(float altitude) override { height = altitude; }
 };
 struct Slider final : cGZWin, gz::cIGZWinSlider {
     using cGZWin::cGZWin;
@@ -423,7 +426,7 @@ void ChooserInFreeFrames() {
         // Place, and the next drag asks again before this thread has shown the first answer: what is still clicked in the old window counts no more
         command(0x887113a3, 0x3000);
         command(0x287259f6, 0x2000);
-        CHECK(handled(drag) && g_calls.find("spend40") != std::string::npos);
+        CHECK(handled(drag) && g_calls.find("spend60") != std::string::npos);   // the price of the height that the slider was moved to
         command(0x287259f6, 0x2001);
         CHECK(handled({}));
         CHECK(shown() && g_bridgeHost.choosers == 2);
