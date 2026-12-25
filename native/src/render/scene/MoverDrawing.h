@@ -43,7 +43,7 @@ struct Moving {
     // its calls are the drawing's own (MoverResource::calls), or this picture's (on its tape).
     enum class Kind : std::uint8_t { Nothing, Plain, Sprite, Kept, Recorded };
     Kind kind = Kind::Nothing;
-    bool back = false;               // the second list, back to front
+    std::uint8_t list = 0;           // of the walk's three: front to back, back to front, the self-lit ones back to front by depth alone
     std::uint32_t at = 0;            // in the packet's list of its kind
     std::int32_t x0 = 0, z0 = 0;     // its first quadrant
     std::uint32_t sortValue = 0;
@@ -119,10 +119,9 @@ public:
         link.FinishPicture(picture_);
         return link.Acquire(++picture_);
     }
-    // The dynamic view's walk (0x100764240): the models of the quadrants in view, each once, sorted front to back and back to front.
+    // The dynamic view's walk (0x100764240): the models of the quadrants in view, each once, in its three lists.
     void Walk() {
-        front.clear();
-        back.clear();
+        for (std::vector<Entry>& list : lists) list.clear();
         const MoverPicture& in = link.Current().body;
         for (const Quadrant& q : in.quadrants) {
             if (q.x < in.x0 || q.x > in.x1 || q.z < in.z0 || q.z > in.z1) continue;
@@ -130,22 +129,20 @@ public:
                 const Moving& m = in.moving[in.order[n]];
                 // drawn from the first of its quadrants that is in view
                 if (q.x > (m.x0 > in.x0 ? m.x0 : in.x0) || q.z > (m.z0 > in.z0 ? m.z0 : in.z0)) continue;
-                (m.back ? back : front).push_back({&m, DepthKey(m.box, in.projection, m.sortValue), m.kind == Moving::Kind::Recorded ? m.at + 1 : 0});
+                lists[m.list].push_back({&m, DepthKey(m.box, in.projection, m.list == 2 ? 0 : m.sortValue), m.kind == Moving::Kind::Recorded ? m.at + 1 : 0});
             }
         }
-        SortByKey(back.data(), static_cast<int>(back.size()), false);
-        SortByKey(front.data(), static_cast<int>(front.size()), true);
+        for (std::vector<Entry>& list : lists) SortByKey(list.data(), static_cast<int>(list.size()), &list == lists);
     }
     // Nothing is kept: everything goes to the return list (the caller holds the city).
     void Drop() {
-        front.clear();
-        back.clear();
+        for (std::vector<Entry>& list : lists) list.clear();
         link.Drop();
         link.Current().body.Clear();
     }
 
     MoverLink link;
-    std::vector<Entry> front, back;
+    std::vector<Entry> lists[3];   // in the order they are drawn in
 
 private:
     std::uint64_t picture_ = 0;

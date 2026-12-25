@@ -979,8 +979,8 @@ private:
         s3d::cIS3DModelInstance* model;
         std::uint32_t place, last;   // in the picture's models; its newest pass there, plus one
     };
-    void ExtractMovingView(const SC4DrawContext& view, const s3d::cS3DCamera& camera, bool again, std::vector<cSC4ModelSortElement> (*serial)[2]);
-    void CopyMovingView(std::vector<cSC4ModelSortElement> (*serial)[2]);   // it, in a turn, with its figures
+    void ExtractMovingView(const SC4DrawContext& view, const s3d::cS3DCamera& camera, bool again, std::vector<cSC4ModelSortElement> (*serial)[3]);
+    void CopyMovingView(std::vector<cSC4ModelSortElement> (*serial)[3]);   // it, in a turn, with its figures
     void DrawCopiedView();
     SC4DrawContext& Recorder(const SC4DrawContext& view, const s3d::cS3DCamera& camera);
     int RecordPasses(std::vector<RecordedModel>& models, int pass, scene::MoverPicture& picture);
@@ -994,7 +994,7 @@ private:
     cS3DVector2 storeAt_{0.0f, 0.0f}, turnAt_{0.0f, 0.0f};   // the view that the static view was last drawn for; that of turnCamera_
     int turnShakeX_ = 0, turnShakeY_ = 0;             // ... and its shake
     bool DrawMovingModel(scene::MoverDrawing::Entry& entry, scene::MoverPicture& picture);
-    void CheckMovingView(const std::vector<cSC4ModelSortElement> (&serial)[2]);
+    void CheckMovingView(const std::vector<cSC4ModelSortElement> (&serial)[3]);
     std::unique_ptr<SC4DrawContext> recordContext_;   // stands in for drawContext_ while a picture is copied out
     s3d::cS3DCamera recordCamera_;                    // ... with a camera of its own: a depth offset is written to it, not to the city's
     std::unique_ptr<SC4DrawContext> stepContext_;     // drawContext_ as the last turn's picture had it, for the steps' pictures, with a camera of its own
@@ -1002,7 +1002,7 @@ private:
     bool turnView_ = false;                           // they are there
     bool stepMoves_ = false;                          // the city's: the camera moves from step to step
     std::vector<std::vector<SC43DGridElement*>> dynamicElements_;   // by quadrant: at least those of the dynamic view, in its order
-    std::vector<RecordedModel> recordedModels_[2];    // scratch
+    std::vector<RecordedModel> recordedModels_[3];    // scratch
     bool freeDraw_ = false;
     // The kept picture: the last one that was drawn, whole. Its parts are what the drawing's sides of the ground, the static view and the
     // moving view (movers_, statics_) have taken, with the drawing's own view. It is drawn again, without the city, until the next

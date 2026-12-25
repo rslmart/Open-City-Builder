@@ -3259,7 +3259,7 @@ bool cSC43DRender::DrawMovingView(bool settlesShake) {
         drawContext_->KeepLight(false);
         return true;
     }
-    std::vector<cSC4ModelSortElement> serial[2];
+    std::vector<cSC4ModelSortElement> serial[3];
     MirrorView();
     CopyMovingView(sceneCheck ? &serial : nullptr);
     kept_ = keptStored_ = turnView_ && mbBackingStoreEnabled && backingStoreValid_;
@@ -3310,7 +3310,7 @@ void cSC43DRender::ShowShake() {   // the static view is finished, and in the st
     if (DrawsLevel() && (keptShakeX_ != 0 || keptShakeY_ != 0)) RestoreShaken(keptShakeX_, keptShakeY_);
 }
 
-void cSC43DRender::CopyMovingView(std::vector<cSC4ModelSortElement> (*serial)[2]) {
+void cSC43DRender::CopyMovingView(std::vector<cSC4ModelSortElement> (*serial)[3]) {
     const double begin = platform::PerfNowMs();
     keptShakeX_ = shakeX_;
     keptShakeY_ = shakeY_;
@@ -3610,7 +3610,7 @@ void cSC43DRender::DrawViewObjects(int list, int pass, SC4DrawContext& context) 
 // The picture's packet. The calls of the view objects and of every model without a record of its own kind are written down by a
 // context that stands in for the renderer's (DrawTape.h); the others give their values. The order is the original's: the objects,
 // the sort values, the models, the highlighted ones, the objects over them.
-void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3DCamera& camera, bool again, std::vector<cSC4ModelSortElement> (*serial)[2]) {
+void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3DCamera& camera, bool again, std::vector<cSC4ModelSortElement> (*serial)[3]) {
     scene::MoverPicture& picture = movers_->Begin(view.ShowsBoundingBoxes());
     SC4DrawContext& context = Recorder(view, camera);
     context.RecordOn(&picture.tape);
@@ -3627,6 +3627,7 @@ void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3D
         CollectDynamicView();
         (*serial)[0] = modelSortFront_;
         (*serial)[1] = modelSortBack_;
+        (*serial)[2] = modelSortLit_;
     }
 
     context.SetViewPass(4);
@@ -3648,10 +3649,9 @@ void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3D
     }
     ComputeViewportZProjection(picture.projection, *viewUtilities_);
     highlightElements_.clear();
-    std::vector<RecordedModel>(&recorded)[2] = recordedModels_;
-    recorded[0].clear();
-    recorded[1].clear();
-    bool anyFront = false;
+    std::vector<RecordedModel>(&recorded)[3] = recordedModels_;
+    for (std::vector<RecordedModel>& models : recorded) models.clear();
+    bool any[3] = {};
     if (quadGrid_) {
         int x0 = 0, z0 = 0, x1 = 0, z1 = 0;
         quadGrid_->GetQuadrantsOfScreenRect(visible, x0, z0, x1, z1);
@@ -3683,18 +3683,18 @@ void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3D
                     if (inView) quadrant.flags |= 1u;
                     const bool drawnHere = inView && x <= std::max(element->x0, x0) && z <= std::max(element->z0, z0);
                     if (drawnHere && (flags & 0x80) != 0) highlightElements_.push_back(element);
-                    if ((flags & 0x9) != 0) continue;   // static, or of the list nobody draws
+                    if ((flags & 0x8) != 0) continue;   // static
                     bool first = false;
                     const bool shown = element->x0 <= x1 && element->x1 >= x0 && element->z0 <= z1 && element->z1 >= z0;
                     const std::uint32_t place = movers_->Meet(element->mover, element->model, shown, picture, first);
                     picture.order.push_back(place);
                     if (!first) continue;
                     scene::Moving& moving = picture.moving[place];
-                    moving.back = (flags & 0x100) != 0;
+                    moving.list = (flags & 0x1) != 0 ? 2 : (flags & 0x100) != 0 ? 1 : 0;
                     moving.x0 = element->x0;
                     moving.z0 = element->z0;
                     moving.box = ElementBox(element);
-                    if (shown && !moving.back) anyFront = true;
+                    if (shown) any[moving.list] = true;
                 }
                 out.end = static_cast<std::uint32_t>(picture.order.size());
                 if (out.end != out.begin) picture.quadrants.push_back(out);
@@ -3702,15 +3702,16 @@ void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3D
         }
     }
     movers_->ReadMet(context, picture, [&](s3d::cIS3DModelInstance* model, std::uint32_t place) {
-        recorded[picture.moving[place].back ? 1 : 0].push_back({model, place, 0});
+        recorded[picture.moving[place].list].push_back({model, place, 0});
     });
     for (std::size_t i = movers_->Count(); i-- > 0;) {   // what is in the dynamic view no more
         if (!movers_->Met(i)) movers_->Remove(static_cast<std::uint32_t>(i) + 1);
     }
-    // The render passes count on from the front list to the back list (DrawDynamicView).
+    // The render passes count on from list to list (DrawDynamicView); one that is not empty has at least one.
     int pass = 0;
-    for (std::vector<RecordedModel>& models : recorded) {
-        int passes = 0;
+    for (int list = 0; list < 3; ++list) {
+        std::vector<RecordedModel>& models = recorded[list];
+        int passes = any[list] ? 1 : 0;
         std::size_t left = 0;
         for (const RecordedModel entry : models) {
             const auto* element = static_cast<const SC43DGridElement*>(entry.model->GetCustomData());
@@ -3721,7 +3722,6 @@ void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3D
         models.resize(left);
         passes += pass;
         pass = std::max(RecordPasses(models, pass, picture), passes);
-        if (pass == 0 && anyFront) pass = 1;
     }
 
     picture.highlights.begin = picture.tape.End();
@@ -3770,10 +3770,8 @@ void cSC43DRender::DrawFromPacket() {
     ShiftToStore(picture);
     drawContext_->SetViewProjection(picture.viewProjection);
     picture.tape.Play(*drawContext_, picture.before);
-    std::vector<scene::MoverDrawing::Entry>* lists[2] = {&drawing.front, &drawing.back};
     int pass = 0;
-    for (int list = 0; list < 2 && pass <= 11; ++list) {
-        std::vector<scene::MoverDrawing::Entry>& entries = *lists[list];
+    for (std::vector<scene::MoverDrawing::Entry>& entries : drawing.lists) {
         for (std::size_t end = entries.size(); end > 0 && pass <= 11; ++pass) {
             std::size_t kept = 0;
             for (std::size_t i = 0; i < end; ++i)
@@ -3846,19 +3844,19 @@ bool cSC43DRender::DrawMovingModel(scene::MoverDrawing::Entry& entry, scene::Mov
 }
 
 // The lists as DrawDynamicView makes them against those drawn: the same keys in the same order.
-void cSC43DRender::CheckMovingView(const std::vector<cSC4ModelSortElement> (&serial)[2]) {
+void cSC43DRender::CheckMovingView(const std::vector<cSC4ModelSortElement> (&serial)[3]) {
     movers_->drawing.Walk();   // drawing used the lists up
-    const std::vector<scene::MoverDrawing::Entry>* drawn[2] = {&movers_->drawing.front, &movers_->drawing.back};
-    for (int list = 0; list < 2; ++list) {
-        for (std::size_t i = 0; i < std::max(serial[list].size(), drawn[list]->size()); ++i) {
+    const std::vector<scene::MoverDrawing::Entry>(&drawn)[3] = movers_->drawing.lists;
+    for (int list = 0; list < 3; ++list) {
+        for (std::size_t i = 0; i < std::max(serial[list].size(), drawn[list].size()); ++i) {
             const cSC4ModelSortElement* a = i < serial[list].size() ? &serial[list][i] : nullptr;
-            const scene::MoverDrawing::Entry* b = i < drawn[list]->size() ? &(*drawn[list])[i] : nullptr;
+            const scene::MoverDrawing::Entry* b = i < drawn[list].size() ? &drawn[list][i] : nullptr;
             const auto* element = a && a->model ? static_cast<const SC43DGridElement*>(a->model->GetCustomData()) : nullptr;
             const cS3DBoundingBox box = element ? ElementBox(element) : cS3DBoundingBox{};
             if (a && b && a->key == b->key && element && std::memcmp(&box, &b->model->box, sizeof box) == 0) continue;
             ++movingStats.differences;
             std::fprintf(stderr, "scenecheck: moving models: frame %u list %d place %zu of %zu/%zu differs: key %08x, drawn %08x\n", drawCounter_, list, i,
-                         serial[list].size(), drawn[list]->size(), a ? a->key : 0, b ? b->key : 0);
+                         serial[list].size(), drawn[list].size(), a ? a->key : 0, b ? b->key : 0);
         }
     }
 }

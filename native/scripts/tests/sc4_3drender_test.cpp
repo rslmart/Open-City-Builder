@@ -3426,10 +3426,12 @@ int main() {
                 m.worldBox.min[0] = x - 3.0f; m.worldBox.min[1] = 0.0f; m.worldBox.min[2] = z - 3.0f;
                 m.worldBox.max[0] = x + 3.0f; m.worldBox.max[1] = 8.0f; m.worldBox.max[2] = z + 3.0f;
             };
+            const auto lit = [](std::size_t i) { return i % 11 == 6 || i % 11 == 9; };   // of every look, for some the only one left for a pass
             const auto insert = [&](std::size_t i) {
                 CHECK(render->InsertModel(&models[i]));
                 auto* element = static_cast<SC43DGridElement*>(models[i].customData);
                 if (element && i % 5 == 4) element->flags |= 0x100;   // the second list
+                CHECK(!element || ((element->flags & 0x101) == 0x101) == lit(i));   // the third
             };
             for (std::size_t i = 0; i < models.size(); ++i) {
                 FakeModel& m = models[i];
@@ -3443,6 +3445,7 @@ int main() {
                 m.light = cS3DVector3{0.01f * static_cast<float>(i), 0.5f, 1.0f};
                 m.attributes.shade[1] = 0.5f;
                 if (i % 7 == 3) m.attributes.flags |= 2u;
+                if (lit(i)) m.attributes.flags |= 4u;
                 // every fourth stands where the one before does: equal keys; the wide ones are out of the view
                 const std::size_t spot = i % 4 == 3 ? i - 1 : i;
                 const float spread = spot % 3 == 0 ? 60.0f : 9.0f;
@@ -3470,6 +3473,17 @@ int main() {
                 for (std::size_t i = 60; i < 70; ++i) models[i].texture += 3000;   // another texture behind the same records
                 for (std::size_t i = 70; i < 80; ++i) reinterpret_cast<s3d::cS3DMaterial*>(models[i].records.Material(0).data())->b9 = 4;
                 for (std::size_t i = 100; i < 120; ++i) insert(i);
+                for (const std::size_t i : {6u, 17u, 20u}) {   // hidden and shown again, as at a save
+                    CHECK(lit(i) && render->RemoveModel(&models[i]));
+                    insert(i);
+                }
+                for (std::size_t i = 0; i < 120; ++i) {   // nothing recorded is left in the second list: its render pass counts all the same
+                    const auto* element = static_cast<const SC43DGridElement*>(models[i].customData);
+                    if (!element || (element->flags & 0x101) != 0x100 || (models[i].look != FakeModel::kCalls && models[i].look != FakeModel::kKept)) continue;
+                    CHECK(render->RemoveModel(&models[i]));
+                    models[i].SetLook(FakeModel::kPlain);
+                    insert(i);
+                }
             };
             std::vector<std::string> pictures;
             const auto packet = [&] {   // every value of the models in it, in its order
@@ -3477,7 +3491,7 @@ int main() {
                 const auto put = [&](const auto& value) { bytes.append(reinterpret_cast<const char*>(&value), sizeof value); };
                 const scene::MoverPicture& picture = render->Movers()->drawing.link.Current().body;
                 for (std::uint32_t at : picture.order) put(at);
-                for (const scene::Moving& m : picture.moving) put(m.kind), put(m.back), put(m.at), put(m.x0), put(m.z0), put(m.sortValue), put(m.box);
+                for (const scene::Moving& m : picture.moving) put(m.kind), put(m.list), put(m.at), put(m.x0), put(m.z0), put(m.sortValue), put(m.box);
                 const auto handle = [&](const scene::Handle& h) { put(h.index), put(h.generation); };   // the epoch counts all renderers
                 const auto light = [&](const scene::TakenLight& l) { put(l.from), put(l.shadow), put(l.color), put(l.box); };
                 for (const scene::Mover& m : picture.movers) {
@@ -3522,6 +3536,12 @@ int main() {
                 change();
                 draw();
                 if (mode == kOn && ownLight) CHECK(keptDraws() > first && render->movingStats.written > 0);
+                if (mode == kOn) {   // the three lists against DrawDynamicView's own (SC4_SCENECHECK)
+                    cSC43DRender::sceneCheck = true;
+                    render->Draw();
+                    cSC43DRender::sceneCheck = false;
+                    CHECK(render->movingStats.differences == 0 && !render->Movers()->drawing.lists[2].empty());
+                }
             }
             control->SetViewTargetPosition(cS3DVector3{2060.0f, 0.0f, 2040.0f});   // a small move: they are laid out for the new view
             control->UpdateCameraPosition(sc4::kCameraUpdateCitySize);
