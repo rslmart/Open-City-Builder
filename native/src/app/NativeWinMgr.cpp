@@ -17,6 +17,12 @@ void SetActiveWinMgr(WinMgr* manager) { g_active = manager; }
 WinMgr::WinMgr() : gz::cGZWinMgrBase(this) {}
 WinMgr::~WinMgr() = default;
 
+void WinMgr::GetCursorScreenPosition(int& x, int& y) {
+    if (!platform::OnSimThread()) return gz::cGZWinMgrBase::GetCursorScreenPosition(x, y);
+    x = platform::ToolEventQueue().pointerX;
+    y = platform::ToolEventQueue().pointerY;
+}
+
 void WinMgr::PostWinMessage(std::uint32_t type, std::uint64_t p1, std::uint64_t p2, std::uint64_t p3) {
     cGZMessage message;
     message.type = type;

@@ -1875,6 +1875,21 @@ void TestToolKeys(cSC4View3DWin& city, TestControl& tool, ControlLog& log, FakeH
         CHECK(render ? host.freeView == std::pair(4, 0) : !host.freeView);
         host.freeView.reset();
     }
+    {   // the simulation thread asks the window manager for the pointer (an effect's tick): that of the last event heard, not the main thread's own
+        fakeinput::Move(33, 0);
+        Pump();
+        int x = 0, y = 0;
+        queue.Push({.kind = platform::ToolEventKind::Call, .call = [&] {
+            const cRZPoint heard = cSC4View3DWin::ToolsPointer();
+            native::ActiveWinMgr()->GetMousePosition(x, y);
+            CHECK(x == heard.x && y == heard.y && x == 33);
+            queue.pointerX = 7;
+            native::ActiveWinMgr()->GetMousePosition(x, y);
+        }});
+        CHECK(frames(done) && x == 7);
+        native::ActiveWinMgr()->GetMousePosition(x, y);
+        CHECK(x == 33);
+    }
     // ... and the contours need none
     host.contourAdds = takes = 0;
     const int removed = host.contourRemoves;

@@ -191,6 +191,7 @@ public:
             CityLockData().asking = true;
         }
     }
+    int pointerX = 0, pointerY = 0;   // the city's owner's: where the mouse was at the last event that the view heard
     bool quit = false;   // main thread only: the player has closed the game, and is asked nothing more
     bool Asks() const { return CityLockData().asking && !quit; }   // the main thread: something waits to be shown
     void ShowAsked() {   // main thread, with the city

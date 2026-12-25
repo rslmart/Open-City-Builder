@@ -31,6 +31,9 @@ public:
         plotting_ = false;
     }
 
+    // The simulation thread's (an effect, the query tool): where the mouse was at the last event that the city's view, the whole screen, has heard.
+    void GetCursorScreenPosition(int& x, int& y) override;
+
     // The window system's own input (the original's window procedure path): processed now.
     bool ProcessInputMouse(std::uint32_t type, int x, int y, std::uint32_t flags);
     bool ProcessInputKeyboard(std::uint32_t type, std::uint32_t key, std::uint32_t modifiers);

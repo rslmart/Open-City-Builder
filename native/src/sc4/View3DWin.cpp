@@ -1732,7 +1732,7 @@ bool cSC4View3DWin::ToolsTake(const platform::ToolEvent& event) const {
 void cSC4View3DWin::ToolsHandle(const platform::ToolEvent& event) {
     using enum platform::ToolEventKind;
     platform::ToolEvents& events = platform::ToolEventQueue();
-    toolsPointer_ = {event.x, event.y};
+    events.pointerX = event.x, events.pointerY = event.y;
     // The city may have moved its camera since (it follows a car): the tools pick what was under the mouse on the picture. If it has zoomed or
     // turned the view itself, that is no place on its screen: they hear of a release alone, as of a late one.
     int x = event.x, y = event.y;
@@ -2508,7 +2508,7 @@ void cSC4View3DWin::InvokeCatalogItemCommand(std::uint32_t itemType, std::uint32
             tool->AddRef();
             SetCurrentViewInputControl(tool, 2);
             int x = 0, y = 0;
-            const bool over = platform::OnSimThread() ? (x = toolsPointer_.x, y = toolsPointer_.y, true) : host_->CursorOverView(this, x, y);
+            const bool over = platform::OnSimThread() ? (x = ToolsPointer().x, y = ToolsPointer().y, true) : host_->CursorOverView(this, x, y);
             if (over) tool->OnMouseMove(x, y, 0);                         // vslot 0xa0
             tool->Release();
             break;

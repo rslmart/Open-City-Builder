@@ -1000,7 +1000,7 @@ public:
     bool Centres(std::uint32_t modifiers) const { return (modifiers & 7) == 0 && !draggedPastDeadZone_; }   // the right button's release: the view
     bool PushMouse(platform::ToolEvent event) const;   // ... if it is so, to the tools
     void PushRelease(platform::ToolEvent up) const;    // ... in any case
-    cRZPoint ToolsPointer() const { return toolsPointer_; }
+    static cRZPoint ToolsPointer() { return {platform::ToolEventQueue().pointerX, platform::ToolEventQueue().pointerY}; }
     bool ToolsTake(const platform::ToolEvent& event) const;   // the simulation thread may hand it to its tools (the city's owner)
     bool CommandOnSimThread(std::uint32_t command) const;   // the same of a command that changes the tools
     void PushCommand(std::uint32_t id, std::uint32_t item, std::function<void()>&& call = {});   // the main thread's, without the city (platform::ToolEvent::item)
@@ -1207,7 +1207,6 @@ protected:
     bool picksNothing_ = false;                         // port: the tools hear a release made on a picture of an earlier view, the city's owner
     bool refreshesView_ = false;                        // port: the move is the view's own, after it changed (DoMessage)
     bool restingMove_ = false;                          // port: the same, in a drag too
-    cRZPoint toolsPointer_{0, 0};                       // port: where the mouse was at the event they hear, the same
     void DropCapture();                                 // port: GZReleaseCapture; from the simulation thread unless a press came since
     // Port (built-in mod "simthread"): the right button's scroll control is the main thread's, beside the stack: it moves the view, no tool. On
     // the stack a mark stands for it (PanMark), put there and taken away by the city's owner in the events' order: so the tool in hand and Escape
