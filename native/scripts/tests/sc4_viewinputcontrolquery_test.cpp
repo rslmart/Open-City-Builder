@@ -2863,6 +2863,7 @@ int main() {
                     off.SetType(0x26d31ec2);
                     if (e.id == 1) CHECK(tool->Init() && tool->OnMouseMove(5, 6, 0));
                     else if (e.id == 3) CHECK(!tool->DoMessage(&off));
+                    else if (e.id == 4) for (const std::uint32_t keys : {0u, 1u, 2u}) CHECK(tool->TakesOnSimThread({.kind = platform::ToolEventKind::DownL, .mods = keys}) && tool->OnMouseDownL(3, 4, keys));
                     else if (tool->Shutdown()) tool->Release();
                 });
             }
@@ -2894,6 +2895,12 @@ int main() {
             platform::ToolReplyQueue().Run();
             CHECK(!hooks.tool->TipEnabled());   // turned off on the city's side meanwhile: making the callout leaves it
             CHECK(hooks.tool->CalloutBox() == &box && hooks.tool->TipTimer().IsRunning() && box.win->GetParentWin() == viewWin);
+        }
+        {   // a press, also with Shift or Control: the city's work alone
+            const std::size_t sent = host.messages.sent.size();
+            const int cells = host.residential.calls;
+            hand(4);
+            CHECK(host.messages.sent.size() == sent + 1 && host.residential.calls == cells + 1);
         }
         hand(2);
         CHECK(gone == 0 && hooks.tool->CalloutBox() == &box);

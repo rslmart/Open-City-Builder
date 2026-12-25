@@ -652,7 +652,7 @@ void cSC4ViewInputControlQuery::HideTip() {   // what a press, the release and t
 }
 
 bool cSC4ViewInputControlQuery::TakesOnSimThread(const platform::ToolEvent& event) {
-    return event.kind != platform::ToolEventKind::DownL || (queryType_ != kQueryNetwork && (event.mods & 3) == 0);
+    return event.kind != platform::ToolEventKind::DownL || queryType_ != kQueryNetwork;
 }
 
 // @ 0x1002d4342

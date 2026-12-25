@@ -802,7 +802,7 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
     void ToggleSignsAndLabels() override {
         if (auto* props = CityComponentAs<cSC4PropDeveloper>(CityComponent::PropDeveloper, kGZCLSID_cSC4PropDeveloper)) props->ToggleSignsAndLabels();
     }
-    void PlayUISound(std::uint32_t sound) override { PostSoundSystemEvent(1, sound); }
+    void PlayUISound(std::uint32_t sound) override { native::PlayGameSound(sound); }
     void AlignWindowToWindow(std::uint32_t windowId, std::uint32_t childId, std::uint32_t alignId) override {
         nSC4UI::AlignWindowToWindow(windowId, childId, alignId, nullptr);
     }
