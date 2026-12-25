@@ -2318,7 +2318,7 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
             CHECK(frames(done));
             told(log.heard);
             asked(true);
-            fakeinput::Right(true, 20); fakeinput::Right(false, 20); Left(false, 21); Key(true, 0x41); Left(true, 22);
+            fakeinput::Right(true, 20); fakeinput::Right(false, 20); Left(false, 21); Key(true, 0x41); Left(true, 22); fakeinput::Right(true, 22);
             CHECK(waits());
             told(heard);
             own([&] {
@@ -2338,7 +2338,11 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
                 CHECK(pumps == 2);
             });
             shown();
-            CHECK(frames(done) && Same(told(heard), "dialog:97/0 ") && native::g_buttons == 1);
+            CHECK(frames(done) && Same(told(heard), "dialog:97/0 ") && native::g_buttons == 5);
+            asked(true);   // the right button's centres nothing then, so it waits for no picture
+            fakeinput::Right(false, 22);
+            CHECK(frames(done) && native::g_buttons == 1);
+            shown();
             Move(23, 1); Left(false, 24);
             CHECK(frames(done) && Same(told(log.heard), "m:up/0.0 ") && native::g_buttons == 0);
             // a tutorial begins: it hears of the click, once that is over the new view
