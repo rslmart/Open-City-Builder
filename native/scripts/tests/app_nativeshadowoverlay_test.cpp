@@ -345,6 +345,23 @@ int main() {
         }));
         CHECK(change("overlays", [&](int n) { native::RemoveShadowOverlay(ids[n]); }));
         CHECK(change("overlays", [&](int n) { ids[n] = add(); }));   // in the free slots
+        // Two pre-built pieces' shadows of two textures over each other, each in turn removed and added again as it was: its slot, its
+        // texture and every value are the same, only which is the newer changes, and with it the winner.
+        std::uint32_t otherFrame = 20;
+        const CellTextureBinding otherBinding{&otherFrame, 1, false};
+        const std::uint32_t model = native::TheShadowOverlay()->AddShadow(reinterpret_cast<std::uint64_t>(&otherBinding), 4, points, uvs, box, transform);
+        IOverlayTexture* textures[2] = {native::ShadowOverlayManager()->Overlays()[0].texture, native::ShadowOverlayManager()->Overlays()[model].texture};
+        const auto piece = [&](int n) { return g_landDecals->AddOverlay(textures[n], cRZRect{8, 8, 10, 10}, cS3DMatrix4{}, kOverlayFlagShadow); };
+        std::uint32_t pieces[2] = {piece(0), piece(1)};
+        extract();
+        PrepareGround(ground);
+        CHECK(draw(true));
+        CHECK(change("overlays", [&](int n) {
+            const std::uint32_t was = pieces[n];
+            g_landDecals->RemoveOverlay(was);
+            pieces[n] = piece(n);
+            CHECK(pieces[n] == was);
+        }));
         CHECK(change("terrain", [&](int) { second.SetAltitude(second.GetVertIndex(5, 5), second.GetAltitudeAtVertex(5, 5) + 4.0f); }));   // no message says so
         CHECK(change("view", [&](int) { CHECK(second.SetSeaLevel(second.GetSeaLevel() + 20.0f)); }));
         CHECK(change("light", [&](int n) { CHECK(lighting.SetTimeOfDay(n ? 0.0f : 5.5f)); }));

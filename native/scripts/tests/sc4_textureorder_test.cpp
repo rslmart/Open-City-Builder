@@ -1,5 +1,5 @@
-// What a texture's driver number decides, once textures are released and their numbers given out again (render/scene/DrawOrder.h): the
-// order of the shadows, and the sort value of a ground texture's record that let its texture go. As the game runs, and with
+// What a texture's driver number decides, once textures are released and their numbers given out again (render/scene/DrawOrder.h):
+// the sort value of a ground texture's record that let its texture go. As the game runs, and with
 // SC4_STABLEORDER, where nothing may depend on the numbers: that is how pictures of two runs are compared.
 #include <cstdio>
 #include <cstdlib>
@@ -7,7 +7,6 @@
 #include <unistd.h>
 #include <vector>
 
-#include "render/scene/GroundArrays.h"
 #include "render/scene/StaticDrawing.h"
 #include "sc4/CellTextureModel.h"
 
@@ -27,36 +26,6 @@ std::uint32_t Key(std::uint32_t sortValue) {
     return scene::DepthKey({{16.0f, 0.0f, 16.0f}, {32.0f, 4.0f, 32.0f}}, projection, sortValue);
 }
 
-// Two shadows on the same cell.
-struct Shadow {
-    std::uint64_t flags = scene::kEnabled | scene::kShadow;
-    cRZRect rect{1, 1, 2, 2};
-    int texture = 0;   // its number, as the source tells it
-    cS3DMatrix4 texMatrix, shadowMatrix;
-};
-struct Shadows {
-    Shadow all[2];
-    std::uint32_t Slots(int layer) const { return layer == scene::kShadowLayer ? 2 : 0; }
-    const Shadow* Overlay(int, std::uint32_t slot) const { return &all[slot]; }
-    int TextureId(const Shadow& s) const { return s.texture; }
-    float Height(int, int) const { return 0.0f; }
-    bool Flipped(int, int) const { return false; }
-    float Falloff(const cS3DVector2&) const { return 1.0f; }
-};
-std::vector<int> DrawnOrder(int first, int second) {   // the textures, as the pass goes over them
-    Shadows source;
-    source.all[0].texture = first;
-    source.all[1].texture = second;
-    scene::ShadowView view;
-    view.strength = 0.5f;
-    view.maxX = view.maxZ = 4;
-    scene::ShadowArrays arrays;
-    scene::BuildShadows(view, source, arrays);
-    std::vector<int> out;
-    for (const auto& [look, triangles] : arrays.batches) out.push_back(look.first);
-    return out;
-}
-
 struct Host final : sc4::ICellTextureModelHost {
     std::uint32_t number = 0;
     sc4::CellTextureBinding binding{&number, 1, false};
@@ -67,18 +36,6 @@ struct Host final : sc4::ICellTextureModelHost {
 };
 
 void Checks(bool byContent) {
-    Load(5, kGrass);
-    Load(6, kStone);
-    const std::vector<int> before = DrawnOrder(5, 6);
-    Load(6, kGrass);   // both went, and came back in the other order
-    Load(5, kStone);
-    const std::vector<int> after = DrawnOrder(6, 5);
-    CHECK(before.size() == 2 && after.size() == 2);
-    if (byContent) CHECK(before[0] == (after[0] == 6 ? 5 : 6));   // the same shadow first
-    else CHECK((before == std::vector<int>{5, 6}) && after == before);
-    Load(8, kGrass);
-    CHECK(DrawnOrder(6, 8).size() == (byContent ? 1u : 2u));   // one content: nothing to order
-
     constexpr std::uint32_t kId = 0x25010000;
     {   // the drawing's record forgets the texture of another zoom, whose number then goes to another one
         Load(5, kGrass);

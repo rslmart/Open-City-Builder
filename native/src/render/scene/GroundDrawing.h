@@ -34,7 +34,7 @@ struct GroundResource : Returnable {
 struct OverlayResource : GroundResource {   // a copy of a cOverlay
     OverlayResource() : GroundResource(Kind::Overlay) {}
     std::uint8_t layer = 0, drawMode = 0;
-    std::uint32_t slot = 0;
+    std::uint32_t slot = 0, added = 0;
     int textureId = 0;
     std::uint64_t flags = 0;
     cRZRect rect;

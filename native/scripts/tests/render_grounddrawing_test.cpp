@@ -25,8 +25,9 @@ std::uint64_t Hash(const void* data, std::size_t bytes, std::uint64_t h) {
 std::uint64_t Sum(const ShadowArrays& shadows, const DecalArrays& decals) {
     std::uint64_t h = 14695981039346656037ull;
     for (const auto& [key, vertices] : shadows.batches) {
-        h = Hash(&key.first, sizeof key.first, h);
-        h = Hash(&key.second, sizeof key.second, h);
+        h = Hash(&key.level, sizeof key.level, h);
+        h = Hash(&key.texture, sizeof key.texture, h);
+        h = Hash(&key.alpha, sizeof key.alpha, h);
         h = Hash(vertices.data(), vertices.size() * sizeof(GroundVertex), h);
     }
     for (const DecalDraw& d : decals.draws) {

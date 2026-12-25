@@ -301,7 +301,7 @@ unsigned CompareBatches(const char* check, const char* name, unsigned picture, c
             std::memcmp(k->second.data(), f->second.data(), k->second.size() * sizeof(Vertex)) != 0)) {
             ++differences;
             const auto text = [](bool there, const auto& at) {
-                return there ? "texture " + std::to_string(at->first.first) + " alpha " + std::to_string(at->first.second) + " count " + std::to_string(at->second.size()) : std::string("none");
+                return there ? "level " + std::to_string(at->first.level) + " texture " + std::to_string(at->first.texture) + " alpha " + std::to_string(at->first.alpha) + " count " + std::to_string(at->second.size()) : std::string("none");
             };
             std::fprintf(stderr, "%s: picture %u batch %zu differs: %s %s, fresh %s\n", check, picture, n, name, text(k != ahead.end(), k).c_str(), text(f != fresh.end(), f).c_str());
         }
@@ -414,9 +414,9 @@ private:
         for (const auto& batch : byTexture) {
             // The original tests tex.a * mask.a (the terrain vertices' alpha is 0xff) against threshold * a, a = strength * falloff;
             // here a is also in the vertex alpha, so the same test is tex.a * mask.a * a >= threshold * a * a.
-            const float a = static_cast<float>(batch.first.second) / 255.0f;
+            const float a = static_cast<float>(batch.first.alpha) / 255.0f;
             if (threshold > 0.0f) context.SetAlphaFunc(6, threshold * a * a);
-            context.SetTexture(batch.first.first, 0);
+            context.SetTexture(batch.first.texture, 0);
             // Windows DrawShadows (0x00736dbb): 3 with flag 2, else 2 (GD 2 is clamp, 3 repeat). No shadow has flag 2 here: AddShadow
             // gives 8 alone, and AddShadowDecal's decal is neither turned in scale nor repeated.
             context.SetTexWrapModes(2, 2, 0);
@@ -432,7 +432,7 @@ private:
         context.SetDefaultRenderState();
         static int reported = 0;
         if (std::getenv("SC4_DEBUG") && (reported++ < 3 || reported % 300 == 0))
-            std::fprintf(stderr, "shadow overlay: %zu live, %zu vertices in %zu texture batches, colour %.2f %.2f %.2f strength %.2f threshold %.2f mask %d\n", arrays.live, total, byTexture.size(), colour.x, colour.y, colour.z, strength, threshold, mask);
+            std::fprintf(stderr, "shadow overlay: %zu live, %zu vertices in %zu batches, colour %.2f %.2f %.2f strength %.2f threshold %.2f mask %d\n", arrays.live, total, byTexture.size(), colour.x, colour.y, colour.z, strength, threshold, mask);
     }
     std::uint32_t refs_ = 1;
 };
