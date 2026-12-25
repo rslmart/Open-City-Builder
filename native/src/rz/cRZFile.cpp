@@ -11,6 +11,7 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <type_traits>
 #if defined(_WIN32)
 #include <io.h>
 #include "ocb_windows.h"
@@ -135,6 +136,10 @@ void cRZFile::NoteErrno() { lastError_ = errno; }
 
 bool cRZFile::Open(int access, int creation, int shareFlags) {
     if (IsOpen()) return true;
+    if (access != 1 && !reading_.expired()) {   // port: nobody writes into what an old read of this object still reads
+        lastError_ = EBUSY;
+        return false;
+    }
     unsigned flags = access == 2 ? kOpenWriteOnly : 0u;
     if (access == 3) flags = kOpenReadWrite;
     switch (creation) {
@@ -167,9 +172,9 @@ bool cRZFile::Close() {
     FlushWriteBuffer();
     readWindowOffset_ = readWindowCount_ = 0;
     writeFileOffset_ = 0;
-    if (shared_) {
-        shared_.reset();
-    } else if (::close(fd_) == -1) {
+    const bool later = shared_ && std::is_same_v<ReadHandle, int>;   // the last read closes the descriptor
+    shared_.reset();
+    if (!later && ::close(fd_) == -1) {
         NoteErrno();
         if (access_ & 2) writeFailed_ = true;   // a deferred write error can surface only here (NFS, some FUSE file systems)
     }
@@ -180,37 +185,51 @@ bool cRZFile::Close() {
     return true;
 }
 
-std::shared_ptr<const int> cRZFile::ShareDescriptor() {
-    if (open_ && !shared_)
-        shared_ = std::shared_ptr<const int>(new int(fd_), [](const int* fd) {
-            ::close(*fd);
-            delete fd;
-        });
+std::shared_ptr<const cRZFile::ReadHandle> cRZFile::ShareForReadAt() {
+    if (!open_ || shared_) return shared_;
+#if defined(_WIN32)
+    const HANDLE own = ::ReOpenFile(reinterpret_cast<HANDLE>(::_get_osfhandle(fd_)), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_FLAG_OVERLAPPED);
+    if (own == INVALID_HANDLE_VALUE) return nullptr;
+    const auto close = [](const ReadHandle* file) { ::CloseHandle(*file); delete file; };
+#else
+    const int own = fd_;
+    const auto close = [](const ReadHandle* file) { ::close(*file); delete file; };
+#endif
+    shared_ = std::shared_ptr<const ReadHandle>(new ReadHandle(own), close);
+    reading_ = shared_;
     return shared_;
 }
 
-bool cRZFile::ReadAt(int descriptor, std::uint32_t offset, void* destination, std::uint32_t& count) {
+bool cRZFile::ReadAt(ReadHandle file, std::uint64_t offset, void* destination, std::uint32_t& count) {
     auto* out = static_cast<std::uint8_t*>(destination);
     const std::uint32_t want = count;
     count = 0;
+    bool ok = true;
+#if defined(_WIN32)
+    OVERLAPPED at{};
+    at.hEvent = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);   // this call's own: the handle's would wake for another thread's read
+    if (!at.hEvent) return false;
+#endif
     while (count < want) {
 #if defined(_WIN32)
-        const std::uint64_t place = std::uint64_t{offset} + count;
-        OVERLAPPED at{};
-        at.Offset = static_cast<DWORD>(place);
-        at.OffsetHigh = static_cast<DWORD>(place >> 32);
+        at.Offset = static_cast<DWORD>(offset + count);
+        at.OffsetHigh = static_cast<DWORD>((offset + count) >> 32);
         DWORD n = 0;
-        if (!::ReadFile(reinterpret_cast<HANDLE>(::_get_osfhandle(descriptor)), out + count, want - count, &n, &at) && ::GetLastError() != ERROR_HANDLE_EOF)
-            return false;
+        ok = (::ReadFile(file, out + count, want - count, nullptr, &at) || ::GetLastError() == ERROR_IO_PENDING) &&
+             ::GetOverlappedResult(file, &at, &n, TRUE);
+        if (!ok) ok = ::GetLastError() == ERROR_HANDLE_EOF;   // at the end: n is 0
 #else
-        const ssize_t n = ::pread(descriptor, out + count, want - count, static_cast<off_t>(offset) + count);
+        const ssize_t n = ::pread(file, out + count, want - count, static_cast<off_t>(offset + count));
         if (n == -1 && errno == EINTR) continue;
-        if (n == -1) return false;
+        ok = n != -1;
 #endif
-        if (n == 0) break;
+        if (!ok || n == 0) break;
         count += static_cast<std::uint32_t>(n);
     }
-    return true;
+#if defined(_WIN32)
+    ::CloseHandle(at.hEvent);
+#endif
+    return ok;
 }
 
 bool cRZFile::FlushWriteBuffer() {

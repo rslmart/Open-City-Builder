@@ -273,28 +273,37 @@ static void SegmentsComeAndGo(const std::filesystem::path& dir) {
         CHECK(theirs == 1 && StuckSegment::alive == 0);   // the list as it was when it asked
     }
 
-    // a segment leaves the list, and is closed, while a load reads a record of it
-    cIGZUnknown* theirs = nullptr;
-    {
-        HeldRead held;
-        std::thread loader([&] { theirs = Load(mgr, read); });
-        CHECK(held.Reading());
-        cIGZUnknown* mine = Load(mgr, other);
-        CHECK(mine);
-        if (mine) mine->Release();
-        CHECK(mgr->UnregisterDBSegment(*one) && mgr->UnregisterDBSegment(*two) && one->Close());
-        one->Shutdown();
-        one->Release();
-        CHECK(owner(other) == 0);
-        CHECK(held.Go());
-        loader.join();
+    // a segment leaves the list, and is closed, while a load reads a record of it; the load ends well, or its factory refuses the record
+    CHECK(mgr->UnregisterDBSegment(*one) && mgr->UnregisterDBSegment(*two));
+    for (const bool refuses : {true, false}) {
+        auto* seg = package("three.dat", 3);
+        mgr->RegisterDBSegment(*seg);
+        cIGZUnknown* theirs = nullptr;
+        {
+            HeldRead held;
+            std::thread loader([&] { theirs = Load(mgr, read); });
+            CHECK(held.Reading());
+            cIGZUnknown* mine = Load(mgr, other);
+            CHECK(mine);
+            if (mine) mine->Release();
+            CHECK(mgr->UnregisterDBSegment(*seg) && seg->Close());
+            seg->Shutdown();
+            CHECK(owner(other) == 0);
+            factory->refuses = refuses;
+            CHECK(held.Go());
+            loader.join();
+        }
+        factory->refuses = false;
+        CHECK((theirs == nullptr) == refuses && seg->Release() == 0);   // nothing keeps the segment
+        if (theirs) theirs->Release();
+        mgr->ForceGarbageCollection();
     }
-    CHECK(theirs);
-    if (theirs) theirs->Release();
     mgr->Shutdown();
-    two->Close();
-    two->Shutdown();
-    two->Release();
+    for (auto* seg : {one, two}) {
+        seg->Close();
+        seg->Shutdown();
+        seg->Release();
+    }
     factory->Release();
     mgr->Release();
     CHECK(WaitingBlob::alive == 0);

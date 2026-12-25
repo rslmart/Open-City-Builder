@@ -469,16 +469,16 @@ bool cGZDBSegmentPackedFile::ReadFileSpan(void* destination, std::uint32_t offse
 }
 
 bool cGZDBSegmentPackedFile::ReadFileSpanWithCount(void* destination, std::uint32_t offset, std::uint32_t& byteCount, const cGZPersistResourceKey& key) {
-    std::shared_ptr<const int> file;
-    std::uint32_t at = 0;
+    std::shared_ptr<const cRZFile::ReadHandle> file;
+    std::uint64_t at = 0;
     {
         const NotedLock guard(mutex_, "a segment", key);
         if (!(openFlags_ & 3)) return false;
-        at = fileStartingOffset_ + offset;
-        if (openFlags_ & 2) return file_.Seek(static_cast<int>(at), 0) == at && file_.ReadWithCount(destination, byteCount);
-        file = file_.ShareDescriptor();
+        at = std::uint64_t{fileStartingOffset_} + offset;
+        if (!(openFlags_ & 2)) file = file_.ShareForReadAt();
+        if (!file) return file_.Seek(static_cast<int>(at), 0) == at && file_.ReadWithCount(destination, byteCount);
     }
-    return file && cRZFile::ReadAt(*file, at, destination, byteCount);
+    return cRZFile::ReadAt(*file, at, destination, byteCount);
 }
 
 bool cGZDBSegmentPackedFile::WriteFileSpan(const void* source, std::uint32_t offset, std::uint32_t byteCount) {
@@ -574,7 +574,7 @@ bool cGZDBSegmentPackedFile::FindStored(const cGZPersistResourceKey& key, Stored
     if (openFlags_ != kOpenRead) return false;
     const auto it = index_.find(key);
     if (it == index_.end()) return false;
-    out = {file_.ShareDescriptor(), it->second.offset + fileStartingOffset_, it->second.size, compressed_.find(key) != compressed_.end()};
+    out = {file_.ShareForReadAt(), std::uint64_t{fileStartingOffset_} + it->second.offset, it->second.size, compressed_.find(key) != compressed_.end()};
     return out.file != nullptr;
 }
 
@@ -619,14 +619,15 @@ std::uint32_t cGZDBSegmentPackedFile::ReadRecord(const cGZPersistResourceKey& ke
         const NotedLock guard(mutex_, "a segment", key);
         if (!buffer || !FindStored(key, stored)) return DoReadRecord(key, buffer, size);
     }
-    std::uint32_t copied = 0;
-    std::vector<std::uint8_t> plain;
-    if (!stored.packed) stored.size = std::min(size, stored.size);
-    if (ReadStored(stored, plain) && plain.size() <= size) {
-        copied = static_cast<std::uint32_t>(plain.size());
-        std::copy(plain.begin(), plain.end(), static_cast<std::uint8_t*>(buffer));
+    if (!stored.packed) {   // straight into the caller's buffer, which has the bytes of a file cut short although the answer is 0
+        const std::uint32_t want = std::min(size, stored.size);
+        size = want;
+        return size = cRZFile::ReadAt(*stored.file, stored.at, buffer, size) && size == want ? want : 0;
     }
-    return size = copied;
+    std::vector<std::uint8_t> plain;
+    if (!ReadStored(stored, plain) || plain.size() > size) return size = 0;
+    std::copy(plain.begin(), plain.end(), static_cast<std::uint8_t*>(buffer));
+    return size = static_cast<std::uint32_t>(plain.size());
 }
 
 bool cGZDBSegmentPackedFile::DoTestForRecord(const cGZPersistResourceKey& key) {

@@ -20,6 +20,7 @@ struct WaitingBlob final : cGZPersistResource {
 struct WaitingFactory final : cGZPersistResourceFactory {
     using cGZPersistResourceFactory::CreateInstance;
     std::function<void(const cGZPersistResourceKey&)> onRead;
+    std::atomic<bool> refuses{false};
     bool CreateInstance(std::uint32_t type, std::uint32_t iid, void** out) override {
         if (type != kWaitingType) return false;
         auto* blob = new WaitingBlob();
@@ -30,7 +31,7 @@ struct WaitingFactory final : cGZPersistResourceFactory {
     }
     bool SerialRead(cIGZPersistResource& resource, cIGZPersistDBSerialRecord&) override {
         if (onRead) onRead(resource.GetKey());
-        return true;
+        return !refuses;
     }
     bool SerialWrite(cIGZPersistResource&, cIGZPersistDBSerialRecord& record) override { return record.SetFieldUint8(1); }
 };

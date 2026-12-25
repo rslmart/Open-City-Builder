@@ -540,7 +540,8 @@ bool cGZPersistResourceManager::ReadRecord(const cGZPersistResourceKey& key, cIG
         resource->Release();
         return ok;
     }
-    segment->CloseRecord(&record);
+    segment->CloseRecord(record);
+    record->Release();   // port: whatever the close says: a package closed meanwhile knows no record
     return false;
 }
 

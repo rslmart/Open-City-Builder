@@ -173,8 +173,9 @@ private:
     bool VerifyHoleRecordIntegrity();
     bool WriteRecordInternal(cGZPersistDBSerialRecord* record, const cGZPersistResourceKey& key);
     struct Stored {   // where a record of a package open for reading only lies: good without the lock, and after a Close
-        std::shared_ptr<const int> file;
-        std::uint32_t at = 0, size = 0;
+        std::shared_ptr<const cRZFile::ReadHandle> file;
+        std::uint64_t at = 0;
+        std::uint32_t size = 0;
         bool packed = false;
     };
     bool FindStored(const cGZPersistResourceKey& key, Stored& out);   // with the lock
