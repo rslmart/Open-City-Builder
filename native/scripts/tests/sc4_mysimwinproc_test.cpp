@@ -1086,9 +1086,15 @@ void TestWithThread(cSC4MySimWinProc* proc, HostImpl& host, SimHooks& sim, FakeW
         CHECK(loops == 4);
         proc->Show();
         Settle();
-        FakePickSim::inInit = host.mgr->inPopup = nullptr;
         proc->SetCurrentSim(0, false, false);
         Settle();
+        g_taken = 0;
+        for (const std::uint32_t type : {kMySimMsgCarChosen, kMySimMsgPedestrianChosen}) {   // a script opens the first two by a message
+            hear(type);
+            asked();
+        }
+        CHECK(loops == 6 && g_taken == 2 && !platform::OwnsCityLock());
+        FakePickSim::inInit = host.mgr->inPopup = nullptr;
         // Another sim and another page: the one before stays whole, its name and list, until the new one is read.
         const auto click = [&](std::uint32_t id) {
             cGZMessage message = command(id);
@@ -1428,8 +1434,6 @@ int main() {
     // advice added for the current sim's advisor: queued and drawn
     cRZMessage2Standard* message = new cRZMessage2Standard();
     message->AddRef();
-    message->SetType(kMySimMsgCarChosen);   // port: the player's choice asks for a turn, an advice can be a moment late
-    CHECK(proc->Needs(message) == platform::TurnNeeds::Need::Now);
     message->SetType(kMySimMsgAdviceAdded);
     CHECK(!proc->Shown() && proc->Needs(message) == platform::TurnNeeds::Need::No);   // the panel has not been shown
     message->SetIGZUnknown(adviceHigh);

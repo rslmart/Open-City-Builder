@@ -321,6 +321,9 @@ int main() {
             server->SendFree();
             CHECK(bar.got.empty());
             server->ReleaseFree();
+            twelve->SetType(99);   // it has a copy
+            server->SendFree();
+            twelve->SetType(12);
             post();   // not released
             server->SendFree();
             CHECK((bar.got == std::vector<std::uint32_t>{13, 12}) && other.got.empty() && window.got.empty() && server->HeldCount() == 1);

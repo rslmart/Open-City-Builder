@@ -48,7 +48,7 @@ struct ToolEvent {
     InputKeys keys = {};      // set by Push
     std::int64_t view = -1;   // a mouse event's: the view that it was made on, and where that was (cSC43DRender::ViewPlace); -1: not noted
     float viewX = 0, viewY = 0;
-    bool resting = false;     // Move: the view moved under a mouse that rests (kMsgCameraTargetDone). It never waits here for a turn
+    bool resting = false;     // Move: the view moved under a mouse that rests (kMsgCameraTargetDone)
     bool Mouse() const { return kind <= ToolEventKind::Centre; }
     bool Key() const { return kind >= ToolEventKind::KeyDown; }
     bool ModifierKey() const { return Key() && id - 0x10u < 3u; }   // Shift, Control, Alt: no shortcut is one alone

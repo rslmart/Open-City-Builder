@@ -417,6 +417,8 @@ bool cSC4PickSimWinProc::Init() {
 // 0x00282b5e: ends the dialog if it still runs, destroys it and lets go of the templates and the pool.
 bool cSC4PickSimWinProc::Shutdown() {
     AddRef();
+    // port: its tick, which the original goes on posting for good; with the simulation thread that hears it once the panel gives the city back
+    if (cIGZMessageServer2* server = g_host ? g_host->MessageServer() : nullptr) server->CancelGeneralMessagePostsToTarget(static_cast<cIGZMessageTarget2*>(this));
     cIGZWin* window = Window();
     if (modal_ && g_host && g_host->WindowManager()) {
         g_host->WindowManager()->EndDialog(0xf, window, 0);

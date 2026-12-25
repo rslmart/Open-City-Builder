@@ -648,6 +648,7 @@ void TestMessageTarget() {
     CHECK(f.view->DoMessage(static_cast<cIGZMessage2*>(deactivate)));
     CHECK(!f.view->viewActive());
     CHECK(f.host.animationRemoves == 1);
+    CHECK(f.view->Needs(activate) == platform::TurnNeeds::Need::Free && f.view->Needs(deactivate) == platform::TurnNeeds::Need::Free);   // no turn for any
 
     // The moved notification marks the view dirty when the two payload rectangles differ in their second int.
     f.view->Init();   // already started, no-op

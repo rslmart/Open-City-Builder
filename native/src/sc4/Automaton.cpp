@@ -14,7 +14,6 @@
 #include <unordered_set>
 #include <vector>
 
-#include "platform/CityLock.h"
 #include "platform/Unwired.h"
 #include "rz/cRZMessage2Standard.h"
 #include "s3d/S3DMath.h"
