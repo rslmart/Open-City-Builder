@@ -131,7 +131,7 @@ int main() {
     CHECK(Beside([frame] { frame([] { const CityExclusive whole("save"); }); }).empty());
 
     // the pace, on a counted clock: ticks of 15 ms and steps that cost what is given. While the simulation is behind, the steps get 30 % of the
-    // time, but there are 10 a second at least and 30 at most; when it is not, 30
+    // time, but there are 10 a second at least (as long as that leaves the ticks half) and 30 at most; when it is not, 30
     const auto run = [](double step, bool behind) {
         struct { double steps, ticks; } a{0, 0};
         CityPace pace;
@@ -152,11 +152,12 @@ int main() {
         return a;
     };
     {
-        const auto cheap = run(3, true), middle = run(12, true), dear = run(25, true), dearest = run(60, true), idle = run(25, false);
+        const auto cheap = run(3, true), middle = run(12, true), dear = run(25, true), dearest = run(45, true), over = run(100, true), idle = run(25, false);
         CHECK(cheap.steps > 28 && cheap.steps < 30.5 && cheap.ticks > 0.85);
         CHECK(middle.steps > 22 && middle.steps < 26 && middle.ticks > 0.68 && middle.ticks < 0.76);
         CHECK(dear.steps > 11 && dear.steps < 12.5 && dear.ticks > 0.68);
-        CHECK(dearest.steps > 9.5 && dearest.steps < 10.5);   // never fewer, whatever it costs
+        CHECK(dearest.steps > 9.5 && dearest.steps < 10.5);   // never fewer, up to a cost of 50 ms
+        CHECK(over.ticks > 0.49 && over.steps > 4.5);         // a dearer one leaves the ticks half of the time
         CHECK(idle.steps > 28 && idle.steps < 30.5);
     }
     {   // a press brings the next step at the shortest, once; and so it is for all once the simulation has caught up

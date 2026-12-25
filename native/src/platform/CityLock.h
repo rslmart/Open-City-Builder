@@ -72,24 +72,26 @@ struct CityWorkerHooks {
 };
 
 constexpr double kStepMs = 1000.0 / 30.0;   // from one step's start to the next: the shortest, and what it is while the simulation keeps up
-constexpr double kStepMaxMs = 100.0;   // ... and the longest
+constexpr double kStepMaxMs = 100.0;   // ... and the longest, but for a step that costs more than half of it
 constexpr double kAskAgainMs = 250.0;  // from a dialog that could not come to the next try
 constexpr double kStepShare = 0.3;     // of the time, for the steps, while the simulation is behind its speed
 
 // How the time is shared between the simulation's ticks and what is seen of the city, its steps (the animation). While the simulation is
 // behind, the next step comes when the last one is kStepShare of the time since it began, but never sooner than kStepMs nor later than
 // kStepMaxMs. What a player sees: where a step costs 10 ms or less (a small or middle city, at any speed) the cars move 30 times a second, as
-// smoothly as with time to spare. In a huge city at top speed, where it costs 30 ms and more, the cars move 10 times a second and the days get
-// the rest; scrolling and the windows are drawn at the display's rate all the same. As soon as the simulation has caught up (a slower speed, a
-// pause) it is 30 times a second again. Read and changed with the city lock held.
+// smoothly as with time to spare. In a huge city at top speed, where it costs 30 to 50 ms, the cars move 10 times a second and the days get
+// the rest; scrolling and the windows are drawn at the display's rate all the same. Where it costs more than half of kStepMaxMs, the next one
+// comes twice its cost after its start: the days get half of the time, else they would all but stop. As soon as the simulation has caught up
+// (a slower speed, a pause) it is 30 times a second again. Read and changed with the city lock held.
 struct CityPace {
     bool behind = false;
     bool pressed = false;                 // a press or a key is to be seen: the next step comes at the shortest, whatever holds the others (HoldsSteps)
     double stepAt = 0, every = kStepMs;   // the last step's start as planned; from there to the next while behind
     void StepOver(double start, double now, bool isBehind) {
-        const double late = start - Next();   // a tick ran when it was due: the next one makes up for it
-        every = std::clamp((now - start) / kStepShare, kStepMs, kStepMaxMs);
-        stepAt = late > 0 && late < kStepMaxMs / 2 ? start - late : start;
+        const double late = start - Next(), cost = now - start;   // late: a tick ran when it was due: the next one makes up for it
+        const bool dear = cost > kStepMaxMs / 2;                  // ... but not here, where the ticks are to get as long as it took
+        every = dear ? 2 * cost : std::clamp(cost / kStepShare, kStepMs, kStepMaxMs);
+        stepAt = !dear && late > 0 && late < kStepMaxMs / 2 ? start - late : start;
         behind = isBehind;
         pressed = false;
     }
