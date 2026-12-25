@@ -3817,7 +3817,14 @@ int RunScenario(const std::string& path) {
             if (what == "wait") {
                 int frames = 0;
                 const double began = NowMs();
-                for (; frames < limit && !native::NativeModelLoaderIdle(); ++frames) { Frame(); Nap(); }
+                const auto idle = [] {   // the loader's lists are the city's
+                    const platform::CityExclusive city("script");
+                    return native::NativeModelLoaderIdle();
+                };
+                {
+                    const platform::CityLoop loop;   // as the game's own loop; without the city it asks every 16th frame only
+                    for (; frames < limit && ((!platform::OwnsCityLock() && frames % 16 != 0) || !idle()); ++frames) { Frame(true); Nap(); }
+                }
                 std::printf("modelloader: idle after %d frames, %.0f ms\n", frames, NowMs() - began);
             }
             native::NativeModelLoaderReport();
