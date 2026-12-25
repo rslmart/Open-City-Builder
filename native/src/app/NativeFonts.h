@@ -19,7 +19,8 @@ namespace native {
 // font keeps the glyphs and the texts it works with, and the windows draw with theirs at any time.
 gz::IWinFont* CityFont(std::uint32_t styleId);   // linux/game_main_linux.cpp
 
-// FreeType's library is one for all threads and guards nothing itself: a font of the simulation thread (CityFont) and the windows' fonts.
+// FreeType's library guards nothing itself. The simulation thread's fonts (CityFont) have a library of their own that no other thread uses, so
+// neither side waits while the other opens a font file or draws a glyph; this is the lock of the other library, the windows' fonts'.
 inline platform::CountedMutex<std::mutex, platform::CountedLockId::Fonts> g_freeType;
 
 class FreeTypeFontHost final : public IFontHost, public IFontRasterizer {
@@ -40,6 +41,7 @@ public:
 
 private:
     void* library_ = nullptr;   // FT_Library
+    void* cityLibrary_ = nullptr;   // the simulation thread's, made with its first font; both are freed with this host
 };
 
 }  // namespace native

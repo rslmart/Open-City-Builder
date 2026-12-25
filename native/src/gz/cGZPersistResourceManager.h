@@ -17,6 +17,7 @@
 #include <deque>
 #include <list>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <unordered_map>
 #include <vector>
@@ -220,17 +221,20 @@ private:
                     cIGZPersistDBSegment* segment, std::uint32_t iid, void** out, std::uint32_t flags,
                     cIGZUnknown* owner);
 
-    // The order of the locks: cacheMutex_, then a strategy's own; segmentMutex_, then a segment's own (a folder's, then its files'). No
-    // other two are held together (Shutdown takes all three of the manager's at once), and nobody loads while holding one: whoever waits
-    // for a lock here waits for a look-up, a change of a list or one record's bytes, never for a parse or for the records that it asks for
-    // in turn (an exemplar's parent cohort, its patches). There is no mark "is being loaded" to wait for either: two threads that want one
-    // key at once both load it, and the first one's object stays. Known limits: a record that asks for itself while it is read (a cohort
-    // that names itself as its parent) is not noticed; segments are closed and the manager is shut down only by the city's owner, with
-    // nobody loading.
+    // The order of the locks: cacheMutex_, then a strategy's own; segmentMutex_, then a segment's own (a folder's, then its files') only
+    // where a segment leaves the list: a look-up asks the segments without the list's lock (Segments). No other two are held together
+    // (Shutdown takes all three of the manager's at once), and nobody loads while holding one: whoever waits for a lock here waits for a
+    // look-up or a change of a list, never for a file, an unpacking, a parse or the records that a load asks for in turn (an exemplar's
+    // parent cohort, its patches). There is no mark "is being loaded" to wait for either: two threads that want one key at once both load
+    // it, and the first one's object stays. Known limits: a record that asks for itself while it is read (a cohort that names itself as its
+    // parent) is not noticed; segments are closed and the manager is shut down only by the city's owner, with nobody loading.
     std::recursive_mutex factoryMutex_, segmentMutex_, cacheMutex_, counterMutex_;
     std::unordered_map<std::uint32_t, std::uint32_t> typeToClass_;           // resource type -> class id
     std::map<std::uint32_t, cRZAutoRefCount<cIGZPersistResourceFactory>> factories_;   // class id -> factory
     std::deque<cIGZPersistDBSegment*> segments_;                              // front shadows back
+    using SegmentList = std::vector<cRZAutoRefCount<cIGZPersistDBSegment>>;
+    std::shared_ptr<const SegmentList> Segments(const cGZPersistResourceKey& key = {});   // as they are now, to ask without the lock
+    std::shared_ptr<const SegmentList> asked_;                                // ... made at the first look-up after a change
     std::list<cRZAutoRefCount<cIGZPersistCacheStrategy>> strategies_;
     std::uint32_t newResourceGroup_ = 0;
     std::uint32_t newResourceCounter_ = 0xffff;

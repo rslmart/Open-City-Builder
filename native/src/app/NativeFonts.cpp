@@ -14,8 +14,14 @@
 #include FT_MODULE_H
 #include FT_DRIVER_H
 
+#include "platform/ToolEvents.h"
+
 namespace native {
 namespace {
+
+struct LibraryLock : std::unique_lock<decltype(g_freeType)> {   // nothing on the simulation thread: its fonts are of a library of its own
+    LibraryLock() : unique_lock(g_freeType, std::defer_lock) { if (!platform::OnSimThread()) lock(); }
+};
 
 class FtGlyph final : public IFontGlyph {
 public:
@@ -23,7 +29,7 @@ public:
     ~FtGlyph() override { if (glyph_) FT_Done_Glyph(glyph_); }
     bool IsBitmap() const override { return glyph_->format == FT_GLYPH_FORMAT_BITMAP; }
     bool ConvertToBitmap(bool mono) override {
-        const std::lock_guard lock(g_freeType);
+        const LibraryLock lock;
         return FT_Glyph_To_Bitmap(&glyph_, mono ? FT_RENDER_MODE_MONO : FT_RENDER_MODE_NORMAL, nullptr, 1) == 0;
     }
     std::int32_t AdvanceX() const override { return std::int32_t(glyph_->advance.x); }
@@ -44,7 +50,7 @@ class FtFace final : public IFontFace {
 public:
     explicit FtFace(FT_Face f, std::vector<std::uint8_t> memory = {}) : face_(f), memory_(std::move(memory)) {}
     ~FtFace() override {
-        const std::lock_guard lock(g_freeType);
+        const LibraryLock lock;
         FT_Done_Face(face_);
     }
     bool AttachFile(const std::string& p) override { return FT_Attach_File(face_, p.c_str()) == 0; }
@@ -61,7 +67,7 @@ public:
         // (MessageBody, xscale 0.95) matches unhinted to 1% (hinted: 5% narrower), and its tooltips (xscale 0.95, advance scale
         // 0.99) match unhinted glyphs on whole-pixel advances to 2% (hinted: up to 10% wider, collapsed titles). The whole-pixel
         // rounding is cGZFont's (the GOG engine reports grid-fitted advances).
-        const std::lock_guard lock(g_freeType);
+        const LibraryLock lock;
         const int flags = transformed_ ? FT_LOAD_NO_HINTING : 0;
         if (FT_Load_Glyph(face_, index, flags) != 0) return nullptr;
         FT_Glyph g;
@@ -87,20 +93,25 @@ private:
     std::vector<std::uint8_t> memory_;   // the decoded font of an .mxf file (the face reads it in place)
 };
 
-}  // namespace
-
-FreeTypeFontHost::FreeTypeFontHost() {
+FT_Library MakeLibrary() {
     FT_Library lib = nullptr;
     if (FT_Init_FreeType(&lib) == 0) {
-        library_ = lib;
         // The game shipped a 2003 FreeType whose TrueType bytecode interpreter hinted both axes (interpreter v35): stems
         // snap to whole pixels, the crisp, heavier text of the original UI. Today's default (v40) hints vertically only
         // and draws the game's 13-pixel Arta noticeably thinner.
         FT_UInt interpreter = TT_INTERPRETER_VERSION_35;
         FT_Property_Set(lib, "truetype", "interpreter-version", &interpreter);
     }
+    return lib;
 }
-FreeTypeFontHost::~FreeTypeFontHost() { if (library_) FT_Done_FreeType(static_cast<FT_Library>(library_)); }
+
+}  // namespace
+
+FreeTypeFontHost::FreeTypeFontHost() : library_(MakeLibrary()) {}
+FreeTypeFontHost::~FreeTypeFontHost() {
+    for (void* library : {library_, cityLibrary_})
+        if (library) FT_Done_FreeType(static_cast<FT_Library>(library));
+}
 
 // The game's .mxf fonts: "MXFN", a big-endian byte count and a key byte, then the TrueType file with that many leading
 // bytes XORed with the key (the game's FreeType stream, FT_New_Stream / ft_io_stream @ 0x10068e965 / 0x10068eaf1).
@@ -118,15 +129,18 @@ bool DecodeMxf(const std::string& path, std::vector<std::uint8_t>& out) {
 
 std::unique_ptr<IFontFace> FreeTypeFontHost::NewFace(const std::string& path) {
     FT_Face face = nullptr;
-    if (!library_) return nullptr;
+    const bool city = platform::OnSimThread();
+    if (city && !cityLibrary_) cityLibrary_ = MakeLibrary();
+    void* const library = city ? cityLibrary_ : library_;
+    if (!library) return nullptr;
     std::vector<std::uint8_t> memory;
     const bool decoded = DecodeMxf(path, memory);
-    const std::lock_guard lock(g_freeType);
+    const LibraryLock lock;
     if (decoded) {
-        if (FT_New_Memory_Face(static_cast<FT_Library>(library_), memory.data(), FT_Long(memory.size()), 0, &face) != 0) return nullptr;
+        if (FT_New_Memory_Face(static_cast<FT_Library>(library), memory.data(), FT_Long(memory.size()), 0, &face) != 0) return nullptr;
         return std::make_unique<FtFace>(face, std::move(memory));
     }
-    if (FT_New_Face(static_cast<FT_Library>(library_), path.c_str(), 0, &face) != 0) return nullptr;
+    if (FT_New_Face(static_cast<FT_Library>(library), path.c_str(), 0, &face) != 0) return nullptr;
     return std::make_unique<FtFace>(face);
 }
 

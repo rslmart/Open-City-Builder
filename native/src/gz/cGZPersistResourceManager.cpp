@@ -312,6 +312,7 @@ bool cGZPersistResourceManager::Shutdown() {
     typeToClass_.clear();
     for (cIGZPersistDBSegment* segment : segments_) segment->Release();
     segments_.clear();
+    asked_.reset();
     return true;
 }
 
@@ -342,6 +343,7 @@ bool cGZPersistResourceManager::RegisterDBSegmentBack(cIGZPersistDBSegment& segm
 
 bool cGZPersistResourceManager::UnregisterDBSegment(cIGZPersistDBSegment& segment) {
     std::lock_guard<std::recursive_mutex> guard(segmentMutex_);
+    asked_.reset();   // for the registrations too, which come here with the lock
     auto it = std::find(segments_.begin(), segments_.end(), &segment);
     if (it == segments_.end()) return false;
     (*it)->Release();
@@ -354,10 +356,16 @@ bool cGZPersistResourceManager::TestDBSegment(cIGZPersistDBSegment& segment) {
     return std::find(segments_.begin(), segments_.end(), &segment) != segments_.end();
 }
 
-bool cGZPersistResourceManager::FindDBSegment(const cGZPersistResourceKey& key, cIGZPersistDBSegment** out) {
+std::shared_ptr<const cGZPersistResourceManager::SegmentList> cGZPersistResourceManager::Segments(const cGZPersistResourceKey& key) {
     const NotedLock guard(segmentMutex_, "the segments", key);
+    if (!asked_) asked_ = std::make_shared<const SegmentList>(segments_.begin(), segments_.end());
+    return asked_;
+}
+
+bool cGZPersistResourceManager::FindDBSegment(const cGZPersistResourceKey& key, cIGZPersistDBSegment** out) {
+    const auto segments = Segments(key);
     *out = nullptr;
-    for (cIGZPersistDBSegment* segment : segments_) {
+    for (const auto& segment : *segments) {
         if (segment->TestForRecord(key)) {
             *out = segment;
             segment->AddRef();
@@ -532,7 +540,8 @@ bool cGZPersistResourceManager::ReadRecord(const cGZPersistResourceKey& key, cIG
         resource->Release();
         return ok;
     }
-    segment->CloseRecord(&record);
+    segment->CloseRecord(record);
+    record->Release();   // port: whatever the close says: a package closed meanwhile knows no record
     return false;
 }
 
@@ -689,8 +698,8 @@ bool cGZPersistResourceManager::SaveResource(cIGZPersistResource* resource, cons
 }
 
 bool cGZPersistResourceManager::TestForKey(cGZPersistResourceKey& key) {
-    const NotedLock guard(segmentMutex_, "the segments", key);
-    for (cIGZPersistDBSegment* segment : segments_)
+    const auto segments = Segments(key);
+    for (const auto& segment : *segments)
         if (segment->TestForRecord(key)) return true;
     return false;
 }
@@ -715,16 +724,12 @@ std::uint32_t cGZPersistResourceManager::GetResourceListForType(cIGZPersistResou
 
 std::uint32_t cGZPersistResourceManager::GetAvailableResourceList(cIGZPersistResourceKeyList** list,
                                                                   cIGZPersistResourceKeyFilter* filter) {
-    std::vector<cRZAutoRefCount<cIGZPersistDBSegment>> segments;   // the filter is asked without the lock
-    {
-        std::lock_guard<std::recursive_mutex> guard(segmentMutex_);
-        segments.assign(segments_.begin(), segments_.end());
-    }
+    const auto segments = Segments();   // the filter is asked without the lock
     auto* keys = new cGZPersistResourceKeyList();
     keys->AddRef();
     *list = keys;
     std::uint32_t total = 0;
-    for (auto& segment : segments) total += segment->GetResourceKeyList(keys, filter);
+    for (const auto& segment : *segments) total += segment->GetResourceKeyList(keys, filter);
     return total;
 }
 

@@ -1,18 +1,25 @@
+#include <algorithm>
+#include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <map>
 #include <random>
 #include <string>
 #include <vector>
+#if !defined(_WIN32)
 #include <sys/resource.h>
+#endif
 
 #include "jobs/ParallelRunner.h"
 #include "dbpf/DBPFReader.h"
 #include "gz/cGZDBSegmentPackedFile.h"
 #include "gz/cGZPersistDBSegmentMultiPackedFiles.h"
 #include "gz/cGZPersistResourceKeyList.h"
+#include "held_read.h"
 #include "rz/cRZString.h"
 
 static int failures = 0;
@@ -33,6 +40,176 @@ static std::vector<std::uint8_t> Payload(std::size_t n, int mode, std::uint32_t 
     for (std::size_t i = 0; i < n; ++i)
         v[i] = mode == 0 ? static_cast<std::uint8_t>(i % 13) : mode == 1 ? static_cast<std::uint8_t>(rng()) : 0x55;
     return v;
+}
+
+// The record as a load reads it; empty when it does not open. `left`: who else has the record after that.
+static std::vector<std::uint8_t> Bytes(cIGZPersistDBSegment& seg, const cGZPersistResourceKey& key, std::uint32_t* left = nullptr) {
+    std::vector<std::uint8_t> out;
+    cIGZPersistDBRecord* rec = nullptr;
+    if (!seg.OpenRecord(key, &rec, 1)) return out;
+    void* raw = nullptr;
+    if (rec->QueryInterface(kGZIID_cIGZPersistDBSerialRecord, &raw)) {
+        auto* serial = static_cast<cIGZPersistDBSerialRecord*>(raw);
+        out.resize(serial->GetSize());
+        if (!serial->GetFieldVoid(out.data(), static_cast<std::uint32_t>(out.size()))) out.clear();
+        serial->Release();
+    }
+    seg.CloseRecord(rec);
+    const std::uint32_t others = rec->Release();
+    if (left) *left = others;
+    return out;
+}
+
+struct AskingFilter final : cIGZPersistResourceKeyFilter {
+    std::function<void()> asked;
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 2; }
+    std::uint32_t Release() override { return 1; }
+    bool IsKeyIncluded(const cGZPersistResourceKey&) override { asked(); return true; }
+};
+
+// A package open for reading is read and unpacked without its lock, alone and in a folder (OCB-P5 L5).
+static void ReadsSideBySide(const std::filesystem::path& root) {
+    const cGZPersistResourceKey packed{0x20, 1, 1}, other{0x20, 1, 2}, plain{0x20, 1, 3}, big{0x20, 1, 4};
+    const std::map<std::uint32_t, std::vector<std::uint8_t>> data = {
+        {1, Payload(5000, 0, 1)}, {2, Payload(300, 0, 2)}, {3, Payload(5000, 1, 3)}, {4, Payload(8000000, 0, 4)}};
+    std::filesystem::create_directories(root);
+    const std::string path = (root / "side.dat").string();
+    auto* seg = NewSegment(path);
+    CHECK(seg->Open(true, true));
+    for (const auto& [id, bytes] : data) CHECK(seg->WriteRecord({0x20, 1, id}, const_cast<std::uint8_t*>(bytes.data()), static_cast<std::uint32_t>(bytes.size())));
+    CHECK(seg->Close() && seg->Open(true, false));
+    CHECK(seg->GetRecordCompressed(packed) && !seg->GetRecordCompressed(plain) && seg->GetRecordCompressed(big));
+    auto* folder = new cGZPersistDBSegmentMultiPackedFiles();
+    folder->AddRef();
+    folder->Init();
+    folder->SetPath(cRZString(root.string().c_str()));
+    CHECK(folder->Open(true, false) && folder->GetSegmentCount() == 1);
+
+    for (cIGZPersistDBSegment* one : {static_cast<cIGZPersistDBSegment*>(seg), static_cast<cIGZPersistDBSegment*>(folder)}) {
+        const auto whole = [&](const cGZPersistResourceKey& key) {
+            std::vector<std::uint8_t> out(5000);
+            std::uint32_t size = 5000;
+            return one->ReadRecord(key, out.data(), size) == 5000 ? out : std::vector<std::uint8_t>();
+        };
+        for (const auto& key : {packed, plain})   // one thread is held in the read of a record: the other gets another one, and the same
+            for (const bool opened : {true, false}) {
+                std::vector<std::uint8_t> theirs;
+                HeldRead held;
+                std::thread reader([&] { theirs = opened ? Bytes(*one, key) : whole(key); });
+                CHECK(held.Reading());
+                CHECK(Bytes(*one, other) == data.at(2) && (opened ? whole(key) : Bytes(*one, key)) == data.at(key.instance));
+                CHECK(held.Go());
+                reader.join();
+                CHECK(theirs == data.at(key.instance));
+            }
+        bool beside = false;   // ... and while the other unpacks a large one: no look-up and read takes half as long as that, once in five times
+        for (int i = 0; i < 5 && !beside; ++i) {
+            using Clock = std::chrono::steady_clock;
+            std::atomic<bool> done{false};
+            Clock::duration unpacking{}, longest{};
+            std::thread reader([&] {
+                cIGZPersistDBRecord* rec = nullptr;
+                const auto start = Clock::now();
+                CHECK(one->OpenRecord(big, &rec, 1));
+                unpacking = Clock::now() - start;
+                done = true;
+                if (!rec) return;
+                one->CloseRecord(rec);
+                rec->Release();
+            });
+            while (!done) {
+                const auto start = Clock::now();
+                CHECK(Bytes(*one, other) == data.at(2));
+                longest = std::max(longest, Clock::now() - start);
+            }
+            reader.join();
+            beside = longest > Clock::duration::zero() && longest * 2 < unpacking;
+        }
+        CHECK(beside);
+        int turn = 0;   // interrupted, and in pieces
+        beforeRead = [&](std::size_t count) { return ++turn % 2 ? -1 : static_cast<ssize_t>(std::min<std::size_t>(count, 100)); };
+        CHECK(Bytes(*one, packed) == data.at(1) && whole(plain) == data.at(3) && turn > 50);
+        beforeRead = nullptr;
+    }
+
+    // a folder that lists its keys asks the filter without its lock
+    AskingFilter filter;
+    std::atomic<bool> got{false};
+    std::thread reader;
+    filter.asked = [&] {
+        if (reader.joinable()) return;
+        reader = std::thread([&] { got = Bytes(*folder, other) == data.at(2); });
+        for (int i = 0; i < 5000 && !got; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        CHECK(got);
+    };
+    CHECK(folder->GetResourceKeyList(nullptr, &filter) == 4);
+    reader.join();
+    folder->Close();
+    folder->Shutdown();
+    folder->Release();
+
+    // closed while a record is read: the reader gets it, nothing keeps it, and the file is closed with the read
+#if defined(_WIN32)   // a file that is open cannot be renamed
+    const auto nextFile = [&] {
+        const auto from = std::filesystem::path(path), to = root / "free";
+        std::error_code error;
+        std::filesystem::rename(from, to, error);
+        if (error) return -1;
+        std::filesystem::rename(to, from);
+        return 0;
+    };
+#else
+    const auto nextFile = [] { const int file = dup(0); close(file); return file; };
+#endif
+    CHECK(seg->Close());
+    const int free = nextFile();
+    CHECK(seg->Open(true, false));
+    {
+        std::vector<std::uint8_t> theirs;
+        std::uint32_t left = 1;
+        HeldRead held;
+        std::thread late([&] { theirs = Bytes(*seg, packed, &left); });
+        CHECK(held.Reading());
+        CHECK(seg->Close() && !seg->TestForRecord(packed));
+        CHECK(!seg->Open(true, true));   // not for writing while that read goes on
+        CHECK(held.Go());
+        late.join();
+        CHECK(theirs == data.at(1) && left == 0 && nextFile() == free);
+        CHECK(seg->Open(true, true) && seg->Close());
+    }
+
+    // the file cut short behind an open package: the answers of a package open for writing, which reads as ever
+    std::vector<std::vector<std::uint8_t>> answers[2];
+    std::ifstream in(path, std::ios::binary);
+    const std::vector<std::uint8_t> file((std::istreambuf_iterator<char>(in)), {});
+    in.close();
+    const auto part = std::search(file.begin(), file.end(), data.at(3).begin(), data.at(3).end()) - file.begin() + 1234;   // 1234 bytes of `plain` are left
+    for (const bool write : {false, true}) {
+        const std::string cut = (root / (write ? "cut2.dat" : "cut1.dat")).string();
+        std::filesystem::copy_file(path, cut);
+        auto* cutSeg = NewSegment(cut);
+        CHECK(cutSeg->Open(true, write));
+        for (const std::ptrdiff_t length : {part, std::ptrdiff_t{0x60}}) {
+            std::filesystem::resize_file(cut, static_cast<std::uintmax_t>(length));
+            for (const auto& key : {packed, plain}) {
+                std::vector<std::uint8_t> out(5000);
+                std::uint32_t size = 5000;
+                const std::uint32_t result = cutSeg->ReadRecord(key, out.data(), size);
+                CHECK(result == size && size == (key == packed && length == part ? 5000 : 0));
+                answers[write].push_back(out);
+                answers[write].push_back(Bytes(*cutSeg, key));
+            }
+        }
+        cutSeg->Close();
+        cutSeg->Shutdown();
+        cutSeg->Release();
+    }
+    CHECK(answers[0] == answers[1]);
+    CHECK(std::equal(data.at(3).begin(), data.at(3).begin() + 1234, answers[0][2].begin()) && answers[0][2][1234] == 0);
+    CHECK(readsOneAtATime == 0);
+    seg->Shutdown();
+    seg->Release();
 }
 
 int main(int argc, char** argv) {
@@ -464,6 +641,7 @@ int main(int argc, char** argv) {
         seg->Shutdown();
         seg->Release();
     }
+#if !defined(_WIN32)   // Windows has no such limit
     // A record of 2,000,000 bytes or more is kept in a temporary file while it is written. When the disk refuses a write to that
     // file (here a file size limit) the segment's close answers false, and the segment keeps what it had: an existing record its
     // old bytes, a new one (compressed ahead of its close) no entry.
@@ -507,6 +685,8 @@ int main(int argc, char** argv) {
         seg->Shutdown();
         seg->Release();
     }
+#endif
+    ReadsSideBySide(dir / "side");
     std::filesystem::remove_all(dir);
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::puts("gz_packedfile: all tests passed");
