@@ -221,7 +221,7 @@ public:
         (void)origin; (void)direction; (void)out; (void)includeWater;
         return false;
     }
-    // Port (built-in mod "moderncamera"): the terrain's lowest and highest point. False without a terrain.
+    // Port (built-in mods "moderncamera" and "simthread"): the terrain's lowest and highest point. False without a terrain.
     virtual bool TerrainHeights(float& low, float& high) { (void)low; (void)high; return false; }
     // The city's cell counts (i386 +0x19c vslots 0x1c / 0x20, PickTerrainAlways's clip box). False without a city.
     virtual bool CityCellCounts(int& x, int& z) { (void)x; (void)z; return false; }
@@ -729,6 +729,7 @@ public:
     // The end of a load, with the city: the next step makes the first picture, whole, as it does one of a view that was asked for, and until the
     // drawing takes that there is nothing to draw (AwaitsStep). False: no step can (a debugging switch, no lighting yet).
     bool AwaitStep(scene::GroundDrawing& ground);
+    int PictureReach() const;   // how far from the view's middle its next picture may look, in cells, wherever it has scrolled to when it is shown
     bool AwaitsStep() const { return awaitsStep_ && stepsStatics_ && turnView_; }   // (a picture with the city, or the city's end, ends it)
     bool ScrollsFreely() const;                         // main thread, for the next
     bool ScrollView(float angle, float distance);       // ScrollByViewportAngle

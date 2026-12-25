@@ -185,7 +185,9 @@ void cSC4ModelBackgroundLoader::StartLoadingForZoomAndRotation(int zoom, int rot
     if (g_host) g_host->ReleasePreloadedModels();
     pendingCells_.clear();
     DropPieces();
+    zoomed_ = zoom != zoom_ && rotation == rotation_ && (!firstSlice_ || zoomed_);
     firstSlice_ = true;
+    focus_ = focus;
     zoom_ = zoom;
     rotation_ = rotation;
     if (filter_) filter_->SetZoomAndRotation(zoom, rotation);   // 0x0048dc24
@@ -214,10 +216,24 @@ void cSC4ModelBackgroundLoader::RefocusLoadToNewViewLocation(const SC4RectT<int>
         pendingCells_.clear();
         DropPieces();
         firstSlice_ = true;
+        focus_ = focus;
         spiral_.SetClipRect(rect.x0, rect.z0, rect.x1, rect.z1);
         spiral_.Reset(focus.x, focus.z);
         return;
     }
+}
+
+// Port: a slice in pieces, after a zoom: its cells are the spiral's rings over all that a picture of the view as it is now may show. The view
+// may stand up to four cells from the load's focus (the model maker's UpdateFocusOfBackgroundLoad), and one is for the rounding. Asked anew
+// each time: the wheel's magnification comes after the load it starts, and may change while it runs.
+// Beyond them the old zoom's models still stand, so a tower whose top comes into view from below is there. After a turn nothing stands,
+// and in a new place perhaps nothing: there the whole slice, some 35 cells each way, holds the picture.
+bool cSC4ModelBackgroundLoader::CoversPicture() const {
+    const int view = zoomed_ && g_host ? g_host->PictureReach() : 0, reach = view + 4 + 1;
+    if (view <= 0) return false;
+    const int across = std::min(spiral_.maxX, focus_.x + reach) - std::max(spiral_.minX, focus_.x - reach) + 1;   // the spiral leaves out what is not in the load
+    const int down = std::min(spiral_.maxZ, focus_.z + reach) - std::max(spiral_.minZ, focus_.z - reach) + 1;
+    return static_cast<std::size_t>(std::max(across, 0)) * static_cast<std::size_t>(std::max(down, 0)) <= sliceDone_;
 }
 
 // Port (built-in mod "viewmovesim"): StartLoadingForZoomAndRotation queued a hidden pause of the simulator for the load;
@@ -246,6 +262,8 @@ void cSC4ModelBackgroundLoader::CancelAllLoadTasks() {   // 0x0048cd60
     tasks_.clear();
     pendingCells_.clear();
     DropPieces();
+    firstSlice_ = true;   // port: whole-city loads follow, maybe in other rotations: what stands afterwards is not known
+    zoomed_ = false;
     if (g_host) g_host->ReleasePreloadedModels();
 }
 
