@@ -47,7 +47,7 @@ scene::TerrainState TerrainViewCityState(sc4::cSC43DRender& render);
 void PrepareTerrainView();
 // ... with the lock, before a picture that draws the terrain without the city; false: it has to be drawn with it.
 bool ReadyTerrainView(sc4::cSC43DRender& render);
-// ... with the lock, at a load's end: from now on it draws from the copy, which the next step fills.
+// ... with the lock, at a load's end or after a picture that found no whole copy: from now on it draws from the copy, which the next step fills.
 void FollowStepGround();
 // ... without it, for a picture out of the copies: the shadows and decals within the rows that the drawing's own view sees by now.
 void FollowDrawnView(sc4::cSC43DRender& render);

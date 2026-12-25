@@ -573,7 +573,9 @@ struct FakeHost final : IRender3DHost {
     }
     std::function<void()> ready;
     bool terrainReady = true;   // false: the picture draws its static view with the city
-    bool ReadyTerrainForPicture(cSC43DRender&) override { if (ready) std::exchange(ready, nullptr)(); return terrainReady; }
+    bool follows = true;        // as the terrain view: not while it is drawn from the terrain itself, and that goes on until it is told
+    bool ReadyTerrainForPicture(cSC43DRender&) override { if (ready) std::exchange(ready, nullptr)(); return follows = terrainReady; }
+    void FollowGroundCopy() override { follows = true; }
     std::function<void()> finishViews;
     void FinishViewModels() override { if (finishViews) finishViews(); }
     std::function<void()> viewChanged;
@@ -886,6 +888,14 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         };
     render->AddViewObject(&flat[0], 0, 1);
     render->AddViewObject(&flat[1], 5, 1);
+    FakeViewObject terrain;   // app/NativeTerrainView.cpp's, before the static view
+    int terrainDraws = 0;     // without the city
+    terrain.draw = [&](SC4DrawContext&) {
+        if (platform::OwnsCityLock()) return void(host.follows = host.terrainReady);
+        ++terrainDraws;
+        CHECK(host.follows);
+    };
+    render->AddViewObject(&terrain, 2, 1);
 
     FakeModel fixed, moving;
     for (FakeModel* m : {&fixed, &moving}) {
@@ -1709,9 +1719,11 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                 CHECK(platform::Pictures().taken != platform::PictureCounts::kNone);   // the textures of the one that comes stay
                 step([&] { render->TakeViewMail(); publish(); });
                 CHECK(takes());
+                const int drawn = terrainDraws;
                 const std::vector<std::string> now = frame(false);
+                CHECK(terrainDraws > drawn);
+                step([&] { const std::uint32_t view = render->ViewPlace().second; render->TakeViewMail(); CHECK(render->ViewPlace().second == view); });   // once: also a step that comes at once
                 CHECK(frame(false) == now && render->PictureKept() && render->ScrollsFreely() && !render->ViewWaits(false));
-                step([&] { const std::uint32_t view = render->ViewPlace().second; render->TakeViewMail(); CHECK(render->ViewPlace().second == view); });   // once
                 city([&] { render->ForceFullRedraw(); });
                 CHECK(frame(true) == now);   // as one with the city shows it
                 return now;
@@ -1725,6 +1737,12 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             CHECK(whole([&] { uses(!withStore); }, true) == turned);
             CHECK(whole([&] { uses(withStore); }, true) == turned);
             CHECK(whole([] { cSC43DRender::CreateBackingStore(); }, false) == turned);
+            uses(!withStore);   // the switch goes back between the answer's coming and its picture: that is asked for as well
+            CHECK(frame(false) == turned);
+            step([&] { render->TakeViewMail(); publish(); });
+            CHECK(takes());
+            uses(withStore);
+            CHECK(whole([] {}, true) == turned);
             if (withStore) CHECK(whole([&] { uses(false); }, true) == turned);
             CHECK(whole([&] {   // no light for the kept picture, which has no store: not drawn, and not from the city either
                 render->GetDrawContext()->SetSceneLight(nullptr);

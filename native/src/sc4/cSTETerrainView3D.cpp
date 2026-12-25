@@ -1183,7 +1183,7 @@ void cSTETerrainView3D::SetFeed(TerrainFeed* feed) {
     Shared& s = S();
     if (s.ground) s.refill = true;
     s.ground = nullptr;
-    if (s.refill && s.feed) TakeLevelCells(*s.feed);   // the rest is filled at the next draw
+    if (s.refill && s.feed) TakeLevelCells(s.feed->levelled);   // the rest is filled at the next draw
     s.feed = feed;
     if (!feed) return;
     for (std::size_t z = 0; z < s.levelCellInfos.size(); ++z)
@@ -1242,7 +1242,9 @@ void cSTETerrainView3D::Follow(scene::GroundDrawing* ground) {
         if (!ground) s.refill = true;
         s.ground = ground;
         if (ground) {   // the levelled cells stay as the live terrain left them, the rest is taken once more
-            if (std::exchange(s.refill, false) && s.feed) TakeLevelCells(*s.feed);
+            const bool refill = std::exchange(s.refill, false);
+            if (ground->link.Lost()) TakeLevelCells({});   // all is sent anew, and of one that is gone by then nothing would be heard
+            else if (refill && s.feed) TakeLevelCells(s.feed->levelled);
             ground->news.All();
             ground->news.levels.clear();
             ground->news.wantLevels = true;
@@ -1318,16 +1320,16 @@ void cSTETerrainView3D::Refill() {
     MarkTextureSpanInfoDirty(0, all.bottom - 1);
     SetLightingUpdateRect(nullptr);
     viewDirty_ = true;
-    if (s.feed) TakeLevelCells(*s.feed);
+    if (s.feed) TakeLevelCells(s.feed->levelled);
 }
 
 // Only the cells that differ: the others keep the texture coordinates of the view they were levelled in, as in the original.
-void cSTETerrainView3D::TakeLevelCells(const TerrainFeed& feed) {
+void cSTETerrainView3D::TakeLevelCells(const std::map<std::pair<int, int>, scene::LevelCell>& levelled) {
     Shared& s = S();
     for (std::size_t z = 0; z < s.levelCellInfos.size(); ++z)
         for (std::size_t n = s.levelCellInfos[z].size(); n-- > 0;)
-            if (const int x = static_cast<int>(s.levelCellInfos[z][n].column); !feed.levelled.count({static_cast<int>(z), x})) TakeLevelQuad(x, static_cast<int>(z));
-    for (const auto& [at, cell] : feed.levelled)
+            if (const int x = static_cast<int>(s.levelCellInfos[z][n].column); !levelled.count({static_cast<int>(z), x})) TakeLevelQuad(x, static_cast<int>(z));
+    for (const auto& [at, cell] : levelled)
         if (float height = 0.0f; !CellLevelHeight(cell.x, cell.z, height) || height != cell.height) PutLevelQuad(cell);
 }
 

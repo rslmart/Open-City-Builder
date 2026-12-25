@@ -55,6 +55,7 @@ struct StubRender3D final : IRender3DHost {
         return hit;
     }
     bool ReadyTerrainForPicture(sc4::cSC43DRender& render) override { CalloutView::FollowView(render.ViewPlace()); return ReadyTerrainView(render); }
+    void FollowGroundCopy() override { if (!sc4::cSTETerrainView3D::Follows()) FollowStepGround(); }
     void FollowDrawnView(sc4::cSC43DRender& render) override { CalloutView::FollowView(render.ViewPlace()); native::FollowDrawnView(render); }
     void DrawnViewChanged() override { sc4::cSC4CompassWinProc::RefreshShown(); }
     void FinishViewModels() override { if (NativeModelLoaderHoldsPicture()) NativeModelLoaderPiece(); }   // the main thread's call is whole

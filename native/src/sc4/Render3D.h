@@ -233,6 +233,9 @@ public:
     virtual float TerrainAltitudeAtVertex(int x, int z) { (void)x; (void)z; return 0.0f; }
     // Port (built-in mod "simthread"), with the city: makes the terrain view ready to be drawn without it. False: it cannot be.
     virtual bool ReadyTerrainForPicture(sc4::cSC43DRender&) { return true; }
+    // ... and after a picture drawn with it, while the steps go on: from here on the terrain view goes by the copy, however old, as no picture
+    // without the city may read the terrain itself.
+    virtual void FollowGroundCopy() {}
     // Before the main thread draws, with the city, a view that no step has brought: a new load's first models, where they are still coming in pieces.
     virtual void FinishViewModels() {}
     // Without the city, before every picture: what is drawn in it within the rows in view goes by the drawing's own view as it is now.

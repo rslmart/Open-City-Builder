@@ -3463,8 +3463,9 @@ bool cSC43DRender::DrawMovingView(bool settlesShake) {
     MirrorView();
     CopyMovingView(sceneCheck ? &serial : nullptr);
     kept_ = keptStored_ = turnView_ && mbBackingStoreEnabled && backingStoreValid_;
-    for (DirtyRectangleQueueItem& item : dirtyRectangles_)   // the city's models: the drawing may drop the queue without it (ShowStepView)
-        if (turnView_ && !WantsCity() && item.model) item.kind = kViewUpdateDirtyRectPartial, std::exchange(item.model, nullptr)->Release();
+    if (turnView_ && !WantsCity())
+        for (DirtyRectangleQueueItem& item : dirtyRectangles_)   // the city's models: the drawing may drop the queue without it (ShowStepView)
+            if (item.model) item.kind = kViewUpdateDirtyRectPartial, std::exchange(item.model, nullptr)->Release();
     keptKey_ = KeyOf(*drawContext_);
     platform::PictureTaken(kept_);
     ShowShake();
@@ -3685,9 +3686,10 @@ bool cSC43DRender::DrawKept() {
 }
 
 // Else a debugging switch wants the city (WantsCity), or a whole picture is asked for (AsksWhole). A tile of the ground that is missing is no
-// reason: a whole packet has every one (cGroundScene::Begin), and without it the rest is drawn.
+// reason: a whole packet has every one (cGroundScene::Begin), and without it the rest is drawn. Nor is a store that is to be filled from a step's
+// picture, taken and not drawn yet: that picture answers what was asked for, before the city may go on (taken_).
 bool cSC43DRender::PictureKept() const {
-    return !WantsCity() && kept_ && stepsStatics_ && keptKey_ == KeyOf(*drawContext_) && keptStored_ == mbBackingStoreEnabled && (!keptStored_ || backingStoreValid_) && ground_;
+    return !WantsCity() && kept_ && stepsStatics_ && keptKey_ == KeyOf(*drawContext_) && keptStored_ == mbBackingStoreEnabled && (!keptStored_ || backingStoreValid_ || takesStep_) && ground_;
 }
 bool cSC43DRender::WantsCity() const { return !KeepsPictures() || drawContext_->ShowsBoundingBoxes(); }
 
@@ -4572,6 +4574,10 @@ void cSC43DRender::Draw() {
         if (!WantsCity()) return void(kept_ = false);   // no light for it: from the next frame on there is none
         city.emplace(platform::CityName("picture"));
     }
+    struct GroundCopy {   // before the city goes, also where this picture found no whole copy and was drawn from the terrain itself
+        const bool on;
+        ~GroundCopy() { if (on) Render3DHost()->FollowGroundCopy(); }
+    } const copy{movers_ && platform::CityRunsAlone()};
     movingStats.open = false;
     if (movers_) TakeCameraMail(), TakeCityView();
     kept_ = stepsStatics_ = takesStep_ = awaitsStep_ = false;   // until this picture is one

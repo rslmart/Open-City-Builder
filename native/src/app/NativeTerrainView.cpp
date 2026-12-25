@@ -434,6 +434,13 @@ private:
     sc4::TerrainFrustumPlanes draw_, view_;
 };
 
+// Without the city nothing is drawn from the terrain itself. cSC43DRender::Draw leaves no view that would (FollowGroundCopy); this is the last stop.
+bool GroundIsOurs() {
+    if (sc4::cSTETerrainView3D::Follows() || platform::OwnsCityLock()) return true;
+    platform::ThreadCheckFail("the terrain is drawn without the city, and not from its copy");
+    return false;
+}
+
 // Built-in mod "simthread": the terrain is drawn from the drawing's copy of it. The lock is still held, so that what was written
 // after the packet is in the picture too: only the rectangles that changed are drawn again, and each must show its last change.
 // False: there is no copy.
@@ -473,6 +480,7 @@ public:
             }
         }
         if (!platform::tPreparingPicture) FollowGround(view_, draw.Zoom(), draw.Rotation());   // else ReadyTerrainView did
+        if (!GroundIsOurs()) return;
         view_.Update(draw);
         if (std::getenv("SC4_DEBUG")) {
             static int cull = 0;
@@ -659,7 +667,7 @@ bool ReadyTerrainView(sc4::cSC43DRender& render) {
 }
 void FollowDrawnView(sc4::cSC43DRender& render) {
     if (!g_groundScene) return;
-    if (!g_terrainView || !g_terrainView->Follows() || g_terrainView->Terrain() != &g_groundScene->Terrain()) return g_groundScene->drawing.Build();
+    if (!g_terrainView || !g_terrainView->Follows() || !g_groundScene->drawing.HasTerrain() || g_terrainView->Terrain() != &g_groundScene->Terrain()) return g_groundScene->drawing.Build();
     NoteView(render);
     g_terrainView->ComputeViewFrustumOptimizationInfo(DrawContext(*render.GetDrawContext(), *render.GetViewUtilities(), 0));
     scene::ViewRows rows;
@@ -677,7 +685,7 @@ void PrepareTerrainView() {
 void LoadTerrainSceneTexture(std::uint32_t instance) { g_viewHost.LoadTerrainTexture(instance); }
 
 void DrawTerrainViewTexturedQuad(SC4DrawContext& dc, std::uint32_t x, std::uint32_t z, const float* uvs, float alpha, bool force) {
-    if (!g_terrainView) return;
+    if (!g_terrainView || !GroundIsOurs()) return;
     sc4::TerrainSurfacePoint quad[4];
     const std::uint16_t* indices = g_terrainView->TexturedTerrainQuad(x, z, uvs, alpha, force, quad);
     if (!indices) return;

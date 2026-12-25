@@ -305,6 +305,33 @@ int main() {
             }
             if (failures > 10) break;
         }
+        {   // The changes went over the link's limit: a picture is drawn live, and by its end the view goes by the copy again, older as that is. The
+            // next packet has it all; a cell that was levelled for the live picture and no longer is stands level nowhere.
+            view.RemoveCellLevelling(40, 5);
+            ground->drawing.link.Remove(ground->drawing.link.Insert(new scene::LightResource, 1u << 30));
+            CHECK(!ground->CatchUp(view.CityState(zoom, rotation)));
+            view.Follow(nullptr);
+            view.LevelCell(40, 5, 77.0f);
+            Draw(zoom, rotation, false);
+            view.Follow(&ground->drawing);
+            view.RemoveCellLevelling(40, 5);
+            city.Change();
+            ground->Extract({}, {}, nullptr, view.CityState(zoom, rotation));
+            std::uint64_t copied = 0;
+            {
+                const WithoutCity away;
+                const platform::CityFreePart part;
+                CHECK(ground->drawing.Take());
+                view.TakeGround();
+                copied = Draw(zoom, rotation, false);
+            }
+            CHECK(ground->CatchUp(view.CityState(zoom, rotation)));
+            view.TakeGround();
+            const char* what = "";
+            int x = 0, z = 0;
+            CHECK(view.DifferencesFromTerrain(what, x, z) == 0 && copied != 0);
+            if (*what) std::printf("over the limit: %s at %d, %d\n", what, x, z);
+        }
         // The pipes: drawn without the city, while it changes, as they are with it, from the cells that went with the packet.
         host.pipes = true;
         int changed = 0;

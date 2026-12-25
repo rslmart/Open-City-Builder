@@ -28,6 +28,7 @@
 #include <array>
 #include <cstdint>
 #include <list>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -493,7 +494,7 @@ private:
     void Refill();
     static void PutLevelQuad(int x, int z, float height);
     static void PutLevelQuad(const scene::LevelCell& cell);   // with its light
-    static void TakeLevelCells(const TerrainFeed& feed);
+    static void TakeLevelCells(const std::map<std::pair<int, int>, scene::LevelCell>& levelled);
     static bool TakeLevelQuad(int x, int z);
     void DrawSubsetCommon(const TerrainFrustumCull& c, const std::vector<std::int32_t>& cs, const std::vector<std::int32_t>& ce,
                           const std::vector<std::uint8_t>& vis, TerrainRect r, ITerrainDrawContext& dc, bool rowsFromView);
