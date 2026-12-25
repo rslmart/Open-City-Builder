@@ -124,7 +124,7 @@ static void ReadsSideBySide(const std::filesystem::path& root) {
                 longest = std::max(longest, Clock::now() - start);
             }
             reader.join();
-            beside = longest * 2 < unpacking;
+            beside = longest > Clock::duration::zero() && longest * 2 < unpacking;
         }
         CHECK(beside);
         int turn = 0;   // interrupted, and in pieces

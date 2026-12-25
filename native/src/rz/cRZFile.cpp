@@ -136,7 +136,7 @@ void cRZFile::NoteErrno() { lastError_ = errno; }
 
 bool cRZFile::Open(int access, int creation, int shareFlags) {
     if (IsOpen()) return true;
-    if (access != 1 && !reading_.expired()) {   // port: nobody writes into what an old read of this object still reads
+    if (access != 1 && !reading_.expired()) {   // port: nobody writes into what an old read of this object still reads (the last opening's reads only)
         lastError_ = EBUSY;
         return false;
     }
