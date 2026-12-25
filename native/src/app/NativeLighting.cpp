@@ -387,6 +387,7 @@ void NativeSetClockHour(int hour) {
 }
 
 bool NativeClockTime(std::uint32_t& hour, std::uint32_t& minute) {
+    platform::AssertCityOwner("NativeClockTime");
     sc4::cSC4City* city = HostCity();
     cIGZUnknown* object = city ? city->GetComponent(sc4::CityComponent::Clock24Hour) : nullptr;
     void* raw = nullptr;
@@ -398,6 +399,7 @@ bool NativeClockTime(std::uint32_t& hour, std::uint32_t& minute) {
 }
 
 int NativeClockHour() {
+    platform::AssertCityOwner("NativeClockHour");
     sc4::cSC4City* city = HostCity();
     cIGZUnknown* object = city ? city->GetComponent(sc4::CityComponent::Clock24Hour) : nullptr;
     void* raw = nullptr;

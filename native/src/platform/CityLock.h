@@ -426,6 +426,7 @@ struct CityNamedScope {
 class CityExclusive {
 public:
     explicit CityExclusive(CityName name) : name_(name) {
+        if (!name) ThreadCheckFail("a named take of the city without a name (platform/CityNames.h)");
         CityLockState& s = CityLockData();
         const bool threaded = s.worker.load(std::memory_order_acquire), timed = threaded && s.exclusive == 1 && PerfLogOn();   // 1: named_ alone
         if (timed) goes_ = PerfNowMs();

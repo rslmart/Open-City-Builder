@@ -40,7 +40,7 @@ public:
         if (!use_) NotOnTheList();
     }
     constexpr explicit operator bool() const { return use_ != nullptr; }
-    constexpr const char* Text() const { return use_->name; }
+    constexpr const char* Text() const { return use_ ? use_->name : "none"; }
     constexpr bool operator==(const CityName&) const = default;
 
 private:
