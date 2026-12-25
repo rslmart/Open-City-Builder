@@ -1607,6 +1607,7 @@ void Frame(bool ordinary) {   // ordinary: one of the game's own loop, or of a s
     if (turn) FrameTurn(byTurns);
     if (!turn) {   // the city view's picture and the windows over it, without the city (a running script takes it for its tick first)
         native::TickScriptsWithoutTurn(wants, native::InputHeld(), &native::ScriptsRun, &native::HandleToolEvents, gMessages2, &native::TickScriptServer, &LeaveCity);
+        native::PumpToolTicks(16);
         native::TickWindows(false);
         InvalidateTree(gMgr->GetMainWindow());
     }

@@ -1008,8 +1008,7 @@ int main() {
         CHECK(proc->DoMessage(&other));
         CHECK(proc->PendingUpdate());
         FakeMessage2 tick(0x86ad10ee);
-        proc->HideWindow();   // closed: a refresh asks nothing of the city, and for no turn
-        CHECK(!proc->WantsTick());
+        proc->HideWindow();   // closed: a refresh asks nothing of the city
         const int asked = host.asked;
         CHECK(proc->DoMessage(&tick));
         CHECK(!proc->PendingUpdate());
@@ -1018,9 +1017,9 @@ int main() {
         CHECK(proc->DoMessage(&tick));
         proc->ShowWindow();
         proc->Update();
-        CHECK(proc->PendingUpdate() && proc->WantsTick());
+        CHECK(proc->PendingUpdate());
         CHECK(proc->DoMessage(&tick));
-        CHECK(!proc->PendingUpdate() && !proc->WantsTick());
+        CHECK(!proc->PendingUpdate());
         // open: copied, not read while shown (TestHost::Budget); nothing of a city that is gone is kept
         CHECK(host.asked > asked);
         host.budget = nullptr;
@@ -1091,7 +1090,7 @@ int main() {
             CHECK(sheet() == got);
             proc->Update();        // the view's, on the funds message
             proc->DoMessage(&funds);   // its own
-            CHECK(!proc->WantsTick());
+            CHECK(!proc->PendingUpdate());
             wait([&] { return shownBy() == so + 1; });
             CHECK(sheet() != got);
             // one read for the two notices: whatever that answer asked for is made before this call, and answered with it

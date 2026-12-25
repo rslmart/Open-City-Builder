@@ -116,10 +116,12 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         if (!held) PublishStepPicture();
         const auto* messages = static_cast<const cGZMessageServer2*>(SL::spMS2);
         const sc4::cSC43DRender* render = CityRenderer();
+#if defined(OCB_THREADCHECK)
+        if (AnimatesAny(&TicksInTurns)) platform::ThreadCheckFail("an animated window needs a turn (platform/MainSide.h, TicksWithoutCity)");   // none asks for one
+#endif
         platform::CityCauses() = (messages && messages->HoldsNow() ? platform::Bit(platform::TurnCause::Held) : 0) |
                                  (messages && messages->HoldsLater() ? platform::Bit(platform::TurnCause::Later) : 0) |
                                  (messages && messages->HoldsCall() ? platform::Bit(platform::TurnCause::Camera) : 0) |
-                                 (AnimatesAny(&TicksInTurns) || ToolTicks() ? platform::Bit(platform::TurnCause::Ticks) : 0) |
                                  (render ? render->PictureCauses() & ~(held ? platform::kLoadCauses : 0u) : 0);
         if (platform::PerfLogOn()) {
             CountSceneMemory();
