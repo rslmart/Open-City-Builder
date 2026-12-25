@@ -2105,8 +2105,7 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
         CHECK(frames([&] { return heard.find("app:up") != std::string::npos && done(); }));
         CHECK(took(heard) == "app:down82/4 dialog:65/8 dialog:97/8 closed/4 app:up81/1 " && took(log.heard) == "s:key/4.0 s:keyup/1.0 " && dialogDraws);
         // the characters of a tool that hears them, in order with the keys: Windows sends the key's behind it
-        log.hearsChars = true;
-        queue.Push({.kind = platform::ToolEventKind::Call, .call = [] {}});
+        queue.Push({.kind = platform::ToolEventKind::Call, .call = [&log] { log.hearsChars = true; }});
         CHECK(frames([&] { return queue.State().chars; }) && frames(done));
         took(log.heard);
         static int takes;
@@ -2136,7 +2135,6 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
         CHECK(frames(done) && rightUp(0).empty() && rightUp(2).empty());
         fakeinput::Right(false, 20);
         CHECK(frames(done) && !mgr.GZGetCapture() && takes == 0);
-        log.hearsChars = false;
         {   // A click behind a zoom's or a turn's key waits for the new view's picture, and all that comes after it: nobody takes the city for that.
             Move(20);
             CHECK(frames(done));
@@ -2145,6 +2143,7 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
                 { const platform::CityExclusive city("test"); what(); }
                 takes = before;
             };
+            own([&] { log.hearsChars = false; });
             const auto told = [&](std::string& what) { std::string all; own([&] { all.swap(what); }); return all; };
             const auto asked = [&](bool city = false) { host.viewWaits = true, host.showsCityView = !city; };   // ... and the city has it, not the picture
             const auto shown = [&] { host.viewWaits = false, host.showsCityView = true; };
@@ -2556,8 +2555,9 @@ void TestPlayersWork(cSC4View3DWin& view, ToolThread& hooks, FakeHost& host) {
 
     hooks.stops = false;
     const auto wait = [](auto&& until) {
-        for (const double limit = platform::PerfNowMs() + 5000; !until() && platform::PerfNowMs() < limit;) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        return until();
+        for (const double limit = platform::PerfNowMs() + 5000; !until(); std::this_thread::sleep_for(std::chrono::milliseconds(1)))
+            if (platform::PerfNowMs() > limit) return false;
+        return true;
     };
     cGZMessage escape = button(0x4bb92c1f);
     CHECK(view.HearsFree(escape));
@@ -2621,8 +2621,9 @@ void TestMissionTexts(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host) {
 
 void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, ControlLog& log) {
     const auto wait = [](auto&& until) {
-        for (const double limit = platform::PerfNowMs() + 5000; !until() && platform::PerfNowMs() < limit;) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        return until();
+        for (const double limit = platform::PerfNowMs() + 5000; !until(); std::this_thread::sleep_for(std::chrono::milliseconds(1)))   // asked once: a second wake has the city again
+            if (platform::PerfNowMs() > limit) return false;
+        return true;
     };
     const auto done = [&] {   // the last one is off the queue before it is handled: whoever handles it has the city until then
         if (!platform::ToolEventQueue().Empty()) return false;
