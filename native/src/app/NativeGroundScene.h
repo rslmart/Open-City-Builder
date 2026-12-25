@@ -30,7 +30,8 @@ inline bool GroundIsAway() { return platform::OnMainThread() && !platform::OwnsC
 // The ground's copy while the windows are painted (a scroll, the view's visible terrain, the mini map's outline, the tilted camera's
 // range), and for all that the main thread asks without the city. Null: with the city and not painting (input, tools and ticks ask the
 // live terrain), the mod off, or no copy that is whole and of this picture; then the live terrain answers, and such a pick is counted.
-// But not while GroundIsAway (a city whose first picture has not come): then there is no ground.
+// But not while GroundIsAway (a city's first picture has not come, or its changes went over the limit and the next whole packet has not):
+// then there is no ground.
 inline std::optional<scene::GroundDrawing::Surface> PaintedGround() {
     if (!g_groundScene || !(platform::Painting() || GroundIsAway())) return std::nullopt;
     const bool whole = g_groundScene->HasSurface();

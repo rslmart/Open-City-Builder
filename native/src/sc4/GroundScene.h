@@ -62,11 +62,6 @@ public:
         if (terrain_.Vertices().size() != static_cast<std::size_t>(vertsX) * static_cast<std::size_t>(vertsZ)) {   // shut down
             return Outdated();
         }
-        scene::GroundPicture& picture = drawing.link.PacketBody();   // these also of one that is empty: the drawing keeps the tiles it has (KeepsSurface)
-        picture.vertsX = vertsX;
-        picture.vertsZ = vertsZ;
-        picture.lowest = terrain_.MinHeight();
-        picture.highest = terrain_.MaxHeight();
         bool everything = !begun_ || vertsX != vertsX_ || vertsZ != vertsZ_;
         for (const Layer& layer : layers_) everything |= layer.changes.all;
         everything |= drawing.link.Lost();
@@ -97,7 +92,12 @@ public:
             layer.changes.Clear();
         }
         if (everything) drawing.link.EndBaseline();
+        scene::GroundPicture& picture = drawing.link.PacketBody();
+        picture.vertsX = vertsX;
+        picture.vertsZ = vertsZ;
         picture.light = lighting ? lighting->ModelLightRevision() : 0;
+        picture.lowest = terrain_.MinHeight();
+        picture.highest = terrain_.MaxHeight();
         picture.hill = lighting ? lighting->HillShade() : scene::HillShade{};
         picture.shadows.Set(shadowView);
         picture.decals.Set(decalView);
@@ -163,9 +163,9 @@ public:
         drawing.sentLight = 0;
         if (platform::OnMainThread()) least_ = serial_;
     }
-    // Main thread: the drawing has a whole ground. With the city it has to be that of the last turn's packet or a newer one; without, the
-    // last whole one there was.
-    bool HasSurface() { return platform::OwnsCityLock() ? drawing.HasSurface(least_) : drawing.KeepsSurface(); }
+    // Main thread: the drawing has a whole ground. With the city it has to be that of the last turn's packet or a newer one; without, that
+    // of the picture that is kept.
+    bool HasSurface() { return drawing.HasSurface(platform::OwnsCityLock() ? least_ : 0); }
 
     struct Count {
         unsigned prepared = 0, live = 0;   // pictures drawn from the prepared arrays / from the live city after all

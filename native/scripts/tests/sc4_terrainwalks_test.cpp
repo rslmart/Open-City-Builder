@@ -139,14 +139,16 @@ int main() {
     CHECK(ground.HasSurface());
     ground.drawing.Prepare();
     Compare(terrain, view, ground);
-    {   // Without the city the main thread has the copy, whatever it does; with it the live terrain, but for a paint. So also under a packet that
-        // lists nothing: the changes went over the limit twice, and nobody took the whole one between.
+    {   // Without the city the main thread has the copy, whatever it does; with it the live terrain, but for a paint. Under a packet that lists
+        // nothing (the changes went over the limit twice, and nobody took the whole one between) there is no ground until the next whole one: the
+        // tiles are then of one moment and the packet's range of heights of another.
         native::g_groundScene = &ground;
         const auto away = [&](bool there) {
+            const float highest = terrain.MaxHeight(), altitude = terrain.GetAltitudeAtVertex(50, 50);
             const WithoutCity window;
             const auto copy = native::PaintedGround();
             CHECK(window.Open() && native::GroundIsAway() && copy.has_value() == there);
-            if (copy) CHECK(copy->CellsX() == 70 && copy->Altitude(20, 20) == 150.0f && copy->in.highest == terrain.MaxHeight());
+            if (copy) CHECK(copy->CellsX() == 70 && copy->Altitude(50, 50) == altitude && copy->in.highest == highest);
         };
         const auto over = [&] { ground.drawing.link.Remove(ground.drawing.link.Insert(new scene::LightResource, 1u << 30)); };
         CHECK(!native::GroundIsAway() && !native::PaintedGround());
@@ -154,13 +156,18 @@ int main() {
         over();
         step.Run();
         CHECK(!ground.drawing.link.Lost());
+        const float before = terrain.MaxHeight();
+        terrain.SetAltitudeAtVertex(50, 50, 900.0f);   // or as high as it may be
+        terrain.FindMinAndMaxHeights();   // as the terrain's tools do
+        CHECK(terrain.MaxHeight() > before);
         over();
         ground.Extract({}, {}, nullptr);
         ground.drawing.Prepare();
         CHECK(ground.drawing.link.Lost() && !ground.HasSurface());
-        away(true);
+        away(false);
         Picture(ground);
         Compare(terrain, view, ground);
+        away(true);
         ground.drawing.Drop();
         away(false);   // as before a city's first picture: no ground, and not the live one
         native::g_groundScene = nullptr;
