@@ -2606,7 +2606,7 @@ void TestMissionTexts(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host) {
     panel->ChildAdd(progress);
     cIGZWin* const before = std::exchange(View3DWinTestAccess::MissionPanel(view), panel);
     const auto state = std::exchange(host.missionState, {.active = true, .hasCondition = true, .condition = cRZString("Reach Target"),
-                                                          .progress = cRZString("Target \x01" "2\x02 of 3")});   // a name that the window cuts
+                                                          .progress = cRZString("Target 2 of 3")});
     const bool manager = std::exchange(host.missionManager, true);
     cRZMessage2Standard next;   // the next target, as a copy of the message: without its situation
     next.SetType(0xac083d7d);

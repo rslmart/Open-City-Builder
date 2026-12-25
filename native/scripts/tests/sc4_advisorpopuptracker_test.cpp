@@ -796,7 +796,6 @@ void TestShowDialog() {
     Advice advice;
     advice.refs = 0;
     advice.flags = kAdvisorPopupAdviceFlagQueued;
-    advice.title = cRZString("\x01TITLE\x02");
     advice.mood = 3;
     tracker.Pending().emplace_back(&advice);
     cRZMessage2Standard tick;
@@ -815,7 +814,7 @@ void TestShowDialog() {
     CHECK(host.pauses == 2);
     CHECK(rig.scriptWindow.procs.size() == 1);
     CHECK(rig.scriptWindow.procs[0] == static_cast<gz::cIGZWinProc*>(&tracker));
-    // SetupDialog built the page: the title (a name that the page cuts, sc4/FittedName.h) in bold, the message plain, the mood palette and the fill colour.
+    // SetupDialog built the page: the title in bold, the message plain, the mood palette and the fill colour.
     CHECK(rig.html.baseUrl == "sc4://");
     CHECK(rig.html.document ==
           "<HTML><HEAD></HEAD><BODY TEXT=\"#394472\" BGCOLOR=\"#123456\" LINK=\"#0000ff\">"

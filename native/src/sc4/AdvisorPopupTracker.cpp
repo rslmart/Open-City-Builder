@@ -11,7 +11,6 @@
 #include "platform/TurnCause.h"
 #include "rz/cRZMessage2Standard.h"
 #include "rz/cRZVariant.h"
-#include "sc4/FittedName.h"
 #include "sc4/WinLocationSaver.h"
 
 namespace sc4 {
@@ -314,7 +313,6 @@ void cSC4AdvisorPopupTracker::SetupDialog(cIGZWin* dialog, cISC4Advice* advice) 
                      advice->GetTextTitle().ToChar(), titleBold ? "</B>" : "", messageName.ToChar(),
                      static_cast<int>(messageSize), messageBold ? "<B>" : "", advice->GetTextMessage().ToChar(),
                      messageBold ? "</B>" : "");
-        CutMarkedNames(page);
         html->SetDocument(std::string(page.ToChar(), page.Strlen()), cRZString(kAdvisorPopupBaseUrl));
 
         // Grow the dialog by the document height (plus the padding) and clamp it to the maximum dialog height (i386 0x0025fc6c:

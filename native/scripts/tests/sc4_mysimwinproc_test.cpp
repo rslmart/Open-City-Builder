@@ -1206,7 +1206,6 @@ int main() {
 
     // ---- the stat page: wealth pips, age, home, job, title, EQ/HQ and the bio ----
     sim2.wealth = 2;
-    sim2.job = cRZString("\x01Job\x02");   // as the simulation thread hands on a name that a window cuts (sc4/FittedName.h)
     proc->SetMySimStatWindow();
     CHECK_EQ(proc->Mode(), 2u);
     CHECK_EQ(static_cast<FakeWindow*>(controls->GetChildWindowFromIDRecursive(kMySimStatWealth))

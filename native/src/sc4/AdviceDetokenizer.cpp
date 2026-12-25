@@ -189,7 +189,7 @@ bool AdviceDetokenizerFunction(const cIGZString& tokenIn, cIGZString& out, void*
         cISC4Advisor* advisor = advice ? system->GetAdvisor(advice->GetAdvisorID()) : nullptr;
         if (advisor) {
             cRZString name(advisor->GetPersonalName());
-            FitName(name);   // RZ::WCM() vslot 0x14 SystemFont, font vslot 0xc8 FormatForEllipsis
+            FitName(name);   // 200 pixels; RZ::WCM() vslot 0x14 SystemFont, font vslot 0xc8 FormatForEllipsis
             out.Copy(name);
             return true;
         }

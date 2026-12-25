@@ -688,8 +688,7 @@ void cSC4MySimWinProc::SetMySimStatWindow() {
         nsGZWinUtils::SetWindowCaption(controls, kMySimStatAge, texts.age);
         nsGZWinUtils::SetWindowCaption(controls, kMySimStatHome, texts.home);
         nsGZWinUtils::SetWindowCaption(controls, kMySimStatJobTitle, texts.jobTitle);
-        cRZString job(texts.job);
-        nsGZWinUtils::SetWindowCaption(controls, kMySimStatJob, CutMarkedNames(job, false));
+        nsGZWinUtils::SetWindowCaption(controls, kMySimStatJob, texts.job);
         if (texts.hasEQ) nsGZWinUtils::SetWindowCaption(controls, kMySimStatEQ, texts.eq);
         if (texts.hasHQ) nsGZWinUtils::SetWindowCaption(controls, kMySimStatHQ, texts.hq);
         nsGZWinUtils::SetEditText(controls, kMySimStatBio, texts.bio);

@@ -640,8 +640,8 @@ public:
         unknown->Release();
         return regional != nullptr;
     }
-    // The job building's name, cut to the width as an adviser's (the only caller asks for its 200 pixels).
-    void FitTextToWidth(cIGZString& text, int) override { sc4::FitName(text); }
+    // The job building's name ellipsized to the width, as an adviser's name is (sc4/FittedName.h).
+    void FitTextToWidth(cIGZString& text, int width) override { sc4::FitName(text, width); }
     bool GamePaused() override { cSC4Simulator* s = Simulator(); return s && s->IsAnyPaused(); }
     // --- UI / effects ---
     bool CameraLookAt(const float pos[3], bool zoomIfFar) override { return NativeCameraLookAt(pos, zoomIfFar); }
