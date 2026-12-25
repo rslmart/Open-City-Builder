@@ -312,7 +312,7 @@ public:
     // Made when the tape is played, on the context that plays it; without a tape at once.
     template <class Call>
     void CallLater(const Call& call) {
-        if (tape_) return tape_->Put([=](SC4DrawContext& c, std::byte*) { call(c); });
+        if (tape_) return tape_->Put([=](SC4DrawContext& c, Tape::Data) { call(c); });
         call(*this);
     }
 
