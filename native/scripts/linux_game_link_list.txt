@@ -178,6 +178,7 @@ src/sc4/Advisor.cpp
 src/sc4/AuraSimulator.cpp
 src/sc4/cSC4SimGrid.cpp
 src/sc4/Lot.cpp
+src/sc4/LotFill.cpp
 src/sc4/SCProperty.cpp
 src/sc4/SLString.cpp
 src/gz/BufferResource.cpp
