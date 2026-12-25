@@ -2253,6 +2253,16 @@ int main() {
                 maker->DoMessage(&picture);
                 change(none);   // a save's picture has the whole city, whatever waited
                 CHECK(!maker->FilterWalkWaiting() && !shown(1));
+                maker->EndWholeCityLoads();
+                change(all);
+                change(none);
+                const std::uint32_t ground = host.TerrainCellFlags(60, 60);
+                host.networkFlags[made[3]] = 0;
+                CHECK(maker->FinishFilterWalk() && !maker->FilterWalkWaiting() && host.TerrainCellFlags(60, 60) != ground);   // a save that keeps its old picture
+                host.networkFlags[made[3]] = 0x4000;
+                change(all);
+                change(none);
+                CHECK(maker->FinishFilterWalk() && !maker->FinishFilterWalk());
             }
             std::vector<std::uint32_t> result;
             for (int i : {0, 1, 3, 4}) result.push_back(made[static_cast<std::size_t>(i)]->flags << 1 | (shown(i) ? 1u : 0u));
