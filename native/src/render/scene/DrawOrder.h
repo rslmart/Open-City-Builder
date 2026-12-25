@@ -25,11 +25,12 @@ inline void NumberByContent(std::uint32_t texture, const std::uint8_t* pixels, s
 
 // (0x100764240 / 0x100764c54): the projected half extent plus the projected centre, rounded to 1/65535, mixed with the model's own
 // sort value: key = round(value * 65535) + (sortValue & 0xffff0000) + sortValue * 0x10000. projection: the gradient of the viewport
-// Z along world x / y / z, and the Z of the world origin plus one.
+// Z along world x / y / z, and the Z of the world origin plus one. The half extent is of the products' absolute values, as in
+// Windows (0x007c2eb0).
 inline std::uint32_t DepthKey(const cS3DBoundingBox& box, const float projection[4], std::uint32_t sortValue) {
-    const float extentX = std::fabs(box.max[0] - box.min[0]) * projection[0];
-    const float extentY = std::fabs(box.max[1] - box.min[1]) * projection[1];
-    const float extentZ = std::fabs(box.max[2] - box.min[2]) * projection[2];
+    const float extentX = std::fabs((box.max[0] - box.min[0]) * projection[0]);
+    const float extentY = std::fabs((box.max[1] - box.min[1]) * projection[1]);
+    const float extentZ = std::fabs((box.max[2] - box.min[2]) * projection[2]);
     const float centreX = (box.min[0] + box.max[0]) * 0.5f * projection[0];
     const float centreY = (box.min[1] + box.max[1]) * 0.5f * projection[1];
     const float centreZ = (box.min[2] + box.max[2]) * 0.5f * projection[2];

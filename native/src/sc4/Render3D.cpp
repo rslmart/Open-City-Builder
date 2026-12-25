@@ -2433,7 +2433,8 @@ void SortModelList(cSC4ModelSortElement* list, int count, bool frontToBack) { sc
 namespace {
 
 // The depth key the two view draws build for one element: its bounds and the model's own sort value (vslot 0x88).
-// withSortValue false: the depth alone (0x10076466a).
+// withSortValue false: the depth alone, for the second
+// and the third dynamic list (Windows 0x007c7a80).
 std::uint32_t ModelSortKey(const SC43DGridElement& element, const float* projection, bool withSortValue = true) {
     std::uint32_t sortValue = 0;
     if (withSortValue && element.model) element.model->GetSortValue(sortValue);
@@ -3894,7 +3895,7 @@ void cSC43DRender::CollectDynamicView() {
                         ((x - 1 - element->x0) | (x - x0 - 1)) < 0 && ((z - 1 - element->z0) | (z - z0 - 1)) < 0;
                     if (!overlaps) continue;
                     if ((flags & 0x8) == 0) {
-                        cSC4ModelSortElement entry{element->model, ModelSortKey(*element, projection, (flags & 0x1) == 0)};
+                        cSC4ModelSortElement entry{element->model, ModelSortKey(*element, projection, (flags & 0x101) == 0)};
                         if ((flags & 0x1) == 0) {
                             if ((flags & 0x100) == 0)
                                 modelSortFront_.push_back(entry);

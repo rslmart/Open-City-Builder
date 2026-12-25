@@ -129,7 +129,7 @@ public:
                 const Moving& m = in.moving[in.order[n]];
                 // drawn from the first of its quadrants that is in view
                 if (q.x > (m.x0 > in.x0 ? m.x0 : in.x0) || q.z > (m.z0 > in.z0 ? m.z0 : in.z0)) continue;
-                lists[m.list].push_back({&m, DepthKey(m.box, in.projection, m.list == 2 ? 0 : m.sortValue), m.kind == Moving::Kind::Recorded ? m.at + 1 : 0});
+                lists[m.list].push_back({&m, DepthKey(m.box, in.projection, m.list != 0 ? 0 : m.sortValue), m.kind == Moving::Kind::Recorded ? m.at + 1 : 0});
             }
         }
         for (std::vector<Entry>& list : lists) SortByKey(list.data(), static_cast<int>(list.size()), &list == lists);
