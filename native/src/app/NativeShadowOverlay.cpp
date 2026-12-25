@@ -367,10 +367,12 @@ public:
         static const bool enabled = std::getenv("SC4_NOSHADOWS") == nullptr;
         if (!enabled || !g_manager || !g_terrain) return;
         const ShadowColour light;
-        if (!platform::OnMainThread() && platform::CitySimThreadMode() == platform::SimThreadMode::Normal)   // a step's picture: the arrays that its ground packet makes
+        if (!platform::OnMainThread() && platform::CitySimThreadMode() == platform::SimThreadMode::Normal) {   // a step's picture: the arrays that its ground packet makes
+            MaskTexture();   // loaded here: the drawing has no city
             return context.CallLater([light](SC4DrawContext& playing) {
                 if (g_groundScene) Submit(playing, light, g_groundScene->drawing.shadows, true);
             });
+        }
         const ShadowInputs in = ReadInputs(light);
         ShadowArrays fresh;
         const scene::ShadowArrays* prepared = PreparedShadows(in);
