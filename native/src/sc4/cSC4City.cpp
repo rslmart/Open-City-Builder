@@ -602,23 +602,21 @@ bool cSC4City::SaveObliterated(cIGZPersistDBSegment* segment) const {
 // i386 0x0003046e: an alternate save (`reuse`), or a city whose flag is clear, takes the previous file's four records (the
 // first one decides; the other three are copied when they are there); otherwise, or when the file has none, the city is
 // rendered, and when that fails the stock picture is written (SC4WriteCityRegionViewThumbnail has written it too then).
-void cSC4City::WriteRegionViewThumbnail(cIGZPersistDBSegment& target, const cIGZString& sourceFile, bool reuse) {
+// Port: `all` takes the four behind them too, where the file has them (instances 4 to 7: sc4/RegionViewThumbnail.h).
+void cSC4City::WriteRegionViewThumbnail(cIGZPersistDBSegment& target, const cIGZString& sourceFile, bool reuse, bool all) {
     if (reuse) renderThumbnail_ = false;
     bool copied = false;
     if (!renderThumbnail_ && host_->FileExists(sourceFile)) {
         if (cIGZPersistDBSegment* old = host_->OpenSaveGame(sourceFile)) {
-            // type 0x8a2482b9 / 0x2026960b, group 0x4a2482bb, instances 0..3
-            static const cGZPersistResourceKey keys[4] = {
-                {0x8a2482b9, 0x4a2482bb, 0}, {0x2026960b, 0x4a2482bb, 1}, {0x8a2482b9, 0x4a2482bb, 2},
-                {0x2026960b, 0x4a2482bb, 3}};
-            auto copy = [&](const cGZPersistResourceKey& key) {
+            auto copy = [&](std::uint32_t instance) {
+                const cGZPersistResourceKey key{instance % 2 == 0 ? 0x8a2482b9u : 0x2026960bu, 0x4a2482bb, instance};
                 std::uint32_t size = old->GetRecordSize(key);
                 if (size == 0xffffffffu) return false;
                 std::vector<std::uint8_t> buffer(size);
                 return old->ReadRecord(key, buffer.data(), size) != 0 && target.WriteRecord(key, buffer.data(), size);
             };
-            if (copy(keys[0])) {
-                for (int i = 1; i < 4; ++i) copy(keys[i]);
+            if (copy(0)) {
+                for (std::uint32_t i = 1; i < (all ? 8u : 4u); ++i) copy(i);
                 copied = true;
             }
             host_->CloseSaveGame(old);

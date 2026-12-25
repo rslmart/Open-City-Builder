@@ -165,6 +165,10 @@ public:
 };
 
 // Collaborators of the city life cycle (new / load / save / close / quit) that are not recovered yet.
+// Port: where the region's pictures in a saved file come from (data 4 of the save's messages): the city is drawn; an alternate save, the original's: the
+// first four records of the city's own file; or all that this file has. None there: the city is drawn.
+enum class SavePictures : std::uint32_t { Drawn, Alternate, AllOfFile };
+
 struct AppCityHooks {
     // cSLString(group, instance): a localised UI string (LTEXT)
     std::function<std::string(std::uint32_t group, std::uint32_t instance)> loadText;
@@ -371,8 +375,8 @@ public:
     bool SaveCity(const cRZString& path, bool a) override;
     // Port (autosave, phase 10): the city written as SaveCity writes it, but to `destination`: the city's own file, its save path,
     // its name-changed flag and the neighbor cities' records are left alone, and the city's own file stays mounted.
-    bool SaveCityCopy(const cRZString& destination);
-    bool SaveCityTo(const cRZString& path, bool alternate, const cRZString* copyTo);   // SaveCity's body; copyTo: SaveCityCopy
+    bool SaveCityCopy(const cRZString& destination, sc4::SavePictures pictures);
+    bool SaveCityTo(const cRZString& path, sc4::SavePictures pictures, const cRZString* copyTo);   // SaveCity's body; copyTo: SaveCityCopy
     void SavePreferences() override;                               // @ 0x10000f670
     void ReadPreferences();                                        // @ 0x10000f35c
     void EnableFullGamePauseOnAppFocusLoss(bool enable) override;   // @ 0x10000f2ba

@@ -421,7 +421,8 @@ public:
             std::printf("save: thumbnails for %s (city %p)\n", path ? path->ToChar() : "?", static_cast<void*>(HostCity()));
             PrintOccupantCensus(HostCity(), "save: occupants");
         }
-        if (sc4::cSC4City* city = HostCity(); city && segment && path) city->WriteRegionViewThumbnail(*segment, *path, standard->GetData4() != 0);
+        if (sc4::cSC4City* city = HostCity(); city && segment && path) 
+            city->WriteRegionViewThumbnail(*segment, *path, standard->GetData4() != 0, standard->GetData4() == static_cast<std::uint32_t>(sc4::SavePictures::AllOfFile));
         return true;
     }
 } g_citySave;

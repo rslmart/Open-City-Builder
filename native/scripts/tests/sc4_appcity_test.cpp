@@ -1,10 +1,13 @@
 // cSC4App city life cycle: new city, close with / without saving, the quit requests and the application messages. And, with a simulation
 // thread (mod "simthread"), a panel's change that waits for the city: made before a save is written, dropped when the city is left unsaved.
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <string>
 #include <thread>
 #include <vector>
@@ -15,6 +18,7 @@
 #include "city_owner.h"
 #include "app/ShownCity.h"
 #include "gz/cGZMessageServer2.h"
+#include "gz/cGZPersistResourceKeyList.h"
 #include "gz/cGZPersistResourceManager.h"
 #include "platform/CityLock.h"
 #include "platform/ToolEvents.h"
@@ -133,6 +137,65 @@ struct Simulation final : platform::CityWorkerHooks {
     std::atomic<cGZMessageServer2*> messages{nullptr};
     std::atomic<int> ticks{0};
 };
+// A real city whose region picture is a number: how many were drawn so far.
+struct PictureHost final : sc4::ICityHost {
+    std::uint32_t CreateCitySerialNumber() override { return 1; }
+    void GetCurrentLanguageAndCountry(int& l, int& c) override { l = 1; c = 1; }
+    cIGZUnknown* CreateComponent(std::uint32_t, std::uint32_t) override { return nullptr; }
+    void PostMessage(cIGZMessage2*) override {}
+    void SendMessage(cIGZMessage2*) override {}
+    bool WriteRegionViewThumbnail(cIGZPersistDBSegment& segment) override {
+        ++drawn;
+        for (std::uint32_t instance = 0; instance < 8; ++instance) {
+            std::uint32_t picture[2] = {static_cast<std::uint32_t>(drawn), instance};
+            segment.WriteRecord({instance % 2 ? 0x2026960bu : 0x8a2482b9u, 0x4a2482bb, instance}, picture, sizeof picture);
+        }
+        return true;
+    }
+    cIGZPersistDBSegment* OpenSaveGame(const cIGZString& path) override {
+        auto* segment = new sc4::cSC4DBSegment();
+        segment->AddRef();
+        segment->Init();
+        segment->SetPath(path);
+        if (segment->Open(true, false)) return segment->AsIGZPersistDBSegment();
+        segment->Release();
+        return nullptr;
+    }
+    void CloseSaveGame(cIGZPersistDBSegment* segment) override { segment->Close(), segment->Shutdown(), segment->Release(); }
+    bool FileExists(const cIGZString& path) override { return std::filesystem::exists(path.ToChar()); }
+    int drawn = 0;
+};
+// What the game has between the save's messages and the city (app/NativeCity.cpp, CitySaveTarget).
+struct SaveTarget final : cIGZMessageTarget2 {
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 1; }
+    std::uint32_t Release() override { return 1; }
+    bool DoMessage(cIGZMessage2* message) override {
+        auto* m = static_cast<cIGZMessage2Standard*>(message);
+        city->WriteRegionViewThumbnail(*static_cast<cIGZPersistDBSegment*>(m->GetVoid1()), *static_cast<cIGZString*>(m->GetVoid3()), m->GetData4() != 0, m->GetData4() == 2);
+        return true;
+    }
+    sc4::cSC4City* city = nullptr;
+};
+using Records = std::map<std::array<std::uint32_t, 3>, std::vector<std::uint8_t>>;
+Records RecordsOf(PictureHost& host, const std::string& file) {
+    Records out;
+    cIGZPersistDBSegment* segment = host.OpenSaveGame(cRZString(file.c_str()));
+    if (!segment) return out;
+    auto* keys = new cGZPersistResourceKeyList();
+    keys->AddRef();
+    segment->GetResourceKeyList(*keys);
+    for (std::uint32_t i = 0; i < keys->Size(); ++i) {
+        const cGZPersistResourceKey key = *keys->GetKey(i);
+        std::uint32_t size = segment->GetRecordSize(key);
+        std::vector<std::uint8_t> bytes(size);
+        segment->ReadRecord(key, bytes.data(), size);
+        out[{key.type, key.group, key.instance}] = std::move(bytes);
+    }
+    keys->Release();
+    host.CloseSaveGame(segment);
+    return out;
+}
 int g_takes = 0;   // of the city by the main thread
 int g_pictures = 0;
 bool g_asks = false;   // a tool asks for a dialog just before the main thread has the city
@@ -531,6 +594,69 @@ int main() {
         platform::CityShutdownRelease();
         CHECK(app->CloseCity() && platform::ToolEventQueue().Empty() && funding == 3);
         std::remove(file);
+    }
+
+    {   // port (simthread): the region's pictures in an auto save
+        const std::filesystem::path region = work / "Regions" / "R", autosaves = work / "Autosaves" / "R";
+        std::filesystem::create_directories(region);
+        const std::string own = (region / "City - A.sc4").string();
+        PictureHost host;
+        SaveTarget target;
+        auto* messages = new cGZMessageServer2();
+        messages->AddRef();
+        messages->AddNotification(&target, 0x26c63343);
+        SL::spMS2 = messages;
+        g_app = app;
+        native::g_simulator = new sc4::cSC4Simulator();
+        const auto createCity = hooks.createCity;
+        hooks.createCity = [&]() -> cISC4City* { target.city = new sc4::cSC4City(&host); target.city->AddRef(); return target.city; };
+        std::string named = own;   // the file for the city's name
+        hooks.createSavePathForCity = [&](const cRZString&, std::uint32_t, cRZString& out) { out.AssignFromCString(named.c_str()); };
+        hooks.writeLoadSaveVersion = nullptr;
+        hooks.writeRegionalCity = [](cIGZPersistDBSegment*, cISC4RegionalCity*) { return true; };
+        CHECK(app->RequestNewCity(&holder) && app->GetCity() == target.city);
+        target.city->SetCitySaveFilePath(cRZString(own.c_str()));
+        double now = 1e6;
+        const auto autoSave = [&] {   // one that is due: its records
+            std::filesystem::remove_all(autosaves);
+            { const WithoutCity frame; native::TickAutoSave(now += 1000, false); }
+            std::vector<std::string> files;
+            if (std::filesystem::exists(autosaves))
+                for (const auto& entry : std::filesystem::directory_iterator(autosaves)) files.push_back(entry.path().string());
+            CHECK(files.size() == 1);
+            return files.empty() ? Records() : RecordsOf(host, files.back());
+        };
+        const std::array<std::uint32_t, 3> picture{0x8a2482b9, 0x4a2482bb, 0};
+        autoSave();   // the mod off: the city is drawn, each time
+        CHECK(app->SaveCity(cRZString(own.c_str()), false) && host.drawn == 2);
+        const Records full = RecordsOf(host, own);
+        CHECK(full.count(picture) == 1 && autoSave().at(picture) != full.at(picture) && host.drawn == 3);
+        SimHooks sim;
+        platform::CityLockData().quit = false;
+        platform::CityLockData().parkDepth = 0;
+        platform::CityStartWorker(platform::SimThreadMode::Normal, &sim);
+        native::g_shownCity.Publish();
+        named = (region / "City - B.sc4").string();   // renamed since: its own file has the pictures all the same
+        const Records reused = autoSave();
+        CHECK(host.drawn == 3 && reused == full);   // record by record; the pictures, all eight, are the last full save's
+        const auto pictures = [](const Records& records) { return std::count_if(records.begin(), records.end(), [](const auto& r) { return r.first[1] == 0x4a2482bb; }); };
+        CHECK(pictures(reused) == 8);
+        cRZString after;
+        target.city->GetCitySaveFilePath(after);
+        CHECK(after.ToChar() == own && RecordsOf(host, own) == full);
+        named = own;
+        CHECK(app->SaveCity(cRZString(own.c_str()), true) && pictures(RecordsOf(host, own)) == 4 && host.drawn == 3);   // the original's alternate save: as ever
+        std::filesystem::remove(own);   // a new city: nothing to take, it is drawn as ever
+        CHECK(autoSave().count(picture) == 1 && host.drawn == 4);
+        platform::CityShutdownRelease();
+        CHECK(app->CloseCity());
+        hooks.createCity = createCity;
+        delete native::g_simulator;
+        native::g_simulator = nullptr;
+        g_app = nullptr;
+        SL::spMS2 = &server;
+        messages->RemoveNotification(&target, 0x26c63343);
+        messages->Release();
     }
 
     // plug-in libraries and shutdown

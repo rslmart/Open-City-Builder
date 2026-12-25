@@ -199,7 +199,9 @@ bool SaveAutoSave(cSC4App* app, cISC4City* city) {
 #endif
     std::strftime(stamp, sizeof stamp, "%Y-%m-%d %H.%M.%S", &local);
     const std::string target = (std::filesystem::path(folder) / AutoSaveFileName(cityFile, stamp)).string();
-    const bool saved = app->SaveCityCopy(cRZString(target.c_str()));
+    // Port (simthread): the region's pictures are those of the last full save: to draw the whole city takes most of the time, and nobody sees them
+    // before the save is taken back.
+    const bool saved = app->SaveCityCopy(cRZString(target.c_str()), platform::CityRunsAlone() ? sc4::SavePictures::AllOfFile : sc4::SavePictures::Drawn);
     if (saved)
         for (const std::string& old : AutoSavesBeyond(folder, cityFile, kAutoSaveKeep)) std::filesystem::remove(old, error);
     if (std::getenv("SC4_DEBUG")) std::printf("autosave: %s %s\n", saved ? "saved" : "not saved", target.c_str());

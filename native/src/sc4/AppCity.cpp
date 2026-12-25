@@ -633,18 +633,18 @@ constexpr std::uint32_t kSaveStartedMessage = 0x26c63343, kSaveDataWrittenMessag
 // app/NativeCity.cpp). PARTIAL: the neighbor sweep that rewrites the connected regional cities goes through two more hooks
 // (connectedCities = SL::spNeighborsSim vslot 0xa0, writeRegionalCityFile = SC4WriteRegionalCity(path, city) @ 0x1001e9799)
 // that nothing sets yet.
-bool cSC4App::SaveCity(const cRZString& path, bool alternate) { return SaveCityTo(path, alternate, nullptr); }
+bool cSC4App::SaveCity(const cRZString& path, bool alternate) { return SaveCityTo(path, alternate ? sc4::SavePictures::Alternate : sc4::SavePictures::Drawn, nullptr); }
 
 // Port (autosave): the same save into another file. The city's own file keeps the player's last save.
-bool cSC4App::SaveCityCopy(const cRZString& destination) {
+bool cSC4App::SaveCityCopy(const cRZString& destination, sc4::SavePictures pictures) {
     if (!city_ || destination.Strlen() == 0) return false;
     cRZString path;
     city_->GetCitySaveFilePath(path);
     if (path.Strlen() == 0) return false;
-    return SaveCityTo(path, false, &destination);
+    return SaveCityTo(path, pictures, &destination);
 }
 
-bool cSC4App::SaveCityTo(const cRZString& path, bool alternate, const cRZString* copyTo) {
+bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, const cRZString* copyTo) {
     struct Lap {   // SC4_PERFLOG: the whole save, start to end
         double start = platform::PerfNowMs();
         ~Lap() { platform::PerfNote("city: SaveCity took %.1f ms", platform::PerfNowMs() - start); }
@@ -670,6 +670,7 @@ bool cSC4App::SaveCityTo(const cRZString& path, bool alternate, const cRZString*
 
     cRZString previousSavePath;
     city_->GetCitySaveFilePath(previousSavePath);
+    if (copyTo && pictures != sc4::SavePictures::Drawn) savePath = previousSavePath;   // the pictures are there, also when the city has another name since
     city_->SetCitySaveFilePath(savePath);
 
     bool success = false;
@@ -687,7 +688,7 @@ bool cSC4App::SaveCityTo(const cRZString& path, bool alternate, const cRZString*
             message->SetVoid1(segment);
             message->SetVoid2(tempCopy.get());
             message->SetVoid3(saveCopy.get());
-            message->SetData4(alternate ? 1 : 0);
+            message->SetData4(static_cast<std::uint32_t>(pictures));
             SL::spMS2->MessageSend(message.get());
         };
 
