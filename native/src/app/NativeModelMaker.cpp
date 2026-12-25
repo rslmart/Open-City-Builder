@@ -1434,7 +1434,8 @@ bool g_textureCountsChanged = false;
 }  // namespace
 void CountTexture(TextureKind kind, const std::vector<s3d::FshLevel>& levels) {
     if (!platform::PerfLogOn()) return;
-    sc4::cSC4CameraControl* camera = g_render && !(platform::OnMainThread() && !platform::OwnsCityLock()) ? g_render->GetCameraControl() : nullptr;
+    sc4::cSC43DRender* render = platform::OnMainThread() && !platform::OwnsCityLock() ? nullptr : CityRenderer();   // none once the city is closed
+    sc4::cSC4CameraControl* camera = render ? render->GetCameraControl() : nullptr;
     const std::lock_guard<std::mutex> lock(g_textureCountMutex);
     TextureCount& c = g_textureCounts[static_cast<int>(kind)][camera ? std::clamp(camera->Zoom(), 0, 6) : 7];
     ++c.count;
