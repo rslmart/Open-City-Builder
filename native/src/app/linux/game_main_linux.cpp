@@ -1591,7 +1591,7 @@ void TakeLeft() {
     const platform::ToolEvents& tools = platform::ToolEventQueue();
     const std::string why = native::HeldWantsCity() ? native::g_heldFor : tools.AwaitsMain() ? tools.AwaitsMain() : tools.RefusedBy();
     platform::AssertLeftAllowed(why);
-    native::TakeCityFor((platform::LeftStays(why) ? why : "left:" + why).c_str(), &native::HandleToolEvents, gMessages2, [] {
+    native::TakeCityFor((platform::LeftAllowed(why) ? why : "left:" + why).c_str(), &native::HandleToolEvents, gMessages2, [] {
         ReleaseHeld();
         gMgr->Pump();   // what the last one posted: no turn for that
     }, &LeaveCity);
@@ -1610,7 +1610,7 @@ void Frame(bool ordinary) {   // ordinary: one of the game's own loop, or of a s
         if (AwaitsFirstPicture()) causes &= platform::Bit(platform::TurnCause::Input);   // for TakeLeft: no turn
         wants = byTurns && (AwaitsFirstPicture() ? causes != 0 : TurnDue(NowMs(), causes, &patient));
     };
-    if (FrameGoesByTurns()) FrameFree();
+    if (FrameGoesByTurns()) native::NoteDialogsSafe(), FrameFree();
     native::ShowAskedDialogs(&native::HandleToolEvents, gMessages2, &LeaveCity);   // before what is held of the input
     look();
     if (wants && (causes & platform::Bit(platform::TurnCause::Input)) && !platform::OwnsCityLock()) {

@@ -191,6 +191,8 @@ public:
             CityLockData().asking = true;
         }
     }
+    std::atomic<bool> dialogWaits{false};   // the main thread's, for the simulation thread: a button of the mouse is held or a dialog is open, so none may open
+    int pointerX = 0, pointerY = 0;   // the city's owner's: where the mouse was at the last event that the view heard
     bool quit = false;   // main thread only: the player has closed the game, and is asked nothing more
     bool Asks() const { return CityLockData().asking && !quit; }   // the main thread: something waits to be shown
     void ShowAsked() {   // main thread, with the city
@@ -424,6 +426,14 @@ private:
 inline ToolReplies& ToolReplyQueue() {
     static ToolReplies replies;
     return replies;
+}
+
+// Something that changes the view's tools, or is a command for the view, and comes from a step or a script: it is made in the line of the tools'
+// events, by whoever has the city, behind the step and never inside a save. In a tutorial city it is asked, as all input there is the main thread's.
+inline bool ToolsMayChange() { return !ToolReplies::Wait() || (!tAheadOfSave && ToolEventQueue().Handling() && !ToolEventQueue().State().tutorial); }
+inline void BehindStep(std::function<void()>&& call) {
+    if (ToolEventQueue().State().tutorial) return (void)AskInTurn([call = std::move(call)] { call(); return true; });
+    ToolEventQueue().Push({.kind = ToolEventKind::Call, .call = std::exchange(call, nullptr), .stays = true});
 }
 
 // Before a save is written, also one that an event being handled has asked for: the calls for the city that wait are made now, by this

@@ -1456,6 +1456,28 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             loader->Release();
             sc4::SetModelBackgroundLoaderHost(nullptr);
         }
+        {   // A zoom and a turn while no picture is kept and no step brings the static view (as after a save's region pictures) are asked for all the
+            // same, by either thread and in their order; the picture that is due anyway shows them.
+            city([&] { render->SetSceneLight(nullptr); });
+            CHECK(!render->ScrollsFreely() && render->AsksFreely() && (render->DrawingCauses() & platform::Bit(platform::TurnCause::Store)));
+            render->AskView({4, 3});
+            CHECK(render->AskedView().zoom == 4 && render->AskedView().rotation == 3 && render->ViewWaits(false));
+            step([&] {
+                render->TakeViewMail();
+                CHECK(control->GetVirtualZoom() == 4 && control->Rotation() == 3 && render->StepContext() == nullptr);
+                CHECK(render->AsksFreely() && render->PictureCauses() == platform::Bit(platform::TurnCause::Store));
+                render->AskView({1, 3});   // a key's, that came with the tools' events
+                CHECK(render->AskedView().zoom == 1);
+                render->TakeViewMail();
+                CHECK(control->GetVirtualZoom() == 1 && render->StepContext() == nullptr);
+            });
+            CHECK(render->AskedView().zoom == 1 && render->AskedView().rotation == 3);
+            const std::vector<std::string> due = frame(true);
+            CHECK(!render->ViewWaits(false) && render->GetCameraControl()->Zoom() == 1 && render->GetCameraControl()->Rotation() == 3);
+            CHECK(frame(false) == due && render->DrawingCauses() == 0 && render->ScrollsFreely());
+            step(publish);
+            CHECK(takes() && frame(false) == due);
+        }
         // the city goes while one waits: nothing of it is drawn again
         step(publish);
         city([&] {

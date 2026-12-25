@@ -663,6 +663,10 @@ int main() {
         send(at(kGZMsgMouseUpL, 130, 30));
         CHECK(m->GZGetCapture() == nullptr && right.count(kGZMsgCommand) >= 3);
         right.RemoveMessageFilter(&clicks);
+        // a drag that leaves the screen goes on over the desktop, and comes back
+        CHECK(top->GetID() == 0 && !m->NeedsCity(at(kGZMsgMouseMove, 300, 30)) && !m->NeedsCity(at(kGZMsgMouseUpL, 300, 30)));
+        send(at(kGZMsgMouseMove, 300, 30));
+        CHECK(m->MouseWindow() == top && !m->NeedsCity(at(kGZMsgMouseMove, 110, 10)));
         // a key with the focus on the button, which sends it on to the right half: all that would hear of it, in all its forms
         m->GZSetFocus(&button);
         const auto key = [&](std::uint32_t code) { return m->KeyNeedsCity(cGZMessage{kGZMsgKeyDown, code, 0, 0}); };

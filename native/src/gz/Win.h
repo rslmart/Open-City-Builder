@@ -261,9 +261,9 @@ public:
     bool GZOnMouseEnter(cIGZWin*) override { return false; }
     bool GZOnMouseExit(cIGZWin*) override { return false; }
     // Port (built-in mod "simthread"): whether this window handles an input message without the city. A window that does not say so gets it in a
-    // turn. TakesFree: ... and so do its message filters.
-    virtual bool InputFree(const cGZMessage&) const { return false; }
-    // ... and a key or a character, the forms before and after it included. This class does nothing with one; a derived class speaks for itself.
+    // turn. TakesFree: ... and so do its message filters. This class does nothing with the mouse: the desktop, where a drag has left the screen.
+    virtual bool InputFree(const cGZMessage&) const;
+    // ... and a key or a character, the forms before and after it included; the same.
     virtual bool KeyFree(const cGZMessage&) const;
     bool TakesFree(const cGZMessage& message) const;
     static bool TakesFree(cIGZWin* window, const cGZMessage& message);
