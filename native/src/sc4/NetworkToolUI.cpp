@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <utility>
 
 #include "gz/WinBtn.h"
 #include "gz/WinGen.h"
@@ -12,6 +13,7 @@
 #include "gz/WinText.h"
 #include "platform/ToolEvents.h"
 #include "rz/RZTime.h"
+#include "rz/cRZAutoRefCount.h"
 #include "rz/cRZKeyboard.h"
 #include "sc4/SC4Utilities.h"
 
@@ -43,18 +45,6 @@ constexpr std::uint32_t kBridgeRowScript = 0xebd0d36d, kBridgeRowId = 0xa0000, k
 // The sender classes of the command messages: a button, a slider or scroll bar.
 constexpr std::uint64_t kSenderButton = 0x287259f6, kSenderSlider = 0x887113a3;
 
-// The bridge chooser is a window, and the preview that fills it may be the simulation thread's (the tool's tick): the main thread then
-// makes the change in its next frame, on the chooser that the view has by then (none: it was closed).
-template <class Change>
-void OnChooser(cIGZWin* chooser, cISC4View3DWin* view, Change change) {
-    if (!chooser) return;
-    if (!platform::OnSimThread()) return change(*chooser);
-    platform::ToolReplyQueue().Make([view, change = std::move(change)] {
-        cIGZWin* window = view ? view->AsIGZWin() : nullptr;
-        if (cIGZWin* found = window ? window->GetChildWindowFromID(kChooserId) : nullptr) change(*found);
-    });
-}
-
 void Play(const std::uint32_t* table, std::uint32_t type) {
     if (g_host && type < 13 && table[type] != 0) g_host->PlaySound(table[type]);
 }
@@ -66,12 +56,12 @@ void SetNetworkToolUIHost(INetworkToolUIHost* host) { g_host = host; }
 cSC4NetworkToolUI::~cSC4NetworkToolUI() {
     Shutdown();
     if (bridgeChooser_) bridgeChooser_->Release();
-    if (tool_) tool_->Release();
+    if (tool_) platform::LetGoWithCity(tool_);   // port: the last to go may be the chooser, on the main thread
 }
 
 std::uint32_t cSC4NetworkToolUI::Release() {
-    if (refCount_ > 1) return --refCount_;
-    refCount_ = 0;
+    if (refCount_ != 0)
+        if (const std::uint32_t left = --refCount_) return left;
     delete this;
     return 0;
 }
@@ -124,14 +114,24 @@ void cSC4NetworkToolUI::AttachToView(cISC4View3DWin* view) {
     view_ = view;
 }
 
+// Port: `change` on the chooser that this tool asks with: at once, else in the main thread's next frame, after what came before.
+template <class Change>
+void cSC4NetworkToolUI::OnChooser(Change change) {
+    if (!choosing_) return;
+    if (!platform::ToolReplies::Wait()) return bridgeChooser_ ? change(*bridgeChooser_) : void();
+    platform::ToolReplyQueue().Make([self = cRZAutoRefCount<cSC4NetworkToolUI>(this), number = choosing_, change = std::move(change)] {
+        if (self->bridgeChooser_ && self->shownChooser_ == number) change(*self->bridgeChooser_);
+    });
+}
+
 // The view window's ChildDelete (vslot 0x40) on the chooser, then its reference goes.
 void cSC4NetworkToolUI::CloseBridgeChooser() {
-    if (!bridgeChooser_) return;
-    if (view_) {
-        if (cIGZWin* window = view_->AsIGZWin()) window->ChildDelete(bridgeChooser_);
-    }
-    bridgeChooser_->Release();
-    bridgeChooser_ = nullptr;
+    OnChooser([this, view = view_](cIGZWin& chooser) {
+        cIGZWin* old = std::exchange(bridgeChooser_, nullptr);
+        if (cIGZWin* window = view ? view->AsIGZWin() : nullptr) window->ChildDelete(&chooser);
+        old->Release();
+    });
+    choosing_ = 0;
 }
 
 void cSC4NetworkToolUI::AbortPlacement() {
@@ -257,20 +257,20 @@ bool cSC4NetworkToolUI::UpdatePreview() {
         affordable = !(funds < 0x100000000LL && (funds < 0 || static_cast<std::uint32_t>(funds) < cost));
         SC4MakeMoneyString(static_cast<std::int64_t>(cost), costText);
     }
-    OnChooser(bridgeChooser_, view_, [costText](cIGZWin& chooser) {
+    OnChooser([costText](cIGZWin& chooser) {
         if (cIGZWin* text = chooser.GetChildWindowFromID(kCostText)) text->SetCaption(costText);
     });
     return affordable;
 }
 
 void cSC4NetworkToolUI::UpdateIndicators(bool affordable) {
-    if (!bridgeChooser_) return;
+    if (!choosing_) return;
     float altitude = 0.0f;
     // NAM.dll's ferry bridge height: the clearance operand (Windows 006459ba reads 30 m at 00aa90b0) points at 20 m.
     const native::NamSettings* nam = native::NamOn();
     const float clearance = nam && nam->reduceFerryBridgeHeight ? 20.0f : kBridgeIndicatorClearance;
     const bool high = tool_->GetMajorBridgeAltitude(altitude) && g_host && !(altitude < g_host->SeaLevel() + clearance);
-    OnChooser(bridgeChooser_, view_, [above = !majorLandBridge_ && high, below = !majorLandBridge_ && !high, affordable](cIGZWin& chooser) {
+    OnChooser([above = !majorLandBridge_ && high, below = !majorLandBridge_ && !high, affordable](cIGZWin& chooser) {
         if (cIGZWin* w = chooser.GetChildWindowFromID(kIndicatorAbove)) w->SetFlag(1, above);
         if (cIGZWin* w = chooser.GetChildWindowFromID(kIndicatorBelow)) w->SetFlag(1, below);
         if (cIGZWin* w = chooser.GetChildWindowFromID(kButtonPlace)) w->SetFlag(2, affordable);
@@ -283,27 +283,27 @@ void cSC4NetworkToolUI::OnButtonActivated(std::uint32_t id) {
         DoPlacement();
     } else if (id == kButtonCancel) {
         AbortPlacement();
-    } else if (bridgeChooser_ && id - kBridgeButtonBase < bridges_.size()) {
+    } else if (choosing_ && id - kBridgeButtonBase < bridges_.size()) {
         const std::uint32_t row = id - kBridgeButtonBase;
         // Only the chosen row's button stays checked.
-        for (std::uint32_t i = 0;; ++i) {
-            gz::cIGZWinBtn* button = nullptr;
-            if (!bridgeChooser_->GetChildAsRecursive(kBridgeButtonBase + i, gz::kGZIID_cIGZWinBtn, reinterpret_cast<void**>(&button)) ||
-                !button)
-                break;
-            button->SetChecked(i == row);
-            button->Release();
-        }
+        OnChooser([row](cIGZWin& chooser) {
+            for (std::uint32_t i = 0;; ++i) {
+                gz::cIGZWinBtn* button = nullptr;
+                if (!chooser.GetChildAsRecursive(kBridgeButtonBase + i, gz::kGZIID_cIGZWinBtn, reinterpret_cast<void**>(&button)) || !button) break;
+                button->SetChecked(i == row);
+                button->Release();
+            }
+        });
         const BridgeEntry& entry = bridges_[row];
         if (entry.bridge != preferredBridge_) {
             preferredBridge_ = entry.bridge;
             bridgeAltitude_ = entry.altitude;
             bridgeAltitudeOverride_ = entry.altitude + bridgeAltitudeOffset_;
-            if (cIGZWin* name = bridgeChooser_->GetChildWindowFromID(kBridgeName)) {
-                cRZString text;
-                tool_->GetBridgeName(text, entry.bridge);
-                name->SetCaption(text);
-            }
+            cRZString text;
+            tool_->GetBridgeName(text, entry.bridge);
+            OnChooser([text](cIGZWin& chooser) {
+                if (cIGZWin* name = chooser.GetChildWindowFromID(kBridgeName)) name->SetCaption(text);
+            });
             UpdateIndicators(UpdatePreview());
         }
     }
@@ -312,8 +312,12 @@ void cSC4NetworkToolUI::OnButtonActivated(std::uint32_t id) {
 // i386 0x004d1300
 bool cSC4NetworkToolUI::DoWinProcMessage(cIGZWin*, cGZMessage& message) {
     if (message.type != kGZMsgCommand) return false;
+    // Port: a click is of the chooser that the player saw, which may be closed by now.
+    const auto call = [this](auto work) {
+        platform::CityCall([self = cRZAutoRefCount<cSC4NetworkToolUI>(this), number = shownChooser_, work] { if (self->choosing_ == number) work(*self); });
+    };
     if (message.param1 == kSenderButton) {
-        OnButtonActivated(static_cast<std::uint32_t>(message.param2));
+        if (bridgeChooser_) call([id = static_cast<std::uint32_t>(message.param2)](cSC4NetworkToolUI& ui) { ui.OnButtonActivated(id); });
         return true;
     }
     if (message.param1 != kSenderSlider) return false;   // Windows 0x00647000: other senders' commands are not handled
@@ -322,9 +326,11 @@ bool cSC4NetworkToolUI::DoWinProcMessage(cIGZWin*, cGZMessage& message) {
         if (message.param2 == kAltitudeSlider) {
             // The altitude slider moves the deck by a tenth of its value from the chosen bridge's reference altitude.
             if (bridgeChooser_->GetChildAs(kAltitudeSlider, gz::kGZIID_cIGZWinSlider, reinterpret_cast<void**>(&slider)) && slider) {
-                bridgeAltitudeOffset_ = static_cast<float>(slider->GetValue()) * (1.0f / 10.0f);
-                bridgeAltitudeOverride_ = bridgeAltitudeOffset_ + bridgeAltitude_;
-                previewDirty_ = true;
+                call([offset = static_cast<float>(slider->GetValue()) * (1.0f / 10.0f)](cSC4NetworkToolUI& ui) {
+                    ui.bridgeAltitudeOffset_ = offset;
+                    ui.bridgeAltitudeOverride_ = ui.bridgeAltitudeOffset_ + ui.bridgeAltitude_;
+                    ui.previewDirty_ = true;
+                });
             }
         } else if (message.param2 == kListScrollBar) {
             // The scroll bar slides the rows inside the list frame.
@@ -345,63 +351,63 @@ bool cSC4NetworkToolUI::DoWinProcMessage(cIGZWin*, cGZMessage& message) {
 // i386 0x004d0874. The rows fill the list frame's width left to right, then top to bottom; the list grows to hold them and the
 // scroll bar covers what the frame cannot show.
 void cSC4NetworkToolUI::AddBridgeEntry(const cRZString& name, std::int64_t cost, int bridge, float altitude) {
-    cIGZWin* frame = bridgeChooser_ ? bridgeChooser_->GetChildWindowFromID(kListFrame) : nullptr;
-    cIGZWin* list = frame ? frame->GetChildWindowFromID(kList) : nullptr;
-    if (!list || !g_host) return;
-    const cRZRect frameArea = frame->GetArea();
-    const cRZRect listArea = list->GetArea();
-    cIGZWin* row = g_host->CreateWindowFromScript(kBridgeRowScript, list, kBridgeRowId);
-    if (!row) return;
-    const cRZRect rowArea = row->GetArea();
-    const int rowW = rowArea.right - rowArea.left, rowH = rowArea.bottom - rowArea.top;
-    const std::uint32_t perLine = rowW > 0 ? static_cast<std::uint32_t>((listArea.right - listArea.left) / rowW) : 1u;
+    if (!choosing_ || !g_host) return;
     const std::uint32_t index = static_cast<std::uint32_t>(bridges_.size());
-    row->GZWinMoveTo(static_cast<int>(index % (perLine ? perLine : 1)) * rowW, static_cast<int>(index / (perLine ? perLine : 1)) * rowH);
-    cRZRect grown = listArea;
-    grown.bottom = row->GetB();
-    list->SetArea(grown);
-    const std::int64_t funds = g_host->Funds();
-    const bool tooDear = funds < cost;
-    if (cIGZWin* buttonWin = row->GetChildWindowFromID(kBridgeRowButton)) {
-        buttonWin->SetID(kBridgeButtonBase + index);
-        buttonWin->SetNotificationTarget(bridgeChooser_);
-        gz::cIGZWinBtn* button = nullptr;
-        if (buttonWin->QueryInterface(gz::kGZIID_cIGZWinBtn, reinterpret_cast<void**>(&button)) && button) {
-            if (tooDear) button->SetFontColor(0, gz::cRZColor{0xffff0000u});
-            std::uint32_t group = 0, instance = 0;
-            if (tool_->GetBridgeBitmapKey(bridge, group, instance)) g_host->SetButtonBitmap(buttonWin, group, instance);
-            cRZString tip;
-            tool_->GetBridgeName(tip, bridge);
-            button->SetTipText(tip);
-            button->Release();
-        }
-    }
+    const bool tooDear = g_host->Funds() < cost;
+    std::uint32_t group = 0, instance = 0;
+    const bool pictured = tool_->GetBridgeBitmapKey(bridge, group, instance);
+    cRZString price;
+    SC4MakeMoneyString(cost, price);
     bridges_.push_back({bridge, altitude});
-    if (cIGZWin* costWin = row->GetChildWindowFromID(kBridgeRowCost)) {
-        cRZString text;
-        SC4MakeMoneyString(cost, text);
-        costWin->SetCaption(text);
-        if (tooDear) {
-            gz::cIGZWinText* label = nullptr;
-            if (costWin->QueryInterface(gz::kGZIID_cIGZWinText, reinterpret_cast<void**>(&label)) && label) {
-                label->SetTextColor(gz::cIGZWinText::kColorText, g_host->NativeColor(costWin, 0xff, 0, 0));
-                label->Release();
+    OnChooser([=](cIGZWin& chooser) {
+        cIGZWin* frame = chooser.GetChildWindowFromID(kListFrame);
+        cIGZWin* list = frame ? frame->GetChildWindowFromID(kList) : nullptr;
+        if (!list) return;
+        const cRZRect frameArea = frame->GetArea();
+        const cRZRect listArea = list->GetArea();
+        cIGZWin* row = g_host->CreateWindowFromScript(kBridgeRowScript, list, kBridgeRowId);
+        if (!row) return;
+        const cRZRect rowArea = row->GetArea();
+        const int rowW = rowArea.right - rowArea.left, rowH = rowArea.bottom - rowArea.top;
+        const std::uint32_t perLine = rowW > 0 ? static_cast<std::uint32_t>((listArea.right - listArea.left) / rowW) : 1u;
+        row->GZWinMoveTo(static_cast<int>(index % (perLine ? perLine : 1)) * rowW, static_cast<int>(index / (perLine ? perLine : 1)) * rowH);
+        cRZRect grown = listArea;
+        grown.bottom = row->GetB();
+        list->SetArea(grown);
+        if (cIGZWin* buttonWin = row->GetChildWindowFromID(kBridgeRowButton)) {
+            buttonWin->SetID(kBridgeButtonBase + index);
+            buttonWin->SetNotificationTarget(&chooser);
+            gz::cIGZWinBtn* button = nullptr;
+            if (buttonWin->QueryInterface(gz::kGZIID_cIGZWinBtn, reinterpret_cast<void**>(&button)) && button) {
+                if (tooDear) button->SetFontColor(0, gz::cRZColor{0xffff0000u});
+                if (pictured) g_host->SetButtonBitmap(buttonWin, group, instance);
+                button->SetTipText(name);
+                button->Release();
             }
         }
-    }
-    (void)name;
-    gz::cIGZWinSlider* scroll = nullptr;
-    if (bridgeChooser_->GetChildAs(kListScrollBar, gz::kGZIID_cIGZWinSlider, reinterpret_cast<void**>(&scroll)) && scroll) {
-        const int hidden = row->GetB() - (frameArea.bottom - frameArea.top);
-        if (hidden < 1) {
-            scroll->AsIGZWin()->SetFlag(1, false);
-        } else {
-            scroll->AsIGZWin()->SetFlag(1, true);
-            scroll->SetMaximumValue(hidden);
+        if (cIGZWin* costWin = row->GetChildWindowFromID(kBridgeRowCost)) {
+            costWin->SetCaption(price);
+            if (tooDear) {
+                gz::cIGZWinText* label = nullptr;
+                if (costWin->QueryInterface(gz::kGZIID_cIGZWinText, reinterpret_cast<void**>(&label)) && label) {
+                    label->SetTextColor(gz::cIGZWinText::kColorText, g_host->NativeColor(costWin, 0xff, 0, 0));
+                    label->Release();
+                }
+            }
         }
-        scroll->Release();
-    }
-    row->Release();
+        gz::cIGZWinSlider* scroll = nullptr;
+        if (chooser.GetChildAs(kListScrollBar, gz::kGZIID_cIGZWinSlider, reinterpret_cast<void**>(&scroll)) && scroll) {
+            const int hidden = row->GetB() - (frameArea.bottom - frameArea.top);
+            if (hidden < 1) {
+                scroll->AsIGZWin()->SetFlag(1, false);
+            } else {
+                scroll->AsIGZWin()->SetFlag(1, true);
+                scroll->SetMaximumValue(hidden);
+            }
+            scroll->Release();
+        }
+        row->Release();
+    });
 }
 
 bool cSC4NetworkToolUI::DoMessage(cIGZMessage2* message) {
@@ -502,32 +508,36 @@ bool cSC4NetworkToolUI::OnMouseUpL(int, int, std::uint32_t) {
         DoPlacement();
         return true;
     }
-    platform::AskInTurn([this, possible] {
-        ShowBridgeChooser(possible);
-        return true;
-    });
+    ShowBridgeChooser(std::move(possible));
     return true;
 }
 
 // The drag crosses water: the bridge chooser lists every bridge type the drag can take, the tool's own choice first.
 void cSC4NetworkToolUI::ShowBridgeChooser(std::vector<int> possible) {
-    if (bridgeChooser_) {
-        bridgeChooser_->Release();
-        bridgeChooser_ = nullptr;
+    choosing_ = ++choosers_;
+    platform::ToolReplyQueue().Make([self = cRZAutoRefCount<cSC4NetworkToolUI>(this), number = choosing_, view = view_] {
+        if (self->bridgeChooser_) self->bridgeChooser_->Release();
+        self->bridgeChooser_ = g_host ? g_host->CreateWindowFromScript(kChooserScript, view->AsIGZWin(), kChooserId) : nullptr;
+        self->shownChooser_ = number;
+        if (!self->bridgeChooser_) return;
+        gz::cIGZWinGen* frame = nullptr;
+        if (self->bridgeChooser_->QueryInterface(gz::kGZIID_cIGZWinGen, reinterpret_cast<void**>(&frame)) && frame) {
+            frame->SetWinProc(self.get());
+            frame->Release();
+        }
+        g_host->AlignWindow(self->bridgeChooser_->GetID());
+    });
+    if (!platform::ToolReplies::Wait() && !bridgeChooser_) {
+        choosing_ = 0;
+        return;
     }
-    bridgeChooser_ = g_host ? g_host->CreateWindowFromScript(kChooserScript, view_->AsIGZWin(), kChooserId) : nullptr;
-    if (!bridgeChooser_) return;
-    gz::cIGZWinGen* frame = nullptr;
-    if (bridgeChooser_->QueryInterface(gz::kGZIID_cIGZWinGen, reinterpret_cast<void**>(&frame)) && frame) {
-        frame->SetWinProc(this);
-        frame->Release();
-    }
-    g_host->AlignWindow(bridgeChooser_->GetID());
     majorLandBridge_ = tool_->IsMajorBridgeLandBridge();
     if (majorLandBridge_) {
         // A land bridge has no altitude slider.
-        if (cIGZWin* w = bridgeChooser_->GetChildWindowFromID(kAltitudeSlider)) w->HideWindow();
-        if (cIGZWin* w = bridgeChooser_->GetChildWindowFromID(kAltitudeSliderLabel)) w->HideWindow();
+        OnChooser([](cIGZWin& chooser) {
+            if (cIGZWin* w = chooser.GetChildWindowFromID(kAltitudeSlider)) w->HideWindow();
+            if (cIGZWin* w = chooser.GetChildWindowFromID(kAltitudeSliderLabel)) w->HideWindow();
+        });
     }
     const int major = tool_->GetMajorBridge();
     if (major >= 0) {
@@ -547,18 +557,19 @@ void cSC4NetworkToolUI::ShowBridgeChooser(std::vector<int> possible) {
         }
     }
     // The list is at least as tall as its frame.
-    if (cIGZWin* listFrame = bridgeChooser_->GetChildWindowFromID(kListFrame)) {
+    OnChooser([](cIGZWin& chooser) {
+        cIGZWin* listFrame = chooser.GetChildWindowFromID(kListFrame);
+        cIGZWin* list = listFrame ? listFrame->GetChildWindowFromID(kList) : nullptr;
+        if (!list) return;
         const cRZRect frameArea = listFrame->GetArea();
         const int frameH = frameArea.bottom - frameArea.top;
-        if (cIGZWin* list = listFrame->GetChildWindowFromID(kList)) {
-            cRZRect area = list->GetArea();
-            if (area.bottom < frameH) {
-                area.bottom = frameH;
-                list->SetArea(area);
-                listFrame->InvalidateSelfAndParents();
-            }
+        cRZRect area = list->GetArea();
+        if (area.bottom < frameH) {
+            area.bottom = frameH;
+            list->SetArea(area);
+            listFrame->InvalidateSelfAndParents();
         }
-    }
+    });
     preferredBridge_ = -1;
     OnButtonActivated(kBridgeButtonBase);
 }

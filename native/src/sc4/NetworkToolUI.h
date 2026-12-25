@@ -25,6 +25,7 @@
 //  * LastDragDirection rounds with the 12582912.0f trick: (atan2(dx, -dz) * 4 / pi) + 1.5 * 2^23, low 3 bits.
 //
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -32,6 +33,7 @@
 #include "gz/WinInterfaces.h"
 #include "gz/WinProc.h"
 #include "gz/cIGZMessage2.h"
+#include "platform/MainSide.h"
 #include "rz/cRZString.h"
 #include "sc4/NetworkTool.h"
 #include "sc4/View3DWin.h"
@@ -104,7 +106,9 @@ public:
 INetworkToolUIHost* NetworkToolUIHost();
 void SetNetworkToolUIHost(INetworkToolUIHost* host);
 
-class cSC4NetworkToolUI final : public cISC4NetworkToolUI, public gz::cIGZWinProc, public cIGZMessageTarget2 {
+// Port (built-in mod "simthread"): all of it is the city's owner's but the bridge chooser, the main thread's: what the tool wants of that window are
+// replies, in their order (OnChooser), and what is clicked in it is called for the city. The window counts this object, as its procedure.
+class cSC4NetworkToolUI final : public cISC4NetworkToolUI, public gz::cIGZWinProc, public cIGZMessageTarget2, public platform::HearsInput {
 public:
     struct BridgeEntry {
         int bridge = 0;          // +0 bridge index for SetPreferredBridge
@@ -117,7 +121,7 @@ public:
     cSC4NetworkToolUI& operator=(const cSC4NetworkToolUI&) = delete;
 
     bool QueryInterface(std::uint32_t iid, void** out) override;          // @ 0x004cf3c4
-    std::uint32_t AddRef() override { return ++refCount_; }               // @ 0x004cf3a8
+    std::uint32_t AddRef() override { return ++refCount_; }               // @ 0x004cf3a8 (port: either thread)
     std::uint32_t Release() override;                                     // @ 0x004cf3b6
     bool Init(cISC4NetworkTool* tool, std::uint32_t networkType);         // @ 0x004cf414
 
@@ -139,6 +143,8 @@ public:
     bool DoMessage(cIGZMessage2* message) override;                       // @ 0x004d01c4
     // cIGZWinProc of the bridge chooser: its buttons (0x287259f6), the altitude slider and the list's scroll bar (0x887113a3).
     bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;   // @ 0x004d1300
+    bool HearsFree(const cGZMessage&) const override { return true; }
+    bool HearsKeysFree(const cGZMessage&) const override { return true; }
 
     void AbortPlacement();                                                // @ 0x004cf784
     void DoPlacement();                                                   // @ 0x004cf8f8
@@ -146,7 +152,7 @@ public:
     bool UpdatePreview();                                                 // @ 0x004cfdd2
     void UpdateIndicators(bool affordable);                               // @ 0x004cf496
     void FinishPlacement(bool paid, bool connect);       // DoPlacement once the player has answered about the neighbour
-    void ShowBridgeChooser(std::vector<int> possible);   // the rest of OnMouseUpL, main thread
+    void ShowBridgeChooser(std::vector<int> possible);   // the rest of OnMouseUpL
     void OnButtonActivated(std::uint32_t id);                             // @ 0x004cff88
     bool ScreenToCell(int x, int y, SC4PointU& cell, float* altitude, bool usePlane, float planeAltitude,
                       float minAltitude, float maxAltitude);              // @ 0x004d0210
@@ -158,7 +164,7 @@ public:
     // What OnMouseDownL / OnMouseMove do once the mouse is over `cell` (they pick the cell under the mouse first).
     void BeginDrag(const SC4PointU& cell);
     void DragTo(const SC4PointU& cell);
-    // The open bridge chooser (null when none) and its rows.
+    // The open bridge chooser (null when none), the main thread's, and its rows.
     cIGZWin* BridgeChooser() const { return bridgeChooser_; }
     const std::vector<BridgeEntry>& BridgeEntries() const { return bridges_; }
     int PreferredBridge() const { return preferredBridge_; }
@@ -169,8 +175,10 @@ public:
 
 private:
     void CloseBridgeChooser();
+    template <class Change>
+    void OnChooser(Change change);
 
-    std::uint32_t refCount_ = 0;                // +0x10
+    std::atomic<std::uint32_t> refCount_{0};                // +0x10
     cISC4NetworkTool* tool_ = nullptr;          // +0x14 (counted)
     cISC4View3DWin* view_ = nullptr;            // +0x1c
     std::uint32_t anchorTime_ = 0;              // +0x20
@@ -195,7 +203,9 @@ private:
     std::vector<BridgeEntry> bridges_;          // +0x6c
     std::uint32_t networkType_ = 0;             // +0x78
     cSC4NetworkPlacementParams params_{};       // +0x7c
-    cIGZWin* bridgeChooser_ = nullptr;          // +0x128 (counted)
+    cIGZWin* bridgeChooser_ = nullptr;          // +0x128 (counted; the main thread's)
+    std::uint32_t shownChooser_ = 0;            // port: the same: which one it is
+    std::uint32_t choosing_ = 0, choosers_ = 0;   // port: the one that the player is asked with (0: none), and the last one's number
 };
 
 }  // namespace sc4

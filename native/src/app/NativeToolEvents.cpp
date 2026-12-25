@@ -64,12 +64,8 @@ void HandleToolEvents() {
 
 std::string WhyHeld(WinMgr& mgr, sc4::cSC4View3DWin* view, const cGZMessage& message, double waitedMs) {
     const auto windowName = [](const cIGZWin* window) {
-        constexpr std::uint32_t kBridgeChooser = 0x0c525b9e;   // what is in it has numbers that other windows use too: it goes by the chooser's name
-        std::uint32_t id = window ? window->GetID() : 0;
-        for (; window; window = window->GetParentWin())
-            if (window->GetID() == kBridgeChooser) id = kBridgeChooser;
         char name[24];
-        std::snprintf(name, sizeof name, "window:%08x", id);
+        std::snprintf(name, sizeof name, "window:%08x", window ? window->GetID() : 0);
         return std::string(name);
     };
     const auto named = [](const char* tool, const char* generic) { return std::string(tool ? tool : generic); };

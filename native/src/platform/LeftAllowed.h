@@ -14,9 +14,7 @@ struct Leftover { std::string_view name, remover; };
 
 inline constexpr Leftover kLeftAllowed[] = {
     {"posted", "M6"},          // a command that a window posted (those below) needs the city and waits before it
-    {"tool:network", "N7"},    // a press while the bridges' window is up
     {"tool:query", "N7"},
-    {"window:0c525b9e", "N7"},   // the bridges' window itself
     // the view's own input. A tool that lacks what is asked for names itself (cSC4ViewInputControl::LeftName); else the generic name
     {"tutorial", "tut"},       // all input, while one that a cheat started runs in a city with a simulation thread
     {"tools", "D3"},           // the street and building tools of the My Sims; the wheel and the tilt while the drawing keeps no picture (cSC43DRender::AsksFreely)

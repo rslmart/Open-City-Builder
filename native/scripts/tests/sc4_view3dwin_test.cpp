@@ -1881,21 +1881,6 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
         pump();
         CHECK(native::g_heldFor == "tool:drive" && !queue.State().noHover);
         native::DropHeldInput();
-        // what is in the bridges' window (its slider, its list's scroll bar) goes by that window's name
-        auto* chooser = new cGZWin(&mgr);
-        auto* slider = new cGZWin(&mgr);
-        CHECK(chooser->Init() && slider->Init() && chooser->ChildAdd(slider) && app->ChildAdd(chooser));
-        chooser->SetID(0x0c525b9e);
-        slider->SetID(0x3000);
-        chooser->SetArea(700, 0, 800, 600);
-        slider->SetArea(0, 0, 100, 600);
-        Left(true, 750);
-        pump();
-        CHECK(native::g_heldFor == "window:0c525b9e" && platform::LeftAllowed(native::g_heldFor));
-        native::DropHeldInput();
-        CHECK(app->ChildRemove(chooser));
-        Left(false, 750);
-        pump();
         // a tutorial that a cheat started: all input has the city, also what a window alone would hear, for a palette tells the tutorial that it opens
         const auto tutorial = [&](bool on) {
             const platform::CityExclusive own("test");

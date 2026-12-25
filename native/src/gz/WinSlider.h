@@ -53,6 +53,10 @@ public:
     bool GZOnMouseMove(int x, int y, std::uint32_t flags) override;
     bool GZOnKeyDown(std::uint32_t key, std::uint32_t flags) override;
     bool GZOnKeyUp(std::uint32_t key, std::uint32_t flags) override;
+    bool InputFree(const cGZMessage& m) const override {   // port: as free as what it tells the target; the scroll bar's too
+        const auto tells = [&](std::uint32_t command) { return SendsFree(notify_, cGZMessage{kGZMsgCommand, command, GetID(), 0}); };
+        return IsMouse(m) && tells(kGZSliderValueChanged) && tells(kGZSliderReleased);
+    }
     bool KeyFree(const cGZMessage& m) const override { return typeid(*this) == typeid(cGZWinSlider) && PassesKeyFree(m); }   // port
 
     cIGZWin* AsIGZWin() override { return this; }
