@@ -40,7 +40,7 @@ struct ToolEvent {
     std::uint32_t press = 0;  // DownL: its number (ToolEvents::NextPress)
     std::uint32_t id = 0;     // Command: which; the key; the character
     double at = 0;            // when it was sent
-    std::function<void()> call = {};   // Call: made with the city, by whoever has it next
+    std::function<void()> call = {};   // Call: made with the city, by whoever has it next. Command: what makes the tool, if a panel does (item is set)
     bool late = false;        // UpL: made on a picture of a view that the city has left (cSC4View3DWin::PickTerrain)
     bool stays = false;       // Call: a save leaves it waiting, being a paint's (CityCall's `later`) or a read that keeps its place behind the clicks
     std::uint32_t above = 0;  // a key's: the command that a window above the view has for it (platform::KeyCommands), asked at the send. 0: none

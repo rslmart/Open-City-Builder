@@ -336,11 +336,14 @@ void cSC4MySimWinProc::WithAgent(void (*call)(IMySimAgentSimulator&)) {
 }
 
 // Port: what a button does with the sim, by the city's owner behind what waits. The click is for the sim that was shown: one that is gone by then,
-// or another in its slot, gets nothing. No answer comes back to the panel, which may be hidden, or show another one, meanwhile.
-void cSC4MySimWinProc::WithSim(void (*call)(cISC4MySim&)) const {
-    platform::CityCall([call, shown = sims_[currentSim_]] {
+// or another in its slot, gets nothing. No answer comes back to the panel, which may be hidden, or show another one, meanwhile. tool: it changes
+// the view's tools.
+void cSC4MySimWinProc::WithSim(void (*call)(cISC4MySim&), bool tool) const {
+    auto work = [call, shown = sims_[currentSim_]] {
         if (cISC4MySim* sim = shown.Find()) call(*sim);
-    });
+    };
+    if (!tool) platform::CityCall(std::move(work));
+    else if (g_host) g_host->ChangeTools(std::move(work));
 }
 
 // Port: the current sim for a tool or a dialog, which are the main thread's, with the city. What waits for the city comes first, and may show
@@ -375,7 +378,7 @@ bool cSC4MySimWinProc::DoWinProcMessage(cIGZWin* window, cGZMessage& message) {
                     ShowChooseTransportDialog(false);
                     break;
                 case 0x2bbaaa79:
-                    if (cISC4MySim* sim = SimInTurn(); sim && g_host) g_host->CreateChangeHouseTool(sim);
+                    WithSim([](cISC4MySim& sim) { if (g_host) g_host->CreateChangeHouseTool(&sim); }, true);
                     break;
                 case 0x4bba8aa1: {
                     // The original dereferences the current sim here without a check; the port skips a missing one.
@@ -387,7 +390,7 @@ bool cSC4MySimWinProc::DoWinProcMessage(cIGZWin* window, cGZMessage& message) {
                     break;
                 }
                 case 0x4bbaaa50:
-                    if (cISC4MySim* sim = SimInTurn()) sim->CreateDispatchTool();
+                    WithSim([](cISC4MySim& sim) { sim.CreateDispatchTool(); }, true);
                     break;
                 case 0x6a57da68: case 0xaa1f2ea: case 0xaa1f2eb: case 0xea628abc:
                     stat = true;
@@ -402,7 +405,7 @@ bool cSC4MySimWinProc::DoWinProcMessage(cIGZWin* window, cGZMessage& message) {
                     large = true;
                     break;
                 case 0x8bbaaa80:
-                    if (cISC4MySim* sim = SimInTurn(); sim && g_host) g_host->CreateChangeJobTool(sim);
+                    WithSim([](cISC4MySim& sim) { if (g_host) g_host->CreateChangeJobTool(&sim); }, true);
                     break;
                 case 0xaa1d9734: case 0xaa90b2ca:
                     small = true;

@@ -592,12 +592,14 @@ struct TerrainWork {
 };
 
 // Without a turn: behind the mouse's events (platform/ToolEvents.h), with where the mouse is.
-void cSC4View3DWin::PushCommand(std::uint32_t id, std::uint32_t item) {
-    platform::ToolEvent event{.kind = platform::ToolEventKind::Command, .id = id, .item = item};
+void cSC4View3DWin::PushCommand(std::uint32_t id, std::uint32_t item, std::function<void()>&& call) {
+    platform::ToolEvent event{.kind = platform::ToolEventKind::Command, .id = id, .call = std::exchange(call, nullptr), .item = item};
     if (host_) host_->CursorOverView(this, event.x, event.y);
     if (item != 0 || ChangesTools(id)) ++toolChoices_;   // the wheel's zoom chooses nothing
-    platform::ToolEventQueue().Push(event);
+    platform::ToolEventQueue().Push(std::move(event));
 }
+
+void cSC4View3DWin::ChangeTools(std::function<void()>&& change) { platform::CityCallsAtOnce() ? change() : PushCommand(0, kButtonToolItem, std::move(change)); }
 
 bool cSC4View3DWin::CommandOnSimThread(std::uint32_t command) const {
     return ChangesTools(command) && StackOnSimThread();
@@ -1744,7 +1746,7 @@ void cSC4View3DWin::ToolsHandle(const platform::ToolEvent& event) {
     if (event.kind == Move) return gone ? void() : ToolsMove(x, y, event.mods);
     if (event.kind == Exit) return ToolsExit();
     if (event.kind == UpL) return ToolsUpL(x, y, event.mods, event.late || gone);
-    if (event.kind == Command) return event.item ? InvokeCatalogItemCommand(event.item, event.id, false) : (void)ProcessViewCommand(event.id, false);
+    if (event.kind == Command) return event.call ? event.call() : event.item ? InvokeCatalogItemCommand(event.item, event.id, false) : (void)ProcessViewCommand(event.id, false);
     if (event.Key()) {
         const bool down = event.kind == KeyDown, simThread = platform::OnSimThread();
         // A tool that came after the event was queued may hear keys or characters with the main thread only: all of it goes there.

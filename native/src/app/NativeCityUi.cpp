@@ -116,6 +116,7 @@ public:
         auto* concrete = dynamic_cast<sc4::cSC4MySim*>(sim);
         return concrete && concrete->CreateChangeJobTool();
     }
+    void ChangeTools(std::function<void()>&& change) override { if (auto* view = CityView3DWin()) view->ChangeTools(std::move(change)); }
     // SC4PostMessage2: a posted message with four data words and an object
     void PostMessage2(std::uint32_t type, std::uint32_t d1, std::uint32_t d2, std::uint32_t d3, std::uint32_t d4, cIGZUnknown* unknown) override {
         if (!SL::spMS2) return;

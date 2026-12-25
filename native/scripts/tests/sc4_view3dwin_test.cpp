@@ -59,6 +59,7 @@ using namespace sc4;
 namespace sc4 {
 // Access to the members the surviving game code sets from the GUI paths that are not recovered.
 struct View3DWinTestAccess {
+    static std::uint32_t ToolChoices(const cSC4View3DWin& v) { return v.toolChoices_; }
     static bool& PaintEnabled(cSC4View3DWin& v) { return v.paintEnabled_; }
     static std::uint32_t& CatalogSelected(cSC4View3DWin& v, int i) { return v.catalogStates_[i].selected; }
     static float& FrameTimeThreshold(cSC4View3DWin& v) { return v.frameTimeThreshold_; }
@@ -1456,8 +1457,9 @@ struct ToolThread final : platform::CityWorkerHooks {
     void HandleToolEvents() override {
         if (app) return native::HandleToolEvents();
         if (platform::OnMainThread()) platform::ToolReplyQueue().Run();
-        platform::ToolEventQueue().Drain([&](const platform::ToolEvent& e) { return platform::OnMainThread() || (!stops && (e.call || view->ToolsTake(e))); },
-                                         [&](const platform::ToolEvent& e) { if (e.call) e.call(); else view->ToolsHandle(e); });
+        const auto call = [](const platform::ToolEvent& e) { return e.kind == platform::ToolEventKind::Call; };   // a command with one is the view's
+        platform::ToolEventQueue().Drain([&](const platform::ToolEvent& e) { return platform::OnMainThread() || (!stops && (call(e) || view->ToolsTake(e))); },
+                                         [&](const platform::ToolEvent& e) { if (call(e)) e.call(); else view->ToolsHandle(e); });
     }
 };
 // The same through the real window manager: a drag that began in the city and ends over a panel. The tool has the release before the panel hears
@@ -2621,9 +2623,9 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         for (const std::uint32_t id : {0x2988bc85u, 0x4988bc6au, 0xc988bc79u, 0x8988bc94u}) CHECK(hears(gz::kBtnCmdOnChanged, id) && hears(gz::kBtnCmdActivated, id));
         for (const std::uint32_t id : {0x99887755u, 0xabc54125u, 0x49edf9b7u, 0x41u, 0x15200002u, 0x15200003u, 0x29d27ec0u, 0x49d27ed0u, 0x09d27eb0u, 0xaa9211b3u, 0xea6fa936u})
             CHECK(hears(gz::kBtnCmdActivated, id));
-        // the My Sims panel's sims, pages and dialogs, which its own procedure judges; not its tools
-        for (const std::uint32_t id : {0x2bbaaa68u, 0x8a1f1dccu, 0xaa1f1e85u, 0x6a57da68u, 0xea57da69u, 0xca1f1e9bu}) CHECK(hears(gz::kBtnCmdActivated, id));
-        for (const std::uint32_t id : {0x2bbaaa79u, 0x4bbaaa50u, 0x6bbaaa5du, 0x8bbaaa80u}) CHECK(!hears(gz::kBtnCmdActivated, id));
+        // the My Sims panel's sims, pages, dialogs and tools, which its own procedure judges; not U-Drive
+        for (const std::uint32_t id : {0x2bbaaa68u, 0x8a1f1dccu, 0xaa1f1e85u, 0x6a57da68u, 0xea57da69u, 0xca1f1e9bu, 0x2bbaaa79u, 0x4bbaaa50u, 0x8bbaaa80u}) CHECK(hears(gz::kBtnCmdActivated, id));
+        CHECK(!hears(gz::kBtnCmdActivated, 0x6bbaaa5d));
     }
     platform::ToolReplyQueue().Run();
     CHECK(mgr.capture == nullptr);
@@ -2844,6 +2846,43 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     CHECK(view.GetCurrentViewInputControl() == host.toolToCreate && lotLog.heard == "s:move s:down ");
     platform::ToolReplyQueue().Run();
     CHECK(view.RemoveCurrentViewInputControl(false));
+    // a panel's own change of the tools goes the same way, and is counted as a choice once
+    mgr.capture = nullptr;
+    platform::ToolEventQueue().Publish(view.ToolsNow());
+    lotLog.heard.clear();
+    int made = 0;
+    const auto make = [&made, &view, tool = host.toolToCreate] { ++made, view.SetCurrentViewInputControl(tool, 2); };
+    const std::uint32_t choices = View3DWinTestAccess::ToolChoices(view);
+    {
+        const platform::CityReleaseWindow free;
+        view.ChangeTools(make);
+        CHECK(platform::ToolEventQueue().Unfinished() && View3DWinTestAccess::ToolChoices(view) == choices + 1);
+        CHECK(view.GZOnMouseDownL(11, 10, 0x10) && wait(done));
+    }
+    CHECK(view.GetCurrentViewInputControl() == host.toolToCreate && lotLog.heard.ends_with("s:down ") && View3DWinTestAccess::ToolChoices(view) == choices + 1);
+    platform::ToolReplyQueue().Run();
+    {   // over a tool that only the main thread can end it is refused, as any command, and made there
+        ControlLog mainLog;
+        mainLog.hovers = mainLog.presses = true;
+        auto* const other = new TestControl(mainLog);
+        other->AddRef();
+        CHECK(view.SetCurrentViewInputControl(other, 2));
+        platform::ToolEventQueue().Publish(view.ToolsNow());
+        {
+            const platform::CityReleaseWindow free;
+            view.ChangeTools(make);
+            CHECK(wait([] { return platform::ToolEventQueue().WaitsForTurn(); }));
+        }
+        CHECK(view.GetCurrentViewInputControl() == other);
+        hooks.HandleToolEvents();
+        CHECK(view.GetCurrentViewInputControl() == host.toolToCreate);
+        other->Release();
+    }
+    CHECK(view.RemoveCurrentViewInputControl(false));
+    view.ChangeTools(make);   // with the city: at once
+    CHECK(made == 3 && view.GetCurrentViewInputControl() == host.toolToCreate && platform::ToolEventQueue().Empty());
+    CHECK(view.RemoveCurrentViewInputControl(false));
+    platform::ToolEventQueue().Publish(view.ToolsNow());
     mgr.capture = nullptr;
     host.toolToCreate->Release();
     host.toolToCreate = nullptr;
