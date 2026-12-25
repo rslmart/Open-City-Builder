@@ -105,13 +105,13 @@ struct ShadowArrays {
 template <class Source>
 void BuildShadows(const ShadowView& in, Source& source, ShadowArrays& out) {
     // The model shadows, then the shadow decals of the terrain view's static land and water managers (where the pre-built network
-    // pieces' UpdateShadow puts them). Those take DrawRect's inclusive cell rectangle, and the water one lies on the water surface
-    // without the land pass's falloff (DrawShadows with drawWaterPass_).
+    // pieces' UpdateShadow puts them). The water one lies on the water surface without the land pass's falloff (DrawShadows with
+    // drawWaterPass_). All take DrawRect's inclusive cell rectangle (Windows 0x00737828 -> 0x00735720, which adds one to right and
+    // bottom); an empty one is in no cell of the original's index (0x00738230) and so is never drawn.
     const int rowBegin = in.rows.known ? in.rows.rowBegin : 0, rowEnd = in.rows.known ? in.rows.rowEnd : in.maxZ;
     for (int layer = kShadowLayer; layer <= kWaterLayer; ++layer) {
         const bool decals = layer != kShadowLayer, water = IsWaterLayer(layer);
         if (decals && !in.pieces) continue;
-        const int grow = decals ? 1 : 0;
         const std::uint32_t slots = source.Slots(layer);
         for (std::uint32_t i = 0; i < slots; ++i) {
             const auto* there = source.Overlay(layer, i);
@@ -119,8 +119,9 @@ void BuildShadows(const ShadowView& in, Source& source, ShadowArrays& out) {
             const auto& overlay = *there;
             if (overlay.flags & kShadow) ++out.live;
             if ((overlay.flags & (kEnabled | kShadow)) != (kEnabled | kShadow) || !overlay.texture) continue;
+            if (overlay.rect.right <= overlay.rect.left || overlay.rect.bottom <= overlay.rect.top) continue;
             const int x0 = std::max(0, overlay.rect.left), z0 = std::max(rowBegin, overlay.rect.top);
-            const int x1 = std::min(in.maxX, overlay.rect.right + grow), z1 = std::min(rowEnd, overlay.rect.bottom + grow);
+            const int x1 = std::min(in.maxX, overlay.rect.right + 1), z1 = std::min(rowEnd, overlay.rect.bottom + 1);
             if (x1 <= x0 || z1 <= z0) continue;
             // DrawShadows: the strength falls off with the location of the rectangle's centre (land pass), and a faint shadow is skipped
             const cS3DVector2 centre{8.0f * static_cast<float>(overlay.rect.left + overlay.rect.right), 8.0f * static_cast<float>(overlay.rect.top + overlay.rect.bottom)};
