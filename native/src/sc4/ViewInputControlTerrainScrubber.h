@@ -64,6 +64,7 @@ void SetTerrainScrubberHost(ITerrainScrubberHost* host);
 
 class cSC4ViewInputControlTerrainScrubber final : public cSC4ViewInputControl, public cIGZMessageTarget2, public platform::HeardInTurn {
 public:
+    Need Needs(cIGZMessage2* message) const override { return message->GetType() == kTerrainScrubberMsgViewChanged[0] || message->GetType() == kTerrainScrubberMsgViewChanged[1] ? Need::City : Need::Now; }   // port: the brush is put under the mouse again
     cSC4ViewInputControlTerrainScrubber(std::uint32_t brushType, bool freeBrush);   // 0x002b5846
     ~cSC4ViewInputControlTerrainScrubber() override;
 

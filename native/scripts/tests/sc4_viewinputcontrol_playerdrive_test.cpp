@@ -468,6 +468,7 @@ int main() {
     // A view change: the zoom buttons follow CanZoomIn / CanZoomOut.
     host.canZoomOut = false;
     panelCommand->SetType(0xa6b79602);
+    CHECK(tool->Needs(panelCommand) == platform::TurnNeeds::Need::Free);   // port: in the next frame
     tool->DoMessage(panelCommand);
     CHECK(!zoomOut->IsEnabled());
     panelCommand->Release();

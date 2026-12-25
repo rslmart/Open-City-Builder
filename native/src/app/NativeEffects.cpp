@@ -11,7 +11,6 @@
 #include "rz/cRZString.h"
 #include "platform/CityLock.h"
 #include "platform/Unwired.h"
-#include "app/InTurn.h"
 #include "app/NativeEffects.h"
 #include "app/NativeWinMgr.h"
 #include "app/NativeEffectComponents.h"
@@ -503,8 +502,6 @@ public:
         PostSoundSystemEvent(event, a, static_cast<std::uint32_t>(b), static_cast<std::uint32_t>(c), static_cast<std::uint32_t>(d));
     }
     bool HasSoundSystem() override { return SoundSystemAvailable(); }
-    void OnMainThread(std::function<void()> call) override { InTurn(call); }   // the shakes need none: the renderer reads its list in a turn
-    bool CameraWaits() override { return WaitsForTurn(); }
 } g_componentsHost;
 
 // ---- the particle systems' terrain (SL::spTerrainMap) ----

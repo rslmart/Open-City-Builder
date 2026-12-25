@@ -44,11 +44,6 @@ struct Host final : IEffectsHost {
     void RemoveNotification(cIGZMessageTarget2*, std::uint32_t m) override { removed.push_back(m); }
     void PostSoundEvent(std::uint32_t e, std::uint32_t a, std::uint64_t b, std::uint64_t c, std::uint64_t d) override { events.push_back({e, a, b, c, d}); }
     bool HasSoundSystem() override { return sound; }
-    bool later = false;   // as on the simulation thread
-    std::vector<std::function<void()>> calls;
-    bool CameraWaits() override { return later; }
-    void OnMainThread(std::function<void()> call) override { later ? calls.push_back(std::move(call)) : call(); }
-    void Run() { for (const auto& call : std::exchange(calls, {})) call(); }
 };
 
 template <class T>
@@ -133,38 +128,6 @@ int main() {
     CHECK(!effect->SetFloatParams(3, ray, 6));
     effect->Stop(0);
     CHECK(!effect->IsStarted() && host.removed.size() == 1);
-    // port: started and followed on the simulation thread, the camera moves in the main thread's turn, for an effect that still runs
-    host.later = true;
-    host.camera = {};
-    effect->Start(0);
-    CHECK(effect->IsStarted() && host.camera.targets == 0 && host.notifications.size() == 1);
-    host.Run();
-    CHECK(host.camera.zoom == 5.0f && host.camera.targets == 1 && host.notifications.size() == 2 && effect->Following());
-    effect->ApplyEffect(0.1f);
-    CHECK(host.camera.targets == 1);
-    host.Run();
-    CHECK(host.camera.targets == 2 && effect->Following());
-    effect->ApplyEffect(0.1f);                     // it has not moved: no turn for it
-    CHECK(host.calls.empty());
-    local.translation[0] = 101;
-    effect->SetTransforms(parent, local);
-    effect->ApplyEffect(0.1f);
-    CHECK(host.calls.size() == 1);
-    effect->DoMessage(moved);                      // the user took the camera before that turn
-    host.Run();
-    CHECK(host.camera.targets == 2);
-    effect->Stop(0);
-    effect->Start(0);
-    effect->Stop(0);
-    host.Run();
-    CHECK(host.camera.targets == 2 && host.notifications.size() == 2);
-    effect->Start(0);
-    host.Run();
-    effect->ApplyEffect(0.1f);
-    effect->Stop(0);                               // stopped while it follows, before that turn
-    host.Run();
-    CHECK(host.camera.targets == 3 && effect->Following());
-    host.later = false;
     moved->Release();
     effect->Release();
 

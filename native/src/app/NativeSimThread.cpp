@@ -19,6 +19,7 @@
 #include "app/NativeModelMaker.h"
 #include "app/NativeMods.h"
 #include "app/NativeSceneTextures.h"
+#include "app/CameraMail.h"
 #include "app/InTurn.h"
 #include "app/NativeZoneTool.h"
 #include "app/ShownCity.h"
@@ -161,7 +162,10 @@ void StartSimThread(bool rendererIsGL, void (*cityServices)()) {
         else if (!rendererIsGL) std::printf("simthread: off (Vulkan renderer; the simulation thread runs with OpenGL only)\n");
         else std::printf("simthread: off (fixed step: the simulation ticks in the frame)\n");
     }
-    if (auto* server = static_cast<cGZMessageServer2*>(SL::spMS2); server && mode == platform::SimThreadMode::Normal) server->HoldForWindows(&IsMainSide, &sc4::CopyAdviceForWindows);
+    if (auto* server = static_cast<cGZMessageServer2*>(SL::spMS2); server && mode == platform::SimThreadMode::Normal) server->HoldForWindows(&IsMainSide, [](cIGZMessage2Standard& from, cIGZMessage2Standard& copy) {
+        sc4::CopyAdviceForWindows(from, copy);
+        CopyViewForWindows(from, copy);
+    });
     platform::ToolEventQueue().hold = &InTurn;   // a tool's dialog
     static SimThreadHooks hooks;
     hooks.cityServices = cityServices;

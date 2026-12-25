@@ -813,6 +813,8 @@ public:
     // thread, for a key that it got with the tools' events.
     virtual bool AskedView(int&, int&) { return false; }
     virtual void AskView(int, int) {}
+    virtual int NewestZoom() { return 0; }                   // its zoom, also where a zoom is made at once: for what shows it without the city
+    virtual void ViewPlace(platform::ToolEvent&) {}          // notes the caller's view in a mouse event (platform::ToolEvent::view)
     virtual bool ShowsCityView() { return true; }   // the picture's zoom and rotation are the city's (not while an asked view is on its way)
     // Port: the built-in mod "viewmovesim" is on: a scroll or a camera move leaves the simulator running (zooming and
     // rotating still pause it).
@@ -966,7 +968,10 @@ public:
     bool InputFree(const cGZMessage& message) const override;   // its own mouse messages (gz/Win.h)
     bool HearsFree(const cGZMessage& message) const override;   // those it filters
     bool Scrolls() const;
+    int NewestZoom() const;      // port: the virtual zoom, in a turn or not
     bool SeesCityView() const;   // port: a mouse event made now picks what the player sees
+    bool PushMouse(platform::ToolEvent event) const;   // ... if it is so, to the tools
+    cRZPoint ToolsPointer() const { return toolsPointer_; }
     bool HoversFree(int x, int y) const;   // the view does not scroll nor begin to at this point of the screen (the main thread, without the city)
     bool ToolsTake(const platform::ToolEvent& event) const;   // the simulation thread may hand it to its tools (the city's owner)
     bool CommandOnSimThread(std::uint32_t command) const;   // the same of a command that changes the tools
@@ -1140,6 +1145,7 @@ protected:
     int backgroundKind_ = 0;                            // i386 +0x170: the player's background picture, 0 not found yet, 1 2-D, 2 3-D
     std::uint32_t lastMessageModifiers_ = 0;            // +0x1bc
     std::uint32_t toolsPress_ = 0;                      // port: the last press the tools heard of (platform::ToolEvent::press), the city's owner
+    bool pressGone_ = false;                            // port: of a press that the tools do not hear (ToolsHandle), the city's owner
     bool pressLost_ = false;                            // port: the left button's press was no tool's (SeesCityView), nor is its drag
     bool picksNothing_ = false;                         // port: the tools hear a release made on a picture of an earlier view, the city's owner
     bool refreshesView_ = false;                        // port: the move is the view's own, after it changed (DoMessage)

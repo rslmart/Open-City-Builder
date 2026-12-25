@@ -146,6 +146,7 @@ void SetPlayerDriveHost(IPlayerDriveHost* host);
 
 class cSC4ViewInputControlPlayerDrive final : public cSC4ViewInputControl, public cIGZMessageTarget2, public platform::HeardInTurn {
 public:
+    Need Needs(cIGZMessage2* message) const override { return message->GetType() == kPlayerDriveViewChanged ? Need::Free : Need::Now; }   // port: the zoom buttons
     bool TicksInStep() override { return false; }   // port: its tick draws the dashboard's and the mission panel's windows
     cSC4ViewInputControlPlayerDrive();                                            // 0x004b70fa
     ~cSC4ViewInputControlPlayerDrive() override;

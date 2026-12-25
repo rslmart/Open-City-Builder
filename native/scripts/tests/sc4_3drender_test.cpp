@@ -1105,20 +1105,113 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                 render->TakeCameraMail();
                 events.Drain([](const platform::ToolEvent&) { return true; }, [&](const platform::ToolEvent&) { CHECK(control->ViewTarget().x == far.x); });
             });
-            // The city's camera never comes there (a turn's work moves it): the fourth picture is shown where it was made, the scroll given up.
+            // It always scrolls further than a step looked: the fourth picture is shown where it was made, the rest of the scroll given up.
             zoomTo(3);
-            render->LookFreely(made);
             for (int i = 0; i < 3; ++i) {
+                render->LookFreely(i == 1 ? far : made);
                 CHECK(!takes() && render->GetCameraControl()->Zoom() == 4);
-                step([&] { render->TakeCameraMail(); control->SetViewTargetPosition(far); publish(); });
+                step([&] { render->TakeCameraMail(); publish(); });
             }
-            CHECK(takes() && !frame(false).empty() && render->GetCameraControl()->Zoom() == 3 && render->GetCameraControl()->ViewTarget().x == far.x);
-            step([&] { render->TakeCameraMail(); CHECK(control->ViewTarget().x == far.x); });
+            render->LookFreely(far);
+            CHECK(takes() && !frame(false).empty() && render->GetCameraControl()->Zoom() == 3 && render->GetCameraControl()->ViewTarget().x == made.x);
+            step([&] { render->TakeCameraMail(); CHECK(control->ViewTarget().x == made.x); });
             zoomTo(2);   // back, for what follows
             CHECK(takes() && !frame(false).empty());
             render->LookFreely(made);
             step([&] { render->TakeCameraMail(); publish(); });
             CHECK(takes() && !frame(false).empty() && !render->ViewWaits());
+        }
+        {   // The city moves its camera itself, in a step or a tick: the drawing follows with the step's picture.
+            const cS3DVector3 from = control->ViewTarget();
+            const auto shown = [&] { return render->GetCameraControl()->ViewTarget().x - from.x; };
+            const auto there = [&] { return control->ViewTarget().x - from.x; };
+            const auto moves = [&](float x, float speed) {
+                control->SetViewTargetPosition({from.x + x, from.y, from.z});
+                if (speed != 0.0f) control->SetViewTargetVelocity({speed, 0.0f, 0.0f});
+            };
+            const auto near = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
+            const auto draws = [&] { return takes() && !frame(false).empty(); };
+            const auto waits = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
+            // it follows a car: on with its speed between two pictures, no longer than a step may last
+            step([&] { moves(8.0f, 40.0f); render->TakeCameraMail(); render->TakeViewMail(); publish(); });
+            CHECK(shown() == 0.0f && draws() && near(shown(), 8.0f));
+            waits(20);
+            CHECK(!takes() && !frame(false).empty() && shown() > 8.5f && shown() <= 12.01f);
+            waits(150);
+            CHECK(!takes() && near(shown(), 12.0f));
+            // a click on the picture as it is shown has the city's ground at the point that ToolsHandle gives the tools
+            {
+                const auto ground = [&](int x, int y) {
+                    float point[3] = {static_cast<float>(x), static_cast<float>(y), 0.0f};
+                    render->GetViewUtilities()->UnProjectPointFromViewportCoordinatesToWorldCoordinates(point);
+                    return std::pair{point[0], point[2]};
+                };
+                const auto clicked = ground(100, 100), pixel = ground(101, 101);
+                const auto place = render->ViewPlace();
+                step([&] {
+                    const auto now = render->ViewPlace();
+                    const int dx = static_cast<int>(std::lround(now.first.x - place.first.x)), dy = static_cast<int>(std::lround(now.first.y - place.first.y));
+                    const auto got = ground(100 - dx, 100 + dy), unmoved = ground(100, 100);
+                    const auto off = [&](const std::pair<float, float>& at) { return std::hypot(at.first - clicked.first, at.second - clicked.second); };
+                    CHECK(now.second == place.second && (dx != 0 || dy != 0) && off(got) <= off(pixel) && off(unmoved) > off(got));
+                });
+            }
+            step(publish);   // the follow ends: the camera stays, the drawing with it
+            CHECK(draws() && near(shown(), 8.0f) && near(there(), 8.0f));
+            waits(20);
+            CHECK(!takes() && near(shown(), 8.0f));
+            // the player's scroll, made while a picture of the follow waits, wins
+            step([&] { moves(16.0f, 40.0f); publish(); });
+            render->LookFreely({from.x - 30.0f, from.y, from.z});
+            CHECK(draws() && near(shown(), -30.0f));
+            waits(20);
+            CHECK(!takes() && near(shown(), -30.0f));
+            step([&] { render->TakeCameraMail(); publish(); });
+            CHECK(near(there(), -30.0f) && draws() && near(shown(), -30.0f));
+            // a jump is made whatever the player does, and a scroll goes on from there: in the mail, or on its way to the city
+            step([&] { moves(60.0f, 0.0f); publish(); });
+            render->LookFreely({from.x - 40.0f, from.y, from.z});
+            CHECK(draws() && near(shown(), 60.0f));
+            step([&] { render->TakeCameraMail(); publish(); });
+            CHECK(near(there(), 60.0f) && draws() && near(shown(), 60.0f));
+            render->LookFreely({from.x - 40.0f, from.y, from.z});
+            step([&] { moves(20.0f, 0.0f); render->TakeCameraMail(); publish(); });
+            CHECK(near(there(), 20.0f) && draws() && near(shown(), 20.0f));
+            render->ScrollView(0.0f, 0.01f);
+            const float on = shown();
+            step([&] { render->TakeCameraMail(); publish(); });
+            CHECK(on != 20.0f && near(there(), on) && draws() && near(shown(), on));
+            // ... while a view is on its way, too
+            const sc4::CameraZoomRotation was = render->AskedView();
+            render->AskView({4, was.rotation});
+            step([&] { render->TakeViewMail(); moves(500.0f, 0.0f); publish(); });
+            render->ScrollView(0.0f, 0.01f);
+            CHECK(draws() && near(shown(), 500.0f) && render->GetCameraControl()->Zoom() == 4);
+            step([&] { render->TakeCameraMail(); publish(); });
+            CHECK(near(there(), 500.0f) && draws() && near(shown(), 500.0f));
+            // a tick zooms and jumps while a picture of the step before is not taken, and the main thread draws beside it (for SAN=thread)
+            step([&] { moves(8.0f, 40.0f); publish(); });
+            std::atomic<bool> zooms{false};
+            std::atomic<int> beside{0};
+            g_besideStep = [&] {
+                if (!zooms) return;
+                CHECK(!frame(false).empty());
+                beside.fetch_add(1, std::memory_order_relaxed);
+            };
+            step([&] {
+                zooms = true;
+                control->SetZoom(static_cast<float>(was.zoom));
+                moves(0.0f, 0.0f);
+                for (int i = 0; i < 5000 && beside.load(std::memory_order_relaxed) < 2; ++i) waits(1);
+                zooms = false;
+                CHECK(render->StepContext() == nullptr);
+            });
+            g_besideStep = nullptr;
+            CHECK(draws() && near(shown(), 8.0f) && render->GetCameraControl()->Zoom() == 4 && !render->ShowsCityView());
+            step(publish);
+            CHECK(draws() && near(shown(), 0.0f) && near(there(), 0.0f) && render->GetCameraControl()->Zoom() == was.zoom);
+            CHECK(render->ShowsCityView() && render->DrawingCauses() == 0 && render->Statics()->missing == 0);
+            driver.parts = 0;
         }
         // the simulation thread asks for one itself (a key that came with the tools' events)
         step([&] {
@@ -1242,7 +1335,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             cRZMessage2Standard shutdown;
             shutdown.SetType(0x26d31ec2);
             render->DoMessage(&shutdown);
-            CHECK(!render->TakesStep() && movers.out == 0 && render->DrawingCauses() == platform::Bit(platform::TurnCause::Store));
+            CHECK(!render->TakesStep() && movers.out == 0 && (render->DrawingCauses() & platform::Bit(platform::TurnCause::Store)) != 0);
         });
         platform::CityNeed(platform::CityNeedReason::Frame);
     }
@@ -3865,8 +3958,8 @@ int main() {
                     all += log.log + go(settled);
                     CHECK(drawnTimes(all, 1) == 0 && drawnTimes(all, 7) == 0);
                     for (const std::size_t i : {6u, 8u, 9u, 10u}) CHECK(drawnTimes(all, i) > 0);
-                    // The view moves and no turn draws it: the next step's picture is of the new view, all of it, and is drawn where the
-                    // kept static view shows its places.
+                    // The city moves the view and no turn draws it: the next step's picture is of the new view, all of it, and the drawing's
+                    // own view goes there with it.
                     {
                         const s3d::cS3DCamera old = *control->Camera();
                         const cS3DVector3 target = control->ViewTarget();
@@ -3888,8 +3981,7 @@ int main() {
                         CHECK(old.Project(spot, before) && now.Project(spot, after) && std::fabs(before.x - after.x) > 5.0f);
                         float matrix[16];
                         for (int i = 0; i < 16; ++i) matrix[i] = now.ProjectionMatrix()[(i % 4) * 4 + i / 4];
-                        matrix[12] += 2.0f * std::nearbyint(before.x - after.x) / now.ViewportWidth();
-                        matrix[13] -= 2.0f * std::nearbyint(before.y - after.y) / now.ViewportHeight();
+                        CHECK(render->GetCamera() != control->Camera() && render->GetCameraControl()->ViewTarget().x == control->ViewTarget().x);
                         LogDriver wanted;
                         wanted.LoadMatrix(matrix);
                         CHECK(log.log.find(wanted.log) != std::string::npos);

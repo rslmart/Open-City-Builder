@@ -661,6 +661,10 @@ void cSC43DRender::MirrorView() {
     drawnView_ = *viewUtilities_;
     drawnView_.SetHost(&pictureCameraHost_);
     std::copy_n(fixedViewToContainerY_, 4, drawnContainerY_);
+    toldTarget_ = cameraControl_->ViewTarget();
+    glide_.reset();
+    const std::lock_guard lock(mailMutex_);
+    cityMove_.reset();
 }
 
 // A turn ends without a picture. After a zoom or a rotation in it the kept picture stays, with the view it was made for.
@@ -679,11 +683,11 @@ void cSC43DRender::ShakeDrawnView() {
 }
 
 // The view scrolls without the city (ScrollsFreely), and the city's camera follows by mail: the newest target, with the next step or turn.
+static bool Differ(const cS3DVector3& a, const cS3DVector3& b) { return a.x != b.x || a.y != b.y || a.z != b.z; }
 bool cSC43DRender::ScrollView(float angle, float distance) {
     const cS3DVector3 before = drawnControl_->ViewTarget();
     const bool scrolled = drawnControl_->ScrollByViewportAngle(angle, distance);
-    const cS3DVector3& now = drawnControl_->ViewTarget();
-    if (now.x != before.x || now.y != before.y || now.z != before.z) MailTarget();
+    if (Differ(drawnControl_->ViewTarget(), before)) MailTarget();
     return scrolled;
 }
 void cSC43DRender::LookFreely(const cS3DVector3& target) {
@@ -691,7 +695,9 @@ void cSC43DRender::LookFreely(const cS3DVector3& target) {
     MailTarget();
 }
 void cSC43DRender::MailTarget() {
+    glide_.reset();
     const std::lock_guard lock(mailMutex_);
+    ++scrolls_;
     mailed_ = drawnControl_->ViewTarget();
     if (ViewMailed() || cityView_ != shownView_) scrolledTo_ = mailed_;
     else scrolledTo_.reset();
@@ -708,15 +714,46 @@ void cSC43DRender::TakeCameraMail() {
     {
         const std::lock_guard lock(mailMutex_);
         target = std::exchange(mailed_, std::nullopt);
+        heardScroll_ = scrolls_;
     }
-    if (target && cameraControl_) cameraControl_->SetViewTargetPosition(*target);
+    if (!target || !cameraControl_ || CityJumped()) return;   // (the drawing comes to where that went, and scrolls on from there)
+    cameraControl_->SetViewTargetPosition(*target);
+    toldTarget_ = *target;
 }
+bool cSC43DRender::CityJumped() const {
+    return cameraControl_ && Differ(cameraControl_->ViewTarget(), toldTarget_) && !Differ(cameraControl_->ViewTargetVelocity(), {});
+}
+
+// The city moves its camera itself: it follows a car, or jumps to a disaster, a Sim, what an advice is about. The drawing goes along with
+// the step's picture of it, and at a follow's speed until the next. A scroll that the city had not heard of then ends a follow (its message
+// does that in the city), and goes on from where a jump came to: the original scrolls from the target there is (Windows 0x7cd330).
+void cSC43DRender::TakeCityMove() {
+    std::optional<CityMove> move;
+    bool scrolled = false;
+    {
+        const std::lock_guard lock(mailMutex_);
+        move = std::exchange(cityMove_, std::nullopt);
+        scrolled = move && move->heard != scrolls_;
+    }
+    if (move ? scrolled && move->Follows() : !glide_) return;
+    drawnControl_->SetViewTargetPosition(move ? move->target : glide_->target);   // (a follow that ended rests where the city's camera does)
+    glide_.reset();
+    if (scrolled) return MailTarget();
+    if (move && move->Follows()) glide_ = move, glideSince_ = platform::PerfNowMs();
+}
+void cSC43DRender::Glide() {
+    if (!glide_) return;
+    const float seconds = static_cast<float>(std::min(platform::PerfNowMs() - glideSince_, platform::kStepMaxMs)) * 0.001f;
+    const cS3DVector3 &at = glide_->target, &by = glide_->velocity;
+    drawnControl_->SetViewTargetPosition({at.x + by.x * seconds, at.y + by.y * seconds, at.z + by.z * seconds});
+}
+bool cSC43DRender::CityMove::Follows() const { return Differ(velocity, {}); }
 
 CameraZoomRotation cSC43DRender::AskedView() {
     const std::lock_guard lock(mailMutex_);
     const bool city = platform::OwnsCityLock();
     const cSC4CameraControl* control = city ? cameraControl_ : drawnControl_.get();
-    CameraZoomRotation view = mailedView_ ? *mailedView_ : !city && cityView_ != shownView_ ? takenView_ : CameraZoomRotation{control->GetVirtualZoom(), control->Rotation()};
+    CameraZoomRotation view = mailedView_ ? *mailedView_ : !control || (!city && cityView_ != shownView_) ? takenView_ : CameraZoomRotation{control->GetVirtualZoom(), control->Rotation()};
     // (the zoom that the mod's asks end at is known when they are done: a key's step waits with them, and is made from there)
     DropOldAsks();
     view.rotation = (view.rotation + mailedTurns_) & 3;
@@ -750,6 +787,7 @@ void cSC43DRender::AskCamera(const moderncamera::Ask& ask) {
 void cSC43DRender::TakeViewMail() {
     platform::AssertCityOwner("cSC43DRender::TakeViewMail");
     if (!movers_ || !cameraControl_ || made_ != taken_) return;
+    const bool told = !Differ(cameraControl_->ViewTarget(), toldTarget_);   // else a tick has moved it
     const int zoom = cameraControl_->GetVirtualZoom(), rotation = cameraControl_->Rotation();
     CameraZoomRotation view{zoom, rotation};
     std::vector<moderncamera::Ask> asks;
@@ -794,6 +832,7 @@ void cSC43DRender::TakeViewMail() {
         if (Render3DHost()->TerrainHeights(low, high)) moderncamera::SetTerrainHeights(low, high);
         cameraControl_->SettleModernCamera();
     }
+    if (told) toldTarget_ = cameraControl_->ViewTarget();   // what a zoom moves comes with its picture (ShowStepView)
     if (another) TakeCameraMail();   // where the view has scrolled to while this was made: the step's picture is of that place
     const bool turnedPitch = PitchTurned();
     if (asks.empty() && !turnedPitch) return;
@@ -847,9 +886,13 @@ void cSC43DRender::TakeCityView() {
 
 // The first picture of a view is shown where the old one has scrolled to meanwhile: the step looked at all of that place. If not, the old
 // view stays, and scrolls on, for the next step's, which is made there: a step later, as the slow part of the view is done. The margin
-// is more than a step's scroll, but for one that runs on while the view zooms in from the farthest stage to the nearest; for that, or a
-// script's jump, the fourth picture is shown where it was made, and what was scrolled since is given up, for the city's camera too.
+// is more than a step's scroll, but for one that runs on while the view zooms in from the farthest stage to the nearest; for that the
+// fourth picture is shown where it was made, and what was scrolled since is given up, for the city's camera too.
 bool cSC43DRender::ReachesScroll() {
+    {
+        const std::lock_guard lock(mailMutex_);
+        if (cityMove_ && !cityMove_->Follows()) scrolledTo_.reset();   // (TakeCityMove)
+    }
     if (!scrolledTo_ || !quadGrid_) return true;
     const scene::MoverPicture& picture = movers_->drawing.link.Next().body;
     const cS3DVector3& made = stepView_->control.ViewTarget();
@@ -3280,7 +3323,9 @@ void cSC43DRender::EndMoverEpoch() {
     movers_->BeginEpoch();
     statics_->late.clear();
     drawnControl_.reset();
+    glide_.reset();
     const std::lock_guard lock(mailMutex_);
+    cityMove_.reset();
     mailed_.reset();
     mailedView_.reset();
     mailedCamera_.clear();
@@ -3603,6 +3648,11 @@ void cSC43DRender::PublishPicture() {
             std::copy_n(fixedViewToContainerY_, 4, stepView_->containerY);
             stepView_->number = madeView_;
         }
+        if (cameraControl_ && Differ(cameraControl_->ViewTarget(), toldTarget_)) {
+            const std::lock_guard lock(mailMutex_);
+            toldTarget_ = cameraControl_->ViewTarget();
+            cityMove_ = CityMove{toldTarget_, cameraControl_->ViewTargetVelocity(), heardScroll_};
+        }
         inStep_ = true;
         ExtractMovingView(*stepContext_, turnCamera_, true, nullptr);
         inStep_ = false;
@@ -3632,6 +3682,7 @@ void cSC43DRender::SetStepCameraView(SC4DrawContext& context, bool flat) {
 
 bool cSC43DRender::TakesStep() {
     takesStep_ = false;
+    Glide();
     if (made_ == taken_) return false;
     if (drains_) return LeaveOut(), false;
     if (!kept_) return false;
@@ -3640,9 +3691,13 @@ bool cSC43DRender::TakesStep() {
     if (madeView_ != shownView_) {
         if (stepsStatics_ && stepView_->number == madeView_ && movers_->drawing.link.Next().complete && ReachesScroll()) {
             ShowStepView();
+            TakeCityMove();
             return takesStep_ = true;
         }
-    } else if (keptKey_ == KeyOf(*drawContext_) && movers_->drawing.link.Next().body.key == keptKey_) return takesStep_ = true;
+    } else if (keptKey_ == KeyOf(*drawContext_) && movers_->drawing.link.Next().body.key == keptKey_) {
+        TakeCityMove();
+        return takesStep_ = true;
+    }
     LeaveOut();
     return false;
 }

@@ -870,6 +870,13 @@ struct StubView3DWin final : IView3DWinHost {
         render->AskCamera(ask);
         return true;
     }
+    int NewestZoom() override { return native::CityRenderer()->AskedView().zoom; }
+    void ViewPlace(platform::ToolEvent& event) override {
+        const sc4::cSC43DRender* render = native::CityRenderer();
+        if (!render || (!platform::OwnsCityLock() && !render->ScrollsFreely())) return;
+        const auto [at, view] = render->ViewPlace();
+        event.view = view, event.viewX = at.x, event.viewY = at.y;
+    }
     bool ShowsCityView() override {
         const sc4::cSC43DRender* render = native::CityRenderer();
         return !render || render->ShowsCityView();

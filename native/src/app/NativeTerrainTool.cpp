@@ -60,6 +60,11 @@ struct ScrubberHost final : sc4::ITerrainScrubberHost {
         WinMgr* manager = ActiveWinMgr();
         sc4::cSC4View3DWin* view = CityView3DWin();
         if (!manager || !view) return false;
+        if (platform::OnSimThread()) {   // where it was at the last event that the tools heard
+            x = view->ToolsPointer().x;
+            y = view->ToolsPointer().y;
+            return true;
+        }
         manager->GetCursorPos(static_cast<cIGZWin*>(static_cast<cGZWin*>(view)), x, y);
         return true;
     }

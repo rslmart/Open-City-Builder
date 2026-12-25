@@ -33,13 +33,14 @@ struct Listener final : cIGZMessageTarget2, platform::TurnNeeds {   // as a wind
     std::vector<std::uint32_t> got;
     sc4::CameraZoomRotation before, now;
     std::string heard;   // each message's before and after
+    bool views = false;   // the copy has them too
     bool QueryInterface(std::uint32_t, void**) override { return false; }
     std::uint32_t AddRef() override { ++touched; return std::uint32_t(++refs); }
     std::uint32_t Release() override { ++touched; return std::uint32_t(--refs); }
     bool DoMessage(cIGZMessage2* message) override {
         auto* m = static_cast<cIGZMessage2Standard*>(message);
         got.push_back(m->GetType());
-        if (need == Need::Free) return true;   // a copy for a frame without a turn has numbers alone
+        if (need == Need::Free && !views) return true;   // a copy for a frame without a turn has numbers alone
         before = *static_cast<const sc4::CameraZoomRotation*>(m->GetVoid1());
         now = *static_cast<const sc4::CameraZoomRotation*>(m->GetVoid2());
         for (int n : {before.zoom, before.rotation, now.zoom, now.rotation}) heard += std::to_string(n);
@@ -171,6 +172,18 @@ int main() {
         std::thread([&] { native::SendCameraMessage(message, server, &drawing); server->ReleaseFree(); }).join();
         server->SendFree();
         CHECK(later.got.size() == 1 && drawing.got.size() == 2);
+        // ... but a zoom's or a rotation's two views, which last
+        server->HoldForWindows([](cIGZMessageTarget2* target) { return target == window || target == drawn; }, &native::CopyViewForWindows);
+        server->AddNotification(&later, sc4::kMsgCameraZoomRotationDone);
+        later.heard.clear();
+        later.views = true;
+        message->SetType(sc4::kMsgCameraZoomRotationDone);
+        before = {1, 3}, now = {5, 2};
+        std::thread([&] { native::SendCameraMessage(message, server, &drawing); server->ReleaseFree(); }).join();
+        before = now = {};
+        server->SendFree();
+        CHECK(later.heard == "1352" && server->HeldCount() == 0);
+        server->RemoveNotification(&later, sc4::kMsgCameraZoomRotationDone);
         message->Release();
         server->RemoveNotification(&later, sc4::kMsgCameraTargetChanged);
         server->RemoveNotification(&drawing, sc4::kMsgCameraTargetDone);

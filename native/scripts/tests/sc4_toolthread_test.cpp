@@ -11,12 +11,15 @@
 #include "fake_occupant.h"
 #include "gz/Win.h"
 #include "platform/ToolEvents.h"
+#include "rz/cRZMessage2Standard.h"
 #include "sc4/Lot.h"
 #include "sc4/SCPropertyHelp.h"
 #include "sc4/ViewInputControlDemolish.h"
 #include "sc4/ViewInputControlFlora.h"
 #include "sc4/ViewInputControlLevelTerrain.h"
+#include "sc4/ViewInputControlTerrainScrubber.h"
 #include "sc4/ViewInputControlZone.h"
+#include "sc4/VisualEffect.h"
 #include "sc4/cSC4ZoneManager.h"
 #include "sc4/cSTETerrain.h"
 
@@ -24,6 +27,19 @@ using namespace sc4;
 void sc4::cSC4Lot::GetBoundingRect(std::int32_t*) const {}   // the test's city has no lots
 float sc4::cSTETerrain::GetAltitude(std::int32_t) const { return 0; }   // ... and no terrain: level terrain marks only
 void sc4::cSTETerrain::SetAltitude(const TerrainRect&, float, bool, std::uint32_t) {}
+void sc4::cSTETerrain::StartAccumulatingTextureUpdates() {}
+void sc4::cSTETerrain::StopAccumulatingTextureUpdates() {}
+float sc4::cSTETerrain::BrushRadius(std::uint32_t) const { return 32; }
+float sc4::cSTETerrain::GetAltitude(float, float) const { return 0; }
+std::int64_t sc4::cSTETerrain::GetCostPerBrushApplication(std::uint32_t) const { return 0; }
+bool sc4::cSTETerrain::GetUIElementsForBrush(std::uint32_t, TerrainBrushUIElements&) const { return false; }
+bool sc4::cSTETerrain::ApplyBrush(std::uint32_t, TerrainBrushParameters&) { return false; }
+void sc4::cSTETerrain::BeginBrushScrub(std::uint32_t) {}
+void sc4::cSTETerrain::EndBrushScrub(std::uint32_t, std::uint32_t) {}
+void sc4::cSC4VisualEffect::SetSourceTransform(const cS3DTransform&) {}
+void sc4::cSC4VisualEffect::SetEffectTransform(const cS3DTransform&) {}
+void sc4::cSC4VisualEffect::Start(int) {}
+void sc4::cSC4VisualEffect::Stop(int) {}
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
 
@@ -49,8 +65,24 @@ struct View final : cISC4View3DWin {
     void SetCostIndicator(std::uint32_t cost) override { Log("cost %u", cost); }
     void SetCostIndicator(std::uint32_t cost, std::uint32_t) override { Log("cost %u", cost); }
     void ClearCostIndicator(bool paid) override { Log("cost off %d", int(paid)); }
+    cSC4ViewInputControl* GetCurrentViewInputControl() override { return current; }
+    cSC4ViewInputControl* current = nullptr;
 };
 View g_view;
+struct ScrubberHost final : ITerrainScrubberHost {   // its pointer rests where the tools last heard of it
+    cISC4View3DWin* View() override { return &g_view; }
+    cSTETerrain* Terrain() override { return nullptr; }
+    bool BudgetPresent() override { return false; }
+    std::int64_t Funds() override { return 0; }
+    bool WithdrawFunds(std::int64_t) override { return false; }
+    cIGZMessageServer2* MessageServer() override { return nullptr; }
+    void StartTick(cIGZMessageTarget2*, std::uint32_t) override {}
+    void StopTick(cIGZMessageTarget2*, std::uint32_t) override {}
+    bool CursorPosition(int& x, int& y) override { Log("pointer %s", platform::OnMainThread() ? "main" : "step"); x = 30, y = 20; return true; }
+    bool CapsLockOn() override { return false; }
+    bool ViewportPointOnPlane(int, int, float, float*) override { return false; }
+    cISCPropertyHolder* TuningExemplar() override { return nullptr; }
+} g_scrubberHost;
 
 struct Mgr final : cIGZWinMgr {
     bool QueryInterface(std::uint32_t, void**) override { return false; }
@@ -300,6 +332,25 @@ int main() {
         tool->Shutdown();
         tool->Release();
         g_demolishHost.under = g_demolishHost.next = nullptr;
+    }
+    {   // the terrain brush is put under the resting pointer again in the step that has moved or turned the view: no turn, no window asked
+        SetTerrainScrubberHost(&g_scrubberHost);
+        auto* tool = new cSC4ViewInputControlTerrainScrubber(1, false);
+        tool->AddRef();
+        tool->Init();
+        g_view.current = tool;
+        g_log.clear();
+        for (const std::uint32_t type : kTerrainScrubberMsgViewChanged) {
+            cRZMessage2Standard message;
+            message.SetType(type);
+            CHECK(tool->Needs(&message) == platform::TurnNeeds::Need::City);
+            std::thread([&] { tool->DoMessage(&message); }).join();
+        }
+        CHECK((g_log == std::vector<std::string>{"pointer step", "pointer step"}));
+        g_view.current = nullptr;
+        tool->Shutdown();
+        tool->Release();
+        SetTerrainScrubberHost(nullptr);
     }
     platform::CityShutdownRelease();
     std::printf("%s (%d failures)\n", failures ? "FAILED" : "all tool thread tests passed", failures);

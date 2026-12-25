@@ -20,10 +20,10 @@
 #include "gz/cGZMessageServer2.h"
 #include "platform/MainThread.h"
 #include "city_owner.h"
-#include "app/InTurn.h"
 #include "app/NativeAnimationTicks.h"
 #include "app/NativeBoot.h"
 #include "app/NativeSimThread.h"
+#include "sc4/ServiceLocator.h"
 #include "app/SimulatorView.h"
 #include "app/NativeZoneTool.h"
 #include "gz/WinGen.h"
@@ -1142,6 +1142,14 @@ struct FakeHost final : IView3DWinHost {
         return freeView.has_value();
     }
     void AskView(int zoom, int rotation) override { freeView = {zoom, rotation}; }
+    int NewestZoom() override { return freeView ? freeView->first : 0; }
+    std::optional<platform::ToolEvent> cityPlace;   // where the city's view is, with the picture's at 7: (100, 50)
+    void ViewPlace(platform::ToolEvent& event) override {
+        if (!cityPlace) return;
+        const bool city = platform::OnSimThread();
+        event.view = city ? cityPlace->view : 7;
+        event.viewX = city ? cityPlace->viewX : 100.0f, event.viewY = city ? cityPlace->viewY : 50.0f;
+    }
     bool modernCamera = false;
     std::vector<moderncamera::Ask> freeCameras;
     bool ModernCameraOn() override { return modernCamera; }
@@ -1205,6 +1213,7 @@ struct ControlLog {
     int inits = 0, shutdowns = 0, activations = 0, deactivations = 0, mouseExits = 0;
     int characters = 0, keysDown = 0, keysUp = 0, wheels = 0;
     int downL = 0, downR = 0, upL = 0, upR = 0, moves = 0, lastX = 0;
+    std::vector<std::pair<int, int>> points;   // of the left button and the moves
     std::vector<std::uint32_t> keys;
     bool handleCharacter = false, handleKeyDown = false, handleKeyUp = false, handleWheel = false;
     bool handleDownL = false, handleDownR = false, handleUpL = false, handleUpR = false, handleMove = false;
@@ -1236,22 +1245,24 @@ struct TestControl final : cSC4ViewInputControl {
         ++log_.keysUp; log_.keys.push_back(key); log_.Hear("keyup"); return log_.handleKeyUp;
     }
     bool OnMouseWheel(int, int, std::uint32_t, int) override { ++log_.wheels; return log_.handleWheel; }
-    bool OnMouseDownL(int x, int, std::uint32_t) override {
+    bool OnMouseDownL(int x, int y, std::uint32_t) override {
         ++log_.downL;
+        log_.points.emplace_back(x, y);
         log_.Hear("down");
         if (log_.captures && x < 300) SetCapture();   // beyond: nothing picked
         return log_.handleDownL;
     }
     bool OnMouseDownR(int, int, std::uint32_t) override { ++log_.downR; return log_.handleDownR; }
-    bool OnMouseUpL(int, int, std::uint32_t) override {
+    bool OnMouseUpL(int x, int y, std::uint32_t) override {
         ++log_.upL;
+        log_.points.emplace_back(x, y);
         log_.Hear("up");
         if (log_.pick) log_.Hear(log_.pick() ? "hit" : "miss");
         if (log_.captures) ReleaseCapture();
         return log_.handleUpL;
     }
     bool OnMouseUpR(int, int, std::uint32_t) override { ++log_.upR; return log_.handleUpR; }
-    bool OnMouseMove(int x, int, std::uint32_t) override { ++log_.moves; log_.lastX = x; log_.Hear("move"); return log_.handleMove; }
+    bool OnMouseMove(int x, int y, std::uint32_t) override { ++log_.moves; log_.points.emplace_back(x, y); log_.lastX = x; log_.Hear("move"); return log_.handleMove; }
     bool OnMouseExit() override { if (!platform::OnMainThread()) log_.Hear("exit"); ++log_.mouseExits; return true; }
     bool HoverOnSimThread() override { return log_.hovers; }
     bool PressOnSimThread() override { return log_.presses; }
@@ -1538,7 +1549,7 @@ void TestHiddenPauseEnds(cSC4View3DWin& view, ToolThread& hooks, FakeHost& host)
 }
 // The camera moves on in the city's step while the mouse rests: the tools hear of the mouse from the simulation thread and no turn is asked for.
 // One that needs a turn has it as before: the view's message waits for the patient one, and nothing in the tools' queue waits behind it.
-void TestViewMovesUnderMouse(cSC4View3DWin& view, ToolThread& hooks) {
+void TestViewMovesUnderMouse(cSC4View3DWin& view, ToolThread& hooks, std::uint32_t type) {
     ControlLog log;
     log.presses = true;
     auto* const tool = new TestControl(log);
@@ -1547,7 +1558,7 @@ void TestViewMovesUnderMouse(cSC4View3DWin& view, ToolThread& hooks) {
     auto* const server = new cGZMessageServer2();
     server->AddRef();
     server->HoldForWindows(&native::IsMainSide);
-    server->AddNotification(&view, 0xa6b79612);
+    for (const std::uint32_t heard : {0xa6b79612u, 0xa6b79602u}) server->AddNotification(&view, heard);
     SL::spMS2 = server;
     g_toolView = &view;
     hooks.app = true;
@@ -1562,7 +1573,7 @@ void TestViewMovesUnderMouse(cSC4View3DWin& view, ToolThread& hooks) {
         queue.Push({.kind = platform::ToolEventKind::Call, .call = [&] {   // a step's send, and its end
             cRZMessage2Standard moved;
             moved.SetVoid1(&log);   // as the camera sends it (cSC4CameraControl)
-            moved.SetType(0xa6b79612);
+            moved.SetType(type);
             server->MessageSend(&moved);
             server->ReleaseFree();
         }});
@@ -1586,7 +1597,7 @@ void TestViewMovesUnderMouse(cSC4View3DWin& view, ToolThread& hooks) {
     hooks.app = false;
     g_toolView = nullptr;
     SL::spMS2 = nullptr;
-    server->RemoveNotification(&view, 0xa6b79612);
+    for (const std::uint32_t heard : {0xa6b79612u, 0xa6b79602u}) server->RemoveNotification(&view, heard);
     server->Release();
     CHECK(view.RemoveCurrentViewInputControl(false));
     tool->Release();
@@ -2017,8 +2028,40 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         CHECK(view.GZOnMouseDownL(11, 10, 0x10));
         host.showsCityView = false;
         CHECK(view.DoMessage(&moved) && view.GZOnMouseUpL(12, 10, 0) && zoomLog.heard == "m:down m:up m:miss ");
-        renderer->pickTerrainResult = ground;
         View3DWinTestAccess::FocusState(view) = focus;
+        {   // The city moves its camera itself between a click and the tools: they get the point that has the same ground now.
+            host.showsCityView = true;
+            const auto drag = [&](std::int64_t cityView) {
+                host.cityPlace = platform::ToolEvent{.view = cityView, .viewX = 110.4f, .viewY = 46.0f};
+                zoomLog.heard.clear();
+                zoomLog.points.clear();
+                mgr.capture = nullptr;
+                const platform::CityReleaseWindow free;
+                CHECK(view.GZOnMouseDownL(52, 60, 0x10) && view.GZOnMouseMove(62, 60, 0x10) && view.GZOnMouseUpL(72, 60, 0) && wait(done));
+                CHECK(view.GZOnMouseMove(80, 60, 0) && wait(done));
+            };
+            using Points = std::vector<std::pair<int, int>>;
+            drag(7);
+            CHECK(zoomLog.heard == "s:down s:move s:up s:hit s:move " && (zoomLog.points == Points{{42, 56}, {52, 56}, {62, 56}, {70, 56}}));
+            CHECK(view.ToolsPointer().x == 80 && view.ToolsPointer().y == 60);   // the pointer is where it is
+            drag(8);   // it has zoomed itself: the click was on a view that is no more
+            CHECK(zoomLog.heard.empty());
+            drag(7);
+            CHECK(zoomLog.heard == "s:down s:move s:up s:hit s:move ");
+            {   // ... and so has it in the middle of a drag: the release alone, on nothing
+                const auto part = [&](std::int64_t cityView, auto&& event) {
+                    host.cityPlace->view = cityView;
+                    const platform::CityReleaseWindow free;
+                    CHECK(event() && wait(done));
+                };
+                zoomLog.heard.clear();
+                part(7, [&] { return view.GZOnMouseDownL(52, 60, 0x10); });
+                part(8, [&] { return view.GZOnMouseMove(62, 60, 0x10) && view.GZOnMouseUpL(72, 60, 0); });
+                CHECK(zoomLog.heard == "s:down s:up s:miss ");
+            }
+            host.cityPlace.reset();
+        }
+        renderer->pickTerrainResult = ground;
         host.showsCityView = true;
         CHECK(view.RemoveCurrentViewInputControl(false));
         tool->Release();
@@ -2029,7 +2072,16 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     TestDragOverPanel(hooks, &host);
     TestToolEventEntry(view, hooks);
     TestHiddenPauseEnds(view, hooks, host);
-    TestViewMovesUnderMouse(view, hooks);
+    TestViewMovesUnderMouse(view, hooks, 0xa6b79612);
+    TestViewMovesUnderMouse(view, hooks, 0xa6b79602);   // the city has zoomed or turned it
+    {   // what the zoom buttons show without the city is the newest zoom that was asked for; the city's own is not read
+        const int low = View3DWinTestAccess::Camera(view)->GetVirtualZoom();
+        host.freeView = {low + 1, 0};
+        CHECK(view.NewestZoom() == low);
+        const platform::CityReleaseWindow free;
+        CHECK(view.NewestZoom() == low + 1);
+    }
+    host.freeView.reset();
     TestToolTicks(hooks);
     {   // beside the simulation thread a scroll switches nothing off: its step draws with the render properties
         host.globalProperties.SetBoolValue(kPropNoPartialBackingStoreCopies, true);
@@ -2847,15 +2899,6 @@ int main() {
                     CHECK(view->Needs(&figure) == platform::TurnNeeds::Need::Free);
                 }
                 CHECK(view->Needs(failed) == platform::TurnNeeds::Need::Now);
-                SL::spMS2 = server;   // the real camera, moved by the city's work: it stays until the turn
-                auto* moved = View3DWinTestAccess::Camera(*view);
-                const cS3DVector3 from = moved->ViewTarget();
-                std::thread([&] { native::InTurn([&] { moved->SetViewTargetPosition(cS3DVector3{from.x + 32.0f, from.y, from.z}); }); }).join();
-                CHECK(moved->ViewTarget().x == from.x && server->HeldCount() == 1);
-                server->SendHeld();
-                CHECK(moved->ViewTarget().x != from.x);
-                moved->SetViewTargetPosition(from);
-                SL::spMS2 = nullptr;
                 server->RemoveNotification(static_cast<cIGZMessageTarget2*>(view), 0xaa5cf1e3);
                 server->Release();
             }
