@@ -880,6 +880,9 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
         const auto [at, view] = render->ViewPlace();
         event.view = view, event.viewX = at.x, event.viewY = at.y;
     }
+    void DrawnNear(platform::ToolEvent& event) override {
+        if (sc4::cSC43DRender* render = native::CityRenderer()) event.drawn = render->DrawnNear(event.x, event.y);
+    }
     bool ShowsCityView() override {
         const sc4::cSC43DRender* render = native::CityRenderer();
         return !render || render->ShowsCityView();

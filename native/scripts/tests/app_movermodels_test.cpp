@@ -52,6 +52,12 @@ int main() {
     {
         s3d::cS3DModelInstanceAnimatedSprite sprite;
         CHECK(models.IsSprite(&sprite) && !models.PlainRecords(&sprite));
+        cS3DTransform moved;   // its corners, which a click is tried on, stay behind until it is looked at
+        for (int i = 0; i < 3; ++i) moved.translation[i] = static_cast<float>(5 + i);
+        moved.flags = nS3D::kTransformTranslation;
+        sprite.SetTransform(moved);
+        const cS3DVector3 behind = models.SpriteBehind(&sprite);
+        CHECK(behind.x == -5.0f && behind.y == -6.0f && behind.z == -7.0f);
     }
     scene::MoverResource* copy = models.Take(model, *model);
     s3d::AssignMeshVertexArray(s3d::MeshRecordAt(*model, 0).vertexArray, nullptr);   // another frame

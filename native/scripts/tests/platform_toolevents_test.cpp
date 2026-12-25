@@ -260,6 +260,15 @@ int main() {
         CHECK((order == std::vector<int>{0, 1, 2, 3, 4}) && queue.Empty() && !queue.Asks() && !queue.Unfinished() && CityCallsAtOnce());
     }
 
+    {   // What was drawn near a mouse event is known while that one is handled, and to none that is handled within it or behind it.
+        std::vector<std::size_t> drawn;
+        const auto look = [&] { drawn.push_back(ToolEventQueue().Drawn() ? ToolEventQueue().Drawn()->size() : 0); };
+        ToolEventQueue().Push({.kind = ToolEventKind::Call, .call = [&] { look(), fake.Hand(), look(); }, .drawn = std::vector<scene::MovingPlace>(3)});
+        for (int i = 0; i < 2; ++i) ToolEventQueue().Push({.kind = ToolEventKind::Call, .call = look});
+        fake.Hand(), look();
+        CHECK((drawn == std::vector<std::size_t>{3, 0, 0, 3, 0}));
+    }
+
     // the view goes: nothing is handed on, and the tools are not known to take anything
     Push(54);
     ToolEventQueue().pointerX = 300, ToolEventQueue().pointerY = 200;

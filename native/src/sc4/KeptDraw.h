@@ -32,6 +32,8 @@ public:
     // when it is in view and left alone otherwise.
     virtual bool IsSprite(s3d::cIS3DModelInstance* model) = 0;
     virtual bool ReadSprite(s3d::cIS3DModelInstance* model, SC4DrawContext& context, bool inView, scene::Sprite& out) = 0;
+    // What its Pick goes by, its corners, stands where it was looked at last: how far that is from its place.
+    virtual cS3DVector3 SpriteBehind(s3d::cIS3DModelInstance*) { return {}; }
     // An animation: its records change without a report to the renderer.
     virtual bool IsAnimated(s3d::cIS3DModelInstance*) { return false; }
     // Whether a model's owner is an automaton: its mark, and in `out` its row but for the number; copy: its see-through copy, which has no

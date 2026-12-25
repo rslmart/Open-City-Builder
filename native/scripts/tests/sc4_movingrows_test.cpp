@@ -163,6 +163,20 @@ int main() {
         CHECK(row.number == number && row.place[0] == 10.0f && row.place[1] == 2.0f && row.place[2] == 3.0f && row.heading[0] == 1.0f);
         CHECK(row.flags == 0 && row.relocations == put && picture->places[2].type == 0x1234 && row.type == car->GetGZCLSID());
         CHECK(Saved(*car) == saved);   // the number is not in the save
+        {   // A click finds both its models by the number, and the way from where it was drawn to where it is; nothing of any other thing.
+            MovingPlace drawn = row;
+            drawn.place[0] = 7.0f;
+            std::vector<s3d::cIS3DModelInstance*> found;
+            scene.movers.ModelsOf({drawn}, [&](s3d::cIS3DModelInstance* model) { found.push_back(model); });
+            CHECK((found == std::vector<s3d::cIS3DModelInstance*>{scene.things[0]->model, lamps->model}));
+            for (const auto& thing : scene.things) {
+                const scene::MovingShift since = scene.movers.SinceDrawn(thing->model, {drawn});
+                float at[3] = {};
+                if (since.moves) since.Apply(drawn.place, at);
+                CHECK(since.moves == (thing->mover == scene.things[0]->mover || thing.get() == lamps) && (!since.moves || (at[0] == 10.0f && at[1] == 2.0f && at[2] == 3.0f)));
+            }
+            --tree.asked;   // that was the click
+        }
 
         // Its headlights go off and on, and its body is another model: the same automaton.
         scene.Remove(*lamps);

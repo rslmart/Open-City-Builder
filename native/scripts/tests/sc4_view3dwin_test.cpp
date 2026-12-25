@@ -1227,6 +1227,7 @@ struct FakeHost final : IView3DWinHost {
         event.view = city ? cityPlace->view : shownView;
         event.viewX = city ? cityPlace->viewX : 100.0f, event.viewY = city ? cityPlace->viewY : 50.0f;
     }
+    void DrawnNear(platform::ToolEvent& event) override { event.drawn.emplace_back().number = static_cast<std::uint32_t>(event.x + 1); }
     bool modernCamera = false;
     std::vector<moderncamera::Ask> freeCameras;
     bool ModernCameraOn() override { return modernCamera; }
@@ -1304,10 +1305,13 @@ struct ControlLog {
     bool captures = false, hearsChars = false, takesRight = false;
     std::uint32_t cursor = 0;
     std::string heard;   // of the left button, and from which thread
+    std::vector<std::uint32_t> drawn;   // the automaton that was drawn there, with each
     bool tellsKeys = false;  // ... and with which modifier keys and mouse buttons
     void Hear(const char* what) {
         constexpr std::uint32_t kNow = 9;
         heard += std::string(platform::OnMainThread() ? "m:" : "s:") + what;
+        const auto* const near = platform::ToolEventQueue().Drawn();
+        drawn.push_back(near ? near->front().number : 0);
         if (tellsKeys) heard += '/' + std::to_string(native::InputMods()) + '.' + std::to_string(native::InputButtons(kNow));
         heard += ' ';
     }
@@ -2634,7 +2638,7 @@ void TestViewMovesUnderMouse(cSC4View3DWin& view, ToolThread& hooks, std::uint32
         const WithoutCity free;
         server->SendFree();
     }
-    CHECK(LetTheOwner([&] { return queue.Empty(); }) && references() == before && log.heard == "s:move ");   // the count is no atomic one
+    CHECK(LetTheOwner([&] { return queue.Empty(); }) && references() == before && log.heard == "s:move " && log.drawn == std::vector{static_cast<std::uint32_t>(log.lastX + 1)});   // the count is no atomic one
     log.heard.clear();   // several while the city is busy, in a drag: the tools hear the last, and the next click waits for none of them then
     queue.Push({.kind = platform::ToolEventKind::Call, .call = [] {}});
     for (int x = 0; x < 3; ++x) queue.Push({.x = x, .mods = 0x10, .resting = true});
@@ -3443,6 +3447,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
                 host.cityPlace = platform::ToolEvent{.view = cityView, .viewX = 110.4f, .viewY = 46.0f};
                 zoomLog.heard.clear();
                 zoomLog.points.clear();
+                zoomLog.drawn.clear();
                 mgr.capture = nullptr;
                 const WithoutCity free;
                 CHECK(view.GZOnMouseDownL(52, 60, 0x10) && view.GZOnMouseMove(62, 60, 0x10) && view.GZOnMouseUpL(72, 60, 0) && wait(done));
@@ -3451,6 +3456,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
             using Points = std::vector<std::pair<int, int>>;
             drag(7);
             CHECK(zoomLog.heard == "s:down s:move s:up s:hit s:move " && (zoomLog.points == Points{{42, 56}, {52, 56}, {62, 56}, {70, 56}}));
+            CHECK((zoomLog.drawn == std::vector<std::uint32_t>{53, 63, 73, 73, 81}));   // each with what was drawn where the player clicked
             CHECK(view.ToolsPointer().x == 80 && view.ToolsPointer().y == 60);   // the pointer is where it is
             drag(8);   // it has zoomed itself: the click was on a view that is no more
             CHECK(zoomLog.heard.empty());

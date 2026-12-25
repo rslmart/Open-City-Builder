@@ -6,6 +6,7 @@
 // extraction does not meet it any more (it went into the static view). SC43DGridElement::mover is its place in the list, plus one.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -206,6 +207,30 @@ public:
         picture.kept.push_back(entry.handle);
         return static_cast<int>(entry.sent->passes.size());
     }
+    // A click, by the city's owner (cSC43DRender::Pick). The models of these automata, as the last picture met them (one that left since may
+    // have given its place to another's);
+    template <class Found>
+    void ModelsOf(const std::vector<scene::MovingPlace>& automata, Found&& found) const {
+        for (const Rowed& model : rowed_) {
+            const auto is = [&](const scene::MovingPlace& a) { return a.number == model.number; };
+            if (model.mover <= entries_.size() && std::any_of(automata.begin(), automata.end(), is)) found(entries_[model.mover - 1].model);
+        }
+    }
+    // and for one of an automaton in `drawn`, the way from where it was drawn to where it is now. As its drawing: a sprite only moves.
+    scene::MovingShift SinceDrawn(s3d::cIS3DModelInstance* model, const std::vector<scene::MovingPlace>& drawn) const {
+        cIGZUnknown* const owner = model->GetOwner();
+        scene::MovingPlace now;
+        const s3d::cIS3DModelInstance* copy = nullptr;
+        const scene::MovingMark* const mark = owner ? models_.ReadPlace(owner, now, copy) : nullptr;
+        const auto was = std::find_if(drawn.begin(), drawn.end(), [&](const scene::MovingPlace& a) { return mark && a.number == mark->number; });
+        if (was == drawn.end()) return {};
+        if (models_.IsSprite(model)) {
+            const cS3DVector3 behind = models_.SpriteBehind(model);
+            now.place[0] += behind.x, now.place[1] += behind.y, now.place[2] += behind.z;
+            std::copy(was->heading, was->heading + 3, now.heading);
+        }
+        return scene::MovingPlaces::Way(*was, now);
+    }
     static constexpr int kLastPass = 11;
     unsigned keptWritten = 0, keptDifferences = 0;   // over all pictures; the second one SC4_SCENECHECK's
 
@@ -265,6 +290,7 @@ private:
         const bool measured = scene::movingMeasured.load(std::memory_order_relaxed);
         const double begin = measured ? platform::PerfNowMs() : 0.0;
         copies_.clear();
+        rowed_.clear();
         for (const Ask& ask : asks_) {
             if (!ask.placed) continue;   // nearly all: a big city has tens of thousands of models
             Entry& entry = entries_[ask.mover - 1];
@@ -289,6 +315,7 @@ private:
             }
             picture.moving[entry.place].row = mark->row + 1;
             entry.automaton = true;
+            rowed_.push_back({mark->number, ask.mover});
         }
         for (const Copy& copy : copies_) {   // a few, while somebody drives
             for (const Ask& ask : asks_) {
@@ -303,6 +330,8 @@ private:
     }
     struct Copy { const s3d::cIS3DModelInstance* model; std::uint32_t row; };
     std::vector<Copy> copies_;   // WritePlaces' own
+    struct Rowed { std::uint32_t number, mover; };
+    std::vector<Rowed> rowed_;   // the models that have a row in the last picture, with their automaton's number
     void ReadOther(Entry& entry, SC4DrawContext& context, bool inView, scene::MoverPicture& picture) {
         scene::Moving& moving = picture.moving[entry.place];
         entry.model->GetSortValue(moving.sortValue);   // before a sprite's refresh

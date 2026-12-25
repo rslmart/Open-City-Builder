@@ -167,6 +167,7 @@ void Pauses() {
             take();
             for (const double at : {now, now + 16.0}) {
                 CHECK(Close(X(places, at), X(without, at)) && (at < there || X(places, at) == x));
+                CHECK(places.OnItsWay(0) == (now < there) && places.OnItsWay(1) == (other != 0.0f));
                 places.Shifts(places.Fraction(at), shifts);
                 CHECK(shifts.empty() == (at >= there && other == 0.0f) && (shifts.empty() || shifts[0].moves == (at < there)));
             }
@@ -318,6 +319,29 @@ void Walks() {
     sprite.vertices[3] = {12.0f, 1.0f, 2.0f, 5, 0.5f, 0.5f};
     const scene::Sprite shown = scene::Shifted(sprite, by);
     CHECK(shown.vertices[3].x == 6.0f && shown.vertices[3].y == 1.0f && shown.vertices[3].z == 3.0f && shown.vertices[3].color == 5 && shown.vertices[0].x == -6.0f);
+}
+
+// A click: the automata on their way near its ray, the nearest first and no more than eight, each where the last picture has it.
+void Clicked() {
+    Road road;
+    std::vector<Road::Car> cars;
+    for (std::uint32_t n = 1; n <= 20; ++n) cars.push_back({n, 160.0f + 4.0f * static_cast<float>(n)});
+    cars.push_back({21, 201.0f});   // it stands
+    road.Take(cars);
+    for (std::size_t i = 0; i < 20; ++i) cars[i].x += 10.0f;
+    road.Take(cars);
+    const auto near = [&](double at, float reach) {
+        road.drawing.Walk(at);
+        const float origin[3] = {201.0f, 100.0f, 0.0f}, down[3] = {0.0f, -1.0f, 0.0f};
+        std::vector<std::pair<std::uint32_t, float>> out;
+        for (const MovingPlace& place : road.drawing.DrawnNear(origin, down, reach)) out.push_back({place.number, place.place[0] * place.heading[0]});
+        return out;
+    };
+    using Near = std::vector<std::pair<std::uint32_t, float>>;
+    CHECK((near(road.now, 40.0f) == Near{{10, 200.0f}, {11, 204.0f}, {9, 196.0f}, {12, 208.0f}, {8, 192.0f}, {13, 212.0f}, {7, 188.0f}, {14, 216.0f}}));
+    CHECK((near(road.now, 4.0f) == Near{{10, 200.0f}, {11, 204.0f}}));
+    CHECK((near(road.now + 1000.0, 2.0f) == Near{{8, 202.0f}}));   // arrived: the city may have it further by now
+    road.drawing.Drop();
 }
 
 // Two models of one automaton (its body and its headlights) keep their distance on a bend, and the turn is the heading's.
@@ -805,6 +829,7 @@ int main(int argc, char** argv) {
     Cleared();
     Delays();
     Walks();
+    Clicked();
     OneShift();
     Rides();
     ReadsFile();

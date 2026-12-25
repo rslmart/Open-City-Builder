@@ -199,10 +199,23 @@ struct FakeModel final : s3d::cIS3DModelInstance, IKeptDraw {
     bool pickHit = false;
     int picks = 0;
     float pickDistance = 0.0f;   // the context's distance when the renderer asked
+    float radius = 0.0f;         // over 0: a ray that comes so near to where it stands hits it
+    float behind = 0.0f;         // ... or, a sprite, so far from there along x (IMoverModels::SpriteBehind)
+    cS3DVector3 pickDirection{};
     bool Pick(cSC4PickContext* context) override {
         ++picks;
-        if (context) pickDistance = context->maxDistance;
-        return pickHit;
+        if (context) pickDistance = context->maxDistance, pickDirection = context->direction;
+        if (radius <= 0.0f) return pickHit;
+        const float *const at = transform.translation, *const from = &context->origin.x, *const to = &context->direction.x;
+        double along = 0.0, length = 0.0, far = 0.0;
+        for (int i = 0; i < 3; ++i) {
+            const double d = static_cast<double>(at[i]) + static_cast<double>(i == 0 ? behind : 0.0f) - static_cast<double>(from[i]), u = static_cast<double>(to[i]);
+            along += d * u, length += u * u, far += d * d;
+        }
+        along /= std::sqrt(length);
+        if (far - along * along > static_cast<double>(radius * radius) || along >= static_cast<double>(context->maxDistance)) return false;
+        context->maxDistance = static_cast<float>(along);
+        return true;
     }
     std::vector<const FakeModel*>* drawOrder = nullptr;   // where the draws without highlight are written down
     int Draw(SC4DrawContext* context, bool highlight) override {
@@ -266,6 +279,7 @@ struct FakeCar final : cIGZUnknown {   // an automaton
     scene::MovingMark mark;
     FakeModel *model = nullptr, *copy = nullptr;
     std::uint8_t flags = 0;
+    float heading[3] = {};
     bool QueryInterface(std::uint32_t, void**) override { return false; }
     std::uint32_t AddRef() override { return 2; }
     std::uint32_t Release() override { return 1; }
@@ -291,10 +305,12 @@ struct FakeMovers final : IMoverModels {
         out.type = static_cast<std::uint32_t>(car.model->id);
         out.flags = car.flags;
         std::copy_n(car.model->transform.translation, 3, out.place);
+        std::copy_n(car.heading, 3, out.heading);
         copy = car.copy;
         return &car.mark;
     }
     bool IsSprite(s3d::cIS3DModelInstance* model) override { return !IsCell(model) && Model(model).look == FakeModel::kSprite; }
+    cS3DVector3 SpriteBehind(s3d::cIS3DModelInstance* model) override { return {Model(model).behind, 0.0f, 0.0f}; }
     bool ReadSprite(s3d::cIS3DModelInstance* model, SC4DrawContext&, bool, scene::Sprite& out) override {
         out = Model(model).SpriteNow();
         return true;
@@ -4185,6 +4201,7 @@ int main() {
                 render->Draw();   // the models that are still there join again
                 CHECK(render->Movers()->Count() == 100 && movers.out > 0);
             }
+            CHECK(mode == kThreaded || render->DrawnNear(320, 240).empty());   // no automaton has a row there
             if (mode == kThreaded) {
                 {   // an advisor's head painted without the city leaves the city's camera alone; the drawing gets its state back
                     cS3DVector3 before{}, after{};
@@ -4401,6 +4418,67 @@ int main() {
                         std::this_thread::sleep_for(std::chrono::milliseconds(5));
                         CHECK(!frame(false) && shown() == there);   // and no more
                         CHECK(frame(true) && shown() == there);     // what the city itself shows
+                        {   // A click hits what the player sees (platform::ToolEvent::drawn).
+                            using Models = std::vector<s3d::cIS3DModelInstance*>;
+                            float(&heading)[3] = cars[static_cast<std::size_t>(car - models.data())].heading;
+                            FakeModel& still = models[10];   // no automaton's
+                            const cS3DTransform stood = still.transform;
+                            const auto click = [&](const FakeModel& m, float back) {   // on where it was so far back
+                                float at[3] = {m.transform.translation[0] - back, m.transform.translation[1], m.transform.translation[2]};
+                                render->GetViewUtilities()->ProjectPointToViewportCoordinates2D(at);
+                                platform::ToolEvent event{.x = static_cast<int>(std::lround(at[0])), .y = static_cast<int>(std::lround(at[1]))};
+                                event.drawn = render->DrawnNear(event.x, event.y);
+                                return event;
+                            };
+                            const auto hits = [&](const std::vector<platform::ToolEvent>& events, std::function<void()> first = {}) {   // by the simulation thread, after `first`
+                                Models out;
+                                for (const platform::ToolEvent& event : events) platform::ToolEventQueue().Push(event);
+                                step([&] {
+                                    if (first) first();
+                                    platform::ToolEventQueue().Drain([&](const platform::ToolEvent& event) {
+                                        s3d::cIS3DModelInstance*& hit = out.emplace_back();
+                                        if (render->Pick(event.x, event.y, nullptr, hit)) hit->Release();
+                                    });
+                                });
+                                return out;
+                            };
+                            const auto shows = [&](float metres) {
+                                step([&] { drive(metres), tickAndPublish(); });
+                                CHECK(render->TakesStep() && !frame(false));
+                            };
+                            heading[0] = 1.0f;
+                            shows(0.0f);
+                            shows(20.0f);   // drawn 20 m back
+                            platform::ToolEvent seen = click(*car, 20.0f), newest = click(*car, 0.0f), plain = seen, sprite = click(*walker, 20.0f);
+                            CHECK(!seen.drawn.empty() && seen.drawn.size() <= scene::MoverDrawing::kDrawnNear && !newest.drawn.empty());
+                            plain.drawn.clear();
+                            car->radius = 4.0f;
+                            CHECK((hits({seen, newest, plain}) == Models{car, nullptr, nullptr}));
+                            const cS3DVector3 straight = car->pickDirection;
+                            // It turns: so does the ray. And the press waits while it drives on, out of the quadrants there and back into them.
+                            CHECK((hits({seen}, [&] { heading[0] = 0.8f, heading[2] = 0.6f; }) == Models{car}));
+                            CHECK(std::fabs(car->pickDirection.x - (0.8f * straight.x - 0.6f * straight.z)) < 1e-3f && std::fabs(car->pickDirection.z - (0.6f * straight.x + 0.8f * straight.z)) < 1e-3f);
+                            CHECK((hits({seen}, [&] { heading[0] = 1.0f, heading[2] = 0.0f, drive(60.0f), publish(), drive(60.0f), publish(); }) == Models{car}));
+                            // What stands is hit where it is, in front of the car and behind it.
+                            still.radius = 4.0f;
+                            const auto stands = [&](float nearer) {
+                                const float length = std::hypot(straight.x, straight.y, straight.z), by = nearer / length;
+                                still.transform.translation[1] = seen.drawn[0].place[1] - by * straight.y;
+                                const float x = car->transform.translation[0] - 140.0f - by * straight.x, z = car->transform.translation[2] - by * straight.z;
+                                return hits({seen, plain}, [&] { place(still, x, z), render->MoveModel(&still); });
+                            };
+                            CHECK((stands(10.0f) == Models{&still, &still} && still.pickDirection.x == straight.x && still.pickDirection.z == straight.z));
+                            CHECK((stands(-10.0f) == Models{car, &still}));
+                            // It went away meanwhile.
+                            CHECK((hits({seen}, [&] { render->RemoveModel(car); }) == Models{&still}));
+                            // A sprite is where its last look has it.
+                            car->radius = still.radius = 0.0f, walker->radius = 4.0f, walker->behind = -30.0f;
+                            CHECK((hits({sprite}, [&] { CHECK(render->InsertModel(car)); }) == Models{walker}));
+                            walker->radius = walker->behind = 0.0f;
+                            still.transform = stood;
+                            step([&] { place(still, stood.translation[0], stood.translation[2]), render->MoveModel(&still), heading[0] = 0.0f; });
+                            shows(-140.0f);
+                        }
                         {   // What is written down as calls goes with its car: its own draw in each pass, its outline, an effect on it. Nothing else does.
                             const auto usual = over.draw;
                             FakeModel &outlined = models[2], &kept = models[11], &next = models[23], &sprite = models[22];   // the last two are drawn right after a pass of `kept` and of `outlined`: that one's shift is over
