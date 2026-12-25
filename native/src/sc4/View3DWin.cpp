@@ -1,4 +1,5 @@
 // cSC4View3DWin — see View3DWin.h for the layout, the vtable groups, the seams and the quirks.
+#include "platform/CityDialog.h"
 #include "platform/CityLock.h"
 #include "platform/CrashLog.h"
 #include "platform/MainSide.h"
@@ -616,6 +617,11 @@ bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool 
         return false;
     };
 
+    auto options = [&](int which) {
+        const platform::CityDialog city("options");   // port
+        if (host_) host_->RunPreferencesDialog(which);
+    };
+
     for (const PlaceLotCommand& entry : kPlaceLotCommands)
         if (entry.command == command) { InvokeCatalogItemCommand(0x6a2b245fu, entry.lot, false); return false; }
     for (const NetworkCommand& entry : kNetworkCommands)
@@ -740,7 +746,9 @@ bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool 
         }
 
         // --- the city
-        case 0x2a94a5b6: if (cityAllowsTools()) ObliterateCity(); return false;
+        case 0x2a94a5b6:                                                // port: from the question on it has the city, as the options below
+            if (const platform::CityDialog city("obliterate"); cityAllowsTools()) ObliterateCity();
+            return false;
         case 0x2a94a04b: ToggleContourDisplay(); return false;
         case 0xcab22c64: AddWinAnimationRecorder(true); return false;
         case 0xec3e82f8: if (item != 0) InvokeCatalogItemCommand(0x6a2b245fu, item, false); return false;
@@ -761,9 +769,9 @@ bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool 
             return false;
 
         // --- dialogs and the app
-        case 0x6a935e2a: if (host_) host_->RunPreferencesDialog(0); return false;   // game
-        case 0x6a935e2d: if (host_) host_->RunPreferencesDialog(1); return false;   // video
-        case 0x6a935e34: if (host_) host_->RunPreferencesDialog(2); return false;   // audio
+        case 0x6a935e2a: options(0); return false;   // game
+        case 0x6a935e2d: options(1); return false;   // video
+        case 0x6a935e34: options(2); return false;   // audio
         case 0x6a935e45: if (host_) host_->ShowSnapshotAlbum(this); return false;
         case 0x6a935e4b: if (host_) host_->CreateSnapshotTaker(this); return false;
         case 0x6a935e36: case 0x6a935e37:                               // save (0x37: the alternate save without the key)
@@ -3900,7 +3908,8 @@ bool In(std::uint32_t value, std::initializer_list<std::uint32_t> list) {
 }  // namespace
 
 // The windows whose messages the view filters (the toolbar, the panels, the menus): their buttons' clicks need the city, but for the panels'
-// own (what they show the city's owner reads, and the establish city dialog takes the city itself: platform/CityDialog.h), those that zoom
+// own (what they show the city's owner reads, and the establish city dialog takes the city itself: platform/CityDialog.h), the options and the
+// obliterate button, whose dialogs do so too, those that zoom
 // or turn the view where a step can make it (as the wheel: InputFree), the speed
 // and the pause, which the simulation thread is asked for (ISimulatorPauseSink, the host for the speed selector's arrows), the buttons that
 // choose a tool (their command goes to the simulation thread), the mission panel's that show and hide its parts or end the drive, the
@@ -3939,7 +3948,8 @@ bool cSC4View3DWin::HearsFree(const cGZMessage& m) const {
     for (const ButtonCommand& entry : kButtonCommands)
         if (entry.button == button)
             return m.param1 == gz::kBtnCmdActivated && (ChangesTools(entry.command) || (ZoomsOrTurns(entry.command) && host_ && host_->AskedView(zoom, rotation)) ||
-                       In(entry.command, {0x6a935cadu, 0x6a935cb0u, 0x6a935cb2u, 0x6a935cb5u, 0x0cbc4f01u, 0x0cbc4f02u, 0x6a935e3fu}));
+                       In(entry.command, {0x6a935cadu, 0x6a935cb0u, 0x6a935cb2u, 0x6a935cb5u, 0x0cbc4f01u, 0x0cbc4f02u, 0x6a935e3fu,
+                                          0x6a935e2au, 0x6a935e2du, 0x6a935e34u, 0x2a94a5b6u}));
     return m.param1 == gz::kBtnCmdActivated && (MySimSlotOf(button) >= 0 || MySimTransportCommand(button) || MySimPageCommand(button));   // the My Sims panel's own: it says which
 }
 

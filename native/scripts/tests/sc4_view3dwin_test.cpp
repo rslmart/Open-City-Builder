@@ -938,6 +938,7 @@ struct FakeHost final : IView3DWinHost {
     void CityWork(const char* what) { cityWorks += platform::OnSimThread() ? "s:" : platform::OwnsCityLock() ? "m:" : "no city:"; cityWorks += what; }
     void GoToNextDisaster() override { CityWork("disaster "); }
     void ShowMyStreetSim() override { CityWork("street "); }
+    void RunPreferencesDialog(int which) override { CityWork(which == 0 ? "game " : which == 1 ? "video " : "audio "); }
     int CityPopulation() override { return population; }
     std::int64_t CityFunds() override { heldReads += notices == 1; return funds; }
     void FiguresNotice(bool begin) override { notices += begin ? 1 : -1; }
@@ -1421,7 +1422,7 @@ struct FrameImageHost final : ISLBufferHost {
     cIGZBuffer* CreateBuffer() override { return nullptr; }
 };
 // What the catalog builder asks of nSC4UI: the window manager.
-struct CatalogUiHost final : nSC4UI::INSC4UIHost {
+struct CatalogUiHost : nSC4UI::INSC4UIHost {
     cIGZWinMgr* mgr;
     explicit CatalogUiHost(cIGZWinMgr* m) : mgr(m) {}
     bool PopupModalDialogsEnabled() override { return false; }
@@ -2251,6 +2252,31 @@ void TestLeftoverButtons(cSC4View3DWin& view, FakeMgr& mgr, ToolThread& hooks, F
     host.scriptWindows.erase(0xca35cbed);
     palette->Release();
     platform::ToolReplyQueue().Run();
+
+    // the options and the obliterate dialog: the click takes the city for them, behind what waits, and the simulation stands
+    struct AskingUi final : CatalogUiHost {
+        FakeHost& host;
+        AskingUi(cIGZWinMgr* m, FakeHost& h) : CatalogUiHost(m), host(h) {}
+        bool PopupModalDialogsEnabled() override { host.CityWork("obliterate "); return false; }
+    } ui(&mgr, host);
+    nSC4UI::INSC4UIHost* const before = nSC4UI::Host();
+    nSC4UI::SetHost(&ui);
+    const bool allowed = std::exchange(host.canZone, true);
+    constexpr std::pair<std::uint32_t, std::uint32_t> kDialogs[] = {{0xca58ebb7, 0x6a935e2a}, {0x098f4f6c, 0x6a935e2d}, {0xa98f4f88, 0x6a935e34}, {0xaa5543a1, 0x2a94a5b6}};
+    host.cityWorks.clear();
+    hooks.stops = true;
+    const int parked = platform::CityLockData().parkDepth;
+    for (const auto& [id, command] : kDialogs) {
+        CHECK(view.HearsFree(button(id)));
+        const platform::CityReleaseWindow free;
+        platform::CityCall([&host] { host.CityWork("before "); });
+        view.ProcessViewCommand(command, false);
+        CHECK(!platform::OwnsCityLock());
+    }
+    hooks.stops = false;
+    CHECK(host.cityWorks == "m:before m:game m:before m:video m:before m:audio m:before m:obliterate " && platform::CityLockData().parkDepth == parked);
+    host.canZone = allowed;
+    nSC4UI::SetHost(before);
 }
 // The global terrain tools and the edges' work: the click takes the city for them, behind what waits. The mission panel's Escape: a call.
 void TestPlayersWork(cSC4View3DWin& view, ToolThread& hooks, FakeHost& host) {
