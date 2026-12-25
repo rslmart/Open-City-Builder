@@ -272,6 +272,23 @@ int main() {
         city.Free();
         CHECK(city.made == city.freed);
     }
+    {   // a picture that changes everything: its lists go with it, and what is left are the resources' places
+        Link link(~std::size_t{0});
+        City city(link);
+        constexpr std::size_t kThings = 300000, kPlaces = 524288 * 24;   // as a vector grows, one place after the other
+        std::vector<scene::Handle> handles(kThings);
+        for (scene::Handle& handle : handles) handle = link.Insert(city.Make(1), 8);
+        link.Publish();
+        CHECK(link.Acquire(1) && link.DrawingTableBytes() <= kPlaces);
+        for (const scene::Handle& handle : handles) link.Change(handle, city.Make(2), 8);
+        link.Publish();
+        CHECK(link.Acquire(2) && link.DrawingTableBytes() > kPlaces);
+        link.FinishPicture(2);
+        CHECK(link.DrawingTableBytes() <= kPlaces && link.Find(handles.back())->value == 2);
+        link.Drop();
+        city.Free();
+        CHECK(city.made == city.freed);
+    }
     // a save's region pictures record the whole city's shadows, one packet after another: the four packets keep that size while such
     // pictures follow each other, and give it back when ordinary ones do
     {

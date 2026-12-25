@@ -234,7 +234,7 @@ public:
         }
         HoldTo(packet.mark);
         for (const Message& message : held_) Apply(message, picture, changed);
-        held_.clear();
+        Shorten(held_, 0);
         std::swap(shown_, packet);   // the writer gets the old one's memory back with the slot
         return true;
     }
@@ -275,7 +275,7 @@ public:
             if (r.picture <= picture) returned_.Push(r.resource);
             else retired_[kept++] = r;
         }
-        retired_.resize(kept);
+        Shorten(retired_, kept);
     }
 
     // The end (the caller holds the city and nothing draws): everything the link still has goes to the return list.
@@ -323,7 +323,14 @@ private:
     void ReturnHeld() {
         for (const Message& message : held_)
             if (message.resource) returned_.Push(message.resource);
-        held_.clear();
+        Shorten(held_, 0);
+    }
+    // A picture's list keeps its storage for the next one, but not what one that changed everything needed (another zoom, a data view).
+    template <class T>
+    static void Shorten(std::vector<T>& list, std::size_t left) {
+        constexpr std::size_t kAlwaysKept = 4u << 20;
+        if (left == 0 && list.capacity() * sizeof(T) > kAlwaysKept) std::vector<T>().swap(list);
+        else list.resize(left);
     }
     static void Unheard(const Resource*, const Resource*) {}
     template <class Fn>
