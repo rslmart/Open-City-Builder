@@ -400,6 +400,8 @@ void DriveOnSimThread(Host& host, IAutomatonHost& automata) {
         };
         click(0x2c16c9cb);
         CHECK(!one.dash->IsVisible() && one.help->IsVisible() && host.commands.empty());
+        // ... and by key, which sends the command
+        CHECK(ShowPlayerDrivePanel(0xac1f045d) && one.dash->IsVisible() && !one.help->IsVisible() && ShowPlayerDrivePanel(0xac1f0449) && one.help->IsVisible() && !ShowPlayerDrivePanel(0x6a935cb7));
         click(0x4c1a5cc9);
         click(0x4992046a);
         CHECK(one.dash->IsVisible() && !one.help->IsVisible() && host.commands == std::vector<std::uint32_t>{0x6a935cb7});

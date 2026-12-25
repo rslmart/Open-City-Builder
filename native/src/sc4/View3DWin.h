@@ -1155,6 +1155,7 @@ public:
     void UpdateCityName();
     void UpdateSimulationClock();                                  // @ 0x100787e12                                         // @ 0x10078700a
     void UpdateDayNightButtons();                                  // @ 0x10078aa58
+    void ShowDayNightMode(int mode);                               // port: the palette's three toggles
     void UpdatePopulation();                                       // @ 0x100787fb6
     void UpdateBudget();                                           // @ 0x1007887bc
     // DoMessage(cIGZMessage2*)'s helpers that are not recovered yet: each runs the host's hook (PARTIAL).

@@ -119,6 +119,7 @@ int main() {
     btn->Flash(3, 100000);
     CHECK(btn->FlashCount() == 3);
     cGZMessage tick{kBtnMsgFlashTick, 0, 0, 0};
+    CHECK(btn->InputFree(tick));   // port: posted by its timer, it needs no city
     btn->DoMessage(tick);
     CHECK(btn->FlashCount() == 2);
     btn->DoMessage(tick); btn->DoMessage(tick); btn->DoMessage(tick);

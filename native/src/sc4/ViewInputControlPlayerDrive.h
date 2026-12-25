@@ -164,6 +164,7 @@ public:
 };
 IPlayerDriveHost* PlayerDriveHost();
 void SetPlayerDriveHost(IPlayerDriveHost* host);
+bool ShowPlayerDrivePanel(std::uint32_t command);   // port: one of kPlayerDriveCommandTable without the city; false: it is another
 void ClosePlayerDriveDashboard();   // port: the city view goes (main thread), and with it the replies that would have taken the windows off
 
 // Port (built-in mod "simthread"): the tool is the city's: it hears the vehicle, the keys and the mouse and ticks where the city is. Its

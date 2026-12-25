@@ -231,7 +231,7 @@ public:
     }
     // The rest of the event now handled is the main thread's, with the city, which it takes by the name `city` (platform/LeftAllowed.h): its next
     // Drain makes `step`, and those behind it wait for that. The city's owner, in Drain's handle.
-    void AwaitMain(Answer step, const char* city = "keys") {
+    void AwaitMain(Answer step, const char* city = "command") {
         const std::lock_guard lock(mutex_);
         open_.fetch_add(1, std::memory_order_relaxed);
         mainStep_ = Rest(std::move(step), KeysToSend());

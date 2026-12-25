@@ -450,6 +450,7 @@ int main() {
         cGZWin target(&mgr);
         frame->SetNotificationTarget(&target);
         const std::uint32_t refsBefore = Refs(frame);
+        CHECK(frame->InputFree(cGZMessage{kGZMsgMouseDownL, 100, 10, 0}));   // port: the post goes to the list, which takes it freely
         CHECK(frame->GZOnMouseDownL(100, 10, 0));
         CHECK(mgr.capture == static_cast<cGZWin*>(frame));
         CHECK_EQ(mgr.routed.size(), 1u);
