@@ -979,7 +979,7 @@ protected:
     void DeleteLegendWindows();
     // Port: the legend's toggles as the main thread last saw them (a bit for each of the .cpp's kLegendToggles), for the simulation thread.
     void NoteLegend();
-    bool LegendToggled(std::uint32_t button);
+    bool LegendToggled(std::size_t at, std::uint32_t noted);
     std::atomic<std::uint32_t> legendOn_{0};
     // Port: which use of the tool (Init to Shutdown) a legend is asked for: one of an earlier use is not made.
     const std::shared_ptr<std::atomic<std::uint32_t>> legendUse_ = std::make_shared<std::atomic<std::uint32_t>>(0);

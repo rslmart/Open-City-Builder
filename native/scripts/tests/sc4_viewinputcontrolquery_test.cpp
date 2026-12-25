@@ -935,6 +935,41 @@ static_assert(kMainSide<cSC4NewsTickerWinProc, cSC4AdvisorPopupTracker, cSC4View
 template <class... T> constexpr bool kTicksFree = (std::is_convertible_v<T*, platform::TicksWithoutCity*> && ...);
 static_assert(kTicksFree<cSC4WinMapView, cSC4WinMiniMap, cSC4AdvisorUIImageWinProc>);
 
+struct Paths final : IQueryPathView {
+    int shown = 0, mixed = 0;   // `mixed`: drawings with one of the two trips
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 1; }
+    std::uint32_t Release() override { return 1; }
+    void ClearPaths() override { mixed += shown == 1; shown = 0; }
+    bool ShutdownView() override { shown = 0; return true; }
+    void SetThickness(float) override {}
+    void NewPath(std::uint32_t, float, std::uint32_t) override { CHECK(platform::OnSimThread() == platform::CityHasSteps()); ++shown; }
+    void AddPathVertex(const float*) override {}
+};
+struct RoutesFake final : IQueryRoutes {   // two trips of one cell, by travel types of two of the legend's buttons
+    std::list<cSC4TripData> trips = std::list<cSC4TripData>(2);
+    std::vector<std::uint32_t> asked;
+    RoutesFake() {
+        trips.front().route = {0, 1, 1};
+        trips.back().route = {8, 1, 1};
+        trips.front().flags = trips.back().flags = 8;
+    }
+    bool walks = true;
+    void Sources(std::vector<QueryRouteSource>& lots, std::vector<QueryRouteSource>&) override { lots.push_back({.trips = &trips, .rect = {1, 1, 1, 1}}); }
+    void CellCenter(int, int, float& x, float& z) override { x = z = 0; }
+    float Altitude(float, float) override { return 0; }
+    float SeaLevel() override { return 0; }
+    int Zoom() override { return 0; }
+    bool ButtonToggled(cIGZWin* window, std::uint32_t id) override {
+        CHECK(platform::OnMainThread());
+        asked.push_back(id);
+        return window && (id == 0x2bb0f616 || id == 0x4c081783) && walks;
+    }
+    const std::vector<std::uint8_t>* FerryRoute(int, int, int, int) override { return nullptr; }
+    bool Describe(cISC4Occupant*, QueryRouteOccupant&) override { return false; }
+    const cISC4PathInfo* CellLanes(int, int, std::uint32_t) override { return nullptr; }
+};
+
 int main() {
     Formatter formatter;
     SetLanguageFormatter(&formatter);
@@ -2966,32 +3001,8 @@ int main() {
             parent->Release();
         }
         {   // the routes are drawn there by the legend as the main thread last saw it; a legend made after the press, or clicked, draws them again
-            struct Paths final : IQueryPathView {
-                int shown = 0;
-                bool QueryInterface(std::uint32_t, void**) override { return false; }
-                std::uint32_t AddRef() override { return 1; }
-                std::uint32_t Release() override { return 1; }
-                void ClearPaths() override { shown = 0; }
-                bool ShutdownView() override { shown = 0; return true; }
-                void SetThickness(float) override {}
-                void NewPath(std::uint32_t, float, std::uint32_t) override { CHECK(platform::OnSimThread()); ++shown; }
-                void AddPathVertex(const float*) override {}
-            } paths;
-            struct RoutesFake final : IQueryRoutes {   // one trip of one cell, by a travel type that the legend's first button shows
-                std::list<cSC4TripData> trips = std::list<cSC4TripData>(1);
-                bool walks = true;
-                void Sources(std::vector<QueryRouteSource>& lots, std::vector<QueryRouteSource>&) override { lots.push_back({.trips = &trips, .rect = {1, 1, 1, 1}}); }
-                void CellCenter(int, int, float& x, float& z) override { x = z = 0; }
-                float Altitude(float, float) override { return 0; }
-                float SeaLevel() override { return 0; }
-                int Zoom() override { return 0; }
-                bool ButtonToggled(cIGZWin* window, std::uint32_t id) override { CHECK(!platform::OnSimThread()); return window && id == 0x2bb0f616 && walks; }
-                const std::vector<std::uint8_t>* FerryRoute(int, int, int, int) override { return nullptr; }
-                bool Describe(cISC4Occupant*, QueryRouteOccupant&) override { return false; }
-                const cISC4PathInfo* CellLanes(int, int, std::uint32_t) override { return nullptr; }
-            } routes;
-            routes.trips.front().route = {0, 1, 1};
-            routes.trips.front().flags = 8;
+            Paths paths;
+            RoutesFake routes;
             host.routes = &routes;
             host.pathView = &paths;
             const auto click = [&] {
@@ -3017,6 +3028,13 @@ int main() {
             routes.walks = true;
             settle(click);
             CHECK(paths.shown > 0);
+            settle([&] {   // clicked again and again while the routes are drawn: every drawing is of one state
+                for (int i = 0; i < 4000; ++i) {
+                    routes.walks = !routes.walks;
+                    click();
+                }
+            });
+            CHECK(paths.shown == 2 && paths.mixed == 0);
             // clicked when the tool has been put away, whose last hold goes before the click's call
             hand(2);
             gone = 0;
@@ -3046,6 +3064,44 @@ int main() {
         platform::FinishCityCalls();
         CHECK(gone == 1 && box.refs == 0);
         platform::CityShutdownRelease();
+        platform::CityLockData().ends = false;
+
+        // the mod off, then lockstep: a drawing asks the ten buttons once, as before the mod; the legend's windows ask and draw nothing
+        for (const auto mode : {platform::SimThreadMode::Off, platform::SimThreadMode::Lockstep}) {
+            Paths paths;
+            RoutesFake routes;
+            host.routes = &routes;
+            host.pathView = &paths;
+            host.callout = nullptr;
+            platform::CityLockData().mode = mode;
+            platform::CityStartWorker(mode, &hooks);
+            auto* parent = new cGZWin(&host.mgr);
+            for (int i = 0; i < 2; ++i) {
+                panels[i] = new cGZWin(&host.mgr);
+                panels[i]->SetID(i ? cSC4ViewInputControlQuery::kLegendExpandedChild : cSC4ViewInputControlQuery::kLegendMinimizedChild);
+                CHECK(parent->ChildAdd(panels[i]));
+            }
+            parent->AddRef();
+            host.legendParent = parent;
+            host.attached = 0;
+            auto* tool = new Tool(cSC4ViewInputControlQuery::kQueryNetwork);
+            tool->AddRef();
+            CHECK(tool->Init() && host.attached == 2 && routes.asked.empty() && platform::CityWorkerExists() == (mode != platform::SimThreadMode::Off));
+            const std::vector<std::uint32_t> ten = {0xebb0f666, 0x2bb0f616, 0x4bb0f628, 0xebb0f630, 0x4bb91326, 0x6bb91318, 0x2bb9131f, 0xabb0f639, 0x4c081783, 0x00000001};
+            tool->ShowAllRoutesThatIntersectCityRect(SC4CellRect{0, 0, 3, 3});
+            CHECK(routes.asked == ten && paths.shown == 2);
+            routes.asked.clear();
+            cGZMessage message{kGZMsgCommand, gz::kWinCommandSender, 0x2bb0f616, 0};
+            host.lastLegendProc->DoWinProcMessage(panels[0], message);
+            CHECK(routes.asked == ten && paths.shown == 2);
+            CHECK(tool->Shutdown());
+            tool->Release();
+            host.routes = nullptr;
+            host.pathView = nullptr;
+            host.legendParent = nullptr;
+            platform::CityShutdownRelease();
+            platform::CityLockData().ends = false;
+        }
     }
 
     // the host fake owns the view windows the tools only borrowed
