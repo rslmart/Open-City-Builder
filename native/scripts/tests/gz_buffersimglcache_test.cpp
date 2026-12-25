@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "gz/BufferSimGLCache.h"
+#include "platform/Painting.h"
 #include "render/gd/GDriverBase.h"
 
 static int failures = 0;
@@ -28,7 +29,8 @@ struct FakeDriver : gd::cGDriverBase {
         created.push_back(next); createdFormat.push_back(f); createdW.push_back(w); createdH.push_back(h);
         return next++;
     }
-    void DeleteTextures(int n, const std::uint32_t* ids) override { for (int i = 0; i < n; ++i) deleted.push_back(ids[i]); }
+    void DeleteTextures(int n, const std::uint32_t* ids) override { asAWindow = asAWindow && platform::Painting(); for (int i = 0; i < n; ++i) deleted.push_back(ids[i]); }
+    bool asAWindow = true;   // every delete was marked as a window's own, so the thread check asks for no city
     void LoadTextureLevel(std::uint32_t t, std::uint32_t, std::uint32_t x, std::uint32_t y, std::uint32_t w, std::uint32_t h,
                           gd::eGDTextureFormat f, gd::eGDType type, std::uint32_t rowLength, const void* pixels) override {
         Upload u{t, x, y, w, h, f, type, rowLength, {}, pixels};
@@ -119,7 +121,7 @@ int main() {
     // flush deletes the textures and keeps the tile layout
     const auto created = driver.created;
     cache->Flush();
-    CHECK(!cache->IsResident() && driver.deleted == created);
+    CHECK(!cache->IsResident() && driver.deleted == created && driver.asAWindow && !platform::Painting());
     cache->Flush();
     CHECK(driver.deleted == created);
 
