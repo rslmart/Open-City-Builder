@@ -1469,6 +1469,10 @@ bool cSC43DRender::SetBackgroundPicture(cIGZBuffer* buffer, bool visible) {
     // 0x10076981e (i386 0x005037a0): the picture uploaded as an opaque texture (nsTexUtil::SetupTexture) and kept with its
     // size; without a driver or when the upload fails the answer is false. Quirk kept: that failure keeps the new
     // picture's reference (the original AddRefs it before the upload and never stores or releases it).
+    // Port: the picture is the drawing's: only the main thread sets and draws it (no tape and no step names it), so it changes between two
+    // pictures, without the city, as a window's own textures do in a paint: the texture queue's lock covers the table.
+    platform::AssertMainSide("the background picture");
+    const platform::PaintScope drawing(true);
     backgroundPictureVisible_ = visible;
     if (backgroundPicture_ == buffer) return true;
     if (backgroundPicture_) {

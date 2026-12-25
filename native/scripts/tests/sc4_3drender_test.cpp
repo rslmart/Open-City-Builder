@@ -37,6 +37,8 @@
 #include "sc4/ModelBackgroundLoader.h"
 #include "sc4/ModernCamera.h"
 #include "sc4/OccupantManager.h"
+#include "platform/PictureCount.h"
+#include "render/gd/TextureTable.h"
 #include "render/scene/GroundDrawing.h"
 #include "sc4/Render3D.h"
 #include "sc4/StaticScene.h"
@@ -339,6 +341,20 @@ struct LogDriver final : sc4test::FakeGDriver {
     void AlphaMultiplier(float a) override { Add("alpha", &a, 1); }
     void LoadMatrix(const float* matrix) override { Add("matrix", matrix, 16); }
     void TexStageMatrix(const float* matrix, std::uint32_t, std::uint32_t, gd::eGDTexMatFlags) override { Add("texmatrix", matrix, matrix ? 16 : 0); }
+    gd::cTextureQueue* textures = nullptr;   // the real table, as cGLGDriver has it
+    std::uint32_t CreateTexture(gd::eGDInternalTextureFormat format, std::uint32_t width, std::uint32_t height, std::uint32_t mips, gd::eGDTextureHintFlags hint) override {
+        if (!textures) return FakeGDriver::CreateTexture(format, width, height, mips, hint);
+        const std::uint32_t id = textures->NewTexture();
+        return textures->CreateTexture(id, hint, format, width, height, mips, !platform::OnMainThread()) ? id : 0;
+    }
+    void DeleteTextures(int count, const std::uint32_t* ids) override {
+        for (int i = 0; textures && i < count; ++i) textures->FreeTexture(ids[i], !platform::OnMainThread());
+    }
+};
+struct NoSurfaces final : gd::ITextureBackend {
+    bool CreateSurface(std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) override { return true; }
+    void DestroySurface(std::uint32_t) override {}
+    bool UploadLevel(std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, const std::uint8_t*, bool) override { return true; }
 };
 
 struct FakeLighting final : IS4LightingManager {
@@ -4454,6 +4470,30 @@ int main() {
                                 }
                                 int status = 0;
                                 CHECK(child > 0 && waitpid(child, &status, 0) == child && WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT);
+                            }
+                            {   // the player's own picture behind the city changes as the zoom is heard, in a frame without the city, while the simulation goes on
+                                NoSurfaces surfaces;
+                                gd::cTextureTable table(&surfaces);
+                                table.Init();   // number 0 is no picture
+                                gd::cTextureQueue textures(table);
+                                log.textures = &textures;
+                                const auto show = [&] {
+                                    auto* image = new cGZBuffer();
+                                    image->AddRef();
+                                    CHECK(image->Init(4, 4, cGZBufferColorType{kBufferColorARGB8888, 32}) && !platform::OwnsCityLock());
+                                    CHECK(render->SetBackgroundPicture(image, true) && render->GetBackgroundPicture(nullptr) == image);
+                                    image->Release();
+                                    return render->BackgroundTexture();
+                                };
+                                const std::uint32_t first = show(), second = show();
+                                CHECK(first != 0 && second != 0 && first != second && textures.HasTexture(second));
+                                CHECK(textures.HasTexture(first));   // the picture that is kept was begun before
+                                platform::PictureBegins();
+                                platform::PictureTaken(true);
+                                textures.Run();
+                                CHECK(!textures.IsValid(first) && textures.HasTexture(second));
+                                CHECK(render->SetBackgroundPicture(static_cast<cIGZBuffer*>(nullptr), true) && render->BackgroundTexture() == 0);
+                                log.textures = nullptr;
                             }
                             CHECK(city.turnsTaken == taken && city.turnsRefused == refused && city.mainTakes == takes);   // nor was a take tried
                             step([&] { tick.goesOn = false, tick.everyStep = nullptr; });
