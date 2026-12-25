@@ -1,6 +1,3 @@
-#include "gz/WinCtrlFactory.h"
-#include "gz/WinCtrlMgr.h"
-#include "gz/WinFont.h"
 #include "sc4/AdviceDetokenizer.h"
 
 #include <cstdint>
@@ -18,6 +15,7 @@
 #include "sc4/AdvisorSystem.h"
 #include "sc4/CitySituationAdvice.h"
 #include "sc4/CitySituationManager.h"
+#include "sc4/FittedName.h"
 #include "sc4/AdviceNeighborDeal.h"
 #include "sc4/NeighborDeal.h"
 #include "sc4/SC4Utilities.h"
@@ -190,15 +188,8 @@ bool AdviceDetokenizerFunction(const cIGZString& tokenIn, cIGZString& out, void*
         cISC4Advice* advice = system ? system->GetContextAdvice() : nullptr;
         cISC4Advisor* advisor = advice ? system->GetAdvisor(advice->GetAdvisorID()) : nullptr;
         if (advisor) {
-            // The name fitted into 200 pixels of the system font 0x68963c4c (RZ::WCM() vslot 0x14 SystemFont, font vslot 0xc8
-            // FormatForEllipsis with the default text 0x5377be31 as the ellipsis); whole without a control manager.
             cRZString name(advisor->GetPersonalName());
-            gz::cIGZWinCtrlMgr* controls = gz::WinCtrlMgr();
-            if (gz::IWinFont* font = controls ? controls->SystemFont(0x68963c4c) : nullptr) {
-                cRZString ellipsis;
-                if (const cIGZString* e = controls->DefaultText(0x5377be31)) ellipsis.Copy(*e);
-                font->FormatForEllipsis(name, ellipsis, cRZRect{0, 0, 200, font->GlyphHeight()}, false);
-            }
+            FitName(name);   // RZ::WCM() vslot 0x14 SystemFont, font vslot 0xc8 FormatForEllipsis
             out.Copy(name);
             return true;
         }

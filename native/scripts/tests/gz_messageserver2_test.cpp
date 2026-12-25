@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <vector>
 
+#include "fake_winmgr.h"
 #include "gz/cGZMessageServer2.h"
 #include "platform/MainSide.h"
 #include "platform/MainThread.h"
@@ -496,6 +497,47 @@ int main() {
         CHECK(server->RemoveNotification(&mute, 30));
         server->HoldForWindows(nullptr);
         message->Release();
+    }
+
+    // port: a window that hears one message on the sending thread (Need::City) and another on the main one, without the city: both count it
+    {
+        struct Window final : cGZWin, cIGZMessageTarget2, platform::TurnNeeds {
+            using cGZWin::cGZWin;
+            std::atomic<int> heard{0}, freed{0};
+            bool QueryInterface(std::uint32_t, void**) override { return false; }
+            std::uint32_t AddRef() override { return cGZWin::AddRef(); }
+            std::uint32_t Release() override { return cGZWin::Release(); }
+            using cGZWin::DoMessage;
+            bool DoMessage(cIGZMessage2* m) override { ++(m->GetType() == 33 ? heard : freed); return true; }
+            Need Needs(cIGZMessage2* m) const override { return m->GetType() == 33 ? Need::City : Need::Free; }
+        };
+        FakeMgr manager;
+        auto* window = new Window(&manager);
+        window->AddRef();
+        server->HoldForWindows([](cIGZMessageTarget2* target) { return dynamic_cast<Window*>(target) != nullptr; });
+        CHECK(server->AddNotification(window, 33) && server->AddNotification(window, 34));
+        auto *city = Msg(33), *free = Msg(34);
+        constexpr int kSends = 20000;
+        std::atomic<bool> done{false};
+        std::thread sender([&] {
+            for (int i = 0; i < kSends; ++i) {
+                server->MessageSend(free);
+                server->ReleaseFree();
+                server->MessageSend(city);
+            }
+            done = true;
+        });
+        while (!done) server->SendFree();
+        sender.join();
+        server->SendFree();
+        CHECK(window->heard == kSends && window->freed == kSends);
+        CHECK(window->AddRef() == 4 && window->Release() == 3);   // ours and the two lists'
+        CHECK(server->RemoveNotification(window, 33) && server->RemoveNotification(window, 34));
+        server->SendFree();
+        CHECK(window->Release() == 0);
+        server->HoldForWindows(nullptr);
+        city->Release();
+        free->Release();
     }
 
     // removing the last listener of a type forgets the type; message creation

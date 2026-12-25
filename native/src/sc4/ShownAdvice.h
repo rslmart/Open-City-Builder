@@ -14,6 +14,7 @@
 #include "rz/cRZUnknown.h"
 #include "sc4/Advice.h"
 #include "sc4/Advisor.h"
+#include "sc4/FittedName.h"
 
 namespace sc4 {
 
@@ -50,8 +51,8 @@ public:
     int GetAdvisorID() const override { return advisor_; }
     bool CheckFlags(int flags) const override { return (flags_ & flags) == flags; }
     bool IsCurrent() const override { return CheckFlags(kAdviceFlagCurrent); }
-    const cIGZString& GetTextTitle() const override { return title_; }
-    const cIGZString& GetTextMessage() const override { return message_; }
+    const cIGZString& GetTextTitle() const override { return CutMarkedNames(title_); }
+    const cIGZString& GetTextMessage() const override { return CutMarkedNames(message_); }
     bool SetFlags(int flags, bool on) override {
         flags_ = on ? flags_ | flags : flags_ & ~flags;
         platform::CityCall([real = real_, flags, on] { real->SetFlags(flags, on); });
@@ -91,7 +92,8 @@ private:
 
     cISC4Advice* const real_;
     int flags_ = 0, mood_, priority_, advisor_;
-    cRZString title_, message_, none_;
+    mutable cRZString title_, message_;   // the names in them are cut when a window asks (sc4/FittedName.h)
+    cRZString none_;
 };
 
 // The listed copy of this advice takes what it says now; false: none, or without the thread, where the city's own object says it.

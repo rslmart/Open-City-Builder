@@ -64,7 +64,7 @@ bool cGZWin::QueryInterface(std::uint32_t iid, void** out) {
 }
 
 std::uint32_t cGZWin::Release() {
-    if (refCount_ > 1) return --refCount_;
+    if (const std::uint32_t left = DropRef()) return left;
     delete this;
     return 0;
 }

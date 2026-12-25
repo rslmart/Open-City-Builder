@@ -4896,6 +4896,7 @@ void cSC4View3DWin::ShowMissionProgress(bool mission, bool texts, const IView3DW
     } else if (texts) {
         nsGZWinUtils::SetWindowCaption(missionPanel_, kMissionConditionId, now.condition);
         progress = now.progress;
+        CutMarkedNames(progress);
         nsGZWinUtils::SetWindowCaption(missionPanel_, kMissionProgressId, progress);
     }
     FitMissionSummary(summary, progressText, progress.Strlen() != 0);

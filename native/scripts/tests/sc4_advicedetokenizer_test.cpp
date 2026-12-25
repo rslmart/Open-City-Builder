@@ -5,8 +5,11 @@
 // The advisor system, advice, advisor and Lua are fakes. RZ::LM() answers null here (the language's number and date
 // strings are not exercised), SC4MakeMoneyString writes "$N", and the situation manager is absent (its tokens resolve to
 // the unknown text); its four out-of-line methods are defined here only to link.
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "gz/RZServices.h"
@@ -19,7 +22,9 @@
 #include "sc4/Advisor.h"
 #include "sc4/AdvisorSystem.h"
 #include "sc4/CitySituationManager.h"
+#include "sc4/FittedName.h"
 #include "sc4/SC4Utilities.h"
+#include "sc4/ShownAdvice.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -436,10 +441,156 @@ void TestTokens() {
     SetAdviceDetokenizerHost(nullptr);
 }
 
+// The windows' font: a name longer than 8 characters is cut there. Only the main thread may ask it.
+struct NameFont final : gz::IWinFont {
+    int cuts = 0;
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 2; }
+    std::uint32_t Release() override { return 1; }
+    std::uint32_t DefaultTextColor() override { return 0; }
+    std::uint32_t DefaultShadowColor() override { return 0; }
+    std::int16_t LineHeight(int, int) override { return 16; }
+    int CountLines(const char*, std::uint32_t, int) override { return 1; }
+    int WrappedWidth(const char*, std::uint32_t, int) override { return 0; }
+    void MeasureText(const char*, std::uint32_t, cRZRect&) override {}
+    int TextWidth(const char*, std::uint32_t) override { return 0; }
+    void DrawText(IWinBuffer*, int, int, const char*, std::uint32_t, std::uint32_t, std::uint32_t, const cRZRect*, int) override {}
+    void DrawTextBox(IWinBuffer*, const cRZRect&, const char*, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, const cRZRect*, int) override {}
+    bool FormatForEllipsis(cIGZString& text, const cIGZString& ellipsis, const cRZRect& area, bool) override {
+        CHECK(platform::OnMainThread() && area.right == 200 && area.bottom == 16);
+        ++cuts;
+        const std::string all(text.ToChar(), text.Strlen());
+        if (all.size() > 8) text.AssignFromCString((all.substr(0, 8) + ellipsis.ToChar()).c_str());
+        return true;
+    }
+};
+using namespace gz;
+struct NameControls final : cIGZWinCtrlMgr {
+    NameFont font;
+    cRZString dots{"..."};
+    std::uint32_t AddRef() override { return 2; }
+    std::uint32_t Release() override { return 1; }
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    bool Init() override { return true; }
+    bool Shutdown() override { return true; }
+    IWinFont* SystemFont(int id) override { return id == 0x68963c4c ? &font : nullptr; }
+    cIGZString* DefaultText(int id) override { return id == 0x5377be31 ? &dots : nullptr; }
+    void SetSystemFont(int, IWinFont*) override {}
+    cIGZBuffer* SystemBMP(int) override { return nullptr; }
+    void SetSystemBMP(int, cIGZBuffer*) override {}
+    cIGZWinBtn* CreateButton(std::uint32_t, std::uint32_t, const cIGZString&, cIGZBuffer*, const cRZRect*, std::uint32_t) override { return nullptr; }
+    cIGZWinBtn* CreateButton(std::uint32_t, const cIGZString&, cIGZBuffer*, const cRZRect*, std::uint32_t) override { return nullptr; }
+    cIGZWinBtn* CreateToggleButton(std::uint32_t, const cIGZString&, cIGZBuffer*, const cRZRect*, std::uint32_t) override { return nullptr; }
+    cIGZWinBtn* CreateRadioCheck(std::uint32_t, const cIGZString&, cIGZBuffer*, const cRZRect*, std::uint32_t) override { return nullptr; }
+    cIGZWinText* CreateLabel(std::uint32_t, const cIGZString&) override { return nullptr; }
+    cIGZWinOptGrp* CreateOptGrp(std::uint32_t, const cIGZString&, const cRZRect*) override { return nullptr; }
+    cIGZWinBMP* CreateWinBMP(std::uint32_t, cIGZBuffer*, bool) override { return nullptr; }
+    cIGZWinSlider* CreateSlider(std::uint32_t, int, int, int, int) override { return nullptr; }
+    cIGZWinScrollbar* CreateScrollbar(std::uint32_t, int, int, int, int) override { return nullptr; }
+    cIGZWinSpinner* CreateSpinner(std::uint32_t, int, int, int, int, int) override { return nullptr; }
+    cIGZWinLineInput* CreateLineInput(std::uint32_t, bool) override { return nullptr; }
+    cIGZWinBtn* CreateFixedButton(std::uint32_t, const cIGZString&, cIGZBuffer*, const cRZRect*, std::uint32_t) override { return nullptr; }
+    cIGZWinBtn* CreateFixedToggleButton(std::uint32_t, const cIGZString&, cIGZBuffer*, const cRZRect*, std::uint32_t) override { return nullptr; }
+    cIGZWinBtn* CreateCheckBox(std::uint32_t, const cIGZString&, cIGZBuffer*, const cRZRect*, std::uint32_t) override { return nullptr; }
+    cIGZWinBtn* CreateRadioButton(std::uint32_t, const cIGZString&, cIGZBuffer*, const cRZRect*, std::uint32_t) override { return nullptr; }
+    bool RegisterCtrlCreator(cIGZCtrlCreator*) override { return true; }
+    bool RemoveCtrlCreator(cIGZCtrlCreator*) override { return true; }
+    bool CreateCtrl(std::uint32_t, std::uint32_t, void**) override { return false; }
+    void SetSystemSndVol(int) override {}
+    int GetSystemSndVol() override { return 0; }
+    std::uint32_t SystemSndID(int) override { return 0; }
+    void SetSystemSndID(int, std::uint32_t) override {}
+    std::uint32_t DefaultColor(int) override { return 0; }
+    void SetDefaultColor(int, std::uint32_t) override {}
+    void SetDefaultColor(int, std::uint8_t, std::uint8_t, std::uint8_t) override {}
+    void DefaultColor(int, std::uint8_t& r, std::uint8_t& g, std::uint8_t& b) override { r = g = b = 0; }
+    void SetDefaultText(int, const cIGZString*) override {}
+    cIGZString* GetFontMapping(int) override { return nullptr; }
+    int GetFontMappingID(const cIGZString*) override { return 0; }
+    void SetFontMapping(int, const cIGZString*) override {}
+    std::uint32_t GetDoubleClickTimeMilliseconds() const override { return 500; }
+    void SetDoubleClickTimeMilliseconds(std::uint32_t) override {}
+    bool CreateDefaultCtrl(std::uint32_t, std::uint32_t, void**) override { return false; }
+};
+
+// Port (simulation thread): the names of an adviser and of a work place go into a text whole and marked there, and are cut when a window asks for
+// the text; elsewhere at once, and a window shows the same.
+void TestNames() {
+    NameControls controls;
+    SetWinCtrlMgr(&controls);
+    Host host;
+    SetAdviceDetokenizerHost(&host);
+    FakeSystem system;
+    FakeAdvice advice;
+    advice.advisorId = system.advisor.id = 0x15;
+    system.context = &advice;
+    system.advisor.personal = cRZString("A & <B> \"C\" &amp; D");
+    cRZString work("Smith & Sons Steelworks"), town("Short");
+    // the texts as cSCStringDetokenizer makes them: each token's answer escaped
+    const auto escaped = [](const std::string& text) {
+        std::string out;
+        for (const char c : text) out += c == '"' ? "&quot;" : c == '&' ? "&amp;" : c == '<' ? "&lt;" : c == '>' ? "&gt;" : std::string(1, c);
+        return out;
+    };
+    const auto write = [&] {
+        FitName(work);
+        FitName(work);   // the sim's figures are read again, the work place is the same
+        FitName(town);
+        advice.text = cRZString(escaped(Run(system, "advisor")).c_str());
+        system.lua.result = {FakeLua::User, 0, "", &work, 77};
+        advice.text.AppendString(cRZString((" at " + escaped(Run(system, "mysim.job_building")) + ", ").c_str()));
+        system.lua.result.user = &town;
+        advice.text.AppendString(cRZString((escaped(Run(system, "mysim.job_building")) + ".").c_str()));
+    };
+    const std::string shown = "A &amp; &lt;B&gt; ... at Smith &amp; ..., Short.";
+    write();
+    CHECK_EQ(std::string(advice.text.ToChar()), shown);
+    CHECK_EQ(std::string(work.ToChar()), std::string("Smith & ..."));
+    CHECK_EQ(std::string(CutMarkedNames(advice.text).ToChar()), shown);   // nothing is marked
+
+    work = cRZString("Smith & Sons Steelworks");
+    town = cRZString("Short");
+    controls.font.cuts = 0;
+    platform::MarkMainThread();
+    struct Idle final : platform::CityWorkerHooks {
+        bool CanTick() override { return false; }
+        double MsUntilTick() override { return 1.0; }
+        std::uint32_t Tick(std::uint32_t) override { return 0; }
+        void HandleToolEvents() override { platform::ToolEventQueue().DrainCalls(); }
+    } idle;
+    platform::CityStartWorker(platform::SimThreadMode::Normal, &idle);
+    {
+        cRZAutoRefCount<cISC4Advice> copy;
+        {
+            const platform::CityReleaseWindow window;
+            std::atomic<bool> done{false};
+            platform::CityCall([&] {
+                CHECK(platform::OnSimThread());
+                write();
+                copy = cShownAdvice::Of(&advice);
+                done = true;
+            });
+            while (!done) std::this_thread::sleep_for(std::chrono::microseconds(200));
+            CHECK(controls.font.cuts == 0 && copy.get() != &advice);
+            CHECK_EQ(std::string(copy->GetTextTitle().ToChar()), shown);
+            CHECK_EQ(std::string(copy->GetTextMessage().ToChar()), shown);
+            CHECK(controls.font.cuts == 6);
+            CHECK_EQ(std::string(copy->GetTextTitle().ToChar()), shown);
+            CHECK(controls.font.cuts == 6);   // cut once
+        }
+        // a window that shows it as plain text
+        CHECK_EQ(std::string(CutMarkedNames(work, false).ToChar()), std::string("Smith & ..."));
+    }
+    platform::CityShutdownRelease();
+    SetWinCtrlMgr(nullptr);
+    SetAdviceDetokenizerHost(nullptr);
+}
+
 }  // namespace
 
 int main() {
     TestTokens();
+    TestNames();
     TestNeighborDealTokens();
     if (failures) {
         std::printf("sc4_advicedetokenizer: %d FAILED\n", failures);
