@@ -212,7 +212,7 @@ struct FakeBtnWin final : cGZWin, gz::cIGZWinBtn {
 };
 
 // A window that also answers the cIGZWinAdviceList view (the body list of the small / large page).
-struct FakeAdviceWin final : cGZWin, IWinAdviceList {
+struct FakeAdviceWin final : cGZWin, cIGZWinAdviceList {
     explicit FakeAdviceWin(cIGZWinMgr* mgr) : cGZWin(mgr) {}
     struct Entry {
         std::string a, b, c, d, e;
@@ -229,7 +229,7 @@ struct FakeAdviceWin final : cGZWin, IWinAdviceList {
     bool lastRebuild = false;
     bool QueryInterface(std::uint32_t iid, void** out) override {
         if (iid == kGZIID_cIGZWinAdviceList) {
-            *out = static_cast<IWinAdviceList*>(this);
+            *out = static_cast<cIGZWinAdviceList*>(this);
             AddRef();
             return true;
         }
@@ -247,9 +247,31 @@ struct FakeAdviceWin final : cGZWin, IWinAdviceList {
     void SetbgImage(std::uint32_t image) override { ++background; bgImage = image; }
     void ClearList() override { ++clears; entries.clear(); }
     bool DoMessage(cGZMessage& message) override { ++messages; lastMessage = message; return true; }
+    void SetGutters(int, int, int, int) override {}
     void ScrollToAnchor(const cIGZString&) override {}
     void DisableVerticalScrollbar() override {}
     cIGZWin* AsIGZWin() override { return this; }
+};
+
+// What the real cSC4WinAdviceList needs to Init (without it the list refuses to become a child): an html child that
+// does nothing.
+struct HtmlDouble final : IAdviceListHtml, IWinAdviceListHost {
+    cIGZWinMgr* mgr = nullptr;
+    cGZWin* child = nullptr;
+    IAdviceListHtml* CreateHtmlWindow() override { child = new cGZWin(mgr); return this; }
+    cIGZMessageServer2* MessageServer() override { return nullptr; }
+    void PlaySound(std::uint32_t) override {}
+    bool HandleUrl(const cIGZString&) override { return false; }
+    void Release() override {}
+    cIGZWin* AsIGZWin() override { return child; }
+    int WindowWidth() override { return 200; }
+    void SetArea(int, int, int, int) override {}
+    void GetScrollPosition(int&, int&) override {}
+    void SetScrollPosition(int, int) override {}
+    bool ScrollToAnchor(const cIGZString&) override { return false; }
+    bool SetDocument(const std::string&, const cIGZString&) override { return true; }
+    void ClearFlag(int) override {}
+    void SetGutters(int, int, int, int) override {}
 };
 
 // ---- fake game objects -----------------------------------------------------------------------------------------
@@ -1369,6 +1391,25 @@ int main() {
         CHECK_EQ(special->c, special->d);                            // and puts the title in the body slot
         CHECK(special->c.find("Special") != std::string::npos);
     }
+
+    // ---- the same page with the game's own list: the panel must call it in the list's own order ----
+    cIGZWin* largePage = controls->GetChildWindowFromIDRecursive(kMySimDialogLarge);
+    body->SetID(0x506);   // out of the way while the real list holds the id
+    HtmlDouble html;
+    html.mgr = &mgr;
+    SetWinAdviceListHost(&html);
+    auto* list = new cSC4WinAdviceList(&mgr);
+    list->AddRef();
+    list->SetID(kMySimBodyLarge);
+    largePage->ChildAdd(list);
+    proc->SetMySimLargeWindow();
+    CHECK_EQ(list->Entries().size(), std::size_t(3));
+    CHECK_EQ(list->BackgroundImage(), kMySimAdviceImage);
+    largePage->ChildRemove(list);
+    list->Release();
+    body->SetID(kMySimBodyLarge);
+    proc->SetMySimLargeWindow();   // back to the fake: the panel lets go of the real list
+    SetWinAdviceListHost(nullptr);
 
     // ---- commands from the panel select slots and answer false ----
     const std::size_t cancels = static_cast<std::size_t>(host.agent.cancels);

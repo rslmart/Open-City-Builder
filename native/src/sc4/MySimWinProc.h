@@ -53,8 +53,8 @@
 //
 // Every global the original reaches (SL::spMS2, SL::spCity, SL::spSC4, SL::spWinLocationSaver, SL::spVehicleManager,
 // SL::spPedestrianManager, RZ::WM(), RZGetFramework's game-data registry and SC4PostMessage2) goes through
-// IMySimWinProcHost; the unrecovered neighbours (cISC4MySimAgentSimulator, cSC4WinAdviceList, cSC4PickSimWinProc and
-// the vehicle/pedestrian model lists) are the small I* seams below.
+// IMySimWinProcHost; the neighbours cISC4MySimAgentSimulator, cSC4PickSimWinProc and the vehicle/pedestrian model lists
+// are the small I* seams below. The advice list is the recovered cSC4WinAdviceList, through cIGZWinAdviceList.
 #pragma once
 #include <atomic>
 #include <cstdint>
@@ -160,21 +160,6 @@ constexpr std::uint32_t kMySimNameButtons[5] = {0x8a1f1dc3, 0x8a1f1dcc, 0xaa1f1d
 constexpr std::uint32_t kMySimNameButtonsNew[5] = {0xca9df384, 0xca9df383, 0xca9df382, 0xca9df381, 0xca9df380};
 constexpr std::uint32_t kMySimNameButtonsEmpty[5] = {0x8a8f410c, 0x8a8f410d, 0x8a8f410e, 0x8a8f410f, 0x8a8f4120};
 constexpr std::uint32_t kMySimNameTexts[5] = {0x2a1f1dfe, 0x0a1f1e12, 0x6a22edd3, 0x0a22ede4, 0xea22edf5};
-
-// cSC4WinAdviceList's cIGZWinAdviceList view (iid 0xca1492a2). Only the five calls the panel makes are modelled; the
-// slot of each one is the original vtable offset (cSC4WinAdviceList::AddEntry @ 0x1005c806e, RebuildHTML @ 0x1005c82a0,
-// SetbgImage @ 0x1005c828a, ClearList @ 0x1005c8828).
-class IWinAdviceList : public cIGZUnknown {
-public:
-    virtual void AddEntry(const cIGZString& a, const cIGZString& b, const cIGZString& c, const cIGZString& d,
-                          bool enabled, cISC4Advice* advice, const cIGZString& e, bool f, std::uint32_t image) = 0;  // 0x20
-    virtual void RebuildHTML(bool force) = 0;             // 0x28
-    virtual void SetbgImage(std::uint32_t image) = 0;     // 0x30
-    virtual void ClearList() = 0;                         // 0x38
-    virtual void ScrollToAnchor(const cIGZString& anchor) = 0;   // 0x40
-    virtual void DisableVerticalScrollbar() = 0;          // 0x48
-    virtual cIGZWin* AsIGZWin() = 0;                      // 0x18 (first method of the interface)
-};
 
 // cISC4MySimAgentSimulator (the object SL::spCity vslot 0x238 answers; cSC4MySimAgentSimulator). Only the five calls the
 // panel makes are modelled: vslot 0x28 GetActiveMySims @ 0x1007ad03e, 0x38 TrackLocation @ 0x1007ad24c,
@@ -336,7 +321,7 @@ public:
 
     // State (for the test and for the sibling panels).
     gz::cIGZWinGen* Panel() const { return panel_; }
-    IWinAdviceList* AdviceList() const { return adviceList_; }
+    cIGZWinAdviceList* AdviceList() const { return adviceList_; }
     cISC4MySim* Sim(int index) const { return (index >= 0 && index < 5) ? sims_[index].live.get() : nullptr; }   // none with the thread
     std::uint32_t CurrentSim() const { return currentSim_; }
     std::uint32_t SimCount() const { return simCount_; }
@@ -364,7 +349,7 @@ private:
     void RunTransportDialog(cISC4MySim* sim, bool pedestrian);   // port: with the city, ShowChooseTransportDialog's
     gz::cIGZWinGen* panel_ = nullptr;         // +0x20 (referenced)
     cIGZUnknown* unknown28_ = nullptr;        // +0x28 (referenced; never used)
-    IWinAdviceList* adviceList_ = nullptr;    // +0x30 (referenced)
+    cIGZWinAdviceList* adviceList_ = nullptr; // +0x30 (referenced)
     ShownSim sims_[5];                        // +0x38..+0x58 (referenced)
     IPickSimWinProc* pickSim_ = nullptr;      // +0x60 (referenced)
     bool agentSeen_ = false;                  // +0x68 (the original keeps it, referenced; port: asked for at each call)
