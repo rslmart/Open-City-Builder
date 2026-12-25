@@ -21,7 +21,6 @@
 #include "rz/cRZTimer.h"
 #include "sc4/DispatchManager.h"
 #include "sc4/ViewInputControl.h"
-#include "platform/MainSide.h"
 
 namespace sc4 {
 
@@ -55,7 +54,7 @@ public:
 IDispatchToolHost* DispatchToolHost();
 void SetDispatchToolHost(IDispatchToolHost* host);
 
-class cSC4ViewInputControlDispatch final : public cSC4ViewInputControl, public cIGZMessageTarget2, public platform::HeardInTurn {
+class cSC4ViewInputControlDispatch final : public cSC4ViewInputControl, public cIGZMessageTarget2 {
 public:
     explicit cSC4ViewInputControlDispatch(std::uint32_t type);                     // 0x002db4b8
     ~cSC4ViewInputControlDispatch() override;

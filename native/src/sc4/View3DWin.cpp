@@ -1122,7 +1122,19 @@ void cSC4View3DWin::TakePanMark() {
     ShowToolCursor(tools_.back());
 }
 
+// Port (built-in mod "simthread"): a tool ends in the city's step (a scene is over, a sim has gone). That is made behind the step, in the line of the
+// tools' events: what waits there was meant for the tools there are now, and a question of theirs is answered first. If it changes the tool on
+// top, nothing is left to take away.
+bool cSC4View3DWin::BehindStep(bool (cSC4View3DWin::*remove)(bool), bool keepCursor) {
+    if (!platform::OnSimThread() || platform::ToolEventQueue().Handling()) return false;
+    platform::CityCall([this, remove, keepCursor, top = cRZAutoRefCount<cSC4ViewInputControl>(GetCurrentViewInputControl())] {
+        if (top && top == GetCurrentViewInputControl()) (this->*remove)(keepCursor);
+    }, true);
+    return true;
+}
+
 bool cSC4View3DWin::RemoveCurrentViewInputControl(bool keepCursor) {        // 0x100782660
+    if (BehindStep(&cSC4View3DWin::RemoveCurrentViewInputControl, keepCursor)) return false;
     if (!platform::ToolEventQueue().Handling()) platform::AssertMainSide("the view's tools");
     platform::FinishToolEvents();   // port (mod "simthread"): what the mouse did before belongs to the tools there are now
     cSC4ViewInputControl* control = GetCurrentViewInputControl();
@@ -1152,6 +1164,7 @@ bool cSC4View3DWin::RemoveCurrentViewInputControl(bool keepCursor) {        // 0
 }
 
 bool cSC4View3DWin::RemoveAllViewInputControls(bool keepCursor) {           // 0x100782790
+    if (BehindStep(&cSC4View3DWin::RemoveAllViewInputControls, keepCursor)) return false;
     while (RemoveCurrentViewInputControl(keepCursor)) {}
     return false;                       // the original returns 0
 }
@@ -1314,8 +1327,13 @@ bool cSC4View3DWin::GZOnMouseExit(cIGZWin*) {                               // 0
     edgeScrollY_ = 0;
     RecalcScrollVelocity();
     UpdateCursorTextPositions(-10000, -10000);   // the view's own (i386 0x00529c5e)
-    if (WithoutTurn()) platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Exit});
-    else ToolsExit();
+    if (WithoutTurn()) {
+        platform::ToolEvent event{.kind = platform::ToolEventKind::Exit};
+        if (host_) host_->CursorOverView(this, event.x, event.y);   // ToolsPointer: a tool may ask where the mouse is
+        platform::ToolEventQueue().Push(event);
+    } else {
+        ToolsExit();
+    }
     return true;
 }
 
@@ -1567,6 +1585,7 @@ bool cSC4View3DWin::GZOnMouseMove(int x, int y, std::uint32_t modifiers) {   // 
     }
     WindowMove(x, y);
     if (pan_ && pan_->OnMouseMove(x, y, modifiers)) EndPan();
+    toolsPointer_ = {x, y};
     if (!lost && SeesCityView()) ToolsMove(x, y, modifiers);
     cSC4ViewInputControl* current = GetCurrentViewInputControl();
     EdgeScrollMove(x, y, allowEdgeScroll, current && current->IsSelfScrollingView());

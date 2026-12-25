@@ -1195,6 +1195,7 @@ protected:
     bool refreshesView_ = false;                        // port: the move is the view's own, after it changed (DoMessage)
     bool restingMove_ = false;                          // port: the same, in a drag too
     cRZPoint toolsPointer_{0, 0};                       // port: where the mouse was at the event they hear, the same
+    bool BehindStep(bool (cSC4View3DWin::*remove)(bool), bool keepCursor);
     void DropCapture();                                 // port: GZReleaseCapture; from the simulation thread unless a press came since
     // Port (built-in mod "simthread"): the right button's scroll control is the main thread's, beside the stack: it moves the view, no tool. On
     // the stack a mark stands for it (PanMark), put there and taken away by the city's owner in the events' order: so the tool in hand and Escape

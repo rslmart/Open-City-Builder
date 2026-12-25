@@ -422,7 +422,6 @@ int main() {
         for (const std::uint32_t type : kTerrainScrubberMsgViewChanged) {
             cRZMessage2Standard message;
             message.SetType(type);
-            CHECK(tool->Needs(&message) == platform::TurnNeeds::Need::City);
             std::thread([&] { tool->DoMessage(&message); }).join();
         }
         CHECK((g_log == std::vector<std::string>{"pointer step", "pointer step"}));

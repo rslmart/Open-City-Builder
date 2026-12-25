@@ -54,7 +54,7 @@ public:
     // Port: as MessageSend, to the listeners the test picks (null: all). One that it leaves out hears it in no turn either: the test is kept with
     // what waits for one, so it holds by value what it asks.
     bool MessageSendTo(cIGZMessage2* message, const std::function<bool(cIGZMessageTarget2*)>& picks);
-    // Port (built-in mod "simthread"): the main thread's listeners (windows, tools and the like, by this test) hear what another thread
+    // Port (built-in mod "simthread"): the main thread's listeners (windows and the like, by this test) hear what another thread
     // delivers (the simulation's) when the main thread calls SendHeld in its turn: they paint without the city lock. The others hear it at
     // once, as before, and what the main thread delivers reaches everybody at once. Null (the mod off, lockstep): everybody at once.
     // `carry` (may be null) puts what the windows show of a message's object into the copy that a Free listener gets.

@@ -1442,7 +1442,7 @@ struct ToolThread final : platform::CityWorkerHooks {
     void Step() override {
         if (!ticking) return;
         native::PumpStepTicks(16);
-        native::TickAnimation(&native::TicksOnMain);
+        native::TickAnimation(&native::IsMainSide);
         ++steps;
     }
     bool CanTick() override { return false; }
@@ -1534,6 +1534,46 @@ struct Ticked final : Side, cIGZMessageTarget2 {
         return true;
     }
 };
+// A tool that ends itself in a step (the obliterate tool's last tick; the MySim's call box takes all tools with it): behind the step, by the
+// simulation thread. An event that waited is made first, and the tool that it chose stays.
+struct EndingTool final : cSC4ViewInputControl, cIGZMessageTarget2 {
+    std::atomic<int> asked{0}, ended{0};
+    std::function<void()> end;
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return cSC4ViewInputControl::AddRef(); }
+    std::uint32_t Release() override { return cSC4ViewInputControl::Release(); }
+    bool StacksOnSimThread() override { return true; }
+    bool DoMessage(cIGZMessage2*) override {
+        if (++asked == 1) end();
+        return true;
+    }
+    bool Shutdown() override {
+        if (initialized_) ended = platform::OnMainThread() ? 1 : 2;
+        return cSC4ViewInputControl::Shutdown();
+    }
+};
+void TestToolEndsItself(cSC4View3DWin& view, ToolThread& hooks) {
+    for (int round = 0; round < 3; ++round) {
+        const cRZAutoRefCount<EndingTool> tool(new EndingTool);
+        const cRZAutoRefCount<cSC4ViewInputControl> under(new cSC4ViewInputControl), chosen(new cSC4ViewInputControl);
+        CHECK(view.SetCurrentViewInputControl(under, 2) && view.SetCurrentViewInputControl(tool, 0));
+        tool->end = [&] {
+            if (round == 2) platform::CityCall([&] { view.SetCurrentViewInputControl(chosen, 2); }, true);
+            if (round == 1) view.RemoveAllViewInputControls(false);
+            else view.RemoveCurrentViewInputControl(false);
+        };
+        native::StartStepTick(tool, 0xff);
+        const int from = hooks.steps;
+        hooks.ticking = platform::CityLockData().stepsAlone = true;
+        CHECK(LetTheOwner([&] { return hooks.steps >= from + 3; }));
+        hooks.ticking = platform::CityLockData().stepsAlone = false;
+        native::StopStepTick(tool);
+        cSC4ViewInputControl* const left[] = {under, nullptr, chosen};
+        CHECK(tool->asked >= 1 && tool->ended == 2 && view.GetCurrentViewInputControl() == left[round]);
+    }
+    CHECK(view.RemoveCurrentViewInputControl(false));
+    platform::ToolReplyQueue().Run();
+}
 void TestToolTicks(cSC4View3DWin& view, ToolThread& hooks) {
     native::StopAnimationTicks();   // a manager of this test's own
     CHECK(native::StartAnimationTicks());
@@ -1542,7 +1582,7 @@ void TestToolTicks(cSC4View3DWin& view, ToolThread& hooks) {
     native::AnimationTickManager()->AddTickableObject(&tool, 0xc0);
     native::AnimationTickManager()->AddTickableObject(&hud, 0xc0);
     native::StartStepTick(&listed, 0xff);
-    CHECK(!native::TicksOnMain(&tool) && !native::TicksInTurns(&tool) && native::TicksOnMain(&hud) && native::TicksInTurns(&hud));
+    CHECK(!native::IsMainSide(&tool) && !native::TicksInTurns(&tool) && native::IsMainSide(&hud) && native::TicksInTurns(&hud));
     auto& city = platform::CityLockData();
     const auto steps = [&](int count) {   // the city is the simulation thread's until it has made so many: this thread never takes it
         const int from = hooks.steps;
@@ -1566,6 +1606,7 @@ void TestToolTicks(cSC4View3DWin& view, ToolThread& hooks) {
     city.stepsAlone = false;
     hooks.ticking = false;
     CHECK(tool.ticks == last && listed.ticks == lastListed);
+    TestToolEndsItself(view, hooks);
     native::StopAnimationTicks();
 }
 // The one entry for the tools' events as the app has it (app/NativeToolEvents.cpp), over this view.
@@ -2341,6 +2382,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         log.heard.clear();
         CHECK(view.GZOnMouseMove(20, 20, 0x10) && view.GZOnMouseExit(nullptr) && wait(done));
     }
+    CHECK(view.ToolsPointer().x == 33 && view.ToolsPointer().y == 44);   // where it left the view: a tool that asks then picks there
     CHECK(log.heard == "s:move s:exit ");
     {   // the toolbar's clicks: the speed and the pause go to the simulation thread, the day / night choice waits for a turn
         const auto hears = [&](std::uint64_t command, std::uint32_t button) { return view.HearsFree(cGZMessage{kGZMsgCommand, command, button, 0}); };
@@ -2463,8 +2505,9 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         {   // so is the zoom that a tool sets there (a drive)
             const platform::CityReleaseWindow free;
             platform::CityCall([&] { view.SetZoom(1); }, true);
-            CHECK(wait(done) && host.freeView == std::pair(1, 0));
+            CHECK(wait(done));
         }
+        CHECK(host.freeView == std::pair(1, 0));   // read with the city: the queue is empty before its last call has run
         host.freeView.reset();
         host.accelerator.command = 0x4242;
         // queued, and then a tool that hears keys with the main thread only: not given it on the simulation thread

@@ -294,8 +294,29 @@ void cSC4ViewInputControlQuery::CreateLegendWindows() {
         legendExpanded_ = expanded;
     }
     viewWin->ChildDelete(created);   // view vslot 0x40: the emptied script window goes (the port used to add it back)
+    NoteLegend();
     proc->Release();
     created->Release();
+}
+
+// The legend's buttons: the reverse trips, then the travel types, each with its bits of the mask.
+static constexpr std::uint32_t kLegendReverse = 0xebb0f666;
+static constexpr std::pair<std::uint32_t, std::uint32_t> kLegendToggles[] = {{kLegendReverse, 0}, {0x2bb0f616, 0x1}, {0x4bb0f628, 0x2}, {0xebb0f630, 0x4},
+                                                                             {0x4bb91326, 0x8}, {0x6bb91318, 0x10}, {0x2bb9131f, 0x20}, {0xabb0f639, 0xc0},
+                                                                             {0x4c081783, 0x100}, {0x00000001, 0x80000000u}};
+
+void cSC4ViewInputControlQuery::NoteLegend() {
+    IQueryRoutes* routes = QueryHost()->Routes();
+    if (!routes || !platform::CityWorkerExists()) return;
+    std::uint32_t on = 0;
+    for (std::size_t i = 0; i < std::size(kLegendToggles); ++i) on |= std::uint32_t{routes->ButtonToggled(legendMinimized_, kLegendToggles[i].first)} << i;
+    legendOn_ = on;
+}
+
+bool cSC4ViewInputControlQuery::LegendToggled(std::uint32_t button) {
+    if (!platform::OnSimThread()) return QueryHost()->Routes()->ButtonToggled(legendMinimized_, button);
+    const auto* at = std::find_if(std::begin(kLegendToggles), std::end(kLegendToggles), [button](const auto& toggle) { return toggle.first == button; });
+    return (legendOn_ >> (at - kLegendToggles) & 1) != 0;
 }
 
 void cSC4ViewInputControlQuery::DeleteLegendWindows() {   // Shutdown's part
@@ -316,7 +337,11 @@ void cSC4ViewInputControlQuery::DeleteLegendWindows() {   // Shutdown's part
 
 cIGZWin* cSC4ViewInputControlQuery::LegendView::LegendPanel() { return tool ? tool->legendMinimized_ : nullptr; }
 cIGZWin* cSC4ViewInputControlQuery::LegendView::LegendMinimizedPanel() { return tool ? tool->legendExpanded_ : nullptr; }
-void cSC4ViewInputControlQuery::LegendView::UpdatePaths() { if (tool) tool->UpdatePaths(); }
+void cSC4ViewInputControlQuery::LegendView::UpdatePaths() {
+    if (!tool) return;
+    tool->NoteLegend();
+    tool->UpdatePaths();
+}
 void cSC4ViewInputControlQuery::LegendView::SetLegendMinimized(bool minimized) { if (tool) tool->SetLegendMinimized(minimized); }
 void cSC4ViewInputControlQuery::LegendView::SetButtonToggleState(cIGZWin* dialog, std::uint32_t buttonId, bool on) {
     if (dialog) nsGZWinUtils::SetButtonToggleState(dialog, buttonId, on);
@@ -443,7 +468,7 @@ void cSC4ViewInputControlQuery::CoverageRingCallback(void*) {
 
 // @ 0x1002c2a0e
 bool cSC4ViewInputControlQuery::DoMessage(cIGZMessage2* message) {
-    platform::AssertCityOwner("the query tool");   // port: the occupant under the cursor is counted; its texts are made here, in a turn
+    platform::AssertCityOwner("the query tool");   // port: the occupant under the cursor is counted, its texts are the city's
     IQueryHost* host = QueryHost();
     if (!message || !host) return false;
     // The original compares the message type as a SIGNED 32-bit int (0xa6b79602 is negative).
@@ -458,6 +483,7 @@ bool cSC4ViewInputControlQuery::DoMessage(cIGZMessage2* message) {
             if (!sim || sim->FrameCount() % 10 != 0) return false;
             cIGZWin* dialog = sQueryDialog_;
             if (!dialog || !sEnumSetFunction_) return false;
+            platform::AssertMainSide("the query dialog's rows");   // the simulation stands while it is open (WinMgr::RunModalLoop)
             if (sEnumContext1_) dialog->EnumChildren(kGZIID_cIGZWin, sEnumSetFunction_, sEnumContext1_);
             if (!sEnumContext2_) return false;
             dialog->EnumChildren(kGZIID_cIGZWin, sEnumSetFunction_, sEnumContext2_);
@@ -470,8 +496,13 @@ bool cSC4ViewInputControlQuery::DoMessage(cIGZMessage2* message) {
         return false;
     }
     if (type == static_cast<std::int32_t>(kMsgMouseMove)) {
-        if (cIGZWinMgr* wm = ViewInputHost() ? ViewInputHost()->WindowManager() : nullptr) {
-            int x = 0, y = 0;
+        int x = 0, y = 0;
+        if (platform::OnSimThread()) {   // where it was at the last event that the tools heard
+            if (IQueryView* view = host->QueryView()) {
+                view->ToolsPointer(x, y);
+                OnMouseMove(x, y, 0);
+            }
+        } else if (cIGZWinMgr* wm = ViewInputHost() ? ViewInputHost()->WindowManager() : nullptr) {
             wm->GetMousePosition(x, y);
             OnMouseMove(x, y, 0);
         }
@@ -517,6 +548,14 @@ bool cSC4ViewInputControlQuery::DoMessage(cIGZMessage2* message) {
                        static_cast<int>(pickX_ * 0.0625f), static_cast<int>(pickZ_ * 0.0625f));
         text.AppendString(coords);
     }
+    platform::ToolReplyQueue().Make([this, asked = legendUse_, use = legendUse_->load(), title, text, icon, meter, meterValue] {
+        if (*asked == use) ShowTip(title, text, icon, meter, meterValue);   // else the tool has gone
+    });
+    return false;
+}
+
+void cSC4ViewInputControlQuery::ShowTip(const cRZString& title, const cRZString& text, std::uint32_t icon, std::uint32_t meter, float meterValue) {
+    IQueryHost* host = QueryHost();
     if (!callout_ || icon == 0) {
         HideWindow(callout_ ? callout_->AsIGZWin() : nullptr);
         if (IQueryView* view = host->QueryView()) view->SetTip(kTipOwner, 0, &title, &text, 0);
@@ -535,7 +574,6 @@ bool cSC4ViewInputControlQuery::DoMessage(cIGZMessage2* message) {
         SetTip(&title, &text);
         if (IQueryView* view = host->QueryView()) view->ClearTip(kTipOwner);
     }
-    return false;
 }
 
 // @ 0x1002c5b68 (title, text; either may be null or empty)
@@ -3060,7 +3098,7 @@ void cSC4ViewInputControlQuery::GetBuildingOccupantTrafficInfo(cRZString& title,
     } else if (has(0x1003)) {
         routeMode_ = 3;
         icon = 0x14416209;
-        const bool reverse = routes->ButtonToggled(legendMinimized_, 0xebb0f666);
+        const bool reverse = LegendToggled(kLegendReverse);
         if (has(0x1301) || has(0x1302) || has(0x1303) || has(0x1307) || has(0x1304)) {
             host->LoadString(kStringGroup, 0xabaab83b, title);
         } else if (has(0x1300)) {
@@ -3094,7 +3132,7 @@ void cSC4ViewInputControlQuery::GetNetworkOccupantTrafficInfo(cRZString& title, 
     IQueryRoutes* routes = host ? host->Routes() : nullptr;
     QueryRouteOccupant piece;
     if (!routes || !routes->Describe(occupant_, piece) || piece.kind != 2) return;
-    const bool reverse = routes->ButtonToggled(legendMinimized_, 0xebb0f666);
+    const bool reverse = LegendToggled(kLegendReverse);
     struct Row { int travelType; std::uint32_t name; };
     static constexpr Row kRoad[] = {{0, 0x2b8b39fe}, {1, 0x2b8b3a10}, {2, 0x8b8b3a1a}, {4, 0x8b8b3ab4}, {7, 0x2bc7e0d2}, {8, 0xcc05a60f}};
     // NAM.dll's dual network transit (Windows hook 004d09d1) adds monorail to the rail rows.
@@ -4257,19 +4295,13 @@ void cSC4ViewInputControlQuery::ShowAllRoutesThatIntersectCityRect(const SC4Cell
     }
     const int zoom = routes->Zoom();
     pathView_->SetThickness(kThicknessByZoom[zoom >= 0 && zoom < 6 ? zoom : 0]);
-    cIGZWin* legend = legendMinimized_;   // i386 +0x48: the legend child 0x0bb0f5e7 (the shown one, holding the toggles)
-    const bool reverse = routes->ButtonToggled(legend, 0xebb0f666);
+    // the legend child 0x0bb0f5e7 (i386 +0x48, the shown one) holds the toggles
+    const bool reverse = LegendToggled(kLegendReverse);
     std::uint32_t mask = 0xffffffffu;
-    const std::pair<std::uint32_t, std::uint32_t> kToggles[] = {{0x2bb0f616, 0x1},  {0x4bb0f628, 0x2},  {0xebb0f630, 0x4},
-                                                                {0x4bb91326, 0x8},  {0x6bb91318, 0x10}, {0x2bb9131f, 0x20},
-                                                                {0xabb0f639, 0xc0}, {0x4c081783, 0x100}, {0x00000001, 0x80000000u}};
-    for (const auto& toggle : kToggles) {
-        const bool on = routes->ButtonToggled(legend, toggle.first);
-        if (!on) mask &= ~toggle.second;
-        if (std::getenv("SC4_ROUTEDEBUG")) {
-            cIGZWin* child = legend ? legend->GetChildWindowFromIDRecursive(toggle.first) : nullptr;
-            std::fprintf(stderr, "route query: legend %p toggle %08x %s %s\n", static_cast<void*>(legend), toggle.first, child ? "found" : "MISSING", on ? "on" : "off");
-        }
+    for (const auto& [button, bits] : kLegendToggles) {
+        const bool on = LegendToggled(button);
+        if (!on) mask &= ~bits;
+        if (std::getenv("SC4_ROUTEDEBUG")) std::fprintf(stderr, "route query: legend %p toggle %08x %s\n", static_cast<void*>(legendMinimized_), button, on ? "on" : "off");
     }
     std::vector<QueryRouteSource> lots, neighbors;
     routes->Sources(lots, neighbors);
