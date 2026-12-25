@@ -1590,7 +1590,7 @@ void TakeLeft() {
     const platform::ToolEvents& tools = platform::ToolEventQueue();
     const std::string why = native::HeldWantsCity() ? native::g_heldFor : tools.AwaitsMain() ? tools.AwaitsMain() : tools.RefusedBy();
     platform::AssertLeftAllowed(why);
-    native::TakeCityFor((platform::LeftStays(why) ? why : "left:" + why).c_str(), &native::HandleToolEvents, gMessages2, [] {
+    native::TakeCityFor((platform::LeftAllowed(why) ? why : "left:" + why).c_str(), &native::HandleToolEvents, gMessages2, [] {
         ReleaseHeld();
         gMgr->Pump();   // what the last one posted: no turn for that
     }, &LeaveCity);
