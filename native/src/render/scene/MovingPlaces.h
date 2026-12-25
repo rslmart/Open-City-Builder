@@ -116,10 +116,14 @@ public:
                     if (stays) thing = *was;
                 } else if (const Pose drawn = Between(*was, fraction); Near(drawn.place, row.place)) {
                     thing.from = drawn;
-                    if (stays && was->end < end) {   // it arrives when it would have
-                        thing.end = was->end;
-                        if (now < was->end) thing.hurry = static_cast<float>((end - now) / (was->end - now));
-                        else thing.from = thing.to;
+                    if (was->end < end && std::equal(row.place, row.place + 3, was->to.place)) {   // it arrives when it would have, though it may turn on
+                        if (now >= was->end) {
+                            std::copy(row.place, row.place + 3, thing.from.place);
+                            if (stays) thing.from = thing.to;
+                        } else if (stays || !std::equal(row.place, row.place + 3, drawn.place)) {
+                            thing.end = was->end;
+                            thing.hurry = static_cast<float>((end - now) / (was->end - now));
+                        }
                     }
                 }
             }
@@ -170,11 +174,11 @@ public:
             most = std::max(most, Dot(way, way));
         }
         if (!moves) out.clear();
+        return std::sqrt(most);
     }
 
 private:
     struct Thing {
-        return std::sqrt(most);
         std::uint32_t number = 0;
         std::uint8_t relocations = 0;
         Pose from, to;

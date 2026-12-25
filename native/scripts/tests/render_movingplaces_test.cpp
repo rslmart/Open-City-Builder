@@ -181,6 +181,23 @@ void Pauses() {
     }
 }
 
+// A car that stops at a light: its place stands, its heading still turns a little with every step. It arrives all the same, and turns there.
+void TurnsWhereItStands() {
+    MovingPlaces places;
+    double now = 0.0, there = 0.0;
+    std::uint32_t ticks = 0;
+    for (int i = 0; i < 40; ++i) {
+        now += 33.0;
+        places.Take({Row(1, std::min(static_cast<float>(i), 9.0f), 0.0f, 1.0f, 0.02f * static_cast<float>(i))}, now, now - 10.0, ++ticks);
+        if (i == 9) there = now - 10.0 + places.Delay();
+        CHECK(i < 10 || (X(places, now) < 9.0f) == (now < there));
+        if (now < there || i < 10) continue;
+        const float a = places.At(0, places.Fraction(now)).heading[2], b = places.At(0, places.Fraction(now + 16.0)).heading[2];
+        CHECK(X(places, now + 16.0) == 9.0f && b > a && b < places.At(0, 1.0f).heading[2]);
+    }
+    CHECK(there > 0.0 && there < now - 500.0);
+}
+
 // A packet without rows (the mod goes off, a tutorial city): nothing is remembered, neither a place nor the time.
 void Cleared() {
     MovingPlaces places;
@@ -742,6 +759,7 @@ int main(int argc, char** argv) {
     Pauses();
     Cleared();
     Delays();
+    TurnsWhereItStands();
     Walks();
     OneShift();
     ReadsFile();
