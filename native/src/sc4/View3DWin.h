@@ -187,6 +187,16 @@ constexpr std::uint32_t kMsgViewAdviceLink2 = 0x6a720993;
 constexpr std::uint32_t kMsgViewAdviceLink3 = 0x6a5bdfcd;
 constexpr std::uint32_t kMsgViewKey = 0x0000001b;                   // the key message (cGZMsgKey)
 
+// game.tool_button (Windows 0x0040c8b0): the view window is asked for its message filter, which is handed the button's command
+// as sent by the view. The window's own DoMessage ignores button commands (0x007f3e50).
+inline void PressViewButton(cIGZWin* view, std::uint32_t button) {
+    cIGZWinMessageFilter* filter = nullptr;
+    if (!view->QueryInterface(kGZIID_cIGZWinMessageFilter, reinterpret_cast<void**>(&filter)) || !filter) return;
+    cGZMessage message{kMsgViewCommand, 0x287259f6u, button, 0};
+    filter->DoMessage(view, message);
+    filter->Release();
+}
+
 // Cheat codes registered in Init / removed in Shutdown (0x10077fbe2 / 0x1007809f6) and their strings
 // (the cRZString pointers at 0x100b17a90..0x100b17af0, read from the Mach-O's __cstring).
 constexpr std::uint32_t kCheatGameOfLife = 0x8973a69c;              // "GOL"
@@ -835,6 +845,7 @@ public:
     virtual void ViewPlace(platform::ToolEvent&) {}          // notes the caller's view in a mouse event (platform::ToolEvent::view)
     virtual bool ShowsCityView() { return true; }   // the picture's zoom and rotation are the city's (not while an asked view is on its way)
     virtual bool ViewWaits() { return false; }      // one that was asked for is not shown yet, and its picture comes (not in a draw pause)
+    virtual bool AwaitsPicture() { return false; }  // after a load: the first is not shown yet, and it comes
     // Port: the built-in mod "viewmovesim" is on: a scroll or a camera move leaves the simulator running (zooming and
     // rotating still pause it).
     virtual bool KeepSimulatorRunningWhileViewMoves() { return false; }
@@ -918,7 +929,7 @@ public:
     bool DoMessage(cGZMessage& message) override;                  // @ 0x100784ca4
     bool DoMessage(cIGZWin* window, cGZMessage& message) override; // @ 0x10078af10
     bool DoMessage(cIGZMessage2* message) override;                // @ 0x100785a5e (PARTIAL)
-    Need Needs(cIGZMessage2* message) const override;              // port: the toolbar's figures may come late
+    Need Needs(cIGZMessage2* message) const override;              // port: no turn for any
     bool Init() override;                                          // @ 0x10077fbe2
     bool Shutdown() override;                                      // @ 0x100780992
     bool GZPaint() override;                                       // @ 0x100781590
@@ -996,7 +1007,10 @@ public:
     bool SeesCityView() const;   // port: a mouse event made now picks what the player sees
     bool PressWaits(const cGZMessage& message, double waitedMs);   // ... and a click in it (InputMouse's form) is held until it does (the main thread)
     void EndPress(const cGZMessage& up);               // ... a release behind one that is given up for a dialog
-    void LosePress() { press_ = Press::Lost; }         // ... and a press that is, whose release is still to come
+    void LosePress(bool left, bool right) {            // ... and presses that are, whose releases are still to come
+        if (left) press_ = Press::Lost;
+        if (right) draggedPastDeadZone_ = true;        // that one centres nothing
+    }
     bool Centres(std::uint32_t modifiers) const { return (modifiers & 7) == 0 && !draggedPastDeadZone_; }   // the right button's release: the view
     bool PushMouse(platform::ToolEvent event) const;   // ... if it is so, to the tools
     void PushRelease(platform::ToolEvent up) const;    // ... in any case
@@ -1032,6 +1046,7 @@ public:
     void HideMissionStatusPanel() override;                        // @ 0x100792e7e
     void ShowMissionStatusPanel(std::uint32_t id) override;        // i386 @ 0x00528864
     void UpdateMissionStatusPanel() override;                      // i386 @ 0x0051ef18 (the countdown)
+    bool HasMissionPanel() const { return missionPanel_ != nullptr; }                 // port
     void ShowMissionClock(bool active, std::int32_t limit, std::int32_t remaining);   // port: its windows' part, with the seconds
     void SetCursorText(std::uint32_t id, std::uint32_t order, const cIGZString* line1,
                        const cIGZString* line2, int icon) override;   // @ 0x10079132c
@@ -1164,6 +1179,7 @@ public:
     void DoLoad(cIGZPersistDBSegment* segment, cIGZVariant* version);   // @ 0x100787092 (PARTIAL: host)
     void DoSave(cIGZPersistDBSegment* segment);                    // @ 0x1007871e4 (PARTIAL: host)
     void DoBudgetFailure();                                        // @ 0x100788d0e
+    void PostDeferred();                                           // GZPaint's: the first of deferredMessages_ is posted again
     void Update24HourClock(std::uint32_t hour, std::uint32_t minute);   // @ 0x100788912 (PARTIAL: host)
     void UpdateAmbientLightLevel();                                // @ 0x100788bfc (PARTIAL: host)
     void UpdateMayorRatingBar();                                   // @ 0x100788084 (PARTIAL: host)
@@ -1181,6 +1197,7 @@ public:
     void HidePanel(std::uint32_t panel);                           // @ 0x10078aade
     void ShowMayorSubPanel(std::uint32_t panel);                   // @ 0x10078ad68
     void HandleAdviceLinkMessage(cGZMessage& message);             // i386 0x0051e5f0 (64-bit 0x100785070)
+    void HearLink(cGZMessage message);   // port: an advice link's message to this window, from the script that a page's link runs
 
 protected:
     void ApplyScrollSpeed();                                       // the shared tail of RecalcScrollVelocity
@@ -1207,6 +1224,7 @@ protected:
     bool picksNothing_ = false;                         // port: the tools hear a release made on a picture of an earlier view, the city's owner
     bool refreshesView_ = false;                        // port: the move is the view's own, after it changed (DoMessage)
     bool restingMove_ = false;                          // port: the same, in a drag too
+    bool BehindStep(bool (cSC4View3DWin::*remove)(bool), bool keepCursor);
     void DropCapture();                                 // port: GZReleaseCapture; from the simulation thread unless a press came since
     // Port (built-in mod "simthread"): the right button's scroll control is the main thread's, beside the stack: it moves the view, no tool. On
     // the stack a mark stands for it (PanMark), put there and taken away by the city's owner in the events' order: so the tool in hand and Escape
@@ -1220,13 +1238,14 @@ protected:
     bool pressCapture_ = false;                         // the capture is that of a press, and ends with its release
     bool dragUnderPan_ = false;                         // it was when the pan began: a drag still held goes on with it after the pan
     void ShowToolCursor(cSC4ViewInputControl* control); // port: the tool's, null: the view's own
-    cIGZWinKeyAccelerator* keyAccelerator_ = nullptr;   // +0x1c0 (referenced)
+    std::atomic<cIGZWinKeyAccelerator*> keyAccelerator_{nullptr};   // +0x1c0 (referenced); port: a tool changes it with the city, on either thread
     std::uint16_t unknown1c8_ = 0x0100;                 // +0x1c8 (bytes 0x00, 0x01)
     bool terrainQueryEnabled_ = false;                  // +0x1ca
     INotificationHelper3D* notifications_ = nullptr;    // +0x1d0 (borrowed from the host, like the inline object)
     std::vector<cSC4ViewInputControl*> tools_;           // +0x1e8 (each holds one reference)
     std::vector<cSC4ViewInputControl*> persistentTools_; // +0x200 (each holds one reference)
     std::list<cRZAutoRefCount<cIGZMessage2>> deferredMessages_;   // +0x218
+    double deferredAt_ = 0;                             // port: from then on a paint without a turn posts them again (PerfNowMs)
     cIGZUnknown* windowService_ = nullptr;              // +0x230 (referenced)
     ISimulatorPauseSink* simulatorToPause_ = nullptr;   // +0x238 (borrowed; vslots 0x50 / 0x68)
     cRZTimer simHiddenTimer_{cRZTimer::kMilliseconds};  // +0x248

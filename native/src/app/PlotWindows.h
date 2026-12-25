@@ -17,6 +17,10 @@ sc4::cSC43DRender* PlotWindows(Current&& current, bool free, Take&& take, Plot&&
     if (movers) {
         render->SetFreeDraw(free);
         take(*render);
+        if (render->AwaitsStep() && !platform::OwnsCityLock()) {   // after a load: what is on the screen stays until the first step's picture
+            render->SetFreeDraw(false);
+            return nullptr;
+        }
     }
     plot();
     if (!movers || render != current()) return nullptr;

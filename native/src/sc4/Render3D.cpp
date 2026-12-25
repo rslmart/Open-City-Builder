@@ -715,6 +715,7 @@ void cSC43DRender::TakeCameraMail() {
         const std::lock_guard lock(mailMutex_);
         target = std::exchange(mailed_, std::nullopt);
         heardScroll_ = scrolls_;
+        if (cityMove_ && !cityMove_->Follows()) target.reset();   // scrolled before the drawing has seen the jump: it goes on from there
     }
     if (!target || !cameraControl_ || CityJumped()) return;   // (the drawing comes to where that went, and scrolls on from there)
     cameraControl_->SetViewTargetPosition(*target);
@@ -942,6 +943,8 @@ void cSC43DRender::ShowStepView() {
     keptStored_ = mbBackingStoreEnabled;
     keptKey_ = KeyOf(*drawContext_);
     shownView_ = madeView_;
+    kept_ = true;   // after a load it is the first
+    awaitsStep_ = false;
     Render3DHost()->DrawnViewChanged();   // its message came before: it was answered with the old view (app/NativeRender3DHost.cpp)
 }
 
@@ -1466,6 +1469,10 @@ bool cSC43DRender::SetBackgroundPicture(cIGZBuffer* buffer, bool visible) {
     // 0x10076981e (i386 0x005037a0): the picture uploaded as an opaque texture (nsTexUtil::SetupTexture) and kept with its
     // size; without a driver or when the upload fails the answer is false. Quirk kept: that failure keeps the new
     // picture's reference (the original AddRefs it before the upload and never stores or releases it).
+    // Port: the picture is the drawing's: only the main thread sets and draws it (no tape and no step names it), so it changes between two
+    // pictures, without the city, as a window's own textures do in a paint: the texture queue's lock covers the table.
+    platform::AssertMainSide("the background picture");
+    const platform::PaintScope drawing(true);
     backgroundPictureVisible_ = visible;
     if (backgroundPicture_ == buffer) return true;
     if (backgroundPicture_) {
@@ -1858,6 +1865,7 @@ bool cSC43DRender::InsertModel(s3d::cIS3DModelInstance* model) {
         WorldToContainerRect(&element->boundsMinX, &element->boundsMaxX, cellRect, viewUtilities_->Rotation());
         quadGrid_->SetGridRectForElement(cellRect, element);
         element->model = model;
+        element->followsView = model->BoundsFollowView();   // port
         element->order = nextGridOrder_++;   // port: appended to its quadrants (ReplaceQuadGrid)
         element->flags = 0;
         UpdateGridElementObjectFlags(model, element);
@@ -2267,6 +2275,8 @@ void cSC43DRender::RebuildQuadGrid(int oldZoom, int oldRotation, int newZoom, in
     // 0x100765592: only a zoom or rotation change matters; every element is re-created and re-inserted into a fresh
     // grid (the old grid's cell metrics are still used for the cell rectangle, see the header quirk).
     if (newZoom == oldZoom && newRotation == oldRotation) return;
+    const float pitchBefore = gridPitch_;                      // port
+    const bool classic = moderncamera::PitchGeneration() == 0;   // port: asked before the block below ends a wait for it
     if (viewUtilities_) {
         gridPitch_ = viewUtilities_->PitchAngle();   // port: what Draw compares the camera's pitch with
         if (moderncamera::PitchGeneration() != 0) {
@@ -2287,7 +2297,13 @@ void cSC43DRender::RebuildQuadGrid(int oldZoom, int oldRotation, int newZoom, in
             if (!moderncamera::On() && gridPitch_ == kSC4PitchViewAngle[viewUtilities_->Zoom()]) moderncamera::ResetPitchGeneration();
         }
     }
-    ReplaceQuadGrid(newRotation);
+    // Port (built-in mod "simthread"): between two zooms of one pitch every element keeps its cells, so only the lists' order is
+    // another one in a fresh grid. That is put right in place, in a fraction of the time the step would hold the city.
+    // (A grid in a tilted one's order, gridTilted_, is one whose pitch wait has not ended: `classic` is false.)
+    if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal && classic && newRotation == oldRotation && gridPitch_ == pitchBefore)
+        ReorderQuadGrid(newRotation);
+    else
+        ReplaceQuadGrid(newRotation);
     if (moderncamera::LogOn() && quadGrid_) {
         // SC4_CAMLOG: one line per rebuild; the hashes cover the elements' world boxes, in the grid's order and as a set,
         // so two runs can compare the grids the same view was given
@@ -2342,6 +2358,7 @@ void cSC43DRender::ReplaceQuadGrid(int newRotation) {
         element->flags = old->flags;
         element->model = model;
         element->order = gridTilted_ ? old->order : static_cast<std::uint32_t>(i);
+        element->followsView = old->followsView;
         element->mover = old->mover;
         element->thing = old->thing;
         const bool turned = OrientIcon(model, newRotation);   // port
@@ -2382,6 +2399,37 @@ void cSC43DRender::ReplaceQuadGrid(int newRotation) {
     }
     delete quadGrid_;
     quadGrid_ = newGrid;
+}
+
+void cSC43DRender::ReorderQuadGrid(int rotation) {
+    int count = quadGrid_ ? quadGrid_->ElementCount() : 0;
+    if (count <= 0) return;
+    // The order a fresh grid is filled in, which is GetAllElements': by first quadrant, then as that one lists them. Without its marks.
+    std::vector<SC4GridElement*> elements;
+    elements.reserve(static_cast<std::size_t>(count));
+    const int dimension = quadGrid_->Dimension();
+    for (int x = 0; x < dimension; ++x)
+        for (int z = 0; z < dimension; ++z)
+            for (SC4GridElement* element : quadGrid_->Quadrant(x, z).elements)
+                if (std::max(element->x0, 0) == x && std::max(element->z0, 0) == z) elements.push_back(element);
+    count = static_cast<int>(elements.size());
+    for (int i = 0; i < count; ++i) {
+        auto* element = static_cast<SC43DGridElement*>(elements[static_cast<std::size_t>(i)]);
+        element->order = static_cast<std::uint32_t>(i);
+        if (!element->followsView) continue;   // every other model tells when its box is another one (MoveModel)
+        cS3DBoundingBox worldBox;
+        element->model->GetWorldBounds(worldBox);
+        SC4RectFloat cellRect;
+        WorldToContainerRect(worldBox.min, worldBox.max, cellRect, rotation);
+        SC43DGridElement placed;
+        quadGrid_->SetGridRectForElement(cellRect, &placed);
+        if (placed.x0 == element->x0 && placed.z0 == element->z0 && placed.x1 == element->x1 && placed.z1 == element->z1) continue;
+        // Refill reports the quadrants it leaves and enters. Where it stays, a list may still read otherwise: whether it starts there.
+        quadGrid_->SetQuadrantFlagsForElement(element, 0);
+        element->x0 = placed.x0, element->z0 = placed.z0, element->x1 = placed.x1, element->z1 = placed.z1;
+    }
+    nextGridOrder_ = static_cast<std::uint32_t>(count);
+    quadGrid_->Refill(elements.data(), count);
 }
 
 void cSC43DRender::DoViewRotationChange2(int oldZoom, int oldRotation, int newZoom, int newRotation) {
@@ -3213,7 +3261,7 @@ bool cSC43DRender::NeedsCity(std::uint32_t thing) {
 }
 
 bool cSC43DRender::LetsCityGo() const {
-    return movers_ && camera_ && quadGrid_ && freeDraw_ && !DrawsRegionPicture() && platform::CityPictureStays() && KeepsPictures();
+    return movers_ && camera_ && quadGrid_ && freeDraw_ && !DrawsRegionPicture() && platform::CityLockData().turns && KeepsPictures();
 }
 bool cSC43DRender::KeepsPictures() const { return !sceneCheck && RendererSettings().DrawDynamicViewEnabled(); }
 
@@ -3435,17 +3483,8 @@ void cSC43DRender::CopyMovingView(std::vector<cSC4ModelSortElement> (*serial)[3]
     keptShakeY_ = shakeY_;
     if (DrawsLevel()) ShakeCamera(shakeX_, shakeY_);
     const unsigned lit = SC4DrawContext::lightCount.ahead, written = movers_->keptWritten;
-    turnView_ = freeDraw_ && platform::CityPictureStays();   // it may be drawn again, and the steps go on from its view
-    if (turnView_) {
-        *stepContext_ = *drawContext_;
-        stepContext_->SetRenderer(nullptr);
-        turnCamera_ = *camera_;
-        turnAt_ = ViewAt();
-        turnShakeX_ = shakeX_;
-        turnShakeY_ = shakeY_;
-        if (uiCamera_) turnFlatCamera_ = *uiCamera_;
-        stepContext_->AdoptCamera(&turnCamera_);
-    }
+    turnView_ = freeDraw_ && platform::CityLockData().turns;   // it may be drawn again, and the steps go on from its view
+    if (turnView_) KeepTurnView();
     SC4DrawContext* const own = std::exchange(drawContext_, recordContext_.get());   // for objects that ask the renderer for it
     ExtractMovingView(*own, *camera_, turnView_, serial);
     drawContext_ = own;
@@ -3453,6 +3492,37 @@ void cSC43DRender::CopyMovingView(std::vector<cSC4ModelSortElement> (*serial)[3]
     movingStats.written = movers_->keptWritten - written;
     movingStats.extractMs = platform::PerfNowMs() - begin;
     movingStats.models = movingStats.recorded = movingStats.kept = 0;
+}
+
+void cSC43DRender::KeepTurnView() {
+    *stepContext_ = *drawContext_;
+    stepContext_->SetRenderer(nullptr);
+    turnCamera_ = *camera_;
+    turnAt_ = ViewAt();
+    turnShakeX_ = shakeX_;
+    turnShakeY_ = shakeY_;
+    if (uiCamera_) turnFlatCamera_ = *uiCamera_;
+    stepContext_->AdoptCamera(&turnCamera_);
+}
+
+bool cSC43DRender::AwaitStep(scene::GroundDrawing& ground) {
+    platform::AssertCityOwner("cSC43DRender::AwaitStep");
+    if (!movers_ || !camera_ || !cameraControl_ || !viewUtilities_ || !quadGrid_ || !drawContext_->LightingManager() || drawContext_->ShowsBoundingBoxes() ||
+        DrawsRegionPicture() || !KeepsPictures())
+        return false;
+    SetSceneLight(&ground);
+    ClearDirtyRectangleQueue();   // all is drawn; and what waits holds the city's models
+    MirrorView();
+    if (cameraView_ == 2) drawContext_->AdoptCamera(&pictureCamera_);
+    KeepTurnView();
+    turnView_ = stepsStatics_ = awaitsStep_ = true;
+    kept_ = false;
+    taken_ = made_.load();
+    platform::PictureTaken(true);   // the textures that the waiting picture names stay
+    const std::lock_guard lock(mailMutex_);
+    takenView_ = {cameraControl_->GetVirtualZoom(), cameraControl_->Rotation()};
+    ++cityView_;   // a view of which nothing is sent yet: the step sends all of it (PublishStatics)
+    return true;
 }
 
 // Vertices are borrowed (SC4DrawContext::LendVertices) only for a picture that is drawn once. One that may be drawn again (turnView_,
@@ -3524,7 +3594,7 @@ bool cSC43DRender::DrawKeptStatics(bool takes) {
 // False: there is no such picture.
 bool cSC43DRender::DrawKept() {
     const bool takes = std::exchange(takesStep_, false);
-    if (!kept_ || !movers_->drawing.link.Current().body.again) return false;
+    if (!kept_ || (!takes && !movers_->drawing.link.Current().body.again)) return false;
     if (!keptStored_ && !(drawnControl_ && drawContext_->KeepDrawnLight())) return false;
     const double begin = platform::PerfNowMs();
     const platform::CityFreePart part(false);   // the thread check's mark
@@ -3703,7 +3773,7 @@ bool cSC43DRender::TakesStep() {
     Glide();
     if (made_ == taken_) return false;
     if (drains_) return LeaveOut(), false;
-    if (!kept_) return false;
+    if (!kept_ && !AwaitsStep()) return false;
     // One for another view than the kept picture's cannot be drawn over it, nor one for a view that is given up already: it is left out.
     // But a whole one of a view that was asked for takes its place.
     if (madeView_ != shownView_) {
@@ -4414,7 +4484,7 @@ void cSC43DRender::Draw() {
         platform::CityNeed(platform::CityNeedReason::Store);
     }
     if (movers_) TakeCameraMail(), TakeCityView();
-    kept_ = stepsStatics_ = takesStep_ = false;   // until this picture is one
+    kept_ = stepsStatics_ = takesStep_ = awaitsStep_ = false;   // until this picture is one
     if (statics_) AcquireStatics();   // what a step sent and no picture took
     if (movers_) taken_ = made_.load();   // this one is newer than that
     if (DrawsLevel()) ShakeCamera(0, 0);   // before anything asks where a place is on the screen

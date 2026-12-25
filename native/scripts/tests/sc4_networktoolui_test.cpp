@@ -14,6 +14,7 @@
 #include "gz/WinInterfaces.h"
 #include "gz/WinSlider.h"
 #include "platform/ToolEvents.h"
+#include "rz/cRZMessage2Standard.h"
 #include "sc4/DllMods.h"
 #include "sc4/NetworkToolUI.h"
 #include "sc4/ResourceAsFile.h"
@@ -113,7 +114,8 @@ struct UiTool final : sc4::cSC4NetworkTool {
     bool GetUITool(sc4::cISC4NetworkToolUI** out) override { *out = &g_ui; return true; }
 };
 struct ControlHost final : sc4::INetworkInputToolHost {
-    sc4::cISC4View3DWin* View() override { return nullptr; }
+    sc4::cISC4View3DWin* view = nullptr;
+    sc4::cISC4View3DWin* View() override { return view; }
     sc4::cISC4NetworkTool* CreateNetworkTool(std::uint32_t) override { auto* tool = new UiTool(); tool->AddRef(); return tool; }
     cIGZMessageServer2* MessageServer() override { return nullptr; }
     float CellSize() override { return 16.0f; }
@@ -471,6 +473,28 @@ void DragOnSimThread() {
     g_ui.log.clear();
     CHECK(Finish({{Move, 1, 1}, {DownL, 1, 1, 0x10}, {Move, 9, 1, 0x10}, {UpL, 9, 1}, {Move, 9, 2}}));
     CHECK(g_ui.log == "move/step down/step+ move/step+ up/step move/step ");
+    {   // a pan has ended over a drag (Windows 0x00662010): the capture comes back if the events the tool heard have the button down. The
+        // keyboard may be ahead of them: here it says that the button is up all the time
+        const auto back = [&](std::initializer_list<ToolEvent> events) {
+            CHECK(Finish(events));
+            bool captured = false;
+            Finish({{.kind = platform::ToolEventKind::Call, .call = [&] {
+                platform::ToolEventQueue().SetCaptured(false);   // the pan's marker went
+                cRZMessage2Standard top;
+                top.AddRef();
+                top.SetType(0x09c8b8ea);
+                top.SetVoid2(static_cast<sc4::cSC4ViewInputControl*>(control));
+                control->DoMessage(&top);
+                captured = platform::ToolEventQueue().Captured();
+            }}});
+            return captured;
+        };
+        CHECK(back({{DownL, 1, 1, 0x10}}) && !back({{UpL, 1, 1}}));
+        // The button went up outside the window: the first move without it ends the hold, which a pan over the drag does not
+        g_controlHost.view = &g_uiView;
+        CHECK(back({{DownL, 1, 1, 0x10}, {Move, 5, 1, 0x30}}) && !back({{Move, 9, 1}}));
+        g_controlHost.view = nullptr;
+    }
     ReleaseAsks();
     BridgePreview();
     ChooserInFreeFrames();

@@ -6,12 +6,9 @@
 #include "app/NativeCitySystems.h"
 #include "app/NativeWinMgr.h"
 #include "gz/cGZInputMessages.h"
-#include "gz/cGZMessageServer2.h"
 #include "platform/CityLock.h"
 #include "platform/PerfLog.h"
 #include "platform/ToolEvents.h"
-#include "rz/cRZMessage2Standard.h"
-#include "sc4/CameraControl.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4/View3DWin.h"
 #include "sc4/WinSC4App.h"
@@ -31,7 +28,7 @@ void HandleToolEvents() {
     const auto takes = [threaded](const platform::ToolEvent& event) {
         if (threaded) TakeCameraMail();   // it may have come with this event, since the last one
         const sc4::cSC4View3DWin* view = platform::OnMainThread() || event.kind == Call ? nullptr : CityView3DWin();
-        if (!view || event.resting || view->ToolsTake(event)) return true;
+        if (!view || view->ToolsTake(event)) return true;
         platform::ToolEventQueue().Refused(view->LeftName(event));
         return false;
     };
@@ -40,13 +37,6 @@ void HandleToolEvents() {
         if (event.kind == Call) return event.call();
         sc4::cSC4View3DWin* view = CityView3DWin();
         if (!view) return;
-        if (event.resting && !platform::OnMainThread() && !view->ToolsTake(event)) {   // a tool that needs a turn: the view hears of its move again there
-            cRZAutoRefCount<cRZMessage2Standard> moved(new cRZMessage2Standard());
-            moved->SetType(sc4::kMsgCameraTargetDone);
-            moved->SetData1(1);   // asks for the turn (View3DWin's Needs). No reference to the window is taken here: its count is the main thread's
-            static_cast<cGZMessageServer2*>(SL::spMS2)->MessageSendTo(moved.get(), [view](cIGZMessageTarget2* target) { return target == view; });
-            return;
-        }
         pressed = pressed || (event.Pressed() && !event.resting) || event.Key();
         view->ToolsHandle(event);
         if (event.kind > UpL || event.resting) return;   // (no right button's is sent without the city)

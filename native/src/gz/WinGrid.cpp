@@ -70,7 +70,7 @@ bool cGZWinGrid::QueryInterface(std::uint32_t iid, void** out) {   // @ 0x100250
 }
 
 std::uint32_t cGZWinGrid::Release() {   // @ 0x100250e78 (Shutdown, then the deleting destructor)
-    if (refCount_ > 1) return --refCount_;
+    if (const std::uint32_t left = DropRef()) return left;
     Shutdown();
     delete this;
     return 0;

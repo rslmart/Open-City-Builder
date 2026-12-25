@@ -35,6 +35,7 @@ public:
         return (word & 0x780) == 0 || (word & 0x7c) == 0;
     }
     std::uint32_t Mask() const { return mask_; }
+    bool AskAfterBox() const override { return true; }   // port: it only looks
 
 private:
     std::uint32_t mask_ = 0;      // +0x14

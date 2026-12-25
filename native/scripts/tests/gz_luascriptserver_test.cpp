@@ -676,9 +676,8 @@ int main() {
             CHECK(g_order == "cd" && g_takes == 11 && platform::OwnsCityLock());
             events();
             CHECK(g_order == "cd7" && !platform::CityLockWanted());
-            platform::SetCityUp(true);   // another city: its first frame hands it over
-            CHECK(platform::CityBeginFrame(true, false));
-            platform::CityHandOver();
+            platform::SetCityUp(true);   // another city: it is handed over
+            CHECK(platform::CityHandOver([] {}));
             frame(true, false, true);   // two more waits, then the end; it leaves the city, which stays here: no tick, no ask
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
             CHECK(g_takes == 12 && !server->HasScriptToGoOn() && platform::OwnsCityLock() && hooks.ticks == 0 && !platform::CityLockWanted());

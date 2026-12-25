@@ -224,7 +224,8 @@ void cGZMessageServer2::SendFree(bool all) {
         free_.pop_front();
         if (released_ != 0) --released_;
         lock.unlock();
-        Deliver(free.message.get(), free.picks, To::Free);
+        if (free.target) free.target->DoMessage(free.message.get());   // posted to it alone
+        else Deliver(free.message.get(), free.picks, To::Free);
         lock.lock();
     }
 }
@@ -262,8 +263,8 @@ std::string cGZMessageServer2::HeldByType() const {
 void cGZMessageServer2::DropHeld() {
     std::unique_lock lock(notificationLock_);
     const std::deque<GeneralMessageTargetInfo> gone = std::exchange(held_, {});
+    const std::deque<GeneralMessageTargetInfo> free = std::exchange(free_, {});
     const std::vector<cRZAutoRefCount<cIGZMessageTarget2>> tools = std::exchange(retiredCity_, {});   // the city is here, and nobody asks them
-    free_.clear();   // numbers only
     released_ = 0;
     lock.unlock();   // what they held may cancel its own messages as it goes
 }
@@ -364,6 +365,8 @@ bool cGZMessageServer2::GeneralMessagePostToTarget(cIGZMessage2* message, cIGZMe
     return true;
 }
 
+// Known limit (port): SendGeneralMessages sorts a post without either lock, between general_ and held_ or free_. A cancel on another thread just
+// then misses it. The post has a reference to its target all the while, so that one hears one late message and is not gone.
 bool cGZMessageServer2::CancelGeneralMessagePostsToTarget(cIGZMessageTarget2* target) {
     const auto toTarget = [&](const GeneralMessageTargetInfo& info) { return info.target.get() == target; };
     {
@@ -372,6 +375,8 @@ bool cGZMessageServer2::CancelGeneralMessagePostsToTarget(cIGZMessageTarget2* ta
     }
     std::lock_guard guard(notificationLock_);
     std::erase_if(held_, toTarget);
+    released_ -= static_cast<std::size_t>(std::count_if(free_.begin(), free_.begin() + static_cast<std::ptrdiff_t>(released_), toTarget));
+    std::erase_if(free_, toTarget);
     return true;
 }
 
@@ -392,10 +397,13 @@ void cGZMessageServer2::SendGeneralMessages() {
             GeneralMessageTargetInfo info = std::move(general_.front());
             general_.pop_front();
             lock.unlock();
-            if (Waits(info.target.get())) {
-                info.need = AskNeed(dynamic_cast<const platform::TurnNeeds*>(info.target.get()), info.target.get(), info.message.get());
+            const bool waits = Waits(info.target.get());
+            if (waits) info.need = AskNeed(dynamic_cast<const platform::TurnNeeds*>(info.target.get()), info.target.get(), info.message.get());
+            if (waits && info.need != Need::City) {
+                if (info.need == Need::Free) info.message = NumbersOf(info.message.get(), carry_);
                 std::lock_guard guard(notificationLock_);
-                if (info.need != Need::No) held_.push_back(std::move(info));   // the post's own reference
+                // the post's own reference; a free one keeps its order among the other free ones and is let go with them
+                if (info.need != Need::No) (info.need == Need::Free ? free_ : held_).push_back(std::move(info));
             } else {
                 const double start = platform::PerfLogOn() ? platform::PerfNowMs() : 0.0;
                 cIGZMessageTarget2* const raw = &*info.target;

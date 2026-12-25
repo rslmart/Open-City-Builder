@@ -293,6 +293,7 @@ public:
     std::uint32_t order = 0;
     std::uint32_t mover = 0;   // port (built-in mod "simthread"): the model's place in the renderer's cMoverScene, plus one
     std::uint32_t thing = 0;   // port (the same mod): its number in the renderer's cStaticScene, plus one
+    bool followsView = false;  // port: the model's BoundsFollowView
     cS3DBoundingBox Box() const { return {{boundsMinX, boundsMinY, boundsMinZ}, {boundsMaxX, boundsMaxY, boundsMaxZ}}; }
 };
 
@@ -660,6 +661,7 @@ public:
     // WorldToContainerRect).
     void RebuildQuadGrid(int oldZoom, int oldRotation, int newZoom, int newRotation);   // @ 0x100765592
     void ReplaceQuadGrid(int rotation);   // RebuildQuadGrid's body: every element placed again in a fresh grid
+    void ReorderQuadGrid(int rotation);   // port (built-in mod "simthread"): the same grid, made in place from the one there is
     // Port (built-in mod "moderncamera"): fits a status icon's rotation to the pitch; true when it was written.
     bool OrientIcon(s3d::cIS3DModelInstance* model, int rotation);
     // port (512x512 tiles): a city larger than 4096 m gets a container (grid and fixed-view offsets) that many times
@@ -720,7 +722,10 @@ public:
     // one is taken. Every other move is made in a turn or a step, and comes to it from there.
     void LeaveView();                                   // with the city: the turn ends without a picture
     bool KeepsPictures() const;                         // that can be drawn again without the city; else (a debugging switch) each one has it
-    bool MayHandOver() const { return kept_ || !KeepsPictures(); }   // after a load: there is one, or there never will be
+    // The end of a load, with the city: the next step makes the first picture, whole, as it does one of a view that was asked for, and until the
+    // drawing takes that there is nothing to draw (AwaitsStep). False: no step can (a debugging switch, no lighting yet).
+    bool AwaitStep(scene::GroundDrawing& ground);
+    bool AwaitsStep() const { return awaitsStep_ && stepsStatics_ && turnView_; }   // (a picture with the city, or the city's end, ends it)
     bool ScrollsFreely() const;                         // main thread, for the next
     bool ScrollView(float angle, float distance);       // ScrollByViewportAngle
     void LookFreely(const cS3DVector3& target);         // SetViewTargetPosition, the same way (a test script's `look`)
@@ -989,6 +994,7 @@ private:
     bool stepsStatics_ = false;                     // it is there. Written with the city by the main thread, so both sides may read it
     bool StepsStatics() const;                      // the city's side
     bool takesStep_ = false;
+    bool awaitsStep_ = false;                       // the main thread's
     bool inStep_ = false;                           // the city's: a step's picture is written down
     bool DrawsLevel() const;
     bool DrawsRegionPicture() const;
@@ -1011,6 +1017,7 @@ private:
     };
     void ExtractMovingView(const SC4DrawContext& view, const s3d::cS3DCamera& camera, bool again, std::vector<cSC4ModelSortElement> (*serial)[3]);
     void CopyMovingView(std::vector<cSC4ModelSortElement> (*serial)[3]);   // it, in a turn, with its figures
+    void KeepTurnView();                                                               // ... and the view that the steps go on from
     void DrawCopiedView();
     SC4DrawContext& Recorder(const SC4DrawContext& view, const s3d::cS3DCamera& camera);
     int RecordPasses(std::vector<RecordedModel>& models, int pass, scene::MoverPicture& picture);

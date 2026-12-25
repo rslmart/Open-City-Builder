@@ -211,4 +211,8 @@ private:
     std::list<std::unique_ptr<std::uint32_t[]>> paletteCache_;   // +0x1a8 (most recently used first)
     CachedBitmapData monoCache_;               // +0x1c0
     CachedBitmapData grayCache_;               // +0x208
+    void AssertThread() const;                 // port: the thread check, nothing in an ordinary build
+#if defined(OCB_THREADCHECK)
+    bool citys_ = false;                       // made on the simulation thread, for itself
+#endif
 };

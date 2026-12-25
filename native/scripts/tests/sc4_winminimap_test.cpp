@@ -18,6 +18,7 @@
 #include <functional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "app/NativeZoneTool.h"
@@ -395,10 +396,12 @@ cGZBuffer* NewOverlay(int size) {   // each pixel another, half of them see-thro
 struct SimThread final : platform::CityWorkerHooks {
     int every = 600;   // from a step to the next, ms
     std::atomic<int> steps{0};
+    std::atomic<bool> holds{false};   // the calls for the city wait
     bool CanTick() override { return false; }
     double MsUntilTick() override { return 0; }
     std::uint32_t Tick(std::uint32_t) override { return 0; }
     void HandleToolEvents() override {
+        if (holds) return;
         platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
     }
     void Step() override {
@@ -646,6 +649,66 @@ void TestViewChangeInStep() {
         platform::CityShutdownRelease();
     }
     server.Shutdown();
+}
+
+// A window that is made and closed without the city, as the drive's dashboard is by a reply: what it changes of the picture's part is the city
+// owner's, in order. Closed before that has run, nothing is started; and the end is made also when the city is left with it waiting.
+void TestMadeWithoutTheCity() {
+    const auto city = [](Fixture& f) {
+        f.host.occupantX = 5;
+        f.host.occupantZ = 3;
+        f.host.waterRamp.data.assign(256, kWater);
+    };
+    std::vector<std::uint32_t> expected;   // as without the thread
+    {
+        Fixture f(16, 16, 16);
+        city(f);
+        CHECK(f.Init());
+        f.Build();
+        expected = Pixels(f.window->MapBuffer());
+    }
+    Fixture f(16, 16, 16);
+    city(f);
+    SimThread hooks;
+    platform::CityLockData().quit = false;   // the thread before it has ended
+    platform::CityLockData().parkDepth = 0;
+    platform::CityLockData().nest = 0;
+    platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
+    {
+        const platform::CityReleaseWindow free;
+        CHECK(!platform::OwnsCityLock() && f.Init());
+    }
+    hooks.Frames(f.window, 4);
+    CHECK(Pixels(f.window->MapBuffer()) == expected && f.host.stepTicks.size() == 1 && f.window->OccupantMessagesHooked());
+
+    hooks.holds = true;
+    const cRZAutoRefCount<cMiniMapCity> first(&f.window->City());
+    {
+        const platform::CityReleaseWindow free;
+        f.window->Shutdown();
+        delete std::exchange(f.window, nullptr);
+    }
+    CHECK(f.host.stepTicks.size() == 1 && first->occupantMessagesHooked);
+    platform::ToolEventQueue().Drop();   // the city is left
+    CHECK(f.host.stepTicks.empty() && !first->occupantMessagesHooked);
+
+    const auto heard = [&] { return std::count_if(f.host.server.added.begin(), f.host.server.added.end(), [](const auto& a) { return a.second == kMiniMapMsgOccupantInserted; }); };
+    const auto before = heard();
+    auto* window = new TestWindow(&f.mgr);
+    window->SetArea(0, 0, 16, 16);
+    const cRZAutoRefCount<cMiniMapCity> second(&window->City());
+    {
+        const platform::CityReleaseWindow free;
+        CHECK(window->Init());
+        window->Shutdown();
+        delete window;
+    }
+    hooks.holds = false;
+    hooks.Frames(nullptr, 2);
+    CHECK(platform::ToolEventQueue().Empty() && second->zoneColors[1] == 0xff00ec00 && second->terrainRamp[0] != 0);   // the calls have run
+    CHECK(!second->started && !second->map.pixels && f.host.stepTicks.empty() && heard() == before);
+    platform::CityLockData().stepsHere = false;
+    platform::CityShutdownRelease();
 }
 
 // Without the simulation thread a refresh asks for the rotation as often as it did (once, and once for the light), a view change takes the
@@ -1166,6 +1229,7 @@ int main() {
         reload.SetType(kMiniMapMsgReloadTunables);
         reload.SetData1(0x65706069);
         reload.SetData2(0x8a356f2c);
+        CHECK(f.window->Needs(&reload) == platform::TurnNeeds::Need::Free);   // no turn for any
         f.host.rampsRequested = 0;
         CHECK(f.window->DoMessage(&reload));
         CHECK(f.host.rampsRequested == 0);   // the group does not match
@@ -1413,6 +1477,7 @@ int main() {
 
     TestPictureInStep();
     TestViewChangeInStep();
+    TestMadeWithoutTheCity();
     TestWithoutTheThread();
 
     if (failures == 0) std::printf("all cSC4WinMiniMap checks passed\n");

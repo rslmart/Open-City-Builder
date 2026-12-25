@@ -15,6 +15,7 @@ void DetachEffects();   // the renderer shuts down (leaving the city): the effec
 // The main thread: TakeEffectsRecord before it draws (true: a newer record, whose textures wait in the driver's queue).
 void RecordEffects();
 bool TakeEffectsRecord();
+void AskEffectsRecord();   // with the city, at a load's end: the first step makes one
 std::size_t EffectsRecordBytes();   // the city's side
 // The effects manager's effect maps (QueryInterface 0x0a5eaa1a), borrowed; null without a manager.
 sc4::cSC4EffectMaps* EffectMaps();

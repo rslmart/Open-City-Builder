@@ -15,7 +15,6 @@
 #include "sc4/LocalGridHelper.h"
 #include "sc4/View3DWin.h"
 #include "sc4/ViewInputControl.h"
-#include "platform/MainSide.h"
 
 namespace sc4 {
 
@@ -47,7 +46,7 @@ public:
 INetworkInputToolHost* NetworkInputToolHost();
 void SetNetworkInputToolHost(INetworkInputToolHost* host);
 
-class cSC4ViewInputControlNetworkTool final : public cSC4ViewInputControl, public cIGZMessageTarget2, public platform::HeardInTurn {
+class cSC4ViewInputControlNetworkTool final : public cSC4ViewInputControl, public cIGZMessageTarget2 {
 public:
     explicit cSC4ViewInputControlNetworkTool(std::uint32_t networkType);   // @ 0x002aeab4
     std::uint32_t NetworkType() const { return networkType_; }   // the network type the tool lays

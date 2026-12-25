@@ -14,7 +14,6 @@
 #include "rz/cRZString.h"
 #include "sc4/MySimPool.h"
 #include "sc4/MySimWinProc.h"
-#include "platform/MainSide.h"
 
 class cIGZWin;
 class cIGZWinMgr;
@@ -42,7 +41,7 @@ public:
 IPickSimHost* PickSimHost();
 void SetPickSimHost(IPickSimHost* host);
 
-class cSC4PickSimWinProc final : public IPickSimWinProc, public gz::cIGZWinProc, public cIGZMessageTarget2, public platform::HeardInTurn {
+class cSC4PickSimWinProc final : public IPickSimWinProc, public gz::cIGZWinProc, public cIGZMessageTarget2 {
 public:
     explicit cSC4PickSimWinProc(std::uint32_t slot);   // 0x002829d8: the MySim slot the sim moves into
     virtual ~cSC4PickSimWinProc();                     // 0x00282922

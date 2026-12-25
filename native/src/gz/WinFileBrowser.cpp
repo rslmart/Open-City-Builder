@@ -53,7 +53,7 @@ bool cGZWinFileBrowser::QueryInterface(std::uint32_t iid, void** out) {
 }
 
 std::uint32_t cGZWinFileBrowser::Release() {
-    if (refCount_ > 1) return --refCount_;
+    if (const std::uint32_t left = DropRef()) return left;
     FinalRelease();
     return 0;
 }

@@ -668,6 +668,9 @@ void FollowDrawnView(sc4::cSC43DRender& render) {
     rows.rowEnd = std::min(static_cast<int>(g_terrainView->Terrain()->CellCountZ()), rows.rowEnd);
     g_groundScene->drawing.Build(&rows);
 }
+void FollowStepGround() {
+    if (g_terrainView && g_groundScene && &g_groundScene->Terrain() == g_terrainView->Terrain()) g_terrainView->Follow(&g_groundScene->drawing);
+}
 void PrepareTerrainView() {
     if (g_terrainView) g_terrainView->TakeGround();
 }

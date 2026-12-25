@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "platform/ToolEvents.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/Lot.h"
 #include "sc4/SCPropertyHelp.h"
@@ -2028,7 +2029,12 @@ bool cSC4MySim::DoMessage(cIGZMessage2* message) {
     auto* standard = static_cast<cIGZMessage2Standard*>(message);
     IMySimHost* host = Host();
     const std::uint32_t type = message->GetType();
-    if ((type == kMessageMySimInput || type == kMessageMySimInput2 || type == kMessageMySimToolMessage) && host && host->HoldForView(static_cast<cIGZMessageTarget2*>(this), message)) return true;
+    // Port (built-in mod "simthread"): these change the view's tools. In the city's step they are heard behind it, in the line of the tools'
+    // events (as cSC4View3DWin::BehindStep).
+    if ((type == kMessageMySimInput || type == kMessageMySimInput2 || type == kMessageMySimToolMessage) && platform::OnSimThread() && !platform::ToolEventQueue().Handling()) {
+        platform::CityCall([self = cRZAutoRefCount<cSC4MySim>(this), kept = cRZAutoRefCount<cIGZMessage2>(message)] { self->DoMessage(kept.get()); }, true);
+        return true;
+    }
     if (type == kMessageMySimSimulate) {                                 // 0x86ad10ee (balloon tick)
         if (state_ == 0) return true;
         if (!host || !host->SimulatorTickEnabled()) return true;         // spSimulator 0x78/0x80/0x88

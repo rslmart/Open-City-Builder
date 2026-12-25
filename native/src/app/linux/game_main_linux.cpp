@@ -140,6 +140,7 @@ __declspec(dllexport) unsigned long AmdPowerXpressRequestHighPerformance = 1;
 #include "platform/SimProfile.h"
 #include "platform/ToolEvents.h"
 #include "sc4/CameraControl.h"
+#include "sc4/FittedName.h"
 #include "sc4/FloraSimulator.h"
 #include "sc4/Render3D.h"
 #include "app/NativeCityView.h"
@@ -802,11 +803,11 @@ SweepState SweepStateOf(cIGZWin* root, std::vector<std::uint32_t>* buttons) {
     SweepState s;
     SweepWalk::Run(gMgr->GetMainWindow(), s, nullptr);
     if (buttons) { SweepState ignored; SweepWalk::Run(root, ignored, buttons); }
+    const platform::CityExclusive onCity("script");   // the city's tool and camera: a sweep's verb runs while the city is free
     sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
     sc4::cSC4ViewInputControl* tool = view ? view->GetCurrentViewInputControl() : nullptr;
     s.tool = tool ? typeid(*tool).name() : "none";
     if (sc4::cSC4CameraControl* camera = view ? view->CameraControl() : nullptr) {
-        const platform::CityExclusive onCity("script");   // the city's camera: a sweep's verb runs while the city is free
         s.camera = "zoom " + std::to_string(camera->Zoom()) + " rot " + std::to_string(camera->Rotation());
     }
     s.modal = gMgr->modalCount;
@@ -1159,7 +1160,7 @@ bool gQuit = false;   // ends the main loop (the window's close button, the game
 void Quit() { gQuit = platform::ToolEventQueue().quit = true; }
 
 std::uint32_t gTurnCauses = 0;   // of the last turn (platform/TurnCause.h)
-// ... and how it has the city, for the perf log. load, loop: it had it already, after a load or a script's loop; ask: asked for before the frame;
+// ... and how it has the city, for the perf log. loop: it had it already, after a script's loop; ask: asked for before the frame;
 // try: taken in it; loader: the model loader holds the picture that it was for.
 const char* gTurnHow = "";
 
@@ -1292,6 +1293,11 @@ bool TurnDue(double at, std::uint32_t mine, bool* patient = nullptr) {
     if (patient) *patient = !(causes & ~platform::kPatientCauses);
     return platform::TurnWanted(causes, urgent, at - gFrameStartMs, FrameCapMs(), share ? NowMs() + platform::CityShareLeftMs() - at : 0.0);
 }
+// After a load, until the first step's picture is taken: nothing is drawn, and nothing asks for the city.
+bool AwaitsFirstPicture() {
+    const sc4::cSC43DRender* render = native::CityRenderer();
+    return render && render->AwaitsStep();
+}
 // The wait for the display is most of a frame. The turn that the next frame wants is asked for shortly before it starts: the tick that
 // runs ends in time, and the simulation does not stand still for the whole of that wait.
 // The texture work that the simulation thread queued is done in that wait too, turn or none.
@@ -1299,7 +1305,7 @@ void AskTurnAhead() {
     constexpr double kAheadMs = 3.0;
     const double start = gPacedMs + gRefreshMs;
     RunUploads();
-    if (!TurnDue(start, MainCauses())) return;
+    if (AwaitsFirstPicture() || !TurnDue(start, MainCauses())) return;
     const double left = start - kAheadMs - NowMs();
     if (left > 0) std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(left));
     RunUploads();   // what came in meanwhile
@@ -1414,6 +1420,20 @@ void PlotFrame() {
 
 void DrainInput();
 void ReleaseHeld();
+void LeaveCity();
+
+// The end of a load, at the first boundary of the loop's frame after it: the callers up to there still have the city. The simulation thread
+// gets it, and its first step makes the first picture. Where no step can (a debugging switch), the next frame takes the city for that.
+bool GiveLoadedCity() {
+    return platform::CityHandOver([] {
+        if (sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr; view && SceneFree()) {
+            view->UpdateModernCamera();
+            native::AwaitStepPicture();
+        }
+        native::g_modelsIn = native::NativeModelLoaderViewCovered();
+        LeaveCity();
+    });
+}
 
 // The framework tick of the draw system (priority 1500000, ahead of the others): its clock ages the GL buffer caches. They are the windows'
 // own textures, which it gives back without the city as a paint does.
@@ -1458,8 +1478,8 @@ void FrameFree() {
 }
 
 // A frame's work on the city and on everything that is not the picture alone. In a frame that goes by turns: only when it has one, and
-// without what FrameFree did.
-void FrameTurn(bool byTurns) {
+// without what FrameFree did. False: a city was loaded in it and is the simulation thread's now; nothing is left to do here.
+bool FrameTurn(bool byTurns) {
     if (!byTurns) TickDrawSystem();
     native::PumpToolTicks(16);
     if (!platform::CityLockData().stepsHere) {   // else in the city's step
@@ -1506,6 +1526,7 @@ void FrameTurn(bool byTurns) {
         gLaps.Lap("app");
         if (!byTurns) TickAutoSave();
     }
+    if (GiveLoadedCity()) return false;   // before this thread makes the first pass of the animation and the model loader
     if (!handed) TickGlyphs();
     gLaps.Lap("glyphs");
     const bool regionScreen = gAppWindow && gAppWindow->CurrentScreen() && gAppWindow->CurrentScreen()->GetID() == 0xea659793;
@@ -1533,8 +1554,10 @@ void FrameTurn(bool byTurns) {
     gLaps.Lap("anim");
     gMgr->Pump();
     gLaps.Lap("pump");
+    if (GiveLoadedCity()) return false;
     PrepareScene(!platform::CityLockData().turns);   // by turns the turn ends in the draw
     if (platform::CityWorkerExists()) gLaps.Lap("scene");
+    return true;
 }
 
 // Whether the city view's frames go by turns (platform/CityLock.h): it can draw without the city, from a whole copy of the ground.
@@ -1542,7 +1565,7 @@ void FrameTurn(bool byTurns) {
 bool FrameGoesByTurns() {
     if (!platform::CityLockData().loop || !(gAppWindow && gAppWindow->View3D()) || !SceneFree() || native::GroundSceneCheck()) return false;
     sc4::cSC43DRender* render = native::CityRenderer();
-    return render && render->Movers() && native::g_groundScene && native::g_groundScene->HasSurface();
+    return render && render->Movers() && native::g_groundScene && (native::g_groundScene->HasSurface() || render->AwaitsStep());
 }
 
 // A script plays live input in the ordinary loop (PlayInput, the verb `stall`): the frames that its pumps run (SdlClick and its like) are
@@ -1576,13 +1599,15 @@ void TakeLeft() {
 void Frame(bool ordinary) {   // ordinary: one of the game's own loop, or of a script's that stands for it (platform::CityFrameCheck)
     ordinary = ordinary || (gLoopInput && platform::CityLockData().nest == 0);
     platform::NestScope nest;   // nothing inside a frame opens a release window of the city lock
+    GiveLoadedCity();   // one that was loaded between two frames
     const platform::CityFrameCheck check(ordinary);
     bool byTurns = false, patient = false, wants = false;
     std::uint32_t causes = 0;   // before the input is handled
     const auto look = [&] {
         byTurns = FrameGoesByTurns();
         causes = byTurns ? MainCauses() : 0;
-        wants = byTurns && TurnDue(NowMs(), causes, &patient);
+        if (AwaitsFirstPicture()) causes &= platform::Bit(platform::TurnCause::Input);   // for TakeLeft: no turn
+        wants = byTurns && (AwaitsFirstPicture() ? causes != 0 : TurnDue(NowMs(), causes, &patient));
     };
     if (FrameGoesByTurns()) FrameFree();
     native::ShowAskedDialogs(&native::HandleToolEvents, gMessages2, &LeaveCity);   // before what is held of the input
@@ -1591,7 +1616,8 @@ void Frame(bool ordinary) {   // ordinary: one of the game's own loop, or of a s
         TakeLeft();
         look();   // the input may have left the city
     }
-    const char* const how = platform::OwnsCityLock() ? platform::HandOverDue() ? "load" : "loop" : platform::CityLockData().asked ? "ask" : "try";
+    if (AwaitsFirstPicture()) wants = false;
+    const char* const how = platform::OwnsCityLock() ? "loop" : platform::CityLockData().asked ? "ask" : "try";
     const bool turn = platform::CityBeginFrame(byTurns, wants, patient);
     gLaps.turn = turn && !platform::NoCity();   // a frame without a city has it, and is no turn
     if (turn) {
@@ -1610,14 +1636,15 @@ void Frame(bool ordinary) {   // ordinary: one of the game's own loop, or of a s
     gLaps.Start();
     if (turn && byTurns) DrainInput();   // else PumpEvents did
     if (byTurns && !platform::CityWorkerHidden()) TickAutoSave();   // behind this frame's input
-    if (turn) FrameTurn(byTurns);
+    const bool given = turn && !FrameTurn(byTurns);
     if (!turn) {   // the city view's picture and the windows over it, without the city (a running script takes it for its tick first)
-        native::TickScriptsWithoutTurn(wants, native::InputHeld(), &native::ScriptsRun, &native::HandleToolEvents, gMessages2, &native::TickScriptServer, &LeaveCity);
+        if (!AwaitsFirstPicture()) native::TickScriptsWithoutTurn(wants, native::InputHeld(), &native::ScriptsRun, &native::HandleToolEvents, gMessages2, &native::TickScriptServer, &LeaveCity);
+        native::PumpToolTicks(16);
         native::TickWindows(false);
         InvalidateTree(gMgr->GetMainWindow());
     }
     if (platform::CityWorkerExists() && gAppWindow && gAppWindow->View3D()) native::PublishDispatchWindows();   // the arrows of the next step's picture avoid them
-    if (!native::GraphicsDrawPaused()) PlotFrame();   // cGZGraphicSystem::Draw returns at once while the draw is paused
+    if (!given && !native::GraphicsDrawPaused()) PlotFrame();   // cGZGraphicSystem::Draw returns at once while the draw is paused
     if (sc4::cSC43DRender* render = byTurns && platform::OwnsCityLock() ? native::CityRenderer() : nullptr) render->LeaveView();
     platform::CityEndFrame();   // a turn that the draw did not end
     gLaps.Lap("plot");
@@ -1642,11 +1669,6 @@ void Frame(bool ordinary) {   // ordinary: one of the game's own loop, or of a s
     native::NoteTextureMemory();
     check.Ends();
     gLaps.End(gDriver ? gDriver->DrawCalls() : 0, gAppWindow ? gAppWindow->View3D() : nullptr, (native::g_buttons & SDL_BUTTON_RMASK) != 0);
-    // Last: the frame that followed a load is done with the city. It keeps it until a city view on screen has a picture of its own,
-    // which the frames after it draw again while the simulation thread makes the next one: the first picture waits for no step. Where
-    // none can be kept there is nothing to wait for.
-    const sc4::cSC43DRender* render = gAppWindow && gAppWindow->View3D() ? native::CityRenderer() : nullptr;
-    platform::CityHandOver(!render || !render->Movers() || !SceneFree() || render->MayHandOver());
 }
 
 // The city lock's reacquire (simulation thread, platform/CityLock.h): the main thread has the city back. A tick never runs now
@@ -1910,6 +1932,7 @@ bool Boot() {
     if (!InitFont()) std::printf("font: FAILED to initialise\n");
     gz::SetWinFontSource(&gFontSource);
     gz::SetWinFontMaker(&MakeWinFont);
+    sc4::gCityNameFont = &native::CityFont;
     gz::SetCursorPlatform(&gCursorPlatform);
     gz::SetWinStyleManager(&gStyleManager);
     native::InstallButtonSounds();   // the window buttons' host: caption fonts (and sounds, once there is audio output)
@@ -2374,6 +2397,7 @@ void PumpEvents() { kInput.Pump(); }
 
 // A script's input verbs with the simulation thread (app/ScriptView.h): what they push, pump or command arrives as a player's input does.
 void PlayedFrame() { PumpEvents(); Frame(true); Nap(); }
+void PlayedFrames(int frames) { for (int i = 0; i < frames; ++i) PlayedFrame(); }
 bool PlayedWaits() {
     sc4::cSC43DRender* render = native::CityRenderer();
     // (keys, commands and catalog clicks reach the tools through their queue: the next verb comes after them)
@@ -2519,7 +2543,7 @@ void RunInputScript(const std::string& all) {
 
 // A real SDL left click in window points through the live event path: the pointer moved there, pressed, released.
 // pumpFrame: how each of its frames is run (the verb `stall` times them).
-void SdlClick(float x, float y, const std::function<void()>& pumpFrame = [] { PumpEvents(); Frame(); Nap(); }) {
+void SdlClick(float x, float y, const std::function<void()>& pumpFrame = PlayedFrame) {
     SDL_Event e{};
     e.type = SDL_EVENT_MOUSE_MOTION; e.motion.windowID = SDL_GetWindowID(gWindow); e.motion.x = x; e.motion.y = y;
     SDL_PushEvent(&e); pumpFrame();
@@ -2712,7 +2736,8 @@ int RunScenario(const std::string& path) {
         if (ScriptInputVerb(command)) played.emplace();
         if (command == "frames") {
             int n = 0; words >> n;
-            for (int i = 0; i < n; ++i) { Frame(); Nap(); }
+            const platform::CityLoop loop;   // as the game's own loop
+            for (int i = 0; i < n; ++i) { Frame(true); Nap(); }
 #if defined(OCB_THREADCHECK)
         } else if (command == "stall") {   // stall sim|draw MS [X Y PANEL]: the game's own loop for MS ms as it is; then the next step (with the city) or the
             // next draw of a step's picture stands for MS ms (platform/WaitProbe.h). Printed for both, under the same frame cap: the frames and
@@ -2764,7 +2789,7 @@ int RunScenario(const std::string& path) {
             float x = 0, y = 0; words >> x >> y;
             SDL_Event e{};
             e.type = SDL_EVENT_MOUSE_MOTION; e.motion.windowID = SDL_GetWindowID(gWindow); e.motion.x = x; e.motion.y = y;
-            PlayInput([&e] { SDL_PushEvent(&e); PumpEvents(); Frame(); Nap(); });
+            PlayInput([&e] { SDL_PushEvent(&e); PlayedFrame(); });
         } else if (command == "sdlsweep") {   // sdlsweep X0 Y0 X1 Y1 MS [1 [KEY]]: real SDL pointer motions to and fro between two game points, one a frame
             // and a second each way, for MS ms, in the game's own loop (its frames go by turns, mod "simthread"); 1: with the left button held;
             // KEY (SDL's name) is pressed half way and released 100 ms later: the lot tool's move drops a press and release that both still wait
@@ -2800,11 +2825,11 @@ int RunScenario(const std::string& path) {
                 if (drag && n == 0) button(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y);
                 if (!half.empty() && !held && ScriptNowMs() >= start + ms / 2) key(held = true);
                 if (held && ScriptNowMs() >= start + ms / 2 + 100) { key(held = false); half.clear(); }
-                PumpEvents(); Frame(true); Nap();
+                PlayedFrame();
             }
             if (held) key(false);
             if (drag) button(SDL_EVENT_MOUSE_BUTTON_UP, x, y);
-            for (int i = 0; i < 5; ++i) { PumpEvents(); Frame(true); Nap(); }
+            PlayedFrames(5);
         } else if (command == "sdlclick") {   // sdlclick X Y: a real SDL left click in window points, through the live event path
             float x = 0, y = 0; words >> x >> y;
             PlayInput([x, y] { SdlClick(x, y); });
@@ -2830,22 +2855,23 @@ int RunScenario(const std::string& path) {
             PlayInput([&] {
                 SDL_Event e{};
                 e.type = SDL_EVENT_MOUSE_MOTION; e.motion.windowID = SDL_GetWindowID(gWindow); e.motion.x = x; e.motion.y = y;
-                SDL_PushEvent(&e); PumpEvents(); Frame(); Nap();
+                SDL_PushEvent(&e); PlayedFrame();
                 for (const SDL_EventType type : {SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP}) {
                     SDL_Event b{};
                     b.type = type; b.button.windowID = SDL_GetWindowID(gWindow); b.button.button = SDL_BUTTON_LEFT;
                     b.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN; b.button.clicks = 1; b.button.x = x; b.button.y = y;
-                    SDL_PushEvent(&b); PumpEvents(); Frame(); Nap();
+                    SDL_PushEvent(&b); PlayedFrame();
                     if (type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
                         const double end = ScriptNowMs() + ms;
-                        while (ScriptNowMs() < end) { Frame(); Nap(); }
+                        while (ScriptNowMs() < end) PlayedFrame();
                     }
                 }
             });
-        } else if (command == "sdldrag") {   // sdldrag X0 Y0 X1 Y1: a real SDL left-button drag (window points) as tools/obinput.c's
-            // `drag` gives the original: pressed at the start, 30 moves 30 ms apart to the end, released 100 ms later
+        } else if (command == "sdldrag") {   // sdldrag X0 Y0 X1 Y1 [held]: a real SDL left-button drag (window points) as tools/obinput.c's
+            // `drag` gives the original: pressed at the start, 30 moves 30 ms apart to the end, released 100 ms later (held: by sdlrelease)
             float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-            words >> x0 >> y0 >> x1 >> y1;
+            std::string held;
+            words >> x0 >> y0 >> x1 >> y1 >> held;
             bool pressed = false;   // not native::g_buttons: with the simulation thread a press may wait for its turn
             const auto push = [&](SDL_EventType type, float px, float py) {
                 SDL_Event e{};
@@ -2860,14 +2886,28 @@ int RunScenario(const std::string& path) {
                 if (type != SDL_EVENT_MOUSE_MOTION) pressed = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
                 SDL_PushEvent(&e);
             };
-            const auto hold = [&](double ms) { const double end = ScriptNowMs() + ms; do { PumpEvents(); Frame(); Nap(); } while (ScriptNowMs() < end); };
+            const auto hold = [&](double ms) { const double end = ScriptNowMs() + ms; do PlayedFrame(); while (ScriptNowMs() < end); };
             PlayInput([&] {
                 push(SDL_EVENT_MOUSE_MOTION, x0, y0); hold(80);
                 push(SDL_EVENT_MOUSE_BUTTON_DOWN, x0, y0);
                 for (int step = 1; step <= 30; ++step) { hold(30); push(SDL_EVENT_MOUSE_MOTION, x0 + (x1 - x0) * step / 30, y0 + (y1 - y0) * step / 30); }
                 hold(100);
-                push(SDL_EVENT_MOUSE_BUTTON_UP, x1, y1);
-                for (int i = 0; i < 5; ++i) { PumpEvents(); Frame(); Nap(); }
+                if (held != "held") push(SDL_EVENT_MOUSE_BUTTON_UP, x1, y1);
+                PlayedFrames(5);
+            });
+        } else if (command == "sdlrelease") {   // sdlrelease X Y: the left button that `sdldrag ... held` left down moves there and goes up
+            float x = 0, y = 0;
+            words >> x >> y;
+            PlayInput([&] {
+                SDL_Event e{};
+                e.type = SDL_EVENT_MOUSE_MOTION;
+                e.motion.windowID = SDL_GetWindowID(gWindow); e.motion.x = x; e.motion.y = y; e.motion.state = SDL_BUTTON_LMASK;
+                SDL_PushEvent(&e); PlayedFrame();
+                e = {};
+                e.type = SDL_EVENT_MOUSE_BUTTON_UP;
+                e.button.windowID = SDL_GetWindowID(gWindow); e.button.button = SDL_BUTTON_LEFT; e.button.clicks = 1; e.button.x = x; e.button.y = y;
+                SDL_PushEvent(&e);
+                PlayedFrames(5);
             });
         } else if (command == "inputburst") {   // inputburst N MSGAP [PANELX PANELY [ZONEX ZONEY]]: N rounds of ordinary input (app/ScriptView.h's
             // BurstRound: tool key, panel click, held arrow, zoom keys, wheel, a zoning drag undone), an event each MSGAP ms while the game's loop
@@ -2884,9 +2924,9 @@ int RunScenario(const std::string& path) {
                         SDL_Event e = BurstSdlEvent(step);
                         SDL_PushEvent(&e);
                         const double end = ScriptNowMs() + gap;
-                        do { PumpEvents(); Frame(); Nap(); } while (ScriptNowMs() < end);
+                        do PlayedFrame(); while (ScriptNowMs() < end);
                     }
-                for (int i = 0; i < 5; ++i) { PumpEvents(); Frame(); Nap(); }
+                PlayedFrames(5);
             });
             std::printf("inputburst: %d rounds, %d ms apart\n", rounds, gap);
         } else if (command == "focuswin") {   // focuswin: the window with the keyboard focus (id, class) and its parents
@@ -2901,7 +2941,7 @@ int RunScenario(const std::string& path) {
             e.type = gained ? SDL_EVENT_WINDOW_FOCUS_GAINED : SDL_EVENT_WINDOW_FOCUS_LOST;
             e.window.windowID = SDL_GetWindowID(gWindow);
             e.window.data1 = kScriptedFocus;
-            SDL_PushEvent(&e); PumpEvents(); Frame(); Nap();
+            SDL_PushEvent(&e); PlayedFrame();
             std::printf("focus %d\n", gained ? 1 : 0);
         } else if (command == "drawsystem") {   // drawsystem: the framework's draw system service, its cache clock, its GL buffer caches (resident ones hold textures)
             void* raw = nullptr;
@@ -2922,17 +2962,20 @@ int RunScenario(const std::string& path) {
             sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
             if (view) view->InvokeCatalogItemCommand(std::uint32_t(std::strtoul(type.c_str(), nullptr, 16)), id, false);
             std::printf("disaster %08x: %s\n", id, view ? (view->GetCurrentViewInputControl() ? "a tool is current" : "no tool") : "no view");
-        } else if (command == "rdrag") {   // rdrag X Y DX DY MS: a real SDL right-button drag (window points), held for MS ms of frames
+        } else if (command == "rdrag") {   // rdrag X Y DX DY MS [held]: a real SDL right-button drag (window points), held for MS ms
+            // of frames; held: while the left button stays down too, after `sdldrag ... held` and until `sdlrelease X Y`
             float x = 0, y = 0, dx = 0, dy = 0;
             int ms = 0;
-            words >> x >> y >> dx >> dy >> ms;
+            std::string held;
+            words >> x >> y >> dx >> dy >> ms >> held;
+            const SDL_MouseButtonFlags left = held == "held" ? SDL_BUTTON_LMASK : 0;
             bool pressed = false;   // not native::g_buttons: with the simulation thread a press may wait in the line
             const auto push = [&](SDL_EventType type, float px, float py) {
                 SDL_Event e{};
                 e.type = type;
                 if (type == SDL_EVENT_MOUSE_MOTION) {
                     e.motion.windowID = SDL_GetWindowID(gWindow); e.motion.x = px; e.motion.y = py;
-                    e.motion.state = pressed ? SDL_BUTTON_RMASK : 0;
+                    e.motion.state = left | (pressed ? SDL_BUTTON_RMASK : 0);
                 } else {
                     pressed = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
                     e.button.windowID = SDL_GetWindowID(gWindow); e.button.button = SDL_BUTTON_RIGHT;
@@ -2941,17 +2984,17 @@ int RunScenario(const std::string& path) {
                 SDL_PushEvent(&e);
             };
             PlayInput([&] {
-                push(SDL_EVENT_MOUSE_MOTION, x, y); PumpEvents(); Frame(); Nap();
-                push(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y); PumpEvents(); Frame(); Nap();
-                for (int step = 1; step <= 10; ++step) { push(SDL_EVENT_MOUSE_MOTION, x + dx * step / 10, y + dy * step / 10); PumpEvents(); Frame(); Nap(); }
+                push(SDL_EVENT_MOUSE_MOTION, x, y); PlayedFrame();
+                push(SDL_EVENT_MOUSE_BUTTON_DOWN, x, y); PlayedFrame();
+                for (int step = 1; step <= 10; ++step) { push(SDL_EVENT_MOUSE_MOTION, x + dx * step / 10, y + dy * step / 10); PlayedFrame(); }
                 const double end = ScriptNowMs() + ms;
                 for (int n = 0; ScriptNowMs() < end; ++n) {   // the hand is never quite still: a pixel either way
                     push(SDL_EVENT_MOUSE_MOTION, x + dx + float(n % 3 - 1), y + dy);
-                    PumpEvents(); Frame(); Nap();
+                    PlayedFrame();
                 }
-                if (const char* held = std::getenv("SC4_VIEWDRAG_SHOT")) WritePng(held);   // the drag's picture while still held
-                push(SDL_EVENT_MOUSE_BUTTON_UP, x + dx, y + dy); PumpEvents(); Frame(); Nap();
-                for (int i = 0; i < 5; ++i) { PumpEvents(); Frame(); Nap(); }
+                if (const char* shot = std::getenv("SC4_VIEWDRAG_SHOT")) WritePng(shot);   // the drag's picture while still held
+                push(SDL_EVENT_MOUSE_BUTTON_UP, x + dx, y + dy); PlayedFrame();
+                PlayedFrames(5);
             });
         } else if (command == "audit") {   // audit: renderer models made for another zoom (stale models drawing over new ones)
             native::AuditRendererModels();
@@ -3779,7 +3822,14 @@ int RunScenario(const std::string& path) {
             if (what == "wait") {
                 int frames = 0;
                 const double began = NowMs();
-                for (; frames < limit && !native::NativeModelLoaderIdle(); ++frames) { Frame(); Nap(); }
+                const auto idle = [] {   // the loader's lists are the city's
+                    const platform::CityExclusive city("script");
+                    return native::NativeModelLoaderIdle();
+                };
+                {
+                    const platform::CityLoop loop;   // as the game's own loop; without the city it asks every 16th frame only
+                    for (; frames < limit && ((!platform::OwnsCityLock() && frames % 16 != 0) || !idle()); ++frames) { Frame(true); Nap(); }
+                }
                 std::printf("modelloader: idle after %d frames, %.0f ms\n", frames, NowMs() - began);
             }
             native::NativeModelLoaderReport();
@@ -3841,7 +3891,8 @@ int RunScenario(const std::string& path) {
             std::string which; words >> which;
             const native::DisplayMode mode = which == "borderless" ? native::DisplayMode::Borderless : native::DisplayMode::Windowed;
             const bool switched = ApplyDisplayMode(mode, native::FullscreenSize{});
-            for (int i = 0; i < 30; ++i) { PumpEvents(); Frame(); Nap(); }   // the window manager's answer arrives
+            const platform::CityLoop loop;   // as the game's own loop
+            PlayedFrames(30);   // the window manager's answer arrives
             int ww = 0, wh = 0, wx = 0, wy = 0;
             SDL_GetWindowSize(gWindow, &ww, &wh);
             SDL_GetWindowPosition(gWindow, &wx, &wy);
@@ -3884,16 +3935,7 @@ int RunScenario(const std::string& path) {
             for (cIGZWin* p = w->GetParentWin(); p; p = p->GetParentWin()) { const cRZRect pa = p->GetArea(); x += pa.left; y += pa.top; }
             const int cx = x + (a.right - a.left) / 2, cy = y + (a.bottom - a.top) / 2;
             const float fx = GameToWindowX(float(cx)), fy = GameToWindowY(float(cy));
-            SDL_Event e{};
-            e.type = SDL_EVENT_MOUSE_MOTION; e.motion.windowID = SDL_GetWindowID(gWindow); e.motion.x = fx; e.motion.y = fy;
-            SDL_PushEvent(&e); PumpEvents(); Frame(); Nap();
-            for (const SDL_EventType type : {SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP}) {
-                SDL_Event b{};
-                b.type = type; b.button.windowID = SDL_GetWindowID(gWindow); b.button.button = SDL_BUTTON_LEFT;
-                b.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN; b.button.clicks = 1; b.button.x = fx; b.button.y = fy;
-                SDL_PushEvent(&b); PumpEvents(); Frame(); Nap();
-            }
-            for (int i = 0; i < 5; ++i) { PumpEvents(); Frame(); Nap(); }
+            SdlClick(fx, fy);
             std::printf("tapin %08x %08x: clicked %d,%d\n", parentId, childId, cx, cy);
         } else if (command == "where" || command == "tapid" || command == "tapvia") {
             // where HEXID: the screen rectangle of the first window with that id (finding a button to tap);
@@ -3913,16 +3955,8 @@ int RunScenario(const std::string& path) {
                 for (cIGZWin* p = target ? target->GetParentWin() : nullptr; p && shown; p = p->GetParentWin()) shown = p->IsVisible();
                 if (!shown) {
                     const float x = GameToWindowX(float(viaX)), y = GameToWindowY(float(viaY));
-                    SDL_Event e{};
-                    e.type = SDL_EVENT_MOUSE_MOTION; e.motion.windowID = SDL_GetWindowID(gWindow); e.motion.x = x; e.motion.y = y;
-                    SDL_PushEvent(&e); PumpEvents(); Frame(); Nap();
-                    for (const SDL_EventType type : {SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP}) {
-                        SDL_Event b{};
-                        b.type = type; b.button.windowID = SDL_GetWindowID(gWindow); b.button.button = SDL_BUTTON_LEFT;
-                        b.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN; b.button.clicks = 1; b.button.x = x; b.button.y = y;
-                        SDL_PushEvent(&b); PumpEvents(); Frame(); Nap();
-                    }
-                    for (int i = 0; i < 10; ++i) { PumpEvents(); Frame(); Nap(); }
+                    SdlClick(x, y);
+                    PlayedFrames(5);
                     std::printf("tapvia %08x: not shown, clicked %d,%d first\n", id, viaX, viaY);
                 }
                 command = "tapid";
@@ -3943,16 +3977,7 @@ int RunScenario(const std::string& path) {
                         std::printf("  parent %08x visible=%d\n", p->GetID(), p->IsVisible() ? 1 : 0);
                 if (command == "tapid") {   // a real SDL click (as sdlclick) at the center, in window points
                     const float x = GameToWindowX(float(cx)), y = GameToWindowY(float(cy));
-                    SDL_Event e{};
-                    e.type = SDL_EVENT_MOUSE_MOTION; e.motion.windowID = SDL_GetWindowID(gWindow); e.motion.x = x; e.motion.y = y;
-                    SDL_PushEvent(&e); PumpEvents(); Frame(); Nap();
-                    for (const SDL_EventType type : {SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP}) {
-                        SDL_Event b{};
-                        b.type = type; b.button.windowID = SDL_GetWindowID(gWindow); b.button.button = SDL_BUTTON_LEFT;
-                        b.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN; b.button.clicks = 1; b.button.x = x; b.button.y = y;
-                        SDL_PushEvent(&b); PumpEvents(); Frame(); Nap();
-                    }
-                    for (int i = 0; i < 5; ++i) { PumpEvents(); Frame(); Nap(); }
+                    SdlClick(x, y);
                 }
             } else {
                 std::printf("%s %08x: not found\n", command.c_str(), id);
@@ -3985,9 +4010,9 @@ int RunScenario(const std::string& path) {
                 for (const SDL_EventType type : {SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP}) {
                     SDL_Event k{};
                     k.type = type; k.key.windowID = SDL_GetWindowID(gWindow); k.key.key = SDLK_ESCAPE; k.key.down = type == SDL_EVENT_KEY_DOWN;
-                    SDL_PushEvent(&k); PumpEvents(); Frame(); Nap();
+                    SDL_PushEvent(&k); PlayedFrame();
                 }
-                for (int i = 0; i < 5; ++i) { PumpEvents(); Frame(); Nap(); }
+                PlayedFrames(5);
                 left = SweepDiff(gSweepBase, SweepStateOf(gMgr->GetMainWindow(), nullptr), false);
             }
             if (!left.empty()) {   // a tool Escape did not end (the focus outside the city view): the view's escape command drops the tools
@@ -3995,7 +4020,7 @@ int RunScenario(const std::string& path) {
                     const platform::CityExclusive onCity("script");
                     view->ProcessViewCommand(0x6a935cf1u, false);
                 }
-                for (int i = 0; i < 5; ++i) { PumpEvents(); Frame(); Nap(); }
+                PlayedFrames(5);
                 left = SweepDiff(gSweepBase, SweepStateOf(gMgr->GetMainWindow(), nullptr), false);
             }
             if (left.empty()) std::printf("basecheck: clean\n");
@@ -4009,7 +4034,7 @@ int RunScenario(const std::string& path) {
             for (auto it = path.rbegin(); it != path.rend() && !gSweepDirty; ++it)
                 if (cIGZWin* w = FindShownWindow(gMgr->GetMainWindow(), *it)) {
                     SweepPushClick(w);
-                    for (int i = 0; i < 10; ++i) { PumpEvents(); Frame(); Nap(); }
+                    PlayedFrames(10);
                 }
         } else if (command == "modalsweep") {
             // modalsweep FROM ROOTHEX PREPATH|- OPENERHEX: the dialog OPENER runs is swept from its modal pump (ModalSweepStep).
@@ -4037,10 +4062,10 @@ int RunScenario(const std::string& path) {
                 m.done = m.unreached = false;
                 std::printf("modalsweep: from %d under %08x, opener %08x\n", from, root, openerId);
                 SweepPushClick(opener);
-                for (int i = 0; i < 20 && m.phase != ModalSweep::Over; ++i) { PumpEvents(); Frame(); Nap(); }   // the dialog's loop runs inside
+                for (int i = 0; i < 20 && m.phase != ModalSweep::Over; ++i) PlayedFrame();   // the dialog's loop runs inside
                 ModalSweepAfterCommand();   // a press that ended the dialog
                 if (m.phase == ModalSweep::Armed) { std::printf("presssweep %08x: not shown (no dialog)\n", root); m.phase = ModalSweep::Over; break; }
-                for (int i = 0; i < 200 && gMgr->ModalWindow(); ++i) { PumpEvents(); Frame(); Nap(); }
+                for (int i = 0; i < 200 && gMgr->ModalWindow(); ++i) PlayedFrame();
                 if (m.done) { std::printf("presssweep %08x: done\n", root); break; }
                 if (m.unreached || m.stopped < 0) break;
                 const std::string left = SweepDiff(outside, SweepStateOf(gMgr->GetMainWindow(), nullptr), false);
@@ -4054,7 +4079,7 @@ int RunScenario(const std::string& path) {
                 sc4::SC4GamePause(true, false, false, true, true);
             }
             for (int quiet = 0, total = 0, seen = gMgr->modalCount; quiet < 600 && total < 6000; ++total) {
-                PumpEvents(); Frame(); Nap();
+                PlayedFrame();
                 if (gMgr->modalCount != seen) { seen = gMgr->modalCount; quiet = 0; } else ++quiet;
             }
             std::printf("holdpause: held, %d dialogs so far\n", gMgr->modalCount);
@@ -4079,7 +4104,6 @@ int RunScenario(const std::string& path) {
             if (!root) { std::printf("presssweep %08x: not shown\n", rootId); continue; }
             auto state = [&](std::vector<std::uint32_t>* buttons) { return SweepStateOf(root, buttons); };
             auto diff = [](const SweepState& a, const SweepState& b, bool dialogs = true) { return SweepDiff(a, b, dialogs); };
-            auto settle = [&](int frames) { for (int i = 0; i < frames; ++i) { PumpEvents(); Frame(); Nap(); } };
             auto click = [&](cIGZWin* w) {
                 cRZRect a = w->GetArea();
                 int x = a.left, y = a.top;
@@ -4088,12 +4112,12 @@ int RunScenario(const std::string& path) {
                 const float py = GameToWindowY(float(y + (a.bottom - a.top) / 2));
                 SDL_Event e{};
                 e.type = SDL_EVENT_MOUSE_MOTION; e.motion.windowID = SDL_GetWindowID(gWindow); e.motion.x = px; e.motion.y = py;
-                SDL_PushEvent(&e); PumpEvents(); Frame(); Nap();
+                SDL_PushEvent(&e); PlayedFrame();
                 for (const SDL_EventType type : {SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP}) {
                     SDL_Event b{};
                     b.type = type; b.button.windowID = SDL_GetWindowID(gWindow); b.button.button = SDL_BUTTON_LEFT;
                     b.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN; b.button.clicks = 1; b.button.x = px; b.button.y = py;
-                    SDL_PushEvent(&b); PumpEvents(); Frame(); Nap();
+                    SDL_PushEvent(&b); PlayedFrame();
                 }
             };
             auto escape = [&]() {
@@ -4101,7 +4125,7 @@ int RunScenario(const std::string& path) {
                     SDL_Event k{};
                     k.type = type; k.key.windowID = SDL_GetWindowID(gWindow); k.key.key = SDLK_ESCAPE;
                     k.key.down = type == SDL_EVENT_KEY_DOWN;
-                    SDL_PushEvent(&k); PumpEvents(); Frame(); Nap();
+                    SDL_PushEvent(&k); PlayedFrame();
                 }
             };
             // the simulation and the clock are held as a dialog holds them (a hidden pause the speed buttons do not lift), so
@@ -4112,7 +4136,7 @@ int RunScenario(const std::string& path) {
             }
             // the popups the city queued before the pause are shown (and cancelled) first: 600 quiet frames in a row
             for (int quiet = 0, total = 0, seen = gMgr->modalCount; quiet < 600 && total < 6000; ++total) {
-                PumpEvents(); Frame(); Nap();
+                PlayedFrame();
                 if (gMgr->modalCount != seen) { seen = gMgr->modalCount; quiet = 0; } else ++quiet;
             }
             // advisor popups (0x4a9db60c) the scripted cancel left on screen are closed with their Close button
@@ -4121,7 +4145,7 @@ int RunScenario(const std::string& path) {
                 cIGZWin* close = popup ? FindCloseButton(popup) : nullptr;
                 if (!close) break;
                 click(close);
-                settle(10);
+                PlayedFrames(10);
                 std::printf("presssweep: closed an advisor popup\n");
             }
             std::vector<std::uint32_t> buttons;
@@ -4141,22 +4165,22 @@ int RunScenario(const std::string& path) {
                 const SweepState before = state(nullptr);
                 const std::string caption = w->GetCaption().ToChar();   // a Close button destroys its own dialog
                 click(w);
-                settle(10);
+                PlayedFrames(10);
                 const SweepState after = state(nullptr);
                 const std::string changed = diff(before, after);
                 std::printf("press %d %08x \"%s\":%s\n", k, id, caption.c_str(), changed.empty() ? " nothing" : changed.c_str());
                 if (changed.empty()) continue;
                 escape();
-                settle(5);
+                PlayedFrames(5);
                 std::string left = diff(start, state(nullptr), false);   // the dialog count only grows
                 if (!left.empty()) {   // a panel or menu toggle: the same button again
                     std::printf("  after escape:%s\n", left.c_str());
-                    if (cIGZWin* again = FindShownWindow(gMgr->GetMainWindow(), id)) { click(again); settle(10); }
+                    if (cIGZWin* again = FindShownWindow(gMgr->GetMainWindow(), id)) { click(again); PlayedFrames(10); }
                     left = diff(start, state(nullptr), false);
                     std::printf("  after a second click:%s\n", left.empty() ? " restored" : left.c_str());
                     if (!left.empty()) {   // a tool button: the second click put the button back and started the tool again
                         escape();
-                        settle(5);
+                        PlayedFrames(5);
                         left = diff(start, state(nullptr), false);
                         std::printf("  after a second escape:%s\n", left.empty() ? " restored" : left.c_str());
                     }
@@ -4170,7 +4194,7 @@ int RunScenario(const std::string& path) {
                         if (cIGZWin* close = FindCloseButton(window)) {
                             std::printf("  closing %08x with %08x \"%s\"\n", extra, close->GetID(), close->GetCaption().ToChar());
                             click(close);
-                            settle(10);
+                            PlayedFrames(10);
                             break;
                         }
                     }
@@ -4182,7 +4206,7 @@ int RunScenario(const std::string& path) {
                     for (const auto& [other, on] : start.toggles) {
                         auto it = now.toggles.find(other);
                         if (!on || it == now.toggles.end() || it->second) continue;
-                        if (cIGZWin* was = FindShownWindow(gMgr->GetMainWindow(), other)) { click(was); settle(10); }
+                        if (cIGZWin* was = FindShownWindow(gMgr->GetMainWindow(), other)) { click(was); PlayedFrames(10); }
                     }
                     left = diff(start, state(nullptr), false);
                     std::printf("  after the radio button that was on:%s\n", left.empty() ? " restored" : left.c_str());
@@ -4199,7 +4223,7 @@ int RunScenario(const std::string& path) {
                         if (!shownButton) continue;
                         std::printf("  clicking the shown button %08x in %08x\n", inside.front(), extra);
                         click(shownButton);
-                        settle(10);
+                        PlayedFrames(10);
                         break;
                     }
                     left = diff(start, state(nullptr), false);
@@ -4209,7 +4233,7 @@ int RunScenario(const std::string& path) {
                     cIGZWin* again = FindShownWindow(gMgr->GetMainWindow(), id);
                     if (!again) break;
                     click(again);
-                    settle(10);
+                    PlayedFrames(10);
                     left = diff(start, state(nullptr), false);
                     std::printf("  after cycling %d:%s\n", turn + 1, left.empty() ? " restored" : left.c_str());
                 }
@@ -4287,7 +4311,7 @@ int RunScenario(const std::string& path) {
             state = k.key.down ? SDL_Keymod(state | own) : SDL_Keymod(state & ~own);
             SDL_SetModState(state);
             k.key.mod = state;
-            PlayInput([&k] { SDL_PushEvent(&k); PumpEvents(); Frame(); Nap(); });
+            PlayInput([&k] { SDL_PushEvent(&k); PlayedFrame(); });
             std::printf("%s %s: keycode %08x\n", command.c_str(), name.c_str(), unsigned(keycode));
         } else if (command == "key") {
             // key [ctrl+][shift+][alt+]NAME [FRAMES]: a key press and release as SDL events through the player's key path
@@ -4315,7 +4339,7 @@ int RunScenario(const std::string& path) {
                     SDL_Event k{};
                     k.type = type; k.key.windowID = SDL_GetWindowID(gWindow); k.key.key = keycode; k.key.mod = mod;
                     k.key.down = type == SDL_EVENT_KEY_DOWN;
-                    SDL_PushEvent(&k); PumpEvents(); Frame(); Nap();
+                    SDL_PushEvent(&k); PlayedFrame();
                     for (int i = 1; k.key.down && i < hold; ++i) {
                         if (autoRepeat && i >= 15 && i % 2 == 1) {
                             SDL_Event r = k;
@@ -4323,10 +4347,10 @@ int RunScenario(const std::string& path) {
                             r.common.timestamp = 0;   // made now, not when the key went down (SC4_PERFLOG's times)
                             SDL_PushEvent(&r);
                         }
-                        PumpEvents(); Frame(); Nap();
+                        PlayedFrame();
                     }
                 }
-                for (int i = 0; i < 5; ++i) { PumpEvents(); Frame(); Nap(); }
+                PlayedFrames(5);
             });
         } else if (command == "type") {
             // type TEXT: each character as an SDL text-input event through the player's path (what typing sends besides the
@@ -4338,10 +4362,10 @@ int RunScenario(const std::string& path) {
                 character.assign(1, c);
                 SDL_Event t{};
                 t.type = SDL_EVENT_TEXT_INPUT; t.text.windowID = SDL_GetWindowID(gWindow); t.text.text = character.c_str();
-                SDL_PushEvent(&t); PumpEvents(); Frame(); Nap();
+                SDL_PushEvent(&t); PlayedFrame();
             }
             std::printf("type \"%s\"\n", text.c_str());
-            for (int i = 0; i < 5; ++i) { PumpEvents(); Frame(); Nap(); }
+            PlayedFrames(5);
         } else if (command == "ambience") {   // ambience: the ambience layers' freshness scores (loaded, started, playing)
             native::NativeAmbienceReport();
         } else if (command == "audio") {   // audio: the radio's station and song, the sound manager's sounds, the listener
@@ -4349,7 +4373,8 @@ int RunScenario(const std::string& path) {
         } else if (command == "audiocustom") {   // audiocustom 0|1: the Audio Options' Custom Tunes box, then its Accept (both stations' lists)
             int on = 0; words >> on;
             sc4::cSC4AudioPreferencesWinProc::SetCustomTunesAndApply(on != 0);
-            for (int i = 0; i < 5; ++i) { Frame(); Nap(); }   // the stations' options arrive through message server 2
+            const platform::CityLoop loop;   // as the game's own loop
+            for (int i = 0; i < 5; ++i) { Frame(true); Nap(); }   // the stations' options arrive through message server 2
             std::printf("audiocustom %d\n", on);
         } else if (command == "radiopick") {   // radiopick N: the current station's next N music selections
             int n = 1; words >> n;
@@ -4439,7 +4464,7 @@ int RunScenario(const std::string& path) {
             float x = 0, y = 0; words >> x >> y;
             auto* screen = gAppWindow ? dynamic_cast<sc4::cSC4WinRegionScreen*>(gAppWindow->CurrentScreen()) : nullptr;
             if (screen) screen->SetTarget(x, y);
-            for (int i = 0; i < 10; ++i) { PumpEvents(); Frame(); Nap(); }
+            PlayedFrames(10);
             if (screen) std::printf("regiontarget: %.0f,%.0f\n", screen->TargetX(), screen->TargetY());
             else std::printf("regiontarget: no region screen\n");
         } else if (command == "regioncity") {   // regioncity: the open city's regional record (what the region view and the neighbors read)

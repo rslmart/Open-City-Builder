@@ -25,7 +25,6 @@
 #include "rz/cRZString.h"
 #include "rz/cRZTimer.h"
 #include "sc4/ViewInputControl.h"
-#include "platform/MainSide.h"
 #include <vector>
 
 class cISC4AEMSEvents;
@@ -93,6 +92,7 @@ public:
     virtual void ShowMissionStatusPanel(std::uint32_t id) = 0;                               // view vslot 0xe0
     virtual void HideMissionStatusPanel() = 0;                                               // view vslot 0xe4
     virtual void UpdateMissionStatusPanel(const PlayerDriveRecord::MissionClock& clock) = 0;   // view vslot 0xe8
+    virtual bool HasMissionPanel() = 0;                                                      // the view shows it (main thread)
     virtual PlayerDriveRecord::MissionClock MissionClock() = 0;                              // ... and what it reads of the situation manager
     virtual void HideDriveWindow() = 0;                                                      // nsGZWinUtils::SetWindowVisible(view, 0x43, false)
     // Init: the view's accelerator (vslot 0x7c) is kept and the tool's own one (resource {0xa2e3d533, 0x6a231eaa, 0x0c0eaad0},
@@ -170,7 +170,7 @@ void ClosePlayerDriveDashboard();   // port: the city view goes (main thread), a
 // Port (built-in mod "simthread"): the tool is the city's: it hears the vehicle, the keys and the mouse and ticks where the city is. Its
 // windows, the dashboard and the key help, are the main thread's (the .cpp's DashboardWindows): the tool tells them by ToolReplies, with the
 // drive's number and copies.
-class cSC4ViewInputControlPlayerDrive final : public cSC4ViewInputControl, public cIGZMessageTarget2, public platform::CitySide {
+class cSC4ViewInputControlPlayerDrive final : public cSC4ViewInputControl, public cIGZMessageTarget2 {
 public:
     bool HoverOnSimThread() override { return true; }
     bool PressOnSimThread() override { return true; }

@@ -227,7 +227,7 @@ public:
 
     // unknown
     bool QueryInterface(std::uint32_t iid, void** out) override;   // @ 0x1002ac3b4
-    std::uint32_t AddRef() override { return ++refCount_; }        // @ 0x1002ac324
+    std::uint32_t AddRef() override { return cGZWin::AddRef(); }        // @ 0x1002ac324
     std::uint32_t Release() override;                              // @ 0x1002ac340
     virtual void FinalRelease();                                   // @ 0x1002ac384
     cIGZWin* AsIGZWin() override { return static_cast<cGZWin*>(this); }   // @ 0x1002ac3fc

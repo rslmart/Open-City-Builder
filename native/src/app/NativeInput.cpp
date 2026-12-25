@@ -167,7 +167,7 @@ void InputPump::GiveUpClicks() const {
         if (view()) view()->EndPress(message(up.event));
     }
     g_buttons |= pressed;   // the newest of all
-    if (view() && (pressed & SDL_BUTTON_LMASK)) view()->LosePress();
+    if (view()) view()->LosePress(pressed & SDL_BUTTON_LMASK, pressed & SDL_BUTTON_RMASK);
 }
 
 void InputPump::Pump() const {

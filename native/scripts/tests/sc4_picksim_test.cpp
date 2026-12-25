@@ -8,7 +8,9 @@
 #include <string>
 #include <vector>
 
+#include "gz/cGZMessageServer2.h"
 #include "rz/cRZFile.h"
+#include "rz/cRZMessage2Standard.h"
 
 #include "sc4/PickSimWinProc.h"
 
@@ -147,7 +149,32 @@ int main() {
     CHECK(dialog->Order() == (std::vector<std::uint32_t>{0, 3, 1, 2}));
     dialog->SortByGender(false);
     CHECK(dialog->Order() == (std::vector<std::uint32_t>{1, 2, 0, 3}));
+    // its tick posts itself again for as long as the dialog is there, and not after it
+    struct Host final : IPickSimHost {
+        cGZMessageServer2* server = new cGZMessageServer2;
+        cIGZWinMgr* WindowManager() override { return nullptr; }
+        gz::cIGZWinGen* CreateDialog(const cGZPersistResourceKey&, std::uint32_t) override { return nullptr; }
+        cIGZMessageServer2* MessageServer() override { return server; }
+        void MySimDirectory(cIGZString&) override {}
+        void RestoreWindowLocation(cIGZWin*) override {}
+        void SaveWindowLocation(cIGZWin*) override {}
+        void MoveIn(cRZString&, bool, std::uint8_t, cRZString&, std::uint32_t, cRZString&, std::uint8_t) override {}
+    } host;
+    host.server->AddRef();
+    SetPickSimHost(&host);
+    const auto references = [&] { dialog->AddRef(); return dialog->Release(); };
+    cRZMessage2Standard tick;
+    tick.SetType(cSC4PickSimWinProc::kTickMessage);
+    dialog->DoMessage(&tick);
+    host.server->OnTick(0);
+    CHECK(references() == 2);
+    dialog->Shutdown();
+    CHECK(references() == 1);
+    host.server->OnTick(0);
+    CHECK(references() == 1);
+    SetPickSimHost(nullptr);
     dialog->Release();
+    host.server->Release();
 
     std::printf(failures ? "FAILED (%d)\n" : "sc4_picksim ok\n", failures);
     return failures ? 1 : 0;

@@ -278,23 +278,32 @@ int main() {
         lock.mode = platform::SimThreadMode::Off;
     }
 
-    // The tools' ticks: a turn is asked for while a target has something to do; the pump reaches all of them
+    // The budget window's tick, with the simulation thread: started, pumped and stopped while that thread has the city (the thread check's part)
     {
-        static bool wants = false;
-        Target tool, panel;
-        CHECK(!native::ToolTicks());
-        native::StartToolTick(&panel, 0xff, [](cIGZMessageTarget2*) { return wants; });
-        CHECK(!native::ToolTicks());
-        wants = true;
-        CHECK(native::ToolTicks());
-        wants = false;
-        native::StartToolTick(&tool, 0xff);
-        CHECK(native::ToolTicks());
-        native::PumpToolTicks(16);
-        CHECK(tool.calls == 1 && panel.calls == 1);
-        native::StopToolTick(&tool);
-        native::StopToolTick(&panel);
-        CHECK(!native::ToolTicks());
+        platform::CityLockState& lock = platform::CityLockData();
+        platform::MarkMainThread();
+        lock.mode = platform::SimThreadMode::Normal;
+        lock.worker = true;
+        Target panel;
+        {
+            std::atomic<int> state{0};
+            std::thread simulation([&] {
+                platform::citylock::Take(lock);
+                state = 1;
+                while (state != 2) std::this_thread::yield();
+                platform::citylock::Give(lock);
+            });
+            while (state != 1) std::this_thread::yield();
+            native::StartToolTick(&panel, 0xff);
+            native::PumpToolTicks(16);
+            native::StopToolTick(&panel);
+            native::PumpToolTicks(16);
+            state = 2;
+            simulation.join();
+        }
+        CHECK(panel.calls == 1);
+        lock.worker = false;
+        lock.mode = platform::SimThreadMode::Off;
     }
 
     // The city's frame ticks the animations after the messages, right before the draw, as the original's GZPaint (Windows 0x007f6367):
@@ -303,9 +312,14 @@ int main() {
     std::stringstream text;
     text << file.rdbuf();
     const std::string loop = text.str();
-    const std::size_t turn = loop.find("void FrameTurn("), end = loop.find("\n}\n", turn);
+    const std::size_t turn = loop.find("bool FrameTurn("), end = loop.find("\n}\n", turn);
     const std::size_t messages = loop.find("gMessages2->OnTick(16)", turn), tick = loop.find("native::TickAnimation()", turn);
     CHECK(turn != std::string::npos && messages < tick && tick < end);
+    const std::size_t pump = loop.find("native::PumpToolTicks(16)", turn), without = loop.find("    if (!turn) {", end);   // and the budget window's, in a turn or not
+    CHECK(pump < end && without != std::string::npos && loop.find("native::PumpToolTicks(16)", without) < loop.find("\n    }\n", without));
+    // A city that the messages loaded is given away before the main thread ticks its animation, and one loaded elsewhere before a frame's turn.
+    const std::size_t gives = loop.find("GiveLoadedCity()", messages), frame = loop.find("\nvoid Frame(bool ordinary) {");
+    CHECK(gives < tick && loop.find("GiveLoadedCity();", frame) < loop.find("CityBeginFrame(", frame));
 
     // The map view's host changes the priority on the thread that asks (the section with the simulation thread above): no turn. Its text too.
     std::ifstream host("src/app/NativeWinMapView.cpp");

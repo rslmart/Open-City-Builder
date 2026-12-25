@@ -65,6 +65,7 @@
 // animation tick manager, the resource manager's exemplar ramps and the free function DrawLineAntialiased
 // (0x100390498). The message server (cIGZMessageServer2) and the buffers (cIGZBuffer) are recovered classes.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -241,8 +242,9 @@ public:
 
 // ---------------------------------------------------------------------------------------------------------------
 // Port: the picture of the city (the ground, its zones and networks) that the window shows, apart from the window. All of it is the city's
-// owner's but `window`. It hears what changes in the city inside the send. With the simulation thread on the step makes the
-// picture and sends the window a copy; elsewhere the window's tick makes it, as the original's does.
+// owner's but `window` and `open`: a window made or closed without the city (the drive's dashboard, by a reply) sends what it changes here
+// with a call. It hears what changes in the city inside the send. With the simulation thread on the step makes the picture and sends the
+// window a copy; elsewhere the window's tick makes it, as the original's does.
 // ---------------------------------------------------------------------------------------------------------------
 class cSC4WinMiniMap;
 class cMiniMapCity final : public cIGZMessageTarget2 {
@@ -266,6 +268,11 @@ public:
     void Step(float elapsedMs);
     void Want(int mapSize, const platform::CityToken::Ask& ask);
 
+    // The city's part of the window's LoadTunableValues, OnCityInit (Start and Listen, not for a window that has closed since) and Shutdown.
+    void LoadTunableValues();                                    // 0x1005c4c5c
+    void Start(int mapSize);
+    void Listen();
+    void Stop();
     void SetFlags(std::uint32_t mask, std::uint32_t value);
     void HookOccupantMessages();                                 // 0x1005c5acc
     void UnhookOccupantMessages();                               // 0x1005c4f76
@@ -279,6 +286,7 @@ public:
 
     int wanted = 0;                            // the map size that the window shows, 0: it is hidden
     cSC4WinMiniMap* window = nullptr;          // the main thread's, while ask_ lives
+    std::atomic<bool> open{false};             // the main thread's word: the window shows a city
 
     std::uint32_t flags = 7;                   // the window's, for the city's part
     bool started = false;                      // the window's cityInitialised_
@@ -342,11 +350,12 @@ public:
     // --- cIGZMessageTarget2 (the view at +0x158)
     using cGZWin::DoMessage;   // the original's vslot 0x18 is cGZWin::DoMessage(cGZMessage&)
     bool DoMessage(cIGZMessage2* message) override;              // 0x1005c5260 (+0x1005c577c thunk)
-    // Port: the camera's frame follows the camera without the city.
-    Need Needs(cIGZMessage2* message) const override;
+    // Port: the camera's frame follows the camera without the city: a view's two messages come with the copy (native::CopyViewForWindows).
+    // The city's begin and end are the main thread's own to send, which asks nobody.
+    Need Needs(cIGZMessage2*) const override { return Need::Free; }
 
     // --- the class's own work
-    void LoadTunableValues();                                    // 0x1005c4c5c
+    void LoadTunableValues();
     void OnCityInit();                                           // 0x1005c4dbc
     void OnCityShutdown();                                       // 0x1005c568a
     void CenterOnMapPoint(int x, int y);                         // 0x1005c506e
@@ -373,6 +382,7 @@ public:
     const cMiniMapCity::cTZMap& Map() const { return city_->map; }
     int CityCellsX() const { return city_->cityCellsX; }
     int CityCellsZ() const { return city_->cityCellsZ; }
+    float CitySizeX() const { return citySizeX_; }
     const std::vector<std::uint32_t>& CellFlags() const { return city_->cellFlags; }
     void SetDrawContextForTest(gz::cIGZDrawContext* context) { drawContext_ = context; }
     void SetDrawBufferForTest(IWinBuffer* buffer) { drawBuffer_ = buffer; }

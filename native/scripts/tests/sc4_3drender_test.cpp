@@ -37,6 +37,8 @@
 #include "sc4/ModelBackgroundLoader.h"
 #include "sc4/ModernCamera.h"
 #include "sc4/OccupantManager.h"
+#include "platform/PictureCount.h"
+#include "render/gd/TextureTable.h"
 #include "render/scene/GroundDrawing.h"
 #include "sc4/Render3D.h"
 #include "sc4/StaticScene.h"
@@ -140,6 +142,8 @@ struct FakeModel final : s3d::cIS3DModelInstance, IKeptDraw {
     bool transformBox = false;   // worldBox is the model's own box; its world box is worked out from the transform
     void* customData = nullptr;
     s3d::SC4DrawAttributes attributes;
+    bool follows = false;   // its box follows the view, and it tells nobody (an animated sprite's)
+    bool BoundsFollowView() const override { return follows; }
     int draws = 0;
     int highlightDraws = 0;
     int drawResult = 1;
@@ -337,6 +341,20 @@ struct LogDriver final : sc4test::FakeGDriver {
     void AlphaMultiplier(float a) override { Add("alpha", &a, 1); }
     void LoadMatrix(const float* matrix) override { Add("matrix", matrix, 16); }
     void TexStageMatrix(const float* matrix, std::uint32_t, std::uint32_t, gd::eGDTexMatFlags) override { Add("texmatrix", matrix, matrix ? 16 : 0); }
+    gd::cTextureQueue* textures = nullptr;   // the real table, as cGLGDriver has it
+    std::uint32_t CreateTexture(gd::eGDInternalTextureFormat format, std::uint32_t width, std::uint32_t height, std::uint32_t mips, gd::eGDTextureHintFlags hint) override {
+        if (!textures) return FakeGDriver::CreateTexture(format, width, height, mips, hint);
+        const std::uint32_t id = textures->NewTexture();
+        return textures->CreateTexture(id, hint, format, width, height, mips, !platform::OnMainThread()) ? id : 0;
+    }
+    void DeleteTextures(int count, const std::uint32_t* ids) override {
+        for (int i = 0; textures && i < count; ++i) textures->FreeTexture(ids[i], !platform::OnMainThread());
+    }
+};
+struct NoSurfaces final : gd::ITextureBackend {
+    bool CreateSurface(std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) override { return true; }
+    void DestroySurface(std::uint32_t) override {}
+    bool UploadLevel(std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, const std::uint8_t*, bool) override { return true; }
 };
 
 struct FakeLighting final : IS4LightingManager {
@@ -867,9 +885,35 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             render->PublishPicture();
             CHECK(render->StepContext() == nullptr);
         };
-        frame(true);
-        pictures.push_back(frame(true));
         const auto& lock = platform::CityLockData();
+        int plots = 0;
+        const auto plot = [&] {   // PlotFrame
+            const platform::NestScope nest;
+            const platform::CityFrameCheck check(true);
+            CHECK(!platform::CityBeginFrame(true, false));
+            driver.frame.clear();
+            const bool shown = native::PlotWindows([&] { return render; }, true, [&](cSC43DRender&) { takes(); }, [&] { ++plots; render->Draw(); }) != nullptr;
+            check.Ends();
+            return shown;
+        };
+        const auto load = [&] {   // its end: the city goes, and the next step makes the first picture
+            const platform::NestScope nest;
+            platform::CityNeed(platform::CityNeedReason::Frame);
+            platform::SetCityUp(false);
+            platform::SetCityUp(true);
+            CHECK(platform::CityHandOver([&] { CHECK(render->AwaitStep(ground)); }) && !platform::OwnsCityLock() && render->AwaitsStep());
+        };
+        // From the load's end to the first picture the main thread draws nothing and never has the city; that picture is the original's.
+        load();
+        const std::uint64_t took = lock.mainTakes, frames = lock.unnamedFrames;
+        CHECK(!plot() && !plot() && plots == 0);
+        step(publish);
+        CHECK(render->AwaitsStep() && platform::Pictures().taken != platform::PictureCounts::kNone);
+        CHECK(plot() && plots == 1 && !render->AwaitsStep() && lock.mainTakes == took && lock.unnamedFrames == frames);
+        pictures.push_back(driver.frame);
+        CHECK(plot() && driver.frame == pictures[0] && lock.mainTakes == took);
+        frame(true);
+        CHECK(frame(true) == pictures[0]);
         const std::uint64_t waits = lock.waits, taken = lock.needs[static_cast<int>(platform::CityNeedReason::Store)];
         const int draws = fixed.draws + moving.draws;
         CHECK(frame(false) == pictures[0] && render->DrawingCauses() == 0);
@@ -1225,6 +1269,13 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             const float on = shown();
             step([&] { render->TakeCameraMail(); publish(); });
             CHECK(on != 20.0f && near(there(), on) && draws() && near(shown(), on));
+            // ... and also when the city takes that scroll before the drawing has seen the jump (a turn comes before the next picture)
+            step([&] { moves(60.0f, 0.0f); publish(); });
+            render->LookFreely({from.x - 40.0f, from.y, from.z});
+            step([&] { render->TakeCameraMail(); CHECK(near(there(), 60.0f)); });
+            CHECK(draws() && near(shown(), 60.0f));
+            step([&] { render->TakeCameraMail(); publish(); });
+            CHECK(near(there(), 60.0f) && draws() && near(shown(), 60.0f));
             // ... while a view is on its way, too
             const sc4::CameraZoomRotation was = render->AskedView();
             render->AskView({4, was.rotation});
@@ -1435,6 +1486,16 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             render->DoMessage(&shutdown);
             CHECK(!render->TakesStep() && movers.out == 0 && (render->DrawingCauses() & platform::Bit(platform::TurnCause::Store)) != 0);
         });
+        for (const bool made : {false, true}) {   // ... and so it does before the first picture after a load is made, or taken
+            load();
+            if (made) step(publish);
+            city([&] {
+                cRZMessage2Standard shutdown;
+                shutdown.SetType(0x26d31ec2);
+                render->DoMessage(&shutdown);
+                CHECK(!render->AwaitsStep() && !render->TakesStep() && !render->StepContext() && movers.out == 0);
+            });
+        }
         platform::CityNeed(platform::CityNeedReason::Frame);
     }
     sc4::SetCameraControlHost(hostBefore);
@@ -2921,6 +2982,282 @@ int main() {
         CHECK(render->Release() == 0);
     }
 
+    // ---- built-in mod "simthread": between two zooms of one pitch the grid's lists are put in order in place (ReorderQuadGrid), and are
+    // as a rebuilt grid's: the same elements, cells, numbers, picks and pictures as with the mod off, where every zoom rebuilds ----------
+    {
+        platform::MarkMainThread();
+        scene::GroundDrawing ground(1u << 20);
+        auto* sceneLight = new scene::LightResource;
+        sceneLight->tuning.testTerrainShadowing = true;
+        ground.link.BeginEpoch(1);
+        ground.link.Insert(sceneLight, sizeof *sceneLight);
+        ground.link.PacketBody().light = 7;
+        ground.link.Publish();
+        ground.Prepare();
+        // step: the views are heard as in a step, from another thread than the main one, by the two messages a zoom with a turn sends.
+        const auto run = [&](bool on, bool step) {
+            LogDriver log;
+            log.store = &store;
+            store.exists = false;
+            cSC43DRender::StaticSetGDriver(&log);
+            platform::CityLockData().mode = on ? platform::SimThreadMode::Normal : platform::SimThreadMode::Off;   // no simulation thread
+            FakeHost host;
+            host.citySize = 4096.0f;
+            host.settings.maxZoomAll = host.settings.maxZoomTerrain = host.settings.maxZoomBuildings = host.settings.maxZoomFlora = 6;
+            SetRender3DHost(&host);
+            auto* render = new cSC43DRender();
+            render->AddRef();
+            render->SetViewportSize(640, 480);
+            CHECK(render->Init());
+            auto* camera = new s3d::cS3DCamera();
+            auto* control = new sc4::cSC4CameraControl();
+            control->AddRef();
+            control->Init(cS3DVector3{2048.0f, 0.0f, 2048.0f}, camera);
+            control->SetViewportSize(640, 480);
+            control->SetCitySize(4096.0f, 4096.0f);
+            render->SetCamera(camera);
+            render->SetCameraControl(control);
+            render->SetBackingStoreEnabled(true);
+            FakeMovers movers;
+            if (on) render->EnableMovers(movers);
+            host.lighting->scene = &ground;
+            host.lighting->revision = 7;
+            render->SetSceneLight(&ground);
+            FakeModel::lightAt = [&](const cS3DVector3& normal, const cS3DVector3& at) { return ground.LightColorAt(normal, at); };
+            FakeModel::project = [render](float* point) { render->GetViewUtilities()->ProjectPointToViewCoordinates(point); };
+
+            std::vector<FakeModel> models(320);
+            std::uint32_t seed = 11;
+            const auto random = [&seed](std::uint32_t n) { seed = seed * 1664525u + 1013904223u; return (seed >> 8) % n; };
+            const auto place = [&](FakeModel& m) {   // often where another one stands: equal keys; some cover several quadrants
+                const float x = 1900.0f + 12.0f * static_cast<float>(random(25)), z = 1900.0f + 12.0f * static_cast<float>(random(25));
+                const float half = random(5) == 0 ? 40.0f : 4.0f;
+                m.worldBox.min[0] = x - half; m.worldBox.min[1] = 0.0f; m.worldBox.min[2] = z - half;
+                m.worldBox.max[0] = x + half; m.worldBox.max[1] = 8.0f; m.worldBox.max[2] = z + half;
+            };
+            for (std::size_t i = 0; i < models.size(); ++i) {
+                FakeModel& m = models[i];
+                m.id = static_cast<int>(i) + 1;
+                m.properties = i % 5 == 4 ? 0 : 2;
+                m.follows = i % 7 == 3;
+                m.pickHit = true;
+                m.SetLook(i % 2 == 0 ? FakeModel::kPlain : FakeModel::kCalls);
+                place(m);
+                if (i < 260) CHECK(render->InsertModel(&m));
+            }
+            const auto element = [](const FakeModel& m) { return static_cast<SC43DGridElement*>(m.customData); };
+            const auto elements = [&] {
+                std::vector<const void*> all;
+                for (const FakeModel& m : models) all.push_back(m.customData);
+                return all;
+            };
+            const auto grid = [&] {
+                std::string all;
+                SC4QuadGrid& g = *render->QuadGrid();
+                for (int x = 0; x < g.Dimension(); ++x)
+                    for (int z = 0; z < g.Dimension(); ++z) {
+                        const SC4QuadGridQuadrant& q = g.Quadrant(x, z);
+                        if (q.elements.empty()) continue;
+                        all += std::to_string(x) + "," + std::to_string(z) + " " + std::to_string(q.flags & 0xffff) + ":";
+                        for (SC4GridElement* e : q.elements) all += " " + std::to_string(static_cast<FakeModel*>(static_cast<SC43DGridElement*>(e)->model)->id);
+                        all += "\n";
+                    }
+                for (const FakeModel& m : models)
+                    if (const SC43DGridElement* e = element(m)) {
+                        char text[120];
+                        std::snprintf(text, sizeof text, "%d: %d %d %d %d flags %d order %u refs %d\n", m.id, e->x0, e->z0, e->x1, e->z1, e->flags, e->order, e->refCount);
+                        all += text;
+                    }
+                return all;
+            };
+            std::vector<std::string> seen;
+            const auto look = [&] {
+                log.log.clear();
+                render->Draw();
+                seen.push_back(log.log);
+                seen.push_back(grid());
+                std::string picks;
+                for (int y = 20; y < 480; y += 40)
+                    for (int x = 20; x < 640; x += 40) {
+                        s3d::cIS3DModelInstance* picked = nullptr;
+                        render->Pick(x, y, nullptr, picked);
+                        picks += std::to_string(picked ? static_cast<FakeModel*>(picked)->id : 0) + " ";
+                    }
+                seen.push_back(picks);
+            };
+            const auto change = [&] {
+                for (int n = 0; n < 40; ++n) {
+                    FakeModel& m = models[random(320)];
+                    if (!m.customData) { place(m); CHECK(render->InsertModel(&m)); }
+                    else if (random(2)) { place(m); CHECK(render->MoveModel(&m)); }
+                    else CHECK(render->RemoveModel(&m));
+                }
+                for (FakeModel& m : models) {   // those whose boxes follow the view grow or shrink, which nobody hears of
+                    if (!m.follows || random(2)) continue;
+                    const float grow = m.worldBox.max[0] - m.worldBox.min[0] > 60.0f ? -36.0f : 36.0f;
+                    for (int axis = 0; axis < 3; axis += 2) m.worldBox.min[axis] -= grow, m.worldBox.max[axis] += grow;
+                }
+                render->ProcessModelChangeQueue();
+                seen.push_back(grid());   // with the numbers the elements that came in have
+            };
+            int zoom = 0, rotation = 0;
+            // inPlace: the elements stay the same objects (with the mod off a rebuild makes others)
+            // Between the turn and the zoom that are heard for one change of the view, the model maker may turn models in place.
+            const auto between = [&](int toZoom, int toRotation) {
+                if (zoom == toZoom || rotation == toRotation) return;
+                for (FakeModel& m : models)
+                    if (!m.follows && m.customData && m.id % 9 == 0) {
+                        for (float* x : {&m.worldBox.min[0], &m.worldBox.max[0]}) *x += m.worldBox.min[2] > 2000.0f ? 48.0f : -48.0f;
+                        if (on) render->Statics()->Changed(*element(m));   // s3d::LookChanged, as SetTransform says it
+                    }
+            };
+            const auto view = [&](int toZoom, int toRotation, bool inPlace) {
+                control->SetZoomAndRotation(toZoom, toRotation);
+                control->UpdateCameraPosition(sc4::kCameraUpdateCitySize);
+                render->SetCameraControl(nullptr);
+                render->SetCameraControl(control);
+                const std::vector<const void*> before = elements();
+                if (!step) {
+                    render->DoViewRotationChange2(zoom, rotation, toZoom, toRotation);
+                    between(toZoom, toRotation);
+                    render->DoViewZoomChange3(zoom, rotation, toZoom, toRotation);
+                } else {
+                    int from[2] = {zoom, rotation}, to[2] = {toZoom, toRotation};
+                    std::thread([&] {
+                        for (const std::uint32_t type : {0xa6b79601u, 0xa6b79602u}) {
+                            if (type == 0xa6b79602u) between(toZoom, toRotation);
+                            cRZMessage2Standard message;
+                            message.SetType(type);
+                            message.SetVoid1(from);
+                            message.SetVoid2(to);
+                            render->DoMessage(&message);
+                        }
+                    }).join();
+                }
+                if (on) CHECK((elements() == before) == inPlace);
+                else if (rotation != toRotation || zoom != toZoom) CHECK(elements() != before);
+                zoom = toZoom;
+                rotation = toRotation;
+                look();
+            };
+            look();
+            view(2, 0, false);
+            view(3, 0, false);   // another pitch: rebuilt
+            change();
+            view(4, 0, true);
+            view(3, 0, true);
+            change();
+            view(4, 0, true);
+            change();
+            view(4, 1, false);   // a turn
+            view(3, 1, true);
+            change();
+            view(4, 2, false);   // a zoom with a turn
+            change();
+            view(3, 2, true);
+            view(2, 3, false);   // and with another pitch
+            view(3, 3, false);
+            change();
+            view(4, 3, true);
+            if (on) {
+                CHECK(render->Statics()->sent.quadrants > 0 && movers.out > 0);
+                // The mod "moderncamera": on, and switched off while its pitch wait has not ended, the grid is rebuilt; then in place again.
+                setenv("SC4_CAMPITCH", "0.7853982", 1);   // the table's pitch of these zooms
+                sc4::moderncamera::SetOn(true);
+                view(3, 3, false);
+                view(4, 3, false);
+                sc4::moderncamera::SetOn(false);
+                unsetenv("SC4_CAMPITCH");
+                CHECK(sc4::moderncamera::PitchGeneration() != 0);
+                view(3, 3, false);
+                CHECK(sc4::moderncamera::PitchGeneration() == 0);
+                view(4, 3, true);
+                view(3, 3, true);
+
+                // What is reported to the static drawing: the quadrants whose list is another one, and those a box that follows the view
+                // leaves or enters (their lists say for each thing whether it starts there).
+                change();
+                std::vector<std::uint32_t> told;
+                SC4QuadGrid& g = *render->QuadGrid();
+                const auto n = static_cast<std::uint32_t>(g.Dimension());
+                const auto lists = [&] {
+                    std::vector<std::vector<SC4GridElement*>> all;
+                    for (std::uint32_t at = 0; at < n * n; ++at) all.push_back(g.Quadrant(static_cast<int>(at / n), static_cast<int>(at % n)).elements);
+                    return all;
+                };
+                FakeModel* grown = nullptr;
+                for (FakeModel& m : models)
+                    if (m.follows && m.customData) grown = &m;
+                CHECK(grown != nullptr);
+                for (int axis = 0; axis < 3; axis += 2) { grown->worldBox.min[axis] -= 90.0f; grown->worldBox.max[axis] += 90.0f; }
+                std::vector<bool> expected(n * n);
+                std::vector<std::array<int, 4>> followed;
+                const auto where = [&](const SC43DGridElement* e) { return std::array<int, 4>{e->x0, e->z0, e->x1, e->z1}; };
+                for (const FakeModel& m : models) followed.push_back(m.customData ? where(element(m)) : std::array<int, 4>{});
+                const auto before = lists();
+                std::vector<std::uint32_t>* const changes = g.changes;
+                for (std::uint32_t at = 0; at < n * n; ++at) g.Quadrant(static_cast<int>(at / n), static_cast<int>(at % n)).changed = 0;
+                g.changes = &told;
+                const std::vector<const void*> were = elements();
+                // where the moved followers were, before and after
+                const auto mark = [&](const std::array<int, 4>& c) {
+                    for (int x = c[0]; x <= c[2]; ++x)
+                        for (int z = c[1]; z <= c[3]; ++z) expected[static_cast<std::uint32_t>(x) * n + static_cast<std::uint32_t>(z)] = true;
+                };
+                render->RebuildQuadGrid(3, 3, 4, 3);
+                CHECK(elements() == were);
+                int moved = 0;
+                for (std::size_t i = 0; i < models.size(); ++i) {
+                    if (!models[i].customData || where(element(models[i])) == followed[i]) continue;
+                    CHECK(models[i].follows);
+                    ++moved;
+                    mark(followed[i]);
+                    mark(where(element(models[i])));
+                }
+                const auto after = lists();
+                int reordered = 0;
+                for (std::uint32_t at = 0; at < n * n; ++at)
+                    if (before[at] != after[at]) expected[at] = true, ++reordered;
+                std::sort(told.begin(), told.end());
+                std::vector<std::uint32_t> wanted;
+                for (std::uint32_t at = 0; at < n * n; ++at)
+                    if (expected[at]) {
+                        wanted.push_back(at);
+                        CHECK(g.Quadrant(static_cast<int>(at / n), static_cast<int>(at % n)).changed & 1);   // the dynamic view's lists
+                    }
+                CHECK(moved > 1 && reordered > 0 && told == wanted);
+                // nothing to do: nothing is told
+                told.clear();
+                for (std::uint32_t at = 0; at < n * n; ++at) g.Quadrant(static_cast<int>(at / n), static_cast<int>(at % n)).changed = 0;
+                render->RebuildQuadGrid(3, 3, 4, 3);
+                render->RebuildQuadGrid(3, 3, 4, 3);
+                told.clear();
+                for (std::uint32_t at = 0; at < n * n; ++at) g.Quadrant(static_cast<int>(at / n), static_cast<int>(at % n)).changed = 0;
+                render->RebuildQuadGrid(3, 3, 4, 3);
+                CHECK(told.empty());
+                g.changes = changes;
+            }
+            CHECK(render->Shutdown());
+            CHECK(render->Release() == 0);
+            CHECK(movers.out == 0);
+            control->Shutdown();
+            control->Release();
+            cSC43DRender::StaticSetGDriver(&driver);
+            platform::CityLockData().mode = platform::SimThreadMode::Off;
+            return seen;
+        };
+        for (const bool step : {false, true}) {
+            const std::vector<std::string> off = run(false, false), on = run(true, step);
+            CHECK(on.size() > off.size() && off.size() == 45);   // the mod's run goes on with views of its own
+            for (std::size_t i = 0; i < off.size(); ++i) {
+                if (on[i] == off[i]) continue;
+                ++failures;
+                std::printf("FAIL grid in place (step %d): entry %zu differs\n", step, i);
+                break;
+            }
+        }
+    }
+
     // ---- TakeSnapshot: the driver extension copies the whole viewport; none -> false ------------------
     {
         FakeHost host;
@@ -3724,35 +4061,11 @@ int main() {
                         host.lighting->revision = ground.sentLight = 7;
                         render->SetSceneLight(&ground);
                     }
-                    // A load: its last frame has the city and makes the picture that the frames by turns start from, so the first one after
-                    // the hand-over waits for no step, and the view scrolls on from it.
-                    for (const bool keeps : {false, true}) {   // (or without one, where the drawing of what moves is switched off: none is kept)
-                        host.settings.dynamicView = keeps;
-                        tick.work = [] {};
-                        platform::SetCityUp(false);
-                        platform::SetCityUp(true);
-                        std::string loaded;
-                        {
-                            const platform::NestScope nest;
-                            CHECK(platform::CityBeginFrame(true, true) && platform::OwnsCityLock());
-                            render->SetFreeDraw(true);
-                            log.log.clear();
-                            render->Draw();
-                            render->SetFreeDraw(false);
-                            CHECK(platform::OwnsCityLock());
-                            loaded = shown();
-                            platform::CityEndFrame();
-                            platform::CityHandOver(render->MayHandOver());
-                        }
-                        if (!keeps) {
-                            CHECK(!platform::OwnsCityLock());
-                            platform::CityNeed(platform::CityNeedReason::Frame);
-                            continue;
-                        }
-                        CHECK(!platform::OwnsCityLock() && !loaded.empty());
-                        const std::uint64_t waits = platform::CityLockData().waits;
-                        CHECK(!frame(false) && shown() == loaded && platform::CityLockData().waits == waits);
-                        CHECK(render->ScrollsFreely() == ownLight);
+                    {   // where the drawing of what moves is switched off no step's picture can be the first after a load (else: KeptPictures)
+                        const platform::NestScope nest;
+                        host.settings.dynamicView = false;
+                        CHECK(!render->AwaitStep(ground) && !render->AwaitsStep());
+                        host.settings.dynamicView = true;
                     }
                     // A kept picture names its textures by number, and the queue frees none that it may name (platform/PictureCount.h):
                     // the renderer says which picture is kept. The app begins one where it copies the ground.
@@ -4179,6 +4492,30 @@ int main() {
                                 }
                                 int status = 0;
                                 CHECK(child > 0 && waitpid(child, &status, 0) == child && WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT);
+                            }
+                            {   // the player's own picture behind the city changes as the zoom is heard, in a frame without the city, while the simulation goes on
+                                NoSurfaces surfaces;
+                                gd::cTextureTable table(&surfaces);
+                                table.Init();   // number 0 is no picture
+                                gd::cTextureQueue textures(table);
+                                log.textures = &textures;
+                                const auto show = [&] {
+                                    auto* image = new cGZBuffer();
+                                    image->AddRef();
+                                    CHECK(image->Init(4, 4, cGZBufferColorType{kBufferColorARGB8888, 32}) && !platform::OwnsCityLock());
+                                    CHECK(render->SetBackgroundPicture(image, true) && render->GetBackgroundPicture(nullptr) == image);
+                                    image->Release();
+                                    return render->BackgroundTexture();
+                                };
+                                const std::uint32_t first = show(), second = show();
+                                CHECK(first != 0 && second != 0 && first != second && textures.HasTexture(second));
+                                CHECK(textures.HasTexture(first));   // the picture that is kept was begun before
+                                platform::PictureBegins();
+                                platform::PictureTaken(true);
+                                textures.Run();
+                                CHECK(!textures.IsValid(first) && textures.HasTexture(second));
+                                CHECK(render->SetBackgroundPicture(static_cast<cIGZBuffer*>(nullptr), true) && render->BackgroundTexture() == 0);
+                                log.textures = nullptr;
                             }
                             CHECK(city.turnsTaken == taken && city.turnsRefused == refused && city.mainTakes == takes);   // nor was a take tried
                             step([&] { tick.goesOn = false, tick.everyStep = nullptr; });

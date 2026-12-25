@@ -173,7 +173,7 @@ bool cSC4ViewInputControlDispatch::LocationIsOKForDispatch(std::uint32_t type, c
 
 // 0x002da994
 bool cSC4ViewInputControlDispatch::DoMessage(cIGZMessage2* message) {
-    platform::AssertCityOwner("the dispatch tool");   // port: the call box under the cursor is counted, and let go in a turn
+    platform::AssertCityOwner("the dispatch tool");   // port: the call box under the cursor is counted
     const std::uint32_t type = message->GetType();
     auto* standard = static_cast<cIGZMessage2Standard*>(message);
     if (type == kMsgOccupantRemoved) {

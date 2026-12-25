@@ -48,7 +48,7 @@ struct ToolEvent {
     InputKeys keys = {};      // set by Push
     std::int64_t view = -1;   // a mouse event's: the view that it was made on, and where that was (cSC43DRender::ViewPlace); -1: not noted
     float viewX = 0, viewY = 0;
-    bool resting = false;     // Move: the view moved under a mouse that rests (kMsgCameraTargetDone). It never waits here for a turn
+    bool resting = false;     // Move: the view moved under a mouse that rests (kMsgCameraTargetDone)
     bool Mouse() const { return kind <= ToolEventKind::Centre; }
     bool Key() const { return kind >= ToolEventKind::KeyDown; }
     bool ModifierKey() const { return Key() && id - 0x10u < 3u; }   // Shift, Control, Alt: no shortcut is one alone
@@ -429,8 +429,8 @@ inline ToolReplies& ToolReplyQueue() {
 
 // Before a save is written, also one that an event being handled has asked for: the calls for the city that wait are made now, by this
 // thread, which has it. Clicks and keys stay, and count as made after the save, with the reads that wait for them (`stays`) and the answers
-// of those. What a call does to the city is in the file; a dialog that it opens comes in the next frame (AskInTurn), a window in the next turn
-// (native::InTurn).
+// of those. What a call does to the city is in the file; a dialog that it opens comes in the next frame (AskInTurn), and a window
+// (cSC4View3DWin::HearLink).
 inline void FinishCityCalls() {
     const CityLockState& city = CityLockData();
     if (city.mode != SimThreadMode::Normal || !CityWorkerExists() || !OwnsCityLock()) return;

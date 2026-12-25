@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <vector>
 
+#include "fake_winmgr.h"
 #include "gz/cGZMessageServer2.h"
 #include "platform/MainSide.h"
 #include "platform/MainThread.h"
@@ -308,12 +309,82 @@ int main() {
             server->ReleaseFree();
             server->SendFree();
             CHECK(bar.got.size() == 2);
+            // posted to one window alone: with the other free ones, in order and once released, to that window and to no other listener of its type
+            bar.got.clear();
+            window.got.clear();
+            static Bar other;   // free for it as well
+            other.need = platform::TurnNeeds::Need::Free;
+            server->HoldForWindows([](cIGZMessageTarget2* target) { return target == &window || target == &bar || target == &other; });
+            CHECK(server->AddNotification(&other, 12));
+            send(thirteen);
+            post();
+            CHECK(server->HeldCount() == 1);   // the 13 of the other window, which did not say
+            server->SendFree();
+            CHECK(bar.got.empty());
+            server->ReleaseFree();
+            twelve->SetType(99);   // it has a copy
+            server->SendFree();
+            twelve->SetType(12);
+            post();   // not released
+            server->SendFree();
+            CHECK((bar.got == std::vector<std::uint32_t>{13, 12}) && other.got.empty() && window.got.empty() && server->HeldCount() == 1);
+            server->SendHeld();
+            CHECK(server->RemoveNotification(&other, 12));
+            CHECK((bar.got == std::vector<std::uint32_t>{13, 12, 12}) && other.got.empty() && (window.got == std::vector<std::uint32_t>{13}));
+            // one that goes away first: with its cancelled posts nothing of it is left, the others' stay released; one that cancels nothing is kept until it has heard
+            struct Gone final : cIGZMessageTarget2, platform::TurnNeeds {
+                struct Seen { int heard = 0, ended = 0; };
+                Seen& seen;
+                int refs = 1;
+                explicit Gone(Seen& s) : seen(s) {}
+                ~Gone() { ++seen.ended; }
+                bool QueryInterface(std::uint32_t, void**) override { return false; }
+                std::uint32_t AddRef() override { return ++refs; }
+                std::uint32_t Release() override {
+                    const int left = --refs;
+                    if (left == 0) delete this;
+                    return left;
+                }
+                bool DoMessage(cIGZMessage2*) override { ++seen.heard; return true; }
+                Need Needs(cIGZMessage2*) const override { return Need::Free; }
+            };
+            server->HoldForWindows([](cIGZMessageTarget2* target) { return target == &window || target == &bar || dynamic_cast<Gone*>(target); });
+            const auto postGone = [&](Gone* gone) { std::thread([&] { server->GeneralMessagePostToTarget(twelve, gone); server->OnTick(0); }).join(); };
+            Gone::Seen cancelled, kept, dropped;
+            bar.got.clear();
+            auto* gone = new Gone(cancelled);
+            postGone(gone);
+            post();
+            server->ReleaseFree();
+            post();
+            CHECK(gone->refs == 2 && !server->HoldsLater() && server->HeldCount() == 0);
+            server->CancelGeneralMessagePostsToTarget(gone);
+            CHECK(gone->refs == 1);
+            gone->Release();   // its owner lets it go
+            CHECK(cancelled.ended == 1);
+            server->SendFree();
+            CHECK(cancelled.heard == 0 && bar.got.size() == 1);   // the second one is not released by it
+            gone = new Gone(kept);
+            postGone(gone);
+            gone->Release();
+            CHECK(kept.ended == 0);
+            server->ReleaseFree();
+            server->SendFree();
+            CHECK(kept.heard == 1 && kept.ended == 1);
+            gone = new Gone(dropped);
+            postGone(gone);
+            gone->Release();
+            server->DropHeld();
+            CHECK(dropped.heard == 0 && dropped.ended == 1);
             // what a main side listener only notes for the city: at once on the sending thread, and not again in the turn
             window.got.clear();
             bar.got.clear();
             bar.need = platform::TurnNeeds::Need::City;
             send(twelve);
             CHECK(bar.got.size() == 1 && server->HeldCount() == 0);
+            post();
+            CHECK(bar.got.size() == 2 && server->HeldCount() == 0);
+            bar.got.pop_back();
             send(thirteen);   // the other window's waits, and the turn brings it to that one only
             CHECK(bar.got.size() == 2 && window.got.empty() && server->HeldCount() == 1);
             server->SendHeld();
@@ -429,6 +500,47 @@ int main() {
         CHECK(server->RemoveNotification(&mute, 30));
         server->HoldForWindows(nullptr);
         message->Release();
+    }
+
+    // port: a window that hears one message on the sending thread (Need::City) and another on the main one, without the city: both count it
+    {
+        struct Window final : cGZWin, cIGZMessageTarget2, platform::TurnNeeds {
+            using cGZWin::cGZWin;
+            std::atomic<int> heard{0}, freed{0};
+            bool QueryInterface(std::uint32_t, void**) override { return false; }
+            std::uint32_t AddRef() override { return cGZWin::AddRef(); }
+            std::uint32_t Release() override { return cGZWin::Release(); }
+            using cGZWin::DoMessage;
+            bool DoMessage(cIGZMessage2* m) override { ++(m->GetType() == 33 ? heard : freed); return true; }
+            Need Needs(cIGZMessage2* m) const override { return m->GetType() == 33 ? Need::City : Need::Free; }
+        };
+        FakeMgr manager;
+        auto* window = new Window(&manager);
+        window->AddRef();
+        server->HoldForWindows([](cIGZMessageTarget2* target) { return dynamic_cast<Window*>(target) != nullptr; });
+        CHECK(server->AddNotification(window, 33) && server->AddNotification(window, 34));
+        auto *city = Msg(33), *free = Msg(34);
+        constexpr int kSends = 20000;
+        std::atomic<bool> done{false};
+        std::thread sender([&] {
+            for (int i = 0; i < kSends; ++i) {
+                server->MessageSend(free);
+                server->ReleaseFree();
+                server->MessageSend(city);
+            }
+            done = true;
+        });
+        while (!done) server->SendFree();
+        sender.join();
+        server->SendFree();
+        CHECK(window->heard == kSends && window->freed == kSends);
+        CHECK(window->AddRef() == 4 && window->Release() == 3);   // ours and the two lists'
+        CHECK(server->RemoveNotification(window, 33) && server->RemoveNotification(window, 34));
+        server->SendFree();
+        CHECK(window->Release() == 0);
+        server->HoldForWindows(nullptr);
+        city->Release();
+        free->Release();
     }
 
     // removing the last listener of a type forgets the type; message creation

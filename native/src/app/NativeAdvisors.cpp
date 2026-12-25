@@ -18,7 +18,6 @@
 #include <cstdlib>
 #include <string>
 
-#include "app/InTurn.h"
 #include "app/NativeTutorial.h"
 #include "app/NativeRegionScreen.h"
 #include "app/NativeCity.h"
@@ -529,28 +528,19 @@ int L_combine_guids(lua_State* L) {
 }
 
 // The UI collector (advisors.md 8.3.1): messages to the 3D view window.
-cIGZWin* ViewWin() {
-    auto* view = dynamic_cast<cSC4View3DWin*>(SL::spView3DWin);
-    return view ? view->AsIGZWin() : nullptr;
-}
+cSC4View3DWin* ViewWin() { return dynamic_cast<cSC4View3DWin*>(SL::spView3DWin); }
 void ToolPlop(lua_State* L, std::uint32_t item) {
     cISCLua* lua = HostOf(L);
     if (lua->GetTop() == 0 || lua->Type(-1) != 3) return;
     if (kTrace) std::fprintf(stderr, "advisors: tool plop 0x%08x type %u (view %s)\n", item,
                              static_cast<unsigned>(Trunc(lua, -1)), ViewWin() ? "yes" : "none");
-    if (cIGZWin* win = ViewWin()) {
-        cGZMessage message{3, 0x49d993d4, item, static_cast<std::uint32_t>(Trunc(lua, -1))};
-        native::InTurn([win, message]() mutable { win->DoMessage(message); });
-    }
+    if (cSC4View3DWin* view = ViewWin()) view->HearLink({3, 0x49d993d4, item, static_cast<std::uint32_t>(Trunc(lua, -1))});
 }
 void WindowOpen(lua_State* L, std::uint32_t window) {
     cISCLua* lua = HostOf(L);
     if (cSC4AdvisorSystem* system = System()) system->GetContextAdvice();
     if (lua->GetTop() == 0 || lua->Type(-1) != 3) return;
-    if (cIGZWin* win = ViewWin()) {
-        cGZMessage message{window, static_cast<std::uint32_t>(Trunc(lua, -1)), 0, 0};
-        native::InTurn([win, message]() mutable { win->DoMessage(message); });
-    }
+    if (cSC4View3DWin* view = ViewWin()) view->HearLink({window, static_cast<std::uint32_t>(Trunc(lua, -1)), 0, 0});
 }
 int L_tool_plop_network(lua_State* L) { ToolPlop(L, 0x4a2b2467); return 0; }
 int L_tool_plop_zone(lua_State* L) { ToolPlop(L, 0x4a2b2466); return 0; }
@@ -562,10 +552,7 @@ int L_tool_button(lua_State* L) {
     if (lua->GetTop() != 1 || lua->Type(-1) != 3) return 0;
     const int n = Trunc(lua, -1);
     if (n == 0) return 0;
-    if (cIGZWin* win = ViewWin()) {   // PARTIAL: the original hands it to the window's 0xc6ae7085 proc; DoMessage reaches the same commands
-        cGZMessage message{3, 0x287259f6, static_cast<std::uint32_t>(n), 0};
-        native::InTurn([win, message]() mutable { win->DoMessage(message); });
-    }
+    if (cSC4View3DWin* view = ViewWin()) view->HearLink({3, 0x287259f6, static_cast<std::uint32_t>(n), 0});
     return 0;
 }
 int L_window_budget(lua_State* L) { WindowOpen(L, 0xea5bdfbc); return 0; }

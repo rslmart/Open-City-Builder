@@ -54,7 +54,7 @@ public:
     // Port: as MessageSend, to the listeners the test picks (null: all). One that it leaves out hears it in no turn either: the test is kept with
     // what waits for one, so it holds by value what it asks.
     bool MessageSendTo(cIGZMessage2* message, const std::function<bool(cIGZMessageTarget2*)>& picks);
-    // Port (built-in mod "simthread"): the main thread's listeners (windows, tools and the like, by this test) hear what another thread
+    // Port (built-in mod "simthread"): the main thread's listeners (windows and the like, by this test) hear what another thread
     // delivers (the simulation's) when the main thread calls SendHeld in its turn: they paint without the city lock. The others hear it at
     // once, as before, and what the main thread delivers reaches everybody at once. Null (the mod off, lockstep): everybody at once.
     // `carry` (may be null) puts what the windows show of a message's object into the copy that a Free listener gets.
@@ -77,7 +77,7 @@ public:
         std::lock_guard guard(notificationLock_);
         return std::any_of(held_.begin(), held_.end(), [](const GeneralMessageTargetInfo& held) {
             const Need need = held.Asks();
-            return need >= Need::Later || need == Need::Free;   // Free: posted to the window itself, so it waits here
+            return need >= Need::Later || need == Need::Free;   // Free: only one that became so while it waited here
         });
     }
     std::string HeldByType() const;   // for the perf log: " 66956814x2 a6b79621x1! callx1!", with a mark at what asks for a turn
@@ -87,7 +87,7 @@ public:
     // `always`. False: the caller makes it. CancelHeld: the target no longer listens to the message's subject (void 1).
     bool Hold(cIGZMessageTarget2* target, cIGZMessage2* message, bool always = false);
     void CancelHeld(cIGZMessageTarget2* target, const void* subject);
-    bool HoldCall(const std::function<void()>& call);   // the same for a call that is no message (app/InTurn.h)
+    bool HoldCall(const std::function<void()>& call);   // the same for a call that is no message
     bool HoldsCallsHere() const;
     bool MessagePost(cIGZMessage2* message, bool toFront) override;
     bool AddNotification(cIGZMessageTarget2* target, std::uint32_t messageType) override;
@@ -167,6 +167,6 @@ private:
     bool (*isWindow_)(cIGZMessageTarget2*) = nullptr;
     Carry carry_ = nullptr;
     std::deque<GeneralMessageTargetInfo> held_;   // no target: the listeners of its type. Under notificationLock_
-    std::deque<GeneralMessageTargetInfo> free_;        // the same; the first released_ may be delivered
+    std::deque<GeneralMessageTargetInfo> free_;   // the same (a target: posted to it alone); the first released_ may be delivered
     std::size_t released_ = 0;
 };

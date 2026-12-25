@@ -468,7 +468,7 @@ void cSC4ViewInputControlQuery::CoverageRingCallback(void*) {
 
 // @ 0x1002c2a0e
 bool cSC4ViewInputControlQuery::DoMessage(cIGZMessage2* message) {
-    platform::AssertCityOwner("the query tool");   // port: the occupant under the cursor is counted; its texts are made here, in a turn
+    platform::AssertCityOwner("the query tool");   // port: the occupant under the cursor is counted, its texts are the city's
     IQueryHost* host = QueryHost();
     if (!message || !host) return false;
     // The original compares the message type as a SIGNED 32-bit int (0xa6b79602 is negative).
@@ -483,6 +483,7 @@ bool cSC4ViewInputControlQuery::DoMessage(cIGZMessage2* message) {
             if (!sim || sim->FrameCount() % 10 != 0) return false;
             cIGZWin* dialog = sQueryDialog_;
             if (!dialog || !sEnumSetFunction_) return false;
+            platform::AssertMainSide("the query dialog's rows");   // the simulation stands while it is open (WinMgr::RunModalLoop)
             if (sEnumContext1_) dialog->EnumChildren(kGZIID_cIGZWin, sEnumSetFunction_, sEnumContext1_);
             if (!sEnumContext2_) return false;
             dialog->EnumChildren(kGZIID_cIGZWin, sEnumSetFunction_, sEnumContext2_);
@@ -495,8 +496,13 @@ bool cSC4ViewInputControlQuery::DoMessage(cIGZMessage2* message) {
         return false;
     }
     if (type == static_cast<std::int32_t>(kMsgMouseMove)) {
-        if (cIGZWinMgr* wm = ViewInputHost() ? ViewInputHost()->WindowManager() : nullptr) {
-            int x = 0, y = 0;
+        int x = 0, y = 0;
+        if (platform::OnSimThread()) {   // where it was at the last event that the tools heard
+            if (IQueryView* view = host->QueryView()) {
+                view->ToolsPointer(x, y);
+                OnMouseMove(x, y, 0);
+            }
+        } else if (cIGZWinMgr* wm = ViewInputHost() ? ViewInputHost()->WindowManager() : nullptr) {
             wm->GetMousePosition(x, y);
             OnMouseMove(x, y, 0);
         }
@@ -542,6 +548,14 @@ bool cSC4ViewInputControlQuery::DoMessage(cIGZMessage2* message) {
                        static_cast<int>(pickX_ * 0.0625f), static_cast<int>(pickZ_ * 0.0625f));
         text.AppendString(coords);
     }
+    platform::ToolReplyQueue().Make([this, asked = legendUse_, use = legendUse_->load(), title, text, icon, meter, meterValue] {
+        if (*asked == use) ShowTip(title, text, icon, meter, meterValue);   // else the tool has gone
+    });
+    return false;
+}
+
+void cSC4ViewInputControlQuery::ShowTip(const cRZString& title, const cRZString& text, std::uint32_t icon, std::uint32_t meter, float meterValue) {
+    IQueryHost* host = QueryHost();
     if (!callout_ || icon == 0) {
         HideWindow(callout_ ? callout_->AsIGZWin() : nullptr);
         if (IQueryView* view = host->QueryView()) view->SetTip(kTipOwner, 0, &title, &text, 0);
@@ -560,7 +574,6 @@ bool cSC4ViewInputControlQuery::DoMessage(cIGZMessage2* message) {
         SetTip(&title, &text);
         if (IQueryView* view = host->QueryView()) view->ClearTip(kTipOwner);
     }
-    return false;
 }
 
 // @ 0x1002c5b68 (title, text; either may be null or empty)

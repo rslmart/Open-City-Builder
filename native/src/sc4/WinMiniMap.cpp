@@ -334,8 +334,10 @@ bool cSC4WinMiniMap::Init() {   // 0x1005c4946
         server->AddNotification(target, kMiniMapMsgCityShutdown);
         server->AddNotification(target, kMiniMapMsgReloadTunables);
     }
-    std::memset(city_->terrainRamp, 0, sizeof(city_->terrainRamp));
-    std::memset(city_->waterRamp, 0, sizeof(city_->waterRamp));
+    WithCity([](cMiniMapCity& city) {
+        std::memset(city.terrainRamp, 0, sizeof(city.terrainRamp));
+        std::memset(city.waterRamp, 0, sizeof(city.waterRamp));
+    });
     SetDefaultZoneColor(0xe57300);   // vslot 0x4e0
     SetZoneColor(1, 0xec00);
     SetZoneColor(2, 0xec00);
@@ -354,9 +356,11 @@ bool cSC4WinMiniMap::Init() {   // 0x1005c4946
 bool cSC4WinMiniMap::Shutdown() {   // 0x1005c4e66
     if (get_init_flag()) {
         if (wanted_ != 0) Want(0);
-        city_->UnhookOccupantMessages();
+        city_->open = false;
+        // Behind what waits, and also when the city is left and that is dropped: the steps' list holds the city's part by its address.
+        city_->AddRef();
+        platform::CityCall([held = std::shared_ptr<cMiniMapCity>(&*city_, [](cMiniMapCity* city) { city->Stop(); city->Release(); })] {});
         if (IMiniMapHost* host = MiniMapHost()) {
-            host->SetStepTick(&*city_, false);
             if (cIGZMessageServer2* server = host->MessageServer()) {
                 cIGZMessageTarget2* target = static_cast<cIGZMessageTarget2*>(this);
                 server->RemoveNotification(target, kMiniMapMsgReloadTunables);
@@ -380,16 +384,20 @@ bool cSC4WinMiniMap::Shutdown() {   // 0x1005c4e66
     return true;
 }
 
-void cSC4WinMiniMap::LoadTunableValues() {   // 0x1005c4c5c
+void cSC4WinMiniMap::LoadTunableValues() {
+    WithCity([](cMiniMapCity& city) { city.LoadTunableValues(); });
+}
+
+void cMiniMapCity::LoadTunableValues() {   // 0x1005c4c5c
     IMiniMapHost* host = MiniMapHost();
     IMiniMapRamp* terrain = host ? host->FindRamp(kMiniMapTerrainRampProperty) : nullptr;
     if (terrain) {
-        if (host) host->InterpolateRamp(city_->terrainRamp, 0x100, terrain->Data(), terrain->Count());
-        for (std::uint32_t& entry : city_->terrainRamp) entry &= 0xffffff;   // alpha cleared, the shade supplies it
+        if (host) host->InterpolateRamp(terrainRamp, 0x100, terrain->Data(), terrain->Count());
+        for (std::uint32_t& entry : terrainRamp) entry &= 0xffffff;   // alpha cleared, the shade supplies it
     }
     IMiniMapRamp* water = host ? host->FindRamp(kMiniMapWaterRampProperty) : nullptr;
-    if (water && host) host->InterpolateRamp(city_->waterRamp, 0x100, water->Data(), water->Count());
-    city_->InvalidateTZMap();   // ... = *(u16*)(this + 0x185) = 0x101
+    if (water && host) host->InterpolateRamp(waterRamp, 0x100, water->Data(), water->Count());
+    InvalidateTZMap();   // ... = *(u16*)(this + 0x185) = 0x101
 }
 
 void cSC4WinMiniMap::OnCityInit() {   // 0x1005c4dbc
@@ -397,22 +405,40 @@ void cSC4WinMiniMap::OnCityInit() {   // 0x1005c4dbc
     IMiniMapHost* host = MiniMapHost();
     if (!host) return;
     cityInitialised_ = true;
-    city_->started = true;
-    city_->InitTZMap(mapSize_);
-    city_->cityCellsX = host->CityCellCountX();
-    city_->cityCellsZ = host->CityCellCountZ();
+    city_->open = true;
+    WithCity([mapSize = mapSize_](cMiniMapCity& city) { city.Start(mapSize); });
     citySizeX_ = host->CitySizeX();
     citySizeZ_ = host->CitySizeZ();
-    const long bits = static_cast<long>(city_->cityCellsX) * static_cast<long>(city_->cityCellsZ) * 2;
-    city_->cellFlags.resize(static_cast<std::size_t>((bits + 0x1f) >> 5));
     host->AddTickNotification(static_cast<cIGZMessageTarget2*>(this));
-    city_->HookOccupantMessages();
-    if (platform::CityHasSteps()) host->SetStepTick(&*city_, true);
+    WithCity([](cMiniMapCity& city) { city.Listen(); });
+}
+
+void cMiniMapCity::Start(int mapSize) {
+    if (!open) return;
+    started = true;
+    InitTZMap(mapSize);
+    IMiniMapHost* host = MiniMapHost();
+    cityCellsX = host->CityCellCountX();
+    cityCellsZ = host->CityCellCountZ();
+    const long bits = static_cast<long>(cityCellsX) * static_cast<long>(cityCellsZ) * 2;
+    cellFlags.resize(static_cast<std::size_t>((bits + 0x1f) >> 5));
+}
+
+void cMiniMapCity::Listen() {
+    if (!open) return;
+    HookOccupantMessages();
+    if (platform::CityHasSteps()) MiniMapHost()->SetStepTick(this, true);
+}
+
+void cMiniMapCity::Stop() {
+    UnhookOccupantMessages();
+    if (IMiniMapHost* host = MiniMapHost()) host->SetStepTick(this, false);
 }
 
 void cSC4WinMiniMap::OnCityShutdown() {   // 0x1005c568a
     if (!cityInitialised_) return;
     if (wanted_ != 0) Want(0);
+    city_->open = false;
     city_->UnhookOccupantMessages();
     if (IMiniMapHost* host = MiniMapHost()) {
         host->RemoveTickNotification(static_cast<cIGZMessageTarget2*>(this));
@@ -427,6 +453,7 @@ void cSC4WinMiniMap::OnCityShutdown() {   // 0x1005c568a
 }
 
 void cMiniMapCity::HookOccupantMessages() {   // 0x1005c5acc
+    platform::AssertCityOwner("the mini map's messages");
     if (occupantMessagesHooked || !started) return;
     if ((flags & 2) != 0) {
         if (IMiniMapHost* host = MiniMapHost()) {
@@ -440,6 +467,7 @@ void cMiniMapCity::HookOccupantMessages() {   // 0x1005c5acc
 }
 
 void cMiniMapCity::UnhookOccupantMessages() {   // 0x1005c4f76
+    platform::AssertCityOwner("the mini map's messages");
     if (!occupantMessagesHooked) return;
     if ((flags & 2) != 0) {
         if (IMiniMapHost* host = MiniMapHost()) {
@@ -667,11 +695,6 @@ void cSC4WinMiniMap::SetOverlay(cIGZBuffer* overlay) {   // 0x1005c57a6
 // ---------------------------------------------------------------------------------------------------------------
 // Messages
 // ---------------------------------------------------------------------------------------------------------------
-platform::TurnNeeds::Need cSC4WinMiniMap::Needs(cIGZMessage2* message) const {
-    const std::uint32_t type = message->GetType();   // a view's two come with the copy (native::CopyViewForWindows)
-    return type == kMiniMapMsgCameraZoomRotationDone || type == kMiniMapMsgCameraTargetDone ? Need::Free : Need::Now;
-}
-
 bool cSC4WinMiniMap::DoMessage(cIGZMessage2* message) {   // 0x1005c5260
     const std::uint32_t type = message->GetType();
     const platform::ShowScope shown(type != kMiniMapMsgCityInit);   // Update is the step that copies
