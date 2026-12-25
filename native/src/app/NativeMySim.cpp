@@ -52,7 +52,6 @@
 #include "gz/CommandParameterSet.h"
 #include "gz/cIGZVariant.h"
 #include "platform/Unwired.h"
-#include "gz/cGZMessageServer2.h"
 #include "sc4/CitySituationEntities.h"
 #include "sc4/AdvisorCitySituations.h"
 #include "rz/cRZMessage2Standard.h"
@@ -99,6 +98,7 @@
 namespace native {
 sc4::cISC4View3DWin* NativeStreetSimView();   // app/NativeView3DWinHost.cpp: the city view as cISC4View3DWin
 sc4::cSC4ViewInputControl* NativeViewCurrentControl();                        // app/NativeView3DWinHost.cpp
+bool NativeViewStacksOnSimThread();
 void NativeViewSetControl(sc4::cSC4ViewInputControl* control, int operation);
 void NativeViewRemoveControl();
 void NativeViewRemoveAllControls();
@@ -684,9 +684,7 @@ public:
     void ProjectPointToScreen(float xyz[3]) override { float out[3]; if (NativeProjectToViewport(xyz, out)) { xyz[0] = out[0]; xyz[1] = out[1]; xyz[2] = out[2]; } }
     void ReportSimEvent(const cIGZString& text, const float*) override { std::fprintf(stderr, "mysim: event %s\n", text.ToChar()); }
     cIGZMessageServer2* Messages() override { return SL::spMS2; }
-    bool HoldForView(cIGZMessageTarget2* target, cIGZMessage2* message) override {
-        return SL::spMS2 && static_cast<cGZMessageServer2*>(SL::spMS2)->Hold(target, message, true);
-    }
+    bool ViewStacksOnSimThread() override { return NativeViewStacksOnSimThread(); }
     void PostMessage2(std::uint32_t type, std::uint32_t d1, std::uint32_t d2, std::uint32_t d3, std::uint32_t d4, cIGZUnknown* unknown) override {
         Post(type, d1, d2, d3, d4, unknown);
     }

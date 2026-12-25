@@ -204,6 +204,10 @@ sc4::cSC4ViewInputControl* NativeViewCurrentControl() {
     sc4::cISC4View3DWin* view = CityView3DWin();
     return view ? view->GetCurrentViewInputControl() : nullptr;
 }
+bool NativeViewStacksOnSimThread() {
+    const sc4::cSC4View3DWin* view = CityView3DWin();
+    return !view || view->StackOnSimThread();
+}
 void NativeViewSetControl(sc4::cSC4ViewInputControl* control, int operation) {
     if (sc4::cISC4View3DWin* view = CityView3DWin()) view->SetCurrentViewInputControl(control, operation);
 }

@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -822,11 +823,14 @@ struct FakeHost final : IMySimHost {
     void ViewPushInputControl(cIGZUnknown* control) override { ++viewPushes; if (control) control->AddRef(); if (viewInputControl) viewInputControl->Release(); viewInputControl = control; }
     cIGZUnknown* MakeTool() { tool = new FakeTool(); Keep(tool); return tool; }
     cIGZUnknown* CreateMoveInTool(cSC4MySim*) override { ++moveInTools; return MakeTool(); }
-    cIGZUnknown* CreateDispatchToolControl(cSC4MySim*) override { ++toolCreates; return MakeTool(); }
+    cIGZUnknown* CreateDispatchToolControl(cSC4MySim*) override { ++toolCreates; toolThread = std::this_thread::get_id(); return MakeTool(); }
+    std::thread::id toolThread;
     cIGZUnknown* CreateChangeHouseTool(cSC4MySim*) override { ++toolCreates; return MakeTool(); }
     cIGZUnknown* CreateChangeJobTool(cSC4MySim*) override { ++toolCreates; return MakeTool(); }
     void RegisterInputControlTarget(cIGZMessageTarget2*) override { ++atmRegisters; }
     void UnregisterInputControlTarget(cIGZMessageTarget2*) override { ++atmUnregisters; }
+    bool viewStacks = true;
+    bool ViewStacksOnSimThread() override { return viewStacks; }
     bool AddNotification(cIGZMessageTarget2* target, std::uint32_t type) override { return bus.AddNotification(target, type); }
     bool RemoveNotification(cIGZMessageTarget2* target, std::uint32_t type) override { return bus.RemoveNotification(target, type); }
     void AddToGameDataRegistry(cSC4MySim&) override { ++registryAdds; }
@@ -1017,7 +1021,11 @@ struct SimHooks final : platform::CityWorkerHooks {
     bool CanTick() override { return false; }
     double MsUntilTick() override { return 1.0; }
     std::uint32_t Tick(std::uint32_t) override { return 1; }
-    void HandleToolEvents() override { platform::ToolEventQueue().DrainCalls(); }
+    std::atomic<std::function<void()>*> step{nullptr};   // made once, as the city's step: outside the events
+    void HandleToolEvents() override {
+        if (auto* const now = step.load()) (*now)(), step = nullptr;
+        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
+    }
 };
 
 static void BuildAdvisorTables(FakeLua& lua) {
@@ -1460,6 +1468,51 @@ int main() {
         CHECK(sim->DoMessage(message));
         message->Release();
         CHECK(host.toolCreates == before + 1);
+        // port (mod "simthread"): from the city's step it is heard behind it, on its thread and without a turn; only under a tool that is the
+        // main thread's to end it waits for that thread
+        {
+            SimHooks simThread;
+            static int taken;
+            platform::MarkMainThread();
+            platform::CityLockData().quit = false, platform::CityLockData().parkDepth = 0;   // the first thread's end
+            platform::CityStartWorker(platform::SimThreadMode::Normal, &simThread);
+            platform::SetCityReacquireHook([] { ++taken; });
+            const auto until = [](const auto& is) {
+                for (int i = 0; i < 25000 && !is(); ++i) std::this_thread::sleep_for(std::chrono::microseconds(200));
+                CHECK(is());
+            };
+            auto away = std::make_unique<platform::CityReleaseWindow>();
+            taken = 0;
+            for (const bool stacks : {true, false}) {
+                int inStep = 0, behind = 0;
+                std::function<void()> step = [&] {
+                    host.viewStacks = stacks;
+                    cRZMessage2Standard* open = make(kMessageMySimToolMessage, 0, nullptr);
+                    sim->DoMessage(open);
+                    open->Release();
+                    inStep = host.toolCreates;
+                };
+                simThread.step = &step;
+                platform::CityCall([] {});   // wakes it
+                until([&] { return !simThread.step.load(); });
+                if (stacks) {
+                    static std::atomic<bool> done;
+                    platform::CityCall([&] { behind = host.toolCreates; done = true; });
+                    until([] { return done.load(); });
+                    CHECK(inStep == before + 1 && behind == before + 2 && host.toolThread != std::this_thread::get_id());
+                    CHECK(!platform::ToolEventQueue().AwaitsMain() && taken == 0);
+                } else {
+                    until([] { return platform::ToolEventQueue().AwaitsMain(); });
+                    away = nullptr;
+                    CHECK(host.toolCreates == before + 2);
+                    platform::FinishToolEvents();
+                    CHECK(host.toolCreates == before + 3 && host.toolThread == std::this_thread::get_id());
+                }
+            }
+            host.viewStacks = true;
+            platform::SetCityReacquireHook(nullptr);
+            platform::CityShutdownRelease();
+        }
         // Unknown messages go to the advisor base and answer true.
         message = make(0xdeadbeef, 0, nullptr);
         CHECK(sim->DoMessage(message));
