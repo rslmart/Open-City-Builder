@@ -3033,6 +3033,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
                 platform::ToolReplyQueue().Run();
                 zoomLog.pressed = nullptr;
                 CHECK(done() && zoomLog.heard == "m:down m:up m:hit " && zoomLog.mouseExits > exits && view.GetCurrentViewInputControl() == tool);
+                CHECK(mgr.capture == nullptr);   // the main thread made and ended the pan's mark after the button was up
                 CHECK(renderer->terrainPicks == picks + 2 && renderer->lastPickX == 52);   // the release's own, and the right click's
                 platform::ToolEventQueue().Publish(view.ToolsNow());
                 host.scrolls = hooks.stops = false;

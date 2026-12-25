@@ -1066,7 +1066,10 @@ void cSC4View3DWin::SendViewInputControlChangeMessage(cSC4ViewInputControl* prev
 struct cSC4View3DWin::PanMark final : cSC4ViewInputControl {
     static constexpr std::uint32_t kId = 0x48e2a1f8;   // the scroll control's own: the tools go by it (kMsgViewInputControlChanged)
     PanMark(cSC4View3DWin* view, std::uint32_t press) : view_(view), press_(press) { id_ = kId; }
-    bool Init() override { return cSC4ViewInputControl::Init() && SetCapture(); }
+    bool Init() override {
+        platform::ToolEventQueue().SetCaptured(true);   // not SetCapture: the mouse is the main thread's, and may be free again by now
+        return cSC4ViewInputControl::Init();
+    }
     bool Shutdown() override {
         if (initialized_) platform::ToolReplyQueue().Make([view = view_, press = press_] { if (press == view->panPress_) view->EndPan(); });
         return cSC4ViewInputControl::Shutdown();
