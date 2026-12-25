@@ -1120,6 +1120,41 @@ void TestWithThread(cSC4MySimWinProc* proc, HostImpl& host, SimHooks& sim, FakeW
         click(0xaa1f1e96);
         CHECK(visible(kMySimDialogMain) && Caption(controls, kMySimNameCaption) == "Carol" && g_taken == 0);
         Settle();
+
+        // The sim's own buttons, while the city is busy: the click takes nothing, and is for the sim that was shown, though another one is chosen and
+        // the panel hidden by the time the city's owner has it.
+        const auto show = [&](FakeMySim& third) {
+            platform::CityCall([&] { host.agent.sims = {&alice, &bob, &third}; });
+            proc->GetCurrentSims();
+            Settle();
+            proc->SetCurrentSim(2, false, false);
+            proc->Show();
+            Settle();
+        };
+        const auto whileBusy = [&](auto&& clicks) {
+            sim.busy = true;
+            clicks();
+            CHECK(platform::ToolEventQueue().Empty() == false && g_taken == 0);
+            sim.busy = false;
+            Reached();
+        };
+        show(carol);
+        CHECK(free(0xca1f1e9b));
+        whileBusy([&] {
+            press(0xca1f1e9b);
+            press(0xca1f1e9b);
+            proc->SetCurrentSim(0, false, false);
+            proc->Hide();
+            CHECK(carol.found == 0);
+        });
+        CHECK(carol.found == 2 && alice.found == 0 && !proc->Shown());
+        show(carol);
+        whileBusy([&] {   // one that has gone since: nobody is found, not the one in its slot either
+            platform::CityCall([&] { host.agent.sims = {&alice, &bob, &twin}; });
+            press(0xca1f1e9b);
+        });
+        CHECK(carol.found == 2 && twin.found == 0);
+        show(carol);
     }
     {
         const platform::CityReleaseWindow window;

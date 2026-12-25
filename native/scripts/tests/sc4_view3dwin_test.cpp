@@ -2622,8 +2622,8 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         for (const std::uint32_t id : {0x99887755u, 0xabc54125u, 0x49edf9b7u, 0x41u, 0x15200002u, 0x15200003u, 0x29d27ec0u, 0x49d27ed0u, 0x09d27eb0u, 0xaa9211b3u, 0xea6fa936u})
             CHECK(hears(gz::kBtnCmdActivated, id));
         // the My Sims panel's sims, pages and dialogs, which its own procedure judges; not its tools
-        for (const std::uint32_t id : {0x2bbaaa68u, 0x8a1f1dccu, 0xaa1f1e85u, 0x6a57da68u, 0xea57da69u}) CHECK(hears(gz::kBtnCmdActivated, id));
-        for (const std::uint32_t id : {0x2bbaaa79u, 0x4bbaaa50u, 0x6bbaaa5du, 0x8bbaaa80u, 0xca1f1e9bu}) CHECK(!hears(gz::kBtnCmdActivated, id));
+        for (const std::uint32_t id : {0x2bbaaa68u, 0x8a1f1dccu, 0xaa1f1e85u, 0x6a57da68u, 0xea57da69u, 0xca1f1e9bu}) CHECK(hears(gz::kBtnCmdActivated, id));
+        for (const std::uint32_t id : {0x2bbaaa79u, 0x4bbaaa50u, 0x6bbaaa5du, 0x8bbaaa80u}) CHECK(!hears(gz::kBtnCmdActivated, id));
     }
     platform::ToolReplyQueue().Run();
     CHECK(mgr.capture == nullptr);

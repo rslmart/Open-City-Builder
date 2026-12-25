@@ -255,11 +255,11 @@ constexpr int MySimSlotOf(std::uint32_t command) {
     }
 }
 constexpr bool MySimTransportCommand(std::uint32_t command) { return command == 0x2bbaaa68 || command == 0xebbaaa70; }
-// Port: those that turn to another page of the panel, and the one that sends the sim away. The other commands start a tool.
+// Port: those that turn to another page of the panel, the one that sends the sim away and the one that finds it. The other commands start a tool.
 constexpr bool MySimPageCommand(std::uint32_t command) {
     switch (command) {
         case 0x2a1f1f24: case 0xaa1f1e85: case 0x4bba8aa1: case 0x6a57da68: case 0xaa1f2ea: case 0xaa1f2eb: case 0xea628abc: case 0x8a1f1e93:
-        case 0xaa90b2c9: case 0xaa1d9734: case 0xaa90b2ca: case 0xaa1f1e96: case 0xaa1f1ea3: case 0xea57da69: case 0xea628abd: case 0xea628abe: return true;
+        case 0xaa90b2c9: case 0xaa1d9734: case 0xaa90b2ca: case 0xaa1f1e96: case 0xaa1f1ea3: case 0xea57da69: case 0xea628abd: case 0xea628abe: case 0xca1f1e9b: return true;
         default: return false;
     }
 }
@@ -360,6 +360,7 @@ private:
     void ReadMessageList(std::function<void()> open = {});   // open: what the answer does first
     void ShowListPage(std::uint32_t page, std::uint32_t body, std::uint32_t large);
     void WithAgent(void (*call)(IMySimAgentSimulator&));
+    void WithSim(void (*call)(cISC4MySim&)) const;
     cISC4MySim* SimInTurn() const;
     void RunTransportDialog(cISC4MySim* sim, bool pedestrian);   // port: with the city, ShowChooseTransportDialog's
     gz::cIGZWinGen* panel_ = nullptr;         // +0x20 (referenced)

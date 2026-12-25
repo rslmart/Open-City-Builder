@@ -335,6 +335,14 @@ void cSC4MySimWinProc::WithAgent(void (*call)(IMySimAgentSimulator&)) {
     });
 }
 
+// Port: what a button does with the sim, by the city's owner behind what waits. The click is for the sim that was shown: one that is gone by then,
+// or another in its slot, gets nothing. No answer comes back to the panel, which may be hidden, or show another one, meanwhile.
+void cSC4MySimWinProc::WithSim(void (*call)(cISC4MySim&)) const {
+    platform::CityCall([call, shown = sims_[currentSim_]] {
+        if (cISC4MySim* sim = shown.Find()) call(*sim);
+    });
+}
+
 // Port: the current sim for a tool or a dialog, which are the main thread's, with the city. What waits for the city comes first, and may show
 // another one in its place: the click was for the one that was shown.
 cISC4MySim* cSC4MySimWinProc::SimInTurn() const {
@@ -406,7 +414,7 @@ bool cSC4MySimWinProc::DoWinProcMessage(cIGZWin* window, cGZMessage& message) {
                     SetDialogState(kMySimDialogStat);
                     break;
                 case 0xca1f1e9b:
-                    if (cISC4MySim* sim = SimInTurn()) sim->Find();
+                    WithSim([](cISC4MySim& sim) { sim.Find(); });
                     break;
                 case 0xea57da69:
                     BootSim();
