@@ -3443,7 +3443,11 @@ void cSC4View3DWin::HandleAdviceLinkMessage(cGZMessage& message) {
 // go of it only with the city it is posted, and waits as such a click does.
 void cSC4View3DWin::HearLink(cGZMessage message) {
     platform::ToolReplyQueue().Make([this, message]() mutable {
-        if (message.param1 == kCmdViewCatalogItem && WithoutTurn() && !InputFree(message)) PostMsg(AsIGZWin(), message);
+        if (message.type == kMsgViewCommand && message.param1 == gz::kBtnCmdActivated) {   // game.tool_button
+            std::optional<platform::CityExclusive> city;
+            if (WithoutTurn() && !HearsFree(message)) city.emplace("command");   // none of the game's own three
+            PressViewButton(AsIGZWin(), static_cast<std::uint32_t>(message.param2));
+        } else if (message.param1 == kCmdViewCatalogItem && WithoutTurn() && !InputFree(message)) PostMsg(AsIGZWin(), message);
         else DoMessage(message);
     }, true);
 }

@@ -552,7 +552,6 @@ int L_tool_button(lua_State* L) {
     if (lua->GetTop() != 1 || lua->Type(-1) != 3) return 0;
     const int n = Trunc(lua, -1);
     if (n == 0) return 0;
-    // PARTIAL: the original hands it to the window's 0xc6ae7085 proc; DoMessage reaches the same commands
     if (cSC4View3DWin* view = ViewWin()) view->HearLink({3, 0x287259f6, static_cast<std::uint32_t>(n), 0});
     return 0;
 }

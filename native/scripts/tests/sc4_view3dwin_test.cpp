@@ -5731,6 +5731,14 @@ int main() {
         message.type = kGZMsgCommand;
         CHECK(!view->DoMessage(static_cast<cIGZWin*>(budgetText), message));
         budgetText->SetFlag(0x1000, false);
+        // ---- game.tool_button's three values (button_tool_types in the game's scripts): demolish, fire and police dispatch.
+        host.commands.clear();
+        host.buttonTools.clear();
+        PressViewButton(view->AsIGZWin(), 0xe999c820u);
+        CHECK(host.commands == std::vector<std::uint32_t>{0x6a935d36u} && host.buttonTools.empty());
+        PressViewButton(view->AsIGZWin(), 0x69a30679u);
+        PressViewButton(view->AsIGZWin(), 0x33u);
+        CHECK((host.buttonTools == std::vector<int>{1, 0}) && host.commands.size() == 1);
         // ---- DoPanelCommandGUI: the panel toggles open / close a panel.
         view->ShowPanel(0);
         View3DWinTestAccess::CurrentPanel(*view) = 0;
@@ -5777,6 +5785,13 @@ int main() {
                 platform::ToolReplyQueue().Run();
                 CHECK(mgr.posted == posted + 1 && mgr.focus == &keeps);
                 mgr.focus = nullptr;
+                // game.tool_button: pressed on the view's own list of buttons, its tool made by the tools' queue
+                platform::ToolEventQueue().Drop();
+                host.buttonTools.clear();
+                std::thread([&] { view->HearLink({kGZMsgCommand, gz::kBtnCmdActivated, 0x69a30679u, 0}); }).join();
+                CHECK(platform::ToolEventQueue().Empty());
+                platform::ToolReplyQueue().Run();
+                CHECK(!platform::ToolEventQueue().Empty() && host.buttonTools.empty() && !platform::OwnsCityLock());
             }
             platform::ToolEventQueue().Drop();
             platform::CityShutdownRelease();
