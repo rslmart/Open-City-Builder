@@ -204,6 +204,8 @@ inline bool OwnsCityLock() {
     if (!s.worker.load(std::memory_order_acquire)) return OnMainThread();
     return s.owner.load(std::memory_order_relaxed) == std::this_thread::get_id();
 }
+// Whether the simulation has its own thread: only then is a picture drawn between two steps, from rows (render/scene/MovingRow.h).
+inline bool CitySimBeside() { return CitySimThreadMode() == SimThreadMode::Normal; }
 // Whether there is a simulation thread that makes the city's steps (app/NativeSimThread.cpp).
 inline bool CityHasSteps() { return CityWorkerExists() && CitySimThreadMode() == SimThreadMode::Normal; }
 // Whether a window's tick does its work on the city itself: in a step, and where none comes (the mod off, lockstep, a tutorial city, a

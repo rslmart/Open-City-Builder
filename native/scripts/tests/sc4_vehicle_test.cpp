@@ -15,6 +15,7 @@
 #include <list>
 #include <vector>
 
+#include "platform/CityLock.h"
 #include "rz/PortMemoryStreams.h"
 #include "sc4/Occupant.h"
 #include "sc4/PathInfo.h"
@@ -674,18 +675,27 @@ struct TestRailCar final : cSC4TrainCar {
     void AddModelForTest(IAutomatonModel* model) { models_.push_back(model); }
 };
 // For the pictures' rows (render/scene/MovingRow.h): a trip on from where the last path ended, or on the lane beside it, is driven; one that
-// begins elsewhere, behind a tunnel or on another road, is not.
+// begins elsewhere, behind a tunnel or on another road, is not. Without a simulation thread beside the drawing there are no rows: no trip is judged.
 void CheckTrips(cSC4TrafficAutomaton* automaton, FakeOccupant* road, cSC4PathInfo* info, std::uint32_t type) {
     const std::uint32_t first = AddPath(info, type, 1, 3, {Vec(0, 0, 100), Vec(0, 0, 116)});
     const std::uint32_t next = AddPath(info, type, 3, 1, {Vec(0, 0, 116), Vec(0, 0, 132)});
     const std::uint32_t beside = AddPath(info, type, 1, 2, {Vec(5, 0, 132), Vec(5, 0, 148)});
     const std::uint32_t tunnel = AddPath(info, type, 2, 1, {Vec(5, 0, 300), Vec(5, 0, 316)});
+    auto& mode = platform::CityLockData().mode;
+    mode = platform::SimThreadMode::Normal;
     CHECK(automaton->StartTrip(road, first, false));
     const std::uint8_t& count = automaton->Mark().relocations;
     std::uint8_t before = count;
     CHECK(automaton->StartTrip(road, next, false) && count == before);
     CHECK(automaton->StartTrip(road, beside, false) && count == before);
     CHECK(automaton->StartTrip(road, tunnel, false) && count == static_cast<std::uint8_t>(before + 1));
+    for (const auto without : {platform::SimThreadMode::Off, platform::SimThreadMode::Lockstep}) {   // Off: the mod off, a tutorial city
+        mode = without;
+        before = count;
+        CHECK(automaton->StartTrip(road, first, false) && count == before);
+        CHECK(automaton->StartTrip(road, tunnel, false) && count == before);
+    }
+    mode = platform::SimThreadMode::Off;
 }
 // The driven train (i386 0x00394ce4 TranslatePlayerDriveCommands, 0x00396432 DoPlayerDriveTick, 0x00394abe
 // PlayerDriveCheckForDerail): the throttle, the derail timer past the top speed, the braking clamp and the wreck.

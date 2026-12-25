@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "platform/CityLock.h"
 #include "rz/cRZRandom.h"
 #include "s3d/S3DMath.h"
 #include "sc4/AutomataStates.h"
@@ -834,10 +835,11 @@ bool cSC4Train::StartTrip(ITrafficAutomatonOccupant* occupant, std::uint32_t key
             vehicleHost_->PostRailAccidentMessage(static_cast<int>(cellX), static_cast<int>(cellZ));
         }
     }
-    const cS3DVector3 end = path_ && !path_->empty() ? path_->back() : pathPos_;
+    const bool rows = platform::CitySimBeside();   // else nothing is drawn between two steps, and the old path's end is not read
+    const cS3DVector3 end = rows && path_ && !path_->empty() ? path_->back() : pathPos_;
     const bool result = cSC4TrafficAutomaton::StartTrip(occupant, key, param3);
     if (!result || !path_ || path_->empty() || CheckAutomataFlag(kAutomataFlagIgnorePaths)) return result;
-    MarkGap(end);
+    if (rows) MarkGap(end);
     if (param3) {
         if (pathRemaining_ <= 0.0f) {
             if (pathInfo_) pathInfo_->SnapPointToPath(pathPos_, path_);

@@ -1,6 +1,7 @@
 // cSC4Vehicle — see Vehicle.h for the class, the layout, the vtable slots and the quirks. Every function here is a hand
 // port of the exported decompile; where the decompiler dropped SIMD lanes, arguments or the float/int rounding idiom the
 // disassembly was used and the comment names the address (scripts/dec_addrs.py, /disassemble_function).
+#include "platform/CityLock.h"
 #include "platform/DetTrace.h"
 #include "sc4/Vehicle.h"
 #include "platform/Unwired.h"
@@ -718,10 +719,11 @@ void cSC4Vehicle::SetPath(ITrafficAutomatonOccupant* occupant, std::uint32_t pat
 // no remaining distance is stored, or a first interpolation by min(safe distance, remaining) along the path from its
 // first point; the segment direction (averaged with the previous one) places the vehicle half a radius off the start.
 bool cSC4Vehicle::StartTrip(ITrafficAutomatonOccupant* occupant, std::uint32_t key, bool param3) {
-    const cS3DVector3 end = path_ && !path_->empty() ? path_->back() : pathPos_;
+    const bool rows = platform::CitySimBeside();   // else nothing is drawn between two steps, and the old path's end is not read
+    const cS3DVector3 end = rows && path_ && !path_->empty() ? path_->back() : pathPos_;
     const bool result = cSC4TrafficAutomaton::StartTrip(occupant, key, param3);
     if (!result || !path_ || CheckAutomataFlag(kAutomataFlagIgnorePaths)) return result;
-    MarkGap(end);
+    if (rows) MarkGap(end);
     if (pathRemaining_ <= 0.0f) {
         if (pathInfo_) pathInfo_->SnapPointToPath(pathPos_, path_);
         return result;
@@ -762,9 +764,11 @@ bool cSC4Vehicle::StartTrip(ITrafficAutomatonOccupant* occupant, std::uint32_t k
     return result;
 }
 
-// Port, for the pictures' rows: the next path begins where the last one ended, or a lane beside it. Farther off (half a cell) it was put
-// there: behind a tunnel, or on another road.
+// Port, for the pictures' rows: the next path begins where the last one ended, or a lane beside it. Farther off it was put there: behind a
+// tunnel, or on another road.
 void cSC4Vehicle::MarkGap(const cS3DVector3& end) {
+    // A rule of thumb, not the original's: more than half a cell between the old path's end and the new one's start is a jump.
+    // (A lane beside it is nearer.)
     if (Distance3(end, path_->front()) > 8.0f) ++mark_.relocations;
 }
 

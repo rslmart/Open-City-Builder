@@ -13,6 +13,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -194,11 +195,12 @@ struct Take {
     std::vector<MovingPlace> rows;
 };
 struct Recording {
-    struct Picture { double at; std::uint32_t packet; };
+    struct Picture { double at; std::uint32_t packet; std::set<std::uint32_t> drawn; };   // drawn: the automata's numbers
     std::vector<Take> packets;
     std::vector<Picture> pictures;
 };
-// Everything that was drawn has a row in the first picture of its packet. Of the packets after the last picture nothing is known: they are off.
+// A packet's rows are of all that any picture of it drew: while the view moves, automata come and go. Of the packets after the last picture
+// nothing is known: they are off.
 bool Read(const std::string& path, Recording& out) {
     std::ifstream in(path, std::ios::binary);
     const std::string bytes(std::istreambuf_iterator<char>(in), {});
@@ -213,20 +215,21 @@ bool Read(const std::string& path, Recording& out) {
     out.packets.resize(counts[0]);
     for (std::size_t i = 0; i < counts[0]; ++i) std::memcpy(&out.packets[i].is, bytes.data() + 24 + i * sizeof(Log::Packet), sizeof(Log::Packet));
     std::uint32_t last = ~0u;
+    std::set<std::uint32_t> had;   // those with a row in the packet
     for (std::size_t i = 0; i < counts[1]; ++i) {
         Log::Picture picture;
         std::memcpy(&picture, bytes.data() + pictures + i * sizeof picture, sizeof picture);
         if (picture.packet >= counts[0] || (last != ~0u && picture.packet < last) || picture.first + picture.count > counts[2]) return false;
-        out.pictures.push_back({picture.at, picture.packet});
+        Recording::Picture& to = out.pictures.emplace_back(Recording::Picture{picture.at, picture.packet, {}});
         for (std::uint32_t k = last == ~0u ? 0 : last + 1; k < picture.packet; ++k)
             if ((out.packets[k].is.kind & Log::Packet::kLeftOut) == 0) return false;   // it was taken, and where its automata are is not known
-        if (picture.packet == last) continue;
+        if (picture.packet != last) had.clear();
         last = picture.packet;
-        std::map<std::uint32_t, bool> had;   // an automaton may have several models
         for (std::uint32_t k = 0; k < picture.count; ++k) {
             Log::Thing thing;
             std::memcpy(&thing, bytes.data() + things + (picture.first + k) * size, size);
-            if (std::exchange(had[thing.number], true)) continue;
+            to.drawn.insert(thing.number);
+            if (!had.insert(thing.number).second) continue;   // an automaton may have several models
             MovingPlace& row = out.packets[last].rows.emplace_back();
             row.number = thing.number;
             std::copy_n(thing.newest, 3, row.place);
@@ -344,7 +347,7 @@ struct Result {
 // starts or stops. Its own speed is the highest of the steps of the last 300 ms: before a light it is drawn on the way of a faster one.
 Result Replay(const Recording& is, const Rule& rule) {
     struct Mover {
-        std::uint32_t packet = 0, picture = 0;   // the last ones it was in, from 1 on
+        std::uint32_t packet = 0, picture = 0;   // the last packet it was in and the last picture that drew it, from 1 on
         bool put = false;
         struct Way { double stamp; float x[3], metres, speed; };   // speed: metres in a ms
         std::vector<Way> ways;                       // it went by itself, up to that packet: the last one first
@@ -360,7 +363,7 @@ Result Replay(const Recording& is, const Rule& rule) {
     int steps = 0;
     double stamp = 0.0, stepped = 0.0;
     for (std::uint32_t n = 1; n <= is.pictures.size(); ++n) {
-        const auto [now, packet] = is.pictures[n - 1];
+        const auto& [now, packet, drawn] = is.pictures[n - 1];
         for (; next <= packet; ++next) {
             const Take& take = is.packets[next];
             if ((take.is.kind & Log::Packet::kLeftOut) != 0) continue;
@@ -389,17 +392,18 @@ Result Replay(const Recording& is, const Rule& rule) {
         for (std::size_t i = 0; i < rows.size(); ++i) {
             Mover& mover = *rows[i];
             const Point at = rule.at(i, now), was = mover.drawn;
-            const bool drawnBefore = mover.picture == n - 1 && n > 1;
+            const bool drawnBefore = mover.picture == n - 1 && n > 1, drawnNow = drawn.contains(mover.newest.number);
             const double before = drawnBefore ? mover.speed : -1.0;
             mover.drawn = at;
-            mover.picture = n;
+            if (drawnNow) mover.picture = n;
             mover.speed = -1.0;
             const auto& ways = mover.ways;
             const int moves = ways.size() < 2 ? 0 : (ways[0].metres >= 0.05f) + (ways[1].metres >= 0.05f);
             const char* why = steps < 8                                                ? "the first steps"
                               : (mover.newest.flags & MovingPlace::kNow) != 0          ? "driven or followed"
                               : now - stepped > 250.0                                  ? "no step for 250 ms"
-                              : ways.size() < 2 || !drawnBefore                        ? (mover.put ? "relocated" : "appeared")
+                              : ways.size() < 2                                        ? (mover.put ? "relocated" : "appeared")
+                              : !drawnNow || !drawnBefore                              ? "not drawn in both pictures"
                               : moves == 0                                             ? "stands"
                               : moves == 1                                             ? "starts or stops"
                                                                                        : nullptr;
@@ -455,6 +459,8 @@ std::vector<Result> Table(const std::string& name, const Recording& is) {
     for (const auto& rule : kRules) out.push_back(Replay(is, rule.second()));
     std::printf("%s: %zu packets, %zu pictures; %zu places of driving ones; not counted:", name.c_str(), is.packets.size(), is.pictures.size(), out[0].driving);
     for (const auto& [why, count] : out[0].out) std::printf(" %s %zu;", why.c_str(), count);
+    std::printf("\n  99%% to, fastest, change: drawn speed over the largest of its recent recorded step speeds");
+    std::printf("\n  lag ms, longest: straight distance from where it is drawn to where it is by then, divided by that speed");
     std::printf("\n  %-24s %8s %8s %8s %8s %8s %8s\n", "rule", "stands", "99% to", "fastest", "change", "lag ms", "longest");
     for (std::size_t i = 0; i < out.size(); ++i) {
         const Result& r = out[i];
@@ -474,7 +480,7 @@ Recording Made(const std::function<double(int)>& gap, int count, double slow = 0
     float place = 0.0f;
     std::uint32_t n = 0, number = 0;
     const auto draw = [&] {
-        if (!out.packets.empty()) out.pictures.push_back({picture, static_cast<std::uint32_t>(out.packets.size()) - 1});
+        if (!out.packets.empty()) out.pictures.push_back({picture, static_cast<std::uint32_t>(out.packets.size()) - 1, {1}});
         ++n;
         picture += n == 200 && slow != 0.0 ? slow : 7.0 + n * 5 % 7 * 0.5;
     };
@@ -529,6 +535,34 @@ void Camera() {
         CHECK(a.driving == b.driving && a.stands == b.stands && a.fastest == b.fastest && a.lag == b.lag);
     }
 }
+// The view moves within one packet: its first picture draws one car, its next both, its last only the other. Both cars have their row, and
+// each counts only where the picture before drew it too.
+void CameraMoves() {
+    scene::MoverPicture packet;
+    packet.moving.resize(2);
+    packet.places = {Row(5, 0.0f), Row(6, 0.0f, 10.0f)};
+    packet.moving[0].row = 1, packet.moving[1].row = 2;
+    Log log;
+    log.Start(36, 100);
+    for (std::uint32_t k = 1; k <= 12; ++k) {
+        packet.ticks = {k, k * 100.0};
+        for (MovingPlace& row : packet.places) row.place[0] += 1.0f;
+        log.Taken(packet);
+        for (const int cars : {1, 3, 2}) {
+            CHECK(log.Draws());
+            for (int i = 0; i < 2; ++i)
+                if (cars & 1 << i) log.Drawn(packet, packet.moving[i]);
+        }
+    }
+    const std::string path = (std::filesystem::temp_directory_path() / ("motion-moves-" + std::to_string(getpid()))).string();
+    Recording is;
+    CHECK(log.Write(path) && Read(path, is));
+    std::filesystem::remove(path);
+    log.Stop();
+    CHECK(is.packets.size() == 12 && is.packets.back().rows.size() == 2);
+    const Result r = Replay(is, AsNow());   // packets 8 to 12 count, in each the second picture's car 5 and the third's car 6
+    CHECK(r.driving == 10 && r.out.contains("not drawn in both pictures") && r.out.at("not drawn in both pictures") == 20);
+}
 void Compare() {
     const auto even = Table("even 33", Made(Even, 300));
     const auto slow = Table("even 100", Made([](int) { return 100.0; }, 300));
@@ -582,6 +616,7 @@ int main(int argc, char** argv) {
     ReadsFile();
     InOrder();
     Camera();
+    CameraMoves();
     Compare();
     Cost();
     std::vector<std::string> files(argv + 1, argv + argc);

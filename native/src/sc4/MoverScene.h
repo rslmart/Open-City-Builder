@@ -251,7 +251,7 @@ private:
     // One row per automaton met, whose models name it; an automaton gets its number here, when it is met for the first time. Only where the
     // simulation has its own thread: in lockstep nothing is drawn between two steps, and in a tutorial city there are none.
     void WritePlaces(scene::MoverPicture& picture) {
-        if (platform::CitySimThreadMode() != platform::SimThreadMode::Normal) return;
+        if (!platform::CitySimBeside()) return;
         const bool measured = scene::movingMeasured.load(std::memory_order_relaxed);
         const double begin = measured ? platform::PerfNowMs() : 0.0;
         copies_.clear();
