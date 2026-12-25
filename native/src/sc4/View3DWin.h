@@ -996,7 +996,10 @@ public:
     bool SeesCityView() const;   // port: a mouse event made now picks what the player sees
     bool PressWaits(const cGZMessage& message, double waitedMs);   // ... and a click in it (InputMouse's form) is held until it does (the main thread)
     void EndPress(const cGZMessage& up);               // ... a release behind one that is given up for a dialog
-    void LosePress() { press_ = Press::Lost; }         // ... and a press that is, whose release is still to come
+    void LosePress(bool left, bool right) {            // ... and presses that are, whose releases are still to come
+        if (left) press_ = Press::Lost;
+        if (right) draggedPastDeadZone_ = true;        // that one centres nothing
+    }
     bool Centres(std::uint32_t modifiers) const { return (modifiers & 7) == 0 && !draggedPastDeadZone_; }   // the right button's release: the view
     bool PushMouse(platform::ToolEvent event) const;   // ... if it is so, to the tools
     void PushRelease(platform::ToolEvent up) const;    // ... in any case
