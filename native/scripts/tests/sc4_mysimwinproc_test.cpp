@@ -374,7 +374,7 @@ struct FakeMySim final : cISC4MySim {
         return pedestrian ? pedestrianBitmap : carBitmap;
     }
     bool DeleteFromGame() override { ++deleted; return true; }
-    bool EnterUDriveIt() override { ++dispatchTools; return true; }
+    bool EnterUDriveIt() override { ++dispatchTools; return true; }   // counted with the dispatch tool
     bool CreateDispatchTool() override { ++dispatchTools; return true; }
     void Find() override { ++found; }
     bool SetCar(cISCResExemplar*) override { ++cars; return true; }
@@ -1030,7 +1030,7 @@ void TestWithThread(cSC4MySimWinProc* proc, HostImpl& host, SimHooks& sim, FakeW
         Settle();
         const auto command = [](std::uint32_t id) { return cGZMessage{kGZMsgCommand, kMySimCommandSender, id, 0}; };
         const auto free = [&](std::uint32_t id) { return proc->HearsFree(command(id)); };
-        CHECK(free(0x8a1f1dc3) && free(0x6a57da68) && !free(0x6bbaaa5d));   // a sim that is there, a page; U-Drive
+        CHECK(free(0x8a1f1dc3) && free(0x6a57da68));   // a sim that is there, a page
         int loops = 0;
         FakePickSim::inInit = host.mgr->inPopup = [&] {
             CHECK(platform::OwnsCityLock() && platform::CityLockData().parkDepth == 1);
@@ -1145,7 +1145,7 @@ void TestWithThread(cSC4MySimWinProc* proc, HostImpl& host, SimHooks& sim, FakeW
         auto before = tools(carol);
         const int changes = host.toolChanges;
         whileBusy([&] {
-            for (const std::uint32_t id : {0x2bbaaa79u, 0x8bbaaa80u, 0x8bbaaa80u, 0x4bbaaa50u}) {
+            for (const std::uint32_t id : {0x2bbaaa79u, 0x8bbaaa80u, 0x8bbaaa80u, 0x4bbaaa50u, 0x6bbaaa5du}) {
                 CHECK(free(id));
                 press(id);
             }
@@ -1153,15 +1153,17 @@ void TestWithThread(cSC4MySimWinProc* proc, HostImpl& host, SimHooks& sim, FakeW
             proc->SetCurrentSim(0, false, false);
             proc->Hide();
         });
-        CHECK(host.toolChanges == changes + 4 && (tools(carol) == std::array{before[0] + 1, before[1] + 2, before[2] + 1}) && alice.dispatchTools == 0);
+        CHECK(host.toolChanges == changes + 5 && (tools(carol) == std::array{before[0] + 1, before[1] + 2, before[2] + 2}) && alice.dispatchTools == 0);
         show(carol);
         before = tools(twin);
         whileBusy([&] {
             platform::CityCall([&] { host.agent.sims = {&alice, &bob, &twin}; });
-            for (const std::uint32_t id : {0x2bbaaa79u, 0x8bbaaa80u, 0x4bbaaa50u}) press(id);
+            for (const std::uint32_t id : {0x2bbaaa79u, 0x8bbaaa80u, 0x4bbaaa50u, 0x6bbaaa5du}) press(id);
         });
         CHECK(tools(twin) == before);
-        show(carol);
+        platform::CityCall([&] { host.agent.sims = {&alice, &carol}; });
+        proc->GetCurrentSims();
+        Settle();
     }
     {
         const platform::CityReleaseWindow window;

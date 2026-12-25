@@ -328,6 +328,10 @@ struct Drive {   // a tool of its own, a vehicle and new windows
         host.viewWin = &view;
     }
     void Start(cSC4Automaton* vehicle) {
+        MakeWindows();
+        Enter(vehicle);
+    }
+    void MakeWindows() {
         dash = new FakeGenWindow(&host.mgr);
         help = new FakeGenWindow(&host.mgr);
         speed = new gz::cGZWinKnob(&host.mgr);
@@ -337,6 +341,8 @@ struct Drive {   // a tool of its own, a vehicle and new windows
         dash->ChildAdd(speed);
         dash->ChildAdd(right);
         host.scripts = {{0x4bcb938a, dash}, {0xec1a5cbf, help}};
+    }
+    void Enter(cSC4Automaton* vehicle) {   // cSC4AutomataManager::EnterPlayerDriveView
         tool = new cSC4ViewInputControlPlayerDrive();
         tool->AddRef();
         tool->Init();
@@ -478,6 +484,21 @@ void DriveOnSimThread(Host& host, IAutomatonHost& automata) {
     replies.Run();
     hooks.tool = nullptr;
     four.End();
+
+    // The simulation thread starts a drive (the My Sim panel's U-Drive button): the vehicle is driven at once, the windows come with the replies.
+    Drive five(host, automata);
+    five.MakeWindows();
+    std::atomic<bool> entered{false};
+    {
+        const platform::CityReleaseWindow free;
+        platform::CityCall([&] { five.Enter(five.car); entered = platform::OnSimThread(); });
+        CHECK(Within([&] { return entered.load(); }) && !five.tool->DashboardWindow());
+        replies.Run();
+        CHECK(!platform::OwnsCityLock() && five.tool->DashboardWindow() == five.dash && five.view.GetChildCount() == 2);
+    }
+    CHECK(five.tool->DrivenAutomaton() == five.car);
+    five.End();
+    CHECK(!five.tool && five.view.GetChildCount() == 0);
     CHECK(host.wrongSide == 0);
     platform::CityShutdownRelease();
 }

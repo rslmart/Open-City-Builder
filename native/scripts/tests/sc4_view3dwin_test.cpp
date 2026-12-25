@@ -2623,9 +2623,8 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         for (const std::uint32_t id : {0x2988bc85u, 0x4988bc6au, 0xc988bc79u, 0x8988bc94u}) CHECK(hears(gz::kBtnCmdOnChanged, id) && hears(gz::kBtnCmdActivated, id));
         for (const std::uint32_t id : {0x99887755u, 0xabc54125u, 0x49edf9b7u, 0x41u, 0x15200002u, 0x15200003u, 0x29d27ec0u, 0x49d27ed0u, 0x09d27eb0u, 0xaa9211b3u, 0xea6fa936u})
             CHECK(hears(gz::kBtnCmdActivated, id));
-        // the My Sims panel's sims, pages, dialogs and tools, which its own procedure judges; not U-Drive
-        for (const std::uint32_t id : {0x2bbaaa68u, 0x8a1f1dccu, 0xaa1f1e85u, 0x6a57da68u, 0xea57da69u, 0xca1f1e9bu, 0x2bbaaa79u, 0x4bbaaa50u, 0x8bbaaa80u}) CHECK(hears(gz::kBtnCmdActivated, id));
-        CHECK(!hears(gz::kBtnCmdActivated, 0x6bbaaa5d));
+        // the My Sims panel's sims, pages, dialogs, tools and drive, which its own procedure judges
+        for (const std::uint32_t id : {0x2bbaaa68u, 0x8a1f1dccu, 0xaa1f1e85u, 0x6a57da68u, 0xea57da69u, 0xca1f1e9bu, 0x2bbaaa79u, 0x4bbaaa50u, 0x8bbaaa80u, 0x6bbaaa5du}) CHECK(hears(gz::kBtnCmdActivated, id));
     }
     platform::ToolReplyQueue().Run();
     CHECK(mgr.capture == nullptr);

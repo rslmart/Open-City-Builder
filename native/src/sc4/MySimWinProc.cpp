@@ -346,14 +346,6 @@ void cSC4MySimWinProc::WithSim(void (*call)(cISC4MySim&), bool tool) const {
     else if (g_host) g_host->ChangeTools(std::move(work));
 }
 
-// Port: the current sim for a tool or a dialog, which are the main thread's, with the city. What waits for the city comes first, and may show
-// another one in its place: the click was for the one that was shown.
-cISC4MySim* cSC4MySimWinProc::SimInTurn() const {
-    const ShownSim clicked = sims_[currentSim_];
-    platform::FinishToolEvents();
-    return clicked.Find();
-}
-
 // ---- command handling ------------------------------------------------------------------------------------------------
 
 // @ 0x100316192. The panel's own commands select a sim slot / a page or switch the small, large and stat layouts; the
@@ -399,7 +391,7 @@ bool cSC4MySimWinProc::DoWinProcMessage(cIGZWin* window, cGZMessage& message) {
                     if (cIGZWinMgr* manager = g_host ? g_host->WindowManager() : nullptr) {
                         if (panel) manager->GZSetFocus(panel);
                     }
-                    if (cISC4MySim* sim = SimInTurn()) sim->EnterUDriveIt();
+                    WithSim([](cISC4MySim& sim) { sim.EnterUDriveIt(); }, true);   // port: the drive's windows come by its replies
                     break;
                 case 0x8a1f1e93: case 0xaa90b2c9:
                     large = true;
