@@ -1159,6 +1159,9 @@ bool gQuit = false;   // ends the main loop (the window's close button, the game
 void Quit() { gQuit = platform::ToolEventQueue().quit = true; }
 
 std::uint32_t gTurnCauses = 0;   // of the last turn (platform/TurnCause.h)
+// ... and how it has the city, for the perf log. load, loop: it had it already, after a load or a script's loop; ask: asked for before the frame;
+// try: taken in it; loader: the model loader holds the picture that it was for.
+const char* gTurnHow = "";
 
 // SC4_FRAMEPROF (stderr) / SC4_PERFLOG=<file>: milliseconds spent in each part of every frame, the time since the previous
 // frame began (it includes presenting and the window events), the draw count and the city view's scroll state.
@@ -1218,7 +1221,7 @@ struct FrameLaps {
         }
         if (!native::g_moveHeld.empty()) scene += " moveheld=" + std::exchange(native::g_moveHeld, {});
         if (platform::CityWorkerExists() && platform::NoCity()) scene += " state=nocity";
-        if (turn && platform::CityLockData().loop) scene += " turncause=" + platform::TurnCauseNames(gTurnCauses);
+        if (turn && platform::CityLockData().loop) scene += " turncause=" + platform::TurnCauseNames(gTurnCauses) + " how=" + gTurnHow;
         const std::string waits = platform::CityWaitFields();   // last: the fields above take locks that are counted
         platform::PerfNote("frame %6.1f ms%s |%s draws %u%s rbutton %d%s%s%s%s", interval, interval > 25 ? " SLOW" : "", line.c_str(),
                            total - draws, state, int(rightButton), lock, waits.c_str(), turns, scene.c_str());
@@ -1332,7 +1335,7 @@ void PrepareScene(bool mayRelease) {
     if (platform::CityLockData().turns && platform::CityLockData().stepsHere && platform::CityLockData().nest == 1) {   // (no dialog's frame)
         // A turn that the picture does not need ends here: it is the last step's.
         gTurnCauses |= render->PictureCauses() | render->DrawingCauses();
-        if (native::NativeModelLoaderHoldsPicture()) gTurnCauses &= ~platform::kLoadCauses;
+        if (native::NativeModelLoaderHoldsPicture()) gTurnCauses &= ~platform::kLoadCauses, gTurnHow = "loader";
         // (In a draw pause no picture of an ordinary frame follows: what the step has published stays whole for the one after it.)
         if (!(gTurnCauses & platform::kPictureCauses) || native::GraphicsDrawPaused()) {
             render->LeaveView();
@@ -1587,10 +1590,12 @@ void Frame(bool ordinary) {   // ordinary: one of the game's own loop, or of a s
         TakeLeft();
         look();   // the input may have left the city
     }
+    const char* const how = platform::OwnsCityLock() ? platform::HandOverDue() ? "load" : "loop" : platform::CityLockData().asked ? "ask" : "try";
     const bool turn = platform::CityBeginFrame(byTurns, wants, patient);
     gLaps.turn = turn && !platform::NoCity();   // a frame without a city has it, and is no turn
     if (turn) {
         gTurnCauses = causes | platform::CityCauses().exchange(0);
+        gTurnHow = how;
         native::HandleToolEvents();   // the mouse's events of before this turn
         if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal) {
             PlanFrameStart();
