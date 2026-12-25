@@ -158,11 +158,14 @@ public:
         return pages_.capacity() * sizeof pages_[0] + quadrants_.capacity() * sizeof quadrants_[0] + models_.capacity() * sizeof models_[0] +
                calls_.capacity() * sizeof calls_[0] + cells_.Bytes();
     }
-    // named(texture) for each ground texture drawn at this zoom. The others forget theirs: their next draw looks it up anyway.
+    // named(texture) for each ground texture drawn at this zoom, or ready for it. The others forget theirs: their next draw looks it up
+    // anyway.
     template <class Fn>
     void KeepZoom(int zoom, Fn&& named) {
         for (std::size_t at = 0; at < cells_.size(); ++at) {
             GroundCell& cell = cells_[at];
+            if (static_cast<int>(cell.ready.zoom) != zoom) cell.ready.zoom = GroundCell::kNoView, cell.ready.texture = 0;
+            else if (cell.ready.texture != 0) named(cell.ready.texture);
             if (cell.texture == 0) continue;
             if (static_cast<int>(cell.zoom) == zoom) {
                 named(cell.texture);

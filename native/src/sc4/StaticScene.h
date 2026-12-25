@@ -356,6 +356,7 @@ private:
             }
             cells->cells.emplace_back(at, cell);
             cells->uses.Add(cell.texture);
+            cells->uses.Add(cell.ready.texture);
         };
         work_.swap(changed_);   // a draw may report changes, also of its own model: that one is still marked
         for (const std::uint32_t at : work_) {

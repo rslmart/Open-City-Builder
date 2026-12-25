@@ -93,6 +93,8 @@ struct AppStartupHooks {
     std::function<IVideoOptionStore*()> createVideoOptionStore;
     // the texture binding factory (service 0x1ac0e11a) is told the new driver
     std::function<void(gd::cIGZGDriver* driver)> setTextureBindingDriver;
+    // port: what is unused may go (message 0xba44eb51), on the city's owner, after the resource manager's collection
+    std::function<void()> releaseUnusedTextures;
     // the managers Init creates and initialises, called where the original calls their Init: (class name, object)
     // names: cSC4GlyphTextureManager, cSCStringDetokenizer, cSLWinLocationSaver, cSC4FeatureManager, cSC4ToolTipManager,
     // cSC4MissingPluginDataReporter, cSC4Nation, cSC4TutorialRegistry

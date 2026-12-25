@@ -1,5 +1,4 @@
 #include "platform/LiveCount.h"
-#include "platform/PerfLog.h"
 #include "platform/CityLock.h"
 #include "platform/Painting.h"
 #include "platform/PerfLog.h"
@@ -129,6 +128,8 @@ struct TextureBinding {
     std::uint32_t group = 0, instance = 0;   // the key it was asked for (the binding factory's GetTextureKey)
     TextureBinding* lit = nullptr;   // its lit twin (SwappedTexture), which it holds
     TextureHold hold;
+    std::size_t bytes = 0;   // of its texture
+    bool own = false;        // the main thread's cache, not the city's
 };
 using TextureRecords = std::map<std::pair<std::uint32_t, std::uint32_t>, std::unique_ptr<TextureBinding>>;
 TextureRecords& g_textureRecords = *new TextureRecords;   // never destroyed: a model resource may end after the statics
@@ -156,6 +157,7 @@ void LoadTextureRecord(TextureBinding& slot, TextureKind kind) {
     platform::SimProfileScope lap("model texture: upload");
     const std::uint32_t id = CreateFshTexture(*g_driver, levels);
     CountTexture(kind, levels);
+    for (const s3d::FshLevel& level : levels) slot.bytes += level.Bytes();
     OCB_LIVE_INC("gltex_cached");   // a keyed cache's texture: the leak kits judge gltex less these
     static const char* only = std::getenv("SC4_GDONLYTEX");   // debug: draw only the meshes of this FSH instance
     if (only && std::strtoul(only, nullptr, 16) == instance) gd::cGLGDriver::SetDebugOnlyTexture(id);
@@ -172,9 +174,10 @@ TextureBinding* TextureRecord(std::uint32_t group, std::uint32_t instance, Textu
         slot = std::make_unique<TextureBinding>();
         slot->group = group;
         slot->instance = instance;
+        slot->own = own;
         LoadTextureRecord(*slot, kind);
     }
-    slot->hold.since = platform::PerfNowMs();
+    slot->hold.used = true;
     return slot.get();
 }
 // For who keeps the number alone (walls, foundations, signs, pylons, decals, effects, the region's clouds, previews): it stays good.
@@ -238,6 +241,7 @@ struct LotTexture {
     sc4::CellTextureBinding binding;
     bool told = false;   // the drawing's table has it (app/NativeSceneTextures.h)
     TextureHold hold;    // uses: the binding's own count
+    std::size_t bytes = 0;
 };
 std::map<std::uint32_t, std::unique_ptr<LotTexture>>& g_lotTextures = *new std::map<std::uint32_t, std::unique_ptr<LotTexture>>;   // as g_textureRecords
 const sc4::CellTextureBinding* LotTextureBinding(std::uint32_t instance) {
@@ -254,6 +258,7 @@ const sc4::CellTextureBinding* LotTextureBinding(std::uint32_t instance) {
                 if (s3d::HasAlphaBits(info)) slot->binding.hasAlpha = true;
                 const std::uint32_t id = CreateFshTexture(*g_driver, levels);
                 CountTexture(TextureKind::Lot, levels);
+                for (const s3d::FshLevel& level : levels) slot->bytes += level.Bytes();
                 OCB_LIVE_INC("gltex_cached");   // a keyed cache's texture: the leak kits judge gltex less these
                 slot->ids.push_back(id);
             }
@@ -261,7 +266,7 @@ const sc4::CellTextureBinding* LotTextureBinding(std::uint32_t instance) {
         slot->binding.frames = slot->ids.empty() ? nullptr : slot->ids.data();
         slot->binding.frameCount = static_cast<std::uint32_t>(slot->ids.size());
     }
-    slot->hold.since = platform::PerfNowMs();
+    slot->hold.used = true;
     if (!slot->told && platform::SimThreadActive()) {
         slot->told = true;
         g_sceneTextures.Set({kLotTextureGroup, instance}, {slot->ids, slot->binding.hasAlpha});
@@ -508,7 +513,6 @@ public:
 
 private:
     ~ResModel() override {
-        platform::AssertCityOwner("~ResModel");
         for (s3d::cS3DVertexArray* array : vertexArrays_) array->Release();
         for (const std::vector<s3d::cS3DMaterial>& frame : frameMaterials_)
             for (const s3d::cS3DMaterial& material : frame)
@@ -1460,63 +1464,72 @@ void LoadWantedTextures() {
     for (const scene::TextureKey& key : g_sceneTextures.TakeWanted()) LoadSceneTexture(key);
 }
 void HoldModelTexture(std::uint64_t binding, int by) {
-    if (binding) reinterpret_cast<TextureBinding*>(binding)->hold.uses += by;
+    auto* texture = reinterpret_cast<TextureBinding*>(binding);
+    if (!texture) return;
+    if (!texture->own) platform::AssertCityOwner("HoldModelTexture");
+    texture->hold.uses += by;
 }
-// Every second, before the turn's picture (a picture that names a deleted texture is made anew in the same turn: cTextureQueue::Freed).
-// Few at a time: the rest goes in the next turns.
+namespace {
+struct TexturePass {   // over the caches (app/TextureHold.h): the city's
+    bool models = false, lots = false;                   // what is still to go over
+    std::pair<std::uint32_t, std::uint32_t> model = {};  // where the next piece goes on
+    std::uint32_t lot = 0;
+    std::size_t count = 0, bytes = 0;   // that went
+    double longest = 0.0;               // piece, ms
+} g_texturePass;
+}  // namespace
+// Message 0xba44eb51, on the city's owner. With the simulation thread that is not the thread that draws: it only starts the pass.
+void AskTextureRelease() {
+    platform::AssertCityOwner("AskTextureRelease");
+    if (!g_texturePass.models && !g_texturePass.lots) g_texturePass = {true, true};
+}
+// In each turn of the main thread, which draws and owns the textures: a piece of the pass, before the turn's picture (a picture that
+// names a deleted texture is made anew in the same turn: cTextureQueue::Freed).
 void ReleaseUnusedTextures() {
     platform::AssertCityOwner("ReleaseUnusedTextures");
     platform::AssertMainSide("ReleaseUnusedTextures");
-    constexpr double kEveryMs = 1000.0;
-    constexpr std::size_t kAtOnce = 256;
-    static double next = 0.0;
-    const double now = platform::PerfNowMs();
-    if (!g_driver || now < next) return;
+    TexturePass& pass = g_texturePass;
+    if (!g_driver || (!pass.models && !pass.lots)) return;
+    TexturePiece piece;
     const int zoom = TextureZoom();
     cStaticScene* statics = CityRenderer() ? CityRenderer()->Statics() : nullptr;
     if (statics) statics->FreeFinished();
-    std::vector<std::uint32_t> gone;
-    std::size_t models = 0, lots = 0;
-    for (auto at = g_textureRecords.begin(); at != g_textureRecords.end() && gone.size() < kAtOnce;) {
-        TextureBinding& binding = *at->second;
-        if (binding.id == 0 || !binding.hold.Gone(scene::TextureUses::Named(binding.id), zoom, now)) {   // a missing one costs nothing
-            ++at;
-            continue;
-        }
-        gone.push_back(binding.id);
-        if (binding.lit) --binding.lit->hold.uses;
-        at = g_textureRecords.erase(at);
-        ++models;
-    }
+    const auto drop = [&](const std::uint32_t* ids, std::size_t count, std::size_t bytes) {
+        g_driver->DeleteTextures(static_cast<int>(count), ids);
+        for (std::size_t i = 0; i < count; ++i) OCB_LIVE_DEC("gltex_cached");
+        piece.Took(count);
+        pass.count += count;
+        pass.bytes += bytes;
+    };
+    if (pass.models)
+        pass.models = !SweepTextures(g_textureRecords, pass.model, piece, [&](const auto&, TextureBinding& binding) {
+            if (binding.id == 0 || !binding.hold.Gone(scene::TextureUses::Named(binding.id), zoom)) return false;   // a missing one costs nothing
+            if (binding.lit) --binding.lit->hold.uses;
+            drop(&binding.id, 1, binding.bytes);
+            return true;
+        });
     std::set<std::uint32_t> drawn;   // by the drawing's own ground textures
     bool asked = false;
-    for (auto at = g_lotTextures.begin(); at != g_lotTextures.end() && gone.size() < kAtOnce;) {
-        LotTexture& lot = *at->second;
-        const auto held = [&] {
-            return std::any_of(lot.ids.begin(), lot.ids.end(), [&](std::uint32_t id) { return scene::TextureUses::Named(id) || drawn.count(id) != 0; });
-        };
-        lot.hold.uses = lot.binding.uses;
-        bool goes = !lot.ids.empty() && lot.hold.Gone(held(), zoom, now);
-        if (goes && !std::exchange(asked, true) && statics) {
-            statics->drawing.KeepZoom(zoom, [&](std::uint32_t id) { drawn.insert(id); });
-            goes = lot.hold.Gone(held(), zoom, now);
-        }
-        if (!goes) {
-            ++at;
-            continue;
-        }
-        gone.insert(gone.end(), lot.ids.begin(), lot.ids.end());
-        if (lot.told) g_sceneTextures.Forget({kLotTextureGroup, at->first});
-        at = g_lotTextures.erase(at);
-        ++lots;
-    }
-    if (gone.size() < kAtOnce) next = now + kEveryMs;
-    if (gone.empty()) return;
-    g_driver->DeleteTextures(static_cast<int>(gone.size()), gone.data());
-    for (std::size_t i = 0; i < gone.size(); ++i) OCB_LIVE_DEC("gltex_cached");
-    if (platform::PerfLogOn())
-        platform::PerfNote("textures released: %zu of models and networks, %zu of lots; kept %zu and %zu; zoom %d, %.2f ms", models, lots, g_textureRecords.size(),
-                           g_lotTextures.size(), zoom, platform::PerfNowMs() - now);
+    if (!pass.models && pass.lots)
+        pass.lots = !SweepTextures(g_lotTextures, pass.lot, piece, [&](std::uint32_t instance, LotTexture& lot) {
+            const auto held = [&] {
+                return std::any_of(lot.ids.begin(), lot.ids.end(), [&](std::uint32_t id) { return scene::TextureUses::Named(id) || drawn.count(id) != 0; });
+            };
+            lot.hold.uses = lot.binding.uses;
+            bool goes = !lot.ids.empty() && lot.hold.Gone(held(), zoom);
+            if (goes && !std::exchange(asked, true) && statics) {   // the drawing may have changed since the last piece
+                statics->drawing.KeepZoom(zoom, [&](std::uint32_t id) { drawn.insert(id); });
+                goes = lot.hold.Gone(held(), zoom);
+            }
+            if (!goes) return false;
+            drop(lot.ids.data(), lot.ids.size(), lot.bytes);
+            if (lot.told) g_sceneTextures.Forget({kLotTextureGroup, instance});
+            return true;
+        });
+    pass.longest = std::max(pass.longest, piece.Ms());
+    if (!pass.models && !pass.lots && platform::PerfLogOn())
+        platform::PerfNote("textures released: %zu, %.1f MB; longest piece %.2f ms; kept %zu of models and networks, %zu of lots", pass.count,
+                           static_cast<double>(pass.bytes) / 1048576.0, pass.longest, g_textureRecords.size(), g_lotTextures.size());
 }
 const scene::Texture* SceneTexture(const scene::TextureKey& wanted, scene::TextureKey& drawn, const scene::Handle& asker) {
     return g_sceneTextures.Ask(wanted, drawn, asker, [](const scene::TextureKey& key) {

@@ -1,9 +1,12 @@
 // When a cached texture of the models, networks and lots is deleted (app/TextureHold.h), and what the drawing's records name
 // (render/scene/TextureUses.h): tapes, their copies and moves, and the ground textures.
 #include <cstdio>
+#include <map>
+#include <memory>
 #include <set>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "app/TextureHold.h"
 #include "render/scene/StaticDrawing.h"
@@ -13,23 +16,45 @@ static int failures = 0;
 
 int main() {
     using native::TextureHold;
-    constexpr double kKept = TextureHold::kKeptMs;
-    {   // a model's: by its uses, and a while longer
+    {   // a model's: gone when two passes in a row find no use of it, and nobody looked it up in between
         TextureHold hold;
-        hold.uses = 1;
-        CHECK(!hold.Gone(false, 3, 100 * kKept));
-        hold.uses = 0;
-        CHECK(!hold.Gone(false, 3, 101 * kKept - 1) && hold.Gone(false, 3, 101 * kKept));
-        CHECK(!hold.Gone(true, 3, 200 * kKept) && !hold.Gone(false, 3, 201 * kKept - 1));   // a record of the drawing still names it
+        CHECK(!hold.Gone(false, 3) && hold.Gone(false, 3));   // just looked up
+        hold.used = true, hold.uses = 1;
+        CHECK(!hold.Gone(false, 3) && !hold.Gone(false, 3) && !hold.Gone(false, 3));
+        hold.uses = 0;   // let go since the last pass: a picture used it since then
+        CHECK(!hold.Gone(false, 3));
+        hold.used = true;   // looked up
+        CHECK(!hold.Gone(false, 3) && hold.Gone(false, 3));
+        CHECK(!hold.Gone(true, 3) && !hold.Gone(false, 3) && hold.Gone(false, 3));   // a record of the drawing still names it
         hold.pinned = true;
-        CHECK(!hold.Gone(false, 3, 900 * kKept));
+        CHECK(!hold.Gone(false, 3) && !hold.Gone(false, 3));
     }
     {   // a network's: while the view has the zoom it was last looked up at
         TextureHold hold;
         hold.zoom = 3;
-        CHECK(!hold.Gone(false, 3, 10 * kKept) && !hold.Gone(false, 4, 11 * kKept - 1));
-        CHECK(!hold.Gone(false, 3, 11 * kKept - 1) && !hold.Gone(false, 4, 11 * kKept));   // there and back in time
-        CHECK(hold.Gone(false, 4, 12 * kKept) && hold.Gone(false, -1, 12 * kKept));        // another zoom; the city is closed
+        CHECK(!hold.Gone(false, 3) && !hold.Gone(false, 3) && !hold.Gone(false, 4));
+        CHECK(!hold.Gone(false, 3) && !hold.Gone(false, 4));   // there and back
+        CHECK(hold.Gone(false, 4) && hold.Gone(false, -1));    // another zoom; the city is closed
+    }
+    {   // a pass in pieces: the counter or the clock ends one, the next goes on from there, and each takes at least one entry
+        using native::TexturePiece;
+        std::map<int, std::unique_ptr<int>> cache;
+        for (int i = 1; i <= 5; ++i) cache[i] = std::make_unique<int>(i);
+        std::vector<int> seen;
+        int at = 0;
+        const auto sweep = [&](double ms, std::size_t textures) {
+            TexturePiece piece(ms, textures);
+            return native::SweepTextures(cache, at, piece, [&](int key, int& value) {
+                seen.push_back(key);
+                if (value % 2 == 0) return false;
+                piece.Took(1);
+                return true;
+            });
+        };
+        CHECK(!sweep(1e9, 2) && (seen == std::vector<int>{1, 2, 3}) && at == 4);   // two textures went
+        CHECK(sweep(1e9, 2) && (seen == std::vector<int>{1, 2, 3, 4, 5}) && at == 0 && cache.size() == 2);
+        CHECK(!sweep(0.0, 100) && (seen.size() == 6) && at == 4);   // no time: one entry
+        CHECK(sweep(0.0, 100) && seen.size() == 7 && at == 0);
     }
     using scene::TextureUses;
     {   // a tape names its textures until it is cleared; a copy names them too, a move does not count
@@ -60,6 +85,8 @@ int main() {
             cell.present = true;
             cell.zoom = static_cast<std::uint8_t>(thing == 1 ? 2 : 4);
             cell.texture = 30 + thing;
+            cell.ready.zoom = static_cast<std::uint8_t>(thing == 0 ? 4 : 2);
+            cell.ready.texture = 40 + thing;
             cells->cells.emplace_back(thing, cell);
             cells->uses.Add(cell.texture);
         }
@@ -72,7 +99,8 @@ int main() {
         CHECK(!TextureUses::Named(30));
         std::multiset<std::uint32_t> named;
         drawing.KeepZoom(4, [&](std::uint32_t id) { named.insert(id); });
-        CHECK((named == std::multiset<std::uint32_t>{30, 32}));
+        CHECK((named == std::multiset<std::uint32_t>{30, 32, 40}));   // the one a step made ready for this zoom too
+        CHECK(drawing.Cell(0)->ready.texture == 40 && drawing.Cell(1)->ready.texture == 0 && drawing.Cell(1)->ready.zoom == scene::GroundCell::kNoView);
         CHECK(drawing.Cell(1)->texture == 0 && drawing.Cell(1)->zoom == scene::GroundCell::kNoView && drawing.Cell(0)->texture == 30);
         drawing.Drop();
         freeReturned();

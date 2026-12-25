@@ -187,9 +187,6 @@ void RecordDraws(bool locked, std::uint8_t alpha, std::uint8_t combineMode, bool
             const scene::GroundCell last = std::exchange(cell, now);
             cell.KeepOf(last);
             CHECK(!told.ReadRecord(true, changes, false, now));   // nothing more to tell
-        } else if (step == 2) {   // only the ground changed: the model has no texture any more, so the drawing looks it up again
-            for (sc4::cSC4CellTextureModel* model : {&live, &told}) model->SetupVertices(true, true, nullptr, nullptr);
-            CHECK(told.ReadRecord(true, changes, false, cell) && !cell.keeps && cell.zoom == scene::GroundCell::kNoView);
         }
         if (step == 5) {   // its lot was locked (LotCellLocked): the texture stays that of the zoom it was drawn in, not the one of step 3
             for (sc4::cSC4CellTextureModel* model : {&live, &told}) model->SetupVertices(true, true, nullptr, nullptr);

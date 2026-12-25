@@ -54,6 +54,7 @@ struct Models final : IMoverModels {
         out.altitude = look.height;
         return true;
     }
+    void ReadyCell(scene::GroundCell& cell, int) override { cell.ready.texture = 900; }
 } models;
 
 struct City {
@@ -302,6 +303,21 @@ void Held(const std::string& log) {
     for (SC43DGridElement* e : city.elements) delete dynamic_cast<Look*>(e->model);
 }
 
+// The texture that a step made ready for a ground texture is named while the packet that brings it is on its way (app/TextureHold.h).
+void Ready() {
+    auto owned = std::make_unique<cStaticScene>(models);
+    cStaticScene& scene = *owned;
+    City city(4, scene);
+    dynamic_cast<Look*>(city.Add(0, 0, 0)->model)->cell = true;
+    SC4DrawContext recorder;
+    CHECK(scene.Extract(*city.grid, nullptr, false, &recorder, true) && scene::TextureUses::Named(900));
+    CHECK(scene.drawing.Acquire());
+    scene.FreeReplaced();
+    CHECK(!scene::TextureUses::Named(900));
+    owned.reset();
+    for (SC43DGridElement* e : city.elements) delete dynamic_cast<Look*>(e->model);
+}
+
 // The tables by a thing's number grow a page at a time: an entry stays where it is, and the count is of whole pages.
 void Paged() {
     constexpr std::size_t kPage = scene::PagedTable<std::uint64_t>::kPage;
@@ -458,6 +474,7 @@ int main(int argc, char** argv) {
         Memory(log);
         Held(log);
         Paged();
+        Ready();
     }
     std::filesystem::remove(log);
     if (failures == 0) std::printf("sc4_staticscene: all checks passed\n");
