@@ -112,6 +112,7 @@ void Rides(Host& host) {
         return context.calls;
     };
     CHECK(update(5) == "(5)" && update(5) == "0(5)" && update(5) == "00(5)" && update(0) == "0000");
+    effect.Stop(1);   // frees the particles, as the effects manager's Shutdown does (a transition of 0 lets them run out)
     host.fake.calls = nullptr;
     host.createdModels.clear();
     host.madeEffects.clear();

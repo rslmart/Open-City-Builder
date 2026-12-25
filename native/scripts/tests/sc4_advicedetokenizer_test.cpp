@@ -492,6 +492,7 @@ void TestNameFonts() {
 
     gCityNameFont = nullptr;
     gz::SetWinCtrlMgr(nullptr);
+    controls.Shutdown();   // releases the strings it was given
     SetAdviceDetokenizerHost(nullptr);
 }
 

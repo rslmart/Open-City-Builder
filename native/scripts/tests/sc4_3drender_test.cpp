@@ -3792,6 +3792,7 @@ int main() {
                 break;
             }
         }
+        FreeGround(ground);
     }
 
     // ---- TakeSnapshot: the driver extension copies the whole viewport; none -> false ------------------

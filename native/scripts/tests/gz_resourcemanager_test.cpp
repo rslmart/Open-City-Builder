@@ -544,7 +544,8 @@ int main() {
         cache->Release();
     }
 
-    std::filesystem::remove_all(dir);
+    std::error_code left;   // Windows removes no open file, and perf.log stays open until the end
+    std::filesystem::remove_all(dir, left);
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::puts("gz_resourcemanager: all tests passed");
     return 0;
