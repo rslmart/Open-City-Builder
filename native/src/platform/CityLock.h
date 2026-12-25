@@ -202,6 +202,11 @@ inline bool OwnsCityLock() {
     if (!s.worker.load(std::memory_order_acquire)) return OnMainThread();
     return s.owner.load(std::memory_order_relaxed) == std::this_thread::get_id();
 }
+// Whether there is a simulation thread that makes the city's steps (app/NativeSimThread.cpp).
+inline bool CityHasSteps() { return CityWorkerExists() && CitySimThreadMode() == SimThreadMode::Normal; }
+// Whether a window's tick does its work on the city itself: in a step, and where none comes (the mod off, lockstep, a tutorial city, a
+// dialog); not in a turn, whose steps do it.
+inline bool TickHasCity() { return OwnsCityLock() && !(CityLockData().stepsHere && OnMainThread()); }
 inline void SetCityReacquireHook(void (*hook)(), void (*before)() = nullptr) {
     CityLockData().reacquireHook = hook;
     CityLockData().beforeHook = before;
@@ -511,11 +516,11 @@ struct CityNamedScope {
 };
 
 // The one way for the main thread to have the whole city with the simulation stopped, for what cannot be done beside it: a save,
-// a load, leaving the city, quit, obliterate, a dialog, a typed cheat, a test script's city verb, a running Lua script's tick
-// (app/ScriptTick.h). It is the blocking take (the tick under way ends at its next budget check) and a park scope, nothing else. It
-// lasts for the scope, however that is left, and gives back what it took; inside another one, or where this thread has the city already,
-// it only parks. SC4_PERFLOG: excl=name with its duration, once a use. Main thread (lockstep: a dialog of a tick runs on the worker,
-// which has the city then).
+// a load, leaving the city, quit, obliterate, a dialog, a typed cheat, a tool on the whole terrain, a test script's city verb, a
+// running Lua script's tick (app/ScriptTick.h). It is the blocking take (the tick under way ends at its next budget check) and a park
+// scope, nothing else. It lasts for the scope, however that is left, and gives back what it took; inside another one, or where this
+// thread has the city already, it only parks. SC4_PERFLOG: excl=name with its duration, once a use. Main thread (lockstep: a dialog of
+// a tick runs on the worker, which has the city then).
 class CityExclusive {
 public:
     explicit CityExclusive(const char* name) : name_(name) {

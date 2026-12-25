@@ -38,12 +38,11 @@ public:
     virtual void SetTokenReplacementValue(const cIGZString& token, const cIGZString& value);   // @ 0x10005d6e2
     virtual void SetTokenReplacementMethod(const cIGZString& token, DetokenizeMethod method, void* context);   // @ 0x10005d962
     virtual void AddUnknownTokenReplacementMethod(DetokenizeMethod method, void* context, bool add);   // @ 0x10005db18
-    virtual bool Detokenize(const cIGZString& in, cIGZString& out) { return PerformDetokenize(in, out); }   // @ 0x10005dbd6
+    // Port: the clean mode is an argument (the original's is a member, set and reset by 0x10005e5ae): two threads convert with one detokenizer.
+    virtual bool Detokenize(const cIGZString& in, cIGZString& out, bool htmlClean = false) { return PerformDetokenize(in, out, htmlClean); }   // @ 0x10005dbd6
     virtual bool Detokenize(const cGZPersistResourceKey& key, cIGZString& out);   // @ 0x10005dbe4
-    virtual void SetHTMLCleanMode(bool on) { htmlClean_ = on; }                // @ 0x10005e5ae
-    virtual bool GetHTMLCleanMode() const { return htmlClean_; }               // @ 0x10005e5b8
-    virtual bool PerformDetokenize(const cIGZString& in, cIGZString& out);     // @ 0x10005df3a
-    virtual bool ConvertToken(const cRZString& token, cRZString& out);         // @ 0x10005de2e
+    virtual bool PerformDetokenize(const cIGZString& in, cIGZString& out, bool htmlClean);   // @ 0x10005df3a
+    virtual bool ConvertToken(const cRZString& token, cRZString& out, bool htmlClean);       // @ 0x10005de2e
 
     static void MakeHTMLClean(cIGZString& text);                               // @ 0x10005dc72
 
@@ -65,7 +64,6 @@ private:
     std::map<cRZString, cRZString, CaseInsensitiveStringCompare> values_;               // +0x10
     std::map<cRZString, tMethodDef, CaseInsensitiveStringCompare> methods_;             // +0x28
     std::set<tMethodDef, MethodLess> unknownMethods_;                                   // +0x40
-    bool htmlClean_ = false;                                                            // +0x58
 };
 
 // What the default tokens read from the running game.

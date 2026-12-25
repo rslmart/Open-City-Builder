@@ -7,6 +7,7 @@
 #include "sc4/FoundationModel.h"
 
 #include <map>
+#include "platform/CityLock.h"
 #include "platform/SimProfile.h"
 #include "platform/PerfLog.h"
 #include "platform/Unwired.h"
@@ -293,6 +294,8 @@ bool cSC4ModelMaker::Init() {
 
 bool cSC4ModelMaker::Shutdown() {
     if (!initialized_) return true;
+    filterWalk_.clear();
+    filterWaits_ = false;
     if (animationCoordinator_) {
         animationCoordinator_->Shutdown();
         animationCoordinator_->Release();
@@ -1035,6 +1038,18 @@ void cSC4ModelMaker::DoViewFilterChange(void* oldInfo, void* newInfo) {
     if (viewFilter_) viewFilter_->Release();
     viewFilter_ = filter;
     if (deferViewUpdate_ || !occupantManager_) return;
+    // Port (mod "simthread"): the walk takes seconds in a full 512 city. The simulation thread makes it in pieces (FilterWalkPiece), but a
+    // picture of the region wants the city whole, and so does who has stopped the simulation.
+    const platform::CityLockState& lock = platform::CityLockData();
+    if (platform::CityWorkerExists() && lock.mode == platform::SimThreadMode::Normal && lock.parkDepth == 0 && cityInitialized_ && !wholeCityNow_) {
+        int cellsX = 0, cellsZ = 0;
+        occupantManager_->GetOccupantManagerCellCount(cellsX, cellsZ);
+        filterWalk_.assign(static_cast<std::size_t>(cellsX) * static_cast<std::size_t>(cellsZ), 1);
+        filterWaits_ = true;
+        return;
+    }
+    filterWalk_.clear();
+    filterWaits_ = false;
     OccupantList list;
     const double start = platform::PerfLogOn() ? platform::PerfNowMs() : 0.0;
     occupantManager_->GetOccupantsByOccupantManagerCells(list, nullptr, nullptr, modelFilter_, 0xffffffff);
@@ -1053,6 +1068,53 @@ void cSC4ModelMaker::DoViewFilterChange(void* oldInfo, void* newInfo) {
                                listed - start, shown - listed, platform::PerfNowMs() - shown);
     }
     (void)oldInfo;
+}
+
+// The occupants are listed anew for each cell, so none is kept that goes meanwhile; what comes meanwhile has asked the new filter already.
+// One that lies on several cells is set again, to the same. The terrain comes last, for the whole city as ever
+// (DoTerrainHidingForCells finds the covered cells only so) and as a piece of its own: 13 to 29 ms in a full 512 city.
+bool cSC4ModelMaker::FilterWalkPiece(double maxMs) {
+    if (filterWalk_.empty() || !occupantManager_) return false;
+    const double start = platform::PerfNowMs();
+    int cellsX = 0, cellsZ = 0;
+    occupantManager_->GetOccupantManagerCellCount(cellsX, cellsZ);
+    const auto walk = [&](int x0, int z0, int x1, int z1) {   // false: the time is up
+        for (int x = x0; x <= x1; ++x) {
+            for (int z = z0; z <= z1; ++z) {
+                char& waits = filterWalk_[static_cast<std::size_t>(x) * static_cast<std::size_t>(cellsZ) + static_cast<std::size_t>(z)];
+                if (!std::exchange(waits, 0)) continue;
+                const int cell[2] = {x + 0x40, z + 0x40};
+                OccupantList list;
+                occupantManager_->GetOccupantsByOccupantManagerCells(list, cell, cell, modelFilter_, 0xffffffff);
+                inViewIteration_ = true;
+                for (cISC4Occupant* occupant : list) OccupantFilterIterationFunction(occupant);
+                inViewIteration_ = false;
+                occupantManager_->ReleaseOccupantList(list);
+                const double spent = platform::PerfNowMs() - start;
+                if (spent >= maxMs || (spent >= 2.0 && platform::CityLockWanted())) return false;
+            }
+        }
+        return true;
+    };
+    const auto cellOf = [](int cityCell, int count) { return std::clamp(cityCell >> 2, 0, count - 1); };   // 64 m each
+    const bool cells = walk(cellOf(groundRect_.x0, cellsX), cellOf(groundRect_.z0, cellsZ), cellOf(groundRect_.x1, cellsX), cellOf(groundRect_.z1, cellsZ)) &&
+                      walk(0, 0, cellsX - 1, cellsZ - 1);
+    const double walked = platform::PerfNowMs();
+    const bool over = cells && walked - start < 2.0;   // else the next piece finds every cell done
+    if (over) {
+        filterWalk_.clear();
+        filterWaits_ = false;
+        DoTerrainHidingForCells({0, 0, citySizeX_ - 1, citySizeZ_ - 1}, false);
+    }
+    if (platform::PerfLogOn())
+        platform::PerfNote("model maker: view filter piece %.1f ms, terrain hiding %.1f ms%s", walked - start, platform::PerfNowMs() - walked, over ? ", the last" : "");
+    return over;
+}
+
+bool cSC4ModelMaker::FinishFilterWalk() {
+    if (!FilterWalkWaiting()) return false;
+    while (FilterWalkWaiting() && occupantManager_) FilterWalkPiece(1e9);
+    return true;
 }
 
 void cSC4ModelMaker::UpdateFocusOfBackgroundLoad() {

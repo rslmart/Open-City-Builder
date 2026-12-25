@@ -19,7 +19,8 @@ bool ToolTicks();   // one has something to do in the next pump; the city's owne
 // wants: whether the target's next tick would do anything (null: always). The pump itself reaches every target.
 void StartToolTick(cIGZMessageTarget2* target, std::uint32_t interval, bool (*wants)(cIGZMessageTarget2*) = nullptr);
 void StopToolTick(cIGZMessageTarget2* target, std::uint32_t interval = 0xffffffffu);   // 0xffffffff: whatever its interval
-// The same for the tools, which need the city alone: pumped in the frame, or with the simulation thread in the city's step.
+// The same for the tools, which need the city alone: pumped in the frame, or with the simulation thread in the city's step. With that thread
+// also for the data view and the mini map, which make there of the city what their windows show, without a turn.
 void StartStepTick(cIGZMessageTarget2* target, std::uint32_t interval);
 void StopStepTick(cIGZMessageTarget2* target, std::uint32_t interval = 0xffffffffu);
 void PumpStepTicks(int elapsedMs);

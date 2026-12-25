@@ -214,7 +214,7 @@ bool cSC4ViewInputControlQuery::Init() {
     if (IQueryView* view = host->QueryView()) showCoordinates_ = view->ShowCoordinates();
     tipEnabled_ = true;   // the city's owner's, as all of the tip but the callout
     platform::ToolReplyQueue().Make([this] { CreateCallout(); });   // port: the callout is the main thread's
-    if (network) CreateLegendWindows();
+    if (network) platform::ToolReplyQueue().Make([this, asked = legendUse_, use = legendUse_->load()] { if (*asked == use) CreateLegendWindows(); });
     return true;
 }
 
@@ -237,9 +237,10 @@ void cSC4ViewInputControlQuery::CreateCallout() {
 void cSC4ViewInputControlQuery::EndTip() {
     HideTip();
     tipEnabled_ = false;
-    // The call may wait there: it holds the tool. Made at once it must not: letting go of a tool that nobody counts would delete it.
-    platform::ToolReplyQueue().Make([this, kept = cRZAutoRefCount<cSC4ViewInputControl>(platform::OnSimThread() ? this : nullptr)]() mutable {
+    // The call waits (Shutdown): it holds the tool.
+    platform::ToolReplyQueue().Make([this, kept = cRZAutoRefCount<cSC4ViewInputControl>(this)]() mutable {
         DeleteCallout();
+        DeleteLegendWindows();
         // Without the city its count is not this thread's: the city's owner lets the tool go.
         platform::ToolEventQueue().Return([kept = std::move(kept)] {});
     });
@@ -297,6 +298,22 @@ void cSC4ViewInputControlQuery::CreateLegendWindows() {
     created->Release();
 }
 
+void cSC4ViewInputControlQuery::DeleteLegendWindows() {   // Shutdown's part
+    IQueryHost* host = QueryHost();
+    if (legendMinimized_) {
+        if (host) host->DetachWinProc(legendMinimized_);
+        if (cIGZWin* viewWin = ViewWindow()) viewWin->ChildDelete(legendMinimized_);
+        legendMinimized_->Release();
+        legendMinimized_ = nullptr;
+    }
+    if (legendExpanded_) {
+        if (host) host->DetachWinProc(legendExpanded_);
+        if (cIGZWin* viewWin = ViewWindow()) viewWin->ChildDelete(legendExpanded_);
+        legendExpanded_->Release();
+        legendExpanded_ = nullptr;
+    }
+}
+
 cIGZWin* cSC4ViewInputControlQuery::LegendView::LegendPanel() { return tool ? tool->legendMinimized_ : nullptr; }
 cIGZWin* cSC4ViewInputControlQuery::LegendView::LegendMinimizedPanel() { return tool ? tool->legendExpanded_ : nullptr; }
 void cSC4ViewInputControlQuery::LegendView::UpdatePaths() { if (tool) tool->UpdatePaths(); }
@@ -309,25 +326,15 @@ void cSC4ViewInputControlQuery::LegendView::SetButtonToggleState(cIGZWin* dialog
 bool cSC4ViewInputControlQuery::Shutdown() {
     if (!initialized_) return true;
     IQueryHost* host = QueryHost();
-    // Port: on the simulation thread the callout and the timer are the main thread's, later. Elsewhere the original's order.
-    const bool later = platform::OnSimThread();
+    ++*legendUse_;
+    // Port: on the simulation thread, and ahead of a save, the callout, the legend and the timer are the main thread's, later. Elsewhere the original's order.
+    const bool later = platform::ToolReplies::Wait();
     if (later) {
         EndTip();
     } else {
         if (IQueryView* view = host ? host->QueryView() : nullptr) view->ClearTip(kTipOwner);
         DeleteCallout();
-    }
-    if (legendMinimized_) {
-        if (host) host->DetachWinProc(legendMinimized_);
-        if (cIGZWin* viewWin = ViewWindow()) viewWin->ChildDelete(legendMinimized_);
-        legendMinimized_->Release();
-        legendMinimized_ = nullptr;
-    }
-    if (legendExpanded_) {
-        if (host) host->DetachWinProc(legendExpanded_);
-        if (cIGZWin* viewWin = ViewWindow()) viewWin->ChildDelete(legendExpanded_);
-        legendExpanded_->Release();
-        legendExpanded_ = nullptr;
+        DeleteLegendWindows();
     }
     if (pathView_) {
         if (host && host->Renderer()) host->Renderer()->RemoveLayer(pathView_);

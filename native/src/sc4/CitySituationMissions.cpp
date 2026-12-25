@@ -120,9 +120,9 @@ void RotateY(float m[9], float radians) {
 bool cSC4CitySituationManager::DoMessage(cIGZMessage2* message) {
     if (!message) return false;
     ICitySituationManagerHost* host = CitySituationManagerHost();
-    if (platform::OnSimThread() && ReachesWindows(message->GetType())) {
-        // Port (built-in mod "simthread"): asked of the main thread, as a tool's dialog is. The simulation stands until it is done; both are
-        // kept until then, and nothing is opened for a city that has gone meanwhile.
+    if (platform::ToolReplies::Wait() && ReachesWindows(message->GetType())) {
+        // Port (built-in mod "simthread"): asked of the main thread, as a tool's dialog is, also by what a save lets go first. The simulation
+        // stands until it is done; both are kept until then, and nothing is opened for a city that has gone meanwhile.
         platform::AskInTurn([self = cRZAutoRefCount<cSC4CitySituationManager>(this), kept = cRZAutoRefCount<cIGZMessage2>(message)] {
             return self->initialized_ && self->DoMessage(kept.get());
         });
@@ -271,7 +271,12 @@ bool cSC4CitySituationManager::InitiateSituationByAutomataGroup(std::uint32_t gr
     }
     if (!automaton) automaton = CreateAutomatonForPlayerDrive(groups);
     if (!automaton) return false;
-    StartJoyride(automaton.get(), true, nullptr);
+    // Port: it opens the drive's windows, as a mission's dialog does (DoMessage). An automaton that left the city meanwhile is not driven.
+    platform::AskInTurn([self = cRZAutoRefCount<cSC4CitySituationManager>(this), automaton] {
+        if (!self->initialized_ || (platform::CitySimThreadMode() == platform::SimThreadMode::Normal && automaton->CheckFlag(1))) return false;
+        self->StartJoyride(automaton.get(), true, nullptr);
+        return true;
+    });
     return true;
 }
 

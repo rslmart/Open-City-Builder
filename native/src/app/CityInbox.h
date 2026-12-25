@@ -17,6 +17,6 @@ inline bool PaintsWithoutCity() {
 // ... and has no turn: the view stays where it is, what was drawn last is drawn again.
 inline bool PaintsWithoutTurn() { return PaintsWithoutCity() && !platform::OwnsCityLock(); }
 // A paint's call for the city is its owner's, also in a turn; any other is made at once where this thread has the city.
-inline void AskCity(std::function<void()> call) { platform::CityCall(std::move(call), PaintsWithoutCity()); }
+inline void AskCity(std::function<void()>&& call) { platform::CityCall(std::move(call), PaintsWithoutCity()); }
 
 }  // namespace native

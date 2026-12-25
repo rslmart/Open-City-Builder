@@ -517,7 +517,10 @@ public:
     ISituationAuraSim* AuraSim() override { return aura; }
     ISituationBudgetSim* BudgetSim() override { return budget; }
     ISituationLandfillDeveloper* LandfillDeveloper() override { return nullptr; }
-    void EnterPlayerDriveView(ISituationAutomaton* automaton, cIGZMessageTarget2* target) override { drives.emplace_back(automaton, target); }
+    void EnterPlayerDriveView(ISituationAutomaton* automaton, cIGZMessageTarget2* target) override {
+        CHECK(platform::OnMainThread());
+        drives.emplace_back(automaton, target);
+    }
     cISC4CitySituationAdvice* AdvisorSituationByGuid(std::uint32_t guid) override {
         if (!situationByGuid || guid != situationGuid) return nullptr;
         situationByGuid->AddRef();
@@ -1747,6 +1750,53 @@ int main() {
         advice->Release();
         occupant->Release();
         targetOccupant->Release();
+        platform::CityLockData().mode = platform::SimThreadMode::Off;
+    }
+
+    // --- port, the simulation thread: a vehicle chosen in the menu without a mission. Its drive opens windows, so the main thread is asked for it,
+    // also by a call that a save lets go first; one that left the city meanwhile, or whose manager has gone, is not driven
+    enum { kDriven, kSaved, kLeaves, kEnds };
+    for (const int how : {kDriven, kSaved, kLeaves, kEnds}) {
+        platform::CityLockData().mode = platform::SimThreadMode::Normal;
+        platform::CityLockData().worker = true;
+        FakeHost host;
+        FakeAutomataManager vehicles;
+        FakeAutomaton automaton;
+        automaton.firstIndicator = 3;
+        vehicles.instances = {&automaton};
+        host.managers = {&vehicles};
+        SetCitySituationManagerHost(&host);
+        auto* manager = new cSC4CitySituationManager();
+        manager->AddRef();
+        CHECK(manager->Init());
+        const std::uint32_t refs = automaton.refs;
+        const auto choose = [&] { CHECK(manager->InitiateSituationByAutomataGroup(1, true, true)); };
+        if (how == kSaved) {
+            platform::tAheadOfSave = true;
+            choose();
+            cRZMessage2Standard* popup = MakeMessage(kSituationMsgPopupWithoutSituation);
+            CHECK(manager->DoMessage(popup) && host.dialogs.empty());   // so is a mission's dialog
+            popup->Release();
+            platform::tAheadOfSave = false;
+        } else {
+            onCityThread(choose);
+        }
+        CHECK(host.drives.empty() && asked() && automaton.refs == refs + 1);
+        if (how == kLeaves) automaton.SetFlag(1, true);
+        if (how == kEnds) CHECK(manager->Shutdown());
+        bool had = true;
+        native::ShowAskedDialogs([] {}, nullptr, [&] { had = false; });
+        CHECK(!had && host.drives.size() == (how <= kSaved ? 1u : 0u) && host.dialogs.size() == (how == kSaved ? 1u : 0u));
+        onCityThread([] { platform::ToolEventQueue().Drain([](const auto&) { return true; }, [](const auto&) {}); });   // the answer, with what it holds
+        CHECK(automaton.refs == refs);
+        if (how == kDriven) {
+            choose();   // at once here
+            CHECK(host.drives.size() == 2);
+        }
+        platform::ToolEventQueue().Drop();
+        CHECK(manager->Shutdown());
+        manager->Release();
+        platform::CityLockData().worker = false;
         platform::CityLockData().mode = platform::SimThreadMode::Off;
     }
 

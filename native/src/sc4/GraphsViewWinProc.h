@@ -52,6 +52,7 @@
 // time-scale table index the original reads unbounded.
 #pragma once
 #include <cstdint>
+#include <atomic>
 #include <map>
 #include <string>
 #include <vector>
@@ -61,6 +62,7 @@
 #include "gz/cGZDate.h"
 #include "gz/cIGZMessage2.h"
 #include "platform/MainSide.h"
+#include "platform/ToolEvents.h"
 #include "rz/cRZString.h"
 
 class cIGZBuffer;
@@ -127,9 +129,14 @@ public:
 IGraphsViewHost* GraphsViewHost();
 void SetGraphsViewHost(IGraphsViewHost* host);
 
+// What a shown graph draws, as read from the history (port).
+struct GraphSample {
+    float value = 0.0f, operand = 0.0f;
+};
+
 class cSC4GraphsViewWinProc final : public cIGZMessageTarget2, public gz::cIGZWinProc, public platform::TurnNeeds, public platform::HearsInput {
 public:
-    Need Needs(cIGZMessage2*) const override { return graph_ ? Need::Later : Need::No; }   // port: an open graph copies the month's samples from the city
+    Need Needs(cIGZMessage2*) const override { return hasGraph_ ? Need::Free : Need::No; }   // port: an open graph asks for the month's samples by call
     explicit cSC4GraphsViewWinProc(cIGZWin* window);   // @ 0x1002dfbf6
     ~cSC4GraphsViewWinProc();                          // @ 0x1002dfca6
 
@@ -150,7 +157,7 @@ public:
     void SetExpanded(bool expanded);                          // @ 0x1002e0518
     void SelectOption(std::uint32_t option);                  // @ 0x1002e056a
     void ShowGraph(std::uint32_t option);                     // @ 0x1002e0688
-    void RefreshGraph();                                      // @ 0x1002e1a80
+    void RefreshGraph(bool monthly = false);                  // @ 0x1002e1a80 (port: monthly, the same graph read again)
     void ShowWindow();                                        // @ 0x1002e2a7a
     void HideWindow();                                        // @ 0x1002e2ad2
     void ShowGraphType(std::uint32_t option);                 // @ 0x1002e2b2e
@@ -176,8 +183,11 @@ public:
 
 private:
     void LoadPlots(cISCPropertyHolder* holder, bool bar);   // the per-style record builder of ShowGraph
-    void RefreshLineGraph(gz::cIGZLineGraph* graph);        // the style 1 half of RefreshGraph
-    void RefreshBarGraph(gz::cIGZBarGraph* graph);          // the style 2 half of RefreshGraph
+    void ReadLegend();                                      // which plots the line chart's legend buttons enable
+    void FillGraph(const std::vector<GraphSample>& samples);
+    void RefreshLineGraph(gz::cIGZLineGraph* graph, const std::vector<GraphSample>& samples);   // the style 1 half of RefreshGraph
+    void RefreshBarGraph(gz::cIGZBarGraph* graph, const std::vector<GraphSample>& samples);     // the style 2 half of RefreshGraph
+    void Appear();                                          // the panel made visible (the end of ShowWindow)
     void SetVerticalAxis(float low, float high, float spacing, bool setHorizontalMin);
     void AddLegendEntry(std::uint32_t index, const cRZRect& area, int y, std::uint32_t outlineColor,
                         std::uint32_t textColor);
@@ -200,6 +210,9 @@ private:
     float axisMaxOverride_ = -3.4028235e38f;  // +0x84 (sentinel -FLT_MAX)
     float axisMinOverride_ = 3.4028235e38f;   // +0x88 (sentinel +FLT_MAX)
     float autoTickSpacing_ = 0.0f;            // +0x8c
+    bool chosen_ = false;                     // port: ShowWindow without the city, its samples not there yet
+    std::atomic<bool> hasGraph_{false};       // port: graph_, for Needs on the simulation thread
+    platform::CityToken dataToken_;           // port
 };
 
 // The static cIGZWin::EnumChildren callback Init installs on the option-button container (0x1002e0341): makes every

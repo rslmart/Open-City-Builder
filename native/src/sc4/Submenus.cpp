@@ -6,6 +6,7 @@
 #include <map>
 #include <set>
 #include <stack>
+#include <utility>
 #include <vector>
 
 #include "gz/cGZPersistResourceKeyList.h"
@@ -82,7 +83,6 @@ std::set<std::uint32_t> g_empty;
 std::map<std::uint32_t, std::uint32_t> g_links;                 // submenu button -> parent
 std::map<std::uint32_t, std::set<std::uint32_t>> g_children;    // parent -> submenu buttons
 std::set<std::uint32_t> g_nonempty;
-std::set<std::uint32_t> g_itemIds;
 std::map<std::uint32_t, std::stack<std::uint32_t>> g_layers;
 std::uint32_t g_frames[5] = {0x14215ed0, 0x14215ed1, 0x14215ed2, 0x14215ed3, 0x14215ed4};   // flora, zone, transport, utility, civic
 
@@ -277,7 +277,6 @@ void BeginCityInit(bool tutorial) {
     // clearState (the DLL runs it after the scan; nothing in the scan reads it)
     Current() = State{};
     g_layers.clear();
-    g_itemIds.clear();
     if (g_initialized) return;
     g_reachable.clear();
     for (std::uint32_t b : kTopLevel) g_reachable.insert(b);
@@ -396,12 +395,18 @@ bool IsTransportButton(std::uint32_t button) {
     return button == kRoadway || button == kHighway || button == kRail || button == kMiscTransit || button == kAirport || button == kSeaport;
 }
 
-int BuildingInMenu(cISCPropertyHolder* building) {
-    return InMenu(building, Nested() ? Current().occupantGroup : Current().lastVirtualButton);
+Request TakeRequest() {
+    if (!On()) return {};
+    State& state = Current();
+    const std::uint32_t parent = std::exchange(state.buttonForCreateMenu, 0);
+    return {.menu = Nested() ? state.occupantGroup : state.lastVirtualButton, .nested = Nested(), .group = state.occupantGroup,
+            .button = state.lastPhysicalButton, .parent = parent == kVirtualSubmenuButton ? state.occupantGroup : parent};
 }
 
-bool UnhideInSubmenu(cISCPropertyHolder* building) {
-    if (!Nested()) return false;
+int BuildingInMenu(cISCPropertyHolder* building, const Request& request) { return InMenu(building, request.menu); }
+
+bool UnhideInSubmenu(cISCPropertyHolder* building, const Request& request) {
+    if (!request.nested) return false;
     std::uint32_t value = 0;
     cSCPropertyHelp::GetPropertyValue(building, kItemButtonClassProp, value);
     return value == kClassBuildingUnhide;
@@ -411,15 +416,9 @@ std::uint32_t IconOrMissing(std::uint32_t icon) {
     return SL::RM() && !ResourceExists(0x856ddbac, 0x6a386d26, icon) ? 0x144161ec : icon;
 }
 
-void ClearItemIds() { g_itemIds.clear(); }
-
-bool DiscardItem(std::uint32_t instance) {
+bool DiscardItem(std::uint32_t instance, std::set<std::uint32_t>& seen) {
     // addToItemList, then shouldHideSubmenu (the instance taken as the button id)
-    if (g_itemIds.count(instance)) {
-        if (instance != kNamControllerMarker) return true;
-    } else {
-        g_itemIds.insert(instance);
-    }
+    if (!seen.insert(instance).second && instance != kNamControllerMarker) return true;
     return g_tutorial ? g_links.count(instance) != 0 : g_empty.count(instance) != 0;
 }
 

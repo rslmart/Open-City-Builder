@@ -4,6 +4,7 @@
 #include <cstdlib>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -61,7 +62,7 @@ constexpr std::uint32_t kRegFrequency = 0xff099db2;
 constexpr std::uint32_t kRegSemitones = 0xff8dcfd8, kRegCents = 0xff69510b;  // pitch offsets (semitone-like units)
 constexpr double kSemitoneRatio = 1.0594630943592953;  // 0x3ff0f38f92d97963
 
-std::int32_t g_numSoundObjects = 0;
+std::atomic<std::int32_t> g_numSoundObjects{0};   // tracks are loaded on either thread
 
 std::uint32_t TranslateLegacy(std::int32_t id) {
     const auto uid = static_cast<std::uint32_t>(id);

@@ -19,6 +19,7 @@ inline constexpr Leftover kLeftAllowed[] = {
     {"window:0c525b9e", "N7"},   // the bridges' window itself
     // the view's own input. A tool that lacks what is asked for names itself (cSC4ViewInputControl::LeftName); else the generic name
     {"tool:drive", "N9"}, {"tool:pan", "N10a"}, {"tool:sign", "N10a"}, {"tool:life", "N10a"},
+    {"tutorial", "N10a"},      // all input, while one that a cheat started runs in a city with a simulation thread
     {"tools", "N10a"}, {"scroll", "N10a"}, {"event", "N10a"},
     {"keys", "N10a"},          // also what a key that no tool took leaves for the main thread (ToolEvents::AwaitMain)
     // window:<id>, the window that needs the city: the buttons that P7 and M1 to M6 own

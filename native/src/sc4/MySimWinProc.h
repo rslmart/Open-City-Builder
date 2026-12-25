@@ -78,6 +78,7 @@
 #include "sc4/Exemplar.h"
 #include "sc4/MySim.h"
 #include "sc4/SLBuffer.h"
+#include "sc4/ShownAdvice.h"
 #include "sc4/WinAdviceList.h"
 
 namespace sc4 {
@@ -243,13 +244,30 @@ bool s_sim_select_pedestrian(void* handle, cIGZVariant& value, bool write, cISC4
 
 class cSC4MySimWinProc final : public gz::cIGZWinProc, public cIGZMessageTarget2, public cRZUnknown, public platform::TurnNeeds, public platform::HearsInput {
 public:
-    Need Needs(cIGZMessage2* message) const override {   // port: it keeps the city's advices, the news can be a moment late
+    Need Needs(cIGZMessage2* message) const override {   // port: news brings copies, and the sims are read again by a call
         const std::uint32_t type = message->GetType();
         const bool news = type == kMySimMsgAdviceAdded || type == kMySimMsgAdviceChanged || type == kMySimMsgAdviceRemoved;
         // Hidden it shows none of it: Show reads the sims again, and a sim's page its advices.
-        if (!shown_ && (news || type == kMessageMySimsChanged)) return Need::No;
-        return news ? Need::Later : Need::Now;
+        const bool heard = news || type == kMessageMySimsChanged;
+        if (heard) return shown_ || chosen_ ? Need::Free : Need::No;
+        return Need::Now;   // a dialog
     }
+    // Port: a slot's sim as the panel has it. Without the thread it holds the city's sim, counted, as the original does. With the thread it
+    // holds what the sim said when it was last read, and a call for the city finds the sim again by its number; not one that is gone, nor one
+    // that has taken its slot since, whatever its name.
+    struct ShownSim {
+        cRZAutoRefCount<cISC4MySim> live;
+        bool here = false, active = false;
+        std::uint8_t slot = 0;
+        int advisor = 0;
+        std::uint32_t bitmapId = 0, resident = 0;
+        cRZString bitmapFile, name;
+        ShownSim() = default;
+        explicit ShownSim(cISC4MySim* sim);   // with the city
+        cISC4MySim* Find() const;             // with the city
+        ShownSim Now() const { return live ? ShownSim(live) : *this; }
+        bool Active() const { return live ? live->IsActive() : active; }
+    };
     explicit cSC4MySimWinProc(gz::cIGZWinGen* panel);   // @ 0x100315330
     ~cSC4MySimWinProc() override;                       // @ 0x100315536
 
@@ -291,7 +309,7 @@ public:
     // State (for the test and for the sibling panels).
     gz::cIGZWinGen* Panel() const { return panel_; }
     IWinAdviceList* AdviceList() const { return adviceList_; }
-    cISC4MySim* Sim(int index) const { return (index >= 0 && index < 5) ? sims_[index] : nullptr; }
+    cISC4MySim* Sim(int index) const { return (index >= 0 && index < 5) ? sims_[index].live.get() : nullptr; }   // none with the thread
     std::uint32_t CurrentSim() const { return currentSim_; }
     std::uint32_t SimCount() const { return simCount_; }
     std::uint32_t Mode() const { return mode_; }
@@ -310,12 +328,16 @@ public:
 private:
     // The control container: the panel window's parent (the original calls GetParentWin() before every lookup).
     cIGZWin* Controls() const;
+    void ShowSims(bool agent, const std::vector<ShownSim>& sims);
+    void ReadMessageList();
+    void WithAgent(void (*call)(IMySimAgentSimulator&));
+    cISC4MySim* SimInTurn() const;
     gz::cIGZWinGen* panel_ = nullptr;         // +0x20 (referenced)
     cIGZUnknown* unknown28_ = nullptr;        // +0x28 (referenced; never used)
     IWinAdviceList* adviceList_ = nullptr;    // +0x30 (referenced)
-    cISC4MySim* sims_[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};   // +0x38..+0x58 (referenced)
+    ShownSim sims_[5];                        // +0x38..+0x58 (referenced)
     IPickSimWinProc* pickSim_ = nullptr;      // +0x60 (referenced)
-    IMySimAgentSimulator* agentSim_ = nullptr; // +0x68 (referenced)
+    bool agentSeen_ = false;                  // +0x68 (the original keeps it, referenced; port: asked for at each call)
     std::list<cRZAutoRefCount<cISC4Advice>> messages_;   // +0x70
     AdviceMap messageMap_;                                // +0x88
     std::uint32_t currentSim_ = 0;            // +0xa0
@@ -323,6 +345,10 @@ private:
     std::uint32_t mode_ = 1;                  // +0xa8
     std::uint32_t large_ = 0;                 // +0xac
     std::atomic<bool> shown_{false};          // +0xb0 (port: asked from the simulation thread)
+    std::atomic<bool> chosen_{false};         // port: to be shown when the sims have been read; asked as shown_ is
+    bool mainPage_ = false;                   // port: the main page waits for its captions
+    bool news_ = false;                       // port: heard of an advice since the list was asked for
+    platform::CityToken simsToken_, pageToken_, buttonsToken_;   // port: the five slots, the shown page, the transport buttons
     std::uint32_t totalIcons_ = 0;            // +0xb4
     std::uint32_t iconsPerPage_ = kMySimIconsPerPageVehicles;   // +0xb8
     std::int32_t iconPage_ = 0;               // +0xbc

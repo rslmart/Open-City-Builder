@@ -1,9 +1,14 @@
 #include <map>
 #include <cstdio>
+#include <atomic>
+#include <new>
 #include <string>
+#include <thread>
 #include <vector>
 
+#include "gz/Buffer.h"
 #include "gz/DrawContext.h"
+#include "platform/MainThread.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -29,7 +34,13 @@ struct Engine final : cIGZDrawEngine {
     void SetAntialiasing(bool) override { log.push_back("aa"); }
     void SetLineThickness(float t) override { lastThickness = t; log.push_back("thick"); }
     void SetGradientTransform(const float (*)[4], float, float) override { log.push_back("grad"); }
-    bool SetBltSource(cIGZUnknown*, float, float, float, float, cRZRect& clip) override { clip = bltClip; log.push_back("bltsrc"); return bltResult; }
+    std::uint32_t firstTexel = 0;   // of the last source that is a plain buffer
+    bool SetBltSource(cIGZUnknown* source, float, float, float, float, cRZRect& clip) override {
+        if (auto* picture = dynamic_cast<cGZBuffer*>(source)) firstTexel = picture->GetPixel(0, 0);
+        clip = bltClip;
+        log.push_back("bltsrc");
+        return bltResult;
+    }
     void ClearBltTiling() override { log.push_back("cleartile"); }
     void SetBltTiling(const cRZRect&) override { log.push_back("tile"); }
     void Flush() override { log.push_back("flush"); }
@@ -188,6 +199,45 @@ int main() {
         CHECK(host.engine.spanLists.size() == 3 && host.engine.spanLists.back() == row);
     }
     reset();
+    {   // Port (built-in mod "simthread"): pictures kept for a larger detail, while another thread lets go of buffers of its own and of one
+        // that was drawn; a new buffer at the same address never shows the old one's picture.
+        platform::MarkMainThread();
+        dc->SetDetailScale(1.5f, 1.5f, {0, 0, 66, 33});
+        const auto fill = [](cGZBuffer& b, std::uint32_t colour) {
+            CHECK(b.Init(8, 8, {kBufferColorARGB8888, 32}));
+            b.Fill(colour, nullptr);
+        };
+        const auto shown = [&](cGZBuffer& b) {
+            dc->Blt(&b, {0, 0, 8, 8}, {0, 0, 8, 8});
+            return host.engine.firstTexel;
+        };
+        alignas(cGZBuffer) unsigned char place[sizeof(cGZBuffer)];
+        for (const std::uint32_t colour : {0xff112233u, 0xff445566u}) {
+            auto* buffer = new (place) cGZBuffer();
+            buffer->AddRef();
+            fill(*buffer, colour);
+            CHECK(shown(*buffer) == colour && shown(*buffer) == colour);
+            std::thread([&] { buffer->~cGZBuffer(); }).join();
+        }
+        std::atomic<bool> stop{false};
+        std::thread other([&] {
+            while (!stop) {
+                auto* own = new cGZBuffer();
+                own->AddRef();
+                own->Release();
+            }
+        });
+        for (int i = 0; i < 200; ++i) {
+            auto* buffer = new cGZBuffer();
+            buffer->AddRef();
+            fill(*buffer, 0xff000000u + static_cast<std::uint32_t>(i));
+            CHECK(shown(*buffer) == 0xff000000u + static_cast<std::uint32_t>(i));
+            buffer->Release();
+        }
+        stop = true;
+        other.join();
+        dc->SetDetailScale(1, 1, {0, 0, 100, 50});
+    }
 
     dc->SetTarget(nullptr);
     CHECK(!dc->IsTargetAttached() && buffer.refs == 0 && dc->GetEngine() == nullptr);

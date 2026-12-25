@@ -9,6 +9,7 @@
 // are not part of this stream and a property whose value is empty (or an empty object) is never
 // added when reading — quirks kept.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <vector>
 
@@ -52,7 +53,7 @@ public:
 
 private:
     cRZVariant value_;
-    std::uint16_t refCount_ = 0;
+    std::atomic<std::uint16_t> refCount_{0};   // the exemplars that inherit it from a cohort count it, on whichever thread loads them
     std::uint32_t id_;
 };
 

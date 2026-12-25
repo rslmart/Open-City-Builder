@@ -55,9 +55,12 @@ private:
 class cGZPersistResourceFactory : public cIGZPersistResourceFactory {
 public:
     bool QueryInterface(std::uint32_t iid, void** out) override;   // 1 or 0xa56b8f17
-    std::uint32_t AddRef() override;
-    std::uint32_t Release() override;                               // locked; destroys at <= 1
+    std::uint32_t AddRef() override { return ++refCount_; }
+    std::uint32_t Release() override;                               // destroys at <= 1
 
+    // The original holds the factory's lock over all of CreateInstance and Read. The port does not: two threads read two records side by
+    // side. What a factory keeps for itself does not change after it is registered; CreateInstance makes a new object, and SerialRead
+    // changes only that one.
     bool CreateInstance(std::uint32_t type, std::uint32_t iid, void** out, std::uint32_t, cIGZUnknown*) override {
         return CreateInstance(type, iid, out);
     }
@@ -71,11 +74,9 @@ public:
         return CreateInstance(record.GetKey().type, iid, out);
     }
 
-protected:
-    std::recursive_mutex mutex_;
-
 private:
-    std::uint32_t refCount_ = 0;
+    std::recursive_mutex writeMutex_;   // one Write at a time
+    std::atomic<std::uint32_t> refCount_{0};
 };
 
 // ---- binary blobs ----------------------------------------------------------------------------
@@ -209,6 +210,7 @@ public:
     bool ForceGarbageCollection() override;
 
 private:
+    bool FindCached(const cGZPersistResourceKey& key, cIGZPersistResource** out);   // with cacheMutex_; one reference
     bool AddResourceToCache(const cGZPersistResourceKey& key, cIGZPersistResource* resource);
     bool CreateNewResource(const cGZPersistResourceKey& key, std::uint32_t iid, void** out, std::uint32_t flags,
                            cIGZUnknown* owner);
@@ -218,6 +220,13 @@ private:
                     cIGZPersistDBSegment* segment, std::uint32_t iid, void** out, std::uint32_t flags,
                     cIGZUnknown* owner);
 
+    // The order of the locks: cacheMutex_, then a strategy's own; segmentMutex_, then a segment's own (a folder's, then its files'). No
+    // other two are held together (Shutdown takes all three of the manager's at once), and nobody loads while holding one: whoever waits
+    // for a lock here waits for a look-up, a change of a list or one record's bytes, never for a parse or for the records that it asks for
+    // in turn (an exemplar's parent cohort, its patches). There is no mark "is being loaded" to wait for either: two threads that want one
+    // key at once both load it, and the first one's object stays. Known limits: a record that asks for itself while it is read (a cohort
+    // that names itself as its parent) is not noticed; segments are closed and the manager is shut down only by the city's owner, with
+    // nobody loading.
     std::recursive_mutex factoryMutex_, segmentMutex_, cacheMutex_, counterMutex_;
     std::unordered_map<std::uint32_t, std::uint32_t> typeToClass_;           // resource type -> class id
     std::map<std::uint32_t, cRZAutoRefCount<cIGZPersistResourceFactory>> factories_;   // class id -> factory

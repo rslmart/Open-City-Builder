@@ -81,6 +81,7 @@ std::string WhyHeld(WinMgr& mgr, sc4::cSC4View3DWin* view, const cGZMessage& mes
     }
     if (!view || !message.type) return "event";
     const platform::ToolState tools = platform::ToolEventQueue().State();
+    if (tools.tutorial) return "tutorial";
     if (key && !tools.keys) return named(tools.noKeys, "keys");
     const bool pumped = mgr.PumpFree();
     if (!mgr.InputMayGo(move)) return kWaitsForEarlier;   // for a posted one

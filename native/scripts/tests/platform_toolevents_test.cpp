@@ -62,7 +62,7 @@ void Push(int x) { ToolEventQueue().Push({ToolEventKind::Move, x, 0, 0}); }
 int main() {
     setenv("SC4_PERFLOG", "/dev/null", 1);   // before anyone asks: FinishedAt is stamped only with the log on
     MarkMainThread();
-    const ToolState state{0xa766c101, 3, true, false, true, false, true, "tool:pan", "tool:sign", "tool:life"};
+    const ToolState state{0xa766c101, 3, true, false, true, false, true, "tool:pan", "tool:sign", "tool:life", true};
     ToolEventQueue().Publish(state);
     CHECK(ToolEventQueue().State() == state);
 
@@ -260,6 +260,29 @@ int main() {
         lines = many.Summary();
         CHECK(lines.size() == InputTimes::kKinds && lines[0] == "input summary click n=0 median=0.0 p90=0.0 p99=0.0 max=0.0");
         CHECK(lines.size() > 2 && lines[2] == "input summary wheel n=100 median=50.0 p90=90.0 p99=99.0 max=100.0");
+    }
+
+    // a save makes the calls that wait, and nothing else: what an event left for this thread, a menu's list and what a call asks the player come
+    // after it, the question first. And with the city in hand no call overtakes what an event left
+    {
+        ToolEvents& queue = ToolEventQueue();
+        std::vector<int> order;
+        const auto note = [&order](int what) { return [&order, what] { order.push_back(what); }; };
+        {
+            const CityReleaseWindow window;
+            queue.Push({.kind = ToolEventKind::Call, .call = [&] { queue.AwaitMain(note(3)); }});
+            CHECK(Wait([&] { return queue.AwaitsMain(); }));
+        }
+        CHECK(queue.Empty() && !CityCallsAtOnce());
+        queue.Push({.kind = ToolEventKind::Call, .call = note(4), .stays = true});
+        queue.Push({.kind = ToolEventKind::Call, .call = [&] {
+            order.push_back(0);
+            AskInTurn([&] { order.push_back(1); return 2; }, [&](int answer) { order.push_back(answer); });
+        }});
+        FinishCityCalls();
+        CHECK(order == std::vector<int>{0} && queue.AwaitsMain() && queue.Asks() && queue.Unfinished());
+        FinishToolEvents();   // a change of the tools
+        CHECK((order == std::vector<int>{0, 1, 2, 3, 4}) && queue.Empty() && !queue.Asks() && !queue.Unfinished() && CityCallsAtOnce());
     }
 
     // the view goes: nothing is handed on, and the tools are not known to take anything

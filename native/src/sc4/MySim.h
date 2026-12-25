@@ -563,6 +563,7 @@ public:
     virtual bool ExitUDriveIt() = 0;                                                    // 0x210
     virtual bool CreateDispatchTool() = 0;                                              // 0x218
     virtual bool ActivateLuaContext() = 0;                                              // 0x220
+    virtual std::uint32_t Resident() const = 0;   // port: who lives here, a new number at every move-in and for an heir; of this run of the game, in no save
 };
 
 // cSC4MySim's primary vtable (0x100aeef70) as cSC4MySimDispatch uses it: DoMessage delivers the 0x2ba06b99
@@ -669,6 +670,7 @@ public:
     void DispatchToolSetFollowCamera(bool follow);                  // 0x308 @ 0x1007aa4c8
     bool DispatchToolCanDispatch(float x, float z);                 // 0x310 @ 0x1007aa4da (const in the binary)
     bool CreateDispatchTool() override;                             // 0x318 @ 0x1007aa9da
+    std::uint32_t Resident() const override { return resident_; }
     std::uint32_t GetModelButtonBitmapID(bool pedestrian) const override;   // 0x320 @ 0x1006bbbe2
     bool SetCar(cISCResExemplar* exemplar) override;          // 0x328 @ 0x1007aa5f0
     bool SetPedestrian(cISCResExemplar* exemplar) override;   // 0x330 @ 0x1007aa740
@@ -771,6 +773,8 @@ protected:   // cSC4MyStreetSim reads the state, the script table, the track han
     cGZPersistResourceKey vehicleKey_;                   // +0x1ac
     std::int32_t wealth_ = 0;                            // +0x1b8
     std::uint16_t generation_ = 1;                       // +0x1bc
+    static inline std::uint32_t residents_ = 0;          // port: Resident(); the city's owner counts
+    std::uint32_t resident_ = ++residents_;
     std::uint8_t zodiac_ = 0;                            // +0x1be
     std::uint8_t male_ = 1;                              // +0x1bf
     cRZString bio_;                                      // +0x1c0

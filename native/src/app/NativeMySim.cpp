@@ -674,11 +674,7 @@ public:
     }
     bool CityName(cIGZString& out) override { cSC4City* c = HostCity(); if (!c) return false; c->GetCityName(out); return true; }
     IMySimCallout* CreateCallout() override {   // operator new cSC4WinCalloutBox; one reference for the caller
-        cISC4WinCalloutBox* box = native::CreateCalloutBox();
-        if (!box) return nullptr;
-        auto* view = new CalloutView(box);
-        view->AddRef();
-        return view;
+        return new CalloutView(&native::CreateCalloutBox);
     }
     // cSC4MySim::GetBitmapBuffer (i386 0x00543daa): the portrait {0x856ddbac, 0x46a006b0, id}, or without an id the image file
     // the sim names (the image loader 0xa2ffb5d3 at color type 8); one reference for the caller.
@@ -1192,6 +1188,7 @@ public:
         return native::NativeCityView3DWindow();
     }
     cIGZMessageServer2* Messages() override { return SL::spMS2; }
+    cIGZBuffer* LoadIcon(std::uint32_t id) override { return native::LoadBitmapResource(kBalloonIconGroup, id); }
     double RandomPercent() override {   // spCity GetAdvisorSystem (0x144) -> GetRandom (0x24)
         cSC4AdvisorSystem* system = cSC4AdvisorSystem::Instance();
         cRZRandom* random = system ? system->GetRandom() : nullptr;

@@ -10,6 +10,7 @@
 
 #include "gz/cGZDBRecords.h"
 #include "gz/cGZDBSerialRecordAsIGZFile.h"
+#include "gz/NotedLock.h"
 #include "gz/cGZPersistResourceKeyList.h"
 #include "jobs/ParallelFor.h"
 #include "platform/SimProfile.h"
@@ -460,16 +461,16 @@ bool cGZDBSegmentPackedFile::SeekAbsolute(int position) {
     return file_.Seek(target, 0) == static_cast<std::uint32_t>(target);
 }
 
-bool cGZDBSegmentPackedFile::ReadFileSpan(void* destination, std::uint32_t offset, std::uint32_t byteCount) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+bool cGZDBSegmentPackedFile::ReadFileSpan(void* destination, std::uint32_t offset, std::uint32_t byteCount, const cGZPersistResourceKey& key) {
+    const NotedLock guard(mutex_, "a segment", key);
     if (!(openFlags_ & 3)) return false;
     std::uint32_t at = fileStartingOffset_ + offset;
     if (file_.Seek(static_cast<int>(at), 0) != at) return false;
     return file_.Read(destination, byteCount);
 }
 
-bool cGZDBSegmentPackedFile::ReadFileSpanWithCount(void* destination, std::uint32_t offset, std::uint32_t& byteCount) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+bool cGZDBSegmentPackedFile::ReadFileSpanWithCount(void* destination, std::uint32_t offset, std::uint32_t& byteCount, const cGZPersistResourceKey& key) {
+    const NotedLock guard(mutex_, "a segment", key);
     if (!(openFlags_ & 3)) return false;
     std::uint32_t at = fileStartingOffset_ + offset;
     if (file_.Seek(static_cast<int>(at), 0) != at) return false;

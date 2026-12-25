@@ -39,7 +39,7 @@ struct KeyCommands {
 protected:
     virtual ~KeyCommands() = default;
 };
-// The other way round: a listener of the city's that has a window procedure too (the situation manager). It hears the simulation thread at
+// The other way round: a listener of the city's that has a window procedure too (the situation manager, a sim's balloon). It hears the simulation thread at
 // once and is ticked in the city's step; what it has for windows it hands on to the turn itself.
 struct CitySide {
 protected:

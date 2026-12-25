@@ -22,7 +22,7 @@ bool cSCProperty::QueryInterface(std::uint32_t iid, void** out) {
 }
 
 std::uint32_t cSCProperty::Release() {
-    if (refCount_ > 1) return --refCount_;
+    if (const std::uint16_t before = refCount_.fetch_sub(1); before > 1) return before - 1;
     delete this;
     return 0;
 }

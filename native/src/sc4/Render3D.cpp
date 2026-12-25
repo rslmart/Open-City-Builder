@@ -1435,8 +1435,9 @@ bool cSC43DRender::BorrowRenderSystem() {
 bool cSC43DRender::ReturnRenderSystem() {
     // 0x10076a006
     renderSystemBorrowed_ = false;
-    // The original dereferences the control without a check; the port skips the update when none is attached.
-    if (cameraControl_) cameraControl_->UpdateCameraPosition(5);
+    // The original dereferences the control without a check; the port skips the update when none is attached,
+    // and where a head is painted without the city: the camera is the city's (the drawing keeps its own).
+    if (cameraControl_ && platform::OwnsCityLock()) cameraControl_->UpdateCameraPosition(5);
     const int view = cameraView_;
     cameraView_ = 0;
     if (view == 3)

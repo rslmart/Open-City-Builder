@@ -21,6 +21,7 @@
 #include "app/NativeEffects.h"
 #include "app/NativePower.h"
 #include "app/NativeZoneDeveloperHost.h"
+#include "app/NativeZoneTool.h"
 #include "gz/GZCOMDirector.h"
 #include "gz/WinFont.h"
 #include "gz/Buffer.h"
@@ -178,6 +179,7 @@ public:
     void SetAnimationNotifications(cIGZMessageTarget2* target, std::uint32_t flags) override {
         if (cSC4AnimationTickManager* atm = AnimationTickManager()) atm->SetNewPriority(target, flags);
     }
+    void SetStepTick(cIGZMessageTarget2* target, bool on) override { on ? StartStepTick(target, 0) : StopStepTick(target); }
     // UpdateHighlights' simulator switch (i386 0x0027bb0a). Coverage radii come from each simulator's GetOccupantCoverage at level
     // 0.5 (its second output).
     void CollectHighlights(std::uint32_t view, std::vector<WinMapHighlight>& out) override {

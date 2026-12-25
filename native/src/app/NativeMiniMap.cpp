@@ -9,12 +9,11 @@
 
 #include "sc4/Render3D.h"
 #include "sc4/CitySituationManager.h"
-#include "app/CityInbox.h"
-#include "app/InTurn.h"
 #include "app/NativeAnimationTicks.h"
 #include "app/NativeCity.h"
 #include "app/NativeCityView.h"
 #include "app/NativeMiniMap.h"
+#include "app/NativeZoneTool.h"
 #include "gz/DrawContext.h"
 #include "gz/Win.h"
 #include "gz/WinInterfaces.h"
@@ -299,8 +298,6 @@ public:
     int CityCellCountZ() override { cSC4City* c = HostCity(); return c ? c->CellCountZ() : 0; }
     float CitySizeX() override { cSC4City* c = HostCity(); return c ? c->SizeX() : 0.0f; }
     float CitySizeZ() override { cSC4City* c = HostCity(); return c ? c->SizeZ() : 0.0f; }
-    // The map's picture is the window's, and its pixels are drawn without the city: the call is made on the main thread, in a turn.
-    void AskCity(std::function<void()> call) override { native::AskCity([call = std::move(call)] { InTurn(call); }); }
     // SL::spCitySituationManager: the active situation (vslot 0x30) and its current target's position (0x48 -> occupant 0x40)
     struct Situations final : IMiniMapSituation {
         bool HasActiveSituation() override { return g_shownCity.Take().situation; }
@@ -321,6 +318,7 @@ public:
     IMiniMapView3D* View3DWindow() override { return SL::spView3DWin ? &g_view : nullptr; }
     void AddTickNotification(cIGZMessageTarget2* target) override { AnimationTickServerView()->AddNotification(target, 0); }
     void RemoveTickNotification(cIGZMessageTarget2* target) override { AnimationTickServerView()->RemoveNotification(target, 0); }
+    void SetStepTick(cIGZMessageTarget2* target, bool on) override { on ? StartStepTick(target, 0) : StopStepTick(target); }
     IMiniMapRamp* FindRamp(std::uint32_t propertyId) override {
         Ramp& ramp = propertyId == kMiniMapWaterRampProperty ? water_ : terrain_;
         ramp.stops.clear();

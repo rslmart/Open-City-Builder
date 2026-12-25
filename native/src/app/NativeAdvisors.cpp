@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
+#include "platform/ToolEvents.h"
 #include "platform/Unwired.h"
 #include <cfloat>
 #include <cmath>
@@ -31,6 +32,7 @@
 #include "rz/RZStringUtils.h"
 #include "sc4/Advice.h"
 #include "sc4/AdviceSubject.h"
+#include "sc4/ShownAdvice.h"
 #include "sc4/Advisor.h"
 #include "sc4/MySim.h"
 #include "sc4/AdvisorConcrete.h"
@@ -546,7 +548,7 @@ void ToolPlop(lua_State* L, std::uint32_t item) {
                              static_cast<unsigned>(Trunc(lua, -1)), ViewWin() ? "yes" : "none");
     if (cIGZWin* win = ViewWin()) {
         cGZMessage message{3, 0x49d993d4, item, static_cast<std::uint32_t>(Trunc(lua, -1))};
-        win->DoMessage(message);
+        native::InTurn([win, message]() mutable { win->DoMessage(message); });
     }
 }
 void WindowOpen(lua_State* L, std::uint32_t window) {
@@ -555,7 +557,7 @@ void WindowOpen(lua_State* L, std::uint32_t window) {
     if (lua->GetTop() == 0 || lua->Type(-1) != 3) return;
     if (cIGZWin* win = ViewWin()) {
         cGZMessage message{window, static_cast<std::uint32_t>(Trunc(lua, -1)), 0, 0};
-        win->DoMessage(message);
+        native::InTurn([win, message]() mutable { win->DoMessage(message); });
     }
 }
 int L_tool_plop_network(lua_State* L) { ToolPlop(L, 0x4a2b2467); return 0; }
@@ -570,7 +572,7 @@ int L_tool_button(lua_State* L) {
     if (n == 0) return 0;
     if (cIGZWin* win = ViewWin()) {   // PARTIAL: the original hands it to the window's 0xc6ae7085 proc; DoMessage reaches the same commands
         cGZMessage message{3, 0x287259f6, static_cast<std::uint32_t>(n), 0};
-        win->DoMessage(message);
+        native::InTurn([win, message]() mutable { win->DoMessage(message); });
     }
     return 0;
 }
@@ -674,10 +676,16 @@ public:
 };
 
 // The advisor system's view of the window (IAdvisorWinProc) over the recovered procedure.
+class AdvisorWinProcAdapter;
+AdvisorWinProcAdapter* g_advisorWindow = nullptr;   // port: the city's window, as the main thread knows it without the city
+
 class AdvisorWinProcAdapter final : public IAdvisorWinProc {
 public:
-    AdvisorWinProcAdapter() : proc_(new cSC4AdvisorUIAdvisorWinProc()) { proc_->AddRef(); }
-    ~AdvisorWinProcAdapter() override { proc_->Release(); }
+    AdvisorWinProcAdapter() : proc_(new cSC4AdvisorUIAdvisorWinProc()) { proc_->AddRef(); g_advisorWindow = this; }
+    ~AdvisorWinProcAdapter() override {
+        if (g_advisorWindow == this) g_advisorWindow = nullptr;
+        proc_->Release();
+    }
     void AddRef() override { ++refs_; }
     void Release() override {
         if (--refs_ == 0) delete this;
@@ -706,9 +714,10 @@ public:
         if (--refs_ == 0) { delete this; return 0; }
         return refs_;
     }
-    void ShowAdvisorWindow() override { if (cSC4AdvisorSystem* s = System()) s->ShowAdvisorWindow(); }
-    void HideAdvisorWindow() override { if (cSC4AdvisorSystem* s = System()) s->HideAdvisorWindow(); }
-    bool IsAdvisorWindowVisible() override { cSC4AdvisorSystem* s = System(); return s && s->IsAdvisorWindowVisible(); }
+    // Port: asked of the window itself; the advisor system, which only hands these on to it, is the city's.
+    void ShowAdvisorWindow() override { if (g_advisorWindow) g_advisorWindow->ShowWindow(); }
+    void HideAdvisorWindow() override { if (g_advisorWindow) g_advisorWindow->HideWindow(); }
+    bool IsAdvisorWindowVisible() override { return g_advisorWindow && g_advisorWindow->IsVisible(); }
 
 private:
     std::uint32_t refs_ = 0;
@@ -1021,12 +1030,14 @@ bool NativeHtmlLinkDoURL(const cIGZString& link) {
     if (action) return false;
     if (text.find("advice") != 6 || text.size() <= 11 || text[12] != '/') return false;
     text.erase(0, 13);
-    cSC4AdvisorSystem* system = HostCity() ? System() : nullptr;
-    return system && system->DoLink(cRZString(text.c_str()));
+    return sc4::FollowAdviceLink(text, [](const std::string& rest) {   // port: without the city a write (sc4/ShownAdvice.h)
+        cSC4AdvisorSystem* system = HostCity() ? System() : nullptr;
+        return system && system->DoLink(cRZString(rest.c_str()));
+    });
 }
 
 sc4::IAdvisorWindow* NativeAdvisorWindow() {
-    if (!HostCity() || !System()) return nullptr;
+    if (!g_advisorWindow && (!HostCity() || !System())) return nullptr;
     auto* view = new AdvisorWindowView();
     view->AddRef();   // the caller's reference
     return view;
