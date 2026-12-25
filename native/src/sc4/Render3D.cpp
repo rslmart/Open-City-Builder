@@ -2402,10 +2402,11 @@ void cSC43DRender::ReorderQuadGrid(int rotation) {
         WorldToContainerRect(worldBox.min, worldBox.max, cellRect, rotation);
         SC43DGridElement placed;
         quadGrid_->SetGridRectForElement(cellRect, &placed);
+        if (std::min(placed.x1, placed.z1) < 0 || std::max(placed.x0, placed.z0) >= dimension) placed.x0 = placed.z0 = 0, placed.x1 = placed.z1 = 1;   // as a rebuild
         if (placed.x0 == element->x0 && placed.z0 == element->z0 && placed.x1 == element->x1 && placed.z1 == element->z1) continue;
         // Refill reports the quadrants it leaves and enters. Where it stays, a list may still read otherwise: whether it starts there.
         quadGrid_->SetQuadrantFlagsForElement(element, 0);
-        quadGrid_->SetGridRectForElement(cellRect, element);
+        element->x0 = placed.x0, element->z0 = placed.z0, element->x1 = placed.x1, element->z1 = placed.z1;
     }
     nextGridOrder_ = static_cast<std::uint32_t>(count);
     quadGrid_->Refill(elements.data(), count);
@@ -5035,8 +5036,7 @@ bool cSC43DRender::DoMessage(cIGZMessage2* message) {
                 ++cityView_;
             }
             if (zoomed ? oldView[0] == newView[0] : oldView[1] == newView[1]) return true;
-            // A zoom with a turn is heard as the turn and then the zoom: the grid has the new rotation already (ReorderQuadGrid).
-            RebuildQuadGrid(oldView[0], zoomed ? newView[1] : oldView[1], newView[0], newView[1]);
+            RebuildQuadGrid(oldView[0], oldView[1], newView[0], newView[1]);
             viewUtilities_->BuildDrawFrustumDataFromViewportRect(drawFrustumRect_, drawFrustumRect_ + 2);
             if (zoomed) ReevaluateBackingStoreObjectFlags();
             return true;

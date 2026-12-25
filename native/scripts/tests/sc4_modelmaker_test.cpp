@@ -1620,11 +1620,15 @@ int main() {
         {
             struct Ground final : sc4::ILotCellTextureModel {
                 int setups = 0;
+                cS3DBoundingBox* raises = nullptr;
                 bool QueryInterface(std::uint32_t, void**) override { return false; }
                 std::uint32_t AddRef() override { return 1; }
                 std::uint32_t Release() override { return 1; }
                 void UpdateTextures(int, const sc4::LotBaseTextureSpecification&) override {}
-                void SetupVertices(bool, bool, void*, void*) override { ++setups; }
+                void SetupVertices(bool, bool, void*, void*) override {
+                    ++setups;
+                    if (raises) raises->max[1] += 8.0f;
+                }
                 sc4::cIS3DModelInstance* ModelInstance() override { return nullptr; }
             } ground;
             static std::vector<s3d::cIS3DModelInstance*> told;
@@ -1657,6 +1661,10 @@ int main() {
             CHECK(ground.setups == 0);
             maker->LotCellLocked(1, 2);
             CHECK(ground.setups == 1);
+            const int updates = host.rendererUpdates;   // the lot's height is another one than the ground's: the renderer hears of the new box
+            ground.raises = &models[2]->bounds;
+            maker->LotCellLocked(1, 2);
+            CHECK(ground.setups == 2 && host.rendererUpdates == updates + 1 && host.rendererModels.back() == models[2]);
             s3d::lookListener = nullptr;
             manager.occupants.resize(manager.occupants.size() - 3);
             for (sc4::cSC4NetworkOccupant* piece : pieces) piece->Release();

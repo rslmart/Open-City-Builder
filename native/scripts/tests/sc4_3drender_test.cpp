@@ -2982,6 +2982,8 @@ int main() {
                     else if (random(2)) { place(m); CHECK(render->MoveModel(&m)); }
                     else CHECK(render->RemoveModel(&m));
                 }
+                for (FakeModel& m : models)   // one that follows the view stands outside the grid for a while: its element gets the first cells
+                    if (m.id == 4) for (float* x : {&m.worldBox.min[0], &m.worldBox.max[0]}) *x += m.worldBox.min[0] > 0.0f ? -90000.0f : 90000.0f;
                 for (FakeModel& m : models) {   // and those whose boxes follow the view grow or shrink, which nobody hears of
                     if (!m.follows || random(2)) continue;
                     const float grow = m.worldBox.max[0] - m.worldBox.min[0] > 60.0f ? -36.0f : 36.0f;
@@ -2992,6 +2994,15 @@ int main() {
             };
             int zoom = 0, rotation = 0;
             // inPlace: the elements stay the same objects (with the mod off a rebuild makes others)
+            // Between the turn and the zoom that are heard for one change of the view, the model maker may turn models in place.
+            const auto between = [&](int toZoom, int toRotation) {
+                if (zoom == toZoom || rotation == toRotation) return;
+                for (FakeModel& m : models)
+                    if (!m.follows && m.customData && m.id % 9 == 0) {
+                        for (float* x : {&m.worldBox.min[0], &m.worldBox.max[0]}) *x += m.worldBox.min[2] > 2000.0f ? 48.0f : -48.0f;
+                        if (on) render->Statics()->Changed(*element(m));   // s3d::LookChanged, as SetTransform says it
+                    }
+            };
             const auto view = [&](int toZoom, int toRotation, bool inPlace) {
                 control->SetZoomAndRotation(toZoom, toRotation);
                 control->UpdateCameraPosition(sc4::kCameraUpdateCitySize);
@@ -3000,23 +3011,21 @@ int main() {
                 const std::vector<const void*> before = elements();
                 if (!step) {
                     render->DoViewRotationChange2(zoom, rotation, toZoom, toRotation);
-                    render->DoViewZoomChange3(zoom, toRotation, toZoom, toRotation);
+                    between(toZoom, toRotation);
+                    render->DoViewZoomChange3(zoom, rotation, toZoom, toRotation);
                 } else {
                     int from[2] = {zoom, rotation}, to[2] = {toZoom, toRotation};
                     std::thread([&] {
                         for (const std::uint32_t type : {0xa6b79601u, 0xa6b79602u}) {
-                            const std::vector<const void*> heard = elements();
+                            if (type == 0xa6b79602u) between(toZoom, toRotation);
                             cRZMessage2Standard message;
                             message.SetType(type);
                             message.SetVoid1(from);
                             message.SetVoid2(to);
                             render->DoMessage(&message);
-                            // the zoom that comes with a turn finds the grid turned: it is put in order, not rebuilt
-                            if (on && type == 0xa6b79602u && from[1] != to[1] && from[0] != to[0]) CHECK(elements() == heard);
                         }
                     }).join();
                 }
-                // (a zoom with a turn is rebuilt for the turn: its elements are other ones also where the zoom is put in order)
                 if (on) CHECK((elements() == before) == inPlace);
                 else if (rotation != toRotation || zoom != toZoom) CHECK(elements() != before);
                 zoom = toZoom;
