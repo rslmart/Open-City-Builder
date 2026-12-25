@@ -6,6 +6,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <iterator>
@@ -15,7 +16,10 @@ namespace native {
 
 struct TextureHold {
     static constexpr int kByUses = -1;
-    int uses = 0;          // the city's: material layers of model resources, lot cells, shadows, the texture this is the lit twin of
+    // Material layers of model resources, lot cells, shadows, the texture this is the lit twin of. Counted up by the city's owner; a model
+    // resource that goes counts down on the main thread, without the city (cGZPersistResourceManager.cpp, ReleaseOnMainSide). A pass, which
+    // erases, runs there too.
+    std::atomic<int> uses = 0;
     int zoom = kByUses;    // a network texture: the view's zoom when it was last looked up; it stays while that is the zoom
     bool pinned = false;   // its number was given away: it stays for the process
     bool used = true;      // since the last pass: it was looked up, or the pass found it in use

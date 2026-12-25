@@ -30,6 +30,14 @@ int main() {
         hold.pinned = true;
         CHECK(!hold.Gone(false, 3) && !hold.Gone(false, 3));
     }
+    {   // models come on the simulation thread while others go on the main thread
+        TextureHold hold;
+        hold.uses = 1000;
+        std::thread city([&] { for (int i = 0; i < 1000; ++i) ++hold.uses; });
+        for (int i = 0; i < 1000; ++i) hold.uses += -1;
+        city.join();
+        CHECK(hold.uses == 1000);
+    }
     {   // a network's: while the view has the zoom it was last looked up at
         TextureHold hold;
         hold.zoom = 3;

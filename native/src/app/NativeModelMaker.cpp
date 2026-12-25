@@ -1467,7 +1467,7 @@ void LoadWantedTextures() {
 void HoldModelTexture(std::uint64_t binding, int by) {
     auto* texture = reinterpret_cast<TextureBinding*>(binding);
     if (!texture) return;
-    if (!texture->own) platform::AssertCityOwner("HoldModelTexture");
+    if (by > 0 && !texture->own) platform::AssertCityOwner("HoldModelTexture");
     texture->hold.uses += by;
 }
 namespace {
