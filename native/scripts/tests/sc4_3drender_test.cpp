@@ -843,7 +843,8 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             turnGround();
             pictures.push_back(frame(false));
             if (!on) break;
-            magnify(-0.3f, 24.0f);
+            magnify(-0.1f, 11.0f);
+            magnify(-0.2f, 13.0f);
             turnGround();
             pictures.push_back(frame(false));
             control->SetZoomAndRotation(1, 0);
@@ -999,6 +1000,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             // The wheel and the keys keep their order: a step that takes several asks ends where steps that take one each do. A key has the
             // last word over the notches before it (its zoom puts the magnification back to 1), and steps from the zoom they came to.
             using Asks = std::vector<sc4::moderncamera::Ask>;
+            float pitches[2] = {};
             const auto ends = [&](const Asks& asks, bool together) {
                 render->AskCamera({.level = 2});
                 step([&] { render->TakeViewMail(); });
@@ -1007,17 +1009,24 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                     if (!together) step([&] { render->TakeViewMail(); });
                 }
                 step([&] { render->TakeViewMail(); });
+                pitches[together] = sc4::moderncamera::g_state.pitch;
                 return std::pair{control->Zoom(), control->GetCustomMagnification()};
             };
+            sc4::moderncamera::ZoomTarget wheel{0, 1.0f};   // two turns of the wheel in the mod's own way (cSC4View3DWin::ModernCameraZoom)
+            for (int i = 0; i < 2; ++i) wheel = sc4::moderncamera::ZoomInView(wheel.zoom, wheel.magnification, 30.0f, 0, 5);
+            const std::pair<int, float> wheeled{wheel.zoom, wheel.magnification};
+            CHECK(wheel.zoom == 3 && std::fabs(wheel.magnification - 1.315f) < 0.001f);
             const std::pair<Asks, std::pair<int, float>> orders[] = {
                 {{{.notches = 1.0f}, {.zoomBy = 1}}, {3, 1.0f}},                    // stage 2, one notch, Zoom In
                 {{{.notches = 20.0f}, {.zoomBy = 1}}, {4, 1.0f}},                   // the notches reach stage 3: the key steps from there
                 {{{.notches = 2.0f}, {.level = 2}}, {2, 1.0f}},                     // a shipped level and its magnification, in one piece
+                {{{.level = 0}, {.notches = 30.0f}, {.notches = 30.0f}}, wheeled},   // each held at the largest magnification by itself
+                {{{.tilt = 9.0f}, {.tilt = -0.1f}, {.level = 2}}, {2, 1.0f}},         // ... and at the steepest pitch
                 {{{.notches = 30.0f}, {.zoomBy = -1}, {.notches = -3.0f}, {.turnBy = 1}, {.turnBy = -1}}, {3, 0.0f}},
             };
             for (const auto& [asks, end] : orders) {
                 const std::pair<int, float> together = ends(asks, true), each = ends(asks, false);
-                CHECK(together == each && together.first == end.first && (end.second == 0.0f || together.second == end.second));
+                CHECK(together == each && pitches[0] == pitches[1] && together.first == end.first && (end.second == 0.0f || together.second == end.second));
             }
             CHECK(control->GetCustomMagnification() < 1.0f && control->Rotation() == render->AskedView().rotation);
             {   // a key's step at the end of the range, alone, is no other view; turns that wait are in the view that is asked for
@@ -1030,7 +1039,14 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                 render->AskCamera({.turnBy = 1});
                 render->AskCamera({.turnBy = 1});
                 CHECK(render->AskedView().rotation == ((turned + 2) & 3));
-                render->AskCamera({.turnBy = -2});
+                const sc4::moderncamera::State state = sc4::moderncamera::g_state;
+                sc4::moderncamera::SetOn(false);   // turns that were asked of the mod before it went off count no more
+                CHECK(render->AskedView().rotation == turned);
+                sc4::moderncamera::SetOn(true);
+                CHECK(render->AskedView().rotation == turned);
+                const std::uint32_t switched = sc4::moderncamera::g_state.switched;
+                sc4::moderncamera::g_state = state;   // (the player's pitch as it was: the grid stays)
+                sc4::moderncamera::g_state.switched = switched;
             }
             {   // what was asked of the mod before it went off is not done once it is on again
                 const sc4::moderncamera::State state = sc4::moderncamera::g_state;
@@ -1065,38 +1081,44 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         CHECK(!render->ViewWaits());
         CHECK(takes() && control->ViewTarget().x == target.x && control->ViewTarget().z == target.z);
         frame(false);
-        {   // It scrolls further than the step looked for the other view's picture: that is shown where it was made, with nothing beyond what
-            // was looked at, and the next step's picture, made where the scroll has come to, is shown there.
+        {   // It scrolls further than the step looked for the other view's picture: the old view stays, scrolls on and takes no click, until a
+            // step's picture is there that was made where the scroll has come to.
+            platform::ToolEvents& events = platform::ToolEventQueue();
+            const auto click = [&] { return events.Push({.kind = platform::ToolEventKind::DownL, .x = 100, .y = 100}, [&] { return render->ShowsCityView(); }); };
+            const auto zoomTo = [&](int zoom) {
+                render->AskView({zoom, 0});
+                step([&] { render->TakeCameraMail(); render->TakeViewMail(); publish(); });
+            };
             const cS3DVector3 made = control->ViewTarget();
-            const std::uint64_t beyond = render->movingStats.beyond;
             cS3DVector3 far = made;
-            ask({4, 0}, [&] {   // (a script's `look` goes the scroll's way: the drawing's camera has the target at once, the city's by mail)
-                far.x += 1500.0f;
-                render->LookFreely(far);
-                CHECK(render->GetCameraControl()->ViewTarget().x == far.x);
+            far.x += 1500.0f;
+            zoomTo(4);
+            render->LookFreely(far);   // (a script's `look` goes the scroll's way)
+            CHECK(!takes() && !frame(false).empty() && !click() && render->ViewWaits(false));
+            CHECK(render->GetCameraControl()->Zoom() == 2 && render->GetCameraControl()->ViewTarget().x == far.x);
+            step([&] { render->TakeCameraMail(); publish(); });
+            CHECK(control->ViewTarget().x == far.x && takes());
+            const std::uint64_t beyond = render->movingStats.beyond;
+            CHECK(!frame(false).empty() && render->movingStats.beyond == beyond && render->Statics()->missing == 0);
+            CHECK(render->GetCameraControl()->Zoom() == 4 && render->GetCameraControl()->ViewTarget().x == far.x && click());
+            step([&] {   // the ground under the click is the shown one
+                render->TakeCameraMail();
+                events.Drain([](const platform::ToolEvent&) { return true; }, [&](const platform::ToolEvent&) { CHECK(control->ViewTarget().x == far.x); });
             });
-            const cS3DVector3 shown = render->GetCameraControl()->ViewTarget();
-            CHECK(shown.x == made.x && shown.z == made.z && render->GetCameraControl()->Zoom() == 4 && render->movingStats.beyond == beyond);
-            CHECK(render->ViewWaits() && !render->ViewWaits(false));
-            step([&] { render->TakeCameraMail(); publish(); });
-            CHECK(control->ViewTarget().x == far.x && takes() && render->GetCameraControl()->ViewTarget().x == far.x && !render->ViewWaits());
-            frame(false);
-            CHECK(render->movingStats.beyond == beyond && render->Statics()->missing == 0);
-            // the city's camera never comes there (a turn's work moved it): after a few pictures the view stays where they are
-            ask({3, 0}, [&] { render->LookFreely(made); });
-            CHECK(render->GetCameraControl()->ViewTarget().x == far.x && render->ViewWaits());
+            // The city's camera never comes there (a turn's work moves it): the fourth picture is shown where it was made, the scroll given up.
+            zoomTo(3);
+            render->LookFreely(made);
             for (int i = 0; i < 3; ++i) {
+                CHECK(!takes() && render->GetCameraControl()->Zoom() == 4);
                 step([&] { render->TakeCameraMail(); control->SetViewTargetPosition(far); publish(); });
-                CHECK(takes() && render->GetCameraControl()->ViewTarget().x == far.x);
-                frame(false);
             }
+            CHECK(takes() && !frame(false).empty() && render->GetCameraControl()->Zoom() == 3 && render->GetCameraControl()->ViewTarget().x == far.x);
+            step([&] { render->TakeCameraMail(); CHECK(control->ViewTarget().x == far.x); });
+            zoomTo(2);   // back, for what follows
+            CHECK(takes() && !frame(false).empty());
+            render->LookFreely(made);
             step([&] { render->TakeCameraMail(); publish(); });
-            CHECK(takes() && control->ViewTarget().x == far.x && !render->ViewWaits() && render->movingStats.beyond == beyond);
-            frame(false);
-            ask({2, 0}, [&] { render->LookFreely(made); });   // back, for what follows
-            step([&] { render->TakeCameraMail(); publish(); });
-            CHECK(takes() && render->GetCameraControl()->ViewTarget().x == made.x && !render->ViewWaits() && render->movingStats.beyond == beyond);
-            frame(false);
+            CHECK(takes() && !frame(false).empty() && !render->ViewWaits());
         }
         // the simulation thread asks for one itself (a key that came with the tools' events)
         step([&] {

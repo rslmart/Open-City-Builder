@@ -1143,9 +1143,9 @@ struct FakeHost final : IView3DWinHost {
     }
     void AskView(int zoom, int rotation) override { freeView = {zoom, rotation}; }
     bool modernCamera = false;
-    std::vector<moderncamera::Ask> freeCameras;   // as the renderer keeps them
+    std::vector<moderncamera::Ask> freeCameras;
     bool ModernCameraOn() override { return modernCamera; }
-    bool AskCamera(const moderncamera::Ask& ask) override { return freeView && (moderncamera::AddAsk(freeCameras, ask), true); }
+    bool AskCamera(const moderncamera::Ask& ask) override { return freeView && (freeCameras.push_back(ask), true); }
     bool withoutTurn = false, freeScroll = false;
     std::vector<float> freeScrolls;
     bool PaintsWithoutTurn() override { return withoutTurn; }
@@ -1633,8 +1633,8 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
                 CHECK(view.GZOnMouseMove(20, 20, 0x40) && view.GZOnMouseMove(20, 60, 0x40) && view.GZOnMouseWheel(20, 60, 0, 240));
             }
             const std::vector<moderncamera::Ask>& asks = host.freeCameras;
-            CHECK(asks.size() == 1 && std::fabs(asks[0].tilt - 40.0f * moderncamera::kMouseRotationSensitivity) < 1e-6f && asks[0].notches == 2.0f);
-            CHECK(host.freeView == (std::pair<int, int>{2, 0}) && moderncamera::g_state.pitch == pitch && !asks[0].Key());
+            CHECK(asks.size() == 2 && std::fabs(asks[0].tilt - 40.0f * moderncamera::kMouseRotationSensitivity) < 1e-6f && asks[1].notches == 2.0f);
+            CHECK(host.freeView == (std::pair<int, int>{2, 0}) && moderncamera::g_state.pitch == pitch);
             // The keys go behind the wheel's notches, each as one ask: a level with its magnification, a step from the zoom there is then.
             const auto key = [&](std::uint32_t command, int level, int zoomBy, int turnBy) {
                 const std::size_t before = asks.size();
@@ -1646,7 +1646,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
                 const platform::CityReleaseWindow free;
                 CHECK(view.GZOnMouseWheel(20, 60, 0, 120) && view.GZOnMouseWheel(20, 60, 0, 120) && view.GZOnMouseWheel(20, 60, 0, -120));
             }
-            CHECK(asks.size() == 7 && asks[5].notches == 2.0f && asks[6].notches == -1.0f);   // behind the last key; notches one way add up
+            CHECK(asks.size() == 10 && asks[7].notches == 1.0f && asks[8].notches == 1.0f && asks[9].notches == -1.0f);   // behind the last key, each turn of the wheel by itself
             const std::uint32_t switched = moderncamera::g_state.switched;
             moderncamera::SetOn(false);
             CHECK(moderncamera::g_state.switched == switched + 1);   // by which the renderer drops what was asked before

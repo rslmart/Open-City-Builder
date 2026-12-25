@@ -629,6 +629,7 @@ public:
     void ProcessDirtyRectangleQueue();                              // @ 0x1007661ba
     void GetVisibleContainerRect(SC4RectFloat& out, FrustumType frustum);        // @ 0x100765194
     void GetViewFrustumContainerRect(SC4RectFloat& out);            // @ 0x100766b22
+    void ContainerRectOf(const SC4ViewUtilities& view, const float* containerY, float x, float y, SC4RectFloat& out) const;
     void GetDrawFrustumContainerRect(SC4RectFloat& out);            // @ 0x100766c30
     void GetViewportRayContainerRect(int x, int y, SC4RectFloat& out);   // @ 0x1007679b4
     bool SaveBackingStore();                                        // @ 0x1007641b4
@@ -942,9 +943,12 @@ private:
     platform::CountedMutex<std::mutex, platform::CountedLockId::Mail> mailMutex_;   // of the next
     std::optional<cS3DVector3> mailed_;
     std::optional<sc4::CameraZoomRotation> mailedView_;
-    std::vector<sc4::moderncamera::Ask> mailedCamera_;   // in their order (moderncamera::AddAsk)
+    std::vector<sc4::moderncamera::Ask> mailedCamera_;   // in their order: a step does all that wait
+    int mailedTurns_ = 0;                           // the sum of theirs
+    std::uint32_t mailedSwitched_ = 0;              // moderncamera::State::switched when they were asked
     bool ViewMailed() const { return mailedView_ || !mailedCamera_.empty(); }
     void NoteAsk();
+    void DropOldAsks();
     sc4::CameraZoomRotation takenView_;             // (its last)
     // The views that were asked for, counted: the city's camera has the first of these, the drawing shows the second.
     std::atomic<std::uint32_t> cityView_{0}, shownView_{0};
@@ -953,12 +957,7 @@ private:
     struct StepView;
     std::unique_ptr<StepView> stepView_;            // the city's camera as that picture has it
     std::optional<cS3DVector3> scrolledTo_;         // the drawing's: since a view was asked for
-    // The drawing's: where the view had scrolled to when the first picture of an asked view came, made for another place that does not
-    // reach it. That picture is shown where it was made; one of the next few steps' pictures, made there, is shown there (TakesStep).
-    std::optional<cS3DVector3> owedTarget_;
-    int owedTries_ = 0;
-    bool ReachesView(const scene::MoverPicture& picture);   // the step looked at every quadrant that the drawing's view shows
-    void ShowOwedTarget();
+    bool ReachesScroll();
     void ShowStepView();
     void MailTarget();                              // the drawing's camera has moved
     void TurnTo(int zoom, int rotation);            // the drawing's part of a zoom or a rotation

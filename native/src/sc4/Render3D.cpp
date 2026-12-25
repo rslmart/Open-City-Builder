@@ -658,7 +658,6 @@ void cSC43DRender::MirrorView() {
     if (!movers_ || !camera_ || !cameraControl_ || !viewUtilities_) return;
     if (!drawnControl_) drawnControl_ = std::make_unique<cSC4CameraControl>();
     drawnControl_->Mirror(*cameraControl_, pictureCamera_);
-    owedTarget_.reset();
     drawnView_ = *viewUtilities_;
     drawnView_.SetHost(&pictureCameraHost_);
     std::copy_n(fixedViewToContainerY_, 4, drawnContainerY_);
@@ -670,29 +669,6 @@ void cSC43DRender::LeaveView() {
     if (kept_ && !(keptKey_ == KeyOf(*drawContext_))) return;
     MirrorView();
     if (drawnControl_) ShakeDrawnView();   // the city's goes on to the shake of the next picture
-}
-
-bool cSC43DRender::ReachesView(const scene::MoverPicture& picture) {
-    if (!quadGrid_) return true;
-    SC4RectFloat visible;
-    int x0 = 0, z0 = 0, x1 = 0, z1 = 0;
-    viewContainerRectValid_ = false;   // the camera was moved just now, and may be moved back
-    GetVisibleContainerRect(visible, kFrustumView);
-    viewContainerRectValid_ = false;
-    quadGrid_->GetQuadrantsOfScreenRect(visible, x0, z0, x1, z1);
-    return x0 >= picture.madeX0 && z0 >= picture.madeZ0 && x1 <= picture.madeX1 && z1 <= picture.madeZ1;
-}
-
-// A step's picture of the kept view is about to be taken: at the place that is owed if it was made for that.
-void cSC43DRender::ShowOwedTarget() {
-    const cS3DVector3 at = drawnControl_->ViewTarget();
-    drawnControl_->SetViewTargetPosition(*owedTarget_);
-    if (ReachesView(movers_->drawing.link.Next().body)) {
-        owedTarget_.reset();
-        return;
-    }
-    drawnControl_->SetViewTargetPosition(at);
-    if (--owedTries_ <= 0) MailTarget();   // the city's camera went elsewhere: it comes to where the picture is
 }
 
 // Without a store the kept picture's static view is drawn anew, by a camera that shakes with it; else what is stored is shown shaken.
@@ -716,14 +692,13 @@ void cSC43DRender::LookFreely(const cS3DVector3& target) {
 }
 void cSC43DRender::MailTarget() {
     const std::lock_guard lock(mailMutex_);
-    owedTarget_.reset();   // the view goes on from where it is seen
     mailed_ = drawnControl_->ViewTarget();
     if (ViewMailed() || cityView_ != shownView_) scrolledTo_ = mailed_;
     else scrolledTo_.reset();
 }
 bool cSC43DRender::ViewWaits(bool scroll) {
     const std::lock_guard lock(mailMutex_);
-    return (scroll && (mailed_ || owedTarget_)) || ViewMailed() || cityView_ != shownView_;
+    return (scroll && mailed_) || ViewMailed() || cityView_ != shownView_;
 }
 bool cSC43DRender::ScrollsFreely() const { return drawnControl_ && stepsStatics_ && kept_ && platform::CityLockData().turns; }
 
@@ -743,8 +718,16 @@ CameraZoomRotation cSC43DRender::AskedView() {
     const cSC4CameraControl* control = city ? cameraControl_ : drawnControl_.get();
     CameraZoomRotation view = mailedView_ ? *mailedView_ : !city && cityView_ != shownView_ ? takenView_ : CameraZoomRotation{control->GetVirtualZoom(), control->Rotation()};
     // (the zoom that the mod's asks end at is known when they are done: a key's step waits with them, and is made from there)
-    for (const moderncamera::Ask& ask : mailedCamera_) view.rotation = (view.rotation + ask.turnBy) & 3;
+    DropOldAsks();
+    view.rotation = (view.rotation + mailedTurns_) & 3;
     return view;
+}
+// What was asked of the mod "moderncamera" before it went off counts no more, nor when it is on again by now. With mailMutex_.
+void cSC43DRender::DropOldAsks() {
+    const std::uint32_t switched = moderncamera::g_state.switched;   // (it changes in turns of the main thread only)
+    if (std::exchange(mailedSwitched_, switched) == switched) return;
+    mailedCamera_.clear();
+    mailedTurns_ = 0;
 }
 // scrolledTo_ is still of an ask that came to nothing (the drawing's own: the simulation thread leaves it). With mailMutex_.
 void cSC43DRender::NoteAsk() {
@@ -758,10 +741,9 @@ void cSC43DRender::AskView(const CameraZoomRotation& view) {
 void cSC43DRender::AskCamera(const moderncamera::Ask& ask) {
     const std::lock_guard lock(mailMutex_);
     NoteAsk();
-    const std::uint32_t switched = moderncamera::g_state.switched;   // (it changes in turns of the main thread only)
-    if (!mailedCamera_.empty() && mailedCamera_.back().switched != switched) mailedCamera_.clear();   // asked before the mod went off
-    moderncamera::AddAsk(mailedCamera_, ask);
-    mailedCamera_.back().switched = switched;
+    DropOldAsks();
+    mailedCamera_.push_back(ask);
+    mailedTurns_ += ask.turnBy;
 }
 
 // The drawing has taken the last step's picture: nothing of its view's is read while this one becomes another (DoMessage).
@@ -774,12 +756,12 @@ void cSC43DRender::TakeViewMail() {
     bool another = false;
     platform::ToolEventQueue().WhileNoMouseWaits([&] {   // else the mail stays for a later step
         const std::lock_guard lock(mailMutex_);
+        DropOldAsks();
         view = std::exchange(mailedView_, std::nullopt).value_or(view);
         asks = std::exchange(mailedCamera_, {});
-        // what was asked of the mod before it went off is not done, nor when it is on again by now
-        std::erase_if(asks, [](const moderncamera::Ask& ask) { return !moderncamera::On() || ask.switched != moderncamera::g_state.switched; });
+        mailedTurns_ = 0;
         const auto idle = [zoom](const moderncamera::Ask& ask) {   // a key's step at the end of the range, while nothing came before it
-            return ask.turnBy == 0 && ask.level < 0 && ask.tilt == 0.0f && ask.notches == 0.0f && std::max(ask.zoomMin, std::min(zoom + ask.zoomBy, ask.zoomMax)) == zoom;
+            return ask.zoomBy != 0 && std::max(ask.zoomMin, std::min(zoom + ask.zoomBy, ask.zoomMax)) == zoom;
         };
         if (view.zoom == zoom) asks.erase(asks.begin(), std::find_if_not(asks.begin(), asks.end(), idle));
         another = view.zoom != zoom || view.rotation != rotation || !asks.empty();
@@ -791,12 +773,15 @@ void cSC43DRender::TakeViewMail() {
     else if (view.zoom != zoom) cameraControl_->SetZoom(static_cast<float>(view.zoom));
     else if (view.rotation != rotation) cameraControl_->SetRotation(view.rotation);
     for (const moderncamera::Ask& ask : asks) {   // one by one, as cSC4View3DWin's commands, ModernCameraZoom and UpdateModernCamera do in a turn
-        const int now = cameraControl_->GetVirtualZoom(), turned = (cameraControl_->Rotation() + ask.turnBy) & 3;
-        const int to = std::max(ask.zoomMin, std::min(ask.level >= 0 ? ask.level : now + ask.zoomBy, ask.zoomMax));
-        if (to != now && ask.turnBy != 0) cameraControl_->SetZoomAndRotation(to, turned);
-        else if (to != now || ask.level >= 0) cameraControl_->SetZoom(static_cast<float>(to));   // a level puts the magnification back to 1
-        else if (ask.turnBy != 0) cameraControl_->SetRotation(turned);
-        if (ask.Key() && ask.tilt == 0.0f && ask.notches == 0.0f) continue;
+        if (ask.turnBy != 0) {
+            cameraControl_->SetRotation((cameraControl_->Rotation() + ask.turnBy) & 3);
+            continue;
+        }
+        if (ask.level >= 0 || ask.zoomBy != 0) {
+            const int now = cameraControl_->GetVirtualZoom(), to = std::max(ask.zoomMin, std::min(ask.level >= 0 ? ask.level : now + ask.zoomBy, ask.zoomMax));
+            if (to != now || ask.level >= 0) cameraControl_->SetZoom(static_cast<float>(to));   // a level puts the magnification back to 1
+            continue;
+        }
         moderncamera::AddPitch(cameraControl_->PitchAngle(), ask.tilt);
         if (ask.notches != 0.0f) {
             const moderncamera::ZoomTarget target = moderncamera::ZoomInView(cameraControl_->Zoom(), cameraControl_->GetCustomMagnification(), ask.notches, ask.zoomMin, ask.zoomMax);
@@ -835,6 +820,7 @@ struct cSC43DRender::StepView {
     SC4ViewUtilities utilities;
     float containerY[4] = {};    // the grid's offsets, which go with its pitch
     std::uint32_t number = 0;
+    int refused = 0;             // pictures of it since one was shown (ReachesScroll)
 };
 
 void cSC43DRender::TurnTo(int zoom, int rotation) {
@@ -859,26 +845,40 @@ void cSC43DRender::TakeCityView() {
     if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal) Render3DHost()->DrawnViewChanged();   // as in ShowStepView
 }
 
+// The first picture of a view is shown where the old one has scrolled to meanwhile: the step looked at all of that place. If not, the old
+// view stays, and scrolls on, for the next step's, which is made there: a step later, as the slow part of the view is done. The margin
+// is more than a step's scroll, but for one that runs on while the view zooms in from the farthest stage to the nearest; for that, or a
+// script's jump, the fourth picture is shown where it was made, and what was scrolled since is given up, for the city's camera too.
+bool cSC43DRender::ReachesScroll() {
+    if (!scrolledTo_ || !quadGrid_) return true;
+    const scene::MoverPicture& picture = movers_->drawing.link.Next().body;
+    const cS3DVector3& made = stepView_->control.ViewTarget();
+    float from[3] = {made.x, made.y, made.z}, to[3] = {scrolledTo_->x, scrolledTo_->y, scrolledTo_->z};
+    stepView_->utilities.ProjectPointToViewportCoordinates2D(from);
+    stepView_->utilities.ProjectPointToViewportCoordinates2D(to);
+    SC4RectFloat visible;
+    ContainerRectOf(stepView_->utilities, stepView_->containerY, to[0] - from[0], to[1] - from[1], visible);
+    int x0 = 0, z0 = 0, x1 = 0, z1 = 0;
+    quadGrid_->GetQuadrantsOfScreenRect(visible, x0, z0, x1, z1);
+    if (x0 >= picture.madeX0 && z0 >= picture.madeZ0 && x1 <= picture.madeX1 && z1 <= picture.madeZ1) return true;
+    if (++stepView_->refused <= 3) return false;
+    scrolledTo_ = made;
+    return true;
+}
+
 // The step's picture that waits is the first one of a view that was asked for, and whole: from here on the drawing has that view.
 void cSC43DRender::ShowStepView() {
+    stepView_->refused = 0;
     drawnControl_->Mirror(stepView_->control, pictureCamera_);
     drawnView_ = stepView_->utilities;
     std::copy_n(stepView_->containerY, 4, drawnContainerY_);
     drawnView_.SetHost(&pictureCameraHost_);
     TurnTo(drawnView_.Zoom(), drawnView_.Rotation());
     if (DrawsLevel()) drawnControl_->SetCameraPositionTweakAdd(subpixelImageBiasX_, subpixelImageBiasY_);
-    owedTarget_.reset();
-    if (scrolledTo_) {   // the view scrolled on meanwhile: this picture is shown there if the step looked at all of that place
-        const cS3DVector3 made = drawnControl_->ViewTarget();
+    if (scrolledTo_) {
         drawnControl_->SetViewTargetPosition(*scrolledTo_);
-        const cS3DVector3 scrolled = drawnControl_->ViewTarget();
-        if (!ReachesView(movers_->drawing.link.Next().body)) {   // else where it was made; one of the next is shown there (ShowOwedTarget)
-            owedTarget_ = scrolled;
-            owedTries_ = 3;
-            drawnControl_->SetViewTargetPosition(made);
-        }
         const std::lock_guard lock(mailMutex_);
-        mailed_ = scrolled;   // the city's camera goes there, and with it the next pictures
+        mailed_ = drawnControl_->ViewTarget();
         if (!ViewMailed()) scrolledTo_.reset();
     }
     storeAt_ = ViewAt();
@@ -2679,15 +2679,20 @@ void cSC43DRender::GetVisibleContainerRect(SC4RectFloat& out, FrustumType frustu
 void cSC43DRender::GetViewFrustumContainerRect(SC4RectFloat& out) {
     // 0x100766b22: the frustum's viewport rectangle (0, 0) - (viewport width, height) unprojected into fixed-view
     // coordinates and shifted by the rotation's fixed-view -> container offset.
-    const std::int32_t rotation = DrawnView()->Rotation();
-    float origin[3] = {0.0f, 0.0f, 0.0f};
-    DrawnView()->ProjectPointFromViewportCoordinatesToFixedViewCoordinates(origin);
-    origin[1] = ContainerY()[rotation] - origin[1];
+    ContainerRectOf(*DrawnView(), ContainerY(), 0.0f, 0.0f, out);
+}
+
+// ... of a view, moved by (x, y) pixels.
+void cSC43DRender::ContainerRectOf(const SC4ViewUtilities& view, const float* containerY, float x, float y, SC4RectFloat& out) const {
+    const std::int32_t rotation = view.Rotation();
+    float origin[3] = {x, y, 0.0f};
+    view.ProjectPointFromViewportCoordinatesToFixedViewCoordinates(origin);
+    origin[1] = containerY[rotation] - origin[1];
     origin[0] = fixedViewToContainerX_[rotation] + origin[0];
-    float farCorner[3] = {static_cast<float>(viewportWidth_), static_cast<float>(viewportHeight_), 0.0f};
-    DrawnView()->ProjectPointFromViewportCoordinatesToFixedViewCoordinates(farCorner);
-    farCorner[0] = fixedViewToContainerX_[DrawnView()->Rotation()] + farCorner[0];
-    const float offsetY = ContainerY()[DrawnView()->Rotation()];
+    float farCorner[3] = {static_cast<float>(viewportWidth_) + x, static_cast<float>(viewportHeight_) + y, 0.0f};
+    view.ProjectPointFromViewportCoordinatesToFixedViewCoordinates(farCorner);
+    farCorner[0] = fixedViewToContainerX_[rotation] + farCorner[0];
+    const float offsetY = containerY[rotation];
     out.x0 = origin[0];
     out.z0 = origin[1];
     out.x1 = farCorner[0];
@@ -3279,8 +3284,8 @@ void cSC43DRender::EndMoverEpoch() {
     mailed_.reset();
     mailedView_.reset();
     mailedCamera_.clear();
+    mailedTurns_ = 0;
     scrolledTo_.reset();
-    owedTarget_.reset();
     sentView_ = cityView_;
     shownView_ = sentView_;
 }
@@ -3633,14 +3638,11 @@ bool cSC43DRender::TakesStep() {
     // One for another view than the kept picture's cannot be drawn over it, nor one for a view that is given up already: it is left out.
     // But a whole one of a view that was asked for takes its place.
     if (madeView_ != shownView_) {
-        if (stepsStatics_ && stepView_->number == madeView_ && movers_->drawing.link.Next().complete) {
+        if (stepsStatics_ && stepView_->number == madeView_ && movers_->drawing.link.Next().complete && ReachesScroll()) {
             ShowStepView();
             return takesStep_ = true;
         }
-    } else if (keptKey_ == KeyOf(*drawContext_) && movers_->drawing.link.Next().body.key == keptKey_) {
-        if (owedTarget_) ShowOwedTarget();
-        return takesStep_ = true;
-    }
+    } else if (keptKey_ == KeyOf(*drawContext_) && movers_->drawing.link.Next().body.key == keptKey_) return takesStep_ = true;
     LeaveOut();
     return false;
 }
@@ -3697,7 +3699,7 @@ void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3D
     SC4RectFloat visible;
     GetVisibleContainerRect(visible, kFrustumView);
     if (!platform::OnMainThread()) {   // the drawing's view goes on before the picture is shown: more than the fastest scroll does in 100 ms
-        // (the first picture of a view that was asked for takes longest, and is shown where the view has scrolled to: ShowStepView)
+        // (the first picture of a view that was asked for takes longest, and is shown where the view has scrolled to: ReachesScroll)
         const bool asked = madeView_ != shownView_ && platform::CitySimThreadMode() == platform::SimThreadMode::Normal;
         const float part = stepMoves_ || asked ? 0.125f : 0.03125f, x = (visible.x1 - visible.x0) * part, z = (visible.z1 - visible.z0) * part;
         visible = {visible.x0 - x, visible.z0 - z, visible.x1 + x, visible.z1 + z};
