@@ -288,7 +288,9 @@ int main() {
 
     // the view goes: nothing is handed on, and the tools are not known to take anything
     Push(54);
+    ToolEventQueue().pointerX = 300, ToolEventQueue().pointerY = 200;
     ToolEventQueue().Drop();
+    CHECK(ToolEventQueue().pointerX == 0 && ToolEventQueue().pointerY == 0);   // nor where the mouse was over it
     { const CityReleaseWindow window; Sleep(20); }
     CHECK(fake.handled == 69 && !CityLockWanted() && ToolEventQueue().State() == ToolState{});
 

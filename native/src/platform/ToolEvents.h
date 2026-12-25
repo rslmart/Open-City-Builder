@@ -280,6 +280,7 @@ public:
         open_.store(0, std::memory_order_relaxed);
         CityLockData().toolEvents.store(false, std::memory_order_relaxed);
         handled_ = 0;
+        pointerX = pointerY = 0;   // the next city's view has heard of none
         Publish({});
     }
     Waits TakeWaits() {   // since the last call
