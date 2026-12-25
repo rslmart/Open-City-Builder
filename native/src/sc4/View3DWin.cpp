@@ -1087,7 +1087,7 @@ void cSC4View3DWin::BeginPan(int x, int y) {
     pan_->SetWindow(AsIGZWin());
     pan_->Init();
     host_->CityScrollSetMouseScroll(pan_, x, y);
-    pressCapture_ = false;
+    dragUnderPan_ = std::exchange(pressCapture_, false);
     panPress_ = platform::ToolEventQueue().NextPress();   // the answer to an earlier press leaves this one's capture alone
     ChangeStack([this, press = panPress_] {
         toolsPress_ = press;
@@ -1099,10 +1099,19 @@ void cSC4View3DWin::BeginPan(int x, int y) {
 void cSC4View3DWin::EndPan() {
     cSC4ViewInputControl* const pan = std::exchange(pan_, nullptr);
     if (!pan) return;
+    // A drag of the left button's below goes on with the mouse (the network tool takes it again, 0x00662010). Not by GZReleaseCapture: the move
+    // that it posts has no button, and the tool would take it for the end.
+    const bool drag = dragUnderPan_ && (lastMessageModifiers_ & 0x10) != 0 && GZAmCapturing();
+    if (drag) GetWindowManager()->GZSetCapture(nullptr);
     pan->Shutdown();
     pan->Release();
     if (GZAmCapturing()) GZReleaseCapture();
-    ChangeStack([this] { TakePanMark(); });   // the cursor of the tool below comes with it
+    if ((pressCapture_ = drag)) GZSetCapture();
+    const std::uint32_t press = drag ? platform::ToolEventQueue().NextPress() : 0;   // the drag's anew: the mark's end leaves its capture alone
+    ChangeStack([this, press] {
+        TakePanMark();   // the cursor of the tool below comes with it
+        if (press) toolsPress_ = press;
+    });
 }
 
 void cSC4View3DWin::TakePanMark() {
@@ -1497,7 +1506,7 @@ void cSC4View3DWin::CentreOn(int x, int y) {
 bool cSC4View3DWin::GZOnMouseUpR(int x, int y, std::uint32_t modifiers) {   // 0x100783474
     lastMessageModifiers_ = modifiers;
     EndPan();
-    if (GZAmCapturing()) GZReleaseCapture();
+    if (GZAmCapturing() && !(pressCapture_ && (modifiers & 0x10) != 0)) GZReleaseCapture();   // else the left button's drag has it again
     const bool centres = (modifiers & 7) == 0 && !draggedPastDeadZone_;
     if (WithoutTurn()) {
         if (centres) PushMouse({platform::ToolEventKind::Centre, x, y, modifiers});

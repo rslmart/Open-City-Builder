@@ -1207,6 +1207,7 @@ protected:
     cSC4ViewInputControl* pan_ = nullptr;               // main thread only, as the next two; referenced
     std::uint32_t panPress_ = 0;                        // its number (platform::ToolEvents::NextPress)
     bool pressCapture_ = false;                         // the capture is that of a press, and ends with its release
+    bool dragUnderPan_ = false;                         // it was when the pan began: a drag still held goes on with it after the pan
     void ShowToolCursor(cSC4ViewInputControl* control); // port: the tool's, null: the view's own
     cIGZWinKeyAccelerator* keyAccelerator_ = nullptr;   // +0x1c0 (referenced)
     std::uint16_t unknown1c8_ = 0x0100;                 // +0x1c8 (bytes 0x00, 0x01)
