@@ -1,5 +1,6 @@
 // The order the two model passes draw in: the depth key of a model and the original's sort (port: one body for the renderer's
-// passes, sc4/Render3D.cpp, and for the drawing without the city lock, render/scene/MoverDrawing.h).
+// passes, sc4/Render3D.cpp, and for the drawing without the city lock, render/scene/MoverDrawing.h). Also what stands for a texture
+// where its number decides an order.
 #pragma once
 
 #include <atomic>
@@ -13,14 +14,37 @@
 
 namespace scene {
 
-// dev, SC4_STABLEORDER: a texture counts in the sort by its content. Its driver number depends on the order in which the textures were
-// made, so two runs whose pictures are compared may draw overlapping models of different textures in another order.
-inline std::atomic<std::uint16_t>* const contentNumbers = std::getenv("SC4_STABLEORDER") ? new std::atomic<std::uint16_t>[0x10000]() : nullptr;   // by driver number
+// dev, SC4_STABLEORDER: a texture counts in every order by its content (a hash, by driver number; 0: not known). Its driver number depends
+// on the order in which the textures were made and on which were released, so two runs whose pictures are compared may draw overlapping
+// models, or shadows, of different textures in another order. Null: not asked for.
+inline std::atomic<std::uint32_t>* const contentNumbers = std::getenv("SC4_STABLEORDER") ? new std::atomic<std::uint32_t>[0x10000]() : nullptr;
 inline void NumberByContent(std::uint32_t texture, const std::uint8_t* pixels, std::size_t bytes) {
     if (!contentNumbers || texture >= 0x10000) return;
     std::uint32_t hash = 2166136261u;
     for (std::size_t i = 0; i < bytes; ++i) hash = (hash ^ pixels[i]) * 16777619u;
-    contentNumbers[texture].store(static_cast<std::uint16_t>(((hash ^ (hash >> 16)) & 0x3fff) + 1), std::memory_order_relaxed);
+    contentNumbers[texture].store(hash ? hash : 1, std::memory_order_relaxed);
+}
+// What a texture counts as among others: its number, unless its content is asked for.
+inline std::uint32_t TextureOrder(std::uint32_t texture) {
+    const std::uint32_t content = contentNumbers && texture < 0x10000 ? contentNumbers[texture].load(std::memory_order_relaxed) : 0;
+    return content ? content : texture;
+}
+
+// The sort value of a thing that let its texture go: the number may be another texture's by its next draw. It is `id` then, as before a
+// first texture. SC4_STABLEORDER: the content stays, as the picture this one is compared with still has the texture. SC4_SCENECHECK:
+// the number stays, for a freed one is not given out again there (render/gd/TextureTable.h) and the city's own model has it still.
+constexpr std::uint32_t kLetGo = 0xc0de0000u;   // SC4_STABLEORDER only: the low half is what ContentSortValue gave
+inline std::uint32_t ContentSortValue(std::uint32_t sortValue) {
+    if ((sortValue & 0xffff0000u) == kLetGo) return sortValue & 0xffffu;
+    const std::uint32_t content = TextureOrder(sortValue);
+    return content == sortValue ? sortValue : ((content ^ (content >> 16)) & 0x3fff) + 1;
+}
+inline const bool freedNumbersStay = std::getenv("SC4_SCENECHECK") != nullptr;
+inline std::uint32_t SortValueWithout(std::uint32_t sortValue, std::uint32_t id) {
+    if (freedNumbersStay) return sortValue;
+    if (!contentNumbers) return id;
+    const std::uint32_t content = ContentSortValue(sortValue);
+    return content == sortValue ? id : kLetGo | content;
 }
 
 // (0x100764240 / 0x100764c54): the projected half extent plus the projected centre, rounded to 1/65535, mixed with the model's own
@@ -36,8 +60,7 @@ inline std::uint32_t DepthKey(const cS3DBoundingBox& box, const float projection
     const float centreZ = (box.min[2] + box.max[2]) * 0.5f * projection[2];
     const float value = (extentX + extentY + extentZ) * 0.5f + (centreX + centreY) + centreZ + projection[3];
     const float added = value * 65535.0f + 12582912.0f;   // 1.5 * 2^23: the original's float to int
-    if (contentNumbers && sortValue < 0x10000)
-        if (const std::uint32_t number = contentNumbers[sortValue].load(std::memory_order_relaxed)) sortValue = number;
+    if (contentNumbers) sortValue = ContentSortValue(sortValue);
     std::uint32_t bits = 0;
     std::memcpy(&bits, &added, sizeof bits);
     return bits - 0x4b400000u + (sortValue & 0xffff0000u) + (sortValue << 16);

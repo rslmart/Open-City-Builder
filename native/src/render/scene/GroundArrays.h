@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "gz/StreamOps.h"
+#include "render/scene/DrawOrder.h"
 
 namespace scene {
 
@@ -86,7 +87,16 @@ inline bool SameView(const ShadowView& a, const ShadowView& b) {
 }
 
 // One draw per (texture, faded strength): DrawShadows sets the alpha reference per overlay to strength * falloff * threshold.
-using ShadowBatches = std::map<std::pair<int, std::uint8_t>, std::vector<GroundVertex>>;
+// Where two shadows overlap, the first one drawn wins (the pass writes the depth and tests it with "less"): a soft edge drawn first
+// stays light in the other shadow. Port: the order is that of the textures' numbers, the original's that of the overlays.
+struct ShadowOrder {
+    using Look = std::pair<int, std::uint8_t>;
+    bool operator()(const Look& a, const Look& b) const {
+        const std::uint32_t first = TextureOrder(static_cast<std::uint32_t>(a.first)), second = TextureOrder(static_cast<std::uint32_t>(b.first));
+        return first != second ? first < second : a.second < b.second;   // SC4_STABLEORDER: textures of one content are one
+    }
+};
+using ShadowBatches = std::map<ShadowOrder::Look, std::vector<GroundVertex>, ShadowOrder>;
 struct ShadowArrays {
     ShadowBatches batches;
     std::size_t live = 0;   // shadows there are, seen or not

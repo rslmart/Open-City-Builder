@@ -184,6 +184,7 @@ public:
             if (cell.texture == 0 || static_cast<int>(cell.zoom) == zoom) continue;
             Count(std::exchange(cell.texture, 0), -1);
             cell.zoom = GroundCell::kNoView;
+            cell.sortValue = SortValueWithout(cell.sortValue, cell.specification[0]);
         }
         at = 0;
         return true;
