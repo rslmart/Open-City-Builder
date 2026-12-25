@@ -93,6 +93,7 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         cityServices();
         const double heard = platform::PerfNowMs();
         Pump();
+        NativeModelLoaderFinishCell();   // the model maker's animation tick (above) may have cut one: without its rest this step would show nothing
         const double pumped = platform::PerfNowMs();
         RecordEffects();
         const double moved = platform::PerfNowMs();

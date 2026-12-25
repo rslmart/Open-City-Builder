@@ -480,7 +480,7 @@ bool cSC4ModelBackgroundLoader::MakeModelsForPendingCells() {
                 sliceOpen_ = false;
                 break;
             }
-            if (PieceOver(at)) break;
+            if (finishing_ || PieceOver(at)) break;
         } else if (minimum < static_cast<float>(done)) {
             const std::uint64_t elapsed = (g_host ? g_host->NowMicroseconds() : 0) - mainStart_;
             if (limit < static_cast<float>(elapsed)) break;

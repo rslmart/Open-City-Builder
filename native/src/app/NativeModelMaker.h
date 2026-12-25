@@ -46,6 +46,7 @@ bool NativeModelLoaderIdle();          // nothing left to load
 bool NativeModelLoaderPiecesWaiting();
 void NativeModelLoaderPiece();
 bool NativeModelLoaderHoldsPicture();
+void NativeModelLoaderFinishCell();   // a step's, before its picture (sc4::cSC4ModelBackgroundLoader::FinishCell)
 std::pair<double, std::uint32_t> NativeModelLoaderTakePieceStats();
 void NativeModelLoaderReport();        // kit verb `modelloader`
 void NativeModelLoaderResume();        // kit verb `modelloader`: a held loader (SC4_SAVECOVER=off) goes on

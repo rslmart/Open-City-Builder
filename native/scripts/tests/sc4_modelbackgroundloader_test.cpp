@@ -286,6 +286,43 @@ int main() {
         host = Host();
     }
 
+    {   // port: a step's picture is due while a cell is cut: FinishCell makes its rest and nothing after it, unless a turn is waited for
+        const std::vector<std::uint32_t> order = Drive(host, 0, 0, 0, 8).made;
+        host = Host();
+        host.step = 0;
+        host.piece = 5000;
+        host.cost = 2000;
+        host.objects = 8;
+        auto* loader = new cSC4ModelBackgroundLoader();
+        loader->AddRef();
+        loader->Init(nullptr);
+        loader->StartLoadingForZoomAndRotation(4, 1, SC4RectT<int>{0, 0, 19, 19}, Point{10, 10});
+        const auto cut = [&] { return loader->HoldsPicture() && host.made.size() % 8 != 0; };
+        while (!cut()) loader->ProcessBackgroundThreadToMainThreadCommunications();
+        std::size_t made = host.made.size();
+        loader->FinishCell();
+        CHECK(host.made.size() == made && loader->HoldsPicture());   // the first slice, which fills the view, stays held
+        while (loader->PiecesWaiting()) loader->ProcessBackgroundThreadToMainThreadCommunications();
+        host.clock += 70000;
+        while (!cut()) loader->ProcessBackgroundThreadToMainThreadCommunications();
+        made = host.made.size();
+        host.input = true;
+        loader->FinishCell();
+        CHECK(host.made.size() == made + 1 && (loader->HoldsPicture() || host.made.size() % 8 == 0));
+        host.input = false;
+        while (!cut()) loader->ProcessBackgroundThreadToMainThreadCommunications();
+        made = host.made.size();
+        loader->FinishCell();
+        CHECK(host.made.size() == (made / 8 + 1) * 8 && !loader->HoldsPicture());
+        made = host.made.size();
+        loader->FinishCell();
+        CHECK(host.made.size() == made);   // no cell is cut
+        loader->CoverViewNow();
+        CHECK(host.made == order && loader->Idle());   // the same models in the same order
+        loader->Release();
+        host = Host();
+    }
+
     {   // suspended: no cell leaves the spiral; a new focus starts the spiral again; cancelling drops the task
         host = Host();
         auto* loader = new cSC4ModelBackgroundLoader();

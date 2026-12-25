@@ -1224,6 +1224,9 @@ bool NativeModelLoaderPiecesWaiting() {
 void NativeModelLoaderPiece() {
     if (sc4::cSC4ModelBackgroundLoader* loader = CityModelLoader()) loader->ProcessBackgroundThreadToMainThreadCommunications();
 }
+void NativeModelLoaderFinishCell() {
+    if (sc4::cSC4ModelBackgroundLoader* loader = CityModelLoader()) loader->FinishCell();
+}
 bool NativeModelLoaderHoldsPicture() {
     sc4::cSC4ModelBackgroundLoader* loader = CityModelLoader();
     return loader && loader->HoldsPicture();
