@@ -14,17 +14,20 @@ namespace {
 bool Threaded() { return platform::CitySimThreadMode() == platform::SimThreadMode::Normal; }   // not in lockstep (tests), nor in a tutorial city
 
 platform::InputKeys LiveKeys() { return {SDL_GetModState(), SDL_GetMouseState(nullptr, nullptr)}; }
+std::uint32_t ButtonsAfter(const SDL_Event& e, std::uint32_t down) {
+    switch (e.type) {
+    case SDL_EVENT_MOUSE_MOTION: return e.motion.state;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN: return down | SDL_BUTTON_MASK(e.button.button);
+    case SDL_EVENT_MOUSE_BUTTON_UP: return down & ~SDL_BUTTON_MASK(e.button.button);
+    default: return down;
+    }
+}
 // What is down with this event, in the events' order: SDL's own state is that after the whole pump, as a handler sees it with the mod off.
 platform::InputKeys KeysOf(const SDL_Event& e) {
     if (!Threaded()) return LiveKeys();
     platform::InputKeys keys = platform::polledKeys;
-    switch (e.type) {
-    case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP: keys.mods = e.key.mod; break;
-    case SDL_EVENT_MOUSE_MOTION: keys.buttons = e.motion.state; break;
-    case SDL_EVENT_MOUSE_BUTTON_DOWN: keys.buttons |= SDL_BUTTON_MASK(e.button.button); break;
-    case SDL_EVENT_MOUSE_BUTTON_UP: keys.buttons &= ~SDL_BUTTON_MASK(e.button.button); break;
-    default: break;
-    }
+    if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) keys.mods = e.key.mod;
+    keys.buttons = ButtonsAfter(e, keys.buttons);
     platform::polledKeys = keys;
     return keys;
 }
@@ -46,8 +49,11 @@ InputQueue<SDL_Event>& HeldInput() {
 bool InputHeld() { return !HeldInput().Empty(); }
 bool HeldWantsCity() { return InputHeld() && g_heldFor != kWaitsForEarlier; }
 
+void NoteButtons(const SDL_Event& e) { g_buttons = ButtonsAfter(e, g_buttons); }
+
 void DropHeldInput() {
-    HeldInput().Take(~std::size_t{0}, [](const SDL_Event& e) { return e.type >= SDL_EVENT_KEY_DOWN && e.type != SDL_EVENT_KEY_UP; });
+    for (const auto& held : HeldInput().Take(~std::size_t{0}, [](const SDL_Event& e) { return e.type >= SDL_EVENT_KEY_DOWN && e.type != SDL_EVENT_KEY_UP; }))
+        NoteButtons(held.event);
 }
 
 std::uint16_t InputMods() {

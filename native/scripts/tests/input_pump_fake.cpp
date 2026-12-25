@@ -36,7 +36,7 @@ bool IsMouse(const SDL_Event& e) { return e.type >= SDL_EVENT_MOUSE_MOTION; }
 cGZMessage Message(const SDL_Event& e) { return native::WinMgr::InputMouse(Type(e), IsMouse(e) ? X(e) : 0, 10, IsMouse(e) ? Flags(e) : 0); }
 void Handle(const SDL_Event& e) {
     native::WinMgr& mgr = *native::ActiveWinMgr();
-    if (IsMouse(e)) mgr.ProcessInputMouse(Type(e), X(e), 10, Flags(e));
+    if (IsMouse(e)) native::NoteButtons(e), mgr.ProcessInputMouse(Type(e), X(e), 10, Flags(e));
     else if (e.type != SDL_EVENT_TEXT_INPUT) mgr.ProcessInputKeyboard(Type(e), e.key.key, e.key.mod);
     else for (const char* c = e.text.text; *c; ++c) mgr.ProcessInputKeyboard(kGZMsgCharacter, std::uint32_t(*c), 0);
 }

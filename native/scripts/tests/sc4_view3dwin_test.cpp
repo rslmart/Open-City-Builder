@@ -1735,6 +1735,14 @@ void TestLineOfInput(ToolThread& hooks) {
         frame();
         Key(true, 0x53); Move(700); Left(true, 700);
         CHECK(frames(done) && took(heard) == "app:down83/0 " && !queue.Unfinished());
+        CHECK(native::g_buttons == 1);   // nobody heard of that press, but the button is down
+        Left(false, 700);
+        CHECK(frames(done) && native::g_buttons == 0);
+        // ... and the other way round: a press that was handled, whose release goes with the city
+        Left(true, 700);
+        CHECK(frames(done) && native::g_buttons == 1);
+        Key(true, 0x53); Left(false, 700);
+        CHECK(frames(done) && native::g_buttons == 0);
     }
     queue.dropInput = nullptr;
     hooks.app = false;

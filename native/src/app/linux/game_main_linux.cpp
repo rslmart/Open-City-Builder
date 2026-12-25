@@ -243,7 +243,6 @@ using linuxapp::PumpTimers;
 // window's pixel size; the driver scales the game's rectangles onto it (the UI scale = pixels / logical).
 int gW = 1024, gH = 768;
 float gUiDetailX = 1.0f, gUiDetailY = 1.0f;   // window pixels per game pixel (phase 9: text and windows drawn at that detail)
-std::uint32_t gButtons = 0;   // the SDL mouse button mask (the right button drives scrolling)
 
 SDL_Window* gWindow = nullptr;
 std::unique_ptr<gd::cHostGDriver> gDriver;
@@ -1442,7 +1441,7 @@ bool IdlePass() {
 // The framework's tick of the glyph texture service. The texts are made where the city's messages are heard.
 void TickGlyphs() { native::TickGlyphTextures(static_cast<std::uint32_t>(SDL_GetTicks())); }
 
-void TickAutoSave() { native::TickAutoSave(ScriptNowMs(), (gButtons & SDL_BUTTON_LMASK) != 0); }   // Play Options' Auto Save (native)
+void TickAutoSave() { native::TickAutoSave(ScriptNowMs(), (native::g_buttons & SDL_BUTTON_LMASK) != 0); }   // Play Options' Auto Save (native)
 
 // A frame that goes by turns: the services that need no city, in every one and before it says whether it wants a turn. (In other
 // frames FrameTurn does them, in the original's order.) The timers of the windows post to them; what else is posted waits for a turn.
@@ -1645,7 +1644,7 @@ void Frame(bool ordinary) {   // ordinary: one of the game's own loop, or of a s
     gLaps.Lap("gfx");
     native::NoteTextureMemory();
     check.Ends();
-    gLaps.End(gDriver ? gDriver->DrawCalls() : 0, gAppWindow ? gAppWindow->View3D() : nullptr, (gButtons & SDL_BUTTON_RMASK) != 0);
+    gLaps.End(gDriver ? gDriver->DrawCalls() : 0, gAppWindow ? gAppWindow->View3D() : nullptr, (native::g_buttons & SDL_BUTTON_RMASK) != 0);
     // Last: the frame that followed a load is done with the city. It keeps it until a city view on screen has a picture of its own,
     // which the frames after it draw again while the simulation thread makes the next one: the first picture waits for no step. Where
     // none can be kept there is nothing to wait for.
@@ -2088,7 +2087,7 @@ struct LoadingPresenter final : native::LoadingScreenPresenter {
 // keys'. Bit 15 is "down now", bit 0 "toggled on", as the system calls answer.
 std::int16_t AsyncKeyState(std::uint32_t vk) {
     const SDL_Keymod mod = native::InputMods();
-    const std::uint32_t buttons = native::InputButtons(gButtons);
+    const std::uint32_t buttons = native::InputButtons(native::g_buttons);
     bool down = false;
     if (vk == 0x01) down = (buttons & SDL_BUTTON_LMASK) != 0;        // VK_LBUTTON / VK_RBUTTON / VK_MBUTTON: the mouse buttons
     else if (vk == 0x02) down = (buttons & SDL_BUTTON_RMASK) != 0;
@@ -2132,7 +2131,7 @@ std::uint32_t Flags() {
     // Windows 0x0098b750: Shift 1, Control 2, Alt 4, then the left / right / middle buttons 0x10 / 0x20 / 0x40 (the same
     // modifier bits as the keyboard's). The zone tool reads Shift as "no streets".
     return ((mod & SDL_KMOD_SHIFT) ? 1u : 0u) | ((mod & SDL_KMOD_CTRL) ? 2u : 0u) | ((mod & SDL_KMOD_ALT) ? 4u : 0u) |
-           ButtonFlags(gButtons);
+           ButtonFlags(native::g_buttons);
 }
 // The app destroys its current screen (city -> region, a failed city load). The city view goes with the city screen: it stops being
 // the city's view at once, as SL::spView3DWin does when the original's view is destroyed (a city's managers can still tick from the
@@ -2250,11 +2249,10 @@ void HandleEvent(const SDL_Event& e) {
             gAppWindow->DoMessage(focus);
         }
         break;
-    case SDL_EVENT_MOUSE_MOTION: gButtons = e.motion.state; PostMouse(kGZMsgMouseMove, e.motion.x, e.motion.y); break;
+    case SDL_EVENT_MOUSE_MOTION: native::NoteButtons(e); PostMouse(kGZMsgMouseMove, e.motion.x, e.motion.y); break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: {
         const bool down = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
-        const std::uint32_t mask = SDL_BUTTON_MASK(e.button.button);
-        gButtons = down ? (gButtons | mask) : (gButtons & ~mask);
+        native::NoteButtons(e);
         if (e.button.button == SDL_BUTTON_LEFT) PostMouse(down ? kGZMsgMouseDownL : kGZMsgMouseUpL, e.button.x, e.button.y);
         else if (e.button.button == SDL_BUTTON_RIGHT) PostMouse(down ? kGZMsgMouseDownR : kGZMsgMouseUpR, e.button.x, e.button.y);
         break;
@@ -2301,7 +2299,7 @@ void HandleEvent(const SDL_Event& e) {
 
 // The message of an input event, in ProcessMouseMessage's form; type 0: another event.
 cGZMessage InputMessage(const SDL_Event& e) {
-    std::uint32_t type = 0, buttons = gButtons;
+    std::uint32_t type = 0, buttons = native::g_buttons;
     float x = 0, y = 0;
     switch (e.type) {
     case SDL_EVENT_KEY_DOWN: type = kGZMsgKeyDown; break;
@@ -2361,7 +2359,7 @@ struct InputTimesAtEnd {
     }
 };
 
-// (gButtons and the wheel's sum follow the handled events, so a handler sees the buttons of its own event.)
+// (native::g_buttons and the wheel's sum follow the handled events, so a handler sees the buttons of its own event.)
 constexpr native::InputPump kInput{[]() -> sc4::cSC4View3DWin* { return gAppWindow ? gAppWindow->View3D() : nullptr; }, &InputMessage, &HandleEvent, &TimeInput};
 void ReleaseHeld() { kInput.Release(); }
 void DrainInput() { kInput.Drain(); }
@@ -2841,7 +2839,7 @@ int RunScenario(const std::string& path) {
             // `drag` gives the original: pressed at the start, 30 moves 30 ms apart to the end, released 100 ms later
             float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
             words >> x0 >> y0 >> x1 >> y1;
-            bool pressed = false;   // not gButtons: with the simulation thread a press may wait for its turn
+            bool pressed = false;   // not native::g_buttons: with the simulation thread a press may wait for its turn
             const auto push = [&](SDL_EventType type, float px, float py) {
                 SDL_Event e{};
                 e.type = type;
@@ -2921,7 +2919,7 @@ int RunScenario(const std::string& path) {
             float x = 0, y = 0, dx = 0, dy = 0;
             int ms = 0;
             words >> x >> y >> dx >> dy >> ms;
-            bool pressed = false;   // not gButtons: with the simulation thread a press may wait in the line
+            bool pressed = false;   // not native::g_buttons: with the simulation thread a press may wait in the line
             const auto push = [&](SDL_EventType type, float px, float py) {
                 SDL_Event e{};
                 e.type = type;
@@ -4766,7 +4764,7 @@ int RunScenario(const std::string& path) {
 }  // namespace
 
 namespace platform {
-bool RightMouseButtonDown() { return (gButtons & SDL_BUTTON_RMASK) != 0; }
+bool RightMouseButtonDown() { return (native::g_buttons & SDL_BUTTON_RMASK) != 0; }
 }  // namespace platform
 
 // The game's windows are closed here, while everything they use is still alive. Left to the window manager's destructor (a
