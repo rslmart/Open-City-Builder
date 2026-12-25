@@ -40,7 +40,7 @@ public:
         if (element.thing != 0) return element.thing;
         if (free_.empty()) {
             element.thing = static_cast<std::uint32_t>(things_.size()) + 1;
-            things_.emplace_back();
+            things_.grow(element.thing);
         } else {
             element.thing = free_.back() + 1;
             free_.pop_back();
@@ -174,7 +174,7 @@ public:
         return things_.size() - free_.size() - left_.size();
     }
     std::size_t TableBytes() const {   // this side's; the drawing's grow with the things there are too
-        return things_.capacity() * sizeof(Thing) + pages_.capacity() * sizeof(Page) + quadrants_.capacity() * sizeof(void*) +
+        return things_.Bytes() + pages_.capacity() * sizeof(Page) + quadrants_.capacity() * sizeof(void*) +
                (changed_.capacity() + work_.capacity() + free_.capacity() + left_.capacity() + bare_.capacity() + markedPages_.capacity() + marked_.capacity()) * sizeof(std::uint32_t);
     }
     struct Sent {
@@ -219,8 +219,8 @@ private:
 
     void Drop() {
         platform::AssertCityOwner("cStaticScene::Drop");
-        for (const Thing& thing : things_)
-            if (thing.element) thing.element->thing = 0;
+        for (std::size_t at = 0; at < things_.size(); ++at)
+            if (SC43DGridElement* element = things_[at].element) element->thing = 0;
         AllLists();
         things_.clear();
         changed_.clear();
@@ -286,8 +286,8 @@ private:
                                v.cullSmall ? v.unitsPerWorld : 0.0f, v.cullSmall ? v.smallest : 0.0f};
         if (std::memcmp(view, keptView_, sizeof view) == 0) return;
         std::memcpy(keptView_, view, sizeof view);
-        for (const Thing& thing : things_)
-            if (thing.keeps && thing.element) Changed(*thing.element);
+        for (std::size_t at = 0; at < things_.size(); ++at)
+            if (const Thing& thing = things_[at]; thing.keeps && thing.element) Changed(*thing.element);
     }
     void Record(s3d::cIS3DModelInstance& model, SC4DrawContext& recorder, bool summing, std::vector<scene::DrawTape<SC4DrawContext>::Range>& passes) {
         scratch_.Clear();
@@ -450,7 +450,7 @@ private:
 
     SC4QuadGrid* grid_ = nullptr;                  // whose lists were sent; null: all are to be sent
     IMoverModels& models_;
-    std::vector<Thing> things_;                    // by number
+    scene::PagedTable<Thing> things_;              // by number
     std::vector<std::uint32_t> changed_, work_, bare_;
     float keptView_[5] = {-1.0f};                  // the view the kept draws are written down for (MarkKept)
     scene::DrawTape<SC4DrawContext> scratch_;

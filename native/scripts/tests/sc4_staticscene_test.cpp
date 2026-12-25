@@ -298,6 +298,45 @@ void Held(const std::string& log) {
     for (SC43DGridElement* e : city.elements) delete dynamic_cast<Look*>(e->model);
 }
 
+// The tables by a thing's number grow a page at a time: an entry stays where it is, and the count is of whole pages.
+void Paged() {
+    constexpr std::size_t kPage = scene::PagedTable<std::uint64_t>::kPage;
+    scene::PagedTable<std::uint64_t> table;
+    table.grow(1);
+    const std::uint64_t* first = &table[0];
+    CHECK(table.size() == 1 && table[0] == 0);
+    table[0] = 5;
+    table.grow(3 * kPage + 1);
+    table.grow(2);   // never smaller
+    CHECK(table.size() == 3 * kPage + 1 && &table[0] == first && table[0] == 5 && table[3 * kPage] == 0);
+    CHECK(table.Bytes() >= 4 * kPage * 8 && table.Bytes() < 4 * kPage * 8 + 128);
+    table.clear();
+    CHECK(table.size() == 0 && table.Bytes() < kPage);
+    table.grow(1);
+    CHECK(table[0] == 0);
+
+    // The city's table of things and the drawing's of ground textures are such tables.
+    auto owned = std::make_unique<cStaticScene>(models);
+    cStaticScene& scene = *owned;
+    City city(64, scene);
+    const auto add = [&](int count) {
+        for (int i = 0; i < count; ++i) dynamic_cast<Look*>(city.Add(i % 64, i / 64 % 64, 0)->model)->cell = true;
+        CHECK(scene.Extract(*city.grid, nullptr, false) && scene.drawing.Acquire());
+        scene.FreeReplaced();
+    };
+    add(100);
+    const scene::GroundCell* cell = scene.drawing.Cell(0);
+    CHECK(cell && scene.TableBytes() >= kPage * 32 && scene.drawing.TableBytes() >= kPage * sizeof(scene::GroundCell));
+    add(3 * static_cast<int>(kPage));
+    CHECK(scene.drawing.Cell(0) == cell && scene.drawing.TableBytes() >= 4 * kPage * sizeof(scene::GroundCell));
+    CHECK(Same(Read(scene.drawing), city.Walk()) && wrongRecords == 0);
+    owned.reset();
+    for (SC43DGridElement* e : city.elements) {
+        CHECK(e->thing == 0);
+        delete dynamic_cast<Look*>(e->model);
+    }
+}
+
 // The performance log's line: each side's own figures, and one a second at most while the city goes on.
 void Memory(const std::string& log) {
     auto owned = std::make_unique<cStaticScene>(models);
@@ -414,6 +453,7 @@ int main(int argc, char** argv) {
         Replaced();
         Memory(log);
         Held(log);
+        Paged();
     }
     std::filesystem::remove(log);
     if (failures == 0) std::printf("sc4_staticscene: all checks passed\n");
