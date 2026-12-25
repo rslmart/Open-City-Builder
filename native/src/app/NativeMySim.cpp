@@ -239,20 +239,6 @@ bool AnyTravelConnectionTo(int regionX, int regionZ) {
     return false;
 }
 
-// The traffic simulator's path finder the dispatch keeps (spTrafficSim CreatePathFinder; the host owns the one reference and
-// hands it out borrowed, the dispatch takes its own).
-cISC4PathFinder* SharedPathFinder() {
-    static cISC4PathFinder* finder = nullptr;
-    static cSC4TrafficSimulator* finderFor = nullptr;
-    cSC4TrafficSimulator* traffic = Traffic();
-    if (traffic != finderFor) {
-        if (finder) finder->Release();
-        finder = traffic ? traffic->CreatePathFinder() : nullptr;
-        finderFor = traffic;
-    }
-    return finder;
-}
-
 // The adapter that shows a cISC4PylonOccupant (iid 0xc9b6d7d6) through the IMySimPylon seam, slot for slot.
 class PylonView final : public IMySimPylon {
 public:
@@ -1016,7 +1002,10 @@ public:
     // SL::ATM()->AddTickableObject(target, 0xff): the animation ticks (0x86ad10ee) reach the target
     void RegisterInputControlTarget(cIGZMessageTarget2* target) override { if (cIGZMessageServer2* atm = AnimationTickServerView()) atm->AddNotification(target, 0xff); }
     void UnregisterInputControlTarget(cIGZMessageTarget2* target) override { if (cIGZMessageServer2* atm = AnimationTickServerView()) atm->RemoveNotification(target, 0xff); }
-    cISC4PathFinder* PathFinder() override { return SharedPathFinder(); }
+    cISC4PathFinder* PathFinder() override {   // spTrafficSim CreatePathFinder: a new finder, one reference, the caller's
+        cSC4TrafficSimulator* traffic = Traffic();
+        return traffic ? traffic->CreatePathFinder() : nullptr;
+    }
     int FindPath(cISC4PathFinder* pathFinder) override { return pathFinder ? pathFinder->FindPath() : 0; }
     cIGZUnknown* Clock() override { return Component(CityComponent::Clock24Hour); }
     IMySimDispatchVehicleView* DispatchVehicleView() override {   // spDispatchManager GetDispatchVehicleView
