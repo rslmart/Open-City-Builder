@@ -316,7 +316,7 @@ bool cSC4WinCatalogView::GZOnMouseExit(cIGZWin*) {
 // Port (built-in mod "simthread"): a click needs the city if what the notification target does with it does: a submenu's button goes to its
 // toolbar window.
 bool cSC4WinCatalogView::InputFree(const cGZMessage& m) const {
-    if (!IsMouse(m)) return false;
+    if (!IsMouse(m)) return m.type == kCatalogMsgScroll || m.type == kCatalogMsgFlashTick;
     if (m.type != kGZMsgMouseUpL || highlighted_ < 0 || !items_[highlighted_]->GetEnabled()) return true;   // nothing is chosen
     cISC4CatalogItem* item = items_[highlighted_];
     if (submenus::On() && item->GetItemType() == submenus::kSubmenuItemType && submenus::Current().lastTarget)

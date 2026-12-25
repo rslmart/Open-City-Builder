@@ -1612,7 +1612,7 @@ void InputFrame() {
     const platform::NestScope nest;
     native::ShowAskedDialogs(&native::HandleToolEvents, nullptr, &native::PublishToolState);
     if (native::FreeOfCity() && (native::HeldWantsCity() || platform::ToolEventQueue().AwaitsMain()))
-        native::TakeCityFor(platform::ToolEventQueue().AwaitsMain() ? platform::ToolEventQueue().AwaitsMain() : "left:keys", &native::HandleToolEvents, nullptr, [] { fakeinput::Release(); native::ActiveWinMgr()->Pump(); },
+        native::TakeCityFor(platform::ToolEventQueue().AwaitsMain() ? platform::ToolEventQueue().AwaitsMain() : "left:tools", &native::HandleToolEvents, nullptr, [] { fakeinput::Release(); native::ActiveWinMgr()->Pump(); },
                             &native::PublishToolState);
     if (platform::CityBeginFrame(true, false)) native::HandleToolEvents(), fakeinput::Drain();   // the first frame has the city still
     else platform::ToolReplyQueue().Run();
@@ -1916,6 +1916,7 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
     auto* app = new App(&mgr, heard);
     CHECK(city->Init() && app->Init());
     app->SetArea(0, 0, 800, 600);
+    app->SetID(0x2988bc85);
     city->SetArea(0, 0, 600, 600);
     CHECK(mgr.GetMainWindow()->ChildAdd(app) && app->ChildAdd(city->AsIGZWin()));
     mgr.GZSetFocus(city->AsIGZWin());
@@ -1983,11 +1984,11 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
         CHECK(native::g_heldFor == "tutorial" && platform::LeftAllowed(native::g_heldFor) && heard.empty());
         tutorial(false);
         CHECK(frames(done) && took(heard) == "app:move/0 ");
-        // a command that a window posted needs the city: the key behind it waits for it, also where both go with the city
+        // a command that a window posted needs the city: the key behind it waits for it, by that window's name, also where both go with the city
         mgr.PostMessageToTarget(app, kGZMsgCommand, 1, 0, 0);
         Key(true, 0x43);
         pump();
-        CHECK(native::g_heldFor == "posted" && native::HeldWantsCity() && heard.empty());
+        CHECK(native::g_heldFor == "window:2988bc85" && platform::LeftAllowed(native::g_heldFor) && mgr.MessagesWantCity() && heard.empty());
         CHECK(frames(done) && Same(took(heard), "app:command app:down67/0 ") && Same(took(log.heard), "m:key/0.0 "));
         // a key heard while another window has the focus can reach the application's shortcuts at once: it comes with the city (App checks that)
         struct Field final : cGZWin {
@@ -2174,6 +2175,15 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
         CHECK(native::g_heldFor == native::kWaitsForEarlier && native::g_buttons == 1);
         stall = false;
         CHECK(frames(done) && takes == 0 && Same(took(log.heard), "s:down/0.1 s:move/0.3 s:up/0.0 s:move/0.0 s:move/0.4 s:move/0.2 s:move/0.0 "));
+        // what a window posts that needs no city: no turn for it, and no name
+        takes = 0;
+        mgr.PostMessageToTarget(app, 0x77, 0, 0, 0);
+        CHECK(mgr.MessagesWait() && !mgr.MessagesWantCity() && mgr.PumpFree() && !mgr.MessagesWait());
+        // ... and one that does need it, before a move that does not: by the name of the window that it was posted to
+        mgr.PostMessageToTarget(app, kGZMsgCommand, 1, 0, 0);
+        Move(700); pump();
+        CHECK(native::g_heldFor == "window:2988bc85" && frames(done) && takes == 1);
+        took(heard);
         // the focus of the game's window: only one that pauses the game waits for the city, by its name
         fakeinput::Focus(false);
         pump();

@@ -262,18 +262,26 @@ cIGZWin* cGZWinMgrBase::KeyNeedsCity(cGZMessage message) const {
     return nullptr;
 }
 
-bool cGZWinMgrBase::PumpFreeCommands() {
-    for (;;) {
+cIGZWin* cGZWinMgrBase::PostedNeedsCity() const {
+    postLock_.Lock();
+    const MessageTargetInfo front = posted_.empty() ? MessageTargetInfo{} : posted_.front();
+    const bool all = !posted_.empty() && !front.target;
+    postLock_.Unlock();
+    if (all) return mainWindow_.get();
+    return front.target && validWindows_.count(front.target) && !cGZWin::TakesFree(front.target, front.message) ? front.target : nullptr;
+}
+
+bool cGZWinMgrBase::PumpFreePosted() {
+    for (std::size_t there = PostedMessageCount();; there -= there != 0) {
         postLock_.Lock();
         const bool command = std::any_of(posted_.begin(), posted_.end(), [](const MessageTargetInfo& info) { return info.message.type == kGZMsgCommand; });
-        MessageTargetInfo front = command ? posted_.front() : MessageTargetInfo{};
         postLock_.Unlock();
-        if (!command) return true;
-        if (front.message.type != kGZMsgCommand || !IsWindowValid(front.target) || !cGZWin::TakesFree(front.target, front.message)) return false;
-        postLock_.Lock();
-        posted_.pop_front();   // only this thread takes from it
+        if (PostedNeedsCity() || (!command && !there)) return !command;
+        postLock_.Lock();   // only this thread takes from it
+        MessageTargetInfo front = posted_.front();
+        posted_.pop_front();
         postLock_.Unlock();
-        front.target->DoMessage(front.message);
+        if (IsWindowValid(front.target)) front.target->DoMessage(front.message);   // one for a window that is gone is dropped
     }
 }
 

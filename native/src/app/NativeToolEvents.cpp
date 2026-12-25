@@ -73,7 +73,7 @@ std::string WhyHeld(WinMgr& mgr, sc4::cSC4View3DWin* view, const cGZMessage& mes
         return std::string(name);
     };
     const auto named = [](const char* tool, const char* generic) { return std::string(tool ? tool : generic); };
-    const bool move = message.type == kGZMsgMouseMove, key = message.type == kGZMsgKeyDown || message.type == kGZMsgKeyUp || message.type == kGZMsgCharacter;
+    const bool move = message.type == kGZMsgMouseMove;
     if (!mgr.InputMayGo(move)) return kWaitsForEarlier;
     if (view && !mgr.ModalWindow() && platform::CitySimThreadMode() == platform::SimThreadMode::Normal && view->PressWaits(message, waitedMs)) {
         if (!platform::OwnsCityLock()) mgr.PumpFree();   // what was posted before it does not wait, nor want a turn for that
@@ -91,14 +91,17 @@ std::string WhyHeld(WinMgr& mgr, sc4::cSC4View3DWin* view, const cGZMessage& mes
     if (tools.tutorial) return "tutorial";
     const bool pumped = mgr.PumpFree();
     if (!mgr.InputMayGo(move)) return kWaitsForEarlier;   // for a posted one
-    if (!pumped) return "posted";
-    const cIGZWin* window = key ? mgr.KeyNeedsCity(message) : mgr.NeedsCity(message);
-    if (key && !window && message.param3) window = mgr.KeyNeedsCity({kGZMsgCharacter, message.param3, 0, 0});   // sent behind it
-    if (!window) return {};
+    const cGZMessage* before = pumped ? nullptr : mgr.PostedInput();   // a posted one before it that wants the city, by whom that is for
+    const cGZMessage& m = before ? *before : message;
+    const bool key = m.type == kGZMsgKeyDown || m.type == kGZMsgKeyUp || m.type == kGZMsgCharacter;
+    const cIGZWin* window = !pumped && !before ? mgr.PostedNeedsCity() : key ? mgr.KeyNeedsCity(m) : mgr.NeedsCity(m);
+    if (key && !window && m.param3) window = mgr.KeyNeedsCity({kGZMsgCharacter, m.param3, 0, 0});   // sent behind it
+    if (!window) return pumped ? "" : kWaitsForEarlier;
     if (window != view->AsIGZWin()) return windowName(window);
+    if (!pumped && !before) return "tools";
     if (key) return named(tools.noKeys, "tools");
-    if (message.type == kGZMsgMouseWheel) return "view";
-    const bool pressed = message.type == kGZMsgMouseDownL || message.type == kGZMsgMouseUpL || (message.param3 >> 16 & 0x10) != 0;
+    if (m.type == kGZMsgMouseWheel) return "view";
+    const bool pressed = m.type == kGZMsgMouseDownL || m.type == kGZMsgMouseUpL || (m.param3 >> 16 & 0x10) != 0;
     return named(pressed ? tools.noPress : tools.noHover, "tools");
 }
 

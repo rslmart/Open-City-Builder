@@ -572,7 +572,7 @@ bool cGZWinBtn::DoMessage(cGZMessage& message) {
 
 // The state's changes are the target's to hear, and what the button does: at the press or at the release, by its flag.
 bool cGZWinBtn::InputFree(const cGZMessage& message) const {
-    if (!IsMouse(message)) return false;
+    if (!IsMouse(message)) return message.type == kBtnMsgFlashTick;
     if (!notify_ || !mgr_->IsWindowValid(notify_)) return true;
     const auto takes = [&](std::uint32_t command) { return TakesFree(notify_, cGZMessage{kGZMsgCommand, command, GetID(), 0}); };
     if (!takes(kBtnCmdHoverChanged) || !takes(kBtnCmdPressedChanged)) return false;

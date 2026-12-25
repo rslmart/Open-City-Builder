@@ -202,8 +202,10 @@ public:
     // Port: ProcessKeyboardMessage's end for a key that `from` has had: the unhandled form to the windows above it, up to the modal window, then
     // to the key filters.
     bool PassUnhandledKey(cIGZWin* from, cGZMessage& unhandled);
-    // The posted commands, the first ones, whose target takes them without the city (a catalog's click). False: a command waits for a turn.
-    bool PumpFreeCommands();
+    // The posted messages, the first ones, whose target takes them without the city (a catalog's click, a menu's scroll, a button's flash); what
+    // they post in turn waits for the next call, but for a command. False: a command waits for the city.
+    bool PumpFreePosted();
+    cIGZWin* PostedNeedsCity() const;   // whom the first of them is for, if that one needs the city (the main window: all of them)
     cIGZFrameWork* FrameworkPtr() const { return framework_; }
     bool IsInitialised() const { return initialised_; }
     // The behaviour switches at +0x270..+0x276 (constructor values: 1,0,1,1,1,0,1).
@@ -225,7 +227,7 @@ private:
 
     IWinMgrBaseHost* host_ = nullptr;
     std::list<MessageTargetInfo> posted_;                       // +0x30
-    cRZCriticalSection postLock_;                               // +0x48
+    mutable cRZCriticalSection postLock_;                               // +0x48
     bool initialised_ = false;                                  // +0x58
     cRZAutoRefCount<cIGZWin> capture_, focus_, modal_, mouse_, mainWindow_;   // +0x60 .. +0x80
     std::unordered_set<cIGZWin*, PtrHash> validWindows_;        // +0x88

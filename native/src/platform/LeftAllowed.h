@@ -13,7 +13,6 @@ namespace platform {
 struct Leftover { std::string_view name, remover; };
 
 inline constexpr Leftover kLeftAllowed[] = {
-    {"posted", "M6"},          // a command that a window posted (those below) needs the city and waits before it
     {"tool:network", "N7"},    // a press while the bridges' window is up
     {"window:0c525b9e", "N7"},   // the bridges' window itself
     // the view's own input. A tool that lacks what is asked for names itself (cSC4ViewInputControl::LeftName); else the generic name
@@ -23,7 +22,7 @@ inline constexpr Leftover kLeftAllowed[] = {
     {"focus", "stays"},        // the window's, where it pauses the game or lets it go on
     {"command", "stays"}, {"save", "stays"}, {"leave", "stays"}, {"quit", "stays"}, {"cheat", "stays"},   // a key's (cSC4View3DWin::TakesCityAs)
     {"view", "N12"},           // a zoom or a turn while the drawing keeps no picture (cSC43DRender::AsksFreely): only a turn makes the next one
-    // window:<id>, the window that needs the city: the buttons that P7 and M1 to M6 own
+    // window:<id>, the window that needs the city, also for what was posted to it before the input: the buttons that P7 and M1 to M6 own
     {"window:2988bc85", "P7"}, {"window:c988bc79", "P7"}, {"window:4988bc6a", "P7"}, {"window:8988bc94", "P7"},   // the panel buttons
     {"window:99887755", "P7"}, {"window:abc54125", "P7"}, {"window:49edf9b7", "P7"}, {"window:00000041", "P7"},   // ... and sub-panels
     {"window:15200002", "P7"}, {"window:15200003", "P7"},

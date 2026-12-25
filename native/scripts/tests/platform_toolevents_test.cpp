@@ -78,7 +78,7 @@ int main() {
         int status = 0;
         return waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0;
     };
-    CHECK(passes("posted") && !passes("scroll"));
+    CHECK(passes("view") && !LeftAllowed("posted") && !passes("scroll"));
 
     Fake fake;
     CityStartWorker(SimThreadMode::Normal, &fake);

@@ -689,17 +689,37 @@ int main() {
         m->GZUnregisterKeyFilter(&dumb);
         m->GZSetFocus(nullptr);
         CHECK(!key(0x1b));
-        // the posted commands that need no city go on at once, in order; one that does stays for the turn, with those behind it
+        // the posted messages that need no city go on at once, in order; one that does stays for the turn, with those behind it
         const int lefts = left.count(kGZMsgCommand), rights = right.count(kGZMsgCommand);
         const cGZMessage command{kGZMsgCommand, 1, 0, 0};
         m->PostMessageToTarget(&left, command);
-        CHECK(m->PumpFreeCommands() && left.count(kGZMsgCommand) == lefts + 1);
+        CHECK(!m->PostedNeedsCity() && m->PumpFreePosted() && left.count(kGZMsgCommand) == lefts + 1);
         left.city = kGZMsgCommand;
         m->PostMessageToTarget(&left, command);
         m->PostMessageToTarget(&right, command);
-        CHECK(!m->PumpFreeCommands() && left.count(kGZMsgCommand) == lefts + 1 && right.count(kGZMsgCommand) == rights);
+        CHECK(m->PostedNeedsCity() == &left && !m->PumpFreePosted() && left.count(kGZMsgCommand) == lefts + 1 && right.count(kGZMsgCommand) == rights);
         m->ProcessPostedMessages();
-        CHECK(left.count(kGZMsgCommand) == lefts + 2 && right.count(kGZMsgCommand) == rights + 1 && m->PumpFreeCommands());
+        CHECK(left.count(kGZMsgCommand) == lefts + 2 && right.count(kGZMsgCommand) == rights + 1 && m->PumpFreePosted());
+        // ... of any type (a scroll, a flash); where no command waits behind it, one that needs the city holds no input up
+        left.city = 0x78;
+        for (const std::uint32_t type : {0x77u, 0x78u, 0x77u}) m->PostMessageToTarget(&left, cGZMessage{type, 0, 0, 0});
+        CHECK(m->PumpFreePosted() && left.count(0x77) == 1 && left.count(0x78) == 0 && m->PostedMessageCount() == 2 && m->PostedNeedsCity() == &left);
+        m->PostMessageToTarget(&right, command);
+        CHECK(!m->PumpFreePosted() && m->PostedMessageCount() == 3);
+        m->ProcessPostedMessages();
+        // one that posts itself again waits for the next call; one for a window that is gone is dropped
+        struct Again final : cGZWin {
+            using cGZWin::cGZWin;
+            int heard = 0;
+            bool InputFree(const cGZMessage&) const override { return true; }
+            bool DoMessage(cGZMessage& message) override { ++heard; mgr_->PostMessageToTarget(this, message); return true; }
+        };
+        auto* again = new Again(m);
+        CHECK(again->Init() && top->ChildAdd(again));
+        m->PostMessageToTarget(again, cGZMessage{0x77, 0, 0, 0});
+        CHECK(m->PumpFreePosted() && again->heard == 1 && m->PostedMessageCount() == 1);
+        top->ChildRemove(again);
+        CHECK(!m->PostedNeedsCity() && m->PumpFreePosted() && m->PostedMessageCount() == 0);
         left.city = 0;
         right.ChildRemove(&button);
         for (Probe* w : {&left, &right}) top->ChildRemove(w);
