@@ -333,6 +333,7 @@ private:
             if (last && SameCalls(*last, copy->passes.size(), copy->sortValue)) return;
         }
         copy->calls = scratch_.Trimmed();
+        copy->linkSpare = static_cast<std::uint32_t>(copy->calls.Held() - copy->calls.Bytes() + copy->passes.capacity() * sizeof copy->passes[0]);
         if (!As<scene::StaticCalls>(thing.record, Kind::Calls)) ForgetModel(thing);
         ++sent.calls;
         const std::size_t bytes = sizeof *copy + copy->calls.Bytes();
@@ -381,6 +382,7 @@ private:
         sent.cells += static_cast<std::uint32_t>(cells->cells.size());
         const std::size_t bytes = sizeof *cells + cells->cells.size() * sizeof cells->cells[0];
         sent.bytes += bytes;
+        cells->linkSpare = static_cast<std::uint32_t>((cells->cells.capacity() - cells->cells.size()) * sizeof cells->cells[0]);
         drawing.link.Remove(drawing.link.Insert(cells.release(), bytes));
     }
     scene::StaticModel Look(std::uint32_t at, IS4LightingManager* lighting) const {

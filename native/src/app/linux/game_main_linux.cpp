@@ -1379,6 +1379,7 @@ void PlotFrame() {
     }
     if (newer) RunUploads();   // the textures it is the first to use, before it is drawn
     gMgr->Plot();
+    if (!movers) native::NoteSceneMemory();   // without the mod: the allocator's numbers, if SC4_PERFMEM asks
     if (render != native::CityRenderer() || !movers) return;
     render->SetFreeDraw(false);
     native::NoteSceneMemory();

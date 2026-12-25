@@ -5,11 +5,15 @@
 //   static           the static view's resources: what the drawing has, what it has replaced, what waits. statictables: both sides' tables
 //   groundarrays     the prepared shadows and decals.  overlays: the ground's resources: the overlays, the terrain's tiles, the light
 //   moverrecords     the moving view's resources.      links: the three links' tables and lists.   effects: one record of the three
-//   heap, heapheld   the allocator's own numbers: in use, and with what it keeps free (macOS, glibc)
+//   heap, heapheld   with SC4_PERFMEM set too: the allocator's own numbers, in use and with what it keeps free (macOS, glibc).
+//                    On macOS taking them holds the allocator's lock for a millisecond or two, which a timing run must not
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <cstddef>
+#include <cstdio>
+#include <cstdlib>
 #if defined(__APPLE__)
 #include <malloc/malloc.h>
 #elif defined(__GLIBC__)
@@ -49,6 +53,22 @@ public:
         const std::size_t links = links_ + movers.drawing.link.DrawingTableBytes() + statics.drawing.link.DrawingTableBytes() +
                                   (ground ? ground->drawing.link.DrawingTableBytes() : 0);
         const std::size_t waiting = movers.drawing.link.WaitingBytes() + statics.drawing.link.WaitingBytes() + (ground ? ground->drawing.link.WaitingBytes() : 0);
+        platform::PerfNote("scene memory: tapes %zu movers %zu static %zu statictables %zu things %zu groundarrays %zu overlays %zu waiting %zu moverrecords %zu "
+                           "links %zu effects %zu%s", tapes, lists, static_.load(), tables_ + statics.drawing.TableBytes(), things_.load(),
+                           ground ? ground->drawing.ArrayBytes() : 0, overlays_.load(), waiting, records_.load(), links, effects_.load(), Allocator().data());
+    }
+
+    // Without the mod there are no scenes: the allocator's numbers alone, if asked for, to compare a run with the mod against.
+    void NoteAllocator() {
+        if (!allocatorAsked_ || !platform::PerfLogOn() || platform::PerfNowMs() < next_) return;
+        next_ = platform::PerfNowMs() + 1000.0;
+        platform::PerfNote("scene memory:%s", Allocator().data());
+    }
+
+private:
+    std::array<char, 64> Allocator() const {
+        std::array<char, 64> text{};
+        if (!allocatorAsked_) return text;
         std::size_t heap = 0, heapHeld = 0;
 #if defined(__APPLE__)
         malloc_statistics_t all{};
@@ -60,17 +80,15 @@ public:
         heap = all.uordblks + all.hblkhd;
         heapHeld = all.arena + all.hblkhd;
 #endif
-        platform::PerfNote("scene memory: tapes %zu movers %zu static %zu statictables %zu things %zu groundarrays %zu overlays %zu waiting %zu moverrecords %zu "
-                           "links %zu effects %zu heap %zu heapheld %zu", tapes, lists, static_.load(), tables_ + statics.drawing.TableBytes(), things_.load(),
-                           ground ? ground->drawing.ArrayBytes() : 0, overlays_.load(), waiting, records_.load(), links, effects_.load(), heap, heapHeld);
+        std::snprintf(text.data(), text.size(), " heap %zu heapheld %zu", heap, heapHeld);
+        return text;
     }
-
-private:
     static std::size_t ListBytes(const scene::MoverPicture& p) {
         return p.moving.capacity() * sizeof p.moving[0] + p.movers.capacity() * sizeof p.movers[0] + p.sprites.capacity() * sizeof p.sprites[0];
     }
     std::atomic<std::size_t> tapes_{0}, lists_{0}, records_{0}, static_{0}, tables_{0}, things_{0}, overlays_{0}, links_{0}, effects_{0};   // the city's side
     double next_ = 0.0;   // the main thread's
+    const bool allocatorAsked_ = std::getenv("SC4_PERFMEM") != nullptr;
 };
 
 }  // namespace sc4

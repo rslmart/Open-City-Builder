@@ -1390,6 +1390,7 @@ void CountSceneMemory() {
 }
 void NoteSceneMemory() {
     if (sc4::cSC43DRender* render = CityRenderer(); render && render->Movers()) g_sceneMemory.Note(*render->Movers(), *render->Statics(), g_groundScene);
+    else g_sceneMemory.NoteAllocator();
 }
 
 std::optional<scene::GroundDrawing::Surface> PaintedGround() {

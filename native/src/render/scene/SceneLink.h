@@ -34,7 +34,8 @@ struct Handle {
 // A resource is derived from this: the link in the list that brings it back to the city.
 struct Returnable {
     Returnable* nextReturned = nullptr;
-    std::uint32_t linkBytes = 0;   // as it was sent (KeptBytes)
+    std::uint32_t linkBytes = 0;   // as it is held (KeptBytes)
+    std::uint32_t linkSpare = 0;   // the writer's, before it is sent: held beyond the bytes sent, the spare room of its lists
 };
 
 // Any thread pushes; whoever holds the city takes the whole list.
@@ -48,6 +49,25 @@ public:
 
 private:
     std::atomic<Returnable*> head_{nullptr};
+};
+
+// Storage that one large use made goes back only after 120 uses in a row that needed less than an eighth of it: while the player
+// zooms or turns, large and small follow each other, and tens of megabytes would be freed and made anew each time.
+class SpareRoom {
+public:
+    template <class T>
+    void Empty(std::vector<T>& list) {   // a use is over: the list holds what it needed
+        constexpr std::size_t kAlwaysKept = 4u << 20;
+        if (list.capacity() * sizeof(T) <= kAlwaysKept || list.size() >= list.capacity() / 8) small_ = 0;
+        else if (++small_ == 120) {
+            small_ = 0;
+            std::vector<T>().swap(list);
+        }
+        list.clear();
+    }
+
+private:
+    int small_ = 0;
 };
 
 // Three packets; one atomic byte holds the waiting slot and whether it is new, so the two are never seen apart.
@@ -234,7 +254,7 @@ public:
         }
         HoldTo(packet.mark);
         for (const Message& message : held_) Apply(message, picture, changed);
-        Shorten(held_, 0);
+        heldRoom_.Empty(held_);
         std::swap(shown_, packet);   // the writer gets the old one's memory back with the slot
         return true;
     }
@@ -275,7 +295,8 @@ public:
             if (r.picture <= picture) returned_.Push(r.resource);
             else retired_[kept++] = r;
         }
-        Shorten(retired_, kept);
+        if (kept == 0) retiredRoom_.Empty(retired_);
+        else retired_.resize(kept);
     }
 
     // The end (the caller holds the city and nothing draws): everything the link still has goes to the return list.
@@ -306,8 +327,8 @@ private:
 
     void Send(const Message& message, std::size_t bytes) {
         if (message.resource) {
-            message.resource->linkBytes = static_cast<std::uint32_t>(bytes);
-            kept_ += bytes;
+            message.resource->linkBytes = static_cast<std::uint32_t>(bytes) + message.resource->linkSpare;
+            kept_ += message.resource->linkBytes;
         }
         if (inBaseline_) baselineBytes_ += bytes + 2 * sizeof(Message);
         else if (!lost_ && stream_.WaitingBytes() + bytes > byteLimit_ + (stream_.Read() < baselineMark_ ? baselineBytes_ : 0)) lost_ = true;
@@ -323,14 +344,7 @@ private:
     void ReturnHeld() {
         for (const Message& message : held_)
             if (message.resource) returned_.Push(message.resource);
-        Shorten(held_, 0);
-    }
-    // A picture's list keeps its storage for the next one, but not what one that changed everything needed (another zoom, a data view).
-    template <class T>
-    static void Shorten(std::vector<T>& list, std::size_t left) {
-        constexpr std::size_t kAlwaysKept = 4u << 20;
-        if (left == 0 && list.capacity() * sizeof(T) > kAlwaysKept) std::vector<T>().swap(list);
-        else list.resize(left);
+        heldRoom_.Empty(held_);
     }
     static void Unheard(const Resource*, const Resource*) {}
     template <class Fn>
@@ -370,6 +384,7 @@ private:
     std::vector<Message> held_;    // read, but not applied: they come after the picture it still draws
     std::vector<Proxy> proxies_;
     std::vector<Retired> retired_;
+    SpareRoom heldRoom_, retiredRoom_;
 };
 
 }  // namespace scene
