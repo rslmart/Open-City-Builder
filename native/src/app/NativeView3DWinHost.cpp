@@ -906,7 +906,7 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
             high = painted->in.highest;
             return true;
         }
-        sc4::cSC4City* city = native::HostCity();
+        sc4::cSC4City* city = native::GroundIsAway() ? nullptr : native::HostCity();
         cIGZUnknown* object = city ? city->GetComponent(sc4::CityComponent::Terrain) : nullptr;
         auto* terrain = object ? dynamic_cast<sc4::cSTETerrain*>(object) : nullptr;
         if (!terrain) return false;

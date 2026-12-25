@@ -1451,14 +1451,6 @@ void NoteSceneMemory() {
     else g_sceneMemory.NoteAllocator();
 }
 
-std::optional<scene::GroundDrawing::Surface> PaintedGround() {
-    if (!g_groundScene || !platform::Painting()) return std::nullopt;
-    const bool whole = g_groundScene->HasSurface();
-    ++(whole ? g_groundScene->pickCount.prepared : g_groundScene->pickCount.live);
-    if (!whole) return std::nullopt;
-    return g_groundScene->drawing.CurrentSurface();
-}
-
 void ReportModelMaker() {
     std::printf("city view: model maker %s: %d models loaded, %d failed, %d instances, %d inserted\n", g_maker ? "up" : "MISSING", g_modelsLoaded.load(), g_modelsFailed.load(), g_instances.load(), g_inserted);
 }

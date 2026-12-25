@@ -282,7 +282,7 @@ public:
     sc4::cSTETerrain* terrain = nullptr;
     bool PickTerrain(const cS3DVector3& origin, const cS3DVector3& direction, cS3DVector3& hit) override {
         const auto live = [&](cS3DVector3& at) {
-            return terrain && sc4::MarchDown(static_cast<int>(terrain->CellCountX()), static_cast<int>(terrain->CellCountZ()),
+            return !GroundIsAway() && terrain && sc4::MarchDown(static_cast<int>(terrain->CellCountX()), static_cast<int>(terrain->CellCountZ()),
                                              [&](float x, float z) { return terrain->GetAltitude(x, z); }, origin, direction, at);
         };
         const auto painted = PaintedGround();

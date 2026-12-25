@@ -7,6 +7,7 @@
 #include <cstring>
 #include <thread>
 
+#include "app/NativeGroundScene.h"
 #include "platform/CityLock.h"
 #include "sc4/GroundScene.h"
 #include "sc4/TerrainWalks.h"
@@ -138,6 +139,32 @@ int main() {
     CHECK(ground.HasSurface());
     ground.drawing.Prepare();
     Compare(terrain, view, ground);
+    {   // Without the city the main thread has the copy, whatever it does; with it the live terrain, but for a paint. So also under a packet that
+        // lists nothing: the changes went over the limit twice, and nobody took the whole one between.
+        native::g_groundScene = &ground;
+        const auto away = [&](bool there) {
+            const WithoutCity window;
+            const auto copy = native::PaintedGround();
+            CHECK(window.Open() && native::GroundIsAway() && copy.has_value() == there);
+            if (copy) CHECK(copy->CellsX() == 70 && copy->Altitude(20, 20) == 150.0f && copy->in.highest == terrain.MaxHeight());
+        };
+        const auto over = [&] { ground.drawing.link.Remove(ground.drawing.link.Insert(new scene::LightResource, 1u << 30)); };
+        CHECK(!native::GroundIsAway() && !native::PaintedGround());
+        away(true);
+        over();
+        step.Run();
+        CHECK(!ground.drawing.link.Lost());
+        over();
+        ground.Extract({}, {}, nullptr);
+        ground.drawing.Prepare();
+        CHECK(ground.drawing.link.Lost() && !ground.HasSurface());
+        away(true);
+        Picture(ground);
+        Compare(terrain, view, ground);
+        ground.drawing.Drop();
+        away(false);   // as before a city's first picture: no ground, and not the live one
+        native::g_groundScene = nullptr;
+    }
     step.Run();
     ground.Outdated();   // the city goes before it is read
     ground.drawing.Prepare();

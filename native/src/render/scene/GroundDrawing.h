@@ -145,7 +145,7 @@ public:
         if (!link.Acquire(++picture_, [this](const GroundResource* before, const GroundResource* now) { Apply(before, now); })) return false;
         built_ = false;
         ready_ = link.Current().complete;
-        whole_ = ready_ && grids_[kHeights].Whole(link.Current().body) && grids_[kSplits].Whole(link.Current().body) && grids_[kWater].Whole(link.Current().body);
+        whole_ = grids_[kHeights].Whole(link.Current().body) && grids_[kSplits].Whole(link.Current().body) && grids_[kWater].Whole(link.Current().body);
         lightRevision_ = 0;
         if (!ready_) return false;
         const GroundPicture& in = link.Current().body;
@@ -227,7 +227,7 @@ public:
         return scene::ModelLight(light_->light, light_->tuning, LightSource{*this}, box, shadow);
     }
 
-    // The ground of the picture being drawn, for the walks of sc4/TerrainWalks.h. Only while HasSurface(serial).
+    // The ground of the picture being drawn, for the walks of sc4/TerrainWalks.h. Only while HasSurface(serial) or KeepsSurface().
     struct Surface {
         const GroundDrawing& ground;
         const GroundPicture& in;
@@ -238,6 +238,7 @@ public:
         bool Flipped(int x, int z) const { return ground.grids_[kSplits].At(x, z) != 0.0f; }
     };
     bool HasSurface(std::uint64_t serial) { return whole_ && ready_ && link.Current().body.serial >= serial; }   // false: only older packets, or a tile is missing
+    bool KeepsSurface() const { return whole_; }   // also under a packet that lists nothing: the tiles are those of the last whole one
     Surface CurrentSurface() { return {*this, link.Current().body}; }
 
     std::size_t ArrayBytes() const {   // of the prepared shadows and decals

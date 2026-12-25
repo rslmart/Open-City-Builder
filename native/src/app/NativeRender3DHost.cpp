@@ -46,7 +46,7 @@ struct StubRender3D final : IRender3DHost {
     // SL::spRenderProperties: the application's render property set; Init takes its own reference
     sc4::cSC4RenderProperties* RenderProperties() override { return dynamic_cast<sc4::cSC4RenderProperties*>(SL::spRenderProperties); }
     bool PickTerrainView(const float* origin, const float* direction, float* out, bool includeWater) override {
-        const auto live = [&](float* at) { return g_terrainView && g_terrainView->Pick(origin, direction, at, includeWater); };
+        const auto live = [&](float* at) { return !GroundIsAway() && g_terrainView && g_terrainView->Pick(origin, direction, at, includeWater); };
         const auto painted = PaintedGround();
         if (!painted) return live(out);
         int cell[2];
@@ -80,7 +80,7 @@ struct StubRender3D final : IRender3DHost {
     }
     // The city's terrain (SL::spTerrain is the city's terrain component, class cSTETerrain behind iid 0xab953253).
     static sc4::cSTETerrain* Terrain() {
-        sc4::cSC4City* city = HostCity();
+        sc4::cSC4City* city = GroundIsAway() ? nullptr : HostCity();
         cIGZUnknown* object = city ? city->GetComponent(sc4::CityComponent::Terrain) : nullptr;
         void* raw = nullptr;
         if (!object || !object->QueryInterface(0xab953253, &raw) || !raw) return nullptr;

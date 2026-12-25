@@ -24,10 +24,20 @@ void AwaitStepPicture();
 void CountSceneMemory();
 void NoteSceneMemory();
 
+// The main thread without the city: the live terrain is not its to read. (Not of a job's thread, which works for the lock's owner.)
+inline bool GroundIsAway() { return platform::OnMainThread() && !platform::OwnsCityLock(); }
+
 // The ground's copy while the windows are painted (a scroll, the view's visible terrain, the mini map's outline, the tilted camera's
-// range): painting asks it, not the city. Null: not painting (input, tools and ticks ask the live terrain), the mod off, or no copy
-// that is whole and of this picture; then the live terrain answers, and such a pick is counted.
-std::optional<scene::GroundDrawing::Surface> PaintedGround();
+// range), and for all that the main thread asks without the city. Null: with the city and not painting (input, tools and ticks ask the
+// live terrain), the mod off, or no copy that is whole and of this picture; then the live terrain answers, and such a pick is counted.
+// But not while GroundIsAway (a city whose first picture has not come): then there is no ground.
+inline std::optional<scene::GroundDrawing::Surface> PaintedGround() {
+    if (!g_groundScene || !(platform::Painting() || GroundIsAway())) return std::nullopt;
+    const bool whole = g_groundScene->HasSurface();
+    ++(whole ? g_groundScene->pickCount.prepared : g_groundScene->pickCount.live);
+    if (!whole) return std::nullopt;
+    return g_groundScene->drawing.CurrentSurface();
+}
 
 // SC4_SCENECHECK=1: in every picture drawn from prepared arrays the same arrays are also built from the live city and compared
 // batch by batch, in the order they are drawn. Each difference is printed; the sums when the city view goes.
