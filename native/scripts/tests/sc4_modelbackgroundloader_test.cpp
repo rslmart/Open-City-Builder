@@ -84,6 +84,8 @@ struct Host final : sc4::IModelBackgroundLoaderHost {
 // An occupant over x0..x1 metres of the 16 m cells in row 5.
 struct Box final : sc4::cSC4Occupant {
     float x0, x1;
+    mutable int asked = 0;
+    sc4::cISC43DPlaceableObject* GetPlaceableObject() const override { ++asked; return sc4::cSC4Occupant::GetPlaceableObject(); }
     Box(float from, float to) : x0(from), x1(to) { SetPlaceableObject(new sc4::cSC43DPlaceableObject()); }
     void GetBoundingBox(float* lo, float* hi) override { lo[0] = x0; lo[1] = 0; lo[2] = 81; hi[0] = x1; hi[1] = 1; hi[2] = 95; }
 };
@@ -477,7 +479,9 @@ int main() {
         };
         CHECK((load(1) == List{a, b, wide}));                  // wide is made in its first cell and not asked for in the next
         CHECK((host.preloaded == List{a, b, wide, wide}));     // the listing pass runs before any model is made
+        done->asked = 0;
         CHECK(load(1).empty() && host.preloaded.empty());      // the same view again
+        CHECK(done->asked == 2);   // once in each pass: the other cells of its 64 m have not asked it (AskAfterBox)
         b->GetPlaceableObject()->RemoveAll();
         CHECK((load(1) == List{b}));                           // models dropped in between: asked again
         CHECK((load(2) == List{a, done, b, wide}));            // another view: the filter is set for each load
