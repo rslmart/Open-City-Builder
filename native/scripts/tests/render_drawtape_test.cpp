@@ -144,6 +144,15 @@ int main() {
         single();
         CHECK(allocations == then);
     }
+    // a tape that was moved from can be used again
+    {
+        Tape from;
+        for (int i = 0; i < 20; ++i) Numbered(from, i);
+        Tape to = std::move(from);
+        from.Clear();
+        for (int i = 0; i < 5; ++i) Numbered(from, i);
+        CHECK(Play(to) == Count(0, 20) && Play(from) == Count(0, 5));
+    }
     std::printf("%s\n", failures ? "FAILED" : "draw tape: all checks passed");
     return failures ? 1 : 0;
 }

@@ -141,7 +141,8 @@ private:
     // that needed less than an eighth of them, if they are more than 4 MB (a data view's, a region picture's).
     // A trimmed copy is one block, however large, with the same numbers; it is not written on (but after Clear).
     // Known limits: after a large use, uses of an eighth of it or more keep all of it; a large picture every few pictures makes the
-    // chunks anew each time; a tape that is not filled again keeps what it holds.
+    // chunks anew each time; a tape that is not filled again keeps what it holds; pieces that leave much of their chunks empty count as if
+    // they filled them.
     struct Buffer {
         static constexpr std::size_t kAlwaysKept = (4u << 20) / sizeof(Block);
         struct More {   // the chunks after the first
@@ -220,7 +221,7 @@ private:
             const std::size_t held = Held();
             if (held > kAlwaysKept && used < held / 8) first.reset(), more.reset(), limit = 0;
             if (more) more->base = first.get(), more->from = 0;
-            limit = Size(0) == kChunk ? kChunk : 0;   // 0: the first piece asks Next whether the first chunk suits it
+            limit = first && Size(0) == kChunk ? kChunk : 0;   // 0: the first piece asks Next whether the first chunk suits it (a moved tape has none)
             used = 0;
         }
     };
