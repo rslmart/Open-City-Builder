@@ -1060,9 +1060,10 @@ struct SimHooks final : platform::CityWorkerHooks {
     bool CanTick() override { return false; }
     double MsUntilTick() override { return 1.0; }
     std::uint32_t Tick(std::uint32_t) override { return 1; }
-    void HandleToolEvents() override { platform::ToolEventQueue().DrainCalls(); }
+    void HandleToolEvents() override {
+        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
+    }
 };
-std::function<void()> g_asked;   // a dialog, with the city lock
 
 void TestWithThread() {
     platform::MarkMainThread();
@@ -1078,7 +1079,6 @@ void TestWithThread() {
     tracker->Init();
     host.server.posts.clear();
     SimHooks sim;
-    platform::ToolEventQueue().hold = [](const std::function<void()>& call) { g_asked = call; };
     platform::CityStartWorker(platform::SimThreadMode::Normal, &sim);
     const auto send = [&](std::uint32_t type, Advice* object = nullptr) {   // as the city's step does
         std::atomic<bool> done{false};
@@ -1095,42 +1095,42 @@ void TestWithThread() {
         CHECK(done);
     };
     const auto posts = [&] { return std::exchange(host.server.posts, {}).size(); };
-    const auto answer = [&] { std::exchange(g_asked, nullptr)(); };   // the main thread, with the city
+    const auto asked = [] { return platform::ToolEventQueue().Asks(); };
+    const auto answer = [] { platform::FinishToolEvents(); };   // the main thread, with the city
 
     send(kAdvisorPopupMessageShow);
     send(kAdvisorPopupMessageAdviceActivated, &low);   // no popup would come of it
-    CHECK(!tracker->HasPending() && posts() == 0 && !g_asked);
+    CHECK(!tracker->HasPending() && posts() == 0 && !asked());
     send(kAdvisorPopupMessageAdviceActivated, &advice);
     CHECK(tracker->Pending().size() == 1 && advice.CheckFlags(kAdvisorPopupAdviceFlagQueued) && posts() == 1);
     host.simulatorPaused = true;   // the tick goes round, and asks nothing of the main thread
     send(kAdvisorPopupMessageShow);
-    CHECK(tracker->HasPending() && posts() == 1 && !g_asked);
+    CHECK(tracker->HasPending() && posts() == 1 && !asked());
     host.simulatorPaused = false;
     host.safe = false;   // the mouse is down: only the main thread knows
     send(kAdvisorPopupMessageShow);
-    CHECK(host.keys.empty() && posts() == 0 && g_asked);
-    if (g_asked) answer();
+    CHECK(host.keys.empty() && posts() == 0 && asked());
+    if (asked()) answer();
     CHECK(host.keys.empty() && tracker->HasPending() && posts() == 1);
     host.safe = true;
     send(kAdvisorPopupMessageShow);   // so soon after: not yet
-    CHECK(posts() == 1 && !g_asked);
+    CHECK(posts() == 1 && !asked());
     std::this_thread::sleep_for(std::chrono::milliseconds(260));
     send(kAdvisorPopupMessageShow);
-    CHECK(host.keys.empty() && g_asked);
-    if (g_asked) answer();
+    CHECK(host.keys.empty() && asked());
+    if (asked()) answer();
     CHECK(host.keys.size() == 1 && host.manager.popups.size() == 1 && !tracker->HasPending() && !advice.CheckFlags(kAdvisorPopupAdviceFlagQueued));
     // one that is asked for when the view goes: nothing opens
     send(kAdvisorPopupMessageAdviceActivated, &advice);
     std::this_thread::sleep_for(std::chrono::milliseconds(260));
     send(kAdvisorPopupMessageShow);
-    CHECK(g_asked != nullptr);
+    CHECK(asked());
     tracker->Shutdown();
     tracker->Release();   // the question has the last reference
-    if (g_asked) answer();
+    if (asked()) answer();
     CHECK(host.keys.size() == 1);
     platform::FinishToolEvents();
     platform::CityShutdownRelease();
-    platform::ToolEventQueue().hold = nullptr;
     rig.dialog.SetParam(kAdvisorPopupParamAdvice, nullptr);
     CHECK(advice.refs == 0 && low.refs == 0);
 }

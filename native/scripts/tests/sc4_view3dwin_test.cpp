@@ -1276,7 +1276,7 @@ struct ControlLog {
     bool handleDownL = false, handleDownR = false, handleUpL = false, handleUpR = false, handleMove = false;
     bool selfScrolling = false;
     bool initResult = true;
-    bool hovers = false, presses = false, captures = false, stacks = false, hearsKeys = false, hearsChars = false;
+    bool hovers = false, presses = false, captures = false, stacks = false, hearsKeys = false, hearsChars = false, takesRight = false;
     int refusedX = -1;
     std::uint32_t cursor = 0;
     const char* leftName = nullptr;
@@ -1305,6 +1305,7 @@ struct TestControl final : cSC4ViewInputControl {
     void Deactivate() override { ++log_.deactivations; log_.held += gDataViewHolds; }
     bool OnCharacter(char c) override { ++log_.characters; if (log_.hearsChars) log_.Hear(c < 0x20 ? "control" : std::string(1, c).c_str()); return log_.handleCharacter; }
     bool HearsCharacters() override { return log_.hearsChars; }
+    bool TakesRightButton() override { return log_.takesRight; }
     bool OnKeyDown(std::uint32_t key, std::uint32_t) override {
         ++log_.keysDown; log_.keys.push_back(key); log_.Hear("key"); return log_.handleKeyDown;
     }
@@ -1820,7 +1821,8 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
     std::atomic<bool> stall{false};
     const auto stalls = [&] { stall = true; queue.Push({.kind = platform::ToolEventKind::Call, .call = [&] { while (stall) std::this_thread::yield(); }}); };
     const auto goesOn = [&] { stall = false; return frames(done); };
-    mgr.modalPump = [&] { const platform::InputScope live(nullptr); pump(); };
+    bool dialogDraws = false;   // the last dialog's pictures went by turns, as the frames around it do
+    mgr.modalPump = [&] { const platform::InputScope live(nullptr); dialogDraws = platform::CityLockData().turns; pump(); };
     {
         const platform::CityLoop loop;
         frame();   // from here on the city is free between frames
@@ -1951,7 +1953,7 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
         took(log.heard);
         Key(true, 0x52, 4); Key(false, 0x12); Key(true, 0x41, 8); Text("a");
         CHECK(frames([&] { return heard.find("app:up") != std::string::npos && done(); }));
-        CHECK(took(heard) == "app:down82/4 dialog:65/8 dialog:97/8 closed/4 app:up81/1 " && took(log.heard) == "s:key/4.0 s:keyup/1.0 ");
+        CHECK(took(heard) == "app:down82/4 dialog:65/8 dialog:97/8 closed/4 app:up81/1 " && took(log.heard) == "s:key/4.0 s:keyup/1.0 " && dialogDraws);
         // the characters of a tool that hears them, in order with the keys: Windows sends the key's behind it
         log.hearsChars = true;
         queue.Push({.kind = platform::ToolEventKind::Call, .call = [] {}});
@@ -2789,6 +2791,42 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
             };
             CHECK(centred(7, 52) && renderer->lastPickX == 42 && renderer->lastPickY == 56);
             CHECK(!centred(8, 52) && !centred(7, 70) && renderer->terrainPicks == 0);
+            {   // A tool that takes the right button (the driving tool) hears it by the queue, with the moves between, and no pan begins.
+                const int downs = zoomLog.downR, ups = zoomLog.upR, exits = zoomLog.mouseExits;
+                host.scrolls = zoomLog.takesRight = zoomLog.handleDownR = true;
+                platform::ToolEventQueue().Publish(view.ToolsNow());
+                zoomLog.heard.clear();
+                {
+                    const platform::CityReleaseWindow free;
+                    CHECK(view.GZOnMouseDownR(52, 60, 0x20) && view.GZOnMouseMove(70, 60, 0x20) && view.GZOnMouseUpR(70, 60, 0) && wait(done));
+                }
+                CHECK(zoomLog.downR == downs + 1 && zoomLog.upR == ups + 1 && zoomLog.heard == "s:move " && zoomLog.mouseExits == exits && mgr.capture == nullptr);
+                host.scrolls = zoomLog.takesRight = zoomLog.handleDownR = false;
+                platform::ToolEventQueue().Publish(view.ToolsNow());
+            }
+            {   // A save makes the city's calls that wait. A click, and the pan and the right click behind it, stay as they came: none overtakes another.
+                host.scrolls = hooks.stops = true;
+                bool called = false;
+                {
+                    const platform::CityReleaseWindow free;
+                    CHECK(view.GZOnMouseDownL(52, 60, 0x10) && view.GZOnMouseUpL(52, 60, 0));
+                    CHECK(view.GZOnMouseDownR(52, 60, 0x20) && view.GZOnMouseUpR(52, 60, 0));
+                    platform::CityCall([&] { called = true; });
+                    CHECK(wait([] { return platform::ToolEventQueue().WaitsForTurn(); }));
+                }
+                zoomLog.heard.clear();
+                const int exits = zoomLog.mouseExits, picks = renderer->terrainPicks;
+                platform::FinishCityCalls();
+                CHECK(called && zoomLog.heard.empty() && zoomLog.mouseExits == exits && renderer->terrainPicks == picks && view.GetCurrentViewInputControl() == tool);
+                zoomLog.pressed = [&] { CHECK(zoomLog.mouseExits == exits); };
+                hooks.HandleToolEvents();
+                platform::ToolReplyQueue().Run();
+                zoomLog.pressed = nullptr;
+                CHECK(done() && zoomLog.heard == "m:down m:up m:hit " && zoomLog.mouseExits > exits && view.GetCurrentViewInputControl() == tool);
+                CHECK(renderer->terrainPicks == picks + 2 && renderer->lastPickX == 52);   // the release's own, and the right click's
+                platform::ToolEventQueue().Publish(view.ToolsNow());
+                host.scrolls = hooks.stops = false;
+            }
             host.cityPlace.reset();
         }
         renderer->pickTerrainResult = ground;

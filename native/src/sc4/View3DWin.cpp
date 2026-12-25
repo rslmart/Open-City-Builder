@@ -1106,7 +1106,7 @@ void cSC4View3DWin::EndPan() {
 }
 
 void cSC4View3DWin::TakePanMark() {
-    FinishToolEvents();
+    platform::FinishToolEvents();
     const auto mark = std::find_if(tools_.begin(), tools_.end(), [](cSC4ViewInputControl* tool) { return tool && tool->GetID() == PanMark::kId; });
     if (mark == tools_.end()) return;
     cSC4ViewInputControl* const control = *mark;

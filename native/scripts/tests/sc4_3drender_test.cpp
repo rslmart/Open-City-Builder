@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "app/PlotWindows.h"
+#include "app/ToolDialog.h"
 #include "fake_gdriver.h"
 #include "gz/Buffer.h"
 #include "jobs/ParallelRunner.h"
@@ -4115,6 +4116,19 @@ int main() {
                             const std::uint64_t needed = stores;
                             CHECK(!frame(false) && render->movingStats.again == again + 1 && city.mainTakes == took);
                             CHECK(stores == needed);
+                            {   // The city asks while a scroll is in the mail: the question finds the city at the place that is shown, and the drawing stays there.
+                                step([] { platform::ToolEventQueue().Ask([]() -> platform::ToolEvents::Answer { return [] {}; }); });
+                                const auto shows = [&] { return render->GetCameraControl()->ViewTarget(); };
+                                render->ScrollView(0.0f, 3.0f);
+                                const cS3DVector3 shown = shows();
+                                CHECK(shown.x != control->ViewTarget().x);
+                                CHECK(native::ShowAskedDialogs([&] { render->TakeCameraMail(); }, nullptr, [&] {
+                                    CHECK(control->ViewTarget().x == shown.x && control->ViewTarget().z == shown.z);
+                                    render->LeaveView();
+                                }));
+                                CHECK(shows().x == shown.x && shows().z == shown.z && !render->ViewWaits());
+                                step([] { platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent&) {}); });
+                            }
                             back();
                         }
                         sc4::SetCameraControlHost(hostBefore);
