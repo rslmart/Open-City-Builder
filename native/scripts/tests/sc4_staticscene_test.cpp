@@ -284,10 +284,14 @@ void Held(const std::string& log) {
         look.kept = i >= 60;
     }
     SC4DrawContext recorder;
-    CHECK(scene.Extract(*city.grid, nullptr, false, &recorder) && scene.drawing.Acquire());
+    auto redraws = std::make_unique<scene::StaticRedraws>();
+    redraws->places.reserve(50);
+    redraws->places.resize(3);
+    CHECK(scene.Extract(*city.grid, nullptr, false, &recorder, false, std::move(redraws)) && scene.drawing.Acquire());
     const std::size_t calls = 40 * (sizeof(scene::StaticCalls) + Grown<scene::DrawTape<SC4DrawContext>::Range>(1));
     const std::size_t batch = sizeof(scene::StaticCells) + 100 * sizeof(std::pair<std::uint32_t, scene::GroundCell>);   // reserved for all that changed
-    const std::size_t held = 2 * sizeof(scene::StaticPage) + 100 * (sizeof(scene::StaticQuadrant) + sizeof(std::uint32_t)) + calls + batch;
+    const std::size_t held = 2 * sizeof(scene::StaticPage) + 100 * (sizeof(scene::StaticQuadrant) + sizeof(std::uint32_t)) + calls + batch +
+                             sizeof(scene::StaticRedraws) + 50 * sizeof(scene::StaticRedraw);
     sc4::SceneMemory memory;
     memory.CountCity(movers, scene, nullptr, 0);
     memory.Note(movers, scene, nullptr);

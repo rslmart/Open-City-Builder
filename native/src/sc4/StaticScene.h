@@ -128,6 +128,8 @@ public:
         if (redraws) {
             redraws->gone = left_;
             const std::size_t bytes = sizeof *redraws + redraws->places.size() * sizeof(scene::StaticRedraw) + left_.size() * sizeof left_[0];
+            redraws->linkSpare = static_cast<std::uint32_t>((redraws->places.capacity() - redraws->places.size()) * sizeof(scene::StaticRedraw) +
+                                                            (redraws->gone.capacity() - redraws->gone.size()) * sizeof left_[0]);
             sent.bytes += bytes;
             drawing.link.Remove(drawing.link.Insert(redraws.release(), bytes));
         }
