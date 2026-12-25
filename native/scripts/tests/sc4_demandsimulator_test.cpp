@@ -18,7 +18,7 @@ using namespace sc4;
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
-#define CHECK_NEAR(a, b) do { const double va = (a), vb = (b); if (std::fabs(va - vb) > 1e-3) { \
+#define CHECK_NEAR(a, b) do { const double va = (a), vb = (b); if (!(std::fabs(va - vb) <= 1e-3)) { \
     std::printf("FAIL line %d: %s = %.6f, expected %.6f\n", __LINE__, #a, va, vb); ++failures; } } while (0)
 
 namespace {
