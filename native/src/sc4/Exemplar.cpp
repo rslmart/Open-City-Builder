@@ -41,11 +41,13 @@ bool cSCResProperty::QueryInterface(std::uint32_t iid, void** out) {
 }
 
 std::uint32_t cSCResProperty::Release() {
-    if (refCount_ > 1) return --refCount_;
+    if (const std::uint32_t before = refCount_.fetch_sub(1); before > 1) return before - 1;
     delete this;
     return 0;
 }
 
+// Two threads may ask a cached exemplar's property: nothing is written then. SerialRead gives the value before anybody else has the
+// exemplar, and a property without one does not get in; only one made by hand, with a key alone, is filled in here.
 cIGZVariant* cSCResProperty::GetPropertyValue() {
     if (value_.RefIGZUnknown() == nullptr) {
         cIGZPersistResourceManager* manager = PersistResourceManagerService();
@@ -144,8 +146,7 @@ void cSCExemplarProperties::RemoveAllProperties(bool notify) {
 
 void cSCExemplarProperties::CompactProperties() {
     cSCPropertyHolder::CompactProperties();
-    cache_.shrink_to_fit();
-    CompactParent();
+    cache_.shrink_to_fit();   // its own only: the parent did so when it was loaded, and another thread may be reading it by now
 }
 
 void cSCExemplarProperties::GenerateCachedMap() {
@@ -206,9 +207,6 @@ void cSCResExemplar::SetCohort(cISCResExemplarCohort* cohort, bool notify) {
 cISCPropertyHolder* cSCResExemplar::ParentProperties() const {
     return cohort_ ? cohort_->AsISCPropertyHolder() : nullptr;
 }
-void cSCResExemplar::CompactParent() {
-    if (cohort_) cohort_->CompactProperties();
-}
 void cSCResExemplar::NotifyChanged() {
     Notify(kExemplarChangedMessage, cGZPersistResource::GetKey(), static_cast<cISCResExemplar*>(this));
 }
@@ -248,9 +246,6 @@ void cSCResExemplarCohort::SetParent(cISCResExemplarCohort* parent, bool notify)
 
 cISCPropertyHolder* cSCResExemplarCohort::ParentProperties() const {
     return parent_ ? parent_->AsISCPropertyHolder() : nullptr;
-}
-void cSCResExemplarCohort::CompactParent() {
-    if (parent_) parent_->CompactProperties();
 }
 void cSCResExemplarCohort::NotifyChanged() {
     Notify(kCohortChangedMessage, cGZPersistResource::GetKey(), static_cast<cISCResExemplarCohort*>(this));

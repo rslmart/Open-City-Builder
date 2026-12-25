@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <memory>
+#include <utility>
 
+#include "gz/NotedLock.h"
 #include "gz/cGZPersistResourceKeyList.h"
 #include "platform/CityLock.h"
 #include "platform/ToolEvents.h"
@@ -38,23 +40,13 @@ bool cGZPersistResourceFactory::QueryInterface(std::uint32_t iid, void** out) {
     return false;
 }
 
-std::uint32_t cGZPersistResourceFactory::AddRef() {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
-    return ++refCount_;
-}
-
 std::uint32_t cGZPersistResourceFactory::Release() {
-    std::unique_lock<std::recursive_mutex> guard(mutex_);
-    if (refCount_ < 2) {
-        guard.unlock();
-        delete this;
-        return 0;
-    }
-    return --refCount_;
+    if (const std::uint32_t before = refCount_.fetch_sub(1); before > 1) return before - 1;
+    delete this;
+    return 0;
 }
 
 bool cGZPersistResourceFactory::Read(cIGZPersistResource& resource, cIGZPersistDBRecord& record) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
     void* raw = nullptr;
     if (!record.QueryInterface(kGZIID_cIGZPersistDBSerialRecord, &raw)) return false;
     auto* serial = static_cast<cIGZPersistDBSerialRecord*>(raw);
@@ -64,7 +56,7 @@ bool cGZPersistResourceFactory::Read(cIGZPersistResource& resource, cIGZPersistD
 }
 
 bool cGZPersistResourceFactory::Write(const cIGZPersistResource& resource, cIGZPersistDBRecord& record) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    std::lock_guard<std::recursive_mutex> guard(writeMutex_);
     void* raw = nullptr;
     if (!record.QueryInterface(kGZIID_cIGZPersistDBSerialRecord, &raw)) return false;
     auto* serial = static_cast<cIGZPersistDBSerialRecord*>(raw);
@@ -75,7 +67,6 @@ bool cGZPersistResourceFactory::Write(const cIGZPersistResource& resource, cIGZP
 
 bool cGZPersistResourceFactory::CreateInstance(cIGZPersistDBRecord& record, std::uint32_t iid, void** out,
                                                std::uint32_t flags, cIGZUnknown* owner) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
     void* raw = nullptr;
     bool created;
     if (flags == 0 && owner == nullptr)
@@ -275,6 +266,13 @@ bool cGZPersistCacheStrategyBasic::ForceGarbageCollection() {
     return true;
 }
 
+// port (simthread): a reference that may be the last is let go on the main thread. An image's buffers hold driver textures and a cursor
+// is the window system's: the simulation thread may free neither.
+static void ReleaseOnMainSide(cIGZPersistResource* resource) {
+    if (!platform::OnSimThread()) resource->Release();
+    else platform::ToolReplyQueue().Make([held = std::shared_ptr<cIGZPersistResource>(resource, [](cIGZPersistResource* r) { r->Release(); })] {});
+}
+
 // A cached resource whose only reference is the cache's own is dropped.
 bool cGZPersistCacheStrategyBasic::GarbageCollect() {
     std::lock_guard<std::recursive_mutex> guard(cacheMutex_);
@@ -282,10 +280,7 @@ bool cGZPersistCacheStrategyBasic::GarbageCollect() {
     for (auto it = cache_.begin(); it != cache_.end();) {
         cIGZPersistResource* resource = it->second;
         if (resource && resource->GetRefCount() < 2) {
-            // port (simthread): the cache's reference is let go on the main thread. An image's buffers hold driver textures and a cursor
-            // is the window system's: the simulation thread may free neither.
-            if (!platform::OnSimThread()) resource->Release();
-            else platform::ToolReplyQueue().Make([held = std::shared_ptr<cIGZPersistResource>(resource, [](cIGZPersistResource* r) { r->Release(); })] {});
+            ReleaseOnMainSide(resource);
             ++released;
             it = cache_.erase(it);
         } else {
@@ -360,7 +355,7 @@ bool cGZPersistResourceManager::TestDBSegment(cIGZPersistDBSegment& segment) {
 }
 
 bool cGZPersistResourceManager::FindDBSegment(const cGZPersistResourceKey& key, cIGZPersistDBSegment** out) {
-    std::lock_guard<std::recursive_mutex> guard(segmentMutex_);
+    const NotedLock guard(segmentMutex_, "the segments", key);
     *out = nullptr;
     for (cIGZPersistDBSegment* segment : segments_) {
         if (segment->TestForRecord(key)) {
@@ -503,6 +498,12 @@ cIGZPersistResourceFactory* cGZPersistResourceManager::GetFactoryByIndex(std::ui
 
 // ------------------------------------------------------------------------------- resources
 
+bool cGZPersistResourceManager::FindCached(const cGZPersistResourceKey& key, cIGZPersistResource** out) {
+    for (auto& strategy : strategies_)
+        if (strategy->GetResource(key, out)) return true;
+    return false;
+}
+
 bool cGZPersistResourceManager::AddResourceToCache(const cGZPersistResourceKey& key, cIGZPersistResource* resource) {
     for (auto& strategy : strategies_) {
         if (strategy->CanCacheResource(key)) {
@@ -560,22 +561,30 @@ bool cGZPersistResourceManager::CreateNewResource(const cGZPersistResourceKey& k
 
 bool cGZPersistResourceManager::GetResource(const cGZPersistResourceKey& key, std::uint32_t iid, void** out,
                                             std::uint32_t flags, cIGZUnknown* owner) {
-    std::lock_guard<std::recursive_mutex> guard(cacheMutex_);
     cIGZPersistResource* resource = nullptr;
-    bool found = false;
-    for (auto& strategy : strategies_) {
-        if (resource) { resource->Release(); resource = nullptr; }
-        if (strategy->GetResource(key, &resource)) { found = true; break; }
+    cIGZPersistResource* loaded = nullptr;
+    const auto handOut = [&] {   // with cacheMutex_: not every resource counts its references for two threads
+        const bool ok = resource->QueryInterface(iid, out);
+        resource->Release();
+        return ok;
+    };
+    {
+        const NotedLock guard(cacheMutex_, "the resource cache", key);
+        if (FindCached(key, &resource)) return handOut();
     }
-    if (!found) {
-        if (resource) { resource->Release(); resource = nullptr; }
-        void* raw = nullptr;
-        if (!CreateAndSerialize(key, kGZIID_cIGZPersistResource, &raw, flags, owner)) return false;
-        resource = static_cast<cIGZPersistResource*>(raw);
-        AddResourceToCache(key, resource);
+    void* raw = nullptr;
+    if (!CreateAndSerialize(key, kGZIID_cIGZPersistResource, &raw, flags, owner)) return false;
+    loaded = static_cast<cIGZPersistResource*>(raw);
+    bool ok;
+    {
+        const NotedLock guard(cacheMutex_, "the resource cache", key);
+        if (!FindCached(key, &resource)) {
+            AddResourceToCache(key, loaded);
+            std::swap(resource, loaded);
+        }
+        ok = handOut();
     }
-    bool ok = resource->QueryInterface(iid, out);
-    resource->Release();
+    if (loaded) ReleaseOnMainSide(loaded);   // another thread had loaded the key meanwhile
     return ok;
 }
 
@@ -591,11 +600,11 @@ bool cGZPersistResourceManager::GetPrivateResource(const cGZPersistResourceKey& 
 
 bool cGZPersistResourceManager::GetNewResource(const cGZPersistResourceKey& key, std::uint32_t iid, void** out,
                                                std::uint32_t flags, cIGZUnknown* owner) {
-    std::lock_guard<std::recursive_mutex> guard(cacheMutex_);
     void* raw = nullptr;
     if (!CreateNewResource(key, kGZIID_cIGZPersistResource, &raw, flags, owner)) return false;
     auto* resource = static_cast<cIGZPersistResource*>(raw);
     resource->SetKey(key);
+    std::lock_guard<std::recursive_mutex> guard(cacheMutex_);
     bool ok = resource->QueryInterface(iid, out);
     if (ok) AddResourceToCache(key, resource);
     resource->Release();
@@ -604,20 +613,12 @@ bool cGZPersistResourceManager::GetNewResource(const cGZPersistResourceKey& key,
 
 bool cGZPersistResourceManager::GetNewResource(std::uint32_t type, std::uint32_t iid, void** out,
                                                std::uint32_t flags, cIGZUnknown* owner) {
-    std::lock_guard<std::recursive_mutex> guard(cacheMutex_);
     cGZPersistResourceKey key;
     {
         std::lock_guard<std::recursive_mutex> counterGuard(counterMutex_);
         key = {type, newResourceGroup_, newResourceCounter_++};
     }
-    void* raw = nullptr;
-    if (!CreateNewResource(key, kGZIID_cIGZPersistResource, &raw, flags, owner)) return false;
-    auto* resource = static_cast<cIGZPersistResource*>(raw);
-    resource->SetKey(key);
-    bool ok = resource->QueryInterface(iid, out);
-    if (ok) AddResourceToCache(key, resource);
-    resource->Release();
-    return ok;
+    return GetNewResource(key, iid, out, flags, owner);
 }
 
 void cGZPersistResourceManager::RegisterResource(const cGZPersistResourceKey& key, cIGZPersistResource& resource) {
@@ -688,7 +689,7 @@ bool cGZPersistResourceManager::SaveResource(cIGZPersistResource* resource, cons
 }
 
 bool cGZPersistResourceManager::TestForKey(cGZPersistResourceKey& key) {
-    std::lock_guard<std::recursive_mutex> guard(segmentMutex_);
+    const NotedLock guard(segmentMutex_, "the segments", key);
     for (cIGZPersistDBSegment* segment : segments_)
         if (segment->TestForRecord(key)) return true;
     return false;
@@ -714,12 +715,16 @@ std::uint32_t cGZPersistResourceManager::GetResourceListForType(cIGZPersistResou
 
 std::uint32_t cGZPersistResourceManager::GetAvailableResourceList(cIGZPersistResourceKeyList** list,
                                                                   cIGZPersistResourceKeyFilter* filter) {
-    std::lock_guard<std::recursive_mutex> guard(cacheMutex_);
+    std::vector<cRZAutoRefCount<cIGZPersistDBSegment>> segments;   // the filter is asked without the lock
+    {
+        std::lock_guard<std::recursive_mutex> guard(segmentMutex_);
+        segments.assign(segments_.begin(), segments_.end());
+    }
     auto* keys = new cGZPersistResourceKeyList();
     keys->AddRef();
     *list = keys;
     std::uint32_t total = 0;
-    for (cIGZPersistDBSegment* segment : segments_) total += segment->GetResourceKeyList(keys, filter);
+    for (auto& segment : segments) total += segment->GetResourceKeyList(keys, filter);
     return total;
 }
 

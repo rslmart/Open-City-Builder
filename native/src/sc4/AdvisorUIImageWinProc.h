@@ -23,6 +23,7 @@
 #include "gz/WinProc.h"
 #include "gz/cIGZMessage2.h"
 #include "platform/MainSide.h"
+#include "platform/ToolEvents.h"
 #include "rz/cRZAutoRefCount.h"
 #include "rz/cRZRandom.h"
 #include "rz/cRZTimer.h"
@@ -38,6 +39,7 @@ namespace s3d { class cIS3DModelInstanceAnimated; }
 namespace sc4 {
 
 class cISC4Advisor;
+struct HeadIds;   // port: what a head needs of the city (the .cpp)
 
 constexpr std::uint32_t kAdvisorHeadModelType = 0x5ad0e817;
 constexpr std::uint32_t kAdvisorHeadModelGroup = 0xbadb57f1;
@@ -114,6 +116,7 @@ protected:
 
 private:
     void DropCamera();
+    void MakeModels(const HeadIds& ids);
     std::uint32_t refCount_ = 0;                                   // +0x08
     int mood_ = 0;                                                 // +0x10
     std::uint32_t modelIdA_ = 0;                                   // +0x14
@@ -132,6 +135,7 @@ private:
     int loopTarget_ = 0;                                           // +0xd0
     cRZRandom random_{0xffffffffu};                                // +0xd4
     int offset_ = 0;                                               // +0xe8 pixels left free at the right / top
+    platform::CityToken token_;                                    // port: the models' ids asked for without the city
 };
 
 // cSC4SituationUIImageWinProc — the picture of the situation (mission) dialog, child 3 of the script window

@@ -1214,6 +1214,11 @@ struct FrameLaps {
             std::snprintf(text, sizeof text, " evwait=%.2f events=%u", waits.longestMs, waits.count);
             scene += text;
         }
+        if (const auto calls = std::exchange(platform::CityCallsWaited(), {}); calls.count) {   // the panels' calls that waited for the city: how many, the longest
+            char text[64];
+            std::snprintf(text, sizeof text, " citycall=%u/%.2f", calls.count, calls.longestMs);
+            scene += text;
+        }
         if (!gMoveHeld.empty()) scene += " moveheld=" + std::exchange(gMoveHeld, {});
         if (platform::CityWorkerExists() && platform::NoCity()) scene += " state=nocity";
         if (turn && platform::CityLockData().loop) scene += " turncause=" + platform::TurnCauseNames(gTurnCauses);

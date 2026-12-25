@@ -225,6 +225,42 @@ IGraphsViewHost* HostOrDefault() {
     return g_host ? g_host : &defaultHost;
 }
 
+// With the city: what a graph of these plots draws. A bar chart: one sample a plot; a line chart: one for each point of the time scale and
+// enabled plot.
+std::vector<GraphSample> ReadSamples(const std::vector<LinePlotInfo>& plots, std::uint32_t seriesCount, std::uint32_t style,
+                                     std::uint32_t timeScale) {
+    std::vector<GraphSample> samples;
+    if (style == 2) {
+        samples.resize(seriesCount);
+        const cGZDate date(HostOrDefault()->SimulatorDayNumber());
+        for (std::uint32_t i = 0; i < seriesCount; ++i)
+            if (!HostOrDefault()->HistoryPoint(plots[i].valueId, date, samples[i].value)) samples[i].value = 0.0f;
+        return samples;
+    }
+    const TimeScaleInfo& scale = kTimeScaleTable[timeScale < 6 ? timeScale : 5];
+    cGZDate step(HostOrDefault()->SimulatorDayNumber() - 4);
+    const std::uint32_t endDay = step.DayNumber();
+    step.Set(endDay - endDay % scale.periodDays);                       // round down to a whole period
+    const std::uint32_t roundedEnd = step.DayNumber();
+    step.Set(roundedEnd - (scale.points + 1) * scale.periodDays);       // the first sample's predecessor
+    cGZDate simStart;
+    HostOrDefault()->SimulatorStartDate(simStart);
+    for (std::uint32_t i = 0; i <= scale.points; ++i) {
+        const cGZDate next(step.DayNumber() + scale.periodDays);   // the sample date
+        const bool beforeStart = step <= simStart;
+        for (std::uint32_t p = 0; p < seriesCount; ++p) {
+            const LinePlotInfo& plot = plots[p];
+            if (!plot.enabled) continue;
+            GraphSample& sample = samples.emplace_back();
+            if (beforeStart) continue;
+            if (!HostOrDefault()->HistoryPoint(plot.valueId, next, sample.value)) sample.value = 0.0f;
+            if (plot.combine != 0 && !HostOrDefault()->HistoryPoint(plot.operandId, next, sample.operand)) sample.operand = 0.0f;
+        }
+        step = next;
+    }
+    return samples;
+}
+
 }  // namespace
 
 IGraphLineDrawing* GraphLineDrawing() { return g_lineDrawing; }
@@ -331,6 +367,9 @@ bool cSC4GraphsViewWinProc::Init() {   // @ 0x1002dffda
 }
 
 bool cSC4GraphsViewWinProc::Shutdown() {   // @ 0x1002dfdc0
+    chosen_ = false;
+    hasGraph_ = false;
+    dataToken_.Cancel();
     if (initialised_) {
         initialised_ = false;
         if (cIGZMessageServer2* server = HostOrDefault()->MessageServer())
@@ -419,7 +458,7 @@ bool cSC4GraphsViewWinProc::DoMessage(cIGZMessage2* message) {   // @ 0x1002e29b
     if (message && message->GetType() == kMonthlyMessage) {
         const platform::ShowScope shown(true);   // the graphs copy their samples first; a closed panel has no graph and copies none
         if (graph_) {
-            RefreshGraph();
+            RefreshGraph(true);
             graph_->InvalidateSelfAndParents();
         }
         return true;
@@ -487,6 +526,7 @@ void cSC4GraphsViewWinProc::AddLegendEntry(std::uint32_t index, const cRZRect& a
 
 void cSC4GraphsViewWinProc::ShowGraph(std::uint32_t option) {   // @ 0x1002e0688
     if (!expandedPanel_) return;
+    hasGraph_ = false;
     if (graph_) {   // drop the old control first, whatever happens to the exemplar lookup below
         expandedPanel_->ChildRemove(graph_);
         gz::cGZGraph* old = graph_;
@@ -532,6 +572,7 @@ void cSC4GraphsViewWinProc::ShowGraph(std::uint32_t option) {   // @ 0x1002e0688
         exemplar->Release();
         return;
     }
+    hasGraph_ = true;
 
     // Show the time-scale slider / label only on the line chart (the original hides them for the bar and pie charts).
     for (std::uint32_t id : kTimeScaleWindowIds) {
@@ -675,22 +716,33 @@ void cSC4GraphsViewWinProc::ShowGraph(std::uint32_t option) {   // @ 0x1002e0688
 
 // ---- RefreshGraph --------------------------------------------------------------------------------------------
 
-// Port, known limit: the two copy steps below read the history in the main thread's turn, once a month or on the player's click.
-void cSC4GraphsViewWinProc::RefreshGraph() {   // @ 0x1002e1a80
-    if (!graph_) return;
-    if (graphStyle_ == 2) {
+// Port (simulation thread): the history is the city's, so the samples are read by call and the graph is filled when they are there, in the
+// main thread's next frame. With the city in hand, and with the mod off, both happen at once.
+void cSC4GraphsViewWinProc::RefreshGraph(bool monthly) {   // @ 0x1002e1a80
+    if (!graph_ || (graphStyle_ != 1 && graphStyle_ != 2)) return;
+    if (graphStyle_ == 1) ReadLegend();
+    if (!monthly) dataToken_.Cancel();   // another graph, scale or legend: what is under way is not of it
+    platform::CityRefresh(dataToken_, [plots = plots_, count = seriesCount_, style = graphStyle_, scale = timeScale_] {
+        return ReadSamples(plots, count, style, scale);
+    }, [this](const std::vector<GraphSample>& samples) { FillGraph(samples); });
+}
+
+void cSC4GraphsViewWinProc::FillGraph(const std::vector<GraphSample>& samples) {
+    if (graph_ && graphStyle_ == 2) {
         gz::cIGZBarGraph* bar = nullptr;
         if (graph_->QueryInterface(gz::kGZIID_cIGZBarGraph, reinterpret_cast<void**>(&bar))) {
-            RefreshBarGraph(bar);
+            RefreshBarGraph(bar, samples);
             bar->Release();
         }
-    } else if (graphStyle_ == 1) {
+    } else if (graph_ && graphStyle_ == 1) {
         gz::cIGZLineGraph* line = nullptr;
         if (graph_->QueryInterface(gz::kGZIID_cIGZLineGraph, reinterpret_cast<void**>(&line))) {
-            RefreshLineGraph(line);
+            RefreshLineGraph(line, samples);
             line->Release();
         }
     }
+    if (graph_ && !platform::OwnsCityLock()) graph_->InvalidateSelfAndParents();   // port: the caller has done so already
+    if (chosen_) Appear();
 }
 
 void cSC4GraphsViewWinProc::SetVerticalAxis(float low, float high, float spacing, bool setHorizontalMin) {
@@ -702,20 +754,13 @@ void cSC4GraphsViewWinProc::SetVerticalAxis(float low, float high, float spacing
     if (setHorizontalMin) graph_->SetAxisMinValue(gz::kAxisHorizontal, 0.0f);
 }
 
-void cSC4GraphsViewWinProc::RefreshBarGraph(gz::cIGZBarGraph* bar) {
+void cSC4GraphsViewWinProc::RefreshBarGraph(gz::cIGZBarGraph* bar, const std::vector<GraphSample>& samples) {
     // One sample per plot at the simulated day, grouped into the bar-chart series the plots name.
-    std::vector<float> samples(seriesCount_, 0.0f);
-    {
-        const platform::ShowScope city(false);
-        const cGZDate date(HostOrDefault()->SimulatorDayNumber());
-        for (std::uint32_t i = 0; i < seriesCount_; ++i)
-            if (!HostOrDefault()->HistoryPoint(plots_[i].valueId, date, samples[i])) samples[i] = 0.0f;
-    }
     std::vector<std::vector<float>> values(optionCount_);
     for (auto& series : values) series.resize(seriesCount_);
     for (std::uint32_t i = 0; i < seriesCount_; ++i) {
         LinePlotInfo& plot = plots_[i];
-        float value = samples[i];
+        float value = i < samples.size() ? samples[i].value : 0.0f;
         if (plot.combine == 5 && axisMaxOverride_ != kNegativeFloatMax && axisMinOverride_ != kFloatMax)
             value = LogScale(value, axisMaxOverride_, axisMinOverride_);
         // The original indexes the 16-vector table with the raw series number; the port clamps it (see GRAPHSVIEW-SERIES).
@@ -762,12 +807,7 @@ void cSC4GraphsViewWinProc::RefreshBarGraph(gz::cIGZBarGraph* bar) {
     SetVerticalAxis(low, high, spacing, false);
 }
 
-void cSC4GraphsViewWinProc::RefreshLineGraph(gz::cIGZLineGraph* line) {
-    line->RemoveAllSeries();
-    line->SetSeriesCount(seriesCount_);
-    // The legend toggles decide which plots make it into the chart; the enabled ones are compacted into the first
-    // series (the original's per-plot index counter only advances for an enabled plot).
-    std::uint32_t series = 0;
+void cSC4GraphsViewWinProc::ReadLegend() {
     for (std::uint32_t i = 0; i < seriesCount_; ++i) {
         LinePlotInfo& plot = plots_[i];
         gz::cIGZWinBtn* button = nullptr;
@@ -780,6 +820,17 @@ void cSC4GraphsViewWinProc::RefreshLineGraph(gz::cIGZLineGraph* line) {
         } else {
             plot.enabled = true;
         }
+    }
+}
+
+void cSC4GraphsViewWinProc::RefreshLineGraph(gz::cIGZLineGraph* line, const std::vector<GraphSample>& samples) {
+    line->RemoveAllSeries();
+    line->SetSeriesCount(seriesCount_);
+    // The legend toggles decide which plots make it into the chart; the enabled ones are compacted into the first
+    // series (the original's per-plot index counter only advances for an enabled plot).
+    std::uint32_t series = 0;
+    for (std::uint32_t i = 0; i < seriesCount_; ++i) {
+        const LinePlotInfo& plot = plots_[i];
         if (!plot.enabled) continue;
         gz::LineGraphSeriesInfo info;
         info.symbolUse = false;
@@ -793,36 +844,8 @@ void cSC4GraphsViewWinProc::RefreshLineGraph(gz::cIGZLineGraph* line) {
 
     const std::uint32_t index = timeScale_ < 6 ? timeScale_ : 5;   // the original reads past the table
     const TimeScaleInfo& scale = kTimeScaleTable[index];
-    // The city's part: every sample of the enabled plots, point by point, copied in one go. The rest works on the copy.
-    struct Sample { float value = 0.0f, operand = 0.0f; };
-    std::vector<Sample> samples;
-    {
-        const platform::ShowScope city(false);
-        cGZDate step(HostOrDefault()->SimulatorDayNumber() - 4);
-        const std::uint32_t endDay = step.DayNumber();
-        step.Set(endDay - endDay % scale.periodDays);                       // round down to a whole period
-        const std::uint32_t roundedEnd = step.DayNumber();
-        step.Set(roundedEnd - (scale.points + 1) * scale.periodDays);       // the first sample's predecessor
-        cGZDate simStart;
-        HostOrDefault()->SimulatorStartDate(simStart);
-        samples.reserve(static_cast<std::size_t>(scale.points + 1) * series);
-        for (std::uint32_t i = 0; i <= scale.points; ++i) {
-            const cGZDate next(step.DayNumber() + scale.periodDays);   // the sample date
-            const bool beforeStart = step <= simStart;
-            for (std::uint32_t p = 0; p < seriesCount_; ++p) {
-                const LinePlotInfo& plot = plots_[p];
-                if (!plot.enabled) continue;
-                Sample& sample = samples.emplace_back();
-                if (beforeStart) continue;
-                if (!HostOrDefault()->HistoryPoint(plot.valueId, next, sample.value)) sample.value = 0.0f;
-                if (plot.combine != 0 && !HostOrDefault()->HistoryPoint(plot.operandId, next, sample.operand)) sample.operand = 0.0f;
-            }
-            step = next;
-        }
-    }
-
     auto sample = samples.begin();
-    for (std::uint32_t i = 0; i <= scale.points; ++i) {
+    for (std::uint32_t i = 0; i <= scale.points && samples.size() >= static_cast<std::size_t>(scale.points + 1) * series; ++i) {
         std::uint32_t seriesIndex = 0;
         for (std::uint32_t p = 0; p < seriesCount_; ++p) {
             const LinePlotInfo& plot = plots_[p];
@@ -888,15 +911,23 @@ void cSC4GraphsViewWinProc::RefreshLineGraph(gz::cIGZLineGraph* line) {
 // ---- show / hide ---------------------------------------------------------------------------------------------
 
 void cSC4GraphsViewWinProc::ShowWindow() {   // @ 0x1002e2a7a
+    chosen_ = !platform::OwnsCityLock() && !visible_;   // port (simulation thread): filled or not shown
     ShowGraph(currentOption_);
+    if (!chosen_ || !graph_ || (graphStyle_ != 1 && graphStyle_ != 2)) Appear();
+}
+
+void cSC4GraphsViewWinProc::Appear() {
     SelectOption(currentOption_);
     visible_ = true;
+    chosen_ = false;
     if (window_) window_->ShowWindow();
     cIGZWin* panel = expanded_ ? expandedPanel_ : collapsedPanel_;
     if (panel) panel->ShowWindow();
 }
 
 void cSC4GraphsViewWinProc::HideWindow() {   // @ 0x1002e2ad2
+    chosen_ = false;
+    dataToken_.Cancel();
     if (window_) {
         ShowGraph(0);   // instance 0 does not exist: this drops the graph control
         window_->HideWindow();
@@ -913,11 +944,15 @@ void cSC4GraphsViewWinProc::ShowGraphType(std::uint32_t option) {   // @ 0x1002e
         currentOption_ = option;
     }
     ShowWindow();
+    if (chosen_) {
+        expanded_ = true;   // port: Appear shows that page
+        return;
+    }
     if (collapsedPanel_) collapsedPanel_->HideWindow();
     if (expandedPanel_) expandedPanel_->ShowWindow();
     expanded_ = true;
 }
 
-bool cSC4GraphsViewWinProc::IsVisible() { return visible_; }   // @ 0x1002e2b86
+bool cSC4GraphsViewWinProc::IsVisible() { return visible_ || chosen_; }   // @ 0x1002e2b86
 
 }  // namespace sc4

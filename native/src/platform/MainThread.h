@@ -14,6 +14,9 @@ inline std::thread::id& MainThreadId() {
 }
 inline void MarkMainThread() { MainThreadId() = std::this_thread::get_id(); }
 inline bool OnMainThread() { return std::this_thread::get_id() == MainThreadId(); }
+// Ahead of a save this thread makes the city's calls that wait (platform::FinishCityCalls): the windows and dialogs that they open come in the
+// main thread's next turn, as those that the simulation thread opens.
+inline thread_local bool tAheadOfSave = false;
 
 #if defined(OCB_THREADCHECK)
 inline void AssertMainThread(const char* what) {

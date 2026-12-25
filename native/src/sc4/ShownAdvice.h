@@ -2,7 +2,9 @@
 // down. Only the main thread reads and counts a copy once it is handed over. It keeps the city's advice counted; what needs the city (the
 // count, a flag that the player's click sets) is done at once where the caller has the city, else it goes to the city's queue.
 #pragma once
+#include <cstdio>
 #include <functional>
+#include <string>
 
 #include "gz/cIGZMessage2.h"
 #include "platform/ToolEvents.h"
@@ -51,7 +53,7 @@ public:
     const cIGZString& GetTextMessage() const override { return message_; }
     bool SetFlags(int flags, bool on) override {
         flags_ = on ? flags_ | flags : flags_ & ~flags;
-        WithCity([real = real_, flags, on] { real->SetFlags(flags, on); });
+        platform::CityCall([real = real_, flags, on] { real->SetFlags(flags, on); });
         return true;
     }
 
@@ -84,18 +86,22 @@ private:
         for (unsigned bit = 0; bit < 31; ++bit)
             if (real_->CheckFlags(1 << bit)) flags_ |= 1 << bit;
     }
-    ~cShownAdvice() override {
-        WithCity([real = real_] { real->Release(); });
-    }
-    static void WithCity(std::function<void()> call) {   // in the order of the calls
-        if (platform::OwnsCityLock()) call();
-        else platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = std::move(call)});
-    }
+    ~cShownAdvice() override { platform::LetGoWithCity(real_); }   // behind the calls that name it
 
     cISC4Advice* const real_;
     int flags_ = 0, mood_, priority_, advisor_;
     cRZString title_, message_, none_;
 };
+
+// A click on "sc4://advice/REST": `follow` is the advisor system's DoLink(REST), which needs the city. Where the city must be asked for, it is
+// made as a write and the answer is the parse's (cSC4AdvisorSystem::DoLink takes a link that starts with two hex words), given at once.
+inline bool FollowAdviceLink(const std::string& rest, std::function<bool(const std::string&)> follow) {
+    if (platform::CityCallsAtOnce() || platform::OnSimThread()) return follow(rest);
+    unsigned type = 0, id = 0;
+    if (std::sscanf(rest.c_str(), "%08x%08x", &type, &id) != 2) return false;
+    platform::CityCall([rest, follow = std::move(follow)] { follow(rest); });
+    return true;
+}
 
 // cGZMessageServer2's copy of a message that a window hears without the city: what the windows show of its object.
 inline void CopyAdviceForWindows(cIGZMessage2Standard& from, cIGZMessage2Standard& copy) {

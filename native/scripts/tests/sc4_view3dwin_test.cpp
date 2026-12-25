@@ -1024,6 +1024,7 @@ struct FakeHost final : IView3DWinHost {
     }
     int missionTexts = 0;
     void MissionPanelTexts(MissionPanelState& out) override {
+        CHECK(platform::OwnsCityLock());
         ++missionTexts;
         out = missionState;
     }
@@ -1593,6 +1594,41 @@ void TestViewMovesUnderMouse(cSC4View3DWin& view, ToolThread& hooks) {
     platform::ToolReplyQueue().Run();
     queue.Publish(view.ToolsNow());
 }
+// Port (simulation thread): a mission's message needs no turn; both texts are read with the city, by call.
+void TestMissionTexts(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host) {
+    auto* panel = new cGZWin(&mgr);
+    auto* condition = new cGZWin(&mgr);
+    auto* progress = new cGZWin(&mgr);
+    panel->AddRef();
+    condition->SetID(0x8c087e51);
+    progress->SetID(0x6c3cb626);
+    panel->ChildAdd(condition);
+    panel->ChildAdd(progress);
+    cIGZWin* const before = std::exchange(View3DWinTestAccess::MissionPanel(view), panel);
+    const auto state = std::exchange(host.missionState, {.active = true, .hasCondition = true, .condition = cRZString("Reach Target"),
+                                                          .progress = cRZString("Target 2 of 3")});
+    const bool manager = std::exchange(host.missionManager, true);
+    cRZMessage2Standard next;   // the next target, as a copy of the message: without its situation
+    next.SetType(0xac083d7d);
+    {
+        const platform::CityReleaseWindow free;
+        CHECK(view.Needs(&next) == platform::TurnNeeds::Need::Free && view.DoMessage(&next));
+        CHECK(std::strcmp(condition->GetCaption().ToChar(), "Reach Target") != 0);   // not read here
+        for (const double limit = platform::PerfNowMs() + 5000;
+             std::strcmp(progress->GetCaption().ToChar(), "Target 2 of 3") != 0 && platform::PerfNowMs() < limit;) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            platform::ToolReplyQueue().Run();
+        }
+        CHECK(std::strcmp(condition->GetCaption().ToChar(), "Reach Target") == 0);
+        CHECK(std::strcmp(progress->GetCaption().ToChar(), "Target 2 of 3") == 0);
+    }
+    View3DWinTestAccess::MissionPanel(view) = before;
+    host.missionState = state;
+    host.missionManager = manager;
+    host.missionTexts = 0;
+    panel->Release();
+}
+
 void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, ControlLog& log) {
     const auto wait = [](auto&& until) {
         for (const double limit = platform::PerfNowMs() + 5000; !until() && platform::PerfNowMs() < limit;) std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -2015,6 +2051,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     TestToolEventEntry(view, hooks);
     TestHiddenPauseEnds(view, hooks, host);
     TestViewMovesUnderMouse(view, hooks);
+    TestMissionTexts(view, mgr, host);
     TestToolTicks(hooks);
     {   // beside the simulation thread a scroll switches nothing off: its step draws with the render properties
         host.globalProperties.SetBoolValue(kPropNoPartialBackingStoreCopies, true);

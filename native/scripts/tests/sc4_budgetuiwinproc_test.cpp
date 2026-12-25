@@ -14,13 +14,16 @@
 // fallback / Return paths (including the 3x3 tax-type table quirk), SetTaxes, UpdateBalanceSheetInfo for both periods
 // and both pages (amounts and the two text colours), CalculateValues (tax groups, ordinance / neighbour figures,
 // department groups, bond payments), the taxes dialog and Cancel / Remove, the loan dialog, UpdateLoanDisplay,
-// TakePendingLoans, RemoveLoanWindow, DoSubBudgetWindow, the message dirty flag / Update and Shutdown / EndDialog.
+// TakePendingLoans, RemoveLoanWindow, DoSubBudgetWindow, the message dirty flag / Update and Shutdown / EndDialog. And, with a real
+// simulation thread (mod "simthread"), the sheet without the city: chosen until its figures come, hidden before them, kept up over
+// months without this thread taking the city, and gone before an answer.
 //
 // Build (from the repository root; the full source list is scripts/tests/registry/sc4_budgetuiwinproc.txt):
 //   /usr/bin/clang++ -std=c++20 -Wall -Wextra -O1 -fsanitize=address,undefined -Isrc -Iscripts/tests/stubs \
 //       -Iscripts/tests scripts/tests/sc4_budgetuiwinproc_test.cpp src/sc4/BudgetUIWinProc.cpp \
 //       src/sc4/BudgetSimulator.cpp src/sc4/Budget.cpp ... -o /tmp/bui_test && /tmp/bui_test
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -36,6 +39,7 @@
 #include "gz/WinTextEdit.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/BudgetSimulator.h"
+#include "platform/CityLock.h"
 #include "platform/Painting.h"
 #include "sc4/BudgetUIWinProc.h"
 #include "sc4/SC4Utilities.h"
@@ -325,7 +329,7 @@ struct TestHost final : sc4::IBudgetUIWinProcHost {
     }
     cIGZWinMgr* WindowManager() override { return mgr; }
     bool WindowManagerIsModal() override { return modal; }
-    sc4::cSC4BudgetSimulator* Budget() override { CHECK(!platform::tShowing); ++asked; return budget; }
+    sc4::cSC4BudgetSimulator* Budget() override { CHECK(!platform::tShowing && platform::OwnsCityLock()); ++asked; return budget; }
     int asked = 0;
     sc4::IOrdinanceBudgetApi* Ordinances() override { return ordinances; }
     sc4::INeighborsBudgetApi* Neighbors() override { return neighbors; }
@@ -391,9 +395,31 @@ struct FakeMessage2 final : cIGZMessage2 {
     bool IsLess(const cIGZMessage2&) const override { return false; }
 };
 
+// The simulation thread of the last part: it makes the panel's calls, and passes a month when one is asked for.
+struct SimHooks final : platform::CityWorkerHooks {
+    sc4::cSC4BudgetSimulator* budget = nullptr;
+    TestEnv* env = nullptr;
+    std::atomic<int> asked{0}, passed{0};
+    bool CanTick() override { return passed < asked; }
+    double MsUntilTick() override { return 0.0; }
+    std::uint32_t Tick(std::uint32_t) override {
+        env->month = (env->month + 1) % 12;
+        budget->DoMonthlySimulation();
+        budget->SetTotalFunds(budget->GetTotalFunds() + 1234);
+        ++passed;
+        return 1;
+    }
+    void HandleToolEvents() override {
+        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; },
+                                         [](const platform::ToolEvent& event) { event.call(); });
+    }
+};
+int g_taken = 0;   // the times this thread got the city (CityLockState::reacquireHook)
+
 }  // namespace
 
 int main() {
+    platform::MarkMainThread();
     // ---- the real simulator, the fake environment and the services ------------------------------------
     TestFormatter formatter;
     sc4::SetLanguageFormatter(&formatter);
@@ -1003,6 +1029,103 @@ int main() {
         host.budget = budget;
     }
 
+    // ---- with the simulation thread (mod "simthread"): the sheet without the city -----------------------
+    SimHooks sim;
+    sim.budget = budget;
+    sim.env = &env;
+    platform::CityStartWorker(platform::SimThreadMode::Normal, &sim);
+    platform::SetCityReacquireHook([] { ++g_taken; });
+    const auto sheet = [&] {   // what it shows
+        std::string shown;
+        for (const auto& [id, text] : rig.texts)
+            if (id >= 0xaa3ac100 && id < 0xaa3ac200) {
+                shown += std::string(text->GetCaption().ToChar()) + ':' + std::to_string(text->lastColor) + ' ';
+            }
+        return shown + (rig.yearlyPage->IsVisible() ? "expense" : "") + (rig.budgetWindow->IsVisible() ? "income" : "");
+    };
+    const auto wait = [](const auto& done) {
+        const double limit = platform::PerfNowMs() + 5000;
+        while (!done() && platform::PerfNowMs() < limit) {
+            platform::ToolReplyQueue().Run();
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+        CHECK(done());
+    };
+    {
+        FakeMessage2 funds(0x8dac3e7);
+        const auto shownBy = [] { return platform::CityCallsWaited().count; };
+        for (const std::uint32_t id : {0xaa3ac40fu, 0x4a8879ccu}) {   // the income page, monthly
+            cGZMessage command = Command(id);
+            static_cast<gz::cIGZWinProc*>(proc)->DoWinProcMessage(rig.budgetWindow, command);
+        }
+        proc->HideWindow();
+        CHECK(proc->Needs(&funds) == platform::TurnNeeds::Need::No);
+        const std::string before = sheet();
+        g_taken = 0;
+        {
+            const platform::CityReleaseWindow window;
+            // chosen, then hidden before the answer: it stays hidden
+            proc->ShowWindow();
+            CHECK(proc->IsVisible() && !rig.budgetWindow->IsVisible() && proc->Needs(&funds) == platform::TurnNeeds::Need::Free);
+            proc->HideWindow();
+            CHECK(!proc->IsVisible() && proc->Needs(&funds) == platform::TurnNeeds::Need::No);
+            platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [&sim] { sim.asked = 1; }});
+            wait([&] { return sim.passed == 1; });   // the call before it was made
+        }
+        platform::ToolReplyQueue().Run();
+        CHECK(!proc->IsVisible() && sheet() == before && shownBy() == 0);
+        // chosen, shown with its figures, and kept up over a month without this thread taking the city
+        g_taken = 0;
+        std::string got;
+        {
+            const platform::CityReleaseWindow window;
+            proc->ShowWindow();
+            CHECK(!rig.budgetWindow->IsVisible() && !rig.yearlyPage->IsVisible());
+            wait([&] { return shownBy() == 1; });
+            CHECK(sheet() != before && rig.budgetWindow->IsVisible());
+            got = sheet();
+            const std::uint32_t so = shownBy();
+            sim.asked = 2;
+            platform::citylock::Wake(platform::CityLockData());
+            wait([&] { return sim.passed == 2; });
+            CHECK(sheet() == got);
+            proc->Update();        // the view's, on the funds message
+            proc->DoMessage(&funds);   // its own
+            CHECK(!proc->WantsTick());
+            wait([&] { return shownBy() == so + 1; });
+            CHECK(sheet() != got);
+            // one read for the two notices: whatever that answer asked for is made before this call, and answered with it
+            std::atomic<bool> behind{false};
+            platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [&behind] { behind = true; }});
+            platform::citylock::Wake(platform::CityLockData());
+            wait([&] { return behind.load(); });
+            platform::ToolReplyQueue().Run();
+            CHECK(shownBy() == so + 1);
+            CHECK(g_taken == 0);
+            got = sheet();
+        }
+        CHECK(g_taken == 1);   // the window's end
+        proc->UpdateBalanceSheetInfo();   // with the city, as with the thread off
+        CHECK(sheet() == got);
+        // an open sheet turns its page at once, with the figures it has
+        {
+            const platform::CityReleaseWindow window;
+            cGZMessage page = Command(0xaa3ac40e);
+            const std::uint32_t so = shownBy();
+            CHECK(!static_cast<gz::cIGZWinProc*>(proc)->DoWinProcMessage(rig.budgetWindow, page));
+            const auto& values = proc->CalculatedValues();   // its balance, a caption that only this page's filling writes
+            CHECK(rig.yearlyPage->IsVisible() && !rig.budgetWindow->IsVisible() &&
+                  rig.Text(0xaa3ac111)->GetCaption().IsEqualToStringRef(
+                      cRZString(std::to_string(values.monthlyIncome + values.funds - values.monthlyExpense).c_str()), true));
+            wait([&] { return shownBy() == so + 1; });
+        }
+        // a sheet that goes while its figures are under way (Shutdown below)
+        {
+            const platform::CityReleaseWindow window;
+            proc->Update();
+        }
+    }
+
     // ---- Shutdown / EndDialog -------------------------------------------------------------------------
     {
         const int dialogues = static_cast<int>(host.mgr->dialogs.size());
@@ -1027,6 +1150,16 @@ int main() {
         CHECK(std::find(host.mgr->destroyed.begin(), host.mgr->destroyed.end(), rig.loanWindow) !=
               host.mgr->destroyed.end());
     }
+
+    {   // the answer of the sheet that is gone touches nothing
+        const platform::CityReleaseWindow window;
+        std::atomic<bool> behind{false};
+        platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [&behind] { behind = true; }});
+        wait([&] { return behind.load(); });
+        platform::ToolReplyQueue().Run();
+    }
+    platform::SetCityReacquireHook(nullptr);
+    platform::CityShutdownRelease();
 
     rig.view->Release();   // the view window owns every script window and control added under it
     budget->Release();

@@ -6,9 +6,12 @@
 // The windows are real cGZWin / cGZWinGen objects on FakeMgr; the script "creates" a hand-built tree with the original
 // ids; the advisors, advices and the advice lists are fakes; the heads are the real cSC4AdvisorUIImageWinProc with a
 // host that loads no models.
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "fake_winmgr.h"
@@ -105,6 +108,7 @@ struct FakeAdvisor final : cISC4Advisor {
     int refs = 0, id = 0;
     cRZString name, personal;
     AdviceMap advices;
+    mutable std::atomic<bool> readWithoutCity{false};
     std::uint32_t iid = 0;   // the interface it answers
     bool QueryInterface(std::uint32_t wanted, void** out) override {
         if (!iid || wanted != iid) return false;
@@ -116,7 +120,10 @@ struct FakeAdvisor final : cISC4Advisor {
     std::uint32_t Release() override { return std::uint32_t(refs > 0 ? --refs : 0); }
     int GetID() const override { return id; }
     cIGZString& GetPersonalName() override { return personal; }
-    const AdviceMap& GetCurrentAdvices() const override { return advices; }
+    const AdviceMap& GetCurrentAdvices() const override {
+        if (!platform::OwnsCityLock()) readWithoutCity = true;
+        return advices;
+    }
     AdviceMap& GetCurrentAdvices() override { return advices; }
     bool Init(int) override { return true; }
     bool Shutdown() override { return true; }
@@ -465,7 +472,7 @@ void TestWindow() {
     CHECK(proc->Needs(&news) == platform::TurnNeeds::Need::No);
     const std::size_t before = host.largeList->entries.size();
     proc->ShowWindow();
-    CHECK(proc->Needs(&news) == platform::TurnNeeds::Need::Later);
+    CHECK(proc->Needs(&news) == platform::TurnNeeds::Need::Free);
     CHECK(proc->Messages().size() == 1 && proc->Messages().back().get() == &later);
     CHECK(before == 0 && host.largeList->entries.size() == 1);
     proc->HideWindow();
@@ -490,6 +497,131 @@ void TestWindow() {
 
 }  // namespace
 
+// Makes the calls for the city, as the simulation thread does between two ticks.
+struct SimHooks final : platform::CityWorkerHooks {
+    bool CanTick() override { return false; }
+    double MsUntilTick() override { return 1.0; }
+    std::uint32_t Tick(std::uint32_t) override { return 1; }
+    void HandleToolEvents() override { platform::ToolEventQueue().DrainCalls(); }
+};
+int g_taken = 0;   // the times this thread got the city
+
+// Port (simulation thread): shown, the window is kept up to date without the city; shown again without it, it appears filled.
+void TestWithoutCity() {
+    HeadHost heads;
+    SetAdvisorUIImageHost(&heads);
+    Host host;
+    SetAdvisorUIAdvisorHost(&host);
+    FakeAdvice first, added, missed, late;
+    for (FakeAdvice* a : {&first, &added, &missed, &late}) a->advisorId = 0x19;
+    AdviceMap& advices = host.advisors[0].advices;
+    advices[AdviceRef(&first)] = 0;
+
+    platform::MarkMainThread();
+    SimHooks sim;
+    platform::CityStartWorker(platform::SimThreadMode::Normal, &sim);
+    platform::SetCityReacquireHook([] { ++g_taken; });
+    auto* proc = new cSC4AdvisorUIAdvisorWinProc();
+    proc->AddRef();
+    proc->Init();
+    proc->ShowWindow();
+    Click(proc, host.all, kAdvisorWindowHeadButtons[0]);
+    FakeAdviceList& list = *host.smallList;
+    CHECK(list.entries.size() == 1 && dynamic_cast<cShownAdvice*>(list.entries[0].advice));
+
+    const auto wait = [](const auto& done) {
+        const double limit = platform::PerfNowMs() + 5000;
+        while (!done() && platform::PerfNowMs() < limit) {
+            platform::ToolReplyQueue().Run();
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+        CHECK(done());
+    };
+    // The city's side writes `change` and sends the window its copy of the message, as the message server does. The window hears it only
+    // once the caller says so.
+    const auto sent = [](std::uint32_t type, FakeAdvice& advice, const std::function<void()>& change) {
+        cRZAutoRefCount<cIGZMessage2Standard> copy(new cRZMessage2Standard);
+        std::atomic<bool> done{false};
+        platform::CityCall([&, out = copy.get()] {
+            change();
+            cRZMessage2Standard from;
+            from.SetType(type);
+            from.SetIGZUnknown(&advice);
+            out->SetType(type);
+            CopyAdviceForWindows(from, *out);
+            done = true;
+        });
+        while (!done) std::this_thread::sleep_for(std::chrono::microseconds(200));
+        return copy;
+    };
+    cRZMessage2Standard news;
+    news.SetType(kAdvisorWindowAdviceAdded);
+    {
+        const platform::CityReleaseWindow window;
+        g_taken = 0;
+        CHECK(proc->Needs(&news) == platform::TurnNeeds::Need::Free);
+        auto message = sent(kAdvisorWindowAdviceAdded, added, [&] { added.mood = 0; advices[AdviceRef(&added)] = 1; });
+        proc->DoMessage(message.get());
+        CHECK(proc->Messages().size() == 2 && list.entries.size() == 2);
+        wait([&] { return proc->Head(0)->Mood() == 3; });   // the advisor's lowest mood, alarm, asked by call
+        message = sent(kAdvisorWindowAdviceChanged, added, [&] { added.title = "Newer"; });
+        proc->DoMessage(message.get());
+        CHECK(proc->Messages().size() == 2 && list.entries[1].title.find("Newer") != std::string::npos);
+        message = sent(kAdvisorWindowAdviceRemoved, added, [&] { advices.erase(AdviceRef(&added)); });
+        proc->DoMessage(message.get());
+        CHECK(proc->Messages().size() == 1 && list.entries.size() == 1);
+
+        // Hidden it takes no news; shown again it appears with them read, and with what came while they were read.
+        proc->HideWindow();
+        CHECK(!proc->IsVisible() && proc->Needs(&news) == platform::TurnNeeds::Need::No);
+        sent(kAdvisorWindowAdviceAdded, missed, [&] { advices[AdviceRef(&missed)] = 1; });
+        proc->ShowWindow();
+        CHECK(proc->IsVisible() && !host.small->GetFlag(kWinVisible));
+        message = sent(kAdvisorWindowAdviceAdded, late, [&] { advices[AdviceRef(&late)] = 2; });   // after the list was read
+        proc->DoMessage(message.get());
+        platform::ToolReplyQueue().Run();   // the older list: thrown away, and the window waits for the one with all of them
+        CHECK(!host.small->GetFlag(kWinVisible) && list.entries.size() == 2);
+        wait([&] { return host.small->GetFlag(kWinVisible); });
+        CHECK(list.entries.size() == 3);
+
+        // Hidden again before the answer: it stays hidden.
+        proc->HideWindow();
+        CHECK(proc->Needs(&news) == platform::TurnNeeds::Need::No);
+        proc->ShowWindow();
+        proc->HideWindow();
+        sent(kAdvisorWindowAdviceChanged, first, [] {});   // behind the calls it made
+        platform::ToolReplyQueue().Run();
+        CHECK(!proc->IsVisible() && !host.small->GetFlag(kWinVisible));
+        CHECK_EQ(g_taken, 0);
+        // A list under way, and the player goes back to all advisors: it is not shown, and the window opens without it.
+        proc->ShowWindow();
+        sent(kAdvisorWindowAdviceChanged, first, [] {});
+    }
+    const int cleared = list.clears;
+    Click(proc, host.all, kAdvisorWindowToAll[0]);
+    CHECK(proc->IsVisible() && host.all->GetFlag(kWinVisible) && proc->Head(1) && proc->Head(1)->Enabled());
+    platform::ToolReplyQueue().Run();
+    CHECK(list.clears == cleared && proc->Needs(&news) == platform::TurnNeeds::Need::Free);
+    {
+        const platform::CityReleaseWindow window;   // shown, not only chosen: nothing is asked again
+        proc->HideWindow();
+        CHECK(!host.all->GetFlag(kWinVisible));
+    }
+    proc->Shutdown();
+    proc->Release();
+    platform::FinishCityCalls();   // what the answers that nobody took let go of
+    platform::CityShutdownRelease();
+    CHECK(!host.advisors[0].readWithoutCity);
+    for (FakeAdvice* a : {&first, &missed, &late}) CHECK_EQ(a->refs, 1);   // the advisor's map only: the copies let go
+    CHECK_EQ(added.refs, 0);
+    advices.clear();
+    delete host.smallList;
+    delete host.largeList;
+    host.main->Release();
+    SetAdvisorUIAdvisorHost(nullptr);
+    SetAdvisorUIImageHost(nullptr);
+}
+
 void TestAdvisorCopy() {
     FakeAdvisor advisor;
     advisor.id = 0x19;
@@ -506,6 +638,7 @@ void TestAdvisorCopy() {
 int main() {
     TestWindow();
     TestAdvisorCopy();
+    TestWithoutCity();
     if (failures) {
         std::printf("sc4_advisoruiadvisorwinproc: %d FAILED\n", failures);
         return 1;

@@ -2,11 +2,15 @@
 // thread asks), the turnstile, park, the day wait, quit (worker asleep, after a cut tick, parked), lockstep (one tick per
 // request, the counted clock handed over, refused when parked), the one way to have the whole city with the simulation stopped
 // (CityExclusive), a test script's ways with the thread (app/ScriptView.h), the state without a city and a load's hand-over, the
-// worker hidden for a tutorial city and the owner checks.
+// worker hidden for a tutorial city and the owner checks. A panel's calls to the city (platform/ToolEvents.h, CityCall and
+// CityRefresh): at once with the city, else made by the simulation thread and answered on the main one, in the order they were made,
+// and a token that is cancelled or gone.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <memory>
+#include <string>
 #include <thread>
 
 #include "app/CityInbox.h"
@@ -59,7 +63,10 @@ struct Fake final : CityWorkerHooks {
     }
     std::atomic<int> events{0};
     void HandleToolEvents() override {
-        ToolEventQueue().Drain([](const ToolEvent&) { return true; }, [this](const ToolEvent&) { ++events; });
+        ToolEventQueue().Drain([](const ToolEvent&) { return true; }, [this](const ToolEvent& event) {
+            if (event.call) event.call();   // a panel's
+            else ++events;
+        });
     }
     std::uint32_t Tick(std::uint32_t number) override {
         ++ticks;
@@ -159,6 +166,18 @@ int main() {
     }
     CityShutdownRelease();   // no worker: nothing
     CHECK(!CityLockstepTick(1, true));
+    {   // the mod off: a panel's call is made and shown inside the call, a refresh as well
+        CityToken token;
+        int step = 0, worked = 0, shown = 0;
+        const auto work = [&] { return worked = ++step; };
+        const auto show = [&](int n) { shown = ++step; CHECK(n == worked); };
+        CHECK(CityCallsAtOnce());
+        CityCall(token, work, show);
+        CHECK(worked == 1 && shown == 2);
+        CityRefresh(token, work, show);
+        CityRefresh(token, work, show);
+        CHECK(worked == 5 && shown == 6 && CityCallsWaited().count == 0);
+    }
     {   // no worker (the mod off): a script's verbs run no frame of their own and move nothing; its input is just run
         int ran = 0;
         const auto never = [] { CHECK(false); };
@@ -474,6 +493,199 @@ int main() {
         const int steps = fake.steps;
         { CityReleaseWindow open; Sleep(80); }
         CHECK(fake.steps == steps);
+        fake.can = true;
+    }
+    // a panel's calls to the city. Without it: `work` on the simulation thread with the city, also while it does not tick (a hidden pause),
+    // `show` on this thread without the city, in a later run of the replies
+    {
+        fake.can = false;
+        const std::thread::id main = std::this_thread::get_id();
+        struct Panel {
+            CityToken token;
+            int shown = 0, last = 0;
+        };
+        std::atomic<int> works{0}, wrong{0};
+        const auto work = [&] {
+            wrong += !OwnsCityLock() || std::this_thread::get_id() == main;
+            return ++works;
+        };
+        const auto show = [main](Panel* panel) {
+            return [panel, main](int n) {
+                CHECK(std::this_thread::get_id() == main && !OwnsCityLock());
+                ++panel->shown;
+                panel->last = n;
+            };
+        };
+        // the window closes once `n` calls are made: this thread has the city again, so the drain that made them is over
+        const auto made = [&](int n) {
+            {
+                const CityReleaseWindow window;
+                const double limit = Now() + 5000;
+                while (works < n && Now() < limit) Sleep(0.5);
+            }
+            CHECK(works == n);
+        };
+        const auto answers = [] {
+            const CityReleaseWindow window;
+            ToolReplyQueue().Run();
+        };
+        // a turn: this thread has the city, so both at once
+        const int ticks = fake.ticks;
+        Panel panel;
+        CityCall(panel.token, [] { return 5; }, [&](int n) { panel.last = n; });
+        CityRefresh(panel.token, [] { return 6; }, [&](int n) { panel.shown = n; });
+        CHECK(panel.last == 5 && panel.shown == 6 && CityCallsWaited().count == 0);
+        panel.shown = 0;
+        // Two panels. A change is made though its token died before the city came to it, and nothing is shown of it. The second panel goes
+        // while its answer is already in the list that the replies run from: nothing of it is touched.
+        auto second = std::make_unique<Panel>(), gone = std::make_unique<Panel>();
+        std::atomic<int> changes{0};
+        ++s.parkDepth;   // the simulation thread takes nothing yet
+        {
+            const CityReleaseWindow window;
+            CityCall(panel.token, work, [&](int) { second.reset(); ++panel.shown; });
+            CityCall(second->token, work, show(second.get()));
+            CityCall(gone->token, [&] { ++changes; return ++works; }, show(gone.get()));
+            gone.reset();
+            Sleep(20);
+            CHECK(works == 0 && panel.shown == 0);
+        }
+        --s.parkDepth;
+        made(3);
+        CHECK(changes == 1 && panel.shown == 0);
+        answers();
+        CHECK(panel.shown == 1 && !second && CityCallsWaited().count == 1 && CityCallsWaited().longestMs >= 20.0);
+        // a refresh: one under way, and one more after it for all that was wanted meanwhile
+        panel.shown = works = 0;
+        const auto refresh = [&] { CityRefresh(panel.token, work, show(&panel)); };
+        ++s.parkDepth;
+        {
+            const CityReleaseWindow window;
+            refresh();
+            refresh();
+            CityRefresh(panel.token, work, [&](int n) { ++panel.shown; panel.last = 10 * n; });
+        }
+        --s.parkDepth;
+        made(1);
+        { const CityReleaseWindow window; Sleep(10); }
+        CHECK(works == 1);
+        answers();
+        made(2);
+        answers();
+        { const CityReleaseWindow window; Sleep(10); }
+        CHECK(works == 2 && panel.shown == 2 && panel.last == 20);   // as it was wanted last
+        // another choice: what is under way is not shown, and the next is asked at once
+        ++s.parkDepth;
+        {
+            const CityReleaseWindow window;
+            refresh();
+            panel.token.Cancel();
+            refresh();
+        }
+        --s.parkDepth;
+        made(4);
+        answers();
+        { const CityReleaseWindow window; Sleep(10); }
+        CHECK(works == 4 && panel.shown == 3 && panel.last == 4);
+        CHECK(wrong == 0 && fake.ticks == ticks);
+        // with the city and nothing waiting a call is made at once. While a change waits (A), a change and a read made with the city, as in a
+        // turn, wait behind it
+        std::string city, read;
+        ++s.parkDepth;
+        {
+            const CityReleaseWindow window;
+            CityCall(panel.token, [&] { return city += 'A', 0; }, [](int) {});
+        }
+        CHECK(!CityCallsAtOnce());
+        CityCall(panel.token, [&] { return city += 'B', 0; }, [](int) {});
+        CityCall(panel.token, [&] { return city; }, [&](const std::string& now) { read = now; });
+        CHECK(city.empty() && read.empty());
+        fake.HandleToolEvents();   // the turn's
+        --s.parkDepth;
+        CHECK(city == "AB" && read == "AB" && CityCallsAtOnce());
+        // a call made while an event is handled on this thread, nothing else waiting, is made after that event
+        city.clear();
+        ToolEventQueue().Push({.kind = ToolEventKind::Call, .call = [&] {
+            CityCall(panel.token, [&] { return city += 'b', 0; }, [](int) {});
+            city += 'a';
+        }});
+        fake.HandleToolEvents();
+        CHECK(city == "ab");
+        // answers run while this thread has the city. One asks again, which is made at once: what was wanted before it is not made after it
+        panel.shown = works = 0;
+        const auto held = [&](int n) {
+            ++panel.shown;
+            panel.last = n;
+        };
+        const auto ask = [&] { CityRefresh(panel.token, work, held); };
+        ++s.parkDepth;
+        {
+            const CityReleaseWindow window;
+            CityRefresh(panel.token, work, [&](int n) {
+                held(n);
+                if (panel.shown == 1) ask();
+            });
+            ask();
+        }
+        --s.parkDepth;
+        made(1);
+        ToolReplyQueue().Run();
+        { const CityReleaseWindow window; Sleep(10); }
+        CHECK(works == 2 && panel.shown == 2 && panel.last == 2);
+        // ... and a refresh made at once is newer than the answer that is still on its way, which is not shown after it
+        panel.shown = works = 0;
+        ++s.parkDepth;
+        {
+            const CityReleaseWindow window;
+            ask();
+        }
+        --s.parkDepth;
+        made(1);
+        ask();
+        ToolReplyQueue().Run();
+        CHECK(works == 2 && panel.shown == 1 && panel.last == 2);
+        // an answer that asks again itself: that is the last one wanted, and what waited from before is not made after it
+        panel.shown = works = 0;
+        ++s.parkDepth;
+        {
+            const CityReleaseWindow window;
+            CityRefresh(panel.token, work, [&](int) { refresh(); });
+            CityRefresh(panel.token, work, [&](int) { panel.shown += 100; });
+        }
+        --s.parkDepth;
+        made(1);
+        answers();
+        made(2);
+        answers();
+        { const CityReleaseWindow window; Sleep(10); }
+        CHECK(works == 2 && panel.shown == 1);
+        // an answer that ends its panel: what was wanted meanwhile is not asked
+        auto last = std::make_unique<Panel>();
+        works = 0;
+        ++s.parkDepth;
+        {
+            const CityReleaseWindow window;
+            CityRefresh(last->token, work, [&](int) { last.reset(); });
+            CityRefresh(last->token, work, [](int) {});
+        }
+        --s.parkDepth;
+        made(1);
+        answers();
+        { const CityReleaseWindow window; Sleep(10); }
+        CHECK(works == 1 && !last);
+        // what a call holds is let go with the city, never by the thread that asked: no copy of the call is left there
+        struct Thing {
+            std::atomic<int> gone{0}, without{0};
+            void Release() { without += !OwnsCityLock(), ++gone; }
+        } thing;
+        {
+            const CityReleaseWindow window;
+            for (int i = 0; i < 20000; ++i) LetGoWithCity(&thing);
+            const double limit = Now() + 5000;
+            while (thing.gone < 20000 && Now() < limit) Sleep(0.5);
+        }
+        CHECK(thing.gone == 20000 && thing.without == 0);
+        CityCallsWaited() = {};
         fake.can = true;
     }
     // work that was left in pieces runs ahead of the ticks, a turn gets between two pieces, and no step of its own comes while

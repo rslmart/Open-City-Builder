@@ -77,7 +77,7 @@ int main() {
             CHECK(!platform::Painting());
             note();
             done += view;
-            native::AskCity([&] { done += '.'; });   // asked by a call: made inside it
+            native::AskCity([&] { done += '.'; });   // asked by a call: with the mod off made inside it, else behind what waits
         });
         native::AskCity([&] { note(), ++paused; });
         native::AskCity([&] { note(), --paused, done += paused ? '!' : '-'; });
@@ -92,20 +92,32 @@ int main() {
     paint("c");
     CHECK(done.empty() && paused == 0);
     LetTheOwnerRun();
-    CHECK(done == "b.-c.-" && made == 6 && onSim == 6);   // each once, in order, on the simulation thread
+    CHECK(done == "b-c-.." && made == 6 && onSim == 6);   // each once, in order, on the simulation thread
     native::AskCity([&] { done += 'd'; });   // not from a paint, the city here: at once
-    CHECK(done == "b.-c.-d");
+    CHECK(done == "b-c-..d");
     {
         platform::CityReleaseWindow window;   // ... without the city: its owner's
         native::AskCity([&] { note(), done += 'e'; });
         LetTheOwnerRun();
     }
-    CHECK(done == "b.-c.-de" && made == 7 && onSim == 7);
+    CHECK(done == "b-c-..de" && made == 7 && onSim == 7);
+    {   // a save makes a window's call that waits, not a paint's: that one comes after it
+        std::string order;
+        {
+            const platform::PaintScope painting(true);
+            native::AskCity([&] { order += 'p'; });
+        }
+        native::AskCity([&] { order += 'w'; });
+        platform::FinishCityCalls();
+        CHECK(order == "w");
+        LetTheOwnerRun();
+        CHECK(order == "wp");
+    }
     paint("f");
     platform::ToolEventQueue().Drop();   // the city goes with its pause count: nothing is made on the next one, nothing stays paused
     paint("g");
     LetTheOwnerRun();
-    CHECK(done == "b.-c.-deg.-" && paused == 0);
+    CHECK(done == "b-c-..deg-." && paused == 0);
 
     {   // a camera message sent by a paint: the drawing hears it at once, and no listener of the city's is so much as referenced
         static Listener* window = nullptr;

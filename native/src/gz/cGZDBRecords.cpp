@@ -99,7 +99,7 @@ bool cGZDBReadRecordPackedFile::GetFieldVoid(void* destination, std::uint32_t by
         position_ += byteCount;
         return true;
     }
-    if (!packed_->ReadFileSpan(destination, position_ + fileOffset_, byteCount)) return false;
+    if (!packed_->ReadFileSpan(destination, position_ + fileOffset_, byteCount, GetKey())) return false;
     position_ += byteCount;
     return true;
 }
@@ -114,7 +114,7 @@ bool cGZDBReadRecordPackedFile::FillWindow(std::uint32_t byteCount) {
     windowCount_ = 0;
     std::uint32_t count = std::min(kWindowSize, size_ - position_);
     if (window_.size() < count) window_.resize(count);
-    if (!packed_->ReadFileSpanWithCount(window_.data(), position_ + fileOffset_, count) || count < byteCount) return false;
+    if (!packed_->ReadFileSpanWithCount(window_.data(), position_ + fileOffset_, count, GetKey()) || count < byteCount) return false;
     windowStart_ = position_;
     windowCount_ = count;
     windowGeneration_ = generation;

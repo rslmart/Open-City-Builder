@@ -11,12 +11,13 @@
 
 #include "app/NativeBoot.h"
 #include "app/NativeCity.h"
+#include "app/NativeCityView.h"
 #include "app/NativeGamePause.h"
-#include "app/NativeSimThread.h"
 #include "app/ShownCity.h"
 #include "gz/WinBtn.h"
 #include "gz/WinSlider.h"
 #include "gz/WinText.h"
+#include "platform/ToolEvents.h"
 #include "rz/cRZString.h"
 #include "sc4/App.h"
 #include "sc4/ISC4City.h"
@@ -251,9 +252,10 @@ void TickAutoSave(double nowMs, bool mouseHeld) {
     static bool saving = false;   // the failure message runs a modal loop: no second autosave from inside it
     if (saving) return;
     const platform::CityExclusive whole("save");   // port (simthread): this is the frame's input boundary; the city is taken for the save
-    HandleToolEvents();   // what waits for the city comes first: the tools' events and where the drawing's camera went
+    TakeCameraMail();   // where the drawing's camera went
+    platform::FinishCityCalls();   // as every save: what waits for the city comes first
     if (app->GetCity() != current) return;
-    look();   // again, as the city is now: what was just handled may have paused it, or opened a tool's dialog. The save then stays due.
+    look();   // again, as the city is now: a call may have paused it, or a tool asked for a dialog. The save then stays due.
     if (lock.asking || disabled || !counts) return;
     played = 0;
     saving = true;
