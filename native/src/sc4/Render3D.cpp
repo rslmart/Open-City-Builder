@@ -4977,8 +4977,9 @@ bool cSC43DRender::DoMessage(cIGZMessage2* message) {
     if (!message) return true;
     auto* standard = static_cast<cIGZMessage2Standard*>(message);
     const std::uint32_t type = standard->GetType();
-    std::optional<platform::CityExclusive> whole;   // port: the city's size and terrain are read; a frame without a turn takes the city by name
-    if ((type == 0x26d31ec1 || type == 0x4a9f2ffe) && !platform::OwnsCityLock()) whole.emplace("cityinit");
+    // Port: these two read the city's size and terrain, for its owner. The first is the load's own: the application posts it, and the first tick of its
+    // pump, which has the city as "load", delivers it. The second goes with the city's camera (without the city none is sent: app/CameraMail.h).
+    if (type == 0x26d31ec1 || type == 0x4a9f2ffe) platform::AssertCityOwner("the renderer's city init");
     if (type == kCityShutdownMessage && movers_) {
         EndMoverEpoch();
     } else if (type == 0xa6b79601 || type == 0xa6b79602) {

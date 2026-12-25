@@ -1,6 +1,10 @@
 // cSC43DRender (src/sc4/Render3D.*): lifecycle, reference counting, interface queries, static driver plumbing, Init /
 // Shutdown, render properties, clip / camera wiring, view-object lists, dirty rectangles, backing-store flags, screen
 // shake and the stream round trip, against a recording driver and host.
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <csignal>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -4117,6 +4121,18 @@ int main() {
                             platform::StallDisarm(platform::StallAt::Draw);   // it uses what is here
                             const int sent1 = seen->sent;
                             CHECK(until([&] { picture(); return seen->sent > sent1; }));
+                            {   // the city's "init done" is heard inside the load: no take of its own, the check stops a sender without the city
+                                std::fflush(nullptr);
+                                const pid_t child = fork();
+                                if (child == 0) {
+                                    cRZMessage2Standard ready;
+                                    ready.SetType(0x26d31ec1);
+                                    render->DoMessage(&ready);
+                                    _exit(0);
+                                }
+                                int status = 0;
+                                CHECK(child > 0 && waitpid(child, &status, 0) == child && WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT);
+                            }
                             CHECK(city.turnsTaken == taken && city.turnsRefused == refused && city.mainTakes == takes);   // nor was a take tried
                             step([&] { tick.goesOn = false, tick.everyStep = nullptr; });
                             picture();   // the last one that was sent
