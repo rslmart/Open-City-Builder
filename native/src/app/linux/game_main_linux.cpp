@@ -1336,11 +1336,12 @@ void PrepareScene(bool mayRelease) {
         RunUploads();
         return;
     }
-    if (platform::CityLockData().turns && platform::CityLockData().stepsHere) {   // a turn that the picture does not need ends here: it is the last step's
+    if (platform::CityLockData().turns && platform::CityLockData().stepsHere && platform::CityLockData().nest == 1) {   // (no dialog's frame)
+        // A turn that the picture does not need ends here: it is the last step's.
         gTurnCauses |= render->PictureCauses() | render->DrawingCauses();
         if (native::NativeModelLoaderHoldsPicture()) gTurnCauses &= ~platform::kLoadCauses;
         // (In a draw pause no picture of an ordinary frame follows: what the step has published stays whole for the one after it.)
-        if (!(gTurnCauses & platform::kPictureCauses) || (native::GraphicsDrawPaused() && platform::CityLockData().nest == 1)) {
+        if (!(gTurnCauses & platform::kPictureCauses) || native::GraphicsDrawPaused()) {
             render->LeaveView();
             return platform::CityEndFrame();
         }

@@ -6,6 +6,7 @@
 
 #include "gz/RZServices.h"
 #include "gz/WinUtils.h"
+#include "platform/CityDialog.h"
 #include "rz/cRZVariant.h"
 #include "sc4/GameDataRegistry.h"
 #include "sc4/GameDataRegistryHelpers.h"
@@ -333,7 +334,7 @@ void cSC4MySimWinProc::WithAgent(void (*call)(IMySimAgentSimulator&)) {
     });
 }
 
-// Port: the current sim for a tool or a dialog, which are the main thread's, in a turn. What waits for the city comes first, and may show
+// Port: the current sim for a tool or a dialog, which are the main thread's, with the city. What waits for the city comes first, and may show
 // another one in its place: the click was for the one that was shown.
 cISC4MySim* cSC4MySimWinProc::SimInTurn() const {
     const ShownSim clicked = sims_[currentSim_];
@@ -352,8 +353,7 @@ bool cSC4MySimWinProc::DoWinProcMessage(cIGZWin* window, cGZMessage& message) {
         if (message.type == kGZMsgCommand) {
             if (message.param1 != kMySimCommandSender) return false;
             WithAgent([](IMySimAgentSimulator& agent) { agent.CancelMoveIn(); });   // 0x1003162f2: every panel command ends a pending move-in
-            int target = -1;
-            bool select = false;
+            const int target = MySimSlotOf(static_cast<std::uint32_t>(message.param2));
             bool stat = false;
             bool small = false;
             bool large = false;
@@ -368,9 +368,6 @@ bool cSC4MySimWinProc::DoWinProcMessage(cIGZWin* window, cGZMessage& message) {
                 case 0x2bbaaa79:
                     if (cISC4MySim* sim = SimInTurn(); sim && g_host) g_host->CreateChangeHouseTool(sim);
                     break;
-                case 0x4a1f1dea: case 0xca9df380:
-                    select = true; target = 4;
-                    break;
                 case 0x4bba8aa1: {
                     // The original dereferences the current sim here without a check; the port skips a missing one.
                     SetDialogState(kMySimDialogTransport);
@@ -383,9 +380,6 @@ bool cSC4MySimWinProc::DoWinProcMessage(cIGZWin* window, cGZMessage& message) {
                 case 0x4bbaaa50:
                     if (cISC4MySim* sim = SimInTurn()) sim->CreateDispatchTool();
                     break;
-                case 0x6a1f1de0: case 0xca9df381:
-                    select = true; target = 3;
-                    break;
                 case 0x6a57da68: case 0xaa1f2ea: case 0xaa1f2eb: case 0xea628abc:
                     stat = true;
                     break;
@@ -395,23 +389,8 @@ bool cSC4MySimWinProc::DoWinProcMessage(cIGZWin* window, cGZMessage& message) {
                     }
                     if (cISC4MySim* sim = SimInTurn()) sim->EnterUDriveIt();
                     break;
-                case 0x8a1f1dc3: case 0x8a8f410c: case 0xca9df384:
-                    select = true; target = 0;
-                    break;
-                case 0x8a1f1dcc: case 0x8a8f410d: case 0xca9df383:
-                    select = true; target = 1;
-                    break;
                 case 0x8a1f1e93: case 0xaa90b2c9:
                     large = true;
-                    break;
-                case 0x8a8f410e: case 0xaa1f1dd6: case 0xca9df382:
-                    select = true; target = 2;
-                    break;
-                case 0x8a8f410f:
-                    select = true; target = 3;
-                    break;
-                case 0x8a8f4120:
-                    select = true; target = 4;
                     break;
                 case 0x8bbaaa80:
                     if (cISC4MySim* sim = SimInTurn(); sim && g_host) g_host->CreateChangeJobTool(sim);
@@ -440,7 +419,7 @@ bool cSC4MySimWinProc::DoWinProcMessage(cIGZWin* window, cGZMessage& message) {
                 default:
                     break;
             }
-            if (select) SetCurrentSim(target, true, true);
+            if (target >= 0) SetCurrentSim(target, true, true);
             if (stat) SetMySimStatWindow();
             if (small) SetMySimSmallWindow();
             if (large) SetMySimLargeWindow();
@@ -711,6 +690,7 @@ void cSC4MySimWinProc::SetMySimStatWindow() {
 void cSC4MySimWinProc::ShowChooseTransportDialog(bool pedestrian) {
     if (transportExemplar_) { transportExemplar_->Release(); transportExemplar_ = nullptr; }
     pedestrianFilter_ = pedestrian;
+    const platform::CityExclusive whole("transport", true);   // port; what waits comes first in SimInTurn
     cISC4MySim* sim = SimInTurn();
     if (!sim) return;
     sim->AddRef();
@@ -791,6 +771,7 @@ void cSC4MySimWinProc::SetCurrentSim(int index, bool showMode, bool addIfMissing
     if (showMode && sims_[index].here) {
         SetMySimModeWindow();
     } else if (addIfMissing && !sims_[index].here) {
+        const platform::CityDialog whole("picksim");   // port
         const auto active = cShownAdvice::Used() ? ActiveSims() : std::vector<cRZAutoRefCount<cISC4MySim>>{};
         // port: one that has moved in since the panel read the slots is shown, not replaced
         if (std::any_of(active.begin(), active.end(), [index](const auto& sim) { return sim && sim->GetSlot() == index; })) return GetCurrentSims();

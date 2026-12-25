@@ -1119,6 +1119,27 @@ int main() {
                       cRZString(std::to_string(values.monthlyIncome + values.funds - values.monthlyExpense).c_str()), true));
             wait([&] { return shownBy() == so + 1; });
         }
+        // the lines that open a dialog: heard without the city, which the dialog takes once, from its figures to its answer's work
+        {
+            const platform::CityReleaseWindow window;
+            const auto free = [&](std::uint32_t id) { return proc->HearsFree(Command(id)); };
+            CHECK(!free(0xaa3ac40e) && !free(0xaa3ac40f) && !free(0x4a8879cc) && !free(0xaa4c33e6));
+            g_taken = 0;
+            int loops = 0;
+            rig.mgr.inPopup = [&] {
+                const platform::CityLockState& city = platform::CityLockData();
+                CHECK(platform::OwnsCityLock() && city.parkDepth == 1);
+                ++loops;
+            };
+            for (const std::uint32_t id : {0xaa3ac400u, 0xaa3ac40du, 0xaa3ac503u}) {   // the taxes, the loans, a department
+                CHECK(free(id));
+                cGZMessage command = Command(id);
+                static_cast<gz::cIGZWinProc*>(proc)->DoWinProcMessage(rig.budgetWindow, command);
+                CHECK(!platform::OwnsCityLock());
+            }
+            CHECK(loops == 3 && g_taken == 3);
+            rig.mgr.inPopup = nullptr;
+        }
         // a sheet that goes while its figures are under way (Shutdown below)
         {
             const platform::CityReleaseWindow window;

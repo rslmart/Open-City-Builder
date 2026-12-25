@@ -294,7 +294,11 @@ public:
 
     // gz::cIGZWinProc
     bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;   // @ 0x1002e4b80
-    bool HearsFree(const cGZMessage& message) const override { return gz::IsNoClick(message); }   // port
+    // port: the lines that open a dialog too, which takes the city itself (platform/CityDialog.h); n: HandlePageCommand
+    bool HearsFree(const cGZMessage& message) const override {
+        const auto n = static_cast<std::uint32_t>(message.param2) & ~0x100u;
+        return gz::IsNoClick(message) || message.param1 != kBudgetUISenderButton || n - kBudgetUICommandPageBase <= 0xd;
+    }
     // cIGZMessageTarget2
     bool DoMessage(cIGZMessage2* message) override;                        // @ 0x1002e7eb8
     Need Needs(cIGZMessage2*) const override { return IsVisible() ? Need::Free : Need::No; }   // port: a shown sheet asks for its figures (CityRefresh); a closed one is filled when it opens

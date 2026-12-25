@@ -457,9 +457,11 @@ struct ParkScope {
 // tick under way ends at its next budget check) and a park scope, nothing else. It lasts for the scope, however that is left, and
 // gives back what it took; inside another one, or where this thread has the city already, it only parks. SC4_PERFLOG: excl=name
 // with its duration, once a use. Main thread (lockstep: a dialog of a tick runs on the worker, which has the city then).
+// draws: a dialog, whose loop draws the city. If the frames around it go by turns, its pictures are kept as a turn's are, and the first
+// frame after it draws the last one again: it does not wait for the city.
 class CityExclusive {
 public:
-    explicit CityExclusive(const char* name) : name_(name) {
+    explicit CityExclusive(const char* name, bool draws = false) : name_(name) {
         CityLockState& s = CityLockData();
         const bool threaded = s.worker.load(std::memory_order_acquire);
         took_ = threaded && !OwnsCityLock();
@@ -468,6 +470,7 @@ public:
             citylock::AcquireMain(s);
             alone_ = std::exchange(s.stepsAlone, false);   // the simulation thread reads it while it has the city
             switches_ = s.switches;
+            s.turns = draws && turns_;
         }
         park_.emplace();
         if (threaded && PerfLogOn()) began_ = PerfNowMs();

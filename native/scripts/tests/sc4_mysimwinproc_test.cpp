@@ -599,7 +599,8 @@ struct FakePickSim final : IPickSimWinProc {
     }
     std::uint32_t AddRef() override { return static_cast<std::uint32_t>(++refs); }
     std::uint32_t Release() override { return static_cast<std::uint32_t>(refs > 0 ? --refs : 0); }
-    bool Init() override { ++inits; return true; }
+    static inline std::function<void()> inInit;   // its loop
+    bool Init() override { ++inits; if (inInit) inInit(); return true; }
     bool Shutdown() override { ++shutdowns; return true; }
 };
 
@@ -1037,8 +1038,34 @@ void TestWithThread(cSC4MySimWinProc* proc, HostImpl& host, SimHooks& sim, FakeW
     proc->DoWinProcMessage(proc->Panel()->AsIGZWin(), house);
     CHECK(host.houseTools == 2);
     SetSLBufferHost(nullptr);
+    {   // the buttons that open a dialog: heard without the city, which the dialog takes once, from its figures to its answer's work
+        const platform::CityReleaseWindow window;
+        proc->GetCurrentSims();   // alice in slot 0, none in slot 1
+        proc->SetCurrentSim(0, false, false);
+        Settle();
+        const auto command = [](std::uint32_t id) { return cGZMessage{kGZMsgCommand, kMySimCommandSender, id, 0}; };
+        const auto free = [&](std::uint32_t id) { return proc->HearsFree(command(id)); };
+        CHECK(!free(0x8a1f1dc3) && !free(0x2bbaaa79));   // a sim that is there, a tool
+        int loops = 0;
+        FakePickSim::inInit = host.mgr->inPopup = [&] {
+            CHECK(platform::OwnsCityLock() && platform::CityLockData().parkDepth == 1);
+            ++loops;
+        };
+        g_taken = 0;
+        for (const std::uint32_t id : {0x2bbaaa68u, 0xebbaaa70u, 0x8a1f1dccu}) {   // the two vehicles, slot 1
+            CHECK(free(id));
+            cGZMessage message = command(id);
+            proc->DoWinProcMessage(proc->Panel()->AsIGZWin(), message);
+            CHECK(!platform::OwnsCityLock());
+        }
+        CHECK(loops == 3 && g_taken == 3);
+        FakePickSim::inInit = host.mgr->inPopup = nullptr;
+        proc->SetCurrentSim(0, false, false);
+        Settle();
+    }
     {
         const platform::CityReleaseWindow window;
+        platform::CityCall([&] { host.agent.sims = {&alice}; });
         proc->GetCurrentSims();
         proc->SetMySimStatWindow();
         Reached();
@@ -1464,7 +1491,7 @@ int main() {
     const int tracksThen = host.agent.tracks;
     platform::ToolReplyQueue().Run();   // the answers that were on their way have no panel
     platform::FinishCityCalls();
-    CHECK(proc->SimCount() == 3 && host.agent.tracks == tracksThen);
+    CHECK(proc->SimCount() == 2 && host.agent.tracks == tracksThen);
     proc->Release();    // destroys the panel procedure (the transport exemplar reference goes here)
     platform::CityShutdownRelease();
 

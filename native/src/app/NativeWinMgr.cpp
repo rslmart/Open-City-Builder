@@ -98,7 +98,7 @@ std::uint64_t WinMgr::RunModalLoop(cIGZWin* window, cIGZFrameWork*, std::uint32_
     if (!modalPump) return abortCode;   // nothing can end the dialog
     // No tick under a dialog (the original holds a game pause around every one), and its pump naps and presents without releasing
     // the city lock.
-    const platform::CityExclusive whole("dialog");
+    const platform::CityExclusive whole("dialog", true);
     const platform::EventMods keys(-1);   // live keys in the dialog, not those of a tool's event that opened it
     const platform::PaintScope live(false);   // the dialog's frames are not part of a paint or a handler that opened it
     const platform::ShowScope turns(false);

@@ -5,6 +5,7 @@
 #include "sc4/View3DWin.h"
 #include "sc4/Submenus.h"
 #include "sc4/WinMapView.h"
+#include "sc4/MySimWinProc.h"
 #include "sc4/NamSettings.h"
 #include "rz/cRZFile.h"
 #include "rz/cRZDirectory.h"
@@ -3642,7 +3643,7 @@ bool cSC4View3DWin::HearsFree(const cGZMessage& m) const {
         if (entry.button == button)
             return m.param1 == gz::kBtnCmdActivated && ((ChangesTools(entry.command) && entry.command != 0x6a935cf4u) ||
                        In(entry.command, {0x6a935cadu, 0x6a935cb0u, 0x6a935cb2u, 0x6a935cb5u, 0x0cbc4f01u, 0x0cbc4f02u}));
-    return false;
+    return m.param1 == gz::kBtnCmdActivated && (MySimSlotOf(button) >= 0 || MySimTransportCommand(button));   // the My Sims panel's own: it says which
 }
 
 void cSC4View3DWin::HandleButtonActivated(cIGZWin* sender, cGZMessage& message) {

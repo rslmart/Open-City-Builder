@@ -2,6 +2,7 @@
 #pragma once
 // Extended copy of fake_winmgr.h for the cSC4Win* tests: open (not final) manager that also records destroyed windows and
 // answers a settable cursor position.
+#include <functional>
 #include <set>
 #include <vector>
 
@@ -52,7 +53,8 @@ struct FakeMgr2 : cIGZWinMgr {
     void GZSetFocus(cIGZWin* w) override { focus = w; }
     cIGZKeyboard* GetKeyboard() override { return nullptr; }
     int popupAnswer = -1, popups = 0;
-    int RunPopup(cIGZWin*) override { ++popups; return popupAnswer; }
+    std::function<void()> inPopup;   // the dialog's loop
+    int RunPopup(cIGZWin*) override { ++popups; if (inPopup) inPopup(); return popupAnswer; }
 };
 
 // A graphics system whose native colour is simply 0xff000000 | rgb.

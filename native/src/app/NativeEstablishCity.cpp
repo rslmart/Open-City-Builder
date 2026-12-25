@@ -10,6 +10,7 @@
 #include "app/NativeWinMgr.h"
 #include "gz/WinGen.h"
 #include "gz/WinTextEdit.h"
+#include "platform/CityDialog.h"
 #include "rz/cRZString.h"
 #include "sc4/App.h"
 #include "sc4/AppPreferences.h"
@@ -83,6 +84,7 @@ void StoreName(std::size_t offset, const cRZString& name) {
 void InstallEstablishCityHost() { static EstablishCityHost host; sc4::SetEstablishCityHost(&host); }
 
 bool RunEstablishCityDialog(cIGZWin* view) {
+    const platform::CityDialog whole("establish");   // port
     sc4::cSC4City* city = HostCity();
     WinMgr* manager = ActiveWinMgr();
     if (!view || !city || !manager) return false;

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "gz/WinUtils.h"
+#include "platform/CityDialog.h"
 #include "rz/LanguageManager.h"
 #include "sc4/SC4UI.h"
 #include "sc4/SC4Utilities.h"
@@ -830,8 +831,8 @@ void cSC4BudgetUIWinProc::SetYearlyPeriod() {
 // ============================================================================================== taxes dialog
 
 // @ 0x1002e6c7a.
-// Port, known limit: the tax dialog reads the city while it fills its controls, in the main thread's turn, on the player's click.
 void cSC4BudgetUIWinProc::DisplayTaxesWindow() {
+    const platform::CityDialog whole("taxes");   // port
     const platform::ShowScope city(false);
     cIGZWin* root = Controls();
     if (!root) return;
@@ -998,8 +999,8 @@ void cSC4BudgetUIWinProc::UpdateLoanDisplay() {
 }
 
 // @ 0x1002e7226.
-// Port, known limit: the loan dialog reads the city while it fills its controls, in the main thread's turn, on the player's click.
 void cSC4BudgetUIWinProc::DisplayLoanWindow() {
+    const platform::CityDialog whole("loans");   // port
     const platform::ShowScope city(false);
     cIGZWin* root = Controls();
     if (!root) return;
@@ -1141,6 +1142,7 @@ void cSC4BudgetUIWinProc::TakeLoan() {
 // @ 0x1002e700a.
 void cSC4BudgetUIWinProc::DoSubBudgetWindow(std::uint32_t purpose) {
     if (subBudget_ || !g_host) return;
+    const platform::CityDialog whole("budget");   // port
     ISubBudgetWindow* sub = g_host->CreateSubBudgetWindow();
     if (!sub) return;
     sub->AddRef();   // the member (+0x30) holds a reference

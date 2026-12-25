@@ -242,6 +242,19 @@ void SetMySimWinProcHost(IMySimWinProcHost* host);
 bool s_sim_select_car(void* handle, cIGZVariant& value, bool write, cISC4GameDataRegistry* registry);        // 0x100315dda
 bool s_sim_select_pedestrian(void* handle, cIGZVariant& value, bool write, cISC4GameDataRegistry* registry); // 0x100315e46
 
+// The panel's buttons for the five sims, its three layouts' (0x100316192): the slot, or -1.
+constexpr int MySimSlotOf(std::uint32_t command) {
+    switch (command) {
+        case 0x8a1f1dc3: case 0x8a8f410c: case 0xca9df384: return 0;
+        case 0x8a1f1dcc: case 0x8a8f410d: case 0xca9df383: return 1;
+        case 0x8a8f410e: case 0xaa1f1dd6: case 0xca9df382: return 2;
+        case 0x6a1f1de0: case 0x8a8f410f: case 0xca9df381: return 3;
+        case 0x4a1f1dea: case 0x8a8f4120: case 0xca9df380: return 4;
+        default: return -1;
+    }
+}
+constexpr bool MySimTransportCommand(std::uint32_t command) { return command == 0x2bbaaa68 || command == 0xebbaaa70; }
+
 class cSC4MySimWinProc final : public gz::cIGZWinProc, public cIGZMessageTarget2, public cRZUnknown, public platform::TurnNeeds, public platform::HearsInput {
 public:
     Need Needs(cIGZMessage2* message) const override {   // port: news brings copies, and the sims are read again by a call
@@ -278,7 +291,12 @@ public:
 
     // gz::cIGZWinProc
     bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;   // @ 0x100316192
-    bool HearsFree(const cGZMessage& message) const override { return gz::IsNoClick(message); }   // port
+    // port: the buttons that open a dialog too, which takes the city itself (platform/CityDialog.h): the two vehicles, a slot without a sim
+    bool HearsFree(const cGZMessage& message) const override {
+        const auto command = static_cast<std::uint32_t>(message.param2);
+        const int slot = MySimSlotOf(command);
+        return gz::IsNoClick(message) || message.param1 != kMySimCommandSender || MySimTransportCommand(command) || (slot >= 0 && !sims_[slot].here);
+    }
 
     // cIGZMessageTarget2
     bool DoMessage(cIGZMessage2* message) override;                         // @ 0x1003184ac

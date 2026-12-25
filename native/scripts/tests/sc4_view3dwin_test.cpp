@@ -1545,6 +1545,8 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         // the speed selector's arrows and the mission panel's less / more
         CHECK(hears(gz::kBtnCmdActivated, 0x0cbc4f11) && hears(gz::kBtnCmdActivated, 0x0cbc4f13));
         CHECK(hears(gz::kBtnCmdActivated, 0x4bb92c20) && hears(gz::kBtnCmdActivated, 0x4bb92c21));
+        // the My Sims panel's dialogs, which its own procedure judges; not its tools
+        CHECK(hears(gz::kBtnCmdActivated, 0x2bbaaa68) && hears(gz::kBtnCmdActivated, 0x8a1f1dcc) && !hears(gz::kBtnCmdActivated, 0x2bbaaa79));
     }
     platform::ToolReplyQueue().Run();
     CHECK(mgr.capture == nullptr);
