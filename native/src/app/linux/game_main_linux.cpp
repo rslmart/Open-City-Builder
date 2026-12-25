@@ -5007,6 +5007,7 @@ int main(int argc, char** argv) {
     // The simulation does not tick under a dialog (the original holds a game pause around every one).
     native::SetActiveWinMgr(gMgr.get());
     gMgr->modalDialogs = shot.empty();
+    gMgr->quitting = [] { return gQuit; };
     gMgr->modalPump = [interactive] {
         const native::InputQueue<SDL_Event>::Handling live(native::HeldInput());   // the dialog's frames are not part of the event that opened it
         if (gMessages2) gMessages2->SendHeld();

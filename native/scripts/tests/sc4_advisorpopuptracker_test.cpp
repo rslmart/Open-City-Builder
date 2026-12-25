@@ -314,6 +314,7 @@ struct Manager final : cIGZWinMgr {
         std::int64_t result = 0;
     };
     std::vector<cIGZWin*> popups;
+    int answer = 0;
     std::vector<Dialog> dialogs;
     std::vector<cIGZWin*> destroyed;
     cIGZWin* focus = nullptr;
@@ -349,7 +350,7 @@ struct Manager final : cIGZWinMgr {
     cIGZKeyboard* GetKeyboard() override { return nullptr; }
     int RunPopup(cIGZWin* popup) override {
         popups.push_back(popup);
-        return 0;
+        return answer;
     }
 };
 
@@ -921,6 +922,12 @@ void TestShowDialog() {
     CHECK(host.images[0]->refs == 0);
     CHECK(host.images[1]->refs == 0);
     CHECK(tracker.ImageWinProc() == host.images[2].get());
+    // The game ends under the popup: nobody closed it, so it goes with its picture and its advice.
+    CHECK(host.manager.destroyed.empty());
+    host.manager.answer = static_cast<int>(0x80000001u);
+    tracker.Pending().emplace_back(&angry);
+    CHECK(tracker.DoMessage(&tick));
+    CHECK(host.manager.destroyed.size() == 1 && tracker.ImageWinProc() == nullptr && angry.refs == 0);
     rig.dialog.SetParam(kAdvisorPopupParamAdvice, nullptr);   // while the advice objects are still alive
 }
 

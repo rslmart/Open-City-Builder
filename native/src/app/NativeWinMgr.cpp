@@ -107,9 +107,11 @@ std::uint64_t WinMgr::RunModalLoop(cIGZWin* window, cIGZFrameWork*, std::uint32_
     frame.window = window;
     frame.result = noResult;
     modalStack_.push_back(&frame);
-    while (!frame.done) modalPump();
+    // Windows 0x009da84f: a WM_QUIT is posted again and answers the abort code, so that the dialogs under this one end too, then the
+    // framework's loop. A dialog that has its answer keeps it.
+    while (!frame.done && !(quitting && quitting())) modalPump();
     modalStack_.pop_back();
-    return frame.result;
+    return frame.done ? frame.result : abortCode;
 }
 
 }  // namespace native

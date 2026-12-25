@@ -174,7 +174,8 @@ bool cSC4AdvisorPopupTracker::DoMessage(cIGZMessage2* message) {
             SetupDialog(gen->AsIGZWin(), advice.get());
             cSLWinLocationSaver* saver = host->WindowLocationSaver();
             if (saver) saver->RestoreWindowLocation(gen->AsIGZWin(), true);
-            if (cIGZWinMgr* manager = host->WindowManager()) manager->RunPopup(gen->AsIGZWin());
+            if (cIGZWinMgr* manager = host->WindowManager())
+                if (manager->RunPopup(gen->AsIGZWin()) == static_cast<int>(0x80000001u)) EndDialog(gen->AsIGZWin());   // port: the game ends under it
             if (saver) saver->SaveWindowLocation(gen->AsIGZWin());
             host->FocusView3D();      // RZ::WM() vslot 0x128(SL::spView3DWin)
             if (advice->CheckFlags(kAdvisorPopupAdviceFlagNoLinksWhenDone)) advice->SetFlags(kAdviceFlagNoLinks, true);

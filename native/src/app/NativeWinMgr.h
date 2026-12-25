@@ -50,6 +50,7 @@ public:
     void Pump() { DispatchPostedMouse(); ProcessPostedMessages(); }
     bool MessagesWait() const { return PostedMessageCount() != 0 || !postedMouse_.empty(); }   // Pump has something to do
     std::function<void()> modalPump;   // keeps the host painting and pumping events while a modal window is up
+    std::function<bool()> quitting;    // the game ends: no dialog waits for its answer any more (RunModalLoop)
     int modalCount = -1;               // the 0-based number of the dialog running now (RunModalLoop entries; test kits)
     bool modalDialogs = false;         // SC4GetPopupModalDialogsEnabled / Safe: true once modalPump can run a dialog
 
