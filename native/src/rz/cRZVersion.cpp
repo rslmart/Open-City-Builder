@@ -82,6 +82,14 @@ public:
             }
         }
         return best;
+#elif defined(_WIN32)
+        // The rated clock Windows records for the first processor, in MHz. Port: one that cannot be read counts as 3.2 GHz, the
+        // figure Apple Silicon gets; read as 0, Graphics Rules.sgr takes the machine for "low computer power" (City Detail Low).
+        DWORD mhz = 0, size = sizeof mhz;
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", L"~MHz", RRF_RT_REG_DWORD,
+                         nullptr, &mhz, &size) != ERROR_SUCCESS || mhz == 0)
+            mhz = 3200;
+        return std::uint64_t(mhz) * 1000000;
 #else
         return 0;
 #endif

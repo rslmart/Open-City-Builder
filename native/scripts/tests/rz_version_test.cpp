@@ -48,6 +48,9 @@ int main() {
     CHECK(!version.GetHostName(s, nullptr) && std::strcmp(s.ToChar(), "localhost") == 0);
     SetRZVersionPlatform(nullptr);
     CHECK(GetRZVersionPlatform() != &fake);
+#ifdef _WIN32
+    CHECK(version.GetCPUSpeed() > 0);   // read as 0, Graphics Rules.sgr drops City Detail to Low
+#endif
     std::printf(g_failed ? "FAILED (%d)\n" : "OK\n", g_failed);
     return g_failed ? 1 : 0;
 }
