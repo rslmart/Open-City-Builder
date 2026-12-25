@@ -1451,7 +1451,9 @@ struct ToolThread final : platform::CityWorkerHooks {
     bool CanTick() override { return false; }
     double MsUntilTick() override { return 0; }
     std::uint32_t Tick(std::uint32_t) override { return 0; }
+    static inline std::atomic<int> inHand{0};   // an event leaves the queue before it is handled: empty is not yet done
     void HandleToolEvents() override {
+        struct Hand { Hand() { ++inHand; } ~Hand() { --inHand; } } const hand;
         if (app) return native::HandleToolEvents();
         if (platform::OnMainThread()) platform::ToolReplyQueue().Run();
         platform::ToolEventQueue().Drain([&](const platform::ToolEvent& e) { return platform::OnMainThread() || (!stops && (e.call || view->ToolsTake(e))); },
@@ -2394,7 +2396,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         for (const double limit = platform::PerfNowMs() + 5000; !until() && platform::PerfNowMs() < limit;) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         return until();
     };
-    const auto done = [&] { return platform::ToolEventQueue().Empty(); };
+    const auto done = [&] { return platform::ToolEventQueue().Empty() && ToolThread::inHand == 0; };
     auto* const self = view.AsIGZWin();
     const bool routed = std::exchange(host.router.active, false);
     log.captures = true;
