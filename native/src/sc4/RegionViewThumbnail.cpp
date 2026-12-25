@@ -416,9 +416,8 @@ bool SC4WriteCityRegionViewThumbnail(cIGZPersistDBSegment* segment, IRegionViewT
     view->SetCurrentViewFilterInfo(savedFilter);
     if (savedFilter.filter) savedFilter.filter->Release();
     host.EndWholeCityModelLoads();   // port: the player's zoom loads the view first, the rest of the city in slices
-    view->SetZoomAndRotation(savedZoom, savedRotation);
-    // Port (mod "moderncamera"): SetZoomAndRotation put the magnification back to 1; the player's comes back.
-    if (moderncamera::On()) camera->SetCustomMagnification(savedMagnification);
+    // the magnification is also put back above, for what runs in between
+    SC4RestoreThumbnailZoom(*view, *camera, savedZoom, savedRotation, savedMagnification);
     PopView(host, kViewManagerBaseView);
     Pump(host);
     host.CoverViewWithModels();

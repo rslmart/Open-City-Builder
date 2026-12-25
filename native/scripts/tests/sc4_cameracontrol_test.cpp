@@ -10,6 +10,7 @@
 #include "sc4/BackingStore.h"
 #include "sc4/CameraControl.h"
 #include "sc4/ModernCamera.h"
+#include "sc4/RegionViewThumbnail.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -539,6 +540,27 @@ int main() {
         CHECK(Near(m.GetCustomMagnification(), 2.0f));
         CHECK(m.SetZoom(4.0f));                        // back to the real range
         CHECK(m.Zoom() == 4 && m.GetCustomMagnification() == 1.0f && m.GetVirtualZoom() == 4);
+        m.Shutdown();
+    }
+
+    // ---- a save's region picture puts the zoom step back, the magnification too ----
+    {
+        struct View {
+            cSC4CameraControl& camera;
+            bool SetZoomAndRotation(int zoom, int rotation) { return camera.SetZoomAndRotation(zoom, rotation); }
+        };
+        cSC4CameraControl m;
+        CHECK(m.Init({100, 0, 200}, new s3d::cS3DCamera()));
+        View view{m};
+        CHECK(m.SetZoom(5.0f));                        // the player at the closest step
+        const float limit = m.ScrollBounds()[0].y;
+        CHECK(m.SetZoomAndRotation(0, 0));             // the picture's view
+        m.SetCustomMagnification(0.25f);
+        SC4RestoreThumbnailZoom(view, m, 4, 0, 2.0f);
+        CHECK(m.GetVirtualZoom() == 5 && m.GetCustomMagnification() == 2.0f);
+        CHECK(Near(m.ScrollBounds()[0].y, limit, 1e-5f));
+        SC4RestoreThumbnailZoom(view, m, 2, 0, 8.0f);  // the size cheat: the two values come back as they were
+        CHECK(m.Zoom() == 2 && m.GetCustomMagnification() == 8.0f);
         m.Shutdown();
     }
 

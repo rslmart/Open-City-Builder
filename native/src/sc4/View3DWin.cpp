@@ -4618,9 +4618,9 @@ bool cSC4View3DWin::DoMessage(cIGZMessage2* message) {
             refreshesView_ = restingMove_ = false;
             return true;
         }
-        case 0xa6b79621u:
+        case 0xa6b79621u:                                               // the magnification changed
             DoTemporarySimHiddenPause();
-            if (platform::CityLockData().turns && moderncamera::On()) UpdateZoomButtons();   // port: a step may have zoomed inside the stage (ModernCameraZoom)
+            UpdateZoomButtons();   // port: a save puts the closest step back with this message alone (RegionViewThumbnail.h), as does a step (ModernCameraZoom)
             return true;
         case 0xaa5cf1e3u: {                                             // the budget failed: a dialog now, or once dialogs are safe
             if (host_ && host_->PopupModalDialogsSafe()) {
