@@ -68,7 +68,7 @@ public:
         things_[element.thing - 1].told = false;
         Changed(element);
     }
-    void Left(const SC43DGridElement& element) {   // the static view, not the grid: it draws itself from now on. In a turn: it asks the drawing's side
+    void Left(const SC43DGridElement& element) {   // the static view, not the grid: it draws itself from now on. The thread that draws, with the city
         platform::AssertMainSide("cStaticScene::Left");
         const scene::GroundCell* cell = element.thing != 0 && things_[element.thing - 1].cell ? drawing.Cell(element.thing - 1) : nullptr;
         if (cell) models_.CellDrawn(element.model, *cell);
@@ -142,8 +142,8 @@ public:
     }
 
     // What a packet replaced is named by no picture once the one that took it is drawn (the textures it names by number wait by their own
-    // rule: platform/PictureCount.h). A step's picture gives it back then (cSC43DRender::DrawKept) and the next Extract frees it. A turn's,
-    // drawn from the city by the same thread, calls this right after it took the packet, so that it is freed now, not when the next change
+    // rule: platform/PictureCount.h). A step's picture gives it back then (cSC43DRender::DrawKept) and the next Extract frees it. One
+    // that is drawn from the city by the thread that has it calls this right after it took the packet, so that it is freed now, not when the next change
     // is sent: after another zoom that is all the kept draws there were.
     // more, and the result: SceneLink::FreeReturned.
     template <class More = bool (*)()>

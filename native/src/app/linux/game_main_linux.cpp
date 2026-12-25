@@ -1506,6 +1506,7 @@ void Frame(bool ordinary) {   // ordinary: one of the game's own loop, or of a s
     if (!given && !native::GraphicsDrawPaused()) {   // cGZGraphicSystem::Draw returns at once while the draw is paused
         if (!platform::OwnsCityLock() && native::WantsWhole(native::CityRenderer())) native::TakeCityFor("picture", &native::HandleToolEvents, gMessages2, [] {}, &LeaveCity);
         else PlotFrame();
+        if (!platform::OwnsCityLock()) native::ReleaseDrawnTextures();
     }
     gLaps.Lap("plot");
     // SC4_FLASHPROBE (kits): the top-left 120x80 of the drawn frame, its mean luminance, with the lit flash alpha of the frame

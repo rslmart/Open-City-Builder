@@ -133,6 +133,7 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         LoadWantedTextures();   // what the drawing asked for in vain
         g_modelsIn = NativeModelLoaderViewCovered();   // before the picture: who waits for both reads this with it (app/ScriptView.h)
         if (!NativeModelLoaderHoldsPicture()) PublishStepPicture();   // a load's first slice is half made: the picture from before stays
+        ReleaseTexturesInStep();
         if (platform::PerfLogOn()) {
             CountSceneMemory();
             const auto slowest = LongestAnimationTick();

@@ -221,7 +221,7 @@ bool cTextureTable::GetTextureParams(std::uint32_t id, TextureParams& out) const
 
 namespace {
 // The thread check: on the main thread a call that changes the table owns the city lock (the simulation thread's calls, made
-// while it holds the lock, are queued). A paint outside a turn may: the windows' own textures; the queue's lock covers the table.
+// while it holds the lock, are queued). A paint without the city may: the windows' own textures; the queue's lock covers the table.
 void CheckOwner(const char* what) {
     if (platform::OnMainThread() && (platform::tPreparingPicture || !platform::Painting())) platform::AssertCityOwner(what);
 }
@@ -370,7 +370,7 @@ std::uint32_t cTextureQueue::RunQueued() {
     if (!freeLater_.empty()) {
         const double begin = platform::PerfNowMs();
         for (const Waiting& waiting : std::exchange(freeLater_, {})) Delete(waiting.id, waiting.picture, lock);
-        longestDeletes = std::max(longestDeletes, platform::PerfNowMs() - begin);
+        longestDeletes = std::max(longestDeletes.load(), platform::PerfNowMs() - begin);
     }
     for (Command& c : running_) {   // the table lets the lock go for the work of each
         switch (c.kind) {
