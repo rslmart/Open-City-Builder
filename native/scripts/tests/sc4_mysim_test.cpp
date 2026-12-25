@@ -27,6 +27,7 @@
 #include "gz/cGZMessageServer2.h"
 #include "platform/MainThread.h"
 #include "platform/ToolEvents.h"
+#include "sc4/MySimInputControls.h"
 #include "rz/PortMemoryStreams.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/AdviceSubject.h"
@@ -1114,6 +1115,78 @@ struct ToolView final : cISC4View3DWin {
     float ground[3] = {0.0f, 0.0f, 0.0f};
 };
 
+// ---- the tools that choose a building: on the simulation thread, their windows by replies ----
+struct BuildingTool final : cSC4MySimBuildingTool {   // every finished building will do
+    void Begin(cSC4MySim* sim, cSC4MySimAgentSimulator* agents) {
+        cSC4MySimBuildingTool::Init();
+        agents_ = agents;
+        MakeUi(sim);
+    }
+    bool Accepts(cISC4BuildingOccupant*, int& wealth) override { wealth = 2; return true; }
+};
+struct BuildingToolSide final : IMySimToolHost, IMySimToolUi {
+    ToolView view;
+    std::string shown;
+    void Note(std::string what) {
+        CHECK(platform::OnMainThread());
+        shown += what + " ";
+    }
+    cISC4View3DWin* View() override { return &view; }
+    cSC4MySimAgentSimulator* Agents() override { return nullptr; }
+    cSC4Lot* OccupantLot(sc4::cISC4Occupant*) override { return nullptr; }
+    cSC4Lot* LotAt(const cS3DVector3&) override { return nullptr; }
+    IMySimToolUi* CreateToolUi(std::uint32_t, const cIGZString& file) override { Note("made:" + std::string(file.ToChar())); return this; }
+    void Listen(cIGZMessageTarget2*, std::uint32_t, bool) override {}
+    cISC4PylonOccupant* PickPylon(int, int) override { return nullptr; }
+    bool PickTerrain(int, int, float[3]) override { return false; }
+    float GroundAltitude(float, float) override { return 0.0f; }
+    void ProjectToScreen(const float[3], float&, float&) override {}
+    void ClearCursorText(std::uint32_t) override {}
+    void RemoveAllTools() override {}
+    void PostMessage(std::uint32_t, std::uint32_t, cIGZUnknown*) override {}
+    void ShowTarget(const cIGZString& title, const cIGZString&, std::uint32_t, float, int x, int) override { Note("target:" + std::string(title.ToChar()) + std::to_string(x)); }
+    void ShowNoTarget(int x, int) override { Note("none" + std::to_string(x)); }
+    void HidePortraits() override { Note("hide"); }
+    void HideWealthMarks(int) override {}
+    void Destroy() override { Note("gone"); }
+};
+static void BuildingTools(FakeBuilding* building, bool threaded) {   // threaded: there is a simulation thread
+    ToolInputHost input;
+    SetViewInputHost(&input);
+    BuildingToolSide side;
+    SetMySimToolHost(&side);
+    side.view.picked = building;
+    cRZString file("face.png"), name("Ann"), bio("");
+    const cRZAutoRefCount<cSC4MySim> sim(new cSC4MySim);
+    sim->MoveIn(1, name, true, 1, bio, 0, file);
+    int city = 0;   // (this tool asks nothing of the agents)
+    {
+        const cRZAutoRefCount<BuildingTool> tool(new BuildingTool);
+        CHECK(tool->HoverOnSimThread() && tool->PressOnSimThread() && tool->StacksOnSimThread() && tool->KeysOnSimThread() && tool->TakesKeyOnSimThread(0x1b, 0) && !tool->TakesKeyOnSimThread(0x20, 0));
+        {
+            const auto away = threaded ? std::make_unique<platform::CityReleaseWindow>() : nullptr;
+            std::atomic<bool> done{false};
+            platform::CityCall([&] {
+                tool->Begin(sim.get(), reinterpret_cast<cSC4MySimAgentSimulator*>(&city));
+                building->AddRef();   // the pick's
+                tool->OnMouseMove(5, 5, 0);
+                side.view.picked = nullptr;
+                tool->OnMouseMove(7, 5, 0);
+                side.view.picked = building;
+                tool->OnMouseExit();
+                tool->Shutdown();
+                done = true;
+            });
+            for (int i = 0; i < 25000 && !done; ++i) std::this_thread::sleep_for(std::chrono::microseconds(200));
+            CHECK(done && side.shown.empty() == threaded);
+            platform::ToolReplyQueue().Run();
+        }
+        CHECK(side.shown == "made:face.png target:Fake Building5 none7 hide gone ");
+    }
+    SetMySimToolHost(nullptr);
+    SetViewInputHost(nullptr);
+}
+
 int main() {
     SubjectHost subjectHost;
     SetAdviceSubjectHost(&subjectHost);
@@ -1368,6 +1441,7 @@ int main() {
             CHECK(server->HeldCount() == 0);
             CHECK(balloon->AddRef() == 2 && balloon->Release() == 1);    // its window and the calls have let go of it
             balloon = nullptr;
+            BuildingTools(residence, threaded);
             if (threaded) {
                 platform::FinishCityCalls();
                 platform::CityShutdownRelease();

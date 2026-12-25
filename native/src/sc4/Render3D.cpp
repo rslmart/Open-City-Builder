@@ -762,7 +762,7 @@ CameraZoomRotation cSC43DRender::AskedView() {
 }
 // What was asked of the mod "moderncamera" before it went off counts no more, nor when it is on again by now. With mailMutex_.
 void cSC43DRender::DropOldAsks() {
-    const std::uint32_t switched = moderncamera::g_state.switched;   // (it changes in turns of the main thread only)
+    const std::uint32_t switched = moderncamera::g_state.switched;   // (a turn of the main thread changes it, or a step with this lock)
     if (std::exchange(mailedSwitched_, switched) == switched) return;
     mailedCamera_.clear();
     mailedTurns_ = 0;
@@ -780,6 +780,10 @@ void cSC43DRender::AskCamera(const moderncamera::Ask& ask) {
     const std::lock_guard lock(mailMutex_);
     NoteAsk();
     DropOldAsks();
+    if (ask.on) {
+        mailedSwitch_ = ask;
+        return;
+    }
     mailedCamera_.push_back(ask);
     mailedTurns_ += ask.turnBy;
 }
@@ -792,9 +796,13 @@ void cSC43DRender::TakeViewMail() {
     const int zoom = cameraControl_->GetVirtualZoom(), rotation = cameraControl_->Rotation();
     CameraZoomRotation view{zoom, rotation};
     std::vector<moderncamera::Ask> asks;
+    std::optional<moderncamera::Ask> switched;
     bool another = false;
     platform::ToolEventQueue().WhileNoMouseWaits([&] {   // else the mail stays for a later step
         const std::lock_guard lock(mailMutex_);
+        switched = std::exchange(mailedSwitch_, std::nullopt);
+        if (switched && switched->on == moderncamera::On()) switched.reset();   // a turn has done it, or it was changed back
+        if (switched) moderncamera::SetOn(*switched->on);
         DropOldAsks();
         view = std::exchange(mailedView_, std::nullopt).value_or(view);
         asks = std::exchange(mailedCamera_, {});
@@ -803,7 +811,7 @@ void cSC43DRender::TakeViewMail() {
             return ask.zoomBy != 0 && std::max(ask.zoomMin, std::min(zoom + ask.zoomBy, ask.zoomMax)) == zoom;
         };
         if (view.zoom == zoom) asks.erase(asks.begin(), std::find_if_not(asks.begin(), asks.end(), idle));
-        another = view.zoom != zoom || view.rotation != rotation || !asks.empty();
+        another = view.zoom != zoom || view.rotation != rotation || !asks.empty() || switched;
         if (!another) return;
         takenView_ = view;
         ++cityView_;
@@ -811,6 +819,10 @@ void cSC43DRender::TakeViewMail() {
     if (view.zoom != zoom && view.rotation != rotation) cameraControl_->SetZoomAndRotation(view.zoom, view.rotation);
     else if (view.zoom != zoom) cameraControl_->SetZoom(static_cast<float>(view.zoom));
     else if (view.rotation != rotation) cameraControl_->SetRotation(view.rotation);
+    if (switched && !*switched->on) {   // cSC4View3DWin::SwitchModernCamera: back to the nearest shipped zoom level
+        const float seen = moderncamera::OnScreenZoomLevel(cameraControl_->Zoom(), cameraControl_->GetCustomMagnification(), kViewportCellPixelWidth);
+        cameraControl_->SetZoom(static_cast<float>(std::max(switched->zoomMin, std::min(moderncamera::NearestClassicZoomLevel(seen, kViewportCellPixelWidth), switched->zoomMax))));
+    }
     for (const moderncamera::Ask& ask : asks) {   // one by one, as cSC4View3DWin's commands, ModernCameraZoom and UpdateModernCamera do in a turn
         if (ask.turnBy != 0) {
             cameraControl_->SetRotation((cameraControl_->Rotation() + ask.turnBy) & 3);
@@ -821,6 +833,7 @@ void cSC43DRender::TakeViewMail() {
             if (to != now || ask.level >= 0) cameraControl_->SetZoom(static_cast<float>(to));   // a level puts the magnification back to 1
             continue;
         }
+        if (ask.settle || !moderncamera::On()) continue;
         moderncamera::AddPitch(cameraControl_->PitchAngle(), ask.tilt);
         if (ask.notches != 0.0f) {
             const moderncamera::ZoomTarget target = moderncamera::ZoomInView(cameraControl_->Zoom(), cameraControl_->GetCustomMagnification(), ask.notches, ask.zoomMin, ask.zoomMax);
@@ -828,7 +841,8 @@ void cSC43DRender::TakeViewMail() {
             cameraControl_->SetCustomMagnification(target.magnification);
         }
     }
-    if (!asks.empty()) {
+    const bool settles = !asks.empty() || switched;
+    if (settles) {
         float low = 0.0f, high = 0.0f;
         if (Render3DHost()->TerrainHeights(low, high)) moderncamera::SetTerrainHeights(low, high);
         cameraControl_->SettleModernCamera();
@@ -836,7 +850,7 @@ void cSC43DRender::TakeViewMail() {
     if (told) toldTarget_ = cameraControl_->ViewTarget();   // what a zoom moves comes with its picture (ShowStepView)
     if (another) TakeCameraMail();   // where the view has scrolled to while this was made: the step's picture is of that place
     const bool turnedPitch = PitchTurned();
-    if (asks.empty() && !turnedPitch) return;
+    if (!settles && !turnedPitch) return;
     {   // a pitch or a magnification is another view, as a zoom is
         const std::lock_guard lock(mailMutex_);
         takenView_ = {cameraControl_->GetVirtualZoom(), cameraControl_->Rotation()};
@@ -3376,6 +3390,7 @@ void cSC43DRender::EndMoverEpoch() {
     mailed_.reset();
     mailedView_.reset();
     mailedCamera_.clear();
+    mailedSwitch_.reset();
     mailedTurns_ = 0;
     scrolledTo_.reset();
     sentView_ = cityView_;
@@ -5043,8 +5058,9 @@ bool cSC43DRender::DoMessage(cIGZMessage2* message) {
     if (!message) return true;
     auto* standard = static_cast<cIGZMessage2Standard*>(message);
     const std::uint32_t type = standard->GetType();
-    std::optional<platform::CityExclusive> whole;   // port: the city's size and terrain are read; a frame without a turn takes the city by name
-    if ((type == 0x26d31ec1 || type == 0x4a9f2ffe) && !platform::OwnsCityLock()) whole.emplace("cityinit");
+    // Port: these two read the city's size and terrain, for its owner. The first is the load's own: the application posts it, and the first tick of its
+    // pump, which has the city as "load", delivers it. The second goes with the city's camera (without the city none is sent: app/CameraMail.h).
+    if (type == 0x26d31ec1 || type == 0x4a9f2ffe) platform::AssertCityOwner("the renderer's city init");
     if (type == kCityShutdownMessage && movers_) {
         EndMoverEpoch();
     } else if (type == 0xa6b79601 || type == 0xa6b79602) {

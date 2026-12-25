@@ -134,13 +134,6 @@ bool cSC4ViewInputControlNetworkTool::TakesKeyOnSimThread(std::uint32_t key, std
     return key == 0x1b || (key == 0x09 && networkType_ == 5 && cSC4PowerLineTool::HasPoleStyles());
 }
 
-bool cSC4ViewInputControlNetworkTool::StacksOnSimThread() { return !tool_ || mouseDown_ || !ui_->IsActive(); }
-
-bool cSC4ViewInputControlNetworkTool::TakesOnSimThread(const platform::ToolEvent& event) {
-    using enum platform::ToolEventKind;
-    return event.kind != DownL || !ui_->IsActive();   // a press may close the bridges' window
-}
-
 bool cSC4ViewInputControlNetworkTool::OnMouseUpL(int x, int y, std::uint32_t modifiers) {
     if (Trace()) std::fprintf(stderr, "network input: mouse up at %d,%d (down %d)\n", x, y, mouseDown_ ? 1 : 0);
     if (!mouseDown_) return false;

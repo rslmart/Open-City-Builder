@@ -954,8 +954,9 @@ private:
     std::optional<sc4::CameraZoomRotation> mailedView_;
     std::vector<sc4::moderncamera::Ask> mailedCamera_;   // in their order: a step does all that wait
     int mailedTurns_ = 0;                           // the sum of theirs
+    std::optional<sc4::moderncamera::Ask> mailedSwitch_;   // the mod goes on or off, before all of them
     std::uint32_t mailedSwitched_ = 0;              // moderncamera::State::switched when they were asked
-    bool ViewMailed() const { return mailedView_ || !mailedCamera_.empty(); }
+    bool ViewMailed() const { return mailedView_ || !mailedCamera_.empty() || mailedSwitch_; }
     void NoteAsk();
     void DropOldAsks();
     sc4::CameraZoomRotation takenView_;             // (its last)

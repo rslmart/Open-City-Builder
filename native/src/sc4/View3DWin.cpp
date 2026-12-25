@@ -1692,7 +1692,7 @@ bool cSC4View3DWin::InputFree(const cGZMessage& m) const {
     int zoom = 0, rotation = 0;
     switch (m.type) {
         case kGZMsgMouseMove: case kGZMsgMouseDownL: case kGZMsgMouseUpL:
-            if (move && (flags & 0x40) != 0 && moderncamera::On()) return host_ && host_->AskedView(zoom, rotation);   // it tilts the view
+            if (move && (flags & 0x40) != 0 && moderncamera::On()) return true;   // it tilts the view: asked for, now or with the next picture kept (GZPaint)
             return pressed ? tools.press : tools.hover;
         case kGZMsgMouseDownR: case kGZMsgMouseUpR: return tools.hover;
         case kGZMsgMouseExit: case kGZMsgKillFocus: return tools.hover;   // the tools hear that the mouse leaves
@@ -4333,7 +4333,12 @@ bool cSC4View3DWin::GZPaint() {                                             // 0
             UpdateCostIndicator(dt);   // a paid price rises and goes without a turn too
             ScrollStep(dt, false);
         }
-        if (host_->ModernCameraOn() != moderncamera::On()) modernCameraRefresh_ = true;   // the Mods window: the turn that takes it up (NeedsTurn)
+        if (const bool on = host_->ModernCameraOn(); on != moderncamera::On()) {   // the Mods window: asked for until a step has done it (SwitchModernCamera)
+            AskCamera({.on = on});
+            modernCameraTilt_ = 0.0f;
+            modernCameraDragging_ = false;
+        }
+        if (modernCameraRefresh_ && AskCamera({.settle = true})) modernCameraRefresh_ = false;
         if (modernCameraTilt_ != 0.0f && AskCamera({.tilt = modernCameraTilt_})) modernCameraTilt_ = 0.0f;   // of a turn without a picture
         if (SimHiddenOver()) DoTemporarySimHiddenResume();   // the hold's end needs no turn: the city is asked, as for its start
         if (renderer_) renderer_->Draw();

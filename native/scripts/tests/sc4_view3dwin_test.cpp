@@ -1926,22 +1926,7 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
         pump();
         CHECK(native::g_heldFor == "tool:drive" && !queue.State().noHover);
         native::DropHeldInput();
-        // what is in the bridges' window (its slider, its list's scroll bar) goes by that window's name
-        auto* chooser = new cGZWin(&mgr);
-        auto* slider = new cGZWin(&mgr);
-        CHECK(chooser->Init() && slider->Init() && chooser->ChildAdd(slider) && app->ChildAdd(chooser));
-        chooser->SetID(0x0c525b9e);
-        slider->SetID(0x3000);
-        chooser->SetArea(700, 0, 800, 600);
-        slider->SetArea(0, 0, 100, 600);
-        Left(true, 750);
-        pump();
-        CHECK(native::g_heldFor == "window:0c525b9e" && platform::LeftAllowed(native::g_heldFor));
-        native::DropHeldInput();
-        CHECK(app->ChildRemove(chooser));
-        Left(false, 750);
-        pump();
-        // a tutorial that a cheat started: all input has the city, also what a window alone would hear, for a palette tells the tutorial that it opens
+        // a tutorial, were one to run here (cSC4TutorialSystem::DoMessage starts none): all input has the city, also what a window alone would hear, for a palette tells the tutorial that it opens
         const auto tutorial = [&](bool on) {
             const platform::CityExclusive own("test");
             host.router.active = on;
@@ -1950,7 +1935,7 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
         tutorial(true);
         Move(700);
         pump();
-        CHECK(native::g_heldFor == "tutorial" && platform::LeftAllowed(native::g_heldFor) && heard.empty());
+        CHECK(native::g_heldFor == "tutorial" && !platform::LeftAllowed(native::g_heldFor) && heard.empty());
         tutorial(false);
         CHECK(frames(done) && took(heard) == "app:move/0 ");
         // a command that a window posted needs the city: the key behind it waits for it, also where both go with the city
@@ -2663,6 +2648,9 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     CHECK(log.heard == "s:down s:move s:up s:down ");
     {   // the mouse leaves the view: the tools hear of it there too, after the move before it
         const auto takes = [&](std::uint32_t type, std::uint32_t flags) { return view.InputFree(cGZMessage{type, 20, 20, std::uint64_t{flags} << 16}); };
+        moderncamera::SetOn(true);   // the tilt adds up in the view until a picture is kept
+        CHECK(takes(kGZMsgMouseMove, 0x40));
+        moderncamera::SetOn(false);
         CHECK(takes(kGZMsgMouseExit, 0) && takes(kGZMsgMouseMove, 0x10) && takes(kGZMsgMouseMove, 0x20) && !takes(kGZMsgMouseWheel, 0) && takes(kGZMsgMouseDownR, 0));
         host.freeView = {2, 0};   // a step can make the view: the wheel needs no turn
         CHECK(takes(kGZMsgMouseWheel, 0));
@@ -4572,8 +4560,20 @@ int main() {
         CHECK(view->NeedsTurn() && view->GZPaint() && host.freeScrolls.size() == 2);   // stays, for the turn
         View3DWinTestAccess::Scrolling(*view) = false;
         CHECK(view->GZPaint() && !view->NeedsTurn());
-        host.modernCamera = true;   // the Mods window: a paint without the city asks for the turn that turns the camera over
-        CHECK(view->GZPaint() && view->NeedsTurn() && !moderncamera::On());
+        // The Mods window: a paint without the city asks the next step for the switch, in every paint until it is done, and never for a turn.
+        host.modernCamera = true;
+        CHECK(view->GZPaint() && !view->NeedsTurn() && host.freeCameras.empty() && !moderncamera::On());   // no step can make a view yet
+        host.freeView = {2, 0};
+        CHECK(view->GZPaint() && !view->NeedsTurn() && host.freeCameras.size() == 1 && host.freeCameras[0].on == true && !moderncamera::On());
+        host.freeView.reset();
+        moderncamera::SetOn(true);
+        view->ModernCameraZoom(1.0f);
+        CHECK(view->GZPaint() && !view->NeedsTurn() && host.freeCameras.size() == 1);
+        host.freeView = {2, 0};
+        CHECK(view->GZPaint() && view->GZPaint() && host.freeCameras.size() == 2 && host.freeCameras[1].settle && !host.freeCameras[1].on);
+        host.freeView.reset();
+        host.freeCameras.clear();
+        moderncamera::SetOn(false);
         host.withoutTurn = host.holdCityWork = false;
         CHECK(view->GZPaint() && moderncamera::On() && !view->NeedsTurn());
         host.modernCamera = false;

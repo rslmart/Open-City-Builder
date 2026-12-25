@@ -12,11 +12,13 @@
 // With the mod off nothing here changes a value: EffectivePitch answers the table angle it is given.
 #pragma once
 #include <algorithm>
+#include <atomic>
 #include <cfloat>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 
 namespace sc4::moderncamera {
 
@@ -36,9 +38,9 @@ constexpr float kMinimumMagnification = 0.001f;             // safety bounds of 
 constexpr float kMaximumMagnification = 10.0f;
 
 // The city's owner's: with the built-in mod "simthread" the drawing goes by its own camera (cSC4CameraControl::Mirror) and reads none
-// of it but `on`, which changes on the main thread only.
+// of it but whether it is on, which changes with the city.
+inline std::atomic<bool> g_on{false};   // the mod is on (the city view asks its host every frame)
 struct State {
-    bool on = false;            // the mod is on (the city view asks its host every frame)
     bool synced = false;        // `pitch` is the player's (the mod's anglesInitialized); until then the table angle shows
     bool classicHold = false;   // the region thumbnail is being drawn: the table angle shows
     float pitch = kDefaultPitch;
@@ -48,8 +50,8 @@ struct State {
 };
 inline State g_state;
 
-inline bool On() { return g_state.on; }
-inline bool Tilted() { return g_state.on && g_state.synced && !g_state.classicHold; }
+inline bool On() { return g_on.load(std::memory_order_relaxed); }
+inline bool Tilted() { return On() && g_state.synced && !g_state.classicHold; }
 // The camera's pitch at a zoom: `classic` (the table's angle) unless the player's pitch applies.
 inline float EffectivePitch(float classic) { return Tilted() ? g_state.pitch : classic; }
 // Moves whenever EffectivePitch may answer differently; the renderer's grid is laid out for one pitch.
@@ -80,9 +82,9 @@ inline void Reset() {
     PitchChanged(was);
 }
 inline void SetOn(bool on) {
-    if (on == g_state.on) return;
+    if (on == On()) return;
     const bool was = Tilted();
-    g_state.on = on;
+    g_on.store(on, std::memory_order_relaxed);
     ++g_state.switched;
     PitchChanged(was);
     if (on) Reset();
@@ -163,11 +165,14 @@ inline ZoomTarget ZoomInView(int zoom, float magnification, float wheelNotches, 
 
 // Port (built-in mod "simthread"): what the player asks of the camera without a turn; the next step does it (cSC43DRender::TakeViewMail).
 // Each is one of a key's (`level`, a shipped zoom level, which puts the magnification back to 1; `zoomBy` steps from the virtual zoom there
-// is then; `turnBy` quarter turns), a tilt and the wheel's notches. None joins another: each is held inside the limits by itself.
+// is then; `turnBy` quarter turns), a tilt and the wheel's notches, or one of the view's own: `settle` alone, as the end of all of them, and `on`,
+// the mod's switch, of which the last one counts. None of the others joins another: each is held inside the limits by itself.
 struct Ask {
     int zoomBy = 0, turnBy = 0, level = -1;
     float tilt = 0.0f, notches = 0.0f;
     int zoomMin = 0, zoomMax = 5;        // the view's limits
+    bool settle = false;
+    std::optional<bool> on = {};
 };
 // GetOnScreenZoomLevel: the doublings of on-screen size from stage 0 at magnification 1. `stagePixels` is
 // kViewportCellPixelWidth (the mod's kZoomStageLevels are the same ratios, measured). The mod also subtracts its ortho

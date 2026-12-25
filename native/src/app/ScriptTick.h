@@ -2,6 +2,9 @@
 // questions the simulation thread asks (app/ToolDialog.h), the input that no free path takes (Frame()), and the script server's tick. A script's commands reach the city and the windows, so the tick is the
 // main thread's: it takes the city for the tick alone, only while a script waits to go on. In a turn, and in every other frame, the script server
 // ticks in its old place.
+// The shipped game never comes here: none of its data starts a script on the script server (the advisors', the automata's and the tutorials' Lua
+// runs inside the systems that own it), only -LuaScript:, the cheat box's script command and the kit's "slua" do. Such a script takes the city
+// once in each frame until it ends, and needs it: each of its commands reaches the city or a window and hands its result back at once.
 #pragma once
 
 #include "gz/cGZMessageServer2.h"
