@@ -88,7 +88,7 @@ inline bool SameView(const ShadowView& a, const ShadowView& b) {
 
 // One draw per (texture, faded strength): DrawShadows sets the alpha reference per overlay to strength * falloff * threshold.
 // Where two shadows overlap, the first one drawn wins (the pass writes the depth and tests it with "less"): a soft edge drawn first
-// stays light in the other shadow. Port: the batches are drawn by their texture's resource id, the same in every run. The original
+// stays light in the other shadow. Port: the batches are drawn by their texture's resource id, the same in every run; inside one, by overlay slot. The original
 // draws shadow by shadow (cells row by row, a cell's newest first, Windows 0x00738390), which takes several times the draws.
 struct ShadowLook {
     std::uint64_t resource = 0;   // the texture's group and instance
