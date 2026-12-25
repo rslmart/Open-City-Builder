@@ -1,8 +1,18 @@
-// Where the automata are drawn between two steps (built-in mod "simthread", port). Not connected yet: only
-// scripts/tests/render_movingplaces_test.cpp runs it, over what the script word `motionlog` recorded, and compares other rules with it.
+// Where the automata are drawn between two steps (built-in mod "simthread", port). The main thread's: MoverDrawing asks where it takes a packet
+// and once for each picture. scripts/tests/render_movingplaces_test.cpp compares the timing rule with others, over what the script word
+// `motionlog` recorded.
 //
 // A step's packet has a row per automaton (MovingRow.h). Each goes from where it is drawn when the packet is taken to its new place, all by one
 // fraction of one time (MovingTime). Nothing is carried further than its newest place, so nothing runs back by itself.
+//
+// What happens then:
+// - The mod off, lockstep, a tutorial city: the packets have no rows. That clears all, and so does a city that ends or comes (MoverDrawing::Drop).
+// - A pause: the steps go on and move nothing. What a step does not move arrives when it would have (Thing::hurry), and from then on nothing moves.
+// - It goes on again: each starts anew from its newest place, where it stands. A gap over kAnew between two steps (a stall) starts the time anew too.
+// - A packet for the camera alone (a scroll, a zoom, a turn: no animation tick since the last one): everything goes on as it was.
+// - A picture without a new packet: the main loop draws the view in every frame, and the fraction goes on with the clock. At 1 all stand, and the
+//   pictures are again what the packet has.
+// - A new automaton, one that was put somewhere else (MovingPlace::relocations), a way over kJump, a driven or followed one (kNow): there at once.
 #pragma once
 
 #include <algorithm>
@@ -40,6 +50,8 @@ public:
         stamp_ = stamp;
         any_ = true;
     }
+    double Delay() const { return delay_; }
+    double End() const { return end_; }
     float Fraction(double now) const { return now >= end_ ? 1.0f : now <= start_ ? 0.0f : static_cast<float>((now - start_) / (end_ - start_)); }
 
 private:
@@ -53,13 +65,18 @@ private:
 struct MovingShift {
     float pivot[3] = {}, to[3] = {};
     float axis[3] = {}, cosine = 1.0f;   // the shortest turn from the newest heading to the drawn one: the axis has the sine's length
-    void Apply(const float (&p)[3], float (&out)[3]) const {
-        const float r[3] = {p[0] - pivot[0], p[1] - pivot[1], p[2] - pivot[2]};
+    bool moves = false;                  // else it stands where the packet has it
+    void Turn(const float (&r)[3], float (&out)[3]) const {
         const float along = (axis[0] * r[0] + axis[1] * r[1] + axis[2] * r[2]) / (1.0f + cosine);
         for (int i = 0; i < 3; ++i) {
             const int j = (i + 1) % 3, k = (i + 2) % 3;
-            out[i] = to[i] + cosine * r[i] + axis[j] * r[k] - axis[k] * r[j] + axis[i] * along;
+            out[i] = cosine * r[i] + axis[j] * r[k] - axis[k] * r[j] + axis[i] * along;
         }
+    }
+    void Apply(const float (&p)[3], float (&out)[3]) const {
+        const float r[3] = {p[0] - pivot[0], p[1] - pivot[1], p[2] - pivot[2]};
+        Turn(r, out);
+        for (int i = 0; i < 3; ++i) out[i] += to[i];
     }
 };
 
@@ -73,10 +90,13 @@ public:
     // A packet is taken. `ticks` is its count of animation ticks (MovingTicks): one with the count of the packet before is the same step seen by
     // another view, so everything goes on as it was.
     void Take(const std::vector<MovingPlace>& rows, double now, double stamp, std::uint32_t ticks) {
+        if (rows.empty()) return Clear();
         const bool step = !any_ || ticks != ticks_;
         const float fraction = time_.Fraction(now);   // the way so far
         any_ = true;
         ticks_ = ticks;
+        if (step) time_.Step(now, stamp);
+        const double end = time_.End();
         before_.swap(things_);
         things_.clear();
         for (const MovingPlace& row : rows) {
@@ -87,12 +107,19 @@ public:
             std::copy(row.heading, row.heading + 3, thing.to.heading);
             Unit(thing.to.heading);
             thing.from = thing.to;
+            thing.end = end;
             const Thing* was = (row.flags & MovingPlace::kNow) != 0 ? nullptr : Find(before_, row.number);
             if (was && was->relocations == row.relocations) {
+                const bool stays = Same(was->to, thing.to);
                 if (!step) {
-                    if (std::equal(was->to.place, was->to.place + 3, row.place)) thing.from = was->from;
+                    if (stays) thing = *was;
                 } else if (const Pose drawn = Between(*was, fraction); Near(drawn.place, row.place)) {
                     thing.from = drawn;
+                    if (stays && was->end < end) {   // it arrives when it would have
+                        thing.end = was->end;
+                        if (now < was->end) thing.hurry = static_cast<float>((end - now) / (was->end - now));
+                        else thing.from = thing.to;
+                    }
                 }
             }
             things_.push_back(thing);
@@ -105,16 +132,20 @@ public:
             while (table_[at] != 0) at = (at + 1) & (size - 1);
             table_[at] = static_cast<std::uint32_t>(i) + 1;
         }
-        if (step) time_.Step(now, stamp);
     }
+    void Clear() { *this = MovingPlacesBy(Time{}); }
 
     struct Pose { float place[3] = {}, heading[3] = {}; };
     float Fraction(double now) const { return time_.Fraction(now); }   // one for the whole picture
+    double Delay() const { return time_.Delay(); }
+    std::size_t Bytes() const { return (things_.capacity() + before_.capacity()) * sizeof(Thing) + table_.capacity() * sizeof table_[0]; }
     Pose At(std::size_t row, float fraction) const { return Between(things_[row], fraction); }
     MovingShift Shift(std::size_t row, float fraction) const {
         const Thing& thing = things_[row];
-        const Pose drawn = Between(thing, fraction);
         MovingShift shift;
+        if (fraction * thing.hurry >= 1.0f || Same(thing.from, thing.to)) return shift;
+        const Pose drawn = Between(thing, fraction);
+        shift.moves = true;
         std::copy(thing.to.place, thing.to.place + 3, shift.pivot);
         std::copy(drawn.place, drawn.place + 3, shift.to);
         const float *a = thing.to.heading, *b = drawn.heading;
@@ -124,13 +155,24 @@ public:
         }
         return shift;
     }
+    // Every row's for one picture; none while all stand.
+    void Shifts(float fraction, std::vector<MovingShift>& out) const {
+        out.clear();
+        if (fraction >= 1.0f) return;
+        bool moves = false;
+        for (std::size_t i = 0; i < things_.size(); ++i) moves |= out.emplace_back(Shift(i, fraction)).moves;
+        if (!moves) out.clear();
+    }
 
 private:
     struct Thing {
         std::uint32_t number = 0;
         std::uint8_t relocations = 0;
         Pose from, to;
+        double end = 0.0;     // when it is there: a step that did not move it changes nothing about that,
+        float hurry = 1.0f;   // so of the way that is left it has done so many times the picture's fraction
     };
+    static bool Same(const Pose& a, const Pose& b) { return std::equal(a.place, a.place + 3, b.place) && std::equal(a.heading, a.heading + 3, b.heading); }
     static float Dot(const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
     static void Unit(float (&v)[3]) {
         const float length = std::sqrt(Dot(v, v));
@@ -141,6 +183,7 @@ private:
         return Dot(d, d) <= kJump * kJump;
     }
     static Pose Between(const Thing& thing, float f) {
+        f *= thing.hurry;
         if (f >= 1.0f) return thing.to;
         Pose out = thing.to;
         for (int i = 0; i < 3; ++i) out.place[i] = thing.from.place[i] + (thing.to.place[i] - thing.from.place[i]) * f;

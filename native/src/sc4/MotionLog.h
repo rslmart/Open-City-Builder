@@ -33,7 +33,7 @@ public:
         std::uint32_t packet = 0;             // its place in the list of packets
         std::uint32_t first = 0, count = 0;   // its things
         std::uint32_t others = 0;             // models drawn that belong to no automaton
-        std::uint32_t spare[2] = {};
+        float fraction = 0.0f, delay = 0.0f;  // how much of the way is drawn (render/scene/MovingPlaces.h), and MovingTime's delay, ms
     };
     struct Thing {   // a model of an automaton
         std::uint32_t number = 0, type = 0;
@@ -84,9 +84,9 @@ public:
         ++packetCount_;
     }
     // A picture is drawn from the packet that was taken last. Whether its models are to be told of (Drawn).
-    bool Draws() {
+    bool Draws(float fraction = 1.0f, double delay = 0.0) {
         if (!On() || full_ || !any_ || pictureCount_ == pictures_.size()) return false;
-        pictures_[pictureCount_++] = {platform::PerfNowMs(), taken_, static_cast<std::uint32_t>(thingCount_)};
+        pictures_[pictureCount_++] = {platform::PerfNowMs(), taken_, static_cast<std::uint32_t>(thingCount_), 0, 0, fraction, static_cast<float>(delay)};
         return true;
     }
     // One of them was handed to the graphics card, with something to draw; at: there; from: where the packet has it (null, both: unknown).

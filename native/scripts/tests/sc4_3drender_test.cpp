@@ -262,6 +262,7 @@ struct FakeModel final : s3d::cIS3DModelInstance, IKeptDraw {
 struct FakeCar final : cIGZUnknown {   // an automaton
     scene::MovingMark mark;
     FakeModel *model = nullptr, *copy = nullptr;
+    std::uint8_t flags = 0;
     bool QueryInterface(std::uint32_t, void**) override { return false; }
     std::uint32_t AddRef() override { return 2; }
     std::uint32_t Release() override { return 1; }
@@ -285,6 +286,7 @@ struct FakeMovers final : IMoverModels {
     scene::MovingMark* ReadPlace(cIGZUnknown* owner, scene::MovingPlace& out, const s3d::cIS3DModelInstance*& copy) override {
         FakeCar& car = *dynamic_cast<FakeCar*>(owner);
         out.type = static_cast<std::uint32_t>(car.model->id);
+        out.flags = car.flags;
         std::copy_n(car.model->transform.translation, 3, out.place);
         copy = car.copy;
         return &car.mark;
@@ -305,6 +307,28 @@ struct FakeMovers final : IMoverModels {
 
 // What the motion log holds after the moving view's test: read back from its file. In the last two pictures `silent` draws nothing, and
 // `copy`, which has no owner, is the see-through copy of the last car.
+// How far along x from its packet's place the last picture drew each type.
+std::map<std::uint32_t, float> DrawnMoves(const sc4::MotionLog& log) {
+    using Log = sc4::MotionLog;
+    const std::string path = (std::filesystem::temp_directory_path() / ("motionlog-" + std::to_string(getpid()))).string();
+    CHECK(log.Write(path));
+    std::ifstream in(path, std::ios::binary);
+    const std::string bytes(std::istreambuf_iterator<char>(in), {});
+    std::filesystem::remove(path);
+    std::uint32_t counts[3] = {};
+    std::memcpy(counts, bytes.data() + 8, 12);
+    Log::Picture last;
+    const std::size_t pictures = 24 + counts[0] * sizeof(Log::Packet), things = pictures + counts[1] * sizeof last;
+    std::memcpy(&last, bytes.data() + things - sizeof last, sizeof last);
+    std::map<std::uint32_t, float> moves;
+    for (std::uint32_t i = 0; i < last.count; ++i) {
+        Log::Thing thing;
+        std::memcpy(&thing, bytes.data() + things + (last.first + i) * sizeof thing, sizeof thing);
+        moves[thing.type] = thing.drawn[0] - thing.packet[0];
+    }
+    return moves;
+}
+
 void CheckMotionFile(const sc4::MotionLog& log, std::size_t inView, const std::vector<FakeCar>& cars, const FakeModel& silent, const FakeModel& copy) {
     using Log = sc4::MotionLog;
     const std::string path = (std::filesystem::temp_directory_path() / ("motionlog-" + std::to_string(getpid()))).string();
@@ -4209,7 +4233,7 @@ int main() {
                         return count;
                     };
                     const auto tickAndPublish = [&] {
-                        ++scene::movingTicks.count;
+                        scene::movingTicks = {scene::movingTicks.count + 1, platform::PerfNowMs()};
                         publish();
                     };
                     motion.Start(5, 1000);
@@ -4247,6 +4271,86 @@ int main() {
                     CheckMotionFile(motion, inView, cars, models[8], models[10]);
                     motion.Stop();
                     CHECK(!motion.On() && motion.Packets() == 0);
+                    {   // between two steps: pictures without a new packet move the cars that are on their way, and stand when they are there
+                        cars.back().copy = nullptr;
+                        FakeModel *car = nullptr, *walker = nullptr;
+                        for (std::size_t i = 10; i < 30; ++i) {   // those in view
+                            if (i % 5 == 0 || !models[i].customData) continue;
+                            if (models[i].look == FakeModel::kPlain && models[i].attributes.flags == 0) car = &models[i];
+                            if (models[i].look == FakeModel::kSprite && models[i].attributes.flags == 0) walker = &models[i];
+                        }
+                        CHECK(car && walker);
+                        const auto drive = [&](float metres) {
+                            for (FakeModel* m : {car, walker}) place(*m, m->transform.translation[0] + metres, m->transform.translation[2]), render->MoveModel(m);
+                        };
+                        const auto edge = [&](const FakeModel& m) {   // the driver's place of its models (a log line has it), and whether it is what the packet has
+                            const scene::MoverDrawing& drawing = render->Movers()->drawing;
+                            const scene::MoverPicture& in = drawing.link.Current().body;
+                            for (const scene::Moving& moving : in.moving) {
+                                if (moving.row == 0 || in.places[moving.row - 1].type != static_cast<std::uint32_t>(m.id)) continue;
+                                const scene::MovingShift* shift = drawing.ShiftOf(moving);
+                                return shift ? shift->to[0] : in.places[moving.row - 1].place[0];
+                            }
+                            return -1.0f;
+                        };
+                        step([&] { drive(1.0f), tickAndPublish(); });
+                        CHECK(render->TakesStep() && !frame(false));
+                        while (render->Movers()->drawing.fraction < 1.0f) {
+                            CHECK(!frame(false));
+                            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                        }
+                        CHECK(!frame(false));
+                        const std::string stood = shown();
+                        const float from[2] = {edge(*car), edge(*walker)};
+                        motion.Start(5, 1000);
+                        step([&] { drive(8.0f), tickAndPublish(); });
+                        CHECK(render->TakesStep() && !frame(false) && edge(*car) == from[0] && edge(*walker) == from[1]);   // it goes on from where it is
+                        std::map<std::uint32_t, float> moves = DrawnMoves(motion);   // what the graphics card was handed
+                        CHECK(moves.size() > 2 && std::erase_if(moves, [&](const auto& m) { return std::fabs(m.second + 8.0f) < 1e-3f; }) == 2);
+                        CHECK(!moves.contains(static_cast<std::uint32_t>(car->id)) && !moves.contains(static_cast<std::uint32_t>(walker->id)));
+                        motion.Stop();
+                        std::set<std::string> on;
+                        float was = from[0];
+                        bool turned = false;
+                        while (render->Movers()->drawing.fraction < 1.0f) {
+                            std::this_thread::sleep_for(std::chrono::milliseconds(3));
+                            CHECK(!frame(false) && edge(*car) > was && std::fabs(edge(*car) - from[0] - (edge(*walker) - from[1])) < 1e-2f);
+                            was = edge(*car);
+                            on.insert(shown());
+                            if (!std::exchange(turned, true)) {   // a packet for the view alone in the middle: nothing starts again
+                                step(publish);
+                                CHECK(render->TakesStep());
+                            }
+                        }
+                        CHECK(on.size() >= 4 && was == car->transform.translation[0] && !on.contains(stood));   // each picture was another one
+                        const std::string there = shown();
+                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                        CHECK(!frame(false) && shown() == there);   // and no more
+                        CHECK(frame(true) && shown() == there);     // what the city itself shows
+                        // The driven car has no delay.
+                        cars[static_cast<std::size_t>(car - models.data())].flags = scene::MovingPlace::kDriven;
+                        step([&] { drive(-8.0f), tickAndPublish(); });
+                        CHECK(render->TakesStep() && !frame(false) && edge(*car) == car->transform.translation[0] && edge(*walker) != walker->transform.translation[0]);
+                        // One that has just left the view is lit: it is drawn on its way out. Further out none is.
+                        step([&] {
+                            std::size_t n = 0;
+                            for (std::size_t i = 60; i < 100; ++i)
+                                if (models[i].owner && models[i].customData) place(models[i], 2900.0f + 28.0f * static_cast<float>(n++), 2200.0f), render->MoveModel(&models[i]);
+                            tickAndPublish();
+                        });
+                        CHECK(render->TakesStep() && !frame(false));
+                        const scene::MoverPicture& in = render->Movers()->drawing.link.Current().body;
+                        int near = 0, far = 0, wrong = 0;
+                        for (const scene::Moving& m : in.moving) {
+                            const auto* element = m.kind == scene::Moving::Kind::Plain && m.row != 0 ? cars[in.places[m.row - 1].type - 1].model->customData : nullptr;
+                            if (!element || (in.movers[m.at].attributes.flags & 4u) != 0) continue;
+                            const auto& e = *static_cast<const SC43DGridElement*>(element);
+                            const auto within = [&](int by) { return e.x0 <= in.madeX1 + by && e.x1 >= in.madeX0 - by && e.z0 <= in.madeZ1 + by && e.z1 >= in.madeZ0 - by; };
+                            const bool isLit = in.movers[m.at].light.from != scene::TakenLight::From::Global;
+                            near += !within(0) && within(1), far += !within(1), wrong += isLit != within(1);
+                        }
+                        CHECK(near > 0 && far > 0 && wrong == 0);
+                    }
                     for (FakeModel& m : models) m.owner = nullptr;
                     published = 1;
                     // ... and the city closes before it is taken

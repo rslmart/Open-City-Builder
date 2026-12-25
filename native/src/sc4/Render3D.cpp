@@ -3530,22 +3530,22 @@ void cSC43DRender::DrawCopiedView() {
     scene::MoverDrawing& drawing = movers_->drawing;
     // The tape plays from the ground's prepared arrays, not from copies: they are rebuilt only once a step's picture is taken
     // (TakesStep), and that one asks for them when it is drawn.
-    [[maybe_unused]] const bool fresh = drawing.Acquire();
+    [[maybe_unused]] const bool fresh = drawing.Acquire(begin);
     assert(fresh);   // published just now on this thread, and whole (cMoverScene::Publish)
     sc4::motionLog.Taken(drawing.link.Current().body);
     taken_ = made_.load();
-    drawing.Walk();
+    drawing.Walk(begin);
     DrawFromPacket();
     movingStats.drawMs = platform::PerfNowMs() - begin;
     drawContext_->AdoptCamera(GetCamera());   // it drew with the packet's copies
 }
 
 // A step's packets, the ground's being taken (PlotFrame). They name each other: a picture is of one step or is not taken.
-void cSC43DRender::TakeStep() {
+void cSC43DRender::TakeStep(double now) {
     AcquireStatics();
     const scene::MoverPicture& next = movers_->drawing.link.Next().body;
     if (next.statics == statics_->drawing.link.Current().mark && (!ground_ || next.ground == ground_->link.Current().body.serial)) {
-        movers_->drawing.Acquire();
+        movers_->drawing.Acquire(now);
         sc4::motionLog.Taken(movers_->drawing.link.Current().body);
     } else {
         ++statics_->broken;
@@ -3599,7 +3599,7 @@ bool cSC43DRender::DrawKept() {
     const platform::CityFreePart part;
     ++drawCounter_;
     if (takes) {
-        TakeStep();
+        TakeStep(begin);
         platform::StallPoint(platform::StallAt::Draw);   // before the city may make the next one (below)
         const scene::MoverPicture& taken = movers_->drawing.link.Current().body;
         keptShakeX_ = taken.shake[0];
@@ -3632,7 +3632,7 @@ bool cSC43DRender::DrawKept() {
         quadGrid_->GetQuadrantsOfScreenRect(visible, picture.x0, picture.z0, picture.x1, picture.z1);
         if (picture.x0 < made.left || picture.z0 < made.top || picture.x1 > made.right || picture.z1 > made.bottom) ++movingStats.beyond;
     }
-    movers_->drawing.Walk();
+    movers_->drawing.Walk(begin);   // every picture moves what is on its way (render/scene/MovingPlaces.h); its frame's work before this is of uneven length
     DrawFromPacket();
     if (!(asked == keptKey_)) drawContext_->SetZoomAndRotation(asked.zoom, asked.rotation);
     if (enabled != keptStored_) mbBackingStoreEnabled = enabled;
@@ -3873,6 +3873,9 @@ void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3D
                     const std::uint32_t place = movers_->Meet(element->mover, element->model, shown, picture, first);
                     picture.order.push_back(place);
                     if (!first) continue;
+                    // an automaton that has left the view by now is still drawn on its way out of it (MoverDrawing::Walk): it gets its light
+                    if (!shown && movers_->MetAutomaton() && element->x0 <= x1 + 1 && element->x1 >= x0 - 1 && element->z0 <= z1 + 1 && element->z1 >= z0 - 1)
+                        movers_->MetInView();
                     scene::Moving& moving = picture.moving[place];
                     moving.list = (flags & 0x1) != 0 ? 2 : (flags & 0x100) != 0 ? 1 : 0;
                     moving.x0 = element->x0;
@@ -3952,7 +3955,7 @@ int cSC43DRender::RecordPasses(std::vector<RecordedModel>& models, int pass, sce
 // Without the city: DrawDynamicView's draws, and the view objects' around them.
 void cSC43DRender::DrawFromPacket() {
     scene::MoverPicture& picture = movers_->drawing.link.Current().body;
-    const bool logs = sc4::motionLog.Draws();
+    const bool logs = sc4::motionLog.Draws(movers_->drawing.fraction, movers_->drawing.places.Delay());
     ShiftToStore(picture);
     drawContext_->SetViewProjection(picture.viewProjection);
     picture.tape.Play(*drawContext_, picture.before);
@@ -4008,9 +4011,12 @@ bool cSC43DRender::DrawMovingModel(scene::MoverDrawing::Entry& entry, scene::Mov
             const scene::Mover& mover = picture.movers[entry.model->at];
             const scene::MoverResource* resource = movers_->drawing.link.Find(mover.handle);
             if (!resource) break;
+            const scene::MovingShift* const shift = movers_->drawing.ShiftOf(*entry.model);
+            const cS3DTransform moved = shift ? scene::Shifted(mover.transform, *shift) : cS3DTransform{};
+            const cS3DTransform& transform = shift ? moved : mover.transform;
             scene::PreparedModel prepared;
-            scene::PrepareModel(picture.view, mover.transform, mover.largestExtent, prepared);
-            drawContext_->SubmitModel(prepared, mover.transform, nullptr, resource->meshes.data(), resource->materials.data(),
+            scene::PrepareModel(picture.view, transform, mover.largestExtent, prepared);
+            drawContext_->SubmitModel(prepared, transform, nullptr, resource->meshes.data(), resource->materials.data(),
                                       static_cast<int>(resource->meshes.size()), mover.attributes, false, &mover.light, resource->textures.data());
             if constexpr (kLogs)
                 if (prepared.drawn && !resource->meshes.empty()) sc4::motionLog.Drawn(picture, *entry.model, drawContext_->ModelTransform().translation, mover.transform.translation);
@@ -4018,7 +4024,10 @@ bool cSC43DRender::DrawMovingModel(scene::MoverDrawing::Entry& entry, scene::Mov
             break;
         }
         case Kind::Sprite: {
-            const scene::Sprite& sprite = picture.sprites[entry.model->at];
+            const scene::MovingShift* const shift = movers_->drawing.ShiftOf(*entry.model);
+            const scene::Sprite& stands = picture.sprites[entry.model->at];
+            const scene::Sprite moved = shift ? scene::Shifted(stands, *shift) : scene::Sprite{};
+            const scene::Sprite& sprite = shift ? moved : stands;
             drawContext_->SubmitSprite(sprite);
             if constexpr (kLogs) sc4::motionLog.Drawn(picture, *entry.model, sprite);
             ++movingStats.models;

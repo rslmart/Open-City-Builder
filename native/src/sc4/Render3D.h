@@ -937,7 +937,7 @@ private:
     void TakeCopies(std::optional<platform::CityFreePart>& part, const std::vector<cRZRect>& places, bool settlesShake);
     void LoadCells(const std::vector<cRZRect>& places);
     std::uint32_t StaticNumber(s3d::cIS3DModelInstance* model);   // plus one; 0: it is not in the static view
-    void TakeStep();
+    void TakeStep(double now);
     bool DrawKeptStatics(bool takes);
     void DrawStaticPart(bool cleanup, bool dirty);
     bool CleanupIsDue();

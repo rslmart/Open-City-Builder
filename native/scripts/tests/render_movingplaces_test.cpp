@@ -32,31 +32,14 @@ using scene::MovingPlace;
 using scene::MovingPlaces;
 using scene::MovingPlacesBy;
 
-// The other rules.
-struct RuledTime {
-    enum class By {
-        Mean,      // `share` of the mean of the last four times between two packets, from when it is taken
-        Longest,   // the same of the longest of the four
-        Stamp,     // it is there `ms` after its step's time stamp
-    };
-    By by = By::Mean;
-    double share = 1.0, ms = 0.0;
-    double gaps[4] = {}, taken = 0.0, start = 0.0, end = 0.0;
-    int count = -1;
-
-    void Step(double now, double stamp) {
-        if (count < 0) count = 0;
-        else if (now - taken <= 500.0) gaps[count++ % 4] = now - taken;
-        const int kept = std::min(count, 4);
-        double sum = 0.0, longest = 0.0;
-        for (int i = 0; i < kept; ++i) sum += gaps[i], longest = std::max(longest, gaps[i]);
-        const double gap = kept == 0 ? 100.0 : by == By::Mean ? sum / kept : longest;
-        start = taken = now;
-        end = by == By::Stamp ? std::max(stamp + ms, now + 33.0) : now + std::clamp(share * gap, 33.0, 250.0);
-    }
+// Another rule: it is there `ms` after its step's time stamp.
+struct FixedTime {
+    double ms = 100.0, start = 0.0, end = 0.0;
+    double End() const { return end; }
+    void Step(double now, double stamp) { start = now, end = std::max(stamp + ms, now + 33.0); }
     float Fraction(double now) const { return now >= end ? 1.0f : now <= start ? 0.0f : static_cast<float>((now - start) / (end - start)); }
 };
-using RuledPlaces = MovingPlacesBy<RuledTime>;
+using RuledPlaces = MovingPlacesBy<FixedTime>;   // there 100 ms after the stamp: easy to reckon with
 
 bool Close(float a, float b, float by = 1e-3f) { return std::fabs(a - b) <= by; }
 MovingPlace Row(std::uint32_t number, float x, float z = 0.0f, float hx = 1.0f, float hz = 0.0f) {
@@ -68,7 +51,6 @@ MovingPlace Row(std::uint32_t number, float x, float z = 0.0f, float hx = 1.0f, 
     row.heading[2] = hz;
     return row;
 }
-constexpr RuledTime kHundred{RuledTime::By::Stamp, 1.0, 100.0};   // there 100 ms after the stamp: easy to reckon with
 template <class Time> float X(const MovingPlacesBy<Time>& places, double now, std::size_t row = 0) { return places.At(row, places.Fraction(now)).place[0]; }
 
 // Even, late, early and left-out packets: the car is always between where it was and its newest place, and never goes back.
@@ -94,7 +76,7 @@ void NeverBack() {
 }
 
 void Relocated() {
-    RuledPlaces places(kHundred);
+    RuledPlaces places;
     double now = 0.0;
     std::uint32_t ticks = 0;
     const auto take = [&](const MovingPlace& row) {
@@ -121,7 +103,7 @@ void Relocated() {
 
 // Many come and go in another order: each goes on from its own place.
 void ManyNumbers() {
-    RuledPlaces places(kHundred);
+    RuledPlaces places;
     std::vector<MovingPlace> rows;
     for (std::uint32_t n = 1; n <= 3000; ++n) rows.push_back(Row(n * 5, static_cast<float>(n)));
     places.Take(rows, 0.0, 0.0, 1);
@@ -138,7 +120,7 @@ void ManyNumbers() {
 
 // A packet that was made for the view alone does not start the time again.
 void ViewOnly() {
-    RuledPlaces places(kHundred);
+    RuledPlaces places;
     places.Take({Row(1, 0.0f), Row(2, 0.0f)}, 0.0, 0.0, 1);
     places.Take({Row(1, 10.0f), Row(2, 20.0f)}, 100.0, 100.0, 2);
     CHECK(Close(X(places, 150.0), 5.0f));
@@ -147,8 +129,8 @@ void ViewOnly() {
     CHECK(Close(X(places, 175.0), 15.0f) && Close(X(places, 200.0), 20.0f));
     places.Take({Row(2, 22.0f)}, 210.0, 100.0, 2);   // no tick moved it: it was put there
     CHECK(X(places, 210.0) == 22.0f);
-    // The same car with and without such packets, by a rule that counts from when a packet is taken.
-    RuledPlaces with({RuledTime::By::Mean, 1.15}), without({RuledTime::By::Mean, 1.15});
+    // The same car with and without such packets, by the game's rule.
+    MovingPlaces with, without;
     int differs = 0;
     for (std::uint32_t k = 1; k <= 20; ++k) {
         const double now = k * 100.0;
@@ -163,9 +145,153 @@ void ViewOnly() {
     CHECK(differs == 0);
 }
 
+// A pause: the steps go on with their ticks and move nothing, or only another one. The car arrives when it would have, on the same way, and does
+// not move any more. When it goes on it starts from there. A gap (a stall) starts the time anew: with the longest delay.
+void Pauses() {
+    for (const float other : {0.0f, 1.0f}) {   // what the other one moves in a step of the pause
+        MovingPlaces places, without;
+        double now = 0.0;
+        float x = 0.0f, z = 0.0f;
+        std::uint32_t ticks = 0;
+        const auto take = [&] {
+            now += 33.0;
+            places.Take({Row(1, x), Row(2, 5.0f, z)}, now, now - 10.0, ++ticks);
+        };
+        for (int i = 0; i < 10; ++i) x += 1.0f, take();
+        without = places;
+        const double there = now - 10.0 + places.Delay();
+        CHECK(X(places, now) < x && there > now + 33.0);
+        std::vector<scene::MovingShift> shifts;
+        for (int i = 0; i < 40; ++i) {
+            z += other;
+            take();
+            for (const double at : {now, now + 16.0}) {
+                CHECK(Close(X(places, at), X(without, at)) && (at < there || X(places, at) == x));
+                places.Shifts(places.Fraction(at), shifts);
+                CHECK(shifts.empty() == (at >= there && other == 0.0f) && (shifts.empty() || shifts[0].moves == (at < there)));
+            }
+        }
+        x += 1.0f;
+        take();
+        CHECK(X(places, now) == x - 1.0f && X(places, now + 5.0) > x - 1.0f && X(places, now + 5.0) < x);
+        now += 600.0;
+        x += 1.0f;
+        take();
+        CHECK(X(places, now) == x - 1.0f && places.Delay() == scene::MovingTime::kLongest && places.Fraction(now + 230.0) < 1.0f && places.Fraction(now + 240.0) == 1.0f);
+    }
+}
+
+// A packet without rows (the mod goes off, a tutorial city): nothing is remembered, neither a place nor the time.
+void Cleared() {
+    MovingPlaces places;
+    for (std::uint32_t k = 1; k <= 3; ++k) places.Take({Row(1, static_cast<float>(k))}, k * 200.0, k * 200.0, k);
+    CHECK(X(places, 600.0) < 2.1f && places.Delay() > 0.0);
+    places.Take({}, 610.0, 600.0, 3);
+    CHECK(places.Fraction(610.0) == 1.0f && places.Delay() == 0.0);
+    places.Take({Row(1, 4.0f)}, 620.0, 620.0, 4);
+    CHECK(X(places, 620.0) == 4.0f);
+}
+
+// The delay in numbers: 10 ms more than the longest of the last four waits, which it falls back from by a tenth; a stall is none of them.
+void Delays() {
+    scene::MovingTime time;
+    double now = 0.0;
+    const auto step = [&](double gap, double old = 10.0) {
+        now += gap;
+        time.Step(now, now - old);
+        return time.Delay();
+    };
+    for (int i = 0; i < 40; ++i) step(40.0);
+    CHECK(Close(static_cast<float>(step(40.0)), 60.0f) && step(100.0) == 120.0);   // 40 and 100 from step to step, 10 from the stamp
+    for (int i = 0; i < 3; ++i) CHECK(step(40.0) == 120.0);
+    CHECK(step(40.0) == 116.0 && step(40.0) == 112.0);
+    CHECK(step(600.0) == scene::MovingTime::kLongest && step(40.0) == 246.0);
+    step(40.0, 240.0);   // it is late: there is a little time left all the same
+    CHECK(time.Fraction(now + 32.0) < 1.0f && time.Fraction(now + 33.0) == 1.0f);
+}
+
+// The drawing's walk over a packet: 20 x 1 quadrants of 32 m along x of which 5 to 9 are in view, cars in them that drove 30 m.
+struct Road {
+    scene::MoverDrawing drawing{1u << 20};
+    double now = 1000.0;
+    std::uint32_t ticks = 0;
+    struct Car { std::uint32_t number; float x; scene::Moving::Kind kind = scene::Moving::Kind::Plain; std::uint32_t list = 0; };
+    void Take(const std::vector<Car>& cars, bool step = true) {
+        scene::MoverPicture& in = drawing.link.PacketBody();
+        in.Clear();
+        in.x0 = 5, in.x1 = 9, in.z0 = in.z1 = 0;
+        in.projection[0] = 0.001f;   // farther along x is nearer
+        std::vector<std::vector<std::uint32_t>> held(20);
+        for (const Car& car : cars) {
+            scene::Moving& m = in.moving.emplace_back();
+            m.kind = car.kind;
+            m.list = static_cast<std::uint8_t>(car.list);
+            m.box = {{car.x - 4.0f, 0.0f, 0.0f}, {car.x + 4.0f, 2.0f, 2.0f}};
+            m.x0 = static_cast<int>(m.box.min[0] / 32.0f);
+            for (int q = m.x0; q <= static_cast<int>(m.box.max[0] / 32.0f); ++q) held[static_cast<std::size_t>(q)].push_back(static_cast<std::uint32_t>(in.moving.size()) - 1);
+            if (car.number == 0) continue;
+            in.places.push_back(Row(car.number, car.x));
+            m.row = static_cast<std::uint32_t>(in.places.size());
+        }
+        for (int q = 0; q < 20; ++q) {
+            const auto begin = static_cast<std::uint32_t>(in.order.size());
+            in.order.insert(in.order.end(), held[static_cast<std::size_t>(q)].begin(), held[static_cast<std::size_t>(q)].end());
+            if (in.order.size() != begin) in.quadrants.push_back({q, 0, begin, static_cast<std::uint32_t>(in.order.size())});
+        }
+        in.ticks = {ticks += step, now};
+        drawing.link.Publish();
+        CHECK(drawing.Acquire(now));
+    }
+    std::vector<std::uint32_t> Drawn(double at, int list = 0) {   // the cars' numbers in their order
+        drawing.Walk(at);
+        std::vector<std::uint32_t> out;
+        const scene::MoverPicture& in = drawing.link.Current().body;
+        for (const auto& entry : drawing.lists[list]) out.push_back(entry.model->row ? in.places[entry.model->row - 1].number : 0);
+        return out;
+    }
+};
+void Walks() {
+    using Numbers = std::vector<std::uint32_t>;
+    using Kind = scene::Moving::Kind;
+    Road road;
+    road.Take({{1, 200.0f}, {2, 240.0f}, {3, 150.0f}, {4, 310.0f}, {5, 310.0f, Kind::Recorded}, {0, 330.0f}, {6, 260.0f, Kind::Sprite}, {7, 319.0f}});
+    CHECK(road.Drawn(road.now) == Numbers({7, 4, 5, 6, 2, 1}));   // the first packet: all where it has them
+    const double taken = road.now += 1.0;
+    // 1 passes 2. 3 comes into the view, 4 and 5 leave it; what stands beyond its edge stays out. 7 goes over the edge and has two quadrants.
+    road.Take({{1, 230.0f}, {2, 215.0f}, {3, 180.0f}, {4, 340.0f}, {5, 340.0f, Kind::Recorded}, {0, 330.0f}, {6, 280.0f, Kind::Sprite}, {7, 323.0f}});
+    CHECK(road.Drawn(taken) == Numbers({7, 4, 6, 2, 1, 3}) && road.drawing.fraction == 0.0f);   // by where they are drawn. 5's calls are written down
+    CHECK(road.Drawn(taken + 95.0) == Numbers({4, 7, 6, 1, 2, 3}));
+    const scene::MovingShift* shift = road.drawing.ShiftOf(road.drawing.link.Current().body.moving[0]);
+    CHECK(shift && shift->to[0] > 225.0f && shift->to[0] < 230.0f && !road.drawing.ShiftOf(road.drawing.link.Current().body.moving[4]));
+    CHECK(road.Drawn(taken + 200.0) == Numbers({7, 6, 1, 2, 3}) && road.drawing.fraction == 1.0f && road.drawing.lists[0].size() == 5);   // there, by the clock alone
+    CHECK(road.Drawn(scene::MoverDrawing::kNewest) == Numbers({7, 6, 1, 2, 3}));
+    road.now = taken + 40.0;   // the camera's: the way goes on. Then the city ends in the middle of it
+    road.Drawn(road.now);
+    const float before = road.drawing.fraction;
+    road.Take({{1, 230.0f}, {2, 215.0f}}, false);
+    CHECK(road.Drawn(road.now) == Numbers({2, 1}) && road.drawing.fraction == before && before > 0.2f && before < 0.8f);
+    platform::MarkMainThread();
+    road.drawing.Drop();
+    road.drawing.link.BeginEpoch(2);
+    CHECK(road.Drawn(road.now).empty() && road.drawing.fraction == 1.0f && road.drawing.places.Delay() == 0.0);
+    // A plain model turns with its automaton, a sprite and a box only move.
+    scene::MovingShift by;
+    by.pivot[0] = 10.0f, by.to[0] = 4.0f, by.to[2] = 1.0f;
+    by.axis[1] = 1.0f, by.cosine = 0.0f, by.moves = true;   // a quarter about y
+    cS3DTransform at;
+    at.translation[0] = 12.0f;
+    const cS3DTransform moved = scene::Shifted(at, by);
+    CHECK(Close(moved.translation[0], 4.0f) && Close(moved.translation[2], -1.0f) && Close(moved.rotation[2][0], -1.0f) && Close(moved.rotation[0][2], 1.0f));
+    CHECK(Close(moved.rotation[0][0], 0.0f) && Close(moved.rotation[1][1], 1.0f) && moved.flags != 0);
+    scene::Sprite sprite{};
+    sprite.vertices[3] = {12.0f, 1.0f, 2.0f, 5, 0.5f, 0.5f};
+    const scene::Sprite shown = scene::Shifted(sprite, by);
+    CHECK(shown.vertices[3].x == 6.0f && shown.vertices[3].y == 1.0f && shown.vertices[3].z == 3.0f && shown.vertices[3].color == 5 && shown.vertices[0].x == -6.0f);
+}
+
 // Two models of one automaton (its body and its headlights) keep their distance on a bend, and the turn is the heading's.
 void OneShift() {
-    RuledPlaces places(kHundred);
+    RuledPlaces places;
     places.Take({Row(1, 0.0f, 0.0f, 1.0f, 0.0f)}, 0.0, 0.0, 1);
     places.Take({Row(1, 8.0f, 6.0f, 0.0f, 3.0f)}, 100.0, 100.0, 2);   // a right angle: the new heading at once
     CHECK(Close(places.At(0, 0.5f).heading[2], 1.0f));
@@ -301,39 +427,6 @@ Rule AsNow() {
     const auto rows = std::make_shared<std::vector<MovingPlace>>();
     return {[=](const Take& t) { *rows = t.rows; }, [=](std::size_t row, double) { const float* p = (*rows)[row].place; return Point{{p[0], p[1], p[2]}}; }};
 }
-// A fixed delay behind the clock with the places of the two newest steps kept.
-Rule TwoPlaces(double delay) {
-    struct State {
-        std::map<std::uint32_t, std::pair<MovingPlace, MovingPlace>> places;
-        std::vector<std::uint32_t> numbers;
-        double a = 0.0, b = 0.0;
-        std::uint32_t ticks = ~0u;
-    };
-    const auto state = std::make_shared<State>();
-    return {[=](const Take& t) {
-                State& s = *state;
-                const bool step = t.is.ticks != s.ticks;
-                if (step) s.a = s.b, s.b = t.is.stamp, s.ticks = t.is.ticks;
-                std::map<std::uint32_t, std::pair<MovingPlace, MovingPlace>> next;
-                s.numbers.clear();
-                for (const MovingPlace& row : t.rows) {
-                    s.numbers.push_back(row.number);
-                    const auto was = s.places.find(row.number);
-                    const bool on = was != s.places.end() && was->second.second.relocations == row.relocations && (row.flags & MovingPlace::kNow) == 0 &&
-                                    Distance(was->second.second.place, row.place) <= MovingPlaces::kJump;
-                    next[row.number] = !on ? std::pair{row, row} : step ? std::pair{was->second.second, row} : was->second;   // a camera's packet moves nothing
-                }
-                s.places.swap(next);
-            },
-            [=](std::size_t row, double now) {
-                const auto& [a, b] = state->places[state->numbers[row]];
-                const double f = state->b > state->a ? std::clamp((now - delay - state->a) / (state->b - state->a), 0.0, 1.0) : 1.0;
-                Point out;
-                for (int i = 0; i < 3; ++i) out.x[i] = a.place[i] + (b.place[i] - a.place[i]) * static_cast<float>(f);
-                return out;
-            }};
-}
-
 struct Result {
     std::size_t driving = 0;   // how often an automaton was drawn that drives: only those count
     double stands = 0.0;       // share of them where it did not move since the picture before
@@ -344,7 +437,8 @@ struct Result {
     std::map<std::string, std::size_t> out;   // what did not count, and why
 };
 // It drives if each of its last two steps, as recorded, was 5 cm or more: so what stands in a pause or before a light does not count, nor what
-// starts or stops. Its own speed is the highest of the steps of the last 300 ms: before a light it is drawn on the way of a faster one.
+// starts or stops. Its own speed is the highest of the steps of the last 300 ms: before a light it is drawn on the way of a faster one. It goes
+// back if it goes against every step of the last second: after a turn it is still drawn on its way there, up to twice the longest delay later.
 Result Replay(const Recording& is, const Rule& rule) {
     struct Mover {
         std::uint32_t packet = 0, picture = 0;   // the last packet it was in and the last picture that drew it, from 1 on
@@ -383,7 +477,7 @@ Result Replay(const Recording& is, const Rule& rule) {
                     mover.ways.clear(), mover.put = true;
                 } else if (step) {
                     mover.ways.insert(mover.ways.begin(), {stamp, {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, moved, moved / ms});
-                    while (mover.ways.size() > 2 && stamp - mover.ways.back().stamp > 300.0) mover.ways.pop_back();
+                    while (mover.ways.size() > 2 && stamp - mover.ways.back().stamp > 1000.0) mover.ways.pop_back();
                 }
                 mover.packet = takes;
                 mover.newest = row;
@@ -415,7 +509,10 @@ Result Replay(const Recording& is, const Rule& rule) {
             const auto along = [&](const Mover::Way& way, const float* x) { return (way.x[0] * x[0] + way.x[1] * x[1] + way.x[2] * x[2]) / way.metres; };
             float own = 0.0f;
             bool turned = false;
-            for (const Mover::Way& way : ways) own = std::max(own, way.speed), turned |= along(ways[0], way.x) < 0.0f;
+            for (const Mover::Way& way : ways) {
+                if (&way - ways.data() < 2 || stamp - way.stamp <= 300.0) own = std::max(own, way.speed);
+                turned |= along(ways[0], way.x) < 0.0f;
+            }
             mover.speed = Distance(at.x, was.x) / (own * (now - is.pictures[n - 2].at));
             out.stands += mover.speed < 0.01;
             speeds.push_back(static_cast<float>(mover.speed));
@@ -441,19 +538,12 @@ Result Replay(const Recording& is, const Rule& rule) {
     out.change = most(changes, 0.99);
     return out;
 }
-using Time = RuledTime::By;
 const std::vector<std::pair<const char*, std::function<Rule()>>> kRules = {
-    {"as now: at each packet", AsNow},
-    {"plan: 1.15 x mean of 4", [] { return By(RuledTime{Time::Mean, 1.15}); }},
-    {"1.5 x mean of 4", [] { return By(RuledTime{Time::Mean, 1.5}); }},
-    {"longest of 4", [] { return By(RuledTime{Time::Longest, 1.0}); }},
-    {"1.15 x longest of 4", [] { return By(RuledTime{Time::Longest, 1.15}); }},
-    {"two places, 60 ms", [] { return TwoPlaces(60.0); }},
-    {"two places, 130 ms", [] { return TwoPlaces(130.0); }},
-    {"stamp + 130 ms", [] { return By(RuledTime{Time::Stamp, 1.0, 130.0}); }},
+    {"without: at each packet", AsNow},
+    {"stamp + 130 ms", [] { return By(FixedTime{130.0}); }},
     {"stamp + longest wait", [] { return By(scene::MovingTime{}); }},   // the game's
 };
-enum { kPlan = 1, kGame = 8 };
+constexpr std::size_t kGame = 2;
 std::vector<Result> Table(const std::string& name, const Recording& is) {
     std::vector<Result> out;
     for (const auto& rule : kRules) out.push_back(Replay(is, rule.second()));
@@ -574,7 +664,6 @@ void Compare() {
     const auto pause = Table("a pause", paused);
     for (const auto* results : {&even, &slow, &turns, &uneven, &stall, &picture, &pause})
         for (const Result& r : *results) CHECK(r.back == 0 && r.lag > 0.0 && r.driving > 100);
-    CHECK(turns[kPlan].stands > 0.05);
     for (const auto* results : {&even, &slow, &turns}) CHECK((*results)[kGame].stands == 0.0 && (*results)[kGame].fastest < 1.2);
     CHECK(uneven[kGame].stands < 0.01 && stall[kGame].fastest < 3.0 && picture[kGame].fastest < 1.6);
     // By where it is, not by where it will be: in the pause it stands, and that is no fault of a rule's.
@@ -585,25 +674,49 @@ void Compare() {
     CHECK(Replay(paused, AsNow()).driving == 0);
 }
 
+// What 2,000 automata cost the main thread, each with one model, all in view: more than any picture has.
 void Cost() {
-    std::vector<MovingPlace> rows;
-    for (std::uint32_t n = 1; n <= 2000; ++n) rows.push_back(Row(n, static_cast<float>(n), 0.0f, 0.6f, 0.8f));
-    MovingPlaces places;
-    const auto now = [] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
-    double take = 1e9, shift = 1e9;
+    scene::MoverDrawing drawing(1u << 20);
+    double take = 1e9, walk = 1e9, rest = 1e9, shift = 1e9;
     float sum = 0.0f;
-    for (std::uint32_t n = 1; n <= 50; ++n) {
-        for (MovingPlace& row : rows) row.place[0] += 1.0f;
+    const auto now = [] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+    for (std::uint32_t k = 1; k <= 50; ++k) {
+        scene::MoverPicture& in = drawing.link.PacketBody();
+        in.Clear();
+        in.x0 = in.x1 = in.z0 = in.z1 = 0;
+        in.projection[0] = 0.001f;
+        for (std::uint32_t n = 1; n <= 2000; ++n) {
+            in.places.push_back(Row(n, static_cast<float>(n * 7919 % 4096) + static_cast<float>(k), 0.0f, 0.6f, 0.8f));
+            in.places.back().heading[2] += 0.01f * static_cast<float>(k);
+            in.movers.emplace_back().transform.translation[0] = in.places.back().place[0];
+            scene::Moving& m = in.moving.emplace_back();
+            m.kind = scene::Moving::Kind::Plain;
+            m.at = n - 1;
+            m.row = n;
+            m.box = {{in.places.back().place[0], 0.0f, 0.0f}, {in.places.back().place[0] + 1.0f, 1.0f, 1.0f}};
+            in.order.push_back(n - 1);
+        }
+        in.quadrants.push_back({0, 0, 0, 2000});
+        in.ticks = {k, k * 33.0};
+        drawing.link.Publish();
         const double a = now();
-        places.Take(rows, n * 33.0, n * 33.0, n);
+        CHECK(drawing.Acquire(k * 33.0));
         const double b = now();
-        for (std::size_t i = 0; i < rows.size(); ++i) sum += places.Shift(i, 0.5f).to[0];
+        drawing.Walk(k * 33.0 + 5.0);
         const double c = now();
-        take = std::min(take, b - a);
-        shift = std::min(shift, c - b);
+        for (const auto& entry : drawing.lists[0])
+            if (const scene::MovingShift* by = drawing.ShiftOf(*entry.model)) sum += scene::Shifted(drawing.link.Current().body.movers[entry.model->at].transform, *by).translation[0];
+        const double d = now();
+        drawing.Walk();
+        const double e = now();
+        take = std::min(take, b - a), walk = std::min(walk, c - b), shift = std::min(shift, d - c), rest = std::min(rest, e - d);
     }
     CHECK(sum > 0.0f);
-    std::printf("2000 automata (this build has the checks in it): taking a packet %.3f ms, all shifts %.3f ms\n", take, shift);
+    std::printf("2000 automata: a packet %.3f ms more; a picture %.3f ms more (the walk %.3f, at rest %.3f; the models' places %.3f); %zu KB\n", take, walk - rest + shift, walk, rest,
+                shift, (drawing.places.Bytes() + 2000 * (sizeof(scene::MovingShift) + 4 * sizeof(MovingPlace))) / 1024);
+#if !__has_feature(address_sanitizer) && !__has_feature(thread_sanitizer)
+    CHECK(walk - rest + shift <= 0.2 && take + walk - rest + shift <= 0.3);
+#endif
 }
 }  // namespace
 
@@ -612,6 +725,10 @@ int main(int argc, char** argv) {
     Relocated();
     ManyNumbers();
     ViewOnly();
+    Pauses();
+    Cleared();
+    Delays();
+    Walks();
     OneShift();
     ReadsFile();
     InOrder();

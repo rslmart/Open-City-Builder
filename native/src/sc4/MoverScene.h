@@ -88,6 +88,9 @@ public:
         }
         return entry.place;
     }
+    // The model that was met last for the first time: whether it was an automaton's before; it counts as in the view.
+    bool MetAutomaton() const { return entries_[asks_.back().mover - 1].automaton; }
+    void MetInView() { asks_.back().inView = true; }
     // What the models met draw. Those of the plain classes (nearly all: the traffic) are looked at on several threads (sc4/StepCopy.h), then
     // all are taken in the order they were met. record(model, place): it is Recorded,
     // the caller writes its calls down.
@@ -95,11 +98,16 @@ public:
     void ReadMet(SC4DrawContext& context, scene::MoverPicture& picture, Record&& record) {
         const bool lost = drawing.link.Lost();   // then `sent` may be freed by now
         const bool lightAhead = context.LightAhead() && !SC4DrawContext::LightChecked();
+        const bool places = platform::CitySimBeside();
         picture.movers.resize(asks_.size());
         sc4::CopyInParts(asks_.size(), [&](std::size_t begin, std::size_t end) {
             for (std::size_t n = begin; n < end; ++n) {
                 Ask& ask = asks_[n];
                 const Entry& entry = entries_[ask.mover - 1];
+                if (places) {
+                    const cIGZUnknown* owner = entry.model->GetOwner();
+                    ask.placed = owner && owner != entry.noAutomaton;
+                }
                 ask.records = allRecorded_ || entry.sprite ? nullptr : models_.PlainRecords(entry.model);
                 if (!ask.records) continue;
                 ask.same = entry.records && !lost && SameRecords(*ask.records, *entry.sent);
@@ -238,6 +246,7 @@ private:
         cIGZUnknown* owner = nullptr;              // when its shadow was asked for; only compared
         scene::ModelShadow shadow = scene::ModelShadow::Model;
         const cIGZUnknown* noAutomaton = nullptr;  // an owner that was found to be none; only compared
+        bool automaton = false;                    // it has had a row
     };
 
     struct Ask {   // a model met in this picture, and what the threads saw of it
@@ -246,6 +255,7 @@ private:
         bool same = false;                                     // its records are those in `sent`
         const s3d::cS3DMeshAndMaterial* records = nullptr;     // null: not of a plain class
         cIGZUnknown* owner = nullptr;                          // of those that are lit
+        bool placed = false;                                   // its owner is an automaton, or not known yet (WritePlaces)
     };
 
     // One row per automaton met, whose models name it; an automaton gets its number here, when it is met for the first time. Only where the
@@ -256,9 +266,9 @@ private:
         const double begin = measured ? platform::PerfNowMs() : 0.0;
         copies_.clear();
         for (const Ask& ask : asks_) {
+            if (!ask.placed) continue;   // nearly all: a big city has tens of thousands of models
             Entry& entry = entries_[ask.mover - 1];
             cIGZUnknown* owner = entry.model->GetOwner();
-            if (!owner || owner == entry.noAutomaton) continue;
             scene::MovingPlace place;
             const s3d::cIS3DModelInstance* copy = nullptr;
             scene::MovingMark* mark = models_.ReadPlace(owner, place, copy);
@@ -278,6 +288,7 @@ private:
                 if (copy) copies_.push_back({copy, mark->row + 1});
             }
             picture.moving[entry.place].row = mark->row + 1;
+            entry.automaton = true;
         }
         for (const Copy& copy : copies_) {   // a few, while somebody drives
             for (const Ask& ask : asks_) {

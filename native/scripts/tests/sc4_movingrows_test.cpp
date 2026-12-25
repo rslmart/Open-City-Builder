@@ -1,6 +1,7 @@
 // The automata's rows in the packets of the dynamic view (built-in mod "simthread"; cMoverScene::WritePlaces, app/NativeMoverModels.h,
 // render/scene/MovingRow.h) with real automata and models: a number for good, one row for all its models, its flags, and nothing at all
 // where the simulation has no thread of its own.
+#include <algorithm>
 #include <cstdio>
 #include <memory>
 #include <vector>
@@ -183,6 +184,33 @@ int main() {
         Scene second;
         second.Add(Owner(car));
         CHECK(second.Picture().places[0].number == number && car->Mark().number == number);
+    }
+    {   // What a step pays for the rows of 2,000 automata among the models of a city of 512: 37,000.
+        Scene scene;
+        std::vector<cSC4Automaton*> many;
+        for (int i = 0; i < 37000; ++i) {
+            if (i % 18 == 0 && many.size() < 2000) many.push_back(Make(static_cast<float>(i)));
+            scene.Add(i % 18 == 0 ? Owner(many.back()) : &tree);
+        }
+        float least = 1e9f;
+        scene::movingMeasured = true;
+        for (int i = 0; i < 20; ++i) {
+            const scene::MoverPicture& picture = scene.Picture();
+            CHECK(picture.places.size() == 2000);
+            if (i > 1) least = std::min(least, picture.rowsMs);
+        }
+        scene::movingMeasured = false;
+        std::printf("2000 automata among 37000 models: writing the rows %.3f ms\n", static_cast<double>(least));
+#if !__has_feature(address_sanitizer) && !__has_feature(thread_sanitizer)
+        CHECK(least <= 0.1f);
+#endif
+        while (!scene.things.empty()) {   // from the back: Remove looks for it from the front
+            scene.movers.Remove(scene.things.back()->mover);
+            scene.things.back()->model->SetOwner(nullptr);
+            scene.things.back()->model->Release();
+            scene.things.pop_back();
+        }
+        for (cSC4Automaton* automaton : many) CHECK(automaton->Release() == 0);
     }
     // A number is not used again.
     const std::uint32_t last = wagon->Mark().number;
