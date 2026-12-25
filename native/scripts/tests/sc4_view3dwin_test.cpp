@@ -1745,6 +1745,20 @@ std::vector<std::string> Pans(FakeHost& host, ToolThread* hooks) {
             CHECK(Same(run.Now(), "down exit off | tool held"));   // no move without the button: "lost"
             fakeinput::Left(false, 210);
             CHECK(Same(run.Now(), "up | tool free"));
+            fakeinput::Left(true, 20);   // the same where the main thread has the city at the pan's end and takes the mark away itself
+            run.Press(true, 100);
+            fakeinput::Move(200, kLeft | kRight);
+            CHECK(Same(run.Now(), "down exit off | tool pan held marked scrolls"));
+            run.Press(false, 200);
+            {
+                const platform::CityExclusive own("test");
+                InputFrame();
+                CHECK(run.city->GetCurrentViewInputControl()->GetID() != 0x48e2a1f8 && run.mgr.GZGetCapture());
+            }
+            fakeinput::Move(210, kLeft);
+            CHECK(Same(run.Now(), "| tool held"));
+            fakeinput::Left(false, 210);
+            CHECK(Same(run.Now(), "up | tool free"));
             drag();
             run.mgr.GZSetCapture(run.mgr.GetMainWindow());
             CHECK(Same(run.Now(), "| tool held") && run.mgr.GZGetCapture() == run.mgr.GetMainWindow());
@@ -2261,7 +2275,12 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         for (const double limit = platform::PerfNowMs() + 5000; !until() && platform::PerfNowMs() < limit;) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         return until();
     };
-    const auto done = [&] { return platform::ToolEventQueue().Empty(); };
+    const auto done = [&] {   // the last one is off the queue before it is handled: whoever handles it has the city until then
+        if (!platform::ToolEventQueue().Empty()) return false;
+        if (platform::OwnsCityLock()) return true;
+        const std::unique_lock handled(platform::CityLockData().city, std::try_to_lock);
+        return handled.owns_lock();
+    };
     auto* const self = view.AsIGZWin();
     const bool routed = std::exchange(host.router.active, false);
     log.captures = true;
