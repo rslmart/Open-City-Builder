@@ -74,6 +74,7 @@ struct ToolState {
     bool operator==(const ToolState&) const = default;
 };
 
+// None of the calls that it is given (call, Ask, Return, AwaitMain) may throw: what is counted as open would never be finished.
 class ToolEvents {
 public:
     struct Waits { double longestMs = 0; std::uint32_t count = 0; };
@@ -119,7 +120,7 @@ public:
                 if (!answers_.empty()) {   // looked for under the lock that clears the flag: one that comes now sets it again
                     answer = std::move(answers_.front());
                     answers_.pop_front();
-                } else if (AwaitsMain() && OnMainThread()) {
+                } else if (AwaitsMain() && OnMainThread() && !CityLockData().asking) {   // a question that waits, and its answer, come first
                     awaitsMain_.store(false, std::memory_order_relaxed);
                     answer = std::exchange(mainStep_, {});
                 } else {

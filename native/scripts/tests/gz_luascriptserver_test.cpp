@@ -645,6 +645,18 @@ int main() {
                 events();
                 g_messages->DropHeld();
             }
+            {   // A key's step on the main thread waits already when a question comes (a save made the call that asks): the question and its answer first.
+                const int before = g_takes;
+                g_order.clear();
+                platform::ToolEventQueue().AwaitMain([] { g_order += "k"; });
+                ask(seven);
+                CHECK(!platform::CityBeginFrame(true, false) && dialogs(false) && g_order == "cd" && platform::ToolEventQueue().AwaitsMain());
+                platform::CityEndFrame();
+                const platform::CityExclusive city("test");
+                events();
+                CHECK(g_order == "cd7k" && !platform::ToolEventQueue().AwaitsMain());
+                g_takes = before;
+            }
             // Nothing more is asked of a player who has quit. The city goes while one waits: nothing runs, nothing is taken, and what it held is let go.
             g_order.clear();
             ask(seven);
@@ -682,7 +694,7 @@ int main() {
             named += line.find("excl=script") != std::string::npos;
             dialogs += line.find("excl=dialog") != std::string::npos;
         }
-        CHECK(named == 8 && dialogs == 4);
+        CHECK(named == 8 && dialogs == 5);
         std::filesystem::remove(perf);
         // The frame shows them before it hands out the input. The frame loop links into no test: its text.
         std::ifstream file("src/app/linux/game_main_linux.cpp");
