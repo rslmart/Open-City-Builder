@@ -23,7 +23,7 @@ using namespace sc4;
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
-#define CHECK_NEAR(a, b) do { if (std::fabs((a) - (b)) > 1e-3f) { \
+#define CHECK_NEAR(a, b) do { if (!(std::fabs((a) - (b)) <= 1e-3f)) { \
     std::printf("FAIL line %d: %s == %f, expected %f\n", __LINE__, #a, static_cast<double>(a), \
                 static_cast<double>(b)); ++failures; } } while (0)
 

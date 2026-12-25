@@ -9,6 +9,7 @@
 #include <fstream>
 #include <string>
 #include <thread>
+#include <unistd.h>
 
 #include "gz/PersistDirectoryWatcher.h"
 #include "gz/cGZMessageServer2.h"

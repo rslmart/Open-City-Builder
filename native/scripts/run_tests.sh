@@ -1,8 +1,9 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Build and run every recovered-code test from scratch, the way the game is built (clang + libc++), with ASan + UBSan and
 # LeakSanitizer on: a leak fails its test like a failed check. Objects shared by several tests are compiled once; tests
 # build and run in parallel. Usage: scripts/run_tests.sh [NAME...]   (JOBS=n sets the parallelism: a quarter of the cores)
 set -u
+if (( BASH_VERSINFO[0] < 5 )); then echo "run_tests.sh needs bash 5 (macOS has 3.2: brew install bash)" >&2; exit 1; fi
 cd "$(dirname "$0")/.."
 OUT="${TMPDIR:-/tmp}/sc4-tests"
 if [ $# -eq 0 ]; then rm -rf "$OUT"; fi
@@ -37,6 +38,15 @@ T=scripts/tests; S=src
 # the real Lua 5.0 library and the compiled-in compatibility script, for the tests that run scripts (lua_reallua)
 bash scripts/build_lua50.sh || exit 1
 LUA50="-I../third_party/lua-5.0.2/include -I../third_party/lua-5.0.2/src -Ibuild/generated build/lua50/liblua50.a"
+# app_nativegimex's libpng and libjpeg: macOS has them in no default folder. pkg-config says where, from packaging/out/macos-deps
+# when that is built (as scripts/build_linux_game.sh macos does); elsewhere the plain names are enough.
+PNG_JPEG="-lpng -ljpeg"
+if [ "$(uname)" = Darwin ]; then
+  A=$(uname -m); DEPS="$(cd .. && pwd)/packaging/out/macos-deps/$A"; PCDIR=""
+  # through a relative link in build/: the flags are split at spaces (the project's path can have them)
+  if [ -f "$DEPS/lib/libpng.a" ]; then mkdir -p build; ln -sfn "$DEPS" build/macos_deps_$A; PCDIR=build/macos_deps_$A/lib/pkgconfig; fi
+  flags=$(env ${PCDIR:+PKG_CONFIG_LIBDIR=$PCDIR PKG_CONFIG_PATH=} pkg-config --static --cflags --libs libpng libjpeg) && PNG_JPEG=$flags
+fi
 declare -a TESTS=(
  "layout:$T/audio_snd_layout_test.cpp"
  "gz_date:$T/gz_date_test.cpp $S/gz/cGZDate.cpp $S/rz/cRZDate.cpp"
@@ -284,7 +294,7 @@ declare -a TESTS=(
  "app_nativemovie:$T/app_nativemovie_test.cpp $S/app/NativeMovie.cpp"
  "app_netcommandgenerator:$T/app_netcommandgenerator_test.cpp $S/app/NativeNetCommandGenerator.cpp $S/rz/NetSocket.cpp $S/platform/WinCompat.cpp $S/rz/cRZString.cpp $S/rz/cRZVariant.cpp $S/rz/cRZMessage2Standard.cpp $S/rz/cRZTimer.cpp $S/platform/MacTools.cpp $S/sc4/ServiceLocator.cpp $S/gz/cGZMessageServer2.cpp $S/gz/cGZMessageQueue2.cpp $S/rz/nRZHash.cpp -lpthread"
  "app_modrules:$T/app_modrules_test.cpp $S/app/ModRules.cpp $S/app/BuiltinModList.cpp $S/app/CamRules.cpp"
- "app_nativegimex:$T/app_nativegimex_test.cpp $S/app/NativeGimex.cpp $S/gz/GimexReaderWriter.cpp $S/gz/GimexFactory.cpp $S/gz/Buffer.cpp $S/gz/cGZPersistResourceManager.cpp $S/gz/cGZPersistResourceKeyList.cpp $S/gz/GZCOMDirector.cpp $S/gz/RZServices.cpp $S/rz/cRZFile.cpp $S/rz/cRZString.cpp $S/rz/cRZCOMDllDirector.cpp $S/rz/cRZPath.cpp -lpng -ljpeg"
+ "app_nativegimex:$T/app_nativegimex_test.cpp $S/app/NativeGimex.cpp $S/gz/GimexReaderWriter.cpp $S/gz/GimexFactory.cpp $S/gz/Buffer.cpp $S/gz/cGZPersistResourceManager.cpp $S/gz/cGZPersistResourceKeyList.cpp $S/gz/GZCOMDirector.cpp $S/gz/RZServices.cpp $S/rz/cRZFile.cpp $S/rz/cRZString.cpp $S/rz/cRZCOMDllDirector.cpp $S/rz/cRZPath.cpp $PNG_JPEG"
  "app_menuflags:$T/app_menuflags_test.cpp -lpthread"
  "app_buildingrows:$T/app_buildingrows_test.cpp $S/app/NativeBuildingRows.cpp $S/sc4/cSC4City.cpp $S/sc4/AutoRecord.cpp $S/sc4/SLString.cpp $S/sc4/StringDetokenizer.cpp $S/rz/cRZSysServPtr.cpp $S/gz/GZCOMDirector.cpp $S/gz/RZServices.cpp $S/rz/cRZCOMDllDirector.cpp $S/sc4/CivicBuildingSimulator.cpp $S/rz/cRZRandom.cpp $S/sc4/BudgetSimulator.cpp $S/sc4/Budget.cpp $S/sc4/cSC4ResponseCurve.cpp $S/sc4/DBSegment.cpp $S/gz/StreamOps.cpp $S/sc4/SCProperty.cpp $S/sc4/SCPropertyHelp.cpp $S/sc4/Exemplar.cpp $S/rz/cRZVariant.cpp $S/rz/cRZString.cpp $S/rz/nRZHash.cpp $S/rz/RZConvert.cpp $S/rz/CharLength.cpp $S/rz/cRZStream.cpp $S/rz/cRZMessage2Standard.cpp $S/rz/cRZUnknownList.cpp $S/gz/cGZPersistResourceKeyList.cpp $S/gz/cGZPersistResourceManager.cpp $S/gz/cGZPersistDBSegment.cpp $S/gz/cGZPersistDBSerialRecord.cpp $S/gz/cGZDBRecords.cpp $S/gz/cGZDBSegmentPackedFile.cpp $S/rz/cRZFile.cpp $S/rz/cRZFastCompression3.cpp $S/gz/cGZDate.cpp $S/rz/cRZDate.cpp $S/rz/cRZTimer.cpp $S/platform/MacTools.cpp"
  "app_nativehugetiles:$T/app_nativehugetiles_test.cpp $S/app/NativeHugeTiles.cpp $S/sc4/SLBuffer.cpp $S/gz/Buffer.cpp $S/rz/cRZString.cpp $S/sc4/Region.cpp $S/rz/cRZFile.cpp $S/rz/cRZDirectory.cpp $S/rz/cRZIniFile.cpp $S/sc4/SLString.cpp $S/sc4/SC4Utilities.cpp $S/rz/RZConvert.cpp $S/gz/FileFind.cpp $S/rz/RZStringUtils.cpp $S/rz/CharLength.cpp $S/rz/cRZSysServPtr.cpp $S/rz/TextEncoding.cpp $S/sc4/SCProperty.cpp $S/sc4/SCPropertyHelp.cpp $S/rz/cRZVariant.cpp $S/rz/PathUtils.cpp $S/rz/cRZUnknownList.cpp"

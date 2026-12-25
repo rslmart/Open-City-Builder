@@ -28,7 +28,7 @@ static int g_failures = 0;
 #define CHECK_EQ(a, b) do { const auto _a = (a); const auto _b = (b); if (!(_a == _b)) { \
     std::printf("FAIL %s:%d: %s == %s (%lld vs %lld)\n", __FILE__, __LINE__, #a, #b, \
                 static_cast<long long>(_a), static_cast<long long>(_b)); ++g_failures; } } while (0)
-#define CHECK_NEAR(a, b) do { const double _a = (a); const double _b = (b); if (std::fabs(_a - _b) > 1e-5) { \
+#define CHECK_NEAR(a, b) do { const double _a = (a); const double _b = (b); if (!(std::fabs(_a - _b) <= 1e-5)) { \
     std::printf("FAIL %s:%d: %s ~= %s (%f vs %f)\n", __FILE__, __LINE__, #a, #b, _a, _b); ++g_failures; } } while (0)
 
 using namespace sc4;

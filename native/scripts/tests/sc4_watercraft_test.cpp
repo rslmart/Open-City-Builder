@@ -16,7 +16,7 @@
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
-#define CHECK_NEAR(a, b) do { if (std::fabs((a) - (b)) > 1e-4f) { \
+#define CHECK_NEAR(a, b) do { if (!(std::fabs((a) - (b)) <= 1e-4f)) { \
     std::printf("FAIL line %d: %s == %f, expected %f\n", __LINE__, #a, static_cast<double>(a), \
                 static_cast<double>(b)); ++failures; } } while (0)
 
@@ -328,7 +328,7 @@ bool IsOrthonormal(const cS3DTransform& transform) {
             float dot = 0.0f;
             for (int k = 0; k < 3; ++k) dot += transform.rotation[k][row] * transform.rotation[k][column];
             const float expected = row == column ? 1.0f : 0.0f;
-            if (std::fabs(dot - expected) > 1e-4f) return false;
+            if (!(std::fabs(dot - expected) <= 1e-4f)) return false;
         }
     }
     return true;
@@ -591,6 +591,7 @@ int main() {
         boat->SetSimulatedOrientation(cS3DVector3{0.0f, 0.0f, 0.0f});
         boat->Movement_PositionStraight(1000.0f, transform, position);
         CHECK(std::isnan(position.x) && std::isnan(position.z));
+        boat->SetSimulatedOrientation(cS3DVector3{1.0f, 0.0f, 0.0f});   // a heading again for the moves below
         boat->SetSpeed(0.3f);
 
         // Movement_Pitch writes an orthonormal rotation and marks the transform.
