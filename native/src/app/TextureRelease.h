@@ -146,7 +146,9 @@ private:
                 return false;
             });
             if (!all || textures.empty()) return all;
-            table_.Offer(pass.asked);
+            const std::uint64_t number = pass.asked.pass;
+            table_.Offer(std::exchange(pass.asked, {}));   // no copy: it comes back
+            pass.asked.pass = number;
             pass.sent = true;
         }
         if (!table_.TakeAnswer(pass.asked)) return false;

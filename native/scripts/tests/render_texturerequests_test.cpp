@@ -112,12 +112,15 @@ int main() {
         TextureRequests table;
         TextureKey drawn, fresh;
         const auto acquire = [&] { return table.Acquire([](const Handle&) {}); };
+        const TextureRequests::Released* moved = nullptr;   // the first offer's list
         const auto offer = [&](std::uint64_t pass) {
             TextureRequests::Release release;
             release.pass = pass;
             release.textures = {{a, {10, 11}}, {b, {20}}, {none, {30}, false}};
-            table.Offer(release);
-            return release;
+            TextureRequests::Release asker = release;
+            if (pass == 1) moved = release.textures.data();
+            table.Offer(std::move(release));
+            return asker;
         };
         table.Set(a, {{10, 11}, false}), table.Set(b, {{20}, false}), table.Set(none, {{30}, false});
         TextureRequests::Release first = offer(1);
@@ -127,7 +130,8 @@ int main() {
         TextureRequestsTest::WhileHeld(table, [&] { table.Answer([](std::uint32_t id) { return id == 11; }); });
         CHECK(!table.Asked() && !table.TakeAnswer(first));   // the mutex was held: with the next try
         acquire();
-        CHECK(table.TakeAnswer(first) && first.textures[0].named && !first.textures[1].named && !table.TakeAnswer(first));
+        CHECK(table.TakeAnswer(first) && first.textures.data() == moved);   // never copied on its way
+        CHECK(first.textures[0].named && !first.textures[1].named && !table.TakeAnswer(first));
         CHECK(table.Ask(a, drawn, {}, later) && !table.Ask(b, fresh, {}, later) && !first.textures[2].named && table.Ask(none, fresh, {}, later));   // the third stays
         offer(2);
         acquire();

@@ -57,13 +57,14 @@ public:
         std::lock_guard lock(mutex_);
         return std::exchange(wanted_, {});
     }
-    // In place of what was offered before.
+    // In place of what was offered before, which goes after the mutex is let go: there may be thousands.
     void Offer(Release release) {
+        std::optional<Release> offered(std::move(release)), late;
         std::lock_guard lock(mutex_);
-        offer_ = std::move(release);
-        answer_.reset();
+        offer_.swap(offered);
+        answer_.swap(late);
     }
-    bool TakeAnswer(Release& asked) {   // false: it is not there yet
+    bool TakeAnswer(Release& asked) {   // false: it is not there yet. (The caller gave its textures away with the offer.)
         std::lock_guard lock(mutex_);
         if (!answer_ || answer_->pass != asked.pass) return false;
         asked = std::move(*answer_);
