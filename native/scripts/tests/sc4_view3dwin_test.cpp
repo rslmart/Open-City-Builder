@@ -1190,17 +1190,20 @@ struct FakeHost final : IView3DWinHost {
     std::optional<std::pair<int, int>> freeView;   // zoom, rotation
     bool showsCityView = true;
     bool ShowsCityView() override { return showsCityView; }
+    bool viewWaits = false;
+    bool ViewWaits() override { return viewWaits; }
     bool AskedView(int& zoom, int& rotation) override {
         if (freeView) zoom = freeView->first, rotation = freeView->second;
         return freeView.has_value();
     }
     void AskView(int zoom, int rotation) override { freeView = {zoom, rotation}; }
     int NewestZoom() override { return freeView ? freeView->first : 0; }
-    std::optional<platform::ToolEvent> cityPlace;   // where the city's view is, with the picture's at 7: (100, 50)
+    std::optional<platform::ToolEvent> cityPlace;   // where the city's view is, with the picture's at (100, 50)
+    std::int64_t shownView = 7;
     void ViewPlace(platform::ToolEvent& event) override {
         if (!cityPlace) return;
         const bool city = platform::OnSimThread();
-        event.view = city ? cityPlace->view : 7;
+        event.view = city ? cityPlace->view : shownView;
         event.viewX = city ? cityPlace->viewX : 100.0f, event.viewY = city ? cityPlace->viewY : 50.0f;
     }
     bool modernCamera = false;
@@ -1289,7 +1292,7 @@ struct ControlLog {
         heard += ' ';
     }
     std::function<bool()> pick;   // asked at the release
-    std::function<void()> pressed;
+    std::function<void()> pressed, keyed;
     int held = 0;   // activations and deactivations while the data view was held
 };
 struct TestControl final : cSC4ViewInputControl {
@@ -1307,7 +1310,7 @@ struct TestControl final : cSC4ViewInputControl {
     bool HearsCharacters() override { return log_.hearsChars; }
     bool TakesRightButton() override { return log_.takesRight; }
     bool OnKeyDown(std::uint32_t key, std::uint32_t) override {
-        ++log_.keysDown; log_.keys.push_back(key); log_.Hear("key"); return log_.handleKeyDown;
+        ++log_.keysDown; log_.keys.push_back(key); log_.Hear("key"); if (log_.keyed) log_.keyed(); return log_.handleKeyDown;
     }
     bool OnKeyUp(std::uint32_t key, std::uint32_t) override {
         ++log_.keysUp; log_.keys.push_back(key); log_.Hear("keyup"); return log_.handleKeyUp;
@@ -1986,8 +1989,138 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
         CHECK(frames(done) && rightUp(0).empty() && rightUp(2).empty());
         fakeinput::Right(false, 20);
         CHECK(frames(done) && !mgr.GZGetCapture() && takes == 0);
-        lock.beforeHook = nullptr;
         log.hearsChars = false;
+        {   // A click behind a zoom's or a turn's key waits for the new view's picture, and all that comes after it: nobody takes the city for that.
+            Move(20);
+            CHECK(frames(done));
+            const auto own = [&](auto&& what) {   // the test's own takes do not count
+                const int before = takes;
+                { const platform::CityExclusive city("test"); what(); }
+                takes = before;
+            };
+            const auto told = [&](std::string& what) { std::string all; own([&] { all.swap(what); }); return all; };
+            const auto asked = [&](bool city = false) { host.viewWaits = true, host.showsCityView = !city; };   // ... and the city has it, not the picture
+            const auto shown = [&] { host.viewWaits = false, host.showsCityView = true; };
+            const auto waits = [&] {
+                for (int i = 0; i < 3; ++i) frame();
+                return native::InputHeld() && native::g_heldFor == native::kWaitsForView && !native::HeldWantsCity() && queue.Empty();
+            };
+            const auto click = [] { Left(true, 20); Left(false, 20); };
+            own([&] {
+                log.stacks = log.handleKeyDown = true;
+                host.cityPlace = platform::ToolEvent{.view = 8, .viewX = 100, .viewY = 50};
+                native::PublishToolState();
+            });
+            told(log.heard), told(heard);
+            // with its place on the picture that comes, not on the one it was made on; what was posted before it goes on, and wants no turn
+            asked();
+            Left(true, 20); Move(21, 1); Left(false, 22);
+            CHECK(waits());
+            asked(true);
+            mgr.GZWinMsgPost_Mouse(kGZMsgMouseMove, 20, 10, 0);
+            CHECK(waits() && !mgr.MessagesWait() && !mgr.GZGetCapture());
+            own([&] {   // nor does it go with the city, or in a save; lockstep has no such wait
+                fakeinput::Release();
+                platform::FinishCityCalls();
+                CHECK(native::InputHeld() && native::g_heldFor == native::kWaitsForView && log.heard.empty());
+                const cGZMessage press{kGZMsgMouseDownL, 20, 10, 0x100000};
+                CHECK(native::WhyHeld(mgr, city, press) == native::kWaitsForView);
+                lock.mode = platform::SimThreadMode::Lockstep;
+                CHECK(native::WhyHeld(mgr, city, press).empty());
+                lock.mode = platform::SimThreadMode::Normal;
+            });
+            host.shownView = 8;
+            shown();
+            CHECK(frames(done) && Same(told(log.heard), "s:down/0.1 s:move/0.1 s:up/0.0 s:move/0.0 "));
+            // not one over a panel
+            asked(true);
+            Left(true, 700); Left(false, 700); Move(20);
+            CHECK(frames(done));
+            // the right click that centres the view waits too; the end of a pan does not, nor that button where a tool has it (the driving tool)
+            fakeinput::Right(true, 20); fakeinput::Right(false, 20);
+            CHECK(waits() && mgr.GZGetCapture() == city->AsIGZWin());
+            shown();
+            CHECK(frames(done) && !mgr.GZGetCapture());
+            asked(true);
+            const auto takesRight = [&](bool on) { own([&] { log.takesRight = on; native::PublishToolState(); }); };
+            takesRight(true);
+            const int rights = log.upR;
+            fakeinput::Right(true, 20); fakeinput::Right(false, 20);
+            CHECK(frames(done) && log.upR == rights + 1);
+            click();   // its left click does
+            CHECK(waits());
+            shown();
+            CHECK(frames(done));
+            takesRight(false);
+            asked(true);
+            fakeinput::Right(true, 20); Move(60, 4); fakeinput::Right(false, 60);
+            CHECK(frames(done) && !mgr.GZGetCapture());
+            shown();
+            // a drag that was under way goes on, and ends
+            Left(true, 20);
+            CHECK(frames(done));
+            told(log.heard);
+            asked(true);
+            Move(23, 1); Left(false, 24);
+            CHECK(frames(done) && Same(told(log.heard), "s:up/0.0 "));
+            // zoom, click, zoom, click: the second waits for the second picture. Zoom, click, Escape: the click is before the Escape
+            log.keyed = [&] { host.viewWaits = true; };
+            click(); Key(true, 0x5a); click(); Key(true, 0x1b);
+            CHECK(waits());
+            shown();
+            CHECK(frames([&] { return native::g_heldFor == native::kWaitsForView; }) && waits() && Same(told(log.heard), "s:down/0.1 s:up/0.0 s:move/0.0 s:key/0.0 "));
+            log.keyed = nullptr;
+            shown();
+            CHECK(frames(done) && Same(told(log.heard), "s:down/0.1 s:up/0.0 s:move/0.0 s:key/0.0 "));
+            // a picture that does not come: what is behind the click goes on after five seconds
+            asked(true);
+            click(); Key(true, 0x43);
+            fakeinput::Later(4900);
+            CHECK(waits());
+            fakeinput::Later(200);
+            CHECK(frames(done) && Same(told(log.heard), "s:key/0.0 "));
+            // the city is left: nobody hears of it
+            click(); Key(true, 0x43);
+            CHECK(waits());
+            own([&] { queue.Drop(); native::PublishToolState(); });
+            CHECK(!native::InputHeld());
+            // a dialog comes up: that one hears what the player does from then on, and at once
+            click(); Key(true, 0x41);
+            CHECK(waits());
+            told(heard);
+            own([&] {
+                int pumps = 0;
+                const auto before = std::exchange(mgr.modalPump, [&] {
+                    pump();
+                    if (pumps++ == 0) click(), Text("a");
+                    if (pumps > 20) mgr.EndModal(nullptr, 1);
+                });
+                auto* dialog = new Dialog(&mgr, heard);
+                dialog->AddRef();
+                CHECK(dialog->Init() && mgr.DoModalWin(dialog) == 1);
+                app->ChildRemove(dialog);
+                mgr.GetMainWindow()->ChildRemove(dialog);
+                dialog->Release();
+                mgr.modalPump = before;
+                CHECK(pumps == 2);
+            });
+            shown();
+            CHECK(frames(done) && Same(told(heard), "dialog:97/0 ") && told(log.heard).find("down") == std::string::npos);
+            // a tutorial begins: it hears of the click, once that is over the new view
+            asked(true);
+            click();
+            CHECK(waits());
+            CHECK(takes == 0);
+            tutorial(true);
+            CHECK(waits());
+            shown();
+            pump();
+            CHECK(native::g_heldFor == "tutorial");
+            tutorial(false);
+            CHECK(frames(done));
+            own([&] { host.cityPlace.reset(), host.shownView = 7, log.stacks = log.handleKeyDown = false; });
+        }
+        lock.beforeHook = nullptr;
         Live(1), pump();   // as before these
         CHECK(frames(done));
         took(log.heard);

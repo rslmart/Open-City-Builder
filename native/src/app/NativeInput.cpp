@@ -47,7 +47,7 @@ InputQueue<SDL_Event>& HeldInput() {
     return queue;
 }
 bool InputHeld() { return !HeldInput().Empty(); }
-bool HeldWantsCity() { return InputHeld() && g_heldFor != kWaitsForEarlier; }
+bool HeldWantsCity() { return InputHeld() && g_heldFor != kWaitsForEarlier && g_heldFor != kWaitsForView; }
 
 void NoteButtons(const SDL_Event& e) { g_buttons = ButtonsAfter(e, g_buttons); }
 
@@ -127,7 +127,8 @@ void InputPump::Poll(bool free) const {
 // tools hear them through their queue. A character is no tool's then.
 void InputPump::Release() const {
     HeldInput().Release([this](const SDL_Event& e) {
-        g_heldFor = WhyHeld(*ActiveWinMgr(), view(), message(e));
+        const auto waited = static_cast<Sint64>(SDL_GetTicksNS() - e.common.timestamp);
+        g_heldFor = WhyHeld(*ActiveWinMgr(), view(), message(e), static_cast<double>(waited) * 1e-6);
         if (!g_heldFor.empty()) g_moveHeld = g_heldFor;
         return g_heldFor.empty();
     }, [this](auto& held) {
@@ -145,6 +146,7 @@ void InputPump::Drain() const {
 }
 
 void InputPump::Pump() const {
+    if (InputHeld() && g_heldFor == kWaitsForView && ActiveWinMgr()->ModalWindow()) DropHeldInput();   // a dialog came up first: those clicks are not for it
     if (FreeOfCity()) {
         Poll(true);
         return Release();

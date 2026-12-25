@@ -1577,9 +1577,21 @@ bool cSC4View3DWin::AskView(std::optional<int> zoom, int zoomBy, int turnBy) {
     return true;
 }
 // Port (built-in mod "simthread"): from the moment the city has a zoomed or turned view until its picture is there, what the mouse points at on
-// the screen is elsewhere in the city: no tool hears it. A release still goes to the tools. (Holding an event for that picture would pick the
-// same wrong place.)
+// the screen is elsewhere in the city: no tool hears it. A release still goes to the tools.
 bool cSC4View3DWin::SeesCityView() const { return refreshesView_ || !host_ || host_->ShowsCityView(); }
+
+// A left press after a zoom or a turn was asked for is meant for the new view, as without the thread: it stays in the line of input, and all that
+// comes after it, until that is shown (native::WhyHeld). So does the right button's release that centres the view; the end of a pan does not, nor
+// what a tool has of that button. Should the picture not come, it goes on after a while, so that the rest does: nobody hears it.
+bool cSC4View3DWin::PressWaits(const cGZMessage& message, double waitedMs) {
+    constexpr double kLongestMs = 5000.0;
+    const bool centres = message.type == kGZMsgMouseUpR && !draggedPastDeadZone_ && !platform::ToolEventQueue().State().right;
+    if ((message.type != kGZMsgMouseDownL && !centres) || waitedMs > kLongestMs || !host_ || !host_->ViewWaits()) return false;
+    cIGZWinMgr* manager = GetWindowManager();
+    cIGZWin *target = manager->GZGetCapture(), *main = manager->GetMainWindow();
+    if (!target && main) target = main->GetChildWindowFromCursorPoint(static_cast<int>(message.param1), static_cast<int>(message.param2));
+    return target == AsIGZWin();   // else over a panel
+}
 
 bool cSC4View3DWin::PushMouse(platform::ToolEvent event) const {
     if (!event.resting && host_) host_->ViewPlace(event);   // (a resting move is made for the picture to come)

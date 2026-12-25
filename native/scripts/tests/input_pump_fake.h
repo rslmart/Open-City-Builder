@@ -16,6 +16,7 @@ void Right(bool down, int x);
 void Middle(bool down, int x);
 void Focus(bool pauses);         // the window's, which pauses the game or not
 void Live(std::uint16_t mods);   // without an event
+void Later(int ms);              // so much time goes by
 void Reset();                    // nothing is down, nothing is to come
 void Pump();                     // the game's (native::InputPump)
 void Drain();

@@ -62,7 +62,7 @@ void HandleToolEvents() {
     if (threaded) PublishToolState();   // an event may change what the tools take, and then it is finished (Unfinished)
 }
 
-std::string WhyHeld(WinMgr& mgr, sc4::cSC4View3DWin* view, const cGZMessage& message) {
+std::string WhyHeld(WinMgr& mgr, sc4::cSC4View3DWin* view, const cGZMessage& message, double waitedMs) {
     const auto windowName = [](const cIGZWin* window) {
         constexpr std::uint32_t kBridgeChooser = 0x0c525b9e;   // what is in it has numbers that other windows use too: it goes by the chooser's name
         std::uint32_t id = window ? window->GetID() : 0;
@@ -75,6 +75,10 @@ std::string WhyHeld(WinMgr& mgr, sc4::cSC4View3DWin* view, const cGZMessage& mes
     const auto named = [](const char* tool, const char* generic) { return std::string(tool ? tool : generic); };
     const bool move = message.type == kGZMsgMouseMove, key = message.type == kGZMsgKeyDown || message.type == kGZMsgKeyUp || message.type == kGZMsgCharacter;
     if (!mgr.InputMayGo(move)) return kWaitsForEarlier;
+    if (view && !mgr.ModalWindow() && platform::CitySimThreadMode() == platform::SimThreadMode::Normal && view->PressWaits(message, waitedMs)) {
+        if (!platform::OwnsCityLock()) mgr.PumpFree();   // what was posted before it does not wait, nor want a turn for that
+        return kWaitsForView;
+    }
     if (platform::OwnsCityLock()) {
         if (!message.type || platform::CitySimThreadMode() != platform::SimThreadMode::Normal) return {};
         mgr.Pump();   // while this one is still in the line

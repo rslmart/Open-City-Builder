@@ -25,7 +25,10 @@ void PublishToolState();
 // (WinMgr::InputMayGo), which is no reason to take the city. Any other answer, only without the city, is the name to take it under
 // (platform/LeftAllowed.h). `message`: the mouse's or a key's in ProcessMouseMessage's form; type 0, another. Before it goes what was posted earlier.
 inline constexpr const char* kWaitsForEarlier = "earlier";
-std::string WhyHeld(WinMgr& mgr, sc4::cSC4View3DWin* view, const cGZMessage& message);
+// A click for a zoomed or turned view whose picture is still to come (cSC4View3DWin::PressWaits), with the city and without it. That picture comes
+// from a step: no reason to take the city either. waitedMs: since the event came.
+inline constexpr const char* kWaitsForView = "view";
+std::string WhyHeld(WinMgr& mgr, sc4::cSC4View3DWin* view, const cGZMessage& message, double waitedMs = 0.0);
 
 // A listener or animation object of the main thread, also while the simulation thread does the city's work: the windows, their procedures,
 // the city view's tools and what platform/MainSide.h marks. All others are the city's,

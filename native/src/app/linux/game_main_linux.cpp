@@ -1281,7 +1281,7 @@ std::uint32_t MainCauses() {
 }
 // patient: only messages for windows want it (CityBeginFrame). mine: MainCauses().
 bool TurnDue(double at, std::uint32_t mine, bool* patient = nullptr) {
-    const bool share = !native::HeldInput().Latest([](const SDL_Event& e) { return e.type == SDL_EVENT_MOUSE_MOTION && e.motion.state != 0; });
+    const bool share = native::g_heldFor == native::kWaitsForView || !native::HeldInput().Latest([](const SDL_Event& e) { return e.type == SDL_EVENT_MOUSE_MOTION && e.motion.state != 0; });
     const std::uint32_t causes = mine | platform::CityCauses();
     const bool urgent = platform::CityLockData().asked != 0 || (causes & platform::Bit(platform::TurnCause::Scroll)) ||
                         platform::ToolEventQueue().HurriesTurn() ||

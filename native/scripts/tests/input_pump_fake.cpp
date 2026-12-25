@@ -18,6 +18,11 @@ namespace {
 std::deque<SDL_Event> events;
 SDL_Keymod liveMods = 0;
 SDL_MouseButtonFlags liveButtons = 0;
+Uint64 now = 0;   // ns
+void Come(SDL_Event& e) {
+    e.common.timestamp = now;
+    events.push_back(e);
+}
 
 std::uint32_t Flags(const SDL_Event& e) {
     const std::uint32_t down = e.type == SDL_EVENT_MOUSE_MOTION ? e.motion.state : native::g_buttons;
@@ -64,6 +69,7 @@ int SDL_PeepEvents(SDL_Event* out, int most, SDL_EventAction action, Uint32 firs
     std::erase_if(events, [&](const SDL_Event& e) { return count < most && e.type >= first && e.type <= last && (out[count++] = e, true); });
     return count;
 }
+Uint64 SDL_GetTicksNS() { return now; }
 SDL_Keymod SDL_GetModState() { return liveMods; }
 SDL_MouseButtonFlags SDL_GetMouseState(float*, float*) { return liveButtons; }
 }
@@ -76,20 +82,20 @@ void Key(bool down, std::uint32_t key, std::uint16_t mods, bool repeat) {
     e.key.scancode = static_cast<SDL_Scancode>(key);
     e.key.mod = liveMods = mods;
     e.key.repeat = repeat;
-    events.push_back(e);
+    Come(e);
 }
 void Text(const char* text) {
     SDL_Event e{};
     e.type = SDL_EVENT_TEXT_INPUT;
     e.text.text = text;
-    events.push_back(e);
+    Come(e);
 }
 void Move(int x, std::uint32_t buttons) {
     SDL_Event e{};
     e.type = SDL_EVENT_MOUSE_MOTION;
     e.motion.x = static_cast<float>(x);
     e.motion.state = liveButtons = buttons;
-    events.push_back(e);
+    Come(e);
 }
 static void Button(std::uint8_t which, bool down, int x) {
     SDL_Event e{};
@@ -98,7 +104,7 @@ static void Button(std::uint8_t which, bool down, int x) {
     e.button.down = down;
     e.button.x = static_cast<float>(x);
     liveButtons = down ? liveButtons | SDL_BUTTON_MASK(which) : liveButtons & ~SDL_BUTTON_MASK(which);
-    events.push_back(e);
+    Come(e);
 }
 void Left(bool down, int x) { Button(SDL_BUTTON_LEFT, down, x); }
 void Right(bool down, int x) { Button(SDL_BUTTON_RIGHT, down, x); }
@@ -107,9 +113,10 @@ void Focus(bool pauses) {
     SDL_Event e{};
     e.type = SDL_EVENT_WINDOW_FOCUS_LOST;
     e.window.data1 = pauses;
-    events.push_back(e);
+    Come(e);
 }
 void Live(std::uint16_t mods) { liveMods = mods; }
+void Later(int ms) { now += SDL_MS_TO_NS(ms); }
 void Reset() { events.clear(), liveMods = 0, liveButtons = 0; }
 void Pump() { kInput.Pump(); }
 void Drain() { kInput.Drain(); }

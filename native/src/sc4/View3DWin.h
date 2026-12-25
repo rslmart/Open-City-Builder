@@ -834,6 +834,7 @@ public:
     virtual int NewestZoom() { return 0; }                   // its zoom, also where a zoom is made at once: for what shows it without the city
     virtual void ViewPlace(platform::ToolEvent&) {}          // notes the caller's view in a mouse event (platform::ToolEvent::view)
     virtual bool ShowsCityView() { return true; }   // the picture's zoom and rotation are the city's (not while an asked view is on its way)
+    virtual bool ViewWaits() { return false; }      // one that was asked for is not shown yet, and its picture comes (not in a draw pause)
     // Port: the built-in mod "viewmovesim" is on: a scroll or a camera move leaves the simulator running (zooming and
     // rotating still pause it).
     virtual bool KeepSimulatorRunningWhileViewMoves() { return false; }
@@ -990,6 +991,7 @@ public:
     bool ToolsDownR(int x, int y, std::uint32_t modifiers);   // ... and what the tools hear of that button; true: one took it
     void ToolsUpR(int x, int y, std::uint32_t modifiers);
     bool SeesCityView() const;   // port: a mouse event made now picks what the player sees
+    bool PressWaits(const cGZMessage& message, double waitedMs);   // ... and a click in it (InputMouse's form) is held until it does (the main thread)
     bool PushMouse(platform::ToolEvent event) const;   // ... if it is so, to the tools
     cRZPoint ToolsPointer() const { return toolsPointer_; }
     bool ToolsTake(const platform::ToolEvent& event) const;   // the simulation thread may hand it to its tools (the city's owner)

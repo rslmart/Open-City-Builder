@@ -18,7 +18,7 @@ namespace native {
 // The line; empty while the mod is off.
 InputQueue<SDL_Event>& HeldInput();
 bool InputHeld();       // whether it has any
-bool HeldWantsCity();   // ... whose oldest the city must be taken for: it does not only wait for an earlier one
+bool HeldWantsCity();   // ... whose oldest the city must be taken for: it does not only wait for an earlier one, or for a picture
 // The mouse buttons that are down (SDL_MouseButtonFlags) as of the last event that was handled, or dropped below. Main thread only.
 inline std::uint32_t g_buttons = 0;
 void NoteButtons(const SDL_Event& e);   // the handler's first step with a mouse event

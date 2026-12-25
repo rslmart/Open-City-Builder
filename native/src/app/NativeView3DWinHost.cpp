@@ -28,6 +28,7 @@
 #include "app/ShownCity.h"
 #include "sc4/DemandSimulator.h"
 #include "sc4/cSC4Demand.h"
+#include "app/NativeGamePause.h"
 #include "app/NativeMods.h"
 #include "app/NativeSnapshot.h"
 #include "app/NativeTutorial.h"
@@ -890,6 +891,10 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
     bool ShowsCityView() override {
         const sc4::cSC43DRender* render = native::CityRenderer();
         return !render || render->ShowsCityView();
+    }
+    bool ViewWaits() override {
+        sc4::cSC43DRender* render = native::CityRenderer();
+        return render && !native::GraphicsDrawPaused() && render->ViewWaits(false);
     }
     bool PopupModalDialogsSafe() override { return native::PopupDialogsSafe(); }
     bool PopupModalDialogsEnabled() override { return native::PopupDialogsEnabled(); }

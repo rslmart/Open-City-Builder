@@ -21,6 +21,7 @@
 #include "app/PlotWindows.h"
 #include "app/ToolDialog.h"
 #include "fake_gdriver.h"
+#include "app/InputQueue.h"
 #include "gz/Buffer.h"
 #include "jobs/ParallelRunner.h"
 #include "platform/ToolEvents.h"
@@ -1268,6 +1269,25 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             CHECK(takes() && !frame(false).empty() && render->ShowsCityView() && click());
             hand();
             CHECK(picked.size() == 3 && picked[1] == picked[0] && picked[2] != picked[0]);
+            // a press and its drag and release behind the zoom's key are held (native::InputQueue) until the new view is shown: they have its ground
+            native::InputQueue<platform::ToolEvent> line;
+            const auto pump = [&] {
+                line.Release([&](const platform::ToolEvent& e) { return e.kind != platform::ToolEventKind::DownL || !render->ViewWaits(false); },
+                             [&](auto& held) { CHECK(events.Push(held.event, [&] { return render->ShowsCityView(); })); });
+                return line.Empty();
+            };
+            render->AskView({was.zoom, was.rotation});
+            using enum platform::ToolEventKind;
+            for (const auto kind : {DownL, Move, UpL}) line.Hold({.kind = kind, .x = 100, .y = 100, .mods = kind == UpL ? 0u : 0x10u}, {});
+            CHECK(!pump());   // asked for
+            step([&] { render->TakeViewMail(); publish(); });
+            CHECK(!render->ShowsCityView() && !pump() && events.Empty());   // the city's, and not shown
+            CHECK(takes() && !frame(false).empty() && pump());
+            hand();
+            CHECK(picked.size() == 6 && picked[3] == picked[0] && picked[4] == picked[0] && picked[5] == picked[0]);
+            render->AskView({3, was.rotation});   // back, for what follows
+            step([&] { render->TakeViewMail(); publish(); });
+            CHECK(takes() && !frame(false).empty());
         }
         CHECK(lock.waits == waited && lock.needs[static_cast<int>(platform::CityNeedReason::Store)] == needed);
         // a turn comes between the city's zoom and its picture: that one is the turn's
