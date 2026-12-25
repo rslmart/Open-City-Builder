@@ -178,6 +178,16 @@ constexpr std::uint32_t kMsgViewAdviceLink2 = 0x6a720993;
 constexpr std::uint32_t kMsgViewAdviceLink3 = 0x6a5bdfcd;
 constexpr std::uint32_t kMsgViewKey = 0x0000001b;                   // the key message (cGZMsgKey)
 
+// game.tool_button (Windows 0x0040c8b0): the view window is asked for its message filter, which is handed the button's command
+// as sent by the view. The window's own DoMessage ignores button commands (0x007f3e50).
+inline void PressViewButton(cIGZWin* view, std::uint32_t button) {
+    cIGZWinMessageFilter* filter = nullptr;
+    if (!view->QueryInterface(kGZIID_cIGZWinMessageFilter, reinterpret_cast<void**>(&filter)) || !filter) return;
+    cGZMessage message{kMsgViewCommand, 0x287259f6u, button, 0};
+    filter->DoMessage(view, message);
+    filter->Release();
+}
+
 // Cheat codes registered in Init / removed in Shutdown (0x10077fbe2 / 0x1007809f6) and their strings
 // (the cRZString pointers at 0x100b17a90..0x100b17af0, read from the Mach-O's __cstring).
 constexpr std::uint32_t kCheatGameOfLife = 0x8973a69c;              // "GOL"

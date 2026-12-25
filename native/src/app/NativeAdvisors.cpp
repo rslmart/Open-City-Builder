@@ -559,10 +559,7 @@ int L_tool_button(lua_State* L) {
     if (lua->GetTop() != 1 || lua->Type(-1) != 3) return 0;
     const int n = Trunc(lua, -1);
     if (n == 0) return 0;
-    if (cIGZWin* win = ViewWin()) {   // PARTIAL: the original hands it to the window's 0xc6ae7085 proc; DoMessage reaches the same commands
-        cGZMessage message{3, 0x287259f6, static_cast<std::uint32_t>(n), 0};
-        win->DoMessage(message);
-    }
+    if (cIGZWin* win = ViewWin()) sc4::PressViewButton(win, static_cast<std::uint32_t>(n));
     return 0;
 }
 int L_window_budget(lua_State* L) { WindowOpen(L, 0xea5bdfbc); return 0; }

@@ -1036,6 +1036,8 @@ struct FakeHost final : IView3DWinHost {
     void InitMapView(cIGZWin*) override { ++mapViewInits; }
     bool IsKeyDownNow(std::uint32_t key) override { return key < 0x20 && keysDown[key]; }
     void ExecuteCommand(std::uint32_t command) override { commands.push_back(command); }
+    std::vector<int> dispatchTools;
+    cSC4ViewInputControl* CreateDispatchTool(int type) override { dispatchTools.push_back(type); return nullptr; }
     bool ShowEstablishCityDialog() override { ++establishDialogs; return establishDialog; }
     bool DisasterAlertActive() override { return disasterAlert; }
     bool SituationAlertActive() override { return situationAlert; }
@@ -2937,6 +2939,13 @@ int main() {
         message.type = kGZMsgCommand;
         CHECK(!view->DoMessage(static_cast<cIGZWin*>(budgetText), message));
         budgetText->SetFlag(0x1000, false);
+        // ---- game.tool_button's three values (button_tool_types in the game's scripts): demolish, fire and police dispatch.
+        host.commands.clear();
+        PressViewButton(view->AsIGZWin(), 0xe999c820u);
+        CHECK(host.commands == std::vector<std::uint32_t>{0x6a935d36u} && host.dispatchTools.empty());
+        PressViewButton(view->AsIGZWin(), 0x69a30679u);
+        PressViewButton(view->AsIGZWin(), 0x33u);
+        CHECK((host.dispatchTools == std::vector<int>{1, 0}) && host.commands.size() == 1);
         // ---- DoPanelCommandGUI: the panel toggles open / close a panel.
         view->ShowPanel(0);
         View3DWinTestAccess::CurrentPanel(*view) = 0;
