@@ -3180,7 +3180,10 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         {
             const platform::CityReleaseWindow free;
             cGZMessage click{kGZMsgCommand, gz::kBtnCmdActivated, 0x30, 0};
-            CHECK(view.DoMessage(self, click) && wait(done));
+            CHECK(view.DoMessage(self, click));
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));   // by now it runs there, and nothing here has heard so
+            View3DWinTestAccess::KeyboardScrollX(view) = 0;   // as at the view's focus: a held scroll key is this thread's (SAN=thread)
+            CHECK(wait(done));
         }
         CHECK(view.GetCurrentViewInputControl() == host.toolToCreate && host.toolTypes.back() == 0 && View3DWinTestAccess::ToolChoices(view) == chosen + 1);
         platform::ToolReplyQueue().Run();

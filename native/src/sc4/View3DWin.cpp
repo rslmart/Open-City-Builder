@@ -618,13 +618,13 @@ bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool 
         PushCommand(command, 0);
         return false;
     }
-    const bool keyboardIdle = keyboardScrollX_ == 0 && keyboardScrollY_ == 0;   // +0x504 / +0x508
+    const auto keyboardIdle = [this] { return keyboardScrollX_ == 0 && keyboardScrollY_ == 0; };   // +0x504 / +0x508. port: the main thread's; asked where one scrolls
     auto stepScroll = [&](float angle) {
-        if (keyboardIdle && cameraControl_) platform::CityCall([camera = cameraControl_, angle] { camera->ScrollByViewportAngle(angle, 1.0f); });   // port: by its owner
+        if (keyboardIdle() && cameraControl_) platform::CityCall([camera = cameraControl_, angle] { camera->ScrollByViewportAngle(angle, 1.0f); });   // port: by its owner
         return false;
     };
     auto keyboardScroll = [&](int& axis, int value) {
-        if (!keyboardIdle) return false;   // a held direction blocks the others until it is released
+        if (!keyboardIdle()) return false;   // a held direction blocks the others until it is released
         axis = value;
         RecalcScrollVelocity();
         return false;
