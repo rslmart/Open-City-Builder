@@ -124,7 +124,7 @@ public:
     }
     void Start(int transition) override { effect_->Start(transition); }
     void Stop(int transition) override { effect_->Stop(transition); }
-    bool IsStarted() override { return effect_->IsStarted(); }
+    bool IsStarted() override { return effect_->RunsForTools(); }
     void SetTransform(const float translation[3], float scale) override {
         cS3DTransform transform;   // identity rotation
         transform.translation[0] = translation[0];

@@ -74,6 +74,14 @@ int main() {
     CHECK(effect->IsStarted() && !effect->IsStopping());
     effect->Stop(0);
     CHECK(effect->IsStopping());
+    // a tool's quick click, press and release before the next tick: the mod off sees it still started, the simulation thread starts it again
+    CHECK(effect->RunsForTools());
+    platform::CityLockData().mode = platform::SimThreadMode::Normal;
+    CHECK(!effect->RunsForTools());
+    effect->Start(0);
+    CHECK(effect->RunsForTools() && !effect->IsStopping());
+    effect->Stop(0);
+    platform::CityLockData().mode = platform::SimThreadMode::Off;
     component->started = false;                        // the component finished fading
     CHECK(effect->CheckIfStopped() && !effect->IsStarted());
     effect->Shutdown();
