@@ -275,7 +275,9 @@ bool cGZWinMgrBase::PumpFreePosted() {
     for (std::size_t there = PostedMessageCount();; there -= there != 0) {
         postLock_.Lock();
         const bool command = std::any_of(posted_.begin(), posted_.end(), [](const MessageTargetInfo& info) { return info.message.type == kGZMsgCommand; });
+        const bool none = posted_.empty();   // a handler that pumps may have taken the rest
         postLock_.Unlock();
+        if (none) return true;
         if (PostedNeedsCity() || (!command && !there)) return !command;
         postLock_.Lock();   // only this thread takes from it
         MessageTargetInfo front = posted_.front();

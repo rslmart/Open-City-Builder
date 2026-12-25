@@ -720,6 +720,17 @@ int main() {
         CHECK(m->PumpFreePosted() && again->heard == 1 && m->PostedMessageCount() == 1);
         top->ChildRemove(again);
         CHECK(!m->PostedNeedsCity() && m->PumpFreePosted() && m->PostedMessageCount() == 0);
+        struct Pumping final : cGZWin {   // its handler takes the rest itself
+            using cGZWin::cGZWin;
+            int heard = 0;
+            bool InputFree(const cGZMessage&) const override { return true; }
+            bool DoMessage(cGZMessage&) override { ++heard; static_cast<cGZWinMgrBase*>(mgr_)->PumpFreePosted(); return true; }
+        };
+        auto* pumping = new Pumping(m);
+        CHECK(pumping->Init() && top->ChildAdd(pumping));
+        for (int i = 0; i < 3; ++i) m->PostMessageToTarget(pumping, cGZMessage{0x77, 0, 0, 0});
+        CHECK(m->PumpFreePosted() && pumping->heard == 3 && m->PostedMessageCount() == 0);
+        top->ChildRemove(pumping);
         left.city = 0;
         right.ChildRemove(&button);
         for (Probe* w : {&left, &right}) top->ChildRemove(w);
