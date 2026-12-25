@@ -266,9 +266,10 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "The FPS cheat still overrides it. Takes effect when the speed changes or a city is opened.",
          kCity, {}, {}, nullptr, true},
         {"simthread", "Simulation Thread",
-         "The city's simulation runs on its own processor core while the game draws. You get more pictures a second at high "
-         "speed, up to 30; the city may pass fewer days a second. Smoother Frames does nothing while this is on. "
-         "Experimental: tested on macOS only, and off with the Vulkan renderer. Takes effect when the game starts.",
+         "The city's simulation runs on its own processor core, so pictures, scrolling, zooming and turning no longer wait "
+         "for it, nor it for them; saving still stops the picture. In a very large city at high speed the cars may move in "
+         "fewer steps. Smoother Frames does nothing while this is on, and tutorial cities run as before. "
+         "Experimental: tested on macOS and Windows, and off with the Vulkan renderer. Takes effect when the game starts.",
          kCity, {}, {}, nullptr, true},
         {"viewmovesim", "City Keeps Running While the View Moves",
          "The shipped game stops the city's clock while the view keeps moving, until the buildings in view have been drawn "

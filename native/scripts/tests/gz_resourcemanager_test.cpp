@@ -546,6 +546,8 @@ int main() {
 
     std::error_code left;   // Windows removes no open file, and perf.log stays open until the end
     std::filesystem::remove_all(dir, left);
+    for (std::filesystem::recursive_directory_iterator it(dir, left), end; it != end; it.increment(left))
+        std::printf("left behind, not a failure: %s\n", it->path().string().c_str());
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::puts("gz_resourcemanager: all tests passed");
     return 0;

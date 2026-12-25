@@ -2090,10 +2090,11 @@ std::uint32_t VirtualKey(SDL_Keycode k) {
 // GOG Windows 0x0098b6e0: a key message's modifier word is Shift 1, Ctrl 2, Alt 4, the left, right and middle mouse buttons
 // 0x10, 0x20, 0x40, and the message's previous-key-state bit (lParam 0x40000000), which Windows sets on an auto-repeated
 // key-down and on every key-up. The player-drive tool drops a key-down that carries it (0x00566c60), so a held drive key is
-// one press, not one per repeat.
+// one press, not one per repeat. The buttons are those of the key's time, the input's own or else as of the last handled event:
+// SDL's state is that after the whole pump, and knows nothing of a button that a test script pushed.
 std::uint32_t KeyModifierWord(SDL_Keymod mod, bool keyWasDown) {
     std::uint32_t word = ((mod & SDL_KMOD_SHIFT) ? 1u : 0u) | ((mod & SDL_KMOD_CTRL) ? 2u : 0u) | ((mod & SDL_KMOD_ALT) ? 4u : 0u);
-    const SDL_MouseButtonFlags buttons = platform::tInputKeys ? platform::tInputKeys->buttons : SDL_GetMouseState(nullptr, nullptr);
+    const SDL_MouseButtonFlags buttons = platform::tInputKeys ? platform::tInputKeys->buttons : native::g_buttons;
     if (buttons & SDL_BUTTON_LMASK) word |= 0x10u;
     if (buttons & SDL_BUTTON_RMASK) word |= 0x20u;
     if (buttons & SDL_BUTTON_MMASK) word |= 0x40u;
