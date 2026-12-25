@@ -6,12 +6,14 @@
 #include <functional>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <SDL.h>
 #include "app/NativeAnimationTicks.h"
 #include "app/NativeBoot.h"
 #include "app/NativeZoneTool.h"
+#include "platform/CityLock.h"
 #include "platform/MainSide.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/AnimationTickManager.h"
@@ -192,6 +194,90 @@ int main() {
         CHECK(other.refs == 1);
     }
 
+    // Port, the simulation thread: a window's changes come from both threads, without a turn. Each list changes on its owner's thread: free_ at
+    // the main thread's next frame, the buckets with the city; the buckets' reference is let go on the main thread, behind the change.
+    {
+        platform::MarkMainThread();
+        CHECK(native::StartAnimationTicks());
+        cSC4AnimationTickManager& ticks = *native::AnimationTickManager();
+        platform::CityLockState& lock = platform::CityLockData();
+        lock.mode = platform::SimThreadMode::Normal;
+        lock.worker = true;
+        const auto free = [](cIGZMessageTarget2* target) { return dynamic_cast<platform::TicksWithoutCity*>(target) != nullptr; };
+        const auto onCityThread = [&](auto&& work) {
+            std::thread([&] {
+                platform::citylock::Take(lock);
+                work();
+                platform::citylock::Give(lock);
+            }).join();
+        };
+        const auto step = [&] { onCityThread([&] { ticks.TickExcept(free); }); };
+        const auto inBucket = [&](Window& window, std::uint32_t priority) {
+            bool found = false;
+            onCityThread([&] { found = ticks.FindTickableObject(&window, priority); });
+            return found;
+        };
+        double now = 1000;
+        const auto frames = [&](Window& window, int count) {   // how often the window is ticked in so many frames
+            const int before = window.calls;
+            for (int i = 0; i < count; ++i) CHECK(!ticks.TickFree(now += 16, false));
+            return window.calls - before;
+        };
+        Window window;
+        ticks.AddTickableObject(&window, 0xc0);   // the main thread without the city: ticked from this frame on
+        CHECK(window.refs == 2 && frames(window, 8) == 8 && !inBucket(window, 0xffffffffu));
+        step();
+        CHECK(inBucket(window, 0xc0) && window.refs == 2);
+        onCityThread([&] { ticks.SetNewPriority(&window, 0x3f); });   // the simulation thread: the buckets at once, free_ in the next frame
+        CHECK(inBucket(window, 0x3f) && !inBucket(window, 0xc0) && window.refs == 2 && frames(window, 8) == 1);
+        ticks.RemoveTickableObject(&window, 0xffffffffu);
+        CHECK(frames(window, 8) == 0 && window.refs == 2 && inBucket(window, 0x3f));   // the city still has it, so it lives
+        onCityThread([&] { ticks.SetNewPriority(&window, 0xc0); });                      // too late: it is not put back
+        CHECK(!inBucket(window, 0xffffffffu) && window.refs == 2);                      // let go by the main thread alone
+        CHECK(frames(window, 8) == 0 && window.refs == 1);
+        ticks.AddTickableObject(&window, 0xc0);   // and again: twice counts once, a removal before the city heard of it leaves nothing
+        ticks.AddTickableObject(&window, 0xc0);
+        ticks.RemoveTickableObject(&window, 0xffffffffu);
+        step();
+        CHECK(!inBucket(window, 0xffffffffu) && frames(window, 8) == 0 && window.refs == 1);
+
+        // both at the same time (the thread check's part)
+        std::atomic<bool> done{false};
+        std::thread simulation([&] {
+            for (std::uint32_t i = 0; !done; ++i) {
+                platform::citylock::Take(lock);
+                ticks.SetNewPriority(&window, i & 1 ? 0xc0 : 0x40);
+                ticks.TickExcept(free);
+                platform::citylock::Give(lock);
+            }
+        });
+        for (int i = 0; i < 2000; ++i) {
+            if (i % 3 == 0) ticks.AddTickableObject(&window, 0xc0);
+            if (i % 3 == 2) ticks.RemoveTickableObject(&window, 0xffffffffu);
+            ticks.TickFree(now += 16, false);
+        }
+        done = true;
+        simulation.join();
+        ticks.RemoveTickableObject(&window, 0xffffffffu);
+        step();
+        ticks.TickFree(now += 16, false);
+        CHECK(window.refs == 1);
+
+        // the city goes with changes that nobody has made yet
+        Window late;
+        ticks.AddTickableObject(&window, 0xc0);
+        step();
+        ticks.RemoveTickableObject(&window, 0xffffffffu);
+        ticks.AddTickableObject(&late, 0xc0);
+        CHECK(window.refs == 2 && late.refs == 2);
+        platform::citylock::Take(lock);
+        native::StopAnimationTicks();
+        platform::citylock::Give(lock);
+        CHECK(window.refs == 1 && late.refs == 1);
+        lock.worker = false;
+        lock.mode = platform::SimThreadMode::Off;
+    }
+
     // The tools' ticks: a turn is asked for while a target has something to do; the pump reaches all of them
     {
         static bool wants = false;
@@ -220,6 +306,12 @@ int main() {
     const std::size_t turn = loop.find("void FrameTurn("), end = loop.find("\n}\n", turn);
     const std::size_t messages = loop.find("gMessages2->OnTick(16)", turn), tick = loop.find("native::TickAnimation()", turn);
     CHECK(turn != std::string::npos && messages < tick && tick < end);
+
+    // The map view's host changes the priority on the thread that asks (the section with the simulation thread above): no turn. Its text too.
+    std::ifstream host("src/app/NativeWinMapView.cpp");
+    std::stringstream hostText;
+    hostText << host.rdbuf();
+    CHECK(hostText.str().find("atm->SetNewPriority(target, flags)") != std::string::npos && hostText.str().find("InTurn") == std::string::npos);
 
     if (failures == 0) std::printf("sc4_animationtickmanager: all ok\n");
     return failures ? 1 : 0;

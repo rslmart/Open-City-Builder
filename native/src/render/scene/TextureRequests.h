@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "platform/WaitProbe.h"
 #include "render/scene/SceneLink.h"
 
 namespace scene {
@@ -34,11 +35,11 @@ public:
     // A texture came or took another's place (nothing in the game does the second today; the old one may be deleted once the drawing
     // has acquired the news).
     void Set(const TextureKey& key, Texture texture) {
-        std::lock_guard<std::mutex> lock(mutex_);
+        std::lock_guard lock(mutex_);
         news_.emplace_back(key, std::move(texture));
     }
     std::vector<TextureKey> TakeWanted() {
-        std::lock_guard<std::mutex> lock(mutex_);
+        std::lock_guard lock(mutex_);
         return std::exchange(wanted_, {});
     }
 
@@ -48,7 +49,7 @@ public:
     // everything kept is to be drawn again.
     template <class Fn>
     bool Acquire(Fn&& late) {
-        Exchange(std::unique_lock<std::mutex>(mutex_, std::try_to_lock));
+        Exchange(Lock(mutex_, std::try_to_lock));
         for (const Handle& asker : std::exchange(late_, {})) late(asker);
         return std::exchange(redrawAll_, false);
     }
@@ -59,7 +60,7 @@ public:
     const Texture* Ask(const TextureKey& wanted, TextureKey& drawn, const Handle& asker, Fn&& loadNow) {
         const Texture* texture = Find(wanted);
         if (!texture && loadNow(wanted)) {
-            Exchange(std::unique_lock<std::mutex>(mutex_));   // free: the city's side is this thread
+            Exchange(Lock(mutex_));   // free: the city's side is this thread
             texture = Find(wanted);
         }
         if (texture) {
@@ -69,23 +70,26 @@ public:
         const auto [askers, first] = askers_.try_emplace(wanted);
         if (asker) askers->second.insert(asker);
         if (first) asking_.push_back(wanted);
-        if (!asking_.empty()) HandOver(std::unique_lock<std::mutex>(mutex_, std::try_to_lock));
+        if (!asking_.empty()) HandOver(Lock(mutex_, std::try_to_lock));
         return Find(drawn);
     }
 
 private:
     friend struct TextureRequestsTest;   // holds the mutex
+    friend struct platform::CountedLocksTest;
+    using Mutex = platform::CountedMutex<std::mutex, platform::CountedLockId::TextureKeys>;   // what the city's side waits; the drawing's tries are no waits
+    using Lock = std::unique_lock<Mutex>;
     using News = std::vector<std::pair<TextureKey, Texture>>;
     const Texture* Find(const TextureKey& key) const {
         const auto found = table_.find(key);
         return found == table_.end() ? nullptr : &found->second;
     }
-    void HandOver(const std::unique_lock<std::mutex>& lock) {
+    void HandOver(const Lock& lock) {
         if (!lock) return;
         wanted_.insert(wanted_.end(), asking_.begin(), asking_.end());
         asking_.clear();
     }
-    void Exchange(std::unique_lock<std::mutex> lock) {
+    void Exchange(Lock lock) {
         if (!lock) return;
         HandOver(lock);
         const News news = std::exchange(news_, {});
@@ -100,7 +104,7 @@ private:
     }
 
     // between the sides
-    std::mutex mutex_;
+    Mutex mutex_;
     News news_;
     std::vector<TextureKey> wanted_;
     // the drawing thread's

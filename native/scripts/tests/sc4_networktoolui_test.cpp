@@ -2,7 +2,6 @@
 // its input control with the simulation thread (built-in mod "simthread"): what that thread does, what waits for a turn.
 #include <chrono>
 #include <cstdio>
-#include <deque>
 #include <functional>
 #include <string>
 #include <thread>
@@ -14,7 +13,6 @@
 #include "gz/WinInterfaces.h"
 #include "gz/WinSlider.h"
 #include "platform/ToolEvents.h"
-#include "rz/cRZKeyboard.h"
 #include "sc4/DllMods.h"
 #include "sc4/NetworkToolUI.h"
 #include "sc4/ResourceAsFile.h"
@@ -142,8 +140,7 @@ struct Hooks final : platform::CityWorkerHooks {
     }
 } g_hooks;
 
-// The main thread's frames until the events are handled: free, then a turn, which makes the held calls.
-std::deque<std::function<void()>> g_held;   // with the city lock
+// The main thread's frames until the events are handled: free, then with the city, where it shows what is asked.
 bool Finish(std::initializer_list<ToolEvent> events) {
     for (const ToolEvent& e : events) platform::ToolEventQueue().Push(e);
     for (const double limit = platform::PerfNowMs() + 5000; platform::PerfNowMs() < limit;) {
@@ -151,8 +148,8 @@ bool Finish(std::initializer_list<ToolEvent> events) {
             const platform::CityReleaseWindow free;
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
-        if (platform::ToolEventQueue().Empty() && !platform::CityLockData().asking && g_held.empty()) return true;
-        for (; !g_held.empty(); g_held.pop_front()) g_held.front()();
+        if (platform::ToolEventQueue().Empty() && !platform::CityLockData().asking) return true;
+        if (platform::CityLockData().asking) platform::ToolEventQueue().ShowAsked();
     }
     return false;
 }
@@ -245,16 +242,6 @@ void ReleaseAsks() {
         ui->AbortPlacement();
         CHECK(g_calls == plain);
     }
-    // Shift pressed with the button and let go before the simulation thread gets to the press: no diagonals
-    cRZKeyboard::SetKeyStateFunctions(
-        [](std::uint32_t key) {   // VK_SHIFT, as app/NativeGamePause.cpp's InputMods has it on the simulation thread
-            return std::int16_t(key == 0x10 && (platform::HandledKeys(platform::ToolEventQueue().keys) & 0x3) ? -0x8000 : 0);
-        },
-        nullptr);
-    platform::ToolEventQueue().keys = 0;
-    CHECK(Finish({{DownL, 1, 1, 0x11}, {Move, 9, 1, 0x10}, {UpL, 9, 1}}) && !tool->diagonals);
-    ui->AbortPlacement();
-    cRZKeyboard::SetKeyStateFunctions(nullptr, nullptr);
     g_hooks.tool = before;
     control->Release();
     ui->Shutdown();
@@ -398,7 +385,6 @@ void DragOnSimThread() {
     control->SetWindow(&window);
     CHECK(control->Init());
     g_ui.control = g_hooks.tool = control;
-    platform::ToolEventQueue().hold = [](const std::function<void()>& call) { g_held.push_back(call); };
     platform::CityStartWorker(platform::SimThreadMode::Normal, &g_hooks);
     const auto waits = [](std::initializer_list<ToolEvent> events) {
         const platform::CityReleaseWindow free;

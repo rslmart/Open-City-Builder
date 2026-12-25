@@ -3,6 +3,8 @@
 // (gz/cGZMessageServer2.h, app/NativeSimThread.cpp).
 #pragma once
 
+#include <cstdint>
+
 class cIGZMessage2;
 struct cGZMessage;
 
@@ -28,6 +30,14 @@ struct HearsInput {
 
 protected:
     virtual ~HearsInput() = default;
+};
+// A window above the city view with commands of its own for keys (cWinSC4App). Asked on the main thread without the city, as a release is sent
+// to the view's tools: one that no tool takes and that has no shortcut takes the city for the windows above only then (sc4/View3DWin.cpp).
+struct KeyCommands {
+    virtual bool HasCommand(std::uint32_t key, std::uint32_t modifiers, bool down) = 0;
+
+protected:
+    virtual ~KeyCommands() = default;
 };
 // The other way round: a listener of the city's that has a window procedure too (the situation manager). It hears the simulation thread at
 // once and is ticked in the city's step; what it has for windows it hands on to the turn itself.

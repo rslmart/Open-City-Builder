@@ -165,6 +165,8 @@ int main() {
         CHECK(!native::MoveScriptView({never, [] { return true; }, never, never, [] { return false; }}, 3));
         native::PlayScriptInput(never, [] { return true; }, [&] { ++ran; });
         CHECK(ran == 1);
+        int seen = 0;   // ... and its wait for models asks the loader before each frame, with none added
+        CHECK(native::WaitForModels([&] { ++seen; }, [&] { return seen == 2; }, 10) == 2 && seen == 2);
     }
 
     // ---- normal mode ----
@@ -251,7 +253,7 @@ int main() {
     }
     // a day the worker passes right after the release, before the wait starts, still ends the wait at once
     {
-        const auto daysPassed = [&s] { std::lock_guard<std::mutex> lock(s.wakeMutex); return s.days; };
+        const auto daysPassed = [&s] { std::lock_guard lock(s.wakeMutex); return s.days; };
         const std::uint64_t daysBefore = daysPassed();
         fake.once = true;                           // one tick, one day, then no more
         fake.tickMs = 200.0;
@@ -259,7 +261,7 @@ int main() {
         CityReleaseWindow window;
         const double limit = Now() + 5000;
         {   // the count is held up: the worker keeps the city lock until its day is counted, or the day would fall to a later window
-            std::unique_lock<std::mutex> lock(s.wakeMutex);
+            std::unique_lock lock(s.wakeMutex);
             while (fake.ticks == ticks0 && Now() < limit) {   // the worker needs it too on its way to the tick
                 lock.unlock();
                 Sleep(0.5);
@@ -527,7 +529,7 @@ int main() {
         CHECK(!TurnWanted(input, false, 20, 33, 0) && TurnWanted(input, false, 33, 33, 0) && !TurnWanted(input, false, 33, 33, 20));
         CHECK(!TurnWanted(held, false, 60, 33, 0) && TurnWanted(held, false, 100, 33, 0) && TurnWanted(held | input, false, 60, 33, 0));
         CHECK(!TurnWanted(later, false, 200, 33, 0) && TurnWanted(later, false, 250, 33, 0) && TurnWanted(later | held, false, 100, 33, 0));
-        CHECK(!(kPictureCauses & (held | later | Bit(TurnCause::Timer))) && (kPictureCauses & Bit(TurnCause::Store)));
+        CHECK(!(kPictureCauses & (held | later)) && (kPictureCauses & Bit(TurnCause::Store)));
         CHECK(TurnCauseNames(held | input | Bit(TurnCause::Shake)) == "input+held+shake" && TurnCauseNames(0) == "-");
     }
     // CityExclusive: between two pictures that go by turns it takes the city and gives it back, also nested in another and when left early;
@@ -631,6 +633,34 @@ int main() {
         CHECK(native::MoveScriptView(view) && moved == 3 && held == 1);
         native::PlayScriptInput(view.frame, [&] { return waited-- > 0; }, [&] { CHECK(!OwnsCityLock()); ++pressed; });
         CHECK(pressed == 1 && waited < 0 && OwnsCityLock() && !s.loop);
+    }
+    {   // a script's wait for the view's models: the game's own loop, so the city is free between its frames, and the loader is asked with the
+        // city only; after the wait one more frame, which has it
+        native::g_modelsIn = false;
+        int frames = 0, asked = 0;
+        const auto frame = [&] {
+            const NestScope nest;
+            CityBeginFrame(true, false);
+            CityEndFrame();
+            if (++frames == 3) native::g_modelsIn = true;
+        };
+        CHECK(native::WaitForModels(frame, [&] { CHECK(OwnsCityLock()); ++asked; return false; }, 10) == 3);
+        CHECK(frames == 4 && asked == 1 && OwnsCityLock() && !CityLockData().loop);
+        native::g_modelsIn = true;
+    }
+    {   // inputburst's round: every press has its release, the arrow changes side each round, and the zoning drag is undone by Escape
+        // while the button is still down
+        using B = native::BurstEvent;
+        const std::vector<B> round = native::BurstRound(0, 1, 2, 3, 4);
+        int keys = 0, buttons = 0, undone = 0, drags = 0;
+        for (const B& e : round) {
+            keys += e.type == B::KeyDown ? 1 : e.type == B::KeyUp ? -1 : 0;
+            buttons += e.type == B::Down ? 1 : e.type == B::Up ? -1 : 0;
+            drags += e.type == B::Drag;
+            undone += buttons == 1 && drags && e.type == B::KeyDown && e.key == native::BurstKey::Escape;
+        }
+        CHECK(round.size() == 24 && keys == 0 && buttons == 0 && drags == 2 && undone == 1);
+        CHECK(round[5].key == native::BurstKey::Right && native::BurstRound(1, 1, 2, 3, 4)[5].key == native::BurstKey::Left);
     }
     // quit after a cut tick: the main thread got the lock back mid-tick, then quits; the worker exits and is joined
     fake.tickMs = 400.0;

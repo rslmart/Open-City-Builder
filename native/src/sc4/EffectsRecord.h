@@ -8,6 +8,7 @@
 #include <mutex>
 #include <utility>
 
+#include "platform/WaitProbe.h"
 #include "s3d/Camera.h"
 #include "sc4/DrawContext.h"
 
@@ -62,7 +63,7 @@ public:
         context_.RecordOn(nullptr);
         writing_->view = view;
         writing_->valid = true;
-        const std::lock_guard<std::mutex> lock(mutex_);
+        const std::lock_guard lock(mutex_);
         std::swap(writing_, latest_);
         fresh_ = true;
     }
@@ -70,7 +71,7 @@ public:
     // The main thread before it draws, with or without the city. True: a newer record is shown from here on. The textures that it
     // was the first to use are in the driver's queue by now: the caller runs that first.
     bool Take() {
-        const std::lock_guard<std::mutex> lock(mutex_);
+        const std::lock_guard lock(mutex_);
         if (!std::exchange(fresh_, false)) return false;
         std::swap(latest_, shown_);
         return true;
@@ -102,14 +103,15 @@ private:
         if (shown_->valid) shown_->tape.Play(context, shown_->calls);
     }
     void Forget() {
-        const std::lock_guard<std::mutex> lock(mutex_);
+        const std::lock_guard lock(mutex_);
         fresh_ = false;
         shown_->valid = false;
     }
 
     Tape_ records_[3];
     Tape_ *writing_ = &records_[0], *latest_ = &records_[1], *shown_ = &records_[2];   // the step's, the exchange's, the main thread's
-    std::mutex mutex_;       // latest_ and fresh_
+    friend struct platform::CountedLocksTest;
+    platform::CountedMutex<std::mutex, platform::CountedLockId::Effects> mutex_;   // latest_ and fresh_
     bool fresh_ = false;     // latest_ has not been taken
     bool asked_ = false;     // with the city lock, as the rest
     SC4DrawContext context_;

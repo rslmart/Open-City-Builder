@@ -120,6 +120,13 @@ public:
     // ... and a picture now would show it half done: the first slice of a load, which fills the view, or a cell that is cut
     // between its objects. The picture from before stays meanwhile, as it did while the slice was one call.
     bool HoldsPicture() const { return !cellMade_.empty() || (firstSlice_ && PiecesWaiting()); }
+    // ... before a step's picture: the rest of a cut cell, and nothing after it. A turn that is waited for comes first; then the picture stays.
+    void FinishCell() {
+        if (cellMade_.empty() || firstSlice_) return;
+        finishing_ = true;
+        ProcessBackgroundThreadToMainThreadCommunications();
+        finishing_ = false;
+    }
     struct PieceStats { std::uint64_t longestMicros = 0; std::uint32_t cells = 0; };   // of the calls in pieces
     PieceStats TakePieceStats() { return std::exchange(pieceStats_, {}); }
     bool SimulatorPaused() const { return simulatorPaused_; }
@@ -133,7 +140,9 @@ private:
     bool WorkOnTask(Task& task, float& budget);   // 0x0048dcd0
     bool MakeModelsForPendingCells();             // 0x0048d800
     void Communicate();                           // 0x0048e170
-    bool PieceOver(std::uint64_t now) const { return pieceMicros_ && (now - pieceStart_ >= pieceMicros_ || ModelBackgroundLoaderHost()->InputWaiting()); }
+    bool PieceOver(std::uint64_t now) const {
+        return pieceMicros_ && ((!finishing_ && now - pieceStart_ >= pieceMicros_) || ModelBackgroundLoaderHost()->InputWaiting());
+    }
     void DropPieces() { passOpen_ = sliceOpen_ = false; cellMade_.clear(); }
     bool NewLoad() const {   // started, and no pass of the thread since: the next call runs one (port)
         return firstSlice_ && nextSliceAt_ == 0 && threadState_ == 1 && !suspended_ && !tasks_.empty() && ModelBackgroundLoaderHost() &&
@@ -175,6 +184,7 @@ private:
     std::uint64_t nextSliceAt_ = 0;               // the port's stand-in for the thread's sleep
     // the port's pieces; all idle while PieceMicroseconds is 0
     std::uint64_t pieceMicros_ = 0, pieceStart_ = 0;   // this call's
+    bool finishing_ = false;                      // FinishCell
     bool whole_ = false;                          // CoverViewNow
     bool passOpen_ = false, sliceOpen_ = false;   // the thread's pass, the main thread's slice: cut, to be gone on with
     bool firstSlice_ = false;                     // no slice of this load has ended

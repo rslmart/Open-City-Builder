@@ -4,6 +4,8 @@
 // dispatch view, the occupant routing and the Init/Shutdown subscriptions.
 #include <algorithm>
 #include <cmath>
+#include <fstream>
+#include <iterator>
 #include <thread>
 #include <set>
 #include <map>
@@ -20,6 +22,7 @@
 #include "gz/WinBMP.h"
 #include "gz/WinGen.h"
 #include "gz/WinHTML.h"
+#include "app/ToolDialog.h"
 #include "gz/cGZMessageServer2.h"
 #include "platform/CityLock.h"
 #include "sc4/CitySituationManager.h"
@@ -466,7 +469,6 @@ public:
     ISituationLua* Lua() override { return lua; }
     cGZMessageServer2* server = nullptr;   // the real one, for the simulation thread's test
     cIGZMessageServer2* MessageServer() override { return server ? static_cast<cIGZMessageServer2*>(server) : &messages; }
-    bool WaitForTurn(cIGZMessageTarget2* target, cIGZMessage2* message) override { return server && server->Hold(target, message, true); }
     std::vector<std::uint32_t> dialogs;   // their scripts
     bool CreateSituationWindow(std::uint32_t instance, std::uint32_t, cIGZWin** out) override {
         CHECK(platform::OnMainThread());
@@ -1557,11 +1559,21 @@ int main() {
         targetOccupant->Release();
     }
 
-    // --- port, the simulation thread: the rules run there, the dialogs and the view's panel in the main thread's turn ----------
-    // `leaves`: the automaton leaves the city while the briefing waits for its turn. `fails`: it is wrecked on the way.
+    // --- port, the simulation thread: the rules run there, the dialogs on the main thread that takes the city for them, the view's panel in its turn
+    // `leaves`: the automaton leaves the city before the briefing is heard. `fails`: it is wrecked on the way.
+    const auto onCityThread = [](auto&& work) {
+        std::thread([&] {
+            platform::CityLockState& lock = platform::CityLockData();
+            platform::citylock::Take(lock);
+            work();
+            platform::citylock::Give(lock);
+        }).join();
+    };
+    const auto asked = [] { return platform::CityLockData().asking.load(); };
     for (const auto& [leaves, fails] : {std::pair{false, false}, {false, true}, {true, false}}) {
         platform::MarkMainThread();
         platform::CityLockData().mode = platform::SimThreadMode::Normal;
+        platform::CityLockData().worker = platform::CityLockData().cityUp = true;
         struct Panel final : cIGZMessageTarget2, platform::TurnNeeds {
             Need Needs(cIGZMessage2*) const override { return Need::Now; }
             bool QueryInterface(std::uint32_t, void**) override { return false; }
@@ -1613,19 +1625,24 @@ int main() {
         manager->AddRef();
         CHECK(manager->Init());
         const auto step = [&](float milliseconds) {   // the city's step: its animation, then its messages
-            std::thread([&] {
+            onCityThread([&] {
                 manager->DoAnimationTick(milliseconds);
                 server->OnTick(0);
-            }).join();
+            });
+        };
+        const auto show = [&] {   // the main thread's frame, without a turn
+            bool had = true;
+            native::ShowAskedDialogs([] {}, server, [&] { had = false; });
+            CHECK(!had && !asked() && !platform::OwnsCityLock());
         };
         const auto status = [&](std::uint32_t event) {   // the automaton calls back on the simulation thread
-            std::thread([&] {
+            onCityThread([&] {
                 cRZMessage2Standard* message = MakeMessage(kSituationMsgAutomatonStatus);
                 message->SetVoid1(static_cast<ISituationAutomaton*>(&automaton));
                 message->SetData2(event);
                 manager->DoMessage(message);
                 message->Release();
-            }).join();
+            });
         };
         const auto press = [&](std::uint32_t button) {
             cGZMessage message;
@@ -1642,16 +1659,16 @@ int main() {
         server->MessagePost(initiate, false);
         initiate->Release();
         step(16.0f);
-        CHECK(manager->GetActiveSituation() == nullptr && server->HeldCount() == 1);   // its end is the drive: a turn's work
-        server->SendHeld();
+        CHECK(manager->GetActiveSituation() == nullptr && asked() && server->HeldCount() == 0);   // its end is the drive: the main thread's work
+        show();
         CHECK(manager->GetActiveSituation() == advice && host.dialogs.empty());
         if (leaves) {
             automaton.SetFlag(1, true);
             status(2);
         }
         step(16.0f);
-        CHECK(host.dialogs.empty() && server->HeldCount() == 1);
-        server->SendHeld();
+        CHECK(host.dialogs.empty() && asked());
+        show();
         CHECK(host.dialogs.size() == 1 && host.dialogs[0] == (leaves ? 0x0bbc06b6u : 0x2bb16d50u));
         if (leaves) {
             CHECK(manager->GetCurrentStatus() == kSituationUnavailable);
@@ -1674,35 +1691,55 @@ int main() {
             }
             step(1100.0f);
             CHECK(budget.deposits.size() == 1 && budget.deposits[0] == (fails ? -100 : 500));
-            CHECK(host.dialogs.size() == 1 && server->HeldCount() == 1);
-            server->SendHeld();
+            CHECK(host.dialogs.size() == 1 && asked());
+            show();
             CHECK(host.dialogs.size() == 2 && host.dialogs[1] == (fails ? 0x4bbc080fu : 0x0bbc06b6u));
-            std::thread([&] { manager->SendSituationMessage(kSituationMsgNextTarget, advice, 1); }).join();
+            onCityThread([&] { manager->SendSituationMessage(kSituationMsgNextTarget, advice, 1); });
             CHECK(panel.heard == 0);
             manager->PostMessageToSelf(kSituationMsgSituationComplete, advice, nullptr);
             step(16.0f);
             CHECK(manager->GetActiveSituation() == advice);
-            server->SendHeld();
+            show();
             CHECK(panel.heard == 1);
         }
         CHECK(manager->GetActiveSituation() == nullptr && automaton.listeners.empty());
+
+        // the tool's click on a vehicle (InitiateSituationForOccupant): decided on the simulation thread at once, the briefing asked by its next messages
+        if (!leaves) {
+            const std::size_t dialogs = host.dialogs.size();
+            onCityThread([&] { CHECK(manager->InitiateSituationForOccupant(occupant, advice)); });
+            CHECK(manager->GetActiveSituation() == advice && host.dialogs.size() == dialogs && !asked());
+            step(0.0f);
+            CHECK(host.dialogs.size() == dialogs && asked());
+            show();
+            CHECK(host.dialogs.size() == dialogs + 1 && host.dialogs.back() == 0x2bb16d50u);
+            onCityThread([&] { manager->EndSituation(); });
+        }
 
         // a posted automaton stays until its message is done, wherever that waits
         const std::uint32_t refs = automaton.refs;
         manager->PostMessageToSelf(kSituationMsgShowPopup, nullptr, &automaton);
         step(16.0f);
-        CHECK(server->HeldCount() == 1 && automaton.refs == refs + 1);
-        server->SendHeld();
+        CHECK(asked() && automaton.refs == refs + 1);
+        show();
         CHECK(automaton.refs == refs);
 
-        // what still waits when the city goes is not delivered
-        manager->PostMessageToSelf(kSituationMsgPopupWithoutSituation, nullptr, nullptr);
-        std::thread([&] {
-            cRZMessage2Standard* message = MakeMessage(kSituationMsgPopupWithoutSituation);
-            manager->DoMessage(message);
-            message->Release();
-        }).join();
-        CHECK(server->HeldCount() == 1 && manager->Shutdown() && server->HeldCount() == 0);
+        // what still waits when the city goes is not shown: the manager goes first, then with the city's view what it asked
+        const std::size_t dialogs = host.dialogs.size();
+        for (const bool viewGoes : {false, true}) {
+            onCityThread([&] {
+                cRZMessage2Standard* message = MakeMessage(kSituationMsgShowPopup);
+                message->SetVoid1(static_cast<ISituationAutomaton*>(&automaton));
+                manager->DoMessage(message);
+                message->Release();
+            });
+            CHECK(asked() && manager->Shutdown());
+            if (viewGoes) platform::ToolEventQueue().Drop();
+            else show();
+            CHECK(host.dialogs.size() == dialogs && !asked());
+            if (!viewGoes) CHECK(manager->Init());
+        }
+        platform::CityLockData().worker = false;
         host.server = nullptr;
         server->RemoveNotification(&panel, kSituationMsgNextTarget);
         server->Release();
@@ -1995,6 +2032,10 @@ int main() {
 
     SetCitySituationManagerHost(nullptr);
     CHECK(g_liveOccupants == 0);
+    // the tools' way to a mission (NativeCitySituations.cpp, InitiateSituation) decides on the thread that asks: no turn. Its text.
+    std::ifstream file("src/app/NativeCitySituations.cpp");
+    const std::string source((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    CHECK(source.find("manager->InitiateSituationForOccupant(") != std::string::npos && source.find("InTurn") == std::string::npos);
     std::printf(failures ? "citysituation: %d FAILURES\n" : "citysituation: ok\n", failures);
     return failures ? 1 : 0;
 }

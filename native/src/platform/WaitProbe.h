@@ -1,108 +1,84 @@
-// Built-in mod "simthread" (OCB-P5 slice X1): waits are counted, not inferred, and the two stall tests have their stops.
+// Built-in mod "simthread" (OCB-P5 slice X1): the frame line's counted waits (platform/PerfLog.h counts them) and the two stall tests' stops.
 #pragma once
+#include <algorithm>
 #include <atomic>
-#include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <string>
-#include <thread>
+#include <utility>
 
-#include "platform/MainThread.h"
 #include "platform/PerfLog.h"
 
 namespace platform {
 
-// The locks whose waits are counted. A new one: an entry here and its name below, the mutex declared as
-// CountedMutex<std::mutex, CountedLockId::X> and taken with `std::lock_guard lock(mutex)` (no template argument).
-enum class CountedLockId { City, Mail, Messages, Tools, Timers, Count };
-inline constexpr const char* kCountedLockNames[] = {"city", "mail", "msg", "tools", "timers"};
-
-// The contended takes of one lock by one side (the main thread; any other) since they were last taken for a frame line.
-struct LockTally {
-    std::atomic<std::uint32_t> count{0}, longestUs{0};
-};
-inline LockTally& LockTallyOf(CountedLockId id, bool mainSide) {
-    static LockTally tallies[static_cast<int>(CountedLockId::Count)][2];
-    return tallies[static_cast<int>(id)][mainSide ? 0 : 1];
-}
-
-// Takes the mutexes in order (the city's turnstile is two). If one is not free at the first try this is a contended take, counted once and
-// timed. Counted with SC4_PERFLOG only: without it, one test of the cached log pointer and the plain lock.
-template <class... Mutex>
-void CountedTake(CountedLockId id, Mutex&... mutexes) {
-    if (!PerfLogOn()) {
-        (mutexes.lock(), ...);
-        return;
-    }
-    double began = -1;
-    const auto take = [&began](auto& mutex) {
-        if (mutex.try_lock()) return;
-        if (began < 0) began = PerfNowMs();
-        mutex.lock();
-    };
-    (take(mutexes), ...);
-    if (began < 0) return;
-    const auto us = static_cast<std::uint32_t>((PerfNowMs() - began) * 1000);
-    LockTally& tally = LockTallyOf(id, OnMainThread());
-    tally.count.fetch_add(1, std::memory_order_relaxed);
-    std::uint32_t longest = tally.longestUs.load(std::memory_order_relaxed);
-    while (us > longest && !tally.longestUs.compare_exchange_weak(longest, us, std::memory_order_relaxed)) {}
-}
-
-template <class Mutex, CountedLockId Id>
-class CountedMutex {
-public:
-    void lock() { CountedTake(Id, mutex_); }
-    void unlock() { mutex_.unlock(); }
-    bool try_lock() { return mutex_.try_lock(); }
-
-private:
-    Mutex mutex_;
-};
-
-struct LockWait {
-    std::uint32_t count = 0;
-    double longestMs = 0;
-};
-inline LockWait TakeLockWait(CountedLockId id, bool mainSide) {   // since the last call
-    LockTally& tally = LockTallyOf(id, mainSide);
-    return {tally.count.exchange(0, std::memory_order_relaxed), tally.longestUs.exchange(0, std::memory_order_relaxed) / 1000.0};
-}
-// The frame line's fields: " mainwait=N/MS simwait=N/MS contend=mail.main:N/MS,msg.sim:N/MS" (the city by side, then each small lock and side
-// that waited; "contend=-": none).
+// The frame line's fields: " mainwait=N/MS simwait=N/MS waitnamed=excl.main:N/MS,... contend=mail.main:N/MS,msg.sim:N/MS": the city by side,
+// the accepted waits and the small locks by side ("-": none). MS to a tenth of a microsecond, rounded up: never less than it was. A wait still
+// open when a line is written is counted in that line, with its time so far, and again in the line in which it ends: two lines, one wait.
 inline std::string TakeLockWaitFields() {
-    const LockWait main = TakeLockWait(CountedLockId::City, true), sim = TakeLockWait(CountedLockId::City, false);
-    char text[96];
-    std::snprintf(text, sizeof text, " mainwait=%u/%.2f simwait=%u/%.2f contend=", main.count, main.longestMs, sim.count, sim.longestMs);
-    std::string out = text;
-    const std::size_t none = out.size();
-    for (int id = static_cast<int>(CountedLockId::City) + 1; id < static_cast<int>(CountedLockId::Count); ++id)
-        for (const bool mainSide : {true, false}) {
-            const LockWait wait = TakeLockWait(static_cast<CountedLockId>(id), mainSide);
-            if (!wait.count) continue;
-            std::snprintf(text, sizeof text, "%s%s.%s:%u/%.2f", out.size() > none ? "," : "", kCountedLockNames[id], mainSide ? "main" : "sim",
-                          wait.count, wait.longestMs);
-            out += text;
-        }
-    if (out.size() == none) out += '-';
+    const auto text = [](const LockWait& wait) {
+        char chars[64];
+        std::snprintf(chars, sizeof chars, "%llu/%.4f", static_cast<unsigned long long>(wait.count), std::ceil(wait.longestMs * 1e4) / 1e4);
+        return std::string(chars);
+    };
+    std::string out = " mainwait=" + text(TakeLockWait(CountedLockId::City, true)) + " simwait=" + text(TakeLockWait(CountedLockId::City, false));
+    const auto list = [&](const char* label, CountedLockId from, CountedLockId to) {
+        std::string all;
+        for (int id = static_cast<int>(from); id < static_cast<int>(to); ++id)
+            for (const bool mainSide : {true, false})
+                if (const LockWait wait = TakeLockWait(static_cast<CountedLockId>(id), mainSide); wait.count)
+                    all += (all.empty() ? "" : ",") + std::string(kCountedLockNames[id]) + (mainSide ? ".main:" : ".sim:") + text(wait);
+        out += label + (all.empty() ? "-" : all);
+    };
+    list(" waitnamed=", CountedLockId::Exclusive, CountedLockId::Mail);
+    list(" contend=", CountedLockId::Mail, CountedLockId::Count);
     return out;
 }
 
-// The stall tests' stops, armed by the thread-check build's script verb `stall sim|draw MS` and by the tests; each arming fires once.
-// Sim: inside the next step, with the city. Draw: in the next picture that takes a step's, before the drawing confirms that it has it.
+// The stall tests' stops. An armed one runs its body once, on the thread that gets there. Sim: in the next step, with the city. Draw: in the
+// next picture that takes a step's, before the drawing confirms that it has it. Armed by the tests and by the thread-check build's script
+// verb `stall`; not while one is armed or runs.
 enum class StallAt { Sim, Draw };
 #if defined(OCB_THREADCHECK)
-inline std::atomic<int>& StallArmed(StallAt at) {   // the milliseconds; 0: not armed, or it has begun
-    static std::atomic<int> armed[2];
-    return armed[static_cast<int>(at)];
+struct Stall {
+    std::function<void()> body;
+    std::atomic<bool> armed{false};
+};
+inline Stall& StallOf(StallAt at) {
+    static Stall stalls[2];
+    return stalls[static_cast<int>(at)];
 }
+inline void StallArm(StallAt at, std::function<void()> body) {
+    StallOf(at).body = std::move(body);
+    StallOf(at).armed.store(true, std::memory_order_release);
+}
+inline void StallDisarm(StallAt at) { StallOf(at).armed.store(false, std::memory_order_relaxed); }   // it did not get there, and must not any more
 inline void StallPoint(StallAt at) {
-    const int ms = StallArmed(at).exchange(0, std::memory_order_acq_rel);
-    if (ms <= 0) return;
+    if (!StallOf(at).armed.exchange(false, std::memory_order_acquire)) return;
     const char* const name = at == StallAt::Sim ? "sim" : "draw";
-    PerfNote("stall %s begins, %d ms", name, ms);
-    std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+    PerfNote("stall %s begins", name);
+    StallOf(at).body();
     PerfNote("stall %s ends", name);
+}
+
+// The verb `stall`'s frames. Until it arms the stall: the game as it is, and no frame after that is one of these. From then on: the frames in
+// which it stood, and those from a click on, the click's own among them.
+struct StallFrames {
+    int frames[2] = {};
+    double longest[2] = {};
+    bool armed = false;
+    void Add(bool stood, bool clicked, double ms) {
+        if (armed && !stood && !clicked) return;   // the stall has not begun
+        ++frames[armed];
+        longest[armed] = std::max(longest[armed], ms);
+    }
+};
+// Why the verb is not run; null: it is. panelShown: the click's panel is shown already.
+inline const char* StallRefusal(const std::string& where, int ms, bool click, bool panelShown) {
+    if ((where != "sim" && where != "draw") || ms <= 0 || (click && panelShown)) return "stall sim|draw MS [X Y PANEL], PANEL not shown yet";
+    if (click && where == "draw") return "stall draw takes no click (the drawing stands, so nothing is clicked while it does): use stall sim";
+    return nullptr;
 }
 #else
 inline void StallPoint(StallAt) {}

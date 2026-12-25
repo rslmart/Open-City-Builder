@@ -3,9 +3,14 @@
 // cadence rule (a tick at once while work is due, else at most one filler tick per tick period) and one framework tick.
 #pragma once
 
+#include <string>
+
 class cIGZMessageTarget2;
+struct cGZMessage;
+namespace sc4 { class cSC4View3DWin; }
 
 namespace native {
+class WinMgr;
 
 // Once, after the renderer is chosen (rendererIsGL: the OpenGL driver runs, after any Vulkan fallback): decides whether the
 // thread runs (platform::SimThreadModeFor), says so in the session log when the mod is on, and starts it.
@@ -15,6 +20,12 @@ void StartSimThread(bool rendererIsGL, void (*cityServices)());
 // The city view's tools (platform/ToolEvents.h), by the city's owner: what waits for them, and what the main thread may know of them.
 void HandleToolEvents();
 void PublishToolState();
+
+// Why the oldest input cannot be handled now, the main thread: empty, it can. kWaitsForEarlier: the one before it is not finished
+// (WinMgr::InputMayGo), which is no reason to take the city. Any other answer, only without the city, is the name to take it under
+// (platform/LeftAllowed.h). `message`: the mouse's or a key's in ProcessMouseMessage's form; type 0, another. Before it goes what was posted earlier.
+inline constexpr const char* kWaitsForEarlier = "earlier";
+std::string WhyHeld(WinMgr& mgr, sc4::cSC4View3DWin* view, const cGZMessage& message);
 
 // A listener or animation object of the main thread, also while the simulation thread does the city's work: the windows, their procedures,
 // the city view's tools and what platform/MainSide.h marks. All others are the city's,

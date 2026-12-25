@@ -198,6 +198,9 @@ public:
     // Port (built-in mod "simthread"): a mouse message in ProcessMouseMessage's form, not sent yet. Null: all windows that would hear of it, or of
     // what it brings about, handle it without the city (cGZWin::TakesFree); else the first that does not.
     cIGZWin* NeedsCity(cGZMessage message) const;
+    // Port: ProcessKeyboardMessage's end for a key that `from` has had: the unhandled form to the windows above it, up to the modal window, then
+    // to the key filters.
+    bool PassUnhandledKey(cIGZWin* from, cGZMessage& unhandled);
     // The posted commands, the first ones, whose target takes them without the city (a catalog's click). False: a command waits for a turn.
     bool PumpFreeCommands();
     cIGZFrameWork* FrameworkPtr() const { return framework_; }

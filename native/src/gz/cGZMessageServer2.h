@@ -148,7 +148,9 @@ private:
     void RemoveNow(cIGZMessageTarget2* target, std::uint32_t messageType);
 
     mutable platform::CountedMutex<std::recursive_mutex, platform::CountedLockId::Messages> notificationLock_;
-    std::recursive_mutex queueLock_, generalLock_;
+    friend struct platform::CountedLocksTest;
+    platform::CountedMutex<std::recursive_mutex, platform::CountedLockId::Posts> queueLock_;
+    platform::CountedMutex<std::recursive_mutex, platform::CountedLockId::General> generalLock_;
     cGZMessageQueue2 queue_;
     std::uint64_t delivered_ = 0;
     bool alwaysClearQueue_ = true;

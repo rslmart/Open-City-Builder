@@ -10,7 +10,7 @@ namespace platform {
 
 enum class TurnCause : std::uint8_t {
     Input, Scroll,              // events, the view scrolls in a way that needs the city: seen in the turn's own picture
-    Asked, Timer,               // what a paint or a frame's services asked for (a posted window message and the housekeeping too), a timer that needs the city
+    Asked,                      // what a paint or a frame's services asked for (a posted window message and the housekeeping too)
     Held, Later, Camera, Ticks, // the city's: messages for windows, those that ride along with another turn (platform/MainSide.h), what moves the camera (app/InTurn.h), what is animated or ticked in turns only (or a window's tick that needs the city)
     Store, View, Static, Redraw, Shake,   // the next picture's: no kept static view, a new view, changes of the static view and all of
                                 // it again where the steps do not bring them, a shake likewise
@@ -40,7 +40,7 @@ inline bool TurnWanted(std::uint32_t causes, bool urgent, double sinceTurn, doub
 }
 
 inline std::string TurnCauseNames(std::uint32_t causes) {
-    static const char* const kNames[] = {"input", "scroll", "asked", "timer", "held", "later", "camera", "ticks",
+    static const char* const kNames[] = {"input", "scroll", "asked", "held", "later", "camera", "ticks",
                                          "store", "view", "static", "redraw", "shake"};
     static_assert(sizeof kNames / sizeof *kNames == static_cast<std::size_t>(TurnCause::Count));
     std::string out;

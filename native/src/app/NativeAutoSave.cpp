@@ -12,6 +12,7 @@
 #include "app/NativeBoot.h"
 #include "app/NativeCity.h"
 #include "app/NativeGamePause.h"
+#include "app/NativeInput.h"
 #include "app/NativeSimThread.h"
 #include "app/ShownCity.h"
 #include "gz/WinBtn.h"

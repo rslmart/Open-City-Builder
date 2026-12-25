@@ -48,13 +48,13 @@ void cGZCOM::RealShutdown() {
 }
 
 void cGZCOM::FreeAllLibraries() {
-    std::lock_guard<std::recursive_mutex> guard(lock_);
+    const std::lock_guard guard(lock_);
     for (auto& entry : libraries_)
         if (entry.second->IsLoaded()) entry.second->MarkUnloaded();
 }
 
 void cGZCOM::FreeUnusedLibraries() {
-    std::lock_guard<std::recursive_mutex> guard(lock_);
+    const std::lock_guard guard(lock_);
     for (auto& entry : libraries_) {
         cGZCOMLibrary& library = *entry.second;
         if (!library.IsLoaded()) continue;
@@ -67,7 +67,7 @@ void cGZCOM::FreeUnusedLibraries() {
 bool cGZCOM::UpdateClassRegistry(cGZCOMLibrary& library) {
     if (!library.Load(this)) return false;
     cIGZCOMDirector* director = library.GetDirector();
-    std::lock_guard<std::recursive_mutex> guard(lock_);
+    const std::lock_guard guard(lock_);
     registering_ = &library;
     director->EnumClassObjects(AddEntryCallback, this);
     return true;
@@ -86,7 +86,7 @@ void cGZCOM::AddEntryCallback(std::uint32_t clsid, std::uint32_t version, void* 
 
 bool cGZCOM::AddLibrary(const cIGZString& path) {
     cGZCOMLibrary probe(path);
-    std::unique_lock<std::recursive_mutex> lock(lock_);
+    std::unique_lock lock(lock_);
     const std::string key(path.Data(), path.Strlen());
     auto found = libraries_.find(key);
     if (found != libraries_.end()) return true;
@@ -100,7 +100,7 @@ bool cGZCOM::AddLibrary(const cIGZString& path) {
 }
 
 cGZCOMLibrary* cGZCOM::AddLoadedLibrary(const cIGZString& path, cIGZCOMDirector* director) {
-    std::unique_lock<std::recursive_mutex> lock(lock_);
+    std::unique_lock lock(lock_);
     auto& slot = libraries_[std::string(path.Data(), path.Strlen())];
     slot = std::make_unique<cGZCOMLibrary>(path);
     slot->MarkLoaded(director, director);
@@ -116,7 +116,7 @@ bool cGZCOM::GetLibObject(cGZCOMLibrary& library, std::uint32_t clsid, std::uint
 }
 
 bool cGZCOM::GetClassObject(std::uint32_t clsid, std::uint32_t iid, void** out) {
-    std::unique_lock<std::recursive_mutex> lock(lock_);
+    std::unique_lock lock(lock_);
     auto found = classes_.find(clsid);
     if (found != classes_.end()) {
         cGZCOMLibrary* library = found->second.library;
@@ -151,7 +151,7 @@ void cGZCOM::EnumerateLibraries(bool (*callback)(cGZCOMLibrary*, void*), void* c
 }
 
 bool cGZCOM::CreateGuid(std::uint32_t* out) {
-    std::lock_guard<std::recursive_mutex> guard(lock_);
+    const std::lock_guard guard(lock_);
     while (nextGuidSecond_ > static_cast<std::int32_t>(platform::CalendarNow())) platform::ClockSleep(std::chrono::microseconds(250000));
     const std::uint32_t counter = random_.RandomUint32Uniform(8);
     *out = (static_cast<std::uint32_t>(GetGuidGenSeconds()) & 0x1fffffffu) | (counter << 29);
@@ -160,7 +160,7 @@ bool cGZCOM::CreateGuid(std::uint32_t* out) {
 }
 
 bool cGZCOM::CreateGuids(std::uint32_t* out, std::uint32_t count) {
-    std::lock_guard<std::recursive_mutex> guard(lock_);
+    const std::lock_guard guard(lock_);
     if (count != 0) {
         while (nextGuidSecond_ > static_cast<std::int32_t>(platform::CalendarNow())) platform::ClockSleep(std::chrono::microseconds(250000));
         const std::uint32_t base = static_cast<std::uint32_t>(GetGuidGenSeconds());

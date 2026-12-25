@@ -4,6 +4,7 @@
 
 #include "app/NativeCityView.h"
 #include "app/NativeCitySystems.h"
+#include "app/NativeWinMgr.h"
 #include "gz/cGZInputMessages.h"
 #include "gz/cGZMessageServer2.h"
 #include "platform/CityLock.h"
@@ -13,6 +14,8 @@
 #include "sc4/CameraControl.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4/View3DWin.h"
+
+#include <cstdio>
 
 namespace native {
 
@@ -27,7 +30,9 @@ void HandleToolEvents() {
     const auto takes = [threaded](const platform::ToolEvent& event) {
         if (threaded) TakeCameraMail();   // it may have come with this event, since the last one
         const sc4::cSC4View3DWin* view = platform::OnMainThread() || event.kind == Call ? nullptr : CityView3DWin();
-        return !view || event.resting || view->ToolsTake(event);
+        if (!view || event.resting || view->ToolsTake(event)) return true;
+        platform::ToolEventQueue().Refused(view->LeftName(event));
+        return false;
     };
     bool pressed = false;
     platform::ToolEventQueue().Drain(takes, [&](const platform::ToolEvent& event) {
@@ -53,7 +58,39 @@ void HandleToolEvents() {
     // What a drag marks, or a key turns, is seen with the next step's picture: that step comes now if the last one is a picture's time ago.
     platform::CityLockState& city = platform::CityLockData();
     if (pressed && !platform::OnMainThread() && city.stepsAlone && platform::PerfNowMs() >= city.pace.stepAt + platform::kStepMs) city.stepAsked = true;
-    if (threaded) PublishToolState();   // an event may give a tool's tick something to do, and the main thread asks for that without the city
+    if (threaded) PublishToolState();   // an event may change what the tools take, and then it is finished (Unfinished)
+}
+
+std::string WhyHeld(WinMgr& mgr, sc4::cSC4View3DWin* view, const cGZMessage& message) {
+    const auto windowName = [](const cIGZWin* window) {
+        constexpr std::uint32_t kBridgeChooser = 0x0c525b9e;   // what is in it has numbers that other windows use too: it goes by the chooser's name
+        std::uint32_t id = window ? window->GetID() : 0;
+        for (; window; window = window->GetParentWin())
+            if (window->GetID() == kBridgeChooser) id = kBridgeChooser;
+        char name[24];
+        std::snprintf(name, sizeof name, "window:%08x", id);
+        return std::string(name);
+    };
+    const auto named = [](const char* tool, const char* generic) { return std::string(tool ? tool : generic); };
+    const bool move = message.type == kGZMsgMouseMove, key = message.type == kGZMsgKeyDown || message.type == kGZMsgKeyUp || message.type == kGZMsgCharacter;
+    if (!mgr.InputMayGo(move)) return kWaitsForEarlier;
+    if (platform::OwnsCityLock()) {
+        if (!message.type || platform::CitySimThreadMode() != platform::SimThreadMode::Normal) return {};
+        mgr.Pump();   // while this one is still in the line
+        return mgr.InputMayGo(move) ? "" : kWaitsForEarlier;
+    }
+    if (!view || !message.type) return "event";
+    const platform::ToolState tools = platform::ToolEventQueue().State();
+    if (key && !tools.keys) return named(tools.noKeys, "keys");
+    const bool pumped = mgr.PumpFree();
+    if (!mgr.InputMayGo(move)) return kWaitsForEarlier;   // for a posted one
+    if (!pumped) return "posted";
+    if (key) return mgr.GZGetFocus() == view->AsIGZWin() ? "" : windowName(mgr.GZGetFocus());
+    const cIGZWin* window = mgr.NeedsCity(message);
+    if (!window) return {};
+    if (window != view->AsIGZWin()) return windowName(window);
+    if (!view->HoversFree(static_cast<int>(message.param1), static_cast<int>(message.param2))) return "scroll";
+    return named(move && (message.param3 >> 16 & 0x70) == 0 ? tools.noHover : tools.noPress, "tools");
 }
 
 void PublishToolState() {

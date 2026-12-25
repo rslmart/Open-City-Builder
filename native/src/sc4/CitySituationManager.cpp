@@ -681,7 +681,6 @@ bool cSC4CitySituationManager::Shutdown() {
         static const std::uint32_t kMessages[] = {0x99ef1142, 0x99ef1143, 0x6bb350e4, 0xebb67ef7, 0x8a09fa64,
                                                   0x8a09fa65, 0x8a09fa67, 0xcc0d905f, 0xac1045ef, 0x26d31ec1};
         for (std::uint32_t type : kMessages) server->RemoveNotification(this, type);
-        server->CancelGeneralMessagePostsToTarget(this);   // port: a dialog that still waits for its turn
     }
     ClearTrackedAutomata();
     ClearSituationTrackList();

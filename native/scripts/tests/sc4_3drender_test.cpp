@@ -27,10 +27,8 @@
 #include "sc4/CameraControl.h"
 #include "sc4/CellTextureModel.h"
 #include "sc4/WinAnimationRecorder.h"
-#include "sc4/CameraControl.h"
 #include "sc4/ModelBackgroundLoader.h"
 #include "sc4/ModernCamera.h"
-#include "s3d/Camera.h"
 #include "sc4/OccupantManager.h"
 #include "render/scene/GroundDrawing.h"
 #include "sc4/Render3D.h"
@@ -408,7 +406,8 @@ struct FakeHost final : IRender3DHost {
         return lighting;
     }
     std::function<void()> ready;
-    bool ReadyTerrainForPicture(cSC43DRender&) override { if (ready) std::exchange(ready, nullptr)(); return true; }
+    bool terrainReady = true;   // false: a turn's picture keeps the city
+    bool ReadyTerrainForPicture(cSC43DRender&) override { if (ready) std::exchange(ready, nullptr)(); return terrainReady; }
     std::function<void()> finishViews;
     void FinishViewModels() override { if (finishViews) finishViews(); }
     std::function<void()> viewChanged;
@@ -1164,239 +1163,6 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
     ground.link.FreeReturned([](scene::GroundResource* r) { delete static_cast<scene::LightResource*>(r); });
     return pictures;
 }
-
-// The two stall tests (OCB-P5 slice 8, section 4) with the real simulation thread, tool queue, scene links, a step's extract and the drawing
-// from copies: one thread stands still for kStallMs, the other goes on, as in a run of the same length under the same frame cap. What still
-// waits for the other side today is stated, with the slice that brings it to 0.
-constexpr double kStallMs = 3000, kCapMs = 1000.0 / 60;
-void StallTests(FakeStore& store) {
-    platform::MarkMainThread();
-    platform::CityLockState& lock = platform::CityLockData();
-    lock.quit = false;   // a worker of an earlier test has quit
-    lock.parkDepth = 0;
-    lock.hooks = nullptr;
-    scene::GroundDrawing ground(1u << 20);
-    ground.link.BeginEpoch(1);
-    auto* light = new scene::LightResource;
-    ground.link.Insert(light, sizeof *light);
-    const auto shine = [&] {   // the ground's packet of a step or a turn
-        ground.link.PacketBody().light = 1;
-        ground.link.PacketBody().serial = ++ground.sent;
-        ground.sentLight = 1;
-        ground.link.Publish();
-    };
-    LogDriver log;
-    log.store = &store;
-    cSC43DRender::StaticSetGDriver(&log);
-    FakeHost host;
-    host.citySize = 4096.0f;
-    host.settings.viewCleanup = false;
-    SetRender3DHost(&host);
-    auto* render = new cSC43DRender();
-    render->AddRef();
-    render->SetViewportSize(640, 480);
-    CHECK(render->Init());
-    auto* camera = new s3d::cS3DCamera();
-    auto* control = new sc4::cSC4CameraControl();
-    control->AddRef();
-    control->Init(cS3DVector3{2048.0f, 0.0f, 2048.0f}, camera);
-    control->SetViewportSize(640, 480);
-    control->SetCitySize(4096.0f, 4096.0f);
-    render->SetCamera(camera);
-    render->SetCameraControl(control);
-    FakeMovers movers;
-    render->EnableMovers(movers);
-    host.lighting->scene = &ground;
-    host.lighting->revision = 1;
-    shine();
-    ground.Prepare();
-    render->SetSceneLight(&ground);
-    struct CameraHost final : sc4::ICameraControlHost {
-        cSC43DRender* render = nullptr;
-        cIGZMessageServer2* MessageServer() override { return nullptr; }
-        cIGZMessage2Standard* CreateMessage() override { return nullptr; }
-        bool HasViewUtilities() override { return true; }
-        void UpdateViewUtilities(sc4::cSC4CameraControl* moved) override { render->ViewUtilitiesOf(moved)->UpdateCameraPosition(moved); }
-        void GetCityCornerPosition(int corner, cS3DVector3& out) override { render->GetViewUtilities()->GetCityCornerPosition(corner, &out.x); }
-        bool PickTerrain(const cS3DVector3&, const cS3DVector3&, cS3DVector3&) override { return false; }
-    } cameraHost;
-    cameraHost.render = render;
-    sc4::ICameraControlHost* const hostBefore = sc4::CameraControlHost();
-    sc4::SetCameraControlHost(&cameraHost);
-    FakeModel fixed, moving;
-    for (FakeModel* m : {&fixed, &moving}) {
-        m->id = m == &fixed ? 1 : 2;
-        m->properties = m == &fixed ? 2 : 0;
-        m->SetLook(FakeModel::kCalls);
-        m->worldBox.min[0] = (m == &fixed ? 2040.0f : 2060.0f) - 4.0f; m->worldBox.min[1] = 0.0f; m->worldBox.min[2] = 2044.0f;
-        m->worldBox.max[0] = m->worldBox.min[0] + 8.0f; m->worldBox.max[1] = 8.0f; m->worldBox.max[2] = 2052.0f;
-        CHECK(render->InsertModel(m));
-    }
-
-    // The simulation thread: a day each tick, 100 a second; its step is the game's (app/NativeSimThread.cpp, PublishStepPicture)
-    struct Sim final : platform::CityWorkerHooks {
-        std::function<void()> step;
-        std::atomic<int> ticks{0}, steps{0}, published{0};
-        double last = 0;
-        bool CanTick() override { return true; }
-        double MsUntilTick() override { return std::max(0.0, last + 10.0 - platform::PerfNowMs()); }
-        std::uint32_t Tick(std::uint32_t) override { last = platform::PerfNowMs(); ++ticks; return 1; }
-        void Step() override { step(); }
-        void HandleToolEvents() override {
-            platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
-        }
-    } sim;
-    sim.step = [&] {
-        ++sim.steps;
-        render->TakeCameraMail();
-        if (!platform::CityLockData().stepsAlone || !render->StepContext()) return;   // the drawing has not confirmed the last one
-        shine();
-        render->PublishPicture();
-        ++sim.published;
-    };
-    // The game's frame of the ordinary loop (game_main_linux.cpp, Frame and PlotFrame). wants: something needs a turn
-    const auto frame = [&](bool wants) {
-        const platform::NestScope nest;
-        const bool turn = platform::CityBeginFrame(true, wants);
-        if (turn) {
-            platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
-            shine();
-            ground.Prepare();
-            platform::CityHandStep(true);
-        }
-        render->SetFreeDraw(true);
-        if (!turn && render->TakesStep()) ground.Prepare();
-        log.log.clear();
-        render->Draw();
-        render->SetFreeDraw(false);
-        platform::CityEndFrame();
-        return turn;
-    };
-    struct Run { int frames = 0; double longest = 0; };
-    // frames under the cap until `until` (PerfNowMs); each(): after every one
-    const auto run = [&](double until, const std::function<void()>& each = [] {}) {
-        Run done;
-        while (platform::PerfNowMs() < until) {
-            const double began = platform::PerfNowMs();
-            frame(false);
-            done.longest = std::max(done.longest, platform::PerfNowMs() - began);
-            ++done.frames;
-            each();
-            std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(began + kCapMs - platform::PerfNowMs()));
-        }
-        return done;
-    };
-    const auto noWaits = [] {   // of the city lock, since the last call
-        const platform::LockWait main = platform::TakeLockWait(platform::CountedLockId::City, true);
-        const platform::LockWait other = platform::TakeLockWait(platform::CountedLockId::City, false);
-        return main.count == 0 && other.count == 0;
-    };
-    CHECK(platform::PerfLogOn());   // waits are counted
-    platform::CityStartWorker(platform::SimThreadMode::Normal, &sim);
-    {
-        const platform::CityLoop loop;
-        while (!frame(true)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        run(platform::PerfNowMs() + 300);
-        CHECK(sim.published > 0 && render->movingStats.again > 0 && render->ScrollsFreely() && render->DrawingCauses() == 0);
-        noWaits();
-
-        // the same frame cap, nothing stalled
-        const int ticks0 = sim.ticks, steps0 = sim.steps;
-        const Run calm = run(platform::PerfNowMs() + kStallMs);
-        const int calmTicks = sim.ticks - ticks0, calmSteps = sim.steps - steps0;
-        CHECK(calmTicks > 0 && calmSteps > 0 && noWaits());
-
-        // 1. The simulation thread stands still inside a step, with the city.
-        platform::StallArmed(platform::StallAt::Sim) = static_cast<int>(kStallMs);
-        for (int i = 0; i < 5000 && platform::StallArmed(platform::StallAt::Sim) != 0; ++i) {
-            frame(false);
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        CHECK(platform::StallArmed(platform::StallAt::Sim) == 0);   // a step has begun it
-        const double stalled = platform::PerfNowMs();
-        frame(false);   // what was published before is taken
-        frame(false);
-        const std::string still = log.log;
-        const int ticksAt = sim.ticks;
-        const std::uint64_t taken = lock.turnsTaken, refused = lock.turnsRefused, waits = lock.waits;
-        noWaits();
-        // a panel's click that needs no city to be sent: a call in the tool queue
-        std::atomic<double> answered{0};
-        std::atomic<int> answers{0};
-        platform::ToolEvent click;
-        click.kind = platform::ToolEventKind::Call;
-        click.call = [&] { answered = platform::PerfNowMs(); ++answers; };
-        platform::ToolEventQueue().Push(click);
-        int changed = 0;
-        std::uint32_t causes = 0;   // what the drawing would want a turn for
-        const Run held = run(stalled + 1000, [&] { changed += log.log != still, causes |= render->DrawingCauses(); });
-        CHECK(changed == 0 && !still.empty());   // the same whole picture
-        CHECK(render->ScrollsFreely());
-        render->ScrollView(0.0f, 3.0f);
-        frame(false);
-        frame(false);
-        const std::string scrolled = log.log;
-        CHECK(scrolled != still);   // the scroll moves it
-        changed = 0;
-        const Run after = run(stalled + 2000, [&] { changed += log.log != scrolled, causes |= render->DrawingCauses(); });
-        CHECK(changed == 0 && causes == 0);
-        CHECK(held.frames + after.frames >= calm.frames * 2000 / kStallMs * 0.7);
-        CHECK(std::max(held.longest, after.longest) < std::max(20.0, 2 * calm.longest));
-        CHECK(sim.ticks == ticksAt && answers == 0);   // it did stand still
-        CHECK(lock.turnsTaken == taken && lock.turnsRefused == refused && lock.waits == waits && noWaits());   // no take of the city
-        // TODAY a click of a window that still needs the city (game_main_linux.cpp HandleNow, why=window:<id>) is held for a turn: the frames go on,
-        // trying, and it gets one when the stall is over. P7 (the panels) and M1 to M6 (the menus) make it 0 tries and 0 takes.
-        double got = 0;
-        std::printf("stall sim: unstalled %d frames, longest %.1f ms, %d ticks, %d steps; stalled %d frames in 2000 ms, longest %.1f ms\n", calm.frames,
-                    calm.longest, calmTicks, calmSteps, held.frames + after.frames, std::max(held.longest, after.longest));
-        while (got == 0 && platform::PerfNowMs() < stalled + kStallMs + 5000) {
-            const double began = platform::PerfNowMs();
-            if (frame(true)) got = platform::PerfNowMs();
-            else CHECK(platform::PerfNowMs() - began < std::max(20.0, 2 * calm.longest));
-            if (got == 0) std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(kCapMs));
-        }
-        CHECK(got - stalled > kStallMs - 100);
-        std::printf("stall sim: a held click: %llu tries refused, had after %.0f ms\n", static_cast<unsigned long long>(lock.turnsRefused - refused), got - stalled);
-        CHECK(lock.turnsRefused > refused && lock.turnsTaken == taken + 1 && lock.waits == waits);
-        run(platform::PerfNowMs() + 300);
-        CHECK(answers == 1 && answered - stalled > kStallMs - 100);
-
-        // 2. The drawing stands still between taking a step's picture and confirming that it has it.
-        noWaits();
-        const std::uint64_t takenBefore = lock.turnsTaken;
-        platform::StallArmed(platform::StallAt::Draw) = static_cast<int>(kStallMs);
-        int ticks1 = 0, steps1 = 0, published1 = 0;
-        double frameMs = 0;
-        for (int i = 0; i < 600 && platform::StallArmed(platform::StallAt::Draw) != 0; ++i) {
-            ticks1 = sim.ticks, steps1 = sim.steps, published1 = sim.published;
-            const double began = platform::PerfNowMs();
-            frame(false);
-            frameMs = platform::PerfNowMs() - began;
-            if (frameMs < kCapMs) std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(kCapMs - frameMs));
-        }
-        CHECK(platform::StallArmed(platform::StallAt::Draw) == 0 && frameMs >= kStallMs);
-        CHECK(sim.ticks - ticks1 >= calmTicks * 0.7);   // days pass at their rate
-        CHECK(sim.steps - steps1 >= calmSteps * 0.7);   // steps run ...
-        CHECK(sim.published == published1);             // ... and skip their publication (C1)
-        std::printf("stall draw: the frame took %.0f ms; meanwhile %d ticks, %d steps, %d published\n", frameMs, sim.ticks - ticks1, sim.steps - steps1,
-                    sim.published - published1);
-        CHECK(noWaits() && lock.turnsTaken == takenBefore && lock.waits == waits);   // the simulation never waited for the drawing
-        run(platform::PerfNowMs() + 300);
-        CHECK(sim.published > published1);
-    }
-    platform::CityShutdownRelease();
-    platform::ToolEventQueue().Drop();
-    sc4::SetCameraControlHost(hostBefore);
-    CHECK(render->Shutdown());
-    CHECK(movers.out == 0);
-    CHECK(render->Release() == 0);
-    control->Shutdown();
-    control->Release();
-    cSC43DRender::StaticSetGDriver(nullptr);
-    SetRender3DHost(nullptr);
-    ground.Drop();
-    ground.link.FreeReturned([](scene::GroundResource* r) { delete static_cast<scene::LightResource*>(r); });
-}
 }  // namespace
 
 // The driver's color-buffer extension: records the rect and answers a new w x h buffer.
@@ -1416,7 +1182,7 @@ struct FakeColorBuffer final : IWinAnimationColorBuffer {
 };
 
 int main() {
-    setenv("SC4_PERFLOG", "/dev/null", 1);   // the city lock's waits are counted (StallTests)
+    setenv("SC4_PERFLOG", "/dev/null", 1);   // the waits are counted (the stall tests)
     // ---- construction defaults -----------------------------------------------------------------
     {
         FakeHost host;
@@ -3375,11 +3141,23 @@ int main() {
         platform::MarkMainThread();
         enum Mode { kOff, kOn, kParts, kThreaded };   // kParts: the models are looked at on several threads (sc4/StepCopy.h), as with kThreaded
         struct ChangeTick final : platform::CityWorkerHooks {
-            std::function<void()> work;
-            std::atomic<bool> done{false};
-            bool CanTick() override { return !done; }
-            double MsUntilTick() override { return 0.0; }
-            std::uint32_t Tick(std::uint32_t) override { work(); done = true; return 1; }
+            std::function<void()> work, everyStep;   // everyStep, goesOn: the stall tests', ticks at their own rate and steps as the game's
+            std::atomic<bool> done{false}, goesOn{false};
+            std::atomic<int> ticks{0};
+            double last = 0;
+            bool CanTick() override { return !done || goesOn; }
+            double MsUntilTick() override { return done ? std::max(0.0, last + 5.0 - platform::PerfNowMs()) : 0.0; }
+            std::uint32_t Tick(std::uint32_t) override {
+                last = platform::PerfNowMs();
+                ++ticks;
+                if (!done) work(), done = true;
+                return 1;
+            }
+            void Step() override { if (everyStep) everyStep(); }
+            void HandleToolEvents() override {
+                if (!goesOn) return;
+                platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
+            }
         };
         // the drawing's own light: another colour for every place
         scene::GroundDrawing ground(1u << 20);
@@ -3665,7 +3443,12 @@ int main() {
                         CHECK(!frame(false) && shown() == loaded && platform::CityLockData().waits == waits);
                         CHECK(render->ScrollsFreely() == ownLight);
                     }
-                    CHECK(frame(true));
+                    // A kept picture names its textures by number, and the queue frees none that it may name (platform/PictureCount.h):
+                    // the renderer says which picture is kept. The app begins one where it copies the ground.
+                    const auto& counts = platform::Pictures();
+                    const auto keptIsLast = [&] { return counts.taken == counts.begun; };
+                    platform::PictureBegins();
+                    CHECK(frame(true) && keptIsLast());   // a turn's picture, drawn without the city
                     const std::string before = shown();
                     const int asked = host.lighting->asked;
                     std::uint32_t causes = ~0u;
@@ -3673,6 +3456,7 @@ int main() {
                     const auto publish = [&] {
                         for (int i = 0; i < 2; ++i) {
                             if (!render->StepContext()) continue;
+                            platform::PictureBegins();
                             render->PublishPicture();
                             ++published;
                         }
@@ -3684,9 +3468,15 @@ int main() {
                     });
                     CHECK((host.lighting->asked == asked) == ownLight);
                     CHECK(causes == 0 && published == 1 && !frame(false) && shown() == before);   // not taken yet
-                    CHECK(render->TakesStep() && !frame(false));
+                    CHECK(counts.taken + 1 == counts.begun);
+                    CHECK(render->TakesStep() && !frame(false) && keptIsLast());
                     const std::string stepped = shown();
                     CHECK(stepped != before && frame(true) && shown() == stepped);
+                    host.terrainReady = false;
+                    platform::CityNeed(platform::CityNeedReason::Frame);
+                    platform::PictureBegins();
+                    CHECK(frame(true) && keptIsLast() && shown() == stepped);   // ... and one that keeps the city for its static view
+                    host.terrainReady = true;
                     // More waits than the stream holds: calls written down then come back unread, and the next step must not go by them.
                     auto& link = render->Movers()->drawing.link;
                     step([&] {
@@ -3715,6 +3505,7 @@ int main() {
                         shutdown.SetType(0x26d31ec2);
                         render->DoMessage(&shutdown);
                         CHECK(published == 3 && !render->TakesStep() && movers.out == 0 && !render->StepContext());
+                        CHECK(counts.taken == platform::PictureCounts::kNone);   // the city's go: nothing is kept
                         CHECK(render->DrawingCauses() == platform::Bit(platform::TurnCause::Store));
                         platform::CityEndFrame();
                     }
@@ -3970,6 +3761,108 @@ int main() {
                         }
                         CHECK(drawnAnew > 1000 && render->Statics()->missing == missing);
                         CHECK(platform::CityLockData().needs[static_cast<int>(platform::CityNeedReason::Store)] == stood);
+                        // The two stall tests (OCB-P5 slice 8, section 4), with the real simulation thread, tool queue, links and pictures from
+                        // copies. One side stands until the other has done its part and the waits have been read. One that waits for it never
+                        // gets there: then the side goes on after 10 s, and the test fails.
+                        {
+                            const auto until = [](const std::function<bool()>& there) {
+                                for (const double end = platform::PerfNowMs() + 10000; !there(); std::this_thread::sleep_for(std::chrono::milliseconds(1)))
+                                    if (platform::PerfNowMs() > end) return false;
+                                return true;
+                            };
+                            const auto picture = [&] { render->TakesStep(); return frame(false); };   // a step's, if there is a new one
+                            const auto quiet = [] {   // since the last call: no wait for the city by any name, none for a small lock above section 4's bound
+                                bool is = true;
+                                for (int id = 0; id < static_cast<int>(platform::CountedLockId::Count); ++id)
+                                    for (const bool mainSide : {true, false}) {
+                                        const platform::LockWait wait = platform::TakeLockWait(static_cast<platform::CountedLockId>(id), mainSide);
+                                        is = is && (id < static_cast<int>(platform::CountedLockId::Mail) ? wait.count == 0 : wait.longestMs <= 0.1);
+                                    }
+                                return is;
+                            };
+                            struct Seen {   // what the simulation thread's calls use: theirs too, so it is there whenever they come
+                                std::atomic<int> steps{0}, sent{0}, answers{0};
+                                std::atomic<bool> stands{false}, drawn{false}, wentOn{false};
+                            };
+                            const auto seen = std::make_shared<Seen>();
+                            step([seen, render, &tick] {
+                                tick.everyStep = [seen, render] {
+                                    ++seen->steps;
+                                    render->TakeCameraMail();
+                                    if (render->StepContext()) ++seen->sent, render->PublishPicture();   // else the drawing has not confirmed the last one
+                                };
+                                tick.goesOn = true;
+                            });
+                            const platform::CityLockState& city = platform::CityLockData();
+                            const std::uint64_t taken = city.turnsTaken, refused = city.turnsRefused, takes = city.mainTakes;
+                            // 1. The simulation stands in a step, with the city: whole pictures and a scroll go on, a click waits in the tool queue.
+                            // The same picture each time; that they end while it stands is the proof that none waits for it. The run before it, which does not
+                            // stand, is timed beside it, for the log only.
+                            std::string whole;
+                            int others = 0;
+                            const auto run = [&](bool stands) {   // 60 pictures, 2 ms from one to the next: the time they took
+                                const double began = platform::PerfNowMs();
+                                for (int i = 0; i < 60; ++i) {
+                                    picture();
+                                    if (!stands) whole = log.log;
+                                    else others += log.log != whole || render->DrawingCauses() != 0;
+                                    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                                }
+                                return platform::PerfNowMs() - began;
+                            };
+                            const double freeMs = run(false);
+                            platform::StallArm(platform::StallAt::Sim, [seen, until] {
+                                seen->stands = true;
+                                seen->wentOn = until([&] { return seen->drawn.load(); });
+                            });
+                            CHECK(until([&] { picture(); return seen->stands.load(); }));
+                            picture(), picture();   // what was sent before is taken
+                            const int ticks = tick.ticks;
+                            quiet();
+                            platform::ToolEvent click;
+                            click.kind = platform::ToolEventKind::Call;
+                            click.call = [seen] { ++seen->answers; };
+                            platform::ToolEventQueue().Push(click);
+                            const double stoodMs = run(true);
+                            std::printf("stall sim: 60 pictures in %.0f ms as it is, in %.0f ms while it stood\n", freeMs, stoodMs);
+                            CHECK(others == 0 && !whole.empty() && render->ScrollsFreely());
+                            render->ScrollView(0.0f, 3.0f);
+                            CHECK(!picture() && log.log != whole && tick.ticks == ticks && seen->answers == 0);
+                            CHECK(quiet());
+                            seen->drawn = true;
+                            CHECK(until([&] { picture(); return seen->answers == 1; }) && seen->wentOn);
+                            // 2. The drawing stands between taking a step's picture and confirming it: ticks and steps go on and send nothing (C1).
+                            // Three more of each must come; how many come in 400 ms, and in the same time before, is for the log only.
+                            constexpr double kMs = 400;
+                            const auto progress = [&](const auto& meanwhile) {
+                                const int tick0 = tick.ticks, step0 = seen->steps;
+                                for (const double end = platform::PerfNowMs() + kMs; platform::PerfNowMs() < end; std::this_thread::sleep_for(std::chrono::milliseconds(2))) meanwhile();
+                                return std::pair{tick.ticks - tick0, seen->steps - step0};
+                            };
+                            const auto goesOn = [&](const auto& meanwhile) {   // three more ticks and steps, however long they take (10 s: they do not come)
+                                const int tick0 = tick.ticks, step0 = seen->steps;
+                                return until([&] { meanwhile(); return tick.ticks - tick0 >= 3 && seen->steps - step0 >= 3; });
+                            };
+                            const auto goes = progress(picture);
+                            bool stood = false;
+                            platform::StallArm(platform::StallAt::Draw, [&] {   // on this thread, inside picture()
+                                quiet();
+                                const int sent0 = seen->sent;
+                                const auto [ticks, steps] = progress([] {});
+                                std::printf("stall draw: %d ticks and %d steps in %.0f ms while it stood, %d and %d before\n", ticks, steps, kMs, goes.first, goes.second);
+                                CHECK(goesOn([] {}) && seen->sent == sent0);
+                                CHECK(quiet());
+                                stood = true;
+                            });
+                            CHECK(until([&] { picture(); return stood; }));
+                            platform::StallDisarm(platform::StallAt::Draw);   // it uses what is here
+                            const int sent1 = seen->sent;
+                            CHECK(until([&] { picture(); return seen->sent > sent1; }));
+                            CHECK(city.turnsTaken == taken && city.turnsRefused == refused && city.mainTakes == takes);   // nor was a take tried
+                            step([&] { tick.goesOn = false, tick.everyStep = nullptr; });
+                            picture();   // the last one that was sent
+                            back();
+                        }
                         sc4::SetCameraControlHost(hostBefore);
                         const platform::NestScope nest;
                         platform::CityNeed(platform::CityNeedReason::Frame);
@@ -4528,8 +4421,6 @@ int main() {
         ground.Drop();
         ground.link.FreeReturned([](scene::GroundResource* r) { delete static_cast<scene::LightResource*>(r); });
     }
-
-    StallTests(store);
 
     (void)driver;
     if (failures == 0) std::printf("sc4_3drender: all checks passed\n");

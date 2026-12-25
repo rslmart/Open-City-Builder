@@ -9,11 +9,13 @@
 #include <filesystem>
 #include <fstream>
 #include <list>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "app/ScriptTick.h"
+#include "app/ToolDialog.h"
 #include "gz/GZCOM.h"
 #include "gz/LuaScriptServer.h"
 #include "lua_minilua.h"
@@ -569,22 +571,22 @@ int main() {
         g_messages = new cGZMessageServer2();
         g_messages->AddRef();
         g_messages->HoldForWindows([](cIGZMessageTarget2*) { return true; });
-        platform::ToolEventQueue().hold = [](const std::function<void()>& call) { g_messages->HoldCall(call); };
         {
             const platform::CityLoop loop;
             const platform::NestScope nest;
             platform::CityBeginFrame(true, false);   // the first frame has the city still
             platform::CityEndFrame();
             bool open = false;   // a dialog's answer has not reached the city yet
-            const auto frame = [&](bool wanted = false, bool held = false, bool leaves = false) {
+            const auto events = [] { platform::ToolEventQueue().Drain([](const auto&) { return true; }, [](const auto& event) { event.call(); }); };
+            const auto over = [](bool leaves) { if (leaves) platform::SetCityUp(false); };   // what the main thread did left the city
+            const auto dialogs = [&](bool leaves) { return native::ShowAskedDialogs(events, g_messages, [&] { over(leaves); }); };
+            const auto frame = [&](bool wanted = false, bool held = false, bool leaves = false, bool shows = true) {
                 CHECK(!platform::CityBeginFrame(true, false));
-                native::TickScriptsWithoutTurn(wanted, held, [&] { return server->HasScriptToGoOn(); },
-                    [] { platform::ToolEventQueue().Drain([](const auto&) { return true; }, [](const auto& event) { event.call(); }); },
-                    g_messages, [&] { CHECK(!open); server->OnTick(16); }, [&] {
-                        if (!leaves) return;
-                        platform::SetCityUp(false);   // the script left the city
-                        hooks.runs = true;
-                    });
+                if (shows) dialogs(false);
+                native::TickScriptsWithoutTurn(wanted, held, [&] { return server->HasScriptToGoOn(); }, events, g_messages, [&] { CHECK(!open); server->OnTick(16); }, [&] {
+                    hooks.runs = leaves;
+                    over(leaves);
+                });
                 CHECK(platform::OwnsCityLock() == leaves);
                 platform::CityEndFrame();
             };
@@ -606,31 +608,87 @@ int main() {
             CHECK(g_order == "qcs" && g_takes == 1 && !platform::CityLockWanted());   // what was queued, what was held, then the script; no ask
             frame(true);
             CHECK(g_takes == 2 && platform::CityLockWanted());   // a turn the frame wanted stays asked for
-            platform::CityLockData().asking = true;   // a tool's dialog that is not to be shown yet: no tick
-            for (int i = 0; i < 3; ++i) frame();
+            platform::CityLockData().asking = true;   // a tool's dialog that came behind this frame's look: no tick
+            for (int i = 0; i < 3; ++i) frame(false, false, false, false);
             platform::CityLockData().asking = false;
             CHECK(g_takes == 5 && server->HasScriptToGoOn());
-            // one that waits for a turn is shown, and the script goes on behind it
+            // the next frame shows it, in a take of its own, and the script goes on behind it
             std::thread([&] { platform::AskInTurn([&] { g_order += "d"; return open = true; }, [&](bool) { open = false; }); }).join();
             frame();
             CHECK(g_order == "qcsd" && !open && !platform::CityLockData().asking);
             frame();
-            CHECK(g_takes == 7 && server->HasScriptToGoOn());
+            CHECK(g_takes == 8 && server->HasScriptToGoOn());
+
+            // The dialog alone, in a frame without a turn: with the city, the simulation parked, behind what the city said before. The city goes
+            // back, and the answer waits for the city's owner.
+            g_order.clear();
+            const auto ask = [&](std::shared_ptr<int> kept) {
+                std::thread([&] {
+                    g_messages->HoldCall([] { g_order += "c"; });
+                    platform::AskInTurn([kept] { g_order += platform::OnMainThread() && platform::OwnsCityLock() && platform::CityLockData().parkDepth ? "d" : "!"; return *kept; },
+                                        [](int answer) { g_order += std::to_string(answer); });
+                }).join();
+            };
+            const auto seven = std::make_shared<int>(7);
+            ask(seven);
+            CHECK(g_order.empty() && platform::CityLockData().asking && !platform::CityBeginFrame(true, false));
+            CHECK(dialogs(false) && g_order == "cd" && g_takes == 9 && !platform::OwnsCityLock() && !platform::CityLockData().asking);
+            platform::CityEndFrame();
+            {
+                const platform::CityExclusive city("test");
+                events();
+                CHECK(g_order == "cd7" && seven.use_count() == 1);
+                // in a turn it takes nothing more, and gives nothing back
+                ask(seven);
+                dialogs(true);
+                CHECK(g_order == "cd7cd" && g_takes == 10 && platform::OwnsCityLock());
+                events();
+                g_messages->DropHeld();
+            }
+            // Nothing more is asked of a player who has quit. The city goes while one waits: nothing runs, nothing is taken, and what it held is let go.
+            g_order.clear();
+            ask(seven);
+            platform::ToolEventQueue().quit = true;
+            CHECK(!platform::CityBeginFrame(true, false) && !dialogs(false) && platform::CityLockData().asking);
+            platform::CityEndFrame();
+            platform::ToolEventQueue().quit = false;
+            platform::ToolEventQueue().Drop();
+            g_messages->DropHeld();
+            CHECK(seven.use_count() == 1 && !platform::CityLockData().asking && !platform::CityBeginFrame(true, false));
+            CHECK(!dialogs(false) && g_order.empty() && g_takes == 10);
+            platform::CityEndFrame();
+            // The city view goes under the dialog: the main thread keeps the city, as after a turn.
+            ask(seven);
+            CHECK(!platform::CityBeginFrame(true, false));
+            dialogs(true);
+            CHECK(g_order == "cd" && g_takes == 11 && platform::OwnsCityLock());
+            events();
+            CHECK(g_order == "cd7" && !platform::CityLockWanted());
+            platform::SetCityUp(true);   // another city: its first frame hands it over
+            CHECK(platform::CityBeginFrame(true, false));
+            platform::CityHandOver();
             frame(true, false, true);   // two more waits, then the end; it leaves the city, which stays here: no tick, no ask
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
-            CHECK(g_takes == 8 && !server->HasScriptToGoOn() && platform::OwnsCityLock() && hooks.ticks == 0 && !platform::CityLockWanted());
+            CHECK(g_takes == 12 && !server->HasScriptToGoOn() && platform::OwnsCityLock() && hooks.ticks == 0 && !platform::CityLockWanted());
             hooks.runs = false;
             if (waiting) waiting->Release();   // GetScriptInfo's: the server destroyed the finished script's own
         }
         platform::CityShutdownRelease();
         platform::SetCityReacquireHook(nullptr);
-        platform::ToolEventQueue().hold = nullptr;
         g_messages->Release();
         std::ifstream log(perf);
-        int named = 0;
-        for (std::string line; std::getline(log, line);) named += line.find("excl=script") != std::string::npos;
-        CHECK(named == 8);
+        int named = 0, dialogs = 0;
+        for (std::string line; std::getline(log, line);) {
+            named += line.find("excl=script") != std::string::npos;
+            dialogs += line.find("excl=dialog") != std::string::npos;
+        }
+        CHECK(named == 8 && dialogs == 4);
         std::filesystem::remove(perf);
+        // The frame shows them before it hands out the input. The frame loop links into no test: its text.
+        std::ifstream file("src/app/linux/game_main_linux.cpp");
+        const std::string loop((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        const std::size_t at = loop.find("\nvoid Frame(bool ordinary) {"), shown = loop.find("native::ShowAskedDialogs(", at);
+        CHECK(at != std::string::npos && shown < loop.find("TakeLeft();", at) && shown < loop.find("DrainInput();", at) && shown < loop.find("\n}\n", at));
     }
 
     // ---- Shutdown and deletion ----------------------------------------------------------------------------

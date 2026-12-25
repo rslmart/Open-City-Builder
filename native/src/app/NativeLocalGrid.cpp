@@ -24,7 +24,7 @@ public:
     }
     void Start(int transition) override { effect_->Start(transition); }
     void Stop(int transition) override { effect_->Stop(transition); }
-    bool IsStarted() override { return effect_->IsStarted(); }
+    bool IsStarted() override { return effect_->RunsForTools(); }
     void SetEffectTransform(const cS3DTransform& transform) override { effect_->SetEffectTransform(transform); }
 
 private:

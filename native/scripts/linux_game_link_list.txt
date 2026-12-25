@@ -267,6 +267,7 @@ src/app/NativeConfigInfo.cpp
 src/app/NativeAppServices.cpp
 src/app/NativeNetCommandGenerator.cpp
 src/app/NativeGamePause.cpp
+src/app/NativeInput.cpp
 src/app/NativeUi.cpp
 src/app/NativeUiMakers.cpp
 src/app/NativeHeightField.cpp

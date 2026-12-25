@@ -973,6 +973,9 @@ public:
     void PushCommand(std::uint32_t id, std::uint32_t item);   // the main thread's, without the city (platform::ToolEvent::item)
     bool StackOnSimThread() const;                          // ... and of the whole stack's (StacksOnSimThread)
     bool Shortcut(std::uint32_t key, std::uint32_t modifiers, bool down);   // the accelerator's command of a key that no tool took
+    void PassKeyOn(std::uint32_t key, std::uint32_t modifiers, bool down);  // ... and, unbound and down, the parent windows (the main thread)
+    bool CommandAbove(std::uint32_t key, std::uint32_t modifiers);   // a window above has a command for the release (platform::KeyCommands)
+    const char* LeftName(const platform::ToolEvent& event) const;   // platform/LeftAllowed.h: why it waits for the main thread
     void ToolsHandle(const platform::ToolEvent& event);   // the tools' part of an event (the city's owner)
     platform::ToolState ToolsNow() const;  // the same
 

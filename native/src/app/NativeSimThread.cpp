@@ -15,11 +15,12 @@
 #include "app/NativeCitySystems.h"
 #include "app/NativeEffects.h"
 #include "app/NativeGroundScene.h"
+#include "app/NativeInput.h"
 #include "app/NativeLighting.h"
 #include "app/NativeModelMaker.h"
 #include "app/NativeMods.h"
 #include "app/NativeSceneTextures.h"
-#include "app/InTurn.h"
+#include "app/ScriptView.h"
 #include "app/NativeZoneTool.h"
 #include "app/ShownCity.h"
 #include "gz/cGZMessageServer2.h"
@@ -92,11 +93,13 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         cityServices();
         const double heard = platform::PerfNowMs();
         Pump();
+        NativeModelLoaderFinishCell();   // the model maker's animation tick (above) may have cut one: without its rest this step would show nothing
         const double pumped = platform::PerfNowMs();
         RecordEffects();
         const double moved = platform::PerfNowMs();
         LoadWantedTextures();   // what the drawing asked for in vain
         const bool held = NativeModelLoaderHoldsPicture();   // a load's first slice is half made: the picture from before stays
+        g_modelsIn = NativeModelLoaderViewCovered();   // before the picture: who waits for both reads this with it (app/ScriptView.h)
         if (!held) PublishStepPicture();
         const auto* messages = static_cast<const cGZMessageServer2*>(SL::spMS2);
         const sc4::cSC43DRender* render = CityRenderer();
@@ -162,7 +165,7 @@ void StartSimThread(bool rendererIsGL, void (*cityServices)()) {
         else std::printf("simthread: off (fixed step: the simulation ticks in the frame)\n");
     }
     if (auto* server = static_cast<cGZMessageServer2*>(SL::spMS2); server && mode == platform::SimThreadMode::Normal) server->HoldForWindows(&IsMainSide, &sc4::CopyAdviceForWindows);
-    platform::ToolEventQueue().hold = &InTurn;   // a tool's dialog
+    if (mode == platform::SimThreadMode::Normal) platform::ToolEventQueue().dropInput = &DropHeldInput;
     static SimThreadHooks hooks;
     hooks.cityServices = cityServices;
     platform::CityStartWorker(mode, &hooks, false);   // the start-up screens have no city

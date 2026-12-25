@@ -352,14 +352,14 @@ void cGZMessageServer2::DoDelayedNotificationAdditionsAndRemovals() {
 // ---- posting ------------------------------------------------------------------------------------------
 
 bool cGZMessageServer2::MessagePost(cIGZMessage2* message, bool toFront) {
-    std::lock_guard<std::recursive_mutex> guard(queueLock_);
+    std::lock_guard guard(queueLock_);
     if (toFront) queue_.PushFront(message);
     else queue_.PushBack(message);
     return true;
 }
 
 bool cGZMessageServer2::GeneralMessagePostToTarget(cIGZMessage2* message, cIGZMessageTarget2* target) {
-    std::lock_guard<std::recursive_mutex> guard(generalLock_);
+    std::lock_guard guard(generalLock_);
     general_.push_back({cRZAutoRefCount<cIGZMessageTarget2>(target), cRZAutoRefCount<cIGZMessage2>(message)});
     return true;
 }
@@ -367,7 +367,7 @@ bool cGZMessageServer2::GeneralMessagePostToTarget(cIGZMessage2* message, cIGZMe
 bool cGZMessageServer2::CancelGeneralMessagePostsToTarget(cIGZMessageTarget2* target) {
     const auto toTarget = [&](const GeneralMessageTargetInfo& info) { return info.target.get() == target; };
     {
-        std::lock_guard<std::recursive_mutex> guard(generalLock_);
+        std::lock_guard guard(generalLock_);
         std::erase_if(general_, toTarget);
     }
     std::lock_guard guard(notificationLock_);
@@ -376,7 +376,7 @@ bool cGZMessageServer2::CancelGeneralMessagePostsToTarget(cIGZMessageTarget2* ta
 }
 
 void cGZMessageServer2::SendGeneralMessages() {
-    std::unique_lock<std::recursive_mutex> lock(generalLock_);
+    std::unique_lock lock(generalLock_);
     int remaining;
     if (generalCounter_ < 1) {
         remaining = static_cast<int>(general_.size()) - 1;
@@ -423,7 +423,7 @@ bool cGZMessageServer2::OnTick(std::uint32_t) {
         ~Lap() { if (platform::PerfLogOn()) self->NotePerfTotals(platform::PerfNowMs() - start); }
     } lap{this};
     cIGZMessage2* message = nullptr;
-    std::unique_lock<std::recursive_mutex> lock(queueLock_);
+    std::unique_lock lock(queueLock_);
     const std::uint64_t before = delivered_;
     const std::uint64_t limit = queue_.GetMessageCount() + before;
     bool more = queue_.GetFrontMessage(&message);
@@ -440,7 +440,7 @@ bool cGZMessageServer2::OnTick(std::uint32_t) {
 general:
     std::size_t pending;
     {
-        std::lock_guard<std::recursive_mutex> guard(generalLock_);
+        std::lock_guard guard(generalLock_);
         pending = general_.size();
     }
     if (pending != 0) SendGeneralMessages();
@@ -448,7 +448,7 @@ general:
 }
 
 std::uint32_t cGZMessageServer2::GetMessageQueueSize() {
-    std::lock_guard<std::recursive_mutex> guard(queueLock_);
+    std::lock_guard guard(queueLock_);
     return queue_.GetMessageCount();
 }
 

@@ -9,6 +9,7 @@
 // Transition types: 0 default (fade), 1 immediate, 2 cancel without bookkeeping.
 // Quirks kept: SetFloatParams accepts type 0x13 but the original sized its table for 0x13 entries (this one holds 0x14).
 #pragma once
+#include "platform/CityLock.h"
 #include "platform/Hook.h"
 #include <cstdint>
 #include <functional>
@@ -73,6 +74,9 @@ public:
     bool IsStarted() const { return started_; }
     const cS3DTransform& SourceTransform() const { return source_; }   // the port's read-back of SetSourceTransform
     bool IsStopping() const { return stopping_; }
+    // For the tools, which start their outline and grid at a release if they do not run. A stop is over with the manager's next tick (CheckIfStopped):
+    // a frame's, which comes between a press and its release. The simulation thread may hear both before its next step, and then a start would be lost.
+    bool RunsForTools() const { return started_ && !(stopping_ && platform::CitySimThreadMode() == platform::SimThreadMode::Normal); }
     void SetEffectTransform(const cS3DTransform& effect);
     void SetSourceTransform(const cS3DTransform& source);
     void SetTransforms(const cS3DTransform& source, const cS3DTransform& effect);   // @ 0x1005fa7c

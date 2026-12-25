@@ -3,8 +3,10 @@
 // The game links its own 2.0-era FreeType; this wraps the system one (Homebrew), one call per seam method.
 #pragma once
 #include <memory>
+#include <mutex>
 #include <string>
 
+#include "platform/PerfLog.h"
 #include "rz/LanguageManager.h"
 #include "gz/RZServices.h"
 #include "gz/FontServices.h"
@@ -16,6 +18,9 @@ namespace native {
 // The font of a style (RZ::WCM() vslot 0x28) for a picture of the city, borrowed. On the simulation thread (built-in mod "simthread") its own copy: a
 // font keeps the glyphs and the texts it works with, and the windows draw with theirs at any time.
 gz::IWinFont* CityFont(std::uint32_t styleId);   // linux/game_main_linux.cpp
+
+// FreeType's library is one for all threads and guards nothing itself: a font of the simulation thread (CityFont) and the windows' fonts.
+inline platform::CountedMutex<std::mutex, platform::CountedLockId::Fonts> g_freeType;
 
 class FreeTypeFontHost final : public IFontHost, public IFontRasterizer {
 public:

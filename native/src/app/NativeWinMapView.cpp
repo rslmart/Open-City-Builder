@@ -3,7 +3,6 @@
 // button of the Data Views panel was vetoed before the view saw it).
 // Every highlight view of UpdateHighlights is collected, the pothole decal is the game's icon and the data view's button
 // commands pass through the running tutorial's filter.
-#include "app/InTurn.h"
 #include "platform/SimClock.h"
 #include <cstddef>
 #include <chrono>
@@ -177,10 +176,7 @@ public:
         if (cSC4AnimationTickManager* atm = AnimationTickManager()) atm->RemoveTickableObject(target, 0xffffffffu);
     }
     void SetAnimationNotifications(cIGZMessageTarget2* target, std::uint32_t flags) override {
-        // Port (mod "simthread"): the main thread's frames walk the manager's lists. Asked on the simulation thread, a turn makes it.
-        InTurn([target, flags] {
-            if (cSC4AnimationTickManager* atm = AnimationTickManager()) atm->SetNewPriority(target, flags);
-        });
+        if (cSC4AnimationTickManager* atm = AnimationTickManager()) atm->SetNewPriority(target, flags);
     }
     // UpdateHighlights' simulator switch (i386 0x0027bb0a). Coverage radii come from each simulator's GetOccupantCoverage at level
     // 0.5 (its second output).

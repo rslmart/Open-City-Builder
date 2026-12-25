@@ -15,6 +15,7 @@
 #include "gz/WinHTML.h"
 #include "gz/WinProc.h"
 #include "platform/CityLock.h"
+#include "platform/ToolEvents.h"
 #include "platform/Unwired.h"
 #include "rz/cRZCmdLine.h"
 #include "rz/cRZMessage2Standard.h"
@@ -119,7 +120,14 @@ void RotateY(float m[9], float radians) {
 bool cSC4CitySituationManager::DoMessage(cIGZMessage2* message) {
     if (!message) return false;
     ICitySituationManagerHost* host = CitySituationManagerHost();
-    if (host && ReachesWindows(message->GetType()) && host->WaitForTurn(this, message)) return true;
+    if (platform::OnSimThread() && ReachesWindows(message->GetType())) {
+        // Port (built-in mod "simthread"): asked of the main thread, as a tool's dialog is. The simulation stands until it is done; both are
+        // kept until then, and nothing is opened for a city that has gone meanwhile.
+        platform::AskInTurn([self = cRZAutoRefCount<cSC4CitySituationManager>(this), kept = cRZAutoRefCount<cIGZMessage2>(message)] {
+            return self->initialized_ && self->DoMessage(kept.get());
+        });
+        return true;
+    }
     cIGZMessage2Standard& standard = StandardMessage(message);
     switch (message->GetType()) {
         case kSituationMsgAdviceTriggered:
@@ -218,7 +226,7 @@ bool cSC4CitySituationManager::DoMessage(cIGZMessage2* message) {
             if (ISituationView3D* view = host ? host->View3D() : nullptr) view->HideMissionStatusPanel();
             if (popupDialog_) EndDialog(popupDialog_.get());
             if (automaton && platform::CitySimThreadMode() == platform::SimThreadMode::Normal && automaton->CheckFlag(1)) {
-                automaton = nullptr;   // port: it left the city while the dialog waited for its turn
+                automaton = nullptr;   // port: it left the city before the message was heard
                 status_ = kSituationUnavailable;
             }
             ShowSituationPopup(situation, automaton);

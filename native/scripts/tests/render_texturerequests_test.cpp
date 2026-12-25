@@ -23,7 +23,7 @@ struct scene::TextureRequestsTest {   // the city's side is in the middle of som
     static void WhileHeld(TextureRequests& table, Fn&& fn) {
         std::atomic<int> state{0};
         std::thread city([&] {
-            std::lock_guard<std::mutex> lock(table.mutex_);
+            std::lock_guard lock(table.mutex_);
             state = 1;
             while (state != 2) std::this_thread::yield();
         });

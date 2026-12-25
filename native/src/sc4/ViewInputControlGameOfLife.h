@@ -63,6 +63,7 @@ public:
 
     bool QueryInterface(std::uint32_t iid, void** out) override;         // @ 0x002381bc (+ thunk 0x006d49b8)
     std::uint32_t AddRef() override;                                     // @ 0x006d497c (+ thunk 0x006d4972)
+    const char* LeftName() const override { return "tool:life"; }   // platform/LeftAllowed.h
     std::uint32_t Release() override;                                    // @ 0x006d4990 (+ thunk 0x006d4986)
     bool DoMessage(cIGZMessage2* message) override;                      // @ 0x00238566 (+ thunk 0x006d49c2)
 
