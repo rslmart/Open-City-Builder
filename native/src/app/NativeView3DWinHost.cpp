@@ -272,6 +272,7 @@ void CopyCityFigures(native::CityFigures& out) {
     city->GetMayorName(name);
     out.mayor = name.ToChar();
     out.saveDisabled = city->IsSaveDisabled();
+    out.established = city->GetEstablished();
     if (auto* s = CityComponentAs<cSC4Simulator>(CityComponent::Simulator, kGZCLSID_cSC4Simulator)) {
         out.simulator = true;
         s->GetSimDate(&out.year, &out.month, &out.day, nullptr, nullptr);
@@ -571,7 +572,7 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
         native::NativeRecorderSetAnimationOutputDirectory(recorder, directory, create);
     }
     ICityMouseRouter* CityMouseRouter() override { return native::NativeTutorialMouseRouter(); }   // SL::spCity vslot 0x290
-    bool CanInvokeZoningTool() override {   // SL::spCity vslot 0xb0: GetEstablished
+    bool LiveEstablished() override {
         sc4::cSC4City* city = native::HostCity();
         return city && city->GetEstablished();
     }

@@ -17,6 +17,7 @@ inline constexpr std::uint32_t kShownDemands[] = {0x1010, 0x1020, 0x1030, 0x3110
 
 struct CityFigures {   // as it stands: no city
     bool city = false, simulator = false;   // there is one; the date, the speed and the pause are a simulator's
+    bool established = false;   // it has its names: mayor mode
     std::string name, mayor;
     int day = 0, month = 0, year = 0, startYear = 0;
     std::uint32_t dateNumber = 0;

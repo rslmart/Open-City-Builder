@@ -516,6 +516,13 @@ std::size_t PixelHash(cIGZBuffer& buffer) {
 }
 }  // namespace
 
+// Port: the view, its stack and what it draws are the city owner's (the steps draw it, a tool switches it). Without the city a click's change is
+// made behind what waits; the view outlives it (RemoveAllViewInputControls ends the calls before the windows go).
+static void WithCity(std::function<void()> change) {
+    if (platform::OwnsCityLock()) return change();
+    platform::CityCall(std::move(change));
+}
+
 bool cSC4WinMapView::AskMapSize() {
     int width = 0, height = 0;
     IWinMapViewColorSink* map = g_host->ViewColorSink(parentWin());
@@ -627,7 +634,7 @@ void cSC4WinMapView::Update() {
                         const cSC4SimGrid<std::int16_t>* d = developer->GetDesirabilityMap();
                         int lo = 1 << 30, hi = -(1 << 30);
                         if (d) for (const auto& col : d->GetGridData()) for (std::int16_t v : col) { lo = std::min<int>(lo, v); hi = std::max<int>(hi, v); }
-                        std::fprintf(stderr, "map view: developer view 0x%x style %u desirability %dx%d tract %.0f range %d..%d scale %lld\n", dataView_, style,
+                        std::fprintf(stderr, "map view: developer view 0x%x style %u desirability %dx%d tract %.0f range %d..%d scale %lld\n", dataView_.load(), style,
                                      d ? d->GetTractCountX() : 0, d ? d->GetTractCountZ() : 0, d ? d->GetTractWidthX() : 0.0f, lo, hi, static_cast<long long>(s16GridScale_));
                     }
                     if (style > 6) break;
@@ -721,7 +728,7 @@ void cSC4WinMapView::DrawTrafficRoutes(cIGZBuffer* buffer) {
     const bool rushHour = trafficRoutes_;
     s = s + 1 < 0x10 ? s + 1 : 0;
     auto clamp16 = [](int v) { return static_cast<std::int16_t>(v < -0x8000 ? -0x8000 : (v > 0x7fff ? 0x7fff : v)); };
-    if (trafficView_ == 0x54) {   // the ferry lines: each route's cells get its volume, their sides the direction
+    if (drawnTraffic_ == 0x54) {   // the ferry lines: each route's cells get its volume, their sides the direction
         std::vector<IWinMapViewHost::FerryRoute> routes;
         g_host->FerryRoutesInUse(routes);
         for (const IWinMapViewHost::FerryRoute& route : routes) {
@@ -887,8 +894,7 @@ void cSC4WinMapView::OnViewModeButtonSelected(std::uint32_t id, int view) {
     cIGZWin* parent = parentWin();
     if (!parent) return;
     SC4DoButtonExclusion(parent, 0x5001, 0x11, id);
-    SetBaseView(static_cast<std::uint32_t>(view));
-    DisplayLegend(static_cast<std::uint32_t>(view));
+    ChooseView(static_cast<std::uint32_t>(view));
     if (cIGZWin* desirable = parent->GetChildWindowFromIDRecursive(kWinMapIdDesirablePanel)) {
         if (desirable->GetFlag(kWinVisible)) ShowLargeWindow();
     }
@@ -899,8 +905,7 @@ void cSC4WinMapView::OnDesirabilityModeButtonSelected(std::uint32_t id, int view
     cIGZWin* parent = parentWin();
     if (!parent) return;
     SC4DoButtonExclusion(parent, 0x6001, 0xc, id);
-    SetBaseView(static_cast<std::uint32_t>(view));
-    DisplayLegend(static_cast<std::uint32_t>(view));
+    ChooseView(static_cast<std::uint32_t>(view));
     desirabilityView_ = static_cast<std::uint32_t>(view);
 }
 
@@ -908,9 +913,9 @@ void cSC4WinMapView::OnTrafficModeButtonSelected(std::uint32_t id, int view) {
     cIGZWin* parent = parentWin();
     if (!parent) return;
     SC4DoButtonExclusion(parent, 0x8003, 10, id);
-    SetBaseView(static_cast<std::uint32_t>(view));
-    DisplayLegend(static_cast<std::uint32_t>(view));
+    ChooseView(static_cast<std::uint32_t>(view));
     trafficView_ = static_cast<std::uint32_t>(view);
+    WithCity([this, view] { drawnTraffic_ = static_cast<std::uint32_t>(view); });
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -932,8 +937,22 @@ void cSC4WinMapView::PopView(std::uint32_t view) {
 }
 
 void cSC4WinMapView::SetBaseView(std::uint32_t view) {
-    baseView_ = view;
-    ResetDataView();
+    WithCity([this, view] {
+        baseView_ = view;
+        ResetDataView();
+    });
+}
+
+void cSC4WinMapView::ChooseView(std::uint32_t view) {
+    SetBaseView(view);
+    if (platform::OwnsCityLock()) DisplayLegend(view);   // port: else it comes with the view's map (ResetDataView)
+}
+
+void cSC4WinMapView::ShowBase(bool shown) {
+    WithCity([this, shown] {
+        shown_ = shown;
+        ResetDataView();
+    });
 }
 
 void cSC4WinMapView::HoldView(bool hold) {
@@ -1727,8 +1746,7 @@ bool cSC4WinMapView::DoMessage(cGZMessage& message) {
             if (!parent) return true;
             SC4DoButtonExclusion(parent, 0x5001, 0x11, 0x5005);
             ShowDesirableWindow();
-            SetBaseView(desirabilityView_);
-            DisplayLegend(desirabilityView_);
+            ChooseView(desirabilityView_);
             viewView_ = desirabilityView_;
             return gz::cGZWinGen::DoMessage(message);
         }
@@ -1738,12 +1756,10 @@ bool cSC4WinMapView::DoMessage(cGZMessage& message) {
             ShowTrafficWindow();
             Ref<gz::cIGZWinBtn> small = QueryButton(parent, 0x8001);
             if (!small || !small->IsOn()) {   // vslot 0x40
-                SetBaseView(trafficView_);
-                DisplayLegend(trafficView_);
+                ChooseView(trafficView_);
                 viewView_ = trafficView_;
             } else {
-                SetBaseView(9);
-                DisplayLegend(9);
+                ChooseView(9);
                 viewView_ = 9;
             }
             return gz::cGZWinGen::DoMessage(message);
@@ -1772,8 +1788,7 @@ bool cSC4WinMapView::DoMessage(cGZMessage& message) {
             SC4DoButtonExclusion(parent, 0x8001, 2, 0x8001);
             EnableChildWinSequence(parent, 0, 0, true);
         }
-        SetBaseView(9);
-        DisplayLegend(9);
+        ChooseView(9);
         return gz::cGZWinGen::DoMessage(message);
     }
     if (command == 0x8002) {
@@ -1781,8 +1796,7 @@ bool cSC4WinMapView::DoMessage(cGZMessage& message) {
             SC4DoButtonExclusion(parent, 0x8001, 2, 0x8002);
             EnableChildWinSequence(parent, 1, 0, true);
         }
-        SetBaseView(trafficView_);
-        DisplayLegend(trafficView_);
+        ChooseView(trafficView_);
         return gz::cGZWinGen::DoMessage(message);
     }
     for (const DesirabilityCommand& entry : kTrafficCommands) {
@@ -1795,8 +1809,10 @@ bool cSC4WinMapView::DoMessage(cGZMessage& message) {
     // 0x8100 / 0x8101: the traffic-route overlay buttons.
     if (command == 0x8100 || command == 0x8101) {
         if (parent) SC4DoButtonExclusion(parent, 0x8100, 2, command);
-        trafficRoutes_ = command == 0x8101;
-        ResetDataView();
+        WithCity([this, routes = command == 0x8101] {
+            trafficRoutes_ = routes;
+            ResetDataView();
+        });
         return gz::cGZWinGen::DoMessage(message);
     }
 
@@ -1813,21 +1829,17 @@ bool cSC4WinMapView::DoMessage(cGZMessage& message) {
             if (!desirable || !desirable->IsOn()) {
                 if (dataView_ == 9) {
                     ShowTrafficWindow();
-                    SetBaseView(9);
-                    DisplayLegend(9);
+                    ChooseView(9);
                 } else if (dataView_ == kWinMapViewTraffic) {
                     ShowTrafficWindow();
-                    SetBaseView(trafficView_);
-                    DisplayLegend(trafficView_);
+                    ChooseView(trafficView_);
                 } else {
                     ShowLargeWindow();
-                    SetBaseView(viewView_);
-                    DisplayLegend(viewView_);
+                    ChooseView(viewView_);
                 }
             } else {
                 ShowDesirableWindow();
-                SetBaseView(desirabilityView_);
-                DisplayLegend(desirabilityView_);
+                ChooseView(desirabilityView_);
             }
             break;
         }
@@ -1843,8 +1855,10 @@ bool cSC4WinMapView::DoMessage(cGZMessage& message) {
             return gz::cGZWinGen::DoMessage(message);
         case kWinMapIdRefresh2:
         case kWinMapIdRefresh3:
-            UpdateHighlights();
-            Update();
+            WithCity([this] {
+                UpdateHighlights();
+                Update();
+            });
             ShowLargeWindow();
             return true;
         default:
@@ -1897,8 +1911,7 @@ void cSC4WinMapView::ShowWindow() {
         EnableChildWinSequence(parent, 0, 0, true);
         desirabilityView_ = 0x28;
     }
-    shown_ = true;
-    ResetDataView();
+    ShowBase(true);
 }
 
 void cSC4WinMapView::HideWindow() {
@@ -1912,8 +1925,7 @@ void cSC4WinMapView::HideWindow() {
     setWindowVisible(kWinMapIdDesirablePanel, false);
     setWindowVisible(kWinMapIdLegendPanel, false);
     setWindowVisible(kWinMapIdTrafficLegend, false);
-    shown_ = false;
-    ResetDataView();
+    ShowBase(false);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

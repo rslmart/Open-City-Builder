@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "app/PlotWindows.h"
 #include "fake_gdriver.h"
 #include "gz/Buffer.h"
 #include "jobs/ParallelRunner.h"
@@ -1320,6 +1321,19 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             zoomTo({2, 1});
             CHECK(loader->HoldsPicture());
             CHECK(shows(frame(true)) == 4 && !loader->HoldsPicture());
+            // the view that is shown, as the maker loads it anew: a turn's picture leaves that to the steps; a dialog's has all of it at once
+            step([&] {
+                for (FakeModel& m : built) CHECK(render->RemoveModel(&m));
+                loader->StartLoadingForZoomAndRotation(2, 1, sc4::SC4RectT<int>{0, 0, 3, 0}, sc4::SC4Point<int>{0, 0});
+            });
+            city([&] {
+                render->TakeCityView();
+                CHECK(loader->HoldsPicture());
+                render->TakeCityView(true);
+                CHECK(!loader->HoldsPicture());
+                render->ForceFullRedraw();
+            });
+            CHECK(shows(frame(true)) == 4);
             host.finishViews = nullptr;
             step(publish);
             CHECK(takes() && shows(frame(false)) == 4);
@@ -4074,6 +4088,22 @@ int main() {
                             CHECK(city.turnsTaken == taken && city.turnsRefused == refused && city.mainTakes == takes);   // nor was a take tried
                             step([&] { tick.goesOn = false, tick.everyStep = nullptr; });
                             picture();   // the last one that was sent
+                            // A dialog's loop draws as a frame does (app/PlotWindows.h): the first frame after it draws the last one again and needs no city.
+                            {
+                                const platform::CityExclusive dialog("dialog", true);
+                                for (int i = 0; i < 2; ++i) {
+                                    const platform::NestScope nest;
+                                    log.log.clear();
+                                    CHECK(native::PlotWindows([&] { return render; }, true, [&](cSC43DRender& r) { CHECK(&r == render); }, [&] { render->Draw(); }) == render);
+                                    CHECK(platform::OwnsCityLock());
+                                }
+                            }
+                            CHECK(!log.log.empty() && render->DrawingCauses() == 0);
+                            const std::uint64_t took = city.mainTakes, again = render->movingStats.again;
+                            const auto& stores = city.needs[static_cast<int>(platform::CityNeedReason::Store)];
+                            const std::uint64_t needed = stores;
+                            CHECK(!frame(false) && render->movingStats.again == again + 1 && city.mainTakes == took);
+                            CHECK(stores == needed);
                             back();
                         }
                         sc4::SetCameraControlHost(hostBefore);

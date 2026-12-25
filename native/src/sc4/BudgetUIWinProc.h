@@ -294,7 +294,9 @@ public:
 
     // gz::cIGZWinProc
     bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;   // @ 0x1002e4b80
-    bool HearsFree(const cGZMessage& message) const override { return gz::IsNoClick(message); }   // port
+    // port: a sheet is shown when the city's owner has read it (CityRefresh); a line that opens a dialog takes the city itself
+    // (platform/CityDialog.h), and what is clicked in the dialog has it
+    bool HearsFree(const cGZMessage&) const override { return true; }
     // cIGZMessageTarget2
     bool DoMessage(cIGZMessage2* message) override;                        // @ 0x1002e7eb8
     Need Needs(cIGZMessage2*) const override { return IsVisible() ? Need::Free : Need::No; }   // port: a shown sheet asks for its figures (CityRefresh); a closed one is filled when it opens

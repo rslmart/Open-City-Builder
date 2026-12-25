@@ -52,6 +52,9 @@ std::uint32_t cSC4BuildingSelectWinProc::Release() {
 }
 
 bool cSC4BuildingSelectWinProc::Shutdown() {
+    chosen_ = false;
+    token_.Cancel();
+    yearsToken_.Cancel();
     if (initialised_) {
         initialised_ = false;
         gz::cIGZWinGen* gen = nullptr;
@@ -108,9 +111,11 @@ bool cSC4BuildingSelectWinProc::Init() {
 bool cSC4BuildingSelectWinProc::DoWinProcMessage(cIGZWin*, cGZMessage& message) {
     if (message.type == kBuildingSelectMessageSpinner) {
         if (message.param1 == kSpinner) {
-            g_styles->SetYearsBetweenStyleChanges(static_cast<int>(message.param2));
-            const cRZString text(std::to_string(g_styles->GetYearsBetweenStyleChanges()).c_str());
-            nsGZWinUtils::SetWindowCaption(window_, kSpinnerCaption, text);
+            // port: also ShowWindow's own value, set without the city
+            platform::CityCall(yearsToken_, [years = static_cast<int>(message.param2)] {
+                g_styles->SetYearsBetweenStyleChanges(years);
+                return g_styles->GetYearsBetweenStyleChanges();
+            }, [this](int years) { nsGZWinUtils::SetWindowCaption(window_, kSpinnerCaption, cRZString(std::to_string(years).c_str())); });
         }
     } else if (message.type == kGZMsgCommand) {
         if (g_tutorial && !g_tutorial->Allows(message)) return true;
@@ -191,17 +196,29 @@ void cSC4BuildingSelectWinProc::EnableStyleButtons() {
     }
 }
 
+// Port: without the city (platform/CityLock.h) the panel shows when its values have been read.
 void cSC4BuildingSelectWinProc::ShowWindow() {
-    const bool all = g_styles->IsUsingAllStylesAtOnce();
-    nsGZWinUtils::SetButtonToggleState(window_, kButtonAllAtOnce, all);
-    nsGZWinUtils::SetButtonToggleState(window_, kButtonOneAtATime, !all);
-    for (std::uint32_t id = kFirstStyleButton; id != kFirstStyleButton + kStyleButtonCount; ++id)
-        nsGZWinUtils::SetButtonToggleState(window_, id, IsStyleActive(id));
-    EnableStyleButtons();
-    const cRZString text(std::to_string(g_styles->GetYearsBetweenStyleChanges()).c_str());
-    nsGZWinUtils::SetWindowCaption(window_, kSpinnerCaption, text);
-    nsGZWinUtils::SetSpinnerValue(window_, kSpinner, g_styles->GetYearsBetweenStyleChanges());
-    window_->ShowWindow();
+    struct Read { bool all; std::vector<std::uint32_t> active; int years; };
+    chosen_ = !platform::CityCallsAtOnce();
+    platform::CityRefresh(token_, [] {
+        return Read{g_styles->IsUsingAllStylesAtOnce(), g_styles->GetActiveStyles(), g_styles->GetYearsBetweenStyleChanges()};
+    }, [this](const Read& read) {
+        nsGZWinUtils::SetButtonToggleState(window_, kButtonAllAtOnce, read.all);
+        nsGZWinUtils::SetButtonToggleState(window_, kButtonOneAtATime, !read.all);
+        for (std::uint32_t id = kFirstStyleButton; id != kFirstStyleButton + kStyleButtonCount; ++id)
+            nsGZWinUtils::SetButtonToggleState(window_, id, std::find(read.active.begin(), read.active.end(), id) != read.active.end());
+        EnableStyleButtons();
+        nsGZWinUtils::SetWindowCaption(window_, kSpinnerCaption, cRZString(std::to_string(read.years).c_str()));
+        nsGZWinUtils::SetSpinnerValue(window_, kSpinner, read.years);
+        chosen_ = false;
+        window_->ShowWindow();
+    });
+}
+
+void cSC4BuildingSelectWinProc::HideWindow() {
+    chosen_ = false;
+    token_.Cancel();
+    window_->HideWindow();
 }
 
 }  // namespace sc4

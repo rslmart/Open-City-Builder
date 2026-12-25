@@ -158,6 +158,7 @@ void cSC4AdvisorUIAdvisorWinProc::Shutdown() {
     chosen_ = false;
     listToken_.Cancel();
     moodToken_.Cancel();
+    pageToken_.Cancel();
     if (adviceList_) adviceList_->ClearList();
     RemoveAllAdvisorWinProcs();
     if (window_) {
@@ -205,15 +206,15 @@ void cSC4AdvisorUIAdvisorWinProc::ShowWindow() {
     if (ask) {
         chosen_ = true;
         AskMoods();
-        if (advisor_) AskList();
+        if (hasAdvisor_) AskList();
         return;   // the last answer shows the window
     }
     visible_ = true;
     chosen_ = false;
     if (missed_ && platform::OwnsCityLock()) {   // port: the news it took none of while hidden
         missed_ = false;
-        if (advisor_) {
-            GetMessageList(advisor_.get());
+        if (hasAdvisor_) {
+            GetMessageList(Shown());
             updateBodyTextCtrl();
         } else {
             SetAllMoods();
@@ -226,6 +227,7 @@ void cSC4AdvisorUIAdvisorWinProc::HideWindow() {
     chosen_ = false;
     listToken_.Cancel();
     moodToken_.Cancel();
+    pageToken_.Cancel();
     if (window_) {
         for (std::uint32_t id : {kAdvisorWindowAll, kAdvisorWindowLarge, kAdvisorWindowSmall}) SetVisible(Child(id), false);
     }
@@ -248,7 +250,8 @@ void cSC4AdvisorUIAdvisorWinProc::AttachHead(int index, cIGZWin* imageWindow) {
     }
     if (headWindows_[index]) headWindows_[index]->SetWinProc(heads_[index].get());
     heads_[index]->Enable(visible_);
-    if (g_host && g_host->CityPresent()) heads_[index]->SetMood(get_advisor_mood(g_host->Advisor(advisorId)));
+    if (read_) heads_[index]->SetMood(read_->moods[index]);
+    else if (g_host && g_host->CityPresent()) heads_[index]->SetMood(get_advisor_mood(g_host->Advisor(advisorId)));
 }
 
 // @ 0x001ff3f0.
@@ -333,14 +336,18 @@ int cSC4AdvisorUIAdvisorWinProc::get_advisor_mood(cISC4Advisor* advisor) {
 
 // @ 0x001ff036.
 void cSC4AdvisorUIAdvisorWinProc::SetAllMoods() {
-    if (!platform::OwnsCityLock()) return AskMoods();
-    moodToken_.Cancel();
+    if (!read_ && !platform::OwnsCityLock()) return AskMoods();
+    if (!read_) moodToken_.Cancel();
     for (int i = 0; i < kAdvisorWindowAdvisorCount; ++i) {
         if (!heads_[i]) continue;
+        if (read_) {
+            heads_[i]->SetMood(read_->moods[i]);
+            continue;
+        }
         cISC4Advisor* advisor = g_host ? g_host->Advisor(kAdvisorWindowAdvisorIds[i]) : nullptr;
         heads_[i]->SetMood(get_advisor_mood(advisor));
     }
-    if (chosen_ && !advisor_) Appear();   // port: what it waited for has been read
+    if (chosen_ && !hasAdvisor_) Appear();   // port: what it waited for has been read
 }
 
 void cSC4AdvisorUIAdvisorWinProc::Appear() {
@@ -349,16 +356,58 @@ void cSC4AdvisorUIAdvisorWinProc::Appear() {
     chosen_ = false;
 }
 
+std::array<int, kAdvisorWindowAdvisorCount> cSC4AdvisorUIAdvisorWinProc::ReadMoods() {
+    std::array<int, kAdvisorWindowAdvisorCount> moods{};
+    for (int i = 0; i < kAdvisorWindowAdvisorCount; ++i)
+        moods[i] = get_advisor_mood(g_host ? g_host->Advisor(kAdvisorWindowAdvisorIds[i]) : nullptr);
+    return moods;
+}
+
+std::list<cRZAutoRefCount<cISC4Advice>> cSC4AdvisorUIAdvisorWinProc::ReadList(int advisorId) {
+    std::list<cRZAutoRefCount<cISC4Advice>> listed;
+    if (cISC4Advisor* advisor = g_host ? g_host->Advisor(advisorId) : nullptr) {
+        const AdviceMap& advices = static_cast<const cISC4Advisor*>(advisor)->GetCurrentAdvices();
+        for (auto it = advices.rbegin(); it != advices.rend(); ++it) listed.push_back(cShownAdvice::Of(it->first.get()));
+    }
+    return listed;
+}
+
+// The caption: GetName + " - " + GetPersonalName (std::string operator+ over two cRZString copies).
+cRZString cSC4AdvisorUIAdvisorWinProc::CaptionOf(cISC4Advisor& advisor) {
+    return cRZString((Text(advisor.GetName()) + " - " + Text(advisor.GetPersonalName())).c_str());
+}
+
+cISC4Advisor* cSC4AdvisorUIAdvisorWinProc::Shown() const { return !read_ && g_host ? g_host->Advisor(advisorId_) : nullptr; }
+
+void cSC4AdvisorUIAdvisorWinProc::TurnPage(int advisorId, std::function<void()> turn) {
+    if (platform::CityCallsAtOnce()) return turn();
+    if (advisorId >= 0) DropLinks();   // queued ahead of the read
+    pageToken_.Cancel();               // the page chosen before is not shown any more
+    platform::CityRefresh(pageToken_, [advisorId] {
+        PageRead read;
+        cISC4Advisor* advisor = advisorId >= 0 && g_host ? g_host->Advisor(advisorId) : nullptr;
+        read.here = advisor != nullptr;
+        if (advisor) {
+            read.caption = CaptionOf(*advisor);
+            read.listed = ReadList(advisorId);
+        }
+        read.moods = ReadMoods();
+        return read;
+    }, [this, turn = std::move(turn), heard = notices_](const PageRead& read) {
+        read_ = &read;
+        turn();
+        read_ = nullptr;
+        if (heard == notices_) return;   // else what was heard since may not be in it
+        AskMoods();
+        if (hasAdvisor_) AskList();
+    });
+}
+
 void cSC4AdvisorUIAdvisorWinProc::AskMoods() {
-    platform::CityRefresh(moodToken_, [] {
-        std::array<int, kAdvisorWindowAdvisorCount> moods{};
-        for (int i = 0; i < kAdvisorWindowAdvisorCount; ++i)
-            moods[i] = get_advisor_mood(g_host ? g_host->Advisor(kAdvisorWindowAdvisorIds[i]) : nullptr);
-        return moods;
-    }, [this, heard = moodNotices_](const auto& moods) {
+    platform::CityRefresh(moodToken_, &ReadMoods, [this, heard = moodNotices_](const auto& moods) {
         for (int i = 0; i < kAdvisorWindowAdvisorCount; ++i)
             if (heads_[i] && heard[i] == moodNotices_[i]) heads_[i]->SetMood(moods[i]);   // else a notice since it was asked for is newer
-        if (!chosen_ || advisor_) return;   // an advisor's list is what its window waits for
+        if (!chosen_ || hasAdvisor_) return;   // an advisor's list is what its window waits for
         missed_ = false;
         Appear();
     });
@@ -366,18 +415,8 @@ void cSC4AdvisorUIAdvisorWinProc::AskMoods() {
 
 void cSC4AdvisorUIAdvisorWinProc::AskList() {
     news_ = false;
-    for (const auto& entry : messages_) {   // as GetMessageList does; queued ahead of the read
-        cISC4Advice* advice = entry.get();
-        if (advice && !advice->CheckFlags(kAdviceCurrent)) advice->SetFlags(kAdviceLink, false);
-    }
-    platform::CityRefresh(listToken_, [id = advisorId_] {
-        std::list<cRZAutoRefCount<cISC4Advice>> listed;
-        if (cISC4Advisor* advisor = g_host ? g_host->Advisor(id) : nullptr) {
-            const AdviceMap& advices = static_cast<const cISC4Advisor*>(advisor)->GetCurrentAdvices();
-            for (auto it = advices.rbegin(); it != advices.rend(); ++it) listed.push_back(cShownAdvice::Of(it->first.get()));
-        }
-        return listed;
-    }, [this](const auto& listed) {
+    DropLinks();   // as GetMessageList does; queued ahead of the read
+    platform::CityRefresh(listToken_, [id = advisorId_] { return ReadList(id); }, [this](const auto& listed) {
         if (news_) return AskList();   // what the window has heard since may not be in it
         messages_ = listed;
         updateBodyTextCtrl();
@@ -386,13 +425,23 @@ void cSC4AdvisorUIAdvisorWinProc::AskList() {
     });
 }
 
-// @ 0x001ff9e2. Advices that are no longer current lose flag 0x20 first.
-void cSC4AdvisorUIAdvisorWinProc::GetMessageList(cISC4Advisor* advisor) {
-    listToken_.Cancel();
+void cSC4AdvisorUIAdvisorWinProc::DropLinks() {
     for (const auto& entry : messages_) {
         cISC4Advice* advice = entry.get();
         if (advice && !advice->CheckFlags(kAdviceCurrent)) advice->SetFlags(kAdviceLink, false);
     }
+}
+
+// @ 0x001ff9e2. Advices that are no longer current lose flag 0x20 first.
+void cSC4AdvisorUIAdvisorWinProc::GetMessageList(cISC4Advisor* advisor) {
+    listToken_.Cancel();
+    if (read_) {
+        messages_ = read_->listed;
+        SetAllMoods();
+        if (chosen_) Appear();
+        return;
+    }
+    DropLinks();
     advices_.clear();
     if (advisor) advices_ = advisor->GetCurrentAdvices();   // port guard on a missing advisor
     messages_.clear();
@@ -411,6 +460,7 @@ void cSC4AdvisorUIAdvisorWinProc::SetAllAdvisorsWindow() {
     listToken_.Cancel();   // port: an answer under way is of the advisor that was shown, and the window waits for it no more
     if (chosen_.exchange(false)) visible_ = true;
     advisor_ = nullptr;
+    hasAdvisor_ = false;
     advisorIndex_ = -1;
     advisorId_ = -1;
     SetupAllAdvisorWinProcs();
@@ -432,8 +482,10 @@ void cSC4AdvisorUIAdvisorWinProc::SetIndividualAdvisorWindow(int advisorId) {
     if (index < 0 || !g_host) return;
     cIGZWin* all = Child(kAdvisorWindowAll);
     RemoveAllAdvisorWinProcs();
-    advisor_ = g_host->Advisor(advisorId);
     advisorId_ = advisorId;
+    cISC4Advisor* const advisor = Shown();
+    hasAdvisor_ = read_ ? read_->here : advisor != nullptr;
+    if (!cShownAdvice::Used()) advisor_ = advisor;   // port: with the thread its count is the city's
     advisorIndex_ = index;
     SetVisible(all, false);
     cIGZWin* page = nullptr;
@@ -451,16 +503,14 @@ void cSC4AdvisorUIAdvisorWinProc::SetIndividualAdvisorWindow(int advisorId) {
     }
     SetupSingleAdvisorWinProc(advisorId, image);
     SetVisible(page, true);
-    if (!advisor_) return;   // port guard: the original dereferences the advisor for the caption
+    if (!hasAdvisor_) return;   // port guard: the original dereferences the advisor for the caption
 
-    // The caption: GetName + " - " + GetPersonalName (std::string operator+ over two cRZString copies).
-    const std::string text = Text(advisor_->GetName()) + " - " + Text(advisor_->GetPersonalName());
-    const cRZString caption(text.c_str());
+    const cRZString caption = read_ ? read_->caption : CaptionOf(*advisor);
     for (std::uint32_t id : {kAdvisorWindowCaption1, kAdvisorWindowCaption2}) {
         if (cIGZWin* label = Child(id)) label->SetCaption(caption);
     }
     if (page) page->SetCaption(caption);
-    GetMessageList(advisor_.get());
+    GetMessageList(advisor);
     updateBodyTextCtrl();
 }
 
@@ -479,7 +529,7 @@ void cSC4AdvisorUIAdvisorWinProc::SetSmallIndividualAdvisorWindow() {
     large_ = false;
     RemoveSingleAdvisorWinProc(advisorId_);
     SetupSingleAdvisorWinProc(advisorId_, kAdvisorWindowSmallImage);
-    GetMessageList(g_host ? g_host->Advisor(advisorId_) : nullptr);
+    GetMessageList(Shown());
     updateBodyTextCtrl();
 }
 
@@ -498,7 +548,7 @@ void cSC4AdvisorUIAdvisorWinProc::SetLargeIndividualAdvisorWindow() {
     large_ = true;
     RemoveSingleAdvisorWinProc(advisorId_);
     SetupSingleAdvisorWinProc(advisorId_, kAdvisorWindowLargeImage);
-    GetMessageList(g_host ? g_host->Advisor(advisorId_) : nullptr);
+    GetMessageList(Shown());
     updateBodyTextCtrl();
 }
 
@@ -563,6 +613,7 @@ void cSC4AdvisorUIAdvisorWinProc::updateBodyTextCtrl() {
 // @ 0x001ff0b8. Every handled type answers true.
 bool cSC4AdvisorUIAdvisorWinProc::DoMessage(cIGZMessage2* message) {
     // Port (OCB-P5): also heard without the city (Needs). The advice of the message is then a copy, and so are the listed ones.
+    ++notices_;
     const std::uint32_t type = message->GetType();
     auto* standard = static_cast<cIGZMessage2Standard*>(message);
     if (type == kAdvisorWindowMoodToggled) {
@@ -630,15 +681,15 @@ bool cSC4AdvisorUIAdvisorWinProc::DoWinProcMessage(cIGZWin* window, cGZMessage& 
     if (In(id, kAdvisorWindowClose)) {
         HideWindow();
     } else if (In(id, kAdvisorWindowToLarge)) {
-        SetLargeIndividualAdvisorWindow();
+        TurnPage(advisorId_, [this] { SetLargeIndividualAdvisorWindow(); });
     } else if (In(id, kAdvisorWindowToSmall)) {
-        SetSmallIndividualAdvisorWindow();
+        TurnPage(advisorId_, [this] { SetSmallIndividualAdvisorWindow(); });
     } else if (In(id, kAdvisorWindowToAll)) {
-        SetAllAdvisorsWindow();
+        TurnPage(-1, [this] { SetAllAdvisorsWindow(); });
     } else {
         for (int i = 0; i < kAdvisorWindowAdvisorCount; ++i) {
             if (kAdvisorWindowHeadButtons[i] == id) {
-                SetIndividualAdvisorWindow(kAdvisorWindowAdvisorIds[i]);
+                TurnPage(kAdvisorWindowAdvisorIds[i], [this, i] { SetIndividualAdvisorWindow(kAdvisorWindowAdvisorIds[i]); });
                 break;
             }
         }

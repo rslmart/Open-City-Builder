@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "gz/WinProc.h"
+#include "platform/ToolEvents.h"
 
 namespace sc4 {
 
@@ -42,8 +43,8 @@ public:
     bool Init();
     bool Shutdown();
     void ShowWindow();
-    void HideWindow() { window_->HideWindow(); }
-    bool IsVisible() { return window_->IsVisible(); }
+    void HideWindow();
+    bool IsVisible() { return chosen_ || window_->IsVisible(); }
     void SetExpanded(bool expanded);
     void AddActiveStyle(std::uint32_t style);
     void RemoveActiveStyle(std::uint32_t style);
@@ -57,6 +58,8 @@ private:
     cIGZWin* collapsedPanel_ = nullptr;   // +0x18
     cIGZWin* expandedPanel_ = nullptr;    // +0x20
     bool expanded_ = true;            // +0x28
+    bool chosen_ = false;             // port: ShowWindow without the city, not read yet
+    platform::CityToken token_, yearsToken_;   // port
 };
 
 }  // namespace sc4

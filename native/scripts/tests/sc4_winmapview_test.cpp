@@ -291,6 +291,8 @@ struct FakeHost final : IWinMapViewHost {
         buffer->AddRef();
         return buffer;
     }
+    std::atomic<int> ferries{0};   // overlays that asked for the ferry lines
+    void FerryRoutesInUse(std::vector<FerryRoute>& out) override { out.clear(); ++ferries; }
     bool SimulatorGrid(int source, int, WinMapGrid& out) override {
         gridRequests.push_back(source);
         if (source != kGridPower || grid8.empty()) return false;
@@ -845,6 +847,63 @@ void TestViewSwitchOnSimThread() {
     onSim({[&] { f.view->PopView(7); }, [&] { f.view->PopView(5); }});   // and back to the base view
     platform::ToolReplyQueue().Run();
     CHECK(f.host.legendViews.back() == 0x18 && !f.child(kWinMapIdButtonSmall)->GetFlag(kWinVisible));
+    platform::CityShutdownRelease();
+}
+
+// The panel's own buttons without the city: the city's owner switches the view, and the legend stays the old map's until the new one is there.
+void TestClicksWithoutCity() {
+    Fixture f;
+    f.view->Init();
+    f.view->ShowWindow();
+    cRZMessage2Standard activate;
+    activate.SetType(kWinMapMsgViewActivate);
+    f.host.cityX = f.host.cityZ = 4;
+    f.host.sink.width = f.host.sink.height = 16;
+    f.host.hasExemplar = f.host.exemplar.hasDataView = f.host.legend = true;
+    f.host.exemplar.dataView = 1;
+    f.child(kWinMapIdLegendPanel)->SetFlag(kWinVisible, true);
+    SimThread hooks;
+    platform::CityLockData().quit = false;   // the thread's end of before
+    platform::CityLockData().parkDepth = platform::CityLockData().nest = 0;
+    platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
+    f.view->DoMessage(static_cast<cIGZMessage2*>(&activate));
+    f.view->SetBaseView(0x18);
+    const auto button = [](std::uint32_t id) { return cGZMessage{kGZMsgCommand, 0x287259f6, id, 0}; };
+    CHECK(f.view->InputFree(button(0x500b)) && f.view->InputFree(button(0x8101)) && !f.view->InputFree(button(kWinMapIdRefresh)));   // the last ends the tool
+    {
+        const platform::CityReleaseWindow free;
+        std::atomic<bool> hold{true}, done{false};
+        // `clicks` while the simulation thread is busy, then what they asked for made, and shown in the next frame
+        const auto asked = [&](const std::function<void()>& clicks, const std::function<void()>& meanwhile) {
+            hold = true;
+            done = false;
+            platform::CityCall([&] { while (hold) std::this_thread::yield(); });
+            clicks();
+            meanwhile();
+            platform::CityCall([&] { done = true; });
+            hold = false;
+            for (const double limit = platform::PerfNowMs() + 5000; !done && platform::PerfNowMs() < limit;) std::this_thread::yield();
+            CHECK(done);
+            platform::ToolReplyQueue().Run();
+        };
+        const auto click = [&](std::uint32_t id) { cGZMessage message = button(id); f.view->DoMessage(message); };
+        const int overlays = f.host.sink.overlays;
+        const std::size_t legends = f.host.legendViews.size();
+        asked([&] { click(0x500b); }, [&] { CHECK(f.view->baseView() == 0x18 && f.host.sink.overlays == overlays && f.host.legendViews.size() == legends); });
+        CHECK(f.view->baseView() == 1 && f.host.sink.overlays == overlays + 1 && f.host.legendViews.back() == 1);
+        // the ferry mode is the overlay's with the view, not before: an overlay drawn meanwhile is still the old mode's
+        f.host.exemplar.dataView = 0x4c;
+        const auto draw = [&] { platform::CityCall([&] { f.view->Update(); }); };
+        asked([&] { click(0x8003); draw(); }, [] {});
+        CHECK(f.view->dataView() == 0x4c && f.host.ferries == 0);
+        asked([&] { draw(); click(0x800b); }, [&] { CHECK(f.view->trafficView() == 0x54 && f.host.ferries == 0); });
+        const int ferries = f.host.ferries;
+        asked(draw, [] {});
+        CHECK(f.host.ferries == ferries + 1);
+        const int filters = f.host.filtersSet;
+        asked([&] { f.view->HideWindow(); }, [&] { CHECK(!f.view->IsVisible() && f.view->dataView() != 0 && f.host.filtersSet == filters); });
+        CHECK(f.view->dataView() == 0 && f.host.filtersSet == filters + 1 && f.host.sink.overlay == nullptr);
+    }
     platform::CityShutdownRelease();
 }
 
@@ -1478,6 +1537,7 @@ int main() {
     TestWindowSwitching();
     TestViewStack();
     TestViewSwitchOnSimThread();
+    TestClicksWithoutCity();
     TestViewInStep();
     TestLateOverlay();
     TestCommandRouting();

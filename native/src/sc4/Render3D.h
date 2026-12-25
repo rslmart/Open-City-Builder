@@ -735,7 +735,9 @@ public:
     void AskView(const sc4::CameraZoomRotation& view);
     void AskCamera(const sc4::moderncamera::Ask& ask);  // the same for the tilt and the wheel of the mod "moderncamera"
     void TakeViewMail();                                // the simulation thread's: at the start of a step
-    void TakeCityView();                                // with the city, before a turn's picture: a step has made a view that was not shown yet
+    // With the city, before a turn's picture: a step has made a view that was not shown yet. whole: the same view is not shown half loaded
+    // either. The picture stays, and nothing else may load the rest: where a dialog stops the animation the model maker does not tick.
+    void TakeCityView(bool whole = false);
     void SetFreeDraw(bool allowed) { freeDraw_ = allowed; }   // Frame()'s own picture: the simulation thread may tick while it is drawn
     struct MovingStats {   // of the last dynamic view
         std::uint32_t models = 0, recorded = 0;   // drawn from their records; draws of calls written down for this picture

@@ -225,6 +225,7 @@ struct Host final : IAdvisorUIAdvisorHost {
     cIGZWin* View3DWindow() override { return view; }
     bool CityPresent() override { return city; }
     cISC4Advisor* Advisor(int advisorId) override {
+        if (!platform::OwnsCityLock()) advisors[0].readWithoutCity = true;
         for (auto& advisor : advisors) {
             if (advisor.id == advisorId) return &advisor;
         }
@@ -596,6 +597,8 @@ void TestWithoutCity() {
         // A list under way, and the player goes back to all advisors: it is not shown, and the window opens without it.
         proc->ShowWindow();
         sent(kAdvisorWindowAdviceChanged, first, [] {});
+        message = nullptr;   // its copy lets go with the city, too
+        while (!platform::ToolEventQueue().Empty()) std::this_thread::sleep_for(std::chrono::microseconds(200));   // the click is at once, with the city
     }
     const int cleared = list.clears;
     Click(proc, host.all, kAdvisorWindowToAll[0]);
@@ -625,6 +628,36 @@ void TestWithoutCity() {
         Post(proc, kAdvisorWindowMoodToggled, nullptr, 0x19, 5);
         wait([&] { return host.all->GetFlag(kWinVisible); });
         CHECK(proc->Head(0)->Mood() == 1);
+
+        // The pages' buttons: the page before stays until the new one is read, and what was heard meanwhile is read again.
+        CHECK(proc->HearsFree(cGZMessage{kGZMsgCommand, gz::kWinCommandSender, kAdvisorWindowHeadButtons[0], 0}));
+        g_taken = 0;
+        Click(proc, host.all, kAdvisorWindowHeadButtons[0]);
+        CHECK(host.all->GetFlag(kWinVisible) && !host.small->GetFlag(kWinVisible));
+        proc->DoMessage(sent(kAdvisorWindowAdviceChanged, first, [&] { first.title = "Fresh"; }).get());   // behind the page's read
+        platform::ToolReplyQueue().Run();
+        CHECK(!host.all->GetFlag(kWinVisible) && host.small->GetFlag(kWinVisible) && S(host.caption1->GetCaption()) == "Advisor0 - Person0");
+        CHECK(list.entries.size() == 3 && proc->Head(0) && !proc->Head(1));
+        wait([&] { return std::any_of(list.entries.begin(), list.entries.end(), [](const auto& e) { return e.title.find("Fresh") != std::string::npos; }); });
+        Click(proc, host.all, kAdvisorWindowToLarge[0]);
+        CHECK(host.small->GetFlag(kWinVisible) && !host.large->GetFlag(kWinVisible));
+        wait([&] { return host.large->GetFlag(kWinVisible); });
+        CHECK(!host.small->GetFlag(kWinVisible) && host.largeList->entries.size() == 3);
+        Click(proc, host.all, kAdvisorWindowToAll[0]);
+        wait([&] { return host.all->GetFlag(kWinVisible); });
+        CHECK(proc->AdvisorId() == -1 && proc->Head(1) && proc->Head(0)->Mood() == 3);
+        Click(proc, host.all, kAdvisorWindowHeadButtons[0]);   // another choice before the answer: the first is never shown
+        Click(proc, host.all, kAdvisorWindowHeadButtons[1]);
+        sent(kAdvisorWindowAdviceChanged, first, [] {});       // both have been read
+        platform::ToolReplyQueue().Run();
+        CHECK(proc->AdvisorId() == kAdvisorWindowAdvisorIds[1] && S(host.caption1->GetCaption()) == "Advisor1 - Person1");
+        Click(proc, host.all, kAdvisorWindowToAll[0]);
+        wait([&] { return host.all->GetFlag(kWinVisible); });
+        Click(proc, host.all, kAdvisorWindowHeadButtons[0]);   // and the window closes before the answer
+        Click(proc, host.all, kAdvisorWindowClose[0]);
+        sent(kAdvisorWindowAdviceChanged, first, [] {});
+        platform::ToolReplyQueue().Run();
+        CHECK(!host.small->GetFlag(kWinVisible) && !proc->IsVisible() && g_taken == 0);
     }
     proc->Shutdown();
     proc->Release();

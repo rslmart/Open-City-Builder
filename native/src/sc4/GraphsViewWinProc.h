@@ -147,7 +147,7 @@ public:
 
     // cIGZWinProc
     bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;   // @ 0x1002e0358
-    bool HearsFree(const cGZMessage& message) const override { return gz::IsNoClick(message); }   // port
+    bool HearsFree(const cGZMessage&) const override { return true; }   // port: the samples come by call, and the graph before stays until then
     // cIGZMessageTarget2
     bool DoMessage(cIGZMessage2* message) override;                         // @ 0x1002e29b2
 
@@ -187,6 +187,7 @@ private:
     void FillGraph(const std::vector<GraphSample>& samples);
     void RefreshLineGraph(gz::cIGZLineGraph* graph, const std::vector<GraphSample>& samples);   // the style 1 half of RefreshGraph
     void RefreshBarGraph(gz::cIGZBarGraph* graph, const std::vector<GraphSample>& samples);     // the style 2 half of RefreshGraph
+    void Drop(gz::cGZGraph*& graph);
     void Appear();                                          // the panel made visible (the end of ShowWindow)
     void SetVerticalAxis(float low, float high, float spacing, bool setHorizontalMin);
     void AddLegendEntry(std::uint32_t index, const cRZRect& area, int y, std::uint32_t outlineColor,
@@ -200,6 +201,7 @@ private:
     cIGZWin* collapsedPanel_ = nullptr;       // +0x28 (referenced)
     cIGZWin* expandedPanel_ = nullptr;        // +0x30 (referenced)
     gz::cGZGraph* graph_ = nullptr;           // +0x38 (referenced)
+    gz::cGZGraph* last_ = nullptr;            // port (referenced): the one before, shown until graph_ has its samples
     bool visible_ = false;                    // +0x40
     bool expanded_ = true;                    // +0x41
     std::vector<LinePlotInfo> plots_;         // +0x48

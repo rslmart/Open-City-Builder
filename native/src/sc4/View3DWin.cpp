@@ -6,6 +6,7 @@
 #include "sc4/View3DWin.h"
 #include "sc4/Submenus.h"
 #include "sc4/WinMapView.h"
+#include "sc4/MySimWinProc.h"
 #include "sc4/NamSettings.h"
 #include "rz/cRZFile.h"
 #include "rz/cRZDirectory.h"
@@ -3793,7 +3794,8 @@ bool In(std::uint32_t value, std::initializer_list<std::uint32_t> list) {
 }
 }  // namespace
 
-// The windows whose messages the view filters (the toolbar, the panels, the menus): their buttons' clicks need the city, but for the speed
+// The windows whose messages the view filters (the toolbar, the panels, the menus): their buttons' clicks need the city, but for the panels'
+// own (what they show the city's owner reads, and the establish city dialog takes the city itself: platform/CityDialog.h), the speed
 // and the pause, which the simulation thread is asked for (ISimulatorPauseSink, the host for the speed selector's arrows), the buttons that
 // choose a tool (their command goes to the simulation thread), the mission panel's that show and hide its parts or end the drive, the
 // buttons that open a menu made of a script alone or a catalog made of resources alone (nothing in either is read from the city; catalog
@@ -3803,8 +3805,7 @@ bool In(std::uint32_t value, std::initializer_list<std::uint32_t> list) {
 bool cSC4View3DWin::HearsFree(const cGZMessage& m) const {
     if (gz::IsNoClick(m)) return true;
     const auto button = static_cast<std::uint32_t>(m.param2);
-    if (m.param1 == gz::kBtnCmdOnChanged) return !In(button, {0x2988bc85u, 0x4988bc6au, 0xc988bc79u, 0x8988bc94u});
-    if (m.param1 == gz::kBtnCmdRightClicked) return true;
+    if (m.param1 == gz::kBtnCmdOnChanged || m.param1 == gz::kBtnCmdRightClicked) return true;
     if (m.param1 == gz::kBtnCmdActivated && In(button, {0x4bb92c20u, 0x4bb92c21u, kMissionEscape})) return true;   // the mission panel
     const bool menu = std::any_of(std::begin(kSecondaryMenus), std::end(kSecondaryMenus), [&](const SecondaryMenu& e) { return e.button == button; }) ||
                       std::any_of(std::begin(kCivicCatalogs), std::end(kCivicCatalogs), [&](const CivicCatalog& e) { return e.button == button; }) ||
@@ -3821,13 +3822,16 @@ bool cSC4View3DWin::HearsFree(const cGZMessage& m) const {
                       // the vehicle palette and its indicator toggle, day / night, signs (what they show is published), a tertiary menu's close
                       // button, the dispatch and power-line tools' buttons; the vehicles' lists, which the city's owner makes
                       In(button, {0xebfac717u, 0xebfac718u, 0xebfac719u, 0xabb27a7au, 0xebfac720u, 0xa9ed5617u, 0xab9537b7u, 0x2992f72cu, 0x32u, 0x33u,
-                                  0x69a30679u, 0x4bfc8c2fu, 0x6bfc8c55u});
+                                  0x69a30679u, 0x4bfc8c2fu, 0x6bfc8c55u}) ||
+                      // the four panel toggles (at work in OnChanged), the mayor's sub-panels, the graphs' other buttons, the mayor panel's close
+                      In(button, {0x2988bc85u, 0x4988bc6au, 0xc988bc79u, 0x8988bc94u, 0x99887755u, 0xabc54125u, 0x49edf9b7u, 0x41u, 0x15200002u,
+                                  0x15200003u, 0x29d27ec0u, 0x49d27ed0u, 0x09d27eb0u, 0xaa9211b3u, 0xea6fa936u});
     if (menu) return m.param1 == gz::kBtnCmdActivated;
     for (const ButtonCommand& entry : kButtonCommands)
         if (entry.button == button)
             return m.param1 == gz::kBtnCmdActivated && (ChangesTools(entry.command) ||
                        In(entry.command, {0x6a935cadu, 0x6a935cb0u, 0x6a935cb2u, 0x6a935cb5u, 0x0cbc4f01u, 0x0cbc4f02u}));
-    return false;
+    return m.param1 == gz::kBtnCmdActivated && (MySimSlotOf(button) >= 0 || MySimTransportCommand(button) || MySimPageCommand(button));   // the My Sims panel's own: it says which
 }
 
 void cSC4View3DWin::HandleButtonActivated(cIGZWin* sender, cGZMessage& message) {

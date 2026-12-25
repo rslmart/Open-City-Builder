@@ -7,6 +7,8 @@
 #include "gz/WinGen.h"
 #include "gz/WinHTML.h"
 #include "gz/WinProc.h"
+#include "platform/ToolEvents.h"
+#include "platform/TurnCause.h"
 #include "rz/cRZMessage2Standard.h"
 #include "rz/cRZVariant.h"
 #include "sc4/WinLocationSaver.h"
@@ -107,8 +109,8 @@ bool cSC4AdvisorPopupTracker::Shutdown() {
 
 // @ 0x10032f550: the clear / activation / show-tick routes.
 bool cSC4AdvisorPopupTracker::DoMessage(cIGZMessage2* message) {
-    // Port (OCB-P5): what is painted is text and pictures made here. The city's objects it keeps are counted and touched only in a turn,
-    // with the city lock: their count and their flags have one owner at a time (checked where they are counted).
+    // Port (OCB-P5): what is painted is text and pictures made here. The city's objects it keeps are counted and touched only with the
+    // city lock: their count and their flags have one owner at a time (checked where they are counted).
     IAdvisorPopupTrackerHost* host = g_host;
     cIGZMessageServer2* messages = host ? host->Messages() : nullptr;   // SL::spMS2
     const std::uint32_t type = message->GetType();
@@ -174,7 +176,8 @@ bool cSC4AdvisorPopupTracker::DoMessage(cIGZMessage2* message) {
             SetupDialog(gen->AsIGZWin(), advice.get());
             cSLWinLocationSaver* saver = host->WindowLocationSaver();
             if (saver) saver->RestoreWindowLocation(gen->AsIGZWin(), true);
-            if (cIGZWinMgr* manager = host->WindowManager()) manager->RunPopup(gen->AsIGZWin());
+            if (cIGZWinMgr* manager = host->WindowManager())
+                if (manager->RunPopup(gen->AsIGZWin()) == static_cast<int>(0x80000001u)) EndDialog(gen->AsIGZWin());   // port: the game ends under it
             if (saver) saver->SaveWindowLocation(gen->AsIGZWin());
             host->FocusView3D();      // RZ::WM() vslot 0x128(SL::spView3DWin)
             if (advice->CheckFlags(kAdvisorPopupAdviceFlagNoLinksWhenDone)) advice->SetFlags(kAdviceFlagNoLinks, true);
@@ -186,6 +189,26 @@ bool cSC4AdvisorPopupTracker::DoMessage(cIGZMessage2* message) {
     advice->SetFlags(kAdvisorPopupAdviceFlagQueued, false);
     // Re-post while something is still waiting (the original posts the very message it was handed).
     if (!pending_.empty() && messages) messages->GeneralMessagePostToTarget(message, this);
+    return true;
+}
+
+// Port: on the simulation thread, with the city. The mouse, the windows and the dialog are the main thread's.
+bool cSC4AdvisorPopupTrackerInTurns::DoMessage(cIGZMessage2* message) {
+    if (!platform::OnSimThread()) return cSC4AdvisorPopupTracker::DoMessage(message);
+    const std::uint32_t type = message->GetType();
+    if (type == kAdvisorPopupMessageAdviceActivated && NeverPops(message)) return true;
+    if (type != kAdvisorPopupMessageShow) return cSC4AdvisorPopupTracker::DoMessage(message);
+    if (!Initialized() || !HasPending()) return true;   // the view is gone, or nothing waits
+    if (g_host && g_host->SimulatorPaused()) return cSC4AdvisorPopupTracker::DoMessage(message);   // posts itself again
+    const double now = platform::PerfNowMs();
+    if (now < askAt_) {
+        if (cIGZMessageServer2* messages = g_host ? g_host->Messages() : nullptr) messages->GeneralMessagePostToTarget(message, this);
+        return true;
+    }
+    askAt_ = now + platform::kLaterMs;
+    platform::AskInTurn([self = cRZAutoRefCount<cSC4AdvisorPopupTrackerInTurns>(this), tick = cRZAutoRefCount<cIGZMessage2>(message)] {
+        return self->Initialized() && self->cSC4AdvisorPopupTracker::DoMessage(tick.get());
+    }, [](bool) {});
     return true;
 }
 

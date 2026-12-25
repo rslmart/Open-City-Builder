@@ -108,7 +108,7 @@ std::uint64_t WinMgr::RunModalLoop(cIGZWin* window, cIGZFrameWork*, std::uint32_
     if (!modalPump) return abortCode;   // nothing can end the dialog
     // No tick under a dialog (the original holds a game pause around every one), and its pump naps and presents without releasing
     // the city lock.
-    const platform::CityExclusive whole("dialog");
+    const platform::CityExclusive whole("dialog", true);
     const platform::PaintScope live(false);   // the dialog's frames are not part of a paint or a handler that opened it
     const platform::ShowScope turns(false);
     ++modalCount;
@@ -116,9 +116,12 @@ std::uint64_t WinMgr::RunModalLoop(cIGZWin* window, cIGZFrameWork*, std::uint32_
     frame.window = window;
     frame.result = noResult;
     modalStack_.push_back(&frame);
-    while (!frame.done) modalPump();
+    // Windows 0x009da84f: a WM_QUIT is posted again and answers the abort code, so that the dialogs under this one end too, then the
+    // framework's loop. A dialog that has its answer keeps it.
+    while (!frame.done && !(quitting && quitting())) modalPump();
     modalStack_.pop_back();
-    return frame.result;
+    // Known limit: the My Sims vehicle chooser and the label editor take this code for an answer, as in the original; the game ends unsaved then.
+    return frame.done ? frame.result : abortCode;
 }
 
 }  // namespace native

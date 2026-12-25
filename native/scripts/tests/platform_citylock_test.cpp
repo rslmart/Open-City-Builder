@@ -15,6 +15,7 @@
 
 #include "app/CityInbox.h"
 #include "app/ScriptView.h"
+#include "platform/CityDialog.h"
 #include "platform/CityLock.h"
 #include "platform/CrtRand.h"
 #include "platform/ToolEvents.h"
@@ -869,6 +870,30 @@ int main() {
             }
             CHECK(s.stepsAlone);
             s.beforeHook = nullptr;
+            // a dialog: its pictures are kept as a turn's are, nothing counts as a wait, and what was sent before it is made first
+            fake.busy.store(false, std::memory_order_relaxed);
+            for (const double limit = Now() + 5000; !fake.busy.load(std::memory_order_relaxed) && Now() < limit;) Sleep(0.5);
+            const std::uint64_t waited = s.waits;
+            bool made = false;
+            ToolEventQueue().Push({.kind = ToolEventKind::Call, .call = [&] { made = OnMainThread(); }});   // a tick runs: this thread is next
+            {
+                const CityDialog dialog("taxes");
+                CHECK(OwnsCityLock() && !s.turns && s.parkDepth == 1 && made);
+                { const CityExclusive inner("dialog", true); CHECK(s.turns); { const CityExclusive second("dialog", true); } CHECK(s.turns); }
+                CHECK(!s.turns);
+                {
+                    const NestScope frame;
+                    CityEndFrame();   // no frame of the dialog's lets the city go
+                    CHECK(OwnsCityLock());
+                }
+            }
+            CHECK(!OwnsCityLock() && s.turns && s.stepsAlone && s.waits == waited);
+            {   // the question of a save or a leave, whoever took the city
+                const CityExclusive leave("leave");
+                { const CityExclusive inner("dialog", true); CHECK(s.turns); }
+                CHECK(!s.turns);
+            }
+            CHECK(!OwnsCityLock() && s.turns);
         }
     }
     // a test script's ways (app/ScriptView.h): its moves and its input come between two pictures, while the city is free; where the view

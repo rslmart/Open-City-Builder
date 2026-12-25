@@ -175,6 +175,7 @@ struct CityLockState {
     CityPace pace;
     std::uint64_t acquisitions = 0;            // a sequence number per acquisition (the turnstile's order)
     std::atomic<std::uint32_t> ticksDone{0};   // worker ticks since the last frame line
+    bool turnsAround = false;                  // with the lock held: the frames around the CityExclusive that took it go by turns
     int exclusive = 0;                         // CityExclusive scopes alive (the main thread's; lockstep: of the thread that has the city)
     bool ends = false;                         // main thread only: the game ends (CityGameEnds)
     std::atomic<CountedLockId> label{CountedLockId::City};   // what a wait for the main thread's hold, or the one it goes for, counts as (MainGoes, CityNamedScope)
@@ -521,18 +522,24 @@ struct CityNamedScope {
 // scope, nothing else. It lasts for the scope, however that is left, and gives back what it took; inside another one, or where this
 // thread has the city already, it only parks. SC4_PERFLOG: excl=name with its duration, once a use. Main thread (lockstep: a dialog of
 // a tick runs on the worker, which has the city then).
+// draws: a dialog's loop (WinMgr::RunModalLoop, the one place), which draws the city. If the frames around the outermost scope go by turns,
+// its pictures are kept as a turn's are, whatever scope it is in, and the first frame after it draws the last one again: it does not wait
+// for the city.
 class CityExclusive {
 public:
-    explicit CityExclusive(const char* name) : name_(name) {
+    explicit CityExclusive(const char* name, bool draws = false) : name_(name) {
         CityLockState& s = CityLockData();
         const bool threaded = s.worker.load(std::memory_order_acquire);
         took_ = threaded && !OwnsCityLock();
         if (took_) {   // it is this thread's as outside the loop: no picture waits for it (waits=)
-            turns_ = std::exchange(s.turns, false);   // the main thread's own
+            const bool turns = std::exchange(s.turns, false);   // the main thread's own
             citylock::AcquireMain(s);
+            s.turnsAround = turns;
             alone_ = std::exchange(s.stepsAlone, false);   // the simulation thread reads it while it has the city
             switches_ = s.switches;
         }
+        raises_ = draws && s.turnsAround && !s.turns;
+        if (raises_) s.turns = true;
         park_.emplace();
         if (threaded && PerfLogOn()) began_ = PerfNowMs();
     }
@@ -540,12 +547,14 @@ public:
         if (began_ > 0) PerfNote("excl=%s ms=%.2f", name_, PerfNowMs() - began_);
         park_.reset();
         CityLockState& s = CityLockData();
+        if (raises_) s.turns = false;
+        const bool turns = took_ && std::exchange(s.turnsAround, false);
         // Quit inside it: the lock is gone for good. The worker hidden inside it (CityHideWorker), shown again or not: the city stays with
         // this thread, and what was saved is of the city before.
         if (!took_ || !s.worker.load(std::memory_order_acquire) || s.switches != switches_) return;
         // nocity (a leave, a load that failed), and a load that the frame has yet to hand over: this thread keeps the lock.
         if (!s.cityUp || s.handOver) return;
-        s.turns = turns_;
+        s.turns = turns;
         s.stepsAlone = alone_;
         citylock::GiveMain(s);
     }
@@ -554,7 +563,7 @@ public:
 
 private:
     const char* name_;
-    bool took_ = false, turns_ = false, alone_ = false;
+    bool took_ = false, raises_ = false, alone_ = false;
     std::uint32_t switches_ = 0;
     double began_ = 0;
     std::optional<ParkScope> park_;
@@ -570,7 +579,7 @@ inline void SetCityUp(bool up) {
     CityLockState& s = CityLockData();
     s.cityUp = s.handOver = up;
     if (up) return;
-    s.turns = s.stepsAlone = s.stepsHere = s.stepAsked = false;   // nothing of the city that went is left to draw or to step
+    s.turns = s.turnsAround = s.stepsAlone = s.stepsHere = s.stepAsked = false;   // nothing of the city that went is left to draw or to step
     s.pace.SetBehind(false);
 }
 
@@ -725,7 +734,7 @@ inline void CityHideWorker(bool hide) {
     if (std::this_thread::get_id() != s.mainId || s.owner.load(std::memory_order_relaxed) != std::this_thread::get_id())
         ThreadCheckFail("CityHideWorker without the city");
     ++s.switches;
-    s.turns = s.stepsAlone = s.stepsHere = s.stepAsked = false;   // turns left set would let the city go at the frame's end
+    s.turns = s.turnsAround = s.stepsAlone = s.stepsHere = s.stepAsked = false;   // turns left set would let the city go at the frame's end
     s.patientTries = 0;
     s.asked.store(0, std::memory_order_relaxed);   // an ask or an event left over would cut every tick short
     s.toolEvents.store(false, std::memory_order_relaxed);

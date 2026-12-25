@@ -8,8 +8,10 @@
 #include "app/NativeCity.h"
 #include "app/NativeUi.h"
 #include "app/NativeWinMgr.h"
+#include "app/ShownCity.h"
 #include "gz/WinGen.h"
 #include "gz/WinTextEdit.h"
+#include "platform/CityDialog.h"
 #include "rz/cRZString.h"
 #include "sc4/App.h"
 #include "sc4/AppPreferences.h"
@@ -83,6 +85,7 @@ void StoreName(std::size_t offset, const cRZString& name) {
 void InstallEstablishCityHost() { static EstablishCityHost host; sc4::SetEstablishCityHost(&host); }
 
 bool RunEstablishCityDialog(cIGZWin* view) {
+    const platform::CityDialog whole("establish");   // port
     sc4::cSC4City* city = HostCity();
     WinMgr* manager = ActiveWinMgr();
     if (!view || !city || !manager) return false;
@@ -131,6 +134,7 @@ bool RunEstablishCityDialog(cIGZWin* view) {
         }
         if (cSC4App* app = BootApplication()) app->SavePreferences();
         city->SetEstablished(true);
+        if (platform::CityWorkerExists()) g_shownCity.Publish();   // port: the panels' buttons ask at once, a paused city's first step comes later
     }
     if (proc) {
         proc->Shutdown();

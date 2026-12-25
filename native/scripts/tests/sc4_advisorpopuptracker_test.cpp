@@ -7,11 +7,15 @@
 // message server, the window manager, the game pause, the script window creation and the fonts are recording fakes and
 // the dialog is the recovered cGZWin whose two script children are interface fakes. The window location saver is left
 // absent (the host answers null, like the SC4UI test does), so the two saver calls are the only ones not exercised.
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -22,6 +26,7 @@
 #include "gz/WinProc.h"
 #include "gz/cGZPersistResourceKey.h"
 #include "gz/cIGZMessage2.h"
+#include "platform/ToolEvents.h"
 #include "rz/cRZMessage2Standard.h"
 #include "rz/cRZVariant.h"
 #include "sc4/AdvisorPopupTracker.h"
@@ -314,6 +319,7 @@ struct Manager final : cIGZWinMgr {
         std::int64_t result = 0;
     };
     std::vector<cIGZWin*> popups;
+    int answer = 0;
     std::vector<Dialog> dialogs;
     std::vector<cIGZWin*> destroyed;
     cIGZWin* focus = nullptr;
@@ -349,7 +355,7 @@ struct Manager final : cIGZWinMgr {
     cIGZKeyboard* GetKeyboard() override { return nullptr; }
     int RunPopup(cIGZWin* popup) override {
         popups.push_back(popup);
-        return 0;
+        return answer;
     }
 };
 
@@ -575,48 +581,6 @@ void TestInitShutdown() {
 // ---------------------------------------------------------------------------------------------------------------
 // The clear and activation routes.
 // ---------------------------------------------------------------------------------------------------------------
-void TestTurnNeeds() {   // paused, an advice waits and its tick posts itself again each time: no turn for that
-    using Need = platform::TurnNeeds::Need;
-    Host host;
-    SetAdvisorPopupTrackerHost(&host);
-    host.simulatorPaused = true;
-    cSC4AdvisorPopupTrackerInTurns tracker;
-    Advice advice;
-    cRZMessage2Standard tick;
-    tick.SetType(kAdvisorPopupMessageShow);
-    CHECK(tracker.Needs(&tick) == Need::No);
-    tracker.Pending().emplace_back(&advice);
-    CHECK(tracker.Needs(&tick) == Need::Idle);
-    CHECK(tracker.DoMessage(&tick));
-    CHECK(host.server.posts.size() == 1 && tracker.Needs(&tick) == Need::Idle);
-    host.simulatorPaused = false;
-    CHECK(tracker.Needs(&tick) == Need::Later);
-    tracker.Pending().clear();
-}
-
-// Port (simulation thread): an advice that no popup would come of needs no turn. Without the city nothing of it is read.
-void TestNeverPops() {
-    using Need = platform::TurnNeeds::Need;
-    platform::MarkMainThread();
-    Host host;
-    SetAdvisorPopupTrackerHost(&host);
-    cSC4AdvisorPopupTrackerInTurns tracker;
-    Advice advice;
-    cRZMessage2Standard added;
-    added.SetType(kAdvisorPopupMessageAdviceActivated);
-    CHECK(tracker.Needs(&added) == Need::Later);   // no advice to judge
-    added.SetIGZUnknown(&advice);
-    host.threshold = advice.priority;
-    CHECK(tracker.Needs(&added) == Need::Later);
-    host.threshold = advice.priority + 1;
-    CHECK(tracker.Needs(&added) == Need::No);
-    host.threshold = advice.priority;
-    host.preference = false;
-    CHECK(tracker.Needs(&added) == Need::No);
-    added.SetIGZUnknown(nullptr);
-    CHECK(advice.refs == 0);
-}
-
 void TestActivationRoute() {
     Host host;
     SetAdvisorPopupTrackerHost(&host);
@@ -921,6 +885,12 @@ void TestShowDialog() {
     CHECK(host.images[0]->refs == 0);
     CHECK(host.images[1]->refs == 0);
     CHECK(tracker.ImageWinProc() == host.images[2].get());
+    // The game ends under the popup: nobody closed it, so it goes with its picture and its advice.
+    CHECK(host.manager.destroyed.empty());
+    host.manager.answer = static_cast<int>(0x80000001u);
+    tracker.Pending().emplace_back(&angry);
+    CHECK(tracker.DoMessage(&tick));
+    CHECK(host.manager.destroyed.size() == 1 && tracker.ImageWinProc() == nullptr && angry.refs == 0);
     rig.dialog.SetParam(kAdvisorPopupParamAdvice, nullptr);   // while the advice objects are still alive
 }
 
@@ -1083,20 +1053,101 @@ void TestEndDialog() {
     CHECK(host.manager.dialogs.size() == 2);
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Port, with the simulation thread: the queue is kept there, and only a popup that can open is the main thread's.
+// ---------------------------------------------------------------------------------------------------------------
+struct SimHooks final : platform::CityWorkerHooks {
+    bool CanTick() override { return false; }
+    double MsUntilTick() override { return 1.0; }
+    std::uint32_t Tick(std::uint32_t) override { return 1; }
+    void HandleToolEvents() override { platform::ToolEventQueue().DrainCalls(); }
+};
+std::function<void()> g_asked;   // a dialog, with the city lock
+
+void TestWithThread() {
+    platform::MarkMainThread();
+    Host host;
+    SetAdvisorPopupTrackerHost(&host);
+    Rig rig;
+    host.window = &rig.scriptWindow;
+    Advice advice, low;
+    low.priority = host.threshold - 1;
+    auto* tracker = new cSC4AdvisorPopupTrackerInTurns();
+    tracker->AddRef();
+    CHECK(!dynamic_cast<platform::TurnNeeds*>(tracker) && dynamic_cast<platform::CitySide*>(tracker));   // the server holds nothing back for it
+    tracker->Init();
+    host.server.posts.clear();
+    SimHooks sim;
+    platform::ToolEventQueue().hold = [](const std::function<void()>& call) { g_asked = call; };
+    platform::CityStartWorker(platform::SimThreadMode::Normal, &sim);
+    const auto send = [&](std::uint32_t type, Advice* object = nullptr) {   // as the city's step does
+        std::atomic<bool> done{false};
+        const platform::CityReleaseWindow window;
+        platform::CityCall([&] {
+            CHECK(platform::OnSimThread());
+            cRZAutoRefCount<cRZMessage2Standard> message(new cRZMessage2Standard);
+            message->SetType(type);
+            if (object) message->SetIGZUnknown(object);
+            tracker->DoMessage(message.get());
+            done = true;
+        });
+        for (int i = 0; i < 25000 && !done; ++i) std::this_thread::sleep_for(std::chrono::microseconds(200));
+        CHECK(done);
+    };
+    const auto posts = [&] { return std::exchange(host.server.posts, {}).size(); };
+    const auto answer = [&] { std::exchange(g_asked, nullptr)(); };   // the main thread, with the city
+
+    send(kAdvisorPopupMessageShow);
+    send(kAdvisorPopupMessageAdviceActivated, &low);   // no popup would come of it
+    CHECK(!tracker->HasPending() && posts() == 0 && !g_asked);
+    send(kAdvisorPopupMessageAdviceActivated, &advice);
+    CHECK(tracker->Pending().size() == 1 && advice.CheckFlags(kAdvisorPopupAdviceFlagQueued) && posts() == 1);
+    host.simulatorPaused = true;   // the tick goes round, and asks nothing of the main thread
+    send(kAdvisorPopupMessageShow);
+    CHECK(tracker->HasPending() && posts() == 1 && !g_asked);
+    host.simulatorPaused = false;
+    host.safe = false;   // the mouse is down: only the main thread knows
+    send(kAdvisorPopupMessageShow);
+    CHECK(host.keys.empty() && posts() == 0 && g_asked);
+    if (g_asked) answer();
+    CHECK(host.keys.empty() && tracker->HasPending() && posts() == 1);
+    host.safe = true;
+    send(kAdvisorPopupMessageShow);   // so soon after: not yet
+    CHECK(posts() == 1 && !g_asked);
+    std::this_thread::sleep_for(std::chrono::milliseconds(260));
+    send(kAdvisorPopupMessageShow);
+    CHECK(host.keys.empty() && g_asked);
+    if (g_asked) answer();
+    CHECK(host.keys.size() == 1 && host.manager.popups.size() == 1 && !tracker->HasPending() && !advice.CheckFlags(kAdvisorPopupAdviceFlagQueued));
+    // one that is asked for when the view goes: nothing opens
+    send(kAdvisorPopupMessageAdviceActivated, &advice);
+    std::this_thread::sleep_for(std::chrono::milliseconds(260));
+    send(kAdvisorPopupMessageShow);
+    CHECK(g_asked != nullptr);
+    tracker->Shutdown();
+    tracker->Release();   // the question has the last reference
+    if (g_asked) answer();
+    CHECK(host.keys.size() == 1);
+    platform::FinishToolEvents();
+    platform::CityShutdownRelease();
+    platform::ToolEventQueue().hold = nullptr;
+    rig.dialog.SetParam(kAdvisorPopupParamAdvice, nullptr);
+    CHECK(advice.refs == 0 && low.refs == 0);
+}
+
 }  // namespace
 
 int main() {
     TestLayout();
     TestReferenceCounting();
     TestInitShutdown();
-    TestTurnNeeds();
-    TestNeverPops();
     TestActivationRoute();
     TestShowTickSuppression();
     TestShowDialog();
     TestSetupDialog();
     TestDoWinProcMessage();
     TestEndDialog();
+    TestWithThread();
     SetAdvisorPopupTrackerHost(nullptr);
     if (failures == 0) {
         std::printf("sc4_advisorpopuptracker: all checks passed\n");

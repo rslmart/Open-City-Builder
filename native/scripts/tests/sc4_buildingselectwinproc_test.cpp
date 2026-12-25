@@ -1,5 +1,10 @@
+#include <atomic>
 #include <cstdio>
+#include <string>
+#include <thread>
 
+#include "fake_winmgr.h"
+#include "gz/Win.h"
 #include "sc4/BuildingSelectWinProc.h"
 
 static int failures = 0;
@@ -9,13 +14,64 @@ using namespace sc4;
 namespace {
 struct Styles final : ITractStyles {
     std::vector<std::uint32_t> active{0x2000}; bool all = false; int years = 5;
-    std::vector<std::uint32_t> GetActiveStyles() override { return active; }
+    std::atomic<bool> withoutCity{false};
+    void Read() { if (!platform::OwnsCityLock()) withoutCity = true; }
+    std::vector<std::uint32_t> GetActiveStyles() override { Read(); return active; }
     void SetActiveStyles(const std::vector<std::uint32_t>& s) override { active = s; }
     bool IsUsingAllStylesAtOnce() override { return all; }
     void UseAllStylesAtOnce(bool a) override { all = a; }
     int GetYearsBetweenStyleChanges() override { return years; }
-    void SetYearsBetweenStyleChanges(int y) override { years = y; }
+    void SetYearsBetweenStyleChanges(int y) override { Read(); years = y; }
 };
+struct Sim final : platform::CityWorkerHooks {
+    bool CanTick() override { return false; }
+    double MsUntilTick() override { return 1.0; }
+    std::uint32_t Tick(std::uint32_t) override { return 1; }
+    void HandleToolEvents() override { platform::ToolEventQueue().DrainCalls(); }
+};
+
+// Without the city (built-in mod "simthread") the panel shows once its values are read, and not when it is hidden before that.
+void TestWithoutCity(Styles& styles) {
+    FakeMgr mgr;
+    auto* window = new cGZWin(&mgr);
+    window->AddRef();
+    auto* years = new cGZWin(&mgr);
+    years->AddRef();
+    years->SetID(0xabc61589);
+    window->ChildAdd(years);
+    window->HideWindow();
+    platform::MarkMainThread();
+    Sim sim;
+    platform::CityStartWorker(platform::SimThreadMode::Normal, &sim);
+    {
+        cSC4BuildingSelectWinProc panel(window);
+        const platform::CityReleaseWindow free;
+        const auto settle = [] {
+            std::atomic<bool> done{false};
+            platform::CityCall([&] { done = true; });
+            while (!done) std::this_thread::yield();
+            platform::ToolReplyQueue().Run();
+        };
+        platform::CityCall([&] { styles.years = 7; });
+        panel.ShowWindow();
+        CHECK(panel.IsVisible() && !window->GetFlag(kWinVisible));
+        settle();
+        CHECK(panel.IsVisible() && window->GetFlag(kWinVisible) && std::string(years->GetCaption().ToChar()) == "7");
+        cGZMessage spun{kBuildingSelectMessageSpinner, 0xabc61550, 9, 0};
+        panel.DoWinProcMessage(window, spun);
+        settle();
+        CHECK(std::string(years->GetCaption().ToChar()) == "9");
+        panel.HideWindow();
+        panel.ShowWindow();
+        panel.HideWindow();
+        settle();
+        CHECK(!panel.IsVisible() && !window->GetFlag(kWinVisible));
+    }
+    platform::CityShutdownRelease();
+    CHECK(styles.years == 9 && !styles.withoutCity);
+    window->Release();
+    years->Release();
+}
 }  // namespace
 
 int main() {
@@ -31,6 +87,7 @@ int main() {
     CHECK(styles.active.size() == 1);
     void* iface = nullptr;
     CHECK(!proc.QueryInterface(1, &iface));                // answers only the window procedure interface
+    TestWithoutCity(styles);
     if (failures == 0) std::puts("sc4_buildingselectwinproc: all passed");
     return failures ? 1 : 0;
 }

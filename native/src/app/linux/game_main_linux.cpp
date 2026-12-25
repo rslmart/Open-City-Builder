@@ -217,6 +217,7 @@ namespace native { sc4::cSC4ViewInputControl* NativeViewCurrentControl(); }   //
 #include "app/NativeRegionExtras.h"
 #include "app/NativeAudio.h"
 #include "app/NativeAudioDirector.h"
+#include "app/PlotWindows.h"
 #include "app/ScriptTick.h"
 #include "app/ToolDialog.h"
 #include "sc4/AudioPreferencesWinProc.h"
@@ -1328,16 +1329,17 @@ void PrepareScene(bool mayRelease) {
         RunUploads();
         return;
     }
-    if (platform::CityLockData().turns && platform::CityLockData().stepsHere) {   // a turn that the picture does not need ends here: it is the last step's
+    if (platform::CityLockData().turns && platform::CityLockData().stepsHere && platform::CityLockData().nest == 1) {   // (no dialog's frame)
+        // A turn that the picture does not need ends here: it is the last step's.
         gTurnCauses |= render->PictureCauses() | render->DrawingCauses();
         if (native::NativeModelLoaderHoldsPicture()) gTurnCauses &= ~platform::kLoadCauses;
         // (In a draw pause no picture of an ordinary frame follows: what the step has published stays whole for the one after it.)
-        if (!(gTurnCauses & platform::kPictureCauses) || (native::GraphicsDrawPaused() && platform::CityLockData().nest == 1)) {
+        if (!(gTurnCauses & platform::kPictureCauses) || native::GraphicsDrawPaused()) {
             render->LeaveView();
             return platform::CityEndFrame();
         }
     }
-    render->TakeCityView();
+    render->TakeCityView(platform::CityLockData().turns && platform::CityLockData().nest > 1);   // whole: a dialog's, which may stay for minutes
     native::ExtractGroundScene(*render);
     native::CountSceneMemory();
     const std::size_t groundBytes = ground->drawing.link.WaitingBytes();   // what this picture sent
@@ -1368,25 +1370,23 @@ void PrepareScene(bool mayRelease) {
     }
 }
 
-// The windows and the city view, whose moving part may be drawn with the city lock released (Frame() only).
+// The windows and the city view, whose moving part may be drawn with the city lock released (Frame() only; under a dialog nothing lets go).
+sc4::cSC43DRender* PlotWindows() {
+    return native::PlotWindows(&native::CityRenderer, SceneFree(), [](sc4::cSC43DRender& render) {
+        bool newer = native::TakeEffectsRecord();
+        if (native::g_groundScene && !platform::OwnsCityLock() && render.TakesStep()) {   // the simulation thread's picture, with its ground
+            native::g_groundScene->drawing.Take();   // built for the view that is drawn (FollowDrawnView)
+            native::PrepareTerrainView();
+            native::g_sceneTextures.Acquire([](const scene::Handle&) {});
+            newer = true;
+        }
+        if (newer) RunUploads();   // the textures it is the first to use, before it is drawn
+    }, [] { gMgr->Plot(); });
+}
 void PlotFrame() {
-    sc4::cSC43DRender* render = platform::CityWorkerExists() ? native::CityRenderer() : nullptr;
-    const bool movers = render && render->Movers();
-    if (movers) render->SetFreeDraw(SceneFree());
-    bool newer = movers && native::TakeEffectsRecord();
-    if (movers && native::g_groundScene && !platform::OwnsCityLock() && render->TakesStep()) {   // the simulation thread's picture, with its ground
-        native::g_groundScene->drawing.Take();   // built for the view that is drawn (FollowDrawnView)
-        native::PrepareTerrainView();
-        native::g_sceneTextures.Acquire([](const scene::Handle&) {});
-        newer = true;
-    }
-    if (newer) RunUploads();   // the textures it is the first to use, before it is drawn
-    gMgr->Plot();
-    if (!movers) native::NoteSceneMemory();   // without the mod: the allocator's numbers, if SC4_PERFMEM asks
-    if (render != native::CityRenderer() || !movers) return;
-    render->SetFreeDraw(false);
-    native::NoteSceneMemory();
-    if (!gLaps.on) return;
+    sc4::cSC43DRender* const render = PlotWindows();
+    native::NoteSceneMemory();   // without the mod: the allocator's numbers, if SC4_PERFMEM asks
+    if (!render || !gLaps.on) return;
     static unsigned locked = 0;   // pictures drawn with the lock held
     const sc4::cSC43DRender::MovingStats& stats = render->movingStats;
     if (!stats.open) ++locked;
@@ -5149,6 +5149,7 @@ int main(int argc, char** argv) {
     // The simulation does not tick under a dialog (the original holds a game pause around every one).
     native::SetActiveWinMgr(gMgr.get());
     gMgr->modalDialogs = shot.empty();
+    gMgr->quitting = [] { return gQuit; };
     gMgr->modalPump = [interactive] {
         const platform::InputScope live(nullptr);   // the dialog's frames are not part of the event that opened it
         if (gMessages2) gMessages2->SendHeld();
@@ -5180,7 +5181,7 @@ int main(int argc, char** argv) {
         if (gAppWindow && gAppWindow->View3D() && native::StartAnimationTicks()) native::TickAnimation();
         gMgr->Pump();
         PrepareScene(false);
-        gMgr->Plot();
+        PlotWindows();
         Present();
         // debug: SC4_MODALINPUT="FRAME:X:Y,..." clicks inside the dialog at those frames of it (FRAME:type:TEXT, FRAME:key:VK type,
         // FRAME:shot:NAME photographs it, FRAME:sdlclick:X:Y clicks through SDL's event path in window points); SC4_MODALFRAMES its length (30)
