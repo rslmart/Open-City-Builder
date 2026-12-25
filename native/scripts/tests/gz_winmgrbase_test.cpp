@@ -116,7 +116,9 @@ struct Probe final : cGZWin {
     explicit Probe(cIGZWinMgr* m) : cGZWin(m, m->GetKeyboard()) {}
     bool DoMessage(cGZMessage& m) override { got.push_back(m); return answer; }
     bool InputFree(const cGZMessage& m) const override { return m.type != city; }
+    bool KeyFree(const cGZMessage& m) const override { return keys ? m.type != city : cGZWin::KeyFree(m); }
     std::uint32_t city = 0;   // the type that it needs the city for
+    bool keys = false;        // it says something of a key
     int count(std::uint32_t type) const { int n = 0; for (auto& m : got) if (m.type == type) ++n; return n; }
 };
 
@@ -661,6 +663,32 @@ int main() {
         send(at(kGZMsgMouseUpL, 130, 30));
         CHECK(m->GZGetCapture() == nullptr && right.count(kGZMsgCommand) >= 3);
         right.RemoveMessageFilter(&clicks);
+        // a key with the focus on the button, which sends it on to the right half: all that would hear of it, in all its forms
+        m->GZSetFocus(&button);
+        const auto key = [&](std::uint32_t code) { return m->KeyNeedsCity(cGZMessage{kGZMsgKeyDown, code, 0, 0}); };
+        CHECK(key(0x1b) == &button);   // ... that is a derived class, and says nothing
+        m->GZSetFocus(&right);
+        CHECK(key(0x1b) == &right);
+        m->GZSetFocus(&button);
+        right.keys = true;
+        CHECK(!key(0x1b) && !key(0x0d) && !key(0x20) && m->GZGetFocus() == &button);
+        right.city = kGZMsgKeyDown;
+        CHECK(key(0x1b) == &button && !key(0x0d));   // it sends that to one who refuses it; Return is a command
+        right.city = kGZMsgCommand;
+        CHECK(!key(0x1b) && key(0x0d) == &button);
+        for (const std::uint32_t form : {kWinMgrMsgKeyPreview, kWinMgrMsgKeyUnhandled}) {
+            right.city = form;
+            CHECK(key(0x1b) == &right);
+        }
+        right.city = 0;
+        right.AddMessageFilter(&clicks);   // hears clicks freely, and says nothing of keys
+        CHECK(key(0x1b) == &button);
+        right.RemoveMessageFilter(&clicks);
+        m->GZRegisterKeyFilter(&dumb);
+        CHECK(key(0x1b) == &button);
+        m->GZUnregisterKeyFilter(&dumb);
+        m->GZSetFocus(nullptr);
+        CHECK(!key(0x1b));
         // the posted commands that need no city go on at once, in order; one that does stays for the turn, with those behind it
         const int lefts = left.count(kGZMsgCommand), rights = right.count(kGZMsgCommand);
         const cGZMessage command{kGZMsgCommand, 1, 0, 0};

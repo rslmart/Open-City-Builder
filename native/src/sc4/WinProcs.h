@@ -98,6 +98,7 @@ public:
     std::uint32_t Release() override { return static_cast<std::uint32_t>(cRZRefCount::Release()); }
     bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;
     bool HearsFree(const cGZMessage& message) const override { return gz::IsNoClick(message); }   // port
+    bool HearsKeysFree(const cGZMessage&) const override { return true; }   // port: it does nothing with one
     bool DoMessage(cIGZMessage2* message) override;
     void UpdateRotation();
     // Port (simulation thread): the drawing turns after the message of a rotation is heard, so it asks the compass to read the view again.

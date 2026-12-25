@@ -127,6 +127,7 @@ public:
     bool Shutdown() override;
     bool DoMessage(cGZMessage& message) override;
     bool InputFree(const cGZMessage& message) const override;   // port: a press as free as what it does to the notification target
+    bool KeyFree(const cGZMessage& message) const override;     // ... and Return and Space are such presses
     void SetArea(int l, int t, int r, int b) override;
     void SetArea(const cRZRect& area) override { SetArea(area.left, area.top, area.right, area.bottom); }
     std::uint32_t SetFlag(std::uint32_t flag, bool on) override;

@@ -126,9 +126,10 @@ public:
     using cGZWin::DoMessage;
     bool DoMessage(cGZMessage& message) override;                      // @ 0x1006cc584
     bool InputFree(const cGZMessage& message) const override { return IsMouse(message); }   // port: it has no handler for the mouse
-    bool HasCommand(std::uint32_t key, std::uint32_t modifiers, bool down) override {   // port: of DoMessage's accelerator
+    bool KeyFree(const cGZMessage&) const override { return true; }    // port: a key's command takes the city itself
+    std::uint32_t Command(std::uint32_t key, std::uint32_t modifiers, bool down) override {   // port: of DoMessage's accelerator
         std::uint32_t command = 0;
-        return accelerator_ && accelerator_->TestForAccelerator(key, modifiers, down, command);
+        return accelerator_ && accelerator_->TestForAccelerator(key, modifiers, down, command) ? command : 0;
     }
     bool DoMessage(cIGZMessage2* message) override;                    // @ 0x1006cc700
     Need Needs(cIGZMessage2*) const override { return Need::Free; }    // port: it reads the type only, and its cheat box takes the city

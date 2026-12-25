@@ -67,7 +67,8 @@ int main() {
     CHECK(ToolEventQueue().State() == state);
 
     // the closed list: a name on it passes the thread check, another stops the program
-    CHECK(LeftAllowed("tool:network") && LeftAllowed("window:2988bc85") && LeftAllowed("window:0c525b9e") && LeftAllowed("keys") && !LeftAllowed("scroll") && !LeftAllowed("command") && !LeftAllowed("window:00000000"));
+    CHECK(LeftAllowed("tool:network") && LeftAllowed("window:2988bc85") && LeftAllowed("window:0c525b9e") && LeftAllowed("keys") && !LeftAllowed("scroll") && LeftAllowed("command") && !LeftAllowed("window:00000000"));
+    CHECK(LeftStays("command") && LeftStays("focus") && !LeftStays("keys") && !LeftStays("scroll"));   // those that stay go by the name alone
     const auto passes = [](const char* name) {
         const pid_t child = fork();
         if (child == 0) {
@@ -77,7 +78,7 @@ int main() {
         int status = 0;
         return waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0;
     };
-    CHECK(passes("posted") && !passes("command"));
+    CHECK(passes("posted") && !passes("scroll"));
 
     Fake fake;
     CityStartWorker(SimThreadMode::Normal, &fake);
@@ -179,8 +180,8 @@ int main() {
     fake.refuses = false;
     {
         const CityReleaseWindow window;
-        ToolEventQueue().Push({.kind = ToolEventKind::Call, .call = [&] { ToolEventQueue().AwaitMain([&] { fake.seen.push_back(-94); }); }});
-        CHECK(Wait([&] { return ToolEventQueue().AwaitsMain(); }) && ToolEventQueue().Unfinished() && ToolEventQueue().HurriesTurn());
+        ToolEventQueue().Push({.kind = ToolEventKind::Call, .call = [&] { ToolEventQueue().AwaitMain([&] { fake.seen.push_back(-94); }, "command"); }});
+        CHECK(Wait([&] { return ToolEventQueue().AwaitsMain(); }) && std::string(ToolEventQueue().AwaitsMain()) == "command" && ToolEventQueue().Unfinished() && ToolEventQueue().HurriesTurn());
         ToolEventQueue().Push({.kind = ToolEventKind::KeyDown, .x = 93, .id = 0x51});
         {
             const CityExclusive leaving("leave");   // the view goes with the city, which the main thread has for it

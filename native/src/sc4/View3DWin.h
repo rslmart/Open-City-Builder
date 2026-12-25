@@ -983,9 +983,12 @@ public:
 
     // --- port (built-in mod "simthread", platform/ToolEvents.h): the mouse over the city, no button down or the left one
     bool InputFree(const cGZMessage& message) const override;   // its own mouse messages (gz/Win.h)
+    bool KeyFree(const cGZMessage& message) const override;     // a key or a character, by the tools' queue
     bool HearsFree(const cGZMessage& message) const override;   // those it filters
+    bool HearsKeysFree(const cGZMessage&) const override { return true; }   // ... no key among them
     int NewestZoom() const;      // port: the virtual zoom, in a turn or not
     void CentreOn(int x, int y);   // port: the right click's work
+    void CentreOnGround(int x, int y);   // ... and the key's
     bool SeesCityView() const;   // port: a mouse event made now picks what the player sees
     bool PushMouse(platform::ToolEvent event) const;   // ... if it is so, to the tools
     cRZPoint ToolsPointer() const { return toolsPointer_; }
@@ -995,7 +998,8 @@ public:
     bool StackOnSimThread() const;                          // ... and of the whole stack's (StacksOnSimThread)
     bool Shortcut(std::uint32_t key, std::uint32_t modifiers, bool down);   // the accelerator's command of a key that no tool took
     void PassKeyOn(std::uint32_t key, std::uint32_t modifiers, bool down);  // ... and, unbound and down, the parent windows (the main thread)
-    bool CommandAbove(std::uint32_t key, std::uint32_t modifiers);   // a window above has a command for the release (platform::KeyCommands)
+    std::uint32_t CommandAbove(std::uint32_t key, std::uint32_t modifiers, bool down);   // a window above has one for the key (platform::KeyCommands)
+    static const char* TakesCityAs(std::uint32_t command);   // the name under which the main thread has the city for a key's command; null: without it
     const char* LeftName(const platform::ToolEvent& event) const;   // platform/LeftAllowed.h: why it waits for the main thread
     void ToolsHandle(const platform::ToolEvent& event);   // the tools' part of an event (the city's owner)
     platform::ToolState ToolsNow() const;  // the same

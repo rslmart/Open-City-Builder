@@ -27,14 +27,16 @@ protected:
 // message is sent, on the main thread without the city.
 struct HearsInput {
     virtual bool HearsFree(const cGZMessage& message) const = 0;
+    // ... and of a key or a character, in all its forms (cGZWin::IsKey). Asked apart, for one that hears all clicks freely may not mean the keys.
+    virtual bool HearsKeysFree(const cGZMessage& message) const { (void)message; return false; }
 
 protected:
     virtual ~HearsInput() = default;
 };
-// A window above the city view with commands of its own for keys (cWinSC4App). Asked on the main thread without the city, as a release is sent
-// to the view's tools: one that no tool takes and that has no shortcut takes the city for the windows above only then (sc4/View3DWin.cpp).
+// A window above the city view with commands of its own for keys (cWinSC4App). Asked on the main thread without the city, as a key is sent
+// to the view's tools: one that no tool takes and that has no shortcut goes to the windows above only then (sc4/View3DWin.cpp).
 struct KeyCommands {
-    virtual bool HasCommand(std::uint32_t key, std::uint32_t modifiers, bool down) = 0;
+    virtual std::uint32_t Command(std::uint32_t key, std::uint32_t modifiers, bool down) = 0;   // 0: none
 
 protected:
     virtual ~KeyCommands() = default;

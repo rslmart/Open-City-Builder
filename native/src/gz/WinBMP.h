@@ -47,6 +47,7 @@ public:
     bool Shutdown() override;
     bool DoMessage(cGZMessage& message) override;
     bool InputFree(const cGZMessage& message) const override;
+    bool KeyFree(const cGZMessage& m) const override { return typeid(*this) == typeid(cGZWinBMP) && PassesKeyFree(m, GetWinBMPFlag(kWinBMPPassMessages) ? parent_ : nullptr); }   // port
     bool GZPaint() override;
     void SetArea(int l, int t, int r, int b) override { cGZWin::SetArea(l, t, r, b); }
     void SetArea(const cRZRect& area) override { cGZWin::SetArea(area); }

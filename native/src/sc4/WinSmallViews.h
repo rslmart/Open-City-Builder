@@ -40,6 +40,7 @@ public:
     ~cSC4WinGenTransparent() override = default;                           // @ 0x1004640d4 / 0x1004640f6
     bool IsPointInWindowWindowCoordinates(int x, int y) const override;    // @ 0x10046413c
     bool InputFree(const cGZMessage& message) const override { return GenInputFree(message); }   // port
+    bool KeyFree(const cGZMessage& message) const override { return GenKeyFree(message); }       // port
 };
 
 }  // namespace sc4

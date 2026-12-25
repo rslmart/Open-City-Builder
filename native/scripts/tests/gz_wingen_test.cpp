@@ -279,6 +279,20 @@ int main() {
     CHECK(gen->GZPaint());
     CHECK(!ctx.log.empty());
 
+    {   // port: Escape is not free where it closes the window, nor a key that its target refuses (a class that says nothing)
+        const cGZMessage escape{kGZMsgKeyDown, 0x1b, 0, 0}, other{kGZMsgKeyDown, 0x41, 0, 0};
+        gen->SetWinGenFlag(kGenEscapeCloses, true);
+        gen->SetNotificationTarget(nullptr);
+        CHECK(!gen->GenKeyFree(escape) && gen->GenKeyFree(other));
+        gen->SetWinGenFlag(kGenEscapeCloses, false);
+        CHECK(gen->GenKeyFree(escape));
+        Target refuses(&mgr);
+        refuses.AddRef();
+        gen->SetNotificationTarget(&refuses);
+        CHECK(!gen->GenKeyFree(escape));
+        gen->SetNotificationTarget(nullptr);
+    }
+
     void* raw = nullptr;
     CHECK(gen->QueryInterface(kGZIID_cIGZWinGen, &raw) && raw == static_cast<cIGZWinGen*>(gen)); gen->Release();
     gen->Release();

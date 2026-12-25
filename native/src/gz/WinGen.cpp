@@ -496,6 +496,13 @@ bool cGZWinGen::GenInputFree(const cGZMessage& message) const {
            (message.type != kGZMsgCommand || (message.param2 != kWinGenCloseCommand && message.param2 != kWinGenCloseId));
 }
 
+bool cGZWinGen::GenKeyFree(const cGZMessage& message) const {
+    const auto* hears = dynamic_cast<const platform::HearsInput*>(proc_);
+    if (proc_ && (!hears || !hears->HearsKeysFree(message))) return false;
+    if (message.type == kGZMsgKeyDown && (genFlags_ & kGenEscapeCloses) && (message.param1 == 0x1b || (message.param1 == 0x73 && (message.param2 & 4)))) return false;
+    return GetWinGenFlag(kGenDialog) || PassesKeyFree(message);
+}
+
 bool cGZWinGen::kill_self(int code) {   // 0x10024f1da
     if (GetWinGenFlag(kGenDialog)) {
         GetWindowManager()->EndDialog(0xf, this, code);

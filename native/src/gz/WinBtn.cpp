@@ -581,6 +581,14 @@ bool cGZWinBtn::InputFree(const cGZMessage& message) const {
     return !acts || (takes(kBtnCmdOnChanged) && takes(kBtnCmdActivated) && takes(kBtnCmdRightClicked));
 }
 
+bool cGZWinBtn::KeyFree(const cGZMessage& message) const {   // what GZOnKeyDown and GZOnKeyUp send
+    if (typeid(*this) != typeid(cGZWinBtn)) return false;
+    const bool down = message.type == kGZMsgKeyDown;
+    if (IsUpOrDown(message) && message.param1 == 0x20) return TakesFree(cGZMessage{down ? kGZMsgMouseDownL : kGZMsgMouseUpL, 1, 1, message.param2});
+    if (down && message.param1 == 0xd) return SendsFree(notify_, cGZMessage{kGZMsgCommand, kBtnCmdActivated, GetID(), 0});
+    return PassesKeyFree(message);
+}
+
 // ---- painting ----------------------------------------------------------------------------------------------
 
 void cGZWinBtn::PaintBitmap() {

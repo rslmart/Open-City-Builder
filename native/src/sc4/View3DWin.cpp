@@ -545,6 +545,33 @@ static bool ZoomsOrTurns(std::uint32_t command) {
     return std::find(std::begin(kCommands), std::end(kCommands), command) != std::end(kCommands);
 }
 
+constexpr std::uint32_t kCentreOnCursor = 0x6a935ce5u;
+// ... and what the city's owner makes for a key without a tool: the drawing anew, the grid, the contours.
+static bool ForCitysOwner(std::uint32_t command) { return command == 0x6a9391a0u || command == 0x6a935ce8u || command == 0x2a94a04bu; }
+
+// The rest is the main thread's. A closed list: a thread-check build stops at a command that is not on it.
+const char* cSC4View3DWin::TakesCityAs(std::uint32_t command) {
+    const auto in = [command](std::initializer_list<std::uint32_t> list) { return std::find(list.begin(), list.end(), command) != list.end(); };
+    // Without the city, as their buttons: scroll and stop, one step, pause and the speeds, the four panels, the selector's arrows, the tool tips. No
+    // command here (a tool's key, or its lot is never set): to turn or place a lot, the region's bitmap.
+    if (in({0x6a935cd8u, 0x6a935cddu, 0x6a935ce0u, 0x6a935ce2u, 0x2a94826bu, 0x2a94826eu, 0x2a948272u, 0x2a948275u, 0x2a9484dau, 0x2a9484f2u, 0x2a9484ffu,
+            0x2a94850bu, 0x6a935cadu, 0x6a935cb0u, 0x6a935cb2u, 0x6a935cb5u, 0x6a935c34u, 0x6a935ca4u, 0x6a935ca8u, 0x6a935cabu, 0x0cbc4f01u, 0x0cbc4f02u,
+            0x6aa9fe51u, 0x6a935cd5u, 0x6a935cd1u, 0xec3e82f8u, 0x6a9757c2u})) return nullptr;
+    if (in({0x6a935e36u, 0x6a935e37u})) return "save";
+    if (command == 0x6a935e39u) return "leave";
+    if (command == 0x6a935e3cu) return "quit";
+    if (command == 0x2a9496c9u) return "cheat";
+    if (ChangesTools(command)) return "keys";   // the stack is not the simulation thread's yet
+#if defined(OCB_THREADCHECK)
+    // the options, day and night, the toolbar, obliterate, the photos, the animation, the dashboard; zoom and turn while the drawing keeps no picture
+    if (platform::CityWorkerExists() && !ZoomsOrTurns(command) && !ForCitysOwner(command) &&
+        !in({0x6a935e2au, 0x6a935e2du, 0x6a935e34u, 0x6a935e1eu, 0x6a935e21u, 0x6a935e27u, 0x6a935e3fu, 0x2a94a5b6u, 0x6a935e45u, 0x6a935e4bu, 0x6a9753eau,
+             0x6a9753edu, 0xcab22c64u, 0xac1f0449u, 0xcc1f0457u, 0xac1f045du}))
+        platform::ThreadCheckFail("a key's command that is not on cSC4View3DWin::TakesCityAs' list");
+#endif
+    return "command";
+}
+
 constexpr std::uint32_t kSignsToggle = 0xeb9541ebu;        // the signs palette's button
 constexpr std::uint32_t kDefaultBrushItem = 0x0cbc4f04u;   // ours: the default terrain brush, its id brush * 2 + flag
 constexpr std::uint32_t kButtonToolItem = 0x0cbc4f05u;     // ours: the tool of a dispatch or power-line button, its id the button
@@ -572,9 +599,7 @@ void cSC4View3DWin::PushCommand(std::uint32_t id, std::uint32_t item) {
 }
 
 bool cSC4View3DWin::CommandOnSimThread(std::uint32_t command) const {
-    return ChangesTools(command) &&
-           (command != 0x6a935cf1u || !tools_.empty()) &&       // escape without a tool closes a menu
-           StackOnSimThread();
+    return ChangesTools(command) && StackOnSimThread();
 }
 
 bool cSC4View3DWin::StackOnSimThread() const {
@@ -589,7 +614,7 @@ bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool 
     }
     const bool keyboardIdle = keyboardScrollX_ == 0 && keyboardScrollY_ == 0;   // +0x504 / +0x508
     auto stepScroll = [&](float angle) {
-        if (keyboardIdle && cameraControl_) cameraControl_->ScrollByViewportAngle(angle, 1.0f);
+        if (keyboardIdle && cameraControl_) platform::CityCall([camera = cameraControl_, angle] { camera->ScrollByViewportAngle(angle, 1.0f); });   // port: by its owner
         return false;
     };
     auto keyboardScroll = [&](int& axis, int value) {
@@ -648,13 +673,11 @@ bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool 
         case 0x2a9484f2: return stepScroll(4.712389f);
         case 0x2a9484ff: return stepScroll(0.0f);
         case 0x2a94850b: return stepScroll(1.5707964f);
-        case 0x6a935ce5: {                                              // centre the view on the terrain under the cursor
+        case kCentreOnCursor: {                                         // centre the view on the terrain under the cursor
             int x = 0, y = 0;
             if (!host_ || !renderer_ || !cameraControl_ || !SeesCityView()) return false;
             host_->CursorOverView(this, x, y);                          // RZ::WM() vslot 0x110 (screen to window)
-            cS3DVector3 target;                                         // nS3D::k_zero x3
-            if (!renderer_->PickTerrain(x, y, &target.x, false, true)) return false;   // vslot 0x1e8
-            cameraControl_->SetViewTargetPosition(target);
+            CentreOnGround(x, y);
             return false;
         }
         case 0x6a935ce8:                                                // post 0x277a9364 on SL::spMS2
@@ -713,8 +736,10 @@ bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool 
             return false;
         case 0x6a935cf1:                                                // escape: the tool, else the tertiary then the secondary menu
             if (!tools_.empty()) RemoveAllViewInputControls(false);
-            else if (tertiaryMenu_ || menuPending_) CloseTertiaryMenu();
-            else if (secondaryMenu_) CloseSecondaryMenu();
+            else platform::ToolReplyQueue().Make([this] {   // port: the windows are the main thread's
+                if (tertiaryMenu_ || menuPending_) CloseTertiaryMenu();
+                else if (secondaryMenu_) CloseSecondaryMenu();
+            });
             return false;
 
         // --- dispatch, signs, labels
@@ -1105,7 +1130,7 @@ void cSC4View3DWin::EndPan() {
 }
 
 void cSC4View3DWin::TakePanMark() {
-    FinishToolEvents();
+    platform::FinishToolEvents();
     const auto mark = std::find_if(tools_.begin(), tools_.end(), [](cSC4ViewInputControl* tool) { return tool && tool->GetID() == PanMark::kId; });
     if (mark == tools_.end()) return;
     cSC4ViewInputControl* const control = *mark;
@@ -1466,6 +1491,11 @@ void cSC4View3DWin::ToolsUpL(int x, int y, std::uint32_t modifiers, bool late) {
 }
 
 // The view is centred on what is under the point (the city's owner).
+void cSC4View3DWin::CentreOnGround(int x, int y) {
+    cS3DVector3 target;                                         // nS3D::k_zero x3
+    if (renderer_ && cameraControl_ && renderer_->PickTerrain(x, y, &target.x, false, true)) cameraControl_->SetViewTargetPosition(target);   // vslot 0x1e8
+}
+
 void cSC4View3DWin::CentreOn(int x, int y) {
     cS3DVector3 terrainPoint;                       // nS3D::k_zero, k_zero, k_zero
     s3d::cIS3DModelInstance* model = nullptr;
@@ -1579,10 +1609,12 @@ bool cSC4View3DWin::PushMouse(platform::ToolEvent event) const {
     return platform::ToolEventQueue().Push(std::move(event), [this] { return SeesCityView(); });
 }
 
+bool cSC4View3DWin::KeyFree(const cGZMessage& m) const { return m.type == gz::kWinMgrMsgKeyPreview || platform::ToolEventQueue().State().keys; }
+
 // The moves and the left button go to the tools through the queue, if all of them take that. The right one scrolls, which is the view's own while
 // they do (one that hears it, the driving tool, takes no move there); let go where it went down it centres the view, by the queue too. The wheel zooms:
 // without a turn where a step can make the view. A catalog's click goes to the queue too if its tool is one the simulation thread
-// makes, or if it is a vehicle; a global terrain tool takes the city for itself. The keyboard comes to the view with it.
+// makes, or if it is a vehicle; a global terrain tool takes the city for itself.
 bool cSC4View3DWin::InputFree(const cGZMessage& m) const {
     if (m.type == kMsgViewCommand) {
         const auto type = static_cast<std::uint32_t>(m.param2);
@@ -1680,10 +1712,17 @@ void cSC4View3DWin::ToolsHandle(const platform::ToolEvent& event) {
         cGZMessage bound;
         const bool shortcut = keyAccelerator_ && keyAccelerator_->TestForAccelerator(event.id, event.mods, down, bound);
         int zoom = 0, rotation = 0;   // one that changes the tools is made here, one that only zooms or turns the view by the next step
-        if (shortcut && (CommandOnSimThread(bound.type) || (ZoomsOrTurns(bound.type) && host_ && host_->AskedView(zoom, rotation))))
+        if (shortcut && bound.type == kCentreOnCursor) return gone ? void() : CentreOnGround(x, y);
+        if (shortcut && (CommandOnSimThread(bound.type) || ForCitysOwner(bound.type) || (ZoomsOrTurns(bound.type) && host_ && host_->AskedView(zoom, rotation))))
             return (void)Shortcut(event.id, event.mods, down);
-        // The rest is the main thread's; a release only with a shortcut or a command of a window above.
-        if (shortcut || down || event.above) platform::ToolEventQueue().AwaitMain([this, id = event.id, mods = event.mods, down] { PassKeyOn(id, mods, down); });
+        if (!shortcut && !event.above) return;   // the windows above have nothing for it either
+        // The rest is the main thread's, before the next input (native::WinMgr::InputMayGo) or with the city.
+        const auto step = [this, id = event.id, mods = event.mods, down] { PassKeyOn(id, mods, down); };
+        if (const char* city = TakesCityAs(shortcut ? bound.type : event.above)) return platform::ToolEventQueue().AwaitMain(step, city);
+        platform::ToolReplyQueue().Make([step, keys = platform::KeysToSend()] {
+            const platform::InputScope scope(&keys);
+            step();
+        }, true);
         return;
     }
     toolsPress_ = event.press;
@@ -1713,10 +1752,11 @@ void cSC4View3DWin::PassKeyOn(std::uint32_t key, std::uint32_t modifiers, bool d
     manager->PassUnhandledKey(AsIGZWin(), unhandled);
 }
 
-bool cSC4View3DWin::CommandAbove(std::uint32_t key, std::uint32_t modifiers) {
+std::uint32_t cSC4View3DWin::CommandAbove(std::uint32_t key, std::uint32_t modifiers, bool down) {
     for (cIGZWin* window = GetParentWin(); window; window = window->GetParentWin())
-        if (auto* commands = dynamic_cast<platform::KeyCommands*>(window); commands && commands->HasCommand(key, modifiers, false)) return true;
-    return false;
+        if (auto* commands = dynamic_cast<platform::KeyCommands*>(window))
+            if (const std::uint32_t command = commands->Command(key, modifiers, down)) return command;
+    return 0;
 }
 
 const char* cSC4View3DWin::LeftName(const platform::ToolEvent& event) const {
@@ -1734,6 +1774,7 @@ bool cSC4View3DWin::Shortcut(std::uint32_t key, std::uint32_t modifiers, bool do
     cGZMessage accelerator;   // the command id and its three parameters (Windows: the message overload, vslot 0x24)
     if (!keyAccelerator_ || !keyAccelerator_->TestForAccelerator(key, modifiers, down, accelerator)) return false;
     if (platform::OnSimThread()) ProcessViewCommand(accelerator.type, false);   // ToolsTake: one of the view's own
+    else if (host_ && WithoutTurn()) host_->ExecuteCommand(accelerator.type);   // TakesCityAs: as a button's
     else if (host_) host_->ExecuteAcceleratorCommand(accelerator.type, static_cast<std::uint32_t>(accelerator.param1),
                                                 static_cast<std::uint32_t>(accelerator.param2), static_cast<std::uint32_t>(accelerator.param3));
     return true;
@@ -4318,7 +4359,8 @@ bool cSC4View3DWin::DoMessage(cGZMessage& message) {                         // 
                 lastMessageModifiers_ = modifiers;
                 platform::ToolEvent event{.kind = down ? platform::ToolEventKind::KeyDown : platform::ToolEventKind::KeyUp, .mods = modifiers, .id = key};
                 if (host_) host_->CursorOverView(this, event.x, event.y);
-                event.above = !down && CommandAbove(key, modifiers);
+                if (host_ && down) host_->ViewPlace(event);   // of the picture that it was made on, as a click's
+                event.above = CommandAbove(key, modifiers, down);
                 cGZMessage shortcut;   // a scroll's key, say, chooses nothing
                 if (down && (key == 0x1b || (keyAccelerator_ && keyAccelerator_->TestForAccelerator(key, modifiers, true, shortcut) && ChangesTools(shortcut.type))))
                     ++toolChoices_;

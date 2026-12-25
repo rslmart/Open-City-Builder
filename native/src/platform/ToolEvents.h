@@ -6,8 +6,8 @@
 // without a turn (Call: the speed, a pause), the view's commands that change the tool stack (its id: the tool is made where the command is
 // carried out), and the keys and the characters, while all tools hear them so (ToolState::keys): all in the same order. A change of the stack in a turn hands
 // on first what waits here. A dialog that a tool opens (Ask) is the main thread's, with the city taken for it (app/ToolDialog.h); its answer comes
-// back through this queue, before the events behind it. A key that ends at a shortcut or the windows goes on to the main thread (AwaitMain), before
-// those behind it.
+// back through this queue, before the events behind it. A key that ends at a shortcut goes on to the main thread, before those behind it: as a
+// reply (ToolReplies), or, if the command needs the city, as a step for which that is taken (AwaitMain).
 // All input is one line (port): the window system's events wait in app/NativeInput.h's HeldInput, and the oldest is taken when the one before
 // it is finished (Unfinished), wherever that one went: this queue, its later step on the main thread, a window. So who hears an event is
 // decided with all before it done. app/NativeWinMgr.h's InputMayGo is the one gate. Which keys and buttons were down goes with each (InputKeys.h).
@@ -42,7 +42,7 @@ struct ToolEvent {
     std::function<void()> call = {};   // Call: made with the city, by whoever has it next
     bool late = false;        // UpL: made on a picture of a view that the city has left (cSC4View3DWin::PickTerrain)
     bool stays = false;       // Call: a save leaves it waiting, being a paint's (CityCall's `later`) or a read that keeps its place behind the clicks
-    bool above = false;       // KeyUp: a window above the view has a command for it (platform::KeyCommands), asked at the send
+    std::uint32_t above = 0;  // a key's: the command that a window above the view has for it (platform::KeyCommands), asked at the send. 0: none
     std::uint32_t item = 0;   // Command: 0, the view's command `id`; else the catalog item `id` of this type
     InputKeys keys = {};      // set by Push
     std::int64_t view = -1;   // a mouse event's: the view that it was made on, and where that was (cSC43DRender::ViewPlace); -1: not noted
@@ -118,7 +118,7 @@ public:
                     answer = std::move(answers_.front());
                     answers_.pop_front();
                 } else if (AwaitsMain() && OnMainThread()) {
-                    awaitsMain_.store(false, std::memory_order_relaxed);
+                    awaitsMain_.store(nullptr, std::memory_order_relaxed);
                     answer = std::exchange(mainStep_, {});
                 } else {
                     CityLockData().toolEvents.store(false, std::memory_order_relaxed);
@@ -226,15 +226,15 @@ public:
         }
         citylock::Wake(CityLockData());
     }
-    // The rest of the event now handled is the main thread's, with the city (a key's shortcut or parent windows): its next Drain makes `step`, and
-    // those behind it wait for that. The city's owner, in Drain's handle.
-    void AwaitMain(Answer step) {
+    // The rest of the event now handled is the main thread's, with the city, which it takes by the name `city` (platform/LeftAllowed.h): its next
+    // Drain makes `step`, and those behind it wait for that. The city's owner, in Drain's handle.
+    void AwaitMain(Answer step, const char* city = "keys") {
         const std::lock_guard lock(mutex_);
         open_.fetch_add(1, std::memory_order_relaxed);
         mainStep_ = Rest(std::move(step), KeysToSend());
-        awaitsMain_.store(true, std::memory_order_relaxed);
+        awaitsMain_.store(city, std::memory_order_relaxed);
     }
-    bool AwaitsMain() const { return awaitsMain_.load(std::memory_order_relaxed); }
+    const char* AwaitsMain() const { return awaitsMain_.load(std::memory_order_relaxed); }   // the name; null: nothing does
     // Who did not take the event that waits for the main thread (platform/LeftAllowed.h's names). Set by `takes`.
     void Refused(const char* name) { refusedBy_.store(name, std::memory_order_relaxed); }
     const char* RefusedBy() const { return refusedBy_.load(std::memory_order_relaxed); }
@@ -278,7 +278,7 @@ public:
         CityLockData().asking = false;
         turn_.store(false, std::memory_order_relaxed);
         step = std::exchange(mainStep_, {});
-        awaitsMain_.store(false, std::memory_order_relaxed);
+        awaitsMain_.store(nullptr, std::memory_order_relaxed);
         open_.store(0, std::memory_order_relaxed);
         CityLockData().toolEvents.store(false, std::memory_order_relaxed);
         handled_ = 0;
@@ -334,7 +334,7 @@ private:
     std::uint32_t drops_ = 0;   // with the city lock
     Waits waits_;
     std::atomic<bool> turn_{false};   // changed under mutex_
-    std::atomic<bool> awaitsMain_{false};
+    std::atomic<const char*> awaitsMain_{nullptr};
     std::atomic<std::uint32_t> open_{0};   // the weights of the events that are not finished, 1 for each Rest ...
     std::atomic<const char*> refusedBy_{"tools"}, noHover_{nullptr}, noPress_{nullptr}, noKeys_{nullptr};
     std::atomic<std::uint64_t> state_{0};

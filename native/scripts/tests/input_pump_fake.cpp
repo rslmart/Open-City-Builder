@@ -37,7 +37,11 @@ std::uint32_t Type(const SDL_Event& e) {
 int X(const SDL_Event& e) { return static_cast<int>(e.type == SDL_EVENT_MOUSE_MOTION ? e.motion.x : e.button.x); }
 bool IsMouse(const SDL_Event& e) { return e.type >= SDL_EVENT_MOUSE_MOTION; }
 
-cGZMessage Message(const SDL_Event& e) { return native::WinMgr::InputMouse(Type(e), IsMouse(e) ? X(e) : 0, 10, IsMouse(e) ? Flags(e) : 0); }
+cGZMessage Message(const SDL_Event& e) {
+    if (e.type == SDL_EVENT_TEXT_INPUT) return {kGZMsgCharacter, std::uint8_t(e.text.text[0]), 0, 0};
+    if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) return {Type(e), e.key.key, e.key.mod, 0};
+    return native::WinMgr::InputMouse(Type(e), IsMouse(e) ? X(e) : 0, 10, IsMouse(e) ? Flags(e) : 0);
+}
 void Handle(const SDL_Event& e) {
     native::WinMgr& mgr = *native::ActiveWinMgr();
     if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST) return;

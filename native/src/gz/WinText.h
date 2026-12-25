@@ -64,6 +64,7 @@ public:
     bool Shutdown() override;
     bool DoMessage(cGZMessage& message) override;
     bool InputFree(const cGZMessage& m) const override { return IsMouse(m) && (!(textFlags_ & kTextPassThrough) || !parent_ || TakesFree(parent_, m)); }
+    bool KeyFree(const cGZMessage& m) const override { return typeid(*this) == typeid(cGZWinText) && PassesKeyFree(m, (textFlags_ & kTextPassThrough) ? parent_ : nullptr); }   // port
     void SetArea(int l, int t, int r, int b) override;
     void SetArea(const cRZRect& area) override { SetArea(area.left, area.top, area.right, area.bottom); }
     void SetCaption(const cIGZString& caption) override;

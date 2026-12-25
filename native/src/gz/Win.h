@@ -20,6 +20,7 @@
 #pragma once
 #include <list>
 #include <map>
+#include <typeinfo>
 
 #include "gz/WinInterfaces.h"
 #include "rz/cRZString.h"
@@ -261,9 +262,16 @@ public:
     // Port (built-in mod "simthread"): whether this window handles an input message without the city. A window that does not say so gets it in a
     // turn. TakesFree: ... and so do its message filters.
     virtual bool InputFree(const cGZMessage&) const { return false; }
+    // ... and a key or a character, the forms before and after it included. This class does nothing with one; a derived class speaks for itself.
+    virtual bool KeyFree(const cGZMessage&) const;
     bool TakesFree(const cGZMessage& message) const;
     static bool TakesFree(cIGZWin* window, const cGZMessage& message);
     static bool IsMouse(const cGZMessage& m) { return (m.type >= kGZMsgMouseDownL && m.type <= kGZMsgMouseWheel) || (m.type >= kGZMsgKillFocus && m.type <= kGZMsgMouseExit); }
+    static bool IsKey(const cGZMessage& m);   // a character, a key down or up, and the forms that ProcessKeyboardMessage sends before and after it
+    static bool IsUpOrDown(const cGZMessage& m) { return m.type == kGZMsgKeyDown || m.type == kGZMsgKeyUp; }
+    bool SendsFree(cIGZWin* target, const cGZMessage& m) const { return !mgr_->IsWindowValid(target) || TakesFree(target, m); }   // of SendMsg
+    // Of a class that only sends a key to its notification target, and the other forms to `above` (null: nobody).
+    bool PassesKeyFree(const cGZMessage& m, cIGZWin* above = nullptr) const { return IsUpOrDown(m) ? SendsFree(notify_, m) : !above || TakesFree(above, m); }
     // The window that ProcessCursorMessage would give a mouse message at this point of the screen (null: none).
     cGZWin* CursorTarget(bool move, int x, int y);
     // Windows 0x00682230: a button command (0x287259f6) with the id 0x24c93018 (Done) or 0x24c93019 (Cancel) ends the

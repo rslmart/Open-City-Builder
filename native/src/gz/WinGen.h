@@ -140,6 +140,8 @@ public:
     bool DoMessage(cGZMessage& message) override;                  // @ 0x10024f01c
     bool InputFree(const cGZMessage& message) const override;      // port: a derived class speaks for itself ...
     bool GenInputFree(const cGZMessage& message) const;            // ... this class's own part, that moves or sizes the window, and the procedure's
+    bool KeyFree(const cGZMessage& message) const override { return typeid(*this) == typeid(cGZWinGen) && GenKeyFree(message); }
+    bool GenKeyFree(const cGZMessage& message) const;              // ... for a key: one that closes the window is not free
     bool Init() override;                                          // @ 0x10024de48
     bool Shutdown() override;                                      // @ 0x10024e74a
     void SetArea(int l, int t, int r, int b) override;             // @ 0x10024e902
