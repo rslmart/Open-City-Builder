@@ -45,6 +45,7 @@ bool NativeModelLoaderIdle();          // nothing left to load
 // it half done; and the longest call in milliseconds and the cells made since the last time it was asked.
 bool NativeModelLoaderPiecesWaiting();
 void NativeModelLoaderPiece();
+double NativeModelLoaderMsUntilPass();   // cSC4ModelBackgroundLoader::MsUntilPass; negative without a loader
 bool NativeModelLoaderHoldsPicture();
 void NativeModelLoaderFinishCell();   // a step's, before its picture (sc4::cSC4ModelBackgroundLoader::FinishCell)
 std::pair<double, std::uint32_t> NativeModelLoaderTakePieceStats();

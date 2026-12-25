@@ -43,7 +43,8 @@ struct Host final : sc4::IModelBackgroundLoaderHost {
     // for the slices in pieces: `objects` occupants in every cell, `longObjects` in the cell `longCell`; making one's models
     // takes `cost` microseconds
     std::uint64_t piece = 0, cost = 0;
-    bool input = false;
+    bool input = false, cuts = false;   // cuts: another thread's calls are in pieces (the main thread's question)
+    bool CutsSlices() override { return cuts || piece != 0; }
     std::uint32_t objects = 0, longObjects = 0, longCell = 0;
     std::vector<std::uint32_t> made;   // cell * 16 + object, in the order the models were made
     std::uint64_t PieceMicroseconds() override { return piece; }
@@ -319,6 +320,44 @@ int main() {
         CHECK(host.made.size() == made);   // no cell is cut
         loader->CoverViewNow();
         CHECK(host.made == order && loader->Idle());   // the same models in the same order
+        loader->Release();
+        host = Host();
+    }
+
+    {   // port: the load thread's next pass is due when its sleep is over, with no step to call it; a due pass holds no picture
+        host = Host();
+        host.step = 0;
+        host.piece = 5000;
+        auto* loader = new cSC4ModelBackgroundLoader();
+        loader->AddRef();
+        loader->Init(nullptr);
+        CHECK(!loader->PiecesWaiting() && loader->MsUntilPass() < 0.0);   // no task
+        loader->StartLoadingForZoomAndRotation(0, 0, SC4RectT<int>{0, 0, 59, 59}, Point{30, 30});
+        CHECK(loader->PiecesWaiting() && loader->HoldsPicture() && loader->MsUntilPass() == 0.0);
+        loader->ProcessBackgroundThreadToMainThreadCommunications();   // a pass and, with a clock that stands, its whole slice
+        CHECK(loader->PendingCellCount() == 0 && loader->Tasks().size() == 1);
+        CHECK(!loader->PiecesWaiting() && loader->MsUntilPass() == 65.536);
+        host.clock += 65535;
+        CHECK(!loader->PiecesWaiting() && loader->MsUntilPass() > 0.0);
+        host.clock += 1;
+        CHECK(loader->PiecesWaiting() && loader->MsUntilPass() == 0.0 && !loader->HoldsPicture());
+        loader->SuspendLoading();
+        CHECK(!loader->PiecesWaiting() && loader->MsUntilPass() < 0.0);
+        loader->ResumeLoading();
+        host.piece = 0;   // no caller's calls are in pieces: the mod off
+        CHECK(!loader->PiecesWaiting() && loader->MsUntilPass() < 0.0);
+        host.cuts = true;   // asked by the main thread of a city with a simulation thread
+        CHECK(loader->PiecesWaiting());
+        host.cuts = false;
+        host.piece = 5000;
+        // a new view position starts the first slice anew; a pass that is only due still holds no picture
+        loader->RefocusLoadToNewViewLocation(SC4RectT<int>{0, 0, 59, 59}, Point{10, 10});
+        CHECK(loader->PiecesWaiting() && !loader->HoldsPicture());
+        for (int i = 0; i < 100 && !loader->Idle(); ++i) {   // only what waits is called, the clock going by the sleeps
+            if (loader->PiecesWaiting()) loader->ProcessBackgroundThreadToMainThreadCommunications();
+            else host.clock += 65536;
+        }
+        CHECK(loader->Idle() && !loader->PiecesWaiting() && loader->MsUntilPass() < 0.0);
         loader->Release();
         host = Host();
     }

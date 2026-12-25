@@ -79,13 +79,24 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
 
     // The model loader's slice, cut into pieces (sc4/ModelBackgroundLoader.h), then the walk for a changed view filter
     // (sc4/ModelMaker.h): between two of its pieces a tick that is due goes first.
-    bool walked = false;
+    // A pass of the loader that has only come due does not follow another before a tick that is due: with a slice as long as the
+    // load thread's sleep the loader would else have the thread until the load is over.
+    bool walked = false, passed = false;   // since the last tick
+    bool loads = false;                    // HasWork's choice for Work: a tick may come due between the two
+    bool LoaderHasWork() {
+        return NativeModelLoaderPiecesWaiting() && !(passed && NativeModelLoaderMsUntilPass() == 0.0 && CanTick() && MsUntilTick() <= 0.0);
+    }
     bool HasWork() override {
         const sc4::cSC4ModelMaker* maker = CityModelMaker();
-        return NativeModelLoaderPiecesWaiting() || (maker && maker->FilterWalkWaiting() && !(walked && CanTick() && MsUntilTick() <= 0.0));
+        loads = LoaderHasWork();
+        return loads || (maker && maker->FilterWalkWaiting() && !(walked && CanTick() && MsUntilTick() <= 0.0));
     }
+    double MsUntilWork() override { return NativeModelLoaderMsUntilPass(); }
     void Work() override {
-        if (NativeModelLoaderPiecesWaiting()) return NativeModelLoaderPiece();
+        if (loads) {
+            passed = passed || NativeModelLoaderMsUntilPass() == 0.0;
+            return NativeModelLoaderPiece();
+        }
         walked = true;
         if (CityModelMaker()->FilterWalkPiece(20.0) && CityRenderer()) CityRenderer()->ForceFullRedraw();   // as when the walk was one
     }
@@ -140,7 +151,7 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
             lastTickStart = simulator->ClockMs();
             ticked = true;
         }
-        walked = false;
+        walked = passed = false;
         const double start = platform::PerfNowMs();
         TickSimulatorServices(number);
         simulator = CitySimulatorObject();
