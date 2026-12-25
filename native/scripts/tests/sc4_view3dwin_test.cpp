@@ -2304,15 +2304,16 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         };
         view.SetKeyAccelerator(&host.accelerator);
         host.accelerator.found = true;
-        for (const std::uint32_t meanwhile : {0u, 0x0b980581u, 0x6a935cd8u}) {   // the remembered item's tool comes back late, but not over a choice
-            const int made = host.placeLots;                                     // made meanwhile (the sign tool's key); a scroll's key is none
+        for (const std::uint32_t meanwhile : {0u, 1u, 0x0b980581u, 0x6a935cd8u}) {   // the remembered item's tool comes back late, but not over a choice
+            const int made = host.placeLots;                                     // made meanwhile (the sign tool's key); a scroll's key and the wheel (1) are none
             {
                 const platform::CityReleaseWindow free;
                 click(view, 0x37);
                 host.accelerator.command = meanwhile;
                 std::uint32_t record[5] = {0, 0, 0x42, 0, 0};
                 cGZMessage key{kMsgViewKey, 0, 5, reinterpret_cast<std::uint64_t>(record)};
-                if (meanwhile) view.DoMessage(key);
+                if (meanwhile == 1) CHECK(platform::ToolEventQueue().Changing() && view.GZOnMouseWheel(5, 5, 0, 120));
+                else if (meanwhile) view.DoMessage(key);
                 CHECK(answered(view));
             }
             hooks.HandleToolEvents();   // what still waits, with the city

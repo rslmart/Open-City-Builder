@@ -685,6 +685,18 @@ int main() {
             while (thing.gone < 20000 && Now() < limit) Sleep(0.5);
         }
         CHECK(thing.gone == 20000 && thing.without == 0);
+        {   // ahead of a save: what a call wants of the windows comes after them all, and what stays (a menu's) after the save
+            std::string order;
+            ToolEventQueue().Push({.kind = ToolEventKind::Call, .call = [&order] {
+                ToolReplyQueue().Make([&order] { order += "menu "; }, true);
+                ToolReplyQueue().Make([&order] { order += "shown "; });
+            }});
+            ToolEventQueue().Push({.kind = ToolEventKind::Call, .call = [&order] { order += "call "; }});
+            FinishCityCalls();
+            CHECK(order == "call shown ");
+            ToolReplyQueue().Run();
+            CHECK(order == "call shown menu ");
+        }
         // an answer that comes while the queue is gone through keeps the worker's flag set until it is made, whatever cleared it
         {
             ToolEvents& queue = ToolEventQueue();

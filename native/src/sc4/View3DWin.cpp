@@ -564,7 +564,7 @@ struct TerrainWork {
 void cSC4View3DWin::PushCommand(std::uint32_t id, std::uint32_t item) {
     platform::ToolEvent event{.kind = platform::ToolEventKind::Command, .id = id, .item = item};
     if (host_) host_->CursorOverView(this, event.x, event.y);
-    ++toolChoices_;
+    if (item != 0 || ChangesTools(id)) ++toolChoices_;   // the wheel's zoom chooses nothing
     platform::ToolEventQueue().Push(event);
 }
 
