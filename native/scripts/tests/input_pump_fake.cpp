@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <deque>
+#include <list>
+#include <string>
 
 #if !__has_include(<SDL3/SDL.h>)   // run_tests.sh prints this line for the test
 #error "SDL3's headers are missing: install libsdl3-dev (or your system's name for it), on a Mac run packaging/build-macos-deps.sh"
@@ -16,6 +18,8 @@ namespace native { sc4::cSC4View3DWin* CityView3DWin(); }   // app/NativeCitySys
 
 namespace {
 std::deque<SDL_Event> events;
+std::list<std::string> texts;
+const char* polledText = nullptr;
 SDL_Keymod liveMods = 0;
 SDL_MouseButtonFlags liveButtons = 0;
 
@@ -38,7 +42,7 @@ int X(const SDL_Event& e) { return static_cast<int>(e.type == SDL_EVENT_MOUSE_MO
 bool IsMouse(const SDL_Event& e) { return e.type >= SDL_EVENT_MOUSE_MOTION; }
 
 cGZMessage Message(const SDL_Event& e) {
-    if (e.type == SDL_EVENT_TEXT_INPUT) return {kGZMsgCharacter, std::uint8_t(e.text.text[0]), 0, 0};
+    if (e.type == SDL_EVENT_TEXT_INPUT) return {kGZMsgCharacter, 0, 0, 0};
     if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) return {Type(e), e.key.key, e.key.mod, 0};
     return native::WinMgr::InputMouse(Type(e), IsMouse(e) ? X(e) : 0, 10, IsMouse(e) ? Flags(e) : 0);
 }
@@ -57,9 +61,12 @@ constexpr native::InputPump kInput{&native::CityView3DWin, &Message, &Handle};
 
 extern "C" {
 bool SDL_PollEvent(SDL_Event* event) {
+    texts.remove_if([](const std::string& text) { return text.c_str() == polledText; });   // as SDL: a polled text lives until the next pump
+    polledText = nullptr;
     if (events.empty()) return false;
     *event = events.front();
     events.pop_front();
+    if (event->type == SDL_EVENT_TEXT_INPUT) polledText = event->text.text;
     return true;
 }
 int SDL_PeepEvents(SDL_Event* out, int most, SDL_EventAction action, Uint32 first, Uint32 last) {
@@ -85,7 +92,7 @@ void Key(bool down, std::uint32_t key, std::uint16_t mods, bool repeat) {
 void Text(const char* text) {
     SDL_Event e{};
     e.type = SDL_EVENT_TEXT_INPUT;
-    e.text.text = text;
+    e.text.text = texts.emplace_back(text).c_str();
     events.push_back(e);
 }
 void Move(int x, std::uint32_t buttons) {

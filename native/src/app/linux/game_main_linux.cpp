@@ -2305,7 +2305,7 @@ cGZMessage InputMessage(const SDL_Event& e) {
         const std::uint32_t vk = KeyOf(e.key);
         return {vk ? e.key.down ? kGZMsgKeyDown : kGZMsgKeyUp : 0u, vk, KeyModifierWord(e.key.mod, !e.key.down || e.key.repeat), ControlCharacter(e.key)};
     }
-    case SDL_EVENT_TEXT_INPUT: return {kGZMsgCharacter, std::uint8_t(e.text.text[0]), 0, 0};
+    case SDL_EVENT_TEXT_INPUT: return {kGZMsgCharacter, 0, 0, 0};   // of a held event: the window system may have freed its text (InputQueue::Held)
     case SDL_EVENT_MOUSE_MOTION: type = kGZMsgMouseMove; buttons = e.motion.state; x = e.motion.x; y = e.motion.y; break;
     case SDL_EVENT_MOUSE_WHEEL: type = kGZMsgMouseWheel; x = e.wheel.mouse_x; y = e.wheel.mouse_y; break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: {
