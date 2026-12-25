@@ -45,6 +45,8 @@ struct Moving {
     enum class Kind : std::uint8_t { Nothing, Plain, Sprite, Kept, Recorded };
     Kind kind = Kind::Nothing;
     std::uint8_t list = 0;           // of the walk's three: front to back, back to front, the self-lit ones back to front by depth alone
+    bool shapes = false;             // Kept, Recorded: its calls draw something, in whichever render pass
+    bool copy = false;               // the see-through copy of its automaton, which stands nearer to the camera
     std::uint32_t at = 0;            // in the packet's list of its kind
     std::int32_t x0 = 0, z0 = 0;     // its first quadrant
     std::uint32_t sortValue = 0;
@@ -87,10 +89,11 @@ struct MoverPicture {
     std::vector<Sprite> sprites;
     std::vector<Handle> kept;
     std::vector<RecordedPass> passes;
-    std::vector<MovingPlace> places;   // the automata of `moving`
-    std::uint64_t number = 0;          // of the packet, from 1 on
-    MovingTicks ticks;                 // when it was made
-    double rowsMs = 0.0;               // what writing `places` took
+    std::vector<std::uint32_t> highlighted;   // places in `moving`: what `highlights` draws once more
+    std::vector<MovingPlace> places;          // the automata of `moving`
+    std::uint64_t number = 0;                 // of the packet, from 1 on
+    MovingTicks ticks;                        // when it was made
+    float rowsMs = 0.0f;                      // what writing `places` took, while it is measured (movingMeasured)
     DrawTape<SC4DrawContext> tape;
     DrawTape<SC4DrawContext>::Range again;   // the state it starts with: only played when the picture is drawn again
     DrawTape<SC4DrawContext>::Range before, highlights, after;   // the view objects under the models, the highlighted models, the view objects over them
@@ -104,10 +107,11 @@ struct MoverPicture {
         sprites.clear();
         kept.clear();
         passes.clear();
+        highlighted.clear();
         places.clear();
         number = 0;
         ticks = {};
-        rowsMs = 0.0;
+        rowsMs = 0.0f;
         tape.Clear();
         again = before = highlights = after = {};
     }

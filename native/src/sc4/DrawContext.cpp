@@ -1225,6 +1225,7 @@ SC4DrawContext::Kept SC4DrawContext::Keep(const void* memory, std::size_t bytes)
 }
 SC4DrawContext::Kept SC4DrawContext::KeepVertices(std::uint32_t first, std::uint32_t count) {
     const auto stride = static_cast<std::size_t>(driver_->VertexFormatStride(static_cast<std::uint32_t>(tape_->format)));
+    tape_->shapes = true;
     return Keep(static_cast<const std::byte*>(tape_->vertices) + first * stride, count * stride);
 }
 
@@ -1262,6 +1263,7 @@ SC4DrawContext::TapeMesh SC4DrawContext::KeepMesh(const SC4Mesh& mesh) {
     if (!mesh.draws || !mesh.draws->begin) return kept;
     kept.hasDraws = true;
     kept.drawCount = static_cast<std::size_t>(mesh.draws->end - mesh.draws->begin);
+    if (kept.drawCount != 0) tape_->shapes = true;
     if (tape_->summing) tape_->Note(mesh.draws->begin, kept.drawCount * sizeof(SC4MeshDrawRecord));
     kept.draws = tape_->Keep(mesh.draws->begin, kept.drawCount * sizeof(SC4MeshDrawRecord));
     if (!mesh.indexGroup) return kept;

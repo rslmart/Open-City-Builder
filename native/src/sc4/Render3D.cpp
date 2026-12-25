@@ -3711,7 +3711,7 @@ bool cSC43DRender::TakesStep() {
 // What was sent for it is read all the same, and applied when a picture is taken: so the city's side never waits for room in a link, and
 // sends one that was over its limit anew.
 void cSC43DRender::LeaveOut() {
-    sc4::motionLog.LeftOut(movers_->drawing.link.Next().body);
+    sc4::motionLog.Taken(movers_->drawing.link.Next().body, true);
     if (ground_) ground_->link.HoldNext();
     statics_->drawing.link.HoldNext();
     movers_->drawing.link.HoldNext();
@@ -3845,7 +3845,7 @@ void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3D
     }
 
     picture.highlights.begin = picture.tape.End();
-    DrawHighlights(context);
+    DrawHighlights(context, &picture);
     highlightElements_.clear();   // the simulation thread may remove them from here on
     picture.highlights.end = picture.after.begin = picture.tape.End();
     DrawViewObjects(1, 5, context);
@@ -3870,7 +3870,9 @@ int cSC43DRender::RecordPasses(std::vector<RecordedModel>& models, int pass, sce
         std::size_t kept = 0;
         for (RecordedModel entry : models) {
             const std::size_t begin = picture.tape.End();
+            picture.tape.shapes = false;
             const bool again = entry.model->Draw(recordContext_.get(), false) == 2;
+            picture.moving[entry.place].shapes |= picture.tape.shapes;
             const auto place = static_cast<std::uint32_t>(picture.passes.size());
             picture.passes.push_back({{begin, picture.tape.End()}, 0});
             if (entry.last == 0) picture.moving[entry.place].at = place;
@@ -3885,24 +3887,30 @@ int cSC43DRender::RecordPasses(std::vector<RecordedModel>& models, int pass, sce
 
 // Without the city: DrawDynamicView's draws, and the view objects' around them.
 void cSC43DRender::DrawFromPacket() {
-    scene::MoverDrawing& drawing = movers_->drawing;
-    scene::MoverPicture& picture = drawing.link.Current().body;
-    sc4::motionLog.Draws();
+    scene::MoverPicture& picture = movers_->drawing.link.Current().body;
+    const bool logs = sc4::motionLog.Draws();
     ShiftToStore(picture);
     drawContext_->SetViewProjection(picture.viewProjection);
     picture.tape.Play(*drawContext_, picture.before);
+    logs ? DrawMovingModels<true>(picture) : DrawMovingModels<false>(picture);
+    picture.tape.Play(*drawContext_, picture.highlights);
+    if (logs)
+        for (const std::uint32_t at : picture.highlighted) sc4::motionLog.Drawn(picture, picture.moving[at], nullptr, nullptr, true);
+    picture.tape.Play(*drawContext_, picture.after);
+    drawContext_->ShiftView(0.0f, 0.0f);
+}
+
+template <bool kLogs>
+void cSC43DRender::DrawMovingModels(scene::MoverPicture& picture) {
     int pass = 0;
-    for (std::vector<scene::MoverDrawing::Entry>& entries : drawing.lists) {
+    for (std::vector<scene::MoverDrawing::Entry>& entries : movers_->drawing.lists) {
         for (std::size_t end = entries.size(); end > 0 && pass <= 11; ++pass) {
             std::size_t kept = 0;
             for (std::size_t i = 0; i < end; ++i)
-                if (DrawMovingModel(entries[i], picture)) entries[kept++] = entries[i];
+                if (DrawMovingModel<kLogs>(entries[i], picture)) entries[kept++] = entries[i];
             end = kept;
         }
     }
-    picture.tape.Play(*drawContext_, picture.highlights);
-    picture.tape.Play(*drawContext_, picture.after);
-    drawContext_->ShiftView(0.0f, 0.0f);
 }
 
 // The packet may be of another view than the kept static view: it is drawn where that one shows its places.
@@ -3927,6 +3935,7 @@ cS3DVector2 cSC43DRender::Pixels(const cS3DVector2& from, const cS3DVector2& to)
 }
 
 // True: the model wants another render pass.
+template <bool kLogs>
 bool cSC43DRender::DrawMovingModel(scene::MoverDrawing::Entry& entry, scene::MoverPicture& picture) {
     using Kind = scene::Moving::Kind;
     switch (entry.model->kind) {
@@ -3939,27 +3948,32 @@ bool cSC43DRender::DrawMovingModel(scene::MoverDrawing::Entry& entry, scene::Mov
             scene::PrepareModel(picture.view, mover.transform, mover.largestExtent, prepared);
             drawContext_->SubmitModel(prepared, mover.transform, nullptr, resource->meshes.data(), resource->materials.data(),
                                       static_cast<int>(resource->meshes.size()), mover.attributes, false, &mover.light, resource->textures.data());
-            if (prepared.drawn) sc4::motionLog.Drawn(picture, *entry.model, &mover.transform);
+            if constexpr (kLogs)
+                if (prepared.drawn && !resource->meshes.empty()) sc4::motionLog.Drawn(picture, *entry.model, drawContext_->ModelTransform().translation, mover.transform.translation);
             ++movingStats.models;
             break;
         }
-        case Kind::Sprite:
-            drawContext_->SubmitSprite(picture.sprites[entry.model->at]);
-            sc4::motionLog.Drawn(picture, *entry.model, nullptr);
+        case Kind::Sprite: {
+            const scene::Sprite& sprite = picture.sprites[entry.model->at];
+            drawContext_->SubmitSprite(sprite);
+            if constexpr (kLogs) sc4::motionLog.Drawn(picture, *entry.model, sprite);
             ++movingStats.models;
             break;
+        }
         case Kind::Kept: {
             scene::MoverResource* resource = movers_->drawing.link.Find(picture.kept[entry.model->at]);
             if (!resource || entry.pass >= resource->passes.size()) break;
             resource->calls.Play(*drawContext_, resource->passes[entry.pass]);
-            if (entry.pass == 0) sc4::motionLog.Drawn(picture, *entry.model, nullptr);
+            if constexpr (kLogs)
+                if (entry.pass == 0 && entry.model->shapes) sc4::motionLog.Drawn(picture, *entry.model);   // once, whichever pass draws it
             ++movingStats.kept;
             return ++entry.pass < resource->passes.size();
         }
         case Kind::Recorded: {
             const scene::RecordedPass& calls = picture.passes[entry.pass - 1];
             picture.tape.Play(*drawContext_, calls.calls);
-            if (entry.pass == entry.model->at + 1) sc4::motionLog.Drawn(picture, *entry.model, nullptr);   // its first pass
+            if constexpr (kLogs)
+                if (entry.pass == entry.model->at + 1 && entry.model->shapes) sc4::motionLog.Drawn(picture, *entry.model);
             ++movingStats.recorded;
             entry.pass = calls.next;
             return calls.next != 0;
@@ -4074,12 +4088,14 @@ void cSC43DRender::DrawDynamicView() {
     DrawHighlights(*drawContext_);
 }
 
-void cSC43DRender::DrawHighlights(SC4DrawContext& context) {
+void cSC43DRender::DrawHighlights(SC4DrawContext& context, scene::MoverPicture* picture) {
     if (highlightElements_.empty()) return;
     context.SetRenderPass(0);
     context.SetDepthOffset(4);
     for (SC43DGridElement* element : highlightElements_) {
+        if (picture) picture->tape.shapes = false;
         if (element->model) element->model->Draw(&context, true);
+        if (picture && element->mover != 0 && picture->tape.shapes) picture->highlighted.push_back(movers_->Place(element->mover));
     }
     context.SetDepthOffset(0);
 }

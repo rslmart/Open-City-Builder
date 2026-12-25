@@ -589,7 +589,9 @@ void TestTrailerVehicle() {
         // lead's radius behind it along the segment heading averaged with the previous one; a new car's previous heading
         // is still kUninit3DVector (-1, -2, -3) and the original averages it in all the same (i386 0x00392ea0):
         // ((1, 0, 0) + (-1, -2, -3)) / 2 = (0, -1, -1.5), so the car stands at (66, 2, 53) for its first tick
+        lead->Mark().relocations = 7;
         lead->TickFollowingCars(16.0f);
+        CHECK(car->Mark().relocations == 7);   // it goes where its lead was put (render/scene/MovingRow.h)
         CHECK_NEAR(car->GetPathPos().x, 66.0f);
         CHECK_NEAR(car->GetPathPos().z, 50.0f);
         car->GetPosition(p);
@@ -671,6 +673,20 @@ struct TestRailCar final : cSC4TrainCar {
     void SetRadiusForTest(float radius) { radius_ = radius; }
     void AddModelForTest(IAutomatonModel* model) { models_.push_back(model); }
 };
+// For the pictures' rows (render/scene/MovingRow.h): a trip on from where the last path ended, or on the lane beside it, is driven; one that
+// begins elsewhere, behind a tunnel or on another road, is not.
+void CheckTrips(cSC4TrafficAutomaton* automaton, FakeOccupant* road, cSC4PathInfo* info, std::uint32_t type) {
+    const std::uint32_t first = AddPath(info, type, 1, 3, {Vec(0, 0, 100), Vec(0, 0, 116)});
+    const std::uint32_t next = AddPath(info, type, 3, 1, {Vec(0, 0, 116), Vec(0, 0, 132)});
+    const std::uint32_t beside = AddPath(info, type, 1, 2, {Vec(5, 0, 132), Vec(5, 0, 148)});
+    const std::uint32_t tunnel = AddPath(info, type, 2, 1, {Vec(5, 0, 300), Vec(5, 0, 316)});
+    CHECK(automaton->StartTrip(road, first, false));
+    const std::uint8_t& count = automaton->Mark().relocations;
+    std::uint8_t before = count;
+    CHECK(automaton->StartTrip(road, next, false) && count == before);
+    CHECK(automaton->StartTrip(road, beside, false) && count == before);
+    CHECK(automaton->StartTrip(road, tunnel, false) && count == static_cast<std::uint8_t>(before + 1));
+}
 // The driven train (i386 0x00394ce4 TranslatePlayerDriveCommands, 0x00396432 DoPlayerDriveTick, 0x00394abe
 // PlayerDriveCheckForDerail): the throttle, the derail timer past the top speed, the braking clamp and the wreck.
 void TestTrainPlayerDrive() {
@@ -918,7 +934,9 @@ void TestTrain() {
 
         // the cars follow: the car's nose half the engine's plus half its own radius (6) behind the engine's back point,
         // its back point one radius (4) behind its nose, the car halfway between the two
+        engine->Mark().relocations = 7;
         engine->TickFollowingCars(16.0f);
+        CHECK(car->Mark().relocations == 7);
         CHECK_NEAR(car->GetPathPos().x, 74.0f);
         CHECK_NEAR(car->BackPoint().x, 70.0f);
         car->GetPosition(p);
@@ -979,6 +997,7 @@ void TestTrain() {
         world.vehicleHost.railAccident = false;
         // the trip puts the nose at the path's end and the engine behind it
         CHECK_NEAR(late->GetPathPos().x, 100.0f);
+        CheckTrips(late, rail, info, 3);
         // a train that stands still for ten seconds leaves on a coin toss
         late->SetSpeed(0.0f, 0.0f);
         late->SetAutomataFlag(0x20, true);
@@ -1423,6 +1442,7 @@ void TestStartTripAndPathTick() {
     CHECK(vehicle->GetPathPos().z > 0.0f);
     CHECK(vehicle->GetActualSpeed() >= 0.0f);
     (void)before;
+    CheckTrips(vehicle, occupant, info, 1);
 
     vehicle->Shutdown();   // drops the occupant reference before the fake is deleted
     occupant->Release();

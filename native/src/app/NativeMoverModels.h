@@ -50,7 +50,7 @@ public:
     bool IsAnimated(s3d::cIS3DModelInstance* model) override { return typeid(*model) == typeid(s3d::cS3DModelInstanceAnimated); }
     // The rows of the automata (render/scene/MovingRow.h). A train's cars go by the flags of the engine that pulls them.
     static inline sc4::cSC4Automaton* (*followed)() = nullptr;   // the one the view follows (app/NativeModelMaker.cpp)
-    scene::MovingMark* ReadPlace(cIGZUnknown* owner, scene::MovingPlace& out) override {
+    scene::MovingMark* ReadPlace(cIGZUnknown* owner, scene::MovingPlace& out, const s3d::cIS3DModelInstance*& copy) override {
         void* raw = nullptr;
         if (!owner->QueryInterface(sc4::kAutomatonIid, &raw) || !raw) return nullptr;
         auto* automaton = static_cast<sc4::cSC4Automaton*>(raw);   // cSC4Automaton::QueryInterface hands out `this` for it
@@ -63,6 +63,7 @@ public:
             if ((leads->AutomataFlags() & sc4::kAutomataFlagPlayerDrive) != 0) out.flags |= scene::MovingPlace::kDriven;
             if (followed && leads == followed()) out.flags |= scene::MovingPlace::kFollowed;
         }
+        if (const sc4::IAutomatonModel* ghost = automaton->GhostModel()) copy = ghost->Instance();
         return &automaton->Mark();
     }
     bool IsCell(s3d::cIS3DModelInstance* model) override { return typeid(*model) == typeid(sc4::cSC4CellTextureModel); }

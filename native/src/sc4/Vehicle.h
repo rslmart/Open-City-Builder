@@ -330,6 +330,7 @@ public:
     cGZPersistResourceKey LastEffectKey() const { return lastEffectKey_; }
 
 protected:
+    void MarkGap(const cS3DVector3& end);                                    // port, for the pictures' rows: a trip from there was a jump?
     void NormalizeLoadedSpeed();                                             // port choice (not in the original), from DoPathTick
     bool loadedSpeedChecked_ = false;                                        // port choice: a loaded vehicle's speed was looked at
     IVehicleHost* vehicleHost_ = nullptr;                                    // port seam (not in the original)

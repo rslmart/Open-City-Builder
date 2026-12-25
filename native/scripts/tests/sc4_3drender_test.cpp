@@ -252,7 +252,7 @@ struct FakeModel final : s3d::cIS3DModelInstance, IKeptDraw {
 
 struct FakeCar final : cIGZUnknown {   // an automaton
     scene::MovingMark mark;
-    FakeModel* model = nullptr;
+    FakeModel *model = nullptr, *copy = nullptr;
     bool QueryInterface(std::uint32_t, void**) override { return false; }
     std::uint32_t AddRef() override { return 2; }
     std::uint32_t Release() override { return 1; }
@@ -273,10 +273,11 @@ struct FakeMovers final : IMoverModels {
         return copy;
     }
     void Free(scene::MoverResource* copy) override { --out; delete copy; }
-    scene::MovingMark* ReadPlace(cIGZUnknown* owner, scene::MovingPlace& out) override {
+    scene::MovingMark* ReadPlace(cIGZUnknown* owner, scene::MovingPlace& out, const s3d::cIS3DModelInstance*& copy) override {
         FakeCar& car = *dynamic_cast<FakeCar*>(owner);
         out.type = static_cast<std::uint32_t>(car.model->id);
         std::copy_n(car.model->transform.translation, 3, out.place);
+        copy = car.copy;
         return &car.mark;
     }
     bool IsSprite(s3d::cIS3DModelInstance* model) override { return !IsCell(model) && Model(model).look == FakeModel::kSprite; }
@@ -293,18 +294,17 @@ struct FakeMovers final : IMoverModels {
     int DrawCell(SC4DrawContext& context, scene::GroundCell& cell) override { return sc4::cSC4CellTextureModel::DrawRecord(context, cell); }
 };
 
-// What the motion log holds after the moving view's test: read back from its file.
-void CheckMotionFile(const sc4::MotionLog& log, std::size_t inView, const std::vector<FakeCar>& cars) {
+// What the motion log holds after the moving view's test: read back from its file. In the last two pictures `silent` draws nothing, and
+// `copy`, which has no owner, is the see-through copy of the last car.
+void CheckMotionFile(const sc4::MotionLog& log, std::size_t inView, const std::vector<FakeCar>& cars, const FakeModel& silent, const FakeModel& copy) {
     using Log = sc4::MotionLog;
     const std::string path = (std::filesystem::temp_directory_path() / ("motionlog-" + std::to_string(getpid()))).string();
-    const auto read = [&] {
-        std::ifstream in(path, std::ios::binary);
-        return std::string(std::istreambuf_iterator<char>(in), {});
-    };
     CHECK(log.Write(path));
-    const std::string bytes = read();
+    std::ifstream in(path, std::ios::binary);
+    const std::string bytes(std::istreambuf_iterator<char>(in), {});
+    std::filesystem::remove(path);
     std::uint32_t counts[4] = {};
-    CHECK(bytes.size() > 24 && bytes.starts_with("OCBMOTN1"));
+    CHECK(bytes.size() > 24 && bytes.starts_with("OCBMOTN2"));
     std::memcpy(counts, bytes.data() + 8, 16);
     std::vector<Log::Packet> packets(counts[0]);
     std::vector<Log::Picture> pictures(counts[1]);
@@ -320,24 +320,46 @@ void CheckMotionFile(const sc4::MotionLog& log, std::size_t inView, const std::v
         const std::uint32_t from[5] = {0, 0, 1, 1, 3};   // the packet each picture was drawn from: not the one that was left out
         for (int i = 0; i < 5; ++i) CHECK(pictures[i].packet == from[i] && (i == 0 || pictures[i].at > pictures[i - 1].at));
         const Log::Picture& first = pictures[0];
-        CHECK(first.first == 0 && first.count > 0 && first.others > 0 && first.count + first.others == inView && pictures[1].first == first.count);
-        std::set<std::uint32_t> models;
+        CHECK(first.first == 0 && first.count > 0 && first.others > 0 && pictures[1].first == first.count);
         std::set<int> looks;
-        for (std::uint32_t i = 0; i < first.count; ++i) {
-            const Log::Thing& thing = things[i];
-            const FakeCar& car = cars[thing.type - 1];
-            CHECK(models.insert(thing.type).second && thing.number == car.mark.number);   // once a picture, however many passes it has
-            CHECK(std::equal(thing.drawn, thing.drawn + 3, car.model->transform.translation) && std::equal(thing.newest, thing.newest + 3, thing.drawn));
-            CHECK((thing.handed == 1) == (car.model->look == FakeModel::kPlain));
-            looks.insert(car.model->look);
-        }
-        CHECK(looks == std::set<int>({FakeModel::kPlain, FakeModel::kSprite, FakeModel::kCalls, FakeModel::kKept}));
+        std::set<std::uint32_t> highlighted;
+        const auto check = [&](const Log::Picture& picture) {
+            std::set<std::uint32_t> models;
+            const Log::Thing* itsCopy = nullptr;
+            for (std::uint32_t i = 0; i < picture.count; ++i) {
+                const Log::Thing& thing = things[picture.first + i];
+                const FakeCar& car = cars[thing.type - 1];
+                const float* place = car.model->transform.translation;
+                CHECK(thing.number == car.mark.number && std::equal(thing.newest, thing.newest + 3, place));
+                if (thing.extra == Log::Thing::kHighlight) {   // written down, as every highlight: where, is not known
+                    CHECK(highlighted.insert(thing.type).second && std::isnan(thing.drawn[0]) && std::isnan(thing.packet[2]));
+                    continue;
+                }
+                if (thing.extra == Log::Thing::kCopy) {
+                    CHECK(!itsCopy && &car == &cars.back());
+                    itsCopy = &thing;
+                    continue;
+                }
+                CHECK(thing.extra == 0 && models.insert(thing.type).second);   // once a picture, however many passes it has
+                if (car.model == &silent) continue;   // by now
+                const float corners[3] = {place[0], 1.5f, 0.0f};   // of SpriteNow: their middle, not the car's place
+                const auto look = car.model->look;
+                if (look == FakeModel::kPlain || look == FakeModel::kSprite) CHECK(std::equal(thing.drawn, thing.drawn + 3, look == FakeModel::kPlain ? place : corners));
+                else CHECK(std::isnan(thing.drawn[0]) && std::isnan(thing.packet[0]));
+                looks.insert(look);
+            }
+            return std::pair{models, itsCopy};
+        };
+        const auto [before, none] = check(first);
+        CHECK(looks == std::set<int>({FakeModel::kPlain, FakeModel::kSprite, FakeModel::kCalls, FakeModel::kKept}) && !none);
+        CHECK(highlighted == std::set<std::uint32_t>({3}));   // of the four one has a mesh with nothing in it, and two are sprites: not drawn highlighted
+        CHECK(first.count + first.others == inView + 1);
+        highlighted.clear();
+        const auto [after, itsCopy] = check(pictures[4]);
+        CHECK(before.contains(static_cast<std::uint32_t>(silent.id)) && !after.contains(static_cast<std::uint32_t>(silent.id)) && after.size() + 1 == before.size());
+        CHECK(itsCopy && itsCopy->drawn[0] == copy.transform.translation[0] && pictures[4].others + 1 == first.others);
     }
-    CHECK(log.WriteTimes(path));
-    const std::string text = read();
-    CHECK(std::count(text.begin(), text.end(), '\n') == 6 && text.find(" left 80 ") != std::string::npos && text.find(" view 80 ") != std::string::npos);
-    std::filesystem::remove(path);
-    CHECK(!log.Write(path + "-no/such") && !log.WriteTimes(path + "-no/such"));
+    CHECK(!log.Write(path + "-no/such"));
 }
 
 // The ground textures' city: a texture per zoom for some, every third lot locked, the light of the drawing's own copy.
@@ -3843,6 +3865,8 @@ int main() {
                             link.Insert(resource, bytes);
                         }
                         for (std::size_t i = 5; i < models.size(); i += 6) models[i].texture += 1000;
+                        models[8].SetLook(FakeModel::kSilent);
+                        cars.back().copy = &models[10];
                         tickAndPublish();
                     });
                     CHECK(link.Lost() && !render->TakesStep() && !frame(false) && shown() == stepped);
@@ -3851,7 +3875,7 @@ int main() {
                     const std::string recovered = shown();
                     CHECK(recovered != stepped && frame(true) && shown() == recovered);
                     CHECK(motion.Packets() == 5 && motion.Pictures() == 5 && motion.Things() > 50 && !motion.Full());   // the one left out, the next, the turn's own
-                    CheckMotionFile(motion, inView, cars);
+                    CheckMotionFile(motion, inView, cars, models[8], models[10]);
                     motion.Stop();
                     CHECK(!motion.On() && motion.Packets() == 0);
                     for (FakeModel& m : models) m.owner = nullptr;

@@ -955,9 +955,17 @@ int main() {
         std::deque<RouteData> route;
         route.push_back(RouteData{1, 1, 1});
         route.push_back(RouteData{2, 1, 1});
+        const std::uint8_t& relocations = automaton->Mark().relocations;
+        const std::uint8_t put = relocations;
         CHECK(automaton->SetRouteInfo(route, true, false));
         CHECK(automaton->GetLookaheadDeque().empty());
         CHECK(automaton->GetSpecialRouteFlag());
+        // BeginRoute and SnapToPath put it somewhere else, and its mark says so (render/scene/MovingRow.h); a trip does not move it
+        CHECK(relocations == static_cast<std::uint8_t>(put + 1));
+        CHECK(automaton->StartTrip(&occupant, key, false) && relocations == static_cast<std::uint8_t>(put + 1));
+        automaton->SetPosition(position);
+        const std::uint8_t placed = relocations;
+        CHECK(automaton->SnapToPath() && relocations == static_cast<std::uint8_t>(placed + 1));
         automaton->SetPath(nullptr, 0, nullptr, true);
         CHECK(automaton->Release() == 0);
         info->Release();

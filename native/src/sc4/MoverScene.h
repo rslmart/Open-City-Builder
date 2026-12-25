@@ -193,6 +193,7 @@ public:
         const Entry& entry = entries_[mover - 1];
         scene::Moving& moving = picture.moving[entry.place];
         moving.kind = scene::Moving::Kind::Kept;
+        moving.shapes = entry.sent->calls.shapes;
         moving.at = static_cast<std::uint32_t>(picture.kept.size());
         picture.kept.push_back(entry.handle);
         return static_cast<int>(entry.sent->passes.size());
@@ -201,6 +202,7 @@ public:
     unsigned keptWritten = 0, keptDifferences = 0;   // over all pictures; the second one SC4_SCENECHECK's
 
     bool Met(std::size_t i) const { return entries_[i].picture == picture_; }
+    std::uint32_t Place(std::uint32_t mover) const { return entries_[mover - 1].place; }   // of one that is met
     void Publish() {
         // Over the limit of what may wait: everything is sent again. In a turn at once: the drawing is this same thread, so what it has not
         // read is read here, and no earlier baseline waits when this one is sent. The simulation thread sends it once the drawing has read
@@ -250,13 +252,16 @@ private:
     // simulation has its own thread: in lockstep nothing is drawn between two steps, and in a tutorial city there are none.
     void WritePlaces(scene::MoverPicture& picture) {
         if (platform::CitySimThreadMode() != platform::SimThreadMode::Normal) return;
-        const double begin = platform::PerfNowMs();
+        const bool measured = scene::movingMeasured.load(std::memory_order_relaxed);
+        const double begin = measured ? platform::PerfNowMs() : 0.0;
+        copies_.clear();
         for (const Ask& ask : asks_) {
             Entry& entry = entries_[ask.mover - 1];
             cIGZUnknown* owner = entry.model->GetOwner();
             if (!owner || owner == entry.noAutomaton) continue;
             scene::MovingPlace place;
-            scene::MovingMark* mark = models_.ReadPlace(owner, place);
+            const s3d::cIS3DModelInstance* copy = nullptr;
+            scene::MovingMark* mark = models_.ReadPlace(owner, place, copy);
             if (!mark) {
                 entry.noAutomaton = owner;
                 continue;
@@ -270,12 +275,23 @@ private:
                 place.number = mark->number;
                 place.relocations = mark->relocations;
                 picture.places.push_back(place);
+                if (copy) copies_.push_back({copy, mark->row + 1});
             }
             picture.moving[entry.place].row = mark->row + 1;
         }
+        for (const Copy& copy : copies_) {   // a few, while somebody drives
+            for (const Ask& ask : asks_) {
+                const Entry& entry = entries_[ask.mover - 1];
+                if (entry.model != copy.model) continue;
+                picture.moving[entry.place].row = copy.row;
+                picture.moving[entry.place].copy = true;
+            }
+        }
         picture.ticks = scene::movingTicks;
-        picture.rowsMs = platform::PerfNowMs() - begin;
+        if (measured) picture.rowsMs = static_cast<float>(platform::PerfNowMs() - begin);
     }
+    struct Copy { const s3d::cIS3DModelInstance* model; std::uint32_t row; };
+    std::vector<Copy> copies_;   // WritePlaces' own
     void ReadOther(Entry& entry, SC4DrawContext& context, bool inView, scene::MoverPicture& picture) {
         scene::Moving& moving = picture.moving[entry.place];
         entry.model->GetSortValue(moving.sortValue);   // before a sprite's refresh

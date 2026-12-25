@@ -950,6 +950,7 @@ void cSC4Airplane::AI_PursueGoal(float delta) {
     if (host->LotAt(position_) == host->LotAt(savedPosition_)) return;
     const float opacity = GetOpacity();
     if (opacity == 0.0f) {
+        ++mark_.relocations;
         position_ = savedPosition_;
         const float lengthSquared =
             velocity_.z * velocity_.z + (velocity_.x * velocity_.x + velocity_.y * velocity_.y);

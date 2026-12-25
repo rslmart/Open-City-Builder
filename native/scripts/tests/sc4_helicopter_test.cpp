@@ -745,6 +745,11 @@ int main() {
                              orientation.z * orientation.z), 1.0f);
         // The blade transform is fed to the model each frame.
         CHECK(data->rotors[1]->blade.counter > 0);
+        // Lost to a number that is none, it starts again where it was made: put there (render/scene/MovingRow.h).
+        const std::uint8_t before = helicopter->Mark().relocations;
+        data->rotors[1]->position.x = std::nanf("");
+        helicopter->UpdatePhysics(0.1f);
+        CHECK(helicopter->Position().x == helicopter->SpawnPosition().x && helicopter->Mark().relocations == static_cast<std::uint8_t>(before + 1));
         CHECK(helicopter->Shutdown());
         CHECK(helicopter->Release() == 0);
     }

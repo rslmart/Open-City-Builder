@@ -15,7 +15,23 @@ namespace {
 using sc4::cSC4Automaton;
 using scene::MovingPlace;
 
+struct Look final : sc4::IAutomatonModel {   // an automaton's hold on a model
+    s3d::cS3DModelInstance* model = nullptr;
+    void AddRef() override {}
+    void Release() override {}
+    void GetBounds(float*, float*) override {}
+    void GetTransform(cS3DTransform&) override {}
+    void SetTransform(const cS3DTransform&) override {}
+    void SetOpacity(float, bool) override {}
+    void UpdateAnimation(float) override {}
+    int GetFrame() const override { return 0; }
+    int GetFrameCount() const override { return 0; }
+    void SetZoomAndRotation(int, int) override {}
+    void SetPlayMode(s3d::PlayMode) override {}
+    s3d::cIS3DModelInstance* Instance() const override { return model; }
+};
 struct Car final : cSC4Automaton {   // a train's car: its engine drives
+    void SetGhost(sc4::IAutomatonModel* ghost) { ghost_ = ghost; }
     cSC4Automaton* engine = nullptr;
     bool pulled = true;
     cSC4Automaton* FindDrivingAutomaton() override { return pulled ? engine : nullptr; }
@@ -98,7 +114,7 @@ int main() {
         for (const auto without : {platform::SimThreadMode::Off, platform::SimThreadMode::Lockstep}) {
             mode = without;
             const scene::MoverPicture& picture = scene.Picture();
-            CHECK(picture.places.empty() && picture.moving.size() == 6 && car->Mark().number == 0 && tree.asked == 0 && picture.rowsMs == 0.0);
+            CHECK(picture.places.empty() && picture.moving.size() == 6 && car->Mark().number == 0 && tree.asked == 0 && picture.rowsMs == 0.0f);
             for (const scene::Moving& moving : picture.moving) CHECK(moving.row == 0);
         }
 
@@ -107,7 +123,21 @@ int main() {
         const scene::MoverPicture* picture = &scene.Picture();
         CHECK(picture->places.size() == 3 && picture->number == 3 && picture->ticks.count == 41 && picture->ticks.at == 1234.5);
         const std::uint32_t rows[6] = {1, 0, 2, 1, 0, 3};
-        for (std::size_t i = 0; i < 6; ++i) CHECK(picture->moving[i].row == rows[i]);
+        for (std::size_t i = 0; i < 6; ++i) CHECK(picture->moving[i].row == rows[i] && !picture->moving[i].copy);
+        // What the rows took is only measured for the motion log.
+        CHECK(picture->rowsMs == 0.0f);
+        scene::movingMeasured = true;
+        CHECK(scene.Picture().rowsMs > 0.0f);
+        scene::movingMeasured = false;
+        // The see-through copy in U-Drive has no owner: it goes with the automaton that made it, though it is met before it.
+        Look ghost;
+        ghost.model = scene.things[4]->model;
+        wagon->SetGhost(&ghost);
+        picture = &scene.Picture();
+        CHECK(picture->places.size() == 3 && picture->moving[4].row == 3 && picture->moving[4].copy && !picture->moving[5].copy);
+        wagon->SetGhost(nullptr);
+        picture = &scene.Picture();
+        CHECK(picture->moving[4].row == 0 && !picture->moving[4].copy);
         const std::uint32_t number = car->Mark().number;
         const std::uint8_t put = car->Mark().relocations;
         CHECK(number != 0 && other->Mark().number > number && wagon->Mark().number > other->Mark().number);

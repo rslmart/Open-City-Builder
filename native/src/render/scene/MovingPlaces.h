@@ -1,5 +1,5 @@
-// Where the automata are drawn between two steps (built-in mod "simthread", port). Not connected yet: only the motion log (sc4/MotionLog.h)
-// runs it, to time it, and scripts/tests/render_movingplaces_test.cpp replays packet times against it.
+// Where the automata are drawn between two steps (built-in mod "simthread", port). Not connected yet: only
+// scripts/tests/render_movingplaces_test.cpp runs it, over what the script word `motionlog` recorded, and compares other rules with it.
 //
 // A step's packet has a row per automaton (MovingRow.h). Each goes from where it is drawn when the packet is taken to its new place, all by one
 // fraction of one time (MovingTime). Nothing is carried further than its newest place, so nothing runs back by itself.
@@ -15,60 +15,35 @@
 
 namespace scene {
 
-// How long the way of a step is drawn. More than one, until the packet times of real cities have decided (render_movingplaces_test.cpp).
-struct MovingRule {
-    enum class By : std::uint8_t {
-        Mean,      // `share` of the mean of the last four times between two packets, from when it is taken
-        Longest,   // the same of the longest of the four
-        Stamp,     // it is there `ms` after its step's time stamp
-        Wait,      // the same, but with what was needed lately: the longest of the last four waits from a stamp to the next packet, and `ms` more
-    };
-    By by = By::Wait;
-    float share = 1.0f;
-    float ms = 10.0f;
-};
-
+// How long the way of a step is drawn: it is there as long after the step's time stamp as was needed lately, the longest of the last four waits
+// from a stamp to the next packet, and a little more. That grows at once and falls slowly: then nothing drives much faster than it does.
 class MovingTime {
 public:
+    static constexpr double kMore = 10.0, kFalls = 0.1;           // ms; ms in a ms
     static constexpr double kShortest = 33.0, kLongest = 250.0;   // ms
     static constexpr double kAnew = 500.0;                        // a longer gap (a pause, a load) says nothing about the next one
 
-    explicit MovingTime(MovingRule rule = {}) : rule_(rule) {}
-    void Clear() { *this = MovingTime(rule_); }
-
     // The packet of another step is taken; stamp: when that step moved things, by the same clock.
     void Step(double now, double stamp) {
-        if (any_ && now - taken_ <= kAnew) last_[count_++ % 4] = {now - taken_, now - stamp_};
-        const std::size_t kept = std::min<std::size_t>(count_, 4);
-        double sum = 0.0, longest = 0.0, wait = 0.0;
-        for (std::size_t i = 0; i < kept; ++i) {
-            sum += last_[i].between;
-            longest = std::max(longest, last_[i].between);
-            wait = std::max(wait, last_[i].wait);
+        const double gap = now - taken_;
+        if (!any_) {
+            delay_ = 100.0 + now - stamp;
+        } else if (gap > kAnew) {   // the things are far from where they were: they get the longest time to come there
+            delay_ = kLongest;
+        } else {
+            waits_[count_++ % 4] = now - stamp_;
+            delay_ = std::max(*std::max_element(waits_, waits_ + 4) + kMore, delay_ - kFalls * gap);
         }
-        if (kept == 0) sum = longest = 100.0, wait = 100.0 + now - stamp;   // the first one
-        const double mean = sum / static_cast<double>(std::max<std::size_t>(kept, 1));
-        switch (rule_.by) {
-            case MovingRule::By::Mean: end_ = now + std::clamp(rule_.share * mean, kShortest, kLongest); break;
-            case MovingRule::By::Longest: end_ = now + std::clamp(rule_.share * longest, kShortest, kLongest); break;
-            case MovingRule::By::Stamp: end_ = std::max(stamp + rule_.ms, now + kShortest); break;
-            case MovingRule::By::Wait:   // it grows at once and falls slowly: then nothing drives much faster than it does. After a long gap the
-                // things are far from where they were: they get the longest time to come there
-                delay_ = any_ && now - taken_ > kAnew ? kLongest
-                                                      : std::clamp(rule_.share * wait + rule_.ms, any_ ? delay_ - 0.1 * (now - taken_) : 0.0, kLongest);
-                end_ = std::max(stamp + delay_, now + kShortest);
-                break;
-        }
+        delay_ = std::min(delay_, kLongest);
         start_ = taken_ = now;
+        end_ = std::max(stamp + delay_, now + kShortest);
         stamp_ = stamp;
         any_ = true;
     }
     float Fraction(double now) const { return now >= end_ ? 1.0f : now <= start_ ? 0.0f : static_cast<float>((now - start_) / (end_ - start_)); }
 
 private:
-    struct Gap { double between = 0.0, wait = 0.0; };
-    MovingRule rule_;
-    Gap last_[4];
+    double waits_[4] = {};
     std::size_t count_ = 0;
     bool any_ = false;
     double taken_ = 0.0, stamp_ = 0.0, start_ = 0.0, end_ = 0.0, delay_ = 0.0;
@@ -88,17 +63,12 @@ struct MovingShift {
     }
 };
 
-class MovingPlaces {
+template <class Time>   // MovingTime; the test has others
+class MovingPlacesBy {
 public:
     static constexpr float kJump = 64.0f;   // metres (four cells): a longer way in one step was not driven
 
-    explicit MovingPlaces(MovingRule rule = {}) : time_(rule) {}
-    void Clear() {   // another city: the numbers go on, but nothing of it is near
-        time_.Clear();
-        things_.clear();
-        table_.clear();
-        any_ = false;
-    }
+    explicit MovingPlacesBy(Time time = {}) : time_(time) {}
 
     // A packet is taken. `ticks` is its count of animation ticks (MovingTicks): one with the count of the packet before is the same step seen by
     // another view, so everything goes on as it was.
@@ -154,7 +124,6 @@ public:
         }
         return shift;
     }
-    std::size_t Bytes() const { return (things_.capacity() + before_.capacity()) * sizeof(Thing) + table_.capacity() * sizeof(std::uint32_t); }
 
 private:
     struct Thing {
@@ -189,11 +158,12 @@ private:
         return nullptr;
     }
 
-    MovingTime time_;
+    Time time_;
     std::vector<Thing> things_, before_;
     std::vector<std::uint32_t> table_;   // by number: 1 + the place in things_
     std::uint32_t ticks_ = 0;
     bool any_ = false;
 };
+using MovingPlaces = MovingPlacesBy<MovingTime>;
 
 }  // namespace scene

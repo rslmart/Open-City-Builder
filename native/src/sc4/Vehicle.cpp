@@ -718,8 +718,10 @@ void cSC4Vehicle::SetPath(ITrafficAutomatonOccupant* occupant, std::uint32_t pat
 // no remaining distance is stored, or a first interpolation by min(safe distance, remaining) along the path from its
 // first point; the segment direction (averaged with the previous one) places the vehicle half a radius off the start.
 bool cSC4Vehicle::StartTrip(ITrafficAutomatonOccupant* occupant, std::uint32_t key, bool param3) {
+    const cS3DVector3 end = path_ && !path_->empty() ? path_->back() : pathPos_;
     const bool result = cSC4TrafficAutomaton::StartTrip(occupant, key, param3);
     if (!result || !path_ || CheckAutomataFlag(kAutomataFlagIgnorePaths)) return result;
+    MarkGap(end);
     if (pathRemaining_ <= 0.0f) {
         if (pathInfo_) pathInfo_->SnapPointToPath(pathPos_, path_);
         return result;
@@ -758,6 +760,12 @@ bool cSC4Vehicle::StartTrip(ITrafficAutomatonOccupant* occupant, std::uint32_t k
     prevOrient_ = direction;
     SetAutomataFlag(kTrafficFlagStopped, false);
     return result;
+}
+
+// Port, for the pictures' rows: the next path begins where the last one ended, or a lane beside it. Farther off (half a cell) it was put
+// there: behind a tunnel, or on another road.
+void cSC4Vehicle::MarkGap(const cS3DVector3& end) {
+    if (Distance3(end, path_->front()) > 8.0f) ++mark_.relocations;
 }
 
 // 0x1000dccae (Mac i386 0x000a5310): the vehicle's own safe distance, measured from its *path* position (+0x3b4).

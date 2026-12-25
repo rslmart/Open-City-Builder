@@ -1334,6 +1334,7 @@ void cSC4Helicopter::UpdatePhysics(float delta) {
         for (int column = 0; column < 3 && !invalid; ++column) invalid = !IsFinite(rotor->body.rotation[row][column]);
     }
     if (invalid) {
+        ++mark_.relocations;
         position_ = spawnPosition_;
         orientation_ = kAircraftModelFacing;
         PhysicsInit(data, position_);

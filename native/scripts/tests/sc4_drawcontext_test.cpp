@@ -1219,6 +1219,25 @@ int main() {
             CHECK(driver.interleaved.size() == 1 && std::memcmp(driver.interleaved[0].data, replayed ? "of the first" : "of a new one", 12) == 0);
         }
 
+        // whether something was drawn, or only states set
+        for (int what = 0; what < 4; ++what) {
+            Driver driver;
+            driver.stride = 4;
+            SC4DrawContext dc;
+            dc.SetDriver(&driver);
+            SC4DrawContext::Tape tape;
+            dc.RecordOn(&tape, false);
+            char vertices[9 * 4] = {};
+            MeshFixture mesh;
+            mesh.vertices.count = 9;
+            mesh.vertices.data = vertices;
+            if (what == 1) mesh.draws.end = mesh.draws.begin;
+            dc.SetDepthOffset(1);
+            if (what == 1 || what == 2) dc.RenderMesh(mesh.mesh);
+            if (what == 3) dc.DrawPrims(0, 10, 3, vertices);
+            CHECK(tape.shapes == (what >= 2) && tape.Trimmed().shapes == tape.shapes);
+        }
+
         // the check's sum (SC4_SCENECHECK) moves with every argument, not with a record's count of references or a transform's of changes
         {
             struct Arguments {

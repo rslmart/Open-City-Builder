@@ -825,6 +825,16 @@ int main() {
         CHECK(plane->PushState(0x34, nullptr, -1.0f, false, 0, 0, nullptr));
         plane->AI_PursueGoal(0.1f);
         CHECK(plane->GetBehavior() != 0x34);
+        // on the ground of another lot than its own: faded out it is put back there, and its mark says so (render/scene/MovingRow.h)
+        const float away[3] = {plane->SavedPosition().x + 100.0f, 0.0f, 0.0f};
+        plane->SetPosition(away);
+        plane->SetAirplaneState(static_cast<AirplaneState>(0));
+        f.aircraftHost.savedLotX = plane->SavedPosition().x;
+        f.aircraftHost.lotHere = &f;
+        const std::uint8_t before = plane->Mark().relocations;
+        plane->OpacityTween() = AutomatonTween{0.0f, 0.0f, 0.0f, 0.0f};
+        plane->AI_PursueGoal(0.1f);
+        CHECK(plane->Position().x == plane->SavedPosition().x && plane->Mark().relocations == static_cast<std::uint8_t>(before + 1));
         CHECK(plane->Release() == 0);
     }
 

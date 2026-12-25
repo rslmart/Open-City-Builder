@@ -69,6 +69,7 @@
 #include "sc4/Occupant.h"
 
 class cIGZCommandParameterSet;   // global scope (gz/CommandParameterSet.h)
+namespace s3d { class cIS3DModelInstance; }
 
 namespace sc4 {
 
@@ -205,6 +206,7 @@ public:
     virtual void SetFrame(int) {}                                   // slot 0xe8 (cS3DModelInstanceAnimated::SetFrame)
     virtual void SetZoomAndRotation(int zoom, int rotation) = 0;    // slot 0xd8
     virtual void SetPlayMode(s3d::PlayMode mode) = 0;
+    virtual s3d::cIS3DModelInstance* Instance() const { return nullptr; }   // port: the one the renderer has
     virtual void SetOwner(cIGZUnknown* owner) { (void)owner; }      // cIS3DModelInstance slot 0x10 (held reference)
     virtual void SetProperties(int properties) { (void)properties; }   // cIS3DModelInstance slot 0x70 (i386 0x38)
     virtual float GetOpacity() const { return 1.0f; }               // slot 0x78: the draw attributes' opacity (+0x10)

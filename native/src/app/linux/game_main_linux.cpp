@@ -3783,17 +3783,17 @@ int RunScenario(const std::string& path) {
                 std::printf("modelloader: idle after %d frames, %.0f ms\n", frames, NowMs() - began);
             }
             native::NativeModelLoaderReport();
-        } else if (command == "motionlog") {   // motionlog N [THINGS]: from now on, the packets the drawing takes and N pictures' automata (0: the packets
-            // alone); motionlog write FILE: all of it, for motioncheck.py; motionlog times FILE: the packets' times, as text. Both end it.
+        } else if (command == "motionlog") {   // motionlog N [THINGS]: from now on, the packets the drawing takes and N pictures with their automata;
+            // motionlog write FILE: all of it, for motioncheck.py and render_movingplaces_test.cpp, and the end
             std::string what, file; words >> what >> file;
-            if (what == "write" || what == "times") {
-                const bool good = what == "write" ? sc4::motionLog.Write(file) : sc4::motionLog.WriteTimes(file);
+            if (what == "write") {
+                const bool good = sc4::motionLog.Write(file);
                 std::printf("motionlog: %s %s, %zu packets, %zu pictures, %zu things%s\n", good ? "wrote" : "CANNOT WRITE", file.c_str(), sc4::motionLog.Packets(),
                             sc4::motionLog.Pictures(), sc4::motionLog.Things(), sc4::motionLog.Full() ? ", it ran full" : "");
                 sc4::motionLog.Stop();
                 if (!good) return 4;
             } else {
-                const long pictures = std::clamp(std::strtol(what.c_str(), nullptr, 10), 0l, 20000l), things = std::strtol(file.c_str(), nullptr, 10);
+                const long pictures = std::clamp(std::strtol(what.c_str(), nullptr, 10), 1l, 20000l), things = std::strtol(file.c_str(), nullptr, 10);
                 sc4::motionLog.Start(static_cast<std::size_t>(pictures), static_cast<std::size_t>(things > 0 ? things : pictures * 2000));
             }
         } else if (command == "simprofile") {   // simprofile [reset]: the simulator's per-agent times since the last reset (SC4_SIMPROFILE=1)
