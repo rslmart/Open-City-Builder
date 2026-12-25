@@ -7,6 +7,7 @@
 
 #include <SDL3/SDL.h>
 #include "app/NativeViewFilterSet.h"
+#include "platform/ToolEvents.h"
 #include "platform/Unwired.h"
 
 #include "sc4/Render3D.h"   // first: its filter forward declaration must not meet sc4/OccupantManager.h's first
@@ -47,6 +48,8 @@ namespace native {
 std::uint32_t NativeFshTexture(std::uint32_t group, std::uint32_t instance);   // app/NativeModelMaker.cpp
 namespace {
 using namespace sc4;
+
+std::string g_brought;   // what the simulation thread may paste (BringClipboard); the city's
 
 bool Trace() {
     static const bool on = std::getenv("SC4_SIGNDEBUG") != nullptr;
@@ -151,6 +154,7 @@ struct SignHost final : ISignToolHost {
     void PlaySound(std::uint32_t group, std::uint32_t id) override { PostSoundSystemEvent(group, id); }   // the group is the sound event (start)
     cIGZMessageServer* MessageServer() override { return SL::spMS; }
     bool ClipboardText(cIGZString& out) override {   // the system clipboard (the text edits' paste reads the same)
+        if (platform::OnSimThread()) return !g_brought.empty() && (out.AssignFromCString(g_brought.c_str()), true);
         if (!SDL_HasClipboardText()) return false;
         char* text = SDL_GetClipboardText();
         if (!text) return false;
@@ -159,6 +163,15 @@ struct SignHost final : ISignToolHost {
         return true;
     }
 };
+
+}  // namespace
+// The main thread, before it sends the key that pastes: the window system's clipboard is not the simulation thread's to read.
+void BringClipboard() {
+    char* text = SDL_HasClipboardText() ? SDL_GetClipboardText() : nullptr;
+    platform::CityCall([brought = std::string(text ? text : "")] { g_brought = brought; });
+    SDL_free(text);
+}
+namespace {
 
 // cS3DTextureBinding of a frame / post texture: the driver texture stays in the process cache.
 class FrameTexture final : public ISignpostTextureBinding {

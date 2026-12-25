@@ -62,12 +62,12 @@ void Push(int x) { ToolEventQueue().Push({ToolEventKind::Move, x, 0, 0}); }
 int main() {
     setenv("SC4_PERFLOG", "/dev/null", 1);   // before anyone asks: FinishedAt is stamped only with the log on
     MarkMainThread();
-    const ToolState state{0xa766c101, 3, true, false, true, false, true, "tool:pan", "tool:sign", "tool:life"};
+    const ToolState state{0xa766c101, 3, true, false, true, false, true, true, "tool:drive", "tool:query", "tools"};
     ToolEventQueue().Publish(state);
     CHECK(ToolEventQueue().State() == state);
 
     // the closed list: a name on it passes the thread check, another stops the program
-    CHECK(LeftAllowed("tool:network") && LeftAllowed("window:2988bc85") && LeftAllowed("window:0c525b9e") && LeftAllowed("keys") && !LeftAllowed("command") && !LeftAllowed("window:00000000"));
+    CHECK(LeftAllowed("tool:network") && LeftAllowed("window:2988bc85") && LeftAllowed("window:0c525b9e") && LeftAllowed("keys") && !LeftAllowed("scroll") && !LeftAllowed("command") && !LeftAllowed("window:00000000"));
     const auto passes = [](const char* name) {
         const pid_t child = fork();
         if (child == 0) {
@@ -239,13 +239,13 @@ int main() {
             ToolEventQueue().Push({ToolEventKind::UpL, 97, 0, 0});
             CHECK(Wait([&] { return ToolEventQueue().WaitsForTurn(); }));
         }
-        ToolEventQueue().Refused("tool:sign");
+        ToolEventQueue().Refused("tool:drive");
         CHECK(look(PerfNowMs()).empty());
         Sleep(40);
         fake.Hand();
         fake.refuses = false;
         std::vector<std::string> lines = look(PerfNowMs());
-        CHECK(lines.size() == 1 && lines[0].find("input click left up ms=") == 0 && lines[0].find(" for=tool:sign") != std::string::npos);
+        CHECK(lines.size() == 1 && lines[0].find("input click left up ms=") == 0 && lines[0].find(" for=tool:drive") != std::string::npos);
         // a handler's dialog is all that the player waits for: the event ends there, whatever is still open
         times.Taken(InputTimes::Click, "right down", base, base);
         ToolEventQueue().Push({ToolEventKind::DownL, 98, 0, 0});

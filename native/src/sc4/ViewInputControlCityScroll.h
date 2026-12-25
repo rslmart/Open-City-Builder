@@ -43,7 +43,6 @@ public:
     bool OnMouseUpR(int, int, std::uint32_t) override { EndInput(); return true; }   // @ 0x1002c15b6
     bool OnMouseMove(int x, int y, std::uint32_t modifiers) override;       // @ 0x1002c15c8
     bool IsSelfScrollingView() override { return true; }                    // @ 0x1002c1b6c
-    const char* LeftName() const override { return "tool:pan"; }   // platform/LeftAllowed.h
     void SetMouseScroll(int x, int y) {                                     // @ 0x1002c1930
         pressX_ = x;
         pressY_ = y;
@@ -58,7 +57,8 @@ private:
     static ICityScrollHost* g_scrollHostForInline() { return CityScrollHost(); }
     bool pressImageLoaded_ = false;          // +0x50 (the original keeps the loaded picture there; the window is made with it)
     bool moved_ = false;                     // +0x4c
-    bool selfScrolling_ = false;             // +0x4d
+    // +0x4d. Port (built-in mod "simthread"): true, the view keeps this one beside its stack, with the capture (cSC4View3DWin::BeginPan).
+    bool selfScrolling_ = false;
     std::uint32_t deadZone_ = 12;            // +0x58
     std::uint32_t fullSpeed_ = 80;           // +0x5c
 };

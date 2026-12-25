@@ -1,4 +1,5 @@
 #include "sc4/ViewInputControlCityScroll.h"
+#include "platform/ToolEvents.h"
 #include "platform/Unwired.h"
 
 #include <cmath>
@@ -21,7 +22,7 @@ bool cSC4ViewInputControlCityScroll::Init() {
         moved_ = false;
         ReadTunableValues();
         cSC4ViewInputControl::Init();
-        selfScrolling_ = false;   // vslot 0xc8; the native graphics system never scrolls by itself
+        selfScrolling_ = platform::BesideSimThread();   // vslot 0xc8; the native graphics system never scrolls by itself
         if (!selfScrolling_) SetCapture();
     }
     return true;
@@ -47,7 +48,7 @@ void cSC4ViewInputControlCityScroll::EndInput() {
         g_host->ScrollStop();
         g_host->RemovePressPoint();
     }
-    cSC4ViewInputControl::EndInput();
+    if (!selfScrolling_) cSC4ViewInputControl::EndInput();   // which ends the tool on top of the stack
 }
 
 bool cSC4ViewInputControlCityScroll::OnMouseMove(int x, int y, std::uint32_t modifiers) {

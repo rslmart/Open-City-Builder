@@ -854,6 +854,14 @@ struct StubView3DWin final : IView3DWinHost {
         return render && render->ScrollsFreely();
     }
     bool ScrollView(float angle, float distance) override { return native::CityRenderer()->ScrollView(angle, distance); }
+    bool PictureLook(float (&look)[3]) override {
+        const sc4::cSC43DRender* render = native::CityRenderer();
+        return render && render->PictureLook(look);
+    }
+    void SeenAt(const float (&look)[3], int& x, int& y) override {
+        if (const sc4::cSC43DRender* render = native::CityRenderer()) render->SeenAt(look, x, y);
+    }
+    void BringClipboard() override { native::BringClipboard(); }
     int DrawnZoom() override { return native::CityRenderer()->GetCameraControl()->Zoom(); }
     bool AskedView(int& zoom, int& rotation) override {
         sc4::cSC43DRender* render = native::CityRenderer();

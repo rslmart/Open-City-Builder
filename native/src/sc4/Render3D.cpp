@@ -686,6 +686,23 @@ bool cSC43DRender::ScrollView(float angle, float distance) {
     if (now.x != before.x || now.y != before.y || now.z != before.z) MailTarget();
     return scrolled;
 }
+bool cSC43DRender::PictureLook(float (&look)[3]) const {
+    if (!drawnControl_) return false;
+    const cS3DVector3& at = drawnControl_->ViewTarget();
+    look[0] = at.x, look[1] = at.y, look[2] = at.z;
+    return true;
+}
+// While the view scrolls the city's camera is at the newest place, ahead of what a click was made on. Without a perspective the two pictures
+// differ by a shift.
+void cSC43DRender::SeenAt(const float (&look)[3], int& x, int& y) const {
+    if (!camera_ || !cameraControl_) return;
+    const cS3DVector3 seen{look[0], look[1], look[2]}, &now = cameraControl_->ViewTarget();
+    if (seen.x == now.x && seen.y == now.y && seen.z == now.z) return;
+    cS3DVector3 from{}, to{};
+    if (!camera_->Project(now, from) || !camera_->Project(seen, to)) return;
+    x += static_cast<int>(std::lround(to.x - from.x));
+    y += static_cast<int>(std::lround(to.y - from.y));
+}
 void cSC43DRender::LookFreely(const cS3DVector3& target) {
     drawnControl_->SetViewTargetPosition(target);
     MailTarget();

@@ -11,7 +11,10 @@
 #include <string>
 #include <vector>
 
+#include "city_owner.h"
 #include "fake_winmgr2.h"
+#include "platform/MainThread.h"
+#include "platform/ToolEvents.h"
 #include "gz/CheatCodeManager.h"
 #include "gz/WinMgrBase.h"
 #include "gz/WinCtrlFactory.h"
@@ -609,6 +612,26 @@ int main() {
     CHECK(f.host.server.sent[0].type == kWinSC4AppMsgFocusChange);
     CHECK(f.host.server.sent[0].hasData1 && f.host.server.sent[0].data1 == 1);
     window->DoMessage(focus);   // still falls through to cGZWin::DoMessage (a second broadcast)
+    {   // without the city (built-in mod "simthread") the broadcast waits for whoever has it: the sound managers are the city's
+        struct Hooks final : platform::CityWorkerHooks {
+            bool CanTick() override { return false; }
+            double MsUntilTick() override { return 0; }
+            std::uint32_t Tick(std::uint32_t) override { return 0; }
+            void HandleToolEvents() override {
+                platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return !platform::OnMainThread(); }, [](const platform::ToolEvent& e) { e.call(); });
+            }
+        } hooks;
+        platform::MarkMainThread();
+        const std::size_t sent = f.host.server.sent.size();
+        platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
+        platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [&] { CHECK(f.host.server.sent.size() == sent); }});
+        {
+            const platform::CityReleaseWindow free;
+            window->DoMessage(focus);
+        }
+        CHECK(LetTheOwner([] { return platform::ToolEventQueue().Empty(); }) && f.host.server.sent.size() == sent + 1);
+        platform::CityShutdownRelease();
+    }
 
     // ---- the command message (cIGZMessage2*): the cheat-code entry dialog is run modally and destroyed
     auto* message = new cRZMessage2Standard();

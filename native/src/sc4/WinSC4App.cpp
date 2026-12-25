@@ -8,6 +8,7 @@
 #include "gz/WinMgrBase.h"
 #include "gz/cGZMessageServer2.h"
 #include "platform/CityLock.h"
+#include "platform/ToolEvents.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/View3DWin.h"
 #include "sc4/WinRegionScreen.h"
@@ -243,12 +244,10 @@ bool cWinSC4App::DoMessage(cGZMessage& message) {   // @ 0x1006cc584
         if (app_ && host_) host_->AppFocus(message.param1 != 0);   // cSC4App vslot 0xe8
         if (host_) {
             if (cIGZMessageServer2* server = host_->MessageServer2()) {
-                auto* forwarded = new cRZMessage2Standard();
-                forwarded->AddRef();
+                cRZAutoRefCount<cRZMessage2Standard> forwarded(new cRZMessage2Standard());
                 forwarded->SetType(kWinSC4AppMsgFocusChange);   // 0x28
                 forwarded->SetData1(message.param1);            // 0x58
-                server->MessageSend(forwarded);                 // vslot 0x18
-                forwarded->Release();
+                platform::CityCall([server, forwarded] { server->MessageSend(forwarded.get()); });   // vslot 0x18; port (simthread): the sound managers are the city's
             }
         }
         // Falls through to cGZWin::DoMessage (the original has no return in this branch).

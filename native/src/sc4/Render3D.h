@@ -722,6 +722,8 @@ public:
     bool MayHandOver() const { return kept_ || !KeepsPictures(); }   // after a load: there is one, or there never will be
     bool ScrollsFreely() const;                         // main thread, for the next
     bool ScrollView(float angle, float distance);       // ScrollByViewportAngle
+    bool PictureLook(float (&look)[3]) const;           // main thread: where the picture on screen looks; false: there is no such view
+    void SeenAt(const float (&look)[3], int& x, int& y) const;   // with the city: a point of a picture that looked there, on the view of now
     void LookFreely(const cS3DVector3& target);         // SetViewTargetPosition, the same way (a test script's `look`)
     bool ViewWaits(bool scroll = true);                 // what was asked of the view is not the city's yet, or not the picture's
     bool ShowsCityView() const { return cityView_ == shownView_; }   // the picture's zoom and rotation are the city's

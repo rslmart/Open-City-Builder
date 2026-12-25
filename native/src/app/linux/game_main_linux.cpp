@@ -1268,7 +1268,8 @@ std::uint32_t MainCauses() {
     const sc4::cSC43DRender* render = native::CityRenderer();
     const auto bit = [](bool on, platform::TurnCause cause) { return on ? platform::Bit(cause) : 0u; };
     platform::ToolEvents& tools = platform::ToolEventQueue();
-    return bit(native::HeldWantsCity() || tools.WaitsForTurn() || tools.AwaitsMain(), Input) |
+    const bool centre = native::HeldWantsCity() && native::g_heldFor == native::kCentres;
+    return bit(centre, Centre) | bit(!centre && (native::HeldWantsCity() || tools.WaitsForTurn() || tools.AwaitsMain()), Input) |
            bit(view && view->NeedsTurn(), Scroll) |
            bit(gMgr->MessagesWantCity(), Asked) |
            bit(native::WindowTickWaits(), Ticks) | (render ? render->DrawingCauses() : 0);
@@ -2302,6 +2303,9 @@ cGZMessage InputMessage(const SDL_Event& e) {
     std::uint32_t type = 0, buttons = native::g_buttons;
     float x = 0, y = 0;
     switch (e.type) {
+    case SDL_EVENT_WINDOW_FOCUS_GAINED: case SDL_EVENT_WINDOW_FOCUS_LOST:
+        if (const cSC4App* app = native::BootApplication(); app && app->PausesOnFocus(e.type == SDL_EVENT_WINDOW_FOCUS_GAINED)) type = 0x4348b111;
+        break;
     case SDL_EVENT_KEY_DOWN: type = kGZMsgKeyDown; break;
     case SDL_EVENT_KEY_UP: type = kGZMsgKeyUp; break;
     case SDL_EVENT_TEXT_INPUT: type = kGZMsgCharacter; break;

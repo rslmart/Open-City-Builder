@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -20,6 +21,7 @@
 
 #include "gz/cGZMessageServer2.h"
 #include "input_pump_fake.h"
+#include "sc4/ViewInputControlCityScroll.h"
 #include "platform/LeftAllowed.h"
 #include "platform/MainSide.h"
 #include "platform/MainThread.h"
@@ -1120,8 +1122,13 @@ struct FakeHost final : IView3DWinHost {
         return toolToCreate;
     }
     cSC4ViewInputControl* CreateLevelTerrainTool() override { return toolToCreate; }
-    cSC4ViewInputControl* CreateCityScrollTool() override { return toolToCreate; }
-    void CityScrollSetMouseScroll(cSC4ViewInputControl*, int x, int y) override {
+    bool scrolls = false;   // the game's own scroll control (TestPan)
+    cSC4ViewInputControl* CreateCityScrollTool() override { return scrolls ? new cSC4ViewInputControlCityScroll() : toolToCreate; }
+    std::atomic<int> look{-1};
+    bool PictureLook(float (&at)[3]) override { return look >= 0 && (at[0] = static_cast<float>(look), true); }
+    void SeenAt(const float (&at)[3], int& x, int&) override { x += static_cast<int>(at[0]); }
+    void CityScrollSetMouseScroll(cSC4ViewInputControl* control, int x, int y) override {
+        if (scrolls) static_cast<cSC4ViewInputControlCityScroll*>(control)->SetMouseScroll(x, y);
         ++cityScrollSets;
         lastScrollX = x;
         lastScrollY = y;
@@ -1219,8 +1226,9 @@ struct ControlLog {
     bool handleDownL = false, handleDownR = false, handleUpL = false, handleUpR = false, handleMove = false;
     bool selfScrolling = false;
     bool initResult = true;
-    bool hovers = false, presses = false, captures = false, stacks = false, hearsKeys = false;
+    bool hovers = false, presses = false, captures = false, stacks = false, hearsKeys = false, hearsChars = false;
     int refusedX = -1;
+    std::uint32_t cursor = 0;
     const char* leftName = nullptr;
     std::string heard;   // of the left button, and from which thread
     bool tellsKeys = false;  // ... and with which modifier keys and mouse buttons
@@ -1231,10 +1239,11 @@ struct ControlLog {
         heard += ' ';
     }
     std::function<bool()> pick;   // asked at the release
+    std::function<void()> pressed;
     int held = 0;   // activations and deactivations while the data view was held
 };
 struct TestControl final : cSC4ViewInputControl {
-    explicit TestControl(ControlLog& log) : log_(log) {}
+    explicit TestControl(ControlLog& log) : log_(log) { cursorId_ = log.cursor; }
     bool Init() override {
         ++log_.inits;
         if (!log_.initResult) return false;
@@ -1244,7 +1253,8 @@ struct TestControl final : cSC4ViewInputControl {
     bool Shutdown() override { ++log_.shutdowns; return true; }
     void Activate() override { ++log_.activations; log_.held += gDataViewHolds; }
     void Deactivate() override { ++log_.deactivations; log_.held += gDataViewHolds; }
-    bool OnCharacter(char) override { ++log_.characters; return log_.handleCharacter; }
+    bool OnCharacter(char c) override { ++log_.characters; if (log_.hearsChars) log_.Hear(c < 0x20 ? "control" : std::string(1, c).c_str()); return log_.handleCharacter; }
+    bool HearsCharacters() override { return log_.hearsChars; }
     bool OnKeyDown(std::uint32_t key, std::uint32_t) override {
         ++log_.keysDown; log_.keys.push_back(key); log_.Hear("key"); return log_.handleKeyDown;
     }
@@ -1255,6 +1265,7 @@ struct TestControl final : cSC4ViewInputControl {
     bool OnMouseDownL(int x, int, std::uint32_t) override {
         ++log_.downL;
         log_.Hear("down");
+        if (log_.pressed) log_.pressed();
         if (log_.captures && x < 300) SetCapture();   // beyond: nothing picked
         return log_.handleDownL;
     }
@@ -1378,7 +1389,7 @@ struct RealMgr final : gz::cGZWinMgrBase {
         if (modal) modal();
         return 0;
     }
-    void Mouse(std::uint32_t type, int x) { cGZMessage m{type, std::uint64_t(x), 10, 0}; ProcessMouseMessage(m); }
+    void Mouse(std::uint32_t type, int x, std::uint64_t buttons = 0) { cGZMessage m{type, std::uint64_t(x), 10, buttons << 16}; ProcessMouseMessage(m); }
 };
 struct HoverPanel final : cGZWin {
     ControlLog& log;
@@ -1407,7 +1418,7 @@ void TestDragOverPanel(ToolThread& hooks, IView3DWinHost* host) {
     {
         const platform::CityReleaseWindow free;
         mgr.Mouse(kGZMsgMouseDownL, 10);
-        mgr.Mouse(kGZMsgMouseMove, 700);
+        mgr.Mouse(kGZMsgMouseMove, 700, 0x10);
         CHECK(mgr.GZGetCapture() == city->AsIGZWin());
         mgr.Mouse(kGZMsgMouseUpL, 700);
         CHECK(!mgr.GZGetCapture() && mgr.posted.size() == 1 && log.heard.empty());   // the panel's move is posted, for a turn
@@ -1503,6 +1514,166 @@ void TestToolEventEntry(cSC4View3DWin& view, ToolThread& hooks) {
 }
 // The one line of input (platform/ToolEvents.h) through the game's own pump (native::InputPump), line, gate, window manager, dialog loop, view,
 // teardown and simulation thread. The window system's queue is the test's (input_pump_fake.h).
+bool Same(const std::string& got, const std::string& want) { return got == want || (std::printf("got \"%s\", want \"%s\"\n", got.c_str(), want.c_str()), false); }
+// The host's PumpEvents and Frame: what no free path takes, and what an event left for this thread, with the city taken by name.
+void InputFrame() {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    fakeinput::Pump();
+    const platform::NestScope nest;
+    if (native::FreeOfCity() && (native::HeldWantsCity() || platform::ToolEventQueue().AwaitsMain()))
+        native::TakeCityFor("left:keys", &native::HandleToolEvents, nullptr, [] { fakeinput::Release(); native::ActiveWinMgr()->Pump(); },
+                            &native::PublishToolState);
+    if (platform::CityBeginFrame(true, false)) native::HandleToolEvents(), fakeinput::Drain();   // the first frame has the city still
+    else platform::ToolReplyQueue().Run();
+    platform::CityEndFrame();
+    platform::CityHandOver();
+}
+// The right button's drag over a tool in hand: `off`, without the simulation thread; the same steps beside it are to come to the same.
+struct PanRun final : ICityScrollHost, IViewInputHost, IViewInputView {
+    struct Tool final : cSC4ViewInputControl {   // as the game's: Escape ends the drag of the one on top, and the tool if there is none
+        std::string& heard;
+        bool drags = false;
+        explicit Tool(std::string& log) : heard(log) {}
+        bool Say(const char* what) { heard += what; return false; }
+        bool Shutdown() override { if (initialized_) Say("end "); return cSC4ViewInputControl::Shutdown(); }
+        void Activate() override { Say("on "); }
+        void Deactivate() override { Say("off "); }
+        bool OnMouseExit() override { return Say("exit "); }
+        bool OnMouseDownL(int, int, std::uint32_t) override { drags = SetCapture(); Say("down "); return true; }
+        bool OnMouseUpL(int, int, std::uint32_t) override { ReleaseCapture(); drags = false; Say("up "); return true; }
+        bool OnKeyDown(std::uint32_t key, std::uint32_t) override {
+            if (key != 0x1b) return false;
+            Say(IsOnTop() ? drags ? "stop " : "close " : "under ");
+            return drags ? !(drags = false) : (EndInput(), true);
+        }
+        bool HoverOnSimThread() override { return true; }
+        bool PressOnSimThread() override { return true; }
+        bool KeysOnSimThread() override { return true; }
+        bool StacksOnSimThread() override { return true; }
+        bool CapturesOnPress() override { return true; }
+        bool TakesKeyOnSimThread(std::uint32_t, std::uint32_t) override { return true; }
+    };
+    native::WinMgr mgr;
+    cSC4View3DWin* city = nullptr;
+    std::string heard;
+    bool button = false, marker = false, scrolling = false;
+    static inline int takes = 0;
+    IViewInputHost* const before = ViewInputHost();
+    std::optional<platform::CityLoop> loop;
+
+    bool RightButtonDown() override { return button; }
+    bool ReadTunables(std::uint32_t&, std::uint32_t&) override { return false; }
+    void SetScrolling(bool on, float angle, float speed) override { scrolling = on; city->SetScrolling(on, angle, speed); }
+    void ScrollStop() override { scrolling = false; city->ScrollStop(); }
+    bool ShowPressPoint(int, int) override { return marker = platform::OnMainThread(); }
+    void RemovePressPoint() override { marker = !platform::OnMainThread(); }
+    IViewInputView* View3D() override { return this; }
+    cIGZWinMgr* WindowManager() override { return &mgr; }
+    void PlaySound(int, std::uint32_t) override {}
+    void EndInput(int) override { city->RemoveCurrentViewInputControl(false); }
+    cSC4ViewInputControl* TopControl() override { return city->GetCurrentViewInputControl(); }
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 1; }
+    std::uint32_t Release() override { return 1; }
+
+    PanRun(ToolThread* hooks) {
+        SetViewInputHost(this);
+        SetCityScrollHost(this);
+        mgr.AddRef();   // no reference is the last: it is here
+        CHECK(mgr.Init());
+        native::SetActiveWinMgr(&mgr);
+        mgr.GetMainWindow()->SetArea(0, 0, 800, 600);
+        g_toolView = city = new cSC4View3DWin(&mgr);
+        CHECK(city->Init());
+        city->SetArea(0, 0, 600, 600);
+        CHECK(mgr.GetMainWindow()->ChildAdd(city->AsIGZWin()));
+        mgr.GZSetFocus(city->AsIGZWin());
+        const cRZAutoRefCount<cSC4ViewInputControl> tool(new Tool(heard));
+        CHECK(city->SetCurrentViewInputControl(tool.get(), 0));
+        if (!hooks) return;
+        hooks->app = true;
+        native::PublishToolState();
+        loop.emplace();
+        InputFrame();
+        platform::CityLockData().beforeHook = [] { takes += platform::OnMainThread(); };
+    }
+    // All that came is handled: what the tool heard, the stack, the marker, the scroll and the cursor.
+    std::string Now(bool capture = true) {
+        const int took = takes;
+        if (!loop) fakeinput::Pump(), mgr.Pump();
+        else for (const double limit = platform::PerfNowMs() + 5000; (InputFrame(), native::InputPending()) && platform::PerfNowMs() < limit;) {}
+        if (loop) InputFrame();   // what the last one answered
+        CHECK(takes == took);     // nobody took the city for any of it
+        const platform::CityExclusive own("test");
+        std::string out = std::exchange(heard, {}) + "| ";
+        for (cSC4ViewInputControl* tool : View3DWinTestAccess::Tools(*city)) out += tool->GetID() == 0x48e2a1f8 ? "pan " : "tool ";
+        if (capture) out += mgr.GZGetCapture() ? "held" : "free";
+        return out + (marker ? " marked" : "") + (scrolling ? " scrolls" : "");
+    }
+    void Press(bool down, int x) { button = down; fakeinput::Right(down, x); }
+    ~PanRun() {
+        platform::CityLockData().beforeHook = nullptr;
+        loop.reset();
+        CHECK(city->Shutdown() && !marker && !scrolling && mgr.Shutdown());   // also in the middle of a pan: the city is left
+        platform::ToolReplyQueue().Run();
+        native::SetActiveWinMgr(nullptr);
+        native::g_buttons = 0;
+        fakeinput::Reset();
+        g_toolView = nullptr;
+        SetCityScrollHost(nullptr);
+        SetViewInputHost(before);
+    }
+};
+std::vector<std::string> Pans(FakeHost& host, ToolThread* hooks) {
+    constexpr std::uint32_t kLeft = 1, kRight = 4;   // SDL's
+    host.scrolls = true;
+    std::vector<std::string> out;
+    {
+        PanRun run(hooks);
+        const auto drag = [&] { run.Press(true, 100); fakeinput::Move(200, kRight); out.push_back(run.Now()); };
+        drag();
+        run.Press(false, 200);
+        out.push_back(run.Now());
+        drag();
+        run.button = false;   // let go where nobody saw it
+        fakeinput::Move(210);
+        out.push_back(run.Now(false));
+        fakeinput::Right(false, 210);
+        out.push_back(run.Now());
+        drag();   // a click of the tool's in the middle
+        fakeinput::Left(true, 210);
+        fakeinput::Left(false, 210);
+        out.push_back(run.Now(false));
+        run.Press(false, 210);
+        out.push_back(run.Now());
+        fakeinput::Left(true, 20);   // Escape in it, with a drag of the tool's below, and without: the pan goes, or the tool's drag
+        drag();
+        fakeinput::Key(true, 0x1b);
+        out.push_back(run.Now(false));
+        run.Press(false, 210);
+        fakeinput::Move(210, kLeft);
+        fakeinput::Left(false, 210);
+        out.push_back(run.Now());
+        drag();
+        fakeinput::Key(true, 0x1b);
+        out.push_back(run.Now(false));
+        run.Press(false, 210);
+        out.push_back(run.Now());
+        if (hooks) {   // beside the simulation thread the pan has an end where another window takes the mouse
+            drag();
+            run.mgr.GZSetCapture(run.mgr.GetMainWindow());
+            CHECK(Same(run.Now(), "| tool held") && run.mgr.GZGetCapture() == run.mgr.GetMainWindow());
+            out.pop_back();
+            run.mgr.GZReleaseCapture(run.mgr.GetMainWindow());
+            run.Press(false, 210);
+            run.Now();
+        }
+        drag();   // ... and the city is left in the middle
+    }
+    if (hooks) hooks->app = false;
+    host.scrolls = false;
+    return out;
+}
 void TestLineOfInput(ToolThread& hooks) {
     struct App final : cGZWin, platform::KeyCommands {
         std::string& heard;
@@ -1551,7 +1722,7 @@ void TestLineOfInput(ToolThread& hooks) {
     CHECK(mgr.GetMainWindow()->ChildAdd(app) && app->ChildAdd(city->AsIGZWin()));
     mgr.GZSetFocus(city->AsIGZWin());
     log.hovers = log.hearsKeys = log.tellsKeys = true;   // not the press
-    log.leftName = "tool:pan";
+    log.leftName = "tool:drive";
     auto* tool = new TestControl(log);
     tool->AddRef();   // the change's message lets go of it
     CHECK(city->SetCurrentViewInputControl(tool, 0));
@@ -1560,18 +1731,7 @@ void TestLineOfInput(ToolThread& hooks) {
     queue.dropInput = &native::DropHeldInput;
     native::PublishToolState();
     const auto pump = [] { Pump(); };
-    const auto frame = [&] {   // the host's PumpEvents and Frame: what no free path takes, and what an event left for this thread, with the city taken by name
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        pump();
-        const platform::NestScope nest;
-        if (native::FreeOfCity() && (native::HeldWantsCity() || queue.AwaitsMain()))
-            native::TakeCityFor("left:keys", &native::HandleToolEvents, nullptr, [] { fakeinput::Release(); native::ActiveWinMgr()->Pump(); },
-                                &native::PublishToolState);
-        if (platform::CityBeginFrame(true, false)) native::HandleToolEvents(), fakeinput::Drain();   // the first frame has the city still
-        else platform::ToolReplyQueue().Run();
-        platform::CityEndFrame();
-        platform::CityHandOver();
-    };
+    const auto frame = [] { InputFrame(); };
     const auto frames = [&](auto&& until) {
         const double limit = platform::PerfNowMs() + 5000;
         do frame(); while (!until() && platform::PerfNowMs() < limit);
@@ -1595,7 +1755,7 @@ void TestLineOfInput(ToolThread& hooks) {
         // a tool that does not take the press gives its name
         Left(true, 20);
         pump();
-        CHECK(native::g_heldFor == "tool:pan" && !queue.State().noHover);
+        CHECK(native::g_heldFor == "tool:drive" && !queue.State().noHover);
         native::DropHeldInput();
         // what is in the bridges' window (its slider, its list's scroll bar) goes by that window's name
         auto* chooser = new cGZWin(&mgr);
@@ -1617,7 +1777,7 @@ void TestLineOfInput(ToolThread& hooks) {
         Key(true, 0x43);
         pump();
         CHECK(native::g_heldFor == "posted" && native::HeldWantsCity() && heard.empty());
-        CHECK(frames(done) && took(heard) == "app:command app:down67/0 " && took(log.heard) == "m:key/0.0 ");
+        CHECK(frames(done) && Same(took(heard), "app:command app:down67/0 ") && Same(took(log.heard), "m:key/0.0 "));
         // a key heard while another window has the focus can reach the application's shortcuts at once: it comes with the city (App checks that)
         auto* field = new cGZWin(&mgr);
         CHECK(field->Init() && app->ChildAdd(field));
@@ -1637,7 +1797,7 @@ void TestLineOfInput(ToolThread& hooks) {
         took(log.heard);
         Key(true, 0x10, 1); Left(true, 20); Key(false, 0x10);
         CHECK(frames(done) && mgr.GZGetCapture() == city->AsIGZWin());
-        CHECK(took(log.heard) == "s:key/1.0 s:down/1.1 s:keyup/0.1 ");
+        CHECK(Same(took(log.heard), "s:key/1.0 s:down/1.1 s:keyup/0.1 "));
         // a drag: a move does not wait for a move, the release waits for all of them
         stalls();
         Live(4); pump();
@@ -1705,6 +1865,43 @@ void TestLineOfInput(ToolThread& hooks) {
         Key(true, 0x52, 4); Key(false, 0x12); Key(true, 0x41, 8); Text("a");
         CHECK(frames([&] { return heard.find("app:up") != std::string::npos && done(); }));
         CHECK(took(heard) == "app:down82/4 dialog:65/8 dialog:97/8 closed/4 app:up81/1 " && took(log.heard) == "s:key/4.0 s:keyup/1.0 ");
+        // the characters of a tool that hears them, in order with the keys: Windows sends the key's behind it
+        log.hearsChars = true;
+        queue.Push({.kind = platform::ToolEventKind::Call, .call = [] {}});
+        CHECK(frames([&] { return queue.State().chars; }) && frames(done));
+        took(log.heard);
+        static int takes;
+        takes = 0;
+        lock.beforeHook = [] { takes += platform::OnMainThread(); };
+        Key(true, 0x10); Text("ab"); Key(false, 0x10); Text("c");
+        CHECK(frames(done) && takes == 0 && took(log.heard) == "s:key/0.0 s:a/0.0 s:b/0.0 s:keyup/0.0 s:c/0.0 ");
+        // the moves with the right or the middle button held need nobody; a middle press behind an event that waits keeps its place
+        takes = 0;
+        stalls();
+        Left(true, 20); fakeinput::Middle(true, 21); Move(22, 3); fakeinput::Middle(false, 22); Left(false, 23); Move(24, 4); Move(25, 2); Move(26);
+        pump();
+        CHECK(native::g_heldFor == native::kWaitsForEarlier && native::g_buttons == 1);
+        stall = false;
+        CHECK(frames(done) && takes == 0 && Same(took(log.heard), "s:down/0.1 s:move/0.3 s:up/0.0 s:move/0.0 s:move/0.4 s:move/0.2 s:move/0.0 "));
+        // the focus of the game's window: only one that pauses the game waits for the city, by its name
+        fakeinput::Focus(false);
+        pump();
+        CHECK(!native::InputHeld());
+        fakeinput::Focus(true);
+        pump();
+        CHECK(native::g_heldFor == "focus" && platform::LeftAllowed("focus") && frames(done));
+        // the right click that centres the view: it waits for its turn. One with a key held, or a drag, does not
+        const auto rightUp = [&](std::uint32_t flags) { return native::WhyHeld(mgr, city, cGZMessage{kGZMsgMouseUpR, 20, 10, std::uint64_t{flags} << 16}); };
+        CHECK(rightUp(0).empty());
+        fakeinput::Right(true, 20);
+        CHECK(frames(done) && rightUp(0) == native::kCentres && rightUp(2).empty());
+        fakeinput::Right(false, 20);
+        CHECK(frames(done) && !mgr.GZGetCapture());
+        lock.beforeHook = nullptr;
+        log.hearsChars = false;
+        Live(1), pump();   // as before these
+        CHECK(frames(done));
+        took(log.heard);
         CHECK(lock.unnamedTakes == unnamed);   // no click and no key of all these took the city but by a name
     }
     // a script's steps of a drag (the verb viewdrag), each in its place behind what still waits
@@ -1713,7 +1910,8 @@ void TestLineOfInput(ToolThread& hooks) {
         native::PlayScriptInput(frame, &native::InputPending, [&] { mgr.GZWinMsgPost_Mouse(type, x, 10, flags); });
         CHECK(!native::InputPending());
     }
-    CHECK(took(log.heard).starts_with("s:move/1.0 s:down/1.0 s:move/1.0 s:up/1.0 "));
+    const std::string dragged = took(log.heard);
+    CHECK(dragged.starts_with("s:move/1.0 s:down/1.0 s:move/1.0 s:up/1.0 ") || Same(dragged, "s:move/1.0 s:down/1.0 s:move/1.0 s:up/1.0 ..."));
     // also with the city: while the end of the one before is still to come
     queue.AwaitMain([&] { heard += "step "; });
     CHECK(native::WhyHeld(mgr, city, cGZMessage{kGZMsgKeyDown, 0x41, 0, 0}) == native::kWaitsForEarlier);
@@ -1881,6 +2079,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     log.captures = true;
     platform::ToolEventQueue().Publish(view.ToolsNow());
     CHECK(platform::ToolEventQueue().State().press && platform::ToolEventQueue().State().captures);
+    const std::vector<std::string> pans = Pans(host, nullptr);   // with the mod off
     ToolThread hooks;
     hooks.view = &view;
     platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
@@ -1897,13 +2096,13 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     CHECK(log.heard == "s:down s:move s:up s:down ");
     {   // the mouse leaves the view: the tools hear of it there too, after the move before it
         const auto takes = [&](std::uint32_t type, std::uint32_t flags) { return view.InputFree(cGZMessage{type, 20, 20, std::uint64_t{flags} << 16}); };
-        CHECK(takes(kGZMsgMouseExit, 0) && takes(kGZMsgMouseMove, 0x10) && !takes(kGZMsgMouseMove, 0x20) && !takes(kGZMsgMouseWheel, 0) && !takes(kGZMsgMouseDownR, 0));
+        CHECK(takes(kGZMsgMouseExit, 0) && takes(kGZMsgMouseMove, 0x10) && takes(kGZMsgMouseMove, 0x20) && !takes(kGZMsgMouseWheel, 0) && takes(kGZMsgMouseDownR, 0));
         host.freeView = {2, 0};   // a step can make the view: the wheel needs no turn
         CHECK(takes(kGZMsgMouseWheel, 0));
         {   // so do the tilt and the wheel of the mod "moderncamera": they are asked for, and the city's camera is not touched
-            CHECK(!takes(kGZMsgMouseMove, 0x40));
+            CHECK(takes(kGZMsgMouseMove, 0x40));
             moderncamera::SetOn(true);
-            CHECK(takes(kGZMsgMouseMove, 0x40) && !takes(kGZMsgMouseMove, 0x20));
+            CHECK(takes(kGZMsgMouseMove, 0x40) && takes(kGZMsgMouseMove, 0x20));
             const float pitch = moderncamera::g_state.pitch;
             {
                 const platform::CityReleaseWindow free;
@@ -2214,6 +2413,66 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         View3DWinTestAccess::KeyboardScrollX(view) = 0;
         View3DWinTestAccess::Scrolling(view) = false;
     }
+    {   // a scroll that begins and ends at the edge, and one of the keyboard that a tool's press ends: no turn, and what is of the window here
+        const std::uint8_t edges = std::exchange(host.preferences[kPrefsEdgeScrollEnabled], std::uint8_t{1});
+        ControlLog pressLog;
+        pressLog.cursor = 77;
+        pressLog.hovers = pressLog.presses = true;
+        pressLog.pressed = [&view] { view.KillKeyboardScrolling(); };   // as the zone, road and terrain tools
+        auto* const tool = new TestControl(pressLog);
+        tool->AddRef();
+        view.SetCurrentViewInputControl(tool, 2);
+        platform::ToolEventQueue().Publish(view.ToolsNow());
+        const auto free = [&](std::uint32_t type, int x) { return view.InputFree(cGZMessage{type, std::uint64_t(x), 20, 0}); };
+        {
+            const platform::CityReleaseWindow city;
+            CHECK(free(kGZMsgMouseMove, 0) && view.GZOnMouseMove(0, 20, 0) && View3DWinTestAccess::Scrolling(view));
+            CHECK(free(kGZMsgMouseMove, 30) && free(kGZMsgMouseDownL, 0) && free(kGZMsgMouseExit, 0));
+            CHECK(view.GZOnMouseMove(30, 20, 0) && View3DWinTestAccess::EdgeScrollX(view) == 0 && View3DWinTestAccess::Stopping(view) && wait(done));
+            View3DWinTestAccess::Stopping(view) = false;
+            View3DWinTestAccess::KeyboardScrollX(view) = 1;
+            view.RecalcScrollVelocity();
+            CHECK(View3DWinTestAccess::Scrolling(view) && free(kGZMsgMouseDownL, 30));
+            host.look = 5;   // pressed on the picture that looks there, wherever the city's camera is by then
+            CHECK(view.GZOnMouseDownL(30, 20, 0x10) && view.GZOnMouseMove(31, 20, 0x10));
+            host.look = -1;
+            CHECK(wait(done) && View3DWinTestAccess::KeyboardScrollX(view) == 1);
+            platform::ToolReplyQueue().Run();
+            CHECK(View3DWinTestAccess::KeyboardScrollX(view) == 0 && View3DWinTestAccess::Stopping(view));
+            View3DWinTestAccess::Scrolling(view) = View3DWinTestAccess::Stopping(view) = false;
+            CHECK(view.GZOnMouseUpL(31, 20, 0) && wait(done));
+        }
+        CHECK(pressLog.heard == "s:move s:move s:down s:move s:up " && pressLog.lastX == 36);
+        {   // a tool that comes on top in the middle of a pan stays there, and shows its cursor when the pan is over
+            host.scrolls = true;
+            ControlLog overLog;
+            overLog.hovers = overLog.presses = overLog.stacks = true;
+            overLog.cursor = 78;
+            const cRZAutoRefCount<cSC4ViewInputControl> over(new TestControl(overLog));
+            {
+                const platform::CityReleaseWindow city;
+                CHECK(view.GZOnMouseDownR(30, 20, 0x20));
+                platform::CityCall([&] { view.SetCurrentViewInputControl(over.get(), 0); });
+                CHECK(wait(done));
+                const int loads = mgr.cursors.loadCount;
+                platform::ToolReplyQueue().Run();
+                CHECK(mgr.cursors.loadCount == loads && view.GZOnMouseUpR(30, 20, 0) && wait(done));
+                platform::ToolReplyQueue().Run();
+                CHECK(mgr.cursors.lastLoaded == 78 && mgr.capture == nullptr);
+                platform::CityCall([&] { CHECK(view.GetCurrentViewInputControl() == over.get() && view.RemoveCurrentViewInputControl(false)); });
+                CHECK(wait(done));
+                platform::ToolReplyQueue().Run();
+                CHECK(mgr.cursors.lastLoaded == 77);
+            }
+            CHECK(View3DWinTestAccess::Tools(view).back() == tool);
+            host.scrolls = false;
+        }
+        CHECK(view.RemoveCurrentViewInputControl(false));
+        tool->Release();
+        host.preferences[kPrefsEdgeScrollEnabled] = edges;
+        platform::ToolEventQueue().Publish(view.ToolsNow());
+        mgr.capture = nullptr;
+    }
     {   // a tool's data view switches the filter on the simulation thread: that draws all of the view anew itself, and this window, which
         // hears of it only with the city, asks for no turn
         cRZMessage2Standard changed;
@@ -2293,6 +2552,12 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     }
     TestDragOverPanel(hooks, &host);
     TestLineOfInput(hooks);
+    const std::vector<std::string> beside = Pans(host, &hooks);
+    for (std::size_t i = 0; i < pans.size(); ++i) {
+        if (i >= beside.size() || pans[i] != beside[i]) std::printf("pan %zu: off \"%s\", beside the simulation thread \"%s\"\n", i, pans[i].c_str(), i < beside.size() ? beside[i].c_str() : "-");
+        CHECK(i < beside.size() && pans[i] == beside[i]);
+    }
+    CHECK(Same(pans.at(0), "on exit off | tool pan held marked scrolls") && Same(pans.at(1), "| tool free"));
     TestToolEventEntry(view, hooks);
     TestHiddenPauseEnds(view, hooks, host);
     TestViewMovesUnderMouse(view, hooks);
@@ -3188,23 +3453,22 @@ int main() {
         CHECK(view->SetCurrentViewInputControl(stacked, 0));
         stacked->Release();
 
-        // Port (built-in mod "simthread"): a move needs no turn when every tool that hears it says so, away from the edges and with no
-        // tutorial; the simulation thread asks them again for the point.
-        const auto free = [&](int x, int y) { platform::ToolEventQueue().Publish(view->ToolsNow()); return view->HoversFree(x, y) && platform::ToolEventQueue().State().hover; };
+        // Port (built-in mod "simthread"): a move needs no turn when every tool that hears it says so, with no tutorial; the simulation thread asks them again for the point.
+        const auto free = [&](int x) { platform::ToolEventQueue().Publish(view->ToolsNow()); return view->InputFree(cGZMessage{kGZMsgMouseMove, std::uint64_t(x), 50, 0}); };
         const auto takes = [&](int x, std::uint32_t mods = 0) { return view->ToolsTake({platform::ToolEventKind::Move, x, 50, mods}); };
         const std::uint8_t edges = std::exchange(host.preferences[kPrefsEdgeScrollEnabled], std::uint8_t{1});
         const bool routed = std::exchange(host.router.active, false);
         stackLog.hovers = true;
-        CHECK(!free(50, 50));
+        CHECK(!free(50));
         persistLog.hovers = true;
         persistLog.refusedX = 60;
-        CHECK(free(50, 50) && free(60, 50) && !free(1, 50) && !free(50, view->GetH() - 1));
+        CHECK(free(50) && free(60) && free(1));
         CHECK(takes(50) && !takes(60) && !takes(50, 0x10));
         stackLog.presses = persistLog.presses = true;
         stackLog.hearsKeys = persistLog.hearsKeys = true;
         CHECK(takes(50, 0x10));
         host.router.active = true;
-        CHECK(!free(50, 50) && !takes(50) && !takes(50, 0x10));
+        CHECK(!free(50) && !takes(50) && !takes(50, 0x10));
         platform::ToolEventQueue().Drop();
         host.router.active = routed;
         host.preferences[kPrefsEdgeScrollEnabled] = edges;

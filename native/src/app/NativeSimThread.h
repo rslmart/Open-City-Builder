@@ -25,6 +25,7 @@ void PublishToolState();
 // (WinMgr::InputMayGo), which is no reason to take the city. Any other answer, only without the city, is the name to take it under
 // (platform/LeftAllowed.h). `message`: the mouse's or a key's in ProcessMouseMessage's form; type 0, another. Before it goes what was posted earlier.
 inline constexpr const char* kWaitsForEarlier = "earlier";
+inline constexpr const char* kCentres = "centre";   // the right click that centres the view: no name there, it has a turn of its own (TurnCause::Centre)
 std::string WhyHeld(WinMgr& mgr, sc4::cSC4View3DWin* view, const cGZMessage& message);
 
 // A listener or animation object of the main thread, also while the simulation thread does the city's work: the windows, their procedures,

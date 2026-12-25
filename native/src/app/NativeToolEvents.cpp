@@ -14,6 +14,7 @@
 #include "sc4/CameraControl.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4/View3DWin.h"
+#include "sc4/WinSC4App.h"
 
 #include <cstdio>
 
@@ -79,7 +80,9 @@ std::string WhyHeld(WinMgr& mgr, sc4::cSC4View3DWin* view, const cGZMessage& mes
         mgr.Pump();   // while this one is still in the line
         return mgr.InputMayGo(move) ? "" : kWaitsForEarlier;
     }
-    if (!view || !message.type) return "event";
+    if (!message.type) return {};   // a middle button: only noted (NoteButtons), in its place
+    if (message.type == sc4::kWinSC4AppMsgFocusChange) return "focus";   // one that pauses the game
+    if (!view) return "event";
     const platform::ToolState tools = platform::ToolEventQueue().State();
     if (key && !tools.keys) return named(tools.noKeys, "keys");
     const bool pumped = mgr.PumpFree();
@@ -89,8 +92,9 @@ std::string WhyHeld(WinMgr& mgr, sc4::cSC4View3DWin* view, const cGZMessage& mes
     const cIGZWin* window = mgr.NeedsCity(message);
     if (!window) return {};
     if (window != view->AsIGZWin()) return windowName(window);
-    if (!view->HoversFree(static_cast<int>(message.param1), static_cast<int>(message.param2))) return "scroll";
-    return named(move && (message.param3 >> 16 & 0x70) == 0 ? tools.noHover : tools.noPress, "tools");
+    if (message.type == kGZMsgMouseUpR && tools.hover) return kCentres;
+    const bool pressed = message.type == kGZMsgMouseDownL || message.type == kGZMsgMouseUpL || (message.param3 >> 16 & 0x10) != 0;
+    return named(pressed ? tools.noPress : tools.noHover, "tools");
 }
 
 void PublishToolState() {

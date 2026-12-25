@@ -808,6 +808,9 @@ public:
     virtual bool ScrollsWithoutTurn() { return false; }
     virtual bool ScrollView(float, float) { return false; }
     virtual int DrawnZoom() { return 0; }   // its zoom level, without the city
+    virtual bool PictureLook(float (&)[3]) { return false; }   // where the picture on screen looks, without the city; false: there is no such view
+    virtual void SeenAt(const float (&)[3], int&, int&) {}     // with the city: a point of that picture, now (cSC43DRender::SeenAt)
+    virtual void BringClipboard() {}   // the main thread: the clipboard's text goes ahead of the key that pastes it
     // A zoom or a rotation that the player asks for is made by the simulation thread's next step, and no picture waits for it
     // (cSC43DRender::AskView). AskedView: the newest view, its zoom the virtual one; false: it is made at once. Also asked by the simulation
     // thread, for a key that it got with the tools' events.
@@ -965,9 +968,7 @@ public:
     // --- port (built-in mod "simthread", platform/ToolEvents.h): the mouse over the city, no button down or the left one
     bool InputFree(const cGZMessage& message) const override;   // its own mouse messages (gz/Win.h)
     bool HearsFree(const cGZMessage& message) const override;   // those it filters
-    bool Scrolls() const;
     bool SeesCityView() const;   // port: a mouse event made now picks what the player sees
-    bool HoversFree(int x, int y) const;   // the view does not scroll nor begin to at this point of the screen (the main thread, without the city)
     bool ToolsTake(const platform::ToolEvent& event) const;   // the simulation thread may hand it to its tools (the city's owner)
     bool CommandOnSimThread(std::uint32_t command) const;   // the same of a command that changes the tools
     void PushCommand(std::uint32_t id, std::uint32_t item);   // the main thread's, without the city (platform::ToolEvent::item)
@@ -1149,6 +1150,16 @@ protected:
     bool restingMove_ = false;                          // port: the same, in a drag too
     cRZPoint toolsPointer_{0, 0};                       // port: where the mouse was at the event they hear, the same
     void DropCapture();                                 // port: GZReleaseCapture; from the simulation thread unless a press came since
+    // Port (built-in mod "simthread"): the right button's scroll control is the main thread's, beside the stack: it moves the view, no tool. On
+    // the stack a mark stands for it (PanMark), put there and taken away by the city's owner in the events' order: so the tool in hand and Escape
+    // find the stack as they do with the mod off. The pan ends itself, never what is on top; whoever takes the mark away ends it too.
+    struct PanMark;
+    void BeginPan(int x, int y);
+    void EndPan();
+    void TakePanMark();                                 // the city's owner
+    cSC4ViewInputControl* pan_ = nullptr;               // main thread only, as the next two; referenced
+    std::uint32_t panPress_ = 0;                        // its number (platform::ToolEvents::NextPress)
+    bool pressCapture_ = false;                         // the capture is that of a press, and ends with its release
     void ShowToolCursor(cSC4ViewInputControl* control); // port: the tool's, null: the view's own
     cIGZWinKeyAccelerator* keyAccelerator_ = nullptr;   // +0x1c0 (referenced)
     std::uint16_t unknown1c8_ = 0x0100;                 // +0x1c8 (bytes 0x00, 0x01)

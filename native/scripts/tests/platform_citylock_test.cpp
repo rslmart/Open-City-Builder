@@ -530,7 +530,7 @@ int main() {
         CHECK(!TurnWanted(held, false, 60, 33, 0) && TurnWanted(held, false, 100, 33, 0) && TurnWanted(held | input, false, 60, 33, 0));
         CHECK(!TurnWanted(later, false, 200, 33, 0) && TurnWanted(later, false, 250, 33, 0) && TurnWanted(later | held, false, 100, 33, 0));
         CHECK(!(kPictureCauses & (held | later)) && (kPictureCauses & Bit(TurnCause::Store)));
-        CHECK(TurnCauseNames(held | input | Bit(TurnCause::Shake)) == "input+held+shake" && TurnCauseNames(0) == "-");
+        CHECK(TurnCauseNames(held | input | Bit(TurnCause::Centre) | Bit(TurnCause::Shake)) == "input+centre+held+shake" && TurnCauseNames(0) == "-");
     }
     // CityExclusive: between two pictures that go by turns it takes the city and gives it back, also nested in another and when left early;
     // in a turn it keeps the turn's end from letting the simulation in; what the mouse sends meanwhile is handled after it

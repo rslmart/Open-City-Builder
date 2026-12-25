@@ -1015,6 +1015,17 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         });
         CHECK(render->GetCameraControl()->ViewTarget().x == target.x && render->GetCameraControl()->Zoom() == 2);
         CHECK(render->ViewWaits() && !render->ViewWaits(false));   // the zoom is there; the place is in the mail
+        {   // a click on this picture, for whoever has the city, whose camera is not there yet
+            float looks[3];
+            cS3DVector3 seen, now;
+            CHECK(render->PictureLook(looks) && looks[0] == target.x && render->GetCamera()->Project(target, seen));
+            step([&] {
+                int x = static_cast<int>(std::lround(seen.x)), y = static_cast<int>(std::lround(seen.y));
+                const int x0 = x;
+                render->SeenAt(looks, x, y);
+                CHECK(render->GetCamera()->Project(target, now) && std::fabs(now.x - static_cast<float>(x)) <= 1.0f && std::fabs(now.y - static_cast<float>(y)) <= 1.0f && x != x0);
+            });
+        }
         step([&] { render->TakeCameraMail(); publish(); });
         CHECK(!render->ViewWaits());
         CHECK(takes() && control->ViewTarget().x == target.x && control->ViewTarget().z == target.z);
