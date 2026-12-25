@@ -3360,6 +3360,16 @@ void cSC4View3DWin::HandleAdviceLinkMessage(cGZMessage& message) {
     mayor->Release();
 }
 
+// Port (built-in mod "simthread"): the script runs with the city, its window is the main thread's: heard in that one's next frame, without a turn (a
+// tool goes on through the tools' queue, as the menu's), and after a save that waits for the link. A tool takes the focus: from a window that lets
+// go of it only with the city it is posted, and waits as such a click does.
+void cSC4View3DWin::HearLink(cGZMessage message) {
+    platform::ToolReplyQueue().Make([this, message]() mutable {
+        if (message.param1 == kCmdViewCatalogItem && WithoutTurn() && !InputFree(message)) PostMsg(AsIGZWin(), message);
+        else DoMessage(message);
+    }, true);
+}
+
 // HidePanel (0x10078aade): disconnect the current secondary menu, hide every window of the panel that is not
 // flagged 0x1000, then run the panel's close step and hide the ticker when no sub-panel is left.
 void cSC4View3DWin::HidePanel(std::uint32_t panel) {

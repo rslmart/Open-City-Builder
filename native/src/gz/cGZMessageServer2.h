@@ -87,7 +87,7 @@ public:
     // `always`. False: the caller makes it. CancelHeld: the target no longer listens to the message's subject (void 1).
     bool Hold(cIGZMessageTarget2* target, cIGZMessage2* message, bool always = false);
     void CancelHeld(cIGZMessageTarget2* target, const void* subject);
-    bool HoldCall(const std::function<void()>& call);   // the same for a call that is no message (app/InTurn.h)
+    bool HoldCall(const std::function<void()>& call);   // the same for a call that is no message
     bool HoldsCallsHere() const;
     bool MessagePost(cIGZMessage2* message, bool toFront) override;
     bool AddNotification(cIGZMessageTarget2* target, std::uint32_t messageType) override;

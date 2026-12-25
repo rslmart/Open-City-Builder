@@ -1170,6 +1170,7 @@ public:
     void HidePanel(std::uint32_t panel);                           // @ 0x10078aade
     void ShowMayorSubPanel(std::uint32_t panel);                   // @ 0x10078ad68
     void HandleAdviceLinkMessage(cGZMessage& message);             // i386 0x0051e5f0 (64-bit 0x100785070)
+    void HearLink(cGZMessage message);   // port: an advice link's message to this window, from the script that a page's link runs
 
 protected:
     void ApplyScrollSpeed();                                       // the shared tail of RecalcScrollVelocity

@@ -165,7 +165,8 @@ struct FakeMgr final : cIGZWinMgr {
     cIGZWin* GetMainWindow() override { return mainWin; }
     void AppendToPlotStrategy(cIGZWin*) override {}
     void Plot() override {}
-    void PostMessageToTarget(cIGZWin*, const cGZMessage&) override {}
+    int posted = 0;
+    void PostMessageToTarget(cIGZWin*, const cGZMessage&) override { ++posted; }
     void AddWindowToValidList(cIGZWin*) override {}
     void RemoveWindowFromValidList(cIGZWin*) override {}
     void CleanUpWindowReferences(cIGZWin* w) override { if (focus == w) focus = nullptr; if (capture == w) capture = nullptr; }
@@ -5313,6 +5314,39 @@ int main() {
             view->DoMessage(link);
             CHECK(mayorMode->GetBtnFlag(gz::kBtnOn));
             CHECK(host.graphsProc && host.graphsProc->graphTypes == before + 1 && host.graphsProc->lastGraphType == 0x29d27ec0u);
+            mayorMode->SetBtnFlag(gz::kBtnOn, false);
+            // Port (mod "simthread"): the script runs on the simulation thread. The window hears of it in the main thread's next frame, without the
+            // city, and a tool goes on through the tools' queue; after a save that comes between.
+            ToolThread hooks;
+            hooks.view = view;
+            platform::CityLockData().quit = false, platform::CityLockData().parkDepth = 0;   // the first thread's end
+            platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
+            cGZWin keeps(&mgr);
+            mgr.focus = nullptr;
+            const int posted = mgr.posted;
+            {
+                const platform::CityReleaseWindow free;
+                std::atomic<bool> ran{false};
+                platform::CityCall([&] {
+                    view->HearLink(link);
+                    view->HearLink({kGZMsgCommand, kCmdViewCatalogItem, 0xea5ad08d, 0x1234});
+                    ran = true;
+                });
+                for (int i = 0; i < 25000 && !ran; ++i) std::this_thread::sleep_for(std::chrono::microseconds(200));
+                platform::ToolReplyQueue().Run(true);   // a save's
+                CHECK(host.graphsProc->graphTypes == before + 1 && !mayorMode->GetBtnFlag(gz::kBtnOn));
+                hooks.stops = true;
+                platform::ToolReplyQueue().Run();
+                CHECK(host.graphsProc->graphTypes == before + 2 && mayorMode->GetBtnFlag(gz::kBtnOn) && !platform::OwnsCityLock());
+                CHECK(!platform::ToolEventQueue().Empty() && mgr.posted == posted);   // the tool's
+                mgr.focus = &keeps;   // a window that lets go of the focus only with the city: posted, as a click there waits
+                std::thread([&] { view->HearLink({kGZMsgCommand, kCmdViewCatalogItem, 0xea5ad08d, 0x1234}); }).join();
+                platform::ToolReplyQueue().Run();
+                CHECK(mgr.posted == posted + 1 && mgr.focus == &keeps);
+                mgr.focus = nullptr;
+            }
+            platform::ToolEventQueue().Drop();
+            platform::CityShutdownRelease();
             mayorMode->SetBtnFlag(gz::kBtnOn, false);
         }
         // ---- RemoveGUI takes the whole GUI down again.
