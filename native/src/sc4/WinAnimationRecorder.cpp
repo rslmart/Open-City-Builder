@@ -16,6 +16,7 @@
 #include "gz/WinOptGrp.h"
 #include "gz/WinText.h"
 #include "gz/WinTextEdit.h"
+#include "platform/PictureCount.h"
 #include "rz/RZStringUtils.h"
 #include "rz/cRZDirectory.h"
 #include "rz/cRZFile.h"
@@ -439,6 +440,7 @@ bool cSC4WinAnimationRecorder::GZPaint() {
 bool cSC4WinAnimationRecorder::DoMessage(cGZMessage& message) {
     if (message.type != kAnimationRecordTick) return cGZWin::DoMessage(message);
     if (!timer_.IsTimerRunning()) return true;
+    if (!platform::DrawnSince(drawn_)) return PostMsg(this, kAnimationRecordTick, 0, 0, 0), true;   // port
 
     IWinAnimationTick* tick = (g_host && loopRecording_) ? g_host->AnimationTick() : nullptr;
     if (tick) {

@@ -9,6 +9,8 @@
 #include <unistd.h>
 
 #include "fake_winmgr.h"
+#include "platform/PictureCount.h"
+#include "platform/ToolEvents.h"
 #include "rz/cRZFile.h"
 #include "sc4/WinSnapshot.h"
 
@@ -18,11 +20,18 @@ static int failures = 0;
 namespace {
 std::string S(const cIGZString& s) { return std::string(s.Data(), s.Strlen()); }
 
+struct Sim final : platform::CityWorkerHooks {
+    bool CanTick() override { return false; }
+    double MsUntilTick() override { return 1.0; }
+    std::uint32_t Tick(std::uint32_t) override { return 1; }
+    void HandleToolEvents() override { platform::ToolEventQueue().DrainCalls(); }
+};
 struct Host final : sc4::ISnapshotHost {
     int captures = 0;
+    bool withoutCity = false;
     cIGZWin* MainWindow() override { return nullptr; }
     bool CreateWindowFromScript(const cGZPersistResourceKey&, cIGZWin*, std::uint32_t, std::uint32_t, void**) override { return false; }
-    cIGZBuffer* CaptureView(cIGZWin*, int, int, int, int) override { ++captures; return nullptr; }
+    cIGZBuffer* CaptureView(cIGZWin*, int, int, int, int) override { ++captures; withoutCity = !platform::OwnsCityLock(); return nullptr; }
     void CityInfo(sc4::SnapshotCityInfo& out) override {
         out = sc4::SnapshotCityInfo{};
         out.hasCity = true;
@@ -223,6 +232,26 @@ int main() {
         mgr.posted.clear();
         taker->DoMessage(take);
         CHECK(host.captures == 1 && mgr.posted.empty() && taker->IsVisible());   // kept: shown again
+        // Port (built-in mod "simthread"): its input needs no turn. A message goes more than once a picture then, and only the first counts; the photo takes the city.
+        for (const std::uint32_t type : {std::uint32_t{kGZMsgMouseMove}, std::uint32_t{kGZMsgKeyDown}, sc4::kSnapshotTakeMessage}) CHECK(taker->TakesFree(cGZMessage{type, 0, 0, 0}));
+        platform::MarkMainThread();
+        Sim sim;
+        platform::CityStartWorker(platform::SimThreadMode::Normal, &sim);
+        {
+            const platform::CityReleaseWindow free;
+            taker->GZOnKeyDown(0x0d, 1);
+            for (int picture = 0; picture < 4; ++picture) {
+                ++platform::g_windowsDrawn;
+                for (int i = 0; i < 3 && host.captures == 1; ++i) {
+                    take = mgr.posted.back();
+                    mgr.posted.clear();
+                    taker->DoMessage(take);
+                    CHECK(host.captures == (picture == 3 ? 2 : 1));
+                }
+            }
+            CHECK(host.captures == 2 && !host.withoutCity && mgr.posted.empty() && taker->IsVisible() && !platform::OwnsCityLock());
+        }
+        platform::CityShutdownRelease();
         // Esc closes it
         taker->GZOnKeyDown(0x1b, 0);
         CHECK(parent.GetChildWindowFromID(sc4::kSnapshotTakerId) == nullptr);

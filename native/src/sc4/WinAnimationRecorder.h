@@ -146,6 +146,8 @@ public:
     bool Init() override;                                  // @ 0x100372aa0
     bool Shutdown() override;                              // @ 0x1003740c6
     bool DoMessage(cGZMessage& message) override;          // @ 0x100374d46
+    bool InputFree(const cGZMessage&) const override { return true; }   // port: the host sends to the city by calls
+    bool KeyFree(const cGZMessage&) const override { return true; }     // port
     bool GZPaint() override;                               // @ 0x100374c96
     bool GZOnMouseDownL(int x, int y, std::uint32_t modifiers) override;   // @ 0x100374bd4
     bool GZOnMouseUpL(int x, int y, std::uint32_t modifiers) override;     // @ 0x100374c0c
@@ -240,6 +242,7 @@ private:
     bool gxExecutableExists_ = false;            // +0x2d4
     cRZString gxDir_;                            // +0x2d8
     bool loopRecording_ = true;                   // +0x300
+    std::uint64_t drawn_ = 0;                     // port: platform::DrawnSince
     int take_ = 0;                               // +0x304
     int frameCount_ = 0;                         // +0x308
     int frameIntervalMs_ = 0;                    // +0x30c

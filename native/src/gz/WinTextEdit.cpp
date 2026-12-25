@@ -1477,11 +1477,10 @@ bool cGZWinTextEdit::GZOnKillFocus(cIGZWin* next) {   // 0x100261f94
 }
 
 bool cGZWinTextEdit::InputFree(const cGZMessage& m) const {
-    if (flags_ & kTEEditable) return false;
     const std::uint32_t told = m.type == kGZMsgMouseDownL ? kTextEditMsgMouseDownL : m.type == kGZMsgMouseDownR ? kTextEditMsgMouseDownR
                              : m.type == kGZMsgSetFocus ? kTextEditMsgSetFocus : m.type == kGZMsgKillFocus ? kTextEditMsgKillFocus : 0;
     if (told && !SendsFree(notify_, cGZMessage{told, 0, 0, 0})) return false;
-    return IsMouse(m) || m.type == kGZMsgCommand;   // ... and its scroll bars' commands
+    return IsMouse(m) || m.type == kGZMsgCommand || m.type == kTextEditMsgCaretBlink || m.type == kTextEditMsgScrollTick;   // ... and its scroll bars' commands, its timers
 }
 
 bool cGZWinTextEdit::GZOnKeyUp(std::uint32_t key, std::uint32_t modifiers) {   // 0x100261ac4

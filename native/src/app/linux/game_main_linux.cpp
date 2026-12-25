@@ -1384,7 +1384,7 @@ sc4::cSC43DRender* PlotWindows() {
             newer = true;
         }
         if (newer) RunUploads();   // the textures it is the first to use, before it is drawn
-    }, [] { gMgr->Plot(); });
+    }, [] { gMgr->Plot(), ++platform::g_windowsDrawn; });
 }
 void PlotFrame() {
     sc4::cSC43DRender* const render = PlotWindows();

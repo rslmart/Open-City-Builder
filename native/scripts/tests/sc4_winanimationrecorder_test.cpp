@@ -20,6 +20,7 @@
 #include "gz/WinOptGrp.h"
 #include "gz/WinText.h"
 #include "gz/WinTextEdit.h"
+#include "platform/PictureCount.h"
 #include "sc4/WinAnimationRecorder.h"
 #include "sc4/WinLocationSaver.h"
 #include "sc4/WinResizableOutline.h"
@@ -622,6 +623,24 @@ int main() {
         CHECK_EQ(recorder->FramesLeft(), 9);
         CHECK_EQ(recorder->TickDivider(), 4);                             // rearmed
         CHECK(f.mgr.posted.size() >= 6u);                                 // one more post per tick
+
+        {   // port (built-in mod "simthread"): its input needs no turn, and a message counts once a drawn picture
+            struct Sim final : platform::CityWorkerHooks {
+                bool CanTick() override { return false; }
+                double MsUntilTick() override { return 1.0; }
+                std::uint32_t Tick(std::uint32_t) override { return 1; }
+            } sim;
+            CHECK(recorder->TakesFree(tickMessage) && recorder->TakesFree(cGZMessage{kGZMsgMouseDownL, 0, 0, 0}) && recorder->TakesFree(cGZMessage{kGZMsgKeyDown, 0, 0, 0}));
+            CHECK(recorder->Outline()->TakesFree(cGZMessage{kGZMsgMouseMove, 0, 0, 0}) && recorder->Outline()->TakesFree(cGZMessage{kGZMsgKeyDown, 0, 0, 0}));
+            platform::MarkMainThread();
+            platform::CityStartWorker(platform::SimThreadMode::Normal, &sim);
+            for (int i = 0; i < 4; ++i) {
+                if (i % 2 == 0) ++platform::g_windowsDrawn;
+                recorder->DoMessage(tickMessage);
+            }
+            platform::CityShutdownRelease();
+            CHECK(f.tick.steps == 1 && recorder->TickDivider() == 2);
+        }
 
         // an unrelated message goes to cGZWin (here: no handler, still reported as handled by the base)
         cGZMessage other;

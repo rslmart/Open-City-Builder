@@ -85,6 +85,7 @@ public:
     bool GZPaint() override;
     bool GZOnKeyDown(std::uint32_t key, std::uint32_t modifiers) override;
     bool GZOnKeyUp(std::uint32_t key, std::uint32_t modifiers) override;
+    bool InputFree(const cGZMessage& m) const override { return IsMouse(m) || m.type == kGZMsgCommand; }   // port: the choice is posted
     bool KeyFree(const cGZMessage& m) const override { return typeid(*this) == typeid(cGZWinOptGrp) && PassesKeyFree(m); }   // port
     bool GZOnCommand(std::uint32_t command, std::uint64_t parameter) override;
 

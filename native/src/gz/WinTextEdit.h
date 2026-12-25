@@ -180,7 +180,7 @@ public:
     bool GZOnMouseWheel(int x, int y, std::uint32_t modifiers, int delta) override;
     bool GZOnSetFocus(cIGZWin* previous) override;
     bool GZOnKillFocus(cIGZWin* next) override;
-    bool InputFree(const cGZMessage& m) const override;   // port: one that is only read, as free as what it tells the target
+    bool InputFree(const cGZMessage& m) const override;   // port: the text is its own: as free as what it tells the target
     void SetFillColor(std::uint32_t nativeColor) override;
     using cGZWin::SetFillColor;
 

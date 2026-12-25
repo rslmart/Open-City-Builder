@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "gz/WinProc.h"
+#include "platform/MainSide.h"
 #include "platform/ToolEvents.h"
 
 namespace sc4 {
@@ -31,7 +32,7 @@ public:
 };
 void SetBuildingSelectEnvironment(ITractStyles* styles, ITutorialFilter* tutorial);
 
-class cSC4BuildingSelectWinProc final : public gz::cIGZWinProc {
+class cSC4BuildingSelectWinProc final : public gz::cIGZWinProc, public platform::HearsInput {
 public:
     explicit cSC4BuildingSelectWinProc(cIGZWin* window);
     ~cSC4BuildingSelectWinProc();
@@ -39,6 +40,7 @@ public:
     std::uint32_t AddRef() override { return ++refCount_; }
     std::uint32_t Release() override;
     bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;
+    bool HearsFree(const cGZMessage&) const override { return true; }   // port: the styles go to the city by calls
 
     bool Init();
     bool Shutdown();

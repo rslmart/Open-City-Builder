@@ -55,6 +55,7 @@ public:
     bool GZOnMouseDownL(int x, int y, std::uint32_t flags) override;
     bool GZOnMouseUpL(int x, int y, std::uint32_t flags) override;
     bool GZOnMouseMove(int x, int y, std::uint32_t flags) override;
+    bool KeyFree(const cGZMessage& m) const override { return PassesKeyFree(m); }   // port: the slider's keys
     bool SetImage(cIGZBuffer* image, const cRZRect* area) override;
     void CalculateAllMetrics() override;
 

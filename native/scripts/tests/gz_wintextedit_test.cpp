@@ -296,15 +296,16 @@ int main() {
     edit->SetCaption(caption);
     CHECK(Text(*edit) == "caption" && std::string(edit->GetCaption().Data()) == "caption");
 
-    // Port (simulation thread): only read, it is as free as what it tells the target of a press and the focus; one that is typed in is not.
+    // Port (simulation thread): it is as free as what it tells the target of a press, the focus; its timers are its own.
     const auto free = [&](std::uint32_t type) { return edit->TakesFree(cGZMessage{type, 5, 5, 0}); };
     for (const bool one : {false, true}) {
         target.free = one;
         edit->SetFlags(kTEWrap | kTEVScroll);
-        CHECK(free(kGZMsgMouseMove) && free(kGZMsgMouseWheel) && free(kGZMsgMouseEnter) && free(kGZMsgCommand) && !free(kGZMsgCharacter));
+        CHECK(free(kGZMsgMouseMove) && free(kGZMsgMouseWheel) && free(kGZMsgMouseEnter) && free(kGZMsgCommand));
         for (const std::uint32_t type : {kGZMsgMouseDownL, kGZMsgMouseDownR, kGZMsgSetFocus, kGZMsgKillFocus}) CHECK(free(type) == one);
         edit->SetFlags(kTEEditable | kTEWrap);
-        CHECK(!free(kGZMsgMouseMove) && !free(kGZMsgMouseDownL) && !free(kGZMsgCommand));
+        CHECK(free(kGZMsgMouseMove) && free(kGZMsgCommand) && free(kTextEditMsgCaretBlink) && free(kTextEditMsgScrollTick));
+        for (const std::uint32_t type : {kGZMsgMouseDownL, kGZMsgSetFocus}) CHECK(free(type) == one);
     }
 
     edit->Release();

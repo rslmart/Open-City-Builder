@@ -39,6 +39,8 @@ public:
     bool GZOnMouseDownL(int x, int y, std::uint32_t modifiers) override;   // @ 0x100371866
     bool GZOnMouseUpL(int x, int y, std::uint32_t modifiers) override;     // @ 0x100371a22
     bool GZOnMouseMove(int x, int y, std::uint32_t modifiers) override;    // @ 0x100371a62
+    bool InputFree(const cGZMessage& m) const override { return IsMouse(m); }   // port: it moves and sizes itself
+    bool KeyFree(const cGZMessage&) const override { return true; }              // port: it has no handler for keys
     bool GZPaint() override;                             // @ 0x100371c98
 
     // The zone under the point and the cursor id for it; true when that action is currently allowed.     @ 0x1003718d0
