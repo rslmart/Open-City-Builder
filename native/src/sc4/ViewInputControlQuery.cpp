@@ -4299,6 +4299,7 @@ void cSC4ViewInputControlQuery::ShowAllRoutesThatIntersectCityRect(const SC4Cell
     const bool reverse = LegendToggled(kLegendReverse);
     std::uint32_t mask = 0xffffffffu;
     for (const auto& [button, bits] : kLegendToggles) {
+        if (button == kLegendReverse) continue;   // read above
         const bool on = LegendToggled(button);
         if (!on) mask &= ~bits;
         if (std::getenv("SC4_ROUTEDEBUG")) std::fprintf(stderr, "route query: legend %p toggle %08x %s\n", static_cast<void*>(legendMinimized_), button, on ? "on" : "off");

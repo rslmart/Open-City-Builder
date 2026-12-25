@@ -233,6 +233,7 @@ bool cSC4ViewInputControlNetworkTool::OnMouseMove(int x, int y, std::uint32_t mo
             if (Trace()) std::fprintf(stderr, "network input: move without the button (modifiers %x): cancel\n", modifiers);
             // The button went up outside the window.
             if (ui_ && ui_->IsActive()) ui_->CancelInput();
+            if (platform::CityHasSteps()) mouseDown_ = false;   // port: there DoMessage goes by it alone, and no release comes
             handled = true;
         } else if (base != 0) {
             const int direction = ui_->LastDragDirection();

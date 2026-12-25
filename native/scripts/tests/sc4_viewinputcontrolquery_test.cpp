@@ -850,7 +850,8 @@ struct Host final : IViewInputHost, IQueryHost {
     IQueryBudgetSim* BudgetSim() override { return &budgetSim; }
     IQueryNeighborsSim* NeighborsSim() override { return &neighborsSim; }
     IQueryTrafficSim* TrafficSim() override { return &trafficSim; }
-    IQueryPathView* CreatePathView() override { return nullptr; }
+    IQueryPathView* paths = nullptr;
+    IQueryPathView* CreatePathView() override { return paths; }
     IQueryRoutes* routes = nullptr;
     IQueryRoutes* Routes() override { return routes; }
     cISC4WinCalloutBox* CreateCalloutBox() override { return callout; }
@@ -2805,7 +2806,9 @@ int main() {
             float Altitude(float, float) override { return 0; }
             float SeaLevel() override { return 0; }
             int Zoom() override { return 0; }
+            int reverseReads = 0;
             bool ButtonToggled(cIGZWin*, std::uint32_t id) override {
+                reverseReads += id == 0xebb0f666;
                 elsewhere = elsewhere || !platform::OnMainThread();
                 return id == 0xebb0f666 && reverse;
             }
@@ -2872,8 +2875,23 @@ int main() {
         CHECK(sends(net, 0xa456d95));
         platform::ToolReplyQueue().Run();
         CHECK(host.view.lastText.find(": 3") != std::string::npos && !routes.elsewhere);
+        struct Paths final : IQueryPathView {
+            bool QueryInterface(std::uint32_t, void**) override { return false; }
+            std::uint32_t AddRef() override { return 1; }
+            std::uint32_t Release() override { return 1; }
+            void ClearPaths() override {}
+            bool ShutdownView() override { return true; }
+            void SetThickness(float) override {}
+            void NewPath(std::uint32_t, float, std::uint32_t) override {}
+            void AddPathVertex(const float*) override {}
+        } paths;
+        host.paths = &paths;
+        routes.reverseReads = 0;
+        net->GetOccupantPaths();
+        CHECK(routes.reverseReads == 1);   // as the original: each of the legend's buttons once
         net->SetHoveredOccupantForTest(nullptr);
         CHECK(net->Shutdown() && net->Release() == 0);
+        host.paths = nullptr;
         host.legendParent = nullptr;
         host.routes = nullptr;
         platform::CityShutdownRelease();

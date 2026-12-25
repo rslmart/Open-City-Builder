@@ -113,7 +113,8 @@ struct UiTool final : sc4::cSC4NetworkTool {
     bool GetUITool(sc4::cISC4NetworkToolUI** out) override { *out = &g_ui; return true; }
 };
 struct ControlHost final : sc4::INetworkInputToolHost {
-    sc4::cISC4View3DWin* View() override { return nullptr; }
+    sc4::cISC4View3DWin* view = nullptr;
+    sc4::cISC4View3DWin* View() override { return view; }
     sc4::cISC4NetworkTool* CreateNetworkTool(std::uint32_t) override { auto* tool = new UiTool(); tool->AddRef(); return tool; }
     cIGZMessageServer2* MessageServer() override { return nullptr; }
     float CellSize() override { return 16.0f; }
@@ -422,6 +423,10 @@ void DragOnSimThread() {
             return captured;
         };
         CHECK(back({{DownL, 1, 1, 0x10}}) && !back({{UpL, 1, 1}}));
+        // The button went up outside the window: the first move without it ends the hold, which a pan over the drag does not
+        g_controlHost.view = &g_uiView;
+        CHECK(back({{DownL, 1, 1, 0x10}, {Move, 5, 1, 0x30}}) && !back({{Move, 9, 1}}));
+        g_controlHost.view = nullptr;
     }
     ReleaseAsks();
     BridgePreview();
