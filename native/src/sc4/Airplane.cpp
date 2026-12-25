@@ -1712,6 +1712,7 @@ bool cSC4Airplane::HandlePlayerDriveCommand(std::uint32_t command, bool on) {
 
 // @ 0x1006d1e62.
 void cSC4Airplane::UpdateEffects() {
+    const scene::MovingCarrier carries(Ride());
     IAircraftHost* host = HostFor(*this);
     if (host) {
         const int zoom = host->ViewZoom();

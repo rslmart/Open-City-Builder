@@ -3956,6 +3956,13 @@ int cSC43DRender::RecordPasses(std::vector<RecordedModel>& models, int pass, sce
 void cSC43DRender::DrawFromPacket() {
     scene::MoverPicture& picture = movers_->drawing.link.Current().body;
     const bool logs = sc4::motionLog.Draws(movers_->drawing.fraction, movers_->drawing.places.Delay());
+    bool tells = false;   // the motion log of the rides: the highlights are told of below
+    SC4DrawContext::Rides rides{[&](const scene::MovingRide& ride) {
+        const scene::MovingShift shift = movers_->drawing.ShiftOf(ride);
+        if (tells) sc4::motionLog.Rides(ride, shift);
+        return shift;
+    }, {}};
+    drawContext_->SetRides(&rides);
     ShiftToStore(picture);
     drawContext_->SetViewProjection(picture.viewProjection);
     picture.tape.Play(*drawContext_, picture.before);
@@ -3963,7 +3970,9 @@ void cSC43DRender::DrawFromPacket() {
     picture.tape.Play(*drawContext_, picture.highlights);
     if (logs)
         for (const std::uint32_t at : picture.highlighted) sc4::motionLog.Drawn(picture, picture.moving[at], nullptr, nullptr, true);
+    tells = logs;
     picture.tape.Play(*drawContext_, picture.after);
+    drawContext_->SetRides(nullptr);
     drawContext_->ShiftView(0.0f, 0.0f);
 }
 
@@ -4036,7 +4045,9 @@ bool cSC43DRender::DrawMovingModel(scene::MoverDrawing::Entry& entry, scene::Mov
         case Kind::Kept: {
             scene::MoverResource* resource = movers_->drawing.link.Find(picture.kept[entry.model->at]);
             if (!resource || entry.pass >= resource->passes.size()) break;
+            drawContext_->Shift(movers_->drawing.ShiftOf(*entry.model));   // each pass by itself: other models' come between
             resource->calls.Play(*drawContext_, resource->passes[entry.pass]);
+            drawContext_->Shift(nullptr);
             if constexpr (kLogs)
                 if (entry.pass == 0 && entry.model->shapes) sc4::motionLog.Drawn(picture, *entry.model);   // once, whichever pass draws it
             ++movingStats.kept;
@@ -4044,7 +4055,9 @@ bool cSC43DRender::DrawMovingModel(scene::MoverDrawing::Entry& entry, scene::Mov
         }
         case Kind::Recorded: {
             const scene::RecordedPass& calls = picture.passes[entry.pass - 1];
+            drawContext_->Shift(movers_->drawing.ShiftOf(*entry.model));
             picture.tape.Play(*drawContext_, calls.calls);
+            drawContext_->Shift(nullptr);
             if constexpr (kLogs)
                 if (entry.pass == entry.model->at + 1 && entry.model->shapes) sc4::motionLog.Drawn(picture, *entry.model);
             ++movingStats.recorded;
@@ -4167,7 +4180,10 @@ void cSC43DRender::DrawHighlights(SC4DrawContext& context, scene::MoverPicture* 
     context.SetDepthOffset(4);
     for (SC43DGridElement* element : highlightElements_) {
         if (picture) picture->tape.shapes = false;
+        const scene::MovingRide ride = picture && element->mover != 0 ? picture->RideOf(picture->moving[movers_->Place(element->mover)]) : scene::MovingRide{};
+        context.Ride(ride);
         if (element->model) element->model->Draw(&context, true);
+        context.EndRide(ride);
         if (picture && element->mover != 0 && picture->tape.shapes) picture->highlighted.push_back(movers_->Place(element->mover));
     }
     context.SetDepthOffset(0);

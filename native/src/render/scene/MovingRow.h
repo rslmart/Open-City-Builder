@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <utility>
 
 namespace scene {
 
@@ -35,6 +36,29 @@ struct MovingTicks {
     double at = 0.0;   // platform::PerfNowMs just before the last one
 };
 inline MovingTicks movingTicks;
+
+// What is written down as draw calls and belongs to an automaton (an attached effect, a highlight, a dispatch icon): whose it is and where that
+// one was when the calls were placed. By the number and not by the row: the effects' record (sc4/EffectsRecord.h) is taken apart from the
+// packet, so it may be of the step after it or before it.
+struct MovingRide {
+    std::uint32_t number = 0;   // MovingMark's; 0: it belongs to none (always so where the simulation has no thread of its own)
+    std::uint32_t ticks = 0;    // of the animation tick that placed it (MovingTicks::count once that is over)
+    float place[3] = {}, heading[3] = {};
+    float anchor[3] = {};       // the point of it that keeps its place on the automaton
+    bool turns = false;         // with the automaton, as its models; else it only moves: a billboard
+};
+// The automaton whose attached effects are being placed: they take this over (cSC4ParticlesEffect::SetTransforms). City's side.
+class MovingCarrier {
+public:
+    explicit MovingCarrier(const MovingRide& ride) : was_(std::exchange(now, ride)) {}
+    ~MovingCarrier() { now = was_; }
+    MovingCarrier(const MovingCarrier&) = delete;
+    MovingCarrier& operator=(const MovingCarrier&) = delete;
+    static inline MovingRide now;
+
+private:
+    MovingRide was_;
+};
 
 // Whether the script word `motionlog` measures (sc4/MotionLog.h): the one switch for all of it. The main thread's; both sides ask.
 inline std::atomic<bool> movingMeasured = false;

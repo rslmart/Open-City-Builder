@@ -254,15 +254,15 @@ void Walks() {
     using Numbers = std::vector<std::uint32_t>;
     using Kind = scene::Moving::Kind;
     Road road;
-    road.Take({{1, 200.0f}, {2, 240.0f}, {3, 150.0f}, {4, 310.0f}, {5, 310.0f, Kind::Recorded}, {0, 330.0f}, {6, 260.0f, Kind::Sprite}, {7, 319.0f}});
-    CHECK(road.Drawn(road.now) == Numbers({7, 4, 5, 6, 2, 1}));   // the first packet: all where it has them
+    road.Take({{1, 200.0f}, {2, 240.0f}, {3, 150.0f}, {4, 310.0f}, {5, 312.0f, Kind::Recorded}, {0, 330.0f}, {6, 260.0f, Kind::Sprite}, {7, 319.0f}});
+    CHECK(road.Drawn(road.now) == Numbers({7, 5, 4, 6, 2, 1}));   // the first packet: all where it has them
     const double taken = road.now += 1.0;
     // 1 passes 2. 3 comes into the view, 4 and 5 leave it; what stands beyond its edge stays out. 7 goes over the edge and has two quadrants.
-    road.Take({{1, 230.0f}, {2, 215.0f}, {3, 180.0f}, {4, 340.0f}, {5, 340.0f, Kind::Recorded}, {0, 330.0f}, {6, 280.0f, Kind::Sprite}, {7, 323.0f}});
-    CHECK(road.Drawn(taken) == Numbers({7, 4, 6, 2, 1, 3}) && road.drawing.fraction == 0.0f);   // by where they are drawn. 5's calls are written down
-    CHECK(road.Drawn(taken + 95.0) == Numbers({4, 7, 6, 1, 2, 3}));
+    road.Take({{1, 230.0f}, {2, 215.0f}, {3, 180.0f}, {4, 340.0f}, {5, 342.0f, Kind::Recorded}, {0, 330.0f}, {6, 280.0f, Kind::Sprite}, {7, 323.0f}});
+    CHECK(road.Drawn(taken) == Numbers({7, 5, 4, 6, 2, 1, 3}) && road.drawing.fraction == 0.0f);   // by where they are drawn, 5's written calls too
+    CHECK(road.Drawn(taken + 95.0) == Numbers({5, 4, 7, 6, 1, 2, 3}));
     const scene::MovingShift* shift = road.drawing.ShiftOf(road.drawing.link.Current().body.moving[0]);
-    CHECK(shift && shift->to[0] > 225.0f && shift->to[0] < 230.0f && !road.drawing.ShiftOf(road.drawing.link.Current().body.moving[4]));
+    CHECK(shift && shift->to[0] > 225.0f && shift->to[0] < 230.0f && road.drawing.ShiftOf(road.drawing.link.Current().body.moving[4]));
     CHECK(road.Drawn(taken + 200.0) == Numbers({7, 6, 1, 2, 3}) && road.drawing.fraction == 1.0f && road.drawing.lists[0].size() == 5);   // there, by the clock alone
     CHECK(road.Drawn(scene::MoverDrawing::kNewest) == Numbers({7, 6, 1, 2, 3}));
     road.now = taken + 40.0;   // the camera's: the way goes on. Then the city ends in the middle of it
@@ -312,6 +312,48 @@ void OneShift() {
     float p[3];
     places.Shift(0, 0.0f).Apply(b, p);
     CHECK(Close(p[0], b[0] - 1.0f) && Close(p[1], 1.0f) && Close(p[2], b[2]));
+}
+
+// Calls that were placed on an automaton keep their place on it, also those of the step after the packet's or before it (the effects' record).
+void Rides() {
+    RuledPlaces places;
+    const MovingPlace rows[4] = {Row(9, 0.0f), Row(9, 6.0f, 1.0f, 0.8f, 0.6f), Row(9, 11.0f, 6.0f, 0.6f, 0.8f), Row(9, 14.0f, 12.0f, 0.0f, 1.0f)};
+    for (std::uint32_t k = 0; k < 3; ++k) places.Take({Row(8, 500.0f), rows[k]}, 100.0 * k, 100.0 * k, k + 1);
+    const auto ride = [&](std::uint32_t k, bool turns) {   // 2 m behind it and 1 m up, placed in step k + 1
+        scene::MovingRide out;
+        out.number = 9, out.ticks = k + 1, out.turns = turns;
+        std::copy_n(rows[k].place, 3, out.place);
+        std::copy_n(rows[k].heading, 3, out.heading);
+        out.anchor[0] = out.place[0] - 2.0f * out.heading[0], out.anchor[1] = 1.0f, out.anchor[2] = out.place[2] - 2.0f * out.heading[2];
+        return out;
+    };
+    for (int i = 0; i <= 20; ++i) {
+        const float f = static_cast<float>(i) / 20.0f;
+        const auto car = places.At(1, f);
+        for (const std::uint32_t k : {1u, 2u, 3u})
+            for (const bool turns : {false, true}) {
+                const scene::MovingRide on = ride(k, turns);
+                const scene::MovingShift by = places.Shift(on, f);
+                float at[3] = {on.anchor[0], on.anchor[1], on.anchor[2]};
+                if (by.moves) by.Apply(on.anchor, at);
+                CHECK(Close(at[0], car.place[0] - 2.0f * car.heading[0], 0.05f) && Close(at[1], 1.0f, 0.05f) && Close(at[2], car.place[2] - 2.0f * car.heading[2], 0.05f));
+                CHECK(turns || !by.moves || by.cosine == 1.0f);   // a billboard does not turn
+            }
+    }
+    CHECK(!places.Shift(ride(2, true), 1.0f).moves);     // it is there
+    CHECK(places.Shift(ride(1, true), 0.5f).moves && !places.Shift(ride(0, true), 0.5f).moves);   // two steps old: left behind
+    scene::MovingRide other = ride(2, true);
+    other.number = 77;
+    CHECK(!places.Shift(other, 0.5f).moves && !places.Shift(scene::MovingRide{}, 0.5f).moves);
+    double least = 1e9;
+    float sum = 0.0f;
+    for (int k = 0; k < 20; ++k) {
+        const auto begin = std::chrono::steady_clock::now();
+        for (int i = 0; i < 1000; ++i) sum += places.Shift(ride(2, false), 0.5f).to[0];
+        least = std::min(least, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count());
+    }
+    CHECK(sum > 0.0f);
+    std::printf("1000 effects on automata: where they are drawn, %.3f ms\n", least);
 }
 
 // ---- the timing rules, over what happened in the game: its packets in their order at their times, its pictures at theirs ----
@@ -730,6 +772,7 @@ int main(int argc, char** argv) {
     Delays();
     Walks();
     OneShift();
+    Rides();
     ReadsFile();
     InOrder();
     Camera();

@@ -52,6 +52,7 @@
 
 #include "gz/StreamOps.h"
 #include "render/PrimitivePool.h"
+#include "render/scene/MovingRow.h"
 #include "rz/cRZRandom.h"
 #include "sc4/PackedRenderState.h"
 #include "sc4/ParticleSimulatorBase.h"
@@ -365,6 +366,8 @@ public:
     virtual void GetBillboardBasis(cS3DVector3& basisA, cS3DVector3& basisB) const = 0;
     // The renderer's draw context behind this one (model-based particles draw model instances through it).
     virtual SC4DrawContext* DrawContext() { return nullptr; }
+    virtual void Ride(const scene::MovingRide&) {}   // port: SC4DrawContext's
+    virtual void EndRide(const scene::MovingRide&) {}
 };
 
 // The hosts. The game installs the adapters; the test installs its fakes.
@@ -558,8 +561,14 @@ protected:   // cSC4ModelBasedParticlesEffect (sc4/ModelBasedParticlesEffect.h) 
     bool hasWaterEffect_ = false;                        // +0x27d
     bool suppressEmission_ = false;                      // +0x27e
     [[maybe_unused]] std::uint8_t reserved27f_ = 0;                       // +0x27f
+    // Port (built-in mod "simthread"): the automaton it is on. The particles from the place `from` on are drawn where that one is: the new ones,
+    // and all if they are drawn relative to it. The others have left it (a trail).
+    struct alignas(8) Carried : scene::MovingRide { int from = 0; } carried_;
 
     // Effect transforms are touched a lot through the original's change counter; kept where the original keeps them.
+public:
+    static constexpr std::size_t kPortBytes = sizeof(Carried);   // behind the original's
+protected:
     static constexpr std::uint64_t kExtraPhysicsFlags = 0x18000d00;
     static constexpr std::uint64_t kSpecialEmit = 0x7c000;
     static constexpr std::uint64_t kFlagsLakeSea = 0x60000;
@@ -569,7 +578,7 @@ static_assert(sizeof(cSC4ParticlesDescription) == 0x2c0, "description layout mus
 static_assert(sizeof(cSC4TimedEffectRecord) == 0x20, "timed effect records are 0x20 bytes");
 static_assert(sizeof(cSC4TractorRecord) == 0x20, "tractor records are 0x20 bytes");
 static_assert(sizeof(cSC4EffectsParticle) == 0x44, "particles are 0x44 bytes (sEffectsParticleAllocator)");
-static_assert(sizeof(sc4::cSC4ParticlesEffect) == 0x280, "effect layout must match the original object");
+static_assert(sizeof(sc4::cSC4ParticlesEffect) == 0x280 + sc4::cSC4ParticlesEffect::kPortBytes, "effect layout must match the original object");
 
 }  // namespace sc4
 

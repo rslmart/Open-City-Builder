@@ -19,6 +19,7 @@
 #include <iterator>
 #include <list>
 #include <map>
+#include <sstream>
 #include <set>
 #include <string>
 #include <thread>
@@ -221,6 +222,7 @@ struct FakeModel final : s3d::cIS3DModelInstance, IKeptDraw {
         }
         if (look == kCalls) {
             const float vertices[3][4] = {{static_cast<float>(id)}, {1.0f}, {2.0f}};   // gone when the draw is over
+            context->SetModelTransform(transform);
             context->SetTexture((highlight ? 50000 : 10000) + id * 20 + context->RenderPass(), 0);
             context->DrawPrims(0, 1, 3, vertices);
             return !highlight && ++passesDrawn % passes != 0 ? 2 : 1;
@@ -237,6 +239,7 @@ struct FakeModel final : s3d::cIS3DModelInstance, IKeptDraw {
                 project(at);
                 context->SetTexTransform4(scene::ProjectedTexture(at, 0.1f), 0);
             }
+            context->SetModelTransform(transform);
             context->SetTexture(static_cast<int>(30000 + texture * 20) + context->RenderPass(), 0);
             context->DrawPrims(0, 1, 1, transform.translation);
             context->ClearTexTransform(0);
@@ -4327,6 +4330,101 @@ int main() {
                         std::this_thread::sleep_for(std::chrono::milliseconds(5));
                         CHECK(!frame(false) && shown() == there);   // and no more
                         CHECK(frame(true) && shown() == there);     // what the city itself shows
+                        {   // What is written down as calls goes with its car: its own draw in each pass, its outline, an effect on it. Nothing else does.
+                            const auto usual = over.draw;
+                            FakeModel &outlined = models[2], &kept = models[11], &next = models[23], &sprite = models[22];   // the last two are drawn right after a pass of `kept` and of `outlined`: that one's shift is over
+                            const auto& mark = cars[2].mark;
+                            over.draw = [&](SC4DrawContext& c) {
+                                const float vertices[2][4] = {{77.0f}, {78.0f}};
+                                scene::MovingRide ride;
+                                ride.number = mark.number;
+                                ride.ticks = scene::movingTicks.count;
+                                for (int i = 0; i < 3; ++i) ride.place[i] = ride.anchor[i] = outlined.transform.translation[i];
+                                ride.anchor[1] += 2.0f;
+                                c.ResetModelViewTransform();
+                                c.Ride(ride);
+                                c.SetTexture(903, 0);
+                                c.DrawPrims(0, 1, 2, vertices);
+                                c.EndRide(ride);
+                                c.SetTexture(904, 0);
+                                c.DrawPrims(0, 1, 2, vertices);
+                            };
+                            using Places = std::map<int, std::array<float, 3>>;
+                            const auto drawnAt = [&] {   // by texture: the place in the matrix that it is drawn with
+                                Places out;
+                                std::istringstream lines(log.log);
+                                std::array<float, 3> now{};
+                                for (std::string line; std::getline(lines, line);) {
+                                    std::istringstream words(line);
+                                    std::string name;
+                                    words >> name;
+                                    std::vector<float> values{std::istream_iterator<float>(words), {}};
+                                    if (name == "matrix") now = {values[12], values[13], values[14]};
+                                    if (name == "texture") out[static_cast<int>(values[0])] = now;
+                                }
+                                return out;
+                            };
+                            const auto go = [&](float metres) {
+                                for (FakeModel* m : {&outlined, &kept, &next, &sprite, car}) place(*m, m->transform.translation[0] + metres, m->transform.translation[2]), render->MoveModel(m);
+                                tickAndPublish();
+                            };
+                            const auto there = [&] {
+                                while (render->Movers()->drawing.fraction < 1.0f) {
+                                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                                    CHECK(!frame(false));
+                                }
+                            };
+                            place(next, kept.transform.translation[0] - 0.25f, kept.transform.translation[2] - 0.25f);
+                            place(sprite, outlined.transform.translation[0] - 0.25f, outlined.transform.translation[2] - 0.25f);
+                            step([&] { go(1.0f); });
+                            CHECK(render->TakesStep() && !frame(false));
+                            there();
+                            {
+                                scene::MoverDrawing& drawing = render->Movers()->drawing;
+                                const scene::MoverPicture& in = drawing.link.Current().body;
+                                const auto is = [&](const scene::MoverDrawing::Entry& e, const FakeModel& m) { return e.model->row != 0 && in.places[e.model->row - 1].type == static_cast<std::uint32_t>(m.id); };
+                                drawing.Walk();
+                                const auto& list = drawing.lists[0];
+                                for (const auto& [first, second] : {std::pair{&kept, &next}, std::pair{&outlined, &sprite}}) {
+                                    const auto at = std::find_if(list.begin(), list.end(), [&](const auto& e) { return is(e, *first); });
+                                    CHECK(at != list.end() && at + 1 != list.end() && is(at[1], *second));
+                                }
+                            }
+                            step([&] { go(8.0f); });
+                            motion.Start(5, 1000);
+                            CHECK(render->TakesStep() && !frame(false));
+                            std::map<std::uint32_t, float> moves = DrawnMoves(motion);   // the log has the effect's anchor: moved as the car's model
+                            CHECK(moves.contains(0) && moves[0] < -7.0f && std::fabs(moves[0] - moves[static_cast<std::uint32_t>(car->id)]) < 0.05f);
+                            motion.Stop();
+                            std::vector<Places> on;
+                            while (render->Movers()->drawing.fraction < 1.0f) {
+                                on.push_back(drawnAt());
+                                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                                CHECK(!frame(false));
+                            }
+                            const Places end = drawnAt();
+                            const int own = 10000 + outlined.id * 20, outline = 50000 + outlined.id * 20, keeps = 30000 + static_cast<int>(kept.texture) * 20, keepsNext = 30000 + static_cast<int>(next.texture) * 20;
+                            const auto ofCar = [&](int texture) { return texture == static_cast<int>(car->texture) || (texture >= keepsNext && texture < keepsNext + 20) || (texture >= own && texture < own + 20) || (texture >= outline && texture < outline + 20) || (texture >= keeps && texture < keeps + 20) || texture == 903; };
+                            const auto away = [&](const Places& at, int texture) {   // from where it stands in the end
+                                float d[3];
+                                for (int i = 0; i < 3; ++i) d[i] = at.at(texture)[static_cast<std::size_t>(i)] - end.at(texture)[static_cast<std::size_t>(i)];
+                                return std::array<float, 3>{d[0], d[1], d[2]};
+                            };
+                            int moving = 0, standing = 0;
+                            CHECK(on.size() > 3 && std::count_if(end.begin(), end.end(), [&](const auto& t) { return ofCar(t.first); }) >= 6);
+                            for (const Places& at : on) {
+                                const std::array<float, 3> effect = away(at, 903);
+                                CHECK(std::hypot(effect[0], effect[1], effect[2]) < 8.05f);
+                                for (const auto& [texture, unused] : end) {
+                                    const std::array<float, 3> d = away(at, texture);
+                                    const std::array<float, 3> goes = ofCar(texture) ? effect : std::array<float, 3>{};
+                                    CHECK(std::hypot(d[0] - goes[0], d[1] - goes[1], d[2] - goes[2]) < (ofCar(texture) ? 0.05f : 1e-6f));
+                                    ++(ofCar(texture) ? moving : standing);
+                                }
+                            }
+                            CHECK(moving > 0 && standing > 0 && std::hypot(away(on.front(), 903)[0], away(on.front(), 903)[1], away(on.front(), 903)[2]) > 7.0f);
+                            over.draw = usual;
+                        }
                         // The driven car has no delay.
                         cars[static_cast<std::size_t>(car - models.data())].flags = scene::MovingPlace::kDriven;
                         step([&] { drive(-8.0f), tickAndPublish(); });

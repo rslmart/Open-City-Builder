@@ -100,6 +100,18 @@ struct MoverPicture {
     DrawTape<SC4DrawContext>::Range again;   // the state it starts with: only played when the picture is drawn again
     DrawTape<SC4DrawContext>::Range before, highlights, after;   // the view objects under the models, the highlighted models, the view objects over them
 
+    // For calls that draw this model once more.
+    MovingRide RideOf(const Moving& m) const {
+        MovingRide ride;
+        if (m.row == 0) return ride;
+        const MovingPlace& row = places[m.row - 1];
+        ride.number = row.number;
+        ride.ticks = ticks.count;
+        for (int i = 0; i < 3; ++i) ride.place[i] = ride.anchor[i] = row.place[i], ride.heading[i] = row.heading[i];
+        ride.turns = m.kind != Moving::Kind::Sprite;
+        return ride;
+    }
+
     void Clear() {
         x1 = z1 = -1;
         quadrants.clear();
@@ -189,13 +201,13 @@ public:
         }
         for (std::vector<Entry>& list : lists) SortByKey(list.data(), static_cast<int>(list.size()), &list == lists);
     }
-    // How a model of the picture that was walked last is drawn elsewhere than its packet says; null: it is not. Calls that were written down
-    // (Kept, Recorded) are drawn where they were written.
+    // How a model of the picture that was walked last is drawn elsewhere than its packet says; null: it is not.
     const MovingShift* ShiftOf(const Moving& m) const {
-        if (shifts_.empty() || m.row == 0 || (m.kind != Moving::Kind::Plain && m.kind != Moving::Kind::Sprite)) return nullptr;
+        if (shifts_.empty() || m.row == 0) return nullptr;
         const MovingShift& shift = shifts_[m.row - 1];
         return shift.moves ? &shift : nullptr;
     }
+    MovingShift ShiftOf(const MovingRide& ride) const { return places.Shift(ride, fraction); }   // the same of calls on a tape
     // Nothing is kept: everything goes to the return list (the caller holds the city).
     void Drop() {
         for (std::vector<Entry>& list : lists) list.clear();

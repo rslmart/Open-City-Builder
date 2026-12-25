@@ -42,7 +42,8 @@ public:
         float newest[3] = {}, heading[3] = {};     // the automaton's row
         std::uint8_t flags = 0, relocations = 0;   // MovingPlace's
         std::uint8_t kind = 0;                     // scene::Moving::Kind
-        enum : std::uint8_t { kCopy = 1, kHighlight = 2 };   // its see-through copy; drawn once more, highlighted
+        enum : std::uint8_t { kCopy = 1, kHighlight = 2, kRider = 4 };   // its see-through copy; drawn once more, highlighted; an effect or an
+                                                   // icon of it: `drawn` and `packet` are its anchor's, `newest` where the automaton was with that
         std::uint8_t extra = 0;
         float packet[3] = {};                      // as `drawn`, but where the packet has it: the difference is what the drawing moved it by
     };
@@ -118,6 +119,19 @@ public:
             thing.drawn[i] = at ? at[i] : std::numeric_limits<float>::quiet_NaN();
             thing.packet[i] = from ? from[i] : std::numeric_limits<float>::quiet_NaN();
         }
+    }
+    void Rides(const scene::MovingRide& ride, const scene::MovingShift& by) {
+        if (full_ || thingCount_ == things_.size()) return;
+        Thing& thing = things_[thingCount_++];
+        ++pictures_[pictureCount_ - 1].count;
+        thing = {};
+        thing.number = ride.number;
+        thing.extra = Thing::kRider;
+        std::copy_n(ride.place, 3, thing.newest);
+        std::copy_n(ride.heading, 3, thing.heading);
+        std::copy_n(ride.anchor, 3, thing.packet);
+        std::copy_n(ride.anchor, 3, thing.drawn);
+        if (by.moves) by.Apply(ride.anchor, thing.drawn);
     }
     void Drawn(const scene::MoverPicture& packet, const scene::Moving& moving, const scene::Sprite& handed) {
         float at[3], from[3];

@@ -1,5 +1,6 @@
 #include "sc4/DispatchVehicleView.h"
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <iterator>
@@ -760,7 +761,11 @@ void cSC4DispatchVehicleView::Update3DModelIndicator(SC4DrawContext* context, Tr
     info.model->SetOpacity(info.alpha < kOne, info.alpha);
     info.model->DoAutoFrameUpdate(elapsed);
     info.model->SetSelfIlluminated(true);
+    scene::MovingRide ride = automaton ? automaton->Ride() : scene::MovingRide{};
+    std::copy_n(position, 3, ride.anchor);
+    context->Ride(ride);
     model->Draw(context, false);
+    context->EndRide(ride);
     if (automaton) automaton->Release();
 }
 
@@ -829,8 +834,10 @@ bool cSC4DispatchVehicleView::Update(SC4DrawContext* context) {
         ++drawn[type];
 
         flags = info.flags;
+        scene::MovingRide ride;   // port: the icon keeps its place over the vehicle (not while it fades out)
         if ((flags & 0x10) == 0) {
             if (IDispatchViewAutomaton* automaton = host->QueryAutomaton(info.occupant)) {
+                ride = automaton->Ride();
                 if (automaton->CheckAutomataFlag(kAutomataFlagRemoved)) info.flags |= 0x10;
                 automaton->Release();
             }
@@ -934,6 +941,8 @@ bool cSC4DispatchVehicleView::Update(SC4DrawContext* context) {
             const std::uint32_t current_flags = info.flags;
             if ((current_flags & 0x1) == 0 && info.type != kTrackerSituation && (current_flags & 0x2) == 0) {
                 // on screen: the icon as a billboard over the occupant, a faint pass then the full one
+                std::copy_n(world.translation, 3, ride.anchor);
+                context->Ride(ride);
                 context->ClearTexTransform(0);
                 context->SetModelTransform(world);
                 context->SetTransparency(kHalf * info.alpha);
@@ -954,6 +963,7 @@ bool cSC4DispatchVehicleView::Update(SC4DrawContext* context) {
                 }
                 context->ResetTransparency();
                 context->ResetModelViewTransform();
+                context->EndRide(ride);
                 info.lastRect = DispatchViewRect{static_cast<std::int32_t>(minimum[0]), static_cast<std::int32_t>(minimum[1]),
                                                  static_cast<std::int32_t>(maximum[0]), static_cast<std::int32_t>(maximum[1])};
                 info.lastCenter = cS3DVector3{world.translation[0], world.translation[1], world.translation[2]};

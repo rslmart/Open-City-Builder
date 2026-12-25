@@ -1781,6 +1781,7 @@ void cSC4Helicopter::AI_PursueGoal(float delta) {
 
 // @ 0x1006f1756.
 void cSC4Helicopter::UpdateEffects() {
+    const scene::MovingCarrier carries(Ride());
     IHelicopterHost* heliHost = HeliHostFor(*this);
     IAircraftHost* host = HostFor(*this);
     const int zoom = host ? host->ViewZoom() : 0;

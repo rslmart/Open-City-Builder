@@ -606,6 +606,8 @@ public:
     void SetExtension(cSC4AutomatonExtension* extension) { extension_ = extension; }   // takes ownership
     // Port (built-in mod "simthread"): its number in the pictures of the dynamic view.
     scene::MovingMark& Mark() { return mark_; }
+    // For what is being placed on it now, in an animation tick or after it.
+    scene::MovingRide Ride() const;
 
 protected:
     // The adapter the automaton hands to cSC4AutomataController (the original passes `this`).

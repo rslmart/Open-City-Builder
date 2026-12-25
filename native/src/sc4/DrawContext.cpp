@@ -10,10 +10,12 @@
 #include <cstring>
 #include <new>
 #include <type_traits>
+#include <utility>
 
 #include "gz/GZCOMInterface.h"
 #include "platform/CityLock.h"
 #include "render/scene/GroundDrawing.h"
+#include "render/scene/MoverDrawing.h"
 #include "s3d/S3DMath.h"
 
 // cISC4Occupant is only needed for the debug bounding-box path of RenderModelInstance; its header pulls in
@@ -1183,6 +1185,31 @@ bool SC4DrawContext::ProjectAhead(const float* point, float scale) {
         c.SetTexTransform4(scene::ProjectedTexture(view, scale), 0);
     }, at, scale);
     return true;
+}
+
+void SC4DrawContext::Ride(const scene::MovingRide& ride) {
+    if (ride.number == 0) return;
+    if (tape_) return tape_->Put([=](SC4DrawContext& c, Tape::Data) { c.Ride(ride); });
+    if (!rides_) return;
+    const scene::MovingShift shift = rides_->shiftOf(ride);
+    if (shift.moves) Shift(&shift);
+}
+
+void SC4DrawContext::EndRide(const scene::MovingRide& ride) {
+    if (ride.number == 0) return;
+    if (tape_) return tape_->Put([](SC4DrawContext& c, Tape::Data) { c.Shift(nullptr); });
+    Shift(nullptr);
+}
+
+// By the camera's view, which all that is drawn goes through. The driver has the view's matrix afterwards if it had it before.
+void SC4DrawContext::Shift(const scene::MovingShift* by) {
+    if (!camera_ || !rides_ || (!by && !rides_->shifted)) return;
+    if (by) rides_->view = camera_->ViewXform();
+    cS3DTransform view = rides_->view;
+    if (by) nS3D::MultiplyTransform(view, scene::Shifted(cS3DTransform{}, *by));
+    camera_->SetViewXform(view);
+    rides_->shifted = by != nullptr;
+    if (std::exchange(modelViewValid_, false)) ResetModelViewTransform();
 }
 
 void SC4DrawContext::RecordStart() {

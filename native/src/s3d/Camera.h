@@ -51,6 +51,7 @@ public:
     const cS3DTransform& LocalXform() const { return local_; }
     void SetLocalXform(const cS3DTransform& local);
     const cS3DTransform& ViewXform() const { return view_; }
+    void SetViewXform(const cS3DTransform& view) { view_ = view; }   // port: until the next change of the placement (SC4DrawContext::Shift)
 
     // projection
     bool SetOrtho(float left, float right, float top, float bottom, float nearPlane, float farPlane);

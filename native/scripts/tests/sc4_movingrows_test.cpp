@@ -33,10 +33,27 @@ struct Look final : sc4::IAutomatonModel {   // an automaton's hold on a model
 };
 struct Car final : cSC4Automaton {   // a train's car: its engine drives
     void SetGhost(sc4::IAutomatonModel* ghost) { ghost_ = ghost; }
+    void SetEffects(sc4::IAutomatonEffects* effects) { effects_ = effects; }
     cSC4Automaton* engine = nullptr;
     bool pulled = true;
     cSC4Automaton* FindDrivingAutomaton() override { return pulled ? engine : nullptr; }
     std::uint32_t GetGZCLSID() const override { return 0x1234; }
+};
+struct Smoke final : sc4::IAutomatonEffects {   // what the attached effects find when they are placed
+    scene::MovingRide on;
+    void Update(const cS3DVector3&, const cS3DVector3&, float) override { on = scene::MovingCarrier::now; }
+    void SetModel(sc4::IAutomatonModel*) override {}
+    bool Init() override { return true; }
+    void StartAll() override {}
+    void StopAll(bool) override {}
+    void StartNamed(const cRZString&, int, bool) override {}
+    void StopNamed(const cRZString&, int) override {}
+    void ToggleNamed(const cRZString&, int, bool) override {}
+    void RecreateNamed(const cRZString&, int, bool) override {}
+    bool AddRegEffect(const cRZString&, const cRZString&) override { return false; }
+    void* FindRegEffect(const cRZString&) override { return nullptr; }
+    void RemoveRegEffect(const cRZString&) override {}
+    void Shutdown() override {}
 };
 struct Tree final : cIGZUnknown {   // an owner that is no automaton
     int asked = 0;
@@ -164,6 +181,19 @@ int main() {
         const float on[3] = {501.0f, 2.0f, 3.0f};
         car->MoveTo(on, nullptr);
         CHECK(scene.Picture().places[2].relocations == static_cast<std::uint8_t>(put + 1) && scene.Picture().places[2].place[0] == 501.0f);
+
+        // Its effects are told whose they are while it places them, and where it was; without the thread they are nobody's.
+        Smoke smoke;
+        wagon->SetEffects(&smoke);
+        const float ahead[3] = {31.0f, 2.0f, 4.0f};
+        wagon->MoveTo(ahead, nullptr);
+        CHECK(smoke.on.number == wagon->Mark().number && smoke.on.ticks == scene::movingTicks.count + 1 && smoke.on.place[0] == 31.0f && smoke.on.place[2] == 4.0f);
+        CHECK(smoke.on.heading[0] == wagon->Orientation().x && smoke.on.heading[2] == wagon->Orientation().z && scene::MovingCarrier::now.number == 0);
+        mode = platform::SimThreadMode::Lockstep;
+        wagon->MoveTo(ahead, nullptr);
+        CHECK(smoke.on.number == 0);
+        mode = platform::SimThreadMode::Normal;
+        wagon->SetEffects(nullptr);
 
         // Driven and followed; a train's cars go by their engine, if they have one.
         other->SetAutomataFlag(sc4::kAutomataFlagPlayerDrive, true);

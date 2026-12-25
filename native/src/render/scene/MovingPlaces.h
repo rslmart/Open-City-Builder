@@ -142,16 +142,28 @@ public:
     Pose At(std::size_t row, float fraction) const { return Between(things_[row], fraction); }
     MovingShift Shift(std::size_t row, float fraction) const {
         const Thing& thing = things_[row];
-        MovingShift shift;
-        if (fraction * thing.hurry >= 1.0f || Same(thing.from, thing.to)) return shift;
-        const Pose drawn = Between(thing, fraction);
-        shift.moves = true;
-        std::copy(thing.to.place, thing.to.place + 3, shift.pivot);
-        std::copy(drawn.place, drawn.place + 3, shift.to);
-        const float *a = thing.to.heading, *b = drawn.heading;
-        if (const float cosine = Dot(a, b); cosine > 0.0f) {   // no heading: no turn
-            shift.cosine = std::min(cosine, 1.0f);
-            for (int i = 0; i < 3; ++i) shift.axis[i] = a[(i + 1) % 3] * b[(i + 2) % 3] - a[(i + 2) % 3] * b[(i + 1) % 3];
+        if (fraction * thing.hurry >= 1.0f || Same(thing.from, thing.to)) return {};
+        return Way(thing.to, Between(thing, fraction));
+    }
+    // That of calls written down: from where their automaton was then to where it is drawn. None if it is not in the packet, or has gone on for
+    // more than a tick without them: then they were left behind (an effect that fades out).
+    MovingShift Shift(const MovingRide& ride, float fraction) const {
+        const Thing* const thing = Find(things_, ride.number);
+        if (!thing || (!std::equal(ride.place, ride.place + 3, thing->to.place) && static_cast<std::int32_t>(ride.ticks - ticks_) < -1)) return {};
+        Pose was;
+        std::copy(ride.place, ride.place + 3, was.place);
+        std::copy(ride.heading, ride.heading + 3, was.heading);
+        Unit(was.heading);
+        const Pose drawn = Between(*thing, fraction);
+        if (Same(was, drawn) || !Near(was.place, drawn.place)) return {};
+        MovingShift shift = Way(was, drawn);
+        if (!ride.turns) {   // as far as its anchor
+            float to[3];
+            shift.Apply(ride.anchor, to);
+            shift = {};
+            shift.moves = true;
+            std::copy(ride.anchor, ride.anchor + 3, shift.pivot);
+            std::copy(to, to + 3, shift.to);
         }
         return shift;
     }
@@ -172,6 +184,18 @@ private:
         double end = 0.0;     // when it is there: a step that did not move it changes nothing about that,
         float hurry = 1.0f;   // so of the way that is left it has done so many times the picture's fraction
     };
+    static MovingShift Way(const Pose& from, const Pose& to) {
+        MovingShift shift;
+        shift.moves = true;
+        std::copy(from.place, from.place + 3, shift.pivot);
+        std::copy(to.place, to.place + 3, shift.to);
+        const float *a = from.heading, *b = to.heading;
+        if (const float cosine = Dot(a, b); cosine > 0.0f) {   // no heading: no turn
+            shift.cosine = std::min(cosine, 1.0f);
+            for (int i = 0; i < 3; ++i) shift.axis[i] = a[(i + 1) % 3] * b[(i + 2) % 3] - a[(i + 2) % 3] * b[(i + 1) % 3];
+        }
+        return shift;
+    }
     static bool Same(const Pose& a, const Pose& b) { return std::equal(a.place, a.place + 3, b.place) && std::equal(a.heading, a.heading + 3, b.heading); }
     static float Dot(const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
     static void Unit(float (&v)[3]) {
