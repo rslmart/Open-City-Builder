@@ -82,10 +82,12 @@ constexpr double kStepShare = 0.3;     // of the time, for the steps, while the 
 // smoothly as with time to spare. In a huge city at top speed, where it costs 30 to 50 ms, the cars move 10 times a second and the days get
 // the rest; scrolling and the windows are drawn at the display's rate all the same. Where it costs more than half of kStepMaxMs, the next one
 // comes twice its cost after its start: the days get half of the time, else they would all but stop. As soon as the simulation has caught up
-// (a slower speed, a pause) it is 30 times a second again. Read and changed with the city lock held.
+// (a slower speed, a pause) it is 30 times a second again. A drag or a held key asks for every step at the shortest: after such a dear one a
+// tick that is due goes first all the same. Read and changed with the city lock held.
 struct CityPace {
     bool behind = false;
     bool pressed = false;                 // a press or a key is to be seen: the next step comes at the shortest, whatever holds the others (HoldsSteps)
+    bool owesTick = false;                // the last step was a dear one, and no tick has been since
     double stepAt = 0, every = kStepMs;   // the last step's start as planned; from there to the next while behind
     void StepOver(double start, double now, bool isBehind) {
         const double late = start - Next(), cost = now - start;   // late: a tick ran when it was due: the next one makes up for it
@@ -93,6 +95,7 @@ struct CityPace {
         every = dear ? 2 * cost : std::clamp(cost / kStepShare, kStepMs, kStepMaxMs);
         stepAt = !dear && late > 0 && late < kStepMaxMs / 2 ? start - late : start;
         behind = isBehind;
+        owesTick = dear;
         pressed = false;
     }
     double Next() const { return stepAt + (behind && !pressed ? every : kStepMs); }
@@ -326,6 +329,9 @@ inline void RunWorker() {
         if (s.mode == SimThreadMode::Normal && s.parkDepth == 0 && s.toolEvents.load(std::memory_order_relaxed)) s.hooks->HandleToolEvents();   // also while paused
         double sleepMs = -1.0;   // no deadline: until woken
         const bool stands = s.parkDepth != 0 || s.asking;
+        const bool stepDue = s.mode == SimThreadMode::Normal && !stands && s.cityUp && PerfNowMs() >= s.pace.Next() &&
+                             (s.pace.pressed || !s.hooks->HoldsSteps());   // also while the simulation is paused
+        const bool tickFirst = stepDue && s.pace.owesTick && s.hooks->CanTick() && s.hooks->MsUntilTick() <= 0.0;
         if (s.mode == SimThreadMode::Lockstep) {
             if (s.lockstepRequests > lockstepSeen) {
                 lockstepSeen = s.lockstepRequests;
@@ -340,11 +346,11 @@ inline void RunWorker() {
                 s.progress.notify_all();
                 continue;
             }
-        } else if (!stands && s.cityUp && PerfNowMs() >= s.pace.Next() && (s.pace.pressed || !s.hooks->HoldsSteps())) {   // also while the simulation is paused
+        } else if (stepDue && !tickFirst) {
             MakeStep(s);
             Give(s);
             continue;
-        } else if (!stands && s.hooks->HasWork()) {   // ahead of the ticks, as when it was one piece; the main thread gets in between two
+        } else if (!stands && !tickFirst && s.hooks->HasWork()) {   // ahead of the ticks, as when it was one piece; the main thread gets in between two
             s.hooks->Work();
             s.hooks->EndPart();
             Give(s);
@@ -356,6 +362,7 @@ inline void RunWorker() {
                 s.hooks->EndPart();
                 s.ticksDone.fetch_add(1, std::memory_order_relaxed);
                 s.pace.behind = s.hooks->Behind();
+                s.pace.owesTick = false;
                 if (days) {   // counted before the lock goes: a later day wait must not see this day as its own
                     std::lock_guard lock(s.wakeMutex);
                     s.days += days;

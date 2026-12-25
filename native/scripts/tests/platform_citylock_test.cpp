@@ -12,6 +12,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <utility>
 
 #include "app/ScriptView.h"
 #include "platform/CityDialog.h"
@@ -170,6 +171,8 @@ int main() {
         CHECK(!pace.pressed && pace.Next() > 140);
         pace.behind = false;
         CHECK(pace.Next() < 50 + kStepMs + 0.01);
+        pace.StepOver(100, 150, true);
+        CHECK(!pace.owesTick);
     }
 
     // no worker: windows do nothing, the main thread owns the city, nothing is wanted
@@ -739,6 +742,32 @@ int main() {
     CHECK(!CityWorkerExists() && OwnsCityLock());
     { WithoutCity window; CHECK(!window.Open()); }   // quit is final
     CityShutdownRelease();                                   // a second call does nothing
+
+    // a drag: a press with every step, and steps that cost more than half of kStepMaxMs. A tick that is due comes between each two, ahead of
+    // the work that waits as well
+    Reset();
+    struct Drag final : CityWorkerHooks {
+        std::atomic<int> steps{0}, starved{0};
+        int ticks = 1;   // since the last step
+        bool CanTick() override { return true; }
+        double MsUntilTick() override { return 0.0; }
+        std::uint32_t Tick(std::uint32_t) override { return ++ticks, 0; }
+        bool Behind() override { return true; }
+        void HandleToolEvents() override { CityLockData().pace.pressed = true; }
+        bool HasWork() override { return true; }
+        void Work() override { Sleep(1); }
+        void Step() override {
+            starved += std::exchange(ticks, 0) == 0;
+            ++steps;
+            Sleep(kStepMaxMs / 2 + 2);
+        }
+    } drag;
+    CityStartWorker(SimThreadMode::Normal, &drag);
+    s.toolEvents = true;
+    CHECK(LetTheOwner([&] { return drag.steps >= 5; }));
+    CHECK(drag.starved == 0);
+    s.toolEvents = false;
+    CityShutdownRelease();
 
     // quit with the worker asleep (no deadline)
     Reset();
