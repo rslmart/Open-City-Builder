@@ -101,7 +101,7 @@ void Relocated() {
             CHECK(take(row) == row.place[0] - 10.0f);
             row.place[0] += 10.0f;
             now += 100.0;
-            places.Take({row}, now, now, ++ticks, MovingPlace::kNow);
+            places.Take({row}, now, now, ++ticks, MovingPlaces::kNone, MovingPlace::kNow);
             CHECK(X(places, now) == row.place[0]);
         } else {
             CHECK(take(row) == row.place[0]);
@@ -204,6 +204,26 @@ void TurnsWhereItStands() {
         CHECK(X(places, now + 16.0) == 9.0f && b > a && b < places.At(0, 1.0f).heading[2]);
     }
     CHECK(there > 0.0 && there < now - 500.0);
+}
+
+// A packet comes after the car had arrived: it goes on in this picture, by the time since the picture before or since it arrived, and evenly to its
+// newest place. One that stood and starts, one that waits after a pause, and all after a gap: from where they stand.
+void Late() {
+    for (const double before : {225.0, 150.0, 235.0}) {   // the way was over at 200
+        RuledPlaces places;
+        places.Take({Row(1, 0.0f), Row(2, 5.0f)}, 0.0, 0.0, 1);
+        places.Take({Row(1, 10.0f), Row(2, 5.0f)}, 100.0, 100.0, 2, 90.0);
+        CHECK(X(places, 100.0) == 0.0f);   // the first one, and it stood
+        places.Take({Row(1, 20.0f), Row(2, 15.0f)}, 235.0, 235.0, 3, before);
+        const double start = std::max(before, 200.0);
+        for (const double now : {235.0, 280.0, 334.0}) CHECK(Close(X(places, now), 10.0f + static_cast<float>(10.0 * (now - start) / (335.0 - start))));
+        CHECK(X(places, 235.0, 1) == 5.0f && X(places, 335.0) == 20.0f && X(places, 400.0) == 20.0f);
+        places.Take({Row(1, 20.0f), Row(2, 15.0f)}, 435.0, 435.0, 4, 430.0);   // a pause
+        places.Take({Row(1, 30.0f), Row(2, 25.0f)}, 635.0, 635.0, 5, 630.0);
+        CHECK(X(places, 635.0) == 20.0f && X(places, 635.0, 1) == 15.0f);
+        places.Take({Row(1, 40.0f), Row(2, 35.0f)}, 1235.0, 1235.0, 6, 1230.0);
+        CHECK(X(places, 1235.0) == 30.0f);
+    }
 }
 
 // A packet without rows (the mod goes off, a tutorial city): nothing is remembered, neither a place nor the time.
@@ -499,8 +519,10 @@ struct Rule {   // where the automata of the last packet are drawn
 template <class Time>
 Rule By(Time time) {
     const auto places = std::make_shared<MovingPlacesBy<Time>>(time);
-    return {[=](const Take& t) { places->Take(t.rows, t.is.taken, t.is.stamp, t.is.ticks); },
+    const auto before = std::make_shared<double>(MovingPlaces::kNone);   // the last picture
+    return {[=](const Take& t) { places->Take(t.rows, t.is.taken, t.is.stamp, t.is.ticks, *before); },
             [=](std::size_t row, double now) {
+                *before = now;
                 const auto pose = places->At(row, places->Fraction(now));
                 return Point{{pose.place[0], pose.place[1], pose.place[2]}};
             }};
@@ -810,6 +832,7 @@ int main(int argc, char** argv) {
     ViewOnly();
     Pauses();
     TurnsWhereItStands();
+    Late();
     Cleared();
     Delays();
     Walks();
