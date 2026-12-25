@@ -189,7 +189,7 @@ bool cSC4AudioAmbienceManager::Init() {
         !created) {
         return false;
     }
-    industrialFilter_ = static_cast<sc4::cISC4OccupantFilter*>(created);
+    industrialFilter_ = static_cast<sc4::cIAmbienceOccupantFilter*>(created);
 
     tickTimer_.Start();
     active_ = true;
@@ -219,7 +219,7 @@ bool cSC4AudioAmbienceManager::Shutdown() {
         previous->Release();
     }
     if (industrialFilter_) {
-        sc4::cISC4OccupantFilter* previous = industrialFilter_;
+        sc4::cIAmbienceOccupantFilter* previous = industrialFilter_;
         industrialFilter_ = nullptr;
         previous->Release();
     }
@@ -864,9 +864,8 @@ void cSC4AudioAmbienceManager::HandleInsertOccupant(sc4::cISC4Occupant* occupant
     if (marked && hasMarked) return;
 
     if (industrialFilter_) {
-        // Quirk kept: the original passes the *occupant* where the filter expects a property holder (the
-        // filter ignores its argument and answers true, so every occupant counts).
-        if (industrialFilter_->IsPropertyHolderIncluded(reinterpret_cast<sc4::cISCPropertyHolder*>(occupant)))
+        // the filter is the ambience filter "dirty industry" (class 0x4a401ba7): only those occupants count
+        if (industrialFilter_->IsTrueOccupant(occupant))
             ++industrialPopulation_;
     }
 
@@ -920,7 +919,7 @@ void cSC4AudioAmbienceManager::HandleRemoveOccupant(sc4::cISC4Occupant* occupant
     if (marked && hasMarked) return;
 
     if (industrialFilter_) {
-        if (industrialFilter_->IsPropertyHolderIncluded(reinterpret_cast<sc4::cISCPropertyHolder*>(occupant)))
+        if (industrialFilter_->IsTrueOccupant(occupant))
             --industrialPopulation_;
     }
 
@@ -939,7 +938,7 @@ void cSC4AudioAmbienceManager::HandleRemoveOccupant(sc4::cISC4Occupant* occupant
 void cSC4AudioAmbienceManager::HandleInitOccupant(sc4::cISC4Occupant* occupant) {
     if (!occupant) return;
     if (industrialFilter_) {
-        if (industrialFilter_->IsPropertyHolderIncluded(reinterpret_cast<sc4::cISCPropertyHolder*>(occupant)))
+        if (industrialFilter_->IsTrueOccupant(occupant))
             ++industrialPopulation_;
     }
     sc4::cISCPropertyHolder* holder = occupant->AsPropertyHolder();

@@ -60,7 +60,7 @@ public:
     bool CreateCached() override {
         void* object = nullptr;
         if (!GZCOM() || !GZCOM()->CreateInstance(0xba2e7954, kGZIID_cIGZScriptVocab, &object) || !object) return false;
-        cached_ = reinterpret_cast<IVocabulary*>(static_cast<IScriptVocab*>(static_cast<cIGZUnknown*>(object)));
+        cached_ = static_cast<IScriptVocab*>(static_cast<cIGZUnknown*>(object));
         return true;
     }
     // ---- IScriptTerpHost

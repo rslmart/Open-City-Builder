@@ -78,7 +78,7 @@
 #include <string>
 #include <vector>
 
-#include "gz/LegacyControl.h"   // tScriptProperty / tScriptPropertyArray (the shared cGZArray pair list)
+#include "gz/LegacyControl.h"   // IVocabulary, tScriptProperty / tScriptPropertyArray (the shared cGZArray pair list)
 #include "gz/cGZPersistResourceKey.h"
 #include "gz/cIGZString.h"
 #include "gz/cIGZUnknown.h"
@@ -96,12 +96,10 @@ constexpr std::uint32_t kGZIID_cIGZScriptVocab = 0x1a2bdebb;
 // cGZScriptVocab (13 symbols, 0x10054ddb4..0x10054e6d6) is the unrecovered keyword table: an
 // associative, case-insensitive cRZString -> cIGZVariant* map (l_stricmp @ 0x10054ddb0). Only the calls the
 // interpreter makes are modelled, in the original's slot order (vtable 0x100acb640):
-class IScriptVocab : public cIGZUnknown {
+class IScriptVocab : public IVocabulary {
 public:
-    // [3] 0x18: stores `value` under `name` (taking a reference) and returns whether it replaced an entry.
-    virtual bool AddTranslation(const cIGZString& name, cIGZVariant* value) = 0;
-    // [4] 0x20: same for a uint32 value (cGZScriptVocab wraps it in a cRZVariant).
-    virtual bool AddTranslation(const cIGZString& name, std::uint32_t value) = 0;
+    // [3] 0x18 and [4] 0x20 are IVocabulary's, the view the script controls have of the same table: AddTranslation stores
+    // `value` under `name` (taking a reference); the uint32 form wraps it in a cRZVariant.
     // [5] 0x28: removes the entry and releases its value; true when there was one.
     virtual bool RemoveTranslation(const cIGZString& name) = 0;
     // [6] 0x30: true and a COUNTED reference in *out when found (the caller releases it); *out is left

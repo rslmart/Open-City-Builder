@@ -33,10 +33,10 @@ constexpr std::uint32_t kPropertyValue = 5;
 constexpr std::uint16_t kStringVariantType =
     static_cast<std::uint16_t>(cIGZVariant::kTypeRZChar | cIGZVariant::kTypeArrayFlag);
 
-// cGZLegacyControl hands its vocabulary out as LegacyControl.h's IVocabulary; it is the same object as
-// ScriptTerp.h's IScriptVocab (iid 0x1a2bdebb, vtable 0x100acb640), which is how the interpreter sees it.
+// cGZLegacyControl hands its vocabulary out as LegacyControl.h's IVocabulary, the base of ScriptTerp.h's IScriptVocab
+// (iid 0x1a2bdebb, vtable 0x100acb640), which is how the interpreter sees it.
 IScriptVocab* AsScriptVocab(IVocabulary* vocabulary) {
-    return reinterpret_cast<IScriptVocab*>(vocabulary);
+    return static_cast<IScriptVocab*>(vocabulary);
 }
 
 }  // namespace

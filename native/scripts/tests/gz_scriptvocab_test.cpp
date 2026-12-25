@@ -64,7 +64,7 @@ int main() {
     CHECK(!vocab->QueryInterface(0x1234, &out));
 
     // the LegacyControl.h view reaches the same slots the binary's vtable has (variant at 0x18, uint at 0x20)
-    auto* legacyView = reinterpret_cast<IVocabulary*>(static_cast<IScriptVocab*>(vocab));
+    IVocabulary* legacyView = vocab;   // a plain conversion: it does not compile unless IScriptVocab derives from it
     cRZString viaLegacy("fromlegacy");
     CHECK(legacyView->AddTranslation(viaLegacy, 11u));
     auto* lv = new cRZVariant(12u);

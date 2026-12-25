@@ -288,7 +288,7 @@ public:
     bool IsActive() const { return active_; }
     const std::vector<float>& ZoomDistances() const { return zoomDistances_; }
     const std::vector<std::uint32_t>& LayerIds() const { return layerIds_; }
-    sc4::cISC4OccupantFilter* IndustrialFilter() const { return industrialFilter_; }
+    sc4::cIAmbienceOccupantFilter* IndustrialFilter() const { return industrialFilter_; }
     sc4::cISC4OccupantFilter* TickFilter() const { return tickFilter_; }
     cIGZUnknown* ScapeManager() const { return scapeManager_; }
     cIGZSndSys* SoundSystem() const { return soundSystem_; }
@@ -361,7 +361,7 @@ private:
     cRZTimer workTimer_{cRZTimer::kMicroseconds};   // +0x160 (the 1 ms work budget)
     cRZTimer tickTimer_{cRZTimer::kMilliseconds};   // +0x178 (the tick length)
     // +0x190..+0x19f
-    sc4::cISC4OccupantFilter* industrialFilter_ = nullptr;   // +0x190
+    sc4::cIAmbienceOccupantFilter* industrialFilter_ = nullptr;   // +0x190
     std::uint32_t industrialPopulation_ = 0;                 // +0x198
 };
 
