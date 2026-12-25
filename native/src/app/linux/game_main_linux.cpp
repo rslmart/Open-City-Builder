@@ -1577,7 +1577,7 @@ void TakeLeft(std::uint32_t causes) {
     if (causes & platform::Bit(platform::TurnCause::Input)) {
         why = native::HeldWantsCity() ? native::g_heldFor : tools.AwaitsMain() ? tools.AwaitsMain() : tools.RefusedBy();
         platform::AssertLeftAllowed(why);
-        if (!platform::LeftStays(why)) why = "left:" + why;
+        if (!platform::LeftAllowed(why)) why = "left:" + why;
     }
     native::TakeDue(why.c_str(), &native::HandleToolEvents, gMessages2, &PlanFrameStart, [due] {
         if (due & platform::Bit(platform::TurnCause::Ticks)) native::TickWindows(true);
@@ -1592,7 +1592,7 @@ void Frame(bool ordinary) {   // ordinary: one of the game's own loop, or of a s
     platform::NestScope nest;   // nothing inside a frame opens a release window of the city lock
     GiveLoadedCity();   // one that was loaded between two frames
     const platform::CityFrameCheck check(ordinary);
-    if (FrameGoesByTurns()) FrameFree();
+    if (FrameGoesByTurns()) native::NoteDialogsSafe(), FrameFree();
     native::ShowAskedDialogs(&native::HandleToolEvents, gMessages2, &LeaveCity);   // before what is held of the input
     std::uint32_t causes = FrameGoesByTurns() ? MainCauses() : 0;   // before the input is handled
     if (AwaitsFirstPicture()) causes &= platform::Bit(platform::TurnCause::Input);

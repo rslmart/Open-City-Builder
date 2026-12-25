@@ -76,6 +76,7 @@ std::uint32_t StatusKb(const std::string& status, const char* key) {
 class MiscHost final : public ICommandSystemSupportHost {
 public:
     bool AnyMouseButtonDown() override {
+        if (platform::OnSimThread()) return platform::ToolEventQueue().dialogWaits.load(std::memory_order_relaxed);   // port: both, noted in each frame
         float x = 0, y = 0;
         const SDL_MouseButtonFlags buttons = SDL_GetMouseState(&x, &y);
         return (buttons & (SDL_BUTTON_LMASK | SDL_BUTTON_MMASK | SDL_BUTTON_RMASK)) != 0;
@@ -150,6 +151,7 @@ public:
         return true;
     }
     bool WindowManagerIsModal() override {
+        if (platform::OnSimThread()) return false;
         auto* manager = native::ActiveWinMgr();
         return manager && manager->IsModal();
     }
@@ -314,6 +316,7 @@ private:
 
 namespace native {
 bool PopupDialogsSafe() { return ActiveWinMgr() && ActiveWinMgr()->modalDialogs && sc4::SC4GetPopupModalDialogsSafe(); }
+void NoteDialogsSafe() { platform::ToolEventQueue().dialogWaits.store(g_miscHost.AnyMouseButtonDown() || g_miscHost.WindowManagerIsModal(), std::memory_order_relaxed); }
 bool PopupDialogsEnabled() { return ActiveWinMgr() && ActiveWinMgr()->modalDialogs && SL::spSC4 && SL::spSC4->GetPopupDialogsEnabled(); }
 
 void InstallCommandSupportHosts() {

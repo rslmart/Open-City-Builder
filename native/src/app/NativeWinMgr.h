@@ -31,6 +31,9 @@ public:
         plotting_ = false;
     }
 
+    // The simulation thread's (an effect, the query tool): where the mouse was at the last event that the city's view, the whole screen, has heard.
+    void GetCursorScreenPosition(int& x, int& y) override;
+
     // The window system's own input (the original's window procedure path): processed now.
     bool ProcessInputMouse(std::uint32_t type, int x, int y, std::uint32_t flags);
     bool ProcessInputKeyboard(std::uint32_t type, std::uint32_t key, std::uint32_t modifiers);
@@ -87,6 +90,7 @@ WinMgr* ActiveWinMgr();
 // and the game says yes. Safe is SC4GetPopupModalDialogsSafe (Windows 0x005f9000: no mouse button held, no modal window up,
 // the city's interface not locked); Enabled is SC4GetPopupModalDialogsEnabled (0x005f9090: the app's popup switch).
 bool PopupDialogsSafe();
+void NoteDialogsSafe();   // port: the first two of them, for the simulation thread that asks (each frame; ToolEvents::dialogWaits)
 bool PopupDialogsEnabled();
 void SetActiveWinMgr(WinMgr* manager);
 

@@ -1107,8 +1107,12 @@ void TestWithThread() {
     send(kAdvisorPopupMessageShow);
     CHECK(tracker->HasPending() && posts() == 1 && !asked());
     host.simulatorPaused = false;
-    host.safe = false;   // the mouse is down: only the main thread knows
+    host.safe = false;   // the mouse is down: the main thread is not asked for what cannot open
     send(kAdvisorPopupMessageShow);
+    CHECK(tracker->HasPending() && posts() == 1 && !asked());
+    host.safe = true;
+    send(kAdvisorPopupMessageShow);
+    host.safe = false;   // it went down since
     CHECK(host.keys.empty() && posts() == 0 && asked());
     if (asked()) answer();
     CHECK(host.keys.empty() && tracker->HasPending() && posts() == 1);

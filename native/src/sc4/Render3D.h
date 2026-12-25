@@ -735,7 +735,13 @@ public:
     void TakeCameraMail();                              // the city's side: before what goes by the camera
     // Where the caller's view is on the screen (cSC4CameraControl::LevelOffset), and which one it is.
     std::pair<cS3DVector2, std::uint32_t> ViewPlace() const { return {ViewAt(), Drawing() ? shownView_ : cityView_}; }
-    bool AsksFreely() const { return platform::OnMainThread() ? ScrollsFreely() : StepsStatics(); }   // for the next three
+    // For the next three. Also where no picture is kept or no step brings the static view (a load, a save's region pictures): what is asked waits
+    // for the next step all the same, and the picture that is due anyway shows it. In a turn without a kept picture it is made at once.
+    // (drawnControl_: the city is never let go before it is there, LeaveView.)
+    bool AsksFreely() const {
+        if (!platform::OnMainThread()) return platform::CitySimThreadMode() == platform::SimThreadMode::Normal;
+        return platform::OwnsCityLock() ? ScrollsFreely() : drawnControl_ != nullptr;
+    }
     sc4::CameraZoomRotation AskedView();                // the newest view asked for, else the one there is; the zoom is the virtual one
     void AskView(const sc4::CameraZoomRotation& view);
     void AskCamera(const sc4::moderncamera::Ask& ask);  // the same for the tilt and the wheel of the mod "moderncamera"

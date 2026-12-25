@@ -111,6 +111,8 @@ int main() {
     proc->AddRef();
     cGZMessage start{gz::kWinProcInit, 0, 0, 0};
     CHECK(proc->DoWinProcMessage(&compassWindow, start) && host.added.size() == 2);
+    cGZMessage click{kGZMsgCommand, 0x287259f6, 101, 0};   // a face's: nothing is done with it, so no city is wanted for it
+    CHECK(!proc->DoWinProcMessage(&compassWindow, click) && proc->HearsFree(click));
     proc->UpdateRotation();
     CHECK(!face1.IsVisible() && !face2.IsVisible() && face3.IsVisible());
     host.rotation = 0;

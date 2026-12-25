@@ -199,7 +199,7 @@ bool cSC4AdvisorPopupTrackerInTurns::DoMessage(cIGZMessage2* message) {
     if (type == kAdvisorPopupMessageAdviceActivated && NeverPops(message)) return true;
     if (type != kAdvisorPopupMessageShow) return cSC4AdvisorPopupTracker::DoMessage(message);
     if (!Initialized() || !HasPending()) return true;   // the view is gone, or nothing waits
-    if (g_host && g_host->SimulatorPaused()) return cSC4AdvisorPopupTracker::DoMessage(message);   // posts itself again
+    if (g_host && (g_host->SimulatorPaused() || !g_host->PopupModalDialogsSafe())) return cSC4AdvisorPopupTracker::DoMessage(message);   // posts itself again
     const double now = platform::PerfNowMs();
     if (now < askAt_) {
         if (cIGZMessageServer2* messages = g_host ? g_host->Messages() : nullptr) messages->GeneralMessagePostToTarget(message, this);
