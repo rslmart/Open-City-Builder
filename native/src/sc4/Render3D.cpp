@@ -1844,6 +1844,7 @@ bool cSC43DRender::InsertModel(s3d::cIS3DModelInstance* model) {
         WorldToContainerRect(&element->boundsMinX, &element->boundsMaxX, cellRect, viewUtilities_->Rotation());
         quadGrid_->SetGridRectForElement(cellRect, element);
         element->model = model;
+        element->followsView = model->BoundsFollowView();   // port
         element->order = nextGridOrder_++;   // port: appended to its quadrants (ReplaceQuadGrid)
         element->flags = 0;
         UpdateGridElementObjectFlags(model, element);
@@ -2253,6 +2254,8 @@ void cSC43DRender::RebuildQuadGrid(int oldZoom, int oldRotation, int newZoom, in
     // 0x100765592: only a zoom or rotation change matters; every element is re-created and re-inserted into a fresh
     // grid (the old grid's cell metrics are still used for the cell rectangle, see the header quirk).
     if (newZoom == oldZoom && newRotation == oldRotation) return;
+    const float pitchBefore = gridPitch_;                      // port
+    const bool classic = moderncamera::PitchGeneration() == 0;   // port: asked before the block below ends a wait for it
     if (viewUtilities_) {
         gridPitch_ = viewUtilities_->PitchAngle();   // port: what Draw compares the camera's pitch with
         if (moderncamera::PitchGeneration() != 0) {
@@ -2273,7 +2276,13 @@ void cSC43DRender::RebuildQuadGrid(int oldZoom, int oldRotation, int newZoom, in
             if (!moderncamera::On() && gridPitch_ == kSC4PitchViewAngle[viewUtilities_->Zoom()]) moderncamera::ResetPitchGeneration();
         }
     }
-    ReplaceQuadGrid(newRotation);
+    // Port (built-in mod "simthread"): between two zooms of one pitch every element keeps its cells, so only the lists' order is
+    // another one in a fresh grid. That is put right in place, in a fraction of the time the step would hold the city.
+    // (A grid in a tilted one's order, gridTilted_, is one whose pitch wait has not ended: `classic` is false.)
+    if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal && classic && newRotation == oldRotation && gridPitch_ == pitchBefore)
+        ReorderQuadGrid(newRotation);
+    else
+        ReplaceQuadGrid(newRotation);
     if (moderncamera::LogOn() && quadGrid_) {
         // SC4_CAMLOG: one line per rebuild; the hashes cover the elements' world boxes, in the grid's order and as a set,
         // so two runs can compare the grids the same view was given
@@ -2328,6 +2337,7 @@ void cSC43DRender::ReplaceQuadGrid(int newRotation) {
         element->flags = old->flags;
         element->model = model;
         element->order = gridTilted_ ? old->order : static_cast<std::uint32_t>(i);
+        element->followsView = old->followsView;
         element->mover = old->mover;
         element->thing = old->thing;
         const bool turned = OrientIcon(model, newRotation);   // port
@@ -2368,6 +2378,37 @@ void cSC43DRender::ReplaceQuadGrid(int newRotation) {
     }
     delete quadGrid_;
     quadGrid_ = newGrid;
+}
+
+void cSC43DRender::ReorderQuadGrid(int rotation) {
+    int count = quadGrid_ ? quadGrid_->ElementCount() : 0;
+    if (count <= 0) return;
+    // The order a fresh grid is filled in, which is GetAllElements': by first quadrant, then as that one lists them. Without its marks.
+    std::vector<SC4GridElement*> elements;
+    elements.reserve(static_cast<std::size_t>(count));
+    const int dimension = quadGrid_->Dimension();
+    for (int x = 0; x < dimension; ++x)
+        for (int z = 0; z < dimension; ++z)
+            for (SC4GridElement* element : quadGrid_->Quadrant(x, z).elements)
+                if (std::max(element->x0, 0) == x && std::max(element->z0, 0) == z) elements.push_back(element);
+    count = static_cast<int>(elements.size());
+    for (int i = 0; i < count; ++i) {
+        auto* element = static_cast<SC43DGridElement*>(elements[static_cast<std::size_t>(i)]);
+        element->order = static_cast<std::uint32_t>(i);
+        if (!element->followsView) continue;   // every other model tells when its box is another one (MoveModel)
+        cS3DBoundingBox worldBox;
+        element->model->GetWorldBounds(worldBox);
+        SC4RectFloat cellRect;
+        WorldToContainerRect(worldBox.min, worldBox.max, cellRect, rotation);
+        SC43DGridElement placed;
+        quadGrid_->SetGridRectForElement(cellRect, &placed);
+        if (placed.x0 == element->x0 && placed.z0 == element->z0 && placed.x1 == element->x1 && placed.z1 == element->z1) continue;
+        // Refill reports the quadrants it leaves and enters. Where it stays, a list may still read otherwise: whether it starts there.
+        quadGrid_->SetQuadrantFlagsForElement(element, 0);
+        quadGrid_->SetGridRectForElement(cellRect, element);
+    }
+    nextGridOrder_ = static_cast<std::uint32_t>(count);
+    quadGrid_->Refill(elements.data(), count);
 }
 
 void cSC43DRender::DoViewRotationChange2(int oldZoom, int oldRotation, int newZoom, int newRotation) {
@@ -4994,7 +5035,8 @@ bool cSC43DRender::DoMessage(cIGZMessage2* message) {
                 ++cityView_;
             }
             if (zoomed ? oldView[0] == newView[0] : oldView[1] == newView[1]) return true;
-            RebuildQuadGrid(oldView[0], oldView[1], newView[0], newView[1]);
+            // A zoom with a turn is heard as the turn and then the zoom: the grid has the new rotation already (ReorderQuadGrid).
+            RebuildQuadGrid(oldView[0], zoomed ? newView[1] : oldView[1], newView[0], newView[1]);
             viewUtilities_->BuildDrawFrustumDataFromViewportRect(drawFrustumRect_, drawFrustumRect_ + 2);
             if (zoomed) ReevaluateBackingStoreObjectFlags();
             return true;
