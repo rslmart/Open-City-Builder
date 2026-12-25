@@ -249,6 +249,19 @@ cIGZWin* cGZWinMgrBase::NeedsCity(cGZMessage message) const {
     return cGZWin::TakesFree(target, message) ? nullptr : target;
 }
 
+// As ProcessKeyboardMessage sends them: the form before to the target and all above it, the key itself, the form after it.
+cIGZWin* cGZWinMgrBase::KeyNeedsCity(cGZMessage message) const {
+    if (modal_) return modal_.get();
+    cIGZWin* target = focus_ && focus_->IsEnabled() ? focus_.get() : mainWindow_ && mainWindow_->IsEnabled() ? mainWindow_.get() : nullptr;
+    if (!target) return nullptr;
+    if (!keyFilters_.empty() || !cGZWin::TakesFree(target, message)) return target;
+    cGZMessage form{kWinMgrMsgKeyPreview, reinterpret_cast<std::uintptr_t>(target), message.type, reinterpret_cast<std::uintptr_t>(&message)};
+    for (; form.type <= kWinMgrMsgKeyUnhandled; ++form.type)
+        for (cIGZWin* w = target; w; w = w->GetParentWin())
+            if (!cGZWin::TakesFree(w, form)) return w;
+    return nullptr;
+}
+
 bool cGZWinMgrBase::PumpFreeCommands() {
     for (;;) {
         postLock_.Lock();

@@ -106,6 +106,7 @@ public:
     bool GZPaint() override;                                          // @ 0x100514aaa
     bool GZOnKeyDown(std::uint32_t key, std::uint32_t modifiers) override;   // @ 0x100514fa8
     bool GZOnKeyUp(std::uint32_t key, std::uint32_t modifiers) override;     // @ 0x100514ff8
+    bool KeyFree(const cGZMessage& m) const override { return typeid(*this) == typeid(cGZWinTextTicker) && PassesKeyFree(m); }   // port
     bool GZOnMouseDownL(int x, int y, std::uint32_t modifiers) override;     // @ 0x100514b3c
     void SetCaption(const cIGZString& caption) override;              // @ 0x100515078 (a no-op)
 

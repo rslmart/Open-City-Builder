@@ -8,6 +8,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -134,7 +137,8 @@ struct FakeHost final : IWinSC4AppHost {
     bool ShowFps() override { return showFps; }
     cIGZMessageServer2* MessageServer2() override { return &server; }
     cGZCheatCodeManager* CheatCodeManager() override { return cheats; }
-    void ExecuteCommand(std::uint32_t command) override { executed.push_back(command); }
+    std::function<void()> onCommand;
+    void ExecuteCommand(std::uint32_t command) override { executed.push_back(command); if (onCommand) onCommand(); }
     bool ClockWindowPreference() override { return clockPreference; }
     void DoModelessClockWindow() override { ++clockWindows; }
     cIGZWin* CreateCheatCodeEntryDialog() override {
@@ -587,7 +591,7 @@ int main() {
     CHECK(!window->DoMessage(unhandled));
     // the city view asks, without the city, whether this window has a command for a release
     auto* commands = dynamic_cast<platform::KeyCommands*>(static_cast<cIGZWin*>(static_cast<cGZWin*>(window)));
-    CHECK(commands && commands->HasCommand(0x41, 0, true) && !commands->HasCommand(0x41, 0, false));
+    CHECK(commands && commands->Command(0x41, 0, true) == 0x1234 && !commands->Command(0x41, 0, false));
     // only key down / key up qualify; another type falls through to cGZWin::DoMessage
     unhandled.param2 = kGZMsgMouseDownL;
     CHECK(!window->DoMessage(unhandled));
@@ -622,6 +626,9 @@ int main() {
             }
         } hooks;
         platform::MarkMainThread();
+        const std::string log = std::string(std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp") + "/winsc4app.perf";
+        std::remove(log.c_str());
+        setenv("SC4_PERFLOG", log.c_str(), 1);
         const std::size_t sent = f.host.server.sent.size();
         platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
         platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [&] { CHECK(f.host.server.sent.size() == sent); }});
@@ -630,6 +637,22 @@ int main() {
             window->DoMessage(focus);
         }
         CHECK(LetTheOwner([] { return platform::ToolEventQueue().Empty(); }) && f.host.server.sent.size() == sent + 1);
+        // a key's command takes the city once, by name, where the key came without it; not where it has it (platform::ToolEvents::AwaitMain)
+        f.accelerator->RegisterAccelerator(0x43, 0x6a935e2a);   // the graphics options
+        keyDown = KeyMessage(kGZMsgKeyDown, 0x43, 0);
+        unhandled.param2 = kGZMsgKeyDown;
+        const std::size_t executed = f.host.executed.size();
+        f.host.onCommand = [] { CHECK(platform::OwnsCityLock()); };
+        {
+            const platform::CityReleaseWindow free;
+            CHECK(window->DoMessage(unhandled));
+        }
+        CHECK(window->DoMessage(unhandled) && f.host.executed.size() == executed + 2);
+        f.host.onCommand = nullptr;
+        std::ifstream in(log);
+        int named = 0;
+        for (std::string line; std::getline(in, line);) named += line.find("excl=command") != std::string::npos;
+        CHECK(named == 1);
         platform::CityShutdownRelease();
     }
 

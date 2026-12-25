@@ -85,6 +85,7 @@ public:
     bool GZPaint() override;
     bool GZOnKeyDown(std::uint32_t key, std::uint32_t modifiers) override;
     bool GZOnKeyUp(std::uint32_t key, std::uint32_t modifiers) override;
+    bool KeyFree(const cGZMessage& m) const override { return typeid(*this) == typeid(cGZWinOptGrp) && PassesKeyFree(m); }   // port
     bool GZOnCommand(std::uint32_t command, std::uint64_t parameter) override;
 
     cIGZWin* AsIGZWin() override { return this; }

@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <typeinfo>
 #include <vector>
 
 #include "gz/Buffer.h"
 #include "gz/DrawContext.h"
 #include "gz/SmallObjects.h"   // kDialogEndCode
+#include "gz/WinMgrBase.h"
 #include "platform/MainSide.h"
 #include "rz/cRZVariant.h"
 #include "platform/CityLock.h"
@@ -727,9 +729,15 @@ bool cGZWin::ProcessCursorMessage(cGZMessage& m) {
 bool cGZWin::TakesFree(const cGZMessage& message) const {
     for (cIGZWinMessageFilter* filter : filters_) {
         const auto* hears = dynamic_cast<const platform::HearsInput*>(filter);
-        if (!hears || !hears->HearsFree(message)) return false;
+        if (!hears || !(IsKey(message) ? hears->HearsKeysFree(message) : hears->HearsFree(message))) return false;
     }
-    return InputFree(message);
+    return IsKey(message) ? !accelerator_ && KeyFree(message) : InputFree(message);
+}
+
+bool cGZWin::KeyFree(const cGZMessage&) const { return typeid(*this) == typeid(cGZWin); }
+
+bool cGZWin::IsKey(const cGZMessage& m) {
+    return m.type == kGZMsgCharacter || IsUpOrDown(m) || m.type == gz::kWinMgrMsgKeyPreview || m.type == gz::kWinMgrMsgKeyUnhandled;
 }
 
 bool cGZWin::TakesFree(cIGZWin* window, const cGZMessage& message) {

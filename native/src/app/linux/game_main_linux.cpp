@@ -1564,9 +1564,9 @@ void LeaveCity() {
 // frame's input boundary, where a turn would be tried for it, with the city taken by name and in no turn.
 void TakeLeft() {
     const platform::ToolEvents& tools = platform::ToolEventQueue();
-    const std::string why = native::HeldWantsCity() ? native::g_heldFor : tools.AwaitsMain() ? "keys" : tools.RefusedBy();
+    const std::string why = native::HeldWantsCity() ? native::g_heldFor : tools.AwaitsMain() ? tools.AwaitsMain() : tools.RefusedBy();
     platform::AssertLeftAllowed(why);
-    native::TakeCityFor(("left:" + why).c_str(), &native::HandleToolEvents, gMessages2, [] {
+    native::TakeCityFor((platform::LeftStays(why) ? why : "left:" + why).c_str(), &native::HandleToolEvents, gMessages2, [] {
         ReleaseHeld();
         gMgr->Pump();   // what the last one posted: no turn for that
     }, &LeaveCity);
@@ -2227,6 +2227,25 @@ std::uint32_t KeyModifierWord(SDL_Keymod mod, bool keyWasDown) {
 
 double gWheel = 0;
 
+// A key event's virtual key.
+std::uint32_t KeyOf(const SDL_KeyboardEvent& key) {
+    const std::uint32_t vk = VirtualKey(key.key);
+    return vk == 0x13 && (key.mod & SDL_KMOD_CTRL) ? 0x03 : vk;   // Windows sends Ctrl+Pause as VK_CANCEL ("Control Break" = Pause in the key table)
+}
+// Windows' TranslateMessage follows these keys' WM_KEYDOWN (and each repeat) with a WM_CHAR of their control
+// character, which the game reads: Enter finishes a sign and the establish-city dialog, Tab moves between its fields,
+// Backspace deletes in the sign tool. SDL sends no text event for them.
+std::uint32_t ControlCharacter(const SDL_KeyboardEvent& key) {
+    if (!key.down) return 0;
+    switch (key.key) {
+        case SDLK_RETURN: case SDLK_KP_ENTER: return 0x0d;
+        case SDLK_BACKSPACE: return 0x08;
+        case SDLK_TAB: return 0x09;
+        case SDLK_ESCAPE: return 0x1b;
+        default: return 0;
+    }
+}
+
 void HandleEvent(const SDL_Event& e) {
     platform::NestScope nest;   // an event handler opens no release window of the city lock
     switch (e.type) {
@@ -2266,23 +2285,8 @@ void HandleEvent(const SDL_Event& e) {
         // Every key goes to the window manager as the game's key message; the windows' keyboard accelerators (the
         // game's own shortcut tables, NativeKeyboard.cpp) turn the keys nobody takes into commands.
         if (down && !e.key.repeat) platform::Breadcrumb("key down %s (vk %#x)", SDL_GetKeyName(e.key.key), VirtualKey(e.key.key));
-        std::uint32_t vk = VirtualKey(e.key.key);
-        if (vk == 0x13 && (e.key.mod & SDL_KMOD_CTRL)) vk = 0x03;   // Windows sends Ctrl+Pause as VK_CANCEL ("Control Break" = Pause in the key table)
-        if (vk) gMgr->ProcessInputKeyboard(down ? kGZMsgKeyDown : kGZMsgKeyUp, vk, KeyModifierWord(e.key.mod, !down || e.key.repeat));
-        // Windows' TranslateMessage follows these keys' WM_KEYDOWN (and each repeat) with a WM_CHAR of their control
-        // character, which the game reads: Enter finishes a sign and the establish-city dialog, Tab moves between its fields,
-        // Backspace deletes in the sign tool. SDL sends no text event for them.
-        if (down) {
-            std::uint32_t control = 0;
-            switch (e.key.key) {
-                case SDLK_RETURN: case SDLK_KP_ENTER: control = 0x0d; break;
-                case SDLK_BACKSPACE: control = 0x08; break;
-                case SDLK_TAB: control = 0x09; break;
-                case SDLK_ESCAPE: control = 0x1b; break;
-                default: break;
-            }
-            if (control) gMgr->ProcessInputKeyboard(kGZMsgCharacter, control, 0);
-        }
+        if (const std::uint32_t vk = KeyOf(e.key)) gMgr->ProcessInputKeyboard(down ? kGZMsgKeyDown : kGZMsgKeyUp, vk, KeyModifierWord(e.key.mod, !down || e.key.repeat));
+        if (const std::uint32_t control = ControlCharacter(e.key)) gMgr->ProcessInputKeyboard(kGZMsgCharacter, control, 0);
         break;
     }
     case SDL_EVENT_TEXT_INPUT:
@@ -2293,7 +2297,8 @@ void HandleEvent(const SDL_Event& e) {
     }
 }
 
-// The message of an input event, in ProcessMouseMessage's form; type 0: another event.
+// The message of an input event, in ProcessMouseMessage's or ProcessKeyboardMessage's form; type 0: another event, or a key that the game does not
+// know. A key's param3: the character that HandleEvent sends behind it.
 cGZMessage InputMessage(const SDL_Event& e) {
     std::uint32_t type = 0, buttons = native::g_buttons;
     float x = 0, y = 0;
@@ -2301,9 +2306,11 @@ cGZMessage InputMessage(const SDL_Event& e) {
     case SDL_EVENT_WINDOW_FOCUS_GAINED: case SDL_EVENT_WINDOW_FOCUS_LOST:
         if (const cSC4App* app = native::BootApplication(); app && app->PausesOnFocus(e.type == SDL_EVENT_WINDOW_FOCUS_GAINED)) type = 0x4348b111;
         break;
-    case SDL_EVENT_KEY_DOWN: type = kGZMsgKeyDown; break;
-    case SDL_EVENT_KEY_UP: type = kGZMsgKeyUp; break;
-    case SDL_EVENT_TEXT_INPUT: type = kGZMsgCharacter; break;
+    case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP: {
+        const std::uint32_t vk = KeyOf(e.key);
+        return {vk ? e.key.down ? kGZMsgKeyDown : kGZMsgKeyUp : 0u, vk, KeyModifierWord(e.key.mod, !e.key.down || e.key.repeat), ControlCharacter(e.key)};
+    }
+    case SDL_EVENT_TEXT_INPUT: return {kGZMsgCharacter, 0, 0, 0};   // of a held event: the window system may have freed its text (InputQueue::Held)
     case SDL_EVENT_MOUSE_MOTION: type = kGZMsgMouseMove; buttons = e.motion.state; x = e.motion.x; y = e.motion.y; break;
     case SDL_EVENT_MOUSE_WHEEL: type = kGZMsgMouseWheel; x = e.wheel.mouse_x; y = e.wheel.mouse_y; break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: {

@@ -453,6 +453,7 @@ public:
         const bool tool = !gz::IsNoClick(message) && message.param1 == kWinMapMsgTrafficRoutes && static_cast<std::uint32_t>(message.param2) == kWinMapIdRefresh;
         return !tool && GenInputFree(message);
     }
+    bool KeyFree(const cGZMessage& message) const override { return GenKeyFree(message); }   // port: DoMessage hands it on
     bool DoMessage(cIGZMessage2* message) override;                // 0x100349df6
     bool Init() override;                                          // 0x1003499a4
     bool Shutdown() override;                                      // 0x100349b3a

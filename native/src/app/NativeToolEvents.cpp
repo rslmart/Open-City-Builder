@@ -89,14 +89,14 @@ std::string WhyHeld(WinMgr& mgr, sc4::cSC4View3DWin* view, const cGZMessage& mes
     if (!view) return "event";
     const platform::ToolState tools = platform::ToolEventQueue().State();
     if (tools.tutorial) return "tutorial";
-    if (key && !tools.keys) return named(tools.noKeys, "keys");
     const bool pumped = mgr.PumpFree();
     if (!mgr.InputMayGo(move)) return kWaitsForEarlier;   // for a posted one
     if (!pumped) return "posted";
-    if (key) return mgr.GZGetFocus() == view->AsIGZWin() ? "" : windowName(mgr.GZGetFocus());
-    const cIGZWin* window = mgr.NeedsCity(message);
+    const cIGZWin* window = key ? mgr.KeyNeedsCity(message) : mgr.NeedsCity(message);
+    if (key && !window && message.param3) window = mgr.KeyNeedsCity({kGZMsgCharacter, message.param3, 0, 0});   // sent behind it
     if (!window) return {};
     if (window != view->AsIGZWin()) return windowName(window);
+    if (key) return named(tools.noKeys, "keys");
     const bool pressed = message.type == kGZMsgMouseDownL || message.type == kGZMsgMouseUpL || (message.param3 >> 16 & 0x10) != 0;
     return named(pressed ? tools.noPress : tools.noHover, "tools");
 }

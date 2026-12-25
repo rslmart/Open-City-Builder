@@ -3,10 +3,12 @@
 
 #include <cctype>
 #include <cstdio>
+#include <optional>
 
 #include "gz/CheatCodeManager.h"
 #include "gz/WinMgrBase.h"
 #include "gz/cGZMessageServer2.h"
+#include "platform/CityDialog.h"
 #include "platform/CityLock.h"
 #include "platform/ToolEvents.h"
 #include "rz/cRZMessage2Standard.h"
@@ -229,7 +231,8 @@ bool cWinSC4App::DoMessage(cGZMessage& message) {   // @ 0x1006cc584
                 accelerator_->TestForAccelerator(static_cast<std::uint32_t>(keyMessage->param1),
                                                  static_cast<std::uint32_t>(keyMessage->param2),
                                                  message.param2 == kGZMsgKeyDown, command)) {
-                platform::AssertCityOwner("a shortcut's command");   // port (simthread): a key comes here with the city (native::WhyHeld, AwaitMain)
+                std::optional<platform::CityDialog> whole;   // port (simthread): a key may come here without the city (KeyFree)
+                if (const char* city = platform::OwnsCityLock() ? nullptr : cSC4View3DWin::TakesCityAs(command)) whole.emplace(city);
                 if (host_) host_->ExecuteCommand(command);   // the command server's vslot 0x98
                 return true;
             }

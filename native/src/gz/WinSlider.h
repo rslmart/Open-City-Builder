@@ -53,6 +53,7 @@ public:
     bool GZOnMouseMove(int x, int y, std::uint32_t flags) override;
     bool GZOnKeyDown(std::uint32_t key, std::uint32_t flags) override;
     bool GZOnKeyUp(std::uint32_t key, std::uint32_t flags) override;
+    bool KeyFree(const cGZMessage& m) const override { return typeid(*this) == typeid(cGZWinSlider) && PassesKeyFree(m); }   // port
 
     cIGZWin* AsIGZWin() override { return this; }
     int GetValue() const override;

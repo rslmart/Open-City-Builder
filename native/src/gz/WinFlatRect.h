@@ -55,6 +55,7 @@ public:
 
     bool DoMessage(cGZMessage& message) override;
     bool InputFree(const cGZMessage& m) const override { return IsMouse(m) && (!parent_ || TakesFree(parent_, m)); }
+    bool KeyFree(const cGZMessage& m) const override { return typeid(*this) == typeid(cGZWinFlatRect) && (!parent_ || TakesFree(parent_, m)); }   // port
     bool GZPaint() override;
     bool GZOnKeyDown(std::uint32_t key, std::uint32_t flags) override;
     bool GZOnKeyUp(std::uint32_t key, std::uint32_t flags) override;

@@ -29,6 +29,7 @@ public:
     bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;
     // port: save, leave, quit and the two snapshot buttons keep their turn: they have the whole city to themselves, and the quit message is heard in a turn
     bool HearsFree(const cGZMessage& message) const override { return gz::IsNoClick(message); }   // port
+    bool HearsKeysFree(const cGZMessage&) const override { return true; }   // port: it does nothing with one
 private:
     std::uint32_t refCount_ = 0;
 };

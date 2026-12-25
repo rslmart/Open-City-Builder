@@ -306,6 +306,7 @@ public:
         const auto command = static_cast<std::uint32_t>(message.param2);
         return gz::IsNoClick(message) || message.param1 != kMySimCommandSender || MySimSlotOf(command) >= 0 || MySimTransportCommand(command) || MySimPageCommand(command);
     }
+    bool HearsKeysFree(const cGZMessage&) const override { return true; }   // port: it does nothing with one
 
     // cIGZMessageTarget2
     bool DoMessage(cIGZMessage2* message) override;                         // @ 0x1003184ac

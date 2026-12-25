@@ -80,6 +80,7 @@ public:
     bool GZOnMouseWheel(int x, int y, std::uint32_t modifiers, int delta) override;   // @ 0x1002fe0a4 (+ thunk 0x1002fe0f8)
 
     bool InputFree(const cGZMessage& message) const override;   // port: the list and its texts are its own; a click is as free as its tool
+    bool KeyFree(const cGZMessage&) const override { return true; }   // port: it has no handler for keys
 
     void AddItem(cISC4CatalogItem* item) override;     // @ 0x1002fd518
     cISC4CatalogItem* GetItem(int) override { return nullptr; }   // @ 0x1002fd574: quirk, always null

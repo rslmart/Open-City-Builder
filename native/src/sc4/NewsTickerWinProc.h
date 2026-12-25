@@ -83,6 +83,7 @@ public:
     bool DoMessage(cIGZMessage2* message) override;
     bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;
     bool HearsFree(const cGZMessage& message) const override;   // port
+    bool HearsKeysFree(const cGZMessage&) const override { return true; }   // port: it does nothing with one
 
     // The original's class virtuals (primary vtable slots 7..13).
     virtual void ShowTicker();                          // @ 0x10031c644

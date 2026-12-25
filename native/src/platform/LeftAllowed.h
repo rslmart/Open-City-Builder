@@ -1,6 +1,6 @@
 // The migration's leftovers (built-in mod "simthread", port): who may still have the city for input, in no turn. Frame takes it as
-// CityExclusive("left:<name>") (app/linux/game_main_linux.cpp TakeLeft). Each name goes with the slice beside it; the list goes with the
-// last of them.
+// CityExclusive("left:<name>") (app/linux/game_main_linux.cpp TakeLeft). Each name goes with the slice beside it. Those that stay are no
+// leftovers: work on the whole city that the player asks for, under the name alone.
 #pragma once
 
 #include <string>
@@ -18,11 +18,12 @@ inline constexpr Leftover kLeftAllowed[] = {
     {"tool:query", "N7"},
     {"window:0c525b9e", "N7"},   // the bridges' window itself
     // the view's own input. A tool that lacks what is asked for names itself (cSC4ViewInputControl::LeftName); else the generic name
-    {"tutorial", "N10b"},      // all input, while one that a cheat started runs in a city with a simulation thread
-    {"tools", "N10b"},         // the street and building tools of the My Sims; the wheel and the tilt while the drawing keeps no picture (cSC43DRender::AsksFreely)
-    {"event", "N10b"},         // there is no view
+    {"tutorial", "tut"},       // all input, while one that a cheat started runs in a city with a simulation thread
+    {"tools", "D3"},           // the street and building tools of the My Sims; the wheel and the tilt while the drawing keeps no picture (cSC43DRender::AsksFreely)
+    {"event", "D3"},           // there is no view
     {"focus", "stays"},        // the window's, where it pauses the game or lets it go on
-    {"keys", "N10b"},          // also what a key that no tool took leaves for the main thread (ToolEvents::AwaitMain)
+    {"command", "stays"}, {"save", "stays"}, {"leave", "stays"}, {"quit", "stays"}, {"cheat", "stays"},   // a key's (cSC4View3DWin::TakesCityAs)
+    {"keys", "N9"},            // a tool that hears them with the main thread only, also one that came after the key (ToolEvents::AwaitMain)
     // window:<id>, the window that needs the city: the buttons that P7 and M1 to M6 own
     {"window:2988bc85", "P7"}, {"window:c988bc79", "P7"}, {"window:4988bc6a", "P7"}, {"window:8988bc94", "P7"},   // the panel buttons
     {"window:99887755", "P7"}, {"window:abc54125", "P7"}, {"window:49edf9b7", "P7"}, {"window:00000041", "P7"},   // ... and sub-panels
@@ -51,6 +52,12 @@ inline constexpr Leftover kLeftAllowed[] = {
 constexpr bool LeftAllowed(std::string_view name) {
     for (const Leftover& entry : kLeftAllowed)
         if (entry.name == name) return true;
+    return false;
+}
+
+constexpr bool LeftStays(std::string_view name) {
+    for (const Leftover& entry : kLeftAllowed)
+        if (entry.name == name) return entry.remover == "stays";
     return false;
 }
 
