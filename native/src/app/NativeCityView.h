@@ -55,6 +55,7 @@ void ProbeBuildingsAt(float x, float z, float radius);
 // Kit verb `pick X Y [KIND]`: what cSC43DRender::Pick answers at a logical view point, with no filter or the query tool's
 // filter of that kind (9: the bulldozer's filter): the model's occupant, read only.
 void PickOccupantAt(int x, int y, int kind = -1);
+std::uint32_t PickedAutomaton(int x, int y);   // what a shift-click finds there: its number (scene::MovingMark), 0: nothing
 // app/NativeDispatch.cpp: the dispatch tool's drop without a call box (police 0, fire 1) at a world position; the dispatch id or 0.
 std::uint32_t NativeDispatchAt(std::uint32_t type, float x, float z);
 void NativeOccupantsInBox(const float* lo, const float* hi, std::uint32_t type, int count, std::vector<sc4::cISC4Occupant*>& out);   // app/NativeTrafficNetworkMap.cpp: the occupant manager's box query (one reference each)

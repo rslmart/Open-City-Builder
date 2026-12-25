@@ -4987,10 +4987,26 @@ bool cSC43DRender::Pick(int x, int y, cISC4OccupantFilter* filter, s3d::cIS3DMod
     return Pick(x, y, &origin.x, &direction.x, filter, out);
 }
 
+// Port (built-in mod "simthread"): within 40 pixels, and always so far that a plane or a ship is found by its end.
+std::vector<scene::MovingPlace> cSC43DRender::DrawnNear(int x, int y) {
+    constexpr float kPixels = 40.0f, kHalfShip = 40.0f;
+    const s3d::cS3DCamera* const camera = movers_ && movers_->drawing.places.Count() != 0 ? GetCamera() : nullptr;
+    if (!camera) return {};
+    cS3DVector3 origin, direction, beside, unused;
+    camera->GetEyeRay({static_cast<float>(x), static_cast<float>(y)}, origin, direction);
+    camera->GetEyeRay({static_cast<float>(x) + kPixels, static_cast<float>(y)}, beside, unused);
+    const float length = std::hypot(direction.x, direction.y, direction.z);
+    if (length == 0.0f) return {};
+    const float along[3] = {direction.x / length, direction.y / length, direction.z / length};
+    return movers_->drawing.DrawnNear(&origin.x, along, std::max(std::hypot(beside.x - origin.x, beside.y - origin.y, beside.z - origin.z), kHalfShip));
+}
+
 // render3d.md 11.5 (i386 0x0050c64e): the models of the quad-grid quadrants around the point's container rect (each
 // once), the terrain hit as the farthest distance a model may be at, then every candidate the filter lets through is
 // asked to hit the ray closer than the distance so far; the last that does is the answer (each hit shortens the
 // distance, so it is the closest).
+// Port (built-in mod "simthread"): the player clicked on an automaton where it was drawn (platform::ToolEvent::drawn), and it has gone on since,
+// perhaps out of these quadrants: it is asked all the same, with the ray moved along to where it is now.
 bool cSC43DRender::Pick(int x, int y, const float* origin, const float* direction, cISC4OccupantFilter* filter,
                         s3d::cIS3DModelInstance*& out) {
     out = nullptr;
@@ -5012,6 +5028,15 @@ bool cSC43DRender::Pick(int x, int y, const float* origin, const float* directio
                 pickCandidates_.push_back(static_cast<SC43DGridElement*>(element));
             }
         }
+    }
+    const std::vector<scene::MovingPlace>* const drawn = movers_ ? platform::ToolEventQueue().Drawn() : nullptr;
+    if (drawn) {
+        movers_->ModelsOf(*drawn, [&](s3d::cIS3DModelInstance* model) {
+            auto* element = static_cast<SC43DGridElement*>(model->GetCustomData());
+            if (!element || (element->flags & 2) != 0) return;
+            element->flags |= 2;
+            pickCandidates_.push_back(element);
+        });
     }
     if (IRender3DHost* host = Render3DHost()) {   // the terrain view (+0x198) slot 4: the ground the ray meets first
         float hit[3] = {};
@@ -5040,7 +5065,18 @@ bool cSC43DRender::Pick(int x, int y, const float* origin, const float* directio
                 occupant->Release();
             }
         }
-        if (test && model->Pick(&context)) {
+        cSC4PickContext ray = context;
+        if (const scene::MovingShift since = test && drawn ? movers_->SinceDrawn(model, *drawn) : scene::MovingShift{}; since.moves) {
+            const float from[3] = {ray.origin.x, ray.origin.y, ray.origin.z}, along[3] = {ray.direction.x, ray.direction.y, ray.direction.z};
+            float at[3], to[3];
+            since.Apply(from, at);
+            since.Turn(along, to);
+            ray.origin = {at[0], at[1], at[2]};
+            ray.direction = {to[0], to[1], to[2]};
+        }
+        const bool hit = test && model->Pick(&ray);
+        context.maxDistance = ray.maxDistance;
+        if (hit) {
             if (out) out->Release();
             out = model;
             model->AddRef();

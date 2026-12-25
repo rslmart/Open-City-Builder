@@ -1,6 +1,7 @@
 #include "gz/Buffer.h"
 #include "gz/WinCtrlMgr.h"
 #include "gz/WinCtrlFactory.h"
+#include "sc4/Automaton.h"
 #include "sc4/SLBuffer.h"
 #include "app/NativeWaterRipple.h"
 #include "platform/Unwired.h"
@@ -368,6 +369,20 @@ void PickOccupantAt(int x, int y, int kind) {
         std::printf("pick %d,%d: a model without an occupant owner\n", x, y);
     }
     model->Release();
+}
+std::uint32_t PickedAutomaton(int x, int y) {
+    const cRZAutoRefCount<sc4::cSC4OccupantFilter> filter(NativeQueryFilter(2));
+    s3d::cIS3DModelInstance* model = nullptr;
+    if (!g_cityRender || !g_cityRender->Pick(x, y, filter.get(), model) || !model) return 0;
+    std::uint32_t number = 0;
+    void* raw = nullptr;
+    if (cIGZUnknown* owner = model->GetOwner(); owner && owner->QueryInterface(sc4::kAutomatonIid, &raw) && raw) {
+        auto* automaton = static_cast<sc4::cSC4Automaton*>(raw);
+        number = automaton->Mark().number;
+        automaton->Release();
+    }
+    model->Release();
+    return number;
 }
 void AnnounceCameraZoomRotation() {
     // With the camera's own previous pair a loaded city's camera (whose previous pair is the save's) announced a zoom change: the

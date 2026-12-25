@@ -47,6 +47,12 @@ public:
     bool ReadSprite(s3d::cIS3DModelInstance* model, SC4DrawContext& context, bool inView, scene::Sprite& out) override {
         return dynamic_cast<s3d::cS3DModelInstanceAnimatedSprite*>(model)->Look(&context, inView, out);
     }
+    cS3DVector3 SpriteBehind(s3d::cIS3DModelInstance* model) override {
+        const auto& sprite = *dynamic_cast<const s3d::cS3DModelInstanceAnimatedSprite*>(model);
+        const auto& corner = sprite.Vertices()[0];
+        const float *from = sprite.CornerOffsets()[0], *at = sprite.Transform().translation;
+        return {corner.x - from[0] - at[0], corner.y - from[1] - at[1], corner.z - from[2] - at[2]};
+    }
     bool IsAnimated(s3d::cIS3DModelInstance* model) override { return typeid(*model) == typeid(s3d::cS3DModelInstanceAnimated); }
     // The rows of the automata (render/scene/MovingRow.h). A train's cars go by the flags of the engine that pulls them.
     static inline sc4::cSC4Automaton* (*followed)() = nullptr;   // the one the view follows (app/NativeModelMaker.cpp)

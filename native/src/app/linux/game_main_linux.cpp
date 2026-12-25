@@ -3697,6 +3697,37 @@ int RunScenario(const std::string& path) {
                 const long pictures = std::clamp(std::strtol(what.c_str(), nullptr, 10), 1l, 20000l), things = std::strtol(file.c_str(), nullptr, 10);
                 sc4::motionLog.Start(static_cast<std::size_t>(pictures), static_cast<std::size_t>(things > 0 ? things : pictures * 2000));
             }
+        } else if (command == "clickcars") {   // clickcars N: N times, some pictures apart, one of the automata on their way in the middle of the view, where
+            // it is drawn: does the city find it there as for a shift-click (the press goes the same way), and would it by its newest place alone?
+            int n = 0, clicked = 0; words >> n;
+            struct Found { std::atomic<int> asked = 0, hit = 0, newest = 0; };
+            const auto found = std::make_shared<Found>();
+            sc4::cSC43DRender* render = native::CityRenderer();
+            const native::ScriptFrames free;
+            for (int i = 0; i < 100 * n && render && render->Movers() && (clicked < n || found->asked < 2 * clicked); ++i) {
+                Frame(true); Nap();
+                if (i % 7 != 0 || clicked == n || platform::OwnsCityLock()) continue;
+                const scene::MoverDrawing& drawing = render->Movers()->drawing;
+                const scene::MoverPicture& in = drawing.link.Current().body;
+                for (std::size_t k = 0; k < in.moving.size(); ++k) {
+                    const scene::Moving& m = in.moving[(k + static_cast<std::size_t>(i) * 997) % in.moving.size()];
+                    if (m.row == 0 || !drawing.places.OnItsWay(m.row - 1)) continue;
+                    const scene::MovingShift* const shift = drawing.ShiftOf(m);
+                    const cS3DBoundingBox box = shift ? scene::Shifted(m.box, *shift) : m.box;
+                    float at[3] = {(box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2, (box.min[2] + box.max[2]) / 2};
+                    render->GetViewUtilities()->ProjectPointToViewportCoordinates2D(at);
+                    const int x = static_cast<int>(at[0]), y = static_cast<int>(at[1]);
+                    if (x < gW / 4 || x > gW * 3 / 4 || y < gH / 4 || y > gH * 3 / 4) continue;
+                    const auto pick = [=, number = in.places[m.row - 1].number](std::atomic<int>& hits) {
+                        hits += native::PickedAutomaton(x, y) == number, ++found->asked;
+                    };
+                    platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [=] { pick(found->hit); }, .drawn = render->DrawnNear(x, y)});
+                    platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [=] { pick(found->newest); }});
+                    ++clicked;
+                    break;
+                }
+            }
+            std::printf("clickcars: %d clicked, %d found where they are drawn, %d by the newest place alone; %d answers\n", clicked, found->hit.load(), found->newest.load(), found->asked.load());
         } else if (command == "simprofile") {   // simprofile [reset]: the simulator's per-agent times since the last reset (SC4_SIMPROFILE=1)
             std::string what; words >> what;
             if (what == "reset") platform::SimProfileReset(native::NativeSimDayNumber());

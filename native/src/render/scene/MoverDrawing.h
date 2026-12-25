@@ -5,8 +5,10 @@
 // in view, in what order) needs no city either. The city's side is sc4/MoverScene.h.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <utility>
 #include <vector>
 
 #include "render/scene/DrawOrder.h"
@@ -217,6 +219,34 @@ public:
         return shift.moves ? &shift : nullptr;
     }
     MovingShift ShiftOf(const MovingRide& ride) const { return places.Shift(ride, fraction); }   // the same of calls on a tape
+    // Where the last picture has the automata on their way that are within `reach` metres of a ray (its direction of length 1): the nearest.
+    static constexpr std::size_t kDrawnNear = 8;
+    std::vector<MovingPlace> DrawnNear(const float* origin, const float* direction, float reach) const {
+        std::vector<std::pair<float, std::size_t>> near;
+        for (std::size_t row = 0; row < places.Count(); ++row) {
+            if (!places.OnItsWay(row)) continue;
+            const MovingPlaces::Pose at = places.At(row, fraction);
+            float r[3], away = 0.0f;   // squared
+            for (int i = 0; i < 3; ++i) r[i] = at.place[i] - origin[i];
+            for (int i = 0; i < 3; ++i) {
+                const int j = (i + 1) % 3, k = (i + 2) % 3;
+                const float side = r[j] * direction[k] - r[k] * direction[j];
+                away += side * side;
+            }
+            if (away <= reach * reach) near.push_back({away, row});
+        }
+        std::sort(near.begin(), near.end());
+        near.resize(std::min(near.size(), kDrawnNear));
+        std::vector<MovingPlace> out;
+        for (const auto& [away, row] : near) {
+            const MovingPlaces::Pose at = places.At(row, fraction);
+            MovingPlace& place = out.emplace_back();
+            place.number = places.Number(row);
+            std::copy(at.place, at.place + 3, place.place);
+            std::copy(at.heading, at.heading + 3, place.heading);
+        }
+        return out;
+    }
     // Nothing is kept: everything goes to the return list (the caller holds the city).
     void Drop() {
         for (std::vector<Entry>& list : lists) list.clear();

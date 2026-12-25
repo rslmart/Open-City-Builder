@@ -23,10 +23,12 @@
 #include <memory>
 #include <mutex>
 #include <utility>
+#include <vector>
 
 #include "platform/CityLock.h"
 #include "platform/InputKeys.h"
 #include "platform/Painting.h"
+#include "render/scene/MovingRow.h"
 
 namespace platform {
 
@@ -48,6 +50,7 @@ struct ToolEvent {
     std::int64_t view = -1;   // a mouse event's: the view that it was made on, and where that was (cSC43DRender::ViewPlace); -1: not noted
     float viewX = 0, viewY = 0;
     bool resting = false;     // Move: the view moved under a mouse that rests (kMsgCameraTargetDone)
+    std::vector<scene::MovingPlace> drawn = {};   // a mouse event's: the automata on their way near it, each where the player saw it (cSC43DRender::DrawnNear)
     bool Mouse() const { return kind <= ToolEventKind::Centre; }
     bool Key() const { return kind >= ToolEventKind::KeyDown; }
     bool ModifierKey() const { return Key() && id - 0x10u < 3u; }   // Shift, Control, Alt: no shortcut is one alone
@@ -132,7 +135,9 @@ public:
             const std::uint32_t view = drops_;
             const InputScope keys(&event.keys);
             const PaintScope city(false);   // a paint may have opened the dialog whose loop this is
+            const auto* const drawn = std::exchange(drawn_, event.drawn.empty() ? nullptr : &event.drawn);
             handle(std::as_const(event));
+            drawn_ = drawn;
             if (view == drops_) handled_ += event.Weight();   // else the city view went with it, and Drop counts none
         }
     }
@@ -232,6 +237,7 @@ public:
         return waiting_.empty();
     }
     bool Handling() const { return handling_ != 0; }   // the city's owner: inside Drain
+    const std::vector<scene::MovingPlace>* Drawn() const { return drawn_; }   // the city's owner: ToolEvent::drawn of the event being handled; null: none
     // The mouse's capture. The window manager has it, on the main thread, which takes it at a press if the tools will and gives it back at the
     // release: the moves between must not go to the window under the mouse meanwhile. The tool's own calls are noted here (the city's owner).
     void SetCaptured(bool on) { captured_ = on; }
@@ -308,6 +314,7 @@ private:
     std::atomic<std::uint64_t> state_{0};
     std::atomic<double> finishedAt_{0};
     int handling_ = 0;         // with the city lock
+    const std::vector<scene::MovingPlace>* drawn_ = nullptr;   // the same
     bool captured_ = false;    // the same
     std::uint32_t handled_ = 0;   // the same: ... of those handled since the last Publish
     std::uint32_t press_ = 0;  // main thread only

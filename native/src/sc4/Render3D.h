@@ -736,6 +736,7 @@ public:
     void TakeCameraMail();                              // the city's side: before what goes by the camera
     // Where the caller's view is on the screen (cSC4CameraControl::LevelOffset), and which one it is.
     std::pair<cS3DVector2, std::uint32_t> ViewPlace() const { return {ViewAt(), Drawing() ? shownView_ : cityView_}; }
+    std::vector<scene::MovingPlace> DrawnNear(int x, int y);   // the main thread's, for platform::ToolEvent::drawn
     // For the next three. Also where no picture is kept or no step brings the static view (a load, a save's region pictures): what is asked waits
     // for the next step all the same, and the picture that is due anyway shows it. With the city and no kept picture it is made at once.
     // (drawnControl_: the city is never let go before it is there, LeaveView.)

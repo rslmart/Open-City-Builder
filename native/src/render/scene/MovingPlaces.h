@@ -111,10 +111,7 @@ public:
             Thing thing;
             thing.number = row.number;
             thing.relocations = row.relocations;
-            std::copy(row.place, row.place + 3, thing.to.place);
-            std::copy(row.heading, row.heading + 3, thing.to.heading);
-            Unit(thing.to.heading);
-            thing.from = thing.to;
+            thing.from = thing.to = PoseOf(row);
             thing.end = end;
             const Thing* was = (row.flags & atOnce) != 0 ? nullptr : Find(before_, row.number);
             if (was && was->relocations == row.relocations) {
@@ -155,6 +152,11 @@ public:
     double Delay() const { return time_.Delay(); }
     std::size_t Bytes() const { return (things_.capacity() + before_.capacity()) * sizeof(Thing) + table_.capacity() * sizeof table_[0]; }
     Pose At(std::size_t row, float fraction) const { return Between(things_[row], fraction); }
+    std::size_t Count() const { return things_.size(); }
+    // The last step moved it, so the next one will, or it is not there yet.
+    bool OnItsWay(std::size_t row) const { return !Same(things_[row].from, things_[row].to); }
+    std::uint32_t Number(std::size_t row) const { return things_[row].number; }
+    static MovingShift Way(const MovingPlace& from, const MovingPlace& to) { return Way(PoseOf(from), PoseOf(to)); }   // of one automaton
     MovingShift Shift(std::size_t row, float fraction) const {
         const Thing& thing = things_[row];
         if (fraction * thing.hurry >= 1.0f || Same(thing.from, thing.to)) return {};
@@ -165,11 +167,7 @@ public:
     MovingShift Shift(const MovingRide& ride, float fraction) const {
         const Thing* const thing = Find(things_, ride.number);
         if (!thing || (!std::equal(ride.place, ride.place + 3, thing->to.place) && static_cast<std::int32_t>(ride.ticks - ticks_) < -1)) return {};
-        Pose was;
-        std::copy(ride.place, ride.place + 3, was.place);
-        std::copy(ride.heading, ride.heading + 3, was.heading);
-        Unit(was.heading);
-        const Pose drawn = Between(*thing, fraction);
+        const Pose was = PoseOf(ride), drawn = Between(*thing, fraction);
         if (Same(was, drawn) || !Near(was.place, drawn.place)) return {};
         MovingShift shift = Way(was, drawn);
         if (!ride.turns) {   // as far as its anchor
@@ -208,6 +206,14 @@ private:
         float hurry = 1.0f;   // so of the way that is left it has done so many times the picture's fraction
         bool drives = false;  // its last step moved it
     };
+    template <class Row>
+    static Pose PoseOf(const Row& row) {
+        Pose pose;
+        std::copy(row.place, row.place + 3, pose.place);
+        std::copy(row.heading, row.heading + 3, pose.heading);
+        Unit(pose.heading);
+        return pose;
+    }
     static MovingShift Way(const Pose& from, const Pose& to) {
         MovingShift shift;
         shift.moves = true;

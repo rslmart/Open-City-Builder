@@ -1668,6 +1668,7 @@ void cSC4View3DWin::EndPress(const cGZMessage& up) {
 
 bool cSC4View3DWin::PushMouse(platform::ToolEvent event) const {
     if (!event.resting && host_) host_->ViewPlace(event);   // (a resting move is made for the picture to come)
+    if (host_) host_->DrawnNear(event);
     return platform::ToolEventQueue().Push(std::move(event), [this] { return SeesCityView(); });
 }
 void cSC4View3DWin::PushRelease(platform::ToolEvent up) const {
