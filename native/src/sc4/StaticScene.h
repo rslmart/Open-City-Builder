@@ -344,7 +344,7 @@ private:
         const auto add = [&](std::uint32_t at, const scene::GroundCell& cell) {
             if (!cells) {
                 cells = std::make_unique<scene::StaticCells>();
-                cells->cells.reserve(changed_.size());   // nearly all of a city that is just loaded
+                cells->cells.reserve(work_.size());   // nearly all of a city that is just loaded
             }
             cells->cells.emplace_back(at, cell);
         };

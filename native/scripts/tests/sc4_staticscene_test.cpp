@@ -286,7 +286,7 @@ void Held(const std::string& log) {
     SC4DrawContext recorder;
     CHECK(scene.Extract(*city.grid, nullptr, false, &recorder) && scene.drawing.Acquire());
     const std::size_t calls = 40 * (sizeof(scene::StaticCalls) + Grown<scene::DrawTape<SC4DrawContext>::Range>(1));
-    const std::size_t batch = sizeof(scene::StaticCells) + Grown<std::pair<std::uint32_t, scene::GroundCell>>(60);
+    const std::size_t batch = sizeof(scene::StaticCells) + 100 * sizeof(std::pair<std::uint32_t, scene::GroundCell>);   // reserved for all that changed
     const std::size_t held = 2 * sizeof(scene::StaticPage) + 100 * (sizeof(scene::StaticQuadrant) + sizeof(std::uint32_t)) + calls + batch;
     sc4::SceneMemory memory;
     memory.CountCity(movers, scene, nullptr, 0);
