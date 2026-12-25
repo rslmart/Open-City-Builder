@@ -1540,6 +1540,7 @@ struct PanRun final : ICityScrollHost, IViewInputHost, IViewInputView {
         void Deactivate() override { Say("off "); }
         bool OnMouseExit() override { return Say("exit "); }
         bool OnMouseDownL(int, int, std::uint32_t) override { drags = SetCapture(); Say("down "); return true; }
+        bool OnMouseMove(int, int, std::uint32_t mods) override { if (drags && (mods & 0x30) == 0) Say("lost "); return true; }
         bool OnMouseUpL(int, int, std::uint32_t) override { ReleaseCapture(); drags = false; Say("up "); return true; }
         bool OnKeyDown(std::uint32_t key, std::uint32_t) override {
             if (key != 0x1b) return false;
@@ -1660,6 +1661,14 @@ std::vector<std::string> Pans(FakeHost& host, ToolThread* hooks) {
         run.Press(false, 210);
         out.push_back(run.Now());
         if (hooks) {   // beside the simulation thread the pan has an end where another window takes the mouse
+            fakeinput::Left(true, 20);   // and a drag of the tool's around it has the mouse again after it, to its own release
+            run.Press(true, 100);
+            fakeinput::Move(200, kLeft | kRight);
+            run.Press(false, 200);
+            fakeinput::Move(210, kLeft);
+            CHECK(Same(run.Now(), "down exit off | tool held"));   // no move without the button: "lost"
+            fakeinput::Left(false, 210);
+            CHECK(Same(run.Now(), "up | tool free"));
             drag();
             run.mgr.GZSetCapture(run.mgr.GetMainWindow());
             CHECK(Same(run.Now(), "| tool held") && run.mgr.GZGetCapture() == run.mgr.GetMainWindow());
