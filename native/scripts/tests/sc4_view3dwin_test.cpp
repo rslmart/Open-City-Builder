@@ -2567,6 +2567,9 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     CHECK(log.heard == "s:down s:move s:up s:down ");
     {   // the mouse leaves the view: the tools hear of it there too, after the move before it
         const auto takes = [&](std::uint32_t type, std::uint32_t flags) { return view.InputFree(cGZMessage{type, 20, 20, std::uint64_t{flags} << 16}); };
+        moderncamera::SetOn(true);   // the tilt adds up in the view until a picture is kept
+        CHECK(takes(kGZMsgMouseMove, 0x40));
+        moderncamera::SetOn(false);
         CHECK(takes(kGZMsgMouseExit, 0) && takes(kGZMsgMouseMove, 0x10) && takes(kGZMsgMouseMove, 0x20) && !takes(kGZMsgMouseWheel, 0) && takes(kGZMsgMouseDownR, 0));
         host.freeView = {2, 0};   // a step can make the view: the wheel needs no turn
         CHECK(takes(kGZMsgMouseWheel, 0));

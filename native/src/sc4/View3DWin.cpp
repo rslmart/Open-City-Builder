@@ -1671,7 +1671,7 @@ bool cSC4View3DWin::InputFree(const cGZMessage& m) const {
     int zoom = 0, rotation = 0;
     switch (m.type) {
         case kGZMsgMouseMove: case kGZMsgMouseDownL: case kGZMsgMouseUpL:
-            if (move && (flags & 0x40) != 0 && moderncamera::On()) return host_ && host_->AskedView(zoom, rotation);   // it tilts the view
+            if (move && (flags & 0x40) != 0 && moderncamera::On()) return true;   // it tilts the view: asked for, now or with the next picture kept (GZPaint)
             return pressed ? tools.press : tools.hover;
         case kGZMsgMouseDownR: case kGZMsgMouseUpR: return tools.hover;
         case kGZMsgMouseExit: case kGZMsgKillFocus: return tools.hover;   // the tools hear that the mouse leaves

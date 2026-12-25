@@ -17,7 +17,7 @@ inline constexpr Leftover kLeftAllowed[] = {
     {"tool:query", "N7"},
     // the view's own input. A tool that lacks what is asked for names itself (cSC4ViewInputControl::LeftName); else the generic name
     {"tutorial", "tut"},       // all input, while one that a cheat started runs in a city with a simulation thread
-    {"tools", "D3"},           // the street and building tools of the My Sims; the wheel and the tilt while the drawing keeps no picture (cSC43DRender::AsksFreely)
+    {"tools", "D3"},           // the street tool of the My Sims; the wheel while the drawing keeps no picture (cSC43DRender::AsksFreely)
     {"event", "D3"},           // there is no view
     {"focus", "stays"},        // the window's, where it pauses the game or lets it go on
     {"command", "stays"}, {"save", "stays"}, {"leave", "stays"}, {"quit", "stays"}, {"cheat", "stays"},   // a key's (cSC4View3DWin::TakesCityAs)
