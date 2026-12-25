@@ -237,6 +237,7 @@ struct Road {
             const auto begin = static_cast<std::uint32_t>(in.order.size());
             in.order.insert(in.order.end(), held[static_cast<std::size_t>(q)].begin(), held[static_cast<std::size_t>(q)].end());
             if (in.order.size() != begin) in.quadrants.push_back({q, 0, begin, static_cast<std::uint32_t>(in.order.size())});
+        in.pitch = 32.0f;
         }
         in.ticks = {ticks += step, now};
         drawing.link.Publish();
@@ -282,6 +283,19 @@ void Walks() {
     at.translation[0] = 12.0f;
     const cS3DTransform moved = scene::Shifted(at, by);
     CHECK(Close(moved.translation[0], 4.0f) && Close(moved.translation[2], -1.0f) && Close(moved.rotation[2][0], -1.0f) && Close(moved.rotation[0][2], 1.0f));
+    {   // more than a quadrant in one packet, out of the view and into it: 51 m, from one side of its edge to the second quadrant behind it and back
+        Road fast;
+        fast.Take({{1, 315.0f}, {2, 165.0f}, {3, 366.0f}, {4, 114.0f}, {5, 240.0f}});
+        CHECK(fast.Drawn(fast.now) == Numbers({1, 5, 2}));
+        const double at = fast.now += 1.0;
+        fast.Take({{1, 366.0f}, {2, 114.0f}, {3, 315.0f}, {4, 165.0f}, {5, 240.0f}});
+        const std::vector<std::uint32_t> drawn = fast.Drawn(at);
+        for (const std::uint32_t number : {1u, 2u, 5u}) CHECK(std::count(drawn.begin(), drawn.end(), number) == 1);
+        CHECK(fast.Drawn(at + 200.0) == Numbers({3, 5, 4}));
+        std::vector<scene::MovingShift> shifts;
+        CHECK(Close(fast.drawing.places.Shifts(0.0f, shifts), 51.0f) && Close(fast.drawing.places.Shifts(0.5f, shifts), 25.5f) && fast.drawing.places.Shifts(1.0f, shifts) == 0.0f);
+        CHECK(scene::QuadrantsFurther(0.0f, 32.0f) == 1 && scene::QuadrantsFurther(31.0f, 32.0f) == 1 && scene::QuadrantsFurther(51.0f, 32.0f) == 2 && scene::QuadrantsFurther(51.0f, 64.0f) == 1);
+    }
     CHECK(Close(moved.rotation[0][0], 0.0f) && Close(moved.rotation[1][1], 1.0f) && moved.flags != 0);
     scene::Sprite sprite{};
     sprite.vertices[3] = {12.0f, 1.0f, 2.0f, 5, 0.5f, 0.5f};

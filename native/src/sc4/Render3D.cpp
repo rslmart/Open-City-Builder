@@ -3843,6 +3843,8 @@ void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3D
         picture.z0 = picture.madeZ0 = z0;
         picture.x1 = picture.madeX1 = x1;
         picture.z1 = picture.madeZ1 = z1;
+        picture.pitch = quadGrid_->CellSize();
+        const int further = scene::QuadrantsFurther(scene::MovingPlaces::kJump, picture.pitch);
         // the whole grid: a picture may be drawn again for a view that has moved
         const int dimension = quadGrid_->Dimension();
         dynamicElements_.resize(static_cast<std::size_t>(dimension) * static_cast<std::size_t>(dimension));
@@ -3874,7 +3876,8 @@ void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3D
                     picture.order.push_back(place);
                     if (!first) continue;
                     // an automaton that has left the view by now is still drawn on its way out of it (MoverDrawing::Walk): it gets its light
-                    if (!shown && movers_->MetAutomaton() && element->x0 <= x1 + 1 && element->x1 >= x0 - 1 && element->z0 <= z1 + 1 && element->z1 >= z0 - 1)
+                    if (!shown && movers_->MetAutomaton() && element->x0 <= x1 + further && element->x1 >= x0 - further && element->z0 <= z1 + further &&
+                        element->z1 >= z0 - further)
                         movers_->MetInView();
                     scene::Moving& moving = picture.moving[place];
                     moving.list = (flags & 0x1) != 0 ? 2 : (flags & 0x100) != 0 ? 1 : 0;

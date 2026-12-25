@@ -4331,7 +4331,8 @@ int main() {
                         cars[static_cast<std::size_t>(car - models.data())].flags = scene::MovingPlace::kDriven;
                         step([&] { drive(-8.0f), tickAndPublish(); });
                         CHECK(render->TakesStep() && !frame(false) && edge(*car) == car->transform.translation[0] && edge(*walker) != walker->transform.translation[0]);
-                        // One that has just left the view is lit: it is drawn on its way out. Further out none is.
+                        // One that has just left the view is lit: it is drawn on its way out. So is one as far out as the longest way
+                        // may bring it, 64 m: three quadrants of 32 m, begun ones counted. Further out none is.
                         step([&] {
                             std::size_t n = 0;
                             for (std::size_t i = 60; i < 100; ++i)
@@ -4340,16 +4341,17 @@ int main() {
                         });
                         CHECK(render->TakesStep() && !frame(false));
                         const scene::MoverPicture& in = render->Movers()->drawing.link.Current().body;
-                        int near = 0, far = 0, wrong = 0;
+                        constexpr int kFurther = 3;
+                        int near = 0, second = 0, far = 0, wrong = 0;
                         for (const scene::Moving& m : in.moving) {
                             const auto* element = m.kind == scene::Moving::Kind::Plain && m.row != 0 ? cars[in.places[m.row - 1].type - 1].model->customData : nullptr;
                             if (!element || (in.movers[m.at].attributes.flags & 4u) != 0) continue;
                             const auto& e = *static_cast<const SC43DGridElement*>(element);
                             const auto within = [&](int by) { return e.x0 <= in.madeX1 + by && e.x1 >= in.madeX0 - by && e.z0 <= in.madeZ1 + by && e.z1 >= in.madeZ0 - by; };
                             const bool isLit = in.movers[m.at].light.from != scene::TakenLight::From::Global;
-                            near += !within(0) && within(1), far += !within(1), wrong += isLit != within(1);
+                            near += !within(0) && within(1), second += !within(1) && within(2), far += !within(kFurther), wrong += isLit != within(kFurther);
                         }
-                        CHECK(near > 0 && far > 0 && wrong == 0);
+                        CHECK(near > 0 && second > 0 && far > 0 && wrong == 0 && in.pitch == 32.0f);
                     }
                     for (FakeModel& m : models) m.owner = nullptr;
                     published = 1;
