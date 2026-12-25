@@ -1159,7 +1159,7 @@ bool gQuit = false;   // ends the main loop (the window's close button, the game
 void Quit() { gQuit = platform::ToolEventQueue().quit = true; }
 
 std::uint32_t gTurnCauses = 0;   // of the last turn (platform/TurnCause.h)
-// ... and how it has the city, for the perf log. load, loop: it had it already, after a load or a script's loop; ask: asked for before the frame;
+// ... and how it has the city, for the perf log. loop: it had it already, after a script's loop; ask: asked for before the frame;
 // try: taken in it; loader: the model loader holds the picture that it was for.
 const char* gTurnHow = "";
 
@@ -1292,6 +1292,11 @@ bool TurnDue(double at, std::uint32_t mine, bool* patient = nullptr) {
     if (patient) *patient = !(causes & ~platform::kPatientCauses);
     return platform::TurnWanted(causes, urgent, at - gFrameStartMs, FrameCapMs(), share ? NowMs() + platform::CityShareLeftMs() - at : 0.0);
 }
+// After a load, until the first step's picture is taken: nothing is drawn, and nothing asks for the city.
+bool AwaitsFirstPicture() {
+    const sc4::cSC43DRender* render = native::CityRenderer();
+    return render && render->AwaitsStep();
+}
 // The wait for the display is most of a frame. The turn that the next frame wants is asked for shortly before it starts: the tick that
 // runs ends in time, and the simulation does not stand still for the whole of that wait.
 // The texture work that the simulation thread queued is done in that wait too, turn or none.
@@ -1299,7 +1304,7 @@ void AskTurnAhead() {
     constexpr double kAheadMs = 3.0;
     const double start = gPacedMs + gRefreshMs;
     RunUploads();
-    if (!TurnDue(start, MainCauses())) return;
+    if (AwaitsFirstPicture() || !TurnDue(start, MainCauses())) return;
     const double left = start - kAheadMs - NowMs();
     if (left > 0) std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(left));
     RunUploads();   // what came in meanwhile
@@ -1414,6 +1419,20 @@ void PlotFrame() {
 
 void DrainInput();
 void ReleaseHeld();
+void LeaveCity();
+
+// The end of a load, at the first boundary of the loop's frame after it: the callers up to there still have the city. The simulation thread
+// gets it, and its first step makes the first picture. Where no step can (a debugging switch), the next frame takes the city for that.
+bool GiveLoadedCity() {
+    return platform::CityHandOver([] {
+        if (sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr; view && SceneFree()) {
+            view->UpdateModernCamera();
+            native::AwaitStepPicture();
+        }
+        native::g_modelsIn = native::NativeModelLoaderViewCovered();
+        LeaveCity();
+    });
+}
 
 // The framework tick of the draw system (priority 1500000, ahead of the others): its clock ages the GL buffer caches. They are the windows'
 // own textures, which it gives back without the city as a paint does.
@@ -1457,8 +1476,8 @@ void FrameFree() {
 }
 
 // A frame's work on the city and on everything that is not the picture alone. In a frame that goes by turns: only when it has one, and
-// without what FrameFree did.
-void FrameTurn(bool byTurns) {
+// without what FrameFree did. False: a city was loaded in it and is the simulation thread's now; nothing is left to do here.
+bool FrameTurn(bool byTurns) {
     if (!byTurns) TickDrawSystem();
     native::PumpToolTicks(16);
     if (!platform::CityLockData().stepsHere) {   // else in the city's step
@@ -1505,6 +1524,7 @@ void FrameTurn(bool byTurns) {
         gLaps.Lap("app");
         if (!byTurns) TickAutoSave();
     }
+    if (GiveLoadedCity()) return false;   // before this thread makes the first pass of the animation and the model loader
     if (!handed) TickGlyphs();
     gLaps.Lap("glyphs");
     const bool regionScreen = gAppWindow && gAppWindow->CurrentScreen() && gAppWindow->CurrentScreen()->GetID() == 0xea659793;
@@ -1532,8 +1552,10 @@ void FrameTurn(bool byTurns) {
     gLaps.Lap("anim");
     gMgr->Pump();
     gLaps.Lap("pump");
+    if (GiveLoadedCity()) return false;
     PrepareScene(!platform::CityLockData().turns);   // by turns the turn ends in the draw
     if (platform::CityWorkerExists()) gLaps.Lap("scene");
+    return true;
 }
 
 // Whether the city view's frames go by turns (platform/CityLock.h): it can draw without the city, from a whole copy of the ground.
@@ -1541,7 +1563,7 @@ void FrameTurn(bool byTurns) {
 bool FrameGoesByTurns() {
     if (!platform::CityLockData().loop || !(gAppWindow && gAppWindow->View3D()) || !SceneFree() || native::GroundSceneCheck()) return false;
     sc4::cSC43DRender* render = native::CityRenderer();
-    return render && render->Movers() && native::g_groundScene && native::g_groundScene->HasSurface();
+    return render && render->Movers() && native::g_groundScene && (native::g_groundScene->HasSurface() || render->AwaitsStep());
 }
 
 // A script plays live input in the ordinary loop (PlayInput, the verb `stall`): the frames that its pumps run (SdlClick and its like) are
@@ -1575,13 +1597,15 @@ void TakeLeft() {
 void Frame(bool ordinary) {   // ordinary: one of the game's own loop, or of a script's that stands for it (platform::CityFrameCheck)
     ordinary = ordinary || (gLoopInput && platform::CityLockData().nest == 0);
     platform::NestScope nest;   // nothing inside a frame opens a release window of the city lock
+    GiveLoadedCity();   // one that was loaded between two frames
     const platform::CityFrameCheck check(ordinary);
     bool byTurns = false, patient = false, wants = false;
     std::uint32_t causes = 0;   // before the input is handled
     const auto look = [&] {
         byTurns = FrameGoesByTurns();
         causes = byTurns ? MainCauses() : 0;
-        wants = byTurns && TurnDue(NowMs(), causes, &patient);
+        if (AwaitsFirstPicture()) causes &= platform::Bit(platform::TurnCause::Input);   // for TakeLeft: no turn
+        wants = byTurns && (AwaitsFirstPicture() ? causes != 0 : TurnDue(NowMs(), causes, &patient));
     };
     if (FrameGoesByTurns()) FrameFree();
     native::ShowAskedDialogs(&native::HandleToolEvents, gMessages2, &LeaveCity);   // before what is held of the input
@@ -1590,7 +1614,8 @@ void Frame(bool ordinary) {   // ordinary: one of the game's own loop, or of a s
         TakeLeft();
         look();   // the input may have left the city
     }
-    const char* const how = platform::OwnsCityLock() ? platform::HandOverDue() ? "load" : "loop" : platform::CityLockData().asked ? "ask" : "try";
+    if (AwaitsFirstPicture()) wants = false;
+    const char* const how = platform::OwnsCityLock() ? "loop" : platform::CityLockData().asked ? "ask" : "try";
     const bool turn = platform::CityBeginFrame(byTurns, wants, patient);
     gLaps.turn = turn && !platform::NoCity();   // a frame without a city has it, and is no turn
     if (turn) {
@@ -1609,14 +1634,14 @@ void Frame(bool ordinary) {   // ordinary: one of the game's own loop, or of a s
     gLaps.Start();
     if (turn && byTurns) DrainInput();   // else PumpEvents did
     if (byTurns && !platform::CityWorkerHidden()) TickAutoSave();   // behind this frame's input
-    if (turn) FrameTurn(byTurns);
+    const bool given = turn && !FrameTurn(byTurns);
     if (!turn) {   // the city view's picture and the windows over it, without the city (a running script takes it for its tick first)
-        native::TickScriptsWithoutTurn(wants, native::InputHeld(), &native::ScriptsRun, &native::HandleToolEvents, gMessages2, &native::TickScriptServer, &LeaveCity);
+        if (!AwaitsFirstPicture()) native::TickScriptsWithoutTurn(wants, native::InputHeld(), &native::ScriptsRun, &native::HandleToolEvents, gMessages2, &native::TickScriptServer, &LeaveCity);
         native::TickWindows(false);
         InvalidateTree(gMgr->GetMainWindow());
     }
     if (platform::CityWorkerExists() && gAppWindow && gAppWindow->View3D()) native::PublishDispatchWindows();   // the arrows of the next step's picture avoid them
-    if (!native::GraphicsDrawPaused()) PlotFrame();   // cGZGraphicSystem::Draw returns at once while the draw is paused
+    if (!given && !native::GraphicsDrawPaused()) PlotFrame();   // cGZGraphicSystem::Draw returns at once while the draw is paused
     if (sc4::cSC43DRender* render = byTurns && platform::OwnsCityLock() ? native::CityRenderer() : nullptr) render->LeaveView();
     platform::CityEndFrame();   // a turn that the draw did not end
     gLaps.Lap("plot");
@@ -1641,11 +1666,6 @@ void Frame(bool ordinary) {   // ordinary: one of the game's own loop, or of a s
     native::NoteTextureMemory();
     check.Ends();
     gLaps.End(gDriver ? gDriver->DrawCalls() : 0, gAppWindow ? gAppWindow->View3D() : nullptr, (native::g_buttons & SDL_BUTTON_RMASK) != 0);
-    // Last: the frame that followed a load is done with the city. It keeps it until a city view on screen has a picture of its own,
-    // which the frames after it draw again while the simulation thread makes the next one: the first picture waits for no step. Where
-    // none can be kept there is nothing to wait for.
-    const sc4::cSC43DRender* render = gAppWindow && gAppWindow->View3D() ? native::CityRenderer() : nullptr;
-    platform::CityHandOver(!render || !render->Movers() || !SceneFree() || render->MayHandOver());
 }
 
 // The city lock's reacquire (simulation thread, platform/CityLock.h): the main thread has the city back. A tick never runs now
@@ -2834,10 +2854,11 @@ int RunScenario(const std::string& path) {
                     }
                 }
             });
-        } else if (command == "sdldrag") {   // sdldrag X0 Y0 X1 Y1: a real SDL left-button drag (window points) as tools/obinput.c's
-            // `drag` gives the original: pressed at the start, 30 moves 30 ms apart to the end, released 100 ms later
+        } else if (command == "sdldrag") {   // sdldrag X0 Y0 X1 Y1 [held]: a real SDL left-button drag (window points) as tools/obinput.c's
+            // `drag` gives the original: pressed at the start, 30 moves 30 ms apart to the end, released 100 ms later (held: by sdlrelease)
             float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-            words >> x0 >> y0 >> x1 >> y1;
+            std::string held;
+            words >> x0 >> y0 >> x1 >> y1 >> held;
             bool pressed = false;   // not native::g_buttons: with the simulation thread a press may wait for its turn
             const auto push = [&](SDL_EventType type, float px, float py) {
                 SDL_Event e{};
@@ -2858,7 +2879,21 @@ int RunScenario(const std::string& path) {
                 push(SDL_EVENT_MOUSE_BUTTON_DOWN, x0, y0);
                 for (int step = 1; step <= 30; ++step) { hold(30); push(SDL_EVENT_MOUSE_MOTION, x0 + (x1 - x0) * step / 30, y0 + (y1 - y0) * step / 30); }
                 hold(100);
-                push(SDL_EVENT_MOUSE_BUTTON_UP, x1, y1);
+                if (held != "held") push(SDL_EVENT_MOUSE_BUTTON_UP, x1, y1);
+                for (int i = 0; i < 5; ++i) { PumpEvents(); Frame(); Nap(); }
+            });
+        } else if (command == "sdlrelease") {   // sdlrelease X Y: the left button that `sdldrag ... held` left down moves there and goes up
+            float x = 0, y = 0;
+            words >> x >> y;
+            PlayInput([&] {
+                SDL_Event e{};
+                e.type = SDL_EVENT_MOUSE_MOTION;
+                e.motion.windowID = SDL_GetWindowID(gWindow); e.motion.x = x; e.motion.y = y; e.motion.state = SDL_BUTTON_LMASK;
+                SDL_PushEvent(&e); PumpEvents(); Frame(); Nap();
+                e = {};
+                e.type = SDL_EVENT_MOUSE_BUTTON_UP;
+                e.button.windowID = SDL_GetWindowID(gWindow); e.button.button = SDL_BUTTON_LEFT; e.button.clicks = 1; e.button.x = x; e.button.y = y;
+                SDL_PushEvent(&e);
                 for (int i = 0; i < 5; ++i) { PumpEvents(); Frame(); Nap(); }
             });
         } else if (command == "inputburst") {   // inputburst N MSGAP [PANELX PANELY [ZONEX ZONEY]]: N rounds of ordinary input (app/ScriptView.h's
@@ -2914,17 +2949,20 @@ int RunScenario(const std::string& path) {
             sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
             if (view) view->InvokeCatalogItemCommand(std::uint32_t(std::strtoul(type.c_str(), nullptr, 16)), id, false);
             std::printf("disaster %08x: %s\n", id, view ? (view->GetCurrentViewInputControl() ? "a tool is current" : "no tool") : "no view");
-        } else if (command == "rdrag") {   // rdrag X Y DX DY MS: a real SDL right-button drag (window points), held for MS ms of frames
+        } else if (command == "rdrag") {   // rdrag X Y DX DY MS [held]: a real SDL right-button drag (window points), held for MS ms
+            // of frames; held: while the left button stays down too, after `sdldrag ... held` and until `sdlrelease X Y`
             float x = 0, y = 0, dx = 0, dy = 0;
             int ms = 0;
-            words >> x >> y >> dx >> dy >> ms;
+            std::string held;
+            words >> x >> y >> dx >> dy >> ms >> held;
+            const SDL_MouseButtonFlags left = held == "held" ? SDL_BUTTON_LMASK : 0;
             bool pressed = false;   // not native::g_buttons: with the simulation thread a press may wait in the line
             const auto push = [&](SDL_EventType type, float px, float py) {
                 SDL_Event e{};
                 e.type = type;
                 if (type == SDL_EVENT_MOUSE_MOTION) {
                     e.motion.windowID = SDL_GetWindowID(gWindow); e.motion.x = px; e.motion.y = py;
-                    e.motion.state = pressed ? SDL_BUTTON_RMASK : 0;
+                    e.motion.state = left | (pressed ? SDL_BUTTON_RMASK : 0);
                 } else {
                     pressed = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
                     e.button.windowID = SDL_GetWindowID(gWindow); e.button.button = SDL_BUTTON_RIGHT;
@@ -2941,7 +2979,7 @@ int RunScenario(const std::string& path) {
                     push(SDL_EVENT_MOUSE_MOTION, x + dx + float(n % 3 - 1), y + dy);
                     PumpEvents(); Frame(); Nap();
                 }
-                if (const char* held = std::getenv("SC4_VIEWDRAG_SHOT")) WritePng(held);   // the drag's picture while still held
+                if (const char* shot = std::getenv("SC4_VIEWDRAG_SHOT")) WritePng(shot);   // the drag's picture while still held
                 push(SDL_EVENT_MOUSE_BUTTON_UP, x + dx, y + dy); PumpEvents(); Frame(); Nap();
                 for (int i = 0; i < 5; ++i) { PumpEvents(); Frame(); Nap(); }
             });

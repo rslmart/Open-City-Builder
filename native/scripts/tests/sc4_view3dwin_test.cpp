@@ -1192,6 +1192,8 @@ struct FakeHost final : IView3DWinHost {
     bool ShowsCityView() override { return showsCityView; }
     bool viewWaits = false;
     bool ViewWaits() override { return viewWaits; }
+    bool awaitsPicture = false;
+    bool AwaitsPicture() override { return awaitsPicture; }
     bool AskedView(int& zoom, int& rotation) override {
         if (freeView) zoom = freeView->first, rotation = freeView->second;
         return freeView.has_value();
@@ -1601,13 +1603,13 @@ void InputFrame() {
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
     fakeinput::Pump();
     const platform::NestScope nest;
+    platform::CityHandOver([] {});
     if (native::FreeOfCity() && (native::HeldWantsCity() || platform::ToolEventQueue().AwaitsMain()))
         native::TakeCityFor("left:keys", &native::HandleToolEvents, nullptr, [] { fakeinput::Release(); native::ActiveWinMgr()->Pump(); },
                             &native::PublishToolState);
-    if (platform::CityBeginFrame(true, false)) native::HandleToolEvents(), fakeinput::Drain();   // the first frame has the city still
+    if (platform::CityBeginFrame(true, false)) native::HandleToolEvents(), fakeinput::Drain();
     else platform::ToolReplyQueue().Run();
     platform::CityEndFrame();
-    platform::CityHandOver();
 }
 // The right button's drag over a tool in hand: `off`, without the simulation thread; the same steps beside it are to come to the same.
 struct PanRun final : ICityScrollHost, IViewInputHost, IViewInputView {
@@ -2023,6 +2025,13 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
                 native::PublishToolState();
             });
             told(log.heard), told(heard);
+            // After a load all input waits for the first picture, a key and a move too; and should that not come, it goes on after a while.
+            const cGZMessage key{kGZMsgKeyDown, 0x41, 0, 0}, move{kGZMsgMouseMove, 20, 10, 0};
+            host.awaitsPicture = true;
+            CHECK(native::WhyHeld(mgr, city, key) == native::kWaitsForView && native::WhyHeld(mgr, city, move) == native::kWaitsForView);
+            CHECK(native::WhyHeld(mgr, city, move, 5001.0) != native::kWaitsForView);
+            host.awaitsPicture = false;
+            CHECK(native::WhyHeld(mgr, city, key) != native::kWaitsForView);
             // with its place on the picture that comes, not on the one it was made on; what was posted before it goes on, and wants no turn
             asked();
             Left(true, 20); Move(21, 1); Left(false, 22);

@@ -863,9 +863,35 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             render->PublishPicture();
             CHECK(render->StepContext() == nullptr);
         };
-        frame(true);
-        pictures.push_back(frame(true));
         const auto& lock = platform::CityLockData();
+        int plots = 0;
+        const auto plot = [&] {   // PlotFrame
+            const platform::NestScope nest;
+            const platform::CityFrameCheck check(true);
+            CHECK(!platform::CityBeginFrame(true, false));
+            driver.frame.clear();
+            const bool shown = native::PlotWindows([&] { return render; }, true, [&](cSC43DRender&) { takes(); }, [&] { ++plots; render->Draw(); }) != nullptr;
+            check.Ends();
+            return shown;
+        };
+        const auto load = [&] {   // its end: the city goes, and the next step makes the first picture
+            const platform::NestScope nest;
+            platform::CityNeed(platform::CityNeedReason::Frame);
+            platform::SetCityUp(false);
+            platform::SetCityUp(true);
+            CHECK(platform::CityHandOver([&] { CHECK(render->AwaitStep(ground)); }) && !platform::OwnsCityLock() && render->AwaitsStep());
+        };
+        // From the load's end to the first picture the main thread draws nothing and never has the city; that picture is the original's.
+        load();
+        const std::uint64_t took = lock.mainTakes, frames = lock.unnamedFrames;
+        CHECK(!plot() && !plot() && plots == 0);
+        step(publish);
+        CHECK(render->AwaitsStep() && platform::Pictures().taken != platform::PictureCounts::kNone);
+        CHECK(plot() && plots == 1 && !render->AwaitsStep() && lock.mainTakes == took && lock.unnamedFrames == frames);
+        pictures.push_back(driver.frame);
+        CHECK(plot() && driver.frame == pictures[0] && lock.mainTakes == took);
+        frame(true);
+        CHECK(frame(true) == pictures[0]);
         const std::uint64_t waits = lock.waits, taken = lock.needs[static_cast<int>(platform::CityNeedReason::Store)];
         const int draws = fixed.draws + moving.draws;
         CHECK(frame(false) == pictures[0] && render->DrawingCauses() == 0);
@@ -1384,6 +1410,16 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             render->DoMessage(&shutdown);
             CHECK(!render->TakesStep() && movers.out == 0 && (render->DrawingCauses() & platform::Bit(platform::TurnCause::Store)) != 0);
         });
+        for (const bool made : {false, true}) {   // ... and so it does before the first picture after a load is made, or taken
+            load();
+            if (made) step(publish);
+            city([&] {
+                cRZMessage2Standard shutdown;
+                shutdown.SetType(0x26d31ec2);
+                render->DoMessage(&shutdown);
+                CHECK(!render->AwaitsStep() && !render->TakesStep() && !render->StepContext() && movers.out == 0);
+            });
+        }
         platform::CityNeed(platform::CityNeedReason::Frame);
     }
     sc4::SetCameraControlHost(hostBefore);
@@ -3673,35 +3709,11 @@ int main() {
                         host.lighting->revision = ground.sentLight = 7;
                         render->SetSceneLight(&ground);
                     }
-                    // A load: its last frame has the city and makes the picture that the frames by turns start from, so the first one after
-                    // the hand-over waits for no step, and the view scrolls on from it.
-                    for (const bool keeps : {false, true}) {   // (or without one, where the drawing of what moves is switched off: none is kept)
-                        host.settings.dynamicView = keeps;
-                        tick.work = [] {};
-                        platform::SetCityUp(false);
-                        platform::SetCityUp(true);
-                        std::string loaded;
-                        {
-                            const platform::NestScope nest;
-                            CHECK(platform::CityBeginFrame(true, true) && platform::OwnsCityLock());
-                            render->SetFreeDraw(true);
-                            log.log.clear();
-                            render->Draw();
-                            render->SetFreeDraw(false);
-                            CHECK(platform::OwnsCityLock());
-                            loaded = shown();
-                            platform::CityEndFrame();
-                            platform::CityHandOver(render->MayHandOver());
-                        }
-                        if (!keeps) {
-                            CHECK(!platform::OwnsCityLock());
-                            platform::CityNeed(platform::CityNeedReason::Frame);
-                            continue;
-                        }
-                        CHECK(!platform::OwnsCityLock() && !loaded.empty());
-                        const std::uint64_t waits = platform::CityLockData().waits;
-                        CHECK(!frame(false) && shown() == loaded && platform::CityLockData().waits == waits);
-                        CHECK(render->ScrollsFreely() == ownLight);
+                    {   // where the drawing of what moves is switched off no step's picture can be the first after a load (else: KeptPictures)
+                        const platform::NestScope nest;
+                        host.settings.dynamicView = false;
+                        CHECK(!render->AwaitStep(ground) && !render->AwaitsStep());
+                        host.settings.dynamicView = true;
                     }
                     // A kept picture names its textures by number, and the queue frees none that it may name (platform/PictureCount.h):
                     // the renderer says which picture is kept. The app begins one where it copies the ground.

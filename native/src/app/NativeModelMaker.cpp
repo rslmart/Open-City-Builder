@@ -1395,6 +1395,12 @@ void PublishStepPicture() {
     ExtractGround(*render, {});   // the rows are the drawing's: FollowDrawnView
     render->PublishPicture();
 }
+void AwaitStepPicture() {
+    sc4::cSC43DRender* render = CityRenderer();
+    if (!render || !g_groundScene || GroundSceneCheck() || Terrain() != &g_groundScene->Terrain() || !render->AwaitStep(g_groundScene->drawing)) return;
+    FollowStepGround();
+    AskEffectsRecord();
+}
 
 static sc4::SceneMemory g_sceneMemory;
 void CountSceneMemory() {

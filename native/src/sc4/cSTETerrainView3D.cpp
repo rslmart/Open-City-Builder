@@ -1246,7 +1246,7 @@ void cSTETerrainView3D::Follow(scene::GroundDrawing* ground) {
             ground->news.All();
             ground->news.levels.clear();
             ground->news.wantLevels = true;
-            s.taken = ground->Terrain();
+            s.taken = ground->HasTerrain() ? ground->Terrain() : scene::TerrainState{};   // none yet: a load's first step sends it
             --s.taken.lightings;
         }
     }
@@ -1333,7 +1333,7 @@ void cSTETerrainView3D::TakeLevelCells(const TerrainFeed& feed) {
 
 bool cSTETerrainView3D::Flipped(const cSTETerrain* terrain, std::uint32_t x, std::uint32_t z) {
     const Shared& s = S();
-    if (!s.ground) return terrain && terrain->IsTriangulationFlipped(x, z);
+    if (!s.ground || !s.ground->HasTerrain()) return terrain && terrain->IsTriangulationFlipped(x, z);
     return x < s.cellCountX && z < s.cellCountZ && (s.ground->Flags(static_cast<int>(x), static_cast<int>(z)) & 0x3000) != 0;
 }
 

@@ -835,6 +835,7 @@ public:
     virtual void ViewPlace(platform::ToolEvent&) {}          // notes the caller's view in a mouse event (platform::ToolEvent::view)
     virtual bool ShowsCityView() { return true; }   // the picture's zoom and rotation are the city's (not while an asked view is on its way)
     virtual bool ViewWaits() { return false; }      // one that was asked for is not shown yet, and its picture comes (not in a draw pause)
+    virtual bool AwaitsPicture() { return false; }  // after a load: the first is not shown yet, and it comes
     // Port: the built-in mod "viewmovesim" is on: a scroll or a camera move leaves the simulator running (zooming and
     // rotating still pause it).
     virtual bool KeepSimulatorRunningWhileViewMoves() { return false; }

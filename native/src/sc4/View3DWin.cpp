@@ -1594,6 +1594,7 @@ bool cSC4View3DWin::SeesCityView() const { return refreshesView_ || !host_ || ho
 // what a tool has of that button. Should the picture not come, it goes on after a while, so that the rest does: nobody hears it.
 bool cSC4View3DWin::PressWaits(const cGZMessage& message, double waitedMs) {
     constexpr double kLongestMs = 5000.0;
+    if (waitedMs <= kLongestMs && host_ && host_->AwaitsPicture()) return true;   // after a load all input waits
     const bool centres = message.type == kGZMsgMouseUpR && !draggedPastDeadZone_ && !platform::ToolEventQueue().State().right;
     if ((message.type != kGZMsgMouseDownL && !centres) || waitedMs > kLongestMs || !host_ || !host_->ViewWaits()) return false;
     cIGZWinMgr* manager = GetWindowManager();

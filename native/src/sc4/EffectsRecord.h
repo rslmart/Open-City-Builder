@@ -42,9 +42,13 @@ public:
     }
     // Their place in a picture that the simulation thread makes: it plays the record that is shown by then, and asks for the next one.
     void DrawLater(SC4DrawContext& context) {
-        asked_ = true;
-        RecordWith(context);   // after a load the steps' pictures come first: no turn has given one
+        Ask(context);   // after a load the steps' pictures come first: no turn has given one
         context.CallLater([this](SC4DrawContext& playing) { Play(playing); });
+    }
+
+    void Ask(SC4DrawContext& context) {   // with the city: for the first of them, at a load's end
+        asked_ = true;
+        RecordWith(context);
     }
 
     // The end of the city's step (its thread, with the city).

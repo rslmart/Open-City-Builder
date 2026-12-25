@@ -303,9 +303,12 @@ int main() {
     std::stringstream text;
     text << file.rdbuf();
     const std::string loop = text.str();
-    const std::size_t turn = loop.find("void FrameTurn("), end = loop.find("\n}\n", turn);
+    const std::size_t turn = loop.find("bool FrameTurn("), end = loop.find("\n}\n", turn);
     const std::size_t messages = loop.find("gMessages2->OnTick(16)", turn), tick = loop.find("native::TickAnimation()", turn);
     CHECK(turn != std::string::npos && messages < tick && tick < end);
+    // A city that the messages loaded is given away before the main thread ticks its animation, and one loaded elsewhere before a frame's turn.
+    const std::size_t gives = loop.find("GiveLoadedCity()", messages), frame = loop.find("\nvoid Frame(bool ordinary) {");
+    CHECK(gives < tick && loop.find("GiveLoadedCity();", frame) < loop.find("CityBeginFrame(", frame));
 
     // The map view's host changes the priority on the thread that asks (the section with the simulation thread above): no turn. Its text too.
     std::ifstream host("src/app/NativeWinMapView.cpp");

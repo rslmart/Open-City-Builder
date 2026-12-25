@@ -928,6 +928,8 @@ void cSC43DRender::ShowStepView() {
     keptStored_ = mbBackingStoreEnabled;
     keptKey_ = KeyOf(*drawContext_);
     shownView_ = madeView_;
+    kept_ = true;   // after a load it is the first
+    awaitsStep_ = false;
     Render3DHost()->DrawnViewChanged();   // its message came before: it was answered with the old view (app/NativeRender3DHost.cpp)
 }
 
@@ -3199,7 +3201,7 @@ bool cSC43DRender::NeedsCity(std::uint32_t thing) {
 }
 
 bool cSC43DRender::LetsCityGo() const {
-    return movers_ && camera_ && quadGrid_ && freeDraw_ && !DrawsRegionPicture() && platform::CityPictureStays() && KeepsPictures();
+    return movers_ && camera_ && quadGrid_ && freeDraw_ && !DrawsRegionPicture() && platform::CityLockData().turns && KeepsPictures();
 }
 bool cSC43DRender::KeepsPictures() const { return !sceneCheck && RendererSettings().DrawDynamicViewEnabled(); }
 
@@ -3420,17 +3422,8 @@ void cSC43DRender::CopyMovingView(std::vector<cSC4ModelSortElement> (*serial)[3]
     keptShakeY_ = shakeY_;
     if (DrawsLevel()) ShakeCamera(shakeX_, shakeY_);
     const unsigned lit = SC4DrawContext::lightCount.ahead, written = movers_->keptWritten;
-    turnView_ = freeDraw_ && platform::CityPictureStays();   // it may be drawn again, and the steps go on from its view
-    if (turnView_) {
-        *stepContext_ = *drawContext_;
-        stepContext_->SetRenderer(nullptr);
-        turnCamera_ = *camera_;
-        turnAt_ = ViewAt();
-        turnShakeX_ = shakeX_;
-        turnShakeY_ = shakeY_;
-        if (uiCamera_) turnFlatCamera_ = *uiCamera_;
-        stepContext_->AdoptCamera(&turnCamera_);
-    }
+    turnView_ = freeDraw_ && platform::CityLockData().turns;   // it may be drawn again, and the steps go on from its view
+    if (turnView_) KeepTurnView();
     SC4DrawContext* const own = std::exchange(drawContext_, recordContext_.get());   // for objects that ask the renderer for it
     ExtractMovingView(*own, *camera_, turnView_, serial);
     drawContext_ = own;
@@ -3438,6 +3431,37 @@ void cSC43DRender::CopyMovingView(std::vector<cSC4ModelSortElement> (*serial)[3]
     movingStats.written = movers_->keptWritten - written;
     movingStats.extractMs = platform::PerfNowMs() - begin;
     movingStats.models = movingStats.recorded = movingStats.kept = 0;
+}
+
+void cSC43DRender::KeepTurnView() {
+    *stepContext_ = *drawContext_;
+    stepContext_->SetRenderer(nullptr);
+    turnCamera_ = *camera_;
+    turnAt_ = ViewAt();
+    turnShakeX_ = shakeX_;
+    turnShakeY_ = shakeY_;
+    if (uiCamera_) turnFlatCamera_ = *uiCamera_;
+    stepContext_->AdoptCamera(&turnCamera_);
+}
+
+bool cSC43DRender::AwaitStep(scene::GroundDrawing& ground) {
+    platform::AssertCityOwner("cSC43DRender::AwaitStep");
+    if (!movers_ || !camera_ || !cameraControl_ || !viewUtilities_ || !quadGrid_ || !drawContext_->LightingManager() || drawContext_->ShowsBoundingBoxes() ||
+        DrawsRegionPicture() || !KeepsPictures())
+        return false;
+    SetSceneLight(&ground);
+    ClearDirtyRectangleQueue();   // all is drawn; and what waits holds the city's models
+    MirrorView();
+    if (cameraView_ == 2) drawContext_->AdoptCamera(&pictureCamera_);
+    KeepTurnView();
+    turnView_ = stepsStatics_ = awaitsStep_ = true;
+    kept_ = false;
+    taken_ = made_.load();
+    platform::PictureTaken(true);   // the textures that the waiting picture names stay
+    const std::lock_guard lock(mailMutex_);
+    takenView_ = {cameraControl_->GetVirtualZoom(), cameraControl_->Rotation()};
+    ++cityView_;   // a view of which nothing is sent yet: the step sends all of it (PublishStatics)
+    return true;
 }
 
 // Vertices are borrowed (SC4DrawContext::LendVertices) only for a picture that is drawn once. One that may be drawn again (turnView_,
@@ -3509,7 +3533,7 @@ bool cSC43DRender::DrawKeptStatics(bool takes) {
 // False: there is no such picture.
 bool cSC43DRender::DrawKept() {
     const bool takes = std::exchange(takesStep_, false);
-    if (!kept_ || !movers_->drawing.link.Current().body.again) return false;
+    if (!kept_ || (!takes && !movers_->drawing.link.Current().body.again)) return false;
     if (!keptStored_ && !(drawnControl_ && drawContext_->KeepDrawnLight())) return false;
     const double begin = platform::PerfNowMs();
     const platform::CityFreePart part(false);   // the thread check's mark
@@ -3688,7 +3712,7 @@ bool cSC43DRender::TakesStep() {
     Glide();
     if (made_ == taken_) return false;
     if (drains_) return LeaveOut(), false;
-    if (!kept_) return false;
+    if (!kept_ && !AwaitsStep()) return false;
     // One for another view than the kept picture's cannot be drawn over it, nor one for a view that is given up already: it is left out.
     // But a whole one of a view that was asked for takes its place.
     if (madeView_ != shownView_) {
@@ -4399,7 +4423,7 @@ void cSC43DRender::Draw() {
         platform::CityNeed(platform::CityNeedReason::Store);
     }
     if (movers_) TakeCameraMail(), TakeCityView();
-    kept_ = stepsStatics_ = takesStep_ = false;   // until this picture is one
+    kept_ = stepsStatics_ = takesStep_ = awaitsStep_ = false;   // until this picture is one
     if (statics_) AcquireStatics();   // what a step sent and no picture took
     if (movers_) taken_ = made_.load();   // this one is newer than that
     if (DrawsLevel()) ShakeCamera(0, 0);   // before anything asks where a place is on the screen
