@@ -2,9 +2,10 @@
 // simulation thread hands the events on between two ticks, also while the simulation is paused; a turn does it first, so that nothing the
 // turn handles overtakes them. Each event is handed on, none merged: the city situations' tool tells two moves from one (the first leaves
 // an indicator, the second takes the next).
-// Moves, the left button's press and release, the right click that centres the view (Centre: no tool hears it), the mouse that leaves the view (Exit), calls for the city that a window or a sound makes
-// without a turn (Call: the speed, a pause), the view's commands that change the tool stack (its id: the tool is made where the command is
-// carried out), and the keys and the characters, while all tools hear them so (ToolState::keys): all in the same order. A change of the stack in a turn hands
+// Moves, the left button's press and release, the right one's for a tool that takes it (DownR, UpR), the right click that centres the view (Centre:
+// no tool hears it), the mouse that leaves the view (Exit), calls for the city that a window or a sound makes without a turn (Call: the speed, a
+// pause), the view's commands that change the tool stack (its id: the tool is made where the command is carried out), and the keys and the
+// characters, while all tools hear them so (ToolState::keys): all in the same order. A change of the stack in a turn hands
 // on first what waits here. A dialog that a tool opens (Ask) is the main thread's, with the city taken for it (app/ToolDialog.h); its answer comes
 // back through this queue, before the events behind it. A key that ends at a shortcut or the windows goes on to the main thread (AwaitMain), before
 // those behind it.
@@ -30,7 +31,7 @@
 
 namespace platform {
 
-enum class ToolEventKind : std::uint8_t { Move, DownL, UpL, Centre, Exit, Command, Call, KeyDown, KeyUp, Char };
+enum class ToolEventKind : std::uint8_t { Move, DownL, UpL, DownR, UpR, Centre, Exit, Command, Call, KeyDown, KeyUp, Char };
 
 struct ToolEvent {
     ToolEventKind kind = ToolEventKind::Move;
@@ -66,6 +67,7 @@ struct ToolState {
     bool selfScrolling = false;   // the top tool scrolls the view itself
     bool keys = false;            // the tools hear the keys through the queue (KeysOnSimThread)
     bool chars = false;           // one hears characters (HearsCharacters): they are sent too
+    bool right = false;           // one takes the right button (TakesRightButton): it is sent to them, and no pan begins
     // platform/LeftAllowed.h's name of the first tool on the stack that lacks hover, press or keys; null: none, or it has none.
     const char *noHover = nullptr, *noPress = nullptr, *noKeys = nullptr;
     bool tutorial = false;        // one runs: it filters the mouse and hears of the palettes, so all input takes the city (native::WhyHeld)
@@ -293,7 +295,7 @@ public:
     void Publish(const ToolState& s) {
         state_.store(std::uint64_t{s.top} | std::uint64_t{s.depth} << 32 | std::uint64_t{s.hover} << 40 | std::uint64_t{s.selfScrolling} << 41 |
                          std::uint64_t{s.press} << 42 | std::uint64_t{s.captures} << 43 | std::uint64_t{s.keys} << 44 | std::uint64_t{s.tutorial} << 45 |
-                         std::uint64_t{s.chars} << 46,
+                         std::uint64_t{s.chars} << 46 | std::uint64_t{s.right} << 47,
                      std::memory_order_relaxed);
         noHover_.store(s.noHover, std::memory_order_relaxed);   // names only: of another moment than the word, they are a tool's still
         noPress_.store(s.noPress, std::memory_order_relaxed);
@@ -305,7 +307,7 @@ public:
         const std::uint64_t word = state_.load(std::memory_order_relaxed);
         const auto bit = [word](int at) { return (word >> at & 1) != 0; };
         return {.top = static_cast<std::uint32_t>(word), .depth = static_cast<std::uint8_t>(word >> 32), .hover = bit(40), .press = bit(42), .captures = bit(43),
-                .selfScrolling = bit(41), .keys = bit(44), .chars = bit(46), .noHover = noHover_.load(std::memory_order_relaxed),
+                .selfScrolling = bit(41), .keys = bit(44), .chars = bit(46), .right = bit(47), .noHover = noHover_.load(std::memory_order_relaxed),
                 .noPress = noPress_.load(std::memory_order_relaxed), .noKeys = noKeys_.load(std::memory_order_relaxed), .tutorial = bit(45)};
     }
 

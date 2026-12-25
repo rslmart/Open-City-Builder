@@ -18,7 +18,6 @@ inline constexpr Leftover kLeftAllowed[] = {
     {"tool:query", "N7"},
     {"window:0c525b9e", "N7"},   // the bridges' window itself
     // the view's own input. A tool that lacks what is asked for names itself (cSC4ViewInputControl::LeftName); else the generic name
-    {"tool:drive", "N9"},
     {"tutorial", "N10b"},      // all input, while one that a cheat started runs in a city with a simulation thread
     {"tools", "N10b"},         // the street and building tools of the My Sims; the wheel and the tilt while the drawing keeps no picture (cSC43DRender::AsksFreely)
     {"event", "N10b"},         // there is no view

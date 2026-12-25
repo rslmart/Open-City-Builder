@@ -7,9 +7,10 @@
 #include "app/NativeCity.h"
 #include "app/NativeCityView.h"
 #include "app/NativeCitySystems.h"
+#include "app/ShownCity.h"
 #include "gz/WinUtils.h"
 #include "sc4/View3DWin.h"
-#include "sc4/ViewInputControl.h"
+#include "sc4/ViewInputControlPlayerDrive.h"
 #include "sc4/CameraControl.h"
 #include "sc4/CommonIIDs.h"
 #include "sc4/CitySituationManager.h"
@@ -56,7 +57,11 @@ bool NativeSituationStatus(std::uint32_t& status) {
 }
 
 // ---- the city view (SL::spView3D) as the tool reaches it ---------------------------------------------------------------
-void NativeDriveViewMinimizeUI(bool minimize) { if (sc4::cSC4View3DWin* v = CityView3DWin()) v->MinimizeUI(minimize); }
+// Port (built-in mod "simthread"): the panels that this shows or hides ask the city for what they show, as for a click on their buttons. A drive
+// that starts or ends in the simulation has them, and the window below, with its dashboard's replies.
+void NativeDriveViewMinimizeUI(bool minimize) {
+    platform::ToolReplyQueue().Make([minimize] { if (sc4::cSC4View3DWin* v = CityView3DWin()) v->MinimizeUI(minimize); });
+}
 void NativeDriveViewSetZoomLimits(int minimum, int maximum) { if (sc4::cSC4View3DWin* v = CityView3DWin()) v->SetZoomLimits(minimum, maximum); }
 void NativeDriveViewSetZoom(int zoom) { if (sc4::cSC4View3DWin* v = CityView3DWin()) v->SetZoom(zoom); }
 bool NativeDriveViewCanZoom(bool in) {
@@ -69,17 +74,28 @@ cIGZWin* NativeDriveViewWindow() {
     sc4::cSC4View3DWin* v = CityView3DWin();
     return v ? static_cast<cIGZWin*>(static_cast<cGZWin*>(v)) : nullptr;
 }
-// op 1 shows panel `id`, 0 hides it, 2 updates it (view vslots 0xe0 / 0xe4 / 0xe8).
+void NativeDriveViewCommand(std::uint32_t command) { if (sc4::cSC4View3DWin* v = CityView3DWin()) v->PushCommand(command, 0); }
+// op 1 shows panel `id`, 0 hides it (view vslots 0xe0 / 0xe4).
 void NativeDriveViewMissionPanel(int op, std::uint32_t id) {
     sc4::cSC4View3DWin* v = CityView3DWin();
     if (!v) return;
     if (op == 1) v->ShowMissionStatusPanel(id);
-    else if (op == 0) v->HideMissionStatusPanel();
-    else v->UpdateMissionStatusPanel();
+    else v->HideMissionStatusPanel();
+}
+// Its countdown (view vslot 0xe8): what it reads, by the city's owner, and what it shows.
+sc4::PlayerDriveRecord::MissionClock NativeDriveMissionClock() {
+    const auto now = g_shownCity.Now();
+    if (!now.missions || !now.situation) return {};
+    return {true, static_cast<std::int32_t>(now.missionLimit), static_cast<std::int32_t>(static_cast<std::int64_t>(now.missionRemaining))};
+}
+void NativeDriveViewShowMissionClock(const sc4::PlayerDriveRecord::MissionClock& clock) {
+    if (sc4::cSC4View3DWin* v = CityView3DWin()) v->ShowMissionClock(clock.active, clock.limit, clock.remaining);
 }
 void NativeDriveViewHideWindow(std::uint32_t id) {
-    sc4::cSC4View3DWin* v = CityView3DWin();
-    if (cIGZWin* window = v ? v->AsIGZWin() : nullptr) nsGZWinUtils::SetWindowVisible(window, id, false, false);
+    platform::ToolReplyQueue().Make([id] {
+        sc4::cSC4View3DWin* v = CityView3DWin();
+        if (cIGZWin* window = v ? v->AsIGZWin() : nullptr) nsGZWinUtils::SetWindowVisible(window, id, false, false);
+    });
 }
 // The view's accelerator (vslot 0x7c) is kept, counted, and `own` installed (vslot 0x80).
 bool NativeDriveViewSwapAccelerator(cIGZWinKeyAccelerator* own, cIGZWinKeyAccelerator*& saved) {

@@ -25,7 +25,6 @@
 #include "rz/cRZString.h"
 #include "rz/cRZTimer.h"
 #include "sc4/ViewInputControl.h"
-#include "gz/WinProc.h"
 #include "platform/MainSide.h"
 #include <vector>
 
@@ -54,6 +53,27 @@ constexpr std::uint32_t kPlayerDriveCommandTable[3] = {0xac1f0449, 0xcc1f0457, 0
 
 enum class ePlayerDriveCallback : std::uint32_t { kExit = 1 };
 
+// Port: what a tick shows on the dashboard, read from the city by the tool and sent to the windows (built-in mod "simthread").
+struct PlayerDriveRecord {
+    struct Knob {
+        float minimum = 0.0f, maximum = 0.0f, value = 0.0f;
+        bool operator==(const Knob&) const = default;
+    };
+    struct MissionClock {   // the mission status panel's countdown, in seconds
+        bool active = false;
+        std::int32_t limit = 0, remaining = 0;
+        bool operator==(const MissionClock&) const = default;
+    };
+    bool state = false;   // there is a drive state; without one only the mission's clock is shown
+    Knob speed, throttle, pitch, barrelPitch, barrelTurn, compass, barrelVelocity;
+    float altitude = 0.0f;
+    bool lights = false, armed = false;
+    long long money = 0;
+    int rounds = 0;
+    MissionClock mission;
+    bool operator==(const PlayerDriveRecord&) const = default;
+};
+
 class IPlayerDriveHost {
 public:
     virtual ~IPlayerDriveHost() = default;
@@ -72,7 +92,8 @@ public:
     virtual void ClearCursorText(std::uint32_t id) = 0;                                      // view vslot 0xa4
     virtual void ShowMissionStatusPanel(std::uint32_t id) = 0;                               // view vslot 0xe0
     virtual void HideMissionStatusPanel() = 0;                                               // view vslot 0xe4
-    virtual void UpdateMissionStatusPanel() = 0;                                             // view vslot 0xe8
+    virtual void UpdateMissionStatusPanel(const PlayerDriveRecord::MissionClock& clock) = 0;   // view vslot 0xe8
+    virtual PlayerDriveRecord::MissionClock MissionClock() = 0;                              // ... and what it reads of the situation manager
     virtual void HideDriveWindow() = 0;                                                      // nsGZWinUtils::SetWindowVisible(view, 0x43, false)
     // Init: the view's accelerator (vslot 0x7c) is kept and the tool's own one (resource {0xa2e3d533, 0x6a231eaa, 0x0c0eaad0},
     // class 0x42e967be) installed with vslot 0x80; Shutdown puts the kept one back.
@@ -143,11 +164,19 @@ public:
 };
 IPlayerDriveHost* PlayerDriveHost();
 void SetPlayerDriveHost(IPlayerDriveHost* host);
+void ClosePlayerDriveDashboard();   // port: the city view goes (main thread), and with it the replies that would have taken the windows off
 
-class cSC4ViewInputControlPlayerDrive final : public cSC4ViewInputControl, public cIGZMessageTarget2, public platform::HeardInTurn {
+// Port (built-in mod "simthread"): the tool is the city's: it hears the vehicle, the keys and the mouse and ticks where the city is. Its
+// windows, the dashboard and the key help, are the main thread's (the .cpp's DashboardWindows): the tool tells them by ToolReplies, with the
+// drive's number and copies.
+class cSC4ViewInputControlPlayerDrive final : public cSC4ViewInputControl, public cIGZMessageTarget2, public platform::CitySide {
 public:
-    Need Needs(cIGZMessage2* message) const override { return message->GetType() == kPlayerDriveViewChanged ? Need::Free : Need::Now; }   // port: the zoom buttons
-    bool TicksInStep() override { return false; }   // port: its tick draws the dashboard's and the mission panel's windows
+    bool HoverOnSimThread() override { return true; }
+    bool PressOnSimThread() override { return true; }
+    bool StacksOnSimThread() override { return true; }
+    bool KeysOnSimThread() override { return true; }
+    bool TakesRightButton() override { return true; }
+    bool TakesKeyOnSimThread(std::uint32_t key, std::uint32_t modifiers) override;   // Escape and the drive commands' keys
     cSC4ViewInputControlPlayerDrive();                                            // 0x004b70fa
     ~cSC4ViewInputControlPlayerDrive() override;
 
@@ -159,7 +188,6 @@ public:
     bool Init() override;                                                         // 0x004b72f4
     bool Shutdown() override;                                                     // 0x004b446e
     bool IsSelfScrollingView() override { return true; }                          // 0x00801932
-    const char* LeftName() const override { return "tool:drive"; }   // platform/LeftAllowed.h
     bool OnKeyDown(std::uint32_t key, std::uint32_t modifiers) override;          // 0x004b5fb2
     bool OnKeyUp(std::uint32_t key, std::uint32_t modifiers) override;            // 0x004b6344
     bool OnMouseDownL(int x, int y, std::uint32_t modifiers) override;            // 0x004b5dc4
@@ -168,9 +196,8 @@ public:
     bool OnMouseUpR(int x, int y, std::uint32_t modifiers) override;              // 0x004b39d6
     bool OnMouseMove(int x, int y, std::uint32_t modifiers) override;             // 0x004b4310
     void EndInput() override;                                                     // 0x004b3f32
-    bool DoWinProcMessage(std::uint32_t buttonId);                                // 0x004b3daa (the button-click branch)
-    cIGZWin* DashboardWindow() const { return dashboard_; }
-    cIGZWin* DashboardHelpWindow() const { return dashboardHelp_; }
+    static cIGZWin* DashboardWindow();                                            // the main thread's (+0xa4, +0xa8 in the original)
+    static cIGZWin* DashboardHelpWindow();
 
     void EnterChoosingMode();                                                     // 0x004b4100
     void EnterDrivingMode(cSC4Automaton* automaton, bool flag);                   // 0x004b5184
@@ -220,22 +247,10 @@ public:
     int JunctionSelectedX() const { return junctionSelectedX_; }
     int JunctionSelectedZ() const { return junctionSelectedZ_; }
 private:
-    // The dashboard windows' procedure (+0x2c in the original: the tool itself): a button activation (message 3 from
-    // 0x287259f6) runs DoWinProcMessage.
-    class DashboardProc final : public gz::cIGZWinProc {
-    public:
-        explicit DashboardProc(cSC4ViewInputControlPlayerDrive* owner) : owner_(owner) {}
-        bool QueryInterface(std::uint32_t iid, void** out) override;
-        std::uint32_t AddRef() override { return owner_->AddRef(); }
-        std::uint32_t Release() override { return owner_->Release(); }
-        bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;
-    private:
-        cSC4ViewInputControlPlayerDrive* owner_;
-    };
     void UpdateDashboard();                                                       // Update's gauge block (0x004b63ca)
-    cIGZWin* dashboard_ = nullptr;                // +0xa4 (counted)
-    cIGZWin* dashboardHelp_ = nullptr;            // +0xa8 (counted): the key help panel 0xec1a5cbf
-    DashboardProc dashboardProc_{this};
+    std::uint32_t drive_ = 0;                     // port: the number of the drive whose dashboard was asked for, 0: none
+    PlayerDriveRecord sent_;                      // ... and what it was last told
+    bool ending_ = false;                         // port: EndInput was called in a step, the view drops the tool behind it
 };
 
 }  // namespace sc4

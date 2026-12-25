@@ -49,7 +49,7 @@ void HandleToolEvents() {
         }
         pressed = pressed || (event.Pressed() && !event.resting) || event.Key();
         view->ToolsHandle(event);
-        if (!event.Mouse() || event.resting || event.kind == Centre) return;   // (no right button's is sent without the city)
+        if (event.kind > UpL || event.resting) return;   // (no right button's is sent without the city)
         // The rest of the window system's event (the host's SendCanvasMouseMessage): the application has noted it already. The view is
         // the whole screen.
         cRZAutoRefCount<gz::cGZMouseMessage> message(new gz::cGZMouseMessage());

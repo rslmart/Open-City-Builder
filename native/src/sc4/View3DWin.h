@@ -100,6 +100,7 @@
 #include "sc4/CommonIIDs.h"
 #include "platform/ToolEvents.h"
 #include "platform/Unwired.h"
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -986,6 +987,8 @@ public:
     bool HearsFree(const cGZMessage& message) const override;   // those it filters
     int NewestZoom() const;      // port: the virtual zoom, in a turn or not
     void CentreOn(int x, int y);   // port: the right click's work
+    bool ToolsDownR(int x, int y, std::uint32_t modifiers);   // ... and what the tools hear of that button; true: one took it
+    void ToolsUpR(int x, int y, std::uint32_t modifiers);
     bool SeesCityView() const;   // port: a mouse event made now picks what the player sees
     bool PushMouse(platform::ToolEvent event) const;   // ... if it is so, to the tools
     cRZPoint ToolsPointer() const { return toolsPointer_; }
@@ -1018,6 +1021,7 @@ public:
     void HideMissionStatusPanel() override;                        // @ 0x100792e7e
     void ShowMissionStatusPanel(std::uint32_t id) override;        // i386 @ 0x00528864
     void UpdateMissionStatusPanel() override;                      // i386 @ 0x0051ef18 (the countdown)
+    void ShowMissionClock(bool active, std::int32_t limit, std::int32_t remaining);   // port: its windows' part, with the seconds
     void SetCursorText(std::uint32_t id, std::uint32_t order, const cIGZString* line1,
                        const cIGZString* line2, int icon) override;   // @ 0x10079132c
     void ClearCursorText(std::uint32_t id) override;               // @ 0x100791772
@@ -1270,8 +1274,8 @@ protected:
     int modernCameraDragY_ = 0;                         // the drag's last y
     bool modernCameraDragging_ = false;
     bool modernCameraRefresh_ = false;                  // the camera changed: settle the view before the next draw
-    int zoomMin_ = 0;                                   // +0x520
-    int zoomMax_ = 5;                                   // +0x524
+    std::atomic<int> zoomMin_ = 0;                      // +0x520 (port: a drive on the simulation thread sets them, AskView reads them)
+    std::atomic<int> zoomMax_ = 5;                      // +0x524
     std::uint32_t mayorSubPanel_ = 0x15200003;          // +0x52c
     cSC4RenderProperties renderProperties_;             // +0x540 (the scroll snapshot)
     std::uint32_t renderPropertiesAux_ = 0;             // +0x550 (the dword next to the property vectors)

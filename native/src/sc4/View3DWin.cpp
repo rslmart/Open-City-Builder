@@ -351,6 +351,7 @@ void cSC4View3DWin::SetLastSelectedLot(std::uint32_t lot) {
 
 bool cSC4View3DWin::SetZoom(int zoom) {
     // 0x100781e1a: clamp to +0x520 / +0x524, then ask the renderer.
+    if (platform::OnSimThread() && AskView(zoom, 0, 0)) return true;   // port: the next step makes it, as a zoom of the player's
     int clamped = zoom;
     if (zoomMin_ > zoom) clamped = zoomMin_;
     else if (zoomMax_ <= zoom) clamped = zoomMax_;
@@ -1377,20 +1378,10 @@ bool cSC4View3DWin::GZOnMouseDownR(int x, int y, std::uint32_t modifiers) {   //
     lastMessageModifiers_ = modifiers;
     EndPan();   // of a release that nobody saw
     GZSetCapture();
-    const bool heard = !WithoutTurn();   // else no tool hears the right button (InputFree)
-    for (std::size_t i = persistentTools_.size(); heard && i-- > 0;) {
-        cSC4ViewInputControl* control = persistentTools_[i];
-        if (control) control->AddRef();
-        const bool handled = control && control->OnMouseDownR(x, y, modifiers);
-        if (control) control->Release();
-        if (handled) return true;
-    }
-    for (std::size_t i = heard ? tools_.size() : 0; i-- > 0;) {
-        cSC4ViewInputControl* control = tools_[i];
-        if (control) control->AddRef();
-        const bool handled = control && control->OnMouseDownR(x, y, modifiers);
-        if (control) control->Release();
-        if (handled) return true;
+    if (!WithoutTurn()) {
+        if (ToolsDownR(x, y, modifiers)) return true;
+    } else if (platform::ToolEventQueue().State().right) {   // no other tool has a use for it
+        return platform::ToolEventQueue().Push({platform::ToolEventKind::DownR, x, y, modifiers});
     }
     mouseDownX_ = x;
     mouseDownY_ = y;
@@ -1407,6 +1398,18 @@ bool cSC4View3DWin::GZOnMouseDownR(int x, int y, std::uint32_t modifiers) {   //
         }
     }
     return true;
+}
+
+bool cSC4View3DWin::ToolsDownR(int x, int y, std::uint32_t modifiers) {
+    for (const auto* list : {&persistentTools_, &tools_})
+        for (std::size_t i = list->size(); i-- > 0;) {
+            cSC4ViewInputControl* control = (*list)[i];
+            if (control) control->AddRef();
+            const bool handled = control && control->OnMouseDownR(x, y, modifiers);
+            if (control) control->Release();
+            if (handled) return true;
+        }
+    return false;
 }
 
 bool cSC4View3DWin::GZOnMouseUpL(int x, int y, std::uint32_t modifiers) {   // 0x100783268
@@ -1496,27 +1499,31 @@ bool cSC4View3DWin::GZOnMouseUpR(int x, int y, std::uint32_t modifiers) {   // 0
     EndPan();
     if (GZAmCapturing()) GZReleaseCapture();
     const bool centres = (modifiers & 7) == 0 && !draggedPastDeadZone_;
-    if (WithoutTurn()) {   // no tool hears the right button (InputFree)
+    if (WithoutTurn()) {
         if (centres) PushMouse({platform::ToolEventKind::Centre, x, y, modifiers});
+        if (platform::ToolEventQueue().State().right) platform::ToolEventQueue().Push({platform::ToolEventKind::UpR, x, y, modifiers});
         return true;
     }
     if (centres && SeesCityView()) CentreOn(x, y);
+    ToolsUpR(x, y, modifiers);
+    return true;
+}
+
+void cSC4View3DWin::ToolsUpR(int x, int y, std::uint32_t modifiers) {
     for (std::size_t i = persistentTools_.size(); i-- > 0;) {
         cSC4ViewInputControl* control = persistentTools_[i];
         if (control) control->AddRef();
         const bool handled = control && control->OnMouseUpR(x, y, modifiers);
         if (control) control->Release();
-        if (handled) return true;
+        if (handled) return;
     }
     for (std::size_t i = tools_.size(); i-- > 0;) {
         cSC4ViewInputControl* control = tools_[i];
         if (control) control->AddRef();
         const bool handled = control && control->OnMouseUpR(x, y, modifiers);
         if (control) control->Release();
-        if (i < 1) return true;
-        if (handled) return true;
+        if (handled) return;
     }
-    return true;
 }
 
 bool cSC4View3DWin::GZOnMouseMove(int x, int y, std::uint32_t modifiers) {   // 0x100783786
@@ -1566,7 +1573,7 @@ bool cSC4View3DWin::AskView(std::optional<int> zoom, int zoomBy, int turnBy) {
     if (!host_ || !host_->AskedView(asked, rotation)) return false;
     // With the mod "moderncamera" a key goes behind the wheel's notches that wait, which change the zoom it steps from, in one piece.
     if (moderncamera::On() && AskCamera({.zoomBy = zoomBy, .turnBy = turnBy, .level = zoom.value_or(-1)})) return true;
-    host_->AskView(std::max(zoomMin_, std::min(zoom.value_or(asked) + zoomBy, zoomMax_)), (rotation + turnBy) & 3);
+    host_->AskView(std::max(zoomMin_.load(), std::min(zoom.value_or(asked) + zoomBy, zoomMax_.load())), (rotation + turnBy) & 3);
     return true;
 }
 // Port (built-in mod "simthread"): from the moment the city has a zoomed or turned view until its picture is there, what the mouse points at on
@@ -1580,7 +1587,7 @@ bool cSC4View3DWin::PushMouse(platform::ToolEvent event) const {
 }
 
 // The moves and the left button go to the tools through the queue, if all of them take that. The right one scrolls, which is the view's own while
-// they do (one that hears it, the driving tool, takes no move there); let go where it went down it centres the view, by the queue too. The wheel zooms:
+// no tool takes it (the driving tool does: it goes to that one by the queue); let go where it went down it centres the view, by the queue too. The wheel zooms:
 // without a turn where a step can make the view. A catalog's click goes to the queue too if its tool is one the simulation thread
 // makes, or if it is a vehicle; a global terrain tool takes the city for itself. The keyboard comes to the view with it.
 bool cSC4View3DWin::InputFree(const cGZMessage& m) const {
@@ -1628,6 +1635,7 @@ platform::ToolState cSC4View3DWin::ToolsNow() const {
             ask((*tool)->KeysOnSimThread(), state.keys, state.noKeys);
             state.captures = state.captures || (*tool)->CapturesOnPress();
             state.chars = state.chars || (*tool)->HearsCharacters();
+            state.right = state.right || (*tool)->TakesRightButton();
         }
     return state;
 }
@@ -1664,6 +1672,8 @@ void cSC4View3DWin::ToolsHandle(const platform::ToolEvent& event) {
         if (!gone) x -= static_cast<int>(std::lround(now.viewX - event.viewX)), y += static_cast<int>(std::lround(now.viewY - event.viewY));
     }
     if (event.kind == Centre) return gone ? void() : CentreOn(x, y);
+    if (event.kind == DownR) return (void)ToolsDownR(x, y, event.mods);
+    if (event.kind == UpR) return ToolsUpR(x, y, event.mods);
     if (event.kind != DownL && event.Pressed() && pressGone_) return;
     if (event.kind == Move) return gone ? void() : ToolsMove(x, y, event.mods);
     if (event.kind == Exit) return ToolsExit();
@@ -2101,13 +2111,20 @@ void cSC4View3DWin::ShowMissionStatusPanel(std::uint32_t id) {
 // i386 0x0051ef18: the countdown "MM:SS" (hours dropped) in text 0x4c081a8e while the active situation has a time limit;
 // red in the last minute, then from 20 s down blinking (red on odd seconds). Empty with no limit or no situation.
 void cSC4View3DWin::UpdateMissionStatusPanel() {
+    IView3DWinHost::MissionPanelState state;
+    if (!missionPanel_) return;
+    if (host_ && host_->MissionPanelStateNow(state) && state.active)
+        ShowMissionClock(true, static_cast<std::int32_t>(state.timeLimitSeconds),
+                         static_cast<std::int32_t>(static_cast<std::uint32_t>(static_cast<std::int64_t>(state.timeRemainingSeconds))));
+    else ShowMissionClock(false, 0, 0);
+}
+
+void cSC4View3DWin::ShowMissionClock(bool active, std::int32_t limit, std::int32_t remaining) {
     if (!missionPanel_) return;
     cRZString text;
     std::uint32_t color = kMissionTimerDefault;
-    IView3DWinHost::MissionPanelState state;
-    if (host_ && host_->MissionPanelStateNow(state) && state.active) {
-        const auto remaining = static_cast<std::int32_t>(static_cast<std::uint32_t>(static_cast<std::int64_t>(state.timeRemainingSeconds)));
-        if (static_cast<std::int32_t>(state.timeLimitSeconds) > 0) {
+    if (active) {
+        if (limit > 0) {
             const std::int32_t clamped = remaining < 0 ? 0 : remaining;
             const std::int32_t inHour = clamped - (clamped / 3600) * 3600;
             text.Sprintf("%02.2d:%02.2d", inHour / 60, inHour % 60);

@@ -62,7 +62,7 @@ void Push(int x) { ToolEventQueue().Push({ToolEventKind::Move, x, 0, 0}); }
 int main() {
     setenv("SC4_PERFLOG", "/dev/null", 1);   // before anyone asks: FinishedAt is stamped only with the log on
     MarkMainThread();
-    const ToolState state{0xa766c101, 3, true, false, true, false, true, true, "tool:drive", "tool:query", "tools", true};
+    const ToolState state{0xa766c101, 3, true, false, true, false, true, true, true, "tool:drive", "tool:query", "tools", true};
     ToolEventQueue().Publish(state);
     CHECK(ToolEventQueue().State() == state);
 

@@ -83,8 +83,8 @@ struct View3DWinTestAccess {
     static bool& SimHidden(cSC4View3DWin& v) { return v.simHiddenPaused_; }
     static cIGZUnknown*& FilterInfo(cSC4View3DWin& v) { return v.filterInfo_; }
     static std::uint32_t& ViewLevel(cSC4View3DWin& v) { return v.viewLevel_; }
-    static int& ZoomMin(cSC4View3DWin& v) { return v.zoomMin_; }
-    static int& ZoomMax(cSC4View3DWin& v) { return v.zoomMax_; }
+    static std::atomic<int>& ZoomMin(cSC4View3DWin& v) { return v.zoomMin_; }
+    static std::atomic<int>& ZoomMax(cSC4View3DWin& v) { return v.zoomMax_; }
     static std::uint8_t& FocusState(cSC4View3DWin& v) { return v.focusState_; }
     static std::uint32_t& LastModifiers(cSC4View3DWin& v) { return v.lastMessageModifiers_; }
     static std::uint16_t& Unknown1c8(cSC4View3DWin& v) { return v.unknown1c8_; }
@@ -1519,11 +1519,10 @@ void TestDragOverPanel(ToolThread& hooks, IView3DWinHost* host) {
     log.heard.clear();
     CHECK(mgr.Shutdown() && log.heard == "m:gone ");
 }
-// The tools' ticks with the simulation thread: in its step, so a tool that ticks takes no turn. All but a tool that draws windows in its tick.
-struct TickTool final : cSC4ViewInputControl, cIGZMessageTarget2 {
-    bool windows = false;
+// The tools' ticks with the simulation thread: in its step, so a tool that ticks takes no turn. Not those of what is the main thread's.
+template <class Side>
+struct Ticked final : Side, cIGZMessageTarget2 {
     std::atomic<int> ticks{0}, inTurn{0}, mods{0};
-    bool TicksInStep() override { return !windows; }
     bool QueryInterface(std::uint32_t, void**) override { return false; }
     std::uint32_t AddRef() override { return 2; }
     std::uint32_t Release() override { return 1; }
@@ -1537,8 +1536,8 @@ struct TickTool final : cSC4ViewInputControl, cIGZMessageTarget2 {
 void TestToolTicks(cSC4View3DWin& view, ToolThread& hooks) {
     native::StopAnimationTicks();   // a manager of this test's own
     CHECK(native::StartAnimationTicks());
-    static TickTool tool, listed, hud;   // on the manager; on the list the port pumps; on the manager, drawing windows
-    hud.windows = true;
+    static Ticked<cSC4ViewInputControl> tool, listed;   // on the manager; on the list the port pumps
+    static Ticked<platform::MainSide> hud;              // on the manager
     native::AnimationTickManager()->AddTickableObject(&tool, 0xc0);
     native::AnimationTickManager()->AddTickableObject(&hud, 0xc0);
     native::StartStepTick(&listed, 0xff);
@@ -2431,6 +2430,11 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
             CHECK(key(0x53, true) && wait(done));
         }
         CHECK(host.freeView == std::pair(5, 0));
+        {   // so is the zoom that a tool sets there (a drive)
+            const platform::CityReleaseWindow free;
+            platform::CityCall([&] { view.SetZoom(1); }, true);
+            CHECK(wait(done) && host.freeView == std::pair(1, 0));
+        }
         host.freeView.reset();
         host.accelerator.command = 0x4242;
         // queued, and then a tool that hears keys with the main thread only: not given it on the simulation thread

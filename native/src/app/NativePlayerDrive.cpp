@@ -5,6 +5,7 @@
 //   PARTIAL: the dashboard windows, the automaton pick of the choosing mode, the key effects' controllers and the dispatch
 //   vehicle view answer neutrally; the AEMS calls reach SL::AEMS() only when an audio event system is registered.
 #include <cmath>
+#include "platform/CityLock.h"
 #include "platform/Unwired.h"
 #include <cstdio>
 #include <cstdlib>
@@ -73,7 +74,10 @@ void NativeDriveViewSetZoomLimits(int minimum, int maximum);
 void NativeDriveViewSetZoom(int zoom);
 bool NativeDriveViewCanZoom(bool in);
 void NativeDriveViewClearCursorText(std::uint32_t id);
+void NativeDriveViewCommand(std::uint32_t command);
 void NativeDriveViewMissionPanel(int op, std::uint32_t id);
+sc4::PlayerDriveRecord::MissionClock NativeDriveMissionClock();
+void NativeDriveViewShowMissionClock(const sc4::PlayerDriveRecord::MissionClock& clock);
 cIGZWin* NativeDriveViewWindow();
 void NativeDriveViewHideWindow(std::uint32_t id);
 bool NativeDriveViewSwapAccelerator(cIGZWinKeyAccelerator* own, cIGZWinKeyAccelerator*& saved);
@@ -182,7 +186,10 @@ public:
         if (add) server->RegisterCommands(kTable, 3);
         else server->UnregisterCommands(kTable, 3);
     }
-    void PostCommand(std::uint32_t command) override { ExecuteGameCommand(command); }
+    void PostCommand(std::uint32_t command) override {
+        if (platform::OwnsCityLock()) ExecuteGameCommand(command);
+        else NativeDriveViewCommand(command);   // port: without a turn
+    }
     float TerrainScale() override { return 16.0f; }   // cSTETerrain vslot 0x18: the meters per cell
     void MinimizeUI(bool minimize) override { NativeDriveViewMinimizeUI(minimize); }
     void SetZoomLimits(int minimum, int maximum) override { NativeDriveViewSetZoomLimits(minimum, maximum); }
@@ -192,7 +199,8 @@ public:
     void ClearCursorText(std::uint32_t id) override { NativeDriveViewClearCursorText(id); }
     void ShowMissionStatusPanel(std::uint32_t id) override { NativeDriveViewMissionPanel(1, id); }
     void HideMissionStatusPanel() override { NativeDriveViewMissionPanel(0, 0); }
-    void UpdateMissionStatusPanel() override { NativeDriveViewMissionPanel(2, 0); }
+    void UpdateMissionStatusPanel(const PlayerDriveRecord::MissionClock& clock) override { NativeDriveViewShowMissionClock(clock); }
+    PlayerDriveRecord::MissionClock MissionClock() override { return NativeDriveMissionClock(); }
     void HideDriveWindow() override { NativeDriveViewHideWindow(0x43); }
     void InstallKeyAccelerator(bool install) override {
         if (install) {
