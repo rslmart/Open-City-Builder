@@ -3720,10 +3720,10 @@ int RunScenario(const std::string& path) {
                     if (x < gW / 4 || x > gW * 3 / 4 || y < gH / 4 || y > gH * 3 / 4) continue;
                     platform::ToolEvent press{.kind = platform::ToolEventKind::Call, .x = x, .y = y};
                     sc4::View3DWinHost()->ViewPlace(press);
-                    const auto pick = [=, number = in.places[m.row - 1].number](std::atomic<int>& hits) {
+                    const auto pick = [=, number = in.places[m.row - 1].number, view = press.view, viewX = press.viewX, viewY = press.viewY](std::atomic<int>& hits) {
                         platform::ToolEvent now;
                         sc4::View3DWinHost()->ViewPlace(now);
-                        const auto on = press.On(now);
+                        const auto on = platform::ToolEvent{.x = x, .y = y, .view = view, .viewX = viewX, .viewY = viewY}.On(now);
                         hits += on && native::PickedAutomaton(on->first, on->second) == number, ++found->asked;
                     };
                     press.call = [=] { pick(found->hit); };
