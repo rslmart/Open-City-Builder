@@ -23,6 +23,8 @@ protected:
 };
 struct OwnDraw final : s3d::cS3DModelInstance {};   // a model with more than the plain draw
 }  // namespace
+// Only to link: no automaton is read here (sc4_movingrows does that, with the real one).
+sc4::tAutomataState* sc4::cSC4Automaton::FindState(std::uint32_t) const { return nullptr; }
 
 int main() {
     platform::MarkMainThread();
