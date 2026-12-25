@@ -181,6 +181,7 @@ public:
     bool GZOnSetFocus(cIGZWin* previous) override;
     bool GZOnKillFocus(cIGZWin* next) override;
     bool InputFree(const cGZMessage& m) const override;   // port: the text is its own: as free as what it tells the target
+    bool KeyFree(const cGZMessage& m) const override;     // ... and so are the keys: Escape, a key that it hands on, a text that changed
     void SetFillColor(std::uint32_t nativeColor) override;
     using cGZWin::SetFillColor;
 

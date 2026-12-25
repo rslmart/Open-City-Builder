@@ -1483,6 +1483,11 @@ bool cGZWinTextEdit::InputFree(const cGZMessage& m) const {
     return IsMouse(m) || m.type == kGZMsgCommand || m.type == kTextEditMsgCaretBlink || m.type == kTextEditMsgScrollTick;   // ... and its scroll bars' commands, its timers
 }
 
+bool cGZWinTextEdit::KeyFree(const cGZMessage& m) const {
+    const auto tells = [this](std::uint32_t type) { return SendsFree(notify_, cGZMessage{type, 0, 0, 0}); };
+    return !IsUpOrDown(m) && m.type != kGZMsgCharacter ? true : PassesKeyFree(cGZMessage{kGZMsgKeyDown, 0x1b, 0, 0}) && tells(kTextEditMsgKey) && tells(kTextEditMsgChanged);
+}
+
 bool cGZWinTextEdit::GZOnKeyUp(std::uint32_t key, std::uint32_t modifiers) {   // 0x100261ac4
     if (key == 0x1b) return SendMsg(notify_, kGZMsgKeyUp, 0x1b, modifiers, 0), true;
     return true;
