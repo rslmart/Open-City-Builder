@@ -75,6 +75,9 @@ InputQueue<SDL_Event>& HeldInput() {
 }
 
 bool InputHeld() { return !HeldInput().Empty(); }
+void DropInputForPicture() {   // the window's focus and the keys' releases stay
+    HeldInput().DropForPicture([](const SDL_Event& e) { return e.type >= SDL_EVENT_KEY_DOWN && e.type != SDL_EVENT_KEY_UP; });
+}
 
 std::uint16_t InputMods() {
     static_assert(SDL_KMOD_SHIFT == 0x3 && SDL_KMOD_CTRL == 0xc0 && SDL_KMOD_ALT == 0x300);   // platform::HandledKeys

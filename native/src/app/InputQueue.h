@@ -28,14 +28,26 @@ public:
     // the events behind its own, as it does with the window system's queue.
     template <class Handle>
     void Drain(Handle&& handle) {
+        Release([&](Held& held) { return handle(held), true; });
+    }
+    // ... until `handle` returns false: that event is the oldest again.
+    template <class Handle>
+    void Release(Handle&& handle) {
         while (!held_.empty()) {
             Held held = std::move(held_.front());
             held_.pop_front();
             const Handling scope(*this, &held);
-            handle(held);
+            if (!handle(held)) return held_.push_front(std::move(held));
         }
     }
     bool Empty() const { return held_.empty(); }
+    // The oldest waits for the picture of a view that was asked for (cSC4View3DWin::PressWaits). That comes without the city: no turn is wanted.
+    bool forPicture = false;
+    bool WantsCity() const { return !held_.empty() && !forPicture; }
+    template <class Match>
+    void DropForPicture(Match&& match) {   // the view goes: that one, and those behind it that match, are for nobody
+        if (std::exchange(forPicture, false)) Take(held_.size(), match);
+    }
     template <class Match>
     bool Any(Match&& match) const { return std::any_of(held_.begin(), held_.end(), [&](const Held& held) { return match(held.event); }); }
     // The event being handled; null: none, the keyboard and mouse are asked as they are now.

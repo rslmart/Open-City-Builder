@@ -21,6 +21,7 @@
 #include "platform/MainThread.h"
 #include "city_owner.h"
 #include "app/NativeAnimationTicks.h"
+#include "app/InputQueue.h"
 #include "app/NativeBoot.h"
 #include "app/NativeSimThread.h"
 #include "sc4/ServiceLocator.h"
@@ -1137,6 +1138,8 @@ struct FakeHost final : IView3DWinHost {
     std::optional<std::pair<int, int>> freeView;   // zoom, rotation
     bool showsCityView = true;
     bool ShowsCityView() override { return showsCityView; }
+    bool viewWaits = false;
+    bool ViewWaits() override { return viewWaits; }
     bool AskedView(int& zoom, int& rotation) override {
         if (freeView) zoom = freeView->first, rotation = freeView->second;
         return freeView.has_value();
@@ -2060,6 +2063,55 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
                 CHECK(zoomLog.heard == "s:down s:up s:miss ");
             }
             host.cityPlace.reset();
+        }
+        {   // A click between a zoom key and the first picture of the new view waits for that, and the tools get it then, without a turn.
+            struct Mouse { std::uint32_t type; int x; };
+            native::InputQueue<Mouse> line;
+            const auto pump = [&] {   // as the application's (game_main_linux.cpp)
+                line.Release([&](auto& held) {
+                    const Mouse& e = held.event;
+                    line.forPicture = e.type == kGZMsgMouseDownL && view.PressWaits(e.x, 10, 0.0);
+                    if (line.forPicture) return false;
+                    return e.type == kGZMsgMouseDownL ? view.GZOnMouseDownL(e.x, 10, 0x10) : e.type == kGZMsgMouseUpL ? view.GZOnMouseUpL(e.x, 10, 0) : view.GZOnMouseMove(e.x, 10, 0x10);
+                });
+            };
+            static int takes;
+            takes = 0;
+            cIGZWin* const main = std::exchange(mgr.mainWin, self);
+            auto& lock = platform::CityLockData();
+            zoomLog.heard.clear();
+            zoomLog.points.clear();
+            {
+                const platform::CityReleaseWindow free;
+                lock.beforeHook = [] { takes += platform::OnMainThread(); };
+                for (const bool drag : {false, true}) {
+                    host.viewWaits = true;   // asked for ...
+                    line.Hold({kGZMsgMouseDownL, 11}, 0, 1);
+                    if (drag) line.Hold({kGZMsgMouseMove, 15}, 0, 1);
+                    line.Hold({kGZMsgMouseUpL, 12}, 0, 0);
+                    pump();
+                    host.showsCityView = false;   // ... and the city's
+                    pump();
+                    CHECK(!line.Empty() && !line.WantsCity() && platform::ToolEventQueue().Empty() && mgr.capture == nullptr && lock.asked == 0);
+                    host.showsCityView = true;
+                    host.viewWaits = false;
+                    pump();
+                    CHECK(line.Empty() && wait(done));
+                }
+                lock.beforeHook = nullptr;
+            }
+            CHECK(takes == 0 && zoomLog.heard == "s:down s:up s:hit s:move s:down s:move s:up s:hit s:move ");
+            CHECK((zoomLog.points == std::vector<std::pair<int, int>>{{11, 10}, {12, 10}, {12, 10}, {11, 10}, {15, 10}, {12, 10}, {12, 10}}));
+            // not over a panel, nor for ever
+            auto* const panel = new cGZWin(&mgr);
+            CHECK(panel->Init());
+            panel->SetArea(600, 0, 700, 100);
+            CHECK(view.ChildAdd(panel));
+            host.viewWaits = true;
+            CHECK(view.PressWaits(11, 10, 1000.0) && !view.PressWaits(650, 10, 1000.0) && !view.PressWaits(11, 10, 6000.0));
+            host.viewWaits = false;
+            CHECK(!view.PressWaits(11, 10, 0.0) && view.ChildRemove(panel));
+            mgr.mainWin = main;
         }
         renderer->pickTerrainResult = ground;
         host.showsCityView = true;

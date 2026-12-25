@@ -12,6 +12,7 @@ namespace native {
 // The city view's input queue (built-in mod "simthread"); empty while the mod is off. FlushInputMessageQueue clears it too.
 InputQueue<SDL_Event>& HeldInput();
 bool InputHeld();   // whether it has any; for a caller that needs no SDL
+void DropInputForPicture();   // the city view goes: a press that waits for its picture, and what the player did after it, is not for what comes next
 // SDL's modifier keys (SDL_Keymod): while an event of that queue is handled, as they were when it arrived; else as they are now.
 std::uint16_t InputMods();
 

@@ -27,6 +27,7 @@
 #include "app/ShownCity.h"
 #include "sc4/DemandSimulator.h"
 #include "sc4/cSC4Demand.h"
+#include "app/NativeGamePause.h"
 #include "app/NativeMods.h"
 #include "app/NativeSnapshot.h"
 #include "app/NativeTutorial.h"
@@ -881,6 +882,10 @@ struct StubView3DWin final : IView3DWinHost {
         const sc4::cSC43DRender* render = native::CityRenderer();
         return !render || render->ShowsCityView();
     }
+    bool ViewWaits() override {
+        sc4::cSC43DRender* render = native::CityRenderer();
+        return render && !native::GraphicsDrawPaused() && render->ViewWaits(false);
+    }
     bool PopupModalDialogsSafe() override { return native::PopupDialogsSafe(); }
     bool PopupModalDialogsEnabled() override { return native::PopupDialogsEnabled(); }
     bool KeepSimulatorRunningWhileViewMoves() override { return native::BuiltinModOn("viewmovesim"); }
@@ -964,6 +969,7 @@ struct StubView3DWin final : IView3DWinHost {
     void OnView3DShutdown() override {
         platform::ToolEventQueue().Drop();
         platform::ToolReplyQueue().Drop();
+        native::DropInputForPicture();
         simulator_.Forget();
         platform::CityHandStep(false);
         if (SL::spMS2) static_cast<cGZMessageServer2*>(SL::spMS2)->DropHeld();

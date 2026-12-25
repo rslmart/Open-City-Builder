@@ -1482,9 +1482,19 @@ bool cSC4View3DWin::AskView(std::optional<int> zoom, int zoomBy, int turnBy) {
     return true;
 }
 // Port (built-in mod "simthread"): from the moment the city has a zoomed or turned view until its picture is there, what the mouse points at on
-// the screen is elsewhere in the city: no tool hears it. A release still goes to the tools. (Holding an event for that picture would pick the
-// same wrong place.)
+// the screen is elsewhere in the city: no tool hears it. A release still goes to the tools.
 bool cSC4View3DWin::SeesCityView() const { return refreshesView_ || !host_ || host_->ShowsCityView(); }
+
+// A left press after a zoom or a turn was asked for is meant for the new view, as without the thread: the application holds it, and all that
+// comes after it, until that is shown. Should its picture not come, the press goes on after a while, so that the rest does: no tool hears it.
+bool cSC4View3DWin::PressWaits(int x, int y, double waitedMs) {
+    constexpr double kLongestMs = 5000.0;
+    if (waitedMs > kLongestMs || !host_ || !host_->ViewWaits()) return false;
+    cIGZWinMgr* manager = GetWindowManager();
+    cIGZWin *target = manager->GZGetCapture(), *main = manager->GetMainWindow();
+    if (!target && main) target = main->GetChildWindowFromCursorPoint(x, y);
+    return target == AsIGZWin();   // else over a panel
+}
 
 bool cSC4View3DWin::PushMouse(platform::ToolEvent event) const {
     if (!event.resting && host_) host_->ViewPlace(event);   // (a resting move is made for the picture to come)

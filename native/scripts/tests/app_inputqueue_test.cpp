@@ -56,6 +56,38 @@ int main() {
     });
     CHECK(seen == "fmMnL");
 
+    // 'P' waits for a picture: it stays the oldest, as it was held, and no turn is wanted for it nor for what is behind it
+    seen.clear();
+    for (const char event : {'a', 'P', 'm', 'k'}) queue.Hold(event, event == 'P' ? 3 : 0, 1);
+    bool shown = false;
+    const auto release = [&] {
+        queue.Release([&](auto& held) {
+            CHECK(queue.Current() == &held && (held.event != 'P' || held.mods == 3));
+            queue.forPicture = held.event == 'P' && !shown;
+            if (queue.forPicture) return false;
+            seen += held.event;
+            return true;
+        });
+    };
+    CHECK(queue.WantsCity());
+    release();
+    release();
+    CHECK(seen == "a" && !queue.Empty() && !queue.WantsCity() && !queue.Current());
+    shown = true;
+    release();
+    CHECK(seen == "aPmk" && queue.Empty() && !queue.WantsCity());
+    // the city is left while one waits: neither it nor what the player did after it is for the next screen; what waits for a turn stays
+    shown = false;
+    const auto input = [](char event) { return event != 'F'; };
+    for (const char event : {'P', 'F', 'u'}) queue.Hold(event, 3, 0);
+    release();
+    queue.DropForPicture(input);
+    CHECK(queue.WantsCity());
+    queue.DropForPicture(input);
+    seen.clear();
+    release();
+    CHECK(seen == "F" && queue.Empty());
+
     if (!failures) std::printf("input queue: ok\n");
     return failures != 0;
 }

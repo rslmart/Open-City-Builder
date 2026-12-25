@@ -1271,18 +1271,19 @@ std::uint32_t MainCauses() {
     const sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
     const sc4::cSC43DRender* render = native::CityRenderer();
     const auto bit = [](bool on, platform::TurnCause cause) { return on ? platform::Bit(cause) : 0u; };
-    return bit(!native::HeldInput().Empty() || platform::ToolEventQueue().WaitsForTurn(), Input) |
+    return bit(native::HeldInput().WantsCity() || platform::ToolEventQueue().WaitsForTurn(), Input) |
            bit(view && view->NeedsTurn(), Scroll) |
            bit(gMgr->MessagesWait(), Asked) |
            bit(native::WindowTickWaits(), Ticks) | (render ? render->DrawingCauses() : 0);
 }
 // patient: only messages for windows want it (CityBeginFrame). mine: MainCauses().
 bool TurnDue(double at, std::uint32_t mine, bool* patient = nullptr) {
-    const bool share = !native::HeldInput().Any([](const SDL_Event& e) { return e.type == SDL_EVENT_MOUSE_MOTION && e.motion.state != 0; });
+    const bool held = native::HeldInput().WantsCity();
+    const bool share = !held || !native::HeldInput().Any([](const SDL_Event& e) { return e.type == SDL_EVENT_MOUSE_MOTION && e.motion.state != 0; });
     const std::uint32_t causes = mine | platform::CityCauses();
     const bool urgent = platform::CityLockData().asked != 0 || (causes & platform::Bit(platform::TurnCause::Scroll)) ||
                         platform::ToolEventQueue().HurriesTurn() ||
-                        native::HeldInput().Any([](const SDL_Event& e) { return e.type != SDL_EVENT_MOUSE_MOTION; });
+                        (held && native::HeldInput().Any([](const SDL_Event& e) { return e.type != SDL_EVENT_MOUSE_MOTION; }));
     if (patient) *patient = !(causes & ~platform::kPatientCauses);
     return platform::TurnWanted(causes, urgent, at - gFrameStartMs, FrameCapMs(), share ? NowMs() + platform::CityShareLeftMs() - at : 0.0);
 }
@@ -1449,7 +1450,7 @@ void TickAutoSave() { native::TickAutoSave(ScriptNowMs(), (gButtons & SDL_BUTTON
 void FrameFree() {
     TickDrawSystem();
     if (gMessages2) gMessages2->SendFree();   // the figures that the windows show
-    if (native::HeldInput().Empty() && !platform::ToolEventQueue().State().router) gMgr->PumpFree();
+    if (!native::HeldInput().WantsCity() && !platform::ToolEventQueue().State().router) gMgr->PumpFree();
     const bool posted = gMgr->MessagesWait();
     const bool queued = platform::CityWorkerHidden() && SL::spMS->GetMessageQueueSize() != 0;   // a tutorial city: left to the turn, as before
     PumpTimers(cRZCallbackTimer::kWindow);
@@ -1577,7 +1578,7 @@ void Frame() {
     if (byTurns && !platform::CityWorkerHidden()) TickAutoSave();   // behind this frame's input
     if (turn) FrameTurn(byTurns);
     if (!turn) {   // the city view's picture and the windows over it, without the city (a running script takes it for its tick first)
-        native::TickScriptsWithoutTurn(wants, !native::HeldInput().Empty(), &native::ScriptsRun, &native::HandleToolEvents, gMessages2, &native::TickScriptServer, [] {
+        native::TickScriptsWithoutTurn(wants, native::HeldInput().WantsCity(), &native::ScriptsRun, &native::HandleToolEvents, gMessages2, &native::TickScriptServer, [] {
             native::PublishToolState();   // as a turn does before it lets the city go
             if (sc4::cSC43DRender* render = native::CityRenderer()) render->LeaveView();
         });
@@ -2278,16 +2279,27 @@ void HoldEvent(const SDL_Event& e) {
     }
 }
 
+// A left press at the city view while a zoomed or turned one is on its way waits for its picture, in a turn too, and what comes after it waits
+// behind it. Not under a dialog, whose loop makes no steps, nor in lockstep or a tutorial city.
+bool PressWaits(const SDL_Event& e) {
+    sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
+    if (!view || e.type != SDL_EVENT_MOUSE_BUTTON_DOWN || e.button.button != SDL_BUTTON_LEFT || gMgr->ModalWindow() ||
+        platform::CitySimThreadMode() != platform::SimThreadMode::Normal) return false;
+    const cRZPoint at = GamePoint(FramePlacement(), e.button.x, e.button.y);
+    return view->PressWaits(at.x, at.y, static_cast<double>(static_cast<Sint64>(SDL_GetTicksNS() - e.common.timestamp)) * 1e-6);
+}
+
 // A mouse event that nobody who hears of it needs the city for is handled at once and asks for no turn: the window under the mouse (or the one
 // that has captured it), its procedure and filters, the window that the mouse leaves and those that a press gives and takes the keyboard
 // (cGZWinMgrBase::NeedsCity). The city view says so for the moves and the left button while its tools can hear of them from the simulation
 // thread (platform/ToolEvents.h). Nothing held may have come before it: the order is the events' own. While a tutorial runs all waits, it
 // filters the clicks. The keys go the same way while the view has the keyboard and its tools hear them through the queue. A character is no
-// tool's then; one that follows a shortcut's key does not go to what the shortcut opens.
-bool HandleNow(const SDL_Event& e) {
+// tool's then; one that follows a shortcut's key does not go to what the shortcut opens. oldest: nothing is held before it.
+bool HandleNow(const SDL_Event& e, bool oldest) {
     sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
+    if (oldest) native::HeldInput().forPicture = PressWaits(e);
     if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP || e.type == SDL_EVENT_TEXT_INPUT) {
-        if (!view || !native::HeldInput().Empty() || !platform::ToolEventQueue().State().keys || !gMgr->PumpFree() || gMgr->GZGetFocus() != view->AsIGZWin()) return false;
+        if (!view || !oldest || !platform::ToolEventQueue().State().keys || !gMgr->PumpFree() || gMgr->GZGetFocus() != view->AsIGZWin()) return false;
         platform::ToolEventQueue().keys = native::InputMods();
         HandleEvent(e);
         return true;
@@ -2309,7 +2321,8 @@ bool HandleNow(const SDL_Event& e) {
     if (!view || !type) return false;
     const cRZPoint at = GamePoint(FramePlacement(), x, y);
     std::string why;
-    if (!native::HeldInput().Empty()) why = "queue";
+    if (!oldest) why = "queue";
+    else if (native::HeldInput().forPicture) why = "view";
     else if (platform::ToolEventQueue().State().router) why = "tutorial";
     else if (!gMgr->PumpFree()) why = "posted";
     else if (const cIGZWin* window = gMgr->NeedsCity(native::WinMgr::InputMouse(type, at.x, at.y, ButtonFlags(buttons)))) {
@@ -2328,17 +2341,24 @@ bool HandleNow(const SDL_Event& e) {
 
 void DrainInput() {
     native::HandleToolEvents();   // these came before what is held
-    native::HeldInput().Drain([](auto& held) {
+    native::HeldInput().Release([](auto& held) {
+        native::HeldInput().forPicture = PressWaits(held.event);
+        if (native::HeldInput().forPicture) return false;
         if (held.event.type == SDL_EVENT_TEXT_INPUT) held.event.text.text = held.text.c_str();
         HandleEvent(held.event);
+        return true;
     });
 }
 
 void PumpEvents() {
     SDL_Event e;
     if (FreeOfCity()) {   // handled in the next turn (Frame)
+        if (native::HeldInput().forPicture) native::HeldInput().Release([](auto& held) {
+            if (held.event.type == SDL_EVENT_TEXT_INPUT) held.event.text.text = held.text.c_str();
+            return HandleNow(held.event, true);
+        });
         while (SDL_PollEvent(&e))
-            if (!HandleNow(e)) HoldEvent(e);
+            if (!HandleNow(e, native::HeldInput().Empty())) HoldEvent(e);
         return;
     }
     native::HandleToolEvents();
