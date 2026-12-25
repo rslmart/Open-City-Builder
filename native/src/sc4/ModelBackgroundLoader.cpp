@@ -5,6 +5,7 @@
 #include <cstdlib>
 
 #include "platform/PerfLog.h"
+#include "sc4/OccupantFilters4.h"
 #include "sc4/OccupantManager.h"
 #include "sc4/SCPropertyHelp.h"
 
@@ -75,8 +76,9 @@ bool cSC4ModelBackgroundLoader::Init(cSC4ModelMaker* owner) {
     ReadTunableValues();
     owner_ = owner;
     if (owner_) owner_->AddRef();
-    // The original makes its own zoom / rotation occupant filter here (0x00496790, +0xec); the port's host has none (the
-    // model maker's load of an occupant checks the zooms and rotations it already has models for), so it stays null.
+    // its zoom / rotation filter (0x00496790): a load's cell queries leave out the occupants whose models are made for the view
+    filter_ = new cSC4ZoomRotationModelChangeOccupantFilter();
+    filter_->AddRef();
     int sizeX = 1, sizeZ = 1;
     if (g_host) g_host->CitySize(sizeX, sizeZ);
     cityMaxX_ = sizeX - 1;
@@ -186,6 +188,7 @@ void cSC4ModelBackgroundLoader::StartLoadingForZoomAndRotation(int zoom, int rot
     firstSlice_ = true;
     zoom_ = zoom;
     rotation_ = rotation;
+    if (filter_) filter_->SetZoomAndRotation(zoom, rotation);   // 0x0048dc24
     const std::uint32_t width = g_host ? g_host->ViewWidth() : 0x400;
     viewCells_ = static_cast<int>(std::lround(static_cast<float>(width) * kCellsPerPixel[ClampZoom(zoom)]));
     if (!g_host || !g_host->HasViewUtilities()) return;
