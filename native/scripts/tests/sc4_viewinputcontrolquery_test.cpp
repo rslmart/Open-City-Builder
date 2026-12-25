@@ -932,7 +932,7 @@ constexpr bool kMainSide = ((std::is_convertible_v<T*, cIGZMessageTarget2*> && (
                              std::is_convertible_v<T*, gz::cIGZWinProc*>)) && ...);
 static_assert(kMainSide<cSC4NewsTickerWinProc, cSC4AdvisorPopupTracker, cSC4WinMapView, cSC4WinMiniMap, cSC4BudgetUIWinProc, cSC4AdvisorUIImageWinProc,
                         cSC4AdvisorUIAdvisorWinProc, cSC4MySimBalloonWinProc, cSC4TutorialUIWinProc, cSC4PickSimWinProc>);
-// ... and the windows that native::TicksInTurns leaves out.
+// ... and the windows that are ticked in the main thread's frames.
 template <class... T> constexpr bool kTicksFree = (std::is_convertible_v<T*, platform::TicksWithoutCity*> && ...);
 static_assert(kTicksFree<cSC4WinMapView, cSC4WinMiniMap, cSC4AdvisorUIImageWinProc>);
 
@@ -2865,7 +2865,7 @@ int main() {
                 server->OnTick(0);
                 done = true;
             }, true);
-            return LetTheOwner([&] { return done.load(); }) && server->HeldCount() == 0;
+            return LetTheOwner([&] { return done.load(); });
         };
         host.callout = nullptr;
         host.legendParent = nullptr;
@@ -2873,7 +2873,7 @@ int main() {
         host.renderer.nextObject = nullptr;
         auto* tip = new cSC4ViewInputControlQuery(cSC4ViewInputControlQuery::kQueryBuilding, 60000);
         tip->AddRef();
-        CHECK(!native::IsMainSide(tip) && !native::TicksInTurns(tip) && tip->Init());
+        CHECK(!native::IsMainSide(tip) && tip->Init());
         host.renderer.lastX = host.renderer.lastY = 0;
         CHECK(sends(tip, 0xa6b79602));   // the city's view has moved: picked where the last event had the mouse
         CHECK(host.renderer.lastX == 31 && host.renderer.lastY == 41);

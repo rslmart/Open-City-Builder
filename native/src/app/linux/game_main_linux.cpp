@@ -1279,8 +1279,7 @@ std::uint32_t MainCauses() {
     platform::ToolEvents& tools = platform::ToolEventQueue();
     return bit(native::HeldWantsCity() || tools.WaitsForTurn() || tools.AwaitsMain(), Input) |
            bit(view && view->NeedsTurn(), Scroll) |
-           bit(gMgr->MessagesWantCity(), Asked) |
-           bit(native::WindowTickWaits(), Ticks) | (render && !native::GraphicsDrawPaused() ? render->DrawingCauses() : 0);   // (nothing is drawn in a draw pause)
+           bit(gMgr->MessagesWantCity(), Asked) | (render && !native::GraphicsDrawPaused() ? render->DrawingCauses() : 0);   // (nothing is drawn in a draw pause)
 }
 // mine: MainCauses().
 bool TurnDue(std::uint32_t mine) {
@@ -1523,8 +1522,7 @@ bool FrameTurn(bool byTurns) {
     // With the simulation thread its step ticks the city's objects and then pumps, and what that pump has for the windows waits for
     // the next turn, after the step's picture: the same order. Only the windows' and tools' objects are ticked here then.
     if (handed) {
-        native::TickWindows(true);
-        native::TickAnimationOnly(&native::TicksInTurns);
+        native::TickWindows();
     } else if (gAppWindow && gAppWindow->View3D() && native::StartAnimationTicks()) native::TickAnimation();
     gLaps.Lap("anim");
     gMgr->Pump();
@@ -1580,7 +1578,6 @@ void TakeLeft(std::uint32_t causes) {
         if (!platform::LeftAllowed(why)) why = "left:" + why;
     }
     native::TakeDue(why.c_str(), &native::HandleToolEvents, gMessages2, &PlanFrameStart, [due] {
-        if (due & platform::Bit(platform::TurnCause::Ticks)) native::TickWindows(true);
         ReleaseHeld();
         gMgr->Pump();   // what the last one posted
         DrawWhole(due);
@@ -1606,7 +1603,7 @@ void Frame(bool ordinary) {   // ordinary: one of the game's own loop, or of a s
         native::HandleToolEvents();   // the mouse's events of before this turn
         if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal) {
             PlanFrameStart();
-            if (gMessages2) gMessages2->SendHeld();   // what the simulation thread's ticks sent to the windows
+            if (gMessages2) gMessages2->SendFree(true);   // what the simulation thread's ticks sent to the windows
         }
     } else {
         platform::ToolReplyQueue().Run();   // what the tools on the simulation thread show
@@ -1620,7 +1617,7 @@ void Frame(bool ordinary) {   // ordinary: one of the game's own loop, or of a s
     if (!turn) {   // the city view's picture and the windows over it, without the city (a running script takes it for its tick first)
         if (!AwaitsFirstPicture()) native::TickScriptsWithoutTurn(native::InputHeld(), &native::ScriptsRun, &native::HandleToolEvents, gMessages2, &native::TickScriptServer, &LeaveCity);
         native::PumpToolTicks(16);
-        native::TickWindows(false);
+        native::TickWindows();
         InvalidateTree(gMgr->GetMainWindow());
     }
     if (platform::CityWorkerExists() && gAppWindow && gAppWindow->View3D()) native::PublishDispatchWindows();   // the arrows of the next step's picture avoid them
@@ -5174,7 +5171,7 @@ int main(int argc, char** argv) {
     gMgr->quitting = [] { return gQuit; };
     gMgr->modalPump = [interactive] {
         const platform::InputScope live(nullptr);   // the dialog's frames are not part of the event that opened it
-        if (gMessages2) gMessages2->SendHeld();
+        if (gMessages2) gMessages2->SendFree(true);
         if (platform::ToolEventQueue().Asks()) platform::ToolEventQueue().ShowAsked();   // port: asked just before another dialog came; not under its own
         native::HandleToolEvents();   // what a paint of the dialog's frames asked of the city
         static int frame = 0, dialog = 0;

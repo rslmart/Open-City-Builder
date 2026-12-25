@@ -45,6 +45,15 @@ sc4::cSC4AnimationTickManager::Longest LongestAnimationTick();   // app/NativeAn
 
 namespace {
 
+// The step ticks the city's objects. The windows are ticked in the main thread's frames (TickWindows), without the city.
+bool TickedInFrames(cIGZMessageTarget2* target) {
+    if (!IsMainSide(target)) return false;
+#if defined(OCB_THREADCHECK)
+    if (!dynamic_cast<platform::TicksWithoutCity*>(target)) platform::ThreadCheckFail("an animated window that nobody ticks (platform/MainSide.h, TicksWithoutCity)");
+#endif
+    return true;
+}
+
 // Every call is made with the city lock held (platform/CityLock.h's worker loop).
 struct SimThreadHooks final : platform::CityWorkerHooks {
     std::uint32_t lastTickStart = 0;   // the simulator's clock (normal mode only: lockstep reads no clock of its own)
@@ -111,7 +120,7 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         if (const double ms = platform::PerfNowMs() - mailed; ms > 0.05 && platform::PerfLogOn()) platform::PerfNote("stepwork ms=%.2f", ms);
         TickLighting();
         const double lit = platform::PerfNowMs();
-        TickAnimation(&IsMainSide);
+        TickAnimation(&TickedInFrames);
         const double animated = platform::PerfNowMs();
         TickAudio();
         cityServices();
@@ -125,23 +134,15 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         const bool held = NativeModelLoaderHoldsPicture();   // a load's first slice is half made: the picture from before stays
         g_modelsIn = NativeModelLoaderViewCovered();   // before the picture: who waits for both reads this with it (app/ScriptView.h)
         if (!held) PublishStepPicture();
-        const auto* messages = static_cast<const cGZMessageServer2*>(SL::spMS2);
         const sc4::cSC43DRender* render = CityRenderer();
-#if defined(OCB_THREADCHECK)
-        if (AnimatesAny(&TicksInTurns)) platform::ThreadCheckFail("an animated window needs a turn (platform/MainSide.h, TicksWithoutCity)");   // none asks for one
-#endif
-        platform::CityCauses() = (messages && messages->HoldsNow() ? platform::Bit(platform::TurnCause::Held) : 0) |
-                                 (messages && messages->HoldsLater() ? platform::Bit(platform::TurnCause::Later) : 0) |
-                                 (messages && messages->HoldsCall() ? platform::Bit(platform::TurnCause::Camera) : 0) |
-                                 (render ? render->PictureCauses() & ~(held ? platform::kLoadCauses : 0u) : 0);
+        platform::CityCauses() = (render ? render->PictureCauses() & ~(held ? platform::kLoadCauses : 0u) : 0);
         if (platform::PerfLogOn()) {
             CountSceneMemory();
             const auto slowest = LongestAnimationTick();
             const auto [loaderMs, loaderCells] = NativeModelLoaderTakePieceStats();
-            platform::PerfNote("simthread step: light %.2f anim %.2f (%s %.2f of %u) sound %.2f pump %.2f effects %.2f publish %.2f wait %.2f held %zu%s loader %.2f of %u",
+            platform::PerfNote("simthread step: light %.2f anim %.2f (%s %.2f of %u) sound %.2f pump %.2f effects %.2f publish %.2f wait %.2f loader %.2f of %u",
                                lit - start, animated - lit, slowest.type, slowest.ms, slowest.ticked, heard - animated, pumped - heard, moved - pumped, platform::PerfNowMs() - moved,
-                               platform::CityLockData().workerWaitMs, messages ? messages->HeldCount() : std::size_t{0},
-                               messages ? messages->HeldByType().c_str() : "", loaderMs, loaderCells);
+                               platform::CityLockData().workerWaitMs, loaderMs, loaderCells);
         }
     }
 

@@ -51,44 +51,20 @@ public:
     bool Shutdown() override;
 
     bool MessageSend(cIGZMessage2* message) override { return MessageSendTo(message, nullptr); }
-    // Port: as MessageSend, to the listeners the test picks (null: all). One that it leaves out hears it in no turn either: the test is kept with
-    // what waits for one, so it holds by value what it asks.
+    // Port: as MessageSend, to the listeners the test picks (null: all). One that it leaves out does not hear it later either: the test is kept with
+    // what waits (SendFree), so it holds by value what it asks.
     bool MessageSendTo(cIGZMessage2* message, const std::function<bool(cIGZMessageTarget2*)>& picks);
     // Port (built-in mod "simthread"): the main thread's listeners (windows and the like, by this test) hear what another thread
-    // delivers (the simulation's) when the main thread calls SendHeld in its turn: they paint without the city lock. The others hear it at
-    // once, as before, and what the main thread delivers reaches everybody at once. Null (the mod off, lockstep): everybody at once.
-    // `carry` (may be null) puts what the windows show of a message's object into the copy that a Free listener gets.
+    // delivers (the simulation's) when the main thread calls SendFree, once a frame: they get copies, and need no city for them. The others
+    // hear it at once, as before, and what the main thread delivers reaches everybody at once. Null (the mod off, lockstep): everybody at once.
+    // `carry` (may be null) puts what the windows show of a message's object into the copy.
     using Carry = void (*)(cIGZMessage2Standard& from, cIGZMessage2Standard& copy);
     void HoldForWindows(bool (*isWindow)(cIGZMessageTarget2*), Carry carry = nullptr);
-    void SendHeld();
-    // What the windows need no city for (TurnNeeds::Need::Free): kept apart as copies. The simulation thread lets them go when the figures that
-    // they show are published, the main thread delivers those in every frame. SendHeld begins with all of them.
+    // The simulation thread lets the copies go when the figures that the windows show are published. The main thread delivers those in every
+    // frame; all: with the city, whose figures are then the newest.
     void ReleaseFree();
-    void SendFree() { SendFree(false); }
-    bool HoldsCall() const {   // HoldCall's: they move a window
-        std::lock_guard guard(notificationLock_);
-        return std::any_of(held_.begin(), held_.end(), [](const GeneralMessageTargetInfo& held) { return static_cast<bool>(held.call); });
-    }
-    bool HoldsNow() const {   // something that does not ride along with the next turn (platform/MainSide.h, TurnNeeds)
-        std::lock_guard guard(notificationLock_);
-        return std::any_of(held_.begin(), held_.end(), [](const GeneralMessageTargetInfo& held) { return held.Asks() == Need::Now; });
-    }
-    bool HoldsLater() const {   // something that has a turn at some time, or now
-        std::lock_guard guard(notificationLock_);
-        return std::any_of(held_.begin(), held_.end(), [](const GeneralMessageTargetInfo& held) {
-            const Need need = held.Asks();
-            return need >= Need::Later || need == Need::Free;   // Free: only one that became so while it waited here
-        });
-    }
-    std::string HeldByType() const;   // for the perf log: " 66956814x2 a6b79621x1! callx1!", with a mark at what asks for a turn
-    std::size_t HeldCount() const { std::lock_guard guard(notificationLock_); return held_.size(); }
-    void DropHeld();   // the city view goes: what it would have heard goes with it
-    // A call past the server: on another thread it waits for SendHeld like the rest (true), if the target is the main thread's or if
-    // `always`. False: the caller makes it. CancelHeld: the target no longer listens to the message's subject (void 1).
-    bool Hold(cIGZMessageTarget2* target, cIGZMessage2* message, bool always = false);
-    void CancelHeld(cIGZMessageTarget2* target, const void* subject);
-    bool HoldCall(const std::function<void()>& call);   // the same for a call that is no message
-    bool HoldsCallsHere() const;
+    void SendFree(bool all = false);
+    void DropFree();   // the city view goes: what it would have heard goes with it
     bool MessagePost(cIGZMessage2* message, bool toFront) override;
     bool AddNotification(cIGZMessageTarget2* target, std::uint32_t messageType) override;
     bool RemoveNotification(cIGZMessageTarget2* target, std::uint32_t messageType) override;
@@ -122,12 +98,7 @@ private:
     struct GeneralMessageTargetInfo {
         cRZAutoRefCount<cIGZMessageTarget2> target;
         cRZAutoRefCount<cIGZMessage2> message;
-        std::function<void()> call = {};   // held_ only: this, and no message
-        Need need = Need::Now;             // held_ only: what it asks for
-        std::function<bool(cIGZMessageTarget2*)> picks = {};   // held_ and free_: MessageSendTo's
-        Need Asks() const {
-            return target && need != Need::Now ? AskNeed(dynamic_cast<const platform::TurnNeeds*>(target.get()), target.get(), message.get()) : need;
-        }
+        std::function<bool(cIGZMessageTarget2*)> picks = {};   // free_ only: MessageSendTo's
     };
     // A registered listener, with its side as found when it registered (HoldForWindows): nothing is classified on delivery.
     struct Listener {
@@ -136,10 +107,9 @@ private:
         const platform::TurnNeeds* needs = nullptr;    // ... and what it says it needs
     };
     using TargetList = std::list<Listener>;
-    enum class To { All, OthersThanWindows, Windows, Free };   // Free: the windows that need no city for it, which Windows leaves out
+    enum class To { All, OthersThanWindows, Free };   // Free: the windows, with their copy
 
     bool Waits(cIGZMessageTarget2* target) const;   // what this thread has for it is the main thread's to deliver
-    void SendFree(bool all);
     bool Deliver(cIGZMessage2* message, const std::function<bool(cIGZMessageTarget2*)>& picks, To to);
     static Need AskNeed(const platform::TurnNeeds* needs, cIGZMessageTarget2* target, cIGZMessage2* message);
     void Side(Listener& listener) const;
@@ -166,7 +136,6 @@ private:
     int generalCounter_ = 0;
     bool (*isWindow_)(cIGZMessageTarget2*) = nullptr;
     Carry carry_ = nullptr;
-    std::deque<GeneralMessageTargetInfo> held_;   // no target: the listeners of its type. Under notificationLock_
-    std::deque<GeneralMessageTargetInfo> free_;   // the same (a target: posted to it alone); the first released_ may be delivered
+    std::deque<GeneralMessageTargetInfo> free_;   // no target: the listeners of its type, else posted to it alone; the first released_ may be delivered. Under notificationLock_
     std::size_t released_ = 0;
 };

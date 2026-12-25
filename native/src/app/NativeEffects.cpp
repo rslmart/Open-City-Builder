@@ -896,7 +896,7 @@ bool CityComponentInit_cSC4EffectsManager(cIGZUnknown* object, bool init) {
 void DetachEffects() {
     if (g_render) g_render->RemoveViewObject(&g_pass);
     g_render = nullptr;
-    if (SL::spMS2) static_cast<cGZMessageServer2*>(SL::spMS2)->DropHeld();   // the effects that wait for a turn go before their pools
+    if (SL::spMS2) static_cast<cGZMessageServer2*>(SL::spMS2)->DropFree();   // what waits for the windows goes before the pools
     g_records.Clear();
 }
 

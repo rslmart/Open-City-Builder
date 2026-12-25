@@ -273,7 +273,7 @@ int main() {
             CHECK(LetTheOwner([&] { return platform::ToolEventQueue().Empty(); }));
             const int from = simulation.ticks;
             CHECK(LetTheOwner([&] { return simulation.ticks >= from + 2; }));
-            CHECK(!cache->HasCachedResource(unused) && messages->HeldCount() == 0);
+            CHECK(!cache->HasCachedResource(unused));
             simulation.messages = nullptr;
             SL::spMS2 = &server;
             messages->RemoveNotification(app, 0xba44eb51);
@@ -500,7 +500,7 @@ int main() {
             platform::ToolEventQueue().ShowAsked();
             platform::ToolReplyQueue().Run();
             sim.HandleToolEvents();
-            CHECK(messages->HeldCount() == 0 && opened == "dqw" && funding == 5 && !platform::CityLockData().asking);
+            CHECK(opened == "dqw" && funding == 5 && !platform::CityLockData().asking);
             --platform::CityLockData().parkDepth;
             funding = 3;
             SL::spMS2 = &server;

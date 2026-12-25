@@ -1233,7 +1233,7 @@ struct FakeHost final : IView3DWinHost {
     bool AskCamera(const moderncamera::Ask& ask) override { return freeView && (freeCameras.push_back(ask), true); }
     bool withoutTurn = false, freeScroll = false;
     std::vector<float> freeScrolls;
-    bool PaintsWithoutTurn() override { return withoutTurn; }
+    bool PaintsFreely() override { return withoutTurn; }
     bool ScrollsWithoutTurn() override { return freeScroll; }
     bool ScrollView(float, float distance) override { freeScrolls.push_back(distance); return true; }
     int drawnZoom = 0;
@@ -1639,7 +1639,7 @@ void TestToolTicks(cSC4View3DWin& view, ToolThread& hooks) {
     native::AnimationTickManager()->AddTickableObject(&tool, 0xc0);
     native::AnimationTickManager()->AddTickableObject(&hud, 0xc0);
     native::StartStepTick(&listed, 0xff);
-    CHECK(!native::IsMainSide(&tool) && !native::TicksInTurns(&tool) && native::IsMainSide(&hud) && native::TicksInTurns(&hud));
+    CHECK(!native::IsMainSide(&tool) && native::IsMainSide(&hud));
     auto& city = platform::CityLockData();
     const auto steps = [&](int count) {   // the city is the simulation thread's until it has made so many: this thread never takes it
         const int from = hooks.steps;
@@ -2616,7 +2616,7 @@ void TestHiddenPauseEnds(cSC4View3DWin& view, ToolThread& hooks, FakeHost& host)
     };
     const auto paint = [&] {
         const platform::PaintScope scope(true);
-        host.withoutTurn = native::PaintsWithoutTurn();
+        host.withoutTurn = platform::PaintsFreely();
         CHECK(view.GZPaint() && !View3DWinTestAccess::SimHidden(view));
     };
     const auto done = [&] { return LetTheOwner([&] { return queue.Empty(); }); };
@@ -2685,13 +2685,13 @@ void TestViewMovesUnderMouse(cSC4View3DWin& view, ToolThread& hooks, std::uint32
             server->MessageSend(&moved);
             server->ReleaseFree();
         }});
-        CHECK(LetTheOwner([&] { return queue.Empty(); }) && server->HeldCount() == 0);
+        CHECK(LetTheOwner([&] { return queue.Empty(); }));
         {
             const platform::CityReleaseWindow free;
             server->SendFree();
         }
         CHECK(LetTheOwner([&] { return hovers ? queue.Empty() : queue.WaitsForTurn(); }) && queue.WaitsForTurn() == !hovers && references() == before);   // the count is no atomic one
-        CHECK(log.heard == (hovers ? "s:move " : "") && server->HeldCount() == 0 && !server->HoldsCall());
+        CHECK(log.heard == (hovers ? "s:move " : ""));
         if (!hovers) {
             hooks.HandleToolEvents();
             CHECK(log.heard == "m:move " && queue.Empty());
@@ -2726,7 +2726,7 @@ void TestViewAsksMainThread(cSC4View3DWin& view, ToolThread& hooks, FakeHost& ho
         const int requests = host.regionRequests;
         hooks.step = [&] { server->MessageSend(message); };
         queue.Push({.kind = platform::ToolEventKind::Call, .call = [] {}});
-        CHECK(LetTheOwner([&] { return queue.Asks(); }) && server->HeldCount() == 0 && host.regionRequests == requests);
+        CHECK(LetTheOwner([&] { return queue.Asks(); }) && host.regionRequests == requests);
         queue.ShowAsked();
         CHECK(LetTheOwner([&] { return queue.Empty(); }));
         server->RemoveNotification(&view, message->GetType());

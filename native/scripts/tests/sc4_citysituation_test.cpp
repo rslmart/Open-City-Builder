@@ -1587,7 +1587,7 @@ int main() {
         platform::CityLockData().mode = platform::SimThreadMode::Normal;
         platform::CityLockData().worker = platform::CityLockData().cityUp = true;
         struct Panel final : cIGZMessageTarget2, platform::TurnNeeds {
-            Need Needs(cIGZMessage2*) const override { return Need::Now; }
+            Need Needs(cIGZMessage2*) const override { return Need::Free; }
             bool QueryInterface(std::uint32_t, void**) override { return false; }
             std::uint32_t AddRef() override { return ++refs; }
             std::uint32_t Release() override { return --refs; }
@@ -1671,7 +1671,7 @@ int main() {
         server->MessagePost(initiate, false);
         initiate->Release();
         step(16.0f);
-        CHECK(manager->GetActiveSituation() == nullptr && !asked() && server->HeldCount() == 0);   // it may end a drive, a tool of the view
+        CHECK(manager->GetActiveSituation() == nullptr && !asked());   // it may end a drive, a tool of the view
         behindStep();
         CHECK(manager->GetActiveSituation() == advice && host.dialogs.empty());
         if (leaves) {
@@ -1714,7 +1714,7 @@ int main() {
             const int ended = host.view.toolsEnded;
             behindStep();
             CHECK(manager->GetActiveSituation() == nullptr && host.view.toolsEnded == ended + 1 && !asked());
-            server->SendHeld();
+            server->SendFree(true);
             CHECK(panel.heard == 1);
         }
         CHECK(manager->GetActiveSituation() == nullptr && automaton.listeners.empty());

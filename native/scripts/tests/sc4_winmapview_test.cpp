@@ -782,24 +782,21 @@ struct SimThread final : platform::CityWorkerHooks {
         native::TickAnimation(&IsWindow);
         ++steps;
     }
-    // The main thread's frames beside so many steps. It never has the city; returned: how many of the frames wait for a turn.
-    int Frames(int count, bool replies = true) {
+    // The main thread's frames beside so many steps. It never has the city.
+    void Frames(int count, bool replies = true) {
         auto& city = platform::CityLockData();
         city.stepsHere = city.stepsAlone = true;
-        int waits = 0;
         {
             const platform::CityReleaseWindow free;
             const double limit = platform::PerfNowMs() + 20000;
             for (const int until = steps + count; steps < until && platform::PerfNowMs() < limit;) {
-                native::TickWindows(false);
-                waits += native::WindowTickWaits();
+                native::TickWindows();
                 if (replies) platform::ToolReplyQueue().Run();
                 std::this_thread::yield();
             }
         }
         city.stepsHere = city.stepsAlone = false;
         if (replies) platform::ToolReplyQueue().Run();
-        return waits;
     }
 };
 void TestViewSwitchOnSimThread() {
@@ -949,32 +946,37 @@ void TestViewInStep() {
 
         // A tool opens the view before the mini map has said its size: the window's tick asks, and a step draws the overlay.
         call([&] { f.view->SetDataView(7); });
-        CHECK(hooks.Frames(1) == 0 && f.host.sink.overlay == nullptr);
+        hooks.Frames(1);
+        CHECK(f.host.sink.overlay == nullptr);
         f.host.sink.width = f.host.sink.height = 16;
-        CHECK(hooks.Frames(4) == 0 && f.host.sink.overlays == 1 && f.host.sink.overlay != nullptr);
+        hooks.Frames(4);
+        CHECK(f.host.sink.overlays == 1 && f.host.sink.overlay != nullptr);
         CHECK(first.highlight == 1 && first.refs == 2 && FakeEffect::alive == effects + 1);
         // Another plant and none of the first: marked, unmarked and drawn, without a turn.
         f.host.highlights = {WinMapHighlight{&second, 10.0f}};
-        CHECK(hooks.Frames(4) == 0);
+        hooks.Frames(4);
         CHECK(first.highlight == 0 && first.refs == 1 && second.highlight == 1 && f.host.sink.overlays == 2);
         // Drawn again with the same pixels, for a message and a turned map: nothing is sent.
         int drawn = f.host.mapBuffers;
         f.view->DoMessage(static_cast<cIGZMessage2*>(&moved));
-        CHECK(hooks.Frames(4) == 0 && f.host.mapBuffers == drawn + 1 && f.host.sink.overlays == 2);
+        hooks.Frames(4);
+        CHECK(f.host.mapBuffers == drawn + 1 && f.host.sink.overlays == 2);
         f.host.rotation = 1;
-        CHECK(hooks.Frames(4) == 0 && f.host.mapBuffers == drawn + 2 && f.host.sink.overlays == 2);
+        hooks.Frames(4);
+        CHECK(f.host.mapBuffers == drawn + 2 && f.host.sink.overlays == 2);
         f.host.rotation = 0;
         // A tool leaves the view and comes back, again and again, while the main thread ticks its windows (the thread check).
         for (int i = 0; i < 10; ++i) {
             call([&] { f.view->SetDataView(0); });
             call([&] { f.view->SetDataView(7); });
-            CHECK(hooks.Frames(1) == 0);
+            hooks.Frames(1);
         }
         call([&] {
             f.host.highlights.clear();   // no view, no highlights
             f.view->SetDataView(0);
         });
-        CHECK(hooks.Frames(2) == 0 && f.host.sink.overlay == nullptr);
+        hooks.Frames(2);
+        CHECK(f.host.sink.overlay == nullptr);
         CHECK(second.highlight == 0 && second.refs == 1 && FakeEffect::alive == effects);
         // The window goes with a view open, and no step reaches it any more.
         f.host.highlights = {WinMapHighlight{&first, 10.0f}};
@@ -982,7 +984,8 @@ void TestViewInStep() {
         f.view->Shutdown();
         CHECK(first.highlight == 0 && first.refs == 1 && FakeEffect::alive == effects && f.host.stepTicks == 0);
         drawn = f.host.mapBuffers;
-        CHECK(hooks.Frames(3) == 0 && f.host.mapBuffers == drawn);
+        hooks.Frames(3);
+        CHECK(f.host.mapBuffers == drawn);
         native::StopAnimationTicks();
         platform::CityShutdownRelease();
     }

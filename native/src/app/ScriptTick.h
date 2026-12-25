@@ -21,7 +21,7 @@ void TakeCityFor(const char* name, Events&& events, cGZMessageServer2* messages,
     const bool had = platform::OwnsCityLock();
     const platform::CityExclusive city(name);
     events();
-    if (messages) messages->SendHeld();
+    if (messages) messages->SendFree(true);
     events();
     work();
     if (!had) over();

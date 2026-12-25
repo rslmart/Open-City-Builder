@@ -53,7 +53,6 @@
 #include "app/NativeDemolishTool.h"
 #include "app/NativeCity.h"
 #include "app/NativeGroundScene.h"
-#include "app/CityInbox.h"
 #include "app/SimulatorView.h"
 #include "platform/Unwired.h"
 #include "platform/ToolEvents.h"
@@ -849,8 +848,8 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
         point.z = xyz[2];
         return true;
     }
-    void AskCity(std::function<void()> call) override { native::AskCity(std::move(call)); }
-    bool PaintsWithoutTurn() override { return native::PaintsWithoutTurn(); }
+    void AskCity(std::function<void()> call) override { platform::AskCity(std::move(call)); }
+    bool PaintsFreely() override { return platform::PaintsFreely(); }
     bool ScrollsWithoutTurn() override {
         const sc4::cSC43DRender* render = native::CityRenderer();
         return render && render->ScrollsFreely();
@@ -977,7 +976,7 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
         sc4::ClosePlayerDriveDashboard();
         simulator_.Forget();
         platform::CityHandStep(false);
-        if (SL::spMS2) static_cast<cGZMessageServer2*>(SL::spMS2)->DropHeld();
+        if (SL::spMS2) static_cast<cGZMessageServer2*>(SL::spMS2)->DropFree();
         SL::OnView3DShutdown();
     }
     void OnView3DInit() override { native::CityViewInit(); }   // SL::OnView3DInit with the view's objects

@@ -42,7 +42,6 @@
 #include "app/NativeModelMaker.h"
 #include "app/NativeGroundScene.h"
 #include "app/CameraMail.h"
-#include "app/CityInbox.h"
 #include "gz/cGZMessageServer2.h"
 #include "app/NativeZoneTool.h"
 #include "app/NativePlaceLot.h"
@@ -255,7 +254,7 @@ public:
     }
     void Send(cIGZMessage2Standard* message) override {
         if (!SL::spMS2) return;
-        if (PaintsWithoutCity()) {
+        if (platform::PaintsWithoutCity()) {
             MailCameraMessage(message, static_cast<cGZMessageServer2*>(SL::spMS2), {TerrainViewListener(), render});
             return;
         }

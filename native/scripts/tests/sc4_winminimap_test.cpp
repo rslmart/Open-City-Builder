@@ -419,7 +419,7 @@ struct SimThread final : platform::CityWorkerHooks {
             const double limit = platform::PerfNowMs() + 20000;
             for (const int until = steps + count; steps < until && platform::PerfNowMs() < limit;) {
                 if (window) {
-                    CHECK(!window->TickNeedsCity(400.0f) && window->DoMessage(&tick));
+                    CHECK(window->DoMessage(&tick));
                     window->GZPaint();
                 }
                 if (replies) platform::ToolReplyQueue().Run();

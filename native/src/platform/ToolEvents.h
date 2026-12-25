@@ -519,6 +519,12 @@ inline void CityCall(std::function<void()>&& call, bool later = false) {
     }
     ToolEventQueue().Push({.kind = ToolEventKind::Call, .call = std::exchange(call, nullptr), .stays = later});
 }
+// A paint is running that must not touch the city. Lockstep (tests) and the mod off: never, everything is made where it is asked.
+inline bool PaintsWithoutCity() { return Painting() && CityHasSteps(); }
+// ... nor has it: the view stays where it is, what was drawn last is drawn again.
+inline bool PaintsFreely() { return PaintsWithoutCity() && !OwnsCityLock(); }
+// What a paint, or a frame without the city, asks of it. A paint's call is its owner's, also where this thread has the city.
+inline void AskCity(std::function<void()>&& call) { CityCall(std::move(call), PaintsWithoutCity()); }
 // Gives up one count of a city object; also when the city is left and what waits is dropped.
 template <class T>
 void LetGoWithCity(T* object) {

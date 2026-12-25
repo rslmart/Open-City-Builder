@@ -1394,7 +1394,7 @@ int main() {
                         done = true;
                     });
                     for (int i = 0; i < 25000 && !done; ++i) std::this_thread::sleep_for(std::chrono::microseconds(200));
-                    CHECK(done && server->HeldCount() == 0);
+                    CHECK(done);
                 };
                 const auto frame = [] { platform::ToolReplyQueue().Run(); };
                 step();                                                  // disabled, and the sim is there: hidden
@@ -1436,7 +1436,6 @@ int main() {
             }
             balloon->Shutdown();
             platform::ToolReplyQueue().Run();
-            CHECK(server->HeldCount() == 0);
             CHECK(balloon->AddRef() == 2 && balloon->Release() == 1);    // its window and the calls have let go of it
             balloon = nullptr;
             BuildingTools(residence, threaded);

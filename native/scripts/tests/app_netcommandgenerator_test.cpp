@@ -50,7 +50,7 @@ int main() {
         g_ticks += 300;
         std::atomic<bool> pumped{false};
         CityCall([&] { server->OnTick(16), server->ReleaseFree(), pumped = true; });
-        asksNothing = LetTheOwner([&] { return pumped.load(); }) && server->HeldCount() == 0 && asksNothing;
+        asksNothing = LetTheOwner([&] { return pumped.load(); }) && asksNothing;
         server->SendFree();
     };
     const auto taken = [&] { std::ifstream in(log); return std::string(std::istreambuf_iterator<char>(in), {}).find("excl=command") != std::string::npos; };

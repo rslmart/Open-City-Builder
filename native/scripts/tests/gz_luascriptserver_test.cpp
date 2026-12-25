@@ -571,6 +571,20 @@ int main() {
         g_messages = new cGZMessageServer2();
         g_messages->AddRef();
         g_messages->HoldForWindows([](cIGZMessageTarget2*) { return true; });
+        struct Panel final : cIGZMessageTarget2, platform::TurnNeeds {   // a window that hears of the city
+            Need Needs(cIGZMessage2*) const override { return Need::Free; }
+            bool QueryInterface(std::uint32_t, void**) override { return false; }
+            std::uint32_t AddRef() override { return 2; }
+            std::uint32_t Release() override { return 1; }
+            bool DoMessage(cIGZMessage2*) override { g_order += "c"; return true; }
+        };
+        static Panel panel;
+        g_messages->AddNotification(&panel, 7);
+        const auto says = [] {   // what the simulation thread sends it
+            cRZMessage2Standard message;
+            message.SetType(7);
+            g_messages->MessageSend(&message);
+        };
         {
             const platform::CityLoop loop;
             const platform::NestScope nest;
@@ -603,7 +617,7 @@ int main() {
             frame(true);   // held input first
             CHECK(g_takes == 0 && g_order.empty());
             platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [] { g_order += "q"; }});
-            std::thread([] { g_messages->HoldCall([] { g_order += "c"; }); }).join();   // what an effect does to the camera
+            std::thread(says).join();
             frame();
             CHECK(g_order == "qcs" && g_takes == 1 && !platform::CityLockWanted());   // what was queued, what was held, then the script
             frame();
@@ -640,7 +654,7 @@ int main() {
             g_order.clear();
             const auto ask = [&](std::shared_ptr<int> kept) {
                 std::thread([&] {
-                    g_messages->HoldCall([] { g_order += "c"; });
+                    says();
                     platform::AskInTurn([kept] { g_order += platform::OnMainThread() && platform::OwnsCityLock() && platform::CityLockData().parkDepth ? "d" : "!"; return *kept; },
                                         [](int answer) { g_order += std::to_string(answer); });
                 }).join();
@@ -659,7 +673,7 @@ int main() {
                 dialogs(true);
                 CHECK(g_order == "cd7cd" && g_takes == 10 && platform::OwnsCityLock());
                 events();
-                g_messages->DropHeld();
+                g_messages->DropFree();
             }
             {   // A key's step on the main thread waits already when a question comes (a save made the call that asks): the question and its answer first.
                 const int before = g_takes;
@@ -681,7 +695,7 @@ int main() {
             platform::CityEndFrame();
             platform::ToolEventQueue().quit = false;
             platform::ToolEventQueue().Drop();
-            g_messages->DropHeld();
+            g_messages->DropFree();
             CHECK(seven.use_count() == 1 && !platform::CityLockData().asking && !platform::CityBeginFrame(true));
             CHECK(!dialogs(false) && g_order.empty() && g_takes == 10);
             platform::CityEndFrame();

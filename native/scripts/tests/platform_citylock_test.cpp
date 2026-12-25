@@ -13,7 +13,6 @@
 #include <string>
 #include <thread>
 
-#include "app/CityInbox.h"
 #include "app/ScriptView.h"
 #include "platform/CityDialog.h"
 #include "platform/CityLock.h"
@@ -1127,7 +1126,7 @@ int main() {
             // a window's or a panel's call: at once, from a paint too
             const PaintScope paint(true);
             bool asked = false, answered = false;
-            native::AskCity([&] { asked = true; });
+            platform::AskCity([&] { asked = true; });
             ToolEventQueue().Return([&] { answered = true; });
             CHECK(asked && answered && ToolEventQueue().Empty());
         }
