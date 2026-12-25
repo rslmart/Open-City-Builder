@@ -259,7 +259,7 @@ bool cSC4View3DWin::Shutdown() {
     }
     RemoveAllViewInputControls(true);
     RemoveAllPersistentViewInputControls();
-    if (keyAccelerator_) { keyAccelerator_->Release(); keyAccelerator_ = nullptr; }
+    if (cIGZWinKeyAccelerator* old = keyAccelerator_.exchange(nullptr)) old->Release();
     if (cIGZWin* recorder = GetChildWindowFromID(kView3DAnimationRecorderId)) ChildRemove(recorder);
     if (host_) host_->ShutdownLotConfigurationEditors();                    // +0x270 / +0x278
     if (coverageHelper_) coverageHelper_->Shutdown();
@@ -782,8 +782,8 @@ void cSC4View3DWin::SetKeyAccelerator(cIGZWinKeyAccelerator* accelerator) {   //
     cIGZWinKeyAccelerator* old = keyAccelerator_;
     if (old == accelerator) return;
     if (accelerator) accelerator->AddRef();
-    if (old) old->Release();
     keyAccelerator_ = accelerator;
+    if (old) old->Release();
 }
 
 // ==================================================================================================== scrolling
@@ -1567,7 +1567,8 @@ void cSC4View3DWin::ToolsHandle(const platform::ToolEvent& event) {
         if (!simThread) return PassKeyOn(event.id, event.mods, down);
         if (event.ModifierKey()) return;   // no command is bound to one
         cGZMessage bound;
-        const bool shortcut = keyAccelerator_ && keyAccelerator_->TestForAccelerator(event.id, event.mods, down, bound);
+        cIGZWinKeyAccelerator* const keys = keyAccelerator_;
+        const bool shortcut = keys && keys->TestForAccelerator(event.id, event.mods, down, bound);
         int zoom = 0, rotation = 0;   // one that changes the tools is made here, one that only zooms or turns the view by the next step
         if (shortcut && (CommandOnSimThread(bound.type) || (ZoomsOrTurns(bound.type) && host_ && host_->AskedView(zoom, rotation))))
             return (void)Shortcut(event.id, event.mods, down);
@@ -1620,7 +1621,8 @@ const char* cSC4View3DWin::LeftName(const platform::ToolEvent& event) const {
 
 bool cSC4View3DWin::Shortcut(std::uint32_t key, std::uint32_t modifiers, bool down) {
     cGZMessage accelerator;   // the command id and its three parameters (Windows: the message overload, vslot 0x24)
-    if (!keyAccelerator_ || !keyAccelerator_->TestForAccelerator(key, modifiers, down, accelerator)) return false;
+    cIGZWinKeyAccelerator* const keys = keyAccelerator_;
+    if (!keys || !keys->TestForAccelerator(key, modifiers, down, accelerator)) return false;
     if (platform::OnSimThread()) ProcessViewCommand(accelerator.type, false);   // ToolsTake: one of the view's own
     else if (host_) host_->ExecuteAcceleratorCommand(accelerator.type, static_cast<std::uint32_t>(accelerator.param1),
                                                 static_cast<std::uint32_t>(accelerator.param2), static_cast<std::uint32_t>(accelerator.param3));

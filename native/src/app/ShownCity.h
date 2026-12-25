@@ -26,6 +26,8 @@ struct CityFigures {   // as it stands: no city
     std::uint32_t paceMs = 0;
     bool paused = false, disaster = false, situation = false;
     bool held = false, saveDisabled = false;   // paused by anybody, a dialog or the view too; no save now
+    int cellsX = 0, cellsZ = 0;   // its size: cells and metres
+    float sizeX = 0.0f, sizeZ = 0.0f;
     bool target = false;   // the active situation has one, there
     float targetAt[3] = {};
     bool missions = false;   // there is a situation manager; the seconds are its active situation's

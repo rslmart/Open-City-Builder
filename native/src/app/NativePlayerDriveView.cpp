@@ -83,6 +83,10 @@ void NativeDriveViewMissionPanel(int op, std::uint32_t id) {
     if (op == 1) v->ShowMissionStatusPanel(id);
     else v->HideMissionStatusPanel();
 }
+bool NativeDriveViewHasMissionPanel() {
+    sc4::cSC4View3DWin* v = CityView3DWin();
+    return v && v->HasMissionPanel();
+}
 // Its countdown (view vslot 0xe8): what it reads, by the city's owner, and what it shows.
 sc4::PlayerDriveRecord::MissionClock NativeDriveMissionClock() {
     const auto now = g_shownCity.Now();

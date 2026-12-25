@@ -270,6 +270,10 @@ void CopyCityFigures(native::CityFigures& out) {
     city->GetCityName(name);
     out.name = name.ToChar();
     out.saveDisabled = city->IsSaveDisabled();
+    out.cellsX = city->CellCountX();
+    out.cellsZ = city->CellCountZ();
+    out.sizeX = city->SizeX();
+    out.sizeZ = city->SizeZ();
     if (auto* s = CityComponentAs<cSC4Simulator>(CityComponent::Simulator, kGZCLSID_cSC4Simulator)) {
         out.simulator = true;
         s->GetSimDate(&out.year, &out.month, &out.day, nullptr, nullptr);

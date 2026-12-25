@@ -998,6 +998,7 @@ public:
     void HideMissionStatusPanel() override;                        // @ 0x100792e7e
     void ShowMissionStatusPanel(std::uint32_t id) override;        // i386 @ 0x00528864
     void UpdateMissionStatusPanel() override;                      // i386 @ 0x0051ef18 (the countdown)
+    bool HasMissionPanel() const { return missionPanel_ != nullptr; }                 // port
     void ShowMissionClock(bool active, std::int32_t limit, std::int32_t remaining);   // port: its windows' part, with the seconds
     void SetCursorText(std::uint32_t id, std::uint32_t order, const cIGZString* line1,
                        const cIGZString* line2, int icon) override;   // @ 0x10079132c
@@ -1152,7 +1153,7 @@ protected:
     cRZPoint toolsPointer_{0, 0};                       // port: where the mouse was at the event they hear, the same
     void DropCapture();                                 // port: GZReleaseCapture; from the simulation thread unless a press came since
     void ShowToolCursor(cSC4ViewInputControl* control); // port: the tool's, null: the view's own
-    cIGZWinKeyAccelerator* keyAccelerator_ = nullptr;   // +0x1c0 (referenced)
+    std::atomic<cIGZWinKeyAccelerator*> keyAccelerator_{nullptr};   // +0x1c0 (referenced); port: a tool changes it with the city, on either thread
     std::uint16_t unknown1c8_ = 0x0100;                 // +0x1c8 (bytes 0x00, 0x01)
     bool terrainQueryEnabled_ = false;                  // +0x1ca
     INotificationHelper3D* notifications_ = nullptr;    // +0x1d0 (borrowed from the host, like the inline object)
