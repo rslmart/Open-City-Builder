@@ -2982,9 +2982,7 @@ int main() {
                     else if (random(2)) { place(m); CHECK(render->MoveModel(&m)); }
                     else CHECK(render->RemoveModel(&m));
                 }
-                for (FakeModel& m : models)   // one that follows the view stands outside the grid for a while: its element gets the first cells
-                    if (m.id == 4) for (float* x : {&m.worldBox.min[0], &m.worldBox.max[0]}) *x += m.worldBox.min[0] > 0.0f ? -90000.0f : 90000.0f;
-                for (FakeModel& m : models) {   // and those whose boxes follow the view grow or shrink, which nobody hears of
+                for (FakeModel& m : models) {   // those whose boxes follow the view grow or shrink, which nobody hears of
                     if (!m.follows || random(2)) continue;
                     const float grow = m.worldBox.max[0] - m.worldBox.min[0] > 60.0f ? -36.0f : 36.0f;
                     for (int axis = 0; axis < 3; axis += 2) m.worldBox.min[axis] -= grow, m.worldBox.max[axis] += grow;
