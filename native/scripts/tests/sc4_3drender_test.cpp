@@ -1195,6 +1195,13 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             const float on = shown();
             step([&] { render->TakeCameraMail(); publish(); });
             CHECK(on != 20.0f && near(there(), on) && draws() && near(shown(), on));
+            // ... and also when the city takes that scroll before the drawing has seen the jump (a turn comes before the next picture)
+            step([&] { moves(60.0f, 0.0f); publish(); });
+            render->LookFreely({from.x - 40.0f, from.y, from.z});
+            step([&] { render->TakeCameraMail(); CHECK(near(there(), 60.0f)); });
+            CHECK(draws() && near(shown(), 60.0f));
+            step([&] { render->TakeCameraMail(); publish(); });
+            CHECK(near(there(), 60.0f) && draws() && near(shown(), 60.0f));
             // ... while a view is on its way, too
             const sc4::CameraZoomRotation was = render->AskedView();
             render->AskView({4, was.rotation});
