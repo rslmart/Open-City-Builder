@@ -343,17 +343,36 @@ int main() {
         CHECK(gray->Width() == 4 && gray->Height() == 2 && bits[0] == 3 && bits[3] == 3 && bits[stride] == 3 && bits[stride + 1] == 3);
         CHECK(bits[stride + 2] == 1 && bits[stride + 3] == 3);
     }
-    // GIF: an interlaced image of three rows, one down from the screen's top. Its passes hold rows 0, none, 2 and 1.
-    {
-        const std::uint8_t file[] = {'G', 'I', 'F', '8', '9', 'a', 1, 0, 4, 0, 0x81, 0, 0, 10, 10, 10, 20, 20, 20, 30, 30, 30, 40, 40, 40,
-                                     0x2c, 0, 0, 1, 0, 1, 0, 3, 0, 0x40, 2, 3, 0x0c, 0xc5, 0x15, 0, 0x3b};   // codes 4 1 4 2 4 3 5
-        std::FILE* f = std::fopen((base + "_r.gif").c_str(), "wb");
-        std::fwrite(file, 1, sizeof file, f);
+    // GIF: interlaced images of two and of three rows. The second row read belongs to the pass that starts at row 4, which
+    // these pictures do not have: it is dropped, and the picture keeps the screen's fill there. With three rows the third row
+    // read lands in row 2.
+    for (int rows = 2; rows <= 3; ++rows) {
+        std::vector<std::uint8_t> file = {'G', 'I', 'F', '8', '9', 'a', 1, 0, static_cast<std::uint8_t>(rows), 0, 0x81, 0, 0,
+                                          10, 10, 10, 20, 20, 20, 30, 30, 30, 40, 40, 40,
+                                          0x2c, 0, 0, 0, 0, 1, 0, static_cast<std::uint8_t>(rows), 0, 0x40, 2};
+        std::uint32_t hold = 0;
+        int held = 0;
+        std::vector<std::uint8_t> packed;
+        std::vector<int> codes;
+        for (int index = 1; index <= rows; ++index) codes.insert(codes.end(), {4, index});   // a clear code before every index
+        codes.push_back(5);
+        for (int code : codes) {
+            hold |= static_cast<std::uint32_t>(code) << held;
+            for (held += 3; held >= 8; held -= 8, hold >>= 8) packed.push_back(static_cast<std::uint8_t>(hold));
+        }
+        if (held) packed.push_back(static_cast<std::uint8_t>(hold));
+        file.push_back(static_cast<std::uint8_t>(packed.size()));
+        file.insert(file.end(), packed.begin(), packed.end());
+        file.push_back(0);
+        file.push_back(0x3b);
+        std::FILE* f = std::fopen((base + "_q.gif").c_str(), "wb");
+        std::fwrite(file.data(), 1, file.size(), f);
         std::fclose(f);
-        CHECK(factory.LoadFromFile(cRZString((base + "_r.gif").c_str()), gray, 2));
+        CHECK(factory.LoadFromFile(cRZString((base + "_q.gif").c_str()), gray, 2));
         const auto* bits = static_cast<std::uint8_t*>(gray->GetColorSurfaceBits());
         const std::uint32_t stride = gray->GetColorSurfaceStride();
-        CHECK(gray->Width() == 1 && gray->Height() == 4 && bits[0] == 0 && bits[stride] == 1 && bits[2 * stride] == 3 && bits[3 * stride] == 2);
+        CHECK(gray->Width() == 1 && gray->Height() == static_cast<std::uint32_t>(rows) && bits[0] == 1 && bits[stride] == 0);
+        if (rows == 3) CHECK(bits[2 * stride] == 3);
     }
 
     // A tiny file claiming a huge picture fails before anything is allocated: the gray JPEG above made 60000 x 60000.
@@ -379,7 +398,7 @@ int main() {
     }
 
     for (cGZBuffer* b : {source, back, opaque, rgb565, load565, load1555, load555, gray, smooth}) b->Release();
-    for (const char* s : {"_a.png", "_b.png", "_c.bmp", "_d.png", "_e.png", "_f.png", "_g.bmp", "_h.jpg", "_i.jpeg", "_j.jpg", "_k.jpg", "_l.bmp", "_m.tga", "_n.tga", "_o.gif", "_p.gif", "_q.jpg", "_r.gif"}) std::remove((base + s).c_str());
+    for (const char* s : {"_a.png", "_b.png", "_c.bmp", "_d.png", "_e.png", "_f.png", "_g.bmp", "_h.jpg", "_i.jpeg", "_j.jpg", "_k.jpg", "_l.bmp", "_m.tga", "_n.tga", "_o.gif", "_p.gif", "_q.jpg", "_q.gif"}) std::remove((base + s).c_str());
     if (failures) std::printf("%d failure(s)\n", failures);
     else std::printf("app_nativegimex: all checks passed\n");
     return failures ? 1 : 0;

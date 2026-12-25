@@ -591,7 +591,7 @@ int main() {
         boat->SetSimulatedOrientation(cS3DVector3{0.0f, 0.0f, 0.0f});
         boat->Movement_PositionStraight(1000.0f, transform, position);
         CHECK(std::isnan(position.x) && std::isnan(position.z));
-        boat->SetSimulatedOrientation(cS3DVector3{1.0f, 0.0f, 0.0f});   // a heading again for the moves below
+        boat->SetSimulatedOrientation(cS3DVector3{1.0f, 0.0f, 0.0f});   // a heading again for the checks below
         boat->SetSpeed(0.3f);
 
         // Movement_Pitch writes an orthonormal rotation and marks the transform.

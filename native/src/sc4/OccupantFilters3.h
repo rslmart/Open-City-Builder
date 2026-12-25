@@ -33,8 +33,9 @@ class cSC4ActiveFireOccupantFilter : public cSC4OccupantFilter {
 public:
     bool IsOccupantIncluded(cISC4Occupant* occupant) override;
 };
-// Props, buildings, flora and the four vehicle/pedestrian types the ambience manager listens to. A bare counted object
-// (count at +8, interface 0x46a80026), not serializable.
+// The occupants the ambience manager's tick walk hears (Windows vtable 0x00a93640, the types at 0x004e8300): props, buildings,
+// flora, network pieces and three kinds of automata. A bare counted object (interface 0x46a80026), not serializable. Defined
+// here in full: the game links it without this header's source file.
 class cSC4AudioAmbienceManagerOccupantFilter final : public cISC4OccupantFilter {
 public:
     bool QueryInterface(std::uint32_t iid, void** out) override {

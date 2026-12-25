@@ -12,7 +12,7 @@
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
-#define CHECKF(a, b) do { if (std::fabs((double)(a) - (double)(b)) > 1e-4) { std::printf("FAIL line %d: %s=%g != %g\n", __LINE__, #a, (double)(a), (double)(b)); ++failures; } } while (0)
+#define CHECKF(a, b) do { if (!(std::fabs((double)(a) - (double)(b)) <= 1e-4)) { std::printf("FAIL line %d: %s=%g != %g\n", __LINE__, #a, (double)(a), (double)(b)); ++failures; } } while (0)
 
 using namespace sc4;
 

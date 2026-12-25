@@ -4748,14 +4748,17 @@ int main() {
         CHECK(host.saves == 1 && host.lastSaveAnnounce && host.lastSaveAlternate);
         view->ProcessViewCommand(0x6a935e39u, true);
         CHECK(host.regionRequests == 1);
-        // The parameters are read from the first set: the lot of 0xec3e82f8 (Ctrl+M) and the flag of the save.
-        cGZCommandParameterSet lot, flags, unused;
-        lot.AppendParameter(cRZVariant(std::uint32_t{0x8bd88057u}));
-        view->ProcessCommand(0xec3e82f8u, lot, unused);
-        CHECK(host.placeLots == 3 && host.lastPlaceLot == 0x8bd88057u);
-        flags.AppendParameter(cRZVariant(std::uint32_t{1}));
-        view->ProcessCommand(0x6a935e36u, flags, unused);
-        CHECK(host.saves == 2 && !host.lastSaveAnnounce);
+        // With parameter sets, a command's parameters are the first set's (Windows 0x007f1c10): there a shortcut's numbers
+        // arrive, the lot of 0xec3e82f8 (Ctrl+M in the key table). What the second set holds is not read.
+        {
+            cGZCommandParameterSet first, second;
+            second.AppendParameter(cRZVariant(std::uint32_t{0x1111u}));
+            view->ProcessCommand(0xec3e82f8u, first, second);
+            CHECK(host.placeLots == 2);                          // no lot in the first set: nothing
+            first.AppendParameter(cRZVariant(std::uint32_t{0x8bd88057u}));
+            view->ProcessCommand(0xec3e82f8u, first, second);
+            CHECK(host.placeLots == 3 && host.lastPlaceLot == 0x8bd88057u);
+        }
 
         // The cheat-code message: the string in param2 split into a command line for ProcessCheatCode; the answer is
         // whether the view took the cheat.

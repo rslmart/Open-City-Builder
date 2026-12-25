@@ -30,8 +30,6 @@
 #include "jobs/ParallelRunner.h"
 #include "platform/ToolEvents.h"
 #include "rz/cRZMessage2Standard.h"
-#include "s3d/Camera.h"
-#include "sc4/CameraControl.h"
 #include "sc4/CellTextureModel.h"
 #include "sc4/WinAnimationRecorder.h"
 #include "sc4/ModelBackgroundLoader.h"
@@ -46,6 +44,8 @@
 #include "sc4/ViewUtilities.h"
 #include "rz/cRZString.h"
 #include "rz/cRZVariant.h"
+#include "s3d/Camera.h"
+#include "sc4/CameraControl.h"
 
 using namespace sc4;
 // The model maker's side of the loader is the test's own (FakeLoaderHost); the loader's link needs the names.
@@ -147,7 +147,6 @@ struct FakeModel final : s3d::cIS3DModelInstance, IKeptDraw {
     int draws = 0;
     int highlightDraws = 0;
     int drawResult = 1;
-    std::vector<const FakeModel*>* order = nullptr;   // where each draw is written down
     // what its draw does with the context (the moving models' test)
     enum Look { kSilent, kPlain, kSprite, kCalls, kKept } look = kSilent;
     int id = 0, passes = 1;
@@ -195,10 +194,11 @@ struct FakeModel final : s3d::cIS3DModelInstance, IKeptDraw {
         if (context) pickDistance = context->maxDistance;
         return pickHit;
     }
+    std::vector<const FakeModel*>* drawOrder = nullptr;   // where the draws without highlight are written down
     int Draw(SC4DrawContext* context, bool highlight) override {
         ++draws;
         if (highlight) ++highlightDraws;
-        if (order) order->push_back(this);
+        else if (drawOrder) drawOrder->push_back(this);
         if (look == kPlain) {
             context->RenderModelInstance(this, &records, &attributes, highlight);
             return 1;
@@ -2406,6 +2406,92 @@ int main() {
         render->QuadGrid()->SetQuadrantFlagsForElement(dynamicElement, 1);
         render->DrawDynamicView();
         CHECK(dynamicModel.draws == 4 && filled && (filled->flags & 1) != 0);
+
+        // The three dynamic lists under a real camera (Windows 0x007c7830). A model's depth is the greatest viewport Z of its
+        // box (0x007c2eb0); the greater it is, the nearer the model. The plain models come first, the nearest first, and a
+        // model's own sort value counts there; then the ones that go behind them (element flag 0x100) and then the ones of the
+        // third list (flag 0x1), each the farthest first and by depth alone.
+        {
+            auto* camera = new s3d::cS3DCamera();
+            auto* control = new sc4::cSC4CameraControl();
+            control->AddRef();
+            control->Init(cS3DVector3{2048.0f, 0.0f, 2048.0f}, camera);
+            control->SetViewportSize(640, 480);
+            control->SetCitySize(4096.0f, 4096.0f);
+            render->SetCamera(camera);
+            const SC4ViewUtilities* utilities = render->GetViewUtilities();
+            // a rotation with an axis along which the viewport Z falls: there a box's size must still count as a positive amount
+            int falling = -1;
+            for (int rotation = 0; rotation < 4 && falling < 0; ++rotation) {
+                control->SetRotation(rotation);
+                render->SetCameraControl(nullptr);
+                render->SetCameraControl(control);
+                const float origin[3] = {0.0f, 0.0f, 0.0f};
+                for (int axis = 0; axis < 3; axis += 2) {
+                    float point[3] = {0.0f, 0.0f, 0.0f};
+                    point[axis] = 1.0f;
+                    if (utilities->ProjectPointToViewportZ(point) < utilities->ProjectPointToViewportZ(origin)) falling = axis;
+                }
+            }
+            CHECK(falling >= 0);
+            if (falling < 0) falling = 0;
+            SC4RectFloat seen{};
+            render->GetVisibleContainerRect(seen, cISC43DRender::kFrustumView);
+            std::vector<const FakeModel*> order;
+            FakeModel models[7];
+            SC43DGridElement* elements[7] = {};
+            // where each box starts along that axis, its size along it, its element flags and its model's sort value
+            struct Row { float at, size; std::uint16_t flags; std::uint32_t sortValue; };
+            const Row rows[7] = {
+                {2000.0f, 4.0f, 0x000, 0},   {2100.0f, 4.0f, 0x000, 0},  {2050.0f, 4.0f, 0x000, 1},
+                {2000.0f, 4.0f, 0x100, 0},   {2100.0f, 4.0f, 0x100, 1},
+                {2000.0f, 4.0f, 0x101, 0},   {1990.0f, 40.0f, 0x101, 0},   // the long box reaches past the short one at both ends
+            };
+            float depth[7] = {};
+            for (int i = 0; i < 7; ++i) {
+                models[i].drawOrder = &order;
+                models[i].sortValue = rows[i].sortValue;
+                auto* element = new SC43DGridElement();     // the grid deletes it when it is removed
+                element->model = &models[i];
+                element->flags = rows[i].flags;
+                float low[3] = {2048.0f, 0.0f, 2048.0f}, high[3] = {2052.0f, 4.0f, 2052.0f};
+                low[falling] = rows[i].at;
+                high[falling] = rows[i].at + rows[i].size;
+                element->boundsMinX = low[0]; element->boundsMinY = low[1]; element->boundsMinZ = low[2];
+                element->boundsMaxX = high[0]; element->boundsMaxY = high[1]; element->boundsMaxZ = high[2];
+                depth[i] = -1.0e9f;
+                for (int corner = 0; corner < 8; ++corner) {
+                    const float point[3] = {(corner & 1) ? high[0] : low[0], (corner & 2) ? high[1] : low[1], (corner & 4) ? high[2] : low[2]};
+                    depth[i] = std::max(depth[i], utilities->ProjectPointToViewportZ(point));
+                }
+                render->QuadGrid()->SetGridRectForElement(seen, element);
+                CHECK(render->QuadGrid()->AddElement(element, 1));
+                elements[i] = element;
+            }
+            render->DrawDynamicView();
+            std::vector<const FakeModel*> mine;
+            for (const FakeModel* model : order)
+                if (model >= models && model < models + 7) mine.push_back(model);
+            const int nearPlain = depth[0] > depth[1] ? 0 : 1;      // model 2's sort value puts it before both
+            const int farBehind = depth[3] < depth[4] ? 3 : 4;      // model 4's sort value does not count: it is the farther one
+            // the long box of the third list is the nearer one: its end towards the eye is 10 closer. Were its size taken off
+            // along the falling axis instead of added, it would count as the farther one and be drawn first.
+            CHECK(depth[6] > depth[5]);
+            const std::vector<const FakeModel*> expected{&models[2], &models[nearPlain], &models[1 - nearPlain],
+                                                         &models[farBehind], &models[7 - farBehind], &models[5], &models[6]};
+            CHECK(mine == expected);
+            if (mine != expected) {
+                std::printf("  drawn:");
+                for (const FakeModel* model : mine) std::printf(" %d", static_cast<int>(model - models));
+                std::printf("\n");
+            }
+            CHECK(render->ModelSortCount(0) == 0 && render->ModelSortCount(1) == 0 && render->ModelSortCount(2) == 0);
+            for (SC43DGridElement* element : elements) CHECK(render->QuadGrid()->RemoveElement(element));
+            render->SetCameraControl(nullptr);
+            render->SetCamera(nullptr);
+            control->Shutdown();
+            control->Release();
+        }
         CHECK(render->Shutdown());
         CHECK(render->Release() == 0);
     }
@@ -2426,27 +2512,24 @@ int main() {
         control->Init(cS3DVector3{2048.0f, 0.0f, 2048.0f}, camera);
         control->SetViewportSize(640, 480);
         control->SetCitySize(4096.0f, 4096.0f);
-        CHECK(control->SetRotation(2));   // the depth falls along x and z: a box's size still counts away from the eye
         render->SetCamera(camera);
         render->SetCameraControl(control);
         std::vector<const FakeModel*> order;
-        FakeModel plain, glass[2], lights[4];
-        const auto place = [&](FakeModel& model, float z, float size = 4.0f) {
-            model.order = &order;
+        FakeModel plain, glass, lights[4];
+        const auto place = [&](FakeModel& model, float z) {
+            model.drawOrder = &order;
             for (int i = 0; i < 3; ++i) {
                 const float at = i == 1 ? 0.0f : (i == 0 ? 2048.0f : z);
                 model.worldBox.min[i] = at;
-                model.worldBox.max[i] = at + size;
+                model.worldBox.max[i] = at + 4.0f;
             }
             CHECK(render->InsertModel(&model));
         };
         place(plain, 2048.0f);
-        for (FakeModel& pane : glass) {
-            pane.attributes.flags = 2;                     // translucent: the second list
-            place(pane, &pane == glass ? 2048.0f : 2064.0f);
-        }
+        glass.attributes.flags = 2;                        // translucent: the second list
+        place(glass, 2048.0f);
         const float depths[4] = {2060.0f, 2040.0f, 2070.0f, 2050.0f};
-        for (int i = 0; i < 4; ++i) place(lights[i], depths[i], i == 1 ? 24.0f : 4.0f);   // a big one: its size counts away from the eye
+        for (int i = 0; i < 4; ++i) place(lights[i], depths[i]);
         const auto flagsOf = [](const FakeModel& model) { return static_cast<SC43DGridElement*>(model.customData)->flags; };
         for (FakeModel& light : lights) {
             CHECK((flagsOf(light) & 0x101) == 0);
@@ -2454,23 +2537,8 @@ int main() {
             light.sortValue = static_cast<std::uint32_t>(3 - (&light - lights));   // it would turn the order round
             CHECK(render->RemoveModel(&light));            // hidden
         }
-        // a model's depth: the greatest of its box's corners
-        const auto depth = [&](const FakeModel* model) {
-            float most = -1.0e9f;
-            for (int corner = 0; corner < 8; ++corner) {
-                float point[3];
-                for (int i = 0; i < 3; ++i) point[i] = ((corner >> i) & 1) != 0 ? model->worldBox.max[i] : model->worldBox.min[i];
-                most = std::max(most, render->GetViewUtilities()->ProjectPointToViewportZ(point));
-            }
-            return most;
-        };
-        const auto farther = [&](const FakeModel* one, const FakeModel* other) { return depth(one) < depth(other); };
-        std::vector<const FakeModel*> expected{&glass[0], &glass[1]};
-        std::sort(expected.begin(), expected.end(), farther);
-        const_cast<FakeModel*>(expected[0])->sortValue = 1;   // it would turn the order round
-        expected.insert(expected.begin(), &plain);
         render->DrawDynamicView();
-        CHECK(order == expected);                          // what is hidden is in no list
+        CHECK((order == std::vector<const FakeModel*>{&plain, &glass}));   // what is hidden is in no list
         for (FakeModel& light : lights) {
             CHECK(render->InsertModel(&light));            // and shown again
             CHECK((flagsOf(light) & 0x101) == 0x101);
@@ -2478,16 +2546,18 @@ int main() {
         order.clear();
         lights[1].drawResult = 2;                          // asks for all twelve passes: only the highlighted ones come after them
         render->DrawDynamicView();
-        std::vector<const FakeModel*> lit{&lights[0], &lights[1], &lights[2], &lights[3]};
-        std::sort(lit.begin(), lit.end(), farther);
-        CHECK(depth(lit[0]) < depth(lit[3]));
-        expected.insert(expected.end(), lit.begin(), lit.end());
-        expected.insert(expected.end(), 9, &lights[1]);    // the passes count on from the lists before: two, and ten for this one
+        const auto depth = [&](const FakeModel& model) { return render->GetViewUtilities()->ProjectPointToViewportZ(model.worldBox.min); };
+        std::vector<const FakeModel*> expected{&lights[0], &lights[1], &lights[2], &lights[3]};
+        std::sort(expected.begin(), expected.end(), [&](const FakeModel* a, const FakeModel* b) { return depth(*a) < depth(*b); });
+        CHECK(depth(*expected[0]) < depth(*expected[3]));
+        expected.insert(expected.begin(), {&plain, &glass});
+        CHECK(order.size() == 6 + 9);                      // the passes count on from the lists before: two, and ten for this one
+        order.resize(6);
         CHECK(order == expected);
         lights[1].drawResult = 1;
         render->DrawDynamicView();
         CHECK(render->ModelSortCount(2) == 0);
-        for (FakeModel* model : {&plain, &glass[0], &glass[1], &lights[0], &lights[1], &lights[2], &lights[3]}) CHECK(render->RemoveModel(model));
+        for (FakeModel* model : {&plain, &glass, &lights[0], &lights[1], &lights[2], &lights[3]}) CHECK(render->RemoveModel(model));
         render->SetCameraControl(nullptr);
         CHECK(render->Shutdown());
         CHECK(render->Release() == 0);

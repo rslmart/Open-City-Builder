@@ -190,7 +190,7 @@ bool cSC4AudioAmbienceManager::Init() {
         !created) {
         return false;
     }
-    industrialFilter_ = static_cast<sc4::cISC4OccupantFilter*>(created);
+    industrialFilter_ = static_cast<sc4::cIAmbienceOccupantFilter*>(created);
 
     tickTimer_.Start();
     active_ = true;
@@ -220,7 +220,7 @@ bool cSC4AudioAmbienceManager::Shutdown() {
         previous->Release();
     }
     if (industrialFilter_) {
-        sc4::cISC4OccupantFilter* previous = industrialFilter_;
+        sc4::cIAmbienceOccupantFilter* previous = industrialFilter_;
         industrialFilter_ = nullptr;
         previous->Release();
     }
@@ -420,10 +420,13 @@ bool cSC4AudioAmbienceManager::HandleInitMessage() {
     cityRectValid_ = true;
     UpdateAttentionRect();
 
-    auto* filter = new sc4::cSC4AudioAmbienceManagerOccupantFilter();
+    // Windows 0x004eac8d: the walk's filter is the manager's own class (vtable 0x00a93640), made here: props, buildings, flora,
+    // network pieces and the three kinds of automata (0x004e8300). It is not the class Init asks the framework for.
+    sc4::cISC4OccupantFilter* filter = new sc4::cSC4AudioAmbienceManagerOccupantFilter();
     filter->AddRef();
-    if (sc4::cISC4OccupantFilter* previous = tickFilter_) previous->Release();
+    sc4::cISC4OccupantFilter* previous = tickFilter_;
     tickFilter_ = filter;
+    if (previous) previous->Release();
 
     if (!iterator_.IsModular()) iterator_.SetModular(true);
     iterator_.Reset(true);
@@ -856,9 +859,8 @@ void cSC4AudioAmbienceManager::HandleInsertOccupant(sc4::cISC4Occupant* occupant
     if (marked && hasMarked) return;
 
     if (industrialFilter_) {
-        // Quirk kept: the original passes the *occupant* where the filter expects a property holder (the
-        // filter ignores its argument and answers true, so every occupant counts).
-        if (industrialFilter_->IsPropertyHolderIncluded(reinterpret_cast<sc4::cISCPropertyHolder*>(occupant)))
+        // the dirty-industry filter's own question: an occupant on a lot of zone 6 or 7 counts
+        if (industrialFilter_->IsTrueOccupant(occupant))
             ++industrialPopulation_;
     }
 
@@ -912,7 +914,7 @@ void cSC4AudioAmbienceManager::HandleRemoveOccupant(sc4::cISC4Occupant* occupant
     if (marked && hasMarked) return;
 
     if (industrialFilter_) {
-        if (industrialFilter_->IsPropertyHolderIncluded(reinterpret_cast<sc4::cISCPropertyHolder*>(occupant)))
+        if (industrialFilter_->IsTrueOccupant(occupant))
             --industrialPopulation_;
     }
 
@@ -931,7 +933,7 @@ void cSC4AudioAmbienceManager::HandleRemoveOccupant(sc4::cISC4Occupant* occupant
 void cSC4AudioAmbienceManager::HandleInitOccupant(sc4::cISC4Occupant* occupant) {
     if (!occupant) return;
     if (industrialFilter_) {
-        if (industrialFilter_->IsPropertyHolderIncluded(reinterpret_cast<sc4::cISCPropertyHolder*>(occupant)))
+        if (industrialFilter_->IsTrueOccupant(occupant))
             ++industrialPopulation_;
     }
     sc4::cISCPropertyHolder* holder = occupant->AsPropertyHolder();

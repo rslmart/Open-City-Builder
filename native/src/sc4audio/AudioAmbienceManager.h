@@ -18,7 +18,7 @@
 //   +0x20 refcount (starts at 0, Release destroys below 2), +0x24 service id, +0x28 running flag,
 //   +0x29 a second flag the constructor sets and nothing reads,
 //   +0x30 cISC4AudioScapeManager, +0x38 cIGZSndSys, +0x40 cISC4OccupantManager,
-//   +0x48 the tick walk's filter of seven occupant types (cSC4AudioAmbienceManagerOccupantFilter),
+//   +0x48 "all occupants" filter used by the tick walk (cSC4AudioAmbienceManagerOccupantFilter),
 //   +0x50 std::list<cISC4AudioAmbienceLayer*>, +0x68 zoom level, +0x6c listener *target*,
 //   +0x78 listener *eye*, +0x88 std::list<tOccupantAlarm>, +0xa0 ambience-active flag,
 //   +0xa8 zoom distances (five floats, tuning 0xa36f410), +0xc0 layer instance ids (tuning 0x2a3ff8cd),
@@ -118,7 +118,7 @@ public:
 };
 
 // Class ids / interface ids the manager uses (see gz/GZCOM.h and sc4/OccupantFilters3.h).
-inline constexpr std::uint32_t kCLSID_cSC4AudioAmbienceManagerFilter = 0x4a401ba7;   // the industrial filter
+inline constexpr std::uint32_t kCLSID_cSC4AudioAmbienceManagerFilter = 0x4a401ba7;
 inline constexpr std::uint32_t kIID_cSC4AmbienceOccupantFilterAlt = 0x4a40074c;
 inline constexpr std::uint32_t kGZIID_cISC4AutomatonView = 0xa9b40f05;
 inline constexpr std::uint32_t kGZIID_cISC4LotView = 0xe818fced;
@@ -288,7 +288,7 @@ public:
     bool IsActive() const { return active_; }
     const std::vector<float>& ZoomDistances() const { return zoomDistances_; }
     const std::vector<std::uint32_t>& LayerIds() const { return layerIds_; }
-    sc4::cISC4OccupantFilter* IndustrialFilter() const { return industrialFilter_; }
+    sc4::cIAmbienceOccupantFilter* IndustrialFilter() const { return industrialFilter_; }
     sc4::cISC4OccupantFilter* TickFilter() const { return tickFilter_; }
     cIGZUnknown* ScapeManager() const { return scapeManager_; }
     cIGZSndSys* SoundSystem() const { return soundSystem_; }
@@ -361,7 +361,7 @@ private:
     cRZTimer workTimer_{cRZTimer::kMicroseconds};   // +0x160 (the 1 ms work budget)
     cRZTimer tickTimer_{cRZTimer::kMilliseconds};   // +0x178 (the tick length)
     // +0x190..+0x19f
-    sc4::cISC4OccupantFilter* industrialFilter_ = nullptr;   // +0x190
+    sc4::cIAmbienceOccupantFilter* industrialFilter_ = nullptr;   // +0x190 (class 0x4a401ba7: dirty industry)
     std::uint32_t industrialPopulation_ = 0;                 // +0x198
 };
 

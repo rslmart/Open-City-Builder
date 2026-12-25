@@ -24,7 +24,6 @@
 #include <cstring>
 #include <memory>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "gz/Buffer.h"
@@ -396,13 +395,30 @@ bool DecodeGif(const std::vector<std::uint8_t>& data, Stream& s) {
             }
             return true;
         };
-        // Rows in file order, or the four interlaced passes, counted from the image's own top. A picture under
-        // 5 rows has passes without a row.
-        const bool interlaced = flags & 0x40;
-        for (const auto [begin, step] : {std::pair{0, 8}, {4, 8}, {2, 4}, {1, 2}}) {
-            for (int y = interlaced ? begin : 0; y < height; y += interlaced ? step : 1)
-                if (!row(s.bgra.data() + static_cast<std::size_t>(top + y) * screenWidth + left, width)) return false;
-            if (!interlaced) break;
+        // Rows in file order, or the four interlaced passes as the original walks them (0x00a07c84): a pass ends at the image's
+        // height and the next one starts at half of its step. For an image of two to four rows that start, row 4, is below the
+        // image, and on a screen of that few rows it is below the picture too: the original writes that row past the picture's
+        // memory. Here its pixels are read and dropped.
+        int y = top, step = 8;
+        std::vector<std::uint8_t> dropped;
+        for (int line = 0; line < height; ++line) {
+            std::uint8_t* out = nullptr;
+            if (y < screenHeight) {
+                out = s.bgra.data() + static_cast<std::size_t>(y) * screenWidth + left;
+            } else {
+                dropped.assign(static_cast<std::size_t>(width), 0);
+                out = dropped.data();
+            }
+            if (!row(out, width)) return false;
+            if (!(flags & 0x40)) {
+                ++y;
+            } else {
+                y += step;
+                if (y >= height) {
+                    if ((step - 1) & y) step >>= 1;
+                    y = step >> 1;
+                }
+            }
         }
         if (blockLeft > size - at) return false;
         at += blockLeft;

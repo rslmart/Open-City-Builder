@@ -490,9 +490,9 @@ void cSC4View3DWin::ModernCameraZoom(float wheelNotches) {
     modernCameraRefresh_ = true;
 }
 
-bool cSC4View3DWin::ProcessCommand(std::uint32_t command, cIGZCommandParameterSet& in, cIGZCommandParameterSet&) {   // 0x10078e2e0
-    // The commands that read parameters take them from the first set (Windows 0x007f1c10): parameter 0 / 1 as bools, parameter 0
-    // as the lot of 0xec3e82f8. A shortcut's three numbers from the key table arrive in this set.
+bool cSC4View3DWin::ProcessCommand(std::uint32_t command, cIGZCommandParameterSet& in, cIGZCommandParameterSet&) {   // Windows 0x007f1c10
+    // The commands that read parameters take them from the first set, the one a shortcut's numbers arrive in: parameter 0 / 1 as
+    // bools (save 0x007f2d1d, region 0x007f2d72, quit 0x007f2de7), parameter 0 as the lot of 0xec3e82f8 (0x007f31f8).
     cIGZVariant* first = in.GetParameterCount() > 0 ? in.GetParameter(0) : nullptr;
     cIGZVariant* second = in.GetParameterCount() > 1 ? in.GetParameter(1) : nullptr;
     const bool param0 = first && first->GetValBool();

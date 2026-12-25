@@ -360,8 +360,8 @@ const cSC4DispatchVehicleView::TrackInfo& Info(cSC4DispatchVehicleView* view, in
 }
 
 void ExpectVertex(const DispatchViewVertex& v, float x, float y, float z, float u, float tv, int line) {
-    if (std::fabs(v.x - x) > 1e-3f || std::fabs(v.y - y) > 1e-3f || std::fabs(v.z - z) > 1e-3f || std::fabs(v.u - u) > 1e-3f ||
-        std::fabs(v.v - tv) > 1e-3f) {
+    if (!(std::fabs(v.x - x) <= 1e-3f && std::fabs(v.y - y) <= 1e-3f && std::fabs(v.z - z) <= 1e-3f && std::fabs(v.u - u) <= 1e-3f &&
+          std::fabs(v.v - tv) <= 1e-3f)) {
         std::printf("FAIL line %d: vertex (%g %g %g %g %g), expected (%g %g %g %g %g)\n", line, double(v.x), double(v.y), double(v.z),
                     double(v.u), double(v.v), double(x), double(y), double(z), double(u), double(tv));
         ++failures;

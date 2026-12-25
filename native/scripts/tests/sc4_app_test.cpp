@@ -277,10 +277,9 @@ int main() {
             if (name == "English" || name == "German") CHECK(languages->CanSwitchToLanguage(id));
             if (name == "French") CHECK(!languages->CanSwitchToLanguage(id));
         }
-        // the folder and the ".DAT" match without regard to case, as on the PC's file system. A disk that itself ignores case
-        // (the Mac's) finds the folder under the name as asked, and that name is kept.
-        std::ofstream(root + "/CaseProbe") << "x";
-        const std::string ukFolder = std::filesystem::exists(root + "/caseprobe") ? "UKEnglsh" : "ukenglsh";
+        // the folder and the ".DAT" match without regard to case, as on the PC's file system. A disk that ignores case itself
+        // (a Mac's usual one) finds the folder under the name it was asked for and gives that name back.
+        const std::string ukFolder = std::filesystem::exists(root + "/DATA") ? "UKEnglsh" : "ukenglsh";
         CHECK(languages->CanSwitchToLanguage(2));
         CHECK(SC4FolderNameOnDisk(root + "/Data/", "UKEnglsh") == ukFolder);
         CHECK(SC4FolderNameOnDisk(root + "/Data/", "German") == "German");

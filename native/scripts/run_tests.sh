@@ -3,7 +3,7 @@
 # LeakSanitizer on: a leak fails its test like a failed check. Objects shared by several tests are compiled once; tests
 # build and run in parallel. Usage: scripts/run_tests.sh [NAME...]   (JOBS=n sets the parallelism: a quarter of the cores)
 set -u
-if (( BASH_VERSINFO[0] < 5 )); then echo "run_tests.sh needs bash 5 (macOS has 3.2: brew install bash)" >&2; exit 1; fi
+if (( BASH_VERSINFO[0] < 5 )); then echo "run_tests.sh needs bash 5 or newer (a Mac ships 3.2: brew install bash)" >&2; exit 1; fi
 cd "$(dirname "$0")/.."
 OUT="${TMPDIR:-/tmp}/sc4-tests"
 if [ $# -eq 0 ]; then rm -rf "$OUT"; fi
@@ -38,15 +38,9 @@ T=scripts/tests; S=src
 # the real Lua 5.0 library and the compiled-in compatibility script, for the tests that run scripts (lua_reallua)
 bash scripts/build_lua50.sh || exit 1
 LUA50="-I../third_party/lua-5.0.2/include -I../third_party/lua-5.0.2/src -Ibuild/generated build/lua50/liblua50.a"
-# app_nativegimex's libpng and libjpeg: macOS has them in no default folder. pkg-config says where, from packaging/out/macos-deps
-# when that is built (as scripts/build_linux_game.sh macos does); elsewhere the plain names are enough.
+# app_nativegimex's libpng and libjpeg: a Mac has them in no default folder, so pkg-config says where they are
 PNG_JPEG="-lpng -ljpeg"
-if [ "$(uname)" = Darwin ]; then
-  A=$(uname -m); DEPS="$(cd .. && pwd)/packaging/out/macos-deps/$A"; PCDIR=""
-  # through a relative link in build/: the flags are split at spaces (the project's path can have them)
-  if [ -f "$DEPS/lib/libpng.a" ]; then mkdir -p build; ln -sfn "$DEPS" build/macos_deps_$A; PCDIR=build/macos_deps_$A/lib/pkgconfig; fi
-  flags=$(env ${PCDIR:+PKG_CONFIG_LIBDIR=$PCDIR PKG_CONFIG_PATH=} pkg-config --static --cflags --libs libpng libjpeg) && PNG_JPEG=$flags
-fi
+if [ "$(uname)" = Darwin ]; then flags=$(pkg-config --cflags --libs libpng libjpeg 2>/dev/null) && PNG_JPEG=$flags; fi
 declare -a TESTS=(
  "layout:$T/audio_snd_layout_test.cpp"
  "gz_date:$T/gz_date_test.cpp $S/gz/cGZDate.cpp $S/rz/cRZDate.cpp"
