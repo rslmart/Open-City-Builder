@@ -408,11 +408,11 @@ bool cSC4View3DWin::SetZoomAndRotation(int zoom, int rotation) {
     return changed;
 }
 
-bool cSC4View3DWin::ProcessCommand(std::uint32_t command, cIGZCommandParameterSet&, cIGZCommandParameterSet& out) {   // 0x10078e2e0
-    // The commands that read parameters take them from the second set: parameter 0 / 1 as bools (vslot 0x50), parameter 0 as the
-    // lot of 0xec3e82f8 (vslot 0x258).
-    cIGZVariant* first = out.GetParameterCount() > 0 ? out.GetParameter(0) : nullptr;
-    cIGZVariant* second = out.GetParameterCount() > 1 ? out.GetParameter(1) : nullptr;
+bool cSC4View3DWin::ProcessCommand(std::uint32_t command, cIGZCommandParameterSet& in, cIGZCommandParameterSet&) {   // 0x10078e2e0
+    // The commands that read parameters take them from the first set (Windows 0x007f1c10): parameter 0 / 1 as bools, parameter 0
+    // as the lot of 0xec3e82f8. A shortcut's three numbers from the key table arrive in this set.
+    cIGZVariant* first = in.GetParameterCount() > 0 ? in.GetParameter(0) : nullptr;
+    cIGZVariant* second = in.GetParameterCount() > 1 ? in.GetParameter(1) : nullptr;
     const bool param0 = first && first->GetValBool();
     const bool param1 = second && second->GetValBool();
     const std::uint32_t item = first ? first->AsUint32() : 0;   // vslot 0x258: the stored word, no conversion
